@@ -40,6 +40,7 @@ import { isBitcoinOriginBridgeNode, readBitcoinOriginBridge, type SemanticWorkfl
 import { useWorkflow } from '../state/workflow-store';
 import type { SolanaWalletChain } from '../wallet/solana-wallet';
 import { useWalletProof, WalletProof, walletProofMessage } from './wallet-proof';
+import { useFloFiSignInOffered } from './flofi-wallet-continue';
 import { APPROVAL_DECLINE_EVENT, type SigningCardRequest } from './signing-surface';
 import { activeNetworkScope, mainnetCounterpart, TEST_NETWORK_NOT_AVAILABLE } from '../domain/network-scope';
 import { networkIdentity } from '../domain/network-registry';
@@ -128,8 +129,9 @@ function unwrap<T>(result: { ok: true; value: T } | { ok: false; code: string })
  * The removal must reach Next's router, whose `history.replaceState` patch is installed by its own mount effect, after this component's
  * (React runs an ancestor's effects after its descendants'). Removed before that, the router kept the secret in its URL and wrote it back
  * into the address bar on its next update (e.g. the refresh after a wallet sign-in sets a cookie), so it waits for this commit's effects.
+ * With no fragment, this tab's stored link opens the proposal again: a reload, or the way back from a FloFi sign-in started on this page (P09).
  */
-function takeSecret(presented = typeof window === 'undefined' ? '' : window.location.hash): string | null {
+export function takeSecret(presented = typeof window === 'undefined' ? '' : window.location.hash): string | null {
   let fromHash: string;
   try { fromHash = decodeURIComponent(presented.slice(1)); } catch { return null; }
   if (SECRET.test(fromHash) || REFERENCE.test(fromHash)) {
@@ -153,7 +155,7 @@ function takeSecret(presented = typeof window === 'undefined' ? '' : window.loca
  * wallet). `onClaimedWallet`: the proven wallet the loaded proposal belongs to (null until loaded). `onSigningCardChange` (V2-MCP-APPROVAL-UX-003):
  * what the signing card may say about this request (whether "Reject request" is offered, see `declinable`; whether an AI client sent it).
  */
-export function ApprovalHandoff({ onAutomationId, onAutomationChange, slot = null, surface = 'canvas', onSurfaceChange, onAvailabilityChange, onGateChange, onSigningCardChange, onClaimedWallet, onClaimedDestination, execution = null }: { onAutomationId?: (id: string | null) => void; onAutomationChange?: ((automation: boolean) => void) | undefined; slot?: HTMLElement | null;
+export function ApprovalHandoff({ onAutomationId, onAutomationChange, slot = null, surface = 'canvas', embedded = false, onSurfaceChange, onAvailabilityChange, onGateChange, onSigningCardChange, onClaimedWallet, onClaimedDestination, execution = null }: { onAutomationId?: (id: string | null) => void; onAutomationChange?: ((automation: boolean) => void) | undefined; slot?: HTMLElement | null;
   /** BUILD-FLOFI-UNIVERSAL-CHANNEL-EXECUTION-PARITY-001: the shown execution's phase (AppShell), so a loaded proposal's notice follows it. */
   execution?: ApprovalNoticeExecution;
   surface?: 'signing' | 'canvas'; embedded?: boolean; onSurfaceChange?: ((surface: 'signing' | 'canvas') => void) | undefined; onAvailabilityChange?: (available: boolean) => void;
@@ -190,6 +192,8 @@ export function ApprovalHandoff({ onAutomationId, onAutomationChange, slot = nul
   // BUILD-CHAT-E2E-001: a workflow with EVM and Solana steps binds both of the owner's wallets when it is claimed, so both are proven first.
   const otherNamespace = view?.walletNamespaces?.find(namespace => namespace !== view.walletNamespace) ?? null;
   const secondProof = useWalletProof(otherNamespace, chain), allProven = proven && (!otherNamespace || secondProof.proven) ? proven : null;
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P09): nobody is signed in to FloFi here (the server's answer), so this browser lists no FloFi wallet. Never inside a chat.
+  const signInOffered = useFloFiSignInOffered(!embedded);
   // A Bitcoin deposit uses the locked UniSat approval card with its handoff id. The
   // generic automation Chat shell has no PSBT signing surface.
   const bitcoinSale = view?.steps.length === 1 && view.steps[0]?.network === 'bitcoin' && view.steps[0]?.action === 'bridge';
@@ -397,6 +401,8 @@ export function ApprovalHandoff({ onAutomationId, onAutomationChange, slot = nul
   // A proposal already applied for this wallet is restored only when its owner chooses to.
   const recoverable = !internal && !claimed && (recovery !== null || secret !== null && SECRET.test(secret) && view?.status === 'APPLIED' && view.claimedByYou);
   const loaded = claimed && view?.status === 'APPLIED';
+  // P09: one plain link beside whichever action asks for a wallet, until the proposal is loaded. It carries no part of this page's own link: the tab keeps that.
+  const signIn = signInOffered && !loaded && <a className="secondary" href="/login?returnTo=%2Fapprove">{tr('Sign in to use your FloFi wallet')}</a>;
   const loadedFor = loaded ? claimedBy : null;
   const automationId = loaded && view.requesterKind === 'AUTOMATION_RULE' ? view.approvalId : null;
   useEffect(() => { onAutomationId?.(automationId); return () => onAutomationId?.(null); }, [automationId, onAutomationId]);
@@ -538,6 +544,7 @@ export function ApprovalHandoff({ onAutomationId, onAutomationChange, slot = nul
       {(!proven || proof.connected) && <WalletProof namespace={view.walletNamespace} proof={proof}/>}
       {errorText && <p role="alert">{tr(errorText, shown ?? '')}</p>}
       {mismatch && proven && <button type="button" className="secondary" disabled={proof.busy} onClick={prove}>{tr(proof.connected ? 'Use another wallet' : view.walletNamespace === 'solana' ? 'Connect Solana wallet and prove ownership' : 'Connect wallet and prove ownership')}</button>}
+      {signIn && (!proven || mismatch) && <div className="approval-actions">{signIn}</div>}
       {!mismatch && (error || claimed && !exact) && <button type="button" disabled={busy || !proven} onClick={() => void (claimed && exact && secret
         ? run(async () => { const current = generation.current, result = unwrap(await markApprovalApplied(secret, state.workflow)); if (current === generation.current) setView(result); })
         : claim())}>{tr('Retry loading proposal')}</button>}
@@ -595,6 +602,7 @@ export function ApprovalHandoff({ onAutomationId, onAutomationChange, slot = nul
         {!loaded && !claimed && <WalletProof namespace={view.walletNamespace} proof={proof}/>}
         {!loaded && !claimed && otherNamespace && <WalletProof namespace={otherNamespace} proof={secondProof}/>}
         {wrongWallet && <button type="button" className="secondary" disabled={proof.busy} onClick={prove}>{tr('Use another wallet')}</button>}
+        {!claimed && (!allProven || wrongWallet) && signIn}
         {recoverable && allProven && <button type="button" className="primary" disabled={busy} onClick={() => void claim()}>{tr('Restore proposal')}</button>}
         {error && !needsSharingChoice && !wrongWallet && !loaded && proven && !recoverable && <button type="button" className="secondary" disabled={busy} onClick={() => void (claimed
           ? run(async () => { const current = generation.current, result = unwrap(await markApprovalApplied(secret!, state.workflow)); if (current === generation.current) setView(result); })

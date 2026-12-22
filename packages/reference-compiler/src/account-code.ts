@@ -13,16 +13,27 @@
  *
  * Classification only: it never grants authority. Every caller still simulates the exact owner transaction at a pinned block.
  */
+import { SIMPLE_7702_ACCOUNT_V0_8 } from './erc4337.js';
 import { DELEGATION_FRAMEWORK_V1_3 } from './erc7710.js';
 
 export type OwnerAccountCode = { readonly kind: 'EOA' } | { readonly kind: 'EIP7702'; readonly delegate: string; readonly verified: boolean } | { readonly kind: 'CONTRACT' };
 
 /**
- * Delegate implementations FloFi has reviewed for owner accounts that sign FloFi transactions themselves. MetaMask Smart Accounts delegate
- * to the MetaMask Delegation Framework v1.3.0 `EIP7702StatelessDeleGator` (deterministic CREATE2 address on every supported EVM mainnet),
- * whose `receive()` accepts ETH and whose code runs nothing else on a plain incoming transfer. Extend only after reviewing a delegate's code.
+ * Delegate implementations FloFi has reviewed for owner accounts that sign FloFi transactions themselves, and what each account is called in evidence.
+ * Extend only after reviewing a delegate's code.
+ *  - MetaMask Smart Accounts delegate to the MetaMask Delegation Framework v1.3.0 `EIP7702StatelessDeleGator` (deterministic CREATE2 address on every
+ *    supported EVM mainnet), whose `receive()` accepts ETH and whose code runs nothing else on a plain incoming transfer.
+ *  - BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P08): eth-infinitism `Simple7702Account` v0.8.0, the account FloFi itself installs on a FloFi Wallet address when
+ *    its owner agrees to pay a network fee in USDC (user-funded/circle-gas.ts). That upgrade stays, and it made the same address refused for every later
+ *    transfer, and for swaps on Arbitrum One and Ethereum. Its `receive()` and `fallback()` are empty, and it executes only for the account itself or for the
+ *    EntryPoint with the account's own signature (`_requireForExecute`, `_checkSignature`; source v0.8.0 read on 2026-12-22). No new capability: these
+ *    transactions stay ordinary ones, signed by the same key.
  */
-export const VERIFIED_EIP7702_DELEGATES: readonly string[] = Object.freeze([DELEGATION_FRAMEWORK_V1_3.eip7702StatelessDeleGator]);
+export const EIP7702_DELEGATE_NAMES: Readonly<Record<string, { readonly account: string; readonly implementation: string }>> = Object.freeze({
+  [DELEGATION_FRAMEWORK_V1_3.eip7702StatelessDeleGator]: Object.freeze({ account: 'MetaMask Smart Account', implementation: 'DeleGator' }),
+  [SIMPLE_7702_ACCOUNT_V0_8]: Object.freeze({ account: 'smart account', implementation: 'Simple7702Account' }),
+});
+export const VERIFIED_EIP7702_DELEGATES: readonly string[] = Object.freeze(Object.keys(EIP7702_DELEGATE_NAMES));
 
 const DESIGNATOR = /^0xef0100([0-9a-f]{40})$/;
 

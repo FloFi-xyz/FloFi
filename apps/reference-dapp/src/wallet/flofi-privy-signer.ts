@@ -10,15 +10,18 @@
  * Errors keep the providers' contract (flofi-signing.ts): a cancel in Privy is FLOFI_WALLET_REJECTED (4001: nothing signed); a refusal
  * before Privy was asked is that refusal's code (4100); anything after Privy was asked is unknown and is reconciled, never retried blindly.
  */
-import { eip712, erc4337 } from '@defi-workflow-engine/reference-compiler';
+import { eip712, erc4337, verifyEd25519 } from '@defi-workflow-engine/reference-compiler';
 import { floFiMessageGate, floFiSigningGate } from '../app/flofi-wallet-action';
 import { currentFloFiPrivy, floFiPrivyWalletIssue, privyErrorCode, type PrivyReview } from '../accounts/privy-context';
 import type { SigningSummary } from './flofi-signing';
 import { verifySignedEip1559 } from './evm-signed-transaction';
+import { ownerSignerSlot, signedSameTransaction } from './flofi-solana-wallet';
 import type { FloFiWalletRequest } from './flofi-wallet-channel';
 import type { WalletResult } from '../wallet-app/protocol';
 
 const fromBase64 = (text: string) => Uint8Array.from(atob(text), char => char.charCodeAt(0));
+/** A request's wire transaction, or null when it is not base64. */
+const wireBytes = (text: string): Uint8Array | null => { try { return fromBase64(text); } catch { return null; } };
 const toBase64 = (bytes: Uint8Array) => { let text = ''; for (const byte of bytes) text += String.fromCharCode(byte); return btoa(text); };
 const toHex = (bytes: Uint8Array) => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
 /** What Privy's confirmation screen states: FloFi's server summary of the reviewed attempt (built from its own Review, never from the page). */
@@ -47,7 +50,8 @@ const afterPrivy = (cause: unknown, unknown: string) => new Error(privyErrorCode
 export async function requestThroughPrivy(request: FloFiWalletRequest): Promise<WalletResult> {
   const privy = currentFloFiPrivy();
   // Without a Privy session in this page nothing can be shown or signed: a refusal before any signature.
-  if (!privy?.ready || !privy.authenticated) throw new Error('FLOFI_WALLET_SIGN_IN_REQUIRED');
+  if (privy && !privy.ready) throw new Error('FLOFI_WALLET_NOT_READY');
+  if (!privy?.authenticated) throw new Error('FLOFI_WALLET_SIGN_IN_REQUIRED');
   // The wallet must be usable in this page before the reviewed attempt's single signature is claimed: otherwise the claim would be spent on
   // a request Privy can never show (an address Privy does not list for this person, or a Solana wallet Privy has not loaded yet).
   const ecosystem = request.op === 'evm_sign_transaction' || request.op === 'evm_sign_message' || request.op === 'evm_sign_typed_data'
@@ -55,6 +59,9 @@ export async function requestThroughPrivy(request: FloFiWalletRequest): Promise<
   if ('address' in request && !privy.canSign(ecosystem, request.address)) throw new Error(floFiPrivyWalletIssue(privy, ecosystem, request.address));
   switch (request.op) {
     case 'evm_sign_transaction': case 'solana_sign_transaction': {
+      // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P05): bytes that cannot be read, or that this owner does not sign, never spend the run's single signature.
+      const unsigned = request.op === 'solana_sign_transaction' ? wireBytes(request.transaction) : null, slot = unsigned && ownerSignerSlot(unsigned, request.address);
+      if (request.op === 'solana_sign_transaction' && slot === null) throw new Error('FLOFI_WALLET_REQUEST_INVALID');
       const gate = await floFiSigningGate(request).catch(() => ({ ok: false as const, code: 'FLOFI_WALLET_REVIEW_UNAVAILABLE' }));
       if (!gate.ok) throw new Error(gate.code);
       if (request.op === 'evm_sign_transaction') {
@@ -68,8 +75,15 @@ export async function requestThroughPrivy(request: FloFiWalletRequest): Promise<
         // single signature is spent, so the outcome is unknown and reconciled, but nothing was submitted).
         try { return { signedTransaction: verifySignedEip1559(tx, signed) }; } catch { throw new Error('FLOFI_WALLET_SIGNATURE_UNKNOWN'); }
       }
-      try { return { signedTransaction: toBase64(await privy.signSolanaTransaction(request.address, fromBase64(request.transaction), privyReview(gate.value))) }; }
+      let signed: Uint8Array;
+      try { signed = Uint8Array.from(await privy.signSolanaTransaction(request.address, unsigned!.slice(), privyReview(gate.value))); }
       catch (cause) { throw afterPrivy(cause, 'FLOFI_WALLET_SIGNATURE_UNKNOWN'); }
+      // Only the same transaction with this wallet's valid signature in its own slot leaves this function, as for EVM (Privy's own "Retry" signs another
+      // blockhash). Anything else is dropped: nothing was submitted.
+      const at = 1 + 64 * slot!;
+      if (!signedSameTransaction(unsigned!, signed, slot!) || !verifyEd25519(signed.slice(at, at + 64), unsigned!.slice(1 + 64 * unsigned![0]!), request.address))
+        throw new Error('FLOFI_WALLET_SIGNATURE_UNKNOWN');
+      return { signedTransaction: toBase64(signed) };
     }
     case 'evm_sign_typed_data': {
       // BUILD-FLOFI-GAS-ABSTRACTION-MULTICHAIN-003: the server re-derives this exact typed data from the reviewed 0x Gasless attempt and claims it.
@@ -117,33 +131,40 @@ export async function requestThroughPrivy(request: FloFiWalletRequest): Promise<
   }
 }
 
-/** The sole alternate reviewed context for Privy Solana transactions. Available only in an enabled privacy build. */
+/**
+ * The sole alternate reviewed context for Privy Solana transactions. Available only in an enabled privacy build. `prompting` runs right before Privy is
+ * asked. `setup`: the transaction is the lookup table this Review may need first, which has its own server gate and its own claim.
+ */
 export async function signReviewedDeposit(review: import('../server/cloak-deposit').ManagedDeposit, receipt: string,
-  transaction: Uint8Array, check: () => void): Promise<Uint8Array> {
+  transaction: Uint8Array, check: () => void, prompting: () => void = () => {}, setup = false): Promise<Uint8Array> {
   const privy = currentFloFiPrivy();
   const unavailable = () => new Error('CLOAK_WALLET_DEPOSIT_UNSUPPORTED');
   if (!process.env.FLOFI_CLOAK_REVISION || !privy?.ready || !privy.authenticated || !privy.canSign('solana', review.wallet)) throw unavailable();
   const unsigned = Uint8Array.from(transaction), address = review.wallet, deadline = review.expiresAt;
-  // The Privy context object itself can change while its confirmation modal is shown.
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P07): every render of Privy's bridge creates its context object again, while the server gate runs or its own modal is
+  // shown. What must not change is the person and the wallet they can sign with, never that object: comparing it refused after the single claim was spent.
   const user = privy.userId;
-  const stillConnected = () => {
+  const connected = () => {
     const current = currentFloFiPrivy();
-    return current?.ready && current.authenticated && current.userId === user && current.canSign('solana', address);
+    return current?.ready && current.authenticated && current.userId === user && current.canSign('solana', address) ? current : null;
   };
-  const { floFiDepositSigningGate } = await import('../app/flofi-wallet-action');
-  const summary = await floFiDepositSigningGate(review, receipt, toBase64(unsigned)).catch(() => null);
+  const { floFiDepositSetupGate, floFiDepositSigningGate } = await import('../app/flofi-wallet-action');
+  const gate = await (setup ? floFiDepositSetupGate : floFiDepositSigningGate)(review, receipt, toBase64(unsigned))
+    .catch(() => ({ ok: false as const, code: 'CLOAK_RPC_UNAVAILABLE' }));
   check();
-  if (!summary || privy !== currentFloFiPrivy() || !stillConnected() || Date.parse(summary.expiresAt) !== deadline || Date.now() >= deadline) throw unavailable();
+  if (!gate.ok) throw new Error(gate.code);
+  const { expiresAt, ...shown } = gate.value, signer = connected();
+  if (!signer || Date.parse(expiresAt) !== deadline || Date.now() >= deadline) throw unavailable();
   let signed: Uint8Array;
   // The deadline is the reviewed one, in the person's own clock with its offset, as on every other FloFi Wallet confirmation.
-  const { expiresAt, ...shown } = summary;
   const screen = { ...shown, description: shown.description + ' · Confirm before ' + localDeadline(expiresAt) };
-  try { signed = Uint8Array.from(await privy.signSolanaTransaction(address, unsigned.slice(), screen)); }
+  prompting();
+  try { signed = Uint8Array.from(await signer.signSolanaTransaction(address, unsigned.slice(), screen)); }
   catch (cause) { throw afterPrivy(cause, 'FLOFI_WALLET_SIGNATURE_UNKNOWN'); }
   check();
   const { signedSameTransaction } = await import('./flofi-solana-wallet');
   const { verifyEd25519 } = await import('@defi-workflow-engine/reference-compiler');
-  if (!stillConnected() || Date.now() >= deadline || !signedSameTransaction(unsigned, signed) || !verifyEd25519(signed.slice(1, 65), unsigned.slice(65), address))
+  if (!connected() || Date.now() >= deadline || !signedSameTransaction(unsigned, signed) || !verifyEd25519(signed.slice(1, 65), unsigned.slice(65), address))
     throw new Error('FLOFI_WALLET_SIGNATURE_UNKNOWN');
   return signed;
 }

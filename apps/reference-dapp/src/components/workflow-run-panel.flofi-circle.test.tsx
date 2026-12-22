@@ -35,6 +35,9 @@ vi.mock('../wallet/evm-discovery', () => {
   return { chosenEvmProvider: () => provider, injected: () => provider };
 });
 vi.mock('./delegation-browser', () => ({ signWorkflowGrant: vi.fn() }));
+const signer = vi.hoisted(() => ({ issue: vi.fn((): string | null => null) }));
+vi.mock('../state/jupiter-store', () => ({ useOptionalJupiter: () => null }));
+vi.mock('../accounts/privy-context', async original => ({ ...await original<object>(), floFiSignerIssue: signer.issue }));
 const { WorkflowRunPanel } = await import('./workflow-run-panel');
 import type { WorkflowRunClaim } from '../platform/workflow-run-approvals';
 
@@ -95,6 +98,7 @@ async function answerCard(agreed: boolean) {
 beforeEach(() => {
   hooks.refs.length = 0; hooks.sets.length = 0; browser.kind = 'FLOFI_WALLET';
   for (const f of [...Object.values(server), browser.sign, browser.profile]) f.mockReset();
+  signer.issue.mockReset().mockReturnValue(null);
   server.continue.mockResolvedValue({ ok: true, value: proposalOf('step loaded') });
   server.decline.mockResolvedValue({ ok: true, value: proposalOf('declined; step loaded') });
   server.authorize.mockResolvedValue({ ok: true, value: proposalOf('authorized') });
@@ -119,6 +123,14 @@ describe('owner requirement: "Continue to step 1" for a FloFi Wallet owner-step 
     await settled(r);
     expect(server.prepare).not.toHaveBeenCalled();
     expect(server.continue).toHaveBeenCalledWith(APPROVAL);
+  });
+  it('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): FloFi Wallet that cannot sign here yet is said before anything is prepared or started; another wallet is never held by it', async () => {
+    signer.issue.mockReturnValue('FLOFI_WALLET_SIGN_IN_REQUIRED');
+    const r = click(claim(run()), 'Continue to step 1'); await settled(r);
+    expect(r.onError).toHaveBeenCalledWith('FLOFI_WALLET_SIGN_IN_REQUIRED'); expect(signer.issue).toHaveBeenCalledWith('evm', OWNER);
+    expect(server.prepare).not.toHaveBeenCalled(); expect(server.continue).not.toHaveBeenCalled();
+    browser.kind = 'INJECTED'; const other = click(claim(run()), 'Continue to step 1'); await settled(other);
+    expect(server.continue).toHaveBeenCalledOnce(); expect(other.onError).not.toHaveBeenCalled();
   });
   it('Circle eligible, "Not now": the card, then the server withdraws it and loads the step; nothing is signed or authorized', async () => {
     server.prepare.mockResolvedValue(CIRCLE);

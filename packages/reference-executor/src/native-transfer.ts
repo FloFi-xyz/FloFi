@@ -20,7 +20,7 @@ const SEGMENT = 'native-transfer-segment', STEP = 'native-transfer';
 const entity = (run: Pick<TransferRun, 'id'>) => `${run.id}.TRANSFER`;
 /**
  * `rhx-`: public-testnet transfer runs (RH-DEMO-001, Ethereum Sepolia); `rht-` (BUILD-RH-002): Robinhood Chain mainnet runs; `bat-`
- * (BUILD-BASE-001): Base mainnet runs.
+ * (BUILD-BASE-001): Base mainnet runs; `art-`: Arbitrum One runs; `ett-`: Ethereum mainnet runs.
  */
 export const TRANSFER_RUN_ID = /^(rhx|rht|bat|art|ett)-[a-f0-9]{32}$/;
 
@@ -90,10 +90,11 @@ export async function discoverTransferByNonce(attempt: Pick<TransferAttempt, 'no
 /** Structural validation of a persisted run; any inconsistency fails closed. */
 export function validateTransferRun(run: TransferRun): void {
   const { commitment, ...review } = run.review;
-  // A mainnet run lives only in a mainnet namespace (rht-, BUILD-BASE-001 bat-); a testnet run never does (BUILD-RH-002). A Base run is a Base review.
+  // A mainnet run lives only in a mainnet namespace; a testnet run never does (BUILD-RH-002). A Base, Arbitrum One or Ethereum run is a review of that network.
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P08): `ett-` was missing here, so every single transfer on Ethereum mainnet was refused as a corrupt record at Simulate.
   if (run.format !== 'gryloo.native-transfer-run.v1' || !TRANSFER_RUN_ID.test(run.id) || !['PUBLIC_TESTNET', 'PUBLIC_MAINNET', 'MOCKED'].includes(run.provenance) ||
-      (run.provenance === 'PUBLIC_MAINNET' && !run.id.startsWith('rht-') && !run.id.startsWith('bat-') && !run.id.startsWith('art-')) || (run.provenance === 'PUBLIC_TESTNET' && !run.id.startsWith('rhx-')) ||
-      run.id.startsWith('art-') !== (run.review.chain === 'eip155:42161') ||
+      (run.provenance === 'PUBLIC_MAINNET' && !/^(?:rht|bat|art|ett)-/.test(run.id)) || (run.provenance === 'PUBLIC_TESTNET' && !run.id.startsWith('rhx-')) ||
+      run.id.startsWith('art-') !== (run.review.chain === 'eip155:42161') || run.id.startsWith('ett-') !== (run.review.chain === 'eip155:1') ||
       run.id.startsWith('bat-') !== (run.review.chain === 'eip155:8453') ||
       supplyHash(review) !== commitment || supplyArtifactHash('execution-plan', run.review.plan) !== run.journal.executionPlanHash ||
       supplyArtifactHash('strategy-manifest', run.review.manifest) !== run.journal.manifestHash || run.journal.journalId !== run.id ||

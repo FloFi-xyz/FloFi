@@ -2218,7 +2218,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const open = buyBitcoin.current;
     const picked = open?.connected?.find(option => savedOption(option) === text);
     let saved = savedNow(), turn = decideBuyBitcoin(text, open?.open ?? null, decidedAt, { exactCommand, saved });
-    const connected: { label: string; address: string }[] = [];
+    const connected: { label: string; address: string; receiveOnly?: boolean }[] = [];
     // The server checks proof against this account session. Re-read it at selection too. A changed
     // wallet or a failed read cannot turn a previous option into a recipient or an agent request.
     if (picked || turn.kind === 'ASK' && turn.open.field === 'recipient') {
@@ -2234,7 +2234,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       ]);
       if (scope !== session.current || buyBitcoin.current !== open) return true;
       if (verified?.external) connected.push({ label: 'UniSat', address: verified.external });
-      for (const address of verified?.embedded ?? []) connected.push({ label: 'FloFi Wallet', address });
+      // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P03): FloFi cannot spend from its own Bitcoin wallet yet, unless UniSat proved the same address (an exported key).
+      for (const address of verified?.embedded ?? []) connected.push({ label: 'FloFi Wallet', address, receiveOnly: address !== verified?.external });
       if (picked && (!connected.some(item => item.address === picked.address && item.label === picked.label) ||
           !open || Date.now() - open.open.openedAt > BUY_BITCOIN_QUESTION_TTL_MS)) {
         buyBitcoin.current = null;

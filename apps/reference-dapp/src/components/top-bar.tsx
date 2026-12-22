@@ -31,6 +31,7 @@ import { ROUTER_NETWORK_OPTIONS } from '../domain/router-authoring';
 import { useJupiter } from '../state/jupiter-store';
 import { FloFiLogo } from './flofi-logo';
 import { HeaderSettings } from './header-settings';
+import { signInHref } from './flofi-wallet-continue';
 import { useExecutionEnvironment } from '../state/capability-store';
 import { NavigationDrawer } from './navigation-drawer';
 import { useWalletConnection, walletNetworkTarget } from '../state/wallet-connection';
@@ -136,7 +137,7 @@ function usePrivySolanaDisplay(address: string | undefined, loginKey: string | n
 export type TopBarWalletView = {
   readonly state: 'connected' | 'restoring' | 'initializing' | 'failed' | 'disconnected';
   readonly active: { readonly ecosystem: 'evm' | 'solana'; readonly address: string; readonly network: string | null; readonly providerName: string | null; readonly providerIcon: string | null } | null;
-  /** The ecosystem the empty slot names ("Solana wallet not connected"), and why the account's own wallets could not be set up. */
+  /** The ecosystem the empty slot names ("Solana wallet not connected"), and why the account's own wallets could not be set up, or need a new sign-in. */
   readonly displayedKind: 'evm' | 'solana'; readonly failureCode: string | null;
   retry(): void; connect(): void; readonly connectBusy: boolean; disconnect(): void; readonly disconnectDisabled: boolean;
   readonly networkAttention: { readonly current: string; readonly target: string; switchNetwork(): void; readonly busy: boolean } | null;
@@ -220,6 +221,9 @@ export function TopBar({ tab, setTab, pathname, engineering = false, compact = f
   const candidate = displayedKind === 'solana' ? solana : evm;
   const waitingForSigner = Boolean(candidate && usesFloFiWallet(candidate.address) && !privy?.canSign(candidate.ecosystem, candidate.address));
   const session = ecosystemPending || waitingForSigner ? null : candidate;
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): Privy's session ended before FloFi's. The wallet is still this account's, and connecting it again changes
+  // nothing: only signing in again (the same account, `reauth`) lets it sign. It is not the account wallet lifecycle, so the compact header says it too.
+  const signInAgain = waitingForSigner && Boolean(privy?.ready && !privy.authenticated);
   const loginKey = login?.address ? `${login.ecosystem}:${login.address}` : null;
   const loginRestoreKey = login ? `${login.ecosystem}:${login.address ?? ''}` : null;
   const [timedOut, setTimedOut] = useState<string | null>(null);
@@ -303,8 +307,10 @@ export function TopBar({ tab, setTab, pathname, engineering = false, compact = f
   // "Wallet not connected"; a failure offers Try again (no Credentials visit needed).
   // A ready lifecycle whose auto-connect is still connecting is still "setting up" (no brief false "Wallet not connected").
   // The compact approval header never shows or retries the account wallet lifecycle (channels review).
-  const slot = !accounts || compact || restoreKey && timedOut === restoreKey ? 'disconnected' : lifecycle.status === 'ready' && lifecycle.provisioned.length && (build009.busy || jupiter.busy) ? 'initializing'
+  const slot = signInAgain ? 'failed' : !accounts || compact || restoreKey && timedOut === restoreKey ? 'disconnected' : lifecycle.status === 'ready' && lifecycle.provisioned.length && (build009.busy || jupiter.busy) ? 'initializing'
     : walletSlotState(lifecycle, bootstrap.accountPresence?.signedIn ?? null, Boolean(privy && !privy.ready));
+  const failureCode = signInAgain ? 'FLOFI_WALLET_SIGN_IN_REQUIRED' : lifecycle.code ?? null;
+  const retry = signInAgain ? () => window.location.assign(signInHref(window.location.pathname, true)) : lifecycle.retry;
   const fork = info?.available ? info : null;
   const title = active ? `${active.provider?.name ?? 'EVM'} · ${active.address} · ${active.ecosystem === 'evm' ? chainName(active.chainId)
     : active.chainId === 'solana:devnet' ? 'Solana Devnet' : 'Solana'}` : undefined;
@@ -325,7 +331,7 @@ export function TopBar({ tab, setTab, pathname, engineering = false, compact = f
     state: active ? 'connected' : restoring ? 'restoring' : slot,
     active: active ? { ecosystem: active.ecosystem, address: active.address, network: active.ecosystem === 'evm' ? active.chainId ? networkName(active.chainId) : null : 'Solana',
       providerName: active.provider?.name ?? null, providerIcon: active.provider?.icon ?? null } : null,
-    displayedKind: displayedKind === 'solana' ? 'solana' : 'evm', failureCode: lifecycle.code ?? null, retry: lifecycle.retry,
+    displayedKind: displayedKind === 'solana' ? 'solana' : 'evm', failureCode, retry,
     connect: () => void connection.connect(), connectBusy: build009.busy || jupiter.busy, disconnect, disconnectDisabled,
     networkAttention: networkAttention ? { current: networkName(build009.chainId), target: networkName(switchTarget!.hex), switchNetwork: () => void connection.switchNetwork(switchTarget!.chain), busy: build009.busy } : null,
     providerError: walletProviderError ? build009.providerError! : null,
@@ -358,8 +364,9 @@ export function TopBar({ tab, setTab, pathname, engineering = false, compact = f
           {active.chainId && <span className="wallet-network">{' · '}{tr(networkName(active.chainId))}</span>}</span>
           : restoring ? <span className="wallet-connection" role="status">{tr("Restoring wallet…")}</span>
           : slot === 'initializing' ? <span className="wallet-connection" role="status" data-wallet-lifecycle="initializing">{tr("Setting up your wallet…")}</span>
-          : slot === 'failed' ? <><span className="wallet-connection" role="status" data-wallet-lifecycle="failed">{tr(lifecycle.code === 'ACCOUNT_WALLET_LINKED_ELSEWHERE' ? 'That wallet already belongs to another FloFi account. Nothing was merged or moved.' : "Your wallet couldn't be set up.")}</span>
-            {lifecycle.code !== 'ACCOUNT_WALLET_LINKED_ELSEWHERE' && <button type="button" onClick={lifecycle.retry}>{tr(lifecycle.code === 'PRIVY_ACCOUNT_MISMATCH' ? 'Sign in again' : 'Try again')}</button>}
+          : slot === 'failed' ? <><span className="wallet-connection" role="status" data-wallet-lifecycle="failed">{tr(failureCode === 'ACCOUNT_WALLET_LINKED_ELSEWHERE' ? 'That wallet already belongs to another FloFi account. Nothing was merged or moved.'
+              : signInAgain ? 'Sign in again to use your FloFi wallet.' : "Your wallet couldn't be set up.")}</span>
+            {failureCode !== 'ACCOUNT_WALLET_LINKED_ELSEWHERE' && <button type="button" onClick={retry}>{tr(signInAgain || failureCode === 'PRIVY_ACCOUNT_MISMATCH' ? 'Sign in again' : 'Try again')}</button>}
             {/* Any other wallet (MetaMask, Phantom) can still be connected: it does not depend on FloFi's own wallets. */}
             <button type="button" onClick={() => void connection.connect()} disabled={build009.busy || jupiter.busy}>{tr("Connect Wallet")}</button></>
             : <><span className="wallet-connection">{tr(displayedKind === 'solana' ? 'Solana wallet not connected' : 'Wallet not connected')}</span><button type="button" onClick={() => void connection.connect()} disabled={build009.busy || jupiter.busy}>{tr("Connect Wallet")}</button></>}

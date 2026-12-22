@@ -50,3 +50,15 @@ describe('provider credentials never reach the browser', () => {
     expect(source.filter(file => file.path === 'server/coingecko-onchain.ts' && /coinGeckoConfig\(env\)/.test(file.text)).length).toBe(1);
   });
 });
+
+describe('wallet provider calls FloFi never makes', () => {
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P03): Privy's SDKs and API also offer a signature over an opaque hash (the only one its Bitcoin wallets can give),
+  // a signature or a signing key obtained with the person's own session, and the private key itself. Each would sign or reveal without the person seeing what:
+  // blind signing or custody. No module, and no comment, needs to name them.
+  it('names no raw-hash signature, no signing key taken from the person\'s session and no private key export, in the app or the backend', () => {
+    const backend = files(join(SRC, '..', 'backend')).map(path => ({ path: relative(SRC, path), text: readFileSync(path, 'utf8') }));
+    expect(backend.length).toBeGreaterThan(20);
+    const refused = /\b(?:useSignRawHash|signRawHash|rawSign|raw_sign|user_jwts|authenticateWithJwt|useAuthorizationSignature|useGetWalletPrivateKey|exportPrivateKey)\b/;
+    expect([...source, ...backend].filter(file => refused.test(file.text)).map(file => file.path)).toEqual([]);
+  });
+});

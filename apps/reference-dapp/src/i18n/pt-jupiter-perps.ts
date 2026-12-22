@@ -14,8 +14,6 @@ export const portugueseJupiterPerps: Readonly<Record<string, string>> = Object.f
   'Jupiter Perps is reviewed and authorized in the chat.': 'A Jupiter Perps é revisada e autorizada no chat.',
   'Sign the reviewed Jupiter Perps transaction in your wallet.': 'Assine na sua carteira a transação da Jupiter Perps que você revisou.',
   'Wallet execution is unavailable for this workflow.': 'A execução pela carteira não está disponível para este fluxo.',
-  'FloFi Wallet can’t sign Jupiter Perps yet. Use Phantom, Solflare or another Solana wallet for this position.':
-    'A FloFi Wallet ainda não assina a Jupiter Perps. Use a Phantom, a Solflare ou outra carteira Solana nesta posição.',
   // Review rows.
   'Perp market': 'Mercado perpétuo',
   'Position size (estimated)': 'Tamanho da posição (estimado)',

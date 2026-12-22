@@ -6,10 +6,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 
+/** The panel's status poll as it declares it (`useVisiblePoll`: when it reads is that hook's own rule, state/settlement-sync.test.ts). */
+const poll = vi.hoisted(() => ({ input: null as null | { due: boolean; id: string | null; everyMs: number; read(stopped: () => boolean): Promise<void> }, status: vi.fn(async (): Promise<unknown> => { throw new Error('NOT_CALLED_BY_RENDER'); }) }));
+vi.mock('../state/settlement-sync', () => ({ useVisiblePoll: (input: never) => { poll.input = input; } }));
 vi.mock('../app/approve-action', () => {
   const never = async () => { throw new Error('NOT_CALLED_BY_RENDER'); };
   return { authorizeWorkflowRunHandoff: never, cancelWorkflowRunHandoff: never, continueWorkflowRunHandoff: never, resumeWorkflowRunHandoff: never,
-    reviewWorkflowRunAuthorization: never, startWorkflowRunHandoff: never, workflowRunStatusHandoff: never };
+    reviewWorkflowRunAuthorization: never, startWorkflowRunHandoff: never, workflowRunStatusHandoff: poll.status };
 });
 const { WorkflowRunPanel } = await import('./workflow-run-panel');
 const { LocaleProvider } = await import('../i18n/locale');
@@ -32,6 +35,25 @@ function claim(patch: Partial<WorkflowRunClaim['run']>, delegated: { available: 
 }
 const render = (c: WorkflowRunClaim, language: Language = 'EN') => renderToStaticMarkup(<LocaleProvider initialLanguage={language}>
   <WorkflowRunPanel claim={c} approvalId={c.run.approvalId} secret={null} onProposal={vi.fn()} onError={vi.fn()}/></LocaleProvider>);
+
+describe('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): the panel follows the run and never freezes in silence', () => {
+  const followed = (c: WorkflowRunClaim) => { const onProposal = vi.fn(), onError = vi.fn();
+    renderToStaticMarkup(<LocaleProvider initialLanguage="EN"><WorkflowRunPanel claim={c} approvalId={c.run.approvalId} secret={null} onProposal={onProposal} onError={onError}/></LocaleProvider>);
+    return { onProposal, onError, poll: poll.input! }; };
+  it('reads an open run on its cadence, and none that ended', () => {
+    for (const state of ['PENDING', 'RUNNING', 'ATTENTION', 'HALTED']) expect(followed(claim({ state })).poll, state).toMatchObject({ due: true, id: 'apr_' + 'a'.repeat(26), everyMs: 15_000 });
+    for (const state of ['COMPLETED', 'FAILED', 'CANCELLED', 'EXPIRED']) expect(followed(claim({ state })).poll.due, state).toBe(false);
+  });
+  it('shows an answer, asks for the wallet sign-in again once it ended, and stays silent for a read that did not answer', async () => {
+    const panel = followed(claim({ state: 'RUNNING' })), value = { view: {} };
+    poll.status.mockResolvedValueOnce({ ok: true, value }); await panel.poll.read(() => false); expect(panel.onProposal.mock.calls).toEqual([[value]]);
+    for (const code of ['EVM_WALLET_PROOF_REQUIRED', 'SOLANA_WALLET_PROOF_REQUIRED']) { poll.status.mockResolvedValueOnce({ ok: false, code }); await panel.poll.read(() => false); expect(panel.onError).toHaveBeenLastCalledWith(code); }
+    for (const code of ['CLOUD_API_UNAVAILABLE', 'APPROVAL_UNAVAILABLE']) { poll.status.mockResolvedValueOnce({ ok: false, code }); await panel.poll.read(() => false); }
+    expect(panel.onError).toHaveBeenCalledTimes(2);
+    // An answer that arrives after the panel left changes nothing.
+    poll.status.mockResolvedValueOnce({ ok: true, value }); await panel.poll.read(() => true); expect(panel.onProposal).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('BUILD-CHAT-E2E-001 workflow run panel', () => {
   it('offers both modes with their authorization counts before anything is authorized', () => {

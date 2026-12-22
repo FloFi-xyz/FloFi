@@ -23,8 +23,9 @@ import { useProductBootstrap } from './product-bootstrap';
 import { beginWalletSelection, forgetWalletSelection, rememberWalletHint } from '../wallet/wallet-hint';
 import { WALLET_RESTORE_TIMEOUT_MS } from './wallet-restore';
 import { bindFloFiSigning, usesFloFiWallet } from '../wallet/flofi-wallet-channel';
-import { signingContextOf } from '../wallet/flofi-signing';
-import { observeUntilSettled } from '../domain/observation-schedule';
+import { floFiWalletCodeOf, signingContextOf } from '../wallet/flofi-signing';
+import { OBSERVATION_TIMEOUT_MS, observationTransient, observeUntilSettled } from '../domain/observation-schedule';
+import { useRunRecordSync } from './settlement-sync';
 import { createJourney, reportJourney, type Journey } from '../domain/journey-metrics';
 import { deploymentCapability } from './capability-snapshot';
 
@@ -104,7 +105,7 @@ export function JupiterProvider({ children, automationId }: { children: ReactNod
   const journeyRef = useRef<Journey | null>(null);
   // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: the run the page follows by itself (after a refresh or an Execute). A newer simulation or record replaces
   // it, so an older run's observation never overwrites the newer one on the page or in the recovery pointer.
-  const followed = useRef<string | null>(null), mountedRef = useRef(true), followToken = useRef(0), acceptedSinceMount = useRef(false);
+  const followed = useRef<string | null>(null), mountedRef = useRef(true), followToken = useRef(0), acceptedSinceMount = useRef(false), following = useRef(0);
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; followed.current = null; }; }, []);
   const authored = workflow.nodes.map(node => solanaSwapDetails(node)).find(Boolean) ?? null;
   // A Solana liquidity position uses the same wallet session as the swap on its own cluster (Devnet or, BUILD-SOLANA-MAINNET-001, mainnet-beta).
@@ -267,11 +268,17 @@ export function JupiterProvider({ children, automationId }: { children: ReactNod
     // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: the shared schedule (2 s, then backing off for a few minutes); observe is read-only. It stops when the page
     // unmounts, another run becomes the page's run, or a newer loop takes over.
     const active = () => mountedRef.current && followed.current === id && followToken.current === token;
-    await observeUntilSettled(async () => {
-      const observed = await api.observe(id); if (!observed.ok) throw new Error(observed.code);
-      acceptFollowed(observed.value); seen?.(observed.value); return observed.value;
-    }, value => !unresolved(value), { active });
+    following.current++;
+    try {
+      await observeUntilSettled(async () => {
+        const observed = await api.observe(id); if (!observed.ok) throw new Error(observed.code);
+        acceptFollowed(observed.value); seen?.(observed.value); return observed.value;
+      }, value => !unresolved(value), { active, timeoutMs: OBSERVATION_TIMEOUT_MS, transient: observationTransient });
+    } finally { following.current--; }
   }
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): once the page's own follow ended, the durable record the worker keeps settling is re-read until it is final.
+  useRunRecordSync<JupiterRecord>({ record, busy: () => busyRef.current || following.current > 0, epoch: () => operationEpoch.current, visible: () => record?.id ?? null,
+    read: shown => runtimes[networkOfRecord(shown)].status(shown.id), accept: value => { accept(value); if (!unresolved(value)) setError(null); } });
   async function simulate() { await operation(async () => {
     // HOTFIX-WORKFLOW-CONCURRENCY-001: a pending transaction never blocks a new, separate simulation; the earlier run keeps being observed
     // server-side and stays listed in Dashboard.
@@ -325,7 +332,8 @@ export function JupiterProvider({ children, automationId }: { children: ReactNod
       if (journey.has('wallet_open')) { journey.mark('user_decision'); finish(/_WALLET_REJECTED$/.test(failure) ? 'rejected' : 'inconclusive'); }
       const recorded = await api.walletFailure(record.id, { stage: 'SIGN', code: failure, error: bounded(cause) });
       if (recorded.ok) accept(recorded.value);
-      throw new Error(failure, { cause });
+      // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): FloFi Wallet's own reason is shown as it is; the run records this flow's closed wallet code.
+      throw new Error(floFiWalletCodeOf(cause) ?? failure, { cause });
     } finally { setSigning(false); }
     journey.mark('user_decision');
     const submitted = await api.submit(record.id, signed); if (!submitted.ok) { finish('inconclusive'); throw new Error(submitted.code); }

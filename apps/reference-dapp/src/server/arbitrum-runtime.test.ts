@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ARBITRUM_ONE, ARBITRUM_ONE_TRANSFER, ARBITRUM_TOKEN_LIST, catalogAsset, parseArbitrumTokenList, transferL1FeeOracle,
   UNISWAP_V3_ARBITRUM as UNI, type AssetCatalog } from '@defi-workflow-engine/action-registry';
 import { createCatalogSwapNode, createNativeTransferNode, createTokenTransferNode, type CatalogAssetRef, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
-import { decodeNativeSwap, fromHex } from '@defi-workflow-engine/reference-compiler';
+import { decodeNativeSwap, erc4337, fromHex } from '@defi-workflow-engine/reference-compiler';
 import { createFileExecutionStorage } from '@defi-workflow-engine/reference-executor';
 import { createDeploymentFactCache, createPublicTestnetService, onchainSwapDeadline, createDurablePublicTestnetService, NATIVE_ETH, relayedNonceRelease, reviewPublicRun, validatePublicRunLog, type PublicRun } from './public-testnet-service';
 import { createRobinhoodTransferService } from './robinhood-transfer-service';
@@ -474,15 +474,16 @@ describe('BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001 owner account types on the own
     expect(run.quote.ownerReview).toBeDefined();
     expect(run.quote.ownerReview).not.toHaveProperty('delegation');
   });
-  it('a MetaMask Smart Account (EIP-7702 delegated EOA) is simulated, reviewed, executed and reconciled — never refused as a contract', async () => {
-    chain.state.codeOverride.set(owner, '0xef0100' + metaMaskDeleGator.slice(2));
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P08): also the account FloFi itself installs on a FloFi Wallet address for USDC network fees.
+  it.each([['a MetaMask Smart Account', metaMaskDeleGator], ['an address FloFi upgraded (Simple7702Account)', erc4337.SIMPLE_7702_ACCOUNT_V0_8]])('%s (EIP-7702 delegated EOA) is simulated, reviewed, executed and reconciled — never refused as a contract', async (_name, delegate) => {
+    chain.state.codeOverride.set(owner, '0xef0100' + delegate.slice(2));
     const s = swapService(), first = await s.prepare(usdcToEth(), owner), id = first.quote.executionId;
-    expect(first.quote.ownerReview).toMatchObject({ account: owner, step: 'approval', delegation: metaMaskDeleGator });
+    expect(first.quote.ownerReview).toMatchObject({ account: owner, step: 'approval', delegation: delegate });
     s.review(id, first.quote.manifestHash);
     const approve = await s.begin(id, owner);
     s.report(id, approve.attempt.attemptId, { kind: 'HASH', txHash: chain.apply(approve.tx) }); await s.observe(id);
     const next = await s.refresh(id); s.review(id, next.quote.manifestHash);
-    expect(next.quote.ownerReview).toMatchObject({ step: 'swap', delegation: metaMaskDeleGator });
+    expect(next.quote.ownerReview).toMatchObject({ step: 'swap', delegation: delegate });
     const begun = await s.begin(id, owner);
     s.report(id, begun.attempt.attemptId, { kind: 'HASH', txHash: chain.apply(begun.tx) });
     const done = await s.observe(id);

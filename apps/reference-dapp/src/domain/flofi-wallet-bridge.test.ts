@@ -36,8 +36,9 @@ describe('FloFi Wallet and bridges (BUILD-FLOFI-BETA-CRITICAL-RECOVERY-001, inci
       ...routerNetworksOf('mainnet').map(network => network === 'mainnet' ? 'crosschain-router' : `crosschain-router-${network}`)].sort());
     expect(flows.filter(flow => SIGNING_FLOWS[flow as keyof typeof SIGNING_FLOWS].ecosystem === 'solana')).toEqual(['universal-solana-bridge']);
   });
-  it('still names Jupiter Perps, which FloFi Wallet cannot sign', () => {
-    expect(floFiWalletBridgeIssue({ ...base, kind: 'solana-perps', ecosystem: 'solana' })).toBe(FLOFI_WALLET_BRIDGE_ISSUE.perps);
+  it('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P02): Jupiter Perps is signed by FloFi Wallet, so no other wallet is asked for', () => {
+    expect(floFiWalletBridgeIssue({ ...base, kind: 'solana-perps', ecosystem: 'solana' })).toBeNull();
+    expect(SIGNING_FLOWS['jupiter-perps'].ecosystem).toBe('solana');
   });
   it.each([
     ['another wallet signs', { signerIsFloFiWallet: false }],

@@ -27,7 +27,7 @@ import { uniswapPositionBegin, uniswapPositionHandoff, uniswapPositionInvalidate
 import type { UniswapWalletDiagnostic } from '../server/uniswap-liquidity-service';
 import type { UniswapPositionRecord, UniswapPositionRequest } from '../server/uniswap-position-service';
 import { observeWalletNonce, refusalNote, walletNonceRefusal } from '../domain/wallet-nonce';
-import { bindFloFiSigning } from '../wallet/flofi-wallet-channel';
+import { assertFloFiReviewTime, bindFloFiSigning } from '../wallet/flofi-wallet-channel';
 import { floFiRefusalCode, liquiditySigningContext } from '../wallet/flofi-signing';
 import { UNISWAP_POSITION_REFRESH_IN_PLACE, uniswapPositionRunResumable } from '../domain/uniswap-liquidity-continuation';
 import { uniswapPositionRequestOf, uniswapPositionRequestOfMarker, workflowPositionManagement } from '../domain/liquidity-positions';
@@ -36,7 +36,9 @@ import { projectExecutionRecovery, type ExecutionRecovery } from '../domain/exec
 import { projectExecutionStepEvidence } from '../domain/execution-step-evidence';
 import { projectExecutionEvidence } from '../domain/execution-evidence';
 import type { ReviewWallet } from '../domain/review-presentation';
-import { OBSERVATION_TIMEOUT_MS, observeUntilSettled } from '../domain/observation-schedule';
+import { OBSERVATION_TIMEOUT_MS, observationTransient, observeUntilSettled } from '../domain/observation-schedule';
+import { runSyncDue, SETTLING_ATTEMPT_STATES } from '../domain/settlement-sync';
+import { useRunRecordSync } from './settlement-sync';
 import { catalogLiquidity } from './capability-probe';
 
 export const UNISWAP_POSITION_RUN_KEY = 'flofi:uniswap-position:run';
@@ -76,7 +78,7 @@ export function UniswapPositionProvider({ children }: { children: ReactNode }) {
   const stagedRequest = staged ? uniswapPositionRequestOf(staged) : marker ? uniswapPositionRequestOfMarker(marker.management) : null;
   const latest = useRef(workflow); latest.current = workflow;
   const latestWallet = useRef(wallet); latestWallet.current = wallet;
-  const busyRef = useRef(false), operationEpoch = useRef(0);
+  const busyRef = useRef(false), operationEpoch = useRef(0), following = useRef(0);
   // The run currently shown (set with every record the store shows) and whether the provider is mounted: a follow applies only to its own run.
   const shownRun = useRef<string | null>(null), mountedRef = useRef(true);
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
@@ -86,9 +88,11 @@ export function UniswapPositionProvider({ children }: { children: ReactNode }) {
   const engaged = Boolean(staged) || attaches || Boolean(marker);
   const chain = staged?.position.chain ?? (record ? `eip155:${record.review.chainId}` : marker?.chain ?? null);
   const { available, executionEnabled } = (chain ? networks[chain] : undefined) ?? { available: false, executionEnabled: false };
-  function accept(value: UniswapPositionRecord) {
+  /** `reread`: the durable record read again (P11). Without a hash of its own it never erases the one only this browser holds. */
+  function accept(value: UniswapPositionRecord, reread = false) {
     shownRun.current = value.id; setRecord(value);
     const hash = value.attempts.at(-1)?.transactionHash;
+    if (reread && !hash) return;
     try { window.localStorage.setItem(UNISWAP_POSITION_RUN_KEY, JSON.stringify({ id: value.id, ...hash ? { hash } : {} })); } catch { /* The server run remains authoritative. */ }
   }
   useEffect(() => {
@@ -224,6 +228,7 @@ export function UniswapPositionProvider({ children }: { children: ReactNode }) {
     let prepared = false;
     try {
       await validateSession(null);
+      assertFloFiReviewTime(provider, reviewedRecord.review.expiresAt);
       const begun = unwrap(await uniswapPositionBegin(id, session.account, snapshot)); accept(begun.record); prepared = true;
       const tx = begun.transaction;
       // The exact reviewed envelope: network, owner, no value, the reviewed Position Manager and call data, the reviewed gas and fee caps.
@@ -270,19 +275,22 @@ export function UniswapPositionProvider({ children }: { children: ReactNode }) {
     }
     // BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: the shared observation schedule (domain/observation-schedule.ts: about four and a half minutes
     // instead of 20 × 2 s) with the same stopping rule, so a slow confirmation no longer ends in a manual check. Read-only (observe only); a result
-    // is applied only while this run is still the one shown (a newer run is never replaced) and the follow stops on unmount. As before, an
-    // unanswered observation ends it quietly and the manual check stays.
+    // is applied only while this run is still the one shown (a newer run is never replaced) and the follow stops on unmount.
+    // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): a read that did not answer no longer ends it.
     const shown = () => mountedRef.current && shownRun.current === id;
     // A thrown observation (a lost response, a network failure) ends the follow quietly too: the submitted request is never called "not sent"
     // and the manual check stays; each observation is bounded (`OBSERVATION_TIMEOUT_MS`).
+    following.current++;
     await observeUntilSettled(async () => {
-      const observed = await uniswapPositionObserve(id).catch(() => null);
-      if (!observed?.ok) return null;
+      const observed = await uniswapPositionObserve(id); if (!observed.ok) throw new Error(observed.code);
       if (shown()) accept(observed.value);
       return observed.value;
-    }, value => { const last = value?.attempts.at(-1); return !value || !last || !['SUBMITTING', 'SUBMISSION_RESULT_UNKNOWN', 'PENDING'].includes(last.state) || value.verdict !== 'PENDING'; },
-    { active: shown, timeoutMs: OBSERVATION_TIMEOUT_MS }).catch(() => undefined);
+    }, value => value.verdict !== 'PENDING' || !SETTLING_ATTEMPT_STATES.includes(value.attempts.at(-1)?.state ?? ''),
+    { active: shown, timeoutMs: OBSERVATION_TIMEOUT_MS, transient: observationTransient }).catch(() => undefined).finally(() => { following.current--; });
   }
+  // Once the page's own follow ended (or after a reload), the durable record the worker keeps settling is re-read until it is final.
+  useRunRecordSync<UniswapPositionRecord>({ record, busy: () => busyRef.current || following.current > 0, epoch: () => operationEpoch.current, visible: () => shownRun.current,
+    read: shown => uniswapPositionStatus(shown.id), accept: value => { accept(value, true); if (!runSyncDue(value)) setError(null); } });
   return <Context.Provider value={{ available, executionEnabled, record, busy, signing, error, retired, recovered, engaged,
     request: stagedRequest ?? (attaches ? record?.request ?? null : null),
     requoted: requoted && requoted.runId === record?.id ? requoted : null, simulate, refresh, review, execute, observe, switchNetwork }}>

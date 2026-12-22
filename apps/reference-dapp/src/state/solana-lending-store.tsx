@@ -14,7 +14,8 @@ import { lendingProtocolOf, isSolanaLendingProtocol, solanaLendingDetails, solan
 import type { SolanaLendingBegin, SolanaLendingRecord, SolanaLendingWalletDiagnostic } from '../server/solana-lending-service';
 import { bindFloFiSigning } from '../wallet/flofi-wallet-channel';
 import { floFiWalletMessage, signingContextOf } from '../wallet/flofi-signing';
-import { OBSERVATION_TIMEOUT_MS, observeUntilSettled } from '../domain/observation-schedule';
+import { OBSERVATION_TIMEOUT_MS, observationTransient, observeUntilSettled } from '../domain/observation-schedule';
+import { useRunRecordSync } from './settlement-sync';
 import { forgetSolanaLendingMarkets } from './solana-lending-reads';
 import { deploymentCapability } from './capability-snapshot';
 
@@ -161,10 +162,14 @@ export function SolanaLendingProvider({ children }: { children: ReactNode }) {
       const observed = unwrap<SolanaLendingRecord>(await solanaLendingCall(own, 'observe', [id]));
       if (mounted.current) accept(observed);
       return observed;
-    }, value => !solanaLendingUnresolved(value), { active: () => mounted.current && followToken.current === token, timeoutMs: OBSERVATION_TIMEOUT_MS });
+    }, value => !solanaLendingUnresolved(value), { active: () => mounted.current && followToken.current === token, timeoutMs: OBSERVATION_TIMEOUT_MS, transient: observationTransient });
     // The owner's own lending transaction changed its position and the markets: every card read is refreshed (advisory reads only).
     if (outcome.value?.verdict === 'RECONCILED') forgetSolanaLendingMarkets();
   }
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): once the page's own follow ended (or after a reload), the durable record the worker keeps settling is re-read until it is final.
+  useRunRecordSync<SolanaLendingRecord>({ record, busy: () => busyRef.current || signingRef.current, epoch: () => operationEpoch.current, visible: () => record?.id ?? null,
+    read: async shown => { const own = solanaLendingProtocolOfRun(shown.id); return own ? await solanaLendingCall(own, 'status', [shown.id]) as { ok: true; value: SolanaLendingRecord } | { ok: false } : null; },
+    accept: value => { accept(value); if (!solanaLendingUnresolved(value)) { setError(null); if (value.verdict === 'RECONCILED') forgetSolanaLendingMarkets(); } } });
   // A new Simulate ends any older run's follow poll, so its observations never overwrite the new run.
   async function simulate() { ++followToken.current; await operation(async () => {
     // HOTFIX-WORKFLOW-CONCURRENCY-001: a pending transaction never blocks a new, separate simulation; the earlier run keeps being observed server-side.

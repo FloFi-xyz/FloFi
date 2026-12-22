@@ -267,7 +267,8 @@ describe('execution: typed data signed by the owner, relayed once, reconciled fr
     const final = await s.observe(id);
     expect(final.gasless!.at(-1)).toMatchObject({ state: 'FAILED', code, final: true });
     expect(final.outcome).toBeNull();
-    await expect(s.observe(id)).rejects.toThrow('NO_SUBMITTED_ATTEMPT');
+    // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): final for whoever observes next: the same record, never an error a page could not show.
+    expect(await s.observe(id)).toEqual(final);
   });
   it('a reverted settlement is a failure the owner paid nothing for', async () => {
     zx.script.revert = true;

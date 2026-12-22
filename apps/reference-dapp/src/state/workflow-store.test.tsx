@@ -13,14 +13,15 @@ import { editorReducer, initialEditor, type EditorState } from '../domain/editor
 import type { Workflow } from '../domain/initial-workflow';
 import { EDITOR_WORKFLOW_STORAGE_KEY, persistEditor } from '../domain/editor-persistence';
 import { SEQUENCE_RUN_STORAGE_KEY } from '../domain/sequence-restore';
+import { stepNodeKey } from '../domain/workflow-sequence';
 import { ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY as ORCA } from '@defi-workflow-engine/action-registry';
 import type { LiquidityPositionChoice } from '../domain/liquidity-positions';
 import type { LiquidityPositionPoolInput } from '../domain/commands';
 import { STAGED_POSITION_KEY } from './workflow-store';
 import { solanaLendingDetails } from '../domain/solana-lending-authoring';
 
-const universalRecord = vi.hoisted(() => ({ read: async (): Promise<unknown> => ({ ok: false, code: 'WALLET_SESSION_REQUIRED' }) }));
-vi.mock('../app/universal-router-action', () => ({ universalStatus: () => universalRecord.read() }));
+const universalRecord = vi.hoisted((): { read: (run: string) => Promise<unknown> } => ({ read: async () => ({ ok: false, code: 'WALLET_SESSION_REQUIRED' }) }));
+vi.mock('../app/universal-router-action', () => ({ universalStatus: (_ecosystem: string, run: string) => universalRecord.read(run) }));
 const orcaRecord = vi.hoisted(() => ({ read: async (): Promise<unknown> => ({ ok: false, code: 'SOLANA_LIQUIDITY_RUN_NOT_FOUND' }) }));
 vi.mock('../app/solana-mainnet-liquidity-action', async original => ({ ...await original<object>(), solanaMainnetLiquidityStatus: () => orcaRecord.read() }));
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
@@ -233,6 +234,48 @@ describe('BUILD-FLOFI-PRODUCT-FIX-009 (P01): one action that already ran', () =>
     host.unmount(); host = new HookHarness(); render(true); await settle();
     expect(store.state.workflow.workflowId).toBe('workflow-alone-6');
     expect(store.sequenceRestore).toBeNull();
+  });
+});
+
+describe('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): the automatic re-read of a step that may already have run', () => {
+  const settle = async () => { for (let turn = 0; turn < 8; turn++) { await Promise.resolve(); render(true); } };
+  /** The page comes back to the front: the withheld step's record is read once more, without a click. */
+  const reread = async () => { Object.assign(document, { visibilityState: 'visible' }); document.dispatchEvent(new Event('visibilitychange')); await settle(); };
+  const pointer = (workflow: Workflow, index: number, runKey: string) => ({ nodeId: workflow.nodes[index]!.nodeId, node: stepNodeKey(workflow.nodes[index]!), kind: 'universal', runKey, received: null });
+  const open = async (workflow: Workflow, runs: readonly string[]) => {
+    storage.set(SEQUENCE_RUN_STORAGE_KEY + workflow.workflowId, JSON.stringify({ workflowId: workflow.workflowId, completed: runs.map((run, index) => pointer(workflow, index, run)) }));
+    persistEditor({ setItem: (key, value) => storage.set(key, value) }, workflow);
+    render(true); await settle();
+  };
+
+  it('an edit undone after a re-read is still withheld, until its own record proves it', async () => {
+    const workflow = author('workflow-reread-1', 'swap 0.001 ETH to USDC on Base slippage 100 bps');
+    universalRecord.read = async () => ({ ok: true, value: { verdict: 'PENDING', workflow } });
+    await open(workflow, [bridgeRun]);
+    expect(store.sequenceRestore).toMatchObject({ status: 'UNVERIFIED', step: 1 });
+    store.restoreWorkflow(author('workflow-reread-1', 'swap 0.002 ETH to USDC on Base slippage 100 bps') as never); await settle();
+    expect(store.sequenceRestore).toBeNull();
+    await reread();
+    store.restoreWorkflow(workflow as never); await settle();
+    expect(store.sequenceRestore).toMatchObject({ status: 'UNVERIFIED', step: 1, runKey: bridgeRun });
+    universalRecord.read = async () => ({ ok: true, value: { verdict: 'RECONCILED', owner: OWNER, workflow } });
+    await reread();
+    expect(store.sequenceRestore).toMatchObject({ status: 'COMPLETED', runKey: bridgeRun });
+  });
+  it('in a sequence, a step proven meanwhile never releases a later one that was edited', async () => {
+    const sentences = ['swap 0.001 ETH to USDC on Base slippage 100 bps', 'bridge 2 USDC from Base to Arbitrum'], other = 'xuni-' + 'f'.repeat(32);
+    const workflow = author('workflow-reread-2', ...sentences), edited = author('workflow-reread-2', sentences[0]!, 'bridge 3 USDC from Base to Arbitrum');
+    expect(edited.nodes.map(node => node.nodeId)).toEqual(workflow.nodes.map(node => node.nodeId));
+    universalRecord.read = async () => ({ ok: true, value: { verdict: 'PENDING', workflow } });
+    await open(workflow, [bridgeRun, other]);
+    expect(store.sequenceRestore).toMatchObject({ status: 'UNVERIFIED', step: 1 });
+    store.restoreWorkflow(edited as never); await settle();
+    universalRecord.read = async run => ({ ok: true, value: { verdict: run === bridgeRun ? 'RECONCILED' : 'PENDING', owner: OWNER, workflow } });
+    await reread();
+    expect(store.sequence?.completed).toHaveLength(1);
+    store.restoreWorkflow(workflow as never); await settle();
+    expect(store.sequenceRestore).toMatchObject({ status: 'UNVERIFIED', step: 2, runKey: other });
+    expect(JSON.parse(storage.get(SEQUENCE_RUN_STORAGE_KEY + 'workflow-reread-2')!).completed).toHaveLength(2);
   });
 });
 

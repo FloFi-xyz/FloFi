@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccountRole, generateKeyPairSigner, getAddressEncoder, getProgramDerivedAddress, signTransactionMessageWithSigners, address, appendTransactionMessageInstruction, compileTransaction, createNoopSigner, createTransactionMessage, getBase64EncodedWireTransaction,
   pipe, setTransactionMessageFeePayerSigner, setTransactionMessageLifetimeUsingBlockhash, type Instruction } from '@solana/kit';
-import { CLOAK_PROGRAM, CLOAK_RPC_BUDGET_PER_MINUTE, CLOAK_RPC_PASS_READS_PER_MINUTE, cloakRpcParamsAllowed, cloakTransactionAllowed, handleCloakRpc, invokedPrograms, withinBudget, withinPassBudget,
+import { CLOAK_PROGRAM, CLOAK_RPC_BUDGET_PER_MINUTE, CLOAK_RPC_PASS_READS_PER_MINUTE, cloakRpcParamsAllowed, cloakTransactionAllowed, handleCloakRpc, invokedPrograms, presignCloakTransaction, withinBudget, withinPassBudget,
   type CloakRpcDeps } from './cloak-rpc';
 
 const genesis = vi.hoisted(() => vi.fn(async () => '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d'));
@@ -21,22 +21,22 @@ const ALT = 'AddressLookupTab1e1111111111111111111111111', SYSTEM = '11111111111
 const ED25519 = 'Ed25519SigVerify111111111111111111111111111', BUDGET = 'ComputeBudget111111111111111111111111111111';
 const options = { encoding: 'base64' };
 // Offline fixture with an ephemeral unfunded signer and invalid lifetime, never submitted.
-async function lookupFixture(mismatch = false, foreign = false) {
+async function lookupFixture(mismatch = false, foreign = false, { addresses = 4, version = 'legacy' as 'legacy' | 0 } = {}) {
   const payer = await generateKeyPairSigner();
   const programAddress = address(ALT), slot = new Uint8Array(8);
   const [table, bump] = await getProgramDerivedAddress({ programAddress, seeds: [getAddressEncoder().encode(payer.address), slot] });
   const accounts = [{ address: table, role: AccountRole.WRITABLE }, { address: payer.address, role: AccountRole.READONLY_SIGNER },
     { address: payer.address, role: AccountRole.WRITABLE_SIGNER }, { address: address(SYSTEM), role: AccountRole.READONLY }];
-  const create = new Uint8Array(13), extend = new Uint8Array(140);
+  const create = new Uint8Array(13), extend = new Uint8Array(12 + 32 * addresses);
   create[12] = mismatch ? bump ^ 1 : bump;
-  extend[0] = 2; extend[4] = 4;
+  extend[0] = 2; extend[4] = addresses;
   [foreign ? TREE : SYSTEM, 'SysvarS1otHashes111111111111111111111111111', 'Sysvar1nstructions1111111111111111111111111', BUDGET]
     .forEach((key, index) => extend.set(getAddressEncoder().encode(address(key)), 12 + index * 32));
-  const message = pipe(createTransactionMessage({ version: 'legacy' }), m => setTransactionMessageFeePayerSigner(payer, m),
+  const message = pipe(createTransactionMessage({ version }), m => setTransactionMessageFeePayerSigner(payer, m),
     m => setTransactionMessageLifetimeUsingBlockhash({ blockhash: SYSTEM as never, lastValidBlockHeight: 0n }, m),
     m => appendTransactionMessageInstruction({ programAddress, accounts, data: create }, m),
     m => appendTransactionMessageInstruction({ programAddress, accounts, data: extend }, m));
-  return { payer: payer.address, wire: getBase64EncodedWireTransaction(await signTransactionMessageWithSigners(message)) };
+  return { payer: payer.address, wire: getBase64EncodedWireTransaction(await signTransactionMessageWithSigners(message)), unsigned: getBase64EncodedWireTransaction(compileTransaction(message as never)) };
 }
 
 let pass = '';
@@ -216,6 +216,24 @@ describe('Staging Cloak RPC route', () => {
     expect(paused.upstream).not.toHaveBeenCalled();
     expect((await handleCloakRpc(rpc('sendTransaction', [lookup.wire, options]), d)).status).toBe(200);
     expect(upstream).toHaveBeenCalledTimes(1);
+  });
+
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P07): FloFi Wallet signs this table too, so what bounds its cost and its owner is pinned here before any wallet is asked.
+  it('lets a wallet sign only its own unsigned lookup table of at most 20 addresses, and never in place of the deposit', async () => {
+    const { payer, unsigned, wire: signed } = await lookupFixture();
+    const review = { id: 'a'.repeat(32), wallet: payer as string, asset: 'USDC' as const, amount: '1000000', commitment: '1'.repeat(64), expiresAt: Date.now() + 60_000, setup: true as const };
+    const allowed = (wire: string, patch: Partial<typeof review> = {}, lookup = true) => presignCloakTransaction(wire, { ...review, ...patch }, lookup);
+    expect(await allowed(unsigned)).toBe(true);
+    const full = await lookupFixture(false, false, { addresses: 20 });
+    expect(await allowed(full.unsigned, { wallet: full.payer })).toBe(true);
+    for (const other of [await lookupFixture(false, false, { addresses: 21 }), await lookupFixture(false, false, { version: 0 }), await lookupFixture(true), await lookupFixture(false, true)])
+      expect(await allowed(other.unsigned, { wallet: other.payer })).toBe(false);
+    expect(await allowed(signed)).toBe(false);
+    expect(await allowed(unsigned, { wallet: TREE })).toBe(false);
+    expect(await allowed(unsigned, { expiresAt: Date.now() })).toBe(false);
+    expect(await allowed(unsigned, {}, false)).toBe(false);
+    genesis.mockResolvedValueOnce('wrong-cluster');
+    expect(await allowed(unsigned)).toBe(false);
   });
 
   it('reports upstream refusals as codes without the upstream body', async () => {

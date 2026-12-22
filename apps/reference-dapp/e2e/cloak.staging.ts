@@ -12,7 +12,8 @@ import { request as httpRequest } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { createMockedSolanaWallet } from '@defi-workflow-engine/reference-compiler';
 import * as sdk from '@cloak.dev/sdk';
-import { answeredProductTour, browserWallet, signInMethod, E2E_APP_ORIGIN, E2E_CLOAK_PORT, E2E_CLOAK_ORIGIN as ORIGIN } from './app-origin';
+import { addStep, answeredProductTour, browserWallet, revealCanvas, signInMethod, E2E_APP_ORIGIN, E2E_CLOAK_PORT, E2E_CLOAK_ORIGIN as ORIGIN } from './app-origin';
+import { chooseActionNetwork } from './build-entry-navigation';
 import { chooseWallet } from './fixtures';
 import { createDatabase, ensureTenant } from '@defi-workflow-engine/cloud-runtime';
 import { sealAccountSession, ACCOUNT_SESSION_COOKIE, ACCOUNT_REAUTH_SECONDS } from '../src/accounts/account-session';
@@ -740,15 +741,15 @@ test('Access and chat: the privacy icon guides a wallet-less visit, and "adicion
 // The Privy stand-in can only run on a loopback host, which the pinned SDK refuses for recovery.
 // Exercise the managed-wallet side here and call this build's actual review actions with the browser's
 // authenticated cookies. No production hook, proof, transaction signatures or network activity.
-test('FloFi Wallet: managed account confirmation, deposit review binding and refusal before signing', async ({ page }) => {
+async function managedAccount(page: Page, google: string) {
   const ctx = page.context();
   await ctx.route('**/*', route => new URL(route.request().url()).origin === MANAGED_ORIGIN ? route.continue() : route.abort('blockedbyclient'));
   await ctx.routeWebSocket('**', socket => { void socket.close(); });
   const prompts = await managedDriver(page, MANAGED_ORIGIN);
-  await ctx.addInitScript(() => {
-    Object.assign(window, { __FLOFI_PRIVY_E2E_IDENTITY__: { google: 'e2e-cloak-depositor' } });
+  await ctx.addInitScript(google => {
+    Object.assign(window, { __FLOFI_PRIVY_E2E_IDENTITY__: { google } });
     localStorage.setItem('flofi.language', 'EN');
-  });
+  }, google);
   await page.goto(MANAGED_ORIGIN + '/login');
   await (await signInMethod(page, 'Google')).click();
   await expect(page).toHaveURL(/\/(app|onboarding\/wallets)$/);
@@ -759,26 +760,79 @@ test('FloFi Wallet: managed account confirmation, deposit review binding and ref
   await expect.poll(async () => await owner.count() > 0 || await create.isEnabled()).toBe(true);
   if (!await owner.count()) await create.click();
   await expect(owner).toBeVisible();
-  const wallet = (await owner.getAttribute('data-wallet-address'))!;
+  return { prompts, wallet: (await owner.getAttribute('data-wallet-address'))! };
+}
+test('FloFi Wallet: managed account confirmation, deposit review binding and refusal before signing', async ({ page }) => {
+  const { prompts, wallet } = await managedAccount(page, 'e2e-cloak-depositor');
   await page.goto(MANAGED_ORIGIN + '/app/dashboard');
   const manifest: { node: Record<string, { exportedName: string }> } = JSON.parse(await readFile(new URL('../.next/server/server-reference-manifest.json', import.meta.url), 'utf8'));
   const action = (name: string) => Object.keys(manifest.node).find(key => manifest.node[key]!.exportedName === name)!;
-  const result = await page.evaluate(async ({ wallet, review, gate, other }) => {
+  const result = await page.evaluate(async ({ wallet, review, gate, setup, other }) => {
     const call = async (id: string, args: unknown[]) => {
       const response = await fetch(location.pathname, { method: 'POST', headers: { accept: 'text/x-component', 'next-action': id }, body: JSON.stringify(args) });
       if (!response.ok) throw Error('REVIEW_ACTION_UNAVAILABLE');
       const body = await response.text();
-      const value = body.match(/^1:("[a-f0-9]{64}"|null)$/m);
+      const value = body.match(/^1:("[a-f0-9]{64}"|null|\{"ok":false,"code":"[A-Z_]+"\})$/m);
       if (!value) throw Error('UNEXPECTED_REVIEW_RESPONSE');
-      return JSON.parse(value[1]!) as string | null;
+      return JSON.parse(value[1]!) as unknown;
     };
     const plan = { id: 'b'.repeat(32), wallet, asset: 'SOL', amount: '10000000', commitment: '1'.repeat(64), feeLimit: '1200000', expiresAt: Date.now() + 60_000 };
     const receipt = await call(review, [plan]);
-    return { reviewed: !!receipt, otherWallet: await call(review, [{ ...plan, wallet: other }]),
-      badWire: await call(gate, [plan, receipt, 'AA==']), changed: await call(gate, [{ ...plan, amount: '20000000' }, receipt, 'AA==']) };
-  }, { wallet, review: action('floFiDepositReview'), gate: action('floFiDepositSigningGate'), other: createMockedSolanaWallet().owner });
-  expect(result).toEqual({ reviewed: true, otherWallet: null, badWire: null, changed: null });
+    return { reviewed: typeof receipt === 'string', otherWallet: await call(review, [{ ...plan, wallet: other }]), countedForSol: await call(review, [{ ...plan, setup: true }]),
+      badWire: await call(gate, [plan, receipt, 'AA==']), changed: await call(gate, [{ ...plan, amount: '20000000' }, receipt, 'AA==']), table: await call(setup, [plan, receipt, 'AA==']) };
+  }, { wallet, review: action('floFiDepositReview'), gate: action('floFiDepositSigningGate'), setup: action('floFiDepositSetupGate'), other: createMockedSolanaWallet().owner });
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P07): each refusal names its fixed code, and a SOL deposit never has a lookup table to sign.
+  const refused = (code: string) => ({ ok: false, code });
+  expect(result).toEqual({ reviewed: true, otherWallet: null, countedForSol: null, badWire: refused('CLOAK_WALLET_DEPOSIT_UNSUPPORTED'), changed: refused('CLOAK_REVIEW_CHANGED'),
+    table: refused('CLOAK_LOOKUP_TABLE_REQUIRED') });
   expect(prompts()).toBe(0);
+});
+
+/**
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P07): "Send privately" on the public Send card was a native modal, which covers every other window of the page: FloFi Wallet's
+ * confirmation opened under it, where nobody could press it. The stand-in's window is an ordinary element of the page, as Privy's is, so it is covered the same way.
+ * The balance read that follows an unlock cannot run on this loopback origin (the SDK refuses it), so the journey ends once the account is unlocked.
+ */
+test('FloFi Wallet: the private send card keeps the confirmation in reach on desktop and phone, and gives the Canvas back', async ({ page }) => {
+  const { prompts } = await managedAccount(page, 'e2e-cloak-sender');
+  await page.goto(MANAGED_ORIGIN + '/app');
+  await revealCanvas(page);
+  await addStep(page, 'Send');
+  const send = page.locator('.build-flow-surface .composer-card').last();
+  await send.getByRole('button', { name: 'Select source token', exact: true }).click();
+  await chooseActionNetwork(page, 'Solana');
+  await page.getByRole('dialog', { name: 'Select a token', exact: true }).getByRole('button', { name: 'Hide token picker', exact: true }).click();
+  const opener = send.getByRole('button', { name: 'Send privately', exact: true }), app = page.locator('#appv2-main');
+  const card = page.getByRole('dialog', { name: 'Send privately', exact: true }), confirmation = page.getByRole('dialog', { name: 'Privy confirmation (MOCKED)', exact: true });
+  const unlock = card.getByRole('button', { name: 'Unlock private account', exact: true });
+  for (const [layout, width, height] of [['desktop', 1280, 800], ['phone', 390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    await opener.click();
+    await unlock.click();
+    await expect(confirmation).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath(`private-send-confirmation-${layout}.png`), animations: 'disabled' });
+    await confirmation.getByRole('button', { name: 'Cancel' }).click();
+    await expect(card.getByRole('alert')).toContainText("Signature declined. Try again whenever you're ready.");
+    // The confirmation took the focus with it. The Canvas behind stays out of reach and hears no key, and one Escape closes the card, back where it was opened.
+    await expect(app).toHaveAttribute('inert', '');
+    await page.keyboard.press('Delete');
+    await expect(opener).toBeAttached();
+    await page.keyboard.press('Escape');
+    await expect(card).toHaveCount(0);
+    await expect(app).not.toHaveAttribute('inert');
+    await expect(opener).toBeFocused();
+  }
+  expect(prompts()).toBe(0);
+  await opener.click();
+  await unlock.click();
+  for (const signed of [1, 2]) {
+    await confirmation.getByRole('button', { name: 'Approve' }).click();
+    await expect.poll(prompts).toBe(signed);
+  }
+  await expect(card.getByRole('button', { name: 'Lock', exact: true })).toBeVisible();
+  await card.getByRole('button', { name: 'Back to public card', exact: true }).click();
+  await expect(card).toHaveCount(0);
+  await expect(opener).toBeFocused();
 });
 
 async function privateCommand(page: Page, name: string) {

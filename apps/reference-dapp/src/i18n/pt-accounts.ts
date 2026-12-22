@@ -191,8 +191,8 @@ export const portugueseAccounts: Readonly<Record<string, string>> = {
   'FloFi Wallet needs to open to sign FloFi\'s sign-in message.': 'A FloFi Wallet precisa abrir para assinar a mensagem de login do FloFi.',
   'FloFi Wallet needs to open to continue.': 'A FloFi Wallet precisa abrir para continuar.',
   'Authorize opens FloFi Wallet, where you confirm the exact transaction.': 'Autorizar abre a FloFi Wallet, onde você confirma a transação exata.',
-  'Your FloFi account wallet. You confirm every signature in the FloFi Wallet window.':
-    'A carteira da sua conta FloFi. Você confirma cada assinatura na janela da FloFi Wallet.',
+  'Your FloFi account wallet. You confirm each request on its own screen before it is signed.':
+    'A carteira da sua conta FloFi. Você confirma cada pedido na tela dela antes de assinar.',
   // FloFi Wallet product-side codes (src/wallet/flofi-signing.ts FLOFI_WALLET_MESSAGES)
   'FloFi Wallet is not open. Choose Continue in FloFi Wallet.':
     'A FloFi Wallet não está aberta. Escolha Continuar na FloFi Wallet.',
@@ -212,8 +212,8 @@ export const portugueseAccounts: Readonly<Record<string, string>> = {
     'A FloFi Wallet não encontrou uma estratégia revisada na FloFi que corresponda a este pedido; nada foi assinado.',
   'FloFi Wallet can\'t sign this action yet — use MetaMask, Phantom or Solflare.':
     'A FloFi Wallet ainda não pode assinar esta ação — use MetaMask, Phantom ou Solflare.',
-  'This Review has expired. Simulate again before you sign.':
-    'Esta revisão expirou. Simule de novo antes de assinar.',
+  'This Review has expired, so nothing was sent. Simulate again before you sign.':
+    'Esta revisão expirou, então nada foi enviado. Simule de novo antes de assinar.',
   'FloFi Wallet could not load the Review right now. Nothing was signed. Try again shortly.':
     'A FloFi Wallet não conseguiu carregar a revisão agora. Nada foi assinado. Tente em instantes.',
   'FloFi Wallet signs only actions you reviewed and authorized in FloFi.':

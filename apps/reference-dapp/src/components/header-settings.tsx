@@ -58,8 +58,10 @@ export function HeaderSettings({ onDisconnect, disconnectDisabled, onSupport, sh
   // BUILD-FLOFI-AUTH-WALLETS-001: the FloFi account entry, only where this deployment offers accounts — never inside the embedded MCP approval
   // (signing in there would navigate away from it). BUILD-FLOFI-UX-FIX-003: its row is part of the menu from the first open (a quiet placeholder
   // until the shared, prefetched presence arrives), so the menu never changes rows or size while it is open.
-  const privy = useFloFiPrivy(), approval = usePathname() === '/mcp/approve';
+  const privy = useFloFiPrivy(), pathname = usePathname(), approval = pathname === '/mcp/approve';
   const offered = useAccountsOffered() && !approval;
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P09): from /approve, "Sign in" comes back to the proposal, which this tab keeps (approval-handoff.tsx).
+  const signIn = pathname === '/approve' ? '/login?returnTo=%2Fapprove' : '/login';
   // BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001: the product page states the verified presence with its first HTML (`accountPresence`), so
   // My Account is shown at once; elsewhere (or when it was not known) it is read as before, outside the Server Action queue.
   const { presence, prefetch } = useAccountPresence(offered, useProductBootstrap().accountPresence ?? null);
@@ -134,7 +136,7 @@ export function HeaderSettings({ onDisconnect, disconnectDisabled, onSupport, sh
         </span> : presence.signedIn ? <>
         <Link href="/app/credentials" className="header-settings-action" onClick={() => setOpen(false)}>
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span>{tr("My account")}</span>
-        </Link></> : /* A full page load: sign-in runs under its own nonce policy (src/accounts/account-csp.ts), never this page's. */ <a href="/login" className="header-settings-action" onClick={() => setOpen(false)}>
+        </Link></> : /* A full page load: sign-in runs under its own nonce policy (src/accounts/account-csp.ts), never this page's. */ <a href={signIn} className="header-settings-action" onClick={() => setOpen(false)}>
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span>{tr("Sign in")}</span>
         </a>)}
       {privacy && <Link href="/app/privacy" className="header-settings-action" onClick={() => setOpen(false)}>

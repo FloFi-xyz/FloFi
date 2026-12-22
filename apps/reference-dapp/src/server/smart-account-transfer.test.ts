@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ARBITRUM_ONE, catalogAsset, parseArbitrumTokenList, UNISWAP_V3_ARBITRUM as UNI, type AssetCatalog } from '@defi-workflow-engine/action-registry';
 import { createNativeTransferNode, createTokenTransferNode, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
-import { erc7710, VERIFIED_EIP7702_DELEGATES } from '@defi-workflow-engine/reference-compiler';
+import { erc4337, erc7710, VERIFIED_EIP7702_DELEGATES } from '@defi-workflow-engine/reference-compiler';
 import { createRobinhoodTransferService, relayedTransferNonceRelease, type TransferRecord } from './robinhood-transfer-service';
 import { createRobinhoodMockChain, MOCK_DELEGATOR_IMPL, MOCK_DELEGATION_MANAGER } from './robinhood-mainnet.test-harness';
 
@@ -55,7 +55,7 @@ afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, f
 
 describe('BUILD-FLOFI-7702-TRANSFER-001 owner account classification at Simulate and Review', () => {
   it('the harness plays the reviewed MetaMask Delegation Framework v1.3.0 contracts', () => {
-    expect(VERIFIED_EIP7702_DELEGATES).toEqual([MOCK_DELEGATOR_IMPL]);
+    expect(VERIFIED_EIP7702_DELEGATES).toEqual([MOCK_DELEGATOR_IMPL, erc4337.SIMPLE_7702_ACCOUNT_V0_8]);
     expect(erc7710.DELEGATION_FRAMEWORK_V1_3.delegationManager).toBe(MOCK_DELEGATION_MANAGER);
   });
   it.each([['ERC-20', token], ['native', native]] as const)('a standard EOA keeps its exact %s Review (no owner delegation field)', async (_, make) => {
@@ -116,6 +116,23 @@ describe('BUILD-FLOFI-7702-TRANSFER-001 owner account classification at Simulate
     chain.state.codeOverride.delete(owner);
     await expect(s.handoff(run.id)).rejects.toThrow('TRANSFER_OWNER_ACCOUNT_CHANGED_REVIEW_REQUIRED');
     expect((await s.load(run.id)).attempt?.state).toBe('PREPARED');
+  });
+});
+
+describe('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P08): an address FloFi upgraded to pay a network fee in USDC keeps transferring', () => {
+  it.each([['ERC-20', token], ['native', native], ['native self-transfer', () => native('10000000000000000', 'CONNECTED_OWNER')]] as const)('%s: an ordinary transaction of the same key, reconciled and named for what the account is', async (_name, make) => {
+    chain.state.codeOverride.set(owner, '0xef0100' + erc4337.SIMPLE_7702_ACCOUNT_V0_8.slice(2));
+    const path = dir(), s = service(path), { id, run, transaction } = await prepared(s, make());
+    expect(run.review.state.ownerDelegation).toBe(erc4337.SIMPLE_7702_ACCOUNT_V0_8); expect(transaction.from).toBe(owner);
+    await s.report(id, { kind: 'HASH', hash: chain.apply(transaction) }); chain.mine(2);
+    const done = await service(path).observe(id);
+    expect(done).toMatchObject({ verdict: 'RECONCILED', error: null }); expect(done.observations.at(-1)!.facts).toMatchObject({ ownerDelegation: erc4337.SIMPLE_7702_ACCOUNT_V0_8, nonceBefore: '0', nonceAfter: '1' });
+    expect(limitations(done)).toContain('The owner is a smart account: an EIP-7702 delegation to the reviewed Simple7702Account ' + erc4337.SIMPLE_7702_ACCOUNT_V0_8); expect(limitations(done)).not.toContain('MetaMask');
+  });
+  it('the account changing after Review still needs a new Review, from FloFi\'s upgrade too', async () => {
+    const s = service(), w = token(), run = await s.simulate(w, owner); await s.review(run.id, run.review.commitment, w);
+    chain.state.codeOverride.set(owner, '0xef0100' + erc4337.SIMPLE_7702_ACCOUNT_V0_8.slice(2));
+    await expect(s.begin(run.id, owner, w)).rejects.toThrow('TRANSFER_OWNER_ACCOUNT_CHANGED_REVIEW_REQUIRED');
   });
 });
 

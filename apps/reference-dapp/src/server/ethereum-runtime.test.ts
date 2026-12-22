@@ -33,9 +33,9 @@ function swapService(options: { enabled?: boolean; path?: string; load?: () => P
   return createPublicTestnetService({ rpc: async () => { throw Error('NO_FALLBACK'); }, rpcs: { [chainId]: chain.rpc }, idPrefix: 'ets',
     journalDir: options.path ?? dir(), now: () => new Date(now), catalog: mockCatalogRuntime(options.load ?? catalog, options.enabled ?? true) });
 }
-function transferService(options: { enabled?: boolean; path?: string; load?: () => Promise<AssetCatalog> } = {}) {
+function transferService(options: { enabled?: boolean; path?: string; load?: () => Promise<AssetCatalog>; provenance?: 'PUBLIC_MAINNET' } = {}) {
   return createRobinhoodTransferService({ rpcs: { [chainId]: chain.rpc }, idPrefix: 'ett', journalDir: options.path ?? dir(), now: () => now,
-    provenance: 'MOCKED', catalogFor: options.load ?? (async () => catalog), executionEnabled: options.enabled ?? true });
+    provenance: options.provenance ?? 'MOCKED', catalogFor: options.load ?? (async () => catalog), executionEnabled: options.enabled ?? true });
 }
 beforeEach(() => {
   now = Date.parse('2026-10-11T22:06:20Z'); catalog = parseEthereumTokenList(bytes, new Date(now).toISOString());
@@ -428,6 +428,13 @@ describe('Ethereum native and ERC20 transfers', () => {
     expect(done.evidence?.bundle.reconciliation.limitations.join('\n')).not.toContain('Robinhood');
     expect(chain.state.allowances.size).toBe(0);
     expect(transferL1FeeOracle(ETHEREUM_MAINNET_TRANSFER)).toBeNull();
+  });
+  it.each(['native', 'token'] as const)('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P08): a %s run of the live deployment (public mainnet provenance) is stored, reviewed and prepared', async kind => {
+    // Only MOCKED runs were tested before, and every live one was refused as a corrupt record at Simulate. Nothing is sent or reconciled here.
+    const s = transferService({ provenance: 'PUBLIC_MAINNET' }), w = kind === 'native' ? native() : token(), run = await s.simulate(w, owner);
+    expect(run).toMatchObject({ id: expect.stringMatching(/^ett-/), provenance: 'PUBLIC_MAINNET', review: { chain: chainId } });
+    await s.review(run.id, run.review.commitment, w); expect((await s.begin(run.id, owner, w)).transaction.chainId).toBe('0x1');
+    expect(await s.load(run.id)).toMatchObject({ provenance: 'PUBLIC_MAINNET', attempt: { state: 'PREPARED' } });
   });
   it.each(['native', 'token'] as const)('refuses %s owner execution with gate off', async kind => {
     const s = transferService({ enabled: false }), w = kind === 'native' ? native() : token(), run = await s.simulate(w, owner);

@@ -21,12 +21,24 @@ export type SettlementRecord = {
   readonly owner?: string;
   /** Router records mark each side `safe` once its block is final; universal records mark each side `final`. */
   readonly source: object | null; readonly destination: object | null;
+  /** The run's own wallet requests (approval, unwrap, deposit), in order. */
+  readonly attempts?: readonly { readonly state: string }[];
 };
+/** The states in which a submitted wallet request still settles without its owner: the durable worker keeps observing exactly these. */
+export const SETTLING_ATTEMPT_STATES: readonly string[] = ['SUBMITTING', 'SUBMISSION_RESULT_UNKNOWN', 'PENDING'];
+/** How far one wallet request has come: prepared, handed to the wallet, submitted (whatever is known of it), final. */
+const attemptRank = (state: string | undefined): number => state === undefined ? -1 : state === 'PREPARED' ? 0 : state === 'SUBMITTING' ? 1 : SETTLING_ATTEMPT_STATES.includes(state) ? 2 : 3;
+/** Whether `after` can follow `before` (the same append-only attempts): never fewer, and the last shared one never moves back. */
+const attemptsForward = (before: readonly { readonly state: string }[], after: readonly { readonly state: string }[]): boolean => after.length >= before.length
+  && (after.length > before.length || attemptRank(after.at(-1)?.state) >= attemptRank(before.at(-1)?.state));
 const flag = (side: object | null, name: 'safe' | 'final'): boolean => Boolean(side && (side as Record<string, unknown>)[name] === true);
 
-/** Whether the run is settling: its durable record can still change without any owner action. */
+/**
+ * Whether the run is settling: its durable record can still change without any owner action. BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): also while a
+ * wallet request of its own (an approval, an unwrap, the deposit) was submitted and has no final result: the page's follow is bounded, the worker's is not.
+ */
 export function settlementSyncDue(record: SettlementRecord | null | undefined): boolean {
-  return Boolean(record && record.verdict === 'PENDING' && SETTLING_PHASES.includes(record.phase));
+  return Boolean(record && record.verdict === 'PENDING' && (SETTLING_PHASES.includes(record.phase) || SETTLING_ATTEMPT_STATES.includes(record.attempts?.at(-1)?.state ?? '')));
 }
 
 /**
@@ -53,5 +65,23 @@ export function adoptSettlementRead(shown: SettlementRecord | null | undefined, 
   if (shown.owner !== undefined && incoming.owner !== undefined && shown.owner.toLowerCase() !== incoming.owner.toLowerCase()) return false;
   if (incoming.verdict !== 'PENDING') return true;
   const before = progress(shown), after = progress(incoming);
-  return after.every((value, index) => value >= before[index]!);
+  return after.every((value, index) => value >= before[index]!) && attemptsForward(shown.attempts ?? [], incoming.attempts ?? []);
+}
+
+/**
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): the fields every single-network run shares (swaps on Solana, transfers, lending, liquidity, perpetuals):
+ * one or several wallet requests, an append-only journal and append-only observations where the record keeps them, and a verdict.
+ */
+export type RunRecord = { readonly id: string; readonly verdict: string; readonly notSubmitted?: boolean; readonly attempt?: { readonly state: string } | null;
+  readonly attempts?: readonly { readonly state: string }[]; readonly journal?: { readonly entries: readonly unknown[] }; readonly observations?: readonly unknown[] };
+const attemptsOf = (record: RunRecord) => record.attempts ?? (record.attempt ? [record.attempt] : []);
+/** Whether a submitted request of the run has no final result yet: only then can its durable record change without its owner. */
+export function runSyncDue(record: RunRecord | null | undefined): boolean {
+  return Boolean(record && record.verdict === 'PENDING' && !record.notSubmitted && attemptsOf(record).some(attempt => SETTLING_ATTEMPT_STATES.includes(attempt.state)));
+}
+/** Whether a durable read (possibly answered late) may replace the run shown: the same run, still unsettled, and never an older record of it. */
+export function adoptRunRead(shown: RunRecord | null | undefined, incoming: RunRecord): boolean {
+  if (!shown || shown.id !== incoming.id || !runSyncDue(shown)) return false;
+  return (incoming.journal?.entries.length ?? 0) >= (shown.journal?.entries.length ?? 0) && (incoming.observations?.length ?? 0) >= (shown.observations?.length ?? 0)
+    && attemptsForward(attemptsOf(shown), attemptsOf(incoming));
 }

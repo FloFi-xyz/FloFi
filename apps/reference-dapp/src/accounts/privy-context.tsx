@@ -8,6 +8,7 @@
  */
 import { createContext, useContext, useEffect } from 'react';
 import type { WalletEcosystem } from '../wallet/wallet-registry';
+import { usesFloFiWallet } from '../wallet/flofi-wallet-channel';
 
 export type PrivyEmbedded = { readonly ecosystem: WalletEcosystem; readonly address: string; readonly imported: boolean };
 /** Display metadata only. An SDK connection does not establish a FloFi execution session. */
@@ -123,9 +124,20 @@ export function privyCanSign(state: PrivySigningReadiness, ecosystem: WalletEcos
 
 /** Why this page cannot sign with `address` now: not one of the person's Privy wallets here, or Privy has not finished loading it. */
 export function floFiPrivyWalletIssue(privy: FloFiPrivy | null, ecosystem: WalletEcosystem, address: string): string {
-  if (!privy?.ready || !privy.authenticated) return 'FLOFI_WALLET_SIGN_IN_REQUIRED';
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): FloFi Wallet connects before Privy has loaded; a signed-in person was told to sign in again.
+  if (privy && !privy.ready) return 'FLOFI_WALLET_NOT_READY';
+  if (!privy?.authenticated) return 'FLOFI_WALLET_SIGN_IN_REQUIRED';
   const listed = privy.embedded.some(wallet => wallet.ecosystem === ecosystem && wallet.address === (ecosystem === 'evm' ? address.toLowerCase() : address));
   return listed ? 'FLOFI_WALLET_NOT_READY' : 'FLOFI_WALLET_ACCOUNT_MISMATCH';
+}
+
+/**
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): why FloFi Wallet cannot be asked to sign with `address` right now, or null (null for every other wallet). A flow reads it before it
+ * creates a run or prepares a group, never after.
+ */
+export function floFiSignerIssue(ecosystem: WalletEcosystem, address: string | null | undefined): string | null {
+  if (!address || !usesFloFiWallet(address) || current?.canSign(ecosystem, address)) return null;
+  return floFiPrivyWalletIssue(current, ecosystem, address);
 }
 
 /**
@@ -173,6 +185,10 @@ export function privyErrorCode(cause: unknown, fallback = 'PRIVY_REQUEST_FAILED'
   const code = cause instanceof Error || (cause && typeof cause === 'object') ? (cause as { privyErrorCode?: unknown }).privyErrorCode : cause;
   if (code === 'linked_to_another_user' || code === 'account_transfer_required') return 'FLOFI_SIGN_IN_METHOD_HELD_ELSEWHERE';
   if (code === 'cannot_link_more_of_type') return 'FLOFI_SIGN_IN_METHOD_ALREADY_LINKED';
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P05): Privy 3.51.0 wraps every failure of its Solana transaction screen, the person's own cancel included. Only that exact
+  // sentence proves a cancel (the screen then holds no signature); every other wrapped failure may have signed and stays unknown.
+  if (code === 'transaction_failure' && cause instanceof Error && cause.cause instanceof Error
+    && /^User exited the modal before submitting the transaction\.?$/.test(cause.cause.message)) return 'PRIVY_USER_CANCELLED';
   const text = cause instanceof Error ? `${cause.message} ${(cause as { privyErrorCode?: string }).privyErrorCode ?? ''}` : typeof cause === 'string' ? cause : '';
   if (/^[A-Z][A-Z0-9_]{2,80}$/.test(text.trim())) return text.trim();
   if (/linked_to_another_user|account_transfer_required/.test(text)) return 'FLOFI_SIGN_IN_METHOD_HELD_ELSEWHERE';

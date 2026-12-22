@@ -70,7 +70,11 @@ export function evmWalletKind(): 'INJECTED' | 'FLOFI_WALLET' | null {
 }
 /** How long the Review waits for a wallet's EIP-5792 capabilities before treating them as unknown. */
 export const CAPABILITIES_TIMEOUT_MS = 5_000;
-export async function walletProfile(evmAddress: string | null, chains: readonly string[], withSolana: boolean): Promise<WalletProfile> {
+/**
+ * `solanaWallet`: the connected Solana wallet's name. BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P09): FloFi connects the account's own wallet without recording it as the person's
+ * choice, so the remembered name alone made that wallet unknown and its Batch Payment refused.
+ */
+export async function walletProfile(evmAddress: string | null, chains: readonly string[], withSolana: boolean, solanaWallet: string | null = walletPreference().solana): Promise<WalletProfile> {
   let eip155: WalletProfile['eip155'] | null = null, solana: WalletProfile['solana'] | null = null;
   if (evmAddress) {
     const provider = chosenEvmProvider() ?? injected();
@@ -93,7 +97,7 @@ export async function walletProfile(evmAddress: string | null, chains: readonly 
     eip155 = { wallet: flofi ? 'FLOFI_WALLET' : 'INJECTED', atomic, typedData: true };
   }
   if (withSolana) {
-    const chosen = walletPreference().solana;
+    const chosen = solanaWallet;
     // An account with several FloFi Solana addresses names each entry "FloFi Wallet <address>": the same wallet, with the same capabilities.
     const flofi = isFloFiSolanaWalletName(chosen);
     solana = { wallet: flofi ? 'FLOFI_WALLET' : 'WALLET_STANDARD', signMultiple: !flofi && Boolean(chosen), nonceAccounts: 0 };
@@ -385,8 +389,8 @@ export const entryPointOfGroup = (gasPayment: { readonly entryPoint?: string } |
  * The owner signs every transaction of a Solana group in one wallet request. FloFi Wallet signs one transaction per request, so it is only ever handed
  * a group that is one transaction (a Batch Payment), bound to its workflow run `runId` (its server gate compares the exact bytes with the group's).
  */
-export async function signSolanaGroup(address: string, unsignedTransactions: readonly string[], runId?: string): Promise<string[]> {
-  const chosen = walletPreference().solana ?? fail('SOLANA_WALLET_SESSION_REQUIRED');
+export async function signSolanaGroup(address: string, unsignedTransactions: readonly string[], runId?: string, solanaWallet: string | null = walletPreference().solana): Promise<string[]> {
+  const chosen = solanaWallet ?? fail('SOLANA_WALLET_SESSION_REQUIRED');
   const session = await connectSolanaWallet(chosen, 'solana:mainnet', 'USER_FUNDED');
   if (session.account.address !== address) fail('SOLANA_WALLET_SESSION_REQUIRED');
   bindFloFiSigning(session.wallet, runId ? solanaBatchSigningContext(runId) : null);

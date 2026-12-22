@@ -20,7 +20,7 @@
  * through relays that do not use its nonce, so when the block's balance changes are not exactly this transfer's the proof is the transaction and
  * receipt (`reconciliationScope: 'TRANSACTION'`). A standard account (EOA) is reconciled exactly as before.
  */
-import { erc7710, rpcRecord, rpcHash, supplyHex, supplyHash, supplyArtifactHash, nativeTransferProfile,
+import { EIP7702_DELEGATE_NAMES, erc7710, rpcRecord, rpcHash, supplyHex, supplyHash, supplyArtifactHash, nativeTransferProfile,
   type NativeTransferReview, type TransferRpc } from '@defi-workflow-engine/reference-compiler';
 import { transferL1FeeOracle } from '@defi-workflow-engine/action-registry';
 import { hashJournalBytes, type EvidenceBundle, type ExecutionJournal } from '@defi-workflow-engine/workflow-contracts';
@@ -288,9 +288,9 @@ export function buildNativeTransferEvidence(input: { id: string; review: NativeT
  */
 function delegatedLimitations(review: NativeTransferReview, facts: NonNullable<TransferObservation['facts']>, profile: ReturnType<typeof nativeTransferProfile>): string[] {
   const relayed = facts.submission === 'RELAYED', blockLevel = facts.reconciliationScope !== 'TRANSACTION', opStack = transferL1FeeOracle(profile) !== null;
-  const self = review.recipient === review.account;
+  const self = review.recipient === review.account, named = EIP7702_DELEGATE_NAMES[facts.ownerDelegation!]!;
   return [
-    `The owner is a MetaMask Smart Account: an EIP-7702 delegation to the reviewed DeleGator ${facts.ownerDelegation}, verified unchanged before and after the inclusion block.`,
+    `The owner is a ${named.account}: an EIP-7702 delegation to the reviewed ${named.implementation} ${facts.ownerDelegation}, verified unchanged before and after the inclusion block.`,
     relayed ? `Relayed submission: ${facts.gasPayer} sent one single-use redemption of exactly the reviewed call through the MetaMask Delegation Manager and paid the ` +
       `network fee (${facts.networkFee} wei); the owner paid no network fee and its nonce was not used.`
       : 'Direct submission: the owner account sent the reviewed transaction at the reviewed nonce, within the reviewed fee bounds, and paid its network fee.',

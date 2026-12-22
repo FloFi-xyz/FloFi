@@ -15,9 +15,11 @@ import { bridgeReviewChanges, REQUOTE_IN_PLACE, requotableInPlace, type BridgeRe
 import type { RouterRecord, RouterWalletDiagnostic } from '../server/router-service';
 import type { WalletSession } from '../server/wallet-session';
 import { observeWalletNonce, walletNonceRefusal } from '../domain/wallet-nonce';
-import { bindFloFiSigning } from '../wallet/flofi-wallet-channel';
+import { assertFloFiReviewTime, bindFloFiSigning } from '../wallet/flofi-wallet-channel';
 import { floFiRefusalCode, routerSigningContext } from '../wallet/flofi-signing';
 import { useSettlementSync } from './settlement-sync';
+import { OBSERVATION_TIMEOUT_MS, observationTransient, observeUntilSettled } from '../domain/observation-schedule';
+import { SETTLING_ATTEMPT_STATES } from '../domain/settlement-sync';
 import { okResult, probeOnce } from './capability-probe';
 import { sharedWalletSession } from './session-status';
 import { deploymentCapability } from './capability-snapshot';
@@ -97,7 +99,8 @@ export function RouterProvider({ children }: { children: ReactNode }) {
   const latest = useRef(workflow); latest.current = workflow;
   const latestWallet = useRef(wallet); latestWallet.current = wallet;
   const latestSession = useRef(session); latestSession.current = session;
-  const busyRef = useRef(false), operationEpoch = useRef(0);
+  const busyRef = useRef(false), operationEpoch = useRef(0), following = useRef(0), mountedRef = useRef(true);
+  useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
   const visibleRun = useRef(record?.id); visibleRun.current = record?.id;
   // A recovered run stays visible on the untouched template; any other workflow change retires its Review.
   const retired = Boolean(record && JSON.stringify(record.workflow) !== JSON.stringify(workflow) &&
@@ -333,6 +336,7 @@ export function RouterProvider({ children }: { children: ReactNode }) {
     let prepared = false, attemptId = '';
     try {
       await validateSession(null);
+      assertFloFiReviewTime(provider, record.review.expiresAt, record.review.deadlines.quoteExpiresAt);
       const begun = unwrap(await routerBegin(net, id, current.account, snapshot)); acceptCurrent(begun.record); prepared = true; attemptId = begun.attempt.attemptId; diagnostic.attemptId = attemptId;
       const tx = { ...begun.transaction, nonce: '0x' + BigInt(begun.attempt.nonce).toString(16) };
       if (tx.from !== record.owner || tx.chainId !== source || tx.value !== '0x0' ||
@@ -394,18 +398,19 @@ export function RouterProvider({ children }: { children: ReactNode }) {
       if (cause instanceof Error) await requoteInPlace(cause.message);
       throw cause;
     }
-    for (let i = 0; i < 20; i++) {
-      const observed = await routerObserve(net, id);
-      if (!observed.ok) break;
+    // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): the shared schedule, which outlasts a read that did not answer. It stops once the request itself has a final
+    // result (the bridge then settles through the durable record below), when another run is shown or when the page unmounts.
+    following.current++;
+    await observeUntilSettled(async () => {
+      const observed = await routerObserve(net, id); if (!observed.ok) throw new Error(observed.code);
       acceptCurrent(observed.value);
-      const last = observed.value.attempts.at(-1);
-      if (!last || !['SUBMITTING', 'SUBMISSION_RESULT_UNKNOWN', 'PENDING'].includes(last.state) || observed.value.verdict !== 'PENDING') break;
-      await new Promise(resolve => setTimeout(resolve, 2_000));
-    }
+      return observed.value;
+    }, value => value.verdict !== 'PENDING' || !SETTLING_ATTEMPT_STATES.includes(value.attempts.at(-1)?.state ?? ''),
+    { active: () => mountedRef.current && visibleRun.current === id, timeoutMs: OBSERVATION_TIMEOUT_MS, transient: observationTransient }).catch(() => undefined).finally(() => { following.current--; });
     void refreshRuns(net);
   }); }
   // BUILD-FLOFI-EXECUTION-UX-RELIABILITY-001 (EXEC-02): a settling run follows the worker's reconciliation from its durable record (no chain read).
-  useSettlementSync({ record, busy: () => busyRef.current, epoch: () => operationEpoch.current, visible: () => visibleRun.current,
+  useSettlementSync({ record, busy: () => busyRef.current || following.current > 0, epoch: () => operationEpoch.current, visible: () => visibleRun.current,
     read: async shown => {
       const route = networkOfRecord(shown);
       if (!route) return null;

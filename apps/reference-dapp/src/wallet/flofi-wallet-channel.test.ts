@@ -182,6 +182,15 @@ describe('signing context and FloFi accounts', () => {
     api.bindFloFiSigning(provider, { flow: 'BAD', runId: 'x' });
     expect(api.takeFloFiSigning(provider)).toBeNull();
   });
+  it('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): refuses a Review with too little time left, for FloFi Wallet only; an expired or unreadable one is its flow\'s own answer', async () => {
+    const api = await load(), provider = {}, at = (ms: number) => new Date(Date.now() + ms).toISOString();
+    api.registerFloFiSigningTarget(provider);
+    expect(() => api.assertFloFiReviewTime(provider, at(29_000))).toThrow('FLOFI_WALLET_REVIEW_EXPIRING');
+    // The earliest limit counts.
+    expect(() => api.assertFloFiReviewTime(provider, at(90_000), at(10_000))).toThrow('FLOFI_WALLET_REVIEW_EXPIRING');
+    for (const limits of [[at(31_000)], [at(-1_000)], ['not a date'], [], [null, undefined]]) expect(() => api.assertFloFiReviewTime(provider, ...limits)).not.toThrow();
+    expect(() => api.assertFloFiReviewTime({}, at(1_000))).not.toThrow();
+  });
   it('knows which connected addresses are FloFi Wallet addresses', async () => {
     const api = await load();
     expect(api.usesFloFiWallet(ADDRESS)).toBe(false);

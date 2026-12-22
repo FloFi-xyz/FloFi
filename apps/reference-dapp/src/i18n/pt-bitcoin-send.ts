@@ -69,6 +69,9 @@ export const portugueseBitcoinSend: Readonly<Record<string, string>> = {
   'UniSat did not return a signed transaction. Nothing was sent.': 'A UniSat não devolveu uma transação assinada. Nada foi enviado.',
   'Sending from the FloFi embedded Bitcoin wallet is not available yet. Export it or use UniSat to send.':
     'Enviar a partir da carteira Bitcoin integrada da FloFi ainda não está disponível. Exporte-a ou use a UniSat para enviar.',
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P03): the Bitcoin wallet panel, before Create and before the address (bitcoin-wallet.tsx).
+  'This wallet receives bitcoin. FloFi cannot send or bridge from it yet: to spend, export its key or use UniSat.':
+    'Esta carteira recebe bitcoin. A FloFi ainda não consegue enviar nem fazer bridge a partir dela: para gastar, exporte a chave ou use a UniSat.',
   'Sending is available from a Native SegWit (bc1q) address.': 'O envio está disponível a partir de um endereço Native SegWit (bc1q).',
   'The recipient is this same wallet. Choose another address.': 'O destinatário é esta mesma carteira. Escolha outro endereço.',
   'Enter an amount above zero with at most 8 decimal places.': 'Informe um valor acima de zero com no máximo 8 casas decimais.',

@@ -2,10 +2,11 @@
 // BUILD-FLOFI-AUTH-WALLETS-001: FloFi Wallet works through the existing Solana wallet module unchanged (explicit selection, exact-bytes
 // signing, session retirement), signs only for a bound reviewed run, and returns only the same transaction with the owner's signature.
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createMockedSolanaWallet } from '@defi-workflow-engine/reference-compiler';
+import { solanaWire } from '../test-utils/solana-wire';
 
-const OWNER = '7'.repeat(32) + 'abcd';
-const message = Uint8Array.from([0x80, 1, 0, 1, 2, ...new Array(64).fill(9)]);
-const unsigned = Uint8Array.from([1, ...new Array(64).fill(0), ...message]);
+const OWNER = createMockedSolanaWallet().owner, PAYER = createMockedSolanaWallet().owner, COSIGNER = createMockedSolanaWallet().owner;
+const { wire: unsigned } = solanaWire([OWNER]);
 const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
 const signedWire = () => { const bytes = unsigned.slice(); bytes.fill(5, 1, 65); return bytes; };
 const SIGNING = { flow: 'jupiter-swap', runId: 'jupiter-' + 'c'.repeat(32) };
@@ -56,6 +57,37 @@ describe('FloFi Wallet as a Wallet Standard wallet', () => {
     }
     expect(deps.request).not.toHaveBeenCalled();
   });
+  it('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P05): signs legacy and v0 transactions in the owner\'s own slot, whoever pays the fee and whoever signed first', async () => {
+    const other = new Uint8Array(64).fill(6), into = (wire: Uint8Array, slot: number) => { const bytes = wire.slice(); bytes.fill(5, 1 + 64 * slot, 65 + 64 * slot); return bytes; };
+    for (const version of ['legacy', 0] as const) for (const [signers, slot, signatures] of [[[OWNER], 0, [null]], [[PAYER, OWNER], 1, [null, null]], [[OWNER, COSIGNER], 0, [null, other]],
+      [[OWNER, PAYER, COSIGNER], 0, [null, null, other]]] as const) {
+      const { wire } = solanaWire(signers, { version, signatures }), { solana, channel, deps, wallet } = await setup(async () => ({ signedTransaction: b64(into(wire, slot)) }));
+      expect((wallet.features['solana:signTransaction'] as { supportedTransactionVersions: unknown }).supportedTransactionVersions).toEqual(['legacy', 0]);
+      const session = await solana.connectSolanaWallet('FloFi Wallet');
+      channel.bindFloFiSigning(session.wallet, SIGNING);
+      expect(await solana.signWithSolanaWallet(session, b64(wire))).toBe(b64(into(wire, slot)));
+      expect(deps.request).toHaveBeenCalledTimes(1);
+      // The same answer in another signer's slot, or with a co-signer's signature lost, is dropped.
+      if (signers.length > 1) for (const answer of [into(wire, slot === 0 ? 1 : 0), Uint8Array.from([...into(wire, slot)].map((byte, i) => byte === 6 && i < 1 + 64 * signers.length ? 0 : byte))]) {
+        if (b64(answer) === b64(into(wire, slot))) continue;
+        const dropped = await setup(async () => ({ signedTransaction: b64(answer) })), again = await dropped.solana.connectSolanaWallet('FloFi Wallet');
+        dropped.channel.bindFloFiSigning(again.wallet, SIGNING);
+        await expect(dropped.solana.signWithSolanaWallet(again, b64(wire))).rejects.toThrow('FLOFI_WALLET_SIGNATURE_UNKNOWN');
+      }
+    }
+  });
+  it('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P05): refuses, before asking anything, bytes it cannot read or that this owner does not sign', async () => {
+    const v0 = solanaWire([OWNER]), legacy = solanaWire([OWNER], { version: 'legacy' });
+    const later = v0.wire.slice(); later[65] = 0x81;
+    for (const [name, bytes] of [['a later version', later], ['a byte after a v0 message', Uint8Array.from([...v0.wire, 0])], ['a byte after a legacy message', Uint8Array.from([...legacy.wire, 0])],
+      ['two slots for one signer', Uint8Array.from([2, ...new Array<number>(128).fill(0), ...v0.message])], ['a stranger\'s v0', solanaWire([PAYER]).wire], ['a stranger\'s legacy', solanaWire([PAYER], { version: 'legacy' }).wire],
+      ['an owner slot already signed', solanaWire([OWNER], { signatures: [new Uint8Array(64).fill(4)] }).wire], ['a cut transaction', legacy.wire.slice(0, -1)]] as const) {
+      const { solana, channel, deps } = await setup(), session = await solana.connectSolanaWallet('FloFi Wallet');
+      channel.bindFloFiSigning(session.wallet, SIGNING);
+      await expect(solana.signWithSolanaWallet(session, b64(bytes)), name).rejects.toThrow('FLOFI_WALLET_REQUEST_INVALID');
+      expect(deps.request, name).not.toHaveBeenCalled();
+    }
+  });
   it('refuses a signature with no bound run before asking FloFi Wallet', async () => {
     const { solana, deps } = await setup();
     const session = await solana.connectSolanaWallet('FloFi Wallet');
@@ -63,7 +95,7 @@ describe('FloFi Wallet as a Wallet Standard wallet', () => {
     expect(deps.request).not.toHaveBeenCalled();
   });
   it.each([
-    ['another message', () => { const bytes = signedWire(); bytes[bytes.length - 1] = 0; return bytes; }],
+    ['another message', () => { const bytes = signedWire(); bytes[bytes.length - 1]! ^= 1; return bytes; }],
     ['no signature', () => unsigned.slice()],
     ['another length', () => Uint8Array.from([...signedWire(), 0])],
   ])('drops a signed answer with %s', async (_name, answer) => {

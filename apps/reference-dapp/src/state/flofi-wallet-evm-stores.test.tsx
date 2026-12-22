@@ -46,7 +46,7 @@ vi.mock('../i18n/locale', () => ({ useLocale: () => ({ t: (text: string) => text
 // Stable callbacks, as the real store's are (useCallback with no dependencies).
 const canvas = vi.hoisted(() => ({ selectBridgeRuntime: () => undefined, restoreLiquidityCanvas: () => undefined, trackCanvasRestoration: (read: Promise<unknown>) => read }));
 vi.mock('./workflow-store', () => ({ useWorkflow: () => ({ state: { workflow: f.workflow }, runtimeWorkflow: f.workflow, ...canvas }) }));
-vi.mock('./settlement-sync', () => ({ useSettlementSync: () => undefined }));
+vi.mock('./settlement-sync', () => ({ useSettlementSync: () => undefined, useRunRecordSync: () => undefined }));
 vi.mock('./jupiter-store', () => ({ useJupiter: () => ({ session: null, connect: async () => undefined }) }));
 vi.mock('./destination-wallets', () => ({ resolvedAddress: () => null, useDestinationWallets: () => ({ inventory: { session: [], account: [], saved: [] }, evm: { kind: 'NONE' }, solana: { kind: 'NONE' } }) }));
 vi.mock('./build009-wallet-store', () => ({ injected: () => f.provider, useBuild009Wallet: () => ({ account: f.owner, chainId: f.chain, session: async () => ({ account: f.owner, chainId: f.chain }),
@@ -259,6 +259,25 @@ describe('P05: the store names its reviewed run at its one FloFi Wallet request'
     await start(c, false); await act(() => store.execute());
     expect(store.error).toBe(c.refused[0]);
     unsent(c);
+  }, 30_000);
+});
+
+describe('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): a Review with too little time left to confirm in FloFi Wallet reserves nothing', () => {
+  const REVIEWED = CASES.filter(c => !c.flow.endsWith('-aave'));
+  it.each(REVIEWED)('$name: said before the attempt and its transaction number exist; another wallet is not held to it', async c => {
+    for (const floFi of [true, false]) {
+      host.unmount(); host = new HookHarness(); seen.length = 0; f.failures = [];
+      await start(c, floFi);
+      const { review } = store.record as { review: { expiresAt: string; deadlines?: { quoteExpiresAt: string } } };
+      const until = Math.min(...[review.expiresAt, review.deadlines?.quoteExpiresAt].flatMap(at => at ? [Date.parse(at)] : []));
+      const name = Object.keys(f.actions).find(key => key.endsWith('Begin'))!, begin = vi.fn(f.actions[name] as never);
+      f.actions[name] = begin as never;
+      vi.spyOn(Date, 'now').mockReturnValue(until - 25_000);
+      await act(() => store.execute());
+      if (floFi) { expect(store.error).toBe('FLOFI_WALLET_REVIEW_EXPIRING'); expect(begin).not.toHaveBeenCalled(); expect(run().attempts).toEqual([]); expect(sends()).toHaveLength(0); expect(f.failures).toEqual([]); }
+      else expect(begin).toHaveBeenCalledOnce();
+      vi.mocked(Date.now).mockRestore();
+    }
   }, 30_000);
 });
 

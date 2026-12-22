@@ -24,7 +24,12 @@ describe('signing binding', () => {
       'base-aave', 'arbitrum-aave', 'ethereum-aave', 'robinhood-liquidity', 'base-liquidity', 'arbitrum-liquidity', 'ethereum-liquidity', 'robinhood-liquidity-position',
       'base-liquidity-position', 'arbitrum-liquidity-position', 'ethereum-liquidity-position', 'kamino-lending', 'jupiter-lend', 'orca-liquidity-mainnet',
       // P05: a workflow run's Solana Batch Payment, and the owner's cancellation of a signed operation FloFi never relayed.
-      'solana-batch-payment', 'base-operation-revoke', 'arbitrum-operation-revoke', 'ethereum-operation-revoke'].sort());
+      'solana-batch-payment', 'base-operation-revoke', 'arbitrum-operation-revoke', 'ethereum-operation-revoke',
+      // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P02): Jupiter Perps on Solana mainnet.
+      'jupiter-perps'].sort());
+    // Its runs are inferred from their own namespace, and it signs only with FloFi's own durable row of the run.
+    expect(signingContextOf('jperp-' + 'a'.repeat(32), 'jupiter-perps')).toEqual({ flow: 'jupiter-perps', runId: 'jperp-' + 'a'.repeat(32) });
+    expect(requiresDeliveryRow('jupiter-perps')).toBe(true);
     // A workflow run id is never guessed into a Circle flow (its network is named by `circleSigningContext`).
     expect(signingContextOf('wfr_' + 'a'.repeat(26), 'workflow-run')).toEqual({ flow: 'workflow-run', runId: 'wfr_' + 'a'.repeat(26) });
     // Mainnet only: the Devnet flows are not FloFi Wallet flows (their runs fall back to their own name, which is refused).

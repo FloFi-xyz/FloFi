@@ -46,7 +46,8 @@ export const EMPTY_CREDENTIALS: Credentials = Object.freeze({ wallets: Object.fr
 
 const EVM_ADDRESS = /^0x[0-9a-f]{40}$/;
 const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-const PROVIDER_KEY = /^[A-Za-z0-9][A-Za-z0-9 ._:#-]{0,63}$/;
+// BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P09): "…" is in the name of one FloFi Solana wallet among several (wallet/flofi-wallet-sync.ts).
+const PROVIDER_KEY = /^[A-Za-z0-9][A-Za-z0-9 ._:#…-]{0,63}$/;
 const NETWORK = /^(?:eip155:[1-9][0-9]{0,18}|solana:(?:mainnet|devnet))$/;
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const PROVIDER_CUSTOMER_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{2,63}$/, PROVIDER_CARD_ID = /^[0-9]{1,24}$/, PAYMENT_METHOD_ID = /^[a-z][a-z0-9_]{1,31}$/;

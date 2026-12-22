@@ -73,6 +73,11 @@ export async function loadSigningRun(flow: SigningFlow, runId: string): Promise<
       const { solanaLendingCall } = await import('./solana-lending-action');
       return unwrap(await solanaLendingCall(flow === 'kamino-lending' ? 'kamino-lend' : 'jupiter-lend', 'status', [runId]) as Result<unknown>);
     }
+    // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P02): the durable Perps run, with the transaction it prepared after the owner accepted the Review.
+    case 'jupiter-perps': {
+      const { jupiterPerpsCall } = await import('./jupiter-perps-action');
+      return unwrap(await jupiterPerpsCall('status', [runId]) as Result<unknown>);
+    }
     case 'orca-liquidity-mainnet': {
       const { solanaMainnetLiquidityStatus } = await import('./solana-mainnet-liquidity-action');
       return unwrap(await solanaMainnetLiquidityStatus(runId));
@@ -180,7 +185,6 @@ export const RELEASABLE_PROVIDER_STATUSES: ReadonlySet<number> = new Set([400, 4
 export async function releaseAttempt(store: Pick<AccountStore, 'releaseProof'>, attempt: string): Promise<void> {
   await store.releaseProof(claimDigest('signature', attempt));
 }
-
 /**
  * The reviewed-attempt gate for one account's Privy wallets. `claim: false` only resolves and summarizes; `claim: true` (`floFiSigningGate`,
  * right before Privy is asked) also consumes the attempt's single signature, so a second signature for the same reviewed attempt is refused

@@ -9,9 +9,26 @@
  */
 /** BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: the bound of one automatic observation (the manual check's own response deadline is 30 s too). */
 export const OBSERVATION_TIMEOUT_MS = 30_000;
+/**
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): how long a store may follow inside its own operation, where the card's other actions wait: one minute, as before
+ * the shared schedule. The durable record is read again after it (state/settlement-sync.ts), without holding the card.
+ */
+export const HELD_FOLLOW_MS = 60_000;
 export const OBSERVATION_DELAYS_MS: readonly number[] = Object.freeze([
   ...Array<number>(15).fill(2_000), ...Array<number>(15).fill(4_000), ...Array<number>(18).fill(10_000),
 ]);
+
+/**
+ * BUILD-V2-002 (a confirmed Base Send stayed "0 of 1 actions completed"), shared by every flow since BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): an
+ * observation failure that says nothing about the run itself — a read the network or FloFi did not answer, the run's lease held by the worker's own
+ * observation of it, an observation past its bound, or an unclassified browser failure. A page keeps following through it on the same schedule. A
+ * classified code of the flow (a mismatch, a missing run) still ends the follow.
+ */
+export function observationTransient(cause: unknown): boolean {
+  const code = cause instanceof Error ? cause.message : '';
+  return !/^[A-Z][A-Z0-9_]{2,80}$/.test(code) || ['OBSERVATION_TIMEOUT', 'EXECUTION_LEASE_LOST', 'RPC_READ_ABANDONED', 'PUBLIC_INTERNAL_ERROR'].includes(code)
+    || /^(?:PUBLIC|SOLANA)_RPC_|_UNAVAILABLE$|_TIMEOUT$|_RATE_LIMITED$|_BUSY$/.test(code);
+}
 
 /** Internal: the follow ended (unmounted, replaced run) while it waited; never thrown to a caller. */
 const OBSERVATION_INACTIVE = 'OBSERVATION_INACTIVE';

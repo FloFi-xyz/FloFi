@@ -869,7 +869,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const batchPaymentRun = !sequence && soleAction.length === 1 && isBatchPaymentNode(soleAction[0]!);
   const workflowRunHere = useEditorWorkflowRun({ conversationId: conversationBinding?.id, workflow: state.workflow, evmAccount: connectedWallet.account,
     // KAN-20: a Solana Batch Payment is reviewed and signed with the Solana wallet connected on Solana mainnet (Phantom or Solflare), as reported.
-    solanaAccount: solanaSession?.chain === 'solana:mainnet' ? solanaSession.account.address : null, single: singleCardRun,
+    solanaAccount: solanaSession?.chain === 'solana:mainnet' ? solanaSession.account.address : null, solanaWallet: solanaSession?.wallet.name ?? null, single: singleCardRun,
     enabled: (Boolean(sequence) || singleCardRun || batchPaymentRun) && !approvalSlot && !autoPrepare && surface === 'workspace' && !sequenceRestore && !localSequenceStarted });
   // A single card goes back to its own flow when its Review is not one grouped interaction, refuses the batch, or could not answer at all
   // (`singleCardFallsBack`); a started run of it always stays here.

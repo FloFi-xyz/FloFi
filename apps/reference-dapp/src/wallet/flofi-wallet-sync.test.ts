@@ -4,8 +4,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const EVM_A = '0x' + 'a'.repeat(40), EVM_B = '0x' + 'b'.repeat(40), SOL = '7'.repeat(32) + 'abcd';
-const info = vi.hoisted(() => ({ value: null as unknown }));
-vi.mock('../app/flofi-wallet-action', () => ({ floFiWalletInfo: async () => ({ ok: true, value: info.value }), floFiWalletHandoff: async () => ({ ok: false, code: 'X' }),
+const info = vi.hoisted(() => ({ value: null as unknown, unread: false }));
+vi.mock('../app/flofi-wallet-action', () => ({ floFiWalletInfo: async () => info.unread ? { ok: false, code: 'FLOFI_WALLET_UNAVAILABLE' } : { ok: true, value: info.value }, floFiWalletHandoff: async () => ({ ok: false, code: 'X' }),
   floFiEvmPendingNonce: async () => ({ ok: false, code: 'X' }), floFiEvmFees: async () => ({ ok: false, code: 'X' }), floFiEvmBroadcast: async () => ({ ok: false, code: 'X' }) }));
 async function load(framed = false) {
   vi.resetModules();
@@ -48,6 +48,33 @@ describe('FloFi Wallet entries', () => {
     expect(sync.floFiWalletProviderKey('solana', SOL)).toBeTruthy();
     await sync.refreshVerifiedInventory([wallets[0]]);
     expect(sync.floFiWalletProviderKey('solana', SOL)).toBeNull();
+  });
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P07): the server now answers a session it could not read with an error (floFiWalletInfo), and only a real sign-out retires.
+  it('keeps the connected wallets when the account could not be read, and retires them on a real sign-out', async () => {
+    const { sync, solana } = await load();
+    info.value = { walletOrigin: null, wallets: [{ ecosystem: 'solana', address: SOL, label: 'S' }] };
+    await sync.syncFloFiWallets({ force: true });
+    const session = await solana.connectSolanaWallet('FloFi Wallet'), changed = vi.fn();
+    solana.subscribeSolanaSession(session, changed);
+    info.unread = true; info.value = null;
+    try { await sync.syncFloFiWallets({ force: true }); } finally { info.unread = false; }
+    expect(solana.isSolanaSessionActive(session)).toBe(true);
+    expect(changed).not.toHaveBeenCalled();
+    await sync.syncFloFiWallets({ force: true });
+    expect(solana.isSolanaSessionActive(session)).toBe(false);
+    expect(changed).toHaveBeenCalledWith(null);
+  });
+  it('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P09): one of several Solana wallets is remembered and saved by the name it is listed with', async () => {
+    const { sync, solana } = await load(), store = new Map<string, string>(), other = '8'.repeat(32) + 'dcba';
+    Object.assign(window, { localStorage: { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => { store.set(key, value); } } });
+    info.value = { walletOrigin: null, wallets: [{ ecosystem: 'solana', address: SOL, label: 'S' }, { ecosystem: 'solana', address: other, label: 'T' }] };
+    await sync.syncFloFiWallets({ force: true });
+    const { updateWalletPreference, walletPreference } = await import('./wallet-registry'), { addWalletReference, EMPTY_CREDENTIALS } = await import('../domain/credentials');
+    const names = solana.solanaWalletChoices('solana:mainnet').map(choice => choice.key);
+    expect(names).toEqual(['FloFi Wallet 777777…abcd', 'FloFi Wallet 888888…dcba']);
+    updateWalletPreference({ solana: names[1]! });
+    expect(walletPreference().solana).toBe(names[1]);
+    expect(addWalletReference(EMPTY_CREDENTIALS, { ecosystem: 'solana', address: other, providerKey: names[1]!, providerName: names[1]!, network: 'solana:mainnet' }, new Date(0)).wallets[0]!.providerKey).toBe(names[1]);
   });
   it('offers nothing inside a frame', async () => {
     const { sync, evm, channel } = await load(true);

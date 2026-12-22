@@ -31,6 +31,9 @@ type Discovery = {
   readonly catalogue: Set<() => void>;
   selected: EvmProvider | null;
   chosen: EvmProvider | null;
+  /** BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P09): the FloFi Wallet this page was using was retired (its session ended). No other wallet is read silently in its place: only
+   * a new choice, or a new page, uses one. */
+  retired: boolean;
 };
 const discoveries = new WeakMap<Window, Discovery>();
 export const usableEvmProvider = (value: unknown): value is EvmProvider => Boolean(value && typeof (value as EvmProvider).request === 'function');
@@ -50,8 +53,8 @@ export const isFloFiWalletKey = (key: string | null | undefined) => typeof key =
 function passiveProvider(target: Window, discovery: Discovery): EvmProvider | null {
   const announced = [...discovery.announced].filter(([provider, info]) => !braveWallet(provider, info.rdns));
   const preferred = walletPreference().evm;
-  // The owner last chose FloFi Wallet: no other wallet is read silently in its place (FloFi Wallet itself is never passive).
-  if (isFloFiWalletKey(preferred)) return null;
+  // The owner last chose FloFi Wallet, or was using it on this page: no other wallet is read silently in its place (FloFi Wallet itself is never passive).
+  if (discovery.retired || isFloFiWalletKey(preferred)) return null;
   const remembered = preferred ? announced.filter(([, info]) => info.rdns === preferred) : [];
   if (remembered.length === 1) return remembered[0]![0];
   const announcedMetaMask = announced.filter(([, info]) => info.rdns === 'io.metamask');
@@ -79,7 +82,7 @@ function updateSelection(target: Window, discovery: Discovery): void {
 function discover(target: Window): Discovery {
   const existing = discoveries.get(target);
   if (existing) return existing;
-  const discovery: Discovery = { announced: new Map(), managed: new Map(), listeners: new Set(), catalogue: new Set(), selected: null, chosen: null };
+  const discovery: Discovery = { announced: new Map(), managed: new Map(), listeners: new Set(), catalogue: new Set(), selected: null, chosen: null, retired: false };
   discoveries.set(target, discovery);
   // EIP-6963 requires the announcement listener to remain for the page lifetime, including late injection.
   target.addEventListener('eip6963:announceProvider', event => {
@@ -156,7 +159,7 @@ export function registerManagedEvmProvider(provider: EvmProvider, entry: { reado
   for (const listener of discovery.catalogue) listener();
   return () => {
     if (!discovery.managed.delete(provider)) return;
-    if (discovery.chosen === provider) discovery.chosen = null;
+    if (discovery.chosen === provider) { discovery.chosen = null; discovery.retired = true; }
     for (const listener of discovery.catalogue) listener();
     updateSelection(target, discovery);
   };
@@ -175,7 +178,7 @@ export function chooseEvmWallet(id: string): EvmProvider | null {
   const discovery = discover(target);
   // Remembered for ordering and silent reuse only; a remembered wallet is never opened without a new explicit choice.
   updateWalletPreference({ evm: entry.choice.key, evmDisconnected: false });
-  discovery.chosen = entry.provider;
+  discovery.chosen = entry.provider; discovery.retired = false;
   updateSelection(target, discovery);
   return entry.provider;
 }

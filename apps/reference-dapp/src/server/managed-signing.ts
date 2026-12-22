@@ -9,15 +9,15 @@
  *  - the run is pending and authorized for its current Review, and its attempt is the pre-wallet one (PREPARED, or SUBMITTING after the
  *    durable handoff) with no signature or hash recorded yet;
  *  - the attempt's owner is a managed wallet saved to this FloFi account (the caller's `managed` check);
- *  - the bytes equal the attempt's exactly: Solana the reviewed v0 message; EVM chainId, from, to, value, data and gas, plus nonce and fees
+ *  - the bytes equal the attempt's exactly: Solana the reviewed message (legacy or v0) and its signature slots; EVM chainId, from, to, value, data and gas, plus nonce and fees
  *    wherever the attempt binds them. Where FloFi's managed provider filled them (non-strict catalog swaps), the nonce must be the owner's
  *    pending nonce and the fee cap must stay within a bound of the network's current fees, so two signatures can never both be valid;
  *  - the Review has not expired.
  * The summary is built from the server's Review only (amounts, minimum received, recipients, fees, expiry), never from request fields.
  * Nothing here signs, broadcasts or writes; claims (one signature and one broadcast per attempt) are the caller's.
  */
-import { aaveReserveProfile, JUPITER_SOLANA_MAINNET, routerProfileFor, SOLANA_MAINNET_TRANSFER } from '@defi-workflow-engine/action-registry';
-import { circlePaymaster, eip712, erc4337, erc7710, parseRlpInteger, rlpBytes, rlpDecode, rlpList } from '@defi-workflow-engine/reference-compiler';
+import { aaveReserveProfile, JUPITER_PERPS_MAINNET, JUPITER_SOLANA_MAINNET, routerProfileFor, SOLANA_MAINNET_TRANSFER } from '@defi-workflow-engine/action-registry';
+import { base58Encode, circlePaymaster, eip712, erc4337, erc7710, parseRlpInteger, parseSolanaWire, rlpBytes, rlpDecode, rlpList, solanaSignerSlot, verifyEd25519 } from '@defi-workflow-engine/reference-compiler';
 import { circleFactsOf, circleGasPayment, circleOperationOf, circleOperationTypedData, circlePermitOf, circleUpgradeAuthorization, circleUserOpHash,
   type CircleFacts } from '../user-funded/circle-facts.ts';
 import { mayanAuctionLines } from '../domain/financial-observation.ts';
@@ -39,6 +39,7 @@ import type { UniswapLiquidityRecord } from './uniswap-liquidity-service.ts';
 import type { UniswapPositionRecord } from './uniswap-position-service.ts';
 import type { SolanaLendingRecord } from './solana-lending-service.ts';
 import type { OrcaLiquidityRecord } from './orca-liquidity-service.ts';
+import type { JupiterPerpsRecord } from './jupiter-perps-service.ts';
 import { lendingEip1559Transaction } from '../wallet/flofi-lending-transaction.ts';
 import { universalNetworkOfChain, SOLANA_MAINNET } from '@defi-workflow-engine/workflow-contracts';
 
@@ -46,10 +47,10 @@ export { decodeSignedEip1559, type ManagedEvmTransaction } from './managed-evm-t
 
 export type ManagedSigningRequest = { readonly ecosystem: 'evm'; readonly tx: ManagedEvmTransaction }
   /**
-   * `wire`: the exact wire transaction the wallet was asked to sign (absent on requests built without it). `presigned`: a signature slot other
-   * than empty already carries a signature (a Mayan message account's Review signature); only the universal bridge flow binds such bytes.
+   * `wire`: the exact wire transaction the wallet was asked to sign, which every flow compares with its Review's. `presigned`: a slot already carries
+   * a co-signer's signature (Mayan's message account, Jupiter Perps' API signer); only the flows that reviewed that signature bind such bytes.
    */
-  | { readonly ecosystem: 'solana'; readonly message: Uint8Array; readonly chain?: 'solana:mainnet'; readonly address?: string; readonly wire?: Uint8Array;
+  | { readonly ecosystem: 'solana'; readonly message: Uint8Array; readonly chain?: 'solana:mainnet'; readonly address?: string; readonly wire: Uint8Array;
     readonly presigned?: boolean }
   /** BUILD-FLOFI-GAS-ABSTRACTION-MULTICHAIN-003: `eth_signTypedData_v4` of a reviewed 0x Gasless attempt (its trade or its gasless approval). */
   | { readonly ecosystem: 'evm-typed-data'; readonly address: string; readonly typedData: eip712.TypedData }
@@ -126,12 +127,32 @@ export function unsignedSolanaMessage(wire: Uint8Array): Uint8Array | null {
 }
 /**
  * The message of a Solana wire transaction whose signature slots may already hold co-signer signatures (a Mayan message account), and
- * whether any does. Null for a malformed wire. Which slots may be filled is the binding flow's decision (only the universal bridge allows it).
+ * whether any does. Which slots may be filled is the binding flow's decision (`matchesReviewedWire`).
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P05): legacy or v0, read strictly. Null for anything else: another version, bytes after the message, a slot
+ * count that is not the message's own signer count, a malformed length or index.
  */
 export function solanaWireMessage(wire: Uint8Array): { readonly message: Uint8Array; readonly presigned: boolean } | null {
-  const count = wire[0];
-  if (count === undefined || count < 1 || count > 0x7f || wire.length <= 1 + 64 * count || wire.length > 1_232) return null;
-  return { message: wire.subarray(1 + 64 * count), presigned: wire.subarray(1, 1 + 64 * count).some(byte => byte !== 0) };
+  try {
+    const { message, signatures } = parseSolanaWire(wire);
+    return { message, presigned: signatures.some(slot => slot.some(byte => byte !== 0)) };
+  } catch { return null; }
+}
+/** What a Review holds for its one Solana signature: the message, its wire form, the fee payer when it is not the owner, and who signed already. */
+type ReviewedSolana = { readonly message: string; readonly unsignedTransaction: string; readonly feePayer?: string; readonly cosigners?: readonly string[] };
+/**
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P05): the request is the reviewed wire transaction, every byte, so its version, accounts, lookup tables and
+ * blockhash are the Review's. The fee payer is the owner, or exactly the one the Review names (Pimlico's Kora). The owner is a required signer whose slot
+ * is empty; every other slot is empty too, except that of a co-signer the Review names, which must hold that key's valid signature.
+ */
+function matchesReviewedWire(request: Extract<ManagedSigningRequest, { ecosystem: 'solana' }>, owner: string, reviewed: ReviewedSolana): boolean {
+  const bytes = fromBase64(reviewed.unsignedTransaction), message = fromBase64(reviewed.message), cosigners = reviewed.cosigners ?? [];
+  if (!bytes || !message || !same(request.wire, bytes) || !same(request.message, message)) return false;
+  try {
+    const wire = parseSolanaWire(bytes);
+    return same(wire.message, message) && wire.signers[0] === (reviewed.feePayer ?? owner) && solanaSignerSlot(wire, owner) !== null
+      && cosigners.every(key => key !== owner && wire.signers.includes(key))
+      && wire.signers.every((key, i) => cosigners.includes(key) ? verifyEd25519(wire.signatures[i]!, wire.message, key) : wire.signatures[i]!.every(byte => byte === 0));
+  } catch { return false; }
 }
 /** Decodes an unsigned EIP-1559 (type 2) transaction; non-canonical encodings, access lists and any other type are refused. */
 export function decodeUnsignedEip1559(hex: string): Omit<ManagedEvmTransaction, 'from'> | null {
@@ -158,7 +179,7 @@ async function solanaSwap(flow: 'jupiter-swap', runId: string, run: JupiterRecor
   const attempt = run.attempt;
   if (run.verdict !== 'PENDING' || run.notSubmitted || run.authorization !== review.commitment || attempt?.state !== 'PREPARED' || attempt.signature
     || attempt.transaction || attempt.messageHash !== review.messageHash) return refuse(NO_MATCH);
-  return solanaMatch(flow, runId, review.owner, review.message, review.expiresAt, `${flow}:${runId}:${review.messageHash}`, request, deps, now, () => lines(
+  return solanaMatch(flow, runId, review.owner, { ...review, ...review.gas ? { feePayer: review.gas.feePayer } : {} }, review.expiresAt, `${flow}:${runId}:${review.messageHash}`, request, deps, now, () => lines(
     ['You pay', units(review.amount, review.input.decimals, review.input.symbol)],
     ['Expected to receive', units(review.quote.outAmount, review.output.decimals, review.output.symbol)],
     ['Minimum received', units(review.quote.otherAmountThreshold, review.output.decimals, review.output.symbol)],
@@ -175,8 +196,10 @@ async function solanaTransfer(flow: 'solana-transfer', runId: string, run: Solan
   if (run.verdict !== 'PENDING' || run.notSubmitted || run.authorization !== review.commitment || attempt?.state !== 'PREPARED' || attempt.signature
     || attempt.transaction || attempt.messageHash !== review.messageHash) return refuse(NO_MATCH);
   const symbol = review.asset.symbol === 'SPL token' && review.asset.mint ? short(review.asset.mint) : review.asset.symbol;
-  return solanaMatch(flow, runId, review.owner, review.message, review.expiresAt, `${flow}:${runId}:${review.messageHash}`, request, deps, now, () => lines(
+  return solanaMatch(flow, runId, review.owner, { ...review, ...review.gas ? { feePayer: review.gas.feePayer } : {} }, review.expiresAt, `${flow}:${runId}:${review.messageHash}`, request, deps, now, () => lines(
     ['You send', units(review.amount, review.asset.decimals, symbol)],
+    // The recipient receives exactly that amount; FloFi's fee leaves the wallet on top of it, in the same asset.
+    ['FloFi fee', review.platformFee ? units(review.platformFee.amount, review.asset.decimals, symbol) : undefined],
     ['Recipient', review.recipient],
     ['Token mint', review.asset.mint ?? undefined],
     ...review.gas ? [koraFeeLine(review.gas)] : [['Max network cost', units(review.maximumNetworkCostLamports, 9, 'SOL')] as const]), 'Transfer');
@@ -195,10 +218,8 @@ async function universalSolanaBridge(flow: 'universal-solana-bridge', runId: str
   if (run.verdict !== 'PENDING' || run.phase !== 'AUTHORIZED' || run.authorization !== review.commitment || attempt?.ecosystem !== 'SOLANA' || attempt.state !== 'PREPARED'
     || attempt.transactionHash || attempt.transaction || attempt.messageHash !== src.messageHash || attempt.reviewCommitment !== review.commitment) return refuse(NO_MATCH);
   if (request.ecosystem !== 'solana' || request.chain && request.chain !== 'solana:mainnet' || request.address !== undefined && request.address !== run.owner) return refuse(NO_MATCH);
-  const reviewedWire = fromBase64(src.unsignedTransaction), reviewed = reviewedWire && solanaWireMessage(reviewedWire), message = fromBase64(src.message);
-  // The owner pays the fee: its slot is the first and must be the empty one; the request is the reviewed wire, every byte.
-  if (!reviewedWire || !reviewed || !message || !same(reviewed.message, message) || reviewedWire.subarray(1, 65).some(byte => byte !== 0)
-    || !request.wire || !same(request.wire, reviewedWire) || !same(request.message, message)) return refuse(NO_MATCH);
+  // The owner pays the fee and its slot is empty; only Mayan's one-use message account has signed (at Review); the request is the reviewed wire, every byte.
+  if (!matchesReviewedWire(request, run.owner, { message: src.message, unsignedTransaction: src.unsignedTransaction, ...src.mayan ? { cosigners: [src.mayan.messageAccount] } : {} })) return refuse(NO_MATCH);
   if (!await deps.managed('solana', run.owner)) return refuse(NO_MATCH);
   const expires = Math.min(Date.parse(review.expiresAt), Date.parse(review.deadlines.quoteExpiresAt));
   if (!Number.isFinite(expires) || expires <= now) return refuse('FLOFI_WALLET_REVIEW_EXPIRED');
@@ -224,14 +245,13 @@ function koraFeeLine(gas: { readonly amount: string; readonly token: { readonly 
   const amount = units(gas.amount, gas.token.decimals, gas.token.symbol);
   return ['Network fee', amount === null ? null : `${amount} (paid to Pimlico)`];
 }
-async function solanaMatch(flow: SigningFlow, runId: string, owner: string, message: string, expiresAt: string, attempt: string, request: ManagedSigningRequest,
+async function solanaMatch(flow: SigningFlow, runId: string, owner: string, reviewed: ReviewedSolana, expiresAt: string, attempt: string, request: ManagedSigningRequest,
   deps: ManagedSigningDeps, now: number, build: () => Line[] | null, action: string): Promise<ManagedSigningResult> {
-  // Every flow but the universal bridge signs an unsigned transaction: a pre-filled slot never matches its Review.
+  // These flows sign an unsigned transaction: a pre-filled slot never matches their Review.
   if (request.ecosystem !== 'solana' || request.chain && request.chain !== 'solana:mainnet' || request.presigned
     || request.address !== undefined && request.address !== owner) return refuse(NO_MATCH);
-  const reviewed = fromBase64(message);
-  if (!reviewed || !same(reviewed, request.message)) return refuse(NO_MATCH);
-  if (typeof owner !== 'string' || !await deps.managed('solana', owner)) return refuse(NO_MATCH);
+  if (typeof owner !== 'string' || !matchesReviewedWire(request, owner, reviewed)) return refuse(NO_MATCH);
+  if (!await deps.managed('solana', owner)) return refuse(NO_MATCH);
   const expires = Date.parse(expiresAt);
   if (!Number.isFinite(expires) || expires <= now) return refuse('FLOFI_WALLET_REVIEW_EXPIRED');
   const summaryLines = build();
@@ -310,17 +330,21 @@ async function evmSwap(flow: SigningFlow, runId: string, run: PublicRun, request
   if (inDecimals === null || outDecimals === null) return refuse('FLOFI_WALLET_FLOW_NOT_SUPPORTED');
   // On Base (OP Stack) the L1 data fee is charged on top of gas × maxFeePerGas: the line says so instead of calling it a maximum.
   const fee = units(fields.tx.gas * fields.tx.maxFeePerGas, 18, 'ETH'), l1 = network.chainId === 8453 ? ' before the L1 data fee' : '';
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P08): `amountIn` is what the pool receives. The owner approves and pays that amount plus FloFi's fee, in the same
+  // transaction, as the service builds it and the page checks it for every wallet (`swapWalletRequestMatches`).
+  const platformFee = q.conversion ? 0n : BigInt(q.platformFee?.amount ?? '0'), gross = BigInt(q.amountIn) + platformFee;
   let summaryLines: Line[] | null;
   if (attempt.step === 'approval') {
     // An exact ERC-20 approve(spender, amount) of the reviewed input token, as the swap service built it.
     const data = fields.tx.data;
     if (!/^0x095ea7b3[0-9a-f]{128}$/.test(data) || fields.tx.to !== q.inputToken.toLowerCase() || fields.tx.value !== 0n) return refuse(NO_MATCH);
     const spender = `0x${data.slice(34, 74)}`, amount = BigInt(`0x${data.slice(74)}`);
-    if (!/^0x0{24}/.test(`0x${data.slice(10, 34)}`) || amount !== BigInt(q.amountIn)) return refuse(NO_MATCH);
+    if (!/^0x0{24}/.test(`0x${data.slice(10, 34)}`) || amount !== gross) return refuse(NO_MATCH);
     summaryLines = lines(['Approve', units(amount, inDecimals, q.inputSymbol)], ['Spender', spender], ['For', `Swap ${q.inputSymbol} → ${q.outputSymbol}`],
       [`Max network fee${l1}${fields.filled ? ' (set by FloFi Wallet)' : ''}`, fee]);
   } else summaryLines = lines(
-    ['You pay', units(q.amountIn, inDecimals, q.inputSymbol)],
+    ['You pay', units(gross, inDecimals, q.inputSymbol)],
+    ['FloFi fee (included)', platformFee > 0n ? units(platformFee, inDecimals, q.inputSymbol) : undefined],
     ['Expected to receive', units(q.expectedOut, outDecimals, q.outputSymbol)],
     ['Minimum received', units(q.minimumOut, outDecimals, q.outputSymbol)],
     ['Max slippage', percent(q.slippageBps)],
@@ -496,7 +520,7 @@ async function uniswapManage(flow: SigningFlow, runId: string, run: UniswapPosit
 }
 const SOLANA_LENDING_ACTIONS: Readonly<Record<string, readonly [string, string]>> = Object.freeze({ supply: ['Supply', 'You supply at most'], repay: ['Repay', 'You repay at most'],
   borrow: ['Borrow', 'You receive at least'], withdraw: ['Withdraw', 'You receive at least'] });
-/** P05: one Kamino Lend or Jupiter Lend transaction on Solana mainnet: the reviewed v0 message of the PREPARED attempt. */
+/** P05: one Kamino Lend or Jupiter Lend transaction on Solana mainnet: the reviewed message of the PREPARED attempt. */
 async function solanaLending(flow: 'kamino-lending' | 'jupiter-lend', runId: string, run: SolanaLendingRecord, request: ManagedSigningRequest, deps: ManagedSigningDeps, now: number): Promise<ManagedSigningResult> {
   const review = run.review, attempt = run.attempt, protocol = flow === 'kamino-lending' ? 'kamino-lend' : 'jupiter-lend', operation = SOLANA_LENDING_ACTIONS[review?.operation];
   if (run.id !== runId || run.format !== 'gryloo.solana-lending-run.v1' || review?.format !== 'gryloo.solana-lending-review.v1' || run.protocol !== protocol || review.protocol !== protocol
@@ -504,11 +528,60 @@ async function solanaLending(flow: 'kamino-lending' | 'jupiter-lend', runId: str
   if (run.verdict !== 'PENDING' || run.notSubmitted || run.authorization !== review.commitment || attempt?.state !== 'PREPARED' || attempt.signature || attempt.transaction
     || attempt.reconciled || attempt.messageHash !== review.messageHash) return refuse(NO_MATCH);
   const spends = review.operation === 'supply' || review.operation === 'repay';
-  return solanaMatch(flow, runId, review.owner, review.message, review.expiresAt, `${flow}:${runId}:${review.messageHash}`, request, deps, now, () => lines(
+  return solanaMatch(flow, runId, review.owner, review, review.expiresAt, `${flow}:${runId}:${review.messageHash}`, request, deps, now, () => lines(
     [operation[1], units(spends ? review.maximumSpend : review.minimumReceive, review.asset.decimals, review.asset.symbol)],
     ['Protocol', review.providerLabel], ['Market', review.marketLabel],
     ['New account deposits', big(review.accountCreationLamports) === 0n ? undefined : units(review.accountCreationLamports, 9, 'SOL')],
     ['Max network cost', units(review.maximumNetworkCostLamports, 9, 'SOL')]), operation[0]);
+}
+/** A signed raw USD value (6 decimals), exact: a loss keeps its sign. */
+const signedUsd = (value: unknown): string | null => {
+  const text = typeof value === 'string' && value.startsWith('-') ? units(value.slice(1), JUPITER_PERPS_MAINNET.usdDecimals, 'USD') : units(value, JUPITER_PERPS_MAINNET.usdDecimals, 'USD');
+  return text !== null && typeof value === 'string' && value.startsWith('-') ? `-${text}` : text;
+};
+/**
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P02): one Jupiter Perps transaction on Solana mainnet, opening (or adding to) a position or closing it in full.
+ * The Review binds terms and bounds; the bytes are the ones the run's own service built, inspected and simulated again after the owner accepted them
+ * (`attempt.prepared`, durable before any wallet request). The request must be those wire bytes, every one: the owner's slot (first, the fee payer) and
+ * the keeper's (second) empty, Jupiter's API signature (third) exactly the prepared one. What the confirmation states about size, price limit and
+ * minimum is what those bytes carry. The signature is useful only inside the prepared signing window, which is this request's expiry.
+ */
+async function solanaPerps(flow: 'jupiter-perps', runId: string, run: JupiterPerpsRecord, request: ManagedSigningRequest, deps: ManagedSigningDeps, now: number): Promise<ManagedSigningResult> {
+  const P = JUPITER_PERPS_MAINNET, review = run.review, attempt = run.attempt, prepared = attempt?.prepared;
+  if (run.id !== runId || run.format !== 'flofi.jupiter-perps-run.v1' || review?.format !== 'flofi.jupiter-perps-review.v1' || run.operation !== review.operation
+    || review.chain !== P.chain || review.cluster !== P.cluster || review.protocol !== P.protocol || review.adapterId !== P.adapterId) return refuse(NO_MATCH);
+  if (run.verdict !== 'PENDING' || run.notSubmitted || run.authorization !== review.commitment || attempt?.state !== 'PREPARED' || attempt.signature || attempt.transaction
+    || attempt.reconciled || prepared?.format !== 'flofi.jupiter-perps-prepared.v1' || prepared.reviewCommitment !== review.commitment
+    || attempt.messageHash !== prepared.messageHash) return refuse(NO_MATCH);
+  if (request.ecosystem !== 'solana' || request.chain && request.chain !== 'solana:mainnet' || request.address !== undefined && request.address !== review.owner) return refuse(NO_MATCH);
+  // Three signers: the owner (it pays the fee) and the keeper still empty, and Jupiter's API signer, whose valid signature is the prepared one.
+  const wire = fromBase64(prepared.transaction);
+  if (wire?.[0] !== P.signatures || base58Encode(wire.subarray(129, 193)) !== prepared.apiSignature
+    || !matchesReviewedWire(request, review.owner, { message: prepared.message, unsignedTransaction: prepared.transaction, cosigners: [P.apiSigner] })) return refuse(NO_MATCH);
+  if (!await deps.managed('solana', review.owner)) return refuse(NO_MATCH);
+  const expires = Date.parse(prepared.signBy);
+  if (!Number.isFinite(expires) || expires <= now) return refuse('FLOFI_WALLET_REVIEW_EXPIRED');
+  const usd = (value: unknown) => units(value, P.usdDecimals, 'USD'), side = review.side === 'long' ? 'long' : 'short', { open, close } = review;
+  const market = ['Perp market', `${review.marketLabel} · ${side === 'long' ? 'Long' : 'Short'}`] as const;
+  const cost = [['Max slippage', percent(review.slippageBps)], ['Max network cost', units(review.networkCost.maximumNetworkCostLamports, 9, 'SOL')], ['Provider', review.providerLabel]] as const;
+  let details: Line[] | null = null;
+  if (review.operation === 'open' && open && 'openFeeUsd' in prepared.quote) {
+    // One position per market and side: an open on an existing one adds to it and settles its borrow fees, so what it becomes is stated too.
+    const q = prepared.quote, after = open.existing ? usd(q.positionSizeUsd) : undefined;
+    details = lines(market, ['You pay', units(open.input.amount, open.input.decimals, open.input.symbol)], ['Leverage', `${open.leverage}x`], ['Position size', usd(q.sizeUsdDelta)],
+      ['Added to your open position of', open.existing ? usd(open.existing.sizeUsd) : undefined], ['Position after (estimated)', after ? `${after} · ${q.leverage}x` : after],
+      [side === 'long' ? 'Highest entry price' : 'Lowest entry price', usd(prepared.priceLimitUsd)], ['Liquidation price (estimated)', usd(q.liquidationPriceUsd)],
+      ['Protocol fees (estimated)', usd((BigInt(q.openFeeUsd) + BigInt(q.priceImpactFeeUsd) + BigInt(q.outstandingBorrowFeeUsd)).toString())], ...cost);
+  } else if (review.operation === 'close' && close && 'closeFeeUsd' in prepared.quote) {
+    const q = prepared.quote;
+    details = lines(market, ['Closes the full position of', usd(close.sizeUsd)], ['Minimum received', units(prepared.minimumReceive, close.receive.decimals, close.receive.symbol)],
+      ['PnL after fees (estimated)', signedUsd(q.pnlAfterFeesUsd)], [side === 'long' ? 'Lowest exit price' : 'Highest exit price', usd(prepared.priceLimitUsd)],
+      ['Protocol fees (estimated)', usd(q.totalFeeUsd)], ...cost);
+  }
+  if (!details) return refuse(NO_MATCH);
+  return { ok: true, value: { attempt: `${flow}:${runId}:${prepared.messageHash}`, owner: review.owner, expiresAtMs: expires,
+    summary: { flow, runId, network: 'Solana', chain: 'solana:mainnet', realFunds: true, action: `${review.operation === 'open' ? 'Open' : 'Close'} ${side} position`, owner: review.owner,
+      lines: details, expiresAt: new Date(expires).toISOString() } } };
 }
 const ORCA_ACTIONS: Readonly<Record<string, string>> = Object.freeze({ OPEN: 'Open liquidity position', DECREASE_PARTIAL: 'Withdraw liquidity', EXIT: 'Close liquidity position', COLLECT: 'Collect fees' });
 /**
@@ -522,7 +595,7 @@ async function orcaLiquidity(flow: 'orca-liquidity-mainnet', runId: string, run:
   if (run.verdict !== 'PENDING' || run.notSubmitted || run.authorization !== review.commitment || attempt?.state !== 'PREPARED' || attempt.signature || attempt.transaction
     || attempt.messageHash !== review.messageHash) return refuse(NO_MATCH);
   const pool = `Orca ${review.token0.symbol} / ${review.token1.symbol}`;
-  return solanaMatch(flow, runId, review.owner, review.message, review.expiresAt, `${flow}:${runId}:${review.messageHash}`, request, deps, now, () => lines(
+  return solanaMatch(flow, runId, review.owner, review, review.expiresAt, `${flow}:${runId}:${review.messageHash}`, request, deps, now, () => lines(
     ['Pool', pool], ['Position', run.positionMint],
     ...review.operation === 'OPEN' ? [['You deposit at most', amountsOf(review, review.operationPlan.tokenA, review.operationPlan.tokenB)],
       ['Account deposits', units(review.estimatedRentLamports, 9, 'SOL')]] as const
@@ -593,11 +666,12 @@ const CIRCLE_NETWORKS: Readonly<Record<string, { readonly chainId: number; reado
   'base-circle-gas': { chainId: 8453, network: 'Base' }, 'arbitrum-circle-gas': { chainId: 42161, network: 'Arbitrum' }, 'ethereum-circle-gas': { chainId: 1, network: 'Ethereum' } });
 const isCircleFlow = (flow: SigningFlow) => Object.hasOwn(CIRCLE_NETWORKS, flow);
 /**
- * P05: what a Batch Payment's operation pays, read from the calls it executes: they must encode to exactly the operation's call data, and every payment
+ * P05: what an operation moves, read from the calls it executes: they must encode to exactly the operation's call data, and every payment
  * must be the one call its step authored (recipient and amount). Asset names and decimals come from the run's own workflow, bound to its hash. The
- * totals come first, then each payment; null (nothing is signed) when any of it does not agree.
+ * totals come first, then each payment; null when any of it does not agree. BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P08): for every operation, not only a
+ * Batch Payment, so the confirmation of a swap, a supply or a bridge paid in USDC says what leaves the wallet, as the Review does.
  */
-function operationPaymentLines(run: CircleSigningRun['run'], prepared: Readonly<Record<string, unknown>>, c: CircleFacts, chainId: number, owner: string): readonly (readonly [string, string | null])[] | null {
+function operationLines(run: CircleSigningRun['run'], prepared: Readonly<Record<string, unknown>>, c: CircleFacts, chainId: number, owner: string): readonly (readonly [string, string | null])[] | null {
   try {
     const group = prepared.group as EvmGroupCalls, workflow = workflowRequirement(run.strategy, run.workflowHash);
     if (!workflow.ok || group.owner.toLowerCase() !== owner || group.chainId !== chainId || erc4337.ownerAccountCallData(c.accountKind, evmCallsOf(group)) !== c.callData) return null;
@@ -608,7 +682,13 @@ function operationPaymentLines(run: CircleSigningRun['run'], prepared: Readonly<
     if (shown.size !== owned.length || group.calls.some((call, i) => shown.has(i) === (call.kind === 'PLATFORM_FEE' || call.kind === 'DEADLINE_GUARD'))) return null;
     for (const step of group.steps) {
       const { spend, recipient } = planned.get(step.stepIndex)!, action = steps[step.stepIndex]!.action;
-      if (action !== 'transfer') { others.push([`Step ${step.stepIndex + 1}`, spend ? `${action} ${units(spend.units, spend.decimals, spend.symbol)}` : action]); continue; }
+      if (action !== 'transfer') {
+        // A swap or bridge also states the least it delivers; a borrow or withdrawal spends nothing and states what it delivers.
+        const { minimum, expected: delivered } = planned.get(step.stepIndex)!, said = spend ?? delivered;
+        others.push([`Step ${step.stepIndex + 1}`, [action, ...said ? [units(said.units, said.decimals, said.symbol)] : [],
+          ...spend && minimum ? [`for at least ${units(minimum.units, minimum.decimals, minimum.symbol)}`] : []].join(' ')]);
+        continue;
+      }
       const move = step.calls.length === 1 ? group.calls[step.calls[0]!] : undefined;
       if (!spend || !recipient || move?.kind !== 'ERC20_TRANSFER' && move?.kind !== 'NATIVE_TRANSFER' || move.to.toLowerCase() !== recipient.toLowerCase() || move.amount !== spend.units
         // The token the call moves is the one its step names: a symbol and its decimals are never said of another token.
@@ -617,13 +697,13 @@ function operationPaymentLines(run: CircleSigningRun['run'], prepared: Readonly<
       totals.set(spend.asset, { ...total, amount: total.amount + BigInt(spend.units) });
       payments.push([`Payment ${payments.length + 1}`, `${units(spend.units, spend.decimals, spend.symbol)} to ${short(recipient)}`]);
     }
-    if (!payments.length) return null;
+    if (!payments.length && !others.length) return null;
     const fees = group.calls.flatMap((call): [string, string | null][] => {
       if (call.kind !== 'PLATFORM_FEE') return [];
       const token = call.token?.toLowerCase(), ref = token ? steps.flatMap(s => [...s.inputs, ...s.outputs]).find(r => r.address.toLowerCase() === token) : { decimals: 18, symbol: 'ETH' };
       return [['FloFi fee', ref ? units(call.amount, ref.decimals, ref.symbol) : null]];
     });
-    return [['You send', [...totals.values()].map(t => units(t.amount.toString(), t.decimals, t.symbol)).join(' and ')], ...fees, ...others, ...payments];
+    return [...payments.length ? [['You send', [...totals.values()].map(t => units(t.amount.toString(), t.decimals, t.symbol)).join(' and ')] as const] : [], ...fees, ...others, ...payments];
   } catch { return null; }
 }
 /**
@@ -680,8 +760,8 @@ async function circleGroupSigning(flow: SigningFlow, runId: string, loaded: Circ
   }
   if (!await deps.managed('evm', address)) return refuse(NO_MATCH);
   const payment = circleGasPayment(c), fee = units(payment.maxFee.amount, payment.maxFee.decimals, 'USDC');
-  const paid = kind === 'operation' && c.atomicOnly ? operationPaymentLines(run, prepared, c, network.chainId, address) : [];
-  if (!paid) return refuse(NO_MATCH);
+  const moves = kind === 'operation' ? operationLines(run, prepared, c, network.chainId, address) : [];
+  if (!moves) return refuse(NO_MATCH);
   const summaryLines = kind === 'authorization' ? lines(
     ['Upgrade', `This FloFi Wallet address on ${network.network} to a smart account (EIP-7702)`],
     ['Why', 'So its network fee can be paid in USDC'],
@@ -692,7 +772,7 @@ async function circleGroupSigning(flow: SigningFlow, runId: string, loaded: Circ
       ['Network fee', fee === null ? null : `At most ${fee}, paid from your USDC through Circle`])
     : lines(c.atomicOnly ? ['Payments', `${g.stepTo - g.stepFrom + 1} on ${network.network} in one operation: all of them or none`]
       : ['Operation', `FloFi workflow steps on ${network.network}`], ['Network fee', fee === null ? null : `At most ${fee}, paid from your USDC through Circle`],
-      ['Account', c.upgrade ? 'Upgraded to a smart account in this operation' : 'Your smart account'], ...paid);
+      ['Account', c.upgrade ? 'Upgraded to a smart account in this operation' : 'Your smart account'], ...moves);
   if (!summaryLines) return refuse(NO_MATCH);
   const preparation = c.preparationId ?? `v${expires}`;
   return { ok: true, value: { attempt: `${flow}:${runId}:g${g.groupIndex}:${preparation}:${kind}:${bound}`, owner: address, expiresAtMs: expires,
@@ -720,7 +800,7 @@ async function solanaBatchSigning(flow: 'solana-batch-payment', runId: string, l
   assertSolanaBatchArtifact(tx, g.feePayer);
   if (tx.stepIndex !== g.stepFrom || legs.length !== g.stepTo - g.stepFrom + 1) return refuse(NO_MATCH);
   const amount = (value: string) => units(value, batch.asset.decimals, batch.asset.symbol);
-  return solanaMatch(flow, runId, g.feePayer, tx.message, g.validUntil ? new Date(g.validUntil).toISOString() : '', `${flow}:${runId}:g${g.groupIndex}:${tx.messageHash}`,
+  return solanaMatch(flow, runId, g.feePayer, tx, g.validUntil ? new Date(g.validUntil).toISOString() : '', `${flow}:${runId}:g${g.groupIndex}:${tx.messageHash}`,
     request, deps, now, () => lines(
       ['You send', amount(batch.total)],
       ['Payments', `${legs.length} in one transaction: all of them or none`],
@@ -792,6 +872,7 @@ export async function resolveManagedSigning(context: SigningContext, request: Ma
     if (flow.startsWith('crosschain-router')) return await routerBridge(flow, runId, run as unknown as RouterRecord, request, deps, now);
     if (flow.endsWith('-aave')) return await aaveLending(flow, runId, run as unknown as SupplyRecord, request, deps, now);
     if (flow === 'kamino-lending' || flow === 'jupiter-lend') return await solanaLending(flow, runId, run as unknown as SolanaLendingRecord, request, deps, now);
+    if (flow === 'jupiter-perps') return await solanaPerps(flow, runId, run as unknown as JupiterPerpsRecord, request, deps, now);
     if (flow === 'orca-liquidity-mainnet') return await orcaLiquidity(flow, runId, run as unknown as OrcaLiquidityRecord, request, deps, now);
     if (flow.endsWith('-liquidity-position')) return await uniswapManage(flow, runId, run as unknown as UniswapPositionRecord, request, deps, now);
     if (flow.endsWith('-liquidity')) return await uniswapOpen(flow, runId, run as unknown as UniswapLiquidityRecord, request, deps, now);

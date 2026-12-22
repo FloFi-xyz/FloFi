@@ -28,8 +28,9 @@ import { floFiSignInMessage } from '../accounts/wallet-relay';
 import { cloakHandoffOrigin } from '../server/deployment';
 import { decodeSignedEip1559, parseSigningRequest, resolveManagedSigning } from '../server/managed-signing';
 import { expectedBroadcast, managedEvmNetwork, type ManagedEvmBroadcast, type ManagedEvmFees } from '../server/managed-wallet-evm';
+import type { PublicRun } from '../server/public-testnet-service';
 import { requestOrigin } from '../server/session-principal';
-import { isSigningFlow, parseSigningContext, type SigningSummary } from '../wallet/flofi-signing';
+import { isSigningFlow, parseSigningContext, type SigningContext, type SigningSummary } from '../wallet/flofi-signing';
 import { claimAttempt, managedEvmBroadcast, managedEvmFees, managedEvmPendingNonce, managedOwnerDeliveryRefusal, managedWallets, signingDeps, signingGate } from './flofi-wallet-signing';
 
 type Result<T> = { ok: true; value: T } | { ok: false; code: string };
@@ -60,9 +61,10 @@ const legacyOrigin = () => { const origin = walletOrigin(process.env); return or
 
 export async function floFiWalletInfo(): Promise<Result<FloFiWalletInfo>> {
   try {
-    let host: AccountHost | null;
-    try { host = await accountHost(); } catch { host = null; }
-    const session = await currentAccountSession(host);
+    // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P07): an account or a session that could not be read is an error, never "signed out": that answer retires the page's
+    // FloFi wallets, disconnects the person and locks their private account. A sign-out, a revoked session and a deployment without accounts still answer null.
+    const host = await accountHost();
+    const session = await currentAccountSession(host, process.env, 'throw');
     if (!host || !session) return { ok: true, value: null };
     const wallets = host.privy ? (await accountManagedWallets(host, session)).map(wallet => ({ ecosystem: wallet.ecosystem, address: wallet.address, label: wallet.label })) : [];
     return { ok: true, value: { walletOrigin: legacyOrigin()?.origin ?? null, wallets } };
@@ -132,6 +134,20 @@ export async function floFiEvmFees(chainId: string): Promise<Result<ManagedEvmFe
 }
 
 /**
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): FloFi sent this swap for FloFi Wallet, so FloFi records its hash itself, as the page's own report does right
+ * after (the run accepts the same hash twice). A page that loses this action's answer (a suspended tab, a dropped connection) knew no hash, and a swap on
+ * Base or Robinhood Chain binds no nonce to find it by: it executed, and its run stayed unresolved. Every other flow is observed by its reviewed nonce.
+ * A recording that fails changes nothing for the caller.
+ */
+const SWAP_FLOWS: readonly string[] = ['base-swap', 'arbitrum-swap', 'ethereum-swap', 'robinhood-swap'];
+async function recordSwapHash(context: SigningContext, record: unknown, hash: string): Promise<void> {
+  if (!SWAP_FLOWS.includes(context.flow)) return;
+  try {
+    const { publicReport } = await import('./public-testnet-action');
+    await publicReport(context.runId, (record as PublicRun).attempts.at(-1)!.attemptId, { kind: 'HASH', txHash: hash });
+  } catch { /* the page still reports it */ }
+}
+/**
  * Broadcasts the owner-signed transaction of one reviewed attempt. Any refusal here happens after FloFi Wallet signed, so the caller must
  * report the attempt UNKNOWN and discard the bytes; a HASH may still be pending.
  */
@@ -153,18 +169,23 @@ export async function floFiEvmBroadcast(signing: unknown, raw: unknown): Promise
     const refusal = await managedOwnerDeliveryRefusal(context!, match.owner, record);
     if (refusal) fail(refusal);
     if (!await claimAttempt(host.store, 'broadcast', match.attempt, match.expiresAtMs)) fail('FLOFI_WALLET_ALREADY_SIGNED');
-    return { ok: true, value: await managedEvmBroadcast(match.evm!.chainId, (raw as string).toLowerCase(), expectedBroadcast(decoded!.tx, decoded!.hash)) };
+    const value = await managedEvmBroadcast(match.evm!.chainId, (raw as string).toLowerCase(), expectedBroadcast(decoded!.tx, decoded!.hash));
+    if (value.kind === 'HASH') await recordSwapHash(context!, record, value.hash);
+    return { ok: true, value };
   } catch (cause) { return failure(cause, 'FLOFI_WALLET_SUBMISSION_UNKNOWN'); }
 }
 
 /** Managed deposits have a public on-chain amount and output commitment. Only those public fields and an
  * operation identifier enter the server review. Never send note salts, the viewing key or the account signature. */
 type Deposit = import('../server/cloak-deposit').ManagedDeposit;
+/** What Privy's screen states about one transaction of a reviewed deposit, with the Review's own deadline. */
+type DepositSummary = { readonly title: string; readonly action: string; readonly description: string; readonly expiresAt: string };
 async function managedDepositContext(review: Deposit) {
   assertExecutionEnabled();
-  const origin = await requestOrigin();
-  if (!process.env.FLOFI_CLOAK_REVISION || cloakExecutionRefusal() || !await currentPrivacyScope() ||
-    cloakHandoffOrigin(process.env) !== origin.uri) fail('CLOAK_UNAVAILABLE');
+  const origin = await requestOrigin(), paused = cloakExecutionRefusal();
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P07): every refusal of a managed deposit keeps its own fixed code, so the person reads why, as with any other wallet.
+  if (!process.env.FLOFI_CLOAK_REVISION || paused || !await currentPrivacyScope() ||
+    cloakHandoffOrigin(process.env) !== origin.uri) fail(paused ?? 'CLOAK_UNAVAILABLE');
   const { host, session } = await signedIn();
   if (!host.privy || !(await accountManagedWallets(host, session)).some(wallet => wallet.ecosystem === 'solana' && wallet.address === review.wallet))
     fail('FLOFI_WALLET_ACCOUNT_MISMATCH');
@@ -182,27 +203,63 @@ export async function floFiDepositReview(review: Deposit): Promise<string | null
   } catch { return null; }
 }
 
+/** The operator's pause and the Review's deadline, before and after its single claim. */
+function assertDepositOpen(review: Deposit) {
+  assertExecutionEnabled();
+  const paused = cloakExecutionRefusal();
+  if (paused) fail(paused);
+  if (review.expiresAt <= Date.now()) fail('CLOAK_REVIEW_EXPIRED');
+}
+/** Simulation can take seconds. Recheck ownership, session, operator pause and deadline before consuming the single claim `name` of this Review. */
+async function claimDeposit(host: AccountHost, session: AccountSessionToken, review: Deposit, name: 'cloak-deposit' | 'cloak-deposit-table') {
+  if (!await host.store.verifySession(session) || !(await accountManagedWallets(host, session))
+    .some(wallet => wallet.ecosystem === 'solana' && wallet.address === review.wallet)) fail('CLOAK_SESSION_CHANGED');
+  assertDepositOpen(review);
+  if (!await claimAttempt(host.store, 'signature', [name, session.accountId, review.wallet, review.id].join('/'), review.expiresAt)) fail('CLOAK_OPERATION_DUPLICATE');
+  if (!await host.store.verifySession(session)) fail('CLOAK_SESSION_CHANGED');
+  assertDepositOpen(review);
+}
+function depositAmount(review: Deposit) {
+  const decimals = review.asset === 'SOL' ? 9 : 6, digits = review.amount.padStart(decimals + 1, '0');
+  return digits.slice(0, -decimals) + '.' + digits.slice(-decimals) + ' ' + review.asset;
+}
+/** Less than one SOL, exactly. */
+const inSol = (lamports: bigint) => '0.' + String(lamports).padStart(9, '0').replace(/0+$/, '') + ' SOL';
+
 /** One reviewed SDK deposit only. No signing authority, broadcast, or fallback to a generic Solana flow. */
-export async function floFiDepositSigningGate(review: Deposit, receipt: string, wire: string) {
+export async function floFiDepositSigningGate(review: Deposit, receipt: string, wire: string): Promise<Result<DepositSummary>> {
   try {
     const { host, session, scope } = await managedDepositContext(review);
-    const { matchesDepositReceipt, validateCloakDeposit, depositFeeLimit } = await import('../server/cloak-deposit');
-    if (!matchesDepositReceipt(receipt, review, scope, process.env) || !await validateCloakDeposit(wire, review.wallet, review)) return null;
-    // Simulation can take seconds. Recheck ownership, session, operator pause and deadline before consuming the single claim.
-    if (!await host.store.verifySession(session) || !(await accountManagedWallets(host, session))
-      .some(wallet => wallet.ecosystem === 'solana' && wallet.address === review.wallet)) return null;
-    assertExecutionEnabled();
-    if (cloakExecutionRefusal() || review.expiresAt <= Date.now() ||
-      !await claimAttempt(host.store, 'signature', ['cloak-deposit', session.accountId, review.wallet, review.id].join('/'), review.expiresAt)) return null;
-    if (!await host.store.verifySession(session)) return null;
-    assertExecutionEnabled();
-    if (cloakExecutionRefusal() || review.expiresAt <= Date.now()) return null;
-    const decimals = review.asset === 'SOL' ? 9 : 6, digits = review.amount.padStart(decimals + 1, '0');
-    const amount = digits.slice(0, -decimals) + '.' + digits.slice(-decimals);
-    const fees = '0.' + String(depositFeeLimit(review)).padStart(9, '0').replace(/0+$/, '');
-    return { title: 'FloFi reviewed deposit', action: 'Deposit ' + amount + ' ' + review.asset,
+    const { matchesDepositReceipt, validateCloakDeposit, depositFeeLimit, createsVault, VAULT_RENT } = await import('../server/cloak-deposit');
+    if (!matchesDepositReceipt(receipt, review, scope, process.env)) fail('CLOAK_REVIEW_CHANGED');
+    let refusal = 'CLOAK_WALLET_DEPOSIT_UNSUPPORTED';
+    // The pool's token account may be created only by a Review that counted its rent.
+    if (!await validateCloakDeposit(wire, review.wallet, review, undefined, review.setup === true, code => { refusal = code; })) fail(refusal);
+    const fees = depositFeeLimit(review) + (createsVault(wire) ? VAULT_RENT : 0n);
+    await claimDeposit(host, session, review, 'cloak-deposit');
+    return { ok: true, value: { title: 'FloFi reviewed deposit', action: 'Deposit ' + depositAmount(review),
       description: 'Solana Mainnet (real funds) · Public deposit to private balance · ' + review.wallet +
-        ' · Fees and rent up to ' + fees + ' SOL · Review ' + review.id,
-      expiresAt: new Date(review.expiresAt).toISOString() };
-  } catch { return null; }
+        ' · Fees and rent up to ' + inSol(fees) + ' · Review ' + review.id,
+      expiresAt: new Date(review.expiresAt).toISOString() } };
+  } catch (cause) { return failure(cause, 'CLOAK_WALLET_DEPOSIT_UNSUPPORTED'); }
+}
+
+/**
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P07): the one lookup table a token deposit needs when Cloak's relay cannot supply it. The pinned SDK builds it as a legacy
+ * transaction that any other wallet signs first. Only for a Review that counted its cost, never for SOL, once per Review under a claim of its own, and bound to the
+ * same receipt as the deposit. `presignCloakTransaction` pins its layout, owner and size, and so its cost: nothing else can be signed here.
+ */
+export async function floFiDepositSetupGate(review: Deposit, receipt: string, wire: string): Promise<Result<DepositSummary>> {
+  try {
+    const { host, session, scope } = await managedDepositContext(review);
+    if (review.setup !== true || review.asset === 'SOL') fail('CLOAK_LOOKUP_TABLE_REQUIRED');
+    const [{ matchesDepositReceipt, LOOKUP_TABLE_COST }, { presignCloakTransaction }] = await Promise.all([import('../server/cloak-deposit'), import('../server/cloak-rpc')]);
+    if (!matchesDepositReceipt(receipt, review, scope, process.env)) fail('CLOAK_REVIEW_CHANGED');
+    if (!await presignCloakTransaction(wire, review, true)) fail('CLOAK_WALLET_DEPOSIT_UNSUPPORTED');
+    await claimDeposit(host, session, review, 'cloak-deposit-table');
+    return { ok: true, value: { title: 'FloFi reviewed deposit', action: 'Prepare an address table',
+      description: 'Solana Mainnet (real funds) · Setup for your deposit of ' + depositAmount(review) + ' · ' + review.wallet +
+        ' · Rent and fee up to ' + inSol(LOOKUP_TABLE_COST) + ' · Review ' + review.id,
+      expiresAt: new Date(review.expiresAt).toISOString() } };
+  } catch (cause) { return failure(cause, 'CLOAK_WALLET_DEPOSIT_UNSUPPORTED'); }
 }

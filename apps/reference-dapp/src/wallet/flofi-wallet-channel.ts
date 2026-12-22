@@ -238,6 +238,17 @@ const contexts = new WeakMap<object, { readonly context: SigningContext; readonl
 /** Marks an object as a FloFi Wallet provider (EIP-1193 provider or Wallet Standard wallet) that accepts a signing context. */
 export function registerFloFiSigningTarget(target: object): void { targets.add(target); }
 export const isFloFiSigningTarget = (target: unknown): boolean => Boolean(target && typeof target === 'object' && targets.has(target as object));
+/** FloFi Wallet needs its own confirming time after the hand-off (`PRIVY_EVM_SIGNING_WINDOW_MS`, 20 s); this leaves time for the reads before it. */
+export const FLOFI_REVIEW_LEFT_MS = 30_000;
+/**
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): a Review with too little time left to confirm in FloFi Wallet is refused here, before its flow reserves an attempt or
+ * a transaction number that wallet would then not sign. A Review already past its time stays the flow's own refusal. No effect on any other wallet.
+ */
+export function assertFloFiReviewTime(target: unknown, ...limits: readonly (string | null | undefined)[]): void {
+  if (!isFloFiSigningTarget(target)) return;
+  const left = Math.min(...limits.flatMap(limit => limit ? [Date.parse(limit)] : [])) - Date.now();
+  if (left > 0 && left < FLOFI_REVIEW_LEFT_MS) throw Object.assign(new Error('FLOFI_WALLET_REVIEW_EXPIRING'), { code: 4100 });
+}
 /**
  * Names the reviewed run the NEXT transaction request to `target` belongs to. A store calls it right before its single send/sign call;
  * for any other wallet it does nothing. The context grants nothing: FloFi Wallet's server resolves and checks it.

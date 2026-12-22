@@ -316,6 +316,16 @@ describe('P05: FloFi Wallet signs a position operation for its reviewed run', ()
       expect(store.error).toBe(message); expect(f.failures).toEqual([note]); expect(sent).toHaveLength(0);
       expect(store.record?.attempts.map(a => [a.state, a.note])).toEqual([['CANCELLED', note]]);
     });
+  it('BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): too little of the Review left for FloFi Wallet reserves nothing; another wallet is not held to it', async () => {
+    for (const floFi of [true, false]) {
+      host.unmount(); host = new HookHarness();
+      if (floFi) registerFloFiSigningTarget(f.provider as object); else f.provider = { ...f.provider as object };
+      await reviewed({ operation: 'COLLECT' });
+      vi.spyOn(Date, 'now').mockReturnValue(Date.parse(store.record!.review.expiresAt) - 25_000);
+      try { await act(() => store.execute()); } finally { vi.mocked(Date.now).mockRestore(); }
+      if (floFi) { expect(store.error).toBe('FLOFI_WALLET_REVIEW_EXPIRING'); expect(store.record?.attempts).toEqual([]); expect(sent).toHaveLength(0); } else expect(sent).toHaveLength(1);
+    }
+  });
   it('another wallet\'s own 4100 is that wallet\'s refusal too', async () => {
     wallet.refusal = { code: 4100, message: 'The requested account has not been authorized by the user.' };
     await reviewed({ operation: 'EXIT' }); await act(() => store.execute());

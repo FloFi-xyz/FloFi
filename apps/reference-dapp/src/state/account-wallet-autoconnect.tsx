@@ -14,25 +14,34 @@
  *    when a wallet this browser already authorized answers silently (`eth_accounts`), and never after any wallet was seen on this page (a
  *    MetaMask that locks mid-session is not replaced);
  *  - never after an explicit Disconnect, unless the person has signed in since (sign-in-wallet.ts: own FloFi wallets only);
- *  - never on an approval page (`/approve`, `/mcp/approve`), inside an embedding frame, or in engineering certification;
+ *  - on `/approve` it restores and never chooses (`restoreOnly`, BUILD-FLOFI-WALLET-PARITY-MASTER-001 P09): only the FloFi wallet the person last
+ *    picked in this browser, or the one whose ownership this browser already proved (the server's session, read without a prompt); never "the only
+ *    one". An external wallet that authorized FloFi comes back there in the same way. A failed or slow read restores nothing and blocks nothing;
+ *  - never on `/mcp/approve`, inside an embedding frame (no FloFi wallet is listed there: flofi-wallet-sync.ts), or in engineering certification;
  *  - the automatic connection is not remembered as the person's choice: the remembered wallet stays what the person last picked.
  * Connecting a FloFi wallet shares its public address with this page only: no prompt, no signature, no authority. Every transaction still
  * needs a fresh simulation, the Strategy Manifest review and the person's confirmation in Privy's own screen.
  */
-import { useEffect, useReducer, useRef } from 'react';
+import { useEffect, useReducer, useRef, useState } from 'react';
 import { chosenEvmProvider, evmWalletEntries, injected, isFloFiWalletKey, subscribeEvmDiscovery } from '../wallet/evm-discovery';
 import { solanaWalletChoices, subscribeSolanaDiscovery } from '../wallet/solana-wallet';
-import { isFloFiWalletChoice } from '../wallet/flofi-wallet-sync';
+import { floFiWalletProviderKey, isFloFiWalletChoice } from '../wallet/flofi-wallet-sync';
 import { accountWalletReconnectAllowed } from '../wallet/sign-in-wallet';
 import { updateWalletPreference, walletPreference, type WalletChoice, type WalletEcosystem, type WalletPreference } from '../wallet/wallet-registry';
 import { activeNetworkScope } from '../domain/network-scope';
 import { useBuild009Wallet } from './build009-wallet-store';
 import { useJupiter } from './jupiter-store';
+import { sharedSolanaSession, sharedWalletSession } from './session-status';
 
 /** The FloFi wallet to connect: the remembered one, else the only one; null when there is none or the choice is ambiguous. */
 export function accountWalletChoice(choices: readonly WalletChoice[], isFloFi: (choice: WalletChoice) => boolean, remembered: string | null): WalletChoice | null {
   const own = choices.filter(isFloFi);
   return own.find(choice => choice.key === remembered) ?? (own.length === 1 ? own[0]! : null);
+}
+/** P09, `/approve`: the FloFi wallet last picked in this browser, else the one this browser proved (its selector key). Never the only one, never a guess. */
+export function accountWalletToRestore(choices: readonly WalletChoice[], isFloFi: (choice: WalletChoice) => boolean, remembered: string | null, proven: string | null): WalletChoice | null {
+  const own = choices.filter(isFloFi);
+  return own.find(choice => choice.key === remembered) ?? own.find(choice => choice.key === proven) ?? null;
 }
 /** Whether the person's last explicit choice in this ecosystem was another (external) wallet, which its store restores instead. */
 export const prefersExternalWallet = (remembered: string | null, isFloFiKey: (key: string) => boolean) => remembered !== null && !isFloFiKey(remembered);
@@ -41,7 +50,7 @@ export function accountWalletBlocked(ecosystem: WalletEcosystem, preference: Wal
   return (ecosystem === 'evm' ? preference.evmDisconnected : preference.solanaDisconnected) && !reconnectAllowed;
 }
 
-export function AccountWalletAutoConnect({ disabled = false }: { disabled?: boolean }) {
+export function AccountWalletAutoConnect({ disabled = false, restoreOnly = false }: { disabled?: boolean; restoreOnly?: boolean }) {
   const evm = useBuild009Wallet(), solana = useJupiter();
   const tried = useRef({ evm: false, solana: false });
   // Latched: once any wallet was connected on this page, its absence later (locked, switched, disconnected) is never filled automatically.
@@ -55,12 +64,26 @@ export function AccountWalletAutoConnect({ disabled = false }: { disabled?: bool
     return () => { stopEvm(); stopSolana(); };
   }, []);
   const off = disabled || activeNetworkScope() === 'ENGINEERING';
+  // P09: on `/approve`, the addresses this browser already proved (the server's answer). No answer restores nothing more and blocks nothing.
+  const [proven, setProven] = useState<Readonly<Record<WalletEcosystem, string | null>>>({ evm: null, solana: null });
+  useEffect(() => {
+    if (off || !restoreOnly) return;
+    let mounted = true;
+    const keep = (ecosystem: WalletEcosystem, read: Promise<{ readonly account: string } | null>) => void read.then(session => {
+      if (mounted && session) setProven(current => ({ ...current, [ecosystem]: session.account }));
+    }, () => undefined);
+    keep('evm', sharedWalletSession()); keep('solana', sharedSolanaSession());
+    return () => { mounted = false; };
+  }, [off, restoreOnly]);
+  /** Null for an external wallet, and for one this signed-in account does not hold. */
+  const provenKey = (ecosystem: WalletEcosystem) => { const address = proven[ecosystem]; return address && floFiWalletProviderKey(ecosystem, address); };
 
   useEffect(() => {
     if (off || tried.current.evm || evm.account || evm.restoring || evm.busy) return;
     const preference = walletPreference();
     if (accountWalletBlocked('evm', preference, accountWalletReconnectAllowed('evm')) || prefersExternalWallet(preference.evm, isFloFiWalletKey)) return;
-    const choice = accountWalletChoice(evmWalletEntries().map(entry => entry.choice), entry => isFloFiWalletKey(entry.key), preference.evm);
+    const choices = evmWalletEntries().map(entry => entry.choice), floFi = (entry: WalletChoice) => isFloFiWalletKey(entry.key);
+    const choice = restoreOnly ? accountWalletToRestore(choices, floFi, preference.evm, provenKey('evm')) : accountWalletChoice(choices, floFi, preference.evm);
     if (!choice) return;
     tried.current.evm = true;
     void (async () => {
@@ -75,7 +98,7 @@ export function AccountWalletAutoConnect({ disabled = false }: { disabled?: bool
       // wallet must not come back on the next load because this page connected the account's own FloFi wallet).
       if (session) updateWalletPreference({ evm: preference.evm, evmDisconnected: preference.evmDisconnected });
     })();
-  }, [off, evm, registrations]);
+  }, [off, evm, registrations, restoreOnly, proven]);
 
   useEffect(() => {
     if (off || tried.current.solana || solana.session || solana.restoring || solana.busy) return;
@@ -84,11 +107,11 @@ export function AccountWalletAutoConnect({ disabled = false }: { disabled?: bool
     const floFi = (choice: WalletChoice) => isFloFiWalletChoice(choice);
     if (accountWalletBlocked('solana', preference, accountWalletReconnectAllowed('solana')) ||
       preference.solana !== null && !choices.some(choice => choice.key === preference.solana && floFi(choice))) return;
-    const choice = accountWalletChoice(choices, floFi, preference.solana);
+    const choice = restoreOnly ? accountWalletToRestore(choices, floFi, preference.solana, provenKey('solana')) : accountWalletChoice(choices, floFi, preference.solana);
     if (!choice) return;
     tried.current.solana = true;
     void solana.connectWithResult(choice.key, 'solana:mainnet', false).then(result => {
       if (result.ok) updateWalletPreference({ solana: preference.solana, solanaDisconnected: preference.solanaDisconnected }); });
-  }, [off, solana, registrations]);
+  }, [off, solana, registrations, restoreOnly, proven]);
   return null;
 }

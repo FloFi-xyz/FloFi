@@ -117,7 +117,9 @@ function Card({ wallet, wallets, settings, rail, attention, page, closeDrawer }:
   const sessionLabel = settings.signedIn ? 'Log out' : 'Disconnect';
   const toggle = () => { settings.prefetch(); setOpen(value => !value); };
   const statusText = wallet.state === 'restoring' ? 'Restoring wallet…' : wallet.state === 'initializing' ? 'Setting up your wallet…'
-    : wallet.state === 'failed' ? wallet.failureCode === 'ACCOUNT_WALLET_LINKED_ELSEWHERE' ? 'That wallet already belongs to another FloFi account. Nothing was merged or moved.' : "Your wallet couldn't be set up."
+    : wallet.state === 'failed' ? wallet.failureCode === 'ACCOUNT_WALLET_LINKED_ELSEWHERE' ? 'That wallet already belongs to another FloFi account. Nothing was merged or moved.'
+      // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P10): Privy's session ended before FloFi's (top-bar.tsx); connecting the wallet again would change nothing.
+      : wallet.failureCode === 'FLOFI_WALLET_SIGN_IN_REQUIRED' ? 'Sign in again to use your FloFi wallet.' : "Your wallet couldn't be set up."
       : wallet.displayedKind === 'solana' ? 'Solana wallet not connected' : 'Wallet not connected';
   const canConnect = wallet.state === 'disconnected' || wallet.state === 'failed';
   const canRetry = wallet.state === 'failed' && wallet.failureCode !== 'ACCOUNT_WALLET_LINKED_ELSEWHERE';
@@ -161,7 +163,7 @@ function Card({ wallet, wallets, settings, rail, attention, page, closeDrawer }:
       </div>}
       {rail && active && worth && <div className={styles.menuWallet}><span className={styles.network} title={value ? tr('Verified prices only') : tr('Valuation unavailable')}>{worth}</span></div>}
       {/* Without a wallet the way to connect one is here too (and the way to try again when its setup failed); never a separate button under the card. */}
-      {!active && canRetry && <button type="button" role="menuitem" className={styles.item} onClick={choose(wallet.retry, true)}>{tr(wallet.failureCode === 'PRIVY_ACCOUNT_MISMATCH' ? 'Sign in again' : 'Try again')}</button>}
+      {!active && canRetry && <button type="button" role="menuitem" className={styles.item} onClick={choose(wallet.retry, true)}>{tr(wallet.failureCode === 'PRIVY_ACCOUNT_MISMATCH' || wallet.failureCode === 'FLOFI_WALLET_SIGN_IN_REQUIRED' ? 'Sign in again' : 'Try again')}</button>}
       {!active && canConnect && (rail || wallet.state === 'failed') && <button type="button" role="menuitem" className={styles.item} disabled={wallet.connectBusy} onClick={choose(wallet.connect)}>{tr('Connect Wallet')}</button>}
       {rail && active && <button type="button" role="menuitem" className={styles.item} onClick={() => void copyAddress()}>{tr(copy === 'copied' ? 'Copied' : 'Copy full address')}</button>}
       {(rail || (!active && wallet.state === 'failed')) && <div className={styles.divider} role="separator"/>}
