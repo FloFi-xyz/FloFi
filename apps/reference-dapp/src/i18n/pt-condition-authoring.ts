@@ -6,7 +6,7 @@
 export const portugueseConditionAuthoring: Readonly<Record<string, string>> = {
   // What FloFi understood, and what it could not use
   'FloFi understood: {0}.': 'O FloFi entendeu: {0}.', 'FloFi did not understand {0}. Say that part in other words.': 'O FloFi não entendeu {0}. Diga essa parte de outro jeito.',
-  'FloFi cannot check {0}.': 'O FloFi não consegue verificar {0}.', 
+  'FloFi cannot check {0}.': 'O FloFi não consegue verificar {0}.',
   'It watches prices, yield markets, your balances and positions, and times.': 'Ele acompanha preços, mercados de rendimento, seus saldos e posições, e horários.',
   'FloFi still needs one thing:': 'O FloFi ainda precisa de uma coisa:', 'FloFi still needs:': 'O FloFi ainda precisa de:', 'Go on without that': 'Seguir sem isso', 'In US dollars': 'Em dólares',
   'All of them (and)': 'Todas (e)', 'Any of them (or)': 'Qualquer uma (ou)',

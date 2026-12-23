@@ -173,4 +173,3 @@ describe('the person\'s own assets', () => {
     const open = chat(); await open.say('where can I earn on USDC on Base?'); open.s.accountKey = 'account-two'; expect((await open.say('tell me about the 1st'))!.text).toContain('Aave V3');
   });
 });
-
