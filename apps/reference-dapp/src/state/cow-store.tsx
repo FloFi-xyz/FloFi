@@ -6,6 +6,7 @@ import { cowCancel, cowExecution, cowInfo, cowPost, cowPrepare, cowReconcile, co
 import type { CowExecution, CowScenario } from '../server/cow-service';
 import { connectLocalCowWallet, localCowProvider, reviewCowTypedData, signLocalCowTypedData } from '../wallet/cow-eip712';
 import { useWorkflow } from './workflow-store';
+import { useLocalRehearsal } from './product-bootstrap';
 
 type Info = Extract<Awaited<ReturnType<typeof cowInfo>>, { ok: true }>['value'];
 type Store = { readonly info: Info | null; readonly execution: CowExecution | null; readonly wallet: string | null;
@@ -44,7 +45,10 @@ export function CowProvider({ children }: { children: ReactNode }) {
     if (!result.ok) throw new Error(result.code);
     setInfo(result.value);
   }), [guarded]);
+  // MASTER-003 P13: only where this server runs the CoW rehearsal; elsewhere every edit of the workflow used to queue one more action for it.
+  const offered = useLocalRehearsal('cow');
   useEffect(() => {
+    if (!offered) { setInfo({ enabled: false, discovery: null, executions: [] }); return; }
     let stopped = false;
     (async () => {
       try {
@@ -61,14 +65,15 @@ export function CowProvider({ children }: { children: ReactNode }) {
       } catch (cause) { if (!stopped) setError(code(cause)); }
     })();
     return () => { stopped = true; };
-  }, []);
+  }, [offered]);
   useEffect(() => {
+    if (!offered) return;
     let stopped = false;
     cowInfo({ workflow: state.workflow as SemanticWorkflow }).then(result => {
       if (!stopped && result.ok) setInfo(result.value);
     }).catch(() => undefined);
     return () => { stopped = true; };
-  }, [state.workflow]);
+  }, [state.workflow, offered]);
   const connect = useCallback(() => guarded('Connecting disposable local wallet', async () => {
     const provider = localCowProvider();
     if (!provider) throw new Error('COW_LOCAL_WALLET_REQUIRED');

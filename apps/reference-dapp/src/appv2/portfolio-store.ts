@@ -2,6 +2,7 @@
 'use client';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { walletPortfolio } from '../app/portfolio-action';
+import { forgetPage, forgetPages } from '../state/page-memory';
 import { formatUsdValue, holdingKey, sumUsd, type WalletPortfolioResult, type PortfolioEcosystem, type WalletPortfolio } from '../domain/wallet-portfolio';
 
 /** One visible-page refresh cycle for all wallet surfaces. Refreshes replace the entire snapshot
@@ -117,6 +118,8 @@ function load(evm: string | null, solana: string | null, settled = false) {
 
 /** Execution only signals invalidation. The current subscribers supply their own wallet identities. */
 export function revalidatePortfolio(): void {
+  // The DeFi positions a page kept may be what this execution changed.
+  forgetPage('positions');
   for (const watcher of watchers) watcher(true);
 }
 
@@ -138,7 +141,8 @@ export function useSharedPortfolio(evm: string | null, solana: string | null, fr
   useEffect(() => {
     if (!evm && !solana) {
       pending = null;
-      if (entry !== EMPTY) publish(EMPTY);
+      // MASTER-003 P13: the last wallet was disconnected: what the pages kept goes with its balances.
+      if (entry !== EMPTY) { publish(EMPTY); forgetPages(); }
       return;
     }
     const own = entry.key === key ? entry : null;

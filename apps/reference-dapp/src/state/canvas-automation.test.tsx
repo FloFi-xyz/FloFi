@@ -8,6 +8,7 @@ import type { CapabilityView, OccurrenceView, OverviewView, RuleView } from '../
 import { CARD_ISSUE } from '../domain/canvas-automation';
 import type { Workflow } from '../domain/initial-workflow';
 import { HookHarness, deferred } from '../test-utils/hook-harness';
+import { keepPage, recallPage } from './page-memory';
 import { EMPTY_CANVAS_SCOPE, automationCardKey, cardProposalId, openRuleInCanvas, readAutomationCard, resetAutomationCards, useCanvasAutomationController, writeAutomationCard } from './canvas-automation';
 
 const f = vi.hoisted(() => ({ overview: vi.fn(), steps: vi.fn(), create: vi.fn(), state: vi.fn(), replace: vi.fn(), open: vi.fn(), history: vi.fn(),
@@ -303,6 +304,13 @@ describe('Canvas Automation card: the same automation in every interface', () =>
     (await settled()).setState('ARCHIVE'); await flush();
     expect(f.state).toHaveBeenLastCalledWith(owner, 'rule-1', 3, 'ARCHIVE');
     expect(readAutomationCard('w1')?.ruleId).toBe('rule-1');
+  });
+  it('MASTER-003 P13: a change sent from the Canvas drops what the Automations page remembers, also when its answer is lost', async () => {
+    f.overview.mockResolvedValue({ ok: true, value: overview([rule()]) }); openRuleInCanvas(workflow, rule(), owner);
+    for (const answer of [Promise.resolve({ ok: true, value: {} }), Promise.reject(new Error('network'))]) {
+      const c = await settled(); keepPage('automations', 'w', 'rules'); f.state.mockReturnValueOnce(answer); c.setState('PAUSE'); await flush();
+      expect(recallPage('automations', 'w')).toBeNull();
+    }
   });
   it('saves a schedule change as the engine’s own replacement of that rule and follows the replacement', async () => {
     f.overview.mockResolvedValue({ ok: true, value: overview([rule()]) });

@@ -25,6 +25,7 @@ import { useVisiblePoll } from '../state/settlement-sync';
 import type { eip5792 } from '@defi-workflow-engine/reference-compiler';
 import { SOLANA_MAINNET_TRANSFER } from '@defi-workflow-engine/action-registry';
 import { BATCH_PAYMENT_ACTION } from '@defi-workflow-engine/workflow-contracts';
+import { pageRead } from '../app/page-reads';
 import { authorizeEditorWorkflow, editorWorkflowExecutionAvailability, reviewEditorWorkflow } from '../app/editor-workflow-execution-action';
 import { authorizeUserFundedGroup, cancelWorkflowRunHandoff, consentUserFundedGroupUpgrade, declineUserFundedGroupCircle, permitUserFundedGroup, prepareUserFundedGroup, reportUserFundedBatch, reportUserFundedRefusal,
   reportUserFundedRejection, resumeWorkflowRunHandoff, upgradeUserFundedGroup, workflowRunStatusHandoff } from '../app/approve-action';
@@ -411,8 +412,13 @@ export function useEditorWorkflowRun(input: { readonly conversationId?: string |
   const evmWorkflow = evmChains.length > 0 && !chains.some(c => c.startsWith('solana:'));
   const runnable = evmWorkflow || namespace === 'solana';
   // Re-read when the wallet changes (a FloFi sign-in usually comes with it): without an account session the step-by-step path stays primary.
-  useEffect(() => { void editorWorkflowExecutionAvailability().then(r => setAvailability({ enabled: r.enabled, singleStep: r.enabled && r.singleStep === true, known: true, code: r.code ?? null }))
-    .catch(() => setAvailability({ enabled: false, singleStep: false, known: true, code: 'EDITOR_EXECUTION_FAILED' })); }, [owner]);
+  // MASTER-003 P13: reads no longer wait for each other, so an answer asked for the previous wallet never replaces this one's.
+  useEffect(() => {
+    let live = true;
+    void pageRead('editor-execution', editorWorkflowExecutionAvailability).then(r => { if (live) setAvailability({ enabled: r.enabled, singleStep: r.enabled && r.singleStep === true, known: true, code: r.code ?? null }); })
+      .catch(() => { if (live) setAvailability({ enabled: false, singleStep: false, known: true, code: 'EDITOR_EXECUTION_FAILED' }); });
+    return () => { live = false; };
+  }, [owner]);
   // A Review describes one workflow revision and one wallet: any edit or wallet change makes it stale (nothing was started).
   const reviewKey = `${input.conversationId ?? ''}:${workflow.workflowId}:${workflow.revision}:${owner ?? ''}`;
   const reviewedFor = useRef<string | null>(null), consentFor = useRef<string | null>(null);

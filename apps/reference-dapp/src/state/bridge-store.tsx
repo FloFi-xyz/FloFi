@@ -6,6 +6,7 @@ import type { BridgeExecution } from '@defi-workflow-engine/reference-executor';
 import { bridgeApprove, bridgeAuthorize, bridgeConfirmDestination, bridgeConfirmSource, bridgeInfo,
   bridgeLoad, bridgeProgress, bridgeQuote, bridgeRecheck, bridgeReconcile, bridgeSubmit } from '../app/bridge-action';
 import { useWorkflow } from './workflow-store';
+import { useLocalRehearsal } from './product-bootstrap';
 type Store = { readonly enabled: boolean; readonly wallet: string | null; readonly execution: BridgeExecution | null;
   readonly busy: string | null; readonly error: string | null; readonly recoveryOnly: boolean; readonly retired: boolean;
   readonly scenario: 'normal' | 'uncertain'; setScenario(value: 'normal' | 'uncertain'): void;
@@ -36,7 +37,9 @@ export function BridgeProvider({ children }: { children: ReactNode }) {
     lock.current = true; setBusy(label); setError(null);
     action().catch(cause => setError(code(cause))).finally(() => { lock.current = false; setBusy(null); });
   }, []);
+  const offered = useLocalRehearsal('bridge');
   useEffect(() => {
+    if (!offered) return;
     let stopped = false;
     (async () => {
       const info = await bridgeInfo();
@@ -49,7 +52,7 @@ export function BridgeProvider({ children }: { children: ReactNode }) {
       }
     })().catch(cause => { if (!stopped) setError(code(cause)); });
     return () => { stopped = true; };
-  }, []);
+  }, [offered]);
   const connect = useCallback(() => work('Connecting wallet for address review', async () => {
     const provider = (window as Window & { ethereum?: { request(input: { method: string }): Promise<unknown> } }).ethereum;
     if (!provider) throw new Error('BRIDGE_WALLET_UNAVAILABLE');

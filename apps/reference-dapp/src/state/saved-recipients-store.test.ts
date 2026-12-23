@@ -110,6 +110,21 @@ describe('saved recipients store', () => {
     // The old list (with Maria) was not republished with the new row: the next read fetches the current session's list.
     expect(store.savedRecipientsSnapshot()).toEqual({ status: 'IDLE', recipients: [], code: null });
   });
+  it('MASTER-003 P13: a list read beside a save, which may predate it, is read once more, so the new recipient is never missing', async () => {
+    const settle = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
+    // Both orders of the two answers: the list first, then the save; and the save first.
+    for (const listFirst of [true, false]) {
+      store.invalidateSavedRecipients(); actions.list.mockReset();
+      let saved!: (value: unknown) => void, listed!: (value: unknown) => void;
+      actions.save.mockReturnValueOnce(new Promise(done => { saved = done; })); actions.list.mockReturnValueOnce(new Promise(done => { listed = done; })).mockResolvedValue({ ok: true, value: [maria, solana] });
+      const saving = store.saveRecipientReference({ label: 'Minha Solana', address: SOL }), reading = store.loadSavedRecipients();
+      const list = async () => { listed({ ok: true, value: [maria] }); await reading; }, save = async () => { saved({ ok: true, value: solana }); await saving; };
+      if (listFirst) { await list(); await save(); } else { await save(); await list(); }
+      await settle();
+      expect(store.savedRecipientsSnapshot()).toEqual({ status: 'READY', recipients: [maria, solana], code: null }); expect(actions.list).toHaveBeenCalledTimes(2);
+    }
+  });
+
   it('renaming a recipient removed elsewhere drops the row, as a remove does', async () => {
     actions.list.mockResolvedValue({ ok: true, value: [maria, solana] });
     await store.loadSavedRecipients();

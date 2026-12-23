@@ -20,6 +20,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFloFiPrivy } from '../accounts/privy-context';
+import { pageRead } from '../app/page-reads';
 import { solanaSessionStatus, solanaSignIn, solanaSignInChallenge, walletSessionStatus, walletSignIn, walletSignInChallenge } from '../app/wallet-session-action';
 import { chooseEvmWallet, injected, type EvmProvider } from '../wallet/evm-discovery';
 import { connectSolanaWallet, signSolanaMessage, type SolanaSession, type SolanaWalletChain } from '../wallet/solana-wallet';
@@ -111,7 +112,7 @@ export function useWalletProof(namespace: Namespace | null, chain: SolanaWalletC
     const current = ++epoch.current;
     const bound = setTimeout(() => { if (scopeRef.current === scope) { checkedRef.current = scope; setChecked(scope); } }, PROOF_CHECK_TIMEOUT_MS);
     try {
-      const session = namespace === 'solana' ? await solanaSessionStatus() : namespace === 'eip155' ? await walletSessionStatus() : null;
+      const session = namespace === 'solana' ? await pageRead('solana-session', solanaSessionStatus) : namespace === 'eip155' ? await pageRead('wallet-session', walletSessionStatus) : null;
       if (scopeRef.current !== scope || epoch.current !== current) return;
       setProven(session?.account ?? null);
       setProvenNamespace(namespace);

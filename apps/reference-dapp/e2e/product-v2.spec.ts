@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import type { Request } from '@playwright/test';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
 import { decideTurn, freshState } from '../src/channels/core/conversation';
 import { test, expect, expectAutomationSession, readWorkflowIr } from './fixtures';
 import { installJourneyWallet, switchAccount, walletRequests } from './journey-fixtures';
-import { addStep, openV2Canvas, revealCanvas } from './app-origin';
+import { addStep, openV2Canvas } from './app-origin';
 import { chooseTheme, portfolioPositions } from './build-entry-navigation';
 import { assertAutomationHarness, query } from './automation-fixtures';
 
@@ -54,6 +55,89 @@ test('V2 sidebar, portfolio, history, Telegram, privacy and saved preferences', 
       if (node.scrollWidth > node.clientWidth + 1) return `${node.tagName.toLowerCase()} holds ${node.scrollWidth}px in ${node.clientWidth}px`;
     return null;
   })).toBeNull();
+});
+
+/**
+ * MASTER-003 P13: moving inside the app. One document and one shell for the whole visit (the same frame, sidebar, wallet card and column on every crossing
+ * between the conversation, the Canvas and the pages, on a phone too); a page appears without waiting for the server (each is fetched ahead: from then on
+ * this test answers no page request); a page visited again shows what it last showed while it is read again; and a page load queues few Server Actions:
+ * Next.js runs a client's actions one at a time, so each one added there delays the wallet and the page the person goes to next. A read belongs in
+ * `/api/app/reads` or its own GET route instead.
+ */
+test('moving between the conversation, the Canvas and the pages keeps one shell, waits for no round trip and queues few Server Actions', async ({ page }) => {
+  test.setTimeout(60_000);
+  const parts = ['[data-appv2]', '[data-appv2] > aside', '[data-appv2] [data-tour="wallets"] > *', '#appv2-main'];
+  const actions: string[] = [], reads: string[] = [], documents: string[] = [], fetched = new Set<string>(), fetching = { open: 0, last: 0 };
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documents.push(url.pathname);
+    if (request.headers()['next-action']) actions.push(request.headers()['next-action']!);
+    if (url.pathname === '/api/app/reads') reads.push(url.searchParams.get('read')!);
+    if (request.headers().rsc) { fetching.open++; fetching.last = Date.now(); }
+  });
+  const answered = (request: Request) => { if (request.headers().rsc) { fetching.open--; fetching.last = Date.now(); } };
+  page.on('requestfailed', answered);
+  page.on('requestfinished', request => { answered(request); if (request.headers().rsc) fetched.add(new URL(request.url()).pathname); });
+  await page.goto('/app');
+  const app = page.locator('[data-appv2]'), nav = app.getByRole('navigation', { name: 'Main' });
+  const heading = (name: string) => app.getByRole('heading', { name, exact: true, level: 1 });
+  await app.locator('main#workspace[data-ready]').waitFor();
+  await page.waitForLoadState('networkidle');
+  // The opening reads went out together over GET; what stays an action needs an argument, a token or the page's own path.
+  expect(new Set(reads)).toEqual(new Set(['capabilities', 'conversations', 'copilot', 'editor-execution', 'learning', 'solana-session', 'wallet-session', ...reads.filter(name => name === 'flofi-wallet' || name === 'account')]));
+  expect(actions.length, 'Server Actions queued by one page load').toBeLessThanOrEqual(4);
+
+  // A page is fetched ahead in two requests (its route, then its content): every one of them has ended before the server stops answering.
+  await expect.poll(() => ['/app/workflows', '/app/automations', '/app/agents', '/app/dashboard', '/app/credentials'].filter(path => !fetched.has(path))).toEqual([]);
+  await expect.poll(() => fetching.open === 0 && Date.now() - fetching.last > 500).toBe(true);
+  await page.route(url => url.pathname.startsWith('/app'), route => route.request().headers().rsc ? undefined : route.fallback());
+  await page.evaluate(parts => { (window as unknown as { shell: (Element | null)[] }).shell = parts.map(part => document.querySelector(part)); }, parts);
+  const sameShell = async (where: string) => expect(await page.evaluate(parts => (window as unknown as { shell?: (Element | null)[] }).shell?.map((node, index) =>
+    node !== null && node === document.querySelector(parts[index]!)) ?? 'another document', parts), where).toEqual(parts.map(() => true));
+  const historyReads = () => reads.filter(name => name === 'conversations').length, opened = historyReads();
+  // The frame stays; the column inside it is each screen's own: a page opened from a scrolled start is at its top (and so is the start, from a scrolled page).
+  const scrolled = (to?: number) => page.evaluate(to => {
+    let column = document.querySelector('#appv2-main #workspace')?.parentElement ?? null;
+    while (column && (column.scrollHeight <= column.clientHeight + 1 || getComputedStyle(column).overflowY !== 'auto')) column = column.parentElement;
+    if (column && to !== undefined) column.scrollTop = to;
+    return column?.scrollTop ?? 0;
+  }, to);
+  await page.setViewportSize({ width: 390, height: 500 });
+  await expect.poll(() => scrolled(200)).toBeGreaterThan(0);
+  await app.getByRole('button', { name: 'Open sidebar' }).click();
+  await nav.getByRole('link', { name: 'Credentials' }).click();
+  await expect(heading('Credentials')).toBeVisible(); expect(await scrolled()).toBe(0); await sameShell('the start to a page');
+  await expect.poll(() => scrolled(200)).toBeGreaterThan(0);
+  await page.goBack();
+  await expect(app.locator('main#workspace[data-ready]')).toBeVisible(); expect(await scrolled()).toBe(0); await sameShell('back to the start');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await app.getByRole('button', { name: 'Build on the canvas' }).click();
+  await expect(app.locator('[data-canvas="open"]')).toBeVisible(); await sameShell('conversation to Canvas');
+  await nav.getByRole('link', { name: 'Saved plans' }).click();
+  await expect(heading('Saved plans')).toBeVisible(); await expect(page).toHaveURL(/\/app\/workflows$/); await sameShell('Canvas to a page');
+  await page.goBack();
+  // The Canvas the person left open is open again, as they left it.
+  await expect(app.locator('[data-canvas="open"]')).toBeVisible(); await sameShell('back to the Canvas');
+  await app.locator('aside').getByRole('link', { name: 'FloFi — go to the conversation' }).click();
+  await expect(app.locator('main#workspace[data-ready]')).toBeVisible(); await sameShell('Canvas to conversation');
+  await nav.getByRole('link', { name: 'Agents' }).click();
+  await expect(heading('Agents')).toBeVisible();
+  const answer = app.getByText('Agent connections are not enabled on this deployment.');
+  await expect(answer).toBeVisible();
+  await nav.getByRole('link', { name: 'Credentials' }).click();
+  await expect(heading('Credentials')).toBeVisible(); await sameShell('page to page');
+  // Visited again while its reads get no answer: what it last showed, never its loading state.
+  await page.route('**/api/app/reads?read=*', () => undefined);
+  await nav.getByRole('link', { name: 'Agents' }).click();
+  await expect(answer).toBeVisible(); await expect(app.getByText('Checking your assistant connection…')).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await app.getByRole('button', { name: 'Open sidebar' }).click();
+  await expect(app).toHaveAttribute('data-drawer', 'true');
+  await nav.getByRole('link', { name: 'Portfolio' }).click();
+  await expect(heading('Portfolio')).toBeVisible(); await expect(app).not.toHaveAttribute('data-drawer', 'true'); await sameShell('a page from the phone drawer');
+  expect(documents).toEqual(['/app']);
+  expect(historyReads(), 'Recents read again only when its list is old').toBe(opened);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 /**
@@ -408,7 +492,8 @@ test('Base recurring purchase links a Swap, creates once and stays with its wall
   const listed = workspace.getByRole('article', { name: 'Automation Base purchase' });
   await listed.getByText('Details and management', { exact: true }).click();
   await listed.getByRole('button', { name: 'Open in Canvas' }).click();
-  await revealCanvas(page);
+  // MASTER-003 P13: this page was loaded with the Canvas closed; the button opens it itself.
+  await expect(page.locator('[data-appv2] [data-canvas="open"]')).toBeVisible();
   await expect(card).toHaveAttribute('data-automation-state', 'ACTIVE');
   await expect(card).toContainText('Base purchase');
   expect(await rows()).toEqual(expected);

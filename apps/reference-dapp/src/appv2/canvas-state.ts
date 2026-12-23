@@ -6,8 +6,8 @@ import { flushSync } from 'react-dom';
 
 /**
  * APPV2: whether the Canvas is shown beside the conversation, for this visit. Presentation only: the Canvas, its cards and the conversation
- * stay mounted either way, so opening or closing it changes nothing of the workflow. Kept outside the shell component because the existing
- * shell mounts its pages on different branches (the choice must outlive those remounts). Nothing is written to storage.
+ * stay mounted either way, so opening or closing it changes nothing of the workflow. Kept outside the shell component because the Canvas is only
+ * mounted with a conversation (the choice must outlive a visit to a page). Nothing is written to storage.
  *
  * `repeat` is the saved plan a person asked to repeat, between its restore and the press of the footer's own Simulate (see `editor.tsx`).
  */

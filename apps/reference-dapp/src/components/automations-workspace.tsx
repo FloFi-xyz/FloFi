@@ -14,6 +14,7 @@ import { cloneElement, isValidElement, useCallback, useEffect, useMemo, useRef, 
 import { automationHistory, automationOverview, changeAutomationState, editAutomation, createAutomation, createTelegramLinkCode, setTelegramPortfolio, dismissAutomationOccurrence,
   openAutomationOccurrence, prepareWatchProposal, rebindAutomation, unlinkTelegram } from '../app/automation-action';
 import { AUTOMATIONS_OFF, automationSnapshot } from '../app/automation-reads';
+import { forgetPage, keepPage, recallPage } from '../state/page-memory';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
 import { currentFloFiPrivy } from '../accounts/privy-context';
 import type { CapabilityView, HistoryEntryView, LinkCodeView, ObservationView, OccurrenceView, OverviewView, RouteCapability, RuleHistoryView, RuleView } from '../automations/views';
@@ -556,6 +557,8 @@ type OpenCode = { readonly view: LinkCodeView; readonly account: string | null; 
 const REOPEN_MS = 120_000;
 const openCodes = new Map<string, OpenCode>(), codeListeners = new Set<() => void>();
 const ACCOUNT_CODE = 'account', ownerCode = (owner: WorkflowOwner) => `${owner.namespace}:${owner.address}`;
+/** Tells the page's other surfaces that the Telegram link changed. What Automations remembers of it is from before (MASTER-003 P13). */
+const announceLink = (self: object) => { forgetPage('automations'); window.dispatchEvent(new CustomEvent(LINK_CHANGED_EVENT, { detail: self })); };
 const codesChanged = () => { for (const listener of [...codeListeners]) listener(); };
 /** The FloFi account signed in on this page ('' for none; null while that is not known), as the wallet proof reads it. */
 const accountHere = (): string | null => { const privy = currentFloFiPrivy(); return privy?.ready ? privy.userId ?? '' : null; };
@@ -614,7 +617,7 @@ function useTelegramLink({ overview, owner, run, reload, poll = reload }: { over
     if (!linked && overview) waited.current = code;
     if (!linked || !code || !owner || waited.current !== code) return;
     forgetCodes((_, key) => key === ACCOUNT_CODE || key === ownerCode(owner));
-    window.dispatchEvent(new CustomEvent(LINK_CHANGED_EVENT, { detail: self.current }));
+    announceLink(self.current);
   }, [linked, code, owner, overview]);
   // A change made by another surface of this page (My account or Automations) is read again here.
   useEffect(() => {
@@ -652,7 +655,7 @@ function useTelegramLink({ overview, owner, run, reload, poll = reload }: { over
       if (!done) return;
       // A code that already made this link is used up: the next Connect asks for a new one.
       forget();
-      window.dispatchEvent(new CustomEvent(LINK_CHANGED_EVENT, { detail: self.current }));
+      announceLink(self.current);
     });
   const connect = () => {
     if (!owner) return;
@@ -682,7 +685,7 @@ function useTelegramLink({ overview, owner, run, reload, poll = reload }: { over
     {t('The linked private Telegram chat can read balances, tokens and DeFi positions for all current and future wallets on this account until disconnected or revoked. Each transaction still needs your approval.')}
     {' '}<button type="button" className="workspace-action" disabled={busy}
       onClick={() => void run(() => setTelegramPortfolio(owner, consent.revision, !consent.enabled))
-        .then(done => { if (done) window.dispatchEvent(new CustomEvent(LINK_CHANGED_EVENT, { detail: self.current })); })}>
+        .then(done => { if (done) announceLink(self.current); })}>
       {t(consent.enabled ? 'Revoke portfolio access' : 'Allow read-only portfolio access')}
     </button>
   </p> : null;
@@ -928,8 +931,11 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
   const currentScope = useRef(scope);
   currentScope.current = scope;
   const reader = useRef<{ scope: typeof scope; pending: { promise: Promise<void>; controller: AbortController } | null; queued: Promise<void> | null } | null>(null);
-  const [enabled, setEnabled] = useState<boolean | null>(null);
-  const [snapshot, setSnapshot] = useState<{ scope: typeof scope; value: OverviewView } | null>(null);
+  // MASTER-003 P13: a later visit for the same account, wallet and proof draws the overview this page last read, while it is read again.
+  const identity = ownerKey ? JSON.stringify([proof?.accountKey ?? null, ownerKey, proven]) : null;
+  const [remembered] = useState(() => recallPage<OverviewView>('automations', identity));
+  const [enabled, setEnabled] = useState<boolean | null>(remembered ? true : null);
+  const [snapshot, setSnapshot] = useState<{ scope: typeof scope; value: OverviewView; last?: true } | null>(remembered ? { scope, value: remembered, last: true } : null);
   const [access, setAccess] = useState<{ scope: typeof scope; required: boolean } | null>(null);
   const [creating, setCreating] = useState<Kind | null>(null);
   const [creationDraft, setCreationDraft] = useState<Partial<Draft>>({}), [creationStep, setCreationStep] = useState(1);
@@ -945,9 +951,18 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
   const other = useStableOwner(otherWallet?.owner && owner && otherWallet.owner.namespace !== owner.namespace ? otherWallet.owner : null);
   const { read: otherRead, reload: reloadOther, poll: pollOther } = useOtherWalletOverview(other, otherWallet?.proof?.proven, enabled === true);
   const refreshDelegation = delegation.refresh;
-  const overview = snapshot?.scope === scope ? snapshot.value : null;
+  const overview = snapshot?.scope === scope ? snapshot.value : null, last = Boolean(overview && snapshot?.last);
   useEffect(() => { onOverview?.(error ? null : overview); }, [onOverview, overview, error]);
   const verificationRequired = access?.scope === scope && access.required;
+  // `overview` is always the current scope's, so it is never kept for another account or wallet; a refusal, a failure and a deployment without automations keep nothing.
+  // While a change is on its way what was read before it is not remembered: the read that follows it is, when this page is still here.
+  useEffect(() => {
+    if (verificationRequired || error || busy || enabled === false) keepPage('automations', null, null); else if (overview && !last) keepPage('automations', identity, overview);
+  }, [identity, overview, last, verificationRequired, error, busy, enabled]);
+  // What is remembered only shapes the page (as in Credentials): nothing of it is reviewed, changed or created before this visit read it again.
+  const held = busy || last;
+  // Its last read is being read again: only what it found is said meanwhile, never that there is nothing.
+  const reading = last && !error;
   useEffect(() => { try { setHighlight(new URLSearchParams(window.location.search).get('occurrence')); } catch { /* no query */ } }, []);
   // BUILD-FLOFI-LIVE-CANVAS-WALLET-ACTIVITY-001 (Automations loading): availability and the owner's overview are read in ONE parallel GET
   // (`/api/automations/overview`), outside the page's Server Action queue; later refreshes read the overview alone. A refusal that is not
@@ -955,6 +970,8 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
   const [availabilityIssue, setAvailabilityIssue] = useState<string | null>(null);
   const enabledNow = useRef(enabled);
   enabledNow.current = enabled;
+  /** Whether this visit already asked if this deployment serves automations (a remembered overview does not answer that). */
+  const asked = useRef(false);
   const read = useCallback(function read(initial: boolean, fresh = false): Promise<void> | undefined {
     const session = reader.current;
     if (!session || session.scope !== scope || currentScope.current !== scope) return;
@@ -970,14 +987,17 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
     }
     if (initial) setAvailabilityIssue(null);
     const current = () => currentScope.current === scope && reader.current === session && !session.queued;
+    // MASTER-003 P13: said as on a first visit: what this visit only remembers neither stays on screen behind it nor is kept.
+    const unserved = (code: string) => { setAvailabilityIssue(code); setEnabled(served => served ? null : served); setSnapshot(null); forgetPage('automations'); };
     const controller = new AbortController();
-    const promise = automationSnapshot(scope.owner, initial && (!scope.owner || enabledNow.current !== true) ? 'all' : 'overview',
+    const promise = automationSnapshot(scope.owner, initial && (!scope.owner || enabledNow.current !== true || !asked.current) ? 'all' : 'overview',
       controller.signal).then(value => {
       if (!current()) return;
+      asked.current = true;
       if (value.availability) {
         if (value.availability.enabled) setEnabled(true);
-        else if (AUTOMATIONS_OFF.has(value.availability.code ?? '')) setEnabled(false);
-        else { setAvailabilityIssue(value.availability.code ?? 'AUTOMATION_UNAVAILABLE'); return; }
+        else if (AUTOMATIONS_OFF.has(value.availability.code ?? '')) { setEnabled(false); setSnapshot(null); }
+        else { unserved(value.availability.code ?? 'AUTOMATION_UNAVAILABLE'); return; }
       }
       if (!scope.owner || !(value.availability?.enabled ?? enabledNow.current)) return;
       const result = value.overview ?? { ok: false, code: 'AUTOMATION_UNAVAILABLE' };
@@ -985,11 +1005,13 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
       setAccess({ scope, required });
       if (result.ok) setSnapshot({ scope, value: result.value });
       else if (required) setSnapshot(null);
+      // A refused access also ends what is only remembered; after a temporary failure it stays, held, with the error and its Retry.
+      else if (/^BETA_/.test(result.code)) setSnapshot(shown => shown?.last ? null : shown);
       setError(result.ok || required ? null : result.code);
     }, (cause: unknown) => {
       if (!current()) return;
       const code = cause instanceof Error ? cause.message : 'AUTOMATION_UNAVAILABLE';
-      if (initial && enabledNow.current === null) setAvailabilityIssue(code);
+      if (initial && (enabledNow.current === null || !asked.current && /^BETA_/.test(code))) unserved(code);
       else if (!initial && code === 'WALLET_SESSION_REQUIRED') {
         setSnapshot(null); setAccess({ scope, required: true }); setError(null);
       } else setError(initial ? 'AUTOMATION_UNAVAILABLE' : code);
@@ -1018,7 +1040,7 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
   useEffect(() => {
     const session: NonNullable<typeof reader.current> = { scope, pending: null, queued: null };
     reader.current = session;
-    setSnapshot(null); setAccess(null); setHistory(null); setReview(null); setError(null);
+    setSnapshot(shown => shown?.scope === scope ? shown : null); setAccess(null); setHistory(null); setReview(null); setError(null);
     load();
     return () => { reader.current = null; session.pending?.controller.abort(); };
   }, [scope, load]);
@@ -1040,10 +1062,10 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
   // A routine chosen before the overview was readable (V2-QA-020) is checked once against the deployment's availability when it arrives.
   const unconfirmedRoutine = useRef(false);
   useEffect(() => {
-    if (!overview || !unconfirmedRoutine.current) return;
+    if (!overview || last || !unconfirmedRoutine.current) return;
     unconfirmedRoutine.current = false;
     if (creating && !routineAvailable(overview.capabilities, creating, otherWallet)) setCreating(null);
-  }, [overview, creating, otherWallet]);
+  }, [overview, last, creating, otherWallet]);
   useEffect(() => {
     if (!enabled || !owner) return;
     let timer: ReturnType<typeof setInterval> | undefined;
@@ -1171,7 +1193,7 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
   // availability is read with the overview, and a routine chosen before it that turns out unavailable is closed again (effect above).
   const routines = (capabilities: CapabilityView | null) => <><div className="automation-choices">{(['SCHEDULED_DCA', 'PRICE_TRIGGER', 'DAILY_WATCH'] as const).map(kind => {
     const available = routineAvailable(capabilities, kind, otherWallet);
-    return <button key={kind} type="button" className="automation-choice" disabled={!available} onClick={() => choose(kind, !capabilities)}><span className="automation-choice-icon" aria-hidden="true">{kind === 'SCHEDULED_DCA' ? '↻' : kind === 'PRICE_TRIGGER' ? '↗' : '◎'}</span><strong>{t(KIND_LABEL[kind])}</strong><span>{t(available ? kind === 'SCHEDULED_DCA' ? 'Prepares a buy of a fixed amount every week or every day.' : kind === 'PRICE_TRIGGER' ? 'Prepares a buy or a sell when the price reaches the value you chose.' : 'Tells you regularly how the assets you choose are doing.' : kind === 'SCHEDULED_DCA' ? 'Trade proposals are unavailable under this deployment’s policy.' : 'A verified price source is required on this deployment.')}</span></button>;
+    return <button key={kind} type="button" className="automation-choice" disabled={!available} onClick={() => choose(kind, !capabilities || last)}><span className="automation-choice-icon" aria-hidden="true">{kind === 'SCHEDULED_DCA' ? '↻' : kind === 'PRICE_TRIGGER' ? '↗' : '◎'}</span><strong>{t(KIND_LABEL[kind])}</strong><span>{t(available ? kind === 'SCHEDULED_DCA' ? 'Prepares a buy of a fixed amount every week or every day.' : kind === 'PRICE_TRIGGER' ? 'Prepares a buy or a sell when the price reaches the value you chose.' : 'Tells you regularly how the assets you choose are doing.' : kind === 'SCHEDULED_DCA' ? 'Trade proposals are unavailable under this deployment’s policy.' : 'A verified price source is required on this deployment.')}</span></button>;
   })}</div>{openChat && <div className="automation-chat-entry"><span className="muted">{t('Prefer to describe?')}</span><button type="button" className="ux-link" onClick={openChat}>{t('Create with chat')}</button>
     {addAutomation && <button type="button" className="ux-link" onClick={addAutomation}>{t('Create in Canvas')}</button>}</div>}</>;
   const verify = proof && owner ? <WalletProof namespace={owner.namespace} proof={proof} automationOwner={owner.address} onDemand={!creating && !canvas}/> : null;
@@ -1179,7 +1201,7 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
     <header className="ux-page-head"><div><h1>{t('Automations')}</h1>
       <p>{t('Routines that prepare proposals. You review and sign each one.')}</p></div>
       {overview && owner && <span className="automation-session">{t('Wallet session verified')} · <code>{owner.address.slice(0, 6)}…{owner.address.slice(-4)}</code></span>}</header>
-    {enabled && owner && overview && !verificationRequired && <div className="ux-panel"><Notifications key={`${ownerKey}:${accountKey}`} overview={overview} owner={owner} busy={busy} run={run} reload={reloadPrimary} poll={pollPrimary}
+    {enabled && owner && overview && !verificationRequired && <div className="ux-panel"><Notifications key={`${ownerKey}:${accountKey}`} overview={overview} owner={owner} busy={held} run={run} reload={reloadPrimary} poll={pollPrimary}
                 {...perWalletLinks && ownerWallet ? { wallet: t('Notifications for your {0} wallet {1}', ...ownerWallet) } : {}}/>{perWalletLinks && otherKind_ && <Notifications key={`${other!.namespace}:${other!.address}`} reload={reloadOther} poll={pollOther} overview={otherOverview!} owner={other!} busy={busy} run={runOther}
                   wallet={t('Notifications for your {0} wallet {1}', ...otherKind_)}/>}</div>}
     {PrivateAutomationPanel && enabled && <details className="ux-panel" onToggle={event => setPrivateOpen(event.currentTarget.open)}>
@@ -1217,16 +1239,16 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
               {showSignatures && recentPanel}
               {overview.pending.length + otherPending.length > 0 && <section className="ux-panel ux-panel-attention automation-waiting" aria-labelledby="automation-pending">
                 <div className="ux-panel-head"><div><h2 id="automation-pending">{t('Waiting for you')}</h2><span className="ux-count">{overview.pending.length + otherPending.length}</span></div>
-                  <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={() => void refreshAll()}>{t('Refresh')}</button></div>
+                  <button type="button" className="ux-button ux-button-small" disabled={busy || reading} onClick={() => void refreshAll()}>{t(reading ? 'Refreshing…' : 'Refresh')}</button></div>
                 <div className="automation-list">{overview.pending.map(o => <PendingCard key={o.occurrenceId} o={o} rule={byId.get(o.ruleId)} highlighted={o.occurrenceId === highlight}
-                  alternate={other && otherOverview ? { owner: other, capabilities: otherOverview.capabilities } : null} capabilities={overview.capabilities} busy={busy} run={run} onPropose={command => onPropose?.(command)} owner={owner}/>)}
+                  alternate={other && otherOverview ? { owner: other, capabilities: otherOverview.capabilities } : null} capabilities={overview.capabilities} busy={held} run={run} onPropose={command => onPropose?.(command)} owner={owner}/>)}
                   {other && otherOverview && otherPending.map(o => <PendingCard key={o.occurrenceId} o={o} rule={otherById.get(o.ruleId)} highlighted={o.occurrenceId === highlight}
                     alternate={{ owner, capabilities: overview.capabilities }} capabilities={otherOverview.capabilities} busy={busy} run={runOther} onPropose={command => onPropose?.(command)} owner={other}/>)}</div>
               </section>}
               <section className="ux-panel automation-create-section" aria-labelledby="automation-create">
                 <div className="ux-panel-head"><div><h2 id="automation-create">{t('Create an automation')}</h2></div>{creating && !canvas && <button type="button" className="ux-button ux-button-small" onClick={() => setCreating(null)}>{t('Close')}</button>}</div>
                 {canvas ? <CanvasAutomation canvas={canvas} owner={owner} delegationReady={delegationReady} delegationBlocked={delegationBlocked ?? null}
-                  onAuthorized={() => { void refresh(); void refreshDelegation(); }} confirm={route => <CreateForm key={JSON.stringify(route)} capabilities={overview.capabilities} owner={owner} busy={busy} run={run} onCreated={() => setCreating(null)} otherWallet={otherWallet} initial={{ name: canvas.name.slice(0, 80), ...draftOfRoute(route) }}/>}/>
+                  onAuthorized={() => { void refresh(); void refreshDelegation(); }} confirm={route => <CreateForm key={JSON.stringify(route)} capabilities={overview.capabilities} owner={owner} busy={held} run={run} onCreated={() => setCreating(null)} otherWallet={otherWallet} initial={{ name: canvas.name.slice(0, 80), ...draftOfRoute(route) }}/>}/>
                   : <>
                     {!creating ? routines(overview.capabilities)
                       : <><div className="delegation-mode" role="radiogroup" aria-label={t('Execution')}>
@@ -1234,21 +1256,21 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
                         <label><input type="radio" name="automation-mode" checked={mode === 'DELEGATED'} disabled={!proven || !delegationReady || Boolean(delegationBlocked) || creating === 'DAILY_WATCH'} onChange={() => setMode('DELEGATED')}/> {t('Automatic within limits')}</label>
                       </div><p className="muted">{t('Your wallet confirms and pays network fees.')}</p>
                         {mode === 'DELEGATED' && proven && delegationReady && !delegationBlocked ? <DelegatedCreate owner={owner} busy={busy} run={run} onReview={setReview}/>
-                          : <CreateForm key={`${ownerKey}:${creating}`} capabilities={overview.capabilities} owner={owner} busy={busy} run={run} onCreated={() => setCreating(null)} initialStep={creationStep} onStepChange={setCreationStep} onDraftChange={setCreationDraft} otherWallet={otherWallet} initial={{ kind: creating, ...(creating === 'PRICE_TRIGGER' && !overview.capabilities.routes.some(r => r.executable || mayOwn(r, otherWallet)) ? { source: 'NONE' as const } : {}), ...creationDraft }}/>}</>}
+                          : <CreateForm key={`${ownerKey}:${creating}`} capabilities={overview.capabilities} owner={owner} busy={held} run={run} onCreated={() => setCreating(null)} initialStep={creationStep} onStepChange={setCreationStep} onDraftChange={setCreationDraft} otherWallet={otherWallet} initial={{ kind: creating, ...(creating === 'PRICE_TRIGGER' && !overview.capabilities.routes.some(r => r.executable || mayOwn(r, otherWallet)) ? { source: 'NONE' as const } : {}), ...creationDraft }}/>}</>}
                   </>}
               </section>
               <section className="ux-panel" aria-labelledby="automation-rules">
-                <div className="ux-panel-head"><div><h2 id="automation-rules">{t('Your automations')}</h2><span className="ux-count">{live.length + otherLive.length}</span></div>
-                  {overview.pending.length + otherPending.length === 0 && <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={() => void refreshAll()}>{t('Refresh')}</button>}</div>
+                <div className="ux-panel-head"><div><h2 id="automation-rules">{t('Your automations')}</h2>{(!last || live.length + otherLive.length > 0) && <span className="ux-count">{live.length + otherLive.length}</span>}</div>
+                  {overview.pending.length + otherPending.length === 0 && <button type="button" className="ux-button ux-button-small" disabled={busy || reading} onClick={() => void refreshAll()}>{t(reading ? 'Refreshing…' : 'Refresh')}</button>}</div>
                 {live.length > 0 && otherLive.length > 0 && <p className="muted">{ownerLabel}</p>}
-                {live.length ? <div className="automation-list">{live.map(rule => <RuleCard capabilities={overview.capabilities} key={rule.ruleId} rule={rule} busy={busy} run={run} owner={owner}
+                {live.length ? <div className="automation-list">{live.map(rule => <RuleCard capabilities={overview.capabilities} key={rule.ruleId} rule={rule} busy={held} run={run} owner={owner}
                   onCanvas={openInCanvas && (() => openInCanvas(rule))} onHistory={() => void loadHistory(rule.ruleId)}/>)}</div>
-                  : !otherLive.length && !otherNotice && <p className="ux-panel-text">{t('No automations yet. Choose a routine above.')}</p>}
+                  : !otherLive.length && !otherNotice && <p className="ux-panel-text">{t(!last ? 'No automations yet. Choose a routine above.' : error ? 'Automations could not be loaded. Try again.' : 'Loading automations…')}</p>}
                 {other && otherLive.length > 0 && <><p className="muted">{otherLabel}</p><div className="automation-list">{otherLive.map(rule => <RuleCard capabilities={otherOverview!.capabilities} key={rule.ruleId} rule={rule} busy={busy} run={runOther} owner={other}
                   onHistory={() => void loadHistory(rule.ruleId, other)}/>)}</div></>}
                 {otherNotice}
                 {archived.length + otherArchived.length > 0 && <details className="ux-details automation-archived"><summary>{t('Archived ({0})', String(archived.length + otherArchived.length))}</summary>
-                  <div className="automation-list">{archived.map(rule => <RuleCard key={rule.ruleId} rule={rule} busy={busy} run={run} owner={owner}
+                  <div className="automation-list">{archived.map(rule => <RuleCard key={rule.ruleId} rule={rule} busy={held} run={run} owner={owner}
                     onCanvas={openInCanvas && (() => openInCanvas(rule))} onHistory={() => void loadHistory(rule.ruleId)}/>)}
                     {other && otherArchived.map(rule => <RuleCard key={rule.ruleId} rule={rule} busy={busy} run={runOther} owner={other}
                       onHistory={() => void loadHistory(rule.ruleId, other)}/>)}</div></details>}

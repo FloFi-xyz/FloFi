@@ -3752,6 +3752,26 @@
     "app.state.swap-one-review": {
       "path": "apps/reference-dapp/src/state/swap-one-review.test.tsx",
       "stage": "unit"
+    },
+    "app.app.api.app.reads.route": {
+      "path": "apps/reference-dapp/src/app/api/app/reads/route.test.ts",
+      "stage": "unit"
+    },
+    "app.app.page-reads": {
+      "path": "apps/reference-dapp/src/app/page-reads.test.ts",
+      "stage": "unit"
+    },
+    "app.state.page-memory": {
+      "path": "apps/reference-dapp/src/state/page-memory.test.ts",
+      "stage": "unit"
+    },
+    "app.state.local-rehearsals": {
+      "path": "apps/reference-dapp/src/state/local-rehearsals.test.tsx",
+      "stage": "unit"
+    },
+    "app.appv2.revisits": {
+      "path": "apps/reference-dapp/src/appv2/revisits.test.tsx",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -4325,7 +4345,8 @@
         "apps/reference-dapp/src/domain/bitcoin-bridge-status.ts",
         "apps/reference-dapp/src/components/dashboard/bitcoin-bridge-chat-card.tsx",
         "apps/reference-dapp/src/wallet/flofi-lending-transaction.ts",
-        "apps/reference-dapp/src/server/managed-evm-transaction.ts"
+        "apps/reference-dapp/src/server/managed-evm-transaction.ts",
+        "apps/reference-dapp/src/app/api/app/reads/route.ts"
       ],
       "suites": [
         "app.accounts.account-csp",
@@ -4420,7 +4441,9 @@
         "app.server.managed-signing-wallet-batch",
         "app.wallet.flofi-evm-provider-batch",
         "app.server.managed-signing-first-use",
-        "app.server.swap-one-review"
+        "app.server.swap-one-review",
+        "app.app.api.app.reads.route",
+        "app.app.page-reads"
       ],
       "gaps": [
         "Live Privy is unverified: the suites verify real ES256 access tokens with the official @privy-io/node SDK against a local key, and the browser suite uses the MOCKED loopback Privy stand-in (e2e/privy-emulator.ts). They certify FloFi's verification, linking, isolation and signing-gate rules, not Privy itself; docs/deploy/LIVE-VERIFICATION-PRIVY.md is the owner's live check.",
@@ -5506,7 +5529,8 @@
         "apps/reference-dapp/src/app/dashboard-reads.ts",
         "apps/reference-dapp/src/app/api/dashboard/activity/route.ts",
         "apps/reference-dapp/src/app/wallet-activity-reads.ts",
-        "apps/reference-dapp/src/app/api/dashboard/positions/route.ts"
+        "apps/reference-dapp/src/app/api/dashboard/positions/route.ts",
+        "apps/reference-dapp/src/app/page-reads.ts"
       ],
       "suites": [
         "action-registry.engineering-regression",
@@ -5522,7 +5546,8 @@
         "app.app.api.dashboard.activity.route",
         "app.api.dashboard-positions",
         "app.app.api.build-estimate.route",
-        "app.api.flofi-readiness"
+        "app.api.flofi-readiness",
+        "app.app.page-reads"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -10666,7 +10691,8 @@
         "app.platform.state-host.pg",
         "app.server.readiness",
         "app.server.swap-deadline",
-        "app.server.swap-one-review"
+        "app.server.swap-one-review",
+        "app.state.local-rehearsals"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -11247,7 +11273,8 @@
         "app.state.workflow-store-amount-ready",
         "app.state.public-swap-follow",
         "app.state.run-record-follow",
-        "app.state.swap-one-review"
+        "app.state.swap-one-review",
+        "app.state.local-rehearsals"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -12243,7 +12270,8 @@
         "apps/reference-dapp/src/appv2/private-entry.module.css",
         "apps/reference-dapp/src/appv2/private-entry.tsx",
         "apps/reference-dapp/src/appv2/visit-recovery.ts",
-        "apps/reference-dapp/src/appv2/automation-shortcut.tsx"
+        "apps/reference-dapp/src/appv2/automation-shortcut.tsx",
+        "apps/reference-dapp/src/state/page-memory.ts"
       ],
       "suites": [
         "app.appv2.agents",
@@ -12273,7 +12301,9 @@
         "app.appv2.processing-shimmer",
         "app.appv2.picker-balances",
         "app.appv2.settings-select",
-        "app.appv2.visit-recovery"
+        "app.appv2.visit-recovery",
+        "app.state.page-memory",
+        "app.appv2.revisits"
       ],
       "gaps": [
         "V2 browser coverage at /app includes every customer journey: network selection, wallet isolation, Chat, Automation, Canvas authoring, swap, lending, liquidity positions, batch signing, execution history, portfolio and preferences. Tests tagged @rollback exercise only the previous shell's header, drawer, toolbar, Build 0 entry, Dashboard pages and pixel baselines; they are not V2 evidence, and neither are the /approve, /admin and /__engineering profiles. V2 has no pixel baselines, and its Portfolio page has unit suites and one browser journey, not the previous Dashboard's component harness.",

@@ -81,9 +81,8 @@ export function conversationTitle(messages: readonly { readonly role: string; re
 export const hasPlan = (workflow: { readonly nodes: readonly { readonly actionType: string }[] }) => workflow.nodes.some(node => !node.actionType.startsWith('mock-'));
 
 /**
- * Which conversation is shown is decided here, once per document, not in the V2 shell: the shell is mounted again whenever the page moves between
- * the conversation and the Editor (New conversation does), so its own memory would forget that the address was already read, or which reopen is
- * the person's latest.
+ * Which conversation is shown is decided here, once per document, not in the V2 shell: the shell is mounted again when the page moves between /app and
+ * the pages outside it (/approve), so its own memory would forget that the address was already read, or which reopen is the person's latest.
  *   - The conversation the address named when the page loaded (`?c=`) is reopened at most once (`takeAddressConversation`), and never after the
  *     person chose another conversation: that choice takes the address too.
  *   - A reopen still reading the account's history applies only while it is the person's latest choice (`chooseConversation`): New conversation,

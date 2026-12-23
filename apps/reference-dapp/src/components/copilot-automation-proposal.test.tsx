@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { deferred, HookHarness } from '../test-utils/hook-harness';
 import { CopilotAutomationProposal } from './copilot-automation-proposal';
+import { keepPage, recallPage } from '../state/page-memory';
 import { TokenRouteNote } from './automation-token-picker';
 import type { AutomationInput } from '../automations/definition';
 import type { WorkflowOwner } from '../domain/saved-workflow';
@@ -74,6 +75,13 @@ describe('Chat automation uses the real owner-scoped management boundary', () =>
     for (const constraint of ['40 / month', '4 / month', 'Cooldown (minutes)60', 'Max price difference limit0.5%', 'Max price difference0.5%', '2027-01-01T00:00:00Z']) expect(textOf(tree)).toContain(constraint);
     await button(tree).props.onClick?.(); await flush();
     expect(f.create).toHaveBeenCalledExactlyOnceWith(wallet, input); expect(textOf(read())).toContain('Automation created. FloFi will ask you before every execution.');
+  });
+  it('MASTER-003 P13: an automation created in the chat drops what the Automations page remembers, also when its answer is lost', async () => {
+    for (const lost of [false, true]) {
+      host.unmount(); host = new HookHarness(); keepPage('automations', 'w', 'rules'); if (lost) f.create.mockRejectedValue(new Error('network'));
+      read(); await flush(); const tree = read(); expect(recallPage('automations', 'w')).toBe('rules');
+      await button(tree).props.onClick?.(); await flush(); expect(recallPage('automations', 'w')).toBeNull();
+    }
   });
   it('requires proof when the server refuses the selected identity, then retries after proof', async () => {
     f.overview.mockResolvedValueOnce({ ok: false, code: 'WALLET_SESSION_REQUIRED' }); read(); await flush();

@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { copilotAgent, copilotInterpret, copilotTurnReport, copilotStatus } from '../app/copilot-action';
 import { nextStreamView, streamCopilotAgent, type CopilotStreamView } from '../state/copilot-agent-stream';
 import { turnMetrics } from '../domain/intelligence/turn-metrics';
+import { pageRead } from '../app/page-reads';
 import { learningApply, learningFeedback, learningObserve, learningStatus } from '../app/learning-action';
 import { learningCopy } from '../domain/copilot-learning-copy';
 import type { LearningStatusView } from '../learning/web-actions';
@@ -148,11 +149,13 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   latest.current = { workflow, wallet, environment, capability, flows, jupiter, orca, composition };
   // BUILD-CHAT-LEARNING-001: this browser's learning context (null until loaded, or when learning is off).
   const [learning, setLearning] = useState<LearningStatusView | null>(null);
-  const learningView = useRef<LearningStatusView | null>(null), identity = useRef<LearningNamespace | null>(null);
+  const learningView = useRef<LearningStatusView | null>(null), identity = useRef<LearningNamespace | null>(null), learningRead = useRef(0);
   const refreshLearning = useCallback(async (namespace?: LearningNamespace | null) => {
     if (namespace !== undefined) identity.current = namespace;
-    const view = await learningStatus(identity.current ?? undefined).catch(() => null);
-    learningView.current = view; setLearning(view);
+    // MASTER-003 P13: reads no longer wait for each other, so one that began before a consent or a proof never replaces the answer of a later one.
+    const known = identity.current, read = ++learningRead.current;
+    const view = await (known ? learningStatus(known) : pageRead('learning', () => learningStatus())).catch(() => null);
+    if (read === learningRead.current) { learningView.current = view; setLearning(view); }
     return view;
   }, []);
   useEffect(() => {
@@ -189,7 +192,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   useEffect(() => {
     let stopped = false;
     // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: whether this server answers with the conversational agent (live providers only; replay keeps the interpreter).
-    const pending = copilotStatus().then(result => { agentic.current = result.agent === true; return result.mode; }, () => 'off' as const);
+    const pending = pageRead('copilot', copilotStatus).then(result => { agentic.current = result.agent === true; return result.mode; }, () => 'off' as const);
     status.current = pending;
     void pending.then(next => {
       if (stopped) return;
