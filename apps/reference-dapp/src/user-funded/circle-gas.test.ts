@@ -17,7 +17,7 @@ import { createEvmDouble } from '../delegation/harness/evm-double.ts';
 import { createCircleDouble } from '../delegation/harness/circle-double.ts';
 import { requirementOf } from '../delegation/steps.ts';
 import { composeWorkflow } from '../engine/strategy-engine';
-import { authorizeGroup, checkUserOperation, prepareGroup, reconcileEvmGroup, relayUserOperation, type NativeFeeShortfall, type Prepared, type UserFundedDeps } from './groups.ts';
+import { authorizeGroup, checkUserOperation, circleAfterClose, prepareGroup, reconcileEvmGroup, relayUserOperation, type NativeFeeShortfall, type Prepared, type UserFundedDeps } from './groups.ts';
 import { CIRCLE_RELAY_MARGIN_SECONDS, circleDepsOf, circleFactsOf, circleOperationOf, circlePermitOf, finalizeCirclePermit, forgetCircleVerifications, tokenNeedOf,
   type CircleFacts } from './circle-gas.ts';
 import type { PriceSource } from '../automations/price-source.ts';
@@ -200,7 +200,31 @@ describe('ADR-0010 review C2: a Circle-paid operation is never (re)sent at or af
     if (!guard) throw new Error('GUARD_EXPECTED');
     return { f, authorization: authorization.value, deadline: Number(guard.deadline) };
   }
-  it('records the calls\' deadline, stops resending and keeps an unobserved operation pending after it', async () => {
+  /** The same deployment reading its chain through `answer` (undefined: the double's own answer), optionally with another bundler. */
+  const reading = (ctx: Ctx, answer: (method: string, params: readonly unknown[]) => unknown, bundler?: UserFundedDeps['bundler']): UserFundedDeps => {
+    const reader = ctx.deps.evm(ctx.chain)!;
+    return { ...ctx.deps, ...bundler ? { bundler } : {}, evm: chain => chain === ctx.chain ? { ...reader, rpc: async (method, params) => {
+      const value = await answer(method, params);
+      return value === undefined ? reader.rpc(method, params) : value;
+    } } : null };
+  };
+  const isNonce = (method: string, params: readonly unknown[]) => method === 'eth_call' && String((params[0] as { data?: unknown }).data).startsWith(erc4337.GET_NONCE_SELECTOR);
+  /** Relayed once, then lost: no bundler has a receipt for it or knows it. */
+  async function lost(ctx: Ctx) {
+    const a = await authorized(ctx), submitted = await checkUserOperation(ctx.deps, a.f, a.authorization, ctx.address);
+    if (!submitted.ok) throw new Error(submitted.code);
+    ctx.circle.control.dropNextSend();
+    expect(await relayUserOperation(ctx.deps, a.f, a.authorization)).toEqual({ ok: true, value: a.f.userOpHash });
+    const settle = (deps: UserFundedDeps = ctx.deps, f = a.f) => reconcileEvmGroup(deps, f, submitted.value, a.authorization);
+    /** Whoever still holds the signed bytes has them included now. */
+    const include = () => ctx.circle.bundler.sendCircle!(circleOperationOf(factsOf(a.f), ctx.address, String(a.authorization.signature)), factsOf(a.f).entryPoint);
+    /** What the chain shows of it after its group closed at the double's finalized block. */
+    const since = (deps: UserFundedDeps = ctx.deps) => circleAfterClose(deps, a.f, submitted.value, 100n);
+    return { ...a, settle, include, since, past: () => ctx.setNow((a.deadline + CIRCLE_RELAY_MARGIN_SECONDS) * 1000) };
+  }
+  // MASTER-003 (P08) changed how this ends: past the deadline an operation nobody included used to stay pending for good. It still never sends, and never says
+  // that nothing can be charged; it closes only once a finalized block proves that its calls never ran.
+  it('records the calls\' deadline and stops resending; after it an unobserved operation waits for a finalized block, then closes as never included', async () => {
     const ctx = await setup({ chainId: 8453, account: 'DELEGATOR' });
     const { f, authorization, deadline } = await authorized(ctx);
     // The facts carry the deadline of the very calls the operation executes (the batch's deadline guard here).
@@ -218,19 +242,120 @@ describe('ADR-0010 review C2: a Circle-paid operation is never (re)sent at or af
     // A late inclusion can still charge the fee even after the calls' deadline.
     const usdc = ctx.evm.control.tokenBalance(ctx.usdc, ctx.address);
     ctx.setNow((deadline + CIRCLE_RELAY_MARGIN_SECONDS) * 1000);
-    const reader = ctx.deps.evm(ctx.chain)!;
-    const stale: UserFundedDeps = { ...ctx.deps, evm: chain => chain === ctx.chain ? { ...reader, rpc: async (method, params) => {
-      if (method === 'eth_getBlockByNumber' && params[0] === 'finalized') {
-        const block = await reader.rpc(method, params) as Record<string, unknown>;
-        return { ...block, timestamp: '0x' + (deadline - 1).toString(16) };
-      }
-      return reader.rpc(method, params);
-    } } : null };
+    const stale = reading(ctx, async (method, params) => method === 'eth_getBlockByNumber' && params[0] === 'finalized'
+      ? { ...await ctx.deps.evm(ctx.chain)!.rpc(method, params) as Record<string, unknown>, timestamp: '0x' + (deadline - 1).toString(16) } : undefined);
     expect(await reconcileEvmGroup(stale, f, submitted.value, authorization)).toEqual({ status: 'PENDING' });
-    expect(await reconcileEvmGroup(ctx.deps, f, submitted.value, authorization)).toEqual({ status: 'PENDING' });
+    expect(await reconcileEvmGroup(ctx.deps, f, submitted.value, authorization)).toEqual({ status: 'FAILED', code: 'CIRCLE_OPERATION_NOT_INCLUDED', gasPaid: null, transactions: [],
+      notExecuted: [f.userOpHash], provenAtBlock: '100' });
     expect(ctx.circle.control.sends()).toBe(1);
     expect(ctx.evm.control.tokenBalance(ctx.usdc, ctx.address)).toBe(usdc);
     expect(ctx.circle.control.permitNonce(ctx.address)).toBe(0n);
+  });
+  it('MASTER-003 P08: closes whatever its bundler says: it lost the operation, still holds it, or is not there any more', async () => {
+    const ctx = await setup({ chainId: 8453, account: 'DELEGATOR' }), o = await lost(ctx), usdc = ctx.evm.control.tokenBalance(ctx.usdc, ctx.address);
+    const held: UserFundedDeps = { ...ctx.deps, bundler: () => ({ ...ctx.circle.bundler, known: async () => true }) };
+    const closed = { status: 'FAILED', code: 'CIRCLE_OPERATION_NOT_INCLUDED', gasPaid: null, transactions: [], notExecuted: [o.f.userOpHash], provenAtBlock: '100' };
+    // Up to the deadline and its margin nothing is decided, whoever holds it.
+    ctx.setNow((o.deadline + CIRCLE_RELAY_MARGIN_SECONDS - 1) * 1000);
+    for (const deps of [ctx.deps, held, { ...ctx.deps, bundler: () => null }]) expect(await o.settle(deps)).toEqual({ status: 'PENDING' });
+    o.past();
+    for (const deps of [ctx.deps, held, { ...ctx.deps, bundler: () => null }]) expect(await o.settle(deps)).toEqual(closed);
+    expect(ctx.circle.control.sends()).toBe(1);
+    expect(ctx.evm.control.tokenBalance(ctx.usdc, ctx.address)).toBe(usdc);
+  });
+  it('MASTER-003 P08: a refused resend is no proof about the operation handed over before: it stays open, and lands or closes by its deadline', async () => {
+    for (const lands of [true, false]) {
+      const ctx = await setup({ chainId: 8453, account: 'DELEGATOR' }), o = await lost(ctx), usdc = ctx.evm.control.tokenBalance(ctx.usdc, ctx.address);
+      // The owner moved the USDC meanwhile, so the bundler refuses the same bytes; it does not know the operation, and its nonce is unused.
+      ctx.evm.control.fundToken(ctx.address, ctx.usdc, 1n);
+      expect(await relayUserOperation(ctx.deps, o.f, o.authorization)).toMatchObject({ ok: false, code: 'CIRCLE_INSUFFICIENT_USDC' });
+      // The refusal is handed to the run, which records it and never sends those bytes again (`flofi-batch-payment-run.pg.test.ts`).
+      expect(await o.settle()).toEqual({ status: 'PENDING', relayRefused: 'CIRCLE_INSUFFICIENT_USDC' });
+      ctx.evm.control.fundToken(ctx.address, ctx.usdc, usdc);
+      if (lands) { await o.include(); expect(await o.settle()).toMatchObject({ status: 'RECONCILED' }); expect(ctx.evm.control.tokenBalance(ctx.usdc, R1)).toBe(1_000_000n); continue; }
+      o.past();
+      expect(await o.settle()).toMatchObject({ status: 'FAILED', code: 'CIRCLE_OPERATION_NOT_INCLUDED' });
+      expect(ctx.evm.control.tokenBalance(ctx.usdc, R1)).toBe(0n);
+    }
+  });
+  it('MASTER-003 P08: anything unread, not finalized, contradictory or without a deadline on chain decides nothing', async () => {
+    const ctx = await setup({ chainId: 8453, account: 'DELEGATOR' }), o = await lost(ctx);
+    o.past();
+    const down = () => { throw new Error('DELEGATION_RPC_UNAVAILABLE'); }, refused = () => { throw new Error('PUBLIC_RPC_RESPONSE_INVALID'); }, event = { address: factsOf(o.f).entryPoint, topics: [erc4337.USER_OPERATION_EVENT_TOPIC, String(o.f.userOpHash)],
+      transactionHash: '0x' + 'ab'.repeat(32), blockNumber: '0x1', removed: false };
+    const undecided: Readonly<Record<string, (method: string, params: readonly unknown[]) => unknown>> = {
+      'no block': method => method === 'eth_getBlockByNumber' ? down() : undefined,
+      'no finalized block': (method, params) => method === 'eth_getBlockByNumber' && params[0] === 'finalized' ? null : undefined,
+      'the finalized block was replaced': (method, params) => method === 'eth_getBlockByNumber' && params[0] !== 'finalized' ? { number: params[0], hash: '0x' + '9'.repeat(64) } : undefined,
+      'no nonce at the finalized block': (method, params) => isNonce(method, params) && params[1] !== 'latest' ? down() : undefined,
+      'no nonce at the head': (method, params) => isNonce(method, params) && params[1] === 'latest' ? down() : undefined,
+      'a malformed nonce': (method, params) => isNonce(method, params) ? '0x' : undefined,
+      'the events cannot be read': method => method === 'eth_getLogs' ? down() : undefined,
+      'its event is there while its nonce reads unused': method => method === 'eth_getLogs' ? [event] : undefined,
+      // A search that did not happen, or not whole, found nothing: it is not "there is no event".
+      'the event search is refused': method => method === 'eth_getLogs' ? refused() : undefined,
+      'the event search is refused after its first blocks': (method, params) => method === 'eth_blockNumber' ? '0x' + 3_000n.toString(16)
+        : method === 'eth_getLogs' && BigInt((params[0] as { fromBlock: string }).fromBlock) === 100n ? refused() : undefined,
+      'the events are asked of a node behind the finalized block': method => method === 'eth_blockNumber' ? '0x1' : undefined,
+      'more blocks since then than one search reads': method => method === 'eth_blockNumber' ? '0x' + 200_000n.toString(16) : undefined,
+    };
+    for (const [why, answer] of Object.entries(undecided)) expect(await o.settle(reading(ctx, answer)), why).toEqual({ status: 'PENDING' });
+    // Calls that carry no deadline could still run in a later block: never closed on FloFi's own record of one.
+    const group = o.f.group as EvmGroupCalls, open = { ...o.f, group: { ...group, calls: group.calls.filter(c => c.kind !== 'DEADLINE_GUARD') } } as unknown as Prepared;
+    expect(factsOf(open).deadline).toBe(String(o.deadline));
+    expect(await o.settle(ctx.deps, open)).toEqual({ status: 'PENDING' });
+    expect(ctx.circle.control.sends()).toBe(1);
+    // Included and charged already, read through a node that is behind, whose search is refused: never closed as left out.
+    await o.include();
+    const { key } = erc4337.userOpNonceParts(BigInt(factsOf(o.f).nonce));
+    expect(await o.settle(reading(ctx, (method, params) => isNonce(method, params) ? word(key << 64n) : method === 'eth_getLogs' ? refused() : undefined,
+      () => ({ ...ctx.circle.bundler, receipt: async () => null, known: async () => true })))).toEqual({ status: 'PENDING' });
+  });
+  it('MASTER-003 P08: read again after its group closed: included after all with what it cost, cancelled by its owner, or nothing new; never sent', async () => {
+    const ctx = await setup({ chainId: 8453, account: 'DELEGATOR' }), o = await lost(ctx), before = ctx.evm.control.tokenBalance(ctx.usdc, ctx.address);
+    o.past();
+    expect(await o.settle()).toMatchObject({ code: 'CIRCLE_OPERATION_NOT_INCLUDED', provenAtBlock: '100' });
+    expect(await o.since()).toBeNull();
+    const facts = factsOf(o.f), { key } = erc4337.userOpNonceParts(BigInt(facts.nonce)), used = word(key << 64n | 1n), unused = word(key << 64n);
+    const refused = () => { throw new Error('PUBLIC_RPC_RESPONSE_INVALID'); };
+    // Used at the head only: not final, so nothing is said yet. Used for good, with every block since the close read and no event of it: its owner cancelled it.
+    expect(await o.since(reading(ctx, (method, params) => isNonce(method, params) ? params[1] === 'latest' ? used : unused : undefined))).toBeNull();
+    const spent = (answer: (method: string, params: readonly unknown[]) => unknown = () => undefined) => reading(ctx, (method, params) => isNonce(method, params) ? used : answer(method, params));
+    expect(await o.since(spent())).toEqual({ code: 'CIRCLE_OPERATION_CANCELLED', transactions: [], gasPaid: null });
+    // ...never from a search that was refused, was not whole, or was asked of a node behind that finalized block.
+    for (const answer of [(m: string) => m === 'eth_getLogs' ? refused() : undefined, (m: string) => m === 'eth_blockNumber' ? '0x' + 200_000n.toString(16) : undefined,
+      (m: string) => m === 'eth_getBlockByNumber' ? { number: '0x65', hash: '0x' + '5'.repeat(64), timestamp: '0x' + (o.deadline + 120).toString(16) } : undefined])
+      expect(await o.since(spent(answer))).toBeNull();
+    await o.include();
+    const paid = before - ctx.evm.control.tokenBalance(ctx.usdc, ctx.address);
+    expect(paid).toBeGreaterThan(0n); expect(ctx.evm.control.tokenBalance(ctx.usdc, R1)).toBe(0n);
+    expect(await o.since()).toEqual({ code: 'CIRCLE_OPERATION_INCLUDED_LATE', transactions: [expect.stringMatching(/^0x[0-9a-f]{64}$/)],
+      gasPaid: expect.objectContaining({ paidInToken: expect.objectContaining({ symbol: 'USDC', amount: paid.toString() }) }) });
+    expect(await o.since(reading(ctx, method => method === 'eth_getLogs' ? refused() : undefined))).toBeNull();
+    expect(ctx.circle.control.sends()).toBe(2); // the relay that was lost, and the inclusion this test made itself
+  });
+  it('MASTER-003 P08: included late after all, it is settled from its own event: no step ran, and the USDC it cost is recorded', async () => {
+    const ctx = await setup({ chainId: 8453, account: 'DELEGATOR' }), o = await lost(ctx), before = ctx.evm.control.tokenBalance(ctx.usdc, ctx.address);
+    o.past();
+    await o.include();
+    const paid = before - ctx.evm.control.tokenBalance(ctx.usdc, ctx.address);
+    expect(paid).toBeGreaterThan(0n); expect(ctx.evm.control.tokenBalance(ctx.usdc, R1)).toBe(0n);
+    const late = { status: 'FAILED', code: 'USER_OPERATION_REVERTED', transactions: [expect.stringMatching(/^0x[0-9a-f]{64}$/)], gasPaid: { paidInToken: { symbol: 'USDC', amount: paid.toString() } } };
+    expect(await o.settle()).toMatchObject(late);
+    // A bundler that never says so, or is gone: the chain does.
+    const silent = { ...ctx.circle.bundler, receipt: async () => null, known: async () => true };
+    for (const bundler of [() => silent, () => null] as const) expect(await o.settle({ ...ctx.deps, bundler })).toMatchObject(late);
+    // Included after the finalized block that was read: unused there, used at the head. Settled from its event, never closed as left out.
+    const { key } = erc4337.userOpNonceParts(BigInt(factsOf(o.f).nonce));
+    const after = reading(ctx, (method, params) => isNonce(method, params) && params[1] !== 'latest' ? word(key << 64n) : undefined, () => silent);
+    expect(await o.settle(after)).toMatchObject(late);
+  });
+  it('MASTER-003 P08: a nonce used by something else (the owner cancelled it) is never "not included": it needs attention, as before', async () => {
+    const ctx = await setup({ chainId: 8453, account: 'DELEGATOR' }), o = await lost(ctx), { key } = erc4337.userOpNonceParts(BigInt(factsOf(o.f).nonce));
+    o.past();
+    const cancelled = reading(ctx, (method, params) => isNonce(method, params) ? word(key << 64n | 1n) : undefined);
+    expect(await o.settle(cancelled)).toEqual({ status: 'UNMATCHED', code: 'USER_OPERATION_NONCE_CONSUMED_UNRECONCILED', gasPaid: null, transactions: [] });
+    expect(ctx.circle.control.sends()).toBe(1);
   });
   it('the first relay too: a due-time check inside the margin refuses before anything is sent; one second earlier it passes', async () => {
     const ctx = await setup({ chainId: 8453, account: 'DELEGATOR' });

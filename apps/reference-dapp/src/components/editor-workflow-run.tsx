@@ -28,8 +28,8 @@ import { BATCH_PAYMENT_ACTION } from '@defi-workflow-engine/workflow-contracts';
 import { authorizeEditorWorkflow, editorWorkflowExecutionAvailability, reviewEditorWorkflow } from '../app/editor-workflow-execution-action';
 import { authorizeUserFundedGroup, cancelWorkflowRunHandoff, consentUserFundedGroupUpgrade, declineUserFundedGroupCircle, permitUserFundedGroup, prepareUserFundedGroup, reportUserFundedBatch, reportUserFundedRefusal,
   reportUserFundedRejection, resumeWorkflowRunHandoff, upgradeUserFundedGroup, workflowRunStatusHandoff } from '../app/approve-action';
-import { CIRCLE_FEE_CAP_ROSE_CONFIRM, CIRCLE_FEE_CONFIRM, CIRCLE_NOTHING_SENT, CIRCLE_ON_APPROVAL, CIRCLE_PAYMENT_CONSENT, CIRCLE_REFUSAL, EDITOR_MECHANISM_CHANGED,
-  EDITOR_MECHANISM_CHANGED_NOT_STARTED, CIRCLE_SIGNATURES, feeAmountText, FIRST_BATCH_SIGNATURES, FIRST_USE_CONSENT, FIRST_USE_HOW, FIRST_USE_SIGNATURES, FLOFI_PAYMENT_HOW, OWN_BATCH_FEE_TODAY, KORA_RECOVERY_INCOMPLETE, KORA_RECOVERY_INCOMPLETE_TEXT,
+import { CIRCLE_FEE_CAP_ROSE_CONFIRM, CIRCLE_FEE_CONFIRM, CIRCLE_LEFT_OUT, CIRCLE_NOTHING_SENT, CIRCLE_ON_APPROVAL, CIRCLE_PAYMENT_CONSENT, CIRCLE_REFUSAL, EDITOR_MECHANISM_CHANGED,
+  EDITOR_MECHANISM_CHANGED_NOT_STARTED, CIRCLE_SIGNATURES, circleLeftOutReason, feeAmountText, FIRST_BATCH_SIGNATURES, FIRST_USE_CONSENT, FIRST_USE_HOW, FIRST_USE_SIGNATURES, FLOFI_PAYMENT_HOW, OWN_BATCH_FEE_TODAY, KORA_RECOVERY_INCOMPLETE, KORA_RECOVERY_INCOMPLETE_TEXT,
   nativeLaterMessage } from '../domain/token-fee';
 import { circleFactsOf } from '../user-funded/circle-facts';
 import { agreedOwnBatch, circleChain, circleConsentOffer, type CircleConsentOffer } from './flofi-wallet-circle-flow';
@@ -37,7 +37,7 @@ import { CircleConsentCard } from './circle-consent-card';
 import type { EditorExecutionReview, ReviewAmount } from '../editor/workflow-execution';
 import type { ClaimedProposal } from '../platform/approvals';
 import type { RunView } from '../workflow-runs/service';
-import { circleSignatureView, OWN_BATCH_ENDED, OWN_BATCH_REFUSAL, SOLANA_BATCH_FALLBACK, SOLANA_BATCH_REFUSAL, walletRequestView, withoutChainId } from '../domain/approved-ux';
+import { circleSignatureView, OWN_BATCH_ENDED, OWN_BATCH_REFUSAL, SOLANA_BATCH_FALLBACK, SOLANA_BATCH_REFUSAL, SOLANA_GROUP_REFUSAL, walletRequestView, withoutChainId } from '../domain/approved-ux';
 import { reviewBlockView, reviewStepItems, type ReviewBlockText, type ReviewStepItem } from '../domain/review-block';
 import { BlockerPanel, ExpiredReviewAlert, MaximumFeeRow, RefreshBadge } from './review-summary-panel';
 import { ReviewWalletAsks } from './review-wallet-asks';
@@ -120,7 +120,8 @@ const TRANSIENT_REVIEW_FAILURE: ReadonlySet<string> = new Set(['EDITOR_REVIEW_RA
   'EVM_WALLET_REQUIRED', 'EDITOR_EXECUTION_FAILED',
   // KAN-20: a Solana Batch Payment without a connected Solana mainnet wallet keeps its action open (connecting one is the way forward), and an
   // earlier request that can still land for a short time is waited out (trying again in a minute is the way forward): never a Review refusal.
-  'SOLANA_WALLET_REQUIRED', 'SOLANA_BATCH_PAYMENT_EARLIER_REQUEST_LIVE']);
+  // MASTER-003 (P03): the same for a group of Solana steps, also while the chain cannot be asked yet.
+  'SOLANA_WALLET_REQUIRED', 'SOLANA_BATCH_PAYMENT_EARLIER_REQUEST_LIVE', 'SOLANA_GROUP_EARLIER_REQUEST_LIVE', 'SOLANA_GROUP_EARLIER_REQUEST_UNPROVEN']);
 /**
  * Review refusals no retry changes that each step's own owner-signed flow handles itself (it re-checks, simulates and reviews its step): the
  * workflow is offered step by step instead of a batch that can never be prepared (the same codes a due group resumes step by step for).
@@ -1175,6 +1176,7 @@ export const EXECUTION_REFUSAL: Readonly<Record<string, string>> = {
   EDITOR_MECHANISM_CHANGED_NOT_STARTED,
   ...SOLANA_BATCH_REFUSAL,
   ...SOLANA_BATCH_RUN_REFUSAL,
+  ...SOLANA_GROUP_REFUSAL,
   ...OWN_BATCH_REFUSAL,
 };
 /** The words the Review panel uses for a refusal or an action's error (BUILD-FLOFI-UX-EDITOR-FINOPS-001: also said by the Simulate panel). */
@@ -1421,8 +1423,8 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
   const groupWords = (g: RunView['groups'][number]) => g.delivery?.state === 'AWAITING_DESTINATION' && (g.state === 'SUBMITTED' || g.state === 'UNCERTAIN') && awaited
     ? `${tr(EXECUTION_PHASE_LABEL.CONFIRMED_AT_SOURCE, tr(awaited.source))} · ${tr(EXECUTION_PHASE_LABEL.AWAITING_DESTINATION, tr(awaited.destination))}`
     : g.state === 'FAILED' && g.code === 'BRIDGE_REFUNDED' ? tr('Refunded') : tr(refusedInWallet(g) ? 'Refused in your wallet' : stateText(GROUP_STATE, g));
-  // MASTER-002 (P01): a FloFi Wallet batch the chain proved never ran says so.
-  const neverRan = run?.groups.map(g => OWN_BATCH_ENDED[g.code ?? '']).find(Boolean) ?? null;
+  // MASTER-002 (P01): a FloFi Wallet batch the chain proved never ran says so. MASTER-003 (P08): and a Circle-paid operation left out of its time window.
+  const neverRan = run?.groups.map(g => CIRCLE_LEFT_OUT[circleLeftOutReason(g.code, Boolean(g.gasPayment?.upgrade)) ?? ''] ?? OWN_BATCH_ENDED[g.code ?? '']).find(Boolean) ?? null;
   const bridgeTo = review?.steps.find(step => step.action === 'bridge')?.destination ?? null;
   // Board 06: before any run exists (nothing authorized yet), the Review reads as what the owner is authorizing, in plain words; everything else it
   // said before stays in its records (V2 UX cleanup 001: no Technical details). A run, or one that cannot be loaded, keeps its own view.

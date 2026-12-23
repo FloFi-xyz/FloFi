@@ -29,6 +29,7 @@ import { canonicalRunLifecycle, WORKFLOW_REVIEW_CODE, type CanonicalExecutionSta
 import { bridgeObservationPhase } from '../domain/execution-phase.ts';
 import { BATCH_PAYMENT_MAX_RECIPIENTS, BATCH_PAYMENT_MIN_RECIPIENTS } from '@defi-workflow-engine/workflow-contracts';
 import { MAX_WORKFLOW_STEPS } from '../engine/strategy-spec';
+import { CIRCLE_LEFT_OUT, circleLeftOutReason } from '../domain/token-fee.ts';
 
 export const CONVERSATION_STATES = Object.freeze(['DRAFT_CREATED', 'MISSING_INFORMATION', 'VALIDATION_REQUIRED', 'SIMULATION_COMPLETED', 'REVIEW_REQUIRED',
   'AWAITING_WALLET_CONNECTION', 'AWAITING_SIGNATURE', 'SUBMITTED', 'PENDING_CONFIRMATION', 'PARTIALLY_EXECUTED', 'CONFIRMED', 'FAILED', 'CANCELLED', 'EXPIRED',
@@ -101,7 +102,8 @@ export type WorkflowRunFacts = { readonly state: string; readonly nextAction: st
   readonly code?: string | null;
   readonly stepsVisible?: boolean;
   readonly currentStep?: number; readonly steps?: readonly { readonly index?: number; readonly state: string; readonly code?: string | null }[];
-  readonly groups?: readonly { readonly state: string; readonly steps: readonly [number, number]; readonly code?: string | null; readonly mayHaveExecuted?: true }[] };
+  readonly groups?: readonly { readonly state: string; readonly steps: readonly [number, number]; readonly code?: string | null; readonly mayHaveExecuted?: true;
+    readonly upgradesAddress?: true }[] };
 /** A wallet batch handed to the owner's wallet that FloFi never heard back about: it may have executed (`workflow-runs/state-machine.ts`). */
 const BATCH_OUTCOME_UNKNOWN = 'WALLET_BATCH_OUTCOME_UNKNOWN';
 /**
@@ -122,6 +124,15 @@ export type ApprovalFacts = { readonly status: string; readonly runs?: readonly 
   /** A one-step run's state withheld because its owner did not share status (`approvalProgress`): read exactly as an unshared one-step proposal. */
   readonly statusHidden?: boolean };
 
+/**
+ * MASTER-003 (P08): what became of a Circle-paid operation the network left out of its time window, as a code `userFacingError` words. Its group keeps it after
+ * End. Null when there is none, or its owner does not share status.
+ */
+export function leftOutReason(run: Pick<WorkflowRunFacts, 'code' | 'groups' | 'stepsVisible'>): string | null {
+  if (run.stepsVisible === false) return null;
+  for (const g of run.groups ?? []) { const reason = circleLeftOutReason(g.code, g.upgradesAddress === true); if (reason) return reason; }
+  return circleLeftOutReason(run.code, false);
+}
 /** A multi-step workflow run (`workflow-runs/service.ts` RunView) in the conversational vocabulary. */
 export function workflowRunState(run: WorkflowRunFacts): ConversationState {
   const reconciledSteps = (run.steps ?? []).some(step => step.state === 'RECONCILED');
@@ -137,14 +148,16 @@ export function workflowRunState(run: WorkflowRunFacts): ConversationState {
     const code = step?.state === 'UNCERTAIN' ? step.code : null;
     if (code && bridgeObservationPhase(code)) return conversationState('PENDING_CONFIRMATION', code);
   }
+  // MASTER-003 (P08): an operation the network left out names itself in every stopped or ended state, never only that the run failed or stopped.
+  const leftOut = leftOutReason(run);
   switch (run.state) {
     case 'COMPLETED': return conversationState('CONFIRMED');
-    case 'CANCELLED': return reconciledSteps ? conversationState('PARTIALLY_EXECUTED', 'CANCELLED_AFTER_PARTIAL', { final: true }) : conversationState('CANCELLED');
+    case 'CANCELLED': return reconciledSteps ? conversationState('PARTIALLY_EXECUTED', leftOut ?? 'CANCELLED_AFTER_PARTIAL', { final: true }) : conversationState('CANCELLED');
     case 'EXPIRED': return reconciledSteps ? conversationState('PARTIALLY_EXECUTED', 'EXPIRED_AFTER_PARTIAL', { final: true }) : conversationState('EXPIRED');
-    case 'FAILED': return reconciledSteps ? conversationState('PARTIALLY_EXECUTED', 'FAILED_AFTER_PARTIAL', { final: true }) : conversationState('FAILED');
+    case 'FAILED': return reconciledSteps ? conversationState('PARTIALLY_EXECUTED', leftOut ?? 'FAILED_AFTER_PARTIAL', { final: true }) : conversationState('FAILED', leftOut);
     case 'ATTENTION': return conversationState('NEEDS_ATTENTION', 'INTERVENTION_REQUIRED');
     case 'HALTED':
-      if (run.halted === 'PARTIAL') return conversationState('PARTIALLY_EXECUTED', run.resumable ? 'RESUMABLE' : 'HALTED', { final: !run.resumable });
+      if (run.halted === 'PARTIAL') return conversationState('PARTIALLY_EXECUTED', run.resumable ? 'RESUMABLE' : leftOut ?? 'HALTED', { final: !run.resumable });
       // Nothing sent is proven: the owner may resume or leave it. Otherwise neither progress nor "nothing sent" is claimed.
       return conversationState('NEEDS_ATTENTION', run.halted === 'NOTHING_SENT' ? 'HALTED_NOTHING_SENT' : 'HALTED');
     case 'PENDING': return conversationState('AWAITING_SIGNATURE', 'OWNER_CHOOSES_MODE');
@@ -221,6 +234,14 @@ function runState(run: ApprovalRunFacts): ConversationState {
 // ── Plain-language explanations of refusals ────────────────────────────────────────────────────────────────────────────────────
 export type MessageLanguage = 'EN' | 'PT';
 type Plain = { readonly EN: string; readonly PT: string };
+/** MASTER-003 (P08): `CIRCLE_LEFT_OUT` in Portuguese (`i18n/pt-gas-circle.ts`, which this module does not import), by the same codes. */
+const CIRCLE_LEFT_OUT_PT: Readonly<Record<string, string>> = {
+  CIRCLE_OPERATION_NOT_INCLUDED: 'A rede não incluiu este pedido antes de o prazo dele acabar, então as etapas dele não foram executadas e não podem mais ser. Se a rede ainda o incluir, a taxa de rede dele é cobrada em USDC.',
+  CIRCLE_OPERATION_NOT_INCLUDED_UPGRADE: 'A rede não incluiu este pedido antes de o prazo dele acabar, então as etapas dele não foram executadas e não podem mais ser. Se a rede ainda o incluir, o seu endereço é atualizado e a taxa de rede é cobrada em USDC.',
+  CIRCLE_OPERATION_INCLUDED_LATE: 'A rede só incluiu este pedido depois de o prazo dele acabar, então as etapas dele não foram executadas e não podem mais ser. A taxa de rede dele foi cobrada em USDC.',
+  CIRCLE_OPERATION_INCLUDED_LATE_UPGRADE: 'A rede só incluiu este pedido depois de o prazo dele acabar, então as etapas dele não foram executadas e não podem mais ser. O seu endereço foi atualizado e a taxa de rede foi cobrada em USDC.',
+  CIRCLE_OPERATION_CANCELLED: 'A rede não incluiu este pedido antes de o prazo dele acabar, então as etapas dele não foram executadas e não podem mais ser. Você o cancelou, então a taxa de rede dele não pode mais ser cobrada.',
+};
 /**
  * Closed refusal codes → what an ordinary person can understand and do. The code stays in the structured result for clients; the
  * person never needs it. Every message is true for every surface that uses it: none of these requests signs or sends anything.
@@ -324,6 +345,8 @@ const FAMILIES: readonly (readonly [RegExp, Plain])[] = [
       + 'divida o pagamento.' }],
   [/^BATCH_PAYMENT_AMOUNT_TOO_PRECISE$/, { EN: 'An amount in this Batch Payment has more decimal places than the asset allows. Nothing was rounded, signed or sent.',
     PT: 'Um valor neste Pagamento em lote tem mais casas decimais do que o ativo permite. Nada foi arredondado, assinado nem enviado.' }],
+  // MASTER-003 (P08): signed and relayed, left out of its time window by the network (`leftOutReason`): the same words as on the owner's screens.
+  ...Object.entries(CIRCLE_LEFT_OUT).map(([code, EN]) => [new RegExp(`^${code}$`), { EN, PT: CIRCLE_LEFT_OUT_PT[code]! }] as const),
   [/^BATCH_PAYMENT_EARLIER_REQUEST_UNPROVEN$/, { EN: 'FloFi cannot yet prove from the chain that the earlier request of this Batch Payment never executed, so it does not '
       + 'ask your wallet again (that could pay every recipient twice). Check your wallet\u2019s activity; you can end the run at any time.',
     PT: 'O FloFi ainda não consegue provar pela rede que o pedido anterior deste Pagamento em lote nunca executou, então não pede de novo à sua carteira (isso poderia '
@@ -359,6 +382,27 @@ const FAMILIES: readonly (readonly [RegExp, Plain])[] = [
       'Check your wallet\u2019s activity, then end the run.',
     PT: 'O FloFi não consegue provar pela rede que o pedido anterior desta etapa nunca foi executado, então não vai pedir de novo à sua carteira. Confira a atividade da ' +
       'sua carteira e depois encerre a execução.' }],
+  // MASTER-003 (P03): the same for a Solana group another wallet signs, and what is said once the steps that ran are recorded.
+  [/^SOLANA_GROUP_EARLIER_REQUEST_LIVE$/, { EN: 'FloFi sent nothing. The request it prepared earlier can still land on Solana for a short time, so FloFi ' +
+      'asks your wallet again only once it no longer can. Try again in a minute.',
+    PT: 'O FloFi não enviou nada. O pedido que ele preparou antes ainda pode ser executado na Solana por pouco tempo, então o FloFi só pede de novo à sua ' +
+      'carteira quando ele não puder mais ser executado. Tente de novo em um minuto.' }],
+  [/^SOLANA_GROUP_EARLIER_REQUEST_UNPROVEN$/, { EN: 'FloFi cannot check yet whether its earlier request ran on Solana, so it does not ask your wallet again. ' +
+      'Try again in a minute.',
+    PT: 'O FloFi ainda não consegue verificar se o pedido anterior dele foi executado na Solana, então não pede de novo à sua carteira. Tente de novo em um ' +
+      'minuto.' }],
+  [/^SOLANA_GROUP_EARLIER_REQUEST_LANDED$/, { EN: 'A transaction you signed for the earlier request ran on Solana outside FloFi, and FloFi could not ' +
+      'record which step it completed, so it will not ask your wallet again. Check your wallet\u2019s activity, then end the run.',
+    PT: 'Uma transação que você assinou para o pedido anterior foi executada na Solana fora do FloFi, e o FloFi não conseguiu registrar qual ' +
+      'etapa ela concluiu, então não vai pedir de novo à sua carteira. Confira a atividade da sua carteira e depois encerre a execução.' }],
+  [/^SOLANA_GROUP_EARLIER_REQUEST_UNPROVABLE$/, { EN: 'FloFi cannot prove from the chain that its earlier request never ran, so it will not ask your wallet ' +
+      'again. Check your wallet\u2019s activity, then end the run.',
+    PT: 'O FloFi não consegue provar pela rede que o pedido anterior dele nunca foi executado, então não vai pedir de novo à sua carteira. Confira a atividade ' +
+      'da sua carteira e depois encerre a execução.' }],
+  [/^SOLANA_GROUP_STEPS_COMPLETED$/, { EN: 'Your wallet already ran at least one of these steps on Solana. FloFi recorded what ran as completed and never ' +
+      'asks for it again. Continue with any step that is left.',
+    PT: 'Sua carteira já executou na Solana pelo menos uma destas etapas. O FloFi registrou o que foi executado como concluído e nunca pede de novo. Continue ' +
+      'com as etapas que faltam, se houver.' }],
   // KAN-20: the Solana-only authoring refusals (the EVM recipient sentence above is unchanged) and the Solana Batch Payment core's refusal families, each
   // before the generic families that would word them as "too many requests", "invalid details" or "not available".
   [/^BATCH_PAYMENT_SOLANA_RECIPIENT_INVALID$/, { EN: 'A recipient is not a Solana wallet address FloFi can pay: it must be a base58 address written exactly as given ' +

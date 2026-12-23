@@ -9911,7 +9911,8 @@
       "sources": [
         "packages/reference-reconciler/src/mode-b.ts",
         "packages/reference-reconciler/src/personal-sign.ts",
-        "packages/reference-reconciler/src/raw-transaction.ts"
+        "packages/reference-reconciler/src/raw-transaction.ts",
+        "packages/reference-reconciler/src/solana-absence.ts"
       ],
       "suites": [
         "app.state.wallet-review-continuity",
@@ -9920,11 +9921,17 @@
         "app.wallet.solana-wallet",
         "reference-executor.recovery",
         "reference-executor.restart.fork",
-        "reference-reconciler.evidence"
+        "reference-reconciler.evidence",
+        "reference-reconciler.solana-batch-payment",
+        "app.server.jupiter-service",
+        "app.server.solana-transfer-service",
+        "app.server.universal-router.mayan-service",
+        "app.workflow-runs.solana-step-run.pg"
       ],
       "gaps": [
         "Injected test wallets do not certify browser extension hardware/user ceremonies or real signatures; production delegated signing is unavailable.",
-        "Mapped fork suites include existing owner-gated cases that may skip; a successful stage is not proof those optional cases ran."
+        "Mapped fork suites include existing owner-gated cases that may skip; a successful stage is not proof those optional cases ran.",
+        "The Solana absence proof takes an RPC endpoint as one provider: a pool that mixes nodes with and without the window's ledger is not told apart."
       ]
     },
     {

@@ -129,6 +129,16 @@ class SecretScan(unittest.TestCase):
         self.assert_scan(self.scan("--artifact", keypair), 1)
         self.assert_scan(self.scan("--artifact", assigned), 1)
 
+    def test_only_the_two_exact_jupiter_perps_signer_addresses_pass(self):
+        fields = ("apiSigner", "REAL_API_SIGNER", "TEST_API_SIGNER_ADDRESS")
+        public = ("perpSnt3NivMdD5DRFc7VmW6x7PuvQJGNyDTL74mEYx", "BixwUT85XuDcFddsvunD6WZi86fHoSSc82Jp9qpf2PH1")
+        source = self.write("signers.ts", "".join(f"const {field} = '{value}';\n" for field in fields for value in public))
+        self.assert_scan(self.scan("--artifact", source), 0)
+        # The value decides, never the field or the file: one other character, or the address inside something longer, is a finding again.
+        for value in (public[0][:-1] + "z", public[1][:-1] + "2", public[0] + "Qm7Rk2Vt9"):
+            changed = self.write("changed.ts", f"const apiSigner = '{value}';\n")
+            self.assert_scan(self.scan("--artifact", changed), 1, value)
+
     def test_only_pinned_npm_public_keys_in_the_dependency_policy_pass(self):
         # A synthetic 91-byte P-256 SubjectPublicKeyInfo: the fixed DER header and 64 bytes of point data.
         public = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE" + base64.b64encode(bytes(range(7, 72))).decode()

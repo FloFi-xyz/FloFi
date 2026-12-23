@@ -17,7 +17,7 @@ import { submissionCheckFailure } from './solana-submit-checks.ts';
 import { assertKoraStillSelected, withKoraFallback, type KoraGas, type KoraRelayOutcome } from '../gas-abstraction/kora/runtime.ts';
 import { SolanaPlatformFeeRefusal, decodeTokenAccount, readSolanaAccounts, SOLANA_SYSTEM_PROGRAM_ID, type SolanaPlatformFeeRequest } from '@defi-workflow-engine/reference-compiler';
 import { legStillAuthorized, reviewedFeeLeg, type IntegratedFeePlan } from '../platform-fee/integrated-leg.ts';
-import { rebroadcastSolanaTransaction, solanaHandoffWindowOpen } from './solana-landing.ts';
+import { provenSolanaDecision, rebroadcastSolanaTransaction, solanaHandoffWindowOpen } from './solana-landing.ts';
 
 /** `change`: what the wallet altered in a refused transaction (public keys, counts and hashes only; never its bytes or signatures). */
 export type JupiterWalletDiagnostic = { stage: 'CONNECT' | 'SIGN' | 'PREFLIGHT'; code: string; error: unknown; change?: SolanaWalletChange };
@@ -293,7 +293,7 @@ export function createSolanaSwapService(input: { adapter: SolanaSwapAdapter; rpc
         return save({ ...record, ...solanaSwapTransition(record, 'CANCELLED'), authorization: null, notSubmitted: true, walletDiagnostic: diagnostic, error: diagnostic.code });
       }
       if (attempt.state === 'CANCELLED') return record;
-      // Height before status: if finalized height is past validity and the signature is still unknown, it can never land.
+      // Past this height an unseen transaction may have expired: MASTER-003 P03, only the chain's proof then says so (`provenSolanaDecision`).
       const finalizedHeight = await blockHeight('finalized');
       if (record.review.gas && attempt.kora && !attempt.signature) {
         // ADR-0010: Kora's answer was lost. The transaction is found by the owner's recorded signature (read-only), never re-created.
@@ -311,7 +311,8 @@ export function createSolanaSwapService(input: { adapter: SolanaSwapAdapter; rpc
       }
       const current = record.attempt!;
       const observation = await reconcileSolanaSwapAttempt(record.review, current, input.rpc);
-      const decision = solanaSwapObservationDecision(observation.found, finalizedHeight, record.review.lastValidBlockHeight);
+      const decision = await provenSolanaDecision(input.rpc, solanaSwapObservationDecision(observation.found, finalizedHeight, record.review.lastValidBlockHeight),
+        { signature: current.signature, sinceSlot: record.review.simulationResult.slot, lastValidBlockHeight: record.review.lastValidBlockHeight });
       if (decision === 'WAIT') {
         // BUILD-FLOFI-RELIABILITY-FIX-001 (P02): not seen yet and still valid: the exact recorded bytes go out again (same signature, at most once).
         if (!observation.found && input.executionEnabled) await rebroadcastSolanaTransaction(input.rpc, { state: current.state, signature: current.signature,

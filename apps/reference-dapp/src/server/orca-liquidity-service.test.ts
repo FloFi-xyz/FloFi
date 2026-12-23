@@ -223,6 +223,28 @@ describe('Orca liquidity service lifecycle (MOCKED Devnet loopback, no public su
     expect(expired).toMatchObject({ verdict: 'NOT_EXECUTED', error: 'ORCA_LIQUIDITY_TRANSACTION_EXPIRED_NOT_EXECUTED', attempt: { state: 'NOT_FOUND' } });
     expect((await d.service.positions(d.wallet.owner))[0]).toMatchObject({ positionMint: dk.address, status: 'NOT_CREATED' });
     expect(d.env.state.sent).toHaveLength(1);
+    // MASTER-003 P03: proven, so a new position may be asked for: another mint, another Review, another signature.
+    const again = await reviewed(d, 'OPEN', (await createPositionMintSigner()).address);
+    expect((await d.service.begin(again.id, d.wallet.owner, workflow())).record.attempt?.state).toBe('PREPARED');
+  });
+  it('a position that was opened is never "expired, not executed" because a node failed, lagged or pruned its window', async () => {
+    const s = await setup({ send: 'RPC_ERROR_AFTER_LANDING' }), key = await createPositionMintSigner(), record = await reviewed(s, 'OPEN', key.address);
+    await s.service.submit(record.id, await sign(s, await s.service.begin(record.id, s.wallet.owner, workflow()), key));
+    s.env.advance(200);
+    // MASTER-003 P03: it landed, but the node FloFi asks says otherwise. Told "expired, not executed", the owner would make the same deposit again.
+    const since = record.review.simulationResult.slot, unseen = (method: string) => method === 'getSignatureStatuses' ? { context: { slot: s.env.state.slot }, value: [null] } : method === 'getTransaction' ? null : undefined;
+    for (const [name, answer] of Object.entries<(method: string, params: readonly unknown[]) => unknown>({
+      'the status read fails': method => method === 'getSignatureStatuses' ? new Error('SOLANA_RPC_ERROR') : undefined,
+      'the node pruned the window': (method, params) => method === 'getBlock' && (params[0] as number) <= since ? new Error('SOLANA_RPC_ERROR') : unseen(method),
+      'the status node is behind the finalized slot': method => method === 'getSignatureStatuses' ? { context: { slot: since }, value: [null] } : unseen(method),
+    })) {
+      const node = createOrcaLiquidityService({ rpc: async (method, params) => { const said = answer(method, params); if (said instanceof Error) throw said; return said === undefined ? s.env.rpc(method, params) : said; }, journalDir: s.dir, provenance: 'MOCKED', executionEnabled: true, now: () => Date.parse('2026-10-01T12:05:00.000Z') });
+      const observed = await node.observe(record.id);
+      expect([observed.verdict, observed.attempt!.state, observed.authorization], name).toEqual(['PENDING', 'SUBMISSION_RESULT_UNKNOWN', record.authorization]);
+      await expect(node.begin(record.id, s.wallet.owner, workflow()), name).rejects.toThrow('ORCA_LIQUIDITY_EXISTING_ATTEMPT_OBSERVE_ONLY');
+    }
+    expect(await s.make().observe(record.id)).toMatchObject({ verdict: 'RECONCILED', attempt: { state: 'CONFIRMED' } });
+    expect(s.env.state.sent).toHaveLength(1);
   });
   it('restart before submission cancels the prepared attempt honestly; confirmed-before-restart is reconciled, not repeated', async () => {
     const s = await setup();

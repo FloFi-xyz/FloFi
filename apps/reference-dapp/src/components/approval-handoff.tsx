@@ -33,7 +33,7 @@ import type { ApprovalPreview } from '../platform/approve';
 import { APPROVAL_SECRET_FORMAT } from '../platform/approval-link-format';
 import { walletDeepLinks } from '../platform/wallet-links';
 import { CIRCLE_REFUSAL } from '../domain/token-fee';
-import { OWN_BATCH_REFUSAL, SOLANA_BATCH_FALLBACK, SOLANA_BATCH_REFUSAL, SOLANA_STEP_REFUSAL } from '../domain/approved-ux';
+import { OWN_BATCH_REFUSAL, SOLANA_BATCH_FALLBACK, SOLANA_BATCH_REFUSAL, SOLANA_GROUP_REFUSAL, SOLANA_STEP_REFUSAL } from '../domain/approved-ux';
 import { floFiWalletMessage } from '../wallet/flofi-signing';
 import type { ClaimedProposal } from '../platform/approvals';
 import { isBitcoinOriginBridgeNode, readBitcoinOriginBridge, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
@@ -123,6 +123,7 @@ const CLAIM_TEXT: Record<string, string> = {
   // KAN-20: a Solana Batch Payment's refusals (its core's families, C.4's earlier request): the Editor's words, one translation each.
   ...SOLANA_BATCH_REFUSAL,
   ...SOLANA_STEP_REFUSAL,
+  ...SOLANA_GROUP_REFUSAL,
   ...OWN_BATCH_REFUSAL,
 };
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; code: string }): T { if (!result.ok) throw new Error(result.code); return result.value; }

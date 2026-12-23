@@ -39,7 +39,8 @@ import { erc4337, eip5792, decompileMessageV0, decodeTokenAccount, fromBase64, i
   KORA_TOKEN_PROGRAM, type JupiterHttp, type JupiterReview, type KoraGasTerms, type LookupTables, type SolanaRpc, type SolanaTransferReview,
   decodeSolanaBatchPaymentMessage, serializeTransaction, sha256Hex, simulateSolanaBatchPayment, solanaBatchPaymentManifestHash, solanaTransferProfile, toBase64,
   verifySignedSolanaBatchPayment, SOLANA_BATCH_PAYMENT, type SolanaBatchPaymentReview, type SolanaWalletGuard } from '@defi-workflow-engine/reference-compiler';
-import { findLandedSolanaBatchPreparation, koraLamportRefund, reconcileSolanaBatchTransaction, recoverKoraTransaction } from '@defi-workflow-engine/reference-reconciler';
+import { findLandedSolanaBatchPreparation, findLandedSolanaCopies, koraLamportRefund, proveSolanaAbsence, reconcileSolanaBatchTransaction, recoverKoraTransaction,
+  type PreparedSolanaCopy } from '@defi-workflow-engine/reference-reconciler';
 import { isSolanaBatchPaymentNode, isSolanaTransferNode, readSolanaBatchPaymentNode, readSolanaTransferNode, type SolanaBatchPaymentFields } from '@defi-workflow-engine/workflow-contracts';
 import { ARBITRUM_ONE } from '@defi-workflow-engine/action-registry';
 import type { KoraGas } from '../gas-abstraction/kora/runtime.ts';
@@ -73,6 +74,7 @@ import { assertSolanaStepArtifact, isSolanaStepPrepared, swapStepFacts, transfer
 import { delegatedCode, ownBatchOf, type OwnBatchFacts } from './own-batch.ts';
 import { callsDeadlineOf, observeOwnBatch } from './own-batch-observe.ts';
 import { newCirclePreparationId } from './circle-facts.ts';
+import { CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_INCLUDED_LATE, CIRCLE_OPERATION_NOT_INCLUDED } from '../workflow-runs/state-machine.ts';
 
 const WSOL = 'So11111111111111111111111111111111111111112';
 /** How long a prepared EVM group's quotes are honoured before it must be prepared again. */
@@ -555,9 +557,8 @@ export type SolanaGroupTx = { readonly stepIndex: number; readonly kind: 'JUPITE
   /** Kora transactions: the owner token account the step itself spends from (its fee account may be the same one). */
   readonly spendAccount?: string;
   /**
-   * Kora transactions: the slot the Review read the chain at (a lost answer is searched for in the owner's history from there). KAN-20, a Batch
-   * Payment transaction: the same slot, from which an earlier preparation's landing is searched for before the group is prepared again (C.4 H3).
-   * MASTER-002 (P04): so does a step FloFi Wallet signs as its own group.
+   * The slot the Review read the chain at: the transaction cannot be older. A lost Kora answer (ADR-0010) and an earlier preparation that may have landed
+   * (KAN-20 C.4, MASTER-002 P04) are searched for from there. MASTER-003 P03: kept for every transaction; one stored before that has none.
    */
   readonly sinceSlot?: number;
   /** BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P04): a step FloFi Wallet signs as its own group: what its confirmation states (`solana-step.ts`). */
@@ -721,7 +722,7 @@ async function buildSolanaGroup(deps: UserFundedDeps, composition: WorkflowCompo
   if (batch === 'INVALID') return no('SOLANA_BATCH_PAYMENT_GROUP_INVALID', g.stepFrom);
   if (batch) return buildSolanaBatchGroup(deps, composition, g, batch, kora, deps.solana);
   const txs: SolanaGroupTx[] = [];
-  // MASTER-002 (P04): FloFi Wallet's one-step group carries what its confirmation states and the slot its Review read the chain at.
+  // MASTER-002 (P04): FloFi Wallet's one-step group carries what its confirmation states.
   const own = g.wallet === 'FLOFI_WALLET' && g.stepFrom === g.stepTo;
   for (let index = g.stepFrom; index <= g.stepTo; index++) {
     const step = requirement.steps[index]!;
@@ -737,8 +738,8 @@ async function buildSolanaGroup(deps: UserFundedDeps, composition: WorkflowCompo
         txs.push({ stepIndex: index, kind: 'TRANSFER', owner: review.owner, message: review.message, messageHash: review.messageHash, unsignedTransaction: review.unsignedTransaction,
           lookupTables: {}, lastValidBlockHeight: review.lastValidBlockHeight, estimatedFeeLamports: review.estimatedFeeLamports,
           spend: { asset: assetKey({ chain: step.chain, address: review.asset.mint ?? WSOL }), amount: review.amount }, minimumOut: null,
-          maximumNetworkCostLamports: review.maximumNetworkCostLamports, ...review.gas ? { gas: review.gas, spendAccount: review.token?.sourceAccount ?? '', sinceSlot: review.simulationResult.slot } : {},
-          ...own ? { step: transferStepFacts(review), sinceSlot: review.simulationResult.slot } : {} });
+          maximumNetworkCostLamports: review.maximumNetworkCostLamports, ...review.gas ? { gas: review.gas, spendAccount: review.token?.sourceAccount ?? '' } : {},
+          sinceSlot: review.simulationResult.slot, ...own ? { step: transferStepFacts(review) } : {} });
       } else if (step.action === 'swap') {
         if (!deps.jupiter) return no('JUPITER_UNAVAILABLE', index);
         const review: JupiterReview = kora ? await simulateKoraJupiterSwap(workflow, g.feePayer, deps.jupiter, deps.solana, kora.port, now, { groupShortfall: true })
@@ -750,8 +751,8 @@ async function buildSolanaGroup(deps: UserFundedDeps, composition: WorkflowCompo
           spend: { asset: assetKey({ chain: step.chain, address: r.quote.inputMint }), amount: r.quote.inAmount },
           minimumOut: { asset: assetKey({ chain: step.chain, address: r.quote.outputMint }), amount: r.quote.otherAmountThreshold },
           ...r.maximumNetworkCostLamports !== undefined ? { maximumNetworkCostLamports: String(r.maximumNetworkCostLamports) } : {},
-          ...review.gas ? { gas: review.gas, spendAccount: review.inspection.ownerInputAccount, sinceSlot: review.simulationResult.slot } : {},
-          ...own ? { step: swapStepFacts(review), sinceSlot: review.simulationResult.slot } : {} });
+          ...review.gas ? { gas: review.gas, spendAccount: review.inspection.ownerInputAccount } : {},
+          sinceSlot: review.simulationResult.slot, ...own ? { step: swapStepFacts(review) } : {} });
       } else return no(`USER_FUNDED_ACTION_NOT_BUILDABLE:${step.action.toUpperCase()}`, index);
     } catch (cause) { return no(codeOf(cause, 'SIMULATION_FAILED'), index); }
     const last = txs.at(-1)!, feePayer = parseMessageV0(fromBase64(last.message)).staticKeys[0] ?? '';
@@ -1126,36 +1127,58 @@ export async function solanaSendBudget(deps: UserFundedDeps, prepared: Prepared)
  *   UNKNOWN     no RPC, an unreadable height or history: nothing is decided now
  *   ABSENT      provably expired and no owner-signed copy landed in its window (a copy that landed and failed paid no recipient)
  *   LANDED      an owner-signed copy landed and succeeded: preparing again would pay every recipient twice. Its `signature` (the public transaction
- *               signature the owner's wallet sent) is returned so the blocked group keeps it as evidence; it is never logged
+ *               signature the owner's wallet sent) is returned so the blocked group keeps it as evidence; it is never logged. MASTER-003 P03: a group of
+ *               another wallet also says which of its steps ran (`landed`); the chain proved that the others never did
  *   UNPROVABLE  it can never be decided (no Review slot recorded, more owner history in its window than a scan reads): fail closed
  */
 export type SolanaBatchSettlement = { readonly outcome: 'LIVE' | 'UNKNOWN' | 'ABSENT' } | SolanaBatchEarlierRequestStop;
 /**
- * BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P04): the unsigned Solana preparations that are prepared again only once the chain proves the earlier one never
- * landed: a Batch Payment, and a step FloFi Wallet signs as its own group. A person who cancels in FloFi Wallet may ask again, but only their browser
- * says it was a cancel: the earlier message must have expired unseen first, so no order of events pays twice.
+ * The unsigned Solana preparations that are prepared again only once the chain proves the earlier one never landed. MASTER-002 (P04): a Batch Payment, and a
+ * step FloFi Wallet signs as its own group: a person who cancels there may ask again, but only their browser says it was a cancel. MASTER-003 (P03): every
+ * one, so also the transactions another wallet was asked to sign together, or one at a time when due. Whatever that wallet did with them, the earlier
+ * messages must have expired unseen first, so no order of events pays twice.
  */
-export const settlesEarlierSolanaRequest = (prepared: Readonly<Record<string, unknown>> | null | undefined): boolean => isSolanaBatchPrepared(prepared) || isSolanaStepPrepared(prepared);
-/** The code each undecided or stopping settlement is said with (a Batch Payment's words name every recipient; a step's do not). */
+export const settlesEarlierSolanaRequest = (prepared: Readonly<Record<string, unknown>> | null | undefined): boolean => prepared?.kind === 'SOLANA_SIGN_ALL';
+/** The code each undecided or stopping settlement is said with (a Batch Payment's words name every recipient; the others' do not). */
 export const earlierSolanaRequestCode = (prepared: Readonly<Record<string, unknown>> | null | undefined, outcome: Exclude<SolanaBatchSettlement['outcome'], 'ABSENT'>): string =>
-  isSolanaStepPrepared(prepared) ? `SOLANA_STEP_EARLIER_REQUEST_${outcome === 'UNKNOWN' ? 'UNPROVEN' : outcome}`
+  !isSolanaBatchPrepared(prepared) ? `SOLANA_${isSolanaStepPrepared(prepared) ? 'STEP' : 'GROUP'}_EARLIER_REQUEST_${outcome === 'UNKNOWN' ? 'UNPROVEN' : outcome}`
     : outcome === 'LIVE' ? 'SOLANA_BATCH_PAYMENT_EARLIER_REQUEST_LIVE' : `BATCH_PAYMENT_EARLIER_REQUEST_${outcome === 'UNKNOWN' ? 'UNPROVEN' : outcome}`;
-/** The settlements that stop the group for good (it is never prepared again). */
-export type SolanaBatchEarlierRequestStop = { readonly outcome: 'UNPROVABLE' } | { readonly outcome: 'LANDED'; readonly signature: string };
+/** MASTER-003 P03: a step of a group whose transaction ran through the owner's wallet, outside FloFi. */
+export type LandedSolanaStep = { readonly stepIndex: number; readonly signature: string };
+/** The settlements that stop the group for good (it is never prepared again). `landed`: only for a group of another wallet than FloFi's (see above). */
+export type SolanaBatchEarlierRequestStop = { readonly outcome: 'UNPROVABLE'; readonly landed?: readonly LandedSolanaStep[] }
+  | { readonly outcome: 'LANDED'; readonly signature: string; readonly landed?: readonly LandedSolanaStep[] };
+/** How a landed copy of a prepared transaction is recognised: its reviewed message signed by the owner, with only a wallet's verified guard added; Kora's exactly. */
+const preparedSolanaCopy = (tx: SolanaGroupTx): PreparedSolanaCopy => ({ message: tx.message, ...tx.gas ? {} : { verify: (wire: string) => tx.kind === 'JUPITER'
+  ? verifySignedJupiterTransaction({ message: tx.message, owner: tx.owner, lookupTables: tx.lookupTables } as unknown as JupiterReview, wire)
+  : verifySignedSolanaTransfer({ message: tx.message, owner: tx.owner }, wire) } });
+/** The window every transaction of one preparation shares: from the earliest Review (unknown for one stored without it) to the last expiry. */
+const solanaWindowOf = (txs: readonly Partial<SolanaGroupTx>[]) => ({ lastValidBlockHeight: Math.max(...txs.map(tx => tx.lastValidBlockHeight!)),
+  ...txs.every(tx => tx.sinceSlot !== undefined) ? { sinceSlot: Math.min(...txs.map(tx => tx.sinceSlot!)) } : {} });
 export async function settleExpiredSolanaBatch(deps: Pick<UserFundedDeps, 'solana'>, prepared: Readonly<Record<string, unknown>>): Promise<SolanaBatchSettlement> {
   const rpc = deps.solana;
   if (!rpc) return { outcome: 'UNKNOWN' };
-  const tx = settlesEarlierSolanaRequest(prepared) ? (prepared.transactions as readonly Partial<SolanaGroupTx>[])[0]! : null;
+  const txs = settlesEarlierSolanaRequest(prepared) && Array.isArray(prepared.transactions) ? prepared.transactions as readonly Partial<SolanaGroupTx>[] : [], tx = txs[0];
   // FloFi's own frozen artifact without a provable window: never decided as absent.
-  if (!tx || !Number.isSafeInteger(tx.lastValidBlockHeight) || (tx.lastValidBlockHeight as number) < 0 || typeof tx.owner !== 'string' || typeof tx.message !== 'string')
+  if (!tx || txs.some(x => !Number.isSafeInteger(x?.lastValidBlockHeight) || (x.lastValidBlockHeight as number) < 0 || typeof x.owner !== 'string' || typeof x.message !== 'string'))
     return { outcome: 'UNPROVABLE' };
+  const { lastValidBlockHeight, sinceSlot } = solanaWindowOf(txs);
   let finalized: unknown;
   try { finalized = await rpc('getBlockHeight', [{ commitment: 'finalized' }]); } catch { return { outcome: 'UNKNOWN' }; }
   if (!Number.isSafeInteger(finalized) || (finalized as number) < 0) return { outcome: 'UNKNOWN' };
-  if ((finalized as number) <= tx.lastValidBlockHeight!) return { outcome: 'LIVE' };
+  if ((finalized as number) <= lastValidBlockHeight) return { outcome: 'LIVE' };
+  if (!isSolanaBatchPrepared(prepared) && !isSolanaStepPrepared(prepared)) {
+    // MASTER-003 P03: another wallet's transactions, decided together. One stored without its Review slot is still decided from the chain (`solana-absence.ts`).
+    const found = await findLandedSolanaCopies(rpc, { owner: tx.owner!, lastValidBlockHeight, sinceSlot, transactions: (txs as readonly SolanaGroupTx[]).map(preparedSolanaCopy) });
+    if (found.state === 'UNKNOWN') return { outcome: 'UNKNOWN' };
+    // One that landed with an error moved nothing but its fee: like one that never ran, it may be asked for again.
+    const landed = found.copies.flatMap((copy, i) => copy && !copy.failed ? [{ stepIndex: txs[i]!.stepIndex!, signature: copy.signature }] : []);
+    if (found.state === 'INCOMPLETE') return { outcome: 'UNPROVABLE', ...landed.length ? { landed } : {} };
+    return landed.length ? { outcome: 'LANDED', signature: landed[0]!.signature, landed } : { outcome: 'ABSENT' };
+  }
   if (!Number.isSafeInteger(tx.sinceSlot) || (tx.sinceSlot as number) < 0) return { outcome: 'UNPROVABLE' };
   // FloFi Wallet adds nothing to what it signs, and a Kora transaction has another first signer: a step's landed copy is its exact message.
-  const found = await findLandedSolanaBatchPreparation(rpc, { owner: tx.owner, message: tx.message, sinceSlot: tx.sinceSlot!, lastValidBlockHeight: tx.lastValidBlockHeight!,
+  const found = await findLandedSolanaBatchPreparation(rpc, { owner: tx.owner!, message: tx.message!, sinceSlot: tx.sinceSlot!, lastValidBlockHeight: tx.lastValidBlockHeight!,
     ...tx.step ? { exact: true as const } : {} });
   if (found.state === 'FOUND') return found.failed ? { outcome: 'ABSENT' } : { outcome: 'LANDED', signature: found.signature };
   return found.state === 'ABSENT' ? { outcome: 'ABSENT' } : found.state === 'UNKNOWN' ? { outcome: 'UNKNOWN' } : { outcome: 'UNPROVABLE' };
@@ -1165,7 +1188,7 @@ export async function settleExpiredSolanaBatch(deps: Pick<UserFundedDeps, 'solan
  * settlement and, for LANDED, the signature of the copy the owner's wallet sent. Survives End (cancellation rewrites the group's code, never its outcome).
  */
 export const earlierSolanaBatchRequestOutcome = (settled: SolanaBatchEarlierRequestStop) =>
-  ({ earlierRequest: settled.outcome === 'LANDED' ? { settlement: 'LANDED', signature: settled.signature } : { settlement: 'UNPROVABLE' } }) as const;
+  ({ earlierRequest: { ...settled.outcome === 'LANDED' ? { settlement: 'LANDED', signature: settled.signature } : { settlement: 'UNPROVABLE' }, ...settled.landed ? { landed: settled.landed } : {} } }) as const;
 /** Whether a group's outcome records an earlier Solana Batch Payment request that landed, or can never be proven not to have (see above). */
 export const hasEarlierSolanaBatchRequest = (outcome: Readonly<Record<string, unknown>> | null): boolean => {
   const settlement = (outcome?.earlierRequest as { settlement?: unknown } | undefined)?.settlement;
@@ -1185,7 +1208,9 @@ async function statuses(rpc: SolanaRpc, signatures: readonly string[]): Promise<
  * One pass of a Solana group's submission. UNCERTAIN (final review P3, a Kora group only): a transaction whose outcome can never be decided (its
  * blockhash expired, the owner's history in its window is more than a scan reads); it may have landed, so it is surfaced, never resent.
  */
-export type SolanaAdvance = { readonly state: 'SENT' | 'WAITING' | 'DONE' | 'EXPIRED' | 'FAILED' | 'UNCERTAIN'; readonly index: number | null; readonly code: string | null };
+export type SolanaAdvance = { readonly state: 'SENT' | 'WAITING' | 'DONE' | 'EXPIRED' | 'FAILED' | 'UNCERTAIN'; readonly index: number | null; readonly code: string | null;
+  /** MASTER-003 P03, EXPIRED and FAILED: the transactions after `index` that ran all the same (the owner's wallet sent them): their steps are completed, never lost. */
+  readonly landed?: readonly number[] };
 export async function advanceSolanaSubmission(deps: UserFundedDeps, prepared: Prepared, authorization: Readonly<Record<string, unknown>>, owner: string, runOwner?: WalletOwner,
   submission?: Readonly<Record<string, unknown>>, persist?: (submission: Readonly<Record<string, unknown>>) => Promise<boolean>)
   : Promise<SolanaAdvance> {
@@ -1199,8 +1224,19 @@ export async function advanceSolanaSubmission(deps: UserFundedDeps, prepared: Pr
     catch (cause) { if (cause instanceof SolanaRpcWait) return { state: 'WAITING', index: cause.index, code: 'USER_FUNDED_SOLANA_RPC_UNAVAILABLE' }; throw cause; }
   }
   const known = await statuses(rpc, signed.map(s => s.signature));
+  /** MASTER-003 P03: which transactions from `from` on the chain knows, once it proved that the others never ran and never can; null: not proven (yet). */
+  const ranFrom = async (from: number): Promise<readonly number[] | null> => {
+    const rest = signed.slice(from).map(x => x.signature);
+    if (!rest.length) return [];
+    const proof = await proveSolanaAbsence(rpc, { signatures: rest, ...solanaWindowOf(txs.slice(from)) });
+    return proof.state === 'PROVEN' ? rest.flatMap((signature, n) => proof.seen.includes(signature) ? [from + n] : []) : null;
+  };
   for (const [i, status] of known.entries()) {
-    if (status?.err) return { state: 'FAILED', index: i, code: 'SOLANA_TRANSACTION_FAILED' };
+    if (status?.err) {
+      // FloFi never sent what comes after it, but the owner's wallet holds that signed too: the group fails only once the chain says what became of it.
+      const landed = await ranFrom(i + 1);
+      return landed ? { state: 'FAILED', index: i, code: 'SOLANA_TRANSACTION_FAILED', ...landed.length ? { landed } : {} } : { state: 'WAITING', index: i, code: null };
+    }
     if (status && ['confirmed', 'finalized'].includes(String(status.confirmationStatus))) continue;
     if (status) return { state: 'WAITING', index: i, code: null };
     const paused = executionRefusal();
@@ -1208,14 +1244,11 @@ export async function advanceSolanaSubmission(deps: UserFundedDeps, prepared: Pr
     // Not seen yet: send it unless its blockhash expired (then it can never land, and nothing later is sent).
     const height = Number(await rpc('getBlockHeight', [{ commitment: 'confirmed' }]));
     if (height > txs[i]!.lastValidBlockHeight) {
-      // P0 universal execution: "expired" is decided only when it is provable — the FINALIZED height is past the blockhash's last valid height
-      // AND a fresh status read (after that height) still does not know the signature. A transaction that landed meanwhile is never dropped.
-      const finalized = Number(await rpc('getBlockHeight', [{ commitment: 'finalized' }]));
-      if (!(finalized > txs[i]!.lastValidBlockHeight)) return { state: 'WAITING', index: i, code: null };
-      const again = (await statuses(rpc, [signed[i]!.signature]))[0] ?? null;
-      if (again?.err) return { state: 'FAILED', index: i, code: 'SOLANA_TRANSACTION_FAILED' };
-      if (again) return { state: 'WAITING', index: i, code: null };
-      return { state: 'EXPIRED', index: i, code: 'SOLANA_BLOCKHASH_EXPIRED' };
+      // P0 universal execution: "expired" is decided only when it is provable. MASTER-003 P03: by the one rule every Solana path shares (`solana-absence.ts`),
+      // for this transaction and every later one (the owner's wallet holds those too): an unread, lagging or pruned node leaves the group as it is.
+      const landed = await ranFrom(i);
+      if (!landed || landed.includes(i)) return { state: 'WAITING', index: i, code: null };
+      return { state: 'EXPIRED', index: i, code: 'SOLANA_BLOCKHASH_EXPIRED', ...landed.length ? { landed } : {} };
     }
     // P0 universal execution: the transactions are sent one after another, each once its predecessor confirmed. Whether the signed group had
     // the budget to START was decided before anything was sent (`solanaSendBudget`, while AUTHORIZED). Here only the provable expiry above may
@@ -1257,13 +1290,13 @@ async function advanceKoraGroup(deps: UserFundedDeps, rpc: SolanaRpc, txs: reado
     relayAttempts: attempts, ...patch }) : false;
   // K3: every Solana read and FloFi's own broadcast go through this: a failure (or a malformed height) makes the pass wait, never UNCERTAIN.
   const io = async <T,>(index: number | null, work: () => Promise<T>): Promise<T> => { try { return await work(); } catch { throw new SolanaRpcWait(index); } };
-  const blockHeight = (index: number, commitment: 'confirmed' | 'finalized') => io(index, async () => {
-    const h = await rpc('getBlockHeight', [{ commitment }]);
+  const confirmedHeight = (index: number) => io(index, async () => {
+    const h = await rpc('getBlockHeight', [{ commitment: 'confirmed' }]);
     if (!Number.isSafeInteger(h) || (h as number) < 0) throw new Error('SOLANA_RPC_INVALID');
     return h as number;
   });
   const recover = (i: number, tx: SolanaGroupTx) => recoverKoraTransaction(rpc, { owner, ownerSignature: ownerSignatures[i]!, ownerSigned: signed[i]!.transaction,
-    feePayer: tx.gas!.feePayer, sinceSlot: tx.sinceSlot ?? 0, lastValidBlockHeight: tx.lastValidBlockHeight });
+    feePayer: tx.gas!.feePayer, sinceSlot: tx.sinceSlot, lastValidBlockHeight: tx.lastValidBlockHeight });
   const known = hashes.some(Boolean) ? await io(null, () => statuses(rpc, hashes.filter((h): h is string => Boolean(h)))) : [];
   const statusOf = (i: number) => { const at = hashes.slice(0, i).filter(Boolean).length; return hashes[i] ? known[at] ?? null : null; };
   for (const [i, tx] of txs.entries()) {
@@ -1273,7 +1306,7 @@ async function advanceKoraGroup(deps: UserFundedDeps, rpc: SolanaRpc, txs: reado
     if (status) return { state: 'WAITING', index: i, code: null };
     const paused = executionRefusal();
     if (paused) return { state: 'WAITING', index: i, code: paused };
-    const height = await blockHeight(i, 'confirmed');
+    const height = await confirmedHeight(i);
     // An earlier Kora call whose answer was lost (or proved nothing): the owner's history is searched first (read-only, never re-created).
     let absent = false;
     if (!id && tx.gas && made > 0) {
@@ -1282,18 +1315,16 @@ async function advanceKoraGroup(deps: UserFundedDeps, rpc: SolanaRpc, txs: reado
         hashes[i] = found.signature; relayed[i] = found.transaction;
         return { state: 'WAITING', index: i, code: await record({}) ? null : 'KORA_RELAY_NOT_RECORDED' };
       }
-      absent = found.state === 'ABSENT';
+      // Not there, whether or not its blockhash can still land: a second call signs the same bytes, so it is the same transaction.
+      absent = found.state === 'ABSENT' || found.state === 'OPEN';
     }
     if (height > tx.lastValidBlockHeight) {
       // Never relayed: these bytes can never land. Relayed (or sent): expired only when provable, as for the native group.
       if (!id && made === 0) return { state: 'EXPIRED', index: i, code: 'SOLANA_BLOCKHASH_EXPIRED' };
-      const finalized = await blockHeight(i, 'finalized');
-      if (!(finalized > tx.lastValidBlockHeight)) return { state: 'WAITING', index: i, code: null };
       if (id) {
-        const again = (await io(i, () => statuses(rpc, [id])))[0] ?? null;
-        if (again?.err) return { state: 'FAILED', index: i, code: 'SOLANA_TRANSACTION_FAILED' };
-        if (again) return { state: 'WAITING', index: i, code: null };
-        return { state: 'EXPIRED', index: i, code: 'SOLANA_BLOCKHASH_EXPIRED' };
+        // MASTER-003 P03: the same rule as the native group. Later transactions were never relayed: without Kora's signature they can never land.
+        const proof = await proveSolanaAbsence(rpc, { signatures: [id], ...solanaWindowOf([tx]) });
+        return proof.state === 'PROVEN' && proof.absent.length ? { state: 'EXPIRED', index: i, code: 'SOLANA_BLOCKHASH_EXPIRED' } : { state: 'WAITING', index: i, code: null };
       }
       // Kora's answer never arrived: only the owner's history, scanned up to the blockhash's expiry, decides that it never landed.
       const last = await recover(i, tx);
@@ -1343,7 +1374,9 @@ async function advanceKoraGroup(deps: UserFundedDeps, rpc: SolanaRpc, txs: reado
 
 // ── Reconciliation ────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** `group`: an EVM wallet batch reconciled against an EARLIER preparation of the group (the one the wallet sent): what its steps were signed to spend. */
-export type Reconciled = { readonly status: 'PENDING' }
+export type Reconciled = { readonly status: 'PENDING';
+    /** MASTER-003 (P08): the bundler refused these signed bytes for good (its code): the caller records it, and they are only observed from then on. */
+    readonly relayRefused?: string }
   | { readonly status: 'RECONCILED'; readonly steps: readonly StepFacts[]; readonly gasPaid: GasPaidFact; readonly transactions: readonly string[]; readonly group?: EvmGroupCalls;
       /** EVM wallet batches: the receipts re-read from the chain (a bridge's deposit and its block are identified from them). */
       readonly receipts?: readonly ReconciledReceipt[];
@@ -1351,8 +1384,11 @@ export type Reconciled = { readonly status: 'PENDING' }
       readonly platformFee?: PlatformFeeProof }
   | { readonly status: 'FAILED'; readonly code: string; readonly gasPaid: GasPaidFact | null; readonly transactions: readonly string[]; readonly steps?: readonly StepFacts[];
     readonly group?: EvmGroupCalls;
-    /** MASTER-002 (P01): the hash FloFi recorded and sent that the chain proves never ran. Apart from `transactions`, which every reader takes for ones on chain. */
-    readonly notExecuted?: readonly string[] }
+    /** MASTER-002 (P01): the hash FloFi recorded and sent that the chain proves never ran. Apart from `transactions`, which every reader takes for ones on chain.
+     * MASTER-003 (P08): for a user operation, its operation hash. */
+    readonly notExecuted?: readonly string[];
+    /** MASTER-003 (P08): the finalized block that proved it. */
+    readonly provenAtBlock?: string }
   /**
    * The chain did NOT revert what was reported, yet it does not match what the owner signed (a leg missing, an amount other than signed, a
    * transaction from another account or carrying other calls — e.g. a smart wallet that executed the batch through its own relayer): funds may
@@ -1412,7 +1448,7 @@ export async function reconcileSolanaGroup(deps: UserFundedDeps, prepared: Prepa
   // KAN-20: a Batch Payment's one transaction is reconciled as a whole (every leg exactly, or none).
   if (txs.length === 1 && txs[0]!.kind === 'BATCH_PAYMENT' && signatures.length > 0) return reconcileSolanaBatchGroup(rpc, txs[0]!, signatures[0] ?? null, chain, owner);
   const steps: StepFacts[] = [];
-  let fee = 0n, tokenFee = 0n;
+  let fee = 0n, tokenFee = 0n, failed = false;
   // ADR-0010: a Kora group's fee was fronted by the pinned Kora signer and repaid by the owner in one token (proven per transaction below).
   const koraTerms = txs[0]?.gas ?? null, sent = (n: number) => signatures.slice(0, n).filter((s): s is string => Boolean(s));
   const paid = (): GasPaidFact => koraTerms ? { payer: koraTerms.feePayer, amount: fee.toString(), unit: 'lamports', source: 'SOLANA_META', paidInToken: { mechanism: KORA_MECHANISM,
@@ -1435,13 +1471,15 @@ export async function reconcileSolanaGroup(deps: UserFundedDeps, prepared: Prepa
     const deltas = solanaOwnerDeltas(chain, owner, tx.meta, kora);
     fee += deltas.fee;
     const gasPaid = paid();
-    if (tx.meta.err) return { status: 'FAILED', code: 'SOLANA_TRANSACTION_FAILED', gasPaid, transactions: sent(i + 1), steps };
+    // MASTER-003 P03: it moved nothing but its fee; one after it may have run all the same (`landed`), so every transaction is read.
+    if (tx.meta.err) { failed = true; continue; }
     const expected = txs[i]!;
     const min = expected.minimumOut, got = min ? deltas.received.find(r => r.asset === min.asset) : null;
     if (min && (!got || BigInt(got.amount) < BigInt(min.amount))) return { status: 'FAILED', code: 'RECONCILIATION_BELOW_SIGNED_MINIMUM', gasPaid, transactions: sent(i + 1), steps };
     steps.push({ stepIndex: expected.stepIndex, spent: deltas.spent, received: deltas.received });
   }
-  return { status: 'RECONCILED', steps, gasPaid: paid(), transactions: sent(signatures.length) };
+  return failed ? { status: 'FAILED', code: 'SOLANA_TRANSACTION_FAILED', gasPaid: paid(), transactions: sent(signatures.length), steps }
+    : { status: 'RECONCILED', steps, gasPaid: paid(), transactions: sent(signatures.length) };
 }
 /**
  * KAN-20 (core 4.2.7): the finalized Batch Payment transaction, read from the chain and reconciled by the pure batch reconciler. Not finalized yet:
@@ -1575,11 +1613,14 @@ export async function reconcileEvmGroup(deps: UserFundedDeps, prepared: Prepared
   const bundler = deps.bundler(group.chain), userOpHash = String(submission.userOpHash);
   const receipt = bundler ? await bundler.receipt(userOpHash).catch(() => null) : null;
   // MASTER-002 (P02): whatever a bundler still holds, an address's first operation that no finalized block includes past its calls' own deadline can pay
-  // nobody any more, so its run is not left waiting. Circle's keeps its own rule (`reconcileLostUserOperation`).
+  // nobody any more, so its run is not left waiting. MASTER-003 (P08): nor is a Circle-paid one's; its operation hash stays named apart from landed transactions.
   if (!receipt && await firstUseNeverRan(t, group, prepared, deps.now())) return { status: 'FAILED', code: 'FIRST_USE_NOT_INCLUDED', gasPaid: null, transactions: [] };
+  const circle = receipt ? null : await circlePastDeadline(t, group, prepared, userOpHash, deps.now());
+  if (circle !== null && circle !== 'SPENT') return { status: 'FAILED', code: CIRCLE_OPERATION_NOT_INCLUDED, gasPaid: null, transactions: [], notExecuted: [userOpHash],
+    provenAtBlock: circle.notIncludedAt.toString() };
   // Recorded, but the bundler neither has a receipt nor knows it: whether it executed is read from the chain, never taken from the bundler's
   // word (`reconcileLostUserOperation`): it is relayed again (the SAME signed bytes) only while its nonce is provably unconsumed.
-  if (!receipt && bundler && authorization && await bundler.known(userOpHash).then(k => !k, () => false))
+  if (!receipt && authorization && (circle === 'SPENT' || bundler && await bundler.known(userOpHash).then(k => !k, () => false)))
     return reconcileLostUserOperation(deps, t, group, prepared, authorization, userOpHash, runOwner, options.observeOnly === true);
   return userOperationOutcome(await reconcileUserOperation(t, group, userOpHash, receipt?.transactionHash ?? null, stagedReconciliationOf(prepared)));
 }
@@ -1635,20 +1676,32 @@ async function userOperationNonceConsumed(t: ChainTransport, op: erc4337.PackedU
     return current === null ? null : current > sequence;
   } catch { return null; }
 }
-/** A terminal Circle deadline decision needs a chain clock and nonce from the same finalized state. */
-async function circleDeadlineNonce(t: ChainTransport, op: erc4337.PackedUserOperation, entryPoint: string, deadline: number): Promise<boolean | null> {
-  const { key, sequence } = erc4337.userOpNonceParts(op.nonce);
-  const observe = async (rpc: ChainTransport['rpc']) => {
-    const block = await rpc('eth_getBlockByNumber', ['finalized', false]) as { number?: string; hash?: string; timestamp?: string } | null;
-    if (!block?.number || !/^0x[0-9a-f]{1,16}$/i.test(block.number) || !block.hash || !/^0x[0-9a-f]{64}$/i.test(block.hash)
-        || !block.timestamp || !/^0x[0-9a-f]{1,16}$/i.test(block.timestamp)) throw Error('PUBLIC_RPC_HISTORY_UNAVAILABLE');
-    if (BigInt(block.timestamp) < BigInt(deadline + CIRCLE_RELAY_MARGIN_SECONDS)) return null;
-    const current = entryPointNonceSequence(await rpc('eth_call', [{ to: entryPoint, data: erc4337.getNonceCall(op.sender, key) }, block.number]), key);
-    const confirmed = await rpc('eth_getBlockByNumber', [block.number, false]) as { hash?: string } | null;
-    return current === null || confirmed?.hash?.toLowerCase() !== block.hash.toLowerCase() ? null : current > sequence;
-  };
+/** Whether an operation's nonce is spent, the finalized block that was read at, and whether it already was there (`final`) or only is at the head. */
+type SettledNonce = { readonly spent: boolean; readonly final: boolean; readonly finalized: bigint };
+/**
+ * A terminal Circle deadline decision needs a chain clock and nonce from the same finalized state. MASTER-003 (P08): and that node's head, so an operation
+ * included after its finalized block reads as consumed too, never as one the network left out.
+ */
+async function circleDeadlineNonce(t: ChainTransport, op: erc4337.PackedUserOperation, entryPoint: string, deadline: number): Promise<SettledNonce | null> {
+  const observe = (rpc: ChainTransport['rpc']) => settledNonce(rpc, op, entryPoint, deadline);
   try { return await (t.withReadProvider ? t.withReadProvider('circle-deadline-finality', observe) : observe(t.rpc)); }
   catch { return null; }
+}
+/** One provider's answer; an answer it cannot give is thrown, so a pool asks its next one. */
+async function settledNonce(rpc: ChainTransport['rpc'], op: erc4337.PackedUserOperation, entryPoint: string, deadline: number): Promise<SettledNonce | null> {
+  const { key, sequence } = erc4337.userOpNonceParts(op.nonce);
+  const block = await rpc('eth_getBlockByNumber', ['finalized', false]) as { number?: string; hash?: string; timestamp?: string } | null;
+  if (!block?.number || !/^0x[0-9a-f]{1,16}$/i.test(block.number) || !block.hash || !/^0x[0-9a-f]{64}$/i.test(block.hash)
+      || !block.timestamp || !/^0x[0-9a-f]{1,16}$/i.test(block.timestamp)) throw Error('PUBLIC_RPC_HISTORY_UNAVAILABLE');
+  if (BigInt(block.timestamp) < BigInt(deadline + CIRCLE_RELAY_MARGIN_SECONDS)) return null;
+  const nonceAt = async (at: string) => entryPointNonceSequence(await rpc('eth_call', [{ to: entryPoint, data: erc4337.getNonceCall(op.sender, key) }, at]), key);
+  const current = await nonceAt(block.number);
+  const confirmed = await rpc('eth_getBlockByNumber', [block.number, false]) as { hash?: string } | null;
+  if (current === null || confirmed?.hash?.toLowerCase() !== block.hash.toLowerCase()) return null;
+  const finalized = BigInt(block.number);
+  if (current > sequence) return { spent: true, final: true, finalized };
+  const head = await nonceAt('latest');
+  return head === null ? null : { spent: head > sequence, final: false, finalized };
 }
 /**
  * MASTER-002 (P02): whether the payments of a first use can never run any more: at a FINALIZED block past the deadline its calls carry on chain, the
@@ -1656,37 +1709,93 @@ async function circleDeadlineNonce(t: ChainTransport, op: erc4337.PackedUserOper
  * moves nothing else. Unreadable, a deadline the calls do not carry, or a consumed nonce: false (the ordinary observation decides).
  */
 async function firstUseNeverRan(t: ChainTransport, group: EvmGroupCalls, prepared: Prepared, now: Date): Promise<boolean> {
-  const facts = firstUseFactsOf(prepared), deadline = facts && callsDeadlineOf(group); // Any other operation is not this rule's: nothing of it is read.
-  if (!facts || deadline === null || now.getTime() / 1000 < Number(deadline) + CIRCLE_RELAY_MARGIN_SECONDS) return false;
-  try { return await circleDeadlineNonce(t, opOf(prepared.op as SerialOp), facts.entryPoint, Number(deadline)) === false; } catch { return false; }
+  const facts = firstUseFactsOf(prepared); // Any other operation is not this rule's: nothing of it is read.
+  return facts !== null && (await noncePastDeadline(t, group, prepared, facts.entryPoint, now))?.spent === false;
 }
-type EventSearch = { readonly state: 'FOUND'; readonly transactionHash: string } | { readonly state: 'NOT_FOUND' } | { readonly state: 'UNREADABLE' };
+/** `circleDeadlineNonce` at the deadline the calls carry on chain; null also where they carry none, or it has not passed yet. */
+async function noncePastDeadline(t: ChainTransport, group: EvmGroupCalls, prepared: Prepared, entryPoint: string, now: Date): Promise<SettledNonce | null> {
+  const deadline = callsDeadlineOf(group);
+  if (deadline === null || now.getTime() / 1000 < Number(deadline) + CIRCLE_RELAY_MARGIN_SECONDS) return null;
+  try { return await circleDeadlineNonce(t, opOf(prepared.op as SerialOp), entryPoint, Number(deadline)); } catch { return null; }
+}
+/**
+ * MASTER-003 (P08): what the chain says of a Circle-paid operation nobody has a receipt for, once its calls' on-chain deadline passed.
+ *   notIncludedAt a FINALIZED block past that deadline where its EntryPoint nonce is unused, as it still is at that node's head, and no event is found: its
+ *                 calls did not run, and every later block refuses all of them. The bundler or anyone who holds it may still have it included, which then
+ *                 costs the owner its network fee in USDC (its permit never expires; never above the permit's cap) and applies the address upgrade that
+ *                 travels with it, if any. So it is said that way, never as "nothing was charged", and the owner can still cancel it on chain.
+ *   SPENT         the nonce is used: the operation's own event decides, whatever its bundler holds or answers.
+ *   null          not past the deadline, not finalized, unreadable (a refused or partial event search included), contradictory, or another kind of
+ *                 operation: the ordinary observation goes on.
+ */
+async function circlePastDeadline(t: ChainTransport, group: EvmGroupCalls, prepared: Prepared, userOpHash: string, now: Date): Promise<{ readonly notIncludedAt: bigint } | 'SPENT' | null> {
+  const facts = circleFactsOf(prepared), nonce = facts && await noncePastDeadline(t, group, prepared, facts.entryPoint, now);
+  if (!facts || !nonce) return null;
+  if (nonce.spent) return 'SPENT';
+  // Up to that finalized block the unused nonce itself says there is no event: only what came after it is searched.
+  const seen = await findUserOperationEvent(t, userOpHash, nonce.finalized, facts.entryPoint);
+  return seen.state === 'NOT_FOUND' ? { notIncludedAt: nonce.finalized } : null;
+}
+/**
+ * MASTER-003 (P08): what the chain shows of a Circle-paid operation after its group closed as not included at the finalized block `closedAt`. Read-only, and only
+ * what a finalized block already holds is told:
+ *   an outcome  included after all: its calls reverted and its fee was charged in USDC (CIRCLE_OPERATION_INCLUDED_LATE, with its transaction and that fee);
+ *               or its nonce was used by something else and no block since the close holds its event, so it can never be included (CIRCLE_OPERATION_CANCELLED)
+ *   null        nothing new, not final yet, or unreadable: it may still be included
+ */
+export type AfterClose = { readonly code: string; readonly transactions: readonly string[]; readonly gasPaid: GasPaidFact | null };
+export async function circleAfterClose(deps: UserFundedDeps, prepared: Prepared, submission: Readonly<Record<string, unknown>>, closedAt: bigint): Promise<AfterClose | null> {
+  const group = prepared.group as EvmGroupCalls, t = deps.evm(group.chain), facts = circleFactsOf(prepared), deadline = callsDeadlineOf(group), userOpHash = String(submission.userOpHash);
+  if (!t || !facts || deadline === null) return null;
+  // One provider answers all of it: the finalized block whose state says that the nonce is used is one whose logs it has too.
+  const observe = async (rpc: ChainTransport['rpc']): Promise<EventSearch | null> => {
+    const nonce = await settledNonce(rpc, opOf(prepared.op as SerialOp), facts.entryPoint, Number(deadline));
+    if (!nonce?.final) return null;
+    const seen = await findUserOperationEvent({ ...t, rpc }, userOpHash, closedAt, facts.entryPoint);
+    if (seen.state === 'UNREADABLE' || seen.state === 'REFUSED' || seen.state === 'NOT_FOUND' && seen.through < nonce.finalized) throw Error('PUBLIC_RPC_HISTORY_UNAVAILABLE');
+    return seen;
+  };
+  const seen = await (t.withReadProvider ? t.withReadProvider('circle-after-close', observe) : observe(t.rpc)).catch(() => null);
+  if (seen?.state === 'NOT_FOUND') return { code: CIRCLE_OPERATION_CANCELLED, transactions: [], gasPaid: null };
+  if (seen?.state !== 'FOUND') return null;
+  const r = userOperationOutcome(await reconcileUserOperation(t, group, userOpHash, seen.transactionHash, stagedReconciliationOf(prepared), true));
+  if (r.status === 'PENDING') return null;
+  // Its calls carry a deadline that had passed, so they can only have reverted. Anything else contradicts the proof the group closed on: named by its own code.
+  return { code: r.status === 'RECONCILED' ? 'USER_OPERATION_NONCE_CONSUMED_UNRECONCILED' : r.code === 'USER_OPERATION_REVERTED' ? CIRCLE_OPERATION_INCLUDED_LATE : r.code,
+    transactions: r.transactions, gasPaid: r.gasPaid };
+}
+type EventSearch = { readonly state: 'FOUND'; readonly transactionHash: string } | { readonly state: 'NOT_FOUND'; readonly through: bigint }
+  | { readonly state: 'BOUNDED' } | { readonly state: 'REFUSED' } | { readonly state: 'UNREADABLE' };
 /**
  * The transaction carrying the EntryPoint's own `UserOperationEvent` of `userOpHash` (topic1), searched on the chain itself. UNREADABLE: the
- * transport failed or answered malformed (nothing is decided). NOT_FOUND: not in the searched range, or the transport/provider refuses the search
- * (a method outside its allowlist, a range above its cap).
+ * transport failed or answered malformed (nothing is decided). NOT_FOUND: in no block from `fromBlock` to the head (`through`). BOUNDED: not in the blocks
+ * searched before the bound. REFUSED: the transport/provider refuses the search (a method outside its allowlist, a range above its cap), or its node is
+ * behind `fromBlock`. MASTER-003 (P08): the last two say nothing about the blocks they did not search.
  */
 async function findUserOperationEvent(t: ChainTransport, userOpHash: string, fromBlock: bigint | null, entryPoint: string = erc4337.ENTRY_POINT_V0_7): Promise<EventSearch> {
   let raw: unknown;
   try { raw = await t.rpc('eth_blockNumber', []); } catch { return { state: 'UNREADABLE' }; }
   if (typeof raw !== 'string' || !/^0x[0-9a-fA-F]{1,16}$/.test(raw)) return { state: 'UNREADABLE' };
   const hash = userOpHash.toLowerCase(), floor = fromBlock ?? 0n;
+  const through = BigInt(raw);
+  if (through < floor) return { state: 'REFUSED' };
   const isEvent = (log: unknown): log is { readonly transactionHash: string } => {
     const l = log && typeof log === 'object' ? log as { address?: unknown; topics?: unknown; transactionHash?: unknown; removed?: unknown } : null;
     return !!l && l.removed !== true && typeof l.address === 'string' && l.address.toLowerCase() === entryPoint && Array.isArray(l.topics)
       && String(l.topics[0]).toLowerCase() === erc4337.USER_OPERATION_EVENT_TOPIC && String(l.topics[1]).toLowerCase() === hash
       && typeof l.transactionHash === 'string' && /^0x[0-9a-fA-F]{64}$/.test(l.transactionHash);
   };
-  for (let to = BigInt(raw), request = 0; to >= floor && request < USER_OPERATION_LOG_SCAN_REQUESTS; to -= USER_OPERATION_LOG_SCAN_BLOCKS, request++) {
+  for (let to = through, request = 0; to >= floor; to -= USER_OPERATION_LOG_SCAN_BLOCKS, request++) {
+    if (request === USER_OPERATION_LOG_SCAN_REQUESTS) return { state: 'BOUNDED' };
     const from = to - USER_OPERATION_LOG_SCAN_BLOCKS + 1n > floor ? to - USER_OPERATION_LOG_SCAN_BLOCKS + 1n : floor;
     let logs: unknown;
     try { logs = await t.rpc('eth_getLogs', [{ address: entryPoint, topics: [erc4337.USER_OPERATION_EVENT_TOPIC, hash], fromBlock: hex(from), toBlock: hex(to) }]); }
-    catch (cause) { return { state: codeOf(cause, '') === 'DELEGATION_RPC_UNAVAILABLE' ? 'UNREADABLE' : 'NOT_FOUND' }; }
+    catch (cause) { return codeOf(cause, '') === 'DELEGATION_RPC_UNAVAILABLE' ? { state: 'UNREADABLE' } : { state: 'REFUSED' }; }
     if (!Array.isArray(logs)) return { state: 'UNREADABLE' };
     const event = logs.find(isEvent);
     if (event) return { state: 'FOUND', transactionHash: event.transactionHash.toLowerCase() };
   }
-  return { state: 'NOT_FOUND' };
+  return { state: 'NOT_FOUND', through };
 }
 /**
  * P1 review fix: a recorded operation the bundler neither has a receipt for nor knows — never relayed, dropped, or MINED and forgotten (its
@@ -1694,8 +1803,9 @@ async function findUserOperationEvent(t: ChainTransport, userOpHash: string, fro
  *   nonce unconsumed   the operation provably never executed: the SAME signed bytes are relayed again (its nonce admits it once). A refusal is
  *                      FAILED only when the nonce is STILL unconsumed after it: an operation mined meanwhile fails the bundler's validation on its
  *                      spent prefund (AA21) before its nonce (AA25). Retryable refusals (AA25 included) stay PENDING. A Circle-paid operation
- *                      (review C2) is resent only before its calls' deadline minus the margin. After the deadline, search for a consumed nonce
- *                      observed in finalized state. An unconsumed nonce stays pending since a late inclusion can still charge the owner's fee.
+ *                      (review C2) is resent only before its calls' deadline minus the margin; a refusal ends the resends and never fails it (MASTER-003 P08). After the
+ *                      deadline, search for a consumed nonce observed in finalized state; an unconsumed one is decided before this
+ *                      (`circlePastDeadline`), or stays pending.
  *   nonce consumed     never resent, never FAILED: the operation's own UserOperationEvent is searched on the chain and reconciled from its
  *                      transaction exactly as from a bundler receipt; not found (the owner's revocation consumed the key, or the range cannot be
  *                      searched): UNMATCHED (USER_OPERATION_NONCE_CONSUMED_UNRECONCILED) — funds may have moved, the run needs attention
@@ -1716,7 +1826,7 @@ async function reconcileLostUserOperation(deps: UserFundedDeps, t: ChainTranspor
   if (consumed !== true && circleClosed) {
     const deadline = circleCallsDeadline(prepared);
     if (deadline === null || !circleDeadlinePassed(prepared, deps.now())) return { status: 'PENDING' };
-    consumed = await circleDeadlineNonce(t, op, entryPoint, deadline);
+    consumed = (await circleDeadlineNonce(t, op, entryPoint, deadline))?.spent ?? null;
     if (consumed !== true) return { status: 'PENDING' };
   }
   // SUBMITTED is persisted before the first relay. An old unproven binding can be observed, but its signed bytes cannot be sent again.
@@ -1724,6 +1834,10 @@ async function reconcileLostUserOperation(deps: UserFundedDeps, t: ChainTranspor
   if (consumed === false) {
     const resent = await relayUserOperation(deps, prepared, authorization, runOwner);
     if (resent.ok || resent.code.startsWith('BETA_') || RESEND_RETRYABLE.has(resent.code)) return { status: 'PENDING' };
+    // MASTER-003 (P08): a refusal today says nothing of a Circle-paid operation handed over before it: its calls can run until their deadline, and only a
+    // finalized block past it says that they never did (`circlePastDeadline`). Until then it is only observed: refused for good, it is not sent again. A chain
+    // read FloFi could not make before sending is no refusal.
+    if (circleFactsOf(prepared)) return /_UNAVAILABLE$/.test(resent.code) ? { status: 'PENDING' } : { status: 'PENDING', relayRefused: resent.code };
     // A concurrent pass (the worker and an owner's status poll reconcile without a shared lock) may have handed the same signed bytes to the
     // bundler a moment earlier, and a bundler can refuse that duplicate in words FloFi does not recognise. While the bundler now holds the
     // operation it can still execute: nothing is decided (PENDING; the next pass reads its receipt), never FAILED.
@@ -1736,6 +1850,6 @@ async function reconcileLostUserOperation(deps: UserFundedDeps, t: ChainTranspor
   const fromBlock = typeof prepared.fromBlock === 'string' && /^[0-9]{1,20}$/.test(prepared.fromBlock) ? BigInt(prepared.fromBlock) : null;
   const found = await findUserOperationEvent(t, userOpHash, fromBlock, entryPoint);
   if (found.state === 'UNREADABLE') return { status: 'PENDING' };
-  if (found.state === 'NOT_FOUND') return { status: 'UNMATCHED', code: 'USER_OPERATION_NONCE_CONSUMED_UNRECONCILED', gasPaid: null, transactions: [] };
+  if (found.state !== 'FOUND') return { status: 'UNMATCHED', code: 'USER_OPERATION_NONCE_CONSUMED_UNRECONCILED', gasPaid: null, transactions: [] };
   return userOperationOutcome(await reconcileUserOperation(t, group, userOpHash, found.transactionHash, stagedReconciliationOf(prepared), true));
 }

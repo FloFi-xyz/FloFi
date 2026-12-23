@@ -57,7 +57,14 @@ const RUN_COLUMNS = `${SUMMARY_COLUMNS}, namespace, log_name`;
 const singleCardAttempts = (owner: '$2' | '$5', archived: 'false' | '$7::boolean') => `SELECT r.run_id, ''::text AS workflow_id,
     CASE WHEN h.plan->'steps'->1 IS NULL AND (h.plan->'steps'->0->>'flow') ~ '^[a-z][a-z0-9-]{1,63}$' THEN h.plan->'steps'->0->>'flow' ELSE 'workflow-run' END AS flow,
     r.state AS status, 'WORKFLOW_RUN'::text AS provenance, r.owner_account,
-    CASE WHEN s.code = 'WALLET_BATCH_OUTCOME_UNKNOWN' THEN s.code ELSE r.code END AS error_code,
+    CASE WHEN s.code = 'WALLET_BATCH_OUTCOME_UNKNOWN' THEN s.code
+      -- MASTER-003 (P08): an operation the network left out of its time window reads with what the chain showed after its group closed (an append-only
+      -- event), and says when it also upgrades the owner's address.
+      WHEN r.code = 'CIRCLE_OPERATION_NOT_INCLUDED' THEN (SELECT COALESCE(max(e.code), r.code) FROM workflow_run_events e
+          WHERE e.tenant_id = r.tenant_id AND e.run_id = r.run_id AND e.kind = 'GROUP_AFTER_CLOSE')
+        || CASE WHEN EXISTS (SELECT 1 FROM workflow_run_groups g WHERE g.tenant_id = r.tenant_id AND g.run_id = r.run_id AND g.group_index = 0
+          AND jsonb_typeof(g.prepared->'circle'->'upgrade') = 'object') THEN '_UPGRADE' ELSE '' END
+      ELSE r.code END AS error_code,
     r.state IN ('PENDING', 'RUNNING', 'ATTENTION') AS needs_observation,
     (r.state IN ('ATTENTION', 'HALTED') OR COALESCE(s.code = 'WALLET_BATCH_OUTCOME_UNKNOWN', false)
       -- KAN-31: a run failed at its expiry reads "Expired" only when its step was provably blocked unsigned; anything else needs its owner.

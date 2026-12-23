@@ -8,8 +8,9 @@ import { createSolanaBatchPaymentNode, createSolanaTransferNode, type SemanticWo
 import { SOLANA_MAINNET_TOKENS, SOLANA_MAINNET_TRANSFER } from '@defi-workflow-engine/action-registry';
 import { applyMockedPhantomLighthouseGuards, base58Encode, createMockedSolanaTransferChain, createMockedSolanaWallet, mockedPhantomGuardInstructions, MOCKED_RENT, parseMessageV0,
   serializeMessageV0, serializeTransaction, simulateSolanaBatchPayment, simulateSolanaTransfer, toBase64, fromBase64, verifySignedSolanaBatchPayment,
-  type SolanaBatchPaymentReview } from '@defi-workflow-engine/reference-compiler';
-import { findLandedSolanaBatchPreparation, reconcileSolanaBatchTransaction, solanaBatchExpected } from '../src/solana-batch-payment.js';
+  verifySignedSolanaTransfer, type SolanaBatchPaymentReview } from '@defi-workflow-engine/reference-compiler';
+import { findLandedSolanaBatchPreparation, findLandedSolanaCopies, reconcileSolanaBatchTransaction, solanaBatchExpected } from '../src/solana-batch-payment.js';
+import { proveSolanaAbsence } from '../src/solana-absence.js';
 import { KORA_RECOVERY_FETCHES, KORA_RECOVERY_PAGE, KORA_RECOVERY_PAGES } from '../src/kora.js';
 
 const CHAIN = SOLANA_MAINNET_TRANSFER.chain, USDC = SOLANA_MAINNET_TOKENS.USDC, NOW = Date.parse('2026-11-27T12:00:00.000Z');
@@ -283,7 +284,8 @@ describe('KAN-20 C.4 (H3): did an earlier preparation of a batch group land? (re
     const scripted = (height: number | Error, real = true) => async (m: string, params: readonly unknown[]) => {
       calls.push(m);
       if (m === 'getSignaturesForAddress') return [...fakes].reverse().concat(real ? [{ signature, slot: landedSlot }] : []);
-      if (m === 'getBlock') { if (height instanceof Error) throw height; return { blockHeight: height }; }
+      // The chunk's own block (the window's two ends are read at 'finalized', from the chain).
+      if (m === 'getBlock' && (params[1] as { commitment: string }).commitment === 'confirmed') { if (height instanceof Error) throw height; return { blockHeight: height }; }
       if (m === 'getTransaction' && fakes.some(f => f.signature === params[0])) return { transaction: [other, 'base64'], meta: { err: null } };
       return e.chain.rpc(m, params);
     };
@@ -299,5 +301,145 @@ describe('KAN-20 C.4 (H3): did an earlier preparation of a batch group land? (re
     expect(await findLandedSolanaBatchPreparation(scripted(e.query.lastValidBlockHeight, false), e.query)).toEqual({ state: 'ABSENT' });
     expect(calls.filter(m => m === 'getTransaction')).toHaveLength(extra);
     expect(await findLandedSolanaBatchPreparation(scripted(new Error('SOLANA_RPC_UNAVAILABLE'), false), e.query)).toEqual({ state: 'UNKNOWN' });
+  });
+});
+
+describe('MASTER-003 P03: a Solana transaction is absent only when the chain proves it (END, ABSENT, START; MOCKED cluster)', () => {
+  type Rpc = (method: string, params: readonly unknown[]) => Promise<unknown>;
+  /** The chain, answering some reads otherwise (`undefined`: the chain's own answer). */
+  const node = (rpc: Rpc, answers: (method: string, params: readonly unknown[]) => unknown): Rpc => async (m, params) => {
+    const answer = answers(m, params);
+    if (answer instanceof Error) throw answer;
+    return answer === undefined ? rpc(m, params) : answer;
+  };
+  const refused = () => new Error('SOLANA_RPC_ERROR');
+  /** A node that pruned its ledger before `slot`: no block, no history and no transaction from before it, and no error on the last two. */
+  const prunedBefore = (e: Awaited<ReturnType<typeof earlier>>, slot: number) => node(e.chain.rpc, (m, params) => {
+    if (m === 'getBlock' && (params[0] as number) < slot) return refused();
+    if (m === 'getSignaturesForAddress') return [...e.chain.state.transactions.values()].filter(t => t.slot >= slot).reverse().map(t => ({ signature: t.signature, slot: t.slot }));
+    if (m === 'getTransaction' && (e.chain.state.transactions.get(params[0] as string)?.slot ?? slot) < slot) return null;
+    if (m === 'getSignatureStatuses' && (e.chain.state.transactions.get((params[0] as string[])[0]!)?.slot ?? slot) < slot) return { context: { slot: e.chain.state.slot }, value: [null] };
+    return undefined;
+  });
+  const signatureOf = (e: Awaited<ReturnType<typeof earlier>>) => verifySignedSolanaBatchPayment(e.review, e.signed).signature;
+
+  it('without a signature: an empty history from a pruned or lagging node is never absence, although the earlier request landed', async () => {
+    const e = await earlier(), signature = await e.send();
+    e.chain.advance(151);
+    // The node keeps nothing from the window: its history is empty and complete, exactly like one where nothing ever landed.
+    expect(await findLandedSolanaBatchPreparation(prunedBefore(e, e.chain.state.slot - 10), e.query)).toEqual({ state: 'UNKNOWN' });
+    // The history comes from a node that has not reached the finalized slot: `minContextSlot` makes it refuse instead of answering "nothing".
+    let asked: unknown;
+    const lagging = node(e.chain.rpc, (m, params) => {
+      if (m !== 'getSignaturesForAddress') return undefined;
+      asked = params[1];
+      return (asked as { minContextSlot?: number }).minContextSlot === e.chain.state.slot ? refused() : [];
+    });
+    expect(await findLandedSolanaBatchPreparation(lagging, e.query)).toEqual({ state: 'UNKNOWN' });
+    expect(asked).toMatchObject({ minContextSlot: e.chain.state.slot });
+    // The finalized slot itself is behind the Review, or its block still inside the blockhash's validity (another node's height read said otherwise).
+    expect(await findLandedSolanaBatchPreparation(node(e.chain.rpc, m => m === 'getSlot' ? e.query.sinceSlot - 1 : undefined), e.query)).toEqual({ state: 'UNKNOWN' });
+    expect(await findLandedSolanaBatchPreparation(node(e.chain.rpc, m => m === 'getSlot' ? e.query.sinceSlot + 2 : m === 'getSignaturesForAddress' ? [] : undefined), e.query))
+      .toEqual({ state: 'UNKNOWN' });
+    // The same chain, whole: found.
+    expect(await findLandedSolanaBatchPreparation(e.chain.rpc, e.query)).toEqual({ state: 'FOUND', signature, failed: false });
+  });
+
+  it('without a signature: an entry from before the window shows the history covers it, even where the window\'s first block is not served', async () => {
+    const e = await earlier();
+    const first = await e.send();
+    e.chain.advance(300);
+    const again = await simulateSolanaBatchPayment(e.review.workflow, e.owner.owner, e.chain.rpc, NOW);
+    const query = { ...e.query, message: again.message, sinceSlot: again.state.slot, lastValidBlockHeight: again.lastValidBlockHeight };
+    e.chain.advance(151);
+    const noStart = node(e.chain.rpc, (m, params) => m === 'getBlock' && (params[0] as number) <= query.sinceSlot ? refused() : undefined);
+    expect(e.chain.state.transactions.get(first)!.slot).toBeLessThan(query.sinceSlot);
+    expect(await findLandedSolanaBatchPreparation(noStart, query)).toEqual({ state: 'ABSENT' });
+    expect(await findLandedSolanaBatchPreparation(node(noStart, m => m === 'getSignaturesForAddress' ? [] : undefined), query)).toEqual({ state: 'UNKNOWN' });
+  });
+
+  it('several transactions of one preparation are decided together: which landed, which never ran, and nothing when the window is not covered', async () => {
+    const e = await earlier();
+    const transfer = async (amount: string) => {
+      const review = await simulateSolanaTransfer({ schemaVersion: '1.0.0', workflowId: 'w', revision: 1, resourceEdges: [],
+        nodes: [createSolanaTransferNode('node-002', { chain: CHAIN, amount, recipient: e.wallets[0]!, token: null })] }, e.owner.owner, e.chain.rpc, NOW);
+      return { review, signed: e.owner.sign(applyMockedPhantomLighthouseGuards(review.unsignedTransaction, { lamportsAtLeast: 1n })) };
+    };
+    const txs = [await transfer('1000000'), await transfer('1000001'), await transfer('1000002')];
+    const query = { owner: e.owner.owner, sinceSlot: txs[0]!.review.simulationResult.slot, lastValidBlockHeight: Math.max(...txs.map(t => t.review.lastValidBlockHeight)),
+      transactions: txs.map(({ review }) => ({ message: review.message, verify: (wire: string) => verifySignedSolanaTransfer(review, wire) })) };
+    const landed = await e.chain.rpc('sendTransaction', [txs[1]!.signed, { encoding: 'base64' }]) as string;
+    e.chain.advance(151);
+    expect(await findLandedSolanaCopies(e.chain.rpc, query)).toEqual({ state: 'DECIDED', copies: [null, { signature: landed, failed: false }, null] });
+    // What landed is known, but a node without the window's start proves nothing about the two it does not list.
+    const noStart = node(e.chain.rpc, (m, params) => m === 'getBlock' && (params[0] as number) <= query.sinceSlot ? refused() : undefined);
+    expect(await findLandedSolanaCopies(noStart, query)).toEqual({ state: 'UNKNOWN', copies: [null, { signature: landed, failed: false }, null] });
+    // Only the exact prepared message counts where no wallet adds a guard: the guarded copy above is not it.
+    expect(await findLandedSolanaCopies(e.chain.rpc, { ...query, transactions: txs.map(({ review }) => ({ message: review.message })) })).toEqual({ state: 'DECIDED', copies: [null, null, null] });
+  });
+
+  it('with a signature: PROVEN only past the last valid height, from a node at the finalized slot that still serves the window', async () => {
+    const e = await earlier(), signature = signatureOf(e), query = { signatures: [signature], sinceSlot: e.query.sinceSlot, lastValidBlockHeight: e.query.lastValidBlockHeight };
+    e.chain.advance(150);
+    expect(await proveSolanaAbsence(e.chain.rpc, query)).toEqual({ state: 'LIVE' });
+    e.chain.advance(1);
+    const proven = { state: 'PROVEN', absent: [signature], seen: [], slot: e.chain.state.slot, blockHeight: query.lastValidBlockHeight + 1 };
+    expect(await proveSolanaAbsence(e.chain.rpc, query)).toEqual(proven);
+    // A finalized slot whose block the node cannot return yet: an earlier one proves the same; none proves nothing.
+    e.chain.advance(2);
+    expect(await proveSolanaAbsence(node(e.chain.rpc, (m, p) => m === 'getBlock' && (p[0] as number) > e.chain.state.slot - 2 ? refused() : undefined), query)).toEqual(proven);
+    for (const [name, answers] of Object.entries<(m: string, p: readonly unknown[]) => unknown>({
+      'no finalized slot': m => m === 'getSlot' ? refused() : undefined,
+      'finalized slot behind the Review': m => m === 'getSlot' ? query.sinceSlot - 1 : undefined,
+      'no finalized block': (m, p) => m === 'getBlock' && (p[0] as number) > query.sinceSlot ? refused() : undefined,
+      'status unreadable': m => m === 'getSignatureStatuses' ? refused() : undefined,
+      'status without its slot': m => m === 'getSignatureStatuses' ? { value: [null] } : undefined,
+      'status from a node behind the finalized slot': m => m === 'getSignatureStatuses' ? { context: { slot: e.chain.state.slot - 1 }, value: [null] } : undefined,
+      'status malformed': m => m === 'getSignatureStatuses' ? { context: { slot: e.chain.state.slot }, value: [] } : undefined,
+      'transaction unreadable': m => m === 'getTransaction' ? refused() : undefined,
+      'window start no longer served': (m, p) => m === 'getBlock' && (p[0] as number) <= query.sinceSlot ? refused() : undefined,
+    })) expect(await proveSolanaAbsence(node(e.chain.rpc, answers), query), name).toEqual({ state: 'UNPROVEN' });
+    expect(await proveSolanaAbsence(e.chain.rpc, { ...query, signatures: [] })).toEqual({ state: 'UNPROVEN' });
+    expect(await proveSolanaAbsence(e.chain.rpc, { ...query, sinceSlot: -1 })).toEqual({ state: 'UNPROVEN' });
+  });
+
+  it('with a signature: one the chain knows is seen, never absent (landed late, landed before a node pruned it, or known to the ledger before the status index)', async () => {
+    const e = await earlier();
+    e.chain.advance(150);
+    const signature = await e.send();
+    e.chain.advance(5);
+    const query = { signatures: [signature], sinceSlot: e.query.sinceSlot, lastValidBlockHeight: e.query.lastValidBlockHeight };
+    expect(await proveSolanaAbsence(e.chain.rpc, query)).toMatchObject({ state: 'PROVEN', absent: [], seen: [signature] });
+    const lateIndex = node(e.chain.rpc, m => m === 'getSignatureStatuses' ? { context: { slot: e.chain.state.slot }, value: [null] } : undefined);
+    expect(await proveSolanaAbsence(lateIndex, query)).toMatchObject({ state: 'PROVEN', absent: [], seen: [signature] });
+    // Pruned meanwhile: status and transaction both say null, and only the window's start tells it apart from one that never ran.
+    expect(await proveSolanaAbsence(prunedBefore(e, e.chain.state.slot - 2), query)).toEqual({ state: 'UNPROVEN' });
+  });
+
+  it('a preparation stored without its Review slot: the window\'s start is found from the chain, or nothing is decided', async () => {
+    const e = await earlier(), signature = signatureOf(e), bound = e.query.lastValidBlockHeight;
+    const query = { signatures: [signature], lastValidBlockHeight: bound };
+    e.chain.advance(400);
+    // Every third slot was skipped: more slots than blocks.
+    const { slot: tip, blockHeight: height } = e.chain.state;
+    const skipping = node(e.chain.rpc, (m, params) => {
+      if (m !== 'getBlock') return undefined;
+      const back = tip - (params[0] as number);
+      return back % 3 === 1 ? refused() : { blockHeight: height - back + Math.floor((back + 1) / 3) };
+    });
+    expect(await proveSolanaAbsence(e.chain.rpc, query)).toMatchObject({ state: 'PROVEN', absent: [signature] });
+    expect(await proveSolanaAbsence(skipping, query)).toMatchObject({ state: 'PROVEN', absent: [signature] });
+    // The node keeps nothing from two blockhash lifetimes before the expiry.
+    const served: number[] = [], pruned = node(e.chain.rpc, (m, params) => {
+      if (m !== 'getBlock') return undefined;
+      if (height - (tip - (params[0] as number)) < bound - 150) return refused();
+      served.push(params[0] as number);
+      return undefined;
+    });
+    expect(await proveSolanaAbsence(pruned, query)).toEqual({ state: 'UNPROVEN' });
+    expect(served.length).toBeGreaterThan(0);
+    const copies = { owner: e.owner.owner, lastValidBlockHeight: bound, transactions: [{ message: e.review.message }] };
+    expect(await findLandedSolanaCopies(e.chain.rpc, copies)).toEqual({ state: 'DECIDED', copies: [null] });
+    expect(await findLandedSolanaCopies(pruned, copies)).toEqual({ state: 'UNKNOWN', copies: [null] });
   });
 });

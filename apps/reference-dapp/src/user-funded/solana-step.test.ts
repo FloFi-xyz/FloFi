@@ -65,7 +65,7 @@ const lastData = (change: (data: Uint8Array) => void, from = 1) => (m: ReturnTyp
 const CHANGED = 'SOLANA_STEP_TRANSACTION_CHANGED';
 
 describe('P04: a FloFi Wallet step stores what its confirmation states, proven from its own bytes', () => {
-  it('a SOL and a USDC transfer: asset, amount and recipient; an external wallet\'s group stores nothing new', async () => {
+  it('a SOL and a USDC transfer: asset, amount and recipient; an external wallet\'s group keeps no such words, only the slot its Review read (MASTER-003 P03)', async () => {
     const s = transfers();
     for (const [asset, amount, units, mint] of [['SOL', '0.5', '500000000', null], ['USDC', '7', '7000000', T.USDC.mint]] as const) {
       const p = await prepare(s.deps, s.wallet.owner, send(asset, amount));
@@ -74,8 +74,9 @@ describe('P04: a FloFi Wallet step stores what its confirmation states, proven f
       expect(assertSolanaStepArtifact(txOf(p), s.wallet.owner)).toEqual(txOf(p).step);
     }
     const two = await prepare(s.deps, s.wallet.owner, { version: 2, steps: [send('SOL', '0.5'), send('USDC', '7')] }, 0, 'INJECTED', 1);
-    expect((two.transactions as SolanaGroupTx[]).map(t => [t.step, t.sinceSlot])).toEqual([[undefined, undefined], [undefined, undefined]]);
-    expect([isSolanaStepPrepared(two), settlesEarlierSolanaRequest(two)]).toEqual([false, false]);
+    expect((two.transactions as SolanaGroupTx[]).map(t => [t.step, t.sinceSlot])).toEqual([[undefined, s.chain.state.slot], [undefined, s.chain.state.slot]]);
+    // So it is settled from the chain before it is asked for again, like every other Solana preparation.
+    expect([isSolanaStepPrepared(two), settlesEarlierSolanaRequest(two)]).toEqual([false, true]);
   });
   it('a Jupiter swap: what is paid, expected and the least received, with its lookup tables', async () => {
     const s = swaps();

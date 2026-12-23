@@ -351,6 +351,12 @@ export function createSolanaMock(s: UniversalSolanaDeployment, options: { mints:
       case 'getGenesisHash': return s.genesisHash;
       case 'getSlot': return state.slot;
       case 'getBlockHeight': return state.height;
+      case 'getBlock': {
+        // Instant finality: every slot up to the current one has a block, its height counted back from the tip.
+        const slot = Number(p[0]);
+        if (!Number.isSafeInteger(slot) || slot > state.slot) throw new Error('MOCK_BLOCK_NOT_AVAILABLE');
+        return { blockHeight: state.height - (state.slot - slot) };
+      }
       case 'getMultipleAccounts': return { context: { slot: state.slot }, value: (p[0] as string[]).map(k => account(k)) };
       case 'getLatestBlockhash': return { context: { slot: state.slot }, value: { blockhash: base58Encode(Uint8Array.from(createHash('sha256').update('bh' + ++state.blockhashCounter).digest())),
         lastValidBlockHeight: state.height + 150 } };
@@ -379,7 +385,7 @@ export function createSolanaMock(s: UniversalSolanaDeployment, options: { mints:
       default: throw new Error('MOCK_METHOD_UNSUPPORTED ' + method);
     }
   };
-  return { state, rpc, ata, land, deliver, setLamports: (k: string, v: bigint) => state.lamports.set(k, v),
+  return { state, rpc, ata, land, deliver, advance: (blocks: number) => { state.slot += blocks; state.height += blocks; }, setLamports: (k: string, v: bigint) => state.lamports.set(k, v),
     setToken: (owner: string, mint: string, amount: bigint) => state.tokens.set(ata(owner, mint), { mint, owner, amount }) };
 }
 /** An in-memory owner key that signs exactly the message it is given (the test plays the Solana wallet). */

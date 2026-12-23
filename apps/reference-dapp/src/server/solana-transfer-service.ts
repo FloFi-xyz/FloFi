@@ -24,7 +24,7 @@ import { buildSolanaTransferEvidence, classifySolanaTransferEvidence, reconcileS
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { solanaTransactionClaim } from './solana-transaction-claim.ts';
 import { submissionCheckFailure } from './solana-submit-checks.ts';
-import { rebroadcastSolanaTransaction, solanaHandoffWindowOpen } from './solana-landing.ts';
+import { provenSolanaDecision, rebroadcastSolanaTransaction, solanaHandoffWindowOpen } from './solana-landing.ts';
 import { assertKoraStillSelected, withKoraFallback, type KoraGas, type KoraRelayOutcome } from '../gas-abstraction/kora/runtime.ts';
 import { legStillAuthorized, type IntegratedFeePlan } from '../platform-fee/integrated-leg.ts';
 
@@ -291,7 +291,7 @@ export function createSolanaTransferService(input: { profile: SolanaTransferProf
         return save({ ...record, ...solanaTransferTransition(record, 'CANCELLED'), authorization: null, notSubmitted: true, walletDiagnostic: diagnostic, error: diagnostic.code });
       }
       if (attempt.state === 'CANCELLED') return record;
-      // Height before status: if finalized height is past validity and the signature is still unknown, it can never land.
+      // Past this height an unseen transaction may have expired: MASTER-003 P03, only the chain's proof then says so (`provenSolanaDecision`).
       const finalizedHeight = await blockHeight('finalized');
       if (record.review.gas && attempt.kora && !attempt.signature) {
         // ADR-0010: Kora's answer was lost. The transaction is found by the owner's recorded signature (read-only), never re-created.
@@ -310,7 +310,8 @@ export function createSolanaTransferService(input: { profile: SolanaTransferProf
       const observation = await reconcileSolanaTransferAttempt(record.review, record.attempt!, input.rpc);
       // An unavailable, malformed or wrong-cluster response proves nothing about whether a submitted transfer landed.
       if (!observation.found && !observation.absenceVerified) return save({ ...record, error: observation.reason });
-      const decision = solanaTransferObservationDecision(observation.found, finalizedHeight, record.review.lastValidBlockHeight);
+      const decision = await provenSolanaDecision(input.rpc, solanaTransferObservationDecision(observation.found, finalizedHeight, record.review.lastValidBlockHeight),
+        { signature: record.attempt!.signature, sinceSlot: record.review.simulationResult.slot, lastValidBlockHeight: record.review.lastValidBlockHeight });
       if (decision === 'WAIT') {
         // BUILD-FLOFI-RELIABILITY-FIX-001: not seen yet and still valid: the exact recorded bytes go out again (same signature, at most once).
         const current = record.attempt!;

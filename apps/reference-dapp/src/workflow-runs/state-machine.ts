@@ -135,6 +135,19 @@ export const WALLET_BATCH_OUTCOME_UNKNOWN = 'WALLET_BATCH_OUTCOME_UNKNOWN';
  */
 export const WALLET_REQUEST_REJECTED = 'WALLET_REQUEST_REJECTED';
 /**
+ * MASTER-003 (P08): the code of a group whose Circle-paid operation no finalized block includes past its calls' own on-chain deadline (`user-funded/groups.ts`):
+ * its steps never ran and never can, but a late inclusion would still charge its network fee in USDC.
+ */
+export const CIRCLE_OPERATION_NOT_INCLUDED = 'CIRCLE_OPERATION_NOT_INCLUDED';
+/**
+ * MASTER-003 (P08): what the chain showed of that operation after its group closed. A closed group never changes, so it is an append-only event, and the group
+ * and its steps are read with it (`pg-store.ts`). INCLUDED_LATE: the network included it after all; no step ran and its fee was charged in USDC.
+ * CANCELLED: its owner used its nonce, so it can never be included or charged.
+ */
+export const CIRCLE_OPERATION_INCLUDED_LATE = 'CIRCLE_OPERATION_INCLUDED_LATE', CIRCLE_OPERATION_CANCELLED = 'CIRCLE_OPERATION_CANCELLED';
+/** How long the worker keeps reading such an operation after its group closed, and how often. Its owner opening the run reads it whenever that is. */
+export const AFTER_CLOSE_WATCH_MS = 24 * 3_600_000, AFTER_CLOSE_RETRY_MS = 10 * 60_000;
+/**
  * Whether a wallet batch group was handed to the owner's wallet (a prepared artifact, or earlier preparations kept for reconciliation) while no
  * answer was ever recorded for it: the wallet may have executed it before its on-chain deadline and the answer been lost on the way. FloFi
  * cannot know, so such a group is never described as not run: ending the run, or blocking the group at the run's expiry (user-funded-pass.ts),

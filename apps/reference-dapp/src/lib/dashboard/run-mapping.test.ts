@@ -158,6 +158,14 @@ describe('single-card attempts (workflow runs) in History', () => {
     // Whether a wallet request was sent is not knowable from the summary: never "not submitted", never "declined".
     ['CANCELLED', { errorCode: 'OWNER_CANCELLED' }, { status: 'Canceled', message: 'This run was cancelled. FloFi sends nothing more for it.', attention: [] }],
     ['FAILED', { errorCode: 'SUBMISSION_REVERTED' }, { status: 'Needs attention', message: unknown, attention: ['Review the incomplete action'] }],
+    // MASTER-003 P08: signed, relayed and never included by the network: it did not run, and its fee could still be charged.
+    ['FAILED', { errorCode: 'CIRCLE_OPERATION_NOT_INCLUDED' }, { status: 'Failed', attention: [],
+      message: 'The network did not include this request before its time window ended, so its steps did not run and can no longer run. If the network still includes it, its network fee is charged in USDC.' }],
+    // ...with the address upgrade that travels with it, and with what the chain showed after its group closed.
+    ...([['NOT_INCLUDED_UPGRADE', 'If the network still includes it, your address is upgraded and its network fee is charged in USDC.'], ['INCLUDED_LATE', 'Its network fee was charged in USDC.'],
+      ['INCLUDED_LATE_UPGRADE', 'Your address was upgraded and its network fee was charged in USDC.'], ['CANCELLED', 'You cancelled it, so its network fee can no longer be charged.'],
+      ['CANCELLED_UPGRADE', 'You cancelled it, so its network fee can no longer be charged.']] as const).map(([code, end]): [string, Partial<DashboardRun>, Partial<ReturnType<typeof projectDashboardRun>>] =>
+      ['FAILED', { errorCode: `CIRCLE_OPERATION_${code}` }, { status: 'Failed', attention: [], message: expect.stringMatching(new RegExp(`did not run and can no longer run\\. ${end.replace(/\./g, '\\.')}$`)) }]),
     // KAN-31: an unsigned single card stopped at its run's expiry (production: transfers that waited for their signature until expiry).
     ['FAILED', { errorCode: 'WORKFLOW_RUN_EXPIRED' }, { status: 'Expired', message: 'This request expired without executing.', attention: [] }],
     // ...but not when the history read could not prove its step was blocked unsigned (an older row): it needs its owner.

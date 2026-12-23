@@ -40,6 +40,27 @@ export const CIRCLE_UNAVAILABLE_REASON: Readonly<Record<string, string>> = {
 /** The plain reason for one closed code (a generic one for any code not listed). */
 export const circleUnavailableReason = (code: string): string => CIRCLE_UNAVAILABLE_REASON[code.split(':')[0]!] ?? 'it is not available here';
 
+/**
+ * MASTER-003 (P08): a Circle-paid operation no finalized block includes past its calls' own deadline (`user-funded/groups.ts`), by its group's code
+ * (`circleLeftOutReason`). Its steps can never run any more. NOT_INCLUDED: it may still be included, which charges its fee in USDC and applies the address
+ * upgrade that travels with it, if any (`_UPGRADE`). INCLUDED_LATE: that happened. CANCELLED: its owner used its nonce, so it no longer can.
+ */
+export const CIRCLE_LEFT_OUT: Readonly<Record<string, string>> = {
+  CIRCLE_OPERATION_NOT_INCLUDED: 'The network did not include this request before its time window ended, so its steps did not run and can no longer run. If the network still includes it, its network fee is charged in USDC.',
+  CIRCLE_OPERATION_NOT_INCLUDED_UPGRADE: 'The network did not include this request before its time window ended, so its steps did not run and can no longer run. If the network still includes it, your address is upgraded and its network fee is charged in USDC.',
+  CIRCLE_OPERATION_INCLUDED_LATE: 'The network included this request only after its time window ended, so its steps did not run and can no longer run. Its network fee was charged in USDC.',
+  CIRCLE_OPERATION_INCLUDED_LATE_UPGRADE: 'The network included this request only after its time window ended, so its steps did not run and can no longer run. Your address was upgraded and its network fee was charged in USDC.',
+  CIRCLE_OPERATION_CANCELLED: 'The network did not include this request before its time window ended, so its steps did not run and can no longer run. You cancelled it, so its network fee can no longer be charged.',
+};
+/** The entry of `CIRCLE_LEFT_OUT` a group reads with; null for any other code. */
+export const circleLeftOutReason = (code: string | null | undefined, upgradesAddress: boolean): string | null =>
+  !code || !CIRCLE_LEFT_OUT[code] ? null : upgradesAddress && CIRCLE_LEFT_OUT[`${code}_UPGRADE`] ? `${code}_UPGRADE` : code;
+/** The same not included operation on /approve, beside its cancellation ({0}: its steps). */
+export const CIRCLE_NOT_INCLUDED_CANCEL = {
+  FEE: 'The network did not include {0}: that request did not run and can no longer run. Its network fee could still be charged in USDC until you cancel it with one transaction from your own wallet.',
+  UPGRADE: 'The network did not include {0}: that request did not run and can no longer run. Your address could still be upgraded, and its network fee charged in USDC, until you cancel it with one transaction from your own wallet.',
+} as const;
+
 /** Refusals of a Circle-paid request in plain words (the Editor's and /approve's refusal tables): each one is before anything is relayed. */
 export const CIRCLE_REFUSAL: Readonly<Record<string, string>> = {
   CIRCLE_PERMIT_INVALID: 'Your USDC permit for the network fee could not be verified, so nothing was sent. Try again.',
@@ -87,6 +108,7 @@ export const CIRCLE_REFUSAL: Readonly<Record<string, string>> = {
   // MASTER-002 (P02): a first operation paid in ETH.
   FIRST_USE_MAXIMUM_EXCEEDED: 'This operation needs a higher network fee than the maximum you agreed to, so nothing was sent. Authorize again to see the new maximum.',
   FIRST_USE_DEADLINE_PASSED: 'FloFi did not send this request after its time window ended (it would only have failed and still cost you the network fee). It did not execute, and no network fee was taken.',
+  CIRCLE_OPERATION_NOT_INCLUDED: CIRCLE_LEFT_OUT.CIRCLE_OPERATION_NOT_INCLUDED!,
   FIRST_USE_NOT_INCLUDED: 'The network did not include this request before its time window ended, so its payments did not run and can no longer run. If the network still includes it, it can only cost its network fee.',
 };
 /**

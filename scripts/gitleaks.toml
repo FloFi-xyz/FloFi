@@ -33,6 +33,14 @@ description = "Public EVM contract or account addresses"
 regexTarget = "secret"
 regexes = ['''^0x[0-9a-fA-F]{40}$''']
 
+# Two public Solana addresses, by exact value (approved by the owner on 2026-12-23 for MASTER-003): Jupiter Perps' published API signer and the
+# address the Jupiter Perps tests replace it with. The generic rule reads their field names (`apiSigner`, `..._API_SIGNER...`) as API keys. Any other value
+# in the same fields stays blocked.
+[[rules.allowlists]]
+description = "Jupiter Perps API signer and its test stand-in: exact public Solana addresses"
+regexTarget = "secret"
+regexes = ['''^(?:perpSnt3NivMdD5DRFc7VmW6x7PuvQJGNyDTL74mEYx|BixwUT85XuDcFddsvunD6WZi86fHoSSc82Jp9qpf2PH1)$''']
+
 [[rules]]
 id = "flofi-telegram-token"
 description = "Telegram bot token outside a known assignment"

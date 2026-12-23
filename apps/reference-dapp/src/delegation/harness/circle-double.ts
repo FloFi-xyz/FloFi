@@ -213,6 +213,8 @@ export function createCircleDouble(evm: EvmDouble, options: CircleDoubleOptions)
       sends: () => sends, estimates: () => estimates,
       /** MASTER-002 (P02): the ETH the EntryPoint holds for an account (what its owner-paid operations did not use). */
       depositOf: (owner: string) => deposits.get(owner.toLowerCase()) ?? 0n,
+      /** MASTER-003 (P08): the owner used the next number of one nonce key (`EntryPoint.incrementNonce`), as cancelling a signed operation does. */
+      incrementNonce(owner: string, entryPoint: string, key: bigint) { const k = nonceKey(entryPoint.toLowerCase(), owner.toLowerCase(), key); entryPointNonces.set(k, (entryPointNonces.get(k) ?? 0n) + 1n); },
       /** How many EIP-7702 authorizations a mined bundle applied (an owner's first-use upgrade). */
       authorizationsApplied: () => authorizationsApplied,
       /** How many times the bundler was asked which EntryPoints it serves (FloFi's client caches the answer per process). */

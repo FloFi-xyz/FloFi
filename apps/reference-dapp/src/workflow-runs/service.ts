@@ -33,8 +33,8 @@ import type { RunRecord, RunStepRecord, VerifiedDecline, WorkflowRunStore } from
 import { declineProofFacts, proveDeclinedBatchUnsent, sendsNativeValue } from '../user-funded/decline-proof.ts';
 import { advanceRun, type RunnerDeps } from './runner.ts';
 import { amountsAvailable, boundDeliveryRefusal } from './received-amounts.ts';
-import { preparedGroupDeliveryRefusal, stopRunFromCurrent } from './user-funded-pass.ts';
-import { CONFIRM_RUN_SECONDS, isWalletBatchFallbackCode, MAYBE_SUBMITTED, WALLET_BATCH_FALLBACK_VERIFIED, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_REFUSAL_RECORDED,
+import { preparedGroupDeliveryRefusal, recordLandedSolanaSteps, stopRunFromCurrent } from './user-funded-pass.ts';
+import { CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_INCLUDED_LATE, CIRCLE_OPERATION_NOT_INCLUDED, CONFIRM_RUN_SECONDS, isWalletBatchFallbackCode, MAYBE_SUBMITTED, WALLET_BATCH_FALLBACK_VERIFIED, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_REFUSAL_RECORDED,
   WALLET_BATCH_SETTLE_MS, WALLET_REQUEST_REJECTED, floFiSends, walletBatchUnanswered } from './state-machine.ts';
 import { isSingleEvmTransfer, planExecutionGroups, type UserFundedFacts, type WalletProfile } from './execution-groups.ts';
 import { singleTransferBatch } from '../user-funded/single-transfer.ts';
@@ -282,8 +282,8 @@ const groupAt = (groups: readonly GroupRecord[], step: number) => groups.find(x 
  * proven not to have: the group is never prepared again, the run is HALTED and never resumed, and it is never "nothing sent".
  */
 const SOLANA_BATCH_EARLIER_REQUEST_STOPS: ReadonlySet<string> = new Set(['BATCH_PAYMENT_EARLIER_REQUEST_LANDED', 'BATCH_PAYMENT_EARLIER_REQUEST_UNPROVABLE',
-  // MASTER-002 (P04): the same two for a step FloFi Wallet signs as its own group.
-  'SOLANA_STEP_EARLIER_REQUEST_LANDED', 'SOLANA_STEP_EARLIER_REQUEST_UNPROVABLE']);
+  // MASTER-002 (P04): the same two for a step FloFi Wallet signs as its own group. MASTER-003 (P03): and for a group another wallet signs.
+  'SOLANA_STEP_EARLIER_REQUEST_LANDED', 'SOLANA_STEP_EARLIER_REQUEST_UNPROVABLE', 'SOLANA_GROUP_EARLIER_REQUEST_LANDED', 'SOLANA_GROUP_EARLIER_REQUEST_UNPROVABLE']);
 const isOwnerStepGroup = (g: GroupRecord | undefined) => g?.strategy === 'EVM_OWNER_STEP' || g?.strategy === 'SOLANA_OWNER_STEP';
 /**
  * Why Resume would be refused for this run now, or null when the server accepts it: the ONE rule `resumeRun` enforces and `runView` shows as
@@ -769,16 +769,23 @@ async function prepareUserFundedGroupOnce(deps: WorkflowRunDeps, run: RunRecord,
   // and did not land (FloFi never held its signed bytes; the owner's wallet may have broadcast them). Not decidable yet: refused, nothing changes. A
   // copy that landed, or a window no scan can cover: the group is blocked from exactly the PREPARED state read here and the run HALTED.
   // MASTER-002 (P04): so is a step FloFi Wallet signs as its own group: declined there, it is asked for again with a new blockhash, never beside the old one.
+  // MASTER-003 (P03): and so is every group another wallet signs: the steps that ran are completed, and only the others are asked for again, one by one.
   if (g.state === 'PREPARED' && !rewrite && settlesEarlierSolanaRequest(g.prepared)) {
     const settled = await settleExpiredSolanaBatch(userFunded, g.prepared!);
     deps.log('workflow_run.solana_batch_earlier_request', { run: run.runId, group: groupIndex, outcome: settled.outcome });
     if (settled.outcome === 'LIVE' || settled.outcome === 'UNKNOWN') refuse(earlierSolanaRequestCode(g.prepared, settled.outcome));
+    if (settled.outcome === 'LANDED' && settled.landed) {
+      const recorded = await recordLandedSolanaSteps({ store: deps.store, userFunded, now: deps.now, log: deps.log }, run, g, settled.landed);
+      if (recorded === 'PENDING') refuse(earlierSolanaRequestCode(g.prepared, 'UNKNOWN'));
+      if (recorded === 'CHANGED') refuse('WORKFLOW_RUN_CHANGED');
+      if (recorded === 'RECORDED') { await advanceRun(runnerDeps(deps), run.runId); refuse('SOLANA_GROUP_STEPS_COMPLETED'); }
+    }
     // The group keeps what the chain proved (the landed copy's signature) in its outcome: evidence of funds that moved, never a reconciliation.
     if (settled.outcome === 'LANDED' || settled.outcome === 'UNPROVABLE')
       return blockDueGroup(deps, run, g, earlierSolanaRequestCode(g.prepared, settled.outcome), ['PREPARED'], earlierSolanaBatchRequestOutcome(settled));
   }
-  // KAN-20 (C.4): a Solana Batch Payment preparation is expired (then planned again) only from exactly the row version read before its chain proof
-  // (which takes RPC calls): one prepared again meanwhile (P2, possibly open in the owner's wallet) is never expired by this stale request.
+  // KAN-20 (C.4): a Solana preparation is expired (then planned again) only from exactly the row version read before its chain proof (which takes RPC
+  // calls): one prepared again meanwhile (P2, possibly open in the owner's wallet) is never expired by this stale request.
   const batchVersion = (x: GroupRecord) => settlesEarlierSolanaRequest(x.prepared) ? x.version : null;
   if (g.state === 'PREPARED' && !rewrite) g = await deps.store.groupTransition(run.runId, groupIndex, ['PREPARED'], 'EXPIRED', { code: 'USER_FUNDED_PREPARED_EXPIRED' },
     'GROUP_STATE', batchVersion(g)) ?? refuse('WORKFLOW_RUN_CHANGED');
@@ -1365,7 +1372,10 @@ export type RunGroupView = ReturnType<typeof paymentSummaries> & { readonly inde
   readonly platformFee?: { readonly legs: readonly { readonly token: string | null; readonly decimals: number; readonly amount: string }[]; readonly collected: boolean };
   /** Why a feeable group carries no fee leg (owner only; then the fee is not charged for this run). */
   readonly platformFeeNotCollected?: string;
-  /** MASTER-002 (P01), owner only: what FloFi sent for this group that the chain proves never ran (never among `submissions`, which are on chain or may be). */
+  /**
+   * MASTER-002 (P01), owner only: what FloFi sent for this group that the chain proves never ran (never among `submissions`, which are on chain or may be).
+   * MASTER-003 (P08): a user operation is named by its operation hash, which is no transaction's (no explorer page).
+   */
   readonly notExecuted?: readonly { readonly chain: string; readonly hash: string; readonly explorerUrl: string | null }[];
   /** MASTER-002 (P01), owner only: a prepared FloFi Wallet batch, which only FloFi sends (`floFiSends`): nothing of it was sent yet. */
   readonly flofiSends?: true;
@@ -1396,10 +1406,17 @@ export type RunGroupView = ReturnType<typeof paymentSummaries> & { readonly inde
    * KAN-20 (C.4): a Solana Batch Payment group stopped because an earlier request of it landed through the owner's wallet, or can never be proven not
    * to have: every recipient may be paid already. Kept from the group's outcome, so it survives End (which rewrites the group's and steps' codes).
    */
-  readonly mayHaveExecuted?: true };
+  readonly mayHaveExecuted?: true;
+  /**
+   * MASTER-003 (P08), with shared status: the Circle-paid operation this group closed on (never included in its time window) also carries an upgrade of the
+   * owner's address, which an inclusion still applies. Absent for every other group.
+   */
+  readonly upgradesAddress?: true };
 
 /** The code a wallet batch group and its steps carry when the wallet split it and only part of it succeeded (`user-funded/evm-reconcile.ts`). */
 const WALLET_BATCH_PARTIALLY_EXECUTED = 'WALLET_BATCH_PARTIALLY_EXECUTED';
+/** MASTER-003 (P08): the codes of a group whose Circle-paid operation the network left out of its time window. */
+const CIRCLE_LEFT_OUT: ReadonlySet<string> = new Set([CIRCLE_OPERATION_NOT_INCLUDED, CIRCLE_OPERATION_INCLUDED_LATE, CIRCLE_OPERATION_CANCELLED]);
 /**
  * Whether the run's own records PROVE nothing of it was ever sent: no step that may have reached a chain (`MAYBE_SUBMITTED`; in a user-funded run
  * a DELEGATED step only waits for its group), no group submitted, reconciled or failed, and no wallet batch ever handed to the owner's wallet (its
@@ -1427,6 +1444,8 @@ export async function runView(deps: { readonly store: Pick<WorkflowRunStore, 'st
   const now = deps.now?.() ?? new Date();
   const steps = await deps.store.steps(run.runId);
   const groupRecords = run.mode === 'USER_FUNDED' ? await deps.store.groups(run.runId) : [];
+  // MASTER-003 (P08): a Circle-paid operation the network left out of its time window. Its group keeps saying so through End, with what the chain showed since.
+  const leftOut = groupRecords.find(g => g.code !== null && CIRCLE_LEFT_OUT.has(g.code)) ?? null, leftOutUpgrades = Boolean(leftOut && circleFactsOf(leftOut.prepared)?.upgrade);
   const composed = composeWorkflowBound(run.strategy, run.workflowHash);
   const requirement = composed.ok && groupRecords.length ? requirementOf(composed) : null;
   const plannedOf = (g: GroupRecord): RunGroupView['planned'] => {
@@ -1493,12 +1512,13 @@ export async function runView(deps: { readonly store: Pick<WorkflowRunStore, 'st
         ...circle.upgrade ? { upgrade: { delegate: circle.upgrade.delegate, chainId: circle.upgrade.chainId, consented: Boolean(circle.upgrade.consentedAt) } } : {} } : null,
       ...owner && first ? { firstUse: { stage: first.stage, entryPoint: first.entryPoint, delegate: first.upgrade.delegate, consented: Boolean(first.upgrade.consentedAt) } } : {},
       ...owner && own?.upgrade ? { firstBatch: { delegate: own.delegate, consented: Boolean(own.upgrade.consentedAt) } } : {},
-      submissions, ...unexecuted.length ? { notExecuted: unexecuted.map(hash => ({ chain: g.chain, hash, explorerUrl: executionExplorer(g.chain, hash, Boolean(localBatch)) })) } : {},
+      submissions, ...unexecuted.length ? { notExecuted: unexecuted.map(hash => ({ chain: g.chain, hash, explorerUrl: g.strategy === 'EVM_USER_OPERATION' ? null : executionExplorer(g.chain, hash, Boolean(localBatch)) })) } : {},
       ...owner ? groupFeeView(g) : {}, ...owner && requirement?.ok ? paymentSummaries(requirement.value, g.stepFrom, g.stepTo) : {},
       batchId: owner && g.strategy === 'EVM_WALLET_BATCH' ? typeof g.authorization?.batchId === 'string' ? g.authorization.batchId
         : g.state === 'PREPARED' ? String((g.prepared as { request?: { id?: string } } | null)?.request?.id ?? '') || null : null : null,
       signed: g.authorization !== null, planned: owner ? plannedOf(g) : null, delivery: deliveryOf(g), ...solanaBatchOf(g),
       ...g.strategy === 'SOLANA_SIGN_ALL' && hasEarlierSolanaBatchRequest(g.outcome) ? { mayHaveExecuted: true as const } : {},
+      ...options.outcomes && g === leftOut && leftOutUpgrades ? { upgradesAddress: true as const } : {},
       ...owner && g.strategy === 'EVM_WALLET_BATCH' && floFiSends(g) ? { flofiSends: true as const } : {} };
   });
   const views: RunStepView[] = steps.map(s => {
@@ -1556,6 +1576,11 @@ export async function runView(deps: { readonly store: Pick<WorkflowRunStore, 'st
   // Its precedence is the channels' (`channels/core/status.ts`): over every PARTIAL, STOPPED or NOTHING_SENT note of a halted run, while a batch
   // whose answer FloFi never recorded (`unanswered`) keeps its "may have executed" wording first, in a halted or an ended run.
   const partlyExecuted = groupRecords.some(g => g.code === WALLET_BATCH_PARTIALLY_EXECUTED) || steps.some(s => s.code === WALLET_BATCH_PARTIALLY_EXECUTED);
+  // MASTER-003 (P08): never "nothing was charged" while it can still be included.
+  const notIncluded = leftOut && 'The network did not include a request the owner signed before its time window ended, so its steps did not run and can no longer run. '
+    + (leftOut.code === CIRCLE_OPERATION_CANCELLED ? 'The owner cancelled it, so its network fee can no longer be charged.'
+      : leftOut.code === CIRCLE_OPERATION_INCLUDED_LATE ? `The network included it later: ${leftOutUpgrades ? 'the owner\'s address was upgraded and ' : ''}its network fee was charged in USDC.`
+      : `If the network still includes it, ${leftOutUpgrades ? 'the owner\'s address is upgraded and ' : ''}its network fee is charged in USDC.`);
   const note = !options.outcomes ? 'The owner has not shared the transactions and evidence of this workflow with this conversation.'
     : halted === 'PARTIAL' && unanswered ? `Partially completed: the reconciled steps stay done. ${mayHaveExecuted} FloFi submits nothing more of it; the owner decides `
       + 'what happens next.'
@@ -1563,6 +1588,7 @@ export async function runView(deps: { readonly store: Pick<WorkflowRunStore, 'st
         : unanswered ? `Ended. ${mayHaveExecuted}`
           : partlyExecuted ? 'Part of a batch executed: the owner\'s wallet sent it as several transactions and only some of them succeeded. FloFi never sends '
             + 'it again; the owner checks each of its transactions in the wallet\'s activity.'
+          : notIncluded ? `${steps.some(s => s.state === 'RECONCILED') ? 'Partially completed: the reconciled steps stay done. ' : ''}${notIncluded}`
           : halted === 'PARTIAL' ? 'Partially completed: the reconciled steps stay done and their funds rest in the owner\'s wallet. See the step that stopped for its outcome.'
           : unprovable ? 'The Batch Payment request handed to the owner\'s wallet was never answered, and the chain cannot prove it was never sent, so FloFi '
             + 'never hands it out again. The owner checks the wallet\'s activity, then ends the run and starts a new Review.'
@@ -1573,7 +1599,9 @@ export async function runView(deps: { readonly store: Pick<WorkflowRunStore, 'st
             : halted === 'STOPPED' ? 'Stopped before any step completed. FloFi submits nothing more of it; the owner decides what happens next.'
               : run.state === 'ATTENTION' ? 'A submitted step has no final outcome yet. FloFi keeps observing it and never resubmits it.' : null;
   const resumable = resumeRefusal(run, steps, groupRecords, now) === null;
-  return { workflowRunId: run.runId, approvalId: run.handoffId, state: run.state, mode: run.mode, stepCount: run.stepCount, currentStep: run.currentStep, code: run.code,
+  // The run stopped on that group's code: it follows what was learned of it since.
+  const code = run.code === CIRCLE_OPERATION_NOT_INCLUDED && leftOut ? leftOut.code : run.code;
+  return { workflowRunId: run.runId, approvalId: run.handoffId, state: run.state, mode: run.mode, stepCount: run.stepCount, currentStep: run.currentStep, code,
     workflowHash: run.workflowHash, expiresAt: run.expiresAt.toISOString(), completedAt: run.completedAt?.toISOString() ?? null, createdAt: run.createdAt.toISOString(),
     updatedAt: run.updatedAt.toISOString(), stepsVisible: options.outcomes, steps: views, nextAction, groups, halted, resumable, authority: 'NONE', note };
 }

@@ -9,7 +9,7 @@
  */
 import { createHash } from 'node:crypto';
 import { composeWorkflowBound } from '../../engine/strategy-engine';
-import { batchPaymentViews, type HandoffRecord } from '../../platform/index.ts';
+import { batchPaymentViews, leftOutReason, userFacingError, type HandoffRecord } from '../../platform/index.ts';
 import type { channelApprovalProgress } from './approval.ts';
 import type { ChannelLanguage } from './config.ts';
 import { channelCopy, runObservationCode, runLandedKind, shorten, type RunFacts, type RunLine, type RunObservationCode } from './copy.ts';
@@ -35,8 +35,8 @@ const WALLET_BATCH_OUTCOME_UNKNOWN = 'WALLET_BATCH_OUTCOME_UNKNOWN';
  * paid: worded exactly as WALLET_BATCH_OUTCOME_UNKNOWN, never "stopped before submission" or "stopped before any step completed".
  */
 const MAY_HAVE_EXECUTED: ReadonlySet<string> = new Set([WALLET_BATCH_OUTCOME_UNKNOWN, 'BATCH_PAYMENT_EARLIER_REQUEST_LANDED', 'BATCH_PAYMENT_EARLIER_REQUEST_UNPROVABLE',
-  // MASTER-002 (P04): the same two for a Solana step FloFi Wallet signs as its own group.
-  'SOLANA_STEP_EARLIER_REQUEST_LANDED', 'SOLANA_STEP_EARLIER_REQUEST_UNPROVABLE']);
+  // MASTER-002 (P04): the same two for a Solana step FloFi Wallet signs as its own group. MASTER-003 (P03): and for a group another wallet signs.
+  'SOLANA_STEP_EARLIER_REQUEST_LANDED', 'SOLANA_STEP_EARLIER_REQUEST_UNPROVABLE', 'SOLANA_GROUP_EARLIER_REQUEST_LANDED', 'SOLANA_GROUP_EARLIER_REQUEST_UNPROVABLE']);
 const mayHaveExecuted = (code: string | null | undefined) => typeof code === 'string' && MAY_HAVE_EXECUTED.has(code);
 /** Whether a batch of the run may have executed without FloFi knowing (a step or group carries one of `MAY_HAVE_EXECUTED`). */
 const batchOutcomeUnknown = (run: WorkflowRunProgress) => [...run.groups ?? [], ...run.steps].some(item => mayHaveExecuted(item.code))
@@ -156,6 +156,8 @@ function workflowObservation(run: WorkflowRunProgress): RunObservationCode | nul
   const step = run.steps.find(step => step.index === run.currentStep);
   return step?.state === 'UNCERTAIN' ? runObservationCode({ errorCode: step.code, terminal: false }) : null;
 }
+/** MASTER-003 (P08): a Circle-paid operation the network left out of its time window, also after End. In full, never by its code: its fee may be charged. */
+const leftOutWords = (run: WorkflowRunProgress, language: ChannelLanguage): string | null => { const reason = leftOutReason(run); return reason ? userFacingError(reason)[language] : null; };
 const PARTLY_EXECUTED: Readonly<Record<ChannelLanguage, string>> = {
   EN: 'Part of a batch executed: your wallet sent it as several transactions and only some of them succeeded. FloFi never sends it again. Check each of its '
     + 'transactions in your wallet\'s activity.',
@@ -216,6 +218,8 @@ export function statusReplies(language: ChannelLanguage, found: { readonly hando
     if (batchPartlyExecuted(run)) lines.push(PARTLY_EXECUTED[language]);
     // Review SEC-3: an unprovable Batch Payment request is the owner's decision, never "waiting for your wallet".
     if (unprovableBatchRequest(run, people)) lines.push(OWNER_DECIDES_BATCH[language]);
+    const leftOut = leftOutWords(run, language);
+    if (leftOut) lines.push(leftOut);
     if (!run.stepsVisible) lines.push(m.notShared);
     return [text(lines.join('\n'))];
   }
@@ -296,7 +300,7 @@ function workflowNotifications(language: ChannelLanguage, handoff: HandoffRecord
   if (!handoff.shareStatus || !run.stepsVisible) return { due, done };
   // Review CH-3: numbered as the person's steps (a Batch Payment is one step, announced once for all its legs); keyed by that step.
   const people = personSteps(language, handoff, run), current = people.stepOf(run.currentStep), unprovable = unprovableBatchRequest(run, people);
-  const observation = workflowObservation(run), presentedState = workflowState(run, observation);
+  const observation = workflowObservation(run), presentedState = workflowState(run, observation), leftOut = leftOutWords(run, language);
   for (const unit of people.units(run)) {
     const fact = unitFact(run, unit, unprovable, observation);
     const state = fact.state === 'REFUNDED' ? fact.state : unitState(unit.legs.map(leg => leg.state));
@@ -330,13 +334,13 @@ function workflowNotifications(language: ChannelLanguage, handoff: HandoffRecord
     // Review CH-4: so is a halt with a batch that executed in part (never "stopped before any step completed").
     due.push({ key: key(`halted:${run.currentStep}:${keyPart(run.halted)}:${keyPart(run.code)}${unknown ? ':unknown' : ''}${!unknown && partly ? ':partial' : ''}`
       + `${Number.isFinite(entered) ? `:${entered}` : ''}`),
-      text: unknown ? m.runHaltedBatchUnknown(run.halted === 'PARTIAL') : partly ? PARTLY_EXECUTED[language] : run.halted === 'PARTIAL' ? m.runHalted
+      text: unknown ? m.runHaltedBatchUnknown(run.halted === 'PARTIAL') : partly ? PARTLY_EXECUTED[language] : run.halted === 'PARTIAL' ? [m.runHalted, leftOut].filter(Boolean).join(' ')
         : run.halted === 'NOTHING_SENT' ? m.runHaltedNothingSent(run.resumable === true) : run.halted === 'STOPPED' ? m.runHaltedStopped : m.runHaltedUnclassified });
   } else if (run.state === 'ATTENTION') {
     // Once per step: a later step's submission without a final outcome is a new fact (the run goes back to RUNNING when a step settles).
     // Review CH-4: a batch that executed in part is keyed apart and said as such, never "no final outcome yet".
     if (!observation) due.push(partly ? { key: key(`attention:${run.currentStep}:partial`), text: PARTLY_EXECUTED[language] } : { key: key(`attention:${run.currentStep}`), text: m.runAttention });
   } else if (done && presentedState !== 'REFUNDED') due.push(!unknown && partly ? { key: key('ended:partial'), text: PARTLY_EXECUTED[language] }
-    : { key: key('ended'), text: unknown ? m.runEndedBatchUnknown : m.runEnded(run.code ?? run.state) });
+    : { key: key('ended'), text: unknown ? m.runEndedBatchUnknown : run.state === 'FAILED' && leftOut ? leftOut : m.runEnded(run.code ?? run.state) });
   return { due, done };
 }

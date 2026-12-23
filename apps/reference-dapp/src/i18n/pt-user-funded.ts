@@ -27,6 +27,17 @@ export const portugueseUserFunded: Readonly<Record<string, string>> = {
     'Uma transação que você assinou antes para esta etapa foi executada na Solana fora da FloFi, então a FloFi não vai pedir de novo à sua carteira. Confira a atividade da sua carteira e depois encerre o workflow.',
   'FloFi cannot prove from the chain that the earlier request of this step never ran, so it will not ask your wallet again. Check your wallet\'s activity, then end the workflow.':
     'A FloFi não consegue provar pela rede que o pedido anterior desta etapa nunca foi executado, então não vai pedir de novo à sua carteira. Confira a atividade da sua carteira e depois encerre o workflow.',
+  // MASTER-003 (P03): the same for a Solana group another wallet signs.
+  'FloFi sent nothing. The request it prepared earlier can still land on Solana for a short time, so FloFi asks your wallet again only once it no longer can. Try again in a minute.':
+    'A FloFi não enviou nada. O pedido que ela preparou antes ainda pode ser executado na Solana por pouco tempo, então a FloFi só pede de novo à sua carteira quando ele não puder mais ser executado. Tente de novo em um minuto.',
+  'FloFi cannot check yet whether its earlier request ran on Solana, so it does not ask your wallet again. Try again in a minute.':
+    'A FloFi ainda não consegue verificar se o pedido anterior dela foi executado na Solana, então não pede de novo à sua carteira. Tente de novo em um minuto.',
+  'A transaction you signed for the earlier request ran on Solana outside FloFi, and FloFi could not record which step it completed, so it will not ask your wallet again. Check your wallet\'s activity, then end the workflow.':
+    'Uma transação que você assinou para o pedido anterior foi executada na Solana fora da FloFi, e a FloFi não conseguiu registrar qual etapa ela concluiu, então não vai pedir de novo à sua carteira. Confira a atividade da sua carteira e depois encerre o workflow.',
+  'FloFi cannot prove from the chain that its earlier request never ran, so it will not ask your wallet again. Check your wallet\'s activity, then end the workflow.':
+    'A FloFi não consegue provar pela rede que o pedido anterior dela nunca foi executado, então não vai pedir de novo à sua carteira. Confira a atividade da sua carteira e depois encerre o workflow.',
+  'Your wallet already ran at least one of these steps on Solana. FloFi recorded what ran as completed and never asks for it again. Continue with any step that is left.':
+    'Sua carteira já executou na Solana pelo menos uma destas etapas. A FloFi registrou o que foi executado como concluído e nunca pede de novo. Continue com as etapas que faltam, se houver.',
   'The prepared transaction is not exactly this step, so FloFi did not ask your wallet to sign it. Nothing was signed or sent.':
     'A transação preparada não é exatamente esta etapa, então a FloFi não pediu a assinatura à sua carteira. Nada foi assinado nem enviado.',
   'One Solana signing request now': 'Um pedido de assinatura Solana agora',

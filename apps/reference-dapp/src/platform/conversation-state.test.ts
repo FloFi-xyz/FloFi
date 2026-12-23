@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
 import { canonicalRunLifecycle, CANONICAL_EXECUTION_STATUSES } from '../domain/canonical-execution-status.ts';
+import { CIRCLE_LEFT_OUT } from '../domain/token-fee.ts';
+import { portugueseGasCircle } from '../i18n/pt-gas-circle.ts';
 import { approvalState, authoringState, CONVERSATION_STATES, conversationState, executionState, simulationState, userFacingError, validationState,
   workflowRunState } from './conversation-state.ts';
 
@@ -61,6 +63,21 @@ describe('BUILD-FLOFI-UNIVERSAL-CHANNELS-001 conversational lifecycle', () => {
     expect(workflowRunState({ state: 'HALTED', nextAction: 'OWNER_DECIDES', halted: 'STOPPED', resumable: false }).state).toBe('NEEDS_ATTENTION');
     expect(workflowRunState({ state: 'FAILED', nextAction: 'NONE', halted: null, resumable: false, steps: [{ state: 'RECONCILED' }, { state: 'FAILED' }] }))
       .toMatchObject({ state: 'PARTIALLY_EXECUTED', final: true });
+    // MASTER-003 P08: an operation the network never included names why it failed, once its owner shares status; its words never deny a charge.
+    const left = { state: 'FAILED', code: 'CIRCLE_OPERATION_NOT_INCLUDED', nextAction: 'NONE', halted: null, resumable: false, steps: [{ state: 'FAILED' }] } as const;
+    expect(workflowRunState(left)).toMatchObject({ state: 'FAILED', reason: 'CIRCLE_OPERATION_NOT_INCLUDED', final: true, completed: false });
+    expect(workflowRunState({ ...left, stepsVisible: false })).toMatchObject({ state: 'FAILED', reason: null });
+    // ...in every stopped or ended state, with the address upgrade that travels with it, and with what the chain showed since.
+    const group = { state: 'FAILED', steps: [1, 1] as const, code: 'CIRCLE_OPERATION_NOT_INCLUDED' }, later = { ...left, code: 'OWNER_CANCELLED', steps: [{ state: 'RECONCILED' }, { state: 'FAILED' }], groups: [group] };
+    expect(workflowRunState({ ...later, state: 'HALTED', nextAction: 'OWNER_DECIDES', halted: 'PARTIAL' })).toMatchObject({ state: 'PARTIALLY_EXECUTED', reason: 'CIRCLE_OPERATION_NOT_INCLUDED', final: true });
+    expect(workflowRunState({ ...later, state: 'CANCELLED', groups: [{ ...group, upgradesAddress: true }] })).toMatchObject({ state: 'PARTIALLY_EXECUTED', reason: 'CIRCLE_OPERATION_NOT_INCLUDED_UPGRADE', final: true });
+    expect(workflowRunState({ ...later, state: 'CANCELLED', groups: [{ ...group, code: 'CIRCLE_OPERATION_INCLUDED_LATE', upgradesAddress: true }] }).reason).toBe('CIRCLE_OPERATION_INCLUDED_LATE_UPGRADE');
+    expect(workflowRunState({ ...later, state: 'CANCELLED', groups: [{ ...group, code: 'CIRCLE_OPERATION_CANCELLED', upgradesAddress: true }] }).reason).toBe('CIRCLE_OPERATION_CANCELLED');
+    expect(workflowRunState({ ...later, state: 'CANCELLED', stepsVisible: false }).reason).toBe('CANCELLED_AFTER_PARTIAL');
+    // The owner's own words, in both languages, for each of them.
+    for (const [code, EN] of Object.entries(CIRCLE_LEFT_OUT)) expect(userFacingError(code), code).toEqual({ EN, PT: portugueseGasCircle[EN] });
+    expect(userFacingError('CIRCLE_OPERATION_NOT_INCLUDED').EN).toMatch(/did not run and can no longer run\. .*its network fee is charged in USDC\.$/);
+    expect(userFacingError('CIRCLE_OPERATION_NOT_INCLUDED').PT).toMatch(/não foram executadas e não podem mais ser\. .*é cobrada em USDC\.$/);
     expect(workflowRunState({ state: 'RUNNING', nextAction: 'OWNER_SIGNS_STEP', halted: null, resumable: false, steps: [{ state: 'RECONCILED' }, { state: 'AWAITING_OWNER' }] }))
       .toMatchObject({ state: 'AWAITING_SIGNATURE', reason: 'NEXT_STEP' });
     // WAITING_FOR_RECONCILIATION is the view's fallback, not proof of a submission: the current group's / step's records decide.

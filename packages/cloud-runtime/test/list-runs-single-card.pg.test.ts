@@ -120,6 +120,30 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: single-card attempts in 
     for (const runId of [running, attention, unanswered, expired, unproven]) expect(await queries.getOwnerWorkflowAttempt(runId, owner)).toEqual(page[runId]);
   });
 
+  it('MASTER-003 P08: an operation the network left out reads with the upgrade that travels with it and what was learned after its group closed, only for its own run', async () => {
+    const t = await schema(32), queries = createRunQueries(t.db, 'default');
+    const leftOut = async (circle: unknown, after?: string) => {
+      const runId = await workflowRun(t.db);
+      await move(t.db, runId, `state = 'RUNNING', mode = 'USER_FUNDED'`);
+      await t.db.query(`INSERT INTO workflow_run_groups (tenant_id, run_id, group_index, namespace, chain, fee_payer, step_from, step_to, strategy, signing, state)
+        VALUES ('default', $1, 0, 'eip155', 'eip155:8453', $2, 0, 0, 'EVM_USER_OPERATION', 'WHEN_DUE', 'PLANNED')`, [runId, owner]);
+      await t.db.query(`UPDATE workflow_run_groups SET state = 'FAILED', code = 'CIRCLE_OPERATION_NOT_INCLUDED', prepared = $2::jsonb, version = version + 1 WHERE run_id = $1`, [runId, JSON.stringify({ circle })]);
+      await move(t.db, runId, `state = 'FAILED', code = 'CIRCLE_OPERATION_NOT_INCLUDED'`);
+      if (after) await t.db.query(`INSERT INTO workflow_run_events (tenant_id, run_id, kind, code, detail) VALUES ('default', $1, 'GROUP_AFTER_CLOSE', $2, '{"group": 0}')`, [runId, after]);
+      return runId;
+    };
+    const upgrade = { upgrade: { delegate: '0x' + '7'.repeat(40) } };
+    const expected = { [await leftOut({})]: 'CIRCLE_OPERATION_NOT_INCLUDED', [await leftOut(upgrade)]: 'CIRCLE_OPERATION_NOT_INCLUDED_UPGRADE', [await leftOut({}, 'CIRCLE_OPERATION_INCLUDED_LATE')]: 'CIRCLE_OPERATION_INCLUDED_LATE',
+      [await leftOut(upgrade, 'CIRCLE_OPERATION_INCLUDED_LATE')]: 'CIRCLE_OPERATION_INCLUDED_LATE_UPGRADE', [await leftOut({}, 'CIRCLE_OPERATION_CANCELLED')]: 'CIRCLE_OPERATION_CANCELLED' };
+    // Another failure keeps its own code, whatever its group carries.
+    const reverted = await workflowRun(t.db);
+    await move(t.db, reverted, `state = 'RUNNING', mode = 'USER_FUNDED'`);
+    await move(t.db, reverted, `state = 'FAILED', code = 'USER_OPERATION_REVERTED'`);
+    const items = (await queries.listRuns(null, 100, { owner })).items;
+    expect(Object.fromEntries(items.map(item => [item.runId, item.errorCode]))).toEqual({ ...expected, [reverted]: 'USER_OPERATION_REVERTED' });
+    for (const item of items) { expect(item).toMatchObject({ status: 'FAILED', attentionRequired: false }); expect(await queries.getOwnerWorkflowAttempt(item.runId, owner)).toEqual(item); }
+  });
+
   it('lists only the owner\'s own one-step Editor runs beside their execution records, projected without claiming evidence or reconciliation', async () => {
     const t = await schema(32);
     const record = await execution(t.db, 'record-1');
