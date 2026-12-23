@@ -18,6 +18,7 @@ import { channelLogger, type ChannelLogSink } from './core/log.ts';
 import { createChannelService } from './core/service.ts';
 import type { ChannelVisualRenderer } from './core/types.ts';
 import { channelLendingMarkets, channelLendingReads } from './lending.ts';
+import { channelYieldReads, channelYieldTools } from './yields.ts';
 import { channelSubscriptions } from './subscriptions.ts';
 import { channelProviders, type ProviderSeams } from './providers.ts';
 import { channelProviderStatus, readChannelDeployment } from './registry.ts';
@@ -25,7 +26,7 @@ import { channelHost, channelRuntime, type ChannelHost } from './runtime.ts';
 import { channelLearning } from './learning-runtime.ts';
 import { channelVisualRenderer } from './visuals.ts';
 import { authoringCatalogPreparer } from '../server/authoring-catalogs.ts';
-import { channelMarketReads, channelRouteToolkit } from './route-discovery.ts';
+import { channelMarketAdmission, channelMarketReads, channelRouteToolkit } from './route-discovery.ts';
 import { copilotMetricsEnabled, persistCopilotBilling, persistCopilotInterpretation, persistCopilotTurn, recordCopilotMetrics } from '../server/copilot-metrics-store.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -57,11 +58,12 @@ export async function handleChannelDispatch(request: Request, options: ChannelOp
   if ('code' in host) return json(503, { ok: false, code: host.code });
   const { store, platform } = channelRuntime(env, core, host, options.runtime);
   const providers = channelProviders(result.deployment, options.seams);
+  const admitted = channelMarketAdmission(env, host, store, now), yieldTools = channelYieldTools(env, admitted);
   // BUILD-ADMIN-001: each channel's service interprets with that channel's Copilot settings scope.
   const interpreterFor = (channel: string) => options.interpreter !== undefined ? options.interpreter
     : channelInterpreter(env, { enabled: core.copilot, live: channelLiveCopilot(env, channel === 'WHATSAPP' ? 'WHATSAPP' : 'TELEGRAM', host),
       billingSurface: channel === 'WHATSAPP' ? 'WHATSAPP' : 'TELEGRAM',
-      toolkit: channelRouteToolkit(env, channel === 'TELEGRAM' ? { lendingMarkets: channelLendingMarkets(env) } : {}), metrics: async record => {
+      toolkit: channelRouteToolkit(env, channel === 'TELEGRAM' ? { lendingMarkets: channelLendingMarkets(env), ...yieldTools ? { market: yieldTools } : {} } : {}), metrics: async record => {
         if (!copilotMetricsEnabled(env, record.mode)) return;
         const at = now();
         await Promise.all([recordCopilotMetrics(() => persistCopilotInterpretation(host, record, at)),
@@ -75,7 +77,7 @@ export async function handleChannelDispatch(request: Request, options: ChannelOp
     },
     previewTimeoutMs: 30_000, /* a 60 s function: the agent turn and the preview must both fit */ agentTurnMs: 20_000, subscriptions: channelSubscriptions(env, host),
     lending: channelLendingReads(env, adapter.channel),
-    market: adapter.channel === 'TELEGRAM' ? channelMarketReads(env, host, store, now) : null,
+    market: adapter.channel === 'TELEGRAM' ? channelMarketReads(env, host, store, now) : null, yields: adapter.channel === 'TELEGRAM' ? channelYieldReads(env, admitted) : null,
     visuals: options.visuals !== undefined ? options.visuals : channelVisualRenderer,
     catalogs: authoringCatalogPreparer(env), learning: channelLearning(env, host, adapter.channel),
     ...options.sleep ? { sleep: options.sleep } : {}, ...options.random ? { random: options.random } : {} })]));

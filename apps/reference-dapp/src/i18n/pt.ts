@@ -8,6 +8,8 @@ import { portugueseSolanaLendingChat } from './pt-solana-lending-chat';
 import { portugueseMarketIntelligenceChat } from './pt-market-intelligence-chat';
 import { portugueseMarketExecution } from './pt-market-execution';
 import { portuguesePortfolioIntelligenceChat } from './pt-portfolio-intelligence-chat';
+import { portuguesePortfolioChat } from './pt-portfolio-chat';
+import { portugueseYieldChat } from './pt-yield-chat';
 import { portugueseMarketMonitoringChat } from './pt-market-monitoring-chat';
 import { portugueseSolanaLendingSurfaces } from './pt-solana-lending-surfaces';
 import { portugueseSolanaLendingDashboard } from './pt-solana-lending-dashboard';
@@ -26,6 +28,9 @@ import { productPortuguese } from './pt-product';
 import { domainPortuguese } from './pt-domain';
 import { portugueseWallets } from './pt-wallets';
 import { portugueseAutomations } from './pt-automations';
+import { portugueseAutomationConditions } from './pt-automation-conditions';
+import { portugueseConditionEditor } from './pt-condition-editor';
+import { portugueseConditionAuthoring } from './pt-condition-authoring';
 import { portugueseDelegation } from './pt-delegation';
 import { portugueseRobinhood } from './pt-robinhood';
 import { portugueseBase } from './pt-base';
@@ -104,6 +109,9 @@ export const portuguese: Readonly<Record<string, string>> = {
   ...portugueseMarketIntelligenceChat,
   ...portugueseMarketExecution,
   ...portuguesePortfolioIntelligenceChat,
+  // BUILD-FLOFI-DEFI-INTELLIGENCE-001: portfolio answers in the chat (new keys), first so every existing translation of a shared word still wins.
+  ...portuguesePortfolioChat,
+  ...portugueseYieldChat,
   ...portugueseMarketMonitoringChat,
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend / Jupiter Lend (new keys only), first so every existing translation of a shared word still wins.
   ...portugueseSolanaLendingExec,
@@ -153,6 +161,9 @@ export const portuguese: Readonly<Record<string, string>> = {
   ...portugueseUniversalBridge,
   ...portugueseBuyBitcoin,
   ...portugueseAutomations,
+  ...portugueseAutomationConditions,
+  ...portugueseConditionEditor,
+  ...portugueseConditionAuthoring,
   ...portugueseRobinhood,
   ...portugueseBase,
   ...portugueseSolanaComposition,
@@ -202,7 +213,6 @@ export const portuguese: Readonly<Record<string, string>> = {
   'Paste or type the destination wallet address': 'Cole ou digite o endereço da carteira de destino',
   'Enter a valid recipient address for this network.': 'Digite um endereço de destino válido para esta rede.',
   'Enter the recipient address.': 'Digite o endereço de destino.',
-  "Recipient: the address in the card's To field, bound at Review. Only the reviewed amount moves; the network fee is paid in ETH.": 'Destinatário: o endereço no campo Para do cartão, definido na Review. Só o valor revisto é movido; a taxa de rede é paga em ETH.',
   'Send {0} to your wallet': 'Enviar {0} para a sua carteira', 'Send {0} to {1}': 'Enviar {0} para {1}', 'Wallet send': 'Envio pela carteira',
   'Sending to the same wallet returns the funds; only the network fee is spent.': 'Enviar para a mesma carteira devolve os fundos; só a taxa de rede é gasta.',
   'Source amount (ETH)': 'Valor de origem (ETH)',

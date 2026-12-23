@@ -101,9 +101,10 @@ describe('BUILD-TELEGRAM-PUBLIC-001 public Telegram access (PostgreSQL, Bot API 
     let modelCalls = 0;
     const interpreter: ChannelInterpreter = async () => { modelCalls += 1; return { ok: false, code: 'COPILOT_NOT_CONFIGURED' }; };
     const d = deployment({ FLOFI_CHANNEL_COPILOT: 'enabled', FLOFI_CHANNEL_MODEL_BUDGET_HOURLY: '1', FLOFI_CHANNEL_MODEL_BUDGET_DAILY: '1' }, interpreter);
-    await d.say('I would like to earn some yield on my stablecoins', STRANGER);
+    // Not one of the questions FloFi answers by itself (where stablecoins earn is, since BUILD-FLOFI-DEFI-INTELLIGENCE-001).
+    await d.say('please make a plan for all of my savings', STRANGER);
     expect(modelCalls).toBe(1);
-    await d.say('I would like to earn some yield on my stablecoins', SECOND_STRANGER);
+    await d.say('please make a plan for all of my savings', SECOND_STRANGER);
     expect(modelCalls).toBe(1);
     expect(d.to(SECOND_STRANGER).at(-1)).toMatch(/handling too many requests/);
     await d.say(`supply 100 USDC to Aave on Base Sepolia beneficiary ${STRANGER_WALLET}`, SECOND_STRANGER);

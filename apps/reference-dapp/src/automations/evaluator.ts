@@ -18,6 +18,12 @@
  * fresh within that source's own maximum age; the trigger step, its crossing, cooldown and deduplication are the same as for every price rule.
  * A due recurring buy (or a crossing) whose swap needs its network's official catalog waits when that catalog cannot be read: it is retried, never
  * marked stale and never proposed from an incomplete registration.
+ *
+ * BUILD-FLOFI-DEFI-INTELLIGENCE-001: a PRICE_TRIGGER with an `expression` reads every comparison once in phase 1, for one instant (`deps.conditions`), and decides
+ * under the lock with the same trigger step, attention, limits and occurrence as a price rule. Its truth has three values. CONDITION_UNKNOWN (a reading is missing,
+ * failed or too old, and the rest does not settle it) changes no trigger state: it never fires, rearms or uses up a crossing. The clocks of "at every check for N
+ * minutes" live in `trigger_state`, stamped with the rule's version: a pause, an edit or a rebind starts them again. A stored expression this version cannot read is
+ * CONDITION_UNSUPPORTED: nothing is read, nothing changes, and it is looked at again at its next check.
  */
 import { routeStrategyLabel } from './labels.ts';
 import { spendOf } from './assets.ts';
@@ -27,13 +33,16 @@ import type { AutomationLogger } from './log.ts';
 import { observationFresh, type PriceObservation, type PriceResult, type PriceSource } from './price-source.ts';
 import { tokenObservationFresh, type TokenObservation, type TokenPriceResult, type TokenPriceSource } from './market-source.ts';
 import { dueAt, latestSlotAtOrBefore, nextPriceCheck, periodStart, type Schedule } from './schedule.ts';
-import type { Attention, AutomationStore, EvaluationCommit, EvaluationReads, EvaluationResult, NewEvaluation, NewOccurrence, RuleRecord } from './store.ts';
-import { marketTokenKey, stepTrigger, validTriggerState, INITIAL_TRIGGER_STATE, type TriggerState } from './trigger.ts';
+import { evaluateExpression, expressionEvidence, hasSustained, parseExpression, predicatesOf, sustainedBefore, sustainedClocks, sustainedFresh, sustainedUnproven, sustainState, type ConditionObserver, type Expression, type Predicate, type Reading } from './expression.ts';
+import type { Attention, AutomationStore, EvaluationCommit, EvaluationReads, EvaluationResult, NewEvaluation, NewOccurrence, Owner, RuleRecord } from './store.ts';
+import { marketTokenKey, stepMet, stepTrigger, validTriggerState, INITIAL_TRIGGER_STATE, type TriggerState } from './trigger.ts';
 
 export type EvaluatorDeps = { readonly store: AutomationStore; readonly price: PriceSource; readonly log: AutomationLogger; readonly now: () => Date;
   readonly newId: (prefix: 'occ') => string;
   /** CG-008: CoinGecko observations by network and address (absent or null: a token rule observes nothing, PRICE_SOURCE_OFF). */
-  readonly tokens?: TokenPriceSource | null };
+  readonly tokens?: TokenPriceSource | null;
+  /** The readings of condition expressions (absent or null: every comparison is unknown, CONDITION_SOURCE_OFF). */
+  readonly conditions?: ConditionObserver | null };
 type Observed = PriceResult | TokenPriceResult;
 /** CG-008: the key of a watched token in a watch's observations (an asset of the price source keeps its symbol). */
 const tokenKey = (mint: string) => `token:${mint}`;
@@ -145,20 +154,51 @@ async function priced(deps: EvaluatorDeps, rule: RuleRecord, reads: EvaluationRe
     if (changed) evaluations.push({ at: now, outcome: failure ?? step.outcome, triggerKey: null, occurrenceId: null, observation: view, detail: failure ? { code: failure } : null });
     return { ...base, lastOutcome: failure ?? step.outcome, evaluations };
   }
-  const triggerKey = step.triggerKey!, attention = await attentionOf(rule, reads);
-  if (attention) {
-    evaluations.push({ at: now, outcome: attention, triggerKey, occurrenceId: null, observation: view, detail: null });
-    return { ...base, lastOutcome: attention, attention, evaluations };
-  }
+  return crossed(deps, rule, reads, now, step.triggerKey!, base, view, null);
+}
+/** A crossing, whatever condition it belongs to: one proposal, unless a binding check or a limit consumes it. `view` is what was observed, `detail` what else history keeps. */
+async function crossed(deps: EvaluatorDeps, rule: RuleRecord, reads: EvaluationReads, now: Date, triggerKey: string, base: Omit<EvaluationCommit, 'lastOutcome' | 'evaluations'>,
+  view: Readonly<Record<string, unknown>> | null, detail: Readonly<Record<string, unknown>> | null): Promise<EvaluationCommit> {
+  const evaluated = (outcome: string, occurrenceId: string | null, more: Readonly<Record<string, unknown>> | null): readonly NewEvaluation[] =>
+    [{ at: now, outcome, triggerKey, occurrenceId, observation: view, detail: detail || more ? { ...detail, ...more } : null }];
+  const attention = await attentionOf(rule, reads);
+  if (attention) return { ...base, lastOutcome: attention, attention, evaluations: evaluated(attention, null, null) };
   const violation = await limitViolation(rule, reads, now);
-  if (violation) {
-    evaluations.push({ at: now, outcome: 'LIMIT_BLOCKED', triggerKey, occurrenceId: null, observation: view, detail: { code: violation } });
-    return { ...base, lastOutcome: 'LIMIT_BLOCKED', evaluations };
-  }
+  if (violation) return { ...base, lastOutcome: 'LIMIT_BLOCKED', evaluations: evaluated('LIMIT_BLOCKED', null, { code: violation }) };
   const occurrence = occurrenceOf(deps, rule, 'PRICE', triggerKey, now.getTime(), now.getTime() + OCCURRENCE_TTL.priceMs, view);
-  evaluations.push({ at: now, outcome: 'TRIGGERED', triggerKey, occurrenceId: occurrence.occurrenceId, observation: view,
-    detail: { action: routeStrategyLabel(singleStrategy(occurrence.strategy)) } });
-  return { ...base, lastOutcome: 'TRIGGERED', occurrence, evaluations };
+  return { ...base, lastOutcome: 'TRIGGERED', occurrence, evaluations: evaluated('TRIGGERED', occurrence.occurrenceId, { action: routeStrategyLabel(singleStrategy(occurrence.strategy)) }) };
+}
+/** Every comparison read once for `now`. Without an observer, or if one breaks its promise not to throw, each is a coded failure: unknown, never false. */
+export async function readConditions(observer: ConditionObserver | null | undefined, owner: Owner, predicates: readonly Predicate[], now: Date): Promise<ReadonlyMap<string, Reading>> {
+  const none = (code: string) => new Map(predicates.map(p => [p.id, { ok: false, code } as const]));
+  return observer ? observer.observe({ owner, predicates, now }).catch(() => none('READING_FAILED')) : none('CONDITION_SOURCE_OFF');
+}
+/** How often a rule whose stored condition cannot be read is looked at again when it does not say itself. */
+const UNREADABLE_CHECK_MINUTES = 60;
+type Conditions = { readonly expression: Expression; readonly readings: ReadonlyMap<string, Reading>; /** False: the official catalog of the action's swap could not be read now. */ readonly catalog: boolean };
+/** An expression rule: its truth from the readings of phase 1, one trigger step, then the same crossing as a price rule. */
+async function expressed(deps: EvaluatorDeps, rule: RuleRecord, reads: EvaluationReads, now: Date, conditions: Conditions | null): Promise<EvaluationCommit> {
+  if (!conditions) {
+    const every = rule.definition.expression?.checkEveryMinutes, minutes = Number.isInteger(every) && every! >= 5 && every! <= 1_440 ? every! : UNREADABLE_CHECK_MINUTES;
+    return { nextEvaluationAt: new Date(nextPriceCheck(now.getTime(), minutes)), lastOutcome: 'CONDITION_UNSUPPORTED',
+      evaluations: rule.lastOutcome === 'CONDITION_UNSUPPORTED' ? [] : [{ at: now, outcome: 'CONDITION_UNSUPPORTED', triggerKey: null, occurrenceId: null, observation: null, detail: null }] };
+  }
+  const { expression, readings } = conditions, { clocks: stored, ...prior }: TriggerState = validTriggerState(rule.triggerState) ? rule.triggerState : INITIAL_TRIGGER_STATE;
+  // A rule that already decided something but has no clock of this version (its owner renamed or rebound it) was not seen false: its sustained parts are unknown until
+  // they complete, so a change that is not about the condition never makes a crossing, however many checks in between could not read it. A rule about to arm starts
+  // watching now, except a part whose time was complete before a pause or an edit: that one is not a new crossing until it is seen false.
+  const evaluation = evaluateExpression(expression, readings, { now: now.getTime(), timezone: rule.timezone, clocks: sustainedClocks(stored, rule.version),
+    unproven: sustainedUnproven(stored, rule.version, prior.armed !== null || sustainedBefore(stored, expression)), ...(ids => ids ? { fresh: ids } : {})(sustainedFresh(stored, rule.version)) });
+  const evidence = expressionEvidence(expression, evaluation, readings, now), detail = { nodes: evaluation.nodes };
+  const step = stepMet(evaluation.truth === 'UNKNOWN' ? null : evaluation.truth === 'TRUE', prior, now.getTime(), rule.definition.limits.cooldownMinutes * 60_000);
+  // A crossing whose swap cannot be prepared from the official catalog now is not used: the trigger state stays, and only the clocks move on.
+  const blocked = step.outcome === 'TRIGGERED' && !conditions.catalog, unknown = evidence.leaves.find(leaf => leaf.truth === 'UNKNOWN' && leaf.code !== null)?.code;
+  const outcome = step.met === null ? 'CONDITION_UNKNOWN' : blocked ? 'ASSET_CATALOG_UNAVAILABLE' : step.outcome;
+  const base = { nextEvaluationAt: new Date(nextPriceCheck(now.getTime(), expression.checkEveryMinutes)), lastObservation: evidence,
+    triggerState: { ...blocked ? prior : step.state, ...hasSustained(expression) ? { clocks: sustainState(rule.version, evaluation) } : {} } };
+  if (outcome === 'TRIGGERED') return crossed(deps, rule, reads, now, step.triggerKey!, base, evidence, detail);
+  return { ...base, lastOutcome: outcome, evaluations: rule.lastOutcome === outcome ? []
+    : [{ at: now, outcome, triggerKey: null, occurrenceId: null, observation: evidence, detail: { ...detail, ...outcome === 'CONDITION_UNKNOWN' && unknown ? { code: unknown } : {} } }] };
 }
 
 export type EvaluationReport = EvaluationResult | { readonly kind: 'FAILED'; readonly code: string };
@@ -181,17 +221,23 @@ export async function evaluateRule(deps: EvaluatorDeps, ruleId: string): Promise
     const tokens = rule.definition.watch?.tokens ?? [], read = tokens.length && deps.tokens ? await deps.tokens.observe(tokens, now) : null;
     for (const token of tokens) watch.set(tokenKey(marketTokenKey(token)), read?.get(marketTokenKey(token)) ?? { ok: false, code: 'PRICE_SOURCE_OFF' });
   }
+  // An expression reads every comparison once, all for this instant. A stored one this version cannot read is never evaluated.
+  const expression = rule.kind === 'PRICE_TRIGGER' && !condition ? parseExpression(rule.definition.expression) : null;
+  const predicates = expression ? predicatesOf(expression.root) : [], conditions: Conditions | null = expression && { expression, catalog: await prepareBoundCatalog(rule.binding?.strategy ?? null),
+    readings: await readConditions(deps.conditions, rule.owner, predicates, now) };
   // A temporary catalog failure cannot consume a crossing or prepare an action from a stale registration.
   if (price?.ok && rule.binding && condition?.asset === 'TOKEN' && !await prepareTokenCatalog(condition.token))
     price = { ok: false, code: 'ASSET_CATALOG_UNAVAILABLE' };
   const catalog = rule.kind !== 'SCHEDULED_DCA' || !due || await prepareBoundCatalog(rule.binding?.strategy ?? null);
   // Phase 2: the locked decision and its atomic commit.
-  const result = await deps.store.evaluate(ruleId, now, async (locked, reads) => locked.kind === 'PRICE_TRIGGER' ? priced(deps, locked, reads, now, price)
+  const result = await deps.store.evaluate(ruleId, now, async (locked, reads) => locked.kind === 'PRICE_TRIGGER' ? locked.definition.condition ? priced(deps, locked, reads, now, price) : expressed(deps, locked, reads, now, conditions)
     : scheduled(deps, locked, reads, now, watch, catalog), rule.version);
   const duration_ms = Math.round(performance.now() - started);
   if (result.kind === 'SKIPPED') { deps.log.info('automation.evaluated', { rule: ruleId, outcome: `SKIPPED_${result.reason}`, duration_ms }); return result; }
   deps.log.info('automation.evaluated', { rule: ruleId, kind: rule.kind, outcome: result.rule.lastOutcome, duration_ms, duplicate: result.duplicate,
-    ...price?.ok ? { source: price.observation.source.toLowerCase(), evidence: price.observation.evidence } : price ? { code: price.code } : {} });
+    ...price?.ok ? { source: price.observation.source.toLowerCase(), evidence: price.observation.evidence } : price ? { code: price.code } : {},
+    // Counts and the first closed code only: which asset, market or wallet figure was read never reaches a log.
+    ...conditions ? { predicates: predicates.length, unread: predicates.filter(p => !conditions.readings.get(p.id)?.ok).length, code: predicates.flatMap(p => { const r = conditions.readings.get(p.id); return r && !r.ok ? [r.code] : []; })[0] } : {} });
   if (result.occurrence) {
     deps.log.info('automation.trigger_matched', { rule: ruleId, kind: result.occurrence.kind, occurrence: result.occurrence.occurrenceId });
     deps.log.info('automation.occurrence_created', { rule: ruleId, occurrence: result.occurrence.occurrenceId, state: result.occurrence.state });

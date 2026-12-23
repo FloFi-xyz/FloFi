@@ -36,6 +36,21 @@ describe('read-only DeFi positions', () => {
     expect(JSON.stringify(result)).not.toContain(reserve.aToken);
   });
 
+  it('states each Aave row\'s own APY in percent, the oracle\'s price beside it and the account\'s loan-to-value, and none of them when they were not read', () => {
+    const rated = { ...reserve, price: '99985000', supplyApyPercent: 4.1234, borrowApyPercent: 0.0001, complete: true };
+    const [supply, debt] = aavePositions(market([rated]), unvalued).positions;
+    expect([supply!.apyPercent, debt!.apyPercent]).toEqual(['4.1234', '0.0001']);
+    expect([supply!.assets[0]!.oraclePriceUsd, debt!.assets[0]!.oraclePriceUsd]).toEqual(['0.99985', '0.99985']);
+    // Debt 3 over collateral 2, as the pool counts them: 150%, rounded up.
+    expect(aavePositions(market([rated]), unvalued).risk).toEqual({ healthFactor: '1100000000000000000', liquidationThresholdBps: '8500', ltvBps: 15_000 });
+    expect(aavePositions(market([{ ...rated, price: '2500000000000' }]), unvalued).positions[0]!.assets[0]!.oraclePriceUsd).toBe('25000');
+    // A failed reserve read leaves zeros that are neither a rate nor a price; a real zero rate is one.
+    const unread = aavePositions(market([{ ...rated, price: '0', supplyApyPercent: 0, complete: false }]), unvalued).positions[0]!;
+    expect(unread.apyPercent).toBeNull();
+    expect(unread.assets[0]).not.toHaveProperty('oraclePriceUsd');
+    expect(aavePositions(market([{ ...rated, supplyApyPercent: 0 }]), unvalued).positions[0]!.apyPercent).toBe('0');
+  });
+
   it('reports missing and mismatched reserve data as partial or unavailable, rather than empty', () => {
     const unknown = { ...reserve, verified: false };
     expect(aavePositions(market([reserve], [OTHER]), unvalued).status).toBe('PARTIAL');
@@ -175,7 +190,8 @@ function tokenAccount(owner: string, delegate = false) {
   data[108] = 1;
   return raw(ORCA.programs.token2022, data);
 }
-function orcaFixture(options: { fail?: 'all' | 'one'; empty?: boolean; transferred?: boolean; oldSlot?: boolean; ata?: string; delegate?: boolean } = {}): SolanaRpc {
+function orcaFixture(options: { fail?: 'all' | 'one'; empty?: boolean; transferred?: boolean; oldSlot?: boolean; ata?: string; delegate?: boolean;
+  /** The position is in another Whirlpool, with or without anything left in it. */ otherPool?: 'held' | 'emptied' } = {}): SolanaRpc {
   const ATA = options.ata ?? LEGACY_ATA;
   return async (method, params) => {
     if (method === 'getGenesisHash') return ORCA.genesisHash;
@@ -188,12 +204,12 @@ function orcaFixture(options: { fail?: 'all' | 'one'; empty?: boolean; transferr
       expect(params).toEqual([[ORCA.pool.address, ATA, orcaPositionAddress(MINT)], { encoding: 'base64', commitment: 'confirmed', minContextSlot: 10 }]);
       const data = new Uint8Array(216), view = new DataView(data.buffer);
       data.set(Buffer.from(ORCA.positionDiscriminator, 'hex'), 0);
-      data.set(publicKeyBytes(ORCA.pool.address), 8);
+      data.set(publicKeyBytes(options.otherPool ? solanaKey(8) : ORCA.pool.address), 8);
       data.set(publicKeyBytes(MINT), 40);
-      view.setBigUint64(72, 1_000_000_000n, true);
+      view.setBigUint64(72, options.otherPool === 'emptied' ? 0n : 1_000_000_000n, true);
       view.setInt32(88, -39104, true);
       view.setInt32(92, -36992, true);
-      view.setBigUint64(112, 123n, true);
+      view.setBigUint64(112, options.otherPool === 'emptied' ? 0n : 123n, true);
       return { context: { slot: options.oldSlot ? 9 : 11 }, value: [
         raw(ORCA.programs.whirlpool, encodeMockedWhirlpool(ORCA.whirlpoolsConfig, { pool: ORCA.pool, feeRate: ORCA.feeTier })),
         tokenAccount(options.transferred ? SOL_OTHER : SOL_OWNER, options.delegate), raw(ORCA.programs.whirlpool, data),
@@ -221,6 +237,11 @@ describe('Orca direct standalone position discovery', () => {
       { address: ORCA.token0.mint, recordedOwedUnits: '123' }, { address: ORCA.token1.mint },
     ] }] });
     expect(result.positions[0]!.assets.every(asset => asset.units !== null && BigInt(asset.units) > 0n)).toBe(true);
+  });
+  it('BUILD-FLOFI-DEFI-INTELLIGENCE-001: a position in a Whirlpool this scan does not value makes it PARTIAL, never complete without it', async () => {
+    expect(await scan(orcaFixture({ otherPool: 'held' }))).toMatchObject({ status: 'PARTIAL', positions: [] });
+    // One with nothing left in it is not a gap.
+    expect(await scan(orcaFixture({ otherPool: 'emptied' }))).toMatchObject({ status: 'COMPLETE', positions: [] });
   });
   it('distinguishes empty, partial, and unavailable and never shows a position transferred to someone else', async () => {
     expect(await scan(orcaFixture({ empty: true }))).toMatchObject({ status: 'COMPLETE', positions: [] });
@@ -292,5 +313,40 @@ describe('Orca positions on the MOCKED mainnet loopback harness', () => {
     expect([...urls]).toEqual([ORCA_MAINNET_HARNESS_RPC]);
     // A lending flow switched off by the deployment is configuration, not a failed read: the complete Orca scan keeps its 30 s cache.
     expect(positionScanCache.get(`solana:${owner}`)!.expires - Date.now()).toBeGreaterThan(20_000);
+  });
+});
+
+describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: a deployment gate that could not answer', () => {
+  afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+  const scans = async (address: string, answer: unknown, status = 200) => {
+    for (const key of ['FLOFI_RUNTIME', 'DATABASE_URL', 'VERCEL', 'RAILWAY_PROJECT_ID', 'RAILWAY_ENVIRONMENT_ID', 'FLOFI_DEPLOYMENT', 'GRYLOO_ORCA_MAINNET_HARNESS']) vi.stubEnv(key, undefined);
+    vi.stubEnv('API_BASE_URL', 'http://127.0.0.1:9');
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(answer, { status })));
+    return (await readWalletPositions(address.startsWith('0x') ? { namespace: 'eip155', address } : { namespace: 'solana', address }))
+      .filter(scan => scan.protocol === 'Uniswap V3' || scan.protocol === 'Orca Whirlpools').map(scan => scan.status);
+  };
+  it('is an unavailable scan, never a protocol this deployment switched off', async () => {
+    const down = [{ ok: false, code: 'SERVICE_BROKEN' }, 500] as const;
+    expect(await scans('0x' + 'a1'.repeat(20), ...down)).toEqual(Array(4).fill('UNAVAILABLE'));
+    expect(await scans(solanaKey(31), ...down)).toEqual(['UNAVAILABLE']);
+    expect(await scans('0x' + 'a2'.repeat(20), { ok: true, value: 'off' })).toEqual(Array(4).fill('NETWORK_UNAVAILABLE'));
+    expect(await scans(solanaKey(32), { ok: true, value: 'off' })).toEqual(['NETWORK_UNAVAILABLE']);
+  });
+  it('one protocol that hangs costs a caller with less time only itself, in a scan it started or in one it joined, and a scan it started gives its slot back', async () => {
+    for (const key of ['FLOFI_RUNTIME', 'DATABASE_URL', 'VERCEL', 'RAILWAY_PROJECT_ID', 'RAILWAY_ENVIRONMENT_ID', 'FLOFI_DEPLOYMENT']) vi.stubEnv(key, undefined);
+    vi.stubEnv('API_BASE_URL', 'http://127.0.0.1:9');
+    // Ethereum's gate never answers until told to; the other networks say at once that they are off.
+    const waiting: ((response: Response) => void)[] = [], off = () => Response.json({ ok: true, value: 'off' });
+    vi.stubGlobal('fetch', vi.fn((url: string | URL) => String(url).includes('/ethereum-') ? new Promise<Response>(resolve => { waiting.push(resolve); }) : Promise.resolve(off())));
+    const wallet = (digit: string) => ({ namespace: 'eip155' as const, address: '0x' + digit.repeat(40) }), uniswap = async (read: ReturnType<typeof readWalletPositions>) =>
+      (await read).filter(scan => scan.protocol === 'Uniswap V3').map(scan => [scan.network, scan.status]);
+    const answered = ['Base', 'Arbitrum One', 'Robinhood Chain'].map(network => [network, 'NETWORK_UNAVAILABLE']), cut = [['Ethereum', 'UNAVAILABLE'], ...answered];
+    // Three scans, two slots: the third would be refused if a scan kept its slot past the time it was given.
+    for (const digit of ['b', 'c', 'd']) expect(await uniswap(readWalletPositions(wallet(digit), { budgetMs: 150 }))).toEqual(cut);
+    const whole = readWalletPositions(wallet('e'));
+    expect(await uniswap(readWalletPositions(wallet('e'), { budgetMs: 150 }))).toEqual(cut);
+    // The scan it joined went on for the surface that started it.
+    for (const answer of waiting) answer(off());
+    expect(await uniswap(whole)).toEqual([['Ethereum', 'NETWORK_UNAVAILABLE'], ...answered]);
   });
 });

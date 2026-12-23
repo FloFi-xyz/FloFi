@@ -5,7 +5,7 @@
  * an approval link, a token, a signature or a secret. Anything else is dropped before it reaches the sink.
  *
  * Events: automation.evaluated, automation.trigger_matched, automation.condition_not_met (on state changes only),
- * automation.occurrence_created, automation.approval_requested, automation.notification_attempted, automation.paused,
+ * automation.occurrence_created, automation.approval_requested, automation.open_refused, automation.notification_attempted, automation.paused,
  * automation.resumed, automation.archived, automation.expired, automation.dispatch, automation.*_failed.
  */
 type Fields = Readonly<Record<string, string | number | boolean | null | undefined>>;
@@ -13,7 +13,9 @@ export type AutomationLogSink = { readonly info: (event: string, fields?: Fields
 export type AutomationLogger = AutomationLogSink;
 
 const ALLOWED = new Set(['rule', 'occurrence', 'handoff', 'kind', 'outcome', 'code', 'count', 'missed', 'duration_ms', 'channel', 'status', 'source', 'evidence', 'asset',
-  'state', 'enqueued', 'processed', 'expired', 'synced', 'truncated', 'delivery', 'duplicate', 'version']);
+  'state', 'enqueued', 'processed', 'expired', 'synced', 'truncated', 'delivery', 'duplicate', 'version',
+  // BUILD-FLOFI-DEFI-INTELLIGENCE-001: how many comparisons an expression has and how many were not read. Never which, and never a figure.
+  'predicates', 'unread']);
 const SAFE_STRING = /^(?:[A-Z][A-Z0-9_]{1,80}|aut_[a-z2-7]{26}|occ_[a-z2-7]{26}|apr_[a-z2-7]{26}|[a-z]{2,16})$/;
 function clean(fields: Fields = {}): Record<string, string | number | boolean | null> {
   const out: Record<string, string | number | boolean | null> = {};

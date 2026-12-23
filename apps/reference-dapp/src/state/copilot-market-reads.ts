@@ -4,12 +4,16 @@
  * up to four exact assets, through the read-only server actions (`app/market-intelligence-action.ts`). Nothing is signed or sent; a read that fails
  * or does not answer within MARKET_READ_TIMEOUT_MS keeps its closed code, so FloFi says what it could not read (never an estimate, never zero).
  * CG-006: also the connected wallet's Portfolio Intelligence (`app/portfolio-intelligence-action.ts`), kept only for the owner it was asked for.
+ * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A04): and the person's portfolio snapshot (`portfolioReader`), read only when a message asks about their own funds.
  */
 import { SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
 import { discoveryAsks, MAX_COMPARED, marketAskKey, type CopilotMarketFacts, type CopilotMarketRead, type MarketDiscoveryAsk, type MarketDiscoveryView,
   type MarketResearchView } from '../domain/market-intelligence-chat';
 import { portfolioKey, type PortfolioView } from '../domain/portfolio-intelligence-chat';
 import { marketAssetFrom } from '../domain/market-asset';
+import type { PortfolioReadResult } from '../domain/copilot-conversation';
+import { portfolioRequest } from '../domain/portfolio-request';
+import type { WebPortfolioRequest, WebPortfolioResult } from '../domain/portfolio-snapshot';
 
 type Result = { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly code: string };
 export type MarketReadActions = { readonly discover: (ask: MarketDiscoveryAsk) => Promise<Result>; readonly research: (address: string, chain?: string, days?: number) => Promise<Result>;
@@ -64,5 +68,43 @@ export function marketReader(actions: MarketReadActions, timeoutMs = MARKET_READ
     }));
     return { ...base, research: [...(base.research ?? []).filter(other => !items.some(item => item.address === other.address
       && (item.chain ?? SOLANA_MAINNET_CHAIN) === (other.chain ?? SOLANA_MAINNET_CHAIN))), ...items] };
+  };
+}
+
+/** The wallets connected on the page now, and whether one it remembers is still coming back. */
+export type PortfolioWallets = { readonly evm: string | null; readonly solana: string | null; readonly restoring: boolean };
+/** The Bitcoin address the account proved, with what proves it, and how many others it has. */
+export type PortfolioBitcoin = { readonly address: string | null; readonly session: string | null; readonly others: number };
+/** The longest a question waits for the wallets the page is restoring: a little over the app's own bound for them (`WALLET_RESTORE_TIMEOUT_MS`), after which it shows none either. */
+export const WALLETS_WAIT_MS = 3_000;
+const WAIT_STEP_MS = 100, BITCOIN_WAIT_MS = 2_500;
+/**
+ * Waits while the page is still restoring the person's wallets, so a question asked as the page opens is not told to connect one that is about to be there. One of these serves one
+ * message: however many of its steps wait, they share the one bound.
+ */
+export function walletsWait(wallets: () => PortfolioWallets, maxMs = WALLETS_WAIT_MS): () => Promise<void> {
+  let waited = 0;
+  return async () => { while (waited < maxMs && wallets().restoring) { waited += WAIT_STEP_MS; await new Promise(resolve => setTimeout(resolve, WAIT_STEP_MS)); } };
+}
+const sameWallets = (a: PortfolioWallets, b: PortfolioWallets) => a.evm?.toLowerCase() === b.evm?.toLowerCase() && a.solana === b.solana;
+/**
+ * One read of the person's portfolio for one message, for the wallets connected when it is answered: an answer about wallets that changed while it was read belongs to nobody on the
+ * page, so it is read once more and otherwise not shown; one read for an account that is no longer signed in is never shown. The Bitcoin address waits a moment at most: without it
+ * the report says it is not there. `settled`: the wait this message already has (`walletsWait`).
+ */
+export function portfolioReader(deps: { readonly wallets: () => PortfolioWallets; readonly load: (request: WebPortfolioRequest) => Promise<WebPortfolioResult>; readonly bitcoin?: (() => Promise<PortfolioBitcoin | null>) | undefined;
+  readonly settled?: (() => Promise<void>) | undefined; readonly account?: (() => string | null) | undefined }) {
+  return async (): Promise<PortfolioReadResult> => {
+    const account = deps.account?.() ?? null;
+    await (deps.settled ?? walletsWait(deps.wallets))();
+    const bitcoin = await Promise.race([deps.bitcoin?.().catch(() => null) ?? null, new Promise<null>(resolve => setTimeout(() => resolve(null), BITCOIN_WAIT_MS))]);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const asked = deps.wallets(), result = await deps.load(portfolioRequest(asked, bitcoin))
+        .catch((): WebPortfolioResult => ({ ok: false, code: 'PORTFOLIO_UNAVAILABLE' }));
+      if ((deps.account?.() ?? null) !== account) break;
+      if (!sameWallets(asked, deps.wallets())) continue;
+      return result.ok ? { ok: true, report: { snapshot: result.snapshot, omittedWallets: result.omittedWallets + (bitcoin?.others ?? 0), bitcoin: result.bitcoin } } : result;
+    }
+    return { ok: false, code: 'PORTFOLIO_WALLETS_CHANGED' };
   };
 }

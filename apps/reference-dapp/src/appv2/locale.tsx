@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { LocaleExtension } from '../i18n/locale';
 import { portuguese } from '../i18n/pt';
 import { portugueseAppV2 } from '../i18n/pt-appv2';
+import { portuguesePortfolioPage } from '../i18n/pt-portfolio-page';
 import { catalogTranslator } from '../i18n/translate';
 
 /**
@@ -12,7 +13,7 @@ import { catalogTranslator } from '../i18n/translate';
  * V2 (`/app`) and the approved `/login` presentation use it: every other page translates with the product catalog alone, so no V2 label or
  * template changes a legacy page.
  */
-export const appV2Catalog: Readonly<Record<string, string>> = Object.freeze({ ...portugueseAppV2, ...portuguese });
+export const appV2Catalog: Readonly<Record<string, string>> = Object.freeze({ ...portugueseAppV2, ...portuguesePortfolioPage, ...portuguese });
 export const translateV2 = catalogTranslator(appV2Catalog);
 export function AppV2Locale({ children }: { children: ReactNode }) {
   return <LocaleExtension translateWith={translateV2}>{children}</LocaleExtension>;

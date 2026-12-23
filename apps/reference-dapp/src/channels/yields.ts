@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/**
+ * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (B03): the yield markets of a Telegram conversation (HTTP/dispatch wiring only, not Channel Core), so "where can I earn on USDC?" is answered there with the
+ * figures the web chat shows:
+ *
+ *   reads   the ONE yield service (`server/yield-service.ts`), asked through the chat's own closed read (`answerYieldRead`) and checked as the browser checks it (`state/copilot-yield-reads.ts`)
+ *   tools   the same three read-only tools the web agent has (`server/copilot-yield-tools.ts`), whose answers are written as plain lines here
+ *   limits  this conversation's market reads, then every Telegram conversation's together, then the deployment's: the budgets of its other market reads (`channels/route-discovery.ts`)
+ *
+ * Public market data: no owner, wallet or position is known here. What a person's own assets could earn is compared in Channel Core, under the grant that reads their portfolio, and is never asked
+ * of this module. Nothing here simulates, signs or sends. WhatsApp is not offered yields.
+ */
+import { answerYieldRead } from '../domain/yield-chat.ts';
+import type { YieldReadPort } from '../domain/yield-market.ts';
+import type { CopilotExtraTools } from '../platform/copilot-tools.ts';
+import { copilotToolsEnabled } from '../platform/copilot-tools.ts';
+import { copilotYieldTools } from '../server/copilot-yield-tools.ts';
+import { yieldService } from '../server/yield-service.ts';
+import { yieldReader } from '../state/copilot-yield-reads.ts';
+import type { ChannelYieldRead } from './core/conversation.ts';
+import { textSafe } from './core/delivery.ts';
+
+type Env = Readonly<Record<string, string | undefined>>;
+type Port = Pick<YieldReadPort, 'markets' | 'byId' | 'history'>;
+/** Whether one more market read may be made; `conversationId` is absent for a tool, whose turn is already bounded by the conversation's model allowance. */
+export type ChannelAdmission = (conversationId?: string) => Promise<boolean>;
+
+/** The conversation's yield reads. */
+export function channelYieldReads(env: Env, admitted: ChannelAdmission, port: Port = yieldService(env)): (conversationId: string) => ChannelYieldRead {
+  return conversationId => yieldReader(async read => await admitted(conversationId) ? { ok: true, value: await answerYieldRead(port, read) } : { ok: false, code: 'YIELD_REQUEST_LIMITED' });
+}
+/** The yield tools of the channel's agent, or null where the operator turned tools off. A line the delivery guard would refuse is left out of the card, so one name never silences the answer. */
+export function channelYieldTools(env: Env, admitted: ChannelAdmission, port: Port = yieldService(env)): CopilotExtraTools | null {
+  if (!copilotToolsEnabled(env)) return null;
+  const tools = copilotYieldTools({ port, place: 'TELEGRAM', admit: () => admitted() });
+  return { definitions: tools.definitions, run: async (name, raw, context) => { const result = await tools.run(name, raw, context); return result.yields ? { ...result, yields: { ...result.yields, text: result.yields.text.split('\n').filter(textSafe).join('\n') } } : result; } };
+}

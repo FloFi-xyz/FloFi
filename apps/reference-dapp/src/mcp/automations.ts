@@ -13,7 +13,8 @@
  */
 import { EXECUTION_ROUTES } from '../automations/assets.ts';
 import { AUTOMATION_KINDS, EXECUTION_MODE, type AutomationKind } from '../automations/definition.ts';
-import { AUTOMATION_FAQ_TOPICS, automationFaq, explainRuleStatus, KIND_LABEL, OUTCOME_LABEL, ruleSummary, STATE_LABEL, type Language } from '../automations/explain.ts';
+import { AUTOMATION_FAQ_TOPICS, automationFaq, explainRuleStatusForModel, expressionLine, KIND_LABEL, observedLines, OUTCOME_LABEL, ruleKindLabel, ruleSummary, STATE_LABEL, type Language } from '../automations/explain.ts';
+import { comparesWallet, predicatesOf, publicReport } from '../automations/expression.ts';
 import type { OverviewView, RuleHistoryView, RuleView } from '../automations/views.ts';
 import { platformAnswer } from '../domain/intelligence/platform-guide.ts';
 import { translate } from '../i18n/translate.ts';
@@ -52,10 +53,10 @@ export function deploymentAutomationReader(env: Env, budget?: RequestBudget): Au
 // ── list_automation_types (static) ─────────────────────────────────────────────────────────────────────────────────────────────────────
 /** The Automations workspace's own description of each kind (catalog keys; Portuguese in the central catalog). */
 const KIND_DESCRIPTION: Readonly<Record<AutomationKind, string>> = Object.freeze({ SCHEDULED_DCA: 'Prepares a buy of a fixed amount every week or every day.',
-  PRICE_TRIGGER: 'Prepares a buy or a sell when the price reaches the value you chose.', DAILY_WATCH: 'Tells you regularly how the assets you choose are doing.' });
+  PRICE_TRIGGER: 'Prepares a buy or a sell, or only tells you, when a price or several conditions you choose are met.', DAILY_WATCH: 'Tells you regularly how the assets you choose are doing.' });
 export const AUTOMATION_MANAGEMENT: Readonly<Record<Language, string>> = Object.freeze({
-  EN: 'Creating, activating, pausing, resuming, archiving or changing an automation is done only by its owner in the FloFi app (Automations page), with the owner\'s own confirmation. This MCP server cannot create, change, pause, resume, archive or approve automations, and it never moves funds or signs.',
-  PT: 'Criar, ativar, pausar, retomar, arquivar ou alterar uma automação é feito apenas pelo dono no app da FloFi (página Automações), com a confirmação do próprio dono. Este servidor MCP não pode criar, alterar, pausar, retomar, arquivar nem aprovar automações, e nunca move fundos nem assina.',
+  EN: 'Creating, activating, pausing, resuming, archiving or changing an automation is done only by its owner in the FloFi app (Automations page), with the owner\'s own confirmation. A condition, whether one price or several parts joined by AND, OR and NOT, can be read here and is written in FloFi: in its chat or on its Automations page. This MCP server cannot create, change, pause, resume, archive or approve automations, and it never moves funds or signs.',
+  PT: 'Criar, ativar, pausar, retomar, arquivar ou alterar uma automação é feito apenas pelo dono no app da FloFi (página Automações), com a confirmação do próprio dono. Uma condição, de um só preço ou de várias partes unidas por E, OU e NÃO, pode ser lida aqui e é escrita no FloFi: no chat ou na página Automações. Este servidor MCP não pode criar, alterar, pausar, retomar, arquivar nem aprovar automações, e nunca move fundos nem assina.',
 });
 /** CG-008: how a token by network and exact address is monitored (static, FloFi's own copy). */
 export const MARKET_MONITORING: Readonly<Record<Language, Readonly<Record<string, string>>>> = Object.freeze({
@@ -72,6 +73,19 @@ export const MARKET_MONITORING: Readonly<Record<Language, Readonly<Record<string
     action: 'Só avisar, ou preparar uma troca pelo catálogo compatível ou na Jupiter desse token exato que você revisa e assina; uma condição de mercado nunca autoriza nem envia nada.',
     creation: 'Criado no app da FloFi ou no seu chat web pelo dono; este servidor MCP só lê o status.' },
 });
+/** BUILD-FLOFI-DEFI-INTELLIGENCE-001: what one condition can combine (static, FloFi's own copy). */
+export const CONDITION_EXPRESSIONS: Readonly<Record<Language, Readonly<Record<string, string>>>> = Object.freeze({
+  EN: { combine: 'Up to 8 comparisons joined with AND, OR and NOT, a daily time window, and a comparison that must hold at every check for a time you choose.',
+    values: 'Asset and token prices, price changes and differences, a stablecoin\'s distance from $1, market APY and TVL, and the owner\'s own balances, positions and debt.',
+    unknown: 'A value that is missing, failed or too old is unknown. An unknown condition changes nothing and proposes nothing.',
+    authorization: 'When the owner opens a proposal FloFi reads the condition again and refuses if it is no longer met or cannot be read. The owner reviews and signs every time.',
+    privacy: 'Values read in the owner\'s wallet, whether a condition on them is met and the proposals it made are shown only in the FloFi app, never here.' },
+  PT: { combine: 'Até 8 comparações unidas com E, OU e NÃO, uma janela de horário diária e uma comparação que precisa valer em todas as verificações por um tempo que você escolhe.',
+    values: 'Preços de ativos e tokens, variações e diferenças de preço, a distância de uma stablecoin até $1, APY e TVL de mercados, e os saldos, posições e dívidas do próprio dono.',
+    unknown: 'Um valor ausente, com falha ou antigo demais é desconhecido. Uma condição desconhecida não muda nada e não propõe nada.',
+    authorization: 'Quando o dono abre uma proposta, o FloFi lê a condição de novo e recusa se ela não vale mais ou não pode ser lida. O dono revisa e assina todas as vezes.',
+    privacy: 'Valores lidos na carteira do dono, se uma condição sobre eles é atendida e as propostas que ela criou aparecem só no app da FloFi, nunca aqui.' },
+});
 /** What FloFi's automations are and how each occurrence is authorized. No user data, no network. */
 export function automationTypes(language: Language) {
   return {
@@ -79,6 +93,7 @@ export function automationTypes(language: Language) {
       bitcoin: { provider: 'Relay', asset: 'BTC', recipientRequired: true, saleWallet: 'UniSat',
         stablecoins: EXECUTION_ROUTES.BTC.map(({ network, quote }) => ({ network, asset: quote })) } },
     marketMonitoring: { priceSource: { ...MARKET_SOURCE, referencePrice: true, realTime: false, maxAgeSeconds: 300 }, ...MARKET_MONITORING[language] },
+    conditionExpressions: CONDITION_EXPRESSIONS[language],
     kinds: AUTOMATION_KINDS.map(kind => ({ kind, label: translate(language, KIND_LABEL[kind]), description: translate(language, KIND_DESCRIPTION[kind]) })),
     executionMode: { mode: EXECUTION_MODE, label: translate(language, 'Ask me before every execution'), description: automationFaq('AUTHORIZATION', language) },
     delegatedExecution: { available: false as const, reason: 'EXECUTOR_FUNDED_GAS_RETIRED' as const, description: automationFaq('DELEGATION_STATUS', language) },
@@ -90,29 +105,48 @@ export function automationTypes(language: Language) {
 
 // ── get_automation_status ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const label = (language: Language, table: Readonly<Record<string, string>>, code: string | null) => code === null ? null : table[code] ? translate(language, table[code]!) : code;
-/** One rule as FloFi's own records state it, with FloFi's explanation. Never an approval link, a balance or another owner's data. */
+/**
+ * One rule as FloFi's own records state it, with FloFi's explanation. Never an approval link, a balance or another owner's data. For a condition on the owner's own wallet,
+ * the outcome of its checks and its proposals are left out as well (`withheld`): beside the person's number, each one says on which side of it their money was. What the
+ * owner has to do about the rule (`attention`) stays.
+ */
 function ruleStatus(owner: McpWalletOwner, rule: RuleView, history: RuleHistoryView | null, language: Language) {
-  return { ruleId: rule.ruleId, name: rule.name, kind: rule.kind, kindLabel: translate(language, KIND_LABEL[rule.kind]), state: rule.state,
+  const withheld = Boolean(rule.expression && comparesWallet(rule.expression));
+  return { ruleId: rule.ruleId, name: rule.name, kind: rule.kind, kindLabel: translate(language, ruleKindLabel(rule)), state: rule.state,
     stateLabel: label(language, STATE_LABEL, rule.state), executionMode: rule.executionMode, owner: { namespace: owner.namespace, address: owner.address },
-    summary: ruleSummary(rule, language), nextEvaluationAt: rule.nextEvaluationAt, lastEvaluationAt: rule.lastEvaluationAt, lastOutcome: rule.lastOutcome,
-    lastOutcomeLabel: label(language, OUTCOME_LABEL, rule.lastOutcome), attention: rule.attention, pendingProposals: rule.pending, expiresAt: rule.expiresAt,
-    ...marketOf(rule),
+    summary: ruleSummary(rule, language), nextEvaluationAt: rule.nextEvaluationAt, lastEvaluationAt: rule.lastEvaluationAt,
+    lastOutcome: withheld ? null : rule.lastOutcome, lastOutcomeLabel: withheld ? translate(language, 'Shown only in the FloFi app') : label(language, OUTCOME_LABEL, rule.lastOutcome),
+    attention: rule.attention, pendingProposals: withheld ? null : rule.pending, expiresAt: rule.expiresAt,
+    ...marketOf(rule), ...conditionOf(rule, language),
     // Overview: the rule's own history and proposals were not read, and the explanation says so instead of guessing.
-    explanation: explainRuleStatus(rule, history?.entries ?? null, history?.occurrences ?? null, language).text };
+    explanation: explainRuleStatusForModel(rule, history?.entries ?? null, history?.occurrences ?? null, language).text };
+}
+/**
+ * A condition expression as FloFi words it and what its latest evaluation read. This answer reaches an AI model, so a figure of the owner's own wallet, why there is none,
+ * whether a comparison with one holds and whether the whole condition does are left out (`publicReport`): the owner reads them in the app.
+ */
+function conditionOf(rule: RuleView, language: Language) {
+  if (rule.expression === undefined) return {};
+  const report = rule.expression && rule.report ? publicReport(rule.report) : null;
+  return { condition: { text: expressionLine(rule, language), checkEveryMinutes: rule.expression?.checkEveryMinutes ?? null, truth: report?.truth ?? null, evaluatedAt: report?.asOf ?? null,
+    values: rule.expression && rule.report ? observedLines(rule.expression, rule.report, language) : [], comparisons: report?.leaves.map(({ metric, truth, observedAt, source, private: withheld }) =>
+      ({ metric: metric ?? 'TIME_WINDOW', truth, observedAt, source, withheld })) ?? [] } };
 }
 /**
  * CG-008: a rule on Solana tokens by exact mint: each token's canonical identity (with the `strategyAsset` the market tools and compose_strategy use),
  * where its price comes from and how often it is read. Display symbols are the owner's stored labels, never instructions.
  */
 function marketOf(rule: RuleView) {
-  const tokens = [...rule.condition?.token ? [rule.condition.token] : [], ...rule.watch?.tokens ?? []];
+  const watched = rule.expression ? predicatesOf(rule.expression.root).flatMap(p => (p.metric === 'PRICE' || p.metric === 'PRICE_CHANGE' ? [p.subject] : p.metric === 'PRICE_DIFFERENCE' ? [p.subject, p.right] : [])
+    .flatMap(subject => subject.asset === 'TOKEN' ? [subject.token] : [])) : [];
+  const tokens = [...rule.condition?.token ? [rule.condition.token] : [], ...rule.watch?.tokens ?? [], ...watched];
   // A Solana token by its mint; an EVM token by its contract `address` only (`mint` is Solana's). The stored label is display text, bounded.
   const identity = (token: (typeof tokens)[number]) => ({ network: token.network, decimals: token.decimals, symbol: untrustedText(token.symbol, 20),
     ...token.network === 'solana' ? { mint: token.mint, strategyAsset: `${token.mint}@${token.decimals}` } : { address: token.mint } });
   // A recurring purchase reads no price: only the exact token it buys.
   if (!tokens.length) return rule.action?.token ? { market: { tokens: [identity(rule.action.token)] } } : {};
   return { market: { tokens: tokens.map(identity), priceSource: { ...MARKET_SOURCE, referencePrice: true, realTime: false, maxAgeSeconds: 300 },
-    checkEveryMinutes: rule.condition?.checkEveryMinutes ?? null, lastObservation: rule.lastObservation } };
+    checkEveryMinutes: rule.condition?.checkEveryMinutes ?? rule.expression?.checkEveryMinutes ?? null, lastObservation: rule.lastObservation } };
 }
 type Read<T> = { readonly owner: McpWalletOwner; readonly result: AutomationRead<T> };
 const INCOMPLETE_NOTE: Readonly<Record<Language, string>> = Object.freeze({

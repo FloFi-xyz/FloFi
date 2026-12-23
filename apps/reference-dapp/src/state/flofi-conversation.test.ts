@@ -21,7 +21,7 @@ import { conversationCopy } from '../domain/conversation-copy';
  */
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 const f = vi.hoisted(() => ({ solanaOwner: null as string | null, store: null as unknown as Record<string, unknown>, propose: [] as unknown[], respond: null as null | ((text: string) => Promise<unknown>),
-  floFi: false, canSign: true, clears: 0, drafting: false, recipients: [] as unknown[] }));
+  floFi: false, canSign: true, clears: 0, drafting: false, recipients: [] as unknown[], portfolio: null as null | ((text: string) => Promise<unknown>) }));
 // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: the person's FloFi wallet (Privy) readiness, as the Canvas Authorize reads it.
 vi.mock('../wallet/flofi-wallet-channel', () => ({ usesFloFiWallet: () => f.floFi }));
 vi.mock('../accounts/privy-context', () => ({ useFloFiPrivy: () => ({ ready: true, authenticated: true, embedded: [], canSign: () => f.canSign }),
@@ -34,7 +34,8 @@ vi.mock('../app/universal-router-action', () => ({ universalDiscover: discovery 
 vi.mock('../app/solana-asset-catalog-action', () => ({ loadSolanaAuthoringAssetCatalog: async () => ({ ok: false }) }));
 vi.mock('../components/copilot-ai', () => ({ copilotHelp: () => null,
   useCopilotInterpreter: () => ({ mode: f.respond ? 'replay' : 'off', enabled: Boolean(f.respond), busy: false, mayInterpret: Boolean(f.respond), reset: () => undefined, clear: () => { f.clears += 1; },
-    committed: () => undefined, language: () => 'EN', drafting: () => f.drafting, respond: (text: string, language?: unknown, base?: unknown) => (f.respond as unknown as (...args: unknown[]) => Promise<unknown>)(text, language, base), savedRecipients: () => f.recipients, solanaOwner: () => f.solanaOwner }) }));
+    committed: () => undefined, language: () => 'EN', drafting: () => f.drafting, respond: (text: string, language?: unknown, base?: unknown) => f.portfolio ? f.portfolio(text) : (f.respond as unknown as (...args: unknown[]) => Promise<unknown>)(text, language, base),
+    asksPortfolio: (text: string) => Boolean(f.portfolio) && /portfolio|do I have|positions earned/i.test(text), savedRecipients: () => f.recipients, solanaOwner: () => f.solanaOwner }) }));
 const { useFlofiConversation, localPrivateRequest } = await import('./flofi-conversation');
 
 const fixture = reviewFixture(), context = fixture.context;
@@ -95,12 +96,42 @@ beforeEach(() => {
   // The engines are certified on test networks (as the unit suites run); the public Mainnet-only refusal has its own case below.
   setActiveNetworkScope('ENGINEERING');
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(reviewNow);
-  editor = initialEditor(); past = []; f.propose = []; f.respond = null; f.recipients = []; direct = true; reviewedPatch = {};
+  editor = initialEditor(); past = []; f.propose = []; f.respond = null; f.portfolio = null; f.recipients = []; direct = true; reviewedPatch = {};
   // Like the real controls, authorizing starts at the click (a start that never becomes active is reported by the chat).
   controls = { authorize: vi.fn(() => { controls.authorizing = true; return { started: true, issue: null }; }), request: vi.fn(), checkStatus: vi.fn() };
   harness.slots = []; store(); lifecycle(); simulate.mockClear();
 });
 afterEach(() => { harness.unmount(); vi.useRealTimers(); setActiveNetworkScope(null); });
+
+describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: a question about the person\'s own funds in the chat', () => {
+  const subject = { thread: { root: { ask: 'TOTAL' }, last: { ask: 'TOTAL' } }, key: 'k'.repeat(16) };
+  const report = async () => ({ kind: 'ANSWER', text: '### You have $7,162.00', markdown: true, notes: [], options: [], recall: 'Flofi showed the user their own portfolio report.', portfolio: subject });
+  it('is answered with no assistant at all, never with the authoring guidance, and is stored with its two notes', async () => {
+    f.portfolio = report;
+    const chat = await say('Quanto que eu tenho no meu portfolio?');
+    expect(last(chat)).toMatchObject({ role: 'ai', rich: true, text: '### You have $7,162.00', recall: 'Flofi showed the user their own portfolio report.', portfolio: subject });
+    expect(f.propose).toEqual([]);
+    expect(editor.workflow.revision).toBe(initialEditor().workflow.revision);
+  });
+  it('about the fees positions earned is not a question about this workflow\'s costs', async () => {
+    f.portfolio = report; await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps');
+    expect(last(await say('What fees have my positions earned?'))).toMatchObject({ role: 'ai', portfolio: subject });
+  });
+  it('beside FloFi\'s open confirmation is answered, confirms nothing, and the question keeps its buttons', async () => {
+    f.portfolio = report;
+    await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps');
+    await say('Review workflow'); reviewedPatch = reviewed(); lifecycle(reviewedPatch);
+    const question = render().question;
+    expect(render().phase).toBe('AWAITING_WORKFLOW_CONFIRMATION');
+    const chat = await say('how much do I have?');
+    expect(last(chat)).toMatchObject({ role: 'ai', text: '### You have $7,162.00' });
+    expect(last(chat).options?.length).toBeGreaterThan(0);
+    expect(chat.question).toEqual(question);
+    expect(chat.phase).toBe('AWAITING_WORKFLOW_CONFIRMATION');
+    expect(controls.authorize).not.toHaveBeenCalled();
+    expect(controls.request).not.toHaveBeenCalled();
+  });
+});
 
 describe('BUILD-FLOFI-UX-AUTOMATION-001: the plan card stays with the turn that changed the plan', () => {
   it('marks the confirmation of a chat change, not a later answer about something else, and marks a review the person starts', async () => {

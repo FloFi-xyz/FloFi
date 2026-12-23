@@ -357,3 +357,13 @@ describe('Canvas Automation card: the same automation in every interface', () =>
     writeAutomationCard('w1', null);
   });
 });
+
+describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: a rule whose condition the Canvas has no fields for', () => {
+  it('is shown and can be paused, and nothing the card holds can overwrite it', async () => {
+    const saved = rule({ kind: 'PRICE_TRIGGER', schedule: null, action: null, telegramEnabled: true, expression: { version: 1, checkEveryMinutes: 15, root: { op: 'NOT', id: 'n', node: { op: 'IS', id: 'c', metric: 'PRICE', comparison: 'LT', value: '3000', subject: { asset: 'ETH' } } } } });
+    f.overview.mockResolvedValue({ ok: true, value: overview([saved]) }); openRuleInCanvas(workflow, saved, owner); let c = await settled();
+    expect(c.rule).toEqual(saved); c.edit({ threshold: '1', time: '10:15', asset: 'BTC' }); c = await settled();
+    expect(c.action).toMatchObject({ kind: 'status', label: 'Automation active' }); expect(c.check).toBeNull(); c.act(); await flush(); expect(f.create).not.toHaveBeenCalled(); expect(f.replace).not.toHaveBeenCalled();
+    c.setState('PAUSE'); await flush(); expect(f.state).toHaveBeenCalledExactlyOnceWith(owner, 'rule-1', 3, 'PAUSE');
+  });
+});

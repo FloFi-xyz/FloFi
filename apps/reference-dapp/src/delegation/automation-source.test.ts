@@ -95,6 +95,18 @@ describe('one authoring model: the canonical AutomationInput compiles to the del
   });
 });
 
+describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: a condition expression is never delegated', () => {
+  it('refuses it in both envelopes, also the one FloFi would store as a single price condition', () => {
+    const rest = Object.fromEntries(Object.entries(trigger).filter(([key]) => key !== 'condition'));
+    const single = { op: 'IS', id: 'a', metric: 'PRICE', subject: { asset: 'ETH' }, comparison: 'LT', value: '2500' };
+    for (const root of [single, { op: 'AND', id: 'r', nodes: [single, { ...single, id: 'b', subject: { asset: 'BTC' } }] }]) {
+      const automation = { ...rest, expression: { version: 1, root, checkEveryMinutes: 15 } };
+      expect(delegatedSourceFromAutomation(automation, terms, NOW)).toEqual({ ok: false, code: 'DELEGATION_NOT_APPLICABLE' });
+      expect(delegatedInputOf({ version: 1, source: 'AUTOMATION_INPUT', automation, terms }, NOW)).toEqual({ ok: false, code: 'DELEGATION_NOT_APPLICABLE' });
+    }
+  });
+});
+
 describe('"Automate this workflow": the exact Canvas workflow compiles to the same delegated input', () => {
   const schedule = { kind: 'SCHEDULE' as const, schedule: { frequency: 'WEEKLY' as const, weekday: 1, time: '09:00', timezone: 'Europe/Lisbon' } };
   it('a one-swap Canvas workflow yields exactly the Automations form input (same steps, same compile path, same hash)', () => {

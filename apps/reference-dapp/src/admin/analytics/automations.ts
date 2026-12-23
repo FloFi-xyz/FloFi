@@ -18,7 +18,11 @@ import { executionsOf, loadRunsById } from './workflows.ts';
 /** How long the scheduler keeps evaluation history (`automations/pg-store.ts` purge) and the platform keeps approval handoffs. */
 export const EVALUATION_RETENTION_DAYS = 90, HANDOFF_RETENTION_DAYS = 30;
 
-/** Evaluation outcomes that are the scheduler working as designed; anything else in the range is surfaced as an automation issue. */
+/**
+ * Evaluation outcomes that are the scheduler working as designed; anything else in the range is surfaced as an automation issue. CONDITION_UNKNOWN (an expression
+ * whose readings did not settle it) and CONDITION_UNSUPPORTED are left out on purpose, like a stale or failed price: rules that cannot decide are what an operator
+ * needs to see. They are recorded only when the outcome changes, so a wallet without the watched position counts once, not at every check.
+ */
 export const ROUTINE_EVALUATIONS = new Set(['TRIGGERED', 'WATCH_REPORTED', 'CONDITION_NOT_MET', 'CONDITION_STILL_MET', 'COOLDOWN', 'REARMED', 'MISSED', 'LIMIT_BLOCKED',
   'DONE', 'APPROVAL_APPLIED', 'OCCURRENCE_EXPIRED']);
 export const DELEGATED_GROUPS: Readonly<Record<string, 'COMPLETED' | 'BLOCKED' | 'FAILED' | 'UNCERTAIN' | 'HALTED' | 'IN_PROGRESS'>> = {

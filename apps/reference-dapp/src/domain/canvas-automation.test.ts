@@ -6,7 +6,7 @@ import { routeStrategy, type AssetRouteAction, type RouteAction } from '../autom
 import { nodeSemantics } from '../automations/binding';
 import { validateAutomationInput } from '../automations/definition';
 import type { CapabilityView, OccurrenceView, RuleView } from '../automations/views';
-import { purchaseSwapEdit, CARD_ISSUE, CARD_TIME_ZONES, cardZone, automationCardInput, automationLinkIssue, canvasUnsupported, cardOfRule, cardSchedulePatch, checkAutomationCard, newAutomationCard, projectAutomationCardAction,
+import { purchaseSwapEdit, CARD_ISSUE, CONDITION_IN_AUTOMATIONS, CARD_TIME_ZONES, cardZone, automationCardInput, automationLinkIssue, canvasUnsupported, cardOfRule, cardSchedulePatch, checkAutomationCard, newAutomationCard, projectAutomationCardAction,
   routeIsRuleAction, validAutomationCard, type AutomationCard, type CardRoutes } from './canvas-automation';
 import { composeWorkflowBound } from '../engine/strategy-engine';
 import { routeOfToken, TOKEN_SALE_UNAVAILABLE, type AutomationToken } from './automation-token';
@@ -102,6 +102,15 @@ describe('Automation card: an existing automation is shown as it is', () => {
     expect(canvasUnsupported(rule())).toBeNull();
     expect(canvasUnsupported(rule({ executionMode: 'DELEGATED_WITH_LIMITS' }))).toMatch(/Automatic within limits/);
     expect(canvasUnsupported(rule({ source: { workflowId: 'w', version: 2 } }))).toMatch(/saved workflow/);
+    // BUILD-FLOFI-DEFI-INTELLIGENCE-001 (C05): the card has no fields for a condition with several parts, readable here or not: it is shown, never held as one price condition.
+    const expression = { version: 1 as const, checkEveryMinutes: 15, root: { op: 'NOT' as const, id: 'n', node: { op: 'IS' as const, id: 'c', metric: 'PRICE' as const, comparison: 'LT' as const, value: '3000', subject: { asset: 'ETH' as const } } } };
+    for (const saved of [expression, null]) {
+      const kept = rule({ kind: 'PRICE_TRIGGER', schedule: null, condition: null, expression: saved }), bound = cardOfRule(kept, owner, 'abcdef0123456789');
+      expect(canvasUnsupported(kept)).toBe(CONDITION_IN_AUTOMATIONS); expect(bound).toMatchObject({ ruleId: 'rule-1', threshold: '', reference: '', percent: '' });
+      // Nothing of the card can reach the rule: no schedule change, and a card that names a rule is never an input (even with fields somebody filled in).
+      expect(cardSchedulePatch({ ...bound, time: '10:15' }, kept)).toBeNull(); expect(cardSchedulePatch({ ...bound, time: '10:15' }, { ...kept, schedule: { frequency: 'DAILY', weekday: null, time: '09:00' } })).toBeNull();
+      expect(checkAutomationCard({ ...bound, threshold: '1' }, flow([node('swap')]), routes([['swap', route]]), capabilities, NOW)).toEqual({ ok: false, issue: CARD_ISSUE.BOUND });
+    }
     // A token by its network and address is a subject of the card like any other: only its own fields decide what it shows.
     expect(canvasUnsupported(rule({ kind: 'DAILY_WATCH', action: null as unknown as RuleView['action'], watch: { assets: [], tokens: [BONK] } }))).toBeNull();
   });

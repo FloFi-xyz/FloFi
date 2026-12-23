@@ -123,13 +123,14 @@ export function sealReply(ctx: Pick<DeliveryContext, 'tenantId' | 'keys'>, outbo
 }
 /** BUILD-AUTOMATION-001: the owner's own FloFi Automations workspace, optionally one occurrence (an opaque id) — never a secret. */
 import { cloakHandoffUrl, readCloakHandoff } from '../../domain/cloak-intent.ts';
+import { isAutomationHandoff } from '../../domain/automation-link.ts';
 function privatePage(url: string) {
   const seed = readCloakHandoff(url.slice('/app/dashboard'.length));
   return !!seed && cloakHandoffUrl('', seed) === url;
 }
 export function workspaceLink(url: string, origin: string): boolean {
   const workspace = `${origin}/app/automations`, occurrence = `${workspace}?occurrence=`;
-  return (url.startsWith(origin) && privatePage(url.slice(origin.length))) || url === workspace || (url.startsWith(occurrence) && /^occ_[a-z2-7]{26}$/.test(url.slice(occurrence.length))) || FLOFI_PAGES.some(page => url === `${origin}${page}`);
+  return (url.startsWith(origin) && (privatePage(url.slice(origin.length)) || isAutomationHandoff(url.slice(origin.length)))) || url === workspace || (url.startsWith(occurrence) && /^occ_[a-z2-7]{26}$/.test(url.slice(occurrence.length))) || FLOFI_PAGES.some(page => url === `${origin}${page}`);
 }
 /**
  * BUILD-FLOFI-NATIVE-CHANNEL-SIGNING-001: the confirmation of one native signing Review (its approval, its session and a single-use tag valid for at most
@@ -149,7 +150,7 @@ export const safeWalletLinks = (links: NonNullable<ChannelReply['walletLinks']>,
  */
 export const FLOFI_PAGES: readonly string[] = Object.freeze(['/app/automations', '/app/credentials', '/app/workflows', '/app/dashboard', '/app/agents', '/app/passkeys',
   '/app/privacy', '/connections']);
-export const pageLink = (url: string): boolean => FLOFI_PAGES.includes(url) || privatePage(url);
+export const pageLink = (url: string): boolean => FLOFI_PAGES.includes(url) || privatePage(url) || isAutomationHandoff(url);
 export const newOutboxId = () => channelRowId('cho');
 
 const UNSAFE = [/0x[0-9a-fA-F]{67,}/, /[A-Za-z0-9+/]{200,}={0,2}/, /flofi_(?:at|rt|code|csrf)_/, /\bBearer\s/i, /flofi_[a-z]{0,6}hs_/];

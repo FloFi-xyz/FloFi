@@ -9,6 +9,8 @@ import { describe, expect, it } from 'vitest';
 import { formatFigure, internalPath, markdownBlocks, RichReply } from './copilot-rich-text';
 import { CopilotMessage } from './copilot-ai';
 import { markdownText } from '../domain/market-intelligence-chat';
+import { portfolioReportText } from '../domain/portfolio-chat';
+import { fixtureSnapshot, partialFixture } from '../test-utils/portfolio-snapshot-fixture';
 
 const html = (text: string, busy = false, actions = true) => renderToStaticMarkup(createElement(RichReply, { text, busy, ...actions ? { onAction: () => undefined } : {} }));
 const SOL_MINT = 'So11111111111111111111111111111111111111112', OTHER = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
@@ -106,6 +108,8 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: rich AI replies', () => {
   });
 
   it('formats figures compactly without changing them, in the interface language', () => {
+    // A rate too small for two digits is not 0%, and the card says it as the list beside it does.
+    expect([0.0012, 0.0049, 0.005, 0, -0.001].map(value => formatFigure(value, 'percent', undefined, 'EN'))).toEqual(['under 0.01%', 'under 0.01%', '0.01%', '0%', 'under 0.01%']); expect(formatFigure(0.0012, 'percent', undefined, 'PT')).toBe('menos de 0,01%');
     expect(formatFigure(4_512_345.67, 'usd', undefined, 'EN')).toBe('$4.51M');
     expect(formatFigure(1.2345, 'usd', undefined, 'EN')).toBe('$1.2345');
     expect(formatFigure(0.000012345, 'usd', undefined, 'EN')).toBe('$0.000012345');
@@ -174,4 +178,47 @@ describe('BUILD-FLOFI-UX-AUTOMATION-001: tables are navigable', () => {
     // A table whose first header names a column keeps data cells.
     expect(html('| Token | Volume |\n|:--|--:|\n| BONK | $1 |')).toMatch(/<td[^>]*>BONK<\/td>/);
   });
+});
+
+describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: the person\'s own portfolio, drawn', () => {
+  const report = (partial = false) => portfolioReportText({ ask: 'OVERVIEW' }, { snapshot: partial ? partialFixture() : fixtureSnapshot(), omittedWallets: 0, bitcoin: 'NONE' }, 'EN', 'WEB');
+  it('writes every figure to the cent, never compact, with whether it is whole inside the card and in words', () => {
+    const out = html(report());
+    for (const figure of ['$7,162.00', '$2,162.00', '$5,000.00', '$1,500.00', '$5,662.00']) expect(out).toContain(figure);
+    expect(out).not.toMatch(/\$7\.\d+K/);
+    expect(out).toMatch(/<section role="group"[^>]*data-visual="card" aria-label="Your portfolio">.*?data-tone="complete">Complete<\/span>/);
+    expect(html(report(true))).toMatch(/data-tone="partial">Partial<\/span>/);
+    expect(html(report(true))).toContain('not available');
+  });
+  it('draws a network with its own mark beside its name, and leaves no block unread', () => {
+    const out = html(report());
+    expect(out).toMatch(/data-visual="bar" aria-label="Your assets by network"/);
+    expect(out).toContain('71.4%');
+    expect(out).not.toContain('flofi\n{');
+    expect(out).not.toContain('&quot;type&quot;');
+  });
+  it('a Portuguese answer keeps Portuguese figures and words in its cards, under an English interface', () => {
+    const pt = html(portfolioReportText({ ask: 'TOTAL' }, { snapshot: partialFixture(), omittedWallets: 0, bitcoin: 'NONE' }, 'PT', 'WEB')).replace(/\u00a0/g, ' ');
+    expect(pt).toMatch(/data-visual="card" aria-label="Seu portfólio">.*?Parcial.*?R?US\$ 162,00/);
+    expect(pt).toContain('69,1%');
+    expect(pt).toContain('não disponível');
+    expect(pt).not.toMatch(/\$162\.00|not available/);
+  });
+  it('a card without the new parts is drawn as before', () => {
+    const out = html(block({ type: 'card', title: 'SOL', items: [{ label: 'Volume', value: 4_500_000, format: 'usd' }] }));
+    expect(out).toContain('$4.5M');
+    expect(out).not.toContain('data-tone');
+  });
+});
+
+describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: a rate history, drawn', () => {
+  const line = (points: readonly { readonly label: string; readonly value: number; readonly day?: number }[]) => html(block({ type: 'line', title: 'APY of USDC', format: 'percent', points }));
+  const path = (out: string) => /<path[^>]* d="([^"]+)"/.exec(out)![1]!;
+  it('places each reading on its own day and leaves the missing days open', () => {
+    const joined = path(line([{ label: 'Dec 1', value: 4, day: 0 }, { label: 'Dec 2', value: 5, day: 1 }, { label: 'Dec 3', value: 4, day: 2 }])); expect(joined.match(/M/g)).toHaveLength(1);
+    const open = path(line([{ label: 'Dec 1', value: 4, day: 0 }, { label: 'Dec 2', value: 5, day: 1 }, { label: 'Dec 9', value: 4, day: 8 }, { label: 'Dec 10', value: 4, day: 9 }])); expect(open.match(/M/g)).toHaveLength(2); expect(open).toContain('M266.67,'); expect(open).toContain('L33.33,');
+  });
+  it('a reading alone between two gaps is still seen', () => { expect(path(line([{ label: 'a', value: 4, day: 0 }, { label: 'b', value: 5, day: 4 }, { label: 'c', value: 4, day: 9 }])).match(/h0\.01/g)).toHaveLength(3); });
+  it('a line without days is drawn as before, and any line says its ends in words', () => { const out = line([{ label: 'Dec 1', value: 4 }, { label: 'Dec 9', value: 5 }]); expect(path(out).match(/M/g)).toHaveLength(1); expect(out).toContain('Dec 1'); expect(out).toContain('Dec 9'); expect(out).toMatch(/aria-label="[^"]*APY of USDC/); });
+  it('credits DefiLlama with one fixed link, only on FloFi\'s own credit line', () => { for (const text of ['Rates.\n\nSource: DefiLlama', 'Taxas.\n\nFonte: DefiLlama']) expect(html(text)).toMatch(/<a [^>]*href="https:\/\/defillama\.com[^"]*"/); expect(html('See [DefiLlama](https://evil.example)')).not.toContain('href="https://evil'); });
 });

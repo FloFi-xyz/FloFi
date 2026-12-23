@@ -3776,6 +3776,226 @@
     "app.appv2.revisits": {
       "path": "apps/reference-dapp/src/appv2/revisits.test.tsx",
       "stage": "unit"
+    },
+    "app.e2e.quiet-loading": {
+      "path": "apps/reference-dapp/e2e/quiet-loading.spec.ts",
+      "stage": "browser"
+    },
+    "app.app.api.automations.markets.route": {
+      "path": "apps/reference-dapp/src/app/api/automations/markets/route.test.ts",
+      "stage": "unit"
+    },
+    "app.app.api.automations.preview.route": {
+      "path": "apps/reference-dapp/src/app/api/automations/preview/route.test.ts",
+      "stage": "unit"
+    },
+    "app.appv2.portfolio-overview": {
+      "path": "apps/reference-dapp/src/appv2/portfolio-overview.test.tsx",
+      "stage": "unit"
+    },
+    "app.appv2.waiting": {
+      "path": "apps/reference-dapp/src/appv2/waiting.test.tsx",
+      "stage": "unit"
+    },
+    "app.automations.condition-observer": {
+      "path": "apps/reference-dapp/src/automations/condition-observer.test.ts",
+      "stage": "unit"
+    },
+    "app.automations.condition-portfolio": {
+      "path": "apps/reference-dapp/src/automations/condition-portfolio.test.ts",
+      "stage": "unit"
+    },
+    "app.automations.condition-runtime": {
+      "path": "apps/reference-dapp/src/automations/condition-runtime.test.ts",
+      "stage": "unit"
+    },
+    "app.automations.copy": {
+      "path": "apps/reference-dapp/src/automations/copy.test.ts",
+      "stage": "unit"
+    },
+    "app.automations.expression.pg": {
+      "path": "apps/reference-dapp/src/automations/expression.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.automations.expression": {
+      "path": "apps/reference-dapp/src/automations/expression.test.ts",
+      "stage": "unit"
+    },
+    "app.components.canvas-automation-card": {
+      "path": "apps/reference-dapp/src/components/canvas-automation-card.test.tsx",
+      "stage": "unit"
+    },
+    "app.components.condition-editor.markup": {
+      "path": "apps/reference-dapp/src/components/condition-editor.markup.test.tsx",
+      "stage": "unit"
+    },
+    "app.components.condition-editor": {
+      "path": "apps/reference-dapp/src/components/condition-editor.test.tsx",
+      "stage": "unit"
+    },
+    "app.components.condition-report": {
+      "path": "apps/reference-dapp/src/components/condition-report.test.tsx",
+      "stage": "unit"
+    },
+    "app.components.copilot-ai-portfolio": {
+      "path": "apps/reference-dapp/src/components/copilot-ai-portfolio.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.condition-draft": {
+      "path": "apps/reference-dapp/src/domain/condition-draft.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.portfolio-chat": {
+      "path": "apps/reference-dapp/src/domain/portfolio-chat.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.portfolio-conversation": {
+      "path": "apps/reference-dapp/src/domain/portfolio-conversation.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.portfolio-intent": {
+      "path": "apps/reference-dapp/src/domain/portfolio-intent.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.portfolio-snapshot-text": {
+      "path": "apps/reference-dapp/src/domain/portfolio-snapshot-text.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.portfolio-snapshot": {
+      "path": "apps/reference-dapp/src/domain/portfolio-snapshot.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.yield-comparison": {
+      "path": "apps/reference-dapp/src/domain/yield-comparison.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.yield-execution": {
+      "path": "apps/reference-dapp/src/domain/yield-execution.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.yield-market": {
+      "path": "apps/reference-dapp/src/domain/yield-market.test.ts",
+      "stage": "unit"
+    },
+    "app.mcp.portfolio-summary": {
+      "path": "apps/reference-dapp/src/mcp/portfolio-summary.test.ts",
+      "stage": "unit"
+    },
+    "app.mcp.yield": {
+      "path": "apps/reference-dapp/src/mcp/yield.test.ts",
+      "stage": "unit"
+    },
+    "app.server.aave-market-reads": {
+      "path": "apps/reference-dapp/src/server/aave-market-reads.test.ts",
+      "stage": "unit"
+    },
+    "app.server.copilot-portfolio-tool": {
+      "path": "apps/reference-dapp/src/server/copilot-portfolio-tool.test.ts",
+      "stage": "unit"
+    },
+    "app.server.defillama-yields": {
+      "path": "apps/reference-dapp/src/server/defillama-yields.test.ts",
+      "stage": "unit"
+    },
+    "app.server.portfolio-parity": {
+      "path": "apps/reference-dapp/src/server/portfolio-parity.test.ts",
+      "stage": "unit"
+    },
+    "app.server.portfolio-service": {
+      "path": "apps/reference-dapp/src/server/portfolio-service.test.ts",
+      "stage": "unit"
+    },
+    "app.server.portfolio-web": {
+      "path": "apps/reference-dapp/src/server/portfolio-web.test.ts",
+      "stage": "unit"
+    },
+    "app.server.token-discovery": {
+      "path": "apps/reference-dapp/src/server/token-discovery.test.ts",
+      "stage": "unit"
+    },
+    "app.server.yield-service": {
+      "path": "apps/reference-dapp/src/server/yield-service.test.ts",
+      "stage": "unit"
+    },
+    "app.state.condition-sources": {
+      "path": "apps/reference-dapp/src/state/condition-sources.test.ts",
+      "stage": "unit"
+    },
+    "app.app.api.yields.route": {
+      "path": "apps/reference-dapp/src/app/api/yields/route.test.ts",
+      "stage": "unit"
+    },
+    "app.channels.core.conversation-conditions": {
+      "path": "apps/reference-dapp/src/channels/core/conversation-conditions.test.ts",
+      "stage": "unit"
+    },
+    "app.channels.yields": {
+      "path": "apps/reference-dapp/src/channels/yields.test.ts",
+      "stage": "unit"
+    },
+    "app.components.copilot-ai-conditions": {
+      "path": "apps/reference-dapp/src/components/copilot-ai-conditions.test.ts",
+      "stage": "unit"
+    },
+    "app.components.copilot-ai-yields": {
+      "path": "apps/reference-dapp/src/components/copilot-ai-yields.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.automation-link": {
+      "path": "apps/reference-dapp/src/domain/automation-link.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.condition-authoring": {
+      "path": "apps/reference-dapp/src/domain/condition-authoring.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.condition-chat": {
+      "path": "apps/reference-dapp/src/domain/condition-chat.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.condition-edit": {
+      "path": "apps/reference-dapp/src/domain/condition-edit.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.condition-times": {
+      "path": "apps/reference-dapp/src/domain/condition-times.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.yield-chat-text": {
+      "path": "apps/reference-dapp/src/domain/yield-chat-text.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.yield-chat": {
+      "path": "apps/reference-dapp/src/domain/yield-chat.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.yield-conversation": {
+      "path": "apps/reference-dapp/src/domain/yield-conversation.test.ts",
+      "stage": "unit"
+    },
+    "app.i18n.pt-condition-authoring": {
+      "path": "apps/reference-dapp/src/i18n/pt-condition-authoring.test.ts",
+      "stage": "unit"
+    },
+    "app.server.copilot-yield-tools": {
+      "path": "apps/reference-dapp/src/server/copilot-yield-tools.test.ts",
+      "stage": "unit"
+    },
+    "app.state.copilot-condition-reads": {
+      "path": "apps/reference-dapp/src/state/copilot-condition-reads.test.ts",
+      "stage": "unit"
+    },
+    "app.state.copilot-yield-reads": {
+      "path": "apps/reference-dapp/src/state/copilot-yield-reads.test.ts",
+      "stage": "unit"
+    },
+    "app.e2e.copilot-conversation": {
+      "path": "apps/reference-dapp/e2e/copilot-conversation.spec.ts",
+      "stage": "browser"
+    },
+    "app.e2e.market-intelligence": {
+      "path": "apps/reference-dapp/e2e/market-intelligence.spec.ts",
+      "stage": "browser"
     }
   },
   "requiredUnitSuites": [
@@ -4110,7 +4330,28 @@
     "app.components.jupiter-live-amount",
     "app.components.typed-amount-plan",
     "app.channels.core.conversation-market-monitoring",
-    "app.domain.typing-hold"
+    "app.domain.typing-hold",
+    "app.automations.expression",
+    "app.automations.condition-observer",
+    "app.automations.condition-runtime",
+    "app.domain.condition-authoring",
+    "app.domain.condition-draft",
+    "app.domain.portfolio-intent",
+    "app.domain.portfolio-chat",
+    "app.domain.portfolio-conversation",
+    "app.domain.portfolio-snapshot",
+    "app.server.portfolio-service",
+    "app.server.portfolio-parity",
+    "app.server.portfolio-web",
+    "app.server.copilot-portfolio-tool",
+    "app.server.token-discovery",
+    "app.server.yield-service",
+    "app.server.defillama-yields",
+    "app.domain.yield-execution",
+    "app.domain.yield-comparison",
+    "app.domain.yield-chat",
+    "app.mcp.yield",
+    "app.mcp.portfolio-summary"
   ],
   "modules": [
     {
@@ -4984,7 +5225,9 @@
         "apps/reference-dapp/src/app/api/automations/health/route.ts",
         "apps/reference-dapp/src/app/automation-action.ts",
         "apps/reference-dapp/src/app/api/automations/overview/route.ts",
-        "apps/reference-dapp/src/app/automation-reads.ts"
+        "apps/reference-dapp/src/app/automation-reads.ts",
+        "apps/reference-dapp/src/app/api/automations/markets/route.ts",
+        "apps/reference-dapp/src/app/api/automations/preview/route.ts"
       ],
       "suites": [
         "app.automations.boundaries",
@@ -4994,7 +5237,9 @@
         "app.automations.scheduler.pg",
         "app.backend.automation-production.pg",
         "app.app.api.automations.overview.route",
-        "app.app.automation-reads"
+        "app.app.automation-reads",
+        "app.app.api.automations.markets.route",
+        "app.app.api.automations.preview.route"
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
@@ -5604,7 +5849,9 @@
         "apps/reference-dapp/src/automations/trigger.ts",
         "apps/reference-dapp/src/automations/views.ts",
         "apps/reference-dapp/src/automations/worker.ts",
-        "apps/reference-dapp/src/automations/market-source.ts"
+        "apps/reference-dapp/src/automations/market-source.ts",
+        "apps/reference-dapp/src/automations/condition-observer.ts",
+        "apps/reference-dapp/src/automations/expression.ts"
       ],
       "suites": [
         "app.automations.boundaries",
@@ -5624,7 +5871,13 @@
         "app.automations.price-source",
         "app.automations.account-notifications.pg",
         "app.automations.notify-retry",
-        "app.automations.notify-address"
+        "app.automations.notify-address",
+        "app.automations.condition-observer",
+        "app.automations.condition-portfolio",
+        "app.automations.condition-runtime",
+        "app.automations.copy",
+        "app.automations.expression.pg",
+        "app.automations.expression"
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
@@ -6220,7 +6473,10 @@
         "apps/reference-dapp/src/state/canvas-automation.tsx",
         "apps/reference-dapp/src/components/automation-token-picker.tsx",
         "apps/reference-dapp/src/components/automation-token-picker.module.css",
-        "apps/reference-dapp/src/state/automation-tokens.ts"
+        "apps/reference-dapp/src/state/automation-tokens.ts",
+        "apps/reference-dapp/src/components/condition-editor.module.css",
+        "apps/reference-dapp/src/components/condition-editor.tsx",
+        "apps/reference-dapp/src/components/condition-report.tsx"
       ],
       "suites": [
         "app.automations.boundaries",
@@ -6235,7 +6491,11 @@
         "app.domain.canvas-automation",
         "app.state.canvas-automation",
         "app.state.automation-tokens",
-        "app.components.automation-token-picker"
+        "app.components.automation-token-picker",
+        "app.components.canvas-automation-card",
+        "app.components.condition-editor.markup",
+        "app.components.condition-editor",
+        "app.components.condition-report"
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
@@ -7078,7 +7338,16 @@
       "sources": [
         "apps/reference-dapp/src/domain/canvas-automation.ts",
         "apps/reference-dapp/src/domain/copilot-automation.ts",
-        "apps/reference-dapp/src/domain/automation-token.ts"
+        "apps/reference-dapp/src/domain/automation-token.ts",
+        "apps/reference-dapp/src/domain/condition-draft.ts",
+        "apps/reference-dapp/src/state/condition-sources.ts",
+        "apps/reference-dapp/src/domain/automation-link.ts",
+        "apps/reference-dapp/src/domain/condition-authoring.ts",
+        "apps/reference-dapp/src/domain/condition-chat.ts",
+        "apps/reference-dapp/src/domain/condition-edit.ts",
+        "apps/reference-dapp/src/domain/condition-times.ts",
+        "apps/reference-dapp/src/domain/condition-words.ts",
+        "apps/reference-dapp/src/state/copilot-condition-reads.ts"
       ],
       "suites": [
         "app.automations.boundaries",
@@ -7089,7 +7358,15 @@
         "app.backend.automation-production.pg",
         "app.domain.canvas-automation",
         "app.state.canvas-automation",
-        "app.domain.automation-token"
+        "app.domain.automation-token",
+        "app.domain.condition-draft",
+        "app.state.condition-sources",
+        "app.domain.automation-link",
+        "app.domain.condition-authoring",
+        "app.domain.condition-chat",
+        "app.domain.condition-edit",
+        "app.domain.condition-times",
+        "app.state.copilot-condition-reads"
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
@@ -8027,7 +8304,13 @@
         "apps/reference-dapp/src/i18n/pt-bitcoin-origin-agents.ts",
         "apps/reference-dapp/src/i18n/pt-bitcoin-origin-runs.ts",
         "apps/reference-dapp/src/i18n/pt-bitcoin-origin-surfaces.ts",
-        "apps/reference-dapp/src/i18n/pt-nora-bridge.ts"
+        "apps/reference-dapp/src/i18n/pt-nora-bridge.ts",
+        "apps/reference-dapp/src/i18n/pt-automation-conditions.ts",
+        "apps/reference-dapp/src/i18n/pt-condition-editor.ts",
+        "apps/reference-dapp/src/i18n/pt-portfolio-chat.ts",
+        "apps/reference-dapp/src/i18n/pt-portfolio-page.ts",
+        "apps/reference-dapp/src/i18n/pt-condition-authoring.ts",
+        "apps/reference-dapp/src/i18n/pt-yield-chat.ts"
       ],
       "suites": [
         "app.e2e.canvas-keyboard",
@@ -8039,7 +8322,8 @@
         "app.e2e.ux-polish-004",
         "app.domain.approval-notice",
         "app.editor.batch-payment-canvas",
-        "app.appv2.catalog"
+        "app.appv2.catalog",
+        "app.i18n.pt-condition-authoring"
       ],
       "gaps": [
         "Browser profiles cover selected journeys; full accessibility audit, device matrix and language completeness remain acceptance gaps."
@@ -8202,7 +8486,8 @@
         "apps/reference-dapp/src/platform/output-guard.ts",
         "apps/reference-dapp/src/mcp/financial-display.ts",
         "apps/reference-dapp/src/mcp/market.ts",
-        "apps/reference-dapp/src/mcp/account-binding.ts"
+        "apps/reference-dapp/src/mcp/account-binding.ts",
+        "apps/reference-dapp/src/mcp/yield.ts"
       ],
       "suites": [
         "app.mcp.tool-schemas",
@@ -8237,7 +8522,9 @@
         "app.platform.solana-lending-surfaces",
         "app.mcp.market-intelligence",
         "app.mcp.request-facts",
-        "app.mcp.account-binding.pg"
+        "app.mcp.account-binding.pg",
+        "app.mcp.portfolio-summary",
+        "app.mcp.yield"
       ],
       "gaps": [
         "External ChatGPT/Claude OAuth and approval acceptance remains manual; local gateway tests do not certify hosted clients."
@@ -12276,7 +12563,10 @@
         "apps/reference-dapp/src/appv2/private-entry.tsx",
         "apps/reference-dapp/src/appv2/visit-recovery.ts",
         "apps/reference-dapp/src/appv2/automation-shortcut.tsx",
-        "apps/reference-dapp/src/state/page-memory.ts"
+        "apps/reference-dapp/src/state/page-memory.ts",
+        "apps/reference-dapp/src/appv2/portfolio-overview.tsx",
+        "apps/reference-dapp/src/appv2/portfolio.module.css",
+        "apps/reference-dapp/src/appv2/waiting.tsx"
       ],
       "suites": [
         "app.appv2.agents",
@@ -12308,7 +12598,9 @@
         "app.appv2.settings-select",
         "app.appv2.visit-recovery",
         "app.state.page-memory",
-        "app.appv2.revisits"
+        "app.appv2.revisits",
+        "app.appv2.portfolio-overview",
+        "app.appv2.waiting"
       ],
       "gaps": [
         "V2 browser coverage at /app includes every customer journey: network selection, wallet isolation, Chat, Automation, Canvas authoring, swap, lending, liquidity positions, batch signing, execution history, portfolio and preferences. Tests tagged @rollback exercise only the previous shell's header, drawer, toolbar, Build 0 entry, Dashboard pages and pixel baselines; they are not V2 evidence, and neither are the /approve, /admin and /__engineering profiles. V2 has no pixel baselines, and its Portfolio page has unit suites and one browser journey, not the previous Dashboard's component harness.",
@@ -12825,6 +13117,114 @@
         "app.mcp.market-approval.pg"
       ],
       "gaps": []
+    },
+    {
+      "id": "portfolio-snapshot--protocol-integrations",
+      "primary": "flofi-protocol-integrations",
+      "dependencies": [
+        "flofi-automations",
+        "flofi-channels",
+        "flofi-chat",
+        "flofi-data-privacy",
+        "flofi-frontend-ux",
+        "flofi-lending",
+        "flofi-liquidity",
+        "flofi-mcp",
+        "flofi-security",
+        "flofi-wallet-execution"
+      ],
+      "sharedFinancialCore": false,
+      "sources": [
+        "apps/reference-dapp/src/app/api/dashboard/snapshot/route.ts",
+        "apps/reference-dapp/src/domain/portfolio-chat.ts",
+        "apps/reference-dapp/src/domain/portfolio-intent.ts",
+        "apps/reference-dapp/src/domain/portfolio-request.ts",
+        "apps/reference-dapp/src/domain/portfolio-snapshot-text.ts",
+        "apps/reference-dapp/src/domain/portfolio-snapshot.ts",
+        "apps/reference-dapp/src/server/aave-market-reads.ts",
+        "apps/reference-dapp/src/server/portfolio-service.ts",
+        "apps/reference-dapp/src/server/portfolio-web.ts",
+        "apps/reference-dapp/src/server/token-discovery.ts",
+        "apps/reference-dapp/src/state/portfolio-changes.ts",
+        "apps/reference-dapp/src/state/portfolio-snapshot.ts"
+      ],
+      "suites": [
+        "app.e2e.quiet-loading",
+        "app.components.copilot-ai-portfolio",
+        "app.domain.portfolio-chat",
+        "app.domain.portfolio-conversation",
+        "app.domain.portfolio-intent",
+        "app.domain.portfolio-snapshot-text",
+        "app.domain.portfolio-snapshot",
+        "app.server.aave-market-reads",
+        "app.server.copilot-portfolio-tool",
+        "app.server.portfolio-parity",
+        "app.server.portfolio-service",
+        "app.server.portfolio-web",
+        "app.server.token-discovery",
+        "app.channels.core.conversation-conditions",
+        "app.components.copilot-ai-conditions",
+        "app.server.provider-boundary",
+        "app.channels.telegram.portfolio",
+        "app.e2e.portfolio-ux004",
+        "app.e2e.copilot-conversation"
+      ],
+      "gaps": [
+        "BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A): one portfolio snapshot for the chat, Telegram, MCP, the Portfolio page and conditions. Unit suites use scripted chains, prices and index answers and closed replay in the browser; no live RPC, Alchemy index or price read is verified from this build.",
+        "Token discovery outside the catalog needs GRYLOO_ALCHEMY_API_KEY on EVM networks and is bounded per read; a wallet with hundreds of unknown tokens can stay partial, and is then labelled partial.",
+        "Private balances are never part of the snapshot. What a real model does with the content-free report tool is measured only by the live agent evaluation, which needs provider keys."
+      ]
+    },
+    {
+      "id": "yield-markets--protocol-integrations",
+      "primary": "flofi-protocol-integrations",
+      "dependencies": [
+        "flofi-automations",
+        "flofi-channels",
+        "flofi-chat",
+        "flofi-frontend-ux",
+        "flofi-lending",
+        "flofi-liquidity",
+        "flofi-mcp",
+        "flofi-security"
+      ],
+      "sharedFinancialCore": false,
+      "sources": [
+        "apps/reference-dapp/src/domain/yield-comparison.ts",
+        "apps/reference-dapp/src/domain/yield-execution.ts",
+        "apps/reference-dapp/src/domain/yield-market.ts",
+        "apps/reference-dapp/src/server/defillama-yields.ts",
+        "apps/reference-dapp/src/server/yield-provider-config.ts",
+        "apps/reference-dapp/src/server/yield-service.ts",
+        "apps/reference-dapp/src/app/api/yields/route.ts",
+        "apps/reference-dapp/src/channels/yields.ts",
+        "apps/reference-dapp/src/domain/yield-chat-text.ts",
+        "apps/reference-dapp/src/domain/yield-chat.ts",
+        "apps/reference-dapp/src/domain/yield-text.ts",
+        "apps/reference-dapp/src/server/copilot-yield-tools.ts",
+        "apps/reference-dapp/src/state/copilot-yield-reads.ts"
+      ],
+      "suites": [
+        "app.domain.yield-comparison",
+        "app.domain.yield-execution",
+        "app.domain.yield-market",
+        "app.server.defillama-yields",
+        "app.server.yield-service",
+        "app.app.api.yields.route",
+        "app.channels.yields",
+        "app.components.copilot-ai-yields",
+        "app.domain.yield-chat-text",
+        "app.domain.yield-chat",
+        "app.domain.yield-conversation",
+        "app.server.copilot-yield-tools",
+        "app.state.copilot-yield-reads",
+        "app.server.provider-boundary",
+        "app.e2e.market-intelligence"
+      ],
+      "gaps": [
+        "BUILD-FLOFI-DEFI-INTELLIGENCE-001 (B): yield markets read on chain (Aave V3, Kamino Lend, Jupiter Lend) and, only where the deployment turns it on, DefiLlama. Unit suites use the real response schema with invented values; no CI job calls the provider, and the paid API was never called.",
+        "DefiLlama is off by default: its free yields endpoints are deprecated by the provider and its terms need written consent for commercial use. Without it there is no market history and no discovery beyond the three protocols."
+      ]
     }
   ],
   "requiredPostgresSuites": [
@@ -12942,6 +13342,7 @@
     "app.backend.bitcoin-transfer-cloud.pg",
     "app.mcp.account-binding.pg",
     "app.workflow-runs.native-transfer-run.pg",
-    "app.workflow-runs.flofi-batch-payment-run.pg"
+    "app.workflow-runs.flofi-batch-payment-run.pg",
+    "app.automations.expression.pg"
   ]
 }

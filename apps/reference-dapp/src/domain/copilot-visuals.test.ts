@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** BUILD-FLOFI-COPILOT-PRESENTATION-001: FloFi's checks on an AI reply's optional visual blocks (shape, grounded figures, safe actions). */
 import { describe, expect, it } from 'vitest';
-import { figureGrounded, groundedVisuals, numbersInJson, numbersInText, parseVisual, visualNumbers, visualPlaceholders, withoutActionBlocks, withoutVisuals } from './copilot-visuals';
+import { percentagesGrounded, percentagesIn, withoutUnreadRates, yieldFigures, yieldProseGrounded, figureGrounded, groundedVisuals, numbersInJson, numbersInText, parseVisual, visualNumbers, visualPlaceholders, withoutActionBlocks, withoutVisuals } from './copilot-visuals';
 
 const block = (value: unknown) => `\`\`\`flofi\n${JSON.stringify(value)}\n\`\`\``;
 const MINT = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
@@ -130,5 +130,55 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: visual blocks', () => {
     const restored = withoutActionBlocks(reply);
     expect(restored).toContain('"type":"bar"');
     expect(restored).not.toContain('"type":"actions"');
+  });
+});
+
+describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: what FloFi\'s own portfolio cards add', () => {
+  const total = { type: 'card', language: 'EN', title: 'Your portfolio', badge: { tone: 'partial', text: 'Partial' }, items: [{ label: 'Total value (partial)', value: 162, format: 'usd', exact: true }] };
+  const bars = { type: 'bar', title: 'Your assets by network', format: 'percent', items: [{ label: 'Base', value: 69.1, network: 'base' }] };
+  it('reads the label of a total, a figure to the cent and a network\'s mark, each optional: a card stored before them reads as it did', () => {
+    expect(parseVisual(JSON.stringify(total))).toEqual(total);
+    expect(parseVisual(JSON.stringify(bars))).toEqual(bars);
+    const old = { type: 'card', title: 'SOL', items: [{ label: 'Price', value: 200, format: 'usd' }] };
+    expect(parseVisual(JSON.stringify(old))).toEqual(old);
+  });
+  it('refuses any other label or mark', () => {
+    for (const bad of [{ ...total, badge: { tone: 'safe', text: 'Safe' } }, { ...total, badge: { tone: 'complete' } }, { ...total, badge: 'Complete' }, { ...total, language: 'FR' }, { ...total, items: [{ ...total.items[0], exact: 1 }] }]) expect(parseVisual(JSON.stringify(bad)), JSON.stringify(bad)).toBeNull();
+  });
+  it('a model\'s block never says that a total is complete, nor that a figure is exact', () => {
+    const shown = groundedVisuals(block({ ...total, badge: { tone: 'complete', text: 'Complete' } }), [162]);
+    expect(shown).toContain('"value":162');
+    expect(shown).not.toMatch(/badge|Complete|exact|language/);
+  });
+});
+
+describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: rates and days', () => {
+  const rates = yieldFigures({ markets: [{ apyPercent: '0.85', sizeUsd: '12500000', apyBasePercent: null }] });
+  it('a rate FloFi read as a percentage grounds itself and never a hundred times more', () => {
+    expect(figureGrounded(0.85, rates, true)).toBe(true); for (const wrong of [85, 8.5, 0.0085]) expect(figureGrounded(wrong, rates, true), String(wrong)).toBe(false);
+    // A size is an amount: it grounds no percentage. A plain fraction, as every other tool states one, still reads as before.
+    expect(figureGrounded(12_500_000, rates)).toBe(true); expect(figureGrounded(12_500_000, rates, true)).toBe(false); expect(figureGrounded(38.2, [0.382], true)).toBe(true);
+    const card = (value: number) => block({ type: 'card', title: 'USDC', items: [{ label: 'APY', value, format: 'percent' }] }); expect(groundedVisuals(card(0.85), rates)).toContain('0.85'); expect(groundedVisuals(card(85), rates)).toBe('');
+  });
+  it.each([['USDC pays 8.5 APY on Aave.', 8.5], ['an APY of 8.5 on Aave', 8.5], ['APY: 8,5', 8.5], ['pays 850 basis points', 8.5], ['paga 850 pontos-base', 8.5], ['850 bps', 8.5], ['It pays eight percent.', 8], ['rende oito por cento', 8], ['1.2 points more', 1.2], ['the difference is 3 points', 3]] as const)('"%s" states a rate, whatever sign it lacks', (text, percent) => {
+    expect(percentagesIn(text)).toEqual([{ percent }]); expect(percentagesGrounded(text, rates)).toBe(false); expect(percentagesGrounded(text, [{ percent }])).toBe(true);
+  });
+  it('and one written in several words is a rate nobody can check', () => { for (const text of ['pays eight and a half percent', 'rende oito vírgula cinco por cento']) expect(percentagesGrounded(text, [{ percent: 8.5 }, { percent: 5 }]), text).toBe(false); });
+  it('a period, a count or a list of points is none', () => { for (const text of ['the APY over 30 days', 'the APY of 3 markets', 'two points to weigh', 'APY in the last 7 days', 'Aave V3 on Base']) expect(percentagesIn(text), text).toEqual([]); });
+  it('a yearly amount has to be one somebody gave', () => {
+    for (const text of ['About $85 a year on 1,000 USDC.', 'That is 85 USDC per year.', 'Cerca de US$ 85 por ano.', 'It earns $7 monthly.']) expect(yieldProseGrounded(text, [], [1000, { amount: 12_500_000 }]), text).toBe(false);
+    expect(yieldProseGrounded('You asked for $85 a year.', [], [85])).toBe(true); expect(yieldProseGrounded('The market holds $12.5M. Rates change every day.', [], [])).toBe(true);
+  });
+  it('a turn that read nothing states no protocol\'s rate, and keeps the rest of what it said', () => {
+    const names = (sentence: string) => /aave|kamino/i.test(sentence), kept = (text: string, known: readonly number[] = []) => withoutUnreadRates(text, known, names);
+    expect(kept('USDC pays 8.5% on Aave now.')).toBe(''); expect(kept('Aave is a lending protocol. USDC pays 8.5% on Aave now. Rates change.')).toBe('Aave is a lending protocol. Rates change.'); expect(kept('A Aave paga 8,5% em USDC. Quer ver as taxas?')).toBe('Quer ver as taxas?'); expect(kept('- Aave: 5% APY\n- Kamino: ask me to read it')).toBe('- Kamino: ask me to read it');
+    for (const text of ['If Aave pays 5% a year, $100 becomes $105.', 'On Aave the rate rises fast above 90% utilization.', 'Aave sends 10% of the interest to its treasury.', 'A stablecoin at 5% APY doubles in 14 years.', 'For example, Aave pays 5% APY.']) expect(kept(text), text).toBe(text); expect(kept('Kamino pays 4.7% now.', [4.7])).toBe('Kamino pays 4.7% now.');
+  });
+  it('a sentence with a rate FloFi did not read is not grounded', () => { expect(percentagesIn('pays 4.12% and 5,1%')).toEqual([{ percent: 4.12 }, { percent: 5.1 }]); expect(percentagesGrounded('It pays 0.85% now.', rates)).toBe(true); expect(percentagesGrounded('It pays 85% now.', rates)).toBe(false); expect(percentagesGrounded('Rates change.', rates)).toBe(true); });
+  it('a line keeps its days only when every point has one and they increase', () => {
+    const line = (days: readonly (number | undefined)[]) => parseVisual(JSON.stringify({ type: 'line', title: 'APY', format: 'percent', points: days.map((day, index) => ({ label: `d${index}`, value: index + 1, ...day === undefined ? {} : { day } })) }));
+    expect(line([0, 1, 5])).toMatchObject({ points: [{ day: 0 }, { day: 1 }, { day: 5 }] }); expect(line([undefined, undefined])).not.toBeNull(); for (const bad of [[0, undefined], [0, 0], [3, 1], [0, 1.5], [0, 401], [-1, 2]]) expect(line(bad), JSON.stringify(bad)).toBeNull();
+    // A model's own line has no days: only FloFi knows which ones it read.
+    expect(groundedVisuals(block({ type: 'line', title: 'APY', format: 'percent', points: [{ label: 'a', value: 1, day: 0 }, { label: 'b', value: 2, day: 9 }] }), [1, 2])).not.toContain('"day"');
   });
 });

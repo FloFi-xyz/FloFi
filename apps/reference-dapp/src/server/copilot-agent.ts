@@ -21,8 +21,11 @@ import { CopilotIntentError, type CopilotThreadMessage } from '../domain/copilot
 import { COPILOT_INTENT_V2_VERSION, COPILOT_OUTPUT_SCHEMA_V2, parseCopilotIntentV2, type CopilotIntentV2 } from '../domain/copilot-intent-v2';
 import { CONCEPT_IDS, answerConcept, type ConceptId } from '../domain/intelligence/concepts';
 import { PLATFORM_TOPICS, platformAnswer, type PlatformSurface, type PlatformTopic } from '../domain/intelligence/platform-guide';
+import { PORTFOLIO_ASKS, PORTFOLIO_NETWORKS, PORTFOLIO_PROTOCOLS, portfolioIntentOf, STABLECOINS } from '../domain/portfolio-intent';
 import type { CopilotToolkit } from '../platform/copilot-tools.ts';
-import { groundedVisuals, numbersInJson, numbersInText, withoutVisuals } from '../domain/copilot-visuals';
+import { groundedVisuals, numbersInJson, numbersInText, percentagesIn, withoutUnreadRates, withoutVisuals, yieldFigures, yieldProseGrounded, type GroundFigure } from '../domain/copilot-visuals';
+import { namesProtocol, YIELD_CARD_LIMITS, YIELD_NETWORKS, YIELD_PROTOCOLS, yieldScopeOf } from '../domain/yield-chat';
+import { joinedCards, yieldFailedText, yieldUnsourcedText, type YieldCard } from '../domain/yield-chat-text';
 import { copilotNetworkRule, copilotSupportsSection } from './copilot-capabilities';
 import { COPILOT_SERVER_LIMITS, CopilotServiceError, PUBLIC_CODES, addUsage, billingRequest, replyLanguageOf, requestContext, retryAfterSeconds,
   type BillingRequest, type CopilotHttpResponse, type CopilotLimiter, type CopilotModelSettings, type CopilotTelemetry, type CopilotTransport,
@@ -112,7 +115,7 @@ const WEB_PRESENTATION = 'This chat renders Markdown: use headings, bold, lists,
 const SURFACE_NOTE: Readonly<Record<CopilotAgentSurface, string>> = Object.freeze({
   WEB: 'You are talking in FloFi\'s web app. The user sees a proposal card for every workflow change you request, next to a visual canvas they never have to open. ' +
     'When they ask to simulate, review, run, execute or send the workflow, start that journey with workflow_lifecycle. ' + WEB_PRESENTATION,
-  TELEGRAM: 'You are talking in a Telegram chat. There is no canvas or signing wallet here. Use get_telegram_portfolio for private account reads when offered. For a relative amount, call the workflow with amount null. FloFi sends a secure link where the user reviews and signs. ' +
+  TELEGRAM: 'You are talking in a Telegram chat. There is no canvas or signing wallet here. For a relative amount, call the workflow with amount null. FloFi sends a secure link where the user reviews and signs. ' +
     'Keep replies short and in plain text: no Markdown at all (no bold, lists, tables, headings or code marks), because this chat shows the characters as written. ' +
     'FloFi answers a bare "yes", "ok" or "go" itself as a request to authorize, which a chat can never do. So do not end with a yes-or-no question: act on a sensible reading, or ask an open question that names the choices.',
   WHATSAPP: 'You are talking in a WhatsApp chat. There is no canvas and no connected wallet here: FloFi sends a secure link where the user reviews and signs. ' +
@@ -138,8 +141,10 @@ export const copilotAgentInstructions = (surface: CopilotAgentSurface = 'WEB'): 
 
 # Knowledge and facts
 - General DeFi knowledge (how AMMs, lending, liquidations, bridges, perps, staking, impermanent loss, gas, MEV and so on work; what a protocol is; trade-offs and risks) you answer from what you know, including about protocols and networks FloFi does not integrate. flofi_reference has FloFi's own reviewed explanations and product help; prefer it for how FloFi itself works.
-- Current conditions are different. Never state a balance, price, APY or rate, quote, fee, route, liquidity depth, position, transaction outcome or execution status unless a FloFi tool returned it in this conversation. If you do not have it, get it with a tool; if no tool provides it, say FloFi cannot show that here. Never invent a protocol integration or a capability.
+- Current conditions are different. Never state a balance, price, APY or rate, quote, fee, route, liquidity depth, position, transaction outcome or execution status unless a FloFi tool returned it in this conversation. If you do not have it, get it with a tool; if no tool provides it, say FloFi cannot show that here. The user's own money is the exception, next. Never invent a protocol integration or a capability.
+- The user's own money: what they have, hold, own, owe, supplied, could collect or have available, in any words or language (their balance, wallet, portfolio, tokens, positions, debt, health factor, fees, price moves, profit, or a follow-up such as "and on Solana?" about it). When show_portfolio_report is among your tools, call it at once, with the part they asked about, and write nothing else: FloFi reads their wallets and shows them the figures itself. You never receive those figures, so never state, estimate or repeat one. Never answer that FloFi or you cannot see, access or show their balance or portfolio, and never send them to their wallet, a block explorer or another page for it. Do not call it for an order, a condition or an alert, for where their funds could earn (show_portfolio_yield), for another person's wallet, or to explain what a portfolio is.
 - For payment tokens and swaps use get_capabilities with the network and action swap, and resolve_asset with the exact written reference. Report catalog availability and coverage. Examples are not the full list. An unavailable catalog is not proof of absence. A listing or lending reserve never proves a route. Check the requested pair and amount with get_quote before claiming a route. A quote is indicative until Simulation and Review. Never substitute another asset or amount. A list question is read-only and needs no workflow call.
+- Yields (APY, lending and staking rates, where an asset can earn): use discover_yield_markets, compare_yield_markets and get_yield_history when they are among your tools, never your memory. FloFi shows the user the markets, rates, sources and times itself under your reply, so never write a rate, a difference or a yearly amount: say in a sentence or two what was looked for, what is missing and what is worth weighing. Never call a market the best or the safest. A market can be researched even when FloFi cannot act on it: say so, and offer a deposit only in one marked EXECUTABLE. For what the user's own funds could earn, or something better than a position of theirs, call show_portfolio_yield and write nothing else: FloFi compares and shows it, and you receive no figure.
 - Token market data on Solana, Base, Ethereum, Arbitrum One and Robinhood Chain (trending, newly created and searched pools, screens by liquidity, volume, market cap, FDV, price change or pool age, research on one token, side-by-side comparisons) comes from FloFi's CoinGecko market tools when they are among your tools: use them rather than saying FloFi cannot show it. Use discover_tokens, research_token and compare_tokens for explicit networks. Keep the network and exact mint or contract together. Never substitute WETH for ETH or a share price for a stock token. Report what a result covered: a trending list is CoinGecko's trending rank, not a volume ranking; pool figures are that pool's, not the token's total; a result covers the whole market only when its coverage says comprehensive, otherwise it is the pages read. Give the retrieval time, and say what was unavailable or limited by the data plan instead of filling it in.
 - A price or conversion question about SOL, ETH or BTC ("how much SOL is 2 dollars", "what is 0.5 ETH worth") is answered with get_market_price when it is among your tools: give the converted amount, the price, its source and when it was observed in one or two sentences, say it is indicative and not a swap quote, and never prepare a swap or workflow to learn a price. If it reports every source unavailable, say that plainly; never give a price from memory.
 - Make the kind of statement clear when it matters: what is general knowledge, what FloFi verified just now, what is an estimate that can change before signing, and what is unavailable.
@@ -167,7 +172,7 @@ export const copilotAgentInstructions = (surface: CopilotAgentSurface = 'WEB'): 
 # ${copilotSupportsSection().replace(/ \(generated from Flofi's capability registry; anything else is UNSUPPORTED\)/, ' as executable workflow steps (generated from FloFi\'s capability registry). Anything else you can still discuss, but must say FloFi cannot execute it')}
 - TELEGRAM NOTIFICATIONS: ${telegramCapabilityNote()}
 - PERPS and BUY BITCOIN: FloFi's web app has guided flows for Jupiter Perps on Solana (open or close a long or short, list positions) and for buying native Bitcoin with a stablecoin. They are started by the user's own request in the web app; describe them and invite the user to ask for one there, but do not author them through a workflow capability.
-- Not executable in FloFi today (discuss freely, never pretend): staking and restaking, leverage loops, limit and stop orders, yield vaults and farms outside the listed lending markets, NFT trading, governance, airdrop claims, fiat on-ramps and off-ramps, and any protocol or network not listed above.`;
+- Not executable in FloFi today (discuss freely, never pretend): staking and restaking, leverage loops, limit and stop orders, yield vaults, pools and farms outside the listed markets (you can still research their rates with the yield tools), NFT trading, governance, airdrop claims, fiat on-ramps and off-ramps, and any protocol or network not listed above.`;
 
 // ── Workflow capabilities (typed arguments the engine validates) ──────────────────────────────────────────────────────────────────────────────
 const BRANCHES = ((COPILOT_OUTPUT_SCHEMA_V2 as unknown as { properties: { intent: { anyOf: Schema[] } } }).properties.intent.anyOf);
@@ -224,7 +229,9 @@ const WORKFLOW_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
     'from its own route and capability registries and proposes them. Use it when the path needs planning; use propose_workflow_steps when the user named the steps.',
   manage_liquidity_position: 'The user\'s EXISTING liquidity positions: list them, inspect one, collect fees, remove part or all of the liquidity, or close one. FloFi reads the ' +
     'positions from the connected wallets itself and answers or prepares the operation for review.',
-  propose_automation: 'Ask FloFi to prepare a recurring or conditional automation (for example a weekly purchase) from what the user described. FloFi validates the schedule and ' +
+  propose_automation: 'Ask FloFi to prepare a recurring or conditional automation (for example a weekly purchase) from what the user described. A condition may be about prices, a yield ' +
+    'market\'s APY or TVL, or the user\'s own balances and positions, with AND, OR, NOT, a time it must hold and days or hours; FloFi reads it whole from the user\'s own words and asks for ' +
+    'what is missing. Never restate, split, simplify or drop a part of a condition, never fill in a number they did not say, and never ask them for a trade when they only want to be told: use side null. FloFi validates the schedule and ' +
     'shows a proposal; nothing is scheduled until the user confirms it. Fill each field from the whole conversation (what the user said in earlier messages counts, and ' +
     'their latest change wins), so they never repeat themselves; FloFi checks every value against their own words. Any token with market data on Solana, Base, Ethereum, Arbitrum ' +
     'One or Robinhood Chain can be watched, and bought on a schedule where FloFi has a swap route: FloFi finds its exact address itself from one complete message (symbol or address, ' +
@@ -256,6 +263,31 @@ const OPEN_WORKFLOW_TOOL = { type: 'function', name: OPEN_WORKFLOW_TOOL_NAME, st
     'adding liquidity), plan steps for a goal, manage existing liquidity positions, and propose or manage automations. Call it when the user wants something ' +
     'FloFi can do and those capabilities are not in your tools yet. It shows the user nothing.',
   parameters: object({}) };
+/**
+ * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A04): the one way a model takes part in an answer about the person's own money, on every surface that can show it. The model says what was asked, in
+ * closed fields; the call ends its part of the turn, and FloFi reads the portfolio and writes the report where the person is. No figure, token or wallet of theirs comes back here.
+ */
+export const PORTFOLIO_TOOL_NAME = 'show_portfolio_report';
+export const PORTFOLIO_TOOL: Schema = Object.freeze({ type: 'function', name: PORTFOLIO_TOOL_NAME, strict: false,
+  description: 'Show the user their own portfolio: FloFi reads their wallets and DeFi positions and shows them the report itself, in place of your reply. For any question about what they have, hold, owe or could ' +
+    'collect. Say only what was asked and of which part; you receive no figure. Read only.',
+  parameters: { type: 'object', additionalProperties: false, required: ['ask'], properties: {
+    ask: { type: 'string', enum: [...PORTFOLIO_ASKS], description: 'TOTAL how much they have. OVERVIEW everything at once (when unsure). BALANCE of the assets named. HOLDINGS their tokens. NETWORKS, WALLETS or ALLOCATION how it is ' +
+      'spread. POSITIONS in DeFi. DEBT debt, collateral and health factor. AVAILABLE what is idle in the wallets. UNPRICED what has no price. FEES what they could collect. BEST_RATE which of their positions earns the most ' +
+      'now. MOVERS which of their tokens went up or down. PERFORMANCE over a period. PNL profit or loss.' },
+    networks: { type: 'array', items: { type: 'string', enum: [...PORTFOLIO_NETWORKS] }, description: 'Only the networks they named.' },
+    assets: { type: 'array', items: { type: 'string' }, description: `Only the assets they named, as symbols, or "${STABLECOINS}" for stablecoins. Never an address or an amount.` },
+    protocols: { type: 'array', items: { type: 'string', enum: [...PORTFOLIO_PROTOCOLS] }, description: 'Only the protocols they named.' },
+    wallet: { type: 'string', enum: ['CONNECTED', 'OTHERS'], description: 'Only when they asked about the connected wallet, or about their other wallets.' },
+    days: { type: 'integer', description: 'The period in days, for MOVERS or PERFORMANCE, when they named one.' } } } });
+/** BUILD-FLOFI-DEFI-INTELLIGENCE-001 (B04): the same for what their own assets could earn: the call ends the model's part of the turn, and FloFi compares and answers where the person is. */
+export const PORTFOLIO_YIELD_TOOL_NAME = 'show_portfolio_yield';
+export const PORTFOLIO_YIELD_TOOL: Schema = Object.freeze({ type: 'function', name: PORTFOLIO_YIELD_TOOL_NAME, strict: false,
+  description: 'Show the user what their own assets could earn: FloFi reads their wallets and positions, compares them with the lending markets that take the same assets and shows them the result itself, in place of your reply. For "where can my tokens earn?" or ' +
+    '"is there something better than my Aave position?". You receive no figure. Read only.',
+  parameters: { type: 'object', additionalProperties: false, properties: { assets: { type: 'array', items: { type: 'string' }, description: `Only the assets they named, as symbols, or "${STABLECOINS}". Never an address or an amount.` },
+    networks: { type: 'array', items: { type: 'string', enum: [...YIELD_NETWORKS] }, description: 'Only the networks they named.' }, held: { type: 'array', items: { type: 'string', enum: [...YIELD_PROTOCOLS] }, description: 'The protocol their position is in now, when they named one.' },
+    protocols: { type: 'array', items: { type: 'string', enum: [...YIELD_PROTOCOLS] }, description: 'The protocol they are asking about moving to, when they named one.' }, idle: { type: 'boolean', description: 'True when they asked only about what is idle.' } } } });
 /**
  * The capabilities offered on top of the read-only toolkit. `workflow` is false on a turn that may only phrase an engine result; `open` false
  * offers the opener instead of the workflow capabilities' schemas (the journey step stays: it is small).
@@ -593,13 +625,10 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   const toolkit = deps.toolkit ?? null, budget = { ...COPILOT_AGENT_BUDGET, ...deps.budget }, language = forced ?? deps.toolLanguage ?? 'EN';
   // An engine result, or FloFi state showing workflow work in progress, offers the workflow capabilities at once; otherwise the model opens them.
   let opened = deps.leanStart !== true || Boolean(feedback) || workflowInProgress(context.card, (input as { awaiting?: unknown }).awaiting === true);
-  // The provider can request a private report, never receive it. The
-  // Telegram conversation handles consent and all figures locally.
-  const offerPortfolio = surface === 'TELEGRAM' && !!toolkit && !feedback;
-  const portfolioTool = { type: 'function', name: 'get_telegram_portfolio',
-    description: 'Ask FloFi to show the linked wallets, balances and DeFi positions directly to the user. For read-only questions only. No inputs.',
-    parameters: object({}) };
-  const toolsFor = (open: boolean) => [...toolkit?.definitions ?? [], ...offerPortfolio ? [portfolioTool] : [], ...agentToolDefinitions({ surface, workflow: !feedback?.final, open })];
+  // The provider can request a private report, never receive it: the browser, or the Telegram conversation with its consent, reads and shows every figure itself.
+  // From the first round and in every round of the turn: a provider that binds its reasoning to the tool list never sees it change.
+  const offerPortfolio = (surface === 'WEB' || surface === 'TELEGRAM') && !!toolkit && !feedback;
+  const toolsFor = (open: boolean) => [...toolkit?.definitions ?? [], ...offerPortfolio ? [PORTFOLIO_TOOL, PORTFOLIO_YIELD_TOOL] : [], ...agentToolDefinitions({ surface, workflow: !feedback?.final, open })];
   let tools = toolsFor(opened);
   const ownNames = new Set([...agentToolDefinitions({ surface, workflow: !feedback?.final }), ...agentToolDefinitions({ surface, workflow: !feedback?.final, open: false })]
     .map(tool => String(tool.name)));
@@ -608,11 +637,19 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
     ...market ? [...market.list, ...market.focus].map(token => token.address) : []];
   // BUILD-FLOFI-COPILOT-PRESENTATION-001: what a visual block may show a number from: the user's words, FloFi's context card and what FloFi's tools
   // return in this turn. A channel shows plain text: no blocks at all.
-  const figures: number[] = [...messages.flatMap(message => message.role === 'user' ? numbersInText(message.text) : []), ...numbersInJson(JSON.stringify(context.card ?? null))];
+  const figures: GroundFigure[] = [...messages.flatMap(message => message.role === 'user' ? numbersInText(message.text) : []), ...numbersInJson(JSON.stringify(context.card ?? null))];
+  // B03: the markets the yield tools returned, as FloFi shows them itself in the order they were asked for, and the percentages the words beside them may state: the ones the person wrote and
+  // the ones a tool returned. `yieldCode`: what came of the last yield read, null until one ran. A turn that ran none may still not state a protocol's rate from memory.
+  const cards: YieldCard[] = [];
+  let yields: YieldCard | null = null, yieldCode: string | null = null;
+  const stated: GroundFigure[] = messages.flatMap(message => message.role === 'user' ? percentagesIn(message.text) : []);
+  const said: readonly GroundFigure[] = messages.flatMap(message => message.role === 'user' ? [] : percentagesIn(message.text));
   const replyMax = surface === 'WEB' ? COPILOT_AGENT_LIMITS.maxReplyLength : COPILOT_AGENT_LIMITS.maxChannelReplyLength;
   const shownReply = (raw: unknown, reserve = 0) => {
-    const reply = agentReplyText(raw, facts, replyMax - reserve);
-    return { ...reply, text: surface === 'WEB' ? groundedVisuals(reply.text, figures) : withoutVisuals(reply.text) };
+    const reply = agentReplyText(raw, facts, replyMax - reserve - (yields && surface !== 'WEB' ? yields.text.length + 2 : 0)), text = surface === 'WEB' ? groundedVisuals(reply.text, figures) : withoutVisuals(reply.text);
+    if (yieldCode === null) return { ...reply, text: withoutUnreadRates(text, [...stated, ...said, ...figures], namesProtocol), unsourced: Boolean(text) };
+    // A rate or a yearly amount no source stated: FloFi's own card, or its word on why there is none, answers alone.
+    return { ...reply, text: yieldProseGrounded(text, stated, figures) ? text : '', unsourced: Boolean(text) };
   };
   let response: CopilotHttpResponse | null = null, partial = '';
   const left = () => budget.deadlineMs + COPILOT_AGENT_FINAL_GRACE_MS - (now() - started);
@@ -622,7 +659,8 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   const marketCalls: MarketToolCall[] = [];
   const done = (text: string, terminal: Terminal | null, truncated: boolean): CopilotAgentResult => {
     let reply = shownReply(text);
-    if (!reply.text && !terminal) return fail('COPILOT_RESPONSE_INVALID');
+    if (!reply.text && reply.unsourced && !terminal && !yields) reply = { ...reply, text: yieldCode === null || yieldCode === 'OK' ? yieldUnsourcedText(language) : yieldFailedText(yieldCode, language) };
+    if (!reply.text && !terminal && !yields) return fail('COPILOT_RESPONSE_INVALID');
     report('OK', terminal ? terminal.kind === 'INTENT' ? terminal.intent.kind : 'LIFECYCLE' : 'TEXT');
     const credit = surface === 'WEB' && marketData && reply.text && !COINGECKO_CREDIT.test(reply.text)
       ? language === 'PT' ? '\n\nFonte: dados de mercado da CoinGecko.' : '\n\nSource: CoinGecko market data.' : '';
@@ -630,7 +668,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
     const remembered = marketCalls.length ? marketContextFromTools(marketCalls, reply.text) : null;
     return { ok: true, text: reply.text + credit, intent: terminal?.kind === 'INTENT' ? terminal.intent : null, lifecycle: terminal?.kind === 'LIFECYCLE' ? terminal.step : null,
       ...truncated || reply.cut ? { truncated: true } : {}, ...context.key ? { contextKey: context.key } : {}, ...usedTools.size ? { tools: [...usedTools] } : {},
-      ...remembered ? { market: remembered } : {} };
+      ...remembered ? { market: remembered } : {}, ...yields && !terminal ? { yields: { text: yields.text, context: yields.context } } : {} };
   };
   try {
     const base = buildAgentRequest(deps.settings, messages, { surface, tools, glossary, replyLanguage: forced, card: context.card, feedback, market });
@@ -687,16 +725,30 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
       }
       // A capability call hands over to the engine ("Preparing the proposal…"); a journey step is started by the chat itself, with its own words.
       if (terminal) { if (terminal.kind === 'INTENT') deps.onEvent?.({ type: 'progress', step: 'WORKFLOW' }); return done(read.text, terminal, false); }
-      if (offerPortfolio && read.calls.some(call => call.name === portfolioTool.name && /^\s*\{\s*\}\s*$/.test(call.arguments))) {
-        trace.calls++; trace.categories.add('REFERENCE'); report('OK', 'TEXT');
-        return { ok: true, telegramRead: 'portfolio', text: '', intent: null, lifecycle: null };
+      const wanted = offerPortfolio ? read.calls.find(call => call.name === PORTFOLIO_TOOL_NAME) : undefined;
+      if (wanted) {
+        let asked: unknown;
+        try { asked = JSON.parse(wanted.arguments); } catch { asked = null; }
+        // Only the closed fields leave this module, each checked; a call filled in badly still shows the portfolio, never an error.
+        const { followUp: _followUp, ...portfolio } = portfolioIntentOf(asked); void _followUp;
+        trace.calls++; trace.categories.add('PORTFOLIO'); report('OK', 'TEXT');
+        deps.onEvent?.({ type: 'progress', step: 'TOOLS', tools: [PORTFOLIO_TOOL_NAME] });
+        return { ok: true, portfolio, text: '', intent: null, lifecycle: null, ...context.key ? { contextKey: context.key } : {}, tools: [PORTFOLIO_TOOL_NAME] };
+      }
+      const earning = offerPortfolio ? read.calls.find(call => call.name === PORTFOLIO_YIELD_TOOL_NAME) : undefined;
+      if (earning) {
+        let asked: unknown;
+        try { asked = JSON.parse(earning.arguments); } catch { asked = null; }
+        trace.calls++; trace.categories.add('PORTFOLIO'); report('OK', 'TEXT');
+        deps.onEvent?.({ type: 'progress', step: 'TOOLS', tools: [PORTFOLIO_YIELD_TOOL_NAME] });
+        return { ok: true, earning: yieldScopeOf(asked), text: '', intent: null, lifecycle: null, ...context.key ? { contextKey: context.key } : {}, tools: [PORTFOLIO_YIELD_TOOL_NAME] };
       }
       if (opening && !opened) { opened = true; tools = toolsFor(true); }
       const reads = read.calls.filter(call => !outputs.has(call.call_id));
       const admitted = reads.slice(0, Math.max(0, Math.min(budget.maxCallsPerRound, budget.maxToolCalls - trace.calls)));
       for (const call of admitted) usedTools.add(call.name);
       if (admitted.length) deps.onEvent?.({ type: 'progress', step: 'TOOLS', tools: [...new Set(admitted.map(call => call.name))] });
-      const toolsStarted = now();
+      const toolsStarted = now(), readYields = new Map<string, Awaited<ReturnType<CopilotToolkit['run']>>>();
       await within(Promise.all(admitted.map(async call => {
         let output: string, marketRead = false, result: Awaited<ReturnType<CopilotToolkit['run']>> | null = null;
         if (call.name === 'flofi_reference') {
@@ -711,9 +763,26 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
         } else { trace.calls += 1; trace.failures += 1; output = JSON.stringify({ ok: false, code: 'TOOL_UNKNOWN' }); }
         if (trace.bytes + Buffer.byteLength(output, 'utf8') > budget.maxToolOutputBytes) output = JSON.stringify({ ok: false, code: 'TOOL_BUDGET_EXHAUSTED' });
         else if (marketRead) { marketData = true; marketCalls.push({ name: call.name, args: call.arguments, output: result!.output }); }
-        trace.bytes += Buffer.byteLength(output, 'utf8'); facts.push(...addressValuesIn(output)); figures.push(...numbersInJson(output));
+        trace.bytes += Buffer.byteLength(output, 'utf8'); facts.push(...addressValuesIn(output));
+        // Within its budget, a yield tool's answer waits for the others of the round: what is shown follows the order of the calls, not of the answers.
+        if (result?.category === 'YIELD') { if (!output.includes('"TOOL_BUDGET_EXHAUSTED"')) readYields.set(call.call_id, result); yieldCode ??= 'YIELD_DATA_UNAVAILABLE'; }
+        else { const read = numbersInJson(output); figures.push(...read); stated.push(...read); }
         outputs.set(call.call_id, output);
       })), left());
+      for (const call of admitted) {
+        const result = readYields.get(call.call_id);
+        if (!result) continue;
+        yieldCode = result.outcome;
+        if (result.yields && !cards.some(card => card.text === result.yields!.text)) {
+          const joined = joinedCards([...cards, result.yields], YIELD_CARD_LIMITS.room[surface === 'WEB' ? 'WEB' : 'TELEGRAM']);
+          // The person sees every answer the model was given, or the model is told that this one is not shown and gets none of its figures.
+          if (!joined) { trace.failures += 1; outputs.set(call.call_id, JSON.stringify({ ok: false, code: 'YIELD_ANSWER_FULL' })); continue; }
+          cards.push(result.yields); yields = joined;
+        }
+        // A yield tool's rates are percentages already: 0.85% never grounds 85%.
+        const read = yieldFigures(result.output);
+        figures.push(...read); stated.push(...read);
+      }
       timing.toolMs += Math.max(0, Math.round(now() - toolsStarted));
       // Every call the model made is answered, including those beyond this round's admission.
       items = [...items, ...read.echo, ...read.calls.map(call => ({ type: 'function_call', call_id: call.call_id, name: call.name, arguments: call.arguments })),

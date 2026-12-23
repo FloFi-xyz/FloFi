@@ -16,14 +16,19 @@
  *    a MOCKED fixture in tests): ETH/WETH and SOL/WSOL (the native asset or the canonical wrapped native), and USDC/USDT only at their
  *    issuer-canonical contract or mint (`CANONICAL_STABLECOINS`) and only from their own USD feed — never a token that merely shares the
  *    symbol, never a stablecoin assumed to be $1. A feed the deployment does not configure leaves that asset unpriced.
- *  - Each network is isolated (one failure leaves the others), the whole read has a time budget, and results are cached briefly per wallet.
+ *  - Each network is isolated (one failure leaves the others), and the whole read has a time budget: a network that exceeds it stops its queued calls.
+ *    A deployment gate that could not answer makes its network UNAVAILABLE, never NOT_ENABLED.
+ *  - Results are cached per ACCOUNT (BUILD-FLOFI-DEFI-INTELLIGENCE-001), so the Dashboard's pair and a channel's single wallet share one read: joined
+ *    while in flight, 30 s once everything asked for was read, 5 s with a gap (an unread network, token or price). A settled operation drops the
+ *    wallet's entry.
  */
 import { CATALOG_NETWORKS, type CatalogNetworkId } from './catalog-networks.ts';
 import { AAVE_V3_MARKETS, JUPITER_LEND_MAINNET, JUPITER_SOLANA_MAINNET, NORA_BRS, SOLANA_MAINNET_TOKENS, underlyingShares, type AssetCatalog,
   type CanonicalAsset } from '@defi-workflow-engine/action-registry';
 import { decodeRpcAccount, decodeSplTokenAccount, readSolanaAccounts, verifySolanaCluster, type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
 import { isSolanaPublicKey } from '@defi-workflow-engine/workflow-contracts';
-import { cloudFlowMode } from './flow-runtime.ts';
+import { cloudFlow, cloudFlowMode } from './flow-runtime.ts';
+import { TEST_NETWORK_FLOW_REFUSAL } from './test-network-flows.ts';
 import { isHostedDeployment } from './deployment.ts';
 import { createSolanaRpc, solanaRpcOverride } from './solana-rpc.ts';
 import { loadSolanaCatalog } from './solana-asset-catalog.ts';
@@ -45,7 +50,7 @@ type ReadMode = Exclude<PortfolioMode, 'off'>;
 
 /** Multicall3: the same address on every EVM chain that has it; its presence is checked on chain before use. */
 export const MULTICALL3 = '0xca11bde05977b3631167028862be2a173976ca11';
-const SELECTOR = Object.freeze({ aggregate3: '82ad56cb', getEthBalance: '4d2301cc', balanceOf: '70a08231' });
+export const SELECTOR = Object.freeze({ aggregate3: '82ad56cb', getEthBalance: '4d2301cc', balanceOf: '70a08231' });
 /** The EVM catalog mainnets, in display order. */
 export const EVM_NETWORKS: readonly CatalogNetworkId[] = Object.freeze(['ethereum', 'base', 'arbitrum-one', 'robinhood']);
 /** Listed tokens per `aggregate3` call, and the most listed tokens checked per network (the rest are reported as unchecked). */
@@ -62,13 +67,18 @@ const WSOL_MINT = SOLANA_MAINNET_TOKENS.SOL.mint;
 /** Loopback MOCKED harnesses of the Solana mainnet flows (tests only; never a public provider). */
 const SOLANA_HARNESS_RPC = Object.freeze({ jupiter: 'http://127.0.0.1:8551/rpc', transfer: 'http://127.0.0.1:8552/transfer-rpc' });
 const BUDGET_MS = 12_000, CACHE_COMPLETE_MS = 30_000, CACHE_INCOMPLETE_MS = 5_000, CACHE_ENTRIES = 200;
+/** A read in flight is joined until it settles; every read settles within its own budget, so this only bounds an entry whose read never did. */
+const CACHE_PENDING_MS = 60_000;
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
 const codeOf = (error: unknown, fallback: string) => error instanceof Error && CODE.test(error.message) ? error.message : fallback;
 
+/** One entry per ACCOUNT (`evm:0x…`, `solana:…`): a pair and a single read of the same wallet share it (BUILD-FLOFI-DEFI-INTELLIGENCE-001). */
 export type PortfolioCache = Map<string, { readonly at: number; readonly ttlMs: number; readonly value: Promise<WalletPortfolio> }>;
+/** A non-zero Solana balance of a mint outside the verified list: what token discovery (`token-discovery.ts`) identifies. Never a holding. */
+export type OutsideMint = { readonly mint: string; readonly amount: bigint; readonly token2022: boolean; readonly issue: string | null };
 export type WalletPortfolioSeams = {
-  /** The deployment's enablement of a network (default: its cloud flow's gate, else the local gate). */
-  readonly mode?: (network: PortfolioNetworkId) => Promise<PortfolioMode>;
+  /** The deployment's enablement of a network (default: its cloud flow's gate, else the local gate). Rejecting: the gate could not answer. */
+  readonly mode?: (network: PortfolioNetworkId, signal?: AbortSignal) => Promise<PortfolioMode>;
   readonly evmRpc?: (network: CatalogNetworkId, mode: ReadMode) => Rpc;
   readonly evmCatalog?: (network: CatalogNetworkId, mode: ReadMode) => Promise<AssetCatalog>;
   readonly solanaRpc?: (mode: ReadMode) => SolanaRpc;
@@ -125,16 +135,45 @@ export async function defaultMode(network: PortfolioNetworkId, env: Env,
   return mode === 'harness' && isHostedDeployment(env) ? 'off' : mode;
 }
 
+/**
+ * BUILD-FLOFI-DEFI-INTELLIGENCE-001: one flow's gate read strictly (the History's `activityGate` distinction, shared by the portfolio and the position
+ * scans). `cloudFlowMode` reads any runtime failure as `off`, so an API outage said "not enabled": here a gate that could not answer throws, and the
+ * caller reports the network as unavailable. A flow the deployment refuses, or a runtime without configuration, is still off. Null: local mode.
+ */
+export const GATE_UNAVAILABLE = 'PORTFOLIO_NETWORK_GATE_UNAVAILABLE';
+export async function strictFlowMode(flow: Parameters<typeof cloudFlowMode>[0], env: Env, signal?: AbortSignal): Promise<PortfolioMode | null> {
+  const result = await cloudFlow<unknown>(flow, 'mode', [], { env, maxAttempts: 2, ...signal ? { signal } : {} });
+  if (result === null) return null;
+  if (result.ok) return result.value === 'live' || result.value === 'harness' ? result.value : 'off';
+  if (result.code === TEST_NETWORK_FLOW_REFUSAL || result.code === 'CLOUD_RUNTIME_NOT_CONFIGURED') return 'off';
+  throw new Error(GATE_UNAVAILABLE);
+}
+/** `defaultMode` read strictly: a network with two gate flows (Solana) is unknown only when neither answered enabled and one could not answer. */
+export async function portfolioGate(network: PortfolioNetworkId, env: Env, signal?: AbortSignal): Promise<PortfolioMode> {
+  let unanswered = false;
+  const mode = await defaultMode(network, env, (flow, flowEnv) => strictFlowMode(flow, flowEnv, signal).catch(() => { unanswered = true; return 'off' as const; }));
+  if (mode === 'off' && unanswered) throw new Error(GATE_UNAVAILABLE);
+  return mode;
+}
+
 // ── Time budget ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 function withDeadline<T>(work: Promise<T>, ms: number, code: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   return Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(code)), Math.max(ms, 0)); })])
     .finally(() => clearTimeout(timer));
 }
+/** `withDeadline` that also stops the work: its reads carry the signal, so the ones still queued on the shared paced clients are dropped, never sent. */
+export function withBudget<T>(work: (signal: AbortSignal) => Promise<T>, ms: number, code: string): Promise<T> {
+  const controller = new AbortController();
+  return withDeadline(work(controller.signal), ms, code).finally(() => controller.abort());
+}
+/** A read client whose every call belongs to `signal` (both paced transports take it as an optional context). */
+export const scopedRpc = <R extends Rpc | SolanaRpc>(rpc: R, signal: AbortSignal): R => ((method: string, params: readonly unknown[]) =>
+  signal.aborted ? Promise.reject(new Error('RPC_READ_ABANDONED')) : (rpc as Rpc)(method, params, { signal })) as R;
 
 // ── Multicall3 (hand-encoded ABI; exact and bounded) ─────────────────────────────────────────────────────────────────────────────
 const word = (value: bigint) => value.toString(16).padStart(64, '0');
-const addressWord = (address: string) => address.slice(2).toLowerCase().padStart(64, '0');
+export const addressWord = (address: string) => address.slice(2).toLowerCase().padStart(64, '0');
 const QUANTITY = /^0x[0-9a-fA-F]{1,64}$/;
 function quantity(value: unknown, code = 'PORTFOLIO_RPC_RESPONSE_INVALID'): bigint {
   if (typeof value !== 'string' || !QUANTITY.test(value)) throw new Error(code);
@@ -171,18 +210,18 @@ export function decodeAggregate3(hex: unknown, count: number): { readonly succes
   });
 }
 /** A single uint256 return value, else null (a call that failed or returned anything else is unchecked, never zero). */
-const uint256 = (result: { readonly success: boolean; readonly data: string } | undefined) =>
+export const uint256 = (result: { readonly success: boolean; readonly data: string } | undefined) =>
   result?.success && /^0x[0-9a-fA-F]{64}$/.test(result.data) ? BigInt(result.data) : null;
 
 // ── EVM networks ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
-type NetworkRead = { readonly network: PortfolioNetwork; readonly holdings: readonly HoldingDraft[]; readonly unlisted: number };
+type NetworkRead = { readonly network: PortfolioNetwork; readonly holdings: readonly HoldingDraft[]; readonly unlisted: number; readonly outside?: readonly OutsideMint[] };
 type PortfolioPriceAsset = PriceAsset | 'USDC' | 'USDT';
 type HoldingDraft = Omit<PortfolioHolding, 'price' | 'valueUsd'> & { readonly priceAsset: PortfolioPriceAsset | null };
 const raw = (units: string) => ({ units, displayUnits: units, displayBasis: 'RAW' as const, unavailableCode: null });
 /** Tether USDt on Ethereum (issuer list: https://tether.to/en/supported-protocols/). */
 const ASSET_ORDER: Readonly<Record<CanonicalAsset['assetClass'], number>> = { NATIVE: 0, WRAPPED_NATIVE: 1, STABLECOIN: 2, STOCK_TOKEN: 3, TOKEN: 3 };
 /** Registered receipt and debt tokens are represented only in the separate DeFi positions scan. */
-const POSITION_TOKENS = new Set(AAVE_V3_MARKETS.flatMap(market => market.reserves.flatMap(reserve =>
+export const POSITION_TOKENS: ReadonlySet<string> = new Set(AAVE_V3_MARKETS.flatMap(market => market.reserves.flatMap(reserve =>
   [`${market.chain}:${reserve.aToken}`, `${market.chain}:${reserve.variableDebtToken}`])));
 /**
  * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the pinned Jupiter Lend Earn share mints (jlTokens). A jlToken balance is an Earn deposit, shown (with its
@@ -211,11 +250,15 @@ const evmPriceAsset = (chainId: string, asset: Pick<CanonicalAsset, 'kind' | 'ad
   asset.kind === 'NATIVE' ? displayPriceAsset({ chainId, nativeId: 'ETH', decimals: asset.decimals })
     : asset.address ? displayPriceAsset({ chainId, address: asset.address, decimals: asset.decimals }) : null;
 
-async function readEvmNetwork(id: CatalogNetworkId, mode: ReadMode, owner: string, env: Env, seams: WalletPortfolioSeams, now: () => Date): Promise<NetworkRead> {
+/** One paced client per network endpoint for the whole process (BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001 review): concurrent reads share its pacing. */
+export const portfolioEvmRpc = (id: CatalogNetworkId, mode: ReadMode, env: Env, seams: WalletPortfolioSeams = {}): Rpc => seams.evmRpc ? seams.evmRpc(id, mode)
+  : sharedClient(env, `evm:${id}:${mode}`, () => CATALOG_NETWORKS[id].rpc(mode, env, PORTFOLIO_EVM_RPC_METHODS));
+export const portfolioEvmCatalog = (id: CatalogNetworkId, mode: ReadMode, seams: WalletPortfolioSeams = {}): Promise<AssetCatalog> =>
+  seams.evmCatalog ? seams.evmCatalog(id, mode) : CATALOG_NETWORKS[id].catalogFor(mode)(CATALOG_NETWORKS[id].chain);
+async function readEvmNetwork(id: CatalogNetworkId, mode: ReadMode, owner: string, env: Env, seams: WalletPortfolioSeams, now: () => Date, signal: AbortSignal): Promise<NetworkRead> {
   const runtime = CATALOG_NETWORKS[id], provenance: PortfolioProvenance = mode === 'harness' ? 'MOCKED' : 'PUBLIC_MAINNET';
-  // One paced client per network endpoint for the whole process (BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001 review): concurrent reads share its pacing.
-  const rpc = seams.evmRpc ? seams.evmRpc(id, mode) : sharedClient(env, `evm:${id}:${mode}`, () => runtime.rpc(mode, env, PORTFOLIO_EVM_RPC_METHODS));
-  const catalog = (seams.evmCatalog ? seams.evmCatalog(id, mode) : runtime.catalogFor(mode)(runtime.chain))
+  const rpc = scopedRpc(portfolioEvmRpc(id, mode, env, seams), signal);
+  const catalog = portfolioEvmCatalog(id, mode, seams)
     .then(value => ({ ok: true as const, value }), (error: unknown) => ({ ok: false as const, code: codeOf(error, runtime.catalogUnavailableCode) }));
   const chainId = await rpc('eth_chainId', []);
   if (quantity(chainId) !== BigInt(runtime.chainId)) throw new Error('WRONG_PROVIDER_CHAIN');
@@ -326,10 +369,14 @@ async function token2022Rules(rpc: SolanaRpc, mints: readonly string[]): Promise
   }
   return rules;
 }
-async function readSolanaNetwork(mode: ReadMode, owner: string, env: Env, seams: WalletPortfolioSeams, now: () => Date): Promise<NetworkRead> {
+export const portfolioSolanaRpc = (mode: ReadMode, env: Env, seams: WalletPortfolioSeams = {}): SolanaRpc =>
+  seams.solanaRpc ? seams.solanaRpc(mode) : sharedClient(env, `solana:${mode}`, () => solanaReadRpc(mode, env));
+export const portfolioSolanaCatalog = (mode: ReadMode, seams: WalletPortfolioSeams = {}): Promise<SolanaAssetCatalog> =>
+  seams.solanaCatalog ? seams.solanaCatalog(mode) : mode === 'harness' ? Promise.resolve(pinnedSolanaCatalog()) : loadSolanaCatalog();
+async function readSolanaNetwork(mode: ReadMode, owner: string, env: Env, seams: WalletPortfolioSeams, now: () => Date, signal: AbortSignal): Promise<NetworkRead> {
   const provenance: PortfolioProvenance = mode === 'harness' ? 'MOCKED' : 'PUBLIC_MAINNET';
-  const rpc = seams.solanaRpc ? seams.solanaRpc(mode) : sharedClient(env, `solana:${mode}`, () => solanaReadRpc(mode, env));
-  const catalog = (seams.solanaCatalog ? seams.solanaCatalog(mode) : mode === 'harness' ? Promise.resolve(pinnedSolanaCatalog()) : loadSolanaCatalog())
+  const rpc = scopedRpc(portfolioSolanaRpc(mode, env, seams), signal);
+  const catalog = portfolioSolanaCatalog(mode, seams)
     .then(value => ({ ok: true as const, value }), () => ({ ok: false as const }));
   await verifySolanaCluster(rpc, JUPITER_SOLANA_MAINNET.genesisHash);
   const { slot, accounts } = await readSolanaAccounts(rpc, [owner]);
@@ -349,22 +396,25 @@ async function readSolanaNetwork(mode: ReadMode, owner: string, env: Env, seams:
   const base = { networkId: 'solana', network: SOLANA_NAME, chain: JUPITER_SOLANA_MAINNET.chain, provenance } as const;
   const holdings: HoldingDraft[] = [];
   if (lamports > 0n) holdings.push({ ...base, symbol: 'SOL', name: 'Solana', address: null, decimals: 9, ...raw(lamports.toString()), native: true, logo: null, priceAsset: 'SOL' });
-  let unlisted = 0, unidentified = 0;
-  for (const [mint, { amount }] of classic) {
+  let unidentified = 0;
+  // Counted here (`unlisted`), never shown or valued; discovery identifies them apart, so pickers and percentages keep reading the verified list only.
+  const outside: OutsideMint[] = [];
+  for (const [mint, { amount, issue }] of classic) {
     if (SOLANA_POSITION_TOKENS.has(mint)) continue;
     // Wrapped SOL is the canonical SPL form of SOL; it keeps its own name so it never reads as native SOL twice.
     const asset = mint === WSOL_MINT ? { symbol: 'WSOL', name: 'Wrapped SOL', decimals: 9, logoUrl: verified.get(mint)?.logoUrl ?? null } : verified.get(mint);
     if (!listed.ok && mint !== WSOL_MINT) { unidentified++; continue; }
-    if (!asset) { unlisted++; continue; }
+    if (!asset) { outside.push({ mint, amount, token2022: false, issue }); continue; }
     holdings.push({ ...base, symbol: asset.symbol, name: asset.name, address: mint, decimals: asset.decimals, ...raw(amount.toString()), native: false,
       logo: asset.logoUrl, priceAsset: mint === WSOL_MINT ? 'SOL' : canonicalStablecoin(JUPITER_SOLANA_MAINNET.chain, mint, asset.decimals) });
   }
   // Token-2022: identified by the verified list first; each listed mint is then shown by its own on-chain rules at the cluster time.
   const shown: { readonly mint: string; readonly balance: MintBalance; readonly asset: SolanaCatalogAsset }[] = [];
   for (const [mint, balance] of token2022) {
+    if (SOLANA_POSITION_TOKENS.has(mint)) continue;
     if (!listed.ok) { unidentified++; continue; }
     const asset = verified.get(mint);
-    if (!asset) { unlisted++; continue; }
+    if (!asset) { outside.push({ mint, amount: balance.amount, token2022: true, issue: balance.issue }); continue; }
     shown.push({ mint, balance, asset });
   }
   const rules = await token2022Rules(rpc, shown.filter(entry => !entry.balance.issue).map(entry => entry.mint));
@@ -382,14 +432,14 @@ async function readSolanaNetwork(mode: ReadMode, owner: string, env: Env, seams:
     : failedPrograms || unreadable ? 'PARTIAL' : 'ALL';
   if (!listed.ok) failure ??= 'SOLANA_TOKEN_CATALOG_UNAVAILABLE';
   if (unreadable) failure ??= 'SOLANA_TOKEN_ACCOUNT_UNREADABLE';
-  return { holdings, unlisted, network: { id: 'solana', name: SOLANA_NAME, chain: JUPITER_SOLANA_MAINNET.chain, chainId: null, ecosystem: 'solana', status: 'READ',
+  return { holdings, unlisted: outside.length, outside, network: { id: 'solana', name: SOLANA_NAME, chain: JUPITER_SOLANA_MAINNET.chain, chainId: null, ecosystem: 'solana', status: 'READ',
     provenance, observedAt: now().toISOString(), block: null, slot, tokens: coverage, uncheckedTokens: unidentified + unreadable,
     code: coverage === 'ALL' ? null : failure } };
 }
 
 // ── Prices ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 let processPrices: PriceSource | null | undefined;
-function priceSourceOf(env: Env, seams: WalletPortfolioSeams): PriceSource | null {
+export function portfolioPriceSource(env: Env, seams: WalletPortfolioSeams = {}): PriceSource | null {
   if (seams.prices !== undefined) return seams.prices;
   try {
     if (env !== process.env) return deploymentPriceSource(env);
@@ -405,18 +455,15 @@ const unreadNetwork = (id: PortfolioNetworkId, status: 'UNAVAILABLE' | 'NOT_ENAB
   return { id, name: runtime?.name ?? SOLANA_NAME, chain: runtime?.chain ?? JUPITER_SOLANA_MAINNET.chain, chainId: runtime?.chainId ?? null,
     ecosystem: runtime ? 'evm' : 'solana', status, provenance, observedAt: null, block: null, slot: null, tokens: null, uncheckedTokens: 0, code };
 };
-async function readSnapshot(accounts: readonly PortfolioAccount[], env: Env, seams: WalletPortfolioSeams): Promise<WalletPortfolio> {
+type AccountRead = { readonly portfolio: WalletPortfolio; /** Reading again soon would not change it: every token and price asked for was read. */ readonly settled: boolean };
+async function readAccount(account: PortfolioAccount, env: Env, seams: WalletPortfolioSeams): Promise<AccountRead> {
   const now = seams.now ?? (() => new Date()), started = now().getTime(), budget = seams.budgetMs ?? BUDGET_MS;
   const remaining = () => started + budget - now().getTime();
-  const evm = accounts.find(account => account.ecosystem === 'evm')?.address ?? null;
-  const solana = accounts.find(account => account.ecosystem === 'solana')?.address ?? null;
-  const ids: PortfolioNetworkId[] = [...evm ? EVM_NETWORKS : [], ...solana ? ['solana' as const] : []];
-  const resolveMode = seams.mode ?? ((id: PortfolioNetworkId) => defaultMode(id, env));
-  const modes = await withDeadline(Promise.all(ids.map(id => resolveMode(id).catch((): PortfolioMode => 'off'))), remaining(), 'PORTFOLIO_READ_TIMEOUT')
-    .catch(() => ids.map((): PortfolioMode => 'off'));
-  // Prices: one observation per feed per snapshot. ETH and SOL start alongside the balance reads for the enabled networks; a stablecoin
+  const ids: readonly PortfolioNetworkId[] = account.ecosystem === 'evm' ? EVM_NETWORKS : ['solana'];
+  const resolveMode = seams.mode ?? ((id: PortfolioNetworkId, signal?: AbortSignal) => portfolioGate(id, env, signal));
+  // Prices: one observation per feed per account read. ETH or SOL starts alongside the balance reads of an enabled network; a stablecoin
   // feed is observed only when a canonical USDC/USDT holding was actually found.
-  const prices = priceSourceOf(env, seams), observedAt = now();
+  const prices = portfolioPriceSource(env, seams), observedAt = now();
   const observations = new Map<PortfolioPriceAsset, Promise<PriceObservation | null>>();
   const observe = (asset: PortfolioPriceAsset) => {
     if (!prices?.assets.includes(asset)) return null;
@@ -427,27 +474,33 @@ async function readSnapshot(accounts: readonly PortfolioAccount[], env: Env, sea
     }
     return observation;
   };
-  if (ids.some((id, i) => id !== 'solana' && modes[i] !== 'off')) observe('ETH');
-  if (ids.some((id, i) => id === 'solana' && modes[i] !== 'off')) observe('SOL');
-  const reads = await Promise.all(ids.map(async (id, i): Promise<NetworkRead> => {
-    const mode = modes[i]!;
-    if (mode === 'off') return { network: unreadNetwork(id, 'NOT_ENABLED', 'NETWORK_NOT_ENABLED', null), holdings: [], unlisted: 0 };
-    const work = id === 'solana' ? readSolanaNetwork(mode, solana!, env, seams, now) : readEvmNetwork(id, mode, evm!, env, seams, now);
+  // Each network's gate and read share its time budget, and nothing waits for a slower network. A gate that could not answer is an outage.
+  const reads = await Promise.all(ids.map(async (id): Promise<NetworkRead> => {
+    let mode: PortfolioMode | null = null;
     try {
-      const read = await withDeadline(work, remaining(), 'PORTFOLIO_READ_TIMEOUT');
+      const read = await withBudget(async signal => {
+        mode = await resolveMode(id, signal).catch(() => { throw new Error(GATE_UNAVAILABLE); });
+        if (mode === 'off') return null;
+        observe(id === 'solana' ? 'SOL' : 'ETH');
+        return id === 'solana' ? readSolanaNetwork(mode, account.address, env, seams, now, signal) : readEvmNetwork(id, mode, account.address, env, seams, now, signal);
+      }, remaining(), 'PORTFOLIO_READ_TIMEOUT');
+      if (!read) return { network: unreadNetwork(id, 'NOT_ENABLED', 'NETWORK_NOT_ENABLED', null), holdings: [], unlisted: 0 };
       // Don't wait for a slower chain before requesting a verified price for this holding.
       for (const holding of read.holdings) if (holding.priceAsset && holding.displayUnits !== null) observe(holding.priceAsset);
       return read;
     } catch (error) {
-      return { network: unreadNetwork(id, 'UNAVAILABLE', codeOf(error, 'PORTFOLIO_NETWORK_UNAVAILABLE'), mode === 'harness' ? 'MOCKED' : 'PUBLIC_MAINNET'), holdings: [], unlisted: 0 };
+      const known = mode as PortfolioMode | null;
+      return { network: unreadNetwork(id, 'UNAVAILABLE', codeOf(error, 'PORTFOLIO_NETWORK_UNAVAILABLE'), known === null ? null : known === 'harness' ? 'MOCKED' : 'PUBLIC_MAINNET'),
+        holdings: [], unlisted: 0 };
     }
   }));
-  // Each feed has the remaining snapshot budget. A timeout must not erase the other networks' prices.
+  // Each feed has the remaining read budget. A timeout must not erase the other networks' prices.
   const observed = new Map<PortfolioPriceAsset, PriceObservation>();
+  let unobserved = false;
   await Promise.all([...observations].map(async ([asset, work]) => {
     if (!reads.some(read => read.holdings.some(holding => holding.priceAsset === asset && holding.displayUnits !== null))) return;
     const observation = await withDeadline(work, remaining(), 'PRICE_TIMEOUT').catch(() => null);
-    if (observation) observed.set(asset, observation);
+    if (observation) observed.set(asset, observation); else unobserved = true;
   }));
   const holdings: PortfolioHolding[] = reads.flatMap(read => read.holdings).map(({ priceAsset, ...holding }) => {
     // The value follows the shown balance (underlying shares, scaled or accrued amount); a balance that cannot be shown has no value.
@@ -457,15 +510,45 @@ async function readSnapshot(accounts: readonly PortfolioAccount[], env: Env, sea
       valueUsd: observation ? valueUsd : null };
   });
   const networks = reads.map(read => read.network), priceSource = sourceOf(prices);
-  return { format: 'flofi.wallet-portfolio.v2', observedAt: now().toISOString(), accounts, networks, holdings,
+  const portfolio: WalletPortfolio = { format: 'flofi.wallet-portfolio.v2', observedAt: now().toISOString(), accounts: [account], networks, holdings,
     pricedTotalUsd: sumUsd(holdings.map(holding => holding.valueUsd)), unpricedCount: holdings.filter(holding => holding.valueUsd === null).length,
     unlisted: reads.reduce((sum, read) => sum + read.unlisted, 0), priceSource,
     mocked: networks.some(network => network.status === 'READ' && network.provenance === 'MOCKED') || holdings.some(holding => holding.price?.source === 'FIXTURE') };
+  outsideOf.set(portfolio, reads.flatMap(read => read.outside ?? []));
+  // A catalog larger than the per-read cap stays partial however often it is read; any other gap may close on the next read.
+  const settled = !unobserved && networks.every(network => network.status === 'NOT_ENABLED' ||
+    (network.status === 'READ' && (network.tokens === 'ALL' || network.code === 'PORTFOLIO_TOKEN_LIMIT')));
+  return { portfolio, settled };
+}
+/**
+ * One snapshot of an EVM and a Solana wallet from their own account reads (the same shape as one read of both). The same two reads always give the
+ * same object, so what a caller keeps per snapshot (its valuation) is kept.
+ */
+const pairs = new WeakMap<WalletPortfolio, WeakMap<WalletPortfolio, WalletPortfolio>>();
+function combined(reads: readonly WalletPortfolio[]): WalletPortfolio {
+  const [first, second] = reads;
+  if (!second) return first!;
+  const of = pairs.get(first!) ?? new WeakMap<WalletPortfolio, WalletPortfolio>();
+  pairs.set(first!, of);
+  const held = of.get(second);
+  if (held) return held;
+  const holdings = [...first!.holdings, ...second.holdings];
+  const pair: WalletPortfolio = { ...first!, observedAt: first!.observedAt < second.observedAt ? first!.observedAt : second.observedAt,
+    accounts: [...first!.accounts, ...second.accounts], networks: [...first!.networks, ...second.networks], holdings,
+    pricedTotalUsd: sumUsd(holdings.map(holding => holding.valueUsd)), unpricedCount: holdings.filter(holding => holding.valueUsd === null).length,
+    unlisted: first!.unlisted + second.unlisted, mocked: first!.mocked || second.mocked };
+  of.set(second, pair);
+  return pair;
 }
 
 // The dashboard route and chat server actions can live in separate bundles of one process.
 const shared = globalThis as unknown as Record<symbol, PortfolioCache | undefined>;
 const processCache: PortfolioCache = shared[Symbol.for('flofi.wallet-portfolio.cache')] ??= new Map();
+/** The mints outside the verified list each account read found, beside the snapshot (whose `unlisted` count is all its consumers know). */
+const outsideHolder = globalThis as unknown as Record<symbol, WeakMap<WalletPortfolio, readonly OutsideMint[]> | undefined>;
+const outsideOf = outsideHolder[Symbol.for('flofi.wallet-portfolio.outside')] ??= new WeakMap();
+/** What `read` (one account's snapshot, exactly as `readWalletPortfolio` returned it) held outside Solana's verified list; null: not such a read. */
+export const outsideMints = (read: WalletPortfolio): readonly OutsideMint[] | null => outsideOf.get(read) ?? null;
 const processClients = new Map<string, unknown>();
 /** The process environment's clients are shared (their pacing then bounds every concurrent read); any other environment gets its own. */
 function sharedClient<T>(env: Env, key: string, create: () => T): T {
@@ -473,12 +556,29 @@ function sharedClient<T>(env: Env, key: string, create: () => T): T {
   if (!processClients.has(key)) processClients.set(key, create());
   return processClients.get(key) as T;
 }
-/** A fresh cached snapshot of this exact wallet set, or null — lets the action answer from cache without taking an admission slot. */
+const accountKey = (account: PortfolioAccount) => `${account.ecosystem}:${account.address}`;
+/** A fresh (or still loading) cached snapshot of these wallets, or null — lets the action answer from cache without taking an admission slot. */
 export function cachedWalletPortfolio(input: { readonly evm: string | null; readonly solana: string | null }): Promise<WalletPortfolio> | null {
   let accounts: readonly PortfolioAccount[];
   try { accounts = portfolioAccounts(input); } catch { return null; }
-  const hit = processCache.get(accounts.map(account => `${account.ecosystem}:${account.address}`).join('|'));
-  return hit && Date.now() - hit.at < hit.ttlMs ? hit.value : null;
+  const hits = accounts.map(account => { const hit = processCache.get(accountKey(account)); return hit && Date.now() - hit.at < hit.ttlMs ? hit.value : null; });
+  return hits.every(hit => hit !== null) ? Promise.all(hits).then(combined) : null;
+}
+function readAccountShared(account: PortfolioAccount, env: Env, seams: WalletPortfolioSeams, cache: PortfolioCache | null): Promise<WalletPortfolio> {
+  if (!cache) return readAccount(account, env, seams).then(read => read.portfolio);
+  const key = accountKey(account);
+  // An operation of this account settled: its earlier snapshot is dropped, and an earlier read still in flight cannot put it back.
+  if (seams.settled) cache.delete(key);
+  const at = Date.now(), hit = cache.get(key);
+  if (hit && at - hit.at < hit.ttlMs) return hit.value;
+  const work = readAccount(account, env, seams), value = work.then(read => read.portfolio);
+  cache.set(key, { at, ttlMs: CACHE_PENDING_MS, value });
+  work.then(read => {
+    // Reused for 30 s when complete; one with a gap (a network, a token or a price not read) only coalesces bursts, so Retry reads again soon.
+    if (cache.get(key)?.value === value) cache.set(key, { at: Date.now(), ttlMs: read.settled ? CACHE_COMPLETE_MS : CACHE_INCOMPLETE_MS, value });
+  }, () => { if (cache.get(key)?.value === value) cache.delete(key); });
+  while (cache.size > CACHE_ENTRIES) cache.delete(cache.keys().next().value!);
+  return value;
 }
 /**
  * The wallet's portfolio snapshot. Throws only a closed input code (PORTFOLIO_INPUT_INVALID, PORTFOLIO_EVM_ADDRESS_INVALID,
@@ -488,24 +588,5 @@ export async function readWalletPortfolio(input: { readonly evm: string | null; 
   seams: WalletPortfolioSeams = {}): Promise<WalletPortfolio> {
   const accounts = portfolioAccounts(input);
   const cache = seams.cache !== undefined ? seams.cache : env === process.env ? processCache : null;
-  if (!cache) return readSnapshot(accounts, env, seams);
-  const key = accounts.map(account => `${account.ecosystem}:${account.address}`).join('|'), at = Date.now();
-  if (seams.settled) {
-    // The same account can be queried by itself (Chat), or as part of a wallet set.
-    // Replace every overlapping entry. Earlier in-flight reads cannot repopulate it.
-    const affected = new Set(key.split('|'));
-    for (const cached of cache.keys()) {
-      if (cached.split('|').some(account => affected.has(account))) cache.delete(cached);
-    }
-  }
-  const hit = cache.get(key);
-  if (hit && at - hit.at < hit.ttlMs) return hit.value;
-  const value = readSnapshot(accounts, env, seams);
-  cache.set(key, { at, ttlMs: CACHE_INCOMPLETE_MS, value });
-  value.then(portfolio => {
-    // A complete snapshot is reused for 30 s; one with an unread network only coalesces bursts, so Retry reads again soon.
-    if (cache.get(key)?.value === value && portfolio.networks.every(network => network.status !== 'UNAVAILABLE')) cache.set(key, { at, ttlMs: CACHE_COMPLETE_MS, value });
-  }, () => { if (cache.get(key)?.value === value) cache.delete(key); });
-  while (cache.size > CACHE_ENTRIES) cache.delete(cache.keys().next().value!);
-  return value;
+  return combined(await Promise.all(accounts.map(account => readAccountShared(account, env, seams, cache))));
 }

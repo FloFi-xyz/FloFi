@@ -29,9 +29,16 @@ import { MAX_WORKFLOW_STEPS } from '../../engine/strategy-spec';
 import { buildCopilotFacts } from '../../domain/copilot-answers';
 import { COPILOT_AUTHORING_COMMANDS, copilotRejection } from '../../domain/copilot-authoring';
 import { turnMetrics, type TurnMetrics } from '../../domain/intelligence/turn-metrics';
-import { portfolioAnswer, portfolioRequest, shareBalance, type PortfolioRequest, type TelegramPortfolio } from './portfolio.ts';
-import { awaitingAmount, awaitingSwapNetwork, bounded, resolveWalletShare, PRIVACY_PT, privacyUnavailable, requestsPrivacy, closeSegment, emptyConversation, failureText, finishAgentTurn, finishTurn, phraseAgentOutcome, recordProposal, startTurn, type AgentTurnResult, type CopilotConversation, type CopilotEnvironment,
-  DRAFT_DISMISSED, type CopilotLearning, type CopilotReply, type CopilotRequestV2, type CopilotResultV2, type MemoryAction } from '../../domain/copilot-conversation';
+import { PORTFOLIO_RECALL, portfolioNotHereText } from '../../domain/portfolio-chat';
+import { askedAloud, fittedTo, ownFundsIntent, portfolioGuard, portfolioIntent, portfolioIntentOf, portfolioSubjectOf, threadAfter, type PortfolioIntent, type PortfolioSubject } from '../../domain/portfolio-intent';
+import { portfolioRequestLanguage } from '../../domain/portfolio-intelligence-chat';
+import { automationHandoffPath, isAutomationHandoff } from '../../domain/automation-link';
+import { automationText, conditionPendingOf } from '../../domain/condition-chat';
+import { validateAutomationInput } from '../../domain/copilot-automation';
+import { grantedReport, portfolioAnswer, shareBalance, type TelegramPortfolio } from './portfolio.ts';
+import { yieldContextOf, YIELD_READS_PER_TURN, type YieldFacts, type YieldIntent, type YieldRead } from '../../domain/yield-chat';
+import { awaitingAmount, awaitingSwapNetwork, bounded, resolveWalletShare, PRIVACY_PT, privacyUnavailable, requestsPrivacy, closeSegment, emptyConversation, failureText, finishAgentTurn, finishTurn, phraseAgentOutcome, recordProposal, shareAnswerIn, startTurn, type AgentTurnResult, type CopilotConversation, type CopilotEnvironment,
+  aboutCondition, DRAFT_DISMISSED, yieldTurn, type CopilotLearning, type CopilotReply, type CopilotRequestV2, type CopilotResultV2, type MemoryAction } from '../../domain/copilot-conversation';
 import { parseLexicon, type LexiconEntry } from '../../domain/copilot-lexicon';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult } from '../../domain/copilot-agent';
 import { detectLanguage } from '../../domain/conversation-language';
@@ -80,6 +87,11 @@ export type TurnInterpreter = ChannelInterpreter;
 /** Bounded, encrypted at rest, erased after 30 minutes of inactivity. */
 export type ChannelState = {
   readonly portfolioTag?: string;
+  /**
+   * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A05): what the portfolio report just sent was about (its closed scope, never a figure), bound to the grant it was read under (`key` is the grant's
+   * tag). It serves the next message only, and is nobody's once the grant, its wallets or the account changed.
+   */
+  readonly portfolio?: PortfolioSubject | null;
   readonly shareWallet?: import('../../platform/handoff-store.ts').WalletRef;
   readonly choosingWallet?: boolean;
   readonly v: 1; readonly language: ChannelLanguage;
@@ -118,6 +130,7 @@ export type TurnDecision = { readonly action: TurnAction; readonly command: Comm
   readonly notes: readonly string[]; readonly outcome: string; readonly state: ChannelState;
   /** BUILD-AUTOMATION-001: the one-time code of a SUBSCRIBE turn (`automations ABCD-EFGH-JKLM`), handed to the subscription hook. */
   readonly subscribeCode?: string;
+  /** The reply shows what the person holds: it is sent, and sent again, only while the grant it was read under still stands (`service.ts`, `delivery.ts`). */ readonly privateReport?: true;
   /** The approval a status button names; absent: the conversation's most recent one. */ readonly statusOf?: string;
   /** BUILD-CHAT-LEARNING-001: a memory action the user confirmed (performed by the service on the sender's own identity), a MEMORY command,
    *  and the learned entries / content-free signals of the reply. */
@@ -128,6 +141,7 @@ export type TurnInput = { readonly content: TurnContent; readonly state: Channel
    * BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the agent turn for this conversation (admitted and budgeted by the service, one allowance per model call).
    * With it, a message the engine does not answer itself goes to the agent instead of the interpreter. Absent: exactly as before.
    */
+  /** Undefined: this deployment's Telegram reads no portfolio. Null: it does, and this account did not allow it. Otherwise the granted wallets and their reader. The three are never confused. */
   readonly portfolio?: TelegramPortfolio | null;
   readonly agent?: ChannelAgent | null;
   /** The model time this turn may take in all; default `CHANNEL_AGENT_TURN_MS`. */ readonly agentTurnMs?: number;
@@ -148,7 +162,11 @@ export type TurnInput = { readonly content: TurnContent; readonly state: Channel
    */
   readonly lending?: ChannelLendingReads | null;
   /** Telegram can request public market facts. A conversation identity never supplies a wallet. */
-  readonly market?: ChannelMarketRead | null };
+  readonly market?: ChannelMarketRead | null;
+  /** BUILD-FLOFI-DEFI-INTELLIGENCE-001 (B03): the public yield markets for this conversation. What the person's own assets could earn is compared here, only under their portfolio grant. */
+  readonly yields?: ChannelYieldRead | null };
+/** One public read of the yield markets, added to the ones already made for this message. It names no person, wallet or asset of theirs. */
+export type ChannelYieldRead = (read: YieldRead, previous?: YieldFacts) => Promise<YieldFacts>;
 /** One public market read, merged into the facts already read for this message. */
 export type ChannelMarketRead = (request: Exclude<CopilotMarketRead, { kind: 'PORTFOLIO' }>, previous?: CopilotMarketFacts) => Promise<CopilotMarketFacts>;
 /** `read`: one public market read FloFi asked for, merged into the facts already read this turn. No owner, no positions; read-only. */
@@ -243,12 +261,17 @@ function decodeCopilot(raw: unknown, env: CopilotEnvironment): CopilotConversati
   // A chat channel knows no owner wallet: a market context never carries a portfolio (its holdings belong to a web wallet session).
   const market = conversation.market as { portfolio?: unknown } | null | undefined;
   if (market && typeof market === 'object' && 'portfolio' in market) (conversation as { market?: unknown }).market = { ...market, portfolio: undefined };
+  // BUILD-FLOFI-DEFI-INTELLIGENCE-001: the yield markets shown last, checked again: a list that does not read as one is forgotten, never half kept.
+  if (conversation.yields) (conversation as { yields?: unknown }).yields = yieldContextOf(conversation.yields);
   const automation = conversation.automation as { input?: unknown; created?: unknown } | null | undefined;
   // The stored input is FloFi's own sealed proposal; the engine validates it again before re-proposing it.
   const input = automation?.input as { version?: unknown; kind?: unknown } | null | undefined;
   if (automation && (typeof automation.created !== 'boolean' || (input !== null && (typeof input !== 'object' || input?.version !== 1
-    || !['SCHEDULED_DCA', 'PRICE_TRIGGER', 'DAILY_WATCH'].includes(String(input?.kind))))))
+    || !['SCHEDULED_DCA', 'PRICE_TRIGGER', 'DAILY_WATCH'].includes(String(input?.kind))
+    // C04: a condition is changed part by part from the next message, so one this version cannot read is forgotten.
+    || input.kind === 'PRICE_TRIGGER' && !validateAutomationInput(input, Date.now()).ok))))
     (conversation as { automation?: unknown }).automation = null;
+  if (conversation.conditionAsk) (conversation as { conditionAsk?: unknown }).conditionAsk = conditionPendingOf(conversation.conditionAsk);
   const snapshot = (conversation as unknown as { draft: { snapshot?: Record<string, unknown> } | null }).draft?.snapshot;
   if (snapshot) {
     snapshot.workflow = snapshot.workflow === BASE_MARK ? env.workflow : { stale: true };
@@ -273,10 +296,10 @@ const CHANNEL_PAGES = new Set(['/app/automations', '/app/credentials', '/app/wor
 const HANDOFF = {
   EN: { automationProposal: 'To create this automation, open Automations in the FloFi app: you review it there and create it with your connected wallet. Nothing is created from this chat, and creating it never authorizes spending.',
     manage: 'Your saved automations are managed in the FloFi app, where your wallet proves they are yours: open Automations to see them, pause, resume, delete or change their schedule. Nothing is changed from this chat.',
-    automations: 'Automations' },
+    automations: 'Automations', filled: 'The form opens filled in with this.', open: 'Open in Automations' },
   PT: { automationProposal: 'Para criar esta automação, abra Automações no app FloFi: lá você revisa e cria com a sua carteira conectada. Nada é criado por este chat, e criar nunca autoriza gastos.',
     manage: 'Suas automações salvas são gerenciadas no app FloFi, onde sua carteira comprova que são suas: abra Automações para vê-las, pausar, retomar, excluir ou mudar o horário. Nada é alterado por este chat.',
-    automations: 'Automações' },
+    automations: 'Automações', filled: 'O formulário abre preenchido com isto.', open: 'Abrir em Automações' },
 } as const;
 /** The state with the conversation encoded and bounded: past the size bound the transcript restarts, never the pending proposal. */
 function withCopilot(state: ChannelState, conversation: CopilotConversation, env: CopilotEnvironment, patch: Partial<ChannelState> = {}): ChannelState {
@@ -386,7 +409,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   if (optedOut && !startingSubscription) return local?.[0] === 'OPT_IN' ? decision('OPT_IN', 'OPTED_IN', [text(m.optedIn), telegram ? startReply(state.language, input.support) : text(m.help(input.support, input.privacy))], { ...freshState(state.language), greeted: true })
     : decision('IGNORE', 'IGNORED_OPTED_OUT', []);
   // BTC-NATIVE-001 (security review): an open Buy Bitcoin question lives for exactly one turn; any other turn (CANCEL, a new request…) drops it.
-  const greeted = { ...state, greeted: true, choices: [], buyBitcoin: null };
+  const greeted = { ...state, greeted: true, choices: [], buyBitcoin: null, portfolio: null };
   if (startTap && startTap[1] !== 'trending') {
     // FloFi's own question, kept in the conversation so the answer is read as the answer to it.
     const env = environment(state.pending, input.learning ?? null, input.surface ?? 'TELEGRAM', null, Boolean(input.agent && input.interpret));
@@ -454,22 +477,64 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   const pending = state.pending;
   const agentic = Boolean(input.agent && input.interpret);
   const portfolio = surface === 'TELEGRAM' ? input.portfolio : null;
-  const market = surface === 'TELEGRAM' ? input.market : null;
-  const turnEnvironment = (): CopilotEnvironment => ({ ...environment(pending, learning, surface, lending, agentic), ...market ? { marketReads: true } : {}, ...portfolio ? { telegramPortfolio: true } : {} });
+  const market = surface === 'TELEGRAM' ? input.market : null, yields = surface === 'TELEGRAM' ? input.yields ?? null : null;
+  const turnEnvironment = (): CopilotEnvironment => ({ ...environment(pending, learning, surface, lending, agentic), ...market ? { marketReads: true } : {}, ...portfolio ? { telegramPortfolio: true } : {}, ...yields ? { accountKey: portfolio?.tag ?? null } : {} });
   let env = turnEnvironment();
   const conversation = decodeCopilot(state.copilot, env);
   // "Is this the one? Answer yes": the one token FloFi listed for an alert or a recurring purchase. The yes only names it; it authorizes nothing.
   const openQuestion = conversation.draft !== null || state.choices.length > 0 || (/^(?:yes|sim)$/.test(normalized) && conversation.marketMonitor?.choice?.candidates.length === 1);
   if (!openQuestion && AUTHORIZATION.test(normalized)) return decision('REPLY', 'AUTHORIZATION_REFUSED', greet([text(m.authority)]), greeted);
-  const language = detectLanguage(raw) ?? state.language;
-  const readPortfolio = async (request: PortfolioRequest) => {
+  const language = detectLanguage(raw) ?? portfolioRequestLanguage(raw) ?? state.language;
+  const subject = portfolio ? portfolioSubjectOf(state.portfolio) : null, thread = subject && subject.key === portfolio?.tag ? subject.thread : null;
+  // BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A07): the person's own funds, by the same reading and the same figures as the web chat, from the wallets of the grant and no other.
+  const withoutPortfolio = () => {
+    if (portfolio === undefined) return decision('REPLY', 'PORTFOLIO_NOT_HERE', greet([{ text: portfolioNotHereText(language), choices: [], link: { label: language === 'PT' ? 'Painel' : 'Dashboard', url: '/app/dashboard' } }]), { ...greeted, language, choices: keptChoices });
     if (!portfolio) return decision('REPLY', 'PORTFOLIO_CONSENT_REQUIRED', greet([text(language === 'PT'
       ? 'Em Minha conta → Notificações, conecte o Telegram e permita a consulta ao portfólio da sua conta FloFi.'
       : 'In My account → Notifications, connect Telegram and allow read-only access to your FloFi account portfolio.')]), greeted);
-    const report = await portfolioAnswer(portfolio, request, language);
-    return decision('REPLY', 'PORTFOLIO_READ', greet(marketMessages(report, [], null)), { ...greeted, language, choices: keptChoices });
+    return null;
   };
-  const request = surface === 'TELEGRAM' && input.portfolio !== undefined ? portfolioRequest(raw) : null;
+  const readPortfolio = async (request: PortfolioIntent) => {
+    if (!portfolio) return withoutPortfolio()!;
+    const report = await portfolioAnswer(portfolio, request, language);
+    // The conversation remembers that a report was sent, never what was in it: nothing the person holds is in the state a model's request is built from.
+    const kept = withCopilot(greeted, { ...recordExchange(conversation, raw, PORTFOLIO_RECALL.SHOWN), language, yields: null }, env, { choices: keptChoices, portfolio: { thread: threadAfter(request, thread), key: portfolio.tag } });
+    return decision('REPLY', 'PORTFOLIO_READ', greet(marketMessages(report, [], null)), kept, { privateReport: true });
+  };
+  /**
+   * B03, B04: where funds can earn, by the web chat's own turn (`yieldTurn`): the public markets, or what the person's own assets could earn, for which their grant is asked first and whose
+   * answer leaves only while it stands. An answer is sent at once, with or without a model; a deposit in a listed market goes on as the ordinary proposal below. Null: the message is about something else.
+   */
+  const readYields = async (asked?: YieldIntent): Promise<TurnDecision | ReturnType<typeof startTurn> | null> => {
+    if (!yields) return null;
+    let own: Pick<CopilotEnvironment, 'yieldFacts' | 'portfolioReport'> = {}, held = false;
+    const turn = () => yieldTurn(conversation, raw, { ...env, yieldReads: true, portfolioReads: true, ...own }, language, asked);
+    let start = turn();
+    for (let reads = 0; start?.kind === 'LOCAL' && (start.reply.yieldRead || start.reply.portfolioRead) && reads < YIELD_READS_PER_TURN; reads++) {
+      const { yieldRead, portfolioRead } = start.reply;
+      if (portfolioRead && !portfolio) return withoutPortfolio();
+      held ||= portfolioRead === true;
+      const [yieldFacts, portfolioReport] = await Promise.all([yieldRead ? yields(yieldRead, own.yieldFacts) : null, portfolioRead && portfolio ? grantedReport(portfolio, asked?.kind === 'HOLDINGS' ? asked.scope.networks : undefined) : null]);
+      own = { ...own, ...yieldFacts ? { yieldFacts } : {}, ...portfolioReport ? { portfolioReport } : {} };
+      start = turn();
+    }
+    if (start?.kind !== 'LOCAL' || start.reply.kind !== 'ANSWER' || start.reply.options.length) return start;
+    // What follows from their own comparison ("compare them") shows the markets of what they hold, so it leaves only while the grant stands too.
+    held ||= start.reply.yields?.key !== undefined;
+    // A numbered list is what a number means now: an older question's choices no longer take it, unless that question is still open.
+    const kept = withCopilot(greeted, start.next, env, { choices: asking ? keptChoices : [] });
+    return decision('REPLY', held ? 'PORTFOLIO_YIELD_READ' : 'YIELD_READ', greet(marketMessages(start.reply.text, [], null)), kept, held ? { privateReport: true } : {});
+  };
+  // Before any other reading, as on the web: a condition, an order, somewhere to earn or another person's wallet is not one of these questions. While FloFi waits for an answer of its own
+  // ("which balance should I use?"), only a question asked in so many words is.
+  const asking = conversation.draft !== null || Boolean(conversation.batchQuestion) || state.choosingWallet === true || Boolean(state.buyBitcoin) || state.choices.length > 0, amountAsked = awaitingAmount(conversation);
+  // C04: "notify me when my health factor falls below 1.5" and "remove the APY part" are about a condition: neither is a question about the wallet or the markets.
+  const conditional = (!asking || conversation.conditionAsk) && aboutCondition(conversation, raw, env, language);
+  const yielded = !conditional && (!asking || askedAloud(raw)) ? await readYields() : null;
+  if (yielded && 'action' in yielded) return yielded;
+  // Without a model nobody reads the answer to a question about the deposit, so the whole sentence is asked for at once.
+  if (yielded?.kind === 'LOCAL' && yielded.reply.kind === 'CLARIFICATION' && !input.interpret) return decision('REPLY', 'YIELD_DEPOSIT_INCOMPLETE', greet([text(m.grammarOnly)]), { ...greeted, language });
+  const request = !yielded && !conditional && surface === 'TELEGRAM' && input.portfolio !== undefined && (!asking || askedAloud(raw)) && !(amountAsked && shareAnswerIn(raw, amountAsked.asset)) ? portfolioIntent(raw, thread) : null;
   if (request) return readPortfolio(request);
   // Catalog-network symbols resolve only in validated catalogs, registered for the networks this request names (where the deployment enables them).
   // A follow-up may omit the network, and another instance may receive it. Load only registry names, never provider labels.
@@ -555,7 +620,11 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
       return decision('REPLY', code, greet([text(copilotRejection(code, PORTUGUESE.test(raw) ? 'PT' : state.language).message)]), greeted);
     /* otherwise not an exact authoring command: the interpreter decides */
   }
-  if (!input.interpret) return decision('REPLY', 'NOT_UNDERSTOOD', greet([text(m.grammarOnly)]), greeted);
+  if (!input.interpret && !yielded && !conditional) {
+    // No model reads what the strict reading left: the looser one is the best answer there is, and the grammar's own message otherwise.
+    const own = surface === 'TELEGRAM' && input.portfolio !== undefined && !asking ? ownFundsIntent(raw) : null;
+    return own ? readPortfolio(own) : decision('REPLY', 'NOT_UNDERSTOOD', greet([text(m.grammarOnly)]), greeted);
+  }
   // An agent turn's reply may be the model's own words, with no intent to correct the hint, so FloFi's own copy follows the language detected in the
   // message (the web chat's detector), never the keyword hint alone ("do" and "no" are English words too).
   const languageHint = agentic ? detectLanguage(raw) ?? state.language : PORTUGUESE.test(raw) ? 'PT' : state.language;
@@ -573,7 +642,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   const choice = portfolio && state.choosingWallet && awaitingAmount(conversation)?.relative
     ? /^(?:wallet|carteira)\s+([1-9]\d*)$/i.exec(raw.trim()) : null;
   let start: ReturnType<typeof startTurn> = choice ? { kind: 'LOCAL', next: conversation,
-    reply: { kind: 'CLARIFICATION', text: awaitingAmount(conversation)!.question, options: [], notes: [] } } : startTurn(before, raw, env);
+    reply: { kind: 'CLARIFICATION', text: awaitingAmount(conversation)!.question, options: [], notes: [] } } : yielded ?? startTurn(before, raw, env);
   while (start.kind === 'LOCAL' && await readLending(start.reply.lendingRead)) start = startTurn(before, raw, env);
   // The same bounded reads as the web chat (a token named by its symbol is searched, then its exact token is read). Even a failed read is final.
   let marketFacts: CopilotMarketFacts | undefined;
@@ -595,7 +664,11 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     const ask = async (sent: CopilotAgentRequest): Promise<CopilotAgentResult> => {
       try { return await agent(sent, { ...hints, deadlineMs: Math.max(0, leftMs()), language: before.language === 'PT' ? 'PT' : 'EN' }); } catch { return { ok: false, code: 'COPILOT_UNAVAILABLE' }; } };
     let answer = await ask(request);
-    if (surface === 'TELEGRAM' && answer.ok && answer.telegramRead) return readPortfolio(answer.telegramRead);
+    // The model asked FloFi to show the portfolio, or said it cannot be shown: FloFi reads it under the person's grant (or asks for that grant) and answers in the model's place.
+    const shown = surface !== 'TELEGRAM' || !answer.ok ? null : answer.portfolio ? fittedTo(raw, portfolioIntentOf(answer.portfolio)) : answer.intent === null && !answer.lifecycle ? portfolioGuard(raw, answer.text, thread) : null;
+    if (shown) return readPortfolio(shown);
+    // B04: the same for what their own assets could earn.
+    if (surface === 'TELEGRAM' && answer.ok && answer.earning) { const earning = await readYields({ kind: 'HOLDINGS', scope: answer.earning }); if (earning && 'action' in earning) return earning; }
     const resolve = async (): Promise<AgentTurnResult> => {
       if (answer.ok && answer.intent !== null) await input.catalogs?.([...conversation.segment, raw].join('\n'), answer.intent);
       let out = finishAgentTurn(turn, answer, env);
@@ -612,9 +685,15 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     ({ reply, next } = out);
     interpreted = answer.ok ? answer.intent !== null ? String((answer.intent as { kind?: unknown }).kind ?? '') || null : 'TEXT' : null;
   } else {
+    // Only FloFi's own yield answers get this far without an interpreter, and they never ask one.
+    if (!input.interpret) return decision('REPLY', 'NOT_UNDERSTOOD', greet([text(m.grammarOnly)]), greeted);
     let result: CopilotResultV2;
     try { result = await input.interpret(start.request, { aliases: start.turn.state.aliases ?? [], adapted: start.turn.state.adapted ?? [] }); }
     catch { result = { ok: false, code: 'COPILOT_UNAVAILABLE' }; }
+    // The interpreter has nothing of the person's to answer from: what it files under market data, or declines, is FloFi's own report.
+    const filed = result.ok ? result.intent as { readonly kind?: unknown; readonly topic?: unknown } | null : null;
+    const own = surface === 'TELEGRAM' && (filed?.kind === 'UNSUPPORTED' || filed?.kind === 'QUESTION' && (filed.topic === 'MARKET_DATA' || filed.topic === 'OTHER')) ? portfolioIntent(raw, thread) ?? ownFundsIntent(raw) : null;
+    if (own) return readPortfolio(own);
     if (result.ok) await input.catalogs?.([...conversation.segment, raw].join('\n'), result.intent);
     ({ reply, next } = finishTurn(start.turn, result, env));
     // The interpreter is never asked again: the same answer is resolved with the read.
@@ -651,9 +730,12 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   const choices = reply.kind === 'CLARIFICATION' || reply.kind === 'MEMORY' || reply.kind === 'ANSWER' ? choicesOf(asksNetwork.length ? asksNetwork : reply.options, surface) : [];
   // Automations are created and changed only in the FloFi app (owner wallet proof); the chat says so and links there, never a dead-end button.
   const handoff = HANDOFF[next.language === 'PT' ? 'PT' : 'EN'];
-  const shown = reply.kind === 'AUTOMATION_PROPOSAL' ? handoff.automationProposal : reply.kind === 'AUTOMATION_MANAGE' ? handoff.manage : reply.text;
-  const page = reply.kind === 'AUTOMATION_PROPOSAL' || reply.kind === 'AUTOMATION_MANAGE' ? { label: handoff.automations, url: '/app/automations' }
-    : reply.link && CHANNEL_PAGES.has(reply.link.path) ? { label: reply.link.label, url: reply.link.path } : null;
+  // C07: what FloFi understood of an automation, whole, and a link that opens the form filled in with it. It creates nothing, and holds no wallet address, asset or position of the person's.
+  const proposed = reply.kind === 'AUTOMATION_PROPOSAL' && reply.automation ? reply.automation : null, filled = proposed && automationHandoffPath({ input: proposed }), said = proposed && automationText(proposed, next.language === 'PT' ? 'PT' : 'EN', env.timezone === undefined);
+  const explained = [handoff.automationProposal, ...filled ? [handoff.filled] : []].join(' ');
+  const shown = proposed ? (proposed.kind === 'PRICE_TRIGGER' ? [said, explained] : [explained, said]).join('\n') : reply.kind === 'AUTOMATION_PROPOSAL' ? handoff.automationProposal : reply.kind === 'AUTOMATION_MANAGE' ? handoff.manage : reply.text;
+  const page = reply.kind === 'AUTOMATION_PROPOSAL' || reply.kind === 'AUTOMATION_MANAGE' ? { label: filled ? handoff.open : handoff.automations, url: filled ?? '/app/automations' }
+    : reply.link && (CHANNEL_PAGES.has(reply.link.path) || isAutomationHandoff(reply.link.path)) ? { label: reply.link.label, url: reply.link.path } : null;
   // Closing an unfinished request never touches a proposal that is already waiting to be signed: say so, with the word that withdraws it.
   const waiting = pending && Object.values(DRAFT_DISMISSED).some(dismissed => dismissed === reply.text) ? [lm.proposalKept] : [];
   const body = [shown, ...reply.notes, ...waiting].filter(Boolean).join('\n') || failureText('COPILOT_UNAVAILABLE', next.language);

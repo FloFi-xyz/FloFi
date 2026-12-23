@@ -130,6 +130,13 @@ export const preservedValues = new Set<string>([
   "Uniswap",
   "Jupiter",
   "Orca",
+  // BUILD-FLOFI-DEFI-INTELLIGENCE-001: protocol names of yield markets.
+  "Uniswap v3",
+  "Uniswap v4",
+  "Uniswap v2",
+  "Compound V3",
+  "ether.fi Stake",
+  "ether.fi Liquid",
   "Raydium",
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Solana lending protocol names.
   "Kamino Lend",

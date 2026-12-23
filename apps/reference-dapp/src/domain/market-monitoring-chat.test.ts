@@ -216,9 +216,11 @@ describe('identity, ambiguity and the existing paths', () => {
     expect(reply!.text).toContain(WOJAK2);
     expect(reply?.automation).toBeUndefined();
   });
-  it('"Notify me when SOL rises above $200" keeps the existing automation path (the deployment\'s verified feeds), even after a list', () => {
+  it('"Notify me when SOL rises above $200" is an alert on the deployment\'s verified feed, whole and with no model, even after a list', () => {
     const s = listed();
-    expect(() => s.say('Notify me when SOL rises above $200')).toThrow(/unexpected model call/);
+    // C04: every draft used to need a side, so this reached the model and was asked for a trade. FloFi reads it itself now; the token list still has no part in it.
+    expect(s.say('Notify me when SOL rises above $200')).toMatchObject({ kind: 'AUTOMATION_PROPOSAL', automation: { kind: 'PRICE_TRIGGER', action: null,
+      expression: { root: { op: 'IS', metric: 'PRICE', subject: { asset: 'SOL' }, comparison: 'GT', value: '200' } } } });
     expect(marketMonitorTurn('Notify me when SOL rises above $200', s.state.market ?? null)).toBeNull();
     expect(marketMonitorTurn(`Notify me when ${WSOL} rises above $200`, null)).toBeNull();
   });
@@ -253,6 +255,20 @@ describe('price precision', () => {
   });
 });
 
+describe('one price condition, or nothing of it (C04)', () => {
+  const wif = { address: WIF, symbol: 'WIF', name: 'dogwifhat', decimals: 6 }, context = { list: [wif], ask: null, focus: [wif] };
+  it.each(["Notify me when this token isn't above $2", 'Me avise quando este token deixar de estar acima de $2', "Notify me when this token's market cap rises above $2 million", 'Notify me when WIF fails to rise above $2', 'Notify me when this token rises above $2 today', 'Notify me when $2 is above this token',
+    "Buy 10 USDC of this token when it doesn't drop below $2", 'Buy 10 USDC of WIF when it drops below $2 for 2 hours', 'Buy 10 USDC of WIF when it drops below $2 and not on weekends', 'Buy 10 USDC of WIF when it drops below $2 and send it to my other wallet', 'Me avise quando este token cair abaixo de $2 na segunda'])('%s is not read as less than it says', text => expect(marketMonitorTurn(text, context)).toBeNull());
+  it('the slippage limit of the swap is not a move of the price', () => {
+    const turn = marketMonitorTurn('Buy 10 USDC of this token when it drops below $2 with 5% slippage', context);
+    expect(turn).toMatchObject({ kind: 'PROPOSE', plan: { type: 'PRICE', direction: 'BELOW', threshold: '2', action: { side: 'BUY', amount: '10', slippageBps: 500 } } });
+    if (turn?.kind === 'PROPOSE') expect(marketMonitorAnswer(turn, undefined, false, 'UTC', Date.now(), 'EN').automation).toMatchObject({ action: { slippageBps: 500 } });
+  });
+  it('a “not” is kept by the reader of whole conditions', () => {
+    const s = researched(), reply = s.say("Notify me when this token isn't above $2");
+    expect(reply?.automation).toMatchObject({ action: null, expression: { root: { op: 'NOT', node: { metric: 'PRICE', comparison: 'GT', value: '2', subject: { asset: 'TOKEN' } } } } });
+  });
+});
 describe('market monitoring of EVM references', () => {
   const base = { chain: 'eip155:8453', address: '0x4200000000000000000000000000000000000006', name: null, symbol: 'WETH', decimals: 18 };
   const rh = { ...base, chain: 'eip155:4663', symbol: 'TSLA' };

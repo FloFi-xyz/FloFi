@@ -72,6 +72,17 @@ $CLI dispatch-token --token-file ~/.flofi-cron-secret   # scheduler token in a n
 id>` and optionally `FLOFI_PUBLIC_ORIGIN`: checks the token, the registered webhook and sends one plain message to your own chat
 through the production adapter. It never runs in `pnpm test` or CI and touches no database or wallet.
 
+## 5a. Portfolio, yields and conditions in the chat (BUILD-FLOFI-DEFI-INTELLIGENCE-001)
+
+| Question | What answers | Needs |
+| --- | --- | --- |
+| "How much do I have?", "minhas dívidas" | the shared portfolio snapshot, as plain text | the portfolio grant of this chat (Automations → Notifications). Checked again at delivery: revoked means not sent |
+| "Where can I earn on USDC?" | the shared yield service, on chain rates | nothing: public figures, within the chat's market limits |
+| "Where can my assets earn?" | both of the above | the portfolio grant |
+| "Notify me if ETH falls below $3,000 and ..." | the condition as one sentence and a link to the filled-in form | nothing: the person creates it in the app with their wallet |
+
+No figure of a person's money reaches the model or stays in the conversation. WhatsApp has none of these. No new variable.
+
 ## 6. Wallet and mobile limitations
 
 The URL button opens the link in Telegram's or the phone's browser, which has no injected wallet: copy it into a wallet's in-app

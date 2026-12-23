@@ -16,7 +16,7 @@ import { SURFACE_CAPABILITIES } from '../platform/channel-capabilities.ts';
 export const COPILOT_NOTIFICATION_TOOL_NAME = 'get_notification_status';
 export const COPILOT_NOTIFICATION_TOOL_DEFINITION = Object.freeze({ type: 'function', name: COPILOT_NOTIFICATION_TOOL_NAME, strict: false,
   description: 'Whether the signed-in person\'s FloFi account or wallet has a Telegram chat linked for automation notifications (scheduled purchases that are due, ' +
-    'price conditions that were met, requests waiting for their signature), and how to link one. Call it before saying anything about notifying them on Telegram. Read only.',
+    'conditions that were met, requests waiting for their signature), and how to link one. Call it before saying anything about notifying them on Telegram. Read only.',
   parameters: { type: 'object', additionalProperties: false, required: [], properties: {} } });
 
 /** What the Automations `overview` returns about Telegram (`automations/service.ts`). */
@@ -36,7 +36,7 @@ const HOW_TO_CONNECT = 'Open Automations in FloFi, then Notifications, and choos
 export function telegramCapabilityNote(): string {
   const telegram = SURFACE_CAPABILITIES.find(surface => surface.id === 'telegram')!;
   return `Telegram is integrated with FloFi. ${telegram.activation} A FloFi account (or a wallet) links one Telegram chat for its automations' notifications: ` +
-    'a scheduled purchase that is due, a price condition that was met, a request that waits for the person\'s signature; they arrive while FloFi is closed. ' +
+    'a scheduled purchase that is due, a condition that was met, a request that waits for the person\'s signature; they arrive while FloFi is closed. ' +
     'When someone asks to be told something on Telegram, check get_notification_status when it is among your tools: linked, prepare the automation they described ' +
     'with propose_automation (its notifications reach that chat; nothing is scheduled until they confirm); not linked, say how to link it and offer to prepare ' +
     'the automation meanwhile; if the status cannot be read right now, say exactly that. Without that tool you cannot see their link state: never claim it, ' +

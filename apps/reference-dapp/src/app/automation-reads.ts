@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 import type { AutomationSnapshot } from './api/automations/overview/route';
+import type { ConditionMarkets } from './api/automations/markets/route';
+import type { ConditionPreviewResult } from './api/automations/preview/route';
+import type { AutomationInput } from '../automations/definition';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 
 /**
@@ -32,4 +35,31 @@ export function automationSnapshot(owner: WorkflowOwner | null, scope: 'all' | '
     .finally(() => { if (inflight.get(key) === request) inflight.delete(key); });
   if (!signal) inflight.set(key, request);
   return request;
+}
+
+export type { ConditionMarket, ConditionMarkets } from './api/automations/markets/route';
+const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
+const codeOf = (value: unknown, fallback: string) => typeof value === 'string' && CODE.test(value) ? value : fallback;
+/**
+ * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (C05): what each comparison of a condition is worth now (`/api/automations/preview`). It saves nothing. Never shared or kept: the
+ * answer can hold the owner's own figures. An aborted read rejects with nothing to say; every other failure is a closed code.
+ */
+export async function previewCondition(owner: WorkflowOwner, input: AutomationInput, signal: AbortSignal): Promise<ConditionPreviewResult> {
+  try {
+    const response = await fetch('/api/automations/preview', { method: 'POST', cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.any([signal, AbortSignal.timeout(65_000)]),
+      headers: { 'content-type': 'application/json', 'x-flofi-account': owner.address }, body: JSON.stringify({ input }) });
+    const body = await response.json().catch(() => ({})) as { ok?: unknown; value?: unknown; code?: unknown };
+    return body.ok === true && body.value && typeof body.value === 'object' ? { ok: true, value: body.value as Extract<ConditionPreviewResult, { ok: true }>['value'] } : { ok: false, code: codeOf(body.code, 'AUTOMATION_UNAVAILABLE') };
+  } catch (cause) {
+    if (signal.aborted) throw cause;
+    return { ok: false, code: 'AUTOMATION_UNAVAILABLE' };
+  }
+}
+/** The yield markets a condition can name on a network (`/api/automations/markets`): public market data, no wallet. Rejects with a closed code. */
+export async function conditionMarkets(network: string, search: string, signal: AbortSignal): Promise<ConditionMarkets> {
+  const query = new URLSearchParams({ network, ...search ? { search } : {} });
+  const response = await fetch(`/api/automations/markets?${query}`, { method: 'GET', credentials: 'same-origin', signal: AbortSignal.any([signal, AbortSignal.timeout(35_000)]) });
+  const body = await response.json().catch(() => ({})) as { ok?: unknown; value?: unknown; code?: unknown };
+  if (body.ok !== true) throw new Error(codeOf(body.code, 'MARKET_DATA_UNAVAILABLE'));
+  return body.value as ConditionMarkets;
 }

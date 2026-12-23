@@ -3,6 +3,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { walletPortfolio } from '../app/portfolio-action';
 import { forgetPage, forgetPages } from '../state/page-memory';
+import { portfolioSettled } from '../state/portfolio-changes';
 import { formatUsdValue, holdingKey, sumUsd, type WalletPortfolioResult, type PortfolioEcosystem, type WalletPortfolio } from '../domain/wallet-portfolio';
 
 /** One visible-page refresh cycle for all wallet surfaces. Refreshes replace the entire snapshot
@@ -120,6 +121,7 @@ function load(evm: string | null, solana: string | null, settled = false) {
 export function revalidatePortfolio(): void {
   // The DeFi positions a page kept may be what this execution changed.
   forgetPage('positions');
+  portfolioSettled();
   for (const watcher of watchers) watcher(true);
 }
 

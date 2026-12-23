@@ -18,6 +18,7 @@ import { translate } from '../i18n/translate';
 import { copilotCopy } from './copilot-messages';
 import { formatTokenAmount } from './jupiter-authoring';
 import { displayTokenAmount } from './token-amount-display';
+import { solanaLendingYieldId } from './yield-market';
 import { solanaLendingMarketOption, solanaLendingMarketOptions, SOLANA_LENDING_PROTOCOL_LABELS, type SolanaLendingAction, type SolanaLendingMarketOption,
   type SolanaLendingProtocolId } from './solana-lending-authoring';
 
@@ -151,7 +152,7 @@ function collateralWritten(text: string): Symbol | null {
 }
 /**
  * A read-only lending question FloFi answers itself (a comparison, the owner's positions) or a lending request it does not offer (leverage /
- * multiply, migration / refinancing, automation), or null. Only about Solana lending; Aave rates are never read here. With FloFi's own lending
+ * multiply, migration / refinancing, automation), or null. Only about Solana lending: a question that names Aave or another network is answered by the yield reader first (`yieldTurn`), where a surface has it. With FloFi's own lending
  * question open (`open`), "compare their rates" / "compare them" compares that question's operation and asset.
  */
 export function lendingLocalTurn(text: string, open: OpenLendingQuestion | null = null): LendingLocalTurn | null {
@@ -234,11 +235,19 @@ export function lendingComparisonAnswer(comparison: LendingComparison, language:
     else if (note === 'NO_ELIGIBLE_MARKET') notes.push(translate(language, 'No market is eligible right now.'));
     else if (note === 'EARN_NOT_COLLATERAL') notes.push(translate(language, 'A Jupiter Lend Earn deposit is never collateral for a loan; a Kamino Lend deposit can back a Kamino Lend loan, and a Jupiter Lend Borrow vault takes its own collateral.'));
   }
-  if (objective.aave) notes.push(translate(language, 'Aave V3 is not part of this comparison: FloFi lends through Aave V3 on Ethereum, Base and Arbitrum One, and its rates are not read here.'));
+  if (objective.aave) notes.push(translate(language, 'This comparison is of Solana only. Aave V3 lends on Ethereum, Base and Arbitrum One: ask for the USDC rate on Aave to see it.'));
   if (!supply) notes.push(translate(language, 'Kamino Lend borrows against your whole obligation (cross-collateral); a Jupiter Lend vault is isolated (one collateral, one debt). Each protocol enforces its own liquidation limits.'));
   notes.push(translate(language, 'APR is the protocol\'s base rate read on chain; APY is derived from it (continuous compounding). Incentives never change the order.'),
     translate(language, 'Rates are variable: this is a snapshot at the slot shown, not a promise of returns. FloFi does not choose for you: name the protocol you want.'));
   return [...lines, ...notes].join('\n');
+}
+/**
+ * The markets one supply comparison numbers, by FloFi's id for each and in the order of those numbers, so that "the 2nd" after it is one of them and none of an older list. Empty when a
+ * number would not say which: a comparison to borrow, or more than one asset.
+ */
+export function lendingRanked(comparisons: readonly LendingComparison[]): { readonly ids: readonly string[]; readonly asset: string | null } {
+  const [only] = comparisons, ranked = comparisons.length === 1 && only!.query.operation === 'supply' ? only!.candidates.filter(item => item.rank !== null).sort((a, b) => a.rank! - b.rank!) : [];
+  return { ids: ranked.every((item, index) => item.rank === index + 1) ? ranked.map(item => solanaLendingYieldId(item.marketId)) : [], asset: only && comparisons.length === 1 ? assetOfMint(only.query.mint)?.symbol ?? null : null };
 }
 const amountOf = (language: Language) => (token: TokenAmount) => `${displayTokenAmount(formatTokenAmount(token.amount, token.decimals), { language: language === 'PT' ? 'PT' : 'EN' })?.exactText
   ?? formatTokenAmount(token.amount, token.decimals)} ${token.symbol ?? token.mint}`;

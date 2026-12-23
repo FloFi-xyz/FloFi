@@ -102,10 +102,11 @@ describe('BUILD-MCP-001 gateway: protocol and tool surface', () => {
     // The static credential's surface, pinned: a new tool is a deliberate change of this list. The education and automation tools are read-only.
     // BUILD-FLOFI-UNIVERSAL-CHANNELS-001 adds three owner-scoped reads: get_account, get_portfolio, list_executions.
     // The four multichain market reads coexist with their four CG-007 Solana equivalents.
-    expect([...MCP_TOOL_NAMES].sort()).toEqual(['analyze_portfolio', 'analyze_solana_portfolio', 'compare_solana_tokens', 'compare_tokens', 'compose_strategy',
-      'discover_solana_tokens', 'discover_tokens', 'explain_concept',
+    // BUILD-FLOFI-DEFI-INTELLIGENCE-001 adds four yield reads: discover_yield_markets, compare_yield_markets, get_yield_history, compare_portfolio_yield.
+    expect([...MCP_TOOL_NAMES].sort()).toEqual(['analyze_portfolio', 'analyze_solana_portfolio', 'compare_portfolio_yield', 'compare_solana_tokens', 'compare_tokens', 'compare_yield_markets', 'compose_strategy',
+      'discover_solana_tokens', 'discover_tokens', 'discover_yield_markets', 'explain_concept',
       'explain_strategy', 'get_account', 'get_automation_status', 'get_capabilities', 'get_evidence', 'get_execution_status', 'get_platform_help', 'get_portfolio',
-      'get_supported_assets', 'get_supported_networks', 'list_automation_types', 'list_executions', 'plan_strategy', 'research_solana_token', 'research_token', 'review_strategy',
+      'get_supported_assets', 'get_supported_networks', 'get_yield_history', 'list_automation_types', 'list_executions', 'plan_strategy', 'research_solana_token', 'research_token', 'review_strategy',
       'simulate_strategy', 'validate_strategy']);
     for (const tool of tools) {
       expect(tool.inputSchema).toMatchObject({ type: 'object', additionalProperties: false });
@@ -121,7 +122,7 @@ describe('BUILD-MCP-001 gateway: protocol and tool surface', () => {
     expect((discover.result as { supportedVersions: string[] }).supportedVersions).toContain('2026-07-28');
     // BUILD-FLOFI-INTELLIGENCE-001 adds plan_strategy (the shared goal planner) to the static credential's strategy tools; the education tools
     // (explain_concept, explain_strategy, get_platform_help) and the read-only automation tools (list_automation_types, get_automation_status) follow.
-    expect(((await client().request('tools/list', {}, { modern: true })).result as { tools: unknown[] }).tools).toHaveLength(26);
+    expect(((await client().request('tools/list', {}, { modern: true })).result as { tools: unknown[] }).tools).toHaveLength(30);
     const call = await client().request('tools/call', { name: 'get_supported_networks', arguments: {} }, { modern: true });
     // BUILD-RH-002 adds Robinhood Chain mainnet (`robinhood`); BUILD-SOLANA-TRANSFER-UX-001 its testnet (`robinhood-testnet`, native self-transfer).
     expect((call.result as { structuredContent: { networks: { id: string }[] } }).structuredContent.networks.map(network => network.id)).toContain('robinhood-testnet');

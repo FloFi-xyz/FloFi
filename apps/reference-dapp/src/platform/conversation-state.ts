@@ -453,6 +453,17 @@ const FAMILIES: readonly (readonly [RegExp, Plain])[] = [
   [/^MARKET_TOKEN_NOT_FOUND$/, { EN: 'CoinGecko has no market data for this token on the selected network.', PT: 'A CoinGecko não tem dados de mercado para este token na rede selecionada.' }],
   [/^MARKET_DATA_/, { EN: 'CoinGecko market data is not available right now. Nothing was estimated in its place; try again in a few minutes.',
     PT: 'Os dados de mercado da CoinGecko não estão disponíveis agora. Nada foi estimado no lugar; tente de novo em alguns minutos.' }],
+  // BUILD-FLOFI-DEFI-INTELLIGENCE-001 (B03): yield markets over MCP, before the generic families ("not found for your account", "that asset is not available").
+  [/^YIELD_MARKET_NOT_FOUND$/, { EN: 'FloFi does not know that yield market. Ask for the markets of an asset first, then choose one of them.',
+    PT: 'O FloFi não conhece esse mercado de rendimento. Peça primeiro os mercados de um ativo e depois escolha um deles.' }],
+  [/^YIELD_HISTORY_NOT_ENABLED$/, { EN: 'This FloFi has no source of past rates. The current rates are still available.',
+    PT: 'Este FloFi não tem uma fonte de taxas passadas. As taxas atuais continuam disponíveis.' }],
+  [/^YIELD_HISTORY_NOT_FOUND$/, { EN: 'There is no rate history for this market. Nothing was estimated in its place.',
+    PT: 'Não há histórico de taxas para este mercado. Nada foi estimado no lugar.' }],
+  [/^YIELD_REQUEST_INVALID$/, { EN: 'To look up a token by its exact address, say which network it is on.',
+    PT: 'Para procurar um token pelo endereço exato, diga em qual rede ele está.' }],
+  [/^YIELD_DATA_(?:UNAVAILABLE|NOT_AVAILABLE)$/, { EN: 'FloFi cannot read yield markets right now. This does not mean that there are none, and nothing was estimated; try again in a few minutes.',
+    PT: 'O FloFi não consegue ler os mercados de rendimento agora. Isso não quer dizer que não existam, e nada foi estimado; tente de novo em alguns minutos.' }],
   // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (P0): balance reads that this FloFi deployment has not turned on (an operator setting), before the
   // generic portfolio family: re-linking the wallet cannot change it, and it is never a zero balance.
   [/^PORTFOLIO_READS_NOT_ENABLED$/, { EN: 'This FloFi deployment does not read wallet balances through this connection yet. Linking your wallet again does not change ' +

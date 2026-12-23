@@ -2,7 +2,7 @@
 import { test, expect, expectAutomationSession } from './fixtures';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
 import { installJourneyWallet, walletRequests } from './journey-fixtures';
-import { assertAutomationHarness, expectCardTime, query } from './automation-fixtures';
+import { assertAutomationHarness, expectCardTime, query, setPrices } from './automation-fixtures';
 import { groundAutomationDraft, type AutomationDraft } from '../src/domain/copilot-automation';
 import { validateAutomationInput } from '../src/automations/definition';
 import { openV2Canvas, revealCanvas, chooseLanguage } from './app-origin';
@@ -71,6 +71,43 @@ for (const [text, interpretation, language] of cases) test(`explicit chat confir
     expect(await rows()).toEqual(rules);
     expect((await walletRequests(page)).filter(method => /sign|send/i.test(method))).toEqual([]);
   }
+  networkGuard.assertClean();
+});
+// BUILD-FLOFI-DEFI-INTELLIGENCE-001 (C04): a nested condition written in the chat, with no model (nothing of it is in the replay), changed by a message and found whole in Automations.
+test('a condition of several parts is written in the chat, changed there and found whole in Automations', async ({ page, networkGuard }) => {
+  const owner = createTestWallet();
+  await setPrices({ ETH: '3100', BTC: '95000', SOL: '200' });
+  await installJourneyWallet(page, [owner], { chain: '0x14a34' });
+  await page.goto('/app/automations');
+  await expectAutomationSession(page, page.locator('body'), owner.address);
+  await expect(page.getByRole('region', { name: 'Automations', exact: true })).toContainText('Wallet session verified');
+  await openV2Canvas(page);
+  const before = (await walletRequests(page)).length, say = async (text: string) => { await page.locator('#mock-prompt').fill(text); await page.locator('.chat-form button[type=submit]').click(); };
+  const rows = () => query<{ definition: { condition: unknown; expression: { root: unknown } }; binding: unknown }>('SELECT definition, action_strategy AS binding FROM automation_rules WHERE owner_account=$1', [owner.address.toLowerCase()]);
+  const proposal = page.locator('.copilot-automation-proposal');
+  await say('Notify me if ETH falls below $3,000 and BTC below $90,000, or if SOL is not above $100');
+  await expect(proposal).toContainText('If (the ETH price is below $3,000 and the BTC price is below $90,000) or not (the SOL price is above $100)');
+  await say('make ETH 2,800');
+  const whole = 'If (the ETH price is below $2,800 and the BTC price is below $90,000) or not (the SOL price is above $100)';
+  await expect(proposal).toContainText(whole);
+  await expect(proposal).toContainText('Notify me only');
+  // Each value as the engine reads it now; nothing is saved by looking.
+  const values = proposal.getByRole('region', { name: 'Values now', exact: true });
+  await expect(values.getByRole('listitem')).toHaveCount(3);
+  await expect(values).toContainText('$3,100');
+  expect(await rows()).toEqual([]);
+  await proposal.getByRole('button', { name: 'Create automation', exact: true }).click();
+  await expect(proposal.getByRole('status')).toContainText('Automation created');
+  const saved = await rows();
+  expect(saved).toHaveLength(1);
+  expect(saved[0]).toMatchObject({ binding: null, definition: { condition: null, expression: { root: { op: 'OR', nodes: [
+    { op: 'AND', nodes: [{ metric: 'PRICE', comparison: 'LT', value: '2800', subject: { asset: 'ETH' } }, { metric: 'PRICE', comparison: 'LT', value: '90000', subject: { asset: 'BTC' } }] },
+    { op: 'NOT', node: { metric: 'PRICE', comparison: 'GT', value: '100', subject: { asset: 'SOL' } } }] } } } });
+  await page.getByRole('link', { name: 'Automations', exact: true }).click();
+  const listed = page.getByRole('article', { name: /^Automation / });
+  await expect(listed).toHaveCount(1);
+  await expect(listed).toContainText(whole);
+  expect((await walletRequests(page)).slice(before).filter(method => /sign|send/i.test(method))).toEqual([]);
   networkGuard.assertClean();
 });
 for (const text of ['Compre ETH todo dia.', 'Buy 10 USDC of ETH every day at 9:00.', 'Buy 10 USDC of BTC every day at 9:00 on Base Sepolia.']) test(`clarification/refusal cannot silently create: ${text}`, async ({ page }) => {

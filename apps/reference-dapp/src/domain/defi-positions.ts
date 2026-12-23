@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { LiquidityPositionView } from './liquidity-positions';
-import type { LendingPositionView } from './solana-lending-positions';
+import type { LiquidityPositionView } from './liquidity-positions.ts';
+import type { LendingPositionView } from './solana-lending-positions.ts';
 
-import type { WalletPortfolio } from './wallet-portfolio';
+import type { PortfolioSnapshotResult, SnapshotWallet } from './portfolio-snapshot.ts';
+import type { WalletPortfolio } from './wallet-portfolio.ts';
 
 /** The read-only portfolio port (the gateway injects the deployment's; tests inject a double). */
 export type PortfolioReadPort = {
   readonly balances: (wallet: PositionWallet) => Promise<WalletPortfolio>;
   readonly positions?: (wallet: PositionWallet) => Promise<readonly PositionScan[]>;
+  /**
+   * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A): the canonical snapshot of wallets the CALLER already authorized (it never resolves or adds one), with balances,
+   * tokens, DeFi positions, debts and totals under the one valuation policy `balances` follows too.
+   */
+  readonly snapshot?: (wallets: readonly SnapshotWallet[]) => Promise<PortfolioSnapshotResult>;
 };
 
 export type PositionWallet = { readonly namespace: 'eip155' | 'solana'; readonly address: string };
@@ -22,6 +28,11 @@ export type PositionAsset = {
   readonly units: string | null;
   /** Fees/owed tokens checkpointed on chain, distinct from principal and from newly accrued fees. */
   readonly recordedOwedUnits?: string;
+  /**
+   * The protocol's own oracle price of one whole token, in USD (Aave's AaveOracle, Kamino's reserve price), as a plain decimal. The portfolio snapshot
+   * uses it only when neither a verified feed nor CoinGecko can price the asset; it is never a Chainlink valuation. Absent when the protocol gave none.
+   */
+  readonly oraclePriceUsd?: string;
   readonly valuation: PositionValuation | null;
 };
 export type DefiPosition = {
@@ -29,6 +40,11 @@ export type DefiPosition = {
   readonly type: 'SUPPLIED' | 'VARIABLE_DEBT' | 'LIQUIDITY';
   readonly assets: readonly PositionAsset[];
   readonly collateralEnabled?: boolean | null;
+  /**
+   * An Aave row's current variable rate as APY in PERCENT ("4.1234"): the supply rate of a SUPPLIED row, the borrow rate of a VARIABLE_DEBT row; null when it
+   * was not read. Informational and variable, never a promise. A Solana lending row's rates stay in `lending` (base APR per asset, rewards apart).
+   */
+  readonly apyPercent?: string | null;
   /** BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: a concentrated-liquidity position's verified identity, range, owed and collectable amounts and the operations FloFi can prepare. */
   readonly liquidity?: LiquidityPositionView;
   /**
@@ -48,7 +64,8 @@ export type PositionScan = {
   readonly observedAt: string | null;
   readonly provenance: 'PUBLIC_MAINNET' | 'MOCKED' | null;
   readonly positions: readonly DefiPosition[];
-  readonly risk?: { readonly healthFactor: string; readonly liquidationThresholdBps: string };
+  readonly risk?: { readonly healthFactor: string; readonly liquidationThresholdBps: string;
+    /** Debt over collateral at the protocol's own prices, in basis points (rounded up; absent when it was not read). */ readonly ltvBps?: number };
   /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (lending scans only): what this scan could not cover or read, never silence. */
   readonly notices?: readonly PositionScanNotice[];
 };

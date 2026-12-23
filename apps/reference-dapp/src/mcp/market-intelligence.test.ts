@@ -242,7 +242,7 @@ describe('Multichain market reads through the MCP gateway', () => {
       discover: (_, request) => createMarketDiscovery({ provider }).trending(request),
       research: request => createTokenIntelligence({ provider }).research(request),
       portfolio: (wallet, request) => createPortfolioIntelligence({ wallet, provider, native: async () => ({ kind: 'FOUND',
-        asset: { id: 'ethereum', slug: 'ethereum', usd: 3, change24h: 2, volume24hUsd: null, marketCapUsd: null, history: null } }) }).analyze(request),
+        asset: { id: 'ethereum', slug: 'ethereum', usd: 3, change24h: 2, volume24hUsd: null, marketCapUsd: null, history: null, updatedAt: new Date().toISOString() } }) }).analyze(request),
     };
     return { port, fetcher };
   }

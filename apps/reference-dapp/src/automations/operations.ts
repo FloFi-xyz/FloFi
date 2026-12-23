@@ -24,7 +24,7 @@ import type { SchedulePatchView } from './views.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 export const AUTOMATION_OPERATIONS = Object.freeze(['overview', 'create', 'setState', 'rebind', 'history', 'open', 'dismiss', 'prepareWatch', 'telegramLinkCode',
-  'telegramUnlink', 'telegramPortfolio', 'replace', 'edit', 'editSchedule'] as const);
+  'telegramUnlink', 'telegramPortfolio', 'replace', 'edit', 'editSchedule', 'preview'] as const);
 export type AutomationOperation = (typeof AUTOMATION_OPERATIONS)[number];
 export const isAutomationOperation = (value: unknown): value is AutomationOperation => typeof value === 'string' && (AUTOMATION_OPERATIONS as readonly string[]).includes(value);
 /**
@@ -39,7 +39,7 @@ export function ownerAutomationService(env: Env, config: AutomationConfig, host:
   seams: AutomationSeams = {}): AutomationService {
   const rt = automationRuntime(env, config, host, log, now, seams), channels = readChannelDeployment(env);
   return createAutomationService({ config, db: host.db, store: rt.store, handoffs: rt.handoffs, allow: rt.allow, runtime: rt.engine,
-    price: rt.price, tokens: rt.tokens, log, now, newId: newAutomationId,
+    price: rt.price, tokens: rt.tokens, conditions: rt.conditions ?? null, log, now, newId: newAutomationId,
     telegramAvailable: channels.ok && channels.deployment.telegram !== null && channels.deployment.core.tenantId === host.tenantId,
     // BUILD-AUTOMATION-002: a delegated rule resumes only while its authorization is ACTIVE (a read; no delegation capability is needed here).
     delegatedResumeGuard: async rule => {
@@ -81,6 +81,7 @@ export async function runAutomationOperation(service: AutomationService, owner: 
       const action = args[2] === 'PAUSE' || args[2] === 'RESUME' || args[2] === 'ARCHIVE' ? args[2] : invalid();
       return service.setState(owner, id(args[0]), version(args[1]), action);
     }
+    case 'preview': arity(1); return service.preview(owner, args[0], account);
     case 'rebind': arity(2); return service.rebind(owner, id(args[0]), version(args[1]));
     case 'editSchedule': arity(3); return service.editSchedule(owner, id(args[0]), version(args[1]), schedulePatch(args[2]), account);
     case 'edit': arity(4); return service.edit(owner, id(args[0]), version(args[1]), args[2], typeof args[3] === 'boolean' ? args[3] : invalid(), account);

@@ -70,8 +70,11 @@ describe('BUILD-AUTOMATION-001 authority boundary', () => {
     // to the same no-signing, no-key checks above.
     const servers = own.flatMap(file => importsOf(join(app, file)).filter(s => s.startsWith('.')).map(s => rel(resolve(dirname(join(app, file)), s)).replace(/\.ts$/, '') + '.ts'))
       .filter(f => f.startsWith('src/server/'));
+    // BUILD-FLOFI-DEFI-INTELLIGENCE-001: the readings of condition expressions, both loaded only when a rule needs them: the wallet snapshot of the rule's own
+    // owner and the yield markets. Read-only composers: everything they reach is in `reached` above, so it is held to the same no-key checks.
     expect([...new Set(servers)].sort()).toEqual(['src/server/catalog-networks.ts', 'src/server/coingecko-onchain.ts', 'src/server/deployment.ts',
-      'src/server/flow-runtime.ts', 'src/server/network-scope.ts']);
+      'src/server/flow-runtime.ts', 'src/server/network-scope.ts', 'src/server/portfolio-service.ts', 'src/server/yield-provider-config.ts', 'src/server/yield-service.ts']);
+    expect(own.filter(file => importsOf(join(app, file)).some(path => /portfolio-service|yield-service/.test(path)))).toEqual(['src/automations/runtime.ts']);
     // Reproducing a token swap on a cold worker requires its official asset catalog. The binding
     // can use the gated read-only loader only, never the registry's RPC or swap runtime.
     expect(own.filter(file => importsOf(join(app, file)).some(path => path.includes('catalog-networks')))).toEqual(['src/automations/binding.ts']);
@@ -110,9 +113,10 @@ describe('BUILD-AUTOMATION-001 authority boundary', () => {
       expect(code(file), file).not.toMatch(/\bcallFlow\(|previewFlow\(|runtime\.(?:run|journal|record|preview)\(|\.call\(|callCloudFlow|cloudFlow\(/);
     }
     // The API adds exactly two POST routes (owner operations, automation approval links); the closed operation list has no execution verb
-    // (`replace` is a schedule change: create the new rule and archive the old one; `edit` and `editSchedule` change one saved rule in place. CRUD only).
+    // (`replace` is a schedule change: create the new rule and archive the old one; `edit` and `editSchedule` change one saved rule in place; `preview` reads
+    // a condition once and stores nothing. CRUD only).
     expect(code('src/automations/api.ts').match(/pattern: \/\^.*?\$\//g)).toEqual(['pattern: /^\\/v1\\/automations\\/([A-Za-z]{1,40})$/', 'pattern: /^\\/v1\\/approvals\\/(view|claim|apply|share|resume)$/']);
-    expect(code('src/automations/operations.ts')).toMatch(/AUTOMATION_OPERATIONS = Object\.freeze\(\['overview', 'create', 'setState', 'rebind', 'history', 'open', 'dismiss', 'prepareWatch', 'telegramLinkCode',\s+'telegramUnlink', 'telegramPortfolio', 'replace', 'edit', 'editSchedule'\]/);
+    expect(code('src/automations/operations.ts')).toMatch(/AUTOMATION_OPERATIONS = Object\.freeze\(\['overview', 'create', 'setState', 'rebind', 'history', 'open', 'dismiss', 'prepareWatch', 'telegramLinkCode',\s+'telegramUnlink', 'telegramPortfolio', 'replace', 'edit', 'editSchedule', 'preview'\]/);
   });
 
   it('keeps direct RPC calls confined to the read-only price transport, which refuses every non-read method', () => {

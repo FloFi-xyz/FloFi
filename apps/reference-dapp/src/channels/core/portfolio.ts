@@ -2,8 +2,11 @@
 // Only the deployment's consent lookup constructs this port. Neither the
 // Telegram sender nor a model supplies an account, wallet address or balance.
 import { amountSource, type AwaitingAmount } from '../../domain/amount-shortcuts.ts';
-import { inertText } from '../../domain/market-intelligence-chat.ts';
-import { formatTokenAmount, formatUsdValue, shortAddress, type PortfolioLanguage, type WalletPortfolio } from '../../domain/wallet-portfolio.ts';
+import { portfolioFailedText, portfolioHeldNowText, portfolioReportText, portfolioUnreadText } from '../../domain/portfolio-chat.ts';
+import { PORTFOLIO_EVM_NETWORKS, type PortfolioIntent } from '../../domain/portfolio-intent.ts';
+import type { SnapshotWallet } from '../../domain/portfolio-snapshot.ts';
+import type { PortfolioReadResult } from '../../domain/copilot-conversation.ts';
+import { shortAddress, type PortfolioLanguage, type WalletPortfolio } from '../../domain/wallet-portfolio.ts';
 import type { PortfolioReadPort, PositionWallet } from '../../domain/defi-positions.ts';
 
 export type TelegramPortfolio = {
@@ -11,73 +14,46 @@ export type TelegramPortfolio = {
   readonly wallets: readonly PositionWallet[];
   readonly port: PortfolioReadPort;
 };
-export type PortfolioRequest = 'balances' | 'positions' | 'portfolio';
-
-export function portfolioRequest(raw: string): PortfolioRequest | null {
-  const words = raw.trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  if (/^\/?(portfolio|carteira|carteiras|wallets?)$/.test(words)) return 'portfolio';
-  if (/^\/?(balances?|saldos?|tokens?)$/.test(words)) return 'balances';
-  if (/^\/?(positions?|posicoes|defi)$/.test(words)) return 'positions';
-  if (!/\b(my|mine|i have|i own|i hold|minhas?|meus?|tenho|possuo)\b/.test(words)
-    || /\b(swap|bridge|convert|trade|buy|sell|deposit|supply|borrow|repay|send|pay|transfer\w*|withdraw|collect|remove|move|exchange|alert|how to|troca\w*|troque|compr\w*|vend\w*|saca\w*|retir\w*|deposit\w*|envi\w*|manda\w*|pag\w*|resgat\w*|como|what if|what is a|explain)\b|%/.test(words)) return null;
-  if (/\b(positions?|posicoes|posicao|defi|pools?|liquidez|liquidity|aave|kamino|orca|uniswap|debt|divida)\b/.test(words)) return 'positions';
-  if (/\b(portfolio|carteiras?|wallets?|holdings|patrimonio)\b/.test(words)) return 'portfolio';
-  return /\b(balances?|saldos?|tokens?|assets?|ativos?|do i (?:own|have|hold)|tenho|possuo)\b/.test(words) ? 'balances' : null;
-}
-
 function belongs(snapshot: WalletPortfolio, wallet: PositionWallet) {
   const [account] = snapshot.accounts;
   return !snapshot.mocked && snapshot.accounts.length === 1 && account && (wallet.namespace === 'solana'
     ? account.ecosystem === 'solana' && account.address === wallet.address
     : account.ecosystem === 'evm' && account.address.toLowerCase() === wallet.address.toLowerCase());
 }
-export async function portfolioAnswer(access: TelegramPortfolio, request: PortfolioRequest, language: PortfolioLanguage) {
-  const pt = language === 'PT', missing = pt ? 'Dados indisponíveis ou parciais' : 'Unavailable or partial data';
-  const lines: string[] = [];
-  const walletReport = async (wallet: PositionWallet, i: number) => {
-    const rows = [`${pt ? 'Carteira' : 'Wallet'} ${i + 1} · ${wallet.namespace === 'solana' ? 'Solana' : 'EVM'} · ${shortAddress(wallet.address)}`];
-    const [portfolio, positions] = await Promise.all([
-      request === 'positions' ? null : access.port.balances(wallet).catch(() => null),
-      request === 'balances' ? null : access.port.positions?.(wallet).catch(() => null),
-    ]);
-    if (request !== 'positions') {
-      rows.push(pt ? 'Saldos' : 'Balances');
-      if (!portfolio || !belongs(portfolio, wallet)) rows.push(missing);
-      else {
-        const readable = portfolio.networks.filter(n => n.status === 'READ' && n.provenance === 'PUBLIC_MAINNET');
-        const holdings = portfolio.holdings.filter(h => h.provenance === 'PUBLIC_MAINNET' && readable.some(n => n.id === h.networkId));
-        for (const h of holdings) rows.push(`${h.network} · ${h.displayUnits === null ? '—' : formatTokenAmount(h.displayUnits, h.decimals, language)} ${inertText(h.symbol)}` +
-          (h.valueUsd !== null ? ` · ${formatUsdValue(h.valueUsd, language)}` : ''));
-        if (readable.length && !holdings.length) rows.push(pt ? 'Sem saldo positivo nos ativos consultados.' : 'No positive balances among checked assets.');
-        const gaps = portfolio.networks.filter(n => !readable.includes(n) || n.tokens !== 'ALL' || n.uncheckedTokens);
-        if (!readable.length || gaps.length) rows.push([missing, ...gaps.map(n => n.name)].join(' · '));
-        if (portfolio.unlisted) rows.push(`${pt ? 'Tokens fora do catálogo' : 'Unlisted tokens'} · ${portfolio.unlisted}`);
-        if (holdings.length === portfolio.holdings.length && portfolio.pricedTotalUsd !== null)
-          rows.push(`${pt ? 'Ativos com preço' : 'Priced assets'} · ${formatUsdValue(portfolio.pricedTotalUsd, language)}`);
-      }
-    }
-    if (request !== 'balances') {
-      rows.push(pt ? 'Posições DeFi' : 'DeFi positions');
-      const readable = positions?.filter(scan => scan.provenance === 'PUBLIC_MAINNET' && ['COMPLETE', 'PARTIAL'].includes(scan.status)) ?? [];
-      for (const scan of readable) for (const position of scan.positions) {
-        const label = position.type === 'VARIABLE_DEBT' ? pt ? 'Dívida' : 'Debt' : position.type === 'SUPPLIED' ? pt ? 'Depósito' : 'Supplied' : pt ? 'Liquidez' : 'Liquidity';
-        rows.push(`${scan.protocol} · ${scan.network} · ${label} · ` + position.assets.map(asset =>
-          `${asset.units === null ? '—' : formatTokenAmount(asset.units, asset.decimals, language)} ${inertText(asset.symbol)}`).join(' + '));
-      }
-      if (readable.length && !readable.some(scan => scan.positions.length)) rows.push(pt ? 'Sem posições nos protocolos consultados.' : 'No positions in checked protocols.');
-      if (!readable.length || positions?.some(scan => !readable.includes(scan) || scan.status !== 'COMPLETE')) rows.push(missing);
-    }
-    return rows;
-  };
-  // Stay within the Dashboard's two concurrent admission slots.
-  const started = Date.now();
-  for (let i = 0; i < access.wallets.length; i += 2) {
-    if (Date.now() - started > 15_000) { lines.push(missing); break; }
-    const pair = await Promise.all(access.wallets.slice(i, i + 2).map((w, j) => walletReport(w, i + j)));
-    for (const report of pair) lines.push(...report, '');
-  }
-  return lines.join('\n');
+/** The most wallets one snapshot reads (`server/portfolio-service.ts`); the others are counted in the answer, never dropped in silence. */
+const MAX_WALLETS = 6;
+const EVM: ReadonlySet<string> = new Set(PORTFOLIO_EVM_NETWORKS);
+/** The granted wallets one read takes, in the grant's order, and how many are left out. Only when they would not all fit does a question about one network leave the other kind out. */
+function readable(granted: readonly PositionWallet[], networks: readonly string[]): { readonly wallets: readonly PositionWallet[]; readonly omitted: number } {
+  const kinds = new Set(networks.flatMap(network => EVM.has(network) ? ['eip155'] : network === 'solana' ? ['solana'] : []));
+  const wanted = granted.length <= MAX_WALLETS || !kinds.size ? granted : granted.filter(wallet => kinds.has(wallet.namespace)), wallets = wanted.slice(0, MAX_WALLETS);
+  return { wallets, omitted: wanted.length - wallets.length };
 }
+/**
+ * The person's portfolio as this chat says it: the same snapshot and the same figures as the web chat (`domain/portfolio-chat.ts`), for the wallets their grant holds and no other,
+ * in plain lines. Price moves and PnL are not read here: they would send the wallet's address to a price provider, which the grant does not say.
+ */
+export async function portfolioAnswer(access: TelegramPortfolio, intent: PortfolioIntent, language: PortfolioLanguage): Promise<string> {
+  if (intent.unread) return portfolioUnreadText(intent.unread, language);
+  const read = await grantedReport(access, intent.networks);
+  if (!read.ok) return portfolioFailedText(read.code, language);
+  const moves = intent.ask === 'MOVERS' || intent.ask === 'PERFORMANCE' || intent.ask === 'PNL';
+  // "Connected" and "other" wallets are the web page's words: here every wallet is one the account granted.
+  const { wallet, ...rest } = intent, scope = { ...rest, ...typeof wallet === 'number' ? { wallet } : {}, ...moves ? { ask: 'OVERVIEW' as const } : {} };
+  const text = portfolioReportText(scope, read.report, language, 'TELEGRAM');
+  return moves ? `${portfolioHeldNowText(language)}\n\n${text}` : text;
+}
+/** One read of the wallets the grant holds, for whichever answer needs it: the portfolio itself, or what its assets could earn (`domain/yield-chat-text.ts`). */
+export async function grantedReport(access: TelegramPortfolio, networks: readonly string[] | undefined): Promise<PortfolioReadResult> {
+  const { wallets, omitted } = readable(access.wallets, networks ?? []), result = await access.port.snapshot?.(wallets.map(({ namespace, address }): SnapshotWallet => ({ namespace, address, verified: true, origin: 'ACCOUNT' })))
+    .catch(() => null) ?? null;
+  if (!result?.ok) return { ok: false, code: result?.code ?? 'PORTFOLIO_UNAVAILABLE' };
+  // Test data, or an answer about any wallet that was not asked for, is never shown as this person's.
+  const asked = new Set(wallets.map(walletKey));
+  if (result.snapshot.mocked || result.snapshot.wallets.length !== asked.size || !result.snapshot.wallets.every(wallet => asked.has(walletKey(wallet)))) return { ok: false, code: 'PORTFOLIO_INVALID_RESPONSE' };
+  return { ok: true, report: { snapshot: result.snapshot, omittedWallets: omitted, bitcoin: 'NONE' } };
+}
+const walletKey = (wallet: { readonly namespace: string; readonly address: string }) => `${wallet.namespace}:${wallet.namespace === 'eip155' ? wallet.address.toLowerCase() : wallet.address}`;
 
 /** Use one wallet's balance only. An ambiguous source needs the user's
  * explicit numbered choice, never the first, the largest or an aggregate. */

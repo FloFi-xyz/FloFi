@@ -11,6 +11,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { automationHistory, automationOverview, changeAutomationState, replaceAutomationSchedule } from '../app/automation-action';
 import { explainRuleStatus, parseScheduleChange, ruleSummary, scheduleText } from '../automations/explain';
 import type { RuleView } from '../automations/views';
+import { readableRule } from '../domain/condition-draft';
 import type { CopilotAutomationOperation } from '../domain/copilot-intent-v2';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { useLocale } from '../i18n/locale';
@@ -52,7 +53,7 @@ export function CopilotAutomationManager({ operation, request, owner, proof, dis
     setLoad(null); setVerification(null); setError(null); setSelected(null); setExplained(null); setDone(null);
     if (owner && ownerKey) void automationOverview(owner).then(result => {
       if (current !== generation.current) return;
-      if (result.ok) setLoad({ owner: ownerKey, rules: result.value.rules });
+      if (result.ok) setLoad({ owner: ownerKey, rules: result.value.rules.map(readableRule) });
       else if (result.code === 'WALLET_SESSION_REQUIRED') setVerification(ownerKey);
       else setError('Automations are unavailable on this deployment right now.');
     }).catch(() => { if (current === generation.current) setError('Automations are unavailable on this deployment right now.'); });
@@ -64,7 +65,7 @@ export function CopilotAutomationManager({ operation, request, owner, proof, dis
     const current = generation.current;
     void automationHistory(owner, target.ruleId).then(result => {
       if (current !== generation.current) return;
-      setExplained(result.ok ? explainRuleStatus(result.value.rule, result.value.entries, result.value.occurrences, language).text
+      setExplained(result.ok ? explainRuleStatus(readableRule(result.value.rule), result.value.entries, result.value.occurrences, language).text
         : explainRuleStatus(target, null, null, language).text);
     }).catch(() => { if (current === generation.current) setExplained(explainRuleStatus(target, null, null, language).text); });
   }, [target?.ruleId, operation, language]);
@@ -84,7 +85,7 @@ export function CopilotAutomationManager({ operation, request, owner, proof, dis
       } else if (operation === 'PAUSE' || operation === 'RESUME' || operation === 'ARCHIVE') {
         const result = await changeAutomationState(owner, target.ruleId, target.version, operation);
         if (current !== generation.current) return;
-        if (result.ok) setDone(ruleSummary(result.value, language));
+        if (result.ok) setDone(ruleSummary(readableRule(result.value), language));
         else if (result.code === 'WALLET_SESSION_REQUIRED') { setLoad(null); setVerification(ownerKey); }
         else setError(t('FloFi could not complete this ({0}).', result.code));
       }
@@ -111,7 +112,8 @@ export function CopilotAutomationManager({ operation, request, owner, proof, dis
     {explained && <p className="automation-explanation">{explained}</p>}
     {operation === 'RESCHEDULE' && target && (change
       ? <>
-        <p>{t('From {0} to {1}. A saved automation cannot be edited in place: FloFi creates a new one with the new schedule and archives this one in the same step.',
+        <p>{t(target.telegramEnabled !== undefined ? 'From {0} to {1}. This creates a new automation and archives this one.'
+          : 'From {0} to {1}. A saved automation cannot be edited in place: FloFi creates a new one with the new schedule and archives this one in the same step.',
           scheduleText(target, language), scheduleText({ schedule: change, timezone: target.timezone }, language))}</p>
         {/* What the replacement does besides the schedule (`service.ts` replace): open proposals end AUTOMATION_REPLACED; a paused rule's replacement is paused. */}
         {target.pending > 0 && <p>{t('Proposals still waiting from this automation ({0}) are withdrawn.', String(target.pending))}</p>}

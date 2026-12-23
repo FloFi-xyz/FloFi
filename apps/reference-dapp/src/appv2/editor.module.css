@@ -156,7 +156,7 @@
 .editor .conversation :global(.copilot-automation-proposal) { font: var(--v2-text-body); border-color: var(--v2-line); border-radius: var(--v2-radius-xl); background: var(--v2-paper); }
 .editor .conversation :global(.copilot-automation-proposal) > h3 { margin: 0; font: 600 16px/1.3 var(--v2-font-sans); }
 .editor .conversation :global(.copilot-automation-proposal .simulation-summary-values) > div { font: 400 13px/1.5 var(--v2-font-mono); }
-.editor .conversation :global(.copilot-automation-proposal .simulation-summary-values) dt { font: 500 12px/1.4 var(--v2-font-sans); color: var(--v2-muted); }
+.editor .conversation :global(.copilot-automation-proposal .simulation-summary-values) dt { font: 500 12px/1.4 var(--v2-font-sans); color: var(--v2-muted); flex: none; max-width: 40%; }
 .editor .conversation :global(.copilot-automation-proposal .simulation-summary-values) dd { font: 400 13px/1.5 var(--v2-font-mono); color: var(--v2-ink); }
 .editor .conversation :global(.copilot-automation-proposal) > p { font: inherit; }
 .editor .conversation :global(.copilot-notes) { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font: 400 13px/1.5 var(--v2-font-sans); color: var(--v2-muted); }

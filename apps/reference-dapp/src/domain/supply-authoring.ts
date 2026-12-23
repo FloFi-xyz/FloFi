@@ -178,6 +178,14 @@ export function lendingAmountLabel(node:SemanticWorkflow['nodes'][number]):strin
   const value=withdrawDetails(node)??repayDetails(node)??borrowDetails(node)??supplyDetails(node);
   return value&&`${value.amount} ${value.asset} · ${value.network}`;
 }
+/**
+ * The canonical English sentence of an Aave step, as the exact chat grammar reads it (`parseLocalCommand`): "Supply 100 USDC to Aave on Base". Without an amount it
+ * is the request a card offers, and FloFi asks how much. The Solana protocols have `solanaLendingSentence`.
+ */
+export function aaveLendingSentence(input:{readonly action:'supply'|'borrow'|'repay'|'withdraw';readonly asset:string;readonly network:string;readonly amount?:string}):string{
+  const verb=input.action[0]!.toUpperCase()+input.action.slice(1),toward=input.action==='borrow'||input.action==='withdraw'?'from':'to';
+  return `${verb} ${input.amount===undefined?'':`${input.amount} `}${input.asset} ${toward} Aave on ${input.network}`;
+}
 /** Display facts of the reserve being authored or reviewed. Before anything is authored the panels describe Base Sepolia, as before. */
 export type LendingView={network:LendingNetwork;asset:LendingAsset;decimals:number;explorer:string;chainHex:AaveLendingProfile['chainHex'];collateralBit:bigint};
 const viewOf=(profile:AaveLendingProfile):LendingView=>({network:profile.network,asset:profile.symbol,decimals:profile.decimals,explorer:profile.explorer,chainHex:profile.chainHex,

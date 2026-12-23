@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { ChatMessage } from './chat-message';
 import { CONVERSATION_LIMITS, CONVERSATION_STORAGE_PREFIX, conversationStorageKey, forgetConversations, historical, mayHoldSecret, pruneConversations, readConversation, storedMessage, writeConversation } from './conversation-persistence';
 import { conversationScopeOf } from '../server/conversation-scope';
+import { keptMessage } from './conversation-history';
+import { PORTFOLIO_RECALL } from './portfolio-chat';
 const KEY = new Uint8Array(32).fill(7);
 
 let map: Map<string, string>;
@@ -221,5 +223,34 @@ describe('MASTER-003 P10: the steps a confirmation names are kept with it', () =
     expect(storedMessage({ id: 3, role: 'flofi', text: 'Swap added.' })).not.toHaveProperty('steps');
     for (const bad of ['Uniswap', [{ action: 'Swap' }], [{ action: 1, provider: null }], [{ action: 'Swap', provider: 'x'.repeat(81) }], Array.from({ length: 9 }, () => steps[0])])
       expect(storedMessage({ ...message, steps: bad }), JSON.stringify(bad).slice(0, 40)).toBeNull();
+  });
+});
+
+describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: the notes kept with a private answer', () => {
+  const subject = { thread: { root: { ask: 'TOTAL' }, last: { ask: 'BALANCE', assets: ['USDC'] } }, key: 'k'.repeat(32) };
+  const report = { id: 3, role: 'ai', text: '### You have $7,162.00', rich: true, recall: 'Flofi showed the user their own portfolio report.', portfolio: subject };
+  it('keeps what a model may read of it and what it was about, through this browser\'s storage', () => {
+    expect(storedMessage(report)).toMatchObject({ recall: report.recall, portfolio: subject });
+    const store = storage(), messages = [asked, storedMessage(report)!];
+    writeConversation(store, A, 'workflow-1', messages, NOW);
+    expect(readConversation(store, A, 'workflow-1', NOW)?.at(-1)).toMatchObject({ recall: report.recall, portfolio: subject });
+    // Another account's conversation is another key: nothing of it is there.
+    expect(readConversation(store, B, 'workflow-1', NOW)).toBeNull();
+  });
+  it('a note that does not read as one is replaced, never dropped: without it the report\'s own text would reach a model', () => {
+    for (const recall of ['', ' ', 7, null, 'x'.repeat(601), 'a\u202eb', { text: 'x' }]) expect(storedMessage({ ...report, recall })?.recall).toBe(PORTFOLIO_RECALL.SHOWN);
+    expect(storedMessage({ id: 3, role: 'ai', text: 'Hello.' })).not.toHaveProperty('recall');
+  });
+  it('a subject that does not read as one is dropped with the message kept, and holds nothing but its scope', () => {
+    for (const portfolio of [7, {}, { ...subject, key: '0x' }, { ...subject, thread: { root: { ask: 'SEND' }, last: { ask: 'TOTAL' } } }].map((value, index) => index === 2 ? { ...subject, key: 'has space' } : value)) {
+      const read = storedMessage({ ...report, portfolio });
+      expect(read).toMatchObject({ text: report.text, recall: report.recall });
+      expect(read).not.toHaveProperty('portfolio');
+    }
+    expect(storedMessage({ ...report, portfolio: { ...subject, total: '7162' } })?.portfolio).toEqual(subject);
+    expect(storedMessage({ ...report, role: 'flofi', rich: undefined })).not.toHaveProperty('portfolio');
+  });
+  it('the account\'s conversation history keeps both, checked the same way', () => {
+    expect(keptMessage(storedMessage(report)!)).toMatchObject({ recall: report.recall, portfolio: subject });
   });
 });
