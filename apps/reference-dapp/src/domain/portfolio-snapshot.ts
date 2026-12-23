@@ -88,6 +88,15 @@ export type PortfolioSnapshot = {
   readonly mocked: boolean;
 };
 export type PortfolioSnapshotResult = { readonly ok: true; readonly snapshot: PortfolioSnapshot } | { readonly ok: false; readonly code: string };
+/**
+ * What the browser asks its own server for (`/api/dashboard/snapshot`): the wallets connected on this page. The server adds the wallets this session proved or its
+ * account holds, decides alone which are verified, and never takes that from the browser. `accessToken`: the account's own, only to prove a FloFi Bitcoin wallet.
+ */
+export type WebPortfolioRequest = { readonly evm: string | null; readonly solana: string | null; readonly bitcoin: string | null; readonly accessToken?: string | null;
+  readonly settled?: boolean };
+/** `omittedWallets`: account wallets beyond the limit of one snapshot, so a surface can say that they are not in it. `bitcoin`: NOT_PROVEN means it was left out. */
+export type WebPortfolioResult = { readonly ok: true; readonly snapshot: PortfolioSnapshot; readonly omittedWallets: number; readonly bitcoin: 'READ' | 'NOT_PROVEN' | 'NONE' }
+  | { readonly ok: false; readonly code: string };
 
 // ── Aggregation (pure) ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** A row before its value: the price it takes (or why it has none). `valueUsd` is always computed here, exactly, from `units` and that price. */
