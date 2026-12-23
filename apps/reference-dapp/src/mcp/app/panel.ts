@@ -61,6 +61,24 @@ export function panelPresentation(input: { readonly status: string; readonly pro
     UNIVERSAL_PROVIDER_REPORTED_FAILURE_REFUND_EXPECTED: ['The provider rejected the operation. A refund is expected.', 'O provedor recusou a operação. O reembolso é esperado.'],
     UNIVERSAL_REFUND_NOT_OBSERVED: ['The provider reported a refund. FloFi is verifying it on chain.', 'O provedor informou um reembolso. A FloFi está verificando na rede.'],
   };
+  // MASTER-003 (P08): a Circle-paid operation the network left out of its time window (`userFacingError`, the same words).
+  const LEFT_OUT: Readonly<Record<string, readonly [string, string]>> = {
+    CIRCLE_OPERATION_NOT_INCLUDED: ['The network did not include this request before its time window ended, so its steps did not run and can no longer run. If the network still includes it, its network fee is charged in USDC.',
+      'A rede não incluiu este pedido antes de o prazo dele acabar, então as etapas dele não foram executadas e não podem mais ser. Se a rede ainda o incluir, a taxa de rede dele é cobrada em USDC.'],
+    CIRCLE_OPERATION_NOT_INCLUDED_UPGRADE: ['The network did not include this request before its time window ended, so its steps did not run and can no longer run. If the network still includes it, your address is upgraded and its network fee is charged in USDC.',
+      'A rede não incluiu este pedido antes de o prazo dele acabar, então as etapas dele não foram executadas e não podem mais ser. Se a rede ainda o incluir, o seu endereço é atualizado e a taxa de rede é cobrada em USDC.'],
+    CIRCLE_OPERATION_INCLUDED_LATE: ['The network included this request only after its time window ended, so its steps did not run and can no longer run. Its network fee was charged in USDC.',
+      'A rede só incluiu este pedido depois de o prazo dele acabar, então as etapas dele não foram executadas e não podem mais ser. A taxa de rede dele foi cobrada em USDC.'],
+    CIRCLE_OPERATION_INCLUDED_LATE_UPGRADE: ['The network included this request only after its time window ended, so its steps did not run and can no longer run. Your address was upgraded and its network fee was charged in USDC.',
+      'A rede só incluiu este pedido depois de o prazo dele acabar, então as etapas dele não foram executadas e não podem mais ser. O seu endereço foi atualizado e a taxa de rede foi cobrada em USDC.'],
+    CIRCLE_OPERATION_CANCELLED: ['The network did not include this request before its time window ended, so its steps did not run and can no longer run. You cancelled it, so its network fee can no longer be charged.',
+      'A rede não incluiu este pedido antes de o prazo dele acabar, então as etapas dele não foram executadas e não podem mais ser. Você o cancelou, então a taxa de rede dele não pode mais ser cobrada.'],
+    CIRCLE_OPERATION_NUMBER_USED: ['The network did not include this request before its time window ended, so its steps did not run and can no longer run. Since then either you cancelled it, or the network included it and charged its network fee in USDC: FloFi could not find which.',
+      'A rede não incluiu este pedido antes de o prazo dele acabar, então as etapas dele não foram executadas e não podem mais ser. Depois disso, ou você o cancelou, ou a rede o incluiu e cobrou a taxa de rede dele em USDC: a FloFi não conseguiu descobrir qual dos dois.'],
+    CIRCLE_OPERATION_NUMBER_USED_UPGRADE: ['The network did not include this request before its time window ended, so its steps did not run and can no longer run. Since then either you cancelled it, or the network included it, upgraded your address and charged its network fee in USDC: FloFi could not find which.',
+      'A rede não incluiu este pedido antes de o prazo dele acabar, então as etapas dele não foram executadas e não podem mais ser. Depois disso, ou você o cancelou, ou a rede o incluiu, atualizou o seu endereço e cobrou a taxa de rede dele em USDC: a FloFi não conseguiu descobrir qual dos dois.'],
+  };
+  const leftOut = Object.hasOwn(LEFT_OUT, reason) ? t(...LEFT_OUT[reason]!) : null;
   if (!cs) {
     if (ENDED[status]) return make('ENDED', t(ENDED[status]![0], ENDED[status]![1]), t('This approval can no longer be authorized. Ask for a new proposal to continue.',
       'Esta aprovação não pode mais ser autorizada. Peça uma nova proposta para continuar.'), t(ENDED[status]![0], ENDED[status]![1]), true);
@@ -77,15 +95,18 @@ export function panelPresentation(input: { readonly status: string; readonly pro
         'A carteira foi chamada para enviar este lote. Reabra a FloFi neste navegador para a carteira informá-lo; nunca assine de novo.')
         : t('FloFi follows the network and reconciles automatically. Nothing is sent again.', 'A FloFi acompanha a rede e reconcilia automaticamente. Nada é enviado de novo.'),
       t('In progress', 'Em andamento'), false, reason === 'WALLET_BATCH_REPORT_PENDING');
-    case 'PARTIALLY_EXECUTED': return make('ATTENTION', t('Partially completed', 'Parcialmente concluído'), t('Some steps reconciled and stay done. Check what stopped before any other action.',
-      'Algumas etapas foram reconciliadas e continuam feitas. Verifique o que parou antes de qualquer outra ação.'), t('Partially completed', 'Parcialmente concluído'), final, !final);
+    case 'PARTIALLY_EXECUTED': return make('ATTENTION', t('Partially completed', 'Parcialmente concluído'), leftOut
+      ? `${t('Some steps reconciled and stay done.', 'Algumas etapas foram reconciliadas e continuam feitas.')} ${leftOut}`
+      : t('Some steps reconciled and stay done. Check what stopped before any other action.',
+        'Algumas etapas foram reconciliadas e continuam feitas. Verifique o que parou antes de qualquer outra ação.'), t('Partially completed', 'Parcialmente concluído'), final, !final);
     case 'NEEDS_ATTENTION': return make('ATTENTION', t('Needs your attention', 'Precisa da sua atenção'), reason === 'BATCH_OUTCOME_UNKNOWN' || reason === 'OUTCOME_NOT_PROVEN'
       ? t('A request handed to your wallet may have executed. Check your wallet\'s activity before any other action; FloFi never sends it again.',
         'Um pedido entregue à sua carteira pode ter sido executado. Verifique a atividade da carteira antes de qualquer outra ação; a FloFi nunca o envia de novo.')
       : t('Something may already have been sent. Check the status before any other action; FloFi never sends it again.',
         'Algo pode já ter sido enviado. Verifique o status antes de qualquer outra ação; a FloFi nunca envia de novo.'), t('Needs attention', 'Precisa de atenção'), false, true);
-    case 'FAILED': return make('ENDED', t('Failed', 'Falhou'), t('This operation did not complete. Check its details before trying again.',
-      'Esta operação não foi concluída. Verifique os detalhes antes de tentar de novo.'), t('Failed', 'Falhou'), final);
+    case 'FAILED': return make('ENDED', t('Failed', 'Falhou'), leftOut
+      ?? t('This operation did not complete. Check its details before trying again.',
+        'Esta operação não foi concluída. Verifique os detalhes antes de tentar de novo.'), t('Failed', 'Falhou'), final);
     case 'CANCELLED': case 'EXPIRED': { const words = ENDED[reason] ?? ENDED[state] ?? ENDED.CANCELLED!;
       return make('ENDED', t(words[0], words[1]), t('Nothing more will be requested from your wallet for this proposal. Ask for a new proposal to continue.',
         'Nada mais será pedido à sua carteira para esta proposta. Peça uma nova proposta para continuar.'), t(words[0], words[1]), final); }

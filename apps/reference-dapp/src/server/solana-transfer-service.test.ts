@@ -197,6 +197,29 @@ describe('Solana transfer service lifecycle', () => {
     s.chain.advance(160);
     expect(await s.service.observe(record.id)).toMatchObject({ verdict: 'NOT_EXECUTED', error: 'SOLANA_TRANSFER_TRANSACTION_EXPIRED_NOT_EXECUTED', attempt: { state: 'NOT_FOUND' } });
     expect(s.chain.lamports(s.recipient)).toBe(3_000_000n);
+    // MASTER-003 P03: proven, so the same payment may be made again: as a new Review and a new signature, never from this one.
+    await expect(s.service.begin(record.id, s.wallet.owner, wf)).rejects.toThrow('SOLANA_TRANSFER_REVIEW_REQUIRED');
+    expect((await s.service.begin((await reviewed(s, wf)).id, s.wallet.owner, wf)).record.attempt?.state).toBe('PREPARED');
+    expect(s.chain.state.sent).toHaveLength(1);
+  });
+  it('a transfer that landed is never "expired, not executed" because a node failed, lagged or pruned its window', async () => {
+    const s = await setup({ send: 'RPC_ERROR_AFTER_LANDING' }), wf = workflow(s.recipient, '1000000'), record = await reviewed(s, wf);
+    await s.service.submit(record.id, s.wallet.sign((await s.service.begin(record.id, s.wallet.owner, wf)).unsignedTransaction));
+    s.chain.advance(200);
+    // MASTER-003 P03: it landed, but the node FloFi asks says otherwise. Told "expired, not executed", the owner would make the same payment again.
+    const since = record.review.simulationResult.slot, unseen = (method: string) => method === 'getSignatureStatuses' ? { context: { slot: s.chain.state.slot }, value: [null] } : method === 'getTransaction' ? null : undefined;
+    for (const [name, answer] of Object.entries<(method: string, params: readonly unknown[]) => unknown>({
+      'the status read fails': method => method === 'getSignatureStatuses' ? new Error('SOLANA_RPC_ERROR') : undefined,
+      'the node pruned the window': (method, params) => method === 'getBlock' && (params[0] as number) <= since ? new Error('SOLANA_RPC_ERROR') : unseen(method),
+      'the status node is behind the finalized slot': method => method === 'getSignatureStatuses' ? { context: { slot: since }, value: [null] } : unseen(method),
+    })) {
+      const node = createSolanaTransferService({ rpc: async (method, params) => { const said = answer(method, params); if (said instanceof Error) throw said; return said === undefined ? s.chain.rpc(method, params) : said; }, profile: SOLANA_MAINNET_TRANSFER, journalDir: s.dir, provenance: 'MOCKED', executionEnabled: true, now: () => Date.parse('2026-10-17T12:05:00.000Z') });
+      const observed = await node.observe(record.id);
+      expect([observed.verdict, observed.attempt!.state, observed.authorization], name).toEqual(['PENDING', 'SUBMISSION_RESULT_UNKNOWN', record.authorization]);
+      await expect(node.begin(record.id, s.wallet.owner, wf), name).rejects.toThrow('SOLANA_TRANSFER_EXISTING_ATTEMPT_OBSERVE_ONLY');
+    }
+    expect(await s.make().observe(record.id)).toMatchObject({ verdict: 'RECONCILED', attempt: { state: 'CONFIRMED' } });
+    expect(s.chain.state.sent).toHaveLength(1);
   });
   it('waits for finality before reconciling', async () => {
     const s = await setup({ confirmationDelay: 32 }), wf = workflow(s.recipient, '1000000');

@@ -36,7 +36,7 @@
   }
   const identity = () => window.__FLOFI_PRIVY_E2E_IDENTITY__ || {};
   /**
-   * Authentication UX & Login Regression Fix: like Privy's real SDK (@privy-io/react-auth 3.51.0, `login` and `useLoginWithOAuth`), a login
+   * Authentication UX & Login Regression Fix: like Privy's real SDK (@privy-io/react-auth 3.53.1, `login` and `useLoginWithOAuth`), a login
    * started while a session is still open does nothing but warn: no completion, no error ("Attempted to log in, but user is already logged
    * in"; a Google return over a session that already has Google only warns). FloFi's sign-in page must never start one over a live session.
    */
@@ -47,7 +47,7 @@
     return true;
   };
   /**
-   * What the real SDK (@privy-io/react-auth 3.51.0) reports when the person closes the screen without signing. Its Solana transaction screen wraps every
+   * What the real SDK (@privy-io/react-auth 3.53.1) reports when the person closes the screen without signing. Its Solana transaction screen wraps every
    * failure, a plain cancel included, in one coded client error: only the cause says that the person closed it.
    */
   const exited = kind => kind === 'solana-transaction'

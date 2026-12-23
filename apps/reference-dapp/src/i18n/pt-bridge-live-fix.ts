@@ -44,8 +44,7 @@ export const portugueseBridgeLiveFix: Readonly<Record<string, string>> = {
     'Wrap pelo WETH9: exatamente 1:1, sem pool, sem impacto de preço e sem slippage. A sua carteira envia o ETH junto com o pedido; a taxa de rede é paga à parte, do mesmo saldo de ETH.',
   'Unwrap through WETH9: exactly 1:1, no pool, no price impact and no slippage. WETH9 pays you native ETH; the network fee is paid separately.':
     'Unwrap pelo WETH9: exatamente 1:1, sem pool, sem impacto de preço e sem slippage. O WETH9 paga você em ETH nativo; a taxa de rede é paga à parte.',
-  'This swap spends native ETH: your wallet sends it with the request (no token approval). The network fee is paid separately from the same ETH balance.':
-    'Este swap gasta ETH nativo: a sua carteira o envia junto com o pedido (sem aprovação de token). A taxa de rede é paga à parte, do mesmo saldo de ETH.',
+  'The network fee is paid separately from the same ETH balance.': 'A taxa de rede é paga à parte, do mesmo saldo de ETH.',
   'WETH9': 'WETH9',
   // The FloFi Assistant.
   'FloFi Assistant': 'FloFi Assistant',

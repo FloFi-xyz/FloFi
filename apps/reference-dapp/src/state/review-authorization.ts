@@ -234,7 +234,7 @@ export function useReviewAuthorization(kind: SimulationSource['kind'], operation
         !publicSwap.busy && !publicSwap.retired && !publicSwap.recoveryOnly && !r.divergence &&
         (!strict || Boolean(q.ownerReview)) &&
         r.attempts.every(a => a.step === 'approval' && a.state === 'CONFIRMED' && (!strict || a.nativeAfter !== null)), q);
-      authorization.owner = q.ownerReview?.account ?? null;
+      authorization.owner = q.ownerReview?.account ?? q.networkFee?.owner ?? null;
       authorization.chain = `eip155:${q.chainId}`;
       authorization.limits.push({ label: 'Max spend', value: simulationAmount(q.amountIn, quoteDecimals(q, 'input'), q.inputSymbol)! }, { label: 'Max slippage', value: `${(q.slippageBps / 100).toFixed(2)}%` }, { label: 'Minimum received', value: simulationAmount(q.minimumOut, quoteDecimals(q, 'output'), q.outputSymbol)! });
       // ADR-0010 §5 (review UX5): a 0x Gasless swap's approval signature is an EIP-2612 permit that SETS Permit2's allowance to its value (which

@@ -7,7 +7,8 @@
  *   owner-step group      exactly the confirm-each-step rules for its step (its own flow, the owner's wallet confirms, observed and reconciled)
  *   PLANNED               waits for its owner (signed when due, or upfront at the start): nothing is ever prepared or signed by FloFi
  *   PREPARED              waits for the owner's wallet; past its validity it is EXPIRED and prepared again on request — except a wallet batch,
- *                         which the wallet itself sends when the owner confirms: it is never dropped silently (a late answer is still taken)
+ *                         which the wallet itself sends when the owner confirms: it is never dropped silently (a late answer is still taken), and
+ *                         Solana transactions, only once the chain proves that none of them ran (MASTER-003 P03): any that did are completed steps
  *   run expiry            a PLANNED or PREPARED group is BLOCKED — a wallet batch only once its validity passed (until then the wallet may still
  *                         confirm it before its on-chain deadline); a batch handed out and never answered HALTS the run, never FAILS it, and
  *                         its group and steps carry WALLET_BATCH_OUTCOME_UNKNOWN (it may have executed)
@@ -27,13 +28,14 @@
 import { composeWorkflowBound, type WorkflowComposition } from '../engine/strategy-engine';
 import { boundStrategy } from '../engine/workflow-bindings';
 import { assetKey } from '../delegation/steps.ts';
-import { advanceSolanaSubmission, checkUserOperation, earlierSolanaBatchRequestOutcome, earlierSolanaRequestCode, koraGroupProgress, koraGroupSubmission, reconcileEvmGroup,
-  reconcileSolanaGroup, relayUserOperation, settleExpiredSolanaBatch, settlesEarlierSolanaRequest, solanaBatchAuthorizationRefusal, solanaSendBudget, solanaSubmission, type Prepared, type Reconciled,
-  type SolanaBatchLeg, type SolanaBatchSettlement, type UserFundedDeps, preparedPlatformFee } from '../user-funded/groups.ts';
+import { advanceSolanaSubmission, checkUserOperation, circleAfterClose, earlierSolanaBatchRequestOutcome, earlierSolanaRequestCode, koraGroupProgress, koraGroupSubmission, reconcileEvmGroup,
+  reconcileSolanaGroup, relayUserOperation, settleExpiredSolanaBatch, settlesEarlierSolanaRequest, solanaBatchAuthorizationRefusal, solanaSendBudget, solanaSubmission, type LandedSolanaStep,
+  type Prepared, type Reconciled, type SolanaBatchLeg, type SolanaBatchSettlement, type SolanaGroupTx, type UserFundedDeps, preparedPlatformFee } from '../user-funded/groups.ts';
 import type { EvmGroupCalls } from '../user-funded/evm-calls.ts';
+import type { StepFacts } from '../user-funded/evm-reconcile.ts';
 import { bridgeOf, bridgeProgressOf, observeBridgeDelivery, type BridgeDelivery } from '../user-funded/bridge-delivery.ts';
 import type { BoundResolution, GroupRecord, RunRecord, RunStepRecord, StepOutcome, WorkflowRunStore } from './pg-store.ts';
-import { ADVANCE_RETRY_MS, TERMINAL_RUN, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_SETTLE_MS, groupInFlight, walletBatchUnanswered, type RunState } from './state-machine.ts';
+import { ADVANCE_RETRY_MS, AFTER_CLOSE_RETRY_MS, AFTER_CLOSE_WATCH_MS, CIRCLE_OPERATION_NOT_INCLUDED, TERMINAL_RUN, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_SETTLE_MS, groupInFlight, walletBatchUnanswered, type RunState } from './state-machine.ts';
 import { executionRefusal } from '../server/execution-guard.ts';
 import { plannedStrategyOf } from '../user-funded/circle-gas.ts';
 import { expireTokenGasPreparation } from './owner-step-circle.ts';
@@ -54,6 +56,8 @@ const TRANSIENT = new Set(['USER_FUNDED_RPC_UNAVAILABLE', 'USER_FUNDED_SOLANA_RP
 const settled = (run: RunRecord, retryMs: number | null = null, progressed = false, code: string | null = run.code): Pass => ({ state: run.state, code, retryMs, progressed });
 /** A code stored on a group, its steps and its run: the runs/steps/events grammar (a detail after `:` is dropped, never the whole code). */
 const stored = (code: string) => { const head = code.split(':')[0]!; return /^[A-Z][A-Z0-9_]{2,80}$/.test(head) ? head : 'USER_FUNDED_GROUP_REFUSED'; };
+/** MASTER-003 (P08): whether a bundler refused this group's signed operation for good after it was handed over (recorded while it is in flight). */
+const relayRefused = (g: GroupRecord) => typeof (g.outcome as { relayRefused?: unknown } | null)?.relayRefused === 'string';
 const ownerStep = (g: GroupRecord) => g.strategy === 'EVM_OWNER_STEP' || g.strategy === 'SOLANA_OWNER_STEP';
 
 /** Match the stored manifest's expanded legs, even when the workflow no longer composes to its original hash. */
@@ -93,6 +97,21 @@ function executedStrategy(composed: WorkflowComposition, index: number, spent: s
 }
 
 /**
+ * A grouped step bound to an earlier output records what it was signed to spend from it, exactly as a confirm-mode step does: a later
+ * consumer of the same delivery (in a later group or confirmed step by step) is funded only by what is left of it.
+ * A producer recorded in an earlier pass (a batched swap whose bridge was still waiting for its delivery) counts once: its record, else this pass's facts.
+ */
+function boundResolution(composed: WorkflowComposition, steps: readonly RunStepRecord[], facts: readonly StepFacts[], index: number, spent: string | null): BoundResolution | null {
+  const all = composed.bindings.filter(b => b.step === index);
+  if (!spent || !all.length) return null;
+  const receivedOf = (producer: number, asset: string) => (steps[producer]?.outcome?.received ?? facts.find(f => f.stepIndex === producer)?.received ?? [])
+    .filter(x => x.asset === asset).reduce((sum, x) => sum + BigInt(x.amount), 0n);
+  const resolutions = all.map(b => ({ amountFrom: b.amountFrom, asset: b.asset, cap: b.cap,
+    received: receivedOf(b.amountFrom, assetKey({ chain: b.asset.chainId, address: b.asset.address })).toString(), used: spent }));
+  return { ...resolutions[0]!, ...resolutions.length > 1 ? { additional: resolutions.slice(1) } : {} };
+}
+
+/**
  * Stops an open run after the caller's own group write won: from the run's CURRENT version (it may have moved while the group was read, e.g. a
  * status poll advanced it), a few attempts, never from a terminal or HALTED run. Null when the run was no longer RUNNING or ATTENTION.
  */
@@ -107,11 +126,33 @@ export async function stopRunFromCurrent(deps: { readonly store: Pick<WorkflowRu
   return null;
 }
 
+/**
+ * MASTER-003 (P08): a Circle-paid operation may still be included after its group closed as not included, and then costs its owner the network fee. A stopped or
+ * ended run keeps reading it for a day (and whenever its owner opens it), and what a finalized block shows is recorded once beside the closed group. Read-only:
+ * nothing is sent or asked, and neither the run, its group nor its steps move.
+ */
+async function afterClose(deps: UserFundedPassDeps, run: RunRecord, groups: readonly GroupRecord[]): Promise<Pass> {
+  let watching = false;
+  for (const g of groups) {
+    const { provenAtBlock: closedAt, observedAt } = (g.outcome ?? {}) as { readonly provenAtBlock?: unknown; readonly observedAt?: unknown };
+    if (g.code !== CIRCLE_OPERATION_NOT_INCLUDED || !deps.userFunded || typeof closedAt !== 'string') continue;
+    const seen = await circleAfterClose(deps.userFunded, g.prepared as Prepared, g.submission ?? {}, BigInt(closedAt)).catch(() => null);
+    if (seen) {
+      await deps.store.recordAfterClose(run.runId, g.groupIndex, { ...seen, code: stored(seen.code) });
+      deps.log('workflow_run.group_after_close', { run: run.runId, group: g.groupIndex, code: seen.code });
+    } else if (deps.now().getTime() - Date.parse(String(observedAt)) < AFTER_CLOSE_WATCH_MS) watching = true;
+  }
+  return settled(run, watching ? AFTER_CLOSE_RETRY_MS : null);
+}
+/** When the pass that stopped a run looks at it again: only for an operation still watched after its group closed (`afterClose`). */
+const watched = (code: string | null): number | null => code === CIRCLE_OPERATION_NOT_INCLUDED ? AFTER_CLOSE_RETRY_MS : null;
+
 export async function userFundedPass(deps: UserFundedPassDeps, run: RunRecord): Promise<Pass> {
-  if (run.state === 'PENDING' || run.state === 'CANCELLED' || run.state === 'EXPIRED') return settled(run);
+  if (run.state === 'PENDING' || run.state === 'EXPIRED') return settled(run);
+  if (run.state === 'CANCELLED') return afterClose(deps, run, await deps.store.groups(run.runId));
   await syncOwnerGroups(deps, run.runId);
   const groups = await deps.store.groups(run.runId), steps = await deps.store.steps(run.runId);
-  if (TERMINAL_RUN.includes(run.state) || run.state === 'HALTED') return settled(run);
+  if (TERMINAL_RUN.includes(run.state) || run.state === 'HALTED') return afterClose(deps, run, groups);
   const k = run.currentStep, g = groups.find(x => x.stepFrom <= k && k <= x.stepTo);
   if (!g) return settled(run);
   if (ownerStep(g)) { const pass = await deps.confirmPass(run); await syncOwnerGroups(deps, run.runId); return pass; }
@@ -139,12 +180,17 @@ export async function userFundedPass(deps: UserFundedPassDeps, run: RunRecord): 
   // may have signed it and broadcast it outside FloFi. Until the chain decides, it stays PREPARED (never offered again: its answer is refused after
   // `validUntil`) and the run is never failed or planned again; once its blockhash provably expired, the owner's history decides. A copy that landed,
   // or a window no scan can cover, stops the group and HALTS the run (the owner checks the wallet's activity and ends it): never prepared twice.
-  // MASTER-002 (P04): the same for a step FloFi Wallet signs as its own group.
+  // MASTER-002 (P04): the same for a step FloFi Wallet signs as its own group. MASTER-003 (P03): and for every other Solana group.
   if (g.state === 'PREPARED' && settlesEarlierSolanaRequest(g.prepared) && (g.validUntil !== null && g.validUntil <= now || run.expiresAt <= now)) {
     const settlement: SolanaBatchSettlement = deps.userFunded ? await settleExpiredSolanaBatch(deps.userFunded, g.prepared!) : { outcome: 'UNKNOWN' };
     const outcome = settlement.outcome;
     deps.log('workflow_run.solana_batch_earlier_request', { run: run.runId, group: g.groupIndex, outcome });
     if (outcome === 'LIVE' || outcome === 'UNKNOWN') return settled(run, SOLANA_BATCH_SETTLE_RETRY_MS, false, earlierSolanaRequestCode(g.prepared, outcome));
+    if (settlement.outcome === 'LANDED' && settlement.landed) {
+      const recorded = await recordLandedSolanaSteps(deps, run, g, settlement.landed);
+      if (recorded === 'PENDING') return settled(run, SOLANA_BATCH_SETTLE_RETRY_MS, false, earlierSolanaRequestCode(g.prepared, 'UNKNOWN'));
+      if (recorded !== 'UNMATCHED') return { ...settled(run), progressed: true };
+    }
     // The group keeps what the chain proved (the landed copy's signature) in its outcome: evidence of funds that moved, never a reconciliation.
     if (settlement.outcome === 'LANDED' || settlement.outcome === 'UNPROVABLE')
       return block(earlierSolanaRequestCode(g.prepared, settlement.outcome), { halt: true, outcome: earlierSolanaBatchRequestOutcome(settlement) });
@@ -168,16 +214,16 @@ export async function userFundedPass(deps: UserFundedPassDeps, run: RunRecord): 
           const back = await expireTokenGasPreparation(deps.store, run.runId, g, 'USER_FUNDED_PREPARED_EXPIRED', null);
           return { ...settled(run, OWNER_WAIT_MS, false, 'OWNER_SIGNS_GROUP'), progressed: back !== null };
         }
-        // KAN-20 (C.4): a Solana Batch Payment preparation is expired only from exactly the row version read before its chain proof (which takes RPC
-        // calls): one prepared again meanwhile (P2, possibly open in the owner's wallet) is never expired by this stale pass, which looks again at once.
+        // KAN-20 (C.4): a Solana preparation is expired only from exactly the row version read before its chain proof (which takes RPC calls): one
+        // prepared again meanwhile (P2, possibly open in the owner's wallet) is never expired by this stale pass, which looks again at once.
         const batchVersion = settlesEarlierSolanaRequest(g.prepared) ? g.version : null;
         const expired = await deps.store.groupTransition(run.runId, g.groupIndex, ['PREPARED'], 'EXPIRED', { code: 'USER_FUNDED_PREPARED_EXPIRED' }, 'GROUP_STATE', batchVersion);
         if (expired) await deps.store.groupTransition(run.runId, g.groupIndex, ['EXPIRED'], 'PLANNED', { prepared: null, validUntil: null, code: null }, 'GROUP_STATE',
           batchVersion === null ? null : expired.version);
         return { ...settled(run, OWNER_WAIT_MS, false, 'OWNER_SIGNS_GROUP'), progressed: expired !== null || batchVersion !== null };
       }
-      // An expired run waiting on a wallet batch is looked at again as soon as that batch's validity has passed. KAN-20: a Solana Batch Payment
-      // preparation right after its validity, so its chain proof runs while the owner's history in its window is still short.
+      // An expired run waiting on a wallet batch is looked at again as soon as that batch's validity has passed. KAN-20: a Solana preparation right
+      // after its validity, so its chain proof runs while the owner's history in its window is still short.
       if (settlesEarlierSolanaRequest(g.prepared) && g.validUntil)
         return settled(run, Math.min(OWNER_WAIT_MS, Math.max(1_000, g.validUntil.getTime() - now.getTime() + 1_000)), false, 'OWNER_SIGNS_GROUP');
       return settled(run, run.expiresAt <= now && g.validUntil ? Math.max(1_000, Math.min(OWNER_WAIT_MS, g.validUntil.getTime() + WALLET_BATCH_SETTLE_MS - now.getTime())) : OWNER_WAIT_MS,
@@ -198,7 +244,7 @@ export async function userFundedPass(deps: UserFundedPassDeps, run: RunRecord): 
       const partial = steps.some(s => s.stepIndex <= g.stepTo && s.state === 'RECONCILED');
       const moved = await stopRunFromCurrent(deps, run.runId, partial ? 'HALTED' : 'FAILED', g.code ?? 'USER_FUNDED_GROUP_REFUSED');
       if (moved) deps.log('workflow_run.group_failed_run_stopped', { run: run.runId, group: g.groupIndex, code: g.code, partial });
-      return moved ? settled(moved) : settled(run);
+      return moved ? settled(moved, watched(g.code)) : settled(run);
     }
     case 'BLOCKED': case 'SKIPPED': case 'EXPIRED': return settled(run);
   }
@@ -273,11 +319,14 @@ async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Group
       // Final review (P3): a Kora transaction that can never be decided (KORA_RECOVERY_INCOMPLETE) may have landed: the group and its steps are
       // UNCERTAIN and the run needs ATTENTION (observed again, never resent), with the closed code the owner's page words.
       if (step.state === 'UNCERTAIN') return attention(deps, run, g, stored(step.code ?? 'KORA_RECOVERY_INCOMPLETE'));
-      if (step.state === 'EXPIRED' || step.state === 'FAILED') r = await reconcileSolanaGroup(deps.userFunded, prepared, { ...latest, hashes: (latest.hashes as (string | null)[]).slice(0, step.index! + (step.state === 'FAILED' ? 1 : 0)) },
+      // MASTER-003 P03: what ran after the transaction that expired or failed is completed too: its own transactions, reconciled with the ones before it.
+      const upTo = (step.index ?? 0) + (step.state === 'FAILED' ? 1 : 0), ran = (step.landed ?? []).length ? [...Array(upTo).keys(), ...step.landed!] : null;
+      if (step.state === 'EXPIRED' || step.state === 'FAILED') r = await reconcileSolanaGroup(deps.userFunded, ran ? { ...prepared, transactions: ran.map(i => (prepared.transactions as readonly SolanaGroupTx[])[i]!) } : prepared,
+        { ...latest, hashes: ran ? ran.map(i => (latest.hashes as (string | null)[])[i]!) : (latest.hashes as (string | null)[]).slice(0, upTo) },
         g.chain, g.feePayer).then(x => x.status === 'RECONCILED' ? { status: 'FAILED' as const, code: step.code!, gasPaid: x.gasPaid, transactions: x.transactions, steps: x.steps } : x);
       else r = await reconcileSolanaGroup(deps.userFunded, prepared, latest, g.chain, g.feePayer);
     } else {
-      const observeOnly = g.strategy === 'EVM_USER_OPERATION' && preparedGroupDeliveryRefusal(run, g, steps) !== null;
+      const observeOnly = g.strategy === 'EVM_USER_OPERATION' && (relayRefused(g) || preparedGroupDeliveryRefusal(run, g, steps) !== null);
       const observedSource = bridgeProgressOf(g.outcome)?.sourceTransaction;
       const transport = payment ? deps.userFunded.evm(g.chain) : null;
       mocked = transport?.provenance === 'MOCKED';
@@ -291,7 +340,12 @@ async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Group
     if (run.state === 'RUNNING') await deps.store.transition(run.runId, { version: run.version, from: ['RUNNING'] }, 'ATTENTION', { code });
     return { state: 'ATTENTION', code, retryMs: ADVANCE_RETRY_MS, progressed: false };
   }
-  if (r.status === 'PENDING') return settled(run, SUBMIT_RETRY_MS);
+  if (r.status === 'PENDING') {
+    // MASTER-003 (P08): its bundler refused the same signed bytes for good. Recorded, so that no later pass sends them again: only observed until it lands or closes.
+    if (r.relayRefused && !relayRefused(g)) await deps.store.groupTransition(run.runId, g.groupIndex, [g.state], g.state, { outcome: { ...g.outcome, relayRefused: stored(r.relayRefused) } },
+      'GROUP_RELAY_REFUSED', g.version);
+    return settled(run, SUBMIT_RETRY_MS);
+  }
   // Final review (P1): the chain did not revert what was reported, yet it does not match what the owner signed — funds may have moved. Never
   // FAILED (nothing irreversible happened): the group and its steps are UNCERTAIN and the run needs ATTENTION, observed again, never resent.
   if (r.status === 'UNMATCHED') return attention(deps, run, g, stored(r.code));
@@ -343,18 +397,7 @@ async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Group
     const sol = (prepared.transactions as readonly { stepIndex: number; spend: { amount: string } }[] | undefined)?.find(t => t.stepIndex === index);
     return sol?.spend.amount ?? null;
   };
-  // A grouped step bound to an earlier output records what it was signed to spend from it, exactly as a confirm-mode step does: a later
-  // consumer of the same delivery (in a later group or confirmed step by step) is funded only by what is left of it.
-  // A producer recorded in an earlier pass (a batched swap whose bridge was still waiting for its delivery) counts once: its record, else this pass's facts.
-  const receivedOf = (producer: number, asset: string) => (steps[producer]?.outcome?.received ?? facts.find(f => f.stepIndex === producer)?.received ?? [])
-    .filter(x => x.asset === asset).reduce((sum, x) => sum + BigInt(x.amount), 0n);
-  const boundOf = (index: number): BoundResolution | null => {
-    const spent = spentOf(index), all = composed.ok ? composed.bindings.filter(b => b.step === index) : [];
-    if (!spent || !all.length) return null;
-    const resolutions = all.map(b => ({ amountFrom: b.amountFrom, asset: b.asset, cap: b.cap,
-      received: receivedOf(b.amountFrom, assetKey({ chain: b.asset.chainId, address: b.asset.address })).toString(), used: spent }));
-    return { ...resolutions[0]!, ...resolutions.length > 1 ? { additional: resolutions.slice(1) } : {} };
-  };
+  const boundOf = (index: number) => composed.ok ? boundResolution(composed, steps, facts, index, spentOf(index)) : null;
   // A crash can leave a terminal leg behind. A later observation cannot reverse it or settle the other legs against a conflicting result.
   if (payment && steps.some(s => s.stepIndex >= g.stepFrom && s.stepIndex <= g.stepTo &&
     (s.state === 'FAILED' || s.state === 'RECONCILED') && s.state !== r.status)) return attention(deps, run, g, 'BATCH_PAYMENT_STEP_MISMATCH');
@@ -385,7 +428,7 @@ async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Group
   const groupOutcome = { status: r.status, transactions: [...r.transactions, ...bridge ? extra(bridge.step) : []], gasPaid: r.gasPaid, steps: facts, observedAt, ...preparedFrom,
     ...delivery?.progress ? { bridge: delivery.progress } : {},
     // MASTER-002 (P01): what FloFi sent and the chain proves never ran stays named, apart from the transactions that did.
-    ...r.status === 'FAILED' && r.notExecuted?.length ? { notExecuted: r.notExecuted } : {},
+    ...r.status === 'FAILED' && r.notExecuted?.length ? { notExecuted: r.notExecuted } : {}, ...r.status === 'FAILED' && r.provenAtBlock ? { provenAtBlock: r.provenAtBlock } : {},
     // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the batch's platform fee legs as its own reconciliation proved them (the only proof of collection).
     ...r.status === 'RECONCILED' && 'platformFee' in r && r.platformFee ? { platformFee: r.platformFee } : {} };
   // Executed steps FloFi cannot record any more (their strategy no longer composes): the run needs attention, never advances past them.
@@ -422,7 +465,49 @@ async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Group
   // read and the write). Should it still not move (the process stops here, or every attempt loses), the next pass stops it (case 'FAILED').
   const moved = await stopRunFromCurrent(deps, run.runId, partial ? 'HALTED' : 'FAILED', stored(r.code));
   deps.log('workflow_run.group_failed', { run: run.runId, group: g.groupIndex, code: r.code });
-  return moved ? settled(moved) : { ...settled(run), progressed: true };
+  return moved ? settled(moved, watched(stored(r.code))) : { ...settled(run), progressed: true };
+}
+
+/** MASTER-003 P03: what a group whose transactions partly (or all) ran through its owner's wallet keeps as evidence; its steps run on through their own flows. */
+export const SOLANA_STEPS_LANDED = 'SOLANA_STEPS_LANDED';
+/**
+ * MASTER-003 P03: the owner's wallet ran some (or all) transactions of an unsigned Solana group itself, and the chain proved that the others never ran and
+ * never can. Each step that ran is recorded as completed from its finalized transaction, exactly as a submitted one is. Each of the others goes back to
+ * its own flow (its own Review and signature), never into this request again. All of it or none, from exactly the row read before the proof.
+ *   RECORDED   done                  CHANGED     the group moved meanwhile: look again
+ *   PENDING    not readable yet      UNMATCHED   a transaction that ran is not what was prepared, or cannot be recorded: the caller stops the group
+ */
+export async function recordLandedSolanaSteps(deps: Pick<UserFundedPassDeps, 'store' | 'now' | 'log' | 'userFunded'>, run: RunRecord, g: GroupRecord,
+  landed: readonly LandedSolanaStep[]): Promise<'RECORDED' | 'CHANGED' | 'PENDING' | 'UNMATCHED'> {
+  const prepared = g.prepared as Prepared, txs = prepared.transactions as readonly SolanaGroupTx[], ran = txs.filter(tx => landed.some(l => l.stepIndex === tx.stepIndex));
+  const signatureOf = (index: number) => landed.find(l => l.stepIndex === index)!.signature;
+  if (!deps.userFunded || !ran.length || ran.length !== landed.length) return 'UNMATCHED';
+  let r: Reconciled;
+  try { r = await reconcileSolanaGroup(deps.userFunded, { ...prepared, transactions: ran }, { hashes: ran.map(tx => signatureOf(tx.stepIndex)) }, g.chain, g.feePayer); } catch { return 'PENDING'; }
+  if (r.status === 'PENDING') return 'PENDING';
+  if (r.status !== 'RECONCILED') return 'UNMATCHED';
+  const facts = r.steps, gasPaid = { ...r.gasPaid, group: g.groupIndex }, observedAt = deps.now().toISOString();
+  const bound = composeWorkflowBound(run.strategy, run.workflowHash), composed = bound.ok ? bound : composeWorkflowBound(run.strategy, undefined);
+  if (!composed.ok) return 'UNMATCHED';
+  const executed = ran.map(tx => { const strategy = executedStrategy(composed, tx.stepIndex, tx.spend.amount), alone = composeWorkflowBound(strategy, undefined);
+    return { tx, strategy, workflowHash: alone.ok ? alone.workflowHash : null }; });
+  if (executed.some(x => x.workflowHash === null)) return 'UNMATCHED';
+  const recorded = await deps.store.atomically(run.runId, async scope => {
+    const steps = await scope.steps(run.runId);
+    for (let i = g.stepFrom; i <= g.stepTo; i++) {
+      const done = executed.find(x => x.tx.stepIndex === i), f = facts.find(x => x.stepIndex === i), resolution = done && !steps[i]?.bound ? boundResolution(composed, steps, facts, i, done.tx.spend.amount) : null;
+      const moved = done && f ? await scope.stepTransition(run.runId, i, ['DELEGATED'], 'RECONCILED', { code: null, strategy: done.strategy, workflowHash: done.workflowHash!, ...resolution ? { bound: resolution } : {},
+        outcome: { kind: 'USER_FUNDED_GROUP', executionId: `${run.runId}:g${g.groupIndex}`, flow: null, status: 'RECONCILED', transactions: [{ chain: g.chain, hash: signatureOf(i) }],
+          evidence: { environment: 'PUBLIC_UNVERIFIED', outcome: 'RECONCILED', bundleHash: null }, spent: f.spent, received: f.received, observedAt, gasPaid } })
+        : await scope.stepTransition(run.runId, i, ['DELEGATED'], 'BLOCKED', { code: 'USER_FUNDED_PREPARED_EXPIRED' }) && await scope.stepTransition(run.runId, i, ['BLOCKED'], 'PENDING', { code: null }, 'STEP_RESUMED');
+      if (!moved) return null;
+    }
+    return scope.groupTransition(run.runId, g.groupIndex, ['PREPARED'], 'PLANNED', { strategy: 'SOLANA_OWNER_STEP', signing: 'WHEN_DUE', validUntil: null, code: null,
+      // The exact messages the wallet was given stay in the record, with the signatures that ran.
+      prepared: { kind: SOLANA_STEPS_LANDED, landed, earlier: prepared } }, 'GROUP_STEPS_LANDED', g.version);
+  });
+  deps.log('workflow_run.solana_steps_landed', { run: run.runId, group: g.groupIndex, landed: landed.length, left: txs.length - landed.length, recorded: recorded !== null });
+  return recorded ? 'RECORDED' : 'CHANGED';
 }
 
 /**

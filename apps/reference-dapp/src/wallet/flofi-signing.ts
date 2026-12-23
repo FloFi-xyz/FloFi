@@ -203,6 +203,18 @@ export function walletBatchSigningContext(runId: string, chainId: number): Signi
   const flow = `${EVM_FLOW_NETWORK[chainId] ?? ''}-wallet-batch`;
   return isSigningFlow(flow) && SIGNING_FLOWS[flow].run.test(runId) ? { flow, runId } : null;
 }
+/**
+ * MASTER-003 (P02): the owner's signed EIP-7702 authorization as a transaction request carries it: the contract the address designates, the authorization's
+ * number (hex) and the 65-byte r ‖ s ‖ v signature. Its chain is always the transaction's own.
+ */
+export type EvmSignedAuthorization = { readonly contractAddress: string; readonly nonce: string; readonly signature: string };
+/** Strictly shaped (exact keys, a uint64 number, a v of 27 or 28), or null. What it designates, and who signed it, is the gate's to check. */
+export function parseSignedAuthorization(value: unknown): EvmSignedAuthorization | null {
+  const r = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null, keys = ['contractAddress', 'nonce', 'signature'] as const;
+  if (!r || Object.keys(r).length !== keys.length || keys.some(key => typeof r[key] !== 'string')) return null;
+  const [contractAddress, nonce, signature] = keys.map(key => (r[key] as string).toLowerCase()) as [string, string, string];
+  return /^0x[0-9a-f]{40}$/.test(contractAddress) && /^0x(?:0|[1-9a-f][0-9a-f]{0,15})$/.test(nonce) && /^0x[0-9a-f]{128}(?:1b|1c)$/.test(signature) ? { contractAddress, nonce, signature } : null;
+}
 /** Whether a binding names a FloFi Wallet batch. */
 export const isWalletBatchFlow = (flow: string): boolean => isSigningFlow(flow) && flow.endsWith('-wallet-batch');
 /** The relay header value: `<flow>:<runId>`. */

@@ -7,6 +7,7 @@ import { CONVERSATION_ID, CONVERSATION_LIMITS, keptMessage, randomBase32, stateS
 import { appendConversationMessages, conversationHistoryOpening, createConversationRecord, deleteAllConversations, deleteConversationRecord, exportConversations,
   listConversations, pinConversationRecord, renameConversationRecord, saveConversationState, searchConversations,
   setConversationHistory } from '../app/conversation-action';
+import { pageRead } from '../app/page-reads';
 import { V2_VISIT_STORAGE_KEY } from '../domain/conversation-persistence';
 import { applyPinned, applyTitle, conversationsState, conversationTitle, hasPlan, markPersisted, offerRestoredThread, receiveServerList, removeConversation,
   setHistoryStatus, visitConversations, type RecentConversation } from './recents';
@@ -66,6 +67,10 @@ export type ConversationSnapshot = { readonly id: string; readonly messages: rea
   readonly canvasOpen: boolean; readonly clarification: SavedClarification | null; readonly perps?: ConversationState['perps'] | null; readonly scope?: string | null };
 
 let refreshing: Promise<void> | null = null;
+/** When the last read began, and whether one ever answered (until then this page does not know who is signed in). */
+let refreshedAt = 0, answered = false;
+/** How old the account's list may be before a move inside the page reads it again (MASTER-003 P13). */
+export const HISTORY_FRESH_MS = 60_000;
 /**
  * Reads whether history can be kept here and the person's choice, then the first page of their conversations. When it turns on in this visit
  * (here or on another device), this visit's earlier conversations are left for the person's own choice — also when this page never read it off
@@ -76,19 +81,31 @@ export function refreshHistory(fresh = false): Promise<void> {
   // Final review (security, DP-3): a page whose account changed elsewhere reads no other account's history either.
   if (sessionChanged) return Promise.resolve();
   if (fresh && refreshing) return refreshing.then(() => refreshHistory());
+  if (!refreshing) refreshedAt = Date.now();
   refreshing ??= (async () => {
     try {
       // V2-QA-008: the status and the first page in one round trip (the list is read only where history is available).
-      const { status, first } = await conversationHistoryOpening(), before = conversationsState().status;
+      const { status, first } = await pageRead('conversations', conversationHistoryOpening), before = conversationsState().status;
+      answered = true;
+      // A page loaded for an account that is told nobody is signed in (its session could not be read, or ended): asked again on the next move.
+      if (pageScope !== null && !status.signedIn) refreshedAt = 0;
       const choseInThisVisit = status.changedAt !== null && Date.parse(status.changedAt) >= PAGE_START - CLOCK_MARGIN_MS;
       if (status.enabled && !before.enabled && (before.signedIn && before.erasable || choseInThisVisit)) markEarlier();
       setHistoryStatus({ available: status.available, erasable: status.erasable, signedIn: status.signedIn, enabled: status.enabled, kept: status.kept });
       if (!status.available || !first) return;
-      if (first.ok) receiveServerList(first.value.items, first.value.next);
-    } catch { /* the sidebar keeps this visit's list */ } finally { refreshing = null; }
+      if (first.ok) receiveServerList(first.value.items, first.value.next); else refreshedAt = 0;
+    // The sidebar keeps this visit's list; the next move inside the page asks again.
+    } catch { refreshedAt = 0; } finally { refreshing = null; }
   })();
   return refreshing;
 }
+/** The same read, only when the last one failed or an account's list is older than `HISTORY_FRESH_MS` (a guest signs in with a new document, which reads it). */
+export function refreshStaleHistory(): Promise<void> {
+  const account = pageScope !== null || conversationsState().status.signedIn;
+  return (!answered || account) && Date.now() - refreshedAt >= HISTORY_FRESH_MS ? refreshHistory() : Promise.resolve();
+}
+/** The list is read beside this page's writes, no longer in turn with them (MASTER-003 P13): one still being read when a write lands may predate it, so it is read once more. */
+const listChanged = () => { if (refreshing) void refreshHistory(true); };
 function markEarlier(): void {
   for (const entry of conversationsState().entries) if (!entry.persisted) unconsented.add(entry.id);
   for (const id of spoken) if (!uploads.get(id)?.created) unconsented.add(id);
@@ -193,7 +210,7 @@ async function write(snapshot: ConversationSnapshot, upload: Upload): Promise<vo
     // Deleted while it was being created: the deletion stands.
     if (erased.has(id)) { await deleteConversationRecord(id, scope).catch(() => null); return; }
     if (pageScope !== scope) return;
-    upload.created = true; markPersisted(id);
+    upload.created = true; markPersisted(id); listChanged();
   }
   const pending = snapshot.messages.filter(message => message.id >= upload.base && !upload.sent.has(message.id));
   for (const batch of messageBatches(pending, upload.writer)) {
@@ -276,11 +293,11 @@ export async function readKept(id: string, isCurrent: () => boolean = () => true
 
 /** Rename, pin and delete: a kept conversation on the server first (nothing changes here if it refuses), this visit's one here. */
 export async function renameRecent(entry: RecentConversation, title: string): Promise<boolean> {
-  if (entry.persisted) { const done = await renameConversationRecord(entry.id, title, pageScope).catch(() => null); if (!done?.ok) { if (done) stopWriting(done.code); return false; } }
+  if (entry.persisted) { const done = await renameConversationRecord(entry.id, title, pageScope).catch(() => null); if (!done?.ok) { if (done) stopWriting(done.code); return false; } listChanged(); }
   return applyTitle(entry.id, title);
 }
 export async function pinRecent(entry: RecentConversation, pinned: boolean): Promise<boolean> {
-  if (entry.persisted) { const done = await pinConversationRecord(entry.id, pinned, pageScope).catch(() => null); if (!done?.ok) { if (done) stopWriting(done.code); return false; } }
+  if (entry.persisted) { const done = await pinConversationRecord(entry.id, pinned, pageScope).catch(() => null); if (!done?.ok) { if (done) stopWriting(done.code); return false; } listChanged(); }
   applyPinned(entry.id, pinned);
   return true;
 }
@@ -418,7 +435,7 @@ export function expireStashedVisit(): void {
 }
 /** Only for tests: forgets this page's writing state. */
 export function forgetConversationSync(): void {
-  uploads.clear(); erased.clear(); unconsented.clear(); spoken.clear(); visitMemory = null; refreshing = null; pageScope = null; sessionChanged = false;
+  uploads.clear(); erased.clear(); unconsented.clear(); spoken.clear(); visitMemory = null; refreshing = null; refreshedAt = 0; answered = false; pageScope = null; sessionChanged = false;
   if (scheduled) clearTimeout(scheduled.timer);
   scheduled = null;
 }

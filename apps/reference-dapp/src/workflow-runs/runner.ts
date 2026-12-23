@@ -96,13 +96,18 @@ export async function advanceRun(deps: RunnerDeps, runId: string): Promise<Advan
 type Pass = { readonly state: RunState; readonly code: string | null; readonly retryMs: number | null; readonly progressed: boolean };
 const settled = (run: RunRecord, retryMs: number | null = null, progressed = false): Pass => ({ state: run.state, code: run.code, retryMs, progressed });
 
-/** The run stops before step `k` (nothing of step k was submitted): HALTED after an earlier reconciled step, else FAILED. */
+/**
+ * Whether another step than `k` is done: the run then HALTS, because something irreversible happened, and FAILS only when nothing did. MASTER-003 (P03): also a step
+ * after `k`, which another wallet's group can run while `k` never did (`recordLandedSolanaSteps`).
+ */
+const otherStepRan = (steps: readonly RunStepRecord[], k: number) => steps.some(s => s.stepIndex !== k && s.state === 'RECONCILED');
+/** The run stops before step `k` (nothing of step k was submitted): HALTED when another step is done, else FAILED. */
 async function stopBefore(deps: RunnerDeps, run: RunRecord, steps: readonly RunStepRecord[], k: number, code: string): Promise<Pass> {
   // A concurrent owner load may already have handed this step to the wallet. Stop only after the unsigned step was blocked.
   // A losing simulation must never block the READY winner of a concurrent advance.
   const expected = steps[k]!.state === 'READY' ? 'READY' : 'PENDING';
   if (!await deps.store.stepTransition(run.runId, k, [expected], 'BLOCKED', { code })) return { ...settled(run), progressed: true };
-  deps.log('workflow_run.stopped', { run: run.runId, step: k, code, partial: steps.some(s => s.stepIndex < k && s.state === 'RECONCILED') });
+  deps.log('workflow_run.stopped', { run: run.runId, step: k, code, partial: otherStepRan(steps, k) });
   return afterFailed(deps, run, steps, k, code);
 }
 
@@ -321,8 +326,7 @@ async function afterAttention(deps: RunnerDeps, run: RunRecord, code: string): P
 
 /** The failed step is already durable. Replay the parent transition after a restart or a lost compare-and-set. */
 async function afterFailed(deps: RunnerDeps, run: RunRecord, steps: readonly RunStepRecord[], k: number, code: string): Promise<Pass> {
-  const partial = steps.some(s => s.stepIndex < k && s.state === 'RECONCILED');
-  const moved = await deps.store.transition(run.runId, { version: run.version, from: ['RUNNING', 'ATTENTION'] }, partial ? 'HALTED' : 'FAILED', { code });
+  const moved = await deps.store.transition(run.runId, { version: run.version, from: ['RUNNING', 'ATTENTION'] }, otherStepRan(steps, k) ? 'HALTED' : 'FAILED', { code });
   return moved ? settled(moved) : { ...settled(run), progressed: true };
 }
 

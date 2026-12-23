@@ -224,7 +224,6 @@ export const portugueseAppV2: Readonly<Record<string, string>> = {
   'No agent connected yet. Connect one above, then return here in the same browser.': 'Nenhum agente conectado ainda. Conecte um acima e volte aqui no mesmo navegador.',
   'Checking your assistant connection…': 'Verificando a conexão do seu assistente…',
   'Nothing happens without your signature. Every transaction goes through your wallet.': 'Nada acontece sem a sua assinatura. Toda transação passa pela sua carteira.',
-  'Other wallets': 'Outras carteiras',
   'The full address, always copyable here. FloFi never holds your keys.': 'Endereço sempre completo e copiável aqui. A FloFi nunca guarda suas chaves.',
   // The max price difference's one control in a card's settings: "Automatic | 0,5 %".
   'Automatic': 'Automático',

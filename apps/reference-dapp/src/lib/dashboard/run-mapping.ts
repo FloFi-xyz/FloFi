@@ -7,6 +7,7 @@ import { REFUND_CONFIRMED_MESSAGE, REFUND_RECORDED_MESSAGE, refundObservationMes
 import { shellChainLabel } from '../../domain/product-shell';
 import { canonicalRunLifecycle, recordedResultUnknown, settledIssueCode, settledWithEvidence, type CanonicalLifecycle } from '../../domain/canonical-execution-status';
 import { landedAttempts, type LandedEvidence } from '../../domain/landed-attempts';
+import { CIRCLE_LEFT_OUT, circleLeftOutReason } from '../../domain/token-fee';
 import { BITCOIN_BRIDGE_STATUS_LABELS } from '../../domain/bitcoin-bridge-status';
 import type { BitcoinBridgeStatus } from '../../server/bitcoin-wallet/bridge-service';
 import type { BitcoinBridgeRunFacts, DashboardAttempt, DashboardRun, DashboardRunView, DashboardStatus } from './types';
@@ -125,6 +126,7 @@ export function dashboardRunTitle(run: Pick<DashboardRun, 'flow' | 'attempts'> &
  *   (an unsigned group is blocked only once its validity passed; anything authorized is observed, never expired), so it expired without
  *   executing — only when its summary proves the step was blocked unsigned (the history read flags attention otherwise). HALTED at expiry
  *   keeps "Needs attention" (an earlier step completed, or a wallet batch's answer is unknown).
+ * - FAILED with a `CIRCLE_LEFT_OUT` code (MASTER-003 P08): the chain proved that its steps never ran (`user-funded/groups.ts`).
  * - FAILED: a failed workflow summary can still lack a final transaction outcome.
  * - Anything else: unresolved.
  */
@@ -132,6 +134,8 @@ function projectWorkflowRunAttempt(run: DashboardRun, title: string, current: bo
   const open = 'Check execution status in the Editor\'s execution view', unknown = 'FloFi has not established the final workflow outcome.';
   const said = (status: DashboardStatus, message: string, attention: readonly string[] = []) => ({ status, message, attention: [...attention] });
   const issue = run.attentionRequired || Boolean(run.errorCode);
+  // The history read marks an operation that also upgrades the owner's address with `_UPGRADE` (`packages/cloud-runtime/src/queries.ts`).
+  const leftOut = run.status === 'FAILED' ? CIRCLE_LEFT_OUT[circleLeftOutReason(run.errorCode?.replace(/_UPGRADE$/, ''), /_UPGRADE$/.test(run.errorCode ?? '')) ?? ''] : undefined;
   const { status, message, attention } = run.errorCode === 'WALLET_BATCH_OUTCOME_UNKNOWN'
     ? said('Unresolved', 'Check your wallet activity for this request.', ['Execution status unresolved'])
     : run.status === 'COMPLETED'
@@ -143,6 +147,8 @@ function projectWorkflowRunAttempt(run: DashboardRun, title: string, current: bo
     : run.status === 'CANCELLED' ? said('Canceled', 'This run was cancelled. FloFi sends nothing more for it.')
     : run.status === 'FAILED' && run.errorCode === 'WORKFLOW_RUN_EXPIRED' && !run.attentionRequired ? said('Expired', 'This request expired without executing.')
     : run.status === 'FAILED' && run.errorCode === 'BRIDGE_REFUNDED' && !run.attentionRequired ? said('Refunded', REFUND_RECORDED_MESSAGE)
+    // MASTER-003 (P08): the network left its Circle-paid operation out: it did not run, and its words say what became, or may become, of its network fee.
+    : leftOut ? said('Failed', leftOut)
     : run.status === 'FAILED' ? said('Needs attention', unknown, ['Review the incomplete action'])
     : said('Unresolved', unknown, ['Execution status unresolved']);
   return { run, title, status, message, attention, landed: null, networks: [], completed: null, total: null, recovered: false,

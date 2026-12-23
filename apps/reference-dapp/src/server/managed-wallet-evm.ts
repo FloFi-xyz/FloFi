@@ -18,7 +18,7 @@ import { arbitrumRpcUrl } from './arbitrum-mainnet.ts';
 import { ethereumRpcUrl } from './ethereum-mainnet.ts';
 import { ROBINHOOD_MAINNET_HARNESS, robinhoodRpcUrl } from './robinhood-mainnet.ts';
 import { catalogNetworkOfChain, type CatalogNetworkId, type CatalogNetworkMode, type CatalogNetworkRuntime } from './catalog-networks.ts';
-import { decodeSignedEip1559, type ManagedEvmTransaction } from './managed-evm-transaction.ts';
+import { decodeSignedEip1559, sameAuthorization, type ManagedEvmTransaction } from './managed-evm-transaction.ts';
 import type { Rpc } from './public-testnet-service.ts';
 import { assertExecutionEnabled } from './execution-guard.ts';
 
@@ -31,7 +31,9 @@ export const MANAGED_EVM_SEND_METHOD = 'eth_sendRawTransaction';
 export type ManagedEvmFees = { readonly maxFeePerGas: string; readonly maxPriorityFeePerGas: string };
 /** What the caller re-resolved from the attempt: the transaction FloFi may broadcast, as decimal or hex strings (JSON-safe). */
 export type ManagedEvmExpected = { readonly hash: string; readonly from: string; readonly to: string; readonly value: string; readonly data: string; readonly nonce: string;
-  readonly gas: string; readonly maxFeePerGas: string; readonly maxPriorityFeePerGas: string };
+  readonly gas: string; readonly maxFeePerGas: string; readonly maxPriorityFeePerGas: string;
+  /** MASTER-003 (P02): the one account upgrade a first batch carries (`nonce` as a decimal string); absent: the transaction carries none. */
+  readonly authorization?: { readonly chainId: number; readonly address: string; readonly nonce: string; readonly yParity: 0 | 1; readonly r: string; readonly s: string } };
 export type ManagedEvmBroadcast = { readonly kind: 'HASH'; readonly hash: string } | { readonly kind: 'UNKNOWN'; readonly code: string };
 type SendRpc = (raw: string) => Promise<{ ok: true; result: unknown } | { ok: false; definite: boolean }>;
 const ADDRESS = /^0x[0-9a-f]{40}$/, HASH = /^0x[0-9a-f]{64}$/, QUANTITY = /^0x(?:0|[1-9a-f][0-9a-f]{0,63})$/;
@@ -127,7 +129,8 @@ export function createManagedWalletEvm(input: { readonly env: Env; readonly mode
       const tx: ManagedEvmTransaction = decoded!.tx;
       if (!HASH.test(expected.hash) || decoded!.hash !== expected.hash || tx.chainId !== BigInt(n.chainId) || tx.from !== expected.from.toLowerCase()
         || tx.to !== expected.to.toLowerCase() || tx.value !== big(expected.value) || tx.data !== expected.data.toLowerCase() || tx.nonce !== big(expected.nonce)
-        || tx.gas !== big(expected.gas) || tx.maxFeePerGas !== big(expected.maxFeePerGas) || tx.maxPriorityFeePerGas !== big(expected.maxPriorityFeePerGas))
+        || tx.gas !== big(expected.gas) || tx.maxFeePerGas !== big(expected.maxFeePerGas) || tx.maxPriorityFeePerGas !== big(expected.maxPriorityFeePerGas)
+        || !sameAuthorization(tx.authorization, expected.authorization && { ...expected.authorization, nonce: big(expected.authorization.nonce) }))
         fail('FLOFI_WALLET_SIGNER_MISMATCH');
       const rpc = read(chainId), sender = input.send ? input.send(n, mode) : rawTransactionSender(SEND_URL[n.id](mode, input.env));
       await rpc('eth_chainId', []).catch(() => fail('FLOFI_WALLET_NETWORK_READ_FAILED'));
@@ -144,4 +147,5 @@ export function createManagedWalletEvm(input: { readonly env: Env; readonly mode
 export type ManagedWalletEvm = ReturnType<typeof createManagedWalletEvm>;
 /** The fields `broadcast` must see, from a resolved attempt's transaction and its signed hash. */
 export const expectedBroadcast = (tx: ManagedEvmTransaction, hash: string): ManagedEvmExpected => ({ hash, from: tx.from, to: tx.to, value: hex(tx.value),
-  data: tx.data, nonce: hex(tx.nonce), gas: hex(tx.gas), maxFeePerGas: hex(tx.maxFeePerGas), maxPriorityFeePerGas: hex(tx.maxPriorityFeePerGas) });
+  data: tx.data, nonce: hex(tx.nonce), gas: hex(tx.gas), maxFeePerGas: hex(tx.maxFeePerGas), maxPriorityFeePerGas: hex(tx.maxPriorityFeePerGas),
+  ...tx.authorization ? { authorization: { ...tx.authorization, nonce: tx.authorization.nonce.toString() } } : {} });

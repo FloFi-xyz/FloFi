@@ -10,6 +10,7 @@ import type { CopilotMode } from '../domain/copilot-mode';
 import type { WalletHintEcosystem } from '../wallet/wallet-hint';
 import type { PrivacyNoticeChoice } from '../domain/privacy-notice';
 import type { PublishedStudioIntegration } from '../platform/studio-catalog';
+import type { LocalRehearsal } from '../server/deployment';
 
 export type ProductBootstrap = { readonly walletHint: readonly WalletHintEcosystem[]; readonly copilotMode: CopilotMode | null;
   /** Presentation only. The wallet that signed in, from the verified account session. */
@@ -42,6 +43,8 @@ export type ProductBootstrap = { readonly walletHint: readonly WalletHintEcosyst
   /** Only the initial Credentials document. Client-side revisits read the current session again. */
   readonly credentialsAccount?: import('../app/account-action').AccountState | undefined;
   readonly publishedIntegrations?: readonly PublishedStudioIntegration[] | undefined;
+  /** MASTER-003 P13: the local rehearsal runtimes this server runs (`localRehearsals`; none on a hosted deployment). Absent: not known, each store asks. */
+  readonly localRehearsals?: readonly LocalRehearsal[] | undefined;
 };
 const NONE: ProductBootstrap = Object.freeze({ walletHint: Object.freeze([]), copilotMode: null });
 const Context = createContext<ProductBootstrap>(NONE);
@@ -49,3 +52,8 @@ export function ProductBootstrapProvider({ value, children }: { value: ProductBo
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 export const useProductBootstrap = () => useContext(Context);
+/** Whether a store of a local rehearsal runtime has anything to ask the server. */
+export function useLocalRehearsal(name: LocalRehearsal): boolean {
+  const { localRehearsals } = useContext(Context);
+  return !localRehearsals || localRehearsals.includes(name);
+}

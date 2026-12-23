@@ -29,7 +29,9 @@ import { plannedSteps } from '../user-funded/planned.ts';
 import { assertSolanaBatchArtifact, isSolanaBatchPrepared, type SolanaGroupTx } from '../user-funded/groups.ts';
 import { assertSolanaStepArtifact, isSolanaStepPrepared } from '../user-funded/solana-step.ts';
 import type { ManagedEvmTransaction } from './managed-evm-transaction.ts';
-import { isSigningFlow, isWalletBatchFlow, OPERATION_REVOKE_GAS, SIGNING_FLOWS, type SigningContext, type SigningFlow, type SigningSummary } from '../wallet/flofi-signing.ts';
+import { CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_NUMBER_USED } from '../workflow-runs/state-machine.ts';
+import { reviewedSwapRequest, sameSwapRequest } from '../domain/public-testnet-swap.ts';
+import { isSigningFlow, isWalletBatchFlow, OPERATION_REVOKE_GAS, parseSignedAuthorization, SIGNING_FLOWS, type SigningContext, type SigningFlow, type SigningSummary } from '../wallet/flofi-signing.ts';
 import type { WalletEcosystem } from '../wallet/wallet-registry.ts';
 import type { JupiterRecord } from './jupiter-service.ts';
 import type { SolanaTransferRecord } from './solana-transfer-service.ts';
@@ -86,7 +88,7 @@ export type ManagedSigningMatch = { readonly summary: SigningSummary; readonly a
   /** Typed data only: the reviewed EIP-712 digest the signature must recover against (FloFi relays it itself, after verifying it again). */
   readonly typedData?: { readonly digest: string; readonly kind: 'approval' | 'trade' | 'permit' | 'operation' };
   /** Owner requirement: the EIP-7702 authorization digest of a reviewed Circle upgrade (the signature must recover to the owner against it). */
-  readonly authorization?: { readonly digest: string };
+  readonly authorization?: { readonly digest: string; /** MASTER-003 (P02): the chain FloFi sends the upgrading transaction on (a first batch only). */ readonly chainId?: number };
   /** MASTER-002 (P01): the exact preparation of a workflow run's batch this transaction belongs to: FloFi records it there before it sends it. */
   readonly batch?: { readonly groupIndex: number; readonly preparationId: string } };
 export type ManagedSigningResult = { readonly ok: true; readonly value: ManagedSigningMatch } | { readonly ok: false; readonly code: string };
@@ -267,16 +269,23 @@ async function solanaMatch(flow: SigningFlow, runId: string, owner: string, revi
     chain: 'solana:mainnet', realFunds: true, action, owner, lines: summaryLines, expiresAt: new Date(expires).toISOString() } } };
 }
 
-/** The request's fields against the attempt's: every bound field equal; provider-filled nonce and fees checked against the chain now. */
+/**
+ * The request's fields against the attempt's: every bound field equal; provider-filled nonce and fees checked against the chain now. `filled`: the fees are
+ * FloFi Wallet's own (MASTER-003 P05: a Base Review that showed its network fee fixes them and leaves only the nonce to the wallet).
+ */
 async function evmFields(request: ManagedSigningRequest, bound: { from: string; to: string; value: string; data: string; chainId: number; gas: string;
-  nonce?: string | undefined; maxFeePerGas?: string | undefined; maxPriorityFeePerGas?: string | undefined }, deps: ManagedSigningDeps): Promise<{ ok: true; tx: ManagedEvmTransaction; filled: boolean } | { ok: false; code: string }> {
+  nonce?: string | undefined; maxFeePerGas?: string | undefined; maxPriorityFeePerGas?: string | undefined; authorization?: erc4337.Eip7702Authorization | undefined }, deps: ManagedSigningDeps): Promise<{ ok: true; tx: ManagedEvmTransaction; filled: boolean } | { ok: false; code: string }> {
   if (request.ecosystem !== 'evm') return { ok: false, code: NO_MATCH };
+  // MASTER-003 (P02): an account upgrade travels only in the transaction that was prepared with exactly it. Every other flow binds none, so any is refused.
+  const carried = request.tx.authorization, upgrade = bound.authorization;
+  if ((carried === undefined) !== (upgrade === undefined) || carried && (carried.chainId !== upgrade!.chainId || carried.address.toLowerCase() !== upgrade!.address.toLowerCase()
+    || carried.nonce !== upgrade!.nonce)) return { ok: false, code: NO_MATCH };
   const tx = request.tx, nonce = big(bound.nonce), maxFee = big(bound.maxFeePerGas), priority = big(bound.maxPriorityFeePerGas);
   if (tx.from !== bound.from.toLowerCase() || tx.to !== bound.to.toLowerCase() || tx.value !== big(bound.value) || tx.data !== bound.data.toLowerCase()
     || tx.chainId !== BigInt(bound.chainId) || tx.gas !== big(bound.gas) || tx.gas <= 0n || tx.maxPriorityFeePerGas > tx.maxFeePerGas) return { ok: false, code: NO_MATCH };
   if ((bound.nonce !== undefined && (nonce === null || tx.nonce !== nonce)) || (bound.maxFeePerGas !== undefined && (maxFee === null || tx.maxFeePerGas !== maxFee))
     || (bound.maxPriorityFeePerGas !== undefined && (priority === null || tx.maxPriorityFeePerGas !== priority))) return { ok: false, code: NO_MATCH };
-  if (deps.filledBoundedAtSigning) return { ok: true, tx, filled: bound.nonce === undefined || bound.maxFeePerGas === undefined };
+  if (deps.filledBoundedAtSigning) return { ok: true, tx, filled: bound.maxFeePerGas === undefined };
   // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: the pending-nonce and fee reads are independent network reads: asked together, judged in the same order.
   const needsNonce = bound.nonce === undefined, needsFees = bound.maxFeePerGas === undefined || bound.maxPriorityFeePerGas === undefined;
   if ((needsNonce && !deps.pendingNonce) || (needsFees && !deps.fees)) return { ok: false, code: 'FLOFI_WALLET_NETWORK_READ_FAILED' };
@@ -293,7 +302,7 @@ async function evmFields(request: ManagedSigningRequest, bound: { from: string; 
     if (tx.maxFeePerGas > suggested.maxFeePerGas * FILLED_FEE_BOUND || tx.maxPriorityFeePerGas > suggested.maxPriorityFeePerGas * FILLED_FEE_BOUND + 1n)
       return { ok: false, code: 'FLOFI_WALLET_FEE_TOO_HIGH' };
   }
-  return { ok: true, tx, filled: bound.nonce === undefined || bound.maxFeePerGas === undefined };
+  return { ok: true, tx, filled: bound.maxFeePerGas === undefined };
 }
 async function evmTransfer(flow: SigningFlow, runId: string, run: TransferRecord, request: ManagedSigningRequest, deps: ManagedSigningDeps, now: number): Promise<ManagedSigningResult> {
   const network = evmNetworkOf(flow), review = run.review, attempt = run.attempt;
@@ -328,6 +337,10 @@ async function evmSwap(flow: SigningFlow, runId: string, run: PublicRun, request
     || attempt.manifestHash !== q.manifestHash || attempt.environment !== 'MAINNET' || attempt.chainId !== network.chainId) return refuse(NO_MATCH);
   const owner = attempt.account.toLowerCase(), t = attempt.tx;
   if (!ADDRESS.test(owner) || t.from.toLowerCase() !== owner || (q.ownerReview && q.ownerReview.account.toLowerCase() !== owner)) return refuse(NO_MATCH);
+  // MASTER-003 P06: on an owner-bound network the attempt must be, in every field, the request its accepted Review authorizes now: its own, or the swap the Review of
+  // an approval bound right after it, once that approval, made under this same Review, confirmed and was read back on chain.
+  const reviewed = q.ownerReview && reviewedSwapRequest(run);
+  if (reviewed && (reviewed.step !== attempt.step || !reviewed.transaction || !sameSwapRequest(reviewed.transaction, t))) return refuse(NO_MATCH);
   const fields = await evmFields(request, { ...t, chainId: network.chainId }, deps);
   if (!fields.ok) return refuse(fields.code);
   if (!await deps.managed('evm', owner)) return refuse(NO_MATCH);
@@ -668,7 +681,7 @@ export type CircleSigningRun = { readonly run: { readonly runId: string; readonl
   readonly groups: readonly { readonly groupIndex: number; readonly chain: string; readonly feePayer: string; readonly strategy: string; readonly state: string;
     readonly stepFrom: number; readonly stepTo: number; readonly validUntil: Date | string | null; readonly prepared: unknown;
     /** The owner's recorded answer for the group and what became of it (read only to cancel a signed operation). */ readonly authorization?: unknown;
-    readonly outcome?: unknown }[] };
+    readonly outcome?: unknown; /** Why it closed, with what the chain showed after that (read only for the same cancellation). */ readonly code?: string | null }[] };
 const CIRCLE_NETWORKS: Readonly<Record<string, { readonly chainId: number; readonly network: string }>> = Object.freeze({
   'base-circle-gas': { chainId: 8453, network: 'Base' }, 'arbitrum-circle-gas': { chainId: 42161, network: 'Arbitrum' }, 'ethereum-circle-gas': { chainId: 1, network: 'Ethereum' } });
 const isCircleFlow = (flow: SigningFlow) => Object.hasOwn(CIRCLE_NETWORKS, flow);
@@ -804,11 +817,15 @@ async function circleGroupSigning(flow: SigningFlow, runId: string, loaded: Circ
  * Two facts are read from the chain now, because the preparation may be minutes old. The address must still be delegated to exactly the reviewed smart
  * account: a self-call to an address without code succeeds and does nothing. And its next number must still be the prepared one: another transaction
  * on its way would leave this one waiting behind it, or drop it. One signature per preparation; a later one keeps the number, so they exclude each other.
+ *
+ * MASTER-003 (P02), an address's first batch (`facts.upgrade`): the same transaction also carries the owner's authorization, which is asked for first. Both need the
+ * owner's consent recorded in FloFi, an address that still has no code, and the prepared number still next: then nothing can have been delegated in between,
+ * and the authorization (the number after it) replaces nothing. Each is signed once per preparation.
  */
 async function walletBatchSigning(flow: SigningFlow, runId: string, loaded: CircleSigningRun, request: ManagedSigningRequest, deps: ManagedSigningDeps, now: number): Promise<ManagedSigningResult> {
   const network = evmNetworkOf(flow), run = loaded.run;
-  if (!network || request.ecosystem !== 'evm' || run.runId !== runId || run.mode !== 'USER_FUNDED' || !['RUNNING', 'ATTENTION'].includes(run.state)) return refuse(NO_MATCH);
-  const owner = request.tx.from, chain = `eip155:${network.chainId}`;
+  if (!network || request.ecosystem !== 'evm' && request.ecosystem !== 'evm-authorization' || run.runId !== runId || run.mode !== 'USER_FUNDED' || !['RUNNING', 'ATTENTION'].includes(run.state)) return refuse(NO_MATCH);
+  const owner = request.ecosystem === 'evm' ? request.tx.from : request.address.toLowerCase(), chain = `eip155:${network.chainId}`;
   const due = loaded.groups.filter(g => g.chain === chain && g.state === 'PREPARED' && g.strategy === 'EVM_WALLET_BATCH' && !g.authorization && g.stepFrom <= run.currentStep
     && run.currentStep <= g.stepTo && g.feePayer.toLowerCase() === owner);
   const g = due.length === 1 ? due[0]! : null, prepared = record(g?.prepared), facts = ownBatchOf(prepared);
@@ -818,20 +835,31 @@ async function walletBatchSigning(flow: SigningFlow, runId: string, loaded: Circ
   if (!Number.isFinite(expires) || expires <= now) return refuse('FLOFI_WALLET_REVIEW_EXPIRED');
   const bound = ownBatchTransaction(facts, prepared.request as Parameters<typeof ownBatchTransaction>[1]);
   if (bound.from !== owner || bound.chainId !== network.chainId) return refuse(NO_MATCH);
-  const fields = await evmFields(request, bound, deps);
-  if (!fields.ok) return refuse(fields.code);
+  if (bound.authorization && !facts.upgrade?.consentedAt) return refuse('FLOFI_WALLET_UPGRADE_CONSENT_REQUIRED');
+  const asked = request.ecosystem === 'evm-authorization' ? request.authorization : null;
+  if (asked && (!bound.authorization || asked.chainId !== bound.authorization.chainId || asked.contractAddress.toLowerCase() !== erc4337.SIMPLE_7702_ACCOUNT_V0_8
+    || bound.authorization.address !== erc4337.SIMPLE_7702_ACCOUNT_V0_8 || asked.nonce !== bound.authorization.nonce)) return refuse('FLOFI_WALLET_AUTHORIZATION_UNSUPPORTED');
+  const fields = asked ? null : await evmFields(request, bound, deps);
+  if (fields && !fields.ok) return refuse(fields.code);
   if (!await deps.managed('evm', owner)) return refuse(NO_MATCH);
   if (!deps.accountCode || !deps.pendingNonce) return refuse('FLOFI_WALLET_NETWORK_READ_FAILED');
   let code: string, next: bigint;
   try { [code, next] = await Promise.all([deps.accountCode(network.chainId, owner), deps.pendingNonce(network.chainId, owner)]); } catch { return refuse('FLOFI_WALLET_NETWORK_READ_FAILED'); }
-  if (code.toLowerCase() !== delegatedCode(facts.delegate)) return refuse('FLOFI_WALLET_BATCH_ACCOUNT_CHANGED');
-  if (next !== fields.tx.nonce) return refuse('FLOFI_WALLET_NONCE_MISMATCH');
+  if (code.toLowerCase() !== (bound.authorization ? '0x' : delegatedCode(facts.delegate))) return refuse('FLOFI_WALLET_BATCH_ACCOUNT_CHANGED');
+  if (next !== BigInt(bound.nonce)) return refuse('FLOFI_WALLET_NONCE_MISMATCH');
   const moves = operationLines(run, prepared, { accountKind: facts.accountKind, callData: bound.data }, network.chainId, owner);
   const steps = g.stepTo - g.stepFrom + 1;
   const summaryLines = moves && lines(['Batch', `${steps === 1 ? '1 step' : `${steps} steps`} on ${network.network} in one transaction: all of it or nothing`],
     // On Base (OP Stack) the L1 data fee is charged on top of gas × maxFeePerGas: the line says so instead of calling it a maximum.
-    [`Max network fee${network.chainId === 8453 ? ' before the L1 data fee' : ''}`, units(fields.tx.gas * fields.tx.maxFeePerGas, 18, 'ETH')], ...moves, ['Contract', `Your own address, a smart account (${short(facts.delegate)})`]);
+    [`Max network fee${network.chainId === 8453 ? ' before the L1 data fee' : ''}`, units(BigInt(bound.gas) * BigInt(bound.maxFeePerGas), 18, 'ETH')],
+    ...bound.authorization ? [['Upgrade', `This address becomes a smart account in the same transaction (${short(facts.delegate)}), as you agreed in FloFi`] as const] : [], ...moves,
+    ['Contract', `Your own address, a smart account (${short(facts.delegate)})`]);
   if (!summaryLines) return refuse(NO_MATCH);
+  if (asked) return { ok: true, value: { attempt: `${flow}:${runId}:g${g.groupIndex}:${facts.preparationId}:authorization`, owner, expiresAtMs: expires,
+    authorization: { digest: erc4337.eip7702AuthorizationHash(bound.authorization!), chainId: network.chainId },
+    summary: { flow: flow as SigningSummary['flow'], runId, network: network.network, chain, realFunds: true, action: 'Smart account upgrade (signature)', owner, lines: summaryLines,
+      expiresAt: new Date(expires).toISOString() } } };
+  if (!fields) return refuse(NO_MATCH);
   return { ok: true, value: { attempt: `${flow}:${runId}:g${g.groupIndex}:${facts.preparationId}`, owner, expiresAtMs: expires, evm: { chainId: network.chainId, tx: fields.tx },
     batch: { groupIndex: g.groupIndex, preparationId: facts.preparationId },
     summary: { flow: flow as SigningSummary['flow'], runId, network: network.network, chain, realFunds: true, action: 'Workflow batch', owner, lines: summaryLines,
@@ -918,6 +946,7 @@ async function operationRevoke(flow: SigningFlow, runId: string, loaded: CircleS
   const matches = loaded.groups.flatMap(g => {
     const onChain = record(g.outcome)?.transactions;
     if (g.chain !== chain || g.strategy !== 'EVM_USER_OPERATION' || !g.authorization || ['SUBMITTED', 'UNCERTAIN', 'RECONCILED'].includes(g.state) || Array.isArray(onChain) && onChain.length > 0
+      || g.code === CIRCLE_OPERATION_CANCELLED || g.code === CIRCLE_OPERATION_NUMBER_USED
       || g.feePayer.toLowerCase() !== owner || run.state === 'HALTED' && !(g.stepFrom <= run.currentStep && run.currentStep <= g.stepTo)) return [];
     const data = erc4337.incrementNonceCall(erc4337.nonceKeyOf(`${runId}:g${g.groupIndex}`));
     return data === request.tx.data ? [{ g, data, entryPoint: stagedFactsOf(record(g.prepared))?.entryPoint ?? erc4337.ENTRY_POINT_V0_7 }] : [];
@@ -993,15 +1022,21 @@ export function parseSigningRequest(value: unknown): { readonly context: Signing
   if (r.op === 'evm_sign_transaction' && Object.keys(r).length === 5) {
     const tx = record(r.tx);
     const keys = ['from', 'to', 'value', 'data', 'chainId', 'nonce', 'gas', 'maxFeePerGas', 'maxPriorityFeePerGas'];
-    if (!tx || Object.keys(tx).length !== keys.length || !keys.every(key => typeof tx[key] === 'string')) return null;
+    if (!tx || Object.keys(tx).length !== keys.length + ('authorization' in tx ? 1 : 0) || !keys.every(key => typeof tx[key] === 'string')) return null;
     const lower = Object.fromEntries(keys.map(key => [key, (tx[key] as string).toLowerCase()])) as Record<string, string>;
     if (!ADDRESS.test(lower.from!) || !ADDRESS.test(lower.to!) || !HEX.test(lower.data!) || lower.data!.length > 262_146) return null;
     if (typeof r.address !== 'string' || r.address.toLowerCase() !== lower.from) return null;
     const quantity = (key: string) => /^0x(?:0|[1-9a-f][0-9a-f]{0,63})$/.test(lower[key]!) ? BigInt(lower[key]!) : null;
+    // MASTER-003 (P02): the authorization of an address's first batch, re-read here as the owner's own signature on this transaction's chain, or refused.
+    const carried = tx.authorization === undefined ? undefined : parseSignedAuthorization(tx.authorization), chain = quantity('chainId');
+    let authorization: erc4337.SignedEip7702Authorization | undefined;
+    if (carried !== undefined) try {
+      authorization = erc4337.signedEip7702Authorization({ chainId: Number(chain), address: carried!.contractAddress, nonce: BigInt(carried!.nonce) }, carried!.signature, lower.from!);
+    } catch { return null; }
     const fields = { value: quantity('value'), chainId: quantity('chainId'), nonce: quantity('nonce'), gas: quantity('gas'), maxFeePerGas: quantity('maxFeePerGas'),
       maxPriorityFeePerGas: quantity('maxPriorityFeePerGas') };
     if (Object.values(fields).some(field => field === null)) return null;
-    return { context, request: { ecosystem: 'evm', tx: { from: lower.from!, to: lower.to!, data: lower.data!, ...fields as { [K in keyof typeof fields]: bigint } } } };
+    return { context, request: { ecosystem: 'evm', tx: { from: lower.from!, to: lower.to!, data: lower.data!, ...fields as { [K in keyof typeof fields]: bigint }, ...authorization ? { authorization } : {} } } };
   }
   if (r.op === 'evm_sign_typed_data' && Object.keys(r).length === 5) {
     const typed = record(r.typedData), address = typeof r.address === 'string' ? r.address.toLowerCase() : '';

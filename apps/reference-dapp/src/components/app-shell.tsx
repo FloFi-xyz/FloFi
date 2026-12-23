@@ -24,7 +24,7 @@ import { routerDetails } from '../domain/router-authoring';
 import { ownerByRecord } from '../domain/sequence-restore';
 import { shortAddress } from '../accounts/account-model';
 import { presentSequence, sequenceFundingMessage, sequenceUnservedMessage, sequenceUnsupportedMessage } from '../domain/sequence-presentation';
-import { composerActions, composerSummary } from '../domain/composer-presentation';
+import { composerActions, composerSummary, nextStepRoutes, stepRoute, type StepRoutes } from '../domain/composer-presentation';
 import { actionReviewValue, setupSummary } from '../domain/canvas-action-setup';
 import { shellChainLabel } from '../domain/product-shell';
 import type { PendingEdit } from '../state/flofi-conversation';
@@ -81,13 +81,13 @@ import { EditorWorkflowRunPanel, EditorWorkflowRunPrimaryAction, EditorWorkflowS
 // Client-safe (FE-BATCH-02/03): never `editor/workflow-strategy`, which reaches server-only modules (`app-shell-client-safety.test.tsx`).
 import { canvasRunOrder, loneCardRunVerdict } from '../domain/batch-run-record';
 import { batchPaymentDraftTotal } from '../domain/batch-payment-authoring';
-import { EditorChromeProvider, EditorStageHead } from './editor-chrome';
+import { EditorChromeProvider, EditorStageHead, type EditorChrome } from './editor-chrome';
 import { GroupedSimulationPanel } from './simulation-context-panel';
 import { OperationSummary } from './operation-summary';
 import type { FooterStatus } from '../domain/approved-ux';
 import type { CanvasAction } from '../domain/canvas-lifecycle';
 import { ownerBoundSwapReview, swapProfile } from '../domain/public-testnet-swap';
-import { projectCanvasAction } from '../domain/canvas-lifecycle';
+import { projectCanvasAction, renewsAfterApproval } from '../domain/canvas-lifecycle';
 import { editorRunReadiness } from '../domain/editor-run';
 import { revalidatePortfolio } from '../appv2/portfolio-store';
 import { useExecutionLifecycle } from '../state/execution-lifecycle';
@@ -128,7 +128,7 @@ import { useSupply } from '../state/supply-store';
 import { RepayPanel } from './repay-panel';
 import { BorrowPanel } from './borrow-panel';
 import { SupplyPanel } from './supply-panel';
-import { EstimateOwnersContext } from '../state/estimate-owners';
+import { EstimateOwnersContext, type EstimateOwners } from '../state/estimate-owners';
 import { useJupiter } from '../state/jupiter-store';
 import { JupiterPanel } from './jupiter-panel';
 import { SolanaLiquidityPanel } from './solana-liquidity-panel';
@@ -209,7 +209,7 @@ export type ShellView = {
   readonly area: ShellArea; readonly interactive: boolean; readonly pathname: string | null; readonly tab: ProductSection;
   readonly workflowName: string; readonly steps: number;
   /** The workflow's steps in order, each as its Canvas card states it (`composerSummary`): the action, its provider and network, the amount and the pair. */
-  readonly plan: readonly { readonly nodeId: string; readonly action: string; readonly provider: string; readonly chain: string; readonly amount: string; readonly pair: string | undefined }[];
+  readonly plan: readonly { readonly nodeId: string; readonly action: string; readonly provider: string; /** MASTER-003 P10: the route a bridge was given, or asks for; null until one is selected. */ readonly route?: string | null; readonly chain: string; readonly amount: string; readonly pair: string | undefined }[];
   /**
    * BUILD-FLOFI-PRODUCT-FIX-004 (P04): the steps the chat drafted that are not steps yet (their amount is still to be set), in order after `plan`, each
    * as its Canvas card states it. `amount` is null until the owner types one. Absent or empty: none.
@@ -301,6 +301,8 @@ export function solanaPoolSimulation(staged: StagedPosition | null, previous: { 
   return { operation, positionMint: operation === 'OPEN' ? undefined : previous?.positionMint, partBps: previous?.partBps ?? undefined };
 }
 
+/** What the Editor's contexts answer outside the Editor (the same values as without a provider). */
+const NO_ESTIMATE_OWNERS: EstimateOwners = { evm: null, solana: null }, NO_EDITOR_CHROME: EditorChrome = { stepper: null };
 const sameAccount = (a: string, b: string) => a === b || /^0x/i.test(a) && a.toLowerCase() === b.toLowerCase();
 const shortAccount = (value: string) => `${value.slice(0, 6)}…${value.slice(-4)}`;
 /**
@@ -677,7 +679,11 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   useEffect(() => {
     if (actionDone) recordExecutedAction({ received: actionDelivered, runKey: stepRunKey, kind: simulationSource.kind, owner: stepOwner });
   }, [actionDone, actionDelivered, stepRunKey, recordExecutedAction, simulationSource.kind, stepOwner]);
-  const sequencePresentation = sequence ? { ...presentSequence(state.workflow, context, sequence), issue: sequenceIssue, awaitingDelivery } : null;
+  // MASTER-003 P10: the route each bridge step was given, read from the Reviews themselves and kept while the step is unchanged (the next step's Review replaces the record).
+  const [stepRoutes, setStepRoutes] = useState<StepRoutes | null>(null);
+  const routes = nextStepRoutes(stepRoutes, state.workflow, runtimeWorkflow, [universal.record, routerState.record]);
+  if (routes !== stepRoutes) setStepRoutes(routes);
+  const sequencePresentation = sequence ? { ...presentSequence(state.workflow, context, sequence, routes), issue: sequenceIssue, awaitingDelivery } : null;
   // Every runtime surface names the step it serves, so a step's simulation or Review never reads as the whole workflow's.
   // BUILD-FLOFI-SINGLE-AUTH-WORKFLOW-UX-001: the Editor runs a sequence in the confirm-each-step mode; the note names that mode explicitly
   // (authorizing a whole workflow once is the delegated mode of a workflow run, never claimed here).
@@ -931,17 +937,19 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // (Arbitrum One, Ethereum) a swap's Review binds the exact approval transaction, so once THIS run's own approval reconciled the swap needs its own
   // fresh, read-only Review. FloFi prepares it at once — exactly as the chat already does — instead of sending the owner back to "Simulate"; the
   // Canvas action then reads "Authorize in wallet" for the swap (one click, the wallet's own confirmation). Nothing is signed or sent by it.
+  // MASTER-003 P06: not while the accepted Review also bound that exact swap and still stands: "Continue to swap" is then the owner's one click, also after a
+  // click that could not start. Once it ran out or something it bound changed, the fresh Review comes as before.
   const continuation = executionContinuation({ progress: executionProgress });
   const ownerBoundContinuation = Boolean(continuation?.approval && simulationSource.kind === 'public'
     && (simulationSource.state as { run?: { quote?: { ownerReview?: unknown } } | null }).run?.quote?.ownerReview);
-  const requotedContinuation = useRef<string | null>(null);
+  const requotedContinuation = useRef<string | null>(null), renews = renewsAfterApproval(canvasAction, publicTestnet);
   useEffect(() => {
     if (!continuation || !ownerBoundContinuation || requotedContinuation.current === continuation.key) return;
-    // "Continue to swap" under the approval's Review can never start an owner-bound swap (its begin is refused): the fresh Review comes first.
-    if (!['continue', 'simulate'].includes(canvasAction.kind) || canvasAction.disabled || simulationSource.state.busy) return;
+    // "Continue to swap" under a Review of the approval alone can never start an owner-bound swap (its begin is refused): the fresh Review comes first.
+    if (!renews || simulationSource.state.busy) return;
     requotedContinuation.current = continuation.key;
     void simulateAgain();
-  }, [continuation?.key, ownerBoundContinuation, canvasAction.kind, canvasAction.disabled, simulationSource.state.busy]);
+  }, [continuation?.key, ownerBoundContinuation, renews, simulationSource.state.busy]);
   // A proposal opened from a chat, MCP client or channel prepares its own fresh, read-only simulation as soon as it is loaded for that signer:
   // once per workflow revision and signer, never during or after a recorded run of this workflow, never retried automatically, and nothing is
   // accepted or signed. BUILD-CHAT-E2E-001: the final run of another workflow (the previous step of a multi-step run) does not count.
@@ -1428,10 +1436,13 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const ownAutomationProof = useWalletProof(automationOwner && automationOwner.namespace !== owner?.namespace ? automationOwner.namespace : null,
     solanaSession?.chain ?? defaultProofChain());
   const automationProof = automationOwner && automationOwner.namespace !== owner?.namespace ? ownAutomationProof : proof;
+  // What the docked chat's plan names beside each step (the plan card reads the same routes).
+  const stepProviders = useMemo(() => Object.fromEntries(composerActions(state.workflow).map(node => [node.nodeId, stepRoute(routes, node) ?? composerSummary(state.workflow, node, context).provider])),
+    [state.workflow, context, routes]);
   const chat = <CopilotPanel conversation={conversation} interactive={interactive} owner={owner} proof={proof} automation={{ owner: automationOwner, kind: automationKind, proof: automationProof,
     onCreated: () => { if (proposalKind) setCreatedKind({ thread: conversation.threadId, kind: proposalKind }); } }} reviewInPanel={reviewBlock && groupedPrimary}
     placeholder={assistantStage.placeholder} stageNote={assistantStage.note} showStep={showStep}
-    overview={tab === 'Build' && chatFirst ? <EditorOverviewPanel overview={overview} showStep={showStep}/> : undefined}/>;
+    overview={tab === 'Build' && chatFirst ? <EditorOverviewPanel overview={overview} providers={stepProviders} showStep={showStep}/> : undefined}/>;
   // BUILD0-UX-001: a workflow restored or reopened, a run recovered from this browser, a live execution, a proposal or an unfinished Canvas card
   // is never held behind the entry the visit landed on: once the persisted-run read settles, the shell opens Build 1 (the stages keep their own
   // records and gates). A request the owner is typing in Build 0 is never discarded: the entry stays, naming the workflow it would add to.
@@ -1452,14 +1463,15 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
         openWorkflow={{ names: new Map(pageLibrary.list?.items.map(item => [item.workflowId, item.name] as const) ?? []), open: id => { void reopenWorkflow(id, pageLibrary); } }} signInPrompt={pageLibrary.error === 'WALLET_SESSION_REQUIRED'}/> : undefined }}
       automations={{ onOverview: signatures.publish, owner: pageOwner, restoring: pageRestoring, proof: pageProof, otherWallet: { kind: otherKind, owner: otherOwner, proof: otherProof },
         addAutomation, openChat: () => setTab(BUILD_ENTRY), onPropose: command => { propose({ ...command, baseRevision: state.workflow.revision }); setTab('Build'); },
-        openInCanvas: pageOwner ? rule => { openRuleInCanvas(state.workflow, rule, pageOwner); setTab('Build'); navigate?.('/app'); } : undefined,
+        // MASTER-003 P13: it opens the Canvas itself, as "Create in Canvas" does: an automation's card is drawn nowhere else, and nothing opens the Canvas for a page left.
+        openInCanvas: pageOwner ? rule => { openRuleInCanvas(state.workflow, rule, pageOwner); openCanvas(); setTab('Build'); navigate?.('/app'); } : undefined,
         canvas: automateCanvas ? { workflow: state.workflow, name: workflowName, dismiss: () => setAutomateCanvas(false) } : null }}/>;
   // APPV2: what an optional presentation receives (see `ShellView`). Built only when one is given; nothing below changes without it.
   const shellView = (area: ShellArea, body: ReactNode, parts: Pick<ShellView, 'footer' | 'mobilePane' | 'portfolio' | 'chat' | 'saveStatus'> = {}): ShellView => ({ area, addAutomation, interactive: interactive && conversationBinding?.id !== HYDRATING_CONVERSATION, pathname: pathname ?? null, tab,
     manualSimulation: simulationSource.kind === 'universal' || (simulationSource.kind === 'router' && !routerState.session), workflowStarted: repeatStarted,
     workflowName, steps: orderedActions.length,
     plan: orderedActions.map(node => { const card = composerSummary(state.workflow, node, context);
-      return { nodeId: node.nodeId, action: card.action, provider: card.provider, chain: card.chain, amount: card.amount, pair: card.detail ?? card.bridgePair }; }),
+      return { nodeId: node.nodeId, action: card.action, provider: card.provider, route: stepRoute(routes, node), chain: card.chain, amount: card.amount, pair: card.detail ?? card.bridgePair }; }),
     drafts: [...actionSetup?.chat ? [actionSetup] : [], ...queuedSetups].map(setup => { const card = setupSummary(setup, context);
       return { id: setup.id, action: card.action, provider: card.provider, chain: card.chain, amount: setup.amount === '0' || setup.amount === '' ? null : card.amount, pair: card.detail ?? card.bridgePair }; }),
     newConversation: startNewChatWorkflow, saveWorkflow: () => void saveCurrentWorkflow(), navigate: path => navigate?.(path), setTab,
@@ -1490,6 +1502,11 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     forgetConversation: subject => { if (conversationScope) forgetConversations(conversationStorage(), { scope: conversationScope, workflowId: subject }); },
     ...parts });
   const present = surface === 'workspace' ? presentation : undefined;
+  // MASTER-003 P13: every page of a presentation is returned inside the same elements, so React keeps its one shell (sidebar, wallet card, Recents)
+  // while the person moves between the conversation, the Canvas and the pages. Only the Editor had these providers around it: each crossing replaced
+  // the whole shell, its focus and scroll with it, and ran its start-up reads again. Elsewhere each context keeps the value it has without a provider.
+  const framed = (view: ReactNode, automation: typeof canvasAutomation | null = null, owners: EstimateOwners = NO_ESTIMATE_OWNERS, chrome: EditorChrome = NO_EDITOR_CHROME) =>
+    <CanvasAutomationContext.Provider value={automation}><EstimateOwnersContext.Provider value={owners}><EditorChromeProvider value={chrome}>{view}</EditorChromeProvider></EstimateOwnersContext.Provider></CanvasAutomationContext.Provider>;
   if (surface === 'signing') return <div className="app-shell signing-shell" inert={!interactive}><a className="skip-link" href="#workspace">{tr("Skip to workspace")}</a>
     <TopBar compact tab={tab} setTab={setTab} pathname={pathname ?? null} engineering={engineering}/>
     {bitcoinTransfer || bitcoinBridge ? <main id="workspace" className="main"><div className="approval-notice-slot" ref={approvalSlot}/></main>
@@ -1500,7 +1517,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   </div>;
   if (secondaryRoute) { const body = <main id="workspace" className="main secondary-workspace" tabIndex={-1} aria-label={tr('{0} workspace', tr(secondaryRoute.label))}>{secondaryPage(secondaryRoute.id)}
 </main>;
-  return present ? present(shellView('secondary', body)) : <div className="app-shell" inert={!interactive}><a className="skip-link" href="#workspace">{tr("Skip to workspace")}</a><TopBar tab={tab} setTab={setTab} pathname={pathname ?? null} engineering={engineering} entry={entry} newWorkflow={startNewChatWorkflow}/>{betaNotice}
+  return present ? framed(present(shellView('secondary', body))) : <div className="app-shell" inert={!interactive}><a className="skip-link" href="#workspace">{tr("Skip to workspace")}</a><TopBar tab={tab} setTab={setTab} pathname={pathname ?? null} engineering={engineering} entry={entry} newWorkflow={startNewChatWorkflow}/>{betaNotice}
     {body}
   </div>; }
   if (tab === 'Dashboard') {
@@ -1511,9 +1528,9 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
         <DefiPositions evm={connectedWallet.account} solana={solanaSession?.account.address ?? null} prepare={prepareLiquidityPosition} prepareLending={prepareLendingPosition}/></>}
       build={() => setTab('Build')} execute={() => setTab('Execute')} navigate={navigate ?? (() => undefined)} create={entry ? startNewChatWorkflow : undefined} present={overview}/>;
     const body = <main id="workspace" className="main" tabIndex={-1} aria-label={tr("Dashboard")}>{dashboardWorkspace()}</main>;
-  return present ? present(shellView('dashboard', body, dashboardRoute?.runId ? {} : { portfolio: { evm: connectedWallet.account, solana: solanaSession?.account.address ?? null,
+  return present ? framed(present(shellView('dashboard', body, dashboardRoute?.runId ? {} : { portfolio: { evm: connectedWallet.account, solana: solanaSession?.account.address ?? null,
       prepare: prepareLiquidityPosition, prepareLending: prepareLendingPosition, bitcoin: !engineering && accountPresence?.signedIn ? <BitcoinWallet key={conversationScope}/> : null,
-      render: dashboardWorkspace } })) : <div className="app-shell" inert={!interactive}><a className="skip-link" href="#workspace">{tr("Skip to workspace")}</a><TopBar tab={tab} setTab={setTab} pathname={pathname ?? null} engineering={engineering} entry={entry} newWorkflow={startNewChatWorkflow}/>{betaNotice}
+      render: dashboardWorkspace } }))) : <div className="app-shell" inert={!interactive}><a className="skip-link" href="#workspace">{tr("Skip to workspace")}</a><TopBar tab={tab} setTab={setTab} pathname={pathname ?? null} engineering={engineering} entry={entry} newWorkflow={startNewChatWorkflow}/>{betaNotice}
     {body}
   </div>; }
   // BUILD0-UX-001: Build 0 has no Canvas, chat panel or summary bar; its request continues in the same conversation, shown in Build 1.
@@ -1523,7 +1540,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
       <BuildEntry conversation={conversation} workflow={state.workflow} proposal={proposal} actions={orderedActions.length} draft={entryDraft} setDraft={setEntryDraft}
         interactive={interactive} openBuilder={() => setTab('Build')}/>
     </main>;
-  return present ? present(shellView('chat', body)) : <div className="app-shell" inert={!interactive}><a className="skip-link" href="#workspace">{tr("Skip to workspace")}</a><TopBar tab={tab} setTab={setTab} pathname={pathname ?? null} engineering={engineering} entry={entry} newWorkflow={startNewChatWorkflow}/>{betaNotice}
+  return present ? framed(present(shellView('chat', body))) : <div className="app-shell" inert={!interactive}><a className="skip-link" href="#workspace">{tr("Skip to workspace")}</a><TopBar tab={tab} setTab={setTab} pathname={pathname ?? null} engineering={engineering} entry={entry} newWorkflow={startNewChatWorkflow}/>{betaNotice}
     <AutomationInbox owner={owner} proven={Boolean(owner && proof.proven === owner.address)} open={() => navigate?.('/app/automations')}/>
     {body}
   </div>; }
@@ -1555,7 +1572,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   if (authoringIncomplete && tab !== 'Build') { const body = <main className="main"><EditorChromeProvider value={{ stepper: <EditorStepper tab={tab} setTab={setTab} disabled incomplete closedReason={draftIssue}/>, networks: headNetworks, rename: setWorkflowName }}>
       <EditorStageHead workflowName={workflowName} steps={orderedActions.length}/></EditorChromeProvider>
     <section className="panel stage-empty"><p>{tr(draftIssue ?? 'Configure the action amount on the Canvas first.')}</p><button type="button" onClick={() => setTab('Build')}>{tr("Return to the Canvas")}</button></section></main>;
-  return present ? present(shellView('incomplete', body, { chat })) : <div className="app-shell" inert={!interactive}><TopBar tab={tab} setTab={setTab} pathname={pathname ?? null} engineering={engineering} entry={entry}
+  return present ? framed(present(shellView('incomplete', body, { chat }))) : <div className="app-shell" inert={!interactive}><TopBar tab={tab} setTab={setTab} pathname={pathname ?? null} engineering={engineering} entry={entry}
     newWorkflow={startNewChatWorkflow}/>{betaNotice}{body}</div>; }
   // P0 approved UX (board 08): while this workflow's execution is live (not final), the Canvas shows "Editing paused during execution" (the shell
   // already refuses edits then; this makes it visible). Read from the execution records, never a timer.
@@ -1703,7 +1720,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
       statusOverride={tab === 'Execute' && chatFirst ? executeStatus : null} stageBar={chatFirst && tab === 'Simulate'}
       stageNote={tab === 'Simulate' && chatFirst && !simulationReady && !executionUnderway && (groupedPrimary ? !runReviewed && !workflowRunHere.error
         : footerSimulation.status !== 'blocked' && footerSimulation.expiresAt === null) ? 'After simulating, you can review the details and then execute.' : null}/>;
-  return <CanvasAutomationContext.Provider value={canvasAutomation}><EstimateOwnersContext.Provider value={estimateOwners}><EditorChromeProvider value={{ stepper: editorStepper, networks: headNetworks, rename: setWorkflowName }}>{present ? present(shellView('editor', stage, { footer: stageFooter, mobilePane: mobile.pane, chat, saveStatus: tab === 'Build' ? saveStatus : null })) : <div className="app-shell" inert={!interactive} data-mobile-pane={mobile.pane}><a className="skip-link" href="#workspace">{tr("Skip to workspace")}</a><TopBar tab={tab} setTab={setTab} pathname={pathname ?? null} engineering={engineering} entry={entry} newWorkflow={startNewChatWorkflow}/>{betaNotice}
+  return framed(present ? present(shellView('editor', stage, { footer: stageFooter, mobilePane: mobile.pane, chat, saveStatus: tab === 'Build' ? saveStatus : null })) : <div className="app-shell" inert={!interactive} data-mobile-pane={mobile.pane}><a className="skip-link" href="#workspace">{tr("Skip to workspace")}</a><TopBar tab={tab} setTab={setTab} pathname={pathname ?? null} engineering={engineering} entry={entry} newWorkflow={startNewChatWorkflow}/>{betaNotice}
     {approvalSlot && <div className="approval-notice-slot" ref={approvalSlot}/>}
     {/* Execution UX regression fixes: no previous-workflow banner here. Previous and ongoing executions are in My Workflows (and the Dashboard);
         their records keep being reconciled server-side, and a run of the shown workflow is followed in place. */}
@@ -1711,5 +1728,5 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     {/* BUILD-FLOFI-CONVERSATIONAL-001: on Simulate and Execute the same conversation continues beside the stage (complementary to main). */}
     {stage}{/* BUILD-FLOFI-UX-EDITOR-FINOPS-001: one contextual footer on every stage of the public Editor (step count, the stage's status, ONE primary action). */}
     {stageFooter}
-  </div>}</EditorChromeProvider></EstimateOwnersContext.Provider></CanvasAutomationContext.Provider>;
+  </div>, canvasAutomation, estimateOwners, { stepper: editorStepper, networks: headNetworks, rename: setWorkflowName });
 }

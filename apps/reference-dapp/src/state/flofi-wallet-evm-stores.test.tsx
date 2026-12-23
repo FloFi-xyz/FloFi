@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AAVE_V3_ARBITRUM, AAVE_V3_BASE, catalogPoolOn, type AaveLendingProfile, type CanonicalAsset } from '@defi-workflow-engine/action-registry';
+import { AAVE_V3_ARBITRUM, AAVE_V3_BASE, AAVE_V3_ETHEREUM, catalogPoolOn, type AaveLendingProfile, type CanonicalAsset } from '@defi-workflow-engine/action-registry';
 import { createFileExecutionStorage } from '@defi-workflow-engine/reference-executor';
 import { createBaseSepoliaReviewContext } from '@defi-workflow-engine/reference-linter';
 import { createRouterBridgeNode, createSupplyNode, createUniversalBridgeNode } from '@defi-workflow-engine/workflow-contracts';
@@ -231,28 +231,38 @@ describe('P05: the store names its reviewed run at its one FloFi Wallet request'
     expect(takeFloFiSigning(f.provider as object)).toBeNull();
     expect(f.failures).toEqual([]);
   }, 30_000);
-  it.each(CASES)('$name: another wallet is told nothing about the run, and its request is unchanged', async c => {
+  it.each(CASES)('$name: another wallet is told nothing about the run', async c => {
     const env = await start(c, false);
     await act(() => store.execute());
     expect(store.error).toBeNull();
     expect(sends()).toHaveLength(1);
     expect(sends()[0]!.bound).toBeNull();
-    // Aave's reviewed legacy request stays legacy for every other wallet.
-    expect('gasPrice' in sends()[0]!.tx).toBe(c.flow.endsWith('-aave'));
+    // MASTER-003 P04: only an Aave Review whose tip could not be read keeps the legacy request it was reviewed with (this Base network answers none).
+    expect('gasPrice' in sends()[0]!.tx).toBe(c.flow === 'base-aave');
     expect(run().attempts.map(attempt => attempt.step)).toEqual(env.steps.slice(0, 1));
   }, 30_000);
-  // BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P05): the store hands FloFi Wallet the tip its Review bound; another wallet's request never carries it.
-  it('base-aave: FloFi Wallet is asked for the reviewed tip under the same cap; another wallet keeps the reviewed legacy request', async () => {
-    const c = aaveCase('base-aave', 'baave', AAVE_V3_BASE, '0x11170'), env = await start(c, true);
-    for (const step of env.steps) { await act(() => store.execute()); expect(store.error, step).toBeNull(); }
-    const { gasPrice } = (store.record as unknown as { review: { gasPrice: string } }).review;
-    expect(sends().map(entry => [BigInt(entry.tx.maxFeePerGas!), BigInt(entry.tx.maxPriorityFeePerGas!)])).toEqual(env.steps.map(() => [BigInt(gasPrice), 70_000n]));
-    host.unmount(); host = new HookHarness(); seen.length = 0;
-    await start(c, false); await act(() => store.execute());
-    expect(store.error).toBeNull();
-    expect(BigInt(sends()[0]!.tx.gasPrice!)).toBe(BigInt(gasPrice));
-    expect(sends()[0]!.tx).not.toHaveProperty('maxPriorityFeePerGas');
-  }, 30_000);
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P05): the store hands FloFi Wallet the tip its Review bound. MASTER-003 P04: and every other wallet, which used to be
+  // asked for a legacy request at twice the network's gas price and paid all of it.
+  it.each([['base-aave', 'baave', AAVE_V3_BASE, 70_000n], ['ethereum-aave', 'etaave', AAVE_V3_ETHEREUM, 70_000n], ['arbitrum-aave', 'araave', AAVE_V3_ARBITRUM, 0n]] as const)(
+    '%s: FloFi Wallet and every other wallet are asked for the same reviewed request, tip and maximum, from the approval to the reconciled Supply', async (flow, prefix, p, tip) => {
+      const asked: Record<string, Tx[]> = {};
+      for (const kind of ['flofi', 'external'] as const) {
+        host.unmount(); host = new HookHarness(); seen.length = 0;
+        const env = await start(aaveCase(flow, prefix, p, '0x11170'), kind === 'flofi');
+        for (const step of env.steps) { await act(() => store.execute()); expect(store.error, `${kind} ${step}`).toBeNull(); }
+        const { verdict, review } = store.record as unknown as { verdict: string; review: { gasPrice: string; gasLimits: string[]; manifest: { gasBudgets: { maximumAmount: string }[] } } };
+        expect(verdict, kind).toBe('RECONCILED');
+        expect(sends()).toHaveLength(2);
+        for (const { tx } of sends()) expect([BigInt(tx.maxFeePerGas!), BigInt(tx.maxPriorityFeePerGas!)]).toEqual([BigInt(review.gasPrice), tip]);
+        // The maximum the Review showed is what the two requests can cost, and no gas limit was lowered for it (Base adds its bound for the L1 data fee).
+        expect(sends().map(entry => BigInt(entry.tx.gas!))).toEqual(review.gasLimits.map(BigInt));
+        expect(sends().reduce((sum, { tx }) => sum + BigInt(tx.gas!) * BigInt(tx.maxFeePerGas!), p.l1DataFee ? 10n ** 13n : 0n)).toBe(BigInt(review.manifest.gasBudgets[0]!.maximumAmount));
+        asked[kind] = sends().map(entry => entry.tx);
+      }
+      // Another wallet assigns its own nonce and is never asked for a legacy price; everything else is the same request.
+      expect(asked.external).toEqual(asked.flofi!.map(({ nonce, ...tx }) => { expect(nonce).toMatch(/^0x/); return tx; }));
+      for (const tx of asked.external!) { expect(tx).not.toHaveProperty('gasPrice'); expect(tx).not.toHaveProperty('nonce'); }
+    }, 60_000);
   it.each(CASES)('$name: a FloFi Wallet refusal keeps its own code, never "declined"; nothing was sent and the attempt is closed', async c => {
     for (const [index, [code, message]] of ([[4100, 'FLOFI_WALLET_NO_MATCHING_REVIEW'], [4200, 'FLOFI_WALLET_FLOW_NOT_SUPPORTED']] as const).entries()) {
       host.unmount(); host = new HookHarness(); seen.length = 0; f.failures = [];

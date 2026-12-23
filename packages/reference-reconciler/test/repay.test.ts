@@ -6,7 +6,7 @@ import { createSupplyService } from '../../../apps/reference-dapp/src/server/sup
 import { repayModel,repayWorkflow,REPAY_OWNER } from '../../../apps/reference-dapp/e2e/repay-fixtures';
 import { wrappedAaveSetup } from '../../../apps/reference-dapp/e2e/aave-wallet-fixtures';
 import { supplyTransition } from '../../reference-executor/src/supply.js';
-import { reconcileRepayAttempt } from '../src/repay.js';
+import { reconcileRepayAttempt, verifyRepayOwnerSignature } from '../src/repay.js';
 import { AAVE_V3_BASE_SEPOLIA as p,supplyCall,supplyWord,decodeSupplyWalletEnvelope } from '@defi-workflow-engine/reference-compiler';
 async function wrappedSetup(realShape=false){return wrappedAaveSetup(repayModel(),repayWorkflow(),realShape);}
 it('owner-authorized wrapped approval → wrapped Repay safely reuses the unchanged owner nonce',async()=>{
@@ -78,4 +78,26 @@ it.each(['different failure','non-null original hash'])('terminal approval does 
   const f=await confirmedApproval();if(kind==='non-null original hash')f.tx.blockHash=f.receipt.blockHash;
   const legacy=await legacyFailure(f,kind==='different failure'?'REPAY_APPROVAL_MISMATCH':'SUPPLY_RPC_INVALID');
   const r=await createSupplyService(f.input).observe(f.id);expect(r.verdict).toBe('DIVERGENT');expect(r.approvalProof).toBeUndefined();expect((await readFile(legacy.path)).equals(legacy.bytes)).toBe(true);expect(f.m.transactions).toHaveLength(1);
+});
+
+/** MASTER-003 P04: an EIP-155 transaction with an Aave call, signed by another library with that document's public example account; no key here. */
+const LEGACY={type:'0x0',chainId:'0xa4b1',from:'0x9d8a62f656a8d1615c1294fd71e9cfb3e4855a4f',nonce:'0x9',gasPrice:'0x2625a00',gas:'0x33450',to:'0x794a61358d6845594f94dc1db02a252b5b4814ad',value:'0x0',input:'0x69328dec'+'0'.repeat(192),
+  v:'0x14986',r:'0xecb4beaa8acfa7d81637166c55a51e36e314365f18799702164eb21aaa538557',s:'0x45e57769d559bffabbeaee1b0ddbf74a45ee79b394f9f25b56ba764247196369',hash:'0x2b5a40a61ab594c535372e28cc80fbd5cb4bbf26f678f77099a8c6e1dee0e06e'};
+it('a wallet that signs the legacy request as asked proves the same owner, fields and chain as an EIP-1559 one',()=>{
+  expect(verifyRepayOwnerSignature(LEGACY,LEGACY.from,42161)).toMatchObject({kind:'DIRECT_LEGACY',owner:LEGACY.from,wireTransactionHash:LEGACY.hash});
+});
+it.each([
+  ['another owner',{},'0x'+'2'.repeat(40),42161,'REPAY_OWNER_AUTHORIZATION_MISMATCH'],
+  ['another sender',{from:'0x'+'2'.repeat(40)},LEGACY.from,42161,'REPAY_OWNER_AUTHORIZATION_MISMATCH'],
+  ['another price',{gasPrice:'0x2625a01'},LEGACY.from,42161,'REPAY_OWNER_AUTHORIZATION_MISMATCH'],
+  ['another gas limit',{gas:'0x33451'},LEGACY.from,42161,'REPAY_OWNER_AUTHORIZATION_MISMATCH'],
+  ['another call',{input:'0x69328dec'+'0'.repeat(191)+'1'},LEGACY.from,42161,'REPAY_OWNER_AUTHORIZATION_MISMATCH'],
+  ['another nonce',{nonce:'0xa'},LEGACY.from,42161,'REPAY_OWNER_AUTHORIZATION_MISMATCH'],
+  ['another hash',{hash:'0x'+'2'.repeat(64)},LEGACY.from,42161,'REPAY_OWNER_AUTHORIZATION_MISMATCH'],
+  ['another reviewed chain',{},LEGACY.from,8453,'REPAY_SIGNATURE_PROFILE_UNSUPPORTED'],
+  ['a chain its signature does not bind',{chainId:'0x2105'},LEGACY.from,8453,'REPAY_SIGNATURE_INVALID'],
+  ['no chain in the signature',{v:'0x1b'},LEGACY.from,42161,'REPAY_SIGNATURE_INVALID'],
+  ['another transaction type',{type:'0x1',accessList:[]},LEGACY.from,42161,'REPAY_SIGNATURE_PROFILE_UNSUPPORTED'],
+] as const)('a legacy signature is refused for %s',(_name,change,owner,chain,reason)=>{
+  expect(()=>verifyRepayOwnerSignature({...LEGACY,...change},owner,chain)).toThrow(reason);
 });

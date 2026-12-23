@@ -13,7 +13,8 @@ import { CONVERSATION_LIMITS, newConversationId } from '../domain/conversation-h
 
 type Call = { readonly name: string; readonly args: readonly unknown[]; refused?: boolean };
 const f = vi.hoisted(() => ({ calls: [] as Call[], status: { available: true, erasable: true, signedIn: true, enabled: true, kept: 0, noticeVersion: 1, changedAt: null as string | null },
-  gate: null as null | Promise<void>, conflict: false, read: null as unknown, disabled: false, session: 'scope-account-a', listed: [] as unknown[] }));
+  gate: null as null | Promise<void>, conflict: false, read: null as unknown, disabled: false, session: 'scope-account-a', listed: [] as unknown[],
+  openingFails: false, openingGate: null as null | Promise<void> }));
 /** The writes and deletions that name the page's account (their last argument). */
 const SCOPED = new Set(['createConversationRecord', 'appendConversationMessages', 'saveConversationState', 'renameConversationRecord', 'pinConversationRecord',
   'deleteConversationRecord', 'deleteAllConversations', 'setConversationHistory']);
@@ -26,7 +27,12 @@ vi.mock('../app/conversation-action', () => {
     switch (name) {
       case 'conversationHistoryStatus': return f.status;
       case 'listConversations': return { ok: true, value: { items: [], next: null } };
-      case 'conversationHistoryOpening': return { status: f.status, first: f.status.available ? { ok: true, value: { items: f.listed, next: null } } : null };
+      case 'conversationHistoryOpening': {
+        const answer = { status: f.status, first: f.status.available ? { ok: true, value: { items: f.listed, next: null } } : null };
+        if (f.openingGate) await f.openingGate;
+        if (f.openingFails) throw new Error('offline');
+        return answer;
+      }
       case 'createConversationRecord': return { ok: true, value: { conversation: { stateVersion: 0 }, created: true } };
       case 'appendConversationMessages': return { ok: true, value: { appended: (args[1] as unknown[]).length, messageCount: 0 } };
       case 'saveConversationState': return f.conflict ? { ok: false, code: 'CONVERSATION_STATE_CONFLICT', stateVersion: 9 } : { ok: true, value: { stateVersion: (args[2] as number) + 1 } };
@@ -59,7 +65,7 @@ const appended = (id: string) => named('appendConversationMessages').filter(call
 const settle = async () => { for (let i = 0; i < 8; i++) await new Promise(resolve => setTimeout(resolve, 0)); };
 beforeEach(() => {
   vi.stubGlobal('fetch', routeRead);
-  f.calls = []; f.gate = null; f.conflict = false; f.read = null; f.disabled = false; f.session = 'scope-account-a';
+  f.calls = []; f.gate = null; f.listed = []; f.openingFails = false; f.openingGate = null; f.conflict = false; f.read = null; f.disabled = false; f.session = 'scope-account-a';
   f.status = { available: true, erasable: true, signedIn: true, enabled: true, kept: 0, noticeVersion: 1, changedAt: null };
   sync.forgetConversationSync(); recents.forgetRecentConversations(); sync.bindConversationScope('scope-account-a');
   recents.setHistoryStatus({ available: true, erasable: true, signedIn: true, enabled: true, kept: 0 });
@@ -210,6 +216,34 @@ describe('APPV2 conversation history writer', () => {
     expect(states().at(-1)).toBeNull();
   });
 
+  it('MASTER-003 P13: moving inside the page reads the list again only when it is a minute old, and never for a guest', async () => {
+    const reads = () => named('conversationHistoryOpening').length, later = async (work: () => Promise<void>) => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + sync.HISTORY_FRESH_MS); try { await work(); } finally { clock.mockRestore(); } };
+    await sync.refreshHistory(); expect(reads()).toBe(1);
+    await sync.refreshStaleHistory(); await sync.refreshStaleHistory(); expect(reads()).toBe(1);
+    await later(async () => { await sync.refreshStaleHistory(); expect(reads()).toBe(2); await sync.refreshStaleHistory(); expect(reads()).toBe(2); });
+    // A guest's page, once it was answered: a sign-in loads a new document, which reads the list.
+    sync.forgetConversationSync(); recents.setHistoryStatus({ available: false, erasable: false, signedIn: false, enabled: false, kept: null });
+    f.status = { ...f.status, available: false, signedIn: false, enabled: false }; f.calls = [];
+    await sync.refreshHistory(); await sync.refreshStaleHistory(); await later(() => sync.refreshStaleHistory()); expect(reads()).toBe(1);
+  });
+  it('MASTER-003 P13: a list read that failed, or that no longer finds the page’s account signed in, is asked again on the next move', async () => {
+    const reads = () => named('conversationHistoryOpening').length, listed = f.status;
+    f.openingFails = true; await sync.refreshHistory(); f.openingFails = false; expect(reads()).toBe(1);
+    f.status = { ...listed, available: false, signedIn: false, enabled: false }; await sync.refreshStaleHistory(); expect(reads()).toBe(2);
+    f.status = listed; await sync.refreshStaleHistory(); expect(reads()).toBe(3); expect(recents.conversationsState().status.signedIn).toBe(true);
+    await sync.refreshStaleHistory(); expect(reads()).toBe(3);
+  });
+  it('MASTER-003 P13: a list still being read when a rename lands is read once more, so the old title never stays', async () => {
+    const id = newConversationId(), header = (title: string) => ({ id, title, titleCustom: true, pinned: false, messageCount: 1, lastActivityAt: '2026-12-01T10:00:00.000Z' });
+    f.listed = [header('Old title')]; await sync.refreshHistory();
+    let release!: () => void; f.openingGate = new Promise(resolve => { release = resolve; });
+    const reading = sync.refreshHistory(true);
+    await sync.renameRecent(recents.conversationsState().entries.find(entry => entry.id === id)!, 'New title');
+    // The read that began before the rename answers with the old title; the one after it, with the new.
+    f.listed = [header('New title')]; release(); await reading; await settle();
+    expect(named('conversationHistoryOpening')).toHaveLength(3); expect(recents.conversationsState().entries.find(entry => entry.id === id)?.title).toBe('New title');
+  });
   it('treats a conversation as earlier when history was turned on after this page began, even if this page never read it off', async () => {
     recents.setHistoryStatus({ available: false, erasable: false, signedIn: true, enabled: false, kept: null });
     const id = newConversationId();

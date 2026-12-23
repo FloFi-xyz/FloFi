@@ -59,6 +59,11 @@ export type ChatMessage = {
    */
   readonly focus?: string;
   /**
+   * MASTER-003 P10: the steps this confirmation added or changed, as they were then (`chatChangeMarks`): the panel shows each one's protocol or router mark beside the text that
+   * names it. Kept in history as written; display only.
+   */
+  readonly steps?: readonly { readonly action: string; readonly provider: string | null }[];
+  /**
    * BUILD-FLOFI-UX-AUTOMATION-001: the plan changed in this message's turn (its content, stage or lifecycle). The plan card is shown at the end of
    * the turn of the latest message so marked (before the person's next message), never under a later, unrelated reply. Kept in history, so a reload or a reopened conversation
    * shows the card where it was. Presentation only: never authority for any workflow, Review, wallet or execution fact.
@@ -76,6 +81,8 @@ export type ChatMessage = {
    */
   readonly bitcoinBridge?: import('./bitcoin-bridge-chat').BitcoinBridgeChatCard;
 };
+/** At most this many marks beside one confirmation. */
+export const CHAT_STEP_MARKS = 8;
 /** One rendering of a FloFi message. */
 export type ChatContent = Pick<ChatMessage, 'text' | 'notes' | 'options' | 'question' | 'review' | 'explorer'>;
 /**

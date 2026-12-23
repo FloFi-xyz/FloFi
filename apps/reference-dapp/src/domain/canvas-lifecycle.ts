@@ -3,7 +3,9 @@ import { projectReview } from './review-presentation';
 import { currentExecution, isFinalExecutionResult, nothingSubmitted, refreshableAfterNothingSent } from './execution-result';
 import type { ExecutionControlsState } from '../state/execution-controls';
 import type { ExecutionLifecycle } from './execution-lifecycle';
+import type { PublicRun } from '../server/public-testnet-service';
 import { isUniswapPositionRecord } from './simulation-presentation';
+import { reviewContinuesToSwap } from './public-testnet-swap';
 
 const FRESH_SIMULATION_AFTER_NOTHING_SENT: readonly string[] = ['public', 'solana-swap', 'solana-pool', 'solana-composition', 'solana-transfer', 'solana-lending', 'solana-perps'];
 /**
@@ -36,6 +38,14 @@ export type CanvasAction = { kind: 'simulate' | 'approve' | 'execute' | 'continu
  * the first wallet request (`useExecutionControls().authorize`); with the Review already accepted it is that wallet request alone.
  */
 export const AUTHORIZE_LABEL = 'Authorize in wallet';
+/**
+ * MASTER-003 P06: whether a swap whose Review binds the owner's request, and whose approval just landed, now gets its own fresh Review (read-only). Not while the
+ * Review already accepted for both requests stands, whatever `error` stopped the last click (nothing it bound changed); once that one ran out, changed, left FloFi
+ * Wallet too little time to confirm, or is not one this page showed (`retired`, e.g. after a reload), it does.
+ */
+export const renewsAfterApproval = (action: Pick<CanvasAction, 'kind' | 'disabled'>, { run, error, retired }: { readonly run: Pick<PublicRun, 'quote' | 'attempts' | 'reviewedManifestHash'> | null;
+  readonly error: string | null; readonly retired: boolean }, now = Date.now()): boolean => !action.disabled && ['simulate', 'continue'].includes(action.kind) &&
+  !(run && !retired && reviewContinuesToSwap(run) && now < Date.parse(run.quote.expiresAt) && error !== 'FLOFI_WALLET_REVIEW_EXPIRING');
 /** Presentation only. Authority remains in Review and the existing execution/recovery capabilities. */
 export function projectCanvasAction(props: ExecutionControlsState, controls: {
   requesting: boolean; verifying: boolean; canContinue: boolean; canCheck: boolean; authorizing?: boolean;

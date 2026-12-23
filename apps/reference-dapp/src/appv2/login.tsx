@@ -19,8 +19,9 @@ import styles from './login.module.css';
  *
  * Design gaps kept honest (owner decision 4):
  * - The board lists a browser wallet, Phantom, WalletConnect and "other wallets" as four rows. FloFi has one wallet sign-in: it opens the wallet
- *   provider's own chooser, which lists the wallets this browser has. The first and the last row are that sign-in. There is no row for
- *   Phantom (no call opens one named wallet) or WalletConnect (turned off in FloFi's configuration): neither can be chosen from here.
+ *   provider's own chooser, which lists the wallets installed in this browser and Coinbase Wallet. One row is that sign-in (MASTER-003 P09: "other
+ *   wallets" opened the same chooser and is gone). There is no row for Phantom (no call opens one named wallet: it is in the chooser when installed) or WalletConnect
+ *   (turned off in FloFi's configuration).
  * - "Criar carteira com email ou Google" is one row on the board and two methods in FloFi (plus Apple where configured): the row opens them.
  * - A method this deployment cannot run is shown disabled, saying so; nothing is simulated.
  */
@@ -107,13 +108,12 @@ function LoginView({ view }: { view: SignInView }) {
 
           <div className={styles.divider}><span/>{tr('or use your wallet')}<span/></div>
 
+          {/* The wallet provider's own chooser: the wallets installed here and Coinbase Wallet; the two named are examples. */}
           <button type="button" className={styles.wallet} disabled={walletOff || !idle} aria-describedby={!walletOff && !prepared ? statusId : undefined} onClick={view.wallet}>
             <span className={styles.tile} aria-hidden="true"><Icon>{paths.wallet}</Icon></span>
             <span className={styles.walletName}>{tr('Browser wallet')}</span>
-            <span className={styles.walletHint}>{walletOff ? tr('Not available yet') : busy === 'wallet' ? tr('Opening…') : 'MetaMask, Rabby'}</span>
+            <span className={styles.walletHint}>{walletOff ? tr('Not available yet') : busy === 'wallet' ? tr('Opening…') : 'MetaMask, Rabby…'}</span>
           </button>
-          {/* The wallet provider's own chooser lists every wallet this browser has: the same sign-in, reached by the board's last row. */}
-          {!walletOff && <button type="button" className={styles.others} disabled={!idle} onClick={view.wallet}>{tr('Other wallets')}<Icon size={16} stroke={1.9}>{paths.chevron}</Icon></button>}
         </>}
 
         {!availability.accounts && <div className={styles.note} role="status"><strong>{tr("Accounts aren't available on this deployment yet.")}</strong>

@@ -118,7 +118,7 @@ export async function chooseLanguage(context: { addCookies(cookies: readonly Rec
 
 /**
  * The approved /login (owner, 2026-12-05; `src/appv2/login.tsx`): Google, Apple and Email are offered behind "Create a wallet with email or
- * Google" (one row that opens them), and the wallet sign-in is "Browser wallet" (with "Other wallets", the same provider chooser). EN and PT.
+ * Google" (one row that opens them), and the wallet sign-in is "Browser wallet" (the provider's own chooser). EN and PT.
  */
 export const signInChoices = (page: Page): Locator => page.getByRole('button', { name: /^(Create a wallet with email or Google|Criar carteira com email ou Google)/ });
 /** One email/social sign-in method, its row opened first when it is closed. */

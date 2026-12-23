@@ -39,6 +39,17 @@ export function declaredStage(env: Env): 'staging' | 'INVALID' | null {
   return raw === 'staging' && railway && !env.VERCEL && !env.VERCEL_ENV ? 'staging' : 'INVALID';
 }
 
+/**
+ * The local rehearsal runtimes (a fork or a MOCKED loopback, with a local journal) and what switches each one on, as its own action checks it. None ever
+ * runs on a hosted deployment. MASTER-003 P13: the page is told which ones this server runs, so it asks nothing of the others: a public page load used to
+ * queue seven Server Actions that could only answer "off".
+ */
+const LOCAL_REHEARSALS = { modeA: ['GRYLOO_MODE_A', 'fork'], modeB: ['GRYLOO_MODE_B', 'fork'], composition: ['GRYLOO_COMPOSITION_MODE', 'fork'],
+  liquidity: ['GRYLOO_LIQUIDITY', 'fork'], bridge: ['GRYLOO_BRIDGE', 'mocked'], cow: ['GRYLOO_COW', 'loopback'] } as const;
+export type LocalRehearsal = keyof typeof LOCAL_REHEARSALS;
+export const localRehearsals = (env: Env): readonly LocalRehearsal[] => isHostedDeployment(env) ? []
+  : (Object.keys(LOCAL_REHEARSALS) as LocalRehearsal[]).filter(name => env[LOCAL_REHEARSALS[name][0]] === LOCAL_REHEARSALS[name][1]);
+
 const TENANT = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 /**
  * The tenant that scopes every durable row this deployment writes. Production and local keep `TENANT_ID` (default `default`).

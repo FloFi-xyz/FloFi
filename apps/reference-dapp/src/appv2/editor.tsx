@@ -22,6 +22,7 @@ import { ExecutionDetailsInCardContext } from '../components/execute-workspace';
 import { assetPickerPresentation } from './asset-picker';
 import { PrivateChatHost, usePrivateMode, CHAT, closeCanvas, dragChatTo, openCanvas, repeatRequestedAt, setChatCollapsed, setChatWidth, settleRepeat, useCanvasState } from './canvas-state';
 import { ActionIcon } from '../components/action-icon';
+import { ProviderMark } from '../components/brand-icon';
 import { usePrivateOperationRunning } from '../privacy/activity';
 import { Icon, paths } from './icons';
 import styles from './editor.module.css';
@@ -290,11 +291,13 @@ function PlanCard({ view, staged, closer }: { view: ShellView; staged: boolean; 
       {pill && <span className={styles.planPill} data-tone={pill[0]}>{tr(pill[1])}</span>}
     </div>
     <ol className={styles.planSteps}>{view.plan.map((step, index) => {
-      const where = [step.provider ? tr(step.provider.replace(/Cross-chain Router/g, 'Router')) : null, step.chain.split(' → ').map(side => tr(plainNetwork(side))).join(' → ')].filter(Boolean).join(' · ');
+      // MASTER-003 P10: a bridge is named by the route it was given; until one is selected, by its router.
+      const provider = step.route ?? step.provider;
+      const where = [provider ? tr(provider.replace(/Cross-chain Router/g, 'Router')) : null, step.chain.split(' → ').map(side => tr(plainNetwork(side))).join(' → ')].filter(Boolean).join(' · ');
       const what = planValue(tr(step.amount), step.pair);
       return <li key={step.nodeId} className={styles.planStep}>
         <span className={styles.planNumber} aria-hidden="true">{index + 1}</span>
-        <span className={styles.planText}><strong>{tr(step.action)}</strong>{where && <span>{where}</span>}</span>
+        <span className={styles.planText}><span className={styles.planAction}><ProviderMark provider={provider} action={step.action}/><strong>{tr(step.action)}</strong></span>{where && <span className={styles.planWhere}>{where}</span>}</span>
         {what && <span className={styles.planValue}>{what}</span>}
       </li>;
     })}{/* P04: the steps the chat drafted, in order; each becomes a step when its amount is set on the Canvas or in the chat. */}
@@ -302,7 +305,7 @@ function PlanCard({ view, staged, closer }: { view: ShellView; staged: boolean; 
       const where = [step.provider ? tr(step.provider.replace(/Cross-chain Router/g, 'Router')) : null, step.chain.split(' → ').map(side => tr(plainNetwork(side))).join(' → ')].filter(Boolean).join(' · ');
       return <li key={step.id} className={styles.planStep} data-draft="">
         <span className={styles.planNumber} aria-hidden="true">{view.plan.length + index + 1}</span>
-        <span className={styles.planText}><strong>{tr(step.action)}</strong>{where && <span>{where}</span>}</span>
+        <span className={styles.planText}><span className={styles.planAction}><ProviderMark provider={step.provider} action={step.action}/><strong>{tr(step.action)}</strong></span>{where && <span className={styles.planWhere}>{where}</span>}</span>
         <span className={styles.planValue}>{step.amount ? planValue(tr(step.amount), step.pair) : [step.pair, tr('Amount to set')].filter(Boolean).join(' · ')}</span>
       </li>;
     })}</ol>

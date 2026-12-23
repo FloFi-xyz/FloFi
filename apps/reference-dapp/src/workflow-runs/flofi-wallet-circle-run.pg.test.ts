@@ -142,6 +142,31 @@ describe('owner requirement: a FloFi Wallet workflow run whose network fee is pa
     } finally { await t.drop(); }
   });
 
+  it('MASTER-003 P08: never included: the run ends as not executed; its steps are not given back to their own flows, and nothing is asked or sent again', async () => {
+    const { t, circle, chain, h, owner, wallets, approval, run, prepare, sign } = await setup();
+    try {
+      await ready(h, run.runId);
+      const p = facts((await prepare()).prepared), id = p.preparationId, send = circle.bundler.sendCircle!;
+      await workflowRunUserFundedConsent(h.surface, approval.approvalId, wallets, 0, id);
+      const p2 = facts((await workflowRunUserFundedUpgrade(h.surface, approval.approvalId, wallets, 0, await sign(erc4337.eip7702AuthorizationHash(circleUpgradeAuthorization(p))), id)).prepared);
+      const p3 = await workflowRunUserFundedPermit(h.surface, approval.approvalId, wallets, 0, await sign(C.permitDigest(circlePermitOf(p2, 8453, owner))), id), c = facts(p3.prepared);
+      Object.assign(circle.bundler, { sendCircle: (...input: Parameters<typeof send>) => { circle.control.dropNextSend(); return send(...input); } });
+      await workflowRunUserFundedAuthorize(h.surface, approval.approvalId, wallets, 0, { kind: 'EVM_USER_OPERATION', signature: await sign(circleUserOpHash(c, 8453, circleOperationOf(c, owner))) });
+      h.d.advance(30 * 60_000);
+      const sends = circle.control.sends();
+      await h.drain(run.runId);
+      const group = (await h.store.groups(run.runId))[0]!;
+      expect(group).toMatchObject({ strategy: 'EVM_USER_OPERATION', state: 'FAILED', code: 'CIRCLE_OPERATION_NOT_INCLUDED', outcome: { transactions: [], notExecuted: [String(p3.prepared.userOpHash)] } });
+      expect((await h.store.steps(run.runId)).map(x => x.state)).toEqual(['FAILED', 'FAILED']);
+      const ended = await ownedRun(h.runs, approval.approvalId, wallets);
+      expect(ended).toMatchObject({ state: 'FAILED', code: 'CIRCLE_OPERATION_NOT_INCLUDED' });
+      // Its owner's view keeps what /approve needs to cancel it on chain: signed, nothing landed, the upgrade that travels with it.
+      expect((await runView(h.runs, ended, { outcomes: true, owner: true })).groups[0]).toMatchObject({ signed: true, submissions: [], gasPayment: { upgrade: { consented: true } } });
+      expect(circle.control.sends()).toBe(sends); expect(chain.control.codeOf(owner)).toBe('0x'); expect(chain.control.tokenBalance(USDC, R1)).toBe(0n);
+      await expect(prepare()).rejects.toThrow(); expect(await currentStep(h.runs, ended, wallets).catch(() => null)).toBeNull();
+    } finally { await t.drop(); }
+  });
+
   // Changed (final review P3): after the expiry this test loaded the first step at once. The group is a Circle candidate again, so its first
   // step is asked about before it loads (CIRCLE_ASK_FIRST): no step is loaded, and the owner's browser's check prepares Circle afresh.
   it('an expired Circle preparation gives the steps back to their own flows (owner steps again, nothing signed), asked about again first', async () => {

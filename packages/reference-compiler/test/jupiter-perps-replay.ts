@@ -148,7 +148,7 @@ const SLOT = PERPS_TEST_SLOT;
 export type PerpsChainFlow = { readonly review: JupiterPerpsReview; readonly prepared: JupiterPerpsPrepared; readonly signed: { readonly signature: string; readonly transaction: string };
   readonly wallet: { readonly owner: string }; readonly positionAccount: unknown; readonly signedAt: number };
 export type PerpsChainOptions = { genesis?: string; status?: null | 'confirmed' | 'finalized'; transaction?: boolean; err?: unknown; usdc?: [bigint, bigint]; lamports?: [bigint, bigint];
-  blockHeight?: number; position?: unknown; positionSlot?: number; message?: string; loaded?: (list: string[]) => string[]; fee?: number; other?: [bigint, bigint] };
+  blockHeight?: number; /** The node keeps no block from before the tip. */ pruned?: boolean; position?: unknown; positionSlot?: number; message?: string; loaded?: (list: string[]) => string[]; fee?: number; other?: [bigint, bigint] };
 /**
  * An in-process chain double for one landed (or absent) transaction of a signed flow: what a finalized node would answer the reconciler.
  * MOCKED by construction (it invents the landed balances from the reviewed terms); never evidence of a public transaction.
@@ -179,7 +179,10 @@ export function perpsChainDouble(flow: PerpsChainFlow, c: PerpsChainOptions = {}
     if (method === 'getSlot') return SLOT + 40;
     if (method === 'getSignatureStatuses') return { context: { slot: SLOT + 45 }, value: [status === null ? null : { slot: SLOT, confirmations: null, err: c.err ?? null, confirmationStatus: status }] };
     if (method === 'getTransaction') return status === 'finalized' || c.transaction ? transaction : null;
-    if (method === 'getBlock') return { blockHeight: c.blockHeight ?? flow.prepared.absentAfterBlockHeight, blockTime: blockTime };
+    // The finalized tip has the scenario's height; the slot the preparation read the chain at is older, inside the blockhash's validity.
+    if (method === 'getBlock' && c.pruned && (params[0] as number) < SLOT) throw new Error('SOLANA_RPC_ERROR');
+    if (method === 'getBlock') return { blockHeight: (params[0] as number) <= flow.prepared.simulationResult.slot ? flow.prepared.absentAfterBlockHeight - 140
+      : c.blockHeight ?? flow.prepared.absentAfterBlockHeight, blockTime: blockTime };
     if (method === 'getMultipleAccounts') {
       const config = params[1] as { commitment?: unknown; minContextSlot?: unknown };
       if (JSON.stringify(params[0]) !== JSON.stringify([flow.review.position]) || config?.commitment !== 'finalized' || config.minContextSlot !== SLOT) throw new Error('CHAIN_DOUBLE_POSITION_READ_UNEXPECTED');

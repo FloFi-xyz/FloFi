@@ -121,6 +121,8 @@ for (const width of [1440, 1536, 1920]) test(`UX-008 every Canvas tool fits — 
   // BUILD-FLOFI-AUTOMATION-CANVAS-001 (intentional change): the Automation card joins the toolbar, last and in its own group, where automations
   // are enabled (this suite's server). The same fit, label and hit checks below now cover it.
   const actions = ['Swap','Bridge','Send','Batch Payment','Pool / Liquidity','Supply','Withdraw','Borrow','Repay','Lending','Stocks','Automation'];
+  // Automation joins once the server said that automations are enabled here: the page no longer waits for that answer to be ready (MASTER-003 P13).
+  await expect(page.getByRole('toolbar', { name: 'Canvas tools', exact: true }).getByRole('button', { name: 'Add automation', exact: true })).toBeVisible();
   const rail = await toolbarGeometry(page, 'Canvas tools');
   expect(rail.buttons.map(b => b.text)).toEqual(actions);
   // One column inside the graph.

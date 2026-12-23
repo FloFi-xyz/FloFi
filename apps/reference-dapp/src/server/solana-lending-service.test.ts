@@ -35,7 +35,7 @@ async function kamino(options: MockedKaminoOptions = {}, service: { executionEna
   chain.fundWallet(wallet.owner, 5n * SOL);
   const dir = await mkdtemp(join(tmpdir(), 'flofi-kamino-lending-'));
   const clock = { now: NOW };
-  const make = (over: { executionEnabled?: boolean } = {}) => createSolanaLendingService({ profile: KAMINO_LEND_MAINNET, rpc: chain.rpc, journalDir: dir,
+  const make = (over: { executionEnabled?: boolean; rpc?: typeof chain.rpc } = {}) => createSolanaLendingService({ profile: KAMINO_LEND_MAINNET, rpc: over.rpc ?? chain.rpc, journalDir: dir,
     provenance: service.provenance ?? 'MOCKED', executionEnabled: over.executionEnabled ?? service.executionEnabled ?? true, now: () => clock.now });
   return { chain, wallet, dir, clock, make, service: make(), owner: wallet.owner };
 }
@@ -233,6 +233,27 @@ describe('Kamino Lend coordinator refusals (fail closed, nothing sent)', () => {
     lost.chain.advance(200);
     expect(await lost.service.observe(third.record.id)).toMatchObject({ verdict: 'NOT_EXECUTED', attempt: { state: 'EXPIRED' } });
     expect(lost.chain.state.sent).toHaveLength(1);
+    // MASTER-003 P03: proven, so it may be asked for again: a new Review and a new signature.
+    expect((await lost.service.begin((await reviewed(lost, w)).id, lost.owner, w)).record.attempt?.state).toBe('PREPARED');
+  });
+
+  it('MASTER-003 P03: a supply that landed is never "expired, not executed" because a node failed, lagged or pruned its window; it is recognised late, never repeated', async () => {
+    const s = await kamino({ send: 'RPC_ERROR_AFTER_LANDING' }), w = kaminoWorkflow('supply', 'kamino-main-sol', '1'), record = await reviewed(s, w);
+    await s.service.submit(record.id, s.wallet.sign((await s.service.begin(record.id, s.owner, w)).unsignedTransaction));
+    s.chain.advance(200);
+    const since = record.review.simulationResult.slot, unseen = (method: string) => method === 'getSignatureStatuses' ? { context: { slot: s.chain.state.slot }, value: [null] } : method === 'getTransaction' ? null : undefined;
+    for (const [name, answer] of Object.entries<(method: string, params: readonly unknown[]) => unknown>({
+      'the status read fails': method => method === 'getSignatureStatuses' ? new Error('SOLANA_RPC_ERROR') : undefined,
+      'the node pruned the window': (method, params) => method === 'getBlock' && (params[0] as number) <= since ? new Error('SOLANA_RPC_ERROR') : unseen(method),
+      'the status node is behind the finalized slot': method => method === 'getSignatureStatuses' ? { context: { slot: since }, value: [null] } : unseen(method),
+    })) {
+      const node = s.make({ rpc: async (method, params) => { const said = answer(method, params); if (said instanceof Error) throw said; return said === undefined ? s.chain.rpc(method, params) : said; } });
+      const observed = await node.observe(record.id);
+      expect([observed.verdict, observed.attempt!.state, observed.authorization], name).toEqual(['PENDING', 'SUBMISSION_RESULT_UNKNOWN', record.authorization]);
+      await expect(node.begin(record.id, s.owner, w), name).rejects.toThrow('KAMINO_LEND_EXISTING_ATTEMPT_OBSERVE_ONLY');
+    }
+    expect(await s.make().observe(record.id)).toMatchObject({ verdict: 'RECONCILED', attempt: { state: 'CONFIRMED' } });
+    expect(s.chain.state.sent).toHaveLength(1);
   });
 
   it('a landed transaction the program failed is REVERTED and DIVERGENT, with no evidence and no amount facts', async () => {
@@ -546,6 +567,9 @@ describe('Solana lending coordinator: RPC unavailability, absence proof and inva
     s.chain.advance(200);
     s.answer.set('getBlock', () => null);
     expect(await s.service.observe(run.record.id)).toMatchObject({ verdict: 'PENDING', attempt: { state: 'PENDING' }, error: 'KAMINO_LEND_ABSENCE_PROOF_UNAVAILABLE' });
+    // MASTER-003 P03: proven past validity, but by a node that no longer keeps the attempt's window: it would say "not there" of one that landed too.
+    s.answer.set('getBlock', (params?: readonly unknown[]) => (params![0] as number) <= run.record.review.simulationResult.slot ? null : { blockHeight: run.record.review.lastValidBlockHeight + 1 });
+    expect(await s.service.observe(run.record.id)).toMatchObject({ verdict: 'PENDING', attempt: { state: 'PENDING' }, error: 'KAMINO_LEND_TRANSACTION_NOT_OBSERVED' });
     s.answer.delete('getBlock');
     s.calls.length = 0;
     expect(await s.service.observe(run.record.id)).toMatchObject({ verdict: 'NOT_EXECUTED', attempt: { state: 'EXPIRED' }, error: 'KAMINO_LEND_TRANSACTION_EXPIRED_NOT_EXECUTED' });

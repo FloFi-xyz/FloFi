@@ -2,7 +2,8 @@
 // BUILD-FLOFI-PRIVY-UX-001 (restored from BUILD-FLOFI-AUTH-WALLETS-001): the local EVM codec equals the engine's byte for byte and the
 // signed answer from Privy is accepted only as the exact approved nine fields with a well-formed signature.
 import { describe, expect, it } from 'vitest';
-import { erc7710 } from '@defi-workflow-engine/reference-compiler';
+import { erc4337, erc7710 } from '@defi-workflow-engine/reference-compiler';
+import { evmWallet } from '../delegation/delegation.test-harness.ts';
 import type { EvmTransaction } from '../wallet-app/protocol';
 import { bytesToHex, hexToBytes, rlpDecode, rlpEncode, unsignedEip1559, verifySignedEip1559 } from './evm-signed-transaction';
 
@@ -57,5 +58,28 @@ describe('the provider’s signed answer', () => {
     expect(() => verifySignedEip1559(value, reencode([...fields.slice(0, 10), new Uint8Array(0), fields[11]!]))).toThrow('MISMATCH');
     expect(() => verifySignedEip1559(value, reencode([...fields.slice(0, 11), new Uint8Array(33).fill(1)]))).toThrow('MISMATCH');
     expect(() => verifySignedEip1559(value, signed(value) + '00')).toThrow('MISMATCH');
+  });
+});
+
+describe('MASTER-003 P02: a type-4 transaction that carries the owner’s authorization', () => {
+  const sign = async (patch: { chainId?: number; nonce?: bigint; address?: string } = {}) => {
+    const owner = await evmWallet(), from = owner.address.toLowerCase(), tuple = { chainId: 8453, address: erc4337.SIMPLE_7702_ACCOUNT_V0_8, nonce: 8n, ...patch };
+    const authorization = erc4337.signedEip7702Authorization(tuple, await owner.signDigest(erc4337.eip7702AuthorizationHash(tuple)), from);
+    const signature = '0x' + authorization.r.slice(2) + authorization.s.slice(2) + (authorization.yParity + 27).toString(16), approved = tx({ from, to: from, data: '0x34fcd5be00' });
+    return { owner, authorization, plain: approved, approved: { ...approved, authorization: { contractAddress: tuple.address, nonce: '0x' + tuple.nonce.toString(16), signature } } satisfies EvmTransaction };
+  };
+  it('is accepted only as the approved fields and the approved authorization, as the engine encodes them', async () => {
+    const { owner, authorization, approved, plain } = await sign(), { raw } = await owner.signTransaction({ ...engine(plain), authorization });
+    expect(raw.startsWith('0x04')).toBe(true); expect(verifySignedEip1559(approved, raw)).toBe(raw);
+    // A transaction without it, or one where it was not approved, is not the approved one.
+    for (const [value, bytes] of [[approved, (await owner.signTransaction(engine(plain))).raw], [plain, raw], [{ ...approved, gas: '0x5209' }, raw], [{ ...approved, to: SPENDER }, raw]] as const)
+      expect(() => verifySignedEip1559(value, bytes)).toThrow('FLOFI_WALLET_SIGNED_TRANSACTION_MISMATCH');
+  });
+  it('is discarded when the authorization names another contract, number or signature, is repeated or is missing', async () => {
+    const { owner, authorization, approved, plain } = await sign(), { raw } = await owner.signTransaction({ ...engine(plain), authorization }), a = approved.authorization;
+    for (const patch of [{ contractAddress: SPENDER }, { nonce: '0x9' }, { signature: a.signature.slice(0, -2) + (a.signature.endsWith('1b') ? '1c' : '1b') }, { signature: a.signature.slice(0, 10) + (a.signature[10] === 'a' ? 'b' : 'a') + a.signature.slice(11) }])
+      expect(() => verifySignedEip1559({ ...approved, authorization: { ...a, ...patch } }, raw), JSON.stringify(patch).slice(0, 60)).toThrow('FLOFI_WALLET_SIGNED_TRANSACTION_MISMATCH');
+    const items = rlpDecode(hexToBytes(raw).subarray(1)) as unknown as (Uint8Array | readonly unknown[])[], list = items[9] as readonly unknown[];
+    for (const changed of [[...list, ...list], []]) expect(() => verifySignedEip1559(approved, '04' + bytesToHex(rlpEncode([...items.slice(0, 9), changed, ...items.slice(10)] as never)))).toThrow('MISMATCH');
   });
 });

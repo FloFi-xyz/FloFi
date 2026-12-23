@@ -69,6 +69,39 @@ describe('CH-3: a Batch Payment is one of the person\'s steps in STATUS and noti
   });
 });
 
+describe('MASTER-003 P08: a Circle-paid operation the network never included', () => {
+  const CODE = 'CIRCLE_OPERATION_NOT_INCLUDED';
+  const said = { EN: 'The network did not include this request before its time window ended, so its steps did not run and can no longer run. If the network still includes it, its network fee is charged in USDC.',
+    PT: 'A rede não incluiu este pedido antes de o prazo dele acabar, então as etapas dele não foram executadas e não podem mais ser. Se a rede ainda o incluir, a taxa de rede dele é cobrada em USDC.' };
+  const failed = runOf({ state: 'FAILED', code: CODE, nextAction: 'NONE', steps: [leg(0, 'FAILED', CODE), leg(1, 'FAILED', CODE), leg(2, 'FAILED', CODE), leg(3, 'SKIPPED')],
+    groups: [{ ...group(0, [0, 2], 'FAILED', CODE), strategy: 'EVM_USER_OPERATION' }, group(1, [3, 3], 'SKIPPED')] });
+  it('STATUS and the end of the run say that it did not run and what it could still charge, never its code (EN/PT)', () => {
+    for (const language of ['EN', 'PT'] as const) {
+      const ended = notices(failed, language).find(n => n.key.endsWith(':wfr:ended'))!;
+      expect(ended.text).toBe(said[language]); expect(status(failed, language)).toContain(said[language]);
+      expect([...notices(failed, language).map(n => n.text), status(failed, language)].join('\n')).not.toMatch(/CIRCLE_OPERATION|[Nn]othing was|[Nn]ada foi (?:enviado|cobrado)/);
+    }
+  });
+  it('a run stopped or ended at it keeps saying it; an owner who does not share status is not spoken for', () => {
+    const later = { steps: [leg(0, 'RECONCILED', null, HASH), leg(1, 'RECONCILED', null, HASH), leg(2, 'RECONCILED', null, HASH), leg(3, 'FAILED', CODE)], currentStep: 3,
+      groups: [group(0, [0, 2], 'RECONCILED'), { ...group(1, [3, 3], 'FAILED', CODE), strategy: 'EVM_USER_OPERATION' }] };
+    const halted = notices(runOf({ ...later, state: 'HALTED', halted: 'PARTIAL', code: CODE, nextAction: 'OWNER_DECIDES' })).find(n => n.key.includes(':wfr:halted:'))!;
+    expect(halted.key).toMatch(OUTBOX_KEY); expect(halted.text).toMatch(/^Workflow partially completed: /); expect(halted.text).toContain(said.EN);
+    expect(status(runOf({ ...later, state: 'CANCELLED', code: 'OWNER_CANCELLED', nextAction: 'NONE' }))).toContain(said.EN);
+    expect(status({ ...failed, stepsVisible: false } as Run)).not.toContain('did not include');
+  });
+  it('the address upgrade that travels with it, and what the chain showed after it closed, are said too (EN/PT)', () => {
+    const withCode = (code: string, upgrade = false) => runOf({ state: 'FAILED', code, nextAction: 'NONE', steps: [leg(0, 'FAILED', code), leg(1, 'FAILED', code), leg(2, 'FAILED', code), leg(3, 'SKIPPED')],
+      groups: [{ ...group(0, [0, 2], 'FAILED', code), strategy: 'EVM_USER_OPERATION', ...upgrade ? { upgradesAddress: true } : {} }, group(1, [3, 3], 'SKIPPED')] });
+    expect(status(withCode(CODE, true))).toContain('If the network still includes it, your address is upgraded and its network fee is charged in USDC.');
+    expect(status(withCode(CODE, true), 'PT')).toContain('o seu endereço é atualizado e a taxa de rede é cobrada em USDC.');
+    const late = withCode('CIRCLE_OPERATION_INCLUDED_LATE');
+    expect(status(late)).toContain('Its network fee was charged in USDC.'); expect(notices(late).find(n => n.key.endsWith(':wfr:ended'))!.text).toContain('Its network fee was charged in USDC.');
+    expect(status(withCode('CIRCLE_OPERATION_CANCELLED'))).toContain('You cancelled it, so its network fee can no longer be charged.');
+    for (const run of [late, withCode('CIRCLE_OPERATION_CANCELLED')]) expect(status(run)).not.toMatch(/still includes it|CIRCLE_OPERATION/);
+  });
+});
+
 describe('CH-4: a batch that executed in part is never "no final outcome yet"', () => {
   const partial = runOf({ state: 'ATTENTION', code: 'WALLET_BATCH_PARTIALLY_EXECUTED', nextAction: 'WAITING_FOR_RECONCILIATION',
     steps: [leg(0, 'UNCERTAIN', 'WALLET_BATCH_PARTIALLY_EXECUTED', HASH), leg(1, 'UNCERTAIN', 'WALLET_BATCH_PARTIALLY_EXECUTED', HASH),

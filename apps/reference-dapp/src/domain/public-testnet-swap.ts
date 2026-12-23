@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { DIRECT_SWAP_MAXIMUM_SLIPPAGE_BPS, isCatalogSwapNode } from '@defi-workflow-engine/workflow-contracts';
 import { UNISWAP_V3_ETHEREUM as mainnet, UNISWAP_V3_ARBITRUM as arbitrum, UNISWAP_V3_BASE as base, UNISWAP_V3_ETHEREUM_SEPOLIA as ethereum, UNISWAP_V3_ROBINHOOD as robinhood } from '@defi-workflow-engine/action-registry';
+import type { PublicAttempt, PublicQuote, SwapOwnerReview, SwapRequestFee } from '../server/public-testnet-service';
 /** Pinned Base Sepolia Uniswap v3 profile; verified again against public chain state before use. */
 export const BASE_SEPOLIA = Object.freeze({
   chainId: 84532, chainHex: '0x14a34', chainRef: 'eip155:84532', network: 'Base Sepolia',
@@ -113,14 +114,60 @@ export function ownerWalletSwapServes(node: { readonly actionType: string; reado
 }
 
 /**
+ * MASTER-003 P06: the wallet request a run's Review authorizes now. A Review of an approval that also bound the swap after it (`next`) is the approval's until that
+ * approval, made under this same Review, confirmed and was read back on chain; from then on it is that swap's, with exactly the approved allowance. The server's
+ * `begin`, FloFi Wallet's signing gate and the page all read it here.
+ */
+export function reviewedSwapRequest(run: ReviewedSwapRun): SwapOwnerReview | undefined {
+  const { ownerReview: review, manifestHash, amountIn, platformFee } = run.quote;
+  if (!review?.next || !run.attempts.some(a => a.step === 'approval' && a.state === 'CONFIRMED' && a.nativeAfter !== null && a.manifestHash === manifestHash)) return review;
+  const { next, ...bound } = review;
+  return { ...bound, ...next, step: 'swap', nonce: BigInt(next.transaction.nonce!).toString(), allowance: (BigInt(amountIn) + BigInt(platformFee?.amount ?? '0')).toString() };
+}
+type ReviewedSwapRun = { readonly quote: Pick<PublicQuote, 'ownerReview' | 'manifestHash' | 'amountIn' | 'platformFee'>;
+  readonly attempts: readonly Pick<PublicAttempt, 'step' | 'state' | 'nativeAfter' | 'manifestHash'>[] };
+type SwapRequestFields = Partial<Readonly<Record<'chainId' | 'from' | 'to' | 'value' | 'data' | 'nonce' | 'gas' | 'maxFeePerGas' | 'maxPriorityFeePerGas', string>>>;
+/** MASTER-003 P06: two wallet requests that are the same in every field; a field either of them leaves open is never the same. */
+export const sameSwapRequest = (a: SwapRequestFields, b: SwapRequestFields): boolean =>
+  (['chainId', 'from', 'to', 'value', 'data', 'nonce', 'gas', 'maxFeePerGas', 'maxPriorityFeePerGas'] as const).every(field => a[field] !== undefined && a[field] === b[field]);
+/** MASTER-003 P06: whether the accepted Review of a run whose approval just confirmed is also the swap's: the person continues with one click, without another Review. */
+export const reviewContinuesToSwap = (run: ReviewedSwapRun & { readonly reviewedManifestHash: string | null } | null | undefined): boolean => Boolean(run && run.reviewedManifestHash === run.quote.manifestHash &&
+  run.quote.ownerReview?.step === 'approval' && run.attempts.at(-1)?.step === 'approval' && reviewedSwapRequest(run)?.step === 'swap');
+/**
+ * MASTER-003 P06/P07: the wallet requests a run's Review still leads to, in order, as it bound them; null when it bound none. A swap always follows its approval, and
+ * an approval that confirmed is never asked for again in its run.
+ */
+export function plannedSwapRequests(run: ReviewedSwapRun & { readonly quote: Pick<PublicQuote, 'networkFee'> } | null | undefined): readonly SwapRequestFee['step'][] | null {
+  const first = run ? run.quote.ownerReview?.step ?? run.quote.networkFee?.requests[0]?.step : undefined;
+  if (!run || first === undefined) return null;
+  return first === 'approval' && !run.attempts.some(a => a.step === 'approval' && a.state === 'CONFIRMED') ? ['approval', 'swap'] : ['swap'];
+}
+/** MASTER-003 P05: whether the network fee a swap's Review shows is its token approval's alone, because the swap after it could not be measured yet. */
+export function feeCoversApprovalOnly(quote: Partial<Pick<PublicQuote, 'ownerReview' | 'networkFee'>> | null | undefined): boolean {
+  if (quote?.ownerReview) return quote.ownerReview.step === 'approval' && !quote.ownerReview.next;
+  return Boolean(quote?.networkFee && !quote.networkFee.requests.some(item => item.step === 'swap'));
+}
+
+/**
  * BUILD-FLOFI-BRIDGE-LIVE-FIX-003: whether the transaction the server prepared is the reviewed wallet request, before the wallet is asked: on the
  * reviewed chain, from the owner, carrying exactly the reviewed native value (the amount in of a native-ETH swap or a wrap; nothing otherwise),
  * to the reviewed target (the input token for its approval, WETH9 for a wrap/unwrap, the router for a swap). Calldata is compared by digest.
+ * MASTER-003 P05: where the Review showed a network fee, also with exactly the gas limit and fees per gas that fee was made of.
+ * MASTER-003 P06: on an owner-bound network it is, field by field, the request the Review bound for this step: its own, or the swap bound right after its approval.
  */
 export function swapWalletRequestMatches(quote: { readonly amountIn: string; readonly inputToken: string; readonly native?: 'INPUT' | 'OUTPUT'; readonly conversion?: 'WRAP' | 'UNWRAP';
   /** BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the reviewed fee leg (the swap spends `amountIn`; a native-ETH input sends it plus the fee). */
-  readonly platformFee?: { readonly amount: string } },
-  step: 'approval' | 'swap', tx: { readonly chainId: string; readonly from: string; readonly to: string; readonly value: string }, profile: SwapProfile, owner: string): boolean {
+  readonly platformFee?: { readonly amount: string };
+  readonly networkFee?: { readonly maxFeePerGas: string; readonly maxPriorityFeePerGas: string; readonly requests: readonly { readonly step: 'approval' | 'swap'; readonly gasLimit: string }[] };
+  readonly ownerReview?: Pick<SwapOwnerReview, 'step' | 'transaction' | 'next'> },
+  step: 'approval' | 'swap', tx: { readonly chainId: string; readonly from: string; readonly to: string; readonly value: string; readonly data?: string; readonly nonce?: string; readonly gas?: string; readonly maxFeePerGas?: string; readonly maxPriorityFeePerGas?: string },
+  profile: SwapProfile, owner: string): boolean {
+  const review = quote.ownerReview, bound = review?.step === step ? review.transaction : step === 'swap' ? review?.next?.transaction : undefined;
+  if (review && !(bound && sameSwapRequest(tx, bound))) return false;
+  const fee = quote.networkFee, shown = fee?.requests.find(item => item.step === step);
+  const same = (asked: string | undefined, reviewed: string) => asked !== undefined && BigInt(asked) === BigInt(reviewed);
+  // Only a swap whose own fee was shown as not known yet goes without one.
+  if (fee && (shown ? !same(tx.gas, shown.gasLimit) || !same(tx.maxFeePerGas, fee.maxFeePerGas) || !same(tx.maxPriorityFeePerGas, fee.maxPriorityFeePerGas) : step === 'approval')) return false;
   const gross = BigInt(quote.amountIn) + (quote.conversion ? 0n : BigInt(quote.platformFee?.amount ?? '0'));
   const value = step === 'swap' && (quote.native === 'INPUT' || quote.conversion === 'WRAP') ? '0x' + gross.toString(16) : '0x0';
   const target = step === 'approval' ? quote.inputToken : quote.conversion ? profile.kind === 'CATALOG' ? profile.weth : null : profile.router;

@@ -6,13 +6,14 @@
  * is read into the same fields. No test reaches a network, signs or sends: the "wallet" is the mock chain applying the exact transaction.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCatalogSwapNode, type CatalogAssetRef, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { decodeNativeSwap, fromHex } from '@defi-workflow-engine/reference-compiler';
 import { UNISWAP_V3_BASE as UNI, uniswapV3PoolAddress, type AssetCatalog, type CanonicalAsset } from '@defi-workflow-engine/action-registry';
-import { createPublicTestnetService, NATIVE_ETH, onchainSwapDeadline, type PublicTestnetService } from './public-testnet-service';
+import { createPublicTestnetService, NATIVE_ETH, onchainSwapDeadline, type PublicTestnetService, type Rpc } from './public-testnet-service';
+import { BASE_MAINNET_SWAP, swapWalletRequestMatches } from '../domain/public-testnet-swap';
 import { createRobinhoodMockChain, mockCatalogRuntime, officialCatalog, asset as rhAsset, WITHDRAWAL_TOPIC, type RobinhoodMockChain } from './robinhood-mainnet.test-harness';
 import { baseAsset, baseCatalog } from './base-mainnet.test-harness';
 import { createSwapNode } from '../domain/swap-authoring';
@@ -41,10 +42,10 @@ const referenceWorkflow = (amount: string): SemanticWorkflow =>
   ({ schemaVersion: '1.0.0', workflowId: 'workflow-local', revision: 1, nodes: [createSwapNode('node-002', 'USDC_TO_WETH', amount, '50', cryptoReviewContext('Base'))], resourceEdges: [] });
 
 let clock = T0, catalog: AssetCatalog, chain: RobinhoodMockChain, usdc: CanonicalAsset, weth: CanonicalAsset, cbbtc: CanonicalAsset;
-function service(options: { executionEnabled?: boolean; catalogFor?: () => Promise<AssetCatalog>; confirmations?: number } = {}): PublicTestnetService {
+function service(options: { executionEnabled?: boolean; catalogFor?: () => Promise<AssetCatalog>; confirmations?: number; rpc?: Rpc } = {}): PublicTestnetService {
   const dir = mkdtempSync(join(tmpdir(), 'flofi-base-swap-')); dirs.push(dir);
   const runtime = mockCatalogRuntime(options.catalogFor ?? catalog, options.executionEnabled ?? true);
-  return createPublicTestnetService({ rpc: async () => { throw new Error('PUBLIC_NETWORK_UNAVAILABLE'); }, rpcs: { 'eip155:8453': chain.rpc },
+  return createPublicTestnetService({ rpc: async () => { throw new Error('PUBLIC_NETWORK_UNAVAILABLE'); }, rpcs: { 'eip155:8453': options.rpc ?? chain.rpc },
     journalDir: dir, idPrefix: 'bas', now: () => new Date(clock),
     catalog: options.confirmations ? { ...runtime, confirmations: { 8453: options.confirmations } } : runtime });
 }
@@ -409,5 +410,137 @@ describe('BUILD-FLOFI-BRIDGE-LIVE-FIX-003 native ETH on Base: swaps in and out, 
     s.report(id, swap.attempt.attemptId, { kind: 'HASH', txHash: hash });
     await expect(s.observe(id)).rejects.toThrow('TRANSACTION_MISMATCH');
     expect(s.load(id).outcome).toBeNull();
+  });
+});
+
+describe('MASTER-003 P05: the network fee of a swap on Base, from its Review to the wallet request and the receipt', () => {
+  // The approval uses 55,000 gas and the swap after it 118,000 (130,000 before refunds); the network asks 10,000,000 wei per gas and 25 gwei of L1 data fee.
+  const GAS = [{ used: 55_000n, most: 56_000n }, { used: 118_000n, most: 130_000n }], MAX = 20_000_000n, TIP = 1_000_000n, L1 = 25_000_000_000n;
+  const toCbbtc = () => catalogSwapWorkflow(usdc, cbbtc, '100000000');
+  /** 0.001 ETH in: a swap to USDC, or a wrap to WETH. */
+  const fromEth = (to: CanonicalAsset): SemanticWorkflow => ({ schemaVersion: '1.0.0', workflowId: 'workflow-local', revision: 1, resourceEdges: [], nodes: [createCatalogSwapNode('node-002', { chain: 'eip155:8453', amount: '1000000000000000',
+    slippageBps: to === weth ? 0 : 50, input: { chain: 'eip155:8453', address: null, decimals: 18, officialId: null }, output: { chain: to.chain, address: to.address!, decimals: to.decimals, officialId: null } })] });
+  const allow = (amount = 10n ** 12n) => chain.state.allowances.set(`${usdc.address!.toLowerCase()}:${owner}:${UNI.router.toLowerCase()}`, amount);
+  const reviewed = async (s: PublicTestnetService, workflow = toCbbtc()) => { const run = await s.prepare(workflow, owner); s.review(run.quote.executionId, run.quote.manifestHash); return s.load(run.quote.executionId); };
+  const signed = (tx: { gas: string; maxFeePerGas?: string; maxPriorityFeePerGas?: string }) => [BigInt(tx.gas), BigInt(tx.maxFeePerGas ?? 0), BigInt(tx.maxPriorityFeePerGas ?? 0)];
+  const settle = async (s: PublicTestnetService, id: string, begun: Awaited<ReturnType<PublicTestnetService['begin']>>) => {
+    s.report(id, begun.attempt.attemptId, { kind: 'HASH', txHash: chain.apply(begun.tx) }); const run = await s.observe(id); clock += 2_000; return run; };
+
+  it('approval and swap are measured in order; the wallet is asked for exactly the shown gas limits and fees, and pays no more than the shown maximum', async () => {
+    chain.state.simulatedGas = GAS;
+    const s = service(), run = await reviewed(s), id = run.quote.executionId, fee = run.quote.networkFee!;
+    expect(fee).toEqual({ owner, method: 'eth_simulateV1', gasPrice: '10000000', maxFeePerGas: String(MAX), maxPriorityFeePerGas: String(TIP), requests: [
+      { step: 'approval', gasEstimate: '55000', gasLimit: '84000', l1FeeWei: String(L1), l1FeeMaximumWei: String(2n * L1) },
+      { step: 'swap', gasEstimate: '118000', gasLimit: '195000', l1FeeWei: String(L1), l1FeeMaximumWei: String(2n * L1) }],
+      estimatedWei: String(173_000n * 10_000_000n + 2n * L1), maximumWei: String(279_000n * MAX + 4n * L1) });
+    chain.state.gasUsed = 55_000n;
+    const approval = await s.begin(id, owner);
+    expect(approval.attempt.step).toBe('approval'); expect(signed(approval.tx)).toEqual([84_000n, MAX, TIP]);
+    await settle(s, id, approval);
+    // The same Review covers the swap: nothing is quoted or reviewed again.
+    chain.state.gasUsed = 118_000n;
+    const swap = await s.begin(id, owner);
+    expect([swap.attempt.step, swap.attempt.manifestHash]).toEqual(['swap', run.quote.manifestHash]); expect(signed(swap.tx)).toEqual([195_000n, MAX, TIP]);
+    // The wallet keeps its own nonce, and the page accepts nothing but these fees.
+    for (const begun of [approval, swap]) {
+      expect(begun.tx).not.toHaveProperty('nonce');
+      const matches = (tx: object) => swapWalletRequestMatches(run.quote, begun.attempt.step, { ...begun.tx, ...tx }, BASE_MAINNET_SWAP, owner);
+      expect(matches({})).toBe(true);
+      for (const other of [{ gas: '0x1' }, { maxFeePerGas: '0x1' }, { maxPriorityFeePerGas: '0x1' }, { maxFeePerGas: undefined }, { maxPriorityFeePerGas: undefined }]) expect(matches(other)).toBe(false);
+    }
+    expect([approval, swap].reduce((sum, { tx }) => sum + BigInt(tx.gas) * BigInt(tx.maxFeePerGas!), 4n * L1)).toBe(BigInt(fee.maximumWei));
+    const done = await settle(s, id, swap);
+    expect(done.outcome).toMatchObject({ outputReceived: '100000' });
+    // What was paid comes from the two receipts, not from the Review: here the estimate exactly, below the maximum.
+    const paid = done.attempts.reduce((sum, attempt) => sum + BigInt(attempt.receipt!.gasCostWei), 0n);
+    expect(String(paid)).toBe(fee.estimatedWei); expect(paid).toBeLessThan(BigInt(fee.maximumWei));
+  });
+  it.each([['an allowance that already covers it', () => { allow(); return toCbbtc(); }, '0x0'], ['native ETH in, which needs none', () => fromEth(usdc), '0x38d7ea4c68000'],
+    ['wrapping ETH', () => fromEth(weth), '0x38d7ea4c68000']] as const)('one request with %s: the exact call is estimated alone', async (_name, workflow, value) => {
+    const s = service(), run = await reviewed(s, workflow()), fee = run.quote.networkFee!;
+    expect(fee).toMatchObject({ owner, method: 'eth_estimateGas', requests: [{ step: 'swap', gasEstimate: '120000', gasLimit: '180000' }], estimatedWei: String(120_000n * 10_000_000n + L1), maximumWei: String(180_000n * MAX + 2n * L1) });
+    const swap = await s.begin(run.quote.executionId, owner);
+    expect([swap.attempt.step, swap.tx.value]).toEqual(['swap', value]); expect(signed(swap.tx)).toEqual([180_000n, MAX, TIP]);
+    expect((await settle(s, run.quote.executionId, swap)).outcome).not.toBeNull();
+  });
+  it('leaves room for what a refund took off when the node reports only the gas charged', async () => {
+    chain.state.simulatedGas = GAS.map(({ used }) => ({ used }));
+    const fee = (await reviewed(service())).quote.networkFee!;
+    // A refund takes off at most a fifth of the gas used: 55,000 was at most 68,750 before it, and 118,000 at most 147,500. The limits are 150% of that.
+    expect(fee.requests.map(item => [item.gasEstimate, item.gasLimit])).toEqual([['55000', '103125'], ['118000', '221250']]);
+  });
+  it('a node that cannot run the requests in order shows the approval alone; the swap then goes as before, with the fee the wallet sets', async () => {
+    chain.state.simulates = false;
+    const s = service(), run = await reviewed(s), id = run.quote.executionId;
+    expect(run.quote.networkFee).toMatchObject({ method: 'eth_estimateGas', requests: [{ step: 'approval', gasLimit: '180000' }], maximumWei: String(180_000n * MAX + 2n * L1) });
+    const approval = await s.begin(id, owner);
+    expect(signed(approval.tx)).toEqual([180_000n, MAX, TIP]); await settle(s, id, approval);
+    const swap = await s.begin(id, owner);
+    expect(swap.tx).not.toHaveProperty('maxFeePerGas'); expect(BigInt(swap.tx.gas)).toBe(144_000n);
+    expect(swapWalletRequestMatches(run.quote, 'swap', swap.tx, BASE_MAINNET_SWAP, owner)).toBe(true);
+    // An approval whose fee was not shown is never part of the Review.
+    expect(swapWalletRequestMatches({ ...run.quote, networkFee: { ...run.quote.networkFee!, requests: [] } }, 'approval', approval.tx, BASE_MAINNET_SWAP, owner)).toBe(false);
+  });
+  it.each<[string, (method: string, params: readonly unknown[]) => unknown]>([
+    ['the account is a contract (it does not send this request itself)', method => method === 'eth_getCode' ? '0x6000' : undefined],
+    ['the tip cannot be read', method => { if (method === 'eth_maxPriorityFeePerGas') throw new Error('PUBLIC_RPC_UNAVAILABLE'); }],
+    ['the network suggests no tip', method => method === 'eth_maxPriorityFeePerGas' ? '0x0' : undefined],
+    ['the L1 data fee cannot be read', (method, params) => { if (method === 'eth_call' && (params[0] as { data: string }).data.startsWith('0xf1c7a58b')) throw new Error('PUBLIC_RPC_UNAVAILABLE'); }],
+    ['the exact call would revert', method => { if (method === 'eth_estimateGas') throw new Error('execution reverted'); }],
+  ])('no fee is shown when %s: the quote stands without one, and nothing is guessed', async (_name, answer) => {
+    allow(); let during = true;
+    const s = service({ rpc: async (method, params) => { const known = during && !(method === 'eth_getCode' && String(params[0]) !== owner) ? answer(method, params) : undefined; return known ?? chain.rpc(method, params); } });
+    const run = await reviewed(s);
+    expect(run.quote.networkFee).toBeUndefined(); expect(run.quote).toMatchObject({ expectedOut: '100000' });
+    during = false;
+    const swap = await s.begin(run.quote.executionId, owner);
+    expect(swap.tx).not.toHaveProperty('maxFeePerGas'); expect(BigInt(swap.tx.gas)).toBe(144_000n);
+  });
+  it('a quote made without a wallet carries no fee, and one made for a wallet is executed by that wallet only', async () => {
+    const s = service();
+    expect((await s.prepare(toCbbtc())).quote.networkFee).toBeUndefined();
+    const run = await reviewed(s), other = '0x' + '2'.repeat(40);
+    await expect(s.begin(run.quote.executionId, other)).rejects.toThrow('OWNER_REVIEW_MISMATCH');
+    expect(s.load(run.quote.executionId).attempts).toEqual([]);
+  });
+  it.each<[string, () => void, string]>([
+    ['the price per gas passes the reviewed maximum', () => { chain.state.gasPrice = MAX + 1n; }, 'SWAP_FEES_CHANGED_REVIEW_REQUIRED'],
+    ['the L1 data fee passes its reviewed bound', () => { chain.state.l1Fee = 2n * L1 + 1n; }, 'SWAP_FEES_CHANGED_REVIEW_REQUIRED'],
+    ['the call needs more gas than the reviewed limit leaves', () => { chain.state.gasUsed = 150_001n; }, 'SWAP_FEES_CHANGED_REVIEW_REQUIRED'],
+    ['an approval the Review did not show is needed', () => { allow(0n); }, 'OWNER_STATE_CHANGED_REVIEW_REQUIRED'],
+  ])('needs a new Review, which shows the new fee, when %s', async (_name, change, code) => {
+    allow(); const s = service(), run = await reviewed(s), id = run.quote.executionId;
+    change();
+    await expect(s.begin(id, owner)).rejects.toThrow(code);
+    const renewed = s.load(id);
+    expect(renewed.attempts).toEqual([]); expect(renewed.reviewedManifestHash).toBeNull();
+    expect(renewed.quote.networkFee!.maximumWei).not.toBe(run.quote.networkFee!.maximumWei); expect(renewed.quote.manifestHash).not.toBe(run.quote.manifestHash);
+    s.review(id, renewed.quote.manifestHash);
+    const begun = await s.begin(id, owner), shown = renewed.quote.networkFee!.requests[0]!;
+    expect(signed(begun.tx)).toEqual([BigInt(shown.gasLimit), BigInt(renewed.quote.networkFee!.maxFeePerGas), BigInt(renewed.quote.networkFee!.maxPriorityFeePerGas)]);
+  });
+  it('stands while everything still fits: a dearer block, a dearer L1 and a larger estimate change nothing the wallet is asked for', async () => {
+    allow(); const s = service(), run = await reviewed(s);
+    chain.state.gasPrice = MAX; chain.state.l1Fee = 2n * L1; chain.state.gasUsed = 150_000n;
+    expect(signed((await s.begin(run.quote.executionId, owner)).tx)).toEqual([180_000n, MAX, TIP]);
+  });
+  it('refuses a wallet that cannot pay the maximum it would sign, and a stored fee that is not the reviewed one', async () => {
+    allow(); const s = service(), run = await reviewed(s), id = run.quote.executionId;
+    chain.fundNative(owner, 180_000n * MAX + L1 - 1n);
+    await expect(s.begin(id, owner)).rejects.toThrow('INSUFFICIENT_GAS_FUNDS');
+    chain.fundNative(owner, 180_000n * MAX + L1);
+    const file = join(dirs.at(-1)!, `${id}.json`), lines = readFileSync(file, 'utf8');
+    writeFileSync(file, lines.replaceAll(`"maxFeePerGas":"${MAX}"`, '"maxFeePerGas":"99000000000"'));
+    await expect(s.begin(id, owner)).rejects.toThrow('QUOTE_BINDING_INVALID');
+    writeFileSync(file, lines);
+    expect((await s.begin(id, owner)).attempt.step).toBe('swap');
+  });
+  it('a Review that expired, or a swap refreshed after its approval, shows the fee of the wallet that continues', async () => {
+    const s = service(), guest = await s.prepare(toCbbtc()), id = guest.quote.executionId;
+    s.review(id, guest.quote.manifestHash); clock += 60_000; chain.mine();
+    await expect(s.begin(id, owner)).rejects.toThrow('QUOTE_EXPIRED_REVIEW_REQUIRED');
+    expect(s.load(id).quote.networkFee).toMatchObject({ owner, requests: [{ step: 'approval' }, { step: 'swap' }] });
+    s.review(id, s.load(id).quote.manifestHash); await settle(s, id, await s.begin(id, owner));
+    expect((await s.refresh(id)).quote.networkFee).toMatchObject({ owner, method: 'eth_estimateGas', requests: [{ step: 'swap' }] });
   });
 });

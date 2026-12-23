@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { HookHarness } from '../test-utils/hook-harness';
 import { CopilotAutomationManager } from './copilot-automation-manager';
+import { keepPage, recallPage } from '../state/page-memory';
 import type { RuleView } from '../automations/views';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 
@@ -61,6 +62,14 @@ describe('CopilotAutomationManager', () => {
     await button(tree, 'Pause')!.props.onClick!();
     await flush();
     expect(f.change).toHaveBeenCalledWith(wallet, 'a', 3, 'PAUSE');
+  });
+  it('MASTER-003 P13: a confirmed change drops what the Automations page remembers, also when its answer is lost; reading drops nothing', async () => {
+    f.overview.mockResolvedValue({ ok: true, value: { rules: [rule('a', 'ACTIVE')] } });
+    for (const lost of [false, true]) {
+      host.unmount(); host = new HookHarness(); keepPage('automations', 'w', 'rules'); if (lost) f.change.mockRejectedValue(new Error('network')); else f.change.mockResolvedValue({ ok: true, value: rule('a', 'PAUSED') });
+      show('PAUSE', 'Pausa essa automação'); await flush(); const tree = show('PAUSE', 'Pausa essa automação'); expect(recallPage('automations', 'w')).toBe('rules');
+      await button(tree, 'Pause')!.props.onClick!(); await flush(); expect(recallPage('automations', 'w')).toBeNull();
+    }
   });
   it('replaces the schedule only on Confirm, from the day the user wrote, keeping the time', async () => {
     f.overview.mockResolvedValue({ ok: true, value: { rules: [rule('a', 'ACTIVE', 5)] } });

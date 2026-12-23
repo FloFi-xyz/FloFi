@@ -55,6 +55,13 @@ describe('MASTER-002 P03: the consent before a first use paid in ETH', () => {
     expect(card(4663)).toContain('swaps from this address on Robinhood Chain need ETH'); expect(card(8453)).not.toContain('Robinhood');
     expect(card(4663)).not.toMatch(/Circle|USDC/);
   });
+  it('MASTER-003 (P02): in its own transaction, there is no deposit; the upgrade outlives payments that fail, and a fee FloFi cannot fix is an estimate', () => {
+    const card = (more: object = {}) => renderToStaticMarkup(createElement(CircleConsentCard, { offer: { chainId: 1, upgrade: true, maxFee: '450000000000000', payment: true, eth: true, transaction: true, ...more }, network: 'N', onAnswer: () => undefined }));
+    for (const words of ['Upgrade this FloFi Wallet address to send this Batch Payment', 'every payment runs in one transaction (all of them or none). You pay its network fee in ETH.', 'Your address, balances and control do not change.', 'The upgrade stays until you replace it.',
+      'Two signatures follow this first time: the upgrade you agree to here, then the transaction, which FloFi Wallet shows you.', 'If the payments fail on the network, none of them is made, but the upgrade stays.', 'Network fee, at most 0.00045 ETH, from your ETH', 'Choosing Not now signs nothing and sends no payment.']) expect(card()).toContain(words);
+    expect(card()).not.toMatch(/Circle|USDC|EntryPoint/);
+    const estimate = card({ about: '225000000000000' }); expect(estimate).toContain('About 0.000225 ETH in network fees, from your ETH (up to 0.00045 ETH at today&#x27;s prices)'); expect(estimate).not.toContain('at most');
+  });
 });
 
 describe('MASTER-002 P02: the upgrade, then the operation', () => {

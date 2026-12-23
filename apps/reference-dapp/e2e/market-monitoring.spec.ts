@@ -15,6 +15,7 @@ import { assetPicker, assertAutomationHarness, dispatch, occurrencesOf, query, r
 import { test, expect, expectAutomationSession } from './fixtures';
 import { installJourneyWallet, walletRequests } from './journey-fixtures';
 import { addStep, openV2Canvas as openBuilder } from './app-origin';
+import { ensureProviderLogoReplay } from './asset-logo-replay';
 
 if (process.env.FLOFI_MARKET_E2E !== 'MOCKED_LOOPBACK_ONLY') throw new Error('market-monitoring.spec.ts requires FLOFI_MARKET_E2E=MOCKED_LOOPBACK_ONLY');
 const BONK = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', WIF = 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm';
@@ -134,6 +135,8 @@ test.describe('CG-009 Market Monitoring (MOCKED CoinGecko prices, loopback; no t
   test('any token by name, symbol or mint: the page, the chat and the Canvas card watch the exact mint without a Solana wallet; nothing signed', async ({ page, networkGuard }) => {
     test.setTimeout(300_000);
     await marketControl({ action: 'reset' });
+    // The token selector lists the network's catalog until the search is typed: its logos are answered here, as in the other Canvas specs.
+    await ensureProviderLogoReplay(page);
     const estimates = await noRoute(page), owner = createTestWallet();
     await installJourneyWallet(page, [owner], { chain: '0x14a34' });
     await page.goto('/app/automations');

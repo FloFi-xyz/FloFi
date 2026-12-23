@@ -11,6 +11,7 @@
  * offered: its window could not keep a link to this page or its own storage there, so it fails closed instead.
  */
 import { floFiEvmAtomic, floFiEvmBatchReceipt, floFiEvmBroadcast, floFiEvmFees, floFiEvmPendingNonce, floFiWalletHandoff, floFiWalletInfo, type FloFiWalletInfo } from '../app/flofi-wallet-action';
+import { pageRead } from '../app/page-reads';
 import { configureFloFiWallet, markFloFiAccount } from './flofi-wallet-channel';
 import { requestThroughPrivy } from './flofi-privy-signer';
 import { createFloFiEvmProvider, retireFloFiEvmProvider, type FloFiEvmDeps, type FloFiEvmProvider } from './flofi-evm-provider';
@@ -70,7 +71,10 @@ export function syncFloFiWallets(options: { readonly force?: boolean } = {}): Pr
   if (inflight) return options.force ? inflight.then(() => syncFloFiWallets({ force: true })) : inflight;
   if (!options.force && Date.now() - last < MIN_INTERVAL_MS) return Promise.resolve();
   last = Date.now();
-  inflight = floFiWalletInfo().then(result => { if (result.ok) apply(result.value); }, () => undefined).finally(() => { inflight = null; });
+  // MASTER-003 P13: this read may cross a sign-in in this page that has ended the session it was sent with. "Nobody is signed in" retires the wallets registered here
+  // only when the action says it too: Next.js runs it after that sign-in, with the session it opened.
+  inflight = pageRead('flofi-wallet', floFiWalletInfo).then(result => result.ok && !result.value && (evm.size || solana.size) ? floFiWalletInfo() : result)
+    .then(result => { if (result.ok) apply(result.value); }, () => undefined).finally(() => { inflight = null; });
   return inflight;
 }
 /** Whether a selector choice is one of FloFi Wallet's own entries. */

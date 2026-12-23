@@ -131,11 +131,34 @@ export const portugueseGasCircle: Readonly<Record<string, string>> = {
     'Se escolher Agora não, nada é assinado e nenhum pagamento é enviado. A FloFi nunca divide um pagamento em lote em transferências separadas.',
   'FloFi withdrew the request: nothing of it is sent or used, and no payment is made one by one. Authorize it again when you are ready, or end the workflow.':
     'A FloFi retirou o pedido: nada dele é enviado ou usado, e nenhum pagamento é feito um a um. Autorize de novo quando quiser ou encerre o fluxo.',
-  'One operation signed in FloFi Wallet (all payments or none); its network fee is paid from your USDC through Circle, or from your ETH when Circle cannot carry it':
-    'Uma operação assinada na FloFi Wallet (todos os pagamentos ou nenhum); a taxa de rede é paga do seu USDC pela Circle, ou do seu ETH quando a Circle não puder cobrá-la',
+  'One request signed in FloFi Wallet (all payments or none); its network fee is paid from your ETH, or from your USDC through Circle when your ETH cannot pay it':
+    'Um pedido assinado na FloFi Wallet (todos os pagamentos ou nenhum); a taxa de rede sai do seu ETH, ou do seu USDC pela Circle quando seu ETH não cobre',
+  'if your ETH cannot pay its network fee, it can be paid from your USDC through Circle: then two signatures (a USDC permit, then the operation), or three the first time (the smart-account upgrade comes first)':
+    'se seu ETH não cobrir a taxa de rede, ela pode ser paga com seu USDC pela Circle: nesse caso, duas assinaturas (uma permissão de USDC e, depois, a operação), ou três na primeira vez (a atualização para conta inteligente vem antes)',
+  'All {0} steps run in {2} wallet requests: a group whose network fee is paid from your USDC through Circle asks for three signatures the first time (the smart-account upgrade, a USDC permit, then the operation); a later group is asked when it becomes due.':
+    'As {0} etapas rodam com {2} pedidos à carteira: um grupo cuja taxa de rede é paga com seu USDC pela Circle pede três assinaturas na primeira vez (a atualização para conta inteligente, uma permissão de USDC e, depois, a operação); um grupo posterior é pedido quando chegar a vez dele.',
   'The network did not include this request before its time window ended, so its payments did not run and can no longer run. If the network still includes it, it can only cost its network fee.':
     'A rede não incluiu este pedido antes de o prazo dele acabar, então os pagamentos não foram executados e não podem mais ser. Se a rede ainda o incluir, ele só pode custar a taxa de rede.',
+  'The network did not include this request before its time window ended, so its steps did not run and can no longer run. If the network still includes it, its network fee is charged in USDC.':
+    'A rede não incluiu este pedido antes de o prazo dele acabar, então as etapas dele não foram executadas e não podem mais ser. Se a rede ainda o incluir, a taxa de rede dele é cobrada em USDC.',
+  'The network did not include this request before its time window ended, so its steps did not run and can no longer run. If the network still includes it, your address is upgraded and its network fee is charged in USDC.':
+    'A rede não incluiu este pedido antes de o prazo dele acabar, então as etapas dele não foram executadas e não podem mais ser. Se a rede ainda o incluir, o seu endereço é atualizado e a taxa de rede é cobrada em USDC.',
+  'The network included this request only after its time window ended, so its steps did not run and can no longer run. Its network fee was charged in USDC.':
+    'A rede só incluiu este pedido depois de o prazo dele acabar, então as etapas dele não foram executadas e não podem mais ser. A taxa de rede dele foi cobrada em USDC.',
+  'The network included this request only after its time window ended, so its steps did not run and can no longer run. Your address was upgraded and its network fee was charged in USDC.':
+    'A rede só incluiu este pedido depois de o prazo dele acabar, então as etapas dele não foram executadas e não podem mais ser. O seu endereço foi atualizado e a taxa de rede foi cobrada em USDC.',
+  'The network did not include this request before its time window ended, so its steps did not run and can no longer run. You cancelled it, so its network fee can no longer be charged.':
+    'A rede não incluiu este pedido antes de o prazo dele acabar, então as etapas dele não foram executadas e não podem mais ser. Você o cancelou, então a taxa de rede dele não pode mais ser cobrada.',
+  'The network did not include this request before its time window ended, so its steps did not run and can no longer run. Since then either you cancelled it, or the network included it and charged its network fee in USDC: FloFi could not find which.':
+    'A rede não incluiu este pedido antes de o prazo dele acabar, então as etapas dele não foram executadas e não podem mais ser. Depois disso, ou você o cancelou, ou a rede o incluiu e cobrou a taxa de rede dele em USDC: a FloFi não conseguiu descobrir qual dos dois.',
+  'The network did not include this request before its time window ended, so its steps did not run and can no longer run. Since then either you cancelled it, or the network included it, upgraded your address and charged its network fee in USDC: FloFi could not find which.':
+    'A rede não incluiu este pedido antes de o prazo dele acabar, então as etapas dele não foram executadas e não podem mais ser. Depois disso, ou você o cancelou, ou a rede o incluiu, atualizou o seu endereço e cobrou a taxa de rede dele em USDC: a FloFi não conseguiu descobrir qual dos dois.',
+  'The network did not include {0}: that request did not run and can no longer run. Its network fee could still be charged in USDC until you cancel it with one transaction from your own wallet.':
+    'A rede não incluiu {0}: esse pedido não foi executado e não pode mais ser. A taxa de rede dele ainda pode ser cobrada em USDC até você cancelá-lo com uma transação da sua própria carteira.',
+  'The network did not include {0}: that request did not run and can no longer run. Your address could still be upgraded, and its network fee charged in USDC, until you cancel it with one transaction from your own wallet.':
+    'A rede não incluiu {0}: esse pedido não foi executado e não pode mais ser. O seu endereço ainda pode ser atualizado, e a taxa de rede cobrada em USDC, até você cancelá-lo com uma transação da sua própria carteira.',
   'about {0} in network fees, from your ETH (up to {1} at today\'s prices)': 'cerca de {0} em taxas de rede, do seu ETH (até {1} nos preços de agora)',
+  'About {0} in network fees, from your ETH (up to {1} at today\'s prices)': 'Cerca de {0} em taxas de rede, do seu ETH (até {1} nos preços de agora)',
   'This address already uses another smart-account contract on this network, which FloFi Wallet cannot use for a Batch Payment. Nothing was signed or sent.':
     'Este endereço já usa outro contrato de conta inteligente nesta rede, que a FloFi Wallet não pode usar em um pagamento em lote. Nada foi assinado nem enviado.',
   'Circle does not support this smart account on this network, so FloFi Wallet cannot send this Batch Payment here. Nothing was signed or sent.':

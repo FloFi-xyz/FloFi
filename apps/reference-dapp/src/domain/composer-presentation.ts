@@ -21,6 +21,7 @@ import { catalogSwapDetails } from './catalog-swap-authoring';
 import { liquidityPositionSummaryOf, type LiquidityPositionSummary } from './liquidity-position-summary';
 import { solanaLendingDetails } from './solana-lending-authoring';
 import { jupiterPerpsDetails, jupiterPerpsTitle } from './jupiter-perps-authoring';
+import { canonicalContent } from './step-content';
 
 /** Display projections only. No editable values, validation rules or execution states live here. */
 export function composerActions(workflow: Workflow) {
@@ -67,6 +68,47 @@ const providerLabels: Record<string, string> = {
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the two Solana lending adapters (never "Jupiter" alone: that is the swap aggregator).
   'kamino.klend': 'Kamino Lend', 'kamino-lend': 'Kamino Lend', 'jupiter.lend': 'Jupiter Lend', 'jupiter-lend': 'Jupiter Lend',
 };
+/** MASTER-003 P10: a routing provider by its id, as FloFi names it; null for any other id (never shown raw). */
+const ROUTE_PROVIDERS: ReadonlyMap<string, string> = new Map([['relay', 'Relay'], ['mayan', 'Mayan'], ['across', 'Across'], ['lifi', 'LI.FI'], ['layerzero', 'LayerZero']]);
+export const routeProviderName = (id: string | null | undefined): string | null => ROUTE_PROVIDERS.get(id ?? '') ?? null;
+type Step = Workflow['nodes'][number];
+type RouteRecord = { readonly workflow: { readonly workflowId: string; readonly nodes: readonly { readonly nodeId: string }[] };
+  readonly review: { readonly nodeId: string; readonly route: { readonly provider?: string; readonly routingProvider?: string } } };
+/** The step alone: what it does, without the order it runs in. */
+const stepContent = (step: object) => canonicalContent({ ...step, dependencies: [] });
+/** MASTER-003 P10: the one provider a bridge step itself asks for ("via Relay"); null while FloFi compares several, and for any other step. */
+export const namedRoute = (node: Step): string | null => routeProviderName((universalBridgeDetails(node)?.routing ?? routerDetails(node)?.routing)?.toLowerCase());
+/**
+ * MASTER-003 P10: the route a bridge step was given: the provider of the Review recorded for exactly this step, as its runtime receives it (`served`, the workflow being
+ * run: a later step of a sequence spends what arrived). No Review yet, another step, or a step edited since: null, and the step keeps its router's name. An expired
+ * Review keeps its route until a fresh one replaces it. Display only.
+ */
+export function selectedRoute(served: Pick<Workflow, 'workflowId' | 'nodes'>, node: Step, record: RouteRecord | null | undefined): string | null {
+  if (record?.review.nodeId !== node.nodeId || record.workflow.workflowId !== served.workflowId) return null;
+  const reviewed = record.workflow.nodes.find(item => item.nodeId === node.nodeId);
+  if (!reviewed || stepContent(reviewed) !== stepContent(served.nodes.find(item => item.nodeId === node.nodeId) ?? node)) return null;
+  return routeProviderName(record.review.route.provider ?? record.review.route.routingProvider);
+}
+/** The routes a workflow's steps were given, each with the step's own content it was given for. */
+export type StepRoutes = { readonly workflowId: string; readonly steps: Readonly<Record<string, { readonly step: string; readonly route: string }>> };
+/**
+ * MASTER-003 P10: those routes after another reading of the records. A record belongs to the step running now, so an earlier step of the plan keeps the route it ran with
+ * while it is unchanged; an edited or removed step, or another workflow, keeps none. The same object when nothing changed.
+ */
+export function nextStepRoutes(previous: StepRoutes | null, workflow: Workflow, served: Workflow, records: readonly (RouteRecord | null | undefined)[]): StepRoutes | null {
+  const kept = previous?.workflowId === workflow.workflowId ? previous.steps : {}, steps: Record<string, { readonly step: string; readonly route: string }> = {};
+  for (const node of workflow.nodes) {
+    const before = kept[node.nodeId], selected = records.map(record => selectedRoute(served, node, record)).find(Boolean);
+    if (!selected && !before) continue;
+    const step = stepContent(node), route = selected ?? (before!.step === step ? before!.route : null);
+    if (route) steps[node.nodeId] = before?.step === step && before.route === route ? before : { step, route };
+  }
+  const ids = Object.keys(steps);
+  if (!ids.length) return null;
+  return previous?.steps === kept && ids.length === Object.keys(kept).length && ids.every(id => steps[id] === kept[id]) ? previous : { workflowId: workflow.workflowId, steps };
+}
+/** What the chat's plan names a bridge step by: the route it was given, else the one it asks for; null for any other step (its own provider stands). */
+export const stepRoute = (routes: StepRoutes | null, node: Step): string | null => routes?.steps[node.nodeId]?.route ?? namedRoute(node);
 /** What a Canvas card, the Simulate panel, the Review and the chat say about one step (display only). */
 export type ComposerSummary = { action: string; provider: string; chain: string; amount: string; detail: string | undefined; bridgePair: string | undefined; linked: boolean;
   liquidityValues?: { amount: string; token: string }[];

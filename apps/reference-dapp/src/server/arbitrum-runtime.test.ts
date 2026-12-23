@@ -12,7 +12,7 @@ import { createFileExecutionStorage } from '@defi-workflow-engine/reference-exec
 import { createDeploymentFactCache, createPublicTestnetService, onchainSwapDeadline, createDurablePublicTestnetService, NATIVE_ETH, relayedNonceRelease, reviewPublicRun, validatePublicRunLog, type PublicRun } from './public-testnet-service';
 import { createRobinhoodTransferService } from './robinhood-transfer-service';
 import { createRobinhoodMockChain, mockCatalogRuntime } from './robinhood-mainnet.test-harness';
-import { arbitrumMainnetMode, arbitrumOwnerExecutionEnabled, arbitrumMainnetRpc, arbitrumRpcUrl, createArbitrumCatalogLoader } from './arbitrum-mainnet';
+import { ARBITRUM_LIQUIDITY_RPC_METHODS, arbitrumMainnetMode, arbitrumOwnerExecutionEnabled, arbitrumMainnetRpc, arbitrumRpcUrl, createArbitrumCatalogLoader } from './arbitrum-mainnet';
 import { CATALOG_NETWORKS, catalogNetworkOfRun } from './catalog-networks';
 import { flowMode, FLOWS } from '../../backend/flows';
 
@@ -820,7 +820,7 @@ describe('BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: swap Review 
     chain.addPool(UNI.usdc, UNI.weth, { fee: 500, liquidity: 10n ** 20n, rate: { [UNI.usdc]: 4n * 10n ** 26n, [UNI.weth]: 2_500_000n } });
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     try {
-      const sent = wire(), rpc = arbitrumMainnetRpc('live', env, undefined, purpose);
+      const sent = wire(), rpc = arbitrumMainnetRpc('live', env, ARBITRUM_LIQUIDITY_RPC_METHODS, purpose);
       const service = createPublicTestnetService({ rpc: async () => { throw Error('NO_FALLBACK'); }, rpcs: { [chainId]: rpc }, idPrefix: 'ars', journalDir: dir(),
         now: () => new Date(now), catalog: { ...mockCatalogRuntime(catalog, true), deploymentFacts: createDeploymentFactCache() } });
       const step = async <T,>(run: () => Promise<T>) => { const before = sent.length, { value, elapsed } = await virtual(run);
@@ -842,14 +842,16 @@ describe('BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: swap Review 
   it('regular read client: every read of a Review takes its own pacing slot', async () => {
     const m = await measure('EXECUTION');
     expect(m.attempt.state).toBe('PREPARED');
-    // One HTTP request per read, 250 ms apart: (37 - 1) × 250 + 40 = 9040 ms for a first Review.
-    expect(figures(m)).toEqual({ cold: [37, 37, 9040], warm: [23, 23, 5750], begin: [32, 32, 8000] });
+    // One HTTP request per read, 250 ms apart: (39 - 1) × 250 + 40 = 9540 ms for a first Review. MASTER-003 P06: two of them (`eth_simulateV1` and Nitro's posting
+    // gas) run the swap after its approval, so the 25 reads and the click of that swap's own Review are not needed afterwards.
+    expect(figures(m)).toEqual({ cold: [39, 39, 9540], warm: [25, 25, 6250], begin: [32, 32, 8000] });
+    expect(m.quote.ownerReview).toMatchObject({ step: 'approval', next: { transaction: { nonce: '0x1' } } });
   });
 
   it('Review read client: reads asked together share a pacing slot; the Review binds the same quote and the same transaction', async () => {
     const regular = await measure('EXECUTION'), review = await measure('REVIEW');
-    // The same 37, 23 and 32 reads in 11, 7 and 11 paced envelopes.
-    expect(figures(review)).toEqual({ cold: [37, 11, 2540], warm: [23, 7, 1750], begin: [32, 11, 2750] });
+    // The same 39, 25 and 32 reads in 13, 9 and 11 paced envelopes.
+    expect(figures(review)).toEqual({ cold: [39, 13, 3040], warm: [25, 9, 2250], begin: [32, 11, 2750] });
     // Not one read fewer: the Review client asks the node for exactly what the regular client asks.
     expect([review.cold.reads, review.warm.reads, review.begin.reads]).toEqual([regular.cold.reads, regular.warm.reads, regular.begin.reads]);
     expect(facts(review.quote)).toEqual(facts(regular.quote));
@@ -858,8 +860,8 @@ describe('BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: swap Review 
 
   it('operator endpoint on the dedicated read profile: the same Review, on both clients', async () => {
     const regular = await measure('EXECUTION', DEDICATED), review = await measure('REVIEW', DEDICATED);
-    expect(figures(regular)).toEqual({ cold: [37, 37, 1075], warm: [23, 23, 680], begin: [32, 32, 965] });
-    expect(figures(review)).toEqual({ cold: [37, 11, 440], warm: [23, 7, 280], begin: [32, 11, 440] });
+    expect(figures(regular)).toEqual({ cold: [39, 39, 1125], warm: [25, 25, 730], begin: [32, 32, 965] });
+    expect(figures(review)).toEqual({ cold: [39, 13, 490], warm: [25, 9, 330], begin: [32, 11, 440] });
     expect(facts(review.quote)).toEqual(facts(regular.quote));
     expect(review.attempt.tx).toEqual(regular.attempt.tx);
   });

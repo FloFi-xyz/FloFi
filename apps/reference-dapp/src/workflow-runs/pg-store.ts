@@ -14,10 +14,11 @@
 import { CERTIFIED_FORWARD_MIGRATIONS, SHIPPED_MIGRATIONS, type Database, type Queryable, type Row } from '@defi-workflow-engine/cloud-runtime';
 import type { StrategyInput, StrategySpec } from '../engine/strategy-spec';
 import type { ApprovalRequesterKind, RequesterScope, WalletRef } from '../platform/handoff-store.ts';
-import { ADVANCE_REARM_COOLDOWN_MS, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_REQUEST_REJECTED, WORKFLOW_RUN_ADVANCE_KIND, canEndWorkflow, groupInFlight, walletBatchUnanswered, type RunMode,
+import { ADVANCE_REARM_COOLDOWN_MS, CIRCLE_OPERATION_NOT_INCLUDED, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_REQUEST_REJECTED, WORKFLOW_RUN_ADVANCE_KIND, canEndWorkflow, groupInFlight, walletBatchUnanswered, type RunMode,
   type RunState, type StepState } from './state-machine.ts';
 import type { ExecutionGroup, GroupStrategy, SigningTime } from './execution-groups.ts';
 import { plannedGroupCode } from './owner-step-circle.ts';
+import type { AfterClose } from '../user-funded/groups.ts';
 import type { TokenFeePaid } from '../user-funded/gas-payer.ts';
 import { revenueOriginsActive, type ExecutionOrigin } from './execution-origins.ts';
 import { feeAuthorizationsActive, loadFeeAuthorization, recordFeeAuthorization } from '../platform-fee/authorization.ts';
@@ -103,6 +104,8 @@ const stepOf = (r: Row): RunStepRecord => ({ runId: String(r.run_id), stepIndex:
   strategy: (r.strategy ?? null) as StrategySpec | null, workflowHash: str(r.workflow_hash), bound: (r.bound ?? null) as BoundResolution | null,
   claimedAt: maybeDate(r.claimed_at), outcome: (r.outcome ?? null) as StepOutcome | null, code: str(r.code), version: Number(r.version), updatedAt: date(r.updated_at) });
 
+/** The append-only fact of a closed group (`recordAfterClose`). */
+const AFTER_CLOSE_EVENT = 'GROUP_AFTER_CLOSE';
 export function createPgWorkflowRunStore(db: Database, tenantId: string) {
   const event = (tx: Queryable, runId: string, stepIndex: number | null, kind: string, code: string | null = null, detail: Readonly<Record<string, unknown>> | null = null) =>
     tx.query(`INSERT INTO workflow_run_events (tenant_id, run_id, step_index, kind, code, detail) VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
@@ -159,6 +162,11 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
       ...patch.submission ? { hashes: (patch.submission as { hashes?: unknown }).hashes ?? null } : {} });
     return groupOf(row);
   };
+
+  /** The facts `recordAfterClose` kept about a run's closed groups; nothing is read unless one of `records` closed that way. */
+  const afterClose = async (runId: string, records: readonly { readonly code: string | null }[]) => records.some(x => x.code === CIRCLE_OPERATION_NOT_INCLUDED)
+    ? (await db.query(`SELECT code, detail FROM workflow_run_events WHERE tenant_id = $1 AND run_id = $2 AND kind = $3 ORDER BY event_id`, [tenantId, runId, AFTER_CLOSE_EVENT])).rows
+      .map(r => ({ ...r.detail as { group: number; chain: string; steps: readonly [number, number] }, ...r.detail as Omit<AfterClose, 'code'>, code: String(r.code) })) : [];
 
   return {
     tenantId,
@@ -220,7 +228,12 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
         [tenantId, owner.namespace, owner.address, Math.min(Math.max(1, limit), 100)])).rows.map(runOf);
     },
     async steps(runId: string): Promise<readonly RunStepRecord[]> {
-      return (await db.query('SELECT * FROM workflow_run_steps WHERE tenant_id = $1 AND run_id = $2 ORDER BY step_index', [tenantId, runId])).rows.map(stepOf);
+      const steps = (await db.query('SELECT * FROM workflow_run_steps WHERE tenant_id = $1 AND run_id = $2 ORDER BY step_index', [tenantId, runId])).rows.map(stepOf);
+      const later = await afterClose(runId, steps);
+      return steps.map(s => {
+        const e = s.code === CIRCLE_OPERATION_NOT_INCLUDED && later.find(x => x.steps[0] <= s.stepIndex && s.stepIndex <= x.steps[1]);
+        return e ? { ...s, code: e.code, outcome: s.outcome && { ...s.outcome, transactions: e.transactions.map(hash => ({ chain: e.chain, hash })), ...e.gasPaid ? { gasPaid: { ...e.gasPaid, group: e.group } } : {} } } : s;
+      });
     },
     async loadedBoundSteps(wallet: string, flow: string, createdAt: Date): Promise<readonly RunStepRecord[]> {
       return (await db.query(`SELECT s.* FROM workflow_runs r JOIN workflow_run_steps s USING (tenant_id, run_id)
@@ -308,6 +321,19 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
         if (!await lockRun(tx, runId)) refuse('WORKFLOW_RUN_NOT_FOUND');
         await event(tx, runId, null, 'GROUP_ANSWER_AFTER_STOP', 'WALLET_BATCH_ANSWERED_AFTER_STOP', { group: groupIndex, ...detail });
       }),
+    /**
+     * MASTER-003 (P08): what a finalized block shows of a Circle-paid operation after its group closed as not included (`user-funded/groups.ts`
+     * circleAfterClose). Kept once as an append-only fact in any state of the run: a closed group and its steps never change, they are read with it.
+     */
+    recordAfterClose: (runId: string, groupIndex: number, seen: AfterClose) => db.transaction(async tx => {
+      if (!await lockRun(tx, runId)) refuse('WORKFLOW_RUN_NOT_FOUND');
+      const row = (await tx.query('SELECT * FROM workflow_run_groups WHERE tenant_id = $1 AND run_id = $2 AND group_index = $3', [tenantId, runId, groupIndex])).rows[0];
+      const g = row ? groupOf(row) : refuse('WORKFLOW_RUN_GROUP_NOT_FOUND');
+      if (g.code !== CIRCLE_OPERATION_NOT_INCLUDED || g.state !== 'FAILED') refuse('WORKFLOW_RUN_GROUP_NOT_CLOSED');
+      const known = (await tx.query(`SELECT 1 FROM workflow_run_events WHERE tenant_id = $1 AND run_id = $2 AND kind = $3 AND detail->>'group' = $4 LIMIT 1`,
+        [tenantId, runId, AFTER_CLOSE_EVENT, String(groupIndex)])).rows.length > 0;
+      if (!known) await event(tx, runId, null, AFTER_CLOSE_EVENT, seen.code, { group: groupIndex, chain: g.chain, steps: [g.stepFrom, g.stepTo], transactions: seen.transactions, gasPaid: seen.gasPaid });
+    }),
     /** Cancellation and skipping are atomic under the same run lock used by step loading and delegated activation. */
     cancel: (runId: string, version: number, code: string, now: Date = new Date(), options: {
       /**
@@ -444,7 +470,13 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
       return runOf(row);
     }),
     async groups(runId: string): Promise<readonly GroupRecord[]> {
-      return (await db.query('SELECT * FROM workflow_run_groups WHERE tenant_id = $1 AND run_id = $2 ORDER BY group_index', [tenantId, runId])).rows.map(groupOf);
+      const groups = (await db.query('SELECT * FROM workflow_run_groups WHERE tenant_id = $1 AND run_id = $2 ORDER BY group_index', [tenantId, runId])).rows.map(groupOf);
+      const later = await afterClose(runId, groups);
+      return groups.map(g => {
+        const e = g.code === CIRCLE_OPERATION_NOT_INCLUDED && later.find(x => x.group === g.groupIndex);
+        // Included after all, its operation is no longer one that never was: its transaction and fee are listed instead.
+        return e ? { ...g, code: e.code, outcome: { ...g.outcome, ...e.transactions.length ? { transactions: e.transactions, gasPaid: e.gasPaid, notExecuted: [] } : {} } } : g;
+      });
     },
     /**
      * Compare-and-set on one group: from one of `from`, under the run lock (serialized with cancellation and step moves). Null when elsewhere.

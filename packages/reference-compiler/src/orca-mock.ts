@@ -330,7 +330,14 @@ export function createMockedSolanaDevnetOrca(options: MockedOrcaOptions = {}) {
         return value([...held].filter(([, token]) => token.owner === owner).map(([pubkey]) => ({ pubkey, account: accountValue(s, pubkey) })));
       }
       case 'getLatestBlockhash': { const hash = blockhash(state.blockHeight); issued.set(hash, state.blockHeight + 150); return value({ blockhash: hash, lastValidBlockHeight: state.blockHeight + 150 }); }
+      case 'getSlot': return state.slot;
       case 'getBlockHeight': return state.blockHeight;
+      case 'getBlock': {
+        // Instant finality: every slot up to the current one has a block, its height counted back from the tip.
+        const slot = Number(params[0]), height = state.blockHeight - (state.slot - slot);
+        if (!Number.isSafeInteger(slot) || slot > state.slot || height < 0) throw Object.assign(new Error('Slot was skipped, or missing in long-term storage'), { rpc: -32007 });
+        return { blockHeight: height, blockTime: 1_790_870_000 + slot % 1000, parentSlot: slot - 1, blockhash: blockhash(height), previousBlockhash: blockhash(Math.max(0, height - 1)) };
+      }
       case 'simulateTransaction': {
         const d = decode(params[0]), s = snapshot(), result = execute(s, d.instructions, d.parsed.staticKeys[0]!, d.parsed.header[0]);
         const addresses = ((params[1] as { accounts?: { addresses?: string[] } })?.accounts?.addresses) ?? [];

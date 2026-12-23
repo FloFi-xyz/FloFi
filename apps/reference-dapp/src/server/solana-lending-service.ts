@@ -28,6 +28,7 @@ import { buildSolanaLendingEvidence, classifySolanaLendingEvidence, reconcileSol
   type SolanaLendingObservation } from '@defi-workflow-engine/reference-reconciler';
 import { isSolanaLendingNode, solanaLendingProtocolOf, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { assertExecutionEnabled } from './execution-guard.ts';
+import { provenSolanaDecision } from './solana-landing.ts';
 import { solanaTransactionClaim } from './solana-transaction-claim.ts';
 
 // ---------------------------------------------------------------------------------------------------------------- deployment configuration
@@ -312,7 +313,9 @@ export function createSolanaLendingService(input: { profile: SolanaLendingProfil
       // the last valid block height (never a separately read block height, which another, further-ahead node could answer). An unavailable, malformed or
       // wrong-cluster response, or an absence whose block is not available yet, proves nothing: WAIT and observe again.
       // (These waiting / inconclusive branches append only what changed: a stuck run's repeated checks never grow its journal.)
-      const decision = solanaLendingAbsenceDecision(observation, record.review.lastValidBlockHeight);
+      // MASTER-003 P03: and only while the RPC still serves the attempt's window (a node that pruned it answers "not there" too).
+      const decision = await provenSolanaDecision(input.rpc, solanaLendingAbsenceDecision(observation, record.review.lastValidBlockHeight),
+        { signature: attempt.signature, sinceSlot: record.review.simulationResult.slot, lastValidBlockHeight: record.review.lastValidBlockHeight });
       if (decision === 'WAIT') return settle(stored, { ...record, error: observation.reason === 'TRANSACTION_NOT_OBSERVED' ? `${X}_TRANSACTION_NOT_OBSERVED` : observation.reason });
       if (decision === 'EXPIRED') {
         let next: SolanaLendingRun = record;

@@ -23,6 +23,8 @@ export * from './supply.js';
 
 export * from './jupiter.js';
 export * from './kora.js';
+// MASTER-003 P03: the one rule that proves a Solana transaction never ran and never can.
+export { proveSolanaAbsence, type SolanaAbsence, type SolanaAbsenceQuery } from './solana-absence.js';
 export * from './solana-transfer.js';
 // KAN-20: pure reconciliation of one atomic Solana Batch Payment transaction.
 export * from './solana-batch-payment.js';

@@ -43,7 +43,7 @@ async function setup(owner: { lamports: bigint; USDC?: bigint; USDT?: bigint }, 
   const dir = await mkdtemp(join(tmpdir(), 'flofi-jupiter-kora-'));
   const fees = feeEnv(createMockedSolanaWallet().owner);
   let clock = Date.parse(options.platform ? '2026-12-10T12:00:00.000Z' : '2026-11-13T12:00:00.000Z');
-  const make = () => createJupiterService({ rpc: env.rpc, http: env.http, journalDir: dir, provenance: 'MOCKED', executionEnabled: true, now: () => clock, kora,
+  const make = (rpc: typeof env.rpc = env.rpc) => createJupiterService({ rpc, http: env.http, journalDir: dir, provenance: 'MOCKED', executionEnabled: true, now: () => clock, kora,
     feePlan: options.platform ? async wf => integratedFeePlan(fees, wf, { supported: true, now: clock }) : null });
   return { env, wallet, double, fees, service: make(), make, tick: (ms: number) => { clock += ms; } };
 }
@@ -271,6 +271,25 @@ describe('Jupiter swap with Pimlico Kora (MOCKED loopback, ADR-0010 §4)', () =>
     s.env.advance(review.lastValidBlockHeight - s.env.state.blockHeight + 1);
     await expect(s.service.observe(id)).resolves.toMatchObject({ verdict: 'NOT_EXECUTED', attempt: { state: 'NOT_FOUND' }, error: 'JUPITER_TRANSACTION_EXPIRED_NOT_EXECUTED' });
     expect(s.env.state.sent).toEqual([]);
+  });
+  it('MASTER-003 P03: a Kora swap whose answer was lost is never "not executed" while the node cannot show its window; found late, it is reconciled, never made again', async () => {
+    for (const ran of [true, false]) {
+      const s = await setup({ lamports: 0n, USDC: 100_000_000n }), wf = workflow('10', 'USDC', 'SOL'), { id, review, ownerSigned } = await signed(s, wf);
+      if (ran) s.double.state.loseAnswers = 2; else s.double.state.signMode = 'UNAVAILABLE';
+      await expect(s.service.submit(id, ownerSigned)).resolves.toMatchObject({ attempt: { state: 'SUBMISSION_RESULT_UNKNOWN', signature: null } });
+      const asked = s.double.state.signed.length;
+      s.env.advance(review.lastValidBlockHeight - s.env.state.blockHeight + 1);
+      for (const missing of ['getSignaturesForAddress', 'getBlock']) {
+        // The owner's history cannot be read, or is empty on a node that keeps no block from before the Review.
+        const node = s.make(async (method, params) => { if (method === missing && (method !== 'getBlock' || (params[0] as number) <= review.simulationResult.slot)) throw new Error('SOLANA_RPC_ERROR');
+          return missing === 'getBlock' && method === 'getSignaturesForAddress' ? [] : s.env.rpc(method, params); });
+        await expect(node.observe(id), missing).resolves.toMatchObject({ verdict: 'PENDING', error: 'JUPITER_TRANSACTION_NOT_OBSERVED', attempt: { state: 'SUBMISSION_RESULT_UNKNOWN' } });
+        await expect(node.begin(id, s.wallet.owner, wf), missing).rejects.toThrow('JUPITER_EXISTING_ATTEMPT_OBSERVE_ONLY');
+      }
+      await expect(s.service.observe(id)).resolves.toMatchObject(ran ? { verdict: 'RECONCILED' } : { verdict: 'NOT_EXECUTED', error: 'JUPITER_TRANSACTION_EXPIRED_NOT_EXECUTED' });
+      expect(s.double.state.signed).toHaveLength(asked);
+      if (!ran) { s.double.state.signMode = 'OK'; await expect(signed(s, wf)).resolves.toBeTruthy(); }
+    }
   });
   it('refuses an expired blockhash before Kora is called, and a Review the policy would no longer pick (SOL arrived)', async () => {
     const s = await setup({ lamports: 0n, USDC: 100_000_000n });

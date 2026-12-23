@@ -252,6 +252,14 @@ export const SOLANA_STEP_REFUSAL: Readonly<Record<string, string>> = Object.free
   SOLANA_STEP_EARLIER_REQUEST_UNPROVABLE: 'FloFi cannot prove from the chain that the earlier request of this step never ran, so it will not ask your wallet again. Check your wallet\'s activity, then end the workflow.',
   SOLANA_STEP_TRANSACTION_CHANGED: 'The prepared transaction is not exactly this step, so FloFi did not ask your wallet to sign it. Nothing was signed or sent.',
 });
+/** MASTER-003 (P03): the same for a Solana group another wallet signs (one step or several), and what is said once the steps that ran are recorded. */
+export const SOLANA_GROUP_REFUSAL: Readonly<Record<string, string>> = Object.freeze({
+  SOLANA_GROUP_EARLIER_REQUEST_LIVE: 'FloFi sent nothing. The request it prepared earlier can still land on Solana for a short time, so FloFi asks your wallet again only once it no longer can. Try again in a minute.',
+  SOLANA_GROUP_EARLIER_REQUEST_UNPROVEN: 'FloFi cannot check yet whether its earlier request ran on Solana, so it does not ask your wallet again. Try again in a minute.',
+  SOLANA_GROUP_EARLIER_REQUEST_LANDED: 'A transaction you signed for the earlier request ran on Solana outside FloFi, and FloFi could not record which step it completed, so it will not ask your wallet again. Check your wallet\'s activity, then end the workflow.',
+  SOLANA_GROUP_EARLIER_REQUEST_UNPROVABLE: 'FloFi cannot prove from the chain that its earlier request never ran, so it will not ask your wallet again. Check your wallet\'s activity, then end the workflow.',
+  SOLANA_GROUP_STEPS_COMPLETED: 'Your wallet already ran at least one of these steps on Solana. FloFi recorded what ran as completed and never asks for it again. Continue with any step that is left.',
+});
 /** BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P01): FloFi Wallet's own batch, refused before anything of it was sent. */
 export const OWN_BATCH_REFUSAL: Readonly<Record<string, string>> = Object.freeze({
   WALLET_BATCH_NONCE_PENDING: 'Your address has another transaction waiting on this network, so FloFi did not ask you to confirm this batch. Try again when that transaction is confirmed.',

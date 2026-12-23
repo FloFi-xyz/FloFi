@@ -7,6 +7,7 @@ import { AccountTelegram, forgetTelegramCodes, usePendingSignatures, AutomationI
 import { createTelegramLinkCode, unlinkTelegram } from '../app/automation-action';
 import { AutomationTokenPicker, TokenIdentity, TokenRouteNote, WatchTokens } from './automation-token-picker';
 import { WalletProof } from './wallet-proof';
+import { forgetPages, keepPage, recallPage } from '../state/page-memory';
 import type { CapabilityView, OverviewView } from '../automations/views';
 const f = vi.hoisted(() => ({ overview: vi.fn(), edit: vi.fn(), create: vi.fn(), history: vi.fn(), enabled: true, availability: null as null | { enabled: boolean; code: string | null } | Error,
   reads: [] as string[], signals: [] as (AbortSignal | undefined)[],
@@ -52,7 +53,7 @@ let host: HookHarness;
 let tab: EventTarget & { visibilityState: 'visible' | 'hidden' };
 let browser: EventTarget;
 beforeEach(() => {
-  vi.clearAllMocks(); forgetTelegramCodes(); f.privy = null; host = new HookHarness(); f.enabled = true; f.availability = null; f.reads = []; f.signals = []; f.asked.length = 0; f.live = { status: 'checking' };
+  vi.clearAllMocks(); forgetTelegramCodes(); forgetPages(); f.privy = null; host = new HookHarness(); f.enabled = true; f.availability = null; f.reads = []; f.signals = []; f.asked.length = 0; f.live = { status: 'checking' };
   tab = Object.assign(new EventTarget(), { visibilityState: 'visible' as const });
   browser = Object.assign(new EventTarget(), { location: { search: '' } });
   vi.spyOn(browser, 'addEventListener'); vi.spyOn(browser, 'removeEventListener');
@@ -333,6 +334,90 @@ describe('Automation management server authorization', () => {
     expect(text).toContain('Coming soon'); expect(text).toContain('Automations are not enabled on this deployment.');
     // The overview is read in the same parallel request, but a deployment without automations never shows it.
     expect(nodes(tree).filter(e => e.type === 'button' || e.type === 'form' || e.type === 'input')).toHaveLength(0); expect(text).not.toContain('Wallet session verified');
+  });
+  it('MASTER-003 P13: a later visit draws the overview this page last read while it reads again; another account, wallet or proof starts from nothing', async () => {
+    const proof = (proven: string | null, accountKey = 'did:a') => ({ proven, accountKey }) as NonNullable<Parameters<typeof AutomationsWorkspace>[0]['proof']>;
+    const visit = (wallet = owner, session = proof(owner.address)) => { host.unmount(); host = new HookHarness(); f.reads = []; const page = () => host.render(() => AutomationsWorkspace({ owner: wallet, proof: session })); return { page, first: textOf(page()) }; };
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, rules: [{ ...overview.rules[0], ruleId: 'r1', name: 'Read first', state: 'ACTIVE', kind: 'DAILY_WATCH', executionMode: 'CONFIRM_EACH_TIME', timezone: 'UTC', limits: {}, pending: 0 } as unknown as OverviewView['rules'][number]] } });
+    const opened = visit(); expect(opened.first).toContain('Loading automations…'); await flush(); expect(textOf(opened.page())).toContain('Wallet session verified');
+    // The same identity: no loading state, and one read of availability and overview still runs, whose answer replaces what is shown.
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, pending: [], rules: [{ ...overview.rules[0], ruleId: 'r2', name: 'Read again', state: 'ACTIVE', kind: 'DAILY_WATCH', executionMode: 'CONFIRM_EACH_TIME', timezone: 'UTC', limits: {}, pending: 0 } as unknown as OverviewView['rules'][number]] } });
+    const back = visit(); expect(back.first).not.toContain('Loading automations…'); expect(back.first).toContain('Wallet session verified'); expect(f.reads).toEqual(['all']);
+    await flush(); expect(nodes(back.page()).some(e => (e.props.rule as { name?: string } | undefined)?.name === 'Read again')).toBe(true);
+    // Another account, another wallet, a proof that is gone: nothing of the previous one, not even for the first frame.
+    for (const [wallet, session] of [[owner, proof(owner.address, 'did:b')], [other, proof(other.address)], [owner, proof(null)]] as const) {
+      const first = visit(wallet, session).first;
+      expect(first).toContain('Loading automations…'); expect(first).not.toContain('Read again'); expect(first).not.toContain('Wallet session verified');
+    }
+  });
+  it('MASTER-003 P13: nothing a visit only remembers is reviewed, changed or created before this visit read it again, a failed read included', async () => {
+    const proof = { proven: owner.address, accountKey: 'did:a' } as NonNullable<Parameters<typeof AutomationsWorkspace>[0]['proof']>;
+    const rule = { ...overview.rules[0], ruleId: 'r1', name: 'Mine', state: 'ACTIVE', kind: 'DAILY_WATCH', executionMode: 'CONFIRM_EACH_TIME', timezone: 'UTC', limits: {}, pending: 1 } as unknown as OverviewView['rules'][number];
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, rules: [rule], pending: [{ ...overview.pending[0], occurrenceId: 'o1', ruleId: 'r1' }] } });
+    const visit = () => { host.unmount(); host = new HookHarness(); return () => host.render(() => AutomationsWorkspace({ owner, proof })); };
+    const held = (tree: ReactNode) => nodes(tree).filter(e => typeof e.props.run === 'function').map(e => e.props.busy);
+    let page = visit(); page(); await flush(); let shown = held(page()); expect(shown.length).toBeGreaterThanOrEqual(3); expect(shown.every(busy => busy === false)).toBe(true);
+    page = visit(); shown = held(page()); expect(shown.length).toBeGreaterThanOrEqual(3); expect(shown.every(busy => busy === true)).toBe(true);
+    await flush(); expect(held(page()).every(busy => busy === false)).toBe(true);
+    // The read fails: the last one stays on screen with the existing error and its Retry, still held.
+    f.overview.mockResolvedValue({ ok: false, code: 'AUTOMATION_UNAVAILABLE' }); page = visit(); page(); await flush(); const tree = page();
+    expect(held(tree).every(busy => busy === true)).toBe(true); expect(nodes(tree).some(e => e.props.role === 'alert' && textOf(e).includes('Retry'))).toBe(true);
+    // And it is not kept for the visit after that one.
+    expect(textOf(visit()())).toContain('Loading automations…');
+  });
+  describe('MASTER-003 P13: a visit that only remembers', () => {
+    const proof = { proven: owner.address, accountKey: 'did:a' } as NonNullable<Parameters<typeof AutomationsWorkspace>[0]['proof']>;
+    const visit = () => { host.unmount(); host = new HookHarness(); return () => host.render(() => AutomationsWorkspace({ owner, proof })); };
+    const rule = { ...overview.rules[0], ruleId: 'r1', name: 'Mine', state: 'ACTIVE', kind: 'DAILY_WATCH', executionMode: 'CONFIRM_EACH_TIME', timezone: 'UTC', limits: {}, pending: 0 } as unknown as OverviewView['rules'][number];
+    const drawn = (tree: ReactNode) => nodes(tree).some(e => (e.props.rule as { name?: string } | undefined)?.name === 'Mine');
+    const button = (tree: ReactNode, label: string) => nodes(tree).filter(e => e.type === 'button' && textOf(e) === label);
+    const remember = async (rules = [rule]) => { forgetPages(); f.availability = null; f.overview.mockResolvedValue({ ok: true, value: { ...overview, rules } }); const page = visit(); page(); await flush(); page(); };
+    it('says that automations cannot be served now, with Retry, instead of leaving the last ones on screen without a word', async () => {
+      await remember(); f.availability = { enabled: false, code: 'AUTOMATION_STORE_UNAVAILABLE' };
+      const page = visit(); expect(drawn(page())).toBe(true); await flush(); const tree = page(), text = textOf(tree);
+      expect(text).toContain('Automations are temporarily unavailable. This is not a change to your automations.'); expect(drawn(tree)).toBe(false); expect(text).not.toContain('Wallet session verified');
+      f.availability = null; (button(tree, 'Retry')[0]!.props.onClick as () => void)(); expect(f.reads.at(-1)).toBe('all'); await flush(); expect(drawn(page())).toBe(true);
+      // Nor is it kept for the visit after that one.
+      f.availability = { enabled: false, code: 'AUTOMATION_UNAVAILABLE' }; const refused = visit(); refused(); await flush(); refused(); expect(textOf(visit()())).toContain('Loading automations…');
+    });
+    it('an access that was refused says so and leaves nothing private on screen, whichever read says it', async () => {
+      const refusals = [() => { f.availability = { enabled: false, code: 'BETA_ACCESS_REQUIRED' }; }, () => { f.availability = new Error('BETA_ACCESS_REQUIRED'); }, () => { f.overview.mockResolvedValue({ ok: false, code: 'BETA_ACCESS_REQUIRED' }); }];
+      for (const refuse of refusals) {
+        await remember(); refuse(); const page = visit(); expect(drawn(page())).toBe(true); await flush(); const tree = page(), text = textOf(tree);
+        expect(text).toContain('BETA_ACCESS_REQUIRED'); expect(drawn(tree)).toBe(false); expect(text).not.toContain('Wallet session verified');
+        f.availability = null; f.overview.mockReturnValue(new Promise(() => undefined)); expect(textOf(visit()())).toContain('Loading automations…');
+      }
+    });
+    it('says that there are no automations only once this visit read it; while it reads, or could not, it says that', async () => {
+      await remember([]); let answer = deferred<unknown>(); f.overview.mockReturnValue(answer.promise);
+      const page = visit(); let text = textOf(page()); expect(text).toContain('Create an automation'); expect(text).not.toContain('No automations yet'); expect(text).toContain('Loading automations…');
+      answer.resolve({ ok: true, value: { ...overview, rules: [] } }); await flush(); text = textOf(page()); expect(text).toContain('No automations yet. Choose a routine above.'); expect(text).not.toContain('Loading automations…');
+      answer = deferred(); f.overview.mockReturnValue(answer.promise); const failed = visit(); failed(); answer.resolve({ ok: false, code: 'AUTOMATION_UNAVAILABLE' }); await flush(); text = textOf(failed());
+      expect(text).not.toContain('No automations yet'); expect(text).toContain('Automations could not be loaded. Try again.');
+    });
+    it('what it draws is being read again, in the page’s own Refresh', async () => {
+      await remember(); const answer = deferred<unknown>(); f.overview.mockReturnValue(answer.promise);
+      const page = visit(); let tree = page(); expect(drawn(tree)).toBe(true); expect(button(tree, 'Refresh')).toHaveLength(0); expect(button(tree, 'Refreshing…')[0]?.props.disabled).toBe(true);
+      answer.resolve({ ok: true, value: { ...overview, rules: [rule] } }); await flush(); tree = page(); expect(button(tree, 'Refreshing…')).toHaveLength(0); expect(button(tree, 'Refresh')[0]?.props.disabled).toBe(false);
+    });
+    it('remembers nothing of before a change this page sent, whether or not its answer was seen', async () => {
+      await remember(); const page = visit(); page(); await flush(); const run = nodes(page()).find(e => (e.props.rule as { name?: string } | undefined)?.name === 'Mine')!.props.run as (work: () => Promise<{ ok: boolean }>) => Promise<boolean>;
+      void run(() => new Promise(() => undefined)); page(); expect(textOf(visit()())).toContain('Loading automations…');
+      // The read that follows a change is remembered.
+      await remember(); const done = visit(); done(); await flush(); const change = nodes(done()).find(e => (e.props.rule as { name?: string } | undefined)?.name === 'Mine')!.props.run as typeof run;
+      f.overview.mockResolvedValue({ ok: true, value: { ...overview, rules: [{ ...rule, name: 'After' }] } }); const sent = change(async () => ({ ok: true })); done(); await flush(); done(); await sent; done();
+      expect(nodes(visit()()).some(e => (e.props.rule as { name?: string } | undefined)?.name === 'After')).toBe(true);
+    });
+  });
+  it('MASTER-003 P13: what a visit remembered is dropped when the server refuses it, or no longer serves automations', async () => {
+    const proof = { proven: owner.address, accountKey: 'did:a' } as NonNullable<Parameters<typeof AutomationsWorkspace>[0]['proof']>;
+    const visit = () => { host.unmount(); host = new HookHarness(); return () => host.render(() => AutomationsWorkspace({ owner, proof })); };
+    let page = visit(); page(); await flush(); page();
+    f.enabled = false; page = visit(); page(); await flush(); let text = textOf(page());
+    expect(text).toContain('Coming soon'); expect(text).not.toContain('Wallet session verified');
+    f.enabled = true; page = visit(); expect(textOf(page())).toContain('Loading automations…'); await flush(); page();
+    f.overview.mockResolvedValue({ ok: false, code: 'WALLET_SESSION_REQUIRED' });
+    page = visit(); page(); await flush(); page(); page = visit(); text = textOf(page()); expect(text).toContain('Loading automations…');
   });
   it('reads availability and the overview in ONE request on open — no second overview when the wallet was already proven', async () => {
     const proof = { proven: owner.address } as NonNullable<Parameters<typeof AutomationsWorkspace>[0]['proof']>;
@@ -801,6 +886,12 @@ describe('P06: account-level Telegram in the Notifications section', () => {
       expect(surface(again)).toMatchObject({ state: 'linked', detail: null });
       expect(surface(second)).toMatchObject({ state: 'linked', detail: null });
       again.unmount(); second.unmount();
+    });
+
+    it('MASTER-003 P13: a link ended in My account drops what the Automations page remembers of it', async () => {
+      f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: telegram({ linked: true, holdsWallet: true }) } }); vi.mocked(unlinkTelegram).mockResolvedValueOnce({ ok: true, value: { unlinked: true, linked: false } });
+      const account = new HookHarness(), view = await settled(account); keepPage('automations', 'w', 'linked');
+      view.disconnect(); await flush(); await flush(); expect(recallPage('automations', 'w')).toBeNull(); account.unmount();
     });
 
     it('a surface that has not read the disconnect yet never drops the code another one just asked for', async () => {

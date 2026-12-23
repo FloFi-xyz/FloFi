@@ -42,6 +42,16 @@ describe('current-run ordered lifecycle projection', () => {
     expect(view.steps[0]?.operations).toMatchObject([{ title: 'Approve USDC', state: 'pending', approval: true, hash }, { title: 'Swap', state: 'waiting', hash: null }]);
     expect(view.steps[0]?.operations.every(op => op.fee === null)).toBe(true);
   });
+  it('MASTER-003 P06/P07: before the first request, an approval the Review bound is listed as the first of its two; nothing is invented after it, or without one', () => {
+    const planned = (quote: object, attempts: Parameters<typeof publicRun>[0] = []) => { const state = publicRun(attempts), run = (state as unknown as { run: { quote: object } }).run;
+      const view = project('public', { ...state, run: { ...run, quote: { ...run.quote, ...quote } } } as never);
+      return [view.started, view.steps[0]?.operations.map(op => [op.title, op.state])]; };
+    const both = [['Approve USDC', 'waiting'], ['Swap', 'waiting']];
+    expect(planned({ ownerReview: { step: 'approval', next: { transaction: { nonce: '0x1' } } } })).toEqual([false, both]); expect(planned({ networkFee: { requests: [{ step: 'approval' }, { step: 'swap' }] } })).toEqual([false, both]);
+    for (const quote of [{}, { ownerReview: { step: 'swap' } }, { networkFee: { requests: [{ step: 'swap' }] } }]) expect(planned(quote)).toEqual([false, [['Swap', 'waiting']]]);
+    // An allowance that sufficed after all: the approval was never asked for, so the run can still complete.
+    expect(planned({ networkFee: { requests: [{ step: 'approval' }, { step: 'swap' }] } }, [{ step: 'swap', state: 'CONFIRMED', txHash: hash }])).toEqual([true, [['Swap', 'confirmed']]]);
+  });
   it('confirms the workflow only after the business transaction is confirmed and formats actual receipt cost', () => {
     const view = project('public', publicRun([{ step: 'approval', state: 'CONFIRMED', txHash: hash, receipt: null }, { step: 'swap', state: 'CONFIRMED', txHash: hash, receipt: { gasCostWei: '123000000000000' } }]));
     expect(view).toMatchObject({ completed: 1, state: 'complete' }); expect(view.steps[0]?.operations[1]?.fee).toBe('0.000123 ETH');

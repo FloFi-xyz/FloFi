@@ -10,14 +10,19 @@
  * This module is imported by the wallet origin's pages: it must stay free of the workflow engine (no Ajv, no eval).
  */
 import type { WalletEcosystem } from '../wallet/wallet-registry';
-import { parseSigningContext, signingHeaderValue, type SigningContext } from '../wallet/flofi-signing';
+import { parseSignedAuthorization, parseSigningContext, signingHeaderValue, type EvmSignedAuthorization, type SigningContext } from '../wallet/flofi-signing';
 
 export const WALLET_PROTOCOL = 'flofi-wallet/1';
 /** Solana mainnet only: a Devnet or Testnet request is not a FloFi Wallet request at all. */
 export type SolanaWalletChain = 'solana:mainnet';
 /** A fully populated EIP-1559 transaction, as hex quantities (FloFi Wallet signs exactly these fields). */
 export type EvmTransaction = { readonly from: string; readonly to: string; readonly value: string; readonly data: string; readonly chainId: string;
-  readonly nonce: string; readonly gas: string; readonly maxFeePerGas: string; readonly maxPriorityFeePerGas: string };
+  readonly nonce: string; readonly gas: string; readonly maxFeePerGas: string; readonly maxPriorityFeePerGas: string;
+  /**
+   * MASTER-003 (P02): the owner's signed EIP-7702 authorization, on the transaction's own chain: the transaction is then type 4 and carries exactly this
+   * one. Only the first batch of a FloFi Wallet address has it (`user-funded/own-batch.ts`); FloFi's server gate refuses it for anything else.
+   */
+  readonly authorization?: EvmSignedAuthorization };
 /**
  * The FloFi attempt a transaction request belongs to (spec decision 2): FloFi Wallet asks its own server for that run's prepared attempt
  * and reviewed summary before it offers Sign, and its relay requires the same binding. A transaction request without one is refused.
@@ -88,12 +93,13 @@ function withBinding(r: Record<string, unknown>, keys: readonly string[]): { ok:
 export function parseEvmTransaction(value: unknown): EvmTransaction | null {
   const tx = record(value);
   const keys = ['from', 'to', 'value', 'data', 'chainId', 'nonce', 'gas', 'maxFeePerGas', 'maxPriorityFeePerGas'] as const;
-  if (!tx || !exactKeys(tx, keys)) return null;
+  const authorization = tx && 'authorization' in tx ? parseSignedAuthorization(tx.authorization) : undefined;
+  if (!tx || authorization === null || !exactKeys(tx, authorization ? [...keys, 'authorization'] : keys)) return null;
   const lower = Object.fromEntries(keys.map(key => [key, typeof tx[key] === 'string' ? (tx[key] as string).toLowerCase() : null])) as Record<typeof keys[number], string | null>;
   if (!lower.from || !EVM_ADDRESS.test(lower.from) || !lower.to || !EVM_ADDRESS.test(lower.to) || !lower.data || !DATA.test(lower.data)) return null;
   for (const key of ['value', 'chainId', 'nonce', 'gas', 'maxFeePerGas', 'maxPriorityFeePerGas'] as const) if (!lower[key] || !QUANTITY.test(lower[key]!)) return null;
   if (BigInt(lower.maxPriorityFeePerGas!) > BigInt(lower.maxFeePerGas!) || BigInt(lower.gas!) === 0n || BigInt(lower.chainId!) === 0n) return null;
-  return lower as EvmTransaction;
+  return { ...lower as EvmTransaction, ...authorization ? { authorization } : {} };
 }
 const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/, TYPE = /^[A-Za-z_$][A-Za-z0-9_$]{0,63}(\[[0-9]{0,3}\])*$/;
 const DOMAIN_KEYS = ['name', 'version', 'chainId', 'verifyingContract', 'salt'];

@@ -12,6 +12,7 @@ import {
   connectWallet, injectedProvider, requestExactTransaction, verifyReviewedPayload, type Verified, type WalletConnection,
 } from '../wallet/eip1193';
 import { useWorkflow } from './workflow-store';
+import { useLocalRehearsal } from './product-bootstrap';
 
 /**
  * Local-fork Mode A view state, kept apart from the BUILD-003B mocked chain and the BUILD-003C
@@ -79,7 +80,9 @@ export function ModeAProvider({ children }: { children: ReactNode }) {
     action().catch(cause => setError(codeOf(cause))).finally(() => { busyRef.current = false; setBusy(null); });
   }, []);
 
+  const offered = useLocalRehearsal('modeA');
   useEffect(() => {
+    if (!offered) { setInfo({ available: false, reason: 'MODE_A_OFF' }); return; }
     let cancelled = false;
     (async () => {
       try {
@@ -104,7 +107,7 @@ export function ModeAProvider({ children }: { children: ReactNode }) {
       } catch (cause) { if (!cancelled) setInfoError(codeOf(cause)); }
     })();
     return () => { cancelled = true; };
-  }, [verifyAll]);
+  }, [verifyAll, offered]);
 
   const simulate = useCallback(() => guarded('Simulating on the local fork', async () => {
     const workflow = workflowRef.current;

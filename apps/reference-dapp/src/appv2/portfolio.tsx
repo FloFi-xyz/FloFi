@@ -3,8 +3,10 @@
 import { lazy, Suspense, useEffect, useId, useMemo, useState } from 'react';
 import { COINGECKO_API_URL } from '../domain/market-overview';
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
+import { keepPage, recallPage } from '../state/page-memory';
 import { useProductBootstrap } from '../state/product-bootstrap';
 import { useLocale } from '../i18n/locale';
+import { useFloFiPrivy } from '../accounts/privy-context';
 import type { ShellView } from '../components/app-shell';
 import type { DashboardOverview } from '../components/dashboard/dashboard-view';
 import { PositionResults, read as readPositions } from '../components/dashboard/defi-positions';
@@ -39,9 +41,11 @@ import styles from './page.module.css';
 type Wallets = NonNullable<ShellView['portfolio']>;
 type Language = 'EN' | 'PT';
 
+/** The positions the DeFi section last showed for its wallet (`page-memory.ts`), drawn on the next visit while it is scanned again. */
+type KeptPositions = { readonly wallets: readonly PositionWallet[]; readonly wallet: string; readonly scans: readonly PositionScan[] };
 type Scans = { readonly wallets: readonly PositionWallet[] | null; readonly selected: PositionWallet | null; readonly scans: readonly PositionScan[] | null; readonly loading: boolean };
 /** The wallets FloFi can scan and the scans of one of them: the existing reads, re-asked when a wallet proof changes or on Refresh. */
-function usePositions(evm: string | null, solana: string | null, chosen: string | null) {
+export function usePositions(evm: string | null, solana: string | null, chosen: string | null) {
   const [version, setVersion] = useState({ proof: 0, refresh: 0 });
   useEffect(() => {
     const changed = () => setVersion(value => ({ ...value, proof: value.proof + 1 }));
@@ -50,9 +54,19 @@ function usePositions(evm: string | null, solana: string | null, chosen: string 
     return () => { stop(); window.removeEventListener(WALLET_PROOF_CHANGED, changed); };
   }, []);
   // Wait for connector restoration before starting a scan. Discard both reads on wallet or session changes.
-  const { conversationScope } = useProductBootstrap();
-  const scope = evm || solana ? JSON.stringify([conversationScope, evm?.toLowerCase(), solana, version.proof]) : null, key = scope && `${scope}|${version.refresh}`;
-  const [directory, setDirectory] = useState<{ readonly key: string; readonly scope: string; readonly wallets: readonly PositionWallet[] | null } | null>(null);
+  const { conversationScope } = useProductBootstrap(), privy = useFloFiPrivy();
+  // MASTER-003 P13: the FloFi account this page sees signed in (undefined while Privy restores it). The bootstrap's scope is the document's: only this one follows a
+  // sign-in or a sign-out made in another tab, which starts from nothing as another wallet does. The first one known is adopted without a second scan.
+  const user = privy && !privy.ready ? undefined : privy?.userId ?? null;
+  const [seen, setSeen] = useState({ user, changes: 0 });
+  const changes = user === undefined || user === seen.user || seen.user === undefined ? seen.changes : seen.changes + 1;
+  if (user !== undefined && user !== seen.user) setSeen({ user, changes });
+  const scope = evm || solana ? JSON.stringify([conversationScope, changes, evm?.toLowerCase(), solana, version.proof]) : null, key = scope && `${scope}|${version.refresh}`;
+  // MASTER-003 P13: the scan of a wallet stays on screen while that same wallet is scanned again (Refresh, or the next visit to this page). Another wallet or session, a
+  // wallet proof and an execution that settled (it may have changed a position: `revalidatePortfolio`) still start from nothing.
+  const identity = user !== undefined && (evm || solana) ? JSON.stringify([conversationScope, user, evm?.toLowerCase(), solana]) : null;
+  const [kept] = useState(() => recallPage<KeptPositions>('positions', identity));
+  const [directory, setDirectory] = useState<{ readonly key: string; readonly scope: string; readonly wallets: readonly PositionWallet[] | null } | null>(kept && scope ? { key: '', scope, wallets: kept.wallets } : null);
   useEffect(() => {
     if (!scope || !key) return;
     const controller = new AbortController();
@@ -67,18 +81,24 @@ function usePositions(evm: string | null, solana: string | null, chosen: string 
   const selected = wallets?.find(wallet => positionsWalletKey(wallet) === chosen)
     ?? wallets?.find(wallet => wallet.address === evm?.toLowerCase() || wallet.address === solana) ?? (wallets?.length === 1 ? wallets[0]! : null) ?? null;
   const scanKey = selected ? `${key}|${positionsWalletKey(selected)}` : null;
-  const [scanned, setScanned] = useState<{ readonly key: string; readonly scans: readonly PositionScan[] | null } | null>(null);
+  const [scanned, setScanned] = useState<{ readonly key: string; readonly scope: string; readonly wallet: string; readonly scans: readonly PositionScan[] | null } | null>(kept && scope ? { key: '', scope, ...kept } : null);
   useEffect(() => {
-    if (!selected || !scanKey) return;
-    const controller = new AbortController();
+    if (!selected || !scanKey || !scope) return;
+    const controller = new AbortController(), wallet = positionsWalletKey(selected);
     void readPositions<readonly PositionScan[]>(controller.signal, selected).then(
-      scans => { if (!controller.signal.aborted) setScanned({ key: scanKey, scans }); },
-      () => { if (!controller.signal.aborted) setScanned({ key: scanKey, scans: null }); });
+      scans => { if (!controller.signal.aborted) setScanned({ key: scanKey, scope, wallet, scans }); },
+      () => { if (!controller.signal.aborted) setScanned({ key: scanKey, scope, wallet, scans: null }); });
     return () => controller.abort();
   // `selected` is identified by `scanKey`.
   }, [scanKey]);
   const current = scanKey && scanned?.key === scanKey ? scanned : null;
-  const state: Scans = { wallets: wallets ?? null, selected, scans: current?.scans ?? null, loading: wallets === undefined || Boolean(selected && !current) };
+  // Only positions already found stay behind a new scan: "none found" is said by a finished scan, never by the last one.
+  const last = !current && selected && scanned?.scope === scope && scanned.wallet === positionsWalletKey(selected) ? scanned.scans : null;
+  const behind = last?.some(scan => scan.positions.length > 0) ? last : null;
+  useEffect(() => {
+    if (current?.scans && wallets && selected) keepPage<KeptPositions>('positions', identity, { wallets, wallet: positionsWalletKey(selected), scans: current.scans });
+  }, [identity, current]);
+  const state: Scans = { wallets: wallets ?? null, selected, scans: current ? current.scans : behind, loading: wallets === undefined || Boolean(selected && !current) };
   return { ...state, unavailable: wallets === null || Boolean(current && current.scans === null), refresh: () => setVersion(value => ({ ...value, refresh: value.refresh + 1 })) };
 }
 
@@ -182,7 +202,11 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
   // state, so "Needs you" (above them) arrives with them instead of pushing balances already drawn down. A revisit draws the remembered
   // history at once (no wait); a read that has not answered within HISTORY_WAIT_MS stops holding them back (it never delays them further).
   const [historyWaited, setHistoryWaited] = useState(false);
-  const historyPending = connected && overview.loading && !historyWaited;
+  // MASTER-003 P13: a wallet whose history already answered in this visit has nothing new to push the balances down with (a listed history is drawn at once, any other
+  // answer draws nothing), so coming back draws the balances already known at once. A wallet proof forgets it: the next answer may list records.
+  const identity = connected ? JSON.stringify([evm?.toLowerCase() ?? null, solana]) : null;
+  const historyPending = connected && overview.loading && !historyWaited && recallPage<true>('history-wait', identity, Infinity) !== true;
+  useEffect(() => { if (identity && !overview.loading) keepPage('history-wait', identity, true); }, [identity, overview.loading]);
   useEffect(() => {
     if (!historyPending) return;
     const timer = setTimeout(() => setHistoryWaited(true), HISTORY_WAIT_MS);
@@ -310,11 +334,13 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
                 value={positions.selected ? positionsWalletKey(positions.selected) : ''} onChange={setChosen}
                 options={[...positions.selected ? [] : [{ value: '', label: tr('Select a wallet') }], ...positions.wallets!.map(item => ({ value: positionsWalletKey(item),
                   label: `${item.namespace === 'solana' ? 'Solana' : 'EVM'} · ${shortAddress(item.address)}`, title: item.address }))]}/></span>}
-              {/* Kept in place while a chosen wallet is scanned, so the selector does not move under the pointer. */}
-              {(positions.selected || positions.unavailable) && <button type="button" className={styles.outline} disabled={positions.loading} onClick={positions.refresh}>{tr(positions.unavailable ? 'Retry' : 'Refresh')}</button>}
+              {/* Kept in place while a chosen wallet is scanned, so the selector does not move under the pointer: beside it, the button is always as wide as its longest word. */}
+              {(positions.selected || positions.unavailable) && <button type="button" className={`${styles.outline}${(positions.wallets?.length ?? 0) > 1 ? ` ${styles.steady}` : ''}`} disabled={positions.loading} onClick={positions.refresh}>
+                <span>{tr(positions.unavailable ? 'Retry' : positions.loading && positions.scans ? 'Refreshing…' : 'Refresh')}</span>
+                {(positions.wallets?.length ?? 0) > 1 && <span aria-hidden="true">{tr('Refreshing…')}</span>}</button>}
             </div>
           </div>
-          {positions.loading ? <p className={styles.state} role="status">{tr(positions.wallets ? 'Scanning DeFi positions…' : 'Checking wallets for DeFi positions…')}</p>
+          {positions.loading && !positions.scans ? <p className={styles.state} role="status">{tr(positions.wallets ? 'Scanning DeFi positions…' : 'Checking wallets for DeFi positions…')}</p>
             : positions.wallets === null ? <p className={styles.state} role="alert">{tr('Wallets are temporarily unavailable.')}</p>
             : !positions.wallets.length ? <p className={styles.state} role="status">{tr('Verify or link this wallet to scan its DeFi positions.')}</p>
             : !positions.selected ? null

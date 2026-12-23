@@ -19,7 +19,7 @@ vi.mock('../wallet/evm-discovery', () => {
   } };
   return { chosenEvmProvider: () => provider, injected: () => provider, evmWalletIdentity: () => ({ key: 'flofi' }), isFloFiWalletKey: () => true };
 });
-const { askCircleFirst, circleConsentOffer, circlePaidGroup, floFiWalletCircleGroup } = await import('./flofi-wallet-circle-flow');
+const { agreedOwnBatch, askCircleFirst, circleConsentOffer, circlePaidGroup, floFiWalletCircleGroup } = await import('./flofi-wallet-circle-flow');
 const { signCirclePaidGroup } = await import('./user-funded-browser');
 const { createTestWallet } = await import('../../../../packages/reference-reconciler/test/test-wallet.ts');
 
@@ -162,5 +162,26 @@ describe('P05: a FloFi Wallet Batch Payment asks on the same card, said as a pay
     // The owner-step group's own card is unchanged, and another wallet's Circle-paid operation still has none.
     expect(circleConsentOffer(stage(facts()))).toEqual({ chainId: 8453, upgrade: true, maxFee: '420000' });
     expect(circleConsentOffer(stage(facts({ plannedStrategy: 'EVM_USER_OPERATION' })))).toBeNull();
+  });
+});
+
+describe('MASTER-003 P02: the first batch of an address is asked about on the same card', () => {
+  const self = { accountKind: 'SIMPLE_7702_V0_8', delegate: erc4337.SIMPLE_7702_ACCOUNT_V0_8, nonce: '7', gas: '200000', maxFeePerGas: '2', maxPriorityFeePerGas: '1', preparationId: 'a'.repeat(32), upgrade: { chainId: 8453, nonce: '8' } };
+  const batch = (upgrade: object | undefined = self.upgrade, more: object = {}) => ({ kind: 'EVM_WALLET_BATCH', chainId: 8453, request: {}, fee: { maxCost: '400000' }, self: { ...self, upgrade, ...more } }), agreed = { ...self.upgrade, consentedAt: '2026-12-23T12:00:00.000Z' };
+  it('one transaction, its maximum in ETH; an address that is a smart account already, or one that agreed, is not asked', () => {
+    expect(circleConsentOffer(batch())).toEqual({ chainId: 8453, upgrade: true, maxFee: '400000', payment: true, eth: true, transaction: true, preparationId: 'a'.repeat(32) });
+    // Where the network adds a fee FloFi cannot fix, the figure is a ceiling at today's prices and the estimate goes beside it.
+    expect(circleConsentOffer({ ...batch(), fee: { maxCost: '430000', estimated: true, estimatedGas: '150000', maxFeePerGas: '2', l1FeeUpperBound: '30000' } })).toMatchObject({ maxFee: '430000', about: '180000' });
+    expect(circleConsentOffer(batch(agreed))).toBeNull(); expect(circleConsentOffer({ ...batch(), self: { ...self, upgrade: undefined } })).toBeNull();
+  });
+  it('the answer is recorded on the preparation the card showed before anything is signed; "Not now" records nothing', async () => {
+    const record = vi.fn(async () => ({ ok: true as const, value: { prepared: batch(agreed) } })), consent = vi.fn(async () => true);
+    expect(await agreedOwnBatch(batch(), consent, record)).toEqual({ ok: true, value: batch(agreed) }); expect(record).toHaveBeenCalledWith('a'.repeat(32));
+    record.mockClear(); expect(await agreedOwnBatch(batch(), async () => false, record)).toBeNull(); expect(record).not.toHaveBeenCalled();
+    consent.mockClear(); const plain = { ...batch(), self: { ...self, upgrade: undefined } }; expect(await agreedOwnBatch(plain, consent, record)).toEqual({ ok: true, value: plain }); expect(consent).not.toHaveBeenCalled(); expect(record).not.toHaveBeenCalled();
+    // Another preparation, or one without the consent, is read again first; the server's refusal is kept.
+    for (const prepared of [batch(agreed, { preparationId: 'b'.repeat(32) }), batch()]) expect(await agreedOwnBatch(batch(), consent, async () => ({ ok: true, value: { prepared } }))).toEqual({ ok: false, code: 'CIRCLE_CONSENT_OUTDATED' });
+    expect(await agreedOwnBatch(batch(), consent, async () => ({ ok: false, code: 'CIRCLE_CONSENT_OUTDATED' }))).toEqual({ ok: false, code: 'CIRCLE_CONSENT_OUTDATED' });
+    expect(wallet.log).toEqual([]);
   });
 });

@@ -51,6 +51,63 @@ describe('review UX8: cancelling an unrelayed Circle-paid operation needs ETH, s
   });
 });
 
+describe('MASTER-003 P03: a Solana group stopped because an earlier request of it ran, or may have run, outside FloFi, on /approve', () => {
+  it('never says that nothing ran, halted or ended: its steps may have executed, and the owner is told to look first (EN/PT)', () => {
+    for (const code of ['SOLANA_GROUP_EARLIER_REQUEST_UNPROVABLE', 'SOLANA_GROUP_EARLIER_REQUEST_LANDED']) for (const [state, groupState] of [['HALTED', 'BLOCKED'], ['CANCELLED', 'SKIPPED']] as const) {
+      const stopped = (mayHaveExecuted: boolean): WorkflowRunClaim => {
+        const c = claim(signedOperation({ chain: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', strategy: 'SOLANA_SIGN_ALL', signing: 'WHEN_DUE', state: groupState, code, signed: false, ...mayHaveExecuted ? { mayHaveExecuted: true as const } : {} }));
+        const steps = [0, 1].map(index => ({ index, action: 'transfer', state: groupState, code, outcome: null })) as unknown as WorkflowRunClaim['run']['steps'];
+        return { ...c, run: { ...c.run, state, code, steps, halted: state === 'HALTED' ? 'STOPPED' : null } };
+      };
+      const html = render(stopped(true)), plain = render(stopped(false));
+      expect(html.split('Its batch may have executed before it expired').length - 1, `${code} ${state}`).toBe(3); expect(html).toContain('it may have executed before it expired. Check your wallet');
+      expect(html).not.toMatch(/Stopped before any step completed|Stopped before submission|Not run</);
+      expect(plain).not.toContain('may have executed'); expect(render(stopped(true), 'PT')).toContain('pode ter sido executado');
+    }
+  });
+});
+
+describe('MASTER-003 P08: a Circle-paid operation the network never included, on /approve', () => {
+  const ended = (patch: Partial<Group> = {}, run: Partial<WorkflowRunClaim['run']> = {}): WorkflowRunClaim => {
+    const c = claim(signedOperation({ signing: 'WHEN_DUE', state: 'FAILED', code: 'CIRCLE_OPERATION_NOT_INCLUDED', gasPayment: circle, ...patch }));
+    return { ...c, run: { ...c.run, state: 'FAILED', code: 'CIRCLE_OPERATION_NOT_INCLUDED', ...run } };
+  };
+  const note = (c: WorkflowRunClaim, language: Language = 'EN') => /id="revoke-note-0">([^<]*)</.exec(render(c, language))?.[1] ?? null;
+  const upgrade = { ...circle, signatures: 3 as const, upgrade: { delegate: '0x' + '7'.repeat(40), chainId: 8453, consented: true } };
+  it('says once that it did not run, what it could still charge, and how to cancel it, paid in ETH (EN/PT)', () => {
+    const html = render(ended());
+    expect(note(ended())).toBe('The network did not include Steps 1–2: that request did not run and can no longer run. Its network fee could still be charged in USDC until you cancel it with one transaction from your own wallet.');
+    expect(note(ended(), 'PT')).toBe('A rede não incluiu Etapas 1–2: esse pedido não foi executado e não pode mais ser. A taxa de rede dele ainda pode ser cobrada em USDC até você cancelá-lo com uma transação da sua própria carteira.');
+    expect(html).toContain('Cancel the signed operation for Steps 1–2 in my wallet'); expect(html).toContain('id="revoke-fee-0"');
+    expect(html.match(/did not include/g)).toHaveLength(1);
+    expect(html).not.toMatch(/did not relay|[Nn]othing was (?:sent|charged)|no network fee/);
+  });
+  it('an upgrade that travels with it is said too; a run stopped there can be ended, and an ended one still offers the cancellation', () => {
+    expect(note(ended({ gasPayment: upgrade }))).toMatch(/Your address could still be upgraded, and its network fee charged in USDC, until you cancel it/);
+    expect(note(ended({ gasPayment: upgrade }), 'PT')).toMatch(/O seu endereço ainda pode ser atualizado, e a taxa de rede cobrada em USDC, até você cancelá-lo/);
+    expect(render(ended({}, { state: 'HALTED', halted: 'PARTIAL', nextAction: 'OWNER_DECIDES' }))).toContain('End workflow');
+    expect(note(ended({}, { state: 'CANCELLED', code: 'OWNER_CANCELLED' }))).toMatch(/could still be charged in USDC/);
+  });
+  it('once it is included after its group closed, or cancelled by its owner, that is said and no cancellation is asked (EN/PT)', () => {
+    const late = { code: 'CIRCLE_OPERATION_INCLUDED_LATE', submissions: [{ chain: 'eip155:8453', hash: '0x' + '8'.repeat(64), explorerUrl: null }],
+      gasPaid: { amount: '1', unit: 'wei', payer: '0x' + '1'.repeat(40), paidInToken: { symbol: 'USDC', decimals: 6, amount: '594000' } } };
+    const en = render(ended(late, { code: late.code }));
+    expect(en).toContain('Its network fee was charged in USDC.'); expect(en).toContain('Network fee paid: 0.594 USDC'); expect(en).toContain('0x8888');
+    expect(render(ended({ ...late, gasPayment: upgrade }, { code: late.code }), 'PT')).toContain('O seu endereço foi atualizado e a taxa de rede foi cobrada em USDC.');
+    const cancelled = render(ended({ code: 'CIRCLE_OPERATION_CANCELLED' }, { code: 'CIRCLE_OPERATION_CANCELLED' }));
+    expect(cancelled).toContain('You cancelled it, so its network fee can no longer be charged.');
+    // Its number is used, too long ago to find by which of the two: both are named, and there is nothing left to cancel either way.
+    const used = render(ended({ code: 'CIRCLE_OPERATION_NUMBER_USED' }, { code: 'CIRCLE_OPERATION_NUMBER_USED' }));
+    expect(used).toContain('either you cancelled it, or the network included it and charged its network fee in USDC: FloFi could not find which.');
+    expect(render(ended({ code: 'CIRCLE_OPERATION_NUMBER_USED', gasPayment: upgrade }), 'PT')).toContain('atualizou o seu endereço e cobrou a taxa de rede dele em USDC');
+    for (const html of [en, cancelled, used]) { expect(html).not.toContain('revoke-note-0'); expect(html).not.toContain('Cancel the signed operation'); expect(html).not.toMatch(/still (?:includes|be charged)/); }
+  });
+  it('one that was included after all spent its nonce: nothing is left to cancel', () => {
+    const html = render(ended({ code: 'USER_OPERATION_REVERTED', submissions: [{ chain: 'eip155:8453', hash: '0x' + '8'.repeat(64), explorerUrl: null }] }, { code: 'USER_OPERATION_REVERTED' }));
+    expect(html).not.toContain('revoke-note-0'); expect(html).not.toContain('did not include');
+  });
+});
+
 describe('review B1/LQ1: /approve names a later step that needs the native coin, before anything is signed', () => {
   const nativeLater = [{ chain: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', network: 'Solana', symbol: 'SOL' as const, after: 0, steps: [{ index: 1, action: 'add_liquidity' }] }];
   const pending = (patch: Partial<WorkflowRunClaim['run']> = {}): WorkflowRunClaim => {

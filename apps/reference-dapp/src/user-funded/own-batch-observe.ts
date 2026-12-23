@@ -58,6 +58,23 @@ async function indexesSince(rpc: ChainTransport['rpc'], from: bigint, batch: str
   return false;
 }
 
+/**
+ * MASTER-003 (P02): whether an own batch FloFi never recorded as sent can never run any more, whoever holds its signed bytes: ONE provider's own safe head is past
+ * its calls' on-chain deadline (with the margin), and the address's number is still unused in the state of that block and at the latest head (the first proof
+ * of NEVER_RAN above). Anything earlier, unread or contradictory: false.
+ */
+export async function ownBatchNeverRuns(t: ChainTransport, group: EvmGroupCalls, facts: OwnBatchFacts): Promise<boolean> {
+  const owner = group.owner.toLowerCase(), deadline = callsDeadlineOf(group), mine = BigInt(facts.nonce);
+  if (deadline === null) return false;
+  const verify = async (rpc: ChainTransport['rpc']): Promise<boolean> => {
+    const head = await rpc('eth_getBlockByNumber', ['safe', false]) as { number?: unknown; timestamp?: unknown } | null, at = number(head?.number), clock = number(head?.timestamp);
+    if (at === null || clock === null || clock <= deadline + OWN_BATCH_DEADLINE_MARGIN_S) return false;
+    const [settled, latest] = await Promise.all([rpc('eth_getTransactionCount', [owner, '0x' + at.toString(16)]), rpc('eth_getTransactionCount', [owner, 'latest'])]);
+    return number(settled) === mine && number(latest) === mine;
+  };
+  try { return await (t.withReadProvider ? t.withReadProvider('own-batch', verify) : verify(t.rpc)); } catch { return false; }
+}
+
 /** `fromBlock`: the chain's head when the batch was prepared (`prepared.fromBlock`); unknown: another transaction using its number is never concluded. */
 export async function observeOwnBatch(t: ChainTransport, group: EvmGroupCalls, facts: OwnBatchFacts, request: eip5792.SendCallsRequest, hash: string,
   fromBlock: string | null): Promise<OwnBatchObservation> {

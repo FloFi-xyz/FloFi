@@ -196,18 +196,21 @@ export function createMockedSolanaJupiter(options: MockedJupiterOptions = {}) {
         return value([...s.tokens].filter(([, token]) => token.owner === params[0] && (filter.mint ? token.mint === filter.mint : filter.programId === P.token))
           .map(([pubkey]) => ({ pubkey, account: accountValue(s, pubkey) }))); }
       case 'getLatestBlockhash': { const hash = blockhash(state.blockHeight); issued.set(hash, state.blockHeight + 150); return value({ blockhash: hash, lastValidBlockHeight: state.blockHeight + 150 }); }
+      case 'getSlot': return state.slot;
       case 'getBlockHeight': return state.blockHeight;
       case 'getBlock': {
-        // Only a slot that holds a landed transaction is a block here (a skipped slot is an RPC error, as on a real node).
-        const t = [...state.transactions.values()].find(x => x.slot === Number(params[0]));
-        if (!t) throw Object.assign(new Error('Slot was skipped, or missing in long-term storage'), { rpc: -32007 });
-        return { blockHeight: t.height, blockTime: 1_790_870_000 + t.slot % 1000, parentSlot: t.slot - 1, blockhash: t.signature.slice(0, 44), previousBlockhash: t.signature.slice(0, 44) };
+        // Instant finality: every slot up to the current one has a block (its height from a landed transaction, else counted back from the tip). A later
+        // slot is an RPC error, as on a real node.
+        const slot = Number(params[0]), t = [...state.transactions.values()].find(x => x.slot === slot), height = t?.height ?? state.blockHeight - (state.slot - slot);
+        if (!Number.isSafeInteger(slot) || slot > state.slot || height < 0) throw Object.assign(new Error('Slot was skipped, or missing in long-term storage'), { rpc: -32007 });
+        return { blockHeight: height, blockTime: 1_790_870_000 + slot % 1000, parentSlot: slot - 1, blockhash: blockhash(height), previousBlockhash: blockhash(Math.max(0, height - 1)) };
       }
       case 'getMinimumBalanceForRentExemption': return Number(params[0]) === 165 ? Number(RENT) : (128 + Number(params[0])) * 6_960;
       case 'getSignaturesForAddress': {
         // Newest first, like the RPC: every landed transaction that names the address (ADR-0010 recovery of a lost Kora answer), paged like the
         // RPC: `before` starts after that signature, `until` stops before it.
-        const config = (params[1] ?? {}) as { limit?: number; before?: string; until?: string };
+        const config = (params[1] ?? {}) as { limit?: number; before?: string; until?: string; minContextSlot?: number };
+        if (config.minContextSlot !== undefined && config.minContextSlot > state.slot) throw Object.assign(new Error('Minimum context slot has not been reached'), { rpc: -32016 });
         const limit = Math.min(1_000, Number(config.limit ?? 1_000));
         let listed = [...state.transactions.values()].filter(t => t.keys.includes(params[0] as string)).reverse();
         if (config.before) { const at = listed.findIndex(t => t.signature === config.before); listed = at < 0 ? [] : listed.slice(at + 1); }

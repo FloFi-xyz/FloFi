@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { randomBytes } from 'node:crypto';
 import { assertExecutionEnabled } from './execution-guard.ts';
+import { provenSolanaDecision } from './solana-landing.ts';
 import { isAbsolute } from 'node:path';
 import { validateAuthoringWorkflow, createBaseSepoliaReviewContext } from '@defi-workflow-engine/reference-linter';
 import { ORCA_LIQUIDITY_OPERATIONS, ORCA_WHIRLPOOLS_DEVNET_LIQUIDITY, assertOrcaLiquidityReview, inspectOrcaPosition, orcaLiquidityIntentProfile, readOrcaLiquidityPrice, simulateOrcaLiquidity,
@@ -303,10 +304,11 @@ export function createOrcaLiquidityService(input: { rpc: SolanaRpc; journalDir?:
         return save({ ...record, ...orcaLiquidityTransition(record, 'CANCELLED'), authorization: null, notSubmitted: true, walletDiagnostic: diagnostic, error: diagnostic.code });
       }
       if (attempt.state === 'CANCELLED') return record;
-      // Height before status: if finalized height is past validity and the signature is still unknown, it can never land.
+      // Past this height an unseen transaction may have expired: MASTER-003 P03, only the chain's proof then says so (`provenSolanaDecision`).
       const finalizedHeight = await blockHeight('finalized');
       const observation = await reconcileOrcaLiquidityAttempt(record.review, attempt, input.rpc);
-      const decision = solanaSwapObservationDecision(observation.found, finalizedHeight, record.review.lastValidBlockHeight);
+      const decision = await provenSolanaDecision(input.rpc, solanaSwapObservationDecision(observation.found, finalizedHeight, record.review.lastValidBlockHeight),
+        { signature: attempt.signature, sinceSlot: record.review.simulationResult.slot, lastValidBlockHeight: record.review.lastValidBlockHeight });
       if (decision === 'WAIT') return save({ ...record, error: observation.reason === 'TRANSACTION_NOT_OBSERVED' ? `${X}_TRANSACTION_NOT_OBSERVED` : observation.reason });
       if (decision === 'EXPIRED') {
         let next: OrcaLiquidityRun = record;

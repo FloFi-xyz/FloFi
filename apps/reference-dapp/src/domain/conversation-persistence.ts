@@ -22,7 +22,7 @@
 import { validateAutomationInput } from '../automations/definition';
 import { marketPatchOf } from './market-agent-context';
 import { visualPlaceholders, withoutActionBlocks } from './copilot-visuals';
-import type { ChatContent, ChatMessage } from './chat-message';
+import { CHAT_STEP_MARKS, type ChatContent, type ChatMessage } from './chat-message';
 import { looksSecret } from './copilot-conversation';
 import { pageExitInProgress } from '../accounts/page-exit';
 
@@ -84,6 +84,9 @@ const record = (value: unknown): value is Record<string, unknown> => Boolean(val
 /** BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: an execution confirmation's explorer links (absent, or at most 8 https pages with their labels). */
 const explorerLinks = (value: unknown) => value === undefined || Array.isArray(value) && value.length <= 8
   && value.every(item => record(item) && typeof item.url === 'string' && item.url.length <= 512 && /^https:\/\//.test(item.url) && typeof item.label === 'string' && item.label.length <= 80);
+/** MASTER-003 P10: the steps a confirmation names (absent, or a few short labels). */
+const stepMarks = (value: unknown) => value === undefined || Array.isArray(value) && value.length <= CHAT_STEP_MARKS
+  && value.every(item => record(item) && typeof item.action === 'string' && item.action.length <= 80 && (item.provider === null || typeof item.provider === 'string' && item.provider.length <= 80));
 const lines = (value: unknown) => Array.isArray(value) && value.every(line => record(line) && typeof line.label === 'string' && typeof line.value === 'string');
 /**
  * Every part of a Review summary the chat's Review card reads (`components/conversation-cards.tsx`), checked before it is shown again: a record
@@ -122,7 +125,7 @@ export function storedMessage(value: unknown): ChatMessage | null {
   if (message.fixedLanguage !== undefined && message.fixedLanguage !== true) return null;
   if (message.rich !== undefined && (message.rich !== true || message.role !== 'ai')) return null;
   if (message.plan !== undefined && message.plan !== true) return null;
-  if (!explorerLinks(message.explorer)) return null;
+  if (!explorerLinks(message.explorer) || !stepMarks(message.steps)) return null;
   if (message.link !== undefined && (!message.link || typeof (message.link as { path?: unknown }).path !== 'string' || typeof (message.link as { label?: unknown }).label !== 'string')) return null;
   if (message.variants !== undefined) {
     const variants = message.variants as Record<string, unknown> | null;

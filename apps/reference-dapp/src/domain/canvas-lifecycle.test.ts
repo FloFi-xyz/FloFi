@@ -4,8 +4,9 @@ import { hashArtifactBytes } from '@defi-workflow-engine/workflow-contracts';
 import { editorReducer, templateEditor } from './editor';
 import { canvasAddCommand } from './canvas-authoring';
 import { createCryptoActionNode, selectCryptoNetwork } from './crypto-action-picker';
+import { canContinueExecution } from './execution-presentation';
 import { projectReview } from './review-presentation';
-import { projectCanvasAction } from './canvas-lifecycle';
+import { projectCanvasAction, renewsAfterApproval } from './canvas-lifecycle';
 import { projectExecutionLifecycle, type ExecutionLifecycleSource } from './execution-lifecycle';
 import { currentExecution, isFinalExecutionResult, nothingSubmitted, projectExecutionResult, refreshableAfterNothingSent } from './execution-result';
 import { reviewFixture, reviewNow, reviewExpiry } from '../test-utils/review-fixture';
@@ -116,6 +117,33 @@ describe('shared Canvas lifecycle across runtime projections', () => {
       expect(currentExecution(f.progress)).toBe(f.progress);
       expect(projectCanvasAction(f, controls, reviewNow)).toEqual({ kind: 'simulate', label: 'Simulate again', disabled: false });
     }
+  });
+  it('MASTER-003 P06: after the approval, "Continue to swap" stays while its Review covers the swap; a fresh Review is prepared only once it does not', () => {
+    const at = (next: boolean, now: number, reviewed = true, error: string | null = null, retired = false) => {
+      const manifestHash = '0x' + 'a'.repeat(64), f = fixture('public'), state = f.source.state as unknown as { run: { quote: object } };
+      const run = { workflow: f.workflow, reviewedManifestHash: reviewed ? manifestHash : null, outcome: null, attempts: [{ step: 'approval', state: 'CONFIRMED', txHash: hash('a'), nativeAfter: '1', manifestHash }],
+        quote: { ...state.run.quote, chainId: 42161, manifestHash, ownerReview: { account: f.wallet.account, step: 'approval', feeBudgetWei: '1', ...next ? { next: { feeBudgetWei: '1', transaction: { nonce: '0x1' } } } : {} } } };
+      f.source = { kind: 'public', state: { ...f.source.state, run, error, retired } } as unknown as SimulationSource; f.authorization = { ...f.authorization, accepted: reviewed };
+      f.progress = projectExecutionLifecycle(f.workflow, f.context, f.source as unknown as ExecutionLifecycleSource);
+      f.execution = { ...f.execution, started: true, next: vi.fn(), nextLabel: 'Continue to swap' };
+      const action = projectCanvasAction(f, { ...controls, canContinue: canContinueExecution(f, now) }, now);
+      expect(f.execution.next).not.toHaveBeenCalled();
+      return [action.kind, action.label, renewsAfterApproval(action, { run: run as never, error, retired }, now)];
+    };
+    expect(at(true, reviewNow)).toEqual(['continue', 'Continue to swap', false]);
+    expect(at(true, Date.parse(reviewExpiry))).toEqual(['simulate', 'Simulate again', true]);
+    // The approval's Review alone never starts the swap, as before.
+    expect(at(false, reviewNow)).toEqual(['continue', 'Continue to swap', true]);
+    // A new Review waiting to be accepted is not replaced by another one.
+    expect(at(true, reviewNow, false)).toEqual(['approve', 'Authorize in wallet', false]);
+    // A click that could not start changed nothing the Review bound: it is not replaced without the owner while it stands, only once it ran out.
+    for (const error of ['WRONG_WALLET_CHAIN', 'PUBLIC_OPERATION_FAILED', 'APPROVAL_NOT_RECONCILED']) {
+      expect(at(true, reviewNow, true, error)).toEqual(['simulate', 'Simulate again', false]); expect(at(true, Date.parse(reviewExpiry), true, error)[2]).toBe(true);
+    }
+    // After a reload the page never showed it, so it is not one to continue under: a fresh one comes, as before.
+    expect(at(true, reviewNow, true, null, true)).toEqual(['simulate', 'Simulate again', true]);
+    // FloFi Wallet has too little of it left to confirm, or the server retired it: a fresh one comes.
+    expect(at(true, reviewNow, true, 'FLOFI_WALLET_REVIEW_EXPIRING')[2]).toBe(true); expect(at(true, reviewNow, false, 'INSUFFICIENT_INPUT')[2]).toBe(true);
   });
   it('a new workflow (fresh identity, even the same swap) is not bound to a final earlier run, which stays recorded', () => {
     for (const attempts of [[{ step: 'approval', state: 'REJECTED', txHash: null }],

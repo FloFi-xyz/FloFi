@@ -30,6 +30,7 @@
  */
 import { useEffect, useSyncExternalStore } from 'react';
 import { useFloFiPrivy } from '../accounts/privy-context';
+import { pageRead } from '../app/page-reads';
 import { listSavedRecipients, removeSavedRecipient, renameSavedRecipient, saveRecipient, type SaveRecipientInput } from '../app/recipient-action';
 import { ecosystemOfAddress, savedRecipientAddress, type SavedRecipient, type SavedRecipientView } from '../domain/saved-recipients';
 
@@ -74,7 +75,13 @@ function changed(recipients: readonly SavedRecipientView[]): void { generation++
  * list built from the old one: the next read fetches the current session's list instead.
  */
 function changedSince(started: number, next: () => readonly SavedRecipientView[]): void {
-  if (started !== generation || state.status !== 'READY') { readAt = 0; return; }
+  if (started !== generation || state.status !== 'READY') {
+    readAt = 0;
+    // MASTER-003 P13: a list read beside the write, no longer in turn with it, may predate it: the list shown is read once more.
+    const again = () => { if (state.status === 'READY') void revalidateSavedRecipients(); };
+    if (inflight?.generation === generation) void inflight.promise.then(again); else again();
+    return;
+  }
   changed(next());
 }
 const upsert = (recipient: SavedRecipientView) => {
@@ -104,7 +111,7 @@ export function revalidateSavedRecipients(): Promise<SavedRecipientsState> {
   if (state.status !== 'READY') return loadSavedRecipients();
   if (inflight && inflight.generation === generation) return inflight.promise;
   const started = ++generation;
-  const promise = listSavedRecipients().catch(() => ({ ok: false as const, code: 'RECIPIENTS_REQUEST_FAILED' })).then(result => {
+  const promise = pageRead('recipients', listSavedRecipients).catch(() => ({ ok: false as const, code: 'RECIPIENTS_REQUEST_FAILED' })).then(result => {
     if (started !== generation) return state;
     if (inflight?.generation === started) inflight = null;
     readAt = Date.now();
@@ -120,7 +127,7 @@ export function loadSavedRecipients(options: { readonly ifStale?: boolean } = {}
   if (options.ifStale && state.status !== 'IDLE' && state.status !== 'ERROR' && Date.now() - readAt < SAVED_RECIPIENTS_FRESH_MS) return Promise.resolve(state);
   const started = ++generation;
   publish({ ...state, status: 'LOADING', code: null });
-  const promise = listSavedRecipients().catch(() => ({ ok: false as const, code: 'RECIPIENTS_REQUEST_FAILED' })).then(result => {
+  const promise = pageRead('recipients', listSavedRecipients).catch(() => ({ ok: false as const, code: 'RECIPIENTS_REQUEST_FAILED' })).then(result => {
     if (started !== generation) return state;
     if (inflight?.generation === started) inflight = null;
     readAt = Date.now();

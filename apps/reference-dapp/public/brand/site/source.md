@@ -33,3 +33,25 @@ scenarios, not partnerships. Retrieved 2026-11-28 and verified byte for byte on 
 Both SVGs were inspected before copying: `svg`, `g`, `path`, `defs`, `clipPath`, `linearGradient` and `stop` only, internal `url(#…)` fills, no
 script, event handler, `foreignObject`, DOCTYPE/entity or external reference. The existing token mark `../crypto/tokens/aave.svg` is AAVE's
 earlier token glyph, not Aave's current logomark, so it is not reused here.
+
+## MASTER-003 P10 integration marks
+
+The marks beside the chat's structured actions for the integrations a step can name. The owner asked for each brand's official logo on 2026-12-23.
+Logos and trademarks remain owned by their respective brands; they are not covered by the application's AGPL source license, and they name the
+integration a step uses, not a partnership.
+
+Each file holds the mark's own shapes with their coordinates unmodified, taken from the vector its owner serves; only the wordmark beside it was left
+out, the `viewBox` set to the mark, and `currentColor` written as white where the source takes the page's colour. They are not byte-for-byte copies.
+
+| Product asset | Source, retrieved 2026-12-23 | SHA-256 (served) |
+| --- | --- | --- |
+| `protocol-relay.svg` | `RelayIcon` of Relay's npm package `@relayprotocol/relay-kit-ui` 13.3.0 (`package/_esm/src/icons/RelayIcon.js`, tarball SHA-256 `8c73f7199def0bd6d60ab6053e750703bcbcc5ee030308d8605067ffdd70b4b2`) | `3337703cdbadb54cf7584237d216245372e7c96eb57cfd84c61fe2ed502107a4` |
+| `protocol-across.svg` | the logo in the header of https://across.to | `f435c118370571dd257a1e66e09d0662b356ed6bb286535741afb8af1f415462` |
+| `protocol-mayan.svg` | the logo in the header of https://mayan.finance | `12e067465390f077fca2dc07fa636b44f7f8a58f0b0758000a7c565d1599b4f5` |
+| `protocol-kamino.svg` | the logo in the header of https://kamino.com | `c609a86617e6279e37ef60651819d8b591bf7203ae2e985578f8576c8c5c1574` |
+| `protocol-lifi.svg` | the logo in the header of https://li.fi | `5b2abe53f8525a58dbb4d45749e88684c816c046fc0c1c175b5828de5f2d3489` |
+| `protocol-layerzero.svg` | the logo in the header of https://layerzero.network | `4e9ae7475606e15872c8f2a21d4050dad6ec211a572eb1022acf43c6fd50a749` |
+| `protocol-cow.svg` | the logo in the header of https://cow.fi | `262855233628be896f4e780d188f57e53f7c47775c0dcf76d97a9939f7f216cf` |
+
+They contain `svg`, `g`, `path` and `rect` only: no script, event handler, `foreignObject`, link or external reference. 0x keeps its monogram: its
+site serves its mark only as a separate file that could not be retrieved here.

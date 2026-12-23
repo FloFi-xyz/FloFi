@@ -6,7 +6,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { panelHtml, panelPresentation, type PanelPresentation } from './panel.ts';
-import { approvalState } from '../../platform/conversation-state.ts';
+import { approvalState, userFacingError } from '../../platform/conversation-state.ts';
+import { CIRCLE_LEFT_OUT } from '../../domain/token-fee.ts';
 
 const ORIGIN = 'https://flofi.test';
 type Input = Parameters<typeof panelPresentation>[0];
@@ -50,6 +51,20 @@ describe('BUILD-FLOFI-UNIVERSAL-CHANNEL-EXECUTION-PARITY-001: panel presentation
       expect(shown.done, `${phase} done`).toBe(done);
       expect(shown.done && !canonical.final, `${phase}: done only when the server says final`).toBe(false);
       expect(shown.heading, phase).not.toMatch(/^Review|^Revisar|ready for review/i);
+    }
+  });
+
+  it('MASTER-003 P08: an operation the network never included says it did not run and what it could still charge', () => {
+    const ended = run({ state: 'FAILED', code: 'CIRCLE_OPERATION_NOT_INCLUDED', nextAction: 'NONE', steps: [{ index: 0, action: 'swap', state: 'FAILED', code: 'CIRCLE_OPERATION_NOT_INCLUDED' }] });
+    expect(read(ended)).toMatchObject({ phase: 'ENDED', done: true, badge: 'Failed', notice: userFacingError('CIRCLE_OPERATION_NOT_INCLUDED').EN });
+    expect(read(ended, 'PT')).toMatchObject({ badge: 'Falhou', notice: userFacingError('CIRCLE_OPERATION_NOT_INCLUDED').PT });
+    // After an earlier step was done, stopped there or ended by its owner: that step stays done, and the same is said of this one, by what its group carries.
+    const group = (code: string, upgrade: boolean) => ({ index: 1, state: 'FAILED', steps: [1, 1], code, ...upgrade ? { upgradesAddress: true } : {} });
+    const steps = [{ index: 0, action: 'swap', state: 'RECONCILED' }, { index: 1, action: 'transfer', state: 'FAILED', code: 'CIRCLE_OPERATION_NOT_INCLUDED' }];
+    for (const code of Object.keys(CIRCLE_LEFT_OUT)) for (const state of [{ state: 'HALTED', halted: 'PARTIAL', nextAction: 'OWNER_DECIDES' }, { state: 'CANCELLED', code: 'OWNER_CANCELLED', nextAction: 'NONE' }]) {
+      const partial = run({ ...state, steps, groups: [group(code.replace(/_UPGRADE$/, ''), code.endsWith('_UPGRADE'))] });
+      expect(read(partial), code).toMatchObject({ badge: 'Partially completed', notice: `Some steps reconciled and stay done. ${userFacingError(code).EN}` });
+      expect(read(partial, 'PT'), code).toMatchObject({ notice: `Algumas etapas foram reconciliadas e continuam feitas. ${userFacingError(code).PT}` });
     }
   });
 

@@ -13,7 +13,7 @@ import { RecentRow } from './recent-row';
 import { ACTIVE_CONVERSATION_KEY, addressConversationTaken, chooseConversation, hasPlan, conversationsState as conversationsStateNow, latestConversationChoice, localMatches, rememberConversation, showConversation,
   takeAddressConversation, useConversations, type RecentConversation } from './recents';
 import { bindConversationScope, chooseHistory, deleteRecent, dropStashedVisit, expireStashedVisit, flushConversationSync, keepVisit, loadMoreConversations, readKept,
-  refreshHistory, scheduleConversationSync, searchKept, stashedVisit, stashVisitForSignIn, syncConversation, type VisitConversation } from './conversation-sync';
+  refreshHistory, refreshStaleHistory, scheduleConversationSync, searchKept, stashedVisit, stashVisitForSignIn, syncConversation, type VisitConversation } from './conversation-sync';
 import { useProductBootstrap } from '../state/product-bootstrap';
 import { CONVERSATION_ID } from '../domain/conversation-history';
 import { BUILD_ENTRY } from '../domain/build-entry';
@@ -22,7 +22,7 @@ import { closeAccount, openAccount } from './account-dialog';
 import { AgentsPage } from './agents';
 import { SavedPlans } from './plans';
 import { PortfolioPage } from './portfolio';
-import { canvasState, closeCanvas, openCanvas, settleRepeat, usePrivateMode, useCanvasState } from './canvas-state';
+import { closeCanvas, openCanvas, settleRepeat, usePrivateMode, useCanvasState } from './canvas-state';
 import { EditorArea } from './editor';
 import { ChatStart } from './start';
 import { ProductTour } from './tour';
@@ -64,7 +64,11 @@ function useMediaFlag(query: string) {
 }
 
 type NavItem = { readonly id: string; readonly label: string; readonly href: string; readonly icon: ReactNode };
-/** The Sidebar board's destinations, each an existing product page. Labels are catalog keys. */
+/**
+ * The Sidebar board's destinations, each an existing product page. Labels are catalog keys.
+ * MASTER-003 P13: these links, and the logo's, carry `prefetch`. Every /app page is empty on the server (this frame draws it from the address), but the
+ * segment is dynamic, so without it each press waited for a round trip that brings nothing before the page changed. Nothing of a person is in it.
+ */
 const NAV: readonly NavItem[] = [
   { id: 'workflows', label: 'Saved plans', href: '/app/workflows', icon: paths.workflows },
   { id: 'automations', label: 'Automations', href: '/app/automations', icon: paths.automations },
@@ -182,6 +186,12 @@ export function AppV2Shell({ view }: { view: ShellView }) {
     return () => window.removeEventListener('pagehide', flushConversationSync);
   }, []);
 
+  /** What a read of the account's history says about the conversations carried through sign-in: offered, dropped (nothing can be kept here) or left to expire. */
+  const offerVisit = () => {
+    const status = conversationsStateNow().status;
+    if (status.signedIn && status.available) setVisit(stashedVisit()); else if (status.signedIn) dropStashedVisit(); else expireStashedVisit();
+  };
+
   /**
    * The account's history: read when the shell starts. A reload on a kept conversation (`?c=` in the address) reopens it; once the conversation
    * shown is kept, the address names it, so a reload returns to it. A guest who just signed in is offered this visit's conversations.
@@ -191,9 +201,8 @@ export function AppV2Shell({ view }: { view: ShellView }) {
     bindConversationScope(pageScope);
     void refreshHistory().then(async () => {
       const status = conversationsStateNow().status;
-      if (status.signedIn && status.available) setVisit(stashedVisit()); else if (status.signedIn) dropStashedVisit(); else expireStashedVisit();
-      // Once per document (`takeAddressConversation`): this shell is mounted again when the page moves between the conversation and the Editor,
-      // and the address may still name a conversation the person has left since.
+      offerVisit();
+      // Once per document (`takeAddressConversation`): the address may still name a conversation the person has left since.
       if (view.pathname === '/approve') return;
       const wanted = new URLSearchParams(window.location.search).get('c');
       if (!takeAddressConversation()) return;
@@ -201,6 +210,9 @@ export function AppV2Shell({ view }: { view: ShellView }) {
       if (status.available && CONVERSATION_ID.test(wanted)) await reopen(wanted, null); else stripAddress();
     });
   }, [pageScope]);
+  // MASTER-003 P13: this shell now stays mounted while the person moves between the conversation, the Canvas and the pages, so Recents is read again on those
+  // moves only when its last read failed or is old (another device may have added to it), no longer on every one of them.
+  useEffect(() => { void refreshStaleHistory().then(offerVisit); }, [view.area]);
   const kept = conversations.entries.find(item => item.id === shown)?.persisted ?? false;
   /**
    * BUILD-FLOFI-PRODUCT-FIX-009 (P01): the workflow a new visit continues (`visit-recovery.ts`), under the rule a reload has above: a conversation with
@@ -237,19 +249,13 @@ export function AppV2Shell({ view }: { view: ShellView }) {
   }, [query]);
 
   /**
-   * The Canvas beside the conversation (`canvas-state.ts`): a new conversation starts without it, and a plan reached from another page (a
-   * position prepared in the Portfolio, a proposal from Automations, a saved plan opened to edit) arrives with it open, because what was sent
-   * there is on the Canvas. A conversation reopened from Recentes is a conversation: the Canvas stays as the person left it.
+   * The Canvas beside the conversation (`canvas-state.ts`): a new conversation starts without it. Coming back to a conversation from a page, or reopening
+   * one from Recents, leaves the Canvas as the person left it; what opens it on purpose (a saved plan to edit, an automation added or opened) opens it itself.
    */
-  const cameFrom = useRef<{ area: string; recent: boolean }>({ area: view.area, recent: false });
-  useEffect(() => {
-    const before = cameFrom.current;
-    if (view.area === 'chat') closeCanvas();
-    // A saved plan being repeated is followed in the conversation, so it does not open the Canvas.
-    else if (view.area === 'editor' && (before.area === 'secondary' || before.area === 'dashboard') && !before.recent && !canvasState().repeat) openCanvas();
-    cameFrom.current = { area: view.area, recent: false };
-  }, [view.area]);
+  useEffect(() => { if (view.area === 'chat') closeCanvas(); }, [view.area]);
 
+  // MASTER-003 P13: this shell outlives what is behind its drawer, so the drawer closes when that changes without it (the browser's Back, a plan restored).
+  useEffect(() => { setDrawer(false); }, [view.area]);
   // Minha conta is over a page: when the page behind it changes (a record or a plan opened from it), it closes.
   useEffect(() => { closeAccount(); }, [view.pathname, view.tab]);
   // A V2 link to a section of Minha conta (the way back from an execution record to the history, for one): opened, and the mark removed.
@@ -336,7 +342,6 @@ export function AppV2Shell({ view }: { view: ShellView }) {
     if (view.pathname === '/approve') { router.push(`/app?c=${encodeURIComponent(id)}`); return; }
     // Only the latest request is applied: two quick clicks never show the earlier one once the later was chosen.
     const request = chooseConversation();
-    cameFrom.current = { ...cameFrom.current, recent: true };
     if (id === conversationsStateNow().current) { if (view.area !== 'editor') view.setTab('Build'); return; }
     // Review CHAT-9: another conversation shown while the read runs (New conversation, a deletion) is the person's later choice: it stays.
     const shownAtClick = conversationsStateNow().current;
@@ -406,7 +411,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
     <aside ref={sidebar} id={sidebarId} className={styles.sidebar} aria-label={tr('FloFi navigation')} inert={compact && !drawer || tourOpen}
       {...overlay ? { role: 'dialog', 'aria-modal': true } : {}}>
       <div className={styles.brand}>
-        <Link href={routePath('/app')} className={styles.logo} aria-label={tr('FloFi — go to the conversation')} tabIndex={rail ? -1 : undefined} onClick={() => { closeDrawer(); goHome(); }}><FloFiLogo/></Link>
+        <Link prefetch href={routePath('/app')} className={styles.logo} aria-label={tr('FloFi — go to the conversation')} tabIndex={rail ? -1 : undefined} onClick={() => { closeDrawer(); goHome(); }}><FloFiLogo/></Link>
         {compact
           ? <button type="button" className={styles.iconButton} aria-label={tr('Close sidebar')} onClick={() => closeDrawer(true)}><Icon>{paths.close}</Icon></button>
           : <button type="button" className={styles.iconButton} aria-label={tr(rail ? 'Expand sidebar' : 'Collapse sidebar')} aria-expanded={!rail} aria-controls={sidebarId}
@@ -417,7 +422,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
         {/* The existing "New workflow": a clean conversation on a new workflow, opening on the chat (it navigates there itself). */}
         <button type="button" className={styles.newConversation} data-active={view.area === 'chat' || undefined} title={rail ? tr('New conversation') : undefined}
           onClick={() => { newConversation(); closeDrawer(); }}><Icon stroke={1.9}>{paths.plus}</Icon>{label(tr('New conversation'))}</button>
-        {NAV.map(item => <Link key={item.id} href={routePath(item.id === 'automations' && view.pendingSignatures ? '/app/automations?pending=signatures' : item.href)} className={styles.navItem} data-tour={item.id === 'automations' ? 'automations' : undefined} aria-current={active === item.id ? 'page' : undefined}
+        {NAV.map(item => <Link key={item.id} prefetch href={routePath(item.id === 'automations' && view.pendingSignatures ? '/app/automations?pending=signatures' : item.href)} className={styles.navItem} data-tour={item.id === 'automations' ? 'automations' : undefined} aria-current={active === item.id ? 'page' : undefined}
           title={rail ? tr(item.label) : undefined} onClick={() => closeDrawer()}><Icon>{item.icon}</Icon>{label(tr(item.label))}
           {item.id === 'automations' && !!view.pendingSignatures && <span className={styles.signatureCount} aria-label={tr(view.pendingSignatures === 1 ? '1 pending signature' : '{0} pending signatures', String(view.pendingSignatures))}>{view.pendingSignatures}</span>}</Link>)}
       </nav>
@@ -467,23 +472,24 @@ export function AppV2Shell({ view }: { view: ShellView }) {
       <div className={styles.bar}>
         <button ref={opener} type="button" className={styles.iconButton} data-tour="menu" aria-label={tr('Open sidebar')} aria-expanded={drawer} aria-controls={sidebarId}
           onClick={() => setDrawer(true)}><Icon>{paths.menu}</Icon></button>
-        <Link href={routePath('/app')} className={styles.logo} aria-label={tr('FloFi — go to the conversation')} onClick={goHome}><FloFiLogo/></Link>
+        <Link prefetch href={routePath('/app')} className={styles.logo} aria-label={tr('FloFi — go to the conversation')} onClick={goHome}><FloFiLogo/></Link>
         <button type="button" className={styles.iconButton} aria-label={tr('New conversation')} onClick={newConversation}><Icon stroke={1.9}>{paths.plus}</Icon></button>
       </div>
       <div ref={setAttention} className={styles.attention}/>
 
+      {/* MASTER-003 P13: one column of its own (its key) for the start, a conversation and a page: the frame stays, and each still opens at its top with its own notices. */}
       {view.area === 'chat'
         ? <>
           {/* The start of a conversation is V2's own screen; the notices' functional parts stay mounted (their words are the screen's own notice). */}
-          <div className={styles.startScroll}><div className={styles.startNotices}>{view.notices}</div><ChatStart key={shown} view={view}/></div>
+          <div key="start" className={styles.startScroll}><div className={styles.startNotices}>{view.notices}</div><ChatStart key={shown} view={view}/></div>
         </>
         : conversing ? <>
           {/* A conversation with a plan: the one conversation, and the existing Canvas beside it when it is open (`editor.tsx`). */}
-          <div className={styles.editorNotices}>{view.notices}</div>
+          <div key="conversation" className={styles.editorNotices}>{view.notices}</div>
           <EditorArea view={view} title={title}/>
         </>
         : <>
-          <div className={styles.scroll}>
+          <div key="page" className={styles.scroll}>
             <div className={styles.notices}>{view.notices}</div>
             {/* The page shown: the existing one, under the class its stylesheets expect. Credentials has the V2 presentation (pages.module.css). */}
             <div className={`app-shell ${styles.page}${active === 'credentials' ? ` ${pages.credentials}` : ''}`} data-mobile-pane={view.mobilePane}>

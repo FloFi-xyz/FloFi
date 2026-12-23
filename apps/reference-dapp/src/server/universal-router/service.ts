@@ -61,7 +61,7 @@ import { assertMayanSwiftAdmission, buildMayanSwiftSource, findMayanSwiftDeliver
 import { assertLayerZeroAdmission, assertLayerZeroRoute, assertLayerZeroSourceEffects, findLayerZeroDelivery, LAYERZERO_CURSOR_STEP, LAYERZERO_SEND_GAS_BOUND, layerZeroScanUrl,
   type LayerZeroOftAdapter } from './layerzero-oft.ts';
 import { outsideQuoteNative, rankByDominance, rankByNetValue, type RouteCost, type UniversalPriceReader } from './route-economics.ts';
-import { rebroadcastSolanaTransaction, solanaHandoffWindowOpen } from '../solana-landing.ts';
+import { provenSolanaDecision, rebroadcastSolanaTransaction, solanaHandoffWindowOpen } from '../solana-landing.ts';
 
 export * from './types.ts';
 export { FLOFI_WORKFLOW_FEE_BPS, flofiFeeAmount, flofiFeePolicy, feeObligationFor } from './fee-obligation.ts';
@@ -1137,7 +1137,7 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     if (attempt.state === 'PREPARED')
       return save(replaceAttempt(deauthorized(record, 'UNIVERSAL_WALLET_NOT_SUBMITTED'), { ...attempt, state: 'CANCELLED', note: 'UNIVERSAL_WALLET_NOT_SUBMITTED' }));
     if (!attempt.transactionHash || !attempt.transaction) return save({ ...record, error: 'UNIVERSAL_TRANSACTION_NOT_OBSERVED' });
-    // Height before status: if finalized height is past validity and the signature is still unknown, it can never land.
+    // Past this height an unseen transaction may have expired: MASTER-003 P03, only the chain's proof then says so (`provenSolanaDecision`).
     const finalized = await blockHeight('finalized');
     const statuses = await input.solanaRpc('getSignatureStatuses', [[attempt.transactionHash], { searchTransactionHistory: true }]);
     const values = isObject(statuses) && Array.isArray(statuses.value) && statuses.value.length === 1 ? statuses.value : fail('SOLANA_RPC_INVALID');
@@ -1157,8 +1157,9 @@ export function createUniversalRouterService(input: UniversalRouterServiceInput)
     }
     if (!landed) {
       if (status) return save(replaceAttempt({ ...record, error: 'UNIVERSAL_AWAITING_SOURCE_FINALITY' }, pending));
-      // Past its blockhash validity with no status and no finalized transaction, it can never land (the existing rule).
-      if (finalized > attempt.lastValidBlockHeight) {
+      // Proven never to have run, and past its blockhash validity: it never can.
+      if (await provenSolanaDecision(input.solanaRpc, finalized > attempt.lastValidBlockHeight ? 'EXPIRED' : 'WAIT', { signature: attempt.transactionHash,
+        sinceSlot: (record.review.source as SolanaReviewSource).slot, lastValidBlockHeight: attempt.lastValidBlockHeight }) === 'EXPIRED') {
         const next = { ...attempt, state: 'NOT_FOUND' as const, note: 'UNIVERSAL_TRANSACTION_EXPIRED_NOT_EXECUTED' };
         return save(replaceAttempt(deauthorized(record, next.note, record.routeChanges, true), next));
       }
