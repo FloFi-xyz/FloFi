@@ -221,11 +221,11 @@ describe('a condition with a trade', () => {
     it('the network of one, and the amount of a longer condition', () => {
       const s = session(); s.say('Buy 10 USDC of ETH if ETH falls below $3,000', intent({ network: null })); expect(s.say('Base', intent())!.automation).toMatchObject({ condition: { threshold: '3000' }, action: { network: 'base' } });
       const long = session(); long.say('Buy ETH on Base if ETH falls below $3,000 and BTC falls below $90,000 on weekdays', open(none));
-      expect(sentence(long.say('10 USDC', intent(none)))).toBe('If the ETH price is below $3,000 and the BTC price is below $90,000 and (the time is from 00:00 to 24:00, Mon, Tue, Wed, Thu, Fri (UTC)).');
+      expect(sentence(long.say('10 USDC', intent(none)))).toBe('If the ETH price is below $3,000 and the BTC price is below $90,000 and (the day is Mon to Fri (UTC)).');
     });
     it('what an answer adds to the condition joins it, and what nothing takes is said', () => {
       const answered = (text: string) => { const s = session(); s.say('Buy ETH on Base if ETH falls below $3,000', open()); return s.say(text, intent(none))!; };
-      expect(sentence(answered('10 USDC, only on weekdays'))).toBe('If the ETH price is below $3,000 and (the time is from 00:00 to 24:00, Mon, Tue, Wed, Thu, Fri (UTC)).');
+      expect(sentence(answered('10 USDC, only on weekdays'))).toBe('If the ETH price is below $3,000 and (the day is Mon to Fri (UTC)).');
       expect(sentence(answered('10 USDC and only if BTC is above $90,000'))).toBe('If the ETH price is below $3,000 and the BTC price is above $90,000.');
       for (const [text, said] of [['10 USDC every week', 'every week'], ['10 USDC and send it to my other wallet', 'send'], ['10 USDC of ETH and 10 USDC of BTC', 'BTC']] as const) { const reply = answered(text); expect(reply.automation, text).toBeUndefined(); expect(reply.text, text).toContain(`“${said}”`); }
     });
@@ -263,7 +263,7 @@ describe('what a chat without a card says', () => {
   const proposal = (words: string): AutomationInput => session().say(words)!.automation!;
   it('the whole condition, how often it is checked and what happens', () => {
     expect(automationText(proposal('Notify me if ETH falls below $3,000 or BTC is not above $90,000'), 'EN')).toBe('If the ETH price is below $3,000 or not (the BTC price is above $90,000).\nChecked every 15 minutes.\nWhen it becomes true, FloFi notifies you.');
-    expect(automationText(proposal('Me avise se o ETH cair abaixo de $3.000 só em dias úteis das 9 às 18'), 'PT', true)).toBe('Se o preço de ETH está abaixo de $3.000 e (o horário está entre 09:00 e 18:00, seg, ter, qua, qui, sex (UTC)).\n'
+    expect(automationText(proposal('Me avise se o ETH cair abaixo de $3.000 só em dias úteis das 9 às 18'), 'PT', true)).toBe('Se o preço de ETH está abaixo de $3.000 e (o horário está entre 09:00 e 18:00, seg a sex (UTC)).\n'
       + 'Verificado a cada 15 minutos.\nQuando for verdade, o FloFi avisa você.\nHorários em UTC. Para mudar, diga por exemplo “horário de Brasília”.');
   });
   it('a question kept by a channel is read back whole or not at all', () => {

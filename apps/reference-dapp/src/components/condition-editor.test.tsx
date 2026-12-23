@@ -96,7 +96,7 @@ describe('writing a nested condition', () => {
     const window = card('Days and times 2'); expect(treeText(window)).toContain(`In this time zone: ${TZ}`);
     change(field('From', window), '22:00');
     change(treeNodes(treeNodes(card('Days and times 2')).find(node => node.type === 'label' && treeText(node) === 'Until midnight')!.props.children).find(node => node.type === 'input')!, true);
-    expect(sentence()).toBe(`If the ETH price is below $3,000 and (the time is from 22:00 to 24:00, Mon, Tue, Wed, Thu, Fri (${TZ}))`);
+    expect(sentence()).toBe(`If the ETH price is below $3,000 and (the time is from 22:00 to 24:00, Mon to Fri (${TZ}))`);
   });
   it('a whole saved condition is drawn with every part it has, in Portuguese too', () => {
     const saved: Expression = { version: 1, checkEveryMinutes: 15, root: { op: 'NOT', id: 'n', node: { op: 'SUSTAINED', id: 's', minutes: 60, node: { op: 'OR', id: 'g', nodes: [

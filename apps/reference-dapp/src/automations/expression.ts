@@ -610,8 +610,10 @@ export function durationText(minutes: number, language: Language): string {
   return `${n} ${say(language, en, pt)}${n === 1 ? '' : 's'}`;
 }
 function windowText(window: TimeWindow, language: Language, timezone?: string): string {
-  const overnight = minuteOf(window.to) <= minuteOf(window.from), days = window.weekdays.length === 7 ? say(language, 'every day', 'todos os dias') : window.weekdays.map(day => DAY_NAMES[language][day - 1]!).join(', ');
-  const zone = timezone ?? say(language, 'the automation’s time zone', 'fuso da automação');
+  const overnight = minuteOf(window.to) <= minuteOf(window.from), name = (day: number) => DAY_NAMES[language][day - 1]!, zone = timezone ?? say(language, 'the automation’s time zone', 'fuso da automação');
+  const days = window.weekdays.length === 7 ? say(language, 'every day', 'todos os dias') : window.weekdays.join() === '1,2,3,4,5' ? `${name(1)}${say(language, ' to ', ' a ')}${name(5)}` : window.weekdays.map(name).join(', ');
+  // Whole days say no hours: "only on weekdays" is about the day.
+  if (window.from === '00:00' && window.to === '24:00') return say(language, `the day is ${days} (${zone})`, `o dia é ${days} (${zone})`);
   return say(language, `the time is from ${window.from} to ${window.to}${overnight ? ' of the next day' : ''}, ${days} (${zone})`, `o horário está entre ${window.from} e ${window.to}${overnight ? ' do dia seguinte' : ''}, ${days} (${zone})`);
 }
 /**

@@ -33,7 +33,7 @@ describe('one evaluation as its owner sees it', () => {
       // POSITION_NO_DEBT carries a code and no value, and is decided: it is met, not unread.
       ['TRUE', `The health factor of your Aave V3 position on Base is above 1.5The position has no debtMetFloFi, from your wallet · ${when}`],
       ['UNKNOWN', 'Your wallet balance of ETH on Base is above 10 ETHYour wallet could not be readNot known'],
-      ['FALSE', `The time is from 09:00 to 18:00, Mon, Tue, Wed, Thu, Fri (${TZ})Not met`]]);
+      ['FALSE', `The time is from 09:00 to 18:00, Mon to Fri (${TZ})Not met`]]);
     expect(treeText(readings())).toContain('Not known now: a value is missing.');
   });
   it('says how long a part that has to hold has held, and when nobody is counting', () => {

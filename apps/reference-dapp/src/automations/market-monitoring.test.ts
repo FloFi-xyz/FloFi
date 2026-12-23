@@ -86,7 +86,8 @@ describe('CoinGecko observations of Solana tokens by exact mint', () => {
   it('an answer without CoinGecko\'s time is not used (FloFi never dates it), and an old one is stale', async () => {
     const undated = coinGecko([{ body: priceBody({ [BONK]: '0.00002' }), date: null }]);
     expect((await undated.source.observe([BONK_TOKEN], undated.at())).get(BONK)).toEqual({ ok: false, code: 'PRICE_OBSERVATION_TIME_UNAVAILABLE' });
-    const old = coinGecko([{ body: priceBody({ [BONK]: '0.00002' }), date: START - TOKEN_PRICE_MAX_AGE_MS - 1_000 }]);
+    // Asked again past the shared cache (`coingecko-onchain.ts`), CoinGecko itself still answers with an old one.
+    const late = { body: priceBody({ [BONK]: '0.00002' }), date: START - TOKEN_PRICE_MAX_AGE_MS - 1_000 }, old = coinGecko([late, late]);
     expect((await old.source.observe([BONK_TOKEN], old.at())).get(BONK)).toEqual({ ok: false, code: 'PRICE_STALE' });
   });
   it('a last answer served from the cache after a failed refresh is stale, never a current observation', async () => {

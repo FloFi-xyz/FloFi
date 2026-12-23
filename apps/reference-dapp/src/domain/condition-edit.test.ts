@@ -24,7 +24,7 @@ describe('one comparison', () => {
   it.each([
     ['make it 2,800', 'If the ETH price is below $2,800.'], ['change it to 2800', 'If the ETH price is below $2,800.'], ['muda para $2.800,00', 'If the ETH price is below $2,800.'], ['make it above $4,000', 'If the ETH price is above $4,000.'],
     ['and BTC below 90 thousand', `If ${A} and ${B}.`], ['ou o BTC abaixo de 90 mil', `If ${A} or ${B}.`], ['add BTC below $90,000 with or', `If ${A} or ${B}.`],
-    ['for 2 hours', `If ${A} at every check for 2 hours.`], ['por 2 horas', `If ${A} at every check for 2 hours.`], ['only on weekdays between 9 and 18', `If ${A} and (the time is from 09:00 to 18:00, Mon, Tue, Wed, Thu, Fri (UTC)).`],
+    ['for 2 hours', `If ${A} at every check for 2 hours.`], ['por 2 horas', `If ${A} at every check for 2 hours.`], ['only on weekdays between 9 and 18', `If ${A} and (the time is from 09:00 to 18:00, Mon to Fri (UTC)).`],
   ])('%s', (message, expected) => expect(say(ONE, message)).toBe(expected));
   it.each([
     ['add BTC below 90 thousand', '? Should all of these be true (and), or is any one of them enough (or)?'], ['make it 5%', `? Which part should change? The condition is: If ${A}.`], ['muda para 2.800', '? Which number is 2.800?'],
@@ -72,8 +72,8 @@ describe('a step, a bare value and everything said beside it', () => {
   it.each(['add 100 USDC to Aave on Base', 'add liquidity to ETH/USDC on Base', 'add 100 USDC to my Aave position on Base', 'add 10 USDC', 'make a table of the best yields', 'and what about markets that pay more than 5% on USDC', 'add an alert for BTC below $90,000'])('%s is not a change to it', message => expect(say(ONE, message)).toBeNull());
   it('the days stay when only the hours are said, and a day left out is one more part', () => {
     const days = shown('Notify me if ETH is below $3,000 only on weekdays');
-    expect(say(days, 'only between 9 and 18')).toBe(`If ${A} and (the time is from 09:00 to 18:00, Mon, Tue, Wed, Thu, Fri (UTC)).`);
-    expect(say(days, 'not on Mondays')).toBe(`If ${A} and (the time is from 00:00 to 24:00, Mon, Tue, Wed, Thu, Fri (UTC)) and not (the time is from 00:00 to 24:00, Mon (UTC)).`);
+    expect(say(days, 'only between 9 and 18')).toBe(`If ${A} and (the time is from 09:00 to 18:00, Mon to Fri (UTC)).`);
+    expect(say(days, 'not on Mondays')).toBe(`If ${A} and (the day is Mon to Fri (UTC)) and not (the day is Mon (UTC)).`);
   });
 });
 describe('several comparisons: the rest is never lost', () => {
@@ -82,9 +82,9 @@ describe('several comparisons: the rest is never lost', () => {
     [THREE, 'tira a condição do SOL', `If ${A} and ${B}.`], [THREE, 'remove the $100 one', `If ${A} and ${B}.`], [THREE, 'troca o e por ou', `If ${A} or ${B} or ${C}.`], [THREE, 'use or instead of and', `If ${A} or ${B} or ${C}.`],
     [THREE, 'ETH for 2 hours', `If (${A} at every check for 2 hours) and ${B} and ${C}.`], [THREE, 'or USDC below $0.99', `If (${A} and ${B} and ${C}) or the USDC price is below $0.99.`],
     [NESTED, 'make SOL 90', `If (${A} and ${B}) or the SOL price is below $90.`], [NESTED, 'remove BTC', `If ${A} or ${C}.`],
-    [TIMED, 'make it 4,200', 'If ((not (the ETH price is above $4,200)) at every check for 2 hours) and (the time is from 00:00 to 24:00, Mon, Tue, Wed, Thu, Fri (UTC)).'],
-    [TIMED, 'por 3 horas', 'If ((not (the ETH price is above $4,000)) at every check for 3 hours) and (the time is from 00:00 to 24:00, Mon, Tue, Wed, Thu, Fri (UTC)).'],
-    [TIMED, 'remove the 2 hours', 'If not (the ETH price is above $4,000) and (the time is from 00:00 to 24:00, Mon, Tue, Wed, Thu, Fri (UTC)).'],
+    [TIMED, 'make it 4,200', 'If ((not (the ETH price is above $4,200)) at every check for 2 hours) and (the day is Mon to Fri (UTC)).'],
+    [TIMED, 'por 3 horas', 'If ((not (the ETH price is above $4,000)) at every check for 3 hours) and (the day is Mon to Fri (UTC)).'],
+    [TIMED, 'remove the 2 hours', 'If not (the ETH price is above $4,000) and (the day is Mon to Fri (UTC)).'],
   ] as const)('%#: %s', (input, message, expected) => expect(say(input, message)).toBe(expected));
   it('a number that could be of any of them asks which, and the answer changes that one', () => {
     const edit = editCondition(THREE, 'make it 2,800', ctx);

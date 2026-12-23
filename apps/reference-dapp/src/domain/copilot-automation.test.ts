@@ -488,7 +488,7 @@ describe('a condition is grounded whole, or asked about', () => {
     ['If ETH falls below $3000 and BTC is not below $90000, buy 50 USDC of ETH on Base.', 'the ETH price is below $3,000 and not (the BTC price is below $90,000)'],
     ['Se o ETH cair abaixo de $3.000 e o BTC cair abaixo de $90.000, compre 50 USDC de ETH na Base.', 'the ETH price is below $3,000 and the BTC price is below $90,000'],
     ['If ETH stays below $3000 for 2 hours, buy 50 USDC of ETH on Base.', 'the ETH price is below $3,000 at every check for 2 hours'],
-    ['Buy 50 USDC of ETH on Base if ETH is below $3000, only on weekdays', 'the ETH price is below $3,000 and (the time is from 00:00 to 24:00, Mon, Tue, Wed, Thu, Fri (UTC))'],
+    ['Buy 50 USDC of ETH on Base if ETH is below $3000, only on weekdays', 'the ETH price is below $3,000 and (the day is Mon to Fri (UTC))'],
   ])('no part is dropped: %s', (text, expected) => expect(said(ground(text))).toBe(expected));
   it('a negation is never read as its opposite', () => {
     const result = ground('If ETH is not below $3000, buy 50 USDC of ETH on Base.');
