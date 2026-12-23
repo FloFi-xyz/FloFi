@@ -184,7 +184,23 @@ export const FIRST_USE_CONSENT: Readonly<Record<'WHAT' | 'DEPOSIT' | 'SIGNATURES
 export const FIRST_USE_HOW = 'One operation signed in FloFi Wallet (all payments or none); its network fee is paid from your ETH';
 export const FIRST_USE_SIGNATURES = 'Two signatures: the smart-account upgrade, then the operation';
 /** P05: how a FloFi Wallet Batch Payment group is authorized, before it is prepared (its signatures are then counted: two, or three the first time). */
-export const FLOFI_PAYMENT_HOW = 'One operation signed in FloFi Wallet (all payments or none); its network fee is paid from your USDC through Circle, or from your ETH when Circle cannot carry it';
+export const FLOFI_PAYMENT_HOW = 'One request signed in FloFi Wallet (all payments or none); its network fee is paid from your ETH, or from your USDC through Circle when your ETH cannot pay it';
+/** MASTER-003 (P07): the signatures of a group whose fee is paid in USDC through Circle, as its own plan counts them: the upgrade only the first time. */
+export const CIRCLE_SIGNATURES: Readonly<Record<2 | 3, string>> = {
+  2: 'Two signatures: a USDC permit for the fee, then the operation',
+  3: 'Three signatures: the smart-account upgrade, a USDC permit for the fee, then the operation',
+};
+/**
+ * MASTER-003 (P02): the consent card where a plain address upgrades itself in its own first batch. `{0}`: the network. LASTING: a reverted transaction undoes its
+ * payments but not its upgrade (EIP-7702), so the owner is told before agreeing.
+ */
+export const FIRST_BATCH_CONSENT: Readonly<Record<'WHAT' | 'SIGNATURES' | 'LASTING' | 'FEE_TODAY', string>> = {
+  WHAT: 'The upgrade is an EIP-7702 delegation of this FloFi Wallet address on {0} to the open-source Simple7702Account contract, so every payment runs in one transaction (all of them or none). You pay its network fee in ETH.',
+  SIGNATURES: 'Two signatures follow this first time: the upgrade you agree to here, then the transaction, which FloFi Wallet shows you. Later batches ask for one.',
+  LASTING: 'If the payments fail on the network, none of them is made, but the upgrade stays.',
+  FEE_TODAY: 'About {0} in network fees, from your ETH (up to {1} at today\'s prices)',
+};
+export const FIRST_BATCH_SIGNATURES = 'Two signatures: the smart-account upgrade, then the transaction';
 /** MASTER-002 (P01): the fee of FloFi Wallet's own batch where an L1 data fee is added to what FloFi fixed. */
 export const OWN_BATCH_FEE_TODAY = 'about {0} in network fees, from your ETH (up to {1} at today\'s prices)';
 /**

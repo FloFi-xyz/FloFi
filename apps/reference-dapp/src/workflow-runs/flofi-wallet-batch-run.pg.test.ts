@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { erc4337, type eip5792, type erc7710 } from '@defi-workflow-engine/reference-compiler';
 import { createTestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
 import { claimApproval } from '../platform/index.ts';
-import { workflowRunCancel, workflowRunResume, workflowRunStatus, workflowRunUserFundedAuthorize, workflowRunUserFundedPrepare, workflowRunUserFundedReport, workflowRunUserFundedStart } from '../platform/approve.ts';
+import { workflowRunCancel, workflowRunResume, workflowRunStatus, workflowRunUserFundedAuthorize, workflowRunUserFundedConsent, workflowRunUserFundedDecline, workflowRunUserFundedPrepare, workflowRunUserFundedReport, workflowRunUserFundedStart } from '../platform/approve.ts';
 import { ownedRun } from '../platform/workflow-run-approvals.ts';
 import { BASE_MAINNET_SWAP } from '../domain/public-testnet-swap.ts';
 import { createEvmDouble } from '../delegation/harness/evm-double.ts';
@@ -28,7 +28,7 @@ const PAYMENT = { action: 'batch_payment', network: 'base', asset: 'USDC', recip
 const TRANSFERS = { version: 2, steps: RECIPIENTS.map((recipient, i) => ({ action: 'transfer', network: 'base', asset: 'USDC', amount: String(i + 1), recipient })) };
 const refusal = async (p: Promise<unknown>) => { try { await p; return null; } catch (cause) { return (cause as Error).message; } };
 
-async function setup(options: { readonly strategy?: unknown; readonly fee?: unknown } = {}) {
+async function setup(options: { readonly strategy?: unknown; readonly fee?: unknown; readonly first?: boolean } = {}) {
   const t = await createTestDatabase();
   let clock: () => Date = () => new Date();
   const chain = createEvmDouble(8453, () => Math.floor(clock().getTime() / 1000), { profile: BASE_MAINNET_SWAP }), circle = createCircleDouble(chain, { chainId: 8453 });
@@ -37,18 +37,22 @@ async function setup(options: { readonly strategy?: unknown; readonly fee?: unkn
   clock = h.d.now;
   if (options.fee !== undefined) Object.assign(h.runs.userFunded!, { platformFee: async () => options.fee });
   const owner = h.d.evmOwner.address.toLowerCase(), wallets = [h.evm, h.sol];
-  chain.control.fundToken(owner, USDC, 20_000_000n); chain.control.fundNative(owner, 10n ** 18n); chain.control.setNonce(owner, 4n); chain.control.setCode(owner, SIMPLE);
+  chain.control.fundToken(owner, USDC, 20_000_000n); chain.control.fundNative(owner, 10n ** 18n); chain.control.setNonce(owner, 4n); if (!options.first) chain.control.setCode(owner, SIMPLE);
+  for (const pinned of [erc4337.ENTRY_POINT_V0_8, erc4337.SIMPLE_7702_ACCOUNT_V0_8]) chain.control.setCode(pinned, '0x6080');
+  // MASTER-003 (P02): what a deployment offers without a bundler (`user-funded/runtime.ts`).
+  if (options.first) { Object.assign(h.runs, { userFundedFacts: { ...h.runs.userFundedFacts!, firstUseChains: [CHAIN] } }); Object.assign(h.runs.userFunded!, { firstBatchChains: [CHAIN] }); }
   const approval = await h.request(typeof options.strategy === 'function' ? options.strategy(owner) : options.strategy ?? PAYMENT), id = approval.approvalId;
   await claimApproval(h.surface, approval.secret, wallets, true, h.d.now());
   const run = async () => ownedRun(h.runs, id, wallets), group = async () => (await h.store.groups((await run()).runId))[0]!;
-  const start = () => workflowRunUserFundedStart(h.surface, id, wallets, FLOFI), prepare = (handout?: string) => workflowRunUserFundedPrepare(h.surface, id, wallets, 0, handout, 'FLOFI_WALLET');
+  const start = () => workflowRunUserFundedStart(h.surface, id, wallets, options.first ? { eip155: { ...FLOFI.eip155, atomic: { [CHAIN]: 'unsupported' } } } : FLOFI), prepare = (handout?: string) => workflowRunUserFundedPrepare(h.surface, id, wallets, 0, handout, 'FLOFI_WALLET');
   const status = async () => (await workflowRunStatus(h.surface, id, wallets)).view.workflowRun!.run;
   const claims = new Set<string>(), sent: string[] = [];
   /** The owner signs exactly the transaction of a preparation. */
-  const sign = (prepared: Readonly<Record<string, unknown>>) => {
+  const sign = async (prepared: Readonly<Record<string, unknown>>) => {
     const x = ownBatchTransaction(ownBatchOf(prepared)!, prepared.request as eip5792.SendCallsRequest);
     const tx: erc7710.Eip1559 = { chainId: BigInt(x.chainId), nonce: BigInt(x.nonce), gasLimit: BigInt(x.gas), maxFeePerGas: BigInt(x.maxFeePerGas), maxPriorityFeePerGas: BigInt(x.maxPriorityFeePerGas), to: x.to, value: 0n, data: x.data };
-    return h.d.evmOwner.signTransaction(tx);
+    const authorization = x.authorization && erc4337.signedEip7702Authorization(x.authorization, await h.d.evmOwner.signDigest(erc4337.eip7702AuthorizationHash(x.authorization)), owner);
+    return h.d.evmOwner.signTransaction({ ...tx, ...authorization ? { authorization } : {} });
   };
   /** What FloFi does with the signed bytes, in its own order. `drop`: the network took the transaction and lost it. */
   const broadcast = async (raw: string, options2: { drop?: boolean } = {}): Promise<string> => {
@@ -64,8 +68,9 @@ async function setup(options: { readonly strategy?: unknown; readonly fee?: unkn
     sent.push(String(await chain.rpc('eth_sendRawTransaction', [raw])));
     return 'SENT';
   };
+  const consent = (preparationId: string) => workflowRunUserFundedConsent(h.surface, id, wallets, 0, preparationId), decline = (preparationId: string) => workflowRunUserFundedDecline(h.surface, id, wallets, 0, preparationId);
   const paid = () => RECIPIENTS.map(r => chain.control.tokenBalance(USDC, r));
-  return { t, h, chain, owner, wallets, id, run, group, start, prepare, status, sign, broadcast, sent, paid };
+  return { t, h, chain, owner, wallets, id, run, group, start, prepare, consent, decline, status, sign, broadcast, sent, paid };
 }
 
 describe('MASTER-002 P01: a run of FloFi Wallet\'s own batch (PostgreSQL)', () => {
@@ -271,5 +276,52 @@ describe('MASTER-002 P01: a run of FloFi Wallet\'s own batch (PostgreSQL)', () =
         if (stepFee) expect(await refusal(s.prepare())).toBe('WORKFLOW_RUN_GROUP_OWNER_STEP');
       } finally { await s.t.drop(); }
     }
+  });
+});
+
+describe('MASTER-003 P02: a run of the address\'s first batch, without a bundler (PostgreSQL)', () => {
+  it('agreed once, then two signatures and one transaction: the address is upgraded and every recipient paid', async () => {
+    const s = await setup({ first: true });
+    try {
+      await s.start();
+      expect(await s.group()).toMatchObject({ strategy: 'EVM_USER_OPERATION', state: 'PLANNED' });
+      const { prepared } = await s.prepare(), own = ownBatchOf(prepared)!;
+      expect(await s.group()).toMatchObject({ strategy: 'EVM_WALLET_BATCH', state: 'PREPARED' }); expect(own.upgrade).toMatchObject({ chainId: 8453, nonce: '5' });
+      expect((await s.status()).groups[0]).toMatchObject({ firstBatch: { delegate: erc4337.SIMPLE_7702_ACCOUNT_V0_8, consented: false }, maxFee: { unit: 'wei', estimated: true } });
+      // Nothing is signed for it before the owner agreed.
+      expect(await s.broadcast((await s.sign(prepared)).raw)).toBe('FLOFI_WALLET_UPGRADE_CONSENT_REQUIRED');
+      const agreed = (await s.consent(own.preparationId)).prepared as Readonly<Record<string, unknown>>;
+      expect(ownBatchOf(agreed)).toMatchObject({ preparationId: own.preparationId, upgrade: { consentedAt: expect.any(String) } }); expect((await s.status()).groups[0]).toMatchObject({ firstBatch: { consented: true } });
+      const signed = await s.sign(agreed); expect(signed.raw.startsWith('0x04')).toBe(true);
+      expect(await s.broadcast(signed.raw)).toBe('SENT');
+      expect(await s.group()).toMatchObject({ state: 'SUBMITTED', submission: { hashes: [signed.hash] } });
+      await s.h.drain((await s.run()).runId);
+      expect((await s.run()).state).toBe('COMPLETED'); expect(s.paid()).toEqual([1_000_000n, 2_000_000n]); expect(s.chain.control.codeOf(s.owner)).toBe(SIMPLE); expect(s.sent).toEqual([signed.hash]);
+      expect((await s.status()).groups[0]).toMatchObject({ state: 'RECONCILED', gasPaid: { payer: s.owner, unit: 'wei' } });
+    } finally { await s.t.drop(); }
+  });
+  it('"Not now": nothing is recorded, signed or sent, and it may be asked again; an answer to another preparation is not taken', async () => {
+    const s = await setup({ first: true });
+    try {
+      await s.start();
+      const first = ownBatchOf((await s.prepare()).prepared)!;
+      expect(await refusal(s.decline('b'.repeat(32)))).toBe('CIRCLE_CONSENT_OUTDATED');
+      await s.decline(first.preparationId);
+      expect(await s.group()).toMatchObject({ state: 'PREPARED', authorization: null, submission: null }); expect(ownBatchOf((await s.group()).prepared)!.upgrade).not.toHaveProperty('consentedAt');
+      const again = ownBatchOf((await s.prepare()).prepared)!; expect(again).toMatchObject({ nonce: first.nonce, upgrade: { nonce: first.upgrade!.nonce } }); expect(again.upgrade).not.toHaveProperty('consentedAt');
+      expect(await refusal(s.consent(first.preparationId))).toBe('CIRCLE_CONSENT_OUTDATED');
+      const signed = await s.sign((await s.consent(again.preparationId)).prepared as Readonly<Record<string, unknown>>); expect(await s.broadcast(signed.raw)).toBe('SENT');
+      await s.h.drain((await s.run()).runId); expect((await s.run()).state).toBe('COMPLETED');
+    } finally { await s.t.drop(); }
+  });
+  it('the network included it without its upgrade: the run never says it was paid, sends nothing again and leaves it to be read by the owner', async () => {
+    const s = await setup({ first: true });
+    try {
+      await s.start(); s.chain.control.skipAuthorizations();
+      const signed = await s.sign((await s.consent(ownBatchOf((await s.prepare()).prepared)!.preparationId)).prepared as Readonly<Record<string, unknown>>); expect(await s.broadcast(signed.raw)).toBe('SENT');
+      await s.h.drain((await s.run()).runId);
+      const g = await s.group(); expect(['RECONCILED', 'SUBMITTED']).not.toContain(g.state); expect(g.code).toBe('WALLET_BATCH_ACCOUNT_NOT_DELEGATED'); expect((await s.run()).state).not.toBe('COMPLETED');
+      expect(s.paid()).toEqual([0n, 0n]); expect(s.sent).toHaveLength(1);
+    } finally { await s.t.drop(); }
   });
 });

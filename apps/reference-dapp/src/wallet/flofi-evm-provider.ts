@@ -21,7 +21,7 @@
  */
 import { eip5792 } from '@defi-workflow-engine/reference-compiler';
 import { ownBatchOf, ownBatchTransaction, OWN_BATCH_CAPABILITY } from '../user-funded/own-batch';
-import { classifySigningFailure, isWalletBatchFlow, PRE_SIGNATURE_CODES, type SigningContext } from './flofi-signing';
+import { classifySigningFailure, isWalletBatchFlow, PRE_SIGNATURE_CODES, type EvmSignedAuthorization, type SigningContext } from './flofi-signing';
 import { registerFloFiSigningTarget, takeFloFiSigning, type FloFiWalletRequest } from './flofi-wallet-channel';
 import type { EvmProvider } from './evm-discovery';
 import { parseEvmAuthorization, parseEvmTypedData, type WalletResult } from '../wallet-app/protocol';
@@ -92,7 +92,7 @@ export function createFloFiEvmProvider(address: string, deps: FloFiEvmDeps): Flo
   /** The batches this page sent, by their EIP-5792 id. A reload forgets them: their run recorded each before it was sent. */
   const batches = new Map<string, { readonly chainId: string; readonly hash: string }>();
 
-  async function sendTransaction(input: unknown, provider: object, batch: SigningContext | null = null): Promise<string> {
+  async function sendTransaction(input: unknown, provider: object, batch: SigningContext | null = null, authorization?: EvmSignedAuthorization): Promise<string> {
     // The reviewed run this send belongs to; a store that names none is a flow FloFi Wallet cannot bind yet.
     const signing = batch ?? takeFloFiSigning(provider);
     // A run's batch is asked for as a batch (`wallet_sendCalls`), never as a transaction whose parts nobody named.
@@ -117,12 +117,12 @@ export function createFloFiEvmProvider(address: string, deps: FloFiEvmDeps): Flo
     }
     if (BigInt(maxPriorityFeePerGas) > BigInt(maxFeePerGas)) throw refused('FLOFI_WALLET_REQUEST_INVALID');
     const request = { op: 'evm_sign_transaction' as const, address: owner, signing,
-      tx: { from: owner, to, value: quantity(tx.value, '0x0'), data, chainId, nonce, gas: quantity(tx.gas), maxFeePerGas, maxPriorityFeePerGas } };
+      tx: { from: owner, to, value: quantity(tx.value, '0x0'), data, chainId, nonce, gas: quantity(tx.gas), maxFeePerGas, maxPriorityFeePerGas, ...authorization ? { authorization } : {} } };
     let raw: string;
     try {
       const result = await deps.request(request) as { signedTransaction?: unknown };
       const signed = typeof result.signedTransaction === 'string' ? result.signedTransaction.toLowerCase().replace(/^(?:0x)?/, '0x') : '';
-      if (!/^0x02(?:[0-9a-f]{2})+$/.test(signed)) throw unknown();
+      if (!(authorization ? /^0x04(?:[0-9a-f]{2})+$/ : /^0x02(?:[0-9a-f]{2})+$/).test(signed)) throw unknown();
       raw = signed;
     } catch (cause) { throw failure(cause); }
     // From here a signature exists: FloFi broadcasts it once, bound to the same attempt; any doubt is UNKNOWN and the bytes are dropped.
@@ -151,6 +151,9 @@ export function createFloFiEvmProvider(address: string, deps: FloFiEvmDeps): Flo
    * `wallet_sendCalls` of the reviewed run the store bound right before. The request must be exactly one FloFi prepares (version, atomic, this address
    * and chain, an id) with the reviewed transaction words beside it; the transaction is rebuilt here from its calls and FloFi's server gate then
    * compares every field with the run's own preparation before the person is asked anything.
+   *
+   * MASTER-003 (P02), an address's first batch: the authorization that upgrades it is signed first, bound to the same run (Privy shows no screen for it: the owner
+   * agreed in FloFi, and the gate refuses without that record), then the one transaction that carries it. A cancel of the transaction drops both.
    */
   async function sendCalls(input: unknown, provider: object): Promise<{ readonly id: string }> {
     const signing = takeFloFiSigning(provider);
@@ -174,8 +177,16 @@ export function createFloFiEvmProvider(address: string, deps: FloFiEvmDeps): Flo
       tx = ownBatchTransaction(facts, eip5792.sendCallsRequest(Number(BigInt(chainId)), owner, calls, r.id));
     } catch { throw refused('FLOFI_WALLET_REQUEST_INVALID'); }
     const word = (value: string) => `0x${BigInt(value).toString(16)}`;
+    let authorization: EvmSignedAuthorization | undefined;
+    if (tx.authorization) {
+      const { address: contractAddress, nonce } = tx.authorization;
+      let signature: string;
+      try { signature = await requestAuthorization({ chainId: tx.authorization.chainId, contractAddress, nonce: nonce.toString() }, signing); }
+      catch (cause) { throw failure(cause, 'FLOFI_WALLET_SIGNATURE_UNKNOWN'); }
+      authorization = { contractAddress, nonce: `0x${nonce.toString(16)}`, signature };
+    }
     const hash = await sendTransaction({ from: tx.from, to: tx.to, value: '0x0', data: tx.data, chainId, nonce: word(tx.nonce), gas: word(tx.gas),
-      maxFeePerGas: word(tx.maxFeePerGas), maxPriorityFeePerGas: word(tx.maxPriorityFeePerGas) }, provider, signing);
+      maxFeePerGas: word(tx.maxFeePerGas), maxPriorityFeePerGas: word(tx.maxPriorityFeePerGas) }, provider, signing, authorization);
     batches.set(r.id, { chainId, hash });
     return { id: r.id };
   }
@@ -211,6 +222,13 @@ export function createFloFiEvmProvider(address: string, deps: FloFiEvmDeps): Flo
     } catch (cause) { throw failure(cause, 'FLOFI_WALLET_SIGNATURE_UNKNOWN', true); }
   }
 
+  /** The signature of one reviewed authorization, as FloFi's server gate allowed it and this browser verified it (`flofi-privy-signer.ts`). */
+  async function requestAuthorization(authorization: { readonly chainId: number; readonly contractAddress: string; readonly nonce: string }, signing: SigningContext): Promise<string> {
+    const result = await deps.request({ op: 'evm_sign_authorization', address: owner, authorization, signing }) as { signature?: unknown };
+    const signature = typeof result.signature === 'string' ? result.signature.toLowerCase().replace(/^(?:0x)?/, '0x') : '';
+    if (!/^0x[0-9a-f]{130}$/.test(signature)) throw new Error('FLOFI_WALLET_RESPONSE_INVALID');
+    return signature;
+  }
   /**
    * Owner requirement (FloFi Wallet + Circle): FloFi's own `flofi_signAuthorization` — an EIP-7702 authorization of the reviewed run the store bound
    * right before (a Circle-paid group's upgrade, after the person's consent in FloFi). The tuple's chain must be the provider's chain (never 0);
@@ -226,12 +244,7 @@ export function createFloFiEvmProvider(address: string, deps: FloFiEvmDeps): Flo
     const authorization = parseEvmAuthorization({ chainId: Number(BigInt(chainId)), contractAddress: raw.contractAddress,
       nonce: typeof raw.nonce === 'string' && /^0x[0-9a-fA-F]{1,16}$/.test(raw.nonce) ? BigInt(raw.nonce).toString() : null });
     if (!authorization) throw refused('FLOFI_WALLET_REQUEST_INVALID');
-    try {
-      const result = await deps.request({ op: 'evm_sign_authorization', address: owner, authorization, signing }) as { signature?: unknown };
-      const signature = typeof result.signature === 'string' ? result.signature.toLowerCase().replace(/^(?:0x)?/, '0x') : '';
-      if (!/^0x[0-9a-f]{130}$/.test(signature)) throw new Error('FLOFI_WALLET_RESPONSE_INVALID');
-      return signature;
-    } catch (cause) { throw failure(cause, 'FLOFI_WALLET_SIGNATURE_UNKNOWN', true); }
+    try { return await requestAuthorization(authorization, signing); } catch (cause) { throw failure(cause, 'FLOFI_WALLET_SIGNATURE_UNKNOWN', true); }
   }
 
   const provider: FloFiEvmProvider = {

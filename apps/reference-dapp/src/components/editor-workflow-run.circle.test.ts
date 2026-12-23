@@ -32,10 +32,10 @@ vi.mock('../app/editor-workflow-execution-action', () => ({ editorWorkflowExecut
 vi.mock('../app/approve-action', () => ({ workflowRunStatusHandoff: server.status, prepareUserFundedGroup: server.prepare, permitUserFundedGroup: server.permit,
   authorizeUserFundedGroup: server.authorizeGroup, reportUserFundedBatch: vi.fn(), cancelWorkflowRunHandoff: server.cancel, resumeWorkflowRunHandoff: vi.fn(),
   consentUserFundedGroupUpgrade: server.consent, upgradeUserFundedGroup: server.upgrade, declineUserFundedGroupCircle: server.decline }));
-const browser = vi.hoisted(() => ({ send: vi.fn(), circle: vi.fn(), seen: [] as unknown[] }));
+const browser = vi.hoisted(() => ({ send: vi.fn(), own: vi.fn(), circle: vi.fn(), seen: [] as unknown[] }));
 vi.mock('./user-funded-browser', async () => {
   const { circleFactsOf } = await import('../user-funded/circle-facts');
-  return { evmWalletKind: () => 'INJECTED', batchHandout: () => undefined, batchSponsorshipOf: () => null, keepBatchHandout: () => undefined, sendWalletBatch: browser.send,
+  return { evmWalletKind: () => 'INJECTED', batchHandout: () => undefined, batchSponsorshipOf: () => null, keepBatchHandout: () => undefined, sendOwnBatch: browser.own, sendWalletBatch: browser.send,
     walletBatchHashes: async () => { throw new Error('EIP5792_UNKNOWN_BUNDLE_ID'); }, walletProfile: async () => ({}), signSolanaGroup: vi.fn(), signUserOperation: vi.fn(),
     isCirclePaid: (p: Readonly<Record<string, unknown>>) => p.kind === 'EVM_USER_OPERATION' && circleFactsOf(p) !== null, signCirclePaidGroup: browser.circle };
 });
@@ -289,5 +289,19 @@ describe('P05: a Batch Payment authorized in the Editor with FloFi Wallet', () =
     await authorizing;
     expect(render()).toMatchObject({ error: 'CIRCLE_DECLINE_ALREADY_SIGNED', declined: false });
     expect(browser.circle).not.toHaveBeenCalled();
+  });
+  it('MASTER-003 (P02): an address that upgrades itself in its own first batch: the same card, the answer recorded, then exactly the recorded preparation is sent; "Not now" sends nothing', async () => {
+    const self = { accountKind: 'SIMPLE_7702_V0_8', delegate: erc4337.SIMPLE_7702_ACCOUNT_V0_8, nonce: '7', gas: '200000', maxFeePerGas: '2', maxPriorityFeePerGas: '1', preparationId: 'e'.repeat(32), upgrade: { chainId: 8453, nonce: '8' } };
+    const batch = { kind: 'EVM_WALLET_BATCH', chainId: 8453, owner: OWNER, request: { id: '0x' + '1'.repeat(64) }, self, fee: { unit: 'wei', maxCost: '400000', estimated: false } }, agreed = { ...batch, self: { ...self, upgrade: { ...self.upgrade, consentedAt: '2026-12-23T12:00:00.000Z' } } };
+    const group = paymentReview.groups[0]!, native = { ...paymentReview, groups: [{ ...group, gasPayment: undefined, firstBatch: true, fee: { estimatedWei: '300000', maxWei: '400000', payer: OWNER } }] };
+    server.review.mockResolvedValue({ ok: true, value: native }); authorizeAnswers({ feePayer: OWNER, prepared: batch } as never); server.consent.mockResolvedValue({ ok: true, value: { feePayer: OWNER, prepared: agreed } });
+    browser.own.mockResolvedValue('SENT'); server.status.mockResolvedValue({ ok: true, value: proposalOf(runOf('EVM_WALLET_BATCH', { state: 'SUBMITTED' })) });
+    const first = await toCard(); expect(first.card.offer).toEqual({ chainId: 8453, upgrade: true, maxFee: '400000', payment: true, eth: true, transaction: true, preparationId: self.preparationId });
+    expect(browser.own).not.toHaveBeenCalled(); first.card.answer(false); await first.authorizing;
+    expect(server.decline).toHaveBeenCalledExactlyOnceWith(APPROVAL, 0, self.preparationId); expect(server.consent).not.toHaveBeenCalled(); expect(browser.own).not.toHaveBeenCalled(); expect(render()).toMatchObject({ error: null, declined: true });
+    server.prepare.mockResolvedValue({ ok: true, value: { feePayer: OWNER, prepared: batch } });
+    const again = render().authorizeDue(); await vi.waitFor(() => expect(render().consent).not.toBeNull()); render().consent!.answer(true); await again;
+    expect(server.consent).toHaveBeenCalledExactlyOnceWith(APPROVAL, 0, self.preparationId); expect(browser.own).toHaveBeenCalledExactlyOnceWith(agreed, { runId: RUN });
+    expect(browser.circle).not.toHaveBeenCalled(); expect(server.authorizeGroup).not.toHaveBeenCalled(); expect(render()).toMatchObject({ error: null, consent: null, declined: false });
   });
 });

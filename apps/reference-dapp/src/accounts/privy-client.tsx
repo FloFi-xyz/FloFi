@@ -27,7 +27,7 @@ import { signerPolicy } from './signer-pages';
 import { PRIVY_WALLET_LIST } from './privy-hosts';
 import { usePathname } from 'next/navigation';
 import { createExportSession, createLoginChannel, FloFiAccountsContext as AccountsContext, FloFiPrivyContext as Context, privyCanSign, privyErrorCode, privyExportErrorCode, Registrar, useFloFiPrivy, type FloFiPrivy,
-  type PrivyEmbedded, type PrivyExternalWallet, type PrivyLinkResult, type PrivyLoginEvent, type PrivyReview } from './privy-context';
+  type PrivyEmbedded, type PrivyEvmTransaction, type PrivyExternalWallet, type PrivyLinkResult, type PrivyLoginEvent, type PrivyReview } from './privy-context';
 export { currentFloFiPrivy, FloFiPrivyContext, privyErrorCode, useAccountsOffered, useFloFiPrivy, type FloFiPrivy, type PrivyEmbedded, type PrivyEvmTransaction,
   type PrivyLoginEvent, type PrivyReview } from './privy-context';
 import { safeWalletIcon, safeWalletName, type WalletEcosystem } from '../wallet/wallet-registry';
@@ -69,6 +69,17 @@ export function floFiPrivyConfig(config: Pick<PrivyBrowserConfig, 'apple'>): Pri
 }
 
 const fail = (code: string): never => { throw new Error(code); };
+/**
+ * MASTER-003 (P02): the transaction as Privy's `useSignTransaction` takes it. The SDK passes `authorizationList` to its signer since 3.52.0, but its published type
+ * leaves it out, hence the cast. What Privy signed is compared with what was approved, list included, before it is used (`wallet/evm-signed-transaction.ts`).
+ */
+export function privyTransaction(from: string, tx: PrivyEvmTransaction) {
+  const a = tx.authorization, authorizationList = a && [{ address: a.contractAddress, chainId: tx.chainId, nonce: Number(BigInt(a.nonce)), r: `0x${a.signature.slice(2, 66)}`,
+    s: `0x${a.signature.slice(66, 130)}`, yParity: Number.parseInt(a.signature.slice(130, 132), 16) - 27 }];
+  if (a && BigInt(a.nonce) > BigInt(Number.MAX_SAFE_INTEGER)) fail('FLOFI_WALLET_AUTHORIZATION_UNSUPPORTED');
+  return { from, to: tx.to, value: tx.value, data: tx.data, chainId: tx.chainId, nonce: tx.nonce, gasLimit: tx.gas, maxFeePerGas: tx.maxFeePerGas, maxPriorityFeePerGas: tx.maxPriorityFeePerGas,
+    type: a ? 4 : 2, ...authorizationList ? { authorizationList } : {} };
+}
 /** Privy's confirmation screen, always shown, with FloFi's server summary of the reviewed attempt when there is one. */
 const uiOptions = (review?: PrivyReview) => ({ showWalletUIs: true, buttonText: 'Sign',
   ...review ? { description: review.description, transactionInfo: { title: review.title, action: review.action } } : {} });
@@ -315,8 +326,7 @@ function PrivyBridge({ children, page }: { children: ReactNode; page: string }) 
       },
       signEvmTransaction: (address, tx, review) => wrap(async () => {
         own('evm', address);
-        const { signature } = await signEvm({ from: address, to: tx.to, value: tx.value, data: tx.data, chainId: tx.chainId, nonce: tx.nonce, gasLimit: tx.gas,
-          maxFeePerGas: tx.maxFeePerGas, maxPriorityFeePerGas: tx.maxPriorityFeePerGas, type: 2 }, { address, uiOptions: uiOptions(review) });
+        const { signature } = await signEvm(privyTransaction(address, tx) as Parameters<typeof signEvm>[0], { address, uiOptions: uiOptions(review) });
         return signature;
       }, 'FLOFI_WALLET_SIGNATURE_UNKNOWN'),
       signEvmMessage: (address, message) => wrap(async () => { own('evm', address); return (await signEvmText({ message }, { address })).signature; }, 'FLOFI_WALLET_SIGNATURE_UNKNOWN'),

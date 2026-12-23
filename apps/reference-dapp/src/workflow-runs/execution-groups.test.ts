@@ -91,8 +91,8 @@ describe('ADR-0010 review C5: a group whose network fee Circle may pay is never 
     expect(p.groups).toMatchObject([{ strategy: 'EVM_USER_OPERATION', signing: 'WHEN_DUE', stepFrom: 0, stepTo: 1, interactions: 2 }]);
     expect(p.groups[0]).not.toHaveProperty('tokenGas'); expect(p.interactions).toMatchObject({ whenDue: 2, single: false, atLeast: false });
     expect(describeGroup(p.groups[0]!)).toMatch(/every payment, or none; its network fee is paid in ETH by your address \(two signatures the first time/);
-    // Where Circle may pay, the plan says what it said; without a bundler, today's refusal; ordinary steps and other wallets as before.
-    expect(plan(payment, wallet, { ...bundled, tokenGasChains: [RH] }).groups[0]).toMatchObject({ strategy: 'EVM_USER_OPERATION', interactions: 1, tokenGas: 'CIRCLE_USDC_PAYMASTER' });
+    // MASTER-003 (P07): where Circle may pay, never fewer than the two it always asks (the plan said one); with no way to make it, today's refusal; ordinary steps and other wallets as before.
+    expect(plan(payment, wallet, { ...bundled, tokenGasChains: [RH] }).groups[0]).toMatchObject({ strategy: 'EVM_USER_OPERATION', interactions: 2, tokenGas: 'CIRCLE_USDC_PAYMASTER' });
     expect(() => plan(payment, wallet)).toThrow('BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE');
     expect(() => plan(payment, { eip155: { ...wallet.eip155!, wallet: 'INJECTED' } }, bundled)).toThrow('BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE');
     const steps = { version: 2, steps: recipients.map(r => ({ action: 'transfer', network: 'robinhood', asset: 'USDG', ...r })) };
@@ -417,7 +417,7 @@ describe('KAN-20: a Solana Batch Payment is ONE sign-all group of exactly its le
     expect(p.groups).toHaveLength(1);
     expect(p.groups[0]).toMatchObject({ strategy: 'EVM_USER_OPERATION', signing: 'WHEN_DUE', stepFrom: 0, stepTo: 2, tokenGas: 'CIRCLE_USDC_PAYMASTER', downgrades: [], setup: [] });
     expect(p.interactions).toMatchObject({ upfront: 0, single: false, atLeast: true });
-    expect(describeGroup(p.groups[0]!)).toMatch(/one atomic operation signed in FloFi Wallet: every payment, or none; its network fee is paid from your USDC through Circle/);
+    expect(describeGroup(p.groups[0]!)).toMatch(/one atomic operation signed in FloFi Wallet: every payment, or none; its network fee is paid in ETH by your address \(two signatures the first time.*or from your USDC through Circle when your ETH cannot pay it \(three signatures the first time/);
     // The steps on the same chain around it are in the same operation (their output is proven by its whole simulation), as in a wallet batch.
     const swap = { action: 'swap', network: 'base', inputAsset: 'WETH', outputAsset: 'USDC', amount: '0.01' };
     expect(plan({ version: 2, steps: [swap, batch('base')], bindings: [{ step: 1, amountFrom: 0 }] }, FLOFI, circle).groups.map(g => [g.strategy, g.stepFrom, g.stepTo, g.signing]))

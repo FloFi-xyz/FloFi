@@ -17,8 +17,8 @@
  * revert on failure) and `ExecutionLib` (`abi.encode(Execution[])`), and ERC-4337 v0.7 `UserOperationLib` (packed gas words, `getUserOpHash`).
  */
 import { abiDecode, abiEncode, bytesOf, DELEGATION_FRAMEWORK_V1_3, EIP712_DOMAIN_TYPEHASH, evmAddress, hexOf, keccakHex, recoverDigestSigner, selectorOf, word,
-  type Call } from './erc7710.js';
-import { rlpEncode, rlpInteger } from './rlp.js';
+  type Call, type Eip1559 } from './erc7710.js';
+import { parseRlpInteger, rlpBytes, rlpDecode, rlpEncode, rlpInteger, rlpList } from './rlp.js';
 
 function fail(code: string): never { throw new Error(code); }
 const concat = (...parts: readonly Uint8Array[]): Uint8Array => {
@@ -469,6 +469,43 @@ export function recoverEip7702AuthorizationSigner(signed: SignedEip7702Authoriza
   if (signed.yParity !== 0 && signed.yParity !== 1) fail('EIP7702_AUTHORIZATION_SIGNATURE_INVALID');
   try { return recoverDigestSigner(eip7702AuthorizationHash(signed), r + s.slice(2) + (signed.yParity + 27).toString(16)); }
   catch { return fail('EIP7702_AUTHORIZATION_SIGNATURE_INVALID'); }
+}
+/**
+ * MASTER-003 (P02): an EIP-7702 (type 4) transaction that carries exactly ONE authorization, the only kind FloFi builds or reads: EIP-1559's fields, an empty
+ * access list, then `[[chainId, address, nonce, yParity, r, s]]`. The authorization must name the transaction's own chain and be signed by its sender for
+ * the number right after its own: a node spends the sender's number before it reads the list, and skips a tuple under any other number in silence.
+ */
+export type Eip7702Transaction = Eip1559 & { readonly authorization: SignedEip7702Authorization };
+const type4 = (tx: Eip7702Transaction, signature: readonly Uint8Array[]): Uint8Array => {
+  const a = tx.authorization;
+  recoverEip7702AuthorizationSigner(a);
+  return concat(Uint8Array.of(4), rlpEncode([rlpInteger(tx.chainId), rlpInteger(tx.nonce), rlpInteger(tx.maxPriorityFeePerGas), rlpInteger(tx.maxFeePerGas), rlpInteger(tx.gasLimit),
+    bytesOf(evmAddress(tx.to)), rlpInteger(tx.value), bytesOf(tx.data), [],
+    [[rlpInteger(BigInt(a.chainId)), bytesOf(evmAddress(a.address)), rlpInteger(a.nonce), rlpInteger(BigInt(a.yParity)), rlpInteger(BigInt(a.r)), rlpInteger(BigInt(a.s))]], ...signature]));
+};
+/** The digest the sender signs. */
+export const eip7702TransactionSigningHash = (tx: Eip7702Transaction): string => keccakHex(type4(tx, []));
+export function signedEip7702Transaction(tx: Eip7702Transaction, yParity: 0 | 1, r: bigint, s: bigint): { readonly raw: string; readonly hash: string } {
+  const raw = type4(tx, [rlpInteger(BigInt(yParity)), rlpInteger(r), rlpInteger(s)]);
+  return { raw: hexOf(raw), hash: keccakHex(raw) };
+}
+/** Decodes a signed type-4 transaction with one authorization (canonical bytes only) and recovers its sender; anything else is a closed refusal. */
+export function decodeSignedEip7702Transaction(rawHex: string): { readonly tx: Eip7702Transaction; readonly from: string; readonly hash: string } {
+  const raw = bytesOf(rawHex.toLowerCase());
+  if (raw[0] !== 4) fail('EIP7702_TRANSACTION_INVALID');
+  try {
+    const f = rlpList(rlpDecode(raw.subarray(1))), list = rlpList(f[9]!), a = rlpList(list[0]!), to = rlpBytes(f[5]!), delegate = rlpBytes(a[1]!);
+    if (f.length !== 13 || rlpList(f[8]!).length !== 0 || list.length !== 1 || a.length !== 6 || to.length !== 20 || delegate.length !== 20) fail('EIP7702_TRANSACTION_INVALID');
+    const word32 = (v: bigint) => '0x' + v.toString(16).padStart(64, '0'), int = parseRlpInteger, chainId = int(f[0]!);
+    if (int(a[0]!) !== chainId || chainId > BigInt(Number.MAX_SAFE_INTEGER) || int(a[3]!) > 1n || int(f[10]!) > 1n) fail('EIP7702_TRANSACTION_INVALID');
+    const tx: Eip7702Transaction = { chainId, nonce: int(f[1]!), maxPriorityFeePerGas: int(f[2]!), maxFeePerGas: int(f[3]!), gasLimit: int(f[4]!), to: hexOf(to), value: int(f[6]!),
+      data: hexOf(rlpBytes(f[7]!)), authorization: { chainId: Number(chainId), address: hexOf(delegate), nonce: int(a[2]!), yParity: Number(int(a[3]!)) as 0 | 1, r: word32(int(a[4]!)), s: word32(int(a[5]!)) } };
+    const yParity = Number(int(f[10]!)) as 0 | 1, r = int(f[11]!), s = int(f[12]!), canonical = signedEip7702Transaction(tx, yParity, r, s);
+    if (canonical.raw !== hexOf(raw)) fail('EIP7702_TRANSACTION_INVALID');
+    const from = recoverDigestSigner(eip7702TransactionSigningHash(tx), word32(r) + word32(s).slice(2) + (yParity + 27).toString(16));
+    if (recoverEip7702AuthorizationSigner(tx.authorization) !== from || tx.authorization.nonce !== tx.nonce + 1n) fail('EIP7702_TRANSACTION_INVALID');
+    return { tx, from, hash: canonical.hash };
+  } catch { return fail('EIP7702_TRANSACTION_INVALID'); }
 }
 /** The bundler's `eip7702Auth` member of an operation (viem's `formatAuthorization`: quantities, r/s as 32-byte words, yParity as one byte). */
 export type BundlerEip7702Auth = { readonly address: string; readonly chainId: string; readonly nonce: string; readonly r: string; readonly s: string; readonly yParity: string };

@@ -17,6 +17,7 @@
 import { circlePaymaster } from '@defi-workflow-engine/reference-compiler';
 import { circleFactsOf } from '../user-funded/circle-facts';
 import { firstUseFactsOf } from '../user-funded/first-use-facts';
+import { batchFeeEstimate, ownBatchOf } from '../user-funded/own-batch';
 
 export type Answer<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly code: string };
 /** What the server's preparation of a group returns (`PreparedGroupView`): the artifact and the run's wallet that signs it. */
@@ -27,6 +28,8 @@ export type PreparedCircleGroup = { readonly prepared: unknown; readonly feePaye
  */
 export type CircleConsentOffer = { readonly chainId: number; readonly upgrade: boolean; readonly maxFee: string; readonly payment?: true;
   /** MASTER-002 (P02): the fee is paid in the address's own ETH (`maxFee` in wei), as its first operation; absent: in USDC through Circle. */ readonly eth?: true;
+  /** MASTER-003 (P02): with `eth`: the address upgrades itself in the transaction of its own first batch (no operation, no deposit). */ readonly transaction?: true;
+  /** With `transaction`, where the network adds a fee FloFi cannot fix (Base's L1 data fee): the estimate. `maxFee` is then its ceiling at today's prices, not a maximum. */ readonly about?: string;
   /** The preparation this card shows; the owner's answer names it (`CircleFacts.preparationId`; absent only on one stored before identities). */
   readonly preparationId?: string };
 
@@ -57,6 +60,10 @@ export function circleConsentOffer(prepared: unknown): CircleConsentOffer | null
   // MASTER-002 (P02): a Batch Payment that upgrades the address and pays in ETH: always asked about while its upgrade is unsigned, never silent.
   const first = p ? firstUseFactsOf(p) : null;
   if (first) return first.stage === 'AUTHORIZATION' ? { chainId: first.upgrade.chainId, upgrade: true, maxFee: first.maximum, payment: true, eth: true, preparationId: first.preparationId } : null;
+  // MASTER-003 (P02): and one that upgrades the address in its own transaction: asked about until the owner agreed to exactly this preparation.
+  const own = ownBatchOf(p), charge = p?.fee as { maxCost?: string; estimated?: boolean; estimatedGas: string; maxFeePerGas: string; l1FeeUpperBound?: string } | undefined, fee = charge?.maxCost;
+  if (own?.upgrade) return own.upgrade.consentedAt || typeof fee !== 'string' ? null
+    : { chainId: own.upgrade.chainId, upgrade: true, maxFee: fee, payment: true, eth: true, transaction: true, ...charge!.estimated ? { about: batchFeeEstimate(charge!) } : {}, preparationId: own.preparationId };
   const c = p?.kind === 'EVM_USER_OPERATION' ? circleFactsOf(p) : null;
   if (!c || c.plannedStrategy !== 'EVM_OWNER_STEP' && !c.atomicOnly || c.stage === 'OPERATION' || c.permitSignature || c.upgrade?.signature) return null;
   const chainId = Number(p!.chainId);
@@ -70,6 +77,21 @@ export function circleConsentOffer(prepared: unknown): CircleConsentOffer | null
 export const CIRCLE_ASK_AGAIN: ReadonlySet<string> = new Set(['USER_FUNDED_RPC_UNAVAILABLE', 'DELEGATION_RPC_UNAVAILABLE', 'WORKFLOW_RUN_CHANGED', 'EXECUTION_PAUSED',
   'EXECUTION_PAUSE_CONFIGURATION_INVALID', 'APPROVAL_FAILED']);
 
+/**
+ * MASTER-003 (P02): what FloFi Wallet's own batch needs before it is asked for: nothing for an address that is a smart account already; for a plain one, FloFi's
+ * consent card, whose answer the server records on this preparation (`record`) before anything is signed. Null: "Not now", nothing was signed or sent.
+ */
+export async function agreedOwnBatch(prepared: Readonly<Record<string, unknown>>, consent: (offer: CircleConsentOffer) => Promise<boolean>,
+  record: (preparationId: string | null) => Promise<Answer<{ readonly prepared: unknown }>>): Promise<Answer<Readonly<Record<string, unknown>>> | null> {
+  const offer = circleConsentOffer(prepared);
+  if (!offer) return { ok: true, value: prepared };
+  if (!await consent(offer)) return null;
+  const recorded = await record(offer.preparationId ?? null);
+  if (!recorded.ok) return recorded;
+  const after = recorded.value.prepared as Readonly<Record<string, unknown>>, own = ownBatchOf(after);
+  // The recorded preparation is the one the card showed, with the consent on it: anything else is read again first.
+  return own?.upgrade?.consentedAt && own.preparationId === offer.preparationId ? { ok: true, value: after } : { ok: false, code: 'CIRCLE_CONSENT_OUTDATED' };
+}
 export type CircleGroupSteps<T> = {
   readonly consent: (offer: CircleConsentOffer) => Promise<boolean>;
   /** "Not now": the server withdraws the unsigned preparation and loads the group's first step into its own flow. */

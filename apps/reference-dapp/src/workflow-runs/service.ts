@@ -45,7 +45,7 @@ import { authorizeGroup, earlierSolanaBatchRequestOutcome, earlierSolanaRequestC
   prepareGroup, sameSolanaBatchAnswer, settleExpiredSolanaBatch, settlesEarlierSolanaRequest, solanaBatchView, solanaPreparedTtlMs, supersede, walletBatchId, type OwnerAnswer, type Prepared,
   type SolanaBatchGroupView, type UserFundedDeps, preparedPlatformFee } from '../user-funded/groups.ts';
 import { floFiCardFee } from '../user-funded/flofi-batch.ts';
-import { ownBatchOf } from '../user-funded/own-batch.ts';
+import { consentOwnBatchUpgrade, ownBatchOf } from '../user-funded/own-batch.ts';
 import { boundStrategy, consumption } from '../engine/workflow-bindings';
 import { circleFactsOf, circleUpgradeState, consentCircleUpgrade, finalizeCircleAuthorization, finalizeCirclePermit, nativeNowCovers, plannedStrategyOf } from '../user-funded/circle-gas.ts';
 import { finalizeFirstUseAuthorization } from '../user-funded/first-use.ts';
@@ -936,12 +936,14 @@ async function expireTokenGasPreparation(deps: WorkflowRunDeps, runId: string, g
  * open in another tab while the group was prepared again neither authorizes nor withdraws the newer preparation: the owner reads that one first.
  */
 function assertAnsweredPreparation(g: GroupRecord, answered: string | null): void {
-  if ((stagedFactsOf(g.prepared)?.preparationId ?? null) !== answered) refuse('CIRCLE_CONSENT_OUTDATED');
+  const own = ownBatchOf(g.prepared);
+  if ((stagedFactsOf(g.prepared)?.preparationId ?? (own?.upgrade ? own.preparationId : null)) !== answered) refuse('CIRCLE_CONSENT_OUTDATED');
 }
 /**
  * Owner requirement (FloFi Wallet + Circle): the owner AGREED, in FloFi's own Review, to upgrade this FloFi Wallet address to the pinned
  * Simple7702Account v0.8 inside the group's Circle-paid operation. Recorded on the prepared group (the signing gate refuses the authorization
- * without it: Privy shows no confirmation screen for an EIP-7702 authorization). Nothing is signed or sent here.
+ * without it: Privy shows no confirmation screen for an EIP-7702 authorization). Nothing is signed or sent here. MASTER-003 (P02): the same record for an
+ * address that upgrades itself in the transaction of its own first batch.
  */
 export async function consentUserFundedGroupUpgrade(deps: WorkflowRunDeps, run: RunRecord, wallets: readonly WalletRef[], groupIndex: number,
   preparationId: string | null): Promise<PreparedGroupView> {
@@ -955,7 +957,8 @@ export async function consentUserFundedGroupUpgrade(deps: WorkflowRunDeps, run: 
   const deliveryRefusal = preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId));
   if (deliveryRefusal) return refuse(deliveryRefusal);
   assertAnsweredPreparation(g, preparationId);
-  const consented = consentCircleUpgrade(g.prepared as Prepared, deps.now());
+  const own = g.strategy === 'EVM_WALLET_BATCH' ? consentOwnBatchUpgrade(g.prepared as Prepared, deps.now()) : null;
+  const consented = own ? { ok: true as const, value: own } : consentCircleUpgrade(g.prepared as Prepared, deps.now());
   if (!consented.ok) return refuse(consented.code);
   const view = (prepared: Prepared, validUntil: Date): PreparedGroupView => ({ groupIndex, strategy: g.strategy, chain: g.chain, feePayer: g.feePayer,
     validUntil: validUntil.toISOString(), prepared: publicPrepared(prepared), handout: null });
@@ -975,6 +978,8 @@ export async function consentUserFundedGroupUpgrade(deps: WorkflowRunDeps, run: 
  * P05: a FloFi Wallet Batch Payment (`atomicOnly`) is withdrawn the same way and stays one unsigned operation to prepare again: it has no owner
  * steps to go back to, and is never split into separate payments. The owner asks again, or ends the workflow. MASTER-002 (P02): so is one that would
  * upgrade the address and pay its fee in ETH (`first-use.ts`).
+ * MASTER-003 (P02): an address's own first batch needs nothing withdrawn. FloFi is its only sender and nothing was recorded as sent, so the preparation can only
+ * expire, and the next one takes the same transaction number: it stays as it is, with no consent on it.
  */
 export async function declineUserFundedGroupCircle(deps: WorkflowRunDeps, run: RunRecord, wallets: readonly WalletRef[], groupIndex: number,
   preparationId: string | null): Promise<RunRecord> {
@@ -983,6 +988,11 @@ export async function declineUserFundedGroupCircle(deps: WorkflowRunDeps, run: R
   const g = (await deps.store.groups(run.runId))[groupIndex] ?? refuse('WORKFLOW_RUN_GROUP_NOT_FOUND');
   const c = stagedFactsOf(g.prepared);
   if (g.state !== 'PREPARED') refuse(`WORKFLOW_RUN_GROUP_${g.state}`);
+  if (g.strategy === 'EVM_WALLET_BATCH' && ownBatchOf(g.prepared)?.upgrade) {
+    assertAnsweredPreparation(g, preparationId);
+    deps.log('workflow_run.first_batch_declined', { run: run.runId, group: groupIndex });
+    return run;
+  }
   if (!c || c.plannedStrategy !== 'EVM_OWNER_STEP' && !c.atomicOnly) refuse('CIRCLE_DECLINE_NOT_APPLICABLE');
   assertAnsweredPreparation(g, preparationId);
   if (g.authorization !== null || c!.stage === 'OPERATION' || !isFirstUse(c!) && c!.permitSignature || c!.upgrade?.signature) refuse('CIRCLE_DECLINE_ALREADY_SIGNED');
@@ -1341,6 +1351,11 @@ export type RunGroupView = ReturnType<typeof paymentSummaries> & { readonly inde
    * after consent, on this EntryPoint, with two signatures (the upgrade, then the operation). `maxFee` is the most it may take.
    */
   readonly firstUse?: { readonly stage: 'AUTHORIZATION' | 'OPERATION'; readonly entryPoint: string; readonly delegate: string; readonly consented: boolean };
+  /**
+   * MASTER-003 (P02, owner only): the group is the address's first batch, one transaction of its own paid in its ETH that also upgrades it to this pinned smart
+   * account after consent: two signatures (the upgrade, then the transaction). `maxFee` is the most it may take.
+   */
+  readonly firstBatch?: { readonly delegate: string; readonly consented: boolean };
   /** Transactions of the group (public hashes / signatures only, never bytes): what was sent and reconciled. Named like a step's `submissions`. */
   readonly submissions: readonly { readonly chain: string; readonly hash: string; readonly explorerUrl: string | null }[];
   /**
@@ -1447,7 +1462,7 @@ export async function runView(deps: { readonly store: Pick<WorkflowRunStore, 'st
     const inToken = paid?.paidInToken && typeof paid.paidInToken.symbol === 'string' && typeof paid.paidInToken.amount === 'string' && Number.isSafeInteger(paid.paidInToken.decimals)
       ? { ...typeof paid.paidInToken.mechanism === 'string' ? { mechanism: paid.paidInToken.mechanism } : {}, symbol: paid.paidInToken.symbol,
         decimals: paid.paidInToken.decimals as number, amount: paid.paidInToken.amount } : null;
-    const circle = circleFactsOf(g.prepared), first = firstUseFactsOf(g.prepared);
+    const circle = circleFactsOf(g.prepared), first = firstUseFactsOf(g.prepared), own = ownBatchOf(g.prepared);
     // Reconciled transactions first; before that, what was sent (a Solana group's signatures are known before sending: listed only once reconciled).
     // An owner-step group's outcome lists its steps' own {chain, hash} records; a relayed group lists hashes on its own chain.
     const recorded = (g.outcome as { transactions?: readonly unknown[] } | null)?.transactions
@@ -1477,6 +1492,7 @@ export async function runView(deps: { readonly store: Pick<WorkflowRunStore, 'st
         entryPoint: circle.entryPoint, permitCap: circle.permitCap, token: circle.usdc, symbol: 'USDC', decimals: 6,
         ...circle.upgrade ? { upgrade: { delegate: circle.upgrade.delegate, chainId: circle.upgrade.chainId, consented: Boolean(circle.upgrade.consentedAt) } } : {} } : null,
       ...owner && first ? { firstUse: { stage: first.stage, entryPoint: first.entryPoint, delegate: first.upgrade.delegate, consented: Boolean(first.upgrade.consentedAt) } } : {},
+      ...owner && own?.upgrade ? { firstBatch: { delegate: own.delegate, consented: Boolean(own.upgrade.consentedAt) } } : {},
       submissions, ...unexecuted.length ? { notExecuted: unexecuted.map(hash => ({ chain: g.chain, hash, explorerUrl: executionExplorer(g.chain, hash, Boolean(localBatch)) })) } : {},
       ...owner ? groupFeeView(g) : {}, ...owner && requirement?.ok ? paymentSummaries(requirement.value, g.stepFrom, g.stepTo) : {},
       batchId: owner && g.strategy === 'EVM_WALLET_BATCH' ? typeof g.authorization?.batchId === 'string' ? g.authorization.batchId

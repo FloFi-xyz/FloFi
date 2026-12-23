@@ -10,6 +10,9 @@
  *
  * Restored from the removed FloFi Wallet codec (src/wallet-app/evm-transaction.ts on main): a small strict RLP that never imports the
  * workflow engine, cross-checked byte for byte against the engine's `unsignedEip1559` by its unit test.
+ *
+ * MASTER-003 (P02): the first batch of an address is a type-4 transaction: the same nine fields, then its authorization list. Privy receives that list as
+ * it receives a fee, so it is checked the same way: exactly the one authorization FloFi approved, signature included, or nothing leaves this browser.
  */
 import type { EvmTransaction } from '../wallet-app/protocol';
 
@@ -89,23 +92,28 @@ function fields(tx: EvmTransaction): RlpItem[] {
   return [quantityBytes(BigInt(tx.chainId)), quantityBytes(BigInt(tx.nonce)), quantityBytes(BigInt(tx.maxPriorityFeePerGas)), quantityBytes(BigInt(tx.maxFeePerGas)),
     quantityBytes(BigInt(tx.gas)), hexToBytes(tx.to), quantityBytes(BigInt(tx.value)), hexToBytes(tx.data), []];
 }
+/** A type-4 transaction's list: the one approved authorization, `[[chainId, address, nonce, yParity, r, s]]`. */
+function authorizationList(tx: EvmTransaction): RlpItem {
+  const a = tx.authorization ?? fail(INVALID), signature = hexToBytes(a.signature), scalar = (from: number) => quantityBytes(BigInt(`0x${bytesToHex(signature.subarray(from, from + 32))}`));
+  if (signature.length !== 65) fail(INVALID);
+  return [[quantityBytes(BigInt(tx.chainId)), hexToBytes(a.contractAddress), quantityBytes(BigInt(a.nonce)), quantityBytes(BigInt(signature[64]! - 27)), scalar(0), scalar(32)]];
+}
 /** `0x02 ‖ rlp([chainId, nonce, maxPriorityFeePerGas, maxFeePerGas, gas, to, value, data, []])`: exactly what the person approves. */
 export const unsignedEip1559 = (tx: EvmTransaction): Uint8Array => concat(Uint8Array.of(2), rlpEncode(fields(tx)));
 
 /**
- * The provider's signed transaction, accepted only if it is canonical type-2 RLP whose first nine fields are byte-identical to what the
- * person approved and whose signature fields are well formed (yParity 0/1, r and s non-zero, ≤ 32 bytes). Returns `0x…`.
+ * The provider's signed transaction, accepted only if it is canonical type-2 RLP (type 4 when the person approved an authorization) whose fields are
+ * byte-identical to what the person approved and whose signature fields are well formed (yParity 0/1, r and s non-zero, ≤ 32 bytes). Returns `0x…`.
  */
 export function verifySignedEip1559(tx: EvmTransaction, signedHex: string): string {
-  const signed = hexToBytes(signedHex.toLowerCase());
-  if (signed[0] !== 2) fail('FLOFI_WALLET_SIGNED_TRANSACTION_MISMATCH');
+  const signed = hexToBytes(signedHex.toLowerCase()), expected = tx.authorization ? [...fields(tx), authorizationList(tx)] : fields(tx);
+  if (signed[0] !== (tx.authorization ? 4 : 2)) fail('FLOFI_WALLET_SIGNED_TRANSACTION_MISMATCH');
   let decoded: RlpItem;
   try { decoded = rlpDecode(signed.subarray(1)); } catch { return fail('FLOFI_WALLET_SIGNED_TRANSACTION_MISMATCH'); }
-  const expected = fields(tx);
-  if (decoded instanceof Uint8Array || decoded.length !== 12) fail('FLOFI_WALLET_SIGNED_TRANSACTION_MISMATCH');
+  if (decoded instanceof Uint8Array || decoded.length !== expected.length + 3) fail('FLOFI_WALLET_SIGNED_TRANSACTION_MISMATCH');
   const items = decoded as readonly RlpItem[];
-  for (let i = 0; i < 9; i++) if (!equal(rlpEncode(items[i]!), rlpEncode(expected[i]!))) fail('FLOFI_WALLET_SIGNED_TRANSACTION_MISMATCH');
-  const [yParity, r, s] = [items[9], items[10], items[11]];
+  for (const [i, field] of expected.entries()) if (!equal(rlpEncode(items[i]!), rlpEncode(field))) fail('FLOFI_WALLET_SIGNED_TRANSACTION_MISMATCH');
+  const [yParity, r, s] = items.slice(expected.length);
   const scalar = (value: RlpItem | undefined) => value instanceof Uint8Array && value.length >= 1 && value.length <= 32 && value[0] !== 0;
   if (!(yParity instanceof Uint8Array) || !(yParity.length === 0 || (yParity.length === 1 && yParity[0] === 1)) || !scalar(r) || !scalar(s))
     fail('FLOFI_WALLET_SIGNED_TRANSACTION_MISMATCH');

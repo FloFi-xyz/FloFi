@@ -62,7 +62,7 @@ import type { OwnerNative } from './decline-proof.ts';
 import type { SponsorshipPort } from '../gas-sponsorship/runtime.ts';
 import type { AcrossRoutes } from './bridge-calls.ts';
 import { assertUserFundedSubmission, type GasPaidFact } from './gas-payer.ts';
-import { checkBatchPaymentTokens, isAaveCall, simulateWalletBatch, type BatchSimulation } from './batch-simulation.ts';
+import { checkBatchPaymentTokens, isAaveCall, simulateFirstBatch, simulateWalletBatch, type BatchSimulation } from './batch-simulation.ts';
 import { selectGasMechanism, type MechanismUnavailable } from '../gas-abstraction/mechanism.ts';
 import { authorizeCircleOperation, checkCircleSubmission, circleAttempt, circleRelaySend, circleCallsDeadline, CIRCLE_RELAY_MARGIN_SECONDS, circleDeadlinePassed, circleFactsOf, circleRelayOpen,
   circleUserOpHash, type CircleDeps } from './circle-gas.ts';
@@ -118,6 +118,11 @@ export type UserFundedDeps = {
   readonly platformFeeStillCollectable?: ((fee: { readonly policyId: string; readonly treasury: string }) => Promise<boolean>) | null;
   /** ADR-0010: Circle's USDC paymaster where the operator enabled it (`FLOFI_CIRCLE_USDC_GAS`) on a bundler chain; absent: native gas only. */
   readonly circle?: CircleDeps | null;
+  /**
+   * MASTER-003 (P02): the chains where a plain FloFi Wallet address may make its first Batch Payment as one transaction of its own that also upgrades it, paid in
+   * its ETH, without a bundler. Absent: only through an operation (Circle's, or the bundler's first use), as before.
+   */
+  readonly firstBatchChains?: readonly string[];
   /** ADR-0010 §4: Pimlico's Kora fee payer for Solana groups the owner's SOL cannot pay (the owner repays in USDC/USDT); absent: native only. */
   readonly kora?: KoraGas | null;
 };
@@ -206,21 +211,33 @@ const nativeSpend = (group: EvmGroupCalls) => group.calls.reduce((sum, c) => c.k
 /**
  * MASTER-002 (P01): the owner's FloFi Wallet address, read at ONE block (code and transaction number together) plus its pending number: a reviewed smart
  * account with nothing else on its way. Its next number binds the batch, so a transaction waiting in the mempool is refused, never raced.
+ *
+ * `first` (MASTER-003, P02): an address without code is accepted too, as the smart account this batch makes of it (`upgrades`). Any other code never is: FloFi
+ * replaces no delegation, whoever made it.
  */
-type OwnAccount = { readonly kind: erc4337.OwnerAccountKind; readonly delegate: string; readonly nonce: bigint };
-async function ownBatchAccount(t: ChainTransport, owner: string): Promise<Result<OwnAccount>> {
+type OwnAccount = { readonly kind: erc4337.OwnerAccountKind; readonly delegate: string; readonly nonce: bigint; readonly upgrades: boolean };
+async function ownBatchAccount(t: ChainTransport, owner: string, first: boolean): Promise<Result<OwnAccount>> {
   const primary = { primaryOnly: true };
   const block = String(await t.rpc('eth_blockNumber', [], primary));
   const [code, at, pending] = await Promise.all([t.rpc('eth_getCode', [owner, block], primary), t.rpc('eth_getTransactionCount', [owner, block], primary),
     t.rpc('eth_getTransactionCount', [owner, 'pending'], primary)]);
-  const kind = erc4337.ownerAccountKindOfCode(code);
+  const upgrades = first && code === '0x', kind = upgrades ? 'SIMPLE_7702_V0_8' as const : erc4337.ownerAccountKindOfCode(code);
   if (!kind) return no('EVM_SMART_ACCOUNT_REQUIRED');
   if (big(at) !== big(pending)) return no('WALLET_BATCH_NONCE_PENDING');
-  return ok({ kind, delegate: erc4337.OWNER_ACCOUNT_KINDS[kind].delegate.toLowerCase(), nonce: big(at) });
+  return ok({ kind, delegate: erc4337.OWNER_ACCOUNT_KINDS[kind].delegate.toLowerCase(), nonce: big(at), upgrades });
 }
-/** Whether the group's address is a reviewed smart account now (a transaction waiting on it does not change that). Unreadable throws: never "it is not". */
-async function batchesForItself(deps: UserFundedDeps, g: GroupInput): Promise<boolean> {
-  const t = deps.evm(g.chain), account = t && await ownBatchAccount(t, g.feePayer.toLowerCase());
+/** MASTER-003 (P02): only a Batch Payment upgrades an address (FloFi proposes it for nothing else), only FloFi Wallet's, and only where this deployment offers it. */
+const offersFirstBatch = (deps: UserFundedDeps, requirement: WorkflowRequirement, g: GroupInput): boolean => g.wallet === 'FLOFI_WALLET'
+  && (deps.firstBatchChains ?? []).includes(g.chain) && hasBatchPayment(requirement, g);
+/** The first batch cannot be shown to work on this chain or RPC: the address may still make the payment through an operation. */
+const FIRST_BATCH_UNAVAILABLE = 'FIRST_BATCH_UNAVAILABLE';
+/** Gas an authorization adds to its transaction before anything runs (EIP-7702, `PER_EMPTY_ACCOUNT_COST`), and the bytes it adds (Base's L1 data fee). */
+const AUTHORIZATION_GAS = 25_000n, AUTHORIZATION_BYTES = 110n;
+/** Nitro charges a transaction's L1 data as gas, which the simulation of a first batch does not count (as `first-use.ts` allows for it). */
+const NITRO_FIRST_BATCH_L1_GAS = 400_000n;
+/** Whether the group's address sends its own batch now (a transaction waiting on it does not change that). Unreadable throws: never "it does not". */
+async function batchesForItself(deps: UserFundedDeps, requirement: WorkflowRequirement, g: GroupInput): Promise<boolean> {
+  const t = deps.evm(g.chain), account = t && await ownBatchAccount(t, g.feePayer.toLowerCase(), offersFirstBatch(deps, requirement, g));
   return account !== null && (account.ok || account.code === 'WALLET_BATCH_NONCE_PENDING');
 }
 /** Gas headroom of an own batch over the node's estimate of exactly it, in percent. Nitro prices its L1 data in gas, which moves between blocks. */
@@ -248,8 +265,11 @@ async function prepareWalletBatch(deps: UserFundedDeps, requirement: WorkflowReq
   let fee = options.fee ?? null;
   // MASTER-002 (P01): FloFi Wallet's batch is its own transaction from an address that already IS a reviewed smart account (nothing is ever upgraded by
   // it), so its fee leg is carried by either of them, the Simple7702Account FloFi itself installs with consent included.
-  const own = g.wallet === 'FLOFI_WALLET' && !options.circleOnly ? await ownBatchAccount(t, g.feePayer.toLowerCase()) : null;
+  const own = g.wallet === 'FLOFI_WALLET' && !options.circleOnly ? await ownBatchAccount(t, g.feePayer.toLowerCase(), offersFirstBatch(deps, requirement, g)) : null;
   if (own && !own.ok) return no(own.code);
+  const upgrades = own?.ok === true && own.value.upgrades;
+  // MASTER-003 (P02): nor inside the batch that upgrades FloFi Wallet's own address: the same rule.
+  if (fee?.kind === 'COLLECT' && upgrades) fee = { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_ACCOUNT_UPGRADE_NOT_ALLOWED' };
   if (fee?.kind === 'COLLECT' && !own?.ok && String(await t.rpc('eth_getCode', [g.feePayer.toLowerCase(), 'latest'])).toLowerCase() !== delegatedCode(erc4337.DELEGATOR_IMPLEMENTATION))
     fee = { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_ACCOUNT_UPGRADE_NOT_ALLOWED' };
   const collect = fee?.kind === 'COLLECT' ? fee : null;
@@ -274,7 +294,8 @@ async function prepareWalletBatch(deps: UserFundedDeps, requirement: WorkflowReq
   if (simulated.ok) {
     simulation = simulated.value;
     gas = simulated.value.gasUsed.reduce((sum, g) => sum + BigInt(g), 0n) + 30_000n;
-  } else if (simulated.code !== 'USER_FUNDED_SIMULATION_UNAVAILABLE') return no(simulated.code, stepOfCall(simulated.callIndex) ?? group.steps[0]?.stepIndex ?? null);
+  } else if (upgrades && simulated.code === 'USER_FUNDED_SIMULATION_UNAVAILABLE') return no(FIRST_BATCH_UNAVAILABLE);
+  else if (simulated.code !== 'USER_FUNDED_SIMULATION_UNAVAILABLE') return no(simulated.code, stepOfCall(simulated.callIndex) ?? group.steps[0]?.stepIndex ?? null);
   // Without a whole-batch simulation nothing proves the owner's balance covers every step AND the fee: the batch is offered without the leg.
   else if (collect) return prepareWalletBatch(deps, requirement, g, guaranteed, { ...options, fee: { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_SIMULATION_UNAVAILABLE' } });
   else {
@@ -318,14 +339,19 @@ async function prepareWalletBatch(deps: UserFundedDeps, requirement: WorkflowReq
   // may come from (a sum of separate calls is not this transaction). Circle's operation, when the ETH is short, keeps the simulated calls' gas.
   const ownData = own?.ok ? erc4337.ownerAccountCallData(own.value.kind, calls) : null;
   const simulatedGas = gas;
-  if (ownData && fees.balance >= nativeSpend(group)) {
+  if (ownData && upgrades) {
+    // MASTER-003 (P02): no node can estimate the exact transaction before its authorization exists, so it is simulated as the address will be when it runs.
+    const first = await simulateFirstBatch(t, group.owner, delegatedCode(erc4337.SIMPLE_7702_ACCOUNT_V0_8), ownData);
+    if (!first.ok) return first.code === 'UNAVAILABLE' ? no(FIRST_BATCH_UNAVAILABLE) : no(first.code, group.steps[0]?.stepIndex ?? null);
+    gas = first.gas + AUTHORIZATION_GAS + (NITRO_CHAIN_IDS.has(group.chainId) ? NITRO_FIRST_BATCH_L1_GAS : 0n);
+  } else if (ownData && fees.balance >= nativeSpend(group)) {
     try { gas = big(await t.rpc('eth_estimateGas', [{ from: group.owner, to: group.owner, value: '0x0', data: ownData }])); }
     catch (cause) { return no(codeOf(cause, '') === 'DELEGATION_RPC_UNAVAILABLE' ? 'USER_FUNDED_RPC_UNAVAILABLE' : 'SIMULATION_REVERTED', group.steps[0]?.stepIndex ?? null); }
   }
   const gasLimit = ownData ? gas * (NITRO_CHAIN_IDS.has(group.chainId) ? OWN_BATCH_NITRO_GAS_PERCENT : OWN_BATCH_GAS_PERCENT) / 100n : gas;
   if (OP_STACK_CHAIN_IDS.has(group.chainId)) {
     const size = ((ownData ?? erc4337.batchCallData(calls)).length - 2) / 2;
-    try { l1FeeUpperBound = big(await t.rpc('eth_call', [{ to: OP_GAS_PRICE_ORACLE, data: L1_FEE_UPPER_BOUND_SELECTOR + (BigInt(size) + 120n).toString(16).padStart(64, '0') }, 'latest'])); }
+    try { l1FeeUpperBound = big(await t.rpc('eth_call', [{ to: OP_GAS_PRICE_ORACLE, data: L1_FEE_UPPER_BOUND_SELECTOR + (BigInt(size) + 120n + (upgrades ? AUTHORIZATION_BYTES : 0n)).toString(16).padStart(64, '0') }, 'latest'])); }
     catch (cause) { return no(codeOf(cause, '') === 'DELEGATION_RPC_UNAVAILABLE' ? 'USER_FUNDED_RPC_UNAVAILABLE' : 'USER_FUNDED_L1_FEE_UNAVAILABLE', group.steps[0]?.stepIndex ?? null); }
   }
   const maxFeePerGas = fees.maximum, maxCost = gasLimit * maxFeePerGas + l1FeeUpperBound;
@@ -379,7 +405,8 @@ async function prepareWalletBatch(deps: UserFundedDeps, requirement: WorkflowReq
   // after a lost answer, a reload, a re-preparation after expiry) and lets the owner's browser read the first batch back instead.
   const request = eip5792.sendCallsRequest(group.chainId, group.owner, calls, walletBatchId(g.runId, g.groupIndex));
   const self: OwnBatchFacts | null = own?.ok ? { accountKind: own.value.kind, delegate: own.value.delegate, nonce: own.value.nonce.toString(), gas: gasLimit.toString(),
-    maxFeePerGas: maxFeePerGas.toString(), maxPriorityFeePerGas: (fees.priority < maxFeePerGas ? fees.priority : maxFeePerGas).toString(), preparationId: newCirclePreparationId() } : null;
+    maxFeePerGas: maxFeePerGas.toString(), maxPriorityFeePerGas: (fees.priority < maxFeePerGas ? fees.priority : maxFeePerGas).toString(), preparationId: newCirclePreparationId(),
+    ...upgrades ? { upgrade: { chainId: group.chainId, nonce: (own.value.nonce + 1n).toString() } } : {} } : null;
   // Receipts older than this preparation can never reconcile this group (an old owner transaction is not this batch).
   const fromBlock = big(await t.rpc('eth_blockNumber', [])).toString();
   // BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001 (History deletion): the owner's pending transaction count read BEFORE the request leaves FloFi.
@@ -827,9 +854,14 @@ export async function prepareGroup(deps: UserFundedDeps, composition: WorkflowCo
       // MASTER-002 (P01): planned as one operation while the address was plain (or its code could not be read), and a reviewed smart account by now: another
       // payment of this run, or another run, upgraded it. It sends its own batch, exactly as if it had been planned so. Only the chain decides this. Short
       // of ETH, Circle's operation carries the payment as before, and where that cannot either, the missing ETH is the reason (it may be added).
-      const own = await batchesForItself(deps, g) ? await prepareWalletBatch(deps, requirement, { ...g, strategy: 'EVM_WALLET_BATCH', tokenGas: false }, guaranteed, { fee }) : null;
-      const operation = !own || !own.ok && own.code === 'USER_FUNDED_INSUFFICIENT_NATIVE_BALANCE' ? await prepareFloFiWalletPayment(deps, requirement, g, guaranteed, fee) : null;
-      r = operation && (operation.ok || !own) ? operation : own!;
+      // MASTER-003 (P02): a plain address comes first through its own transaction too, which upgrades it (`offersFirstBatch`). Short of ETH, or where that cannot be
+      // shown to work, Circle's operation or the bundler's first use carries the payment, exactly as before.
+      const own = await batchesForItself(deps, requirement, g) ? await prepareWalletBatch(deps, requirement, { ...g, strategy: 'EVM_WALLET_BATCH', tokenGas: false }, guaranteed, { fee }) : null;
+      const unavailable = own !== null && !own.ok && own.code === FIRST_BATCH_UNAVAILABLE;
+      const operation = !own || unavailable || !own.ok && own.code === 'USER_FUNDED_INSUFFICIENT_NATIVE_BALANCE' ? await prepareFloFiWalletPayment(deps, requirement, g, guaranteed, fee) : null;
+      r = operation && (operation.ok || !own || unavailable) ? operation : own!;
+      // Why Circle could not take the fee in USDC instead, beside the ETH that is missing.
+      if (!r.ok && operation && !operation.ok && operation.code.startsWith('CIRCLE_') && r !== operation) r = withUnavailable(r, [{ mechanism: 'CIRCLE_USDC_PAYMASTER', code: operation.code.split(':')[0]! }]);
     }
     else if (g.strategy === 'EVM_USER_OPERATION') r = await prepareUserOperation(deps, requirement, g, guaranteed, options.delayed === true, fee);
     else if (g.strategy === 'SOLANA_SIGN_ALL') r = await prepareSolanaSignAll(deps, composition, requirement, g);

@@ -3709,6 +3709,10 @@
       "path": "apps/reference-dapp/src/user-funded/own-batch.test.ts",
       "stage": "unit"
     },
+    "app.user-funded.first-batch": {
+      "path": "apps/reference-dapp/src/user-funded/first-batch.test.ts",
+      "stage": "unit"
+    },
     "app.user-funded.solana-step": {
       "path": "apps/reference-dapp/src/user-funded/solana-step.test.ts",
       "stage": "unit"
@@ -11303,6 +11307,7 @@
         "app.components.user-funded-browser-own-batch",
         "app.editor.workflow-execution-own-batch",
         "app.user-funded.own-batch",
+        "app.user-funded.first-batch",
         "app.user-funded.solana-step",
         "app.workflow-runs.flofi-wallet-batch-run.pg",
         "app.workflow-runs.solana-step-run.pg",
@@ -11384,7 +11389,8 @@
         "app.wallet.zeroex-gasless-signing",
         "app.server.managed-signing-circle",
         "app.wallet.uniswap-position-eip1193",
-        "app.user-funded.own-batch"
+        "app.user-funded.own-batch",
+        "app.user-funded.first-batch"
       ],
       "gaps": [
         "Injected test wallets do not certify browser extension hardware/user ceremonies or real signatures; production delegated signing is unavailable.",

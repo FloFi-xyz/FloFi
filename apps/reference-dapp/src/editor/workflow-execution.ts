@@ -27,7 +27,7 @@ import type { EvmGroupCalls, UserCall } from '../user-funded/evm-calls.ts';
 import { amountOf, paymentSummaries, plannedSteps, type ReviewAmount } from '../user-funded/planned.ts';
 import { circleFactsOf, circleGasPayment } from '../user-funded/circle-gas.ts';
 import { firstUseFactsOf } from '../user-funded/first-use-facts.ts';
-import { ownBatchOf } from '../user-funded/own-batch.ts';
+import { batchFeeEstimate, ownBatchOf } from '../user-funded/own-batch.ts';
 import type { GasPayment } from '../gas-abstraction/mechanism.ts';
 import { nativeLaterWarnings, type NativeLaterWarning } from '../gas-abstraction/native-later.ts';
 import { editorWorkflowStrategy } from './workflow-strategy.ts';
@@ -68,6 +68,11 @@ export type ReviewGroup = ReturnType<typeof paymentSummaries> & {
    * owner's consent, with two signatures (the upgrade, then the operation).
    */
   readonly firstUse?: true;
+  /**
+   * MASTER-003 (P02): the group is a FloFi Wallet address's first batch: ONE transaction of its own, paid in its ETH, that also upgrades the address after the owner's
+   * consent. Two signatures (the upgrade, then the transaction).
+   */
+  readonly firstBatch?: true;
   /**
    * MASTER-002 (P01): the group is FloFi Wallet's own batch, whose gas and fee price FloFi fixed (the wallet changes neither): `fee.maxWei` is then the MAXIMUM,
    * except on an OP Stack chain, whose L1 data fee nothing signed bounds (`TODAY`: as read now).
@@ -250,7 +255,7 @@ export async function reviewEditorExecution(input: { readonly workflow: unknown;
   const planned = new Map<number, Pick<ReviewStep, 'spend' | 'expected' | 'minimum'>>();
   for (const g of plan.groups) {
     let calls: ReviewGroup['calls'] = null, approvals: number | null = null, fee: ReviewGroup['fee'] = null, healthFactorAfter: string | null = null;
-    let gasPayment: ReviewGroup['gasPayment'] = null, firstUse = false, ownFee: ReviewGroup['ownFee'], solanaBatch: SolanaBatchGroupView | null = null, platformFee: ReviewGroup['platformFee'] = null;
+    let gasPayment: ReviewGroup['gasPayment'] = null, firstUse = false, firstBatch = false, ownFee: ReviewGroup['ownFee'], solanaBatch: SolanaBatchGroupView | null = null, platformFee: ReviewGroup['platformFee'] = null;
     // Only the first group is due now: it is prepared exactly as the run will prepare it. A later group is quoted when it becomes due.
     if (flofiPayment(g)) tokenGas.set(g.index, 2);
     if (g.index === 0 && (g.strategy === 'EVM_WALLET_BATCH' || flofiPayment(g))) {
@@ -270,6 +275,9 @@ export async function reviewEditorExecution(input: { readonly workflow: unknown;
         // Review C5: prepared now, so who pays its fee (ETH, or USDC through Circle) is known for this group.
         decided.add(g.index);
         if (flofiPayment(g) && r.value.prepared.kind === 'EVM_WALLET_BATCH') { ownBatches.add(g.index); tokenGas.delete(g.index); }
+        // MASTER-003 (P02): the same batch, asked twice: the upgrade it carries is a signature of its own.
+        firstBatch = Boolean(ownBatchOf(r.value.prepared)?.upgrade);
+        if (firstBatch) tokenGas.set(g.index, 2);
         calls = p.group.calls.map((c, i) => ({ kind: c.kind, step: p.group.steps.find(s => s.calls.includes(i))?.stepIndex ?? g.stepFrom }));
         approvals = p.group.calls.filter(c => c.kind === 'ERC20_APPROVE').length;
         preparedCalls.set(g.index, p.group.calls.length);
@@ -284,7 +292,7 @@ export async function reviewEditorExecution(input: { readonly workflow: unknown;
         if (circle) { gasPayment = circleGasPayment(circle); tokenGas.set(g.index, gasPayment.signatures); }
         // The estimate is the execution gas at about the current price plus the L1 data fee bound (OP Stack only; 0 elsewhere).
         // MASTER-002 (P02): a first use's maximum is not twice the price: its own preparation says what it should cost.
-        else fee = { estimatedWei: p.fee.estimatedCost ?? (BigInt(p.fee.estimatedGas) * BigInt(p.fee.maxFeePerGas) / 2n + BigInt(p.fee.l1FeeUpperBound ?? '0')).toString(), maxWei: p.fee.maxCost,
+        else fee = { estimatedWei: batchFeeEstimate(p.fee), maxWei: p.fee.maxCost,
           payer: p.fee.payer, sponsorship: p.fee.sponsorship ?? null };
         healthFactorAfter = p.simulation ? Object.values(p.simulation.healthFactorAfter)[0] ?? null : null;
         for (const [index, values] of plannedSteps(req.value, p.group)) planned.set(index, values);
@@ -304,7 +312,7 @@ export async function reviewEditorExecution(input: { readonly workflow: unknown;
     // A Circle-paid group asks the wallet twice (permit, then operation): never counted as one interaction.
     groups.push({ ...paymentSummaries(req.value, g.stepFrom, g.stepTo), index: g.index, chain: g.chain, network: NETWORKS[req.value.steps[g.stepFrom]!.network].label, strategy: asPrepared(g).strategy, steps: [g.stepFrom, g.stepTo],
       signing: g.signing, interactions: Math.max(tokenGas.get(g.index) ?? 1, asPrepared(g).interactions), setup: g.setup, downgrades: g.downgrades, calls, approvals, fee,
-      healthFactorAfter, ...gasPayment ? { gasPayment } : {}, ...firstUse ? { firstUse: true as const } : {}, ...ownFee ? { ownFee } : {}, ...solanaBatch ? { solanaBatch } : {}, ...platformFee ? { platformFee } : {} });
+      healthFactorAfter, ...gasPayment ? { gasPayment } : {}, ...firstUse ? { firstUse: true as const } : {}, ...firstBatch ? { firstBatch: true as const } : {}, ...ownFee ? { ownFee } : {}, ...solanaBatch ? { solanaBatch } : {}, ...platformFee ? { platformFee } : {} });
   }
   // ADR-0010: the interaction summary of the plan as it will actually be asked (a Circle-paid group counts its two signatures). Review C5: a group
   // the Review prepared is counted exactly (native: one; Circle: two); a later one whose fee Circle may pay keeps the plan's "at least".

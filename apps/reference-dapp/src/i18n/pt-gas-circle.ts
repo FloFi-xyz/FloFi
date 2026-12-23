@@ -131,11 +131,16 @@ export const portugueseGasCircle: Readonly<Record<string, string>> = {
     'Se escolher Agora não, nada é assinado e nenhum pagamento é enviado. A FloFi nunca divide um pagamento em lote em transferências separadas.',
   'FloFi withdrew the request: nothing of it is sent or used, and no payment is made one by one. Authorize it again when you are ready, or end the workflow.':
     'A FloFi retirou o pedido: nada dele é enviado ou usado, e nenhum pagamento é feito um a um. Autorize de novo quando quiser ou encerre o fluxo.',
-  'One operation signed in FloFi Wallet (all payments or none); its network fee is paid from your USDC through Circle, or from your ETH when Circle cannot carry it':
-    'Uma operação assinada na FloFi Wallet (todos os pagamentos ou nenhum); a taxa de rede é paga do seu USDC pela Circle, ou do seu ETH quando a Circle não puder cobrá-la',
+  'One request signed in FloFi Wallet (all payments or none); its network fee is paid from your ETH, or from your USDC through Circle when your ETH cannot pay it':
+    'Um pedido assinado na FloFi Wallet (todos os pagamentos ou nenhum); a taxa de rede sai do seu ETH, ou do seu USDC pela Circle quando seu ETH não cobre',
+  'if your ETH cannot pay its network fee, it can be paid from your USDC through Circle: then two signatures (a USDC permit, then the operation), or three the first time (the smart-account upgrade comes first)':
+    'se seu ETH não cobrir a taxa de rede, ela pode ser paga com seu USDC pela Circle: nesse caso, duas assinaturas (uma permissão de USDC e, depois, a operação), ou três na primeira vez (a atualização para conta inteligente vem antes)',
+  'All {0} steps run in {2} wallet requests: a group whose network fee is paid from your USDC through Circle asks for three signatures the first time (the smart-account upgrade, a USDC permit, then the operation); a later group is asked when it becomes due.':
+    'As {0} etapas rodam com {2} pedidos à carteira: um grupo cuja taxa de rede é paga com seu USDC pela Circle pede três assinaturas na primeira vez (a atualização para conta inteligente, uma permissão de USDC e, depois, a operação); um grupo posterior é pedido quando chegar a vez dele.',
   'The network did not include this request before its time window ended, so its payments did not run and can no longer run. If the network still includes it, it can only cost its network fee.':
     'A rede não incluiu este pedido antes de o prazo dele acabar, então os pagamentos não foram executados e não podem mais ser. Se a rede ainda o incluir, ele só pode custar a taxa de rede.',
   'about {0} in network fees, from your ETH (up to {1} at today\'s prices)': 'cerca de {0} em taxas de rede, do seu ETH (até {1} nos preços de agora)',
+  'About {0} in network fees, from your ETH (up to {1} at today\'s prices)': 'Cerca de {0} em taxas de rede, do seu ETH (até {1} nos preços de agora)',
   'This address already uses another smart-account contract on this network, which FloFi Wallet cannot use for a Batch Payment. Nothing was signed or sent.':
     'Este endereço já usa outro contrato de conta inteligente nesta rede, que a FloFi Wallet não pode usar em um pagamento em lote. Nada foi assinado nem enviado.',
   'Circle does not support this smart account on this network, so FloFi Wallet cannot send this Batch Payment here. Nothing was signed or sent.':

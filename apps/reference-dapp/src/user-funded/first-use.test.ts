@@ -104,12 +104,16 @@ describe('MASTER-002 P02: when a first use is paid in ETH', () => {
     const transfers = { version: 2, steps: R.map(recipient => ({ action: 'transfer', network: 'base', asset: 'USDC', amount: '1', recipient })) };
     for (const other of [{ strategy: transfers }, { wallet: 'INJECTED' as const }]) { const r = await (await setup(other)).prepare(); expect(r.ok && firstUseFactsOf(r.value.prepared) !== null).toBe(false); }
   });
-  it('a deployment offers it exactly on the chains with a configured bundler', () => {
+  it('a deployment offers it on every EVM chain it serves (MASTER-003 P02: without a bundler too); only with a bundler when the operator turned the first batch off', () => {
     const env = { FLOFI_USER_FUNDED_EXECUTION: 'enabled', FLOFI_USER_FUNDED_CHAINS: 'eip155:8453,eip155:4663', FLOFI_USER_FUNDED_RPC_8453: 'https://rpc.example/base', FLOFI_USER_FUNDED_RPC_4663: 'https://rpc.example/rh' };
     for (const facts of [userFundedFactsOf, (e: typeof env) => userFundedRuntime(e).facts]) {
-      expect(facts(env)).not.toHaveProperty('firstUseChains');
-      expect(facts({ ...env, FLOFI_BUNDLER_RPC_4663: 'https://bundler.example/rh' } as typeof env)).toMatchObject({ bundlerChains: ['eip155:4663'], firstUseChains: ['eip155:4663'] });
+      expect(facts(env)).toMatchObject({ bundlerChains: [], firstUseChains: ['eip155:8453', 'eip155:4663'] });
+      const off = { ...env, FLOFI_FIRST_BATCH: 'off' } as typeof env;
+      expect(facts(off)).not.toHaveProperty('firstUseChains');
+      expect(facts({ ...off, FLOFI_BUNDLER_RPC_4663: 'https://bundler.example/rh' } as typeof env)).toMatchObject({ bundlerChains: ['eip155:4663'], firstUseChains: ['eip155:4663'] });
     }
+    expect(userFundedRuntime(env).deps!.firstBatchChains).toEqual(['eip155:8453', 'eip155:4663']);
+    expect(userFundedRuntime({ ...env, FLOFI_FIRST_BATCH: 'off' }).deps!.firstBatchChains).toEqual([]);
   });
   it('a stored artifact is read back strictly', async () => {
     const s = await setup(), p = await s.operation(), f = p.firstUse as Record<string, unknown>, u = f.upgrade as Record<string, unknown>;

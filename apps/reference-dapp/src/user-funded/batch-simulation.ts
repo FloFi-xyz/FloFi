@@ -31,7 +31,7 @@
  * batch the caller offers without it (`groups.ts`: no Aave call, and no swap output spent by a later call of the batch) carries the router's
  * on-chain minimums alone.
  */
-import { BORROW_MINIMUM_HEALTH_FACTOR, type erc7710 } from '@defi-workflow-engine/reference-compiler';
+import { BORROW_MINIMUM_HEALTH_FACTOR, erc4337, type erc7710 } from '@defi-workflow-engine/reference-compiler';
 import type { RouterLog } from '@defi-workflow-engine/reference-compiler';
 import { ETHEREUM_USDT } from '../domain/price-assets.ts';
 import type { ChainTransport } from '../delegation/chains.ts';
@@ -119,6 +119,32 @@ export async function checkBatchPaymentTokens(t: ChainTransport, group: EvmGroup
   };
   try { return await (t.withReadProvider ? t.withReadProvider('batch-payment-tokens', check) : check(t.rpc)); }
   catch { return { code: 'USER_FUNDED_RPC_UNAVAILABLE', callIndex: null }; }
+}
+
+/** `entryPoint()` of the ERC-4337 account a plain address is about to become: only its own code, running at the address, answers it. */
+const ENTRY_POINT_CALL = '0xb0d691fe';
+/**
+ * MASTER-003 (P02): the gas of a plain address's FIRST batch as the one transaction it will be, simulated with the address already delegated (`code`, its EIP-7702
+ * designator) and nothing else changed. The address is first asked who its EntryPoint is, because a call to an address that runs no code succeeds and does
+ * nothing: only the right answer shows that this chain follows the designator and has the pinned contract. UNAVAILABLE: this chain or RPC cannot show it, so
+ * the address is never upgraded here this way. The authorization's own cost is the caller's to add.
+ */
+export async function simulateFirstBatch(t: ChainTransport, owner: string, code: string, data: string): Promise<{ readonly ok: true; readonly gas: bigint } | { readonly ok: false; readonly code: 'UNAVAILABLE' | 'SIMULATION_REVERTED' | 'USER_FUNDED_RPC_UNAVAILABLE' }> {
+  let raw: unknown;
+  try {
+    raw = await t.rpc('eth_simulateV1', [{ blockStateCalls: [{ stateOverrides: { [owner]: { code } }, calls: [ENTRY_POINT_CALL, data].map(d => ({ from: owner, to: owner, data: d, value: '0x0' })) }],
+      validation: false, traceTransfers: false, returnFullTransactions: false }, 'latest']);
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : '';
+    return { ok: false, code: ['DELEGATION_RPC_UNAVAILABLE', 'PUBLIC_RPC_UNAVAILABLE', READ_ABANDONED].includes(message) || lagging(message) ? 'USER_FUNDED_RPC_UNAVAILABLE' : 'UNAVAILABLE' };
+  }
+  const calls = Array.isArray(raw) && raw.length === 1 ? (raw[0] as { calls?: unknown } | null)?.calls : null;
+  if (!Array.isArray(calls) || calls.length !== 2) return { ok: false, code: 'UNAVAILABLE' };
+  const [account, batch] = calls as ({ status?: unknown; returnData?: unknown; gasUsed?: unknown } | null)[];
+  if (account?.status !== '0x1' || String(account.returnData).toLowerCase() !== '0x' + word(erc4337.ENTRY_POINT_V0_8)) return { ok: false, code: 'UNAVAILABLE' };
+  if (batch?.status !== '0x1') return { ok: false, code: 'SIMULATION_REVERTED' };
+  const gas = typeof batch.gasUsed === 'string' && /^0x[0-9a-fA-F]{1,16}$/.test(batch.gasUsed) ? BigInt(batch.gasUsed) : 0n;
+  return gas > 0n && gas <= 30_000_000n ? { ok: true, gas } : { ok: false, code: 'UNAVAILABLE' };
 }
 
 export async function simulateWalletBatch(t: ChainTransport, group: EvmGroupCalls, calls: readonly erc7710.Call[], batchPayment = false): Promise<BatchSimulationResult> {

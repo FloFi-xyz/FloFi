@@ -118,3 +118,29 @@ describe('a v0.8 Circle operation that upgrades the owner inside itself (cross-c
     expect(c.assertCirclePaymasterOperation({ ...op, initCode: '0x' }, x).paymaster).toBe(c.CIRCLE_PAYMASTER_V08);
   });
 });
+
+describe('MASTER-003 P02: a type-4 transaction of the address itself that carries its own authorization (vector signed by viem 2.57.17)', () => {
+  // viem: account.signAuthorization({ chainId: 8453, contractAddress, nonce: 6 }), then signTransaction({ type: 'eip7702', nonce: 5, to: account, … }).
+  const FROM = '0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a', KEY = new Uint8Array(32).fill(0x11);
+  const AUTH: u.SignedEip7702Authorization = { chainId: 8453, address: u.SIMPLE_7702_ACCOUNT_V0_8, nonce: 6n, yParity: 1, r: '0x50e5a9a564646d293d189caa2bd2e6c7889a33056a56efff692457c855631d3b', s: '0x2218671914837040b039f397bbf659422b122cdfd08664b590e5a343672e2113' };
+  const RAW = '0x04f8d2822105058405f5e100847d2b750083015f909419e7e376e7c213b7e7e7e46cc70a5dd086daff2a808534fcd5be00c0f85ef85c82210594e6cae83bde06e4c305530e199d7217f42808555b0601a050e5a9a564646d293d189caa2bd2e6c7889a33056a56efff692457c855631d3ba02218671914837040b039f397bbf659422b122cdfd08664b590e5a343672e211380a0cfcba29e70a3aadb1020b5630bfa1768204a23c709ed3939454c8e991b39d5a4a05cf1d0d5d7f0d00ed218a63dc1017aeec1251aca4d13adfb745a53cff26701b2';
+  const HASH = '0xb280603cee1a58d43a6f81d700884bdbafc7eb82be50aeb7ea0df180ebd52d56';
+  const TX: u.Eip7702Transaction = { chainId: 8453n, nonce: 5n, maxPriorityFeePerGas: 100_000_000n, maxFeePerGas: 2_100_000_000n, gasLimit: 90_000n, to: FROM, value: 0n, data: '0x34fcd5be00', authorization: AUTH };
+  const sign = (tx: u.Eip7702Transaction, key = KEY) => { const s = secp256k1.sign(bytesOf(u.eip7702TransactionSigningHash(tx)), key, { prehash: false, format: 'recovered' }), n = (from: number) => BigInt(hexOf(s.subarray(from, from + 32))); return u.signedEip7702Transaction(tx, s[0] as 0 | 1, n(1), n(33)); };
+  const authorize = (patch: Partial<u.Eip7702Authorization> = {}, key = KEY): u.SignedEip7702Authorization => {
+    const t = { chainId: 8453, address: u.SIMPLE_7702_ACCOUNT_V0_8, nonce: 6n, ...patch }, s = secp256k1.sign(bytesOf(u.eip7702AuthorizationHash(t)), key, { prehash: false, format: 'recovered' });
+    return { ...t, yParity: s[0] as 0 | 1, r: hexOf(s.subarray(1, 33)), s: hexOf(s.subarray(33, 65)) };
+  };
+  it('encodes, hashes and reads it exactly as viem signed it', () => {
+    expect(u.decodeSignedEip7702Transaction(RAW)).toEqual({ tx: TX, from: FROM, hash: HASH });
+    expect(sign(TX)).toEqual({ raw: RAW, hash: HASH }); expect(authorize()).toEqual(AUTH);
+  });
+  it('refuses any other form: another number, signer or chain, bytes after it, and what is not canonical', () => {
+    for (const authorization of [authorize({ nonce: 5n }), authorize({ nonce: 7n }), authorize({}, new Uint8Array(32).fill(0x22)), authorize({ chainId: 1 })]) {
+      let raw: string | null = null; try { raw = sign({ ...TX, authorization }).raw; } catch { /* refused before it is encoded */ }
+      if (raw) expect(() => u.decodeSignedEip7702Transaction(raw!)).toThrow('EIP7702_TRANSACTION_INVALID');
+    }
+    expect(() => u.decodeSignedEip7702Transaction(sign(TX, new Uint8Array(32).fill(0x22)).raw)).toThrow('EIP7702_TRANSACTION_INVALID');
+    for (const raw of [RAW + '00', '0x02' + RAW.slice(4), RAW.slice(0, -2), '0x04', '0x04c0', RAW.replace('0601a0', '0602a0')]) expect(() => u.decodeSignedEip7702Transaction(raw), raw.slice(0, 20)).toThrow('EIP7702_TRANSACTION_INVALID');
+  });
+});

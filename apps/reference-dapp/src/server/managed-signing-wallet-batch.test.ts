@@ -13,18 +13,21 @@ import { createEvmDouble } from '../delegation/harness/evm-double.ts';
 import { requirementOf } from '../delegation/steps.ts';
 import { composeWorkflow } from '../engine/strategy-engine';
 import { prepareGroup, type UserFundedDeps } from '../user-funded/groups.ts';
-import { delegatedCode, ownBatchOf, ownBatchTransaction } from '../user-funded/own-batch.ts';
+import { consentOwnBatchUpgrade, delegatedCode, ownBatchOf, ownBatchTransaction } from '../user-funded/own-batch.ts';
 import { isWalletBatchFlow, isWorkflowGroupFlow, SIGNING_FLOWS, walletBatchSigningContext } from '../wallet/flofi-signing.ts';
+import { decodeSignedEip1559, sameAuthorization } from './managed-evm-transaction.ts';
 import { parseSigningRequest, resolveManagedSigning, type CircleSigningRun, type ManagedSigningDeps } from './managed-signing.ts';
 
 const NOW = new Date('2026-12-22T12:00:00Z'), CHAIN = 'eip155:8453', RUN = 'wfr_' + 'a'.repeat(26), OTHER = 'wfr_' + 'b'.repeat(26), NO_MATCH = { ok: false, code: 'FLOFI_WALLET_NO_MATCHING_REVIEW' };
 const SIMPLE = delegatedCode(erc4337.SIMPLE_7702_ACCOUNT_V0_8), R = ['2', '3'].map(x => '0x' + x.repeat(40)), hex = (v: string | number) => '0x' + BigInt(v).toString(16);
+const PAYMENT = { action: 'batch_payment', network: 'base', asset: 'USDC', recipients: R.map((recipient, i) => ({ recipient, amount: String(i + 1) })) };
 type Group = CircleSigningRun['groups'][number];
 
-async function batch(strategy: unknown = { action: 'batch_payment', network: 'base', asset: 'USDC', recipients: R.map((recipient, i) => ({ recipient, amount: String(i + 1) })) }) {
-  const evm = createEvmDouble(8453, () => Math.floor(NOW.getTime() / 1000), { profile: BASE_MAINNET_SWAP }), owner = (await evmWallet()).address.toLowerCase();
-  evm.control.fundNative(owner, 10n ** 18n); evm.control.fundToken(owner, BASE_MAINNET_SWAP.usdc, 50_000_000n); evm.control.setNonce(owner, 5n); evm.control.setCode(owner, SIMPLE);
-  const deps: UserFundedDeps = { chains: [CHAIN], evm: () => guarded(CHAIN, 'read', 'MOCKED', evm.rpc), bundler: () => null, solana: null, jupiter: null, now: () => NOW };
+async function batch(strategy: unknown = PAYMENT, first = false) {
+  const wallet = await evmWallet(), evm = createEvmDouble(8453, () => Math.floor(NOW.getTime() / 1000), { profile: BASE_MAINNET_SWAP }), owner = wallet.address.toLowerCase();
+  evm.control.fundNative(owner, 10n ** 18n); evm.control.fundToken(owner, BASE_MAINNET_SWAP.usdc, 50_000_000n); evm.control.setNonce(owner, 5n); if (!first) evm.control.setCode(owner, SIMPLE);
+  for (const pinned of [erc4337.ENTRY_POINT_V0_8, erc4337.SIMPLE_7702_ACCOUNT_V0_8]) evm.control.setCode(pinned, '0x6080');
+  const deps: UserFundedDeps = { chains: [CHAIN], evm: () => guarded(CHAIN, 'read', 'MOCKED', evm.rpc), bundler: () => null, solana: null, jupiter: null, now: () => NOW, firstBatchChains: first ? [CHAIN] : [] };
   const composed = composeWorkflow(strategy);
   if (!composed.ok) throw new Error(composed.code);
   const requirement = requirementOf(composed);
@@ -45,7 +48,7 @@ async function batch(strategy: unknown = { action: 'batch_payment', network: 'ba
     const parsed = parseSigningRequest({ op: 'evm_sign_transaction', address: owner, tx: { ...tx, ...patch }, signing });
     return parsed ? resolveManagedSigning(parsed.context, parsed.request, deps) : Promise.resolve({ ok: false as const, code: 'UNPARSED' });
   };
-  return { owner, prepared, self, group, gate, ask, tx, validUntil };
+  return { wallet, owner, prepared, self, group, gate, ask, tx, validUntil };
 }
 
 describe('MASTER-002 P01: FloFi Wallet signs a workflow run\'s own batch', () => {
@@ -109,5 +112,62 @@ describe('MASTER-002 P01: FloFi Wallet signs a workflow run\'s own batch', () =>
     expect(walletBatchSigningContext('rhs-' + 'a'.repeat(24), 8453)).toBeNull();
     const flows = Object.keys(SIGNING_FLOWS).filter(isWalletBatchFlow);
     expect(flows).toHaveLength(4); expect(flows.every(isWorkflowGroupFlow)).toBe(true);
+  });
+});
+
+describe('MASTER-003 P02: the first batch of an address, which also upgrades it', () => {
+  /** The owner agreed in FloFi, then signed the authorization of exactly this preparation. */
+  async function first() {
+    const b = await batch(PAYMENT, true), agreed = consentOwnBatchUpgrade(b.prepared, NOW)!, upgrade = b.self.upgrade!, tuple = { chainId: 8453, address: erc4337.SIMPLE_7702_ACCOUNT_V0_8, nonce: BigInt(upgrade.nonce) };
+    const sign = async (patch: Partial<typeof tuple> = {}, by = b.wallet) => { const t = { ...tuple, ...patch }; return { contractAddress: t.address.toLowerCase(), nonce: hex(t.nonce.toString()), signature: await by.signDigest(erc4337.eip7702AuthorizationHash(t)) }; };
+    const gate = (p: Parameters<typeof b.gate>[0] = {}) => b.gate({ code: '0x', ...p, group: { prepared: agreed, ...p?.group } });
+    const upgradeAsk = (patch: Record<string, unknown> = {}, deps = gate(), signing: unknown = walletBatchSigningContext(RUN, 8453)) => {
+      const parsed = parseSigningRequest({ op: 'evm_sign_authorization', address: b.owner, authorization: { chainId: 8453, contractAddress: erc4337.SIMPLE_7702_ACCOUNT_V0_8, nonce: upgrade.nonce, ...patch }, signing });
+      return parsed ? resolveManagedSigning(parsed.context, parsed.request, deps) : Promise.resolve({ ok: false as const, code: 'UNPARSED' });
+    };
+    const transaction = async (patch: Record<string, unknown> = {}, deps = gate()) => b.ask(deps, { authorization: await sign(), ...patch });
+    return { ...b, agreed, sign, gate, upgradeAsk, transaction };
+  }
+  it('the authorization, then the one transaction that carries it: two single-use claims of the same preparation, both saying the address is upgraded', async () => {
+    const b = await first(), a = await b.upgradeAsk(), t = await b.transaction();
+    if (!a.ok) throw new Error(a.code); if (!t.ok) throw new Error(t.code);
+    expect(a.value).toMatchObject({ attempt: `base-wallet-batch:${RUN}:g0:${b.self.preparationId}:authorization`, owner: b.owner, summary: { action: 'Smart account upgrade (signature)', chain: CHAIN } });
+    expect(a.value.authorization).toEqual({ chainId: 8453, digest: erc4337.eip7702AuthorizationHash({ chainId: 8453, address: erc4337.SIMPLE_7702_ACCOUNT_V0_8, nonce: 6n }) });
+    expect(a.value).not.toHaveProperty('batch'); expect(a.value).not.toHaveProperty('evm');
+    expect(t.value).toMatchObject({ attempt: `base-wallet-batch:${RUN}:g0:${b.self.preparationId}`, batch: { groupIndex: 0, preparationId: b.self.preparationId }, evm: { tx: { nonce: 5n, authorization: { nonce: 6n, address: erc4337.SIMPLE_7702_ACCOUNT_V0_8 } } } });
+    for (const r of [a, t]) { const said = Object.fromEntries(r.value.summary.lines.map(l => [l.label, l.value])); expect(said).toMatchObject({ Upgrade: expect.stringContaining('becomes a smart account in the same transaction'), 'You send': '3 USDC', 'Payment 2': expect.stringContaining('2 USDC') }); }
+  });
+  it('without the owner\'s recorded consent neither is signed', async () => {
+    const b = await first(), waiting = b.gate({ group: { prepared: b.prepared } });
+    for (const r of [await b.upgradeAsk({}, waiting), await b.transaction({}, waiting)]) expect(r).toEqual({ ok: false, code: 'FLOFI_WALLET_UPGRADE_CONSENT_REQUIRED' });
+  });
+  it('an authorization of another contract, number, chain or owner is refused, and so is the transaction without one or with one that is not its own', async () => {
+    const b = await first(), other = await evmWallet();
+    for (const patch of [{ contractAddress: erc4337.DELEGATOR_IMPLEMENTATION }, { contractAddress: R[0] }, { nonce: '5' }, { nonce: '7' }, { chainId: 1 }, { chainId: 0 }]) expect((await b.upgradeAsk(patch)).ok, JSON.stringify(patch)).toBe(false);
+    expect((await b.transaction()).ok).toBe(true);
+    for (const authorization of [await b.sign({ address: R[0]! }), await b.sign({ nonce: 5n }), await b.sign({ nonce: 7n }), await b.sign({ chainId: 1 }), await b.sign({}, other), { ...await b.sign(), extra: '0x' }, { ...await b.sign(), signature: '0x' + '00'.repeat(65) }, null])
+      expect((await b.transaction({ authorization })).ok, JSON.stringify(authorization).slice(0, 90)).toBe(false);
+    expect(await b.ask(b.gate())).toEqual(NO_MATCH);
+    for (const patch of [{ nonce: '0x6' }, { to: R[0] }, { value: '0x1' }, { gas: '0x5208' }]) expect((await b.transaction(patch)).ok, JSON.stringify(patch)).toBe(false);
+  });
+  it('an address that got any code meanwhile, or whose number moved, is asked nothing: an upgrade is never replaced', async () => {
+    const b = await first();
+    for (const code of [SIMPLE, delegatedCode(erc4337.DELEGATOR_IMPLEMENTATION), '0xef0100' + '12'.repeat(20), '0x6080']) for (const r of [await b.upgradeAsk({}, b.gate({ code })), await b.transaction({}, b.gate({ code }))]) expect(r).toEqual({ ok: false, code: 'FLOFI_WALLET_BATCH_ACCOUNT_CHANGED' });
+    for (const nonce of [4n, 6n]) for (const r of [await b.upgradeAsk({}, b.gate({ nonce })), await b.transaction({}, b.gate({ nonce }))]) expect(r).toEqual({ ok: false, code: 'FLOFI_WALLET_NONCE_MISMATCH' });
+    for (const p of [{ run: { state: 'CANCELLED' } }, { managed: false }, { group: { state: 'SUBMITTED' } }, { group: { authorization: { kind: 'EVM_WALLET_BATCH', batchId: '0x1' } } }]) expect(await b.upgradeAsk({}, b.gate(p))).toEqual(NO_MATCH);
+    expect(await b.upgradeAsk({}, b.gate({ now: b.validUntil.getTime() - 60_000 }))).toEqual({ ok: false, code: 'FLOFI_WALLET_REVIEW_EXPIRED' });
+  });
+  it('a batch of an address that is a smart account already takes no authorization, whoever signed it', async () => {
+    const b = await batch(), tuple = { chainId: 8453, address: erc4337.SIMPLE_7702_ACCOUNT_V0_8, nonce: 6n }, authorization = { contractAddress: tuple.address, nonce: '0x6', signature: await b.wallet.signDigest(erc4337.eip7702AuthorizationHash(tuple)) };
+    expect((await b.ask()).ok).toBe(true); expect(await b.ask(b.gate(), { authorization })).toEqual(NO_MATCH);
+    const parsed = parseSigningRequest({ op: 'evm_sign_authorization', address: b.owner, authorization: { chainId: 8453, contractAddress: tuple.address, nonce: '6' }, signing: walletBatchSigningContext(RUN, 8453) })!;
+    expect(await resolveManagedSigning(parsed.context, parsed.request, b.gate())).toEqual({ ok: false, code: 'FLOFI_WALLET_AUTHORIZATION_UNSUPPORTED' });
+  });
+  it('the signed bytes are read back with their authorization, and two transactions differ when it does', async () => {
+    const b = await first(), t = await b.transaction(); if (!t.ok) throw new Error(t.code);
+    const x = t.value.evm!.tx, authorization = x.authorization!, { raw, hash } = await b.wallet.signTransaction({ chainId: x.chainId, nonce: x.nonce, gasLimit: x.gas, maxFeePerGas: x.maxFeePerGas, maxPriorityFeePerGas: x.maxPriorityFeePerGas, to: x.to, value: x.value, data: x.data, authorization });
+    expect(decodeSignedEip1559(raw)).toMatchObject({ hash, tx: { from: b.owner, nonce: 5n, authorization: { address: erc4337.SIMPLE_7702_ACCOUNT_V0_8, nonce: 6n } } });
+    expect(sameAuthorization(decodeSignedEip1559(raw)!.tx.authorization, authorization)).toBe(true); expect(sameAuthorization(undefined, undefined)).toBe(true); expect(sameAuthorization(authorization, undefined)).toBe(false);
+    for (const patch of [{ chainId: 1 }, { nonce: 7n }, { address: R[0]! }, { r: '0x01' }, { yParity: authorization.yParity ? 0 : 1 }] as const) expect(sameAuthorization(authorization, { ...authorization, ...patch } as never)).toBe(false);
   });
 });

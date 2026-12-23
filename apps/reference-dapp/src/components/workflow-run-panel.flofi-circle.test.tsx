@@ -18,18 +18,18 @@ vi.mock('react', async importOriginal => {
     useRef: (v: unknown) => { const ref = { current: v }; hooks.refs.push(ref); return ref; }, useEffect: () => undefined };
 });
 vi.mock('../i18n/locale', () => ({ useLocale: () => ({ t: (key: string, ...args: string[]) => key.replace(/\{(\d+)\}/g, (_, i: string) => args[Number(i)] ?? '') }) }));
-const server = vi.hoisted(() => ({ prepare: vi.fn(), continue: vi.fn(), decline: vi.fn(), start: vi.fn(), authorize: vi.fn(), permit: vi.fn(), consent: vi.fn(), upgrade: vi.fn() }));
+const server = vi.hoisted(() => ({ prepare: vi.fn(), continue: vi.fn(), decline: vi.fn(), start: vi.fn(), authorize: vi.fn(), permit: vi.fn(), consent: vi.fn(), upgrade: vi.fn(), status: vi.fn() }));
 vi.mock('../app/approve-action', () => {
   const never = async () => { throw new Error('NOT_CALLED_HERE'); };
   return { authorizeWorkflowRunHandoff: never, cancelWorkflowRunHandoff: never, resumeWorkflowRunHandoff: never, reviewWorkflowRunAuthorization: never,
-    startWorkflowRunHandoff: never, workflowRunStatusHandoff: never, reportUserFundedBatch: never,
+    startWorkflowRunHandoff: never, workflowRunStatusHandoff: server.status, reportUserFundedBatch: never,
     continueWorkflowRunHandoff: server.continue, prepareUserFundedGroup: server.prepare, declineUserFundedGroupCircle: server.decline, startUserFundedWorkflowRun: server.start,
     authorizeUserFundedGroup: server.authorize, permitUserFundedGroup: server.permit, consentUserFundedGroupUpgrade: server.consent, upgradeUserFundedGroup: server.upgrade };
 });
-const browser = vi.hoisted(() => ({ kind: 'FLOFI_WALLET' as string | null, sign: vi.fn(), profile: vi.fn() }));
+const browser = vi.hoisted(() => ({ kind: 'FLOFI_WALLET' as string | null, sign: vi.fn(), own: vi.fn(), profile: vi.fn() }));
 vi.mock('./user-funded-browser', () => ({ evmWalletKind: () => browser.kind, batchHandout: () => undefined, batchSponsorshipOf: () => null, keepBatchHandout: () => undefined,
   isCirclePaid: (p: Record<string, unknown>) => p.kind === 'EVM_USER_OPERATION' && Boolean(p.circle), signCirclePaidGroup: browser.sign, walletProfile: browser.profile,
-  sendWalletBatch: vi.fn(), walletBatchHashes: vi.fn(), revokeUserOperation: vi.fn(), signSolanaGroup: vi.fn(), signUserOperation: vi.fn(), entryPointOfGroup: vi.fn() }));
+  sendOwnBatch: browser.own, sendWalletBatch: vi.fn(), walletBatchHashes: vi.fn(), revokeUserOperation: vi.fn(), signSolanaGroup: vi.fn(), signUserOperation: vi.fn(), entryPointOfGroup: vi.fn() }));
 vi.mock('../wallet/evm-discovery', () => {
   const provider = { request: async ({ method }: { method: string }) => method === 'eth_accounts' ? [OWNER] : null };
   return { chosenEvmProvider: () => provider, injected: () => provider };
@@ -250,6 +250,20 @@ describe('P05: authorizing a Batch Payment group (one operation) with FloFi Wall
     }
     expect(browser.sign.mock.calls[0]!.slice(0, 2)).toEqual([OWNER, prepared]);
     expect(server.authorize).toHaveBeenCalledWith(APPROVAL, 0, { kind: 'EVM_USER_OPERATION', signature: SIGNATURE });
+  });
+  it('MASTER-003 (P02): an address that upgrades itself in its own first batch: the card first, the answer recorded, then exactly the recorded preparation is sent; "Not now" sends nothing', async () => {
+    const self = { accountKind: 'SIMPLE_7702_V0_8', delegate: erc4337.SIMPLE_7702_ACCOUNT_V0_8, nonce: '7', gas: '200000', maxFeePerGas: '2', maxPriorityFeePerGas: '1', preparationId: 'd'.repeat(32), upgrade: { chainId: 8453, nonce: '8' } };
+    const batch = { kind: 'EVM_WALLET_BATCH', chainId: 8453, owner: OWNER, request: { id: '0x' + '1'.repeat(64) }, self, fee: { unit: 'wei', maxCost: '400000', estimated: false } }, agreed = { ...batch, self: { ...self, upgrade: { ...self.upgrade, consentedAt: '2026-12-23T12:00:00.000Z' } } };
+    server.prepare.mockResolvedValue({ ok: true, value: { ...CIRCLE.value, strategy: 'EVM_WALLET_BATCH', prepared: batch } }); server.consent.mockResolvedValue({ ok: true, value: { ...CIRCLE.value, strategy: 'EVM_WALLET_BATCH', prepared: agreed } });
+    server.status.mockResolvedValue({ ok: true, value: proposalOf('sent', run({ groups: [{ ...run().groups[0]!, strategy: 'EVM_WALLET_BATCH', state: 'SUBMITTED' }] as Run['groups'] })) }); browser.own.mockResolvedValue('SENT');
+    for (const yes of [false, true]) {
+      hooks.refs.length = 0; hooks.sets.length = 0;
+      const r = click(claim(payment()), 'Authorize'); await answerCard(yes); await settled(r);
+      expect(hooks.sets).toContainEqual({ chainId: 8453, upgrade: true, maxFee: '400000', payment: true, eth: true, transaction: true, preparationId: self.preparationId });
+      expect(server.consent).toHaveBeenCalledTimes(yes ? 1 : 0); expect(browser.own).toHaveBeenCalledTimes(yes ? 1 : 0); expect(server.decline).toHaveBeenCalledTimes(1);
+    }
+    expect(server.decline).toHaveBeenCalledWith(APPROVAL, 0, self.preparationId); expect(server.consent).toHaveBeenCalledWith(APPROVAL, 0, self.preparationId);
+    expect(browser.own).toHaveBeenCalledWith(agreed, { runId: RUN }); expect(browser.sign).not.toHaveBeenCalled(); expect(server.authorize).not.toHaveBeenCalled();
   });
   it('"Not now" for an ordinary step whose stored Circle preparation already made its group one operation: that step goes on in ETH, as its card said', async () => {
     server.prepare.mockResolvedValue(CIRCLE);

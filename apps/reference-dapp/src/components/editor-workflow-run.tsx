@@ -29,10 +29,10 @@ import { authorizeEditorWorkflow, editorWorkflowExecutionAvailability, reviewEdi
 import { authorizeUserFundedGroup, cancelWorkflowRunHandoff, consentUserFundedGroupUpgrade, declineUserFundedGroupCircle, permitUserFundedGroup, prepareUserFundedGroup, reportUserFundedBatch, reportUserFundedRefusal,
   reportUserFundedRejection, resumeWorkflowRunHandoff, upgradeUserFundedGroup, workflowRunStatusHandoff } from '../app/approve-action';
 import { CIRCLE_FEE_CAP_ROSE_CONFIRM, CIRCLE_FEE_CONFIRM, CIRCLE_NOTHING_SENT, CIRCLE_ON_APPROVAL, CIRCLE_PAYMENT_CONSENT, CIRCLE_REFUSAL, EDITOR_MECHANISM_CHANGED,
-  EDITOR_MECHANISM_CHANGED_NOT_STARTED, feeAmountText, FIRST_USE_CONSENT, FIRST_USE_HOW, FIRST_USE_SIGNATURES, FLOFI_PAYMENT_HOW, OWN_BATCH_FEE_TODAY, KORA_RECOVERY_INCOMPLETE, KORA_RECOVERY_INCOMPLETE_TEXT,
+  EDITOR_MECHANISM_CHANGED_NOT_STARTED, CIRCLE_SIGNATURES, feeAmountText, FIRST_BATCH_SIGNATURES, FIRST_USE_CONSENT, FIRST_USE_HOW, FIRST_USE_SIGNATURES, FLOFI_PAYMENT_HOW, OWN_BATCH_FEE_TODAY, KORA_RECOVERY_INCOMPLETE, KORA_RECOVERY_INCOMPLETE_TEXT,
   nativeLaterMessage } from '../domain/token-fee';
 import { circleFactsOf } from '../user-funded/circle-facts';
-import { circleChain, circleConsentOffer, type CircleConsentOffer } from './flofi-wallet-circle-flow';
+import { agreedOwnBatch, circleChain, circleConsentOffer, type CircleConsentOffer } from './flofi-wallet-circle-flow';
 import { CircleConsentCard } from './circle-consent-card';
 import type { EditorExecutionReview, ReviewAmount } from '../editor/workflow-execution';
 import type { ClaimedProposal } from '../platform/approvals';
@@ -527,6 +527,7 @@ export function useEditorWorkflowRun(input: { readonly conversationId?: string |
     // P05: a FloFi Wallet Batch Payment shows FloFi's own consent card first (Privy shows no confirmation for the EIP-7702 upgrade): "Not now" withdraws
     // the unsigned preparation and sends nothing. Any other wallet's Circle-paid request is confirmed in that wallet, as before.
     const offer = circleConsentOffer(p);
+    let batch = p;
     setDeclined(false);
     if (offer) {
       consentFor.current = reviewKey;
@@ -540,12 +541,18 @@ export function useEditorWorkflowRun(input: { readonly conversationId?: string |
         if (!withdrawn.ok) throw new Error(withdrawn.code);
         adopt(withdrawn.value); setDeclined(true); setPhase('running'); return;
       }
+      if (offer.transaction) {
+        // MASTER-003 (P02): the address upgrades itself in this batch: the answer just given is recorded on its preparation before anything is signed.
+        const agreedTo = await agreedOwnBatch(p, async () => true, preparationId => consentUserFundedGroupUpgrade(id, index, preparationId));
+        if (!agreedTo?.ok) throw new Error(agreedTo?.code ?? 'CIRCLE_UPGRADE_DECLINED');
+        batch = agreedTo.value as Record<string, unknown>;
+      }
     }
     setPhase('wallet');
     if (ownBatchOf(p)) {
       // MASTER-002 (P01): FloFi Wallet's own batch. Its run records the transaction before FloFi sends it, so the run is what is read next, always: a
       // batch still waiting there was never sent, and the owner may authorize it again.
-      const runId = runRef.current?.workflowRunId, sent = await sendOwnBatch(p, runId ? { runId } : undefined);
+      const runId = runRef.current?.workflowRunId, sent = await sendOwnBatch(batch, runId ? { runId } : undefined);
       const status = await workflowRunStatusHandoff(id);
       if (!status.ok) throw new Error(sent === 'SENT' ? status.code : 'FLOFI_WALLET_SUBMISSION_UNKNOWN');
       adopt(status.value); setPhase('running');
@@ -997,11 +1004,9 @@ const HOW: Readonly<Record<string, string>> = { EVM_WALLET_BATCH: 'One wallet co
   // KAN-20: a Solana Batch Payment group (`solanaBatch`): every payment in ONE transaction, signed once.
   SOLANA_BATCH: 'One Solana signing request for one atomic transaction' };
 /** ADR-0010 review UX7: how a group whose fee is paid from the owner's USDC through Circle is authorized (never "one wallet confirmation"). */
-const CIRCLE_HOW = 'Two signatures: a USDC permit for the fee, then the operation';
-const CIRCLE_UPGRADE_HOW = 'Three signatures: the smart-account upgrade, a USDC permit for the fee, then the operation';
 /** How one group is authorized, in words. P05: an operation signed only when due is a FloFi Wallet Batch Payment's. */
-const howOf = (g: { readonly strategy: string; readonly signing: string; readonly chain?: string; readonly gasPayment?: object | null | undefined; readonly firstUse?: unknown }, solanaBatch: boolean): string => g.firstUse ? FIRST_USE_SIGNATURES : g.gasPayment
-  ? 'signatures' in g.gasPayment && g.gasPayment.signatures === 3 ? CIRCLE_UPGRADE_HOW : CIRCLE_HOW : solanaBatch ? HOW.SOLANA_BATCH!
+const howOf = (g: { readonly strategy: string; readonly signing: string; readonly chain?: string; readonly gasPayment?: object | null | undefined; readonly firstUse?: unknown; readonly firstBatch?: unknown }, solanaBatch: boolean): string => g.firstBatch ? FIRST_BATCH_SIGNATURES : g.firstUse ? FIRST_USE_SIGNATURES : g.gasPayment
+  ? CIRCLE_SIGNATURES['signatures' in g.gasPayment && g.gasPayment.signatures === 3 ? 3 : 2] : solanaBatch ? HOW.SOLANA_BATCH!
   : g.strategy === 'EVM_USER_OPERATION' && g.signing === 'WHEN_DUE' ? g.chain && !circleChain(g.chain) ? FIRST_USE_HOW : FLOFI_PAYMENT_HOW : HOW[g.strategy] ?? g.strategy;
 /**
  * Review UX2: who receives a network fee the owner pays in a token, by the group's network — the /approve rule: Pimlico's Kora fee payer on
@@ -1514,6 +1519,8 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
             ? review.groups[0]!.gasPayment?.signatures === 3
               ? 'All {0} steps run as ONE operation on {1} from your own account: three signatures in FloFi Wallet (the smart-account upgrade, a USDC permit for the network fee, then the operation), then FloFi relays it and Circle\'s paymaster takes the network fee from your USDC.'
               : 'All {0} steps run as ONE operation on {1} from your own account: two signatures in your wallet (a USDC permit for the network fee, then the operation), then FloFi relays it and Circle\'s paymaster takes the network fee from your USDC.'
+            : review.groups.some(g => g.gasPayment?.signatures === 3)
+            ? 'All {0} steps run in {2} wallet requests: a group whose network fee is paid from your USDC through Circle asks for three signatures the first time (the smart-account upgrade, a USDC permit, then the operation); a later group is asked when it becomes due.'
             : 'All {0} steps run in {2} wallet requests: a group whose network fee is paid from your USDC through Circle asks for two signatures (a USDC permit, then the operation); a later group is asked when it becomes due.'
           : review.mode === 'ONE_WALLET_CONFIRMATION'
           ? review.groups[0]?.fee?.sponsorship === 'REQUIRED'
@@ -1521,7 +1528,9 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
             : review.groups[0]?.fee?.sponsorship === 'OFFERED'
             ? 'All {0} steps run as ONE wallet confirmation on {1}: one atomic transaction from your own wallet; FloFi offers to pay its network fee, and your wallet pays it only if it does not support sponsored fees.'
             : 'All {0} steps run as ONE wallet confirmation on {1}: one atomic transaction from your own wallet, which pays the network fee.'
-          : review.groups.some(g => g.firstUse) ? review.groups.length === 1
+          : review.groups.length === 1 && review.groups[0]!.firstBatch
+            ? 'All {0} steps run as ONE transaction on {1} from your own address: two signatures in FloFi Wallet (the smart-account upgrade, then the transaction). Its network fee is paid from your ETH.'
+          : review.groups.some(g => g.firstUse || g.firstBatch) ? review.groups.length === 1
             ? 'All {0} steps run as ONE operation on {1} from your own address: two signatures in FloFi Wallet (the smart-account upgrade, then the operation), then FloFi relays it. Its network fee is paid from your ETH.'
             : 'All {0} steps run in {2} wallet requests; a later group is asked when it becomes due.'
           : review.mode === 'GROUPED' ? 'All {0} steps run in {2} wallet confirmations, one per group; a later group is asked when it becomes due.'

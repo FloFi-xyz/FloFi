@@ -87,8 +87,9 @@ export type UserFundedFacts = { readonly enabled: boolean; readonly code: string
    */
   readonly tokenGasChains?: readonly string[];
   /**
-   * BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P02): the chains whose configured bundler may carry a FloFi Wallet address's FIRST atomic operation paid in its own ETH
-   * (`user-funded/first-use.ts`: decided when it is prepared, only for a Batch Payment, only where Circle cannot carry it). Every chain with a bundler.
+   * BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P02): the chains where a FloFi Wallet address that was never upgraded may make its first Batch Payment paid in its own ETH,
+   * decided when it is prepared. MASTER-003 (P02): in one transaction of its own that also upgrades it (`user-funded/own-batch.ts`, every EVM chain served), or
+   * as one operation where a bundler is configured (`user-funded/first-use.ts`).
    */
   readonly firstUseChains?: readonly string[];
   /**
@@ -343,8 +344,9 @@ export function planExecutionGroups(requirement: WorkflowRequirement, facts: Use
       downgrades.push('WORKFLOW_BINDING_RESOLVED_WHEN_DUE'); signing = 'WHEN_DUE';
       if (strategy === 'EVM_USER_OPERATION') strategy = profile.eip155?.atomic[chain] === 'supported' || profile.eip155?.atomic[chain] === 'ready' ? 'EVM_WALLET_BATCH' : 'EVM_OWNER_STEP';
     }
-    // MASTER-002 (P02): a first use paid in ETH is two signatures, the upgrade then the operation (where Circle may pay, `tokenGas` says "at least").
-    const interactions = ownerStep ? members.length : strategy === 'EVM_USER_OPERATION' && profile.eip155?.wallet === 'FLOFI_WALLET' && !(facts.tokenGasChains ?? []).includes(chain) ? 2 : 1;
+    // MASTER-002 (P02): a FloFi Wallet address is planned as one operation only while it was never upgraded, so its owner always answers at least twice: the
+    // upgrade, then the payment. MASTER-003 (P07): also where Circle may pay (then a USDC permit comes between them: `tokenGas` says "at least").
+    const interactions = ownerStep ? members.length : strategy === 'EVM_USER_OPERATION' && profile.eip155?.wallet === 'FLOFI_WALLET' ? 2 : 1;
     // ADR-0010 review (C5): a batch or user operation on a chain where Circle may pay the fee: one confirmation if the owner's ETH pays when it is
     // prepared, two signatures if Circle does — not knowable now. MASTER-002 (P01): FloFi Wallet's own batch included (it signs Circle's typed data too).
     // Owner requirement (FloFi Wallet + Circle): a FloFi Wallet group of buildable steps on such a chain stays owner steps (its own flows, the owner's
@@ -400,9 +402,9 @@ export function describeGroup(g: ExecutionGroup): string {
   // P05: an operation signed when due is a FloFi Wallet Batch Payment's (any other wallet's is signed upfront). MASTER-002 (P02): without Circle on the
   // chain, its fee is paid in the address's own ETH, and it exists only to upgrade the address the first time.
   if (!g.tokenGas && g.strategy === 'EVM_USER_OPERATION' && g.signing === 'WHEN_DUE')
-    return `${steps} on ${g.chain}: one atomic operation signed in FloFi Wallet${g.awaitsDelivery !== null ? ', when the delivery lands' : ''}: every payment, or none; its network fee is paid in ETH by your address (two signatures the first time: a smart-account upgrade you agree to first, then the operation)`;
+    return `${steps} on ${g.chain}: one atomic operation signed in FloFi Wallet${g.awaitsDelivery !== null ? ', when the delivery lands' : ''}: every payment, or none; its network fee is paid in ETH by your address (two signatures the first time: a smart-account upgrade you agree to first, then the payment)`;
   if (g.tokenGas && g.strategy === 'EVM_USER_OPERATION' && g.signing === 'WHEN_DUE')
-    return `${steps} on ${g.chain}: one atomic operation signed in FloFi Wallet${g.awaitsDelivery !== null ? ', when the delivery lands' : ''}: every payment, or none; its network fee is paid from your USDC through Circle (three signatures the first time (a smart-account upgrade you agree to first, a USDC permit, then the operation), two afterwards), or in ETH by your address when Circle cannot carry it (two signatures the first time).`;
+    return `${steps} on ${g.chain}: one atomic operation signed in FloFi Wallet${g.awaitsDelivery !== null ? ', when the delivery lands' : ''}: every payment, or none; its network fee is paid in ETH by your address (two signatures the first time: a smart-account upgrade you agree to first, then the payment), or from your USDC through Circle when your ETH cannot pay it (three signatures the first time, with a USDC permit between them).`;
   const tokenGas = !g.tokenGas ? '' : g.strategy === 'EVM_OWNER_STEP'
     ? ' (when your ETH cannot pay them, FloFi Wallet can pay them in USDC through Circle as one operation instead: three signatures the first time (a smart-account upgrade you agree to first, a USDC permit, then the operation), two afterwards)'
     : ' (in USDC through Circle when your ETH cannot pay them: then two signatures (a USDC permit, then the operation) instead of one)';

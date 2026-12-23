@@ -5,7 +5,8 @@
  * rejection (nothing signed); anything else after Privy was asked is unknown.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createMockedSolanaWallet, erc7710 } from '@defi-workflow-engine/reference-compiler';
+import { createMockedSolanaWallet, erc4337, erc7710 } from '@defi-workflow-engine/reference-compiler';
+import { evmWallet } from '../delegation/delegation.test-harness.ts';
 import { classifySigningFailure } from './flofi-signing';
 import { solanaWire } from '../test-utils/solana-wire';
 
@@ -349,5 +350,23 @@ describe('Managed Cloak signing with an inert message fixture', () => {
       .mockImplementationOnce(async () => { privy.authenticated = false; return answer(wire); });
     for (let i = 0; i < 3; i++) expect(await code(run())).toBe('FLOFI_WALLET_SIGNATURE_UNKNOWN');
     expect(privy.signSolanaTransaction).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('MASTER-003 P02: the transaction that also upgrades the address', () => {
+  it('Privy receives exactly the approved authorization, and only the bytes that carry it leave this browser', async () => {
+    const owner = await evmWallet(), from = owner.address.toLowerCase(), tuple = { chainId: 8453, address: erc4337.SIMPLE_7702_ACCOUNT_V0_8, nonce: 1n };
+    const signed = erc4337.signedEip7702Authorization(tuple, await owner.signDigest(erc4337.eip7702AuthorizationHash(tuple)), from), authorization = { contractAddress: tuple.address, nonce: '0x1', signature: '0x' + signed.r.slice(2) + signed.s.slice(2) + (signed.yParity + 27).toString(16) };
+    const request = { ...evm, address: from, signing: { flow: 'base-wallet-batch', runId: 'wfr_' + 'a'.repeat(26) }, tx: { ...evm.tx, from, to: from, authorization } };
+    const base = { chainId: 8453n, nonce: 0n, maxPriorityFeePerGas: 1n, maxFeePerGas: 2n, gasLimit: 21_000n, to: from, value: 1n, data: '0x' }, { raw } = await owner.signTransaction({ ...base, authorization: signed });
+    gate.mockResolvedValue({ ok: true, value: SUMMARY });
+    privy.signEvmTransaction.mockResolvedValueOnce(raw);
+    await expect(requestThroughPrivy(request)).resolves.toEqual({ signedTransaction: raw });
+    expect(privy.signEvmTransaction).toHaveBeenCalledWith(from, expect.objectContaining({ to: from, nonce: '0x0', authorization }), expect.anything());
+    // Privy dropped the list, or signed another one: the bytes are dropped too.
+    const other = { ...tuple, address: '0x' + '9'.repeat(40) }, foreign = erc4337.signedEip7702Authorization(other, await owner.signDigest(erc4337.eip7702AuthorizationHash(other)), from);
+    for (const bytes of [(await owner.signTransaction(base)).raw, (await owner.signTransaction({ ...base, authorization: foreign })).raw]) {
+      privy.signEvmTransaction.mockResolvedValueOnce(bytes); expect(await code(requestThroughPrivy(request))).toBe('FLOFI_WALLET_SIGNATURE_UNKNOWN');
+    }
   });
 });

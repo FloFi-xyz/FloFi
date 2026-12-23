@@ -9,7 +9,7 @@ import { createRequire } from 'node:module';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { ARBITRUM_ONE, ETHEREUM_MAINNET, ROBINHOOD_CHAIN_MAINNET } from '@defi-workflow-engine/action-registry';
-import { embeddedWallets, floFiPrivyConfig, PRIVY_EVM_CHAINS, privyErrorCode, privyOwnSolanaWallets, signerDocument } from './privy-client';
+import { embeddedWallets, floFiPrivyConfig, PRIVY_EVM_CHAINS, privyErrorCode, privyOwnSolanaWallets, privyTransaction, signerDocument } from './privy-client';
 import { signerPolicy } from './signer-pages';
 import { createExportSession, floFiPrivyWalletIssue, floFiSignerIssue, privyCanSign, privyExportErrorCode, type FloFiPrivy, type PrivySigningReadiness } from './privy-context';
 import { markFloFiAccount } from '../wallet/flofi-wallet-channel';
@@ -241,4 +241,25 @@ it('waits for provider dismissal even if the SDK callback is missing and accepts
   await expect(session.run(async () => { throw new Error('provider failed'); })).rejects.toThrow('provider failed');
   await session.run(async () => undefined);
   expect(session.active()).toBe(false);
+});
+
+describe('MASTER-003 (P01, P02): a transaction that also upgrades the address, through the installed SDK', () => {
+  const FROM = '0x' + '1'.repeat(40), DELEGATE = '0xe6cae83bde06e4c305530e199d7217f42808555b', tx = { to: FROM, value: '0x0', data: '0x34fcd5be00', chainId: 8453, nonce: '0x7', gas: '0x30d40', maxFeePerGas: '0x77359400', maxPriorityFeePerGas: '0xf4240' };
+  const upgrade = { ...tx, authorization: { contractAddress: DELEGATE, nonce: '0x8', signature: '0x' + '5c'.repeat(32) + '6d'.repeat(32) + '1c' } };
+  it('an ordinary transaction stays type 2 and names no list; a list larger than the SDK can count is refused', () => {
+    expect(privyTransaction(FROM, tx)).toEqual({ from: FROM, to: FROM, value: '0x0', data: tx.data, chainId: 8453, nonce: '0x7', gasLimit: '0x30d40', maxFeePerGas: '0x77359400', maxPriorityFeePerGas: '0xf4240', type: 2 });
+    expect(() => privyTransaction(FROM, { ...upgrade, authorization: { ...upgrade.authorization, nonce: '0xffffffffffffffff' } })).toThrow('FLOFI_WALLET_AUTHORIZATION_UNSUPPORTED');
+  });
+  // Types do not say it (Privy's `UnsignedTransactionRequest` has no `authorizationList`), so the real code is run: an SDK that drops the list, or asks a network for it, fails here.
+  it('the SDK\'s own preparation and wallet request keep every field and the exact authorization, and ask no network', async () => {
+    const file = sdkModule('authorizationList:e.authorizationList'), dependency = createRequire(file), module = sdkRequire(file) as Record<string, unknown>, asked: string[] = [];
+    const { createPublicClient, custom } = dependency('viem') as { createPublicClient: (x: object) => object; custom: (x: object) => object }, { base } = dependency('viem/chains') as { base: object };
+    const client = createPublicClient({ chain: base, transport: custom({ request: async ({ method }: { method: string }) => { asked.push(method); throw new Error('NO_NETWORK'); } }) });
+    const prepare = Object.values(module).find(f => typeof f === 'function' && String(f).includes('authorizationList:e.authorizationList')) as (tx: object, client: object, from: string) => Promise<object>;
+    const prepared = await prepare(privyTransaction(FROM, upgrade), client, FROM);
+    const { toWalletApiUnsignedEthTransaction } = dependency('@privy-io/js-sdk-core') as { toWalletApiUnsignedEthTransaction: (x: object) => object };
+    for (const value of [privyTransaction(FROM, upgrade), prepared]) expect(toWalletApiUnsignedEthTransaction(value)).toMatchObject({ type: 4, from: FROM, to: FROM, nonce: '0x7', chain_id: '0x2105', data: tx.data, value: '0x0', gas_limit: '0x30d40',
+      max_fee_per_gas: '0x77359400', max_priority_fee_per_gas: '0xf4240', authorization_list: [{ contract: DELEGATE, chain_id: '0x2105', nonce: '0x8', r: '0x' + '5c'.repeat(32), s: '0x' + '6d'.repeat(32), y_parity: 1 }] });
+    expect(asked).toEqual([]);
+  });
 });

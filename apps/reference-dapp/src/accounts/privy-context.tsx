@@ -19,7 +19,9 @@ export type PrivyExternalWallets = { readonly ready: Readonly<Record<WalletEcosy
 export type PrivyLoginEvent = { readonly wasAlreadyAuthenticated: boolean };
 /** An unsigned EIP-1559 transaction FloFi asks Privy to sign (every field already checked against the reviewed attempt). */
 export type PrivyEvmTransaction = { readonly to: string; readonly value: string; readonly data: string; readonly chainId: number; readonly nonce: string;
-  readonly gas: string; readonly maxFeePerGas: string; readonly maxPriorityFeePerGas: string };
+  readonly gas: string; readonly maxFeePerGas: string; readonly maxPriorityFeePerGas: string;
+  /** MASTER-003 (P02): the owner's signed EIP-7702 authorization on this chain: Privy then signs a type-4 transaction that carries exactly it. */
+  readonly authorization?: { readonly contractAddress: string; readonly nonce: string; readonly signature: string } };
 /**
  * BUILD-FLOFI-GAS-ABSTRACTION-MULTICHAIN-003: EIP-712 typed data FloFi asks Privy to sign (`types` declare `EIP712Domain`), already matched by
  * FloFi's server to the reviewed attempt it belongs to (a 0x Gasless trade or its gasless approval).

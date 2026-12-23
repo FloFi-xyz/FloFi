@@ -66,7 +66,7 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
   /** An account's pending transaction count when a transaction of it waits in the mempool (`eth_getTransactionCount(…, 'pending')`). */
   const pendingNonces = new Map<string, bigint>();
   const native = new Map<string, bigint>(), disabled = new Set<string>(), callCounts = new Map<string, bigint>(), usedIds = new Set<string>();
-  const receipts = new Map<string, Receipt>(), txs = new Map<string, Tx>();
+  const receipts = new Map<string, Receipt>(), txs = new Map<string, Tx>(), upgrades = new Set<string>();
   const pool = profile.pool, opStack = chainId === 8453;
   const across = options.across ? { ...options.across, spokePool: lower(options.across.spokePool), token: lower(options.across.token) } : null;
   /** Across: the next deposit id, the paused flags, and how many blocks the `safe` head lags `latest`. */
@@ -78,7 +78,7 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
   const catalog = options.profile as (DoubleSwapProfile & { factory?: string; poolInitCodeHash?: string; feeTiers?: readonly { fee: number }[] }) | undefined;
   const canonicalPools = catalog?.factory && catalog.poolInitCodeHash ? (options.deployedTiers ?? catalog.feeTiers?.map(t => t.fee) ?? [])
     .map(fee => lower(uniswapV3PoolAddress(catalog.factory!, catalog.poolInitCodeHash!, profile.usdc, profile.weth, fee))) : [];
-  let block = 100, wethPerUsdc = 400_000_000_000_000n, dropNext = false, sends = 0, simulateSupported = true, simulations = 0;
+  let block = 100, wethPerUsdc = 400_000_000_000_000n, dropNext = false, sends = 0, simulateSupported = true, delegationSupported = true, skipAuthorizations = false, simulations = 0;
   /** Test overrides: a token's decimals() answer, and a fee-on-transfer token's fee (basis points of each transfer, burned). */
   const decimalsOverride = new Map<string, number>(), transferFeeBps = new Map<string, bigint>();
   const feeOf = (token: string, amount: bigint) => amount * (transferFeeBps.get(lower(token)) ?? 0n) / 10_000n;
@@ -339,7 +339,7 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
       }
       case 'eth_getTransactionByHash': {
         const t = txs.get(String(p[0]));
-        return t ? { hash: t.hash, from: t.from, to: t.to, input: t.input, nonce: '0x' + t.nonce.toString(16), value: '0x0', type: '0x2', chainId: '0x' + chainId.toString(16),
+        return t ? { hash: t.hash, from: t.from, to: t.to, input: t.input, nonce: '0x' + t.nonce.toString(16), value: '0x0', type: upgrades.has(t.hash) ? '0x4' : '0x2', chainId: '0x' + chainId.toString(16),
           blockNumber: '0x' + t.blockNumber.toString(16), blockHash: blockOf(t.blockNumber).hash } : null;
       }
       case 'eth_call': {
@@ -368,7 +368,7 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
         return fail('CALL_NOT_MODELED');
       }
       case 'eth_sendRawTransaction': {
-        const signed = D.decodeSignedEip1559(String(p[0]));
+        const raw = String(p[0]), upgrade = raw.startsWith('0x04') ? erc4337.decodeSignedEip7702Transaction(raw) : null, signed = upgrade ?? D.decodeSignedEip1559(raw);
         if (signed.tx.chainId !== BigInt(chainId)) fail('WRONG_CHAIN');
         if (txs.has(signed.hash)) return signed.hash; // a re-broadcast of the same bytes is idempotent
         const expected = nonces.get(signed.from) ?? 0n;
@@ -377,6 +377,12 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
         if (dropNext) { dropNext = false; return signed.hash; } // accepted by the node, then lost: never mined
         sends += 1;
         nonces.set(signed.from, expected + 1n);
+        // MASTER-003 (P02), EIP-7702: the sender's number is spent first; an authorization under exactly the next number then sets its code and spends that one too.
+        // Any other is skipped in silence. Neither is undone when the calls revert.
+        if (upgrade) upgrades.add(signed.hash);
+        if (upgrade && upgrade.tx.authorization.nonce === expected + 1n && !skipAuthorizations) {
+          code.set(signed.from, '0xef0100' + upgrade.tx.authorization.address.slice(2).toLowerCase()); nonces.set(signed.from, expected + 2n);
+        }
         native.set(signed.from, (native.get(signed.from) ?? 0n) - 200_000n * 1_000_000_000n);
         const before = snapshotState();
         return mine(signed.hash, signed.from, lower(signed.tx.to), signed.tx.data, signed.tx.nonce, () => {
@@ -393,7 +399,8 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
       }
       case 'eth_simulateV1': {
         if (!simulateSupported) return fail('the method eth_simulateV1 does not exist/is not available');
-        const request = p[0] as { blockStateCalls?: { calls?: { from: string; to: string; data: string; value?: string }[] }[] };
+        const request = p[0] as { blockStateCalls?: { stateOverrides?: Record<string, { code?: string }>; calls?: { from: string; to: string; data: string; value?: string }[] }[] };
+        const codeOf = (account: string) => request.blockStateCalls?.[0]?.stateOverrides?.[account]?.code ?? code.get(account) ?? '0x';
         const calls = request.blockStateCalls?.[0]?.calls ?? [];
         const snapshot = snapshotState(), results: unknown[] = [];
         try {
@@ -403,6 +410,16 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
             // A read-only balanceOf between the simulated calls (what an account holds at that point of the sequence).
             if (tokens().includes(to) && c.data.startsWith(BALANCE_OF)) { results.push({ status: '0x1', returnData: word(bal(to, '0x' + c.data.slice(34, 74))), gasUsed: '0x5dc0', logs: [] }); continue; }
             const before = snapshotState();
+            // MASTER-003 (P02): an address calling itself runs the account code it has (here, as overridden); without code, or on a chain without EIP-7702, nothing runs.
+            if (to === lower(c.from)) {
+              const kind = delegationSupported ? erc4337.ownerAccountKindOfCode(codeOf(to)) : null;
+              try {
+                if (kind && c.data === '0xb0d691fe') { results.push({ status: '0x1', returnData: word(BigInt(erc4337.OWNER_ACCOUNT_KINDS[kind].entryPoint)), gasUsed: '0x534c', logs: [] }); continue; }
+                const inner = kind ? erc4337.decodeOwnerAccountCallData(kind, c.data) : [], logs = inner.flatMap(x => execute(to, x));
+                results.push({ status: '0x1', returnData: '0x', gasUsed: '0x' + (21_000n + inner.reduce((sum, x) => sum + gasOf(x), 0n)).toString(16), logs });
+              } catch (cause) { restoreState(before); results.push({ status: '0x0', returnData: '0x', gasUsed: '0x5208', logs: [], error: { message: cause instanceof Error ? cause.message : 'REVERT' } }); }
+              continue;
+            }
             try { const logs = execute(lower(c.from), call); results.push({ status: '0x1', returnData: returnDataOf(call, logs), gasUsed: '0x' + gasOf(call).toString(16), logs }); }
             catch (cause) { restoreState(before); results.push({ status: '0x0', returnData: '0x', gasUsed: '0x5208', logs: [], error: { message: cause instanceof Error ? cause.message : 'REVERT' } }); }
           }
@@ -514,6 +531,10 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
     setPrice(wethPerUsdcUnits: bigint) { wethPerUsdc = wethPerUsdcUnits; },
     /** A node without `eth_simulateV1` (the product must then refuse to offer a batch that depends on Aave state). */
     disableSimulation() { simulateSupported = false; },
+    /** MASTER-003 (P02): a chain whose nodes do not follow an EIP-7702 designator: a call to a delegated address runs nothing. */
+    disableDelegation() { delegationSupported = false; },
+    /** MASTER-003 (P02): the network includes a type-4 transaction but skips its authorization (as it does with any that does not apply). */
+    skipAuthorizations() { skipAuthorizations = true; },
     simulations: () => simulations,
     /** Funds any modelled token (Aave reserves included) to an account. */
     fundToken(owner: string, token: string, amount: bigint) { setBal(lower(token), lower(owner), amount); },

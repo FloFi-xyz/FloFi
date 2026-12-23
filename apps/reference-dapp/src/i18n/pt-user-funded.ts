@@ -59,6 +59,16 @@ export const portugueseUserFunded: Readonly<Record<string, string>> = {
   'Network fee, at most {0}, from your ETH': 'Taxa de rede, no máximo {0}, do seu ETH',
   'After the upgrade, swaps from this address on Robinhood Chain need ETH for their network fee.': 'Depois da atualização, trocas deste endereço na Robinhood Chain precisam de ETH para a taxa de rede.',
   'One operation signed in FloFi Wallet (all payments or none); its network fee is paid from your ETH': 'Uma operação assinada na FloFi Wallet (todos os pagamentos ou nenhum); a taxa de rede é paga com o seu ETH',
+  // MASTER-003 (P02): a plain address that upgrades itself in the transaction of its own first batch.
+  'The upgrade is an EIP-7702 delegation of this FloFi Wallet address on {0} to the open-source Simple7702Account contract, so every payment runs in one transaction (all of them or none). You pay its network fee in ETH.':
+    'A atualização é uma delegação EIP-7702 deste endereço da FloFi Wallet na {0} para o contrato de código aberto Simple7702Account, para que todos os pagamentos saiam em uma única transação (todos ou nenhum). Você paga a taxa de rede em ETH.',
+  'Two signatures follow this first time: the upgrade you agree to here, then the transaction, which FloFi Wallet shows you. Later batches ask for one.':
+    'Nesta primeira vez, são duas assinaturas: a atualização com que você concorda aqui e depois a transação, que a FloFi Wallet mostra para você. Os próximos lotes pedem uma.',
+  'If the payments fail on the network, none of them is made, but the upgrade stays.':
+    'Se os pagamentos falharem na rede, nenhum deles é feito, mas a atualização continua valendo.',
+  'Two signatures: the smart-account upgrade, then the transaction': 'Duas assinaturas: a atualização para conta inteligente e depois a transação',
+  'All {0} steps run as ONE transaction on {1} from your own address: two signatures in FloFi Wallet (the smart-account upgrade, then the transaction). Its network fee is paid from your ETH.':
+    'As {0} etapas rodam como UMA transação na {1} a partir do seu próprio endereço: duas assinaturas na FloFi Wallet (a atualização para conta inteligente e depois a transação). A taxa de rede é paga com seu ETH.',
   'Two signatures: the smart-account upgrade, then the operation': 'Duas assinaturas: a atualização para conta inteligente e depois a operação',
   'This operation needs a higher network fee than the maximum you agreed to, so nothing was sent. Authorize again to see the new maximum.':
     'Esta operação precisa de uma taxa de rede maior que o máximo com que você concordou, então nada foi enviado. Autorize de novo para ver o novo máximo.',

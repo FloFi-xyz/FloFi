@@ -21,8 +21,8 @@ import { authorizeUserFundedGroup, authorizeWorkflowRunHandoff, cancelWorkflowRu
 import type { eip5792 } from '@defi-workflow-engine/reference-compiler';
 import { batchHandout, batchSponsorshipOf, entryPointOfGroup, evmWalletKind, isCirclePaid, keepBatchHandout, revokeUserOperation, sendOwnBatch, sendWalletBatch, signCirclePaidGroup,
   signSolanaGroup, signUserOperation, walletBatchHashes, walletProfile } from './user-funded-browser';
-import { CIRCLE_CONSENT_DECLINE, CIRCLE_NOTHING_SENT, CIRCLE_PAYMENT_CONSENT, feeAmountText, FIRST_USE_CONSENT, FIRST_USE_HOW, FIRST_USE_SIGNATURES, FLOFI_PAYMENT_HOW, KORA_RECOVERY_INCOMPLETE, KORA_RECOVERY_INCOMPLETE_TEXT, nativeLaterMessage } from '../domain/token-fee';
-import { askCircleFirst, circleChain, circlePaidGroup, floFiWalletCircleGroup, type CircleConsentOffer, type OwnerStepCircleSteps, type PreparedCircleGroup } from './flofi-wallet-circle-flow';
+import { CIRCLE_CONSENT_DECLINE, CIRCLE_NOTHING_SENT, CIRCLE_PAYMENT_CONSENT, CIRCLE_SIGNATURES, feeAmountText, FIRST_BATCH_SIGNATURES, FIRST_USE_CONSENT, FIRST_USE_HOW, FIRST_USE_SIGNATURES, FLOFI_PAYMENT_HOW, KORA_RECOVERY_INCOMPLETE, KORA_RECOVERY_INCOMPLETE_TEXT, nativeLaterMessage } from '../domain/token-fee';
+import { agreedOwnBatch, askCircleFirst, circleChain, circlePaidGroup, floFiWalletCircleGroup, type CircleConsentOffer, type OwnerStepCircleSteps, type PreparedCircleGroup } from './flofi-wallet-circle-flow';
 import { CircleConsentCard } from './circle-consent-card';
 import { chosenEvmProvider, injected } from '../wallet/evm-discovery';
 import { ownBatchOf } from '../user-funded/own-batch';
@@ -344,7 +344,11 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
     if (ownBatchOf(p)) {
       // MASTER-002 (P01): FloFi Wallet's own batch. Its run records the transaction before FloFi sends it: the run is read next, and one still waiting
       // there was never sent.
-      const sent = await sendOwnBatch(p, { runId: run.workflowRunId }), status = await workflowRunStatusHandoff(approvalId);
+      // MASTER-003 (P02): a plain address upgrades itself in this batch: FloFi's consent card first, its answer recorded before anything is signed.
+      const steps = circleSteps(index, view?.steps[0] ?? run.currentStep), agreed = await agreedOwnBatch(p, steps.consent, preparationId => consentUserFundedGroupUpgrade(approvalId, index, preparationId));
+      if (!agreed) return steps.decline();
+      if (!agreed.ok) return agreed;
+      const sent = await sendOwnBatch(agreed.value, { runId: run.workflowRunId }), status = await workflowRunStatusHandoff(approvalId);
       if (sent === 'CHECK' && (!status.ok || status.value.view.workflowRun?.run.groups?.[index]?.state === 'PREPARED')) {
         if (status.ok) onProposal(status.value);
         return { ok: false as const, code: status.ok ? 'FLOFI_WALLET_BATCH_UNANSWERED' : 'FLOFI_WALLET_SUBMISSION_UNKNOWN' };
@@ -546,7 +550,9 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
           {g.awaitsDelivery !== null && <> · {tr('waits for the delivery of step {0}', String(g.awaitsDelivery + 1))}</>}
           {g.setup.includes('EVM_SMART_ACCOUNT_UPGRADE') && <> · {tr('your wallet upgrades this account inside the same confirmation (one time)')}</>}
           {/* ADR-0010 review C5: whether ETH or USDC pays this group's fee is decided when it is prepared; Circle then needs two signatures. */}
-          {g.tokenGas && <> · {tr('if your ETH cannot pay its network fee, it can be paid from your USDC through Circle: then two signatures (a USDC permit, then the operation)')}</>}</li>)}
+          {/* MASTER-003 (P07): a FloFi Wallet address that was never upgraded signs that upgrade first: three, not two. */}
+          {g.tokenGas && <> · {tr(evmWalletKind() === 'FLOFI_WALLET' ? 'if your ETH cannot pay its network fee, it can be paid from your USDC through Circle: then two signatures (a USDC permit, then the operation), or three the first time (the smart-account upgrade comes first)'
+            : 'if your ETH cannot pay its network fee, it can be paid from your USDC through Circle: then two signatures (a USDC permit, then the operation)')}</>}</li>)}
       </ol>}
       {plan.userFunded?.available && <p className="muted">{tr('Your wallet pays every network fee, unless FloFi offers to sponsor a step\'s fee and your wallet supports it. FloFi never advances or reimburses gas.')}
         {plan.userFunded.wallets === 'ASSUMED' && <> {tr('The grouping depends on what your wallet supports: FloFi asks your wallet before anything is signed, and a wallet that cannot batch confirms each step.')}</>}</p>}
@@ -576,9 +582,8 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
     </div>}
     {run.mode === 'USER_FUNDED' && <ol className="workflow-run-groups" aria-label={tr('Execution groups')}>
       {(run.groups ?? []).map(g => <li key={g.index} data-group-state={g.state}>
-        <span>{tr('{0} on {1}', stepsOf(tr, g.steps[0], g.steps[1]), NETWORK[g.chain] ?? g.chain)} · {tr(g.firstUse ? FIRST_USE_SIGNATURES : g.gasPayment?.upgrade
-          ? 'Three signatures: the smart-account upgrade, a USDC permit for the fee, then the operation'
-          : g.gasPayment ? 'Two signatures: a USDC permit for the fee, then the operation' : g.solanaBatch ? GROUP_HOW.SOLANA_BATCH! : flofiPaymentGroup(g) ? circleChain(g.chain) ? FLOFI_PAYMENT_HOW : FIRST_USE_HOW : howOf(g.strategy))}</span>
+        <span>{tr('{0} on {1}', stepsOf(tr, g.steps[0], g.steps[1]), NETWORK[g.chain] ?? g.chain)} · {tr(g.firstBatch ? FIRST_BATCH_SIGNATURES : g.firstUse ? FIRST_USE_SIGNATURES : g.gasPayment
+          ? CIRCLE_SIGNATURES[g.gasPayment.signatures] : g.solanaBatch ? GROUP_HOW.SOLANA_BATCH! : flofiPaymentGroup(g) ? circleChain(g.chain) ? FLOFI_PAYMENT_HOW : FIRST_USE_HOW : howOf(g.strategy))}</span>
         <span className="workflow-run-state">{g.delivery?.state === 'AWAITING_DESTINATION' && (g.state === 'SUBMITTED' || g.state === 'UNCERTAIN') && awaited
           ? `${tr(EXECUTION_PHASE_LABEL.CONFIRMED_AT_SOURCE, tr(awaited.source))} · ${tr(EXECUTION_PHASE_LABEL.AWAITING_DESTINATION, tr(awaited.destination))}`
           : tr(refusedInWallet(g) ? 'Refused in your wallet' : stateText(GROUP_STATE, g))}</span>
