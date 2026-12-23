@@ -148,11 +148,16 @@ export function snapshotGaps(snapshot: PortfolioSnapshot): readonly Said[] {
     ...receipts.length ? [said(SNAPSHOT_TEXT.receipts, list(receipts.map(row => `${row.asset.symbol} · ${networkName(row.network)}`)))] : [],
   ];
 }
+/** The networks this deployment does not read at all: a person with funds there would miss them. */
+export function networksOff(snapshot: PortfolioSnapshot): readonly Said[] {
+  const off = snapshot.coverage.networks.filter(network => network.status === 'NOT_ENABLED');
+  return off.length ? [said(SNAPSHOT_TEXT.networksOff, list(off.map(network => networkName(network.network))))] : [];
+}
 /** What this deployment never looked for: a limit of the figures, not a failure of this reading. */
 export function snapshotLimits(snapshot: PortfolioSnapshot): readonly Said[] {
-  const { networks } = snapshot.coverage, off = networks.filter(network => network.status === 'NOT_ENABLED');
+  const { networks } = snapshot.coverage;
   const listOnly = networks.filter(network => network.network !== 'bitcoin' && network.status !== 'NOT_ENABLED' && network.status !== 'UNAVAILABLE' && (network.discovery === 'NOT_CONFIGURED' || network.discovery === 'UNSUPPORTED'));
-  return [...off.length ? [said(SNAPSHOT_TEXT.networksOff, list(off.map(network => networkName(network.network))))] : [],
+  return [...networksOff(snapshot),
     ...listOnly.length ? [said(SNAPSHOT_TEXT.tokensOff, list(listOnly.map(network => networkName(network.network))))] : []];
 }
 

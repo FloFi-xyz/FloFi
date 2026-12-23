@@ -29,7 +29,6 @@
 .hidden summary::before { content: "›"; margin-right: 8px; transition: transform 120ms ease; }
 .hidden[open] summary::before { transform: rotate(90deg); }
 .hidden summary:focus-visible { outline: 3px solid var(--v2-link); outline-offset: -3px; }
-.missing { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0 0 0 18px; font: 400 13px/1.5 var(--v2-font-sans); color: var(--v2-ink); overflow-wrap: anywhere; }
 
 @media (max-width: 900px) {
   .headline { border-radius: 24px; }

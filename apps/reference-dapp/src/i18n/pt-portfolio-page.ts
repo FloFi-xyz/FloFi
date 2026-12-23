@@ -7,16 +7,13 @@ export const portuguesePortfolioPage: Readonly<Record<string, string>> = Object.
   // The figures and their state
   'Net worth': 'Patrimônio líquido', 'Assets found': 'Ativos encontrados', 'In wallets': 'Em carteiras',
   'Complete': 'Completo', 'Partial': 'Parcial', 'Reading…': 'Lendo…', '{0} · partial': '{0} · parcial',
-  'Everything FloFi looks for was read and priced.': 'Tudo o que a FloFi procura foi lido e tem preço.',
-  'Everything in this figure was read and priced.': 'Tudo o que está neste valor foi lido e tem preço.',
-  'Something is missing from this figure. See what below.': 'Falta algo neste valor. Veja o quê mais abaixo.',
   'Connected wallets only. Positions and your other wallets are still being read.': 'Só as carteiras conectadas. As posições e as suas outras carteiras ainda estão sendo lidas.',
   'The whole portfolio could not be read now. These are the balances of the connected wallets.': 'Não foi possível ler o portfólio inteiro agora. Estes são os saldos das carteiras conectadas.',
-  'Read {0}': 'Lido em {0}', 'Oldest figure from {0}': 'Dado mais antigo de {0}',
+  'Some balances have no price and are not in this figure.': 'Alguns saldos estão sem preço e não entram neste valor.',
+  'Refresh failed. Try again.': 'Não foi possível atualizar. Tente de novo.',
   'Not known': 'Não se sabe',
   // Allocation
   'Allocation': 'Distribuição', 'By network': 'Por rede', 'By asset': 'Por ativo', 'By protocol': 'Por protocolo', 'Others': 'Outros',
-  'Share of the assets that have a price, before debts.': 'Parte dos ativos que têm preço, antes das dívidas.',
   // Wallets
   'Connected here': 'Conectada aqui', 'In your account': 'Na sua conta', 'Not verified': 'Não verificada', 'Debt {0}': 'Dívida {0}',
   '1 more wallet of your account is not in these figures.': 'Mais 1 carteira da sua conta não está nestes valores.',
@@ -28,18 +25,15 @@ export const portuguesePortfolioPage: Readonly<Record<string, string>> = Object.
   'A debt may be missing': 'Pode faltar uma dívida',
   // Tokens outside the catalog
   'Tokens outside FloFi’s list': 'Tokens fora da lista da FloFi', 'Not verified by FloFi': 'Não verificado pela FloFi',
-  'Anyone can create a token with any name, and FloFi has not checked these. Being listed here does not make one safe, or usable in a step.':
-    'Qualquer pessoa pode criar um token com qualquer nome, e a FloFi não verificou estes. Aparecer aqui não torna um token seguro nem permite usá-lo em uma etapa.',
+  'Anyone can create a token with any name.': 'Qualquer pessoa pode criar um token com qualquer nome.',
   '1 token hidden: suspected spam or too little market. Not counted.': '1 token oculto: suspeita de spam ou mercado muito pequeno. Não é contado.',
   '{0} tokens hidden: suspected spam or too little market. Not counted.': '{0} tokens ocultos: suspeita de spam ou mercado muito pequeno. Não são contados.',
   'Stands for a position FloFi does not read': 'Representa uma posição que a FloFi não lê',
   // Fees, rewards and risk
   'Fees and rewards to collect': 'Taxas e recompensas a coletar', 'Not in the total': 'Fora do total', '{0} in all': '{0} ao todo',
-  '{0} in all (partial)': '{0} ao todo (parcial)', 'to collect': 'a coletar',
+  '{0} in all (partial)': '{0} ao todo (parcial)',
   'Loan risk': 'Risco dos empréstimos', 'Past its limit': 'Além do limite',
-  // Coverage
-  'What these figures leave out': 'O que estes valores deixam de fora', 'and {0} more': 'e mais {0}',
-  'Your private balance is never part of these figures.': 'O seu saldo privado nunca faz parte destes valores.',
+  'and {0} more': 'e mais {0}',
   // Why an asset has no value
   'No price found': 'Nenhum preço encontrado', 'Price could not be read now': 'O preço não pôde ser lido agora', 'Balance could not be read': 'O saldo não pôde ser lido',
   'This token changes its own balances, so no value is calculated': 'Este token altera os próprios saldos, por isso nenhum valor é calculado',

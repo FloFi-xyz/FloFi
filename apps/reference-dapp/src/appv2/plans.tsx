@@ -15,6 +15,7 @@ import { dashboardSnapshot } from '../app/dashboard-reads';
 import type { RuleView } from '../automations/views';
 import { Droplet, Icon, paths } from './icons';
 import { routePath } from './paths';
+import { WaitingLine } from './waiting';
 import styles from './page.module.css';
 
 /**
@@ -31,6 +32,9 @@ import styles from './page.module.css';
  *
  * Design gaps kept honest (owner decision 4):
  * - "No chat: …": a saved plan stores no chat instruction and the chat has no command that calls a plan by name, so no card shows one.
+ *
+ * The list is read in the background from the moment the app opens (`useSavedWorkflows`). Until it is known the page draws its heading and nothing under it, then everything at once
+ * (owner request of 2026-12-23): neither a loading line nor the invitation, which would both move when the plans arrive. Only a read that is really slow says so.
  *
  * "Editar" restores the plan (the existing reopen) and shows it on the Canvas. "Repetir" restores it the same way and then has the Editor press
  * its own Simulate (`canvas-state.ts`, `editor.tsx`): a fresh simulation of the saved configuration, then the existing Review and the wallet
@@ -132,7 +136,8 @@ export function SavedPlans({ nav, plans: source, label }: { nav: Navigation; pla
   const { list = null, busy = false, loading = false, error = null, connected = true, restoring = false, verification, create, refresh, changeHistory } = nav;
   const [query, setQuery] = useState('');
   const titleId = useId();
-  const known = !loading && !error && list !== null;
+  // A list being read again stays as it is: what changed takes its place when it arrives.
+  const waiting = restoring || connected && !error && list === null;
   const plans = useMemo(() => list?.items.filter(item => item.saved) ?? [], [list]);
   const facts = usePlanFacts(source.owner, plans, source.overview, source.automationRules);
   const needle = fold(query.trim());
@@ -159,17 +164,16 @@ export function SavedPlans({ nav, plans: source, label }: { nav: Navigation; pla
       </div>
 
       {/* What stands between the person and their plans, said in one line; the page keeps its shape. */}
-      {restoring ? <p className={styles.strip} role="status">{tr('Restoring wallet…')}</p>
+      {waiting ? <WaitingLine className={styles.strip}>{tr('Loading your saved plans…')}</WaitingLine>
         : !connected ? <p className={styles.strip}>{tr('Connect a wallet to see your saved plans.')}</p>
         : error === 'WALLET_SESSION_REQUIRED' ? <div className={`${styles.strip} ${styles.verify}`}>{verification ?? <div className="ux-notice" role="status">
           <p>{tr('This wallet is not held by a FloFi account you are signed in to. Verify it to save and reopen its workflows; the verification lasts for a limited time in this browser, signs a message only and never moves funds.')}</p>
           <button type="button" className="ux-button ux-button-small" onClick={refresh}>{tr('Retry')}</button></div>}</div>
         : error ? <p className={`${styles.strip} ${styles.stateRow}`} role="alert"><span>{tr('Your workflows are temporarily unavailable.')}</span>
           <button type="button" className={styles.outline} disabled={busy || loading} onClick={refresh}>{tr('Retry')}</button></p>
-        : !known ? <p className={styles.strip} role="status">{tr('Loading your saved plans…')}</p>
         : needle && shown.length === 0 ? <p className={styles.strip} role="status">{tr('No plan matches your search.')}</p> : null}
 
-      <ul className={styles.grid} aria-labelledby={titleId}>
+      {!waiting && <ul className={`${styles.grid} ${styles.arrives}`} aria-labelledby={titleId}>
         {shown.map(item => {
           const name = item.name ?? tr('Workflow'), detail = facts.details[item.workflowId], rule = facts.rules?.get(item.workflowId) ?? null;
           const ranAt = item.lastRunId ? facts.runs?.get(item.lastRunId) ?? null : null;
@@ -178,6 +182,8 @@ export function SavedPlans({ nav, plans: source, label }: { nav: Navigation; pla
               <h2 className={styles.cardTitle} title={name}>{name}</h2>
               {detail && <span className={styles.mono}>{tr(detail.count === 1 ? '{0} step' : '{0} steps', detail.count)}</span>}
             </div>
+            {/* Its line is there from the start, so the card does not grow when the plan's steps are read. */}
+            {!detail && <p className={styles.monoLine} aria-hidden="true">{'\u00a0'}</p>}
             {detail && detail.steps.length > 0 && <p className={styles.monoLine}>{[...detail.steps.map(step => step.flow ? `${tr(step.action)} ${step.flow}` : tr(step.action)),
               ...detail.networks.length ? [detail.networks.map(network => tr(network)).join(' → ')] : []].join(' · ')}</p>}
             {rule && <p className={styles.box}>{tr('Automation')}: <span>{rule.name}{rule.state === 'PAUSED' && ` · ${tr('Paused')}`}</span></p>}
@@ -200,7 +206,7 @@ export function SavedPlans({ nav, plans: source, label }: { nav: Navigation; pla
           <span className={styles.dashedTitle}>{tr('Save an operation you repeat')}</span>
           <span className={styles.dashedText}>{tr('After you sign, tap “Save plan” and give it a name.')}</span>
         </button></li>}
-      </ul>
+      </ul>}
       {list?.hasMore && <p className={styles.note}>{tr('Showing up to 100 workflows.')}</p>}
     </div>
   </main>;

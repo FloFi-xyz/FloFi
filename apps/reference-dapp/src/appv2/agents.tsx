@@ -10,6 +10,7 @@ import { pageRead } from '../app/page-reads';
 import { ASSISTANT_PROVIDERS, ASSISTANT_SETUP, FLOFI_MCP_ENDPOINT, type AssistantProvider } from '../domain/assistant-connections';
 import { shortAddress } from '../domain/wallet-portfolio';
 import { Icon, paths } from './icons';
+import { Waiting } from './waiting';
 import page from './page.module.css';
 import styles from './agents.module.css';
 
@@ -109,7 +110,7 @@ export function AgentsPage({ label }: { label: string }) {
       <div>
         {/* What it found last is on screen while it is read again: said beside the page's one short title, where it moves nothing on a phone either. */}
         <div className={page.sectionHead}><h1 className={page.title}>{tr('Agents')}</h1>
-          {(requests.length > 0 && !read.connections || connected.length > 0 && !read.assistants) && <span className={page.note}>{tr('Refreshing…')}</span>}</div>
+          {(requests.length > 0 && !read.connections || connected.length > 0 && !read.assistants) && <span className={page.note}><Waiting>{tr('Refreshing…')}</Waiting></span>}</div>
         <p className={page.lede}>{tr('The same FloFi in the app, in the chat and in your AI. The AI suggests. You sign here.')}</p>
       </div>
 
@@ -146,7 +147,8 @@ export function AgentsPage({ label }: { label: string }) {
 
       <section className={page.section} aria-labelledby={requestsId}>
         <h2 id={requestsId} className={page.panelTitle}>{tr('Requests waiting for your signature')}</h2>
-        {requests.length === 0 ? <p className={styles.request} role="status"><span className={styles.requestText}><span>{tr(connections === null || connections.view && !read.connections ? 'Checking your assistant connection…' : 'No request is waiting.')}</span></span></p>
+        {requests.length === 0 ? <p className={styles.request} role="status"><span className={styles.requestText}>{connections === null || connections.view && !read.connections ? <span><Waiting>{tr('Checking your assistant connection…')}</Waiting></span>
+            : <span key="none" className={page.arrives}>{tr('No request is waiting.')}</span>}</span></p>
           : <><ul className={styles.rows}>{requests.map(request => <li key={request.approvalId} className={styles.request}>
           <span className={page.pill} data-tone="attention">{tr('Awaiting')}</span>
           <span className={styles.requestText}>{tr('Requested by {0}', request.client)} <span>· {tr(request.fundsClass === 'REAL_FUNDS' ? 'real funds' : 'test funds')} · <time dateTime={request.createdAt}>{date(request.createdAt)}</time></span></span>
@@ -162,8 +164,8 @@ export function AgentsPage({ label }: { label: string }) {
           {/* What an agent can read is managed on the existing Connections page (linking a wallet with a fresh proof, removing a link), unchanged. */}
           <a className={page.outline} href="/connections">{tr('Manage')}</a>
         </li>)}</ul>
-          : <p className={`${page.panel} ${styles.empty}`} role="status">{tr(connections?.code === 'MCP_OAUTH_NOT_ENABLED' ? 'Agent connections are not enabled on this deployment.'
-            : !read.assistants || connections === null && assistants === null ? 'Checking your assistant connection…' : 'No agent connected yet. Connect one above, then return here in the same browser.')}</p>}
+          : <p className={`${page.panel} ${styles.empty}`} role="status">{connections?.code !== 'MCP_OAUTH_NOT_ENABLED' && (!read.assistants || connections === null && assistants === null) ? <Waiting>{tr('Checking your assistant connection…')}</Waiting>
+            : <span key="none" className={page.arrives}>{tr(connections?.code === 'MCP_OAUTH_NOT_ENABLED' ? 'Agent connections are not enabled on this deployment.' : 'No agent connected yet. Connect one above, then return here in the same browser.')}</span>}</p>}
         {connections?.code && connections.code !== 'MCP_OAUTH_NOT_ENABLED' && <p className={page.note} role="alert">{tr('Connections are unavailable right now. Return to your assistant and try again later.')}</p>}
         <p className={page.note}>{tr('Nothing happens without your signature. Every transaction goes through your wallet.')}</p>
       </section>

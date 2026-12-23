@@ -22,7 +22,8 @@ import { positionsWalletKey, type DefiPosition, type PositionScan, type Position
 import { lendingPositionKey } from '../domain/solana-lending-positions';
 import { positionValuation } from '../domain/liquidity-position-display';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
-import { Allocation, Coverage, Headline, leadingOf, PartCard, Parts, PositionFacts, UnverifiedTokens, WalletList, type Leading, type PortfolioOverview } from './portfolio-overview';
+import { Allocation, Headline, leadingOf, PartCard, Parts, PositionFacts, UnverifiedTokens, WalletList, type Leading, type PortfolioOverview } from './portfolio-overview';
+import { useSlow, Waiting, WaitingLine } from './waiting';
 import styles from './page.module.css';
 
 /**
@@ -345,11 +346,12 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
   const pricesAt = overall ? formatObservedAt(priceTimes[0] ?? null, language) : portfolio ? formatObservedAt(priceObservedAt(portfolio), language) : null;
   const updated = formatObservedAt(overall?.snapshot.observedAt ?? portfolio?.observedAt ?? null, language);
   const refreshing = balances.loading || whole.loading, refreshAll = () => { balances.refresh(); whole.refresh(); };
-  // Until the snapshot is here, the connected wallets' balances lead, and the state beside the figure says that they are not everything.
-  const leading: Leading = overall ? { ...leadingOf(overall, tr), ...whole.failed ? { notes: [tr('Refresh failed. Showing the last available balances; try refreshing again.')], failed: true } : {} }
+  // The figures come in once. Only when the whole portfolio takes long do the connected wallets' balances lead meanwhile, and the state beside the figure says that they are not everything.
+  const reading = !overall && !whole.failed && (whole.loading || balances.loading), slow = useSlow(reading), waiting = reading && !slow;
+  const leading: Leading = waiting ? { label: tr('Net worth'), usd: null, state: 'waiting', notes: [] } : overall ? { ...leadingOf(overall, tr), ...whole.failed ? { failed: tr('Refresh failed. Try again.') } : {} }
     : { label: tr(portfolio && partialValuation(portfolio) ? 'Partial balance' : 'Total balance'), usd: portfolio?.pricedTotalUsd ?? null, state: whole.loading || !portfolio && balances.loading ? 'reading' : portfolio ? 'partial' : 'unavailable',
       notes: !portfolio ? [] : [...whole.failed ? [tr('The whole portfolio could not be read now. These are the balances of the connected wallets.')] : [tr('Connected wallets only. Positions and your other wallets are still being read.')],
-        ...portfolio.pricedTotalUsd === null && holdings.length ? [tr(portfolio.priceSource ? 'No verified USD price for these assets.' : 'USD values are unavailable on this deployment.')] : []], failed: whole.failed };
+        ...portfolio.pricedTotalUsd === null && holdings.length ? [tr(portfolio.priceSource ? 'No verified USD price for these assets.' : 'USD values are unavailable on this deployment.')] : []] };
   const shown = overall ? overall.snapshot.coverage.networks : null;
   const empty = shown ? shown.every(network => network.status === 'NOT_ENABLED') ? 'No network is enabled for balance reads on this deployment.' : shown.some(network => network.status === 'COMPLETE' || network.status === 'PARTIAL')
     ? 'No balances found on the networks read.' : 'Wallet balances are unavailable right now.'
@@ -359,7 +361,7 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
     <div className={styles.column}>
       <h1 className={styles.title}>{tr('Portfolio')}</h1>
 
-      {!connected ? <p className={styles.state} role="status">{tr(overview.restoring ? 'Restoring wallet…' : 'Connect a wallet to see its balances.')}</p> : <>
+      {!connected ? overview.restoring ? <WaitingLine className={styles.state}>{tr('Restoring wallet…')}</WaitingLine> : <p className={styles.state} role="status">{tr('Connect a wallet to see its balances.')}</p> : <>
         {overview.needs && <section className={styles.panel} aria-labelledby={needsId}>
           <div className={styles.panelHead}><h2 id={needsId} className={styles.panelTitle}>{tr('Needs you')}</h2>
             <span className={styles.pill} data-tone="attention" aria-label={tr(overview.needsCount === 1 ? '{0} record needs you' : '{0} records need you', overview.needsCount)}>{overview.needsCount}</span></div>
@@ -371,14 +373,14 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
           <div className={`${styles.panelBody} ${styles.legacy}`}>{overview.current}</div>
         </section>}
 
-        <Headline leading={leading} readAt={updated} language={language}/>
+        <Headline leading={leading} language={language}/>
         <div className={styles.stats}>
           {overall ? <Parts {...overall} language={language}/> : <>
-            <PartCard label={tr('In wallets')} part={{ usd: portfolio?.pricedTotalUsd ?? null, complete: !portfolio || !partialValuation(portfolio) }} language={language} busy={balances.loading}/>
-            <PartCard label={tr('In DeFi positions')} part={{ usd: inPositions, complete: inPositions === null || heldPriced === held.length && scanState === 'complete' && (positions.wallets?.length ?? 0) < 2 }} language={language} busy={positions.loading || whole.loading}
+            <PartCard label={tr('In wallets')} part={{ usd: portfolio?.pricedTotalUsd ?? null, complete: !portfolio || !partialValuation(portfolio) }} language={language} busy={balances.loading} waiting={waiting}/>
+            <PartCard label={tr('In DeFi positions')} part={{ usd: inPositions, complete: inPositions === null || heldPriced === held.length && scanState === 'complete' && (positions.wallets?.length ?? 0) < 2 }} language={language} busy={positions.loading || whole.loading} waiting={waiting}
               note={positions.scans && held.length > 0 ? <p className={styles.statNote}>{heldPriced === held.length ? tr('Verified prices only') : tr('{0} of {1} holdings priced', heldPriced, held.length)}
                 {positions.selected && (positions.wallets?.length ?? 0) > 1 && <> · {shortAddress(positions.selected.address)}</>}</p> : undefined}/>
-            <PartCard label={tr('Debt')} part={{ usd: null, complete: true }} language={language} busy={whole.loading}/></>}
+            <PartCard label={tr('Debt')} part={{ usd: null, complete: true }} language={language} busy={whole.loading} waiting={waiting}/></>}
         </div>
 
         {PrivateBalancePanel && revision && solana && <div className={styles.headActions} role="group" aria-label={language === 'PT' ? 'Saldos' : 'Balances'}>
@@ -395,10 +397,10 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
             <h2 id={assetsId} className={styles.panelTitle}>{tr('Assets')}</h2>
             <div className={styles.headActions}>
               {(overall?.snapshot.mocked ?? portfolio?.mocked) && <span className={styles.pill} data-tone="attention">{tr('Test data (MOCKED)')}</span>}
-              {(portfolio || overall || balances.failed) && <button type="button" className={styles.outline} onClick={refreshAll} disabled={refreshing}>{tr(refreshing ? 'Refreshing…' : balances.failed && !portfolio && !overall ? 'Retry' : 'Refresh')}</button>}
+              {(portfolio || overall || balances.failed || waiting) && <button type="button" className={styles.outline} onClick={refreshAll} disabled={refreshing}>{tr(refreshing && !waiting ? 'Refreshing…' : balances.failed && !portfolio && !overall && !waiting ? 'Retry' : 'Refresh')}</button>}
             </div>
           </div>
-          {!portfolio && !overall ? <p className={styles.panelBody} role={balances.failed ? 'alert' : 'status'}>{tr(balances.failed ? 'Wallet balances are unavailable right now.' : 'Reading wallet balances…')}</p>
+          {waiting || !portfolio && !overall ? <p className={styles.panelBody} role={balances.failed ? 'alert' : 'status'}>{balances.failed && !waiting ? tr('Wallet balances are unavailable right now.') : <Waiting>{tr('Reading wallet balances…')}</Waiting>}</p>
             : lines.length === 0 ? <p className={styles.panelBody}>{tr(empty)}</p>
             : <div className={styles.tableWrap} tabIndex={0} role="region" aria-labelledby={assetsId}><table className={styles.table}>
               <thead><tr><th scope="col">{tr('Asset')}</th><th scope="col">{tr('Network')}</th><th scope="col">{tr('Wallet')}</th>
@@ -412,15 +414,8 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
                   {line.why && <small>{tr(line.why)}</small>}</td>
               </tr>)}</tbody>
             </table></div>}
-          {(priceTimes.length > 0 && pricesAt || !overall && portfolio && (balances.failed || summary!.unavailable.length > 0 || summary!.partial.length > 0 || portfolio.unpricedCount > 0 || portfolio.unlisted > 0)) && <div className={styles.panelFoot}>
-            {/* The snapshot's own gaps are said once, under "What these figures leave out"; these are the balances' alone, until it is read. */}
-            {!overall && portfolio && <>
-              {balances.failed && <p className={styles.note} role="alert">{tr('Refresh failed. Showing the last available balances; try refreshing again.')}</p>}
-              {summary!.unavailable.length > 0 && <p className={styles.note}>{tr('Some networks could not be read.')}</p>}
-              {summary!.partial.length > 0 && <p className={styles.note}>{tr('Some token balances could not be read.')}</p>}
-              {portfolio.unpricedCount > 0 && <p className={styles.note}>{tr(portfolio.unpricedCount === 1 ? '1 holding has no available valuation.' : '{0} holdings have no available valuation.', portfolio.unpricedCount)}</p>}
-              {portfolio.unlisted > 0 && <p className={styles.note}>{tr(portfolio.unlisted === 1 ? '1 unlisted token not shown' : '{0} unlisted tokens not shown', portfolio.unlisted)}</p>}
-            </>}
+          {!waiting && (priceTimes.length > 0 && pricesAt || !overall && portfolio && balances.failed) && <div className={styles.panelFoot}>
+            {!overall && portfolio && balances.failed && <p className={styles.note} role="alert">{tr('Refresh failed. Try again.')}</p>}
             {priceTimes.length > 0 && pricesAt && <p className={styles.note}>{fixture
               ? tr('Prices: test fixture (MOCKED), observed {0}. Not market data.', pricesAt) : coinGecko
                 ? <>{tr('Prices observed {0}.', pricesAt)} {chainlink && 'Chainlink · '}<a className={styles.link} href={COINGECKO_API_URL} target="_blank" rel="noopener noreferrer">CoinGecko</a></>
@@ -444,7 +439,7 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
                 {(positions.wallets?.length ?? 0) > 1 && <span aria-hidden="true">{tr('Refreshing…')}</span>}</button>}
             </div>
           </div>
-          {positions.loading && !positions.scans ? <p className={styles.state} role="status">{tr(positions.wallets ? 'Scanning DeFi positions…' : 'Checking wallets for DeFi positions…')}</p>
+          {positions.loading && !positions.scans ? <p className={styles.state} role="status"><Waiting>{tr(positions.wallets ? 'Scanning DeFi positions…' : 'Checking wallets for DeFi positions…')}</Waiting></p>
             : positions.wallets === null ? <p className={styles.state} role="alert">{tr('Wallets are temporarily unavailable.')}</p>
             : !positions.wallets.length ? <p className={styles.state} role="status">{tr('Verify or link this wallet to scan its DeFi positions.')}</p>
             : !positions.selected ? null
@@ -455,15 +450,12 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
                   : scanState === 'incomplete' ? 'No positions found. Some scans could not be completed.' : 'No positions found in this scan.')}</p>}
               {groups.length > 0 && scanState !== 'complete' && <p className={styles.note} role="status">{tr('Some scans could not be completed.')}</p>}
             </>}
-          {/* V2 UX cleanup 001: the coverage is named, not explained (the scan itself is unchanged). */}
-          <p className={styles.note}>{tr('Position coverage')}</p>
         </section>
         {overall && <>
           <PositionFacts snapshot={overall.snapshot} language={language}/>
           <UnverifiedTokens snapshot={overall.snapshot} language={language}/>
           <Allocation snapshot={overall.snapshot} language={language}/>
-          <WalletList {...overall} language={language}/>
-          <Coverage {...overall} language={language} privateBalances={Boolean(PrivateBalancePanel && revision)}/>
+          <WalletList snapshot={overall.snapshot} language={language}/>
         </>}
 
         {wallet.bitcoin && <div className={styles.legacy}>{wallet.bitcoin}</div>}

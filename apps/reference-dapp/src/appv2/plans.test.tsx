@@ -47,13 +47,24 @@ describe('APPV2 saved plans', () => {
     for (const absent of [' step', 'Automation', 'Next:', 'In chat']) expect(html).not.toContain(absent);
   });
   it('keeps the page\'s shape in every state, with what stands in the way said in one line', () => {
-    const states: readonly (readonly [Partial<WorkflowNavigation>, string])[] = [[{ restoring: true }, 'Restoring wallet…'], [{ connected: false }, 'Connect a wallet to see your saved plans.'],
-      [{ loading: true }, 'Loading your saved plans…'], [{ error: 'WORKFLOW_UNAVAILABLE' }, 'Your workflows are temporarily unavailable.'], [{ list: { items: [], hasMore: false } }, 'Save an operation you repeat']];
+    const states: readonly (readonly [Partial<WorkflowNavigation>, string])[] = [[{ connected: false }, 'Connect a wallet to see your saved plans.'],
+      [{ error: 'WORKFLOW_UNAVAILABLE' }, 'Your workflows are temporarily unavailable.'], [{ list: { items: [], hasMore: false } }, 'Save an operation you repeat']];
     for (const [nav, text] of states) {
       const html = render(nav);
       expect(html).toContain(text); shaped(html);
     }
     const unverified = render({ error: 'WALLET_SESSION_REQUIRED', verification: <p>verify-node</p> });
     expect(unverified).toContain('verify-node'); shaped(unverified);
+  });
+  it('draws nothing under its heading until the list is known: no loading line on screen and no invitation that would move', () => {
+    for (const nav of [{ restoring: true, loading: true }, { loading: true }, { list: null }] as const) {
+      const html = render(nav);
+      expect(html).toContain('Saved plans'); expect(html).toMatch(/<p class="[^"]*srOnly[^"]*" role="status">Loading your saved plans…<\/p>/);
+      for (const absent of ['Save an operation you repeat', 'Restoring wallet', '<ul', 'strip']) expect(html).not.toContain(absent);
+    }
+  });
+  it('keeps the plans on screen while the list is read again', () => {
+    const html = render({ list, loading: true });
+    expect(cards(html)).toEqual(['Weekly ETH', 'Team payment', 'Bridge']); expect(html).not.toContain('Loading your saved plans'); expect(html).toContain('Save an operation you repeat');
   });
 });

@@ -24,6 +24,7 @@ import { chooseHistory, deleteAllKept, downloadKept, keepVisit, refreshHistory, 
 import { Icon, paths } from './icons';
 import { requestProductTour } from './tour-state';
 import { SIGN_IN } from './paths';
+import { Waiting } from './waiting';
 import styles from './settings.module.css';
 import shell from './shell.module.css';
 
@@ -167,7 +168,7 @@ function Account({ settings, account, read }: { settings: HeaderSettingsView; ac
     : 'Clear this app’s wallet connection. Wallet permissions are managed in your wallet.';
   return <>
     <div className={styles.group}>
-      {!read ? <p className={styles.empty} role="status">{tr('Checking your FloFi session…')}</p>
+      {!read ? <p className={styles.empty} role="status"><Waiting>{tr('Checking your FloFi session…')}</Waiting></p>
         : account && !account.availability.accounts ? <Row label={tr('FloFi account')} hint={tr("Accounts aren't available on this deployment yet.")}>{null}</Row>
         : view ? <>
           <Row label={tr('FloFi account')} hint={tr('Signed in with {0}', tr(IDENTITY_LABEL[view.method]))}><span className={styles.tag} data-tone="success"><i aria-hidden="true"/>{tr('Signed in')}</span></Row>
@@ -287,7 +288,7 @@ function Wallets({ wallet, wallets, account, leave }: { wallet: TopBarWalletView
           <span className={styles.rowHint}>{entry.label}</span>
         </span>
         <button type="button" className={styles.pill} onClick={() => void copy(entry.key, entry.address)}>{tr(copied?.key === entry.key && copied.ok ? 'Copied' : 'Copy')}</button>
-      </div>) : <p className={styles.empty}>{tr(wallet.state === 'restoring' ? 'Restoring wallet…' : wallet.state === 'initializing' ? 'Setting up your wallet…' : 'No wallet connected.')}</p>}
+      </div>) : <p className={styles.empty}>{wallet.state === 'restoring' || wallet.state === 'initializing' ? <Waiting>{tr(wallet.state === 'restoring' ? 'Restoring wallet…' : 'Setting up your wallet…')}</Waiting> : tr('No wallet connected.')}</p>}
     </div>
     <span className={styles.srOnly} role="status" aria-live="polite">{copied ? tr(copied.ok ? 'Address copied.' : 'Copy unavailable.') : ''}</span>
     <div className={styles.actions}>

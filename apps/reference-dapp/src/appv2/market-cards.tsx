@@ -5,6 +5,7 @@ import { useLocale } from '../i18n/locale';
 import { TokenBrandIcon } from '../components/brand-icon';
 import { COINGECKO_API_URL, MARKET_ASSETS, marketOverviewFrom, type FearGreedSentiment, type MarketAssetSymbol, type MarketOverview } from '../domain/market-overview';
 import { Icon, paths } from './icons';
+import { Waiting } from './waiting';
 import styles from './market-cards.module.css';
 
 /**
@@ -98,7 +99,7 @@ export function MarketCards() {
 export function MarketCardsView({ read }: { read: MarketRead }) {
   const { t: tr, language } = useLocale();
   const overview = read.state === 'done' ? read.overview : null;
-  const missing = <p className={styles.note}>{tr(read.state === 'loading' ? 'Loading…' : 'Unavailable')}</p>;
+  const missing = <p className={styles.note}>{read.state === 'loading' ? <Waiting>{tr('Loading…')}</Waiting> : tr('Unavailable')}</p>;
   const label = (sentiment: FearGreedSentiment) => tr(sentiment === 'extreme_fear' ? 'Extreme Fear' : sentiment === 'fear' ? 'Fear'
     : sentiment === 'neutral' ? 'Neutral' : sentiment === 'greed' ? 'Greed' : 'Extreme Greed');
   const cap = overview?.marketCap, history = overview?.marketCapHistory, fear = overview?.fearGreed;

@@ -10,6 +10,7 @@ import { FIXTURE_EVM, FIXTURE_SOLANA, fixtureInput, fixtureRow, fixtureSnapshot,
 import { ProductBootstrapProvider } from '../state/product-bootstrap';
 import { forgetPages, keepPage, PAGE_KEPT_MS } from '../state/page-memory';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
+import { SLOW_MS } from './waiting';
 import type { PortfolioSnapshot, WebPortfolioRequest } from '../domain/portfolio-snapshot';
 
 const f = vi.hoisted(() => ({ privy: { ready: true, authenticated: true, userId: 'did:a' as string | null, getAccessToken: async () => 'token-of-a' as string | null }, positions: vi.fn(), bitcoin: vi.fn() }));
@@ -63,11 +64,18 @@ const waiting: (() => void)[] = [], never = () => new Promise(resolve => { waiti
 const release = async () => { host.unmount(); for (const end of waiting.splice(0)) end(); await flush(); };
 
 describe('the page on the snapshot', () => {
-  it('shows the connected balances while the whole portfolio is read, says they are only those, then leads with the net worth and its state', async () => {
+  it('draws no figure while it reads, then all of them at once: no other label, amount or state comes first', async () => {
+    answer = never; const html = await open().settle(), shown = text(html);
+    expect(shown).toMatch(/Net worth Reading… In wallets In DeFi positions Debt/); expect(shown).not.toMatch(/\$|—|Total balance|Partial|Not known|Connected wallets only/); expect(html).not.toContain('<table');
+  });
+  it('when the whole portfolio takes long, shows the connected balances meanwhile, says they are only those, then leads with the net worth and its state', async () => {
+    const later = setTimeout; vi.stubGlobal('setTimeout', (run: () => void, ms?: number) => later(run, ms === SLOW_MS ? 0 : ms));
     answer = never; const view = open(); let shown = text(await view.settle());
     expect(shown).toMatch(/Total balance \$100\.00 Reading… Connected wallets only\. Positions and your other wallets are still being read\./); expect(shown).toContain('USDC Base 0x1111…1111 100 $100.00'); expect(shown).not.toContain('Net worth');
     await release(); answer = ok(fixtureSnapshot()); shown = text(await open().settle());
-    expect(shown).toMatch(/Net worth \$5,662\.00 Complete Everything FloFi looks for was read and priced\. Read Dec 20, 2026, 12:00 PM UTC/);
+    expect(shown).toMatch(/Net worth \$5,662\.00 Complete In wallets \$2,162\.00/);
+    // A whole figure says nothing about itself, and there is no panel of notes under it.
+    expect(shown).not.toMatch(/leave out|Everything|Oldest figure|private balance/);
     expect(shown).toMatch(/In wallets \$2,162\.00 In DeFi positions \$5,000\.00 Debt \$1,500\.00/); expect(shown).not.toContain('· partial');
   });
   it('asks for the connected wallets once, and lists every wallet, the allocation, the unverified tokens, the fees and the risk apart', async () => {
@@ -80,38 +88,42 @@ describe('the page on the snapshot', () => {
     expect(html).toMatch(/<details[^>]*><summary>2 tokens hidden: suspected spam or too little market\. Not counted\.<\/summary>/); expect(html).not.toMatch(/<details[^>]* open/);
     const table = /<table[\s\S]*<\/table>/.exec(html)![0]; expect(text(table)).toBe('Asset Network Wallet Quantity Value ETH Ethereum 0x2222…2222 0.5 $2,000.00 USDC Base 0x1111…1111 100 $100.00 SOL Solana 7xKX…gAsU 0.25 $50.00');
     expect(shown).toMatch(/Fees and rewards to collect Not in the total 3\.2 USDC Orca Whirlpools · Solana · 7xKX…gAsU \$3\.20/); expect(shown).toMatch(/Loan risk Aave V3 · Base · 0x1111…1111 Health factor 2\.4666\. Liquidation starts below 1\./);
-    expect(shown).toContain('Oldest figure from Dec 20, 2026, 11:58 AM UTC');
   });
   it('labels a partial figure where it is shown and names what is missing, never as zero and never as a code', async () => {
     answer = ok(partialFixture(), { omittedWallets: 2 }); const html = await open().settle(), shown = text(html);
     expect(shown).toMatch(/Assets found \$162\.00 Partial Net worth is not shown because debts could not be read: Aave V3 · Base \(0x1111…1111\)\./);
     expect(shown).toMatch(/In wallets · partial \$162\.00 In DeFi positions · partial — Not known Debt · partial — Not known/);
-    expect(shown).toContain('Balances could not be read: Ethereum (0x2222…2222).'); expect(shown).toContain('WEIRD · Base: Price could not be read now'); expect(shown).toContain('2 more wallets of your account are not in these figures.');
+    expect(shown).toContain('Balances could not be read: Ethereum (0x2222…2222).'); expect(shown).toMatch(/WEIRD Base 0x1111…1111 7 — Price could not be read now/); expect(shown).toContain('2 more wallets of your account are not in these figures.');
     expect(shown).not.toMatch(/PORTFOLIO_|UNAVAILABLE|PRICES_/); expect(shown).not.toContain('$0.00');
+  });
+  it('draws only "Partial" beside a figure that is not whole: the reasons are the pill\'s hint and for a screen reader, never sentences on the page', async () => {
+    answer = ok(partialFixture(), { omittedWallets: 2 }); const html = await open().settle(), drawn = text(html.replace(/<(p|span)[^>]*srOnly[^>]*>.*?<\/\1>/g, ''));
+    expect(drawn).toMatch(/Assets found \$162\.00 Partial In wallets · partial \$162\.00 In DeFi positions · partial — Debt · partial — Assets/);
+    expect(drawn).not.toMatch(/could not be read:|not shown because|Not known|may be missing|not in these figures/);
+    expect(html).toMatch(/title="Net worth is not shown because debts could not be read: Aave V3 · Base \(0x1111…1111\)\.[^"]*Balances could not be read: Ethereum/);
   });
   it('shows the connected wallets’ balances and says so when the whole portfolio cannot be read, and keeps the last one when a refresh fails', async () => {
     answer = () => ({ ok: false, code: 'PORTFOLIO_BUSY' }); let shown = text(await open().settle());
     expect(shown).toMatch(/Total balance \$100\.00 Partial The whole portfolio could not be read now\. These are the balances of the connected wallets\./); expect(shown).not.toContain('PORTFOLIO_BUSY');
     answer = ok(fixtureSnapshot()); await open().settle(); answer = () => ({ ok: false, code: 'PORTFOLIO_BUSY' });
-    shown = text(await open().settle()); expect(shown).toMatch(/Net worth \$5,662\.00 Complete Refresh failed\. Showing the last available balances/);
+    shown = text(await open().settle()); expect(shown).toMatch(/Net worth \$5,662\.00 Complete Refresh failed\. Try again\./);
   });
   it('says it in Portuguese, with the boards’ separators', async () => {
     language.value = 'PT'; answer = ok(partialFixture(), { omittedWallets: 1 }); const shown = text(await open().settle());
     expect(shown).toMatch(/Ativos encontrados \$162,00 Parcial O patrimônio líquido não é mostrado porque as dívidas não puderam ser lidas: Aave V3 · Base/);
     expect(shown).toContain('Em carteiras · parcial'); expect(shown).toContain('Mais 1 carteira da sua conta não está nestes valores.'); expect(shown).not.toMatch(/Net worth|Not known|could not be read/);
   });
-  it('a wallet that is not in the figures is said in the list of what they leave out, whichever wallet it is, and never beside "Complete"', async () => {
-    const leftOut = (shown: string) => /What these figures leave out (.*?) Oldest figure/.exec(shown)?.[1];
+  it('a wallet that is not in the figures is said beside the figure, whichever wallet it is, and never beside "Complete"', async () => {
+    const leftOut = (shown: string) => /Net worth \$5,662\.00 Partial (.*?) In wallets/.exec(shown)?.[1];
     answer = ok(fixtureSnapshot(), { omittedWallets: 1 }); let shown = text(await open().settle()); expect(shown).toMatch(/Net worth \$5,662\.00 Partial/); expect(leftOut(shown)).toBe('1 more wallet of your account is not in these figures.');
     f.bitcoin.mockResolvedValue({ ok: true, value: { embedded: ['bc1qembedded'], external: 'bc1qexternal', externalLinked: true } }); answer = ok(fixtureSnapshot(), { bitcoin: 'READ' }); forgetPages();
-    shown = text(await open({ bitcoin: true }).settle()); expect(shown).toMatch(/Net worth \$5,662\.00 Partial Something is missing from this figure\./); expect(shown).toMatch(/In wallets · partial .* In DeFi positions · partial .* Debt · partial/);
-    expect(leftOut(shown)).toBe('Another Bitcoin wallet of your account is not in these figures.'); expect(shown).not.toContain('Everything FloFi looks for');
+    shown = text(await open({ bitcoin: true }).settle()); expect(shown).toMatch(/In wallets · partial .* In DeFi positions · partial .* Debt · partial/);
+    expect(leftOut(shown)).toBe('Another Bitcoin wallet of your account is not in these figures.');
   });
   it('a fee without a price makes the sum of the fees partial and is named, while the net worth it is not part of stays complete', async () => {
     answer = ok(fixtureSnapshot({ rows: [...fixtureInput().rows, fixtureRow({ wallet: 1, network: 'solana', symbol: 'SOL', decimals: 9, units: '90000000000', group: 'SOL', kind: 'COLLECTABLE_FEE', protocol: 'Orca Whirlpools', positionId: 'orca:1', discovery: 'POSITION', unpriced: 'PRICES_UNAVAILABLE' })] }));
-    let shown = text(await open().settle()); expect(shown).toMatch(/90 SOL Orca Whirlpools · Solana · 7xKX…gAsU Price could not be read now \$3\.20 in all \(partial\)/); expect(shown).toMatch(/Net worth \$5,662\.00 Complete Everything in this figure was read and priced\./);
-    expect(shown).toMatch(/What these figures leave out SOL · Solana · Orca Whirlpools · to collect: Price could not be read now/); expect(shown).not.toContain('Everything FloFi looks for');
-    forgetPages(); language.value = 'PT'; shown = text(await open().settle()); expect(shown).toContain('$3,20 ao todo (parcial)'); expect(shown).toContain('SOL · Solana · Orca Whirlpools · a coletar: O preço não pôde ser lido agora');
+    let shown = text(await open().settle()); expect(shown).toMatch(/90 SOL Orca Whirlpools · Solana · 7xKX…gAsU Price could not be read now \$3\.20 in all \(partial\)/); expect(shown).toMatch(/Net worth \$5,662\.00 Complete In wallets/);
+    forgetPages(); language.value = 'PT'; shown = text(await open().settle()); expect(shown).toContain('$3,20 ao todo (parcial)'); expect(shown).toContain('O preço não pôde ser lido agora');
   });
   it('marks a debt that may be missing beside its own figure, and in the wallet it concerns', async () => {
     answer = ok(fixtureSnapshot({ rows: fixtureInput().rows.filter(row => row.protocol !== 'Aave V3'), risk: [], protocols: fixtureInput().protocols.map(protocol => protocol.protocol === 'Kamino Lend' ? { ...protocol, status: 'PARTIAL', gap: 'LIMITED' } : protocol) }));
@@ -119,7 +131,7 @@ describe('the page on the snapshot', () => {
   });
   it('says that no network is read instead of saying that everything was', async () => {
     answer = ok(fixtureSnapshot({ rows: [], risk: [], protocols: [], networks: fixtureInput().networks.map(network => ({ ...network, status: 'NOT_ENABLED', discovery: 'UNSUPPORTED', observedAt: null })) }));
-    const shown = text(await open().settle()); expect(shown).toMatch(/What these figures leave out No total is shown because FloFi reads no network of these wallets right now\./); expect(shown).not.toContain('Everything FloFi looks for');
+    const shown = text(await open().settle()); expect(shown).toMatch(/Partial No total is shown because FloFi reads no network of these wallets right now\./);
   });
   it('draws a hostile token name as text', async () => {
     const input = fixtureInput(), html = await (answer = ok(fixtureSnapshot({ rows: [...input.rows, fixtureRow({ symbol: '<img src=x onerror=alert(1)>', address: '0x' + 'e'.repeat(40), units: '1000000', usd: '1', catalog: false, discovery: 'INDEXER' })] })), open().settle());

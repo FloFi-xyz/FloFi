@@ -8,6 +8,7 @@ import { HistoryActions } from '../components/history-actions';
 import { WalletActivity } from '../components/wallet-activity';
 import { WorkflowLibraryContext, type WorkflowCategory, type WorkflowCounts, type WorkflowEntry, type WorkflowLibrary } from '../components/dashboard/dashboard-view';
 import { transactionKey } from '../domain/wallet-activity';
+import { WaitingLine } from './waiting';
 import page from './page.module.css';
 
 /**
@@ -61,12 +62,12 @@ export function ExecutionHistory({ nav }: { nav: Partial<WorkflowNavigation> }) 
   const filter = activityAccount ? { value: RECORDS[view] ?? 'ALL', report: setCounts } : undefined;
   const library: WorkflowLibrary = { saved: [], executed, known, hasMore: list?.hasMore === true, savedEmpty: <p>{tr('No workflows executed yet')}</p>, refreshRecords, reportTransactions,
     ...filter ? { filter } : {} };
-  if (restoring) return <p className={page.state} role="status">{tr('Restoring wallet…')}</p>;
+  if (restoring) return <WaitingLine className={page.state}>{tr('Restoring wallet…')}</WaitingLine>;
   if (!connected || !records) return <p className={page.state}>{tr('Connect a wallet to see its execution history.')}</p>;
   return <div className={`${page.section} ${page.legacy} ${page.history}`}>
     <div className={page.sectionHead}>
       <p className={page.note}>{tr('Every execution of this wallet: its status, details, evidence and what needs you.')}</p>
-      <button type="button" className={page.outline} disabled={busy || loading} onClick={() => { refresh?.(); refreshRecords.current?.(); refreshActivity.current?.(); }}>{tr(loading ? 'Refreshing…' : 'Refresh')}</button>
+      <button type="button" className={page.outline} disabled={busy || loading} onClick={() => { refresh?.(); refreshRecords.current?.(); refreshActivity.current?.(); }}>{tr(loading && list ? 'Refreshing…' : 'Refresh')}</button>
     </div>
     {process.env.FLOFI_CLOAK_REVISION && <a className="ux-link" href={cloakHandoffUrl('', { kind: 'status' })}>
       {language === 'PT' ? 'Desbloquear histórico privado' : 'Unlock private history'}</a>}

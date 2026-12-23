@@ -70,9 +70,10 @@ from the chain. `DEFILLAMA` adds every other market of FloFi's networks, daily h
 When a provider row is proved to be a market read on chain, the two are one row: the chain states the rate, the provider's figures are
 kept apart and named.
 
-**Why the provider is off.** DefiLlama's documentation says the free `/pools` and `/chart` endpoints are deprecated and will shut down;
-the replacement needs a paid plan. Its terms (24 June 2025) limit use to personal, non-commercial purposes and forbid republishing without
-written consent. Turning it on is the owner's decision. Everything except broad discovery and history works without it.
+**Why the provider is off by default.** DefiLlama's documentation says the free `/pools` and `/chart` endpoints are deprecated and will shut
+down; the replacement needs a paid plan. Its terms (24 June 2025) limit use to personal, non-commercial purposes and forbid republishing
+without written consent. So the default is `off`, and on 2026-12-23 the owner chose to launch that way. Turning it on is the owner's decision, per
+deployment, and needs no release of code. Everything except broad discovery and history works without it.
 
 **Executable means proved.** The contract address or mint, the market and the network must match FloFi's registry, the deployment must
 serve the flow, and the reserve must be open now. A provider, a symbol or a model never decides it. An executable market opens the
