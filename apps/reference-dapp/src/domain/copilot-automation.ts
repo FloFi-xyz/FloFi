@@ -303,6 +303,12 @@ const metricName = (language: CopilotLanguage) => (p: Predicate): string => {
   return market ? `${p.metric.startsWith('APY') ? 'APY' : label} · ${market}` : label;
 };
 const nameOf = (expression: Expression, traded: string | null, language: CopilotLanguage): string => (traded ? `${traded} ${translate(language, 'Condition trigger')}` : translate(language, 'Alert: {0}', conditionName(expression, metricName(language)))).slice(0, 80).trim();
+/** The name FloFi gave an automation follows a change of its condition: a notification is titled with it. */
+export function renamed(before: PriceTrigger, after: AutomationInput, language: CopilotLanguage): AutomationInput {
+  if (after.kind !== 'PRICE_TRIGGER' || !after.expression) return after;
+  const traded = before.action?.kind === 'ROUTE' ? before.action.asset : null, given = before.expression ? (['EN', 'PT'] as const).find(own => before.name === nameOf(before.expression!, traded, own)) : language;
+  return given ? { ...after, name: nameOf(after.expression, traded, given) } : after;
+}
 const NOTIFY_ONLY = 'Only notify me', REFUSED = 'You said what FloFi should not do. Say what it should do, and when.';
 /**
  * A condition in the person's words as a proposal, one question, or what has to be looked up. `trade`: what the model read of the trade, checked here against the words beside the

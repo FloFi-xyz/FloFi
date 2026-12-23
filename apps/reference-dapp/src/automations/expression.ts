@@ -68,11 +68,12 @@ export type Reading = { readonly ok: true; readonly value: string; readonly obse
      */ readonly unbounded?: string }
   | { readonly ok: false; readonly code: string };
 /** `gap`: the clock was restarted because FloFi missed checks, not because the condition was seen false. Until it completes, the node is UNKNOWN. */
-export type SustainClock = { readonly since: number; readonly seen: number; readonly gap?: true };
+export type SustainClock = { readonly since: number; readonly seen: number; readonly gap?: true; /** It was already true when this rule was first read: how long it had held before is not known. */ readonly fresh?: true };
 /** The clocks of one rule, by node id. Another `version` (a pause, an edit, a rebind) makes them worthless: nothing was watched under this version yet. */
 export type SustainState = { readonly version: number; readonly nodes: Readonly<Record<string, SustainClock>>;
   /** Sustained nodes this version has neither timed nor seen false yet, in a rule that already decided something: once true, they are unknown until they complete. */
-  readonly unproven?: readonly string[] };
+  readonly unproven?: readonly string[];
+  /** The same in a rule that has decided nothing yet: once true, each starts a `fresh` clock. */ readonly fresh?: readonly string[] };
 /** Reads every predicate of one rule once, for one instant. It never throws: a failure is a Reading with its code. Keyed by predicate id. */
 export interface ConditionObserver {
   readonly observe: (input: { readonly owner: { readonly namespace: string; readonly address: string }; readonly predicates: readonly Predicate[]; readonly now: Date }) => Promise<ReadonlyMap<string, Reading>>;
@@ -369,7 +370,7 @@ export const sustainGapMs = (checkEveryMinutes: number): number => Math.min(2 * 
  */
 const onGrid = (at: number, checkEveryMinutes: number): number => { const late = at % (checkEveryMinutes * 60_000); return late <= SUSTAIN_GRACE_MS ? at - late : at; };
 export type ExpressionEvaluation = { readonly truth: Truth; /** Every node by id. */ readonly nodes: Readonly<Record<string, Truth>>; readonly clocks: Readonly<Record<string, SustainClock>>;
-  /** The sustained nodes nobody timed or saw false yet (`SustainState.unproven`). */ readonly unproven: readonly string[] };
+  /** The sustained nodes nobody timed or saw false yet (`SustainState.unproven`, `SustainState.fresh`). */ readonly unproven: readonly string[]; readonly fresh: readonly string[] };
 /**
  * One deterministic evaluation, from readings and clocks alone: no I/O, no model. Every node is evaluated (nothing is skipped), so a sustained clock inside a
  * branch that does not matter now still counts.
@@ -378,41 +379,52 @@ export type ExpressionEvaluation = { readonly truth: Truth; /** Every node by id
  * whether it held, and it is UNKNOWN until the time completes. Otherwise a worker that was down for an hour would turn "still true" into a new crossing.
  * `unproven`: the sustained nodes without a clock that were not seen false either (`true`: all of them, because the caller has nothing of this rule version). Such a
  * node stays so through every check that cannot read it: only a value proves that it is false, or starts its clock.
+ * `fresh`: the same for a rule that is read for the first time (or `true`, for all, when there are no clocks). Its time counts from now, so it is not sustained yet, and that is enough to wait
+ * for it. It is not enough to say "it has not held for two hours": under a NOT it is UNKNOWN until the time completes or a check sees it false.
  */
 export function evaluateExpression(expression: Expression, readings: ReadonlyMap<string, Reading>,
-  context: { readonly now: number; readonly timezone: string; readonly clocks?: Readonly<Record<string, SustainClock>> | null; readonly unproven?: boolean | readonly string[] }): ExpressionEvaluation {
-  const nodes: Record<string, Truth> = {}, clocks: Record<string, SustainClock> = {}, unproven: string[] = [], { now } = context, every = expression.checkEveryMinutes, maxGap = sustainGapMs(every);
-  const walk = (node: ConditionNode): Truth => nodes[node.id] = ((): Truth => {
+  context: { readonly now: number; readonly timezone: string; readonly clocks?: Readonly<Record<string, SustainClock>> | null; readonly unproven?: boolean | readonly string[]; readonly fresh?: readonly string[] }): ExpressionEvaluation {
+  const nodes: Record<string, Truth> = {}, clocks: Record<string, SustainClock> = {}, unproven: string[] = [], fresh: string[] = [], { now } = context, every = expression.checkEveryMinutes, maxGap = sustainGapMs(every);
+  const listed = (ids: boolean | readonly string[] | undefined, id: string) => ids === true || Array.isArray(ids) && ids.includes(id);
+  const walk = (node: ConditionNode, denied = false): Truth => nodes[node.id] = ((): Truth => {
     switch (node.op) {
       case 'IS': return predicateTruth(node, readings.get(node.id));
       case 'DURING': return truthOf(insideWindow(node, now, context.timezone));
-      case 'AND': return both(node.nodes.map(walk));
+      case 'AND': return both(node.nodes.map(child => walk(child, denied)));
       // De Morgan holds in Kleene logic, so OR is AND's own table read through NOT: one table, one place to be wrong.
-      case 'OR': return negated(both(node.nodes.map(child => negated(walk(child)))));
-      case 'NOT': return negated(walk(node.node));
+      case 'OR': return negated(both(node.nodes.map(child => negated(walk(child, denied)))));
+      case 'NOT': return negated(walk(node.node, !denied));
       case 'SUSTAINED': {
-        const inner = walk(node.node), held = context.clocks && Object.hasOwn(context.clocks, node.id) ? context.clocks[node.id]! : null;
-        const doubtful = held === null && (context.unproven === true || Array.isArray(context.unproven) && context.unproven.includes(node.id));
+        const inner = walk(node.node, denied), held = context.clocks && Object.hasOwn(context.clocks, node.id) ? context.clocks[node.id]! : null;
+        const doubtful = held === null && listed(context.unproven, node.id), first = held === null && !doubtful && listed(context.fresh ?? !context.clocks, node.id);
         if (inner === 'FALSE') return 'FALSE';
         // An unknown check neither counts nor clears: the clock waits, and expires by itself when the silence is too long. Without a clock, the doubt waits instead.
-        if (inner === 'UNKNOWN') { if (held) clocks[node.id] = held; else if (doubtful) unproven.push(node.id); return 'UNKNOWN'; }
+        if (inner === 'UNKNOWN') { if (held) clocks[node.id] = held; else if (doubtful) unproven.push(node.id); else if (first) fresh.push(node.id); return 'UNKNOWN'; }
         const live = held !== null && Math.abs(now - held.seen) <= maxGap;
-        const clock: SustainClock = live ? { ...held, seen: Math.max(now, held.seen) } : { since: now, seen: now, ...held || doubtful ? { gap: true as const } : {} };
+        const clock: SustainClock = live ? { ...held, seen: Math.max(now, held.seen) } : { since: now, seen: now, ...held || doubtful ? { gap: true as const } : first ? { fresh: true as const } : {} };
         clocks[node.id] = clock;
-        return onGrid(now, every) - onGrid(clock.since, every) >= node.minutes * 60_000 ? 'TRUE' : clock.gap ? 'UNKNOWN' : 'FALSE';
+        return onGrid(now, every) - onGrid(clock.since, every) >= node.minutes * 60_000 ? 'TRUE' : clock.gap || clock.fresh && denied ? 'UNKNOWN' : 'FALSE';
       }
     }
   })();
   const truth = walk(expression.root);
-  return { truth, nodes, clocks, unproven };
+  return { truth, nodes, clocks, unproven, fresh };
 }
 /** What an evaluation leaves in `trigger_state` for the next one of the same rule version. */
-export const sustainState = (version: number, { clocks, unproven }: ExpressionEvaluation): SustainState => ({ version, nodes: clocks, ...unproven.length ? { unproven } : {} });
+export const sustainState = (version: number, { clocks, unproven, fresh }: ExpressionEvaluation): SustainState => ({ version, nodes: clocks, ...unproven.length ? { unproven } : {}, ...fresh.length ? { fresh } : {} });
+const idsOf = (stored: unknown): readonly string[] => Array.isArray(stored) ? stored.filter((id): id is string => typeof id === 'string') : [];
 /** The nodes `version` still holds as unproven; `none` when this version left no state at all. */
-export function sustainedUnproven(state: unknown, version: number, none: boolean): boolean | readonly string[] {
-  if (sustainedClocks(state, version) === null) return none;
-  const stored = (state as Partial<SustainState>).unproven;
-  return Array.isArray(stored) ? stored.filter((id): id is string => typeof id === 'string') : [];
+export const sustainedUnproven = (state: unknown, version: number, none: boolean | readonly string[]): boolean | readonly string[] =>
+  sustainedClocks(state, version) === null ? none : idsOf((state as Partial<SustainState>).unproven);
+/** The nodes `version` has not read a value of yet, or undefined when it left no state: then all of them. */
+export const sustainedFresh = (state: unknown, version: number): readonly string[] | undefined => sustainedClocks(state, version) === null ? undefined : idsOf((state as Partial<SustainState>).fresh);
+/**
+ * The sustained nodes whose time was complete when an earlier version was read last. After a pause or an edit nobody saw them false, so completing the time again is no new crossing: the rule
+ * waits for one, as a price already met does.
+ */
+export function sustainedBefore(state: unknown, expression: Expression): readonly string[] {
+  const version = (state as Partial<SustainState> | null | undefined)?.version, clocks = typeof version === 'number' ? sustainedClocks(state, version) : null, every = expression.checkEveryMinutes;
+  return sustainedOf(expression.root).filter(node => clocks && Object.hasOwn(clocks, node.id) && onGrid(clocks[node.id]!.seen, every) - onGrid(clocks[node.id]!.since, every) >= node.minutes * 60_000).map(node => node.id);
 }
 /** The stored clocks of `version`, or null when there are none this version may use (another version, or a malformed row). */
 export function sustainedClocks(state: unknown, version: number): Readonly<Record<string, SustainClock>> | null {
@@ -420,7 +432,7 @@ export function sustainedClocks(state: unknown, version: number): Readonly<Recor
   if (!stored || typeof stored !== 'object' || stored.version !== version || !stored.nodes || typeof stored.nodes !== 'object') return null;
   const instant = (value: unknown) => Number.isSafeInteger(value) && (value as number) > 0;
   return Object.fromEntries(Object.entries(stored.nodes).filter(([, clock]) => clock && instant(clock.since) && instant(clock.seen) && clock.since <= clock.seen)
-    .map(([id, clock]) => [id, { since: clock.since, seen: clock.seen, ...clock.gap === true ? { gap: true as const } : {} }]));
+    .map(([id, clock]) => [id, { since: clock.since, seen: clock.seen, ...clock.gap === true ? { gap: true as const } : {}, ...clock.fresh === true ? { fresh: true as const } : {} }]));
 }
 /** How long each sustained node has held at its last checks, for the owner's view. */
 export const sustainedProgress = (expression: Expression, clocks: Readonly<Record<string, SustainClock>> | null) => sustainedOf(expression.root).map(node => {

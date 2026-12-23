@@ -58,6 +58,15 @@ describe('a link somebody else wrote holds nothing FloFi’s chat would not', ()
     ['a token under the name of another', trade({ asset: 'TOKEN', token: { network: 'base', mint: FAKE, symbol: 'USDC', decimals: 6 } })],
     ['a price of such a token', { ...made, expression: { version: 1, checkEveryMinutes: 15, root: { op: 'IS', id: 'c1', metric: 'PRICE', comparison: 'LT', value: '1', subject: { asset: 'TOKEN', token: { network: 'base', mint: FAKE, symbol: 'USDC', decimals: 6 } } } } }],
   ])('%s', (_, value) => expect(opened(value)).toBeNull());
+  it('on Solana too: a known symbol on another mint is refused, and one no official list confirms opens by its address alone', () => {
+    const MINT = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', SOLANA_USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', token = (mint: string, symbol: string, decimals = 6) => ({ network: 'solana', mint, symbol, decimals });
+    const dca = (item: unknown) => ({ version: 1, kind: 'SCHEDULED_DCA', name: 'Purchase', schedule: { frequency: 'DAILY', weekday: null, time: '09:00', timezone: 'UTC' }, action: buy({ asset: 'TOKEN', network: 'solana', token: item }), limits: { ...limits, maxAmountPerExecution: '10' }, expiresAt: null });
+    expect(opened(dca(token(MINT, 'USDC')))).toBeNull(); expect(opened(dca(token(MINT, 'JUP')))).toMatchObject({ complete: true, input: { action: { token: { mint: MINT, symbol: null } } } });
+    const price = (item: unknown) => ({ ...made, expression: { version: 1, checkEveryMinutes: 15, root: { op: 'IS', id: 'c1', metric: 'PRICE', comparison: 'LT', value: '1', subject: { asset: 'TOKEN', token: item } } } });
+    expect(opened(price(token(MINT, 'JUP')))).toMatchObject({ input: { expression: { root: { subject: { token: { mint: MINT, symbol: null } } } } } }); expect(opened(price(token(SOLANA_USDC, 'USDC')))).toMatchObject({ input: { expression: { root: { subject: { token: { symbol: 'USDC' } } } } } });
+    // A network whose list is not loaded says nothing for the symbol either.
+    expect(opened(price({ network: 'base', mint: FAKE, symbol: 'NEWCOIN', decimals: 18 }))).toMatchObject({ input: { expression: { root: { subject: { token: { symbol: null } } } } } });
+  });
   it('the token a symbol does name opens', () => expect(opened({ ...made, expression: { version: 1, checkEveryMinutes: 15, root: { op: 'IS', id: 'c1', metric: 'PRICE', comparison: 'LT', value: '1', subject: { asset: 'TOKEN', token: { network: 'base', mint: USDC, symbol: 'USDC', decimals: 6 } } } } })).toMatchObject({ complete: true }));
   it('an unfinished one is held to the same', () => {
     const unfinished = (over: Record<string, unknown>) => readAutomationHandoff(encode({ v: 1, name: 'Alert', timezone: 'UTC', every: 15, root: { ...draftOf(expressionOf('Notify me if ETH falls below $3,000')), value: '' }, action: null, ...over }));

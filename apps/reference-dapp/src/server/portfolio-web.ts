@@ -13,7 +13,7 @@ import { accountWalletPrincipals } from './history-principals';
 import { platformStateHost } from './platform-state-host';
 import { readPortfolioSnapshot, SNAPSHOT_MAX_WALLETS } from './portfolio-service';
 import type { MarketAdmission } from './portfolio-admission';
-import { publicRequestAllowed, WEB_MARKET_LIMIT, webMarketDeploymentLimit } from './public-request-limit';
+import { publicRequestAllowed, WEB_MARKET_LIMIT, WEB_PORTFOLIO_LIMIT, webMarketDeploymentLimit } from './public-request-limit';
 import { currentWalletPrincipals, type WalletPrincipal } from './session-principal';
 
 /** This client's market budget, then the deployment's. A refusal leaves every balance, unpriced. */
@@ -21,8 +21,11 @@ const deps = { host: () => platformStateHost(process.env) };
 export const webMarketAdmission: MarketAdmission = async cost => await publicRequestAllowed(headers, WEB_MARKET_LIMIT, process.env, deps, cost)
   && await publicRequestAllowed(headers, webMarketDeploymentLimit(process.env), process.env, deps, cost);
 
+/** Whether this client may ask for one more snapshot of wallets it has not proven. */
+const snapshotAllowed = () => publicRequestAllowed(headers, WEB_PORTFOLIO_LIMIT, process.env, deps);
+
 export type WebPortfolioSeams = { readonly proven?: () => Promise<readonly WalletPrincipal[]>; readonly account?: () => Promise<readonly WalletPrincipal[]>;
-  readonly bitcoin?: (accessToken: string | null, address: string) => Promise<{ readonly address: string }>; readonly read?: typeof readPortfolioSnapshot; readonly admit?: MarketAdmission };
+  readonly bitcoin?: (accessToken: string | null, address: string) => Promise<{ readonly address: string }>; readonly read?: typeof readPortfolioSnapshot; readonly admit?: MarketAdmission; readonly allowed?: () => Promise<boolean> };
 
 const text = (value: unknown, max: number): value is string => typeof value === 'string' && value.length > 0 && value.length <= max;
 const KEYS = new Set(['evm', 'solana', 'bitcoin', 'accessToken', 'settled']);
@@ -45,6 +48,7 @@ export async function webPortfolioSnapshot(request: WebPortfolioRequest, seams: 
   if (bitcoin !== null) wallets.set(key('bip122', bitcoin), { namespace: 'bip122', address: bitcoin, verified: true, origin: 'CONNECTED' });
   for (const [id, wallet] of held) if (!wallets.has(id)) wallets.set(id, { ...wallet, verified: true, origin: 'ACCOUNT' });
   const chosen = [...wallets.values()].slice(0, SNAPSHOT_MAX_WALLETS);
+  if (chosen.length && !held.size && bitcoin === null && !await (seams.allowed ?? snapshotAllowed)()) return { ok: false, code: 'PORTFOLIO_BUSY' };
   const read = await (seams.read ?? readPortfolioSnapshot)({ wallets: chosen, admit: seams.admit ?? webMarketAdmission, ...request.settled ? { settled: true } : {} });
   return read.ok ? { ok: true, snapshot: read.snapshot, omittedWallets: wallets.size - chosen.length, bitcoin: request.bitcoin === null ? 'NONE' : bitcoin === null ? 'NOT_PROVEN' : 'READ' } : read;
 }

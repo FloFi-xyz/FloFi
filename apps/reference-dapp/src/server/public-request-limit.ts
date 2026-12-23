@@ -5,7 +5,7 @@ import { rateLimitClient } from '../flight/rate-limit-client';
 
 type Env = Readonly<Record<string, string | undefined>>;
 type RequestHeaders = Pick<Headers, 'get'>;
-export type PublicLimit = { readonly scope: 'analytics' | 'copilot' | 'card' | 'market' | 'market-all'; readonly perMinute: number; readonly shared?: true };
+export type PublicLimit = { readonly scope: 'analytics' | 'copilot' | 'card' | 'market' | 'market-all' | 'portfolio'; readonly perMinute: number; readonly shared?: true };
 
 // Short burst checks across Vercel instances. The counts allow for several people sharing an address.
 export const WEB_COPILOT_LIMIT: PublicLimit = Object.freeze({ scope: 'copilot', perMinute: 120 });
@@ -14,6 +14,8 @@ export const CARD_SAVE_LIMIT: PublicLimit = Object.freeze({ scope: 'card', perMi
 // make: a caller chooses the mint, text and filters, so a cache cannot be relied on). Per address: about three compared-token messages a minute.
 // Market data only; nothing here limits what a person does with their funds.
 export const WEB_MARKET_LIMIT: PublicLimit = Object.freeze({ scope: 'market', perMinute: 96 });
+// BUILD-FLOFI-DEFI-INTELLIGENCE-001: portfolio snapshots of an address nobody proved here. One of them can list the tokens of three networks from the index every person of a process shares.
+export const WEB_PORTFOLIO_LIMIT: PublicLimit = Object.freeze({ scope: 'portfolio', perMinute: 20 });
 // One bucket for the whole web deployment, under the plan's per-minute allowance (Demo about 30, paid 500), so many addresses together leave room
 // for the worker's price reads and MCP on the same key and cannot cause the key-wide pause that follows a provider rate limit. On Demo that is
 // one message comparing four tokens a minute for everyone: a shared Demo key is for trying the product, not for serving it.

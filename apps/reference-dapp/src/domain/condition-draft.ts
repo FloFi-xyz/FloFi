@@ -313,6 +313,12 @@ export function holdingChoices(snapshot: PortfolioSnapshot | null, owner: OwnerW
   return [...choices.values()];
 }
 export const positionKey = (subject: PositionSubject): string => `${subject.network}|${subject.protocol}|${subject.positionId ?? ''}`;
+/** A position's mark in an answer the chat keeps: the same position has the same one in every read, and it says nothing of what it is. */
+export function positionMark(subject: PositionSubject): string {
+  let hash = 0x811c9dc5;
+  for (const char of positionKey(subject)) hash = Math.imul(hash ^ char.codePointAt(0)!, 0x01000193) >>> 0;
+  return hash.toString(16).padStart(8, '0');
+}
 export type PositionChoice = { readonly subject: PositionSubject; readonly kinds: readonly SnapshotKind[]; /** The assets in it, by symbol. */ readonly assets: readonly string[]; /** How many deposits it holds. */ readonly supplied: number };
 export function positionChoices(snapshot: PortfolioSnapshot | null, owner: OwnerWallet): readonly PositionChoice[] {
   const choices = new Map<string, { subject: PositionSubject; kinds: Set<SnapshotKind>; assets: Set<string>; supplied: number }>();

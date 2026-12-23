@@ -38,7 +38,7 @@ type Kind =
   | { readonly k: 'METRIC'; readonly metric: Metric; /** "Base APY": the network and the metric, or the APY without rewards. */ readonly base?: true }
   | { readonly k: 'ASSET'; readonly symbol: string; /** The network of the same name, when the word says it is one ("on Solana"). */ readonly network: string | null; readonly placed: boolean }
   | { readonly k: 'ADDRESS'; readonly address: string } | { readonly k: 'NETWORK'; readonly network: string } | { readonly k: 'PROTOCOL'; readonly name: string; readonly token: string | null }
-  | { readonly k: 'MARKET'; readonly id: string } | { readonly k: 'PICK'; readonly index: number } | { readonly k: 'TOKEN'; readonly address: string } | { readonly k: 'ZONE'; readonly zone: string }
+  | { readonly k: 'MARKET'; readonly id: string } | { readonly k: 'PICK'; readonly index: number; /** Which position, in place of a number: its own mark (`positionMark`). */ readonly mark?: string } | { readonly k: 'TOKEN'; readonly address: string } | { readonly k: 'ZONE'; readonly zone: string }
   | { readonly k: 'ACTION'; readonly trade: 'BUY' | 'SELL' | 'SWAP' | 'OTHER' | 'PREPARE' }
   | Plain[keyof Plain];
 export type Hours = { readonly from: string; readonly to: string };
@@ -87,7 +87,8 @@ function numberAt(folded: string, text: string, at: number, language: Language):
   let end = NUMBER.lastIndex, digits = 0, unit: Unit = null, symbol: string | null = null;
   const prefix = match[1]?.trim(), take = (pattern: RegExp) => { pattern.lastIndex = end; const found = pattern.exec(folded); if (found) end = pattern.lastIndex; return found; };
   if (prefix) { unit = /^(?:us\$|\$|usd)$/.test(prefix) ? 'USD' : 'OTHER'; if (unit === 'OTHER') symbol = prefix.toUpperCase(); }
-  for (const [pattern, places] of SCALE) if (take(pattern)) { digits = places; break; }
+  let mil = false;
+  for (const [pattern, places] of SCALE) { const said = take(pattern); if (said) { digits = places; mil = said[0].trim() === 'mil'; break; } }
   for (const [pattern, kind] of UNITS) {
     const from = end, found = take(pattern);
     if (!found) continue;
@@ -100,7 +101,8 @@ function numberAt(folded: string, text: string, at: number, language: Language):
   const written = match[3]!, raw = amountReadings(written), usual = /^[1-9]\d{0,2}(?:,\d{3})+$/.test(written) ? 'EN' : /^[1-9]\d{0,2}(?:\.\d{3})+$/.test(written) ? 'PT' : null;
   // Grouped as the sentence's own language groups thousands: one reading. Grouped as the other one does ("3.000" in English), it is asked.
   const chosen = raw.length > 1 && usual === language ? raw.filter(reading => !reading.includes('.') && reading.length > 3) : raw;
-  const readings = chosen.map(reading => `${match[2] ? '-' : ''}${digits ? shifted(reading, digits) : reading}`);
+  // "100 mil" is a hundred thousand in Portuguese, and to most people who write it in English a hundred million.
+  const readings = chosen.flatMap(reading => (mil && language === 'EN' ? [3, 6] : [digits]).map(places => `${match[2] ? '-' : ''}${places ? shifted(reading, places) : reading}`));
   return { value: { value: readings.length === 1 ? readings[0]! : null, readings, unit, symbol, scaled: digits > 0 }, end };
 }
 
@@ -131,6 +133,8 @@ const clockText = ({ hour, minute, half }: Clock): string => `${String(half ? ho
 function hoursOf(a: Clock, b: Clock): Hours | null {
   // "9 to 6pm": nine can only be the morning. "1 to 5pm" may be either.
   if ((a.half === null) !== (b.half === null) && a.hour <= 12 && b.hour <= 12 && !(a.half === null && a.hour % 12 > b.hour % 12)) return null;
+  // "Between 9 and 5" is a working day to whoever writes it, and nine at night to five in the morning is not what the clock says either.
+  if (a.half === null && b.half === null && a.hour <= 12 && b.hour <= 12 && b.hour > 0 && a.hour > b.hour) return null;
   const from = clockText({ ...a, half: a.half ?? (b.half ? 'a' : null) }).replace('24:00', '00:00'), to = clockText(b), end = to === '00:00' ? '24:00' : to;
   return from === end || (from === '00:00' && end === '24:00') ? null : { from, to: end };
 }
@@ -175,7 +179,7 @@ const RATE = 'apys?|yields?|rendimentos?|rentabilidade';
  * In the order they are tried at each place: whole phrases before the words they are made of ("no more than" before "no", "deposit APY" before "deposit").
  */
 const RULES: readonly Rule[] = [
-  { pattern: sticky(String.raw`\[market:([A-Za-z0-9:_-]{3,120})\]`), make: m => ({ k: 'MARKET', id: m[1]! }) }, { pattern: sticky(String.raw`\[pick:(\d{1,2})\]`), make: m => ({ k: 'PICK', index: Number(m[1]) }) },
+  { pattern: sticky(String.raw`\[market:([A-Za-z0-9:_-]{3,120})\]`), make: m => ({ k: 'MARKET', id: m[1]! }) }, { pattern: sticky(String.raw`\[pick:(\d{1,2})\]`), make: m => ({ k: 'PICK', index: Number(m[1]) }) }, { pattern: sticky(String.raw`\[pick:([0-9a-f]{8})\]`), make: m => ({ k: 'PICK', index: 0, mark: m[1]! }) },
   { pattern: sticky(String.raw`(?:[.!?;:]+|…)(?=\s|$)|\n`), make: m => ({ k: /^[;:]/.test(m[0]) ? 'COMMA' : 'STOP' }) }, { pattern: sticky(','), make: () => ({ k: 'COMMA' }) }, { pattern: sticky(String.raw`[([]`), make: () => ({ k: 'OPEN' }) }, { pattern: sticky(String.raw`[)\]]`), make: () => ({ k: 'CLOSE' }) },
   { pattern: sticky('&&?'), make: m => m[0] === '&&' ? { k: 'AND', sign: true } : { k: 'AND' } }, { pattern: sticky(String.raw`\|\|`), make: () => ({ k: 'OR', sign: true }) },
   { pattern: sticky('<=|≤|=<'), make: () => ({ k: 'CMP', comparison: 'LTE', size: false }) }, { pattern: sticky('>=|≥|=>'), make: () => ({ k: 'CMP', comparison: 'GTE', size: false }) },
@@ -215,6 +219,7 @@ const RULES: readonly Rule[] = [
     String.raw`rsi|macd|(?:\d+[- ]day )?moving averages?|medias? move(?:l|is)|ema|sma|bollinger|market ?caps?|fdv|valor de mercado|capitalizacao(?: de mercado)?|dominance|dominancia|liquidity|liquidez|holders?|whales?|baleias?|fear and greed|medo e ganancia|trends?|tendencias?|volatil\w+|apr|utili[sz]ation(?: rate)?|utilizacao|` +
     String.raw`impermanent loss|perda impermanente|floor price|nfts?|candles?|velas?|clos(?:es?|ing)(?: price)?|fech(?:a|ar|amento|e)|supports?|resistances?|suporte|resistencia|ath|all[- ]time highs?|maxima historica|pnl|lucros?|prejuizos?|profits?|unlock\w*|(?:in )?real[- ]time|(?:em )?tempo real|(?:only|just) once|once(?=\s*(?:$|[.,;]|(?:if|when)(?![a-z])))|so uma vez|(?:uma )?unica vez|` +
     String.raw`s&p(?: 500)?|nasdaq|inflation|inflacao|dxy|inflows?|outflows?|etfs?|on (?:coinbase|binance|kraken|uniswap price)|na (?:coinbase|binance|kraken)|coinbase|binance|kraken|and then|after that|afterwards|followed by|e depois|em seguida|(?:before|after)(?: (?:the |next )?(?:${DAY}|end|close|open|weekend))?|(?:antes|depois)(?: d[aeo] (?:${DAY}|fim|fechamento|abertura))?|(?:first|primeiro)(?! (?:one|token|coin|result|asset|item|ativo|resultado)\b)`),
+  simple('NOREAD', String.raw`by\s+(?:the\s+|next\s+|this\s+)?(?:${DAY}|tomorrow|tonight|noon|midnight|end|close|weekend|week|month|year)(?:\s+of\s+(?:the\s+)?(?:day|week|month|year))?${END}`),
   simple('NOREAD', String.raw`(?:until|till)\s+[\p{L}\p{N}/]+(?:\s+\d+)?|ate (?:o |a |dia |o dia )?(?:amanha|hoje|${DAY}|fim|final|janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro|\d{1,2}\/\d{1,2})`),
   simple('CAP', String.raw`(?:(?:with|com)\s+)?(?:(?:a|um|uma)\s+)?(?:max(?:imum)?|at most|up to|no more than|limit(?:ed to)?|maximo|no maximo|ate|limite)(?:\s+(?:of|de))?\s+(?:us\$|\$)?\d[\d.,]*\s*(?:usdc|usdt|usdg|devusdc|usd|dollars?|dolares|eth|weth|sol|btc)?\s*(?:\/|per|an?|each|every|por|ao|a cada|cada)\s*(?:day|week|month|dia|semana|mes)`),
   // Logic.
@@ -262,6 +267,7 @@ const NAMES: readonly Rule[] = [
     String.raw`os?|as|uma?|uns|umas|d[eoa]s?|em|n[oa]s?|aos?|pel[oa]s?|por|para|pra|pro|que|est(?:a|ar|arem|ao|iver|iverem|eja|ejam)|fi(?:car|ca|cam|carem|que|quem|cou)|ser|sejam?|sera|for(?:em)?|foi|tiver(?:em)?|ter|tem|tenham?|houver|ai|aqui|ess[ea]s?|isso|est[ea]s?|isto|qualquer|ainda|atual(?:mente)?|tambem|certo|moedas?|cripto(?:moeda)?s?|ativos?|nive(?:l|is)|marca|patamar|pontos?|mercados?|cofres?|quantidade|momento|` +
     String.raw`automaticamente|imediatamente|na hora|condic(?:ao|oes)|seguintes?|verdade(?:ira)?s?|atendidas?|cada|vez|entre|nov[oa]`)];
 const ADDRESS = sticky(String.raw`(?<![A-Za-z0-9])(?:0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})(?![A-Za-z0-9])`);
+const CAPITALS = sticky(String.raw`${START}([A-Z][A-Z0-9]{1,9})(?=\s+(?:price\s+|token\s+)?(?:is|falls?|drops?|dips?|rises?|climbs?|jumps?|goes|gets|hits?|reach(?:es)?|trades|crosses|below|above|under|over|cai|cair|caia|sobe|subir|suba|estiver|esta|fica|ficar|passar|ating\w+|cheg\w+|abaixo|acima|[<>])(?![A-Za-z]))`);
 /** The asset a person picked from FloFi's list, by its exact address (its letters keep their case, so it is read from the message itself). */
 const PICKED = sticky(String.raw`\[asset:(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})\]`);
 /** A ticker as people write one: `$bonk`, "WIF", "cbBTC". */
@@ -325,6 +331,8 @@ export function wordsOf(text: string, fallback: Language): { readonly words: rea
       if (number) found = { k: 'NUM', n: quantity(number.value), end: number.end };
     }
     found ??= attempt(NAMES, at);
+    // "MON falls below $0.05", "or ME drops": in capitals, before what a price does, a day or a small word is the name of a token.
+    if (found && (found.k === 'FILLER' || found.k === 'DAYS') && /\p{Ll}/u.test(text)) { CAPITALS.lastIndex = at; const named = CAPITALS.exec(text); if (named) found = { k: 'ASSET', symbol: named[1]!, network: null, placed: false, end: at + named[1]!.length }; }
     if (!found) { TICKER.lastIndex = at; const named = TICKER.exec(text); if (named) found = { k: 'ASSET', symbol: (named[1] ?? named[2])!, network: null, placed: false, end: TICKER.lastIndex }; }
     if (!found) { ANY.lastIndex = at; found = { k: 'UNREAD', end: ANY.exec(folded) ? ANY.lastIndex : at + 1 }; }
     if (found.k !== 'FILLER') words.push({ ...found, at } as Word);

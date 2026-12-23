@@ -17,7 +17,7 @@ const sentence = (input: AutomationInput) => conditionSentence(expressionOfInput
 const say = (input: PriceTrigger, message: string): string | null => { const edit = editCondition(input, message, ctx); return !edit ? null : edit.kind === 'EDITED' ? sentence(edit.input) : edit.kind === 'ASK' ? `? ${edit.question.text.split('\n')[0]}` : 'LOOKUP'; };
 
 const ONE = shown('Notify me if ETH falls below $3,000'), THREE = shown('Notify me if ETH falls below $3,000 and BTC falls below $90,000 and SOL is below $100');
-const NESTED = shown('Notify me if (ETH is below $3,000 and BTC is below $90,000) or SOL is below $100'), TIMED = shown('Notify me if ETH does not stay above $4,000 for 2 hours, only on weekdays');
+const NESTED = shown('Notify me if (ETH is below $3,000 and BTC is below $90,000) or SOL is below $100'), TIMED = shown('Notify me if ETH is not above $4,000 for 2 hours, only on weekdays');
 const A = 'the ETH price is below $3,000', B = 'the BTC price is below $90,000', C = 'the SOL price is below $100';
 
 describe('one comparison', () => {
@@ -38,6 +38,16 @@ describe('one comparison', () => {
     expect(often).toMatchObject({ kind: 'EDITED', input: { expression: { ...ONE.expression, checkEveryMinutes: 30 } } });
   });
 });
+describe('a new comparison in place of a denied one', () => {
+  const NOT_ABOVE = shown('Notify me if ETH is not above $4,000');
+  it('replaces it whole: its "not" was about the old one', () => { expect(say(NOT_ABOVE, 'make it below $3,500')).toBe('If the ETH price is below $3,500.'); expect(say(NOT_ABOVE, 'muda para abaixo de $3.500')).toBe('If the ETH price is below $3,500.'); });
+  it('a new number alone keeps it, and one on the same side is asked', () => { expect(say(NOT_ABOVE, 'make it 3,900')).toBe('If not (the ETH price is above $3,900).'); expect(say(NOT_ABOVE, 'make it above $4,500')).toMatch(/^\? Which part should change/); });
+  it('and so is one under a "not" of more than itself', () => {
+    const root = NOT_ABOVE.expression!.root as unknown as { readonly node: object }, held = { ...NOT_ABOVE, expression: { ...NOT_ABOVE.expression!, root: { op: 'NOT', id: 'n', node: { op: 'SUSTAINED', id: 's', minutes: 120, node: root.node } } } } as unknown as PriceTrigger;
+    expect(sentence(held)).toBe('If not (the ETH price is above $4,000 at every check for 2 hours).'); expect(say(held, 'make it below $3,500')).toMatch(/^\? Which part should change/); expect(say(held, 'make it 3,900')).toContain('$3,900 at every check for 2 hours');
+  });
+});
+
 describe('a step, a bare value and everything said beside it', () => {
   it.each([
     ['raise it by $100', 'If the ETH price is below $3,100.'], ['lower it by $200', 'If the ETH price is below $2,800.'], ['aumenta em 100', 'If the ETH price is below $3,100.'], ['reduz em 0,5', 'If the ETH price is below $2,999.50.'],

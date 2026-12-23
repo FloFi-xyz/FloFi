@@ -41,6 +41,10 @@ describe('the browser\'s own portfolio read', () => {
     expect(read.mock.calls[0]![0].wallets).toHaveLength(SNAPSHOT_MAX_WALLETS);
     expect(read.mock.calls[0]![0].wallets[0]).toMatchObject({ address: EVM, origin: 'CONNECTED' });
   });
+  it('meters what a browser that proved nothing may ask, before any read, and never a person whose wallet is proven', async () => {
+    const refused = seams({ allowed: async () => false }); expect(await webPortfolioSnapshot(ask({ evm: EVM }), refused.all)).toEqual({ ok: false, code: 'PORTFOLIO_BUSY' }); expect(refused.read).not.toHaveBeenCalled();
+    const allowed = vi.fn(async () => false), own = seams({ allowed, proven: async () => [{ namespace: 'eip155', address: EVM.toLowerCase() }] }); expect(await webPortfolioSnapshot(ask({ evm: EVM }), own.all)).toMatchObject({ ok: true }); expect(allowed).not.toHaveBeenCalled();
+  });
   it('accepts only its own request shape', () => {
     expect(webPortfolioRequest({ evm: EVM })).toEqual({ evm: EVM, solana: null, bitcoin: null, accessToken: null, settled: false });
     for (const bad of [null, [], 'x', { evm: 1 }, { evm: '' }, { solana: 'x'.repeat(101) }, { settled: 'yes' }, { verified: true }, { accessToken: 5 }]) expect(webPortfolioRequest(bad), JSON.stringify(bad)).toBeNull();

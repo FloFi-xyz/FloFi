@@ -51,7 +51,7 @@ import { copilotLendingOwner, lendingChatPositionsText, lendingComparisonAnswer,
   lendingUnsupportedText, positionsFor, solanaLendingTalk, withoutLendingPromises, type CopilotLendingFacts, type CopilotLendingRead, type LendingLocalTurn,
   type OpenLendingQuestion } from './solana-lending-copilot';
 import { agentMarketView, applyMarketPatch, marketPatchOf } from './market-agent-context';
-import { ambiguousAnswer, marketAnswer, marketLocalTurn, marketUnsupportedText, type CopilotMarketFacts, type CopilotMarketRead, type MarketContext, type MarketTokenRef } from './market-intelligence-chat';
+import { ambiguousAnswer, marketAnswer, marketLocalTurn, marketUnsupportedText, sameToken, type CopilotMarketFacts, type CopilotMarketRead, type MarketContext, type MarketTokenRef } from './market-intelligence-chat';
 import { marketMonitorAmbiguous, marketMonitorAnswer, marketMonitorAskText, marketMonitorSearch, marketMonitorTurn, marketMonitorUnsupportedText, monitorRequestLanguage, searchChains, type MarketMonitorTurn,
   type MonitorPending } from './market-monitoring-chat';
 import { analysedAsk, analysisTurn, portfolioOwner, portfolioOwnerMatches, portfolioAnswer, portfolioRequestLanguage, portfolioUnsupportedText, portfolioWalletRequiredText, threadOfAnalysis } from './portfolio-intelligence-chat';
@@ -943,8 +943,8 @@ export function recordProposal(state: CopilotConversation, env: CopilotEnvironme
   // BUILD-CHAT-LEARNING-002: a Copilot proposal keeps how FloFi read it, so applying it or correcting it later can be evidence about the user's words.
   const readings = learned?.readings.length ? { readings: learned.readings, request: learned.request.slice(0, ADAPTATION_LIMITS.maxRequestText), watched: true } : {};
   // A newer proposal ends FloFi's question about a token's alert or purchase: "make it 20 USDC" and "yes" are said of what is on screen now.
-  // The same for a condition FloFi proposed and nobody created, and for its question about one.
-  return { ...state, ...state.marketMonitor ? { marketMonitor: null } : {}, ...state.conditionAsk ? { conditionAsk: null } : {}, ...state.automation?.created === false && state.automation.input?.kind === 'PRICE_TRIGGER' ? { automation: null } : {},
+  // The same for a condition FloFi proposed or saved, for its question about one, and for a list of yields: its numbers still name markets, and "make it 50" is no longer about it.
+  return { ...withoutLastYields(state), ...state.marketMonitor ? { marketMonitor: null } : {}, ...state.conditionAsk ? { conditionAsk: null } : {}, ...state.automation?.input?.kind === 'PRICE_TRIGGER' ? { automation: null } : {},
     referents: [{ command, sentence: sentence ?? stepSummary(step, 'EN'), step, ...readings }, ...state.referents].slice(0, COPILOT_V2_LIMITS.maxReferents) };
 }
 /** BUILD-CHAT-LEARNING-002: the interpretable fields (networks, pinned tokens, operation) of a step FloFi can author again; none for compositions. */
@@ -1833,7 +1833,7 @@ export function yieldTurn(state: CopilotConversation, text: string, env: Copilot
   const language = !preferredLanguage(state, env) && !messageLanguage(text) ? yieldLanguage(text) ?? chosen : chosen, place = env.surface === 'WEB' ? 'WEB' as const : 'TELEGRAM' as const, held = yieldsNow(state, env);
   /** `list`: the markets this answer numbered. One shown on its own keeps the list the person still sees above it, and becomes what "this market" means. */
   const answered = (text_: string, summary: string, shown: { readonly list?: readonly string[]; readonly one?: string; readonly ask: YieldContext['ask']; readonly scope: YieldContext['scope']; readonly days?: number; readonly key?: string } | null, options: readonly string[] | null = null): TurnStart => {
-    const ids = shown?.list ?? (shown?.one && !held?.ids.includes(shown.one) ? [shown.one] : held?.ids ?? []), key = shown?.key ?? (shown?.list || ids !== held?.ids ? undefined : held.key);
+    const ids = shown?.list ?? (shown?.one && !held?.ids.includes(shown.one) ? [shown.one] : held?.ids ?? []), key = shown?.key ?? ('ours' in intent && intent.ours || !(shown?.list || ids !== held?.ids) ? held?.key : undefined);
     const yields: YieldContext | null = shown ? { ids, ...shown.one ? { focus: shown.one } : {}, ask: shown.ask, scope: shown.scope, ...shown.days ? { days: shown.days } : {}, last: true, ...key ? { key } : {} } : state.yields ?? null;
     // A sentence of FloFi's own is plain text; only an answer with figures is written as Markdown.
     return answeredTurn(state, text, language, reply('ANSWER', text_, { topic: 'MARKET_DATA', ...shown && !options ? { markdown: true as const } : {}, ...options ? { options } : {}, ...shown && yields ? { yields } : {} }),
@@ -2604,7 +2604,9 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
   // BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001 (P02): the conversation's market memory travels with every agent turn (the same `state.market` the
   // deterministic follow-ups read), so the model resolves "the 4th" or "that token" against the list the person saw.
   // BUILD-FLOFI-DEFI-INTELLIGENCE-001: a list of the person's own holdings is theirs, not market data: FloFi resolves "the 2nd" of it itself and no model is told what they hold.
-  const market = agentMarketView(next.market?.portfolio ? { list: [], ask: null, focus: next.market.focus } : next.market);
+  // Nor which of them were researched or compared after it: a token in focus that is one of theirs is left out as the list is.
+  const held = next.market?.portfolio ? next.market : null, theirs = (token: MarketTokenRef) => held!.list.some(item => sameToken(item, token));
+  const market = agentMarketView(held ? { list: [], ask: null, focus: held.focus.filter(token => !theirs(token)) } : next.market);
   return { kind: 'REMOTE', request, turn, agentRequest: { version: COPILOT_AGENT_VERSION, messages: masked(next.transcript, true), context: card, contextKey: key,
     ...forced ? { replyLanguage: forced } : {}, ...awaiting ? { awaiting: true as const } : {}, ...market ? { market } : {} } };
 }

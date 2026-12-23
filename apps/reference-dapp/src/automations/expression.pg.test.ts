@@ -198,6 +198,20 @@ describe('a condition that must hold at every check', () => {
     await check({});
     expect((await occurrences(ruleId)).map(o => o.trigger_key)).toEqual(['price:1', 'price:2']);
   });
+  it('a resume after it fired waits for a new crossing: staying true through the pause is not one', async () => {
+    const { h, check, conditions, service } = start(); conditions.set('eth', '2900');
+    const created = await service.create(OWNER_A, rule(LOW)); await dispatch(h); await check({}); await check({}); expect(await occurrences(created.ruleId)).toHaveLength(1);
+    const paused = await service.setState(OWNER_A, created.ruleId, created.version, 'PAUSE'); await service.setState(OWNER_A, created.ruleId, paused.version, 'RESUME'); await dispatch(h);
+    for (let checks = 0; checks < 4; checks++) await check({}); expect(await occurrences(created.ruleId)).toHaveLength(1); expect(await row(created.ruleId)).toMatchObject({ last_outcome: 'CONDITION_STILL_MET' });
+    await check({ eth: '3100' }); await check({ eth: '2900' }); await check({}); await check({}); expect((await occurrences(created.ruleId)).map(o => o.trigger_key)).toEqual(['price:1', 'price:2']);
+  });
+  it('"unless it held for two hours" proposes nothing until that is known', async () => {
+    const { h, check, conditions, service } = start(); conditions.set('eth', '3100'); conditions.set('rate', '6');
+    const created = await service.create(OWNER_A, rule(all('r', price('eth', 'ETH', 'LT', '3000'), { op: 'NOT', id: 'no', node: held('s', 120, apy('rate', 'GT', '5')) }))); await dispatch(h);
+    await check({ eth: '2900' }); expect(await occurrences(created.ruleId)).toEqual([]); expect(await row(created.ruleId)).toMatchObject({ last_outcome: 'CONDITION_UNKNOWN' });
+    // Seen at 4%, it did not hold: known, and the price is still below.
+    await check({ rate: '4' }); expect(await occurrences(created.ruleId)).toHaveLength(1);
+  });
   it('a pause starts the time again, and nothing is read or proposed while it lasts', async () => {
     const { h, check, conditions, service } = start();
     conditions.set('eth', '2900');

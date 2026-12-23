@@ -18,7 +18,7 @@ import type { Language } from '../i18n/language.ts';
 import { translate } from '../i18n/translate.ts';
 import { resolveAssetReference } from './asset-catalogs.ts';
 import { automationToken, type TokenNetwork } from './automation-token.ts';
-import { checkDraft, draftSentence, holdingChoices, marketLabel, newPredicate, positionChoices, positionStates, searchableAsset, subjectKind, unreadPart, type DraftNode, type DraftPredicate, type DraftPrice, type DraftSubject } from './condition-draft.ts';
+import { checkDraft, draftSentence, holdingChoices, marketLabel, newPredicate, positionChoices, positionMark, positionStates, searchableAsset, subjectKind, unreadPart, type DraftNode, type DraftPredicate, type DraftPrice, type DraftSubject } from './condition-draft.ts';
 import { timed, type TimeItem } from './condition-times.ts';
 import { foldText, wordsOf, type Quantity, type Word } from './condition-words.ts';
 import { percentToBps } from './slippage-policy.ts';
@@ -43,7 +43,7 @@ export type ConditionContext = { readonly language: Language; readonly timezone:
 
 /** Something the words do not say, or say in two ways. */
 export type NeedCode = 'VALUE' | 'READING' | 'USD' | 'CURRENCY' | 'PERCENT' | 'POINTS' | 'UNITS' | 'MISMATCH' | 'DIRECTION' | 'CONFLICT' | 'REFERENCE' | 'DAYS' | 'SUBJECT' | 'METRIC' | 'NETWORK' | 'PROTOCOL' | 'ASSET' | 'TOKEN' | 'DECIMALS'
-  | 'MARKET' | 'MARKET_NONE' | 'MARKET_HERE' | 'MARKETS_UNREAD' | 'POSITION' | 'POSITION_PART' | 'POSITION_NONE' | 'HOLDING' | 'HOLDING_PART' | 'HOLDING_NONE' | 'WALLET' | 'WALLET_UNREAD' | 'LEVEL' | 'EACH' | 'ONE_RESULT' | 'CONNECTIVE' | 'GROUPING' | 'SCOPE' | 'SIDE' | 'HOLD' | 'HOURS' | 'TIMES';
+  | 'MARKET' | 'MARKET_NONE' | 'MARKET_HERE' | 'MARKETS_UNREAD' | 'POSITION' | 'POSITION_PART' | 'POSITION_NONE' | 'HOLDING' | 'HOLDING_PART' | 'HOLDING_NONE' | 'WALLET' | 'WALLET_UNREAD' | 'LEVEL' | 'EACH' | 'ONE_RESULT' | 'CONNECTIVE' | 'GROUPING' | 'SCOPE' | 'SIDE' | 'HOLD' | 'HOURS' | 'TIMES' | 'STAYED' | 'PEG_SIDE';
 export type Choice = { readonly label: string; readonly request: string };
 export type Need = { readonly code: NeedCode; /** The words it is about. */ readonly at: number; readonly end: number; readonly params: readonly string[]; readonly choices?: readonly Choice[];
   /** The answer takes the place of these words, instead of following them. */ readonly replace?: true };
@@ -349,6 +349,10 @@ class Reader {
       const said = this.language === 'PT' ? ['entre', 'e'] : ['between', 'and'], price = [pair.a, pair.b].map(n => this.spelled(n.readings[0] ?? '', 'USD'));
       return this.need('HOURS', [pair], [this.quote([pair])], [[pair.hours.from, pair.hours.to], price].map(([a, b]) => ({ label: `${a} – ${b}`, request: rewritten(this.text, [[pair.at, pair.end, `${said[0]} ${a} ${said[1]} ${b}`]]) })));
     }
+    // "Does not stay above X for two hours": below it for two hours, or not above it for all of them? The first is a long fall, the second is any dip.
+    const stay = of(given, 'STAY')[0], hold = holds[0];
+    if (stay && hold && nots[0] && nots[0].at < stay.at) { const said = this.language === 'PT' ? 'nao esta' : 'is not', whole: readonly [number, number, string] = [nots[0].at, stay.end, said];
+      return this.need('STAYED', given, [this.quote(given)], [{ label: translate(this.language, 'The whole time'), request: rewritten(this.text, [whole]) }, { label: translate(this.language, 'As soon as it stops'), request: rewritten(this.text, [whole, [hold.at, hold.end, '']]) }]); }
     const about = this.subjectOf(body), core = body.some(w => w.k !== 'NOT') ? this.compare(about, given) : null;
     const said = core && has(body, 'NOT') ? this.denied(core) : core, timed = said && holds[0] ? this.held(said, holds[0]) : said;
     if (!core && (holds[0] || body.length) && !strange.length && !this.needs.length && !this.odd.length) return this.strange('UNREAD', given);
@@ -541,6 +545,9 @@ class Reader {
     const assets = of(words, 'ASSET'), asset = assets[0]?.symbol.toUpperCase(), numbers = numbersOf(words).filter(w => !(w.n.value === '1' && w.n.unit === 'USD')), cmps = of(words, 'CMP'), cmp = cmps[0], stable = asset === 'USDC' || asset === 'USDT';
     if (assets.length !== 1 || !stable) return assets.length ? this.strange('NOREAD', given) : this.need('SUBJECT', given, [this.quote(given)]);
     if (cmps.length > 1 || numbers.length > 1 || has(words, 'RANGE', 'SPAN')) return this.strange('UNREAD', given);
+    // "Falls 1% from its peg" names a side. What FloFi compares is how far the price is from $1, whichever side it is on.
+    const moved = of(words, 'MOVE')[0];
+    if (moved) return this.need('PEG_SIDE', given, [this.quote(given)], [{ label: translate(this.language, 'Both ways'), request: rewritten(this.text, [[moved.at, moved.end, this.language === 'PT' ? 'ficar' : 'moves']]) }]);
     if (!numbers[0]) { this.need('PERCENT', given, [this.quote(given), this.quote(given), '']); return this.predicate('PEG_DEVIATION', { asset }, { comparison: 'GTE', value: '' }); }
     return this.predicate('PEG_DEVIATION', { asset }, { comparison: cmp?.comparison ?? 'GTE', value: this.amount('PEG_DEVIATION', numbers[0].n, numbers[0], given) });
   }
@@ -669,15 +676,15 @@ class Reader {
     if (protocols.length > 1 || networks.length > 1 || has(words, 'ADDRESS', 'MARKET')) return this.strange('UNREAD', given);
     const snapshot = this.wallet(given);
     if (!snapshot) return this.level(metric, null, plain, given);
-    const all = this.ctx.owners.flatMap(owner => positionChoices(snapshot, owner)).filter(choice => positionStates(choice, metric)), wanted = protocols[0]?.name.split(' ') ?? [], pick = of(words, 'PICK')[0];
+    const all = this.ctx.owners.flatMap(owner => positionChoices(snapshot, owner)).filter(choice => positionStates(choice, metric)), wanted = protocols[0]?.name.split(' ') ?? [], pick = of(words, 'PICK').at(-1)?.mark;
     const found = all.filter(choice => wanted.every(part => plainWords(choice.subject.protocol).split(/\s+/).includes(part)) && (!networks[0] || choice.subject.network === networks[0].network) && assets.every(symbol => choice.assets.some(held => held.toLowerCase() === symbol)));
-    const one = pick ? found[pick.index - 1] : found.length === 1 ? found[0]! : undefined, gaps = this.ctx.owners.map(owner => unreadPart(snapshot, owner, 'POSITIONS'));
+    const one = pick ? found.find(choice => positionMark(choice.subject) === pick) : found.length === 1 ? found[0]! : undefined, gaps = this.ctx.owners.map(owner => unreadPart(snapshot, owner, 'POSITIONS'));
     // One position in what was read is not the only one the person has when a part was not.
     const partly = one && !pick && !(protocols[0] && networks[0]) && gaps.some(gap => gap.temporary && gap.networks.some(name => !networks[0] || name === networks[0].network));
     if (one && !partly) return this.level(metric, one.subject, plain, given);
     if (!found.length) this.need(this.ctx.owners.some(owner => unreadPart(snapshot, owner, 'POSITIONS').networks.some(name => !networks[0] || name === networks[0].network)) ? 'WALLET_UNREAD' : 'POSITION_NONE', given, [this.quote(given)]);
     else { const [, end] = spanOf(given);
-      this.need(partly ? 'POSITION_PART' : 'POSITION', given, [this.quote(given)], found.slice(0, 6).map((choice, i) => ({ label: `${choice.subject.protocol} · ${networkIdentity(choice.subject.network)?.name ?? choice.subject.network} · ${choice.assets.join(', ')}`, request: rewritten(this.text, [[end, end, ` [pick:${i + 1}]`]]) }))); }
+      this.need(partly ? 'POSITION_PART' : 'POSITION', given, [this.quote(given)], found.slice(0, 6).map(choice => ({ label: `${choice.subject.protocol} · ${networkIdentity(choice.subject.network)?.name ?? choice.subject.network} · ${choice.assets.join(', ')}`, request: rewritten(this.text, [[end, end, ` [pick:${positionMark(choice.subject)}]`]]) }))); }
     return this.level(metric, null, plain, given);
   }
 }
@@ -751,7 +758,9 @@ function joints(words: readonly Word[]): Joint[] {
     if ((w.k === 'AND' || w.k === 'OR' || w.k === 'COMMA') && best && words[i - 1]?.k === 'NETWORK' && words[i + 1]?.k === 'NETWORK') continue;
     // "Notify me when A if B" and "A. If B": two conditions, and nothing says how they go together.
     const again = w.k === 'IF' && i > 0 && compared(words.slice(0, i)) && compared(words.slice(i + 1));
-    if (!JOINS.has(w.k) && !again) continue;
+    // "On weekdays if A or B": days said before the "if" are about all that follows it.
+    const ahead = w.k === 'IF' && has(words.slice(0, i), 'WHEN') && words.slice(0, i).every(isScope);
+    if (!JOINS.has(w.k) && !again && !ahead) continue;
     let to = i;
     while (to < words.length && (JOINS.has(words[to]!.k) || ['IF', 'THEN'].includes(words[to]!.k))) to++;
     if (!words[to]) break;
@@ -931,7 +940,7 @@ const NEED_TEXT: Readonly<Record<NeedCode, string>> = Object.freeze({
   VALUE: 'the number for “{0}”', READING: 'which number {0} is', USD: 'whether {0} is in US dollars', CURRENCY: 'the amount in US dollars in place of {0}',
   PERCENT: 'the percentage for “{1}”', POINTS: 'whether {0} means percentage points', UNITS: 'whether {0} counts {2} or US dollars', MISMATCH: 'a number in the right unit for “{1}”, not {0}',
   DIRECTION: 'whether “{0}” means above or below that value', CONFLICT: 'the direction of “{0}”, which says two opposite things', REFERENCE: 'the US dollar price that “{0}” is measured from',
-  LEVEL: 'the level in “{0}”, for example “{1}”', EACH: 'each comparison whole, for example “ETH below $3,000 and BTC below $90,000”', ONE_RESULT: 'one result at a time: one alert, or one trade',
+  STAYED: 'whether “{0}” means the whole time, or as soon as it stops', PEG_SIDE: 'whether “{0}” counts both ways: FloFi watches the distance from $1, up or down', LEVEL: 'the level in “{0}”, for example “{1}”', EACH: 'each comparison whole, for example “ETH below $3,000 and BTC below $90,000”', ONE_RESULT: 'one result at a time: one alert, or one trade',
   DAYS: 'over how many days “{0}” is measured', SUBJECT: 'what “{0}” is about: an asset, a market, or something in your wallet', METRIC: 'whether “{0}” is about the APY or the TVL', NETWORK: 'the network of “{0}”',
   PROTOCOL: 'the protocol of “{0}”, for example Aave', ASSET: 'the asset of “{0}”', TOKEN: 'the address and the network of {0}', DECIMALS: 'another token, because FloFi could not read {0} on its network',
   MARKET: 'which {0} market of {1} on {2} you mean', MARKET_NONE: 'another market, because FloFi finds no {0} market of {1} on {2}', MARKET_HERE: 'another market, because this chat only has Aave, Kamino Lend and Jupiter Lend. For {0} of {1} on {2}, use the Automations page', MARKETS_UNREAD: 'this again in a moment, because FloFi could not read the markets of {2} now',
@@ -957,7 +966,7 @@ export function conditionQuestion(reading: ConditionReading, ctx: ConditionConte
   if (needs.length) lines.push(t(needs.length === 1 ? 'FloFi still needs one thing:' : 'FloFi still needs:'), ...needs.map(item => `• ${t(NEED_TEXT[item.code], ...item.params.length ? item.params : [quote(item.at, item.end)])}.`));
   // The one thing asked most: a price without a currency. One press answers it for every number.
   const dollars = needs.length && needs.every(item => item.code === 'USD') ? units(reading.request, needs) : null;
-  const choices = chosen?.choices ?? (dollars ? [{ label: t('In US dollars'), request: dollars.request }] : []), named = chosen && chosen.code !== 'CONNECTIVE' && !['NETWORK', 'READING', 'HOLDING_PART', 'HOURS', 'TIMES'].includes(chosen.code), options = named ? choices.map((_, i) => String(i + 1)) : choices.map(choice => choice.label);
+  const choices = chosen?.choices ?? (dollars ? [{ label: t('In US dollars'), request: dollars.request }] : []), named = chosen && chosen.code !== 'CONNECTIVE' && !['NETWORK', 'READING', 'HOLDING_PART', 'HOURS', 'TIMES', 'STAYED', 'PEG_SIDE'].includes(chosen.code), options = named ? choices.map((_, i) => String(i + 1)) : choices.map(choice => choice.label);
   if (named) lines.push(...choices.map((choice, i) => `${i + 1}. ${choice.label}`));
   const drop = !needs.length && reading.root && !reading.odd.some(item => item.fixed) ? reading.odd.map(item => [item.at, item.end] as const) : [];
   return { text: lines.join('\n'), options: drop.length ? [t(LEAVE_OUT)] : options, choices: choices.map((choice, i) => ({ label: options[i]!, request: choice.request })), drop };

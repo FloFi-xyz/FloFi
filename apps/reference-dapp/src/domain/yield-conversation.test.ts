@@ -119,6 +119,27 @@ describe('what a number means next', () => {
   });
 });
 
+describe('an amount is not a place, and "it" is what was just shown', () => {
+  it.each(['deposit 5 USDC', 'deposit 10 USDC', 'invest 2 USDC', 'aplica 5 USDC', 'coloca 3 USDT', 'deposit 5', 'put $5'])('"%s" after a list names no market of it', async text => {
+    const { s, say } = chat(); await say('where can I earn on USDC?'); expect(asksYields(s.state, text, s.env())).toBe(false); s.state = { ...s.state, yields: { ...s.state.yields!, last: undefined as never } }; expect(asksYields(s.state, text, s.env())).toBe(false);
+  });
+  it.each([['deposit 5 USDC in the 2nd', '5'], ['deposit 5 USDC in 2', '5'], ['aplica 5 USDC no segundo', '5'], ['quero o 2', null]])('"%s" does', async (text, amount) => {
+    const { say } = chat(); await say('where can I earn on USDC?'); const reply = (await say(text))!; expect(JSON.stringify(reply.command ?? reply.text)).toMatch(/kamino|Kamino/); if (amount) expect(reply.command).toMatchObject({ input: { amount } });
+  });
+  it('a bare number means a market only right after the list', async () => {
+    const { s, say } = chat(); await say('where can I earn on USDC?'); for (const text of ['use 5', 'quero 5']) expect(asksYields(s.state, text, s.env()), text).toBe(true);
+    s.state = { ...s.state, yields: { ids: s.state.yields!.ids, ask: 'DISCOVER', scope: {} } }; for (const text of ['use 5', 'quero 5', 'make it 5', 'make it 50']) expect(asksYields(s.state, text, s.env()), text).toBe(false);
+  });
+  it('once something else was answered, "it" is not the market shown before', async () => {
+    const { s, say } = chat(); await say('where can I earn on USDC on Base?'); expect(asksYields(s.state, 'put 10 USDC in it', s.env())).toBe(true);
+    s.state = { ...s.state, yields: { ids: s.state.yields!.ids, focus: s.state.yields!.ids[0]!, ask: 'INSPECT', scope: {} } }; for (const text of ['put 10 USDC in it', 'coloca 10 USDC nele', 'tell me more about it', 'show me its history']) expect(asksYields(s.state, text, s.env()), text).toBe(false);
+  });
+  it('a deposit from the list is corrected as any proposal is: the list no longer answers for its amount', async () => {
+    const { s, say } = chat(); await say('where can I earn on USDC?'); expect((await say('deposit 100 USDC in the 2nd'))!.kind).toBe('PROPOSAL'); expect(s.state.yields).toMatchObject({ ids: expect.any(Array) }); expect(s.state.yields!.last).toBeUndefined();
+    for (const text of ['make it 50', 'make it 20 USDC', 'make it 5', 'muda para 5']) expect(asksYields(s.state, text, s.env()), text).toBe(false); expect(asksYields(s.state, 'deposit 50 USDC in the 3rd', s.env())).toBe(true);
+  });
+});
+
 describe('the person\'s own assets', () => {
   it('are compared here, from the snapshot the page reads, and leave nothing in the conversation', async () => {
     const { s, say } = chat(), reply = (await say('where can my tokens earn?'))!; expect(reply.text).toContain('$150.00 idle'); expect(reply.text).toContain('about \\+$4.12 a year'); expect(reply.text).toContain('needs a bridge'); expect(reply.text).toContain('before costs'); expect(reply.text).not.toMatch(CHOSEN);
@@ -136,6 +157,14 @@ describe('the person\'s own assets', () => {
     expect(kept(s)).not.toMatch(/aave-v3:|solana-lending:|defillama:/); const start = startTurn(s.state, 'and what is an oracle for?', { ...s.env(), agent: true }); if (start.kind !== 'REMOTE') throw new Error('expected the model'); for (const request of [start.request, start.agentRequest]) expect(JSON.stringify(request)).not.toMatch(/aave-v3:|solana-lending:|defillama:/);
     // A public list after it is public again.
     await say('where can I earn on USDC on Base?'); expect(kept(s)).toContain('aave-v3:base:USDC');
+  });
+  it('nor a question about another part of it: "and on Solana?" after one of their markets names an asset they never wrote', async () => {
+    for (const [first, next] of [['tell me about the 1st', 'and on Solana?'], ['show me the history of the 1st', 'and on Ethereum?']] as const) {
+      const { s, say } = chat({ provider: true }); await say('where can my tokens earn?'); await say(first); const reply = (await say(next))!; expect(reply.text, next).toContain('Where USDC can earn'); expect(reply.yields?.key, next).toBeDefined();
+      expect(withRecall(reply, s.state).recall, next).toBe(YIELD_RECALL.HOLDINGS_MARKET); expect(kept(s)).not.toMatch(/USDC|aave-v3:|solana-lending:/);
+    }
+    // Named by the person, it is a public question again.
+    const { say } = chat(); await say('where can my tokens earn?'); await say('tell me about the 1st'); expect((await say('where can I earn on USDC on Solana?'))!.yields?.key).toBeUndefined();
   });
   it('the list belongs to whose it was: after another account signs in, its numbers mean nothing', async () => {
     const { s, say } = chat(); await say('where can my tokens earn?'); expect(s.state.yields!.key).toBeDefined(); expect((await say('tell me about the 1st'))!.text).toContain('Aave V3'); await say('where can my tokens earn?');

@@ -8,8 +8,10 @@
  * position of a wallet: those are left out and named (`choose`), for the person to choose from their own.
  *
  * Anyone can write such a link, and the person who opens it cannot tell. So it holds only what FloFi's chat writes: no limit or slippage above the usual one, no text that hides or reorders
- * itself, no token under the symbol of another one, and no name given to a market by whoever wrote the link. The form says that a link filled it in, never who wrote it.
+ * itself, no token under the symbol of another one, and no name given to a market by whoever wrote the link. A token whose symbol no official list confirms opens by its address alone. The form
+ * says that a link filled it in, never who wrote it.
  */
+import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import { validateAutomationInput, type AutomationInput } from '../automations/definition.ts';
 import { METRICS, type ConditionNode, type Metric } from '../automations/expression.ts';
 import { validTimeZone } from '../automations/schedule.ts';
@@ -36,18 +38,27 @@ const leaves = (node: DraftNode): readonly DraftPredicate[] => node.op === 'IS' 
 
 /** Control, invisible and text-direction characters: what is shown would not be what is written. */
 const plainText = (text: unknown): boolean => typeof text === 'string' && !/[\p{C}\p{Zl}\p{Zp}]/u.test(text);
-/** A token that uses the symbol its network's official catalog gives to another address. */
-function imitates({ network, mint, symbol }: Pick<MarketToken, 'network' | 'mint' | 'symbol'>): boolean {
-  if (!symbol) return false;
+type Named = Pick<MarketToken, 'network' | 'mint' | 'symbol'>;
+/** The address an official list of the network gives this symbol, or null when none is loaded or none has it. */
+function officialAddress({ network, symbol }: Named): string | null {
+  if (!symbol) return null;
+  if (network === 'solana') return Object.values(SOLANA_MAINNET_TOKENS).find(token => token.symbol.toUpperCase() === symbol.toUpperCase())?.mint ?? null;
   const listed = resolveAssetReference(networkIdentity(network)?.chain ?? '', symbol);
-  return listed.kind === 'FOUND' && (network === 'solana' ? listed.asset.address !== mint : listed.asset.address?.toLowerCase() !== mint.toLowerCase());
+  return listed.kind === 'FOUND' ? listed.asset.address?.toLowerCase() ?? null : null;
 }
+const addressOf = (token: Named) => token.network === 'solana' ? token.mint : token.mint.toLowerCase();
+/** A token that uses the symbol an official list gives to another address. */
+const imitates = (token: Named): boolean => { const official = officialAddress(token); return official !== null && official !== addressOf(token); };
+/** The token by its address, with its symbol only when an official list says it is the token's own: anyone can write a symbol in a link, and a person reads it first. */
+const byAddress = <T extends MarketToken>(token: T): T => token.symbol === null || officialAddress(token) === addressOf(token) ? token : { ...token, symbol: null };
 const honest = (token: MarketToken): boolean => (token.symbol === null || plainText(token.symbol)) && !imitates(token);
 const tokensOf = (p: DraftPredicate): readonly MarketToken[] => [p.subject, p.right].flatMap(side => side && 'token' in side && side.token ? [side.token] : []);
 /** The trade as the chat writes one: the usual slippage at most, no wallet address, and a token that is what its symbol says. */
 const usual = (action: HandoffAction | null): boolean => !action || action.slippageBps <= DEFAULT_SLIPPAGE_BPS && (action.asset === 'TOKEN' ? honest(action.token) : action.recipient === undefined && action.bitcoinSource === undefined);
-/** A market by its id alone. The name beside it in a link is whoever wrote it, so the form looks the market up again. */
-const unlabelled = <T>(side: T): T => { if (!side || typeof side !== 'object' || !('kind' in side) || side.kind !== 'MARKET' || !('label' in side)) return side; const { label: _label, ...rest } = side; void _label; return rest as T; };
+/** The trade, its token by address. */
+const plainAction = <T extends HandoffAction | null>(action: T): T => action?.asset === 'TOKEN' ? { ...action, token: byAddress(action.token) } : action;
+/** A market by its id alone, and a token by its address. The name beside either in a link is from whoever wrote it, so the form looks the market up again. */
+const unlabelled = <T>(side: T): T => { if (side && typeof side === 'object' && 'token' in side && side.token) return { ...side, token: byAddress(side.token as MarketToken) }; if (!side || typeof side !== 'object' || !('kind' in side) || side.kind !== 'MARKET' || !('label' in side)) return side; const { label: _label, ...rest } = side; void _label; return rest as T; };
 const unnamed = <T extends DraftNode>(node: T): T => (node.op === 'IS' ? { ...node, subject: unlabelled(node.subject), right: unlabelled(node.right) } : node.op === 'NOT' || node.op === 'SUSTAINED' ? { ...node, node: unnamed(node.node) } : node.op === 'AND' || node.op === 'OR' ? { ...node, nodes: node.nodes.map(unnamed) } : node) as T;
 
 type Unfinished = { readonly name: string; readonly timezone: string; readonly checkEveryMinutes: number; readonly root: DraftNode; readonly action?: HandoffAction | null };
@@ -117,14 +128,14 @@ export function readAutomationHandoff(fragment: string): AutomationHandoff | nul
     // One spelling: a link with anything besides what this writes is not opened.
     if (encode(value) !== body) return null;
     if (closed(value, ['v', 'input'])) {
-      const input = value.input as AutomationInput;
-      if (value.v !== 1 || !validateAutomationInput(input, Date.now()).ok) return null;
-      const action = 'action' in input ? input.action : null;
+      const given = value.input as AutomationInput;
+      if (value.v !== 1 || !validateAutomationInput(given, Date.now()).ok) return null;
+      const action = 'action' in given ? given.action : null, input = action?.kind === 'ROUTE' ? { ...given, action: plainAction(action) } as AutomationInput : given;
       if (action && action.kind !== 'ROUTE' || !usual(action) || !plainText(input.name) || input.expiresAt !== null) return null;
       if ('limits' in input && !(input.limits.maxAmountPerExecution === (action?.amount ?? null) && input.limits.maxAmountPerPeriod === null && input.limits.maxOccurrencesPerPeriod === null && input.limits.cooldownMinutes === 0 && input.limits.maxSlippageBps === null)) return null;
-      if (input.kind === 'DAILY_WATCH') return 'tokens' in input.watch && !input.watch.tokens.every(honest) ? null : { input, complete: true };
+      if (input.kind === 'DAILY_WATCH') return !('tokens' in input.watch) ? { input, complete: true } : input.watch.tokens.every(honest) ? { input: { ...input, watch: { ...input.watch, tokens: input.watch.tokens.map(byAddress) } } as AutomationInput, complete: true } : null;
       if (input.kind !== 'PRICE_TRIGGER') return { input, complete: true };
-      if (!input.expression) return input.condition.asset === 'TOKEN' && !honest(input.condition.token) ? null : { input, complete: true };
+      if (!input.expression) return input.condition.asset !== 'TOKEN' ? { input, complete: true } : honest(input.condition.token) ? { input: { ...input, condition: { ...input.condition, token: byAddress(input.condition.token) } }, complete: true } : null;
       const parts = leaves(draftOf(input.expression.root));
       if (parts.some(p => PRIVATE.has(subjectKind(p.metric)) || !tokensOf(p).every(honest))) return null;
       return { input: { ...input, expression: { ...input.expression, root: bare(input.expression.root) } }, complete: true };
@@ -137,7 +148,7 @@ export function readAutomationHandoff(fragment: string): AutomationHandoff | nul
     const checked = checkDraft(probe, every, value.timezone, 0), action = value.action as HandoffAction | null;
     if (!checked.ok || action && (action.kind !== 'ROUTE' || action.asset !== 'TOKEN' && ('recipient' in action || 'bitcoinSource' in action))
       || !validateAutomationInput({ version: 1, kind: 'PRICE_TRIGGER', name: value.name, timezone: value.timezone, expression: checked.expression, action, limits, expiresAt: null }, Date.now()).ok) return null;
-    return { complete: false, name: value.name as string, timezone: value.timezone, checkEveryMinutes: every, root: unnamed(root), action };
+    return { complete: false, name: value.name as string, timezone: value.timezone, checkEveryMinutes: every, root: unnamed(root), action: plainAction(action) };
   } catch { return null; }
 }
 /** Whether a page FloFi links to is one of these, spelled exactly as FloFi spells it. */

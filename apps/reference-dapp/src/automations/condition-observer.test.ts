@@ -215,6 +215,9 @@ describe('the owner\'s own wallet', () => {
     expect(await ask({ metric: 'POSITION_USD', subject: uni('n:1') }, having({ rows: [pool('n:1', 'LIQUIDITY', '50.00'), pool('n:1', 'LIQUIDITY', null)] }))).toBe('NO_PRICE');
   });
   it('a missing position is unknown, never zero; several and none named is not a choice FloFi makes', async () => {
+    // Part of a lending account was not read: what is left of it is not its value, nor the rate of the only deposit still listed.
+    const account = { ...aave, positionId: 'eip155:8453:Aave V3' }, partly = { rows: [supplied], ...covered([net('base')], [scan('Aave V3', 'PARTIAL', { debtUnknown: true })]) };
+    expect(await Promise.all(['POSITION_USD', 'POSITION_APY'].map(metric => ask({ metric, subject: account }, having(partly))))).toEqual(['POSITIONS_UNAVAILABLE', 'POSITIONS_UNAVAILABLE']);
     expect(await ask({ metric: 'POSITION_USD', subject: { ...aave, positionId: 'other' } })).toBe('POSITION_NOT_FOUND');
     expect(await ask({ metric: 'HEALTH_FACTOR', subject: aave }, having({ risk: [], rows: [] }))).toBe('POSITION_NOT_FOUND');
     // It owes, and its risk was not stated: that is not a position without a debt.

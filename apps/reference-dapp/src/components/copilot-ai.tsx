@@ -784,7 +784,8 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     },
     recall: (messages: readonly ChatMessage[]) => {
       const patch = marketPatchOf(messages.findLast(message => message.marketMemory !== undefined)?.marketMemory);
-      const card = openAutomationCard(messages);
+      // The card stays on the page; once the plan changed after it, "make it 200" is about the plan and not about the alert.
+      const cardAt = messages.findLastIndex(message => message.automationCard !== undefined), card = messages.slice(cardAt + 1).some(message => message.plan || message.steps?.length) ? null : openAutomationCard(messages);
       const boundary = messages.findLastIndex(message => message.role !== 'you' && (message.text === DRAFT_DISMISSED.EN || message.text === DRAFT_DISMISSED.PT));
       const transcript = bounded(messages.slice(boundary + 1).slice(-24).flatMap((message): import('../domain/copilot-conversation').TranscriptEntry[] => {
         if (message.role === 'you') return [{ role: 'user', text: message.text, agent: true }];

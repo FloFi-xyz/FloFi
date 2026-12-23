@@ -97,6 +97,13 @@ describe('a change to the proposal on screen', () => {
     const later = session(); later.state = JSON.parse(JSON.stringify(s.state)) as typeof s.state;
     expect(sentence(later.say('make BTC 85k'))).toBe('If the ETH price is below $3,000 and the BTC price is below $85,000.');
   });
+  it('is called by what it watches after the change', () => {
+    const s = session(); expect(s.say('Notify me if ETH falls below $3,000 and BTC below $90,000')!.automation!.name).toBe('Alert: ETH, BTC'); expect(s.say('remove ETH')!.automation!.name).toBe('Alert: BTC'); expect(s.say('add SOL below $100')!.text).toBeTruthy();
+    const pt = session(); pt.say('Me avise se o ETH cair abaixo de $3.000 ou o BTC abaixo de $90.000'); expect(pt.say('make BTC 85k')!.automation!.name).toBe('Alerta: ETH, BTC');
+  });
+  it('a workflow step prepared after it, saved or not, is what "make it 200" is about', () => {
+    for (const saved of [false, true]) { const s = session(); s.say('Notify me when ETH falls below $3,000'); if (saved) s.state = automationCreated(s.state); expect(s.say('swap 100 USDC for ETH on Base')).toBeNull(); expect(s.pending).not.toBeNull(); expect(s.state.automation ?? null).toBeNull(); expect(() => s.say('make it 200')).toThrow(/unexpected model call/); }
+  });
   it('a dismissed proposal is no longer changed, and a saved one says where it is edited', () => {
     const s = session(); s.say(first); s.state = automationDismissed(s.state);
     expect(() => s.say('make ETH 2,800')).toThrow(/unexpected model call/);
@@ -148,6 +155,15 @@ describe('what names something is looked up by the surface', () => {
     const s = session({ conditionReader: (read: ConditionRead) => ({ markets: [], ...read.portfolio ? { portfolio: { ok: true as const, snapshot: wallet } } : {} }), portfolioReader: () => ({ ok: false, code: 'UNUSED' }) as never });
     const asked = s.say('Notify me if my health factor falls below 1.5')!; expect(asked.automation).toBeUndefined(); expect(asked.text).toContain('because FloFi could not read all of your positions now');
     expect(s.say('1')!.automation).toMatchObject({ expression: { root: { metric: 'HEALTH_FACTOR', subject: { network: 'base' } } } });
+  });
+  it('the position chosen is that position, whatever a later read lists: another one is never taken for its number', () => {
+    const { protocols, risk } = fixtureInput(), at = (networks: readonly string[]) => fixtureSnapshot({ rows: networks.map(network => fixtureRow({ network, kind: 'SUPPLIED', symbol: 'USDC', address: FIXTURE_USDC, units: '1000000000', usd: '1', group: 'USDC', protocol: 'Aave V3', positionId: `${network}:Aave V3`, discovery: 'POSITION' })),
+      protocols: networks.map(network => ({ ...protocols[0]!, network })), risk: networks.map(network => ({ ...risk[0]!, network, positionId: `${network}:Aave V3` })) } as never);
+    let read = at(['ethereum', 'base', 'arbitrum-one']); const s = session({ conditionReader: (asked: ConditionRead) => ({ markets: [], ...asked.portfolio ? { portfolio: { ok: true as const, snapshot: read } } : {} }), portfolioReader: () => ({ ok: false, code: 'UNUSED' }) as never });
+    const asked = s.say('Notify me if my health factor falls below 1.5')!; expect(asked.options).toEqual(['1', '2', '3']); expect(asked.text).toMatch(/2\. Aave V3 · Base/);
+    // Ethereum is not in the next read: the second row is Arbitrum now, and Base is what was chosen.
+    read = at(['base', 'arbitrum-one']); expect(s.say('2')!.automation).toMatchObject({ expression: { root: { subject: { network: 'base' } } } });
+    const gone = session({ conditionReader: (wanted: ConditionRead) => ({ markets: [], ...wanted.portfolio ? { portfolio: { ok: true as const, snapshot: read } } : {} }), portfolioReader: () => ({ ok: false, code: 'UNUSED' }) as never }); read = at(['ethereum', 'base']); gone.say('Notify me if my health factor falls below 1.5'); read = at(['base', 'arbitrum-one']); expect(gone.say('1')!.automation).toBeUndefined();
   });
   it('one that is not there is said; a surface without wallets opens the form', () => {
     const s = session({ conditionReader: own, portfolioReader: () => ({ ok: false, code: 'UNUSED' }) as never });

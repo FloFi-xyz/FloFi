@@ -10,7 +10,7 @@ import type { AutomationInput } from '../automations/definition.ts';
 import { nodesOf } from '../automations/expression.ts';
 import type { Language } from '../i18n/language.ts';
 import { translate } from '../i18n/translate.ts';
-import { authorCondition, parseAutomationDraft, type AutomationDraft, type AutomationGrounding } from './copilot-automation.ts';
+import { authorCondition, parseAutomationDraft, renamed, type AutomationDraft, type AutomationGrounding } from './copilot-automation.ts';
 import { answeredRequest, conditionSentence, conditionWords, intervalOf, readCondition, type Choice, type ConditionContext, type ConditionLookup, type Need } from './condition-authoring.ts';
 import { editCondition, expressionOfInput } from './condition-edit.ts';
 import { automationHandoffPath } from './automation-link.ts';
@@ -95,7 +95,7 @@ export function conditionEdited(text: string, shown: AutomationInput, ctx: Condi
   if (shown.kind !== 'PRICE_TRIGGER') return null;
   const action = shown.action?.kind === 'ROUTE' ? shown.action : null, edit = editCondition(shown, text, ctx, action ? action.network.startsWith('solana') ? 'solana' : 'eip155' : undefined, latest);
   if (!edit) return null;
-  if (edit.kind === 'EDITED') return { kind: 'PROPOSAL', input: edit.input, updated: true };
+  if (edit.kind === 'EDITED') return { kind: 'PROPOSAL', input: renamed(shown, edit.input, ctx.language), updated: true };
   if (edit.kind === 'LOOKUP') return { kind: 'READ', lookup: edit.lookup };
   if (asked >= MAX_CONDITION_QUESTIONS) { const path = automationHandoffPath({ input: shown }); return { kind: 'FORM', path: path ?? FORM, text: translate(ctx.language, 'Change this on the Automations page.') }; }
   return { kind: 'ASK', text: edit.question.text, options: edit.question.options, pending: { ...NONE, request: edit.request, needs: edit.needs, choices: edit.question.choices, drop: [], asked: asked + 1, edit: true } };

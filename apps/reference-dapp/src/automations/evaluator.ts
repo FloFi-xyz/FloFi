@@ -33,7 +33,7 @@ import type { AutomationLogger } from './log.ts';
 import { observationFresh, type PriceObservation, type PriceResult, type PriceSource } from './price-source.ts';
 import { tokenObservationFresh, type TokenObservation, type TokenPriceResult, type TokenPriceSource } from './market-source.ts';
 import { dueAt, latestSlotAtOrBefore, nextPriceCheck, periodStart, type Schedule } from './schedule.ts';
-import { evaluateExpression, expressionEvidence, hasSustained, parseExpression, predicatesOf, sustainedClocks, sustainedUnproven, sustainState, type ConditionObserver, type Expression, type Predicate, type Reading } from './expression.ts';
+import { evaluateExpression, expressionEvidence, hasSustained, parseExpression, predicatesOf, sustainedBefore, sustainedClocks, sustainedFresh, sustainedUnproven, sustainState, type ConditionObserver, type Expression, type Predicate, type Reading } from './expression.ts';
 import type { Attention, AutomationStore, EvaluationCommit, EvaluationReads, EvaluationResult, NewEvaluation, NewOccurrence, Owner, RuleRecord } from './store.ts';
 import { marketTokenKey, stepMet, stepTrigger, validTriggerState, INITIAL_TRIGGER_STATE, type TriggerState } from './trigger.ts';
 
@@ -186,9 +186,9 @@ async function expressed(deps: EvaluatorDeps, rule: RuleRecord, reads: Evaluatio
   const { expression, readings } = conditions, { clocks: stored, ...prior }: TriggerState = validTriggerState(rule.triggerState) ? rule.triggerState : INITIAL_TRIGGER_STATE;
   // A rule that already decided something but has no clock of this version (its owner renamed or rebound it) was not seen false: its sustained parts are unknown until
   // they complete, so a change that is not about the condition never makes a crossing, however many checks in between could not read it. A rule about to arm starts
-  // watching now.
+  // watching now, except a part whose time was complete before a pause or an edit: that one is not a new crossing until it is seen false.
   const evaluation = evaluateExpression(expression, readings, { now: now.getTime(), timezone: rule.timezone, clocks: sustainedClocks(stored, rule.version),
-    unproven: sustainedUnproven(stored, rule.version, prior.armed !== null) });
+    unproven: sustainedUnproven(stored, rule.version, prior.armed !== null || sustainedBefore(stored, expression)), ...(ids => ids ? { fresh: ids } : {})(sustainedFresh(stored, rule.version)) });
   const evidence = expressionEvidence(expression, evaluation, readings, now), detail = { nodes: evaluation.nodes };
   const step = stepMet(evaluation.truth === 'UNKNOWN' ? null : evaluation.truth === 'TRUE', prior, now.getTime(), rule.definition.limits.cooldownMinutes * 60_000);
   // A crossing whose swap cannot be prepared from the official catalog now is not used: the trigger state stays, and only the clocks move on.

@@ -103,7 +103,17 @@ describe('sustained conditions', () => {
     // The same silence through unread checks.
     expect(run([[0, 'TRUE'], [15, 'UNKNOWN'], [30, 'UNKNOWN'], [45, 'TRUE'], [60, 'TRUE'], [75, 'TRUE']])).toEqual(['FALSE', 'UNKNOWN', 'UNKNOWN', 'UNKNOWN', 'UNKNOWN', 'TRUE']);
     // Under NOT, "not sustained" is not claimed either.
-    expect(run([[0, 'TRUE'], [33, 'TRUE']], not('n', root))).toEqual(['TRUE', 'UNKNOWN']);
+    expect(run([[0, 'FALSE'], [15, 'TRUE'], [48, 'TRUE']], not('n', root))).toEqual(['TRUE', 'TRUE', 'UNKNOWN']);
+  });
+  it('what was true before the first check is not known: enough to wait for it, never enough to deny it', () => {
+    const denied = not('n', root), first = (steps: readonly (readonly [number, Truth])[], node: ConditionNode, from: { clocks: Readonly<Record<string, SustainClock>> | null; fresh?: readonly string[] } = { clocks: null }) => {
+      let { clocks, fresh } = from; return steps.map(([at, truth]) => { const result = evaluateExpression({ version: 1, checkEveryMinutes: 15, root: node }, new Map([['a', as(truth)]]) as never, { now: NOW + at * MINUTE, timezone: 'UTC', clocks, ...fresh ? { fresh } : {} }); clocks = result.clocks; fresh = result.fresh; return result.truth; }); };
+    expect(first([[0, 'TRUE'], [15, 'TRUE'], [30, 'TRUE']], root)).toEqual(['FALSE', 'FALSE', 'TRUE']);
+    expect(first([[0, 'TRUE'], [15, 'TRUE'], [30, 'TRUE']], denied)).toEqual(['UNKNOWN', 'UNKNOWN', 'FALSE']);
+    // Seen false, it did not hold: that is known, and so is every minute after it.
+    expect(first([[0, 'FALSE'], [15, 'TRUE'], [30, 'TRUE'], [45, 'TRUE']], denied)).toEqual(['TRUE', 'TRUE', 'TRUE', 'FALSE']);
+    // A first check that could not read it leaves it as unknown as before.
+    expect(first([[0, 'UNKNOWN'], [15, 'TRUE'], [30, 'TRUE'], [45, 'TRUE']], denied)).toEqual(['UNKNOWN', 'UNKNOWN', 'UNKNOWN', 'FALSE']);
   });
   it('downtime while the condition stays met does not make a second crossing', () => {
     let state: TriggerState = INITIAL_TRIGGER_STATE, clocks: Readonly<Record<string, SustainClock>> | null = null;

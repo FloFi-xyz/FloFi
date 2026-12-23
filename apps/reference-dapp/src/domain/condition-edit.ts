@@ -181,6 +181,9 @@ export function editCondition(input: PriceTrigger, message: string, ctx: Conditi
   if (number && number.n.value === null) return ask(t('Which number is {0}?', text.slice(lead).slice(number.at, number.end)), number.n.readings.map(value => ({ label: value, request: `${text.slice(0, lead + number.at)}${value}${text.slice(lead + number.end)}` })));
   const value = number?.n.value ?? null, asReference = value !== null && found.metric === 'PRICE_CHANGE' && (unit === 'USD' || reference), direction = cmps[0]?.comparison, falling = found.value.startsWith('-');
   if (direction && found.metric === 'PRICE_CHANGE') return unclear();
+  // "Make it below $3,500" of "not above $4,000" says the comparison anew: its "not" was about the old one. On the same side, or under a "not" of more than it, nobody can tell which was meant.
+  const nots = direction ? deniedAt(root, found.id) : [], renewed = nots.length === 1 && nots[0] === found.id && direction!.slice(0, 2) !== found.comparison.slice(0, 2);
+  if (nots.length && !renewed) return unclear();
   let set = value;
   const step = STEP.exec(folded);
   if (step && value !== null) {
@@ -199,7 +202,12 @@ export function editCondition(input: PriceTrigger, message: string, ctx: Conditi
   return done(changeCard(root, found.id, node => { const { modifiers, core } = unwrap(node), p = core as DraftPredicate, changed: DraftPredicate = { ...p, ...direction ? { comparison: direction } : {}, ...set === null ? {} : asReference ? { reference: set }
     // A fall stays a fall: "make it 10%" of "falls 5%" is a fall of 10%.
     : { value: falling && signedMetric(p.metric) && !set.startsWith('-') && (p.metric === 'PRICE_CHANGE' || p.metric === 'TVL_CHANGE' || p.metric.endsWith('DIFFERENCE')) ? `-${set}` : set } };
-    return modifiers.reduceRight<DraftNode>((inner, m) => ({ ...m, node: inner }) as DraftNode, changed); }), next.every, next.zone);
+    return modifiers.filter(m => !(renewed && m.op === 'NOT')).reduceRight<DraftNode>((inner, m) => ({ ...m, node: inner }) as DraftNode, changed); }), next.every, next.zone);
+}
+/** What each "not" around a comparison is said of: the comparison itself (its id), or something that holds it. */
+function deniedAt(node: DraftNode, id: string, around: readonly string[] = []): readonly string[] {
+  const { modifiers, core } = unwrap(node), last = modifiers.at(-1)?.op === 'NOT', denied = modifiers.filter(m => m.op === 'NOT').map((_, i, all) => core.op === 'IS' && last && i === all.length - 1 ? core.id : 'MORE');
+  return core.op === 'IS' ? core.id === id ? [...around, ...denied] : [] : core.op === 'AND' || core.op === 'OR' ? core.nodes.flatMap(child => deniedAt(child, id, [...around, ...denied])) : [];
 }
 /** One stored value moved by a step, exactly; null when the result is not a level (zero or less). */
 function stepped(value: string, by: string, up: boolean): string | null {

@@ -20,6 +20,8 @@ export const portugueseConditionAuthoring: Readonly<Record<string, string>> = {
   'the level in “{0}”, for example “{1}”': 'o nível em “{0}”, por exemplo “{1}”',
   'each comparison whole, for example “ETH below $3,000 and BTC below $90,000”': 'cada comparação inteira, por exemplo “ETH abaixo de $3.000 e BTC abaixo de $90.000”',
   'one result at a time: one alert, or one trade': 'um resultado por vez: um alerta ou uma operação',
+  'whether “{0}” means the whole time, or as soon as it stops': 'se “{0}” quer dizer o tempo todo ou assim que deixar de ser verdade', 'The whole time': 'O tempo todo', 'As soon as it stops': 'Assim que deixar',
+  'whether “{0}” counts both ways: FloFi watches the distance from $1, up or down': 'se “{0}” vale para os dois lados: o FloFi acompanha a distância de $1, para cima ou para baixo', 'Both ways': 'Para os dois lados',
   'over how many days “{0}” is measured': 'em quantos dias “{0}” é medido', 'what “{0}” is about: an asset, a market, or something in your wallet': 'do que “{0}” fala: um ativo, um mercado ou algo da sua carteira',
   'whether “{0}” is about the APY or the TVL': 'se “{0}” fala do APY ou do TVL', 'the network of “{0}”': 'a rede de “{0}”', 'the protocol of “{0}”, for example Aave': 'o protocolo de “{0}”, por exemplo a Aave', 'the asset of “{0}”': 'o ativo de “{0}”',
   'the address and the network of {0}': 'o endereço e a rede de {0}', 'another token, because FloFi could not read {0} on its network': 'outro token, porque o FloFi não conseguiu ler {0} na rede dele',

@@ -32,7 +32,7 @@ async function ask(page: Page, text: string): Promise<string> {
   await page.locator('#mock-prompt').fill(text);
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   await expect(replies(page)).toHaveCount(before + 1, { timeout: 30_000 });
-  await expect(replies(page).last()).not.toContainText(/Interpreting your message|Interpretando|Reading your portfolio/, { timeout: 30_000 });
+  await expect(replies(page).last()).not.toContainText(/Interpreting your message|Interpretando|Reading your portfolio|Reading yield markets/, { timeout: 30_000 });
   return (await replies(page).last().innerText()).trim();
 }
 const marketControl = async (body: Record<string, unknown>): Promise<unknown> =>
@@ -257,6 +257,7 @@ test('Journey D: where USDC can earn, a card with its source and time at phone w
   expect(compared).toContain('Total supplied');
   // Phone width, both themes: the comparison stays inside the conversation.
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('tab', { name: /^Conversation/ }).click();
   const card = replies(page).last().locator('[data-visual="comparison"]');
   for (const theme of ['light', 'dark']) {
     await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);

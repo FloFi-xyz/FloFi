@@ -179,7 +179,7 @@ function walletReading(p: Predicate, snapshot: PortfolioSnapshot): Reading {
     const found = items.filter(item => item.network === subject.network && item.protocol === subject.protocol && (subject.positionId === null || item.positionId === subject.positionId));
     const scan = coverage.protocols.find(item => item.network === subject.network && item.protocol === subject.protocol);
     const gap = scan && readWhole(scan) ? null : failed(scan?.status === 'WALLET_UNVERIFIED' ? 'PORTFOLIO_WALLET_UNVERIFIED' : 'POSITIONS_UNAVAILABLE');
-    return { found, gap, missing: found.length ? subject.positionId === null ? gap : null : gap ?? failed('POSITION_NOT_FOUND'), observedAt: scan?.observedAt ?? snapshot.observedAt };
+    return { found, gap, /** An Aave or Solana lending position is a whole account: rows a scan could not read are part of it, so a figure of the rest is not a figure of it. */ whole: gap === null || !found.some(item => 'kind' in item && item.kind === 'SUPPLIED'), missing: found.length ? subject.positionId === null ? gap : null : gap ?? failed('POSITION_NOT_FOUND'), observedAt: scan?.observedAt ?? snapshot.observedAt };
   };
   /**
    * One figure of one position: with several debts and none named, FloFi does not choose which one the person meant. A snapshot states a risk only beside a debt, so a
@@ -227,14 +227,14 @@ function walletReading(p: Predicate, snapshot: PortfolioSnapshot): Reading {
     // How far, in percent, the collateral's value can fall before the position reaches its liquidation limit: (limit − LTV) / limit.
     case 'LIQUIDATION_DISTANCE': return risk(p.subject, item => item.ltvBps === null || item.liquidationLtvBps === null ? null : percentOf(String(item.liquidationLtvBps - item.ltvBps), String(item.liquidationLtvBps)), stated('100'));
     case 'POSITION_APY': {
-      const { found, missing, observedAt } = positions(p.subject, rows.filter(row => row.kind === 'SUPPLIED'));
-      if (missing) return missing;
+      const { found, missing, gap, whole, observedAt } = positions(p.subject, rows.filter(row => row.kind === 'SUPPLIED'));
+      if (missing || !whole) return missing ?? gap!;
       if (found.length !== 1) return failed('POSITION_AMBIGUOUS');
       return found[0]!.apyPercent === null ? failed('YIELD_NOT_STATED') : reading(found[0]!.apyPercent, observedAt, 'FLOFI_PORTFOLIO', snapshot.mocked);
     }
     case 'POSITION_USD': case 'COLLECTABLE_FEES_USD': {
       const all = positions(p.subject, rows.filter(inPositions)), fees = p.metric === 'COLLECTABLE_FEES_USD';
-      if (all.missing) return all.missing;
+      if (all.missing || !all.whole) return all.missing ?? all.gap!;
       const part = fees ? positions(p.subject, rows.filter(row => row.kind === 'COLLECTABLE_FEE')).found : all.found;
       // A position whose fees were not read is not a position without fees, alone or among the ones a sum is of.
       if (!all.found.every(position => part.some(row => row.positionId === position.positionId))) return failed('POSITION_FEES_NOT_READ');

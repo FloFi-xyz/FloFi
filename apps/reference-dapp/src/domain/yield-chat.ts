@@ -34,9 +34,10 @@ export type YieldScope = { readonly assets?: readonly string[]; readonly network
  */
 export type YieldPlaceInList = { readonly ids?: readonly string[]; readonly at?: string; readonly near?: string };
 export type YieldIntent =
-  | { readonly kind: 'DISCOVER' | 'COMPARE' | 'HOLDINGS'; readonly scope: YieldScope; /** Markets of the list just shown, when those were meant. */ readonly ids?: readonly string[]; /** "Top 5": how many to list. */ readonly rows?: number }
+  | { readonly kind: 'DISCOVER' | 'COMPARE' | 'HOLDINGS'; readonly scope: YieldScope; /** Markets of the list just shown, when those were meant. */ readonly ids?: readonly string[]; /** "Top 5": how many to list. */ readonly rows?: number;
+    /** What it asks about comes from the person's own list, not from their words ("and on Solana?" after one of its markets), so the answer says what they hold as the list does. */ readonly ours?: true }
   | YieldPlaceInList & { readonly kind: 'INSPECT'; readonly scope: YieldScope }
-  | YieldPlaceInList & { readonly kind: 'HISTORY'; readonly scope: YieldScope; readonly days: number; /** More was asked than is kept. */ readonly cut?: true }
+  | YieldPlaceInList & { readonly kind: 'HISTORY'; readonly scope: YieldScope; readonly days: number; /** More was asked than is kept. */ readonly cut?: true; readonly ours?: true }
   /** A deposit in one of the markets shown, or in one named: FloFi reads the market again and either prepares its ordinary proposal or says why not. */
   | YieldPlaceInList & { readonly kind: 'PREPARE'; readonly scope: YieldScope; readonly ids: readonly string[]; readonly amount: string | null; readonly asset: string | null }
   /** The words name a protocol FloFi has no integration with, as the place of a deposit. */ | { readonly kind: 'NO_INTEGRATION'; readonly protocol: string }
@@ -204,8 +205,8 @@ const placedIn = (context: YieldContext, id: string, scope: YieldScope, by: 'at'
 const everywhere = (pattern: RegExp) => new RegExp(pattern.source, 'g');
 const SUBJECT: readonly RegExp[] = [RATE, LOOSE_RATE, RANKED, MARKETS, ...CATEGORY.map(([, pattern]) => pattern), EXECUTABLE, BY_SIZE, COMPARE, HISTORY, SHOW, IDLE, DO_WITH, POINTED, THEM, ...ORDINALS.map(([, words]) => w(words)), FIRST_MANY, ...PROTOCOL_PATTERNS.map(([, pattern]) => pattern), LAST_ONE, w('last|ultim[oa]s?|(?:i will )?take(?: a look)?|pick|choose|escolh(?:o|er|a)'),
   w('stablecoins?|stables?|moedas? estave(?:l|is)|monedas? estables?|estaveis|ethereum|base|arbitrum(?: one)?|solana|robinhood(?: chain)?|bitcoin|mainnet|networks?|chains?|redes?|evms?|(?:em|in|en) (?:dolar|dollar)|passive|passiva|renda|income|v3|usdc e|wrapped|yield farming|farming|farms?|defi|(?:do|que) que|have to|como (?:eu )?(?:posso|faco)|how (?:can|do) i|_+ ?(?:d|days?|dias?|weeks?|semanas?|months?|mes(?:es)?|years?|anos?)|_+ ?[dwmy]'), OWN_WORDS].map(everywhere);
-/** The market the words mean by "this" or "it": the one shown on its own, or the only one there is. */
-const pointedOne = (context: YieldContext): string | null => context.focus ?? (context.ids.length === 1 ? context.ids[0]! : null);
+/** The market the words mean by "this" or "it": the one shown on its own, or the only one there is. Once something else was answered, "it" is that, whatever the older list holds. */
+const pointedOne = (context: YieldContext): string | null => !context.last ? null : context.focus ?? (context.ids.length === 1 ? context.ids[0]! : null);
 /** Whether the message has a word this subject does not use, or a number that is neither a period nor a place in the list. */
 function strange(text: string, named: ReadonlySet<string>): boolean {
   const known = new Uint8Array(text.length);
@@ -268,6 +269,7 @@ const STEADY: ReadonlySet<string> = new Set([STABLECOINS, 'USDC', 'USDT', 'DAI',
 /** Told to deposit, and choosing a market of the list, which is a deposit only while nothing else is asked of it ("quero o segundo", never "quero ver o segundo"). */
 const DEPOSITS = 'deposit(?:a|ar|e)?|supply|put|invest(?:e|ir)?|invista|lend|add|allocate|stake|coloc(?:a|ar)|coloque|aplic(?:a|ar)|aplique|bot(?:a|ar|e)|fornec(?:a|er|e)|pon(?:er)?|prepar(?:e|a|ar)', CHOOSES = 'use|usar|usa|go with|choose|pick|escolh(?:o|er|a)|vou de|fico com|i will take|quero';
 const DEPOSIT = w(`${DEPOSITS}|${CHOOSES}`), DEPOSIT_VERB = w(DEPOSITS);
+const BARE_AMOUNT = new RegExp(`(?<![a-z])(?:${DEPOSITS}) (?:only |just |so |apenas )?\\$?\\d+(?:\\.\\d+)?(?![a-z0-9.])`), BARE_CHOICE = new RegExp(`(?<![a-z])(?:${CHOOSES}) (?:only |just |so |apenas )?\\$?\\d+(?:\\.\\d+)?(?![a-z0-9.])`);
 /** Asking to see something of a market, whatever verb is beside it: "quero ver o histórico do segundo", "show the supply rate of the 2nd". */
 const TO_READ = w('show|see|view|details?|detalhes?|detalle|about|sobre|tell|inspect|research|look(?: at| into)?|explore|mostr\\w*|ver|veja|fal[ae]r?|dig[ao]|conta(?:r|me)?|pesquis\\w*|olh\\w*|info(?:rmation|rmacoes)?|saber|know|muestra\\w*|dime|habla\\w*|histor(?:y|ico|ial|ia)|charts?|graficos?|compar\\w*|apys?|aprs?|rates?|taxas?|tasas?|yields?|rendimentos?|juros|interest');
 /** A place among things that are no markets: "the second wallet", "carteira 2", "the first token". */
@@ -275,11 +277,11 @@ const NO_MARKET = w(`(?:${ORDINALS.map(([, words]) => words).join('|')}|last|ult
 const STARTS_ASKING = /^(?:(?:and|e|y|ok|so|entao) )?(?:where|which|what|how|onde|qual|quais|quanto|quanta|como|donde|cual|cuales|cuanto|(?:can|could|may|should|do|did) i|posso|puedo|is|are|does)(?![a-z])/;
 const AMOUNT = /(?<![\d.,])(\d{1,30}(?:[.,]\d{1,18})?)(?![\d.,]*\d)(?!(?:st|nd|rd|th|º|ª|o\b|a\b|%| ?%))/;
 /**
- * The amount written before the place ("deposit 100 USDC in the 2nd"), as FloFi's grammar takes it; null when none is, or when it can be read two ways ("1,000"): FloFi then asks for it.
- * `place`: the words with the amount taken out, so its digits are never a position.
+ * The amount written before the place ("deposit 100 USDC in the 2nd") or before an asset ("deposit 5 USDC"), as FloFi's grammar takes it; null when none is, or when it can be read two ways
+ * ("1,000"): FloFi then asks for it. `place`: the words with the amount taken out, so its digits are never a position.
  */
 function amountIn(raw: string): { readonly amount: string | null; readonly place: string; readonly written: boolean } {
-  const match = new RegExp(`${AMOUNT.source}(?=\\s*(?:\\$?[A-Za-z][A-Za-z0-9.]{1,9})?\\s+(?:in|into|to|on|no|na|nos|nas|em|en|with|com|from|do|da|of|de)\\b)`, 'i').exec(raw);
+  const match = new RegExp(`${AMOUNT.source}(?=\\s*(?:\\$?[A-Za-z][A-Za-z0-9.]{1,9})?\\s+(?:in|into|to|on|no|na|nos|nas|em|en|with|com|from|do|da|of|de)\\b)`, 'i').exec(raw) ?? [...raw.matchAll(new RegExp(`${AMOUNT.source}(?=\\s*\\$?([A-Za-z][A-Za-z0-9.]{1,9})(?![A-Za-z0-9]))`, 'gi'))].find(found => (partsIn(found[2]!, normalizedQuestion(found[2]!)).scope.assets ?? []).length > 0);
   if (!match) return { amount: null, place: raw, written: false };
   const written = match[1]!, clear = !/,\d{3}$/.test(written), amount = written.replace(',', '.').replace(/^0+(?=\d)/, '');
   return { amount: clear && /[1-9]/.test(amount) ? amount : null, place: raw.slice(0, match.index) + raw.slice(match.index + written.length), written: true };
@@ -299,6 +301,8 @@ function deposit(raw: string, text: string, context: YieldContext | null): Yield
     // Named, with an amount, in a protocol FloFi cannot act on: said at once, so nothing puts another protocol in its place.
     return written && protocols.length === 1 && !INTEGRATED.has(protocol!) && !strange(at.replace(DEPOSIT, ' '), named) ? { kind: 'NO_INTEGRATION', protocol: protocol! } : null;
   }
+  // "Deposit 5" is an amount, whatever list is above it; and once something else was said, so is "use 5". A place is "in 5", "number 5", "the 5th", or a bare number right after the list.
+  if (BARE_AMOUNT.test(at) || !context.last && BARE_CHOICE.test(at)) return null;
   const found = pointedAt(at, context), rest = found.rest.replace(DEPOSIT, ' ').replace(w('half|metade|mitad|all|tudo|tod[oa]s?|everything|max(?:imo)?'), ' ');
   if (strange(rest, named)) return null;
   const asked = { kind: 'PREPARE' as const, amount, asset }, one = POINTED.test(at) ? pointedOne(context) : null, meant = found.ids.length === 1 ? found.ids[0]! : one;
@@ -321,7 +325,7 @@ const OPENS = /^(?:and|e|y|ok|okay|also|tambem|now|agora|what about|how about|e 
 const FRAGMENT = w('on|in|at|for|the|na|no|em|en|para|de|da|do|a|o|os|as|only|just|so|somente|apenas|and|e|y|ones?|markets?|mercados?');
 /** A question about the list just shown; undefined when the words are not about it, and null when they are but no answer of this reader's is one. */
 function following(raw: string, text: string, context: YieldContext, rows: number | null): YieldIntent | null | undefined {
-  const { scope, unread, named } = partsIn(raw, text), part = namedPart(scope), found = pointedAt(text, context), pointed = POINTED.test(text), them = THEM.test(text), size = context.ids.length;
+  const { scope, unread, named } = partsIn(raw, text), part = namedPart(scope), found = pointedAt(text, context), pointed = context.last === true && POINTED.test(text), them = THEM.test(text), size = context.ids.length;
   if (strange(found.rest, named)) return undefined;
   const period = periodIn(text), compare = w('compar\\w*|vs|versus|lado a lado|side by side|differences?|diferencas?').test(text) || COMPARE.test(text) && found.ids.length > 1;
   const history = HISTORY.test(found.rest) && !RANKED.test(text) || period.stated && (context.ask === 'HISTORY' || pointed || found.ids.length > 0), past = { days: period.days, ...period.cut ? { cut: period.cut } : {} };
@@ -353,8 +357,8 @@ function following(raw: string, text: string, context: YieldContext, rows: numbe
   if (whole) return whole;
   if (unread && !scope.networks?.length) return { kind: 'UNREAD', network: unread };
   if (!filled(scope) && !scope.sort) return undefined;
-  const merged: YieldScope = { ...context.scope, ...scope };
-  return context.ask === 'HOLDINGS' ? { kind: 'HOLDINGS', scope: merged } : HISTORY.test(text) && period.stated ? { kind: 'HISTORY', scope: merged, ...past } : { kind: 'DISCOVER', scope: merged };
+  const merged: YieldScope = { ...context.scope, ...scope }, ours = context.key !== undefined && !scope.assets?.length && context.scope.assets?.length ? { ours: true as const } : {};
+  return context.ask === 'HOLDINGS' ? { kind: 'HOLDINGS', scope: merged } : HISTORY.test(text) && period.stated ? { kind: 'HISTORY', scope: merged, ...past, ...ours } : { kind: 'DISCOVER', scope: merged, ...ours };
 }
 export const COMPARED_MAX = 4;
 /** The words of this subject people mistype most. A word it knows, or any short one, is never taken for a slip. */
@@ -376,7 +380,7 @@ export function yieldIntent(raw: string, context: YieldContext | null = null): Y
   if (anotherReader(raw, text)) return null;
   const placed = deposit(raw, written, context);
   if (placed) return placed;
-  const own = context ? following(raw, text, context, rows) : undefined;
+  const own = context && !BARE_AMOUNT.test(text) ? following(raw, text, context, rows) : undefined;
   return own !== undefined ? own : standing(raw, text, rows);
 }
 

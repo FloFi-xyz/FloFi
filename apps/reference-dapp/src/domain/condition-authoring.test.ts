@@ -186,6 +186,8 @@ describe('structure, time, markets and the wallet as a whole', () => {
     ['Notify me if ETH is below $3,000 only on weekdays between 9 and 18', and(price('ETH', '<', '3000'), during(WORK, '09:00', '18:00'))],
     ['Me avise se o ETH cair abaixo de $3.000 só em dias úteis das 9 às 18', and(price('ETH', '<', '3000'), during(WORK, '09:00', '18:00'))],
     ['Notify me if ETH is below $3,000 between 9am and 6pm', and(price('ETH', '<', '3000'), during(ALL, '09:00', '18:00'))],
+    ['Notify me on weekdays if ETH falls below $3,000 or BTC falls below $90,000', and(or(price('ETH', '<', '3000'), price('BTC', '<', '90000')), during(WORK))],
+    ['Me avise em dias úteis se o ETH cair abaixo de $3.000 ou o BTC cair abaixo de $90.000', and(or(price('ETH', '<', '3000'), price('BTC', '<', '90000')), during(WORK))],
     ['Notify me on weekdays if ETH falls below $3,000', and(price('ETH', '<', '3000'), during(WORK))],
     // The interval is the person's.
     ['Notify me if ETH falls below $3,000, check every 30 minutes', price('ETH', '<', '3000'), 30],
@@ -377,5 +379,24 @@ describe('the limits of an expression are said, never cut', () => {
   });
   it('both languages are read whichever the chat is in', () => {
     for (const language of ['EN', 'PT'] as Language[]) for (const words of ['Notify me if ETH falls below $3,000', 'Me avise se o ETH cair abaixo de $3.000']) expect(bare(expression(words, context({ language })).root), `${language} ${words}`).toEqual(price('ETH', '<', '3000'));
+  });
+});
+
+describe('words that mean two things are asked, never settled', () => {
+  const asked = (words: string, code: string, options: readonly string[]) => { const { reading, ready, question } = read(words); expect(ready.ok, words).toBe(false); expect(reading.needs.map(need => need.code), words).toContain(code); if (options.length) expect(question!.options, words).toEqual(options); return question!; };
+  it('"does not stay above X for two hours": all of the time, or as soon as it stops', () => {
+    for (const [words, options] of [['Notify me if ETH does not stay above $4,000 for 2 hours', ['The whole time', 'As soon as it stops']], ['Me avise se o ETH não se mantiver acima de $4.000 por 2 horas', ['O tempo todo', 'Assim que deixar']]] as const) {
+      const { choices } = asked(words, 'STAYED', options); expect(read(choices[0]!.request).ready, words).toMatchObject({ ok: true, value: { expression: { root: { op: 'SUSTAINED', minutes: 120, node: { op: 'NOT' } } } } }); expect(read(choices[1]!.request).ready, words).toMatchObject({ ok: true, value: { expression: { root: { op: 'NOT', node: { metric: 'PRICE', comparison: 'GT', value: '4000' } } } } });
+    }
+  });
+  it('"by Friday" is an end FloFi\'s alerts do not have, never "on Fridays"', () => { for (const words of ['Notify me if ETH falls below $3,000 by Friday', 'Notify me if ETH falls below $3,000 by the end of the week', 'Notify me if ETH falls below $3,000 by tomorrow']) { const { reading, ready } = read(words); expect(ready.ok, words).toBe(false); expect(reading.odd.map(item => item.kind), words).toContain('NOREAD'); } });
+  it('"between 9 and 5" is not a night', () => { for (const words of ['Notify me if ETH is below $3,000 only on weekdays between 9 and 5', 'Notify me if ETH is below $3,000 from 9 to 5']) expect(read(words).ready.ok, words).toBe(false); expect(read('Notify me if ETH is below $3,000 between 9am and 5pm').ready.ok).toBe(true); expect(read('Me avise se o ETH estiver abaixo de $3.000 das 22 às 6').ready.ok).toBe(true); });
+  it('a ticker that is also a common word is that token, and its number is never the asset\'s before it', () => {
+    for (const words of ['Notify me if SOL falls below $100 or ME falls below $0.50', 'Notify me if ETH falls below $3,000 or MON falls below $0.05', 'Notify me if ETH falls below $3,000 and SUN rises above $1']) asked(words, 'TOKEN', []);
+    expect(read('Notify ME if ETH falls below $3,000').ready.ok).toBe(true); expect(read('NOTIFY ME WHEN ETH FALLS BELOW $3,000').ready.ok).toBe(true); expect(read('Notify me if ETH is below $3,000 on MON').ready.ok).toBe(true);
+  });
+  it('"mil" is a thousand in Portuguese, and in English it is asked', () => { asked('Notify me if the TVL of Aave USDC on Base falls below $100 mil', 'READING', ['$100,000', '$100,000,000']); expect(read('Me avise se o BTC cair abaixo de $90 mil').ready).toMatchObject({ ok: true, value: { expression: { root: { value: '90000' } } } }); });
+  it('a side of the peg is not something FloFi compares: it says so, and takes both only when told to', () => {
+    for (const words of ['Notify me if USDC falls more than 1% from its peg', 'Me avise se o USDC cair mais de 1% da paridade']) { const { choices } = asked(words, 'PEG_SIDE', []); expect(read(choices[0]!.request).ready, words).toMatchObject({ ok: true, value: { expression: { root: { metric: 'PEG_DEVIATION', comparison: 'GT', value: '1' } } } }); }
   });
 });

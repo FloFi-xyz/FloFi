@@ -159,7 +159,7 @@ export const marketNetworksMentioned = (text: string) => copilotNetworksMentione
 const chainsIn = (text: string) => marketNetworksMentioned(text).map(id => networkOfCopilot(id).chain);
 const chainOf = (token: { readonly chain?: string }) => token.chain ?? SOLANA;
 const chainName = (chain?: string) => networkIdentity(chain ?? SOLANA)?.name ?? chain ?? 'Solana';
-const sameToken = (a: { chain?: string; address: string }, b: { chain?: string; address: string }) =>
+export const sameToken = (a: { chain?: string; address: string }, b: { chain?: string; address: string }) =>
   a.address === b.address && chainOf(a) === chainOf(b);
 export function discoveryAsks(ask: MarketDiscoveryAsk): MarketDiscoveryAsk[] {
   const { chains, ...single } = ask;
