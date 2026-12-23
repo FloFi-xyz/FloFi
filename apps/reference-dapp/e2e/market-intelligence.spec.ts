@@ -2,6 +2,7 @@
 import type { Page } from '@playwright/test';
 import { test, expect, openSimulationDetails } from './fixtures';
 import { openV2Canvas as openBuilder } from './app-origin';
+import { FIXTURE_AT, fixtureRow, fixtureSnapshot } from '../src/test-utils/portfolio-snapshot-fixture';
 import { logOut } from './build-entry-navigation';
 import { chooseSolanaWallet, installSolanaWallet, jupiterControl, resetJupiterHarness, signRequests } from './jupiter-fixtures';
 import { assertSimulationReviewBlocked } from './release-safety-fixtures';
@@ -29,7 +30,7 @@ async function ask(page: Page, text: string): Promise<string> {
   await page.locator('#mock-prompt').fill(text);
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   await expect(replies(page)).toHaveCount(before + 1, { timeout: 30_000 });
-  await expect(replies(page).last()).not.toContainText(/Interpreting your message|Interpretando/, { timeout: 30_000 });
+  await expect(replies(page).last()).not.toContainText(/Interpreting your message|Interpretando|Reading your portfolio/, { timeout: 30_000 });
   return (await replies(page).last().innerText()).trim();
 }
 const marketControl = async (body: Record<string, unknown>): Promise<unknown> =>
@@ -174,8 +175,17 @@ test('Journey B: SOL, token-to-USDC and token-to-token swaps, a changed amount, 
 
 test('Journey C: the connected wallet\'s portfolio, a holding by its position, and no holdings left after the wallet disconnects', async ({ page }) => {
   await fundedWallet(page);
+  // BUILD-FLOFI-DEFI-INTELLIGENCE-001 (intentional): what the person holds comes from the canonical portfolio snapshot, whose own server read has its own suites; price moves, performance and
+  // PnL keep the analysis on the MOCKED chain and CoinGecko below. The one snapshot read of the page is answered here for the connected wallet.
+  await page.route('**/api/dashboard/snapshot', async route => {
+    const { solana } = route.request().postDataJSON() as { solana: string | null };
+    await route.fulfill({ json: solana ? { ok: true, omittedWallets: 0, bitcoin: 'NONE', snapshot: fixtureSnapshot({ mocked: true, risk: [], protocols: [],
+      wallets: [{ namespace: 'solana', address: solana, verified: false, origin: 'CONNECTED' }], networks: [{ wallet: 0, network: 'solana', status: 'COMPLETE', discovery: 'COMPLETE', observedAt: FIXTURE_AT, code: null }],
+      rows: [fixtureRow({ network: 'solana', symbol: 'USDC', address: USDC, units: '500000000', usd: '1', group: 'USDC' }), fixtureRow({ network: 'solana', symbol: 'SOL', decimals: 9, units: '3000000000', usd: '150', group: 'SOL' })] }) }
+      : { ok: false, code: 'PORTFOLIO_NO_ACCOUNT' } });
+  });
   await page.goto('/__engineering');
-  expect(await ask(page, 'Analyze my Solana portfolio')).toContain('Connect your Solana wallet to analyze its portfolio');
+  expect(await ask(page, 'Analyze my Solana portfolio')).toContain('Connect your Solana wallet, or sign in to your FloFi account');
   // Connect through the existing swap panel (the chat reads the same connected wallet).
   await ask(page, 'Show me trending tokens on Solana');
   await ask(page, 'Swap 10 USDC into the second token');
@@ -184,17 +194,20 @@ test('Journey C: the connected wallet\'s portfolio, a holding by its position, a
   await chooseSolanaWallet(page.getByRole('region', { name: 'Jupiter swap' }));
 
   const portfolio = await ask(page, 'How is my wallet doing?');
-  // P10: the web chat draws the analysis as FloFi's metrics, allocation bar and holdings table.
-  expect(portfolio).toContain('Total value (partial)');
-  expect(portfolio).toMatch(/1\tUSDC \(USD Coin\)\t500 USDC\t\$500\.00\t52\.6%/);
-  expect(portfolio).toMatch(/2\tnative SOL\t3 SOL\t\$450\.00\t47\.4%/);
-  expect(portfolio).toContain('Realized PnL');
-  expect(portfolio).toContain('PnL: CoinGecko\'s all-time figures from the trades it tracked');
-  // A held mint outside the verified token list is counted, never identified or valued by a guess.
-  expect(portfolio).toContain('Tokens held outside the verified token list: 1, not identified or valued here.');
-  expect(portfolio).toContain('not executable quotes');
-  expect(portfolio).toContain('Test data: these balances or prices come from a loopback harness or a fixture');
+  // FloFi's card with its state inside it, the allocation bars and the numbered tokens.
+  expect(portfolio).toContain('You have $950.00');
+  expect(portfolio).toContain('Complete');
+  expect(portfolio).toMatch(/1\.\tUSDC\tSolana\t500 USDC\t\$500\.00/);
+  expect(portfolio).toMatch(/2\.\tSOL\tSolana\t3 SOL\t\$450\.00/);
+  expect(portfolio).toContain('Test data: these balances or prices come from a test');
   const performance = await ask(page, 'How did my portfolio perform over the last 7 days?');
+  // P10: the web chat draws the analysis as FloFi's metrics and table, with CoinGecko's PnL, coverage and sources.
+  expect(performance).toContain('PnL: CoinGecko\'s all-time figures from the trades it tracked');
+  expect(performance).toContain('Realized PnL');
+  // A held mint outside the verified token list is counted, never identified or valued by a guess.
+  expect(performance).toContain('Tokens held outside the verified token list: 1, not identified or valued here.');
+  expect(performance).toContain('not executable quotes');
+  expect(performance).toContain('Test data: these balances or prices come from a loopback harness or a fixture');
   expect(performance).toContain('Estimated change (the past 7 days)');
   expect(performance).toContain('not your actual return');
   // A holding by its position: its exact mint is researched, and an operation on it is composed by that mint.
@@ -206,7 +219,7 @@ test('Journey C: the connected wallet\'s portfolio, a holding by its position, a
   const gone = await ask(page, 'Research the first holding');
   expect(gone).toContain('There is no list in this conversation to refer to yet');
   expect(gone).not.toContain(USDC);
-  expect(await ask(page, 'Analyze my Solana portfolio')).toContain('Connect your Solana wallet to analyze its portfolio');
+  expect(await ask(page, 'Analyze my Solana portfolio')).toContain('Connect your Solana wallet, or sign in to your FloFi account');
   expect(await signRequests(page)).toBe(0);
 });
 

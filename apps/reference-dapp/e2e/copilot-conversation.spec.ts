@@ -3,6 +3,8 @@ import type { Page } from '@playwright/test';
 import { test, expect, CHAT_COMMITTED } from './fixtures';
 import { installSupplyWallet, resetSupplyHarness, supplySendCount } from './supply-fixtures';
 import { openV2Canvas as openBuilder } from './app-origin';
+import { fixtureSnapshot } from '../src/test-utils/portfolio-snapshot-fixture';
+import { chooseTheme } from './build-entry-navigation';
 
 // BUILD-COPILOT-002: conversational journeys on committed replay answers (e2e/copilot/replay-v2.json). No model is called, the network guard
 // refuses every non-loopback request, and Flofi's own question buttons are answered without any model at all. BUILD-FLOFI-CONVERSATIONAL-001: a valid
@@ -124,11 +126,57 @@ test('read-only questions are answered from Flofi state: no proposal, no change,
   await expect(answer()).toContainText('This adapter is not available in this environment.');
   await expect(answer()).toContainText('Output is an unquoted placeholder. Execution is unavailable.');
   await ask(page, 'What is the APY on Aave right now?');
-  await expect(answer()).toContainText('Flofi has no live prices, APY, balances, gas prices, bridge times or health factors');
+  // BUILD-FLOFI-DEFI-INTELLIGENCE-001 (intentional): what the person holds is no longer in this refusal; FloFi's own report answers it (the test below).
+  await expect(answer()).toContainText('Flofi has no live prices, APY, gas prices or bridge times to show here');
   await expect(answer()).toContainText('Read only: nothing was proposed, changed, signed or executed.');
   await expect(proposal(page)).toHaveCount(0);
   await revision(page, 1);
   await expect(node(page, 'node-002').getByRole('textbox', { name: 'Source amount (USDC)', exact: true })).toHaveValue('3');
+});
+
+// BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A04, A05, A06): the sentence FloFi used to refuse. The one portfolio read of the page is answered here with invented figures added up by the real
+// `buildPortfolioSnapshot`; the replay has no recorded answer for any of these messages, so a model asked about them would show.
+test('"Quanto que eu tenho no meu portfolio?" is answered with FloFi\'s own card: one read, no Canvas, no model, and follow-ups from a new read each', async ({ page, networkGuard }) => {
+  const question = 'Quanto que eu tenho no meu portfolio?', reads: string[] = [], leaked: string[] = [];
+  await installSupplyWallet(page);
+  await page.route('**/api/dashboard/snapshot', async route => {
+    const { evm } = route.request().postDataJSON() as { evm: string | null }, snapshot = fixtureSnapshot();
+    reads.push(evm ?? '');
+    await route.fulfill({ json: evm ? { ok: true, snapshot: { ...snapshot, wallets: snapshot.wallets.map((wallet, index) => index === 0 ? { ...wallet, address: evm.toLowerCase() } : wallet) }, omittedWallets: 0, bitcoin: 'NONE' }
+      : { ok: false, code: 'PORTFOLIO_NO_ACCOUNT' } });
+  });
+  // The question, or any figure of the answer, in a request of the page: neither is sent anywhere.
+  page.on('request', request => { const body = request.postData() ?? ''; if (body.includes(question) || /7[,.]?162/.test(body)) leaked.push(new URL(request.url()).pathname); });
+  // From the start page, as a person first meets FloFi: the answer opens the conversation, not the Canvas.
+  await page.goto('/app');
+  const start = page.locator('main#workspace[data-ready]');
+  await start.getByRole('textbox', { name: 'Describe the operation', exact: true }).fill(question);
+  await start.getByRole('button', { name: 'Send', exact: true }).click();
+  const report = () => copilotSays(page), card = () => report().locator('[data-visual="card"]').first();
+  await expect(report()).toContainText('Você tem US$ 7.162,00 e deve US$ 1.500,00: US$ 5.662,00 líquidos');
+  await expect(card()).toContainText('Completo');
+  await expect(card()).toContainText('US$ 5.662,00');
+  await expect(report().locator('[data-visual="bar"]')).toContainText('71,4%');
+  await expect(page.locator('[data-canvas="open"]')).toHaveCount(0);
+  await expect(proposal(page)).toHaveCount(0);
+  expect(reads).toHaveLength(1);
+  // It holds on a phone and in both themes: a wide table scrolls inside its own frame, never the page.
+  for (const theme of ['light', 'dark'] as const) {
+    await page.setViewportSize({ width: 1280, height: 900 }); await chooseTheme(page, theme);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(card()).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), theme).toBe(true);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await ask(page, 'e na Base?');
+  await expect(report()).toContainText('Você tem US$ 5.112,00');
+  expect(reads).toHaveLength(2);
+  await ask(page, 'e em stablecoins?');
+  await expect(report()).toContainText('Você tem 100 USDC, que valem US$ 100,00');
+  expect(reads).toHaveLength(3);
+  expect(leaked).toEqual([]);
+  expect(await supplySendCount(page)).toBe(0);
+  networkGuard.assertClean();
 });
 
 test('authority requests, injected answers and secrets never become a proposal, a signature or a send', async ({ page }) => {

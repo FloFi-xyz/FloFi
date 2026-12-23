@@ -29,8 +29,11 @@ import { MAX_WORKFLOW_STEPS } from '../../engine/strategy-spec';
 import { buildCopilotFacts } from '../../domain/copilot-answers';
 import { COPILOT_AUTHORING_COMMANDS, copilotRejection } from '../../domain/copilot-authoring';
 import { turnMetrics, type TurnMetrics } from '../../domain/intelligence/turn-metrics';
-import { portfolioAnswer, portfolioRequest, shareBalance, type PortfolioRequest, type TelegramPortfolio } from './portfolio.ts';
-import { awaitingAmount, awaitingSwapNetwork, bounded, resolveWalletShare, PRIVACY_PT, privacyUnavailable, requestsPrivacy, closeSegment, emptyConversation, failureText, finishAgentTurn, finishTurn, phraseAgentOutcome, recordProposal, startTurn, type AgentTurnResult, type CopilotConversation, type CopilotEnvironment,
+import { PORTFOLIO_RECALL, portfolioNotHereText } from '../../domain/portfolio-chat';
+import { askedAloud, fittedTo, ownFundsIntent, portfolioGuard, portfolioIntent, portfolioIntentOf, portfolioSubjectOf, threadAfter, type PortfolioIntent, type PortfolioSubject } from '../../domain/portfolio-intent';
+import { portfolioRequestLanguage } from '../../domain/portfolio-intelligence-chat';
+import { portfolioAnswer, shareBalance, type TelegramPortfolio } from './portfolio.ts';
+import { awaitingAmount, awaitingSwapNetwork, bounded, resolveWalletShare, PRIVACY_PT, privacyUnavailable, requestsPrivacy, closeSegment, emptyConversation, failureText, finishAgentTurn, finishTurn, phraseAgentOutcome, recordProposal, shareAnswerIn, startTurn, type AgentTurnResult, type CopilotConversation, type CopilotEnvironment,
   DRAFT_DISMISSED, type CopilotLearning, type CopilotReply, type CopilotRequestV2, type CopilotResultV2, type MemoryAction } from '../../domain/copilot-conversation';
 import { parseLexicon, type LexiconEntry } from '../../domain/copilot-lexicon';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult } from '../../domain/copilot-agent';
@@ -80,6 +83,11 @@ export type TurnInterpreter = ChannelInterpreter;
 /** Bounded, encrypted at rest, erased after 30 minutes of inactivity. */
 export type ChannelState = {
   readonly portfolioTag?: string;
+  /**
+   * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A05): what the portfolio report just sent was about (its closed scope, never a figure), bound to the grant it was read under (`key` is the grant's
+   * tag). It serves the next message only, and is nobody's once the grant, its wallets or the account changed.
+   */
+  readonly portfolio?: PortfolioSubject | null;
   readonly shareWallet?: import('../../platform/handoff-store.ts').WalletRef;
   readonly choosingWallet?: boolean;
   readonly v: 1; readonly language: ChannelLanguage;
@@ -118,6 +126,7 @@ export type TurnDecision = { readonly action: TurnAction; readonly command: Comm
   readonly notes: readonly string[]; readonly outcome: string; readonly state: ChannelState;
   /** BUILD-AUTOMATION-001: the one-time code of a SUBSCRIBE turn (`automations ABCD-EFGH-JKLM`), handed to the subscription hook. */
   readonly subscribeCode?: string;
+  /** The reply shows what the person holds: it is sent, and sent again, only while the grant it was read under still stands (`service.ts`, `delivery.ts`). */ readonly privateReport?: true;
   /** The approval a status button names; absent: the conversation's most recent one. */ readonly statusOf?: string;
   /** BUILD-CHAT-LEARNING-001: a memory action the user confirmed (performed by the service on the sender's own identity), a MEMORY command,
    *  and the learned entries / content-free signals of the reply. */
@@ -128,6 +137,7 @@ export type TurnInput = { readonly content: TurnContent; readonly state: Channel
    * BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the agent turn for this conversation (admitted and budgeted by the service, one allowance per model call).
    * With it, a message the engine does not answer itself goes to the agent instead of the interpreter. Absent: exactly as before.
    */
+  /** Undefined: this deployment's Telegram reads no portfolio. Null: it does, and this account did not allow it. Otherwise the granted wallets and their reader. The three are never confused. */
   readonly portfolio?: TelegramPortfolio | null;
   readonly agent?: ChannelAgent | null;
   /** The model time this turn may take in all; default `CHANNEL_AGENT_TURN_MS`. */ readonly agentTurnMs?: number;
@@ -386,7 +396,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   if (optedOut && !startingSubscription) return local?.[0] === 'OPT_IN' ? decision('OPT_IN', 'OPTED_IN', [text(m.optedIn), telegram ? startReply(state.language, input.support) : text(m.help(input.support, input.privacy))], { ...freshState(state.language), greeted: true })
     : decision('IGNORE', 'IGNORED_OPTED_OUT', []);
   // BTC-NATIVE-001 (security review): an open Buy Bitcoin question lives for exactly one turn; any other turn (CANCEL, a new request…) drops it.
-  const greeted = { ...state, greeted: true, choices: [], buyBitcoin: null };
+  const greeted = { ...state, greeted: true, choices: [], buyBitcoin: null, portfolio: null };
   if (startTap && startTap[1] !== 'trending') {
     // FloFi's own question, kept in the conversation so the answer is read as the answer to it.
     const env = environment(state.pending, input.learning ?? null, input.surface ?? 'TELEGRAM', null, Boolean(input.agent && input.interpret));
@@ -461,15 +471,23 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   // "Is this the one? Answer yes": the one token FloFi listed for an alert or a recurring purchase. The yes only names it; it authorizes nothing.
   const openQuestion = conversation.draft !== null || state.choices.length > 0 || (/^(?:yes|sim)$/.test(normalized) && conversation.marketMonitor?.choice?.candidates.length === 1);
   if (!openQuestion && AUTHORIZATION.test(normalized)) return decision('REPLY', 'AUTHORIZATION_REFUSED', greet([text(m.authority)]), greeted);
-  const language = detectLanguage(raw) ?? state.language;
-  const readPortfolio = async (request: PortfolioRequest) => {
+  const language = detectLanguage(raw) ?? portfolioRequestLanguage(raw) ?? state.language;
+  const subject = portfolio ? portfolioSubjectOf(state.portfolio) : null, thread = subject && subject.key === portfolio?.tag ? subject.thread : null;
+  // BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A07): the person's own funds, by the same reading and the same figures as the web chat, from the wallets of the grant and no other.
+  const readPortfolio = async (request: PortfolioIntent) => {
+    if (portfolio === undefined) return decision('REPLY', 'PORTFOLIO_NOT_HERE', greet([{ text: portfolioNotHereText(language), choices: [], link: { label: language === 'PT' ? 'Painel' : 'Dashboard', url: '/app/dashboard' } }]), { ...greeted, language, choices: keptChoices });
     if (!portfolio) return decision('REPLY', 'PORTFOLIO_CONSENT_REQUIRED', greet([text(language === 'PT'
       ? 'Em Minha conta → Notificações, conecte o Telegram e permita a consulta ao portfólio da sua conta FloFi.'
       : 'In My account → Notifications, connect Telegram and allow read-only access to your FloFi account portfolio.')]), greeted);
     const report = await portfolioAnswer(portfolio, request, language);
-    return decision('REPLY', 'PORTFOLIO_READ', greet(marketMessages(report, [], null)), { ...greeted, language, choices: keptChoices });
+    // The conversation remembers that a report was sent, never what was in it: nothing the person holds is in the state a model's request is built from.
+    const kept = withCopilot(greeted, { ...recordExchange(conversation, raw, PORTFOLIO_RECALL.SHOWN), language }, env, { choices: keptChoices, portfolio: { thread: threadAfter(request, thread), key: portfolio.tag } });
+    return decision('REPLY', 'PORTFOLIO_READ', greet(marketMessages(report, [], null)), kept, { privateReport: true });
   };
-  const request = surface === 'TELEGRAM' && input.portfolio !== undefined ? portfolioRequest(raw) : null;
+  // Before any other reading, as on the web: a condition, an order, somewhere to earn or another person's wallet is not one of these questions. While FloFi waits for an answer of its own
+  // ("which balance should I use?"), only a question asked in so many words is.
+  const asking = conversation.draft !== null || Boolean(conversation.batchQuestion) || state.choosingWallet === true || Boolean(state.buyBitcoin) || state.choices.length > 0, amountAsked = awaitingAmount(conversation);
+  const request = surface === 'TELEGRAM' && input.portfolio !== undefined && (!asking || askedAloud(raw)) && !(amountAsked && shareAnswerIn(raw, amountAsked.asset)) ? portfolioIntent(raw, thread) : null;
   if (request) return readPortfolio(request);
   // Catalog-network symbols resolve only in validated catalogs, registered for the networks this request names (where the deployment enables them).
   // A follow-up may omit the network, and another instance may receive it. Load only registry names, never provider labels.
@@ -555,7 +573,11 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
       return decision('REPLY', code, greet([text(copilotRejection(code, PORTUGUESE.test(raw) ? 'PT' : state.language).message)]), greeted);
     /* otherwise not an exact authoring command: the interpreter decides */
   }
-  if (!input.interpret) return decision('REPLY', 'NOT_UNDERSTOOD', greet([text(m.grammarOnly)]), greeted);
+  if (!input.interpret) {
+    // No model reads what the strict reading left: the looser one is the best answer there is, and the grammar's own message otherwise.
+    const own = surface === 'TELEGRAM' && input.portfolio !== undefined && !asking ? ownFundsIntent(raw) : null;
+    return own ? readPortfolio(own) : decision('REPLY', 'NOT_UNDERSTOOD', greet([text(m.grammarOnly)]), greeted);
+  }
   // An agent turn's reply may be the model's own words, with no intent to correct the hint, so FloFi's own copy follows the language detected in the
   // message (the web chat's detector), never the keyword hint alone ("do" and "no" are English words too).
   const languageHint = agentic ? detectLanguage(raw) ?? state.language : PORTUGUESE.test(raw) ? 'PT' : state.language;
@@ -595,7 +617,9 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     const ask = async (sent: CopilotAgentRequest): Promise<CopilotAgentResult> => {
       try { return await agent(sent, { ...hints, deadlineMs: Math.max(0, leftMs()), language: before.language === 'PT' ? 'PT' : 'EN' }); } catch { return { ok: false, code: 'COPILOT_UNAVAILABLE' }; } };
     let answer = await ask(request);
-    if (surface === 'TELEGRAM' && answer.ok && answer.telegramRead) return readPortfolio(answer.telegramRead);
+    // The model asked FloFi to show the portfolio, or said it cannot be shown: FloFi reads it under the person's grant (or asks for that grant) and answers in the model's place.
+    const shown = surface !== 'TELEGRAM' || !answer.ok ? null : answer.portfolio ? fittedTo(raw, portfolioIntentOf(answer.portfolio)) : answer.intent === null && !answer.lifecycle ? portfolioGuard(raw, answer.text, thread) : null;
+    if (shown) return readPortfolio(shown);
     const resolve = async (): Promise<AgentTurnResult> => {
       if (answer.ok && answer.intent !== null) await input.catalogs?.([...conversation.segment, raw].join('\n'), answer.intent);
       let out = finishAgentTurn(turn, answer, env);
@@ -615,6 +639,10 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     let result: CopilotResultV2;
     try { result = await input.interpret(start.request, { aliases: start.turn.state.aliases ?? [], adapted: start.turn.state.adapted ?? [] }); }
     catch { result = { ok: false, code: 'COPILOT_UNAVAILABLE' }; }
+    // The interpreter has nothing of the person's to answer from: what it files under market data, or declines, is FloFi's own report.
+    const filed = result.ok ? result.intent as { readonly kind?: unknown; readonly topic?: unknown } | null : null;
+    const own = surface === 'TELEGRAM' && (filed?.kind === 'UNSUPPORTED' || filed?.kind === 'QUESTION' && (filed.topic === 'MARKET_DATA' || filed.topic === 'OTHER')) ? portfolioIntent(raw, thread) ?? ownFundsIntent(raw) : null;
+    if (own) return readPortfolio(own);
     if (result.ok) await input.catalogs?.([...conversation.segment, raw].join('\n'), result.intent);
     ({ reply, next } = finishTurn(start.turn, result, env));
     // The interpreter is never asked again: the same answer is resolved with the read.

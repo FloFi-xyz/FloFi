@@ -26,6 +26,13 @@ export type ChatMessage = {
   readonly rich?: true;
   /** Display history only. Revalidate identities on read, never restore an authorization. */
   readonly marketMemory?: import('./market-agent-context').MarketContextPatch | null;
+  /**
+   * BUILD-FLOFI-DEFI-INTELLIGENCE-001: what a model may read of this message, instead of its text, when the conversation is read back (`recalledText`). FloFi writes it with every answer
+   * whose text is the person's own business: their balances, positions and debts are shown to them and to nobody else.
+   */
+  readonly recall?: string;
+  /** What this portfolio report was about, so "and on Base?" still has a subject after a reload: its scope and an opaque key of whose it was. Never a figure; checked again on read. */
+  readonly portfolio?: import('./portfolio-intent').PortfolioSubject;
   readonly automationCard?: { readonly proposalId: string; readonly input: import('../automations/definition').AutomationInput; readonly ruleId?: string };
   /**
    * BUILD-PRIVACY-004: a Cloak operation card, pre-filled from the person's request. Live in this tab only: `historical` drops it, so

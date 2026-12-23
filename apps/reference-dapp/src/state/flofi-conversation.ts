@@ -11,6 +11,8 @@ import type { AutomationInput } from '../automations/definition';
 import { copilotCopy } from '../domain/copilot-messages';
 import { ownPublicDestination, parseCloakIntent, privateFollowUp, type CloakSeed } from '../domain/cloak-intent';
 import { privateOperationRunning } from '../privacy/activity';
+import { aboutLiquidity, askedAloud } from '../domain/portfolio-intent';
+import { bitcoinToRead } from '../domain/portfolio-request';
 import { purchaseIssue, looksSecret, mentionsPrivacyKey, privacyUnavailable, requestsPrivacy, batchPaymentConfirmation, planBinding, type CopilotReply, type PlanBinding } from '../domain/copilot-conversation';
 
 /** BUILD-FLOFI-CLOAK-ACCESS-CHAT-001 (P05): an operation verb anywhere in a private-mode message (PT and EN). */
@@ -278,6 +280,8 @@ type DraftedRequest = { readonly command: Command | null; readonly drafts: reado
 /** P06: a request kept beside an unfinished workflow, exactly as FloFi read it. */
 type HeldRequest = { readonly command: Command; readonly meta: CommitMeta } | DraftedRequest;
 
+/** BUILD-FLOFI-DEFI-INTELLIGENCE-001: what is kept with an answer about the person's funds: what a model may read of it when the conversation is read back, and what the next question may be about. */
+const privateNotesOf = (reply: CopilotReply): Pick<ChatMessage, 'recall' | 'portfolio'> => ({ ...reply.recall ? { recall: reply.recall } : {}, ...reply.portfolio ? { portfolio: reply.portfolio } : {} });
 export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLanguage, persist = false, accountScope = null, conversation = null, selectedWallet }: {
   owner: WorkflowOwner | null; epoch: number; bridge: ConversationBridge; direct: boolean; interfaceLanguage: ConversationLanguage;
   /** HOTFIX-P1-CHAT-RECOVERY: the product Editor (/app) keeps the signed-in account's conversation per workflow in this tab. */
@@ -305,8 +309,19 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (issue === 'FLOFI_WALLET_NOT_READY') return continuing ? c.walletNotReadyToContinue : c.walletNotReady;
     return translate(language, floFiWalletMessage(issue) ?? issue);
   };
+  // The account scope the server verified for this page. Once known it is kept for the page (a re-render that could not verify the session
+  // never switches the conversation away); another account's scope opens that account's conversations. Sign-out leaves the page.
+  const knownScope = useRef(accountScope);
+  if (accountScope !== null) knownScope.current = accountScope;
+  const scope = knownScope.current;
   // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (A05): the Copilot reads the same simulation the chat's Review shows (this view), never its own guess.
-  const copilot = useCopilotInterpreter({ direct, interfaceLanguage, lifecycle: bridge });
+  const copilot = useCopilotInterpreter({ direct, interfaceLanguage, lifecycle: bridge, account: { scope, bitcoin: async () => {
+    // BUILD-FLOFI-DEFI-INTELLIGENCE-001: the Bitcoin address this account proved (UniSat's, else its own), only for a question about the person's funds. One is read; others are counted.
+    const active = privyRef.current, session = active?.ready && active.authenticated ? await active.getAccessToken?.().catch(() => null) ?? null : null;
+    const listed = await bitcoinWalletList(session);
+    if (!listed.ok) return null;
+    return { ...bitcoinToRead(listed.value), session };
+  } } });
   // BUILD-FLOFI-BRIDGE-LIVE-FIX-003: the FloFi Assistant's short welcome (the panel shows the Copilot mode's own variant when one is configured).
   const intro = (): ChatMessage => ({ id: 0, role: 'system', text: direct ? FLOFI_WELCOME_COMMANDS : 'Review each proposed change before applying it.' });
   /**
@@ -317,11 +332,6 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   const messages = thread.messages;
   /** BUILD-BITCOIN-WALLET-003: the messages as last rendered, for a turn that asks whether this conversation just showed a Bitcoin transfer card. */
   const shownMessages = useRef(messages); shownMessages.current = messages;
-  // The account scope the server verified for this page. Once known it is kept for the page (a re-render that could not verify the session
-  // never switches the conversation away); another account's scope opens that account's conversations. Sign-out leaves the page.
-  const knownScope = useRef(accountScope);
-  if (accountScope !== null) knownScope.current = accountScope;
-  const scope = knownScope.current;
   const [input, setInput] = useState('');
   const [automationCard, setAutomation] = useState<ChatMessage['automationCard'] | null>(null);
   const automation: AutomationInput | null = automationCard?.input ?? null;
@@ -1756,7 +1766,18 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (A04/A05/A08): a question about this workflow, its current simulation, its costs, what it delivers
       // or whether it is worth it is answered from FloFi's own facts (the current revision's simulation only), read only: nothing is proposed or
       // changed. An open question keeps its answer buttons; without a current simulation FloFi offers to simulate (the existing Review answer).
-      const read = copilot.drafting() ? null : readOnlyQuestion(text);
+      // BUILD-FLOFI-DEFI-INTELLIGENCE-001: "what fees have my positions earned?" is about the person's funds, not about this workflow's costs. Beside an open confirmation it is answered as
+      // those questions are: it confirms nothing, and the question keeps its buttons.
+      const own = !copilot.drafting() && copilot.asksPortfolio?.(text) === true;
+      if (own && open && open.open.kind !== 'NEXT_STEP' && !beside && askedAloud(text) && !aboutLiquidity(text)) {
+        const reply = await copilot.respond(text, language);
+        if (scope !== session.current || reply?.code === 'COPILOT_CONVERSATION_ENDED') return;
+        if (reply?.kind === 'ANSWER' && reply.text) {
+          append(scope, { role: 'ai', text: reply.text, notes: reply.notes, options: questionOptions(open.open.kind, conversationCopy(language)), ...reply.markdown ? { rich: true } : {}, ...privateNotesOf(reply) });
+          return;
+        }
+      }
+      const read = copilot.drafting() || own ? null : readOnlyQuestion(text);
       if (read) {
         const kind = open && open.open.kind !== 'NEXT_STEP' ? open.open.kind : null, now = latest.current;
         const facts = assistantSimulation(now.bridge, { workflow: now.state.workflow, context: now.context }), steps = workflowSteps(now.state.workflow, now.context);
@@ -1930,7 +1951,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         dismissProposal(); say(scope, language, language => copilotRejection(code, language).message, 'system'); return;
       }
       // BUILD-COPILOT-002: the Copilot keeps the pending proposal visible while it interprets ("make it 2", questions about it).
-      if (copilot.mayInterpret) {
+      // BUILD-FLOFI-DEFI-INTELLIGENCE-001: what the person has is FloFi's own answer: it never depended on an assistant being configured.
+      if (copilot.mayInterpret || copilot.asksPortfolio?.(text)) {
         const reply = await copilot.respond(text, language, beside ? turnRef.current!.base : undefined);
         // The conversation (or the wallet's Copilot state) this message was written in ended while it was interpreted: nothing is said or done.
         if (scope !== session.current || reply?.code === 'COPILOT_CONVERSATION_ENDED') return;
@@ -1972,6 +1994,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
           ...reply.agent || reply.markdown ? { rich: true } : {},
           ...proposal ? { automationCard: proposal } : {},
           ...reply.markdown || reply.agent ? { marketMemory: copilot.marketMemory?.() ?? null } : {},
+          ...privateNotesOf(reply),
           ...awaiting ? { awaitingAmount: awaiting } : {} });
         // P08: the agent's own free-text question about a payment it holds (a network, which recipients) is FloFi's open question too, so it is kept
         // with the conversation and reopened with it.

@@ -515,9 +515,9 @@ export function marketName(subject: MarketSubject, language: Language): string {
 const yieldName = (subject: YieldSubject, language: Language): string => {
   if (subject.kind === 'MARKET') return marketName(subject, language);
   const where = subject.networks.length ? ` ${say(language, 'on', 'na')} ${subject.networks.map(networkName).join('/')}` : '', except = subject.except ? marketName({ kind: 'MARKET', id: subject.except }, language) : null;
-  return say(language, `the best ${subject.asset} market FloFi can use${where}${except ? ` (other than ${except})` : ''}`, `o melhor mercado de ${subject.asset} que o FloFi pode usar${where}${except ? ` (fora ${except})` : ''}`);
+  return say(language, `the highest-APY ${subject.asset} market FloFi can use${where}${except ? ` (other than ${except})` : ''}`, `o mercado de ${subject.asset} com o maior APY que o FloFi pode usar${where}${except ? ` (fora ${except})` : ''}`);
 };
-/** Portuguese joins "de" with an article: "o APY do melhor mercado", "o APY de Aave V3 USDC". */
+/** Portuguese joins "de" with an article: "o APY do mercado de USDC com o maior APY", "o APY de Aave V3 USDC". */
 const of = (name: string, language: Language) => language === 'PT' ? name.startsWith('o ') ? `do ${name.slice(2)}` : `de ${name}` : `of ${name}`;
 const holdingName = (subject: HoldingSubject, language: Language) =>
   `${subject.address ? tokenLabel({ mint: subject.address, symbol: subject.symbol }) : subject.symbol} ${say(language, 'on', 'na')} ${networkName(subject.network)}`;

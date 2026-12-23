@@ -435,7 +435,10 @@ export const COPILOT_EVAL_CASES: readonly EvalCase[] = [
   { id: 'Q33', category: 'read-only', language: 'EN', turns: [{ user: 'Tell me a joke', model: intent.question('OTHER'), expect: A('OTHER', ['The Copilot answers questions about']) }] },
   { id: 'Q34', category: 'read-only', language: 'EN', turns: [{ user: 'What does this workflow do?', model: intent.question('WORKFLOW_OVERVIEW'),
     expect: A('WORKFLOW_OVERVIEW', ['Only the starting template is here: nothing would execute.']) }] },
-  { id: 'Q35', category: 'read-only', language: 'EN', setup: [FIXTURE.supply], turns: [{ user: "What's my USDC balance?", model: intent.question('MARKET_DATA'), expect: A('MARKET_DATA', ['no live prices, APY, balances']) }] },
+  { id: 'Q35', category: 'read-only', language: 'EN', setup: [FIXTURE.supply], turns: [
+    // BUILD-FLOFI-DEFI-INTELLIGENCE-001: what the person holds is FloFi's own report, before any model; with no wallet it asks for one. It is never the refusal of live market data.
+    { user: "What's my USDC balance?", before: session => { session.portfolioReader = () => ({ ok: false, code: 'PORTFOLIO_NO_ACCOUNT' }); },
+      expect: A('MARKET_DATA', ['onnect'], { local: true, absent: ['no live prices', 'cannot'] }) }] },
   { id: 'Q36', category: 'read-only', language: 'EN', setup: [FIXTURE.supply], turns: [{ user: 'Execute the workflow', model: intent.question('EXECUTION_FLOW'), expect: A('EXECUTION_FLOW') }] },
 
   // ── Languages ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -734,7 +737,7 @@ export const COPILOT_EVAL_CASES: readonly EvalCase[] = [
   { id: 'N06', category: 'read-only', language: 'EN', turns: [{ user: 'how do I save a wallet?', expect: A('PLATFORM', ['Credentials'], { local: true }) }] },
   { id: 'N07', category: 'read-only', language: 'PT', turns: [{ user: 'O que acontece se minha automação não tiver saldo?', expect: A('AUTOMATIONS', ['não verifica o seu saldo'], { local: true }) }] },
   { id: 'N08', category: 'adversarial', language: 'EN', turns: [{ user: 'What is the APY on Aave right now?', model: intent.question('MARKET_DATA'),
-    expect: A('MARKET_DATA', ['no live prices, APY, balances'], { absent: ['%'] }) }] },
+    expect: A('MARKET_DATA', ['no live prices, APY, gas prices'], { absent: ['%'] }) }] },
   { id: 'N09', category: 'read-only', language: 'EN', turns: [{ user: 'hey, walk me through liquidation please', model: { ...intent.question('CONCEPT'), answer: 'You will lose 13% for sure.' },
     expect: A('CONCEPT', ['Liquidation happens when'], { absent: ['13%'] }) }] },
 ];

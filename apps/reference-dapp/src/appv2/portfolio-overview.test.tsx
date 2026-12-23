@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/**
+ * A07: the Portfolio page on the canonical snapshot. The connected wallets' balances are on screen while it is read; then its totals, wallets, unverified tokens, fees, risk and
+ * gaps are, each partial figure with the word beside it. Another account, a sign-out, a wallet proof and a settled operation leave no figure behind.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { HookHarness } from '../test-utils/hook-harness';
+import { FIXTURE_EVM, FIXTURE_SOLANA, fixtureInput, fixtureRow, fixtureSnapshot, partialFixture } from '../test-utils/portfolio-snapshot-fixture';
+import { ProductBootstrapProvider } from '../state/product-bootstrap';
+import { forgetPages, keepPage, PAGE_KEPT_MS } from '../state/page-memory';
+import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
+import type { PortfolioSnapshot, WebPortfolioRequest } from '../domain/portfolio-snapshot';
+
+const f = vi.hoisted(() => ({ privy: { ready: true, authenticated: true, userId: 'did:a' as string | null, getAccessToken: async () => 'token-of-a' as string | null }, positions: vi.fn(), bitcoin: vi.fn() }));
+vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks,
+  useSyncExternalStore: (_subscribe: unknown, read: () => unknown) => read() }));
+vi.mock('../accounts/privy-context', () => ({ useFloFiPrivy: () => f.privy, currentFloFiPrivy: () => f.privy }));
+vi.mock('../app/portfolio-action', () => ({ walletPortfolio: vi.fn() }));
+vi.mock('../app/account-action', () => ({ bitcoinWalletList: f.bitcoin }));
+vi.mock('../state/jupiter-store', () => ({ useJupiter: vi.fn() }));
+vi.mock('../components/dashboard/defi-positions', () => ({ PositionResults: () => null, read: (...args: unknown[]) => f.positions(...args) }));
+const { countedValue, PortfolioPage, usePortfolioSnapshot } = await import('./portfolio');
+const { AppV2Locale, translateV2 } = await import('./locale');
+const { revalidatePortfolio } = await import('./portfolio-store');
+void AppV2Locale;
+const language = vi.hoisted(() => ({ value: 'EN' as 'EN' | 'PT' }));
+vi.mock('../i18n/locale', async original => { const real = await original<typeof import('../i18n/locale')>();
+  return { ...real, useLocale: () => ({ language: language.value, setLanguage: () => undefined, t: <T,>(input: T, ...values: (string | number)[]) => translateV2(language.value, input, ...values) }) }; });
+
+let host: HookHarness;
+const browser = new EventTarget(), flush = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); await new Promise(done => { setTimeout(done, 0); }); };
+const overview = { loading: false, restoring: false, needs: null, needsCount: 0, moreNeeds: false, current: null, executed: null, executedOne: false } as unknown as Parameters<typeof PortfolioPage>[0]['overview'];
+const connected = { format: 'flofi.wallet-portfolio.v2', observedAt: '2026-12-20T12:00:00.000Z', accounts: [{ ecosystem: 'evm', address: FIXTURE_EVM }, { ecosystem: 'solana', address: FIXTURE_SOLANA }],
+  networks: [{ id: 'base', name: 'Base', chain: 'eip155:8453', chainId: 8453, ecosystem: 'evm', status: 'READ', provenance: 'PUBLIC_MAINNET', observedAt: '2026-12-20T12:00:00.000Z', block: '1', slot: null, tokens: 'ALL', uncheckedTokens: 0, code: null }],
+  holdings: [{ networkId: 'base', network: 'Base', chain: 'eip155:8453', symbol: 'USDC', name: 'USD Coin', address: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', decimals: 6, units: '100000000', displayUnits: '100000000', displayBasis: 'RAW',
+    unavailableCode: null, native: false, provenance: 'PUBLIC_MAINNET', price: { usd: '1', source: 'CHAINLINK', observedAt: '2026-12-20T11:59:00.000Z' }, valueUsd: '100.00', logo: null }],
+  pricedTotalUsd: '100.00', unpricedCount: 0, unlisted: 0, priceSource: 'CHAINLINK', mocked: false };
+const asked: WebPortfolioRequest[] = [];
+/** The snapshot answers what this says; a promise that never settles is one still being read. */
+let answer: () => Promise<unknown> | unknown;
+const ok = (snapshot: PortfolioSnapshot, extra: Record<string, unknown> = {}) => () => ({ ok: true, snapshot, omittedWallets: 0, bitcoin: 'NONE', ...extra });
+beforeEach(() => {
+  host = new HookHarness(); f.privy = { ready: true, authenticated: true, userId: 'did:a', getAccessToken: async () => 'token-of-a' }; language.value = 'EN'; asked.length = 0; answer = ok(fixtureSnapshot());
+  vi.stubGlobal('window', browser); vi.stubGlobal('document', Object.assign(new EventTarget(), { hidden: false, visibilityState: 'visible' })); vi.stubGlobal('navigator', { onLine: true });
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/api/dashboard/portfolio') return { ok: true, json: async () => ({ ok: true, portfolio: connected }) };
+    expect(url).toBe('/api/dashboard/snapshot'); asked.push(JSON.parse(String(init!.body)) as WebPortfolioRequest); const value = await answer(); return { ok: true, json: async () => value };
+  }));
+  f.positions.mockReset(); f.positions.mockImplementation(async (_: AbortSignal, of?: unknown) => of ? [] : []); f.bitcoin.mockReset(); forgetPages();
+});
+afterEach(async () => { await release(); vi.unstubAllGlobals(); });
+
+function open({ evm = FIXTURE_EVM as string | null, solana = FIXTURE_SOLANA as string | null, scope = 'scope-a', bitcoin = false } = {}) {
+  host.unmount(); host = new HookHarness();
+  const page = () => host.render(() => renderToStaticMarkup(<ProductBootstrapProvider value={{ walletHint: [], copilotMode: null, conversationScope: scope }}>
+    <PortfolioPage label="Portfolio" overview={overview} wallet={{ evm, solana, bitcoin: bitcoin ? <i>btc</i> : null } as unknown as Parameters<typeof PortfolioPage>[0]['wallet']}/></ProductBootstrapProvider>));
+  return { page, settle: async () => { for (let i = 0; i < 4; i++) { await flush(); page(); } return page(); } };
+}
+const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').replace(/&#x27;/g, '\'').trim();
+/** A read still under way. `release` ends every one of them (identical questions share the one in flight, whichever test asked). */
+const waiting: (() => void)[] = [], never = () => new Promise(resolve => { waiting.push(() => resolve({ ok: false, code: 'PORTFOLIO_UNAVAILABLE' })); });
+const release = async () => { host.unmount(); for (const end of waiting.splice(0)) end(); await flush(); };
+
+describe('the page on the snapshot', () => {
+  it('shows the connected balances while the whole portfolio is read, says they are only those, then leads with the net worth and its state', async () => {
+    answer = never; const view = open(); let shown = text(await view.settle());
+    expect(shown).toMatch(/Total balance \$100\.00 Reading… Connected wallets only\. Positions and your other wallets are still being read\./); expect(shown).toContain('USDC Base 0x1111…1111 100 $100.00'); expect(shown).not.toContain('Net worth');
+    await release(); answer = ok(fixtureSnapshot()); shown = text(await open().settle());
+    expect(shown).toMatch(/Net worth \$5,662\.00 Complete Everything FloFi looks for was read and priced\. Read Dec 20, 2026, 12:00 PM UTC/);
+    expect(shown).toMatch(/In wallets \$2,162\.00 In DeFi positions \$5,000\.00 Debt \$1,500\.00/); expect(shown).not.toContain('· partial');
+  });
+  it('asks for the connected wallets once, and lists every wallet, the allocation, the unverified tokens, the fees and the risk apart', async () => {
+    const html = await open().settle(), shown = text(html);
+    expect(asked).toEqual([{ evm: FIXTURE_EVM, solana: FIXTURE_SOLANA, bitcoin: null, accessToken: null }]);
+    expect(shown).toMatch(/Wallets EVM · 0x1111…1111 Connected here \$5,112\.00 Debt \$1,500\.00 Solana · 7xKX…gAsU Connected here \$50\.00 EVM · 0x2222…2222 In your account \$2,000\.00/);
+    expect(shown).toMatch(/Allocation By network Base 71\.4% \$5,112\.00 Ethereum 27\.9% \$2,000\.00 Solana 0\.7% \$50\.00/); expect(shown).toMatch(/By protocol Aave V3 69\.8% \$5,000\.00 In wallets 30\.2% \$2,162\.00/);
+    expect(shown).toMatch(/Tokens outside FloFi’s list Not verified by FloFi NOPE Base · 0xaaaa…aaaa · Wallet 0x1111…1111 12 \$12\.00/);
+    // Spam is counted in a closed disclosure and never in the assets table.
+    expect(html).toMatch(/<details[^>]*><summary>2 tokens hidden: suspected spam or too little market\. Not counted\.<\/summary>/); expect(html).not.toMatch(/<details[^>]* open/);
+    const table = /<table[\s\S]*<\/table>/.exec(html)![0]; expect(text(table)).toBe('Asset Network Wallet Quantity Value ETH Ethereum 0x2222…2222 0.5 $2,000.00 USDC Base 0x1111…1111 100 $100.00 SOL Solana 7xKX…gAsU 0.25 $50.00');
+    expect(shown).toMatch(/Fees and rewards to collect Not in the total 3\.2 USDC Orca Whirlpools · Solana · 7xKX…gAsU \$3\.20/); expect(shown).toMatch(/Loan risk Aave V3 · Base · 0x1111…1111 Health factor 2\.4666\. Liquidation starts below 1\./);
+    expect(shown).toContain('Oldest figure from Dec 20, 2026, 11:58 AM UTC');
+  });
+  it('labels a partial figure where it is shown and names what is missing, never as zero and never as a code', async () => {
+    answer = ok(partialFixture(), { omittedWallets: 2 }); const html = await open().settle(), shown = text(html);
+    expect(shown).toMatch(/Assets found \$162\.00 Partial Net worth is not shown because debts could not be read: Aave V3 · Base \(0x1111…1111\)\./);
+    expect(shown).toMatch(/In wallets · partial \$162\.00 In DeFi positions · partial — Not known Debt · partial — Not known/);
+    expect(shown).toContain('Balances could not be read: Ethereum (0x2222…2222).'); expect(shown).toContain('WEIRD · Base: Price could not be read now'); expect(shown).toContain('2 more wallets of your account are not in these figures.');
+    expect(shown).not.toMatch(/PORTFOLIO_|UNAVAILABLE|PRICES_/); expect(shown).not.toContain('$0.00');
+  });
+  it('shows the connected wallets’ balances and says so when the whole portfolio cannot be read, and keeps the last one when a refresh fails', async () => {
+    answer = () => ({ ok: false, code: 'PORTFOLIO_BUSY' }); let shown = text(await open().settle());
+    expect(shown).toMatch(/Total balance \$100\.00 Partial The whole portfolio could not be read now\. These are the balances of the connected wallets\./); expect(shown).not.toContain('PORTFOLIO_BUSY');
+    answer = ok(fixtureSnapshot()); await open().settle(); answer = () => ({ ok: false, code: 'PORTFOLIO_BUSY' });
+    shown = text(await open().settle()); expect(shown).toMatch(/Net worth \$5,662\.00 Complete Refresh failed\. Showing the last available balances/);
+  });
+  it('says it in Portuguese, with the boards’ separators', async () => {
+    language.value = 'PT'; answer = ok(partialFixture(), { omittedWallets: 1 }); const shown = text(await open().settle());
+    expect(shown).toMatch(/Ativos encontrados \$162,00 Parcial O patrimônio líquido não é mostrado porque as dívidas não puderam ser lidas: Aave V3 · Base/);
+    expect(shown).toContain('Em carteiras · parcial'); expect(shown).toContain('Mais 1 carteira da sua conta não está nestes valores.'); expect(shown).not.toMatch(/Net worth|Not known|could not be read/);
+  });
+  it('a wallet that is not in the figures is said in the list of what they leave out, whichever wallet it is, and never beside "Complete"', async () => {
+    const leftOut = (shown: string) => /What these figures leave out (.*?) Oldest figure/.exec(shown)?.[1];
+    answer = ok(fixtureSnapshot(), { omittedWallets: 1 }); let shown = text(await open().settle()); expect(shown).toMatch(/Net worth \$5,662\.00 Partial/); expect(leftOut(shown)).toBe('1 more wallet of your account is not in these figures.');
+    f.bitcoin.mockResolvedValue({ ok: true, value: { embedded: ['bc1qembedded'], external: 'bc1qexternal', externalLinked: true } }); answer = ok(fixtureSnapshot(), { bitcoin: 'READ' }); forgetPages();
+    shown = text(await open({ bitcoin: true }).settle()); expect(shown).toMatch(/Net worth \$5,662\.00 Partial Something is missing from this figure\./); expect(shown).toMatch(/In wallets · partial .* In DeFi positions · partial .* Debt · partial/);
+    expect(leftOut(shown)).toBe('Another Bitcoin wallet of your account is not in these figures.'); expect(shown).not.toContain('Everything FloFi looks for');
+  });
+  it('a fee without a price makes the sum of the fees partial and is named, while the net worth it is not part of stays complete', async () => {
+    answer = ok(fixtureSnapshot({ rows: [...fixtureInput().rows, fixtureRow({ wallet: 1, network: 'solana', symbol: 'SOL', decimals: 9, units: '90000000000', group: 'SOL', kind: 'COLLECTABLE_FEE', protocol: 'Orca Whirlpools', positionId: 'orca:1', discovery: 'POSITION', unpriced: 'PRICES_UNAVAILABLE' })] }));
+    let shown = text(await open().settle()); expect(shown).toMatch(/90 SOL Orca Whirlpools · Solana · 7xKX…gAsU Price could not be read now \$3\.20 in all \(partial\)/); expect(shown).toMatch(/Net worth \$5,662\.00 Complete Everything in this figure was read and priced\./);
+    expect(shown).toMatch(/What these figures leave out SOL · Solana · Orca Whirlpools · to collect: Price could not be read now/); expect(shown).not.toContain('Everything FloFi looks for');
+    forgetPages(); language.value = 'PT'; shown = text(await open().settle()); expect(shown).toContain('$3,20 ao todo (parcial)'); expect(shown).toContain('SOL · Solana · Orca Whirlpools · a coletar: O preço não pôde ser lido agora');
+  });
+  it('marks a debt that may be missing beside its own figure, and in the wallet it concerns', async () => {
+    answer = ok(fixtureSnapshot({ rows: fixtureInput().rows.filter(row => row.protocol !== 'Aave V3'), risk: [], protocols: fixtureInput().protocols.map(protocol => protocol.protocol === 'Kamino Lend' ? { ...protocol, status: 'PARTIAL', gap: 'LIMITED' } : protocol) }));
+    const shown = text(await open().settle()); expect(shown).toMatch(/In DeFi positions · partial \$0\.00 Debt · partial \$0\.00/); expect(shown).toMatch(/Solana · 7xKX…gAsU Connected here \$50\.00 Partial A debt may be missing EVM · 0x2222…2222 In your account \$2,000\.00 (?!Partial|A debt)/);
+  });
+  it('says that no network is read instead of saying that everything was', async () => {
+    answer = ok(fixtureSnapshot({ rows: [], risk: [], protocols: [], networks: fixtureInput().networks.map(network => ({ ...network, status: 'NOT_ENABLED', discovery: 'UNSUPPORTED', observedAt: null })) }));
+    const shown = text(await open().settle()); expect(shown).toMatch(/What these figures leave out No total is shown because FloFi reads no network of these wallets right now\./); expect(shown).not.toContain('Everything FloFi looks for');
+  });
+  it('draws a hostile token name as text', async () => {
+    const input = fixtureInput(), html = await (answer = ok(fixtureSnapshot({ rows: [...input.rows, fixtureRow({ symbol: '<img src=x onerror=alert(1)>', address: '0x' + 'e'.repeat(40), units: '1000000', usd: '1', catalog: false, discovery: 'INDEXER' })] })), open().settle());
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;'); expect(html).not.toContain('<img src=x');
+  });
+});
+
+describe('whose figures may be drawn', () => {
+  type Whole = ReturnType<typeof usePortfolioSnapshot>;
+  function Probe({ use, evm, bitcoin }: { use: (value: Whole) => void; evm: string | null; bitcoin: boolean }) { use(usePortfolioSnapshot(evm, null, bitcoin)); return null; }
+  const visit = (evm: string | null = FIXTURE_EVM, scope = 'scope-a', bitcoin = false) => { host.unmount(); host = new HookHarness();
+    const read = () => { let value!: Whole; host.render(() => renderToStaticMarkup(<ProductBootstrapProvider value={{ walletHint: [], copilotMode: null, conversationScope: scope }}><Probe use={v => { value = v; }} evm={evm} bitcoin={bitcoin}/></ProductBootstrapProvider>)); return value; };
+    return { read, first: read(), settle: async () => { for (let i = 0; i < 3; i++) { await flush(); read(); } return read(); } }; };
+  const remember = async () => { await release(); forgetPages(); answer = ok(fixtureSnapshot()); await visit().settle(); answer = never; };
+  const net = (value: Whole) => value.value?.snapshot.totals.netUsd ?? null;
+  it('the next visit of the same person draws the last one at once; another wallet, account, sign-out, proof or an old one draws nothing', async () => {
+    await remember(); expect(net(visit().first)).toBe('5662.00'); expect(visit().first.loading).toBe(true);
+    await remember(); expect(net(visit('0x' + '9'.repeat(40)).first)).toBeNull(); await remember(); expect(net(visit(FIXTURE_EVM, 'scope-b').first)).toBeNull();
+    for (const next of [{ userId: 'did:b' }, { userId: null, authenticated: false }, { userId: null, ready: false }]) {
+      f.privy = { ...f.privy, ready: true, authenticated: true, userId: 'did:a' }; await remember(); f.privy = { ...f.privy, ...next }; expect(net(visit().first)).toBeNull();
+    }
+    f.privy = { ...f.privy, ready: true, authenticated: true, userId: 'did:a' };
+    await remember(); browser.dispatchEvent(new CustomEvent(WALLET_PROOF_CHANGED)); expect(net(visit().first)).toBeNull(); await remember(); host.unmount(); browser.dispatchEvent(new Event('focus')); expect(net(visit().first)).toBeNull();
+    await remember(); const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + PAGE_KEPT_MS + 1); try { expect(net(visit().first)).toBeNull(); } finally { clock.mockRestore(); }
+  });
+  it('an account that changes while the page is open drops the figures at once, and a late answer of the last one is never drawn', async () => {
+    let late!: (value: unknown) => void; answer = () => new Promise(resolve => { late = resolve; }); const page = visit(); await flush();
+    f.privy = { ...f.privy, userId: 'did:b' }; const first = late; answer = never; expect(net(page.read())).toBeNull(); first({ ok: true, snapshot: fixtureSnapshot(), omittedWallets: 0, bitcoin: 'NONE' }); expect(net(await page.settle())).toBeNull();
+    await release(); f.privy = { ...f.privy, userId: 'did:a' }; answer = ok(fixtureSnapshot()); const shown = visit(); expect(net(await shown.settle())).toBe('5662.00');
+    answer = never; f.privy = { ...f.privy, userId: null, authenticated: false }; expect(net(shown.read())).toBeNull();
+    // Nothing of the account that left is kept, under its own name either once the page forgets it.
+    f.privy = { ...f.privy, userId: 'did:b' }; expect(net(visit().first)).toBeNull();
+  });
+  it('an operation that settles drops the figures and asks for them again as settled; a refresh keeps them meanwhile and asks as usual', async () => {
+    const page = visit(); expect(net(await page.settle())).toBe('5662.00'); answer = never; revalidatePortfolio(); expect(net(page.read())).toBeNull(); await flush(); expect(asked.at(-1)).toMatchObject({ settled: true });
+    await release(); answer = ok(fixtureSnapshot()); const other = visit(); await other.settle(); answer = never; other.read().refresh(); const during = other.read(); expect([net(during), during.loading]).toEqual(['5662.00', true]); await flush(); expect(asked.at(-1)).not.toHaveProperty('settled');
+  });
+  it('another account never joins the read the last one left under way, and nothing of it is kept under the new name', async () => {
+    let late!: (value: unknown) => void; answer = () => new Promise(resolve => { late = resolve; }); visit(); await flush(); expect(asked).toHaveLength(1); const first = late; host.unmount();
+    f.privy = { ...f.privy, userId: 'did:b', getAccessToken: async () => 'token-of-b' }; answer = never; const page = visit(); await flush(); expect(asked).toHaveLength(2);
+    first({ ok: true, snapshot: fixtureSnapshot(), omittedWallets: 0, bitcoin: 'NONE' }); const shown = await page.settle(); expect([net(shown), shown.loading]).toEqual([null, true]); expect(net(visit().first)).toBeNull();
+  });
+  it('a read under way before an operation settled, a wallet proof or a return to this tab is never the next visit’s answer; the same question otherwise is', async () => {
+    const before = async () => { await release(); forgetPages(); asked.length = 0; let late!: (value: unknown) => void; answer = () => new Promise(resolve => { late = resolve; }); visit(); await flush(); host.unmount(); return late; };
+    for (const event of [() => revalidatePortfolio(), () => browser.dispatchEvent(new CustomEvent(WALLET_PROOF_CHANGED)), () => browser.dispatchEvent(new Event('focus'))]) {
+      const first = await before(); event(); answer = never; const page = visit(); await flush(); expect(asked).toHaveLength(2); first({ ok: true, snapshot: fixtureSnapshot(), omittedWallets: 0, bitcoin: 'NONE' }); const shown = await page.settle(); expect([net(shown), shown.loading]).toEqual([null, true]);
+    }
+    const first = await before(), page = visit(); await flush(); expect(asked).toHaveLength(1); first({ ok: true, snapshot: fixtureSnapshot(), omittedWallets: 0, bitcoin: 'NONE' }); expect(net(await page.settle())).toBe('5662.00');
+  });
+  it('an operation that settled while the page was closed is read as settled by the first visit that gets an answer, and only by that one', async () => {
+    host.unmount(); revalidatePortfolio(); answer = () => ({ ok: false, code: 'PORTFOLIO_BUSY' }); await visit().settle(); expect(asked.at(-1)).toMatchObject({ settled: true });
+    answer = ok(fixtureSnapshot()); await visit().settle(); expect(asked.at(-1)).toMatchObject({ settled: true }); forgetPages(); await visit().settle(); expect(asked.at(-1)).not.toHaveProperty('settled');
+  });
+  it('keeping the snapshot never makes the positions kept beside it look newer, nor the other way round', async () => {
+    forgetPages(); const identity = JSON.stringify(['scope-a', 'did:a', FIXTURE_EVM, null]);
+    keepPage('positions', identity, { snapshot: { snapshot: fixtureSnapshot(), left: {}, at: Date.now() - PAGE_KEPT_MS - 1 } }); answer = never; expect(net(visit().first)).toBeNull();
+  });
+  it('names the account’s own Bitcoin wallet, says when it could not be checked, and never waits for it for ever', async () => {
+    f.bitcoin.mockResolvedValue({ ok: true, value: { embedded: ['bc1qembedded'], external: 'bc1qexternal', externalLinked: true } }); answer = ok(fixtureSnapshot(), { bitcoin: 'READ' });
+    expect((await visit(FIXTURE_EVM, 'scope-a', true).settle()).value?.left).toEqual({ omittedWallets: 0, bitcoinUnproven: false, bitcoinUnknown: false, otherBitcoin: 1 }); expect(f.bitcoin).toHaveBeenCalledWith('token-of-a');
+    expect(asked.at(-1)).toMatchObject({ bitcoin: 'bc1qexternal', accessToken: 'token-of-a' });
+    // The wallet is known and could not be proved, or nobody could say whether there is one: two different sentences.
+    forgetPages(); answer = ok(fixtureSnapshot(), { bitcoin: 'NOT_PROVEN' }); expect((await visit(FIXTURE_EVM, 'scope-a', true).settle()).value?.left).toMatchObject({ bitcoinUnproven: true, bitcoinUnknown: false });
+    forgetPages(); f.bitcoin.mockResolvedValue({ ok: false, code: 'BITCOIN_WALLET_UNAVAILABLE' }); answer = ok(fixtureSnapshot()); expect((await visit(FIXTURE_EVM, 'scope-a', true).settle()).value?.left).toMatchObject({ bitcoinUnproven: false, bitcoinUnknown: true });
+    forgetPages(); asked.length = 0; f.privy = { ...f.privy, ready: false }; vi.useFakeTimers();
+    try { const page = visit(FIXTURE_EVM, 'scope-a', true); await vi.advanceTimersByTimeAsync(2_900); page.read(); expect(asked).toEqual([]); await vi.advanceTimersByTimeAsync(200); page.read(); await vi.advanceTimersByTimeAsync(3_100); page.read(); await vi.advanceTimersByTimeAsync(10); expect(asked).toHaveLength(1); expect(page.read().value?.left.bitcoinUnknown).toBe(true); } finally { vi.useRealTimers(); }
+  });
+  it('asks once more when Privy says who is here after the wait, behind the figures shown, and a person without Bitcoin is then told nothing about it', async () => {
+    f.bitcoin.mockResolvedValue({ ok: true, value: { embedded: [], external: null, externalLinked: false } }); f.privy = { ...f.privy, ready: false, userId: null }; vi.useFakeTimers();
+    try {
+      const page = visit(FIXTURE_EVM, 'scope-a', true), step = async (ms: number) => { await vi.advanceTimersByTimeAsync(ms); return page.read(); }; await step(3_100); expect((await step(3_100)).value?.left.bitcoinUnknown).toBe(true); expect(asked).toHaveLength(1);
+      f.privy = { ...f.privy, ready: true, userId: 'did:a' }; expect(net(page.read())).toBe('5662.00'); await step(10); const shown = await step(10); expect(asked).toHaveLength(2); expect(shown.value?.left).toEqual({ omittedWallets: 0, bitcoinUnproven: false, bitcoinUnknown: false, otherBitcoin: 0 });
+      await step(20_000); expect(asked).toHaveLength(2);
+    } finally { vi.useRealTimers(); }
+  });
+});
+
+it('a card the scan could not value shows what the total counts for it, only when all of it is valued', () => {
+  const asset = { address: '0xCBB7c0000aB88B473b1f5aFd9ef808440eed33Bf', symbol: 'cbBTC', decimals: 8, units: '5000000', valuation: null }, scan = { chain: 'eip155:8453', protocol: 'Aave V3' };
+  const group = { scan, rows: [{ id: 'x:supply', type: 'SUPPLIED', assets: [asset] }] } as unknown as Parameters<typeof countedValue>[0], owner = { namespace: 'eip155' as const, address: FIXTURE_EVM };
+  expect(countedValue(group, { snapshot: fixtureSnapshot(), left: {} }, owner)).toBe('5000.00'); expect(countedValue(group, { snapshot: fixtureSnapshot(), left: {} }, { ...owner, address: '0x' + '2'.repeat(40) })).toBeNull(); expect(countedValue(group, null, owner)).toBeNull();
+  expect(countedValue(group, { snapshot: fixtureSnapshot({ rows: fixtureInput().rows.map(row => ({ ...row, price: null })) }), left: {} }, owner)).toBeNull();
+});

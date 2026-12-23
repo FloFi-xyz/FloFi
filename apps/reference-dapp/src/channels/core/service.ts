@@ -54,6 +54,7 @@ import type { ChannelLearning, ChannelLearningPrincipal, ChannelLearningSession 
 import { channelLearningCopy } from './learning-copy.ts';
 import { channelCopy, readyText, readyCaption, readyTitle, shorten, type AuthorizationFacts, type MarketQuoteNote, type PreviewNote } from './copy.ts';
 import { channelRowId, keyedDigest, leaseToken, open, seal, sealContext } from './crypto.ts';
+import { portfolioLineLeftOutText } from '../../domain/portfolio-chat';
 import { addressContext, approvalLinkLabel, deliverConversation, newOutboxId, sealReply, textSafe, type DeliveryContext } from './delivery.ts';
 import type { ChannelLogger } from './log.ts';
 import { parseStateLanguage } from './state-language.ts';
@@ -320,7 +321,12 @@ export function createChannelService(ctx: ChannelContext) {
     // phrase) are replaced here, so the user gets FloFi's failure text instead of silence.
     if (decision.action === 'REPLY' && decision.outcome.startsWith('COPILOT_') && decision.replies.some(reply => !textSafe(reply.text)))
       decision = { ...decision, replies: decision.replies.map(reply => textSafe(reply.text) ? reply : { ...reply, text: failureText('COPILOT_UNAVAILABLE', decision.state.language), choices: [] }) };
-    if (decision.outcome === 'PORTFOLIO_READ') reportTag = access?.tag;
+    // A token's name comes from its contract: a line the delivery guard would refuse is left out and said, so one airdropped token never silences the whole answer.
+    if (decision.privateReport && decision.replies.some(reply => !textSafe(reply.text)))
+      decision = { ...decision, replies: decision.replies.map(reply => textSafe(reply.text) ? reply
+        : { ...reply, text: reply.text.split('\n').map(line => textSafe(line) ? line : portfolioLineLeftOutText(decision.state.language)).join('\n') }) };
+    // Every answer that shows what the person holds carries its grant's tag, checked again at each send: revoked, unlinked or another account, it is not delivered.
+    if (decision.privateReport) reportTag = access?.tag;
     else if (!['OPT_OUT', 'SUBSCRIBE', 'CANCEL'].includes(decision.action)) reportTag = decision.state.portfolioTag;
     if (reportTag && await portfolioTag(conversationId) !== reportTag) {
       reportTag = undefined;

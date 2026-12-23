@@ -132,3 +132,22 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: visual blocks', () => {
     expect(restored).not.toContain('"type":"actions"');
   });
 });
+
+describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: what FloFi\'s own portfolio cards add', () => {
+  const total = { type: 'card', language: 'EN', title: 'Your portfolio', badge: { tone: 'partial', text: 'Partial' }, items: [{ label: 'Total value (partial)', value: 162, format: 'usd', exact: true }] };
+  const bars = { type: 'bar', title: 'Your assets by network', format: 'percent', items: [{ label: 'Base', value: 69.1, network: 'base' }] };
+  it('reads the label of a total, a figure to the cent and a network\'s mark, each optional: a card stored before them reads as it did', () => {
+    expect(parseVisual(JSON.stringify(total))).toEqual(total);
+    expect(parseVisual(JSON.stringify(bars))).toEqual(bars);
+    const old = { type: 'card', title: 'SOL', items: [{ label: 'Price', value: 200, format: 'usd' }] };
+    expect(parseVisual(JSON.stringify(old))).toEqual(old);
+  });
+  it('refuses any other label or mark', () => {
+    for (const bad of [{ ...total, badge: { tone: 'safe', text: 'Safe' } }, { ...total, badge: { tone: 'complete' } }, { ...total, badge: 'Complete' }, { ...total, language: 'FR' }, { ...total, items: [{ ...total.items[0], exact: 1 }] }]) expect(parseVisual(JSON.stringify(bad)), JSON.stringify(bad)).toBeNull();
+  });
+  it('a model\'s block never says that a total is complete, nor that a figure is exact', () => {
+    const shown = groundedVisuals(block({ ...total, badge: { tone: 'complete', text: 'Complete' } }), [162]);
+    expect(shown).toContain('"value":162');
+    expect(shown).not.toMatch(/badge|Complete|exact|language/);
+  });
+});

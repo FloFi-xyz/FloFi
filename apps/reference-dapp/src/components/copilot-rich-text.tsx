@@ -13,10 +13,12 @@
 import { COINGECKO_API_URL, COINGECKO_CREDIT } from '../domain/market-overview';
 import { Fragment, type ReactNode } from 'react';
 import { useLocale } from '../i18n/locale';
+import { translate } from '../i18n/translate';
 import { parseVisual, VISUAL_LANGUAGE, type Visual, type VisualAsset, type VisualFigure, type VisualFormat } from '../domain/copilot-visuals';
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import { quickActionAllowed } from '../domain/copilot-actions';
-import { LabelMonogram, ProtocolBrandIcon, TokenBrandIcon } from './brand-icon';
+import { LabelMonogram, NetworkBrandIcon, ProtocolBrandIcon, TokenBrandIcon } from './brand-icon';
+import { networkIdentity } from '../domain/network-registry';
 import styles from './copilot-rich-text.module.css';
 
 type Language = 'EN' | 'PT';
@@ -160,6 +162,8 @@ export function formatFigure(value: number, format: VisualFormat, unit: string |
     case 'number': return unit ? `${plainNumber(value, language)} ${unit}` : plainNumber(value, language);
   }
 }
+/** A person's own money, to the cent: never compact, never with more precision than the total it is part of. */
+const exactUsd = (value: number, language: Language) => new Intl.NumberFormat(localeOf(language), { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
 const changeText = (value: number, language: Language) => `${value > 0 ? '+' : value < 0 ? '−' : ''}${new Intl.NumberFormat(localeOf(language), { maximumFractionDigits: 2 }).format(Math.abs(value))}%`;
 const tone = (value: number) => value > 0 ? 'up' : value < 0 ? 'down' : 'flat';
 
@@ -172,22 +176,25 @@ function AssetMark({ asset, protocol }: { asset?: VisualAsset | undefined; proto
   return null;
 }
 function Figure({ item, language }: { item: VisualFigure; language: Language }) {
-  const { t: tr } = useLocale();
+  const { t, language: shown } = useLocale(), tr = (text: string) => language === shown ? t(text) : translate(language, text);
   return <div className={styles.figure}>
     <span className={styles.figureLabel}><AssetMark asset={item.asset}/>{item.label}</span>
-    <span className={styles.figureValue}>{item.value === null ? <span className={styles.unavailable}>{tr('not available')}</span> : formatFigure(item.value, item.format, item.unit, language)}</span>
+    <span className={styles.figureValue}>{item.value === null ? <span className={styles.unavailable}>{tr('not available')}</span> : item.exact && item.format === 'usd' ? exactUsd(item.value, language) : formatFigure(item.value, item.format, item.unit, language)}</span>
     {item.change !== undefined && <span className={styles.change} data-tone={tone(item.change)}>{changeText(item.change, language)}</span>}
   </div>;
 }
 
 /** One checked visual block, drawn in the chat's theme. */
 export function VisualBlock({ visual, busy, onAction }: { visual: Visual; busy: boolean; onAction?: ((message: string) => void) | undefined }) {
-  const { t: tr, language } = useLocale();
+  const { t, language: shown } = useLocale();
+  // FloFi's own card says the language it is written in: a Portuguese answer keeps Portuguese figures under an English interface.
+  const language = 'language' in visual && visual.language ? visual.language : shown, tr: typeof t = language === shown ? t : (text, ...values) => translate(language, text, ...values);
   switch (visual.type) {
     case 'card':
       return <section role="group" className={styles.card} data-visual="card" aria-label={visual.title}>
         <header className={styles.cardHeader}><AssetMark asset={visual.asset} protocol={visual.protocol}/>
-          <span><strong className={styles.cardTitle}>{visual.title}</strong>{visual.subtitle && <span className={styles.subtitle}>{visual.subtitle}</span>}</span></header>
+          <span><strong className={styles.cardTitle}>{visual.title}</strong>{visual.subtitle && <span className={styles.subtitle}>{visual.subtitle}</span>}</span>
+          {visual.badge && <span className={styles.badge} data-tone={visual.badge.tone}>{visual.badge.text}</span>}</header>
         <div className={styles.figures}>{visual.items.map((item, index) => <Figure key={index} item={item} language={language}/>)}</div>
         {visual.note && <p className={styles.note}>{visual.note}</p>}
       </section>;
@@ -209,7 +216,7 @@ export function VisualBlock({ visual, busy, onAction }: { visual: Visual; busy: 
       return <section role="group" className={styles.card} data-visual="bar" aria-label={visual.title}>
         <strong className={styles.cardTitle}>{visual.title}</strong>
         <ul className={styles.bars}>{visual.items.map((item, index) => <li key={index} className={styles.barRow}>
-          <span className={styles.barLabel} title={item.label}><AssetMark asset={item.asset}/><span className={styles.barText}>{item.label}</span></span>
+          <span className={styles.barLabel} title={item.label}>{item.network && networkIdentity(item.network) ? <span className={styles.mark}><NetworkBrandIcon network={networkIdentity(item.network)!.name}/></span> : <AssetMark asset={item.asset}/>}<span className={styles.barText}>{item.label}</span></span>
           <span className={styles.barTrack} aria-hidden="true"><span className={styles.barFill} data-tone={item.value < 0 ? 'down' : undefined}
             style={{ width: `${max > 0 ? Math.max(2, Math.abs(item.value) / max * 100) : 0}%` }}/></span>
           <span className={styles.barValue}>{formatFigure(item.value, visual.format, visual.unit, language)}</span></li>)}</ul>

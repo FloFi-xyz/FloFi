@@ -50,7 +50,7 @@ export const portugueseAutomationConditions: Readonly<Record<string, string>> = 
   'This network is not read here': 'Esta rede não é lida aqui', 'Your wallet could not be read': 'A sua carteira não pôde ser lida',
   'The asset was not found in your wallet, and FloFi cannot confirm that the balance is zero': 'O ativo não foi encontrado na sua carteira, e o FloFi não consegue confirmar que o saldo é zero',
   'The market is too small for a reliable price': 'O mercado é pequeno demais para um preço confiável', 'This token looks like spam and has no price': 'Este token parece spam e não tem preço',
-  'This position was not found in your wallet': 'Esta posição não foi encontrada na sua carteira', 'There is more than one of these positions. Choose one': 'Há mais de uma destas posições. Escolha uma',
+  'This position was not found in your wallet': 'Esta posição não foi encontrada na sua carteira', 'More than one position or deposit matches this, so FloFi cannot tell which one you mean': 'Mais de uma posição ou depósito corresponde a isto, então o FloFi não sabe a qual você se refere',
   'The protocol does not state this value for this position': 'O protocolo não informa este valor para esta posição', 'The position has no debt': 'A posição não tem dívida',
   'This token stands for a lending position. Compare the value of the position instead': 'Este token representa uma posição de empréstimo. Compare o valor da posição', 'The fees of this position were not read': 'As taxas desta posição não foram lidas',
   'FloFi cannot read this value here': 'O FloFi não consegue ler este valor aqui', 'This value could not be read': 'Este valor não pôde ser lido',

@@ -118,7 +118,8 @@ export const COPILOT_TOOL_DEFINITIONS: readonly Record<string, unknown>[] = Obje
     'proposal, the open request\'s validated, carried, corrected and missing fields, and the current revision\'s simulation as FloFi verified it (status; ' +
     'while CURRENT its quote expiry, expected and minimum outputs, cost lines and FloFi\'s fee, charged only when that Review says so: then it is collected inside the same transaction). No addresses or identifiers.',
     parameters: object({}) },
-  { type: 'function', name: 'get_wallet_context', strict: true, description: 'Whether an EVM and/or Solana wallet is connected and the EVM wallet\'s network. Never an address or balance.',
+  { type: 'function', name: 'get_wallet_context', strict: true, description: 'Whether an EVM and/or Solana wallet is connected and the EVM wallet\'s network. Never an address, a balance or ' +
+    'what a wallet holds: FloFi shows those to the user itself, in its portfolio report.',
     parameters: object({}) },
   { type: 'function', name: 'validate_strategy', strict: true, description: 'Validate a FloFi strategy (the MCP strategy contract, version 1 or 2) deterministically: valid with its ' +
     'workflow hash and review counts, or a closed refusal code with paths. Use only values the user gave; never invent an address.',

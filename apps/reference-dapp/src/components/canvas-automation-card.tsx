@@ -13,7 +13,8 @@ import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { useId, useRef, useState, type ReactNode } from 'react';
 import { EXECUTION_ROUTES, type RouteAction } from '../automations/assets';
 import type { AutomationKind } from '../automations/definition';
-import { actionText, conditionText, formatWhen, KIND_LABEL, scheduleText, STATE_LABEL, tokenLabel, WEEKDAYS } from '../automations/explain';
+import { actionText, conditionText, formatWhen, KIND_LABEL, ruleKindLabel, scheduleText, STATE_LABEL, tokenLabel, WEEKDAYS } from '../automations/explain';
+import { ruleCondition, ruleConditionText } from '../domain/condition-draft';
 import { CARD_CONDITION_LABEL, CARD_TIME_ZONES, canvasUnsupported, cardSchedulePatch, AUTOMATION_CARD_KINDS, type AutomationCard, type CardAsset, type CardCondition } from '../domain/canvas-automation';
 import { observedOf, tokenStrategyAsset, quoteOfNetwork } from '../automations/assets';
 import { NETWORKS } from '../engine/strategy-engine';
@@ -273,22 +274,24 @@ function RuleFields({ automation, card }: { automation: CanvasAutomationControll
   if (!rule) return null;
   const unsupported = canvasUnsupported(rule), editable = !unsupported && Boolean(rule.schedule) && (rule.state === 'ACTIVE' || rule.state === 'PAUSED') && !rule.attention;
   const dirty = cardSchedulePatch(card, rule) !== null;
+  const condition = ruleCondition(rule), every = condition.kind === 'READABLE' ? condition.expression.checkEveryMinutes : null;
   const watched = rule.watch ? [...rule.watch.assets, ...(rule.watch.tokens ?? []).map(tokenLabel)].join(' / ') : null;
   const locked = busy || paused;
   return <>
     <dl className="automation-card-facts">
       {/* The name and type are facts of the card itself, so every presentation of the Canvas shows them. */}
       <div><dt>{tr('Name')}</dt><dd>{rule.name}</dd></div>
-      <div><dt>{tr('Type')}</dt><dd>{tr(KIND_LABEL[rule.kind])}</dd></div>
+      <div><dt>{tr('Type')}</dt><dd>{tr(ruleKindLabel(rule))}</dd></div>
       {rule.schedule && !editable && <div><dt>{tr('When')}</dt><dd>{scheduleText(rule, language)}</dd></div>}
       {rule.condition && <div><dt>{tr('Condition')}</dt><dd>{conditionText(rule.condition, language)} · {tr('checked every {0} min', String(rule.condition.checkEveryMinutes))}</dd></div>}
+      {condition.kind !== 'NONE' && <div><dt>{tr('Condition')}</dt><dd>{ruleConditionText(rule, language)}{every !== null && <> · {tr('checked every {0} min', String(every))}</>}</dd></div>}
       {watched && <div><dt>{tr('Assets')}</dt><dd>{watched}</dd></div>}
       {rule.kind !== 'DAILY_WATCH' && <div><dt>{tr('Operation')}</dt><dd>{rule.executionMode === 'DELEGATED_WITH_LIMITS' && !rule.action ? tr('Multi-step workflow (see Automatic within limits)') : actionText(rule.action, language)}</dd></div>}
       <div><dt>{tr('Next evaluation')}</dt><dd>{rule.nextEvaluationAt ? formatWhen(rule.nextEvaluationAt, rule.timezone, language) : '—'}</dd></div>
       {pending.length > 0 && <div><dt>{tr('Waiting for you')}</dt><dd>{tr('{0} pending proposal(s)', String(pending.length))}</dd></div>}
     </dl>
     {editable && <ScheduleInputs card={card} edit={automation.edit} disabled={locked} zoneLocked/>}
-    {unsupported && <p className="composer-quote-note" role="note">{tr(unsupported)}</p>}
+    {unsupported && <p className="composer-quote-note" role="note">{tr(unsupported)}{condition.kind !== 'NONE' && <> <a href="/app/automations">{tr('Open Automations')}</a></>}</p>}
     {rule.attention && <p className="composer-amount-error" role="status">{tr('This automation needs your attention in Automations.')}</p>}
     <div className="composer-amount-actions">
       {dirty && <button type="button" className="composer-amount-cancel" disabled={locked}
@@ -309,14 +312,14 @@ export function AutomationCardNode({ data }: NodeProps) {
 function Card({ automation, card, connecting }: { automation: CanvasAutomationController; card: AutomationCard; connecting: boolean }) {
   const { t: tr } = useLocale(), picker = useAutomationPicker(automation, card), watch = useWatchPicker(automation, card);
   const { rule, action, message } = automation;
-  const bound = Boolean(card.ruleId), kind = rule?.kind ?? card.kind;
+  const bound = Boolean(card.ruleId), kind = rule?.kind ?? card.kind, kindLabel = rule ? ruleKindLabel(rule) : KIND_LABEL[kind];
   const telegram = automation.overview?.telegram;
   const status = bound ? rule ? { kind: rule.state === 'ACTIVE' ? 'configured' : rule.state === 'PAUSED' ? 'attention' : 'draft', label: STATE_LABEL[rule.state] ?? rule.state } : null
     : { kind: 'draft', label: 'Draft' };
   return <div className="composer-token-node"><div className={`flow-card composer-card automation-canvas-card${connecting ? ' active' : ''}`} data-automation-kind={kind} data-automation-state={rule?.state ?? 'DRAFT'} role="group" aria-label={tr('Automation')}>
     <div className="composer-card-head">
       <strong className="composer-action-title"><span className="composer-action-name">{tr('Automation')}</span><ActionIcon action="automation"/></strong>
-      <span className="composer-metadata">{tr(KIND_LABEL[kind])}</span>
+      <span className="composer-metadata">{tr(kindLabel)}</span>
       <span className="composer-head-tools nodrag nopan">
         <button type="button" className="composer-amount-cancel automation-card-remove" aria-label={tr('Remove the Automation card')} title={tr(bound ? 'Remove from the Canvas (the automation is kept)' : 'Remove the Automation card')}
           onClick={automation.remove}>×</button></span>

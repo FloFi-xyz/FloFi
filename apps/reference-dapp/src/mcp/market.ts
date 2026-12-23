@@ -30,8 +30,11 @@ export type MarketReadPort = {
   readonly research: (request: TokenResearchRequest) => Promise<TokenResearchOutcome>;
   readonly portfolio: (wallet: MarketWalletReader, request: PortfolioAnalysisRequest) => Promise<PortfolioAnalysisOutcome>;
 };
-/** The deployment's services, loaded only when a market tool is called (CoinGecko's key and plan stay in `server/market-overview.ts`). */
-export function deploymentMarketPort(): MarketReadPort {
+/**
+ * The deployment's services, loaded only when a market tool is called (CoinGecko's key and plan stay in `server/market-overview.ts`). An analysis prices on the deployment's
+ * shared CoinGecko minute, as `get_portfolio` and the FloFi app do: when it is spent, every surface shows the same balances without a price, not another total.
+ */
+export function deploymentMarketPort(env: Readonly<Record<string, string | undefined>> = process.env): MarketReadPort {
   return {
     discover: async (mode, request) => {
       const { marketDiscovery } = await import('../server/market-discovery.ts');
@@ -39,7 +42,8 @@ export function deploymentMarketPort(): MarketReadPort {
         : mode === 'search' ? marketDiscovery.search({ ...request, query: request.query ?? '' }) : marketDiscovery.screen(request);
     },
     research: async request => (await import('../server/token-intelligence.ts')).tokenIntelligence.research(request),
-    portfolio: async (wallet, request) => (await import('../server/portfolio-intelligence.ts')).createPortfolioIntelligence({ wallet }).analyze(request),
+    portfolio: async (wallet, request) => (await import('../server/portfolio-intelligence.ts')).createPortfolioIntelligence({ wallet })
+      .analyze(request, { admit: (await import('../server/portfolio-admission.ts')).deploymentMarketAdmission(env) }),
   };
 }
 
@@ -214,9 +218,9 @@ function assetView(asset: PortfolioAsset) {
     change24hPercentage: asset.change24h, period: asset.period, pnl: asset.pnl };
 }
 export const PORTFOLIO_DEFINITIONS = Object.freeze({
-  valuation: 'Balances are read on chain by FloFi (native coins and verified tokens); values use CoinGecko\'s onchain reference price of each exact ' +
-    'asset (the deployment\'s verified feed only where CoinGecko has none). An unvalued holding is listed with its reason and the total is then partial. Wallet ' +
-    'balances only: DeFi positions are not included (get_portfolio reads them).',
+  valuation: 'Balances are read on chain by FloFi (native coins and verified tokens); values use FloFi\'s verified price feed first, and CoinGecko\'s onchain ' +
+    'reference price of each exact asset where no feed serves it (valueSource says which). An unvalued holding is listed with its reason and the total is then partial. ' +
+    'Wallet balances only: DeFi positions and debts are not included (get_portfolio reads them and gives the total over all of it).',
   units: 'amount is the display balance in base units. With STOCK_MULTIPLIER it represents shares. tokenUnits is the on-chain balance priced in token units.',
   priceMoves: 'change24hPercentage and period.changePercentage are price moves of the tokens (CoinGecko), not the wallet\'s profit or loss.',
   estimatedChange: 'performance.estimatedChangeUsd is an estimate from price moves only, as if the current balances had been held the whole period. It is not ' +

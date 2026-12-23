@@ -193,6 +193,8 @@ export type CardCheck = { readonly ok: true; readonly input: AutomationInput; re
  * this deployment's capabilities (the server checks all of it again on create). The issue is a catalog message.
  */
 export function checkAutomationCard(card: AutomationCard, workflow: Workflow, routes: CardRoutes | null, capabilities: CapabilityView | null, now: number, refusal: string | null = null): CardCheck {
+  // The fields of a card that names a saved automation mirror what they can of it: they are never an input, or a condition the card has no fields for would be lost.
+  if (card.ruleId) return { ok: false, issue: CARD_ISSUE.BOUND };
   const issue = (code: string): CardCheck => ({ ok: false, issue: ERROR_TEXT[code] ?? 'Check the automation’s settings.' });
   if (!card.name.trim()) return { ok: false, issue: CARD_ISSUE.NAME_REQUIRED };
   if (card.kind === 'DAILY_WATCH' && !card.watch.length && !card.tokens?.length) return { ok: false, issue: CARD_ISSUE.WATCH_REQUIRED };
@@ -225,11 +227,15 @@ export function checkAutomationCard(card: AutomationCard, workflow: Workflow, ro
   return blocked ? { ok: false, issue: blocked } : { ok: true, input, route };
 }
 
+/** Why a rule with a condition expression is read-only on the Canvas; the card adds the link that the sentence names. */
+export const CONDITION_IN_AUTOMATIONS = 'This automation has a condition the Canvas has no fields for. Change it in Automations.';
 /**
  * Why the Canvas cannot hold this rule's configuration as an editable card, or null. The rule itself is never changed by opening it: an
  * unsupported one is shown read-only from the server's view, with its lifecycle operations.
  */
 export function canvasUnsupported(rule: RuleView): string | null {
+  // BUILD-FLOFI-DEFI-INTELLIGENCE-001: the card has fields for one price condition. A condition with several parts is shown whole and changed only where all of it can be.
+  if (rule.expression !== undefined) return CONDITION_IN_AUTOMATIONS;
   if (rule.executionMode !== 'CONFIRM_EACH_TIME') return 'Automatic within limits is managed in Automations.';
   if (rule.source) return 'This automation runs a saved workflow. The Canvas shows it as it is.';
   if (rule.kind !== 'DAILY_WATCH' && rule.kind !== 'PRICE_TRIGGER' && !rule.action) return 'The Canvas cannot show this automation’s operation.';
@@ -238,7 +244,10 @@ export function canvasUnsupported(rule: RuleView): string | null {
 /** A rule's own token on its card; a symbol an older rule stored that the card would not keep is left out, never the token. */
 const cardToken = (token: AutomationToken) => storedAutomationToken(token) ?? storedAutomationToken({ ...token, symbol: null });
 const cardAsset = (value: string | undefined): CardAsset | null => OBSERVED.includes(value as CardAsset) ? value as CardAsset : null;
-/** The card of an existing rule: it names the rule; the fields mirror the server's view (the schedule is what a Canvas edit can change). */
+/**
+ * The card of an existing rule: it names the rule; the fields mirror the server's view (the schedule is what a Canvas edit can change). A condition expression has no field here:
+ * the price fields keep their empty defaults, are never shown for a bound card and are never submitted from one (`checkAutomationCard`, `cardSchedulePatch`).
+ */
 export function cardOfRule(rule: RuleView, owner: string, key: string, position: AutomationCard['position'] = null): AutomationCard {
   const c = rule.condition, token = c?.token ? cardToken(c.token) : null, tokens = (rule.watch?.tokens ?? []).flatMap(item => cardToken(item) ?? []);
   return { version: 1, key, kind: rule.kind, name: rule.name, frequency: rule.schedule?.frequency ?? 'WEEKLY', weekday: String(rule.schedule?.weekday ?? 1), time: rule.schedule?.time ?? '09:00',
@@ -248,7 +257,7 @@ export function cardOfRule(rule: RuleView, owner: string, key: string, position:
 }
 /** The schedule change a bound card asks for (the engine's replacement), or null while the card shows the rule's own schedule. */
 export function cardSchedulePatch(card: AutomationCard, rule: RuleView): SchedulePatchView | null {
-  if (!rule.schedule || rule.executionMode !== 'CONFIRM_EACH_TIME' || (rule.state !== 'ACTIVE' && rule.state !== 'PAUSED') || rule.attention) return null;
+  if (!rule.schedule || rule.expression !== undefined || rule.executionMode !== 'CONFIRM_EACH_TIME' || (rule.state !== 'ACTIVE' && rule.state !== 'PAUSED') || rule.attention) return null;
   const next = { frequency: card.frequency, weekday: card.frequency === 'WEEKLY' ? Number(card.weekday) : null, time: card.time };
   return next.frequency === rule.schedule.frequency && next.weekday === rule.schedule.weekday && next.time === rule.schedule.time ? null : next;
 }

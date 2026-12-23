@@ -461,7 +461,7 @@ describe('the words of a condition', () => {
     expect(say('EN')).toEqual([
       'the ETH price is below $3,000', 'the ETH price is at least 5% below $3,000', 'the WIF (EKpQ…zcjm) price is at least 2% above the SOL price', 'USDC is more than 0.5% away from $1', 'the APY of Aave V3 USDC on Base is below 4%',
       'the APY without rewards of Aave V3 USDC on Base is at or above 4%', 'the rewards APY of Aave V3 USDC on Base is above 1%',
-      'the APY of the best USDC market FloFi can use on Base/Arbitrum One (other than Aave V3 USDC on Base) is at least 1 percentage point above the APY of Aave V3 USDC on Base', 'the TVL of Aave V3 USDC on Base is below $1,000,000',
+      'the APY of the highest-APY USDC market FloFi can use on Base/Arbitrum One (other than Aave V3 USDC on Base) is at least 1 percentage point above the APY of Aave V3 USDC on Base', 'the TVL of Aave V3 USDC on Base is below $1,000,000',
       'the change of the TVL of Aave V3 USDC on Base over 7 days is at or below −20%', 'your wallet balance of USDC (0x83…2913) on Base is above 1,000 USDC', 'the value of your wallet balance of USDC (0x83…2913) on Base is above $1,000',
       'the share of USDC (0x83…2913) on Base in your priced assets is above 60%', 'the share of Base in your priced assets is above 60%', 'the value in your wallet outside positions is above $500', 'the value in your DeFi positions is below $500',
       'your total debt is above $0', 'your net value is below −$10', 'the health factor of your Aave V3 position on Base is below 1.5', 'the loan-to-value of your Aave V3 position on Base is above 70%',
@@ -470,7 +470,7 @@ describe('the words of a condition', () => {
     expect(say('PT')).toEqual([
       'o preço de ETH está abaixo de $3.000', 'o preço de ETH está pelo menos 5% abaixo de $3.000', 'o preço de WIF (EKpQ…zcjm) está pelo menos 2% acima do preço de SOL', 'USDC está a mais de 0,5% de $1', 'o APY de Aave V3 USDC na Base está abaixo de 4%',
       'o APY sem recompensas de Aave V3 USDC na Base está igual ou acima de 4%', 'o APY de recompensas de Aave V3 USDC na Base está acima de 1%',
-      'o APY do melhor mercado de USDC que o FloFi pode usar na Base/Arbitrum One (fora Aave V3 USDC na Base) está pelo menos 1 ponto percentual acima do APY de Aave V3 USDC na Base', 'o TVL de Aave V3 USDC na Base está abaixo de $1.000.000',
+      'o APY do mercado de USDC com o maior APY que o FloFi pode usar na Base/Arbitrum One (fora Aave V3 USDC na Base) está pelo menos 1 ponto percentual acima do APY de Aave V3 USDC na Base', 'o TVL de Aave V3 USDC na Base está abaixo de $1.000.000',
       'a variação do TVL de Aave V3 USDC na Base em 7 dias está igual ou abaixo de −20%', 'seu saldo na carteira de USDC (0x83…2913) na Base está acima de 1.000 USDC', 'o valor do seu saldo na carteira de USDC (0x83…2913) na Base está acima de $1.000',
       'a parte de USDC (0x83…2913) na Base nos seus ativos com preço está acima de 60%', 'a parte da Base nos seus ativos com preço está acima de 60%', 'o valor na sua carteira fora de posições está acima de $500', 'o valor nas suas posições DeFi está abaixo de $500',
       'sua dívida total está acima de $0', 'seu valor líquido está abaixo de −$10', 'o fator de saúde da sua posição em Aave V3 na Base está abaixo de 1,5', 'o LTV da sua posição em Aave V3 na Base está acima de 70%',

@@ -29,15 +29,20 @@ export const VISUAL_ACTION_KINDS = ['compare', 'details', 'amount', 'protocol', 
 export type VisualActionKind = (typeof VISUAL_ACTION_KINDS)[number];
 export type VisualAsset = { readonly symbol: string; readonly mint?: string; readonly network?: string };
 export type VisualFigure = { readonly label: string; readonly value: number | null; readonly format: VisualFormat; readonly unit?: string; readonly change?: number;
-  readonly asset?: VisualAsset };
+  readonly asset?: VisualAsset;
+  /** A person's own money (FloFi's portfolio answers): written to the cent, never compact. FloFi's own blocks only (`groundedVisuals` drops it from a model's). */ readonly exact?: true };
+/** Whether everything a card adds up was read and priced, beside its title. FloFi's own blocks only. */
+/** The language a card of FloFi's own is written in: its figures are too, whatever language the interface shows (a person may write in another). FloFi's own blocks only. */
+export type VisualLanguage = 'EN' | 'PT';
+export type VisualBadge = { readonly tone: 'complete' | 'partial'; readonly text: string };
 export type Visual =
-  | { readonly type: 'card'; readonly title: string; readonly subtitle?: string; readonly asset?: VisualAsset; readonly protocol?: string;
+  | { readonly type: 'card'; readonly title: string; readonly subtitle?: string; readonly asset?: VisualAsset; readonly protocol?: string; readonly badge?: VisualBadge; readonly language?: VisualLanguage;
     readonly items: readonly VisualFigure[]; readonly note?: string }
   | { readonly type: 'comparison'; readonly title?: string; readonly columns: readonly { readonly title: string; readonly asset?: VisualAsset; readonly protocol?: string }[];
     readonly rows: readonly { readonly label: string; readonly format: VisualFormat; readonly unit?: string; readonly values: readonly (number | null)[] }[]; readonly note?: string }
   | { readonly type: 'metrics'; readonly items: readonly VisualFigure[] }
-  | { readonly type: 'bar'; readonly title: string; readonly format: VisualFormat; readonly unit?: string;
-    readonly items: readonly { readonly label: string; readonly value: number; readonly asset?: VisualAsset }[]; readonly note?: string }
+  | { readonly type: 'bar'; readonly title: string; readonly format: VisualFormat; readonly unit?: string; readonly language?: VisualLanguage;
+    readonly items: readonly { readonly label: string; readonly value: number; readonly asset?: VisualAsset; /** A network's registry key, for its mark. */ readonly network?: string }[]; readonly note?: string }
   | { readonly type: 'line'; readonly title: string; readonly format: VisualFormat; readonly unit?: string;
     readonly points: readonly { readonly label: string; readonly value: number }[]; readonly note?: string }
   | { readonly type: 'progress'; readonly label: string; readonly value: number; readonly max: number; readonly format: VisualFormat; readonly unit?: string;
@@ -87,10 +92,12 @@ function asset(value: unknown): VisualAsset | undefined {
 type Defined<T> = { [K in keyof T as undefined extends T[K] ? never : K]: T[K] } & { [K in keyof T as undefined extends T[K] ? K : never]?: Exclude<T[K], undefined> };
 const withOptional = <T extends Record<string, unknown>>(value: T): Defined<T> =>
   Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as Defined<T>;
+const written = (value: unknown): VisualLanguage | undefined => value === undefined ? undefined : oneOf(['EN', 'PT'] as const, value);
 function figure(value: unknown): VisualFigure {
-  const raw = keys(value, ['label', 'value', 'format'], ['unit', 'change', 'asset']);
+  const raw = keys(value, ['label', 'value', 'format'], ['unit', 'change', 'asset', 'exact']);
   return withOptional({ label: text(raw.label, VISUAL_LIMITS.label), value: nullableFinite(raw.value), format: oneOf(VISUAL_FORMATS, raw.format),
-    unit: optionalText(raw.unit, 12), change: raw.change === undefined ? undefined : finite(raw.change), asset: asset(raw.asset) });
+    unit: optionalText(raw.unit, 12), change: raw.change === undefined ? undefined : finite(raw.change), asset: asset(raw.asset),
+    exact: raw.exact === undefined ? undefined : raw.exact === true ? true as const : no() });
 }
 /**
  * A confirmation, a refusal or an authorization never becomes a button: answering FloFi's questions is the person's own act, in FloFi's own flow.
@@ -112,9 +119,10 @@ export function parseVisual(json: string): Visual | null {
     const type = plainObject(value) ? value.type : undefined;
     switch (type) {
       case 'card': {
-        const raw = keys(value, ['type', 'title', 'items'], ['subtitle', 'asset', 'protocol', 'note']);
+        const raw = keys(value, ['type', 'title', 'items'], ['subtitle', 'asset', 'protocol', 'badge', 'language', 'note']);
+        const badge = raw.badge === undefined ? undefined : keys(raw.badge, ['tone', 'text']);
         return withOptional({ type, title: text(raw.title, VISUAL_LIMITS.title), subtitle: optionalText(raw.subtitle, VISUAL_LIMITS.title), asset: asset(raw.asset),
-          protocol: optionalText(raw.protocol, 30), items: list(raw.items, 1, VISUAL_LIMITS.maxItems).map(figure), note: optionalText(raw.note, VISUAL_LIMITS.text) });
+          protocol: optionalText(raw.protocol, 30), badge: badge && { tone: oneOf(['complete', 'partial'] as const, badge.tone), text: text(badge.text, 40) }, language: written(raw.language), items: list(raw.items, 1, VISUAL_LIMITS.maxItems).map(figure), note: optionalText(raw.note, VISUAL_LIMITS.text) });
       }
       case 'comparison': {
         const raw = keys(value, ['type', 'columns', 'rows'], ['title', 'note']);
@@ -134,11 +142,12 @@ export function parseVisual(json: string): Visual | null {
         return { type, items: list(raw.items, 1, 6).map(figure) };
       }
       case 'bar': {
-        const raw = keys(value, ['type', 'title', 'format', 'items'], ['unit', 'note']);
-        return withOptional({ type, title: text(raw.title, VISUAL_LIMITS.title), format: oneOf(VISUAL_FORMATS, raw.format), unit: optionalText(raw.unit, 12),
+        const raw = keys(value, ['type', 'title', 'format', 'items'], ['unit', 'language', 'note']);
+        return withOptional({ type, title: text(raw.title, VISUAL_LIMITS.title), format: oneOf(VISUAL_FORMATS, raw.format), unit: optionalText(raw.unit, 12), language: written(raw.language),
           items: list(raw.items, 1, VISUAL_LIMITS.maxBars).map(item => {
-            const bar = keys(item, ['label', 'value'], ['asset']);
-            return withOptional({ label: text(bar.label, VISUAL_LIMITS.label), value: finite(bar.value), asset: asset(bar.asset) });
+            const bar = keys(item, ['label', 'value'], ['asset', 'network']);
+            return withOptional({ label: text(bar.label, VISUAL_LIMITS.label), value: finite(bar.value), asset: asset(bar.asset),
+              network: typeof bar.network === 'string' && NETWORK.test(bar.network) ? bar.network : undefined });
           }), note: optionalText(raw.note, VISUAL_LIMITS.text) });
       }
       case 'line': {
@@ -259,6 +268,8 @@ function withoutOpenFence(text: string): string {
 }
 /** At most this many blocks of each kind are shown in one reply (the instructions say so; later ones are dropped). */
 export const MAX_VISUAL_BLOCKS = Object.freeze({ visuals: 3, actions: 1 });
+/** A model's block without what only FloFi's own answers may say: that a total is complete, or that a figure is exact to the cent. */
+const withoutOwnMarks = (visual: Visual): string => JSON.stringify(visual, (key, value: unknown) => key === 'badge' || key === 'exact' || key === 'language' ? undefined : value);
 /**
  * A reply as FloFi shows it on the web: each complete block kept (as compact JSON, ```flofi) only when it is valid and every number in it is
  * grounded in `figures`, at most `MAX_VISUAL_BLOCKS`; any other block, and a block still being written at the end (a streamed answer), removed.
@@ -272,7 +283,7 @@ export function groundedVisuals(text: string, figures: readonly number[]): strin
     const kind = visual.type === 'actions' ? 'actions' : 'visuals';
     if (counts[kind] >= MAX_VISUAL_BLOCKS[kind]) return '';
     counts[kind] += 1;
-    return `\`\`\`${VISUAL_LANGUAGE}\n${JSON.stringify(visual)}\n\`\`\``;
+    return `\`\`\`${VISUAL_LANGUAGE}\n${withoutOwnMarks(visual)}\n\`\`\``;
   });
   return withoutOpenFence(kept).replace(/\n{3,}/g, '\n\n').trim();
 }

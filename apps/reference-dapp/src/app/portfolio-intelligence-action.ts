@@ -9,9 +9,10 @@ import { PORTFOLIO_MAX_DAYS, validPortfolioScope } from '../domain/portfolio-int
 import type { PortfolioView } from '../domain/portfolio-intelligence-chat';
 
 /**
- * CG-006: the chat's read-only path to Portfolio Intelligence for the connected wallets: its public balances (the Dashboard's read, same
- * access gate and admission window) with CoinGecko's reference data. No signature, submission or storage; the browser gets the analysis or a closed
- * code (`PORTFOLIO_…`, `MARKET_DATA_…`), never the API key, an upstream answer or an error text. Nothing is estimated in place of a failed read.
+ * CG-006: the chat's read-only path to Portfolio Intelligence for the connected wallets (price moves, concentration, PnL): its public balances (the Dashboard's read,
+ * same access gate and admission window), valued as everywhere (the verified feed first, CoinGecko by exact address for the rest), with CoinGecko's price moves. What
+ * the person holds in all, debts and positions included, is the snapshot's to say (`/api/dashboard/snapshot`). No signature, submission or storage; the browser gets
+ * the analysis or a closed code (`PORTFOLIO_…`, `MARKET_DATA_…`), never the API key, an upstream answer or an error text. Nothing is estimated in place of a failed read.
  */
 export type PortfolioActionResult = { ok: true; value: PortfolioView } | { ok: false; code: string };
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;

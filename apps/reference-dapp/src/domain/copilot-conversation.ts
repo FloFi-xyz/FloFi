@@ -51,7 +51,9 @@ import { agentMarketView, applyMarketPatch, marketPatchOf } from './market-agent
 import { ambiguousAnswer, marketAnswer, marketLocalTurn, marketUnsupportedText, type CopilotMarketFacts, type CopilotMarketRead, type MarketContext, type MarketTokenRef } from './market-intelligence-chat';
 import { marketMonitorAmbiguous, marketMonitorAnswer, marketMonitorAskText, marketMonitorSearch, marketMonitorTurn, marketMonitorUnsupportedText, monitorRequestLanguage, type MarketMonitorTurn,
   type MonitorPending } from './market-monitoring-chat';
-import { portfolioOwner, portfolioOwnerMatches, portfolioAnswer, portfolioLocalTurn, portfolioRequestLanguage, portfolioUnsupportedText, portfolioWalletRequiredText } from './portfolio-intelligence-chat';
+import { analysedAsk, analysisTurn, portfolioOwner, portfolioOwnerMatches, portfolioAnswer, portfolioRequestLanguage, portfolioUnsupportedText, portfolioWalletRequiredText, threadOfAnalysis } from './portfolio-intelligence-chat';
+import { aboutLiquidity, askedAloud, asksYield, fittedTo, namesOwnFunds, ownFundsIntent, portfolioGuard, portfolioIntent, portfolioIntentOf, threadAfter, type PortfolioIntent, type PortfolioSubject } from './portfolio-intent';
+import { connectWalletOption, PORTFOLIO_RECALL, PORTFOLIO_RECALL_MAX, portfolioConnectText, portfolioFailedText, portfolioNotHereText, portfolioReportList, portfolioReportText, portfolioUnreadText, type PortfolioReport } from './portfolio-chat';
 import { marketDecimalsText, marketExecutionAmbiguous, marketExecutionNotes, marketExecutionRead, marketExecutionUnsupportedText, marketRequestLanguage, marketSellAssetText, marketSellText,
   marketAssetFailure, marketProgramUnsupportedText, marketStrategyAsset, unsupportedProgramToken, marketFundsNetwork, marketTokenNetwork, type MarketOrderMemory } from './market-execution';
 import type { SolanaLendingAction } from './solana-lending-authoring';
@@ -194,6 +196,11 @@ export type CopilotConversation = {
   readonly concept?: ConceptState | null;
   /** CG-004: the Solana tokens FloFi listed last (by exact mint) and the one(s) it researched last, so "research the 2nd" or "compare them" has a subject. */
   readonly market?: MarketContext | null;
+  /**
+   * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A05): what the portfolio report FloFi just showed was about, so "how much of that is on Solana?" has a subject: its closed scope and whose it
+   * was, never a figure. It serves the next message only; another subject, wallet set or account ends it.
+   */
+  readonly portfolio?: PortfolioSubject | null;
   /** CG-005: the last request to act on a market token (amount, asset, other network, direction): "into the third token instead" keeps the rest. */
   readonly marketOrder?: MarketOrderMemory | null;
   /** CG-008: the market monitoring FloFi asked about last (its token, and the schedule read so far): the next message only may complete it. */
@@ -289,6 +296,13 @@ export type CopilotEnvironment = {
    * read (read-only) and answer the same message again with the read in `marketFacts`. A surface without it never gets a market answer from here.
    */
   readonly marketReads?: boolean; readonly marketFacts?: CopilotMarketFacts;
+  /**
+   * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A04): the surface reads the person's portfolio snapshot on request (the connected wallets and the account's). A reply whose `portfolioRead` is
+   * set asks it to read and answer the same message again with `portfolioReport`. FloFi writes the answer from it; it never enters a model's request.
+   */
+  readonly portfolioReads?: boolean; readonly portfolioReport?: PortfolioReadResult;
+  /** The signed-in account as the page knows it, by its opaque scope only (null: a guest): with the wallets, whose a portfolio report was. */
+  readonly accountKey?: string | null;
   /** Tests only: the time pool reads are judged fresh against (default: now). */
   readonly now?: number;
   /**
@@ -334,7 +348,17 @@ export type CopilotVerified = {
    */
   readonly lendingOwner?: string | null;
 };
+/** A05: the read behind one portfolio answer, or the closed code of why there is none. */
+export type PortfolioReadResult = { readonly ok: true; readonly report: PortfolioReport } | { readonly ok: false; readonly code: string };
 export type CopilotReply = {
+  /** BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A04): FloFi needs the person's portfolio before it can answer (read-only; see `CopilotEnvironment.portfolioReads`). */
+  readonly portfolioRead?: true;
+  /** A05: the subject the surface stores with this message (its scope, never a figure), so a follow-up still has one after a reload. */ readonly portfolio?: PortfolioSubject;
+  /**
+   * What the transcript keeps of this answer in place of its text (`withRecall`). The surface stores it with the message, so a conversation read back later tells a model exactly what the
+   * live one did: that FloFi answered, never the balances, positions or figures it showed.
+   */
+  readonly recall?: string;
   /**
    * BUILD-FLOFI-PRODUCT-FIX-004 (P04): the steps of the request whose amount is not known yet, in order, as Canvas draft cards (after `command`'s steps
    * when there is one). The surface puts them on the Canvas; they are authoring only and nothing can be simulated while one is left.
@@ -391,7 +415,8 @@ export type CopilotRequestV2 = { readonly version: '2'; readonly messages: reado
 export type CopilotResultV2 = { readonly ok: true; readonly intent: unknown; readonly contextKey?: string;
   /** BUILD-FLOFI-INTELLIGENCE-001: the numbers FloFi's own tools returned this turn (the server's facts), for grounding the model's explanation again here. */
   readonly groundingNumbers?: readonly string[] } | { readonly ok: false; readonly code: string; readonly retryAfterSeconds?: number };
-export type PendingTurn = { readonly before: CopilotConversation; readonly state: CopilotConversation; readonly snapshot: ContextSnapshot; readonly contextKey?: string };
+export type PendingTurn = { readonly before: CopilotConversation; readonly state: CopilotConversation; readonly snapshot: ContextSnapshot; readonly contextKey?: string;
+  /** The report this message may be about: the turn's own state has already let it go. */ readonly portfolio?: PortfolioSubject | null };
 export type TurnStart = { readonly kind: 'LOCAL'; readonly reply: CopilotReply; readonly next: CopilotConversation }
   | { readonly kind: 'REMOTE'; readonly request: CopilotRequestV2; readonly turn: PendingTurn;
     /** The same turn as an agent request (`CopilotEnvironment.agent`): the surface sends this one and finishes with `finishAgentTurn`. */
@@ -1627,6 +1652,119 @@ const MARKET_READ_CODE = 'COPILOT_MARKET_READ_REQUIRED';
 const MARKET_SUMMARY = { DISCOVER: 'Flofi listed tokens from CoinGecko market data.', RESEARCH: 'Flofi showed CoinGecko market data for one token.',
   COMPARE: 'Flofi compared tokens side by side from CoinGecko market data.', AMBIGUOUS: 'Flofi asked which listed token the user meant.',
   UNSUPPORTED: 'Flofi said which market question it can answer.' } as const;
+/** A local answer in the conversation: FloFi's words for the person, `summary` for the transcript (all a model may later read of it), and what the next message may refer to. */
+function answeredTurn(state: CopilotConversation, text: string, language: CopilotLanguage, value: CopilotReply, summary: string, market: MarketContext | null | undefined,
+  extra: Partial<CopilotConversation> = {}): TurnStart {
+  // The conversation continues in the language FloFi just answered in ("pesquise o segundo" after a Portuguese list stays Portuguese).
+  const patch = { ...market === undefined ? {} : { market }, ...state.languageSet ? {} : { language }, ...extra };
+  const next: CopilotConversation = state.draft ? aside(state, text, summary, patch)
+    : { ...closeSegment(state), ...patch, transcript: bounded([...state.transcript, { role: 'user', text }, { role: 'assistant', text: summary }]) };
+  return { kind: 'LOCAL', reply: withDraftReminder(value, state, language), next };
+}
+// ── BUILD-FLOFI-DEFI-INTELLIGENCE-001: the person's own portfolio ────────────────────────────────────────────────────────────────
+const PORTFOLIO_READ_CODE = 'COPILOT_PORTFOLIO_READ_REQUIRED';
+/** Whose a portfolio report is, as an opaque key: the connected wallets and the signed-in account. A change of any of them ends what the last report was about. */
+export const portfolioKeyOf = (env: Pick<CopilotEnvironment, 'wallet' | 'verified' | 'accountKey'>): string =>
+  contentDigest([env.wallet?.toLowerCase() ?? null, copilotLendingOwner(env.verified), env.accountKey ?? null]);
+/** The report the next message may be about, while it is still this person's. */
+const subjectNow = (state: CopilotConversation, env: CopilotEnvironment): PortfolioSubject | null => state.portfolio?.key === portfolioKeyOf(env) ? state.portfolio : null;
+/** The question about the person's own funds a message asks, as far as this conversation goes. `alone`: no model answers here, so nothing better will read what the strict reading leaves. */
+const fundsAsked = (state: CopilotConversation, text: string, subject: PortfolioSubject | null | undefined, alone = false): PortfolioIntent | null =>
+  portfolioIntent(text, subject?.thread ?? threadOfAnalysis(state.market?.portfolio), !subject) ?? (alone ? ownFundsIntent(text) : null);
+/** Whether FloFi itself answers this message from the person's portfolio. */
+export function asksPortfolio(state: CopilotConversation, text: string, env: CopilotEnvironment, alone = false): boolean {
+  return Boolean(env.portfolioReads) && fundsAsked(state, text, state.portfolio, alone) !== null;
+}
+/** Whether that answer needs their wallets: the surface first lets the ones it is restoring come back, so an early question is not told to connect one. What FloFi does not read needs none. */
+export function needsWallets(state: CopilotConversation, text: string, env: CopilotEnvironment, alone = false): boolean {
+  const asked = env.portfolioReads ? fundsAsked(state, text, state.portfolio, alone) : null;
+  return asked !== null && !asked.unread;
+}
+/**
+ * The person's answer to FloFi's open question for an amount, when it is a share of what they hold: "half", "25%", "tudo", and the same said in full ("todo o USDC que eu tenho", "all
+ * the USDC I have", "everything I have"), which must fill the amount and never be taken for a question about their balance.
+ */
+export function shareAnswerIn(raw: string, asset: string): RelativeAmount | null {
+  const text = raw.trim().normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().replace(/[!.]+$/, '').trim(), short = relativeAnswerIn(raw, asset);
+  if (short || !/^(?:(?:use|usar|usa|com|with) )?(?:tudo|tod[oa]s?|all|everything) (?:.* )?(?:que (?:eu )?(?:tenho|possuo)|(?:that )?i (?:have|own|hold))(?: (?:disponivel|available|la|ai|there|na (?:minha )?(?:carteira|wallet)|in my wallet))?$/.test(text)) return short;
+  return /^(?:(?:use|usar|usa|com|with) )?(?:tudo|everything|all)(?: (?:o|that))? (?:que |i )/.test(text) ? { kind: 'ALL' } : relativeAmountIn(text, asset);
+}
+/**
+ * A question about the person's own funds, answered by FloFi from the portfolio snapshot the surface reads on request, whatever the deployment's model is or whether there is one.
+ * Price moves, performance and PnL keep their existing analysis (`portfolio-intelligence-chat.ts`), as does a surface that reads no snapshot. Read only: nothing is proposed,
+ * prepared or signed, and the transcript keeps that a report was shown, never what was in it.
+ * `asked`: the report a model asked FloFi to show, or one shown in place of its refusal. `alone`: no model answers here, so nothing is left to one.
+ */
+function portfolioTurn(state: CopilotConversation, text: string, env: CopilotEnvironment, chosen: CopilotLanguage, subject: PortfolioSubject | null,
+  options: { readonly asked?: PortfolioIntent; readonly alone?: boolean } = {}): TurnStart | null {
+  if (!env.portfolioReads && !env.marketReads) return null;
+  const intent = options.asked ?? fundsAsked(state, text, subject, options.alone);
+  if (!intent) return null;
+  if (!options.asked) {
+    // FloFi's own question is open: "my wallet", "all of my balance", "o que eu tenho" answer it. Only a question asked in so many words is one.
+    const waiting = awaitingAmount(state);
+    if ((state.draft || state.batchQuestion) && !askedAloud(text) || waiting && shareAnswerIn(text, waiting.asset)) return null;
+    // Pools, ranges and what could be collected have FloFi's own reading of those positions, with their ranges and operations; the model asks for it by name.
+    if (env.portfolioReads && !options.alone && aboutLiquidity(text)) return null;
+  }
+  const rich = env.surface === 'WEB', language = !preferredLanguage(state, env) && !messageLanguage(text) ? portfolioRequestLanguage(text) ?? chosen : chosen;
+  const done = (value: CopilotReply, summary: string, market?: MarketContext | null, kept: PortfolioSubject | null = null) => answeredTurn(state, text, language, value, summary, market, { portfolio: kept });
+  // A chat channel whose account shares no portfolio with it is never told to connect a wallet: it has none to connect.
+  if ((env.surface === 'TELEGRAM' || env.surface === 'WHATSAPP') && !env.wallet && !lendingOwner(env)) return done(reply('ANSWER', portfolioNotHereText(language),
+    { topic: 'MARKET_DATA', link: { label: language === 'PT' ? 'Painel' : 'Dashboard', path: '/app/dashboard' } }), PORTFOLIO_RECALL.WALLET);
+  const key = portfolioKeyOf(env), next: PortfolioSubject = { thread: threadAfter(intent, subject?.thread ?? null), key };
+  if (analysedAsk(intent.ask) || !env.portfolioReads) {
+    const turn = analysisTurn(intent);
+    if (!turn || !env.marketReads) return null;
+    if (turn.kind === 'UNSUPPORTED') return done(reply('UNSUPPORTED', portfolioUnsupportedText(turn.reason, language)), PORTFOLIO_RECALL.UNSUPPORTED);
+    const owner = portfolioOwner(turn, lendingOwner(env), env.wallet);
+    if (!owner) return done(reply('ANSWER', env.portfolioReads ? portfolioConnectText(intent, language) : portfolioWalletRequiredText(language, turn), { topic: 'MARKET_DATA' }), PORTFOLIO_RECALL.WALLET);
+    const answer = portfolioAnswer(turn, owner, env.marketFacts?.portfolio, env.marketFacts?.portfolio !== undefined, language, lendingOwner(env), rich);
+    if (answer.read) return { kind: 'LOCAL', reply: reply('ANSWER', '', { code: MARKET_READ_CODE, marketRead: answer.read }), next: state };
+    // P10: on the web the analysis is FloFi's own Markdown with its cards (rendered like its market answers); a chat channel keeps plain lines.
+    return done(reply('ANSWER', answer.text, { topic: 'MARKET_DATA', ...rich && answer.context ? { markdown: true as const } : {}, ...answer.context && env.portfolioReads ? { portfolio: next } : {} }),
+      PORTFOLIO_RECALL.SHOWN, answer.context, answer.context ? next : null);
+  }
+  if (intent.unread) return done(reply('ANSWER', portfolioUnreadText(intent.unread, language), { topic: 'MARKET_DATA' }), PORTFOLIO_RECALL.UNSUPPORTED);
+  const read = env.portfolioReport;
+  // The surface reads (read-only) and answers this same message again; the open request, if any, is untouched.
+  if (!read) return { kind: 'LOCAL', reply: reply('ANSWER', '', { code: PORTFOLIO_READ_CODE, portfolioRead: true }), next: state };
+  if (!read.ok) return read.code === 'PORTFOLIO_NO_ACCOUNT' ? done(reply('ANSWER', portfolioConnectText(intent, language), { topic: 'MARKET_DATA', ...env.canvasDrafts ? { options: [connectWalletOption(language)] } : {} }), PORTFOLIO_RECALL.WALLET)
+    : done(reply('ANSWER', portfolioFailedText(read.code, language), { topic: 'MARKET_DATA' }), PORTFOLIO_RECALL.UNREAD);
+  const list = portfolioReportList(intent, read.report), market: MarketContext | undefined = list.length ? { list, ask: null, focus: [],
+    portfolio: { owner: env.wallet?.toLowerCase() ?? copilotLendingOwner(env.verified) ?? 'account', ask: 'OVERVIEW', days: 1, key } } : undefined;
+  return done(reply('ANSWER', portfolioReportText(intent, read.report, language, rich ? 'WEB' : 'TELEGRAM'), { topic: 'MARKET_DATA', ...rich ? { markdown: true as const } : {}, portfolio: next }), PORTFOLIO_RECALL.SHOWN, market, next);
+}
+/** One of FloFi's own answers with what the transcript kept of it, when that is not its text. A model's own reply is kept as it was written. */
+export function withRecall(value: CopilotReply, next: CopilotConversation): CopilotReply {
+  const said = next.transcript.at(-1);
+  return !value.agent && (value.kind === 'ANSWER' || value.kind === 'UNSUPPORTED') && value.text && said?.role === 'assistant' && said.text !== value.text
+    ? { ...value, recall: said.text.slice(0, PORTFOLIO_RECALL_MAX).replace(/[\uD800-\uDBFF]$/, '') } : value;
+}
+/** The portfolio answer of a surface with no model at all (switched off, or not configured): the same reading and the same report, or null when the message is about something else. */
+export function portfolioOnlyTurn(current: CopilotConversation, raw: string, env: CopilotEnvironment): TurnStart | null {
+  const text = raw.trim(), subject = subjectNow(current, env), state = current.portfolio ? { ...current, portfolio: null } : current;
+  if (!text || text.length > COPILOT_LIMITS.maxUserMessageLength || hasUnsafeCharacters(text) || looksSecret(text) || requestsPrivacy(text)) return null;
+  return portfolioTurn(state, text, env, preferredLanguage(state, env) ?? messageLanguage(text) ?? questionLanguage(text) ?? state.language, subject, { alone: true });
+}
+/**
+ * The report in place of what a model answered: it asked FloFi to show it (`asked`), or it refused what FloFi can show (`portfolioGuard`). Null: the model's answer stands. The
+ * exchange is recorded as the person's question and FloFi's report, so the refusal is not read back to a model on the next message.
+ */
+function portfolioInstead(turn: PendingTurn, env: CopilotEnvironment, asked: PortfolioIntent | null): AgentTurnResult | null {
+  const text = turn.state.segment.at(-1) ?? '';
+  if (!asked || !env.portfolioReads || !text) return null;
+  const shown = portfolioTurn(turn.before, text, env, preferredLanguage(turn.state, env) ?? messageLanguage(text) ?? questionLanguage(text) ?? turn.state.language, turn.portfolio ?? null, { asked });
+  return shown?.kind === 'LOCAL' ? { reply: shown.reply, next: shown.next } : null;
+}
+/**
+ * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (B): where funds could earn ("onde posso render meus tokens?"). The yield workstream answers it here, before the Kamino and Jupiter Lend
+ * comparison and the market reading, which are about other questions. It returns null until then and the message goes on as before.
+ */
+export function yieldTurn(state: CopilotConversation, text: string, env: CopilotEnvironment, language: CopilotLanguage): TurnStart | null {
+  void state; void text; void env; void language;
+  return null;
+}
 /**
  * A Solana market question (discovery with filters, research on a mint, a comparison, a follow-up about the tokens listed) answered by FloFi itself
  * from reads the surface makes on request; never by a model. Only on a surface that reads market data; a request to act on funds is never read here.
@@ -1634,31 +1772,11 @@ const MARKET_SUMMARY = { DISCOVER: 'Flofi listed tokens from CoinGecko market da
 function marketTurn(state: CopilotConversation, text: string, env: CopilotEnvironment, asked: CopilotLanguage, monitoring: MarketMonitorTurn | null = null,
   monitorPending: MonitorPending | null = null): TurnStart | null {
   if (!env.marketReads) return null;
-  const context = state.market ?? null, portfolio = portfolioLocalTurn(text, context);
-  // P10: the web chat draws FloFi's cards in its market and portfolio answers; a chat channel (plain text) keeps their Markdown tables and lines.
-  const rich = env.surface === 'WEB';
+  // P10: the web chat draws FloFi's cards in its market answers; a chat channel (plain text) keeps their Markdown tables and lines.
+  const context = state.market ?? null, rich = env.surface === 'WEB';
   // CG-006: "Analise minha carteira Solana" is Portuguese even where the chat's own language reading finds too few listed words.
-  const unread = !preferredLanguage(state, env) && !messageLanguage(text);
-  const language = portfolio && unread ? portfolioRequestLanguage(text) ?? asked : monitoring && unread ? monitorRequestLanguage(text) ?? asked : asked;
-  const answered = (value: CopilotReply, summary: string, market: MarketContext | null | undefined, extra: Partial<CopilotConversation> = {}): TurnStart => {
-    // The conversation continues in the language FloFi just answered in ("pesquise o segundo" after a Portuguese list stays Portuguese).
-    const patch = { ...market === undefined ? {} : { market }, ...state.languageSet ? {} : { language }, ...extra };
-    const next: CopilotConversation = state.draft ? aside(state, text, summary, patch)
-      : { ...closeSegment(state), ...patch, transcript: bounded([...state.transcript, { role: 'user', text }, { role: 'assistant', text: summary }]) };
-    return { kind: 'LOCAL', reply: withDraftReminder(value, state, language), next };
-  };
-  // CG-006: a question about the connected Solana wallet's own portfolio, answered from its on-chain balances and CoinGecko's reference data. Read
-  // only: it never proposes, prepares or signs anything; a later request to act on a listed holding goes through CG-005 and FloFi's authoring.
-  if (portfolio) {
-    if (portfolio.kind === 'UNSUPPORTED') return answered(reply('UNSUPPORTED', portfolioUnsupportedText(portfolio.reason, language)), PORTFOLIO_SUMMARY.UNSUPPORTED, undefined);
-    const owner = portfolioOwner(portfolio, lendingOwner(env), env.wallet);
-    if (!owner) return answered(reply('ANSWER', portfolioWalletRequiredText(language, portfolio), { topic: 'MARKET_DATA',
-      ...env.surface === 'TELEGRAM' || env.surface === 'WHATSAPP' ? { link: { label: language === 'PT' ? 'Painel' : 'Dashboard', path: '/app/dashboard' } } : {} }), PORTFOLIO_SUMMARY.WALLET, undefined);
-    const answer = portfolioAnswer(portfolio, owner, env.marketFacts?.portfolio, env.marketFacts !== undefined, language, lendingOwner(env), rich);
-    if (answer.read) return { kind: 'LOCAL', reply: reply('ANSWER', '', { code: MARKET_READ_CODE, marketRead: answer.read }), next: state };
-    // P10: on the web the analysis is FloFi's own Markdown with its cards (rendered like its market answers); a chat channel keeps plain lines.
-    return answered(reply('ANSWER', answer.text, { topic: 'MARKET_DATA', ...rich && answer.context ? { markdown: true as const } : {} }), PORTFOLIO_SUMMARY.ANALYZE, answer.context);
-  }
+  const language = monitoring && !preferredLanguage(state, env) && !messageLanguage(text) ? monitorRequestLanguage(text) ?? asked : asked;
+  const answered = (value: CopilotReply, summary: string, market: MarketContext | null | undefined, extra: Partial<CopilotConversation> = {}) => answeredTurn(state, text, language, value, summary, market, extra);
   // CG-008: "notify me when the second token reaches $0.05", "monitore esse token diariamente": a proposal of the existing Automations domain.
   if (monitoring) {
     const monitored = monitorTurn(state, env, language, monitoring, monitorPending, answered);
@@ -1723,9 +1841,6 @@ function monitorTurn(state: CopilotConversation, env: CopilotEnvironment, langua
   return answered(reply('AUTOMATION_PROPOSAL', answer.text, { automation: answer.automation }), MONITOR_SUMMARY.PROPOSED, context,
     { automation: { input: answer.automation, created: false }, ...purchase });
 }
-/** CG-006: what the transcript keeps of a portfolio answer: what FloFi did, never the holdings or figures (they never reach a model). */
-const PORTFOLIO_SUMMARY = { ANALYZE: 'Flofi showed an analysis of the connected wallet\'s portfolio from on-chain balances and CoinGecko reference data.',
-  WALLET: 'Flofi asked the user to connect a wallet for a portfolio analysis.', UNSUPPORTED: 'Flofi said which portfolio question it can answer.' } as const;
 const MARKET_EXECUTION_SUMMARY = { AMBIGUOUS: 'Flofi asked which token from the market data the user meant.',
   DECIMALS: 'Flofi said the market data did not state the decimals an exact token reference needs.' } as const;
 /**
@@ -1957,11 +2072,14 @@ function dismissesDraft(text: string, state: CopilotConversation): boolean {
 export function startTurn(current: CopilotConversation, raw: string, env: CopilotEnvironment): TurnStart {
   let state = current;
   // Drop wallet-derived follow-ups before extracting any references for this turn.
-  if (state.market?.portfolio && !portfolioOwnerMatches(state.market.portfolio, copilotLendingOwner(env.verified), env.wallet)) {
+  const holdings = state.market?.portfolio, subject = subjectNow(state, env);
+  if (holdings && (holdings.key !== undefined ? holdings.key !== portfolioKeyOf(env) : !portfolioOwnerMatches(holdings, copilotLendingOwner(env.verified), env.wallet))) {
     state = { ...state, market: null, marketOrder: null, marketMonitor: null,
       ...state.draft?.extras?.market ? { draft: null } : {},
       ...state.automation?.created === false ? { automation: null } : {} };
   }
+  // A05: the report shown last is the subject of this message only; what this message is about decides the next one's.
+  if (state.portfolio) state = { ...state, portfolio: null };
   // CG-005: the last market order serves the next message only ("use 25 USDC instead"); any other turn ends it (its own question still open keeps it).
   const marketOrder = state.marketOrder ?? null;
   if (marketOrder && !state.draft?.extras?.market) state = { ...state, marketOrder: null };
@@ -2037,6 +2155,16 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
     ? { list: [], ask: null, focus: [], ...state.market ?? {}, monitor: monitorPending } : null) : null;
   // "Which exact token?" is answered by the whole request it asked for: that question is no longer open.
   if (monitoring && monitoring.kind !== 'UNSUPPORTED' && state.draft?.intent.kind === 'AUTOMATION' && state.draft.intent.draft.asset === 'OTHER') state = closeSegment(state);
+  // BUILD-FLOFI-DEFI-INTELLIGENCE-001: whose money it is decides who answers. A condition or an alert is read first (`monitoring`, and the reading itself leaves them alone), then where
+  // funds could earn, then the person's own portfolio, before any canned explanation, market reading or model. A question about lending protocols keeps FloFi's lending answer, unless
+  // it asks where the person's own funds could earn, which that comparison of two protocols does not answer.
+  const earns = !answered && asksYield(text) && namesOwnFunds(text) && !lendingProtocolsWritten(text).protocols.length;
+  if (!answered && !monitoring) {
+    const yields = yieldTurn(state, text, env, assistLanguage);
+    if (yields) return yields;
+    const shown = lendingLocalTurn(text, openLendingQuestion(state)) ? null : portfolioTurn(state, text, env, assistLanguage, subject);
+    if (shown) return shown;
+  }
   // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: with the agent, a concept, platform or automation question is the model's to answer (it has FloFi's
   // reference as a tool); FloFi's canned answers are not routed in front of it.
   if (!answered && !env.agent) {
@@ -2048,7 +2176,7 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend rate comparison, the owner's lending positions, or a lending request FloFi does
   // not offer (leverage, migration, automation) is answered by FloFi itself, from reads it makes on request; never by a model.
   if (!answered) {
-    const lending = lendingTurn(state, text, env, assistLanguage);
+    const lending = earns ? null : lendingTurn(state, text, env, assistLanguage);
     if (lending) return lending;
     const market = marketTurn(state, text, env, assistLanguage, monitoring, monitorPending);
     if (market) return market;
@@ -2075,7 +2203,7 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
     if (changed) return { kind: 'LOCAL', ...failedWith(closeSegment(state), m, draft.intent.kind === 'POSITION' ? m.lifecycle.stale(changed) : m.draftStale, 'COPILOT_CONTEXT_CHANGED') };
     const waiting = awaitingAmount(state);
     if (waiting && draft.question && ((env.surface ?? 'WEB') === 'WEB' || env.surface === 'TELEGRAM' && env.telegramPortfolio)) {
-      const relative = relativeAnswerIn(text, waiting.asset);
+      const relative = shareAnswerIn(text, waiting.asset);
       if (relative) return { kind: 'LOCAL', reply: reply('CLARIFICATION', draft.question, { options: [] }),
         next: { ...withUser(state, text), draft: { ...draft, relative } } };
       // An explicit choice changes only the funding side. Keep the requested output on the original chain and
@@ -2188,7 +2316,8 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
   }
   let next = withUser(state, text, env.agent === true);
   // BUILD-FLOFI-INTELLIGENCE-001: FloFi's sanitized context card travels with the request; the model reads it only through a read-only tool.
-  const card = contextCard(operationalState(next, env)), key = contextKey(card);
+  // What the person holds in a lending position is a figure of their money: the card says a wallet is connected, never what is in it.
+  const card = contextCard(operationalState(next, withoutLendingFigures(env))), key = contextKey(card);
   // BUILD-FLOFI-UNIFIED-COPILOT-001: a saved recipient's name and address never leave for a model provider, in the user's words or in FloFi's own
   // (a "which one?" question lists names; a proposal summary carries the address); FloFi resolves them itself.
   const live = env.recipients ?? [], all = next.transcript.map(entry => entry.text).join('\n');
@@ -2215,7 +2344,7 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
     return messages;
   };
   if (masks.length) next = { ...next, recipientMasks: masks };
-  const forced = forcedLanguage(state, env), turn = { before: state, state: next, snapshot: snapshotOf(env), contextKey: key };
+  const forced = forcedLanguage(state, env), turn = { before: state, state: next, snapshot: snapshotOf(env), contextKey: key, ...subject ? { portfolio: subject } : {} };
   // The interpreter's request keeps the interpreter's bounds whatever the conversation holds (an agent conversation is longer).
   const request: CopilotRequestV2 = { version: '2', messages: masked(env.agent ? bounded(plainEntries(next.transcript)) : next.transcript), context: card, contextKey: key,
     ...forced ? { replyLanguage: forced } : {} };
@@ -2225,10 +2354,16 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
   const awaiting = Boolean(state.draft || state.batchQuestion) || state.segment.length > 0;
   // BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001 (P02): the conversation's market memory travels with every agent turn (the same `state.market` the
   // deterministic follow-ups read), so the model resolves "the 4th" or "that token" against the list the person saw.
-  const market = agentMarketView(next.market);
+  // BUILD-FLOFI-DEFI-INTELLIGENCE-001: a list of the person's own holdings is theirs, not market data: FloFi resolves "the 2nd" of it itself and no model is told what they hold.
+  const market = agentMarketView(next.market?.portfolio ? { list: [], ask: null, focus: next.market.focus } : next.market);
   return { kind: 'REMOTE', request, turn, agentRequest: { version: COPILOT_AGENT_VERSION, messages: masked(next.transcript, true), context: card, contextKey: key,
     ...forced ? { replyLanguage: forced } : {}, ...awaiting ? { awaiting: true as const } : {}, ...market ? { market } : {} } };
 }
+const withoutLendingFigures = (env: CopilotEnvironment): CopilotEnvironment => {
+  if (!env.verified?.lending?.positions) return env;
+  const { positions: _held, ...lending } = env.verified.lending; void _held;
+  return { ...env, verified: { ...env.verified, lending } };
+};
 /** Check the explicit terms of a purchase against the proposed action before draft merging,
  * retrying a model tool call, or interpreting a model-suggested change as consent. */
 export function purchaseIssue(raw: string, language: CopilotLanguage, env: Pick<CopilotEnvironment, 'wallet' | 'verified'>, intent?: CopilotIntentV2): string | null {
@@ -2340,6 +2475,13 @@ export function finishTurn(turn: PendingTurn, result: CopilotResultV2, env: Copi
   // BUILD-FLOFI-INTELLIGENCE-001: tool facts were read for the context this turn sent; an answer bound to any other context is never applied.
   if (turn.contextKey && result.contextKey !== undefined && result.contextKey !== turn.contextKey)
     return { reply: reply('FAILED', m.workflowChanged), next: closeSegment(turn.before) };
+  // BUILD-FLOFI-DEFI-INTELLIGENCE-001: the interpreter has no portfolio of its own to answer from. A question about the person's funds it could only file under market data, or decline,
+  // is answered by FloFi's report.
+  const filed = result.intent as { readonly kind?: unknown; readonly topic?: unknown } | null, latest = turn.state.segment.at(-1) ?? '';
+  if (!env.agent && env.portfolioReads && (filed?.kind === 'UNSUPPORTED' || filed?.kind === 'QUESTION' && (filed.topic === 'MARKET_DATA' || filed.topic === 'OTHER'))) {
+    const instead = portfolioInstead(turn, env, portfolioIntent(latest, turn.portfolio?.thread ?? null) ?? ownFundsIntent(latest));
+    if (instead) return instead;
+  }
   let intent: CopilotIntentV2;
   const discarded = (code: string): Result => tallied({ reply: withDraftReminder(reply('FAILED', failureText(code, language), { code }), rollback, language), next: rollback }, env);
   try { intent = parseCopilotIntentV2(withoutRecipientMarker(result.intent)); }
@@ -2413,6 +2555,15 @@ export function finishAgentTurn(pending: PendingTurn, result: CopilotAgentResult
   // P02/P03: what this turn's market tools returned is memory BEFORE a capability call is resolved, so "research it, then buy it" in one turn
   // resolves against the token just read (the engine still accepts only that token's exact asset).
   const turn: PendingTurn = { ...pending, state: withoutAgentShownMarket(pending.state, result), before: withoutAgentShownMarket(pending.before, result) };
+  // The model asked FloFi to show the person's portfolio, or said it cannot be shown: FloFi reads it and answers itself. A changed workflow says nothing about their money.
+  const latest = turn.state.segment.at(-1) ?? '', instead = portfolioInstead(turn, agentEnv, result.portfolio ? fittedTo(latest, portfolioIntentOf(result.portfolio))
+    : result.intent === null && !result.lifecycle ? portfolioGuard(latest, result.text, turn.portfolio?.thread ?? null) : null);
+  if (instead) return instead;
+  if (result.portfolio) {
+    // A surface that reads no portfolio still says where it is, instead of an empty answer.
+    const said = portfolioNotHereText(preferredLanguage(turn.state, env) ?? messageLanguage(turn.state.segment.at(-1) ?? '') ?? turn.state.language);
+    return terminal(turn.state, reply('ANSWER', said, { topic: 'MARKET_DATA' }), PORTFOLIO_RECALL.WALLET);
+  }
   if (result.intent !== null) {
     const finished = finishTurn(turn, { ok: true, intent: result.intent as CopilotIntentV2, ...result.contextKey ? { contextKey: result.contextKey } : {} }, agentEnv);
     const resolved = finished;
@@ -2426,7 +2577,6 @@ export function finishAgentTurn(pending: PendingTurn, result: CopilotAgentResult
   const change = contextChange(turn.snapshot, snapshotOf(env));
   if (change) return { reply: reply('FAILED', change === 'WORKFLOW' ? m.workflowChanged : change === 'PROPOSAL' ? m.proposalChanged : m.walletChanged), next: closeSegment(turn.before) };
   if (turn.contextKey && result.contextKey !== undefined && result.contextKey !== turn.contextKey) return { reply: reply('FAILED', m.workflowChanged), next: closeSegment(turn.before) };
-  const latest = turn.state.segment.at(-1) ?? '';
   const conflict = purchaseIssue(latest, language, env);
   if (conflict) return terminal(turn.state, reply('CLARIFICATION', conflict, { code: 'COPILOT_PURCHASE_CLARIFICATION' }), conflict);
   const purchase = purchaseSlots(latest);

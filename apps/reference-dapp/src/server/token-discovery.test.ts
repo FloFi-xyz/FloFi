@@ -2,8 +2,9 @@
 /** BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A03): tokens outside the catalog, over closed in-process chains and a fake indexer. No network, no real token. */
 import { describe, expect, it, vi } from 'vitest';
 import { AAVE_V3_MARKETS } from '@defi-workflow-engine/action-registry';
-import { abiString, CHAIN_NOW, catalogAssetOf, EVM_WALLET, mintAt, SOLANA_USDC, SOLANA_WALLET, tokenAt, wordOf, worldSeams, type FakeWorld, type RpcCall } from '../test-utils/portfolio-chain-fixtures';
-import { alchemyTokenIndexer, decodeTokenString, DISCOVERY_MAX_TOKENS, DISCOVERY_PAGES, discoverWalletTokens, suspiciousToken, tokenText, type TokenDiscoverySeams, type TokenIndexer } from './token-discovery';
+import { abiString, CHAIN_NOW, catalogAssetOf, EVM_WALLET, evmChain, mintAt, SOLANA_USDC, SOLANA_WALLET, tokenAt, wordOf, worldSeams, type FakeWorld, type RpcCall } from '../test-utils/portfolio-chain-fixtures';
+import { createBaseSepoliaReadRpc } from './public-testnet-rpc';
+import { alchemyTokenIndexer, decodeTokenString, DISCOVERY_EXTRA_CALLS, DISCOVERY_MAX_TOKENS, DISCOVERY_PAGES, discoverWalletTokens, suspiciousToken, tokenText, type TokenDiscoverySeams, type TokenIndexer } from './token-discovery';
 import { readWalletPortfolio } from './wallet-portfolio';
 
 const DAI = tokenAt(0xd1), NEW = tokenAt(0xe1), OTHER = tokenAt(0xe2), HOSTILE = tokenAt(0xe3), ONE = '0x' + '1'.padStart(64, '0');
@@ -81,6 +82,94 @@ describe('EVM discovery', () => {
     const broken = await look('always');
     expect(broken).toMatchObject({ status: 'PARTIAL', code: 'DISCOVERY_TOKEN_UNCHECKED' });
     expect(broken.tokens.map(token => token.address).sort()).toEqual([...good].sort());
+  });
+
+  /** The chain, with contracts that burn all the gas when asked one of these questions: a batch with one fails as a whole, that question alone is refused. */
+  const burning = (world: FakeWorld, burns: Readonly<Record<string, readonly string[]>>, slowMs = 0) => { const wired = worldSeams(world), log: string[] = [];
+    return { log, wired: { ...wired, evmRpc: (id: 'base') => { const rpc = wired.evmRpc!(id, 'live'); return (async (method: string, params: readonly unknown[], context?: object) => {
+      if (method === 'eth_call') { const body = (params[0] as { data: string }).data.slice(10), at = (byte: number) => Number(BigInt('0x' + body.slice(byte * 2, byte * 2 + 64))), base = at(0) + 32, count = at(at(0));
+        const calls = Array.from({ length: count }, (_, i) => { const tuple = base + at(base + i * 32), bytes = tuple + at(tuple + 64); return { target: '0x' + body.slice(tuple * 2 + 24, tuple * 2 + 64), selector: '0x' + body.slice((bytes + 32) * 2, (bytes + 36) * 2) }; });
+        log.push(calls.map(call => call.target + call.selector).join()); if (slowMs) await new Promise(done => { setTimeout(done, slowMs); });
+        if (calls.length > 1 && calls.some(call => burns[call.target]?.includes(call.selector))) throw new Error('PUBLIC_RPC_RESPONSE_INVALID'); }
+      return rpc(method, params as never, context as never); }) as never; } } as never }; };
+  const look = async (world: FakeWorld, chain: ReturnType<typeof burning>, seams: TokenDiscoverySeams) => { const read = await readWalletPortfolio({ evm: EVM_WALLET, solana: null }, {}, worldSeams(world)); return (await discoverWalletTokens(read, {}, { wallet: chain.wired, now: () => CHAIN_NOW, ...seams })).find(network => network.networkId === 'base')!; };
+
+  it('a contract that states a balance and burns the gas of another question is listed under what it answers alone, never a lasting gap', async () => {
+    // LURE burns when asked its name; OLD is an early contract that burns on any function it does not have, and is an ordinary token otherwise.
+    const LURE = tokenAt(0x51), OLD = tokenAt(0x52), VAGUE = tokenAt(0x53), good = Array.from({ length: 15 }, (_, i) => tokenAt(0x2000 + i)), all = [...good.slice(0, 3), LURE, ...good.slice(3, 9), OLD, ...good.slice(9), VAGUE];
+    const world: FakeWorld = { evm: { base: { balances: Object.fromEntries(all.map(address => [address, 3n])), tokens: { ...Object.fromEntries(good.map(address => [address, { decimals: 6, symbol: 'OK', name: 'Fine' }])),
+      [LURE]: { decimals: 18, symbol: 'LURE', name: 'x' }, [OLD]: { decimals: 9, symbol: 'OLD', name: 'Old Coin' }, [VAGUE]: { symbol: 'VAGUE' } } } } };
+    const chain = burning(world, { [LURE]: ['0x06fdde03'], [OLD]: ['0xb16a19de', '0x38d52e0f'], [VAGUE]: ['0x313ce567'] }), found = await look(world, chain, { indexer: async () => listing(...all) });
+    expect(found).toMatchObject({ status: 'COMPLETE', code: null }); expect(found.tokens).toHaveLength(18);
+    expect(found.tokens.find(token => token.address === LURE)).toMatchObject({ symbol: 'LURE', name: null, decimals: 18, units: '3', displayUnits: '3', kind: 'LIQUID', suspicious: true });
+    expect(found.tokens.find(token => token.address === OLD)).toMatchObject({ symbol: 'OLD', decimals: 9, displayUnits: '3', suspicious: true });
+    expect(found.tokens.find(token => token.address === VAGUE)).toMatchObject({ symbol: 'VAGUE', displayUnits: null, unavailableCode: 'TOKEN_DECIMALS_UNREADABLE', suspicious: true });
+    for (const address of good) expect(found.tokens.find(token => token.address === address)).toMatchObject({ symbol: 'OK', name: 'Fine', suspicious: false });
+    // Bounded: two batches, the splits that found each contract, and at most four questions to each of the three alone.
+    expect(chain.log.length).toBeLessThanOrEqual(2 + 24 + 3 * 4);
+  });
+
+  it('contracts that burn on their name cost their neighbours nothing: every real token stays listed, however many were sent', async () => {
+    // One in each batch of twelve. Eight batches: all of it is read. Fifteen (as many tokens as are ever looked at): the amounts all are, and only names are left unread, which is said.
+    for (const [batches, status] of [[4, 'COMPLETE'], [8, 'COMPLETE'], [15, 'PARTIAL']] as const) {
+      const lures = Array.from({ length: batches }, (_, i) => tokenAt(0x9000 + i)), good = Array.from({ length: batches * 11 }, (_, i) => tokenAt(0x7000 + i)), all = lures.flatMap((lure, i) => [...good.slice(i * 11, i * 11 + 5), lure, ...good.slice(i * 11 + 5, i * 11 + 11)]);
+      const world: FakeWorld = { evm: { base: { balances: Object.fromEntries(all.map(address => [address, 3n])), tokens: Object.fromEntries(all.map(address => [address, { decimals: 6, symbol: 'OK', name: 'Fine' }])) } } };
+      const chain = burning(world, Object.fromEntries(lures.map(address => [address, ['0x06fdde03']]))), found = await look(world, chain, { indexer: async () => listing(...all) }), byAddress = new Map(found.tokens.map(token => [token.address, token]));
+      expect([batches, found.status]).toEqual([batches, status]); expect(found.tokens).toHaveLength(all.length);
+      // A neighbour is never called suspicious for what a stranger's contract did to its batch.
+      for (const address of good) expect(byAddress.get(address), address).toMatchObject({ symbol: 'OK', units: '3', displayUnits: '3', suspicious: false }); for (const address of lures) if (status === 'COMPLETE') expect(byAddress.get(address)).toMatchObject({ suspicious: true });
+      expect(chain.log.length).toBeLessThanOrEqual(batches + DISCOVERY_EXTRA_CALLS + 1);
+      // The amounts come first: two batches that failed and one call for each batch hold them all, which is what fits when a public endpoint takes four calls a second.
+      const first = chain.log.slice(0, 2 + batches).join(); for (const address of good) expect(first, address).toContain(`${address}0x313ce567`);
+    }
+  });
+  it('a refused decimals inside a batch proves nothing: the token is asked by itself before anyone calls it improper', async () => {
+    const real = tokenAt(0x61), others = Array.from({ length: 5 }, (_, i) => tokenAt(0x2000 + i)), all = [...others, real], token = { decimals: 6, symbol: 'REAL', name: 'Real Coin' };
+    const world: FakeWorld = { evm: { base: { balances: Object.fromEntries(all.map(address => [address, 9n])), tokens: Object.fromEntries(all.map(address => [address, token])) } } };
+    // The neighbours leave no gas for its decimals: with others in the call it is refused, alone it answers.
+    const starved = worldSeams({ evm: { base: { ...world.evm!.base!, tokens: { ...world.evm!.base!.tokens, [real]: { symbol: 'REAL', name: 'Real Coin' } } } } }), plain = worldSeams(world), rpc = plain.evmRpc!('base', 'live'), poor = starved.evmRpc!('base', 'live');
+    const chain = { log: [], wired: { ...plain, evmRpc: () => (async (method: string, params: readonly unknown[], context?: object) => (method === 'eth_call' && (params[0] as { data: string }).data.length > 5_000 ? poor : rpc)(method, params as never, context as never)) as never } } as unknown as ReturnType<typeof burning>;
+    const found = await look(world, chain, { indexer: async () => listing(...all) }); expect(found).toMatchObject({ status: 'COMPLETE' }); expect(found.tokens.find(item => item.address === real)).toMatchObject({ decimals: 6, displayUnits: '9', unavailableCode: null, suspicious: false });
+  });
+
+  /** The same chain behind the client production reads with, its transport closed in this process. `wreck` answers a request in the chain's place. */
+  const throughClient = (world: FakeWorld, wreck?: (method: string, data: string) => object | undefined) => { const chain = evmChain('base', world.evm!.base!);
+    const fetcher = (async (_url: string, init: RequestInit) => { const { method, params } = JSON.parse(String(init.body)) as { method: string; params: readonly unknown[] }, wrecked = wreck?.(method, (params[0] as { data?: string } | undefined)?.data ?? '');
+      return Response.json({ jsonrpc: '2.0', id: 1, ...wrecked ?? { result: await chain(method, params as never) } }); }) as unknown as typeof fetch;
+    const rpc = createBaseSepoliaReadRpc('https://rpc.example', ['eth_chainId', 'eth_blockNumber', 'eth_getCode', 'eth_getBalance', 'eth_call'], 10_000, { fetch: fetcher });
+    return { log: [], wired: { ...worldSeams(world), evmRpc: () => rpc } } as unknown as ReturnType<typeof burning>; };
+  it('a contract that answers a megabyte where a number was asked hides nothing and leaves no lasting gap, over the real read client', async () => {
+    const huge = '0x' + '00'.repeat(600_000), BAD = tokenAt(0x51), good = Array.from({ length: 5 }, (_, i) => tokenAt(0x2000 + i)), all = [...good.slice(0, 2), BAD, ...good.slice(2)], whole = { decimals: 6, symbol: 'BAD', name: 'x' };
+    for (const [what, own, listed] of [['decimals', { symbol: 'BAD', name: 'x', answers: { '0x313ce567': huge } }, { symbol: 'BAD', displayUnits: null, unavailableCode: 'TOKEN_DECIMALS_UNREADABLE' }], ['symbol', { decimals: 6, name: 'x', answers: { '0x95d89b41': huge } }, { decimals: 6, displayUnits: '7' }],
+      ['name', { decimals: 6, symbol: 'BAD', answers: { '0x06fdde03': huge } }, { symbol: 'BAD', name: null, displayUnits: '7' }], ['everything', whole, null]] as const) {
+      const world: FakeWorld = { evm: { base: { balances: Object.fromEntries(all.map(address => [address, 7n])), tokens: { ...Object.fromEntries(good.map(address => [address, { decimals: 6, symbol: 'OK', name: 'Fine' }])), [BAD]: own } } } };
+      const found = await look(world, throughClient(world, (_, data) => listed === null && data.includes(BAD.slice(2)) ? { result: huge } : undefined), { indexer: async () => listing(...all) }); expect([what, found.status, found.code]).toEqual([what, 'COMPLETE', null]);
+      for (const address of good) expect(found.tokens.find(token => token.address === address), what).toMatchObject({ symbol: 'OK', name: 'Fine', displayUnits: '7', suspicious: false });
+      if (listed) expect(found.tokens.find(token => token.address === BAD), what).toMatchObject({ ...listed, suspicious: true }); else expect(found.tokens).toHaveLength(5);
+    }
+  });
+  it('a node that refuses every call says nothing about the contracts: nothing is called absent for it', async () => {
+    const good = Array.from({ length: 5 }, (_, i) => tokenAt(0x2000 + i)), world: FakeWorld = { evm: { base: { balances: Object.fromEntries(good.map(address => [address, 7n])), tokens: Object.fromEntries(good.map(address => [address, { decimals: 6, symbol: 'OK' }])) } } };
+    const down = throughClient(world, method => method === 'eth_call' ? { error: { code: -32000, message: 'execution unavailable' } } : undefined); expect(await look(world, down, { indexer: async () => listing(...good) })).toMatchObject({ status: 'PARTIAL', code: 'DISCOVERY_TOKEN_UNCHECKED', tokens: [] });
+  });
+  it('returns what it read when time runs short, as PARTIAL, instead of losing all of it', async () => {
+    const many = Array.from({ length: 60 }, (_, i) => tokenAt(0x4000 + i)), world: FakeWorld = { evm: { base: { balances: Object.fromEntries(many.map(address => [address, 1n])), tokens: Object.fromEntries(many.map(address => [address, { decimals: 6, symbol: 'T' }])) } } };
+    const chain = burning(world, {}, 60), found = await look(world, chain, { indexer: async () => listing(...many), budgetMs: 200 });
+    expect(found).toMatchObject({ status: 'PARTIAL', code: 'DISCOVERY_TOKEN_UNCHECKED' }); expect(found.tokens.length).toBeGreaterThanOrEqual(12); expect(found.tokens.length).toBeLessThan(60);
+  });
+  it('a call that never answers costs what it asked and nothing that was read before it', async () => {
+    const many = Array.from({ length: 36 }, (_, i) => tokenAt(0x4000 + i)), world: FakeWorld = { evm: { base: { balances: Object.fromEntries(many.map(address => [address, 1n])), tokens: Object.fromEntries(many.map(address => [address, { decimals: 6, symbol: 'T' }])) } } };
+    for (const [answered, status, tokens] of [[2, 'PARTIAL', 24], [0, 'UNAVAILABLE', 0]] as const) {
+      const plain = worldSeams(world), rpc = plain.evmRpc!('base', 'live'); let calls = 0;
+      const wired = { ...plain, evmRpc: () => async (method: string, params: readonly unknown[], context?: object) => method === 'eth_call' && ++calls > answered ? new Promise(() => undefined) : rpc(method, params as never, context as never) } as never;
+      const found = await look(world, { log: [], wired }, { indexer: async () => listing(...many), budgetMs: 200 }); expect([found.status, found.tokens.length, found.code]).toEqual([status, tokens, tokens ? 'DISCOVERY_TOKEN_UNCHECKED' : 'DISCOVERY_TIMEOUT']);
+    }
+  });
+  it('contracts the provider could not read come last: they take no place of a token whose balance it stated', async () => {
+    const good = Array.from({ length: DISCOVERY_MAX_TOKENS }, (_, i) => tokenAt(0x5000 + i)), doubtful = Array.from({ length: 40 }, (_, i) => tokenAt(0x6000 + i));
+    const world: FakeWorld = { evm: { base: { balances: { ...Object.fromEntries(good.map(address => [address, 1n])), ...Object.fromEntries(doubtful.map(address => [address, 'revert' as const])) }, tokens: Object.fromEntries(good.map(address => [address, { decimals: 6, symbol: 'T' }])) } } };
+    const found = await look(world, burning(world, {}), { indexer: async () => ({ tokenBalances: [...doubtful.map(contractAddress => ({ contractAddress, tokenBalance: null })), ...listing(...good).tokenBalances] }) });
+    expect(found.tokens).toHaveLength(DISCOVERY_MAX_TOKENS); expect(found).toMatchObject({ status: 'PARTIAL', code: 'DISCOVERY_TOKEN_LIMIT' });
   });
 
   it('classifies what answers like a receipt or a debt token, and marks a contract that is no proper token', async () => {

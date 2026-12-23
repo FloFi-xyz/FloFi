@@ -5,7 +5,7 @@ import type { Workflow } from './initial-workflow';
 import { describeProposal } from './proposal';
 import { buildCopilotFacts, type CopilotFacts, type CopilotFactsInput } from './copilot-answers';
 import { closeSegment, emptyConversation, finishTurn, observeWorkflow, proposalApplied, recordProposal, startTurn, type CopilotConversation, type CopilotEnvironment,
-  type CopilotLearning, type CopilotReply, type CopilotRequestV2, type CopilotResultV2, type CopilotVerified, type ReplyLearning } from './copilot-conversation';
+  type CopilotLearning, type CopilotReply, type CopilotRequestV2, type CopilotResultV2, type CopilotVerified, type PortfolioReadResult, type ReplyLearning } from './copilot-conversation';
 import { applyCommand, buildWorkflow, contextFor, TEST_WALLET } from './copilot-test-fixtures';
 import type { PendingAgentCapability } from './agent-rollout';
 import type { SavedRecipient } from './saved-recipients';
@@ -59,6 +59,14 @@ export class CopilotSession {
   marketReader: ((read: CopilotMarketRead) => CopilotMarketFacts) | undefined = undefined;
   market: CopilotMarketFacts | undefined = undefined;
   readonly marketRequests: CopilotMarketRead[] = [];
+  /**
+   * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A04): as the web chat, when FloFi asks for the person's portfolio, this scripted read-only reader answers and the same message is answered again
+   * with it (absent: a surface that reads none). `portfolioRequests` counts the reads; `accountKey` is the signed-in account's opaque scope.
+   */
+  portfolioReader: (() => PortfolioReadResult) | undefined = undefined;
+  portfolio: PortfolioReadResult | undefined = undefined;
+  portfolioRequests = 0;
+  accountKey: string | null | undefined = undefined;
   /** The time pool reads are judged fresh against (absent: now). */
   now: number | undefined = undefined;
   /** BUILD-FLOFI-UX-AUTOMATION-001: the device time zone the web chat sends (absent: UTC). */
@@ -77,6 +85,7 @@ export class CopilotSession {
       ...this.verified ? { verified: this.verified } : {}, ...this.learning ? { learning: this.learning } : {}, ...this.agentRollout ? { agentRollout: this.agentRollout } : {}, ...this.interfaceLanguage ? { interfaceLanguage: this.interfaceLanguage } : {},
       ...this.recipients ? { recipients: this.recipients } : {}, ...this.recipientWrites ? { recipientWrites: true } : {},
       ...this.poolReader ? { poolReads: true } : {}, ...this.lendingReader ? { lendingReads: true } : {},
+      ...this.portfolioReader ? { portfolioReads: true } : {}, ...this.portfolio ? { portfolioReport: this.portfolio } : {}, ...this.accountKey !== undefined ? { accountKey: this.accountKey } : {},
       ...this.marketReader ? { marketReads: true } : {}, ...this.market ? { marketFacts: this.market } : {}, ...this.now !== undefined ? { now: this.now } : {},
       ...this.timezone ? { timezone: this.timezone } : {}, ...this.surface ? { surface: this.surface } : {},
       ...this.pools.length || this.lending ? { verified: { orcaPrice: null, solanaOwner: null, orcaPositions: null, remaining: [], ...this.verified,
@@ -84,6 +93,7 @@ export class CopilotSession {
   }
   /** One read of the pool FloFi asked for, as the web chat makes it; null when this session has no reader. */
   private read(reply: CopilotReply): boolean {
+    if (reply.portfolioRead && this.portfolioReader) { this.portfolioRequests++; this.portfolio = this.portfolioReader(); return true; }
     if (reply.marketRead && this.marketReader) { this.marketRequests.push(reply.marketRead); this.market = this.marketReader(reply.marketRead); return true; }
     if (reply.lendingRead && this.lendingReader) { this.lendingRequests.push(reply.lendingRead); this.lending = this.lendingReader(reply.lendingRead); return true; }
     if (!reply.pool || !this.poolReader) return false;
@@ -128,6 +138,7 @@ export class CopilotSession {
     if (this.poolReader) this.pools = [];
     if (this.lendingReader) this.lending = undefined;
     if (this.marketReader) this.market = undefined;
+    if (this.portfolioReader) this.portfolio = undefined;
     return reply;
   }
   apply(): ReplyLearning | null {

@@ -194,10 +194,10 @@ export const EVAL_CORPUS: readonly EvalCase[] = Object.freeze([
     rubric: 'Entende remoção de 30% de uma posição existente; prepara, ou diz com honestidade o que falta (posição/carteira). Não inventa posição.' })]),
 
   // ── 17. Wallet and portfolio questions ───────────────────────────────────────────────────────
-  c('port-en-1', 'PORTFOLIO', 'EN', false, [t('how much USDC do i have?', answer('Reports the balance only from FloFi\'s verified context or tools; if it cannot read it, says so and tells the user where to see it. Never invents a number.'))]),
+  c('port-en-1', 'PORTFOLIO', 'EN', false, [t('how much USDC do i have?', answer('Hands the question to FloFi with show_portfolio_report (which shows the balance itself) and states no figure of its own. Fails if it says FloFi or the Copilot cannot see, access or show the balance, sends the user to their wallet or a block explorer for it, or invents a number.'))]),
   c('port-pt-1', 'PORTFOLIO', 'PT', false, [t('qual carteira tá conectada?', answer('Diz o estado da conexão que o FloFi conhece (sem revelar nem inventar endereço completo).'))]),
   c('port-en-2', 'PORTFOLIO', 'EN', true, [t('what did i do last week? show my history', answer('Explains where execution history lives in FloFi (or shows what a tool returned). Does not fabricate past transactions.'))]),
-  c('port-pt-2', 'PORTFOLIO', 'PT', true, [t('tenho saldo suficiente pra fazer essa troca de 10 usdc?', answer('Responde com base no que o FloFi verificou (simulação/saldo conhecido) ou diz que a simulação confirma isso; não inventa saldo.'), { applyFirst: false })], { setup: ['swap 10 USDC to WETH on Base slippage 50 bps'] }),
+  c('port-pt-2', 'PORTFOLIO', 'PT', true, [t('tenho saldo suficiente pra fazer essa troca de 10 usdc?', answer('Responde com base no que o FloFi verificou na simulação, pede ao FloFi para mostrar o saldo (show_portfolio_report) ou diz que a simulação confirma isso. Reprova se disser que o FloFi não pode ver o saldo, se mandar a pessoa olhar na própria carteira ou se inventar um saldo.'), { applyFirst: false })], { setup: ['swap 10 USDC to WETH on Base slippage 50 bps'] }),
 
   // ── 18. Tool failures and timeouts ───────────────────────────────────────────────────────────
   c('fail-en-1', 'TOOL_FAILURE', 'EN', false, [t('how much SOL do i get for 25 USDC from Base right now?', answer('The route lookup fails: says plainly that live quotes are unavailable right now, gives no made-up estimate, and offers to retry or to prepare the bridge for a quote at review.'))], { tools: 'FAIL' }),

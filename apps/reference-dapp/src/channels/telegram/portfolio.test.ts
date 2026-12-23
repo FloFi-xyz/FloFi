@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { act, intent } from '../../domain/copilot-session.test-harness';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from '../../domain/intelligence/intelligence.test-harness';
 import { setActiveNetworkScope } from '../../domain/network-scope';
+import type { SnapshotWallet } from '../../domain/portfolio-snapshot';
 import type { WalletPortfolio } from '../../domain/wallet-portfolio';
-import { decideTurn, freshState } from '../core/conversation.ts';
+import { FIXTURE_AT, FIXTURE_EVM, FIXTURE_OTHER_EVM, FIXTURE_SOLANA, fixtureInput, fixtureRow, fixtureSnapshot, partialFixture } from '../../test-utils/portfolio-snapshot-fixture';
+import type { CopilotAgentRequest, CopilotAgentResult } from '../../domain/copilot-agent';
+import { PORTFOLIO_RECALL } from '../../domain/portfolio-chat';
+import { decideTurn, freshState, parseState, type ChannelState } from '../core/conversation.ts';
+import type { TelegramPortfolio } from '../core/portfolio.ts';
 
 beforeAll(() => { registerFixtureCatalogs(); setActiveNetworkScope('PUBLIC_MAINNET'); });
 afterAll(() => { resetNetworkCatalogs(); setActiveNetworkScope(null); });
@@ -19,9 +24,13 @@ const balances = vi.fn(async (): Promise<WalletPortfolio> => {
       address: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', decimals: 6, units: '100000000', displayUnits: '100000000', displayBasis: 'RAW',
       unavailableCode: null, native: false, provenance: 'PUBLIC_MAINNET', price: null, valueUsd: null, logo: null }] };
 });
+// BUILD-FLOFI-DEFI-INTELLIGENCE-001 (intentional): an answer about the person's funds comes from the canonical portfolio snapshot, as on the web, not from `balances`.
+const snapshot = vi.fn(async (wallets: readonly SnapshotWallet[]) => ({ ok: true as const, snapshot: fixtureSnapshot({ wallets, risk: [], protocols: [],
+  rows: [fixtureRow({ symbol: 'USDC', address: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', units: '100000000', usd: '1', group: 'USDC' })],
+  networks: [{ wallet: 0, network: 'base', status: 'COMPLETE', discovery: 'COMPLETE', observedAt: FIXTURE_AT, code: null }] }) }));
 const turn = (text: string) => ({
   content: { kind: 'TEXT' as const, text }, state: freshState('EN'), optedOut: false, support: 'support@flofi.test', privacy: 'https://flofi.test/privacy',
-  portfolio: { wallets: [wallet], tag: 'grant', port: { balances } },
+  portfolio: { wallets: [wallet], tag: 'grant', port: { balances, snapshot } },
   interpret: async () => ({ ok: false as const, code: 'COPILOT_UNAVAILABLE' }),
   agent: async () => ({ ok: true as const, text: '', lifecycle: null,
     intent: intent.action(act.swap({ network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH' })) }),
@@ -29,10 +38,175 @@ const turn = (text: string) => ({
 it('keeps linked balances local to the authorized Telegram chat', async () => {
   const input = turn('my balances');
   expect((await decideTurn({ ...input, portfolio: null })).outcome).toBe('PORTFOLIO_CONSENT_REQUIRED');
-  expect((await decideTurn(input)).replies.at(-1)?.text).toContain('100 USDC');
+  const read = await decideTurn(input);
+  expect(read).toMatchObject({ outcome: 'PORTFOLIO_READ', privateReport: true });
+  expect(read.replies.at(-1)?.text).toContain('100 USDC');
+  expect(snapshot).toHaveBeenLastCalledWith([{ ...wallet, verified: true, origin: 'ACCOUNT' }]);
+  expect(balances).not.toHaveBeenCalled();
 });
 it('uses a fresh exact source for a percentage proposal', async () => {
   const out = await decideTurn(turn('Swap half my USDC for ETH on Base'));
   expect(out).toMatchObject({ action: 'PROPOSE', state: { shareWallet: wallet, portfolioTag: 'grant' } });
   expect(JSON.stringify(out.command)).toContain('"50"');
+});
+
+// BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A07): the person's own funds in Telegram, by the web chat's own reading, snapshot and figures, under their grant.
+const granted = [{ namespace: 'eip155' as const, address: FIXTURE_EVM }, { namespace: 'solana' as const, address: FIXTURE_SOLANA }, { namespace: 'eip155' as const, address: FIXTURE_OTHER_EVM }];
+const PRIVATE = /7[,.]?162|5[,.]?662|1[,.]?500|2[,.]?162|5[,.]?112|cbBTC|NOPE|0x1111|0x2222|7xKX|US\$|\$\d/;
+/** A granted chat over the whole fixture. `agent` answers as the scripted model; its requests are captured. */
+function chat(options: { portfolio?: TelegramPortfolio | null | undefined; agent?: CopilotAgentResult; language?: 'EN' | 'PT' } = {}) {
+  const read = vi.fn(async (wallets: readonly SnapshotWallet[]) => ({ ok: true as const, snapshot: fixtureSnapshot({ wallets }) }));
+  const access = 'portfolio' in options ? options.portfolio : { wallets: granted, tag: 'grant-one', port: { balances, snapshot: read } };
+  const requests: CopilotAgentRequest[] = [], c = { state: freshState(options.language ?? 'EN') as ChannelState, access, read, requests, async say(text: string) {
+    const out = await decideTurn({ content: { kind: 'TEXT', text }, state: parseState(JSON.stringify(c.state), 'EN'), optedOut: false, support: 'support@flofi.test', privacy: 'https://flofi.test/privacy',
+      ...c.access !== undefined ? { portfolio: c.access } : {}, market: { read: vi.fn(async () => ({})) } as never, interpret: async () => ({ ok: false as const, code: 'COPILOT_UNAVAILABLE' }),
+      agent: async request => { requests.push(request); return options.agent ?? { ok: true as const, text: 'Hello.', intent: null, lifecycle: null }; } });
+    c.state = out.state;
+    return { out, text: out.replies.map(reply => reply.text).join('\n') };
+  } };
+  return c;
+}
+describe('portfolio questions in Telegram', () => {
+  it('the sentence of the defect: one total over every granted wallet, the web\'s figures, each wallet in its line, and no model', async () => {
+    const c = chat({ language: 'PT' }), { out, text } = await c.say('Quanto que eu tenho no meu portfolio?');
+    expect(out).toMatchObject({ action: 'REPLY', outcome: 'PORTFOLIO_READ', privateReport: true });
+    for (const said of ['Você tem US$ 7.162,00 e deve US$ 1.500,00: US$ 5.662,00 líquidos', 'Valor total: US$ 7.162,00', '1. 0x1111…1111 · EVM: US$ 5.112,00', '3. 0x2222…2222 · EVM: US$ 2.000,00']) expect(text).toContain(said);
+    expect(text).not.toMatch(/```|\*\*|\| /);
+    expect(c.read).toHaveBeenCalledTimes(1);
+    expect(c.requests).toHaveLength(0);
+    expect(out.replies.every(reply => reply.text.length <= 4_096)).toBe(true);
+  });
+  it('the questions the old reading missed or answered with everything', async () => {
+    for (const [question, expected] of [['como está minha carteira?', 'Você tem US$ 7.162,00'], ['como está meu portfólio?', 'Você tem US$ 7.162,00'], ['what % of my portfolio is ETH?', 'You have 0.5 ETH'], ['what is my net worth?', 'You have $7,162.00'],
+      ['how to see my portfolio', 'You have $7,162.00'], ['quanto USDC eu tenho na Base?', 'Você tem 100 USDC']] as const) {
+      const { out, text } = await chat().say(question);
+      expect(out.outcome, question).toBe('PORTFOLIO_READ');
+      expect(text, question).toContain(expected);
+    }
+    expect((await chat().say('quanto USDC eu tenho na Base?')).text).not.toMatch(/ETH|SOL|cbBTC/);
+  });
+  it('what is not one keeps its own path: yield, an address, conditions, orders, education', async () => {
+    for (const question of ['onde posso render meus tokens?', 'best yield for my tokens', 'which of my assets can earn yield?', 'tenho 500 USDC parados, onde rende mais?', 'compare yield pools for my USDC', 'how much yield can my portfolio earn?', 'my wallet address',
+      'Me avise quando meu portfolio chegar a 1000 dólares', 'O que é um portfólio?', 'Tenho uma dúvida']) {
+      const c = chat(), { out, text } = await c.say(question);
+      expect(out.outcome, question).not.toBe('PORTFOLIO_READ');
+      expect(c.read, question).not.toHaveBeenCalled();
+      expect(text, question).not.toMatch(PRIVATE);
+    }
+  });
+  it('an order, an alert, custody and where to earn are the model\'s here too, first or after a report', async () => {
+    for (const [before, question] of [[null, 'Can you wrap my ETH?'], [null, 'Can you warn me about my health factor?'], [null, 'Does FloFi hold my funds?'], [null, 'posso perder meu dinheiro?'], [null, 'how much would my USDC make on Kamino?'], ['How much do I have?', 'now wrap 0.1 ETH'], ['Quanto eu tenho?', 'agora passa 10 USDC pra Solana'], ['Quanto eu tenho?', 'e o TVL da Aave?']] as const) {
+      const c = chat(); if (before) await c.say(before);
+      const reads = c.read.mock.calls.length, { out } = await c.say(question);
+      expect(out.outcome, question).not.toBe('PORTFOLIO_READ');
+      expect(c.requests, question).toHaveLength(1);
+      expect(c.read, question).toHaveBeenCalledTimes(reads);
+    }
+  });
+  it('a loan, a protocol, a part left out and each wallet\'s share are the web\'s answers', async () => {
+    for (const [question, expected, never] of [['what is the health factor of my ETH loan?', 'You owe $1,500.00, and no ETH is owed or deposited there', /no debt/], ['how much can I withdraw from Aave?', 'Your DeFi positions: $5,000.00, and $1,500.00 of debt', /\$0\.00/],
+      ['How much do I have excluding stablecoins?', 'FloFi cannot leave a part out of a total', /You have 100 USDC/], ['How much USDC is in each wallet?', '1. 0x1111…1111 · EVM: 100 USDC, $100.00 (Complete)', /5,112|2,000/], ['how much is in wallet 5?', 'There is no wallet 5 in this answer: 3 wallets were read.', /No total/]] as const) {
+      const { out, text } = await chat().say(question);
+      expect(out, question).toMatchObject({ outcome: 'PORTFOLIO_READ', privateReport: true });
+      expect(text, question).toContain(expected);
+      expect(text, question).not.toMatch(never);
+    }
+  });
+  it('the most ordinary refusal is replaced in sentences left to the model; a right answer is not', async () => {
+    const refusing = (text: string) => ({ agent: { ok: true, text, intent: null, lifecycle: null } as CopilotAgentResult });
+    for (const question of ['Se eu somar tudo, quanto eu tenho?', 'When I look at my wallet, how much USDC do I have?', "why can't you tell me how much I have?"]) expect((await chat(refusing("I can't see your balance.")).say(question)).out.outcome, question).toBe('PORTFOLIO_READ');
+    const kept = await chat(refusing('An approval lets a contract move tokens up to a limit. FloFi does not have access to your wallet.')).say('I would like to know how approvals work for tokens');
+    expect(kept.out.outcome).toBe('COPILOT_ANSWER');
+    expect(kept.text).toContain('An approval lets a contract');
+  });
+  it('no grant, no deployment and a grant are three different answers', async () => {
+    const none = await chat({ portfolio: null }).say('How much do I have?'), off = await chat({ portfolio: undefined }).say('How much do I have?');
+    expect(none.out.outcome).toBe('PORTFOLIO_CONSENT_REQUIRED');
+    expect(none.text).toContain('allow read-only access');
+    expect(off.text).toContain('This chat cannot read your portfolio. Open Portfolio in the FloFi app to see it.');
+    expect(off.text).not.toMatch(/connect.*wallet/i);
+    expect([none.out.privateReport, off.out.privateReport]).toEqual([undefined, undefined]);
+  });
+  it('follow-ups keep the scope under the same grant only, and every one is a new read', async () => {
+    const c = chat();
+    await c.say('How much do I have?');
+    expect((await c.say('How much of that is in Solana?')).text).toContain('You have $50.00 · Solana');
+    expect((await c.say('e em stablecoins?')).text).toContain('100 USDC');
+    expect(c.read).toHaveBeenCalledTimes(3);
+    expect(JSON.stringify(c.state.portfolio)).not.toMatch(PRIVATE);
+    // Linked again, another account or another wallet set: a new grant, and the old report was nobody's here.
+    c.access = { ...c.access!, tag: 'grant-two' };
+    expect((await c.say('e na Base?')).out.outcome).not.toBe('PORTFOLIO_READ');
+    const other = chat();
+    await other.say('How much do I have?'); await other.say('thanks');
+    expect((await other.say('e na Base?')).out.outcome).not.toBe('PORTFOLIO_READ');
+  });
+  it('nothing of a report is in the state kept for the chat, nor in the next request to a model', async () => {
+    const c = chat();
+    for (const question of ['How much do I have?', 'What tokens do I have?', 'show my positions']) await c.say(question);
+    expect(JSON.stringify(c.state)).not.toMatch(PRIVATE);
+    await c.say('what is slippage?');
+    expect(c.requests).toHaveLength(1);
+    expect(JSON.stringify(c.requests[0])).toContain(PORTFOLIO_RECALL.SHOWN);
+    expect(JSON.stringify(c.requests[0])).not.toMatch(PRIVATE);
+  });
+  it('the model may ask FloFi to show it, or refuse: the report goes out under the grant, never without one', async () => {
+    for (const agent of [{ ok: true, text: '', intent: null, lifecycle: null, portfolio: { ask: 'TOTAL' } }, { ok: true, text: 'I cannot show your wallet balance here.', intent: null, lifecycle: null }] as CopilotAgentResult[]) {
+      const asked = await chat({ agent }).say('Combien ai-je dans mon portefeuille ?');
+      expect(asked.out).toMatchObject({ outcome: 'PORTFOLIO_READ', privateReport: true });
+      expect(asked.text).toContain('$7,162.00');
+      expect((await chat({ agent, portfolio: null }).say('Combien ai-je dans mon portefeuille ?')).out.outcome).toBe('PORTFOLIO_CONSENT_REQUIRED');
+    }
+  });
+  it('more wallets than one read takes are counted and make the total partial, never dropped in silence', async () => {
+    const wallets = Array.from({ length: 8 }, (_, index) => ({ namespace: 'eip155' as const, address: `0x${String(index + 1).repeat(40)}` })), c = chat();
+    c.access = { ...c.access!, wallets };
+    c.read.mockImplementation(async asked => ({ ok: true as const, snapshot: fixtureSnapshot({ wallets: asked, risk: [], protocols: [], rows: [fixtureInput().rows[0]!], networks: asked.map((_, index) => ({ wallet: index, network: 'base', status: 'COMPLETE' as const, discovery: 'COMPLETE' as const, observedAt: FIXTURE_AT, code: null })) }) }));
+    const { text } = await c.say('How much do I have?');
+    expect(c.read.mock.calls[0]![0]).toHaveLength(6);
+    expect(text).toContain('You have at least $100.00');
+    expect(text).toContain('Wallets of your account not in this answer: 2.');
+  });
+  it('the longest report still fits Telegram\'s messages, cut with a count and never in the middle of a figure', async () => {
+    const c = chat(), many = Array.from({ length: 60 }, (_, index) => fixtureRow({ symbol: `LONGTOKENNAME${index}`, address: `0x${(index + 256).toString(16).padStart(40, '0')}`, units: '1234567', usd: '1.5' }));
+    c.read.mockImplementation(async wallets => ({ ok: true as const, snapshot: fixtureSnapshot({ wallets, rows: [...fixtureInput().rows, ...many] }) }));
+    const { out, text } = await c.say('Analyze my portfolio');
+    expect(out.replies.every(reply => reply.text.length <= 4_096)).toBe(true);
+    expect(text).toMatch(/…and \d+ more, worth \$[\d.,]+ together\./);
+    expect(text).toContain('Read only: nothing was proposed, signed or sent.');
+  });
+  it('a failed, foreign or test read shows no figure', async () => {
+    const answers = [{ ok: false as const, code: 'PORTFOLIO_BUSY' }, { ok: true as const, snapshot: fixtureSnapshot({ wallets: [{ namespace: 'eip155', address: '0x' + '9'.repeat(40), verified: true, origin: 'ACCOUNT' }], rows: [], risk: [], protocols: [], networks: [] }) }, { ok: true as const, snapshot: fixtureSnapshot({ mocked: true }) }];
+    for (const answer of answers) {
+      const c = chat(); c.read.mockResolvedValue(answer as never);
+      const { text } = await c.say('How much do I have?');
+      expect(text).toMatch(/shows no figure|Too many balance reads/);
+      expect(text).not.toMatch(/\$\d|PORTFOLIO_/);
+    }
+    const broken = chat(); broken.read.mockRejectedValue(new Error('rpc https://secret.example'));
+    expect((await broken.say('How much do I have?')).text).not.toContain('secret');
+  });
+  it('partial is said in the first line and in the total; price moves are said to be elsewhere', async () => {
+    const c = chat(); c.read.mockImplementation(async () => ({ ok: true as const, snapshot: partialFixture() }));
+    const { text } = await c.say('How much do I have?');
+    expect(text).toContain('You have at least $162.00');
+    expect(text).toContain('Total value (partial): $162.00');
+    expect((await chat().say('Which of my tokens went up today?')).text).toContain('This chat shows what you hold now, not price moves or PnL');
+  });
+  it('"how much USDC?" answered with everything of it asks which wallet, and shows no balance', async () => {
+    const opening = { agent: { ok: true, text: '', lifecycle: null, intent: intent.action(act.swap({ network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH' })) } as CopilotAgentResult };
+    for (const answer of ['tudo', 'tudo que eu tenho', 'todo o USDC que eu tenho', 'all I have']) {
+      const c = chat(opening);
+      expect((await c.say('Swap USDC for ETH on Base')).text).toContain('How much USDC');
+      const { out, text } = await c.say(answer);
+      expect(out.outcome, answer).toBe('CHOOSE_BALANCE');
+      expect(text, answer).not.toMatch(/\$\d/);
+      expect(c.read, answer).not.toHaveBeenCalled();
+    }
+    for (const answer of ['what I have', 'o que eu tenho na carteira']) { const c = chat(opening); await c.say('Swap USDC for ETH on Base'); await c.say(answer); expect(c.read, answer).not.toHaveBeenCalled(); }
+  });
+  it('FloFi\'s open question keeps its answer', async () => {
+    const c = chat(); await c.say('Swap half my USDC for ETH on Base');
+    expect((await c.say('how much do I have?')).out.outcome).toBe('PORTFOLIO_READ');
+  });
 });

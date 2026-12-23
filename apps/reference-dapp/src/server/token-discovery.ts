@@ -44,7 +44,16 @@ export type NetworkDiscovery = { readonly networkId: PortfolioNetworkId; readonl
 
 /** Tokens identified and priced per network and read (the rest are reported: PARTIAL), and the provider pages read to list them. */
 export const DISCOVERY_MAX_TOKENS = 180, DISCOVERY_PAGES = 3;
-const BUDGET_MS = 9_000, PAGE = 100, CALLS_PER_TOKEN = 10, TOKENS_PER_CHUNK = 12, CHUNK_RETRIES = 8, SUSPECTS_CHECKED = 24;
+const BUDGET_MS = 9_000, PAGE = 100, TOKENS_PER_CHUNK = 12;
+/** A batch that failed is asked again this many contracts at a time, then one by one. After this many failed batches the next ones are asked for the amounts first. */
+const TOKENS_APART = 3, FAILED_BATCHES = 2;
+/** The calls that finding the contracts that break a batch may cost in one read, beyond one per batch: what is learnt first with them is what a person holds. */
+export const DISCOVERY_EXTRA_CALLS = 96;
+/**
+ * The part of the budget in which a new call may still start, and the part at which the look ends whatever is still under way: what was read by then is returned as PARTIAL, instead of all
+ * of it being lost to the timeout because one contract keeps a node busy.
+ */
+const READING_SHARE = 0.8, ANSWER_SHARE = 0.95;
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/, ADDRESS = /^0x[0-9a-fA-F]{40}$/, BALANCE = /^0x[0-9a-fA-F]{1,64}$/, PAGE_KEY = /^[A-Za-z0-9_\-:.=+/]{1,512}$/;
 const codeOf = (error: unknown, fallback: string) => error instanceof Error && CODE.test(error.message) ? error.message : fallback;
 
@@ -81,8 +90,12 @@ export function alchemyTokenIndexer(env: Env, fetcher: typeof fetch = fetch): To
     return (body as { result: unknown }).result;
   };
 }
+/**
+ * The contracts worth reading, those whose balance the provider could state first. One it could not read refuses or burns whoever asks: kept behind the others, such contracts
+ * cannot take their place under the limit, nor share a batch with them more than once.
+ */
 async function candidates(indexer: TokenIndexer, network: IndexedNetwork, owner: string, known: ReadonlySet<string>, signal: AbortSignal) {
-  const found = new Set<string>();
+  const found = new Set<string>(), doubtful = new Set<string>(), listed = () => [...found, ...[...doubtful].filter(address => !found.has(address))];
   let pageKey: string | null = null, more = false;
   for (let page = 0; page < DISCOVERY_PAGES; page++) {
     const result = await indexer(network, owner, pageKey, signal) as { tokenBalances?: unknown; pageKey?: unknown } | null;
@@ -90,15 +103,16 @@ async function candidates(indexer: TokenIndexer, network: IndexedNetwork, owner:
     for (const item of result.tokenBalances as readonly ({ contractAddress?: unknown; tokenBalance?: unknown } | null)[]) {
       if (typeof item?.contractAddress !== 'string' || !ADDRESS.test(item.contractAddress)) continue;
       // Its balance only decides whether the contract is worth reading: a stated zero is skipped, anything else is read on chain.
-      if (typeof item.tokenBalance === 'string' && BALANCE.test(item.tokenBalance) && BigInt(item.tokenBalance) === 0n) continue;
+      const stated = typeof item.tokenBalance === 'string' && BALANCE.test(item.tokenBalance) ? BigInt(item.tokenBalance) : null;
+      if (stated === 0n) continue;
       const address = item.contractAddress.toLowerCase();
-      if (!known.has(address)) found.add(address);
+      if (!known.has(address)) (stated === null ? doubtful : found).add(address);
     }
-    if (result.pageKey === undefined || result.pageKey === null || result.pageKey === '') return { addresses: [...found], more: false };
+    if (result.pageKey === undefined || result.pageKey === null || result.pageKey === '') return { addresses: listed(), more: false };
     if (typeof result.pageKey !== 'string' || !PAGE_KEY.test(result.pageKey)) throw new Error('DISCOVERY_PROVIDER_INVALID');
     pageKey = result.pageKey; more = true;
   }
-  return { addresses: [...found], more };
+  return { addresses: listed(), more };
 }
 
 // ── Untrusted text ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -152,8 +166,18 @@ export function decodeTokenString(data: string | null): string | null {
 }
 const isAddressWord = (result: { readonly success: boolean; readonly data: string }) => { const value = uint256(result); return value !== null && value > 0n && value >> 160n === 0n; };
 type CallResult = { readonly success: boolean; readonly data: string };
+const REFUSED: CallResult = Object.freeze({ success: false, data: '0x' });
+const inGroups = <T>(items: readonly T[], size: number): readonly (readonly T[])[] => Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, (i + 1) * size));
+/**
+ * Whether a call to one contract failed for something that contract did: the node answered that the execution failed, or the answer is larger than any client takes (a contract can return a
+ * megabyte where a number was asked). A node that did not answer says nothing about the contract.
+ */
+const refusedByContract = (error: unknown) => error instanceof Error && (error.message === 'PUBLIC_RPC_RESPONSE_TOO_LARGE' || error.message === 'PUBLIC_RPC_RESPONSE_INVALID');
 
-async function discoverEvm(network: PortfolioNetwork, id: IndexedNetwork, owner: string, env: Env, seams: TokenDiscoverySeams, now: () => Date, signal: AbortSignal): Promise<NetworkDiscovery> {
+async function discoverEvm(network: PortfolioNetwork, id: IndexedNetwork, owner: string, env: Env, seams: TokenDiscoverySeams, now: () => Date, signal: AbortSignal, budgetMs: number): Promise<NetworkDiscovery> {
+  const began = Date.now();
+  let stopped = false;
+  const late = () => stopped || signal.aborted || Date.now() > began + budgetMs * READING_SHARE;
   // The MOCKED loopback chain has no indexer, and its wallet is never sent to one.
   const indexer = network.provenance === 'MOCKED' ? null : seams.indexer === undefined ? alchemyTokenIndexer(env) : seams.indexer;
   if (!indexer) return { networkId: network.id, status: 'NOT_CONFIGURED', code: 'DISCOVERY_NOT_CONFIGURED', observedAt: null, tokens: [] };
@@ -170,52 +194,112 @@ async function discoverEvm(network: PortfolioNetwork, id: IndexedNetwork, owner:
   if (await rpc('eth_chainId', []).then(value => typeof value !== 'string' || !BALANCE.test(value) || BigInt(value) !== BigInt(network.chainId!))) throw new Error('WRONG_PROVIDER_CHAIN');
   const block = await rpc('eth_blockNumber', []);
   if (typeof block !== 'string' || !BALANCE.test(block)) throw new Error('PORTFOLIO_RPC_RESPONSE_INVALID');
-  const data = tokenCalls(owner), at = `0x${BigInt(block).toString(16)}`;
-  // One hostile contract can burn a whole aggregate's gas: a failed chunk is split until that contract is alone, within a bounded number of extra calls.
-  type Entry = readonly [string, readonly CallResult[]];
-  let retries = CHUNK_RETRIES, unread = 0;
-  const suspects: string[] = [], read: Entry[] = [];
-  const aggregate = async (tokens: readonly string[], asked: readonly string[]) =>
-    decodeAggregate3(await rpc('eth_call', [{ to: MULTICALL3, data: encodeAggregate3(tokens.flatMap(target => asked.map(call => ({ target, data: call })))) }, at]), tokens.length * asked.length);
-  const readChunk = async (tokens: readonly string[]): Promise<void> => {
-    try {
-      const results = await aggregate(tokens, data);
-      tokens.forEach((token, i) => { const own = results.slice(i * CALLS_PER_TOKEN, (i + 1) * CALLS_PER_TOKEN); if (uint256(own[0]) === null) suspects.push(token); else read.push([token, own]); });
-    } catch {
-      if (signal.aborted) unread += tokens.length;
-      else if (tokens.length === 1) suspects.push(tokens[0]!);
-      else if (retries < 2) unread += tokens.length;
-      else { retries -= 2; const half = Math.ceil(tokens.length / 2); await readChunk(tokens.slice(0, half)); await readChunk(tokens.slice(half)); }
-    }
+  const asked = tokenCalls(owner), HOLDS = asked.slice(0, 1), NAMED = asked.slice(1, 3), HELD = asked.slice(0, 3), REST = asked.slice(3), at = `0x${BigInt(block).toString(16)}`;
+  let extra = DISCOVERY_EXTRA_CALLS, unread = 0, broken = 0;
+  const aggregate = async (tokens: readonly string[], questions: readonly string[]): Promise<readonly (readonly CallResult[])[]> => {
+    const results = decodeAggregate3(await rpc('eth_call', [{ to: MULTICALL3, data: encodeAggregate3(tokens.flatMap(target => questions.map(call => ({ target, data: call })))) }, at]), tokens.length * questions.length);
+    return tokens.map((_, i) => results.slice(i * questions.length, (i + 1) * questions.length));
+  };
+  /** `alone`: it was the only contract of the call, so its answer is its own. In a batch a refusal proves nothing: a neighbour may have burned the gas. */
+  type Answers = ReadonlyMap<string, { readonly own: readonly CallResult[]; readonly alone: boolean }>;
+  /**
+   * The same questions to contracts whose batch failed: together, then three at a time, then one by one, so the one that breaks a call pays for it alone (ONCE: together and no further; APART: not
+   * together, as that is known to fail). A contract that is not in the answer could not be asked: no time, no calls left, or a node that did not answer.
+   */
+  const isolate = async (tokens: readonly string[], questions: readonly string[], how: 'TOGETHER' | 'ONCE' | 'APART' = 'TOGETHER'): Promise<Answers> => {
+    const answers = new Map<string, { own: readonly CallResult[]; alone: boolean }>();
+    const step = async (group: readonly string[]): Promise<void> => {
+      if (late() || extra < 1) return;
+      extra--;
+      try { (await aggregate(group, questions)).forEach((own, i) => answers.set(group[i]!, { own, alone: group.length === 1 })); }
+      catch (error) {
+        if (how === 'ONCE') return;
+        if (group.length > 1) { await Promise.all(inGroups(group, group.length > TOKENS_APART ? TOKENS_APART : 1).map(step)); return; }
+        if (!refusedByContract(error)) return;
+        broken++;
+        if (questions !== NAMED) { answers.set(group[0]!, { own: questions.map(() => REFUSED), alone: true }); return; }
+        // Its decimals and its symbol are two questions: one that breaks its symbol still says how to read its balance.
+        const parts = await Promise.all(NAMED.map(async question => (await isolate(group, [question])).get(group[0]!)?.own[0]));
+        if (parts.every(part => part !== undefined)) answers.set(group[0]!, { own: parts, alone: true });
+      }
+    };
+    if (tokens.length) await (how === 'APART' ? Promise.all(inGroups(tokens, TOKENS_APART).map(step)) : step(tokens));
+    return answers;
+  };
+  const one = async (token: string, questions: readonly string[]) => (await isolate([token], questions)).get(token)?.own ?? null, positive = (result: CallResult | undefined) => (uint256(result) ?? 0n) > 0n;
+  /** What each contract answered so far, in the order of `tokenCalls`; the ones that broke a question of their own; and the ones whose refusal inside a batch must still be asked about alone. */
+  const read = new Map<string, readonly CallResult[]>(), apart = new Set<string>(), doubtful: string[] = [];
+  /** `found`: the contract that broke the batch is already apart, or it was never asked whole, so what is left of it is asked together first. */
+  type Batch = { tokens: readonly string[]; found: boolean };
+  /** Keeps the contracts of a batch that hold something. In a batch, a refused balance or refused decimals is asked again: left out or called spam for a neighbour's gas, a real token would disappear in silence. */
+  const settle = (batch: Batch, answers: Answers) => {
+    batch.tokens = batch.tokens.filter(token => {
+      const answer = answers.get(token), own = [...read.get(token) ?? [], ...answer?.own ?? []];
+      read.delete(token);
+      if (!answer) { unread++; return false; }
+      batch.found ||= answer.alone;
+      if (!answer.alone && (uint256(own[0]) === null || positive(own[0]) && own.length > 1 && uint256(own[1]) === null)) { doubtful.push(token); return false; }
+      if (!positive(own[0])) return false;
+      if (answer.own.includes(REFUSED)) apart.add(token);
+      read.set(token, own);
+      return true;
+    });
   };
   /**
-   * A balance refused inside a batch proves nothing: a neighbour may have burned the gas. Its balance is asked again alone, where Multicall3 always keeps enough gas
-   * to say that the contract refused. Such a contract states no balance a person could hold, so it is left out; without this anyone could send one and keep a
-   * stranger's portfolio incomplete for good. A read that failed is still a gap.
+   * A contract in doubt, by itself: Multicall3 asks its balance first and keeps enough gas to say that the contract refused. Such a contract states no balance a person could hold, so it is
+   * left out; without this anyone could send one and keep a stranger's portfolio incomplete for good. A read that failed is still a gap.
+   *
+   * The same holds for one that states a balance and breaks another question (its name, its decimals, or any function it does not have: early contracts do exactly that): it is listed under what
+   * it answered, and what a receipt would answer stays unknown.
    */
-  const readAlone = async (token: string): Promise<void> => {
-    try {
-      const balance = uint256((await aggregate([token], data.slice(0, 1)))[0]);
-      if (balance === null || balance === 0n) return;
-      const own = await aggregate([token], data);
-      if (uint256(own[0]) === null) unread++; else read.push([token, own]);
-    } catch { unread++; }
+  const byItself = async (token: string): Promise<void> => {
+    const whole = await one(token, asked);
+    if (whole && whole[0] !== REFUSED) { if (positive(whole[0])) read.set(token, whole); return; }
+    const balance = whole && await one(token, HOLDS), named = balance && positive(balance[0]) ? await one(token, NAMED) : null;
+    if (!balance || positive(balance[0]) && !named) { unread++; return; }
+    if (named) { apart.add(token); read.set(token, [...balance, ...named]); }
   };
-  for (let start = 0; start < selected.length; start += TOKENS_PER_CHUNK) await readChunk(selected.slice(start, start + TOKENS_PER_CHUNK));
-  const checked = suspects.slice(0, SUSPECTS_CHECKED);
-  unread += suspects.length - checked.length;
-  for (let start = 0; start < checked.length; start += 4) await Promise.all(checked.slice(start, start + 4).map(readAlone));
+  const look = async (): Promise<void> => {
+    const failed: Batch[] = [], order = new Map(selected.map((token, i) => [token, i]));
+    // 1. Every contract, twelve to a call. A wallet somebody filled with contracts that break calls is asked for its amounts at once.
+    for (const chunk of inGroups(selected, TOKENS_PER_CHUNK)) {
+      if (late()) { unread += chunk.length; continue; }
+      if (failed.length >= FAILED_BATCHES) { failed.push({ tokens: chunk, found: true }); continue; }
+      const answers = await aggregate(chunk, asked).then((all): Answers => new Map(all.map((own, i) => [chunk[i]!, { own, alone: chunk.length === 1 }])), () => null);
+      if (answers) settle({ tokens: chunk, found: true }, answers); else failed.push({ tokens: chunk, found: false });
+    }
+    // 2. Where a batch failed, first what the person holds there: balance, decimals and symbol, one call for each batch. A contract that breaks on its name or on what only a receipt answers costs its
+    // neighbours nothing of that, however many such contracts were sent. One that breaks on these is looked for next.
+    const hard: Batch[] = [];
+    for (const batch of failed) { const answers = await isolate(batch.tokens, HELD, 'ONCE'); if (answers.size) settle(batch, answers); else hard.push(batch); }
+    for (const questions of [HOLDS, NAMED]) for (const batch of hard) settle(batch, await isolate(batch.tokens, questions));
+    // 3. The ones in doubt.
+    for (const group of inGroups(doubtful.sort((a, b) => order.get(a)! - order.get(b)!), TOKENS_APART)) await Promise.all(group.map(byItself));
+    // 4. The names and what a receipt answers, last. Where they could not be asked the token is still listed with its amount, and the network says that it was not all read.
+    for (const { tokens, found } of failed) {
+      const answers = await isolate(tokens, REST, found ? 'TOGETHER' : 'APART');
+      for (const token of tokens) { const answer = answers.get(token); if (!answer) unread++; if (answer?.own[0] === REFUSED) apart.add(token); read.set(token, [...read.get(token)!, ...answer?.own ?? []]); }
+    }
+    // A broken call was taken as the contract's own doing: only a node that still answers, asked something harmless, makes that true.
+    if (broken && !await aggregate([MULTICALL3], [`0x${SELECTOR.getEthBalance}${addressWord(owner)}`]).then(() => true, () => false)) unread++;
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([look(), new Promise<void>(resolve => { timer = setTimeout(() => { stopped = true; unread++; resolve(); }, Math.max(0, began + budgetMs * ANSWER_SHARE - Date.now())); })]).finally(() => clearTimeout(timer));
+  if (stopped && !read.size) throw new Error('DISCOVERY_TIMEOUT');
   const symbols = catalogSymbols(catalog), tokens: DiscoveredToken[] = [];
-  for (const [address, results] of read) {
-    const balance = uint256(results[0])!, decimals = uint256(results[1]), symbolText = decodeTokenString(results[2]!.success ? results[2]!.data : null);
-    if (balance === 0n) continue;
+  for (const address of selected) {
+    const answers = read.get(address);
+    if (!answers) continue;
+    // The look ended between its balance and its decimals: without them the amount cannot be read either, and it is one more that was not checked, never one called spam.
+    if (answers.length < HELD.length) { unread++; continue; }
+    const results = asked.map((_, i) => answers[i] ?? REFUSED), balance = uint256(results[0])!, decimals = uint256(results[1]), symbolText = decodeTokenString(results[2]!.success ? results[2]!.data : null);
     const symbol = tokenText(symbolText, 16), name = tokenText(decodeTokenString(results[3]!.success ? results[3]!.data : null), 40);
     const proper = decimals !== null && decimals <= 36n;
     const receipt = isAddressWord(results[4]!) || isAddressWord(results[5]!) && uint256(results[6]) !== null || results[7]!.success && results[7]!.data.length === 2 + 3 * 64 ||
       isAddressWord(results[8]!) || isAddressWord(results[9]!);
     tokens.push({ networkId: network.id, chain: network.chain, address, symbol: symbol ?? shortAddress(address), name, decimals: proper ? Number(decimals) : 0, units: balance.toString(),
       displayUnits: proper ? balance.toString() : null, displayBasis: 'RAW', unavailableCode: proper ? null : 'TOKEN_DECIMALS_UNREADABLE', kind: receipt ? 'RECEIPT' : 'LIQUID',
-      suspicious: !proper || suspiciousToken(tokenText(symbolText, 80), name, symbols), source: 'INDEXER' });
+      suspicious: apart.has(address) || !proper || suspiciousToken(tokenText(symbolText, 80), name, symbols), source: 'INDEXER' });
   }
   return done(tokens, unread ? 'DISCOVERY_TOKEN_UNCHECKED' : limited);
 }
@@ -307,10 +391,9 @@ export function discoverWalletTokens(read: WalletPortfolio, env: Env = process.e
     if (network.status === 'NOT_ENABLED') return none('UNSUPPORTED', network.code);
     if (network.status !== 'READ') return none('UNAVAILABLE', network.code);
     if (network.id === 'robinhood') return none('UNSUPPORTED', 'DISCOVERY_NETWORK_UNSUPPORTED');
-    const id = network.id;
+    const id = network.id, budgetMs = Math.min(seams.budgetMs ?? BUDGET_MS, BUDGET_MS);
     try {
-      return await withBudget(signal => id === 'solana' ? discoverSolana(read, network, env, seams, now, signal) : discoverEvm(network, id, owner, env, seams, now, signal),
-        Math.min(seams.budgetMs ?? BUDGET_MS, BUDGET_MS), 'DISCOVERY_TIMEOUT');
+      return await withBudget(signal => id === 'solana' ? discoverSolana(read, network, env, seams, now, signal) : discoverEvm(network, id, owner, env, seams, now, signal, budgetMs), budgetMs, 'DISCOVERY_TIMEOUT');
     } catch (error) { return none('UNAVAILABLE', codeOf(error, 'DISCOVERY_UNAVAILABLE')); }
   }));
   discoveries.set(read, work);

@@ -12,7 +12,8 @@ import { ERROR_TEXT, parseScheduleChange } from '../automations/explain';
 import { validTimeZone } from '../automations/schedule';
 import { tokenRouteOf, tokenSaleIssue } from './automation-token';
 
-import { MARKET_NETWORKS } from '../automations/trigger';
+import { expressionText, predicatesOf } from '../automations/expression';
+import { isObservedAsset, MARKET_NETWORKS } from '../automations/trigger';
 
 export const monitorNetwork = (chain: string) => MARKET_NETWORKS.find(key => networkIdentity(key)?.chain === chain);
 export const monitorQuote = (network: (typeof MARKET_NETWORKS)[number]) => quoteOfNetwork(network)!;
@@ -285,12 +286,15 @@ const NO_PRICE_SOURCE = { BTC: 'FloFi has no price source for Bitcoin right now.
   SOL: 'FloFi has no price source for Solana right now. Choose another asset.', TOKEN: 'FloFi has no price source for this token right now. Choose another asset.' } as const;
 /** Same deployment capabilities shown in the Automations workspace; the server rechecks on create. */
 export function automationCapabilityIssue(input: AutomationInput, capabilities: CapabilityView): string | null {
-  const condition = input.kind === 'PRICE_TRIGGER' ? input.condition : null;
-  const assets = input.kind === 'DAILY_WATCH' ? input.watch.assets : condition && condition.asset !== 'TOKEN' ? [condition.asset] : [];
+  const condition = input.kind === 'PRICE_TRIGGER' ? input.condition ?? null : null, comparisons = input.kind === 'PRICE_TRIGGER' && input.expression ? predicatesOf(input.expression.root) : [];
+  // BUILD-FLOFI-DEFI-INTELLIGENCE-001: every comparison of a condition needs a value this deployment reads; one it does not offer is refused by the server too.
+  if (comparisons.some(p => !capabilities.conditionMetrics?.includes(p.metric))) return ERROR_TEXT.CONDITION_METRIC_UNAVAILABLE!;
+  const priced = comparisons.flatMap(p => p.metric === 'PRICE' || p.metric === 'PRICE_CHANGE' ? [p.subject.asset] : p.metric === 'PRICE_DIFFERENCE' ? [p.subject.asset, p.right.asset] : []);
+  const assets = input.kind === 'DAILY_WATCH' ? input.watch.assets : condition && condition.asset !== 'TOKEN' ? [condition.asset] : priced.filter(isObservedAsset);
   const unread = assets.find(a => !capabilities.observable.includes(a));
   if (unread) return NO_PRICE_SOURCE[unread];
   // CG-008: a token by exact network and address is observable only where this deployment reads CoinGecko.
-  const tokens = condition?.asset === 'TOKEN' || (input.kind === 'DAILY_WATCH' && 'tokens' in input.watch);
+  const tokens = condition?.asset === 'TOKEN' || priced.includes('TOKEN') || (input.kind === 'DAILY_WATCH' && 'tokens' in input.watch);
   if (tokens && !capabilities.tokenPrices) return NO_PRICE_SOURCE.TOKEN;
   const action = 'action' in input ? input.action : null;
   // BUILD-FLOFI-UX-AUTOMATION-001: a route this deployment does not hand off says why, from the server's own closed reason (real funds off by
@@ -334,7 +338,9 @@ export function proposalWords(input: AutomationInput): string {
     parts.push(action.side === 'BUY' ? 'buy' : 'sell', action.asset, `${action.amount} ${spend}`, `on ${NETWORK_WORDS[action.network] ?? action.network}`);
   }
   if (input.kind === 'DAILY_WATCH') parts.push('check', ...input.watch.assets);
-  if (input.kind === 'PRICE_TRIGGER' && input.condition.asset !== 'TOKEN') {
+  // A condition with several parts is said whole, in the one wording every surface uses, or a change to the proposal would keep only a part of it.
+  if (input.kind === 'PRICE_TRIGGER' && input.expression) parts.push(expressionText(input.expression, 'EN', input.timezone), `checked every ${input.expression.checkEveryMinutes} minutes`);
+  if (input.kind === 'PRICE_TRIGGER' && input.condition && input.condition.asset !== 'TOKEN') {
     const c = input.condition;
     parts.push('percent' in c ? `${c.asset} ${c.type === 'PERCENT_DROP' ? 'drops' : 'rises'} ${c.percent}% from $${c.reference}`
       : `${c.asset} ${c.type === 'PRICE_BELOW' ? 'below' : 'above'} $${c.threshold}`);

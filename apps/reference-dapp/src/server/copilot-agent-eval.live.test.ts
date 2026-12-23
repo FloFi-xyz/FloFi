@@ -106,7 +106,10 @@ async function play(s: CopilotSession, message: string, item: EvalCase, path: 'i
     // The web chat's own setting per provider (`server/copilot-web.ts`): the lean start only where the tool list may change within a turn.
     try { return await runCopilotAgent(sent, { transport, settings, toolkit, telemetry, surface: 'WEB', budget: agentBudget(env), leanStart }); } catch { return { ok: false, code: 'COPILOT_UNAVAILABLE' }; }
   };
-  let answer = await ask(request), out: AgentTurnResult = finishAgentTurn(start.turn, answer, now()), rounds = 0;
+  let answer = await ask(request), rounds = 0;
+  // BUILD-FLOFI-DEFI-INTELLIGENCE-001: the call ends the model's turn and FloFi writes the report itself; no wallet is read here, so the judge is told what FloFi was asked to show.
+  if (answer.ok && answer.portfolio) return done({ kind: 'ANSWER', text: `(FloFi showed the person its own portfolio report: ${JSON.stringify(answer.portfolio)})`, notes: [], options: [] }, 'MODEL', { tools: [...called, ...answer.tools ?? []] });
+  let out: AgentTurnResult = finishAgentTurn(start.turn, answer, now());
   for (let round = 1; out.feedback && round <= COPILOT_AGENT_LIMITS.maxFeedbackRounds; round++) {
     rounds = round;
     const again = await ask({ ...request, engine: { ...out.feedback, final: round === COPILOT_AGENT_LIMITS.maxFeedbackRounds } });

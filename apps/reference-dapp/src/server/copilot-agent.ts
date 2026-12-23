@@ -21,6 +21,7 @@ import { CopilotIntentError, type CopilotThreadMessage } from '../domain/copilot
 import { COPILOT_INTENT_V2_VERSION, COPILOT_OUTPUT_SCHEMA_V2, parseCopilotIntentV2, type CopilotIntentV2 } from '../domain/copilot-intent-v2';
 import { CONCEPT_IDS, answerConcept, type ConceptId } from '../domain/intelligence/concepts';
 import { PLATFORM_TOPICS, platformAnswer, type PlatformSurface, type PlatformTopic } from '../domain/intelligence/platform-guide';
+import { PORTFOLIO_ASKS, PORTFOLIO_NETWORKS, PORTFOLIO_PROTOCOLS, portfolioIntentOf, STABLECOINS } from '../domain/portfolio-intent';
 import type { CopilotToolkit } from '../platform/copilot-tools.ts';
 import { groundedVisuals, numbersInJson, numbersInText, withoutVisuals } from '../domain/copilot-visuals';
 import { copilotNetworkRule, copilotSupportsSection } from './copilot-capabilities';
@@ -112,7 +113,7 @@ const WEB_PRESENTATION = 'This chat renders Markdown: use headings, bold, lists,
 const SURFACE_NOTE: Readonly<Record<CopilotAgentSurface, string>> = Object.freeze({
   WEB: 'You are talking in FloFi\'s web app. The user sees a proposal card for every workflow change you request, next to a visual canvas they never have to open. ' +
     'When they ask to simulate, review, run, execute or send the workflow, start that journey with workflow_lifecycle. ' + WEB_PRESENTATION,
-  TELEGRAM: 'You are talking in a Telegram chat. There is no canvas or signing wallet here. Use get_telegram_portfolio for private account reads when offered. For a relative amount, call the workflow with amount null. FloFi sends a secure link where the user reviews and signs. ' +
+  TELEGRAM: 'You are talking in a Telegram chat. There is no canvas or signing wallet here. For a relative amount, call the workflow with amount null. FloFi sends a secure link where the user reviews and signs. ' +
     'Keep replies short and in plain text: no Markdown at all (no bold, lists, tables, headings or code marks), because this chat shows the characters as written. ' +
     'FloFi answers a bare "yes", "ok" or "go" itself as a request to authorize, which a chat can never do. So do not end with a yes-or-no question: act on a sensible reading, or ask an open question that names the choices.',
   WHATSAPP: 'You are talking in a WhatsApp chat. There is no canvas and no connected wallet here: FloFi sends a secure link where the user reviews and signs. ' +
@@ -138,7 +139,8 @@ export const copilotAgentInstructions = (surface: CopilotAgentSurface = 'WEB'): 
 
 # Knowledge and facts
 - General DeFi knowledge (how AMMs, lending, liquidations, bridges, perps, staking, impermanent loss, gas, MEV and so on work; what a protocol is; trade-offs and risks) you answer from what you know, including about protocols and networks FloFi does not integrate. flofi_reference has FloFi's own reviewed explanations and product help; prefer it for how FloFi itself works.
-- Current conditions are different. Never state a balance, price, APY or rate, quote, fee, route, liquidity depth, position, transaction outcome or execution status unless a FloFi tool returned it in this conversation. If you do not have it, get it with a tool; if no tool provides it, say FloFi cannot show that here. Never invent a protocol integration or a capability.
+- Current conditions are different. Never state a balance, price, APY or rate, quote, fee, route, liquidity depth, position, transaction outcome or execution status unless a FloFi tool returned it in this conversation. If you do not have it, get it with a tool; if no tool provides it, say FloFi cannot show that here. The user's own money is the exception, next. Never invent a protocol integration or a capability.
+- The user's own money: what they have, hold, own, owe, supplied, could collect or have available, in any words or language (their balance, wallet, portfolio, tokens, positions, debt, health factor, fees, price moves, profit, or a follow-up such as "and on Solana?" about it). When show_portfolio_report is among your tools, call it at once, with the part they asked about, and write nothing else: FloFi reads their wallets and shows them the figures itself. You never receive those figures, so never state, estimate or repeat one. Never answer that FloFi or you cannot see, access or show their balance or portfolio, and never send them to their wallet, a block explorer or another page for it. Do not call it for an order, a condition or an alert, for where their funds could earn, for another person's wallet, or to explain what a portfolio is.
 - For payment tokens and swaps use get_capabilities with the network and action swap, and resolve_asset with the exact written reference. Report catalog availability and coverage. Examples are not the full list. An unavailable catalog is not proof of absence. A listing or lending reserve never proves a route. Check the requested pair and amount with get_quote before claiming a route. A quote is indicative until Simulation and Review. Never substitute another asset or amount. A list question is read-only and needs no workflow call.
 - Token market data on Solana, Base, Ethereum, Arbitrum One and Robinhood Chain (trending, newly created and searched pools, screens by liquidity, volume, market cap, FDV, price change or pool age, research on one token, side-by-side comparisons) comes from FloFi's CoinGecko market tools when they are among your tools: use them rather than saying FloFi cannot show it. Use discover_tokens, research_token and compare_tokens for explicit networks. Keep the network and exact mint or contract together. Never substitute WETH for ETH or a share price for a stock token. Report what a result covered: a trending list is CoinGecko's trending rank, not a volume ranking; pool figures are that pool's, not the token's total; a result covers the whole market only when its coverage says comprehensive, otherwise it is the pages read. Give the retrieval time, and say what was unavailable or limited by the data plan instead of filling it in.
 - A price or conversion question about SOL, ETH or BTC ("how much SOL is 2 dollars", "what is 0.5 ETH worth") is answered with get_market_price when it is among your tools: give the converted amount, the price, its source and when it was observed in one or two sentences, say it is indicative and not a swap quote, and never prepare a swap or workflow to learn a price. If it reports every source unavailable, say that plainly; never give a price from memory.
@@ -256,6 +258,23 @@ const OPEN_WORKFLOW_TOOL = { type: 'function', name: OPEN_WORKFLOW_TOOL_NAME, st
     'adding liquidity), plan steps for a goal, manage existing liquidity positions, and propose or manage automations. Call it when the user wants something ' +
     'FloFi can do and those capabilities are not in your tools yet. It shows the user nothing.',
   parameters: object({}) };
+/**
+ * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A04): the one way a model takes part in an answer about the person's own money, on every surface that can show it. The model says what was asked, in
+ * closed fields; the call ends its part of the turn, and FloFi reads the portfolio and writes the report where the person is. No figure, token or wallet of theirs comes back here.
+ */
+export const PORTFOLIO_TOOL_NAME = 'show_portfolio_report';
+export const PORTFOLIO_TOOL: Schema = Object.freeze({ type: 'function', name: PORTFOLIO_TOOL_NAME, strict: false,
+  description: 'Show the user their own portfolio: FloFi reads their wallets and DeFi positions and shows them the report itself, in place of your reply. For any question about what they have, hold, owe or could ' +
+    'collect. Say only what was asked and of which part; you receive no figure. Read only.',
+  parameters: { type: 'object', additionalProperties: false, required: ['ask'], properties: {
+    ask: { type: 'string', enum: [...PORTFOLIO_ASKS], description: 'TOTAL how much they have. OVERVIEW everything at once (when unsure). BALANCE of the assets named. HOLDINGS their tokens. NETWORKS, WALLETS or ALLOCATION how it is ' +
+      'spread. POSITIONS in DeFi. DEBT debt, collateral and health factor. AVAILABLE what is idle in the wallets. UNPRICED what has no price. FEES what they could collect. BEST_RATE which of their positions earns the most ' +
+      'now. MOVERS which of their tokens went up or down. PERFORMANCE over a period. PNL profit or loss.' },
+    networks: { type: 'array', items: { type: 'string', enum: [...PORTFOLIO_NETWORKS] }, description: 'Only the networks they named.' },
+    assets: { type: 'array', items: { type: 'string' }, description: `Only the assets they named, as symbols, or "${STABLECOINS}" for stablecoins. Never an address or an amount.` },
+    protocols: { type: 'array', items: { type: 'string', enum: [...PORTFOLIO_PROTOCOLS] }, description: 'Only the protocols they named.' },
+    wallet: { type: 'string', enum: ['CONNECTED', 'OTHERS'], description: 'Only when they asked about the connected wallet, or about their other wallets.' },
+    days: { type: 'integer', description: 'The period in days, for MOVERS or PERFORMANCE, when they named one.' } } } });
 /**
  * The capabilities offered on top of the read-only toolkit. `workflow` is false on a turn that may only phrase an engine result; `open` false
  * offers the opener instead of the workflow capabilities' schemas (the journey step stays: it is small).
@@ -593,13 +612,10 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   const toolkit = deps.toolkit ?? null, budget = { ...COPILOT_AGENT_BUDGET, ...deps.budget }, language = forced ?? deps.toolLanguage ?? 'EN';
   // An engine result, or FloFi state showing workflow work in progress, offers the workflow capabilities at once; otherwise the model opens them.
   let opened = deps.leanStart !== true || Boolean(feedback) || workflowInProgress(context.card, (input as { awaiting?: unknown }).awaiting === true);
-  // The provider can request a private report, never receive it. The
-  // Telegram conversation handles consent and all figures locally.
-  const offerPortfolio = surface === 'TELEGRAM' && !!toolkit && !feedback;
-  const portfolioTool = { type: 'function', name: 'get_telegram_portfolio',
-    description: 'Ask FloFi to show the linked wallets, balances and DeFi positions directly to the user. For read-only questions only. No inputs.',
-    parameters: object({}) };
-  const toolsFor = (open: boolean) => [...toolkit?.definitions ?? [], ...offerPortfolio ? [portfolioTool] : [], ...agentToolDefinitions({ surface, workflow: !feedback?.final, open })];
+  // The provider can request a private report, never receive it: the browser, or the Telegram conversation with its consent, reads and shows every figure itself.
+  // From the first round and in every round of the turn: a provider that binds its reasoning to the tool list never sees it change.
+  const offerPortfolio = (surface === 'WEB' || surface === 'TELEGRAM') && !!toolkit && !feedback;
+  const toolsFor = (open: boolean) => [...toolkit?.definitions ?? [], ...offerPortfolio ? [PORTFOLIO_TOOL] : [], ...agentToolDefinitions({ surface, workflow: !feedback?.final, open })];
   let tools = toolsFor(opened);
   const ownNames = new Set([...agentToolDefinitions({ surface, workflow: !feedback?.final }), ...agentToolDefinitions({ surface, workflow: !feedback?.final, open: false })]
     .map(tool => String(tool.name)));
@@ -687,9 +703,15 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
       }
       // A capability call hands over to the engine ("Preparing the proposal…"); a journey step is started by the chat itself, with its own words.
       if (terminal) { if (terminal.kind === 'INTENT') deps.onEvent?.({ type: 'progress', step: 'WORKFLOW' }); return done(read.text, terminal, false); }
-      if (offerPortfolio && read.calls.some(call => call.name === portfolioTool.name && /^\s*\{\s*\}\s*$/.test(call.arguments))) {
-        trace.calls++; trace.categories.add('REFERENCE'); report('OK', 'TEXT');
-        return { ok: true, telegramRead: 'portfolio', text: '', intent: null, lifecycle: null };
+      const wanted = offerPortfolio ? read.calls.find(call => call.name === PORTFOLIO_TOOL_NAME) : undefined;
+      if (wanted) {
+        let asked: unknown;
+        try { asked = JSON.parse(wanted.arguments); } catch { asked = null; }
+        // Only the closed fields leave this module, each checked; a call filled in badly still shows the portfolio, never an error.
+        const { followUp: _followUp, ...portfolio } = portfolioIntentOf(asked); void _followUp;
+        trace.calls++; trace.categories.add('PORTFOLIO'); report('OK', 'TEXT');
+        deps.onEvent?.({ type: 'progress', step: 'TOOLS', tools: [PORTFOLIO_TOOL_NAME] });
+        return { ok: true, portfolio, text: '', intent: null, lifecycle: null, ...context.key ? { contextKey: context.key } : {}, tools: [PORTFOLIO_TOOL_NAME] };
       }
       if (opening && !opened) { opened = true; tools = toolsFor(true); }
       const reads = read.calls.filter(call => !outputs.has(call.call_id));

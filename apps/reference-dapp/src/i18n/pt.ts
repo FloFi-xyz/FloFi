@@ -8,6 +8,7 @@ import { portugueseSolanaLendingChat } from './pt-solana-lending-chat';
 import { portugueseMarketIntelligenceChat } from './pt-market-intelligence-chat';
 import { portugueseMarketExecution } from './pt-market-execution';
 import { portuguesePortfolioIntelligenceChat } from './pt-portfolio-intelligence-chat';
+import { portuguesePortfolioChat } from './pt-portfolio-chat';
 import { portugueseMarketMonitoringChat } from './pt-market-monitoring-chat';
 import { portugueseSolanaLendingSurfaces } from './pt-solana-lending-surfaces';
 import { portugueseSolanaLendingDashboard } from './pt-solana-lending-dashboard';
@@ -27,6 +28,7 @@ import { domainPortuguese } from './pt-domain';
 import { portugueseWallets } from './pt-wallets';
 import { portugueseAutomations } from './pt-automations';
 import { portugueseAutomationConditions } from './pt-automation-conditions';
+import { portugueseConditionEditor } from './pt-condition-editor';
 import { portugueseDelegation } from './pt-delegation';
 import { portugueseRobinhood } from './pt-robinhood';
 import { portugueseBase } from './pt-base';
@@ -105,6 +107,8 @@ export const portuguese: Readonly<Record<string, string>> = {
   ...portugueseMarketIntelligenceChat,
   ...portugueseMarketExecution,
   ...portuguesePortfolioIntelligenceChat,
+  // BUILD-FLOFI-DEFI-INTELLIGENCE-001: portfolio answers in the chat (new keys), first so every existing translation of a shared word still wins.
+  ...portuguesePortfolioChat,
   ...portugueseMarketMonitoringChat,
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Kamino Lend / Jupiter Lend (new keys only), first so every existing translation of a shared word still wins.
   ...portugueseSolanaLendingExec,
@@ -155,6 +159,7 @@ export const portuguese: Readonly<Record<string, string>> = {
   ...portugueseBuyBitcoin,
   ...portugueseAutomations,
   ...portugueseAutomationConditions,
+  ...portugueseConditionEditor,
   ...portugueseRobinhood,
   ...portugueseBase,
   ...portugueseSolanaComposition,

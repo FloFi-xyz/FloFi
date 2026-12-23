@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { automationWalletKind, groundAutomationDraft, parseAutomationDraft, proposalWords, rescheduleDraft, type AutomationDraft } from './copilot-automation';
+import { automationCapabilityIssue, automationWalletKind, groundAutomationDraft, parseAutomationDraft, proposalWords, rescheduleDraft, type AutomationDraft } from './copilot-automation';
 import { parseCopilotIntentV2 } from './copilot-intent-v2';
 import { validateAutomationInput } from '../automations/definition';
 import { CopilotSession } from './copilot-session.test-harness';
@@ -454,4 +454,23 @@ it.each(['Buy 10 USDC of Bitcoin every day at 9:00 on Base', 'Comprar 10 USDC de
   const recipient = 'bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq', raw = draft({ asset: 'BTC', network: 'BASE' });
   expect(groundAutomationDraft(raw, text, 'UTC')).toMatchObject({ kind: 'CLARIFICATION', missing: ['recipient'] });
   expect(groundAutomationDraft(raw, text + ' → ' + recipient, 'UTC')).toMatchObject({ kind: 'PROPOSAL', input: { action: { quote: 'USDC', recipient } } });
+});
+
+describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: a proposal with a condition of several parts', () => {
+  const token = { network: 'base' as const, mint: '0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf', decimals: 8, symbol: 'cbBTC' };
+  const input = (root: Extract<Parameters<typeof proposalWords>[0], { expression: unknown }>['expression']['root']): Parameters<typeof proposalWords>[0] => ({ version: 1, kind: 'PRICE_TRIGGER', name: 'x', timezone: 'UTC', action: null, expiresAt: null,
+    expression: { version: 1, checkEveryMinutes: 15, root }, limits: { maxAmountPerExecution: null, maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null } });
+  const eth = { op: 'IS' as const, id: 'a', metric: 'PRICE' as const, comparison: 'LT' as const, value: '3000', subject: { asset: 'ETH' as const } }, apy = { op: 'IS' as const, id: 'b', metric: 'APY' as const, comparison: 'GT' as const, value: '5',
+    subject: { kind: 'MARKET' as const, id: 'aave-v3:base:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913' } };
+  const capabilities = { priceSource: 'chainlink', priceEvidence: 'PUBLIC_READ_ONLY', observable: ['ETH'], routes: [], unavailable: [], conditionMetrics: ['PRICE', 'PRICE_DIFFERENCE', 'APY'], tokenPrices: null } as const;
+  it('is said whole, never only its first comparison', () => {
+    const words = proposalWords(input({ op: 'AND', id: 'g', nodes: [eth, { op: 'NOT', id: 'n', node: apy }] }));
+    expect(words).toBe('the ETH price is below $3,000 and not (the APY of Aave V3 USDC on Base is above 5%) checked every 15 minutes');
+  });
+  it('is refused where the deployment does not read one of its values, an asset or a token', () => {
+    const issue = (root: Parameters<typeof input>[0], patch = {}) => automationCapabilityIssue(input(root), { ...capabilities, ...patch }), both = { op: 'AND' as const, id: 'g', nodes: [eth, apy] };
+    expect(issue(both)).toBeNull(); expect(issue(both, { conditionMetrics: ['PRICE'] })).toBe('FloFi cannot read one of these values here. Remove it from the condition.'); expect(issue(both, { conditionMetrics: undefined })).not.toBeNull();
+    expect(issue({ ...eth, subject: { asset: 'SOL' } })).toMatch(/no price source for Solana/); expect(issue({ op: 'IS', id: 'c', metric: 'PRICE_DIFFERENCE', comparison: 'GT', value: '1', subject: { asset: 'ETH' }, right: { asset: 'TOKEN', token } })).toMatch(/no price source for this token/);
+    expect(issue({ ...eth, subject: { asset: 'TOKEN', token } }, { tokenPrices: { source: 'coingecko', maxAgeSeconds: 900, minCheckEveryMinutes: 5 } })).toBeNull();
+  });
 });

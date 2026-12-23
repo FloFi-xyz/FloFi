@@ -81,6 +81,7 @@ export function streamProgressLabel(view: CopilotStreamView): string | null {
   if (view.progress !== 'TOOLS') return null;
   const tools = new Set(view.tools);
   if (['find_routes', 'get_quote', 'plan_goal'].some(tool => tools.has(tool))) return 'Checking routes and quotes…';
+  if (tools.has('show_portfolio_report')) return 'Reading your portfolio…';
   if (tools.has('compare_lending_markets')) return 'Comparing lending markets…';
   if (tools.has('resolve_asset')) return 'Looking up the token…';
   if (tools.has('get_wallet_context') || tools.has('get_workflow_context')) return 'Reading your workflow and wallets…';

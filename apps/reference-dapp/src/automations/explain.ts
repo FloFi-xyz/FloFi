@@ -107,7 +107,7 @@ const READING_TEXT: Readonly<Record<string, string>> = { PRICE_STALE: 'The price
   PORTFOLIO_TOTAL_WITHHELD: 'Part of your wallet could not be read, so the total is not known', PORTFOLIO_WALLET_UNVERIFIED: 'Positions are read only for a verified wallet', PORTFOLIO_EMPTY: 'The wallet has no priced assets',
   PORTFOLIO_NETWORK_NOT_ENABLED: 'This network is not read here', HOLDING_NOT_FOUND: 'The asset was not found in your wallet, and FloFi cannot confirm that the balance is zero', NO_PRICE: 'There is no market price',
   LOW_LIQUIDITY: 'The market is too small for a reliable price', SUSPECTED_SPAM: 'This token looks like spam and has no price', POSITION_NOT_FOUND: 'This position was not found in your wallet',
-  POSITION_AMBIGUOUS: 'There is more than one of these positions. Choose one', POSITION_RISK_NOT_STATED: 'The protocol does not state this value for this position', POSITION_NO_DEBT: 'The position has no debt',
+  POSITION_AMBIGUOUS: 'More than one position or deposit matches this, so FloFi cannot tell which one you mean', POSITION_RISK_NOT_STATED: 'The protocol does not state this value for this position', POSITION_NO_DEBT: 'The position has no debt',
   HOLDING_IS_POSITION: 'This token stands for a lending position. Compare the value of the position instead', [WALLET_NOT_READ]: 'Your wallet could not be read', POSITION_FEES_NOT_READ: 'The fees of this position were not read',
   CONDITION_METRIC_UNAVAILABLE: 'FloFi cannot read this value here' };
 export const readingProblem = (code: string, language: Language): string => translate(language, READING_TEXT[code] ?? (code.startsWith('PRICE') ? 'The price could not be read' : code.startsWith('YIELD') ? 'The market could not be read'

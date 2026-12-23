@@ -53,8 +53,12 @@
 
 .card { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1px solid var(--rt-line); border-radius: 14px; background: var(--rt-paper); min-width: 0; }
 .cardHeader { display: flex; align-items: center; gap: 10px; }
-.cardHeader > span:last-child { display: flex; flex-direction: column; min-width: 0; }
+.cardHeader > span:not(.mark, .badge) { display: flex; flex-direction: column; min-width: 0; }
 .cardTitle { font-weight: 600; color: var(--rt-ink); }
+/* Whether a total is whole, beside its title: words first, the tone only repeats them. */
+.badge { flex: none; margin-left: auto; padding: 2px 8px; border: 1px solid var(--rt-line); border-radius: 999px; background: var(--rt-soft); color: var(--rt-ink); font-size: 0.82em; font-weight: 600; white-space: nowrap; }
+.badge[data-tone="complete"] { border-color: var(--rt-green); color: var(--rt-green); }
+.badge[data-tone="partial"] { border-color: var(--rt-amber); background: var(--rt-amber-soft); color: var(--rt-amber); }
 .subtitle { color: var(--rt-muted); font-size: 0.9em; }
 .mark { display: inline-flex; flex: none; width: 20px; height: 20px; margin-right: 6px; vertical-align: middle; }
 .cardHeader > .mark { width: 28px; height: 28px; margin: 0; }

@@ -9,6 +9,8 @@ import { describe, expect, it } from 'vitest';
 import { formatFigure, internalPath, markdownBlocks, RichReply } from './copilot-rich-text';
 import { CopilotMessage } from './copilot-ai';
 import { markdownText } from '../domain/market-intelligence-chat';
+import { portfolioReportText } from '../domain/portfolio-chat';
+import { fixtureSnapshot, partialFixture } from '../test-utils/portfolio-snapshot-fixture';
 
 const html = (text: string, busy = false, actions = true) => renderToStaticMarkup(createElement(RichReply, { text, busy, ...actions ? { onAction: () => undefined } : {} }));
 const SOL_MINT = 'So11111111111111111111111111111111111111112', OTHER = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
@@ -173,5 +175,36 @@ describe('BUILD-FLOFI-UX-AUTOMATION-001: tables are navigable', () => {
     expect(out).toMatch(/<th scope="row"[^>]*>Price<\/th><td[^>]*>\$1<\/td>/);
     // A table whose first header names a column keeps data cells.
     expect(html('| Token | Volume |\n|:--|--:|\n| BONK | $1 |')).toMatch(/<td[^>]*>BONK<\/td>/);
+  });
+});
+
+describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: the person\'s own portfolio, drawn', () => {
+  const report = (partial = false) => portfolioReportText({ ask: 'OVERVIEW' }, { snapshot: partial ? partialFixture() : fixtureSnapshot(), omittedWallets: 0, bitcoin: 'NONE' }, 'EN', 'WEB');
+  it('writes every figure to the cent, never compact, with whether it is whole inside the card and in words', () => {
+    const out = html(report());
+    for (const figure of ['$7,162.00', '$2,162.00', '$5,000.00', '$1,500.00', '$5,662.00']) expect(out).toContain(figure);
+    expect(out).not.toMatch(/\$7\.\d+K/);
+    expect(out).toMatch(/<section role="group"[^>]*data-visual="card" aria-label="Your portfolio">.*?data-tone="complete">Complete<\/span>/);
+    expect(html(report(true))).toMatch(/data-tone="partial">Partial<\/span>/);
+    expect(html(report(true))).toContain('not available');
+  });
+  it('draws a network with its own mark beside its name, and leaves no block unread', () => {
+    const out = html(report());
+    expect(out).toMatch(/data-visual="bar" aria-label="Your assets by network"/);
+    expect(out).toContain('71.4%');
+    expect(out).not.toContain('flofi\n{');
+    expect(out).not.toContain('&quot;type&quot;');
+  });
+  it('a Portuguese answer keeps Portuguese figures and words in its cards, under an English interface', () => {
+    const pt = html(portfolioReportText({ ask: 'TOTAL' }, { snapshot: partialFixture(), omittedWallets: 0, bitcoin: 'NONE' }, 'PT', 'WEB')).replace(/\u00a0/g, ' ');
+    expect(pt).toMatch(/data-visual="card" aria-label="Seu portfólio">.*?Parcial.*?R?US\$ 162,00/);
+    expect(pt).toContain('69,1%');
+    expect(pt).toContain('não disponível');
+    expect(pt).not.toMatch(/\$162\.00|not available/);
+  });
+  it('a card without the new parts is drawn as before', () => {
+    const out = html(block({ type: 'card', title: 'SOL', items: [{ label: 'Volume', value: 4_500_000, format: 'usd' }] }));
+    expect(out).toContain('$4.5M');
+    expect(out).not.toContain('data-tone');
   });
 });

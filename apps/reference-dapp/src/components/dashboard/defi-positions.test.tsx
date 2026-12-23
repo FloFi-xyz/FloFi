@@ -7,6 +7,7 @@ import { LocaleProvider } from '../../i18n/locale';
 import { DefiPositions, LendingActionForm, lendingTargetAmountText, liquidityPositionActions, liquidityPositionChoiceFor, liquidityPositionPoolOf, PositionResults,
   PreparationRefusal } from './defi-positions';
 import { readFileSync } from 'node:fs';
+import { read } from './defi-positions';
 import { liquidityPositionChoiceValid, type LiquidityPositionView } from '../../domain/liquidity-positions';
 import { lendingPositionTargets, type LendingPositionAmount, type LendingPositionView } from '../../domain/solana-lending-positions';
 
@@ -310,5 +311,20 @@ describe('Dashboard Solana lending positions', () => {
     expect(source).not.toContain('Kamino Lend covers the wallet’s obligations');
     expect(source.match(/healthFactor/g)).toEqual(['healthFactor']);
     expect(source).toContain('scan.risk.healthFactor');
+  });
+});
+
+describe('a scan slot held by another read', () => {
+  const wallet = { namespace: 'eip155' as const, address: '0x' + '1'.repeat(40) }, answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+  it('is waited for, in bounded steps, and is unavailable only when it stays busy; every other refusal is one at once', async () => {
+    vi.useFakeTimers(); let busy = 2; const fetcher = vi.fn(async () => busy-- > 0 ? answer(429, { ok: false, code: 'POSITION_SCAN_BUSY' }) : answer(200, { ok: true, value: ['scan'] })); vi.stubGlobal('fetch', fetcher);
+    const first = read(new AbortController().signal, wallet); await vi.advanceTimersByTimeAsync(2_900); expect(fetcher).toHaveBeenCalledTimes(2); await vi.advanceTimersByTimeAsync(200); expect(await first).toEqual(['scan']); expect(fetcher).toHaveBeenCalledTimes(3);
+    busy = Infinity; fetcher.mockClear(); const never = expect(read(new AbortController().signal, wallet)).rejects.toThrow('POSITION_SCAN_UNAVAILABLE'); await vi.advanceTimersByTimeAsync(60_000); await never; expect(fetcher).toHaveBeenCalledTimes(7);
+    fetcher.mockImplementation(async () => answer(503, { ok: false, code: 'POSITION_SCAN_UNAVAILABLE' })); fetcher.mockClear(); await expect(read(new AbortController().signal, wallet)).rejects.toThrow('POSITION_SCAN_UNAVAILABLE'); expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it('is no longer waited for once the page asks about another wallet', async () => {
+    vi.useFakeTimers(); const fetcher = vi.fn(async () => answer(429, { ok: false })), control = new AbortController(); vi.stubGlobal('fetch', fetcher);
+    const left = expect(read(control.signal, wallet)).rejects.toThrow('Aborted'); await vi.advanceTimersByTimeAsync(500); control.abort(); await left; await vi.advanceTimersByTimeAsync(60_000); expect(fetcher).toHaveBeenCalledTimes(1);
   });
 });

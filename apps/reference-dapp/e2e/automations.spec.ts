@@ -18,7 +18,7 @@ import { readFile } from 'node:fs/promises';
 import { replayProviderLogos } from './asset-logo-replay';
 import { hashArtifactBytes } from '@defi-workflow-engine/workflow-contracts';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet.ts';
-import { assertAutomationHarness, dispatch, occurrencesOf, query, ruleOf, setPrices, chooseCardOption, chooseCardTime, expectCardTime } from './automation-fixtures';
+import { assertAutomationHarness, dispatch, occurrencesOf, query, ruleOf, setPrices, chooseCardOption, chooseCardTime, expectCardTime, allowEdits, conditionCard, conditionField, expressionOf } from './automation-fixtures';
 import { test, expect, expectAutomationSession, readWorkflowIr } from './fixtures';
 import { installJourneyWallet, walletRequests } from './journey-fixtures';
 import type { Page } from '@playwright/test';
@@ -686,6 +686,109 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     await editor.getByRole('button', { name: 'Continue', exact: true }).click();
     await editor.getByRole('button', { name: 'Save changes', exact: true }).click();
     await expect(workspace.getByRole('article', { name: 'Automation Edited while paused', exact: true })).toContainText('Paused');
+    expect((await walletRequests(page)).filter(m => SIGNING.includes(m))).toEqual([]);
+    networkGuard.assertClean();
+  });
+
+  /** BUILD-FLOFI-DEFI-INTELLIGENCE-001 (C05). After the edit test on purpose: it uses the same optional 0048. */
+  test('several conditions: write a nested one, see its values, edit it on a phone and find it whole; nothing signed', async ({ page, networkGuard }) => {
+    test.setTimeout(150_000);
+    const owner = createTestWallet();
+    await allowEdits();
+    await setPrices({ ETH: '3100', BTC: '95000', SOL: '200' });
+    await installJourneyWallet(page, [owner], { chain: '0x14a34' });
+    const workspace = await proveOwner(page, owner.address), f = form(page);
+    await workspace.getByRole('button', { name: /Price trigger/ }).click();
+    await f.getByRole('textbox', { name: 'Name', exact: true }).fill('Nested');
+    await f.getByLabel('Prepare', { exact: true }).selectOption('NONE');
+    await f.getByRole('button', { name: 'Continue', exact: true }).click();
+
+    // The one price condition is the form as it was; several conditions are a choice beside it.
+    await expect(f.getByRole('textbox', { name: 'Threshold (USD)', exact: true })).toBeVisible();
+    await f.getByRole('textbox', { name: 'Threshold (USD)', exact: true }).fill('3000');
+    // Both choices are large enough for a finger, and they do not take the name of the select below them.
+    const desktop = page.viewportSize()!, modes = f.getByRole('radiogroup', { name: 'How many conditions', exact: true }).locator('label');
+    await expect(f.getByLabel('Condition', { exact: true })).toHaveCount(1);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(modes).toHaveCount(2);
+    expect((await modes.evaluateAll(labels => labels.map(label => label.getBoundingClientRect().height))).filter(height => height < 44)).toEqual([]);
+    await page.setViewportSize(desktop);
+    await f.getByRole('radio', { name: 'Several conditions', exact: true }).check();
+    const editor = f.locator('[data-condition-editor]'), sentence = (within: typeof editor) => within.getByRole('region', { name: 'What FloFi will evaluate', exact: true });
+    await expect(sentence(editor)).toContainText('If the ETH price is below $3,000');
+    await editor.getByRole('button', { name: 'Add a group', exact: true }).click();
+    // The keyboard goes on from the first condition of the new group.
+    await expect(conditionField(editor, 'Condition 2.1', 'What to compare')).toBeFocused();
+    await expect(sentence(editor)).toContainText('marks what is still missing');
+    await conditionField(editor, 'Condition 2.1', 'Asset').selectOption('BTC');
+    await conditionField(editor, 'Condition 2.1', 'Threshold (USD)').fill('90000');
+    await conditionField(editor, 'Condition 2.2', 'Asset').selectOption('SOL');
+    await conditionField(editor, 'Condition 2.2', 'Comparison').selectOption('GT');
+    // Going on with a part missing says which one, at its own field.
+    await f.getByRole('button', { name: 'Continue', exact: true }).click();
+    await expect(f).toContainText('Some parts of the condition are not complete yet.');
+    await expect(conditionField(editor, 'Condition 2.2', 'Threshold (USD)')).toBeFocused();
+    await expect(conditionCard(editor, 'Condition 2.2')).toContainText('Enter a number.');
+    await page.keyboard.type('250');
+    await editor.getByRole('button', { name: 'Has to hold for a time: Group 2', exact: true }).click();
+    await editor.getByRole('textbox', { name: 'Minutes Group 2 has to hold', exact: true }).fill('30');
+    const whole = 'If the ETH price is below $3,000 and ((the BTC price is below $90,000 or the SOL price is above $250) at every check for 30 minutes)';
+    await expect(sentence(editor)).toContainText(whole);
+    await f.getByRole('combobox', { name: 'Time zone', exact: true }).fill('Europe/Lisbon');
+    await f.getByRole('button', { name: 'Continue', exact: true }).click();
+
+    // The review: the whole sentence, and every value as the engine reads it now.
+    await expect(f.getByRole('heading', { name: 'Review', exact: true })).toBeVisible();
+    await expect(f).toContainText(`${whole} · checked every 15 min (Europe/Lisbon)`);
+    const values = f.getByRole('region', { name: 'Values now', exact: true });
+    await expect(values.getByRole('listitem')).toHaveCount(3);
+    await expect(values).toContainText('$3,100'); await expect(values).toContainText('$95,000'); await expect(values).toContainText('$200');
+    await expect(values).toContainText('fixture · MOCKED');
+    await expect(values).toContainText('A part that has to hold for a time starts counting at the first check after you save.');
+    await f.screenshot({ path: '/tmp/flofi-defi-condition-review.png' });
+    await f.getByRole('button', { name: 'Create automation', exact: true }).click();
+    const card = workspace.getByRole('article', { name: 'Automation Nested', exact: true });
+    await expect(card).toContainText(whole); await expect(card).toContainText('Condition trigger');
+    await card.getByText('Details and management', { exact: true }).click();
+    await expect(card).toContainText('FloFi has not read this condition yet.');
+    const rule = await ruleOf(owner.address, 'Nested'), saved = await expressionOf(rule.rule_id);
+    expect(saved.expression).toMatchObject({ checkEveryMinutes: 15, root: { op: 'AND', nodes: [{ op: 'IS', value: '3000' }, { op: 'SUSTAINED', minutes: 30, node: { op: 'OR', nodes: [{ value: '90000' }, { value: '250' }] } }] } });
+
+    // One check: a price that cannot be read is said in words, and the history keeps what was read.
+    await setPrices({ ETH: '2950', SOL: '200' });
+    // Later than the half minute one reading is shared for, so the check asks for the prices again.
+    expect((await dispatch(new Date(new Date(rule.next_evaluation_at).getTime() + 45_000))).status).toBe(200);
+    await workspace.getByRole('button', { name: 'Refresh', exact: true }).click();
+    const read = card.getByRole('region', { name: 'Last values read', exact: true });
+    await expect(read).toContainText('$2,950'); await expect(read).toContainText('The price could not be read'); await expect(read).toContainText('Not known');
+    await card.getByRole('button', { name: 'History', exact: true }).click();
+    const history = workspace.getByRole('region', { name: 'History of Nested', exact: true });
+    await history.getByText('What FloFi read', { exact: true }).first().click();
+    await expect(history).toContainText('$2,950');
+
+    // Edited on a phone: every part is there, nothing is wider than the screen, and one number changes one number.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await card.getByRole('button', { name: 'Edit', exact: true }).click();
+    const edit = page.getByRole('form', { name: 'Edit automation', exact: true }), again = edit.locator('[data-condition-editor]');
+    await edit.getByRole('button', { name: 'Continue', exact: true }).click();
+    await expect(edit.getByRole('radio', { name: 'One price condition', exact: true })).toHaveCount(0);
+    await expect(sentence(again)).toContainText(whole);
+    await expect(conditionField(again, 'Condition 1', 'Threshold (USD)')).toHaveValue('3000');
+    await expect(conditionField(again, 'Condition 2.1', 'Threshold (USD)')).toHaveValue('90000');
+    await expect(again.getByRole('textbox', { name: 'Minutes Group 2 has to hold', exact: true })).toHaveValue('30');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    const small = await again.evaluate(root => [...root.querySelectorAll('button, select, input:not([type="checkbox"])')].map(node => node.getBoundingClientRect()).filter(box => box.height > 0 && box.height < 44).length);
+    expect(small).toBe(0);
+    await again.screenshot({ path: '/tmp/flofi-defi-condition-phone.png' });
+    await conditionField(again, 'Condition 2.2', 'Threshold (USD)').fill('260');
+    await edit.getByRole('button', { name: 'Continue', exact: true }).click();
+    await expect(edit).toContainText(whole.replace('$250', '$260'));
+    await edit.getByRole('button', { name: 'Save changes', exact: true }).click();
+    await expect(edit).toHaveCount(0);
+    await expect(card).toContainText(whole.replace('$250', '$260'));
+    const edited = await expressionOf(rule.rule_id);
+    expect(edited.version).toBe(saved.version + 1);
+    expect(JSON.stringify(edited.expression)).toBe(JSON.stringify(saved.expression).replace('"250"', '"260"'));
     expect((await walletRequests(page)).filter(m => SIGNING.includes(m))).toEqual([]);
     networkGuard.assertClean();
   });

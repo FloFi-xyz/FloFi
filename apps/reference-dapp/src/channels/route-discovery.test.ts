@@ -163,7 +163,8 @@ describe('Telegram public Market Intelligence', () => {
   });
   it('never infers a portfolio owner from the chat or reads their wallet', async () => {
     const c = telegram(), result = await c.say('Analyze my portfolio on Base');
-    expect(result.body).toMatch(/connect.*wallet/i);
+    // BUILD-FLOFI-DEFI-INTELLIGENCE-001 (intentional): a chat has no wallet to connect; without a portfolio grant on this deployment it says where the portfolio is.
+    expect(result.body).toContain('This chat cannot read your portfolio.');
     expect(result.replies.at(-1)?.link?.url).toBe('/app/dashboard');
     expect(c.read).not.toHaveBeenCalled();
     expect(c.interpret).not.toHaveBeenCalled();

@@ -242,7 +242,7 @@ function positionDrafts(wallet: number, scan: PositionScan, network: string, cat
       trusted: position.type !== 'LIQUIDITY' || listed !== null || position.liquidity?.manageable.ok === true || scan.protocol === 'Orca Whirlpools',
       oracle: asset.oraclePriceUsd && scan.observedAt ? { usd: asset.oraclePriceUsd, observedAt: scan.observedAt } : null,
       row: { wallet, network, kind, protocol: scan.protocol, positionId, asset: assetOf(network, scan.chain, { ...asset, symbol: listed?.symbol ?? asset.symbol, name: listed?.name ?? null, logo: listed?.logo ?? null }),
-        units, discovery: 'POSITION', catalog: listed !== null, apyPercent } };
+        units, discovery: 'POSITION', catalog: listed !== null, apyPercent, ...kind === 'LIQUIDITY' && position.liquidity ? { rangeState: position.liquidity.rangeState } : {} } };
   };
   return scan.positions.flatMap(position => {
     // An Aave account is one position: every supply backs every debt. A lending view or a liquidity NFT is its own.
