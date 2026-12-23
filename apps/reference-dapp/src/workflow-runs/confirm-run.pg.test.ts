@@ -5,8 +5,10 @@
  * owner's flow runs are recorded by the isolated flow-runtime test double (as FloFi's flows would after the owner's wallet signature). MOCKED.
  */
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { parseArbitrumTokenList, parseEthereumTokenList, UNISWAP_V3_ARBITRUM, UNISWAP_V3_ETHEREUM } from '@defi-workflow-engine/action-registry';
 import { createLogger } from '@defi-workflow-engine/cloud-runtime';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createTestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
 import { createBackend } from '../../backend/app.ts';
 import { createPgDeveloperStore } from '../developer/pg-store.ts';
@@ -19,10 +21,18 @@ import { advanceRun } from './runner.ts';
 import { loadedOwnerStepDeliveryRefusal } from './external-step.ts';
 import { currentStep, ensureForClaim, startConfirm } from './service.ts';
 import { baseAsset, baseCatalog } from '../server/base-mainnet.test-harness';
-import { createDurablePublicTestnetService } from '../server/public-testnet-service';
+import { reviewContinuesToSwap } from '../domain/public-testnet-swap';
+import { createDurablePublicTestnetService, type PublicBegin, type PublicRun } from '../server/public-testnet-service';
 import { createRobinhoodMockChain, mockCatalogRuntime } from '../server/robinhood-mainnet.test-harness';
 import { workflowRunHarness, type RunHarness } from './workflow-run.test-harness.ts';
 import { sweepWorkflowRuns } from './worker.ts';
+
+/** MASTER-003 P06: these networks have no loopback mode, so the one test that runs their swap flow gives it the mocked chain's own contracts; every other keeps the real runtime. */
+const mocked = vi.hoisted(() => ({ runtime: null as unknown }));
+vi.mock('../server/arbitrum-mainnet.ts', async original => { const real = await original<typeof import('../server/arbitrum-mainnet.ts')>();
+  return { ...real, arbitrumSwapRuntime: (...args: Parameters<typeof real.arbitrumSwapRuntime>) => mocked.runtime ?? real.arbitrumSwapRuntime(...args) }; });
+vi.mock('../server/ethereum-mainnet.ts', async original => { const real = await original<typeof import('../server/ethereum-mainnet.ts')>();
+  return { ...real, ethereumSwapRuntime: (...args: Parameters<typeof real.ethereumSwapRuntime>) => mocked.runtime ?? real.ethereumSwapRuntime(...args) }; });
 
 const BASE_SWAP = { action: 'swap', network: 'base-sepolia', inputAsset: 'USDC', outputAsset: 'WETH', amount: '10', slippageBps: 50 };
 const SOL_SWAP = { action: 'swap', network: 'solana-devnet', inputAsset: 'devUSDC', outputAsset: 'SOL', amount: '5', slippageBps: 50 };
@@ -247,6 +257,94 @@ describe('BUILD-CHAT-E2E-001 confirm-each-step workflow run (PostgreSQL)', () =>
       ]);
       expect((await workflowRunContinue(surface, approvalId, [h.evm])).workflow).toBeNull();
     } finally { await t.drop(); }
+  });
+
+  it.each([
+    { network: 'arbitrum-one', flow: 'arbitrum-swap', chainId: 'eip155:42161', UNI: UNISWAP_V3_ARBITRUM, env: 'GRYLOO_ARBITRUM', parse: parseArbitrumTokenList, list: 'arbitrum' },
+    { network: 'ethereum', flow: 'ethereum-swap', chainId: 'eip155:1', UNI: UNISWAP_V3_ETHEREUM, env: 'GRYLOO_ETHEREUM', parse: parseEthereumTokenList, list: 'ethereum' },
+  ] as const)('MASTER-003 P06: each swap step on $network runs its approval and its swap under one Review, checked against its step at both requests', async ({ network, flow, chainId, UNI, env, parse, list }) => {
+    const t = await createTestDatabase();
+    try {
+      // The API, its swap flow and the external-step check are the real ones; the chain is the in-memory double and the "wallet" applies the exact request to it.
+      const catalog = parse(readFileSync(new URL(`../../../../packages/action-registry/test/fixtures/${list}-token-list-fixture.json`, import.meta.url), 'utf8'), new Date().toISOString());
+      const chain = createRobinhoodMockChain(catalog, { now: Date.now });
+      chain.addPool(UNI.usdc, UNI.weth, { fee: 500, liquidity: 10n ** 20n, rate: { [UNI.usdc]: 4n * 10n ** 26n, [UNI.weth]: 2_500_000n } });
+      mocked.runtime = mockCatalogRuntime(catalog);
+      const h = await workflowRunHarness(t.db, { flows: [flow], delegation: false, start: new Date(), policyEnv: { FLOFI_MCP_HANDOFF_MAINNET_NETWORKS: network } });
+      const owner = h.evm.address, stranger = '0x' + '9'.repeat(40);
+      chain.fund(UNI.usdc, owner, 1_000_000_000n); chain.fundNative(owner, 10n ** 18n);
+      const backend = createBackend({ db: t.db, tenantId: h.d.tenantId, holderId: 'one-review-step', evidenceStore: null, rpc: { [flow]: chain.rpc }, catalog: async () => catalog,
+        env: { [`${env}_MAINNET`]: 'live', [`${env}_OWNER_EXECUTION`]: 'MAINNET_OWNER_APPROVED' }, logger: createLogger({ service: 'one-review-step', sink: () => undefined }) });
+      const calls: string[] = [];
+      const call = async <T,>(method: string, args: unknown[], principal = owner) => { calls.push(method);
+        const result = await backend.callFlow(flow, method, args, h.d.tenantId, principal, null, true); if (!result.ok) throw new Error(result.code); return result.value as T; };
+      // A production developer approval of two swaps, the second spending what the first received: each step is the owner's own external wallet step.
+      const back = { ...BASE_SWAP, network, inputAsset: 'WETH', outputAsset: 'USDC', amount: '0.004' };
+      const composed = composeWorkflowBound({ version: 2, steps: [{ ...BASE_SWAP, network }, back], bindings: [{ step: 1, amountFrom: 0 }] }, undefined);
+      if (!composed.ok) throw new Error(composed.code);
+      const developer = createPgDeveloperStore(t.db, h.d.tenantId), projectId = await developer.createProject('One Review fixture', h.d.now());
+      const stored = await developer.createStrategy({ strategyId: typedId('str'), projectId, environment: 'production', strategy: composed.strategy,
+        workflowHash: composed.workflowHash, engineVersion: ENGINE_VERSION, fundsClass: 'REAL_FUNDS', networkEnvironment: 'MAINNET',
+        plan: workflowPlan(composed, { run: true }) }, h.d.now());
+      // The run observes what the flow really recorded for this owner.
+      const status = (id: string) => call<PublicRun>('status', [id]);
+      const recorded = async () => (await t.db.query<{ run_id: string; status: string; needs_observation: boolean; has_evidence: boolean; created_at: Date; updated_at: Date }>(
+        'SELECT run_id, status, needs_observation, has_evidence, created_at, updated_at FROM execution_runs WHERE flow = $1 AND owner_account = $2', [flow, owner])).rows
+        .map(r => ({ runId: r.run_id, flow, status: r.status, provenance: 'MOCKED', ownerAccount: owner, errorCode: null, needsObservation: r.needs_observation,
+          hasEvidence: r.has_evidence, attentionRequired: false, createdAt: r.created_at.toISOString(), updatedAt: r.updated_at.toISOString() }));
+      const runtime = { ...h.flows.runtime, mode: async () => 'live', runs: async () => ({ ok: true, value: await recorded() }),
+        run: async (id: string) => { const found = (await recorded()).find(r => r.runId === id), saved = await status(id);
+          return { ok: true, value: found ? { ...found, workflowId: saved.workflow.workflowId, attempts: saved.attempts.map(a => ({ transactionHash: a.txHash, state: a.state })) } : null }; },
+        record: async (_flow: string, id: string) => ({ ok: true, value: await status(id) }),
+        evidence: async (_flow: string, id: string) => { const { outcome } = await status(id);
+          return { ok: true, value: outcome ? { ...outcome.evidence, bundleHash: outcome.evidenceBundleHash, content: {} } : null }; } } as unknown as typeof h.flows.runtime;
+      const scheme = approvalLinkScheme('flofi_dhs_', randomBytes(32), ['DEVELOPER_PROJECT']);
+      const surface = assembleApprovalSurface([{ scheme, profiles: { DEVELOPER_PROJECT: { policy: h.policy, claimPolicy: async () => ({ ok: true as const }) } } }],
+        h.handoffs, runtime, { ...h.runs, runtime });
+      const approval = await requestApproval({ ...h.deps(), runtime, scheme }, { kind: 'DEVELOPER_PROJECT', ref: `${projectId}.production`, clientId: projectId,
+        displayName: 'One Review fixture', context: { strategyId: stored.strategyId } }, stored.strategy, stored.workflowHash, { ownerStepsOnly: true });
+      if (!approval.ok) throw new Error(approval.code);
+      const { approvalId, approvalUrl } = approval.value, secret = decodeURIComponent(new URL(approvalUrl).hash.slice(1));
+      let step = await claimApproval(surface, secret, [h.evm], true, h.d.now());
+      await applyApproval(surface, secret, [h.evm], step.workflow, h.d.now());
+      const { runId } = await runOf(h, approvalId);
+      const advance = () => { h.d.set(new Date()); return advanceRun({ store: h.store, runtime, delegation: null, policyFor: () => null, now: h.d.now, log: () => undefined }, runId); };
+
+      for (const index of [0, 1]) {
+        if (index) step = await workflowRunContinue(surface, approvalId, [h.evm]);
+        expect((await h.store.steps(runId))[index]).toMatchObject({ state: 'AWAITING_OWNER', flow });
+        calls.length = 0;
+        const { quote } = await call<PublicRun>('prepare', [step.workflow, owner]), id = quote.executionId;
+        expect(quote.ownerReview).toMatchObject({ step: 'approval', next: { transaction: {} } });
+        await call('review', [id, quote.manifestHash]);
+        const first = await call<PublicBegin>('begin', [id, owner]);
+        expect(first.tx).toEqual(quote.ownerReview!.transaction);
+        await call('report', [id, first.attempt.attemptId, { kind: 'HASH', txHash: chain.apply(first.tx) }]);
+        // The run sees the approval on its way and binds the step to this execution; once it is read back, the same accepted Review is the swap's.
+        await advance();
+        expect((await h.store.steps(runId))[index]).toMatchObject({ state: 'UNCERTAIN', outcome: { kind: 'OWNER_RUN', executionId: id } });
+        const landed = await call<PublicRun>('observe', [id]); await advance();
+        expect(landed.attempts).toMatchObject([{ step: 'approval', state: 'CONFIRMED' }]); expect(reviewContinuesToSwap(landed)).toBe(true);
+        // The step check still runs at the second request: another wallet, a deployment without live steps, or another execution of the same step starts nothing.
+        await expect(call('begin', [id, stranger], stranger)).rejects.toThrow('RUN_OWNER_MISMATCH');
+        await expect(backend.callFlow(flow, 'begin', [id, owner], h.d.tenantId, owner, null, false)).resolves.toEqual({ ok: false, code: 'LIVE_MODE_DISABLED' });
+        const twin = (await call<PublicRun>('prepare', [step.workflow, owner])).quote;
+        await call('review', [twin.executionId, twin.manifestHash]);
+        await expect(call('begin', [twin.executionId, owner])).rejects.toThrow('WORKFLOW_RUN_NO_STEP');
+        expect(await status(id)).toEqual(landed);
+        calls.length = 0;
+        const second = await call<PublicBegin>('begin', [id, owner]);
+        expect(second.tx).toEqual(quote.ownerReview!.next!.transaction); expect(calls).toEqual(['begin']);
+        expect(second.attempt).toMatchObject({ step: 'swap', manifestHash: quote.manifestHash });
+        await call('report', [id, second.attempt.attemptId, { kind: 'HASH', txHash: chain.apply(second.tx) }]);
+        expect(await call<PublicRun>('observe', [id])).toMatchObject({ reviewedManifestHash: quote.manifestHash, outcome: { evidence: { outcome: 'RECONCILED' } } });
+        await advance();
+        // The handover is the usual one: this execution reconciled the step, and the next one waits for the owner.
+        expect((await h.store.steps(runId))[index]).toMatchObject({ state: 'RECONCILED', outcome: { executionId: id, transactions: [{ chain: chainId }, { chain: chainId }] } });
+      }
+      expect(await runOf(h, approvalId)).toMatchObject({ state: 'COMPLETED' });
+      expect((await h.store.steps(runId))[1]!.bound).toMatchObject({ received: '4000000000000000', used: '4000000000000000' });
+    } finally { mocked.runtime = null; await t.drop(); }
   });
 
   it('keeps observing a final-step native bridge after worker restart and shares both transactions and the actual delivery', async () => {

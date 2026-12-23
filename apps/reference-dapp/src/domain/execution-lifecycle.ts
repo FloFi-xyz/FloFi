@@ -36,7 +36,7 @@ import type { useLiquidity } from '../state/liquidity-store';
 import type { useCow } from '../state/cow-store';
 import type { useUniversalRouter } from '../state/universal-router-store';
 import { gaslessLifecycleState } from './gas-payment';
-import { quoteDecimals } from './public-testnet-swap';
+import { plannedSwapRequests, quoteDecimals } from './public-testnet-swap';
 import { transferDetails } from './robinhood-transfer-authoring';
 
 /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend transaction is titled by its operation. */
@@ -227,9 +227,11 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
       const last = r.attempts.at(-1);
       // P0 hotfix (execution continuity): an approval whose receipt confirmed IS confirmed (it used to read "Pending confirmation" on owner-bound
       // networks until its allowance read-back, beside its confirmed transaction). Continuing to the swap still waits for that read-back: the
-      // runtime's refresh observes it first (read-only), and the swap needs its own fresh Review and wallet confirmation.
+      // runtime observes it first (read-only), and the swap needs its own wallet confirmation (and its own fresh Review, unless this one also bound it: P06).
       if (approve) add('approval', nodeId, `Approve ${r.quote.inputSymbol}`, chain, r.divergence && last === approve ? 'DIVERGENT' : approve.state,
         approve.txHash, false, true, simulationAmount(approve.receipt?.gasCostWei, 18, 'ETH'));
+      // MASTER-003 P06/P07: before the first request, an approval the Review bound is one of the wallet confirmations that follow.
+      else if (!r.attempts.length && plannedSwapRequests(r)?.includes('approval')) add('approval', nodeId, `Approve ${r.quote.inputSymbol}`, chain, null, null, false, true);
       // BUILD-FLOFI-GAS-ABSTRACTION-MULTICHAIN-003: a 0x Gasless swap is the owner's typed-data signatures, relayed to 0x and settled by its relayer;
       // its fee is the token amount 0x took out of the swap (the owner paid no ETH).
       const gasless = r.gasless?.filter(a => a.state !== 'ABANDONED').at(-1), zx = r.quote.gas?.zeroEx ?? null;

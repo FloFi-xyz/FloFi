@@ -25,6 +25,15 @@ describe('shared chat-first signing surface', () => {
     expect(html).toContain('0.025 WETH'); expect(html).toContain('Minimum received'); expect(html).toContain('0.024875 WETH');
     expect(render({ ...reviewFixture(), execution: { ready: false, started: false, start: null, prompt: null, expiresAt: null } }, 'PT')).toContain('Mínimo recebido');
   });
+  it('MASTER-003 P06: a swap whose Review bound its approval too says two confirmations and one maximum for both, in EN and PT; the count is absent when nothing was bound', () => {
+    const data: ExecutionControlsState = { ...reviewFixture(), execution: { ready: true, started: false, start: vi.fn(), prompt: null, expiresAt: null } };
+    expect(render(data)).not.toContain('Expected wallet confirmations');
+    const state = data.source.state as unknown as { run: { quote: object } };
+    Object.assign(state.run.quote, { ownerReview: { account: data.wallet.account, step: 'approval', feeBudgetWei: '3000000000000', next: { feeBudgetWei: '4000000000000', transaction: { nonce: '0x1' } } } });
+    const html = render(data);
+    expect(html).toMatch(/Expected wallet confirmations<\/dt><dd>2<\/dd>/); expect(html).toContain('0.000007 ETH'); expect(html).toContain('Covers the token approval and the swap. Fee ceiling, not an additional charge.');
+    expect(render(data, 'PT')).toMatch(/Confirmações previstas na carteira<\/dt><dd>2<\/dd>/); expect(render(data, 'PT')).toContain('Cobre a aprovação do token e o swap.');
+  });
   it('BUILD-FLOFI-UNIVERSAL-CHANNEL-EXECUTION-PARITY-001: the incident amounts read at six significant digits (minimum down, fee ceiling up), EN and PT', () => {
     const data: ExecutionControlsState = { ...reviewFixture(), execution: { ready: true, started: false, start: vi.fn(), prompt: null, expiresAt: null } };
     data.authorization = { ...data.authorization, limits: [...data.authorization.limits.filter(line => line.label !== 'Minimum received'),

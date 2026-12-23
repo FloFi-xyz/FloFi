@@ -41,9 +41,9 @@ function service(): PublicTestnetService {
 }
 const wallet = (tx: { from: string; to: string; data: string; value: string }) => chain.apply(tx);
 /** BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P08): FloFi Wallet's server gate for the run's current request (`patch`: another call), and what its confirmation says. */
-async function floFiWallet(s: PublicTestnetService, id: string, tx: { from: string; to: string; data: string; value: string; gas: string }, patch: { data?: string; value?: bigint } = {}) {
+async function floFiWallet(s: PublicTestnetService, id: string, tx: { from: string; to: string; data: string; value: string; gas: string; maxFeePerGas?: string; maxPriorityFeePerGas?: string }, patch: { data?: string; value?: bigint } = {}) {
   const result = await resolveManagedSigning({ flow: 'base-swap', runId: id }, { ecosystem: 'evm', tx: { from: tx.from, to: tx.to, data: patch.data ?? tx.data, value: patch.value ?? BigInt(tx.value), gas: BigInt(tx.gas),
-    chainId: 8453n, nonce: 0n, maxFeePerGas: 1n, maxPriorityFeePerGas: 1n } }, { load: async () => s.load(id), managed: (_ecosystem, address) => address === owner, pendingNonce: async () => 0n,
+    chainId: 8453n, nonce: 0n, maxFeePerGas: BigInt(tx.maxFeePerGas ?? 1), maxPriorityFeePerGas: BigInt(tx.maxPriorityFeePerGas ?? 1) } }, { load: async () => s.load(id), managed: (_ecosystem, address) => address === owner, pendingNonce: async () => 0n,
     fees: async () => ({ maxFeePerGas: 1n, maxPriorityFeePerGas: 1n }), now: () => clock });
   return result.ok ? Object.fromEntries(result.value.summary.lines.map(line => [line.label, line.value])) : result.code;
 }
@@ -108,6 +108,21 @@ describe('EVM (EOA) swap with the integrated FloFi platform fee', () => {
     const gas = BigInt(done.attempts.at(-1)!.receipt!.gasCostWei);
     expect(before - chain.state.native.get(owner)!).toBe(10n ** 15n + gas);
     expect((chain.state.native.get(treasury) ?? 0n) - treasuryBefore).toBe(8_000_000_000_000n);
+  });
+
+  it('MASTER-003 P05: FloFi Wallet signs exactly the network fee the Review fixed and says whose it is; without one it sets its own', async () => {
+    const swapOf = async (account?: string) => {
+      const s = service(), run = await s.prepare(swapWorkflow(ETH, ref(usdc), '1000000000000000'), account), id = run.quote.executionId;
+      s.review(id, run.quote.manifestHash); return { s, id, quote: run.quote, tx: (await s.begin(id, owner)).tx };
+    };
+    const fixed = await swapOf(owner);
+    // The fee leg is part of what was measured: gas limit 180,000 at most 20,000,000 wei each, shown before Base's L1 data fee as the page's maximum includes it.
+    expect(fixed.quote).toMatchObject({ platformFee: { amount: '8000000000000' }, networkFee: { owner, requests: [{ step: 'swap', gasLimit: '180000' }], maxFeePerGas: '20000000' } });
+    expect(await floFiWallet(fixed.s, fixed.id, fixed.tx)).toMatchObject({ 'Max network fee before the L1 data fee': '0.0000036 ETH' });
+    for (const other of [{ maxFeePerGas: '0x1312d01' }, { maxPriorityFeePerGas: '0x0' }]) expect(await floFiWallet(fixed.s, fixed.id, { ...fixed.tx, ...other })).toBe('FLOFI_WALLET_NO_MATCHING_REVIEW');
+    const open = await swapOf();
+    expect(open.quote.networkFee).toBeUndefined();
+    expect(await floFiWallet(open.s, open.id, open.tx)).toHaveProperty(['Max network fee before the L1 data fee (set by FloFi Wallet)']);
   });
 
   it('kill switch or treasury change after Review: the reviewed fee leg is never signed; the fresh quote needs a new Review', async () => {

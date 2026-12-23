@@ -7,21 +7,30 @@ import { lendingProfile, reserveBits, readBorrowState, assertAccountTotals, acco
 import { hashJournalBytes, type EvidenceBundle, type ExecutionJournal } from '@defi-workflow-engine/workflow-contracts';
 import { lendingTransactionCost, verifySupplyWalletEnvelope, logMatches, addressTopic, type SupplyChainAttempt, type SupplyObservation } from './supply.js';
 const ray=10n**27n,abs=(v:bigint)=>v<0n?-v:v;
-export type RepayOwnerProof={kind:'DIRECT_EIP1559';owner:string;signingDigest:string;wireTransactionHash:string};
+export type RepayOwnerProof={kind:'DIRECT_EIP1559'|'DIRECT_LEGACY';owner:string;signingDigest:string;wireTransactionHash:string};
 export type RepayObservation=SupplyObservation & {ownerAuthorization?:RepayOwnerProof;walletDelta?:string;debtDelta?:string;normalizedRepayment?:string;roundingBound?:string;repayEvent?:unknown};
-/** Reconstruct the canonical signed wire transaction on the reviewed chain and recover its actual owner. */
+/**
+ * Reconstruct the canonical signed wire transaction on the reviewed chain and recover its actual owner.
+ * MASTER-003 P04: also a legacy one (type 0, EIP-155). FloFi's own Aave request was legacy for every external wallet, and is when a Review has no tip; a
+ * wallet that signs it as asked proves the same owner, fields and chain with it.
+ */
 export function verifyRepayOwnerSignature(tx:Record<string,unknown>,owner:string,chainId:number|bigint):RepayOwnerProof {
-  if(rpcUint(tx.type)!==2n||rpcUint(tx.chainId)!==BigInt(chainId)||!Array.isArray(tx.accessList))throw new Error('REPAY_SIGNATURE_PROFILE_UNSUPPORTED');
-  const access:RlpValue[]=tx.accessList.map(value=>{const item=rpcRecord(value);if(!Array.isArray(item.storageKeys)||rpcHex(item.address).length!==42)throw new Error('REPAY_SIGNATURE_INVALID');return [fromHex(rpcHex(item.address)),item.storageKeys.map(key=>fromHex(rpcHash(key)))];});
-  const body:RlpValue[]=[rlpInteger(rpcUint(tx.chainId)),rlpInteger(rpcUint(tx.nonce)),rlpInteger(rpcUint(tx.maxPriorityFeePerGas)),rlpInteger(rpcUint(tx.maxFeePerGas)),rlpInteger(rpcUint(tx.gas)),fromHex(rpcHex(tx.to)),rlpInteger(rpcUint(tx.value)),fromHex(rpcHex(tx.input)),access];
-  const digest=keccak_256(fromHex('0x02'+toHex(rlpEncode(body)).slice(2))),parity=rpcUint(tx.yParity??tx.v);
-  if(parity>1n)throw new Error('REPAY_SIGNATURE_INVALID');
+  const legacy=rpcUint(tx.type)===0n,chain=BigInt(chainId);
+  if(!legacy&&(rpcUint(tx.type)!==2n||!Array.isArray(tx.accessList))||rpcUint(tx.chainId)!==chain)throw new Error('REPAY_SIGNATURE_PROFILE_UNSUPPORTED');
+  const access:RlpValue[]=legacy?[]:(tx.accessList as unknown[]).map(value=>{const item=rpcRecord(value);if(!Array.isArray(item.storageKeys)||rpcHex(item.address).length!==42)throw new Error('REPAY_SIGNATURE_INVALID');return [fromHex(rpcHex(item.address)),item.storageKeys.map(key=>fromHex(rpcHash(key)))];});
+  const call:RlpValue[]=[rlpInteger(rpcUint(tx.gas)),fromHex(rpcHex(tx.to)),rlpInteger(rpcUint(tx.value)),fromHex(rpcHex(tx.input))],v=rpcUint(legacy?tx.v:tx.yParity??tx.v);
+  const body:RlpValue[]=legacy?[rlpInteger(rpcUint(tx.nonce)),rlpInteger(rpcUint(tx.gasPrice)),...call]
+    :[rlpInteger(chain),rlpInteger(rpcUint(tx.nonce)),rlpInteger(rpcUint(tx.maxPriorityFeePerGas)),rlpInteger(rpcUint(tx.maxFeePerGas)),...call,access];
+  const wire=(fields:RlpValue[])=>keccak_256(fromHex((legacy?'0x':'0x02')+toHex(rlpEncode(fields)).slice(2)));
+  // EIP-155 binds the chain in what is signed, and in `v` next to the parity.
+  const digest=wire(legacy?[...body,rlpInteger(chain),rlpInteger(0n),rlpInteger(0n)]:body),parity=legacy?v-35n-2n*chain:v;
+  if(parity!==0n&&parity!==1n)throw new Error('REPAY_SIGNATURE_INVALID');
   const bytes=fromHex('0x'+supplyWord(rpcUint(tx.r))+supplyWord(rpcUint(tx.s)));
   const signature=secp256k1.Signature.fromBytes(bytes).addRecoveryBit(Number(parity));
   const pub=signature.recoverPublicKey(digest).toBytes(false),recovered=toHex(keccak_256(pub.slice(1)).slice(12));
-  const hash=toHex(keccak_256(fromHex('0x02'+toHex(rlpEncode([...body,rlpInteger(parity),rlpInteger(rpcUint(tx.r)),rlpInteger(rpcUint(tx.s))])).slice(2))));
+  const hash=toHex(wire([...body,rlpInteger(v),rlpInteger(rpcUint(tx.r)),rlpInteger(rpcUint(tx.s))]));
   if(recovered!==owner||tx.from!==owner||hash!==rpcHash(tx.hash)||!secp256k1.verify(bytes,digest,pub,{prehash:false}))throw new Error('REPAY_OWNER_AUTHORIZATION_MISMATCH');
-  return {kind:'DIRECT_EIP1559',owner,signingDigest:toHex(digest),wireTransactionHash:hash};
+  return {kind:legacy?'DIRECT_LEGACY':'DIRECT_EIP1559',owner,signingDigest:toHex(digest),wireTransactionHash:hash};
 }
 export function verifyRepayEffects(amount:string,pre:SupplyState,post:SupplyState,profile:AaveLendingProfile):{walletDelta:string;debtDelta:string;normalizedRepayment:string;roundingBound:string;delta:string;scaledDelta:string} {
   const a=pre.borrow,b=post.borrow,n=BigInt(amount),{scale}=reserveBits(profile);
@@ -89,7 +98,7 @@ export async function reconcileRepayAttempt(review:SupplyReview,attempt:SupplyCh
     const pre=await readBorrowState(rpc,p,review.account,review.account,supplyHex(block-1)),post=await readBorrowState(rpc,p,review.account,review.account,supplyHex(block));base.prePosition=pre;base.postPosition=post;
     if(pre.blockHash!==rpcHash(canonical.parentHash)||post.blockHash!==rpcHash(receipt.blockHash)||pre.deploymentHash!==review.state.deploymentHash||post.deploymentHash!==review.state.deploymentHash)throw new Error('REPAY_DEPLOYMENT_MISMATCH');
     const final=rpcRecord(await rpc('eth_getBlockByNumber',[supplyHex(block),false]));if(rpcHash(final.hash)!==post.blockHash)throw new Error('REPAY_REORG');
-    base.cost=lendingTransactionCost(review,tx,receipt,gasIndex);
+    base.cost=lendingTransactionCost(review,receipt,gasIndex);
     if(!wrapped){
       const [beforeNonce,afterNonce]=await Promise.all([rpc('eth_getTransactionCount',[review.account,supplyHex(block-1)]),rpc('eth_getTransactionCount',[review.account,supplyHex(block)])]);
       if(rpcUint(beforeNonce)!==BigInt(attempt.nonce)||rpcUint(afterNonce)!==rpcUint(beforeNonce)+1n)throw new Error('REPAY_OWNER_NONCE_MISMATCH');

@@ -11,14 +11,17 @@ const fixtureKey=new Uint8Array(32).fill(0x43),fixturePublic=secp256k1.getPublic
 export function mockAllowanceSlot(owner,p=AAVE_V3_BASE_SEPOLIA){const h=v=>toHex(keccak_256(fromHex(v)));return h('0x'+supplyWord(p.pool)+h('0x'+supplyWord(owner)+supplyWord(1n)).slice(2));}
 export const REPAY_OWNER=toHex(keccak_256(fixturePublic.slice(1)).slice(12));
 export function signMockTransaction(tx){
-  // A wallet's own EIP-1559 fees are signed as given; a legacy request (gasPrice only) is signed the way an injected wallet fills it.
-  const priority=tx.maxPriorityFeePerGas!==undefined?BigInt(tx.maxPriorityFeePerGas):BigInt(tx.chainId)===42161n?0n:1000000n,maxFee=BigInt(tx.maxFeePerGas??tx.gasPrice);
-  const fields=[rlpInteger(BigInt(tx.chainId)),rlpInteger(BigInt(tx.nonce)),rlpInteger(priority),rlpInteger(maxFee),rlpInteger(BigInt(tx.gas)),fromHex(tx.to),rlpInteger(0n),fromHex(tx.data),[]];
-  const digest=keccak_256(fromHex('0x02'+toHex(rlpEncode(fields)).slice(2))),sig=secp256k1.sign(digest,fixtureKey,{prehash:false});
+  // A wallet's own EIP-1559 fees are signed as given; a legacy request (gasPrice only) is signed the way an injected wallet fills it, or as it is (type 0, EIP-155) when the wallet says so.
+  const legacy=tx.type==='0x0',chain=BigInt(tx.chainId),priority=tx.maxPriorityFeePerGas!==undefined?BigInt(tx.maxPriorityFeePerGas):chain===42161n?0n:1000000n,maxFee=BigInt(tx.maxFeePerGas??tx.gasPrice);
+  const call=[rlpInteger(BigInt(tx.gas)),fromHex(tx.to),rlpInteger(0n),fromHex(tx.data)],body=legacy?[rlpInteger(BigInt(tx.nonce)),rlpInteger(BigInt(tx.gasPrice)),...call]
+    :[rlpInteger(chain),rlpInteger(BigInt(tx.nonce)),rlpInteger(priority),rlpInteger(maxFee),...call,[]];
+  const wire=fields=>keccak_256(fromHex((legacy?'0x':'0x02')+toHex(rlpEncode(fields)).slice(2)));
+  const digest=wire(legacy?[...body,rlpInteger(chain),rlpInteger(0n),rlpInteger(0n)]:body),sig=secp256k1.sign(digest,fixtureKey,{prehash:false});
   const parity=[0,1].find(i=>toHex(secp256k1.Signature.fromBytes(sig).addRecoveryBit(i).recoverPublicKey(digest).toBytes(false))===toHex(fixturePublic));
   if(parity===undefined)throw Error('MOCK_SIGNATURE_FAILED');
-  const r=BigInt(toHex(sig.slice(0,32))),s=BigInt(toHex(sig.slice(32)));
-  return {type:'0x2',maxFeePerGas:supplyHex(maxFee),maxPriorityFeePerGas:supplyHex(priority),accessList:[],yParity:supplyHex(parity),r:supplyHex(r),s:supplyHex(s),hash:toHex(keccak_256(fromHex('0x02'+toHex(rlpEncode([...fields,rlpInteger(BigInt(parity)),rlpInteger(r),rlpInteger(s)])).slice(2))))};
+  const r=BigInt(toHex(sig.slice(0,32))),s=BigInt(toHex(sig.slice(32))),v=legacy?35n+2n*chain+BigInt(parity):BigInt(parity);
+  return {...legacy?{type:'0x0',v:supplyHex(v)}:{type:'0x2',maxFeePerGas:supplyHex(maxFee),maxPriorityFeePerGas:supplyHex(priority),accessList:[],yParity:supplyHex(parity)},r:supplyHex(r),s:supplyHex(s),
+    hash:toHex(wire([...body,rlpInteger(v),rlpInteger(r),rlpInteger(s)]))};
 }
 const hash=n=>'0x'+BigInt(n).toString(16).padStart(64,'0');
 const word=n=>'0x'+supplyWord(BigInt(n));
@@ -130,8 +133,11 @@ export function createSupplyHarness(p=AAVE_V3_BASE_SEPOLIA){
         }
       }
       const mined={...tx,...signed,hash:txHash,input:tx.data,transactionIndex:'0x0',blockNumber:supplyHex(block),blockHash:hash(block+1000),gas:tx.gas};transactions.push(mined);
-      receipts.set(txHash,{transactionHash:txHash,from:tx.from,to:tx.to,transactionIndex:'0x0',blockNumber:supplyHex(block),blockHash:hash(block+1000),status:state.revert?'0x0':'0x1',gasUsed:supplyHex(tx.to===p.pool?140_000:45_000),effectiveGasPrice:supplyHex(1_000_000),...p.l1DataFee?{l1Fee:'0x0'}:{},logs});
-      if(signed)state.nativeBalance-=BigInt(tx.to===p.pool?140_000:45_000)*1000000n;
+      // With a base fee set, the price charged is EIP-1559's: that fee plus the tip, up to the maximum. A legacy price is charged whole. Unset, it is fixed.
+      const ceiling=BigInt(mined.maxFeePerGas??mined.gasPrice??0),offered=mined.maxFeePerGas===undefined?ceiling:(state.baseFee??0n)+BigInt(mined.maxPriorityFeePerGas);
+      const price=state.baseFee===undefined?1_000_000n:offered<ceiling?offered:ceiling;
+      receipts.set(txHash,{transactionHash:txHash,from:tx.from,to:tx.to,transactionIndex:'0x0',blockNumber:supplyHex(block),blockHash:hash(block+1000),status:state.revert?'0x0':'0x1',gasUsed:supplyHex(tx.to===p.pool?140_000:45_000),effectiveGasPrice:supplyHex(price),...p.l1DataFee?{l1Fee:'0x0'}:{},logs});
+      if(signed)state.nativeBalance-=BigInt(tx.to===p.pool?140_000:45_000)*price;
       state.nonce++;state.block=block+2;history.set(block,snapshot());return txHash;
     }
     throw new Error('MOCK_RPC_METHOD_DENIED');

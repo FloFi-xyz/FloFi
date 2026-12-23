@@ -64,6 +64,7 @@ import { registerSolanaDisplayCatalog, clearSolanaDisplayCatalog } from '../doma
 import { swapCatalogAnswer, swapCatalogQuestion } from '../domain/intelligence/capability-api';
 import { ensureNetworkCatalog } from './asset-catalog-store';
 import { catalogNetworkOfChatName, catalogNetworksNamed, networkIdentity } from '../domain/network-registry';
+import { reviewContinuesToSwap } from '../domain/public-testnet-swap';
 import { useWorkflow } from './workflow-store';
 import { completeSendDestination, sendDestinationIssue, SEND_DESTINATION_INVALID, SEND_DESTINATION_QUESTION } from '../domain/send-destination';
 import { useBuild009Wallet } from './build009-wallet-store';
@@ -247,8 +248,12 @@ const perpsRevision = (workflow: LifecycleView['workflow']) => workflow.nodes.so
 /** BUILD-FLOFI-E2E-RELIABILITY-001: the public swap run behind the view (its quote binds the owner on owner-bound networks), else null. */
 type PublicRunFacts = { readonly quote?: { readonly ownerReview?: unknown } | null; readonly attempts?: readonly { readonly account?: string }[] } | null;
 const publicRun = (view: Pick<LifecycleView, 'source'>): PublicRunFacts => view.source.kind === 'public' ? (view.source.state as { run?: PublicRunFacts }).run ?? null : null;
-/** Owner-bound networks (Arbitrum One, Ethereum): the swap after an approval is a new owner transaction with its own fresh Review. */
-const ownerBoundRun = (view: Pick<LifecycleView, 'source'>) => Boolean(publicRun(view)?.quote?.ownerReview);
+/**
+ * Owner-bound networks (Arbitrum One, Ethereum): the swap after an approval is a new owner transaction with its own fresh Review. MASTER-003 P06: not while the
+ * Review accepted for that approval bound this exact swap too (`acceptedForSwap`): it then continues with one question, as on every other network.
+ */
+const ownerBoundRun = (view: Pick<LifecycleView, 'source'>) => Boolean(publicRun(view)?.quote?.ownerReview) && !acceptedForSwap(view);
+const acceptedForSwap = (view: Pick<LifecycleView, 'source'>) => view.source.kind === 'public' && reviewContinuesToSwap(view.source.state.run);
 /** The wallet whose request of the public run already landed, when it is not the connected one (one run, one wallet). */
 function otherRunWallet(view: Pick<LifecycleView, 'source' | 'wallet'>): string | null {
   const account = publicRun(view)?.attempts?.find(attempt => typeof attempt.account === 'string')?.account ?? null;
@@ -980,7 +985,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     // Owner-bound networks: the accepted Review of the approval cannot start the swap (a new owner transaction): its own fresh Review comes first.
     if (continuation && ownerBoundRun(view) && action.kind === 'continue' && !action.disabled) { requoteNext(scope, language, nextRequest!, true); return; }
     // A fresh quote asked for while the accepted, still valid Review can continue: nothing to refresh; the Continue question is asked again.
-    if (fresh && continuation && action.kind === 'continue') {
+    // MASTER-003 P06: the same when the owner comes back to a swap its approval's Review also covers (also after "Not now"): the question, not a second Review.
+    if ((fresh || acceptedForSwap(view)) && continuation && action.kind === 'continue') {
+      if (acceptedForSwap(view)) declined.current.delete(nextRequest!.key);
       say(scope, language, (_, c) => c.quoteStillValid); follow(scope, language);
       if (watch.current) watch.current.continued = null;
       return;
@@ -1037,6 +1044,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (!current.sawBusy && !current.settled && bridge.authorization.key === current.key) return;
     reviewLock.current = null;
     if (current.scope !== session.current) return;
+    // MASTER-003 P06: this simulation was started here, with its reason: the Review it brought is presented now, once, never again as one the runtime renewed.
+    if (watch.current && bridge.source.kind === 'public') watch.current.inPlace = requotedOf(bridge.source.state);
     presentReview(current.scope, current.language, current.continuation);
   });
 
@@ -1169,7 +1178,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       say(scope, language, (language, c) => [landed ? c.workflowConfirmedContinuing(revision, account) : c.workflowConfirmed(revision, account), {
         notes: [review.walletRequests.length ? c.walletRequests(review.walletRequests.map(item => translate(language, item)).join(', ')) : c.walletRequestsUnknown,
           // A 0x Gasless approval is one of the reviewed signatures listed above (never requested "only if" the allowance is short at execution).
-          ...!review.gaslessSignatures && (review.approvals.length || review.walletRequests.some(item => /^Approve\b/.test(item))) ? [c.approvalIfNeeded] : [],
+          // MASTER-003 P06: so is the approval a swap's Review bound: it is listed above because it is needed.
+          ...!review.gaslessSignatures && view.source.kind !== 'public' && (review.approvals.length || review.walletRequests.some(item => /^Approve\b/.test(item))) ? [c.approvalIfNeeded] : [],
           ...review.providerSteps.length ? [c.providerSettles(review.providerSteps.map(item => translate(language, item).toLowerCase()).join(', '))] : []],
         question: sequence ? c.executeStepQuestion(sequence.current, sequence.total) : c.executeQuestion, options: [c.executeYes, c.executeNo] }]);
       return true;
@@ -1278,9 +1288,14 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (inPlace && inPlace !== followed.inPlace && !followed.start && !followed.continuing && followed.auto && ours) {
       if (!settled) return;
       followed.inPlace = inPlace;
+      // MASTER-003 P06: a swap the owner chose not to continue is never asked about again by itself: its Review waits on the Canvas.
+      const next = bridge.source.kind === 'public' ? executionContinuation(bridge) : null;
+      if (next && declined.current.has(next.key)) return;
       const earlier = Boolean(live?.steps.some(step => step.operations.some(operation => operation.state === 'confirmed')));
       if (live) followed.phase = conversationExecution(bridge)?.phase ?? followed.phase;
       say(followed.scope, language, (language, c) => earlier ? `${c.earlierRequestStays} ${translate(language, requotedMessage(inPlace.code))}` : translate(language, requotedMessage(inPlace.code)));
+      // The swap only has to wait: its accepted Review stands, and so does the question about it.
+      if (acceptedForSwap(bridge)) return;
       requote.current = { scope: followed.scope };
       startReview(followed.scope, language, false, earlier);
       return;
@@ -1345,6 +1360,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
           if (rq && rq !== going.requoted) {
             followed.inPlace = rq;
             say(followed.scope, language, (language, c) => `${c.earlierRequestStays} ${translate(language, requotedMessage(rq.code))}`);
+            // MASTER-003 P06: the swap only has to wait: its accepted Review stands, and the same question comes back.
+            if (acceptedForSwap(bridge)) { followed.requoted = undefined; followed.continued = null; setTick(n => n + 1); return; }
             requote.current = { scope: followed.scope };
             startReview(followed.scope, language, false, true);
             return;

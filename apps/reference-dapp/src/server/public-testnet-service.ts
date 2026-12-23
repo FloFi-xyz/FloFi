@@ -7,7 +7,7 @@
  * (pinned USDC/WETH plus the validated token list; `bas-` runs), with the OP Stack L1 fee in its balance check. The authored chain
  * selects the profile and its own read client; no chain falls back to another. This service never signs or sends.
  */
-import { nitroFeeWithinCeiling, nitroGasLimit, nitroMaxFeePerGas } from './arbitrum-fees.ts';
+import { nitroFeeWithinCeiling, nitroGasLimit, nitroMaxFeePerGas, nitroPostingGas } from './arbitrum-fees.ts';
 import { readNotAnswered } from './public-testnet-rpc.ts';
 import { inOrder, started, withReadScope } from './ordered-reads.ts';
 import { createHash, randomBytes } from 'node:crypto';
@@ -17,10 +17,10 @@ import { ARBITRUM_ONE, ARBITRUM_ONE_TRANSFER, BASE_MAINNET_TRANSFER, ETHEREUM_MA
 import { createBaseSepoliaReviewContext, createReviewContext, reviewContextForChain, validateAuthoringWorkflow } from '@defi-workflow-engine/reference-linter';
 import type { IntegratedFeePlan } from '../platform-fee/integrated-leg.ts';
 import { encodeNativeSwap, encodeSwap, encodeSwapWithPlatformFee, encodeWethDeposit, encodeWethWithdraw, erc7710, ownerAccountCode, toHex } from '@defi-workflow-engine/reference-compiler';
-import { catalogSwapKind, hashArtifactBytes, isCatalogSwapNode, isReferencePairSwap, readCatalogSwapNode, type CatalogAssetRef, type CatalogSwapFields, type EvidenceBundle, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { catalogSwapKind, hashArtifactBytes, isCatalogSwapNode, isReferencePairSwap, l1FeeReviewBound, networkFeeWithinAuthorization, readCatalogSwapNode, type CatalogAssetRef, type CatalogSwapFields, type EvidenceBundle, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { validateArtifact } from '@defi-workflow-engine/workflow-contracts/schemas';
 import { createFileExecutionStorage, discoverTransferByNonce, utf8, type ExecutionStorage } from '@defi-workflow-engine/reference-executor';
-import { BASE_SEPOLIA, NATIVE_ETH, ownerBoundSwapReview, publicSwapProfile, quoteDecimals, swapProfile, type CatalogSwapProfile, type PairSwapProfile, type SwapProfile } from '../domain/public-testnet-swap.ts';
+import { BASE_SEPOLIA, NATIVE_ETH, ownerBoundSwapReview, publicSwapProfile, quoteDecimals, reviewedSwapRequest, swapProfile, type CatalogSwapProfile, type PairSwapProfile, type SwapProfile } from '../domain/public-testnet-swap.ts';
 import { GAS_ABSTRACTION_CODES, selectGasMechanism } from '../gas-abstraction/mechanism.ts';
 import { assertUserFundedSubmission, type GasPaidFact } from '../user-funded/gas-payer.ts';
 import { assertExecutionEnabled } from './execution-guard.ts';
@@ -56,7 +56,22 @@ export type SwapOwnerReview = { readonly account: string; readonly router: strin
    * BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001: the reviewed EIP-7702 delegate when the owner is a delegated EOA (a MetaMask Smart Account),
    * absent for a plain EOA. Bound into the Review: a delegation added, removed or changed before Execute needs a new Review.
    */
-  readonly delegation?: string };
+  readonly delegation?: string;
+  /**
+   * MASTER-003 P06: the swap this approval is for, run right after it on the same block: the exact second wallet request (the next nonce, the same deadline,
+   * minimum and fees per gas) and its own fee ceiling. One Review then covers both requests, as on Base and in every other two-request flow, for as long as it
+   * is valid and nothing in it changed. Absent when it could not be run or the wallet's ETH does not cover both: the swap then needs its own Review, as before.
+   */
+  readonly next?: { readonly transaction: Tx; readonly gasEstimate: string; readonly feeBudgetWei: string; readonly simulationDigest: string } };
+/** MASTER-003 P05: one wallet request of a swap: the gas it was measured to use, the gas limit it is sent with, and Base's L1 data fee (now, and the reviewed bound). */
+export type SwapRequestFee = { readonly step: Step; readonly gasEstimate: string; readonly gasLimit: string; readonly l1FeeWei: string; readonly l1FeeMaximumWei: string };
+/**
+ * MASTER-003 P05: the network fee of a swap on Base, read for the wallet that pays it and bound into the quote's manifest. `requests` are the wallet requests in
+ * order; each one is sent with exactly its gas limit and these fees per gas, so the maximum shown is the most they can cost. An approval alone means that the
+ * swap could not be measured before it: that fee is not known yet, and the Review says so.
+ */
+export type SwapNetworkFee = { readonly owner: string; readonly method: 'eth_estimateGas' | 'eth_simulateV1'; readonly gasPrice: string;
+  readonly maxFeePerGas: string; readonly maxPriorityFeePerGas: string; readonly requests: readonly SwapRequestFee[]; readonly estimatedWei: string; readonly maximumWei: string };
 /** BUILD-RH-002: the identity and ERC-8056 multiplier state of a Stock Token side, read at the quote block and bound into the Review. */
 export type StockQuoteState = { readonly side: 'input' | 'output' | 'token0' | 'token1'; readonly symbol: string; readonly token: string; readonly officialId: string;
   /** Onchain `uiMultiplier()`, `newUIMultiplier()` and `effectiveAt()` (1e18 = 1.0; `effectiveAt` 0 when nothing is scheduled). */
@@ -81,6 +96,8 @@ export type PublicQuote = { readonly executionId: string; readonly revision: num
    */
   readonly native?: 'INPUT' | 'OUTPUT'; readonly conversion?: 'WRAP' | 'UNWRAP';
   readonly ownerReview?: SwapOwnerReview;
+  /** MASTER-003 P05: Base only. Absent: no wallet at Simulate, a quote from before this field, or a fee that could not be read; the wallet then sets the fees. */
+  readonly networkFee?: SwapNetworkFee;
   /**
    * BUILD-FLOFI-GAS-ABSTRACTION-MULTICHAIN-003 (ADR-0010): how the network fee is paid, decided for the owner at Simulate and bound into the
    * manifest (Robinhood Chain catalog swaps whose runtime offers 0x Gasless). With `ZEROX_GASLESS_SWAP`, `expectedOut`/`minimumOut` are 0x's
@@ -865,8 +882,8 @@ function assertCanonicalQuote(run: PublicRun): void {
   if (run.quote.revision !== run.workflow.revision || run.quote.workflowHash !==
       hashArtifactBytes('semantic-workflow', new TextEncoder().encode(JSON.stringify(run.workflow))))
     fail('WORKFLOW_BINDING_REQUIRES_SIMULATION');
-  // ADR-0010: a quote that binds how its fee is paid (and 0x's trade) is authority only while its manifest is exactly its fields.
-  if (ownerBoundSwapReview(profileOf(run.quote.chainId)) || run.quote.gas) {
+  // ADR-0010: a quote that binds how its fee is paid (and 0x's trade) is authority only while its manifest is exactly its fields. P05: so is one that binds its fee.
+  if (ownerBoundSwapReview(profileOf(run.quote.chainId)) || run.quote.gas || run.quote.networkFee) {
     const { manifestHash, ...fields } = run.quote;
     if (manifestHash !== digest(canonical(fields))) fail('QUOTE_BINDING_INVALID');
   }
@@ -1712,6 +1729,8 @@ async function readSwapOwner(q: PublicQuote, rpc: Rpc, ownerValue: string, expir
   const to = step === 'approval' ? q.inputToken : main.to;
   const call = { from: account, to, data, value: step === 'approval' ? '0x0' : main.value };
   const simulationRead = started(rpc('eth_call', [call, at])), gasRead = started(rpc('eth_estimateGas', [call, at]));
+  // MASTER-003 P06: a fresh Review of an approval also runs the swap right after it. A re-bind at Execute only checks the request being sent.
+  const following = started(step === 'approval' && reviewedBudgetWei === undefined ? swapAfterApproval(optionalReads(rpc), account, [{ step, to, data, value: '0x0' }, { step: 'swap', ...main }], at, nitro) : Promise.resolve(null));
   const simulation = await simulationRead();
   if (typeof simulation !== 'string' || !/^0x(?:[0-9a-fA-F]{2})*$/.test(simulation) ||
       step === 'approval' && simulation !== '0x' && simulation !== '0x' + word(1n)) fail('SWAP_SIMULATION_INVALID');
@@ -1727,11 +1746,16 @@ async function readSwapOwner(q: PublicQuote, rpc: Rpc, ownerValue: string, expir
   // Native ETH in must cover the amount AND the network fee ceiling (the wallet pays both from the same balance). BUILD-FLOFI-E2E-RELIABILITY-001:
   // re-binding a reviewed transaction checks the budget that transaction actually carries (its reviewed gas limit × fee ceiling).
   if (native < (reviewedBudgetWei ?? budget) + BigInt(call.value)) fail(native < BigInt(call.value) ? 'INSUFFICIENT_INPUT' : 'INSUFFICIENT_GAS_FUNDS');
-  const transaction: Tx = { ...call, chainId: P.chainHex, nonce: '0x' + pending.toString(16), gas: '0x' + gasLimit.toString(16),
-    maxFeePerGas: '0x' + maxFee.toString(16), maxPriorityFeePerGas: '0x' + tip.toString(16) };
+  const requestAt = (to: { readonly to: string; readonly data: string; readonly value: string }, nonce: bigint, limit: bigint): Tx => ({ from: account, to: to.to, data: to.data, value: to.value, chainId: P.chainHex,
+    nonce: '0x' + nonce.toString(16), gas: '0x' + limit.toString(16), maxFeePerGas: '0x' + maxFee.toString(16), maxPriorityFeePerGas: '0x' + tip.toString(16) });
+  const transaction = requestAt(call, pending, gasLimit), follows = await following();
+  // Both requests are paid from the same ETH: a wallet that covers only the approval keeps a Review of the approval.
+  const nextLimit = follows ? nitroGasLimit(follows.gas) : 0n, nextBudget = nextLimit * maxFee;
+  const next = follows && native >= budget + nextBudget + BigInt(main.value) ? { transaction: requestAt(main, pending + 1n, nextLimit), gasEstimate: follows.gas.toString(), feeBudgetWei: nextBudget.toString(),
+    simulationDigest: digest(follows.output) } : null;
   const ownerReview: SwapOwnerReview = { account, router: P.router, nonce: pending.toString(), step, allowance: allowed.toString(), transaction,
     gasEstimate: gas.toString(), maxFeePerGas: maxFee.toString(), feeBudgetWei: budget.toString(), deadline, simulationDigest: digest(simulation),
-    ...delegation ? { delegation } : {} };
+    ...delegation ? { delegation } : {}, ...next ? { next } : {} };
   const { manifestHash, ...fields } = q;
   if (!HASH.test(manifestHash)) fail('QUOTE_BINDING_INVALID');
   const bound = { ...fields, expiresAt, estimatedGas: gas.toString(), ownerReview };
@@ -1752,6 +1776,78 @@ function ownerReviewChanged(before: SwapOwnerReview, after: SwapOwnerReview): bo
     BigInt(after.gasEstimate) > BigInt(before.transaction.gas) || !nitroFeeWithinCeiling(BigInt(after.maxFeePerGas), BigInt(before.maxFeePerGas)) ||
     // BUILD-FLOFI-UX-FIX-003: a Review made before L1 tips were offered (a zero tip on a network that needs one) is never sent: it needs a new Review.
     (BigInt(before.transaction.maxPriorityFeePerGas ?? '0x0') === 0n && BigInt(after.transaction.maxPriorityFeePerGas ?? '0x0') > 0n);
+}
+
+/** OP Stack: the GasPriceOracle's upper bound for a transaction with this calldata (its other fields fit in 120 bytes). */
+const l1FeeData = (data: string) => '0xf1c7a58b' + word(BigInt((data.length - 2) / 2 + 120));
+/** MASTER-003 P05/P06: reads a Review can do without: one retry, and given up after six seconds in all, so a slow node never holds the Review for them. */
+const optionalReads = (rpc: Rpc): Rpc => { const context: RpcContext = { retries: 1, signal: AbortSignal.timeout(6_000) }; return (method, params) => rpc(method, params, context); };
+type SwapRequest = { readonly step: Step; readonly to: string; readonly data: string; readonly value: string };
+type SimulatedRequest = { readonly used: bigint; readonly needed: bigint; readonly output: string };
+/**
+ * MASTER-003 P05/P06: the wallet requests of one swap run in order on the quote's block (`eth_simulateV1`, as the Router and the liquidity services do): a swap
+ * cannot be run alone while its approval is not on chain. `used` is what each one is charged for, `needed` what it needs before refunds. Null when the node
+ * does not offer the method or gives no usable answer, or when a request would revert: what follows the approval is then not known, and never guessed.
+ */
+async function simulateInOrder(rpc: Rpc, owner: string, requests: readonly SwapRequest[], at: string): Promise<readonly SimulatedRequest[] | null> {
+  try {
+    const result = await rpc('eth_simulateV1', [{ blockStateCalls: [{ calls: requests.map(({ to, data, value }) => ({ from: owner, to, data, value })) }], validation: false, traceTransfers: false }, at]);
+    const outputs = Array.isArray(result) && result.length === 1 && isObject(result[0]) && Array.isArray(result[0].calls) ? result[0].calls : [];
+    if (outputs.length !== requests.length) return null;
+    return outputs.map((item: unknown, index) => {
+      if (!isObject(item) || item.status !== '0x1') return fail('SWAP_SIMULATION_INVALID');
+      // A node that leaves out the gas before refunds may have taken off up to a fifth of it (EIP-3529).
+      const used = quantity(item.gasUsed), most = item.maxUsedGas === undefined ? (used * 5n + 3n) / 4n : quantity(item.maxUsedGas), needed = most > used ? most : used, output = item.returnData;
+      if (used < 21_000n || needed > 30_000_000n || typeof output !== 'string' || !/^0x(?:[0-9a-fA-F]{2})*$/.test(output) ||
+          requests[index]!.step === 'approval' && output !== '0x' && output !== '0x' + word(1n)) return fail('SWAP_SIMULATION_INVALID');
+      return { used, needed, output };
+    });
+  } catch { return null; }
+}
+/** MASTER-003 P06: the gas (with Nitro's posting gas) and the output of the swap run right after its approval, or null when that is not known. */
+async function swapAfterApproval(rpc: Rpc, owner: string, requests: readonly [SwapRequest, SwapRequest], at: string, nitro: boolean): Promise<{ readonly gas: bigint; readonly output: string } | null> {
+  const [simulated, posting] = await Promise.all([simulateInOrder(rpc, owner, requests, at), nitro ? nitroPostingGas(rpc, owner, requests[1], at, 'SWAP_FEE_INVALID').catch(() => null) : Promise.resolve(0n)]);
+  return simulated && posting !== null ? { gas: simulated[1]!.needed + posting, output: simulated[1]!.output } : null;
+}
+/** MASTER-003 P05: the catalog networks whose Review shows the fee read here (Base). The owner-bound networks and Robinhood Chain bind their own. */
+const bindsNetworkFee = (P: SwapProfile): P is CatalogSwapProfile & { readonly gasPriceOracle: string } => P.kind === 'CATALOG' && 'gasPriceOracle' in P && !ownerBoundSwapReview(P);
+/**
+ * MASTER-003 P05: `q` with the network fee its wallet requests cost `ownerValue`, bound into the manifest. Best effort: it never refuses a quote. For a contract
+ * account (it does not send these requests itself), a balance too low to run them, or a part of the fee that cannot be read, `q` stays as it is and its
+ * Review says that the fee is not available, as before.
+ */
+async function bindSwapNetworkFee(q: PublicQuote, rpc: Rpc, ownerValue: string): Promise<PublicQuote> {
+  const owner = address(ownerValue);
+  const networkFee = await withReadScope(bind => readSwapNetworkFee(q, optionalReads(bind(rpc)), owner)).catch(() => null);
+  if (!networkFee) return q;
+  const { manifestHash, ...fields } = q;
+  if (!HASH.test(manifestHash)) fail('QUOTE_BINDING_INVALID');
+  const bound = { ...fields, networkFee };
+  return { ...bound, manifestHash: digest(canonical(bound)) };
+}
+async function readSwapNetworkFee(q: PublicQuote, rpc: Rpc, owner: string): Promise<SwapNetworkFee | null> {
+  const P = profileOf(q.chainId), at = blockHex(q.blockNumber), gross = grossIn(q);
+  if (!bindsNetworkFee(P) || owner === '0x' + '0'.repeat(40)) return null;
+  const [code, allowed, gasPrice, tip] = await Promise.all([rpc('eth_getCode', [owner, at]),
+    needsAllowance(q) ? rpc('eth_call', [{ to: q.inputToken, data: allowanceData(owner, P) }, at]).then(quantity) : Promise.resolve(gross),
+    rpc('eth_gasPrice', []).then(quantity), rpc('eth_maxPriorityFeePerGas', []).then(quantity)]);
+  const maxFee = nitroMaxFeePerGas(gasPrice);
+  if (ownerAccountCode(code).kind === 'CONTRACT' || gasPrice <= 0n || maxFee >= 1n << 128n || tip <= 0n || tip > maxFee) return null;
+  const swap: SwapRequest = { step: 'swap', ...mainCall(q, owner, onchainSwapDeadline(q.expiresAt), P, false) };
+  const requests: readonly SwapRequest[] = allowed < gross ? [{ step: 'approval', to: q.inputToken, data: approveData(gross, P), value: '0x0' }, swap] : [swap];
+  const simulated = requests.length > 1 ? await simulateInOrder(rpc, owner, requests, at) : null, first = requests[0]!;
+  const alone = async (): Promise<readonly { readonly used: bigint; readonly needed: bigint }[]> => {
+    const gas = quantity(await rpc('eth_estimateGas', [{ from: owner, to: first.to, data: first.data, value: first.value }, at]));
+    return [{ used: gas, needed: gas }];
+  };
+  const fees = await Promise.all((simulated ?? await alone()).map(async ({ used, needed }, index): Promise<SwapRequestFee> => {
+    const { step, data } = requests[index]!, l1 = quantity(await rpc('eth_call', [{ to: P.gasPriceOracle, data: l1FeeData(data) }, at]));
+    if (used < 21_000n || needed > 30_000_000n) fail('SWAP_FEE_INVALID');
+    return { step, gasEstimate: used.toString(), gasLimit: nitroGasLimit(needed).toString(), l1FeeWei: l1.toString(), l1FeeMaximumWei: l1FeeReviewBound(l1).toString() };
+  }));
+  const total = (cost: (item: SwapRequestFee) => bigint) => fees.reduce((sum, item) => sum + cost(item), 0n).toString();
+  return { owner, method: simulated ? 'eth_simulateV1' : 'eth_estimateGas', gasPrice: gasPrice.toString(), maxFeePerGas: maxFee.toString(), maxPriorityFeePerGas: tip.toString(), requests: fees,
+    estimatedWei: total(item => BigInt(item.gasEstimate) * gasPrice + BigInt(item.l1FeeWei)), maximumWei: total(item => BigInt(item.gasLimit) * maxFee + BigInt(item.l1FeeMaximumWei)) };
 }
 
 /**
@@ -1884,6 +1980,8 @@ function createPublicTestnetCore(rpcFor: (profile: SwapProfile) => Rpc, now: () 
   const gasEvaluated = (profile: SwapProfile) => profile.kind === 'CATALOG' && !ownerBoundSwapReview(profile) && catalog?.gasless !== undefined;
   async function quoteFor(workflow: SemanticWorkflow, executionId: string, owner?: string): Promise<PublicQuote> {
     const q = await quote(workflow, executionId, owner), P = profileOf(q.chainId);
+    // MASTER-003 P05: on Base the quote binds what its wallet requests cost that owner in network fee.
+    if (owner !== undefined && bindsNetworkFee(P)) return bindSwapNetworkFee(q, rpcFor(P), owner);
     // A quote carrying the platform fee leg is always the owner's own wallet transaction (never a token-paid alternative).
     return owner !== undefined && gasEvaluated(P) && !q.platformFee ? bindSwapGas(q, owner, rpcFor(P), catalog!, now) : q;
   }
@@ -1907,7 +2005,8 @@ function createPublicTestnetCore(rpcFor: (profile: SwapProfile) => Rpc, now: () 
       if (run.outcome || last?.step !== 'approval' || last.state !== 'CONFIRMED' ||
           run.quote.ownerReview && last.nativeAfter === null ||
           run.attempts.some(attempt => attempt.step === 'swap')) fail('QUOTE_REFRESH_NOT_ALLOWED');
-      const fresh = await quoteFor(run.workflow, id, run.quote.ownerReview?.account ?? run.quote.gas?.owner);
+      // P05: on Base the wallet that approved is the only one that may continue, so its fee is the one to show.
+      const fresh = await quoteFor(run.workflow, id, run.quote.ownerReview?.account ?? run.quote.gas?.owner ?? (bindsNetworkFee(profileOf(run.quote.chainId)) ? last.account : undefined));
       return save({ ...run, quote: fresh, reviewedManifestHash: null });
     });
   }
@@ -1928,17 +2027,22 @@ function createPublicTestnetCore(rpcFor: (profile: SwapProfile) => Rpc, now: () 
       const P = profileOf(run.quote.chainId), rpc = rpcFor(P);
       // BUILD-RH-002: real-funds execution needs the deployment's explicit owner-execution opt-in; Review stays available without it.
       if (P.kind === 'CATALOG' && !catalog?.executionEnabled) fail('OWNER_EXECUTION_NOT_ENABLED');
-      const strict = ownerBoundSwapReview(P), reviewedOwner = run.quote.ownerReview;
+      const strict = ownerBoundSwapReview(P), reviewedOwner = reviewedSwapRequest(run);
       if (strict && (!reviewedOwner || reviewedOwner.account !== owner)) fail('OWNER_REVIEW_MISMATCH');
-      if (reviewedGas && reviewedGas.owner !== owner) fail('OWNER_REVIEW_MISMATCH');
+      const reviewedFee = run.quote.networkFee;
+      if (reviewedGas && reviewedGas.owner !== owner || reviewedFee && reviewedFee.owner !== owner) fail('OWNER_REVIEW_MISMATCH');
       // BUILD-FLOFI-E2E-RELIABILITY-001 (security review): one run, one wallet. A Review that binds no owner (Base, Robinhood) is never
       // continued by another wallet than the one whose request already landed (its approval would be stranded and the record mixed).
       if (run.attempts.some(attempt => attempt.account !== owner)) fail('OWNER_REVIEW_MISMATCH');
       // A request is prepared only while enough of the quote window is left to sign it (a native swap past its deadline reverts on chain).
       if (now().getTime() >= Date.parse(run.quote.expiresAt) - SIGNING_MARGIN_MS) {
-        const renewed = await quoteFor(run.workflow, id, reviewedOwner?.account ?? reviewedGas?.owner);
+        const renewed = await quoteFor(run.workflow, id, reviewedOwner?.account ?? reviewedGas?.owner ?? (bindsNetworkFee(P) ? owner : undefined));
         await save({ ...run, quote: renewed, reviewedManifestHash: null }); fail('QUOTE_EXPIRED_REVIEW_REQUIRED');
       }
+      // MASTER-003 P06: the approval this Review also bound the swap for is confirmed but not read back yet: the swap waits for that, and the Review stays.
+      if (reviewedOwner?.next && run.attempts.at(-1)?.state === 'CONFIRMED' && run.attempts.at(-1)?.manifestHash === run.quote.manifestHash) fail('APPROVAL_NOT_RECONCILED');
+      // MASTER-003 P06: whether this is the swap that the Review of its approval also bound; the last checks below then also leave that swap's own new Review.
+      const continued = reviewedOwner !== run.quote.ownerReview;
       // A fresh read that fails retires an owner-bound Review (its exact preflight no longer stands), and a Stock Token multiplier change now
       // inside the Review window invalidates the reviewed authority on any network.
       const reread = async <T,>(read: () => Promise<T>): Promise<T> => {
@@ -1951,12 +2055,14 @@ function createPublicTestnetCore(rpcFor: (profile: SwapProfile) => Rpc, now: () 
       // The quote a new Review would present: the fresh observation, bound to the reviewed owner where the network binds owners (own fresh expiry).
       const presentable = (q: PublicQuote) => reread(() => strict ? bindSwapOwner(q, rpc, reviewedOwner!.account)
         // A quote carrying the FloFi fee leg is never gas-abstracted (as `quoteFor`): it is presented as the owner-paid swap.
-        : reviewedGas && !q.platformFee ? bindSwapGas(q, reviewedGas.owner, rpc, catalog!, now) : Promise.resolve(q));
+        : reviewedGas && !q.platformFee ? bindSwapGas(q, reviewedGas.owner, rpc, catalog!, now) : bindsNetworkFee(P) ? bindSwapNetworkFee(q, rpc, owner) : Promise.resolve(q));
       // BUILD-FLOFI-E2E-RELIABILITY-001: the fresh market observation is compared with the REVIEWED bounds, not with the reviewed observation. The
       // swap is still built from the reviewed quote (route, minimum, deadline), so ordinary movement inside those bounds needs no new Review; see
       // `reviewedBoundsHold`. Production evidence (2026-11-01, Base): a 0.014% and a 0.034% move, both far above the reviewed minimum, each retired
       // the Review and left a confirmed approval without its swap.
       const observed = await reread(() => quote(run.workflow, id));
+      // MASTER-003 P06: a node still behind the block of the approval would answer with the allowance from before it: the swap waits, and the Review stays.
+      if (continued && run.attempts.some(a => (a.receipt?.blockNumber ?? 0) > observed.blockNumber)) fail('APPROVAL_NOT_RECONCILED');
       const stockChanged = stockState(observed) !== stockState(run.quote);
       if (stockChanged || !reviewedBoundsHold(run.quote, observed)) {
         run = await save({ ...run, quote: await presentable(observed), reviewedManifestHash: null });
@@ -2002,11 +2108,20 @@ function createPublicTestnetCore(rpcFor: (profile: SwapProfile) => Rpc, now: () 
       // BUILD-BASE-001: on an OP Stack catalog network the owner also pays the L1 data fee, bounded by the GasPriceOracle (fails closed).
       const [gasRead, priceRead, l1Read] = await Promise.allSettled([rpc('eth_estimateGas', [{ from: owner, to, data, value }]).then(quantity),
         rpc('eth_gasPrice', []).then(quantity),
-        'gasPriceOracle' in P ? rpc('eth_call', [{ to: P.gasPriceOracle, data: '0xf1c7a58b' + word(BigInt((data.length - 2) / 2 + 120)) }, at]).then(quantity) : Promise.resolve(0n)]);
+        'gasPriceOracle' in P ? rpc('eth_call', [{ to: P.gasPriceOracle, data: l1FeeData(data) }, at]).then(quantity) : Promise.resolve(0n)]);
       const settled = <T,>(r: PromiseSettledResult<T>): T => { if (r.status === 'rejected') throw r.reason; return r.value; };
       const gas = settled(gasRead), gasPrice = settled(priceRead), l1Fee = settled(l1Read);
+      // MASTER-003 P05: the request carries exactly the gas limit and fees its Review showed. It stands while it still fits them: the exact call with the margin it
+      // always had, the current price, and (as the Base liquidity Reviews) the fee at its signed maximum plus the current L1 data fee. A request the Review showed
+      // no fee for is not part of it: an approval that was not needed then needs a new Review; a swap whose fee was shown as not known yet goes as before.
+      const request = reviewedFee?.requests.find(item => item.step === step), maxFee = request ? BigInt(reviewedFee!.maxFeePerGas) : 0n, limit = request ? BigInt(request.gasLimit) : gas * 12n / 10n;
+      if (request ? gas * 12n / 10n > limit || gasPrice > maxFee || !networkFeeWithinAuthorization({ gasLimit: limit, maxFeePerGas: maxFee, l1FeeBound: BigInt(request.l1FeeMaximumWei) }, { gasPrice: maxFee, l1Fee })
+        : reviewedFee && step === 'approval') {
+        await save({ ...run, quote: await presentable(observed), reviewedManifestHash: null });
+        fail(request ? 'SWAP_FEES_CHANGED_REVIEW_REQUIRED' : 'OWNER_STATE_CHANGED_REVIEW_REQUIRED');
+      }
       // Native ETH in is paid from the same balance as the network fee: the account needs both.
-      if (gas <= 0n || gasPrice <= 0n || ethBefore < gas * gasPrice * 2n + l1Fee + BigInt(value)) {
+      if (gas <= 0n || gasPrice <= 0n || ethBefore < (request ? limit * maxFee : gas * gasPrice * 2n) + l1Fee + BigInt(value)) {
         // ADR-0010: ETH left since a Review that bound native gas. When the policy would now pay the fee another way (0x Gasless), nothing is
         // switched silently: the run presents that new Review. Otherwise the existing shortfall stands.
         if (reviewedGas) {
@@ -2015,16 +2130,17 @@ function createPublicTestnetCore(rpcFor: (profile: SwapProfile) => Rpc, now: () 
         }
         fail(P.environment === 'MAINNET' ? 'INSUFFICIENT_GAS_FUNDS' : 'INSUFFICIENT_TEST_ETH');
       }
-      const tx: Tx = strict ? reviewedOwner!.transaction : { ...baseTx, gas: '0x' + (gas * 12n / 10n).toString(16) };
+      const tx: Tx = strict ? reviewedOwner!.transaction : { ...baseTx, gas: '0x' + limit.toString(16),
+        ...request ? { maxFeePerGas: '0x' + maxFee.toString(16), maxPriorityFeePerGas: '0x' + BigInt(reviewedFee!.maxPriorityFeePerGas).toString(16) } : {} };
       if (strict) {
         const [nonce, pending] = await Promise.all([rpc('eth_getTransactionCount', [owner, 'latest']).then(quantity),
           rpc('eth_getTransactionCount', [owner, 'pending']).then(quantity)]);
-        if (step !== reviewedOwner!.step || BigInt(tx.value) !== BigInt(value) || ethBefore < BigInt(reviewedOwner!.feeBudgetWei) + BigInt(tx.value) || gas > BigInt(tx.gas) || gasPrice > BigInt(reviewedOwner!.maxFeePerGas)) {
-          await save({ ...run, reviewedManifestHash: null }); fail('OWNER_STATE_CHANGED_REVIEW_REQUIRED');
+        if (step !== reviewedOwner!.step || tx.to !== to || BigInt(tx.value) !== BigInt(value) || ethBefore < BigInt(reviewedOwner!.feeBudgetWei) + BigInt(tx.value) || gas > BigInt(tx.gas) || gasPrice > BigInt(reviewedOwner!.maxFeePerGas)) {
+          await save({ ...run, ...continued ? { quote: await presentable(observed) } : {}, reviewedManifestHash: null }); fail('OWNER_STATE_CHANGED_REVIEW_REQUIRED');
         }
         // The reviewed nonce must still be the one the account uses next (its other pending transactions come before it).
         if (pending !== BigInt(reviewedOwner!.nonce) || nonce > pending) {
-          await save({ ...run, reviewedManifestHash: null }); fail('OWNER_STATE_CHANGED_REVIEW_REQUIRED');
+          await save({ ...run, ...continued ? { quote: await presentable(observed) } : {}, reviewedManifestHash: null }); fail('OWNER_STATE_CHANGED_REVIEW_REQUIRED');
         }
         // BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001: a wallet refusal is trusted for a new attempt only after checking that no refused attempt of this
         // run reached the chain through a relay (a relayed redemption leaves the owner nonce unchanged, so the nonce check above cannot see it).
@@ -2084,7 +2200,7 @@ function createPublicTestnetCore(rpcFor: (profile: SwapProfile) => Rpc, now: () 
         if (attempt?.state === 'REVERTED' || gasless?.state === 'FAILED' && (!attempt || attempt.state === 'REJECTED')) return run;
         if (attempt && !attempt.txHash && run.quote.ownerReview && ['PREPARED', 'UNKNOWN'].includes(attempt.state)) {
           const pending = attempt, profile = profileOf(run.quote.chainId);
-          const found = await discoverTransferByNonce({ nonce: run.quote.ownerReview.nonce, transaction: { ...attempt.tx, maxFeePerGas: attempt.tx.maxFeePerGas!, maxPriorityFeePerGas: attempt.tx.maxPriorityFeePerGas! }, preparedAtBlock: attempt.preBlock, transactionHash: null }, rpcFor(profile));
+          const found = await discoverTransferByNonce({ nonce: BigInt(attempt.tx.nonce!).toString(), transaction: { ...attempt.tx, maxFeePerGas: attempt.tx.maxFeePerGas!, maxPriorityFeePerGas: attempt.tx.maxPriorityFeePerGas! }, preparedAtBlock: attempt.preBlock, transactionHash: null }, rpcFor(profile));
           // BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001: an owner with the reviewed MetaMask delegation may have had the call relayed (its nonce
           // unused, or later used by another of its transactions): a verified relayed execution is this attempt's submission. Both a relayed
           // and a direct execution of the call, or two relayed ones, are a duplicate and are recorded as divergent.
@@ -2201,7 +2317,7 @@ function createPublicTestnetCore(rpcFor: (profile: SwapProfile) => Rpc, now: () 
           if (review.delegation === DELEGATOR_IMPL && status === 1) {
             const scan = await relayedExecutions(rpc, P, attempt, sameCallFrom(run, attempt), claimedElsewhere(P, attempt), RELAY_DUPLICATE_SCAN_REQUESTS);
             if (scan.waiting || !scan.complete) return await save({ ...run, attempts: run.attempts.map(a => a.attemptId === attempt.attemptId ? { ...a, state: 'PENDING' } : a) });
-            const direct2 = relayed ? await discoverTransferByNonce({ nonce: review.nonce, transaction: { ...attempt.tx, maxFeePerGas: attempt.tx.maxFeePerGas!,
+            const direct2 = relayed ? await discoverTransferByNonce({ nonce: BigInt(attempt.tx.nonce!).toString(), transaction: { ...attempt.tx, maxFeePerGas: attempt.tx.maxFeePerGas!,
               maxPriorityFeePerGas: attempt.tx.maxPriorityFeePerGas! }, preparedAtBlock: attempt.preBlock, transactionHash: null }, rpc) : null;
             if (scan.verified.some(hash => hash !== attempt.txHash) || scan.unclassified.some(hash => hash !== attempt.txHash) || direct2?.hash && !direct2.mismatch)
               return save({ ...run, divergence: 'RELAYED_DUPLICATE_EXECUTION' });

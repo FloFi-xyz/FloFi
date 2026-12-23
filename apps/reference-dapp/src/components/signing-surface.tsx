@@ -19,6 +19,7 @@ import { ExecutionEvidenceDetails } from './execution-evidence-details';
 import { ReviewTokenPermissions } from './review-workspace';
 import { SimulationOutcome } from './simulation-summary';
 import { networkIdentity } from '../domain/network-registry';
+import { plannedSwapRequests } from '../domain/public-testnet-swap';
 import { realFundsTemplate } from '../domain/network-scope';
 import { TokenAmountText } from './token-amount-text';
 import { ExecutionResultSummary } from './execution-result-summary';
@@ -140,6 +141,8 @@ export function SigningSurface(props: SigningSurfaceProps) {
   const floFiFees = simulation.fees.filter(line => /FloFi/i.test(line.label));
   const otherFees = simulation.fees.filter(line => !networkFees.includes(line) && !floFiFees.includes(line));
   const otherLimits = limits.filter(line => line !== slippage);
+  // MASTER-003 P06/P07: how many wallet requests the Review of a swap bound (an approval and its swap are two).
+  const confirmations = source.kind === 'public' ? plannedSwapRequests(source.state.run)?.length : undefined;
   // The status pill: what is happening now, in the state colours (awaiting the owner, in progress, done, needs attention, failed). A finished
   // run reads its colour from the recorded result (execution-result.ts), never a tone the result does not have: "Execution failed" (as the
   // Dashboard maps it, run-mapping.ts) is the error colour; completed, or completed with attention, partial, not submitted and refunded keep
@@ -176,6 +179,7 @@ export function SigningSurface(props: SigningSurfaceProps) {
           {slippage && <div><dt>{tr('Max slippage')}</dt><dd><LineValue line={slippage} rounding={limitRounding(slippage.label)}/></dd></div>}
           {networkFees.map((line, index) => <div key={`network-fee-${index}`}><dt>{tr(line.label)}</dt><dd><LineValue line={line} rounding="nearest"/></dd></div>)}
           {floFiFees.map((line, index) => <div key={`flofi-fee-${index}`}><dt>{tr(line.label)}</dt><dd><LineValue line={line} rounding="nearest"/></dd></div>)}
+          {!live && confirmations !== undefined && <div><dt>{tr('Expected wallet confirmations')}</dt><dd>{confirmations}</dd></div>}
           {!live && seconds !== null && authorization.key && <div><dt>{tr('Valid for')}</dt><dd>{seconds > 0 ? tr('{0}s', String(seconds)) : tr('Expired')}</dd></div>}
         </dl>
         {realFundsTemplate(requiredNetwork?.chain) && <p className="signing-real-funds">{tr(...realFundsTemplate(requiredNetwork?.chain)!)}</p>}

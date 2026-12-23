@@ -32,7 +32,7 @@ import { composerActions, composerSummary } from './composer-presentation';
 import { liquidityPositionActionLabel, liquidityPositionOperationPhrase, percentOfBps } from './liquidity-position-summary';
 import { REVIEW_EXPIRED_REFRESH } from './execution-result';
 import { boundRecipientOwned } from './destination-wallet';
-import { quoteDecimals } from './public-testnet-swap';
+import { feeCoversApprovalOnly, quoteDecimals, reviewedSwapRequest } from './public-testnet-swap';
 import { resolveNetworkAsset } from './asset-catalogs';
 import { flofiFeeAmount, reviewedFeeRate, type FloFiFeeRateBps } from '../server/universal-router/fee-obligation.ts';
 import { floFiWalletMessage } from '../wallet/flofi-signing';
@@ -170,6 +170,13 @@ export const simulationProvider = (id: string) => providerNames[id] ?? null;
 /** Only known error meanings reach the primary UI; never echo provider responses or validation paths. */
 /** Why a bridge was re-quoted in place, said once: the original refusal's reason, then what the owner does now. */
 export function requotedMessage(code: string): string {
+  // MASTER-003 P06: a swap whose approval is already on chain: only the swap itself was not sent, so the reason is the one the chat gives for the next request.
+  if (code === 'QUOTE_EXPIRED_REVIEW_REQUIRED') return 'The reviewed quote expired before the next request could start.';
+  if (code === 'QUOTE_CHANGED_REVIEW_REQUIRED') return 'The quote moved outside the bounds of your Review.';
+  if (code === 'OWNER_STATE_CHANGED_REVIEW_REQUIRED') return 'Your wallet’s on-chain state or the network fee changed since the Review (for example its next transaction number, allowance or the fee ceiling).';
+  // The swap only has to wait, and its Review stands.
+  if (code === 'APPROVAL_NOT_RECONCILED') return simulationError(code);
+  if (code === 'EXECUTION_BUSY') return 'Another request for this workflow is still in progress.';
   // BUILD-FLOFI-LIQUIDITY-EXECUTION-UX-FIX-001 (EXEC-01): a Uniswap liquidity run refreshed in place (no quote: the pool and its Review).
   if (/^UNISWAP_/.test(code)) return /REVIEW_EXPIRED/.test(code)
     ? 'Your Review expired before FloFi asked your wallet, so nothing was sent. FloFi refreshed the simulation and Review of the same position; anything already confirmed is kept and not repeated. Check it and authorize again to continue.'
@@ -782,24 +789,36 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       // budget is what leaves the wallet (and what the approval covers), the swap spends the operation amount shown as its input above.
       if (s && q.platformFee) s.details.push({ label: 'Budget', value: simulationAmount((BigInt(q.amountIn) + BigInt(q.platformFee.amount)).toString(), din, q.inputSymbol) ?? '—',
         amount: 'up' }, { label: 'Operation amount', value: simulationAmount(q.amountIn, din, q.inputSymbol) ?? '—', amount: 'down' });
-      if (s && q.native === 'OUTPUT' && q.inputSymbol === 'USDC' && !q.conversion && q.ownerReview?.step !== 'swap') s.poolQuoteOnly = true;
+      // P05: a quote that measured the exact swap (alone, or right after its approval) is more than the pool's price.
+      const approvalOnly = feeCoversApprovalOnly(q), measured = !approvalOnly && Boolean(q.ownerReview || q.networkFee), owned = reviewedSwapRequest(r);
+      if (s && q.native === 'OUTPUT' && q.inputSymbol === 'USDC' && !q.conversion && !measured) s.poolQuoteOnly = true;
       // Explicit conversions and spending native ETH have distinct funding or approval requirements.
       if (q.conversion) warn('info', q.conversion === 'WRAP' ? 'Wrap through WETH9: exactly 1:1, no pool, no price impact and no slippage. Your wallet sends the ETH with the request; the network fee is paid separately from the same ETH balance.'
         : 'Unwrap through WETH9: exactly 1:1, no pool, no price impact and no slippage. WETH9 pays you native ETH; the network fee is paid separately.');
       else if (q.native === 'INPUT') warn('info', 'This swap spends native ETH: your wallet sends it with the request (no token approval). The network fee is paid separately from the same ETH balance.');
       // BUILD-FLOFI-BRIDGE-LIVE-FIX-003: the pool fee is part of the quoted price (never paid again); the owner-bound gas budget is a ceiling for
-      // the next wallet request only.
+      // the wallet requests the Review binds only.
       if (Number.isSafeInteger(q.fee) && q.fee > 0) view.fees.push({ label: 'Pool fee', value: `${(q.fee / 10_000).toFixed(2)}%`, note: 'Uniswap v3 fee tier, already reflected in the quoted output.', treatment: 'INCLUDED' });
-      if (q.ownerReview) fee('Maximum network fee', q.ownerReview.feeBudgetWei, 18, 'ETH', q.ownerReview.step === 'approval'
+      // MASTER-003 P06: a Review that also bound the swap after the approval states what both wallet requests can cost together; after the approval, the swap's own.
+      if (owned) fee('Maximum network fee', owned.next ? (BigInt(owned.feeBudgetWei) + BigInt(owned.next.feeBudgetWei)).toString() : owned.feeBudgetWei, 18, 'ETH', owned.next
+        ? 'Covers the token approval and the swap. Fee ceiling, not an additional charge.' : owned.step === 'approval'
         ? 'Ceiling for the token approval request; the swap\'s own network fee is checked after the approval confirms.' : 'Ceiling for this wallet request, separate from the swap output.', 'CEILING');
       // ADR-0010: a quote made for the owner on Robinhood Chain knows the native path's worst-case fee, and says before anything is signed when the
       // wallet's ETH does not cover it and why paying it in tokens is not available.
       else if (q.gas?.native.worstCaseWei) fee('Maximum network fee', q.gas.native.worstCaseWei, 18, 'ETH', 'Paid in ETH by your wallet, separate from the swap output.', 'CEILING');
+      // MASTER-003 P05: on Base, what this Review's wallet requests are estimated to cost and the most they can: the gas limits and fees the wallet is asked for,
+      // plus the bound of the L1 data fee. What is actually paid is read from each receipt.
+      else if (q.networkFee) {
+        fee('Estimated network fee', q.networkFee.estimatedWei, 18, 'ETH', undefined, 'ADDITIONAL');
+        fee('Maximum network fee', q.networkFee.maximumWei, 18, 'ETH', approvalOnly ? 'Ceiling for the token approval request.' : q.networkFee.requests.length > 1
+          ? 'Covers the token approval and the swap. Fee ceiling, not an additional charge.' : 'Fee ceiling, not an additional charge.', 'CEILING');
+        if (approvalOnly) warn('attention', 'The network fee shown covers only the token approval. The swap\'s own fee is not available yet; your wallet shows it before you confirm the swap.');
+      }
       if (q.gas?.nativeShort) {
         warn('attention', 'This wallet does not have enough ETH for the network fee of this swap. Add ETH on this network before you authorize.');
         for (const reason of q.gas.unavailable) warn('attention', gaslessUnavailableReason(reason.code));
       }
-      if (!q.ownerReview && !q.gas) warn('attention', 'This is a pool quote. Network fees and exact transaction simulation are not available yet.');
+      if (!q.ownerReview && !q.gas && !q.networkFee) warn('attention', 'This is a pool quote. Network fees and exact transaction simulation are not available yet.');
       break;
     }
     case 'solana-swap': {

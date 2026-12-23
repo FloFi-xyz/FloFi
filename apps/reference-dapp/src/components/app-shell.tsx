@@ -87,7 +87,7 @@ import { OperationSummary } from './operation-summary';
 import type { FooterStatus } from '../domain/approved-ux';
 import type { CanvasAction } from '../domain/canvas-lifecycle';
 import { ownerBoundSwapReview, swapProfile } from '../domain/public-testnet-swap';
-import { projectCanvasAction } from '../domain/canvas-lifecycle';
+import { projectCanvasAction, renewsAfterApproval } from '../domain/canvas-lifecycle';
 import { editorRunReadiness } from '../domain/editor-run';
 import { revalidatePortfolio } from '../appv2/portfolio-store';
 import { useExecutionLifecycle } from '../state/execution-lifecycle';
@@ -931,17 +931,19 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // (Arbitrum One, Ethereum) a swap's Review binds the exact approval transaction, so once THIS run's own approval reconciled the swap needs its own
   // fresh, read-only Review. FloFi prepares it at once — exactly as the chat already does — instead of sending the owner back to "Simulate"; the
   // Canvas action then reads "Authorize in wallet" for the swap (one click, the wallet's own confirmation). Nothing is signed or sent by it.
+  // MASTER-003 P06: not while the accepted Review also bound that exact swap and still stands: "Continue to swap" is then the owner's one click, also after a
+  // click that could not start. Once it ran out or something it bound changed, the fresh Review comes as before.
   const continuation = executionContinuation({ progress: executionProgress });
   const ownerBoundContinuation = Boolean(continuation?.approval && simulationSource.kind === 'public'
     && (simulationSource.state as { run?: { quote?: { ownerReview?: unknown } } | null }).run?.quote?.ownerReview);
-  const requotedContinuation = useRef<string | null>(null);
+  const requotedContinuation = useRef<string | null>(null), renews = renewsAfterApproval(canvasAction, publicTestnet);
   useEffect(() => {
     if (!continuation || !ownerBoundContinuation || requotedContinuation.current === continuation.key) return;
-    // "Continue to swap" under the approval's Review can never start an owner-bound swap (its begin is refused): the fresh Review comes first.
-    if (!['continue', 'simulate'].includes(canvasAction.kind) || canvasAction.disabled || simulationSource.state.busy) return;
+    // "Continue to swap" under a Review of the approval alone can never start an owner-bound swap (its begin is refused): the fresh Review comes first.
+    if (!renews || simulationSource.state.busy) return;
     requotedContinuation.current = continuation.key;
     void simulateAgain();
-  }, [continuation?.key, ownerBoundContinuation, canvasAction.kind, canvasAction.disabled, simulationSource.state.busy]);
+  }, [continuation?.key, ownerBoundContinuation, renews, simulationSource.state.busy]);
   // A proposal opened from a chat, MCP client or channel prepares its own fresh, read-only simulation as soon as it is loaded for that signer:
   // once per workflow revision and signer, never during or after a recorded run of this workflow, never retried automatically, and nothing is
   // accepted or signed. BUILD-CHAT-E2E-001: the final run of another workflow (the previous step of a multi-step run) does not count.

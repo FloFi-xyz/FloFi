@@ -8,7 +8,7 @@ import { publicBegin, publicBeginGasless, publicObserve, publicPrepare, publicRe
 import { gaslessRequestMatches, signGaslessTypedData } from '../wallet/zeroex-gasless-signing';
 import type { EvmProvider } from '../wallet/evm-discovery';
 import type { PublicRun } from '../server/public-testnet-service';
-import { swapWalletRequestMatches, ownerBoundSwapReview, swapProfile } from '../domain/public-testnet-swap';
+import { swapWalletRequestMatches, ownerBoundSwapReview, reviewContinuesToSwap, swapProfile } from '../domain/public-testnet-swap';
 import { injected, useBuild009Wallet } from './build009-wallet-store';
 import { useWorkflow } from './workflow-store';
 import { watchWalletResponse } from './wallet-request-lifecycle';
@@ -43,11 +43,13 @@ const gaslessSettled = (run: PublicRun) => Boolean(run.divergence || run.outcome
  * BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): whether following the run's latest request can stop. A swap whose receipt confirmed is not finished: FloFi
  * still records what it spent and received (until then an owner-bound network's card reads "in progress"). The follow used to stop there, and was never
  * resumed after a reload, so a swap the worker then reconciled, and Telegram reported, stayed as it was on the page. A confirmed approval does end its own
- * follow: the swap after it is a separate wallet request the owner starts.
+ * follow: the swap after it is a separate wallet request the owner starts. MASTER-003 P06: where the Review binds the owner's requests, only once that approval was
+ * read back on chain too, because the swap waits for it.
  */
 export const publicFollowSettled = (run: PublicRun): boolean => {
   const last = run.attempts.at(-1);
-  return gaslessSettled(run) && (Boolean(run.divergence || run.outcome) || !last || !(['HASH', 'PENDING'].includes(last.state) || last.step === 'swap' && last.state === 'CONFIRMED'));
+  return gaslessSettled(run) && (Boolean(run.divergence || run.outcome) || !last || !(['HASH', 'PENDING'].includes(last.state) ||
+    last.state === 'CONFIRMED' && (last.step === 'swap' || Boolean(run.quote.ownerReview) && last.nativeAfter === null)));
 };
 /**
  * Whether the durable record can still change without a new wallet request: the worker keeps observing the submitted ones (`swapNeedsObservation` in
@@ -91,6 +93,12 @@ type Store = { readonly available: boolean;
   readonly retired: boolean; readonly busy: string | null; readonly signing: boolean; readonly error: string | null;
   /** BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: a submitted swap is being followed by itself (read-only); no manual check is offered meanwhile. */
   readonly following?: boolean;
+  /**
+   * MASTER-003 P06: why the swap of the run shown did not start under the Review accepted for its approval, which covered both. It has a new Review of its own, because
+   * that one expired or something it bound changed; or it only has to wait and that one stands. Nothing was asked of the wallet. No error is kept for it (an error would
+   * block the Review).
+   */
+  readonly requoted?: { readonly code: string; readonly runId: string } | null;
   simulate(): void; review(): void; execute(): void; observe(): void; switchNetwork(): void };
 const Context = createContext<Store | null>(null);
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; code: string }): T {
@@ -186,6 +194,7 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
   const [recoveryOnly, setRecoveryOnly] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [signingAttempt, setSigningAttempt] = useState<string | null>(null);
+  const [requoted, setRequoted] = useState<Store['requoted']>(null);
   /** BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: the run whose submitted swap is being followed by itself (read-only), if any. */
   const [followingRun, setFollowingRun] = useState<string | null>(null);
   const tracked = <T,>(id: string, follow: Promise<T>): Promise<T> => { setFollowingRun(id); return follow.finally(() => setFollowingRun(current => current === id ? null : current)); };
@@ -272,7 +281,8 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
     if (profile && ownerBoundSwapReview(profile) && !owner) throw new Error('WALLET_NOT_CONNECTED');
     // BUILD-FLOFI-GAS-ABSTRACTION-MULTICHAIN-003: on Robinhood Chain a connected wallet lets the quote decide how the network fee is paid
     // (its ETH first; 0x Gasless only when ETH is short). Read silently; without a wallet the quote is made as before.
-    const gasOwner = profile?.kind === 'CATALOG' && profile.chainId === 4663 && !ownerBoundSwapReview(profile) ? await wallet.session() : null;
+    // MASTER-003 P05: on Base it lets the quote bind what its wallet requests cost in network fee.
+    const gasOwner = profile?.kind === 'CATALOG' && [4663, 8453].includes(profile.chainId) && !ownerBoundSwapReview(profile) ? await wallet.session() : null;
     if (owner && profile?.kind !== 'CATALOG' && owner.chainId !== profile?.chainHex) throw new Error('WRONG_WALLET_CHAIN');
     if (resumeApproval && run?.quote.ownerReview && owner?.account !== run.quote.ownerReview.account) throw new Error('OWNER_REVIEW_MISMATCH');
     // P0 hotfix (execution continuity): a confirmed approval is shown as confirmed as soon as its receipt is; on an owner-bound network the swap's
@@ -283,6 +293,8 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
       if (observed.attempts.at(-1)?.nativeAfter === null) throw new Error('APPROVAL_NOT_RECONCILED');
     }
     if (workflowRef.current !== workflow) return;
+    // MASTER-003 P06: the Review accepted for the approval was the swap's too and ran out (or left FloFi Wallet too little time to confirm): the new one says so.
+    const lapsed = resumeApproval && reviewContinuesToSwap(run) && (Date.now() >= Date.parse(run!.quote.expiresAt) || error === 'FLOFI_WALLET_REVIEW_EXPIRING');
     const result = resumeApproval ? await publicRefresh(run!.quote.executionId) :
       await publicPrepare(workflow as unknown as SemanticWorkflow, owner?.account ?? gasOwner?.account);
     if (workflowRef.current !== workflow) return;
@@ -290,10 +302,12 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
     localStorage.setItem(KEY, prepared.quote.executionId); markTab(prepared.quote.executionId);
     journey.mark('review_ready'); journeyRef.current = journey;
     setSource(workflow as unknown as SemanticWorkflow); setRecoveryOnly(false); setRun(prepared);
-  }), [guarded, available, run, recoveryOnly, source, authoredChain, wallet]);
+    setRequoted(lapsed ? { code: 'QUOTE_EXPIRED_REVIEW_REQUIRED', runId: prepared.quote.executionId } : null);
+  }), [guarded, available, run, recoveryOnly, source, authoredChain, wallet, error]);
   const review = useCallback(() => guarded('Reviewing swap', async () => {
     if (!run || retired) throw new Error('REVIEW_REQUIRED');
     setRun(unwrap(await publicReview(run.quote.executionId, run.quote.manifestHash)));
+    setRequoted(null);
   }), [guarded, run, retired]);
   const observe = useCallback(() => guarded('Checking transaction', async () => {
     if (!run) throw new Error('EXECUTION_NOT_FOUND');
@@ -393,8 +407,17 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
     if (!begun.ok) {
       const current = await publicStatus(run.quote.executionId);
       if (current.ok) setRun(current.value);
+      // MASTER-003 P06: the Review accepted for both requests no longer covers the swap, and the server already bound the swap's own: that one is shown, with why.
+      if (current.ok && reviewContinuesToSwap(run) && !current.value.reviewedManifestHash && current.value.quote.manifestHash !== run.quote.manifestHash) {
+        setRequoted({ code: begun.code, runId: run.quote.executionId }); return;
+      }
+      // The server only asked to wait (a node behind the approval's block, the run in use for a moment): that Review stands, and "Continue to swap" with it.
+      if (current.ok && ['APPROVAL_NOT_RECONCILED', 'EXECUTION_BUSY'].includes(begun.code) && reviewContinuesToSwap(current.value) && current.value.quote.manifestHash === run.quote.manifestHash) {
+        setRequoted({ code: begun.code, runId: run.quote.executionId }); return;
+      }
       throw new Error(begun.code);
     }
+    setRequoted(null);
     const { attempt, tx } = begun.value;
     const journey = journeyRef.current ?? createJourney({ operation: 'swap', network: `eip155:${run.quote.chainId}`, provider: 'Uniswap V3' });
     journeyRef.current = null;
@@ -488,6 +511,6 @@ export function PublicTestnetProvider({ children }: { children: ReactNode }) {
     accept: ({ run: value }) => { setRun(value); if (!publicSyncDue(value)) setError(null); } });
   const signing = Boolean(signingAttempt && (run?.attempts.some(attempt => attempt.attemptId === signingAttempt) || run?.gasless?.some(attempt => attempt.attemptId === signingAttempt)));
   return <Context.Provider value={{ available, catalogAvailable, chainAvailable, availabilityKnown: availability.known, run, recoveryOnly, retired, busy, signing, error, following: Boolean(followingRun && followingRun === run?.quote.executionId),
-    simulate, review, execute, observe, switchNetwork }}>{children}</Context.Provider>;
+    requoted: requoted && requoted.runId === run?.quote.executionId ? requoted : null, simulate, review, execute, observe, switchNetwork }}>{children}</Context.Provider>;
 }
 export function usePublicTestnet(): Store { const value = useContext(Context); if (!value) throw new Error('PUBLIC_TESTNET_PROVIDER_MISSING'); return value; }

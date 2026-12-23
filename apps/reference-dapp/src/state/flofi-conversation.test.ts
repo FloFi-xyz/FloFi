@@ -946,6 +946,95 @@ describe('BUILD-FLOFI-E2E-RELIABILITY-001 continuation after a landed approval',
     reviewedPatch = { ...requoted('25000000000000000', '24875000000000000'), progress: approvalLanded as unknown as ConversationBridge['progress'] }; lifecycle(reviewedPatch); render(); await flush(); chat = render();
     expect(last(chat).question).toBe('Accept this updated quote and continue to your wallet for this request?');
   });
+  /** MASTER-003 P06: the owner-bound run whose approval's Review also bound the swap (`next`), as the store shows it. */
+  const digest = '0x' + 'a'.repeat(64), next = { feeBudgetWei: '1', transaction: { nonce: '0x1' } };
+  const bound = (patch: Record<string, unknown> = {}, state: Record<string, unknown> = {}) => {
+    withRun({ reviewedManifestHash: digest, attempts: [{ step: 'approval', state: 'CONFIRMED', account: reviewOwner, nativeAfter: '1', manifestHash: digest }], ...patch,
+      quote: { ...(reviewed().source.state as unknown as { run: { quote: object } }).run.quote, manifestHash: digest, ownerReview: { account: reviewOwner, step: 'approval', feeBudgetWei: '1', next }, ...patch.quote as object } });
+    reviewedPatch = { ...reviewedPatch, source: { ...reviewedPatch.source!, state: { ...reviewedPatch.source!.state, ...state } } as SimulationSource };
+  };
+  const shown = async (canContinue: boolean) => {
+    lifecycle(reviewedPatch); bridge = { ...bridge, controls: { ...bridge.controls, canContinue } as ConversationBridge['controls'] };
+    render(); await flush(); render(); await flush(); return render();
+  };
+  /** The swap's own new Review, as the store shows it after it renewed the accepted one: not accepted yet, and why it was renewed. */
+  const renewed = (code: string) => {
+    reviewedPatch = { ...reviewedPatch, authorization: { ...reviewed().authorization, key: 'renewed' } };
+    bound({ reviewedManifestHash: null, quote: { manifestHash: '0x' + 'b'.repeat(64), ownerReview: { account: reviewOwner, step: 'swap', feeBudgetWei: '1' } } }, { busy: null, requoted: { code, runId: 'bas-1' } });
+  };
+  /** Reviewed once, the approval confirmed under it and the swap still covered: the chat asks to continue. Answers how often it was simulated. */
+  const continuing = async () => {
+    await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps'); await say('Review workflow');
+    reviewedPatch = reviewed(); lifecycle(reviewedPatch); render();
+    await say('Yes, I confirm'); await say('Yes, execute');
+    controls.authorizing = false; controls.request = vi.fn(() => { (controls as Record<string, unknown>).requesting = true; });
+    const simulated = simulate.mock.calls.length;
+    reviewedPatch = { ...reviewedPatch, authorization: { ...reviewedPatch.authorization!, accepted: true }, progress: approvalLanded as unknown as ConversationBridge['progress'] }; bound();
+    expect((await shown(true)).question).toBe('CONFIRM_CONTINUE');
+    return simulated;
+  };
+  const times = (chat: ReturnType<typeof render>, text: RegExp) => chat.messages.filter(message => text.test(message.text) || text.test(message.question ?? '')).length;
+  const EXPIRED = /The reviewed quote expired before the next request could start\./, FRESH = /^Here is the fresh quote for Swap/, ACCEPT = /^Accept this updated quote and continue to your wallet for this request\?$/;
+  it('MASTER-003 P06: a Review that also bound the swap continues with one question and no second Review; renewed in place, it says why and asks once', async () => {
+    const simulated = await continuing(); let chat = render();
+    expect(chat.question).toBe('CONFIRM_CONTINUE'); expect(last(chat).options).toEqual(['Continue', 'Not now']); expect(last(chat).text).toMatch(/Swap has not been sent yet and needs its own confirmation in your wallet\. Continue to your wallet\?$/);
+    expect(simulate).toHaveBeenCalledTimes(simulated); expect(controls.request).not.toHaveBeenCalled();
+    // "Not now", then back to it while the Review still stands: nothing is replaced, the same question comes back.
+    const standing = () => { bridge = { ...bridge, controls: { ...bridge.controls, canContinue: true } as ConversationBridge['controls'] }; };
+    await say('Not now'); standing(); render(); await flush(); expect(render().question).toBeNull();
+    await say('Review workflow'); standing(); render(); await flush(); chat = render();
+    expect(chat.question).toBe('CONFIRM_CONTINUE'); expect(simulate).toHaveBeenCalledTimes(simulated); expect(controls.request).not.toHaveBeenCalled();
+    await say('Continue'); expect(controls.request).toHaveBeenCalledExactlyOnceWith(true);
+    // The server found the price moved and bound the swap's own Review: it is presented with the reason, never simulated again, and nothing starts without its answer.
+    render(); await flush(); (controls as Record<string, unknown>).requesting = false;
+    renewed('QUOTE_CHANGED_REVIEW_REQUIRED'); chat = await shown(false);
+    expect(chat.messages.some(message => message.text === 'Your earlier confirmed request stays in place. The quote moved outside the bounds of your Review.')).toBe(true);
+    expect(chat.question).toBe('CONFIRM_CONTINUE_REVIEW'); expect(simulate).toHaveBeenCalledTimes(simulated); expect(controls.request).toHaveBeenCalledTimes(1);
+  });
+  it('MASTER-003 P06: a shared Review that runs out before the answer is re-quoted by the chat: the reason, the new Review and its question once each', async () => {
+    const simulated = await continuing();
+    vi.setSystemTime(reviewNow + 200_000); await shown(false);
+    expect(simulate).toHaveBeenCalledTimes(simulated + 1);
+    vi.setSystemTime(reviewNow); renewed('QUOTE_EXPIRED_REVIEW_REQUIRED'); let chat = await shown(false);
+    expect([times(chat, EXPIRED), times(chat, FRESH), times(chat, ACCEPT), chat.question]).toEqual([1, 1, 1, 'CONFIRM_CONTINUE_REVIEW']);
+    // Nor after it is answered.
+    await say('Not now'); chat = await shown(false);
+    expect([times(chat, EXPIRED), times(chat, FRESH), chat.question]).toEqual([1, 1, null]);
+    expect(simulate).toHaveBeenCalledTimes(simulated + 1); expect(controls.request).not.toHaveBeenCalled();
+  });
+  it('MASTER-003 P06: a shared Review the workspace renewed first is said and asked once by the chat, without a second simulation', async () => {
+    const simulated = await continuing();
+    // It ran out while the workspace was already reading the new one.
+    vi.setSystemTime(reviewNow + 200_000); bound({}, { busy: 'Reading Arbitrum One' }); await shown(false);
+    vi.setSystemTime(reviewNow); renewed('QUOTE_EXPIRED_REVIEW_REQUIRED'); const chat = await shown(false);
+    expect([times(chat, EXPIRED), times(chat, FRESH), times(chat, ACCEPT), chat.question]).toEqual([1, 1, 1, 'CONFIRM_CONTINUE_REVIEW']);
+    expect(simulate).toHaveBeenCalledTimes(simulated);
+  });
+  it('MASTER-003 P06: after "Not now", a Review the workspace renews by itself is never asked about; the owner can still come back to it', async () => {
+    const simulated = await continuing();
+    await say('Not now'); const said = (await shown(true)).messages.length;
+    vi.setSystemTime(reviewNow + 200_000); await shown(false);
+    vi.setSystemTime(reviewNow); renewed('QUOTE_EXPIRED_REVIEW_REQUIRED'); let chat = await shown(false);
+    expect([chat.messages.length, chat.question]).toEqual([said, null]);
+    expect(simulate).toHaveBeenCalledTimes(simulated);
+    await say('Review workflow'); chat = await shown(false);
+    expect([times(chat, FRESH), times(chat, ACCEPT), chat.question]).toEqual([1, 1, 'CONFIRM_CONTINUE_REVIEW']);
+    expect(simulate).toHaveBeenCalledTimes(simulated); expect(controls.request).not.toHaveBeenCalled();
+  });
+  it('MASTER-003 P06: a swap the server only asked to wait for keeps its Review: the reason once, then the same Continue, never another Review', async () => {
+    const simulated = await continuing(), WAIT = /^Your earlier confirmed request stays in place\. The approval is confirmed\. FloFi is still reading its allowance/, VALID = /quote is still valid/;
+    const refused = async () => { (controls as Record<string, unknown>).requesting = false; bound({}, { requoted: { code: 'APPROVAL_NOT_RECONCILED', runId: 'bas-1' } }); return shown(true); };
+    for (const n of [1, 2]) {
+      const said = render().messages.length; await say('Continue'); render(); await flush(); const chat = await refused();
+      // The owner's answer, that the wallet request is prepared, why it did not start, and the question again.
+      expect([times(chat, WAIT), times(chat, FRESH), times(chat, VALID), chat.messages.length - said, chat.question]).toEqual([n, 0, 0, 4, 'CONFIRM_CONTINUE']);
+      expect(last(chat).options).toEqual(['Continue', 'Not now']); expect(controls.request).toHaveBeenCalledTimes(n);
+    }
+    // The same click made on the Canvas while the question is open: the reason once, and that question stays.
+    const said = render().messages.length, chat = await refused();
+    expect([times(chat, WAIT), times(chat, VALID), chat.messages.length - said, chat.question]).toEqual([3, 0, 1, 'CONFIRM_CONTINUE']);
+    expect(simulate).toHaveBeenCalledTimes(simulated); expect(controls.request).toHaveBeenCalledTimes(2);
+  });
   it('an open Continue whose quote expires is retired; a continuation started here is re-quoted once, saying the quote expired', async () => {
     let chat = await executedWithLandedApproval(true);
     expect(chat.question).toBe('CONFIRM_CONTINUE');

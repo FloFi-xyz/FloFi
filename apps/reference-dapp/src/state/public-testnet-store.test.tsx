@@ -73,6 +73,20 @@ describe('public swap durable recovery and explicit fresh Review', () => {
     expect(publicPrepare).toHaveBeenCalledExactlyOnceWith(composed.workflow, '0x1111111111111111111111111111111111111111');
     expect(publicBegin).not.toHaveBeenCalled(); expect(publicReport).not.toHaveBeenCalled();
   });
+  // MASTER-003 P05: the network fee of a swap on Base is read for the wallet that pays it.
+  it.each([['the connected wallet', { account: '0x1111111111111111111111111111111111111111', chainId: '0x1' }], ['no wallet', null]])('prepares a swap on Base for %s, silently and without a signature', async (_name, session) => {
+    const composed = composeStrategy({ action: 'swap', network: 'base', inputAsset: 'USDC', outputAsset: 'WETH', amount: '10' });
+    if (!composed.ok) throw Error(composed.code);
+    const workflow = composed.workflow as PublicRun['workflow'];
+    f.workflow = workflow as Workflow;
+    vi.mocked(publicStatus).mockResolvedValue({ ok: false, code: 'EXECUTION_NOT_FOUND' });
+    vi.mocked(publicSwapAvailability).mockResolvedValue({ testnet: true, catalogs: { 'eip155:8453': true } });
+    f.session.mockResolvedValue(session);
+    vi.mocked(publicPrepare).mockResolvedValue({ ok: true, value: { ...run, workflow, quote: { ...run.quote, chainId: 8453 } } });
+    read(); await settle(); store.simulate(); await settle();
+    expect(publicPrepare).toHaveBeenCalledExactlyOnceWith(composed.workflow, session?.account);
+    expect(store.error).toBeNull(); expect(publicBegin).not.toHaveBeenCalled();
+  });
   it('deduplicates concurrent simulation clicks and does not adopt a superseded response', async () => {
     const composed = composeStrategy({ action: 'swap', network: 'arbitrum-one', inputAsset: 'USDC', outputAsset: 'WETH', amount: '10' });
     if (!composed.ok) throw Error(composed.code);

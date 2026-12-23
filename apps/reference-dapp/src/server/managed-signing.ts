@@ -29,6 +29,7 @@ import { plannedSteps } from '../user-funded/planned.ts';
 import { assertSolanaBatchArtifact, isSolanaBatchPrepared, type SolanaGroupTx } from '../user-funded/groups.ts';
 import { assertSolanaStepArtifact, isSolanaStepPrepared } from '../user-funded/solana-step.ts';
 import type { ManagedEvmTransaction } from './managed-evm-transaction.ts';
+import { reviewedSwapRequest, sameSwapRequest } from '../domain/public-testnet-swap.ts';
 import { isSigningFlow, isWalletBatchFlow, OPERATION_REVOKE_GAS, parseSignedAuthorization, SIGNING_FLOWS, type SigningContext, type SigningFlow, type SigningSummary } from '../wallet/flofi-signing.ts';
 import type { WalletEcosystem } from '../wallet/wallet-registry.ts';
 import type { JupiterRecord } from './jupiter-service.ts';
@@ -267,7 +268,10 @@ async function solanaMatch(flow: SigningFlow, runId: string, owner: string, revi
     chain: 'solana:mainnet', realFunds: true, action, owner, lines: summaryLines, expiresAt: new Date(expires).toISOString() } } };
 }
 
-/** The request's fields against the attempt's: every bound field equal; provider-filled nonce and fees checked against the chain now. */
+/**
+ * The request's fields against the attempt's: every bound field equal; provider-filled nonce and fees checked against the chain now. `filled`: the fees are
+ * FloFi Wallet's own (MASTER-003 P05: a Base Review that showed its network fee fixes them and leaves only the nonce to the wallet).
+ */
 async function evmFields(request: ManagedSigningRequest, bound: { from: string; to: string; value: string; data: string; chainId: number; gas: string;
   nonce?: string | undefined; maxFeePerGas?: string | undefined; maxPriorityFeePerGas?: string | undefined; authorization?: erc4337.Eip7702Authorization | undefined }, deps: ManagedSigningDeps): Promise<{ ok: true; tx: ManagedEvmTransaction; filled: boolean } | { ok: false; code: string }> {
   if (request.ecosystem !== 'evm') return { ok: false, code: NO_MATCH };
@@ -280,7 +284,7 @@ async function evmFields(request: ManagedSigningRequest, bound: { from: string; 
     || tx.chainId !== BigInt(bound.chainId) || tx.gas !== big(bound.gas) || tx.gas <= 0n || tx.maxPriorityFeePerGas > tx.maxFeePerGas) return { ok: false, code: NO_MATCH };
   if ((bound.nonce !== undefined && (nonce === null || tx.nonce !== nonce)) || (bound.maxFeePerGas !== undefined && (maxFee === null || tx.maxFeePerGas !== maxFee))
     || (bound.maxPriorityFeePerGas !== undefined && (priority === null || tx.maxPriorityFeePerGas !== priority))) return { ok: false, code: NO_MATCH };
-  if (deps.filledBoundedAtSigning) return { ok: true, tx, filled: bound.nonce === undefined || bound.maxFeePerGas === undefined };
+  if (deps.filledBoundedAtSigning) return { ok: true, tx, filled: bound.maxFeePerGas === undefined };
   // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: the pending-nonce and fee reads are independent network reads: asked together, judged in the same order.
   const needsNonce = bound.nonce === undefined, needsFees = bound.maxFeePerGas === undefined || bound.maxPriorityFeePerGas === undefined;
   if ((needsNonce && !deps.pendingNonce) || (needsFees && !deps.fees)) return { ok: false, code: 'FLOFI_WALLET_NETWORK_READ_FAILED' };
@@ -297,7 +301,7 @@ async function evmFields(request: ManagedSigningRequest, bound: { from: string; 
     if (tx.maxFeePerGas > suggested.maxFeePerGas * FILLED_FEE_BOUND || tx.maxPriorityFeePerGas > suggested.maxPriorityFeePerGas * FILLED_FEE_BOUND + 1n)
       return { ok: false, code: 'FLOFI_WALLET_FEE_TOO_HIGH' };
   }
-  return { ok: true, tx, filled: bound.nonce === undefined || bound.maxFeePerGas === undefined };
+  return { ok: true, tx, filled: bound.maxFeePerGas === undefined };
 }
 async function evmTransfer(flow: SigningFlow, runId: string, run: TransferRecord, request: ManagedSigningRequest, deps: ManagedSigningDeps, now: number): Promise<ManagedSigningResult> {
   const network = evmNetworkOf(flow), review = run.review, attempt = run.attempt;
@@ -332,6 +336,10 @@ async function evmSwap(flow: SigningFlow, runId: string, run: PublicRun, request
     || attempt.manifestHash !== q.manifestHash || attempt.environment !== 'MAINNET' || attempt.chainId !== network.chainId) return refuse(NO_MATCH);
   const owner = attempt.account.toLowerCase(), t = attempt.tx;
   if (!ADDRESS.test(owner) || t.from.toLowerCase() !== owner || (q.ownerReview && q.ownerReview.account.toLowerCase() !== owner)) return refuse(NO_MATCH);
+  // MASTER-003 P06: on an owner-bound network the attempt must be, in every field, the request its accepted Review authorizes now: its own, or the swap the Review of
+  // an approval bound right after it, once that approval, made under this same Review, confirmed and was read back on chain.
+  const reviewed = q.ownerReview && reviewedSwapRequest(run);
+  if (reviewed && (reviewed.step !== attempt.step || !reviewed.transaction || !sameSwapRequest(reviewed.transaction, t))) return refuse(NO_MATCH);
   const fields = await evmFields(request, { ...t, chainId: network.chainId }, deps);
   if (!fields.ok) return refuse(fields.code);
   if (!await deps.managed('evm', owner)) return refuse(NO_MATCH);

@@ -18,6 +18,7 @@ import { CopyValue } from './copy-value';
 import type { Workflow } from '../domain/initial-workflow';
 import { projectSimulation, REVIEW_COST_AND_RISK_DETAILS, REVIEW_NEW_POSITION_FACTS, REVIEW_STEP_FACTS, simulationStatusPresentation, type SimulationSource } from '../domain/simulation-presentation';
 import { projectReview, type ReviewAuthorization, type ReviewWallet } from '../domain/review-presentation';
+import { feeCoversApprovalOnly, plannedSwapRequests } from '../domain/public-testnet-swap';
 import { feeShortfallView } from '../domain/approved-ux';
 import { circleUnavailableReason } from '../domain/token-fee';
 import { isIncludedNetworkFee, paidToPimlicoNote, SIGNATURES_LABEL } from '../domain/gas-payment';
@@ -104,7 +105,10 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
   const nativeSwap = stage === 'simulate' && quote?.native === 'OUTPUT' && !quote.conversion && quote.inputSymbol === 'USDC' && step?.result ? step : null;
   const poolQuote = !busy && !expired && !invalidWorkflow && review.status !== 'invalidated' && nativeSwap?.poolQuoteOnly && (!quote?.ownerReview || ready);
   const showResult = ready || poolQuote;
-  const approvalFeeOnly = Boolean(poolQuote && quote?.ownerReview?.step === 'approval');
+  // MASTER-003 P05: a fee that covers the approval alone is named as such on every swap, never as the swap's.
+  const approvalFeeOnly = feeCoversApprovalOnly(quote);
+  // MASTER-003 P06/P07: a swap's Review counts the wallet requests it bound; any other count is the run review's own.
+  const walletRequests = props.walletRequests ?? plannedSwapRequests(source.kind === 'public' ? source.state.run : null)?.length;
   const canvas = props.canvasWorkflow ?? workflow;
   const until = review.expiresAt !== null && review.expiresAt > now ? new Date(review.expiresAt).toLocaleTimeString(language === 'PT' ? 'pt-BR' : 'en-US', { hour: '2-digit', minute: '2-digit' }) : null;
   // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: a position-management workflow (its canonical node's marker) states its operation's own rows — liquidity
@@ -153,7 +157,7 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
       const paidTo = paidToPimlicoNote(line);
       if (line.treatment === 'CEILING' && !paidTo && !approvalFeeOnly) return <MaximumFeeRow key={`${line.label}:${line.value}`} walletPays={walletPays} priced={false}
         value={<TokenAmountText value={line.value} rounding="up"/>}/>;
-      return <div key={`${line.label}:${line.value}`}><dt>{t(approvalFeeOnly ? 'Max network fee for token approval' : line.treatment === 'CEILING' ? 'Network fee, at most' : line.label)}</dt>{paidTo
+      return <div key={`${line.label}:${line.value}`}><dt>{t(approvalFeeOnly ? line.treatment === 'CEILING' ? 'Max network fee for token approval' : 'Estimated network fee for token approval' : line.treatment === 'CEILING' ? 'Network fee, at most' : line.label)}</dt>{paidTo
         ? <dd><TokenAmountText className="numeric" value={line.value} rounding="up"/><small className="review-block-qualifier">{t(paidTo)}</small></dd>
         : <dd className="numeric"><TokenAmountText value={line.value} rounding={line.treatment === 'CEILING' ? 'up' : 'nearest'}/></dd>}</div>;
     })}
@@ -184,7 +188,7 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
               request, whatever the refreshed figures; every amount is marked for the refreshed Review. */}
           <div><dt>{t('Token permission')}</dt><dd>{position ? t('None — this operation needs no token permission') : <RefreshBadge text="Depends on the updated review" hint="The token permission is confirmed again by the refreshed review."/>}</dd></div>
           {position ? <div><dt>{t('Wallet requests')}</dt><dd>1</dd></div>
-            : typeof props.walletRequests === 'number' && <div><dt>{t('Wallet requests')}</dt><dd>{props.walletRequests}</dd></div>}
+            : typeof walletRequests === 'number' && <div><dt>{t('Wallet requests')}</dt><dd>{walletRequests}</dd></div>}
         </dl>
       </div>
     </section>;
@@ -195,7 +199,7 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
       <OperationSummary workflow={canvas} context={context}/>
     </section>;
     const signatures = step?.details.filter(line => line.label === SIGNATURES_LABEL) ?? [];
-    const asks = review.approvals.length > 0 || signatures.length > 0 || !position && typeof props.walletRequests === 'number';
+    const asks = review.approvals.length > 0 || signatures.length > 0 || !position && typeof walletRequests === 'number';
     // C1: the valid Review — what the owner authorizes, its costs and permissions, before any wallet request. The ONE action is the footer's.
     return <section {...root} className="review-panel-approved review-panel-execute" aria-label={t('Review')} data-review-state="ready" data-position-operation={position?.management.operation}>
       {props.sequenceNote && <p className="review-panel-sequence" role="note">{props.sequenceNote}</p>}
@@ -210,7 +214,7 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
           <dd>{approval.unlimited ? t('This allowance has no spending cap. It remains available to the spender until changed or revoked.')
             : <span className="numeric">{t(approval.value)}</span>}<small className="review-block-qualifier">{t('{0} can use it', t(approval.spender))}</small></dd></div>)}
         {signatures.map(line => <div key={line.label}><dt>{t(line.label)}</dt><dd>{t(line.value)}</dd></div>)}
-        {!position && typeof props.walletRequests === 'number' && <div><dt>{t('Expected wallet confirmations')}</dt><dd>{props.walletRequests}</dd></div>}
+        {!position && typeof walletRequests === 'number' && <div><dt>{t('Expected wallet confirmations')}</dt><dd>{walletRequests}</dd></div>}
       </ReviewWalletAsks>}
       {!position && stepCard('numbered')}
       <dl className="review-panel-rows review-decision-rows">
@@ -240,7 +244,7 @@ export function ReviewSummaryPanel(props: ReviewSummaryPanelProps) {
     {/* UX-01: the result in the same card language as before the simulation (icons, amounts on their own line, network pill), then its costs. */}
     {showResult ? <>{!position && stepCard('icons')}<dl className="review-panel-rows simulation-result-rows review-decision-rows">{resultRows}</dl></>
       : <OperationSummary workflow={canvas} context={context} heading={null} variant="icons"/>}
-    {showResult && nativeSwap && (approvalFeeOnly || !sim.fees.some(line => line.treatment === 'CEILING' || isIncludedNetworkFee(line))) &&
+    {showResult && nativeSwap && (approvalFeeOnly && !quote?.networkFee || !sim.fees.some(line => line.treatment === 'CEILING' || isIncludedNetworkFee(line))) &&
       <p className="review-panel-note">{t('The network fee is not yet available. Check it before authorizing.')}</p>}
     {showResult && warnings}
     {/* UX-05: the ONE next action of a valid result, in this panel (navigation to Execute; nothing is signed or accepted here). */}

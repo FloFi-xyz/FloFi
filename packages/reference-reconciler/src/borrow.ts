@@ -65,7 +65,7 @@ export async function reconcileBorrowAttempt(review:SupplyReview,attempt:SupplyC
     if(pre.blockHash!==rpcHash(canonical.parentHash)||post.blockHash!==rpcHash(receipt.blockHash)||post.deploymentHash!==review.state.deploymentHash)throw new Error('BORROW_REORG');
     const final=rpcRecord(await rpc('eth_getBlockByNumber',[supplyHex(block),false]));
     if(rpcHash(final.hash)!==post.blockHash)throw new Error('BORROW_REORG');
-    base.cost=lendingTransactionCost(review,tx,receipt,0);
+    base.cost=lendingTransactionCost(review,receipt,0);
     const effects=verifyBorrowEffects(review.amount,pre,post,p);
     return {...base,...effects,borrowEvent:event,verdict:'RECONCILED',reason:'BORROW_TRANSACTION_DEBT_BALANCE_AND_HEALTH_VERIFIED'};
   }catch(cause){const reason=cause instanceof Error?cause.message:'BORROW_OBSERVATION_FAILED';return {...base,reason,verdict:/MISMATCH|WRONG_CHAIN|REORG|INVALID|UNSUPPORTED/.test(reason)?'DIVERGENT':'INCONCLUSIVE'};}
