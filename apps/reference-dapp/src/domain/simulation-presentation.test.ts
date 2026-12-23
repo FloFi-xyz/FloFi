@@ -9,7 +9,6 @@ import { translate } from '../i18n/translate';
 import { projectReview } from './review-presentation';
 import { reviewFixture, reviewNow } from '../test-utils/review-fixture';
 import { EXECUTION_PAUSED_MESSAGE, projectSimulation, simulationStatusPresentation, simulationAmount, simulationPriceImpact, simulationError, SIMULATION_AVAILABILITY_CHECKING, type SimulationSource, simulationProvider } from './simulation-presentation';
-import { translate } from '../i18n/translate';
 const context = createBaseSepoliaReviewContext(), now = Date.parse('2026-10-06T12:00:00Z');
 const expiry = new Date(now + 120_000).toISOString();
 const swap = editorReducer(initialEditor(), { type: 'ADD_SWAP', direction: 'USDC_TO_WETH', amount: '100', slippage: '50', source: 'CHAT', baseRevision: 0 }, context).workflow;
