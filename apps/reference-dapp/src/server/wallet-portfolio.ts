@@ -75,7 +75,7 @@ const codeOf = (error: unknown, fallback: string) => error instanceof Error && C
 /** One entry per ACCOUNT (`evm:0x…`, `solana:…`): a pair and a single read of the same wallet share it (BUILD-FLOFI-DEFI-INTELLIGENCE-001). */
 export type PortfolioCache = Map<string, { readonly at: number; readonly ttlMs: number; readonly value: Promise<WalletPortfolio> }>;
 /** A non-zero Solana balance of a mint outside the verified list: what token discovery (`token-discovery.ts`) identifies. Never a holding. */
-export type OutsideMint = { readonly mint: string; readonly amount: bigint; readonly token2022: boolean; readonly issue: string | null };
+export type OutsideMint = { readonly mint: string; readonly amount: bigint; readonly token2022: boolean; readonly issue: string | null; /** As `frozenUnits` of a listed one. */ readonly frozenUnits?: string };
 export type WalletPortfolioSeams = {
   /** The deployment's enablement of a network (default: its cloud flow's gate, else the local gate). Rejecting: the gate could not answer. */
   readonly mode?: (network: PortfolioNetworkId, signal?: AbortSignal) => Promise<PortfolioMode>;
@@ -330,7 +330,8 @@ function solanaReadRpc(mode: ReadMode, env: Env): SolanaRpc {
  * trusted); an account whose layout cannot be decoded is skipped and counted. `issue`: why a Token-2022 account's public amount is not
  * its whole balance (the mint is then shown as unavailable).
  */
-type MintBalance = { readonly amount: bigint; readonly issue: string | null };
+type MintBalance = { readonly amount: bigint; readonly issue: string | null; /** Part of `amount` in accounts the mint's authority froze (SPL account state 2): nobody can move it. */ readonly frozen: bigint };
+const frozenOf = (balance: MintBalance) => balance.frozen > 0n ? { frozenUnits: balance.frozen.toString() } : {};
 async function solanaTokenBalances(rpc: SolanaRpc, owner: string, program: { readonly id: string; readonly token2022: boolean }):
   Promise<{ readonly balances: Map<string, MintBalance>; readonly unreadable: number }> {
   const result = await rpc('getTokenAccountsByOwner', [owner, { programId: program.id }, { encoding: 'base64', commitment: 'confirmed' }]);
@@ -347,7 +348,7 @@ async function solanaTokenBalances(rpc: SolanaRpc, owner: string, program: { rea
     const issue = program.token2022 ? token2022AccountIssue(decoded.extensions.map(extension => extension.type)) : null;
     if (decoded.state === 0 || (decoded.amount === 0n && issue !== 'SOLANA_TOKEN_CONFIDENTIAL_BALANCE')) continue;
     const prior = balances.get(decoded.mint);
-    balances.set(decoded.mint, { amount: (prior?.amount ?? 0n) + decoded.amount, issue: prior?.issue ?? issue });
+    balances.set(decoded.mint, { amount: (prior?.amount ?? 0n) + decoded.amount, issue: prior?.issue ?? issue, frozen: (prior?.frozen ?? 0n) + (decoded.state === 2 ? decoded.amount : 0n) });
   }
   return { balances, unreadable };
 }
@@ -399,13 +400,14 @@ async function readSolanaNetwork(mode: ReadMode, owner: string, env: Env, seams:
   let unidentified = 0;
   // Counted here (`unlisted`), never shown or valued; discovery identifies them apart, so pickers and percentages keep reading the verified list only.
   const outside: OutsideMint[] = [];
-  for (const [mint, { amount, issue }] of classic) {
+  for (const [mint, balance] of classic) {
+    const { amount, issue } = balance;
     if (SOLANA_POSITION_TOKENS.has(mint)) continue;
     // Wrapped SOL is the canonical SPL form of SOL; it keeps its own name so it never reads as native SOL twice.
     const asset = mint === WSOL_MINT ? { symbol: 'WSOL', name: 'Wrapped SOL', decimals: 9, logoUrl: verified.get(mint)?.logoUrl ?? null } : verified.get(mint);
     if (!listed.ok && mint !== WSOL_MINT) { unidentified++; continue; }
-    if (!asset) { outside.push({ mint, amount, token2022: false, issue }); continue; }
-    holdings.push({ ...base, symbol: asset.symbol, name: asset.name, address: mint, decimals: asset.decimals, ...raw(amount.toString()), native: false,
+    if (!asset) { outside.push({ mint, amount, token2022: false, issue, ...frozenOf(balance) }); continue; }
+    holdings.push({ ...base, symbol: asset.symbol, name: asset.name, address: mint, decimals: asset.decimals, ...raw(amount.toString()), ...frozenOf(balance), native: false,
       logo: asset.logoUrl, priceAsset: mint === WSOL_MINT ? 'SOL' : canonicalStablecoin(JUPITER_SOLANA_MAINNET.chain, mint, asset.decimals) });
   }
   // Token-2022: identified by the verified list first; each listed mint is then shown by its own on-chain rules at the cluster time.
@@ -414,7 +416,7 @@ async function readSolanaNetwork(mode: ReadMode, owner: string, env: Env, seams:
     if (SOLANA_POSITION_TOKENS.has(mint)) continue;
     if (!listed.ok) { unidentified++; continue; }
     const asset = verified.get(mint);
-    if (!asset) { outside.push({ mint, amount: balance.amount, token2022: true, issue: balance.issue }); continue; }
+    if (!asset) { outside.push({ mint, amount: balance.amount, token2022: true, issue: balance.issue, ...frozenOf(balance) }); continue; }
     shown.push({ mint, balance, asset });
   }
   const rules = await token2022Rules(rpc, shown.filter(entry => !entry.balance.issue).map(entry => entry.mint));
@@ -426,7 +428,7 @@ async function readSolanaNetwork(mode: ReadMode, owner: string, env: Env, seams:
     holdings.push({ ...base, symbol: asset.symbol, name: asset.name, address: mint, decimals: asset.decimals, units: balance.amount.toString(),
       ...display.ok ? { displayUnits: display.units.toString(), displayBasis: display.basis, unavailableCode: null }
         : { displayUnits: null, displayBasis: 'RAW' as const, unavailableCode: display.code },
-      native: false, logo: asset.logoUrl, priceAsset: null });
+      ...frozenOf(balance), native: false, logo: asset.logoUrl, priceAsset: null });
   }
   const coverage: PortfolioTokenCoverage = failedPrograms === SOLANA_TOKEN_PROGRAMS.length || !listed.ok ? 'NATIVE_ONLY'
     : failedPrograms || unreadable ? 'PARTIAL' : 'ALL';

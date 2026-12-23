@@ -17,6 +17,7 @@
  *
  * CRUD, state changes and no-authority approval links only: nothing here signs, submits, runs or previews a flow (the engine runtime is
  * used for its read-only gates and the owner's own run status). Evaluation is the worker's (`worker.ts`), never a request's.
+ * `guardianPrepare` reads the owner's own position and answers with a draft of a workflow; it is as repeatable as a read, so it takes no idempotency key.
  */
 import { createIdempotencyStore, createRunQueries, HttpError, requestHash, type Database, type HttpRequest, type Logger, type Route } from '@defi-workflow-engine/cloud-runtime';
 import type { Backend } from '../../backend/app.ts';
@@ -32,10 +33,13 @@ import { readAutomationConfig } from './config.ts';
 import { automationLogger } from './log.ts';
 import { IDEMPOTENT_OPERATIONS, isAutomationOperation, ownerAutomationService, runAutomationOperation } from './operations.ts';
 import { automationHost } from './runtime.ts';
+import { PreparationRefused } from './service.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
-const closed = (error: unknown, fallback: string) => ({ ok: false as const, code: error instanceof Error && CODE.test(error.message) ? error.message : fallback });
+/** A refusal as its code. A preparation may also say what is missing or what can be picked (`detail`): the owner's own figures, for the answer to that owner and never for a log. */
+const closed = (error: unknown, fallback: string) => ({ ok: false as const, code: error instanceof Error && CODE.test(error.message) ? error.message : fallback,
+  ...error instanceof PreparationRefused && Object.keys(error.detail).length ? { detail: error.detail } : {} });
 
 /** The proven wallets in the principals header: each a well-formed owner, one per namespace. Anything malformed is a 400. */
 export function principalsOf(raw: unknown): readonly WalletRef[] {

@@ -14,6 +14,7 @@ export const portugueseMarketMonitoringChat: Readonly<Record<string, string>> = 
   'On which days should FloFi prepare the purchase of {0}: every day, or one weekday (for example "every Monday at 9:00")?':
     'Em quais dias a FloFi deve preparar a compra de {0}: todo dia ou em um dia da semana (por exemplo "toda segunda às 9h")?',
   'At what time should FloFi prepare each purchase of {0} (for example "9:00")?': 'Em que horário a FloFi deve preparar cada compra de {0} (por exemplo "9h")?',
+  'Which time zone is that time in? Name a city (for example "New York time") or say "my time zone".': 'Em qual fuso é esse horário? Diga uma cidade (por exemplo "horário de Nova York") ou "meu fuso".',
   'FloFi repeats purchases of a token, not sales. To sell it, name a price condition instead (for example "when it rises above $0.05, sell 1000 of it").':
     'A FloFi repete compras de um token, não vendas. Para vender, diga uma condição de preço (por exemplo "quando passar de $0,05, venda 1000 dele").',
   'FloFi automates tokens on Solana, Base, Ethereum, Arbitrum One and Robinhood Chain. Name one of these networks, or paste the token\'s address.':

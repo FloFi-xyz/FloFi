@@ -81,7 +81,7 @@ class CloudOrchestration(unittest.TestCase):
         self.assertIn('Cloud certification: PASS', result.stdout)
         rows = [row for report in self.reports() for row in report['profiles']]
         self.assertEqual(len(rows), 73)
-        self.assertEqual([row['specs'] for row in rows if row['name'] == 'product-v2'], [['product-v2.spec.ts']])
+        self.assertEqual([row['specs'] for row in rows if row['name'] == 'product-v2'], [['product-v2.spec.ts', 'guardians.spec.ts']])
         self.assertTrue(all(row['status'] == 'PASS' for row in rows))
         order = [line for line in self.log.read_text().splitlines() if '--add-reporter junit' in line]
         self.assertIn('copilot-learning-memory.spec.ts', order[0])

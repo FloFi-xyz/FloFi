@@ -261,7 +261,7 @@ export function useCanvasAutomationController({ session, checking = false, dispa
         const result = await createAutomation(owner, checked.input, cardProposalId(live));
         if (result.ok) writeAutomationCard(workflowId, { ...live, ruleId: result.value.ruleId, owner: ownerKey });
         return result;
-      }, checked.input.kind === 'DAILY_WATCH' || !checked.route ? 'Automation created' : 'Automation created. FloFi will ask you before every execution.');
+      }, 'Automation created');
       return;
     }
     if (!rule || wrongWallet) return;

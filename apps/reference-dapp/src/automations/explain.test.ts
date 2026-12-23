@@ -3,7 +3,8 @@
 import { describe, expect, it } from 'vitest';
 import { portuguese } from '../i18n/pt';
 import { AUTOMATION_FAQ, AUTOMATION_FAQ_TOPICS, automationFaq, ERROR_TEXT, explainRuleStatus, explainRuleStatusForModel, KIND_LABEL, matchAutomationFaq, OCCURRENCE_LABEL, OUTCOME_LABEL,
-  observedLines, parseScheduleChange, readingProblem, ruleKindLabel, ruleSummary, STATE_LABEL, WEEKDAYS, type AutomationFaqTopic } from './explain';
+  observedLines, parseScheduleChange, readingProblem, ruleKindLabel, ruleSummary, STATE_LABEL, watchesWallet, WEEKDAYS, type AutomationFaqTopic } from './explain';
+import { target, guardianView, reading, report as guardianReportOf } from '../test-utils/guardian-fixture';
 import { METRIC_LABEL } from './expression';
 import { all, apy, balance, expression, price } from './expression.test-harness';
 import type { ConditionReportView, HistoryEntryView, OccurrenceView, RuleView } from './views';
@@ -482,6 +483,52 @@ describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: an expression rule in words', () =>
     for (const code of codes) { expect(readingProblem(code, 'PT'), code).not.toBe(readingProblem(code, 'EN')); expect(readingProblem(code, 'EN'), code).not.toContain('_'); }
     for (const label of [...Object.values(METRIC_LABEL), ruleKindLabel(conditional())]) expect(Object.hasOwn(portuguese, label), label).toBe(true);
     for (const text of Object.entries(ERROR_TEXT).filter(([code]) => /^(?:CONDITION|YIELD|HOLDING)_/.test(code)).map(([, value]) => value)) for (const value of [text, portuguese[text]!]) expect(value).not.toContain('—');
+  });
+});
+describe('BUILD-FLOFI-POSITION-GUARDIAN-001: a Guardian in the shared words', () => {
+  const at = '2026-11-09T09:00:00.000Z', found = guardianReportOf([target({ readings: [reading('HEALTH_FACTOR', '1.2345', 'TRUE')], truth: 'TRUE', alerted: true })]);
+  const guarding = (patch: Partial<RuleView> = {}, guardian: RuleView['guardian'] = guardianView('LENDING', { report: found, attention: 'ALERT' })) => rule({ name: 'My loan', kind: 'PRICE_TRIGGER', schedule: null, action: null, lastEvaluationAt: at, lastOutcome: 'TRIGGERED', guardian, ...patch });
+  const OUTCOMES = ['TRIGGERED', 'CONDITION_MET', 'CONDITION_NOT_MET', 'CONDITION_STILL_MET', 'REARMED', 'COOLDOWN', 'CONDITION_UNKNOWN', 'CONDITION_UNSUPPORTED', 'GUARDIAN_POSITION_CLOSED', 'GUARDIAN_WALLET_REVOKED'];
+  it('is named by what it watches and what it does, with its whole condition', () => {
+    expect(ruleSummary(guarding(), 'EN')).toBe('Loan Guardian “My loan”: Notify me · If health factor is below 1.5 · checked every 15 min · Active');
+    expect(ruleSummary(guarding({ state: 'PAUSED' }, guardianView('LENDING', { mode: 'PREPARE' })), 'PT')).toBe('Guardian de empréstimo “My loan”: Avisar-me e preparar um fluxo · Se fator de saúde está abaixo de 1,5 · verificado a cada 15 min · Em pausa');
+    for (const type of ['LENDING', 'LIQUIDITY', 'STABLECOIN', 'YIELD', 'IDLE', 'REWARDS'] as const) expect(Object.hasOwn(portuguese, ruleKindLabel(guarding({}, guardianView(type)))), type).toBe(true);
+    // One saved by a newer version is still a Guardian, and says why it is not checked.
+    expect(ruleSummary(guarding({}, null), 'EN')).toBe('Guardian “My loan”: This condition needs a newer version of FloFi. It is not checked · Active');
+  });
+  it('says what happened at its last check for every outcome, never of a proposal, a price or a figure of the wallet', () => {
+    for (const language of ['EN', 'PT'] as const) for (const lastOutcome of OUTCOMES) {
+      const { text } = explainRuleStatus(guarding({ lastOutcome }), [entry(at, lastOutcome)], [], language);
+      expect(text, lastOutcome).not.toMatch(/propos|recorded outcome|resultado registrado|\bprice\b|preço|1\.23|1,23|_/i);
+      expect(text.split('\n'), lastOutcome).toHaveLength(2);
+    }
+    const lines = explainRuleStatus(guarding({ lastOutcome: 'CONDITION_STILL_MET' }), [entry(at, 'CONDITION_STILL_MET'), entry('2026-11-08T09:00:00.000Z', 'TRIGGERED')], [occurrence({ kind: 'PRICE', action: null })], 'EN').lines;
+    expect(lines).toEqual(['This Guardian is active. Next check: Mon 16 Nov, 09:00 (Europe/Lisbon).', 'Last check: Mon 9 Nov, 09:00 (Europe/Lisbon) — its condition was still met. It tells you once, and again only after it was over.',
+      'Last time its condition was met: Sun 8 Nov, 09:00 (Europe/Lisbon) — its condition was met and it alerted you.', 'Its alert from Mon 9 Nov, 09:00 (Europe/Lisbon) is open until Tue 10 Nov, 09:00 (Europe/Lisbon).'].map(line => line.replace(/ (?=\d\d:)/g, ' ')));
+    expect(explainRuleStatus(guarding({ lastOutcome: null, lastEvaluationAt: null }), null, null, 'PT').lines.slice(1)).toEqual(['Ele ainda não foi verificado.', 'O FloFi não leu aqui o histórico dele.']);
+    expect(explainRuleStatus(guarding({ state: 'PAUSED', lastOutcome: 'GUARDIAN_WALLET_REVOKED' }, guardianView('LENDING', { attention: 'REVOKED' })), [], [], 'EN').lines[0]).toBe('FloFi stopped this Guardian because the wallet left your account.');
+    // The wallet is back: only its owner's word is missing.
+    expect(explainRuleStatus(guarding({ state: 'PAUSED', lastOutcome: 'GUARDIAN_WALLET_REVOKED' }, guardianView('LENDING')), [], [], 'EN').lines[0]).toBe('This Guardian is paused: FloFi checks nothing until you resume it.');
+  });
+  it('for a model, tells its state and nothing its checks found, whatever they found and whether or not this version can read it', () => {
+    const history = [entry(at, 'TRIGGERED')], alerts = [occurrence({ kind: 'PRICE', action: null, guardian: { targets: found.targets, prepare: 'REPAY' } })];
+    for (const language of ['EN', 'PT'] as const) for (const guardian of [guardianView('LENDING', { report: found, attention: 'ALERT' }), null]) {
+      const told = new Set(OUTCOMES.flatMap(lastOutcome => [[history, alerts], [[], []], [null, null]].map(([entries, list]) => explainRuleStatusForModel(guarding({ lastOutcome, pending: list?.length ?? 0 }, guardian), entries as never, list as never, language).text)));
+      expect(told.size).toBe(1);
+      expect([...told][0]).toMatch(language === 'EN' ? /\nWhat this Guardian found and its alerts are shown only in the FloFi app\.$/ : /\nO que este Guardian encontrou e os alertas dele são mostrados só no app do FloFi\.$/);
+      expect([...told][0]).not.toMatch(/1\.23|Aave|alert from|condition was/);
+    }
+    // Every answer a model may read asks this one question, also of a Guardian from a newer version.
+    expect([watchesWallet(guarding()), watchesWallet(guarding({}, null)), watchesWallet(rule()), watchesWallet({ expression: expression(price('eth', 'ETH', 'LT', '3000')) }), watchesWallet({ expression: expression(balance('usdc', 'GT', '1000')) })]).toEqual([true, true, false, false, true]);
+  });
+  it('every outcome and refusal has plain words in both languages', () => {
+    for (const outcome of [...OUTCOMES, 'CONDITION_CLEARED', 'GUARDIAN_PREPARED', 'POSITION_LIQUIDATED']) expect([outcome, OUTCOME_LABEL[outcome] !== undefined && Object.hasOwn(portuguese, OUTCOME_LABEL[outcome]!)]).toEqual([outcome, true]);
+    for (const code of ['GUARDIAN_INVALID', 'GUARDIAN_VERSION_UNSUPPORTED', 'GUARDIAN_SCOPE_INVALID', 'GUARDIAN_CONDITION_INVALID', 'GUARDIAN_RECIPE_INVALID', 'GUARDIAN_NOT_FOUND', 'GUARDIAN_EDIT_REQUIRED', 'GUARDIAN_TYPE_FIXED', 'GUARDIAN_WALLET_REVOKED', 'GUARDIAN_RECIPE_UNSUPPORTED', 'GUARDIAN_HAS_NO_RECIPE',
+      'GUARDIAN_TARGET_REQUIRED', 'GUARDIAN_TARGET_NOT_FOUND', 'GUARDIAN_PREPARE_UNAVAILABLE', 'POSITION_NOT_FOUND', 'POSITION_RISK_NOT_STATED', 'POSITION_LIQUIDATED', 'POSITIONS_UNAVAILABLE', 'NO_OTHER_MARKET', 'NO_LENDING_MARKET', 'CONDITION_NO_LONGER_MET', 'CONDITION_UNKNOWN']) {
+      const text = ERROR_TEXT[code];
+      expect([code, text && portuguese[text] !== undefined && portuguese[text] !== text]).toEqual([code, true]);
+      for (const words of [text!, portuguese[text!]!]) expect(words, code).not.toMatch(/—|_|\b(?:best|optimal|safe|profitable|melhor|seguro|lucrativo)\b/i);
+    }
   });
 });
 describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: what the answers say of a change and of a condition', () => {

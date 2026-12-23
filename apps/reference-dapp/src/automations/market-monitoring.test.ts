@@ -68,6 +68,11 @@ describe('CoinGecko observations of Solana tokens by exact mint', () => {
     expect(priceUrls(cg.fetcher)).toHaveLength(1);
     expect(priceUrls(cg.fetcher)[0]).toContain(`/token_price/${[BONK, WIF].sort().join(',')}?`);
   });
+  it('carries the reserves CoinGecko states behind a price, and says nothing when it states none', async () => {
+    const body = priceBody({ [BONK]: '0.0000123', [WIF]: '1.84' }), stated = { data: { ...body.data, attributes: { ...body.data.attributes, total_reserve_in_usd: { [BONK]: '2345678.9' } } } };
+    const results = await coinGecko([{ body: stated }]).source.observe([BONK_TOKEN, WIF_TOKEN], new Date(START));
+    expect([results.get(BONK), results.get(WIF)].map(result => result?.ok ? 'reserveUsd' in result.observation ? result.observation.reserveUsd : 'ABSENT' : result)).toEqual([2_345_678.9, 'ABSENT']);
+  });
   it('shares one request among the rules watching the same mint within CoinGecko\'s refresh window', async () => {
     const cg = coinGecko();
     for (let rule = 0; rule < 5; rule++) expect((await cg.source.observe([BONK_TOKEN], cg.at())).get(BONK)?.ok).toBe(true);

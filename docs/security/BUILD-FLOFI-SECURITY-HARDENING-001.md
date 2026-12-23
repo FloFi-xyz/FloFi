@@ -11,11 +11,18 @@ excluded from automatic Vercel previews.
   Paid Web inference and Add Card have separate one-minute traffic counters on Vercel. The thresholds
   are 120 and 60 requests per source, respectively. The counter uses a keyed digest of the Vercel-supplied
   IPv4 address or IPv6 /64, scoped to the tenant, surface and minute. It confers no account or wallet
-  authority. The implementation allows up to 75 ms for pool access and one statement. The existing
+  authority. The implementation allows up to 75 ms for pool access and one statement (changed on
+  2026-12-23, see below). The existing
   surface controls apply if the trusted address or counter is unavailable. Web Copilot keeps its existing process limiter and provider deadlines, and
   FinOps writes run after the response. A heavily used shared address may hit the burst threshold.
   The counter limits bursts from one source and provides no deployment-wide spend guarantee.
   [Vercel request headers](https://vercel.com/docs/headers/request-headers)
+  Since 2026-12-23 a request waits up to 400 ms for its count. An idle instance closes its database
+  connection after 30 seconds and has to open another, which production's logs put above 75 ms (110 to
+  160 ms with a new instance's schema check), so most requests of a quiet site went ahead uncounted. Past the wait the request still goes ahead and its count still lands,
+  in the minute the request was made. While the counter does not answer, one request every 10 seconds
+  waits the 400 ms and the others 75 ms. The log line says `LIMITER_LATE` for a count that was slow and
+  `LIMITER_UNAVAILABLE` for one that failed.
 - Quotes use the production streaming and cancellation path. Existing workflow creation, simulation,
   Memory consent, and anonymous aggregate Learning feedback use their production paths. Telegram
   retains its existing durable conversation and deployment limits. MCP machine routes keep their

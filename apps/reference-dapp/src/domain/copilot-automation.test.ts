@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { automationCapabilityIssue, automationWalletKind, groundAutomationDraft, parseAutomationDraft, proposalWords, rescheduleDraft, type AutomationDraft } from './copilot-automation';
+import { automationCapabilityIssue, automationWalletKind, groundAutomationDraft, parseAutomationDraft, proposalSubject, proposalWords, rescheduleDraft, type AutomationDraft } from './copilot-automation';
 import { parseCopilotIntentV2 } from './copilot-intent-v2';
 import { validateAutomationInput } from '../automations/definition';
 import { expressionText } from '../automations/expression';
 import { CopilotSession } from './copilot-session.test-harness';
+import { OWN_CLOCK_ZONE } from './automation-zone';
+import { automationZoned } from './copilot-conversation';
 
 const draft = (patch: Partial<AutomationDraft> = {}): AutomationDraft => ({ kind: 'SCHEDULED_DCA', asset: 'ETH', side: 'BUY', network: 'BASE_SEPOLIA', amount: '10', spendAsset: 'USDC', time: '09:00', condition: null, threshold: null, percent: null,
   frequency: null, weekday: null, timezone: null, ...patch });
@@ -427,12 +429,12 @@ describe('BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: the chat keeps native ETH and 
     ['ROBINHOOD', 'robinhood', 'USDG', 'Comprar 1 USDG de ETH toda segunda às 9h na Robinhood Chain.'],
   ] as const)('"comprar ETH" on %s proposes native ETH, never WETH', (network, id, quote, text) => {
     const input = proposal(groundAutomationDraft(draft({ network, amount: '1', spendAsset: quote, weekday: 'MONDAY' }), text, 'UTC'));
-    expect(input).toMatchObject({ name: 'ETH Scheduled DCA', action: { kind: 'ROUTE', asset: 'ETH', side: 'BUY', network: id, amount: '1' } });
+    expect(input).toMatchObject({ name: 'ETH Recurring buy', action: { kind: 'ROUTE', asset: 'ETH', side: 'BUY', network: id, amount: '1' } });
     expect(proposalWords(input)).not.toContain('WETH');
   });
   it('"comprar WETH" proposes WETH, and a WETH price trigger or watch observes ETH\'s price', () => {
     const dca = proposal(groundAutomationDraft(draft({ asset: 'WETH', network: 'BASE', amount: '1', weekday: 'MONDAY' }), 'Comprar 1 USDC de WETH toda segunda às 9h na Base.', 'UTC'));
-    expect(dca).toMatchObject({ name: 'WETH Scheduled DCA', action: { asset: 'WETH', network: 'base' } });
+    expect(dca).toMatchObject({ name: 'WETH Recurring buy', action: { asset: 'WETH', network: 'base' } });
     const trigger = proposal(groundAutomationDraft(draft({ kind: 'PRICE_TRIGGER', asset: 'WETH', network: 'ARBITRUM', amount: '5', time: null, condition: 'PRICE_BELOW', threshold: '3000' }),
       'If ETH falls below $3000, buy 5 USDC of WETH on Arbitrum.', 'UTC'));
     expect(trigger).toMatchObject({ condition: { type: 'PRICE_BELOW', asset: 'ETH', threshold: '3000' }, action: { asset: 'WETH', network: 'arbitrum-one' } });
@@ -527,4 +529,122 @@ describe('a condition is grounded whole, or asked about', () => {
     ['If ETH falls below $3000, buy ETH on Base.', 'EN', { amount: null }, '{"kind":"CLARIFICATION","message":"What amount and input asset should each proposal spend?","missing":["amount","spendAsset"]}'],
     ['If ETH falls, buy 50 USDC of ETH on Base.', 'EN', { condition: null, threshold: null }, '{"kind":"CLARIFICATION","message":"What USD price threshold and direction should trigger the proposal?","missing":["threshold","condition"]}'],
   ])('one price with a trade is byte for byte what it was: %s', (text, language, patch, before) => expect(JSON.stringify(ground(text, patch, language))).toBe(before));
+});
+
+describe('owner report of 2026-12-23: a request said over several messages', () => {
+  const intent = (patch: Partial<AutomationDraft> = {}) => ({ version: '2', language: 'PT', kind: 'AUTOMATION', draft: draft({ asset: 'ETH', network: 'BASE', amount: '1', frequency: 'DAILY', ...patch }) });
+  const watch = (patch: Partial<AutomationDraft> = {}) => draft({ kind: 'DAILY_WATCH', side: null, network: null, amount: null, spendAsset: null, frequency: 'DAILY', ...patch }), KIND = 'Should FloFi only check the asset, or prepare a trade?';
+  it.each(['notificação de preço do ETH diariamente às 9h da manhã', 'me avise o preço do ETH todo dia às 9h', 'quero um relatório diário do ETH às 9h', 'me manda a cotação do ETH todos os dias às 9h', 'ETH price alert every day at 9:00',
+    'tell me the ETH price daily at 9am', 'não quero comprar ETH, só me avisa todo dia às 9h', 'acompanhe o ETH todo dia às 9h', 'monitor ETH every day at 9am, no trades', "watch ETH every day at 9am, don't trade", 'monitor the ETH trading price every day at 9am', 'check ETH every day at 9am so I can trade',
+    'monitor my ETH investment every day at 9am', 'monitore o ETH todo dia às 9h, sem operações', 'monitore o preço de negociação do ETH todo dia às 9h', 'acompanhe meu investimento em ETH todo dia às 9h', 'quero o ETH todo dia às 9h, sem operações'])('asking to be told is a report, never a question about a trade: %s', text => {
+    expect(groundAutomationDraft(watch(), text, 'UTC')).toMatchObject({ kind: 'PROPOSAL', input: { kind: 'DAILY_WATCH', schedule: { frequency: 'DAILY', time: '09:00' }, watch: { assets: ['ETH'] } } });
+  });
+  it('a trade is never read as a report: the latest of the two decides, and it is asked when the words name both', () => {
+    expect(groundAutomationDraft(watch(), 'compre ETH todo dia às 9h', 'UTC')).toMatchObject({ kind: 'CLARIFICATION', message: KIND });
+    for (const both of ['monitore e compre ETH todo dia às 9h', 'monitore e invista 10 USDC em ETH todo dia às 9h', 'track ETH and swap 10 USDC to it every day at 9am']) expect(groundAutomationDraft(watch(), both, 'UTC'), both).toMatchObject({ kind: 'CLARIFICATION', message: KIND });
+    expect(groundAutomationDraft(watch(), 'monitore ETH todo dia às 9h\nna verdade, compre', 'UTC')).toMatchObject({ kind: 'CLARIFICATION', message: KIND });
+    expect(groundAutomationDraft(watch(), 'compre ETH todo dia às 9h\nmelhor só monitorar', 'UTC').kind).toBe('PROPOSAL');
+  });
+  it('the answer to each question is the one that stands: what it is, buy or sell, the days and the hour', () => {
+    const say = (...turns: readonly (readonly [string, Partial<AutomationDraft>])[]) => { const session = new CopilotSession(); return turns.map(([text, patch]) => session.say(text, intent(patch))!).at(-1)!; };
+    const REPORT = { kind: 'DAILY_WATCH' as const, side: null, network: null, amount: null, spendAsset: null };
+    expect(say(['quero uma automação diária de ETH às 9h', REPORT])).toMatchObject({ kind: 'CLARIFICATION', text: KIND });
+    expect(say(['quero uma automação diária de ETH às 9h', REPORT], ['preparar uma compra de 1 USDC na Base', {}])).toMatchObject({ kind: 'AUTOMATION_PROPOSAL', automation: { kind: 'SCHEDULED_DCA', action: { asset: 'ETH', side: 'BUY', amount: '1', network: 'base' } } });
+    expect(say(['quero uma automação diária de ETH às 9h', REPORT], ['só acompanhar', REPORT])).toMatchObject({ kind: 'AUTOMATION_PROPOSAL', automation: { kind: 'DAILY_WATCH' } });
+    // An open purchase whose days change before it is complete, in the person's language.
+    expect(say(['compre 1 USDC de ETH todo dia às 9h', { network: null }], ['melhor toda segunda', { network: null, frequency: 'WEEKLY', weekday: 'MONDAY' }], ['na Base', { frequency: 'WEEKLY', weekday: 'MONDAY' }]))
+      .toMatchObject({ kind: 'AUTOMATION_PROPOSAL', automation: { schedule: { frequency: 'WEEKLY', weekday: 1, time: '09:00' } } });
+    expect(say(['compre 1 USDC de ETH todo dia às 9h', { network: null }], ['às 15h30, na Base', { time: '15:30' }])).toMatchObject({ kind: 'AUTOMATION_PROPOSAL', automation: { schedule: { time: '15:30' } } });
+  });
+  it('a trade said with another verb than buy or sell is a trade, and its side is asked when no word says it', () => {
+    const REPORT = { kind: 'DAILY_WATCH' as const, side: null, network: null, amount: null, spendAsset: null }, SIDE = 'Should FloFi prepare a buy or a sell?';
+    const after = (opened: string, open: Partial<AutomationDraft>, text: string, patch: Partial<AutomationDraft>) => { const session = new CopilotSession(); session.say(opened, intent({ ...REPORT, ...open })); return session.say(text, intent(patch))!; };
+    for (const [opened, text] of [['track the ETH price every day', 'actually invest 10 USDC a day in ETH on Base at 9am'], ['quero acompanhar o preço do ETH todo dia', 'melhor aportar 10 USDC por dia em ETH na Base às 9h'], ['quero um relatório diário do preço do ETH', 'na verdade quero investir 10 USDC por dia em ETH na Base às 9h']] as const)
+      expect(after(opened, { time: null }, text, { amount: '10' }), text).toMatchObject({ kind: 'AUTOMATION_PROPOSAL', automation: { kind: 'SCHEDULED_DCA', action: { side: 'BUY', amount: '10' } } });
+    expect(after('track the ETH price every day', { time: null }, 'no, swap 10 USDC to ETH on Base every day at 9am instead', { amount: '10' })).toMatchObject({ kind: 'CLARIFICATION', text: SIDE });
+    // The question answered in its own words.
+    for (const text of ['prepare a trade', 'preparar uma operação', 'uma operação']) expect(after('quero uma automação diária de ETH às 9h', {}, text, { side: null, amount: null, spendAsset: null }), text).toMatchObject({ kind: 'CLARIFICATION', text: SIDE });
+  });
+  it('a choice only the model made never replaces the one the person has', () => {
+    const session = new CopilotSession();
+    expect(session.say('compre 1 USDC de ETH todo dia às 9h', intent({ network: null }))!.kind).toBe('CLARIFICATION');
+    expect(session.say('na Base', intent({ side: 'SELL', frequency: 'WEEKLY', weekday: 'FRIDAY', time: '18:00' }))).toMatchObject({ kind: 'AUTOMATION_PROPOSAL', automation: { kind: 'SCHEDULED_DCA', schedule: { frequency: 'DAILY', time: '09:00' }, action: { side: 'BUY' } } });
+  });
+  it('reads an amount written with no space, and the part of the day beside the hour', () => {
+    expect(groundAutomationDraft(draft({ network: 'BASE', amount: '1' }), 'comprar 1USDC de ETH na Base todo dia às 9h da manhã', 'UTC')).toMatchObject({ kind: 'PROPOSAL', input: { action: { amount: '1' }, schedule: { time: '09:00' } } });
+    expect(groundAutomationDraft(draft({ network: 'BASE', amount: '1', time: '20:00' }), 'comprar 1 USDC de ETH na Base todo dia às 8h da noite', 'UTC')).toMatchObject({ kind: 'PROPOSAL', input: { schedule: { time: '20:00' } } });
+    expect(groundAutomationDraft(draft({ network: 'BASE', amount: '1', time: '08:00' }), 'comprar 1 USDC de ETH na Base todo dia às 8h da noite', 'UTC')).toMatchObject({ kind: 'CLARIFICATION', missing: ['time'] });
+    // A comma or a full stop after the time ends it; it never cuts the minutes.
+    for (const [text, time] of [['Buy 1 USDC of ETH on Base every day at 9:30.', '09:30'], ['compre 1 USDC de ETH às 15h30, todo dia, na Base', '15:30'], ['compre 1 USDC de ETH na Base todo dia às 9h, por favor', '09:00']] as const)
+      expect(groundAutomationDraft(draft({ network: 'BASE', amount: '1', time }), text, 'UTC'), text).toMatchObject({ kind: 'PROPOSAL', input: { schedule: { time } } });
+    // Devnet's coin and a wrapped token are other assets, never the ones inside their names.
+    expect(groundAutomationDraft(draft({ network: 'BASE', amount: '1' }), 'comprar 1 devUSDC de ETH na Base todo dia às 9h', 'UTC').kind).toBe('CLARIFICATION');
+    expect(groundAutomationDraft(draft({ asset: 'BTC', network: 'BASE', amount: '1' }), 'comprar 1 USDC de cbBTC na Base todo dia às 9h', 'UTC')).toMatchObject({ kind: 'CLARIFICATION', missing: ['asset'] });
+  });
+  it('the clock chosen on the card stays when the model reads the next change', () => {
+    const session = new CopilotSession(); session.timezone = 'America/Sao_Paulo';
+    expect(session.say('compre 1 USDC de ETH na Base todo dia às 9h', intent())).toMatchObject({ automation: { schedule: { timezone: 'America/Sao_Paulo' } } }); session.state = automationZoned(session.state, 'UTC');
+    expect(session.say('prefiro mais tarde, às 15h', intent({ time: '15:00' }))).toMatchObject({ kind: 'AUTOMATION_PROPOSAL', automation: { schedule: { time: '15:00', timezone: 'UTC' }, action: { amount: '1' } } });
+  });
+  it('an amount alone changes the proposal on screen, and the latest amount said is the amount', () => {
+    const opened = () => { const session = new CopilotSession(); session.say('compre 10 USDC de ETH na Base todo dia às 9h', intent({ amount: '10' })); return session; };
+    for (const text of ['muda para 20 USDC', '20 USDC', 'make it 20 USDC', 'melhor 20 usdc']) expect(opened().say(text, intent({ amount: '20' })), text).toMatchObject({ kind: 'AUTOMATION_PROPOSAL', automation: { kind: 'SCHEDULED_DCA', action: { asset: 'ETH', side: 'BUY', amount: '20', network: 'base' }, schedule: { frequency: 'DAILY', time: '09:00' } } });
+    expect(opened().say('muda para 20 USDC', intent({ amount: '10' }))).toMatchObject({ kind: 'CLARIFICATION', text: 'What amount and input asset should each proposal spend?' });
+    // With a verb or an asset of its own it is another request, which carries no amount.
+    expect(opened().say('compre 20 USDC de SOL na Solana todo dia às 9h', intent({ asset: 'SOL', network: 'SOLANA', amount: '20' }))).toMatchObject({ automation: { action: { asset: 'SOL', amount: '20' } } });
+  });
+  it('"no meu fuso" leaves the clock chosen on the card, and "no mesmo horário" is the hour on screen', () => {
+    const session = new CopilotSession(); session.timezone = 'America/Sao_Paulo'; session.say('compre 1 USDC de ETH na Base todo dia às 9h', intent()); session.state = automationZoned(session.state, 'UTC');
+    expect(session.say('prefiro às 10h no meu fuso', intent({ time: '10:00' }))).toMatchObject({ kind: 'AUTOMATION_PROPOSAL', automation: { schedule: { time: '10:00', timezone: 'America/Sao_Paulo' } } });
+    expect(session.say('agora prepare uma compra de 5 USDC de SOL na Solana por dia', intent({ asset: 'SOL', network: 'SOLANA', amount: '5', time: null }))).toMatchObject({ kind: 'CLARIFICATION', text: 'At what time should FloFi check this routine?' });
+    expect(session.say('no mesmo horário', intent({ asset: 'SOL', network: 'SOLANA', amount: '5', time: '10:00' }))).toMatchObject({ kind: 'AUTOMATION_PROPOSAL', automation: { action: { asset: 'SOL', amount: '5' }, schedule: { time: '10:00' } } });
+  });
+  it('a total, a month of purchases or what the person has is asked about, whatever amount the draft read', () => {
+    const AMOUNT = 'What amount and input asset should each proposal spend?', ask = (text: string, amount: string, patch: Partial<AutomationDraft> = {}) => groundAutomationDraft(draft({ asset: 'ETH', network: 'BASE', amount, frequency: 'DAILY', ...patch }), text, 'UTC');
+    for (const [text, amount] of [['compre ETH na Base todo dia às 9h, 100 USDC no total', '100'], ['tenho 500 USDC, quero comprar ETH na Base todo dia às 9h', '500'], ['quero investir 300 USDC por mês em ETH na Base, todo dia às 9h', '300'], ['compre 100 USDC por semana de ETH na Base, todo dia às 9h', '100'], ['buy ETH on Base every day at 9am with a budget of 300 USDC', '300']] as const) {
+      expect(ask(text, amount), text).toMatchObject({ kind: 'CLARIFICATION', message: AMOUNT }); expect(ask(`${text}\n5 USDC`, '5'), text).toMatchObject({ kind: 'PROPOSAL', input: { action: { amount: '5' } } }); }
+    expect(ask('tenho 500 USDC, compre 10 USDC de ETH na Base todo dia às 9h', '10')).toMatchObject({ kind: 'PROPOSAL', input: { action: { amount: '10' } } }); expect(ask('tenho 500 USDC, compre 10 USDC de ETH na Base todo dia às 9h', '500')).toMatchObject({ kind: 'CLARIFICATION', message: AMOUNT });
+    expect(ask('compre 100 USDC por semana de ETH na Base, toda segunda às 9h', '100', { frequency: 'WEEKLY', weekday: 'MONDAY' })).toMatchObject({ kind: 'PROPOSAL', input: { action: { amount: '100' } } });
+    expect(ask('compre 10 USDC de ETH na Base todo dia às 9h\n5 em vez de 10 USDC', '5')).toMatchObject({ kind: 'PROPOSAL', input: { action: { amount: '5' } } }); expect(ask('compre 10 USDC de ETH na Base todo dia às 9h\n5 em vez de 10 USDC', '10')).toMatchObject({ kind: 'CLARIFICATION' });
+    // One trade when a price is met may spend all of it.
+    expect(groundAutomationDraft(draft({ kind: 'PRICE_TRIGGER', asset: 'ETH', network: 'BASE', amount: '300', time: null, condition: 'PRICE_BELOW', threshold: '3000' }), 'If ETH falls below $3000, buy ETH on Base with my 300 USDC', 'UTC')).toMatchObject({ kind: 'PROPOSAL', input: { action: { amount: '300' } } });
+  });
+  it('two hours are asked about, and the new one of a change is the hour', () => {
+    const TIME = 'At what time should FloFi check this routine?', ask = (text: string, time: string) => groundAutomationDraft(draft({ asset: 'ETH', network: 'BASE', amount: '10', frequency: 'DAILY', time }), text, 'UTC'), OPENED = 'compre 10 USDC de ETH na Base todo dia às 9h';
+    for (const [text, time] of [['compre 10 USDC de ETH na Base todo dia às 9h e às 21h', '09:00'], [`${OPENED}\nàs 10h ou às 11h`, '10:00'], ['compre 10 USDC de ETH na Base todo dia às 9, à noite', '09:00'], [`${OPENED}\n10h em vez de 9h`, '09:00'], [`${OPENED}\nmuda das 9h para as 10h`, '09:00']] as const) expect(ask(text, time), text).toMatchObject({ kind: 'CLARIFICATION', message: TIME });
+    for (const [text, time] of [[`${OPENED}\n10h em vez de 9h`, '10:00'], [`${OPENED}\nmuda das 9h para as 10h`, '10:00'], ['compre 10 USDC de ETH na Base todo dia às 9, à noite', '21:00'], ['buy 10 USDC of ETH on Base everyday at 9am', '09:00']] as const) expect(ask(text, time), text).toMatchObject({ kind: 'PROPOSAL', input: { schedule: { time } } });
+  });
+  it('the clock is the one the words say, whatever the draft read, and one nobody wrote is asked about', () => {
+    const ZONE = 'Which time zone should this automation use?', ask = (text: string, patch: Partial<AutomationDraft> = {}, timezone = 'Europe/Lisbon') => groundAutomationDraft(draft({ asset: 'ETH', network: 'BASE', amount: '10', frequency: 'DAILY', ...patch }), `compre 10 USDC de ETH na Base todo dia ${text}`, timezone);
+    for (const [text, patch, timezone] of [['sem falta às 9h UTC', {}, 'UTC'], ['às 9h UTC', { timezone: 'UTC' }, 'UTC'], ['às 9h GMT-3', { timezone: 'UTC' }, 'America/Sao_Paulo'], ['às 9h GMT-3', { timezone: 'America/Sao_Paulo' }, 'America/Sao_Paulo'], ['às 9h de Brasília', {}, 'America/Sao_Paulo'], ['às 9h, não em UTC', {}, 'Europe/Lisbon'],
+      ['às 12h UTC (9h no meu horário)', { time: '12:00', timezone: 'UTC' }, 'UTC'], ['às 12h UTC (9h no meu horário)', { time: '09:00' }, 'Europe/Lisbon'], ['às 9h no meu horário (12h UTC)', { time: '12:00', timezone: 'UTC' }, 'UTC']] as const) expect(ask(text, patch), `${text} ${JSON.stringify(patch)}`).toMatchObject({ kind: 'PROPOSAL', input: { schedule: { timezone } } });
+    for (const [text, patch] of [['às 9h GMT-5', {}], ['às 9h', { timezone: 'UTC' }], ['às 9h', { timezone: 'America/Sao_Paulo' }]] as const) expect(ask(text, patch), `${text} ${JSON.stringify(patch)}`).toMatchObject({ kind: 'CLARIFICATION', message: ZONE });
+    // A question said beside the request names no clock of it.
+    const words = 'compre 10 USDC de ETH na Base todo dia às 9h'; expect(groundAutomationDraft(draft({ asset: 'ETH', network: 'BASE', amount: '10', frequency: 'DAILY' }), `que horas são em UTC?\n${words}`, 'Europe/Lisbon', Date.now(), 'PT', words)).toMatchObject({ kind: 'PROPOSAL', input: { schedule: { timezone: 'Europe/Lisbon' } } });
+    // Where FloFi knows no time zone of the person, a draft that writes UTC says nothing; the words do.
+    expect(ask('às 9h', { timezone: 'UTC' }, OWN_CLOCK_ZONE)).toMatchObject({ kind: 'PROPOSAL', input: { schedule: { timezone: OWN_CLOCK_ZONE } } }); expect(ask('às 9h UTC', {}, OWN_CLOCK_ZONE)).toMatchObject({ kind: 'PROPOSAL', input: { schedule: { timezone: 'UTC' } } });
+  });
+  it('another network, amount or clock changes the proposal on screen, and nothing else of it is asked again', () => {
+    const opened = () => { const session = new CopilotSession(); session.timezone = 'America/Sao_Paulo'; session.say('compre 10 USDC de ETH na Base todo dia às 9h', intent({ amount: '10' })); return session; };
+    for (const text of ['melhor na Ethereum', 'prefiro na Ethereum', 'on Ethereum instead', 'muda para a rede Ethereum', 'Ethereum', 'na rede Ethereum']) expect(opened().say(text, intent({ amount: '10', network: 'ETHEREUM' })), text).toMatchObject({ kind: 'AUTOMATION_PROPOSAL', automation: { action: { asset: 'ETH', amount: '10', network: 'ethereum' }, schedule: { frequency: 'DAILY', time: '09:00' } } });
+    // The clock chosen on the card stays when the draft says again the one there was before.
+    const zoned = opened(); zoned.state = automationZoned(zoned.state, 'UTC'); expect(zoned.say('muda para 20 USDC', intent({ amount: '20', timezone: 'America/Sao_Paulo' }))).toMatchObject({ kind: 'AUTOMATION_PROPOSAL', automation: { action: { amount: '20' }, schedule: { time: '09:00', timezone: 'UTC' } } });
+    // A report watches an asset, so "Ethereum" is another one to watch.
+    const report = new CopilotSession(); report.say('quero um relatório de preço do BTC todo dia às 9h', { version: '2', language: 'PT', kind: 'AUTOMATION', draft: watch({ asset: 'BTC' }) }); expect(report.say('Ethereum', { version: '2', language: 'PT', kind: 'AUTOMATION', draft: watch({ asset: 'ETH' }) })?.kind).toBe('CLARIFICATION');
+  });
+  it('“only check” is an answer in every way it is said', () => {
+    const REPORT = { kind: 'DAILY_WATCH' as const, side: null, network: null, amount: null, spendAsset: null };
+    for (const text of ['só checar', 'checar', 'só checar o ativo', 'só olhar', 'só consultar', 'só me mostra', 'só verificar', 'just check it']) { const session = new CopilotSession(); expect(session.say('quero uma automação diária de ETH às 9h', intent(REPORT))).toMatchObject({ kind: 'CLARIFICATION', text: KIND }); expect(session.say(text, intent(REPORT)), text).toMatchObject({ kind: 'AUTOMATION_PROPOSAL', automation: { kind: 'DAILY_WATCH' } }); }
+  });
+  it('a new request that names no asset is about the one on screen: its asset and its hour, never its amount', () => {
+    const session = new CopilotSession();
+    expect(session.say('compre 100 USDC de ETH na Base todo dia às 9h', intent({ amount: '100' }))!.kind).toBe('AUTOMATION_PROPOSAL');
+    expect(session.say('agora prepare outra compra por semana, na segunda', intent({ amount: '100', network: null, frequency: 'WEEKLY', weekday: 'MONDAY' }))).toMatchObject({ kind: 'CLARIFICATION', text: 'What amount and input asset should each proposal spend?' });
+    const shown = groundAutomationDraft(watch({ asset: 'BTC' }), 'preço do BTC todo dia às 9h', 'UTC');
+    if (shown.kind !== 'PROPOSAL') throw new Error(shown.kind);
+    expect(proposalSubject(shown.input, 'pode preparar uma compra de 1USDC por dia', 'UTC')).toEqual(['BTC at 09:00']);
+    // The new request is read on another clock than that hour was said on: the hour is asked, never moved.
+    expect(proposalSubject(shown.input, 'pode preparar uma compra de 1USDC por dia', 'Europe/Lisbon')).toEqual(['BTC']);
+    for (const own of ['compre 1 USDC de ETH por dia', 'compre 1 USDC de cbBTC por dia', 'compre 1 USDC de bitcoin por dia']) expect(proposalSubject(shown.input, own, 'UTC'), own).toEqual([]);
+  });
 });

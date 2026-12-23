@@ -426,7 +426,9 @@ test('Portfolio: public and private balances, recovery without new signatures, t
   // A phone truncates the start only: the address's last characters stay in view.
   expect(await shown.locator('span').first().evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
   await expect(shown.locator('span').last()).toHaveText(full.slice(-8));
-  await expect(shown.locator('span').last()).toBeInViewport();
+  // The page scrolls inside its frame and starts at its top, where a phone has the address under the fold.
+  await shown.scrollIntoViewIfNeeded();
+  await expect(shown.locator('span').last()).toBeInViewport({ ratio: 1 });
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   await page.screenshot({ path: test.info().outputPath('portfolio-private-overview-mobile.png'), fullPage: true });
   await page.setViewportSize({ width: 1280, height: 720 });

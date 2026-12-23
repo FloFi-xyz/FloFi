@@ -95,7 +95,7 @@ describe('portfolio questions in Telegram', () => {
     }
   });
   it('an order, an alert, custody and where to earn are the model\'s here too, first or after a report', async () => {
-    for (const [before, question] of [[null, 'Can you wrap my ETH?'], [null, 'Can you warn me about my health factor?'], [null, 'Does FloFi hold my funds?'], [null, 'posso perder meu dinheiro?'], [null, 'how much would my USDC make on Kamino?'], ['How much do I have?', 'now wrap 0.1 ETH'], ['Quanto eu tenho?', 'agora passa 10 USDC pra Solana'], ['Quanto eu tenho?', 'e o TVL da Aave?']] as const) {
+    for (const [before, question] of [[null, 'Can you wrap my ETH?'], [null, 'Does FloFi hold my funds?'], [null, 'posso perder meu dinheiro?'], [null, 'how much would my USDC make on Kamino?'], ['How much do I have?', 'now wrap 0.1 ETH'], ['Quanto eu tenho?', 'agora passa 10 USDC pra Solana'], ['Quanto eu tenho?', 'e o TVL da Aave?']] as const) {
       const c = chat(); if (before) await c.say(before);
       const reads = c.read.mock.calls.length, { out } = await c.say(question);
       expect(out.outcome, question).not.toBe('PORTFOLIO_READ');

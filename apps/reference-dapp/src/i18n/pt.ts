@@ -31,6 +31,14 @@ import { portugueseAutomations } from './pt-automations';
 import { portugueseAutomationConditions } from './pt-automation-conditions';
 import { portugueseConditionEditor } from './pt-condition-editor';
 import { portugueseConditionAuthoring } from './pt-condition-authoring';
+import { portugueseGuardianAuthoring } from './pt-guardian-authoring';
+import { portugueseGuardianChannel } from './pt-guardian-channel';
+import { portugueseGuardianChat } from './pt-guardian-chat';
+import { portugueseGuardianEngine } from './pt-guardian-engine';
+import { portugueseGuardianNotify } from './pt-guardian-notify';
+import { portugueseGuardianPage } from './pt-guardian-page';
+import { portugueseGuardianPrepare } from './pt-guardian-prepare';
+import { portugueseGuardianView } from './pt-guardian-view';
 import { portugueseDelegation } from './pt-delegation';
 import { portugueseRobinhood } from './pt-robinhood';
 import { portugueseBase } from './pt-base';
@@ -164,6 +172,14 @@ export const portuguese: Readonly<Record<string, string>> = {
   ...portugueseAutomationConditions,
   ...portugueseConditionEditor,
   ...portugueseConditionAuthoring,
+  ...portugueseGuardianAuthoring,
+  ...portugueseGuardianChannel,
+  ...portugueseGuardianChat,
+  ...portugueseGuardianEngine,
+  ...portugueseGuardianNotify,
+  ...portugueseGuardianPage,
+  ...portugueseGuardianPrepare,
+  ...portugueseGuardianView,
   ...portugueseRobinhood,
   ...portugueseBase,
   ...portugueseSolanaComposition,
@@ -219,7 +235,6 @@ export const portuguese: Readonly<Record<string, string>> = {
   'Automation proposal': 'Proposta de automação',
   'Schedule': 'Agendamento',
   'Creating automation…': 'Criando automação…',
-  'Creating a rule authorizes no transaction. Each proposal still requires fresh simulation, Manifest Review, explicit approval and your wallet signature.': 'Criar uma regra não autoriza nenhuma transação. Cada proposta exige uma nova simulação, revisão do Manifesto, aprovação explícita e assinatura da sua carteira.',
   'Review this automation proposal. Nothing is created until you choose Create automation.': 'Revise esta proposta de automação. Nada é criado até você escolher Criar automação.',
   'Which asset should this automation watch or trade?': 'Qual ativo esta automação deve acompanhar ou negociar?',
   'Should this automation repeat every day?': 'Esta automação deve se repetir todos os dias?',

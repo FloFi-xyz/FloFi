@@ -13,9 +13,13 @@
  */
 import { EXECUTION_ROUTES } from '../automations/assets.ts';
 import { AUTOMATION_KINDS, EXECUTION_MODE, type AutomationKind } from '../automations/definition.ts';
-import { AUTOMATION_FAQ_TOPICS, automationFaq, explainRuleStatusForModel, expressionLine, KIND_LABEL, observedLines, OUTCOME_LABEL, ruleKindLabel, ruleSummary, STATE_LABEL, type Language } from '../automations/explain.ts';
-import { comparesWallet, predicatesOf, publicReport } from '../automations/expression.ts';
+import { AUTOMATION_FAQ_TOPICS, automationFaq, explainRuleStatusForModel, expressionLine, KIND_LABEL, observedLines, OUTCOME_LABEL, ruleKindLabel, ruleSummary, STATE_LABEL, watchesWallet, type Language } from '../automations/explain.ts';
+import { predicatesOf, publicReport } from '../automations/expression.ts';
+import { GUARDIAN_TYPES, guardianText, guardianTypeText } from '../automations/guardian.ts';
+import { walletOffset } from '../automations/guardian-evaluator.ts';
+import { nextPriceCheck } from '../automations/schedule.ts';
 import type { OverviewView, RuleHistoryView, RuleView } from '../automations/views.ts';
+import { typeLabel } from '../domain/guardian-view.ts';
 import { platformAnswer } from '../domain/intelligence/platform-guide.ts';
 import { translate } from '../i18n/translate.ts';
 import { refuse } from '../platform/refusal.ts';
@@ -86,6 +90,15 @@ export const CONDITION_EXPRESSIONS: Readonly<Record<Language, Readonly<Record<st
     authorization: 'Quando o dono abre uma proposta, o FloFi lê a condição de novo e recusa se ela não vale mais ou não pode ser lida. O dono revisa e assina todas as vezes.',
     privacy: 'Valores lidos na carteira do dono, se uma condição sobre eles é atendida e as propostas que ela criou aparecem só no app da FloFi, nunca aqui.' },
 });
+/** BUILD-FLOFI-POSITION-GUARDIAN-001: what a Guardian is (static, FloFi's own copy). */
+const GUARDIANS: Readonly<Record<Language, Readonly<Record<string, string>>>> = Object.freeze({
+  EN: { what: 'An automation that watches each of the owner\'s own positions or assets by itself: loans, liquidity pools, stablecoins, deposits, idle balances and fees to collect.',
+    modes: 'MONITOR records. NOTIFY also tells the owner. PREPARE also offers a workflow, built from the position when the owner opens it, then simulated, reviewed and signed by the owner.',
+    here: 'list_guardians and get_guardian read them; draft_guardian and propose_guardian_change return a link the owner confirms in FloFi. What a Guardian found is shown only in the FloFi app.' },
+  PT: { what: 'Uma automação que acompanha cada posição ou ativo do próprio dono: empréstimos, pools de liquidez, stablecoins, depósitos, saldo parado e taxas a coletar.',
+    modes: 'MONITOR registra. NOTIFY também avisa o dono. PREPARE também oferece um fluxo, montado a partir da posição quando o dono o abre, e depois simulado, revisado e assinado pelo dono.',
+    here: 'list_guardians e get_guardian os leem; draft_guardian e propose_guardian_change devolvem um link que o dono confirma no FloFi. O que um Guardian encontrou aparece só no app da FloFi.' },
+});
 /** What FloFi's automations are and how each occurrence is authorized. No user data, no network. */
 export function automationTypes(language: Language) {
   return {
@@ -93,7 +106,7 @@ export function automationTypes(language: Language) {
       bitcoin: { provider: 'Relay', asset: 'BTC', recipientRequired: true, saleWallet: 'UniSat',
         stablecoins: EXECUTION_ROUTES.BTC.map(({ network, quote }) => ({ network, asset: quote })) } },
     marketMonitoring: { priceSource: { ...MARKET_SOURCE, referencePrice: true, realTime: false, maxAgeSeconds: 300 }, ...MARKET_MONITORING[language] },
-    conditionExpressions: CONDITION_EXPRESSIONS[language],
+    conditionExpressions: CONDITION_EXPRESSIONS[language], guardians: { ...GUARDIANS[language], types: GUARDIAN_TYPES.map(type => ({ type, label: guardianTypeText(type, language) })) },
     kinds: AUTOMATION_KINDS.map(kind => ({ kind, label: translate(language, KIND_LABEL[kind]), description: translate(language, KIND_DESCRIPTION[kind]) })),
     executionMode: { mode: EXECUTION_MODE, label: translate(language, 'Ask me before every execution'), description: automationFaq('AUTHORIZATION', language) },
     delegatedExecution: { available: false as const, reason: 'EXECUTOR_FUNDED_GAS_RETIRED' as const, description: automationFaq('DELEGATION_STATUS', language) },
@@ -106,14 +119,26 @@ export function automationTypes(language: Language) {
 // ── get_automation_status ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const label = (language: Language, table: Readonly<Record<string, string>>, code: string | null) => code === null ? null : table[code] ? translate(language, table[code]!) : code;
 /**
- * One rule as FloFi's own records state it, with FloFi's explanation. Never an approval link, a balance or another owner's data. For a condition on the owner's own wallet,
+ * A Guardian as an app outside FloFi may know it: without its name, which by default says what the person holds in the words of whoever made the token, and with its condition as it was set, without
+ * the asset its last check found. Every answer here and in `guardians.ts` is made from this one. Any other rule is as it was.
+ */
+export function publicRule<T extends RuleView>(rule: T): T {
+  if (rule.guardian === undefined) return rule;
+  const { guardian } = rule, text = (language: Language) => guardianText(guardian!.expression, language, null, rule.timezone).replace(/ {2,}/g, ' ').trim();
+  return { ...rule, name: '', ...guardian ? { guardian: { ...guardian, text: { EN: text('EN'), PT: text('PT') } } } : {} };
+}
+/**
+ * One rule as FloFi's own records state it, with FloFi's explanation. Never an approval link, a balance or another owner's data. For a condition on the owner's own wallet, and for a Guardian,
  * the outcome of its checks and its proposals are left out as well (`withheld`): beside the person's number, each one says on which side of it their money was. What the
  * owner has to do about the rule (`attention`) stays.
  */
-function ruleStatus(owner: McpWalletOwner, rule: RuleView, history: RuleHistoryView | null, language: Language) {
-  const withheld = Boolean(rule.expression && comparesWallet(rule.expression));
-  return { ruleId: rule.ruleId, name: rule.name, kind: rule.kind, kindLabel: translate(language, ruleKindLabel(rule)), state: rule.state,
+function ruleStatus(owner: McpWalletOwner, read: RuleView, history: RuleHistoryView | null, language: Language) {
+  const stored = publicRule(read);
+  // A Guardian is told by its settings only (`guardians.ts` has the rest): also when it was checked says how near it is to alerting.
+  const withheld = watchesWallet(stored), checks = stored.guardian === undefined ? null : ordinaryChecks(owner, stored), rule = checks ? { ...stored, lastEvaluationAt: checks.last, nextEvaluationAt: checks.next } : stored;
+  return { ruleId: rule.ruleId, name: rule.guardian === undefined ? rule.name : typeLabel({ guardian: rule.guardian }, language), kind: rule.kind, kindLabel: translate(language, ruleKindLabel(rule)), state: rule.state,
     stateLabel: label(language, STATE_LABEL, rule.state), executionMode: rule.executionMode, owner: { namespace: owner.namespace, address: owner.address },
+    ...rule.guardian ? { guardianId: rule.guardian.id } : {},
     summary: ruleSummary(rule, language), nextEvaluationAt: rule.nextEvaluationAt, lastEvaluationAt: rule.lastEvaluationAt,
     lastOutcome: withheld ? null : rule.lastOutcome, lastOutcomeLabel: withheld ? translate(language, 'Shown only in the FloFi app') : label(language, OUTCOME_LABEL, rule.lastOutcome),
     attention: rule.attention, pendingProposals: withheld ? null : rule.pending, expiresAt: rule.expiresAt,
@@ -148,7 +173,27 @@ function marketOf(rule: RuleView) {
   return { market: { tokens: tokens.map(identity), priceSource: { ...MARKET_SOURCE, referencePrice: true, realTime: false, maxAgeSeconds: 300 },
     checkEveryMinutes: rule.condition?.checkEveryMinutes ?? rule.expression?.checkEveryMinutes ?? null, lastObservation: rule.lastObservation } };
 }
-type Read<T> = { readonly owner: McpWalletOwner; readonly result: AutomationRead<T> };
+export type OwnerRead<T> = { readonly owner: McpWalletOwner; readonly result: AutomationRead<T> };
+/** One read as each of these wallets, together and inside the request's budget. A failed one is that wallet's alone; the request's own deadline ends all of them. */
+export async function readOwners<T>(owners: readonly McpWalletOwner[], call: (owner: McpWalletOwner) => Promise<AutomationRead<T>>, budget?: RequestBudget): Promise<readonly OwnerRead<T>[]> {
+  const reads = await Promise.all(owners.map(async (owner): Promise<OwnerRead<T>> => {
+    try { return { owner, result: await withinBudget(budget, MCP_UPSTREAM_TIMEOUTS.read, () => call(owner)) }; }
+    catch (error) { return { owner, result: { ok: false, code: isDeadlineError(error) ? error.code : 'AUTOMATION_UNAVAILABLE' } }; }
+  }));
+  const ended = budget?.ended();
+  if (ended || reads.some(r => !r.result.ok && (r.result.code === 'MCP_REQUEST_TIMEOUT' || r.result.code === 'MCP_REQUEST_CANCELLED')))
+    throw new DeadlineError(ended === 'CLIENT_CLOSED' || reads.some(r => !r.result.ok && r.result.code === 'MCP_REQUEST_CANCELLED') ? 'MCP_REQUEST_CANCELLED' : 'MCP_REQUEST_TIMEOUT');
+  return reads;
+}
+/**
+ * When a Guardian was and will be checked, on the ordinary clock of its wallet (`guardian-evaluator.ts`). It looks again sooner while a figure is near its threshold or a time is running, so the
+ * real instants would say how close the owner is to it: the last one is moved back to the ordinary check before it, and the next one on to the ordinary check after it.
+ */
+export function ordinaryChecks(owner: McpWalletOwner, { guardian, lastEvaluationAt, nextEvaluationAt }: Pick<RuleView, 'guardian' | 'lastEvaluationAt' | 'nextEvaluationAt'>): { readonly last: string | null; readonly next: string | null } {
+  if (!guardian) return { last: null, next: null };
+  const every = guardian.expression.checkEveryMinutes, slot = (after: number) => new Date(nextPriceCheck(after, every, walletOffset(owner))).toISOString();
+  return { last: lastEvaluationAt && slot(Date.parse(lastEvaluationAt) - every * 60_000), next: nextEvaluationAt && slot(Date.parse(nextEvaluationAt) - 1) };
+}
 const INCOMPLETE_NOTE: Readonly<Record<Language, string>> = Object.freeze({
   EN: 'Some linked wallets could not be read now: their automations are UNKNOWN (not "none"). Read get_automation_status again.',
   PT: 'Algumas carteiras vinculadas não puderam ser lidas agora: as automações delas são DESCONHECIDAS (não "nenhuma"). Leia get_automation_status de novo.',
@@ -161,15 +206,7 @@ const INCOMPLETE_NOTE: Readonly<Record<Language, string>> = Object.freeze({
  */
 export async function automationStatus(port: AutomationReadPort, owners: readonly McpWalletOwner[], ruleId: string | undefined, language: Language,
   budget?: RequestBudget) {
-  const read = async <T>(owner: McpWalletOwner, call: () => Promise<AutomationRead<T>>): Promise<Read<T>> => {
-    try { return { owner, result: await withinBudget(budget, MCP_UPSTREAM_TIMEOUTS.read, () => call()) }; }
-    catch (error) { return { owner, result: { ok: false, code: isDeadlineError(error) ? error.code : 'AUTOMATION_UNAVAILABLE' } }; }
-  };
-  const reads: readonly Read<OverviewView | RuleHistoryView>[] = await Promise.all(owners.map(owner => ruleId === undefined
-    ? read<OverviewView | RuleHistoryView>(owner, () => port.overview(owner, owners)) : read<OverviewView | RuleHistoryView>(owner, () => port.history(owner, ruleId, owners))));
-  const ended = budget?.ended();
-  if (ended || reads.some(r => !r.result.ok && (r.result.code === 'MCP_REQUEST_TIMEOUT' || r.result.code === 'MCP_REQUEST_CANCELLED')))
-    throw new DeadlineError(ended === 'CLIENT_CLOSED' || reads.some(r => !r.result.ok && r.result.code === 'MCP_REQUEST_CANCELLED') ? 'MCP_REQUEST_CANCELLED' : 'MCP_REQUEST_TIMEOUT');
+  const reads = await readOwners<OverviewView | RuleHistoryView>(owners, owner => ruleId === undefined ? port.overview(owner, owners) : port.history(owner, ruleId, owners), budget);
   const failed = reads.filter(r => !r.result.ok && !(ruleId !== undefined && r.result.code === 'AUTOMATION_NOT_FOUND'))
     .map(r => ({ owner: { namespace: r.owner.namespace, address: r.owner.address }, code: r.result.ok ? 'AUTOMATION_UNAVAILABLE' : r.result.code }));
   // A deployment without automations answers every owner the same way: that is its state, not an incomplete read.

@@ -29,7 +29,16 @@
       "apps/reference-dapp/src/mcp/*automation*",
       "apps/reference-dapp/src/domain/condition-*",
       "apps/reference-dapp/src/components/condition-*",
-      "apps/reference-dapp/src/state/*condition-*"
+      "apps/reference-dapp/src/components/zone-choice*",
+      "apps/reference-dapp/src/state/*condition-*",
+      "apps/reference-dapp/src/domain/guardian-*",
+      "apps/reference-dapp/src/server/guardian-*",
+      "apps/reference-dapp/src/state/*guardian*",
+      "apps/reference-dapp/src/components/*guardian*",
+      "apps/reference-dapp/src/app/guardian-*",
+      "apps/reference-dapp/src/app/api/guardians/*",
+      "apps/reference-dapp/src/channels/guardians*",
+      "apps/reference-dapp/src/appv2/guardian*"
     ],
     "keywords": [
       "automation",
@@ -57,7 +66,7 @@
     }
   ],
   "guidance": "SKILL.md",
-  "guidanceDigest": "sha256:26f876baa47f56fb2cf9468e08eb7a5b4b398e53a8c21d22a447f1a0ddab3033",
+  "guidanceDigest": "sha256:3a41416866e30054d0c4267adc45c4bc989010b9ef37ddf06a542c04421f547a",
   "reviewIntervalDays": 90,
   "authority": "ENGINEERING_REFERENCE_ONLY",
   "performance": []

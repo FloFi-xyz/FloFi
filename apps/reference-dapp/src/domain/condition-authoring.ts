@@ -821,10 +821,20 @@ const slippageOf = (words: readonly Word[]): readonly (number | null)[] => of(wo
 export const statedSlippage = (text: string, language: Language): number | null => { const limits = text ? slippageOf(wordsOf(text, language).words) : []; return limits.length === 1 ? limits[0]! : null; };
 type Regions = { readonly condition: readonly Word[]; readonly trades: readonly (readonly Word[])[]; readonly alert: boolean; readonly refused: boolean; readonly odd: readonly Word[]; /** Two conditions, each with a result of its own. */ readonly several: boolean;
   readonly steps: number; readonly slippageBps: number | null; readonly caps: readonly Word[] };
+/**
+ * "Monitor my Aave position and tell me if my health factor falls": what is watched is not compared, so the words after "if" never give it their number. It only says where the rest is, for what the
+ * condition does not say itself. Null: the two are read together, as in "watch ETH and tell me when it falls".
+ */
+function watchedOnly(lead: readonly Word[], next: readonly Word[]): readonly Word[] | null {
+  const named = trimmed(lead), several = named.some(w => JOINS.has(w.k)), left = (...kinds: readonly ('ASSET' | 'PROTOCOL' | 'NETWORK')[]): readonly Word[] => kinds.flatMap(k => has(next, k) ? [] : of(named, k));
+  if (!namesOnly(named) || has(lead, 'IF', 'UNLESS', 'OR', 'NOR', 'ANDOR') || has(next, 'PRON')) return null;
+  const rest = !next.some(w => SUBJECT.has(w.k) && w.k !== 'PRICE' && w.k !== 'WORTH') ? named : yields(next) ? left('ASSET', 'PROTOCOL', 'NETWORK') : of(next, 'METRIC').some(w => subjectKind(w.metric) === 'POSITION') ? left('PROTOCOL', 'NETWORK') : [];
+  return several && rest.length ? null : rest;
+}
 /** The message apart: what happens (an alert, a trade) and what has to be true. */
 function regions(words: readonly Word[], said: (w: Word) => string): Regions {
   const condition: Word[] = [], trades: (readonly Word[])[] = [], odd: Word[] = [], caps: Word[] = [], spread: Word[] = [], results: { readonly trade: boolean; readonly after: number }[] = [];
-  let alert = false, refused = false;
+  let alert = false, refused = false, watched: readonly Word[] = [];
   /** An outcome was stated since the last condition: an "and" after it does not join two conditions by itself. */
   let apart = false;
   for (let i = 0; i < words.length; i++) {
@@ -832,6 +842,8 @@ function regions(words: readonly Word[], said: (w: Word) => string): Regions {
     // Said of the trade wherever it stands in the message; without a trade there is nothing it limits.
     if (w.k === 'CAP' || w.k === 'SLIPPAGE') { (!has(words, 'ACTION') ? odd : w.k === 'CAP' ? caps : spread).push(w); continue; }
     if (w.k === 'ALERT') {
+      const lead = alert && words[i + 1]?.k === 'IF' ? watchedOnly(condition, clause(words, i + 1)) : null;
+      if (lead) { condition.length = 0; watched = lead; }
       alert = true;
       if (words[i - 1]?.k === 'NOT') { refused = true; condition.pop(); }
       // "... and notify me if B": asked twice, so the "and" joins two alerts and not two conditions. The sign FloFi writes for a person's own answer does join them.
@@ -859,6 +871,7 @@ function regions(words: readonly Word[], said: (w: Word) => string): Regions {
     if (w.k === 'AND' && apart && words[i + 1]?.k === 'IF' && !w.sign) { condition.push({ k: 'STOP', at: w.at, end: w.end }); continue; }
     if (!JOINS.has(w.k) && w.k !== 'IF') apart = false;
     condition.push(w);
+    if (w.k === 'IF' && watched.length) { condition.push(...watched.map(item => ({ ...item, at: w.end, end: w.end }))); watched = []; }
   }
   // Results with nothing compared between them are one result; two with a condition each are two automations, whichever comes first.
   const edges = [0, ...results.map(result => result.after), condition.length], stated = edges.slice(1).map((edge, i) => compared(condition.slice(edges[i], edge))), units = results.filter((_, i) => i === 0 || stated[i]).length;
@@ -915,7 +928,7 @@ export function readCondition(request: string, ctx: ConditionContext): Condition
   if (several) { reader.needs.length = 0; reader.need('ONE_RESULT', all); }
   const sides = new Set(trades.flatMap(region => of(region, 'ACTION').map(w => w.trade))), side = sides.has('BUY') ? 'BUY' as const : sides.has('SELL') ? 'SELL' as const : null, other = sides.has('OTHER');
   const lookup = reader.markets.length || reader.tokens.length || reader.portfolio ? { ...NOTHING, markets: reader.markets, tokens: reader.tokens, portfolio: reader.portfolio } : null;
-  return { request, language, root: root && numbered(root), needs: reader.needs, odd: reader.odd, lookup, every: every[0]?.minutes ?? null, zone: zones[0]?.zone ?? null, alert, refused, choose: reader.choose, clauses: reader.clauses,
+  return { request, language, root: root && numbered(root), needs: reader.needs, odd: reader.odd, lookup, every: every[0]?.minutes ?? null, zone: zones[0] ? zones[0].zone ?? ctx.timezone : null, alert, refused, choose: reader.choose, clauses: reader.clauses,
     trade: trades.length ? { side, other, steps, slippageBps, caps: caps.map(w => request.slice(w.at, w.end)), text: trades.map(region => { const [at, end] = spanOf(region); return request.slice(at, end); }).join('\n') } : null };
 }
 

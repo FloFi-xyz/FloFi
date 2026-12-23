@@ -1,0 +1,21 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* BUILD-FLOFI-POSITION-GUARDIAN-001: a prepared workflow before it is opened (`guardian-prepare.tsx`). The Automations page shows it in both presentations, so every token has its fallback. */
+.panel { display: flex; flex-direction: column; gap: 10px; width: 100%; box-sizing: border-box; padding: 14px 16px; border-radius: var(--v2-radius-md, 14px); background: var(--v2-soft, var(--soft, transparent)); outline: 0; }
+.panel:focus-visible { outline: 3px solid var(--v2-link, var(--blue)); outline-offset: 2px; }
+.head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.head strong { min-width: 0; font: 600 14px/1.4 var(--v2-font-sans, inherit); color: var(--v2-ink, var(--ink)); overflow-wrap: anywhere; }
+.close { flex: none; display: grid; place-items: center; width: 32px; height: 32px; margin-left: auto; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--v2-muted, var(--muted)); cursor: pointer; }
+.close:hover { color: var(--v2-ink, var(--ink)); }
+.said { margin: 0; font: 400 14px/1.5 var(--v2-font-sans, inherit); color: var(--v2-ink, var(--ink)); }
+.steps, .limits { display: flex; flex-direction: column; gap: 4px; margin: 0; padding-left: 20px; font: 400 14px/1.5 var(--v2-font-sans, inherit); color: var(--v2-ink, var(--ink)); overflow-wrap: anywhere; }
+.limits { font-size: 13px; color: var(--v2-muted, var(--muted)); }
+.figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 8px 20px; margin: 0; }
+.figures > div { min-width: 0; }
+.figures dt { font: 400 12px/1.4 var(--v2-font-sans, inherit); color: var(--v2-muted, var(--muted)); }
+.figures dd { margin: 0; font: 400 13px/1.5 var(--v2-font-mono, monospace); color: var(--v2-ink, var(--ink)); overflow-wrap: anywhere; }
+.choices { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.choice { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 2px 12px; min-height: 44px; padding: 8px 14px; border: 1px solid var(--v2-line, var(--line)); border-radius: var(--v2-radius-sm, 10px); background: var(--v2-paper, var(--paper)); color: var(--v2-ink, var(--ink));
+  font: 400 14px/1.4 var(--v2-font-sans, inherit); text-align: left; cursor: pointer; }
+.choice span + span { font: 400 13px/1.4 var(--v2-font-mono, monospace); color: var(--v2-muted, var(--muted)); }
+.choice:hover:not(:disabled) { border-color: var(--v2-blue-light, var(--accent-border)); }
+.choice:disabled { opacity: .5; cursor: default; }

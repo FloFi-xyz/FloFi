@@ -19,11 +19,12 @@ import type { MarketToken } from '../automations/trigger.ts';
 import { resolveAssetReference } from './asset-catalogs.ts';
 import { networkIdentity } from './network-registry.ts';
 import { DEFAULT_SLIPPAGE_BPS } from './slippage-policy.ts';
+import { inTimeZone, onOwnClock, OWN_CLOCK_ZONE, timeZoneOf } from './automation-zone.ts';
 import { checkDraft, draftOf, newPredicate, subjectKind, type DraftNode, type DraftPredicate } from './condition-draft.ts';
 
 export type HandoffAction = Extract<Extract<AutomationInput, { kind: 'PRICE_TRIGGER' }>['action'], { kind: 'ROUTE' }>;
-/** What the form opens with. `root`: the condition, with what is missing left empty; null when the automation has none. */
-export type AutomationHandoff = { readonly input: AutomationInput; readonly complete: true } | { readonly complete: false; readonly name: string; readonly timezone: string; readonly checkEveryMinutes: number; readonly root: DraftNode; readonly action: HandoffAction | null };
+/** What the form opens with. `root`: the condition, with what is missing left empty; null when the automation has none. `deviceZone`: its hours are the ones of whoever opens it, and UTC only holds their place. */
+export type AutomationHandoff = { readonly deviceZone?: true } & ({ readonly input: AutomationInput; readonly complete: true } | { readonly complete: false; readonly name: string; readonly timezone: string; readonly checkEveryMinutes: number; readonly root: DraftNode; readonly action: HandoffAction | null });
 const FRAGMENT = '#automation=', PAGE = '/app/automations';
 /** Telegram and every browser take a link of this length; a longer automation is written in the form. */
 export const HANDOFF_MAX = 1_900;
@@ -62,9 +63,17 @@ const unlabelled = <T>(side: T): T => { if (side && typeof side === 'object' && 
 const unnamed = <T extends DraftNode>(node: T): T => (node.op === 'IS' ? { ...node, subject: unlabelled(node.subject), right: unlabelled(node.right) } : node.op === 'NOT' || node.op === 'SUSTAINED' ? { ...node, node: unnamed(node.node) } : node.op === 'AND' || node.op === 'OR' ? { ...node, nodes: node.nodes.map(unnamed) } : node) as T;
 
 type Unfinished = { readonly name: string; readonly timezone: string; readonly checkEveryMinutes: number; readonly root: DraftNode; readonly action?: HandoffAction | null };
-/** The page that opens the form with this automation, or null when it does not fit in a link. A purchase or sale of Bitcoin leaves out where it goes: that is a wallet address. */
+/**
+ * The page that opens the form with this automation, or null when it does not fit in a link. A purchase or sale of Bitcoin leaves out where it goes: that is a wallet address. Hours on the person's own
+ * clock (`OWN_CLOCK_ZONE`) are written as UTC with a mark, and the form reads them on the device that opens it.
+ */
 export function automationHandoffPath(value: { readonly input: AutomationInput } | Unfinished): string | null {
+  if ('input' in value) return onOwnClock(value.input) ? pathOf({ input: inTimeZone(value.input, 'UTC') }, true) : pathOf(value);
+  return value.timezone === OWN_CLOCK_ZONE ? pathOf({ ...value, timezone: 'UTC' }, true) : pathOf(value);
+}
+function pathOf(value: { readonly input: AutomationInput } | Unfinished, deviceZone = false): string | null {
   let payload: unknown;
+  const zone = deviceZone ? { zone: 'DEVICE' } : {};
   // A wider slippage limit than the usual one is set in the form, by the person who sees it.
   const within = <T extends HandoffAction | null>(action: T): T => action && action.slippageBps > DEFAULT_SLIPPAGE_BPS ? { ...action, slippageBps: DEFAULT_SLIPPAGE_BPS } : action;
   if ('input' in value) {
@@ -74,12 +83,12 @@ export function automationHandoffPath(value: { readonly input: AutomationInput }
     // Bitcoin on a schedule needs its address before it is anything the form can check: it is written there.
     if (own && input.kind !== 'PRICE_TRIGGER') return null;
     if (input.kind === 'PRICE_TRIGGER' && input.expression && (own || leaves(draftOf(input.expression.root)).some(p => PRIVATE.has(subjectKind(p.metric)))))
-      return automationHandoffPath({ name: input.name, timezone: input.timezone, checkEveryMinutes: input.expression.checkEveryMinutes, root: draftOf(input.expression.root), action });
+      return pathOf({ name: input.name, timezone: input.timezone, checkEveryMinutes: input.expression.checkEveryMinutes, root: draftOf(input.expression.root), action }, deviceZone);
     if (own) return null;
-    payload = { v: 1, input: action ? { ...input, action: within(action) } : input };
+    payload = { v: 1, input: action ? { ...input, action: within(action) } : input, ...zone };
   } else {
     const { action } = value, kept = action && action.asset !== 'TOKEN' ? (({ recipient: _to, bitcoinSource: _from, ...rest }) => { void _to; void _from; return rest; })(action) : action ?? null;
-    payload = { v: 1, name: value.name, timezone: value.timezone, every: value.checkEveryMinutes, root: withoutWallet(value.root), action: within(kept) };
+    payload = { v: 1, name: value.name, timezone: value.timezone, every: value.checkEveryMinutes, root: withoutWallet(value.root), action: within(kept), ...zone };
   }
   const path = `${PAGE}${FRAGMENT}${encode(payload)}`;
   return path.length <= HANDOFF_MAX && readAutomationHandoff(path.slice(PAGE.length)) ? path : null;
@@ -124,9 +133,17 @@ export function readAutomationHandoff(fragment: string): AutomationHandoff | nul
   const body = fragment.slice(FRAGMENT.length);
   if (!/^[A-Za-z0-9_-]{1,1900}$/.test(body)) return null;
   try {
-    const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(body.replace(/-/g, '+').replace(/_/g, '/')), char => char.charCodeAt(0))));
+    const written: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(body.replace(/-/g, '+').replace(/_/g, '/')), char => char.charCodeAt(0))));
     // One spelling: a link with anything besides what this writes is not opened.
-    if (encode(value) !== body) return null;
+    if (encode(written) !== body || !written || typeof written !== 'object') return null;
+    const { zone, ...value } = written as Record<string, unknown>;
+    if (zone === undefined) return handoffOf(value);
+    const read = zone === 'DEVICE' ? handoffOf(value) : null;
+    return read && (read.complete ? timeZoneOf(read.input) : read.timezone) === 'UTC' ? { ...read, deviceZone: true } : null;
+  } catch { return null; }
+}
+function handoffOf(value: unknown): AutomationHandoff | null {
+  try {
     if (closed(value, ['v', 'input'])) {
       const given = value.input as AutomationInput;
       if (value.v !== 1 || !validateAutomationInput(given, Date.now()).ok) return null;

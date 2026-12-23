@@ -84,6 +84,13 @@ describe('adversarial: nothing is dropped, inverted, rounded or added', () => {
     ['Notify me when ETH is at least $3,000 and at most $4,000', and(price('ETH', '>=', '3000'), price('ETH', '<=', '4000'))],
     ['Notify me if ETH rises to $4,000', price('ETH', '>=', '4000')],
     ['Me avise quando cair abaixo de $3.000 o preço do ETH', price('ETH', '<', '3000')],
+    // What is watched is not compared: "watch ETH" never takes the number of the condition after it. It only says where the rest is, when the condition does not.
+    ['Watch ETH and tell me when BTC falls below $90,000', price('BTC', '<', '90000')], ['Monitore o ETH e me avise quando o BTC cair abaixo de $90.000', price('BTC', '<', '90000')],
+    ['Watch ETH and BTC, and tell me when SOL falls below $100', price('SOL', '<', '100')], ['Watch ETH. Tell me when BTC falls below $90,000', price('BTC', '<', '90000')],
+    ['Watch ETH and tell me when ETH falls below $3,000 and BTC falls below $90,000', and(price('ETH', '<', '3000'), price('BTC', '<', '90000'))],
+    ['Watch ETH and tell me when the price falls below $3,000', price('ETH', '<', '3000')], ['Watch ETH and tell me when it falls below $3,000', price('ETH', '<', '3000')],
+    ['Watch USDC on Aave on Base and tell me when the APY falls below 3%', is('APY', AAVE, '<', '3')], ['Monitore o USDC na Aave na Base e me avise quando o APY cair abaixo de 3%', is('APY', AAVE, '<', '3')],
+    ['Watch my wallet and tell me if ETH falls below $3,000', price('ETH', '<', '3000')],
   ];
   it.each(cases.map(item => [item[0], item] as const))('%s', (_, [words, expected]) => { const got = expression(words); expect(bare(got.root)).toEqual(expected); expect(got.checkEveryMinutes).toBe(15); });
 });

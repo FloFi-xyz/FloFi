@@ -31,6 +31,8 @@ export type TokenObservation = {
   readonly asset: 'TOKEN'; readonly token: MarketToken; readonly priceUsd: string; readonly observedAt: string; readonly receivedAt: string;
   readonly source: 'COINGECKO' | 'FIXTURE'; readonly evidence: 'PUBLIC_READ_ONLY' | 'MOCKED';
   readonly provenance: { readonly provider: 'coingecko'; readonly api: 'onchain'; readonly network: MarketToken['network']; readonly mint: string; readonly lastTradeAt: string | null };
+  /** The token's reserves over all its pools in USD, as CoinGecko states them; absent when it states none. Says how much stands behind the price: only a peg reads it (`guardian-assets.ts`). */
+  readonly reserveUsd?: number;
 };
 export type TokenPriceResult = { readonly ok: true; readonly observation: TokenObservation } | { readonly ok: false; readonly code: string };
 export interface TokenPriceSource {
@@ -61,7 +63,7 @@ function resultOf(read: OnchainRead<OnchainTokenPrices> | null, token: MarketTok
   if (priceUsd === null || units === null) return fail('PRICE_SOURCE_RESPONSE_INVALID');
   if (units <= 0n) return fail('PRICE_BELOW_PRECISION');
   const observation: TokenObservation = { asset: 'TOKEN', token, priceUsd, observedAt: read.retrievedAt, receivedAt: now.toISOString(), source: 'COINGECKO',
-    evidence, provenance: { provider: 'coingecko', api: 'onchain', network: token.network, mint: token.mint, lastTradeAt: entry.lastTradeAt } };
+    evidence, provenance: { provider: 'coingecko', api: 'onchain', network: token.network, mint: token.mint, lastTradeAt: entry.lastTradeAt }, ...entry.totalReserveUsd !== null ? { reserveUsd: entry.totalReserveUsd } : {} };
   return tokenObservationFresh(observation, now, maxAgeMs) ? { ok: true, observation } : fail('PRICE_STALE');
 }
 /** CoinGecko's onchain token prices through the CG-001 provider (its cache, pauses and plan), batched per evaluation. */

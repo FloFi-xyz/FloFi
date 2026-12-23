@@ -21,6 +21,8 @@ import { CopilotIntentError, type CopilotThreadMessage } from '../domain/copilot
 import { COPILOT_INTENT_V2_VERSION, COPILOT_OUTPUT_SCHEMA_V2, parseCopilotIntentV2, type CopilotIntentV2 } from '../domain/copilot-intent-v2';
 import { CONCEPT_IDS, answerConcept, type ConceptId } from '../domain/intelligence/concepts';
 import { PLATFORM_TOPICS, platformAnswer, type PlatformSurface, type PlatformTopic } from '../domain/intelligence/platform-guide';
+import { guardianAskedOf } from '../domain/guardian-chat';
+import { GUARDIAN_INSTRUCTION, GUARDIAN_TOOL, GUARDIAN_TOOL_NAME } from './copilot-guardian-tool';
 import { PORTFOLIO_ASKS, PORTFOLIO_NETWORKS, PORTFOLIO_PROTOCOLS, portfolioIntentOf, STABLECOINS } from '../domain/portfolio-intent';
 import type { CopilotToolkit } from '../platform/copilot-tools.ts';
 import { groundedVisuals, numbersInJson, numbersInText, percentagesIn, withoutUnreadRates, withoutVisuals, yieldFigures, yieldProseGrounded, type GroundFigure } from '../domain/copilot-visuals';
@@ -144,6 +146,7 @@ export const copilotAgentInstructions = (surface: CopilotAgentSurface = 'WEB'): 
 - Current conditions are different. Never state a balance, price, APY or rate, quote, fee, route, liquidity depth, position, transaction outcome or execution status unless a FloFi tool returned it in this conversation. If you do not have it, get it with a tool; if no tool provides it, say FloFi cannot show that here. The user's own money is the exception, next. Never invent a protocol integration or a capability.
 - The user's own money: what they have, hold, own, owe, supplied, could collect or have available, in any words or language (their balance, wallet, portfolio, tokens, positions, debt, health factor, fees, price moves, profit, or a follow-up such as "and on Solana?" about it). When show_portfolio_report is among your tools, call it at once, with the part they asked about, and write nothing else: FloFi reads their wallets and shows them the figures itself. You never receive those figures, so never state, estimate or repeat one. Never answer that FloFi or you cannot see, access or show their balance or portfolio, and never send them to their wallet, a block explorer or another page for it. Do not call it for an order, a condition or an alert, for where their funds could earn (show_portfolio_yield), for another person's wallet, or to explain what a portfolio is.
 - For payment tokens and swaps use get_capabilities with the network and action swap, and resolve_asset with the exact written reference. Report catalog availability and coverage. Examples are not the full list. An unavailable catalog is not proof of absence. A listing or lending reserve never proves a route. Check the requested pair and amount with get_quote before claiming a route. A quote is indicative until Simulation and Review. Never substitute another asset or amount. A list question is read-only and needs no workflow call.
+${GUARDIAN_INSTRUCTION}
 - Yields (APY, lending and staking rates, where an asset can earn): use discover_yield_markets, compare_yield_markets and get_yield_history when they are among your tools, never your memory. FloFi shows the user the markets, rates, sources and times itself under your reply, so never write a rate, a difference or a yearly amount: say in a sentence or two what was looked for, what is missing and what is worth weighing. Never call a market the best or the safest. A market can be researched even when FloFi cannot act on it: say so, and offer a deposit only in one marked EXECUTABLE. For what the user's own funds could earn, or something better than a position of theirs, call show_portfolio_yield and write nothing else: FloFi compares and shows it, and you receive no figure.
 - Token market data on Solana, Base, Ethereum, Arbitrum One and Robinhood Chain (trending, newly created and searched pools, screens by liquidity, volume, market cap, FDV, price change or pool age, research on one token, side-by-side comparisons) comes from FloFi's CoinGecko market tools when they are among your tools: use them rather than saying FloFi cannot show it. Use discover_tokens, research_token and compare_tokens for explicit networks. Keep the network and exact mint or contract together. Never substitute WETH for ETH or a share price for a stock token. Report what a result covered: a trending list is CoinGecko's trending rank, not a volume ranking; pool figures are that pool's, not the token's total; a result covers the whole market only when its coverage says comprehensive, otherwise it is the pages read. Give the retrieval time, and say what was unavailable or limited by the data plan instead of filling it in.
 - A price or conversion question about SOL, ETH or BTC ("how much SOL is 2 dollars", "what is 0.5 ETH worth") is answered with get_market_price when it is among your tools: give the converted amount, the price, its source and when it was observed in one or two sentences, say it is indicative and not a swap quote, and never prepare a swap or workflow to learn a price. If it reports every source unavailable, say that plainly; never give a price from memory.
@@ -628,7 +631,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   // The provider can request a private report, never receive it: the browser, or the Telegram conversation with its consent, reads and shows every figure itself.
   // From the first round and in every round of the turn: a provider that binds its reasoning to the tool list never sees it change.
   const offerPortfolio = (surface === 'WEB' || surface === 'TELEGRAM') && !!toolkit && !feedback;
-  const toolsFor = (open: boolean) => [...toolkit?.definitions ?? [], ...offerPortfolio ? [PORTFOLIO_TOOL, PORTFOLIO_YIELD_TOOL] : [], ...agentToolDefinitions({ surface, workflow: !feedback?.final, open })];
+  const toolsFor = (open: boolean) => [...toolkit?.definitions ?? [], ...offerPortfolio ? [PORTFOLIO_TOOL, PORTFOLIO_YIELD_TOOL, GUARDIAN_TOOL] : [], ...agentToolDefinitions({ surface, workflow: !feedback?.final, open })];
   let tools = toolsFor(opened);
   const ownNames = new Set([...agentToolDefinitions({ surface, workflow: !feedback?.final }), ...agentToolDefinitions({ surface, workflow: !feedback?.final, open: false })]
     .map(tool => String(tool.name)));
@@ -742,6 +745,14 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
         trace.calls++; trace.categories.add('PORTFOLIO'); report('OK', 'TEXT');
         deps.onEvent?.({ type: 'progress', step: 'TOOLS', tools: [PORTFOLIO_YIELD_TOOL_NAME] });
         return { ok: true, earning: yieldScopeOf(asked), text: '', intent: null, lifecycle: null, ...context.key ? { contextKey: context.key } : {}, tools: [PORTFOLIO_YIELD_TOOL_NAME] };
+      }
+      const guarded = offerPortfolio ? read.calls.find(call => call.name === GUARDIAN_TOOL_NAME) : undefined;
+      if (guarded) {
+        let asked: unknown;
+        try { asked = JSON.parse(guarded.arguments); } catch { asked = null; }
+        trace.calls++; trace.categories.add('PORTFOLIO'); report('OK', 'TEXT');
+        deps.onEvent?.({ type: 'progress', step: 'TOOLS', tools: [GUARDIAN_TOOL_NAME] });
+        return { ok: true, guardians: guardianAskedOf(asked), text: '', intent: null, lifecycle: null, ...context.key ? { contextKey: context.key } : {}, tools: [GUARDIAN_TOOL_NAME] };
       }
       if (opening && !opened) { opened = true; tools = toolsFor(true); }
       const reads = read.calls.filter(call => !outputs.has(call.call_id));

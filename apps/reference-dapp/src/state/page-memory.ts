@@ -8,7 +8,7 @@
  */
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
 
-export type RememberedPage = 'agents' | 'automations' | 'positions' | 'history-wait';
+export type RememberedPage = 'agents' | 'automations' | 'guardians' | 'positions' | 'history-wait';
 const kept = new Map<RememberedPage, { readonly identity: string; readonly value: unknown; readonly at: number }>();
 let listening = false;
 /** An answer older than this is not drawn again: that visit starts from the page's own loading state, as the first one does. */

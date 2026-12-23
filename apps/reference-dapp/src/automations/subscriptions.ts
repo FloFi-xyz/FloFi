@@ -10,7 +10,7 @@
  *
  * A link carries no authority: notifications only point to the owner's FloFi session, and a sender id is never a wallet identity.
  */
-import { createHmac, randomInt } from 'node:crypto';
+import { createHash, createHmac, randomInt } from 'node:crypto';
 import { CERTIFIED_FORWARD_MIGRATIONS, SHIPPED_MIGRATIONS, type Database, type MigrationIdentity, type Queryable } from '@defi-workflow-engine/cloud-runtime';
 import type { AutomationKeys } from './config.ts';
 import type { Owner } from './store.ts';
@@ -322,10 +322,9 @@ export async function setTelegramConsent(db: Database, tenant: string, keys: Aut
   return { enabled };
 }
 
-/** No wallet or account can be named by a message. Re-check the link, grant
- * and current exclusive ownership again at delivery, including on retries. */
-export async function telegramPortfolioAccess(db: Queryable, tenant: string, keys: AutomationKeys, conversation: string, now: Date) {
-  if (!await portfolioAvailable(db)) return null;
+/** The wallets a chat may read now: its live account link, that account's live grant and its current exclusive ownership of each wallet, in one read. Empty without 0047. */
+async function grantedWallets(db: Queryable, tenant: string, conversation: string, now: Date): Promise<{ readonly grant: string; readonly wallets: readonly Owner[] }> {
+  if (!await portfolioAvailable(db)) return { grant: '', wallets: [] };
   const rows = (await db.query<{ grant_id: string; ecosystem: string; address: string }>(
     `WITH ${HELD_WALLETS} SELECT g.grant_id,w.ecosystem,w.address FROM automation_account_notification_targets t
       JOIN channel_conversations c USING (tenant_id,conversation_id)
@@ -334,7 +333,21 @@ export async function telegramPortfolioAccess(db: Queryable, tenant: string, key
       WHERE t.tenant_id=$1 AND t.conversation_id=$2 AND t.channel='TELEGRAM' AND c.channel='TELEGRAM'
         AND c.status='ACTIVE' AND t.expires_at>$3 AND g.granted_at<=$3 ORDER BY w.ecosystem,w.address`,
     [tenant, conversation, now])).rows;
-  if (!rows.length) return null;
-  const wallets: Owner[] = rows.map(r => ({ namespace: r.ecosystem === 'EVM' ? 'eip155' : 'solana', address: r.address }));
-  return { wallets, tag: grantTag(keys, [tenant, conversation, rows[0]!.grant_id, wallets]) };
+  return { grant: rows[0]?.grant_id ?? '', wallets: rows.map(r => ({ namespace: r.ecosystem === 'EVM' ? 'eip155' : 'solana', address: r.address })) };
+}
+/** No wallet or account can be named by a message. Re-check the link, grant
+ * and current exclusive ownership again at delivery, including on retries. */
+export async function telegramPortfolioAccess(db: Queryable, tenant: string, keys: AutomationKeys, conversation: string, now: Date) {
+  const { grant, wallets } = await grantedWallets(db, tenant, conversation, now);
+  return wallets.length ? { wallets, tag: grantTag(keys, [tenant, conversation, grant, wallets]) } : null;
+}
+/**
+ * BUILD-FLOFI-POSITION-GUARDIAN-001: the same answer without a key, for the process that delivers notifications and must never hold one: an opaque mark for each wallet whose figures the chat
+ * may read now (for `owner` alone when it is given). A mark names nothing, belongs to one chat, one grant and one wallet, and is kept only inside a sealed message, so it needs no secret:
+ * a message carries the mark it was written under and is sent with its figures only while this still returns it (`channels/core/delivery.ts`).
+ */
+export async function telegramGrantMarks(db: Queryable, tenant: string, conversation: string, now: Date, owner?: Owner): Promise<readonly string[]> {
+  const { grant, wallets } = await grantedWallets(db, tenant, conversation, now);
+  return wallets.filter(w => !owner || w.namespace === owner.namespace && w.address === owner.address)
+    .map(w => createHash('sha256').update(JSON.stringify(['telegram-guardian-v1', tenant, conversation, grant, w.namespace, w.address])).digest('hex'));
 }

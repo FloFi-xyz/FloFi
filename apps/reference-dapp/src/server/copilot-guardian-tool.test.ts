@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// BUILD-FLOFI-POSITION-GUARDIAN-001 (P09, P17): the content-free way a model takes part in a message about the person's Guardians, through both providers' real transports with the HTTP body
+// captured. Scripted HTTP only: no provider is reached and nothing here measures a model.
+import { describe, expect, it, vi } from 'vitest';
+import { GUARDIAN_TYPES } from '../automations/guardian';
+import type { ChatMessage } from '../domain/chat-message';
+import { COPILOT_AGENT_VERSION, type CopilotAgentRequest } from '../domain/copilot-agent';
+import { emptyConversation, startTurn, withRecall, type CopilotConversation, type CopilotEnvironment } from '../domain/copilot-conversation';
+import { CopilotSession } from '../domain/copilot-session.test-harness';
+import { GUARDIAN_RECALL, type GuardianFacts } from '../domain/guardian-chat';
+import { GUARDIAN_OPS } from '../domain/guardian-intent';
+import { recalledText } from '../domain/portfolio-chat';
+import { storedMessage } from '../domain/conversation-persistence';
+import { copilotToolkitOf } from '../platform/copilot-tools';
+import { EVM_A, guardianRule, guardiansView, guardianView, NOW, reading, report, target } from '../test-utils/guardian-fixture';
+import { fixtureSnapshot } from '../test-utils/portfolio-snapshot-fixture';
+import { agentLeanStart, copilotAgentInstructions, runCopilotAgent } from './copilot-agent';
+import { GUARDIAN_TOOL, GUARDIAN_TOOL_NAME } from './copilot-guardian-tool';
+import { createProviderTransport } from './copilot-providers';
+
+type Call = { readonly name: string; readonly args: unknown };
+const asked = (text = 'Zeig mir meine Wächter'): CopilotAgentRequest => ({ version: COPILOT_AGENT_VERSION, messages: [{ role: 'user', text }] }) as CopilotAgentRequest;
+const json = (value: unknown) => new Response(JSON.stringify(value), { status: 200, headers: { 'content-type': 'application/json' } });
+const answers = { OPENAI: (item: Call | string) => ({ id: 'resp_1', status: 'completed', output: [typeof item === 'string' ? { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: item }] }
+    : { type: 'function_call', call_id: 'call_1', name: item.name, arguments: JSON.stringify(item.args) }], usage: { input_tokens: 10, output_tokens: 5 } }),
+  ANTHROPIC: (item: Call | string) => ({ id: 'msg_1', type: 'message', role: 'assistant', model: 'model-test', stop_reason: typeof item === 'string' ? 'end_turn' : 'tool_use',
+    content: [typeof item === 'string' ? { type: 'text', text: item } : { type: 'tool_use', id: 'toolu_1', name: item.name, input: item.args }], usage: { input_tokens: 10, output_tokens: 5 } }) };
+/** One agent turn through a provider's real transport, as the web service starts it (`leanStart` is the provider's own); `sent` are the exact HTTP bodies. */
+async function run(provider: 'OPENAI' | 'ANTHROPIC', script: readonly (Call | string)[], request: CopilotAgentRequest, options: { surface?: 'WEB' | 'TELEGRAM' | 'WHATSAPP'; toolkit?: boolean } = {}) {
+  const sent: string[] = [], fetchImpl = (async (_url: unknown, init?: { body?: unknown }) => { sent.push(String(init?.body)); return json(answers[provider](script[Math.min(sent.length, script.length) - 1]!)); }) as typeof fetch;
+  const result = await runCopilotAgent(request, { transport: createProviderTransport(provider, 'sk-test', fetchImpl), settings: { model: 'model-test', temperature: null, maxOutputTokens: 2048, reasoningEffort: null }, surface: options.surface ?? 'WEB', leanStart: agentLeanStart(provider),
+    ...options.toolkit === false ? {} : { toolkit: copilotToolkitOf('PUBLIC_MAINNET', { discover: vi.fn() }) } });
+  return { result, sent, tools: sent.map(body => (JSON.parse(body) as { tools: { name: string }[] }).tools.map(tool => tool.name)) };
+}
+const loan = guardianRule(EVM_A, 'a', guardianView('LENDING', { attention: 'ALERT', report: report([target({ alerted: true, label: 'Secret vault', readings: [reading('HEALTH_FACTOR', '1.4242', 'TRUE')] })]) }), { name: 'My hidden loan' });
+const PRIVATE = /1[.,]42|Secret vault|hidden|0xa1a1|grd_|aut_|7[,.]?162|cbBTC/;
+
+describe.each(['OPENAI', 'ANTHROPIC'] as const)('show_guardians on %s', provider => {
+  it.each(['WEB', 'TELEGRAM'] as const)('is there on %s from the first round, and its call ends the model\'s part of the turn with closed fields only', async surface => {
+    const { result, sent, tools } = await run(provider, [{ name: GUARDIAN_TOOL_NAME, args: { op: 'CREATE', types: ['LENDING', 'EVERYTHING'], networks: ['base', 'mars'], value: '1.8', figure: '1.4242', note: 'their loan' } }], asked(), { surface });
+    expect(sent).toHaveLength(1);
+    expect(tools[0]).toContain(GUARDIAN_TOOL_NAME);
+    expect(result).toEqual({ ok: true, text: '', intent: null, lifecycle: null, guardians: { op: 'CREATE', types: ['LENDING'], networks: ['base'], value: '1.8' }, tools: [GUARDIAN_TOOL_NAME] });
+  });
+  it('a call filled in badly still shows the list, never an error', async () => {
+    for (const args of [{}, { op: 'CONFIRM' }, { op: 7, types: 'LENDING' }]) expect((await run(provider, [{ name: GUARDIAN_TOOL_NAME, args }], asked())).result).toMatchObject({ ok: true, guardians: { op: 'LIST' } });
+  });
+  it('is not offered where FloFi shows none: WhatsApp, or a turn without FloFi\'s tools', async () => {
+    expect((await run(provider, ['Hello.'], asked(), { surface: 'WHATSAPP' })).tools[0]).not.toContain(GUARDIAN_TOOL_NAME);
+    expect((await run(provider, ['Hello.'], asked(), { toolkit: false })).tools[0]).not.toContain(GUARDIAN_TOOL_NAME);
+  });
+  it.each(['live', 'after a reload'])('no request holds a Guardian, a target or a figure after FloFi showed them (%s)', async when => {
+    const base = new CopilotSession([], EVM_A.address), facts: GuardianFacts = { view: { ok: true, value: guardiansView([loan], { metrics: [] }) }, portfolio: { ok: true, value: fixtureSnapshot() },
+      history: [{ ruleId: loan.ruleId, read: { ok: true, value: { rule: loan, occurrences: [], entries: [{ at: NOW, outcome: 'TRIGGERED', occurrenceId: null, observation: null, detail: null, targets: loan.guardian!.report!.targets }] } } }] };
+    const env = (): CopilotEnvironment => ({ ...base.env(), surface: 'WEB', agent: true, guardianReads: true, portfolioReads: true, accountKey: 'one', guardianFacts: facts, now: Date.parse(NOW) });
+    let state: CopilotConversation = emptyConversation(); const messages: ChatMessage[] = [];
+    for (const text of ['Show my Guardians', 'and its history?', 'Which positions need attention?', 'Mostra meus guardians', 'Pause my loan Guardian', 'yes', 'Monitor all my DeFi positions', 'Edit my loan Guardian']) {
+      const start = startTurn(state, text, env()); if (start.kind !== 'LOCAL') throw new Error(`FloFi did not answer: ${text}`);
+      const reply = withRecall(start.reply, start.next); state = start.next;
+      expect(JSON.stringify([reply.text, reply.guardianCards ?? null]), text).toMatch(text === 'yes' ? /button/ : /hidden|LENDING/);
+      messages.push({ id: messages.length, role: 'you', text }, { id: messages.length + 1, role: 'ai', text: reply.text, ...reply.markdown ? { rich: true } : {}, ...reply.recall ? { recall: reply.recall } : {}, ...reply.guardians ? { guardians: reply.guardians } : {} });
+    }
+    if (when !== 'live') state = { ...emptyConversation(), transcript: messages.map(message => storedMessage(JSON.parse(JSON.stringify(message)))!).map(message => ({ role: message.role === 'you' ? 'user' as const : 'assistant' as const, text: message.role === 'you' ? message.text : recalledText(message), agent: true as const })) };
+    const start = startTurn(state, 'and what is slippage?', env());
+    if (start.kind !== 'REMOTE') throw new Error('expected the model');
+    const { sent } = await run(provider, [{ name: 'get_workflow_context', args: {} }, { name: 'get_wallet_context', args: {} }, 'Slippage is the gap between the quoted and the executed price.'], start.agentRequest!);
+    expect(sent.length).toBeGreaterThan(1);
+    for (const body of sent) { const { input, messages: turns } = JSON.parse(body) as Record<string, unknown>, said = JSON.stringify(input ?? turns); expect(said).toContain(GUARDIAN_RECALL.SHOWN); expect(said).toContain(GUARDIAN_RECALL.CARD); expect(said).not.toMatch(PRIVATE); }
+  });
+});
+
+it('the model is told to hand the message over, never to say that something was created, and its fields are closed', () => {
+  for (const surface of ['WEB', 'TELEGRAM'] as const) { const told = copilotAgentInstructions(surface); expect(told).toContain('when show_guardians is among your tools, call it at once'); expect(told).toContain('only the user\'s button does that'); }
+  const parameters = (GUARDIAN_TOOL as { parameters: { required: string[]; additionalProperties: boolean; properties: Record<string, { enum?: string[]; items?: { enum?: string[] } }> } }).parameters;
+  expect(parameters).toMatchObject({ required: ['op'], additionalProperties: false });
+  expect(Object.keys(parameters.properties)).toEqual(['op', 'types', 'networks', 'protocols', 'assets', 'all', 'state', 'days', 'place', 'metric', 'side', 'value', 'minutes', 'prepare']);
+  expect(parameters.properties.op!.enum).toEqual([...GUARDIAN_OPS]); expect(parameters.properties.types!.items!.enum).toEqual([...GUARDIAN_TYPES]);
+});

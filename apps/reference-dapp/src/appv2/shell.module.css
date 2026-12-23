@@ -215,8 +215,10 @@
 }
 .pill:hover { border-color: var(--v2-blue-light); color: var(--v2-blue-ink); }
 
-/* The page scrolls here, inside the frame. */
+/* The page scrolls here, inside the frame. It holds its own absolutely placed words for screen readers: without that they made the window scroll into
+   an empty area under a long page. */
 .scroll, .startScroll { flex: 1; min-height: 0; overflow: hidden auto; display: flex; flex-direction: column; }
+.scroll { position: relative; }
 .notices { display: contents; }
 /* The existing page fills the frame: its own shell class no longer measures the window. Its stage footer stays at the foot of the frame. */
 .root .page { flex: 1 0 auto; min-height: 0; min-width: 0; }

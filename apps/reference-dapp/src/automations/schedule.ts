@@ -29,7 +29,8 @@ let zones: ReadonlySet<string> | null = null;
 /** The IANA zone identifiers this runtime knows (plus `UTC`): anything else, an abbreviation or an offset string, is refused. */
 export function validTimeZone(value: unknown): value is string {
   if (typeof value !== 'string' || value.length < 1 || value.length > 64) return false;
-  zones ??= new Set([...Intl.supportedValuesOf('timeZone'), 'UTC']);
+  // The list names each zone once, and UTC under neither of its names.
+  zones ??= new Set([...Intl.supportedValuesOf('timeZone'), 'UTC', 'Etc/UTC']);
   if (!zones.has(value)) return false;
   try { new Intl.DateTimeFormat('en-US', { timeZone: value }); return true; } catch { return false; }
 }
@@ -137,9 +138,9 @@ export function periodStart(period: Period, at: number, timezone: string): numbe
   return localToInstant(date, 0, 0, timezone);
 }
 
-/** The next check of a price rule: the next multiple of `minutes` on the epoch minute grid after `after`. */
-export function nextPriceCheck(after: number, minutes: number): number {
+/** The next check of a price rule: the next multiple of `minutes` on the epoch minute grid after `after`; `offsetMinutes` moves that grid (`walletOffset`). */
+export function nextPriceCheck(after: number, minutes: number, offsetMinutes = 0): number {
   if (!Number.isInteger(minutes) || minutes < 5 || minutes > 1_440) throw new Error('AUTOMATION_CADENCE_INVALID');
-  const step = minutes * 60_000;
-  return (Math.floor(after / step) + 1) * step;
+  const step = minutes * 60_000, phase = (offsetMinutes % minutes) * 60_000;
+  return (Math.floor((after - phase) / step) + 1) * step + phase;
 }

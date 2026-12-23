@@ -10,21 +10,23 @@
  * The owner is ALWAYS the verified session principal handed in by the caller — never an argument — and every service call scopes its
  * queries to that owner (tenant, namespace, account), so another owner's automation id answers NOT FOUND. Arguments are checked here
  * before the service sees them. Nothing here signs, submits or runs a flow: the strongest operation, `open`, mints a no-authority
- * approval link on the shared approval model.
+ * approval link on the shared approval model. `guardianPrepare` returns a draft for the owner's own editor: it mints nothing.
  */
 import { readChannelDeployment } from '../channels/registry.ts';
+import { parseYieldMarketId } from '../domain/yield-market.ts';
 import type { Side, TradedAsset } from './assets.ts';
 import type { AutomationConfig } from './config.ts';
 import type { AutomationLogger } from './log.ts';
 import { automationRuntime, newAutomationId, type AutomationHost, type AutomationSeams } from './runtime.ts';
 import { createAutomationService } from './service.ts';
 import { createPgDelegationStore } from '../delegation/pg-store.ts';
+import { isAssetKey, readGuardianRecipe, readPositionScope } from './guardian.ts';
 import type { Owner } from './store.ts';
-import type { SchedulePatchView } from './views.ts';
+import type { GuardianPrepareRequest, SchedulePatchView } from './views.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 export const AUTOMATION_OPERATIONS = Object.freeze(['overview', 'create', 'setState', 'rebind', 'history', 'open', 'dismiss', 'prepareWatch', 'telegramLinkCode',
-  'telegramUnlink', 'telegramPortfolio', 'replace', 'edit', 'editSchedule', 'preview'] as const);
+  'telegramUnlink', 'telegramPortfolio', 'replace', 'edit', 'editSchedule', 'preview', 'guardianPrepare'] as const);
 export type AutomationOperation = (typeof AUTOMATION_OPERATIONS)[number];
 export const isAutomationOperation = (value: unknown): value is AutomationOperation => typeof value === 'string' && (AUTOMATION_OPERATIONS as readonly string[]).includes(value);
 /**
@@ -39,7 +41,11 @@ export function ownerAutomationService(env: Env, config: AutomationConfig, host:
   seams: AutomationSeams = {}): AutomationService {
   const rt = automationRuntime(env, config, host, log, now, seams), channels = readChannelDeployment(env);
   return createAutomationService({ config, db: host.db, store: rt.store, handoffs: rt.handoffs, allow: rt.allow, runtime: rt.engine,
-    price: rt.price, tokens: rt.tokens, conditions: rt.conditions ?? null, log, now, newId: newAutomationId,
+    price: rt.price, tokens: rt.tokens, conditions: rt.conditions ?? null, guardians: rt.guardians ?? null, log, now, newId: newAutomationId,
+    // BUILD-FLOFI-POSITION-GUARDIAN-001: what reads a position and writes a workflow for it is loaded only when an owner asks for one, and never where rules are evaluated. It asks this
+    // process's own engine for what is enabled, and this database for what the owner already sent and what their open work still needs.
+    prepareGuardian: seams.prepareGuardian ?? (async input => { const { prepareGuardianWorkflow, runHistory } = await import('../server/guardian-prepare.ts');
+      return prepareGuardianWorkflow({ ...input, env }, { engine: rt.engine, commitments: rt.commitments ?? null, ...runHistory(host.db, host.tenantId) }); }),
     telegramAvailable: channels.ok && channels.deployment.telegram !== null && channels.deployment.core.tenantId === host.tenantId,
     // BUILD-AUTOMATION-002: a delegated rule resumes only while its authorization is ACTIVE (a read; no delegation capability is needed here).
     delegatedResumeGuard: async rule => {
@@ -64,6 +70,27 @@ function schedulePatch(value: unknown): { readonly schedule: SchedulePatchView }
   return { schedule: { frequency: s.frequency as SchedulePatchView['frequency'], weekday: s.weekday as number | null, time: s.time as string } };
 }
 
+/** What to prepare, closed on every key: an alert or a Guardian of the owner's by its id and one of its targets by its mark, or one position by the names a scan gives it. */
+function prepareRequest(value: unknown): GuardianPrepareRequest {
+  const picks = value !== null && typeof value === 'object' && Object.hasOwn(value, 'choice'), read = (...keys: string[]) => closedObject(value, picks ? [...keys, 'choice'] : keys);
+  const mark = (item: unknown) => typeof item === 'string' && /^[0-9a-f]{8}$/.test(item) ? item : invalid();
+  // Which token and which market these are is for the reads to say; here they only have the shape of one.
+  const choice = ({ choice: item }: Record<string, unknown>): Pick<GuardianPrepareRequest, 'choice'> => {
+    if (!picks) return {};
+    const { asset, market } = closedObject(item, ['asset', 'market']);
+    return (asset === null || isAssetKey(asset)) && (market === null || typeof market === 'string' && parseYieldMarketId(market)) && (asset ?? market) !== null ? { choice: { asset, market } } : invalid();
+  };
+  switch ((value as { from?: unknown } | null)?.from) {
+    case 'OCCURRENCE': { const raw = read('from', 'occurrenceId', 'target'); return { from: 'OCCURRENCE', occurrenceId: id(raw.occurrenceId), target: raw.target === null ? null : mark(raw.target), ...choice(raw) }; }
+    case 'RULE': { const raw = read('from', 'ruleId', 'target'); return { from: 'RULE', ruleId: id(raw.ruleId), target: mark(raw.target), ...choice(raw) }; }
+    case 'POSITION': {
+      const raw = read('from', 'network', 'protocol', 'positionId', 'asset', 'recipe'), { network, protocol, positionId, asset } = raw, place = readPositionScope({ network, protocol, positionId, asset }) ?? invalid();
+      return { from: 'POSITION', network: place.network, protocol: place.protocol, positionId: place.positionId, asset: place.asset, recipe: readGuardianRecipe(raw.recipe) ?? invalid(), ...choice(raw) };
+    }
+    default: return invalid();
+  }
+}
+
 /** Runs one operation for `owner` (the verified principal). Throws a closed code for invalid arguments and every refusal. */
 /**
  * `account`: the FloFi account of this request's verified session (resolved server-side by the BFF, forwarded server-to-server; null without one).
@@ -82,6 +109,7 @@ export async function runAutomationOperation(service: AutomationService, owner: 
       return service.setState(owner, id(args[0]), version(args[1]), action);
     }
     case 'preview': arity(1); return service.preview(owner, args[0], account);
+    case 'guardianPrepare': arity(1); return service.guardianPrepare(owner, prepareRequest(args[0]));
     case 'rebind': arity(2); return service.rebind(owner, id(args[0]), version(args[1]));
     case 'editSchedule': arity(3); return service.editSchedule(owner, id(args[0]), version(args[1]), schedulePatch(args[2]), account);
     case 'edit': arity(4); return service.edit(owner, id(args[0]), version(args[1]), args[2], typeof args[3] === 'boolean' ? args[3] : invalid(), account);

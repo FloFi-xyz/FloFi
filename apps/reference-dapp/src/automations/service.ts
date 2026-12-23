@@ -25,6 +25,12 @@
  * (CONDITION_METRIC_UNAVAILABLE), read every comparison once and return what they read, so the owner sees today's values before the first check. `preview` does the
  * same and saves nothing. `open` evaluates the expression again, after the previous approval link was withdrawn: a condition that is no longer met
  * (CONDITION_NO_LONGER_MET) or cannot be read now (CONDITION_UNKNOWN) prepares nothing. Rules without an expression are opened exactly as before.
+ *
+ * BUILD-FLOFI-POSITION-GUARDIAN-001, Guardians (`guardian.ts`). `create`, `edit` and `preview` read once what a Guardian would watch and return it, target by target, so the owner
+ * sees what already holds. What could never work is refused then, not found out at every check: a position that is not in the wallet, a network it does not live on, a figure nobody
+ * reads or that the protocol does not state, a recipe FloFi has no way to prepare there. A Guardian changes through a Guardian's own edit only (GUARDIAN_EDIT_REQUIRED), and is bound
+ * to the FloFi account that holds the wallet as it is saved. `guardianPrepare` asks the condition again for one target and has a workflow built from what is read now: a draft for
+ * the ordinary Simulate, Review and signature. Its alert stays open, and history keeps that it was prepared, without a figure.
  */
 import { requestHash, type Database } from '@defi-workflow-engine/cloud-runtime';
 import { savedWorkflowHash } from '../domain/saved-workflow.ts';
@@ -42,10 +48,13 @@ import type { TokenPriceSource } from './market-source.ts';
 import { bindStrategy, prepareBoundCatalog, prepareTokenCatalog, singleStrategy, sourceDrift, strategyOfSavedWorkflow, verifyBinding, type Binding } from './binding.ts';
 import type { AutomationConfig } from './config.ts';
 import { validateAutomationInput, type ActionRequest, type Definition, type ValidatedInput } from './definition.ts';
-import { conditionReport, evaluateExpression, evidenceOf, expressionEvidence, expressionText, parseExpression, predicatesOf, sustainedClocks, sustainedProgress, sustainedUnproven, type ConditionObserver,
+import { conditionReport, evaluateExpression, evidenceOf, expressionEvidence, expressionText, leavesOf, nodesOf, parseExpression, predicatesOf, sustainedClocks, sustainedProgress, sustainedUnproven, windowsReachable, type ConditionObserver,
   type Expression, type ExpressionEvidence, type Predicate } from './expression.ts';
 import { formatScaled } from './decimal.ts';
-import { limitViolation, readConditions } from './evaluator.ts';
+import { limitViolation, readConditions, readGuarded } from './evaluator.ts';
+import { GUARDIAN_LIFECYCLE, GUARDIAN_TARGET, guardianText, parseGuardian, readGuardianRecipe, targetKey, targetMark, type Guardian, type GuardianAttention, type GuardianObserver, type GuardianRecipe, type GuardianReportView, type GuardianSubject,
+  type GuardianView, type MarketChoice } from './guardian.ts';
+import { guardianReport, POSITION_LIQUIDATED, recheckGuardian, stepGuardian, UNREAD_CHECKS, unreadChecks, walletOffset } from './guardian-evaluator.ts';
 import { bindingViolation } from './limits.ts';
 import type { AutomationLogger } from './log.ts';
 import type { PriceSource } from './price-source.ts';
@@ -53,10 +62,10 @@ import { nextSlotAfter, type Schedule } from './schedule.ts';
 import { MAX_RULES_PER_OWNER, OPEN_OCCURRENCE, type AutomationStore, type EvaluationRecord, type OccurrenceRecord, type Owner, type RuleRecord } from './store.ts';
 import { setTelegramConsent, telegramConsent, ACCOUNT_ID, accountBucket, accountLinksAvailable, accountOfWallet, accountTargetOf, createAccountLinkCode, createLinkCode, ownerBucket, targetsOf, unlinkAccount, unlinkHolderAccount,
   priceCheckBucket, unlinkOwner } from './subscriptions.ts';
-import { conditionScale, conditionThreshold, OBSERVED_ASSETS, type MarketToken, type ObservedAsset } from './trigger.ts';
+import { conditionScale, conditionThreshold, INITIAL_TRIGGER_STATE, OBSERVED_ASSETS, type MarketToken, type ObservedAsset } from './trigger.ts';
 import { onceEachRun, recordedRunFacts } from './run-facts.ts';
-import type { ActionView, CapabilityView, ConditionPreviewView, ConditionReportView, HistoryEntryView, LinkCodeView, ObservationView, OccurrenceView, OpenedView, OverviewView, ReplacedView, RuleHistoryView, RuleView,
-  RouteCapability, SchedulePatchView } from './views.ts';
+import type { ActionView, CapabilityView, ConditionPreviewView, ConditionReportView, GuardianPrepareDetail, GuardianPrepareRequest, HistoryEntryView, LinkCodeView, ObservationView, OccurrenceView, OpenedView, OverviewView, PreparedWorkflowView,
+  ReplacedView, RuleHistoryView, RuleView, RouteCapability, SchedulePatchView } from './views.ts';
 
 export type ServiceDeps = {
   readonly config: AutomationConfig; readonly db: Database; readonly store: AutomationStore; readonly handoffs: HandoffStore; readonly allow: WindowLimit;
@@ -65,6 +74,8 @@ export type ServiceDeps = {
   readonly tokens?: TokenPriceSource | null;
   /** Where a token's price is asked for at creation (`runtime.ts`); absent: `tokens`. */ readonly tokenCheck?: TokenPriceSource | null;
   /** The readings of condition expressions (absent or null: no expression can be saved or opened here). */ readonly conditions?: ConditionObserver | null;
+  /** What a Guardian watches, in its owner's own wallet (absent or null: no Guardian can be saved here). */ readonly guardians?: GuardianObserver | null;
+  /** Builds the workflow of a Guardian's recipe from the wallet as it is now (`server/guardian-prepare.ts`). Absent: nothing can be prepared here. */ readonly prepareGuardian?: PrepareGuardian;
   /** Whether a channel that can carry automation notifications (Telegram) is enabled on this deployment. */
   readonly telegramAvailable: boolean;
   /**
@@ -74,6 +85,15 @@ export type ServiceDeps = {
   readonly delegatedResumeGuard?: (rule: RuleRecord) => Promise<string | null>;
 };
 const refuse = (code: string): never => { throw new Error(code); };
+/** One position, deposit or asset of the owner's own wallet, as the server's own scan named it. */
+export type PrepareTarget = Pick<GuardianSubject, 'network' | 'protocol' | 'positionId' | 'asset'>;
+export type PrepareGuardian = (input: { readonly owner: Owner; readonly recipe: GuardianRecipe; readonly target: PrepareTarget; readonly now: Date;
+  /** The market its owner picked to move to. */ readonly market?: string; /** The markets each comparison of the Guardian's condition counts; absent: it names none. */ readonly markets?: readonly MarketChoice[] }) => Promise<{ readonly ok: true; readonly value: PreparedWorkflowView } | { readonly ok: false; readonly code: string } & GuardianPrepareDetail>;
+/** A preparation that was refused with more to say than its code: what is missing, or what the owner can pick. It goes to that owner's screen and nowhere else, never to a log. */
+export class PreparationRefused extends Error {
+  readonly detail: GuardianPrepareDetail;
+  constructor(code: string, detail: GuardianPrepareDetail) { super(code); this.detail = detail; }
+}
 
 // ── Views ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** The exact token a rule's action trades by network and address: the one its condition observes, or the one it buys on a schedule. */
@@ -81,6 +101,8 @@ const refuse = (code: string): never => { throw new Error(code); };
 const PRICE_CHECKS_PER_HOUR = 30;
 /** First readings of expressions per owner and hour, in a budget of their own: a review step reads again each time the person changes something. */
 const CONDITION_READS_PER_HOUR = 60;
+/** Workflows prepared for a Guardian per owner and hour. Apart from the readings above, so a person who tried many conditions can still act on an alert. */
+const PREPARATIONS_PER_HOUR = 60;
 /** Readings that say the comparison can never be made as it stands; every other failure may pass by the next check, and the rule can be saved. */
 const NEVER_READABLE: ReadonlyMap<string, string> = new Map([['PRICE_ASSET_UNSUPPORTED', 'PRICE_ASSET_NOT_OBSERVABLE'], ['PRICE_BELOW_PRECISION', 'PRICE_NOT_STATED'],
   ...['PRICE_NOT_STATED', 'YIELD_MARKET_NOT_FOUND', 'YIELD_NOT_STATED', 'YIELD_SOURCE_DISABLED', 'YIELD_HISTORY_UNAVAILABLE', 'ASSET_IDENTITY_MISMATCH', 'HOLDING_IS_POSITION', 'CONDITION_METRIC_UNAVAILABLE'].map(code => [code, code] as const)]);
@@ -117,7 +139,30 @@ function expressionView(rule: RuleRecord, first?: ExpressionEvidence | null): Pi
     report: evidence ? conditionReport(evidence, sustainedProgress(expression, sustainedClocks(rule.triggerState.clocks, rule.version))) : null };
 }
 const textOf = (expression: Expression, timezone: string) => ({ EN: expressionText(expression, 'EN', timezone), PT: expressionText(expression, 'PT', timezone) });
-export function ruleView(rule: RuleRecord, pending = 0, first?: ExpressionEvidence | null): RuleView {
+/**
+ * Why a Guardian asks for its owner, from its own record and its last report. What it was told of and could not be read since is not over. One its owner paused, or that ended,
+ * asks for nothing: what it last found is from before.
+ */
+function attentionOf(rule: Pick<RuleRecord, 'state' | 'lastOutcome' | 'triggerState'>, { scope, recipe }: Guardian, report: GuardianReportView | null): GuardianAttention | null {
+  if (rule.state !== 'ACTIVE') return rule.state === 'PAUSED' && rule.lastOutcome === 'GUARDIAN_WALLET_REVOKED' ? 'REVOKED' : null;
+  const targets = report?.targets ?? [], holding = targets.filter(target => target.truth === 'TRUE');
+  if (scope.kind === 'POSITION' && targets.some(target => target.state === 'CLOSED')) return 'CLOSED';
+  if (holding.length || targets.some(target => target.alerted)) return recipe && holding.some(target => target.state === 'OPEN') ? 'PREPARE' : 'ALERT';
+  return unreadChecks(rule.triggerState) >= UNREAD_CHECKS ? 'UNREAD' : null;
+}
+/** A Guardian for its owner: what it was asked, its exact words and what it last found. `seen`: what was read just now, before it is or was saved. */
+function guardianOf(guardian: Guardian, rule: Pick<RuleRecord, 'state' | 'lastOutcome' | 'triggerState' | 'timezone'>, report: GuardianReportView | null): GuardianView {
+  const { id, type, mode, scope, expression, cooldownMinutes, recovery, recipe } = guardian, symbols = new Set(report?.targets.map(target => target.symbol) ?? []), symbol = symbols.size === 1 ? [...symbols][0]! : null;
+  // An amount of the asset itself takes its name from the targets when they share one.
+  const text = (language: 'EN' | 'PT') => guardianText(expression, language, symbol, rule.timezone);
+  return { id, type, mode, scope, expression, cooldownMinutes, recovery, recipe, text: { EN: text('EN'), PT: text('PT') }, report, attention: attentionOf(rule, guardian, report) };
+}
+function guardianView(rule: RuleRecord, seen?: GuardianReportView | null): Pick<RuleView, 'guardian'> {
+  if (rule.definition.guardian === undefined) return {};
+  const guardian = parseGuardian(rule.definition.guardian);
+  return { guardian: guardian && guardianOf(guardian, rule, seen ?? guardianReport(rule.lastObservation)) };
+}
+export function ruleView(rule: RuleRecord, pending = 0, first?: ExpressionEvidence | null, seen?: GuardianReportView | null): RuleView {
   const d = rule.definition, c = d.condition;
   let editRoute;
   if (rule.telegramEnabled !== undefined && rule.binding && rule.executionMode === 'CONFIRM_EACH_TIME') {
@@ -129,7 +174,7 @@ export function ruleView(rule: RuleRecord, pending = 0, first?: ExpressionEviden
   return { ...editRoute ? { editRoute } : {}, ...rule.telegramEnabled !== undefined ? { telegramEnabled: rule.telegramEnabled } : {}, ...rule.proposal ? { proposalId: rule.proposal.id } : {}, ruleId: rule.ruleId, name: rule.name, kind: rule.kind, state: rule.state, executionMode: rule.executionMode, authorizationId: rule.authorizationId,
     version: rule.version, timezone: rule.timezone,
     schedule: d.schedule ? { frequency: d.schedule.frequency, weekday: d.schedule.weekday, time: d.schedule.time } : null,
-    condition: conditionView(c), ...expressionView(rule, first),
+    condition: conditionView(c), ...expressionView(rule, first), ...guardianView(rule, seen),
     watch: d.watch ? { assets: [...d.watch.assets], ...d.watch.tokens ? { tokens: d.watch.tokens.map(token => ({ ...token })) } : {} } : null, limits: d.limits,
     action: actionView(singleStrategy(rule.binding?.strategy ?? null), actionToken(d)),
     source: rule.binding?.source ? { workflowId: rule.binding.source.workflowId, version: rule.binding.source.version } : null,
@@ -143,8 +188,41 @@ const reportView = (observation: Readonly<Record<string, unknown>> | null, at: D
   const evidence = evidenceOf(observation);
   return evidence ? { report: { ...conditionReport(evidence), ...editedAt && at < editedAt ? { earlier: true as const } : {} } } : {};
 };
+const targetsView = (observation: Readonly<Record<string, unknown>> | null): Pick<HistoryEntryView, 'targets'> => { const report = guardianReport(observation); return report ? { targets: report.targets } : {}; };
 const historyView = (e: EvaluationRecord, editedAt: Date | null): HistoryEntryView => ({ at: e.at.toISOString(), outcome: e.outcome, occurrenceId: e.occurrenceId,
-  observation: observations(e.observation)[0] ?? null, detail: e.detail, ...reportView(e.observation, e.at, editedAt) });
+  observation: observations(e.observation)[0] ?? null, detail: e.detail, ...reportView(e.observation, e.at, editedAt), ...targetsView(e.observation) });
+/** What an alert of a Guardian was about, as it was then, and what can still be prepared for it: only while it waits for its owner, and by the recipe the Guardian has now. */
+function alertView(o: OccurrenceRecord, rule: RuleRecord | undefined): Pick<OccurrenceView, 'guardian'> {
+  const { targets } = targetsView(o.observation);
+  return targets ? { guardian: { targets, prepare: o.state === 'PENDING_OWNER' ? parseGuardian(rule?.definition.guardian)?.recipe?.kind ?? null : null } } : {};
+}
+// ── What a Guardian can be asked ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/** The protocols of a portfolio snapshot whose positions each kind of recipe can act on. */
+const LENDERS: readonly string[] = ['Aave V3', 'Kamino Lend', 'Jupiter Lend'], POOLS: readonly string[] = ['Uniswap V3', 'Orca Whirlpools'], ON_SOLANA: ReadonlySet<string> = new Set(['Kamino Lend', 'Jupiter Lend', 'Orca Whirlpools']);
+const networkOf = (key: string) => key.slice(0, key.indexOf(':'));
+/** The protocols a scope can find anything on, among `served`: the ones its owner named, on the kind of network the wallet lives on. */
+const reachable = (served: readonly string[], { scope }: Pick<Guardian, 'scope'>, solana: boolean) => served.filter(protocol => ON_SOLANA.has(protocol) === solana
+  && (scope.kind === 'POSITION' ? scope.protocol === protocol : !scope.protocols.length || scope.protocols.includes(protocol)));
+/** Whether FloFi could ever prepare this recipe for something the scope finds. Whether it can for one position, now, is asked when its owner opens it. */
+function preparable(recipe: GuardianRecipe, guardian: Pick<Guardian, 'scope'>, solana: boolean): boolean {
+  switch (recipe.kind) {
+    // A health factor is Aave's own: another protocol's loan can only be brought to a loan-to-value.
+    case 'REPAY': case 'ADD_COLLATERAL': return reachable(recipe.target.metric === 'HEALTH_FACTOR' ? ['Aave V3'] : LENDERS, guardian, solana).length > 0;
+    case 'WITHDRAW': case 'MIGRATE': return reachable(LENDERS, guardian, solana).length > 0;
+    case 'REBALANCE': case 'EXIT': case 'COLLECT': return reachable(POOLS, guardian, solana).length > 0;
+    // Into a coin of the network the coin is on: where the owner looks has to be one of those.
+    case 'CONVERT': {
+      const { scope } = guardian, looks = scope.kind === 'POSITION' ? [scope.network] : scope.networks.length ? scope.networks : scope.assets.map(networkOf);
+      return Object.keys(recipe.to).some(network => (network === 'solana') === solana && (!looks.length || looks.includes(network)));
+    }
+    case 'SUPPLY': return true;
+  }
+}
+/**
+ * What a Guardian asks of a wallet. When that changes, what was found and told so far answers another question, and one that only recorded has told nobody anything. How often it looks and
+ * tells, what it prepares and whose account it is in are no part of it: changing those tells nobody twice, and an open alert stays open.
+ */
+const questionOf = ({ type, scope, expression: { root }, mode }: Guardian, timezone: string): string => canonical({ type, scope, root, recorded: mode === 'MONITOR', timezone: nodesOf(root).some(node => node.op === 'DURING') ? timezone : null });
 /** Key-order-independent JSON, to compare a stored definition (jsonb) with a freshly validated one. */
 const canonical = (value: unknown): string => JSON.stringify(value, (_key, v: unknown) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v as object).sort().map(k => [k, (v as Record<string, unknown>)[k]])) : v);
@@ -251,6 +329,51 @@ export function createAutomationService(deps: ServiceDeps) {
     for (const reading of readings.values()) if (!reading.ok && NEVER_READABLE.has(reading.code)) refuse(NEVER_READABLE.get(reading.code)!);
     return expressionEvidence(expression, evaluateExpression(expression, readings, { now: now.getTime(), timezone }), readings, now);
   }
+  /** Whether the FloFi account of this session verifiably holds the wallet. */
+  const holds = async (owner: Owner, account: string | null): Promise<boolean> => account !== null && ACCOUNT_ID.test(account) && await accountLinksAvailable(deps.db) && await accountOfWallet(deps.db, config.tenantId, owner) === account;
+  /**
+   * Views of rules, where a Guardian that was stopped because its wallet left the account no longer says so once the account holds the wallet again: then its owner can resume it. Asked only
+   * when there is such a rule; an answer that does not come leaves it as it was recorded.
+   */
+  async function asHeldNow(owner: Owner, rules: readonly RuleRecord[]): Promise<(view: RuleView) => RuleView> {
+    const stopped = rules.flatMap(rule => rule.state === 'PAUSED' && rule.lastOutcome === 'GUARDIAN_WALLET_REVOKED' ? [{ ruleId: rule.ruleId, account: parseGuardian(rule.definition.guardian)?.account ?? null }] : []);
+    const holder = stopped.length ? await accountOfWallet(deps.db, config.tenantId, owner).catch(() => null) : null, back = new Set(stopped.flatMap(({ ruleId, account }) => holder !== null && account === holder ? [ruleId] : []));
+    return view => view.guardian && back.has(view.ruleId) ? { ...view, guardian: { ...view.guardian, attention: null } } : view;
+  }
+  /** A Guardian that belongs to an account the wallet left does nothing any more, whoever asks. */
+  const stillHeld = async (owner: Owner, { account }: Guardian): Promise<void> => { if (account !== null && await accountOfWallet(deps.db, config.tenantId, owner) !== account) refuse('GUARDIAN_WALLET_REVOKED'); };
+  /**
+   * A Guardian as it would be saved, and what it finds now. What can never work is refused; what failed for now is not, except the one position it is about: that has to have been
+   * seen in the wallet at least once. `edited`: the Guardian an edit changes. One that still asks the same is not read again: its last report is still the answer.
+   */
+  async function firstWatch(owner: Owner, v: ValidatedInput, account: string | null, now: Date, creating: boolean,
+    edited: { readonly guardian: Guardian; readonly timezone: string } | null): Promise<{ readonly guardian: Guardian; readonly seen: GuardianReportView | null }> {
+    const current = edited?.guardian ?? null;
+    const sent = v.definition.guardian ?? refuse('GUARDIAN_INVALID'), { type, scope, expression, recipe } = sent, solana = owner.namespace === 'solana', leaves = leavesOf(expression.root), observer = deps.guardians, offered = observer?.metrics();
+    if (current && sent.id !== current.id) refuse('GUARDIAN_INVALID');
+    if (current && type !== current.type) refuse('GUARDIAN_TYPE_FIXED');
+    // Saved under the account that holds the wallet now. An edit made without that account keeps the one it had: it never sets a Guardian free of its revocation.
+    const guardian: Guardian = { ...sent, account: await holds(owner, account) ? account : current?.account ?? null };
+    if (current && canonical(guardian) === canonical(current) && v.timezone === edited!.timezone) return { guardian, seen: null };
+    if (!offered || leaves.some(p => !offered.has(p.metric))) refuse('CONDITION_METRIC_UNAVAILABLE');
+    if ((scope.kind === 'POSITION' ? [scope.network] : [...scope.networks, ...scope.assets.map(networkOf)]).some(network => (network === 'solana') !== solana)) refuse('CONDITION_WALLET_NETWORK_MISMATCH');
+    if (leaves.some(p => p.metric === 'HEALTH_FACTOR') && !reachable(['Aave V3'], sent, solana).length) refuse('POSITION_RISK_NOT_STATED');
+    if (recipe && !preparable(recipe, sent, solana)) refuse('GUARDIAN_RECIPE_UNSUPPORTED');
+    if (!windowsReachable(expression, v.timezone, now.getTime(), walletOffset(owner))) refuse('CONDITION_WINDOW_NEVER_CHECKED');
+    if (current && questionOf(guardian, v.timezone) === questionOf(current, edited!.timezone)) return { guardian, seen: null };
+    // The read uses the deployment's shared keys and endpoints: never for an owner who cannot create the rule, and bounded for the others.
+    if (creating && (await store.listRules(owner)).filter(rule => rule.state !== 'ARCHIVED').length >= MAX_RULES_PER_OWNER) refuse('AUTOMATION_RULE_LIMIT');
+    if (!await deps.allow(`${priceCheckBucket(config.keys, owner)}:conditions`, CONDITION_READS_PER_HOUR, 3_600, now)) refuse('AUTOMATION_PRICE_CHECK_LIMITED');
+    const step = stepGuardian(guardian, await readGuarded(observer, owner, guardian, now), INITIAL_TRIGGER_STATE, { version: 1, now, timezone: v.timezone }) ?? refuse('GUARDIAN_INVALID');
+    const [only] = step.report.targets;
+    if (scope.kind === 'POSITION' && !(current && canonical(scope) === canonical(current.scope))) {
+      if (only?.state === 'CLOSED') refuse('POSITION_NOT_FOUND');
+      if (!only || only.state === 'UNREAD') refuse('POSITIONS_UNAVAILABLE');
+    }
+    if (scope.kind === 'POSITION') { const never = only?.readings.find(reading => reading.code === 'NO_OTHER_MARKET' || reading.code === 'NO_LENDING_MARKET' || reading.code === 'POSITION_RISK_NOT_STATED')?.code; if (never) refuse(never); }
+    // Nobody was told of anything: the first check does that.
+    return { guardian, seen: { ...step.report, targets: step.report.targets.map(target => ({ ...target, alerted: false })) } };
+  }
   /**
    * The expression again, when its owner opens a proposal: the clocks its checks left count, and nothing is written. Null when it is met. A sustained condition that
    * this version of the rule has not read yet (its clocks belong to another one, or no check since could read it) was not watched: nobody knows, so it does not pass.
@@ -332,7 +455,7 @@ export function createAutomationService(deps: ServiceDeps) {
     return { accountHeld, priceSource: deps.price.id, priceEvidence: deps.price.id === 'chainlink' ? 'PUBLIC_READ_ONLY' : deps.price.id === 'fixture' ? 'MOCKED' : null,
       // A stablecoin feed configured for the Dashboard portfolio is never an automation trigger asset.
       observable: deps.price.assets.filter((asset): asset is ObservedAsset => (OBSERVED_ASSETS as readonly string[]).includes(asset)), routes, unavailable,
-      ...deps.conditions ? { conditionMetrics: [...deps.conditions.metrics()] } : {},
+      ...deps.conditions ? { conditionMetrics: [...deps.conditions.metrics()] } : {}, ...deps.guardians ? { guardianMetrics: [...deps.guardians.metrics()] } : {},
       ...deps.price.reference?.length ? { referencePrices: deps.price.reference as readonly ObservedAsset[] } : {},
       tokenPrices: deps.tokens ? { source: deps.tokens.id, maxAgeSeconds: Math.round(deps.tokens.maxAgeMs / 1000), minCheckEveryMinutes: 5 } : null,
       tokenRoute: solana ? { network: 'solana', networkLabel: solana.networkLabel, executable: solana.executable, reason: solana.reason, fundsClass: solana.fundsClass } : null };
@@ -363,7 +486,8 @@ export function createAutomationService(deps: ServiceDeps) {
     }
     const state = !settles && approval?.status === 'APPLIED' && o.state === 'APPROVAL_CREATED' ? 'COMPLETED' : o.state;
     return { occurrenceId: o.occurrenceId, ruleId: o.ruleId, ruleName: rules.get(o.ruleId)?.name ?? '', kind: o.kind, state, dueAt: o.dueAt.toISOString(), expiresAt: o.expiresAt.toISOString(),
-      action: actionView(singleStrategy(o.strategy), actionToken(rules.get(o.ruleId)?.definition)), observations: observations(o.observation), ...reportView(o.observation, o.createdAt, editedAt), outcome: o.outcome, decidedAt: o.decidedAt?.toISOString() ?? null, approval,
+      action: actionView(singleStrategy(o.strategy), actionToken(rules.get(o.ruleId)?.definition)), observations: observations(o.observation), ...reportView(o.observation, o.createdAt, editedAt),
+      ...alertView(o, rules.get(o.ruleId)), outcome: o.outcome, decidedAt: o.decidedAt?.toISOString() ?? null, approval,
       notifications: notified.get(o.occurrenceId) ?? [] };
   }
   /**
@@ -386,10 +510,14 @@ export function createAutomationService(deps: ServiceDeps) {
     return map;
   }
 
-  async function prepareRule(owner: Owner, input: unknown, account: string | null, purpose: 'CREATE' | 'EDIT' | 'PREVIEW') {
+  async function prepareRule(owner: Owner, input: unknown, account: string | null, purpose: 'CREATE' | 'EDIT' | 'PREVIEW', edited: Parameters<typeof firstWatch>[5] = null) {
     const now = deps.now(), validated = validateAutomationInput(input, now.getTime());
     if (!validated.ok) refuse(validated.code);
     let v: ValidatedInput = validated.ok ? validated.value : refuse('AUTOMATION_INPUT_INVALID');
+    if (v.definition.guardian) {
+      const { guardian, seen } = await firstWatch(owner, v, account, now, purpose === 'CREATE', edited);
+      return { now, v: { ...v, definition: { ...v.definition, guardian } }, bitcoinSource: null, binding: null, nextEvaluationAt: now, schedule: null, first: null, seen };
+    }
     const traded = actionToken(v.definition);
     if (v.action && traded && !await prepareTokenCatalog(traded)) refuse('AUTOMATION_TOKEN_ROUTE_UNAVAILABLE');
     const binding = v.action ? await bind(owner, v.action) : null;
@@ -414,7 +542,7 @@ export function createAutomationService(deps: ServiceDeps) {
     const schedule = v.definition.schedule;
     // Slots before creation never count as missed; a price rule observes at once (arming on its first fresh observation).
     const nextEvaluationAt = schedule ? new Date(nextSlotAfter(schedule, now.getTime()).at) : now;
-    return { now, v, bitcoinSource, binding, nextEvaluationAt, schedule, first };
+    return { now, v, bitcoinSource, binding, nextEvaluationAt, schedule, first, seen: null };
   }
 
   return {
@@ -427,16 +555,21 @@ export function createAutomationService(deps: ServiceDeps) {
     async edit(owner: Owner, ruleId: string, version: number, input: unknown, telegramEnabled: boolean, account: string | null = null): Promise<RuleView> {
       const current = await store.getRule(owner, ruleId) ?? refuse('AUTOMATION_NOT_FOUND');
       if (current.version !== version) refuse('AUTOMATION_VERSION_CONFLICT');
+      // A form that knows nothing of Guardians would save one as a plain alert, without a word.
+      const guarding = current.definition.guardian !== undefined;
+      if (guarding !== Boolean(input && typeof input === 'object' && 'guardian' in input)) refuse('GUARDIAN_EDIT_REQUIRED');
       if (typeof telegramEnabled !== 'boolean' || current.executionMode !== 'CONFIRM_EACH_TIME' || current.telegramEnabled === undefined)
         refuse('AUTOMATION_REPLACE_UNSUPPORTED');
-      const { now, v, bitcoinSource, binding, nextEvaluationAt, schedule, first } = await prepareRule(owner, input, account, 'EDIT');
+      // One saved by a newer version is not overwritten by what this one understands of it.
+      const edited = guarding ? { guardian: parseGuardian(current.definition.guardian) ?? refuse('CONDITION_UNSUPPORTED'), timezone: current.timezone } : null;
+      const { now, v, bitcoinSource, binding, nextEvaluationAt, schedule, first, seen } = await prepareRule(owner, input, account, 'EDIT', edited);
       if (v.kind !== current.kind || v.expiresAt?.getTime() !== current.expiresAt?.getTime() ||
           canonical(binding?.source) !== canonical(current.binding?.source)) refuse('AUTOMATION_REPLACE_UNSUPPORTED');
       const definition = bitcoinSource ? { ...v.definition, bitcoinSource, bitcoinAccount: account! } : v.definition;
-      const changed = canonical(definition) !== canonical(current.definition) || current.timezone !== v.timezone ||
-        canonical(binding) !== canonical(current.binding);
+      const differs = canonical(definition) !== canonical(current.definition) || current.timezone !== v.timezone ||
+        canonical(binding) !== canonical(current.binding), changed = differs && !(edited && definition.guardian && questionOf(definition.guardian, v.timezone) === questionOf(edited.guardian, edited.timezone));
       return ruleView(await store.editRule({ ruleId, owner, name: v.name, kind: v.kind, definition, binding, timezone: v.timezone,
-        expiresAt: v.expiresAt, nextEvaluationAt, scheduleCursor: schedule ? now : null }, version, telegramEnabled, changed, now), 0, first);
+        expiresAt: v.expiresAt, nextEvaluationAt, scheduleCursor: schedule ? now : null }, version, telegramEnabled, changed, now, differs), 0, first, seen);
     },
     async overview(owner: Owner, account: string | null = null): Promise<OverviewView> {
       const now = deps.now(), rules = await store.listRules(owner), owned = new Map(rules.map(r => [r.ruleId, r]));
@@ -460,7 +593,8 @@ export function createAutomationService(deps: ServiceDeps) {
       const waiting = pending.filter(o => o.approval?.status !== 'APPLIED' && (o.state === 'PENDING_OWNER' || o.state === 'APPROVAL_CREATED'));
       for (const o of waiting) counts.set(o.ruleId, (counts.get(o.ruleId) ?? 0) + 1);
       const linked = deps.telegramAvailable ? (await targetsOf(deps.db, config.tenantId, owner, now)).find(t => t.channel === 'TELEGRAM') ?? null : null;
-      return { rules: rules.map(r => ruleView(r, counts.get(r.ruleId) ?? 0)), pending: waiting,
+      const asHeld = await asHeldNow(owner, rules);
+      return { rules: rules.map(r => asHeld(ruleView(r, counts.get(r.ruleId) ?? 0))), pending: waiting,
         recent: [...pending.filter(o => !waiting.includes(o)), ...recent], capabilities: await capabilities(owner, account),
         telegram: { available: deps.telegramAvailable, linked: linked ? { expiresAt: linked.expiresAt.toISOString(), scope: linked.scope } : null,
           account: deps.telegramAvailable ? await accountNotifications(owner, account, now) : null,
@@ -470,20 +604,22 @@ export function createAutomationService(deps: ServiceDeps) {
 
     async create(owner: Owner, input: unknown, proposalId?: string, account: string | null = null): Promise<RuleView> {
       if (proposalId !== undefined && !/^[a-zA-Z0-9._:-]{1,256}$/.test(proposalId)) refuse('AUTOMATION_INPUT_INVALID');
-      const { now, v, bitcoinSource, binding, nextEvaluationAt, schedule, first } = await prepareRule(owner, input, account, 'CREATE');
+      const { now, v, bitcoinSource, binding, nextEvaluationAt, schedule, first, seen } = await prepareRule(owner, input, account, 'CREATE');
       const rule = await store.createRule({ ruleId: deps.newId('aut'), owner, name: v.name, kind: v.kind, definition: bitcoinSource ? { ...v.definition, bitcoinSource, bitcoinAccount: account! } : v.definition, binding, timezone: v.timezone,
         ...proposalId ? { proposal: { id: proposalId, digest: requestHash('automation-proposal', canonical(input)) } } : {},
         expiresAt: v.expiresAt, nextEvaluationAt, scheduleCursor: schedule ? now : null }, now, MAX_RULES_PER_OWNER);
-      deps.log.info('automation.created', { rule: rule.ruleId, kind: rule.kind });
-      return ruleView(rule, 0, first);
+      deps.log.info('automation.created', { rule: rule.ruleId, kind: rule.kind, ...v.definition.guardian ? { guardian: v.definition.guardian.type } : {} });
+      return ruleView(rule, 0, first, seen);
     },
     /**
      * A condition trigger read once before it is saved, with every check of a creation: its exact words, what each comparison is worth now, and what it would
      * prepare. Nothing is stored. The action is composed, never priced or simulated.
      */
     async preview(owner: Owner, input: unknown, account: string | null = null): Promise<ConditionPreviewView> {
-      const { v, binding, first } = await prepareRule(owner, input, account, 'PREVIEW');
+      const { v, binding, first, seen } = await prepareRule(owner, input, account, 'PREVIEW'), { guardian } = v.definition;
       if (v.kind !== 'PRICE_TRIGGER') refuse('AUTOMATION_PREVIEW_UNSUPPORTED');
+      if (guardian) return { expression: null, text: null, condition: null, report: null, action: null, checkEveryMinutes: guardian.expression.checkEveryMinutes,
+        guardian: guardianOf(guardian, { state: 'ACTIVE', lastOutcome: null, triggerState: INITIAL_TRIGGER_STATE, timezone: v.timezone }, seen) };
       return { expression: v.expression ?? null, text: v.expression ? textOf(v.expression, v.timezone) : null, condition: conditionView(v.definition.condition), report: first ? conditionReport(first) : null,
         action: actionView(singleStrategy(binding?.strategy ?? null), actionToken(v.definition)), checkEveryMinutes: v.definition.condition?.checkEveryMinutes ?? v.definition.expression?.checkEveryMinutes ?? null };
     },
@@ -493,13 +629,16 @@ export function createAutomationService(deps: ServiceDeps) {
       // BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 (S1): FloFi's delegated executor is retired, so a delegated rule never resumes — it would only queue
       // occurrences the executor always refuses. Pausing and archiving it stay available; owner-confirmed rules are unchanged.
       if (action === 'RESUME' && current.executionMode === 'DELEGATED_WITH_LIMITS') refuse('EXECUTOR_FUNDED_GAS_RETIRED');
+      // The next check would only pause it again; saying so now is an answer.
+      const watching = action === 'RESUME' ? parseGuardian(current.definition.guardian) : null;
+      if (watching) await stillHeld(owner, watching);
       const schedule = current.definition.schedule;
       const resume = action === 'RESUME' ? { nextEvaluationAt: schedule ? new Date(nextSlotAfter(schedule, now.getTime()).at) : now, scheduleCursor: schedule ? now : null } : undefined;
       const rule = await store.setState(owner, ruleId, expectedVersion, action === 'PAUSE' ? 'PAUSED' : action === 'RESUME' ? 'ACTIVE' : 'ARCHIVED', now, resume);
       if (action === 'ARCHIVE') for (const o of await store.listOccurrences(owner, { ruleId, limit: 50 }, now))
         if (o.handoffId) await deps.handoffs.revokeForRequester(o.handoffId, ruleScope(ruleId), now).catch(() => null);
       deps.log.info(action === 'PAUSE' ? 'automation.paused' : action === 'RESUME' ? 'automation.resumed' : 'automation.archived', { rule: ruleId, version: rule.version });
-      return ruleView(rule);
+      return (await asHeldNow(owner, [rule]))(ruleView(rule));
     },
 
     async rebind(owner: Owner, ruleId: string, expectedVersion: number): Promise<RuleView> {
@@ -574,9 +713,10 @@ export function createAutomationService(deps: ServiceDeps) {
 
     async history(owner: Owner, ruleId: string): Promise<RuleHistoryView> {
       const now = deps.now(), rule = await store.getRule(owner, ruleId) ?? refuse('AUTOMATION_NOT_FOUND');
-      const [entries, list, edited] = await Promise.all([store.history(owner, ruleId, 100), store.listOccurrences(owner, { ruleId, limit: 50 }, now), store.lastEdits(owner, ruleId)]);
+      const [entries, list, edited, steps] = await Promise.all([store.history(owner, ruleId, 100), store.listOccurrences(owner, { ruleId, limit: 50 }, now), store.lastEdits(owner, ruleId),
+        rule.definition.guardian === undefined ? null : store.history(owner, ruleId, 50, GUARDIAN_LIFECYCLE)]);
       const owned = new Map([[rule.ruleId, rule]]), notified = await notificationsOf(owner, list), editedAt = edited.get(ruleId) ?? null;
-      return { rule: ruleView(rule), entries: entries.map(e => historyView(e, editedAt)), occurrences: await Promise.all(list.map((o, i) => occurrenceView(o, owned, i < 10, notified, undefined, editedAt))) };
+      return { rule: (await asHeldNow(owner, [rule]))(ruleView(rule)), entries: entries.map(e => historyView(e, editedAt)), ...steps ? { steps: steps.map(e => historyView(e, editedAt)) } : {}, occurrences: await Promise.all(list.map((o, i) => occurrenceView(o, owned, i < 10, notified, undefined, editedAt))) };
     },
 
     /** The owner opens an occurrence for review: a fresh handoff on the shared approval model (see the module comment). */
@@ -657,6 +797,64 @@ export function createAutomationService(deps: ServiceDeps) {
       if (!gates.allowed) refuse(gates.reason ?? 'AUTOMATION_ACTION_NOT_ENABLED');
       await store.decide(owner, occurrenceId, 'COMPLETED', request.side === 'BUY' ? 'OWNER_PREPARED_BUY' : 'OWNER_PREPARED_SELL', now);
       return { command: composition.command, workflowHash: composition.workflowHash, summary: composition.summary };
+    },
+
+    /**
+     * A workflow built now, from the owner's own wallet as it is now: for one target of an alert or of a Guardian, by the Guardian's recipe and only while its condition holds for that
+     * target; or for one position the owner names, by a recipe they name, without a condition. A draft: nothing is created, approved or sent, and an alert stays open, so opening it
+     * again computes it again. The target comes from what this wallet's own scan finds: a request can only choose among that.
+     */
+    async guardianPrepare(owner: Owner, request: GuardianPrepareRequest): Promise<PreparedWorkflowView> {
+      const now = deps.now(), prepare = deps.prepareGuardian ?? refuse('GUARDIAN_PREPARE_UNAVAILABLE');
+      const allowed = async () => { if (!await deps.allow(`${priceCheckBucket(config.keys, owner)}:prepare`, PREPARATIONS_PER_HOUR, 3_600, now)) refuse('AUTOMATION_PRICE_CHECK_LIMITED'); };
+      // A token picked for it is one of this same position: it never turns the alert about one deposit into a workflow about another.
+      const { choice } = request, built = async (recipe: GuardianRecipe, { network, protocol, positionId, asset }: PrepareTarget, markets: readonly MarketChoice[] = []): Promise<PreparedWorkflowView> => {
+        if (choice?.asset && (networkOf(choice.asset) !== network || asset !== null && asset !== choice.asset)) refuse('GUARDIAN_TARGET_NOT_FOUND');
+        const result = await prepare({ owner, recipe, target: { network, protocol, positionId, asset: choice?.asset ?? asset }, now, ...choice?.market ? { market: choice.market } : {}, ...markets.length ? { markets } : {} });
+        if (result.ok) return result.value;
+        throw new PreparationRefused(result.code, { ...result.figures?.length ? { figures: result.figures } : {}, ...result.choices?.length ? { choices: result.choices } : {} });
+      };
+      if (request.from === 'POSITION') {
+        const { network, protocol, positionId, asset } = request, recipe = readGuardianRecipe(request.recipe) ?? refuse('GUARDIAN_RECIPE_INVALID'), solana = owner.namespace === 'solana';
+        if ((network === 'solana') !== solana) refuse('CONDITION_WALLET_NETWORK_MISMATCH');
+        // Converting or supplying a balance is about an asset of the wallet, not about a position.
+        if (recipe.kind === 'CONVERT' || recipe.kind === 'SUPPLY' || !preparable(recipe, { scope: { kind: 'POSITION', network, protocol, positionId, asset } }, solana)) refuse('GUARDIAN_RECIPE_UNSUPPORTED');
+        await allowed();
+        return built(recipe, { network, protocol, positionId, asset });
+      }
+      const alert = request.from === 'OCCURRENCE' ? await store.getOccurrence(owner, request.occurrenceId, now) ?? refuse('AUTOMATION_OCCURRENCE_NOT_FOUND') : null;
+      if (alert && alert.state !== 'PENDING_OWNER') refuse(`AUTOMATION_OCCURRENCE_${alert.state}`);
+      const ruleId = request.from === 'RULE' ? request.ruleId : alert!.ruleId, rule = await store.getRule(owner, ruleId) ?? refuse('AUTOMATION_NOT_FOUND');
+      if (rule.definition.guardian === undefined) refuse('GUARDIAN_NOT_FOUND');
+      const guardian = parseGuardian(rule.definition.guardian) ?? refuse('CONDITION_UNSUPPORTED');
+      // First of all, also of one that is paused: a wallet that left says so, and one that is back only has to be resumed.
+      await stillHeld(owner, guardian);
+      if (rule.state !== 'ACTIVE') refuse(`AUTOMATION_${rule.state}`);
+      if (rule.expiresAt && rule.expiresAt <= now) refuse('AUTOMATION_EXPIRED');
+      const recipe = guardian.recipe ?? refuse('GUARDIAN_HAS_NO_RECIPE');
+      // An alert is about the targets it listed, and no other.
+      const told = alert ? (guardianReport(alert.observation)?.targets ?? []) : null, mark = request.target ?? (told?.length === 1 ? targetMark(told[0]!.key) : refuse('GUARDIAN_TARGET_REQUIRED'));
+      if (told && !told.some(target => targetMark(target.key) === mark)) refuse('GUARDIAN_TARGET_NOT_FOUND');
+      await allowed();
+      // Only this target is asked about again, by the scope that names it. One no check has recorded yet, just after the Guardian was saved, is looked for in everything it watches.
+      const known: PrepareTarget | undefined = [...told ?? [], ...guardianReport(rule.lastObservation)?.targets ?? []].find(target => targetMark(target.key) === mark)
+        // The one position a Guardian names is known by its scope, also when a check no longer lists it.
+        ?? (guardian.scope.kind === 'POSITION' && targetMark(targetKey(guardian.scope)) === mark ? guardian.scope : undefined);
+      const narrow: Guardian = !known ? guardian : { ...guardian, scope: GUARDIAN_TARGET[guardian.type] !== 'ASSET' && known.protocol !== null && known.positionId !== null
+        ? { kind: 'POSITION', network: known.network, protocol: known.protocol, positionId: known.positionId, asset: known.asset } : { kind: 'WALLET', networks: [known.network], protocols: [], assets: known.asset === null ? [] : [known.asset] } };
+      const checked = recheckGuardian(narrow, await readGuarded(deps.guardians, owner, narrow, now), rule.triggerState, mark, { version: rule.version, now, timezone: rule.timezone });
+      // The second half of a rebalance starts where the first one ended: the position is gone, and the builder answers only from the owner's own reconciled exit of exactly it.
+      const reopening = checked?.closed === true && recipe.kind === 'REBALANCE' && known !== undefined;
+      const refused = !checked ? 'CONDITION_UNSUPPORTED' : reopening ? null : checked.closed ? 'POSITION_NOT_FOUND' : checked.truth === 'FALSE' ? 'CONDITION_NO_LONGER_MET'
+        : checked.truth === 'UNKNOWN' || !checked.subject ? 'CONDITION_UNKNOWN' : checked.liquidated ? POSITION_LIQUIDATED : null;
+      // The log does not say what became of the position, only that nothing was prepared for it; its owner is told why.
+      if (refused) { deps.log.info('automation.open_refused', { rule: rule.ruleId, ...alert ? { occurrence: alert.occurrenceId } : {}, guardian: guardian.type,
+        code: refused === 'CONDITION_UNKNOWN' || refused === 'CONDITION_UNSUPPORTED' ? refused : 'GUARDIAN_PREPARE_REFUSED' }); refuse(refused); }
+      // What is prepared is what this very scan found under that name.
+      const prepared = await built(recipe, reopening ? known! : checked!.subject!, leavesOf(guardian.expression.root).flatMap(leaf => leaf.market ?? []));
+      await store.recordPrepared(owner, rule.ruleId, alert?.occurrenceId ?? null, { recipe: recipe.kind, target: mark }, now);
+      deps.log.info('automation.guardian_prepared', { rule: rule.ruleId, ...alert ? { occurrence: alert.occurrenceId } : {}, guardian: guardian.type });
+      return prepared;
     },
 
     /**

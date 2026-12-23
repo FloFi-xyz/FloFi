@@ -17,6 +17,8 @@
 .bar { grid-column: 1 / -1; display: block; height: 6px; border-radius: var(--v2-radius-pill); background: var(--v2-soft); overflow: hidden; }
 .bar > span { display: block; height: 100%; min-width: 2px; border-radius: inherit; background: var(--v2-link); }
 
+/* What a position's card opens or leads to, on one line while there is room. */
+.links { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 18px; min-height: 24px; }
 .row { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; padding: 12px 20px; font: 400 13px/1.5 var(--v2-font-mono); color: var(--v2-ink); }
 .row + .row { border-top: 1px solid var(--v2-line); }
 .row > :first-child { min-width: 0; overflow-wrap: anywhere; }

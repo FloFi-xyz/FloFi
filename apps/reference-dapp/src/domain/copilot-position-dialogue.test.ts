@@ -523,7 +523,7 @@ describe('surfaces that cannot manage positions, test data, and Orca on mainnet'
     }
     const pt = local(session(undefined, 'PT'), 'Posso gerenciar minhas posições de liquidez pelo WhatsApp?');
     expect(pt.text).toContain('Telegram, WhatsApp, MCP e a API para desenvolvedores não gerenciam posições de liquidez nesta versão.');
-    expect(pt.text).toContain('Painel → Minhas posições DeFi');
+    expect(pt.text).toContain('Portfólio → Posições DeFi');
     for (const surface of ['TELEGRAM', 'WHATSAPP', 'MCP'] as const) expect(platformAnswer('LIQUIDITY_POSITIONS', 'EN', surface).text).toContain(plain);
     // On a channel, a position request itself is refused with where it is done (no wallet there), never prepared.
     const channel = session();
@@ -531,7 +531,7 @@ describe('surfaces that cannot manage positions, test data, and Orca on mainnet'
     if (start.kind !== 'REMOTE') throw new Error('expected a model turn');
     const done = finishTurn(start.turn, { ok: true, intent: position('COLLECT', {}, 'PT') }, { ...channel.env(), surface: 'WHATSAPP' });
     expect(done.reply).toMatchObject({ kind: 'UNSUPPORTED' });
-    expect(done.reply.text).toContain('Painel → Minhas posições DeFi');
+    expect(done.reply.text).toContain('Portfólio → Posições DeFi');
     expect(done.reply.command).toBeUndefined();
   });
   it('labels positions read from MOCKED test data as such in lists and proposals (never a public read)', () => {

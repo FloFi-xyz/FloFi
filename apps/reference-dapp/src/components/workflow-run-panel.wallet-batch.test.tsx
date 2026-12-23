@@ -257,6 +257,13 @@ describe('B1: the attempt marker is written only when the wallet is asked to sen
     expect(browser.send).toHaveBeenCalledTimes(4);
     expect(walletSent).toBe(1);
   });
+  it('the wallet’s rejection is reported for every workflow, as the Canvas does: the next step of a rebalance waits for that fact', async () => {
+    browser.send.mockImplementationOnce(sendThen(async f => { asked(f); throw new Error('WALLET_REQUEST_REJECTED'); }));
+    expect(await click(claim({}), AUTHORIZE)).toEqual({ proposal: null, error: 'WALLET_REQUEST_REJECTED' });
+    expect(server.decline).toHaveBeenCalledTimes(1); expect(server.decline).toHaveBeenCalledWith(APPROVAL, 0, GROUP_ID); expect(attempts()).toEqual({});
+    // Any other failure says nothing of what the owner decided.
+    browser.send.mockImplementationOnce(sendThen(async () => { throw new Error('WALLET_ACCOUNT_MISMATCH'); })); await click(claim({}), AUTHORIZE); expect(server.decline).toHaveBeenCalledTimes(1);
+  });
   it('any other failure before the wallet was asked (onSending never ran) leaves no marker either: a retry sends', async () => {
     browser.send.mockImplementationOnce(sendThen(async () => { throw Object.assign(new Error('provider crashed'), { code: -32603 }); }));
     expect(await click(claim({}), AUTHORIZE)).toEqual({ proposal: null, error: 'APPROVAL_UNAVAILABLE' });

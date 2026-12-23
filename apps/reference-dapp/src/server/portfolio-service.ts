@@ -13,13 +13,18 @@
  *  - `admit` is the caller's market budget. A refusal leaves every balance in place, unpriced with PRICES_UNAVAILABLE.
  *  - Every wallet, network and protocol fails alone. The whole read has a budget, and each step gets its share of what is left of it, so a network or a protocol
  *    that hangs costs itself only: it is reported unavailable, never empty, and what answered beside it, or for another wallet, stays.
+ *  - `parts: 'POSITIONS'` (BUILD-FLOFI-POSITION-GUARDIAN-001) is the same read without the wallet around the positions, for a watch that runs all day: no balance, no search
+ *    for other tokens, no slot of the balances and no market request. Values come from the verified feeds and the protocols' own oracles, which is every deposit and debt and
+ *    every pool of listed coins; a token only a market prices has no value there, with the reason, unless another surface asked for its price a moment ago.
  */
 import { solanaLendingApyBps } from '@defi-workflow-engine/reference-compiler';
 import { BITCOIN_MAINNET, isSolanaPublicKey, parseBitcoinAddress } from '@defi-workflow-engine/workflow-contracts';
 import type { PriceFeedAsset } from '../automations/price-source.ts';
 import type { DefiPosition, PositionAsset, PositionScan, PositionWallet } from '../domain/defi-positions.ts';
 import { networkIdentity } from '../domain/network-registry.ts';
-import { buildPortfolioSnapshot, discoveredTokenMark, type PortfolioSnapshotResult, type SnapshotAsset, type SnapshotNetworkCoverage, type SnapshotProtocolRead, type SnapshotRisk,
+import { peggedAsset } from '../domain/pegged-assets.ts';
+import { centsText, valueCents } from '../domain/portfolio-intelligence.ts';
+import { buildPortfolioSnapshot, discoveredTokenMark, type PortfolioSnapshotResult, type SnapshotAsset, type SnapshotLiquidated, type SnapshotNetworkCoverage, type SnapshotProtocolRead, type SnapshotRisk,
   type SnapshotRowInput, type SnapshotUnpriced, type SnapshotWallet } from '../domain/portfolio-snapshot.ts';
 import { displayPriceAsset } from '../domain/price-assets.ts';
 import { lendingPositionKey, type LendingPositionAmount } from '../domain/solana-lending-positions.ts';
@@ -29,7 +34,7 @@ import { acquireSlot, portfolioLimiter, type MarketAdmission } from './portfolio
 import { portfolioIntelligence, type PortfolioIntelligence } from './portfolio-intelligence.ts';
 import { discoverWalletTokens, type NetworkDiscovery, type TokenDiscoverySeams } from './token-discovery.ts';
 import type { BitcoinReader } from './universal-router/bitcoin-chain.ts';
-import { cachedWalletPortfolio, EVM_NETWORKS, portfolioEvmCatalog, portfolioPriceSource, portfolioSolanaCatalog, readWalletPortfolio, withBudget,
+import { cachedWalletPortfolio, EVM_NETWORKS, portfolioEvmCatalog, portfolioGate, portfolioPriceSource, portfolioSolanaCatalog, readWalletPortfolio, withBudget,
   type WalletPortfolioSeams } from './wallet-portfolio.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -151,9 +156,10 @@ export type PortfolioSnapshotSeams = {
   readonly now?: () => Date; readonly budgetMs?: number; readonly slotWaitMs?: number;
   /** Null: not limited (tests). Default: the process's shared portfolio limiter. */ readonly limiter?: AdmissionLimiter | null;
 };
+const NO_BALANCES: BalanceRead = Object.freeze({ balances: null, balancesCode: null, discovery: [], bitcoin: null });
 /** One wallet's balances and the tokens outside the catalog. Never throws: a failure is a code, for the wallet or for one of its networks. */
 async function readBalances(wallet: SnapshotWallet, env: Env, seams: PortfolioSnapshotSeams, settled: boolean, now: () => Date, remaining: () => number): Promise<BalanceRead> {
-  const none: BalanceRead = { balances: null, balancesCode: null, discovery: [], bitcoin: null };
+  const none = NO_BALANCES;
   const limited = <T,>(work: () => Promise<T>, ms = remaining()) => withBudget(work, ms, 'PORTFOLIO_READ_TIMEOUT');
   if (wallet.namespace === 'bip122') {
     // A public chain, but not a public question: which address is this person's is theirs to prove first.
@@ -175,9 +181,10 @@ async function readBalances(wallet: SnapshotWallet, env: Env, seams: PortfolioSn
 /**
  * The position scans of the proven wallets, by their index in `wallets`; null: that wallet's scan did not run. Callers check ownership first (`verified`): an
  * unproven wallet's positions are never read, not merely hidden. The process scans two wallets at once, so these take turns, and each turn gets an equal part
- * of the time left: a protocol that hangs uses up its own wallet's turn and never the next one's.
+ * of the time left: a protocol that hangs uses up its own wallet's turn and never the next one's. `until`: how long to wait for a slot instead; past it the wallet is
+ * BUSY, which is no answer about its protocols.
  */
-async function readPositions(wallets: readonly SnapshotWallet[], seams: PortfolioSnapshotSeams, remaining: () => number): Promise<ReadonlyMap<number, readonly PositionScan[] | null>> {
+async function readPositions(wallets: readonly SnapshotWallet[], seams: PortfolioSnapshotSeams, remaining: () => number, until: number | null): Promise<ReadonlyMap<number, readonly PositionScan[] | 'BUSY' | null>> {
   const { POSITION_SCANS_AT_ONCE, readWalletPositions } = await import('./defi-positions.ts');
   const owners = wallets.flatMap((wallet, index) => wallet.verified && wallet.namespace !== 'bip122' ? [{ index, owner: { namespace: wallet.namespace, address: wallet.address } satisfies PositionWallet }] : []);
   const scans = await mapLimit(owners, POSITION_SCANS_AT_ONCE, async ({ owner }, turn) => {
@@ -186,7 +193,10 @@ async function readPositions(wallets: readonly SnapshotWallet[], seams: Portfoli
     // The two slots are the whole process's: another surface's scan is waited for as long as there is time to scan after it, as busy is not a failed protocol.
     for (;;) {
       try { return await readWalletPositions(owner, { budgetMs: share() }); }
-      catch (error) { if (codeOf(error, '') !== 'POSITION_SCAN_BUSY' || remaining() < 1_000) return null; }
+      catch (error) {
+        if (codeOf(error, '') !== 'POSITION_SCAN_BUSY') return null;
+        if (until === null ? remaining() < 1_000 : Date.now() >= until) return until === null ? null : 'BUSY' as const;
+      }
       await new Promise<void>(resolve => { setTimeout(resolve, 250); });
     }
   });
@@ -196,7 +206,10 @@ async function readPositions(wallets: readonly SnapshotWallet[], seams: Portfoli
 // ── Rows ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** A row before pricing. `trusted`: FloFi's catalog, registry or a protocol FloFi reads vouches for the asset, so no liquidity floor applies. */
 type Draft = { readonly row: Omit<SnapshotRowInput, 'price' | 'unpriced'>; readonly chain: string; readonly price: SnapshotRowInput['price']; readonly unpriced: SnapshotUnpriced | null;
-  readonly trusted: boolean; readonly suspicious: boolean; readonly mocked: boolean; readonly oracle: { readonly usd: string; readonly observedAt: string } | null };
+  readonly trusted: boolean; readonly suspicious: boolean; readonly mocked: boolean; readonly oracle: { readonly usd: string; readonly observedAt: string } | null;
+  /** What the pool of a position holds of one of its tokens: priced with the rows to value the pool (`withPoolValues`), and never a row of the wallet. */ readonly reserve?: true;
+  /** A verified pool's own price, for this side of a position in it: `price` of the other token for one of the token at `base`. */ readonly pool?: PoolSide };
+type PoolSide = { readonly side: number; readonly base: number; readonly price: string };
 type CatalogEntry = { readonly symbol: string; readonly name: string; readonly logo: string | null };
 type Catalogs = ReadonlyMap<string, ReadonlyMap<string, CatalogEntry> | null>;
 const BITCOIN_ASSET: SnapshotAsset = Object.freeze({ key: 'bitcoin:native', group: 'BTC', address: null, symbol: 'BTC', name: 'Bitcoin', decimals: 8, logo: null });
@@ -215,14 +228,15 @@ function balanceDrafts(wallet: number, read: WalletPortfolio): Draft[] {
     return { chain: holding.chain, trusted: true, suspicious: false, mocked: holding.provenance === 'MOCKED', oracle: null, price: holding.price,
       unpriced: !shown ? 'BALANCE_UNAVAILABLE' : !basis ? 'DISPLAY_BASIS_UNSUPPORTED' : null,
       row: { wallet, network: holding.networkId, kind: 'LIQUID', protocol: null, positionId: null, asset: assetOf(holding.networkId, holding.chain, holding), units: holding.units,
-        ...holding.displayUnits !== holding.units ? { displayUnits: holding.displayUnits } : {}, discovery: 'CATALOG', catalog: true, apyPercent: null } };
+        ...holding.displayUnits !== holding.units ? { displayUnits: holding.displayUnits } : {}, ...holding.frozenUnits !== undefined ? { frozenUnits: holding.frozenUnits } : {},
+        discovery: 'CATALOG', catalog: true, apyPercent: null } };
   });
 }
 function discoveryDrafts(wallet: number, networks: readonly NetworkDiscovery[], mocked: boolean): Draft[] {
   return networks.flatMap(network => network.tokens.map((token): Draft => ({ chain: token.chain, trusted: false, suspicious: token.suspicious, mocked, oracle: null, price: null,
     unpriced: token.displayUnits === null ? token.suspicious ? 'SUSPECTED_SPAM' : 'BALANCE_UNAVAILABLE' : token.displayBasis !== 'RAW' ? 'DISPLAY_BASIS_UNSUPPORTED' : null,
     row: { wallet, network: token.networkId, kind: token.kind, protocol: null, positionId: null, asset: assetOf(token.networkId, token.chain, { ...token, logo: null }), units: token.units,
-      ...token.displayUnits !== token.units ? { displayUnits: token.displayUnits } : {}, discovery: token.source, catalog: false, apyPercent: null } })));
+      ...token.displayUnits !== token.units ? { displayUnits: token.displayUnits } : {}, ...token.frozenUnits !== undefined ? { frozenUnits: token.frozenUnits } : {}, discovery: token.source, catalog: false, apyPercent: null } })));
 }
 /** A percent APY from the APR in basis points a Solana protocol states, by the one conversion FloFi uses for it; null when it was not read. */
 function apyOfApr(aprBps: number | null | undefined): string | null {
@@ -234,15 +248,24 @@ function apyOfApr(aprBps: number | null | undefined): string | null {
 const LENDING_KIND = { SUPPLIED: 'SUPPLIED', VARIABLE_DEBT: 'DEBT', LIQUIDITY: 'LIQUIDITY' } as const;
 function positionDrafts(wallet: number, scan: PositionScan, network: string, catalogs: Catalogs): Draft[] {
   const catalog = catalogs.get(network) ?? null, mocked = scan.provenance !== 'PUBLIC_MAINNET', solana = scan.chain.startsWith('solana:');
+  const verified = (position: DefiPosition) => position.liquidity?.manageable.ok === true || scan.protocol === 'Orca Whirlpools';
+  // Uniswap states its price as token0 for one token1, Orca as token1 for one token0 (`LiquidityPositionView.price`).
+  const base = scan.protocol === 'Orca Whirlpools' ? 0 : 1, poolSide = (position: DefiPosition, side: number): { readonly pool?: PoolSide } => {
+    const price = position.liquidity?.currentPrice;
+    return verified(position) && position.assets.length === 2 && price && /^[0-9]+(?:\.[0-9]+)?$/.test(price) ? { pool: { side, base, price } } : {};
+  };
   const draft = (position: DefiPosition, positionId: string, asset: PositionAsset, kind: SnapshotRowInput['kind'], units: string | null, apyPercent: string | null, apyRewardedPercent: string | null = null): Draft => {
     const listed = catalog?.get(solana ? asset.address : asset.address.toLowerCase()) ?? null;
-    return { chain: scan.chain, mocked, suspicious: false, price: null, unpriced: null,
+    return { chain: scan.chain, mocked, suspicious: false, price: null, unpriced: null, ...position.type === 'LIQUIDITY' ? poolSide(position, position.assets.indexOf(asset)) : {},
       // A lending market lists its own assets. A liquidity position can hold any token (and anyone can send one): it counts only inside the catalog, in a
       // pool FloFi verified, or with enough liquidity behind its price.
-      trusted: position.type !== 'LIQUIDITY' || listed !== null || position.liquidity?.manageable.ok === true || scan.protocol === 'Orca Whirlpools',
+      trusted: position.type !== 'LIQUIDITY' || listed !== null || verified(position),
       oracle: asset.oraclePriceUsd && scan.observedAt ? { usd: asset.oraclePriceUsd, observedAt: scan.observedAt } : null,
       row: { wallet, network, kind, protocol: scan.protocol, positionId, asset: assetOf(network, scan.chain, { ...asset, symbol: listed?.symbol ?? asset.symbol, name: listed?.name ?? null, logo: listed?.logo ?? null }),
-        units, discovery: 'POSITION', catalog: listed !== null, apyPercent, ...apyRewardedPercent !== null ? { apyRewardedPercent } : {}, ...kind === 'LIQUIDITY' && position.liquidity ? { rangeState: position.liquidity.rangeState } : {} } };
+        units, discovery: 'POSITION', catalog: listed !== null, apyPercent, ...apyRewardedPercent !== null ? { apyRewardedPercent } : {},
+        ...kind === 'LIQUIDITY' && position.liquidity ? { rangeState: position.liquidity.rangeState } : {}, ...kind === 'LIQUIDITY' && position.pool ? { range: position.pool.range, poolTvlUsd: null } : {},
+        ...kind === 'LIQUIDITY' && verified(position) ? { poolVerified: true } : {},
+        ...kind === 'SUPPLIED' && (position.collateralEnabled === false || position.collateralEnabled === null) ? { collateral: position.collateralEnabled } : {} } };
   };
   return scan.positions.flatMap(position => {
     // An Aave account is one position: every supply backs every debt. A lending view or a liquidity NFT is its own.
@@ -254,12 +277,16 @@ function positionDrafts(wallet: number, scan: PositionScan, network: string, cat
         // Rewards a protocol pays into the deposit itself compound with it, exactly as the yield market of the same deposit states them (`yield-service.ts`).
         position.type === 'SUPPLIED' && typeof own?.aprBps === 'number' && own.rewardsAprBps ? apyOfApr(own.aprBps + own.rewardsAprBps) : null); });
     if (position.type !== 'LIQUIDITY') return rows;
-    // What a collection would pay now, when the protocol's own collect could be read; else what it already recorded as owed. Listed, never in gross.
-    const fees = position.assets.flatMap((asset, i) => {
-      const units = position.liquidity?.collectable ? position.liquidity.collectable[i] : asset.recordedOwedUnits;
-      return positive(units) ? [draft(position, positionId, asset, 'COLLECTABLE_FEE', units, null)] : [];
+    // What a collection would pay now, when the protocol's own collect could be read: nothing is an answer too, and a watch needs it to know that the fees were collected. Else what
+    // it already recorded as owed, marked: more can have accrued since, so an amount that is not recorded says nothing. Listed, never in gross.
+    const collectable = position.liquidity?.collectable ?? null, reserves = position.pool?.reserves ?? null;
+    const fees = position.assets.flatMap((asset, i): Draft[] => {
+      if (collectable) return /^[0-9]+$/.test(collectable[i] ?? '') ? [draft(position, positionId, asset, 'COLLECTABLE_FEE', collectable[i]!, null)] : [];
+      if (!positive(asset.recordedOwedUnits)) return [];
+      const fee = draft(position, positionId, asset, 'COLLECTABLE_FEE', asset.recordedOwedUnits, null);
+      return [{ ...fee, row: { ...fee.row, recorded: true } }];
     });
-    return [...rows, ...fees];
+    return [...rows, ...fees, ...reserves ? position.assets.map((asset, i): Draft => ({ ...draft(position, positionId, asset, 'LIQUIDITY', reserves[i] ?? null, null), reserve: true })) : []];
   });
 }
 
@@ -273,7 +300,11 @@ function protocolRead(wallet: number, network: string, scan: PositionScan, lendi
   // did not run): a gap. On a network that is off, or without that market, there is nothing the snapshot covers.
   const off = scan.status === 'NETWORK_UNAVAILABLE', status = off ? 'UNSUPPORTED' : scan.status, notices = scan.notices ?? [];
   const limited = status === 'PARTIAL' && notices.length > 0 && notices.every(notice => LIMITED_NOTICES.has(notice.code));
-  return { wallet, network, protocol: scan.protocol, status, observedAt: scan.observedAt, lending, gap: status === 'PARTIAL' ? limited ? 'LIMITED' : 'MISSING' : off && enabled ? 'MISSING' : 'NONE' };
+  // Every position it found is said: each notice is about rates alone, or names a position that was liquidated. A pool scan has no notices and says it itself.
+  const accounted = status === 'PARTIAL' && (scan.accounted === true || notices.length > 0 && notices.every(notice => notice.code === 'SOLANA_LENDING_RATES_UNAVAILABLE'
+    || notice.position !== null && scan.liquidated?.some(key => key.endsWith(`:${notice.position}`))));
+  return { wallet, network, protocol: scan.protocol, status, observedAt: scan.observedAt, lending, gap: status === 'PARTIAL' ? limited ? 'LIMITED' : 'MISSING' : off && enabled ? 'MISSING' : 'NONE',
+    ...accounted ? { accounted } : {}, ...status === 'PARTIAL' && scan.otherPools ? { otherPools: true } : {} };
 }
 /** The scans a wallet would have had, when none ran: nothing on a network this deployment does not enable. */
 const unscanned = (wallet: number, namespace: 'eip155' | 'solana', status: 'WALLET_UNVERIFIED' | 'UNAVAILABLE', facts: ScanFacts, enabled: (network: string) => boolean): SnapshotProtocolRead[] =>
@@ -292,7 +323,7 @@ function riskRows(wallet: number, network: string, scan: PositionScan): Snapshot
   const views = new Map(scan.positions.flatMap(position => position.lending ? [[lendingPositionKey(position.lending.ref), position.lending] as const] : []));
   return [...views].flatMap(([positionId, { risk, borrowed }]) => {
     if (risk.model === 'NONE' || !borrowed.some(entry => entry.units === null || positive(entry.units))) return [];
-    return [{ ...base, positionId, healthFactor: null, ...risk.model === 'KAMINO_LTV' ? { ltvBps: risk.ltvBps, liquidationLtvBps: risk.liquidationLtvBps }
+    return [{ ...base, positionId, healthFactor: null, ...risk.model === 'KAMINO_LTV' ? { ltvBps: risk.ltvBps, liquidationLtvBps: risk.liquidationLtvBps, ...risk.unread ? { unread: risk.unread } : {} }
       : { ltvBps: risk.debtRatioBps, liquidationLtvBps: risk.liquidationThresholdBps } }];
   });
 }
@@ -340,6 +371,40 @@ async function price(drafts: readonly Draft[], env: Env, seams: PortfolioSnapsho
     return { ...draft.row, price: null, unpriced: unknown ? 'PRICES_UNAVAILABLE' : 'NO_PRICE' };
   });
 }
+const DOLLAR_CENTS = 100n;
+/** One dollar for a coin FloFi registers as a dollar coin by its exact address, or null for any other asset. */
+const dollarOf = ({ network, asset }: Pick<SnapshotRowInput, 'network' | 'asset'>): string | null => peggedAsset(network, asset.address) ? '1' : null;
+/** `units` of one side of a pool in cents, at the pool's own price and the USD price of the other side's token. */
+function centsInPool(units: string, decimals: number, { side, base, price }: PoolSide, otherUsd: string): bigint | null {
+  const [whole = '', fraction = ''] = price.split('.'), digits = BigInt(whole + fraction), scale = 10n ** BigInt(fraction.length);
+  // First as an amount of the other token, with more places than either has.
+  return digits === 0n ? null : side === base ? valueCents(String(BigInt(units) * digits), decimals + fraction.length, otherUsd) : valueCents(String(BigInt(units) * scale * 10n ** 18n / digits), decimals + 18, otherUsd);
+}
+/**
+ * The rows without the pools' own holdings, each pool's position with their value: both tokens at the prices the rows use, or null when one of them has none. A side without a price says what
+ * it is worth in a pool FloFi verified, up to what that pool holds of the other token: anyone can open the pool of two listed tokens that nobody uses, at a price nobody would pay. Where that limit alone
+ * makes it small, what it is worth is not known. A registered dollar coin without a price here (USDG) counts as one dollar for this, and only for this.
+ */
+function withPoolValues(drafts: readonly Draft[], priced: readonly SnapshotRowInput[]): readonly SnapshotRowInput[] {
+  const pools = new Map<string, bigint | null>(), sides = new Map<string, { readonly usd: string; readonly cents: bigint }>(), keyOf = (row: Pick<SnapshotRowInput, 'wallet' | 'positionId'>) => `${row.wallet}|${row.positionId}`;
+  for (const [i, { reserve, pool }] of drafts.entries()) {
+    if (!reserve) continue;
+    const { units, asset, price: quote } = priced[i]!, key = keyOf(priced[i]!), before = pools.get(key);
+    const cents = units === null ? null : /^0+$/.test(units) ? 0n : quote ? valueCents(units, asset.decimals, quote.usd) : null;
+    pools.set(key, cents === null || before === null ? null : (before ?? 0n) + cents);
+    const usd = quote?.usd ?? dollarOf(priced[i]!), held = units === null || !usd ? null : quote ? cents : valueCents(units, asset.decimals, usd);
+    if (pool && usd && held !== null) sides.set(`${key}|${pool.side}`, { usd, cents: held });
+  }
+  return priced.flatMap((row, i) => {
+    const { reserve, pool } = drafts[i]!, value = row.kind === 'LIQUIDITY' ? pools.get(keyOf(row)) : undefined;
+    if (reserve) return [];
+    const other = pool && row.price === null && positive(row.units) ? sides.get(`${keyOf(row)}|${1 - pool.side}`) : undefined, own = other ? centsInPool(row.units!, row.asset.decimals, pool!, other.usd) : null;
+    // A dollar coin is worth its own amount, whatever its pool says.
+    const dollar = pool && row.price === null && positive(row.units) ? dollarOf(row) : null, coin = dollar ? valueCents(row.units!, row.asset.decimals, dollar) : null;
+    const worth = coin ?? (other && own !== null ? own < other.cents ? own : other.cents : null), limited = coin === null && own !== null && worth !== null && worth < DOLLAR_CENTS && own >= DOLLAR_CENTS;
+    return [{ ...row, ...typeof value === 'bigint' ? { poolTvlUsd: centsText(value) } : {}, ...worth !== null && !limited ? { poolValueUsd: centsText(worth) } : {} }];
+  });
+}
 /** What FloFi's execution catalog calls the assets of a network, by address; null when it could not be read (nothing is then taken as listed). */
 async function catalogOf(network: PortfolioNetworkId, mode: 'live' | 'harness', seams: PortfolioSnapshotSeams): Promise<ReadonlyMap<string, CatalogEntry> | null> {
   try {
@@ -350,36 +415,57 @@ async function catalogOf(network: PortfolioNetworkId, mode: 'live' | 'harness', 
 }
 
 // ── The snapshot ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/** The market budget of the positions alone: nothing is requested. */
+const NO_MARKET: MarketAdmission = async () => false;
+/** Whether this deployment serves each network, by the gate the balances ask, for a read without balances. A gate that did not answer may serve it: what was not read there is a gap. */
+async function servedNetworks(networks: readonly string[], env: Env, seams: PortfolioSnapshotSeams, step: () => number): Promise<ReadonlySet<string>> {
+  const gate = seams.wallet?.mode ?? ((network: PortfolioNetworkId, signal?: AbortSignal) => portfolioGate(network, env, signal));
+  const served = await Promise.all([...new Set(networks)].map(async network =>
+    [network, await withBudget(signal => gate(network as PortfolioNetworkId, signal), step(), 'GATE_TIMEOUT').then(mode => mode !== 'off', () => true)] as const));
+  return new Set(served.flatMap(([network, on]) => on ? [network] : []));
+}
 /**
  * The portfolio snapshot of up to SNAPSHOT_MAX_WALLETS wallets the caller authorized, the same for every surface. `ok: false` only for a closed input code
  * (PORTFOLIO_NO_ACCOUNT, PORTFOLIO_TOO_MANY_WALLETS, PORTFOLIO_INPUT_INVALID, PORTFOLIO_<NAMESPACE>_ADDRESS_INVALID) or PORTFOLIO_BUSY; every other failure is inside
  * the snapshot, on the network, protocol or price it concerns. `settled`: an operation of these wallets just settled, so their earlier balances are dropped
- * (positions are dropped where the operation is reconciled, `forgetWalletPositions`). `admit` absent: this call is not metered here.
+ * (positions are dropped where the operation is reconciled, `forgetWalletPositions`). `admit` absent: this call is not metered here. `parts`: POSITIONS reads what the
+ * protocols say of the wallets and nothing else (above). PORTFOLIO_BUSY then means that the process had no room to scan any of them, so nothing was asked.
  */
-export async function readPortfolioSnapshot({ wallets: input, env = process.env, seams = {}, admit, settled = false }: { readonly wallets: readonly SnapshotWallet[]; readonly env?: Env;
-  readonly seams?: PortfolioSnapshotSeams; readonly admit?: MarketAdmission; readonly settled?: boolean }): Promise<PortfolioSnapshotResult> {
+export async function readPortfolioSnapshot({ wallets: input, env = process.env, seams = {}, admit, settled = false, parts = 'ALL' }: { readonly wallets: readonly SnapshotWallet[]; readonly env?: Env;
+  readonly seams?: PortfolioSnapshotSeams; readonly admit?: MarketAdmission; readonly settled?: boolean; readonly parts?: 'ALL' | 'POSITIONS' }): Promise<PortfolioSnapshotResult> {
   let wallets: readonly SnapshotWallet[];
   try { wallets = snapshotWallets(input); } catch (error) { return { ok: false, code: codeOf(error, 'PORTFOLIO_INPUT_INVALID') }; }
-  // One slot for all the balances, however many wallets there are: they are read together, through the same paced clients. None when they are all in the cache.
-  const cached = env === process.env && !seams.wallet && !settled && wallets.every(({ namespace, address }) => namespace !== 'bip122' &&
+  const alone = parts === 'POSITIONS', waitMs = seams.slotWaitMs ?? SLOT_WAIT_MS;
+  // One slot for all the balances, however many wallets there are: they are read together, through the same paced clients. None when they are all in the cache, or not asked for.
+  const cached = alone || env === process.env && !seams.wallet && !settled && wallets.every(({ namespace, address }) => namespace !== 'bip122' &&
     cachedWalletPortfolio(namespace === 'eip155' ? { evm: address, solana: null } : { evm: null, solana: address }) !== null);
   const limiter = cached ? null : seams.limiter === undefined ? portfolioLimiter() : seams.limiter;
-  const release = limiter ? await acquireSlot(limiter, seams.slotWaitMs ?? SLOT_WAIT_MS) : () => undefined;
+  const release = limiter ? await acquireSlot(limiter, waitMs) : () => undefined;
   if (!release) return { ok: false, code: 'PORTFOLIO_BUSY' };
-  const now = seams.now ?? (() => new Date()), started = Date.now(), remaining = () => started + (seams.budgetMs ?? SNAPSHOT_BUDGET_MS) - Date.now();
+  // The positions alone wait for one of the scans' slots instead, and that wait is not taken from the time they have to be read.
+  const until = alone ? Date.now() + waitMs : null, now = seams.now ?? (() => new Date()), started = until ?? Date.now();
+  const remaining = () => started + (seams.budgetMs ?? SNAPSHOT_BUDGET_MS) - Date.now();
   const step = () => Math.min(STEP_MS, remaining() + SNAPSHOT_PRICING_MS);
   let reads: readonly WalletRead[];
   try {
     // The slot is the balances': it goes back when they are read. The scans have their own two, and a slow protocol must not keep others from their balances.
     const [balances, positions] = await Promise.all([
-      Promise.all(wallets.map(wallet => readBalances(wallet, env, seams, settled, now, remaining))).finally(release),
-      readPositions(wallets, seams, remaining)]);
-    reads = balances.map((read, index) => ({ ...read, positions: positions.get(index) ?? null }));
+      Promise.all(wallets.map(wallet => alone ? NO_BALANCES : readBalances(wallet, env, seams, settled, now, remaining))).finally(release),
+      readPositions(wallets, seams, remaining, until)]);
+    if (positions.size && [...positions.values()].every(read => read === 'BUSY')) return { ok: false, code: 'PORTFOLIO_BUSY' };
+    reads = balances.map((read, index) => { const scans = positions.get(index); return { ...read, positions: scans && scans !== 'BUSY' ? scans : null }; });
   } catch { return { ok: false, code: 'PORTFOLIO_UNAVAILABLE' }; }
 
   // Loaded here, not with the module: a surface that only values balances never loads the position readers.
   const facts: ScanFacts = await import('./defi-positions.ts');
-  const networks: SnapshotNetworkCoverage[] = [], protocols: SnapshotProtocolRead[] = [], risk: SnapshotRisk[] = [];
+  const networks: SnapshotNetworkCoverage[] = [], protocols: SnapshotProtocolRead[] = [], risk: SnapshotRisk[] = [], liquidated: SnapshotLiquidated[] = [];
+  // Asked only where the answer decides something: a scan that is off here, or a wallet that no scan answered for.
+  const unsure = !alone ? [] : reads.flatMap((read, index) => {
+    const { namespace } = wallets[index]!;
+    if (read.positions) return read.positions.flatMap(scan => scan.status === 'NETWORK_UNAVAILABLE' ? [networkIdentity(scan.chain)!.key] : []);
+    return namespace === 'bip122' ? [] : networkIds(namespace);
+  });
+  const served = alone ? await servedNetworks(unsure, env, seams, step) : null;
   // The catalogs only say what an address is; each is loaded once, for the networks a position was found on.
   const positioned = new Map<PortfolioNetworkId, 'live' | 'harness'>(reads.flatMap(read => (read.positions ?? []).filter(scan => scan.positions.length)
     .map(scan => [networkIdentity(scan.chain)!.key as PortfolioNetworkId, scan.provenance === 'MOCKED' ? 'harness' : 'live'] as const)));
@@ -388,6 +474,7 @@ export async function readPortfolioSnapshot({ wallets: input, env = process.env,
   const drafts = reads.flatMap((read, index): Draft[] => {
     const wallet = wallets[index]!, balances = read.balances;
     if (wallet.namespace === 'bip122') {
+      if (alone) return [];
       networks.push({ wallet: index, network: 'bitcoin', status: read.bitcoin ? 'COMPLETE' : 'UNAVAILABLE', discovery: 'UNSUPPORTED', observedAt: read.bitcoin?.observedAt ?? null, code: read.balancesCode });
       return positive(read.bitcoin?.sats) ? [{ chain: BITCOIN_MAINNET, trusted: true, suspicious: false, mocked: false, oracle: null, price: null, unpriced: null,
         row: { wallet: index, network: 'bitcoin', kind: 'LIQUID', protocol: null, positionId: null, asset: BITCOIN_ASSET, units: read.bitcoin!.sats, discovery: 'CATALOG', catalog: true, apyPercent: null } }] : [];
@@ -396,16 +483,17 @@ export async function readPortfolioSnapshot({ wallets: input, env = process.env,
       const discovery = read.discovery.find(item => item.networkId === network.id);
       networks.push({ wallet: index, network: network.id, status: network.status === 'READ' ? network.tokens === 'ALL' ? 'COMPLETE' : 'PARTIAL' : network.status,
         discovery: discovery?.status ?? 'UNAVAILABLE', observedAt: network.observedAt, code: network.code ?? discovery?.code ?? null });
-    } else for (const network of networkIds(wallet.namespace)) networks.push({ wallet: index, network, status: 'UNAVAILABLE', discovery: 'UNAVAILABLE', observedAt: null, code: read.balancesCode });
-    const enabled = (network: string) => balances?.networks.find(item => item.id === network)?.status !== 'NOT_ENABLED';
+    } else if (!alone) for (const network of networkIds(wallet.namespace)) networks.push({ wallet: index, network, status: 'UNAVAILABLE', discovery: 'UNAVAILABLE', observedAt: null, code: read.balancesCode });
+    const enabled = (network: string) => served ? served.has(network) : balances?.networks.find(item => item.id === network)?.status !== 'NOT_ENABLED';
     if (read.positions) for (const scan of read.positions) {
       const network = networkIdentity(scan.chain)!.key;
       protocols.push(protocolRead(index, network, scan, facts.LENDING_PROTOCOLS.has(scan.protocol), enabled(network))); risk.push(...riskRows(index, network, scan));
+      liquidated.push(...(scan.liquidated ?? []).map(positionId => ({ wallet: index, network, protocol: scan.protocol, positionId })));
     } else protocols.push(...unscanned(index, wallet.namespace, wallet.verified ? 'UNAVAILABLE' : 'WALLET_UNVERIFIED', facts, enabled));
     return [...balances ? [...balanceDrafts(index, balances), ...discoveryDrafts(index, read.discovery, balances.networks.some(network => network.provenance === 'MOCKED'))] : [],
       ...(read.positions ?? []).flatMap(scan => positionDrafts(index, scan, networkIdentity(scan.chain)!.key, catalogs))];
   });
-  const rows = await price(drafts, env, seams, admit, now, step);
-  return { ok: true, snapshot: buildPortfolioSnapshot({ observedAt: now().toISOString(), wallets, rows, networks, protocols, risk,
+  const rows = withPoolValues(drafts, await price(drafts, env, seams, alone ? NO_MARKET : admit, now, step));
+  return { ok: true, snapshot: buildPortfolioSnapshot({ observedAt: now().toISOString(), wallets, rows, networks, protocols, risk, liquidated, ...parts === 'POSITIONS' ? { parts } : {},
     mocked: drafts.some(draft => draft.mocked) || rows.some(row => row.price?.source === 'FIXTURE') || reads.some(read => read.balances?.mocked) }) };
 }

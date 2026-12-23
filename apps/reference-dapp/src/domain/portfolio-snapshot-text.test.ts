@@ -101,6 +101,9 @@ describe('the parts', () => {
     const groups = snapshotGroups(fixtureSnapshot());
     expect(groups.listed.map(row => row.asset.symbol)).toEqual(['ETH', 'USDC', 'SOL']); expect(groups.unverified.map(row => row.asset.symbol)).toEqual(['NOPE']);
     expect(groups.marked.map(row => row.asset.symbol).sort()).toEqual(['THIN', 'USDC.CLAIM']); expect(rowsTotal(groups.collectable)).toBe('3.20'); expect(rowsTotal([])).toBeNull();
+    // Fees that were read as nothing are not listed as something to collect, in any surface: they all take this list.
+    const collected = fixtureSnapshot({ rows: [...fixtureInput().rows, fixtureRow({ symbol: 'USDC', address: '0x' + 'e'.repeat(40), units: '0', usd: '1', kind: 'COLLECTABLE_FEE', protocol: 'Uniswap V3', positionId: 'uni:1', discovery: 'POSITION' })] });
+    expect(collected.rows.filter(row => row.kind === 'COLLECTABLE_FEE')).toHaveLength(2); expect(snapshotGroups(collected).collectable).toEqual(groups.collectable);
     // A fee without a price makes the sum of the others partial, wherever the sum is shown.
     expect(rowsPart(groups.collectable)).toEqual({ usd: '3.20', complete: true }); expect(rowsPart([...groups.collectable, { ...groups.collectable[0]!, valueUsd: null, unpriced: 'PRICES_UNAVAILABLE' }])).toEqual({ usd: '3.20', complete: false });
     expect(snapshotGroups(partialFixture()).unpriced.map(row => row.asset.symbol)).toEqual(['WEIRD']);

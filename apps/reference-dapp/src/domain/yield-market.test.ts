@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
 import { poolId, rawYieldList, rawYieldPoint, rawYieldRow, YIELD_ROWS, YIELD_TOKENS } from '../test-utils/yield-provider-fixture';
-import { aaveYieldId, addDecimals, categoryOf, compareDecimals, cutDecimal, decimalAtLeast, decimalFromNumber, decimalPerMille, holdsAsset, parseProviderChart, parseProviderRow, parseProviderRows,
+import { aaveYieldId, addDecimals, categoryOf, compareDecimals, cutDecimal, decimalAtLeast, decimalUnits, decimalFromNumber, decimalPerMille, holdsAsset, parseProviderChart, parseProviderRow, parseProviderRows,
   parseYieldMarketId, protocolNameOf, providerText, providerYieldId, selectYieldMarkets, solanaLendingYieldId, subtractDecimals, unusualApy, yieldAssetKey, type ProviderYieldRow, type YieldMarket } from './yield-market';
 
 const NOW = Date.parse('2026-12-23T12:00:00.000Z');
@@ -23,6 +23,8 @@ describe('exact signed decimals', () => {
     expect([decimalAtLeast('5', '5.0'), decimalAtLeast(null, '0'), decimalAtLeast('5', 'five'), decimalAtLeast('-1', '-2')]).toEqual([true, false, false, true]);
     expect([decimalPerMille('1', '4'), decimalPerMille('5', '4'), decimalPerMille('1', '0'), decimalPerMille('-1', '4'), decimalPerMille(null, '4')]).toEqual([250, 1000, null, null, null]);
     expect([cutDecimal('-1.23456', 2), cutDecimal('7', 2), cutDecimal('1e3', 2)]).toEqual(['-1.23', '7', null]);
+    // The same as an integer: cut toward zero, and nothing at all for what is not a decimal.
+    expect([decimalUnits('184.123456789', 8), decimalUnits('-1.239', 2), decimalUnits('7', 0), decimalUnits('0', 8), decimalUnits(null, 8), decimalUnits('x', 8), decimalUnits('1', 19)]).toEqual([18_412_345_678n, -123n, 7n, 0n, null, null, null]);
   });
 });
 

@@ -5,14 +5,35 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createSupplyNode,type SemanticWorkflow} from '@defi-workflow-engine/workflow-contracts';
 import {createSupplyRun,prepareSupplyAttempt,supplyTransition} from '@defi-workflow-engine/reference-executor';
-import {AAVE_V3_BASE_SEPOLIA as p} from '@defi-workflow-engine/action-registry';
+import {AAVE_V3_BASE_SEPOLIA as p,AAVE_V3_MARKETS} from '@defi-workflow-engine/action-registry';
+import {aaveReserveConfig,createAaveMarketFixture} from '../../../../packages/reference-compiler/test/aave-market-fixture';
+import {FLOWS} from '../../backend/flows';
 import {createSupplyService} from './supply-service';
 import {supplyModel,SUPPLY_OWNER,realWrappedApprovalFixture} from '../../e2e/supply-fixtures';
+const BASE='eip155:8453';
 const workflow:SemanticWorkflow={schemaVersion:'1.0.0',workflowId:'supply',revision:0,nodes:[createSupplyNode('supply',{chain:p.chain,asset:{chainId:p.chain,address:p.asset,decimals:6},amount:'10000000',beneficiary:SUPPLY_OWNER})],resourceEdges:[]};
 async function fixture(action:(f:{model:ReturnType<typeof supplyModel>;dir:string;service:ReturnType<typeof createSupplyService>})=>Promise<void>){
  const dir=await mkdtemp(join(tmpdir(),'build012a-service-')),model=supplyModel(),service=createSupplyService({rpc:model.rpc,journalDir:dir,provenance:'MOCKED'});
  try{await action({model,dir,service});}finally{await rm(dir,{recursive:true,force:true});}
 }
+describe('the live reserves of a market with an owner\'s account',()=>{
+ it('are shared for a moment, and read again for a caller that works out an amount from them',async()=>{
+   const owner='0x'+'2'.repeat(40),usdc=AAVE_V3_MARKETS.find(market=>market.chain===BASE)!.reserves.find(item=>item.symbol==='USDC')!,state={debt:100_000_000n};
+   const {rpc}=createAaveMarketFixture(BASE,()=>({reserves:new Map([[usdc.asset,{price:10n**8n,liquidityRate:10n**25n,scaledSupply:10n**12n,config:aaveReserveConfig({ltvBps:7_500,liquidationThresholdBps:7_800,decimals:6})}]]),account:{owner,positions:new Map([[usdc.asset,{debt:state.debt}]])}}));
+   const dir=await mkdtemp(join(tmpdir(),'supply-reserves-')),service=createSupplyService({rpc:async()=>{throw new Error('NOT_ASKED');},rpcs:{[BASE]:rpc},journalDir:dir,provenance:'MOCKED',idPrefix:'baave'});
+   const debt=async(...args:[string,string,boolean?])=>(await service.reserves(...args)).reserves.find(item=>item.asset===usdc.asset)!.wallet!.debt;
+   try{
+     expect(await debt(BASE,owner)).toBe('100000000');
+     // The repayment lands. A picker may show the moment before; a new repayment is never made of it.
+     state.debt=0n;
+     expect([await debt(BASE,owner),await debt(BASE,owner,true),await debt(BASE,owner)]).toEqual(['100000000','0','0']);
+     // It counts among the reads in flight like any other.
+     expect((await Promise.allSettled([1,2,3].map(()=>service.reserves(BASE,owner,true)))).map(item=>item.status==='rejected'?(item.reason as Error).message:'OK')).toEqual(['OK','OK','SUPPLY_RPC_RATE_LIMITED']);
+   }finally{await rm(dir,{recursive:true,force:true});}
+   const {validate}=FLOWS['base-aave'].methods.reserves!;
+   expect([[BASE],[BASE,owner],[BASE,owner,true],[BASE,owner,false],[BASE,owner,'true'],['eip155:1',owner,true]].map(args=>validate(args))).toEqual([true,true,true,false,false,false]);
+ });
+});
 describe('Supply service lifecycle',()=>{
  it('persists before submission; approval reconciles first; Supply reconciles and exports honest MOCKED evidence',async()=>fixture(async({model,dir,service})=>{
    let run=await service.simulate(workflow,SUPPLY_OWNER);run=await service.review(run.id,run.review.commitment,workflow);

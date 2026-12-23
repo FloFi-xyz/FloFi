@@ -8,6 +8,8 @@
  *   languageRequest(text)    an explicit "reply in English" / "responda em português", else null
  *   replyLanguage(...)       the language FloFi answers this message in
  */
+import { translate } from '../i18n/translate';
+
 export type ReplyLanguage = 'EN' | 'PT';
 
 const fold = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
@@ -94,3 +96,5 @@ export function restoredConversationLanguage(texts: readonly string[], exactComm
   for (const text of texts) state = replyLanguage(text, 'EN', state, exactCommand(text)).state;
   return state;
 }
+/** A text of FloFi's catalog as the Portuguese interface shows it. */
+export const inPortuguese = (text: string): string => translate('PT', text);

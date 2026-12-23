@@ -1,0 +1,36 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/*
+ * BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): the Guardian cards of the chat (copilot-guardian-card.tsx). The frame is the one of the chat's automation proposal; here are its values, marks and
+ * choices. Design System tokens only, light and dark from tokens.css, and one column at 390px.
+ */
+.card { display: grid; gap: var(--v2-space-3); min-width: 0; color: var(--v2-ink); font: var(--v2-text-body); text-align: left; }
+.card h3 { margin: 0; overflow-wrap: anywhere; }
+.card p { margin: 0; }
+.card :is(button, input, select):focus-visible { outline: 3px solid var(--v2-link); outline-offset: 2px; }
+.rows { display: grid; gap: var(--v2-space-2); margin: 0; }
+.row { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--v2-space-1) var(--v2-space-3); min-width: 0; }
+.row dt { flex: 0 0 88px; color: var(--v2-muted); font: var(--v2-text-label); }
+.row dd { flex: 1 1 160px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); align-items: end; gap: var(--v2-space-3); min-width: 0; }
+.field { display: grid; gap: var(--v2-space-1); min-width: 0; }
+.wide { grid-column: 1 / -1; }
+.field > span:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: var(--v2-space-1); color: var(--v2-muted); font: var(--v2-text-label); }
+.start { padding: 1px 8px; border-radius: 999px; background: var(--v2-blue-soft); color: var(--v2-link); font: var(--v2-text-label); font-style: normal; }
+.value { display: flex; align-items: center; gap: var(--v2-space-1); box-sizing: border-box; min-width: 0; min-height: 40px; padding: 0 var(--v2-space-3); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-sm); background: var(--v2-paper); }
+.value[data-invalid] { border-color: var(--v2-red); }
+.value i { color: var(--v2-muted); font-style: normal; }
+.value input { flex: 1; min-width: 0; width: 100%; padding: 0; border: 0; background: transparent; color: var(--v2-ink); font: var(--v2-text-body); }
+.value:focus-within { outline: 3px solid var(--v2-link); outline-offset: 2px; }
+.card .value input:focus-visible { outline: none; }
+.card select { box-sizing: border-box; width: 100%; min-width: 0; min-height: 40px; padding: 0 var(--v2-space-3); border: 1px solid var(--v2-line); border-radius: var(--v2-radius-sm); background: var(--v2-paper); color: var(--v2-ink); font: var(--v2-text-body); }
+.checks { display: flex; flex-wrap: wrap; gap: var(--v2-space-2) var(--v2-space-4); min-width: 0; margin: 0; padding: 0; border: 0; }
+.checks legend { padding: 0; margin-bottom: var(--v2-space-1); color: var(--v2-muted); font: var(--v2-text-label); }
+.checks label { display: inline-flex; align-items: center; gap: var(--v2-space-2); min-height: 24px; }
+.items { display: grid; gap: var(--v2-space-2); margin: 0; padding: 0; list-style: none; }
+.items li { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.items label { display: flex; align-items: center; gap: var(--v2-space-2); }
+.items small, .pick small { color: var(--v2-muted); font: var(--v2-text-label); }
+.problems { display: grid; gap: var(--v2-space-1); margin: 0; padding: var(--v2-space-2) var(--v2-space-3); border-radius: var(--v2-radius-sm); background: var(--v2-red-soft); color: var(--v2-red); list-style: none; }
+.pick { display: grid; gap: var(--v2-space-2); }
+.pick > button[type="button"] { display: grid; gap: 2px; width: 100%; text-align: left; font: var(--v2-text-body); }
+@media (pointer: coarse) { .value, .card select, .checks label, .items label { min-height: 44px; } }

@@ -3,7 +3,7 @@
 import type { AutomationSnapshot } from './api/automations/overview/route';
 import type { ConditionMarkets } from './api/automations/markets/route';
 import type { ConditionPreviewResult } from './api/automations/preview/route';
-import type { AutomationInput } from '../automations/definition';
+import type { AutomationInput, GuardianAutomationInput } from '../automations/definition';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 
 /**
@@ -44,7 +44,7 @@ const codeOf = (value: unknown, fallback: string) => typeof value === 'string' &
  * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (C05): what each comparison of a condition is worth now (`/api/automations/preview`). It saves nothing. Never shared or kept: the
  * answer can hold the owner's own figures. An aborted read rejects with nothing to say; every other failure is a closed code.
  */
-export async function previewCondition(owner: WorkflowOwner, input: AutomationInput, signal: AbortSignal): Promise<ConditionPreviewResult> {
+export async function previewCondition(owner: WorkflowOwner, input: AutomationInput | GuardianAutomationInput, signal: AbortSignal): Promise<ConditionPreviewResult> {
   try {
     const response = await fetch('/api/automations/preview', { method: 'POST', cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.any([signal, AbortSignal.timeout(65_000)]),
       headers: { 'content-type': 'application/json', 'x-flofi-account': owner.address }, body: JSON.stringify({ input }) });

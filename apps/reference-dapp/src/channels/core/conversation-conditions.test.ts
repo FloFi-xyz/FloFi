@@ -26,11 +26,13 @@ describe('a condition written on Telegram', () => {
     expect(reply.text).toContain('Nothing is created from this chat'); expect(reply.link?.label).toBe('Open in Automations'); expect(reply.link!.url).not.toContain('?');
     expect(opened(reply.link?.url)).toMatchObject({ complete: true, input: { action: null, expression: { root: { op: 'AND' } } } });
   });
-  it('in Portuguese, with the time zone it had to assume', async () => {
+  it('in Portuguese, with its hours on the person’s own clock until they name another', async () => {
     const c = chat(), { reply } = await c.say('Me avise se o ETH cair abaixo de $3.000 só em dias úteis das 9 às 18');
-    expect(reply.text).toContain('Se o preço de ETH está abaixo de $3.000 e (o horário está entre 09:00 e 18:00, seg a sex (UTC)).'); expect(reply.text).toContain('Horários em UTC.');
+    expect(reply.text).toContain('Se o preço de ETH está abaixo de $3.000 e (o horário está entre 09:00 e 18:00, seg a sex (seu fuso)).'); expect(reply.text).not.toMatch(/\(UTC\)|aparelho/); expect(opened(reply.link?.url)).toMatchObject({ deviceZone: true });
     const zoned = await c.say('horário de Brasília');
-    expect(zoned.reply.text).toContain('(America/Sao_Paulo)'); expect(zoned.reply.text).not.toContain('Horários em UTC'); expect(opened(zoned.reply.link?.url)).toMatchObject({ input: { timezone: 'America/Sao_Paulo' } });
+    expect(zoned.reply.text).toContain('(America/Sao_Paulo)'); expect(zoned.reply.text).not.toContain('seu aparelho'); expect(opened(zoned.reply.link?.url)).toMatchObject({ input: { timezone: 'America/Sao_Paulo' } }); expect(opened(zoned.reply.link?.url)).not.toHaveProperty('deviceZone');
+    // UTC, when it is what they asked for.
+    const utc = await c.say('em UTC'); expect(utc.reply.text).toContain('(UTC)'); expect(utc.reply.text).not.toContain('seu aparelho'); expect(opened(utc.reply.link?.url)).toMatchObject({ input: { timezone: 'UTC' } }); expect(opened(utc.reply.link?.url)).not.toHaveProperty('deviceZone');
   });
   it('is changed by a message and shown whole again', async () => {
     const c = chat(); await c.say('Notify me if ETH falls below $3,000 and BTC falls below $90,000');
@@ -46,9 +48,10 @@ describe('a condition written on Telegram', () => {
   });
   it('about the person’s own wallet opens the form and says what to choose, whatever they consented to', async () => {
     for (const portfolio of [undefined, null] as const) {
-      const c = chat({ portfolio } as never), { reply, outcome } = await c.say('Notify me when my health factor on Aave falls below 1.5');
-      expect(outcome).not.toMatch(/PORTFOLIO/); expect(reply.text).toContain('Choose what is yours in the form');
-      expect(opened(reply.link?.url)).toMatchObject({ complete: false, root: { metric: 'HEALTH_FACTOR', value: '1.5', subject: null } });
+      // A loan, a pool or a deposit is a Guardian's (`conversation-guardians.test.ts`); beside a price it is still a condition.
+      const c = chat({ portfolio } as never), { reply, outcome } = await c.say('Notify me if ETH falls below $3,000 and my health factor on Aave falls below 1.5');
+      expect(outcome).not.toMatch(/PORTFOLIO|GUARDIAN/); expect(reply.text).toContain('Choose what is yours in the form');
+      expect(opened(reply.link?.url)).toMatchObject({ complete: false, root: { op: 'AND', nodes: [{ metric: 'PRICE' }, { metric: 'HEALTH_FACTOR', value: '1.5', subject: null }] } });
     }
   });
   it('a market this chat cannot look up is not said not to exist', async () => {
@@ -57,7 +60,7 @@ describe('a condition written on Telegram', () => {
   });
   it('a number that answers something else does not change the alert, and a day left out is never the opposite', async () => {
     const { reply } = await chat().say('Notify me if ETH falls below $3,000 not on Sundays');
-    expect(reply.text).toContain('If the ETH price is below $3,000 and not (the day is Sun (UTC)).');
+    expect(reply.text).toContain('If the ETH price is below $3,000 and not (the day is Sun (your time zone)).');
     expect(opened(reply.link?.url)).toMatchObject({ complete: true, input: { expression: { root: { op: 'AND', nodes: [{ comparison: 'LT', value: '3000' }, { op: 'NOT', node: { op: 'DURING', weekdays: [7] } }] } } } });
   });
   it('a scheduled report goes to whoever reads schedules', async () => { const c = chat(), { reply } = await c.say('Watch ETH every day at 9am'); expect(c.interpret).toHaveBeenCalled(); expect(reply.text).not.toContain('did not understand'); });

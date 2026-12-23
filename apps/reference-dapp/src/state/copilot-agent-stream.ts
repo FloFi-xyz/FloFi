@@ -83,6 +83,7 @@ export function streamProgressLabel(view: CopilotStreamView): string | null {
   if (['find_routes', 'get_quote', 'plan_goal'].some(tool => tools.has(tool))) return 'Checking routes and quotes…';
   if (tools.has('show_portfolio_yield')) return 'Comparing your assets with the markets…';
   if (tools.has('show_portfolio_report')) return 'Reading your portfolio…';
+  if (tools.has('show_guardians')) return 'Reading your Guardians…';
   if (['discover_yield_markets', 'compare_yield_markets', 'get_yield_history'].some(tool => tools.has(tool))) return 'Reading yield markets…';
   if (tools.has('compare_lending_markets')) return 'Comparing lending markets…';
   if (tools.has('resolve_asset')) return 'Looking up the token…';

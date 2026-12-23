@@ -181,13 +181,13 @@ export type SnapshotGroups = {
   /** Balances of assets FloFi's own list names. */ readonly listed: readonly SnapshotRow[];
   /** Tokens outside it: read on chain, never vouched for, never executable by being here. */ readonly unverified: readonly SnapshotRow[];
   /** Suspected spam and tokens with too little market: listed, never counted. */ readonly marked: readonly SnapshotRow[];
-  /** Fees and rewards a position would pay now: apart from every total. */ readonly collectable: readonly SnapshotRow[];
+  /** Fees and rewards a position would pay now: apart from every total. One that was read as nothing is a fact of its position (`SnapshotRow`), and nothing to collect. */ readonly collectable: readonly SnapshotRow[];
   /** Rows that should count and have no value, whatever they are part of. */ readonly unpriced: readonly SnapshotRow[] };
 /** The rows by how a surface must show them, largest value first. A position's own rows are the position cards' to draw. */
 export function snapshotGroups(snapshot: PortfolioSnapshot): SnapshotGroups {
   const rows = [...snapshot.rows].sort(byValue), wallet = (row: SnapshotRow) => row.kind === 'LIQUID' || row.kind === 'RECEIPT';
   return { listed: rows.filter(row => wallet(row) && row.catalog && !markedRow(row)), unverified: rows.filter(row => wallet(row) && !row.catalog && !markedRow(row)), marked: rows.filter(markedRow),
-    collectable: rows.filter(row => (row.kind === 'COLLECTABLE_FEE' || row.kind === 'REWARD') && !markedRow(row)), unpriced: rows.filter(row => countedAs(row) !== null && row.valueUsd === null) };
+    collectable: rows.filter(row => (row.kind === 'COLLECTABLE_FEE' || row.kind === 'REWARD') && !markedRow(row) && !(row.units !== null && /^0+$/.test(row.units))), unpriced: rows.filter(row => countedAs(row) !== null && row.valueUsd === null) };
 }
 /** The exact sum of the values stated in `rows`, or null when none has one. */
 export function rowsTotal(rows: readonly SnapshotRow[]): string | null {

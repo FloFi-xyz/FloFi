@@ -38,7 +38,7 @@ type Kind =
   | { readonly k: 'METRIC'; readonly metric: Metric; /** "Base APY": the network and the metric, or the APY without rewards. */ readonly base?: true }
   | { readonly k: 'ASSET'; readonly symbol: string; /** The network of the same name, when the word says it is one ("on Solana"). */ readonly network: string | null; readonly placed: boolean }
   | { readonly k: 'ADDRESS'; readonly address: string } | { readonly k: 'NETWORK'; readonly network: string } | { readonly k: 'PROTOCOL'; readonly name: string; readonly token: string | null }
-  | { readonly k: 'MARKET'; readonly id: string } | { readonly k: 'PICK'; readonly index: number; /** Which position, in place of a number: its own mark (`positionMark`). */ readonly mark?: string } | { readonly k: 'TOKEN'; readonly address: string } | { readonly k: 'ZONE'; readonly zone: string }
+  | { readonly k: 'MARKET'; readonly id: string } | { readonly k: 'PICK'; readonly index: number; /** Which position, in place of a number: its own mark (`positionMark`). */ readonly mark?: string } | { readonly k: 'TOKEN'; readonly address: string } | { readonly k: 'ZONE'; /** Null: the person's own clock ("no meu horário"). */ readonly zone: string | null }
   | { readonly k: 'ACTION'; readonly trade: 'BUY' | 'SELL' | 'SWAP' | 'OTHER' | 'PREPARE' }
   | Plain[keyof Plain];
 export type Hours = { readonly from: string; readonly to: string };
@@ -65,6 +65,31 @@ export function conditionLanguage(text: string, fallback: Language): Language {
 // ── Numbers ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const START = String.raw`(?<![\p{L}\p{N}])`, END = String.raw`(?![\p{L}\p{N}])`;
 const sticky = (source: string) => new RegExp(source, 'uy');
+/** "No meu horário", "my time zone", "hora local": the clock of the person's own device. Read on folded text. */
+const OWN = String.raw`(?:(?:in|on|no|na|em)\s+)?(?:(?:meu|minha|nosso|nossa|my|our|local)\s+(?:fuso(?:\s+horario)?|horario|hora|time\s?zone|time)|(?:horario|hora|fuso(?:\s+horario)?|time)\s+local)`;
+/**
+ * A clock a message names, and where. `zone`: a time zone; null for the person's own ("no meu horário"), and undefined for one FloFi has no name for ("GMT-5"). `refused`: the one they do not want ("não em
+ * UTC", "em vez de UTC"), which only a "not" right before it says: "sem falta às 9h UTC" asks for UTC.
+ */
+export type ClockNamed = { readonly at: number; readonly end: number; readonly zone: string | null | undefined; readonly refused: boolean };
+const REFUSES = /(?<![\p{L}\p{N}])(?:nao|not|sem|without|instead\s+of|rather\s+than|em\s+vez\s+d[eoa]|ao\s+inves\s+d[eoa]|no\s+lugar\s+d[eoa])\s+(?:(?:e|is|quero|want|usar?|use|in|on|em|no|na|at|the|o|a|com|with|pelo)\s+){0,3}$/u;
+/** Every clock a message names, in its order. */
+export function clocksNamed(text: string): readonly ClockNamed[] {
+  const said = foldText(text), found: ClockNamed[] = [];
+  const add = (at: number, end: number, zone: string | null | undefined) => { if (!found.some(item => at < item.end && item.at < end)) found.push({ at, end, zone, refused: false }); };
+  const own = new RegExp(`${START}(?:${OWN})${END}`, 'gu'), named = new RegExp(`${START}(?:${ZONE_SAID})${END}`, 'gu'), after = new RegExp(ZONE_AFTER_HOUR, 'gu'), offset = new RegExp(ZONE_OFFSET, 'gu');
+  for (const m of said.matchAll(own)) add(m.index, m.index + m[0].length, null);
+  for (const m of said.matchAll(named)) add(m.index, m.index + m[0].length, zoneSaidOf(m));
+  for (const m of said.matchAll(after)) add(m.index, m.index + m[0].length, zoneOf(m[1]!));
+  for (const m of said.matchAll(offset)) add(m.index, m.index + m[0].length, undefined);
+  // A refused one starts at its "not".
+  return found.map(item => { const no = REFUSES.exec(said.slice(0, item.at)); return no ? { ...item, at: no.index, refused: true } : item; }).sort((a, b) => a.at - b.at);
+}
+/** A zone in words `clocksNamed` reads back as that same one ("brasilia time"), for a request FloFi writes again; null for a zone it has no words for. */
+export function zonePhrase(zone: string): string | null {
+  const word = ZONES.find(([id]) => id === zone)?.[1].split('|')[0], said = zone === 'UTC' ? 'UTC' : word ? `${word} time` : null;
+  return said !== null && clocksNamed(said)[0]?.zone === zone ? said : null;
+}
 const NUMBER = sticky(String.raw`(us\$|r\$|\$|€|£|usd\s|eur\s|brl\s)?\s*([-−])?(\d[\d.,]*\d|\d)`);
 const SCALE: readonly (readonly [RegExp, number])[] = [[sticky(String.raw`\s?(?:trillions?|trilhao|trilhoes|tri)${END}`), 12], [sticky(String.raw`\s?(?:billions?|bilhao|bilhoes|bn|bi|b)${END}`), 9],
   [sticky(String.raw`(?:\s?(?:millions?|milhao|milhoes|mln|mm|mi)|m)${END}`), 6], [sticky(String.raw`\s?(?:thousands?|mil|k)${END}`), 3]];
@@ -115,7 +140,7 @@ function minutesOf(count: string, unit: string): number | null {
   const n = COUNT[count] ?? Number(count.replace(',', '.')), each = /^m/.test(unit) ? 1 : /^h/.test(unit) ? 60 : /^d/.test(unit) ? 1_440 : 10_080, minutes = n * each;
   return Number.isInteger(minutes) && minutes > 0 ? minutes : null;
 }
-const T = String.raw`(\d{1,2})(?::([0-5]\d)|h([0-5]\d)?| ?(?:horas|hours|o'clock)${END})?(?:\s?(am|pm|a\.m\.|p\.m\.)${END})?|(noon|midday|meio[- ]dia)|(midnight|meia[- ]noite)`;
+const T = String.raw`(\d{1,2})(?::([0-5]\d)(?:\s?h(?:rs?|s)?${END})?|h(?:rs?|s)?(?:([0-5]\d)(?:\s?min(?:utos?)?)?)?| ?(?:horas|hours|o'clock)${END})?(?:\s?(am|pm|a\.m\.|p\.m\.)${END})?|(noon|midday|meio[- ]dia)|(midnight|meia[- ]noite)`;
 const TIME = sticky(`(?:${T})${END}`);
 type Clock = { readonly hour: number; readonly minute: number; readonly half: 'a' | 'p' | null; readonly marked: boolean };
 function clockAt(folded: string, at: number): Read<Clock> | null {
@@ -158,11 +183,23 @@ const ON_DAYS = String.raw`(?:(?:on|from|em|aos?|as|nas?|nos?|during|durante)\s+
 const DAYS = String.raw`(?:(?:every|each|toda?s?(?:\s+(?:as|os))?|cada)\s+)?(?:week ?days?|business days?|working days?|work days?|dias? (?:uteis|util|de semana)|week ?ends?|fi(?:m|ns|nais|nal) de semana|every ?day|each day|daily|todos os dias|todo (?:o )?dia|diariamente|${DAY}(?:${DAY_JOIN}${DAY})*)`;
 
 /** Places people name a time zone by. FloFi never guesses one: it is the device's, the person's own word, or UTC, said so. */
-const ZONES: readonly (readonly [string, string])[] = [['America/Sao_Paulo', 'brasilia|sao paulo|brazil|brasil|brt'], ['Europe/Lisbon', 'lisbon|lisboa|portugal'], ['Europe/London', 'london|londres'], ['America/New_York', 'new york|nova york|nova iorque|eastern|est|edt'],
+const ZONES: readonly (readonly [string, string])[] = [['America/Sao_Paulo', 'brasilia|sao paulo|brazil|brasil|brt'], ['Europe/Lisbon', 'lisbon|lisboa|portugal|wet'], ['Europe/London', 'london|londres'], ['America/New_York', 'new york|nova york|nova iorque|eastern|est|edt'],
   ['America/Los_Angeles', 'los angeles|pacific|pst|pdt'], ['America/Chicago', 'chicago|central'], ['Europe/Paris', 'paris|cet'], ['Europe/Madrid', 'madrid|madri'], ['Europe/Berlin', 'berlin|berlim'], ['Asia/Tokyo', 'tokyo|toquio'],
   ['Asia/Dubai', 'dubai'], ['Asia/Singapore', 'singapore|singapura'], ['UTC', 'utc|gmt']];
-const ZONE_WORDS = ZONES.map(([, words]) => words).join('|'), ZONE_CODES = 'brt|est|edt|pst|pdt|cet|utc|gmt';
+const ZONE_WORDS = ZONES.map(([, words]) => words).join('|'), ZONE_CODES = 'brt|est|edt|pst|pdt|cet|wet|utc|gmt';
+/**
+ * A zone beside a time: a place ("horário de Brasília", "London time") or its code ("BRT"). "GMT-3" is another zone than GMT: it is Brazil's own offset, which no summer time moves. "GMT+0" is UTC. Any
+ * other offset (`ZONE_OFFSET`) is of more than one place, and none is chosen.
+ */
+const ZONE_SAID = String.raw`(?:(?:in|no|em|use|usa|using)\s+)?(?:o\s+)?(?:(?:horario|hora|fuso(?: horario)?|time ?zone|time)\s+(?:de|do|da|of|in)?\s*(${ZONE_WORDS})|(${ZONE_WORDS})\s+(?:time ?zone|time))|\(?(${ZONE_CODES})(?!\s?[+\-−–]\s?\d)\)?` +
+  String.raw`|\(?(?:gmt|utc)\s?[-−–]\s?(0?3)(?::?00)?(?![\d:])\)?|\(?(?:gmt|utc)\s?[+\-−–]\s?(00?)(?::?00)?(?![\d:])\)?`;
+const ZONE_OFFSET = String.raw`(?<![\p{L}\p{N}])\(?(?:gmt|utc)\s?[+\-−–]\s?\d{1,2}(?::?[0-5]\d)?(?![\d:])\)?`;
+const DAY_PART = '(?:manhas?|tardes?|noites?|madrugadas?|mornings?|afternoons?|evenings?|nights?)';
+/** Right after an hour, a place alone says its zone ("9h de Brasília", "9am London", "às 9 da noite de Brasília"). */
+const ZONE_AFTER_HOUR = String.raw`(?<=\d(?:h|hs|hrs|am|pm|\s?horas)?(?:\s+(?:d[ae]|in the|at)\s+${DAY_PART})?,?\s)(?:(?:de|do|da|no|em|in)\s+)?\(?(${ZONES.filter(([zone]) => zone !== 'UTC').map(([, words]) => words).join('|')})\)?(?![\p{L}\p{N}])`;
 const zoneOf = (word: string) => ZONES.find(([, words]) => new RegExp(`^(?:${words})$`, 'u').test(word))?.[0] ?? 'UTC';
+/** The zone a match of `ZONE_SAID` says. */
+const zoneSaidOf = (m: RegExpMatchArray): string => zoneOf(m[1] ?? m[2] ?? m[3] ?? (m[4] ? 'brt' : 'utc'));
 
 // ── The dictionary ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 type Made = Kind | null;
@@ -180,12 +217,13 @@ const RATE = 'apys?|yields?|rendimentos?|rentabilidade';
  */
 const RULES: readonly Rule[] = [
   { pattern: sticky(String.raw`\[market:([A-Za-z0-9:_-]{3,120})\]`), make: m => ({ k: 'MARKET', id: m[1]! }) }, { pattern: sticky(String.raw`\[pick:(\d{1,2})\]`), make: m => ({ k: 'PICK', index: Number(m[1]) }) }, { pattern: sticky(String.raw`\[pick:([0-9a-f]{8})\]`), make: m => ({ k: 'PICK', index: 0, mark: m[1]! }) },
+  // A clock, in brackets or not: "entre 9h e 18h (UTC)", "(no meu fuso)".
+  said(String.raw`\(?(?:${ZONE_SAID})\)?`, m => ({ k: 'ZONE', zone: zoneSaidOf(m) })), said(String.raw`\(?(?:${OWN})\)?`, { k: 'ZONE', zone: null }),
   { pattern: sticky(String.raw`(?:[.!?;:]+|…)(?=\s|$)|\n`), make: m => ({ k: /^[;:]/.test(m[0]) ? 'COMMA' : 'STOP' }) }, { pattern: sticky(','), make: () => ({ k: 'COMMA' }) }, { pattern: sticky(String.raw`[([]`), make: () => ({ k: 'OPEN' }) }, { pattern: sticky(String.raw`[)\]]`), make: () => ({ k: 'CLOSE' }) },
   { pattern: sticky('&&?'), make: m => m[0] === '&&' ? { k: 'AND', sign: true } : { k: 'AND' } }, { pattern: sticky(String.raw`\|\|`), make: () => ({ k: 'OR', sign: true }) },
   { pattern: sticky('<=|≤|=<'), make: () => ({ k: 'CMP', comparison: 'LTE', size: false }) }, { pattern: sticky('>=|≥|=>'), make: () => ({ k: 'CMP', comparison: 'GTE', size: false }) },
   { pattern: sticky('<'), make: () => ({ k: 'CMP', comparison: 'LT', size: false }) }, { pattern: sticky('>'), make: () => ({ k: 'CMP', comparison: 'GT', size: false }) },
   // Time.
-  said(String.raw`(?:(?:in|no|em|use|usa|using)\s+)?(?:o\s+)?(?:(?:horario|hora|fuso(?: horario)?|time ?zone|time)\s+(?:de|do|da|of|in)?\s*(${ZONE_WORDS})|(${ZONE_WORDS})\s+(?:time ?zone|time))|\(?(${ZONE_CODES})\)?`, m => ({ k: 'ZONE', zone: zoneOf((m[1] ?? m[2] ?? m[3])!) })),
   simple('NOREAD', String.raw`(?:for|por|durante)\s+(?:less than|under|up to|at most|menos de|ate|no maximo)\s+${N}\s*${U}`),
   said(String.raw`(?:(?:check(?:ed|ing|s)?|verifi\w+|confer\w+|look(?:ing)?|olh\w+)\s+)?(?:it\s+)?(?:every|each|a cada|cada)\s+(?:${N}\s*)?(minutes?|mins?|minutos?|hours?|hrs?|horas?|h|m)`, m => ({ k: 'EVERY', minutes: minutesOf(m[1] ?? '1', m[2]!) })),
   said('hourly|de hora em hora', { k: 'EVERY', minutes: 60 }),

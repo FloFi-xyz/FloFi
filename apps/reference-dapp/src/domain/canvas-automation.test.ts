@@ -234,14 +234,14 @@ describe('Automation card: the primary action is always an automation lifecycle 
 });
 
 describe('BUILD-FLOFI-UX-POLISH-001 (P07): the card\'s time zones', () => {
-  it('offers Brazil and Lisbon, and a new card starts in the nearer one', () => {
-    expect(CARD_TIME_ZONES.map(zone => zone.value)).toEqual(['America/Sao_Paulo', 'Europe/Lisbon']);
+  it('offers Brazil, Lisbon and UTC, and a new card starts in the nearer one', () => {
+    expect(CARD_TIME_ZONES.map(zone => zone.value)).toEqual(['America/Sao_Paulo', 'Europe/Lisbon', 'UTC']);
     expect(cardZone('America/Sao_Paulo')).toBe('America/Sao_Paulo');
     expect(cardZone('Europe/Lisbon')).toBe('Europe/Lisbon');
     expect(cardZone('Europe/Berlin')).toBe('Europe/Lisbon');
     expect(cardZone('Atlantic/Azores')).toBe('Europe/Lisbon');
     expect(cardZone('America/New_York')).toBe('America/Sao_Paulo');
-    expect(cardZone('UTC')).toBe('America/Sao_Paulo');
+    expect(cardZone('UTC')).toBe('UTC');
   });
 });
 

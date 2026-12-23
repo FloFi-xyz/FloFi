@@ -256,7 +256,7 @@ describe('platform guidance', () => {
     expect(connect).toMatchObject({ kind: 'ANSWER', topic: 'PLATFORM', link: { path: '/app/credentials' } });
     expect(connect.text).toMatch(/nunca pede frase semente/);
     expect(s.say('Onde vejo minhas automações?')).toMatchObject({ link: { path: '/app/automations' } });
-    expect(s.say('Como vejo as transações anteriores?')).toMatchObject({ link: { path: '/app/workflows' } });
+    expect(s.say('Como vejo as transações anteriores?')).toMatchObject({ link: { path: '/app' } });
     expect(s.say('Não quero mais receber essas notificações')!.text).toMatch(/STOP/);
     expect(s.turns.every(turn => turn.request === null && turn.reply?.command === undefined)).toBe(true);
   });

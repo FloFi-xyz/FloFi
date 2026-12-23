@@ -24,7 +24,7 @@ const CACHE_MS = 15_000, CACHE_ENTRIES = 256, MAX_IN_FLIGHT = 2;
 type LocalMarket = { readonly rpc: SupplyRpc; readonly cache: Map<string, { readonly at: number; readonly value: Promise<AaveMarketCatalog> }>; inFlight: number };
 const localMarkets = new Map<string, LocalMarket>();
 
-function localReserves(network: CatalogNetworkRuntime, env: Env, account: string | undefined): Promise<AaveMarketCatalog> {
+function localReserves(network: CatalogNetworkRuntime, env: Env, account: string | undefined, fresh: boolean): Promise<AaveMarketCatalog> {
   const mode = localCatalogNetworkMode(network, env);
   if (mode === 'off') throw new Error(network.disabledCode);
   // One paced client per market and mode for the whole process; any other environment (tests) gets its own.
@@ -33,31 +33,31 @@ function localReserves(network: CatalogNetworkRuntime, env: Env, account: string
     ?? { rpc: createCatalogLendingReadRpc(network, mode === 'harness', env), cache: new Map(), inFlight: 0 };
   if (env === process.env) localMarkets.set(id, market);
   const key = account?.toLowerCase() ?? '', now = Date.now(), hit = market.cache.get(key);
-  if (hit && now - hit.at < CACHE_MS) return hit.value;
+  if (!fresh && hit && now - hit.at < CACHE_MS) return hit.value;
   if (market.inFlight >= MAX_IN_FLIGHT) throw new Error('SUPPLY_RPC_RATE_LIMITED');
   market.inFlight++;
   const provenance = mode === 'harness' ? 'MOCKED' as const : 'PUBLIC_MAINNET' as const;
   const value = discoverAaveReserves(market.rpc, network.chain, account).then(catalog => ({ ...catalog, provenance }));
   market.cache.set(key, { at: now, value });
   if (market.cache.size > CACHE_ENTRIES) market.cache.delete(market.cache.keys().next().value!);
-  value.catch(() => { market.cache.delete(key); }).finally(() => { market.inFlight--; });
+  value.catch(() => { if (market.cache.get(key)?.value === value) market.cache.delete(key); }).finally(() => { market.inFlight--; });
   return value;
 }
 
 /**
  * The live reserve catalog of one Aave V3 mainnet market (`chain`: CAIP-2), optionally with one owner's balances and account aggregates. Never throws:
  * a market this deployment does not serve is `SUPPLY_NETWORK_UNAVAILABLE` or the network's own `<NETWORK>_MAINNET_NOT_ENABLED`; any other failure is a closed
- * code. `signal` stops a remote read its caller no longer waits for.
+ * code. `signal` stops a remote read its caller no longer waits for. `fresh`: the owner's account as it is now, never one read before this call: for a caller that works out an amount from it.
  */
 export async function aaveMarketReserves(chain: string, account?: string | null,
-  options: { readonly env?: Env; readonly signal?: AbortSignal } = {}): Promise<AaveMarketReservesResult> {
-  const network = catalogNetworkOfChain(chain), owner = account ?? undefined, env = options.env ?? process.env;
+  options: { readonly env?: Env; readonly signal?: AbortSignal; readonly fresh?: boolean } = {}): Promise<AaveMarketReservesResult> {
+  const network = catalogNetworkOfChain(chain), owner = account ?? undefined, env = options.env ?? process.env, fresh = options.fresh === true && owner !== undefined;
   if (!network?.flows.lending || (owner !== undefined && (typeof owner !== 'string' || !ADDRESS.test(owner)))) return { ok: false, code: 'SUPPLY_NETWORK_UNAVAILABLE' };
   try {
-    const cloud = await cloudFlow<AaveMarketCatalog>(network.flows.lending, 'reserves', owner === undefined ? [chain] : [chain, owner],
+    const cloud = await cloudFlow<AaveMarketCatalog>(network.flows.lending, 'reserves', owner === undefined ? [chain] : fresh ? [chain, owner, true] : [chain, owner],
       { env, ...options.signal ? { signal: options.signal } : {} });
     if (cloud) return cloud;
-    return { ok: true, value: await localReserves(network, env, owner) };
+    return { ok: true, value: await localReserves(network, env, owner, fresh) };
   } catch (cause) {
     const code = cause instanceof Error ? cause.message : '';
     return { ok: false, code: CODE.test(code) ? code : 'SUPPLY_SERVICE_UNAVAILABLE' };

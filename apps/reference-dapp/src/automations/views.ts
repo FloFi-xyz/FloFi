@@ -31,7 +31,9 @@ export type ConditionReportView = { readonly truth: import('./expression').Truth
   /** Recorded before the rule was last edited: its leaf ids may name other comparisons than the rule's expression has now. */ readonly earlier?: true };
 /** A condition read once before it is saved: nothing was created or changed. */
 export type ConditionPreviewView = { readonly expression: import('./expression').Expression | null; readonly text: Readonly<Record<'EN' | 'PT', string>> | null; readonly condition: RuleView['condition'];
-  readonly report: ConditionReportView | null; readonly action: ActionView; readonly checkEveryMinutes: number | null };
+  readonly report: ConditionReportView | null; readonly action: ActionView; readonly checkEveryMinutes: number | null;
+  /** A Guardian read once before it is saved: what it would watch now, target by target, and what already holds (`truth: 'TRUE'`). Absent for every other condition. */
+  readonly guardian?: import('./guardian').GuardianView };
 export type RuleView = {
   /** Absent until the versioned edit migration has been applied. */
   readonly telegramEnabled?: boolean;
@@ -53,6 +55,8 @@ export type RuleView = {
   readonly nextEvaluationAt: string | null; readonly lastEvaluationAt: string | null; readonly lastOutcome: string | null;
   readonly lastObservation: ObservationView | null; readonly armed: boolean | null; readonly attention: 'WORKFLOW_CHANGED' | 'STRATEGY_STALE' | null;
   readonly expiresAt: string | null; readonly createdAt: string; readonly pending: number;
+  /** BUILD-FLOFI-POSITION-GUARDIAN-001: what makes this rule a Guardian. Null: a newer FloFi saved it and it is not evaluated here. Absent for every other rule. */
+  readonly guardian?: import('./guardian').GuardianView | null;
 };
 /** Issue #149: one recorded wallet request of a run (public facts only: no calldata, nonce or signature). */
 export type RunAttemptView = { readonly step: string; readonly state: string; readonly transactionHash: string | null; readonly reconciled: boolean };
@@ -73,9 +77,12 @@ export type OccurrenceView = {
     /** Older runs of the wallet were not examined: with no run listed, never "no run of this proposal". */
     readonly runsTruncated?: boolean } | null;
   readonly notifications: readonly { readonly channel: string; readonly status: string; readonly code: string | null }[];
+  /** A Guardian's alert: the targets it was about, as they were then, and what can be prepared for them. */
+  readonly guardian?: { readonly targets: readonly import('./guardian').GuardianTargetView[]; readonly prepare: import('./guardian').GuardianRecipe['kind'] | null };
 };
 export type HistoryEntryView = { readonly at: string; readonly outcome: string; readonly occurrenceId: string | null; readonly observation: ObservationView | null;
-  readonly detail: Readonly<Record<string, unknown>> | null; /** The evidence of an expression rule's evaluation. */ readonly report?: ConditionReportView };
+  readonly detail: Readonly<Record<string, unknown>> | null; /** The evidence of an expression rule's evaluation. */ readonly report?: ConditionReportView;
+  /** The targets a Guardian's entry is about. */ readonly targets?: readonly import('./guardian').GuardianTargetView[] };
 export type RouteCapability = { readonly side?: 'BUY' | 'SELL'; readonly bitcoinSource?: string; readonly asset: TradedAssetView; readonly network: string; readonly networkLabel: string; readonly quote: string; readonly base: string;
   readonly executable: boolean; readonly reason: string | null; readonly fundsClass: 'TEST_FUNDS' | 'REAL_FUNDS' };
 export type CapabilityView = {
@@ -84,6 +91,7 @@ export type CapabilityView = {
   readonly routes: readonly RouteCapability[]; readonly unavailable: readonly { readonly asset: TradedAssetView; readonly code: string }[];
   /** The metrics a condition expression can use on this deployment; every other one is refused at creation (CONDITION_METRIC_UNAVAILABLE). */
   readonly conditionMetrics?: readonly import('./expression').Metric[];
+  /** What a Guardian can read on this deployment. Absent: this deployment does not serve Guardians. */ readonly guardianMetrics?: readonly import('./guardian').GuardianMetric[];
   /** The `observable` assets without a Chainlink feed here, read from CoinGecko. */
   readonly referencePrices?: readonly ObservedAssetView[];
   /** CG-008: whether Solana tokens by exact mint can be observed here (CoinGecko), how stale a price may be, and how often a rule may check. */
@@ -104,7 +112,8 @@ export type TelegramView = { readonly available: boolean; readonly linked: { rea
   readonly heldByAccount?: boolean };
 export type OverviewView = { readonly rules: readonly RuleView[]; readonly pending: readonly OccurrenceView[]; readonly recent: readonly OccurrenceView[];
   readonly capabilities: CapabilityView; readonly telegram: TelegramView };
-export type RuleHistoryView = { readonly rule: RuleView; readonly entries: readonly HistoryEntryView[]; readonly occurrences: readonly OccurrenceView[] };
+export type RuleHistoryView = { readonly rule: RuleView; readonly entries: readonly HistoryEntryView[]; readonly occurrences: readonly OccurrenceView[];
+  /** Of a Guardian: its latest `GUARDIAN_LIFECYCLE` steps, read by themselves. The entries keep the latest records of any kind, so a step that leaves them says how many findings came after it. */ readonly steps?: readonly HistoryEntryView[] };
 export type OpenedView = { readonly approvalUrl: string; readonly expiresAt: string };
 /** A schedule change by replacement: the new rule (same action, limits, expiry and mode) and the archived one it replaced. */
 export type ReplacedView = { readonly created: RuleView; readonly archived: RuleView };
@@ -112,3 +121,36 @@ export type ReplacedView = { readonly created: RuleView; readonly archived: Rule
 export type SchedulePatchView = { readonly frequency: 'DAILY' | 'WEEKLY'; readonly weekday: number | null; readonly time: string };
 /** P01 (BUILD-FLOFI-PRODUCT-FIX-004): `scope` says what the code links — every wallet of the signed-in account, or this wallet only. */
 export type LinkCodeView = { readonly code: string; readonly expiresAt: string; readonly command: string; readonly scope?: 'ACCOUNT' | 'WALLET' };
+
+// ── BUILD-FLOFI-POSITION-GUARDIAN-001 ────────────────────────────────────────────────────────────────────────────────────────────────────
+/** A Guardian's rule in one wallet, as an owner's change names it: compare-and-set on `version`. */
+export type GuardianRuleRef = { readonly namespace: 'eip155' | 'solana'; readonly address: string; readonly ruleId: string; readonly version: number };
+/** Every Guardian rule of the wallets this session may read (proved here, or held by the signed-in account), at most `GUARDIAN_LIMITS.wallets`. One Guardian over several wallets is several rules with one `guardian.id`. */
+export type GuardiansView = { readonly wallets: readonly { readonly namespace: 'eip155' | 'solana'; readonly address: string; /** This wallet's own alerts reach a linked Telegram chat. Absent: not read. */ readonly telegram?: boolean }[]; readonly rules: readonly (RuleView & { readonly owner: { readonly namespace: 'eip155' | 'solana'; readonly address: string } })[];
+  readonly pending: readonly OccurrenceView[]; /** Wallets that did not answer: their Guardians are missing here, not gone. */ readonly unread: readonly { readonly namespace: 'eip155' | 'solana'; readonly address: string; readonly code: string }[];
+  readonly omittedWallets: number; /** The account's own list of wallets could not be read: it may hold others. */ readonly walletsUnknown?: true; readonly metrics: readonly import('./guardian').GuardianMetric[];
+  /** Some wallet's alerts reach a chat; each wallet says whether its own do. */ readonly telegramLinked: boolean };
+/** What a change did, wallet by wallet: a Guardian over several wallets can change in some and not in others, and each says so. */
+export type GuardianChangeView = readonly { readonly namespace: 'eip155' | 'solana'; readonly address: string; readonly ok: boolean; readonly ruleId: string | null; readonly code: string | null }[];
+/**
+ * What to prepare. From an alert or a Guardian (its own recipe, for one of its targets: `target` is a `targetMark`), or asked for directly for one position. The owner is
+ * always the verified wallet of the call, and the position is read again from the server's own scan: a request can only choose among what that wallet holds.
+ */
+export type GuardianPrepareRequest = ({ readonly from: 'OCCURRENCE'; readonly occurrenceId: string; readonly target: string | null } | { readonly from: 'RULE'; readonly ruleId: string; readonly target: string }
+  | { readonly from: 'POSITION'; readonly network: string; readonly protocol: string; readonly positionId: string; readonly asset: string | null; readonly recipe: import('./guardian').GuardianRecipe }) & {
+  /** What the owner picked when there was more than one way (a loan with two debts, a deposit with several other markets): a token of the position, another market, or both. Absent: nothing was picked. */
+  readonly choice?: { readonly asset: string | null; readonly market: string | null } };
+/**
+ * Why nothing was prepared, beside the code, on the owner's own screen only: what is missing, and the ways there are when the owner has to pick one (the same request is then sent again with
+ * `choice`). `detail`: what that way takes. A refusal without it only has its code.
+ */
+export type GuardianPrepareDetail = { readonly figures?: PreparedWorkflowView['figures']; readonly choices?: readonly { readonly asset: string | null; readonly market: string | null;
+  readonly label: { readonly EN: string; readonly PT: string }; readonly detail: { readonly EN: string; readonly PT: string } | null }[] };
+/** A workflow built now, from figures read now. It is a draft: the owner simulates, reviews and signs it in the ordinary flow, and nothing was created, approved or sent. */
+export type PreparedWorkflowView = { readonly recipe: import('./guardian').GuardianRecipe['kind']; readonly owner: { readonly namespace: 'eip155' | 'solana'; readonly address: string }; readonly network: string;
+  /** The authoring command for a NEW workflow of the owner's draft. */ readonly command: import('../domain/commands').Command;
+  /** A rebalance is two workflows: the exit, then the new position from what the exit delivered. */ readonly stage: { readonly step: 1 | 2; readonly of: 1 | 2 };
+  /** Each step in words, in order. */ readonly steps: readonly { readonly EN: string; readonly PT: string }[];
+  /** Figures for the owner's screen. `kind` ESTIMATE: computed from the pool or the oracle, not a quote; Simulate gives the executable one. */
+  readonly figures: readonly { readonly label: { readonly EN: string; readonly PT: string }; readonly value: { readonly EN: string; readonly PT: string }; readonly kind: 'EXACT' | 'ESTIMATE' }[];
+  /** Closed codes of what this workflow does not do (dust left, residual tokens, costs unknown until Simulate, a bridge). */ readonly limits: readonly string[]; readonly observedAt: string };

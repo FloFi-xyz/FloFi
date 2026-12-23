@@ -24,6 +24,12 @@
  * failed or too old, and the rest does not settle it) changes no trigger state: it never fires, rearms or uses up a crossing. The clocks of "at every check for N
  * minutes" live in `trigger_state`, stamped with the rule's version: a pause, an edit or a rebind starts them again. A stored expression this version cannot read is
  * CONDITION_UNSUPPORTED: nothing is read, nothing changes, and it is looked at again at its next check.
+ *
+ * BUILD-FLOFI-POSITION-GUARDIAN-001: a PRICE_TRIGGER with a `guardian` reads everything it watches in its owner's own wallet once in phase 1 (`deps.guardians`), and
+ * `guardian-evaluator.ts` decides target by target under the lock. Before anything is read, a Guardian made in a FloFi account asks whether that account still holds
+ * the wallet: if not, nothing is read, and the rule is paused (GUARDIAN_WALLET_REVOKED). A database that cannot answer is a retry, never a revocation. One alert is
+ * one occurrence that lists the targets that crossed in this check, without any action; MONITOR only records it. A read this process had no room for is asked again
+ * in a minute, a few times, and says nothing. An older process finds neither a condition nor an expression in such a rule: CONDITION_UNSUPPORTED, and nothing changes.
  */
 import { routeStrategyLabel } from './labels.ts';
 import { spendOf } from './assets.ts';
@@ -33,6 +39,8 @@ import type { AutomationLogger } from './log.ts';
 import { observationFresh, type PriceObservation, type PriceResult, type PriceSource } from './price-source.ts';
 import { tokenObservationFresh, type TokenObservation, type TokenPriceResult, type TokenPriceSource } from './market-source.ts';
 import { dueAt, latestSlotAtOrBefore, nextPriceCheck, periodStart, type Schedule } from './schedule.ts';
+import { GUARDIAN_TARGET, parseGuardian, type Guardian, type GuardianObserved, type GuardianObserver, type GuardianTargetView } from './guardian.ts';
+import { ALERT_MS, BUSY_RETRY_MS, encodeGuardianReport, followedMarks, guardianReport, postponedGuard, stepGuardian, walletOffset } from './guardian-evaluator.ts';
 import { evaluateExpression, expressionEvidence, hasSustained, parseExpression, predicatesOf, sustainedBefore, sustainedClocks, sustainedFresh, sustainedUnproven, sustainState, type ConditionObserver, type Expression, type Predicate, type Reading } from './expression.ts';
 import type { Attention, AutomationStore, EvaluationCommit, EvaluationReads, EvaluationResult, NewEvaluation, NewOccurrence, Owner, RuleRecord } from './store.ts';
 import { marketTokenKey, stepMet, stepTrigger, validTriggerState, INITIAL_TRIGGER_STATE, type TriggerState } from './trigger.ts';
@@ -42,14 +50,16 @@ export type EvaluatorDeps = { readonly store: AutomationStore; readonly price: P
   /** CG-008: CoinGecko observations by network and address (absent or null: a token rule observes nothing, PRICE_SOURCE_OFF). */
   readonly tokens?: TokenPriceSource | null;
   /** The readings of condition expressions (absent or null: every comparison is unknown, CONDITION_SOURCE_OFF). */
-  readonly conditions?: ConditionObserver | null };
+  readonly conditions?: ConditionObserver | null;
+  /** What Guardians watch, in the rule's own wallet (absent or null: nothing can be read, CONDITION_SOURCE_OFF). */ readonly guardians?: GuardianObserver | null;
+  /** Whether a FloFi account still holds a wallet. It throws when that cannot be read. Absent: a Guardian made in an account is not read at all. */ readonly authorized?: (owner: Owner, account: string) => Promise<boolean> };
 type Observed = PriceResult | TokenPriceResult;
 /** CG-008: the key of a watched token in a watch's observations (an asset of the price source keeps its symbol). */
 const tokenKey = (mint: string) => `token:${mint}`;
 /** How soon a due recurring buy is evaluated again after its official swap catalog could not be read (a temporary failure). */
 export const CATALOG_RETRY_MINUTES = 5;
-/** How long an occurrence waits for its owner. */
-export const OCCURRENCE_TTL = Object.freeze({ scheduleMaxMs: 24 * 3_600_000, priceMs: 6 * 3_600_000 });
+/** How long an occurrence waits for its owner. A Guardian's alert has no price that goes stale: what it prepares is computed when it is opened. */
+export const OCCURRENCE_TTL = Object.freeze({ scheduleMaxMs: 24 * 3_600_000, priceMs: 6 * 3_600_000, guardianMs: ALERT_MS });
 
 /** The public part of an observation that history and notifications may keep (CG-008: a token's mint, CoinGecko's attribution and its last trade). */
 export const observationView = (o: PriceObservation | TokenObservation) => o.asset === 'TOKEN'
@@ -201,6 +211,50 @@ async function expressed(deps: EvaluatorDeps, rule: RuleRecord, reads: Evaluatio
     : [{ at: now, outcome, triggerKey: null, occurrenceId: null, observation: evidence, detail: { ...detail, ...outcome === 'CONDITION_UNKNOWN' && unknown ? { code: unknown } : {} } }] };
 }
 
+/** What phase 1 found of a Guardian. REVOKED: its account no longer holds the wallet, and nothing was read. */
+type Watched = { readonly guardian: Guardian; readonly found: GuardianObserved | 'REVOKED' };
+/** Everything a Guardian watches, read once for `now`. Without an observer, or if one breaks its promise not to throw, nothing was read: unknown, never gone. */
+export async function readGuarded(observer: GuardianObserver | null | undefined, owner: Owner, guardian: Guardian, now: Date, /** The marks of the targets it already follows. */ known?: ReadonlySet<string>): Promise<GuardianObserved> {
+  const none = (code: string): GuardianObserved => ({ scan: 'UNAVAILABLE', code, targets: [] });
+  return observer ? observer.observe({ owner, guardian, now, ...known ? { known } : {} }).catch(() => none('READING_FAILED')) : none('CONDITION_SOURCE_OFF');
+}
+async function watched(deps: EvaluatorDeps, rule: RuleRecord, guardian: Guardian, now: Date): Promise<Watched> {
+  if (guardian.account !== null) {
+    if (!deps.authorized) return { guardian, found: { scan: 'UNAVAILABLE', code: 'GUARDIAN_ACCOUNT_UNVERIFIED', targets: [] } };
+    if (!await deps.authorized(rule.owner, guardian.account)) return { guardian, found: 'REVOKED' };
+  }
+  return { guardian, found: await readGuarded(deps.guardians, rule.owner, guardian, now, followedMarks(guardian, rule.triggerState)) };
+}
+/** A Guardian: each of its targets by its own state, then at most one alert for the ones that crossed now. */
+function guarded(deps: EvaluatorDeps, rule: RuleRecord, now: Date, watch: Watched | null): EvaluationCommit {
+  const record = (outcome: string, detail: Readonly<Record<string, unknown>> | null = null): readonly NewEvaluation[] => rule.lastOutcome === outcome ? [] : [{ at: now, outcome, triggerKey: null, occurrenceId: null, observation: null, detail }];
+  const unsupported = (minutes: number): EvaluationCommit => ({ nextEvaluationAt: new Date(nextPriceCheck(now.getTime(), minutes)), lastOutcome: 'CONDITION_UNSUPPORTED', evaluations: record('CONDITION_UNSUPPORTED') });
+  if (!watch) return unsupported(UNREADABLE_CHECK_MINUTES);
+  const { guardian, found } = watch, every = guardian.expression.checkEveryMinutes, offset = walletOffset(rule.owner), prior: TriggerState = rule.triggerState;
+  if (found === 'REVOKED') return { nextEvaluationAt: new Date(nextPriceCheck(now.getTime(), every, offset)), pause: true, lastOutcome: 'GUARDIAN_WALLET_REVOKED',
+    evaluations: [{ at: now, outcome: 'GUARDIAN_WALLET_REVOKED', triggerKey: null, occurrenceId: null, observation: null, detail: null }] };
+  // Alerts are numbered by it: started again from nothing, the next ones would take the numbers of earlier ones and be ignored as repeated.
+  if (!validTriggerState(prior)) return unsupported(every);
+  const later = found.busy ? postponedGuard(guardian, prior) : null;
+  if (later) return { nextEvaluationAt: new Date(now.getTime() + BUSY_RETRY_MS), triggerState: later, postponed: true, lastOutcome: rule.lastOutcome ?? 'CONDITION_UNKNOWN', evaluations: [] };
+  const step = stepGuardian(guardian, found, prior, { version: rule.version, now, timezone: rule.timezone, due: rule.nextEvaluationAt, previous: guardianReport(rule.lastObservation) });
+  if (!step) return unsupported(every);
+  const { report, outcome } = step, about = (targets: readonly GuardianTargetView[]) => encodeGuardianReport({ ...report, targets, untracked: 0 }), alerts = guardian.mode !== 'MONITOR';
+  const entry = (name: string, targets: readonly GuardianTargetView[], alert: NewOccurrence | null = null, detail: Readonly<Record<string, unknown>> | null = null): NewEvaluation =>
+    ({ at: now, outcome: name, triggerKey: alert?.triggerKey ?? null, occurrenceId: alert?.occurrenceId ?? null, observation: about(targets), detail });
+  const occurrence: NewOccurrence | null = step.crossed.length && alerts ? { occurrenceId: deps.newId('occ'), triggerKey: `price:${step.state.epoch}`, kind: 'PRICE', strategy: null, workflowHash: null, spend: null, observation: about(step.crossed),
+    dueAt: now, expiresAt: new Date(now.getTime() + OCCURRENCE_TTL.guardianMs) } : null;
+  // What happened to a target is always recorded, by what it was; a check that only found things as they were is recorded when that is news.
+  const happened = [...step.crossed.length ? [entry(outcome, step.crossed, occurrence)] : [], ...step.over.length ? [entry('REARMED', step.over)] : [],
+    ...step.closed.length && GUARDIAN_TARGET[guardian.type] !== 'ASSET' ? [entry('GUARDIAN_POSITION_CLOSED', step.closed)] : []];
+  const unknown = outcome === 'CONDITION_UNKNOWN', evaluations = happened.length || rule.lastOutcome === outcome ? happened
+    : [entry(outcome, unknown ? report.targets.filter(target => target.truth === 'UNKNOWN') : report.targets.filter(target => target.closedAt === undefined), null, unknown && step.code ? { code: step.code } : null)];
+  const keys = (epochs: readonly number[]) => epochs.map(epoch => `price:${epoch}`);
+  return { nextEvaluationAt: new Date(Math.min(nextPriceCheck(now.getTime(), every, offset), nextPriceCheck(now.getTime(), step.nextCheckMinutes, offset))), triggerState: step.state,
+    lastObservation: encodeGuardianReport(report), lastOutcome: outcome, occurrence, evaluations,
+    ...alerts && step.cleared.length ? { cleared: keys(step.cleared) } : {}, ...alerts && step.ended.length ? { ended: { keys: keys(step.ended), outcome: GUARDIAN_TARGET[guardian.type] === 'ASSET' ? 'CONDITION_CLEARED' : 'GUARDIAN_POSITION_CLOSED' } } : {}, ...alerts && step.replaced.length ? { replaced: keys(step.replaced) } : {} };
+}
+
 export type EvaluationReport = EvaluationResult | { readonly kind: 'FAILED'; readonly code: string };
 /** Evaluates one rule now (phase 1 and phase 2). Throws only for infrastructure failures, which the work item retries. */
 export async function evaluateRule(deps: EvaluatorDeps, ruleId: string): Promise<EvaluationReport> {
@@ -221,8 +275,10 @@ export async function evaluateRule(deps: EvaluatorDeps, ruleId: string): Promise
     const tokens = rule.definition.watch?.tokens ?? [], read = tokens.length && deps.tokens ? await deps.tokens.observe(tokens, now) : null;
     for (const token of tokens) watch.set(tokenKey(marketTokenKey(token)), read?.get(marketTokenKey(token)) ?? { ok: false, code: 'PRICE_SOURCE_OFF' });
   }
+  // A Guardian reads its wallet once, all for this instant. A stored one this version cannot read is never evaluated, and never read as another rule.
+  const guardian = rule.definition.guardian === undefined ? undefined : parseGuardian(rule.definition.guardian), watching = guardian ? await watched(deps, rule, guardian, now) : null;
   // An expression reads every comparison once, all for this instant. A stored one this version cannot read is never evaluated.
-  const expression = rule.kind === 'PRICE_TRIGGER' && !condition ? parseExpression(rule.definition.expression) : null;
+  const expression = rule.kind === 'PRICE_TRIGGER' && !condition && guardian === undefined ? parseExpression(rule.definition.expression) : null;
   const predicates = expression ? predicatesOf(expression.root) : [], conditions: Conditions | null = expression && { expression, catalog: await prepareBoundCatalog(rule.binding?.strategy ?? null),
     readings: await readConditions(deps.conditions, rule.owner, predicates, now) };
   // A temporary catalog failure cannot consume a crossing or prepare an action from a stale registration.
@@ -230,18 +286,25 @@ export async function evaluateRule(deps: EvaluatorDeps, ruleId: string): Promise
     price = { ok: false, code: 'ASSET_CATALOG_UNAVAILABLE' };
   const catalog = rule.kind !== 'SCHEDULED_DCA' || !due || await prepareBoundCatalog(rule.binding?.strategy ?? null);
   // Phase 2: the locked decision and its atomic commit.
-  const result = await deps.store.evaluate(ruleId, now, async (locked, reads) => locked.kind === 'PRICE_TRIGGER' ? locked.definition.condition ? priced(deps, locked, reads, now, price) : expressed(deps, locked, reads, now, conditions)
+  const result = await deps.store.evaluate(ruleId, now, async (locked, reads) => locked.kind === 'PRICE_TRIGGER' ? locked.definition.guardian !== undefined ? guarded(deps, locked, now, watching)
+    : locked.definition.condition ? priced(deps, locked, reads, now, price) : expressed(deps, locked, reads, now, conditions)
     : scheduled(deps, locked, reads, now, watch, catalog), rule.version);
   const duration_ms = Math.round(performance.now() - started);
   if (result.kind === 'SKIPPED') { deps.log.info('automation.evaluated', { rule: ruleId, outcome: `SKIPPED_${result.reason}`, duration_ms }); return result; }
-  deps.log.info('automation.evaluated', { rule: ruleId, kind: rule.kind, outcome: result.rule.lastOutcome, duration_ms, duplicate: result.duplicate,
+  const guard = watching ? result.rule.triggerState.guard : undefined, guardedRule = rule.definition.guardian !== undefined, { lastOutcome } = result.rule;
+  // Whether a Guardian's condition holds is its owner's: a log says that it was checked, or why it was not.
+  const outcome = !guardedRule ? lastOutcome : guard?.b ? 'GUARDIAN_POSTPONED' : lastOutcome === 'CONDITION_UNSUPPORTED' || lastOutcome === 'GUARDIAN_WALLET_REVOKED' ? lastOutcome : 'GUARDIAN_CHECKED';
+  deps.log.info('automation.evaluated', { rule: ruleId, kind: rule.kind, outcome, duration_ms, ...guardedRule ? {} : { duplicate: result.duplicate },
     ...price?.ok ? { source: price.observation.source.toLowerCase(), evidence: price.observation.evidence } : price ? { code: price.code } : {},
+    // Of a Guardian: its type, how many checks in a row left something unread, and why in one closed code. What it watches and what it found never reach a log.
+    ...watching ? { guardian: watching.guardian.type, unread: guard?.u ?? 0, ...watching.found !== 'REVOKED' && watching.found.code ? { code: watching.found.code } : {} } : {},
     // Counts and the first closed code only: which asset, market or wallet figure was read never reaches a log.
     ...conditions ? { predicates: predicates.length, unread: predicates.filter(p => !conditions.readings.get(p.id)?.ok).length, code: predicates.flatMap(p => { const r = conditions.readings.get(p.id); return r && !r.ok ? [r.code] : []; })[0] } : {} });
-  if (result.occurrence) {
+  if (result.occurrence && !guardedRule) {
     deps.log.info('automation.trigger_matched', { rule: ruleId, kind: result.occurrence.kind, occurrence: result.occurrence.occurrenceId });
     deps.log.info('automation.occurrence_created', { rule: ruleId, occurrence: result.occurrence.occurrenceId, state: result.occurrence.state });
-  } else if (result.rule.lastOutcome === 'CONDITION_NOT_MET' && rule.lastOutcome !== 'CONDITION_NOT_MET') deps.log.info('automation.condition_not_met', { rule: ruleId });
+  } else if (!guardedRule && lastOutcome === 'CONDITION_NOT_MET' && rule.lastOutcome !== 'CONDITION_NOT_MET') deps.log.info('automation.condition_not_met', { rule: ruleId });
   if (result.rule.state === 'EXPIRED') deps.log.info('automation.expired', { rule: ruleId });
+  if (watching?.found === 'REVOKED') deps.log.info('automation.guardian_revoked', { rule: ruleId, guardian: watching.guardian.type });
   return result;
 }

@@ -304,10 +304,10 @@ export const lendingOwnerRequiredText = (language: Language): string =>
   translate(language, 'Connect your Solana wallet to read your Kamino Lend and Jupiter Lend positions.');
 /** A chat channel knows no owner wallet: it never reads positions and says where they are. */
 export const lendingChatPositionsText = (language: Language): string =>
-  translate(language, 'FloFi does not read your Kamino Lend or Jupiter Lend positions in this chat. See them on the FloFi Dashboard, or in FloFi\'s web chat with your Solana wallet connected.');
+  translate(language, 'FloFi does not read your Kamino Lend or Jupiter Lend positions in this chat. See them in Portfolio → DeFi positions, or in FloFi\'s web chat with your Solana wallet connected.');
 /** A read that was made and failed (the connected owner's positions, or a comparison): its closed code is kept, nothing is estimated. */
 export const lendingReadFailedText = (kind: 'POSITIONS' | 'COMPARE', code: string, language: Language): string => kind === 'POSITIONS'
-  ? translate(language, 'FloFi could not read your Kamino Lend and Jupiter Lend positions just now ({0}). Nothing is estimated; try again in a moment, or see them on the FloFi Dashboard.', code)
+  ? translate(language, 'FloFi could not read your Kamino Lend and Jupiter Lend positions just now ({0}). Nothing is estimated; try again in a moment, or see them in Portfolio → DeFi positions.', code)
   : translate(language, 'FloFi could not read Kamino Lend and Jupiter Lend market data just now ({0}). Nothing is estimated; try again in a moment.', code);
 
 /**

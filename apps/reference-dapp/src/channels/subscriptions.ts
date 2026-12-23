@@ -6,8 +6,9 @@
  */
 import { readAutomationConfig } from '../automations/config.ts';
 import { deploymentPortfolioPort } from '../server/portfolio-reads.ts';
-import { telegramPortfolioAccess, consumeLinkCode, LINK_TTL_MS, unlinkConversation } from '../automations/subscriptions.ts';
+import { telegramGrantMarks, telegramPortfolioAccess, consumeLinkCode, LINK_TTL_MS, unlinkConversation } from '../automations/subscriptions.ts';
 import type { ChannelSubscriptions } from './core/subscriber.ts';
+import { channelGuardians } from './guardians.ts';
 import type { ChannelHost } from './runtime.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -18,8 +19,9 @@ export function channelSubscriptions(env: Env, host: ChannelHost): ChannelSubscr
   return {
     async portfolio(conversation, now) {
       const access = await telegramPortfolioAccess(host.db, host.tenantId, config.keys, conversation, now);
-      return access ? { ...access, port: deploymentPortfolioPort(env) } : null;
+      return access ? { ...access, port: deploymentPortfolioPort(env), guardians: channelGuardians(env, access.wallets) } : null;
     },
+    grants: (conversation, now) => telegramGrantMarks(host.db, host.tenantId, conversation, now),
     async link({ channel, conversationId, code, now }) {
       if (channel !== 'TELEGRAM') return { ok: false, code: 'AUTOMATION_CHANNEL_NOT_SUPPORTED' };
       const linked = await consumeLinkCode(host.db, host.tenantId, config.keys, { channel, conversationId, code, now });

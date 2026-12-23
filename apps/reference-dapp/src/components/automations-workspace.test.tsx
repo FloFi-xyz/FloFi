@@ -2,19 +2,23 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
+import type { GuardianView } from '../automations/guardian';
+import { alertOf, guardianRule, guardianView, reading, report, target, without } from '../test-utils/guardian-fixture';
 import { HookHarness, deferred } from '../test-utils/hook-harness';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
-import { AccountTelegram, forgetTelegramCodes, usePendingSignatures, AutomationInbox, AutomationsWorkspace, CreateForm, draftOfRule, HistoryPanel, bpsToPercent, percentToBps, type RouteWallet } from './automations-workspace';
+import { AccountTelegram, forgetTelegramCodes, usePendingSignatures, AutomationInbox, AutomationsWorkspace, CreateForm, draftOfHandoff, draftOfRule, HistoryPanel, bpsToPercent, percentToBps, type RouteWallet } from './automations-workspace';
 import { createTelegramLinkCode, unlinkTelegram } from '../app/automation-action';
 import { AutomationTokenPicker, TokenIdentity, TokenRouteNote, WatchTokens } from './automation-token-picker';
 import { ConditionPreview, ConditionReadings } from './condition-report';
-import { validateAutomationInput } from '../automations/definition';
+import { validateAutomationInput, type AutomationInput } from '../automations/definition';
 import { METRICS, type Expression } from '../automations/expression';
 import { draftOf, type DraftNode } from '../domain/condition-draft';
-import { automationHandoffPath } from '../domain/automation-link';
+import { automationHandoffPath, readAutomationHandoff } from '../domain/automation-link';
+import { inTimeZone, OWN_CLOCK_ZONE } from '../domain/automation-zone';
 import { portuguese } from '../i18n/pt';
 import styles from './condition-editor.module.css';
 import { WalletProof } from './wallet-proof';
+import { ZoneChoice } from './zone-choice';
 import { forgetPages, keepPage, recallPage } from '../state/page-memory';
 import type { CapabilityView, OverviewView } from '../automations/views';
 const f = vi.hoisted(() => ({ overview: vi.fn(), edit: vi.fn(), create: vi.fn(), history: vi.fn(), enabled: true, availability: null as null | { enabled: boolean; code: string | null } | Error,
@@ -39,6 +43,7 @@ vi.mock('../app/automation-action', () => ({ editAutomation: f.edit, createAutom
   changeAutomationState: vi.fn(), createTelegramLinkCode: vi.fn(), dismissAutomationOccurrence: vi.fn(), openAutomationOccurrence: vi.fn(), prepareWatchProposal: vi.fn(), rebindAutomation: vi.fn(), unlinkTelegram: vi.fn() }));
 vi.mock('../accounts/privy-context', () => ({ currentFloFiPrivy: () => f.privy }));
 vi.mock('../app/workflow-action', () => ({ listWorkflows: async () => ({ ok: true, value: { items: [] } }) }));
+vi.mock('../app/guardian-action', () => ({ prepareGuardian: vi.fn() }));
 vi.mock('./wallet-proof', () => ({ WalletProof: () => null }));
 vi.mock('./canvas-automation', () => ({ CanvasAutomation: () => null }));
 vi.mock('./delegated-automations', () => ({ useDelegation: () => ({ refresh: vi.fn(), overview: null }), AuthorizationReview: () => null, DelegatedAuthorizations: () => null, DelegatedCreate: () => null, DELEGATION_ERROR_TEXT: { EXECUTOR_FUNDED_GAS_RETIRED: 'Automatic execution is retired.' } }));
@@ -85,7 +90,7 @@ describe('Guided automation creation', () => {
     let tree = form(); expect(textOf(tree)).toContain('What do you want to do?'); expect(textOf(tree)).not.toContain('Max amount per period'); expect(textOf(tree)).not.toContain('Create automation');
     await submit(tree); tree = form(); expect(textOf(tree)).toContain('When should it happen?'); expect(textOf(tree)).toContain('Advanced settings');
     change(tree, 'Time zone', 'Europe/Lisbon'); await submit(form()); tree = form();
-    expect(textOf(tree)).toContain('Review and authorize'); expect(textOf(tree)).toContain('Every Monday at 09:00 (Europe/Lisbon)'); expect(textOf(tree)).toContain('Max per execution10'); expect(textOf(tree)).toContain('Max price difference1%'); expect(textOf(tree)).not.toContain('bps'); expect(textOf(tree)).toContain('Ask me before every execution');
+    expect(textOf(tree)).toContain('Review and authorize'); expect(textOf(tree)).toContain('Every Monday at 09:00 (Europe/Lisbon)'); expect(textOf(tree)).toContain('Max price difference1%'); expect(textOf(tree)).not.toContain('bps'); expect(textOf(tree)).not.toMatch(/Ask me before|Limits bound|on-chain|manifest review|Not set|Cooldown|Max per execution|Max amount per period|Max proposals per period|Max price difference limit/i);
     await submit(tree); expect(f.create).toHaveBeenCalledExactlyOnceWith(owner, expect.objectContaining({ kind: 'SCHEDULED_DCA', action: { kind: 'ROUTE', asset: 'ETH', side: 'BUY', network: 'base', amount: '10', slippageBps: 100 }, limits: expect.objectContaining({ maxAmountPerExecution: '10', cooldownMinutes: 0 }), schedule: { frequency: 'WEEKLY', weekday: 1, time: '09:00', timezone: 'Europe/Lisbon' } }));
   });
   it('reviews a paused rule with saved fields and sends an edit with its original version', async () => {
@@ -105,6 +110,13 @@ describe('Guided automation creation', () => {
     expect(f.edit).toHaveBeenCalledExactlyOnceWith(owner, 'original', 7, expect.objectContaining({ name: 'My ETH', action: editing.editRoute,
       schedule: { ...editing.schedule, timezone: editing.timezone }, limits: editing.limits }), false);
     expect(f.create).not.toHaveBeenCalled();
+  });
+  it('offers UTC and the named time zones where the hour is set and on the last look, and any other in its field', async () => {
+    const zone = (tree: ReactNode) => nodes(tree).filter(e => e.type === ZoneChoice as unknown).map(e => e.props as { value: string; others?: boolean; onChange(timezone: string): void });
+    expect(zone(form())).toEqual([]); await submit(form()); change(form(), 'Time zone', 'Asia/Tokyo'); expect(zone(form())).toEqual([expect.objectContaining({ value: 'Asia/Tokyo', others: false })]);
+    await submit(form()); expect(textOf(form())).toContain('Every Monday at 09:00 (Asia/Tokyo)'); expect(zone(form())).toEqual([expect.objectContaining({ value: 'Asia/Tokyo' })]);
+    zone(form())[0]!.onChange('UTC'); expect(textOf(form())).toContain('Every Monday at 09:00 (UTC)'); await submit(form());
+    expect(f.create).toHaveBeenCalledExactlyOnceWith(owner, expect.objectContaining({ schedule: { frequency: 'WEEKLY', weekday: 1, time: '09:00', timezone: 'UTC' } }));
   });
   it('rejects invalid amounts using the domain validator, preserving entered data', async () => { await submit(form({ name: 'Bad amount', amount: '-1' })); await submit(form()); expect(textOf(form())).toContain('Check the fields and try again.'); expect(f.create).not.toHaveBeenCalled(); });
   it('creates a notify-only price trigger without claiming execution', async () => {
@@ -1192,8 +1204,35 @@ describe('An automation handed over by a chat (BUILD-FLOFI-DEFI-INTELLIGENCE-001
     page(null); await flush(); expect(nodes(page(null)).some(e => e.type === CreateForm)).toBe(false);
     page(owner); await flush(); expect(find(page(owner), e => e.type === CreateForm)).toMatchObject({ initialStep: 3 });
   });
+  it('an hour said in a chat that knows no time zone is read on the clock of whoever opens the link', async () => {
+    const daily = { version: 1, kind: 'DAILY_WATCH', name: 'BTC report', schedule: { frequency: 'DAILY', weekday: null, time: '09:00', timezone: 'UTC' }, watch: { assets: ['BTC'] }, expiresAt: null } as unknown as AutomationInput;
+    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({ timeZone: 'America/Sao_Paulo' } as Intl.ResolvedDateTimeFormatOptions);
+    try {
+      for (const [path, timezone] of [[automationHandoffPath({ input: inTimeZone(daily, OWN_CLOCK_ZONE) })!, 'America/Sao_Paulo'], [automationHandoffPath({ input: daily })!, 'UTC']] as const) {
+        const handed = readAutomationHandoff(path.slice('/app/automations'.length))!; expect(draftOfHandoff(handed), timezone).toMatchObject({ kind: 'DAILY_WATCH', frequency: 'DAILY', time: '09:00', timezone });
+      }
+    } finally { vi.restoreAllMocks(); }
+  });
   it('a link FloFi did not write opens the page as usual, says so and fills nothing in', async () => {
     const left = at('/app/automations#automation=eyJ2IjoxfQ'); work(); await flush(); const tree = work();
     expect(nodes(tree).some(e => e.type === CreateForm)).toBe(false); expect(left).toEqual(['/app/automations']); expect(textOf(tree)).toContain('That link holds no automation FloFi can open.');
+  });
+});
+
+// BUILD-FLOFI-POSITION-GUARDIAN-001: a Guardian is one of these rules, listed once, by its own name and state, and managed on the Agents page. Its alert offers the workflow its owner asked for, never an approval link.
+describe('Guardians on the Automations page', () => {
+  const guarded = (over: Partial<GuardianView> = {}) => { return without(guardianRule(owner, 'g', guardianView('LENDING', { report: report([target({ alerted: true, readings: [reading('HEALTH_FACTOR', '1.4', 'TRUE')] })]), ...over })), 'owner'); };
+  const shown = async (view: Partial<OverviewView>) => { f.overview.mockResolvedValue({ ok: true, value: { ...overview, ...view } }); const page = () => host.render(() => AutomationsWorkspace({ owner, guardianOpener: { wallets: { evm: owner.address, solana: null }, open: () => null } })); page(); await flush(); page(); await flush(); return page(); };
+  const inside = (element: Element) => new HookHarness().render(() => (element.type as (props: unknown) => ReactNode)(element.props)), links = (tree: ReactNode) => nodes(tree).filter(e => typeof e.props.href === 'string').map(e => e.props.href);
+  it('lists it once, by its kind, figure and state, with a link to where it is managed and no second form', async () => {
+    const rule = guarded(), tree = await shown({ rules: [rule] }), cards = nodes(tree).filter(e => (e.props.rule as { ruleId?: string } | undefined)?.ruleId === rule.ruleId); expect(cards).toHaveLength(1);
+    const card = inside(cards[0]!), said = textOf(card); for (const part of ['Loan Guardian', 'Monitoring', 'Aave V3 · Base: Health factor 1.4', 'health factor is below 1.5', 'Pause']) expect(said).toContain(part);
+    for (const absent of ['Notify me only', 'Edit', 'Open in Canvas']) expect(said).not.toContain(absent); expect(links(card)).toEqual([`/app/agents?guardian=${rule.ruleId}`]);
+  });
+  it('its alert says what it found; it prepares when its owner asked for a workflow, and is dismissed like any other', async () => {
+    const recipe = { kind: 'REPAY', target: { metric: 'HEALTH_FACTOR', value: '2' } } as const, rule = guarded({ mode: 'PREPARE', recipe }), full = { ...rule, owner }, alert = alertOf(full, 'o');
+    const card = async (pending: OverviewView['pending']) => { const tree = await shown({ rules: [rule], pending }); return inside(nodes(tree).find(e => (e.props.o as { occurrenceId?: string } | undefined)?.occurrenceId === alert.occurrenceId)!); }, prepares = (tree: ReactNode) => nodes(tree).flatMap(e => Array.isArray(e.props.items) ? e.props.items as { request: unknown }[] : []);
+    const offered = await card([alert]); expect(nodes(offered).find(e => Array.isArray(e.props.targets))!.props.targets).toEqual(alert.guardian!.targets); expect(textOf(offered)).toContain('Dismiss'); expect(textOf(offered)).not.toContain('Review in FloFi'); expect(prepares(offered)).toMatchObject([{ request: { from: 'OCCURRENCE', occurrenceId: alert.occurrenceId } }]);
+    host = new HookHarness(); forgetPages(); expect(prepares(await card([{ ...alert, guardian: { ...alert.guardian!, prepare: null } }]))).toEqual([]);
   });
 });

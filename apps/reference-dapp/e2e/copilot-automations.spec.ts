@@ -5,6 +5,7 @@ import { installJourneyWallet, walletRequests } from './journey-fixtures';
 import { assertAutomationHarness, expectCardTime, query, setPrices } from './automation-fixtures';
 import { groundAutomationDraft, type AutomationDraft } from '../src/domain/copilot-automation';
 import { validateAutomationInput } from '../src/automations/definition';
+import { inTimeZone } from '../src/domain/automation-zone';
 import { openV2Canvas, revealCanvas, chooseLanguage } from './app-origin';
 
 // BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: Base Sepolia trades WETH (no native ETH swap there), so the trade requests name the WETH they trade.
@@ -17,6 +18,8 @@ const cases = [
   ['If ETH rises above $5000, prepare a sell of 0.1 WETH on Base Sepolia.', { ...draft, kind: 'PRICE_TRIGGER', amount: '0.1', spendAsset: 'WETH', side: 'SELL', time: null, condition: 'PRICE_ABOVE', threshold: '5000' }, 'EN'],
   ['Todos os dias às 8h verifica ETH para mim.', { ...draft, kind: 'DAILY_WATCH', asset: 'ETH', side: null, network: null, amount: null, spendAsset: null, time: '08:00' }, 'PT'],
 ] as const;
+// A device whose own zone is not UTC, so that choosing UTC on the card changes something.
+test.use({ timezoneId: 'America/Sao_Paulo' });
 test.beforeAll(() => { assertAutomationHarness(); if (process.env.FLOFI_COPILOT !== 'replay') throw Error('REPLAY_REQUIRED'); });
 for (const [text, interpretation, language] of cases) test(`explicit chat confirmation persists the workspace rule: ${text}`, async ({ page, networkGuard }) => {
   const owner = createTestWallet();
@@ -47,13 +50,19 @@ for (const [text, interpretation, language] of cases) test(`explicit chat confir
   const timezone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
   const grounded = groundAutomationDraft(interpretation as AutomationDraft, text, timezone, Date.now(), language);
   if (grounded.kind !== 'PROPOSAL') throw Error(grounded.message);
-  const normalized = validateAutomationInput(grounded.input, Date.now());
+  const utc = text === cases[4][0], normalized = validateAutomationInput(utc ? inTimeZone(grounded.input, 'UTC') : grounded.input, Date.now());
   if (!normalized.ok) throw Error(normalized.code);
+  // Hours are on the clock of the device until the person chooses another one on the card. A price alert says no hour, so it offers none.
+  const zone = proposal.getByRole('group', { name: language === 'PT' ? 'Fuso horário' : 'Time zone', exact: true });
+  await expect(zone).toHaveCount(interpretation.kind === 'PRICE_TRIGGER' ? 0 : 1);
+  if (interpretation.kind !== 'PRICE_TRIGGER') { await expect(zone.locator('label')).toHaveText(language === 'PT' ? ['Brasil', 'Lisboa', 'UTC'] : ['Brazil', 'Lisbon', 'UTC']); await expect(zone.getByRole('radio', { name: language === 'PT' ? 'Brasil' : 'Brazil', exact: true })).toBeChecked(); }
+  if (utc) { await zone.getByRole('radio', { name: 'UTC', exact: true }).check(); await expect(proposal).toContainText('08:00 (UTC)'); }
   await proposal.getByRole('button', { name: create, exact: true }).click();
   await expect(proposal.getByRole('status')).toContainText(language === 'PT' ? 'Automação criada' : 'Automation created');
   const rules = await rows(); expect(rules).toHaveLength(1);
   expect(rules[0]).toMatchObject({ execution_mode: 'CONFIRM_EACH_TIME', definition: normalized.value.definition });
   expect(Boolean(rules[0]!.binding)).toBe(interpretation.kind !== 'DAILY_WATCH');
+  expect(await query('SELECT timezone FROM automation_rules WHERE owner_account=$1', [owner.address.toLowerCase()])).toEqual([{ timezone: utc ? 'UTC' : timezone }]);
   expect(await query('SELECT * FROM execution_runs WHERE owner_account=$1', [owner.address.toLowerCase()])).toEqual([]);
   expect((await walletRequests(page)).slice(beforeAuthoring).filter(method => /sign|send/i.test(method))).toEqual([]);
   await expect(page.locator('.summary-bar')).toHaveAttribute('data-workflow-revision', '0');

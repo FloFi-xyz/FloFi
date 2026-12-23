@@ -385,7 +385,8 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
         } catch (cause) {
           // Nothing was sent by THIS call: only its own attempt is forgotten (another tab's stays, whatever this call's failure).
           const ownsAttempt = batchAttempts()[attemptKey]?.nonce === nonce;
-          if (payment && ownsAttempt && request.id && cause instanceof Error && cause.message === 'WALLET_REQUEST_REJECTED')
+          // The wallet's explicit rejection of exactly this request is a fact FloFi keeps, whatever the workflow and as the Editor reports it: until it is known, the group may still be in the wallet.
+          if ((!payment || ownsAttempt) && typeof request.id === 'string' && cause instanceof Error && cause.message === 'WALLET_REQUEST_REJECTED')
             void Promise.resolve().then(() => reportUserFundedRejection(approvalId, index, request.id!)).catch(() => undefined);
           if (cause instanceof Error && NOTHING_SENT.has(cause.message) && ownsAttempt) putBatchAttempt(attemptKey, null);
           const refusal = walletBatchRefusalCode(cause);

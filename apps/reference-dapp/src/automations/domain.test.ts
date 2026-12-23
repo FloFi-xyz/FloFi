@@ -8,6 +8,10 @@ import type { StrategySpec } from '../engine/strategy-spec';
 import { observedOf, routeStrategy, sideOf, spendOf, observedAssetOf, tradedAssetOf } from './assets.ts';
 import { bindStrategy, sourceDrift, strategyOfSavedWorkflow, verifyBinding } from './binding.ts';
 import { validateAutomationInput } from './definition.ts';
+import { delegatedSourceFromAutomation } from '../delegation/automation-source.ts';
+import { readAutomationHandoff } from '../domain/automation-link.ts';
+import { guardianAutomation } from '../domain/guardian-view.ts';
+import { guardianPreset } from './guardian.ts';
 import { assertLimits, bindingViolation, NO_LIMITS, occurrenceViolation, type Limits } from './limits.ts';
 
 const NOW = Date.parse('2026-10-08T10:00:00Z');
@@ -156,6 +160,31 @@ describe('BUILD-AUTOMATION-001 automation input', () => {
       action: dca.action, limits: dca.limits, expiresAt: null }, NOW)).toEqual({ ok: false, code: 'AUTOMATION_ACTION_ASSET_MISMATCH' });
     expect(validateAutomationInput({ version: 1, kind: 'PRICE_TRIGGER', name: 'x', timezone: 'UTC', condition: { type: 'PRICE_BELOW', asset: 'ETH', threshold: '100', checkEveryMinutes: 1 },
       action: null, limits: dca.limits, expiresAt: null }, NOW)).toEqual({ ok: false, code: 'AUTOMATION_INPUT_INVALID' });
+  });
+});
+
+describe('BUILD-FLOFI-POSITION-GUARDIAN-001 a Guardian as an automation input', () => {
+  const sent = guardianAutomation({ name: ' My loan ', timezone: 'America/Sao_Paulo', type: 'LENDING', mode: 'PREPARE', scope: { kind: 'WALLET', networks: ['base'], protocols: [], assets: [] }, ...guardianPreset('LENDING', { aave: true }),
+    recipe: { kind: 'REPAY', target: { metric: 'HEALTH_FACTOR', value: '1.8' } } }, `grd_${'a'.repeat(26)}`), read = (patch: object) => { const result = validateAutomationInput({ ...sent, ...patch }, NOW); return result.ok ? 'OK' : result.code; }, inside = (patch: object) => read({ guardian: { ...sent.guardian, ...patch } });
+  it('is what a Guardian\'s own form writes, stored beside a null condition and no expression, so no earlier reader takes it for another rule', () => {
+    const result = validateAutomationInput(sent, NOW);
+    expect(result).toEqual({ ok: true, value: { kind: 'PRICE_TRIGGER', name: 'My loan', timezone: 'America/Sao_Paulo', expiresAt: null, action: null,
+      definition: { schedule: null, condition: null, watch: null, limits: NO_LIMITS, guardian: { version: 1, account: null, ...sent.guardian } } } });
+    expect(result.ok && Object.hasOwn(result.value.definition, 'expression')).toBe(false);
+  });
+  it('is closed: nothing the server gives, no limit or action of an ordinary automation, and nothing unknown inside', () => {
+    expect(read({})).toBe('OK');
+    for (const patch of [{ version: 1 }, { account: null }, { account: `acct_${'1'.repeat(32)}` }, { owner: '0x' + '1'.repeat(40) }, { amount: '5' }, { id: 'grd_1' }, { mode: 'EXECUTE' }]) expect([patch, inside(patch)]).toEqual([patch, 'GUARDIAN_INVALID']);
+    expect([inside({ scope: { kind: 'WALLET', networks: [], protocols: [], assets: [], wallet: '0x' + '2'.repeat(40) } }), inside({ recipe: { kind: 'REPAY', target: { metric: 'HEALTH_FACTOR', value: '1.8' }, amount: '100' } }), inside({ recipe: { kind: 'EXIT' } })]).toEqual(['GUARDIAN_INVALID', 'GUARDIAN_INVALID', 'GUARDIAN_RECIPE_INVALID']);
+    expect([read({ limits: { ...NO_LIMITS, cooldownMinutes: 60 } }), read({ limits: { ...NO_LIMITS, maxAmountPerExecution: '50' } })]).toEqual(['AUTOMATION_LIMITS_INVALID', 'AUTOMATION_LIMITS_INVALID']);
+    for (const patch of [{ action: { kind: 'ROUTE' } }, { condition: null }, { expression: null }, { guardian: null }, { guardian: [] }, { guardian: undefined }, { kind: 'DAILY_WATCH' }, { executionMode: 'AUTOMATIC' }]) expect([patch, read(patch)]).toEqual([patch, 'AUTOMATION_INPUT_INVALID']);
+    expect([read({ timezone: 'Europe/Atlantis' }), read({ expiresAt: '2026-01-01T00:00:00Z' })]).toEqual(['AUTOMATION_SCHEDULE_INVALID', 'AUTOMATION_EXPIRY_INVALID']);
+  });
+  it('is never opened from a link and never delegated: what it names is somebody\'s own position', () => {
+    const link = (value: unknown) => readAutomationHandoff(`#automation=${Buffer.from(JSON.stringify(value)).toString('base64url')}`), plain = { version: 1, kind: 'PRICE_TRIGGER', name: 'Dip', timezone: 'UTC', condition: { type: 'PRICE_BELOW', asset: 'ETH', threshold: '3000', checkEveryMinutes: 15 }, action: null, limits: NO_LIMITS, expiresAt: null };
+    expect(link({ v: 1, input: plain })).toMatchObject({ complete: true });
+    expect(link({ v: 1, input: { ...sent, name: 'My loan' } })).toBeNull();
+    expect(delegatedSourceFromAutomation(sent, { limits: {} as never, expiresAt: '2026-12-01T00:00:00Z' }, NOW)).toEqual({ ok: false, code: 'DELEGATION_NOT_APPLICABLE' });
   });
 });
 

@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// BUILD-FLOFI-POSITION-GUARDIAN-001 (P09, P17): the Guardian cards of the chat, pressed as their owner would. Doubles only: the page's list of Guardians and the server actions. The values, the
+// wallets and the versions that are sent are the ones on the card.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { isValidElement, type ReactElement, type ReactNode } from 'react';
+import type { GuardianChangeView, GuardiansView } from '../automations/views';
+import type { GuardianCard, GuardianCardRecord, GuardianDraftCard, GuardianThen } from '../domain/guardian-card';
+import { guardianSettings, type GuardianSettings } from '../domain/guardian-view';
+import { guardianPreset } from '../automations/guardian';
+import { EVM_A, EVM_B, guardianId, guardianRule, guardiansView, guardianView, ruleId, SOL_A } from '../test-utils/guardian-fixture';
+import { HookHarness } from '../test-utils/hook-harness';
+import { portuguese } from '../i18n/pt';
+
+const f = vi.hoisted(() => ({ held: null as unknown as Record<string, unknown>, create: vi.fn(), edit: vi.fn(), change: vi.fn(), language: 'EN' }));
+vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks, useId: () => 'card' }));
+vi.mock('../app/guardian-action', () => ({ createGuardian: f.create, editGuardian: f.edit, changeGuardian: f.change }));
+vi.mock('../state/guardians', () => ({ useGuardians: () => f.held }));
+vi.mock('../i18n/locale', () => ({ useLocale: () => ({ language: f.language, t: (value: string, ...args: unknown[]) => (f.language === 'PT' ? portuguese[value] ?? value : value).replace(/\{(\d+)\}/g, (_, index) => String(args[Number(index)])) }) }));
+vi.mock('./wallet-proof', () => ({ WalletProof: ({ namespace }: { namespace: string }) => `VERIFY ${namespace}` }));
+const { GuardianCards } = await import('./copilot-guardian-card');
+
+type Element = ReactElement<Record<string, unknown> & { children?: ReactNode }>;
+/** The tree as the browser would have it: each component called in its place. */
+const drawn = (node: ReactNode): ReactNode => Array.isArray(node) ? node.map(drawn) : !isValidElement(node) ? node : typeof node.type === 'function' ? drawn((node.type as (props: unknown) => ReactNode)(node.props)) : { ...node, props: { ...(node as Element).props, children: drawn((node as Element).props.children) } } as ReactNode;
+const all = (node: ReactNode): Element[] => Array.isArray(node) ? node.flatMap(all) : isValidElement(node) ? [node as Element, ...all((node as Element).props.children)] : [];
+const text = (node: ReactNode): string => Array.isArray(node) ? node.map(text).join(' ') : isValidElement(node) ? text((node as Element).props.children) : node == null || typeof node === 'boolean' ? '' : String(node);
+let host: HookHarness, records: readonly GuardianCardRecord[], said: { ids: readonly string[]; text: string }[], chosen: GuardianThen[];
+const show = (owner: typeof EVM_A | null = EVM_A) => host.render(() => drawn(<GuardianCards records={records} owner={owner as never} proof={{} as never} disabled={false} onChoose={then => chosen.push(then)}
+  onChange={(id, card, saved) => { records = records.flatMap(record => record.proposalId !== id ? [record] : card ? [{ ...record, card }] : []); if (saved) said.push(saved); }}/>));
+const button = (label: string, owner?: typeof EVM_A | null) => all(show(owner)).find(node => node.type === 'button' && text(node).includes(label))!;
+const press = async (label: string) => { await (button(label).props.onClick as () => unknown)(); for (let i = 0; i < 6; i++) await Promise.resolve(); };
+const inputs = () => all(show()).filter(node => node.type === 'input' && node.props.type !== 'checkbox'), checks = () => all(show()).filter(node => node.type === 'input' && node.props.type === 'checkbox');
+const type = (at: number, value: string) => { (inputs()[at]!.props.onChange as (event: unknown) => void)({ target: { value } }); };
+const holding = (view: GuardiansView, over: Record<string, unknown> = {}) => { f.held = { view, read: true, code: null, off: false, busy: false, refresh: vi.fn(), change: (work: () => Promise<unknown>) => work(), ...over }; };
+const answer = (...items: readonly (readonly [wallet: typeof EVM_A, rule: string | null, code?: string])[]) => ({ ok: true, value: items.map(([wallet, rule, code]) => ({ ...wallet, ok: rule !== null, ruleId: rule, code: code ?? null })) as GuardianChangeView });
+const settings = (over: Partial<GuardianSettings> = {}): GuardianSettings => ({ name: 'Loan Guardian · Aave V3', type: 'LENDING', mode: 'NOTIFY', scope: { kind: 'WALLET', networks: [], protocols: ['Aave V3'], assets: [] }, ...guardianPreset('LENDING', { aave: true }), recipe: null, timezone: 'America/Sao_Paulo', telegram: true, ...over });
+const put = (card: GuardianCard) => { records = [{ proposalId: 'a'.repeat(26), key: 'k', card }]; };
+const draft = (over: Partial<GuardianDraftCard> = {}): GuardianDraftCard => ({ kind: 'DRAFT', settings: settings(), wallets: [EVM_A, EVM_B], starts: 'ALL', whole: settings().scope, wholeName: 'Aave V3', places: [], ...over });
+
+beforeEach(() => { host = new HookHarness(); vi.resetAllMocks(); f.language = 'EN'; said = []; chosen = []; holding(guardiansView([], { wallets: [EVM_A, EVM_B, SOL_A] })); });
+afterEach(() => host.unmount());
+
+describe('a new Guardian', () => {
+  it('shows each value as a starting point its owner can change, offers the wallets it can be in, and creates it with what is on the card', async () => {
+    put(draft({ wallets: [EVM_A] }));
+    expect(inputs().map(node => node.props.value)).toEqual(['1.5', '15', '6']);
+    expect(text(show()).match(/Starting point/g)).toHaveLength(3);
+    // Solana has no Aave, so its wallet is not offered.
+    expect(all(show()).filter(node => node.type === 'code').map(text)).toEqual([expect.stringMatching(/^0xa1/), expect.stringMatching(/^0xb2/)]);
+    type(0, '1,8'); expect(text(show())).toContain('Health factor is below 1.8'); expect(inputs()[0]!.props.value).toBe('1,8');
+    f.create.mockResolvedValue(answer([EVM_A, ruleId('a')]));
+    await press('Create');
+    expect(f.create).toHaveBeenCalledWith(expect.objectContaining({ mode: 'NOTIFY', expression: expect.objectContaining({ root: expect.objectContaining({ metric: 'HEALTH_FACTOR', value: '1.8' }) }) }), [EVM_A], 'a'.repeat(26));
+    expect(said).toEqual([{ ids: [ruleId('a')], text: 'Guardian created.' }]); expect(records).toEqual([]);
+  });
+  it('waits while a value is none, and says so on the field', () => {
+    put(draft());
+    for (const wrong of ['', 'abc', '-1', '1.2.3']) { type(0, wrong); expect(button('Create').props.disabled, wrong).toBe(true); expect(inputs()[0]!.props['aria-invalid']).toBe(true); expect(inputs()[0]!.props.value).toBe(wrong); }
+    type(0, '1.4'); expect(button('Create').props.disabled).toBe(false);
+  });
+  it('in two wallets, when one refuses: says which and why, keeps the values, and asks again under the same id for what is missing', async () => {
+    put(draft()); f.create.mockResolvedValueOnce(answer([EVM_A, ruleId('a')], [EVM_B, null, 'AUTOMATION_RULE_LIMIT']));
+    await press('Create');
+    expect(said).toEqual([{ ids: [ruleId('a')], text: 'Created in 1 of 2 wallets.' }]);
+    const after = text(show()); expect(after).toContain('This wallet reached its limit of automations and Guardians.'); expect(after).toMatch(/0xb2/);
+    expect(inputs().every(node => node.props.disabled)).toBe(true);
+    f.create.mockResolvedValueOnce(answer([EVM_A, ruleId('a')], [EVM_B, ruleId('b')]));
+    await press('Try again');
+    expect(f.create.mock.calls[1]).toEqual(f.create.mock.calls[0]); expect(records).toEqual([]); expect(said.at(-1)!.text).toBe('Guardian created.');
+  });
+  it('one that reads no wallet yet asks for the proof and creates nothing', () => {
+    holding(guardiansView([], { wallets: [] })); put(draft({ wallets: [] }));
+    expect(text(show())).toContain('VERIFY eip155'); expect(button('Create').props.disabled).toBe(true);
+  });
+  it('of several pools starts in none: choosing one names it and its wallet', () => {
+    const place = (id: number, wallet: typeof EVM_A) => ({ label: `WETH/USDC · Uniswap V3 · Base`, wallet, scope: { kind: 'POSITION' as const, network: 'base', protocol: 'Uniswap V3', positionId: `eip155:8453:Uniswap V3:${id}`, asset: null } });
+    put(draft({ choose: true, wallets: [], places: [place(1, EVM_A), place(2, EVM_B)], settings: settings({ type: 'LIQUIDITY', scope: { kind: 'WALLET', networks: [], protocols: [], assets: [] }, ...guardianPreset('LIQUIDITY') }), whole: { kind: 'WALLET', networks: [], protocols: [], assets: [] } }));
+    expect(button('Create').props.disabled).toBe(true);
+    (all(show()).find(node => node.type === 'select')!.props.onChange as (event: unknown) => void)({ target: { value: '1' } });
+    expect(records[0]!.card).toMatchObject({ wallets: [EVM_B], settings: { scope: { positionId: 'eip155:8453:Uniswap V3:2' } } }); expect(records[0]!.card).not.toHaveProperty('choose');
+    expect(button('Create').props.disabled).toBe(false);
+  });
+  it('turned into one that prepares shows what it prepares as values too, and in Portuguese', () => {
+    put(draft()); f.language = 'PT';
+    (all(show()).filter(node => node.type === 'select').at(-1)!.props.onChange as (event: unknown) => void)({ target: { value: 'PREPARE:REPAY' } });
+    expect(records[0]!.card).toMatchObject({ settings: { mode: 'PREPARE', recipe: { kind: 'REPAY', target: { metric: 'HEALTH_FACTOR', value: '2' } } } });
+    expect(text(show())).toContain('Até o fator de saúde'); expect(text(show())).toContain('Ponto de partida'); expect(button('Criar')).toBeTruthy();
+  });
+});
+
+describe('a saved Guardian', () => {
+  const rules = [guardianRule(EVM_A, 'a', guardianView('LENDING'), { version: 7 }), guardianRule(EVM_B, 'b', guardianView('LENDING'), { version: 2 })];
+  it('goes from 1.5 to 1.8 in both wallets, each from the version on screen, with everything else as it was', async () => {
+    holding(guardiansView(rules)); const now = guardianSettings({ rules })!;
+    put({ kind: 'EDIT', id: guardianId('a'), settings: { ...now, expression: { ...now.expression, root: { ...now.expression.root, value: '1.8' } as never } } });
+    expect(text(show())).toContain('Health factor is below 1.5'); expect(text(show())).toContain('Health factor is below 1.8');
+    f.edit.mockResolvedValue(answer([EVM_A, ruleId('a')], [EVM_B, ruleId('b')]));
+    await press('Save');
+    expect(f.edit).toHaveBeenCalledWith([{ ...EVM_A, ruleId: ruleId('a'), version: 7 }, { ...EVM_B, ruleId: ruleId('b'), version: 2 }], { ...now, expression: { ...now.expression, root: { ...now.expression.root, value: '1.8' } } });
+    expect(said).toEqual([{ ids: [guardianId('a')], text: 'Saved.' }]);
+  });
+  it('that changed in the meantime is not overwritten, and the card says why', async () => {
+    holding(guardiansView(rules)); put({ kind: 'EDIT', id: guardianId('a'), settings: guardianSettings({ rules })! });
+    f.edit.mockResolvedValue(answer([EVM_A, ruleId('a')], [EVM_B, null, 'AUTOMATION_VERSION_CONFLICT']));
+    await press('Save');
+    expect(text(show())).toContain('This Guardian changed in the meantime. Try again.'); expect(said).toEqual([{ ids: [guardianId('a')], text: 'Saved in 1 of 2 wallets.' }]); expect(records).toHaveLength(1);
+  });
+  it('every pool Guardian is paused at once, across wallets, and only the marked ones', async () => {
+    const pools = [guardianRule(EVM_A, 'c', guardianView('LIQUIDITY', { id: guardianId('c') }), { version: 4 }), guardianRule(EVM_B, 'd', guardianView('LIQUIDITY', { id: guardianId('c') }), { version: 5 }), guardianRule(SOL_A, 'e', guardianView('LIQUIDITY', { id: guardianId('e') }), { version: 6 }), guardianRule(EVM_A, 'f', guardianView('LIQUIDITY', { id: guardianId('f') }))];
+    const items = ['c', 'e', 'f'].map(letter => ({ id: guardianId(letter), name: `Pools ${letter}`, detail: null }));
+    holding(guardiansView(pools)); put({ kind: 'CHANGE', change: 'PAUSE', items, chosen: items.map(item => item.id) });
+    (checks()[2]!.props.onChange as (event: unknown) => void)({ target: { checked: false } });
+    f.change.mockResolvedValue(answer([EVM_A, ruleId('c')], [EVM_B, ruleId('d')], [SOL_A, null, 'AUTOMATION_UNAVAILABLE']));
+    await press('Pause');
+    expect(f.change).toHaveBeenCalledWith([{ ...EVM_A, ruleId: ruleId('c'), version: 4 }, { ...EVM_B, ruleId: ruleId('d'), version: 5 }, { ...SOL_A, ruleId: ruleId('e'), version: 6 }], 'PAUSE');
+    expect(said.at(-1)!.text).toBe('Paused in 2 of 3.'); expect(text(show())).toContain('Guardians are unavailable right now. Try again in a moment.');
+  });
+  it('none marked, or a list not read yet, has no button to press', () => {
+    const items = [{ id: guardianId('a'), name: 'My loan', detail: null }]; holding(guardiansView(rules));
+    put({ kind: 'CHANGE', change: 'DELETE', items, chosen: [] }); expect(button('Delete').props.disabled).toBe(true);
+    holding(null as never, { view: null, read: false }); put({ kind: 'CHANGE', change: 'DELETE', items, chosen: [guardianId('a')] }); expect(button('Delete').props.disabled).toBe(true);
+    expect(text(show())).toContain('My loan'); expect(f.change).not.toHaveBeenCalled();
+  });
+});
+
+it('a choice is a button that hands over exactly what it says', async () => {
+  const then: GuardianThen = { op: 'PREPARE', owner: EVM_A, request: { from: 'RULE', ruleId: ruleId('a'), target: '0a0b0c0d', choice: { asset: 'base:native', market: null } } };
+  put({ kind: 'PICK', items: [{ label: '1,500 USDC', detail: 'Health factor after 2', then }] });
+  expect(text(show())).toContain('Health factor after 2'); await press('1,500 USDC');
+  expect(chosen).toEqual([then]);
+});

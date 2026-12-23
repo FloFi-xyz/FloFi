@@ -12,6 +12,7 @@ import type { Binding, WorkflowSource } from './binding.ts';
 import type { Definition } from './definition.ts';
 import { formatScaled, parseScaled, AMOUNT_SCALE } from './decimal.ts';
 import type { TriggerState } from './trigger.ts';
+import { parseGuardian } from './guardian.ts';
 import { accountLinksAvailable, HELD_WALLETS } from './subscriptions.ts';
 import { OPEN_OCCURRENCE, type AutomationStore, type EvaluationReads, type EvaluationRecord, type OccurrenceRecord, type Owner, type RuleRecord } from './store.ts';
 
@@ -56,6 +57,8 @@ const evaluationOf = (row: Row): EvaluationRecord => ({ evaluationId: String(row
 /** An open occurrence past its expiry reads as EXPIRED (the scheduler writes it; reads never wait for it). */
 const lapsed = (o: OccurrenceRecord, now: Date): OccurrenceRecord => OPEN_OCCURRENCE.includes(o.state) && o.expiresAt <= now
   ? { ...o, state: 'EXPIRED', outcome: 'OCCURRENCE_EXPIRED', decidedAt: o.expiresAt } : o;
+/** How long a Guardian that could not be read waits before a process tries again, at most: the shortest time a Guardian can have between two checks. */
+const UNSUPPORTED_RETRY_MINUTES = 5;
 const OPEN = `state IN ('PENDING_OWNER', 'APPROVAL_CREATED')`;
 /** Occurrences a limit counts: open, taken up, or opened by the owner before they expired (their approval may still have been used). */
 const COUNTED = `(state IN ('PENDING_OWNER', 'APPROVAL_CREATED', 'COMPLETED', 'DELEGATED') OR (state = 'EXPIRED' AND handoff_id IS NOT NULL))`;
@@ -128,12 +131,36 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
   };
   const endOpen = (tx: Queryable, ruleId: string, outcome: string, now: Date) => tx.query(`UPDATE automation_occurrences SET state = 'EXPIRED', decided_at = $3, outcome = $4
     WHERE tenant_id = $1 AND rule_id = $2 AND ${OPEN}`, [tenantId, ruleId, now, outcome]);
+  /**
+   * A chat notification item, only for an owner with a live linked chat: the in-app proposal needs none, and an item nobody can deliver is never left in the queue.
+   * BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): with 0044, the chat linked by the FloFi account that verifiably holds the owner's wallet now counts too
+   * (`subscriptions.ts`), saved or signed in with (P06, `HELD_WALLETS`). `event`: what happened to an occurrence that was notified before, under a key of its own.
+   */
+  const enqueueNotify = async (tx: Queryable, rule: RuleRecord, occurrenceId: string, now: Date, event?: 'cleared') => {
+    if (rule.telegramEnabled === false) return;
+    const accounts = await accountLinksAvailable(tx);
+    await tx.query(`INSERT INTO work_items (tenant_id, kind, dedupe_key, run_id, payload, state, available_at)
+      SELECT $1, $2, $3, NULL, $4::jsonb, 'READY', now() WHERE EXISTS (SELECT 1 FROM automation_notification_targets t
+        JOIN channel_conversations c ON c.tenant_id = t.tenant_id AND c.conversation_id = t.conversation_id
+        WHERE t.tenant_id = $1 AND t.owner_namespace = $5 AND t.owner_account = $6 AND t.expires_at > $7 AND c.status = 'ACTIVE')${accounts ? `
+        OR EXISTS (WITH ${HELD_WALLETS} SELECT 1 FROM held_wallets w
+          JOIN automation_account_notification_targets a ON a.tenant_id = $1 AND a.account_id = w.account_id
+          JOIN channel_conversations c ON c.tenant_id = a.tenant_id AND c.conversation_id = a.conversation_id
+          WHERE w.ecosystem = (CASE $5 WHEN 'eip155' THEN 'EVM' ELSE 'SOLANA' END) AND w.address = $6 AND a.expires_at > $7
+            AND c.status = 'ACTIVE')` : ''}
+      ON CONFLICT (tenant_id, kind, dedupe_key) WHERE state IN ('READY', 'LEASED') DO NOTHING`,
+    [tenantId, NOTIFY_KIND, event ? `${occurrenceId}:${event}` : occurrenceId, JSON.stringify({ occurrenceId, ...event ? { event } : {} }), rule.owner.namespace, rule.owner.address, now]);
+  };
+  /** Alerts of a Guardian that are over, by trigger key: the ones their owner did not decide. Returns their ids. */
+  const endAlerts = async (tx: Queryable, ruleId: string, keys: readonly string[], outcome: string, now: Date): Promise<readonly string[]> => !keys.length ? []
+    : (await tx.query<{ occurrence_id: string }>(`UPDATE automation_occurrences SET state = 'COMPLETED', decided_at = $3, outcome = $4
+      WHERE tenant_id = $1 AND rule_id = $2 AND trigger_key = ANY($5::text[]) AND state = 'PENDING_OWNER' RETURNING occurrence_id`, [tenantId, ruleId, now, outcome, [...keys]])).rows.map(row => String(row.occurrence_id));
 
   return {
     async schemaInstalled() {
       return (await db.query<{ ok: boolean }>(`SELECT to_regclass('automation_rules') IS NOT NULL AND to_regclass('automation_occurrences') IS NOT NULL AS ok`)).rows[0]?.ok === true;
     },
-    editRule: (next, expectedVersion, telegramEnabled, changed, now) => db.transaction(async tx => {
+    editRule: (next, expectedVersion, telegramEnabled, changed, now, recheck = changed) => db.transaction(async tx => {
       const { ruleId, owner, binding: b } = next;
       // Same lock order as evaluation and approval. Never invalidate a handoff while its owner may be signing.
       const current = await ownerRule(tx, owner, ruleId, true) ?? refuse('AUTOMATION_NOT_FOUND');
@@ -147,11 +174,11 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
         definition=$5::jsonb, timezone=$6, action_strategy=$7::jsonb, action_workflow_hash=$8, engine_version=$9,
         next_evaluation_at=CASE WHEN NOT $10 THEN next_evaluation_at WHEN state='ACTIVE' THEN $11 ELSE NULL END,
         schedule_cursor=CASE WHEN $10 THEN $12 ELSE schedule_cursor END,
-        trigger_state=CASE WHEN $13 THEN jsonb_set(trigger_state,'{armed}','null') ELSE trigger_state END,
+        trigger_state=CASE WHEN $13 THEN jsonb_set(trigger_state,'{armed}','null') - 'guard' ELSE trigger_state END,
         last_observation=CASE WHEN $13 THEN NULL ELSE last_observation END
         WHERE tenant_id=$1 AND rule_id=$2 RETURNING *`, [tenantId, ruleId, next.name, telegramEnabled,
         JSON.stringify({ ...next.definition, proposal: current.proposal }), next.timezone, json(b?.strategy), b?.workflowHash ?? null,
-        b?.engineVersion ?? null, changed, next.nextEvaluationAt, next.scheduleCursor, changed && current.kind === 'PRICE_TRIGGER'])).rows[0]!;
+        b?.engineVersion ?? null, recheck, next.nextEvaluationAt, next.scheduleCursor, changed && current.kind === 'PRICE_TRIGGER'])).rows[0]!;
       // A handoff can still reconcile after expiry. Only withdraw proposals that have never been opened.
       if (changed) await tx.query(`UPDATE automation_occurrences SET state='EXPIRED', decided_at=$3, outcome='AUTOMATION_EDITED'
         WHERE tenant_id=$1 AND rule_id=$2 AND state='PENDING_OWNER'`, [tenantId, ruleId, now]);
@@ -203,7 +230,8 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
       if (rule.state === 'EXPIRED' && next !== 'ARCHIVED') refuse('AUTOMATION_EXPIRED');
       if (rule.state === next) return rule;
       if (next === 'ACTIVE' && !resume) refuse('AUTOMATION_RESUME_INVALID');
-      // Resuming re-arms a price condition from the next observation: a condition met while paused waits for a fresh crossing.
+      // Resuming re-arms a price condition from the next observation: a condition met while paused waits for a fresh crossing. What a Guardian told its owner of
+      // (`trigger_state.guard`) stays, so resuming it repeats nothing; only its clocks belong to the version that ends here.
       const row = (await tx.query(`UPDATE automation_rules SET state = $3, version = version + 1,
           next_evaluation_at = CASE WHEN $3 = 'ACTIVE' THEN $4 ELSE next_evaluation_at END,
           schedule_cursor = CASE WHEN $3 = 'ACTIVE' THEN $5 ELSE schedule_cursor END,
@@ -264,10 +292,10 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
       const o = await ownerOccurrence(db, owner, occurrenceId, false);
       return o ? lapsed(o, now) : null;
     },
-    async history(owner, ruleId, limit) {
+    async history(owner, ruleId, limit, outcomes) {
       return (await db.query(`SELECT e.* FROM automation_evaluations e JOIN automation_rules r ON r.tenant_id = e.tenant_id AND r.rule_id = e.rule_id
-          WHERE e.tenant_id = $1 AND r.owner_namespace = $2 AND r.owner_account = $3 AND e.rule_id = $4 ORDER BY e.at DESC, e.evaluation_id DESC LIMIT $5`,
-      [tenantId, owner.namespace, owner.address, ruleId, Math.min(Math.max(1, limit), 200)])).rows.map(evaluationOf);
+          WHERE e.tenant_id = $1 AND r.owner_namespace = $2 AND r.owner_account = $3 AND e.rule_id = $4 AND ($6::text[] IS NULL OR e.outcome = ANY($6)) ORDER BY e.at DESC, e.evaluation_id DESC LIMIT $5`,
+      [tenantId, owner.namespace, owner.address, ruleId, Math.min(Math.max(1, limit), 200), outcomes ? [...outcomes] : null])).rows.map(evaluationOf);
     },
     async lastEdits(owner, ruleId) {
       // An edit recorded before `changed` was says nothing about it: it counts as one.
@@ -330,6 +358,11 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
       return row ? occurrenceOf(row) : null;
     },
     async enqueueDue(now, limit) {
+      // An older process that evaluates a Guardian cannot read it and puts it off by up to an hour. The first process that can takes it from there: one whose last answer was that it could not
+      // be read is due again after the shortest time between two checks. One that this process cannot read either costs that look and is put off again.
+      await db.query(`UPDATE automation_rules SET next_evaluation_at = $2 WHERE (tenant_id, rule_id) IN (SELECT r.tenant_id, r.rule_id FROM automation_rules r WHERE r.tenant_id = $1 AND r.state = 'ACTIVE'
+        AND r.last_outcome = 'CONDITION_UNSUPPORTED' AND r.definition ? 'guardian' AND r.next_evaluation_at > $2 AND r.last_evaluation_at <= $2::timestamptz - make_interval(mins => $3)
+        ORDER BY r.next_evaluation_at LIMIT $4 FOR UPDATE SKIP LOCKED)`, [tenantId, now, UNSUPPORTED_RETRY_MINUTES, limit]);
       // Lock the selected rule version before inserting: a stale MVCC snapshot must not recreate a slot after its open dedupe key retires.
       // Busy due rules are left for the next sweep; the lock covers only this statement and the selected rules.
       const { rowCount } = await db.query(`INSERT INTO work_items (tenant_id, kind, dedupe_key, run_id, payload, state, available_at)
@@ -339,6 +372,10 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
         ORDER BY r.next_evaluation_at, r.rule_id LIMIT $3 FOR UPDATE SKIP LOCKED
         ON CONFLICT (tenant_id, kind, dedupe_key) WHERE state IN ('READY', 'LEASED') DO NOTHING`, [tenantId, now, limit, EVALUATE_KIND]);
       return rowCount;
+    },
+    async recordPrepared(owner, ruleId, occurrenceId, detail, now) {
+      await db.query(`INSERT INTO automation_evaluations (tenant_id, rule_id, at, outcome, occurrence_id, detail) SELECT r.tenant_id, r.rule_id, $5, 'GUARDIAN_PREPARED', $6, $7::jsonb
+        FROM automation_rules r WHERE r.tenant_id = $1 AND r.owner_namespace = $2 AND r.owner_account = $3 AND r.rule_id = $4`, [tenantId, owner.namespace, owner.address, ruleId, now, occurrenceId, json(detail)]);
     },
     evaluate: (ruleId, now, decide, observedVersion) => db.transaction(async tx => {
       const row = (await tx.query('SELECT * FROM automation_rules WHERE tenant_id = $1 AND rule_id = $2 FOR UPDATE', [tenantId, ruleId])).rows[0];
@@ -369,33 +406,25 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
           [tenantId, DELEGATION_EXECUTE_KIND, occurrence.occurrenceId, JSON.stringify({ occurrenceId: occurrence.occurrenceId, authorizationId: rule.authorizationId })]);
         } else if (inserted) {
           occurrence = occurrenceOf(inserted);
-          // A chat notification item only for an owner with a live linked chat: the in-app proposal needs none, and an item nobody can
-          // deliver is never left in the queue. BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): with 0044, the chat linked by the FloFi account
-          // that verifiably holds the owner's wallet now counts too (`subscriptions.ts`), saved or signed in with (P06, `HELD_WALLETS`).
-          const accounts = await accountLinksAvailable(tx);
-          if (rule.telegramEnabled !== false) await tx.query(`INSERT INTO work_items (tenant_id, kind, dedupe_key, run_id, payload, state, available_at)
-            SELECT $1, $2, $3, NULL, $4::jsonb, 'READY', now() WHERE EXISTS (SELECT 1 FROM automation_notification_targets t
-              JOIN channel_conversations c ON c.tenant_id = t.tenant_id AND c.conversation_id = t.conversation_id
-              WHERE t.tenant_id = $1 AND t.owner_namespace = $5 AND t.owner_account = $6 AND t.expires_at > $7 AND c.status = 'ACTIVE')${accounts ? `
-              OR EXISTS (WITH ${HELD_WALLETS} SELECT 1 FROM held_wallets w
-                JOIN automation_account_notification_targets a ON a.tenant_id = $1 AND a.account_id = w.account_id
-                JOIN channel_conversations c ON c.tenant_id = a.tenant_id AND c.conversation_id = a.conversation_id
-                WHERE w.ecosystem = (CASE $5 WHEN 'eip155' THEN 'EVM' ELSE 'SOLANA' END) AND w.address = $6 AND a.expires_at > $7
-                  AND c.status = 'ACTIVE')` : ''}
-            ON CONFLICT (tenant_id, kind, dedupe_key) WHERE state IN ('READY', 'LEASED') DO NOTHING`,
-          [tenantId, NOTIFY_KIND, occurrence.occurrenceId, JSON.stringify({ occurrenceId: occurrence.occurrenceId }), rule.owner.namespace, rule.owner.address, now]);
+          await enqueueNotify(tx, rule, occurrence.occurrenceId, now);
         } else duplicate = true;
       }
+      // A Guardian's earlier alerts that are over end here, with the check that saw it: two evaluators or a retry can neither end them twice nor tell of it twice.
+      const cleared = await endAlerts(tx, ruleId, commit.cleared ?? [], 'CONDITION_CLEARED', now);
+      if (parseGuardian(rule.definition.guardian)?.recovery) for (const occurrenceId of cleared) await enqueueNotify(tx, rule, occurrenceId, now, 'cleared');
+      if (commit.ended) await endAlerts(tx, ruleId, commit.ended.keys, commit.ended.outcome, now);
+      if (commit.replaced) await endAlerts(tx, ruleId, commit.replaced, 'POSITION_LIQUIDATED', now);
+      if (commit.pause) await endOpen(tx, ruleId, commit.lastOutcome, now);
       for (const e of commit.evaluations) await tx.query(`INSERT INTO automation_evaluations (tenant_id, rule_id, at, outcome, trigger_key, occurrence_id, observation, detail)
         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb)`, [tenantId, ruleId, e.at, duplicate && e.occurrenceId ? 'DUPLICATE_TRIGGER' : e.outcome, e.triggerKey,
         e.occurrenceId && occurrence ? occurrence.occurrenceId : null, json(e.observation), json(e.detail)]);
       const updated = (await tx.query(`UPDATE automation_rules SET next_evaluation_at = $3, schedule_cursor = coalesce($4, schedule_cursor),
-          trigger_state = coalesce($5::jsonb, trigger_state), last_evaluation_at = $6, last_outcome = $7,
+          trigger_state = coalesce($5::jsonb, trigger_state), last_evaluation_at = CASE WHEN $14 THEN last_evaluation_at ELSE $6 END, last_outcome = CASE WHEN $14 THEN last_outcome ELSE $7 END,
           last_observation = CASE WHEN $8 THEN $9::jsonb ELSE last_observation END,
-          attention = CASE WHEN $10 THEN $11 ELSE attention END, state = CASE WHEN $12 THEN 'EXPIRED' ELSE state END
+          attention = CASE WHEN $10 THEN $11 ELSE attention END, state = CASE WHEN $12 THEN 'EXPIRED' WHEN $13 THEN 'PAUSED' ELSE state END
         WHERE tenant_id = $1 AND rule_id = $2 RETURNING *`,
       [tenantId, ruleId, commit.nextEvaluationAt, commit.scheduleCursor ?? null, json(commit.triggerState), now, duplicate ? 'DUPLICATE_TRIGGER' : commit.lastOutcome,
-        commit.lastObservation !== undefined, json(commit.lastObservation), commit.attention !== undefined, commit.attention ?? null, commit.expire === true])).rows[0]!;
+        commit.lastObservation !== undefined, json(commit.lastObservation), commit.attention !== undefined, commit.attention ?? null, commit.expire === true, commit.pause === true, commit.postponed === true])).rows[0]!;
       return { kind: 'COMMITTED', rule: ruleOf(updated), occurrence, duplicate } as const;
     }),
     async expireLapsed(now, limit) {

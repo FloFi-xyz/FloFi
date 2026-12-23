@@ -3996,6 +3996,194 @@
     "app.e2e.market-intelligence": {
       "path": "apps/reference-dapp/e2e/market-intelligence.spec.ts",
       "stage": "browser"
+    },
+    "app.app.api.guardians.route": {
+      "path": "apps/reference-dapp/src/app/api/guardians/route.test.ts",
+      "stage": "unit"
+    },
+    "app.app.guardian-action": {
+      "path": "apps/reference-dapp/src/app/guardian-action.test.ts",
+      "stage": "unit"
+    },
+    "app.app.guardian-reads": {
+      "path": "apps/reference-dapp/src/app/guardian-reads.test.ts",
+      "stage": "unit"
+    },
+    "app.automations.commitments.pg": {
+      "path": "apps/reference-dapp/src/automations/commitments.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.automations.guardian-api.pg": {
+      "path": "apps/reference-dapp/src/automations/guardian-api.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.automations.guardian-assets": {
+      "path": "apps/reference-dapp/src/automations/guardian-assets.test.ts",
+      "stage": "unit"
+    },
+    "app.automations.guardian-copy": {
+      "path": "apps/reference-dapp/src/automations/guardian-copy.test.ts",
+      "stage": "unit"
+    },
+    "app.automations.guardian-evaluator": {
+      "path": "apps/reference-dapp/src/automations/guardian-evaluator.test.ts",
+      "stage": "unit"
+    },
+    "app.automations.guardian-observer": {
+      "path": "apps/reference-dapp/src/automations/guardian-observer.test.ts",
+      "stage": "unit"
+    },
+    "app.automations.guardian-service.pg": {
+      "path": "apps/reference-dapp/src/automations/guardian-service.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.automations.guardian.pg": {
+      "path": "apps/reference-dapp/src/automations/guardian.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.automations.guardian": {
+      "path": "apps/reference-dapp/src/automations/guardian.test.ts",
+      "stage": "unit"
+    },
+    "app.automations.notify.pg": {
+      "path": "apps/reference-dapp/src/automations/notify.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.domain.guardian-authoring": {
+      "path": "apps/reference-dapp/src/domain/guardian-authoring.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.guardian-intent": {
+      "path": "apps/reference-dapp/src/domain/guardian-intent.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.guardian-prepare-text": {
+      "path": "apps/reference-dapp/src/domain/guardian-prepare-text.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.guardian-question": {
+      "path": "apps/reference-dapp/src/domain/guardian-question.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.guardian-view": {
+      "path": "apps/reference-dapp/src/domain/guardian-view.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.guardian-workflow": {
+      "path": "apps/reference-dapp/src/domain/guardian-workflow.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.lending-restore": {
+      "path": "apps/reference-dapp/src/domain/lending-restore.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.liquidity-rebalance": {
+      "path": "apps/reference-dapp/src/domain/liquidity-rebalance.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.native-reserve": {
+      "path": "apps/reference-dapp/src/domain/native-reserve.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.pegged-assets": {
+      "path": "apps/reference-dapp/src/domain/pegged-assets.test.ts",
+      "stage": "unit"
+    },
+    "app.i18n.pt-guardian-authoring": {
+      "path": "apps/reference-dapp/src/i18n/pt-guardian-authoring.test.ts",
+      "stage": "unit"
+    },
+    "app.server.guardian-operation.pg": {
+      "path": "apps/reference-dapp/src/server/guardian-operation.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.server.guardian-operation": {
+      "path": "apps/reference-dapp/src/server/guardian-operation.test.ts",
+      "stage": "unit"
+    },
+    "app.server.guardian-prepare-boundary": {
+      "path": "apps/reference-dapp/src/server/guardian-prepare-boundary.test.ts",
+      "stage": "unit"
+    },
+    "app.server.guardian-prepare-pools": {
+      "path": "apps/reference-dapp/src/server/guardian-prepare-pools.test.ts",
+      "stage": "unit"
+    },
+    "app.server.guardian-prepare-runs.pg": {
+      "path": "apps/reference-dapp/src/server/guardian-prepare-runs.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.server.guardian-prepare": {
+      "path": "apps/reference-dapp/src/server/guardian-prepare.test.ts",
+      "stage": "unit"
+    },
+    "app.server.position-exit-receipt": {
+      "path": "apps/reference-dapp/src/server/position-exit-receipt.test.ts",
+      "stage": "unit"
+    },
+    "app.state.guardians": {
+      "path": "apps/reference-dapp/src/state/guardians.test.ts",
+      "stage": "unit"
+    },
+    "app.e2e.guardians": {
+      "path": "apps/reference-dapp/e2e/guardians.spec.ts",
+      "stage": "browser"
+    },
+    "app.appv2.guardian-acts": {
+      "path": "apps/reference-dapp/src/appv2/guardian-acts.test.tsx",
+      "stage": "unit"
+    },
+    "app.appv2.guardian-draft": {
+      "path": "apps/reference-dapp/src/appv2/guardian-draft.test.ts",
+      "stage": "unit"
+    },
+    "app.appv2.guardian-link": {
+      "path": "apps/reference-dapp/src/appv2/guardian-link.test.tsx",
+      "stage": "unit"
+    },
+    "app.appv2.guardians": {
+      "path": "apps/reference-dapp/src/appv2/guardians.test.tsx",
+      "stage": "unit"
+    },
+    "app.channels.core.conversation-guardians": {
+      "path": "apps/reference-dapp/src/channels/core/conversation-guardians.test.ts",
+      "stage": "unit"
+    },
+    "app.channels.guardians": {
+      "path": "apps/reference-dapp/src/channels/guardians.test.ts",
+      "stage": "unit"
+    },
+    "app.channels.telegram.guardians.pg": {
+      "path": "apps/reference-dapp/src/channels/telegram/guardians.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.components.copilot-ai-guardians": {
+      "path": "apps/reference-dapp/src/components/copilot-ai-guardians.test.ts",
+      "stage": "unit"
+    },
+    "app.components.copilot-guardian-card": {
+      "path": "apps/reference-dapp/src/components/copilot-guardian-card.test.tsx",
+      "stage": "unit"
+    },
+    "app.domain.guardian-card": {
+      "path": "apps/reference-dapp/src/domain/guardian-card.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.guardian-conversation": {
+      "path": "apps/reference-dapp/src/domain/guardian-conversation.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.guardian-link": {
+      "path": "apps/reference-dapp/src/domain/guardian-link.test.ts",
+      "stage": "unit"
+    },
+    "app.mcp.guardians": {
+      "path": "apps/reference-dapp/src/mcp/guardians.test.ts",
+      "stage": "unit"
+    },
+    "app.server.copilot-guardian-tool": {
+      "path": "apps/reference-dapp/src/server/copilot-guardian-tool.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -4351,7 +4539,43 @@
     "app.domain.yield-comparison",
     "app.domain.yield-chat",
     "app.mcp.yield",
-    "app.mcp.portfolio-summary"
+    "app.mcp.portfolio-summary",
+    "app.app.api.guardians.route",
+    "app.app.guardian-action",
+    "app.app.guardian-reads",
+    "app.automations.guardian-assets",
+    "app.automations.guardian-copy",
+    "app.automations.guardian-evaluator",
+    "app.automations.guardian-observer",
+    "app.automations.guardian",
+    "app.domain.guardian-authoring",
+    "app.domain.guardian-intent",
+    "app.domain.guardian-prepare-text",
+    "app.domain.guardian-question",
+    "app.domain.guardian-view",
+    "app.domain.guardian-workflow",
+    "app.domain.lending-restore",
+    "app.domain.liquidity-rebalance",
+    "app.i18n.pt-guardian-authoring",
+    "app.server.guardian-operation",
+    "app.server.guardian-prepare-boundary",
+    "app.server.guardian-prepare-pools",
+    "app.server.guardian-prepare",
+    "app.server.position-exit-receipt",
+    "app.state.guardians",
+    "app.appv2.guardian-acts",
+    "app.appv2.guardian-draft",
+    "app.appv2.guardian-link",
+    "app.appv2.guardians",
+    "app.channels.core.conversation-guardians",
+    "app.channels.guardians",
+    "app.components.copilot-ai-guardians",
+    "app.components.copilot-guardian-card",
+    "app.domain.guardian-card",
+    "app.domain.guardian-conversation",
+    "app.domain.guardian-link",
+    "app.mcp.guardians",
+    "app.server.copilot-guardian-tool"
   ],
   "modules": [
     {
@@ -5877,7 +6101,8 @@
         "app.automations.condition-runtime",
         "app.automations.copy",
         "app.automations.expression.pg",
-        "app.automations.expression"
+        "app.automations.expression",
+        "app.automations.notify.pg"
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
@@ -6131,7 +6356,9 @@
         "apps/reference-dapp/src/channels/whatsapp/render.ts",
         "apps/reference-dapp/src/channels/whatsapp/transport.ts",
         "apps/reference-dapp/src/channels/whatsapp/webhook.ts",
-        "apps/reference-dapp/src/channels/core/bitcoin-origin.ts"
+        "apps/reference-dapp/src/channels/core/bitcoin-origin.ts",
+        "apps/reference-dapp/src/channels/guardians.ts",
+        "apps/reference-dapp/src/domain/guardian-channel.ts"
       ],
       "suites": [
         "app.channels.core.conversation-mainnet",
@@ -6166,7 +6393,10 @@
         "app.automations.notify-address",
         "app.channels.ready-caption",
         "app.channels.core.conversation-bitcoin-origin",
-        "app.channels.core.conversation-market-monitoring"
+        "app.channels.core.conversation-market-monitoring",
+        "app.channels.core.conversation-guardians",
+        "app.channels.guardians",
+        "app.channels.telegram.guardians.pg"
       ],
       "gaps": [
         "WhatsApp is fixture-only; Telegram provider delivery needs configured acceptance; no cross-provider live guarantee."
@@ -6469,6 +6699,7 @@
         "apps/reference-dapp/src/components/canvas-automation-card.tsx",
         "apps/reference-dapp/src/components/canvas-automation.tsx",
         "apps/reference-dapp/src/components/copilot-automation-proposal.tsx",
+        "apps/reference-dapp/src/components/zone-choice.tsx",
         "apps/reference-dapp/src/components/delegated-automations.tsx",
         "apps/reference-dapp/src/state/canvas-automation.tsx",
         "apps/reference-dapp/src/components/automation-token-picker.tsx",
@@ -6581,7 +6812,9 @@
         "apps/reference-dapp/src/components/proposal-review.tsx",
         "apps/reference-dapp/src/components/copilot-rich-text.tsx",
         "apps/reference-dapp/src/components/copilot-rich-text.module.css",
-        "apps/reference-dapp/src/domain/copilot-actions.ts"
+        "apps/reference-dapp/src/domain/copilot-actions.ts",
+        "apps/reference-dapp/src/components/copilot-guardian-card.module.css",
+        "apps/reference-dapp/src/components/copilot-guardian-card.tsx"
       ],
       "suites": [
         "app.components.conversation-cards",
@@ -6597,7 +6830,9 @@
         "app.domain.copilot-restore",
         "app.state.flofi-conversation-history",
         "app.components.copilot-ai-restore",
-        "app.components.copilot-rich-text"
+        "app.components.copilot-rich-text",
+        "app.components.copilot-ai-guardians",
+        "app.components.copilot-guardian-card"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity."
@@ -6651,7 +6886,6 @@
       "sharedFinancialCore": false,
       "sources": [
         "apps/reference-dapp/src/components/action-icon.tsx",
-        "apps/reference-dapp/src/components/action-library.tsx",
         "apps/reference-dapp/src/components/app-shell.tsx",
         "apps/reference-dapp/src/components/approval-handoff.tsx",
         "apps/reference-dapp/src/components/artifact-inspector.tsx",
@@ -6676,7 +6910,6 @@
         "apps/reference-dapp/src/components/dashboard/run-detail-view.tsx",
         "apps/reference-dapp/src/components/transfer-message-note.tsx",
         "apps/reference-dapp/src/components/dashboard/execution-receipt.tsx",
-        "apps/reference-dapp/src/components/dashboard/run-evidence.tsx",
         "apps/reference-dapp/src/components/editor-overview-panel.tsx",
         "apps/reference-dapp/src/components/editor-run-action.tsx",
         "apps/reference-dapp/src/components/editor-stepper.tsx",
@@ -6740,7 +6973,6 @@
         "apps/reference-dapp/src/components/workflow-canvas.tsx",
         "apps/reference-dapp/src/components/workflow-edit-review.tsx",
         "apps/reference-dapp/src/components/workflow-name.tsx",
-        "apps/reference-dapp/src/components/workflow-records.module.css",
         "apps/reference-dapp/src/components/workflow-run-panel.tsx",
         "apps/reference-dapp/src/components/canvas-execution-badge.tsx",
         "apps/reference-dapp/src/components/wallet-activity.tsx",
@@ -7341,6 +7573,8 @@
         "apps/reference-dapp/src/domain/automation-token.ts",
         "apps/reference-dapp/src/domain/condition-draft.ts",
         "apps/reference-dapp/src/state/condition-sources.ts",
+        "apps/reference-dapp/src/domain/automation-zone.ts",
+        "apps/reference-dapp/src/domain/automation-amount.ts",
         "apps/reference-dapp/src/domain/automation-link.ts",
         "apps/reference-dapp/src/domain/condition-authoring.ts",
         "apps/reference-dapp/src/domain/condition-chat.ts",
@@ -7495,7 +7729,14 @@
         "apps/reference-dapp/src/domain/token-fee.ts",
         "apps/reference-dapp/src/domain/written-number.ts",
         "apps/reference-dapp/src/domain/copilot-visuals.ts",
-        "apps/reference-dapp/src/domain/workflow-renewal.ts"
+        "apps/reference-dapp/src/domain/workflow-renewal.ts",
+        "apps/reference-dapp/src/domain/guardian-authoring.ts",
+        "apps/reference-dapp/src/domain/guardian-intent.corpus.ts",
+        "apps/reference-dapp/src/domain/guardian-intent.ts",
+        "apps/reference-dapp/src/domain/guardian-question.ts",
+        "apps/reference-dapp/src/domain/guardian-words.ts",
+        "apps/reference-dapp/src/domain/guardian-card.ts",
+        "apps/reference-dapp/src/domain/guardian-chat.ts"
       ],
       "suites": [
         "app.domain.copilot-assist",
@@ -7557,7 +7798,12 @@
         "app.domain.copilot-visuals",
         "app.domain.step-ordinals-eight",
         "app.domain.copilot-natural-language",
-        "app.domain.workflow-renewal"
+        "app.domain.workflow-renewal",
+        "app.domain.guardian-authoring",
+        "app.domain.guardian-intent",
+        "app.domain.guardian-question",
+        "app.domain.guardian-card",
+        "app.domain.guardian-conversation"
       ],
       "gaps": [
         "Goal plans compose certified sequence steps including funded liquidity after a conversion when the position and range are stated; Channel Core uses the public-quote discovery adapter.",
@@ -8310,7 +8556,15 @@
         "apps/reference-dapp/src/i18n/pt-portfolio-chat.ts",
         "apps/reference-dapp/src/i18n/pt-portfolio-page.ts",
         "apps/reference-dapp/src/i18n/pt-condition-authoring.ts",
-        "apps/reference-dapp/src/i18n/pt-yield-chat.ts"
+        "apps/reference-dapp/src/i18n/pt-yield-chat.ts",
+        "apps/reference-dapp/src/i18n/pt-guardian-authoring.ts",
+        "apps/reference-dapp/src/i18n/pt-guardian-engine.ts",
+        "apps/reference-dapp/src/i18n/pt-guardian-notify.ts",
+        "apps/reference-dapp/src/i18n/pt-guardian-prepare.ts",
+        "apps/reference-dapp/src/i18n/pt-guardian-view.ts",
+        "apps/reference-dapp/src/i18n/pt-guardian-channel.ts",
+        "apps/reference-dapp/src/i18n/pt-guardian-chat.ts",
+        "apps/reference-dapp/src/i18n/pt-guardian-page.ts"
       ],
       "suites": [
         "app.e2e.canvas-keyboard",
@@ -8323,7 +8577,8 @@
         "app.domain.approval-notice",
         "app.editor.batch-payment-canvas",
         "app.appv2.catalog",
-        "app.i18n.pt-condition-authoring"
+        "app.i18n.pt-condition-authoring",
+        "app.i18n.pt-guardian-authoring"
       ],
       "gaps": [
         "Browser profiles cover selected journeys; full accessibility audit, device matrix and language completeness remain acceptance gaps."
@@ -8487,7 +8742,8 @@
         "apps/reference-dapp/src/mcp/financial-display.ts",
         "apps/reference-dapp/src/mcp/market.ts",
         "apps/reference-dapp/src/mcp/account-binding.ts",
-        "apps/reference-dapp/src/mcp/yield.ts"
+        "apps/reference-dapp/src/mcp/yield.ts",
+        "apps/reference-dapp/src/mcp/guardians.ts"
       ],
       "suites": [
         "app.mcp.tool-schemas",
@@ -8524,7 +8780,8 @@
         "app.mcp.request-facts",
         "app.mcp.account-binding.pg",
         "app.mcp.portfolio-summary",
-        "app.mcp.yield"
+        "app.mcp.yield",
+        "app.mcp.guardians"
       ],
       "gaps": [
         "External ChatGPT/Claude OAuth and approval acceptance remains manual; local gateway tests do not certify hosted clients."
@@ -10513,7 +10770,8 @@
         "apps/reference-dapp/src/server/copilot-web.ts",
         "apps/reference-dapp/src/server/copilot-market-tools.ts",
         "apps/reference-dapp/src/server/copilot-price-tool.ts",
-        "apps/reference-dapp/src/server/copilot-notification-tool.ts"
+        "apps/reference-dapp/src/server/copilot-notification-tool.ts",
+        "apps/reference-dapp/src/server/copilot-guardian-tool.ts"
       ],
       "suites": [
         "app.domain.copilot-context",
@@ -10536,7 +10794,8 @@
         "app.server.copilot-price-tool",
         "app.server.copilot-notification-tool",
         "app.domain.copilot-multi-step",
-        "app.server.copilot-timeout"
+        "app.server.copilot-timeout",
+        "app.server.copilot-guardian-tool"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity.",
@@ -11289,7 +11548,8 @@
         "apps/reference-dapp/src/state/conversation-binding.ts",
         "apps/reference-dapp/src/state/copilot-agent-stream.ts",
         "apps/reference-dapp/src/domain/bitcoin-send-chat.ts",
-        "apps/reference-dapp/src/domain/bitcoin-bridge-chat.ts"
+        "apps/reference-dapp/src/domain/bitcoin-bridge-chat.ts",
+        "apps/reference-dapp/src/state/copilot-guardian-reads.ts"
       ],
       "suites": [
         "app.domain.copilot-context",
@@ -12566,7 +12826,15 @@
         "apps/reference-dapp/src/state/page-memory.ts",
         "apps/reference-dapp/src/appv2/portfolio-overview.tsx",
         "apps/reference-dapp/src/appv2/portfolio.module.css",
-        "apps/reference-dapp/src/appv2/waiting.tsx"
+        "apps/reference-dapp/src/appv2/waiting.tsx",
+        "apps/reference-dapp/src/appv2/guardian-draft.ts",
+        "apps/reference-dapp/src/appv2/guardian-form.module.css",
+        "apps/reference-dapp/src/appv2/guardian-form.tsx",
+        "apps/reference-dapp/src/appv2/guardian-link.ts",
+        "apps/reference-dapp/src/appv2/guardian-prepare.module.css",
+        "apps/reference-dapp/src/appv2/guardian-prepare.tsx",
+        "apps/reference-dapp/src/appv2/guardians.module.css",
+        "apps/reference-dapp/src/appv2/guardians.tsx"
       ],
       "suites": [
         "app.appv2.agents",
@@ -12600,7 +12868,11 @@
         "app.state.page-memory",
         "app.appv2.revisits",
         "app.appv2.portfolio-overview",
-        "app.appv2.waiting"
+        "app.appv2.waiting",
+        "app.appv2.guardian-acts",
+        "app.appv2.guardian-draft",
+        "app.appv2.guardian-link",
+        "app.appv2.guardians"
       ],
       "gaps": [
         "V2 browser coverage at /app includes every customer journey: network selection, wallet isolation, Chat, Automation, Canvas authoring, swap, lending, liquidity positions, batch signing, execution history, portfolio and preferences. Tests tagged @rollback exercise only the previous shell's header, drawer, toolbar, Build 0 entry, Dashboard pages and pixel baselines; they are not V2 evidence, and neither are the /approve, /admin and /__engineering profiles. V2 has no pixel baselines, and its Portfolio page has unit suites and one browser journey, not the previous Dashboard's component harness.",
@@ -13146,7 +13418,9 @@
         "apps/reference-dapp/src/server/portfolio-web.ts",
         "apps/reference-dapp/src/server/token-discovery.ts",
         "apps/reference-dapp/src/state/portfolio-changes.ts",
-        "apps/reference-dapp/src/state/portfolio-snapshot.ts"
+        "apps/reference-dapp/src/state/portfolio-snapshot.ts",
+        "apps/reference-dapp/src/domain/native-reserve.ts",
+        "apps/reference-dapp/src/domain/pegged-assets.ts"
       ],
       "suites": [
         "app.e2e.quiet-loading",
@@ -13167,7 +13441,9 @@
         "app.server.provider-boundary",
         "app.channels.telegram.portfolio",
         "app.e2e.portfolio-ux004",
-        "app.e2e.copilot-conversation"
+        "app.e2e.copilot-conversation",
+        "app.domain.native-reserve",
+        "app.domain.pegged-assets"
       ],
       "gaps": [
         "BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A): one portfolio snapshot for the chat, Telegram, MCP, the Portfolio page and conditions. Unit suites use scripted chains, prices and index answers and closed replay in the browser; no live RPC, Alchemy index or price read is verified from this build.",
@@ -13224,6 +13500,107 @@
       "gaps": [
         "BUILD-FLOFI-DEFI-INTELLIGENCE-001 (B): yield markets read on chain (Aave V3, Kamino Lend, Jupiter Lend) and, only where the deployment turns it on, DefiLlama. Unit suites use the real response schema with invented values; no CI job calls the provider, and the paid API was never called.",
         "DefiLlama is off by default: its free yields endpoints are deprecated by the provider and its terms need written consent for commercial use. Without it there is no market history and no discovery beyond the three protocols."
+      ]
+    },
+    {
+      "id": "position-guardian--automations",
+      "primary": "flofi-automations",
+      "dependencies": [
+        "flofi-channels",
+        "flofi-chat",
+        "flofi-data-privacy",
+        "flofi-frontend-ux",
+        "flofi-lending",
+        "flofi-liquidity",
+        "flofi-mcp",
+        "flofi-protocol-integrations",
+        "flofi-security",
+        "flofi-wallet-execution",
+        "flofi-workflow"
+      ],
+      "sharedFinancialCore": false,
+      "sources": [
+        "apps/reference-dapp/src/app/api/guardians/route.ts",
+        "apps/reference-dapp/src/app/guardian-action.ts",
+        "apps/reference-dapp/src/app/guardian-reads.ts",
+        "apps/reference-dapp/src/automations/commitments.ts",
+        "apps/reference-dapp/src/automations/guardian-assets.ts",
+        "apps/reference-dapp/src/automations/guardian-evaluator.ts",
+        "apps/reference-dapp/src/automations/guardian-observer.ts",
+        "apps/reference-dapp/src/automations/guardian.ts",
+        "apps/reference-dapp/src/domain/guardian-view.ts",
+        "apps/reference-dapp/src/server/guardian-operation.ts",
+        "apps/reference-dapp/src/state/guardians.ts",
+        "apps/reference-dapp/src/domain/guardian-link.ts"
+      ],
+      "suites": [
+        "app.app.api.guardians.route",
+        "app.app.guardian-action",
+        "app.app.guardian-reads",
+        "app.automations.commitments.pg",
+        "app.automations.guardian-api.pg",
+        "app.automations.guardian-assets",
+        "app.automations.guardian-copy",
+        "app.automations.guardian-evaluator",
+        "app.automations.guardian-observer",
+        "app.automations.guardian-service.pg",
+        "app.automations.guardian.pg",
+        "app.automations.guardian",
+        "app.domain.guardian-view",
+        "app.server.guardian-operation.pg",
+        "app.server.guardian-operation",
+        "app.state.guardians",
+        "app.e2e.guardians",
+        "app.domain.guardian-link",
+        "app.automations.boundaries",
+        "app.channels.telegram.guardians.pg",
+        "app.mcp.guardians"
+      ],
+      "gaps": [
+        "BUILD-FLOFI-POSITION-GUARDIAN-001: Guardians as automation rules. Unit and PostgreSQL suites script the wallet, markets and prices; no live RPC, price provider, Telegram or model is called.",
+        "Orca fees are the recorded ones only, so a fee Guardian on Orca can alert and cannot prove that the fees are back to zero. A rule follows at most ten targets."
+      ]
+    },
+    {
+      "id": "guardian-prepare--workflow",
+      "primary": "flofi-workflow",
+      "dependencies": [
+        "flofi-automations",
+        "flofi-bridge",
+        "flofi-lending",
+        "flofi-liquidity",
+        "flofi-security",
+        "flofi-swap",
+        "flofi-wallet-execution"
+      ],
+      "sharedFinancialCore": false,
+      "sources": [
+        "apps/reference-dapp/src/domain/guardian-prepare-text.ts",
+        "apps/reference-dapp/src/domain/guardian-workflow.ts",
+        "apps/reference-dapp/src/domain/lending-restore.ts",
+        "apps/reference-dapp/src/domain/liquidity-position-choice.ts",
+        "apps/reference-dapp/src/domain/liquidity-rebalance.ts",
+        "apps/reference-dapp/src/server/guardian-prepare-build.ts",
+        "apps/reference-dapp/src/server/guardian-prepare-pools.ts",
+        "apps/reference-dapp/src/server/guardian-prepare-reads.ts",
+        "apps/reference-dapp/src/server/guardian-prepare-runs.ts",
+        "apps/reference-dapp/src/server/guardian-prepare.ts",
+        "apps/reference-dapp/src/server/position-exit-receipt.ts"
+      ],
+      "suites": [
+        "app.domain.guardian-prepare-text",
+        "app.domain.guardian-workflow",
+        "app.domain.lending-restore",
+        "app.domain.liquidity-rebalance",
+        "app.server.guardian-prepare-boundary",
+        "app.server.guardian-prepare-pools",
+        "app.server.guardian-prepare-runs.pg",
+        "app.server.guardian-prepare",
+        "app.server.position-exit-receipt"
+      ],
+      "gaps": [
+        "BUILD-FLOFI-POSITION-GUARDIAN-001: workflows prepared from a position read now. Every recipe composes through the real engine on scripted chains; none was simulated or executed on a live network.",
+        "A rebalance is two workflows. The second one is proved from scripted run records; no browser journey goes through a reconciled exit."
       ]
     }
   ],
@@ -13343,6 +13720,14 @@
     "app.mcp.account-binding.pg",
     "app.workflow-runs.native-transfer-run.pg",
     "app.workflow-runs.flofi-batch-payment-run.pg",
-    "app.automations.expression.pg"
+    "app.automations.expression.pg",
+    "app.automations.commitments.pg",
+    "app.automations.guardian-api.pg",
+    "app.automations.guardian-service.pg",
+    "app.automations.guardian.pg",
+    "app.automations.notify.pg",
+    "app.server.guardian-operation.pg",
+    "app.server.guardian-prepare-runs.pg",
+    "app.channels.telegram.guardians.pg"
   ]
 }

@@ -33,7 +33,10 @@ import { PORTFOLIO_RECALL, portfolioNotHereText } from '../../domain/portfolio-c
 import { askedAloud, fittedTo, ownFundsIntent, portfolioGuard, portfolioIntent, portfolioIntentOf, portfolioSubjectOf, threadAfter, type PortfolioIntent, type PortfolioSubject } from '../../domain/portfolio-intent';
 import { portfolioRequestLanguage } from '../../domain/portfolio-intelligence-chat';
 import { automationHandoffPath, isAutomationHandoff } from '../../domain/automation-link';
+import { inOwnWords, OWN_CLOCK_ZONE } from '../../domain/automation-zone';
 import { automationText, conditionPendingOf } from '../../domain/condition-chat';
+import { GUARDIAN_RECALL, guardianAnswer, guardianAskedHere, guardianThreadOf, readsGuardians, type GuardianThread } from '../../domain/guardian-channel';
+import { guardianIntent, type GuardianIntent } from '../../domain/guardian-intent';
 import { validateAutomationInput } from '../../domain/copilot-automation';
 import { grantedReport, portfolioAnswer, shareBalance, type TelegramPortfolio } from './portfolio.ts';
 import { yieldContextOf, YIELD_READS_PER_TURN, type YieldFacts, type YieldIntent, type YieldRead } from '../../domain/yield-chat';
@@ -92,6 +95,8 @@ export type ChannelState = {
    * tag). It serves the next message only, and is nobody's once the grant, its wallets or the account changed.
    */
   readonly portfolio?: PortfolioSubject | null;
+  /** BUILD-FLOFI-POSITION-GUARDIAN-001: the Guardians the last answer showed, by rule id and kind (never a name or a figure), bound to the same grant. It serves the next message only. */
+  readonly guardians?: GuardianThread | null;
   readonly shareWallet?: import('../../platform/handoff-store.ts').WalletRef;
   readonly choosingWallet?: boolean;
   readonly v: 1; readonly language: ChannelLanguage;
@@ -288,11 +293,12 @@ function environment(pending: Command | null, learning: CopilotLearning | null =
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: with lending reads, FloFi reads on request (read-only) the public market comparison; no owner wallet is
   // known here, so no position is ever read.
   const verified = lending?.facts ? { verified: { orcaPrice: null, solanaOwner: null, orcaPositions: null, remaining: [], lending: lending.facts } } : {};
-  return { workflow: BASE, context: CONTEXT, wallet: null, walletChainId: null, pending: visible, facts: buildCopilotFacts({ workflow: BASE, context: CONTEXT, pending: visible }),
+  // This chat knows no device: an hour is the one on the person's own clock, which the form reads where they open it, unless they name another.
+  return { workflow: BASE, context: CONTEXT, wallet: null, walletChainId: null, timezone: OWN_CLOCK_ZONE, pending: visible, facts: buildCopilotFacts({ workflow: BASE, context: CONTEXT, pending: visible }),
     ...learning ? { learning } : {}, surface, ...lending ? { lendingReads: true, ...verified } : {}, ...agent ? { agent: true } : {} };
 }
 /** BUILD-FLOFI-UNIFIED-COPILOT-001: the FloFi pages a channel reply may link to (relative; delivery resolves them against its trusted origin). */
-const CHANNEL_PAGES = new Set(['/app/automations', '/app/credentials', '/app/workflows', '/app/dashboard', '/app/agents', '/app/passkeys', '/app/privacy', '/connections']);
+const CHANNEL_PAGES = new Set(['/app', '/app/automations', '/app/credentials', '/app/workflows', '/app/dashboard', '/app/agents', '/app/passkeys', '/app/privacy', '/connections']);
 const HANDOFF = {
   EN: { automationProposal: 'To create this automation, open Automations in the FloFi app: you review it there and create it with your connected wallet. Nothing is created from this chat, and creating it never authorizes spending.',
     manage: 'Your saved automations are managed in the FloFi app, where your wallet proves they are yours: open Automations to see them, pause, resume, delete or change their schedule. Nothing is changed from this chat.',
@@ -409,7 +415,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   if (optedOut && !startingSubscription) return local?.[0] === 'OPT_IN' ? decision('OPT_IN', 'OPTED_IN', [text(m.optedIn), telegram ? startReply(state.language, input.support) : text(m.help(input.support, input.privacy))], { ...freshState(state.language), greeted: true })
     : decision('IGNORE', 'IGNORED_OPTED_OUT', []);
   // BTC-NATIVE-001 (security review): an open Buy Bitcoin question lives for exactly one turn; any other turn (CANCEL, a new request…) drops it.
-  const greeted = { ...state, greeted: true, choices: [], buyBitcoin: null, portfolio: null };
+  const greeted = { ...state, greeted: true, choices: [], buyBitcoin: null, portfolio: null, guardians: null };
   if (startTap && startTap[1] !== 'trending') {
     // FloFi's own question, kept in the conversation so the answer is read as the answer to it.
     const env = environment(state.pending, input.learning ?? null, input.surface ?? 'TELEGRAM', null, Boolean(input.agent && input.interpret));
@@ -528,6 +534,20 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   // Before any other reading, as on the web: a condition, an order, somewhere to earn or another person's wallet is not one of these questions. While FloFi waits for an answer of its own
   // ("which balance should I use?"), only a question asked in so many words is.
   const asking = conversation.draft !== null || Boolean(conversation.batchQuestion) || state.choosingWallet === true || Boolean(state.buyBitcoin) || state.choices.length > 0, amountAsked = awaitingAmount(conversation);
+  /**
+   * BUILD-FLOFI-POSITION-GUARDIAN-001 (P12): the person's Guardians, by the web chat's own reading, before a condition or the portfolio takes the same words, and with or without a model. What they
+   * have is read under their grant; a new one or a change is a link to FloFi, and nothing is changed from here.
+   */
+  const lastGuardians = portfolio ? guardianThreadOf(state.guardians) : null, guards = lastGuardians && lastGuardians.key === portfolio?.tag ? lastGuardians : null;
+  const answerGuardians = async (asked: GuardianIntent, words = raw): Promise<TurnDecision> => {
+    if (portfolio === null && readsGuardians(asked)) return withoutPortfolio()!;
+    const { outcome, messages, held, thread: shown } = await guardianAnswer(words, asked, portfolio?.guardians ?? null, guards, language, (input.now ?? Date.now)());
+    const kept = withCopilot(greeted, { ...recordExchange(conversation, raw, GUARDIAN_RECALL), language, yields: null }, env, { choices: asking ? keptChoices : [], ...shown && portfolio ? { guardians: { ...shown, key: portfolio.tag } } : {} });
+    return decision('REPLY', outcome, greet(messages.flatMap(({ text: body, link }) => marketMessages(body, [], link && { label: link.label, url: link.path }))), kept, held ? { privateReport: true } : {});
+  };
+  const guardian = surface === 'TELEGRAM' ? guardianIntent(raw, { language, ...guards ? { last: guards } : {} }) : null;
+  // A question of FloFi's own is still open: only a request that names its Guardians is not the answer to it.
+  if (guardian && !(asking && guardian.followUp)) return answerGuardians(guardian);
   // C04: "notify me when my health factor falls below 1.5" and "remove the APY part" are about a condition: neither is a question about the wallet or the markets.
   const conditional = (!asking || conversation.conditionAsk) && aboutCondition(conversation, raw, env, language);
   const yielded = !conditional && (!asking || askedAloud(raw)) ? await readYields() : null;
@@ -669,6 +689,8 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     if (shown) return readPortfolio(shown);
     // B04: the same for what their own assets could earn.
     if (surface === 'TELEGRAM' && answer.ok && answer.earning) { const earning = await readYields({ kind: 'HOLDINGS', scope: answer.earning }); if (earning && 'action' in earning) return earning; }
+    // P09, P12: and for their Guardians, when only the model understood that the message is about them.
+    if (surface === 'TELEGRAM' && answer.ok && answer.guardians) { const asked = guardianAskedHere(answer.guardians, raw, guards, language); return answerGuardians(asked.intent, asked.raw); }
     const resolve = async (): Promise<AgentTurnResult> => {
       if (answer.ok && answer.intent !== null) await input.catalogs?.([...conversation.segment, raw].join('\n'), answer.intent);
       let out = finishAgentTurn(turn, answer, env);
@@ -731,14 +753,15 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   // Automations are created and changed only in the FloFi app (owner wallet proof); the chat says so and links there, never a dead-end button.
   const handoff = HANDOFF[next.language === 'PT' ? 'PT' : 'EN'];
   // C07: what FloFi understood of an automation, whole, and a link that opens the form filled in with it. It creates nothing, and holds no wallet address, asset or position of the person's.
-  const proposed = reply.kind === 'AUTOMATION_PROPOSAL' && reply.automation ? reply.automation : null, filled = proposed && automationHandoffPath({ input: proposed }), said = proposed && automationText(proposed, next.language === 'PT' ? 'PT' : 'EN', env.timezone === undefined);
+  const spoken = next.language === 'PT' ? 'PT' : 'EN';
+  const proposed = reply.kind === 'AUTOMATION_PROPOSAL' && reply.automation ? reply.automation : null, filled = proposed && automationHandoffPath({ input: proposed }), said = proposed && automationText(proposed, spoken);
   const explained = [handoff.automationProposal, ...filled ? [handoff.filled] : []].join(' ');
   const shown = proposed ? (proposed.kind === 'PRICE_TRIGGER' ? [said, explained] : [explained, said]).join('\n') : reply.kind === 'AUTOMATION_PROPOSAL' ? handoff.automationProposal : reply.kind === 'AUTOMATION_MANAGE' ? handoff.manage : reply.text;
   const page = reply.kind === 'AUTOMATION_PROPOSAL' || reply.kind === 'AUTOMATION_MANAGE' ? { label: filled ? handoff.open : handoff.automations, url: filled ?? '/app/automations' }
     : reply.link && (CHANNEL_PAGES.has(reply.link.path) || isAutomationHandoff(reply.link.path)) ? { label: reply.link.label, url: reply.link.path } : null;
   // Closing an unfinished request never touches a proposal that is already waiting to be signed: say so, with the word that withdraws it.
   const waiting = pending && Object.values(DRAFT_DISMISSED).some(dismissed => dismissed === reply.text) ? [lm.proposalKept] : [];
-  const body = [shown, ...reply.notes, ...waiting].filter(Boolean).join('\n') || failureText('COPILOT_UNAVAILABLE', next.language);
+  const body = inOwnWords([shown, ...reply.notes, ...waiting].filter(Boolean).join('\n'), spoken) || failureText('COPILOT_UNAVAILABLE', next.language);
   const after = withCopilot({ ...greeted, language: next.language, choices, requests,
     ...shareWallet && portfolio ? { shareWallet, portfolioTag: portfolio.tag, choosingWallet: false } : {} }, next, env);
   const replies = market && reply.markdown && reply.topic === 'MARKET_DATA' ? marketMessages(body, choices, page) : [{ text: body, choices, link: page }];

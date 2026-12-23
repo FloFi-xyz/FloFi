@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { LiquidityPositionView } from './liquidity-positions.ts';
 import type { LendingPositionView } from './solana-lending-positions.ts';
+import type { PositionRange } from './pool-range.ts';
 
 import type { PortfolioSnapshotResult, SnapshotWallet } from './portfolio-snapshot.ts';
 import type { WalletPortfolio } from './wallet-portfolio.ts';
@@ -48,6 +49,11 @@ export type DefiPosition = {
   /** BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: a concentrated-liquidity position's verified identity, range, owed and collectable amounts and the operations FloFi can prepare. */
   readonly liquidity?: LiquidityPositionView;
   /**
+   * BUILD-FLOFI-POSITION-GUARDIAN-001: the pool of a LIQUIDITY row, read with the position: its price range as a person reads it, and what the pool holds of its two tokens
+   * (base units, uncollected fees included; null when it was not read).
+   */
+  readonly pool?: { readonly range: PositionRange; readonly reserves: readonly [string, string] | null };
+  /**
    * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend obligation, Jupiter Lend Borrow vault position or Jupiter Lend Earn deposit this row belongs
    * to (its SUPPLIED and VARIABLE_DEBT rows carry the same view): protocol-native risk, rates, freshness and identifiers. Never an Aave health factor.
    */
@@ -68,5 +74,12 @@ export type PositionScan = {
     /** Debt over collateral at the protocol's own prices, in basis points (rounded up; absent when it was not read). */ readonly ltvBps?: number };
   /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (lending scans only): what this scan could not cover or read, never silence. */
   readonly notices?: readonly PositionScanNotice[];
+  /**
+   * BUILD-FLOFI-POSITION-GUARDIAN-001: positions the protocol says it liquidated, by the key each had before (`lendingPositionKey`). They are not in `positions`, because what
+   * is left of them cannot be stated, and each has its notice too. Absent: none.
+   */
+  readonly liquidated?: readonly string[];
+  /** Pool scans, with PARTIAL only: every certificate the wallet has was found and read, so what is missing is only an amount or a pool. A position that is not in `positions` is not there. */ readonly accounted?: true;
+  /** Pool scans, with PARTIAL only: the same, except that the wallet also has positions in pools this scan never lists. One it did list before and does not now is gone. */ readonly otherPools?: true;
 };
 export const positionsWalletKey = (wallet: PositionWallet) => `${wallet.namespace}:${wallet.address}`;
