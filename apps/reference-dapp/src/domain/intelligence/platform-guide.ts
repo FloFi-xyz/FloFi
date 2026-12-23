@@ -54,10 +54,10 @@ const GUIDE: Readonly<Record<PlatformTopic, Entry>> = {
   LIQUIDITY_POSITIONS: { modes: ['EXPLAIN', 'NAVIGATE'], path: 'dashboard', requires: 'WALLET_PROOF', surfaces: ALL,
     keywords: [new RegExp(`${POSITION_WORDS}\\w*.{0,60}?\\b${OTHER_SURFACES}\\b`), new RegExp(`\\b${OTHER_SURFACES}\\b.{0,60}?${POSITION_WORDS}`),
       /(?:onde|where|como|how)\b.{0,30}?\b(?:gerenci|manage|administr)\w*\s+(?:as\s+|os\s+|my\s+|minhas\s+|meus\s+)?(?:posic|position|pool|liquidez|liquidity)/],
-    copy: { EN: { label: 'Dashboard', text: `Your liquidity positions on ${positionNetworksText('EN')} are managed in the FloFi web app: Dashboard → My DeFi Positions, or ask ` +
+    copy: { EN: { label: 'Portfolio', text: `Your liquidity positions on ${positionNetworksText('EN')} are managed in the FloFi web app: Portfolio → DeFi positions, or ask ` +
       'in the web chat ("collect my fees", "remove half of my liquidity", "close my Orca position"). Each operation is prepared for Simulate and authorized on Execute, and your ' +
       'wallet signs it. Telegram, WhatsApp, MCP and the Developer API cannot manage liquidity positions in this build.' },
-      PT: { label: 'Painel', text: `Suas posições de liquidez na ${positionNetworksText('PT')} são gerenciadas no app web do FloFi: Painel → Minhas posições DeFi, ou peça ` +
+      PT: { label: 'Portfólio', text: `Suas posições de liquidez na ${positionNetworksText('PT')} são gerenciadas no app web do FloFi: Portfólio → Posições DeFi, ou peça ` +
       'no chat web ("coleta minhas taxas", "retira metade da minha liquidez", "fecha minha posição na Orca"). Cada operação é preparada para o Simular e autorizada em Executar, e ' +
       'sua carteira assina. Telegram, WhatsApp, MCP e a API para desenvolvedores não gerenciam posições de liquidez nesta versão.' } } },
   // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (P2): a request withdrawn before signing, a wallet rejection, a sent or pending transaction, an unknown
@@ -125,18 +125,18 @@ const GUIDE: Readonly<Record<PlatformTopic, Entry>> = {
     keywords: [/(?:privacidade|privacy|memoria|memory|meus dados|my data|seguranca da conta|account security)/],
     copy: { EN: { label: 'Privacy & memory', text: 'Privacy & memory (from the settings menu) controls what the Copilot may remember about how you write, and lets you erase it. FloFi never stores a seed phrase or private key and never signs for you.' },
       PT: { label: 'Privacidade e memória', text: 'Privacidade e memória (no menu de configurações) controla o que o Copilot pode lembrar sobre como você escreve, e permite apagar. A FloFi nunca guarda frase semente nem chave privada e nunca assina por você.' } } },
-  HISTORY: { modes: ['EXPLAIN', 'NAVIGATE', 'READ'], path: 'workflows', requires: 'WALLET_PROOF', surfaces: ALL,
+  HISTORY: { modes: ['EXPLAIN', 'NAVIGATE', 'READ'], path: 'app', requires: 'WALLET_PROOF', surfaces: ALL,
     keywords: [/(?:historico|history|transac\w*\s+anterior|previous transactions|past transactions|execucoes anteriores|past runs|o que eu ja fiz|what i did)/],
-    copy: { EN: { label: 'Your workflows', text: 'Past executions are in Your workflows (each run with its steps, transactions and receipts) and on the Dashboard. They are read for the wallet you connected and proved.' },
-      PT: { label: 'Seus fluxos', text: 'Execuções anteriores ficam em Seus fluxos (cada execução com passos, transações e recibos) e no Dashboard. Elas são lidas para a carteira que você conectou e comprovou.' } } },
-  EXECUTION_STATUS: { modes: ['EXPLAIN', 'NAVIGATE', 'READ'], path: 'dashboard', requires: 'WALLET_PROOF', surfaces: ALL,
+    copy: { EN: { label: 'Execution history', text: 'Past executions are in My account → Execution history, each with its steps, transactions and receipts. They are read for the wallet you connected and proved.' },
+      PT: { label: 'Histórico de execuções', text: 'Execuções anteriores ficam em Minha conta → Histórico de execuções, cada uma com passos, transações e recibos. Elas são lidas para a carteira que você conectou e comprovou.' } } },
+  EXECUTION_STATUS: { modes: ['EXPLAIN', 'NAVIGATE', 'READ'], path: 'app', requires: 'WALLET_PROOF', surfaces: ALL,
     keywords: [/(?:status|andamento|progress)\s+(?:da|de|of|do)\s+(?:execuc|execution|transac|transaction|run)/, /(?:por que|why)\s+(?:minha|my)\s+(?:transac|transaction|execuc|execution)\s+(?:falhou|failed)/],
-    copy: { EN: { label: 'Dashboard', text: 'The current run of your workflow shows its status in Execute and on the Dashboard, step by step, with each error explained. FloFi never retries a transaction on its own.' },
-      PT: { label: 'Dashboard', text: 'A execução atual do seu fluxo mostra o status em Executar e no Dashboard, passo a passo, com cada erro explicado. A FloFi nunca tenta uma transação de novo por conta própria.' } } },
+    copy: { EN: { label: 'FloFi', text: 'The current run of your workflow shows its status in Execute, step by step, with each error explained. FloFi never retries a transaction on its own.' },
+      PT: { label: 'FloFi', text: 'A execução atual do seu fluxo mostra o status em Executar, passo a passo, com cada erro explicado. A FloFi nunca tenta uma transação de novo por conta própria.' } } },
   WORKFLOW_SAVING: { modes: ['EXPLAIN', 'NAVIGATE', 'APPLY_CHANGE'], path: 'workflows', requires: 'WALLET_PROOF', surfaces: ['WEB'],
     keywords: [/(?:salvar|save|guardar)\s+(?:o\s+|meu\s+|my\s+|this\s+|esse\s+)?(?:fluxo|workflow|estrategia|strategy)/, /(?:fluxos|workflows)\s+(?:salvos|saved)/],
-    copy: { EN: { label: 'Your workflows', text: 'Save the workflow on the canvas with Save; saved workflows are listed in Your workflows, where you can open them again.' },
-      PT: { label: 'Seus fluxos', text: 'Salve o fluxo no canvas com Salvar; os fluxos salvos ficam em Seus fluxos, onde você pode abri-los de novo.' } } },
+    copy: { EN: { label: 'Saved plans', text: 'Save the workflow on the canvas with Save; saved workflows are listed in Saved plans, where you can open them again.' },
+      PT: { label: 'Planos salvos', text: 'Salve o fluxo no canvas com Salvar; os fluxos salvos ficam em Planos salvos, onde você pode abri-los de novo.' } } },
   DELETE_ACCOUNT: { modes: ['EXPLAIN', 'NAVIGATE', 'APPLY_CHANGE'], path: 'credentials', requires: 'ACCOUNT_SESSION', surfaces: ALL,
     keywords: [/(?:excluir|apagar|deletar|delete|close|encerrar)\s+(?:a\s+|minha\s+|my\s+)?(?:conta|account)/],
     copy: { EN: { label: 'Credentials', text: 'You can delete your FloFi account at the end of Credentials (Danger zone), after a recent sign-in. It removes your account, its sign-in identities, sessions, the wallet addresses saved to the account and its saved recipients (wallets saved only on this device stay in this browser until you remove them). It never touches funds in your wallets.' },

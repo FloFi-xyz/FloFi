@@ -29,6 +29,7 @@ and focus states. Ignore historical boards, screenshots and rollback snapshots.
 | Providers | Start with the capability registry and deployment gates. Check Bitcoin separately from EVM, Nora Finance in `src/domain/nora-brs.test.ts`, Cloak in `src/privacy` and the [CoinGecko guide](../../README.md#coingecko-and-solana-market-intelligence) for market data. Observations convey no execution rights. |
 | Services | Vercel serves Next.js. The embedded backend or separate Railway API handles requests. Railway worker handles durable jobs. See `backend/`, [cloud runtime](../../packages/cloud-runtime) and [cloud runbook](../deploy/CLOUD.md) for Neon PostgreSQL, migrations and environment separation. Never edit applied migrations. |
 | Portfolio, yields and conditions | One snapshot for every surface, yield markets and nested conditions: [DEFI-INTELLIGENCE.md](DEFI-INTELLIGENCE.md) |
+| Position Guardians | Loans, pools, stablecoins, yields, idle balances and fees watched one by one, and prepared workflows: [POSITION-GUARDIAN.md](POSITION-GUARDIAN.md) |
 | Delivery | [CircleCI](CI.md) certifies PR heads and actual main commits independently. GitHub Actions syncs certified main to staging. Deployment, staging sync and the [V2 rollback](../deploy/RELEASE-V2-OFFICIAL.md) are separate from implementation authority. |
 
 ## Ownership and review

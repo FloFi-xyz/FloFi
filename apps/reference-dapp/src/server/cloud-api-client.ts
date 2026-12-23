@@ -20,7 +20,8 @@ import { isHostedDeployment } from './deployment.ts';
 import type { PreviewPurpose } from '../../backend/preview.ts';
 
 export type FlowResult<T> = { ok: true; value: T } | { ok: false; code: string; correlationId?: string;
-  /** BUILD-FLOFI-POST-257-HOTFIX-001: a Router no-route's providers' closed refusal codes (domain/route-refusals.ts). */ refusals?: readonly ProviderRefusal[] };
+  /** BUILD-FLOFI-POST-257-HOTFIX-001: a Router no-route's providers' closed refusal codes (domain/route-refusals.ts). */ refusals?: readonly ProviderRefusal[];
+  /** A refused Guardian preparation: what is missing or what can be picked, for its owner only. */ detail?: import('../automations/views.ts').GuardianPrepareDetail };
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
 const READ_ONLY = new Set(['status', 'mode']);
 

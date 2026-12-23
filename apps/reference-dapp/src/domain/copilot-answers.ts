@@ -356,8 +356,8 @@ export function answerQuestion(topic: CopilotQuestionTopic, step: WorkflowStep |
       [pt ? 'Conhecimento geral, não dados ao vivo.' : 'General knowledge, not live data.']);
     case 'AUTOMATIONS': return answer(pt ? 'Uma automação repete uma ação em um horário ou quando um preço é atingido. Salvar ou ativar uma automação nunca autoriza gastos: cada ocorrência pede a confirmação da sua carteira. Você gerencia as suas em Automações.'
       : 'An automation repeats an action on a schedule or when a price is reached. Saving or activating one never authorizes spending: each occurrence asks for your wallet confirmation. You manage yours in Automations.');
-    case 'PLATFORM': return answer(pt ? 'Carteiras e destinatários salvos ficam em Credentials, automações em Automações, fluxos salvos e execuções anteriores em Seus fluxos e no Dashboard, e idioma, tema e privacidade no menu de configurações.'
-      : 'Wallets and saved recipients are in Credentials, automations in Automations, saved workflows and past runs in Your workflows and the Dashboard, and language, theme and privacy in the settings menu.');
+    case 'PLATFORM': return answer(pt ? 'Carteiras e destinatários salvos ficam em Credentials, automações em Automações, fluxos salvos em Planos salvos, execuções anteriores no Histórico de execuções de Minha conta, e idioma, tema e privacidade no menu de configurações.'
+      : 'Wallets and saved recipients are in Credentials, automations in Automations, saved workflows in Saved plans, past runs in Execution history under My account, and language, theme and privacy in the settings menu.');
     case 'OTHER': return answer(pt ? 'O Copilot responde perguntas sobre os passos deste fluxo, protocolos, redes, approvals, Manifest, status da simulação, bloqueios e falhas.'
       : 'The Copilot answers questions about this workflow\'s steps, protocols, networks, approvals, Manifest, simulation status, blockers and failure handling.');
   }

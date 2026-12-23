@@ -836,15 +836,19 @@ export function createAutomationService(deps: ServiceDeps) {
       if (told && !told.some(target => targetMark(target.key) === mark)) refuse('GUARDIAN_TARGET_NOT_FOUND');
       await allowed();
       // Only this target is asked about again, by the scope that names it. One no check has recorded yet, just after the Guardian was saved, is looked for in everything it watches.
-      const known: PrepareTarget | undefined = [...told ?? [], ...guardianReport(rule.lastObservation)?.targets ?? []].find(target => targetMark(target.key) === mark);
+      const known: PrepareTarget | undefined = [...told ?? [], ...guardianReport(rule.lastObservation)?.targets ?? []].find(target => targetMark(target.key) === mark)
+        // The one position a Guardian names is known by its scope, also when a check no longer lists it.
+        ?? (guardian.scope.kind === 'POSITION' && targetMark(targetKey(guardian.scope)) === mark ? guardian.scope : undefined);
       const narrow: Guardian = !known ? guardian : { ...guardian, scope: GUARDIAN_TARGET[guardian.type] !== 'ASSET' && known.protocol !== null && known.positionId !== null
         ? { kind: 'POSITION', network: known.network, protocol: known.protocol, positionId: known.positionId, asset: known.asset } : { kind: 'WALLET', networks: [known.network], protocols: [], assets: known.asset === null ? [] : [known.asset] } };
       const checked = recheckGuardian(narrow, await readGuarded(deps.guardians, owner, narrow, now), rule.triggerState, mark, { version: rule.version, now, timezone: rule.timezone });
-      const refused = !checked ? 'CONDITION_UNSUPPORTED' : checked.closed ? 'POSITION_NOT_FOUND' : checked.truth === 'FALSE' ? 'CONDITION_NO_LONGER_MET'
+      // The second half of a rebalance starts where the first one ended: the position is gone, and the builder answers only from the owner's own reconciled exit of exactly it.
+      const reopening = checked?.closed === true && recipe.kind === 'REBALANCE' && known !== undefined;
+      const refused = !checked ? 'CONDITION_UNSUPPORTED' : reopening ? null : checked.closed ? 'POSITION_NOT_FOUND' : checked.truth === 'FALSE' ? 'CONDITION_NO_LONGER_MET'
         : checked.truth === 'UNKNOWN' || !checked.subject ? 'CONDITION_UNKNOWN' : checked.liquidated ? POSITION_LIQUIDATED : null;
       if (refused) { deps.log.info('automation.open_refused', { rule: rule.ruleId, ...alert ? { occurrence: alert.occurrenceId } : {}, guardian: guardian.type, code: refused }); refuse(refused); }
       // What is prepared is what this very scan found under that name.
-      const prepared = await built(recipe, checked!.subject!);
+      const prepared = await built(recipe, reopening ? known! : checked!.subject!);
       await store.recordPrepared(owner, rule.ruleId, alert?.occurrenceId ?? null, { recipe: recipe.kind, target: mark }, now);
       deps.log.info('automation.guardian_prepared', { rule: rule.ruleId, ...alert ? { occurrence: alert.occurrenceId } : {}, guardian: guardian.type });
       return prepared;

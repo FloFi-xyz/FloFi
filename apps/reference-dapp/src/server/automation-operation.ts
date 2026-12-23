@@ -30,6 +30,8 @@ import { AUTOMATION_LINK_PREFIX } from '../automations/link-format.ts';
 import { automationLogger, automationRouteLogger } from '../automations/log.ts';
 import { IDEMPOTENT_OPERATIONS, isAutomationOperation, ownerAutomationService, runAutomationOperation, type AutomationOperation } from '../automations/operations.ts';
 import { automationHost } from '../automations/runtime.ts';
+import { PreparationRefused } from '../automations/service.ts';
+import type { GuardianPrepareDetail } from '../automations/views.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 type Seams = { readonly principals?: () => Promise<readonly WalletPrincipal[]>; readonly transport?: typeof fetch; readonly env?: Env;
@@ -48,7 +50,13 @@ async function notificationAccount(): Promise<string | null> {
   } catch { return null; }
 }
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
-const failure = (cause: unknown, fallback = 'AUTOMATION_UNAVAILABLE') => ({ ok: false as const, code: cause instanceof Error && CODE.test(cause.message) ? cause.message : fallback });
+const failure = (cause: unknown, fallback = 'AUTOMATION_UNAVAILABLE') => ({ ok: false as const, code: cause instanceof Error && CODE.test(cause.message) ? cause.message : fallback,
+  ...cause instanceof PreparationRefused && Object.keys(cause.detail).length ? { detail: cause.detail } : {} });
+/** What the API says a refused preparation lacks or offers, and nothing else of its answer. */
+const detailOf = (value: unknown): { detail?: GuardianPrepareDetail } => {
+  const { figures, choices } = (value ?? {}) as { figures?: unknown; choices?: unknown };
+  return Array.isArray(figures) || Array.isArray(choices) ? { detail: { ...Array.isArray(figures) ? { figures } : {}, ...Array.isArray(choices) ? { choices } : {} } as GuardianPrepareDetail } : {};
+};
 
 /** One forwarded call to the API; a well-formed `{ ok, value | code }` body or a closed code. A 404 is an API without automations. */
 async function forward<T>(env: Env, transport: typeof fetch, path: string, headers: Record<string, string>, args: readonly unknown[], unavailable: string): Promise<FlowResult<T>> {
@@ -57,9 +65,9 @@ async function forward<T>(env: Env, transport: typeof fetch, path: string, heade
     signal: AbortSignal.timeout(30_000), headers: { 'content-type': 'application/json', ...betaIdentityHeaders(currentBetaIdentity()), ...env.API_AUTH_TOKEN ? { authorization: `Bearer ${env.API_AUTH_TOKEN}` } : {}, ...headers },
     body: JSON.stringify({ args }) });
   if (response.status === 404) return { ok: false, code: 'AUTOMATIONS_NOT_ENABLED' };
-  const body = await response.json().catch(() => null) as { ok?: unknown; value?: unknown; code?: unknown } | null;
+  const body = await response.json().catch(() => null) as { ok?: unknown; value?: unknown; code?: unknown; detail?: unknown } | null;
   if (body?.ok === true && 'value' in body) return { ok: true, value: body.value as T };
-  if (body?.ok === false && typeof body.code === 'string' && CODE.test(body.code)) return { ok: false, code: body.code };
+  if (body?.ok === false && typeof body.code === 'string' && CODE.test(body.code)) return { ok: false, code: body.code, ...detailOf(body.detail) };
   return { ok: false, code: unavailable };
 }
 

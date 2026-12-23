@@ -15,7 +15,7 @@ import { guardianAutomation } from '../domain/guardian-view.ts';
 import { automationHarness, ethDip, OWNER_A, OWNER_B } from './automation.test-harness.ts';
 import { dispatchAutomations } from './dispatch.ts';
 import { GUARDIAN_METRICS, guardianPreset, type Guardian, type GuardianMetric, type GuardianObserved, type GuardianRecipe, type GuardianScope, type GuardianType } from './guardian.ts';
-import { aave, all, BASE_USDC, deposit, held, is, markOf, observed, partial, scriptedGuardians, target, tree, unavailable } from './guardian-evaluator.test-harness.ts';
+import { aave, all, BASE_USDC, deposit, held, is, markOf, observed, partial, pool, scriptedGuardians, target, tree, unavailable } from './guardian-evaluator.test-harness.ts';
 import { runAutomationOperation } from './operations.ts';
 import type { PreparationRefused, PrepareGuardian } from './service.ts';
 import { MAX_RULES_PER_OWNER, type Owner } from './store.ts';
@@ -273,6 +273,31 @@ describe('preparing a workflow', () => {
     expect([await refused(), await refused()]).toEqual([['GUARDIAN_PREPARE_CHOOSE_ASSET', { choices }], ['GUARDIAN_PREPARE_BALANCE_SHORT', { figures }]]);
     for (const line of h.lines) expect(line).not.toMatch(/20\.5|120|USDC/);
     expect((await service.history(OWNER_A, ruleId)).entries.some(e => e.outcome === 'GUARDIAN_PREPARED')).toBe(false);
+  });
+
+  it('the second half of a rebalance starts from the position its first half closed, and no other recipe does', async () => {
+    const REBALANCE: GuardianRecipe = { kind: 'REBALANCE', range: { kind: 'KEEP_WIDTH' }, slippageBps: 50 }, mine = pool(7), mark = markOf(mine), out = target(mine, { c1: '0' });
+    const opened = async (recipe: GuardianRecipe) => {
+      const s = start(); s.guardians.see(observed(out));
+      const { ruleId } = await s.service.create(OWNER_A, input('LIQUIDITY', { mode: 'PREPARE', recipe, scope: position(mine) }));
+      await s.check(ruleId);
+      return { ...s, ruleId };
+    };
+    const { guardians, check, prepare, service, ruleId } = await opened(REBALANCE), from = { from: 'RULE' as const, ruleId, target: mark };
+    await service.guardianPrepare(OWNER_A, from);
+    await check(ruleId, observed());
+    expect((await service.overview(OWNER_A)).rules[0]!.guardian).toMatchObject({ attention: 'CLOSED' });
+    await service.guardianPrepare(OWNER_A, from);
+    const { network, protocol, positionId, asset } = mine;
+    expect(prepare.mock.calls.map(([asked]) => [asked.recipe, asked.target])).toEqual([0, 1].map(() => [REBALANCE, { network, protocol, positionId, asset }]));
+    // Not proved gone is not gone, and what a reconciled exit cannot confirm is the builder's own refusal.
+    guardians.see(partial());
+    expect(await refusal(service.guardianPrepare(OWNER_A, from))).toBe('CONDITION_UNKNOWN');
+    guardians.see(observed()); prepare.mockResolvedValueOnce({ ok: false, code: 'GUARDIAN_PREPARE_EXIT_NOT_FOUND' });
+    expect(await refusal(service.guardianPrepare(OWNER_A, from))).toBe('GUARDIAN_PREPARE_EXIT_NOT_FOUND');
+    const exit = await opened({ kind: 'EXIT' });
+    await exit.check(exit.ruleId, observed());
+    expect(await refusal(exit.service.guardianPrepare(OWNER_A, { from: 'RULE', ruleId: exit.ruleId, target: mark }))).toBe('POSITION_NOT_FOUND');
   });
 
   it('a condition that has to last is asked with the time its checks have counted, not from the beginning', async () => {

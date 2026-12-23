@@ -131,15 +131,15 @@ export const portugueseSolanaLendingChat: Readonly<Record<string, string>> = Obj
   'You named Kamino Lend and Jupiter Lend. Name one protocol for this supply; FloFi does not choose for you (ask me to compare their rates first if you like).':
     'Você citou o Kamino Lend e o Jupiter Lend. Diga um protocolo para este depósito; a FloFi não escolhe por você (se quiser, peça antes que eu compare as taxas).',
   // A chat channel never reads positions (domain/solana-lending-copilot.ts, domain/copilot-authoring.ts).
-  'FloFi does not read your Kamino Lend or Jupiter Lend positions in this chat. See them on the FloFi Dashboard, or in FloFi\'s web chat with your Solana wallet connected.':
-    'A FloFi não lê suas posições no Kamino Lend ou no Jupiter Lend neste chat. Veja-as no Dashboard da FloFi, ou no chat web da FloFi com a sua carteira Solana conectada.',
-  'This chat does not read your lending positions (see them on the FloFi Dashboard). Tell me the exact amount.':
-    'Este chat não lê suas posições de empréstimo (veja-as no Dashboard da FloFi). Me diga o valor exato.',
-  'This chat does not read your lending positions (see them on the FloFi Dashboard). Which protocol: Kamino Lend or Jupiter Lend?':
-    'Este chat não lê suas posições de empréstimo (veja-as no Dashboard da FloFi). Qual protocolo: Kamino Lend ou Jupiter Lend?',
+  'FloFi does not read your Kamino Lend or Jupiter Lend positions in this chat. See them in Portfolio → DeFi positions, or in FloFi\'s web chat with your Solana wallet connected.':
+    'A FloFi não lê suas posições no Kamino Lend ou no Jupiter Lend neste chat. Veja-as em Portfólio → Posições DeFi, ou no chat web da FloFi com a sua carteira Solana conectada.',
+  'This chat does not read your lending positions (see them in Portfolio → DeFi positions). Tell me the exact amount.':
+    'Este chat não lê suas posições de empréstimo (veja-as em Portfólio → Posições DeFi). Me diga o valor exato.',
+  'This chat does not read your lending positions (see them in Portfolio → DeFi positions). Which protocol: Kamino Lend or Jupiter Lend?':
+    'Este chat não lê suas posições de empréstimo (veja-as em Portfólio → Posições DeFi). Qual protocolo: Kamino Lend ou Jupiter Lend?',
   // A read that was made and failed keeps its closed code.
-  'FloFi could not read your Kamino Lend and Jupiter Lend positions just now ({0}). Nothing is estimated; try again in a moment, or see them on the FloFi Dashboard.':
-    'A FloFi não conseguiu ler agora suas posições no Kamino Lend e no Jupiter Lend ({0}). Nada é estimado; tente de novo em instantes, ou veja-as no Dashboard da FloFi.',
+  'FloFi could not read your Kamino Lend and Jupiter Lend positions just now ({0}). Nothing is estimated; try again in a moment, or see them in Portfolio → DeFi positions.':
+    'A FloFi não conseguiu ler agora suas posições no Kamino Lend e no Jupiter Lend ({0}). Nada é estimado; tente de novo em instantes, ou veja-as em Portfólio → Posições DeFi.',
   'FloFi could not read Kamino Lend and Jupiter Lend market data just now ({0}). Nothing is estimated; try again in a moment.':
     'A FloFi não conseguiu ler agora os dados de mercado do Kamino Lend e do Jupiter Lend ({0}). Nada é estimado; tente de novo em instantes.',
   // An edit of a "repay all" / "withdraw all" step keeps it whole (domain/copilot-authoring.ts).

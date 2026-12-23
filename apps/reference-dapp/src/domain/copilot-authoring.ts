@@ -1155,10 +1155,10 @@ const lendingText = (g: Grounding, en: string, ...values: readonly string[]) => 
 function lendingPositions(g: Grounding, purpose: 'amount' | 'protocol') {
   const read = positionsFor(g.lending, g.solanaOwner ?? null);
   if (read && 'positions' in read) return read;
-  // A chat channel knows no owner wallet: it never reads positions (they are on the FloFi Dashboard and in FloFi's web chat).
+  // A chat channel knows no owner wallet: it never reads positions (they are in the Portfolio and in FloFi's web chat).
   if (!g.solanaOwner && g.lendingChat) return ask([purpose === 'amount' ? 'amount' : 'protocol'], purpose === 'amount'
-    ? lendingText(g, 'This chat does not read your lending positions (see them on the FloFi Dashboard). Tell me the exact amount.')
-    : lendingText(g, 'This chat does not read your lending positions (see them on the FloFi Dashboard). Which protocol: Kamino Lend or Jupiter Lend?'), purpose === 'protocol' ? lendingProtocolOptions(rolledOut(g)) : []);
+    ? lendingText(g, 'This chat does not read your lending positions (see them in Portfolio → DeFi positions). Tell me the exact amount.')
+    : lendingText(g, 'This chat does not read your lending positions (see them in Portfolio → DeFi positions). Which protocol: Kamino Lend or Jupiter Lend?'), purpose === 'protocol' ? lendingProtocolOptions(rolledOut(g)) : []);
   if (!g.solanaOwner) return ask([purpose === 'amount' ? 'amount' : 'protocol'], purpose === 'amount'
     ? lendingText(g, 'Connect your Solana wallet so FloFi can read your position, or tell me the exact amount.')
     : lendingText(g, 'Connect your Solana wallet so FloFi can read your positions, or name the protocol: Kamino Lend or Jupiter Lend.'), purpose === 'protocol' ? lendingProtocolOptions(rolledOut(g)) : []);

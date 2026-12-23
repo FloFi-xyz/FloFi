@@ -6,7 +6,7 @@
  *   reads     the ONE shared server read path (`server/solana-lending-reads.ts`: each protocol's own flow and mode, cached and time-bounded), merged
  *             into the conversation's facts by the web chat's own reader (`state/copilot-lending-reads.ts`)
  *   owner     none: a chat conversation knows no owner wallet (the automation-notification link was consented for notifications only and is never
- *             used as an owner binding), so no position is ever read here; FloFi says positions are on the FloFi Dashboard and in its web chat
+ *             used as an owner binding), so no position is ever read here; FloFi says positions are in the Portfolio and in its web chat
  *   tools     the Copilot tool `compare_lending_markets` gets the same comparison port (`channelLendingMarkets`)
  *
  * Read-only public market data: nothing here simulates, signs, sends, authorizes or reads an owner. WhatsApp is not offered lending reads (BUILD §11:

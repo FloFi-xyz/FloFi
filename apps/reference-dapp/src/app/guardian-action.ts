@@ -7,7 +7,7 @@
  *
  * None of these signs, approves or submits anything. `prepareGuardian` returns a draft the owner simulates, reviews and signs in the ordinary flow.
  */
-import type { ConditionPreviewView, GuardianChangeView, GuardianPrepareRequest, GuardianRuleRef, PreparedWorkflowView, RuleHistoryView } from '../automations/views';
+import type { ConditionPreviewView, GuardianChangeView, GuardianPrepareDetail, GuardianPrepareRequest, GuardianRuleRef, PreparedWorkflowView, RuleHistoryView } from '../automations/views';
 import type { GuardianSettings } from '../domain/guardian-view';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import * as guardians from '../server/guardian-operation';
@@ -34,6 +34,6 @@ export async function previewGuardian(draft: GuardianSettings, wallet: WorkflowO
   return guardians.previewGuardian(draft, wallet);
 }
 /** Builds the workflow an alert, a Guardian or a position asks for, from what the server reads of that position now. */
-export async function prepareGuardian(owner: WorkflowOwner, request: GuardianPrepareRequest): Promise<Result<PreparedWorkflowView>> {
+export async function prepareGuardian(owner: WorkflowOwner, request: GuardianPrepareRequest): Promise<Result<PreparedWorkflowView> & { detail?: GuardianPrepareDetail }> {
   return guardians.prepareGuardian(owner, request);
 }

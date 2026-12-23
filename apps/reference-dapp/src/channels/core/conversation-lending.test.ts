@@ -74,8 +74,8 @@ describe('Telegram lending reads (Kamino Lend, Jupiter Lend)', () => {
     expect(text).not.toMatch(/\b(?:safe|guaranteed)\b/i);
     expect(c.requests).toHaveLength(0);
   });
-  it.each([['Show my lending positions on Solana', 'EN', 'FloFi does not read your Kamino Lend or Jupiter Lend positions in this chat. See them on the FloFi Dashboard, or in FloFi\'s web chat with your Solana wallet connected.'],
-    ['Mostre minhas posições de empréstimo na Solana', 'PT', 'A FloFi não lê suas posições no Kamino Lend ou no Jupiter Lend neste chat. Veja-as no Dashboard da FloFi, ou no chat web da FloFi com a sua carteira Solana conectada.']] as const)(
+  it.each([['Show my lending positions on Solana', 'EN', 'FloFi does not read your Kamino Lend or Jupiter Lend positions in this chat. See them in Portfolio → DeFi positions, or in FloFi\'s web chat with your Solana wallet connected.'],
+    ['Mostre minhas posições de empréstimo na Solana', 'PT', 'A FloFi não lê suas posições no Kamino Lend ou no Jupiter Lend neste chat. Veja-as em Portfólio → Posições DeFi, ou no chat web da FloFi com a sua carteira Solana conectada.']] as const)(
     '"%s": a chat never reads positions — FloFi says where they are (no read, no model, no link)', async (text, language, expected) => {
       const r = reads(), c = chat(r.port, [], language);
       const decision = await c.say(text);
@@ -93,7 +93,7 @@ describe('Telegram lending reads (Kamino Lend, Jupiter Lend)', () => {
     expect(r.asked).toEqual([]);
     expect(c.requests).toHaveLength(1);
     expect(decision.command).toBeNull();
-    expect(body(decision)).toContain('This chat does not read your lending positions (see them on the FloFi Dashboard). Tell me the exact amount.');
+    expect(body(decision)).toContain('This chat does not read your lending positions (see them in Portfolio → DeFi positions). Tell me the exact amount.');
     expect(JSON.stringify(c.state)).not.toContain(OBLIGATION);
   });
   it('one message makes at most two lending reads in all (a port that never answers what was asked is not read a third time)', async () => {
