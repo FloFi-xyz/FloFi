@@ -11,7 +11,7 @@
 import { test as base, expect, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { rm, writeFile } from 'node:fs/promises';
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { build } from 'vite';
 import { tmpdir } from 'node:os';
@@ -111,12 +111,15 @@ test('the actual pinned Privy catalog hook needs no WalletConnect permission in 
   // No Privy emulator here: execute the installed SDK hook. Only its app-config context is a fixture.
   // This isolates catalog behavior; the remaining tests cover FloFi's auth/signing flows with loopback providers.
   const require = createRequire(import.meta.url), sdk = dirname(require.resolve('@privy-io/react-auth'));
-  const guards = join(sdk, readdirSync(sdk).find(name => /^guards-.*\.js$/.test(name))!);
+  // The SDK's private file names change between releases; what a module exports is what this test is about. Exactly one must hold each.
+  const holding = (marker: string) => { const found = readdirSync(sdk).filter(name => name.endsWith('.js') && readFileSync(join(sdk, name), 'utf8').includes(marker));
+    expect(found, marker).toHaveLength(1); return found[0]!; };
+  const guards = join(sdk, holding('exports.shouldFetchWcRegistryListings=')), context = holding('exports.useAppConfig=');
   const result = await build({ configFile: false, logLevel: 'error',
     plugins: [{ name: 'isolated-privy-catalog', enforce: 'pre',
       resolveId(id, importer) {
         if (id === 'catalog-probe' || id.endsWith('/catalog-probe')) return '\0catalog-probe';
-        if (importer === guards && /privy-context-/.test(id)) return '\0catalog-context';
+        if (importer === guards && id.includes(context)) return '\0catalog-context';
       },
       load(id) {
         if (id === '\0catalog-context') return 'export const useAppConfig = () => ({walletConnectCloudProjectId: "fixture-only"});';
