@@ -44,6 +44,7 @@ export const circleUnavailableReason = (code: string): string => CIRCLE_UNAVAILA
  * MASTER-003 (P08): a Circle-paid operation no finalized block includes past its calls' own deadline (`user-funded/groups.ts`), by its group's code
  * (`circleLeftOutReason`). Its steps can never run any more. NOT_INCLUDED: it may still be included, which charges its fee in USDC and applies the address
  * upgrade that travels with it, if any (`_UPGRADE`). INCLUDED_LATE: that happened. CANCELLED: its owner used its nonce, so it no longer can.
+ * NUMBER_USED: one of those two happened, too many blocks ago to find which.
  */
 export const CIRCLE_LEFT_OUT: Readonly<Record<string, string>> = {
   CIRCLE_OPERATION_NOT_INCLUDED: 'The network did not include this request before its time window ended, so its steps did not run and can no longer run. If the network still includes it, its network fee is charged in USDC.',
@@ -51,6 +52,8 @@ export const CIRCLE_LEFT_OUT: Readonly<Record<string, string>> = {
   CIRCLE_OPERATION_INCLUDED_LATE: 'The network included this request only after its time window ended, so its steps did not run and can no longer run. Its network fee was charged in USDC.',
   CIRCLE_OPERATION_INCLUDED_LATE_UPGRADE: 'The network included this request only after its time window ended, so its steps did not run and can no longer run. Your address was upgraded and its network fee was charged in USDC.',
   CIRCLE_OPERATION_CANCELLED: 'The network did not include this request before its time window ended, so its steps did not run and can no longer run. You cancelled it, so its network fee can no longer be charged.',
+  CIRCLE_OPERATION_NUMBER_USED: 'The network did not include this request before its time window ended, so its steps did not run and can no longer run. Since then either you cancelled it, or the network included it and charged its network fee in USDC: FloFi could not find which.',
+  CIRCLE_OPERATION_NUMBER_USED_UPGRADE: 'The network did not include this request before its time window ended, so its steps did not run and can no longer run. Since then either you cancelled it, or the network included it, upgraded your address and charged its network fee in USDC: FloFi could not find which.',
 };
 /** The entry of `CIRCLE_LEFT_OUT` a group reads with; null for any other code. */
 export const circleLeftOutReason = (code: string | null | undefined, upgradesAddress: boolean): string | null =>

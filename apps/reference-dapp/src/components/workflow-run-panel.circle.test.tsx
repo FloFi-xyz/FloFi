@@ -51,6 +51,22 @@ describe('review UX8: cancelling an unrelayed Circle-paid operation needs ETH, s
   });
 });
 
+describe('MASTER-003 P03: a Solana group stopped because an earlier request of it ran, or may have run, outside FloFi, on /approve', () => {
+  it('never says that nothing ran, halted or ended: its steps may have executed, and the owner is told to look first (EN/PT)', () => {
+    for (const code of ['SOLANA_GROUP_EARLIER_REQUEST_UNPROVABLE', 'SOLANA_GROUP_EARLIER_REQUEST_LANDED']) for (const [state, groupState] of [['HALTED', 'BLOCKED'], ['CANCELLED', 'SKIPPED']] as const) {
+      const stopped = (mayHaveExecuted: boolean): WorkflowRunClaim => {
+        const c = claim(signedOperation({ chain: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', strategy: 'SOLANA_SIGN_ALL', signing: 'WHEN_DUE', state: groupState, code, signed: false, ...mayHaveExecuted ? { mayHaveExecuted: true as const } : {} }));
+        const steps = [0, 1].map(index => ({ index, action: 'transfer', state: groupState, code, outcome: null })) as unknown as WorkflowRunClaim['run']['steps'];
+        return { ...c, run: { ...c.run, state, code, steps, halted: state === 'HALTED' ? 'STOPPED' : null } };
+      };
+      const html = render(stopped(true)), plain = render(stopped(false));
+      expect(html.split('Its batch may have executed before it expired').length - 1, `${code} ${state}`).toBe(3); expect(html).toContain('it may have executed before it expired. Check your wallet');
+      expect(html).not.toMatch(/Stopped before any step completed|Stopped before submission|Not run</);
+      expect(plain).not.toContain('may have executed'); expect(render(stopped(true), 'PT')).toContain('pode ter sido executado');
+    }
+  });
+});
+
 describe('MASTER-003 P08: a Circle-paid operation the network never included, on /approve', () => {
   const ended = (patch: Partial<Group> = {}, run: Partial<WorkflowRunClaim['run']> = {}): WorkflowRunClaim => {
     const c = claim(signedOperation({ signing: 'WHEN_DUE', state: 'FAILED', code: 'CIRCLE_OPERATION_NOT_INCLUDED', gasPayment: circle, ...patch }));
@@ -80,7 +96,11 @@ describe('MASTER-003 P08: a Circle-paid operation the network never included, on
     expect(render(ended({ ...late, gasPayment: upgrade }, { code: late.code }), 'PT')).toContain('O seu endereço foi atualizado e a taxa de rede foi cobrada em USDC.');
     const cancelled = render(ended({ code: 'CIRCLE_OPERATION_CANCELLED' }, { code: 'CIRCLE_OPERATION_CANCELLED' }));
     expect(cancelled).toContain('You cancelled it, so its network fee can no longer be charged.');
-    for (const html of [en, cancelled]) { expect(html).not.toContain('revoke-note-0'); expect(html).not.toContain('Cancel the signed operation'); expect(html).not.toMatch(/still (?:includes|be charged)/); }
+    // Its number is used, too long ago to find by which of the two: both are named, and there is nothing left to cancel either way.
+    const used = render(ended({ code: 'CIRCLE_OPERATION_NUMBER_USED' }, { code: 'CIRCLE_OPERATION_NUMBER_USED' }));
+    expect(used).toContain('either you cancelled it, or the network included it and charged its network fee in USDC: FloFi could not find which.');
+    expect(render(ended({ code: 'CIRCLE_OPERATION_NUMBER_USED', gasPayment: upgrade }), 'PT')).toContain('atualizou o seu endereço e cobrou a taxa de rede dele em USDC');
+    for (const html of [en, cancelled, used]) { expect(html).not.toContain('revoke-note-0'); expect(html).not.toContain('Cancel the signed operation'); expect(html).not.toMatch(/still (?:includes|be charged)/); }
   });
   it('one that was included after all spent its nonce: nothing is left to cancel', () => {
     const html = render(ended({ code: 'USER_OPERATION_REVERTED', submissions: [{ chain: 'eip155:8453', hash: '0x' + '8'.repeat(64), explorerUrl: null }] }, { code: 'USER_OPERATION_REVERTED' }));

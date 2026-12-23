@@ -257,7 +257,7 @@ export async function reviewEditorExecution(input: { readonly workflow: unknown;
     let calls: ReviewGroup['calls'] = null, approvals: number | null = null, fee: ReviewGroup['fee'] = null, healthFactorAfter: string | null = null;
     let gasPayment: ReviewGroup['gasPayment'] = null, firstUse = false, firstBatch = false, ownFee: ReviewGroup['ownFee'], solanaBatch: SolanaBatchGroupView | null = null, platformFee: ReviewGroup['platformFee'] = null;
     // Only the first group is due now: it is prepared exactly as the run will prepare it. A later group is quoted when it becomes due.
-    if (flofiPayment(g)) tokenGas.set(g.index, 2);
+    if (flofiPayment(g)) tokenGas.set(g.index, g.interactions);
     if (g.index === 0 && (g.strategy === 'EVM_WALLET_BATCH' || flofiPayment(g))) {
       const wallet = input.profile.eip155?.wallet;
       // A workflow the Editor runs step by step never starts a run: each step goes through its own single-step flow, which pays its network fee in
@@ -318,7 +318,7 @@ export async function reviewEditorExecution(input: { readonly workflow: unknown;
   // the Review prepared is counted exactly (native: one; Circle: two); a later one whose fee Circle may pay keeps the plan's "at least".
   const decidedGroup = (g: ExecutionGroup): ExecutionGroup => { const { tokenGas: _possible, ...known } = asPrepared(g); void _possible;
     return { ...known, interactions: Math.max(tokenGas.get(g.index) ?? 1, known.interactions) }; };
-  const planGroups = plan.groups.map(g => decided.has(g.index) ? decidedGroup(g) : flofiPayment(g) ? { ...g, interactions: Math.max(2, g.interactions) } : g);
+  const planGroups = plan.groups.map(g => decided.has(g.index) ? decidedGroup(g) : g);
   const interactions = summarize(planGroups);
   const steps: ReviewStep[] = req.value.steps.map(step => {
     const g = plan.groups.find(x => x.stepFrom <= step.index && step.index <= x.stepTo)!;

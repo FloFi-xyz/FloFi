@@ -175,7 +175,8 @@ export function UniversalRouterProvider({ children, automationId, approvalDestin
     deploymentCapability('universalInfo').then(info => { if (mounted && info.ok) setExecutionEnabled(info.value.executionEnabled); }).catch(() => undefined);
     Promise.all([sharedWalletSession().catch(() => null), sharedSolanaSession().catch(() => null)]).then(async ([evm, sol]) => {
       if (!mounted) return;
-      setSessions({ EVM: evm?.account ?? null, SOLANA: sol?.account ?? null });
+      // MASTER-003 (P13): these reads run beside a sign-in made meanwhile, no longer before it: the session that one opened is the newer answer.
+      setSessions(now => ({ EVM: now.EVM ?? evm?.account ?? null, SOLANA: now.SOLANA ?? sol?.account ?? null }));
       // Resume the stored pointer of a signed-in wallet: a hash saved before the browser closed reaches the server first (never a wallet).
       if (evm?.account) await deliverWalletResults(evm.account);
       const pointer = readPointer();

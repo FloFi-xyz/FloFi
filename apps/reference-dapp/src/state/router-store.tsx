@@ -172,9 +172,11 @@ export function RouterProvider({ children }: { children: ReactNode }) {
     sharedWalletSession().then(async current => {
       if (!mounted) return;
       setSessionReady(true);
-      if (!current) return;
+      // MASTER-003 (P13): this read runs beside a sign-in made meanwhile, no longer before it: the session that one opened is the newer answer.
+      if (!current || latestSession.current) return;
       // Passive (no prompt): a wallet now on another account never resumes the stored session's runs.
       const connected = await wallet.session();
+      if (!mounted || latestSession.current) return;
       if (connected && connected.account !== current.account) { await endStaleSession(current, null); return; }
       latestSession.current = current; setSession(current);
       await resume(current);

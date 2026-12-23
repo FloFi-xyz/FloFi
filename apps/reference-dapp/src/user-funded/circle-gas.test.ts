@@ -322,8 +322,10 @@ describe('ADR-0010 review C2: a Circle-paid operation is never (re)sent at or af
     expect(await o.since(reading(ctx, (method, params) => isNonce(method, params) ? params[1] === 'latest' ? used : unused : undefined))).toBeNull();
     const spent = (answer: (method: string, params: readonly unknown[]) => unknown = () => undefined) => reading(ctx, (method, params) => isNonce(method, params) ? used : answer(method, params));
     expect(await o.since(spent())).toEqual({ code: 'CIRCLE_OPERATION_CANCELLED', transactions: [], gasPaid: null });
-    // ...never from a search that was refused, was not whole, or was asked of a node behind that finalized block.
-    for (const answer of [(m: string) => m === 'eth_getLogs' ? refused() : undefined, (m: string) => m === 'eth_blockNumber' ? '0x' + 200_000n.toString(16) : undefined,
+    // Used for good, with more blocks since the close than one search reads: cancelled or charged, and never said which. Nothing is left to cancel.
+    expect(await o.since(spent(m => m === 'eth_blockNumber' ? '0x' + 200_000n.toString(16) : undefined))).toEqual({ code: 'CIRCLE_OPERATION_NUMBER_USED', transactions: [], gasPaid: null });
+    // ...never from a search that was refused, or was asked of a node behind that finalized block.
+    for (const answer of [(m: string) => m === 'eth_getLogs' ? refused() : undefined,
       (m: string) => m === 'eth_getBlockByNumber' ? { number: '0x65', hash: '0x' + '5'.repeat(64), timestamp: '0x' + (o.deadline + 120).toString(16) } : undefined])
       expect(await o.since(spent(answer))).toBeNull();
     await o.include();

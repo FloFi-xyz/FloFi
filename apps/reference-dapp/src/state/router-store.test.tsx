@@ -22,7 +22,9 @@ const f = vi.hoisted(() => ({
   floFiSession: null as { account: string; expiresAt: string } | null,
   nodes: [] as SemanticWorkflow['nodes'],
   status: null as { owner: string; review: { intent: { sourceChain: string; destinationChain: string } } } | null,
-  calls: { connect: 0, challenge: 0, signIn: 0, simulate: 0, personalSign: 0 },
+  /** The page's opening read of that session, while it is still on its way. */
+  opening: null as Promise<{ account: string; expiresAt: string } | null> | null,
+  calls: { connect: 0, challenge: 0, signIn: 0, simulate: 0, personalSign: 0 }, signOuts: 0,
 }));
 vi.mock('../i18n/locale', () => ({ useLocale: () => ({ t: (text: string) => text }) }));
 vi.mock('./workflow-store', () => ({ useWorkflow: () => ({ runtimeWorkflow: { schemaVersion: '1.0.0', workflowId: 'wf-router', revision: 1, nodes: f.nodes, resourceEdges: [] } }) }));
@@ -35,10 +37,10 @@ vi.mock('./build009-wallet-store', () => ({
   injected: () => ({ request: async ({ method }: { method: string }) => { if (method === 'personal_sign') { f.calls.personalSign++; return '0x' + '11'.repeat(65); } throw new Error('DENIED'); } }),
 }));
 vi.mock('../app/wallet-session-action', () => ({
-  walletSessionStatus: async () => f.floFiSession,
+  walletSessionStatus: async () => f.opening ? await f.opening : f.floFiSession,
   walletSignInChallenge: async () => { f.calls.challenge++; return { ok: true, value: { message: 'FloFi sign-in' } }; },
   walletSignIn: async (account: string) => { f.calls.signIn++; return { ok: true, value: { account, expiresAt: '2999-01-01T00:00:00.000Z' } }; },
-  walletSignOut: async () => undefined,
+  walletSignOut: async () => { f.signOuts++; },
 }));
 vi.mock('../app/router-action', () => {
   const refused = async () => ({ ok: false, code: 'ROUTER_TEST_DOUBLE' });
@@ -59,7 +61,7 @@ beforeEach(() => {
   host = new HookHarness();
   f.connected = null; f.selected = null; f.floFiSession = null; f.calls = { connect: 0, challenge: 0, signIn: 0, simulate: 0, personalSign: 0 };
   f.nodes = [createRouterNode('bridge', { source: 'Base', destination: 'Arbitrum', token: 'USDC', amount: '1', recipient: '', slippage: '100', routing: 'AUTO' })];
-  f.status = null;
+  f.status = null; f.opening = null; f.signOuts = 0;
   vi.stubGlobal('window', { localStorage: { getItem: () => null, setItem: () => undefined } });
 });
 afterEach(() => { host.unmount(); vi.unstubAllGlobals(); });
@@ -92,6 +94,20 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: the Router store simulat
     await act(() => store.simulate({ interactive: false }));
     expect(f.calls).toEqual({ connect: 0, challenge: 0, signIn: 0, simulate: 1, personalSign: 0 });
     expect(store.error).toBe('ROUTER_SIMULATION_DOUBLE');
+  });
+});
+
+describe('MASTER-003 P13: the opening read of the session runs beside a sign-in, no longer before it', () => {
+  it('an answer from before the sign-in, late, neither ends the session it opened nor replaces it', async () => {
+    const earlier = { account: '0x' + 'cd'.repeat(20), expiresAt: '2999-01-01T00:00:00.000Z' };
+    let answer!: (value: typeof earlier) => void;
+    f.connected = { account: OWNER, chainId: '0x2105' }; f.opening = new Promise(resolve => { answer = resolve; });
+    read(); await settle();
+    f.opening = null;
+    await act(() => store.signIn());
+    expect(store.session?.account).toBe(OWNER); expect(f.calls.signIn).toBe(1);
+    answer(earlier); await settle();
+    expect(store.session?.account).toBe(OWNER); expect(f.signOuts).toBe(0); expect(store.notice).toBeNull();
   });
 });
 

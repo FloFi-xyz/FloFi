@@ -214,6 +214,9 @@ describe('P05: FloFi Wallet sends the cancellation of a signed operation FloFi n
     // MASTER-003 P08: never included by the network, its operation hash is named apart: it could still be charged, so it can be cancelled, halted or ended.
     const left = group({ state: 'FAILED', outcome: { status: 'FAILED', transactions: [], notExecuted: ['0x' + 'cd'.repeat(32)] } });
     for (const state of ['HALTED', 'FAILED', 'CANCELLED']) expect((await resolveManagedSigning(context, request(), gate([left], { state }))).ok, state).toBe(true);
+    // Its number was used after that (the owner cancelled it, or it was charged): a second cancellation would only cost the owner a fee.
+    for (const code of ['CIRCLE_OPERATION_CANCELLED', 'CIRCLE_OPERATION_NUMBER_USED']) expect(await resolveManagedSigning(context, request(), gate([{ ...left, code }], { state: 'FAILED' })), code).toEqual(NO_MATCH);
+    expect((await resolveManagedSigning(context, request(), gate([{ ...left, code: 'CIRCLE_OPERATION_NOT_INCLUDED' }], { state: 'FAILED' }))).ok).toBe(true);
     expect(await resolveManagedSigning(context, request(), gate([group({ authorization: null })]))).toEqual(NO_MATCH);
     expect(await resolveManagedSigning(context, request(), gate([group({ strategy: 'EVM_WALLET_BATCH' })]))).toEqual(NO_MATCH);
   });

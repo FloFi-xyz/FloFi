@@ -241,6 +241,8 @@ const CIRCLE_LEFT_OUT_PT: Readonly<Record<string, string>> = {
   CIRCLE_OPERATION_INCLUDED_LATE: 'A rede só incluiu este pedido depois de o prazo dele acabar, então as etapas dele não foram executadas e não podem mais ser. A taxa de rede dele foi cobrada em USDC.',
   CIRCLE_OPERATION_INCLUDED_LATE_UPGRADE: 'A rede só incluiu este pedido depois de o prazo dele acabar, então as etapas dele não foram executadas e não podem mais ser. O seu endereço foi atualizado e a taxa de rede foi cobrada em USDC.',
   CIRCLE_OPERATION_CANCELLED: 'A rede não incluiu este pedido antes de o prazo dele acabar, então as etapas dele não foram executadas e não podem mais ser. Você o cancelou, então a taxa de rede dele não pode mais ser cobrada.',
+  CIRCLE_OPERATION_NUMBER_USED: 'A rede não incluiu este pedido antes de o prazo dele acabar, então as etapas dele não foram executadas e não podem mais ser. Depois disso, ou você o cancelou, ou a rede o incluiu e cobrou a taxa de rede dele em USDC: a FloFi não conseguiu descobrir qual dos dois.',
+  CIRCLE_OPERATION_NUMBER_USED_UPGRADE: 'A rede não incluiu este pedido antes de o prazo dele acabar, então as etapas dele não foram executadas e não podem mais ser. Depois disso, ou você o cancelou, ou a rede o incluiu, atualizou o seu endereço e cobrou a taxa de rede dele em USDC: a FloFi não conseguiu descobrir qual dos dois.',
 };
 /**
  * Closed refusal codes → what an ordinary person can understand and do. The code stays in the structured result for clients; the

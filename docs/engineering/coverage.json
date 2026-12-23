@@ -2034,6 +2034,10 @@
       "path": "apps/reference-dapp/src/user-funded/decline-proof.test.ts",
       "stage": "unit"
     },
+    "app.state.universal-router-session": {
+      "path": "apps/reference-dapp/src/state/universal-router-session.test.tsx",
+      "stage": "unit"
+    },
     "app.state.router-store": {
       "path": "apps/reference-dapp/src/state/router-store.test.tsx",
       "stage": "unit"
@@ -10969,6 +10973,7 @@
         "reference-reconciler.bridge",
         "app.state.settlement-sync",
         "app.domain.execution-ux-reliability",
+        "app.state.universal-router-session",
         "app.state.router-store",
         "app.state.destination-wallets",
         "app.state.capability-probe",

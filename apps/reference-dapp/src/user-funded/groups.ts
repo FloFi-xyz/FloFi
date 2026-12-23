@@ -74,7 +74,7 @@ import { assertSolanaStepArtifact, isSolanaStepPrepared, swapStepFacts, transfer
 import { delegatedCode, ownBatchOf, type OwnBatchFacts } from './own-batch.ts';
 import { callsDeadlineOf, observeOwnBatch } from './own-batch-observe.ts';
 import { newCirclePreparationId } from './circle-facts.ts';
-import { CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_INCLUDED_LATE, CIRCLE_OPERATION_NOT_INCLUDED } from '../workflow-runs/state-machine.ts';
+import { CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_INCLUDED_LATE, CIRCLE_OPERATION_NOT_INCLUDED, CIRCLE_OPERATION_NUMBER_USED } from '../workflow-runs/state-machine.ts';
 
 const WSOL = 'So11111111111111111111111111111111111111112';
 /** How long a prepared EVM group's quotes are honoured before it must be prepared again. */
@@ -1740,7 +1740,9 @@ async function circlePastDeadline(t: ChainTransport, group: EvmGroupCalls, prepa
  * MASTER-003 (P08): what the chain shows of a Circle-paid operation after its group closed as not included at the finalized block `closedAt`. Read-only, and only
  * what a finalized block already holds is told:
  *   an outcome  included after all: its calls reverted and its fee was charged in USDC (CIRCLE_OPERATION_INCLUDED_LATE, with its transaction and that fee);
- *               or its nonce was used by something else and no block since the close holds its event, so it can never be included (CIRCLE_OPERATION_CANCELLED)
+ *               or its nonce was used by something else and no block since the close holds its event, so it can never be included (CIRCLE_OPERATION_CANCELLED);
+ *               or its nonce is used and the search ended before it had read every block since the close (CIRCLE_OPERATION_NUMBER_USED): one of the two, not
+ *               said which. Nothing is left to cancel, and the search only gets longer, so it is not left to be asked for ever
  *   null        nothing new, not final yet, or unreadable: it may still be included
  */
 export type AfterClose = { readonly code: string; readonly transactions: readonly string[]; readonly gasPaid: GasPaidFact | null };
@@ -1757,6 +1759,7 @@ export async function circleAfterClose(deps: UserFundedDeps, prepared: Prepared,
   };
   const seen = await (t.withReadProvider ? t.withReadProvider('circle-after-close', observe) : observe(t.rpc)).catch(() => null);
   if (seen?.state === 'NOT_FOUND') return { code: CIRCLE_OPERATION_CANCELLED, transactions: [], gasPaid: null };
+  if (seen?.state === 'BOUNDED') return { code: CIRCLE_OPERATION_NUMBER_USED, transactions: [], gasPaid: null };
   if (seen?.state !== 'FOUND') return null;
   const r = userOperationOutcome(await reconcileUserOperation(t, group, userOpHash, seen.transactionHash, stagedReconciliationOf(prepared), true));
   if (r.status === 'PENDING') return null;

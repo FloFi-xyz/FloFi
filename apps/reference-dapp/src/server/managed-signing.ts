@@ -29,6 +29,7 @@ import { plannedSteps } from '../user-funded/planned.ts';
 import { assertSolanaBatchArtifact, isSolanaBatchPrepared, type SolanaGroupTx } from '../user-funded/groups.ts';
 import { assertSolanaStepArtifact, isSolanaStepPrepared } from '../user-funded/solana-step.ts';
 import type { ManagedEvmTransaction } from './managed-evm-transaction.ts';
+import { CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_NUMBER_USED } from '../workflow-runs/state-machine.ts';
 import { reviewedSwapRequest, sameSwapRequest } from '../domain/public-testnet-swap.ts';
 import { isSigningFlow, isWalletBatchFlow, OPERATION_REVOKE_GAS, parseSignedAuthorization, SIGNING_FLOWS, type SigningContext, type SigningFlow, type SigningSummary } from '../wallet/flofi-signing.ts';
 import type { WalletEcosystem } from '../wallet/wallet-registry.ts';
@@ -680,7 +681,7 @@ export type CircleSigningRun = { readonly run: { readonly runId: string; readonl
   readonly groups: readonly { readonly groupIndex: number; readonly chain: string; readonly feePayer: string; readonly strategy: string; readonly state: string;
     readonly stepFrom: number; readonly stepTo: number; readonly validUntil: Date | string | null; readonly prepared: unknown;
     /** The owner's recorded answer for the group and what became of it (read only to cancel a signed operation). */ readonly authorization?: unknown;
-    readonly outcome?: unknown }[] };
+    readonly outcome?: unknown; /** Why it closed, with what the chain showed after that (read only for the same cancellation). */ readonly code?: string | null }[] };
 const CIRCLE_NETWORKS: Readonly<Record<string, { readonly chainId: number; readonly network: string }>> = Object.freeze({
   'base-circle-gas': { chainId: 8453, network: 'Base' }, 'arbitrum-circle-gas': { chainId: 42161, network: 'Arbitrum' }, 'ethereum-circle-gas': { chainId: 1, network: 'Ethereum' } });
 const isCircleFlow = (flow: SigningFlow) => Object.hasOwn(CIRCLE_NETWORKS, flow);
@@ -945,6 +946,7 @@ async function operationRevoke(flow: SigningFlow, runId: string, loaded: CircleS
   const matches = loaded.groups.flatMap(g => {
     const onChain = record(g.outcome)?.transactions;
     if (g.chain !== chain || g.strategy !== 'EVM_USER_OPERATION' || !g.authorization || ['SUBMITTED', 'UNCERTAIN', 'RECONCILED'].includes(g.state) || Array.isArray(onChain) && onChain.length > 0
+      || g.code === CIRCLE_OPERATION_CANCELLED || g.code === CIRCLE_OPERATION_NUMBER_USED
       || g.feePayer.toLowerCase() !== owner || run.state === 'HALTED' && !(g.stepFrom <= run.currentStep && run.currentStep <= g.stepTo)) return [];
     const data = erc4337.incrementNonceCall(erc4337.nonceKeyOf(`${runId}:g${g.groupIndex}`));
     return data === request.tx.data ? [{ g, data, entryPoint: stagedFactsOf(record(g.prepared))?.entryPoint ?? erc4337.ENTRY_POINT_V0_7 }] : [];

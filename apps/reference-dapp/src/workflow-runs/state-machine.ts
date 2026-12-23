@@ -142,9 +142,10 @@ export const CIRCLE_OPERATION_NOT_INCLUDED = 'CIRCLE_OPERATION_NOT_INCLUDED';
 /**
  * MASTER-003 (P08): what the chain showed of that operation after its group closed. A closed group never changes, so it is an append-only event, and the group
  * and its steps are read with it (`pg-store.ts`). INCLUDED_LATE: the network included it after all; no step ran and its fee was charged in USDC.
- * CANCELLED: its owner used its nonce, so it can never be included or charged.
+ * CANCELLED: its owner used its nonce, so it can never be included or charged. NUMBER_USED: its nonce is used, too many blocks ago to find by which of the two.
  */
-export const CIRCLE_OPERATION_INCLUDED_LATE = 'CIRCLE_OPERATION_INCLUDED_LATE', CIRCLE_OPERATION_CANCELLED = 'CIRCLE_OPERATION_CANCELLED';
+export const CIRCLE_OPERATION_INCLUDED_LATE = 'CIRCLE_OPERATION_INCLUDED_LATE', CIRCLE_OPERATION_CANCELLED = 'CIRCLE_OPERATION_CANCELLED',
+  CIRCLE_OPERATION_NUMBER_USED = 'CIRCLE_OPERATION_NUMBER_USED';
 /** How long the worker keeps reading such an operation after its group closed, and how often. Its owner opening the run reads it whenever that is. */
 export const AFTER_CLOSE_WATCH_MS = 24 * 3_600_000, AFTER_CLOSE_RETRY_MS = 10 * 60_000;
 /**

@@ -285,11 +285,12 @@ describe('MASTER-003 P03: several Solana steps an external wallet signs in one r
   });
 
   it('at the run\'s expiry an undecided request keeps the run open; once proven it ends as never sent, or with what ran completed', async () => {
-    for (const ran of [false, true]) {
+    // A payment that ran after one that never did is as irreversible as one before it: the run stops part way, never as one where nothing happened.
+    for (const ran of [null, 0, 1]) {
       const s = await setup(EXTERNAL, AMOUNTS);
       try {
         const txs = (await s.prepare(0)).transactions;
-        if (ran) await sendOutside(s, txs[0]!);
+        if (ran !== null) await sendOutside(s, txs[ran]!);
         s.chain.advance(151);
         s.h.d.advance((await s.run()).expiresAt.getTime() - s.h.d.now().getTime() + 1_000);
         s.node.answer = m => m === 'getSignaturesForAddress' ? unavailable() : undefined;
@@ -298,9 +299,9 @@ describe('MASTER-003 P03: several Solana steps an external wallet signs in one r
         delete s.node.answer;
         await s.drain();
         const run = await s.run();
-        expect([run.state, run.code]).toEqual([ran ? 'HALTED' : 'FAILED', 'WORKFLOW_RUN_EXPIRED']);
-        expect((await s.steps())[0]).toBe(ran ? 'RECONCILED' : 'BLOCKED');
-        expect([s.paid(), s.chain.state.sent.length]).toEqual([[ran ? 500_000_000n : 0n, 0n, 0n], ran ? 1 : 0]);
+        expect([run.state, run.code]).toEqual([ran !== null ? 'HALTED' : 'FAILED', 'WORKFLOW_RUN_EXPIRED']);
+        expect((await s.steps()).slice(0, 2)).toEqual(ran === null ? ['BLOCKED', expect.any(String)] : ran === 0 ? ['RECONCILED', expect.not.stringMatching('RECONCILED')] : ['BLOCKED', 'RECONCILED']);
+        expect([s.paid(), s.chain.state.sent.length]).toEqual([UNITS.map((u, i) => i === ran ? u : 0n), ran !== null ? 1 : 0]);
       } finally { await s.t.drop(); }
     }
   });

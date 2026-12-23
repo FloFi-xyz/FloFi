@@ -345,8 +345,10 @@ export function planExecutionGroups(requirement: WorkflowRequirement, facts: Use
       if (strategy === 'EVM_USER_OPERATION') strategy = profile.eip155?.atomic[chain] === 'supported' || profile.eip155?.atomic[chain] === 'ready' ? 'EVM_WALLET_BATCH' : 'EVM_OWNER_STEP';
     }
     // MASTER-002 (P02): a FloFi Wallet address is planned as one operation only while it was never upgraded, so its owner always answers at least twice: the
-    // upgrade, then the payment. MASTER-003 (P07): also where Circle may pay (then a USDC permit comes between them: `tokenGas` says "at least").
-    const interactions = ownerStep ? members.length : strategy === 'EVM_USER_OPERATION' && profile.eip155?.wallet === 'FLOFI_WALLET' ? 2 : 1;
+    // upgrade, then the payment. MASTER-003 (P07): also where Circle may pay (then a USDC permit comes between them: `tokenGas` says "at least"). A later such
+    // group of the same chain finds the address upgraded by the first one, however that was paid: one confirmation, or more if Circle pays (the same "at least").
+    const upgraded = groups.some(g => g.chain === chain && g.strategy === 'EVM_USER_OPERATION');
+    const interactions = ownerStep ? members.length : strategy === 'EVM_USER_OPERATION' && profile.eip155?.wallet === 'FLOFI_WALLET' && !upgraded ? 2 : 1;
     // ADR-0010 review (C5): a batch or user operation on a chain where Circle may pay the fee: one confirmation if the owner's ETH pays when it is
     // prepared, two signatures if Circle does — not knowable now. MASTER-002 (P01): FloFi Wallet's own batch included (it signs Circle's typed data too).
     // Owner requirement (FloFi Wallet + Circle): a FloFi Wallet group of buildable steps on such a chain stays owner steps (its own flows, the owner's

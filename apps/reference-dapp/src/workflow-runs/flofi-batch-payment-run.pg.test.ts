@@ -22,6 +22,8 @@ import { observeRun, runView } from './service.ts';
 import { advanceRun } from './runner.ts';
 import { AFTER_CLOSE_RETRY_MS, AFTER_CLOSE_WATCH_MS } from './state-machine.ts';
 import { workflowRunHarness } from './workflow-run.test-harness.ts';
+import { EVM_PREPARED_TTL_MS } from '../user-funded/groups.ts';
+import { ownBatchOf } from '../user-funded/own-batch.ts';
 
 const CHAIN = 'eip155:8453', USDC = BASE_MAINNET_SWAP.usdc, FLOFI = { eip155: { wallet: 'FLOFI_WALLET', atomic: {}, typedData: true } };
 const RECIPIENTS = ['2', '3', '4'].map(x => '0x' + x.repeat(40)), ETH = 10n ** 18n;
@@ -280,6 +282,25 @@ describe('P05: a Batch Payment run with FloFi Wallet only (PostgreSQL)', () => {
       expect(view.groups[0]).toMatchObject({ submissions: [], gasPaid: null, notExecuted: [{ hash: String((await s.group()).prepared!.userOpHash) }] });
       expect(workflowRunState(view)).toMatchObject({ state: 'FAILED', reason: 'CIRCLE_OPERATION_CANCELLED' });
       expect(await s.events('GROUP_AFTER_CLOSE')).toEqual(['CIRCLE_OPERATION_CANCELLED']); expect(s.chain.control.tokenBalance(USDC, s.owner)).toBe(usdc); expect(s.paid()).toEqual([0n, 0n, 0n]);
+    } finally { await s.t.drop(); }
+  });
+
+  it('MASTER-003 P02: a first batch that ended unsent, with the ETH gone: Circle may carry the payment only once the chain proves that the first one can never run; paid once', async () => {
+    const s = await setup();
+    try {
+      Object.assign(s.h.runs.userFunded!, { firstBatchChains: [CHAIN] });
+      await s.start();
+      const first = ownBatchOf((await s.prepare()).prepared)!; expect(first.upgrade).toBeDefined(); expect(await s.group()).toMatchObject({ strategy: 'EVM_WALLET_BATCH', state: 'PREPARED' });
+      await workflowRunUserFundedDecline(s.h.surface, s.approval.approvalId, s.wallets, 0, first.preparationId);
+      s.chain.control.fundNative(s.owner, 0n);
+      // It could still be sent and land: only its own transaction number excludes it, so no other payment is offered beside it.
+      const held = async (why: string) => { expect(await refusal(s.prepare()), why).toBe('USER_FUNDED_INSUFFICIENT_NATIVE_BALANCE'); expect(await s.group(), why).toMatchObject({ strategy: 'EVM_WALLET_BATCH', state: 'PREPARED' }); };
+      await held('inside its window');
+      s.h.d.advance(EVM_PREPARED_TTL_MS + 1_000); await held('past its Review, not yet past its deadline on chain with the margin');
+      s.h.d.advance(3 * 60_000);
+      const again = await s.prepare(); expect(again).toMatchObject({ strategy: 'EVM_USER_OPERATION', prepared: { circle: { stage: 'AUTHORIZATION', atomicOnly: true }, gasPayment: { signatures: 3 } } });
+      await s.authorize(await s.signAll()); await s.h.drain((await s.run()).runId);
+      expect((await s.run()).state).toBe('COMPLETED'); expect(s.paid()).toEqual([1_000_000n, 2_000_000n, 3_000_000n]); expect(s.circle.control.sends()).toBe(1);
     } finally { await s.t.drop(); }
   });
 

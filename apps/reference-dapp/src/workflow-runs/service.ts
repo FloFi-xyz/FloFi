@@ -34,11 +34,12 @@ import { declineProofFacts, proveDeclinedBatchUnsent, sendsNativeValue } from '.
 import { advanceRun, type RunnerDeps } from './runner.ts';
 import { amountsAvailable, boundDeliveryRefusal } from './received-amounts.ts';
 import { preparedGroupDeliveryRefusal, recordLandedSolanaSteps, stopRunFromCurrent } from './user-funded-pass.ts';
-import { CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_INCLUDED_LATE, CIRCLE_OPERATION_NOT_INCLUDED, CONFIRM_RUN_SECONDS, isWalletBatchFallbackCode, MAYBE_SUBMITTED, WALLET_BATCH_FALLBACK_VERIFIED, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_REFUSAL_RECORDED,
+import { CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_INCLUDED_LATE, CIRCLE_OPERATION_NOT_INCLUDED, CIRCLE_OPERATION_NUMBER_USED, CONFIRM_RUN_SECONDS, isWalletBatchFallbackCode, MAYBE_SUBMITTED, WALLET_BATCH_FALLBACK_VERIFIED, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_REFUSAL_RECORDED,
   WALLET_BATCH_SETTLE_MS, WALLET_REQUEST_REJECTED, floFiSends, walletBatchUnanswered } from './state-machine.ts';
 import { isSingleEvmTransfer, planExecutionGroups, type UserFundedFacts, type WalletProfile } from './execution-groups.ts';
 import { singleTransferBatch } from '../user-funded/single-transfer.ts';
 import { requirementOf, assetKey } from '../delegation/steps.ts';
+import { ownBatchNeverRuns } from '../user-funded/own-batch-observe.ts';
 import { evmStepBuildable, MAX_BATCH_SLIPPAGE_BPS, type AssetAmountFact, type EvmGroupCalls } from '../user-funded/evm-calls.ts';
 import { paymentSummaries, plannedSteps, type PlannedStep } from '../user-funded/planned.ts';
 import { authorizeGroup, earlierSolanaBatchRequestOutcome, earlierSolanaRequestCode, EVM_PREPARED_TTL_MS, hasEarlierSolanaBatchRequest, isKoraGroup, isSolanaBatchPrepared, koraGroupNativeCovers,
@@ -698,9 +699,19 @@ async function prepareUserFundedGroupOnce(deps: WorkflowRunDeps, run: RunRecord,
   if ((g.strategy === 'EVM_OWNER_STEP' || g.strategy === 'SOLANA_OWNER_STEP') && !ownerCircle) refuse('WORKFLOW_RUN_GROUP_OWNER_STEP');
   if (ownerCircle && !await ownerStepsUnloaded(deps.store, run.runId, g)) refuse('WORKFLOW_RUN_GROUP_OWNER_STEP');
   asked.circle = ownerCircle;
-  const batch = g.strategy === 'EVM_WALLET_BATCH', now = deps.now();
+  const now = deps.now();
   // Nothing is handed out once the run's window has passed (a batch already in the owner's wallet is still answered, until its deadline).
   if (run.expiresAt <= now) refuse('WORKFLOW_RUN_EXPIRED');
+  // MASTER-003 (P02): an address's first batch that ended unsent gives its group back the strategy it was planned with once the chain proves that it can never run:
+  // who pays (the address's ETH, Circle in USDC, a bundler) is then decided afresh, as for an expired Circle operation. Before that proof only the same transaction number
+  // excludes it (below), and Circle's operation, which uses another number, could pay beside it.
+  const firstBatch = g.state === 'PREPARED' && wallet === 'FLOFI_WALLET' && g.validUntil && g.validUntil <= now ? ownBatchOf(g.prepared) : null, firstChain = firstBatch?.upgrade ? userFunded.evm(g.chain) : null;
+  if (firstBatch && firstChain && await ownBatchNeverRuns(firstChain, (g.prepared as unknown as { readonly group: EvmGroupCalls }).group, firstBatch)) {
+    const ended = g;
+    g = await deps.store.atomically(run.runId, async scope => await scope.groupTransition(run.runId, groupIndex, ['PREPARED'], 'EXPIRED', { code: 'USER_FUNDED_PREPARED_EXPIRED' }, 'GROUP_STATE', ended.version)
+      && scope.groupTransition(run.runId, groupIndex, ['EXPIRED'], 'PLANNED', { prepared: null, validUntil: null, code: null, strategy: 'EVM_USER_OPERATION' })) || refuse('WORKFLOW_RUN_CHANGED');
+  }
+  const batch = g.strategy === 'EVM_WALLET_BATCH';
   // A batch already handed to a browser goes again, or is prepared again, only to that browser (`handedTo`): its wallet may have sent it. Not FloFi
   // Wallet's own (MASTER-002, P01): FloFi sends that one, and records it first, so the owner may go on from any browser.
   if (batch && g.state === 'PREPARED' && !floFiSends(g) && !handedTo(g, handout)) refuse('WALLET_BATCH_HANDED_OUT_ELSEWHERE');
@@ -1416,7 +1427,7 @@ export type RunGroupView = ReturnType<typeof paymentSummaries> & { readonly inde
 /** The code a wallet batch group and its steps carry when the wallet split it and only part of it succeeded (`user-funded/evm-reconcile.ts`). */
 const WALLET_BATCH_PARTIALLY_EXECUTED = 'WALLET_BATCH_PARTIALLY_EXECUTED';
 /** MASTER-003 (P08): the codes of a group whose Circle-paid operation the network left out of its time window. */
-const CIRCLE_LEFT_OUT: ReadonlySet<string> = new Set([CIRCLE_OPERATION_NOT_INCLUDED, CIRCLE_OPERATION_INCLUDED_LATE, CIRCLE_OPERATION_CANCELLED]);
+const CIRCLE_LEFT_OUT: ReadonlySet<string> = new Set([CIRCLE_OPERATION_NOT_INCLUDED, CIRCLE_OPERATION_INCLUDED_LATE, CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_NUMBER_USED]);
 /**
  * Whether the run's own records PROVE nothing of it was ever sent: no step that may have reached a chain (`MAYBE_SUBMITTED`; in a user-funded run
  * a DELEGATED step only waits for its group), no group submitted, reconciled or failed, and no wallet batch ever handed to the owner's wallet (its
@@ -1579,6 +1590,7 @@ export async function runView(deps: { readonly store: Pick<WorkflowRunStore, 'st
   // MASTER-003 (P08): never "nothing was charged" while it can still be included.
   const notIncluded = leftOut && 'The network did not include a request the owner signed before its time window ended, so its steps did not run and can no longer run. '
     + (leftOut.code === CIRCLE_OPERATION_CANCELLED ? 'The owner cancelled it, so its network fee can no longer be charged.'
+      : leftOut.code === CIRCLE_OPERATION_NUMBER_USED ? `Since then either the owner cancelled it, or the network included it${leftOutUpgrades ? ', upgraded the owner\'s address' : ''} and charged its network fee in USDC: FloFi could not find which.`
       : leftOut.code === CIRCLE_OPERATION_INCLUDED_LATE ? `The network included it later: ${leftOutUpgrades ? 'the owner\'s address was upgraded and ' : ''}its network fee was charged in USDC.`
       : `If the network still includes it, ${leftOutUpgrades ? 'the owner\'s address is upgraded and ' : ''}its network fee is charged in USDC.`);
   const note = !options.outcomes ? 'The owner has not shared the transactions and evidence of this workflow with this conversation.'

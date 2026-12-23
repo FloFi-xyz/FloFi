@@ -93,6 +93,10 @@ describe('ADR-0010 review C5: a group whose network fee Circle may pay is never 
     expect(describeGroup(p.groups[0]!)).toMatch(/every payment, or none; its network fee is paid in ETH by your address \(two signatures the first time/);
     // MASTER-003 (P07): where Circle may pay, never fewer than the two it always asks (the plan said one); with no way to make it, today's refusal; ordinary steps and other wallets as before.
     expect(plan(payment, wallet, { ...bundled, tokenGasChains: [RH] }).groups[0]).toMatchObject({ strategy: 'EVM_USER_OPERATION', interactions: 2, tokenGas: 'CIRCLE_USDC_PAYMASTER' });
+    // MASTER-003 (P07): the first of them upgrades the address, however it is paid: a later one of the same chain is one confirmation ("at least", where Circle may pay it).
+    const both: UserFundedFacts = { ...ALL, firstUseChains: [RH, 'eip155:8453'] }, twice: WalletProfile = { eip155: { wallet: 'FLOFI_WALLET', atomic: { [RH]: 'unsupported', 'eip155:8453': 'unsupported' }, typedData: true } };
+    const apart = { version: 2, steps: [payment, { ...payment, network: 'base', asset: 'USDC' }, payment] };
+    expect(plan(apart, twice, both).groups.map(g => [g.chain, g.strategy, g.interactions])).toEqual([[RH, 'EVM_USER_OPERATION', 2], ['eip155:8453', 'EVM_USER_OPERATION', 2], [RH, 'EVM_USER_OPERATION', 1]]);
     expect(() => plan(payment, wallet)).toThrow('BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE');
     expect(() => plan(payment, { eip155: { ...wallet.eip155!, wallet: 'INJECTED' } }, bundled)).toThrow('BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE');
     const steps = { version: 2, steps: recipients.map(r => ({ action: 'transfer', network: 'robinhood', asset: 'USDG', ...r })) };

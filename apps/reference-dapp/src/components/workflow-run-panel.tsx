@@ -31,7 +31,7 @@ import { isFloFiSolanaWalletName } from '../wallet/flofi-solana-wallet';
 import { floFiSignerIssue } from '../accounts/privy-context';
 import { useOptionalJupiter } from '../state/jupiter-store';
 import type { WalletWorkflowReviewView } from '../delegation/views';
-import { CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_NOT_INCLUDED, WALLET_BATCH_OUTCOME_UNKNOWN, canEndWorkflow, haltedAs, refusedInWallet, refusedPaymentEndsAt, walletBatchRefusalCode } from '../workflow-runs/state-machine';
+import { CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_NOT_INCLUDED, CIRCLE_OPERATION_NUMBER_USED, WALLET_BATCH_OUTCOME_UNKNOWN, canEndWorkflow, haltedAs, refusedInWallet, refusedPaymentEndsAt, walletBatchRefusalCode } from '../workflow-runs/state-machine';
 import { OWN_BATCH_ENDED } from '../domain/approved-ux';
 import { EXECUTION_PHASE_LABEL } from '../domain/execution-phase';
 import { awaitedDelivery, runProgress, runStepPhase } from '../workflow-runs/run-step-phase';
@@ -154,13 +154,15 @@ const NOTHING_SENT: ReadonlySet<string> = new Set(['WALLET_REQUEST_REJECTED', 'W
  * stopped at its expiry, SKIPPED ("Not run") when it was ended, anything else — would claim the batch did not run, which nothing proves.
  */
 const ANSWERED_STATES: readonly string[] = ['AUTHORIZED', 'SUBMITTED', 'UNCERTAIN', 'RECONCILED', 'FAILED'];
+/** `mayHaveExecuted` (MASTER-003, P03): a Solana group stopped because an earlier request of it ran, or may have run, through the owner's wallet outside FloFi. */
+type RunItem = { readonly state: string; readonly code: string | null; readonly mayHaveExecuted?: true | undefined };
 /**
  * A step or group carrying WALLET_BATCH_OUTCOME_UNKNOWN (the run was stopped at its expiry or ended while a batch handed to the owner's wallet
  * had no recorded answer) in a state that does not say otherwise: it may have executed before its on-chain deadline.
  */
-const batchUnanswered = (item: { readonly state: string; readonly code: string | null }) => item.code === WALLET_BATCH_OUTCOME_UNKNOWN && !ANSWERED_STATES.includes(item.state);
+const batchUnanswered = (item: RunItem) => (item.code === WALLET_BATCH_OUTCOME_UNKNOWN || item.mayHaveExecuted === true) && !ANSWERED_STATES.includes(item.state);
 /** A step's or group's state in words; one whose wallet batch may have executed unseen is never called "Not run" or "Stopped before submission". */
-const stateText = (labels: Readonly<Record<string, string>>, item: { readonly state: string; readonly code: string | null }) =>
+const stateText = (labels: Readonly<Record<string, string>>, item: RunItem) =>
   batchUnanswered(item) ? 'Its batch may have executed before it expired; check your wallet\'s activity' : labels[item.state] ?? item.state;
 /**
  * A step's state in words. A user-funded run's DELEGATED step belongs to its group, so it says what that group shows: signed in the wallet,
@@ -168,8 +170,8 @@ const stateText = (labels: Readonly<Record<string, string>>, item: { readonly st
  * The channels' rule (channels/core/status.ts) and the Editor's. A delegated-mode run's DELEGATED step keeps "Authorized" (its grant was signed).
  */
 const stepText = (run: WorkflowRunClaim['run'], step: WorkflowRunClaim['run']['steps'][number]) => {
-  if (batchUnanswered(step) || run.mode !== 'USER_FUNDED' || step.state !== 'DELEGATED') return stateText(STEP_STATE, step);
-  const group = (run.groups ?? []).find(g => g.steps[0] <= step.index && step.index <= g.steps[1]);
+  const group = (run.groups ?? []).find(g => g.steps[0] <= step.index && step.index <= g.steps[1]), item: RunItem = { ...step, mayHaveExecuted: group?.mayHaveExecuted };
+  if (batchUnanswered(item) || run.mode !== 'USER_FUNDED' || step.state !== 'DELEGATED') return stateText(STEP_STATE, item);
   return group && refusedInWallet(group) ? 'Refused in your wallet' : group?.signed ? 'Signed in your wallet' : ['RUNNING', 'ATTENTION'].includes(run.state) ? 'Waiting for your wallet' : 'Not signed';
 };
 
@@ -493,7 +495,7 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
   // the run's note, workflow-runs/service.ts, and the channels'): the halted or ended words then never say "before any step completed", "nothing
   // sent" or that the reconciled steps' funds still rest in the wallet. A COMPLETED run reconciled every step, and says so.
   const unanswered = run.state !== 'COMPLETED'
-    && ((run.groups ?? []).some(g => g.code === WALLET_BATCH_OUTCOME_UNKNOWN) || run.steps.some(s => s.code === WALLET_BATCH_OUTCOME_UNKNOWN));
+    && ((run.groups ?? []).some(g => g.code === WALLET_BATCH_OUTCOME_UNKNOWN || g.mayHaveExecuted === true) || run.steps.some(s => s.code === WALLET_BATCH_OUTCOME_UNKNOWN));
   // Such a run is never "nothing sent" (badge or text), whatever a view without the server's own `halted` would suggest (fails closed to STOPPED).
   const halted = run.state === 'HALTED' ? (unanswered && haltedAs(run) === 'NOTHING_SENT' ? 'STOPPED' : haltedAs(run)) : null;
   const endable = canEndWorkflow(run, run.steps, run.groups ?? [], new Date());
@@ -648,7 +650,7 @@ export function WorkflowRunPanel({ claim, approvalId, secret, statusShared = fal
     {/* Shown once the run can no longer relay it: ended, or halted AT that group (a halted run that may still resume would relay a later one when due). */}
     {/* One that reached the chain (its transaction is listed) spent its nonce there, whatever its result: there is nothing left to cancel. */}
     {run.mode === 'USER_FUNDED' && !['RUNNING', 'ATTENTION'].includes(run.state) && (run.groups ?? []).filter(g => g.strategy === 'EVM_USER_OPERATION' && g.signed && !g.submissions?.length
-      && !['SUBMITTED', 'UNCERTAIN', 'RECONCILED'].includes(g.state) && g.code !== CIRCLE_OPERATION_CANCELLED && (run.state !== 'HALTED' || g.index === currentGroup?.index)).map(g => {
+      && !['SUBMITTED', 'UNCERTAIN', 'RECONCILED'].includes(g.state) && g.code !== CIRCLE_OPERATION_CANCELLED && g.code !== CIRCLE_OPERATION_NUMBER_USED && (run.state !== 'HALTED' || g.index === currentGroup?.index)).map(g => {
       const label = stepsOf(tr, g.steps[0], g.steps[1]), sent = revocations[g.index];
       return <div key={`revoke-${g.index}`} className="workflow-run-choice">
         <p role="note" id={`revoke-note-${g.index}`}>{tr(g.code === CIRCLE_OPERATION_NOT_INCLUDED ? CIRCLE_NOT_INCLUDED_CANCEL[g.gasPayment?.upgrade ? 'UPGRADE' : 'FEE']
