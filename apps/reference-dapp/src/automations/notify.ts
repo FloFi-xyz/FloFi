@@ -9,14 +9,18 @@
  * A notification holds no authority and no approval secret. Its delivery never changes the occurrence: a failure is recorded as delivery
  * bookkeeping and retried by the work item (Channel Core retries the send itself). The item is idempotent: a retry finds the outbox
  * row already queued and sends nothing twice.
+ *
+ * BUILD-FLOFI-POSITION-GUARDIAN-001: a Guardian's alert says what is watched, what was read and the owner's own limits only in a chat whose account
+ * allowed it to read the portfolio (0047), asked for here and again as each message is sent; every other linked chat gets the alert without them. No
+ * alert waits for that answer or is lost to it. The same item with `event: 'cleared'` says once that the alert is over.
  */
-import type { Database } from '@defi-workflow-engine/cloud-runtime';
+import type { Database, Queryable } from '@defi-workflow-engine/cloud-runtime';
 import type { ChannelReply } from '../channels/core/types.ts';
 import type { SubscriberResult } from '../channels/core/subscriber.ts';
-import { notificationLinkLabel, notificationReply, type Language } from './copy.ts';
+import { guardianLinkLabel, guardianNotice, isGuardian, notificationLinkLabel, notificationReply, type Language } from './copy.ts';
 import type { AutomationLogger } from './log.ts';
-import { OPEN_OCCURRENCE, type AutomationStore } from './store.ts';
-import { targetsOf } from './subscriptions.ts';
+import { OPEN_OCCURRENCE, type AutomationStore, type OccurrenceRecord, type RuleRecord } from './store.ts';
+import { targetsOf, telegramGrantMarks } from './subscriptions.ts';
 
 /** A channel that can carry automation notifications on this deployment (Telegram), bound to its adapter and Channel Core store. */
 export type ChannelNotifier = { readonly channel: 'TELEGRAM';
@@ -24,6 +28,33 @@ export type ChannelNotifier = { readonly channel: 'TELEGRAM';
 export type NotifyDeps = { readonly store: AutomationStore; readonly db: Database; readonly tenantId: string; readonly origin: string; readonly log: AutomationLogger;
   readonly now: () => Date; readonly notifier: ChannelNotifier | null };
 export const occurrenceLink = (origin: string, occurrenceId: string) => `${origin}/app/automations?occurrence=${occurrenceId}`;
+/** A Guardian on the Agents page, by its rule in one wallet: an opaque id, which opens nothing without its owner's session. */
+export const guardianLink = (origin: string, ruleId: string) => `${origin}/app/agents?guardian=${ruleId}`;
+/**
+ * The outbox key of one message in one chat. A key is unique in the tenant, not in the chat, so with one key for both chats of an owner only the first got its message. The chat
+ * that holds the plain key keeps it (a message an earlier version queued included) and any other adds its own id, so a retry finds the same key again whatever the order of the
+ * chats is by then.
+ */
+export async function chatKey(db: Queryable, tenantId: string, key: string, conversationId: string): Promise<string> {
+  const held = (await db.query<{ conversation_id: string }>('SELECT conversation_id FROM channel_outbox WHERE tenant_id = $1 AND dedupe_key = $2', [tenantId, key])).rows[0];
+  return !held || held.conversation_id === conversationId ? key : `${key}:${conversationId}`;
+}
+/** What an `automation.notify` item is about: the occurrence itself, or that the alert it raised is over. */
+export type NotifyEvent = 'cleared';
+/** For how long the end of an alert is worth telling: a chat that could not be reached for longer would hear of a day that is gone, perhaps after a newer alert. */
+export const CLEARED_TTL_MS = 6 * 3_600_000;
+/** Whether there is still something to say: an open occurrence, or an alert that ended a while ago because its condition did. A Guardian edited since asks another question. */
+async function current(deps: NotifyDeps, o: OccurrenceRecord, event: NotifyEvent | undefined, now: Date): Promise<boolean> {
+  if (event !== 'cleared') return OPEN_OCCURRENCE.includes(o.state) && o.expiresAt > now;
+  if (o.outcome !== 'CONDITION_CLEARED' || !o.decidedAt || now.getTime() - o.decidedAt.getTime() > CLEARED_TTL_MS) return false;
+  const edited = (await deps.store.lastEdits(o.owner, o.ruleId)).get(o.ruleId);
+  return !edited || edited < o.createdAt;
+}
+/** A Guardian's message for one chat. With the mark of a live grant the text with its figures is sealed beside the other, and Channel Core decides between them as it sends. */
+function guardianMessage(origin: string, language: Language, rule: RuleRecord, o: OccurrenceRecord, event: NotifyEvent | undefined, mark: string | undefined): ChannelReply {
+  const { full, prepares, ...notice } = guardianNotice(language, rule, o, event), url = prepares ? occurrenceLink(origin, o.occurrenceId) : guardianLink(origin, rule.ruleId);
+  return { ...notice, choices: [], link: { label: guardianLinkLabel(language, prepares), url }, ...mark && full ? { granted: { mark, ...full } } : {} };
+}
 
 /**
  * `retrying`: messages the provider has not taken yet and will retry. BUILD-FLOFI-RELIABILITY-FIX-001 (P04-B): the work item is retried while any
@@ -36,11 +67,14 @@ export const occurrenceLink = (origin: string, occurrenceId: string) => `${origi
  * occurrence is open, so a corrected secret delivers the notification once (never after it expires or is acted on).
  */
 export type NotifyOutcome = { readonly attempted: number; readonly queued: number; readonly retrying: number; readonly blocked: number };
-export async function notifyOccurrence(deps: NotifyDeps, occurrenceId: string): Promise<NotifyOutcome> {
+export async function notifyOccurrence(deps: NotifyDeps, occurrenceId: string, event?: NotifyEvent): Promise<NotifyOutcome> {
   const now = deps.now(), o = await deps.store.occurrenceById(occurrenceId), none = { attempted: 0, queued: 0, retrying: 0, blocked: 0 };
-  if (!o || !OPEN_OCCURRENCE.includes(o.state) || o.expiresAt <= now) return none;
+  if (!o || !await current(deps, o, event, now)) return none;
   const rule = await deps.store.ruleById(o.ruleId);
   if (!rule) return none;
+  const guardian = isGuardian(rule), message = `automation:${o.occurrenceId}${event ? `:${event}` : ''}`;
+  const ordinary = (language: Language): ChannelReply => ({ ...notificationReply(language, rule, o), choices: [],
+    link: { label: notificationLinkLabel(language), url: occurrenceLink(deps.origin, o.occurrenceId) } });
   const targets = (await targetsOf(deps.db, deps.tenantId, o.owner, now)).filter(t => t.channel === 'TELEGRAM');
   let attempted = 0, queued = 0, retrying = 0, blocked = 0;
   // P01 review: the record is one row per (occurrence, channel), so with several linked chats it states the most severe outcome (an undeliverable chat
@@ -55,8 +89,10 @@ export async function notifyOccurrence(deps: NotifyDeps, occurrenceId: string): 
       deps.log.info('automation.notification_attempted', { occurrence: o.occurrenceId, channel: 'telegram', status: 'SKIPPED', code: 'CHANNEL_NOT_ENABLED' });
       continue;
     }
-    const result = await deps.notifier.send(target.conversationId, `automation:${o.occurrenceId}`, language => ({ ...notificationReply(language, rule, o), choices: [],
-      link: { label: notificationLinkLabel(language), url: occurrenceLink(deps.origin, o.occurrenceId) } }));
+    // A consent that cannot be read is no consent, and never a reason to keep the alert back.
+    const [mark] = guardian ? await telegramGrantMarks(deps.db, deps.tenantId, target.conversationId, now, o.owner).catch(() => []) : [];
+    const key = await chatKey(deps.db, deps.tenantId, message, target.conversationId);
+    const result = await deps.notifier.send(target.conversationId, key, language => guardian ? guardianMessage(deps.origin, language, rule, o, event, mark) : ordinary(language));
     const unreadable = result.code === 'SUBSCRIBER_ADDRESS_UNREADABLE';
     const status = result.queued ? 'QUEUED' : unreadable ? 'FAILED' : 'SKIPPED';
     if (result.queued) queued++;
@@ -66,7 +102,8 @@ export async function notifyOccurrence(deps: NotifyDeps, occurrenceId: string): 
     deps.log.info('automation.notification_attempted', { occurrence: o.occurrenceId, channel: 'telegram', status, ...result.code ? { code: result.code } : {},
       ...result.report ? { delivery: result.report.sent ? 'sent' : result.report.retrying ? 'retrying' : result.report.failed ? 'failed' : 'pending' } : {} });
   }
+  // One row per occurrence and channel (0010), and it is the alert's own: what happened to the message that ends it is in the log.
   const outcome = recorded as { readonly status: keyof typeof rank; readonly code: string | null } | null;
-  if (outcome) await deps.store.recordNotification(o.occurrenceId, 'TELEGRAM', outcome.status, outcome.code, now);
+  if (outcome && !event) await deps.store.recordNotification(o.occurrenceId, 'TELEGRAM', outcome.status, outcome.code, now);
   return { attempted, queued, retrying, blocked };
 }

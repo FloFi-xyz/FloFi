@@ -155,10 +155,12 @@ describe('positions', () => {
       // Anyone can send a position NFT: this one holds a token nobody trades, at an absurd price.
       lp('8', [asset(odd, 'odd', 18, String(10n ** 18n), { recordedOwedUnits: '5' }), asset(BASE_USDC, 'USDC', 6, '1000000')], null)] })];
     const value = await snapshot([evm()], world, { positions, prices: cg.prices });
-    expect(brief(value)).toEqual([['LIQUID', 'USDC', '1.00', 'CHAINLINK'], ['LIQUIDITY', 'DAI', '20.00', 'COINGECKO'], ['LIQUIDITY', 'USDC', '0.00', null], ['COLLECTABLE_FEE', 'USDC', '2.50', 'CHAINLINK'],
+    // The collect of the first was read: nothing in DAI is an answer. The second one's was not, so only what the protocol recorded is here, and it says so.
+    expect(brief(value)).toEqual([['LIQUID', 'USDC', '1.00', 'CHAINLINK'], ['LIQUIDITY', 'DAI', '20.00', 'COINGECKO'], ['LIQUIDITY', 'USDC', '0.00', null], ['COLLECTABLE_FEE', 'DAI', '0.00', null], ['COLLECTABLE_FEE', 'USDC', '2.50', 'CHAINLINK'],
       ['LIQUIDITY', 'odd', null, 'LOW_LIQUIDITY'], ['LIQUIDITY', 'USDC', '1.00', 'CHAINLINK'], ['COLLECTABLE_FEE', 'odd', null, 'LOW_LIQUIDITY']]);
     expect(value.totals).toMatchObject({ walletUsd: '1.00', defiUsd: '21.00', grossUsd: '22.00', netUsd: '22.00' });
-    expect(value.rows.filter(row => row.positionId === `${BASE}:Uniswap V3:7`)).toHaveLength(3);
+    expect(value.rows.filter(row => row.positionId === `${BASE}:Uniswap V3:7`)).toHaveLength(4);
+    expect(value.rows.filter(row => row.kind === 'COLLECTABLE_FEE').map(row => row.recorded ?? false)).toEqual([false, false, true]);
   });
 
   it('shows a Solana lending position with FloFi\'s derived APY and the protocol\'s own ratios, and only its oracle where no market prices the asset', async () => {
@@ -191,6 +193,126 @@ describe('positions', () => {
     expect(brief(fixture)[1]).toEqual(['SUPPLIED', 'USDC', '5.00', 'FIXTURE']);
     expect([live.mocked, fixture.mocked]).toEqual([true, true]);
     expect(cg.urls).toEqual([]);
+  });
+});
+
+describe('BUILD-FLOFI-POSITION-GUARDIAN-001: what a watch of the positions needs of them', () => {
+  const RANGE = { lower: '2000', upper: '4000', current: '3000', base: 'WETH', quote: 'USDC', full: false }, WETH = '0x4200000000000000000000000000000000000006', ODD = tokenAt(0xf4);
+  type Pool = NonNullable<PositionScan['positions'][number]['pool']>;
+  const lp = (id: string, assets: readonly PositionAsset[], reserves: Pool['reserves'], input: { readonly collectable?: readonly [string, string] | null; readonly rangeState?: 'IN_RANGE' | 'BELOW_RANGE' } = {}) => ({
+    id, type: 'LIQUIDITY' as const, assets, pool: { range: RANGE, reserves },
+    liquidity: { manageable: { ok: true }, collectable: null, rangeState: 'IN_RANGE', ...input } }) as unknown as PositionScan['positions'][number];
+  const weth = (units: string) => asset(WETH, 'WETH', 18, units), usdc = (units: string) => asset(BASE_USDC, 'USDC', 6, units), ONE = 10n ** 18n;
+  const world: FakeWorld = { prices: feeds({ ETH: '3000', USDC: '1' }), evm: { base: { native: ONE, balances: { [BASE_USDC]: 50_000_000n } } },
+    catalogs: { base: [catalogAssetOf('base', 'USDC', BASE_USDC, 6, 'STABLECOIN'), catalogAssetOf('base', 'WETH', WETH, 18), catalogAssetOf('base', 'ODD', ODD, 18)] } };
+
+  it('values a pool by what it holds at the prices of the same snapshot, whatever is left on each side of the position, and never counts it as the wallet\'s', async () => {
+    const cg = market({ [ODD]: '2' }), positions = async () => [scan(AAVE), scan({ ...UNISWAP, positions: [
+      lp('7', [weth(String(ONE)), usdc('0')], [String(1_000n * ONE), '4000000000000'], { rangeState: 'BELOW_RANGE' }), lp('8', [weth('5'), usdc('5')], null),
+      lp('9', [asset(ODD, 'ODD', 18, '0'), usdc('1000000')], [String(500n * ONE), '7000000']), lp('10', [asset(tokenAt(0xf5), 'NONE', 18, '0'), usdc('1000000')], ['1', '7000000'])] })];
+    const value = await snapshot([evm()], world, { positions, prices: cg.prices }), of = (id: string) => value.rows.filter(row => row.positionId === `${BASE}:Uniswap V3:${id}`);
+    // 1,000 WETH at $3,000 and $4,000,000; the empty side of the position is priced for the pool it is in.
+    expect(of('7').map(row => [row.kind, row.poolTvlUsd, row.rangeState, row.range])).toEqual(Array(2).fill(['LIQUIDITY', '7000000.00', 'BELOW_RANGE', RANGE]));
+    expect([of('8'), of('9'), of('10')].map(rows => rows.map(row => row.poolTvlUsd))).toEqual([[null, null], ['1007.00', '1007.00'], [null, null]]);
+    expect(value.totals).toMatchObject({ walletUsd: '3050.00', defiUsd: '3002.00', grossUsd: '6052.00' });
+    expect(value.rows.filter(row => row.kind === 'LIQUIDITY')).toHaveLength(8);
+    // One request, for the two tokens no feed serves.
+    expect(cg.urls).toHaveLength(1);
+  });
+
+  it('says which deposits back no debt, and keeps silent where one does', async () => {
+    const deposit = (id: string, collateralEnabled: boolean | null | undefined) => ({ id, type: 'SUPPLIED' as const, apyPercent: '4', ...collateralEnabled === undefined ? {} : { collateralEnabled },
+      assets: [asset(BASE_USDC, 'USDC', 6, '1000000')] });
+    const value = await snapshot([evm()], world, { positions: async () => [scan({ ...AAVE, positions: [deposit('a', true), deposit('b', false), deposit('c', null), deposit('d', undefined)] })] });
+    expect(value.rows.filter(row => row.kind === 'SUPPLIED').map(row => 'collateral' in row ? row.collateral : 'BACKS')).toEqual(['BACKS', false, null, 'BACKS']);
+  });
+
+  it('carries a liquidated position and an old price beside the totals they leave incomplete', async () => {
+    const JUPITER = { protocol: 'Jupiter Lend', network: 'Solana', chain: SOLANA } as const, address = mintAt(63), key = `${SOLANA}:jupiter-lend:JUPITER_VAULT:${address}`, notice = { code: 'JUPITER_LEND_POSITION_LIQUIDATED', position: address };
+    const lending = { ref: { protocol: 'kamino-lend', chain: SOLANA, kind: 'KAMINO_OBLIGATION', positionId: mintAt(61), owner: SOLANA_WALLET },
+      supplied: [{ mint: SOLANA_USDC, aprBps: 1, units: '1' }], borrowed: [{ mint: SOLANA_USDC, aprBps: 1, units: '1' }],
+      risk: { model: 'KAMINO_LTV', ltvBps: null, maxLtvBps: null, liquidationLtvBps: null, unread: 'KAMINO_PRICES_STALE' } } as unknown as LendingPositionView;
+    const kamino = scan({ ...KAMINO, positions: [{ id: 'd', type: 'VARIABLE_DEBT', lending, assets: [asset(SOLANA_USDC, 'USDC', 6, '1')] }] });
+    const read = (jupiter: Partial<PositionScan>) => snapshot([solana()], { prices: feeds({ SOL: '150', USDC: '1' }), solana: { lamports: 0n } },
+      { positions: async () => [kamino, scan({ ...JUPITER, status: 'PARTIAL', ...jupiter })] });
+    const value = await read({ notices: [notice, { code: 'SOLANA_LENDING_RATES_UNAVAILABLE', position: null }], liquidated: [key] }), of = (from: typeof value) => from.coverage.protocols.find(item => item.protocol === 'Jupiter Lend')!;
+    expect(value.liquidated).toEqual([{ wallet: 0, network: 'solana', protocol: 'Jupiter Lend', positionId: key }]);
+    expect(value.risk).toEqual([expect.objectContaining({ protocol: 'Kamino Lend', ltvBps: null, liquidationLtvBps: null, unread: 'KAMINO_PRICES_STALE' })]);
+    // Every position it found is said, and what is left of the liquidated one is in no total.
+    expect(of(value)).toEqual({ wallet: 0, network: 'solana', protocol: 'Jupiter Lend', status: 'PARTIAL', observedAt: CHAIN_NOW.toISOString(), debtUnknown: true, accounted: true });
+    expect(value.totals).toMatchObject({ debtUsd: null, netUsd: null, complete: false });
+    // Anything else it left out may be a position: another vault, an address nobody carried, a class that was not searched.
+    const others: Partial<PositionScan>[] = [{ notices: [notice, { code: 'JUPITER_LEND_VAULT_NOT_SUPPORTED', position: mintAt(64) }], liquidated: [key] }, { notices: [notice] },
+      { notices: [{ code: 'KAMINO_LEND_DISCOVERY_VANILLA_IDS_ONLY', position: null }] }, {}];
+    for (const other of others) expect(of(await read(other)), JSON.stringify(other)).not.toHaveProperty('accounted');
+    expect(await read({ status: 'COMPLETE' })).not.toHaveProperty('liquidated');
+  });
+
+  describe('the positions alone', () => {
+    const debt = { id: 'c', type: 'VARIABLE_DEBT' as const, apyPercent: '6.1', assets: [asset(DAI, 'DAI', 18, String(200n * ONE), { oraclePriceUsd: '1.01' })] };
+    const own = async (): Promise<readonly PositionScan[]> => [scan({ ...AAVE, risk: { healthFactor: '1804299999999999999', liquidationThresholdBps: '7800', ltvBps: 4321 },
+        positions: [{ id: 'a', type: 'SUPPLIED', apyPercent: '1.5', assets: [weth(String(ONE))] }, debt] }),
+      scan({ ...UNISWAP, positions: [lp('7', [weth(String(ONE)), usdc('1000000')], [String(ONE), '1000000'], { collectable: ['0', '2500000'] }), lp('9', [asset(ODD, 'ODD', 18, String(ONE)), usdc('0')], [String(ONE), '1'])] })];
+    const alone = async (wallets: readonly SnapshotWallet[], seams: PortfolioSnapshotSeams, options: { readonly admit?: () => Promise<boolean> } = {}) =>
+      readPortfolioSnapshot({ wallets, env: {}, parts: 'POSITIONS', seams: { now: () => CHAIN_NOW, ...seams }, ...options });
+    it('reads no balance, asks no indexer and no market, takes no slot of the balances, and values what a feed or a protocol prices', async () => {
+      const log: NonNullable<FakeWorld['log']> = [], cg = market({ [ODD]: '2', [DAI]: '9' }), indexer = vi.fn(async () => ({ tokenBalances: [] })), admit = vi.fn(async () => true);
+      const limiter = createAdmissionLimiter({ windowMs: 60_000, maxConcurrent: 1, maxPerWindow: 60 });
+      const taken = limiter.acquire()!, result = await alone([evm()], { limiter, slotWaitMs: 0, wallet: worldSeams({ ...world, log }), positions: own, prices: cg.prices, discovery: { indexer } }, { admit });
+      taken();
+      if (!result.ok) throw new Error(result.code);
+      const { snapshot: value } = result;
+      expect([log, cg.urls, indexer.mock.calls, admit.mock.calls]).toEqual([[], [], [], []]);
+      expect(brief(value)).toEqual([['SUPPLIED', 'WETH', '3000.00', 'CHAINLINK'], ['DEBT', 'DAI', '202.00', 'PROTOCOL_ORACLE'], ['LIQUIDITY', 'WETH', '3000.00', 'CHAINLINK'],
+        ['LIQUIDITY', 'USDC', '1.00', 'CHAINLINK'], ['COLLECTABLE_FEE', 'WETH', '0.00', null], ['COLLECTABLE_FEE', 'USDC', '2.50', 'CHAINLINK'],
+        ['LIQUIDITY', 'ODD', null, 'PRICES_UNAVAILABLE'], ['LIQUIDITY', 'USDC', '0.00', null]]);
+      expect(value.rows.map(row => row.poolTvlUsd)).toEqual([undefined, undefined, '3001.00', '3001.00', undefined, undefined, null, null]);
+      expect(value.risk).toMatchObject([{ healthFactor: '1.8042', ltvBps: 4321 }]);
+      // It says nothing of the wallet around them, so it states no gross, no net and no share.
+      expect(value).toMatchObject({ parts: 'POSITIONS', totals: { walletUsd: null, grossUsd: null, netUsd: null, debtUsd: '202.00', complete: false },
+        allocation: { byNetwork: [], byAsset: [], byProtocol: [], byWallet: [] }, coverage: { networks: [], protocols: [{ protocol: 'Aave V3', status: 'COMPLETE' }, { protocol: 'Uniswap V3' }] } });
+    });
+    it('is as quiet on Solana, where the scan reads the token accounts it needs by itself', async () => {
+      const log: NonNullable<FakeWorld['log']> = [], cg = market({}), indexer = vi.fn(async () => ({}));
+      const kamino = scan({ ...KAMINO, positions: [{ id: mintAt(61), type: 'SUPPLIED', apyPercent: '4', assets: [asset(SOLANA_USDC, 'USDC', 6, '5000000')] }] });
+      const wallet = worldSeams({ prices: feeds({ SOL: '150', USDC: '1' }), solana: { lamports: 7n }, log });
+      const result = await alone([solana()], { wallet, positions: async () => [kamino], prices: cg.prices, discovery: { indexer } });
+      expect(result).toMatchObject({ ok: true, snapshot: { parts: 'POSITIONS', rows: [{ kind: 'SUPPLIED', network: 'solana', valueUsd: '5.00', price: { source: 'CHAINLINK' } }],
+        coverage: { networks: [], protocols: [{ protocol: 'Kamino Lend', status: 'COMPLETE' }] } } });
+      expect([log, cg.urls, indexer.mock.calls]).toEqual([[], [], []]);
+    });
+    it('finds the same positions and risks as the whole read', async () => {
+      const whole = await snapshot([evm()], world, { positions: own, prices: market({ [ODD]: '2' }).prices }), part = await alone([evm()], { wallet: worldSeams(world), positions: own, prices: market({}).prices });
+      if (!part.ok) throw new Error(part.code);
+      const identity = (rows: typeof whole.rows) => rows.filter(row => row.positionId !== null).map(row => [row.kind, row.network, row.positionId, row.asset.key, row.units, row.apyPercent, row.rangeState]);
+      expect(identity(part.snapshot.rows)).toEqual(identity(whole.rows));
+      expect([part.snapshot.risk, part.snapshot.coverage.protocols]).toEqual([whole.risk, whole.coverage.protocols]);
+      expect(whole).not.toHaveProperty('parts');
+    });
+    it('keeps an unproven wallet\'s positions unread, and asks the same gate as the balances whether a network that did not answer is served', async () => {
+      const positions = vi.fn(own), unproven = await alone([evm(EVM_WALLET, { verified: false })], { wallet: worldSeams(world), positions });
+      expect(positions).not.toHaveBeenCalled();
+      expect(unproven).toMatchObject({ ok: true, snapshot: { rows: [], coverage: { protocols: [{ network: 'base', protocol: 'Aave V3', status: 'WALLET_UNVERIFIED' }, { network: 'base', protocol: 'Uniswap V3', status: 'WALLET_UNVERIFIED' }] } } });
+      const off = { status: 'NETWORK_UNAVAILABLE' as const, observedAt: null, provenance: null };
+      const scans = [scan({ ...AAVE, ...off }), scan({ ...AAVE, network: 'Ethereum', chain: ETHEREUM, ...off }), scan({ ...AAVE, network: 'Arbitrum One', chain: 'eip155:42161', ...off })];
+      const served = await alone([evm()], { wallet: worldSeams({ ...world, modes: { 'arbitrum-one': 'fail' } }), positions: async () => scans });
+      // Base is served, so its protocol is a gap; Ethereum is off; the gate of Arbitrum did not answer, so it may be served.
+      expect(served.ok && served.snapshot.coverage.protocols.map(item => [item.network, item.status, item.notServed ?? false])).toEqual([['base', 'UNSUPPORTED', true], ['ethereum', 'UNSUPPORTED', false], ['arbitrum-one', 'UNSUPPORTED', true]]);
+    });
+    it('waits for a slot of the scans as long as it is told, without giving up the time to read, and then says that it is busy', async () => {
+      const waiting: (() => void)[] = [];
+      aave.read = async () => { await new Promise<void>(resolve => { waiting.push(resolve); }); return { ok: false, code: 'ETHEREUM_MAINNET_NOT_ENABLED' }; };
+      try {
+        const [a, b, c, d] = evmWallets(4, 0xd100), seams = { wallet: worldSeams(world) }, first = [alone([a!], seams), alone([b!], seams)];
+        await vi.waitFor(() => { expect(waiting.length).toBeGreaterThanOrEqual(6); });
+        // Both slots of the process are taken.
+        expect(await alone([c!], { ...seams, slotWaitMs: 0 })).toEqual({ ok: false, code: 'PORTFOLIO_BUSY' });
+        const patient = alone([d!], { ...seams, slotWaitMs: 5_000, budgetMs: 3_000 });
+        await new Promise(resolve => { setTimeout(resolve, 300); });
+        const release = setInterval(() => { for (const resolve of waiting.splice(0)) resolve(); }, 20);
+        try { expect((await Promise.all([...first, patient])).map(result => result.ok)).toEqual([true, true, true]); } finally { clearInterval(release); }
+      } finally { aave.read = null; }
+    });
   });
 });
 
@@ -278,6 +400,15 @@ describe('authorization, isolation and coverage', () => {
     expect(unnamed).toMatchObject({ ok: true, snapshot: { totals: withheld, coverage: { networks: [{ network: 'solana', status: 'COMPLETE', discovery: 'UNAVAILABLE' }] } } });
   });
 
+  it('says which part of a balance its issuer froze, for a listed coin and for one only the chain knows', async () => {
+    const world: FakeWorld = { solana: { lamports: 0n, mints: { [SOLANA_USDC]: { amount: 5_000_000n, decimals: 6 }, [mintAt(30)]: { amount: 7n, decimals: 6 }, [mintAt(31)]: { amount: 9n, decimals: 6 } } } }, closed = worldSeams(world), rpc = closed.solanaRpc!('live');
+    // The state of an SPL token account is its byte 108: 1 initialized, 2 frozen. Every account but the last is frozen here.
+    type Entry = { account: { data: [string, string] } };
+    const freeze = (entry: Entry, index: number, all: readonly Entry[]): Entry => { if (index === all.length - 1) return entry; const data = Buffer.from(entry.account.data[0], 'base64'); data[108] = 2; return { ...entry, account: { ...entry.account, data: [data.toString('base64'), 'base64'] } }; };
+    const wallet: WalletPortfolioSeams = { ...closed, solanaRpc: () => async (method, params) => { const read = await rpc(method, params); return method === 'getTokenAccountsByOwner' ? { ...read as object, value: (read as { value: Entry[] }).value.map(freeze) } : read; } };
+    const result = await readPortfolioSnapshot({ wallets: [solana()], env: {}, seams: { limiter: null, now: () => CHAIN_NOW, positions: async () => [], prices: market({}).prices, wallet } });
+    expect(result.ok && result.snapshot.rows.map(row => [row.asset.address, row.units, row.frozenUnits, row.catalog])).toEqual([[SOLANA_USDC, '5000000', '5000000', true], [mintAt(30), '7', '7', false], [mintAt(31), '9', undefined, false]]);
+  });
   it('reads a proven Bitcoin address with the BTC feed, and never an unproven one', async () => {
     const address = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', stats = (funded: number) => ({ funded_txo_sum: funded, spent_txo_sum: 0 });
     const get = vi.fn(async (path: string) => path.endsWith('/txs') ? '[]' : JSON.stringify({ address, chain_stats: stats(150_000_000), mempool_stats: stats(5) }));

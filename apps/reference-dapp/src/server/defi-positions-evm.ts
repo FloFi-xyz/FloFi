@@ -6,6 +6,7 @@ import { catalogAsset, catalogPoolOn, UNISWAP_V3_ARBITRUM_LIQUIDITY, UNISWAP_V3_
 import { decodeUniswapAmounts, decodeUniswapPosition, encodeUniswapCollect, rpcHash, rpcHex, rpcRecord, sqrtRatioAtTick, supplyCall, UNISWAP_MAX_UINT128,
   UNISWAP_Q96, uniswapQuotePriceAtSqrt, uniswapQuotePriceAtTick, uniswapRangeState, type AaveMarketCatalog } from '@defi-workflow-engine/reference-compiler';
 import { liquidityPositionOperations, type LiquidityPositionView } from '../domain/liquidity-positions.ts';
+import { positionRange } from '../domain/pool-range.ts';
 import { type DefiPosition, type PositionAsset, type PositionScan } from '../domain/defi-positions.ts';
 import { shortAddress } from '../domain/wallet-portfolio.ts';
 import { type CatalogNetworkId } from './catalog-networks.ts';
@@ -189,8 +190,18 @@ export async function uniswapPositions(rpc: Rpc, profile: UniswapCatalogLiquidit
     } catch { return null; }
   });
   const uniquePools = [...new Set(poolReads.filter((pool): pool is string => pool !== null))];
-  const poolValues = uniquePools.length ? await read(uniquePools.map(pool => call(pool, 'slot0()'))) : [];
+  // What each pool holds of its two tokens goes in the same batch as its price, so it costs no request. Without the batch it is not asked. A token that burns all the gas makes a
+  // whole batch fail: then the prices are read again without the holdings, which are the part that a position can do without.
+  const prices = uniquePools.map(pool => call(pool, 'slot0()'));
+  const holdings = !batched ? [] : uniquePools.flatMap(pool => {
+    const { token0, token1 } = positions[poolReads.indexOf(pool)]!;
+    return [token0, token1].map(token => call(token, 'balanceOf(address)', pool));
+  });
+  const poolValues = !prices.length ? [] : await read([...prices, ...holdings]).catch((error: unknown) => { if (holdings.length) return read(prices); throw error; });
   const slots = new Map(uniquePools.map((pool, i) => [pool, poolValues[i]]));
+  const reserves = new Map(uniquePools.map((pool, i) => {
+    try { const held = [0, 1].map(side => uint(poolValues[prices.length + 2 * i + side]).toString()); return [pool, [held[0]!, held[1]!] as const] as const; } catch { return [pool, null] as const; }
+  }));
   const metadata = new Map(catalogAssets.map(asset => [asset.address, asset] as const));
   // Exactly what collect would pay now: a static call of the manager's own collect from the owner (it pokes the pool first, so fees accrued since
   // the last checkpoint are included). It cannot go through Multicall3 (the caller must be the owner); a failed read is "unavailable", never zero.
@@ -216,12 +227,17 @@ export async function uniswapPositions(rpc: Rpc, profile: UniswapCatalogLiquidit
     });
     const liquidity = management ? uniswapView(profile, owner, management, position, poolReads[i] ?? null, slots.get(poolReads[i] ?? ''), decimals, amounts,
       collectable[i] ?? null, Number(BigInt(at)), now) : null;
-    return { id: position.id.toString(), type: 'LIQUIDITY', assets, ...liquidity ? { liquidity } : {} };
+    const pool = liquidity && { range: positionRange(liquidity, sqrtPriceOf(slots.get(liquidity.ref.pool))), reserves: reserves.get(liquidity.ref.pool) ?? null };
+    return { id: position.id.toString(), type: 'LIQUIDITY', assets, ...liquidity && pool ? { liquidity, pool } : {} };
   });
   await canonical();
   return { status: incomplete ? 'PARTIAL' : 'COMPLETE', positions: entries, observedAt: now.toISOString() };
 }
 
+/** The pool's Q96 square-root price from its slot0, or null when that was not read. */
+function sqrtPriceOf(slot0: string | null | undefined): bigint | null {
+  try { const sqrt = BigInt(`0x${rpcHex(slot0).slice(2, 66)}`); return sqrt > 0n ? sqrt : null; } catch { return null; }
+}
 function uniswapView(profile: UniswapCatalogLiquidity, owner: string, management: UniswapManagementScan,
   position: { id: bigint; token0: string; token1: string; fee: number; tickLower: number; tickUpper: number; liquidity: bigint; tokensOwed0: bigint; tokensOwed1: bigint },
   pool: string | null, slot0: string | null | undefined, decimals: ReadonlyMap<string, number>, amounts: [bigint, bigint] | null,

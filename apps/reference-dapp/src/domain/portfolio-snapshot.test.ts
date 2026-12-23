@@ -125,6 +125,31 @@ describe('portfolio snapshot totals', () => {
   });
 });
 
+describe('BUILD-FLOFI-POSITION-GUARDIAN-001: the positions of a wallet', () => {
+  it('alone say nothing of the wallet around them: no gross, no net, no share, never complete, and a zero of theirs is still a zero', () => {
+    const input = { networks: [], parts: 'POSITIONS' as const }, snapshot = build({ ...input, rows: [supplied({ units: '50000000' }), debt({ units: '20000000' })] });
+    expect(snapshot.totals).toEqual({ walletUsd: null, defiUsd: '50.00', grossUsd: null, debtUsd: '20.00', netUsd: null, complete: false });
+    expect(snapshot).toMatchObject({ parts: 'POSITIONS', allocation: { byNetwork: [], byAsset: [], byProtocol: [], byWallet: [] }, rows: [{ valueUsd: '50.00' }, { valueUsd: '20.00' }] });
+    expect(build(input).totals).toEqual({ walletUsd: null, defiUsd: '0.00', grossUsd: null, debtUsd: '0.00', netUsd: null, complete: false });
+    // The whole snapshot does not carry the mark.
+    expect(build({})).not.toHaveProperty('parts');
+  });
+  it('carry what was liquidated and which partial scan accounted for all it found, and neither makes a total whole', () => {
+    const liquidated = [{ wallet: 0, network: 'base', protocol: 'Jupiter Lend', positionId: 'v:1' }], partly = { status: 'PARTIAL', gap: 'MISSING' } as const;
+    const snapshot = build({ rows: [row({})], liquidated, protocols: [scan({ protocol: 'Jupiter Lend', ...partly, accounted: true }), scan(partly)] });
+    expect(snapshot.liquidated).toEqual(liquidated);
+    expect(snapshot.coverage.protocols.map(item => item.accounted ?? false)).toEqual([true, false]);
+    expect(snapshot.totals).toMatchObject({ netUsd: null, complete: false });
+    expect(build({ liquidated: [] })).not.toHaveProperty('liquidated');
+  });
+  it('keep the range, what the pool holds and how a fee was read, and none of them changes a total', () => {
+    const range = { lower: '2000', upper: '4000', current: '3000', base: 'WETH', quote: 'USDC', full: false }, lp = { kind: 'LIQUIDITY' as const, protocol: 'Uniswap V3', positionId: 'lp', units: '5000000' };
+    const snapshot = build({ rows: [row({ ...lp, range, poolTvlUsd: '7000000.00' }), row({ ...lp, kind: 'COLLECTABLE_FEE', units: '0' }), row({ ...lp, kind: 'COLLECTABLE_FEE', recorded: true }), supplied({ collateral: false })] });
+    expect(snapshot.rows).toMatchObject([{ range, poolTvlUsd: '7000000.00', valueUsd: '5.00' }, { units: '0', valueUsd: '0.00' }, { recorded: true }, { collateral: false, valueUsd: '100.00' }]);
+    expect(snapshot.totals).toEqual({ walletUsd: '0.00', defiUsd: '105.00', grossUsd: '105.00', debtUsd: '0.00', netUsd: '105.00', complete: true });
+  });
+});
+
 describe('portfolio snapshot allocation', () => {
   it('shares the priced gross by network, asset group, protocol and wallet, each adding up to 1000', () => {
     const wallets = [{ namespace: 'eip155' as const, address: EVM, verified: true, origin: 'CONNECTED' as const }, { namespace: 'solana' as const, address: SOL, verified: true, origin: 'ACCOUNT' as const }];

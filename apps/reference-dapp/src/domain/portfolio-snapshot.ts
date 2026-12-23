@@ -12,10 +12,13 @@
  * The aggregation (`buildPortfolioSnapshot`, below) is pure and lives here too: the composer reads and prices, this file adds up. What counts:
  *   walletUsd  LIQUID rows           defiUsd  SUPPLIED and LIQUIDITY rows           debtUsd  DEBT rows, never an asset
  *   never      RECEIPT, COLLECTABLE_FEE and REWARD rows, and any row marked SUSPECTED_SPAM or LOW_LIQUIDITY: listed and counted in `coverage`, with no value
+ *
+ * BUILD-FLOFI-POSITION-GUARDIAN-001: a snapshot of the positions alone (`parts`) says nothing of the wallet around them, so it states no gross, no net and no share.
  */
 import { centsText, perMilleShares, signedCents, valueCents } from './portfolio-intelligence.ts';
 import { shortAddress } from './wallet-portfolio.ts';
 import { networkIdentity } from './network-registry.ts';
+import type { PositionRange } from './pool-range.ts';
 
 export type SnapshotWallet = { readonly namespace: 'eip155' | 'solana' | 'bip122'; readonly address: string;
   /** Whether the caller proved the wallet (or linked it to the account): positions are read only for such wallets. */ readonly verified: boolean;
@@ -46,6 +49,7 @@ export type SnapshotRow = {
    * What to SHOW for the balance, in base units, when the asset's own rules make it differ from `units` (a Stock Token's underlying shares, a Token-2022
    * scaled or accrued amount); null: the balance cannot be shown safely. Absent: show `units`. Values always come from `units`.
    */ readonly displayUnits?: string | null;
+  /** The part of `units` in accounts the token's issuer froze (Solana): held, valued and shown, and it cannot be moved. Absent: none. */ readonly frozenUnits?: string;
   readonly price: { readonly usd: string; readonly source: SnapshotPriceSource; readonly observedAt: string } | null;
   readonly valueUsd: string | null;
   readonly unpriced: SnapshotUnpriced | null;
@@ -56,6 +60,10 @@ export type SnapshotRow = {
   /** The whole rate of a deposit whose protocol pays its rewards into the same position (Jupiter Lend Earn), by the conversion a yield market's rate uses. Absent: `apyPercent` is all there is. */ readonly apyRewardedPercent?: string;
   /** A liquidity position only, as its pool stood when it was read: whether the current price is inside the position's range. Null or absent: it was not read. */
   readonly rangeState?: 'IN_RANGE' | 'BELOW_RANGE' | 'ABOVE_RANGE' | null;
+  /** LIQUIDITY only: the position's price range and the pool's price, in the direction a person reads them (`rangeState` is in the pool's own ticks). Absent: it was not read. */ readonly range?: PositionRange;
+  /** LIQUIDITY only: both tokens the pool holds, uncollected fees included, at the prices of this snapshot. Null: an amount or a price of it was not read. Absent: not asked. */ readonly poolTvlUsd?: string | null;
+  /** COLLECTABLE_FEE only: `units` is what the protocol last recorded and not what collecting would pay now, which is at least this. */ readonly recorded?: true;
+  /** SUPPLIED only: false when this deposit backs no debt (its owner switched it off as collateral, or the product never is one), null when that was not read. Absent: it does. */ readonly collateral?: false | null;
 };
 export type SnapshotNetworkCoverage = { readonly wallet: number; readonly network: string;
   readonly status: 'COMPLETE' | 'PARTIAL' | 'UNAVAILABLE' | 'NOT_ENABLED';
@@ -67,10 +75,14 @@ export type SnapshotProtocolCoverage = { readonly wallet: number; readonly netwo
   /**
    * With UNSUPPORTED only: the protocol does run on that network, whose balances were asked for, and this deployment has its reads switched off. Whatever the
    * wallet holds there is in no total, so `complete` is false. Absent on UNSUPPORTED: there is nothing to read (no such market, or a network that is off).
-   */ readonly notServed?: boolean };
+   */ readonly notServed?: boolean;
+  /** With PARTIAL only: every position the scan found is in the rows or in `liquidated`, so one that is in neither is not there. What it could not read is amounts or rates. */ readonly accounted?: true };
 export type SnapshotRisk = { readonly wallet: number; readonly network: string; readonly protocol: string; readonly positionId: string | null;
   /** Aave only, as a decimal with 4 places, rounded down ("1.8042"). Never derived for another protocol. */ readonly healthFactor: string | null;
-  readonly ltvBps: number | null; readonly liquidationLtvBps: number | null };
+  readonly ltvBps: number | null; readonly liquidationLtvBps: number | null;
+  /** Why the figures are null when the protocol has them and they are not current (a closed code): by its own rule, its prices are too old. */ readonly unread?: string };
+/** A position its protocol says it liquidated. Part of it may be left and cannot be stated, so it has no rows and the totals beside it are not whole. */
+export type SnapshotLiquidated = { readonly wallet: number; readonly network: string; readonly protocol: string; readonly positionId: string };
 export type SnapshotShare = { readonly key: string; readonly label: string; readonly valueUsd: string; /** Of the priced gross assets, in thousandths. */ readonly perMille: number };
 export type SnapshotTotals = { readonly grossUsd: string | null; readonly walletUsd: string | null; readonly defiUsd: string | null; readonly debtUsd: string | null;
   /** Signed. */ readonly netUsd: string | null;
@@ -84,6 +96,8 @@ export type PortfolioSnapshot = {
   readonly allocation: { readonly byNetwork: readonly SnapshotShare[]; readonly byAsset: readonly SnapshotShare[]; readonly byProtocol: readonly SnapshotShare[];
     readonly byWallet: readonly SnapshotShare[] };
   readonly risk: readonly SnapshotRisk[];
+  /** Absent: none was found. */ readonly liquidated?: readonly SnapshotLiquidated[];
+  /** POSITIONS: only the positions were asked for. Absent: everything was. */ readonly parts?: 'POSITIONS';
   readonly coverage: { readonly networks: readonly SnapshotNetworkCoverage[]; readonly protocols: readonly SnapshotProtocolCoverage[];
     /** Rows that should count and have no value (with their reason). Rows marked SUSPECTED_SPAM or LOW_LIQUIDITY are the second count, not this one. */
     readonly unpricedCount: number; readonly suspectedSpamCount: number;
@@ -111,7 +125,8 @@ export type SnapshotRowInput = Omit<SnapshotRow, 'valueUsd'>;
  */
 export type SnapshotProtocolRead = Omit<SnapshotProtocolCoverage, 'debtUnknown' | 'notServed'> & { readonly lending: boolean; readonly gap: 'NONE' | 'LIMITED' | 'MISSING' };
 export type SnapshotInput = { readonly observedAt: string; readonly wallets: readonly SnapshotWallet[]; readonly rows: readonly SnapshotRowInput[];
-  readonly networks: readonly SnapshotNetworkCoverage[]; readonly protocols: readonly SnapshotProtocolRead[]; readonly risk: readonly SnapshotRisk[]; readonly mocked: boolean };
+  readonly networks: readonly SnapshotNetworkCoverage[]; readonly protocols: readonly SnapshotProtocolRead[]; readonly risk: readonly SnapshotRisk[]; readonly mocked: boolean;
+  readonly liquidated?: readonly SnapshotLiquidated[]; readonly parts?: 'POSITIONS' };
 
 /** Reserves (over all its pools, as the price source states them) below which a token outside the catalog is not counted: its price is whoever last traded it. */
 export const DISCOVERY_LIQUIDITY_FLOOR_USD = 10_000;
@@ -181,7 +196,8 @@ export function buildPortfolioSnapshot(input: SnapshotInput): PortfolioSnapshot 
   const walletRead = covered.length > 0 && covered.every(networkRead), defiRead = scans.length > 0 && !scans.some(gap);
   const total = (list: readonly SnapshotRow[], read: boolean) => { const cents = sumOf(list); return cents > 0n ? centsText(cents) : read && list.every(row => row.valueUsd !== null) ? '0.00' : null; };
   const walletUsd = total(wallet, walletRead), defiUsd = total(defi, defiRead);
-  const known = [...wallet, ...defi].filter(row => row.valueUsd !== null), knownCents = sumOf(known);
+  // Of the positions alone, no figure is one of the wallet's assets: what it holds beside them was not asked.
+  const known = input.parts ? [] : [...wallet, ...defi].filter(row => row.valueUsd !== null), knownCents = sumOf(known);
   // Worth nothing so far: gross is zero only when both parts are (or the wallets have no protocol to read at all, as Bitcoin).
   const grossUsd = knownCents > 0n ? centsText(knownCents) : walletUsd === '0.00' && (defiUsd === '0.00' || !scans.length) ? '0.00' : null;
   const unreadDebt = input.protocols.some(debtUnknown), unpricedDebt = debt.some(row => row.valueUsd === null);
@@ -204,10 +220,10 @@ export function buildPortfolioSnapshot(input: SnapshotInput): PortfolioSnapshot 
       byProtocol: shares(known, row => row.protocol === null ? { key: 'WALLET', label: 'Wallet' } : { key: row.protocol, label: row.protocol }),
       byWallet: shares(known, row => { const { namespace, address } = input.wallets[row.wallet]!; return { key: `${namespace}:${address}`, label: shortAddress(address) }; }),
     },
-    risk: input.risk,
+    risk: input.risk, ...input.liquidated?.length ? { liquidated: input.liquidated } : {}, ...input.parts ? { parts: input.parts } : {},
     coverage: { networks: input.networks,
       protocols: input.protocols.map(protocol => { const { wallet: index, network, protocol: name, status, observedAt } = protocol;
-        return { wallet: index, network, protocol: name, status, observedAt, ...debtUnknown(protocol) ? { debtUnknown: true } : {}, ...notServed(protocol) ? { notServed: true } : {} }; }),
+        return { wallet: index, network, protocol: name, status, observedAt, ...debtUnknown(protocol) ? { debtUnknown: true } : {}, ...notServed(protocol) ? { notServed: true } : {}, ...protocol.accounted ? { accounted: true } : {} }; }),
       unpricedCount: unpriced.length, suspectedSpamCount: rows.filter(markedRow).length, privateBalances: 'NOT_INCLUDED' },
     mocked: input.mocked,
   };

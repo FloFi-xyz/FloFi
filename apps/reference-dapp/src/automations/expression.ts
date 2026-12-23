@@ -359,15 +359,16 @@ export function insideWindow(window: TimeWindow, now: number, timezone: string):
 const WINDOW_HORIZON_DAYS = 28;
 /**
  * Whether every time window of an expression meets a check at all. Checks run at the multiples of the interval on the UTC clock (`nextPriceCheck`), wherever the
- * window is: one shorter than the interval can fall between two checks every day, and would be FALSE for ever without anybody noticing.
+ * window is: one shorter than the interval can fall between two checks every day, and would be FALSE for ever without anybody noticing. `offsetMinutes`: how far
+ * the checks are from that clock's multiples (a Guardian's, `walletOffset`).
  */
-export function windowsReachable<L extends Leaf>(expression: Tree<L>, timezone: string, now: number): boolean {
-  const step = expression.checkEveryMinutes * 60_000, today = zonedParts(now, timezone);
+export function windowsReachable<L extends Leaf>(expression: Tree<L>, timezone: string, now: number, offsetMinutes = 0): boolean {
+  const step = expression.checkEveryMinutes * 60_000, phase = (offsetMinutes % expression.checkEveryMinutes) * 60_000, today = zonedParts(now, timezone);
   return nodesOf(expression.root).every(node => node.op !== 'DURING' || Array.from({ length: WINDOW_HORIZON_DAYS + 1 }, (_, i) => addDays(today, i)).some(day => {
     if (!node.weekdays.includes(isoWeekday(day))) return false;
     const at = (time: string, on = day) => time === '24:00' ? localToInstant(addDays(on, 1), 0, 0, timezone) : localToInstant(on, Number(time.slice(0, 2)), Number(time.slice(3)), timezone);
     const from = at(node.from), to = at(node.to, minuteOf(node.to) > minuteOf(node.from) ? day : addDays(day, 1));
-    return Math.ceil(from / step) * step < to;
+    return Math.ceil((from - phase) / step) * step + phase < to;
   }));
 }
 /** The longest silence a sustained condition survives: two checks, plus the time a due check may wait for the worker's own one-minute sweep and queue. */
@@ -393,8 +394,10 @@ export type ExpressionEvaluation = { readonly truth: Truth; /** Every node by id
  * for it. It is not enough to say "it has not held for two hours": under a NOT it is UNKNOWN until the time completes or a check sees it false.
  */
 export function evaluateExpression<L extends Leaf>(expression: Tree<L>, readings: ReadonlyMap<string, Reading>,
-  context: { readonly now: number; readonly timezone: string; readonly clocks?: Readonly<Record<string, SustainClock>> | null; readonly unproven?: boolean | readonly string[]; readonly fresh?: readonly string[] }): ExpressionEvaluation {
+  context: { readonly now: number; readonly timezone: string; readonly clocks?: Readonly<Record<string, SustainClock>> | null; readonly unproven?: boolean | readonly string[]; readonly fresh?: readonly string[];
+    /** `now` is already the instant the check was due, and so is every clock: nothing is moved onto the interval's grid (a Guardian's checks are not on it, `guardian-evaluator.ts`). */ readonly scheduled?: true }): ExpressionEvaluation {
   const nodes: Record<string, Truth> = {}, clocks: Record<string, SustainClock> = {}, unproven: string[] = [], fresh: string[] = [], { now } = context, every = expression.checkEveryMinutes, maxGap = sustainGapMs(every);
+  const placed = (at: number) => context.scheduled ? at : onGrid(at, every);
   const listed = (ids: boolean | readonly string[] | undefined, id: string) => ids === true || Array.isArray(ids) && ids.includes(id);
   const walk = (node: TreeNode<L>, denied = false): Truth => nodes[node.id] = ((): Truth => {
     switch (node.op) {
@@ -413,7 +416,7 @@ export function evaluateExpression<L extends Leaf>(expression: Tree<L>, readings
         const live = held !== null && Math.abs(now - held.seen) <= maxGap;
         const clock: SustainClock = live ? { ...held, seen: Math.max(now, held.seen) } : { since: now, seen: now, ...held || doubtful ? { gap: true as const } : first ? { fresh: true as const } : {} };
         clocks[node.id] = clock;
-        return onGrid(now, every) - onGrid(clock.since, every) >= node.minutes * 60_000 ? 'TRUE' : clock.gap || clock.fresh && denied ? 'UNKNOWN' : 'FALSE';
+        return placed(now) - placed(clock.since) >= node.minutes * 60_000 ? 'TRUE' : clock.gap || clock.fresh && denied ? 'UNKNOWN' : 'FALSE';
       }
     }
   })();

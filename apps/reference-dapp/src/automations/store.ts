@@ -77,6 +77,10 @@ export type EvaluationCommit = {
   readonly nextEvaluationAt: Date; readonly scheduleCursor?: Date; readonly triggerState?: TriggerState; readonly lastOutcome: string;
   readonly lastObservation?: Readonly<Record<string, unknown>> | null; readonly attention?: Attention | null; readonly expire?: boolean;
   readonly occurrence?: NewOccurrence | null; readonly evaluations: readonly NewEvaluation[];
+  /** BUILD-FLOFI-POSITION-GUARDIAN-001: the wallet left the account the Guardian was created in. The rule becomes PAUSED and what was waiting for its owner ends with `lastOutcome`. */ readonly pause?: true;
+  /** Trigger keys of a Guardian's alerts whose every target is clear again: the ones still waiting end as CONDITION_CLEARED, and with `recovery` a linked chat is told once. */ readonly cleared?: readonly string[];
+  /** Trigger keys of alerts whose targets are gone: they end with this outcome, and nobody is told that anything recovered. */ readonly ended?: { readonly keys: readonly string[]; readonly outcome: string };
+  /** Nothing was read and nothing is said to have been: only the next check and the trigger state change, and the rule keeps its last outcome and the time of its last check. */ readonly postponed?: true;
 };
 export type EvaluationResult =
   | { readonly kind: 'SKIPPED'; readonly reason: 'NOT_FOUND' | 'NOT_ACTIVE' | 'NOT_DUE' | 'EDITED' }
@@ -84,8 +88,12 @@ export type EvaluationResult =
 
 export interface AutomationStore {
   // ── Owner operations ─────────────────────────────────────────────────────────────────────────────────────────────────────
+  /**
+   * Changes a rule in place. `changed`: what it decided and proposed so far no longer applies, so what is open ends and it starts over. `recheck` (default: `changed`): it is due from
+   * `nextEvaluationAt` of `rule` on, and not when it would have been: a Guardian asked to look more often begins now, with everything it had told.
+   */
+  readonly editRule: (rule: NewRule, expectedVersion: number, telegramEnabled: boolean, changed: boolean, now: Date, recheck?: boolean) => Promise<RuleRecord>;
   /** A new ACTIVE rule; `AUTOMATION_RULE_LIMIT` past `maxRules` non-archived rules for the owner. */
-  readonly editRule: (rule: NewRule, expectedVersion: number, telegramEnabled: boolean, changed: boolean, now: Date) => Promise<RuleRecord>;
   readonly createRule: (rule: NewRule, now: Date, maxRules: number, within?: (tx: Queryable, rule: RuleRecord) => Promise<void>) => Promise<RuleRecord>;
   readonly listRules: (owner: Owner) => Promise<readonly RuleRecord[]>;
   readonly getRule: (owner: Owner, ruleId: string) => Promise<RuleRecord | null>;
@@ -127,6 +135,8 @@ export interface AutomationStore {
   readonly occurrenceById: (occurrenceId: string) => Promise<OccurrenceRecord | null>;
   /** Inserts one `automation.evaluate` work item per ACTIVE rule due at `now` (deduplicated by rule and due time); returns the count. */
   readonly enqueueDue: (now: Date, limit: number) => Promise<number>;
+  /** One more line of history: the owner had a workflow prepared from this rule (`GUARDIAN_PREPARED`). It changes nothing else, and `detail` holds no figure. */
+  readonly recordPrepared: (owner: Owner, ruleId: string, occurrenceId: string | null, detail: Readonly<Record<string, string>>, now: Date) => Promise<void>;
   /** One evaluation under the rule's row lock (see the module comment). `decide` must only use `reads` for database access. */
   readonly evaluate: (ruleId: string, now: Date, decide: (rule: RuleRecord, reads: EvaluationReads) => Promise<EvaluationCommit>, observedVersion?: number) => Promise<EvaluationResult>;
   /** Open occurrences past their expiry become EXPIRED; rules past their `expires_at` become EXPIRED. Returns the counts. */

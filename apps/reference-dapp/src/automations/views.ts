@@ -31,7 +31,9 @@ export type ConditionReportView = { readonly truth: import('./expression').Truth
   /** Recorded before the rule was last edited: its leaf ids may name other comparisons than the rule's expression has now. */ readonly earlier?: true };
 /** A condition read once before it is saved: nothing was created or changed. */
 export type ConditionPreviewView = { readonly expression: import('./expression').Expression | null; readonly text: Readonly<Record<'EN' | 'PT', string>> | null; readonly condition: RuleView['condition'];
-  readonly report: ConditionReportView | null; readonly action: ActionView; readonly checkEveryMinutes: number | null };
+  readonly report: ConditionReportView | null; readonly action: ActionView; readonly checkEveryMinutes: number | null;
+  /** A Guardian read once before it is saved: what it would watch now, target by target, and what already holds (`truth: 'TRUE'`). Absent for every other condition. */
+  readonly guardian?: import('./guardian').GuardianView };
 export type RuleView = {
   /** Absent until the versioned edit migration has been applied. */
   readonly telegramEnabled?: boolean;
@@ -123,17 +125,26 @@ export type LinkCodeView = { readonly code: string; readonly expiresAt: string; 
 /** A Guardian's rule in one wallet, as an owner's change names it: compare-and-set on `version`. */
 export type GuardianRuleRef = { readonly namespace: 'eip155' | 'solana'; readonly address: string; readonly ruleId: string; readonly version: number };
 /** Every Guardian rule of the wallets this session may read (proved here, or held by the signed-in account), at most `GUARDIAN_LIMITS.wallets`. One Guardian over several wallets is several rules with one `guardian.id`. */
-export type GuardiansView = { readonly wallets: readonly { readonly namespace: 'eip155' | 'solana'; readonly address: string }[]; readonly rules: readonly (RuleView & { readonly owner: { readonly namespace: 'eip155' | 'solana'; readonly address: string } })[];
+export type GuardiansView = { readonly wallets: readonly { readonly namespace: 'eip155' | 'solana'; readonly address: string; /** This wallet's own alerts reach a linked Telegram chat. Absent: not read. */ readonly telegram?: boolean }[]; readonly rules: readonly (RuleView & { readonly owner: { readonly namespace: 'eip155' | 'solana'; readonly address: string } })[];
   readonly pending: readonly OccurrenceView[]; /** Wallets that did not answer: their Guardians are missing here, not gone. */ readonly unread: readonly { readonly namespace: 'eip155' | 'solana'; readonly address: string; readonly code: string }[];
-  readonly omittedWallets: number; readonly metrics: readonly import('./guardian').GuardianMetric[]; readonly telegramLinked: boolean };
+  readonly omittedWallets: number; /** The account's own list of wallets could not be read: it may hold others. */ readonly walletsUnknown?: true; readonly metrics: readonly import('./guardian').GuardianMetric[];
+  /** Some wallet's alerts reach a chat; each wallet says whether its own do. */ readonly telegramLinked: boolean };
 /** What a change did, wallet by wallet: a Guardian over several wallets can change in some and not in others, and each says so. */
 export type GuardianChangeView = readonly { readonly namespace: 'eip155' | 'solana'; readonly address: string; readonly ok: boolean; readonly ruleId: string | null; readonly code: string | null }[];
 /**
  * What to prepare. From an alert or a Guardian (its own recipe, for one of its targets: `target` is a `targetMark`), or asked for directly for one position. The owner is
  * always the verified wallet of the call, and the position is read again from the server's own scan: a request can only choose among what that wallet holds.
  */
-export type GuardianPrepareRequest = { readonly from: 'OCCURRENCE'; readonly occurrenceId: string; readonly target: string | null } | { readonly from: 'RULE'; readonly ruleId: string; readonly target: string }
-  | { readonly from: 'POSITION'; readonly network: string; readonly protocol: string; readonly positionId: string; readonly asset: string | null; readonly recipe: import('./guardian').GuardianRecipe };
+export type GuardianPrepareRequest = ({ readonly from: 'OCCURRENCE'; readonly occurrenceId: string; readonly target: string | null } | { readonly from: 'RULE'; readonly ruleId: string; readonly target: string }
+  | { readonly from: 'POSITION'; readonly network: string; readonly protocol: string; readonly positionId: string; readonly asset: string | null; readonly recipe: import('./guardian').GuardianRecipe }) & {
+  /** What the owner picked when there was more than one way (a loan with two debts, a deposit with several other markets): a token of the position, another market, or both. Absent: nothing was picked. */
+  readonly choice?: { readonly asset: string | null; readonly market: string | null } };
+/**
+ * Why nothing was prepared, beside the code, on the owner's own screen only: what is missing, and the ways there are when the owner has to pick one (the same request is then sent again with
+ * `choice`). `detail`: what that way takes. A refusal without it only has its code.
+ */
+export type GuardianPrepareDetail = { readonly figures?: PreparedWorkflowView['figures']; readonly choices?: readonly { readonly asset: string | null; readonly market: string | null;
+  readonly label: { readonly EN: string; readonly PT: string }; readonly detail: { readonly EN: string; readonly PT: string } | null }[] };
 /** A workflow built now, from figures read now. It is a draft: the owner simulates, reviews and signs it in the ordinary flow, and nothing was created, approved or sent. */
 export type PreparedWorkflowView = { readonly recipe: import('./guardian').GuardianRecipe['kind']; readonly owner: { readonly namespace: 'eip155' | 'solana'; readonly address: string }; readonly network: string;
   /** The authoring command for a NEW workflow of the owner's draft. */ readonly command: import('../domain/commands').Command;

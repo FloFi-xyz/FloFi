@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { catalogPoolOn, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY as ORCA, type AssetCatalog } from '@defi-workflow-engine/action-registry';
 import { base58Encode, createMockedSolanaDevnetOrca, createMockedSolanaWallet, encodeMockedWhirlpool, encodeUniswapCollect, orcaPositionAddress, orcaPositionTokenAccount, publicKeyBytes, supplyCall, supplyWord,
   UNISWAP_MAX_UINT128, UNISWAP_Q96, type AaveMarketCatalog, type AaveReserveStatus, type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
-import { liquidityPositionKey, liquidityPositionRefValid } from '../domain/liquidity-positions';
+import { liquidityPositionKey, liquidityPositionRefValid, type LiquidityPositionView } from '../domain/liquidity-positions';
+import { positionRange } from '../domain/pool-range';
 import type { PriceObservation } from '../automations/price-source';
 import { readWalletPositions, solanaPositionSource, valuePositionAmounts } from './defi-positions';
 import { ORCA_MAINNET_HARNESS_RPC } from './orca-mainnet-harness';
@@ -159,6 +160,81 @@ describe('BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001 position management view (Uniswap)
   });
 });
 
+describe('BUILD-FLOFI-POSITION-GUARDIAN-001: the pool of a position', () => {
+  const WETH = '0x4200000000000000000000000000000000000006', USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', NFTS = [7n, 8n];
+  /** Two WETH/USDC positions of Base behind Multicall3, with every request and what each held inside. `hostile`: a token whose `balanceOf` burns the gas of the whole request. */
+  function chain(options: { readonly hostile?: boolean; readonly tick?: number } = {}) {
+    const requests: string[][] = [], tick = options.tick ?? -195_000, word = (value: string | bigint) => supplyWord(value), sqrt = BigInt(Math.floor(Math.sqrt(1.0001 ** tick) * 2 ** 48)) << 48n;
+    const answer = (to: string, data: string): string | null => {
+      if (to === uniswap.positionManager) {
+        if (data === supplyCall('factory()')) return words(uniswap.factory);
+        if (data === supplyCall('balanceOf(address)', OWNER)) return words(BigInt(NFTS.length));
+        for (const [i, id] of NFTS.entries()) {
+          if (data === supplyCall('tokenOfOwnerByIndex(address,uint256)', OWNER, BigInt(i))) return words(id);
+          if (data === supplyCall('ownerOf(uint256)', id)) return words(OWNER);
+          if (data === supplyCall('positions(uint256)', id)) return words(0n, 0n, WETH, USDC, 500n, int(-196_000n), int(-194_000n), 1_000_000_000_000_000n, 0n, 0n, 0n, 0n);
+        }
+      }
+      if (to === uniswap.factory) return words(VERIFIED_POOL);
+      if (data === supplyCall('decimals()')) return words(to === WETH ? 18n : 6n);
+      if (data === supplyCall('balanceOf(address)', VERIFIED_POOL)) return words(to === WETH ? 4_000n * 10n ** 18n : 9_000_000_000_000n);
+      if (to === VERIFIED_POOL && data === supplyCall('slot0()')) return words(sqrt, int(BigInt(tick)), 0n, 1n, 1n, 0n, 1n);
+      return null;
+    };
+    const rpc: Rpc = async (method, params) => {
+      if (method === 'eth_chainId') return '0x2105';
+      if (method === 'eth_getBlockByNumber') return { number: '0x64', hash: HASH };
+      if (method === 'eth_getCode') return params[0] === uniswap.positionManager ? '0x' + positionCode : params[0] === uniswap.factory ? '0x' + factoryCode : '0x6080';
+      const query = params[0] as { to: string; data: string; from?: string };
+      if (query.from) throw new Error('FIXTURE_REVERT');
+      const body = query.data.slice(10), at = (byte: number) => Number(BigInt('0x' + body.slice(byte * 2, byte * 2 + 64))), base = at(0) + 32;
+      const calls = Array.from({ length: at(at(0)) }, (_, i) => { const tuple = base + at(base + i * 32), bytes = tuple + at(tuple + 64); return { to: '0x' + body.slice(tuple * 2 + 24, tuple * 2 + 64), data: '0x' + body.slice((bytes + 32) * 2, (bytes + 32 + at(bytes)) * 2) }; });
+      requests.push(calls.map(call => call.data.slice(0, 10)));
+      if (options.hostile && calls.some(call => call.data === supplyCall('balanceOf(address)', VERIFIED_POOL))) throw new Error('PUBLIC_RPC_OUT_OF_GAS');
+      const tuples = calls.map(call => { const hex = (answer(call.to, call.data) ?? '0x').slice(2); return word(answer(call.to, call.data) === null ? 0n : 1n) + word(0x40n) + word(BigInt(hex.length / 2)) + hex.padEnd(Math.ceil(hex.length / 64) * 64, '0'); });
+      let offset = tuples.length * 32;
+      return '0x' + word(0x20n) + word(BigInt(calls.length)) + tuples.map(tuple => { const start = offset; offset += tuple.length / 2; return word(BigInt(start)); }).join('') + tuples.join('');
+    };
+    return { rpc, requests };
+  }
+  const listed = { chain: 'eip155:8453', assets: [{ kind: 'ERC20', symbol: 'WETH', address: WETH, decimals: 18 }, { kind: 'ERC20', symbol: 'USDC', address: USDC, decimals: 6 }] } as unknown as AssetCatalog;
+  const read = async (options: Parameters<typeof chain>[0] = {}) => { const { rpc, requests } = chain(options); return { requests, result: await uniswapPositions(rpc, uniswap, OWNER, NOW, [], unvalued, true, { network: 'Base', catalog: listed }) }; };
+  it('states the range in the direction a person reads the price, while the pool keeps its own', async () => {
+    const { result } = await read(), { liquidity, pool } = result.positions[0]!;
+    // The view is WETH per USDC, as Review shows this pool; the range is the USDC per WETH a person knows.
+    expect(liquidity).toMatchObject({ price: { base: 'USDC', quote: 'WETH' }, rangeState: 'IN_RANGE' });
+    expect(pool!.range).toMatchObject({ base: 'WETH', quote: 'USDC', full: false });
+    const { lower, upper, current } = pool!.range;
+    // 1.0001^tick × 10^12 at −196,000, −195,000 and −194,000.
+    expect([Math.round(Number(lower)), Math.round(Number(current)), Math.round(Number(upper))]).toEqual([3078, 3402, 3759]);
+    expect(Number(lower) * Number(liquidity!.upperPrice)).toBeCloseTo(1, 6);
+    // Out of range on the pool's lower side is a price below the person's range here, and above it in the pool's own order.
+    const below = (await read({ tick: -196_001 })).result.positions[0]!;
+    expect(below.liquidity!.rangeState).toBe('BELOW_RANGE');
+    expect([Number(below.pool!.range.current) < Number(below.pool!.range.lower), Number(below.liquidity!.currentPrice) > Number(below.liquidity!.upperPrice)]).toEqual([true, true]);
+  });
+  it('a pool that already reads in that direction, one of two coins and one whose price was not read stay as they are', () => {
+    const view = { ref: { protocol: 'UNISWAP_V3' }, feeTier: 500, tickLower: 194_000, tickUpper: 196_000, token0: { symbol: 'USDC', address: USDC, decimals: 6 }, token1: { symbol: 'WETH', address: WETH, decimals: 18 }, price: { base: 'WETH', quote: 'USDC' },
+      lowerPrice: '3074.1', upperPrice: '3755.2', currentPrice: '3398.3' } as LiquidityPositionView;
+    expect(positionRange(view, 1n)).toEqual({ lower: '3074.1', upper: '3755.2', current: '3398.3', base: 'WETH', quote: 'USDC', full: false });
+    // Two dollar coins have no side a person expects: the pool's own order.
+    expect(positionRange({ ...view, token1: { ...view.token1, symbol: 'USDT' }, price: { base: 'USDT', quote: 'USDC' } }, 1n)).toMatchObject({ base: 'USDT', quote: 'USDC', lower: '3074.1' });
+    expect(positionRange({ ...view, token0: view.token1, token1: view.token0, tickLower: -196_000, tickUpper: -194_000 }, null)).toMatchObject({ base: 'WETH', quote: 'USDC', current: null });
+    expect(positionRange({ ...view, tickLower: -887_270, tickUpper: 887_270 }, 1n).full).toBe(true);
+  });
+  it('reads what the pool holds in the request that reads its price, however many positions there are', async () => {
+    const { result, requests } = await read();
+    expect(result).toMatchObject({ status: 'COMPLETE', positions: [{ id: '7', pool: { reserves: [String(4_000n * 10n ** 18n), '9000000000000'] } }, { id: '8', pool: { reserves: [String(4_000n * 10n ** 18n), '9000000000000'] } }] });
+    const [slot0, balanceOf] = [supplyCall('slot0()'), supplyCall('balanceOf(address)', VERIFIED_POOL).slice(0, 10)];
+    expect(requests.filter(calls => calls.includes(slot0))).toEqual([[slot0, balanceOf, balanceOf]]);
+    expect(requests).toHaveLength(6);
+  });
+  it('a token that burns the gas of that request costs what the pool holds, and no position', async () => {
+    const { result } = await read({ hostile: true });
+    expect(result).toMatchObject({ status: 'COMPLETE', positions: [{ id: '7', liquidity: { rangeState: 'IN_RANGE' }, pool: { reserves: null } }, { id: '8' }] });
+  });
+});
+
 describe('Uniswap wallet-held positions', () => {
   const scan = (rpc: Rpc) => uniswapPositions(rpc, uniswap, OWNER, NOW, [], unvalued);
   it('enumerates a directly held NFT at one block and separates pool principal from checkpointed owed tokens', async () => {
@@ -190,8 +266,14 @@ function tokenAccount(owner: string, delegate = false) {
   data[108] = 1;
   return raw(ORCA.programs.token2022, data);
 }
+function vault(mint: string, amount: bigint) {
+  const data = new Uint8Array(165);
+  data.set(publicKeyBytes(mint), 0); data.set(publicKeyBytes(ORCA.pool.address), 32); data[108] = 1;
+  new DataView(data.buffer).setBigUint64(64, amount, true);
+  return raw(ORCA.programs.token, data);
+}
 function orcaFixture(options: { fail?: 'all' | 'one'; empty?: boolean; transferred?: boolean; oldSlot?: boolean; ata?: string; delegate?: boolean;
-  /** The position is in another Whirlpool, with or without anything left in it. */ otherPool?: 'held' | 'emptied' } = {}): SolanaRpc {
+  /** The position is in another Whirlpool, with or without anything left in it. */ otherPool?: 'held' | 'emptied'; /** What stands where the pool's vaults are: nothing, or accounts of another token. */ vaults?: 'missing' | 'of another token' } = {}): SolanaRpc {
   const ATA = options.ata ?? LEGACY_ATA;
   return async (method, params) => {
     if (method === 'getGenesisHash') return ORCA.genesisHash;
@@ -201,7 +283,8 @@ function orcaFixture(options: { fail?: 'all' | 'one'; empty?: boolean; transferr
       return { context: { slot: 10 }, value: options.empty || program === ORCA.programs.token ? [] : [{ pubkey: ATA, account: tokenAccount(SOL_OWNER, options.delegate) }] };
     }
     if (method === 'getMultipleAccounts') {
-      expect(params).toEqual([[ORCA.pool.address, ATA, orcaPositionAddress(MINT)], { encoding: 'base64', commitment: 'confirmed', minContextSlot: 10 }]);
+      // One request holds the pool, each certificate with its position, and the pool's own two vaults.
+      expect(params).toEqual([[ORCA.pool.address, ATA, orcaPositionAddress(MINT), ORCA.pool.tokenVaultA, ORCA.pool.tokenVaultB], { encoding: 'base64', commitment: 'confirmed', minContextSlot: 10 }]);
       const data = new Uint8Array(216), view = new DataView(data.buffer);
       data.set(Buffer.from(ORCA.positionDiscriminator, 'hex'), 0);
       data.set(publicKeyBytes(options.otherPool ? solanaKey(8) : ORCA.pool.address), 8);
@@ -213,6 +296,7 @@ function orcaFixture(options: { fail?: 'all' | 'one'; empty?: boolean; transferr
       return { context: { slot: options.oldSlot ? 9 : 11 }, value: [
         raw(ORCA.programs.whirlpool, encodeMockedWhirlpool(ORCA.whirlpoolsConfig, { pool: ORCA.pool, feeRate: ORCA.feeTier })),
         tokenAccount(options.transferred ? SOL_OTHER : SOL_OWNER, options.delegate), raw(ORCA.programs.whirlpool, data),
+        ...options.vaults === 'missing' ? [null, null] : options.vaults ? [vault(ORCA.pool.tokenMintB, 1n), vault(ORCA.pool.tokenMintA, 2n)] : [vault(ORCA.pool.tokenMintA, 1_500_000_000_000n), vault(ORCA.pool.tokenMintB, 200_000_000_000n)],
       ] };
     }
     throw new Error('FIXTURE_METHOD_DENIED');
@@ -237,6 +321,11 @@ describe('Orca direct standalone position discovery', () => {
       { address: ORCA.token0.mint, recordedOwedUnits: '123' }, { address: ORCA.token1.mint },
     ] }] });
     expect(result.positions[0]!.assets.every(asset => asset.units !== null && BigInt(asset.units) > 0n)).toBe(true);
+  });
+  it('BUILD-FLOFI-POSITION-GUARDIAN-001: carries its range in USDC per SOL and what the pool\'s vaults hold, which it can do without', async () => {
+    const position = (await scan(orcaFixture())).positions[0]!, { liquidity, pool } = position;
+    expect(pool).toEqual({ range: { lower: liquidity!.lowerPrice, upper: liquidity!.upperPrice, current: liquidity!.currentPrice, base: 'SOL', quote: 'USDC', full: false }, reserves: ['1500000000000', '200000000000'] });
+    for (const vaults of ['missing', 'of another token'] as const) expect(await scan(orcaFixture({ vaults })), vaults).toMatchObject({ status: 'COMPLETE', positions: [{ id: MINT, pool: { reserves: null } }] });
   });
   it('BUILD-FLOFI-DEFI-INTELLIGENCE-001: a position in a Whirlpool this scan does not value makes it PARTIAL, never complete without it', async () => {
     expect(await scan(orcaFixture({ otherPool: 'held' }))).toMatchObject({ status: 'PARTIAL', positions: [] });

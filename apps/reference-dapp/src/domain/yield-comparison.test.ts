@@ -3,7 +3,7 @@ import { JUPITER_LEND_MAINNET } from '@defi-workflow-engine/action-registry';
 import { describe, expect, it } from 'vitest';
 import { YIELD_TOKENS } from '../test-utils/yield-provider-fixture';
 import type { PortfolioSnapshot, SnapshotRow } from './portfolio-snapshot';
-import { compareWithPortfolio, crossNetworkAsset, yieldFlags } from './yield-comparison';
+import { compareWithPortfolio, crossNetworkAsset, marketOfPosition, offlineSwitchCosts, solanaAccountsExist, yieldFlags, type OfflineMove } from './yield-comparison';
 import { aaveYieldId, solanaLendingYieldId, type YieldMarket } from './yield-market';
 
 const AT = '2026-12-23T12:00:00.000Z', USDC = YIELD_TOKENS.baseUsdc.toLowerCase(), WETH = YIELD_TOKENS.baseWeth, PYUSD = '2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo';
@@ -142,6 +142,59 @@ describe('costs and break-even', () => {
     expect(only({ costs: () => ({ NETWORK_FEES: '0.00', PLATFORM_FEE: '0.00' }) })).toMatchObject({ breakEvenDays: 0, breakEven: 'KNOWN' });
     // A move to another network also needs its bridge fee and slippage.
     expect(only({ costs: () => ({ NETWORK_FEES: '1.00', PLATFORM_FEE: '0.50' }) }, [ethereumUsdc])).toMatchObject({ breakEven: 'COSTS_UNKNOWN', costs: { items: [{}, {}, { kind: 'BRIDGE_FEE', usd: 'UNKNOWN' }, { kind: 'SLIPPAGE', usd: 'UNKNOWN' }] } });
+  });
+});
+
+describe('what a move costs, as far as it can be known without a quote', () => {
+  const KAMINO = solanaLendingYieldId('kamino-main-usdc'), EARN = solanaLendingYieldId('jupiter-lend-earn-usdc'), BASE = aaveYieldId('base', USDC), ARBITRUM = aaveYieldId('arbitrum-one', YIELD_TOKENS.arbitrumUsdc);
+  const costs = (move: Partial<OfflineMove> = {}) => offlineSwitchCosts({ from: KAMINO, to: EARN, principalUsd: '0.00', feeCollected: true, solUsd: '200', accountsExist: true, ...move });
+  it('bounds the two transactions of a Solana move by the registered compute limits, and charges a deposit made of its own withdrawal nothing', () => {
+    // 5,000 + 800,000 × 0.2 and 5,000 + 600,000 × 0.2 lamports: 290,000 lamports at $200 are 5.8 cents, rounded up.
+    expect(costs()).toEqual({ NETWORK_FEES: '0.06', PLATFORM_FEE: '0.00' });
+    expect(costs({ solUsd: '184.123456789' })).toMatchObject({ NETWORK_FEES: '0.06' });
+    expect(costs({ solUsd: '0.0001' })).toMatchObject({ NETWORK_FEES: '0.01' });
+  });
+  it('counts FloFi\'s fee on what enters from the wallet, rounded up, and only while it is collected', () => {
+    expect(costs({ from: null, principalUsd: '1000.00' })).toEqual({ NETWORK_FEES: '0.03', PLATFORM_FEE: '8.00' });
+    expect(costs({ from: null, principalUsd: '10.01' }).PLATFORM_FEE).toBe('0.09');
+    expect(costs({ from: null, principalUsd: '1000.00', feeCollected: false }).PLATFORM_FEE).toBe('0.00');
+    // A value nobody stated is not a fee of zero.
+    for (const principalUsd of ['', '-5.00', 'x', '5']) expect(costs({ principalUsd }), principalUsd).toEqual({ NETWORK_FEES: '0.06' });
+  });
+  it('leaves unknown whatever needs the chain or a quote, so no break-even is claimed for it', () => {
+    // Rent of accounts that may have to be created, a price nobody read, and every EVM transaction.
+    for (const move of [{ accountsExist: false }, { solUsd: null }, { solUsd: '0' }, { from: BASE, to: ARBITRUM }, { from: null, to: BASE }, { from: KAMINO, to: BASE }, { to: 'defillama:x' }]) expect(costs(move), JSON.stringify(move)).toEqual({ PLATFORM_FEE: '0.00' });
+    const row = holding('SUPPLIED', 'solana', YIELD_TOKENS.solanaUsdc, 'USDC', '1000.00', { protocol: 'Kamino Lend', positionId: positionKey('KAMINO_OBLIGATION', 'Obligation1'), apyPercent: '4' });
+    const kamino = { ...kaminoUsdc, apy: '4', apyBase: '4' }, earn = market('solana', YIELD_TOKENS.solanaUsdc, '6', { id: EARN, protocol: 'jupiter-lend' });
+    const moved = (solUsd: string | null) => compareWithPortfolio(snapshot([row]), [kamino, earn], { costs: (_key, to) => offlineSwitchCosts({ from: KAMINO, to, principalUsd: '0.00', feeCollected: true, solUsd, accountsExist: true }) }).earning[0]!.alternatives[0]!;
+    // $20 a year pays 6 cents back in 1.1 days.
+    expect(moved('200')).toMatchObject({ breakEven: 'KNOWN', breakEvenDays: 2, costs: { totalUsd: '0.06' } });
+    expect(moved(null)).toMatchObject({ breakEven: 'COSTS_UNKNOWN', breakEvenDays: null, costs: { totalUsd: 'UNKNOWN' } });
+  });
+  it('says a move creates no account only when the wallet\'s own rows prove it', () => {
+    const kaminoRow = (address: string, id = 'Obligation1', patch: Partial<SnapshotRow> = {}) => holding('SUPPLIED', 'solana', address, 'X', '10.00', { protocol: 'Kamino Lend', positionId: positionKey('KAMINO_OBLIGATION', id), units: '10', ...patch });
+    const earnRow = holding('SUPPLIED', 'solana', YIELD_TOKENS.solanaUsdc, 'USDC', '10.00', { protocol: 'Jupiter Lend', positionId: positionKey('JUPITER_EARN', shareMint('jupiter-lend-earn-usdc')), units: '10' }), usdc = holding('LIQUID', 'solana', YIELD_TOKENS.solanaUsdc, 'USDC', '1.00');
+    const known = (rows: readonly SnapshotRow[], from: string | null = KAMINO, to = EARN) => solanaAccountsExist(rows, 0, from, to), kamino = kaminoRow(YIELD_TOKENS.solanaUsdc);
+    expect(known([kamino, earnRow, usdc])).toBe(true);
+    // No share account yet; nowhere for the withdrawal to land; another wallet's deposit.
+    expect([known([kamino, usdc]), known([kamino, earnRow]), known([kamino, { ...earnRow, wallet: 1 }, usdc])]).toEqual([false, false, false]);
+    // Into Kamino: a deposit in that very reserve, in the wallet's only obligation.
+    expect([known([kamino, usdc], EARN, KAMINO), known([kaminoRow(YIELD_TOKENS.solanaUsdt), usdc], EARN, KAMINO), known([kamino, kaminoRow(YIELD_TOKENS.sol, 'Obligation2'), usdc], EARN, KAMINO)]).toEqual([true, false, false]);
+    // SOL is wrapped inside the transaction, and an idle balance is where it is.
+    expect(solanaAccountsExist([kaminoRow(YIELD_TOKENS.sol)], 0, solanaLendingYieldId('jupiter-lend-earn-sol'), solanaLendingYieldId('kamino-main-sol'))).toBe(true);
+    expect([known([earnRow], null), known([], null), solanaAccountsExist([kamino], 0, null, BASE)]).toEqual([true, false, false]);
+  });
+});
+
+describe('the market a deposit is in', () => {
+  it('is named by the position and the exact asset, from its own words alone', () => {
+    const at = (network: string, protocol: string | null, positionId: string | null, address: string | null) => marketOfPosition({ network, protocol, positionId, asset: { address } });
+    expect(at('base', 'Aave V3', 'eip155:8453:Aave V3', USDC)).toBe(aaveYieldId('base', USDC));
+    expect(at('solana', 'Kamino Lend', positionKey('KAMINO_OBLIGATION', 'O1'), YIELD_TOKENS.solanaUsdt)).toBe(solanaLendingYieldId('kamino-main-usdt'));
+    expect(at('solana', 'Jupiter Lend', positionKey('JUPITER_EARN', shareMint('jupiter-lend-earn-sol')), YIELD_TOKENS.sol)).toBe(solanaLendingYieldId('jupiter-lend-earn-sol'));
+    // Collateral of a loan, a share mint of another asset, a pool and an asset nobody lends are in no market with a rate.
+    expect([at('solana', 'Jupiter Lend', positionKey('JUPITER_VAULT', 'V1'), YIELD_TOKENS.sol), at('solana', 'Jupiter Lend', positionKey('JUPITER_EARN', shareMint('jupiter-lend-earn-usdc')), YIELD_TOKENS.sol), at('base', 'Uniswap V3', 'n:1', USDC),
+      at('solana', 'Kamino Lend', positionKey('KAMINO_OBLIGATION', 'O1'), PYUSD), at('base', 'Aave V3', 'x', null), at('base', null, null, USDC)]).toEqual([null, null, null, null, null, null]);
   });
 });
 

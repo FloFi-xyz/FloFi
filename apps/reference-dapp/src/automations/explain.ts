@@ -11,6 +11,7 @@
  *   ruleSummary          one line: kind, name, action, schedule or condition, state and execution mode
  *   explainRuleStatus    why a rule ran, did not run, or when it is evaluated next — only from recorded facts; a missing fact is named, never guessed
  *   explainRuleStatusForModel   the same for a text a model may read: a condition on the owner's wallet tells its state, never what its checks found
+ *   a Guardian (`guardian.ts`) has its own words for all of these: it alerts, and never proposes. None of them carries a figure of the wallet it watches
  *   AUTOMATION_FAQ       short answers that state what the code does (EN/PT), `automationFaq` and the keyword matcher `matchAutomationFaq`
  *   parseScheduleChange  a deterministic EN/PT reading of a schedule change ("muda para sexta", "change it to Friday 9:30"); it fails closed —
  *                        a word it did not read and that is no filler, a symbol or emoji, or a reading out of place ("in 2h", "from 9am",
@@ -19,6 +20,7 @@
 import { translate } from '../i18n/translate.ts';
 import type { Language } from '../i18n/language.ts';
 import { comparesWallet, expressionText, nodesOf, publicReport, readingText, subjectText, WALLET_NOT_READ, type Expression, type Predicate } from './expression.ts';
+import { GUARDIAN_TYPE_WORDS, type GuardianMode } from './guardian.ts';
 import { tokenLabel } from './trigger.ts';
 import type { ConditionReportView, HistoryEntryView, ObservationView, OccurrenceView, RuleView, SchedulePatchView } from './views.ts';
 
@@ -31,8 +33,11 @@ export const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday',
 export const STATE_LABEL: Readonly<Record<string, string>> = { ACTIVE: 'Active', PAUSED: 'Paused', EXPIRED: 'Expired', ARCHIVED: 'Archived' };
 // P0 approved UX (board 12): plain names for the three routines.
 export const KIND_LABEL: Readonly<Record<Kind, string>> = { SCHEDULED_DCA: 'Recurring buy', PRICE_TRIGGER: 'Price trigger', DAILY_WATCH: 'Daily watch' };
-/** The name of a rule's kind: a price trigger that carries a condition expression is not only about a price. */
-export const ruleKindLabel = (rule: Pick<RuleView, 'kind' | 'expression'>): string => rule.expression !== undefined ? 'Condition trigger' : KIND_LABEL[rule.kind];
+/** The name of a rule's kind: a price trigger that carries a condition expression is not only about a price, and one that carries a Guardian is that Guardian. */
+export const ruleKindLabel = (rule: Pick<RuleView, 'kind' | 'expression' | 'guardian'>): string => rule.guardian !== undefined ? rule.guardian ? GUARDIAN_TYPE_WORDS[rule.guardian.type][0] : 'Guardian'
+  : rule.expression !== undefined ? 'Condition trigger' : KIND_LABEL[rule.kind];
+/** What a Guardian does when its condition holds. It never executes anything: a workflow it prepares is a draft its owner reviews and signs. */
+const GUARDIAN_MODE_LABEL: Readonly<Record<GuardianMode, string>> = { MONITOR: 'Record only', NOTIFY: 'Notify me', PREPARE: 'Notify me and prepare a workflow' };
 export const OCCURRENCE_LABEL: Readonly<Record<string, string>> = { PENDING_OWNER: 'Awaiting you', APPROVAL_CREATED: 'Opened for review', COMPLETED: 'Loaded into your workflow',
   DISMISSED: 'Dismissed', EXPIRED: 'Expired' };
 export const OUTCOME_LABEL: Readonly<Record<string, string>> = {
@@ -51,6 +56,8 @@ export const OUTCOME_LABEL: Readonly<Record<string, string>> = {
   AUTOMATION_EDITED: 'Edited',
   // BUILD-FLOFI-DEFI-INTELLIGENCE-001: an expression whose truth is not known changes nothing, whatever it was before.
   CONDITION_UNKNOWN: 'A value could not be read. Nothing changed', CONDITION_UNSUPPORTED: 'This condition needs a newer version of FloFi. It is not checked',
+  // BUILD-FLOFI-POSITION-GUARDIAN-001: Guardians. CONDITION_CLEARED ends an alert whose targets are all back to normal.
+  CONDITION_MET: 'Condition met', CONDITION_CLEARED: 'Back to normal', GUARDIAN_POSITION_CLOSED: 'Position closed', GUARDIAN_WALLET_REVOKED: 'Stopped: the wallet left your account', GUARDIAN_PREPARED: 'Workflow prepared',
   // Schedule change by replacement (the old rule's history and withdrawn proposals; the new rule's history).
   AUTOMATION_REPLACED: 'Replaced by a new automation with a changed schedule', AUTOMATION_REPLACEMENT: 'Created to replace an earlier automation (schedule changed)' };
 export const ERROR_TEXT: Readonly<Record<string, string>> = {
@@ -97,6 +104,15 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   HOLDING_IS_POSITION: 'This token stands for a lending position, not for a wallet balance. Compare the value of the position instead.',
   YIELD_MARKET_NOT_FOUND: 'FloFi does not find this market. Choose another one.', YIELD_NOT_STATED: 'This market does not state the value you chose. Choose another one.',
   YIELD_SOURCE_DISABLED: 'The source of this market is not enabled here. Choose another one.', YIELD_HISTORY_UNAVAILABLE: 'There is no history of this market here, so its change cannot be checked.',
+  // Guardians (`guardian.ts`, `service.ts`). Their own pages word some of these for themselves (`domain/guardian-view.ts`).
+  GUARDIAN_INVALID: 'Check the fields and try again.', GUARDIAN_VERSION_UNSUPPORTED: 'This Guardian was made for another version of FloFi.', GUARDIAN_SCOPE_INVALID: 'Choose again what this Guardian watches.',
+  GUARDIAN_CONDITION_INVALID: 'This Guardian cannot check that value. Choose another one.', GUARDIAN_RECIPE_INVALID: 'Choose again what this Guardian prepares.', GUARDIAN_NOT_FOUND: 'This Guardian no longer exists.',
+  GUARDIAN_EDIT_REQUIRED: 'Edit this Guardian on the Agents page.', GUARDIAN_TYPE_FIXED: 'A saved Guardian keeps its type. Create a new one instead.', GUARDIAN_WALLET_REVOKED: 'This wallet left your account, so FloFi stopped watching it.',
+  GUARDIAN_RECIPE_UNSUPPORTED: 'FloFi cannot prepare that for this position yet. The alert still works.', GUARDIAN_HAS_NO_RECIPE: 'This Guardian only alerts. Choose what it should prepare first.',
+  GUARDIAN_TARGET_REQUIRED: 'This alert is about more than one position. Choose one.', GUARDIAN_TARGET_NOT_FOUND: 'This alert is not about that position.', GUARDIAN_PREPARE_UNAVAILABLE: 'FloFi could not prepare this now. Try again in a moment.',
+  POSITION_NOT_FOUND: 'This position was not found in this wallet.', POSITION_RISK_NOT_STATED: 'This protocol does not state that value. Choose another one.', POSITION_LIQUIDATED: 'This position was liquidated, so there is nothing to prepare.',
+  POSITIONS_UNAVAILABLE: 'Your positions could not be read now. Try again in a moment.', NO_OTHER_MARKET: 'FloFi can use no other market for this asset, so there is nothing to compare.',
+  NO_LENDING_MARKET: 'FloFi has no lending market for this asset, so there is nothing to compare.',
   // Schedule change by replacement (`service.ts` replace).
   AUTOMATION_SCHEDULE_UNCHANGED: 'This automation already runs on that schedule.',
   AUTOMATION_REPLACE_UNSUPPORTED: 'FloFi cannot change the schedule of this automation. Create a new one instead.' };
@@ -155,9 +171,12 @@ export const conditionText = (c: NonNullable<RuleView['condition']>, language: L
     : c.type === 'PERCENT_DROP' ? translate(language, 'If {0} falls {1}% from {2} (at or below {3})', subjectOf(c), c.percent!, usd(c.reference!), usd(c.effectiveThreshold))
       : translate(language, 'If {0} rises {1}% from {2} (at or above {3})', subjectOf(c), c.percent!, usd(c.reference!), usd(c.effectiveThreshold));
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-/** The whole condition of an expression rule, in the words of `expression.ts` ("If the ETH price is below $3,000 and …"); empty for any other rule. */
-export const expressionLine = (rule: Pick<RuleView, 'expression' | 'timezone'>, language: Language): string => rule.expression === undefined ? ''
-  : rule.expression === null ? translate(language, 'This condition needs a newer version of FloFi. It is not checked') : `${say(language, 'If', 'Se')} ${expressionText(rule.expression, language, rule.timezone)}`;
+/** The whole condition of an expression rule or a Guardian, in the words of `expression.ts` and `guardian.ts` ("If the ETH price is below $3,000 and …"); empty for any other rule. */
+export const expressionLine = (rule: Pick<RuleView, 'expression' | 'timezone' | 'guardian'>, language: Language): string => {
+  if (rule.expression === undefined && rule.guardian === undefined) return '';
+  const text = rule.guardian ? rule.guardian.text[language] : rule.expression ? expressionText(rule.expression, language, rule.timezone) : null;
+  return text === null ? translate(language, 'This condition needs a newer version of FloFi. It is not checked') : `${say(language, 'If', 'Se')} ${text}`;
+};
 /**
  * What an evaluation read, one line per comparison ("The ETH price: $2,950.12"), without any figure of the owner's own wallet: these lines reach notifications, the
  * chat and MCP. The rule's own page shows the private ones from its report. Evidence older than the last edit is not matched to today's comparisons.
@@ -177,11 +196,12 @@ export const actionText = (a: RuleView['action'], language: Language): string =>
 
 /** One FloFi-authored line: kind and name, then what it prepares, when, its state and its execution mode. */
 export function ruleSummary(rule: RuleView, language: Language): string {
-  const what = rule.kind === 'DAILY_WATCH' ? `${[...rule.watch?.assets ?? [], ...(rule.watch?.tokens ?? []).map(tokenLabel)].join(' / ')} · ${translate(language, 'Notify me')}`
+  const what = rule.guardian !== undefined ? rule.guardian ? translate(language, GUARDIAN_MODE_LABEL[rule.guardian.mode]) : ''
+    : rule.kind === 'DAILY_WATCH' ? `${[...rule.watch?.assets ?? [], ...(rule.watch?.tokens ?? []).map(tokenLabel)].join(' / ')} · ${translate(language, 'Notify me')}`
     : rule.executionMode === 'DELEGATED_WITH_LIMITS' && !rule.action ? translate(language, 'Multi-step workflow (see Automatic within limits)') : actionText(rule.action, language);
   const when = rule.schedule ? scheduleText(rule, language)
     : rule.condition ? `${conditionText(rule.condition, language)} · ${translate(language, 'checked every {0} min', String(rule.condition.checkEveryMinutes))}`
-      : rule.expression ? `${expressionLine(rule, language)} · ${translate(language, 'checked every {0} min', String(rule.expression.checkEveryMinutes))}` : expressionLine(rule, language);
+      : [expressionLine(rule, language), ...rule.expression ?? rule.guardian?.expression ? [translate(language, 'checked every {0} min', String((rule.expression ?? rule.guardian!.expression).checkEveryMinutes))] : []].join(' · ');
   // CG-008: a token's price is CoinGecko's reference price read at each check, never a stream.
   const market = rule.condition?.asset === 'TOKEN' || rule.watch?.tokens?.length ? translate(language, 'CoinGecko reference price, read at each check (not real-time)') : '';
   // Delegated execution is retired (EXECUTOR_FUNDED_GAS_RETIRED): an existing delegated rule is never presented as an available mode.
@@ -195,9 +215,9 @@ export type AutomationExplanation = { readonly lines: readonly string[]; readonl
 const PRICE_FAILURE = /^PRICE_(?:STALE|SOURCE_[A-Z_]+|FEED_MISMATCH|ASSET_UNSUPPORTED|NOT_STATED|BELOW_PRECISION|OBSERVATION_TIME_UNAVAILABLE)$/;
 /** Owner and lifecycle events in a rule's history: not evaluations. */
 const MANAGEMENT = new Set(['AUTOMATION_CREATED', 'AUTOMATION_PAUSED', 'AUTOMATION_RESUMED', 'AUTOMATION_ARCHIVED', 'AUTOMATION_EXPIRED', 'AUTOMATION_REBOUND',
-  'AUTOMATION_REPLACED', 'AUTOMATION_REPLACEMENT', 'AUTOMATION_EDITED', 'APPROVAL_REQUESTED', 'APPROVAL_APPLIED', 'OWNER_DISMISSED', 'OWNER_PREPARED_BUY', 'OWNER_PREPARED_SELL']);
+  'AUTOMATION_REPLACED', 'AUTOMATION_REPLACEMENT', 'AUTOMATION_EDITED', 'APPROVAL_REQUESTED', 'APPROVAL_APPLIED', 'OWNER_DISMISSED', 'OWNER_PREPARED_BUY', 'OWNER_PREPARED_SELL', 'GUARDIAN_PREPARED']);
 /** Evaluations that produced something for the owner. */
-const PRODUCED = new Set(['TRIGGERED', 'WATCH_REPORTED']);
+const PRODUCED = new Set(['TRIGGERED', 'WATCH_REPORTED', 'CONDITION_MET']);
 /** Evaluations that explain a missing proposal. */
 const blocking = (outcome: string) => outcome === 'MISSED' || outcome === 'LIMIT_BLOCKED' || outcome === 'WORKFLOW_CHANGED' || outcome === 'STRATEGY_STALE'
   || outcome === 'COOLDOWN' || outcome === 'ASSET_CATALOG_UNAVAILABLE' || outcome === 'CONDITION_UNKNOWN' || outcome === 'CONDITION_UNSUPPORTED' || PRICE_FAILURE.test(outcome);
@@ -400,6 +420,51 @@ function occurrenceLines(o: OccurrenceView, timezone: string, language: Language
   return lines;
 }
 
+// ── Guardians ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/** What a recorded check or step of a Guardian means, said of the Guardian: it is masculine in Portuguese, it alerts and it never proposes. Its figures are on its own page. */
+const GUARDIAN_OUTCOME: Readonly<Record<string, readonly [en: string, pt: string]>> = {
+  TRIGGERED: ['its condition was met and it alerted you.', 'a condição foi atingida e ele avisou você.'],
+  CONDITION_MET: ['its condition was met. It only records, so nobody was told.', 'a condição foi atingida. Ele só registra, então ninguém foi avisado.'],
+  CONDITION_NOT_MET: ['its condition was not met.', 'a condição não foi atingida.'],
+  CONDITION_STILL_MET: ['its condition was still met. It tells you once, and again only after it was over.', 'a condição continuava atingida. Ele avisa uma vez, e de novo só depois que ela terminar.'],
+  REARMED: ['its condition was no longer met.', 'a condição não estava mais atingida.'],
+  CONDITION_CLEARED: ['its condition was no longer met.', 'a condição não estava mais atingida.'],
+  COOLDOWN: ['its condition was met again before the next alert was due. It tells you then, if it is still met.', 'a condição foi atingida de novo antes do prazo do próximo alerta. Ele avisa no prazo, se ela continuar atingida.'],
+  CONDITION_UNKNOWN: ['FloFi could not read what it watches, so nothing changed.', 'o FloFi não conseguiu ler o que ele acompanha, então nada mudou.'],
+  CONDITION_UNSUPPORTED: ['it was saved by a newer version of FloFi, so it was not checked.', 'ele foi salvo por uma versão mais nova do FloFi, então não foi verificado.'],
+  GUARDIAN_POSITION_CLOSED: ['what it watched was no longer in the wallet.', 'o que ele acompanhava não estava mais na carteira.'],
+  GUARDIAN_WALLET_REVOKED: ['the wallet left your account, so FloFi stopped it.', 'a carteira saiu da sua conta, então o FloFi o parou.'],
+};
+const guardianOutcome = (language: Language, outcome: string): string => GUARDIAN_OUTCOME[outcome] ? say(language, ...GUARDIAN_OUTCOME[outcome]!) : outcomeSentence(language, outcome, null, null);
+function guardianStateLines(rule: RuleView, language: Language): string[] {
+  switch (rule.state) {
+    case 'ARCHIVED': return [say(language, 'This Guardian was deleted: it checks nothing any more.', 'Este Guardian foi excluído: não verifica mais nada.')];
+    case 'EXPIRED': return [rule.expiresAt ? say(language, `This Guardian ended on ${formatWhen(rule.expiresAt, rule.timezone, language)}: it checks nothing any more.`,
+      `Este Guardian terminou em ${formatWhen(rule.expiresAt, rule.timezone, language)}: não verifica mais nada.`)
+      : say(language, 'This Guardian ended: it checks nothing any more.', 'Este Guardian terminou: não verifica mais nada.')];
+    case 'PAUSED': return [rule.guardian?.attention === 'REVOKED' ? say(language, 'FloFi stopped this Guardian because the wallet left your account.', 'O FloFi parou este Guardian porque a carteira saiu da sua conta.')
+      : say(language, 'This Guardian is paused: FloFi checks nothing until you resume it.', 'Este Guardian está pausado: o FloFi não verifica nada até você retomá-lo.')];
+    case 'ACTIVE': return [!rule.guardian ? say(language, 'This Guardian needs a newer version of FloFi. It is not checked here.', 'Este Guardian precisa de uma versão mais nova do FloFi. Ele não é verificado aqui.')
+      : rule.nextEvaluationAt ? say(language, `This Guardian is active. Next check: ${formatWhen(rule.nextEvaluationAt, rule.timezone, language)}.`,
+        `Este Guardian está ativo. Próxima verificação: ${formatWhen(rule.nextEvaluationAt, rule.timezone, language)}.`)
+        : say(language, 'This Guardian is active, but FloFi has no next check recorded for it.', 'Este Guardian está ativo, mas o FloFi não tem uma próxima verificação registrada para ele.')];
+  }
+}
+/** The same facts as for any other rule, in a Guardian's words: its last check, its last alert when that was another one, and an alert that is still open. */
+function guardianLines(rule: RuleView, history: readonly HistoryEntryView[] | null, occurrences: readonly OccurrenceView[] | null, language: Language): string[] {
+  const lines: string[] = [];
+  // Its own record is the last check: the history keeps only what changed.
+  if (rule.lastOutcome && rule.lastEvaluationAt) lines.push(`${say(language, 'Last check', 'Última verificação')}: ${at(language, rule.lastEvaluationAt, rule.timezone)}${guardianOutcome(language, rule.lastOutcome)}`);
+  else lines.push(say(language, 'It was not checked yet.', 'Ele ainda não foi verificado.'));
+  const alerted = [...history ?? []].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).find(entry => PRODUCED.has(entry.outcome));
+  if (alerted && alerted.outcome !== rule.lastOutcome) lines.push(`${say(language, 'Last time its condition was met', 'Última vez que a condição foi atingida')}: ${at(language, alerted.at, rule.timezone)}${guardianOutcome(language, alerted.outcome)}`);
+  const open = (occurrences ?? []).filter(o => o.ruleId === rule.ruleId && o.state === 'PENDING_OWNER').sort((a, b) => Date.parse(b.dueAt) - Date.parse(a.dueAt))[0];
+  if (open) lines.push(say(language, `Its alert from ${formatWhen(open.dueAt, rule.timezone, language)} is open until ${formatWhen(open.expiresAt, rule.timezone, language)}.`,
+    `O alerta de ${formatWhen(open.dueAt, rule.timezone, language)} fica aberto até ${formatWhen(open.expiresAt, rule.timezone, language)}.`));
+  if (history === null || occurrences === null) lines.push(say(language, 'FloFi did not read its history here.', 'O FloFi não leu aqui o histórico dele.'));
+  return lines;
+}
+
 /**
  * Why `rule` ran, did not run, or when it is evaluated next, from recorded facts only: its state, next evaluation, attention, last outcome,
  * its history (MISSED count, LIMIT_BLOCKED code, price-source failures, trigger steps) and its latest proposal (pending, expired, dismissed,
@@ -408,6 +473,7 @@ function occurrenceLines(o: OccurrenceView, timezone: string, language: Language
  * instead of guessing.
  */
 export function explainRuleStatus(rule: RuleView, history: readonly HistoryEntryView[] | null, occurrences: readonly OccurrenceView[] | null, language: Language): AutomationExplanation {
+  if (rule.guardian !== undefined) { const own = [...guardianStateLines(rule, language), ...guardianLines(rule, history, occurrences, language)].map(capital); return { lines: own, text: own.join('\n') }; }
   const lines = [...stateLines(rule, history, language), ...evaluationLines(rule, history, language)].map(capital);
   if (occurrences === null) lines.push(say(language, 'FloFi did not read this automation’s proposals here, so it cannot say whether one was created, opened or expired.',
     'O FloFi não leu aqui as propostas desta automação, então não pode dizer se alguma foi criada, aberta ou expirou.'));
@@ -422,10 +488,19 @@ export function explainRuleStatus(rule: RuleView, history: readonly HistoryEntry
 }
 
 /**
+ * Whether what a rule's checks found says how its owner's own wallet compares with the person's numbers: a condition on the wallet, and every Guardian, also one saved by a newer
+ * version. A text or an answer a model may read then leaves out its outcomes, its proposals or alerts and its figures.
+ */
+export const watchesWallet = (rule: Pick<RuleView, 'expression' | 'guardian'>): boolean => rule.guardian !== undefined || Boolean(rule.expression && comparesWallet(rule.expression));
+/**
  * The same for a text a model may read (MCP). What the checks of a condition on the owner's wallet found, and whether they made a proposal, says how the wallet compares
  * with the person's numbers: then only the rule's own state is told, and that the rest is in FloFi. Every other rule reads exactly as above.
  */
 export function explainRuleStatusForModel(rule: RuleView, history: readonly HistoryEntryView[] | null, occurrences: readonly OccurrenceView[] | null, language: Language): AutomationExplanation {
+  if (rule.guardian !== undefined) {
+    const own = [...guardianStateLines(rule, language).map(capital), translate(language, 'What this Guardian found and its alerts are shown only in the FloFi app.')];
+    return { lines: own, text: own.join('\n') };
+  }
   if (!rule.expression || !comparesWallet(rule.expression)) return explainRuleStatus(rule, history, occurrences, language);
   const lines = [...stateLines(rule, history, language).map(capital), translate(language, 'This condition reads your wallet, so what its checks found and the proposals they made are shown only in the FloFi app.')];
   return { lines, text: lines.join('\n') };

@@ -360,9 +360,11 @@ function strange(text: string, parts: Parts, more: readonly RegExp[] = []): bool
 // ── The question ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** "I want my USDC on Solana": a wish to move it. "I want my balance" is a wish to see it. */
 const WANTS_IT = w('(?:want|need|like|quero|queria|preciso(?: de)?|gostaria(?: de)?|quiero) (?:to have |ter |tener )?(?:all |todo |toda |todos |todas )?(?:o |a |os |as )?(?:my|meus?|minhas?|mis?) (?!(?:\\w+ )?(?:balances?|saldos?|portfolio|portafolio|patrimonio|holdings?|net worth|total|resumo|summary|overview))\\w+');
+/** The person's Guardians ("which of my Guardians are active?") are not what they hold: `guardian-intent.ts` reads every message that names one. */
+const GUARDIAN = w('guardi(?:ans?|ao|oes|aes|aos|as?|an[oa]s?)');
 /** What the message may not be, whoever it is about: these keep their own routing even beside "my portfolio", in words this subject also uses. */
 function anotherReader(raw: string, text: string): boolean {
-  if (raw.length > 400 || ADDRESS.test(raw) || NAME_SERVICE.test(raw) || CONDITION.test(text) || PRIVATE.test(text) || PERPS.test(text) || SOMEONE_ELSE.test(text) || HAVE_OTHER.test(text)) return true;
+  if (raw.length > 400 || ADDRESS.test(raw) || NAME_SERVICE.test(raw) || CONDITION.test(text) || PRIVATE.test(text) || PERPS.test(text) || SOMEONE_ELSE.test(text) || HAVE_OTHER.test(text) || GUARDIAN.test(text)) return true;
   if (asksYield(raw) || ADVICE.test(text) || WALLET_SAFETY.test(text) && !(SAFE.test(text) && PLACED.test(text) && POSSESSIVE.test(text)) || TROUBLE.test(text) || RELATIVE.test(text) && !QUANTITY.test(text) && !ASK_VERB.test(text)) return true;
   if (CUSTODY.test(text) || MAY_HAVE.test(text) || HOW_FLOFI.test(text) || LOST.test(text) || FLOFI_WALLET.test(text) || AT_FLOFI.test(text) && !QUANTITY.test(text) && !SHOW.test(text) && !HAVE.test(text) || WANTS_IT.test(text) && !SHOW.test(text) && !QUANTITY.test(text)) return true;
   if (BORROW_POWER.test(text) || WISH.test(text) || RATE_SHOPPING.test(text) || PRICE_OF_DOING.test(text) || w('who|quem|quien').test(text)) return true;
@@ -590,7 +592,7 @@ const ANY_HELD = w(`(?:what|which) (?:(?:${ASSETS}|positions?|debts?) )?(?:do|di
  */
 export function ownFundsIntent(raw: string): PortfolioIntent | null {
   const text = asking(raw);
-  if (!text || raw.length > 400 || ADDRESS.test(raw) || NAME_SERVICE.test(raw) || PRIVATE.test(text) || PERPS.test(text) || FOR_LATER.test(text) || asksYield(raw) || CUSTODY.test(text)) return null;
+  if (!text || raw.length > 400 || ADDRESS.test(raw) || NAME_SERVICE.test(raw) || PRIVATE.test(text) || PERPS.test(text) || FOR_LATER.test(text) || asksYield(raw) || CUSTODY.test(text) || GUARDIAN.test(text)) return null;
   if (ORDERS.test(text.replace(everywhere(FOR_ORDER), ' ').replace(everywhere(SPENDABLE), ' ').replace(everywhere(COLLECTABLE), ' ')) || WISH.test(text) || BORROW_POWER.test(text) || PRICE_OF_DOING.test(text) || w('who|quem|quien').test(text)) return null;
   const much = ANY_QUANTITY.test(text), have = HAVE.test(text) && !HAVE_OTHER.test(text) || ANY_HAVE.test(text), strong = much && have || OWE.test(text) || HOW_RICH.test(text) || ANY_HELD.test(text) && !OTHER_THINGS.test(text);
   if (!strong && (SOMEONE_ELSE.test(text) || MARKET.test(text) || OTHER_THINGS.test(text) || WALLET_SAFETY.test(text) || !(much && w(`(?:${ANY_MINE}) (?:\\w+ ){0,2}?(?:${ANY_HOLDING})`).test(text) || ANY_SEEN.test(text)))) return null;

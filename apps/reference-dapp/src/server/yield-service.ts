@@ -69,6 +69,8 @@ function aaveMarket(catalog: AaveMarketCatalog, reserve: AaveReserveStatus, netw
   return { id: aaveYieldId(network, reserve.asset), source: 'FLOFI_ONCHAIN', providerId: null, protocol: 'aave-v3', protocolName: 'Aave V3', network, symbol: profile.symbol,
     tokens: [yieldTokenOf(network, reserve.asset)], address: profile.pool, category: 'LENDING', note: null, apy, apyBase: apy, apyReward: null,
     borrowApy: proved && reserve.borrowingEnabled ? decimalFromNumber(reserve.borrowApyPercent) : null, apyMean30d: null, tvlUsd, tvlBasis: tvlUsd === null ? null : 'SUPPLIED',
+    // A paused reserve lets nobody take anything out, whatever it holds.
+    availableUsd: !proved ? null : reserve.paused || !reserve.active ? '0.00' : usdOf(reserve.availableLiquidity, reserve.decimals, oraclePrice(reserve.price)),
     stablecoin: STABLE_LABELS.has(profile.symbol) ? true : null, outlier: unusualApy(apy, null), observedAt: catalog.observedAt, retrievedAt: catalog.observedAt, execution, ilRisk: false,
     ...catalog.provenance === 'MOCKED' ? { mocked: true } : {} };
 }
@@ -93,7 +95,7 @@ function solanaMarket(view: SolanaLendingMarketView, prices: ReadonlyMap<string,
   return { id: solanaLendingYieldId(view.marketId), source: 'FLOFI_ONCHAIN', providerId: null, protocol: view.protocol, protocolName: view.providerLabel, network: 'solana', symbol: asset.symbol,
     tokens: [yieldTokenOf('solana', asset.mint)], address: found.market.address, category: 'LENDING', note: found.market.product === 'JUPITER_EARN' ? 'Earn' : 'Main Market', apy, apyBase,
     apyReward: rewarded ? subtractDecimals(apy, apyBase) : view.incentives === 'NONE' ? '0' : null, borrowApy: percentOfBps(solanaLendingApyBps(view.borrowAprBps)), apyMean30d: null,
-    tvlUsd, tvlBasis: tvlUsd === null ? null : 'SUPPLIED',
+    tvlUsd, tvlBasis: tvlUsd === null ? null : 'SUPPLIED', availableUsd: usdOf(view.availableLiquidity, asset.decimals, prices.get(asset.mint) ?? null),
     stablecoin: canonicalStablecoin(networkIdentity('solana')!.chain, asset.mint, asset.decimals) !== null, outlier: unusualApy(apy, null), observedAt: view.observedAt, retrievedAt: view.observedAt,
     execution: closed ? { kind: 'CLOSED_NOW', reason: closed } : solanaSupplyExecution(view.marketId), ilRisk: false, ...view.provenance === 'MOCKED' ? { mocked: true } : {} };
 }

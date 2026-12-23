@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { aboutLiquidity, askedAloud, asksYield, balanceRefusal, fittedTo, mentionsOwnFunds, namesOwnFunds, normalizedQuestion, portfolioGuard, portfolioIntent, portfolioIntentOf, portfolioScopeOf, portfolioSubjectOf,
+import { aboutLiquidity, askedAloud, asksYield, balanceRefusal, fittedTo, mentionsOwnFunds, namesOwnFunds, normalizedQuestion, ownFundsIntent, portfolioGuard, portfolioIntent, portfolioIntentOf, portfolioScopeOf, portfolioSubjectOf,
   threadAfter, type PortfolioIntent, type PortfolioThread } from './portfolio-intent';
 
 /** One intent on one line: the ask, then its filters ("BALANCE networks=base assets=USDC"). */
@@ -364,6 +364,12 @@ describe('one reader of portfolio questions for the web chat and Telegram', () =
   });
   it('leaves everything else to its own reader', () => {
     expect(NOT.filter(phrase => portfolioIntent(phrase) !== null || asksYield(phrase))).toEqual([]);
+  });
+  it('leaves every message that names a Guardian alone: which of them are active is not what the person holds', () => {
+    for (const phrase of ['Quais dos meus Guardians estão ativos?', 'Which of my Guardians are active?', 'How many Guardians do I have?', 'Quantos guardiões eu tenho?', 'Mostra meus guardians', 'Show my Guardians', 'O que meu guardian da Aave encontrou?', 'Quais guardiãs eu tenho na Base?',
+      'Do I have a Guardian on my positions?', 'Is there a Guardian watching my balance?']) expect([portfolioIntent(phrase), ownFundsIntent(phrase), mentionsOwnFunds(phrase)], phrase).toEqual([null, null, false]);
+    // What they hold is still theirs to ask, and "guardar" is to keep.
+    for (const phrase of ['Quais dos meus tokens estão na Base?', 'How many tokens do I have?', 'Which of my positions are open?']) expect(mentionsOwnFunds(phrase), phrase).toBe(true);
   });
   it('one word it does not know makes the message somebody else\'s, whatever of the person\'s it names', () => {
     expect(ANOTHER_WORD.filter(phrase => portfolioIntent(phrase) !== null)).toEqual([]);

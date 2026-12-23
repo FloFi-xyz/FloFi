@@ -23,6 +23,7 @@ import type { Workflow } from './initial-workflow';
 import { canonicalStablecoin, displayPriceAsset } from './price-assets';
 import { stepAssets } from './workflow-sequence';
 import { relativeUnits, type RelativeAmount } from './relative-amount';
+import { NATIVE_FEE_RESERVE } from './native-reserve';
 import { PLATFORM_FEE_BPS, PLATFORM_FEE_DENOMINATOR, PLATFORM_FEE_TREATMENT } from '../platform-fee/policy';
 
 /** What FloFi is waiting for: the amount of one single action that spends a wallet balance (never a cap on a future output). */
@@ -41,15 +42,8 @@ export type AmountShortcutKey = '25' | '50' | '75' | 'MAX';
 export type AmountShortcut = { readonly key: AmountShortcutKey; readonly units: bigint; readonly amount: string | null };
 
 const PORTFOLIO_NETWORKS: ReadonlySet<string> = new Set<PortfolioNetworkId>(['ethereum', 'base', 'arbitrum-one', 'robinhood', 'solana']);
-/**
- * Native coin kept back by a Max, per network (base units). Deliberately above a normal fee there (Ethereum L1 ≈ 0.01 ETH covers an approval
- * plus a swap at a busy base fee; L2s 0.0005 ETH; Solana 0.01 SOL covers fees, priority and new token-account rent). A network without a
- * reserve here offers no native Max at all.
- */
-export const NATIVE_FEE_RESERVE: Readonly<Record<string, bigint>> = Object.freeze({
-  'eip155:1': 10_000_000_000_000_000n, 'eip155:8453': 500_000_000_000_000n, 'eip155:42161': 500_000_000_000_000n, 'eip155:4663': 500_000_000_000_000n,
-  'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp': 10_000_000n,
-});
+/** Native coin kept back by a Max, per network (base units, `native-reserve.ts`). A network without a reserve here offers no native Max at all. */
+export { NATIVE_FEE_RESERVE };
 const PERCENT: readonly [AmountShortcutKey, bigint][] = [['25', 25n], ['50', 50n], ['75', 75n]];
 /** Percentages keep at most this many decimals (rounded down); a token Max is exact. */
 const SHORTCUT_DECIMALS = 6;

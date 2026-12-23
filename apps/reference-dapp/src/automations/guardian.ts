@@ -163,6 +163,17 @@ function recipeOf(value: unknown, type: GuardianType): GuardianRecipe {
     case 'SUPPLY': { const { keep } = closed(value, ['kind', 'keep']); return { kind, keep: keep === '0' ? '0' : amountOf(keep, '1000000000000000000000000', 18) }; }
   }
 }
+/** Whether this names one asset the way a scope and a snapshot do (`<network>:<address | mint | native>`). */
+export const isAssetKey = (value: unknown): value is string => typeof value === 'string' && ASSET_KEY.test(value);
+/** A recipe asked for directly, without a Guardian around it: closed like a stored one, or null. */
+export function readGuardianRecipe(value: unknown): GuardianRecipe | null {
+  const type = GUARDIAN_TYPES.find(item => (GUARDIAN_RECIPES[item] as readonly unknown[]).includes((value as Raw | null)?.kind));
+  try { return type ? recipeOf(value, type) : null; } catch { return null; }
+}
+/** One position named directly, by the same closed walk as a stored scope, or null. */
+export function readPositionScope(value: unknown): Extract<GuardianScope, { kind: 'POSITION' }> | null {
+  try { const raw = closed(value, ['network', 'protocol', 'positionId', 'asset']), scope = scopeOf({ kind: 'POSITION', ...raw }, raw.asset === null ? 'LENDING' : 'YIELD'); return scope.kind === 'POSITION' ? scope : null; } catch { return null; }
+}
 export type GuardianRead = { readonly ok: true; readonly guardian: Guardian } | { readonly ok: false; readonly code: string };
 /** The one reader of a Guardian: of what an owner sends and of every stored row. */
 export function readGuardian(value: unknown): GuardianRead {
@@ -181,7 +192,8 @@ export const parseGuardian = (value: unknown): Guardian | null => { const read =
 
 // ── Targets ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** What one check found to watch. `label`: figures-free display text ("WETH/USDC", "USDC", "Aave V3"), for its owner only. */
-export type GuardianSubject = { readonly key: string; readonly label: string; readonly network: string; readonly protocol: string | null; readonly positionId: string | null; readonly asset: string | null; readonly symbol: string | null };
+export type GuardianSubject = { readonly key: string; readonly label: string; readonly network: string; readonly protocol: string | null; readonly positionId: string | null; readonly asset: string | null; readonly symbol: string | null;
+  /** DEPOSIT: the same position owes a debt, so moving the deposit can lower its health factor or be refused. Absent: it owes none that was read. */ readonly backsDebt?: true };
 export const targetKey = (target: { readonly network: string; readonly protocol: string | null; readonly positionId: string | null; readonly asset: string | null }): string =>
   target.positionId === null ? target.asset ?? target.network : `${target.network}|${target.protocol ?? ''}|${target.positionId}${target.asset ? `|${target.asset}` : ''}`;
 /** The short mark `trigger_state` and links use for a target: stable, and it says nothing of what it is. */
@@ -216,6 +228,8 @@ export type GuardianAttention = 'PREPARE' | 'ALERT' | 'CLOSED' | 'UNREAD' | 'REV
 export type GuardianView = Omit<Guardian, 'version' | 'account'> & { readonly text: Readonly<Record<'EN' | 'PT', string>>; readonly report: GuardianReportView | null; readonly attention: GuardianAttention | null };
 /** What an owner sends: everything but the identity the server gives. */
 export type GuardianDraft = Omit<Guardian, 'version' | 'id' | 'account'> & { readonly name: string };
+/** The Guardian block of an automation input (`definition.ts`): the web server gives the id, so several wallets can share it, and the automation service the rest. */
+export type GuardianInput = Omit<Guardian, 'version' | 'account'>;
 
 // ── Words ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 type Words = readonly [en: string, pt: string];

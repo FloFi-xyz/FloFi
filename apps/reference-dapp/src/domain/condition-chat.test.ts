@@ -133,6 +133,14 @@ describe('what names something is looked up by the surface', () => {
     expect(reply).toMatchObject({ kind: 'AUTOMATION_PROPOSAL', automation: { expression: { root: { metric: 'BALANCE_USD', value: '50', subject: { network: 'base', address: FIXTURE_USDC, symbol: 'USDC', decimals: 6 } } } } });
     expect(reply!.automation!.name).not.toMatch(/50|0x/);
   });
+  it('"monitor my position and tell me if my health factor ..." is about the health factor: the position is where, not a second comparison', () => {
+    for (const words of ['Monitor my Aave position and tell me if my health factor drops below 1.5', 'Monitor my Aave position and tell me if my health factor drops below 1.5.', 'Monitor my Aave position. Tell me if my health factor drops below 1.5',
+      'Monitor my Aave position on Base, and notify me when my health factor is below 1.5', 'Monitore minha posição na Aave e me avise se meu fator de saúde cair abaixo de 1,5', 'Monitore minha posição na Aave e me avise se o fator de saúde cair abaixo de 1,5']) {
+      const reply = session({ conditionReader: own, portfolioReader: () => ({ ok: false, code: 'UNUSED' }) as never }).say(words)!;
+      expect(reply, words).toMatchObject({ kind: 'AUTOMATION_PROPOSAL', automation: { action: null, expression: { root: { op: 'IS', metric: 'HEALTH_FACTOR', comparison: 'LT', value: '1.5', subject: { protocol: 'Aave V3', network: 'base' } } } } });
+      expect(reply.text, words).not.toMatch(/US dollars|dólares/);
+    }
+  });
   it('an amount names what it counts', () => {
     const s = session({ conditionReader: own, portfolioReader: () => ({ ok: false, code: 'UNUSED' }) as never });
     for (const [words, comparison] of [['Notify me when I have more than 100 USDC on Base', 'GT'], ['Me avise quando eu tiver menos de 100 USDC na Base', 'LT']] as const) expect(s.say(words)!.automation, words).toMatchObject({ expression: { root: { metric: 'BALANCE', comparison, value: '100', subject: { address: FIXTURE_USDC } } } });

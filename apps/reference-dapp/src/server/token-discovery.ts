@@ -32,7 +32,7 @@ export type DiscoveredToken = {
   /** Lowercase contract, or mint. */ readonly address: string;
   /** Untrusted text, stripped and bounded; the short address when the token states none. */ readonly symbol: string; readonly name: string | null;
   readonly decimals: number;
-  /** The balance read on chain, in base units. */ readonly units: string;
+  /** The balance read on chain, in base units. */ readonly units: string; /** The part of it in frozen accounts (`PortfolioHolding.frozenUnits`). */ readonly frozenUnits?: string;
   /** What to show for it, or null when it cannot be interpreted safely (`unavailableCode`). */
   readonly displayUnits: string | null; readonly displayBasis: PortfolioDisplayBasis; readonly unavailableCode: string | null;
   /** RECEIPT: the token stands for a position (or a debt) in some protocol: never an amount of money of its own. */ readonly kind: 'LIQUID' | 'RECEIPT';
@@ -363,7 +363,7 @@ async function discoverSolana(read: WalletPortfolio, network: PortfolioNetwork, 
     const text = mintText(item.mint, decoded, metadata[i] ?? null), symbol = tokenText(text?.symbol, 16), name = tokenText(text?.name, 40);
     const display = item.issue ? { ok: false as const, code: item.issue } : item.token2022 ? token2022Display(item.amount, token2022Rule(account, clock))
       : { ok: true as const, units: item.amount, basis: 'RAW' as const };
-    return { networkId: 'solana', chain: network.chain, address: item.mint, symbol: symbol ?? shortAddress(item.mint), name, decimals: decoded.decimals, units: item.amount.toString(),
+    return { networkId: 'solana', chain: network.chain, address: item.mint, symbol: symbol ?? shortAddress(item.mint), name, decimals: decoded.decimals, units: item.amount.toString(), ...item.frozenUnits !== undefined ? { frozenUnits: item.frozenUnits } : {},
       ...display.ok ? { displayUnits: display.units.toString(), displayBasis: display.basis, unavailableCode: null } : { displayUnits: null, displayBasis: 'RAW' as const, unavailableCode: display.code },
       kind: 'LIQUID', suspicious: suspiciousToken(tokenText(text?.symbol, 80), name, symbols), source: 'ONCHAIN_ACCOUNTS' };
   });

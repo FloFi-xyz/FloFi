@@ -15,8 +15,9 @@ import type { PriceResult, PriceSource } from './price-source.ts';
 import type { TokenPriceResult, TokenPriceSource } from './market-source.ts';
 import { createConditionObserver } from './condition-observer.ts';
 import type { ConditionObserver } from './expression.ts';
+import type { GuardianObserver } from './guardian.ts';
 import { automationRuntime, newAutomationId, type AutomationRuntime } from './runtime.ts';
-import { createAutomationService } from './service.ts';
+import { createAutomationService, type PrepareGuardian } from './service.ts';
 import type { Owner } from './store.ts';
 import { marketTokenKey, OBSERVED_ASSETS, type MarketToken, type ObservedAsset } from './trigger.ts';
 
@@ -64,9 +65,11 @@ export type Harness = ReturnType<typeof automationHarness>;
 /**
  * `tokens` (CG-008): a token source (default none, as on a deployment without CoinGecko); `mainnetNetworks`: the networks whose handoffs the policy
  * allows (default none). `conditions`: what expression rules read (default: the real observer over the scripted prices and tokens, with no yield or wallet source).
+ * `guardians`: what Guardians find in the owner's wallet (default: none can be saved here); `prepareGuardian`: what builds a workflow for one.
  */
 export function automationHarness(db: Database, options: { readonly tenantId?: string; readonly start?: Date; readonly logLines?: string[];
-  readonly bitcoin?: boolean; readonly tokens?: TokenPriceSource | null; readonly mainnetNetworks?: readonly string[]; readonly conditions?: ConditionObserver } = {}) {
+  readonly bitcoin?: boolean; readonly tokens?: TokenPriceSource | null; readonly mainnetNetworks?: readonly string[]; readonly conditions?: ConditionObserver;
+  readonly guardians?: GuardianObserver; readonly prepareGuardian?: PrepareGuardian } = {}) {
   const tenantId = options.tenantId ?? 'default';
   let clock = options.start ?? new Date('2026-10-08T10:00:00Z');
   const now = () => new Date(clock.getTime());
@@ -79,12 +82,12 @@ export function automationHarness(db: Database, options: { readonly tenantId?: s
   const log = automationLogger(sink);
   const engine = options.bitcoin ? { ...enabledRuntime, info: async () => ({ executionEnabled: true, bitcoinOriginBridge: true }) } : enabledRuntime;
   const rt = (database: Database = db): AutomationRuntime => automationRuntime({}, config, { db: database, tenantId }, log, now, { runtime: engine, price: prices.source, tokens: options.tokens ?? null,
-    ...options.conditions ? { conditions: options.conditions } : {} });
+    ...options.conditions ? { conditions: options.conditions } : {}, ...options.guardians ? { guardians: options.guardians } : {} });
   const conditions = options.conditions ?? createConditionObserver({ price: prices.source, tokens: options.tokens ?? null });
   const store = createPgAutomationStore(db, tenantId), handoffs = createPgHandoffStore(db, tenantId);
   const service = (database: Database = db) => createAutomationService({ config, db: database, store: createPgAutomationStore(database, tenantId),
     handoffs: createPgHandoffStore(database, tenantId), allow: fixedWindow(database, tenantId).allow, runtime: engine, price: prices.source, tokens: options.tokens ?? null, conditions, log, now,
-    newId: newAutomationId, telegramAvailable: false });
+    guardians: options.guardians ?? null, ...options.prepareGuardian ? { prepareGuardian: options.prepareGuardian } : {}, newId: newAutomationId, telegramAvailable: false });
   const surface = () => assembleApprovalSurface([{ scheme: automationApprovalScheme(config.keys), profiles: { AUTOMATION_RULE: { policy: config.policy,
     claimPolicy: automationClaimPolicy(store, now) } } }], handoffs, engine);
   return { tenantId, config, prices, log, lines, rt, store, handoffs, service, surface, now,

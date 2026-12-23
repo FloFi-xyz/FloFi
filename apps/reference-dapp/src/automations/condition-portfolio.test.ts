@@ -96,6 +96,25 @@ describe('a lending position', () => {
   });
 });
 
+describe('BUILD-FLOFI-POSITION-GUARDIAN-001: a pool position', () => {
+  const WETH = '0x4200000000000000000000000000000000000006', uniswap = { protocol: 'Uniswap V3', network: 'base', positionId: `${BASE}:Uniswap V3:7` };
+  /** What the pool and its collect say at one check: base units of USDC to collect (null: the collect could not be read), and where the price is. */
+  const at = (usdc: string | null, rangeState: 'IN_RANGE' | 'ABOVE_RANGE' = 'IN_RANGE') => {
+    const position = { id: '7', type: 'LIQUIDITY', assets: [asset(WETH, 'WETH', 18, String(10n ** 18n)), asset(BASE_USDC, 'USDC', 6, '5000000')],
+      liquidity: { manageable: { ok: true }, collectable: usdc === null ? null : ['0', usdc], rangeState } } as unknown as PositionScan['positions'][number];
+    return wallet({}, { positions: async () => [scan('Aave V3'), scan('Uniswap V3', { positions: [position] })] });
+  };
+  it('fees that were collected are zero, so the next ones are told again; fees nobody could read change nothing', async () => {
+    const fees: ConditionNode = { op: 'IS', id: 'a', metric: 'COLLECTABLE_FEES_USD', subject: uniswap, comparison: 'GT', value: '20' };
+    expect(await ask(at('0'), { metric: 'COLLECTABLE_FEES_USD', subject: uniswap })).toBe('0');
+    expect(await watch(fees, [at('5000000'), at('25000000'), at(null), at('0'), at('31000000')])).toEqual({ outcomes: ['ARMED', 'TRIGGERED', 'CONDITION_UNKNOWN', 'REARMED', 'TRIGGERED'], proposals: 2 });
+  });
+  it('is told when it leaves its range, and again after it came back', async () => {
+    const out: ConditionNode = { op: 'IS', id: 'a', metric: 'IN_RANGE', subject: uniswap, comparison: 'LT', value: '1' };
+    expect(await watch(out, [at('0'), at('0', 'ABOVE_RANGE'), at('0', 'ABOVE_RANGE'), at('0'), at('0', 'ABOVE_RANGE')])).toEqual({ outcomes: ['ARMED', 'TRIGGERED', 'CONDITION_STILL_MET', 'REARMED', 'TRIGGERED'], proposals: 2 });
+  });
+});
+
 describe('what a stranger sends', () => {
   const odd = tokenAt(0xf3), world: World = { balances: { [BASE_USDC]: 1_000_000_000n } };
   const pool = { id: '8', type: 'LIQUIDITY', assets: [asset(odd, 'odd', 18, String(10n ** 18n)), asset(BASE_USDC, 'USDC', 6, '0')], liquidity: { manageable: { ok: false, reason: 'POOL_NOT_VERIFIED' }, collectable: null } } as unknown as PositionScan['positions'][number];

@@ -57,6 +57,8 @@ export type PortfolioHolding = {
   readonly displayBasis: PortfolioDisplayBasis;
   /** A closed reason code when `displayUnits` is null. */
   readonly unavailableCode: string | null;
+  /** Solana only: the part of `units` in token accounts frozen by the mint's authority. It is the person's, and it cannot be sent, swapped or supplied. Absent: none. */
+  readonly frozenUnits?: string;
   readonly native: boolean; readonly provenance: PortfolioProvenance;
   readonly price: PortfolioPrice | null;
   /** The balance at `price`, in USD rounded to cents ("1234.56"); null without a verified price or a displayable balance. */

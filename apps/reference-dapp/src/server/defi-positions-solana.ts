@@ -4,6 +4,7 @@ import { ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY as PROFILE } from '@defi-workflow-eng
 import { decodeOrcaPosition, decodeRpcAccount, decodeSplTokenAccount, decodeToken2022Account, decodeWhirlpool, orcaLiquidityAmounts, orcaPositionAddress,
   orcaPositionTokenAccount, orcaPriceFromSqrtPrice, orcaSqrtPriceAtTick, readSolanaAccounts, verifySolanaCluster, type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
 import { liquidityPositionOperations, type LiquidityPositionView } from '../domain/liquidity-positions.ts';
+import { positionRange } from '../domain/pool-range.ts';
 import { isSolanaPublicKey } from '@defi-workflow-engine/workflow-contracts';
 import type { DefiPosition, PositionScan } from '../domain/defi-positions.ts';
 import type { ValuePositionAsset } from './defi-positions-evm.ts';
@@ -35,6 +36,17 @@ async function tokenCandidates(rpc: SolanaRpc, owner: string, program: string) {
   return { candidates, partial, slot };
 }
 
+/** What the pool's own two vaults hold, or null when either was not what the pool names. */
+function poolReserves(vaults: readonly (ReturnType<typeof decodeRpcAccount> | undefined)[]): readonly [string, string] | null {
+  try {
+    const [a, b] = [PROFILE.pool.tokenMintA, PROFILE.pool.tokenMintB].map((mint, i) => {
+      const account = vaults[i], vault = account?.owner === PROFILE.programs.token ? decodeSplTokenAccount(account.data, false) : null;
+      if (!vault || vault.mint !== mint) throw invalid();
+      return vault.amount.toString();
+    });
+    return [a!, b!];
+  } catch { return null; }
+}
 /** Standalone position certificates in this wallet on the registered pool. Bundled NFTs are outside this scan's scope. */
 export async function orcaPositions(rpc: SolanaRpc, owner: string, now: Date, value: ValuePositionAsset):
   Promise<Pick<PositionScan, 'status' | 'positions' | 'observedAt'>> {
@@ -47,7 +59,7 @@ export async function orcaPositions(rpc: SolanaRpc, owner: string, now: Date, va
   if (!candidates.length) return { status: partial ? 'PARTIAL' : 'COMPLETE', positions: [], observedAt: now.toISOString() };
   // Scan bounded candidates, verify each certificate again at the same slot as its position and the pool.
   const selected = candidates.slice(0, ORCA_POSITION_LIMIT);
-  const keys = [PROFILE.pool.address, ...selected.flatMap(candidate => [candidate.tokenAccount, orcaPositionAddress(candidate.mint)])];
+  const keys = [PROFILE.pool.address, ...selected.flatMap(candidate => [candidate.tokenAccount, orcaPositionAddress(candidate.mint)]), PROFILE.pool.tokenVaultA, PROFILE.pool.tokenVaultB];
   const minimumSlot = Math.max(...results.map(result => result.slot));
   const snapshot = await readSolanaAccounts((method, params) => rpc(method, [params[0], { ...params[1] as object, minContextSlot: minimumSlot }]), keys);
   if (snapshot.slot < minimumSlot) throw invalid();
@@ -57,7 +69,7 @@ export async function orcaPositions(rpc: SolanaRpc, owner: string, now: Date, va
   if (pool.whirlpoolsConfig !== PROFILE.whirlpoolsConfig || pool.tokenMintA !== PROFILE.pool.tokenMintA || pool.tokenMintB !== PROFILE.pool.tokenMintB ||
       pool.tokenVaultA !== PROFILE.pool.tokenVaultA || pool.tokenVaultB !== PROFILE.pool.tokenVaultB || pool.tickSpacing !== PROFILE.pool.tickSpacing ||
       pool.feeRate !== PROFILE.feeTier || BigInt(pool.sqrtPrice) <= 0n) throw invalid();
-  const positions = new Map<string, DefiPosition>();
+  const positions = new Map<string, DefiPosition>(), reserves = poolReserves(snapshot.accounts.slice(-2));
   for (const [index, candidate] of selected.entries()) {
     const positionAccount = snapshot.accounts[2 + index * 2];
     if (!positionAccount || positionAccount.owner !== PROFILE.programs.whirlpool) continue;
@@ -103,7 +115,7 @@ export async function orcaPositions(rpc: SolanaRpc, owner: string, now: Date, va
         operations: liquidityPositionOperations({ manageable, liquidity: liquidity.toString(), recordedOwed, collectable: null }),
         observedAt: now.toISOString(), observedAtHeight: snapshot.slot };
       positions.set(position.positionMint, {
-        id: position.positionMint, type: 'LIQUIDITY', liquidity: view,
+        id: position.positionMint, type: 'LIQUIDITY', liquidity: view, pool: { range: positionRange(view, null), reserves },
         assets: [{ token: PROFILE.token0, units: amounts.amount0, owed: position.feeOwedA }, { token: PROFILE.token1, units: amounts.amount1, owed: position.feeOwedB }]
           .map(({ token, units, owed }) => value({ address: token.mint, decimals: token.decimals, symbol: token.symbol, units: units.toString(),
             ...owed !== '0' && { recordedOwedUnits: owed } })),

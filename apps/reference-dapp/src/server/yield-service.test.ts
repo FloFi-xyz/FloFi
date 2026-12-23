@@ -69,7 +69,7 @@ describe('with the provider off, FloFi still answers from the chain', () => {
     expect(result.markets.find(market => market.id === baseUsdc)).toEqual({ id: baseUsdc, source: 'FLOFI_ONCHAIN', providerId: null, protocol: 'aave-v3', protocolName: 'Aave V3', network: 'base', symbol: 'USDC',
       tokens: [{ address: AAVE_V3_BASE.asset, symbol: 'USDC', verified: true }], address: AAVE_V3_BASE.pool, category: 'LENDING', note: null, apy: '3.4521', apyBase: '3.4521', apyReward: null, borrowApy: '5.2015', apyMean30d: null,
       // 150,000,000.123456 USDC at 0.9999.
-      tvlUsd: '149985000.12', tvlBasis: 'SUPPLIED', stablecoin: true, outlier: false, observedAt: AT, retrievedAt: AT, ilRisk: false,
+      tvlUsd: '149985000.12', tvlBasis: 'SUPPLIED', availableUsd: '0.00', stablecoin: true, outlier: false, observedAt: AT, retrievedAt: AT, ilRisk: false,
       execution: { kind: 'EXECUTABLE', action: 'supply', network: 'base', asset: 'USDC', protocol: 'aave-v3', market: null, request: 'Supply USDC to Aave on Base' } });
     // An oracle that did not answer leaves the market unvalued, not worth zero.
     expect(result.markets.find(market => market.symbol === 'WETH')).toMatchObject({ tvlUsd: null, tvlBasis: null, stablecoin: null });
@@ -127,6 +127,17 @@ describe('a failed source degrades alone', () => {
     expect(source(result, 'FLOFI_ONCHAIN')).toMatchObject({ status: 'PARTIAL', code: 'YIELD_READ_FAILED', parts: [{ network: 'ethereum', status: 'UNAVAILABLE', code: 'YIELD_READ_FAILED' }, {}, { network: 'arbitrum-one', code: 'SUPPLY_RPC_RATE_LIMITED' },
       { protocol: 'kamino-lend', status: 'OK' }, { protocol: 'jupiter-lend', status: 'UNAVAILABLE', code: 'SOLANA_LENDING_READ_TIMEOUT' }] });
     expect(JSON.stringify(result)).not.toContain('10.0.0.1');
+  });
+  it('states what can still be taken out of each market, and nothing where nobody said', async () => {
+    const liquid = (overrides: Partial<AaveReserveStatus>) => setup({ aave: byChain({ 'eip155:8453': baseRead(reserveOf('eip155:8453', 'USDC', { availableLiquidity: '40000000123456', ...overrides })) }) }).service.byId([baseUsdc]).then(result => result.markets[0]?.availableUsd);
+    // 40,000,000.123456 USDC at 0.9999.
+    expect(await liquid({})).toBe('39996000.12');
+    // Everything borrowed is a fact; an oracle that did not answer is not a figure; a paused reserve holds the money and lets nobody take it.
+    expect([await liquid({ availableLiquidity: '0' }), await liquid({ price: '0' }), await liquid({ paused: true })]).toEqual(['0.00', null, '0.00']);
+    const solana = async () => solanaRead(view('kamino-main-usdc', YIELD_TOKENS.solanaUsdc, 6, { availableLiquidity: '1500000000' }), view('jupiter-lend-earn-usdc', YIELD_TOKENS.solanaUsdc, 6, { ...EARN, availableLiquidity: '250000000' }),
+      view('kamino-main-sol', YIELD_TOKENS.sol, 9, { availableLiquidity: null }));
+    // Jupiter Lend states no dollar price: its liquidity takes the one Kamino's oracle gave the same mint in this read.
+    expect((await setup({ solana }).service.byId([kaminoUsdc, earnUsdc, solanaLendingYieldId('kamino-main-sol')])).markets.map(market => [market.id, market.availableUsd])).toEqual([[kaminoUsdc, '1499.70'], [earnUsdc, '249.95'], [solanaLendingYieldId('kamino-main-sol'), null]]);
   });
   it('does not wait for a chain that hangs, and tries it again soon', async () => {
     let hang = true;

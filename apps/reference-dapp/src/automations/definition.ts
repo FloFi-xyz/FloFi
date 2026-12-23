@@ -18,6 +18,11 @@
  * `definition.expression` with `condition` null, so a reader that does not know it finds no condition instead of a wrong one. An expression that is one price
  * comparison today's condition can express, for the asset its action trades, is stored as that condition: one meaning has one stored form. An expression's
  * action may trade any supported asset (nothing says which of its assets is "the" one), and its exact token is kept in `token`.
+ *
+ * BUILD-FLOFI-POSITION-GUARDIAN-001 (additive; every stored definition stays valid): a PRICE_TRIGGER may instead be a Guardian (`guardian.ts`), which watches the
+ * owner's positions or assets one by one. It has no action and no limits of its own here (its cooldown is per target), and it is stored in `definition.guardian`
+ * with `condition` null and no `expression`: a reader that does not know it finds nothing to evaluate, never another rule. What an owner sends leaves out the two
+ * fields the service fills in: the version, and the account that held the wallet.
  */
 import { Type, type Static } from '@sinclair/typebox';
 import { compileSchema } from '../engine/strategy-spec';
@@ -25,6 +30,7 @@ import { AMOUNT_SCALE, parseScaled } from './decimal.ts';
 import { assertLimits, NO_LIMITS, type Limits } from './limits.ts';
 import { assertSchedule, validTimeZone, type Schedule } from './schedule.ts';
 import { canonicalMarketToken, readExpression, windowsReachable, type Expression } from './expression.ts';
+import { GUARDIAN_VERSION, readGuardian, type Guardian, type GuardianInput } from './guardian.ts';
 import { conditionThreshold, isObservedAsset, MARKET_NETWORKS, marketTokenKey, OBSERVED_ASSETS, type MarketToken, type PriceCondition } from './trigger.ts';
 import { observedOf, TRADED_ASSETS } from './assets.ts';
 
@@ -86,6 +92,9 @@ export const AutomationInputSchema = Type.Union([
   // The expression is closed by its own walk (`readExpression`): the same one that reads a stored row.
   Type.Object({ version: Type.Literal(1), kind: Type.Literal('PRICE_TRIGGER'), name: Name, timezone: Type.String({ minLength: 1, maxLength: 64 }), expression: Type.Unsafe<Expression>({ type: 'object' }),
     action: Type.Union([ActionInput, Type.Null()]), limits: LimitsInput, expiresAt: Expiry }, strict),
+  // The Guardian is closed by its own walk too (`readGuardian`).
+  Type.Object({ version: Type.Literal(1), kind: Type.Literal('PRICE_TRIGGER'), name: Name, timezone: Type.String({ minLength: 1, maxLength: 64 }), guardian: Type.Unsafe<GuardianInput>({ type: 'object' }),
+    action: Type.Null(), limits: LimitsInput, expiresAt: Expiry }, strict),
   Type.Object({ version: Type.Literal(1), kind: Type.Literal('DAILY_WATCH'), name: Name, schedule: ScheduleInput,
     watch: Watch, expiresAt: Expiry }, strict),
 ]);
@@ -93,8 +102,10 @@ type Parsed = Static<typeof AutomationInputSchema>;
 /** `condition` or `expression`, never both. A consumer that reads `condition` has to say what it does when there is none. */
 export type AutomationInput = Exclude<Parsed, { kind: 'PRICE_TRIGGER' }> | (Extract<Parsed, { condition: unknown }> & { expression?: undefined })
   | (Extract<Parsed, { expression: unknown }> & { condition?: undefined });
+/** What an owner sends to create or change a Guardian. A type of its own: the forms, links and chats of ordinary automations never hold one. */
+export type GuardianAutomationInput = Extract<Parsed, { guardian: unknown }> & { condition?: undefined; expression?: undefined };
 export type ActionRequest = Static<typeof ActionInput>;
-const schema = compileSchema<AutomationInput>(AutomationInputSchema);
+const schema = compileSchema<AutomationInput | GuardianAutomationInput>(AutomationInputSchema);
 
 /** The normalized definition stored with a rule (`automation_rules.definition`). */
 export type Definition = {
@@ -104,6 +115,8 @@ export type Definition = {
   readonly condition: (PriceCondition & { readonly checkEveryMinutes: number }) | null;
   /** A condition expression (then `condition` is null). A stored one is read through `parseExpression`, never trusted as it is. */
   readonly expression?: Expression;
+  /** A Guardian (then `condition` is null and there is no `expression`). A stored one is read through `parseGuardian`, never trusted as it is. */
+  readonly guardian?: Guardian;
   readonly watch: { readonly assets: readonly (typeof OBSERVED_ASSETS)[number][]; readonly tokens?: readonly MarketToken[] } | null;
   /** The exact token the action of a SCHEDULED_DCA or of an expression trades, by network and address (absent for a listed asset or a saved workflow). */
   readonly token?: MarketToken;
@@ -186,6 +199,13 @@ export function validateAutomationInput(input: unknown, now: number): { readonly
     }
     if (!validTimeZone(input.timezone)) return { ok: false, code: 'AUTOMATION_SCHEDULE_INVALID' };
     const value = { kind: input.kind, name, timezone: input.timezone, action, expiresAt } as const;
+    if ('guardian' in input) {
+      // Its own fields say how often and how much; a limit here would let one position's alert use up another's.
+      if (JSON.stringify(limits) !== JSON.stringify(NO_LIMITS)) return { ok: false, code: 'AUTOMATION_LIMITS_INVALID' };
+      if ('version' in input.guardian || 'account' in input.guardian) return { ok: false, code: 'GUARDIAN_INVALID' };
+      const read = readGuardian({ ...input.guardian, version: GUARDIAN_VERSION, account: null });
+      return read.ok ? { ok: true, value: { ...value, definition: { schedule: null, condition: null, watch: null, limits, guardian: read.guardian } } } : read;
+    }
     if (input.expression) {
       const read = readExpression(input.expression);
       if (!read.ok) return read;

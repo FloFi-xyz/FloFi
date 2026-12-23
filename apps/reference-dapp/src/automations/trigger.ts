@@ -22,6 +22,7 @@
  */
 import { divCeil, divFloor, parseScaled, PERCENT_SCALE, PRICE_SCALE, TOKEN_PRICE_SCALE } from './decimal.ts';
 import type { SustainState } from './expression.ts';
+import type { StoredGuard } from './guardian-evaluator.ts';
 
 export const OBSERVED_ASSETS = ['ETH', 'BTC', 'SOL'] as const;
 export type ObservedAsset = (typeof OBSERVED_ASSETS)[number];
@@ -49,7 +50,9 @@ export type PriceCondition = AbsoluteCondition | PercentCondition;
 export const isPercentCondition = (c: PriceCondition): c is PercentCondition => c.type === 'PERCENT_DROP' || c.type === 'PERCENT_RISE';
 export type TriggerState = { readonly armed: boolean | null; readonly epoch: number; readonly cooldownUntil: string | null; readonly lastTriggeredAt: string | null;
   /** The sustained clocks of an expression rule (`expression.ts`), stamped with the rule version they were counted under. Absent for every other rule. */
-  readonly clocks?: SustainState };
+  readonly clocks?: SustainState;
+  /** What a Guardian remembers of each of its targets (`guardian-evaluator.ts`); its `epoch` counts alerts. Absent for every other rule. An edit of the rule removes it, a pause does not. */
+  readonly guard?: StoredGuard };
 export const INITIAL_TRIGGER_STATE: TriggerState = Object.freeze({ armed: null, epoch: 0, cooldownUntil: null, lastTriggeredAt: null });
 
 /** A price observation as the comparison needs it: the price at PRICE_SCALE and when the source says it was true. */
