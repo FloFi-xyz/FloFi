@@ -90,6 +90,7 @@ closed).
 | --- | --- | --- |
 | Scheduled DCA | Every Monday 09:00 Europe/Lisbon | a bound swap (USDC → ETH on Base, USDC → any token with a route, …) proposed each time, or from a saved single-swap workflow |
 | Price trigger | If ETH falls below $3,000 / BTC falls 5 % from $100,000 / any token by its exact address | a bound swap of the observed asset, or "notify me only" |
+| Several conditions | If ETH is below $3,000 AND the Aave USDC rate on Base stays above 5 % for 2 hours, or NOT (health factor below 1.5) | a bound swap, or "notify me only" |
 | Daily watch | Every day 09:00, check BTC / ETH / SOL or other tokens (3 in all) | a report only; Ignore, or Buy / Sell of a listed asset (below) |
 
 **Daily watch Buy / Sell is the owner's own new trade, not automation execution.** A watch has no action and no limits. Buy / Sell
@@ -132,6 +133,13 @@ product an older test-network proposal is never opened for review (`TEST_NETWORK
 - **Price triggers** fire once on the crossing into the condition; staying in it never proposes again; the rule re-arms when the
   condition clears. A crossing during the cooldown, or one refused by a limit, is consumed without a proposal. A condition already met
   when the rule is created (or resumed) waits for a new crossing. Stale or failed observations change nothing.
+- **Several conditions** (BUILD-FLOFI-DEFI-INTELLIGENCE-001) are one price rule whose definition holds an expression of AND, OR, NOT, a daily
+  window and "for at least N minutes" over prices, yields, the owner's own wallet and positions
+  ([model and metrics](../engineering/DEFI-INTELLIGENCE.md)). Each comparison is true, false or unknown. **Unknown** (not read, too old, partial,
+  missing) changes no state and proposes nothing; the history says `CONDITION_UNKNOWN` and why. A metric this deployment cannot read is
+  refused at creation (`CONDITION_METRIC_UNAVAILABLE`); a stored rule that lost its source reads unknown; one saved by a newer version of FloFi
+  is not evaluated (`CONDITION_UNSUPPORTED`). The rule fires on the crossing, once, like any price trigger. Opening its proposal evaluates the expression again: `CONDITION_NO_LONGER_MET` and
+  `CONDITION_UNKNOWN` refuse it, and no approval link stays usable. Rules with one price condition behave exactly as before.
 - **Limits** (per execution, per day/week/month amount and count, cooldown, slippage, expiry) bound what FloFi proposes; they are
   checked when the rule is created or rebound, when an occurrence is created and when the owner opens it. They are not on-chain limits.
   A rule's definition and limits never change after creation (enforced by the database, `AUTOMATION_RULE_IMMUTABLE`); only its bound
@@ -189,7 +197,7 @@ product an older test-network proposal is never opened for review (`TEST_NETWORK
 
 Content-free JSON lines (`service: flofi-automations`): `automation.evaluated`, `automation.trigger_matched`,
 `automation.condition_not_met` (on changes only), `automation.occurrence_created`, `automation.approval_requested`,
-`automation.notification_attempted`, `automation.paused` / `resumed` / `archived` / `replaced` / `expired`, `automation.dispatch`. Fields are ids,
+`automation.notification_attempted`, `automation.open_refused` (a proposal whose conditions no longer hold or cannot be read), `automation.paused` / `resumed` / `archived` / `replaced` / `expired`, `automation.dispatch`. Fields are ids,
 closed codes and counts only — never an owner address, a channel address, a link, a token or a signature.
 
 ## 7. What not to do
