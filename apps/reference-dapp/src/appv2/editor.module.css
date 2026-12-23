@@ -207,7 +207,7 @@
 .editor[data-canvas="open"] .conversation :global(.conversation-review) { padding: 14px; border-radius: var(--v2-radius-lg); }
 .editor .conversation :global(.conversation-review-steps) { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; }
 .editor .conversation :global(.conversation-review-steps) > li { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 12px 14px; border: 1px solid var(--v2-line); border-radius: var(--v2-radius-md); background: transparent; }
-.editor .conversation :global(.conversation-review-steps) > li > strong { font: 600 16px/1.3 var(--v2-font-sans); }
+.editor .conversation :global(.conversation-review-head) > strong { font: 600 16px/1.3 var(--v2-font-sans); }
 .editor .conversation :global(.conversation-review-state), .editor .conversation :global(.conversation-review-funding) { font: 400 12px/1.5 var(--v2-font-mono); color: var(--v2-muted); }
 .editor .conversation :global(.conversation-review-compact) { display: flex; flex-direction: column; gap: 6px; margin: 0; }
 .editor .conversation :global(.conversation-review-compact) > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0; padding: 0; border: 0; }
@@ -224,6 +224,9 @@
 .editor .conversation :global(.conversation-review-technical) > summary { cursor: pointer; color: var(--v2-link); font: 400 14px/1.5 var(--v2-font-sans); }
 .editor .conversation :global(.conversation-review-technical) dd { font-family: var(--v2-font-mono); color: var(--v2-ink); }
 
+/* MASTER-003 P11: the answers of a request still open, right above the composer and on its measure (they had no side padding and began at the column's edge). */
+.editor .conversation :global(.copilot-pending) { flex: none; box-sizing: border-box; width: 100%; padding: 12px max(24px, calc(50% - 380px)) 0; }
+.editor[data-canvas="open"] .conversation :global(.copilot-pending) { padding: 12px 12px 0; }
 /* The composer: the existing field and its send, as the board's round bar. */
 .editor .conversation :global(.copilot-stage-note) { flex: none; box-sizing: border-box; width: 100%; margin: 0; padding: 0 max(24px, calc(50% - 380px)) 8px; }
 .editor[data-canvas="open"] .conversation :global(.copilot-stage-note) { padding: 0 20px 8px; }
@@ -272,12 +275,14 @@
 .planPill[data-tone="danger"] { background: var(--v2-red-soft); color: var(--v2-red); }
 .planSteps { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; }
 .planSteps:empty { display: none; }
-.planStep { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--v2-line); border-radius: var(--v2-radius-md); }
+/* MASTER-003 P10: the provider's mark leads the action's name. A long value takes its own line on a narrow card instead of squeezing the text. */
+.planStep { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 12px 14px; border: 1px solid var(--v2-line); border-radius: var(--v2-radius-md); }
 .planNumber { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--v2-blue); color: var(--v2-on-blue); font: 600 14px/1 var(--v2-font-sans); }
-.planText { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.planText strong { font: 600 16px/1.3 var(--v2-font-sans); }
-.planText span { font: 400 12px/1.5 var(--v2-font-mono); color: var(--v2-muted); overflow-wrap: anywhere; }
-.planValue { flex: 0 1 auto; min-width: 0; font: 400 13px/1.5 var(--v2-font-mono); color: var(--v2-ink); text-align: right; overflow-wrap: anywhere; }
+.planText { flex: 1 1 96px; min-width: 0; display: flex; flex-direction: column; }
+.planAction { display: flex; align-items: flex-start; gap: 8px; }
+.planAction > strong { min-width: 0; font: 600 16px/1.3 var(--v2-font-sans); }
+.planWhere { font: 400 12px/1.5 var(--v2-font-mono); color: var(--v2-muted); overflow-wrap: anywhere; }
+.planValue { flex: 0 1 auto; min-width: 0; max-width: 100%; margin-left: auto; font: 400 13px/1.5 var(--v2-font-mono); color: var(--v2-ink); text-align: right; overflow-wrap: anywhere; }
 .planFoot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .planLink { all: unset; flex: none; color: var(--v2-link); font: 400 14px/1.5 var(--v2-font-sans); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .planLink:hover { color: var(--v2-blue-ink); }

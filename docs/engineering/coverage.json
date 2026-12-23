@@ -8803,8 +8803,15 @@
         "apps/reference-dapp/public/brand/site/mascot-search.svg",
         "apps/reference-dapp/public/brand/site/mascot-wave.svg",
         "apps/reference-dapp/public/brand/site/protocol-aave.svg",
+        "apps/reference-dapp/public/brand/site/protocol-across.svg",
+        "apps/reference-dapp/public/brand/site/protocol-cow.svg",
         "apps/reference-dapp/public/brand/site/protocol-jupiter.svg",
-        "apps/reference-dapp/public/brand/site/protocol-orca.png"
+        "apps/reference-dapp/public/brand/site/protocol-kamino.svg",
+        "apps/reference-dapp/public/brand/site/protocol-layerzero.svg",
+        "apps/reference-dapp/public/brand/site/protocol-lifi.svg",
+        "apps/reference-dapp/public/brand/site/protocol-mayan.svg",
+        "apps/reference-dapp/public/brand/site/protocol-orca.png",
+        "apps/reference-dapp/public/brand/site/protocol-relay.svg"
       ],
       "suites": [
         "app.e2e.canvas-keyboard",

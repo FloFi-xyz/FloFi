@@ -212,3 +212,14 @@ describe('BUILD-FLOFI-UX-AUTOMATION-001: the plan mark is kept with the message'
     expect(storedMessage({ id: 3, role: 'flofi', text: 'Swap added.', plan: 'yes' })).toBeNull();
   });
 });
+
+describe('MASTER-003 P10: the steps a confirmation names are kept with it', () => {
+  it('keeps each step\'s action and provider as written, and refuses anything that is not those short labels', () => {
+    const steps = [{ action: 'Swap', provider: 'Uniswap V3' }, { action: 'Bridge', provider: null }];
+    const message = { id: 3, role: 'flofi', text: 'Swap added.', steps };
+    expect(storedMessage(message)).toMatchObject({ steps });
+    expect(storedMessage({ id: 3, role: 'flofi', text: 'Swap added.' })).not.toHaveProperty('steps');
+    for (const bad of ['Uniswap', [{ action: 'Swap' }], [{ action: 1, provider: null }], [{ action: 'Swap', provider: 'x'.repeat(81) }], Array.from({ length: 9 }, () => steps[0])])
+      expect(storedMessage({ ...message, steps: bad }), JSON.stringify(bad).slice(0, 40)).toBeNull();
+  });
+});

@@ -121,13 +121,14 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
       return [...index === planAt && planCard ? [planCard] : [], row(message.role === 'you', message.id, <div className={`message ${message.role === 'flofi' ? 'system flofi' : message.role}`}>
         {(message.role === 'you' || showLabels) && <small className="sr-only">{tr(message.role === 'you' ? 'YOU' : message.role === 'flofi' || message.role === 'system' && !copilot.enabled ? 'FLOFI' : copilotLabel(message.role, copilot.mode))}</small>}
         {message.role === 'ai' || message.role === 'flofi' ? <>
-          <CopilotMessage text={message.text} notes={message.role === 'ai' || !message.review ? message.notes : undefined} options={message.review || message.question ? undefined : options} link={message.link} explorer={message.explorer} verbatim={message.verbatim} rich={message.role === 'ai' && message.rich === true} actions={written === last} disabled={busy} onPick={send}/>
+          <CopilotMessage text={message.text} steps={message.steps} notes={message.role === 'ai' || !message.review ? message.notes : undefined} options={message.review || message.question ? undefined : options} link={message.link} explorer={message.explorer} verbatim={message.verbatim} rich={message.role === 'ai' && message.rich === true} actions={written === last} disabled={busy} onPick={send}/>
           {/* P1-03: the card this change is about, brought into view and focused (presentation only). */}
           {/* BUILD-BITCOIN-WALLET-003: a live native BTC transfer card (every value from the server; nothing sent before Review and signature). */}
           {written.bitcoinSend && <BitcoinChatCard request={written.bitcoinSend}/>}
           {/* BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P01): a Bitcoin-origin conversion completed in the chat (Relay's quote, Review, UniSat signature, status). */}
           {written.bitcoinBridge && <BitcoinBridgeChatCard {...written.bitcoinBridge.intent === 'BRIDGE' ? { request: written.bitcoinBridge.request } : { trackLatest: true }}/>}
-          {message.focus && <button type="button" className="quiet chat-view-in-plan" onClick={() => (showStep ?? focusCanvasStep)(message.focus!)}>{tr('View in plan')}</button>}
+          {/* MASTER-003 P12: only where the conversation holds no plan card (beside the Canvas, or without a presentation): that card has its own way to the Canvas. */}
+          {message.focus && !presentation?.after && <button type="button" className="quiet chat-view-in-plan" onClick={() => (showStep ?? focusCanvasStep)(message.focus!)}>{tr('View in plan')}</button>}
           {message.cloakCard && CloakChatCard && <Suspense fallback={null}><CloakChatCard seed={message.cloakCard} edit={conversation.editPrivate} language={(message.language ?? language) === 'PT' ? 'PT' : 'EN'}/></Suspense>}
           {message.review && (!reviewInPanel || presentation?.reviews) && <ConversationReviewCard review={message.review} language={message.language ?? language}/>}
           {message.review && message.notes && message.notes.length > 0 && <ul className="copilot-notes">{message.notes.map((note, at) => <li key={at}>{tr(note)}</li>)}</ul>}
@@ -155,7 +156,8 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
         dismiss={conversation.dismissManage}/>,
       ...planAt === null && planCard ? [planCard] : []]}
     </div>
-    {!busy && copilot.pendingAside?.() && <ChatActions options={[resume, language === 'PT' ? 'Descartar pedido' : 'Discard request']} busy={!interactive} onPick={send}/>}
+    {/* MASTER-003 P11: between the messages and the composer, on the composer's own measure (`.copilot-pending`). */}
+    {!busy && copilot.pendingAside?.() && <div className="copilot-pending"><ChatActions options={[resume, language === 'PT' ? 'Descartar pedido' : 'Discard request']} busy={!interactive} onPick={send}/></div>}
     {stageNote && <div className="chat-row chat-row-flofi copilot-stage-note" role="note"><FloFiAvatar/><div className="message system flofi"><p>{tr(stageNote)}</p></div></div>}
     {/* P0 approved UX (board 04): the label stays for assistive technology (visually hidden); Send is an icon inside the field, neutral until
         there is text, and shows a spinner while FloFi is answering. Submitting is unchanged. */}

@@ -124,6 +124,19 @@ describe('P0 approved UX: the FloFi panel (board 04) and choosing the network in
     expect(attention).toMatch(/<span>Plan · 2 steps<\/span><span class="editor-card-status" data-card-status="attention">Needs attention<\/span>/);
     expect(showStep).not.toHaveBeenCalled();
   });
+  it('MASTER-003 P10: each step of the plan beside the Canvas has its provider\'s mark and name; a bridge has neither until its route is selected, then follows it', () => {
+    const bridge = { ...step(2), action: 'Bridge', flow: 'USDC → SOL · Base → Solana' }, supply = { ...step(3), action: 'Supply', flow: 'USDC → Aave V3' };
+    const shown = (route: string) => renderToStaticMarkup(createElement(EditorOverviewPanel, { overview: plan([step(1), bridge, supply]), showStep: vi.fn(), providers: { n1: 'Uniswap V3', n2: route, n3: 'Aave V3' } }));
+    const marks = (html: string) => [...html.matchAll(/data-provider="([^"]*)"/g)].map(match => match[1]);
+    const flows = (html: string) => [...html.matchAll(/editor-overview-step-flow">([^<]*)</g)].map(match => match[1]);
+    expect(marks(shown('Universal Router'))).toEqual(['Uniswap', 'none', 'Aave']);
+    // The lending line already names its protocol: it is not written twice.
+    expect(flows(shown('Universal Router'))).toEqual(['USDC → WETH · Uniswap V3', 'USDC → SOL · Base → Solana', 'USDC → Aave V3']);
+    expect(marks(shown('Relay'))[1]).toBe('Relay'); expect(flows(shown('Relay'))[1]).toBe('USDC → SOL · Base → Solana · Relay');
+    expect(marks(shown('Mayan'))[1]).toBe('Mayan'); expect(flows(shown('Mayan'))[1]).toBe('USDC → SOL · Base → Solana · Mayan');
+    // The step's name for assistive technology is unchanged.
+    expect(shown('Relay')).toContain('aria-label="Show step 2: Bridge"');
+  });
 
   const networkQuestion: ChatMessage = { id: 1, role: 'ai', text: 'Which network should Flofi use for the swap?', options: ['Base Sepolia', 'Base', 'Arbitrum One', 'Ethereum'] };
   it('lists the answers to a network question as 48 px network buttons (icon + name) instead of chips, each sending its own answer', () => {
@@ -247,6 +260,55 @@ describe('P1-03: "View in plan" on a chat change', () => {
     expect(page('PT', [change])).toContain('>Ver no plano</button>');
     const { focus: _focus, ...plain } = change; void _focus;
     expect(page('EN', [plain])).not.toContain('View in plan');
+  });
+  it('MASTER-003 P10: a confirmation shows the mark of each step it names before its words, which stay readable as they are; any other message has none', () => {
+    const change: ChatMessage = { id: 1, role: 'flofi', language: 'EN', text: 'Swap: 10 → 5 USDC.' }, steps = [{ action: 'Swap', provider: 'Uniswap V3' }, { action: 'Bridge', provider: 'Universal Router' }];
+    const html = page('EN', [{ ...change, steps }]);
+    expect(html).toMatch(/<p><span class="provider-mark" data-provider="Uniswap" aria-hidden="true"><img[^>]*src="\/brand\/crypto\/tokens\/uni\.svg"[^>]*\/><\/span><span class="provider-mark" data-provider="none" aria-hidden="true"><svg.*?<\/svg><\/span>Swap: 10 → 5 USDC\.<\/p>/);
+    expect(html.replace(/<span class="provider-mark".*?<\/span>/g, '')).toContain('<p>Swap: 10 → 5 USDC.</p>');
+    expect(page('EN', [change])).not.toContain('provider-mark');
+  });
+  it('MASTER-003 P12: is not offered while the plan card, with its own way to the Canvas, is in the conversation; beside the Canvas (no plan card) it stays', () => {
+    const change: ChatMessage = { id: 1, role: 'flofi', language: 'EN', text: 'Swap: 10 → 5 USDC.', focus: 'node-002', plan: true, question: 'Would you like to add another action or review your workflow?', options: ['Add another action', 'Review workflow', 'Undo this change'] };
+    const shown = (language: 'EN' | 'PT', after: ReturnType<typeof createElement> | undefined) => renderToStaticMarkup(createElement(LocaleProvider, { initialLanguage: language,
+      children: createElement(CopilotPresentationContext.Provider, { value: { after, reviews: Boolean(after) } }, createElement(CopilotPanel, { conversation: conversation(true, [change]), showStep: vi.fn() })) }));
+    const card = createElement('button', { type: 'button' }, 'Edit on the canvas');
+    for (const [language, link] of [['EN', 'View in plan'], ['PT', 'Ver no plano']] as const) {
+      const html = shown(language, card);
+      expect(html).toContain('Edit on the canvas'); expect(html).not.toContain(link); expect(html).not.toContain('chat-view-in-plan');
+      // Only that link leaves: the question and every answer (review, undo) stay.
+      expect(html).toContain('conversation-question'); expect(html.match(/class="chat-action"/g)).toHaveLength(3);
+      expect(shown(language, undefined)).toContain(`>${link}</button>`);
+    }
+  });
+});
+
+/**
+ * MASTER-003 P11: "Continue my request" and "Discard request" were laid out at the conversation column's left edge (against the sidebar): the one group between the
+ * messages and the composer that had no side padding of its own. It takes the composer's measure, open or beside the Canvas.
+ */
+describe('MASTER-003 P11: the pending request\'s answers line up with the composer', () => {
+  const pending = (interactive = true, busy = false) => {
+    const base = conversation(true, [{ id: 1, role: 'ai', text: 'Slippage is a limit.' }]);
+    return renderToStaticMarkup(createElement(CopilotPanel, { interactive, conversation: { ...base, busy, copilot: { ...base.copilot, pendingAside: () => true } } as typeof base }));
+  };
+  it('is one group, right above the composer, with both answers once: the way on first, the discard as a plain choice', () => {
+    const html = pending();
+    expect(html).toMatch(/<\/div><div class="copilot-pending"><div class="copilot-options" role="group"[^>]*>(?:<button[^>]*>[^<]*<\/button>){2}<\/div><\/div><form class="chat-form">/);
+    expect(html.match(/>Continue my request</g)).toHaveLength(1); expect(html.match(/>Discard request</g)).toHaveLength(1);
+    expect(html).toMatch(/data-variant="primary"[^>]*>Continue my request/); expect(html).toMatch(/data-variant="secondary"[^>]*>Discard request/);
+    // While FloFi answers it is not shown; a page that is not interactive yet shows it disabled.
+    expect(pending(true, true)).not.toContain('copilot-pending'); expect(pending(false).match(/<button[^>]*disabled=""[^>]*>(?:Continue my|Discard) request/g)).toHaveLength(2);
+  });
+  it('takes exactly the composer\'s side padding, with and beside the Canvas, and wraps', () => {
+    const css = readFileSync(new URL('../appv2/editor.module.css', import.meta.url), 'utf8');
+    const rule = (selector: string) => { const at = css.indexOf(`${selector} {`); return at < 0 ? '' : css.slice(at + selector.length + 2, css.indexOf('}', at)); };
+    const side = (text: string) => /padding: \S+ (max\(24px, calc\(50% - 380px\)\)|12px)/.exec(text)?.[1];
+    expect(side(rule('.editor .conversation :global(.copilot-pending)'))).toBe('max(24px, calc(50% - 380px))');
+    expect(side(rule('.editor .conversation :global(.copilot-pending)'))).toBe(side(rule('.editor .conversation :global(.copilot .chat-form)')));
+    expect(rule('.editor[data-canvas="open"] .conversation :global(.copilot-pending)')).toContain('padding: 12px 12px 0;');
+    expect(rule('.editor[data-canvas="open"] .conversation :global(.copilot .chat-form)')).toContain('padding: 12px;');
+    expect(rule('.editor .conversation :global(.copilot-options)')).toContain('flex-wrap: wrap;');
   });
 });
 

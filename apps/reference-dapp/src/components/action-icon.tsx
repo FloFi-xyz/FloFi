@@ -2,7 +2,14 @@
 
 import type { CanvasAction } from '../domain/canvas-authoring';
 
-export function ActionIcon({ action }: { action: CanvasAction | 'stocks' | 'transfer' | 'batch' | 'automation' | 'action' }) {
+type Icon = CanvasAction | 'stocks' | 'transfer' | 'batch' | 'automation' | 'action';
+/** Each action's icon, by the name its card shows (an action not listed here has the plain mark). */
+export const ACTION_NAME_ICONS: Readonly<Record<string, Icon>> = {
+  Swap: 'swap', Bridge: 'bridge', 'Pool / Liquidity': 'pool', 'Prepare liquidity': 'pool',
+  Supply: 'supply', Lending: 'lending', Borrow: 'borrow', Repay: 'repay', Withdraw: 'withdraw', Send: 'transfer', Stocks: 'stocks', 'Batch Payment': 'batch',
+};
+
+export function ActionIcon({ action }: { action: Icon }) {
   const paths = {
     stocks: <><path d="M3 3v18h18M6 15l5-5 4 3 6-8m-5 0h5v5"/></>,
     transfer: <path d="M4 12h16m-5-5 5 5-5 5"/>,

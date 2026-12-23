@@ -28,7 +28,7 @@ import type { useComposition } from '../state/composition-store';
 import type { useLiquidity } from '../state/liquidity-store';
 import type { useAcross } from '../state/across-store';
 import type { Workflow } from './initial-workflow';
-import { composerActions, composerSummary } from './composer-presentation';
+import { composerActions, composerSummary, routeProviderName } from './composer-presentation';
 import { liquidityPositionActionLabel, liquidityPositionOperationPhrase, percentOfBps } from './liquidity-position-summary';
 import { REVIEW_EXPIRED_REFRESH } from './execution-result';
 import { boundRecipientOwned } from './destination-wallet';
@@ -166,7 +166,8 @@ const providerNames: Record<string, string> = {
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the lending adapters (never plain "Jupiter", which is the swap aggregator).
   'kamino.klend': 'Kamino Lend', 'kamino-lend': 'Kamino Lend', 'jupiter.lend': 'Jupiter Lend', 'jupiter-lend': 'Jupiter Lend',
 };
-export const simulationProvider = (id: string) => providerNames[id] ?? null;
+/** MASTER-003 P10: a bridge's executed route is named too (Relay, Mayan, LayerZero), not only its router. */
+export const simulationProvider = (id: string) => providerNames[id] ?? routeProviderName(id);
 /** Only known error meanings reach the primary UI; never echo provider responses or validation paths. */
 /** Why a bridge was re-quoted in place, said once: the original refusal's reason, then what the owner does now. */
 export function requotedMessage(code: string): string {
@@ -792,10 +793,10 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       // P05: a quote that measured the exact swap (alone, or right after its approval) is more than the pool's price.
       const approvalOnly = feeCoversApprovalOnly(q), measured = !approvalOnly && Boolean(q.ownerReview || q.networkFee), owned = reviewedSwapRequest(r);
       if (s && q.native === 'OUTPUT' && q.inputSymbol === 'USDC' && !q.conversion && !measured) s.poolQuoteOnly = true;
-      // Explicit conversions and spending native ETH have distinct funding or approval requirements.
+      // A conversion has its own terms; a swap that spends ETH pays its fee from the same balance (MASTER-003 P12: said alone, without explaining ETH).
       if (q.conversion) warn('info', q.conversion === 'WRAP' ? 'Wrap through WETH9: exactly 1:1, no pool, no price impact and no slippage. Your wallet sends the ETH with the request; the network fee is paid separately from the same ETH balance.'
         : 'Unwrap through WETH9: exactly 1:1, no pool, no price impact and no slippage. WETH9 pays you native ETH; the network fee is paid separately.');
-      else if (q.native === 'INPUT') warn('info', 'This swap spends native ETH: your wallet sends it with the request (no token approval). The network fee is paid separately from the same ETH balance.');
+      else if (q.native === 'INPUT') warn('info', 'The network fee is paid separately from the same ETH balance.');
       // BUILD-FLOFI-BRIDGE-LIVE-FIX-003: the pool fee is part of the quoted price (never paid again); the owner-bound gas budget is a ceiling for
       // the wallet requests the Review binds only.
       if (Number.isSafeInteger(q.fee) && q.fee > 0) view.fees.push({ label: 'Pool fee', value: `${(q.fee / 10_000).toFixed(2)}%`, note: 'Uniswap v3 fee tier, already reflected in the quoted output.', treatment: 'INCLUDED' });

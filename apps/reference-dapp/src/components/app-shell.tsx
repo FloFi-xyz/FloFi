@@ -24,7 +24,7 @@ import { routerDetails } from '../domain/router-authoring';
 import { ownerByRecord } from '../domain/sequence-restore';
 import { shortAddress } from '../accounts/account-model';
 import { presentSequence, sequenceFundingMessage, sequenceUnservedMessage, sequenceUnsupportedMessage } from '../domain/sequence-presentation';
-import { composerActions, composerSummary } from '../domain/composer-presentation';
+import { composerActions, composerSummary, nextStepRoutes, stepRoute, type StepRoutes } from '../domain/composer-presentation';
 import { actionReviewValue, setupSummary } from '../domain/canvas-action-setup';
 import { shellChainLabel } from '../domain/product-shell';
 import type { PendingEdit } from '../state/flofi-conversation';
@@ -209,7 +209,7 @@ export type ShellView = {
   readonly area: ShellArea; readonly interactive: boolean; readonly pathname: string | null; readonly tab: ProductSection;
   readonly workflowName: string; readonly steps: number;
   /** The workflow's steps in order, each as its Canvas card states it (`composerSummary`): the action, its provider and network, the amount and the pair. */
-  readonly plan: readonly { readonly nodeId: string; readonly action: string; readonly provider: string; readonly chain: string; readonly amount: string; readonly pair: string | undefined }[];
+  readonly plan: readonly { readonly nodeId: string; readonly action: string; readonly provider: string; /** MASTER-003 P10: the route a bridge was given, or asks for; null until one is selected. */ readonly route?: string | null; readonly chain: string; readonly amount: string; readonly pair: string | undefined }[];
   /**
    * BUILD-FLOFI-PRODUCT-FIX-004 (P04): the steps the chat drafted that are not steps yet (their amount is still to be set), in order after `plan`, each
    * as its Canvas card states it. `amount` is null until the owner types one. Absent or empty: none.
@@ -677,7 +677,11 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   useEffect(() => {
     if (actionDone) recordExecutedAction({ received: actionDelivered, runKey: stepRunKey, kind: simulationSource.kind, owner: stepOwner });
   }, [actionDone, actionDelivered, stepRunKey, recordExecutedAction, simulationSource.kind, stepOwner]);
-  const sequencePresentation = sequence ? { ...presentSequence(state.workflow, context, sequence), issue: sequenceIssue, awaitingDelivery } : null;
+  // MASTER-003 P10: the route each bridge step was given, read from the Reviews themselves and kept while the step is unchanged (the next step's Review replaces the record).
+  const [stepRoutes, setStepRoutes] = useState<StepRoutes | null>(null);
+  const routes = nextStepRoutes(stepRoutes, state.workflow, runtimeWorkflow, [universal.record, routerState.record]);
+  if (routes !== stepRoutes) setStepRoutes(routes);
+  const sequencePresentation = sequence ? { ...presentSequence(state.workflow, context, sequence, routes), issue: sequenceIssue, awaitingDelivery } : null;
   // Every runtime surface names the step it serves, so a step's simulation or Review never reads as the whole workflow's.
   // BUILD-FLOFI-SINGLE-AUTH-WORKFLOW-UX-001: the Editor runs a sequence in the confirm-each-step mode; the note names that mode explicitly
   // (authorizing a whole workflow once is the delegated mode of a workflow run, never claimed here).
@@ -1430,10 +1434,13 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const ownAutomationProof = useWalletProof(automationOwner && automationOwner.namespace !== owner?.namespace ? automationOwner.namespace : null,
     solanaSession?.chain ?? defaultProofChain());
   const automationProof = automationOwner && automationOwner.namespace !== owner?.namespace ? ownAutomationProof : proof;
+  // What the docked chat's plan names beside each step (the plan card reads the same routes).
+  const stepProviders = useMemo(() => Object.fromEntries(composerActions(state.workflow).map(node => [node.nodeId, stepRoute(routes, node) ?? composerSummary(state.workflow, node, context).provider])),
+    [state.workflow, context, routes]);
   const chat = <CopilotPanel conversation={conversation} interactive={interactive} owner={owner} proof={proof} automation={{ owner: automationOwner, kind: automationKind, proof: automationProof,
     onCreated: () => { if (proposalKind) setCreatedKind({ thread: conversation.threadId, kind: proposalKind }); } }} reviewInPanel={reviewBlock && groupedPrimary}
     placeholder={assistantStage.placeholder} stageNote={assistantStage.note} showStep={showStep}
-    overview={tab === 'Build' && chatFirst ? <EditorOverviewPanel overview={overview} showStep={showStep}/> : undefined}/>;
+    overview={tab === 'Build' && chatFirst ? <EditorOverviewPanel overview={overview} providers={stepProviders} showStep={showStep}/> : undefined}/>;
   // BUILD0-UX-001: a workflow restored or reopened, a run recovered from this browser, a live execution, a proposal or an unfinished Canvas card
   // is never held behind the entry the visit landed on: once the persisted-run read settles, the shell opens Build 1 (the stages keep their own
   // records and gates). A request the owner is typing in Build 0 is never discarded: the entry stays, naming the workflow it would add to.
@@ -1461,7 +1468,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     manualSimulation: simulationSource.kind === 'universal' || (simulationSource.kind === 'router' && !routerState.session), workflowStarted: repeatStarted,
     workflowName, steps: orderedActions.length,
     plan: orderedActions.map(node => { const card = composerSummary(state.workflow, node, context);
-      return { nodeId: node.nodeId, action: card.action, provider: card.provider, chain: card.chain, amount: card.amount, pair: card.detail ?? card.bridgePair }; }),
+      return { nodeId: node.nodeId, action: card.action, provider: card.provider, route: stepRoute(routes, node), chain: card.chain, amount: card.amount, pair: card.detail ?? card.bridgePair }; }),
     drafts: [...actionSetup?.chat ? [actionSetup] : [], ...queuedSetups].map(setup => { const card = setupSummary(setup, context);
       return { id: setup.id, action: card.action, provider: card.provider, chain: card.chain, amount: setup.amount === '0' || setup.amount === '' ? null : card.amount, pair: card.detail ?? card.bridgePair }; }),
     newConversation: startNewChatWorkflow, saveWorkflow: () => void saveCurrentWorkflow(), navigate: path => navigate?.(path), setTab,

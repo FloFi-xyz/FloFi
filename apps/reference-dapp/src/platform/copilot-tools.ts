@@ -274,9 +274,9 @@ const KNOWN_CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
  * language), so a model that quotes them never puts English into a Portuguese reply. Codes, symbols, numbers and names are never translated.
  */
 export const COPILOT_TOOL_NOTES: Readonly<Record<'EN' | 'PT', { readonly native: string; readonly token: string; readonly authority: string; readonly authoring: string }>> = Object.freeze({
-  EN: { native: 'Native coin (not a wrapped token).', token: 'Token contract in the official registry.', authority: 'NONE: validation authorizes nothing.',
+  EN: { native: 'The network’s native coin.', token: 'Token contract in the official registry.', authority: 'NONE: validation authorizes nothing.',
     authoring: 'FloFi authors each step through its own grammar after your request; nothing is created by this tool.' },
-  PT: { native: 'Moeda nativa (não é um token encapsulado).', token: 'Contrato de token do registro oficial.', authority: 'NENHUMA: a validação não autoriza nada.',
+  PT: { native: 'A moeda nativa da rede.', token: 'Contrato de token do registro oficial.', authority: 'NENHUMA: a validação não autoriza nada.',
     authoring: 'A FloFi monta cada passo com a própria gramática depois do seu pedido; esta ferramenta não cria nada.' },
 });
 

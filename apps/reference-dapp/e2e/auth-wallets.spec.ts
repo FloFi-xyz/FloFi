@@ -214,8 +214,10 @@ test('the landing opens sign-in with exactly Google, Email and the browser walle
   await (await signInMethod(page, 'Google')).waitFor();
   const methods = page.getByRole('group', { name: 'Sign-in methods' });
   await expect(methods.getByRole('button')).toHaveText(['Google', 'Email']);
-  for (const button of [...await methods.getByRole('button').all(), browserWallet(page), page.getByRole('button', { name: 'Other wallets', exact: true })])
-    await expect(button).toBeEnabled();
+  for (const button of [...await methods.getByRole('button').all(), browserWallet(page)]) await expect(button).toBeEnabled();
+  // MASTER-003 P09: one wallet row; the second one opened the same chooser.
+  await expect(browserWallet(page)).toHaveCount(1); await expect(browserWallet(page)).toContainText('MetaMask, Rabby…');
+  await expect(page.getByRole('button', { name: 'Other wallets' })).toHaveCount(0);
   await expect(page.getByText(/turnkey/i)).toHaveCount(0);
   await shot(page, '01-login-desktop-dark');
   // The account pages' nonce policy allows Privy's API and wallet frame, and nothing else outside FloFi.
@@ -236,7 +238,7 @@ test('the landing opens sign-in with exactly Google, Email and the browser walle
   await (await signInMethod(page, 'Google')).waitFor();
   await expect(page.getByRole('group', { name: 'Métodos de login' }).getByRole('button')).toHaveText(['Google', 'Email']);
   await expect(browserWallet(page)).toContainText('Carteira do navegador');
-  await expect(page.getByRole('button', { name: 'Outras carteiras', exact: true })).toBeEnabled();
+  await expect(browserWallet(page)).toBeEnabled(); await expect(page.getByRole('button', { name: 'Outras carteiras' })).toHaveCount(0);
   await shot(page, '03-login-mobile-light-pt');
 });
 

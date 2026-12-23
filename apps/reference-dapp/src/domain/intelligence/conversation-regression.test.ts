@@ -7,6 +7,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { CopilotSession, act, intent } from '../copilot-session.test-harness';
 import { TEST_WALLET } from '../copilot-test-fixtures';
+import { catalogSwapDetails } from '../catalog-swap-authoring';
 import { editorReducer } from '../editor';
 import { setActiveNetworkScope } from '../network-scope';
 import { workflowSequence } from '../workflow-sequence';
@@ -123,9 +124,33 @@ describe('cases 6–7: asset identity is never substituted', () => {
     const weth = s.pending!.command;
     const reply = s.say('I want ETH, not WETH', intent.edit({ outputAsset: 'ETH' }))!;
     expect(reply).toMatchObject({ kind: 'PROPOSAL', sentence: 'swap 1 USDC to ETH on Base slippage 100 bps' });
-    expect(reply.notes.join(' ')).toMatch(/native ETH itself \(not WETH\)/);
+    // MASTER-003 P12: the correction is acknowledged by the new version itself (the owner's asset, by name), without the routine explanation.
+    expect(reply.text).toContain('swap 1 USDC to ETH on Base slippage 100 bps');
+    expect([reply.text, ...reply.notes].join(' ')).not.toMatch(/WETH|native/i);
     expect(assetOut(s, reply.command!)).toEqual({ chainId: 'eip155:8453', nativeId: 'ETH', decimals: 18 });
     expect(assetOut(s, weth)).toEqual({ chainId: 'eip155:8453', address: '0x4200000000000000000000000000000000000006', decimals: 18 });
+  });
+});
+
+/**
+ * MASTER-003 P12: a routine ETH swap no longer carries "This swap uses native ETH itself (not WETH)…" (or its Portuguese form): the step names the asset.
+ * What the swap moves is unchanged (the network's own coin, never WETH), and a WETH9 conversion keeps the note its slippage figure needs.
+ */
+describe('MASTER-003 P12: a routine ETH swap is not explained', () => {
+  const ROUTINE = /native ETH|ETH nativo|not WETH|n[ãa]o WETH|router pays|roteador paga/i;
+  it.each([['EN', 'ETH', 'USDC'], ['EN', 'USDC', 'ETH'], ['PT', 'ETH', 'USDC'], ['PT', 'USDC', 'ETH']] as const)('%s: %s to %s says the step and its slippage only, and still moves ETH itself', (language, from, to) => {
+    const s = mainnet(), amount = from === 'ETH' ? '0.001' : '5';
+    const words = language === 'PT' ? `quero trocar ${amount} ${from} por ${to} na base` : `please swap ${amount} ${from} for ${to} on base`;
+    const reply = s.say(words, intent.action(act.swap({ network: 'BASE', inputAsset: from, outputAsset: to, amount }), language))!;
+    expect(reply).toMatchObject({ kind: 'PROPOSAL', sentence: `swap ${amount} ${from} to ${to} on Base slippage 100 bps` });
+    expect(reply.notes).toHaveLength(1);
+    expect(reply.notes[0]).toMatch(/^Slippage /);
+    expect([reply.text, ...reply.notes].join(' ')).not.toMatch(ROUTINE);
+    expect(catalogSwapDetails(nodeOf(s, reply.command!))).toMatchObject({ from, to, kind: 'SWAP', [from === 'ETH' ? 'fromAsset' : 'toAsset']: { kind: 'NATIVE', address: null } });
+  });
+  it('ETH ⇄ WETH still says that no pool, price or slippage applies', () => {
+    const reply = mainnet().say('swap 0.1 ETH to WETH on Base please', intent.action(act.swap({ network: 'BASE', inputAsset: 'ETH', outputAsset: 'WETH', amount: '0.1' })))!;
+    expect(reply.notes.join(' ')).toContain('no pool, no price and no slippage');
   });
 });
 

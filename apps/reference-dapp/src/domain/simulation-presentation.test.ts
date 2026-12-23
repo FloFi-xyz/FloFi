@@ -8,7 +8,8 @@ import { payableCosts } from './conversation-lifecycle';
 import { translate } from '../i18n/translate';
 import { projectReview } from './review-presentation';
 import { reviewFixture, reviewNow } from '../test-utils/review-fixture';
-import { EXECUTION_PAUSED_MESSAGE, projectSimulation, simulationStatusPresentation, simulationAmount, simulationPriceImpact, simulationError, SIMULATION_AVAILABILITY_CHECKING, type SimulationSource } from './simulation-presentation';
+import { EXECUTION_PAUSED_MESSAGE, projectSimulation, simulationStatusPresentation, simulationAmount, simulationPriceImpact, simulationError, SIMULATION_AVAILABILITY_CHECKING, type SimulationSource, simulationProvider } from './simulation-presentation';
+import { translate } from '../i18n/translate';
 const context = createBaseSepoliaReviewContext(), now = Date.parse('2026-10-06T12:00:00Z');
 const expiry = new Date(now + 120_000).toISOString();
 const swap = editorReducer(initialEditor(), { type: 'ADD_SWAP', direction: 'USDC_TO_WETH', amount: '100', slippage: '50', source: 'CHAT', baseRevision: 0 }, context).workflow;
@@ -48,6 +49,20 @@ describe('simulation financial presentation', () => {
     const result = project();
     expect(result.steps[0]).toMatchObject({ result: null, provider: null, minimum: null, priceImpact: null, slippage: null, configuredSlippage: '0.50%' });
     expect(result.fees).toEqual([]); expect(result.status).toBe('attention');
+  });
+  it('MASTER-003 P10: names the route an executed bridge took, not only its router; an id it does not know stays unnamed', () => {
+    expect(['relay', 'mayan', 'layerzero', 'across', 'lifi'].map(simulationProvider)).toEqual(['Relay', 'Mayan', 'LayerZero', 'Across', 'LI.FI']);
+    for (const id of ['', 'someone-new']) expect(simulationProvider(id), id).toBeNull();
+  });
+  it('MASTER-003 P12: a swap that spends ETH says only that the fee leaves the same balance; ETH itself is not explained, in either language', () => {
+    const spends = project(snapshot('public', { run: { workflow: swap, attempts: [], outcome: null, quote: { ...quote, native: 'INPUT', inputSymbol: 'ETH', outputSymbol: 'USDC',
+      amountIn: '1000000000000000', expectedOut: '3000000', minimumOut: '2985000' } } })), told = spends.warnings.map(warning => warning.message);
+    expect(told).toContain('The network fee is paid separately from the same ETH balance.');
+    expect(told.join(' ')).not.toMatch(/native ETH|sends it with the request|no token approval/);
+    expect(translate('PT', 'The network fee is paid separately from the same ETH balance.')).toBe('A taxa de rede é paga à parte, do mesmo saldo de ETH.');
+    // A WETH9 conversion has its own terms and keeps them.
+    const wrap = project(snapshot('public', { run: { workflow: swap, attempts: [], outcome: null, quote: { ...quote, native: 'INPUT', conversion: 'WRAP', inputSymbol: 'ETH', amountIn: '1000000000000000', expectedOut: '1000000000000000', minimumOut: '1000000000000000' } } }));
+    expect(wrap.warnings.map(warning => warning.message).join(' ')).toContain('exactly 1:1, no pool, no price impact and no slippage');
   });
   it('keeps the USDC to native ETH pool floor indicative even when a gas estimate exists', () => {
     const nativeQuote = { ...quote, native: 'OUTPUT', outputSymbol: 'ETH', amountIn: '1000000',

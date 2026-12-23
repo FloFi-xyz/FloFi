@@ -291,6 +291,20 @@ describe('BUILD-FLOFI-CONVERSATIONAL-001 conversational workflow', () => {
     await say('Review workflow');
     expect(simulate).toHaveBeenCalledTimes(2);
   });
+  it('MASTER-003 P10: a confirmation carries the protocol of the step it is about, as the step states it, and never a route a bridge was not given', async () => {
+    let chat = await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps');
+    const steps = () => chat.messages.findLast(message => message.steps)?.steps;
+    expect(last(chat).steps).toEqual([{ action: 'Swap', provider: 'Uniswap' }]); expect(last(chat).text).toContain('· Uniswap');
+    chat = await say(`set ${editor.workflow.nodes[0]!.nodeId} amount 5`);
+    expect(last(chat).steps).toEqual([{ action: 'Swap', provider: 'Uniswap' }]);
+    // A bridge that compares routes names its router; one asked for a provider names it, in the text and in the mark.
+    chat = await say('bridge 20 USDC from Base to Solana receive SOL via best slippage 100 bps');
+    expect(steps()).toEqual([{ action: 'Bridge', provider: 'Universal Router' }]); expect(last(chat).text).toContain('Universal Router');
+    chat = await say('bridge 20 USDC from Base to Solana receive SOL via relay slippage 100 bps');
+    expect(steps()).toEqual([{ action: 'Bridge', provider: 'Relay' }]); expect(last(chat).text).toContain('· Relay'); expect(last(chat).text).not.toContain('Universal Router');
+    // The person's words never decide it: no message of theirs carries a mark.
+    expect(chat.messages.some(message => message.role === 'you' && message.steps)).toBe(false);
+  });
   it('a request the editor rejects is explained and never committed; an unsupported network is refused', async () => {
     const chat = await say('swap 0 USDC to WETH on Base Sepolia slippage 100 bps');
     expect(editor.workflow.revision).toBe(0); expect(f.propose).toEqual([]);

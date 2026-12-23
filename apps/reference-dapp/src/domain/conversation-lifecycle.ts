@@ -11,7 +11,8 @@ import { platformFeeNotChargedReason } from './platform-fee-review';
 import { hashArtifactBytes } from '@defi-workflow-engine/workflow-contracts';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import type { Workflow } from './initial-workflow';
-import { composerActions, composerSummary } from './composer-presentation';
+import { composerActions, composerSummary, namedRoute } from './composer-presentation';
+import { CHAT_STEP_MARKS, type ChatMessage } from './chat-message';
 import { projectReview, type ReviewAuthorization, type ReviewWallet } from './review-presentation';
 import { projectSimulation, type SimulationLine, type SimulationSource, type SimulationWarning } from './simulation-presentation';
 import { DESTINATION_OBSERVED_LABEL, type ExecutionLifecycle, type LifecycleOperation } from './execution-lifecycle';
@@ -514,13 +515,27 @@ export function lostSteps(before: Workflow, after: Workflow, command: Command, c
   return composerActions(before).map((node, index) => ({ node, index })).filter(({ node }) => !named.includes(node.nodeId) && !after.nodes.some(kept => kept.nodeId === node.nodeId))
     .map(({ node, index }) => translate(language, '{0}. {1}', index + 1, label(language, composerSummary(before, node, context).action)));
 }
+/** The provider the chat's confirmation names for a step: the one its bridge asks for, else its card's own (a router until a route is selected); null when it states none. */
+const statedProvider = (node: Workflow['nodes'][number], provider: string) => namedRoute(node) ?? (provider === 'Provider not specified' ? null : provider);
+/**
+ * MASTER-003 P10: the steps a chat change added or edited, as the confirmation names them: each one's action and provider, for the mark beside its text. A snapshot of the change:
+ * a route selected later is shown by the plan and by its Review, never written back into what was said.
+ */
+export function chatChangeMarks(before: Pick<Workflow, 'nodes'>, after: Workflow, context: ReviewContext): NonNullable<ChatMessage['steps']> {
+  const changed = new Set(chatChangedSteps(before, after)), marks = new Map<string, { readonly action: string; readonly provider: string | null }>();
+  for (const node of composerActions(after)) if (changed.has(node.nodeId)) {
+    const card = composerSummary(after, node, context), provider = statedProvider(node, card.provider);
+    marks.set(`${card.action}|${provider}`, { action: card.action, provider });
+  }
+  return [...marks.values()].slice(0, CHAT_STEP_MARKS);
+}
 /** The chat's confirmation of a committed change, read from the stored workflow (never from the model's words). */
 export function describeChatChange(before: Workflow, after: Workflow, context: ReviewContext, language: ConversationLanguage): string[] {
   const c = conversationCopy(language), lines: string[] = [];
   const detail = (workflow: Workflow, node: Workflow['nodes'][number]) => {
     const card = composerSummary(workflow, node, context), pair = card.bridgePair ?? card.detail;
     // Board 16: no chain id outside Technical details — the chat names the network ("Arbitrum"), never "Arbitrum (42161)".
-    return [card.amount === 'Amount not available' ? null : card.amount, pair && !card.amount.includes(pair) ? pair : null, card.chain.replace(/ \(\d+\)$/, ''), card.provider === 'Provider not specified' ? null : card.provider]
+    return [card.amount === 'Amount not available' ? null : card.amount, pair && !card.amount.includes(pair) ? pair : null, card.chain.replace(/ \(\d+\)$/, ''), statedProvider(node, card.provider)]
       .filter((value): value is string => Boolean(value)).map(value => label(language, value)).join(' · ');
   };
   for (const node of composerActions(after)) {
@@ -545,7 +560,7 @@ function beforeAfter(before: Workflow, old: Workflow['nodes'][number], after: Wo
   const parts = (workflow: Workflow, item: Workflow['nodes'][number]) => {
     const card = composerSummary(workflow, item, context);
     return { amount: card.amount === 'Amount not available' ? null : card.amount, pair: card.bridgePair ?? card.detail ?? null,
-      chain: card.chain.replace(/ \(\d+\)$/g, ''), provider: card.provider === 'Provider not specified' ? null : card.provider };
+      chain: card.chain.replace(/ \(\d+\)$/g, ''), provider: statedProvider(item, card.provider) };
   };
   const was = parts(before, old), now = parts(after, node), changes: string[] = [];
   if (was.amount && now.amount && was.amount !== now.amount) {

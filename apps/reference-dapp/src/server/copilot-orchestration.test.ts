@@ -87,7 +87,7 @@ describe('bounded tool orchestration', () => {
       await interpretCopilotV2(request, { transport, settings, mode: 'live', toolkit });
       expect(seen, String(replyLanguage)).toEqual([expected]);
       const output = JSON.parse(((bodies[1]!.input as { type?: string; output?: string }[]).find(item => item.type === 'function_call_output'))!.output!) as { note: string };
-      expect(output.note, String(replyLanguage)).toBe(expected === 'PT' ? 'Moeda nativa (não é um token encapsulado).' : 'Native coin (not a wrapped token).');
+      expect(output.note, String(replyLanguage)).toBe(expected === 'PT' ? 'A moeda nativa da rede.' : 'The network’s native coin.');
     }
   });
   it('drops an explanation whose numbers no tool returned, keeping the intent', async () => {
@@ -166,7 +166,7 @@ describe('bounded tool orchestration', () => {
 describe('the engine refuses stale tool facts and re-grounds explanations (cases 13 and 9)', () => {
   it('an answer for another context key is never applied; tool numbers not returned by the server are not facts', () => {
     const { s, start } = turn('What does my workflow do?');
-    expect(finishTurn(start.turn, { ok: true, intent: question('WORKFLOW_OVERVIEW', null), contextKey: 'c0123456789abcdef' }, s.env()).reply.kind).toBe('FAILED');
+    expect(finishTurn(start.turn, { ok: true, intent: question('WORKFLOW_OVERVIEW', null), contextKey: 'c0000000000000000' }, s.env()).reply.kind).toBe('FAILED');
     const unverified = finishTurn(start.turn, { ok: true, intent: question('WORKFLOW_OVERVIEW', 'Relay would deliver 24.56 SOL.'), contextKey: start.request.contextKey! }, s.env());
     expect(unverified.reply.notes.join(' ')).not.toMatch(/24\.56|AI explanation/);
     const verified = finishTurn(start.turn, { ok: true, intent: question('WORKFLOW_OVERVIEW', 'Relay would deliver 24.56 SOL.'), contextKey: start.request.contextKey!, groundingNumbers: ['24.56'] }, s.env());

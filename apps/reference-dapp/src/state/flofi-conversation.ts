@@ -112,7 +112,7 @@ import { learningCopy } from '../domain/copilot-learning-copy';
 import { workflowSteps } from '../domain/workflow-steps';
 import { aboutNextRequest, bindingIssue, classifyAnswer, continuationReason, conversationExecution, executionQuestion, executionStatusAnswer, reviewExpired, conversationPhase, conversationReview, describeChatChange, executionContinuation, lifecycleRequest, lostSteps,
   QUOTE_MOVED, reviewBinding, reviewChanges, type ConversationLanguage, type ConversationReview, type LifecycleView, type PendingQuestion, type ReviewBinding } from '../domain/conversation-lifecycle';
-import { chatChangeDependents, chatChangedSteps } from '../domain/conversation-lifecycle';
+import { chatChangeDependents, chatChangedSteps, chatChangeMarks } from '../domain/conversation-lifecycle';
 import { batchChangeView, batchChatChange } from '../domain/batch-payment-chat';
 import { matchSavedRecipients } from '../domain/saved-recipients';
 import { workflowSequence } from '../domain/workflow-sequence';
@@ -473,7 +473,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
    * (model notes the message carries).
    */
   const say = (scope: number, language: ConversationLanguage, build: (language: ConversationLanguage, c: Copy) => Rendering,
-    role: ChatMessage['role'] = 'flofi', fixed: Partial<ChatContent> & Pick<ChatMessage, 'focus' | 'awaitingAmount' | 'bitcoinSend' | 'bitcoinBridge'> = {}) => {
+    role: ChatMessage['role'] = 'flofi', fixed: Partial<ChatContent> & Pick<ChatMessage, 'focus' | 'steps' | 'awaitingAmount' | 'bitcoinSend' | 'bitcoinBridge'> = {}) => {
     const render = (l: ConversationLanguage): ChatContent => { const out = build(l, conversationCopy(l)); return typeof out === 'string' ? { text: out } : { text: out[0], ...out[1] ?? {} }; };
     const variants = { EN: render('EN'), PT: render('PT') };
     // A09: written in the person's conversational language rather than the interface's: it stays in that language after a switch.
@@ -751,10 +751,12 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const batch = commit.summary ? null : batchChatChange(commit.before, stored), names = copilot.savedRecipients?.() ?? [];
     // P1-03: the cards this change added or edited (highlighted on the Canvas, and "View in plan" brings the first into view), and the steps it affects.
     const changed = commit.summary ? [] : chatChangedSteps(commit.before, stored), funding = sequenceFunding(stored, context);
+    // MASTER-003 P10: each step it names, for its protocol or router mark (a prepared position change included).
+    const marks = chatChangeMarks(commit.before, stored, context), about = { ...changed[0] ? { focus: changed[0] } : {}, ...marks.length ? { steps: marks } : {} };
     if (commit.confirmation) {
       // A perps step is its workflow's only action: its confirmation says exactly what was asked, and offers Review or Undo (never another action).
       const confirmation = commit.confirmation;
-      say(scope, commit.language, (language, c) => [confirmation[language], { notes: [...apart(c), ...commitNotes(commit, language)], options: [c.review, c.undo] }], commit.role, changed[0] ? { focus: changed[0] } : {});
+      say(scope, commit.language, (language, c) => [confirmation[language], { notes: [...apart(c), ...commitNotes(commit, language)], options: [c.review, c.undo] }], commit.role, about);
       if (changed.length) highlightCanvasSteps(changed);
       setQuestion({ open: { kind: 'NEXT_STEP', workflowId: stored.workflowId, revision: stored.revision }, language: commit.language });
       return;
@@ -769,7 +771,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       }
       return [commit.summary ? `${commit.summary}. ${c.positionPrepared}` : describeChatChange(commit.before, stored, context, language).join(' '),
         { notes: [...commitNotes(commit, language), ...after], question: c.nextQuestion, options: commit.summary ? [c.addAnother, c.review] : [c.addAnother, c.review, c.undo] }];
-    }, commit.role, changed[0] ? { focus: changed[0] } : {});
+    }, commit.role, about);
     if (changed.length) highlightCanvasSteps(changed);
     setQuestion({ open: { kind: 'NEXT_STEP', workflowId: stored.workflowId, revision: stored.revision }, language: commit.language });
   }
