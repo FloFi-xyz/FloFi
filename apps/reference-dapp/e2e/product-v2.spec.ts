@@ -82,7 +82,9 @@ test('moving between the conversation, the Canvas and the pages keeps one shell,
     if (isOpening(request)) { opening.open--; opening.last = Date.now(); }
   };
   page.on('requestfailed', answered);
-  page.on('requestfinished', request => { answered(request); if (request.headers().rsc) fetched.add(new URL(request.url()).pathname); });
+  page.on('requestfinished', answered);
+  // Fetched ahead: the server answered it. Next.js stops reading once it has what it needs, which one build of the browser reports as finished and another as aborted.
+  page.on('response', response => { if (response.request().headers().rsc && response.ok()) fetched.add(new URL(response.url()).pathname); });
   await page.goto('/app');
   const app = page.locator('[data-appv2]'), nav = app.getByRole('navigation', { name: 'Main' });
   const heading = (name: string) => app.getByRole('heading', { name, exact: true, level: 1 });
