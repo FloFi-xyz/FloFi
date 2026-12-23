@@ -1624,7 +1624,7 @@ async function circleDeadlineNonce(t: ChainTransport, op: erc4337.PackedUserOper
  * moves nothing else. Unreadable, a deadline the calls do not carry, or a consumed nonce: false (the ordinary observation decides).
  */
 async function firstUseNeverRan(t: ChainTransport, group: EvmGroupCalls, prepared: Prepared, now: Date): Promise<boolean> {
-  const facts = firstUseFactsOf(prepared), deadline = callsDeadlineOf(group);
+  const facts = firstUseFactsOf(prepared), deadline = facts && callsDeadlineOf(group); // Any other operation is not this rule's: nothing of it is read.
   if (!facts || deadline === null || now.getTime() / 1000 < Number(deadline) + CIRCLE_RELAY_MARGIN_SECONDS) return false;
   try { return await circleDeadlineNonce(t, opOf(prepared.op as SerialOp), facts.entryPoint, Number(deadline)) === false; } catch { return false; }
 }
