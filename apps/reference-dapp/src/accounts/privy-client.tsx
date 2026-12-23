@@ -74,7 +74,7 @@ const uiOptions = (review?: PrivyReview) => ({ showWalletUIs: true, buttonText: 
   ...review ? { description: review.description, transactionInfo: { title: review.title, action: review.action } } : {} });
 
 /**
- * BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P02): after a Solana signature, @privy-io/react-auth 3.51.0 shows "Transaction signed! You're all set." and gives
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P02): after a Solana signature, @privy-io/react-auth (3.51.0, 3.53.1) shows "Transaction signed! You're all set." and gives
  * the signature back only when the person closes that screen (its EVM screen closes by itself). A person who stops there leaves FloFi without the signature
  * until the transaction expires (25 seconds for Jupiter Perps), so the screen says what is left to do. FloFi sends a transaction only after Privy answers.
  */

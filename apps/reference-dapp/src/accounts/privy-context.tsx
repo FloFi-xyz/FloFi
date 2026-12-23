@@ -65,7 +65,7 @@ export type FloFiPrivy = {
   readonly signEvmTypedData: (address: string, typedData: PrivyTypedData, review?: PrivyReview) => Promise<string>;
   /**
    * Owner requirement: an EIP-7702 authorization with the embedded EVM wallet (Privy's `useSign7702Authorization`; embedded wallets only). Privy
-   * 3.51.0 shows NO confirmation screen for it (it signs the authorization digest with `secp256k1_sign`, and takes no UI options): FloFi's own
+   * 3.53.1 shows NO confirmation screen for it (it signs the authorization digest with `secp256k1_sign`, and takes no UI options): FloFi's own
    * consent step, recorded by its server, is the person's confirmation. Returns the 65-byte r ‖ s ‖ v signature of exactly the tuple asked for.
    */
   readonly signEvmAuthorization: (address: string, authorization: PrivyAuthorization) => Promise<string>;
@@ -162,7 +162,7 @@ export function createLoginChannel() {
 }
 
 const PRIVY_CODES: readonly [RegExp, string][] = [
-  // PR #254 follow-up (Google sign-in reports): @privy-io/react-auth 3.51.0 refuses to START Google OAuth inside an app's embedded browser (a React
+  // PR #254 follow-up (Google sign-in reports): @privy-io/react-auth (3.51.0, 3.53.1) refuses to START Google OAuth inside an app's embedded browser (a React
   // Native WebView such as a wallet app's browser, or the Facebook/Instagram/Snapchat/LinkedIn browsers) and where this site cannot use local
   // storage: "It looks like you're using an in-app browser.  To log in, please try again using an external browser." It reached the person as
   // the generic "Sign-in did not complete. Try again.", and every retry failed the same way. It now says what to do instead (nothing is bypassed).
@@ -185,7 +185,7 @@ export function privyErrorCode(cause: unknown, fallback = 'PRIVY_REQUEST_FAILED'
   const code = cause instanceof Error || (cause && typeof cause === 'object') ? (cause as { privyErrorCode?: unknown }).privyErrorCode : cause;
   if (code === 'linked_to_another_user' || code === 'account_transfer_required') return 'FLOFI_SIGN_IN_METHOD_HELD_ELSEWHERE';
   if (code === 'cannot_link_more_of_type') return 'FLOFI_SIGN_IN_METHOD_ALREADY_LINKED';
-  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P05): Privy 3.51.0 wraps every failure of its Solana transaction screen, the person's own cancel included. Only that exact
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P05): Privy (3.51.0, 3.53.1) wraps every failure of its Solana transaction screen, the person's own cancel included. Only that exact
   // sentence proves a cancel (the screen then holds no signature); every other wrapped failure may have signed and stays unknown.
   if (code === 'transaction_failure' && cause instanceof Error && cause.cause instanceof Error
     && /^User exited the modal before submitting the transaction\.?$/.test(cause.cause.message)) return 'PRIVY_USER_CANCELLED';

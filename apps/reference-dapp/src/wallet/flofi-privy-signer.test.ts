@@ -100,7 +100,7 @@ describe('Privy signing behind the reviewed-attempt gate', () => {
     expect(await code(requestThroughPrivy(evm))).toBe('FLOFI_WALLET_SUBMISSION_UNKNOWN');
     privy.signSolanaTransaction.mockRejectedValueOnce(new Error('iframe error'));
     expect(await code(requestThroughPrivy(solana))).toBe('FLOFI_WALLET_SIGNATURE_UNKNOWN');
-    // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P05): Privy 3.51.0 wraps whatever ends its Solana transaction screen; only its own cancel sentence is a cancel.
+    // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P05): Privy 3.53.1 wraps whatever ends its Solana transaction screen; only its own cancel sentence is a cancel.
     const wrapped = (text: string) => Object.assign(new Error('Failed to connect to wallet', { cause: new Error(text) }), { privyErrorCode: 'transaction_failure' });
     privy.signSolanaTransaction.mockRejectedValueOnce(wrapped('User exited the modal before submitting the transaction'));
     expect(await code(requestThroughPrivy(solana))).toBe('FLOFI_WALLET_REJECTED');
