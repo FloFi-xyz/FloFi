@@ -14,4 +14,6 @@ export const portugueseIntegratedFee: Readonly<Record<string, string>> = Object.
   'the transaction has no room for it': 'a transação não tem espaço para ela',
   'not available on this network': 'indisponível nesta rede',
   'not available for this operation': 'indisponível para esta operação',
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P01): FloFi Wallet's own batch, prepared without the FloFi fee its Review showed (`domain/approved-ux.ts`).
+  'The FloFi fee is no longer what your review showed, so nothing was sent. Review it again.': 'A taxa da FloFi não é mais a que a sua revisão mostrou, então nada foi enviado. Revise novamente.',
 });

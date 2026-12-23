@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const EVM_A = '0x' + 'a'.repeat(40), EVM_B = '0x' + 'b'.repeat(40), SOL = '7'.repeat(32) + 'abcd';
 const info = vi.hoisted(() => ({ value: null as unknown, unread: false }));
 vi.mock('../app/flofi-wallet-action', () => ({ floFiWalletInfo: async () => info.unread ? { ok: false, code: 'FLOFI_WALLET_UNAVAILABLE' } : { ok: true, value: info.value }, floFiWalletHandoff: async () => ({ ok: false, code: 'X' }),
-  floFiEvmPendingNonce: async () => ({ ok: false, code: 'X' }), floFiEvmFees: async () => ({ ok: false, code: 'X' }), floFiEvmBroadcast: async () => ({ ok: false, code: 'X' }) }));
+  floFiEvmPendingNonce: async () => ({ ok: false, code: 'X' }), floFiEvmFees: async () => ({ ok: false, code: 'X' }), floFiEvmBroadcast: async () => ({ ok: false, code: 'X' }),
+  floFiEvmAtomic: async () => ({ ok: false, code: 'X' }), floFiEvmBatchReceipt: async () => ({ ok: false, code: 'X' }) }));
 async function load(framed = false) {
   vi.resetModules();
   const target = Object.assign(new EventTarget(), { localStorage: { getItem: () => null, setItem: () => undefined } });

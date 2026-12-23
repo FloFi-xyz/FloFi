@@ -108,10 +108,11 @@ export function supplyWalletTransaction(prepared:Record<string,string>):Record<s
 /**
  * P05: the same request for FloFi Wallet, which signs EIP-1559 transactions only: the reviewed call, nonce and gas, capped at the reviewed gas price.
  * Built only from a transaction `assertSupplyWalletTransaction` accepted; FloFi Wallet's server derives the same form again from the stored attempt.
+ * `review`: the Review that transaction was checked against, for the tip it bound (BUILD-FLOFI-WALLET-PARITY-MASTER-002, P05).
  */
-export function supplyFloFiWalletTransaction(prepared:Record<string,string>):Record<string,string> {
+export function supplyFloFiWalletTransaction(prepared:Record<string,string>,review:Pick<SupplyReview,'priorityFee'>={}):Record<string,string> {
   const {from,to,data,value,chainId,nonce,gas,gasPrice}=supplyWalletTransactionFields(prepared);
-  return {...lendingEip1559Transaction({from,to,data,value,chainId,nonce,gas,gasPrice})};
+  return {...lendingEip1559Transaction({from,to,data,value,chainId,nonce,gas,gasPrice,priorityFee:review.priorityFee})};
 }
 function supplyWalletTransactionFields(prepared:Record<string,string>) {
   const field=(name:string)=>{const value=prepared[name];if(typeof value!=='string')throw new Error('SUPPLY_WALLET_QUANTITY_INVALID');return value;};

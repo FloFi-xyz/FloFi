@@ -4,6 +4,7 @@ import { decideTurn, freshState } from '../src/channels/core/conversation';
 import { test, expect, expectAutomationSession, readWorkflowIr } from './fixtures';
 import { installJourneyWallet, switchAccount, walletRequests } from './journey-fixtures';
 import { addStep, openV2Canvas, revealCanvas } from './app-origin';
+import { chooseTheme, portfolioPositions } from './build-entry-navigation';
 import { assertAutomationHarness, query } from './automation-fixtures';
 
 test.beforeAll(() => {
@@ -263,6 +264,81 @@ for (const touchPhone of [false, true]) test.describe(`P03 on ${touchPhone ? 'a 
     expect((await walletRequests(page)).filter(method => /send|sign/i.test(method))).toEqual([]);
     networkGuard.assertClean();
   });
+});
+
+/**
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P09): the wallet whose DeFi positions are scanned is chosen in FloFi's own dropdown. The two wallets and their
+ * empty scans are stubbed here; what the page asks for, and with which wallet, is its own.
+ */
+test('Portfolio: the wallet to scan is chosen by keyboard or pointer, asks for exactly that wallet and moves nothing, in both themes and on a phone', async ({ page, networkGuard }) => {
+  const owner = createTestWallet(), evm = owner.address.toLowerCase(), solana = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';
+  const scanned: string[] = [];
+  const gate: { held?: Promise<void>; release: () => void } = { release: () => {} };
+  let directories = 0;
+  await installJourneyWallet(page, [owner], { chain: '0x2105' });
+  await page.route('**/api/dashboard/positions', async route => {
+    const account = route.request().headers()['x-flofi-account'];
+    if (account) scanned.push(account); else { directories++; await gate.held; }
+    await route.fulfill({ json: { ok: true, value: account ? [] : [{ namespace: 'eip155', address: evm }, { namespace: 'solana', address: solana }] } });
+  });
+  await page.goto('/app/dashboard');
+  const section = portfolioPositions(page), list = section.getByRole('listbox', { name: 'Wallet to scan', exact: true }), refresh = section.getByRole('button', { name: 'Refresh', exact: true });
+  const chosen = section.getByRole('combobox', { name: /^Wallet to scan: / }), settled = () => expect(section).toHaveAttribute('aria-busy', 'false');
+  // Each control's place inside the section: what is above it (the balances) may still be loading.
+  const places = async () => {
+    const [frame, ...controls] = await Promise.all([section, chosen, refresh].map(async locator => (await locator.boundingBox())!));
+    return controls.map(box => ({ x: box.x - frame!.x, y: box.y - frame!.y, width: box.width, height: box.height }));
+  };
+  // The connected wallet is the one scanned first. No native menu is left.
+  await expect(chosen).toHaveText(`EVM · ${evm.slice(0, 6)}…${evm.slice(-4)}`);
+  await expect(section.locator('select')).toHaveCount(0);
+  await settled();
+  expect(scanned.at(-1)).toBe(evm);
+  const before = await places();
+  expect(before[0]!.height).toBe(before[1]!.height);
+  // Keyboard: the arrow opens the list on the current wallet, Escape leaves it as it was, Enter chooses.
+  await chosen.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(list.getByRole('option')).toHaveText([/^EVM · /, 'Solana · 7xKX…gAsU']);
+  await expect(list.getByRole('option', { selected: true })).toHaveText(/^EVM · /);
+  await page.keyboard.press('Escape');
+  await expect(list).toHaveCount(0); await expect(chosen).toBeFocused();
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
+  await expect(chosen).toHaveText('Solana · 7xKX…gAsU'); await expect(chosen).toBeFocused();
+  await expect.poll(() => scanned.at(-1)).toBe(solana);
+  await settled();
+  expect(await places()).toEqual(before);
+  // Refresh asks again for the same wallet.
+  const asked = scanned.length, asking = directories;
+  gate.held = new Promise(resolve => { gate.release = resolve; });
+  await refresh.click();
+  // While the wallets themselves are read again, the selector and the button stay where they are.
+  await expect.poll(() => directories).toBe(asking + 1);
+  await expect.poll(() => scanned.slice(asked)).toContain(solana);
+  await expect(chosen).toHaveText('Solana · 7xKX…gAsU');
+  expect(await places()).toEqual(before);
+  gate.release();
+  await expect.poll(() => scanned.slice(asked)).toContain(solana);
+  await expect(chosen).toHaveText('Solana · 7xKX…gAsU');
+  await settled();
+  // Dark, on a phone, by pointer: the list is whole on the screen, on the product's own surface, and a choice closes it for good.
+  await chooseTheme(page, 'dark');
+  await page.setViewportSize({ width: 320, height: 740 });
+  await chosen.click();
+  const surface = (locator: import('@playwright/test').Locator) => locator.evaluate(element => getComputedStyle(element).backgroundColor);
+  expect(await surface(list)).toBe(await surface(refresh));
+  const box = (await list.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(320);
+  for (const option of await list.getByRole('option').all()) expect(await option.evaluate(element => {
+    const at = element.getBoundingClientRect();
+    return element.contains(document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2));
+  })).toBe(true);
+  await list.getByRole('option', { name: /^EVM · / }).click();
+  await expect(list).toHaveCount(0);
+  await expect(chosen).toHaveText(/^EVM · /);
+  await expect.poll(() => scanned.at(-1)).toBe(evm);
+  expect((await walletRequests(page)).filter(method => /send|sign/i.test(method))).toEqual([]);
+  networkGuard.assertClean();
 });
 
 test('Account and sign-in keeps its last row whole in a short window', async ({ page }) => {

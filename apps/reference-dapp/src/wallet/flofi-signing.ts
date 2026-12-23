@@ -91,15 +91,33 @@ export const SIGNING_FLOWS = Object.freeze({
   'ethereum-circle-gas': { ecosystem: 'evm', run: /^wfr_[a-z2-7]{26}$/ },
   // P05: the due Solana Batch Payment of a user-funded workflow run: its ONE atomic transaction, exactly the bytes the run prepared.
   'solana-batch-payment': { ecosystem: 'solana', run: /^wfr_[a-z2-7]{26}$/ },
+  /**
+   * BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P04): the due Solana step (a transfer or a Jupiter swap) of a user-funded workflow run: its ONE transaction,
+   * exactly the bytes the run prepared. The run's next step is another transaction, another confirmation and another claim.
+   */
+  'solana-workflow-step': { ecosystem: 'solana', run: /^wfr_[a-z2-7]{26}$/ },
   // P05: the owner's own `EntryPoint.incrementNonce`, which cancels a signed operation FloFi never relayed (nothing else, never a value).
   'base-operation-revoke': { ecosystem: 'evm', run: /^wfr_[a-z2-7]{26}$/ },
   'arbitrum-operation-revoke': { ecosystem: 'evm', run: /^wfr_[a-z2-7]{26}$/ },
   'ethereum-operation-revoke': { ecosystem: 'evm', run: /^wfr_[a-z2-7]{26}$/ },
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P01): the due batch of a workflow run, from an address that is already a reviewed smart account: ONE transaction of it to
+  // itself that runs every call or none (`user-funded/own-batch.ts`), its number, gas and fees fixed by the run's own preparation.
+  'base-wallet-batch': { ecosystem: 'evm', run: /^wfr_[a-z2-7]{26}$/ },
+  'arbitrum-wallet-batch': { ecosystem: 'evm', run: /^wfr_[a-z2-7]{26}$/ },
+  'ethereum-wallet-batch': { ecosystem: 'evm', run: /^wfr_[a-z2-7]{26}$/ },
+  'robinhood-wallet-batch': { ecosystem: 'evm', run: /^wfr_[a-z2-7]{26}$/ },
+  // MASTER-002 (P02): the first atomic operation of an address that was never upgraded, paid in its own ETH (`user-funded/first-use.ts`): the upgrade
+  // authorization, after the owner's consent in FloFi, then the operation. And the cancellation of such an operation on Robinhood Chain.
+  'base-first-use': { ecosystem: 'evm', run: /^wfr_[a-z2-7]{26}$/ },
+  'arbitrum-first-use': { ecosystem: 'evm', run: /^wfr_[a-z2-7]{26}$/ },
+  'ethereum-first-use': { ecosystem: 'evm', run: /^wfr_[a-z2-7]{26}$/ },
+  'robinhood-first-use': { ecosystem: 'evm', run: /^wfr_[a-z2-7]{26}$/ },
+  'robinhood-operation-revoke': { ecosystem: 'evm', run: /^wfr_[a-z2-7]{26}$/ },
 } satisfies Readonly<Record<string, { readonly ecosystem: WalletEcosystem; readonly run: RegExp }>>);
 export type SigningFlow = keyof typeof SIGNING_FLOWS;
 export const isSigningFlow = (flow: unknown): flow is SigningFlow => typeof flow === 'string' && Object.hasOwn(SIGNING_FLOWS, flow);
 /** The flows of a workflow run's own group (`wfr_…`): each is named by the page that asks for it, never inferred from the run id. */
-export const isWorkflowGroupFlow = (flow: string): boolean => flow === 'solana-batch-payment' || flow.endsWith('-circle-gas') || flow.endsWith('-operation-revoke');
+export const isWorkflowGroupFlow = (flow: string): boolean => flow === 'solana-batch-payment' || flow === 'solana-workflow-step' || flow.endsWith('-circle-gas') || flow.endsWith('-operation-revoke') || flow.endsWith('-wallet-batch') || flow.endsWith('-first-use');
 /**
  * P05: the flows whose run namespace another flow shares (or may share). Their store names the flow with `explicitSigningContext`; it is never
  * inferred from the run id.
@@ -158,19 +176,35 @@ export function circleSigningContext(runId: string, chainId: number): SigningCon
   const flow = chainId === 8453 ? 'base-circle-gas' : chainId === 42161 ? 'arbitrum-circle-gas' : chainId === 1 ? 'ethereum-circle-gas' : null;
   return flow && SIGNING_FLOWS[flow].run.test(runId) ? { flow, runId } : null;
 }
+/** MASTER-002 (P02): the binding of a workflow run's due first use paid in ETH on `chainId` (the four mainnets), or null elsewhere. */
+export function firstUseSigningContext(runId: string, chainId: number): SigningContext | null {
+  const flow = `${EVM_FLOW_NETWORK[chainId] ?? ''}-first-use`;
+  return isSigningFlow(flow) && SIGNING_FLOWS[flow].run.test(runId) ? { flow, runId } : null;
+}
 /** P05: the binding of a workflow run's due Solana Batch Payment, or null for a run id of another namespace. */
 export const solanaBatchSigningContext = (runId: string): SigningContext | null =>
   SIGNING_FLOWS['solana-batch-payment'].run.test(runId) ? { flow: 'solana-batch-payment', runId } : null;
+/** MASTER-002 (P04): the binding of a workflow run's due Solana step, or null for a run id of another namespace. */
+export const solanaStepSigningContext = (runId: string): SigningContext | null =>
+  SIGNING_FLOWS['solana-workflow-step'].run.test(runId) ? { flow: 'solana-workflow-step', runId } : null;
 /**
  * P05: the gas limit of the owner's `EntryPoint.incrementNonce` from FloFi Wallet (which fills none itself): one storage write and one event, plus
- * Arbitrum's L1 data component, which Arbitrum charges as gas. Only the gas used is paid. The server requires exactly this limit.
+ * Arbitrum's L1 data component, which Arbitrum charges as gas (Robinhood Chain, the same stack, too). Only the gas used is paid. The server requires
+ * exactly this limit.
  */
-export const OPERATION_REVOKE_GAS: Readonly<Record<number, bigint>> = Object.freeze({ 1: 100_000n, 8453: 100_000n, 42161: 2_000_000n });
-/** P05: the binding of the cancellation of a workflow run's signed operation on `chainId` (Base, Arbitrum One, Ethereum), or null elsewhere. */
+export const OPERATION_REVOKE_GAS: Readonly<Record<number, bigint>> = Object.freeze({ 1: 100_000n, 8453: 100_000n, 42161: 2_000_000n, 4663: 2_000_000n });
+/** P05: the binding of the cancellation of a workflow run's signed operation on `chainId` (the four mainnets), or null elsewhere. */
 export function operationRevokeSigningContext(runId: string, chainId: number): SigningContext | null {
-  const flow = chainId === 8453 ? 'base-operation-revoke' : chainId === 42161 ? 'arbitrum-operation-revoke' : chainId === 1 ? 'ethereum-operation-revoke' : null;
-  return flow && SIGNING_FLOWS[flow].run.test(runId) ? { flow, runId } : null;
+  const flow = `${EVM_FLOW_NETWORK[chainId] ?? ''}-operation-revoke`;
+  return isSigningFlow(flow) && SIGNING_FLOWS[flow].run.test(runId) ? { flow, runId } : null;
 }
+/** MASTER-002 (P01): the binding of a workflow run's due FloFi Wallet batch on `chainId` (the four mainnets), or null elsewhere. */
+export function walletBatchSigningContext(runId: string, chainId: number): SigningContext | null {
+  const flow = `${EVM_FLOW_NETWORK[chainId] ?? ''}-wallet-batch`;
+  return isSigningFlow(flow) && SIGNING_FLOWS[flow].run.test(runId) ? { flow, runId } : null;
+}
+/** Whether a binding names a FloFi Wallet batch. */
+export const isWalletBatchFlow = (flow: string): boolean => isSigningFlow(flow) && flow.endsWith('-wallet-batch');
 /** The relay header value: `<flow>:<runId>`. */
 export const SIGNING_HEADER = 'x-flofi-signing';
 export const signingHeaderValue = (context: SigningContext) => `${context.flow}:${context.runId}`;
@@ -239,6 +273,10 @@ export const FLOFI_WALLET_MESSAGES = Object.freeze({
   // Owner requirement (FloFi Wallet + Circle): the EIP-7702 upgrade of a FloFi Wallet address, inside its first Circle-paid operation.
   FLOFI_WALLET_UPGRADE_CONSENT_REQUIRED: 'FloFi Wallet signs an account upgrade only after you agree to it in FloFi. Nothing was signed.',
   FLOFI_WALLET_AUTHORIZATION_UNSUPPORTED: 'FloFi Wallet signs an account upgrade only for the smart account and network you reviewed in FloFi. Nothing was signed.',
+  // MASTER-002 (P01): FloFi Wallet's own batch, one transaction FloFi records before it sends it.
+  FLOFI_WALLET_BATCH_ACCOUNT_CHANGED: 'Your address is no longer the smart account this batch was prepared for. Nothing was sent. Review it again.',
+  FLOFI_WALLET_BATCH_UNANSWERED: 'FloFi Wallet did not finish this batch, so nothing was sent. Authorize it again.',
+  FLOFI_WALLET_BATCH_NOT_RECORDED: 'This batch changed while you were confirming it, so FloFi did not send it. Authorize it again.',
 } as const);
 export type FloFiWalletCode = keyof typeof FLOFI_WALLET_MESSAGES;
 export const floFiWalletMessage = (code: string): string | null => Object.hasOwn(FLOFI_WALLET_MESSAGES, code) ? FLOFI_WALLET_MESSAGES[code as FloFiWalletCode] : null;
@@ -261,6 +299,8 @@ export const PRE_SIGNATURE_CODES: ReadonlySet<string> = new Set([
   'FLOFI_WALLET_NONCE_MISMATCH', 'FLOFI_WALLET_FEE_TOO_HIGH', 'FLOFI_WALLET_NETWORK_READ_FAILED',
   'FLOFI_WALLET_ACCOUNT_REQUIRED', 'FLOFI_WALLET_REQUEST_INVALID', 'FLOFI_WALLET_ACCOUNT_MISMATCH', 'FLOFI_WALLET_SIGN_IN_REQUIRED',
   'FLOFI_WALLET_NOT_READY', 'FLOFI_WALLET_TYPED_DATA_UNSUPPORTED', 'FLOFI_WALLET_UPGRADE_CONSENT_REQUIRED', 'FLOFI_WALLET_AUTHORIZATION_UNSUPPORTED',
+  // Answered before anything was sent, also after the signature: FloFi is the only sender of a batch, and the bytes are dropped.
+  'FLOFI_WALLET_BATCH_ACCOUNT_CHANGED', 'FLOFI_WALLET_BATCH_NOT_RECORDED',
   // FloFi Wallet's own session and relay refusals (src/accounts/wallet-relay.ts): nothing was forwarded to the provider.
   'WALLET_SESSION_REQUIRED', 'WALLET_UNLOCK_REQUIRED', 'WALLET_HANDOFF_INVALID', 'ACCOUNT_SESSION_REQUIRED', 'MANAGED_WALLETS_NOT_CONFIGURED',
   'SIGNER_NOT_MANAGED', 'SIGN_REQUEST_INVALID', 'MANAGED_ORGANIZATION_MISSING', 'PROVIDER_ORGANIZATION_MISMATCH', 'PROVIDER_REQUEST_NOT_CANONICAL',

@@ -38,7 +38,7 @@ function Mark({ provider }: { provider: AssistantProvider }) {
     : <><img className={styles.blossomLight} src="/brand/providers/openai-blossom-black.svg" alt="" width={44} height={44}/>
       <img className={styles.blossomDark} src="/brand/providers/openai-blossom-white.svg" alt="" width={44} height={44}/></>}</span>;
 }
-const DESCRIPTION: Readonly<Record<AssistantProvider, string>> = { Claude: 'Add FloFi as a custom connector.', ChatGPT: 'Add FloFi as an app in ChatGPT.' };
+const DESCRIPTION: Readonly<Record<AssistantProvider, string>> = { Claude: 'Add the FloFi connector to Claude.', ChatGPT: 'Add the FloFi app to ChatGPT.' };
 
 export function AgentsPage({ label }: { label: string }) {
   const { t: tr, language } = useLocale();
@@ -84,10 +84,10 @@ export function AgentsPage({ label }: { label: string }) {
         <h2 id={connectId} className={page.panelTitle}>{tr('Connect an agent')}</h2>
         <div className={styles.providers}>
           {ASSISTANT_PROVIDERS.map(provider => <div key={provider} className={styles.provider}>
-            <span className={styles.providerHead}><span className={styles.name}><Mark provider={provider}/><strong>{provider}</strong></span><span className={styles.testing}>{tr('In testing')}</span></span>
+            <span className={styles.providerHead}><span className={styles.name}><Mark provider={provider}/><strong id={`${stepsId}-${provider}`}>{provider}</strong></span><span className={styles.testing}>{tr('In testing')}</span></span>
             <p>{tr(DESCRIPTION[provider])}</p>
-            <button type="button" className={page.outline} aria-expanded={open === provider} aria-controls={stepsId}
-              onClick={() => { setOpen(current => current === provider ? null : provider); setCopied(null); }}>{tr(open === provider ? 'Hide the steps' : 'See the steps')}</button>
+            <button type="button" className={page.outline} aria-expanded={open === provider} aria-controls={stepsId} aria-describedby={`${stepsId}-${provider}`}
+              onClick={() => { setOpen(current => current === provider ? null : provider); setCopied(null); }}>{tr(open === provider ? 'Hide the steps' : 'View step-by-step guide')}</button>
           </div>)}
           <div className={styles.provider}>
             <strong>{tr('Another agent')}</strong>

@@ -58,12 +58,12 @@ describe('BUILD-AUTOMATION-001 Telegram notifications through Channel Core', () 
     await d.say(command.toLowerCase());
     expect(d.api.texts().at(-1)).toMatch(/^This chat now receives FloFi automation notifications for 0xa1a1…a1a1 \(for 90 days/);
     expect((await d.service.overview(OWNER_A)).telegram).toMatchObject({ available: true, linked: { expiresAt: expect.any(String) } });
-    // Single use: the same code again is refused.
+    // Single use: the same code again links nothing; the chat it connected is told that it is connected (P11).
     await d.say(command);
-    expect(d.api.texts().at(-1)).toMatch(/^That code is not valid/);
+    expect(d.api.texts().at(-1)).toBe('This chat is already connected to FloFi notifications.');
 
     await d.say(`/start auto_${code}`);
-    expect(d.api.texts().at(-1)).toMatch(/^That code is not valid/);
+    expect(d.api.texts().at(-1)).toBe('This chat is already connected to FloFi notifications.');
 
     // Run the scheduled scenario from a fixed pre-slot clock. Link tokens above are created
     // at real time; keeping rule creation independent of the CI run date prevents drift.

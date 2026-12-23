@@ -96,8 +96,11 @@ describe('BUILD-CHANNELS-001 Telegram webhook', () => {
       content: { kind: 'TEXT', text: 'bridge 1 USDC from Base Sepolia to Arbitrum Sepolia' }, allowed: true }] });
     const content = (update: unknown) => parseUpdate(update, c, NOW)!.messages[0]?.content;
     expect(content(textUpdate('/start'))).toEqual({ kind: 'TEXT', text: 'start', command: true, locale: 'EN' });
-    expect(content(textUpdate('/start auto_ABCD-EFGH-JKLM'))).toEqual({ kind: 'TEXT', text: 'automations ABCD-EFGH-JKLM', telegramStart: true });
-    expect(content(textUpdate('/start auto_ABCD-EFGH-JKLM extra'))).toEqual({ kind: 'TEXT', text: 'start', command: true, locale: 'EN' });
+    // P11: FloFi's own link payload carries the code (and the app's language), whatever whitespace a client added; one that is no code still says it wanted to connect.
+    for (const link of ['/start auto_ABCD-EFGH-JKLM', '/start@FloFiAppBot  auto_ABCD-EFGH-JKLM ', '/start auto_ ABCD-EFGH-JKLM', '/automations ABCD-EFGH-JKLM'])
+      expect(content(textUpdate(link))).toEqual({ kind: 'TEXT', text: 'automations ABCD-EFGH-JKLM', telegramStart: true, locale: 'EN' });
+    for (const broken of ['/start auto_ABCD-EFGH-JKLM extra', '/start auto_ABCD-EFGH', '/start auto_'])
+      expect(content(textUpdate(broken))).toEqual({ kind: 'TEXT', text: 'start', telegramStart: true, locale: 'EN' });
     expect(content(textUpdate('/start deep-link-payload-never-read'))).toEqual({ kind: 'TEXT', text: 'start', command: true, locale: 'EN' });
     expect(content(textUpdate('/STOP@FloFiBot'))).toEqual({ kind: 'TEXT', text: 'stop', command: true, locale: 'EN' });
     expect(content(textUpdate('/help'))).toEqual({ kind: 'TEXT', text: 'help', command: true, locale: 'EN' });

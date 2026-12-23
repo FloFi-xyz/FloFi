@@ -86,22 +86,22 @@ export function circleFactsOf(prepared: Readonly<Record<string, unknown>> | null
   if (!u && c.stage === 'AUTHORIZATION') return null;
   return c as unknown as CircleFacts;
 }
+/** What an operation signed in stages is hashed and signed with, whoever pays its fee (MASTER-002: a first use paid in ETH, `first-use-facts.ts`, too). */
+export type StagedAccount = { readonly accountKind: erc4337.OwnerAccountKind; readonly entryPoint: string; readonly upgrade?: CircleUpgrade };
 /** The EIP-7702 tuple an upgrade's owner signs: this chain (never 0), the pinned delegate, the account's recorded transaction nonce. */
-export function circleUpgradeAuthorization(c: CircleFacts): erc4337.Eip7702Authorization {
+export function circleUpgradeAuthorization(c: Pick<StagedAccount, 'upgrade'>): erc4337.Eip7702Authorization {
   if (!c.upgrade) throw new Error('CIRCLE_UPGRADE_ABSENT');
   return { chainId: c.upgrade.chainId, address: c.upgrade.delegate, nonce: BigInt(c.upgrade.nonce) };
 }
 /** The owner's signed authorization of an upgrade (re-verified: signer = the owner, exactly the recorded tuple), or null without an upgrade. */
-export function circleSignedAuthorization(c: CircleFacts, owner: string): erc4337.SignedEip7702Authorization | null {
+export function circleSignedAuthorization(c: Pick<StagedAccount, 'upgrade'>, owner: string): erc4337.SignedEip7702Authorization | null {
   if (!c.upgrade) return null;
   if (!c.upgrade.signature) throw new Error('CIRCLE_AUTHORIZATION_REQUIRED');
   return erc4337.signedEip7702Authorization(circleUpgradeAuthorization(c), c.upgrade.signature, owner);
 }
 /** The operation's identity for its EntryPoint (an upgrade's is hashed with its delegate in place of the EIP-7702 marker). */
-export const circleUserOpHash = (c: CircleFacts, chainId: number, op: erc4337.PackedUserOperation): string =>
+export const circleUserOpHash = (c: StagedAccount, chainId: number, op: erc4337.PackedUserOperation): string =>
   erc4337.userOpHashFor(op, chainId, c.entryPoint, c.upgrade?.delegate);
-/** The strategy a Circle preparation replaced (restored when it expires or must be prepared again), else null. */
-export const plannedStrategyOf = (prepared: Readonly<Record<string, unknown>> | null | undefined): GroupStrategy | null => circleFactsOf(prepared)?.plannedStrategy ?? null;
 export const gasOf = (g: CircleGas): erc4337.UserOperationGas => ({ verificationGasLimit: BigInt(g.verificationGasLimit), callGasLimit: BigInt(g.callGasLimit),
   preVerificationGas: BigInt(g.preVerificationGas), maxFeePerGas: BigInt(g.maxFeePerGas), maxPriorityFeePerGas: BigInt(g.maxPriorityFeePerGas) });
 export const paymasterGasOf = (g: CircleGas) => ({ verificationGasLimit: BigInt(g.paymasterVerificationGasLimit), postOpGasLimit: BigInt(g.paymasterPostOpGasLimit) });
@@ -127,12 +127,12 @@ export function circleOperationOf(c: CircleFacts, sender: string, signature = '0
 export const expectationOf = (c: CircleFacts, chainId: number, owner: string): C.CircleOperationExpectation => ({ chainId, entryPoint: c.entryPoint, owner,
   accountKind: c.accountKind, permitCap: BigInt(c.permitCap), permitNonce: BigInt(c.permitNonce), ...c.upgrade ? { eip7702Upgrade: true } : {} });
 /** The typed data the owner's wallet signs for the final operation (the account's own scheme). */
-export function circleOperationTypedData(c: CircleFacts, chainId: number, op: erc4337.PackedUserOperation) {
+export function circleOperationTypedData(c: StagedAccount, chainId: number, op: erc4337.PackedUserOperation) {
   return c.accountKind === 'SIMPLE_7702_V0_8' ? erc4337.entryPointV08TypedData(chainId, op, c.entryPoint, c.upgrade?.delegate)
     : erc4337.delegatorUserOpTypedData(chainId, op, c.entryPoint);
 }
 /** Whether `signature` is the owner's signature of the final operation, as the owner's account validates it. */
-export function verifyCircleOperationSignature(c: CircleFacts, chainId: number, op: erc4337.PackedUserOperation, signature: string): boolean {
+export function verifyCircleOperationSignature(c: StagedAccount, chainId: number, op: erc4337.PackedUserOperation, signature: string): boolean {
   return c.accountKind === 'SIMPLE_7702_V0_8' ? erc4337.verifyOwnerUserOpSignatureV08(chainId, op, signature, c.entryPoint, c.upgrade?.delegate)
     : erc4337.verifyOwnerUserOpSignature(chainId, op, signature, c.entryPoint);
 }

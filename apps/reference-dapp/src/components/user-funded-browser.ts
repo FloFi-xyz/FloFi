@@ -7,7 +7,8 @@
  *
  *   capabilities   EIP-5792 `wallet_getCapabilities(address, [chains])` → `atomic` per chain; `paymasterService` is asked only when FloFi
  *                  offers to sponsor a prepared batch's network fee (ADR-0009);
- *                  FloFi Wallet (Privy) is reported as such: it batches nothing and confirms each Solana transaction separately
+ *                  FloFi Wallet (Privy) is asked too: `supported` once its address is a reviewed smart account (`domain/wallet-capabilities.ts`); it
+ *                  confirms each Solana transaction separately
  *   batch          `wallet_sendCalls` (version 2.0.0, atomicRequired) of exactly the prepared calls, after a chain switch and a check that the
  *                  wallet's selected account (`eth_accounts[0]`) is the run's account; the batch id is kept. With a sponsorship offer and a
  *                  wallet reporting `paymasterService` on that chain, the request carries the capability (FloFi's paymaster proxy URL and the
@@ -23,10 +24,13 @@
  *                  of exactly the recorded tuple: this chain, the pinned Simple7702Account v0.8, the account's nonce) — three signatures, two after
  */
 import { circlePaymaster, eip5792, erc4337 } from '@defi-workflow-engine/reference-compiler';
-import { circleFactsOf, circleOperationOf, circleOperationTypedData, circlePermitOf } from '../user-funded/circle-facts';
+import { circleFactsOf, circleOperationTypedData, circlePermitOf } from '../user-funded/circle-facts';
+import { assertFirstUseOperation, firstUseMaxCost, isFirstUse, stagedFactsOf, stagedOperationOf, type StagedFacts } from '../user-funded/first-use-facts';
 import { chosenEvmProvider, evmWalletIdentity, injected, isFloFiWalletKey, type EvmProvider } from '../wallet/evm-discovery';
 import { bindFloFiSigning } from '../wallet/flofi-wallet-channel';
-import { circleSigningContext, OPERATION_REVOKE_GAS, operationRevokeSigningContext, solanaBatchSigningContext } from '../wallet/flofi-signing';
+import { ownBatchOf, OWN_BATCH_CAPABILITY } from '../user-funded/own-batch';
+import { atomicProfile, CAPABILITIES_TIMEOUT_MS, capabilitiesInTime, reportedAtomic, reportedPaymasterService } from '../domain/wallet-capabilities';
+import { circleSigningContext, firstUseSigningContext, floFiRefusalCode, OPERATION_REVOKE_GAS, operationRevokeSigningContext, REJECTED_CODE, solanaBatchSigningContext, solanaStepSigningContext, walletBatchSigningContext } from '../wallet/flofi-signing';
 import { isFloFiSolanaWalletName } from '../wallet/flofi-solana-wallet';
 import { connectSolanaWallet, signAllWithSolanaWallet } from '../wallet/solana-wallet';
 import { walletPreference } from '../wallet/wallet-registry';
@@ -40,25 +44,6 @@ const rejected = (cause: unknown) => (cause as { code?: unknown } | null)?.code 
 /** A wallet request that failed before anything was sent: the owner's own rejection keeps `rejected`'s code, anything else becomes `code`. */
 const notSent = (code: string) => (cause: unknown): never => fail((cause as { code?: unknown } | null)?.code === 4001 ? 'WALLET_REQUEST_REJECTED' : code);
 
-/**
- * What a wallet reported for one chain, or null when it reported nothing for it. EIP-5792: a capability the wallet has on every chain is listed only
- * once, under `0x0`, and not repeated in the chain's own entry. So both are read together, the chain's own entry winning where both name one.
- */
-function reportedCapabilities(capabilities: unknown, chainId: bigint): Readonly<Record<string, unknown>> | null {
-  const all = capabilities && typeof capabilities === 'object' ? capabilities as Record<string, unknown> : null;
-  if (!all) return null;
-  const entry = (id: bigint) => {
-    const key = Object.keys(all).find(k => /^0x[0-9a-fA-F]+$/.test(k) && BigInt(k) === id), value = key ? all[key] : null;
-    return value && typeof value === 'object' ? value as Record<string, unknown> : null;
-  };
-  const shared = entry(0n), own = entry(chainId);
-  return shared || own ? { ...shared, ...own } : null;
-}
-/** The `atomic` status a wallet reported for one chain; an answer without `atomic` means it offers no atomic batching there. */
-function reportedAtomic(capabilities: unknown, chainId: number): 'supported' | 'ready' | 'unsupported' | null {
-  const reported = reportedCapabilities(capabilities, BigInt(chainId));
-  return reported && eip5792.atomicCapability({ ['0x' + chainId.toString(16)]: reported }, chainId);
-}
 /** What the owner's wallets can do on these chains, asked once from the wallets themselves (only what they report; never assumed). */
 /**
  * ADR-0010 review (C4): the EVM wallet this browser would sign with, as a group's preparation needs it (FloFi Wallet's
@@ -68,8 +53,7 @@ export function evmWalletKind(): 'INJECTED' | 'FLOFI_WALLET' | null {
   const provider = chosenEvmProvider() ?? injected();
   return provider ? isFloFiWalletKey(evmWalletIdentity(provider)?.key) ? 'FLOFI_WALLET' : 'INJECTED' : null;
 }
-/** How long the Review waits for a wallet's EIP-5792 capabilities before treating them as unknown. */
-export const CAPABILITIES_TIMEOUT_MS = 5_000;
+export { CAPABILITIES_TIMEOUT_MS, reportedPaymasterService };
 /**
  * `solanaWallet`: the connected Solana wallet's name. BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P09): FloFi connects the account's own wallet without recording it as the person's
  * choice, so the remembered name alone made that wallet unknown and its Batch Payment refused.
@@ -81,20 +65,19 @@ export async function walletProfile(evmAddress: string | null, chains: readonly 
     const flofi = provider ? isFloFiWalletKey(evmWalletIdentity(provider)?.key) : false;
     const evmChains = chains.filter(c => c.startsWith('eip155:'));
     const atomic: Record<string, 'supported' | 'ready' | 'unsupported'> = {};
-    if (provider && !flofi && evmChains.length) {
+    // MASTER-002 (P01, P06): FloFi Wallet is asked like any other wallet; its provider answers from what FloFi read of the address on each chain.
+    if (provider && evmChains.length) {
       // P0 universal execution: only what the wallet REPORTED counts. A chain it answers for without atomic support is 'unsupported'; a chain it
       // does not mention, or a failed request, stays unknown (absent) — the plan then says "not known", never "your wallet cannot batch".
       // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: a wallet that never answers no longer holds the Review (and every guarded action) forever: after
       // CAPABILITIES_TIMEOUT_MS its capabilities are unknown, exactly as for a failed request.
-      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        const caps = await Promise.race([
-          provider.request({ method: 'wallet_getCapabilities', params: [evmAddress, evmChains.map(c => '0x' + BigInt(c.slice(7)).toString(16))] }),
-          new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('WALLET_CAPABILITIES_TIMEOUT')), CAPABILITIES_TIMEOUT_MS); })]);
+        const caps = await capabilitiesInTime(provider.request({ method: 'wallet_getCapabilities', params: [evmAddress, evmChains.map(c => '0x' + BigInt(c.slice(7)).toString(16))] }));
         for (const c of evmChains) { const status = reportedAtomic(caps, Number(c.slice(7))); if (status) atomic[c] = status; }
-      } catch { /* unknown: nothing reported */ } finally { clearTimeout(timer); }
+      } catch { /* unknown: nothing reported */ }
     }
-    eip155 = { wallet: flofi ? 'FLOFI_WALLET' : 'INJECTED', atomic, typedData: true };
+    const wallet = flofi ? 'FLOFI_WALLET' as const : 'INJECTED' as const;
+    eip155 = { wallet, atomic: atomicProfile(wallet, atomic), typedData: true };
   }
   if (withSolana) {
     const chosen = solanaWallet;
@@ -111,10 +94,6 @@ export async function walletProfile(evmAddress: string | null, chains: readonly 
  * round 2) — `sendWalletBatch` then asks the wallet nothing (GAS_SPONSORSHIP_WALLET_UNSUPPORTED).
  */
 export type BatchSponsorship = { readonly url: string | null; readonly context: Readonly<Record<string, unknown>> | null; readonly required: boolean };
-/** Whether the wallet REPORTS EIP-5792 `paymasterService` for this chain (`reportedCapabilities`); never assumed. */
-export function reportedPaymasterService(capabilities: unknown, chainId: bigint): boolean {
-  return (reportedCapabilities(capabilities, chainId)?.paymasterService as { supported?: unknown } | null | undefined)?.supported === true;
-}
 /**
  * Puts the wallet on `chainId` before anything is asked of it: the network is read, switched if needed, and READ AGAIN — a wallet whose switch
  * "succeeds" without moving would otherwise sign or send on the network it is on. Every failure is a closed "nothing was sent" code: the
@@ -199,6 +178,32 @@ async function dispatchBatch(request: eip5792.SendCallsRequest, onSending: (() =
   return eip5792.sendCallsId(answer);
 }
 /**
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P01): the owner confirms FloFi Wallet's own batch (`user-funded/own-batch.ts`: `wallet_sendCalls` of exactly the prepared request, bound to its workflow run, with the reviewed
+ * transaction words beside it): one confirmation, one transaction, every call or none. FloFi's server records it in the run, then sends it once.
+ *
+ * Resolves `SENT` once the network has it. `CHECK`: the owner confirmed and FloFi did not get to say what happened; the run's own record does (the
+ * caller reads it, and never treats the group as unsent before). Throws, with nothing sent: the wallet's own refusal in FloFi Wallet's words, the
+ * owner's cancel (FLOFI_WALLET_REJECTED), another network (WALLET_WRONG_NETWORK) or another selected account (WALLET_ACCOUNT_MISMATCH).
+ */
+export async function sendOwnBatch(prepared: Readonly<Record<string, unknown>>, binding: CircleBinding | undefined): Promise<'SENT' | 'CHECK'> {
+  const request = prepared.request as eip5792.SendCallsRequest, facts = ownBatchOf(prepared), provider = evmProvider();
+  const context = facts && binding && isFloFiWalletKey(evmWalletIdentity(provider)?.key) ? walletBatchSigningContext(binding.runId, Number(BigInt(request.chainId))) : null;
+  if (!context) return fail('WALLET_ACCOUNT_MISMATCH');
+  await onChainOrFail(provider, BigInt(request.chainId), request.chainId);
+  const accounts = await provider.request({ method: 'eth_accounts', params: [] }).catch(notSent('WALLET_ACCOUNT_MISMATCH'));
+  if (!Array.isArray(accounts) || typeof accounts[0] !== 'string' || accounts[0].toLowerCase() !== request.from.toLowerCase()) fail('WALLET_ACCOUNT_MISMATCH');
+  bindFloFiSigning(provider, context);
+  try {
+    await provider.request({ method: 'wallet_sendCalls', params: [{ ...request, calls: request.calls.map(c => ({ ...c })), capabilities: { [OWN_BATCH_CAPABILITY]: facts } }] });
+    return 'SENT';
+  } catch (cause) {
+    const refusal = floFiRefusalCode(cause);
+    if (refusal) return fail(refusal);
+    if ((cause as { code?: unknown } | null)?.code === 4001) return fail(REJECTED_CODE);
+    return 'CHECK';
+  }
+}
+/**
  * The sponsorship offer a prepared wallet batch carries (ADR-0009), or null. Review round 2: a batch whose artifact REQUIRES sponsorship
  * (`sponsorship.required`, or `fee.sponsorship` = REQUIRED) but carries no usable offer is never treated as "no offer" (it would be sent
  * owner-paid by a wallet whose balance cannot pay the fee): it reads as `{ url: null, required: true }`, which `sendWalletBatch` refuses before
@@ -277,10 +282,11 @@ export const isCirclePaid = (prepared: Readonly<Record<string, unknown>>) => pre
  * re-derives each one from the prepared group); without the run it is never asked (CIRCLE_WALLET_UNSUPPORTED, nothing sent). Any other wallet: as
  * before. Returns whether the wallet is FloFi Wallet (and binds the next request to the run when it is).
  */
-function bindFloFiWallet(binding: CircleBinding | undefined, chainId: number): boolean {
+function bindFloFiWallet(binding: CircleBinding | undefined, chainId: number, facts?: StagedFacts): boolean {
   const provider = chosenEvmProvider() ?? injected();
   if (!provider || !isFloFiWalletKey(evmWalletIdentity(provider)?.key)) return false;
-  const context = binding ? circleSigningContext(binding.runId, chainId) : null;
+  // MASTER-002 (P02): a first use paid in ETH has its own binding: its gate never signs one kind under the other's words.
+  const context = binding ? (facts && isFirstUse(facts) ? firstUseSigningContext : circleSigningContext)(binding.runId, chainId) : null;
   if (!context) fail('CIRCLE_WALLET_UNSUPPORTED');
   bindFloFiSigning(provider, context);
   return true;
@@ -307,17 +313,24 @@ export async function signCirclePermit(address: string, prepared: Readonly<Recor
 /**
  * The owner's signature of a Circle-paid operation, once its permit was verified (stage OPERATION): the operation is rebuilt here from the facts
  * (the exact calls, gas words, the pinned paymaster with the signed permit and the reviewed cap) and its typed data must be exactly the server's.
+ * MASTER-002 (P02): a first use paid in ETH is rebuilt the same way: no paymaster at all, and the fee shown is exactly the most it may take.
  */
 export async function signCircleOperation(address: string, prepared: Readonly<Record<string, unknown>>, binding?: CircleBinding): Promise<string> {
-  const facts = circleFactsOf(prepared), chainId = Number(prepared.chainId);
-  if (!facts || facts.stage !== 'OPERATION' || circlePaymaster.circlePaymasterOf(chainId, facts.entryPoint) !== facts.paymaster
-    || String(prepared.owner).toLowerCase() !== address.toLowerCase()) fail('CIRCLE_PERMIT_MISMATCH');
+  const facts = stagedFactsOf(prepared), chainId = Number(prepared.chainId);
+  if (!facts || facts.stage !== 'OPERATION' || (isFirstUse(facts) ? feeShown(prepared) !== firstUseMaxCost(facts).toString()
+    : circlePaymaster.circlePaymasterOf(chainId, facts.entryPoint) !== facts.paymaster) || String(prepared.owner).toLowerCase() !== address.toLowerCase()) fail('CIRCLE_PERMIT_MISMATCH');
   let expected: unknown;
-  try { expected = circleOperationTypedData(facts!, chainId, circleOperationOf(facts!, address.toLowerCase())); } catch { return fail('CIRCLE_PERMIT_MISMATCH'); }
+  try {
+    const op = stagedOperationOf(facts!, address.toLowerCase());
+    if (isFirstUse(facts!)) assertFirstUseOperation(op, address);
+    expected = circleOperationTypedData(facts!, chainId, op);
+  } catch { return fail('CIRCLE_PERMIT_MISMATCH'); }
   if (JSON.stringify(prepared.typedData) !== JSON.stringify(expected)) fail('CIRCLE_PERMIT_MISMATCH');
-  bindFloFiWallet(binding, chainId);
+  bindFloFiWallet(binding, chainId, facts!);
   return signWorkflowGrant(address, chainId, expected);
 }
+/** The most a prepared group says its network fee takes, in wei. */
+const feeShown = (prepared: Readonly<Record<string, unknown>>): unknown => (prepared.fee as { unit?: unknown; maxCost?: unknown } | undefined)?.unit === 'wei' ? (prepared.fee as { maxCost?: unknown }).maxCost : undefined;
 /**
  * Owner requirement (FloFi Wallet + Circle): what the first use of a FloFi Wallet address asks before its permit. `consent` is FloFi's own consent
  * (on /approve, the answer the owner gave on FloFi's consent card, `circle-consent-card.tsx`, just before) and resolves true only when the owner
@@ -336,14 +349,14 @@ export type CircleUpgradeSteps = {
  * nonce — and must match what the server shows; the signature must recover to the owner for exactly it.
  */
 export async function signCircleAuthorization(address: string, prepared: Readonly<Record<string, unknown>>, binding: CircleBinding): Promise<string> {
-  const facts = circleFactsOf(prepared), chainId = Number(prepared.chainId), upgrade = facts?.upgrade;
-  const shown = (prepared.gasPayment as { upgrade?: { delegate?: unknown; chainId?: unknown } } | undefined)?.upgrade;
+  const facts = stagedFactsOf(prepared), chainId = Number(prepared.chainId), upgrade = facts?.upgrade;
+  const shown = facts && isFirstUse(facts) ? feeShown(prepared) === facts.maximum ? facts.upgrade : undefined : (prepared.gasPayment as { upgrade?: { delegate?: unknown; chainId?: unknown } } | undefined)?.upgrade;
   if (!facts || facts.stage !== 'AUTHORIZATION' || !upgrade?.consentedAt || upgrade.chainId !== chainId || upgrade.delegate !== erc4337.SIMPLE_7702_ACCOUNT_V0_8
     || shown?.delegate !== upgrade.delegate || shown?.chainId !== chainId || String(prepared.owner).toLowerCase() !== address.toLowerCase()) fail('CIRCLE_PERMIT_MISMATCH');
-  if (!bindFloFiWallet(binding, chainId)) fail('CIRCLE_PERMIT_MISMATCH');
+  if (!bindFloFiWallet(binding, chainId, facts!)) fail('CIRCLE_PERMIT_MISMATCH');
   const provider = evmProvider();
   await onChainOrFail(provider, BigInt(chainId), '0x' + chainId.toString(16));
-  bindFloFiWallet(binding, chainId);
+  bindFloFiWallet(binding, chainId, facts!);
   const tuple = { chainId, address: upgrade!.delegate, nonce: BigInt(upgrade!.nonce) };
   const signature = await provider.request({ method: 'flofi_signAuthorization', params: [address, { chainId: '0x' + chainId.toString(16), contractAddress: tuple.address,
     nonce: '0x' + tuple.nonce.toString(16) }] }).catch(rejected);
@@ -354,23 +367,25 @@ export async function signCircleAuthorization(address: string, prepared: Readonl
 /**
  * The whole Circle sequence for one prepared group: the permit (when not signed yet) handed to the server's permit step, then the operation's
  * signature — two wallet prompts, both typed data, nothing sent by the wallet. Returns the operation signature to authorize the group with.
+ * MASTER-002 (P02): a first use paid in ETH runs the same sequence without a permit: the consent, the upgrade, then the operation.
  */
 export async function signCirclePaidGroup(address: string, prepared: Readonly<Record<string, unknown>>,
   permit: (signature: string, preparationId: string | null) => Promise<{ ok: true; value: { prepared: unknown } } | { ok: false; code: string }>,
   firstUse?: CircleUpgradeSteps & CircleBinding, binding?: CircleBinding): Promise<string> {
   let current = prepared;
-  const read = circleFactsOf(prepared)?.preparationId ?? null;
+  const read = stagedFactsOf(prepared)?.preparationId ?? null;
+  const capOf = (f: StagedFacts | null) => f ? isFirstUse(f) ? f.maximum : f.permitCap : undefined;
   const next = (answered: { ok: true; value: { prepared: unknown } } | { ok: false; code: string }) => {
     if (!answered.ok) fail(answered.code);
-    const before = circleFactsOf(current), after = (answered as { value: { prepared: Readonly<Record<string, unknown>> } }).value.prepared, facts = circleFactsOf(after);
+    const before = stagedFactsOf(current), after = (answered as { value: { prepared: Readonly<Record<string, unknown>> } }).value.prepared, facts = stagedFactsOf(after);
     // P05 (flofi-security review): every stage of one sequence is the preparation the owner read. Another one, or another fee cap, is read first.
-    if (before?.preparationId !== facts?.preparationId || before?.permitCap !== facts?.permitCap) fail('CIRCLE_CONSENT_OUTDATED');
+    if (before?.preparationId !== facts?.preparationId || capOf(before) !== capOf(facts)) fail('CIRCLE_CONSENT_OUTDATED');
     current = after;
   };
   const run = binding ?? (firstUse ? { runId: firstUse.runId } : undefined);
   // Owner requirement: a FloFi Wallet's first use — FloFi's own consent first (declined: nothing is signed or sent), then the authorization.
-  const upgrade = circleFactsOf(current)?.upgrade;
-  if (circleFactsOf(current)?.stage === 'AUTHORIZATION' && upgrade) {
+  const upgrade = stagedFactsOf(current)?.upgrade;
+  if (stagedFactsOf(current)?.stage === 'AUTHORIZATION' && upgrade) {
     if (!firstUse) fail('CIRCLE_PERMIT_MISMATCH');
     if (!upgrade.consentedAt) {
       if (!await firstUse!.consent({ chainId: upgrade.chainId, delegate: upgrade.delegate })) fail('CIRCLE_UPGRADE_DECLINED');
@@ -384,17 +399,23 @@ export async function signCirclePaidGroup(address: string, prepared: Readonly<Re
 /**
  * The owner revokes a signed operation of a Circle-paid group exactly as an owner-paid one, on the EntryPoint its account uses (v0.7 or v0.8).
  */
-export const entryPointOfGroup = (gasPayment: { readonly entryPoint?: string } | null | undefined): string => gasPayment?.entryPoint ?? erc4337.ENTRY_POINT_V0_7;
+export const entryPointOfGroup = (staged: { readonly entryPoint?: string } | null | undefined): string => staged?.entryPoint ?? erc4337.ENTRY_POINT_V0_7;
 /**
  * The owner signs every transaction of a Solana group in one wallet request. FloFi Wallet signs one transaction per request, so it is only ever handed
- * a group that is one transaction (a Batch Payment), bound to its workflow run `runId` (its server gate compares the exact bytes with the group's).
+ * a group that is one transaction, bound to its workflow run `runId` (its server gate compares the exact bytes with the group's): a Batch Payment, or
+ * (BUILD-FLOFI-WALLET-PARITY-MASTER-002 P04, `step`) one transfer or swap of the run.
  */
-export async function signSolanaGroup(address: string, unsignedTransactions: readonly string[], runId?: string, solanaWallet: string | null = walletPreference().solana): Promise<string[]> {
+export async function signSolanaGroup(address: string, unsignedTransactions: readonly string[], runId?: string, solanaWallet: string | null = walletPreference().solana, step = false): Promise<string[]> {
   const chosen = solanaWallet ?? fail('SOLANA_WALLET_SESSION_REQUIRED');
   const session = await connectSolanaWallet(chosen, 'solana:mainnet', 'USER_FUNDED');
   if (session.account.address !== address) fail('SOLANA_WALLET_SESSION_REQUIRED');
-  bindFloFiSigning(session.wallet, runId ? solanaBatchSigningContext(runId) : null);
-  return signAllWithSolanaWallet(session, unsignedTransactions, 'USER_FUNDED');
+  bindFloFiSigning(session.wallet, runId ? step ? solanaStepSigningContext(runId) : solanaBatchSigningContext(runId) : null);
+  return signAllWithSolanaWallet(session, unsignedTransactions, 'USER_FUNDED').catch(cause => {
+    // FloFi Wallet was already asked for this step's signature once and nothing came back (a cancel, a closed screen): nothing was sent, and the server
+    // prepares it again as soon as that request can no longer land. Said as exactly that, never "simulate again", which this page does not offer.
+    if (step && isFloFiSolanaWalletName(chosen) && cause instanceof Error && cause.message === 'FLOFI_WALLET_SIGNATURE_UNKNOWN') fail('SOLANA_STEP_EARLIER_REQUEST_LIVE');
+    throw cause;
+  });
 }
 
 /**

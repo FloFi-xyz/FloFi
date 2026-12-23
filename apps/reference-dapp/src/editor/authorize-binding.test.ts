@@ -25,6 +25,10 @@ describe('P0: the Editor Authorize is bound to the Review', () => {
     const binding = bindingOf({ owner: OWNER, workflowHash: HASH, groups })!;
     expect(runMatchesBinding({ workflowHash: HASH, groups }, binding)).toBe(true);
     expect(runMatchesBinding({ workflowHash: '0x' + 'cd'.repeat(32), groups }, binding)).toBe(false);
+    // MASTER-002 (P01): reviewed as the address's own batch, planned as the one operation signed when due: the same group. Never one signed upfront, and never the reverse.
+    const own = { ...binding, groups: [{ strategy: 'EVM_WALLET_BATCH', steps: [0, 1] }] } as unknown as typeof binding, planned = (strategy: string, signing: string) => ({ workflowHash: HASH, groups: [{ strategy, signing, steps: [0, 1] as const }] });
+    expect(runMatchesBinding(planned('EVM_USER_OPERATION', 'WHEN_DUE'), own)).toBe(true); expect(runMatchesBinding(planned('EVM_USER_OPERATION', 'UPFRONT'), own)).toBe(false);
+    expect(runMatchesBinding(planned('EVM_WALLET_BATCH', 'WHEN_DUE'), { ...own, groups: [{ strategy: 'EVM_USER_OPERATION', steps: [0, 1] }] } as unknown as typeof binding)).toBe(false);
     expect(runMatchesBinding({ workflowHash: HASH, groups: [{ strategy: 'EVM_OWNER_STEP', steps: [0, 2] }] }, binding)).toBe(false);
     expect(runMatchesBinding({ workflowHash: HASH, groups: [{ strategy: 'EVM_WALLET_BATCH', steps: [0, 1] }, { strategy: 'EVM_WALLET_BATCH', steps: [2, 2] }] }, binding)).toBe(false);
   });

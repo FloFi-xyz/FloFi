@@ -33,7 +33,7 @@ import type { ApprovalPreview } from '../platform/approve';
 import { APPROVAL_SECRET_FORMAT } from '../platform/approval-link-format';
 import { walletDeepLinks } from '../platform/wallet-links';
 import { CIRCLE_REFUSAL } from '../domain/token-fee';
-import { SOLANA_BATCH_FALLBACK, SOLANA_BATCH_REFUSAL } from '../domain/approved-ux';
+import { OWN_BATCH_REFUSAL, SOLANA_BATCH_FALLBACK, SOLANA_BATCH_REFUSAL, SOLANA_STEP_REFUSAL } from '../domain/approved-ux';
 import { floFiWalletMessage } from '../wallet/flofi-signing';
 import type { ClaimedProposal } from '../platform/approvals';
 import { isBitcoinOriginBridgeNode, readBitcoinOriginBridge, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
@@ -74,7 +74,7 @@ const CLAIM_TEXT: Record<string, string> = {
   WORKFLOW_RUN_GROUP_SIGNED: 'Something you already signed for this step is never replaced: end this workflow and start a new one.',
   WORKFLOW_RUN_GROUP_NOT_DUE: 'This group can be authorized only when it becomes due, after the previous group reconciled.',
   USER_FUNDED_PREPARED_EXPIRED: 'This preparation expired. Authorize again to get fresh quotes.',
-  EVM_SMART_ACCOUNT_REQUIRED: 'This group needs your wallet to already be a MetaMask smart account on this network.',
+  EVM_SMART_ACCOUNT_REQUIRED: 'This group needs your address to already be a smart account on this network.',
   WALLET_WRONG_NETWORK: 'Switch your wallet to the network of this group, then try again.',
   WALLET_REQUEST_REJECTED: 'The request was rejected in your wallet. Nothing was signed.',
   WALLET_BATCH_SEND_UNCONFIRMED: 'Your wallet was asked to send this batch, but its answer never arrived, so FloFi cannot tell whether it was sent. Check your wallet\'s activity. FloFi will not ask your wallet for it again; the workflow can be ended once the prepared request expires.',
@@ -122,6 +122,8 @@ const CLAIM_TEXT: Record<string, string> = {
   ...CIRCLE_REFUSAL,
   // KAN-20: a Solana Batch Payment's refusals (its core's families, C.4's earlier request): the Editor's words, one translation each.
   ...SOLANA_BATCH_REFUSAL,
+  ...SOLANA_STEP_REFUSAL,
+  ...OWN_BATCH_REFUSAL,
 };
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; code: string }): T { if (!result.ok) throw new Error(result.code); return result.value; }
 /**

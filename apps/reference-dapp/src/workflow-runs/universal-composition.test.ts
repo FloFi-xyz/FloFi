@@ -416,7 +416,10 @@ describe('P0 universal composition: representative workflows, their groups and t
       expect(p.interactions).toMatchObject({ upfront: 0, whenDue: 3, atLeast: true, single: false });
     }
     // A Solana wallet without multi-transaction signing: one prompt per transaction.
-    const solana = planned([swap('solana', 'SOL', 'USDC', '0.05'), send('solana', 'SOL', '0.01')], FACTS, { ...METAMASK, solana: { wallet: 'FLOFI_WALLET', signMultiple: false, nonceAccounts: 0 } });
-    expect(solana.groups.map(g => [g.strategy, g.interactions, g.downgrades])).toEqual([['SOLANA_OWNER_STEP', 2, ['SOLANA_MULTI_SIGN_UNSUPPORTED']]]);
+    const single = (wallet: 'FLOFI_WALLET' | 'WALLET_STANDARD') => planned([swap('solana', 'SOL', 'USDC', '0.05'), send('solana', 'SOL', '0.01')], FACTS,
+      { ...METAMASK, solana: { wallet, signMultiple: false, nonceAccounts: 0 } }).groups.map(g => [g.strategy, g.interactions, g.downgrades]);
+    expect(single('WALLET_STANDARD')).toEqual([['SOLANA_OWNER_STEP', 2, ['SOLANA_MULTI_SIGN_UNSUPPORTED']]]);
+    // MASTER-002 (P04): FloFi Wallet too, each as a one-transaction group of the run instead of a step of its own flow.
+    expect(single('FLOFI_WALLET')).toEqual([['SOLANA_SIGN_ALL', 1, []], ['SOLANA_SIGN_ALL', 1, []]]);
   });
 });

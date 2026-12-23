@@ -9,6 +9,7 @@ import type { ShellView } from '../components/app-shell';
 import type { DashboardOverview } from '../components/dashboard/dashboard-view';
 import { PositionResults, read as readPositions } from '../components/dashboard/defi-positions';
 import { openAccount } from './account-dialog';
+import { Dropdown } from './settings-select';
 import { formatUsd, useSharedPortfolio, watchPortfolio } from './portfolio-store';
 import { formatObservedAt, formatTokenAmount, holdingKey, partialValuation, portfolioSummary, priceObservedAt, shortAddress, sumUsd, type PortfolioHolding } from '../domain/wallet-portfolio';
 import { positionsWalletKey, type DefiPosition, type PositionScan, type PositionWallet } from '../domain/defi-positions';
@@ -41,26 +42,28 @@ type Language = 'EN' | 'PT';
 type Scans = { readonly wallets: readonly PositionWallet[] | null; readonly selected: PositionWallet | null; readonly scans: readonly PositionScan[] | null; readonly loading: boolean };
 /** The wallets FloFi can scan and the scans of one of them: the existing reads, re-asked when a wallet proof changes or on Refresh. */
 function usePositions(evm: string | null, solana: string | null, chosen: string | null) {
-  const [version, setVersion] = useState(0);
+  const [version, setVersion] = useState({ proof: 0, refresh: 0 });
   useEffect(() => {
-    const changed = () => setVersion(value => value + 1);
+    const changed = () => setVersion(value => ({ ...value, proof: value.proof + 1 }));
     window.addEventListener(WALLET_PROOF_CHANGED, changed);
     const stop = watchPortfolio(settled => { if (settled) changed(); });
     return () => { stop(); window.removeEventListener(WALLET_PROOF_CHANGED, changed); };
   }, []);
   // Wait for connector restoration before starting a scan. Discard both reads on wallet or session changes.
   const { conversationScope } = useProductBootstrap();
-  const key = evm || solana ? JSON.stringify([conversationScope, evm?.toLowerCase(), solana, version]) : null;
-  const [directory, setDirectory] = useState<{ readonly key: string; readonly wallets: readonly PositionWallet[] | null } | null>(null);
+  const scope = evm || solana ? JSON.stringify([conversationScope, evm?.toLowerCase(), solana, version.proof]) : null, key = scope && `${scope}|${version.refresh}`;
+  const [directory, setDirectory] = useState<{ readonly key: string; readonly scope: string; readonly wallets: readonly PositionWallet[] | null } | null>(null);
   useEffect(() => {
-    if (!key) return;
+    if (!scope || !key) return;
     const controller = new AbortController();
     void readPositions<readonly PositionWallet[]>(controller.signal).then(
-      wallets => { if (!controller.signal.aborted) setDirectory({ key, wallets }); },
-      () => { if (!controller.signal.aborted) setDirectory({ key, wallets: null }); });
+      wallets => { if (!controller.signal.aborted) setDirectory({ key, scope, wallets }); },
+      () => { if (!controller.signal.aborted) setDirectory({ key, scope, wallets: null }); });
     return () => controller.abort();
   }, [key]);
-  const wallets = directory?.key === key ? directory.wallets : undefined;
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P09): Refresh reads the wallets again behind the ones shown, so the selector and the button do not leave under the
+  // pointer. Another wallet, session or proof still discards them at once.
+  const wallets = directory?.key === key ? directory.wallets : scope !== null && directory?.scope === scope ? directory.wallets ?? undefined : undefined;
   const selected = wallets?.find(wallet => positionsWalletKey(wallet) === chosen)
     ?? wallets?.find(wallet => wallet.address === evm?.toLowerCase() || wallet.address === solana) ?? (wallets?.length === 1 ? wallets[0]! : null) ?? null;
   const scanKey = selected ? `${key}|${positionsWalletKey(selected)}` : null;
@@ -76,7 +79,7 @@ function usePositions(evm: string | null, solana: string | null, chosen: string 
   }, [scanKey]);
   const current = scanKey && scanned?.key === scanKey ? scanned : null;
   const state: Scans = { wallets: wallets ?? null, selected, scans: current?.scans ?? null, loading: wallets === undefined || Boolean(selected && !current) };
-  return { ...state, unavailable: wallets === null || Boolean(current && current.scans === null), refresh: () => setVersion(value => value + 1) };
+  return { ...state, unavailable: wallets === null || Boolean(current && current.scans === null), refresh: () => setVersion(value => ({ ...value, refresh: value.refresh + 1 })) };
 }
 
 /**
@@ -302,12 +305,13 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
           <div className={styles.sectionHead}>
             <h2 id={positionsId} className={styles.panelTitle}>{tr('DeFi positions')}</h2>
             <div className={styles.headActions}>
-              {(positions.wallets?.length ?? 0) > 1 && <label><span className={styles.srOnly}>{tr('Wallet to scan')}</span>
-                <select className={styles.select} value={positions.selected ? positionsWalletKey(positions.selected) : ''} onChange={event => setChosen(event.target.value)}>
-                  {!positions.selected && <option value="">{tr('Select a wallet')}</option>}
-                  {positions.wallets!.map(item => <option key={positionsWalletKey(item)} value={positionsWalletKey(item)} title={item.address}>{item.namespace === 'solana' ? 'Solana' : 'EVM'} · {shortAddress(item.address)}</option>)}
-                </select></label>}
-              {!positions.loading && (positions.selected || positions.unavailable) && <button type="button" className={styles.outline} onClick={positions.refresh}>{tr(positions.unavailable ? 'Retry' : 'Refresh')}</button>}
+              {/* BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P09): the product's own dropdown. It names itself: inside a `<label>`, picking an option would click it open again. */}
+              {(positions.wallets?.length ?? 0) > 1 && <span className={styles.walletSelect}><Dropdown fill name={tr('Wallet to scan')}
+                value={positions.selected ? positionsWalletKey(positions.selected) : ''} onChange={setChosen}
+                options={[...positions.selected ? [] : [{ value: '', label: tr('Select a wallet') }], ...positions.wallets!.map(item => ({ value: positionsWalletKey(item),
+                  label: `${item.namespace === 'solana' ? 'Solana' : 'EVM'} · ${shortAddress(item.address)}`, title: item.address }))]}/></span>}
+              {/* Kept in place while a chosen wallet is scanned, so the selector does not move under the pointer. */}
+              {(positions.selected || positions.unavailable) && <button type="button" className={styles.outline} disabled={positions.loading} onClick={positions.refresh}>{tr(positions.unavailable ? 'Retry' : 'Refresh')}</button>}
             </div>
           </div>
           {positions.loading ? <p className={styles.state} role="status">{tr(positions.wallets ? 'Scanning DeFi positions…' : 'Checking wallets for DeFi positions…')}</p>

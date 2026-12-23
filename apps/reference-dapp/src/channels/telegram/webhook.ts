@@ -8,7 +8,8 @@
  *         the same update until it gets a 2xx)
  *
  * Normalization (private chats with people only; groups, channels, bots, edits and inline queries are ignored):
- *   message.text           → TEXT; bot commands keep their word (`/start` → "start", `/stop` → "stop", `/help@FloFiBot` → "help")
+ *   message.text           → TEXT; bot commands keep their word (`/start` → "start", `/stop` → "stop", `/help@FloFiBot` → "help"); a Start payload that
+ *                            carries a connection code → "automations <CODE>"
  *   message (other kinds)  → UNSUPPORTED (photo, voice, document, sticker, location…: never interpreted)
  *   callback_query.data    → CHOICE (a tap on one of FloFi's own buttons); its id is acknowledged with answerCallbackQuery
  *   my_chat_member kicked  → PROVIDER_OPT_OUT (the user blocked the bot); other member updates are ignored
@@ -38,12 +39,18 @@ const locale = (from: unknown): { readonly locale?: 'EN' | 'PT' } => {
   const code = plain(from) && typeof from.language_code === 'string' ? /^(pt|en)(?:-|$)/i.exec(from.language_code)?.[1]?.toLowerCase() : undefined;
   return code ? { locale: code === 'pt' ? 'PT' : 'EN' } : {};
 };
+/** BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P11): the Start payload of FloFi's connection link, whatever whitespace a client put around it. */
+const CONNECT = /^\/start(?:@FloFiAppBot)?\s+auto_\s*(\S*)$/i, CODE = /^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/i;
+/** The same code sent as a command of its own (`/automations <CODE>`): the slash is Telegram's habit, never a reason to drop the code. */
+const TYPED = /^\/(?:automations?|notifications?)(?:@FloFiAppBot)?\s+([A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4})$/i;
 function messageContent(message: Record<string, unknown>): InboundContent {
   if (typeof message.text === 'string') {
-    const command = COMMAND.exec(message.text.trim());
-    // Only this exact Start payload enters Channel Core's existing one-time subscription path.
-    const link = /^\/start(?:@FloFiAppBot)? (auto_[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4})$/i.exec(message.text.trim());
-    if (link) return { kind: 'TEXT', text: `automations ${link[1]!.slice(5)}`, telegramStart: true };
+    const written = message.text.trim(), command = COMMAND.exec(written);
+    // Only FloFi's own link payload enters Channel Core's existing one-time subscription path. One that is no code (a client cut it, or added to it)
+    // is still a request to connect: Channel Core says how, instead of the ordinary welcome.
+    const link = CONNECT.exec(written)?.[1] ?? TYPED.exec(written)?.[1];
+    if (link !== undefined && CODE.test(link)) return { kind: 'TEXT', text: `automations ${link}`, telegramStart: true, ...locale(message.from) };
+    if (/^\/start(?:@FloFiAppBot)?\s+auto_/i.test(written)) return { kind: 'TEXT', text: 'start', telegramStart: true, ...locale(message.from) };
     return command ? { kind: 'TEXT', text: command[1]!.toLowerCase(), command: true, ...locale(message.from) } : { kind: 'TEXT', text: message.text.slice(0, 4_096) };
   }
   return { kind: 'UNSUPPORTED', type: UNSUPPORTED_KINDS.find(kind => kind in message) ?? 'unknown' };

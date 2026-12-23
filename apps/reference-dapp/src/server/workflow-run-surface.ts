@@ -18,9 +18,11 @@ import { typedId } from '../platform/ids.ts';
 import type { ApprovalRequesterKind } from '../platform/handoff-store.ts';
 import type { RunDelegationOps, WorkflowRunSurface } from '../platform/workflow-run-approvals.ts';
 import { sequenceFacts } from '../workflow-runs/facts.ts';
+import type { UserFundedFacts } from '../workflow-runs/execution-groups.ts';
 import { createPgWorkflowRunStore } from '../workflow-runs/pg-store.ts';
 import { workflowRunsEnabled } from '../workflow-runs/service.ts';
 import { userFundedRuntime } from '../user-funded/runtime.ts';
+import { collectionBlocker } from '../platform-fee/activation.ts';
 import { createPgHandoffStore } from '../platform/handoff-store.ts';
 import { bitcoinOriginReader } from '../workflow-runs/bitcoin-origin-step.ts';
 import { flowRuntimeKind } from './flow-runtime.ts';
@@ -28,6 +30,15 @@ import { delegationOperation } from './delegation-operation.ts';
 import type { FlowResult } from './cloud-api-client.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
+/**
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P01, P04): whether a step of a run, on any network, is charged FloFi's fee when it goes through its own flow here. It
+ * is not on the embedded or the remote runtime: there a flow recognises an open run's step and never charges it alone (`backend/integrated-fee.ts`: its
+ * workflow decides), so grouping it for FloFi Wallet loses no fee. The local services (development) know no runs and charge every swap and transfer
+ * while collection is on: there the step stays in its own flow. From this server's configuration only, never from the page.
+ */
+export const runStepCollectsFee = (env: Env): boolean => flowRuntimeKind(env) === 'local' && collectionBlocker(env) === null;
+/** The user-funded facts a run is planned with here, for its start and for the Editor's Review alike (both must read the same plan). */
+export const runFacts = (env: Env, facts: UserFundedFacts): UserFundedFacts => runStepCollectsFee(env) ? { ...facts, stepFee: true } : facts;
 const CLOSED: HandoffPolicy = { ok: false, code: 'MCP_HANDOFF_POLICY_INVALID' };
 
 export async function workflowRunSurface(env: Env, host: ApprovalHost, runtime: EngineRuntime,
@@ -38,7 +49,7 @@ export async function workflowRunSurface(env: Env, host: ApprovalHost, runtime: 
   // BUILD-FLOFI-UNIVERSAL-WORKFLOW-002: user-funded execution groups (no signer; the owner's wallets sign and pay).
   const userFunded = userFundedRuntime(env, fetch, host);
   return { store, runtime, delegation: delegation?.store ?? null, now: () => new Date(), log: () => undefined,
-    userFundedFacts: userFunded.facts, userFunded: userFunded.deps,
+    userFundedFacts: runFacts(env, userFunded.facts), userFunded: userFunded.deps,
     // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin step's bound `btcx-` run, read through the signed-in FloFi account's own
     // bitcoin-transfer flow (`bitcoinBridgeStatus`: another account's run is not found). Without an account session the step simply waits.
     bitcoinOrigin: bitcoinOriginReader(createPgHandoffStore(host.db, host.tenantId), async runId => {

@@ -4,13 +4,15 @@
  * its own `baave-` namespace, against the MOCKED loopback reserve. Every owner transaction is "sent" only by the harness wallet stand-in.
  * Evidence is MOCKED here; MAINNET_EXECUTED is reserved for a real owner-signed, reconciled run (PUBLIC_MAINNET provenance).
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createBorrowNode, createRepayNode, createSupplyNode, createWithdrawNode, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
-import { AAVE_V3_BASE as baseAave, AAVE_V3_BASE_SEPOLIA as sepolia, type AaveLendingProfile } from '@defi-workflow-engine/action-registry';
+import { AAVE_V3_ARBITRUM, AAVE_V3_BASE as baseAave, AAVE_V3_ETHEREUM, AAVE_V3_BASE_SEPOLIA as sepolia, type AaveLendingProfile } from '@defi-workflow-engine/action-registry';
+import { assertSupplyReview } from '@defi-workflow-engine/reference-compiler';
 import { validateSupplyRun } from '@defi-workflow-engine/reference-executor';
+import { createSupplyReadRpc } from './supply-rpc';
 import { createSupplyService, type SupplyRecord } from './supply-service';
 // @ts-expect-error The MOCKED loopback harness is plain JavaScript shared with the browser suite.
 import { createSupplyHarness, mockAllowanceSlot, REPAY_OWNER as OWNER } from '../../e2e/supply-harness.mjs';
@@ -48,6 +50,36 @@ async function execute(service: ReturnType<typeof createSupplyService>, model: M
   return run;
 }
 
+describe('BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P05): the tip an Aave Review binds', () => {
+  /** The Review of a Supply on `p` when the network answers `tip` for its suggested priority fee (an error is thrown). */
+  async function reviewed(p: AaveLendingProfile, idPrefix: 'baave' | 'etaave' | 'araave' | 'supply', tip: unknown) {
+    const dir = await mkdtemp(join(tmpdir(), 'build-aave-tip-')), model = createSupplyHarness(p) as Model;
+    Object.assign(model.state, { owner: OWNER, allowanceSlot: mockAllowanceSlot(OWNER, p), balance: 1_000_000_000n });
+    const rpc: Rpc = async (method, params) => { if (method !== 'eth_maxPriorityFeePerGas') return model.rpc(method, params); if (tip instanceof Error) throw tip; return tip; };
+    const service = createSupplyService({ rpc, rpcs: { [p.chain]: rpc }, journalDir: dir, provenance: 'MOCKED', idPrefix, executionEnabled: true });
+    try { return (await service.simulate(supply(p), OWNER)).review; } finally { await rm(dir, { recursive: true, force: true }); }
+  }
+  it.each([['Base', baseAave, 'baave'], ['Ethereum', AAVE_V3_ETHEREUM, 'etaave']] as const)('%s: the network\'s own tip, never above the reviewed ceiling, with the maximum fee unchanged', async (_name, p, prefix) => {
+    const none = await reviewed(p, prefix, new Error('SUPPLY_RPC_RESPONSE_INVALID')), bound = await reviewed(p, prefix, '0x11170');
+    expect([none.priorityFee, bound.priorityFee]).toEqual([undefined, '70000']);
+    expect('priorityFee' in none).toBe(false);
+    expect([bound.gasPrice, bound.gasLimits, bound.manifest.gasBudgets]).toEqual([none.gasPrice, none.gasLimits, none.manifest.gasBudgets]);
+    expect((await reviewed(p, prefix, '0x' + (BigInt(none.gasPrice) * 9n).toString(16))).priorityFee).toBe(none.gasPrice);
+    // Nothing usable was read: the Review binds none instead of refusing the Supply.
+    for (const answer of ['0x0', '0x', null, 7, 'fast']) expect((await reviewed(p, prefix, answer)).priorityFee, String(answer)).toBeUndefined();
+  });
+  it('no tip is read or bound on Arbitrum One, which takes none, nor on a test network', async () => {
+    expect((await reviewed(AAVE_V3_ARBITRUM, 'araave', '0x11170')).priorityFee).toBeUndefined();
+    expect((await reviewed(sepolia, 'supply', '0x11170')).priorityFee).toBeUndefined();
+  });
+  it('the Review\'s commitment covers it: another tip, or its removal, is no longer that Review', async () => {
+    const review = await reviewed(baseAave, 'baave', '0x11170'), at = Date.parse(review.expiresAt) - 60_000, { priorityFee, ...without } = review;
+    expect(priorityFee).toBe('70000');
+    expect(() => assertSupplyReview(review, review.workflow, OWNER, review.state, at)).not.toThrow();
+    for (const changed of [{ ...review, priorityFee: '70001' }, { ...review, priorityFee: '0' }, without])
+      expect(() => assertSupplyReview(changed, review.workflow, OWNER, review.state, at)).toThrow('SUPPLY_AUTHORIZATION_STALE');
+  });
+});
 describe('BUILD-BASE-001 Base mainnet Aave V3 USDC', () => {
   it('supplies, borrows, repays and withdraws USDC in the baave- namespace, each reconciled with MOCKED evidence on chain 8453', async () => fixture(async ({ model, service }) => {
     const supplied = await execute(service, model, supply());
@@ -79,4 +111,18 @@ describe('BUILD-BASE-001 Base mainnet Aave V3 USDC', () => {
     expect(() => validateSupplyRun({ ...run, id: run.id.replace('baave-', 'supply-') })).toThrow('SUPPLY_STORE_CORRUPT');
     expect(() => validateSupplyRun({ ...run, provenance: 'PUBLIC_TESTNET' })).toThrow('SUPPLY_STORE_CORRUPT');
   }));
+});
+
+describe('MASTER-002 (P05): the read client and the suggested tip', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it('may read the network\'s suggested tip, from its own chain only', async () => {
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', async (_url: string, init: { body: string }) => {
+      const { method, id } = JSON.parse(init.body) as { method: string; id: number };
+      asked.push(method);
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id, result: method === 'eth_chainId' ? '0x14a34' : '0x1' }), { status: 200 });
+    });
+    await expect(createSupplyReadRpc(true, sepolia)('eth_maxPriorityFeePerGas', [])).resolves.toBe('0x1');
+    expect(asked).toContain('eth_maxPriorityFeePerGas');
+  });
 });

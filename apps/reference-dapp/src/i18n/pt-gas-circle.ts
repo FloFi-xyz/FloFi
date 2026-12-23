@@ -64,8 +64,8 @@ export const portugueseGasCircle: Readonly<Record<string, string>> = {
     'O que a sua carteira assinaria não correspondia à taxa de rede que a FloFi mostrou, então a carteira não foi acionada. Nada foi enviado.',
   'FloFi Wallet pays network fees in USDC only in a workflow authorized in groups through a FloFi approval link (/approve), after its one-time smart-account upgrade. Here, add ETH on this network to this wallet to pay the network fee. Nothing was sent.':
     'A FloFi Wallet paga taxas de rede em USDC apenas em um fluxo autorizado em grupos por um link de aprovação da FloFi (/approve), depois da atualização única da conta inteligente. Aqui, adicione ETH nesta rede a esta carteira para pagar a taxa de rede. Nada foi enviado.',
-  'Circle declined to take this network fee in USDC just now. Nothing was sent; try again later. ETH on this network can pay it instead, except for a Batch Payment with FloFi Wallet.':
-    'A Circle recusou cobrar esta taxa de rede em USDC agora. Nada foi enviado; tente de novo mais tarde. ETH nesta rede pode pagá-la, exceto em um pagamento em lote com a FloFi Wallet.',
+  'Circle declined to take this network fee in USDC just now. Nothing was sent; try again later. ETH on this network can pay it instead, except for the first Batch Payment of a FloFi Wallet address.':
+    'A Circle recusou cobrar esta taxa de rede em USDC agora. Nada foi enviado; tente de novo mais tarde. ETH nesta rede pode pagá-la, exceto no primeiro pagamento em lote de um endereço da FloFi Wallet.',
   'This wallet does not hold enough USDC for the steps and the network fee. Nothing was sent.':
     'Esta carteira não tem USDC suficiente para as etapas e a taxa de rede. Nada foi enviado.',
   'The network fee of this request could not be bounded, so nothing was sent. Try again.':
@@ -131,8 +131,11 @@ export const portugueseGasCircle: Readonly<Record<string, string>> = {
     'Se escolher Agora não, nada é assinado e nenhum pagamento é enviado. A FloFi nunca divide um pagamento em lote em transferências separadas.',
   'FloFi withdrew the request: nothing of it is sent or used, and no payment is made one by one. Authorize it again when you are ready, or end the workflow.':
     'A FloFi retirou o pedido: nada dele é enviado ou usado, e nenhum pagamento é feito um a um. Autorize de novo quando quiser ou encerre o fluxo.',
-  'One operation signed in FloFi Wallet (all payments or none); its network fee is paid from your USDC through Circle':
-    'Uma operação assinada na FloFi Wallet (todos os pagamentos ou nenhum); a taxa de rede é paga do seu USDC pela Circle',
+  'One operation signed in FloFi Wallet (all payments or none); its network fee is paid from your USDC through Circle, or from your ETH when Circle cannot carry it':
+    'Uma operação assinada na FloFi Wallet (todos os pagamentos ou nenhum); a taxa de rede é paga do seu USDC pela Circle, ou do seu ETH quando a Circle não puder cobrá-la',
+  'The network did not include this request before its time window ended, so its payments did not run and can no longer run. If the network still includes it, it can only cost its network fee.':
+    'A rede não incluiu este pedido antes de o prazo dele acabar, então os pagamentos não foram executados e não podem mais ser. Se a rede ainda o incluir, ele só pode custar a taxa de rede.',
+  'about {0} in network fees, from your ETH (up to {1} at today\'s prices)': 'cerca de {0} em taxas de rede, do seu ETH (até {1} nos preços de agora)',
   'This address already uses another smart-account contract on this network, which FloFi Wallet cannot use for a Batch Payment. Nothing was signed or sent.':
     'Este endereço já usa outro contrato de conta inteligente nesta rede, que a FloFi Wallet não pode usar em um pagamento em lote. Nada foi assinado nem enviado.',
   'Circle does not support this smart account on this network, so FloFi Wallet cannot send this Batch Payment here. Nothing was signed or sent.':

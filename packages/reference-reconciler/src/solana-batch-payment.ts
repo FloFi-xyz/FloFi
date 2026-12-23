@@ -12,7 +12,7 @@
  * Malformed RPC data (not an object, wrong encodings, unsafe numbers) throws `SOLANA_RPC_INVALID`: an RPC problem is not a chain fact.
  */
 import { SOLANA_BATCH_PAYMENT } from '@defi-workflow-engine/action-registry';
-import { base58Encode, fromBase64, parseMessageV0, parseTransaction, solanaRpcU64, verifyEd25519, verifySignedSolanaBatchPayment, verifySolanaWalletGuard, type MessageV0,
+import { base58Encode, fromBase64, parseMessageV0, parseTransaction, solanaRpcU64, toBase64, verifyEd25519, verifySignedSolanaBatchPayment, verifySolanaWalletGuard, type MessageV0,
   type SolanaBatchPaymentReview, type SolanaRpc, type SolanaWalletGuard } from '@defi-workflow-engine/reference-compiler';
 import { KORA_RECOVERY_FETCHES, KORA_RECOVERY_MAX_FETCHES, KORA_RECOVERY_PAGE, KORA_RECOVERY_PAGES } from './kora.js';
 
@@ -158,7 +158,18 @@ export function reconcileSolanaBatchTransaction(expected: SolanaBatchExpected, s
  */
 export type LandedSolanaBatchPreparation = { readonly state: 'FOUND'; readonly signature: string; readonly failed: boolean } | { readonly state: 'ABSENT' }
   | { readonly state: 'UNKNOWN' } | { readonly state: 'INCOMPLETE' };
-export type LandedSolanaBatchQuery = { readonly owner: string; readonly message: string; readonly sinceSlot: number; readonly lastValidBlockHeight: number };
+export type LandedSolanaBatchQuery = { readonly owner: string; readonly message: string; readonly sinceSlot: number; readonly lastValidBlockHeight: number;
+  /**
+   * BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P04): only the exact prepared message counts, whoever signs it first (one FloFi Wallet step: that wallet adds no
+   * guard instruction, and Pimlico's Kora fee payer signs before the owner, so the transaction's signature is not the owner's).
+   */
+  readonly exact?: true };
+/** The signature of a landed transaction whose message is exactly `message` (the chain verified every signature when it accepted it). */
+function landedExactly(wire: string, message: string): { readonly signature: string } {
+  const landed = parseTransaction(fromBase64(wire, 2048));
+  if (toBase64(landed.message) !== message) throw new Error('SOLANA_MESSAGE_CHANGED');
+  return { signature: base58Encode(landed.signatures[0]!) };
+}
 type HistoryEntry = { readonly signature: string; readonly slot: number };
 const SIGNATURE = /^[1-9A-HJ-NP-Za-km-z]{64,88}$/;
 const plain = (v: unknown): Record<string, unknown> | null => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null;
@@ -215,8 +226,8 @@ export async function findLandedSolanaBatchPreparation(rpc: SolanaRpc, query: La
       const tx = plain(value), meta = plain(tx?.meta), wire = tx && Array.isArray(tx.transaction) && tx.transaction[1] === 'base64' ? tx.transaction[0] : null;
       // A listed confirmed signature the RPC cannot return, or returns malformed, decides nothing.
       if (!tx || !meta || !('err' in meta) || typeof wire !== 'string') return { state: 'UNKNOWN' };
-      let signed: ReturnType<typeof verifySignedSolanaBatchPayment>;
-      try { signed = verifySignedSolanaBatchPayment({ message, owner }, wire); } catch { continue; }
+      let signed: { readonly signature: string };
+      try { signed = query.exact ? landedExactly(wire, message) : verifySignedSolanaBatchPayment({ message, owner }, wire); } catch { continue; }
       if (signed.signature !== entry.signature) return { state: 'UNKNOWN' };
       if (meta.err === null) return { state: 'FOUND', signature: entry.signature, failed: false };
       failedCopy ??= entry.signature;

@@ -27,8 +27,8 @@
 import { composeWorkflowBound, type WorkflowComposition } from '../engine/strategy-engine';
 import { boundStrategy } from '../engine/workflow-bindings';
 import { assetKey } from '../delegation/steps.ts';
-import { advanceSolanaSubmission, checkUserOperation, earlierSolanaBatchRequestOutcome, isSolanaBatchPrepared, koraGroupProgress, koraGroupSubmission, reconcileEvmGroup,
-  reconcileSolanaGroup, relayUserOperation, settleExpiredSolanaBatch, solanaBatchAuthorizationRefusal, solanaSendBudget, solanaSubmission, type Prepared, type Reconciled,
+import { advanceSolanaSubmission, checkUserOperation, earlierSolanaBatchRequestOutcome, earlierSolanaRequestCode, koraGroupProgress, koraGroupSubmission, reconcileEvmGroup,
+  reconcileSolanaGroup, relayUserOperation, settleExpiredSolanaBatch, settlesEarlierSolanaRequest, solanaBatchAuthorizationRefusal, solanaSendBudget, solanaSubmission, type Prepared, type Reconciled,
   type SolanaBatchLeg, type SolanaBatchSettlement, type UserFundedDeps, preparedPlatformFee } from '../user-funded/groups.ts';
 import type { EvmGroupCalls } from '../user-funded/evm-calls.ts';
 import { bridgeOf, bridgeProgressOf, observeBridgeDelivery, type BridgeDelivery } from '../user-funded/bridge-delivery.ts';
@@ -139,16 +139,15 @@ export async function userFundedPass(deps: UserFundedPassDeps, run: RunRecord): 
   // may have signed it and broadcast it outside FloFi. Until the chain decides, it stays PREPARED (never offered again: its answer is refused after
   // `validUntil`) and the run is never failed or planned again; once its blockhash provably expired, the owner's history decides. A copy that landed,
   // or a window no scan can cover, stops the group and HALTS the run (the owner checks the wallet's activity and ends it): never prepared twice.
-  if (g.state === 'PREPARED' && isSolanaBatchPrepared(g.prepared) && (g.validUntil !== null && g.validUntil <= now || run.expiresAt <= now)) {
+  // MASTER-002 (P04): the same for a step FloFi Wallet signs as its own group.
+  if (g.state === 'PREPARED' && settlesEarlierSolanaRequest(g.prepared) && (g.validUntil !== null && g.validUntil <= now || run.expiresAt <= now)) {
     const settlement: SolanaBatchSettlement = deps.userFunded ? await settleExpiredSolanaBatch(deps.userFunded, g.prepared!) : { outcome: 'UNKNOWN' };
     const outcome = settlement.outcome;
     deps.log('workflow_run.solana_batch_earlier_request', { run: run.runId, group: g.groupIndex, outcome });
-    if (outcome === 'LIVE') return settled(run, SOLANA_BATCH_SETTLE_RETRY_MS, false, 'SOLANA_BATCH_PAYMENT_EARLIER_REQUEST_LIVE');
-    if (outcome === 'UNKNOWN') return settled(run, SOLANA_BATCH_SETTLE_RETRY_MS, false, 'BATCH_PAYMENT_EARLIER_REQUEST_UNPROVEN');
+    if (outcome === 'LIVE' || outcome === 'UNKNOWN') return settled(run, SOLANA_BATCH_SETTLE_RETRY_MS, false, earlierSolanaRequestCode(g.prepared, outcome));
     // The group keeps what the chain proved (the landed copy's signature) in its outcome: evidence of funds that moved, never a reconciliation.
     if (settlement.outcome === 'LANDED' || settlement.outcome === 'UNPROVABLE')
-      return block(settlement.outcome === 'LANDED' ? 'BATCH_PAYMENT_EARLIER_REQUEST_LANDED' : 'BATCH_PAYMENT_EARLIER_REQUEST_UNPROVABLE',
-        { halt: true, outcome: earlierSolanaBatchRequestOutcome(settlement) });
+      return block(earlierSolanaRequestCode(g.prepared, settlement.outcome), { halt: true, outcome: earlierSolanaBatchRequestOutcome(settlement) });
     // ABSENT: provably never paid — expired (or blocked at the run's expiry) exactly as any other preparation below.
   }
   // At the run's expiry a group nobody signed yet is blocked — never one the owner's wallet may still be confirming: a wallet batch inside its
@@ -171,7 +170,7 @@ export async function userFundedPass(deps: UserFundedPassDeps, run: RunRecord): 
         }
         // KAN-20 (C.4): a Solana Batch Payment preparation is expired only from exactly the row version read before its chain proof (which takes RPC
         // calls): one prepared again meanwhile (P2, possibly open in the owner's wallet) is never expired by this stale pass, which looks again at once.
-        const batchVersion = isSolanaBatchPrepared(g.prepared) ? g.version : null;
+        const batchVersion = settlesEarlierSolanaRequest(g.prepared) ? g.version : null;
         const expired = await deps.store.groupTransition(run.runId, g.groupIndex, ['PREPARED'], 'EXPIRED', { code: 'USER_FUNDED_PREPARED_EXPIRED' }, 'GROUP_STATE', batchVersion);
         if (expired) await deps.store.groupTransition(run.runId, g.groupIndex, ['EXPIRED'], 'PLANNED', { prepared: null, validUntil: null, code: null }, 'GROUP_STATE',
           batchVersion === null ? null : expired.version);
@@ -179,7 +178,7 @@ export async function userFundedPass(deps: UserFundedPassDeps, run: RunRecord): 
       }
       // An expired run waiting on a wallet batch is looked at again as soon as that batch's validity has passed. KAN-20: a Solana Batch Payment
       // preparation right after its validity, so its chain proof runs while the owner's history in its window is still short.
-      if (isSolanaBatchPrepared(g.prepared) && g.validUntil)
+      if (settlesEarlierSolanaRequest(g.prepared) && g.validUntil)
         return settled(run, Math.min(OWNER_WAIT_MS, Math.max(1_000, g.validUntil.getTime() - now.getTime() + 1_000)), false, 'OWNER_SIGNS_GROUP');
       return settled(run, run.expiresAt <= now && g.validUntil ? Math.max(1_000, Math.min(OWNER_WAIT_MS, g.validUntil.getTime() + WALLET_BATCH_SETTLE_MS - now.getTime())) : OWNER_WAIT_MS,
         false, 'OWNER_SIGNS_GROUP');
@@ -385,6 +384,8 @@ async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Group
     approvals: r.group.calls.filter(c => c.kind === 'ERC20_APPROVE').length } } : {};
   const groupOutcome = { status: r.status, transactions: [...r.transactions, ...bridge ? extra(bridge.step) : []], gasPaid: r.gasPaid, steps: facts, observedAt, ...preparedFrom,
     ...delivery?.progress ? { bridge: delivery.progress } : {},
+    // MASTER-002 (P01): what FloFi sent and the chain proves never ran stays named, apart from the transactions that did.
+    ...r.status === 'FAILED' && r.notExecuted?.length ? { notExecuted: r.notExecuted } : {},
     // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the batch's platform fee legs as its own reconciliation proved them (the only proof of collection).
     ...r.status === 'RECONCILED' && 'platformFee' in r && r.platformFee ? { platformFee: r.platformFee } : {} };
   // Executed steps FloFi cannot record any more (their strategy no longer composes): the run needs attention, never advances past them.

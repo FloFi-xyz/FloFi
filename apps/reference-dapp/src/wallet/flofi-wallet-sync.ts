@@ -10,7 +10,7 @@
  * sessions see a disconnect, so a Review bound to it is retired too. Inside a frame (an embedding chat or MCP host) FloFi Wallet is not
  * offered: its window could not keep a link to this page or its own storage there, so it fails closed instead.
  */
-import { floFiEvmBroadcast, floFiEvmFees, floFiEvmPendingNonce, floFiWalletHandoff, floFiWalletInfo, type FloFiWalletInfo } from '../app/flofi-wallet-action';
+import { floFiEvmAtomic, floFiEvmBatchReceipt, floFiEvmBroadcast, floFiEvmFees, floFiEvmPendingNonce, floFiWalletHandoff, floFiWalletInfo, type FloFiWalletInfo } from '../app/flofi-wallet-action';
 import { configureFloFiWallet, markFloFiAccount } from './flofi-wallet-channel';
 import { requestThroughPrivy } from './flofi-privy-signer';
 import { createFloFiEvmProvider, retireFloFiEvmProvider, type FloFiEvmDeps, type FloFiEvmProvider } from './flofi-evm-provider';
@@ -24,7 +24,8 @@ const solana = new Map<string, { readonly wallet: FloFiSolanaWallet; readonly un
 const MIN_INTERVAL_MS = 15_000;
 let inflight: Promise<void> | null = null, last = 0;
 const short = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)}`;
-const evmDeps: FloFiEvmDeps = { request: requestThroughPrivy, pendingNonce: floFiEvmPendingNonce, fees: floFiEvmFees, broadcast: floFiEvmBroadcast,
+const evmDeps: FloFiEvmDeps = { request: requestThroughPrivy, pendingNonce: floFiEvmPendingNonce, fees: floFiEvmFees, broadcast: floFiEvmBroadcast, atomic: floFiEvmAtomic,
+  receipt: floFiEvmBatchReceipt,
   connected: markFloFiAccount };
 const framed = () => { try { return window.top !== window.self; } catch { return true; } };
 

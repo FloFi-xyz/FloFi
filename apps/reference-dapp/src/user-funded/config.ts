@@ -9,7 +9,8 @@
  *   FLOFI_USER_FUNDED_CHAINS      comma-separated public mainnets opted in (CAIP-2: eip155:1, eip155:8453, eip155:42161, eip155:4663,
  *                                 solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp). Unset: every group stays USER_FUNDED_CHAIN_DISABLED (confirm each step).
  *   FLOFI_BUNDLER_RPC_<chainId>   per EVM chain ERC-4337 v0.7 bundler JSON-RPC (https). A chain without one offers no pre-signed user
- *                                 operations (delayed EVM steps then ask the owner's wallet when they are due); wallet batches need none.
+ *                                 operations (delayed EVM steps then ask the owner's wallet when they are due); wallet batches need none. One that
+ *                                 also serves EntryPoint v0.8 carries Circle's operations and a FloFi Wallet address's first Batch Payment in ETH.
  *   FLOFI_USER_FUNDED_RPC_<id>    per EVM chain read JSON-RPC (https) for account code, EntryPoint nonces, receipts and balances; falls back
  *                                 to FLOFI_DELEGATION_RPC_<id> when unset. After the primary, EVM reads share the bridge's existing
  *                                 GRYLOO_<NETWORK>_FALLBACK_RPC_URLS and GRYLOO_ALCHEMY_API_KEY paths. Solana reads are unchanged.

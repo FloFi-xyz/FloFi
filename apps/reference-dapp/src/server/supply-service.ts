@@ -2,7 +2,7 @@
 import { randomBytes } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { validateAuthoringWorkflow, createBaseSepoliaReviewContext } from '@defi-workflow-engine/reference-linter';
-import { discoverAaveReserves, type AaveMarketCatalog, simulateSupply, assertSupplyReview, readSupplyState, readBorrowState, readWithdrawState, readSupplyLatestNonce, lendingProfile, rpcHash, supplyHex, supplyHash, AAVE_V3_BASE_SEPOLIA, type SupplyRpc, type SupplyReview } from '@defi-workflow-engine/reference-compiler';
+import { discoverAaveReserves, type AaveMarketCatalog, simulateSupply, SUPPLY_FEE_POLICY, assertSupplyReview, readSupplyState, readBorrowState, readWithdrawState, readSupplyLatestNonce, lendingProfile, rpcHash, supplyHex, supplyHash, AAVE_V3_BASE_SEPOLIA, type SupplyRpc, type SupplyReview } from '@defi-workflow-engine/reference-compiler';
 import { createSupplyRun, prepareSupplyAttempt, supplyTransition, discoverSupplyTransaction, validateSupplyRun, createFileExecutionStorage,
   reserveEconomicIntentIn, logMissing, utf8, SUPPLY_RUN_ID, type ExecutionStorage, type SupplyRun, type SupplyAttempt } from '@defi-workflow-engine/reference-executor';
 import { aaveEnvironment, AAVE_V3_MARKETS } from '@defi-workflow-engine/action-registry';
@@ -51,7 +51,9 @@ export function createSupplyService(input:{rpc:SupplyRpc;rpcs?:Readonly<Partial<
   const readState=(review:SupplyReview,account:string)=>(review.withdraw?readWithdrawState:review.borrow||review.repay||'ownerBeneficiary' in profileOf(review)?readBorrowState:readSupplyState)(rpcOf(review),profileOf(review),account,review.beneficiary);
   const simulate=(workflow:SemanticWorkflow,account:string,rpc:SupplyRpc)=>{
     const chain=workflow.nodes.find(n=>['supply','borrow','repay','withdraw'].includes(n.actionType))?.chainId;
-    return simulateSupply(workflow,account,rpc,Date.now(),chain==='eip155:42161'?{gasLimit:nitroGasLimit,maxFeePerGas:nitroMaxFeePerGas}:undefined);
+    return simulateSupply(workflow,account,rpc,Date.now(),chain==='eip155:42161'?{gasLimit:nitroGasLimit,maxFeePerGas:nitroMaxFeePerGas}
+      // BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P05): Base and Ethereum take a tip, and FloFi Wallet signs EIP-1559 there: its Review binds the network's own.
+      :chain==='eip155:8453'||chain==='eip155:1'?{...SUPPLY_FEE_POLICY,reviewPriorityFee:true}:undefined);
   };
   const feePreflight=async(review:SupplyReview,index:number,state:SupplyReview['state'])=>{
     const tx=review.transactions[index]!,rpc=rpcOf(review);

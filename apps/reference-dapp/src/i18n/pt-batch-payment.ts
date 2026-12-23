@@ -11,7 +11,7 @@ export const portugueseBatchPayment: Readonly<Record<string, string>> = {
   '{0} recipients': '{0} destinatários',
   'Total: enter every amount': 'Total: informe todos os valores',
   'Total: {0} {1}': 'Total: {0} {1}',
-  'All payments run together in one wallet approval, or none of them run.': 'Todos os pagamentos são executados juntos em uma única aprovação na carteira, ou nenhum é executado.',
+  'All payments run together, or none of them run.': 'Todos os pagamentos são executados juntos, ou nenhum é executado.',
   'Apply batch payment': 'Aplicar pagamento em lote',
   'Apply changes': 'Aplicar alterações',
   'Wallet batch': 'Lote na carteira',

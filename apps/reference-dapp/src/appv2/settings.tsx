@@ -383,7 +383,8 @@ function Notifications({ page }: { page: ShellView['page'] }) {
       <Row label={tr('In FloFi')} hint={tr('Always on: what an automation prepares waits for you in the app.')}><span className={styles.tag} data-tone="success"><i aria-hidden="true"/>{tr('Active')}</span></Row>
       {page('automations', { notifications: view => <>
         <Row label="Telegram" hint={view.state === 'unavailable' ? tr('Not available on this deployment yet') : view.state === 'wallet' ? tr('No wallet connected.') : undefined}>
-          {view.state === 'linked' ? <button type="button" className={styles.pill} disabled={view.busy} onClick={view.disconnect}>{tr('Disconnect Telegram')}</button>
+          {/* P11: a chat linked to the account is ended here also while the wallet shown is not one of the account's. */}
+          {view.state === 'linked' || view.state === 'elsewhere' ? <button type="button" className={styles.pill} disabled={view.busy} onClick={view.disconnect}>{tr('Disconnect Telegram')}</button>
             : view.state === 'unavailable' ? null
             : <button type="button" className={styles.pill} disabled={view.busy || view.state !== 'unlinked'} aria-busy={view.state === 'loading' && !view.detail || undefined} onClick={view.connect}>{tr('Connect Telegram')}</button>}</Row>
         {view.detail && <div className={`app-shell ${styles.embedded}`}>{view.detail}</div>}</> })}

@@ -64,6 +64,8 @@ export interface ChannelStore {
   readonly completeTurn: (conversationId: string, token: string, commit: TurnCommit, now: Date) => Promise<readonly string[]>;
   /** Releases the lease only when no event is pending; false means more work arrived and the holder keeps going. */
   readonly release: (conversationId: string, token: string, now: Date) => Promise<boolean>;
+  /** Ends this holder's lease after its turn failed, with work still pending; a lease another holder took since is untouched. */
+  readonly abandon: (conversationId: string, token: string) => Promise<void>;
   /**
    * Due outbound messages of a conversation (PENDING and due), now marked SENDING, oldest first, limited to `kinds` (an approval
    * message is only ever sent by the turn that holds its link in memory; elsewhere it is withdrawn).

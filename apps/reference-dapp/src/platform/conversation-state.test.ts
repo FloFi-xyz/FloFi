@@ -99,6 +99,9 @@ describe('BUILD-FLOFI-UNIVERSAL-CHANNELS-001 conversational lifecycle', () => {
       const s = workflowRunState({ state, nextAction: 'NONE', halted: state === 'HALTED' ? 'STOPPED' : null, resumable: false,
         groups: [{ state: 'SKIPPED', steps: [0, 1], code: 'WALLET_BATCH_OUTCOME_UNKNOWN' }] });
       expect(s, state).toMatchObject({ state: 'NEEDS_ATTENTION', reason: 'BATCH_OUTCOME_UNKNOWN', final: false, completed: false });
+      // MASTER-002 (P04): the same for a Solana request known only by the group's own record, once End rewrote its codes. Never "make a new request".
+      expect(workflowRunState({ state, nextAction: 'NONE', halted: state === 'HALTED' ? 'NOTHING_SENT' : null, resumable: false,
+        groups: [{ state: 'SKIPPED', steps: [0, 0], code: 'WORKFLOW_RUN_CANCELLED', mayHaveExecuted: true }] }), state).toMatchObject({ state: 'NEEDS_ATTENTION', final: false });
     }
     expect(workflowRunState({ state: 'CANCELLED', nextAction: 'NONE', halted: null, resumable: false, steps: [{ state: 'SKIPPED', code: 'WALLET_BATCH_OUTCOME_UNKNOWN' }] }).state)
       .toBe('NEEDS_ATTENTION');
@@ -221,6 +224,12 @@ describe('BUILD-FLOFI-UNIVERSAL-CHANNELS-001 conversational lifecycle', () => {
       // WS02 C.4: the earlier preparation of a Solana batch is settled from the chain before the wallet is asked again.
       SOLANA_BATCH_PAYMENT_EARLIER_REQUEST_LIVE: [/^Nothing was sent\. The request FloFi prepared earlier for this Batch Payment can still land on Solana for a short time; FloFi asks your wallet again only once it can no longer land\. Try again in a minute\.$/,
         /^Nada foi enviado\. O pedido que o FloFi preparou antes para este Pagamento em lote ainda pode ser executado na Solana por pouco tempo; .*Tente de novo em um minuto\.$/],
+      // MASTER-002 (P04): the same settlement of one Solana step FloFi Wallet signs by itself.
+      SOLANA_STEP_EARLIER_REQUEST_LIVE: [/^Nothing was sent\. The request FloFi prepared earlier for this step can still land on Solana for a short time.*Try again in a minute\.$/,
+        /^Nada foi enviado\. O pedido que o FloFi preparou antes para esta etapa.*Tente de novo em um minuto\.$/],
+      SOLANA_STEP_EARLIER_REQUEST_UNPROVEN: [/^FloFi cannot check yet whether the earlier request of this step ran/, /^O FloFi ainda não consegue verificar se o pedido anterior desta etapa/],
+      SOLANA_STEP_EARLIER_REQUEST_LANDED: [/^A transaction you signed earlier for this step ran on Solana outside FloFi/, /^Uma transação que você assinou antes para esta etapa foi executada na Solana fora do FloFi/],
+      SOLANA_STEP_EARLIER_REQUEST_UNPROVABLE: [/^FloFi cannot prove from the chain that the earlier request of this step never ran/, /^O FloFi não consegue provar pela rede que o pedido anterior desta etapa/],
       BATCH_PAYMENT_EARLIER_REQUEST_LANDED: [/^A transaction you signed earlier for this Batch Payment landed on Solana outside FloFi, so FloFi will not ask your wallet again \(that would pay every recipient twice\)\. Check your wallet.s activity, then end the run\.$/,
         /^Uma transação que você assinou antes para este Pagamento em lote foi executada na Solana fora do FloFi.*\(isso pagaria cada destinatário duas vezes\)/],
     };

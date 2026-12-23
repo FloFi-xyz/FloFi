@@ -13,7 +13,7 @@ type Session = { readonly account: string } | null;
 const f = vi.hoisted(() => ({ account: [] as { ecosystem: 'evm' | 'solana'; address: string }[], evm: vi.fn(), solana: vi.fn(), gate: vi.fn() }));
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 vi.mock('../app/flofi-wallet-action', () => ({ floFiWalletInfo: async () => ({ ok: true, value: { walletOrigin: null, wallets: f.account } }), floFiWalletHandoff: f.gate, floFiEvmPendingNonce: f.gate,
-  floFiEvmFees: f.gate, floFiEvmBroadcast: f.gate, floFiSigningGate: f.gate, floFiMessageGate: f.gate }));
+  floFiEvmFees: f.gate, floFiEvmBroadcast: f.gate, floFiEvmAtomic: f.gate, floFiEvmBatchReceipt: f.gate, floFiSigningGate: f.gate, floFiMessageGate: f.gate }));
 vi.mock('../app/wallet-session-action', () => ({ walletSessionStatus: f.evm, solanaSessionStatus: f.solana }));
 vi.mock('../components/wallet-selector', () => ({ useWalletSelector: () => ({ open: false, choose: async () => null }) }));
 vi.mock('./workflow-store', () => ({ useWorkflow: () => ({ runtimeWorkflow: { workflowId: 'w', revision: 1, nodes: [], edges: [] } }) }));
