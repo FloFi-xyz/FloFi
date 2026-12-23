@@ -20,8 +20,9 @@ import { networkIdentity } from './network-registry.ts';
 import { centsText, signedCents } from './portfolio-intelligence.ts';
 import { PORTFOLIO_EVM_NETWORKS, STABLECOINS, type PortfolioAskKind, type PortfolioNetwork, type PortfolioScopeAsk } from './portfolio-intent.ts';
 import { buildPortfolioSnapshot, countedAs, markedRow, type PortfolioSnapshot, type SnapshotProtocolCoverage, type SnapshotProtocolRead, type SnapshotRow, type WebPortfolioResult } from './portfolio-snapshot.ts';
-import { moneyText, netWithheld, networkName, riskText, rowsPart, rowsTotal, snapshotGaps, snapshotGroups, snapshotLimits, snapshotParts, UNPRICED_TEXT, walletFigures, type Said } from './portfolio-snapshot-text.ts';
-import { formatAllocationShare, formatObservedAt, formatTokenAmount, shortAddress } from './wallet-portfolio.ts';
+import { moneyText, networkName, riskText, rowsPart, rowsTotal, SNAPSHOT_TEXT, snapshotGaps, snapshotGroups, networksOff, snapshotParts, UNPRICED_TEXT, walletFigures, type Said } from './portfolio-snapshot-text.ts';
+import { ratePercent } from './yield-text.ts';
+import { formatAllocationShare, formatTokenAmount, shortAddress } from './wallet-portfolio.ts';
 
 type Language = 'EN' | 'PT';
 /** One read of the person's portfolio, as a surface hands it over: the snapshot, and what the surface knows is not in it. */
@@ -48,9 +49,25 @@ const PRIVATE_SENTENCES = ['Read only: nothing was proposed, signed or sent.', '
   'Refer to a holding by its number ("research the 2nd"), or ask about another period ("and over 30 days?").'] as const;
 const PRIVATE_MARKS: readonly string[] = [...new Set((['EN', 'PT'] as const).flatMap(language => PRIVATE_SENTENCES.map(key =>
   translate(language, key).split(/\{\d\}/).toSorted((a, b) => b.length - a.length)[0]!.trim())))];
+/**
+ * How a report of this build opens. It carries no fixed sentence to be known by (the owner's decision of 2026-12-23: a report shows figures, not notes about itself), so its first line
+ * is: every form the renderers below give a title. A form that starts with what the person has or owes counts only with an amount there, so "You have two options" is not one.
+ */
+const REPORT_OPENINGS = ['You have {0}{1}', 'You have at least {0}{1}', 'You owe {0}{1}', 'You owe at least {0}{1}', 'You have no {0}{1}', 'No {0} was found in what could be read{1}', 'No {0} is in your wallets{1}', 'No {0} is counted in your portfolio{1}',
+  'No total can be shown{0}', 'Nothing was found{0}', 'Nothing was found in what could be read{0}', 'You have no debt in the protocols FloFi reads{0}', 'No debt was found in what could be read{0}', 'Your debt has no value to show{0}',
+  'You have no positions in the protocols FloFi reads{0}', 'No position was found in what could be read{0}', 'Your DeFi positions{0}', 'None of your positions has a rate FloFi can read now{0}', 'No rate was found in what could be read{0}',
+  'Highest rate among your positions now: {0} on {1}{2}', 'Highest rate among the positions that could be read: {0} on {1}{2}', 'What is in your wallets has no value to show{0}', 'Available in your wallets: {0}{1}', 'Your tokens{0}',
+  'No tokens were found in your wallets{0}', 'No tokens were found in what could be read{0}', 'Without a price{0}', 'Every balance that was read has a price{0}', 'Fees and rewards to collect{0}', 'No fees or rewards to collect were found{0}',
+  'No fees or rewards were found in what could be read{0}', '{0} in each wallet{1}', 'One wallet was read{0}', '{0} wallets were read{1}', 'FloFi knows no other wallet of yours: every wallet connected here or in your account was already counted.'] as const;
+/** "$7,162.00", "US$ 7.162,00", "at least 100 USDC": money, or a quantity with a token's symbol. */
+const AMOUNT = String.raw`\S{0,8} ?\S{0,8} ?(?:(?:US)?\$ ?[\d.,]+|[\d.,]+ \S*[A-Z]\S*)`;
+const OPENING = new RegExp(`^(?:${[...new Set((['EN', 'PT'] as const).flatMap(language => REPORT_OPENINGS.map(key => translate(language, key).split(/(\{\d\})/).map(part =>
+  part === '{0}' && /^You (have|owe)( at least)? \{0\}/.test(key) ? AMOUNT : part === '{0}' && key.startsWith('You have no {0}') ? String.raw`\S*[A-Z]\S*` : /^\{\d\}$/.test(part) ? '.*' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join(''))))].join('|')})$`);
 const plainOf = (text: string) => text.replace(/\\([\\`*_[\]~|()#>!+.-])/g, '$1');
 /** Whether a stored FloFi message is a report of the person's own funds. Errs towards yes: a message taken for one is only not repeated to a model. */
-export const privateReport = (text: string): boolean => { const plain = plainOf(text); return PRIVATE_MARKS.some(mark => plain.includes(mark)); };
+export const privateReport = (text: string): boolean => { const plain = plainOf(text); return PRIVATE_MARKS.some(mark => plain.includes(mark))
+  // Its title, after at most what was asked for and no report does (`UNSERVED`) and a greeting.
+  || plain.split('\n').filter(line => line.trim()).slice(0, 4).some(line => line.length <= 400 && OPENING.test(line.replace(/^#+ /, '').trim())); };
 
 /**
  * What a model may read of a message FloFi showed earlier, when a conversation is read back: the note kept with it (what the live transcript held), or, for a report stored before
@@ -114,27 +131,27 @@ export function portfolioPart(snapshot: PortfolioSnapshot, asked: PortfolioScope
 
 // ── Writing ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** One piece of the answer in both forms. */
-type Piece = { readonly rich: string; readonly plain: string };
+export type Piece = { readonly rich: string; readonly plain: string };
 type Writer = { readonly language: Language; readonly place: PortfolioPlace; readonly t: (text: string, ...values: readonly string[]) => string };
 const escaped = (text: string) => markdownText(text);
-const title = (text: string): Piece => ({ rich: `### ${escaped(text)}`, plain: text });
-const paragraph = (text: string): Piece => ({ rich: escaped(text), plain: text });
-const lines = (items: readonly string[]): Piece[] => items.length ? [{ rich: items.map(item => `- ${escaped(item)}`).join('\n'), plain: items.map(item => `· ${item}`).join('\n') }] : [];
+export const title = (text: string): Piece => ({ rich: `### ${escaped(text)}`, plain: text });
+export const paragraph = (text: string): Piece => ({ rich: escaped(text), plain: text });
+export const lines = (items: readonly string[]): Piece[] => items.length ? [{ rich: items.map(item => `- ${escaped(item)}`).join('\n'), plain: items.map(item => `· ${item}`).join('\n') }] : [];
 /** `spoken`: a row as a line of its own, where the cells alone would not say what each one is. */
 const table = (header: readonly string[], align: readonly ('l' | 'r')[], rows: readonly (readonly string[])[], spoken?: readonly string[]): Piece[] => rows.length ? [{
   rich: [`| ${header.map(escaped).join(' | ')} |`, `|${align.map(side => side === 'r' ? '--:' : ':--').join('|')}|`, ...rows.map(row => `| ${row.map(escaped).join(' | ')} |`)].join('\n'),
   plain: (spoken ?? rows.map(row => row.filter(cell => cell !== '' && cell !== '—').join(' · '))).join('\n') }] : [];
 /** USD to the cent, from the snapshot's exact text. */
-const usd = (w: Writer, value: string | null) => value === null ? w.t('not known') : moneyText(value, w.language);
+const usd = (w: Writer, value: string | null) => value === null ? '—' : moneyText(value, w.language);
 /** A figure that something is missing from says so where it stands, not in a line below it. */
 const atLeast = (w: Writer, whole: boolean, figure: string) => whole ? figure : w.t('at least {0}', figure);
 type Money = { readonly label: string; readonly usd: string | null };
 /** The card a total is shown in: every figure to the cent, and beside the title whether it is whole. */
-function moneyCard(w: Writer, heading: string, whole: boolean, items: readonly Money[], note: string | null): Piece {
+function moneyCard(w: Writer, heading: string, whole: boolean, items: readonly Money[]): Piece {
   const state = w.t(whole ? 'Complete' : 'Partial');
   const card = visualFence({ type: 'card', language: w.language, title: visualLabel(heading, 80) ?? 'FloFi', badge: { tone: whole ? 'complete' : 'partial', text: state },
-    items: items.map((item): VisualFigure => ({ label: item.label, value: item.usd === null ? null : Number(item.usd), format: 'usd', exact: true })), ...note ? { note } : {} });
-  const plain = [...items.map(item => `${item.label}: ${usd(w, item.usd)}`), ...note ? [note] : []].join('\n');
+    items: items.map((item): VisualFigure => ({ label: item.label, value: item.usd === null ? null : Number(item.usd), format: 'usd', exact: true })) });
+  const plain = items.map(item => `${item.label}: ${usd(w, item.usd)}`).join('\n');
   return { rich: card ?? plain.split('\n').map(escaped).join('  \n'), plain };
 }
 type Bar = { readonly label: string; readonly perMille: number; readonly network?: string; readonly symbol?: string; readonly mint?: string };
@@ -144,7 +161,7 @@ function shareBars(w: Writer, heading: string, bars: readonly Bar[]): Piece[] {
   if (bars.length < 2) return [];
   const cut = bars.length > BARS + 1 ? bars.slice(BARS) : [], shown: readonly Bar[] = [...cut.length ? bars.slice(0, BARS) : bars,
     ...cut.length ? [{ label: w.t('{0} others', String(cut.length)), perMille: cut.reduce((sum, bar) => sum + bar.perMille, 0) }] : []];
-  const visual = visualFence({ type: 'bar', language: w.language, title: visualLabel(heading, 80) ?? 'FloFi', format: 'percent', items: shown.map(bar => ({ label: visualLabel(bar.label, 60) ?? '?', value: bar.perMille / 10,
+  const visual = visualFence({ type: 'bar', language: w.language, title: visualLabel(heading, 80) ?? 'FloFi', format: 'percent', whole: true, items: shown.map(bar => ({ label: visualLabel(bar.label, 60) ?? '?', value: bar.perMille / 10,
     ...bar.network ? { network: bar.network } : bar.symbol && visualLabel(bar.symbol, 20) ? { asset: { symbol: visualLabel(bar.symbol, 20)!, ...bar.mint ? { mint: bar.mint } : {} } } : {} })) });
   const plain = `${heading}\n${shown.map(bar => `${bar.label} ${formatAllocationShare(bar.perMille, w.language)}`).join('\n')}`;
   return [{ rich: visual ?? lines(plain.split('\n'))[0]!.rich, plain }];
@@ -163,8 +180,9 @@ const RANGE: Readonly<Record<string, string>> = { IN_RANGE: 'In range', BELOW_RA
 /** "Base · Aave V3 · Deposit", with the wallet when the answer is about more than one. */
 const whereOf = (w: Writer, snapshot: PortfolioSnapshot, row: SnapshotRow, kind = true) => [networkName(row.network), ...row.protocol ? [row.protocol] : [], ...kind ? [w.t(KIND[row.kind] ?? row.kind)] : [],
   ...several(snapshot) ? [walletOf(snapshot, row.wallet)] : []].join(' · ');
-const percent = (value: string, language: Language) => `${new Intl.NumberFormat(language === 'PT' ? 'pt-BR' : 'en', { maximumFractionDigits: 2 }).format(Number(value))}%`;
-const rateOf = (w: Writer, row: SnapshotRow) => row.kind === 'LIQUIDITY' ? row.rangeState ? w.t(RANGE[row.rangeState]!) : '—' : row.apyPercent === null ? w.t('rate not read') : w.t('{0} APY', percent(row.apyPercent, w.language));
+/** What a deposit earns in all, its protocol's own rewards included where they are paid into it: the rate the yield answers show for the same position (`yield-chat-text.ts`), written the same way. */
+const rateValue = (row: SnapshotRow): string | null => row.apyRewardedPercent ?? row.apyPercent;
+const rateOf = (w: Writer, row: SnapshotRow) => row.kind === 'LIQUIDITY' ? row.rangeState ? w.t(RANGE[row.rangeState]!) : '—' : rateValue(row) === null ? w.t('rate not read') : w.t('{0} APY', ratePercent(rateValue(row), w.language)!);
 /** The first `max` rows, and how many more there are with what they add up to. */
 function cut(w: Writer, rows: readonly SnapshotRow[], max: number): { readonly shown: readonly SnapshotRow[]; readonly rest: readonly string[] } {
   if (rows.length <= max) return { shown: rows, rest: [] };
@@ -238,8 +256,7 @@ function haveText(context: Context): string {
 function totalCard(context: Context): Piece {
   const { w, part: { snapshot }, scope, whole } = context, { grossUsd, walletUsd, defiUsd, debtUsd, netUsd } = snapshot.totals, defi = Boolean(scope.protocols?.length);
   return moneyCard(w, `${w.t('Your portfolio')}${scopeText(w, snapshot, scope)}`, whole, [{ label: w.t(whole ? 'Total value' : 'Total value (partial)'), usd: grossUsd }, ...defi ? [] : [{ label: w.t('In your wallets'), usd: walletUsd }],
-    { label: w.t('In DeFi'), usd: defiUsd }, { label: w.t('Debt'), usd: debtUsd }, { label: w.t('Net worth'), usd: netUsd }],
-    w.t(whole ? 'Everything FloFi looks for was read and has a price.' : 'Something is missing from this total. What is missing is listed below.'));
+    { label: w.t('In DeFi'), usd: defiUsd }, { label: w.t('Debt'), usd: debtUsd }, { label: w.t('Net worth'), usd: netUsd }]);
 }
 const networkBars = (w: Writer, snapshot: PortfolioSnapshot) => shareBars(w, w.t('Your assets by network'), snapshot.allocation.byNetwork.map(share => ({ label: share.label, perMille: share.perMille, network: share.key })));
 const assetBars = (w: Writer, snapshot: PortfolioSnapshot) => shareBars(w, w.t('Your assets by token'), snapshot.allocation.byAsset.map(share => {
@@ -255,7 +272,7 @@ function amountIn(w: Writer, rows: readonly SnapshotRow[]): string | null {
 function walletTable({ w, scope }: Context, snapshot: PortfolioSnapshot, shown: readonly number[]): Piece[] {
   const unread = (index: number) => snapshot.coverage.protocols.some(item => item.wallet === index && item.debtUnknown), family = { eip155: 'EVM', solana: 'Solana', bip122: 'Bitcoin' } as const;
   const own = (index: number) => snapshot.rows.filter(row => row.wallet === index && row.kind !== 'DEBT' && countedAs(row) !== null && held(row));
-  const items = walletFigures(snapshot).filter(item => shown.includes(item.index)).map(item => ({ number: `${item.index + 1}.`, balance: amountIn(w, own(item.index)) ?? '—', assets: usd(w, item.assetsUsd), debt: item.debtUsd !== null ? usd(w, item.debtUsd) : unread(item.index) ? w.t('not known') : '—', state: w.t(item.complete ? 'Complete' : 'Partial'),
+  const items = walletFigures(snapshot).filter(item => shown.includes(item.index)).map(item => ({ number: `${item.index + 1}.`, balance: amountIn(w, own(item.index)) ?? '—', assets: usd(w, item.assetsUsd), debt: item.debtUsd !== null ? usd(w, item.debtUsd) : unread(item.index) || !item.debtComplete ? '—' : usd(w, '0.00'), state: w.t(item.complete ? 'Complete' : 'Partial'),
     name: `${walletOf(snapshot, item.index)} · ${family[item.wallet.namespace]}${w.place === 'WEB' ? ` · ${w.t(item.wallet.origin === 'CONNECTED' ? 'connected here' : 'in your account')}` : ''}` }));
   if (scope.assets?.length) return table(['#', w.t('Wallet'), w.t('Balance'), w.t('Value'), w.t('State')], ['r', 'l', 'r', 'r', 'l'], items.map(item => [item.number, item.name, item.balance, item.assets, item.state]),
     items.map(item => `${item.number} ${item.name}: ${item.balance === '—' ? '' : `${item.balance}, `}${item.assets} (${item.state})`));
@@ -347,7 +364,7 @@ function positionPieces(context: Context, max: number): Piece[] {
     ...positionTable(w, snapshot, shown), ...lines([...rest, ...owes && scope.protocols?.length ? [w.t('A debt limits how much of its deposit can be withdrawn.')] : [], ...risks(w, snapshot)])];
 }
 function ratePieces({ w, part: { snapshot }, scope, whole }: Context): Piece[] {
-  const supplied = snapshot.rows.filter(row => row.kind === 'SUPPLIED' && held(row)), rated = supplied.filter(row => row.apyPercent !== null).toSorted((a, b) => Number(b.apyPercent) - Number(a.apyPercent)), pools = snapshot.rows.some(row => row.kind === 'LIQUIDITY' && held(row));
+  const supplied = snapshot.rows.filter(row => row.kind === 'SUPPLIED' && held(row)), rated = supplied.filter(row => rateValue(row) !== null).toSorted((a, b) => Number(rateValue(b)) - Number(rateValue(a))), pools = snapshot.rows.some(row => row.kind === 'LIQUIDITY' && held(row));
   const where = scopeText(w, snapshot, scope), said = [...supplied.length > rated.length ? [w.t('Deposits whose rate could not be read: {0}.', String(supplied.length - rated.length))] : [],
     ...pools ? [w.t('Your liquidity positions are not in this order: what they earn comes from trades in the pool, and FloFi states no rate for it.')] : [], ...rated.length ? [w.t('Rates change all the time. This is the order they are in now, not advice.')] : []];
   // A deposit that was not read, or whose rate was not, may well be the highest: "among your positions" is said only when all of them were.
@@ -362,7 +379,7 @@ function availablePieces(context: Context): Piece[] {
   const asked = Boolean(scope.assets?.length), deposited = asked ? portfolioPart(report.snapshot, { ...scope, ask: 'POSITIONS' }).snapshot.totals.defiUsd : null, elsewhere = deposited !== null && signedCents(deposited)! > 0n ? [w.t('Also in DeFi positions: {0}.', usd(w, deposited))] : [];
   if (asked && !rows.length) return [...part.uncounted.length ? uncountedPieces(context) : [title(w.t(context.whole ? 'No {0} is in your wallets{1}' : 'No {0} was found in what could be read{1}', assetNames(w, scope), place))], ...lines(elsewhere)];
   return [title(total === null ? w.t('What is in your wallets has no value to show{0}', where) : w.t(context.whole ? 'Available in your wallets: {0}{1}' : 'Available in your wallets: at least {0}{1}', usd(w, total), where)), ...tokenTable(w, snapshot, shown, false),
-    ...lines([...rest, ...elsewhere, w.t('This is what is in no DeFi position. Network fees also come out of it.')]), ...apart(context)];
+    ...lines([...rest, ...elsewhere]), ...apart(context)];
 }
 function bodyOf(context: Context): Piece[] {
   const { w, part, scope } = context, { snapshot } = part, where = scopeText(w, snapshot, scope), groups = snapshotGroups(snapshot), wallets = [...new Set(snapshot.coverage.networks.map(item => item.wallet))];
@@ -379,7 +396,7 @@ function bodyOf(context: Context): Piece[] {
       if (scope.assets?.length) return balancePieces(context);
       const shares = snapshot.allocation.byAsset, top = shares.slice(0, 3).reduce((sum, share) => sum + share.perMille, 0);
       return [title(haveText(context)), ...assetBars(w, snapshot), ...networkBars(w, snapshot), ...lines(shares.length ? [shares.length > 3 ? w.t('The largest token is {0} of the assets that have a price, and the three largest {1}.', formatAllocationShare(shares[0]!.perMille, w.language), formatAllocationShare(top, w.language))
-        : w.t('The largest token is {0} of the assets that have a price.', formatAllocationShare(shares[0]!.perMille, w.language)), w.t('Shares are of your assets before debts.')] : [])];
+        : w.t('The largest token is {0} of the assets that have a price.', formatAllocationShare(shares[0]!.perMille, w.language))] : [])];
     }
     case 'WALLETS': return walletPieces(context, wallets);
     case 'POSITIONS': return positionPieces(context, 14);
@@ -405,32 +422,26 @@ function bodyOf(context: Context): Piece[] {
     default: return [title(haveText(context)), totalCard(context), ...wallets.length > 1 ? walletTable(context, snapshot, wallets) : [], ...networkBars(w, snapshot)];
   }
 }
-/** Everything the answer is not telling, and when it was read. */
+/** The gaps a person cannot act on, whose names one line holds. */
+const UNREAD: ReadonlySet<string> = new Set([SNAPSHOT_TEXT.networks, SNAPSHOT_TEXT.networksPartly, SNAPSHOT_TEXT.tokensPartly, SNAPSHOT_TEXT.protocols, SNAPSHOT_TEXT.protocolsPartly, SNAPSHOT_TEXT.protocolsOff, SNAPSHOT_TEXT.receipts, SNAPSHOT_TEXT.networksOff]);
+/** What is missing from the figures, in as few words as name it, or what the person can do about it. A whole answer carries no note at all (owner request of 2026-12-23). */
 function notesOf({ w, scope, report, part }: Context): string[] {
   const { snapshot } = part, defi = POSITION_ASKS.has(scope.ask) || Boolean(scope.protocols?.length), out: string[] = [], bitcoin = (!scope.networks || scope.networks.includes('bitcoin')) && !scope.protocols && (!scope.assets || scope.assets.includes('BTC')) && !defi;
-  if (['TOTAL', 'OVERVIEW', 'DEBT', 'NETWORKS'].includes(scope.ask) && snapshot.totals.netUsd === null && snapshot.totals.grossUsd !== null) out.push(phrase(w, netWithheld(snapshot)));
-  out.push(...snapshotGaps(snapshot).map(item => phrase(w, item)));
-  for (const network of unheld(report.snapshot, scope)) out.push(network === 'bitcoin' && w.place === 'TELEGRAM' ? w.t('Bitcoin wallets are not read in this chat.') : network === 'bitcoin' && report.bitcoin === 'NOT_PROVEN' ? w.t('Your Bitcoin wallet is not in this answer: it could not be checked now.')
-    : w.t('No wallet for {0} is connected or in your account, so there was nothing to read there.', networkName(network)));
-  if (!scope.networks?.includes('bitcoin') && bitcoin && report.bitcoin === 'NOT_PROVEN') out.push(w.t('Your Bitcoin wallet is not in this answer: it could not be checked now.'));
-  if (scope.assets?.includes('BTC') && report.bitcoin === 'NONE' && !report.snapshot.wallets.some(wallet => wallet.namespace === 'bip122')) out.push(w.t(w.place === 'TELEGRAM' ? 'Bitcoin wallets are not read in this chat: this counts Bitcoin tokens on other networks only.' : 'No Bitcoin wallet is connected or in your account: this counts Bitcoin tokens on other networks only.'));
-  if (scope.ask !== 'UNPRICED' && snapshot.coverage.unpricedCount) out.push(w.t('Balances without a price, not in the total: {0}. Ask "show what has no price" to see them.', String(snapshot.coverage.unpricedCount)));
-  if (scope.ask !== 'UNPRICED' && !defi && snapshot.coverage.suspectedSpamCount) out.push(w.t('Tokens that look like spam or have too little market: {0}. They are never counted.', String(snapshot.coverage.suspectedSpamCount)));
-  if (!defi) out.push(...snapshotLimits(snapshot).map(item => phrase(w, item)));
-  if (report.omittedWallets) out.push(w.t('Wallets of your account not in this answer: {0}. One answer covers up to 6.', String(report.omittedWallets)));
-  if (['POSITIONS', 'DEBT', 'OVERVIEW'].includes(scope.ask)) out.push(w.place === 'WEB' ? w.t('Jupiter Perps positions are not part of this. Ask "show my open perpetual positions" to see them.') : w.t('Jupiter Perps positions are not part of this.'));
-  if (['TOTAL', 'OVERVIEW', 'AVAILABLE', 'BALANCE', 'HOLDINGS'].includes(scope.ask)) out.push(w.t('Your private balance is never part of this.'));
+  const gaps = [...snapshotGaps(snapshot), ...defi ? [] : networksOff(snapshot)], unread = [...new Set(gaps.filter(gap => UNREAD.has(gap.text)).flatMap(gap => String(gap.values[0] ?? '').split(', ')))].filter(Boolean);
+  if (unread.length) out.push(w.t('Could not be read now: {0}.', unread.join(', ')));
+  for (const gap of gaps) if (gap.text === SNAPSHOT_TEXT.unverified) out.push(w.t('Verify or link this wallet to see its DeFi positions: {0}.', String(gap.values[0])));
+  for (const network of unheld(report.snapshot, scope)) out.push(network === 'bitcoin' && w.place === 'TELEGRAM' ? w.t('Bitcoin wallets are not read in this chat.') : network === 'bitcoin' && report.bitcoin === 'NOT_PROVEN' ? w.t('Your Bitcoin wallet could not be checked now.')
+    : w.t('No wallet for {0} is connected or in your account.', networkName(network)));
+  if (!scope.networks?.includes('bitcoin') && bitcoin && report.bitcoin === 'NOT_PROVEN') out.push(w.t('Your Bitcoin wallet could not be checked now.'));
+  if (scope.assets?.includes('BTC') && report.bitcoin === 'NONE' && !report.snapshot.wallets.some(wallet => wallet.namespace === 'bip122')) out.push(w.t(w.place === 'TELEGRAM' ? 'Bitcoin wallets are not read in this chat.' : 'No Bitcoin wallet is connected or in your account.'));
+  if (scope.ask !== 'UNPRICED' && snapshot.coverage.unpricedCount) out.push(w.t('Balances without a price: {0}. Ask "show what has no price".', String(snapshot.coverage.unpricedCount)));
+  if (report.omittedWallets) out.push(w.t('Wallets of your account not in this answer: {0}.', String(report.omittedWallets)));
+  if (scope.ask === 'POSITIONS') out.push(w.place === 'WEB' ? w.t('For Jupiter Perps, ask "show my open perpetual positions".') : w.t('Jupiter Perps positions are not part of this.'));
   return out;
 }
 /** Networks the person named that none of their wallets here is on. */
 function unheld(snapshot: PortfolioSnapshot, scope: PortfolioScopeAsk): readonly PortfolioNetwork[] {
   return scope.networks && !(scope.networks.length > 1 && PORTFOLIO_EVM_NETWORKS.every(key => scope.networks!.includes(key))) ? scope.networks.filter(key => !snapshot.coverage.networks.some(item => item.network === key)) : [];
-}
-function sourceText(w: Writer, snapshot: PortfolioSnapshot): string {
-  const sources = new Set(snapshot.rows.flatMap(row => row.valueUsd !== null && row.price ? [row.price.source] : [])), read = formatObservedAt(snapshot.observedAt, w.language), oldest = formatObservedAt(snapshot.oldestObservedAt, w.language);
-  const names = [...sources.has('CHAINLINK') ? ['Chainlink'] : [], ...sources.has('COINGECKO') ? ['CoinGecko'] : [], ...sources.has('PROTOCOL_ORACLE') ? [w.t('the protocol itself')] : []];
-  return [...read ? [w.t('Read {0}.', read)] : [], ...oldest && oldest !== read ? [w.t('Oldest figure: {0}.', oldest)] : [], ...names.length ? [w.t('Prices: {0}.', names.join(', '))] : [], ...snapshot.mocked ? [w.t('Test data: these balances or prices come from a test, not from the public network.')] : [],
-    w.t('Read only: nothing was proposed, signed or sent.')].join(' ');
 }
 
 /** Whether everything the question covers was read and priced, the wallets left out included. */
@@ -445,7 +456,7 @@ export function portfolioReportText(asked: PortfolioScopeAsk, report: PortfolioR
   const absent = typeof asked.wallet === 'number' && asked.wallet > count ? asked.wallet : null, scope: PortfolioScopeAsk = absent === null ? settled(asked) : { ask: 'WALLETS' }, part = portfolioPart(report.snapshot, scope);
   const context: Context = { w, scope, report, part, whole: isWhole(report, part, scope) };
   const before = absent !== null ? [w.t(count === 1 ? 'There is no wallet {0} in this answer: one wallet was read.' : 'There is no wallet {0} in this answer: {1} wallets were read.', ...count === 1 ? [String(absent)] : [String(absent), String(count)])] : asked.unserved ? [w.t(UNSERVED[asked.unserved])] : [];
-  const pieces = [...before.map(paragraph), ...bodyOf(context), ...lines(notesOf(context)), paragraph(sourceText(w, part.snapshot))];
+  const pieces = [...before.map(paragraph), ...bodyOf(context), ...lines(notesOf(context)), ...part.snapshot.mocked ? [paragraph(w.t('Test data: these balances or prices come from a test, not from the public network.'))] : []];
   return pieces.map(piece => place === 'WEB' ? piece.rich : piece.plain).filter(Boolean).join('\n\n');
 }
 /** Said first, above the whole: what the question asked for and no report does. */

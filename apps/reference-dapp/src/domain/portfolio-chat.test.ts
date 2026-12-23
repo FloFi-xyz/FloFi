@@ -25,7 +25,16 @@ describe('the total', () => {
     expect(card(text).badge).toEqual({ tone: 'complete', text: 'Complete' });
     expect(figures(text)).toEqual({ 'Total value': 7162, 'In your wallets': 2162, 'In DeFi': 5000, Debt: 1500, 'Net worth': 5662 });
     expect(visuals(text).find(visual => visual.type === 'bar')).toMatchObject({ format: 'percent', items: [{ label: 'Base', network: 'base' }, { label: 'Ethereum' }, { label: 'Solana' }] });
-    for (const said of ['Your private balance is never part of this.', 'Tokens that look like spam or have too little market: 2. They are never counted.', 'Prices: CoinGecko.', 'Oldest figure: ']) expect(text).toContain(said);
+  });
+  it('a whole answer ends with its figures: no note about itself, on the web or in Telegram, in either language', () => {
+    for (const language of ['EN', 'PT'] as const) for (const text of [web({ ask: 'TOTAL' }, reportOf(), language), telegram({ ask: 'TOTAL' }, reportOf(), language)]) {
+      expect(text).not.toMatch(/private balance|saldo privado|spam|Read only|Somente leitura|Prices:|Preços:|Oldest figure|Dado mais antigo|Read Dec|Lido em|Everything FloFi|Tudo o que a FloFi/);
+      expect(text).not.toMatch(/^[-·] /m);
+    }
+    expect(card(web({ ask: 'TOTAL' })).note).toBeUndefined();
+  });
+  it('the bars of a share are parts of one whole, so 71.4% never fills its track', () => {
+    expect(visuals(web({ ask: 'TOTAL' })).find(visual => visual.type === 'bar')).toMatchObject({ whole: true });
   });
   it('in Portuguese, the same figures in Portuguese form', () => {
     const text = web({ ask: 'TOTAL' }, reportOf(), 'PT');
@@ -38,17 +47,17 @@ describe('the total', () => {
     expect(text.split('\n')[0]).toBe('### You have at least $162.00');
     expect(card(text).badge).toEqual({ tone: 'partial', text: 'Partial' });
     expect(figures(text)).toMatchObject({ 'Total value (partial)': 162, 'In DeFi': null, Debt: null, 'Net worth': null });
-    expect(text).toContain('Net worth is not shown because debts could not be read: Aave V3 · Base');
-    expect(text).toContain('Balances could not be read: Ethereum');
-    expect(text).toContain('Balances without a price, not in the total: 1.');
+    // What was not read, in one line of names, and nothing that explains it.
+    expect(around(text).split('\n').filter(line => line.startsWith('- '))).toEqual(['- Could not be read now: Ethereum \\(0x2222…2222\\), Aave V3 · Base \\(0x1111…1111\\).', '- Balances without a price: 1. Ask "show what has no price".']);
+    expect(card(text).note).toBeUndefined();
     expect(around(text)).not.toMatch(/PORTFOLIO_|_UNAVAILABLE|undefined|null|NaN/);
   });
   it('is not complete when a wallet was left out or the Bitcoin wallet could not be checked, and says which', () => {
     const omitted = web({ ask: 'TOTAL' }, reportOf(undefined, { omittedWallets: 2 })), bitcoin = web({ ask: 'TOTAL' }, reportOf(undefined, { bitcoin: 'NOT_PROVEN' }));
     expect(card(omitted).badge?.tone).toBe('partial');
-    expect(omitted).toContain('Wallets of your account not in this answer: 2. One answer covers up to 6.');
+    expect(omitted).toContain('Wallets of your account not in this answer: 2');
     expect(card(bitcoin).badge?.tone).toBe('partial');
-    expect(bitcoin).toContain('Your Bitcoin wallet is not in this answer');
+    expect(bitcoin).toContain('Your Bitcoin wallet could not be checked now');
     // A question about Solana is not made partial by a Bitcoin wallet.
     expect(card(web({ ask: 'TOTAL', networks: ['solana'] }, reportOf(undefined, { bitcoin: 'NOT_PROVEN' }))).badge?.tone).toBe('complete');
   });
@@ -181,7 +190,6 @@ describe('wallets, networks and allocation', () => {
     const text = web({ ask: 'ALLOCATION' }), bars = visuals(text).filter(visual => visual.type === 'bar');
     expect(bars).toHaveLength(2);
     expect(bars.every(bar => bar.type === 'bar' && bar.format === 'percent')).toBe(true);
-    expect(text).toContain('Shares are of your assets before debts.');
     expect(web({ ask: 'NETWORKS' })).toContain('| Ethereum | $2,000.00 | 27.9% |');
   });
 });
@@ -363,7 +371,7 @@ describe('what a model may read of it', () => {
     expect(Object.values(PORTFOLIO_RECALL).join(' ')).not.toMatch(/\d|\$/);
   });
   it('does not take a public answer for a report', () => {
-    for (const text of ['SOL trades at $200.00.\n\nPrices: CoinGecko onchain reference, now; not executable quotes.', 'A portfolio is everything you hold.', 'Connect a wallet to see your portfolio.', 'Swap 10 USDC to ETH on Base.'])
+    for (const text of ['You have two options: Aave or Kamino.', 'You have 2 options here.', 'You have no saved contacts.', 'Você tem duas opções: Aave ou Kamino.', 'You owe nothing for this: FloFi is free to try.', 'SOL trades at $200.00.\n\nPrices: CoinGecko onchain reference, now; not executable quotes.', 'A portfolio is everything you hold.', 'Connect a wallet to see your portfolio.', 'Swap 10 USDC to ETH on Base.'])
       expect(privateReport(text), text).toBe(false);
   });
 });

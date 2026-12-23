@@ -112,7 +112,8 @@ export function CopilotAutomationManager({ operation, request, owner, proof, dis
     {explained && <p className="automation-explanation">{explained}</p>}
     {operation === 'RESCHEDULE' && target && (change
       ? <>
-        <p>{t('From {0} to {1}. A saved automation cannot be edited in place: FloFi creates a new one with the new schedule and archives this one in the same step.',
+        <p>{t(target.telegramEnabled !== undefined ? 'From {0} to {1}. This creates a new automation and archives this one.'
+          : 'From {0} to {1}. A saved automation cannot be edited in place: FloFi creates a new one with the new schedule and archives this one in the same step.',
           scheduleText(target, language), scheduleText({ schedule: change, timezone: target.timezone }, language))}</p>
         {/* What the replacement does besides the schedule (`service.ts` replace): open proposals end AUTOMATION_REPLACED; a paused rule's replacement is paused. */}
         {target.pending > 0 && <p>{t('Proposals still waiting from this automation ({0}) are withdrawn.', String(target.pending))}</p>}

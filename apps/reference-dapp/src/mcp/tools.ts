@@ -136,7 +136,7 @@ export const MCP_INSTRUCTIONS = `FloFi's official production website is ${FLOFI_
   'balances, health factor or LTV come only from the tools that read them (get_portfolio, the market and yield tools, simulate_strategy) and the owner\'s Review in ' +
   'FloFi; never present an explanation as a quote. ' +
   'list_automation_types and get_automation_status are read-only: creating, changing, pausing, resuming or archiving an automation happens only in the ' +
-  'FloFi app with the owner\'s own confirmation, never through MCP. FloFi never moves funds or signs from MCP. ' +
+  'FloFi app with the owner\'s own confirmation, never through MCP. A condition is read here and written in FloFi: never compose one as if it were saved. FloFi never moves funds or signs from MCP. ' +
   'Account questions: get_account (linked wallets; a new wallet is linked only on the FloFi Connections link it returns), get_portfolio (balances, ' +
   'positions, debt and the total over the linked wallets, in `summary` and `display`: never add wallets up yourself, and say "partial" beside a total whose complete is false) and list_executions (their history). To continue after the person says they signed or asks whether it completed, read ' +
   'get_approval_status (list_approvals finds earlier requests); report only its conversationState — CONFIRMED is the only completed state, and STATUS_UNKNOWN or ' +
@@ -1093,7 +1093,7 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
   register('list_automation_types', 'Automation types', 'The kinds of FloFi automation (SCHEDULED_DCA recurring buy, PRICE_TRIGGER, DAILY_WATCH) in FloFi\'s ' +
     'words, how each occurrence is authorized (CONFIRM_EACH_TIME: the owner confirms every execution in their own wallet), that delegated execution is ' +
     'retired, and FloFi\'s answers to common questions. Static and read-only: creating, activating or changing an automation is done by the owner in the ' +
-    'FloFi app; MCP cannot create, pause, resume, archive or approve one.', Schemas.language, pure,
+    'FloFi app; MCP cannot create, pause, resume, archive or approve one. A condition can be read here and is written in FloFi.', Schemas.language, pure,
   args => ({ ok: true, language: args.language ?? 'EN', ...automationTypes(args.language ?? 'EN'), authority: AUTHORITY }));
 
   register('get_automation_status', 'Automation status', 'Read-only status of the owner\'s own automations — every rule, or one `ruleId` with its recorded ' +

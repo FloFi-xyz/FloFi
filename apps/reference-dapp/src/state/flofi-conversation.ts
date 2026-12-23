@@ -281,7 +281,7 @@ type DraftedRequest = { readonly command: Command | null; readonly drafts: reado
 type HeldRequest = { readonly command: Command; readonly meta: CommitMeta } | DraftedRequest;
 
 /** BUILD-FLOFI-DEFI-INTELLIGENCE-001: what is kept with an answer about the person's funds: what a model may read of it when the conversation is read back, and what the next question may be about. */
-const privateNotesOf = (reply: CopilotReply): Pick<ChatMessage, 'recall' | 'portfolio'> => ({ ...reply.recall ? { recall: reply.recall } : {}, ...reply.portfolio ? { portfolio: reply.portfolio } : {} });
+const privateNotesOf = (reply: CopilotReply): Pick<ChatMessage, 'recall' | 'portfolio' | 'yields'> => ({ ...reply.recall ? { recall: reply.recall } : {}, ...reply.portfolio ? { portfolio: reply.portfolio } : {}, ...reply.yields ? { yields: reply.yields } : {} });
 export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLanguage, persist = false, accountScope = null, conversation = null, selectedWallet }: {
   owner: WorkflowOwner | null; epoch: number; bridge: ConversationBridge; direct: boolean; interfaceLanguage: ConversationLanguage;
   /** HOTFIX-P1-CHAT-RECOVERY: the product Editor (/app) keeps the signed-in account's conversation per workflow in this tab. */
@@ -2354,7 +2354,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       if (current?.session === session.current && current.seed === original) current.edited = edited;
     } } : {},
     dismissAutomation: () => {
-      setAutomation(null);
+      setAutomation(null); copilot.automationDismissed?.();
       if (automationCard) append(session.current, { role: 'system', text: AUTOMATION_DISMISSED });
     },
     createdAutomation: (ruleId: string) => {

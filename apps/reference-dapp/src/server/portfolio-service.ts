@@ -234,7 +234,7 @@ function apyOfApr(aprBps: number | null | undefined): string | null {
 const LENDING_KIND = { SUPPLIED: 'SUPPLIED', VARIABLE_DEBT: 'DEBT', LIQUIDITY: 'LIQUIDITY' } as const;
 function positionDrafts(wallet: number, scan: PositionScan, network: string, catalogs: Catalogs): Draft[] {
   const catalog = catalogs.get(network) ?? null, mocked = scan.provenance !== 'PUBLIC_MAINNET', solana = scan.chain.startsWith('solana:');
-  const draft = (position: DefiPosition, positionId: string, asset: PositionAsset, kind: SnapshotRowInput['kind'], units: string | null, apyPercent: string | null): Draft => {
+  const draft = (position: DefiPosition, positionId: string, asset: PositionAsset, kind: SnapshotRowInput['kind'], units: string | null, apyPercent: string | null, apyRewardedPercent: string | null = null): Draft => {
     const listed = catalog?.get(solana ? asset.address : asset.address.toLowerCase()) ?? null;
     return { chain: scan.chain, mocked, suspicious: false, price: null, unpriced: null,
       // A lending market lists its own assets. A liquidity position can hold any token (and anyone can send one): it counts only inside the catalog, in a
@@ -242,15 +242,17 @@ function positionDrafts(wallet: number, scan: PositionScan, network: string, cat
       trusted: position.type !== 'LIQUIDITY' || listed !== null || position.liquidity?.manageable.ok === true || scan.protocol === 'Orca Whirlpools',
       oracle: asset.oraclePriceUsd && scan.observedAt ? { usd: asset.oraclePriceUsd, observedAt: scan.observedAt } : null,
       row: { wallet, network, kind, protocol: scan.protocol, positionId, asset: assetOf(network, scan.chain, { ...asset, symbol: listed?.symbol ?? asset.symbol, name: listed?.name ?? null, logo: listed?.logo ?? null }),
-        units, discovery: 'POSITION', catalog: listed !== null, apyPercent, ...kind === 'LIQUIDITY' && position.liquidity ? { rangeState: position.liquidity.rangeState } : {} } };
+        units, discovery: 'POSITION', catalog: listed !== null, apyPercent, ...apyRewardedPercent !== null ? { apyRewardedPercent } : {}, ...kind === 'LIQUIDITY' && position.liquidity ? { rangeState: position.liquidity.rangeState } : {} } };
   };
   return scan.positions.flatMap(position => {
     // An Aave account is one position: every supply backs every debt. A lending view or a liquidity NFT is its own.
     const positionId = position.lending ? lendingPositionKey(position.lending.ref) : position.type === 'LIQUIDITY' ? `${scan.chain}:${scan.protocol}:${position.id}` : `${scan.chain}:${scan.protocol}`;
     const rates = position.lending ? position.type === 'VARIABLE_DEBT' ? position.lending.borrowed : position.lending.supplied : [];
     const rate = (asset: PositionAsset, i: number): LendingPositionAmount | undefined => rates[i]?.mint === asset.address ? rates[i] : rates.find(entry => entry.mint === asset.address);
-    const rows = position.assets.map((asset, i) => draft(position, positionId, asset, LENDING_KIND[position.type], asset.units,
-      position.type === 'LIQUIDITY' ? null : position.lending ? apyOfApr(rate(asset, i)?.aprBps) : position.apyPercent ?? null));
+    const rows = position.assets.map((asset, i) => { const own = position.lending ? rate(asset, i) : undefined;
+      return draft(position, positionId, asset, LENDING_KIND[position.type], asset.units, position.type === 'LIQUIDITY' ? null : position.lending ? apyOfApr(own?.aprBps) : position.apyPercent ?? null,
+        // Rewards a protocol pays into the deposit itself compound with it, exactly as the yield market of the same deposit states them (`yield-service.ts`).
+        position.type === 'SUPPLIED' && typeof own?.aprBps === 'number' && own.rewardsAprBps ? apyOfApr(own.aprBps + own.rewardsAprBps) : null); });
     if (position.type !== 'LIQUIDITY') return rows;
     // What a collection would pay now, when the protocol's own collect could be read; else what it already recorded as owed. Listed, never in gross.
     const fees = position.assets.flatMap((asset, i) => {

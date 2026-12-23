@@ -744,7 +744,7 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     await expect(values.getByRole('listitem')).toHaveCount(3);
     await expect(values).toContainText('$3,100'); await expect(values).toContainText('$95,000'); await expect(values).toContainText('$200');
     await expect(values).toContainText('fixture · MOCKED');
-    await expect(values).toContainText('A part that has to hold for a time starts counting at the first check after you save.');
+    await expect(values).toContainText('The time starts counting after you save.');
     await f.screenshot({ path: '/tmp/flofi-defi-condition-review.png' });
     await f.getByRole('button', { name: 'Create automation', exact: true }).click();
     const card = workspace.getByRole('article', { name: 'Automation Nested', exact: true });

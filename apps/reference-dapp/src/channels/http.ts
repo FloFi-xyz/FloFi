@@ -21,6 +21,7 @@ import { channelLogger, type ChannelLogSink } from './core/log.ts';
 import { createChannelService } from './core/service.ts';
 import type { ChannelVisualRenderer } from './core/types.ts';
 import { channelLendingMarkets, channelLendingReads } from './lending.ts';
+import { channelYieldReads, channelYieldTools } from './yields.ts';
 import { channelSubscriptions } from './subscriptions.ts';
 import { channelProviders, type ProviderSeams } from './providers.ts';
 import { readChannelDeployment, type ChannelRoute } from './registry.ts';
@@ -28,7 +29,7 @@ import { channelHost, channelRuntime, type ChannelHost } from './runtime.ts';
 import { channelLearning } from './learning-runtime.ts';
 import { channelVisualRenderer } from './visuals.ts';
 import { authoringCatalogPreparer } from '../server/authoring-catalogs.ts';
-import { channelMarketReads, channelRouteToolkit } from './route-discovery.ts';
+import { channelMarketAdmission, channelMarketReads, channelRouteToolkit } from './route-discovery.ts';
 import { copilotMetricsEnabled, persistCopilotBilling, persistCopilotInterpretation, persistCopilotTurn, recordCopilotMetrics } from '../server/copilot-metrics-store.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -111,17 +112,19 @@ export async function handleChannelWebhook(route: ChannelRoute, request: Request
       return answer(200, 'TELEGRAM_PUBLIC_RATE_LIMITED');
     }
   }
+  // BUILD-FLOFI-DEFI-INTELLIGENCE-001 (B03): one admission and one service for the conversation's yield reads and its agent's yield tools.
+  const admitted = channelMarketAdmission(env, host, store, now), yieldTools = route === 'telegram' ? channelYieldTools(env, admitted) : null;
   const service = createChannelService({ core, store, log, now, platform, previewTimeoutMs: options.previewTimeoutMs ?? 60_000, adapter: provider.adapter,
     interpreter: options.interpreter !== undefined ? options.interpreter
       : channelInterpreter(env, { enabled: core.copilot, live: channelLiveCopilot(env, route === 'whatsapp' ? 'WHATSAPP' : 'TELEGRAM', host),
         billingSurface: route === 'whatsapp' ? 'WHATSAPP' : 'TELEGRAM',
-        toolkit: channelRouteToolkit(env, route === 'telegram' ? { lendingMarkets: channelLendingMarkets(env) } : {}), metrics: async record => {
+        toolkit: channelRouteToolkit(env, route === 'telegram' ? { lendingMarkets: channelLendingMarkets(env), ...yieldTools ? { market: yieldTools } : {} } : {}), metrics: async record => {
           if (!copilotMetricsEnabled(env, record.mode)) return;
           const at = now();
           await Promise.all([recordCopilotMetrics(() => persistCopilotInterpretation(host, record, at)),
             recordCopilotMetrics(() => persistCopilotBilling(host, record, at))]);
         } }), subscriptions: channelSubscriptions(env, host), lending: channelLendingReads(env, provider.adapter.channel),
-    market: route === 'telegram' ? channelMarketReads(env, host, store, now) : null,
+    market: route === 'telegram' ? channelMarketReads(env, host, store, now) : null, yields: route === 'telegram' ? channelYieldReads(env, admitted) : null,
     metrics: async record => {
       const mode = env.FLOFI_COPILOT === 'live' ? 'live' : 'replay';
       if (copilotMetricsEnabled(env, mode)) await recordCopilotMetrics(() => persistCopilotTurn(host, mode, record, 'SERVER', now()));

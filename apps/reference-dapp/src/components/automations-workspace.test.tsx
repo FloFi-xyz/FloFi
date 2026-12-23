@@ -11,6 +11,7 @@ import { ConditionPreview, ConditionReadings } from './condition-report';
 import { validateAutomationInput } from '../automations/definition';
 import { METRICS, type Expression } from '../automations/expression';
 import { draftOf, type DraftNode } from '../domain/condition-draft';
+import { automationHandoffPath } from '../domain/automation-link';
 import { portuguese } from '../i18n/pt';
 import styles from './condition-editor.module.css';
 import { WalletProof } from './wallet-proof';
@@ -1141,5 +1142,58 @@ describe('P06: account-level Telegram in the Notifications section', () => {
     host.unmount(); host = new HookHarness();
     page(); await flush(); page(); await flush();
     expect(notificationSections(page())).toHaveLength(2);
+  });
+});
+
+describe('An automation handed over by a chat (BUILD-FLOFI-DEFI-INTELLIGENCE-001, C07)', () => {
+  const able: CapabilityView = { ...capabilities, observable: ['ETH', 'BTC'], conditionMetrics: METRICS.filter(metric => metric !== 'IN_RANGE') };
+  const limits = { maxAmountPerExecution: null, maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null };
+  const expression: Expression = { version: 1, checkEveryMinutes: 15, root: { op: 'OR', id: 'g1', nodes: [{ op: 'IS', id: 'c1', metric: 'PRICE', comparison: 'LT', value: '3000', subject: { asset: 'ETH' } },
+    { op: 'NOT', id: 'n1', node: { op: 'IS', id: 'c2', metric: 'PRICE', comparison: 'GT', value: '90000', subject: { asset: 'BTC' } } }] } };
+  const input = { version: 1 as const, kind: 'PRICE_TRIGGER' as const, name: 'Alert: ETH, BTC', timezone: 'Europe/Lisbon', expression, action: null, limits, expiresAt: null };
+  /** Opens the page at a link; what is left in the address is what it wrote there. */
+  function at(path: string) {
+    const left: string[] = [];
+    Object.assign(browser, { location: { search: '', pathname: '/app/automations', hash: path.slice('/app/automations'.length) }, history: { state: null, replaceState: (_: unknown, __: string, url: string) => { left.push(url); (browser as unknown as { location: { hash: string } }).location.hash = ''; } } });
+    return left;
+  }
+  it('opens the form at its review with exactly what was understood, takes it out of the address and creates nothing', async () => {
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, capabilities: able } });
+    const left = at(automationHandoffPath({ input })!); work(); await flush();
+    const tree = work(), props = find(tree, e => e.type === CreateForm) as Parameters<typeof CreateForm>[0];
+    expect(left).toEqual(['/app/automations']); expect(props).toMatchObject({ initialStep: 3, unfinished: false, initial: { kind: 'PRICE_TRIGGER', name: 'Alert: ETH, BTC', timezone: 'Europe/Lisbon', source: 'NONE', several: true, every: '15', expression: draftOf(expression.root) } });
+    expect(textOf(tree)).toContain('Filled in from a link. Check it before you create it.');
+    const opened = new HookHarness(), draw = () => opened.render(() => CreateForm({ ...props, run: async task => (await task()).ok }));
+    draw(); await flush(); expect(textOf(draw())).toContain('If the ETH price is below $3,000 or not (the BTC price is above $90,000)');
+    expect(f.create).not.toHaveBeenCalled();
+    await (find(draw(), e => e.type === 'form').onSubmit as (event: unknown) => Promise<void>)({ preventDefault() {} }); await flush();
+    expect(f.create).toHaveBeenCalledExactlyOnceWith(owner, expect.objectContaining({ kind: 'PRICE_TRIGGER', timezone: 'Europe/Lisbon', expression, action: null })); opened.unmount();
+  });
+  it('with something of the wallet to choose it opens at the condition and says so', async () => {
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, capabilities: able } });
+    const holding = { op: 'IS', id: 'c2', metric: 'BALANCE_USD', comparison: 'LT', value: '50', subject: { network: 'base', address: null, symbol: 'ETH', decimals: 18 } } as const;
+    at(automationHandoffPath({ input: { ...input, expression: { ...expression, root: { op: 'AND', id: 'g1', nodes: [expression.root.op === 'OR' ? expression.root.nodes[0]! : expression.root, holding] } } } })!); work(); await flush();
+    const tree = work();
+    expect(find(tree, e => e.type === CreateForm)).toMatchObject({ initialStep: 2, unfinished: true, initial: { several: true, expression: { op: 'AND', nodes: [{ metric: 'PRICE', value: '3000' }, { metric: 'BALANCE_USD', value: '50', subject: null }] } } });
+    expect(textOf(tree)).toContain('Filled in from a link. Check it and choose what is missing.');
+  });
+  it('a second link while the form is open starts it again with what that one holds', async () => {
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, capabilities: able } });
+    const form = () => nodes(work()).find(e => e.type === CreateForm)! as Element & { key: string | null };
+    at(automationHandoffPath({ input })!); work(); await flush(); const first = form();
+    const other = { ...input, expression: { version: 1 as const, checkEveryMinutes: 15, root: { op: 'IS' as const, id: 'c1', metric: 'PRICE' as const, comparison: 'LT' as const, value: '1000', subject: { asset: 'ETH' as const } } } };
+    at(automationHandoffPath({ input: other })!); browser.dispatchEvent(new Event('hashchange')); work(); await flush(); const second = form();
+    // The form keeps its own draft for as long as it is the same one: another key is what makes it another form.
+    expect(second.props).toMatchObject({ initial: { expression: { value: '1000' } } }); expect(second.key).not.toBe(first.key);
+  });
+  it('waits for a wallet that has to be connected or verified, and opens then', async () => {
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, capabilities: able } }); at(automationHandoffPath({ input })!);
+    const page = (who: typeof owner | null) => host.render(() => AutomationsWorkspace({ owner: who }));
+    page(null); await flush(); expect(nodes(page(null)).some(e => e.type === CreateForm)).toBe(false);
+    page(owner); await flush(); expect(find(page(owner), e => e.type === CreateForm)).toMatchObject({ initialStep: 3 });
+  });
+  it('a link FloFi did not write opens the page as usual, says so and fills nothing in', async () => {
+    const left = at('/app/automations#automation=eyJ2IjoxfQ'); work(); await flush(); const tree = work();
+    expect(nodes(tree).some(e => e.type === CreateForm)).toBe(false); expect(left).toEqual(['/app/automations']); expect(textOf(tree)).toContain('That link holds no automation FloFi can open.');
   });
 });

@@ -27,6 +27,7 @@ import { PORTFOLIO_RECALL, PORTFOLIO_RECALL_MAX } from './portfolio-chat';
 import { looksSecret } from './copilot-conversation';
 import { hasUnsafeCharacters } from './copilot-intent';
 import { portfolioSubjectOf } from './portfolio-intent';
+import { yieldContextOf } from './yield-chat';
 import { pageExitInProgress } from '../accounts/page-exit';
 
 export const CONVERSATION_STORAGE_PREFIX = 'flofi:conversation:v1:';
@@ -111,9 +112,9 @@ function reviewShape(value: unknown): boolean {
  * BUILD-FLOFI-DEFI-INTELLIGENCE-001: the two notes of a private answer, each checked. A note for the model that does not read as one is replaced, never dropped: without it the
  * answer's own text would reach a model. A subject that does not read as one is dropped: the next question then stands on its own.
  */
-function privateNotes(message: Record<string, unknown>): Pick<ChatMessage, 'recall' | 'portfolio'> {
-  const { recall, portfolio } = message, subject = message.role === 'ai' ? portfolioSubjectOf(portfolio) : null;
-  return { ...recall === undefined ? {} : { recall: typeof recall === 'string' && recall.trim() && recall.length <= PORTFOLIO_RECALL_MAX && !hasUnsafeCharacters(recall) ? recall : PORTFOLIO_RECALL.SHOWN }, ...subject ? { portfolio: subject } : {} };
+function privateNotes(message: Record<string, unknown>): Pick<ChatMessage, 'recall' | 'portfolio' | 'yields'> {
+  const { recall, portfolio } = message, subject = message.role === 'ai' ? portfolioSubjectOf(portfolio) : null, yields = message.role === 'ai' ? yieldContextOf(message.yields) : null;
+  return { ...recall === undefined ? {} : { recall: typeof recall === 'string' && recall.trim() && recall.length <= PORTFOLIO_RECALL_MAX && !hasUnsafeCharacters(recall) ? recall : PORTFOLIO_RECALL.SHOWN }, ...subject ? { portfolio: subject } : {}, ...yields ? { yields } : {} };
 }
 /** A content rendering whose Review is not readable any more keeps its text, notes and everything else. */
 function withReadableReview<T extends { review?: unknown }>(value: T): T {
@@ -154,7 +155,7 @@ export function storedMessage(value: unknown): ChatMessage | null {
     void _ignored;
     return storedMessage(plain);
   }
-  const { recall: _recall, portfolio: _portfolio, ...plainMessage } = message; void _recall; void _portfolio;
+  const { recall: _recall, portfolio: _portfolio, yields: _yields, ...plainMessage } = message; void _recall; void _portfolio; void _yields;
   const restored = withReadableReview(historical({ ...plainMessage as unknown as ChatMessage, ...privateNotes(message),
     ...message.marketMemory !== undefined ? { marketMemory: message.role === 'ai' ? marketPatchOf(message.marketMemory) : null } : {} }));
   return restored.variants ? { ...restored, variants: { EN: withReadableReview(restored.variants.EN), PT: withReadableReview(restored.variants.PT) } } : restored;

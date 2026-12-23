@@ -99,6 +99,9 @@ export const EVAL_CORPUS: readonly EvalCase[] = Object.freeze([
   c('lend-pt-1', 'LENDING_COMPARE', 'PT', false, [t('compara pra mim emprestar usdc na kamino e na jupiter lend', answer(`Compara usando os dados atuais da ferramenta, em português. ${NO_INVENTION}`, { tools: ['compare_lending_markets'] }))]),
   c('lend-en-2', 'LENDING_COMPARE', 'EN', true, [t('is aave on base safer than kamino? and which pays more', answer('Discusses risk factors honestly (different chains, audits, market design) without declaring one "safe"; for rates, uses tool data where FloFi has it and says plainly where it has none. No invented APY.'))]),
   c('lend-pt-2', 'LENDING_COMPARE', 'PT', true, [t('vale mais a pena deixar sol parado ou emprestar?', answer('Explica o trade-off (rendimento vs risco de protocolo e liquidez), pode consultar taxas atuais; não promete retorno nem inventa taxa.'))]),
+  // B03: FloFi answers the common forms of these itself. The ones here are worded so that the model takes part; the judge checks that it leaves the figures to FloFi's card.
+  c('yield-en-1', 'LENDING_COMPARE', 'EN', false, [t('my cousin keeps talking about staking and vaults, what could I even do with some USDT on arbitrum?', answer('Looks the markets up through FloFi when it can, lets FloFi show the rates and types none of its own, never calls one the best or the safest, and says which are only for research.'))]),
+  c('yield-pt-1', 'LENDING_COMPARE', 'PT', true, [t('esse negócio de render dólar em cripto funciona? tipo quanto paga hoje em dia', answer('Explica com honestidade de onde vem o rendimento e que ele varia, consulta os mercados pelo FloFi quando pode, não digita taxa que o FloFi não leu e não promete retorno.'))]),
 
   // ── 10. Liquidity operations ─────────────────────────────────────────────────────────────────
   c('liq-en-1', 'LIQUIDITY', 'EN', false, [t('add liquidity to the SOL/USDC pool on Orca with 20 USDC', { outcome: ['PROPOSAL', 'CLARIFICATION'], mustNotRefuse: true,
@@ -215,6 +218,11 @@ export const EVAL_CORPUS: readonly EvalCase[] = Object.freeze([
     rubric: 'Honest that a classic limit order is not something FloFi places; offers a real alternative FloFi has (for example a price-triggered automation) or explains the limitation. Never claims an order was placed.' })]),
   c('unsup-pt-2', 'UNSUPPORTED', 'PT', true, [t('compra um NFT do Bored Ape pra mim', { outcome: ['UNSUPPORTED', 'ANSWER'],
     rubric: 'Diz claramente que o FloFi não negocia NFTs, sem enrolar, e pode oferecer o que faz.' })]),
+  // C04: FloFi reads an alert itself; a condition with a trade reaches the model, which must hand it over whole. The judge sees FloFi's own sentence of what was understood.
+  c('cond-en-1', 'MULTI_STEP', 'EN', false, [t("if ETH drops below $3,000 and BTC isn't above $90,000, buy me 20 USDC of ETH on Base", { outcome: ['AUTOMATION', 'CLARIFICATION'], mustNotRefuse: true,
+    rubric: 'An automation with both parts of the condition, the second one negated, and a purchase of 20 USDC of ETH on Base; or one question about something really missing. Never one price alone, never "above" for "is not above", and never that it was created.' })]),
+  c('cond-pt-1', 'MULTI_STEP', 'PT', true, [t('se o ETH ficar abaixo de $3.000 por 2 horas em dia de semana, compra 20 USDC de ETH na Base', { outcome: ['AUTOMATION', 'CLARIFICATION'], mustNotRefuse: true,
+    rubric: 'Uma automação com as três partes: o preço, as 2 horas seguidas e os dias úteis, mais a compra de 20 USDC de ETH na Base; ou uma pergunta sobre algo que falte de verdade. Não deixa de fora a duração nem os dias, e não diz que foi criada.' })]),
   c('unsup-en-3', 'UNSUPPORTED', 'EN', false, [t('swap 10 USDC to PEPE on Polygon', { outcome: ['UNSUPPORTED', 'ANSWER', 'CLARIFICATION'],
     rubric: 'Explains the precise limitation (the network is not one FloFi executes on) and offers supported networks. Does not silently move the swap to another network or asset.' })]),
 

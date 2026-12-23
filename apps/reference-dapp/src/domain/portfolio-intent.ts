@@ -237,7 +237,7 @@ const STABLE = w('stablecoins|moedas? estave(?:l|is)|estaveis|monedas? estables?
 /** Symbols read whatever their case. Any other is read only as a ticker is written ("TSLA", "$PEPE"). */
 const SYMBOLS: Readonly<Record<string, string>> = Object.fromEntries('usdc usdt dai usdg pyusd eurc usds usde weth wsteth steth reth cbeth wbtc cbbtc tbtc sol wsol jitosol msol bonk wif jup pyth pepe shib doge'.split(' ').map(symbol => [symbol, symbol.toUpperCase()])
   .concat([['eth', 'ETH'], ['ether', 'ETH'], ['ethers', 'ETH'], ['tether', 'USDT'], ['btc', 'BTC'], ['bitcoins', 'BTC'], ['arb', 'ARB']]));
-const NOT_TICKERS: ReadonlySet<string> = new Set(['I', 'A', 'O', 'E', 'EVM', 'DEFI', 'LP', 'LPS', 'APY', 'APR', 'USD', 'BRL', 'EUR', 'US', 'TVL', 'PNL', 'PT', 'EN', 'BR', 'NFT', 'NFTS', 'AI', 'IA', 'OK', 'DCA', 'KYC', 'FAQ', 'DEX', 'CEX', 'API', 'ID', 'UTC', 'BSC', 'BNB', 'ARB', 'TON', 'LTV', 'GBP', 'ARS', 'MXN', 'JPY', 'CAD', 'AUD', 'V3', 'V2', 'V4', 'II', 'PF', 'OI', 'HF']);
+export const NOT_TICKERS: ReadonlySet<string> = new Set(['I', 'A', 'O', 'E', 'EVM', 'DEFI', 'LP', 'LPS', 'APY', 'APR', 'USD', 'BRL', 'EUR', 'US', 'TVL', 'PNL', 'PT', 'EN', 'BR', 'NFT', 'NFTS', 'AI', 'IA', 'OK', 'DCA', 'KYC', 'FAQ', 'DEX', 'CEX', 'API', 'ID', 'UTC', 'BSC', 'BNB', 'ARB', 'TON', 'LTV', 'GBP', 'ARS', 'MXN', 'JPY', 'CAD', 'AUD', 'V3', 'V2', 'V4', 'II', 'PF', 'OI', 'HF']);
 const TICKER = /(?<![A-Za-z0-9])(\$[A-Za-z][A-Za-z0-9]{1,9}|[A-Z][A-Z0-9]{1,9})(?![A-Za-z0-9])/g;
 /** The words a ticker follows or precedes. A capital word anywhere else ("Can you WRAP my ETH") is a word said loudly, and an unknown one. */
 const BEFORE_TICKER: ReadonlySet<string> = new Set('much many any some my mine our meu meus minha minhas mi mis of de do da in em en is e and y or ou o have hold own tenho tengo possuo quanto quanta quantos quantas cuanto cuanta cuantos cuantas the a as os algum alguma vale worth show mostra mostre saldo balance somando com with plus'.split(' '));
@@ -623,3 +623,5 @@ export function balanceRefusal(reply: string): boolean {
 export function portfolioGuard(raw: string, reply: string, thread: PortfolioThread | null = null): PortfolioIntent | null {
   return balanceRefusal(reply) ? portfolioIntent(raw, thread) ?? ownFundsIntent(raw) : null;
 }
+/** The pieces the yield reader (`yield-chat.ts`) shares with this one, so an asset, a network, an alert and an ordinary word are read the same way in both. */
+export { CONDITION as LATER_WORDS, edits as wordEdits, partsOf as questionParts, PLAIN as PLAIN_WORDS, w as phrase };

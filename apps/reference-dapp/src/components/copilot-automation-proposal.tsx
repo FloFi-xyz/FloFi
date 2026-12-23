@@ -12,12 +12,14 @@ import { useLocale } from '../i18n/locale';
 import { priceDifferenceLabel } from '../domain/slippage-policy';
 import { alertRequest } from '../domain/market-monitoring-chat';
 import { expressionLine } from '../automations/explain';
-import { comparesWallet, predicatesOf } from '../automations/expression';
+import { predicatesOf } from '../automations/expression';
+import { NO_LIMITS } from '../automations/limits';
 import { sameToken } from '../domain/automation-token';
-import { expressionTokens } from '../domain/condition-draft';
+import { draftOf, expressionTokens, sourcesOf, type DraftPredicate } from '../domain/condition-draft';
 import { useTokenRoute } from '../state/automation-tokens';
 import { forgetPage } from '../state/page-memory';
 import { TokenIdentity, TokenRouteNote } from './automation-token-picker';
+import { ConditionPreview, sourceText } from './condition-report';
 import { DELEGATION_ERROR_TEXT, DelegatedLimitsFlow, useDelegation, useDelegationEnabled, useDelegationRunner } from './delegated-automations';
 import { WalletProof, type useWalletProof } from './wallet-proof';
 
@@ -121,7 +123,8 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
       {input.kind === 'PRICE_TRIGGER' && <><div><dt>{t('Condition')}</dt><dd>{expression ? expressionLine({ expression, timezone: input.timezone }, language === 'PT' ? 'PT' : 'EN') : condition && 'percent' in condition
         ? t(condition.type === 'PERCENT_DROP' ? 'Price falls {0}% from ${1}' : 'Price rises {0}% from ${1}', condition.percent, condition.reference)
         : condition && <>{t(condition.type === 'PRICE_BELOW' ? 'Price falls below' : 'Price rises above')} ${condition.threshold}</>}</dd></div>
-        {every !== null && <div><dt>{t('Check every')}</dt><dd>{t('{0} minutes', every)} · {input.timezone}</dd></div>}</>}
+        {every !== null && <div><dt>{t('Check every')}</dt><dd>{t('{0} minutes', every)} · {input.timezone}</dd></div>}
+        {expression && capabilities && <div><dt>{t('Read from')}</dt><dd>{sourceText([...new Set(predicatesOf(expression.root).flatMap(p => sourcesOf(draftOf(p) as DraftPredicate, capabilities)))], t)}</dd></div>}</>}
       {action?.kind === 'ROUTE' && action.asset === 'BTC' && <div><dt>Relay</dt><dd>{action.side === 'BUY' ? `${action.quote} → Bitcoin` : `UniSat ${route?.bitcoinSource ?? ''} → ${action.quote}`} · {action.recipient}</dd></div>}
       {action?.kind === 'ROUTE' && <><div><dt>{t('Action')}</dt><dd>{t(action.side === 'BUY' ? 'Buy' : 'Sell')} · {action.amount} {action.side === 'BUY' ? route?.quote ?? (action.asset === 'TOKEN' ? quoteOfNetwork(action.network)
         : action.quote ?? EXECUTION_ROUTES[action.asset].find(r => r.network === action.network)?.quote ?? 'USDC') : action.asset === 'TOKEN' ? action.token.symbol ?? t('Token') : action.asset}</dd></div>
@@ -139,8 +142,9 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
     </dl>
     {/* The sentence shortens an address, and anyone can make a token with that symbol and those ends: each one is named whole before Create, as on the Automations page. */}
     {expression && expressionTokens(expression).filter(token => !sameToken(token, tokenAction?.token)).map(token => <TokenIdentity key={`${token.network}:${token.mint}`} token={token}/>)}
+    {/* C04: every value now, from the engine's own reading for this owner. It saves nothing, and what it reads of their wallet stays on this card. */}
+    {expression && input.kind === 'PRICE_TRIGGER' && !created && owner && capabilities && !issue && <ConditionPreview owner={owner} expression={expression} timezone={input.timezone} input={{ version: 1, kind: 'PRICE_TRIGGER', name: input.name, timezone: input.timezone, expression, action: null, limits: NO_LIMITS, expiresAt: null }}/>}
     {market && <p>{t('CoinGecko reference price, read at each check (not real-time)')}</p>}
-    {expression && comparesWallet(expression) && <p>{t('This condition reads the wallet the automation belongs to. Its values are shown only to you, on the Automations page.')}</p>}
     {(route?.fundsClass === 'REAL_FUNDS' || (action?.kind === 'ROUTE' && action.asset === 'TOKEN')) && <p role="alert">{t('REAL FUNDS')}</p>}
     {canDelegate && !created && !activated && <div className="delegation-mode" role="radiogroup" aria-label={t('Execution')}>
       <label><input type="radio" name={modeGroup} checked={mode === 'CONFIRM'} disabled={delegated.busy} onChange={() => setMode('CONFIRM')}/> {t('Ask every time')}</label>
@@ -164,7 +168,7 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
     {(issue ?? error) && <p role="alert">{t(issue ?? error)}</p>}
     {!created && tokenAction && (!issue ? <TokenRouteNote route={live} onAlert={toAlert}/> : toAlert && <div className="automation-row-actions copilot-options">
       <button type="button" className="chat-action" data-variant="secondary" disabled={busy} onClick={toAlert}>{t('Create a price alert instead')}</button></div>)}
-    {!created && watchable && <p>{t('The condition can still be watched without a trade: create it on the Automations page and choose to be notified only.')}</p>}
+    {!created && watchable && <p>{t('You can still create it on the Automations page as an alert only.')}</p>}
     {!created && mode === 'DELEGATED' && canDelegate && !delegationBlocked && owner && proven && action?.kind === 'ROUTE' ? <>
       {delegated.messages}
       <DelegatedLimitsFlow owner={owner} busy={delegated.busy} run={delegated.run} prefill={false} slippageBps={action.slippageBps} disabled={!capabilities || Boolean(issue)}

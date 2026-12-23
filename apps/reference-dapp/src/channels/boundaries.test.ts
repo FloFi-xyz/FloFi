@@ -133,8 +133,15 @@ describe('BUILD-CHANNELS-001 channel boundaries', () => {
     // model boundary as `copilot-service.ts`, with the same read-only tools. It never simulates, signs or sends either.
     const servers = [...channelFiles].flatMap(file => importsOf(join(app, file)).map(([, s]) => s.startsWith('.') ? target(join(app, file), s) : s)).filter(t => t.startsWith('src/server/'));
     expect([...new Set(servers)].sort()).toEqual(['src/server/authoring-catalogs.ts', 'src/server/channel-copilot-toolkit.ts', 'src/server/copilot-agent.ts', 'src/server/copilot-metrics-store.ts', 'src/server/copilot-providers.ts', 'src/server/copilot-runtime.ts', 'src/server/copilot-service.ts',
-      'src/server/deployment.ts', 'src/server/market-intelligence-reads.ts', 'src/server/platform-state-host.ts', 'src/server/portfolio-reads.ts', 'src/server/public-request-limit.ts',
-      'src/server/solana-lending-reads.ts', 'src/server/workflow-visual-image.ts']);
+      'src/server/copilot-yield-tools.ts', 'src/server/deployment.ts', 'src/server/market-intelligence-reads.ts', 'src/server/platform-state-host.ts', 'src/server/portfolio-reads.ts', 'src/server/public-request-limit.ts',
+      'src/server/solana-lending-reads.ts', 'src/server/workflow-visual-image.ts', 'src/server/yield-service.ts']);
+    // BUILD-FLOFI-DEFI-INTELLIGENCE-001 (intentional change of this pin): the yield markets of a Telegram conversation, through the one read-only yield service every surface shares, reached only
+    // from its wiring (`channels/yields.ts`). It knows no owner and reaches no account, wallet, portfolio, workflow or execution code.
+    for (const entry of ['src/server/yield-service.ts', 'src/server/copilot-yield-tools.ts', 'src/state/copilot-yield-reads.ts']) {
+      expect([...channelFiles].filter(file => importsOf(join(app, file)).some(([, s]) => s.startsWith('.') && target(join(app, file), s) === entry)), entry).toEqual(['src/channels/yields.ts']);
+      expect(code(join(app, entry)), entry).not.toMatch(/eth_sendTransaction|sendRawTransaction|signTransaction|signMessage|sendTransaction|privateKey|createWalletClient|callFlow\(|\.(?:simulate|review|begin|submit|observe)\(/);
+      expect(runtimeClosure(join(app, entry), new Set(['src/server/flow-runtime.ts'])).filter(f => /^backend\/|^src\/(?:app|mcp|accounts|workflow-runs)\/|wallet-session|session-principal|server\/portfolio-|approval|native-signing|solana-lending-service|solana-transaction-claim|reference-(?:executor|reconciler)/.test(f)), entry).toEqual([]);
+    }
     // Only the consent-aware subscription wiring may construct the shared portfolio reader.
     expect([...channelFiles].filter(file => importsOf(join(app, file)).some(([, s]) => s.startsWith('.') && target(join(app, file), s) === 'src/server/portfolio-reads.ts')))
       .toEqual(['src/channels/subscriptions.ts']);

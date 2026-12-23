@@ -3,6 +3,8 @@ import type { Page } from '@playwright/test';
 import { test, expect, openSimulationDetails } from './fixtures';
 import { openV2Canvas as openBuilder } from './app-origin';
 import { FIXTURE_AT, fixtureRow, fixtureSnapshot } from '../src/test-utils/portfolio-snapshot-fixture';
+import { yieldFixture } from '../src/test-utils/yield-chat-fixture';
+import { answerYieldRead, yieldReadOf } from '../src/domain/yield-chat';
 import { logOut } from './build-entry-navigation';
 import { chooseSolanaWallet, installSolanaWallet, jupiterControl, resetJupiterHarness, signRequests } from './jupiter-fixtures';
 import { assertSimulationReviewBlocked } from './release-safety-fixtures';
@@ -220,6 +222,51 @@ test('Journey C: the connected wallet\'s portfolio, a holding by its position, a
   expect(gone).toContain('There is no list in this conversation to refer to yet');
   expect(gone).not.toContain(USDC);
   expect(await ask(page, 'Analyze my Solana portfolio')).toContain('Connect your Solana wallet, or sign in to your FloFi account');
+  expect(await signRequests(page)).toBe(0);
+});
+
+// BUILD-FLOFI-DEFI-INTELLIGENCE-001 (B03, B05, B06): one yield question from the answer to the ordinary proposal. The markets are the real service's on closed readers (every rate is invented),
+// answered at this page's own endpoint: no chain, provider or model is read.
+test('Journey D: where USDC can earn, a card with its source and time at phone width, and a supported market prepared as an ordinary step', async ({ page }) => {
+  await fundedWallet(page);
+  const reads: string[] = [];
+  await page.route('**/api/yields', async route => {
+    const read = yieldReadOf(route.request().postDataJSON());
+    reads.push(route.request().postData() ?? '');
+    await route.fulfill(read ? { json: { ok: true, value: await answerYieldRead(yieldFixture(), read) } } : { status: 400, json: { ok: false, code: 'YIELD_REQUEST_INVALID' } });
+  });
+  await page.goto('/__engineering');
+  const listed = await ask(page, 'Where can I earn on USDC on Solana?');
+  // Each market with its rate, what it is made of and its size; then where the rates came from and when.
+  expect(listed).toContain('Where USDC can earn · Solana');
+  expect(listed).toContain('Highest APY first. Higher is not safer.');
+  expect(listed).toMatch(/USDC · Jupiter Lend · Solana \(Earn\): 5\.12% APY/);
+  expect(listed).toContain('base 3.04% + rewards 2.08%');
+  expect(listed).toMatch(/USDC · Kamino Lend · Solana: 4\.7% APY/);
+  expect(listed).toContain('$8M supplied');
+  expect(listed).toContain('Read on chain · Dec 20, 2026, 12:00 PM UTC');
+  // What FloFi can do is a button; only a market it cannot act on carries a note.
+  await expect(replies(page).last().getByRole('button', { name: 'Supply USDC to Kamino Lend on Solana' })).toBeVisible();
+  expect(listed).not.toMatch(/Research only|Closed now/);
+  // No external provider is enabled here, so none is named.
+  expect(listed).not.toMatch(/llama/i);
+  // The question about the markets says nothing about the person.
+  expect(reads).toHaveLength(1);
+  expect(reads[0]).not.toMatch(/wallet|owner|address":"/i);
+  const compared = await ask(page, 'Compare the first two');
+  expect(compared).toContain('Total supplied');
+  // Phone width, both themes: the comparison stays inside the conversation.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const card = replies(page).last().locator('[data-visual="comparison"]');
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    await expect(card).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1), theme).toBe(true);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // The first market of the latest list becomes the step the same sentence would add. Nothing is signed or sent.
+  expect(await ask(page, 'Deposit 10 USDC in the first')).toContain('Supply added to your workflow: 10 USDC · Jupiter Lend Earn · USDC · Solana · Jupiter Lend.');
+  await expect(nodes(page)).toHaveCount(1);
   expect(await signRequests(page)).toBe(0);
 });
 

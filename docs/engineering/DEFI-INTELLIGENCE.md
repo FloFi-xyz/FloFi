@@ -79,8 +79,15 @@ deployment, and needs no release of code. Everything except broad discovery and 
 serve the flow, and the reserve must be open now. A provider, a symbol or a model never decides it. An executable market opens the
 ordinary request ("Supply USDC to Aave on Base") and goes through the same compiler, simulation, review and signature as any other.
 
-**Words.** Results are sorted, not recommended. The highest rate is never called the best or the safest. Unusual rates sort last. A
+**Words.** Figures and short labels, one line for the source and its time. Results are sorted, not recommended. The highest rate is never called the best or the safest. Unusual rates sort last. A
 comparison states a gross yearly difference and says that costs are unknown unless each one was verified.
+
+**In the chat.** One reader (`domain/yield-chat.ts`) takes "where can I earn on USDC?", "compare Aave and Kamino", "what does the 2nd pay?",
+the history of a market and "where can my own assets earn?", in English and Portuguese, on the web and on Telegram, before any model is asked.
+A follow-up means the list on screen. Only market ids are kept, and every rate is read again. A deposit in a listed market becomes the
+ordinary request, checked against the protocol and network the words name: when they disagree, FloFi asks. The model has the same reads
+as tools (`server/copilot-yield-tools.ts`): it receives public figures, the person sees FloFi's own card, and a rate it writes that no tool
+read is removed. For the person's own assets it can only ask FloFi to show the answer, and it never receives what the answer says.
 
 **Upstream budget** (provider on): one list request an hour per process, about 13 MB and streamed under a 40 MB cap, revalidated with its
 ETag. One request per pool chart an hour. Served as stale for up to 6 hours, then unavailable. Three failures open the circuit for 15
@@ -106,6 +113,14 @@ Limits      = 8 comparisons, 16 nodes, 4 levels, 7 days of sustained time
 | Time | a daily window in the rule's time zone |
 
 Not offered, because no source states them: volatility, reward amounts, and whether a liquidity position is in range.
+
+**Written in plain language.** "Notify me if ETH is below $3,000 or BTC is not above $90,000, only on weekdays" is read by FloFi's own reader
+(`domain/condition-authoring.ts`), never by the model. Every word becomes a part of the condition, is asked about, or is named as something
+FloFi cannot check. A missing number, currency, asset, market or direction is one question; nothing is filled in. The model supplies at most
+the trade, checked against the person's own words. The proposal shows the whole sentence, the values now and where they are read from, and
+Create saves exactly that expression. A message can change it ("make it 2,800", "troca o e por ou"). Telegram answers with the sentence and a
+link that opens the Automations form filled in. The link holds no address, holding or position, is validated again when it opens, and creates
+nothing by itself.
 
 **Three answers.** Every comparison is true, false or unknown, combined as in Kleene logic: false decides an AND, true decides an OR, and
 otherwise unknown stays unknown. A figure that was not read, is too old, is partial or is missing is unknown. **Unknown changes no state,
@@ -156,4 +171,6 @@ tokens were not looked for.
 - Robinhood Chain has no indexed token source: tokens outside its catalog are not found.
 - Aave rewards are not read on chain. A rewards rate is the provider's, when it is on, and is never added to the chain's rate.
 - Where a lending flow is switched off in a deployment, net value is withheld on that network, because a debt there could not be seen.
+- Telegram and MCP know the lending markets FloFi reads on chain. For another protocol, a condition is written on the Automations page.
+- Numbers in words ("three thousand"), "up 10%" and "20% below now" are asked, not read. Spanish alerts are not read.
 - Private (Cloak) balances are shown by the Portfolio page from the person's own browser and are not in the snapshot.

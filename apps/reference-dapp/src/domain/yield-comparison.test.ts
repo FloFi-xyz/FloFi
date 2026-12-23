@@ -24,6 +24,10 @@ const shareMint = (marketId: string) => (JUPITER_LEND_MAINNET.markets.find(item 
 const kaminoUsdc = market('solana', YIELD_TOKENS.solanaUsdc, '6', { id: solanaLendingYieldId('kamino-main-usdc'), protocol: 'kamino-lend' });
 
 describe('idle assets', () => {
+  it('marks a token that can have a yield of its own by its exact address, never by a symbol', () => {
+    const wsteth = '0xc1cba3fcea344f92d9239c08c0568f6f2f0ee452', markets = [market('base', wsteth, '0.01', { tokens: [{ address: wsteth, symbol: 'wstETH', verified: true }] }), baseUsdc], marked = (address: string, symbol: string) => compareWithPortfolio(snapshot([holding('LIQUID', 'base', address, symbol, '4000.00')]), markets).idle[0];
+    expect(marked(wsteth, 'wstETH')).toMatchObject({ earnsByItself: true, valueUsd: '4000.00' }); expect(marked(wsteth, 'X')).toHaveProperty('earnsByItself', true); expect(marked(USDC, 'wstETH')).not.toHaveProperty('earnsByItself');
+  });
   it('compares an asset with the markets that take exactly it, here first and then across a bridge, at the whole rate', () => {
     const { idle, earning, notCompared, rule } = compareWithPortfolio(snapshot([holding('LIQUID', 'base', USDC, 'USDC', '1234.56')]), [kaminoUsdc, ethereumUsdc, baseUsdc]);
     expect(rule).toBe('SAME_NETWORK_THEN_USUAL_THEN_APY');

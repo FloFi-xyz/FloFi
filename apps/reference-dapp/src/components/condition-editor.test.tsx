@@ -62,7 +62,7 @@ describe('writing a nested condition', () => {
     press('Add “not” to Condition 1'); press('Has to hold for a time: Group 2'); change(treeNodes(card('Group 2')).find(node => node.props['aria-label'] === 'Minutes Group 2 has to hold')!, '45');
     expect(sentence()).toBe('If not (the ETH price is below $3,000) and ((the BTC price is below $90,000 or the ETH price is at or above $5,000) at every check for 45 minutes)');
     // Four levels are the most a condition has: a fifth is not offered, and the card says why.
-    expect(button('Add “not” to Condition 2.1').props.disabled).toBe(true); expect(treeText(card('Condition 2.1'))).toContain('at most 16 parts in 4 levels');
+    expect(button('Add “not” to Condition 2.1').props).toMatchObject({ disabled: true, title: 'At most 16 parts in 4 levels' });
     change(field('How they combine', card('Group')), 'OR'); expect(sentence()).toMatch(/^If not \(the ETH price is below \$3,000\) or /);
     const check = checkDraft(draft, 15, TZ, NOW);
     expect(check.ok && check.expression.root).toMatchObject({ op: 'OR', nodes: [{ op: 'NOT', node: { op: 'IS' } }, { op: 'SUSTAINED', minutes: 45, node: { op: 'OR', nodes: [{ op: 'IS' }, { op: 'IS' }] } }] });
@@ -130,13 +130,13 @@ describe('what a comparison is about', () => {
     change(field('What to compare'), 'APY'); change(field('Threshold (%)'), '5');
     expect(f.markets).toHaveBeenLastCalledWith('base', ''); expect(text()).toContain('One market on Base.'); expect(text()).toContain('4.21% APY · TVL $1,000,000');
     f.markets.mockReturnValue(listed({ markets: [market(), market({ id: 'defillama:00000000-0000-4000-8000-000000000001', source: 'DEFILLAMA', protocolName: 'Example Vaults', apy: null, tvlUsd: null })], more: true, complete: false }));
-    expect(text()).toContain('2 markets on Base, the largest first. This order is not advice. There are others: write an asset or a protocol to find them. A source did not answer, so a market may be missing.'); expect(text()).toContain('APY not stated');
+    expect(text()).toContain('2 markets on Base, largest first. Write an asset or a protocol to find others. Some markets could not be read now.'); expect(text()).toContain('APY not stated');
     change(field('Asset or protocol'), 'usdc'); screen(); expect(f.markets).toHaveBeenLastCalledWith('base', 'usdc');
     (nodes().find(node => node.props['data-market'] === AAVE)!.props.onClick as () => void)(); expect(draft).toMatchObject({ subject: { kind: 'MARKET', id: AAVE } }); expect(draft).not.toHaveProperty('subject.label');
     expect(sentence()).toBe('If the APY of Aave V3 USDC on Base is below 5%'); expect(f.markets).toHaveBeenLastCalledWith('', 'usdc');
     press('Change Market, by name'); (nodes().find(node => String(node.props['data-market']).startsWith('defillama:'))!.props.onClick as () => void)();
     expect(draft).toMatchObject({ subject: { label: 'USDC · Example Vaults' } }); expect(text()).toContain('Read from: DefiLlama');
-    change(field('Market'), 'BEST_EXECUTABLE'); expect(text()).toContain('The highest APY FloFi can use'); expect(text()).toContain('it says nothing about the risk of a market'); expect(values(field('Asset to deposit'))).toContain('USDC');
+    change(field('Market'), 'BEST_EXECUTABLE'); expect(text()).toContain('The highest APY FloFi can use'); expect(text()).toContain('A higher APY is not a safer one.'); expect(values(field('Asset to deposit'))).toContain('USDC');
   });
   it('opens the list of markets on a network the owner’s wallet uses', () => {
     options = { owner: { namespace: 'solana', address: 'So1' } }; change(field('What to compare'), 'APY'); screen(); expect(f.markets).toHaveBeenLastCalledWith('solana', ''); expect(values(field('Network'))).toEqual(['solana', 'base', 'ethereum', 'arbitrum-one', 'robinhood']);
@@ -151,7 +151,7 @@ describe('what a comparison is about', () => {
     reads(wallet(held, { scan: { protocol: 'Uniswap v3', status: 'UNAVAILABLE' } }));
     change(field('What to compare'), 'BALANCE'); screen(); expect(f.portfolio).toHaveBeenLastCalledWith(owner, 'acct', true);
     expect(text()).toContain('USDC (0x83…2913) · Base · 1.5 USDC'); change(field('Asset'), `base:${USDC}`); change(field('Threshold (USDC)'), '100'); expect(sentence()).toBe('If your wallet balance of USDC (0x83…2913) on Base is below 100 USDC');
-    change(field('What to compare'), 'HEALTH_FACTOR'); expect(text()).toContain('Your Aave V3 position on Base · USDC'); expect(text()).toContain('so a position may be missing here');
+    change(field('What to compare'), 'HEALTH_FACTOR'); expect(text()).toContain('Your Aave V3 position on Base · USDC'); expect(text()).toContain('Part of your wallet on Base could not be read now.');
     change(field('Position'), 'base|Aave V3|eip155:8453:Aave V3'); change(field('Threshold'), '1.5'); expect(sentence()).toBe('If the health factor of your Aave V3 position on Base is below 1.5'); expect(text()).toContain('Read from: FloFi, from your wallet');
     // Pool fees are no figure of a lending position. Only a wallet that was read whole is said to have none.
     reads(wallet(held));
@@ -166,18 +166,18 @@ describe('what a comparison is about', () => {
   });
   it('a wallet read in part never reads as one without positions or assets: it says where, and asks again', () => {
     let retry = reads(wallet([], { scan: { status: 'UNAVAILABLE', debtUnknown: true } })); change(field('What to compare'), 'HEALTH_FACTOR');
-    expect(text()).toContain('Part of your wallet on Base could not be read, so a position may be missing here.'); expect(text()).not.toContain('found no position'); press('Try again'); expect(retry).toHaveBeenCalledOnce();
-    f.language = 'PT'; expect(text()).toContain('Parte da sua carteira na Base não pôde ser lida, então pode faltar alguma posição aqui.'); expect(text()).not.toContain('não encontrou'); f.language = 'EN';
+    expect(text()).toContain('Part of your wallet on Base could not be read now.'); expect(text()).not.toContain('found no position'); press('Try again'); expect(retry).toHaveBeenCalledOnce();
+    f.language = 'PT'; expect(text()).toContain('Parte da sua carteira na Base não pôde ser lida agora.'); expect(text()).not.toContain('não encontrou'); f.language = 'EN';
     retry = reads(wallet([], { network: { status: 'UNAVAILABLE', discovery: 'UNAVAILABLE' } })); change(field('What to compare'), 'BALANCE');
-    expect(text()).toContain('Part of your wallet on Base could not be read, so an asset may be missing here.'); press('Try again'); expect(retry).toHaveBeenCalledOnce();
+    expect(text()).toContain('Part of your wallet on Base could not be read now.'); press('Try again'); expect(retry).toHaveBeenCalledOnce();
     // Off on this deployment: missing too, and reading again would change nothing.
-    reads(wallet([], { scan: { status: 'UNSUPPORTED', notServed: true } })); change(field('What to compare'), 'LTV'); expect(text()).toContain('FloFi does not read every protocol on Base here, so a position may be missing.'); expect(text()).not.toContain('Try again');
-    reads(wallet([])); expect(text()).toContain('FloFi found no position in this wallet that states this value.'); change(field('What to compare'), 'BALANCE'); expect(text()).toContain('Only the wallet this automation belongs to is read.'); expect(text()).not.toContain('Part of your wallet');
+    reads(wallet([], { scan: { status: 'UNSUPPORTED', notServed: true } })); change(field('What to compare'), 'LTV'); expect(text()).toContain('Some protocols on Base are not read here.'); expect(text()).not.toContain('Try again');
+    reads(wallet([])); expect(text()).toContain('FloFi found no position in this wallet that states this value.'); change(field('What to compare'), 'BALANCE'); expect(text()).not.toMatch(/found no position|Part of your wallet/);
   });
   it('a position with two deposits is not offered for its APY, which it does not have, and the reason is said', () => {
     const supplied = (address: string, symbol: string, decimals: number) => row({ kind: 'SUPPLIED', protocol: 'Aave V3', positionId: 'eip155:8453:Aave V3', asset: asset(address, symbol, decimals), units: '9' });
     reads(wallet([supplied(USDC, 'USDC', 6), supplied('0x4200000000000000000000000000000000000006', 'WETH', 18)])); change(field('What to compare'), 'POSITION_APY');
-    expect(values(field('Position'))).toEqual(['']); expect(text()).toContain('A position with more than one deposit has no single APY, so it is not listed.');
+    expect(values(field('Position'))).toEqual(['']); expect(text()).toContain('Positions with more than one deposit are not listed.');
     change(field('What to compare'), 'LTV'); expect(values(field('Position'))).toEqual(['', 'base|Aave V3|eip155:8453:Aave V3']); reads(wallet([supplied(USDC, 'USDC', 6)])); change(field('What to compare'), 'POSITION_APY'); expect(values(field('Position'))).toHaveLength(2);
   });
   it('a small balance is not shown as none', () => {
@@ -195,15 +195,15 @@ describe('what a comparison is about', () => {
   it('a search that failed, that could not be sent or that missed something is never "no market has that name"', () => {
     change(field('What to compare'), 'APY'); const say = (words: string, patch: object) => { change(field('Asset or protocol'), words); f.markets.mockReturnValue(listed({ markets: [], more: true, ...patch })); return text(); }, retry = vi.fn();
     const failed = say('morpho', { search: 'FAILED', retry }); expect(failed).toContain('None of the markets listed on Base matches that name. FloFi could not search for other markets now.'); press('Try again'); expect(retry).toHaveBeenCalledOnce();
-    const missed = say('morpho', { search: 'DONE', more: false, complete: false }); expect(missed).toContain('FloFi found no market on Base with exactly that asset or protocol.'); expect(missed).toContain('A source did not answer, so a market may be missing.'); expect(() => button('Try again')).not.toThrow();
-    for (const words of ['é', 'aave/usdc']) expect(say(words, { search: 'NOT_SENT' })).toContain('None of the markets listed on Base matches that name. To find others, write at least two letters or numbers, without accents or signs.');
+    const missed = say('morpho', { search: 'DONE', more: false, complete: false }); expect(missed).toContain('No market on Base with that asset or protocol.'); expect(missed).toContain('Some markets could not be read now.'); expect(() => button('Try again')).not.toThrow();
+    for (const words of ['é', 'aave/usdc']) expect(say(words, { search: 'NOT_SENT' })).toContain('None of the markets listed on Base matches that name. Write at least two letters or numbers.');
     // Only the whole list of a network, read whole, can say that none has the name.
     for (const patch of [{ search: 'FAILED' }, { search: 'NOT_SENT' }, { search: 'DONE' }, { more: false, complete: false }]) expect(say('x', patch), JSON.stringify(patch)).not.toContain('No market on Base matches that name.');
     expect(say('x', { more: false })).toContain('No market on Base matches that name.'); expect(text()).not.toContain('Try again');
   });
   it('a list that is not whole says that others exist and how to find them', () => {
-    change(field('What to compare'), 'APY'); f.markets.mockReturnValue(listed({ more: true })); expect(text()).toContain('One market on Base. There are others: write an asset or a protocol to find them.');
-    f.language = 'PT'; expect(text()).toContain('Existem outros: escreva um ativo ou um protocolo para encontrá-los.'); f.language = 'EN';
+    change(field('What to compare'), 'APY'); f.markets.mockReturnValue(listed({ more: true })); expect(text()).toContain('One market on Base. Write an asset or a protocol to find others.');
+    f.language = 'PT'; expect(text()).toContain('Escreva um ativo ou um protocolo para encontrar outros.'); f.language = 'EN';
     f.markets.mockReturnValue(listed({ more: true, search: 'DONE' })); expect(text()).toContain('More markets have that name than this list shows.'); f.markets.mockReturnValue(listed()); expect(text()).not.toMatch(/There are others|More markets/);
   });
   it('every asset offered for the highest APY is one a condition can name', () => {

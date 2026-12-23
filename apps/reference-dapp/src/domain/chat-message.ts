@@ -33,6 +33,8 @@ export type ChatMessage = {
   readonly recall?: string;
   /** What this portfolio report was about, so "and on Base?" still has a subject after a reload: its scope and an opaque key of whose it was. Never a figure; checked again on read. */
   readonly portfolio?: import('./portfolio-intent').PortfolioSubject;
+  /** The yield markets this message numbered, by id, so "the 2nd" still means one of them after a reload. Never a rate or a name; checked again on read. */
+  readonly yields?: import('./yield-chat').YieldContext;
   readonly automationCard?: { readonly proposalId: string; readonly input: import('../automations/definition').AutomationInput; readonly ruleId?: string };
   /**
    * BUILD-PRIVACY-004: a Cloak operation card, pre-filled from the person's request. Live in this tab only: `historical` drops it, so

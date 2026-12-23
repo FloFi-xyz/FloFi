@@ -10,7 +10,7 @@ import type { PortfolioSnapshotResult, SnapshotWallet } from '../domain/portfoli
 import { aaveYieldId, providerYieldId, type YieldExecution, type YieldMarket, type YieldMarketsResult, type YieldReadPort } from '../domain/yield-market';
 import { createDefiLlamaYields } from '../server/defillama-yields';
 import { createYieldService } from '../server/yield-service';
-import { FIXTURE_CBBTC, FIXTURE_EVM, FIXTURE_USDC, fixtureInput, fixtureSnapshot, partialFixture } from '../test-utils/portfolio-snapshot-fixture';
+import { FIXTURE_CBBTC, FIXTURE_EVM, FIXTURE_USDC, fixtureInput, fixtureRow, fixtureSnapshot, partialFixture } from '../test-utils/portfolio-snapshot-fixture';
 import { poolId, rawYieldList, rawYieldPoint, rawYieldRow, YIELD_ROWS } from '../test-utils/yield-provider-fixture';
 import { acceptPortfolio } from './portfolio-summary.test-harness';
 import { TOOL_SCOPES } from './tools';
@@ -122,6 +122,10 @@ describe('compare_portfolio_yield', () => {
     expect(output.earning).toMatchObject([{ symbol: 'cbBTC', protocol: 'aave-v3', currentMarket: aaveYieldId('base', FIXTURE_CBBTC), currentApyPercent: '1.5', backsDebt: true }]);
     const { EN, PT } = output.display as { EN: string[]; PT: string[] }; expect(EN).toContain('Estimates at today’s value and rates, before the costs of moving, which are not known here.'); expect(EN.find(line => line.startsWith('USDC · Base'))).toMatch(/^USDC · Base, \$100\.00, idle: Aave V3 · Base 4\.12% APY \(gross estimate of \+\$4\.12 a year\); /);
     expect(PT.find(line => line.startsWith('USDC · Base'))).toMatch(/US\$ 100,00, parado: Aave V3 · Base 4,12% APY \(estimativa bruta de \+US\$ 4,12 por ano\)/); expect([...EN, ...PT].join(' ')).not.toMatch(ADVICE);
+  });
+  it('never calls a token that grows by itself idle', async () => {
+    const staked = fixtureSnapshot({ rows: [fixtureRow({ symbol: 'wstETH', address: '0xc1CBa3fCea344f92D9239c08C0568f6F2F0ee452', units: '1000000', usd: '4000', group: 'wstETH' })], risk: [] }), { output } = await client(service(), { portfolio: portfolio(staked).port }).callTool('compare_portfolio_yield', {}), { EN, PT } = output.display as Lines;
+    expect(output.idle).toMatchObject([{ symbol: 'wstETH', earnsByItself: true }]); expect(EN[0]).toContain('wstETH · Base, $4,000.00, in the wallet, any yield of its own not counted'); expect([...EN, ...PT].join(' ')).not.toMatch(/\bidle\b|parado/);
   });
   it('says when the portfolio is partial, and reads every registered market rather than a list cut by an order', async () => {
     const yields = service(), byId = vi.fn(yields.byId), { output } = await client({ ...yields, byId }, { portfolio: portfolio(partialFixture()).port }).callTool('compare_portfolio_yield', { minimumUsd: '60' });

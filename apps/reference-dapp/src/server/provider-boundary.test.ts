@@ -55,7 +55,9 @@ describe('provider credentials never reach the browser', () => {
     expect(source.filter(file => /env\.FLOFI_DEFILLAMA_API_KEY/.test(file.text)).map(file => file.path)).toEqual(['server/yield-provider-config.ts']);
     expect(source.filter(file => /yieldProviderConfig\b/.test(file.text)).map(file => file.path).sort()).toEqual(['server/defillama-yields.ts', 'server/yield-provider-config.ts']);
     // Everything else reads yields through the service, and the browser through FloFi's own answers.
-    expect(source.filter(file => /from\s+['"][^'"]*\/defillama-yields(?:\.ts)?['"]/.test(file.text)).map(file => file.path)).toEqual(['server/yield-service.ts']);
+    // The chat's test fixture builds the same client over a closed fetch, so tests read what the product reads; no module that ships imports it.
+    expect(source.filter(file => /from\s+['"][^'"]*\/defillama-yields(?:\.ts)?['"]/.test(file.text)).map(file => file.path).sort()).toEqual(['server/yield-service.ts', 'test-utils/yield-chat-fixture.ts']);
+    expect(source.filter(file => /['"][^'"]*\/yield-(?:chat|provider)-fixture(?:\.ts)?['"]/.test(file.text)).map(file => file.path)).toEqual(['test-utils/yield-chat-fixture.ts']);
     const imports = browser.flatMap(file => [...file.text.matchAll(/^import\s+(?!type\b)[^;]*?from\s+['"]([^'"]+)['"]/gm)]
       .filter(match => /server\/(?:defillama-yields|yield-service|aave-market-reads)/.test(match[1]!)).map(match => `${file.path}: ${match[0]}`));
     expect(imports).toEqual([]);

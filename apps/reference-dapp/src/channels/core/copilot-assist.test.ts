@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { act, intent } from '../../domain/copilot-session.test-harness';
 import type { CopilotRequestV2 } from '../../domain/copilot-conversation';
+import { readAutomationHandoff } from '../../domain/automation-link';
 import { decideTurn, freshState, parseState, type ChannelInterpreter, type ChannelState, type TurnDecision } from './conversation.ts';
 import { outputSafe, pageLink, sealReply, workspaceLink } from './delivery.ts';
 
@@ -63,7 +64,11 @@ describe('channel conversations share the Copilot\'s education, continuity and g
     const c = chat([{ version: '2', language: 'PT', kind: 'AUTOMATION', draft }, { version: '2', language: 'PT', kind: 'AUTOMATION_MANAGE', operation: 'LIST' }]);
     const proposed = (await c.say('Compra 20 USDC de ETH toda sexta às 10h na Base')).replies[0]!;
     expect(proposed.text).toMatch(/^Para criar esta automação, abra Automações no app FloFi/);
-    expect(proposed.link).toEqual({ label: 'Automações', url: '/app/automations' });
+    // C07: FloFi says what it understood, and the link opens the form filled in with exactly that. It creates nothing.
+    expect(proposed.text).toContain('O FloFi entendeu: uma compra de ETH com 20 USDC na Base, toda semana, sexta-feira às 10:00 (UTC).');
+    expect(proposed.link?.label).toBe('Abrir em Automações');
+    expect(readAutomationHandoff(proposed.link!.url.slice('/app/automations'.length))).toMatchObject({ complete: true, input: { kind: 'SCHEDULED_DCA', schedule: { frequency: 'WEEKLY', weekday: 5, time: '10:00', timezone: 'UTC' }, action: { asset: 'ETH', side: 'BUY', network: 'base', amount: '20' } } });
+    expect(pageLink(proposed.link!.url)).toBe(true);
     expect((await c.say('E se o preço cair?')).replies[0]!.text).toMatch(/^Uma compra recorrente propõe a compra/);
     const listed = (await c.say('quais automações eu tenho?')).replies[0]!;
     expect(listed.text).toMatch(/Nada é alterado por este chat/);

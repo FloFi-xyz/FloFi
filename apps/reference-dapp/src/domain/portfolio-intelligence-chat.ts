@@ -250,6 +250,9 @@ function footer(analysis: PortfolioAnalysis, language: Language): string[] {
   const lines = analysis.networks ? analysis.networks.filter(n => n.status === 'READ').map(n =>
     translate(language, '{0} on-chain balances read at {1}.', n.name, when(n.observedAt, language))) : [analysis.slot !== null ? translate(language, 'Balances: read on chain from Solana at {0} (slot {1}).', when(analysis.observedAt, language), String(analysis.slot))
     : translate(language, 'Balances: read on chain from Solana at {0}.', when(analysis.observedAt, language))];
+  // One price policy: the verified feed first, CoinGecko by exact address for what no feed covers. The sources are said in that order.
+  if (analysis.assets.some(asset => asset.valueSource === 'CHAINLINK')) lines.push(analysis.networks
+    ? translate(language, 'A verified Chainlink price is used first; CoinGecko\'s fills in the rest.') : translate(language, 'SOL, USDC and USDT are valued by this deployment\'s verified Chainlink feed; CoinGecko values the rest.'));
   if (analysis.prices.retrievedAt && analysis.assets.some(a => a.valueSource === 'COINGECKO')) lines.push(analysis.prices.stale
     ? translate(language, 'Prices: CoinGecko onchain reference prices (GeckoTerminal), retrieved {0} and served from FloFi\'s cache after a failed refresh; not executable quotes.', when(analysis.prices.retrievedAt, language))
     : translate(language, 'Prices: CoinGecko onchain reference prices (GeckoTerminal), retrieved {0}; not executable quotes.', when(analysis.prices.retrievedAt, language)));
@@ -257,8 +260,6 @@ function footer(analysis: PortfolioAnalysis, language: Language): string[] {
     lines.push(translate(language, 'Native ETH uses the CoinGecko Ether reference price.'));
   if (analysis.assets.some(asset => asset.tokenUnits))
     lines.push(translate(language, 'Stock token values use the on-chain token price and token count. Share amounts reflect the Robinhood multiplier.'));
-  if (analysis.assets.some(asset => asset.valueSource === 'CHAINLINK')) lines.push(analysis.networks
-    ? translate(language, 'A verified Chainlink price is used first; CoinGecko\'s fills in the rest.') : translate(language, 'SOL, USDC and USDT are valued by this deployment\'s verified Chainlink feed; CoinGecko values the rest.'));
   if (analysis.mocked) lines.push(translate(language, 'Test data: these balances or prices come from a loopback harness or a fixture, not from the public network.'));
   lines.push(translate(language, 'Read only: nothing was proposed, signed or sent. Information only: not a recommendation.'));
   return lines;
@@ -420,11 +421,11 @@ function performanceBlocks(view: PortfolioView, language: Language): string[] {
 function sourcesLine(analysis: PortfolioAnalysis, language: Language): string {
   const read = analysis.networks?.filter(n => n.status === 'READ').map(n => n.observedAt).filter((at): at is string => !!at).sort()[0] ?? analysis.observedAt;
   const parts = [translate(language, 'Balances read on chain: {0}.', when(read, language))];
+  if (analysis.assets.some(asset => asset.valueSource === 'CHAINLINK')) parts.push(translate(language, 'A verified Chainlink price is used first; CoinGecko\'s fills in the rest.'));
   if (analysis.prices.retrievedAt && analysis.assets.some(a => a.valueSource === 'COINGECKO')) parts.push(analysis.prices.stale
     ? translate(language, 'Prices: CoinGecko onchain reference, {0} (cached after a failed refresh); not executable quotes.', when(analysis.prices.retrievedAt, language))
     : translate(language, 'Prices: CoinGecko onchain reference, {0}; not executable quotes.', when(analysis.prices.retrievedAt, language)));
   if (analysis.assets.some(asset => asset.valueSource === 'COINGECKO_NATIVE')) parts.push(translate(language, 'Native ETH uses the CoinGecko Ether reference price.'));
-  if (analysis.assets.some(asset => asset.valueSource === 'CHAINLINK')) parts.push(translate(language, 'A verified Chainlink price is used first; CoinGecko\'s fills in the rest.'));
   if (analysis.assets.some(asset => asset.tokenUnits)) parts.push(translate(language, 'Stock token values use the on-chain token price and token count. Share amounts reflect the Robinhood multiplier.'));
   return parts.join(' ');
 }

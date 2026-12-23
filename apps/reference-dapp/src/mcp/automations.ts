@@ -53,10 +53,10 @@ export function deploymentAutomationReader(env: Env, budget?: RequestBudget): Au
 // ── list_automation_types (static) ─────────────────────────────────────────────────────────────────────────────────────────────────────
 /** The Automations workspace's own description of each kind (catalog keys; Portuguese in the central catalog). */
 const KIND_DESCRIPTION: Readonly<Record<AutomationKind, string>> = Object.freeze({ SCHEDULED_DCA: 'Prepares a buy of a fixed amount every week or every day.',
-  PRICE_TRIGGER: 'Prepares a buy or a sell when the price reaches the value you chose.', DAILY_WATCH: 'Tells you regularly how the assets you choose are doing.' });
+  PRICE_TRIGGER: 'Prepares a buy or a sell, or only tells you, when a price or several conditions you choose are met.', DAILY_WATCH: 'Tells you regularly how the assets you choose are doing.' });
 export const AUTOMATION_MANAGEMENT: Readonly<Record<Language, string>> = Object.freeze({
-  EN: 'Creating, activating, pausing, resuming, archiving or changing an automation is done only by its owner in the FloFi app (Automations page), with the owner\'s own confirmation. This MCP server cannot create, change, pause, resume, archive or approve automations, and it never moves funds or signs.',
-  PT: 'Criar, ativar, pausar, retomar, arquivar ou alterar uma automação é feito apenas pelo dono no app da FloFi (página Automações), com a confirmação do próprio dono. Este servidor MCP não pode criar, alterar, pausar, retomar, arquivar nem aprovar automações, e nunca move fundos nem assina.',
+  EN: 'Creating, activating, pausing, resuming, archiving or changing an automation is done only by its owner in the FloFi app (Automations page), with the owner\'s own confirmation. A condition, whether one price or several parts joined by AND, OR and NOT, can be read here and is written in FloFi: in its chat or on its Automations page. This MCP server cannot create, change, pause, resume, archive or approve automations, and it never moves funds or signs.',
+  PT: 'Criar, ativar, pausar, retomar, arquivar ou alterar uma automação é feito apenas pelo dono no app da FloFi (página Automações), com a confirmação do próprio dono. Uma condição, de um só preço ou de várias partes unidas por E, OU e NÃO, pode ser lida aqui e é escrita no FloFi: no chat ou na página Automações. Este servidor MCP não pode criar, alterar, pausar, retomar, arquivar nem aprovar automações, e nunca move fundos nem assina.',
 });
 /** CG-008: how a token by network and exact address is monitored (static, FloFi's own copy). */
 export const MARKET_MONITORING: Readonly<Record<Language, Readonly<Record<string, string>>>> = Object.freeze({

@@ -12,8 +12,13 @@ import { ERROR_TEXT, parseScheduleChange } from '../automations/explain';
 import { validTimeZone } from '../automations/schedule';
 import { tokenRouteOf, tokenSaleIssue } from './automation-token';
 
-import { expressionText, predicatesOf } from '../automations/expression';
+import { expressionText, marketName, METRIC_LABEL, predicatesOf, type Expression, type Predicate } from '../automations/expression';
 import { isObservedAsset, MARKET_NETWORKS } from '../automations/trigger';
+import { answeredRequest, conditionQuestion, conditionWords, readCondition, readyCondition, statedSlippage, tradeAnswer, type ConditionContext, type ConditionLookup, type ConditionQuestion, type ConditionReading, type Need } from './condition-authoring';
+import { conditionName, expressionOfInput, type PriceTrigger } from './condition-edit';
+import { automationHandoffPath } from './automation-link';
+import { draftSentence } from './condition-draft';
+import { translate } from '../i18n/translate';
 
 export const monitorNetwork = (chain: string) => MARKET_NETWORKS.find(key => networkIdentity(key)?.chain === chain);
 export const monitorQuote = (network: (typeof MARKET_NETWORKS)[number]) => quoteOfNetwork(network)!;
@@ -62,21 +67,25 @@ export function parseAutomationDraft(raw: unknown): AutomationDraft {
 }
 const s = COPILOT_V1_PARTS.schema;
 export const AUTOMATION_DRAFT_SCHEMA = s.object({
-  kind: s.choice(['SCHEDULED_DCA', 'PRICE_TRIGGER', 'DAILY_WATCH'], 'Daily or weekly recurring trade, price crossing, or scheduled read-only watch.'),
+  kind: s.choice(['SCHEDULED_DCA', 'PRICE_TRIGGER', 'DAILY_WATCH'], 'Daily or weekly recurring trade; PRICE_TRIGGER for anything that waits for a condition (prices, yield markets, the user\'s wallet or positions, one or several); or a scheduled read-only watch.'),
   asset: s.nullableChoice(['ETH', 'WETH', 'SOL', 'BTC', 'OTHER'], 'Asset to trade or watch, exactly as named: ETH is native ether, WETH is wrapped ether (never one for the other); null if absent.'),
-  side: s.nullableChoice(['BUY', 'SELL'], 'Buy or sell only if stated; null for watch.'),
+  side: s.nullableChoice(['BUY', 'SELL'], 'Buy or sell only if stated; null for watch and for a notify-only alert.'),
   network: s.nullableChoice(AUTOMATION_NETWORKS, 'Exact named network; null if absent. Never infer a mainnet.'),
   amount: s.nullableString('Exact input amount stated, decimal digits; null if missing.'),
   spendAsset: s.nullableChoice(['USDC', 'USDG', 'USDT', 'BTC', 'DEVUSDC', 'ETH', 'WETH', 'SOL', 'OTHER'], 'Token the amount spends; null if missing.'),
   time: s.nullableString('Schedule time in HH:mm (9h = 09:00, 3pm = 15:00), the latest one the user chose anywhere in this conversation; null if never said.'),
-  condition: s.nullableChoice(['PRICE_BELOW', 'PRICE_ABOVE', 'PERCENT_DROP', 'PERCENT_RISE'], 'Explicit price direction, or a percentage fall/rise; null otherwise.'),
+  condition: s.nullableChoice(['PRICE_BELOW', 'PRICE_ABOVE', 'PERCENT_DROP', 'PERCENT_RISE'], 'Only for exactly one price condition: its explicit direction, or a percentage fall/rise. Null for anything else (several conditions, "not", a duration, days or hours, an APY, a TVL, a balance or a position): FloFi reads those from the user\'s own words.'),
   threshold: s.nullableString('Explicit USD threshold, or for a percentage move the USD reference price the user stated ("from $3000"); normalized decimal; null if absent. Never the current price.'),
   percent: s.nullableString('Percentage of a stated price move ("drops 5%" = "5"); null otherwise.'),
   frequency: s.nullableChoice(['DAILY', 'WEEKLY'], 'How a scheduled automation repeats, from the whole conversation (an earlier message counts; the latest change wins); null if never said.'),
   weekday: s.nullableChoice([...WEEKDAYS], 'Weekday of a weekly schedule, the latest one the user chose in this conversation; null for a daily schedule or if never said.'),
   timezone: s.nullableString('IANA time zone (e.g. Europe/Lisbon) only if the user explicitly named a time zone or the place whose time to use; null otherwise (FloFi uses the user\'s own device time zone).'),
 });
-export type AutomationGrounding = { kind: 'PROPOSAL'; input: AutomationInput } | { kind: 'CLARIFICATION'; message: string; missing: readonly import('./copilot-draft').DraftField[] } | { kind: 'UNSUPPORTED'; message: string };
+/** FloFi's question about a condition, with what its answer completes. */
+export type ConditionOpen = { readonly question: ConditionQuestion; readonly needs: readonly Need[]; readonly request: string; /** The person's other words of this request: what they said of the trade. */ readonly words?: string };
+export type AutomationGrounding = { kind: 'PROPOSAL'; input: AutomationInput; /** What the person asked for that this proposal does not hold, said beside it. */ notes?: readonly string[] } | { kind: 'CLARIFICATION'; message: string; missing: readonly import('./copilot-draft').DraftField[]; /** The question is about the condition itself. */ condition?: ConditionOpen } | { kind: 'UNSUPPORTED'; message: string }
+  /** FloFi has to look something up first (a market, a token, the owner's wallet), then reads the same words again. */ | { kind: 'LOOKUP'; lookup: ConditionLookup; /** For a surface that cannot look it up. */ message: string }
+  /** Understood, but part of it is chosen in the Automations form: `path` opens it filled in (null: it does not fit in a link). */ | { kind: 'FORM'; message: string; path: string | null };
 const NETWORK = { ETHEREUM: 'ethereum', BASE: 'base', BASE_SEPOLIA: 'base-sepolia', ETHEREUM_SEPOLIA: 'ethereum-sepolia', SOLANA: 'solana', SOLANA_DEVNET: 'solana-devnet',
   ARBITRUM: 'arbitrum-one', ROBINHOOD: 'robinhood' } as const;
 /** The stablecoin a purchase spends on a network, from the automation route catalog (USDC; devUSDC on Solana Devnet; USDG on Robinhood Chain). */
@@ -155,15 +164,51 @@ const BUY = /\b(?:buy|purchase|compr\w*)\b/i, SELL = /\b(?:sell|vend\w*)\b/i;
 const BELOW = /\b(?:below|under|abaixo|menos de)\b/i, ABOVE = /\b(?:above|over|acima|mais de)\b/i;
 const DROP = /\b(?:drops?|dropped|falls?|fell|declines?|cai|cair|caiu|desce|descer|desceu)\b/i, RISE = /\b(?:rises?|rose|climbs?|gains?|sobe|subir|subiu)\b/i;
 
+type TradeAction = Extract<PriceTrigger['action'], { kind: 'ROUTE' }> & { asset: 'ETH' | 'WETH' | 'SOL' | 'BTC' };
+/** What a draft trades, each value checked against the person's words: the side, the amount and what it spends, the network, and for Bitcoin its stablecoin and address. */
+function groundTrade(raw: AutomationDraft, request: string, language: CopilotLanguage): { ok: true; action: TradeAction } | { ok: false; grounding: AutomationGrounding } {
+  const ask = (message: string, ...missing: import('./copilot-draft').DraftField[]) => ({ ok: false as const, grounding: { kind: 'CLARIFICATION' as const, message, missing } });
+  const refuse = (message: string) => ({ ok: false as const, grounding: { kind: 'UNSUPPORTED' as const, message } });
+  if (!raw.side || !(raw.side === 'BUY' ? BUY : SELL).test(request)) return ask('Should FloFi prepare a buy or a sell?', 'side');
+  let bitcoin: { quote: string; recipient: string } | null = null;
+  if (!raw.amount || !groundedAmount(request, raw.amount) || !raw.spendAsset || !new RegExp(`\\b${raw.spendAsset}\\b`, 'i').test(request)) return ask('What amount and input asset should each proposal spend?', 'amount', 'spendAsset');
+  const money = [...request.matchAll(/(\d+(?:[.,]\d+)*)\s*(USDC|USDG|USDT|BTC|devUSDC|ETH|WETH|SOL)\b/gi)];
+  if (!money.some(m => m[2]!.toUpperCase() === raw.spendAsset && groundedAmount(m[1]!, raw.amount!))) return ask('What amount and input asset should each proposal spend?', 'amount', 'spendAsset');
+  if (raw.network && !(raw.network in NETWORK) && (raw.network === 'OTHER' || mentionedNetworks(request).includes(raw.network))) return refuse('This automation route is not supported.');
+  if (!raw.network || !(raw.network in NETWORK) || !mentionedNetworks(request).includes(raw.network as Exclude<AutomationDraft['network'], 'OTHER' | null>) ||
+    (['BASE', 'SOLANA', 'ETHEREUM', 'ARBITRUM', 'ROBINHOOD'].includes(raw.network) && TESTNET_WORDS.test(request))) return ask('Which network should this automation use? Name the test network or mainnet explicitly.', 'network');
+  const network = NETWORK[raw.network as keyof typeof NETWORK];
+  // BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: a purchase spends the network's stablecoin; a sale spends exactly the asset named (selling ETH spends
+  // native ETH, selling WETH spends WETH): one is never accepted for the other.
+  if (raw.asset === 'BTC') {
+    if (TESTNET_WORDS.test(request)) return refuse('Bitcoin Mainnet only.');
+    const stable = new Set((request.match(/\b(?:USDC|USDG|USDT)\b/gi) ?? []).map(x => x.toUpperCase()));
+    if (stable.size !== 1) return ask(language === 'PT' ? 'Qual stablecoin pretende usar?' : 'Which stablecoin should this use?', 'outputAsset');
+    const addresses = request.match(/\b(?:0x[a-fA-F0-9]{40}|bc1[02-9ac-hj-np-z]{11,71}|BC1[02-9AC-HJ-NP-Z]{11,71}|[1-9A-HJ-NP-Za-km-z]{26,44})\b/g);
+    if (addresses?.length !== 1) return ask(language === 'PT' ? 'Qual é o endereço de destino?' : 'Which address should receive the funds?', 'recipient');
+    bitcoin = { quote: [...stable][0]!, recipient: addresses[0]! };
+  }
+  const expected = raw.side === 'BUY' ? bitcoin?.quote ?? quoteOf(network).toUpperCase() : raw.asset;
+  if (expected !== raw.spendAsset) return refuse('The input asset does not match this automation route.');
+  return { ok: true, action: { kind: 'ROUTE', ...bitcoin, asset: raw.asset as TradeAction['asset'], side: raw.side, network, amount: raw.amount, slippageBps: DEFAULT_SLIPPAGE_BPS } };
+}
+/** Why FloFi has no route for a trade, or null. */
+function routeIssue(action: TradeAction): string | null {
+  const route = routeStrategy(action);
+  // BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: native ETH where only WETH trades (the test networks) is said as such, never traded as WETH.
+  if (!route.ok && action.asset === 'ETH' && routeStrategy({ ...action, asset: 'WETH' }).ok) return 'This network has no native ETH automation route; it trades WETH. Ask for WETH to use it.';
+  return route.ok ? null : 'The input asset does not match this automation route.';
+}
+
 /**
  * Untrusted interpretation → grounded input of the existing Automation domain. No IO or authority. BUILD-FLOFI-UX-AUTOMATION-001: `text` is the
  * person's words in this request, asides included (where the schedule's weekday, time and time zone may be said); `request` is the open request
  * with, for a change to the proposal shown, that proposal's values: the asset, side, amount, network and conditions come from it only.
  * `timezone`: their device's time zone, used unless they explicitly asked for another one.
  */
-export function groundAutomationDraft(raw: AutomationDraft, text: string, timezone: string, now = Date.now(), language: CopilotLanguage = 'EN',
+function groundOne(raw: AutomationDraft, text: string, timezone: string, now: number, language: CopilotLanguage,
   /** The open request (and the shown proposal's values): its financial fields, a schedule read without the model, a bare-number time, exclusions. */
-  request: string = text): AutomationGrounding {
+  request: string): AutomationGrounding {
   const ask = (message: string, ...missing: import('./copilot-draft').DraftField[]): AutomationGrounding => ({ kind: 'CLARIFICATION', message, missing });
   const refuse = (message: string): AutomationGrounding => ({ kind: 'UNSUPPORTED', message });
   if (raw.asset === 'BTC') request = request.replace(/\bbitcoin\b/gi, 'BTC');
@@ -202,30 +247,8 @@ export function groundAutomationDraft(raw: AutomationDraft, text: string, timezo
   const zone = raw.timezone ?? timezone;
   const watch = raw.kind === 'DAILY_WATCH';
   if (watch && (!/\b(?:watch|check|monitor\w*|verifica\w*|acompanha\w*)\b/i.test(request) || BUY.test(request) || SELL.test(request))) return ask('Should FloFi only check the asset, or prepare a trade?', 'kind');
-  if (!watch && (!raw.side || !(raw.side === 'BUY' ? BUY : SELL).test(request))) return ask('Should FloFi prepare a buy or a sell?', 'side');
-  let bitcoin: { quote: string; recipient: string } | null = null;
-  let network: (typeof NETWORK)[keyof typeof NETWORK] | null = null;
-  if (!watch) {
-    if (!raw.amount || !groundedAmount(request, raw.amount) || !raw.spendAsset || !new RegExp(`\\b${raw.spendAsset}\\b`, 'i').test(request)) return ask('What amount and input asset should each proposal spend?', 'amount', 'spendAsset');
-    const money = [...request.matchAll(/(\d+(?:[.,]\d+)*)\s*(USDC|USDG|USDT|BTC|devUSDC|ETH|WETH|SOL)\b/gi)];
-    if (!money.some(m => m[2]!.toUpperCase() === raw.spendAsset && groundedAmount(m[1]!, raw.amount!))) return ask('What amount and input asset should each proposal spend?', 'amount', 'spendAsset');
-    if (raw.network && !(raw.network in NETWORK) && (raw.network === 'OTHER' || mentionedNetworks(request).includes(raw.network))) return refuse('This automation route is not supported.');
-    if (!raw.network || !(raw.network in NETWORK) || !mentionedNetworks(request).includes(raw.network as Exclude<AutomationDraft['network'], 'OTHER' | null>) ||
-      (['BASE', 'SOLANA', 'ETHEREUM', 'ARBITRUM', 'ROBINHOOD'].includes(raw.network) && TESTNET_WORDS.test(request))) return ask('Which network should this automation use? Name the test network or mainnet explicitly.', 'network');
-    network = NETWORK[raw.network as keyof typeof NETWORK];
-    // BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: a purchase spends the network's stablecoin; a sale spends exactly the asset named (selling ETH spends
-    // native ETH, selling WETH spends WETH): one is never accepted for the other.
-    if (raw.asset === 'BTC') {
-      if (TESTNET_WORDS.test(request)) return refuse('Bitcoin Mainnet only.');
-      const stable = new Set((request.match(/\b(?:USDC|USDG|USDT)\b/gi) ?? []).map(x => x.toUpperCase()));
-      if (stable.size !== 1) return ask(language === 'PT' ? 'Qual stablecoin pretende usar?' : 'Which stablecoin should this use?', 'outputAsset');
-      const addresses = request.match(/\b(?:0x[a-fA-F0-9]{40}|bc1[02-9ac-hj-np-z]{11,71}|BC1[02-9AC-HJ-NP-Z]{11,71}|[1-9A-HJ-NP-Za-km-z]{26,44})\b/g);
-      if (addresses?.length !== 1) return ask(language === 'PT' ? 'Qual é o endereço de destino?' : 'Which address should receive the funds?', 'recipient');
-      bitcoin = { quote: [...stable][0]!, recipient: addresses[0]! };
-    }
-    const expected = raw.side === 'BUY' ? bitcoin?.quote ?? quoteOf(network).toUpperCase() : raw.asset;
-    if (expected !== raw.spendAsset) return refuse('The input asset does not match this automation route.');
-  }
+  const trade = watch ? null : groundTrade(raw, request, language);
+  if (trade && !trade.ok) return trade.grounding;
   const schedule = { frequency: daily ? 'DAILY' as const : 'WEEKLY' as const, weekday: daily ? null : weekdays[0] ?? null, time: raw.time ?? '', timezone: zone };
   if (raw.kind !== 'PRICE_TRIGGER') {
     const bareTime = /(?:^|\n)(\d{1,2})(?::([0-5]\d)|h)?[.!]?(?:$|\n)/.exec(request);
@@ -250,14 +273,8 @@ export function groundAutomationDraft(raw: AutomationDraft, text: string, timezo
       (raw.condition === 'PRICE_BELOW' ? BELOW : ABOVE).test(match[2]!) && (match[3] || match[5]) && groundedAmount(match[4]!, raw.threshold!)))
       return ask('What USD price threshold and direction should trigger the proposal?', 'threshold', 'condition');
   }
-  const action = watch ? null : { kind: 'ROUTE' as const, ...bitcoin, asset: raw.asset, side: raw.side!, network: network!, amount: raw.amount!, slippageBps: DEFAULT_SLIPPAGE_BPS };
-  if (action) {
-    const route = routeStrategy(action);
-    // BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: native ETH where only WETH trades (the test networks) is said as such, never traded as WETH.
-    if (!route.ok && action.asset === 'ETH' && routeStrategy({ ...action, asset: 'WETH' }).ok)
-      return refuse('This network has no native ETH automation route; it trades WETH. Ask for WETH to use it.');
-    if (!route.ok) return refuse('The input asset does not match this automation route.');
-  }
+  const action = trade?.action ?? null, routed = action && routeIssue(action);
+  if (routed) return refuse(routed);
   const limits = { maxAmountPerExecution: raw.amount, maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null };
   const label = raw.kind === 'DAILY_WATCH' ? 'Daily watch' : raw.kind === 'SCHEDULED_DCA' ? 'Scheduled DCA' : 'Price trigger';
   const name = `${raw.asset} ${language === 'PT' ? portugueseAutomations[label] ?? label : label}`;
@@ -271,6 +288,143 @@ export function groundAutomationDraft(raw: AutomationDraft, text: string, timezo
   const validated = validateAutomationInput(input, now);
   return validated.ok ? { kind: 'PROPOSAL', input } : ask('Check the automation amount, schedule and threshold.', 'amount', 'schedule', 'threshold');
 }
+// ── BUILD-FLOFI-DEFI-INTELLIGENCE-001 (C04): conditions ──────────────────────────────────────────────────────────────────────────────────
+/** What a condition is read with: what the surface can look up, the person's own messages of this request, and the proposal on screen this may be a change to. */
+export type ConditionOptions = { readonly ctx: ConditionContext; readonly messages: readonly string[]; readonly shown: PriceTrigger | null };
+const NO_LIMIT = { maxAmountPerExecution: null, maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null } as const;
+/** The kind of wallet whose assets or positions a condition compares, or null when it reads no particular one; 'BOTH' when it asks for two, which no rule has. */
+function walletOf(expression: Expression): 'solana' | 'eip155' | 'BOTH' | null {
+  const kinds = new Set(predicatesOf(expression.root).flatMap(p => 'network' in p.subject ? [p.subject.network === 'solana' ? 'solana' as const : 'eip155' as const] : []));
+  return kinds.size > 1 ? 'BOTH' : [...kinds][0] ?? null;
+}
+/** What one comparison is called in the name of its automation: no number, holding or position. */
+const metricName = (language: CopilotLanguage) => (p: Predicate): string => {
+  const label = translate(language, METRIC_LABEL[p.metric]), market = 'kind' in p.subject ? p.subject.kind === 'MARKET' ? marketName(p.subject, language) : p.subject.asset : null;
+  return market ? `${p.metric.startsWith('APY') ? 'APY' : label} · ${market}` : label;
+};
+const nameOf = (expression: Expression, traded: string | null, language: CopilotLanguage): string => (traded ? `${traded} ${translate(language, 'Condition trigger')}` : translate(language, 'Alert: {0}', conditionName(expression, metricName(language)))).slice(0, 80).trim();
+const NOTIFY_ONLY = 'Only notify me', REFUSED = 'You said what FloFi should not do. Say what it should do, and when.';
+/**
+ * A condition in the person's words as a proposal, one question, or what has to be looked up. `trade`: what the model read of the trade, checked here against the words beside the
+ * condition and never against the condition's own. Null: the words ask for a trade and nobody has read it yet, or they state no condition.
+ */
+export function authorCondition(request: string, ctx: ConditionContext, options: { readonly trade?: { readonly raw: AutomationDraft; /** The person's other words about it. */ readonly words?: string } | null; /** They already asked to be told. */ readonly alert?: boolean } = {}): AutomationGrounding | null {
+  const { language } = ctx, t = (key: string, ...params: string[]) => translate(language, key, ...params), reading = readCondition(request, ctx), more = options.trade?.words ?? '', slippage = reading.trade?.slippageBps ?? statedSlippage(more, language);
+  const refuse = (message: string): AutomationGrounding => ({ kind: 'UNSUPPORTED', message });
+  const ask = (text: string, choices: ConditionQuestion['choices'] = []): AutomationGrounding => ({ kind: 'CLARIFICATION', message: text, missing: ['condition'], condition: { request, needs: [], question: { text, choices, options: choices.map(choice => choice.label), drop: [] } } });
+  if (reading.refused) return ask(t(REFUSED));
+  // Another step of funds is another automation: said before anything of the condition is asked.
+  if (reading.trade && reading.trade.steps > 1 && !reading.needs.some(need => need.code === 'ONE_RESULT')) return ask(t('An automation prepares one trade. Which one should it be? Write the whole request with only that one.'));
+  if (reading.lookup) return { kind: 'LOOKUP', lookup: reading.lookup, message: t('FloFi could not look this up now. Try again in a moment.') };
+  const question = conditionQuestion(reading, ctx);
+  if (question) return { kind: 'CLARIFICATION', message: question.text, missing: ['condition'], condition: { question, needs: reading.needs, request } };
+  if (!reading.root) return null;
+  const { trade } = reading, told = { label: t(NOTIFY_ONLY), request: `${language === 'PT' ? 'Me avise: ' : 'Notify me: '}${trade ? request.replace(trade.text, ' ') : request}` };
+  let action: TradeAction | null = null;
+  if (trade?.other && !trade.side) return ask(t('An automation notifies you, or prepares a buy or a sell. It cannot prepare “{0}”. Should it only notify you?', trade.text.replace(/\s+/g, ' ').trim()), [told]);
+  const traded = trade ? `${trade.text}\n${more}` : BUY.test(more) || SELL.test(more) ? more : null;
+  if (traded !== null) {
+    if (!options.trade) return null;
+    const words = traded.replace(/\bbitcoin\b/gi, 'BTC'), { raw } = options.trade;
+    if (raw.asset !== 'OTHER') {
+      // The asset it trades is one the trade names, never one that is only in the condition.
+      if (!raw.asset || !new RegExp(`\\b${raw.asset}\\b`, 'i').test(words)) return { kind: 'CLARIFICATION', message: 'Which asset should this automation watch or trade?', missing: ['asset'] };
+      const grounded = groundTrade(raw, words, language), issue = grounded.ok ? routeIssue(grounded.action) : null;
+      if (!grounded.ok) return grounded.grounding;
+      if (issue) return refuse(issue);
+      // The limit the person wrote is theirs; without one it is FloFi's usual one.
+      action = slippage === null ? grounded.action : { ...grounded.action, slippageBps: slippage };
+    }
+  } else if (!reading.alert && !options.alert) return ask(t('Should FloFi only notify you, or prepare a buy or a sell?'), [told]);
+  const timezone = reading.zone ?? ctx.timezone, namespace = action ? action.network.startsWith('solana') ? 'solana' : 'eip155' : undefined, unlisted = traded !== null && !action;
+  const caps = capNotes([...trade?.caps ?? [], ...more.split('\n').flatMap(line => tradeAnswer(line, language)?.caps ?? [])], language);
+  if (reading.choose.length || unlisted) {
+    const every = readyCondition({ ...reading, choose: [] }, ctx), checkEveryMinutes = every.ok ? every.value.expression.checkEveryMinutes : reading.every ?? 15, choose = [...reading.choose.map(part => `“${part}”`), ...unlisted ? [`“${traded!.replace(/\s+/g, ' ').trim()}”`] : []];
+    const name = action ? `${action.asset} ${t('Condition trigger')}` : t('Alert with a condition'), sentence = draftSentence(reading.root, checkEveryMinutes, language, timezone).text;
+    return { kind: 'FORM', path: automationHandoffPath({ name, timezone, checkEveryMinutes, root: reading.root, action }), message: [t('FloFi understood: {0}.', sentence),
+      reading.choose.length ? t('Choose what is yours in the form: {0}.', choose.join(', ')) : t('Choose the exact token of the trade in the form: {0}.', choose.join(', ')), ...caps.notes ?? []].join('\n') };
+  }
+  const ready = readyCondition(reading, ctx, namespace);
+  if (!ready.ok) return ask(t(ready.message ?? ERROR_TEXT.AUTOMATION_CONDITION_INVALID!));
+  const { expression } = ready.value;
+  if (walletOf(expression) === 'BOTH') return ask(t('One automation reads one wallet. Write one alert for Solana and one for the other network.'));
+  const input: AutomationInput = { version: 1, kind: 'PRICE_TRIGGER', name: nameOf(expression, action?.asset ?? null, language), timezone, expression, action, limits: { ...NO_LIMIT, maxAmountPerExecution: action?.amount ?? null }, expiresAt: null };
+  const validated = validateAutomationInput(input, ctx.now);
+  return validated.ok ? { kind: 'PROPOSAL', input, ...caps } : ask(t(ERROR_TEXT[validated.code] ?? ERROR_TEXT.AUTOMATION_CONDITION_INVALID!));
+}
+/** A limit over time is never set from words in passing, nor left out in silence. */
+const capNotes = (caps: readonly string[], language: CopilotLanguage): { notes?: readonly string[] } => caps.length ? { notes: [translate(language, 'Not included: {0}. Set limits on the Automations page.', caps.map(cap => `“${cap.trim()}”`).join(', '))] } : {};
+/** What only a reading of the whole condition can ask: how its parts go together, or which result is whose. */
+const WHOLE: ReadonlySet<string> = new Set(['ONE_RESULT', 'CONNECTIVE', 'GROUPING', 'SCOPE', 'EACH', 'TIMES', 'HOURS', 'HOLD', 'SIDE']);
+/** Whether the one price condition a draft gives is the one the words state: the same asset, number, reference and direction. */
+function sameComparison(input: AutomationInput, reading: ConditionReading): boolean {
+  if (input.kind !== 'PRICE_TRIGGER' || !input.condition || reading.root?.op !== 'IS') return false;
+  const said = reading.root, drafted = expressionOfInput(input).root as Predicate, direction = (comparison: string) => comparison.slice(0, 2);
+  return said.metric === drafted.metric && Number(said.value) === Number(drafted.value) && direction(said.comparison) === direction(drafted.comparison) && 'asset' in (said.subject ?? {}) && (said.subject as { asset: string }).asset === (drafted.subject as { asset: string }).asset
+    && (drafted.metric !== 'PRICE_CHANGE' || Number(said.reference) === Number(drafted.reference));
+}
+/**
+ * The proposal of an automation draft, or what is missing. A schedule or a watch is grounded as before (`groundOne`). A condition is read from the person's words by FloFi itself: a draft
+ * can neither add to it, lose a part of it nor turn it round. Exactly one price comparison with a trade keeps its own form and its own questions, once every other word is accounted for.
+ */
+export function groundAutomationDraft(raw: AutomationDraft, text: string, timezone: string, now = Date.now(), language: CopilotLanguage = 'EN', request: string = text, conditions?: ConditionOptions): AutomationGrounding {
+  const one = (draft = raw) => groundOne(draft, text, timezone, now, language, request);
+  if (raw.kind !== 'PRICE_TRIGGER') return one();
+  const ctx: ConditionContext = conditions?.ctx ?? { language, timezone, now, reads: { markets: false, portfolio: false, tokens: false }, owners: [], market: null }, messages = conditions?.messages ?? [request], shown = conditions?.shown ?? null;
+  // One line, one message: the lines that state a condition are read together, and the ones that only answer FloFi's question about the trade ("10 USDC", "on Base") never are. A whole request
+  // written again takes the place of the one before it; anything else that adds to a condition is read beside it, so the first part is never lost behind the second.
+  const lines = messages.flatMap(message => message.split('\n')).map(line => line.replace(/^\s*[-•*]\s+/, '').trim()).filter(Boolean), read = lines.map(line => { const answer = tradeAnswer(line, language), reading = answer ? null : readCondition(line, { ...ctx, wrapped: true });
+    return { line, answer, reading: reading && (reading.root || reading.needs.length || reading.odd.length || reading.lookup || reading.choose.length) ? reading : null }; });
+  const from = Math.max(0, read.findLastIndex(({ reading }) => reading && (reading.trade || reading.alert) && reading.clauses + reading.needs.length > 0)), stating = read.filter(({ reading }, i) => reading && i >= from), stated = stating.map(({ line }) => line).join('\n');
+  const own = stating.length > 1 ? readCondition(stated, { ...ctx, wrapped: true }) : stating[0]?.reading ?? null, asides = read.filter(item => !stating.includes(item));
+  const others = asides.map(({ line }) => line).join('\n'), unclear = (condition: PriceTrigger): AutomationGrounding => {
+    // The sentence may name a holding or a position, so it is FloFi's own question and never a model's to say again.
+    const message = translate(language, 'Which part should change? The condition is: {0}', `${language === 'PT' ? 'Se' : 'If'} ${expressionText(expressionOfInput(condition), language, condition.timezone)}.`);
+    return { kind: 'CLARIFICATION', missing: ['condition'], message, condition: { request, needs: [], question: { text: message, options: [], choices: [], drop: [] } } };
+  };
+  // "10 USDC every week": the amount is the answer, and how often is a limit no automation of this kind has. Asked once, of the message that says it.
+  const limits = asides.includes(read.at(-1)!) ? read.at(-1)!.answer?.odd ?? [] : [], slippage = own?.trade?.slippageBps ?? statedSlippage(others, language);
+  if (limits.length) { const message = translate(language, 'FloFi did not understand {0}. Say that part in other words.', limits.map(part => `“${part}”`).join(', ')); return { kind: 'CLARIFICATION', missing: ['condition'], message }; }
+  const caps = capNotes([...own?.trade?.caps ?? [], ...asides.flatMap(({ answer }) => answer?.caps ?? [])], language);
+  /** The old form of a proposal with what the person said beside it: the slippage limit is theirs, and a limit over time is said not to be in it. */
+  const slipped = (grounding: AutomationGrounding): AutomationGrounding => grounding.kind !== 'PROPOSAL' ? grounding : slippage !== null && 'action' in grounding.input && grounding.input.action?.kind === 'ROUTE'
+    ? { ...grounding, input: { ...grounding.input, action: { ...grounding.input.action, slippageBps: slippage } } as AutomationInput, ...caps } : { ...grounding, ...caps };
+  if (!own) {
+    if (!shown?.expression) return slipped(one());
+    // Only the trade changes: the condition on screen stays whole.
+    const words = [...shown.action?.kind === 'ROUTE' && shown.action.asset !== 'TOKEN' ? [tradeWords(shown.action)] : [], ...messages].join('\n').replace(/\bbitcoin\b/gi, 'BTC');
+    if (!raw.side || !raw.asset || raw.asset === 'OTHER' || !new RegExp(`\\b${raw.asset}\\b`, 'i').test(words)) return unclear(shown);
+    const grounded = groundTrade(raw, words, language), issue = grounded.ok ? routeIssue(grounded.action) : null;
+    if (!grounded.ok) return grounded.grounding;
+    if (issue) return { kind: 'UNSUPPORTED', message: issue };
+    const input = { ...shown, action: grounded.action, limits: { ...shown.limits, maxAmountPerExecution: grounded.action.amount } } as AutomationInput;
+    return validateAutomationInput(input, now).ok ? { kind: 'PROPOSAL', input } : unclear(shown);
+  }
+  if (own.refused) return { kind: 'CLARIFICATION', message: translate(language, REFUSED), missing: ['condition'] };
+  // A few words about a longer condition are a change to a part of it, never the whole of it from now on.
+  if (shown?.expression && !own.alert && !own.trade && own.clauses < predicatesOf(shown.expression.root).length) return unclear(shown);
+  const p = own.root?.op === 'IS' ? own.root : null, priced = p && (p.metric === 'PRICE' || p.metric === 'PRICE_CHANGE') && p.subject && 'asset' in p.subject && isObservedAsset(p.subject.asset), wants = Boolean(own.trade || raw.side && (BUY.test(others) || SELL.test(others)));
+  // "Notify me about ETH" and then "when it falls below $3,000": the one asset the person already named is what "it" is, and they already asked to be told.
+  const earlier = conditionWords(others, language), assets = [...new Set(earlier.flatMap(w => w.k === 'ASSET' && !/^USD[A-Z]$/i.test(w.symbol) ? [w.symbol] : []))], it = own.needs.length > 0 && own.needs.every(need => need.code === 'SUBJECT') && assets.length === 1;
+  let asked: AutomationGrounding | null = null;
+  if (!it && !own.odd.length && !own.lookup && own.every === null && own.zone === null && wants && (own.trade?.steps ?? 1) <= 1 && !own.trade?.other && (priced || !own.root) && !own.needs.some(need => WHOLE.has(need.code))) {
+    // A draft that left the condition empty is given what the words say; one that states another is refused below.
+    const empty = raw.condition === null && raw.threshold === null && raw.percent === null && priced && !own.needs.length && (p.metric === 'PRICE' ? p.comparison === 'LT' || p.comparison === 'GT' : true);
+    const drafted = one(!empty ? raw : p.metric === 'PRICE' ? { ...raw, condition: p.comparison === 'LT' ? 'PRICE_BELOW' : 'PRICE_ABOVE', threshold: p.value } : { ...raw, condition: p.value.startsWith('-') ? 'PERCENT_DROP' : 'PERCENT_RISE', threshold: p.reference, percent: p.value.replace('-', '') });
+    // What the old checks could not find in the words ("when $3,000 is above ETH") is read whole below, once nothing of it is missing.
+    // A draft that says another condition than they do is asked about, as before.
+    const agrees = p && p.subject && 'asset' in p.subject && (p.metric === 'PRICE' ? raw.condition === (p.comparison.startsWith('LT') ? 'PRICE_BELOW' : 'PRICE_ABOVE') && Number(raw.threshold) === Number(p.value)
+      : raw.condition === (p.value.startsWith('-') ? 'PERCENT_DROP' : 'PERCENT_RISE') && Number(raw.threshold) === Number(p.reference) && Number(raw.percent) === Math.abs(Number(p.value)));
+    const unfound = drafted.kind === 'CLARIFICATION' && !own.needs.length && own.root && (drafted.missing.includes('asset') || (empty || agrees) && drafted.missing.some(field => field === 'threshold' || field === 'percent' || field === 'condition'));
+    if (drafted.kind !== 'PROPOSAL' && !unfound || drafted.kind === 'PROPOSAL' && !own.needs.length && sameComparison(drafted.input, own)) return slipped(drafted);
+    if (drafted.kind === 'CLARIFICATION' && !drafted.missing.includes('asset')) asked = drafted;
+  }
+  const whole = it ? answeredRequest({ request: stated, needs: own.needs, choices: [], drop: [] }, assets[0]!, ctx)?.request : undefined;
+  const authored = authorCondition(whole ?? stated, ctx, { trade: { raw, ...others ? { words: others } : {} }, alert: earlier.some(w => w.k === 'ALERT') }) ?? one();
+  // Where FloFi has no such trade either way, the question it asked before stands.
+  if (asked && authored.kind === 'UNSUPPORTED') return asked;
+  return authored.kind === 'CLARIFICATION' && authored.condition ? { ...authored, condition: { ...authored.condition, words: others } } : authored;
+}
 /**
  * BUILD-FLOFI-UX-AUTOMATION-001: the kind of wallet that owns an automation's proposals: a Solana route (or a Solana token) is claimed and signed by a
  * Solana wallet, an EVM route by an EVM wallet (the server refuses another: AUTOMATION_WALLET_NAMESPACE_MISMATCH). Null: no route (a watch or a
@@ -278,6 +432,8 @@ export function groundAutomationDraft(raw: AutomationDraft, text: string, timezo
  */
 export function automationWalletKind(input: AutomationInput | null | undefined): 'solana' | 'eip155' | null {
   const action = input && 'action' in input ? input.action : null;
+  // An alert about what a wallet holds belongs to that wallet: a Solana position is not read by an EVM one.
+  if (action === null && input?.kind === 'PRICE_TRIGGER' && input.expression) { const wallet = walletOf(input.expression); return wallet === 'BOTH' ? null : wallet; }
   if (action?.kind !== 'ROUTE') return null;
   return action.network.startsWith('solana') ? 'solana' : 'eip155';
 }
@@ -332,11 +488,7 @@ export function proposalWords(input: AutomationInput): string {
     parts.push(s.frequency === 'DAILY' ? 'every day' : `every ${WEEKDAY_EN[(s.weekday ?? 1) - 1]}`, `at ${s.time}`, s.timezone);
   }
   const action = 'action' in input ? input.action : null;
-  if (action?.kind === 'ROUTE' && action.asset !== 'TOKEN') {
-    const spend = action.side === 'BUY' ? action.quote ?? quoteOf(action.network) : action.asset;
-    if (action.asset === 'BTC' && action.quote && action.recipient) parts.push(action.quote, action.recipient);
-    parts.push(action.side === 'BUY' ? 'buy' : 'sell', action.asset, `${action.amount} ${spend}`, `on ${NETWORK_WORDS[action.network] ?? action.network}`);
-  }
+  if (action?.kind === 'ROUTE' && action.asset !== 'TOKEN') parts.push(tradeWords(action));
   if (input.kind === 'DAILY_WATCH') parts.push('check', ...input.watch.assets);
   // A condition with several parts is said whole, in the one wording every surface uses, or a change to the proposal would keep only a part of it.
   if (input.kind === 'PRICE_TRIGGER' && input.expression) parts.push(expressionText(input.expression, 'EN', input.timezone), `checked every ${input.expression.checkEveryMinutes} minutes`);
@@ -346,6 +498,11 @@ export function proposalWords(input: AutomationInput): string {
       : `${c.asset} ${c.type === 'PRICE_BELOW' ? 'below' : 'above'} $${c.threshold}`);
   }
   return parts.join(' ');
+}
+/** What a proposal trades, in the words `groundTrade` reads. */
+function tradeWords(action: Exclude<Extract<PriceTrigger['action'], { kind: 'ROUTE' }>, { asset: 'TOKEN' }>): string {
+  const spend = action.side === 'BUY' ? action.quote ?? quoteOf(action.network) : action.asset;
+  return [...action.asset === 'BTC' && action.quote && action.recipient ? [action.quote, action.recipient] : [], action.side === 'BUY' ? 'buy' : 'sell', action.asset, `${action.amount} ${spend}`, `on ${NETWORK_WORDS[action.network] ?? action.network}`].join(' ');
 }
 /** BUILD-FLOFI-UX-AUTOMATION-001: words that make a message a new request, not a change to the proposal shown (`rescheduleDraft`'s own rule). */
 export const newAutomationRequest = (text: string): boolean => NEW_REQUEST.test(text);

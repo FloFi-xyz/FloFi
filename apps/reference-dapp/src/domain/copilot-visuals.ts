@@ -38,13 +38,15 @@ export type VisualBadge = { readonly tone: 'complete' | 'partial'; readonly text
 export type Visual =
   | { readonly type: 'card'; readonly title: string; readonly subtitle?: string; readonly asset?: VisualAsset; readonly protocol?: string; readonly badge?: VisualBadge; readonly language?: VisualLanguage;
     readonly items: readonly VisualFigure[]; readonly note?: string }
-  | { readonly type: 'comparison'; readonly title?: string; readonly columns: readonly { readonly title: string; readonly asset?: VisualAsset; readonly protocol?: string }[];
+  | { readonly type: 'comparison'; readonly title?: string; readonly language?: VisualLanguage; readonly columns: readonly { readonly title: string; readonly asset?: VisualAsset; readonly protocol?: string }[];
     readonly rows: readonly { readonly label: string; readonly format: VisualFormat; readonly unit?: string; readonly values: readonly (number | null)[] }[]; readonly note?: string }
   | { readonly type: 'metrics'; readonly items: readonly VisualFigure[] }
   | { readonly type: 'bar'; readonly title: string; readonly format: VisualFormat; readonly unit?: string; readonly language?: VisualLanguage;
-    readonly items: readonly { readonly label: string; readonly value: number; readonly asset?: VisualAsset; /** A network's registry key, for its mark. */ readonly network?: string }[]; readonly note?: string }
-  | { readonly type: 'line'; readonly title: string; readonly format: VisualFormat; readonly unit?: string;
-    readonly points: readonly { readonly label: string; readonly value: number }[]; readonly note?: string }
+    readonly items: readonly { readonly label: string; readonly value: number; readonly asset?: VisualAsset; /** A network's registry key, for its mark. */ readonly network?: string }[]; readonly note?: string;
+    /** The items are parts of one whole, so a full track is 100%, not the largest item. FloFi's own blocks only. */ readonly whole?: true }
+  | { readonly type: 'line'; readonly title: string; readonly format: VisualFormat; readonly unit?: string; readonly language?: VisualLanguage;
+    /** `day`: where the point stands on the time axis, in whole steps from the first. Points a step apart are joined; across a step nobody read, the line is broken. Without it the points are even. */
+    readonly points: readonly { readonly label: string; readonly value: number; readonly day?: number }[]; readonly note?: string }
   | { readonly type: 'progress'; readonly label: string; readonly value: number; readonly max: number; readonly format: VisualFormat; readonly unit?: string;
     readonly note?: string }
   | { readonly type: 'notice'; readonly tone: 'info' | 'risk' | 'highlight'; readonly title?: string; readonly text: string }
@@ -125,7 +127,7 @@ export function parseVisual(json: string): Visual | null {
           protocol: optionalText(raw.protocol, 30), badge: badge && { tone: oneOf(['complete', 'partial'] as const, badge.tone), text: text(badge.text, 40) }, language: written(raw.language), items: list(raw.items, 1, VISUAL_LIMITS.maxItems).map(figure), note: optionalText(raw.note, VISUAL_LIMITS.text) });
       }
       case 'comparison': {
-        const raw = keys(value, ['type', 'columns', 'rows'], ['title', 'note']);
+        const raw = keys(value, ['type', 'columns', 'rows'], ['title', 'language', 'note']);
         const columns = list(raw.columns, 2, VISUAL_LIMITS.maxColumns).map(item => {
           const column = keys(item, ['title'], ['asset', 'protocol']);
           return withOptional({ title: text(column.title, VISUAL_LIMITS.label), asset: asset(column.asset), protocol: optionalText(column.protocol, 30) });
@@ -135,15 +137,15 @@ export function parseVisual(json: string): Visual | null {
           const values = list(row.values, columns.length, columns.length).map(nullableFinite);
           return withOptional({ label: text(row.label, VISUAL_LIMITS.label), format: oneOf(VISUAL_FORMATS, row.format), unit: optionalText(row.unit, 12), values });
         });
-        return withOptional({ type, title: optionalText(raw.title, VISUAL_LIMITS.title), columns, rows, note: optionalText(raw.note, VISUAL_LIMITS.text) });
+        return withOptional({ type, title: optionalText(raw.title, VISUAL_LIMITS.title), language: written(raw.language), columns, rows, note: optionalText(raw.note, VISUAL_LIMITS.text) });
       }
       case 'metrics': {
         const raw = keys(value, ['type', 'items']);
         return { type, items: list(raw.items, 1, 6).map(figure) };
       }
       case 'bar': {
-        const raw = keys(value, ['type', 'title', 'format', 'items'], ['unit', 'language', 'note']);
-        return withOptional({ type, title: text(raw.title, VISUAL_LIMITS.title), format: oneOf(VISUAL_FORMATS, raw.format), unit: optionalText(raw.unit, 12), language: written(raw.language),
+        const raw = keys(value, ['type', 'title', 'format', 'items'], ['unit', 'language', 'note', 'whole']);
+        return withOptional({ type, whole: raw.whole === undefined ? undefined : raw.whole === true ? true as const : no(), title: text(raw.title, VISUAL_LIMITS.title), format: oneOf(VISUAL_FORMATS, raw.format), unit: optionalText(raw.unit, 12), language: written(raw.language),
           items: list(raw.items, 1, VISUAL_LIMITS.maxBars).map(item => {
             const bar = keys(item, ['label', 'value'], ['asset', 'network']);
             return withOptional({ label: text(bar.label, VISUAL_LIMITS.label), value: finite(bar.value), asset: asset(bar.asset),
@@ -151,11 +153,15 @@ export function parseVisual(json: string): Visual | null {
           }), note: optionalText(raw.note, VISUAL_LIMITS.text) });
       }
       case 'line': {
-        const raw = keys(value, ['type', 'title', 'format', 'points'], ['unit', 'note']);
-        return withOptional({ type, title: text(raw.title, VISUAL_LIMITS.title), format: oneOf(VISUAL_FORMATS, raw.format), unit: optionalText(raw.unit, 12),
-          points: list(raw.points, 2, VISUAL_LIMITS.maxPoints).map(item => {
-            const point = keys(item, ['label', 'value']);
-            return { label: text(point.label, 24), value: finite(point.value) };
+        const raw = keys(value, ['type', 'title', 'format', 'points'], ['unit', 'language', 'note']);
+        let before = -1;
+        return withOptional({ type, title: text(raw.title, VISUAL_LIMITS.title), format: oneOf(VISUAL_FORMATS, raw.format), unit: optionalText(raw.unit, 12), language: written(raw.language),
+          points: list(raw.points, 2, VISUAL_LIMITS.maxPoints).map((item, index) => {
+            const point = keys(item, ['label', 'value'], ['day']), day = point.day;
+            // Every point has its place or none does, and time only goes forward: a chart half on a time axis would draw a history that never was.
+            if (day !== undefined && !(typeof day === 'number' && Number.isInteger(day) && day > before && day <= 400) || index > 0 && (day === undefined) !== (before < 0)) return no();
+            if (typeof day === 'number') before = day;
+            return withOptional({ label: text(point.label, 24), value: finite(point.value), day: day as number | undefined });
           }), note: optionalText(raw.note, VISUAL_LIMITS.text) });
       }
       case 'progress': {
@@ -250,12 +256,79 @@ export function numbersInJson(json: string): number[] {
   return out;
 }
 /**
+ * A figure a block may show. A plain number may be a fraction, so a percentage may be it times 100. `percent` is one FloFi knows is a percentage already (a yield's rate): it grounds that
+ * percentage and nothing else, because 0.85% times 100 is a rate nobody pays. `amount` is one FloFi knows is not a percentage (a market's size, a count), and never grounds one.
+ */
+export type GroundFigure = number | { readonly percent: number } | { readonly amount: number };
+/** The figures of a yield tool's result: its rates by their name (`apyPercent`) as percentages, and every other one as an amount. */
+export function yieldFigures(output: unknown): GroundFigure[] {
+  const out: GroundFigure[] = [], walk = (value: unknown, depth: number): void => {
+    if (!value || typeof value !== 'object' || depth > 14) return;
+    for (const [key, item] of Object.entries(value)) {
+      if (/percent$/i.test(key)) { const rate = typeof item === 'string' && /^-?\d+(?:\.\d+)?$/.test(item) || typeof item === 'number' ? Number(item) : Number.NaN; if (Number.isFinite(rate)) out.push({ percent: rate }); }
+      else if (item !== null && typeof item === 'object') walk(item, depth + 1);
+      else if (!STRUCTURAL.has(key)) out.push(...numbersInJson(JSON.stringify(item) ?? 'null').map(amount => ({ amount })));
+    }
+  };
+  walk(output, 0);
+  return out;
+}
+/**
  * A shown number is grounded when it is one of FloFi's figures within rounding (or exactly zero against a zero). A percentage may also be a
  * fraction FloFi read (0.382 shown as 38.2%); nothing else is scaled, so a price or a change is never shown 100 times larger.
  */
-export function figureGrounded(value: number, figures: readonly number[], percent = false): boolean {
-  return figures.some(figure => figure === value || (figure !== 0 && Math.abs(value - figure) <= Math.abs(figure) * FIGURE_TOLERANCE)
+export function figureGrounded(value: number, figures: readonly GroundFigure[], percent = false): boolean {
+  return figures.some(item => typeof item === 'number' ? grounds(value, item, percent) : 'amount' in item ? !percent && grounds(value, item.amount, false) : percent && (item.percent === value || Math.abs(value - item.percent) <= Math.max(Math.abs(item.percent) * FIGURE_TOLERANCE, RATE_ROUNDING)));
+}
+/** A rate is shown to two digits: 0.8512% as 0.85%. */
+const RATE_ROUNDING = 0.00501;
+function grounds(value: number, figure: number, percent: boolean): boolean {
+  return (figure === value || (figure !== 0 && Math.abs(value - figure) <= Math.abs(figure) * FIGURE_TOLERANCE)
     || (percent && figure !== 0 && Math.abs(figure) <= 1 && Math.abs(value - figure * 100) <= Math.abs(figure * 100) * FIGURE_TOLERANCE));
+}
+const RATE_TEXT = /(?<![\p{L}\d.,])([-−+]?\d{1,7}(?:[.,]\d+)?)\s*(?:%|per ?cent\b|por cento\b|percentage points?\b|p\.p\.|pontos? percentua(?:l|is)\b)/giu;
+/** The same rate written without its sign: "8.5 APY", "an APY of 8.5", "850 basis points", "1.2 points". Each with what one of it is worth in percent. */
+const UNSIGNED_RATES: readonly (readonly [RegExp, number])[] = [[/(?<![\p{L}\d.,])(\d{1,7}(?:[.,]\d+)?)\s*(?:APY|APR)\b/giu, 1],
+  [/\b(?:APY|APR)\b(?:\s|:|=|~|≈|\b(?:is|are|was|at|of|now|about|around|near|de|é|em|agora|cerca|por|volta)\b)*(\d{1,4}(?:[.,]\d+)?)(?![\d.,]*(?:\s|-)*(?:%|per ?cent|por cento|days?|dias?|weeks?|semanas?|months?|m[eê]s|years?|anos?|markets?|mercados?|d\b))/giu, 1],
+  [/(?<![\p{L}\d.,])(\d{1,7}(?:[.,]\d+)?)\s*(?:basis points?\b|bps?\b|pontos?[- ]base\b)/giu, 0.01], [/(?<![\p{L}\d.,])(\d{1,4}[.,]\d+)\s*(?:points?|pontos?)\b(?! percentua|[- ]base)/giu, 1],
+  [/(?:difference|diferen[çc]a|gap|spread|higher by|lower by)[^.\n]{0,30}?(?<![\p{L}\d.,])(\d{1,4})\s*(?:points?|pontos?)\b(?! percentua|[- ]base)/giu, 1]];
+const NUMBER_WORDS: Readonly<Record<string, number>> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90,
+  um: 1, dois: 2, 'três': 3, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10, onze: 11, doze: 12, quinze: 15, vinte: 20, trinta: 30, quarenta: 40, cinquenta: 50, sessenta: 60, setenta: 70, oitenta: 80, noventa: 90 };
+/** "Eight percent", "oito e meio por cento": one word is its number; more than one is a rate all the same, and one nobody can check. */
+const WORDED_RATE = new RegExp(`(?<![\\p{L}])((?:(?:${Object.keys(NUMBER_WORDS).join('|')}|and|e|a|point|v[ií]rgula)[\\s-]+){0,5}(?:${Object.keys(NUMBER_WORDS).join('|')}|half|meio))\\s+(per ?cent|por cento|percentage points?|pontos? percentua(?:l|is)|basis points?|pontos?[- ]base|APY|APR)\\b`, 'giu');
+const decimal = (written: string) => Math.abs(Number(written.replace('−', '-').replace(',', '.')));
+/** The rates written in a text ("5%", "0,5 por cento", "8.5 APY", "eight percent"), as figures that are percentages already. */
+export const percentagesIn = (text: string): readonly { readonly percent: number }[] => [...[...text.matchAll(RATE_TEXT)].map(match => ({ percent: decimal(match[1]!) })),
+  ...UNSIGNED_RATES.flatMap(([pattern, worth]) => [...text.matchAll(pattern)].map(match => ({ percent: decimal(match[1]!) * worth }))),
+  ...[...text.matchAll(WORDED_RATE)].map(match => ({ percent: (NUMBER_WORDS[match[1]!.toLowerCase()] ?? Number.NaN) * (/base|basis/i.test(match[2]!) ? 0.01 : 1) }))];
+/** Money for a stretch of time ("$85 a year", "85 USDC por mês"): what a rate would pay, worked out. */
+const PER_TIME = /(?<![\p{L}])(?:(?:an?|per|each|every|one|in 1|por|ao|à|al|um|uma)\s+(?:year|month|week|day|ano|m[eê]s|semana|dia|año|día)|annually|yearly|monthly|weekly|daily|anua(?:l|is|lmente)|mensa(?:l|is|lmente))(?![\p{L}])|\/\s?(?:yr|year|mo|month|ano|m[eê]s)(?![\p{L}])/iu;
+const MONEY = /(?:(?:US|R)?\$|€|£)\s?(\d[\d.,]*)\s?(k|mil|thousand|m|million|milh[õo]es|b|billion|bi)?(?![\p{L}\d])|(?<![\p{L}\d.,$€£])(\d[\d.,]*)\s?(k|mil|thousand|million|milh[õo]es|billion)?\s?(?:USDC|USDT|USD|d[oó]lar(?:es)?|dollars?|bucks|reais|euros?|W?ETH|SOL)(?![\p{L}])/giu;
+const SCALE: Readonly<Record<string, number>> = { k: 1e3, mil: 1e3, thousand: 1e3, m: 1e6, million: 1e6, milhões: 1e6, milhoes: 1e6, b: 1e9, bi: 1e9, billion: 1e9 };
+const SENTENCE = /(\n+|(?<=[\p{L}%)\]*"”\d][.!?])\s+)/u;
+function yearlyAmountsIn(text: string): readonly number[] {
+  return text.split(SENTENCE).filter(sentence => PER_TIME.test(sentence)).flatMap(sentence => [...sentence.matchAll(MONEY)].flatMap(match => numbersInText((match[1] ?? match[3])!.replace(/[.,]+$/, '')).map(value => value * (SCALE[(match[2] ?? match[4] ?? '').toLowerCase()] ?? 1))));
+}
+/**
+ * Whether a reply beside (or in place of) FloFi's own reading of the markets states only rates and yearly amounts that somebody gave: `stated` holds the percentages known in this turn, and
+ * `figures` every number. Asked once a yield tool ran, whatever came of it: a read that failed is no reason to answer from memory.
+ */
+export const yieldProseGrounded = (text: string, stated: readonly GroundFigure[], figures: readonly GroundFigure[]): boolean => percentagesGrounded(text, stated) && yearlyAmountsIn(text).every(value => figureGrounded(value, figures));
+/** A rate said as a fact ("pays 8.5%", "rende 8,5%", "5% APY"), not a share of something ("87% of the fees") nor a rule of a rate model ("at 90% utilization"). */
+const CLAIMED_RATE = /(?<![\p{L}])(?:pays?|paying|yields?|yielding|earns?|earning|returns?|APYs?|APRs?|rates? (?:is|are|of)|rende[mn]?(?:do)?|paga[mn]?(?:do)?|taxas? (?:é|de|atual)|rendimentos? (?:é|de))(?![\p{L}])[^.%\n]{0,24}?\d+(?:[.,]\d+)?\s*(?:%|per ?cent\b|por cento\b|APY\b|APR\b)(?!\s*(?:of|d[aoe]s?)(?![\p{L}]))|\d\s*(?:%|per ?cent|por cento)\s*(?:APY|APR|interest|yield|(?:a|per) year|ao ano|de (?:APY|juros|rendimento))(?![\p{L}])/iu;
+const SUPPOSED = /(?<![\p{L}])(?:if|suppose|imagine|example|e\.g\.|hypothetical\p{L}*|assum\p{L}+|would|suponha|exemplo|hipot\p{L}+|digamos|caso|seria)(?![\p{L}])|(?:^|[,;:(]\s*)se\s/iu;
+/** A reply of a turn that read no market, without the sentences that state a rate of a protocol (`names`) which nothing in the conversation gives. General knowledge and examples stay. */
+export function withoutUnreadRates(text: string, known: readonly GroundFigure[], names: (sentence: string) => boolean): string {
+  return text.split(/(```[\s\S]*?(?:```|$))/).map((part, index) => index % 2 ? part : part.split(SENTENCE).reduce((kept, sentence, at, all) => at % 2 ? kept
+    : CLAIMED_RATE.test(sentence) && !SUPPOSED.test(sentence) && !percentagesGrounded(sentence, known) && names(sentence) ? kept : kept + sentence + (all[at + 1] ?? ''), '')).join('').replace(/\n{3,}/g, '\n\n').trim();
+}
+/**
+ * Whether every percentage a reply writes is one FloFi read in this conversation. Asked of the words beside a yield card: a rate a model typed, computed or remembered is not one its source
+ * states, and is never shown beside the ones that are.
+ */
+export function percentagesGrounded(text: string, figures: readonly GroundFigure[]): boolean {
+  const unsigned = figures.map((item): GroundFigure => typeof item === 'number' ? Math.abs(item) : 'percent' in item ? { percent: Math.abs(item.percent) } : item);
+  return percentagesIn(text).every(item => figureGrounded(item.percent, unsigned, true));
 }
 
 /** A visual fence however it is spelled (```flofi, ``` FLOFI …): every spelling is checked here, and only a checked block is written back, as ```flofi. */
@@ -268,14 +341,14 @@ function withoutOpenFence(text: string): string {
 }
 /** At most this many blocks of each kind are shown in one reply (the instructions say so; later ones are dropped). */
 export const MAX_VISUAL_BLOCKS = Object.freeze({ visuals: 3, actions: 1 });
-/** A model's block without what only FloFi's own answers may say: that a total is complete, or that a figure is exact to the cent. */
-const withoutOwnMarks = (visual: Visual): string => JSON.stringify(visual, (key, value: unknown) => key === 'badge' || key === 'exact' || key === 'language' ? undefined : value);
+/** A model's block without what only FloFi's own answers may say: that a total is complete, that a figure is exact to the cent, or when a point of a chart was read. */
+const withoutOwnMarks = (visual: Visual): string => JSON.stringify(visual, (key, value: unknown) => key === 'badge' || key === 'exact' || key === 'language' || key === 'day' || key === 'whole' ? undefined : value);
 /**
  * A reply as FloFi shows it on the web: each complete block kept (as compact JSON, ```flofi) only when it is valid and every number in it is
  * grounded in `figures`, at most `MAX_VISUAL_BLOCKS`; any other block, and a block still being written at the end (a streamed answer), removed.
  * Text is untouched.
  */
-export function groundedVisuals(text: string, figures: readonly number[]): string {
+export function groundedVisuals(text: string, figures: readonly GroundFigure[]): string {
   const counts = { visuals: 0, actions: 0 };
   const kept = text.replace(FENCE, (_, json: string) => {
     const visual = parseVisual(json.trim());

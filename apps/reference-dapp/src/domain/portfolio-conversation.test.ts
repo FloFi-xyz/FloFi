@@ -160,8 +160,11 @@ describe('follow-ups', () => {
 describe('who answers', () => {
   it('a condition first, then where funds could earn, then the portfolio', () => {
     const s = chat();
-    for (const text of ['Me avise quando meu portfolio chegar a 1000 dólares', 'Notify me when my balance drops below 100 USDC', 'onde posso render meus tokens?', 'best yield for my USDC'])
-      expect(agentTurn(s, text, said('ok')).modelCalled, text).toBe(true);
+    // C04: a condition about the wallet is read by FloFi itself, with no model and before any reading of the portfolio as an answer.
+    for (const [text, reply] of [['Me avise quando meu portfolio chegar a 1000 dólares', { kind: 'ANSWER', text: expect.stringContaining('quer dizer acima ou abaixo') }], ['Notify me when my balance drops below 100 USDC', { kind: 'ANSWER', topic: 'AUTOMATIONS' }]] as const) {
+      const turn = agentTurn(chat(), text); expect(turn, text).toMatchObject({ modelCalled: false, reply }); expect(turn.reply.portfolio, text).toBeUndefined();
+    }
+    for (const text of ['onde posso render meus tokens?', 'best yield for my USDC']) expect(agentTurn(s, text, said('ok')).modelCalled, text).toBe(true);
     expect(s.portfolioRequests).toBe(0);
   });
   it('the yield reader has its place: before the lending comparison and the market, and nothing yet', () => {

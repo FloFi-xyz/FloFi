@@ -15,6 +15,7 @@ import { durationText, EXPRESSION_VERSION, expressionText, hasSustained, METRIC_
 import type { ConditionPreviewView, ConditionReportView } from '../automations/views';
 import { conditionLeaves } from '../domain/condition-draft';
 import type { WorkflowOwner } from '../domain/saved-workflow';
+import { WaitingLine } from '../appv2/waiting';
 import { useLocale } from '../i18n/locale';
 import styles from './condition-editor.module.css';
 
@@ -34,7 +35,7 @@ export function ConditionReadings({ expression, report, timezone, whole = true, 
   const { t, language } = useLocale(), leaves = expression && !report.earlier ? conditionLeaves(expression) : new Map();
   return <div className={styles.report} data-condition-report={report.truth} {...title ? { role: 'region', 'aria-label': title } : {}}>
     {title && <strong>{title}</strong>}
-    {report.earlier && <p className={styles.note}>{t('Read before the last edit of this automation, so these comparisons may not be the ones it makes now.')}</p>}
+    {report.earlier && <p className={styles.note}>{t('Read before the last edit.')}</p>}
     <ul className={styles.readings}>{report.leaves.map(leaf => {
       const node = leaves.get(leaf.id), predicate = node?.op === 'IS' && node.metric === leaf.metric ? node as Predicate : null;
       const name = predicate ? predicateText(predicate, language) : node?.op === 'DURING' && leaf.metric === null ? expressionText({ version: EXPRESSION_VERSION, root: node, checkEveryMinutes: 15 }, language, timezone)
@@ -52,7 +53,7 @@ export function ConditionReadings({ expression, report, timezone, whole = true, 
       return <p key={part.id} className={styles.note} data-sustained={part.id}>{held === null ? t('The part that has to hold for {0} is not counting now.', durationText(part.minutes, language))
         : t('The part that has to hold for {0} has held for {1} at the checks so far, since {2}.', durationText(part.minutes, language), held ? durationText(held, language) : t('less than a minute'), formatWhen(part.since!, timezone, language))}</p>;
     })}
-    {whole && <p className={styles.whole}>{t(report.truth === 'TRUE' ? 'The whole condition is met.' : report.truth === 'FALSE' ? 'The whole condition is not met.' : 'FloFi cannot say whether the whole condition is met, because a value it needs is not known.')}</p>}
+    {whole && <p className={styles.whole}>{t(report.truth === 'TRUE' ? 'The whole condition is met.' : report.truth === 'FALSE' ? 'The whole condition is not met.' : 'Not known now: a value is missing.')}</p>}
   </div>;
 }
 
@@ -81,13 +82,13 @@ export function ConditionPreview({ owner, input, expression, timezone }: { owner
     <div className={styles.previewHead}><strong>{t('Values now')}</strong>
       <button type="button" className={styles.quiet} disabled={!current} onClick={() => setAttempt(n => n + 1)}>{t('Read again')}</button></div>
     <div role="status">
-      {!current && <p className={styles.note}>{t('Reading the values now…')}</p>}
+      {!current && <WaitingLine className={styles.note}>{t('Reading the values now…')}</WaitingLine>}
       {current?.code && <p className={styles.problem}>{t('FloFi could not read the values now.')} {ERROR_TEXT[current.code] ? t(ERROR_TEXT[current.code]!) : t('FloFi could not complete this ({0}).', current.code)}</p>}
       {current && !current.code && !report && <p className={styles.problem}>{t('FloFi could not read the values now.')}</p>}
-      {unknown > 0 && <p className={styles.problem}>{t(unknown === 1 ? 'One of these values cannot be read now.' : '{0} of these values cannot be read now.', String(unknown))} {t('You can still save. A check that cannot read a value it needs changes nothing and proposes nothing.')}</p>}
-      {report?.truth === 'TRUE' && <p className={styles.note}>{t('The condition is met now. After you save, FloFi waits until it stops being met and is met again, and only then tells you.')}</p>}
+      {unknown > 0 && <p className={styles.problem}>{t(unknown === 1 ? 'One of these values cannot be read now.' : '{0} of these values cannot be read now.', String(unknown))} {t('You can still save.')}</p>}
+      {report?.truth === 'TRUE' && <p className={styles.note}>{t('Already met now: FloFi tells you the next time it becomes true.')}</p>}
     </div>
     {report && <ConditionReadings expression={expression} report={report} timezone={timezone} whole={report.truth !== 'TRUE' && !hasSustained(expression)}/>}
-    {hasSustained(expression) && <p className={styles.note}>{t('A part that has to hold for a time starts counting at the first check after you save.')}</p>}
+    {hasSustained(expression) && <p className={styles.note}>{t('The time starts counting after you save.')}</p>}
   </section>;
 }

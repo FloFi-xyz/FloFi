@@ -8,11 +8,11 @@
  *  - Only the same exact asset is compared, by address or mint. On another network that means the same issuer's asset (`crossNetworkAsset`), and the move needs a bridge.
  *    ETH and WETH are two assets. Liquidity pools are left out: they hold a second asset and carry impermanent loss.
  *  - One basis on both sides: a market's `apy` is its whole rate, so a position proved to be in a market is compared at that market's `apy` too. Jupiter Lend Earn pays
- *    rewards the snapshot's own rate leaves out: without its market in the list, what the deposit earns is unknown, and so is every difference.
+ *    rewards the snapshot's base rate leaves out: without its market in the list and without its whole rate in the row, what the deposit earns is unknown, and so is every difference.
  *  - The yearly figure is gross and an estimate: today's value at the difference between today's rates, held still for a year.
  *  - A switching cost is known only when the caller supplies a verified amount. Otherwise it is UNKNOWN, and with any cost unknown there is no break-even.
  */
-import { SOLANA_LENDING_PROFILES, solanaLendingAssetOf } from '@defi-workflow-engine/action-registry';
+import { AAVE_V3_MARKETS, SOLANA_LENDING_PROFILES, solanaLendingAssetOf } from '@defi-workflow-engine/action-registry';
 import type { PortfolioSnapshot, SnapshotRow } from './portfolio-snapshot.ts';
 import { networkIdentity } from './network-registry.ts';
 import { centsText, signedCents } from './portfolio-intelligence.ts';
@@ -42,7 +42,7 @@ export type YieldAlternative = {
 };
 type Holding = { /** Stable within the snapshot. */ readonly key: string; readonly wallet: number; readonly network: string; readonly symbol: string; readonly address: string | null;
   readonly valueUsd: string; readonly alternatives: readonly YieldAlternative[]; /** How many matched, beyond the ones listed. */ readonly alternativesTotal: number };
-export type IdleHolding = Holding;
+export type IdleHolding = Holding & { /** The token can have a yield of its own where it is (staked ETH, a savings token): it is not idle, and a market's rate would come on top of it. */ readonly earnsByItself?: true };
 export type EarningHolding = Holding & { readonly protocol: string; readonly positionId: string | null; /** The market the position is proved to be in, when it is one of `markets`. */ readonly marketId: string | null;
   /** What the deposit earns now, on the basis of the markets beside it; null when that is not known. */ readonly apy: string | null;
   /** A reward rate the provider states for that market and `apy` does not hold: the person may earn it too, so a gain may be smaller than shown. */ readonly apyRewardApart: string | null;
@@ -60,6 +60,11 @@ export type YieldComparisonOptions = {
   readonly minimumUsd?: string; readonly alternatives?: number;
 };
 
+/** Tokens whose value grows by itself, by the name the registry gives them: staked and restaked ETH and Bitcoin, savings tokens, and Pendle's fixed-yield ones. */
+const GROWING: ReadonlySet<string> = new Set(['wstETH', 'cbETH', 'rETH', 'weETH', 'osETH', 'ETHx', 'ezETH', 'rsETH', 'tETH', 'wrsETH', 'sDAI', 'sUSDe', 'syrupUSDT', 'syrupUSDC', 'LBTC', 'eBTC']);
+/** The same by their exact addresses, network by network: a token is one of them by where it is, never by a symbol somebody else could write. */
+const EARNS_BY_ITSELF: ReadonlySet<string> = new Set(AAVE_V3_MARKETS.flatMap(market => { const network = networkIdentity(market.chain)?.key; return network ? market.reserves.filter(({ symbol }) => GROWING.has(symbol) || symbol.startsWith('PT-')).map(({ asset }) => `${network}:${yieldAssetKey(network, asset)}`) : []; }));
+
 /** The issuer's asset behind an address, for the few identities FloFi holds on several networks; null for any other, which is then compared on its own network only. */
 export function crossNetworkAsset(network: string, address: string | null): string | null {
   const chain = networkIdentity(network)?.chain;
@@ -69,7 +74,7 @@ export function crossNetworkAsset(network: string, address: string | null): stri
   return CANONICAL_STABLECOINS.get(`${chain}:${key}`)?.asset ?? (displayPriceAsset({ chainId: chain, decimals: 18, address: key }) === 'ETH' ? 'WETH' : null);
 }
 /** "Aave V3" and "aave-v3" name one protocol: positions carry the first, markets the second. */
-const protocolKey = (protocol: string) => protocol.trim().toLowerCase().replace(/[\s_]+/g, '-');
+export const protocolKey = (protocol: string): string => protocol.trim().toLowerCase().replace(/[\s_]+/g, '-');
 /** The kind and id that end a lending position's key (`lendingPositionKey`: `<chain>:<protocol>:<kind>:<id>`). */
 const positionRef = (row: SnapshotRow) => (row.positionId ?? '').split(':').slice(-2);
 /**
@@ -145,9 +150,9 @@ export function compareWithPortfolio(snapshot: PortfolioSnapshot, markets: reado
     const cents = valueOf(row);
     if (cents === null) return;
     if (row.kind === 'LIQUID') {
-      // Idle means it earns nothing where it is, so the whole rate is the difference.
+      // Idle means it earns nothing where it is, so the whole rate is the difference. A token that grows by itself keeps doing so inside a market, so there too the whole rate is what is added.
       const holding = holdingOf(row, `${row.wallet}:${row.asset.key}`, cents, '0', () => false);
-      if (holding.alternativesTotal) idle.push(holding); else left.withoutMarket += 1;
+      if (holding.alternativesTotal) idle.push(EARNS_BY_ITSELF.has(`${row.network}:${yieldAssetKey(row.network, row.asset.address)}`) ? { ...holding, earnsByItself: true } : holding); else left.withoutMarket += 1;
       return;
     }
     const protocol = protocolKey(row.protocol ?? ''), asset = yieldAssetKey(row.network, row.asset.address);
@@ -158,7 +163,7 @@ export function compareWithPortfolio(snapshot: PortfolioSnapshot, markets: reado
         && market.tokens.length === 1 && yieldAssetKey(market.network, market.tokens[0]!.address) === asset && (market.execution.market === null || solanaLendingYieldId(market.execution.market) === own));
     // A market has one supply rate, so the market's is the position's. The rate the snapshot read is the same one, except where it may leave Jupiter Lend Earn's rewards out.
     const mine = markets.find(inIt) ?? null, live = mine?.source === 'FLOFI_ONCHAIN' ? mine.apy : null, base = protocol === 'jupiter-lend' && positionRef(row)[0] !== 'JUPITER_VAULT';
-    const stated = base ? null : cutDecimal(row.apyPercent, APY_DIGITS), apy = live ?? stated ?? mine?.apy ?? null, apart = base || !mine ? null : live !== null ? mine.enrichment?.apyReward : stated !== null ? mine.apyReward : null;
+    const stated = cutDecimal(base ? row.apyRewardedPercent ?? null : row.apyPercent, APY_DIGITS), apy = live ?? stated ?? mine?.apy ?? null, apart = base || !mine ? null : live !== null ? mine.enrichment?.apyReward : stated !== null ? mine.apyReward : null;
     earning.push({ ...holdingOf(row, `${row.wallet}:${row.positionId ?? index}:${row.asset.key}`, cents, apy, inIt), protocol, positionId: row.positionId, marketId: mine?.id ?? null, apy,
       apyRewardApart: apart && compareDecimals(apart, '0') === 1 ? apart : null,
       // An Aave account is one position; each Kamino obligation and Jupiter Lend vault is its own, and an Earn deposit backs none of them.

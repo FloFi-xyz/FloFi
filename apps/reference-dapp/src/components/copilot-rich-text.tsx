@@ -19,6 +19,7 @@ import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import { quickActionAllowed } from '../domain/copilot-actions';
 import { LabelMonogram, NetworkBrandIcon, ProtocolBrandIcon, TokenBrandIcon } from './brand-icon';
 import { networkIdentity } from '../domain/network-registry';
+import { ratePercent, YIELD_CREDIT, YIELD_PROVIDER } from '../domain/yield-text';
 import styles from './copilot-rich-text.module.css';
 
 type Language = 'EN' | 'PT';
@@ -110,10 +111,10 @@ export const internalPath = (href: string): boolean => /^\/(?:app|connections|pr
 const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+?\*\*|__[^_\n]+?__)|(\[[^\]\n]{1,200}\]\([^)\s]{1,300}\))|(~~[^~\n]+?~~)|((?<![\p{L}\p{N}*\\])\*[^*\s\n](?:[^*\n]*?[^*\s\\])?\*(?![\p{L}\p{N}*])|(?<![\p{L}\p{N}_\\])_[^_\s\n](?:[^_\n]*?[^_\s\\])?_(?![\p{L}\p{N}_]))|(\\[\\`*_[\]~|()#>!+-])/u;
 // FloFi owns this destination. Never turn a URL from Markdown or a token label into a provider link.
 export function providerCredit(text: string, rich = false) {
-  const match = COINGECKO_CREDIT.exec(text);
+  const market = COINGECKO_CREDIT.exec(text), match = market ?? YIELD_CREDIT.exec(text);
   if (!match) return null;
-  const end = match.index + match[0].length;
-  return <>{text.slice(0, end - 'CoinGecko'.length)}<a className={styles.link} href={COINGECKO_API_URL} target="_blank" rel="noopener noreferrer">CoinGecko</a>{rich ? inline(text.slice(end)) : text.slice(end)}</>;
+  const end = match.index + match[0].length, [name, url] = market ? ['CoinGecko', COINGECKO_API_URL] : [YIELD_PROVIDER.provider, YIELD_PROVIDER.url];
+  return <>{text.slice(0, end - name.length)}<a className={styles.link} href={url} target="_blank" rel="noopener noreferrer">{name}</a>{rich ? inline(text.slice(end)) : text.slice(end)}</>;
 }
 
 /** Inline Markdown as React nodes (text is always rendered as text). */
@@ -157,7 +158,8 @@ export function formatFigure(value: number, format: VisualFormat, unit: string |
       // P10 (frontend review): the same precision as FloFi's own market answers (`priceText`): a card never shows a price less exactly.
       if (abs >= 1 || abs === 0) return new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD', maximumFractionDigits: 4 }).format(value);
       return new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD', maximumSignificantDigits: 6 }).format(value);
-    case 'percent': return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(value)}%`;
+    // A rate too small for two digits is not 0%: the same words as the list beside it.
+    case 'percent': return value !== 0 && abs < 0.005 ? ratePercent(String(value), language) ?? `${value}%` : `${new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(value)}%`;
     case 'token': return unit ? `${plainNumber(value, language)} ${unit}` : plainNumber(value, language);
     case 'number': return unit ? `${plainNumber(value, language)} ${unit}` : plainNumber(value, language);
   }
@@ -179,7 +181,7 @@ function Figure({ item, language }: { item: VisualFigure; language: Language }) 
   const { t, language: shown } = useLocale(), tr = (text: string) => language === shown ? t(text) : translate(language, text);
   return <div className={styles.figure}>
     <span className={styles.figureLabel}><AssetMark asset={item.asset}/>{item.label}</span>
-    <span className={styles.figureValue}>{item.value === null ? <span className={styles.unavailable}>{tr('not available')}</span> : item.exact && item.format === 'usd' ? exactUsd(item.value, language) : formatFigure(item.value, item.format, item.unit, language)}</span>
+    <span className={styles.figureValue}>{item.value === null ? <span className={styles.unavailable} title={tr('not available')}>—</span> : item.exact && item.format === 'usd' ? exactUsd(item.value, language) : formatFigure(item.value, item.format, item.unit, language)}</span>
     {item.change !== undefined && <span className={styles.change} data-tone={tone(item.change)}>{changeText(item.change, language)}</span>}
   </div>;
 }
@@ -207,12 +209,12 @@ export function VisualBlock({ visual, busy, onAction }: { visual: Visual; busy: 
           <thead><tr><th scope="col"><span className="sr-only">{tr('Figure')}</span></th>{visual.columns.map((column, index) =>
             <th key={index} scope="col" className={styles.numeric}><span className={styles.columnHead}><AssetMark asset={column.asset} protocol={column.protocol}/>{column.title}</span></th>)}</tr></thead>
           <tbody>{visual.rows.map((row, index) => <tr key={index}><th scope="row">{row.label}</th>{row.values.map((value, column) =>
-            <td key={column} className={styles.numeric}>{value === null ? <span className={styles.unavailable}>{tr('not available')}</span> : formatFigure(value, row.format, row.unit, language)}</td>)}</tr>)}</tbody>
+            <td key={column} className={styles.numeric}>{value === null ? <span className={styles.unavailable} title={tr('not available')}>—</span> : formatFigure(value, row.format, row.unit, language)}</td>)}</tr>)}</tbody>
         </table></div>
         {visual.note && <p className={styles.note}>{visual.note}</p>}
       </section>;
     case 'bar': {
-      const max = Math.max(...visual.items.map(item => Math.abs(item.value)), 0);
+      const max = visual.whole ? 100 : Math.max(...visual.items.map(item => Math.abs(item.value)), 0);
       return <section role="group" className={styles.card} data-visual="bar" aria-label={visual.title}>
         <strong className={styles.cardTitle}>{visual.title}</strong>
         <ul className={styles.bars}>{visual.items.map((item, index) => <li key={index} className={styles.barRow}>
@@ -225,8 +227,11 @@ export function VisualBlock({ visual, busy, onAction }: { visual: Visual; busy: 
     }
     case 'line': {
       const values = visual.points.map(point => point.value), min = Math.min(...values), max = Math.max(...values), span = max - min || 1;
-      const path = visual.points.map((point, index) => `${index === 0 ? 'M' : 'L'}${(index / (visual.points.length - 1) * 300).toFixed(2)},${(96 - (point.value - min) / span * 92).toFixed(2)}`).join(' ');
-      const first = visual.points[0]!, last = visual.points.at(-1)!;
+      const first = visual.points[0]!, last = visual.points.at(-1)!, length = visual.points.length - 1, from = first.day, width = from === undefined ? length : last.day! - from;
+      // On a time axis a reading stands at its own time, and a stretch nobody read is left open: a line drawn across it would be a rate nobody stated. A reading with none beside it is a dot.
+      const path = visual.points.map((point, index) => { const before = visual.points[index - 1], apart = !before || point.day !== undefined && point.day - before.day! > 1, next = visual.points[index + 1];
+        const x = ((from === undefined ? index : point.day! - from) / width * 300).toFixed(2), y = (96 - (point.value - min) / span * 92).toFixed(2);
+        return `${apart ? 'M' : 'L'}${x},${y}${apart && point.day !== undefined && (!next || next.day! - point.day > 1) ? 'h0.01' : ''}`; }).join(' ');
       const range = tr('Low {0} · High {1}', formatFigure(min, visual.format, visual.unit, language), formatFigure(max, visual.format, visual.unit, language));
       const summary = `${visual.title}: ${first.label} ${formatFigure(first.value, visual.format, visual.unit, language)} → ${last.label} ${formatFigure(last.value, visual.format, visual.unit, language)}; ${range}`;
       return <section role="group" className={styles.card} data-visual="line" aria-label={visual.title}>

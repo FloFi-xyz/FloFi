@@ -48,7 +48,7 @@ import { nativeSigningEligible, PlatformRefusal, previewPlan, simulatePreview, s
 import { channelRequester, conversationScope, createChannelApproval, endChannelApproval, inSigningFlow, revokeChannelApproval, channelApprovalProgress, type ChannelPlatform } from './approval.ts';
 import { nativeStartLinks } from './native-start.ts';
 import type { ChannelCoreConfig, ChannelLanguage } from './config.ts';
-import { decideTurn, freshState, parseState, type ChannelAgent, type ChannelInterpreter, type ChannelLendingReads, type ChannelMarketRead, type ChannelState, type TurnContent, type TurnDecision, type TurnInterpreter } from './conversation.ts';
+import { decideTurn, freshState, parseState, type ChannelAgent, type ChannelInterpreter, type ChannelLendingReads, type ChannelMarketRead, type ChannelState, type ChannelYieldRead, type TurnContent, type TurnDecision, type TurnInterpreter } from './conversation.ts';
 import { learningCopy } from '../../domain/copilot-learning-copy.ts';
 import type { ChannelLearning, ChannelLearningPrincipal, ChannelLearningSession } from './learning.ts';
 import { channelLearningCopy } from './learning-copy.ts';
@@ -87,7 +87,9 @@ export type ChannelContext = { readonly core: ChannelCoreConfig; readonly store:
    * point for Telegram: `read` performs the public market read FloFi asks for. No owner is resolved and no position is read. None = not offered.
    */
   readonly lending?: ChannelLendingPort | null;
-  readonly market?: ((conversationId: string) => ChannelMarketRead) | null };
+  readonly market?: ((conversationId: string) => ChannelMarketRead) | null;
+  /** BUILD-FLOFI-DEFI-INTELLIGENCE-001 (B03): the public yield markets of this conversation, wired by the entry point for Telegram; none = not offered. */
+  readonly yields?: ((conversationId: string) => ChannelYieldRead) | null };
 export type ChannelLendingPort = { readonly read: ChannelLendingReads['read'] };
 export const LEASE_SECONDS = 300;
 export const LIMITS = Object.freeze({ inbound: [20, 600] as const, model: [30, 3_600] as const, modelDaily: [100, 86_400] as const, preview: [10, 3_600] as const });
@@ -315,14 +317,14 @@ export function createChannelService(ctx: ChannelContext) {
     const lending = lendingPort ? { read: lendingPort.read } : null;
     let decision = await decideTurn({ ...access !== undefined ? { portfolio: access } : {}, content: payload.content, state, optedOut: !active, interpret, agent, ...ctx.agentTurnMs !== undefined ? { agentTurnMs: ctx.agentTurnMs } : {}, support: core.supportContact, privacy: core.privacyUrl, cloakHandoff: adapter.channel === 'TELEGRAM' ? cloakHandoffOrigin() : null,
       catalogs: ctx.catalogs ?? null, surface: ctx.adapter.channel === 'WHATSAPP' ? 'WHATSAPP' : 'TELEGRAM', ...lending ? { lending } : {},
-      market: interpret && adapter.channel === 'TELEGRAM' ? ctx.market?.(conversationId) ?? null : null,
+      market: interpret && adapter.channel === 'TELEGRAM' ? ctx.market?.(conversationId) ?? null : null, yields: adapter.channel === 'TELEGRAM' ? ctx.yields?.(conversationId) ?? null : null,
       ...session && session.learning.memory !== 'UNAVAILABLE' ? { learning: session.learning } : {} });
     // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: an agent's own words that the delivery guard would drop (a long opaque string, a credential-shaped
     // phrase) are replaced here, so the user gets FloFi's failure text instead of silence.
     if (decision.action === 'REPLY' && decision.outcome.startsWith('COPILOT_') && decision.replies.some(reply => !textSafe(reply.text)))
       decision = { ...decision, replies: decision.replies.map(reply => textSafe(reply.text) ? reply : { ...reply, text: failureText('COPILOT_UNAVAILABLE', decision.state.language), choices: [] }) };
     // A token's name comes from its contract: a line the delivery guard would refuse is left out and said, so one airdropped token never silences the whole answer.
-    if (decision.privateReport && decision.replies.some(reply => !textSafe(reply.text)))
+    if ((decision.privateReport || decision.outcome === 'YIELD_READ') && decision.replies.some(reply => !textSafe(reply.text)))
       decision = { ...decision, replies: decision.replies.map(reply => textSafe(reply.text) ? reply
         : { ...reply, text: reply.text.split('\n').map(line => textSafe(line) ? line : portfolioLineLeftOutText(decision.state.language)).join('\n') }) };
     // Every answer that shows what the person holds carries its grant's tag, checked again at each send: revoked, unlinked or another account, it is not delivered.

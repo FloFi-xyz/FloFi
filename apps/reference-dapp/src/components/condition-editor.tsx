@@ -25,6 +25,7 @@ import { TOKEN_NETWORKS, type AutomationToken, type TokenNetwork } from '../doma
 import { addCards, addHold, addNot, changeCard, draftSentence, fits, foreignSubject, holdingChoices, holdingId, idMaker, marketLabel, METRIC_GROUPS, moveCard, newPredicate, positionChoices, positionKey, positionStates, priceChoices,
   removeModifier, searchableAsset, setCore, setHold, signedMetric, sourcesOf, startingPredicate, subjectKind, unreadPart, unwrap, walletIssues, walletNetworks, withMetric, type DraftGroup, type DraftIssue, type DraftNode, type DraftPredicate, type DraftPrice,
   type DraftSubject } from '../domain/condition-draft';
+import { Waiting, WaitingLine } from '../appv2/waiting';
 import { networkIdentity } from '../domain/network-registry';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { aaveSupplyExecution, solanaSupplyExecution } from '../domain/yield-execution';
@@ -88,12 +89,12 @@ export function MarketPicker({ label, value, disabled, start, onChange }: { labe
   const pick = (market: ConditionMarket) => { onChange({ kind: 'MARKET', id: market.id, ...market.source === 'DEFILLAMA' ? { label: marketLabel(market) } : {} }); refocus('[data-change-market]'); };
   const where = networkLabel(network), count = list.markets.length;
   // "No market has that name" needs the whole list, read whole. Otherwise only what was looked at is spoken of, and what was not is said beside it.
-  const none = t(!typed.trim() ? 'FloFi reads no yield market on {0}.' : list.search === 'DONE' ? 'FloFi found no market on {0} with exactly that asset or protocol. Write one whole name, for example USDC or Aave V3.'
+  const none = t(!typed.trim() ? 'FloFi reads no yield market on {0}.' : list.search === 'DONE' ? 'No market on {0} with that asset or protocol. Write one whole name, for example USDC.'
     : list.search === 'NONE' && list.complete ? 'No market on {0} matches that name.' : 'None of the markets listed on {0} matches that name.', where);
-  const beside = list.search === 'FAILED' ? t('FloFi could not search for other markets now.') : list.search === 'NOT_SENT' ? t('To find others, write at least two letters or numbers, without accents or signs.')
-    : list.more && count ? t(list.search === 'DONE' ? 'More markets have that name than this list shows.' : 'There are others: write an asset or a protocol to find them.') : null;
-  const said = list.status === 'loading' ? t('Looking for markets on {0}…', where) : list.status === 'unavailable' ? t('The markets on {0} could not be read now.', where)
-    : [count ? t(count === 1 ? 'One market on {0}.' : '{1} markets on {0}, the largest first. This order is not advice.', where, String(count)) : none, beside, !list.complete && t('A source did not answer, so a market may be missing.')].filter(Boolean).join(' ');
+  const beside = list.search === 'FAILED' ? t('FloFi could not search for other markets now.') : list.search === 'NOT_SENT' ? t('Write at least two letters or numbers.')
+    : list.more && count ? t(list.search === 'DONE' ? 'More markets have that name than this list shows.' : 'Write an asset or a protocol to find others.') : null;
+  const said = list.status === 'loading' ? <Waiting>{t('Looking for markets on {0}…', where)}</Waiting> : list.status === 'unavailable' ? t('The markets on {0} could not be read now.', where)
+    : [count ? t(count === 1 ? 'One market on {0}.' : '{1} markets on {0}, largest first.', where, String(count)) : none, beside, !list.complete && t('Some markets could not be read now.')].filter(Boolean).join(' ');
   const again = list.status === 'unavailable' || list.status === 'ready' && (list.search === 'FAILED' || !list.complete);
   return <div ref={box} className={`${styles.wide} ${styles.picker}`} role="group" aria-label={label}>
     <span className={styles.label} aria-hidden="true">{label}</span>
@@ -125,17 +126,18 @@ export function YieldField({ editing, label, value, other, search, onChange }: E
       onChange={event => onChange({ ...best, networks: event.currentTarget.checked ? [...best.networks, network].sort() : best.networks.filter(item => item !== network) })}/>{t(networkLabel(network))}</label>)}</fieldset>
   {leave.map(id => <label key={id} className={`${styles.wide} ${styles.check}`}><input type="checkbox" disabled={editing.disabled} checked={best.except === id} onChange={event => onChange({ ...best, except: event.currentTarget.checked ? id : null })}/>
     {t('Leave out {0}', marketName({ kind: 'MARKET', id }, language))}</label>)}
-  <p className={`${styles.wide} ${styles.note}`}>{t('A high APY is only a number: it says nothing about the risk of a market.')}</p></>
+  <p className={`${styles.wide} ${styles.note}`}>{t('A higher APY is not a safer one.')}</p></>
     : <MarketPicker label={search ? t('{0}, by name', label) : label} value={value?.kind === 'MARKET' ? value : null} disabled={editing.disabled} start={editing.owner.namespace === 'solana' ? 'solana' : 'base'} onChange={onChange}/>}</>;
 }
 
 /** Why the wallet's own assets or positions are not listed, or not all of them, with a way to ask again. A list with a gap is never called empty (`ready` is said of a whole one). */
-function WalletNote({ editing, of, ready }: Edits & { of: 'ASSETS' | 'POSITIONS'; ready: string }) {
+function WalletNote({ editing, of, ready }: Edits & { of: 'ASSETS' | 'POSITIONS'; ready?: string | undefined }) {
   const { t } = useLocale(), { portfolio } = editing, unread = unreadPart(portfolio.snapshot, editing.owner, of), where = unread.networks.map(network => t(networkLabel(network))).join(', ');
-  const said = portfolio.status === 'loading' ? t('Reading your wallet…') : portfolio.status === 'unavailable' ? t('Your wallet could not be read now.') : !where ? ready
-    : of === 'ASSETS' ? t('Part of your wallet on {0} could not be read, so an asset may be missing here.', where)
-      : unread.temporary ? t('Part of your wallet on {0} could not be read, so a position may be missing here.', where) : t('FloFi does not read every protocol on {0} here, so a position may be missing.', where);
-  return <p className={`${styles.wide} ${styles.note}`} role="status">{said}{(portfolio.status === 'unavailable' || portfolio.status === 'ready' && unread.temporary) && <> <button type="button" className={styles.quiet} onClick={portfolio.retry}>{t('Try again')}</button></>}</p>;
+  if (portfolio.status === 'loading') return <WaitingLine className={`${styles.wide} ${styles.note}`}>{t('Reading your wallet…')}</WaitingLine>;
+  const said = portfolio.status === 'unavailable' ? t('Your wallet could not be read now.') : !where ? ready
+    : of === 'ASSETS' ? t('Part of your wallet on {0} could not be read now.', where)
+      : unread.temporary ? t('Part of your wallet on {0} could not be read now.', where) : t('Some protocols on {0} are not read here.', where);
+  return said && <p className={`${styles.wide} ${styles.note}`} role="status">{said}{(portfolio.status === 'unavailable' || portfolio.status === 'ready' && unread.temporary) && <> <button type="button" className={styles.quiet} onClick={portfolio.retry}>{t('Try again')}</button></>}</p>;
 }
 /** What marks a choice that belongs to another wallet: it stays shown, because it is what the condition still says. */
 const foreignMark = (editing: Editing, subject: DraftSubject | null, t: (key: string) => string) => foreignSubject(subject, editing.owner.namespace) ? ` (${t('not this wallet’s network')})` : '';
@@ -161,7 +163,7 @@ export function HoldingField({ editing, value, onChange }: Edits & { value: Hold
     {other && <option value={other}>{t('Another token')}</option>}</select></Field>
   {byAddress && <div className={styles.wide}><AutomationTokenPicker value={null} disabled={editing.disabled} initialNetwork={editing.owner.namespace === 'solana' ? 'solana' : 'base'} onChange={accept}/>
     {refused && <p className={styles.problem} role="alert">{t('This wallet does not use that network. Choose a token of a network it uses.')}</p>}</div>}
-  <WalletNote editing={editing} of="ASSETS" ready={t('Only the wallet this automation belongs to is read.')}/></>;
+  <WalletNote editing={editing} of="ASSETS"/></>;
 }
 export function PositionField({ editing, metric, value, onChange }: Edits & { metric: Metric; value: PositionSubject | null; onChange(value: PositionSubject): void }) {
   const { t, language } = useLocale(), held = positionChoices(editing.portfolio.snapshot, editing.owner), choices = held.filter(choice => positionStates(choice, metric)), id = value ? positionKey(value) : '';
@@ -172,8 +174,8 @@ export function PositionField({ editing, metric, value, onChange }: Edits & { me
     <option value="" disabled>{t('Choose a position')}</option>
     {value && !listed && <option value={id}>{name(value)}{foreignMark(editing, value, t)}</option>}
     {choices.map(({ subject, assets }) => <option key={positionKey(subject)} value={positionKey(subject)}>{name(subject)} · {assets.join(', ')}</option>)}</select></Field>
-  {several && <p className={`${styles.wide} ${styles.note}`}>{t('A position with more than one deposit has no single APY, so it is not listed.')}</p>}
-  <WalletNote editing={editing} of="POSITIONS" ready={t(choices.length || several ? 'Only the wallet this automation belongs to is read.' : 'FloFi found no position in this wallet that states this value.')}/></>;
+  {several && <p className={`${styles.wide} ${styles.note}`}>{t('Positions with more than one deposit are not listed.')}</p>}
+  <WalletNote editing={editing} of="POSITIONS" ready={choices.length || several ? undefined : t('FloFi found no position in this wallet that states this value.')}/></>;
 }
 
 // ── Cards ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -199,7 +201,6 @@ function PredicateFields({ editing, p, name }: Edits & { p: DraftPredicate; name
     {kind === 'NETWORK' && <Field label={t('Network')}><select value={(p.subject as { network: string } | null)?.network ?? ''} disabled={disabled} onChange={event => subject({ network: event.currentTarget.value })}>
       <option value="" disabled>{t('Choose a network')}</option>{foreignSubject(p.subject, editing.owner.namespace) && <option value={(p.subject as { network: string }).network}>{t(networkLabel((p.subject as { network: string }).network))}{foreignMark(editing, p.subject, t)}</option>}
       {walletNetworks(editing.owner.namespace).map(network => <option key={network} value={network}>{t(networkLabel(network))}</option>)}</select></Field>}
-    {kind === 'WALLET' && <p className={`${styles.wide} ${styles.note}`}>{t('Only the wallet this automation belongs to is read.')}</p>}
     {p.metric === 'PRICE_CHANGE' && <Field label={t('Reference price (USD)')}><input inputMode="decimal" autoComplete="off" value={p.reference} maxLength={32} disabled={disabled} {...marks('reference')} onChange={event => set({ reference: typed(event.currentTarget.value) })}/></Field>}
     {p.metric === 'TVL_CHANGE' && <Field label={t('Over how many days')}><input inputMode="numeric" autoComplete="off" value={p.days} maxLength={3} disabled={disabled} {...marks('days')} onChange={event => set({ days: typed(event.currentTarget.value) })}/></Field>}
     {p.metric === 'IN_RANGE' ? <Field label={t('Is')}><select value={p.comparison} disabled={disabled} onChange={event => set({ comparison: event.currentTarget.value as Comparison })}><option value="LT">{t('Out of its price range')}</option><option value="GTE">{t('In its price range')}</option></select></Field>
@@ -245,7 +246,7 @@ export function ConditionCard({ editing, node, path, siblings }: Edits & { node:
   const { t } = useLocale(), { modifiers, core } = unwrap(node), { root, disabled, edit, issues } = editing, group = core.op === 'AND' || core.op === 'OR' ? core as DraftGroup : null;
   const name = (group ? t('Group {0}', path) : core.op === 'DURING' ? t('Days and times {0}', path) : t('Condition {0}', path)).trim(), at = `[data-card="${core.id}"]`;
   const without = siblings ? changeCard(root, core.id, () => null) : null, negated = addNot(root, core.id), held = addHold(root, core.id, String(Math.max(30, editing.checkEveryMinutes)));
-  const has = (op: 'NOT' | 'SUSTAINED') => modifiers.some(modifier => modifier.op === op), deep = !has('NOT') && !fits(negated) || core.op !== 'DURING' && !has('SUSTAINED') && !fits(held);
+  const has = (op: 'NOT' | 'SUSTAINED') => modifiers.some(modifier => modifier.op === op), tight = t('At most {0} parts in {1} levels', String(EXPRESSION_LIMITS.nodes), String(EXPRESSION_LIMITS.depth));
   const move = (step: -1 | 1) => { const next = moveCard(root, core.id, step), last = step === -1 ? siblings!.at === 1 : siblings!.at === siblings!.count - 2;
     // At the end of its group the pressed arrow is no longer there to press: the other one keeps the focus.
     edit(next, t('{0} moved to place {1} of {2}.', name, String(siblings!.at + step + 1), String(siblings!.count)), `${at} [data-move="${last ? -step : step}"]`); };
@@ -274,10 +275,9 @@ export function ConditionCard({ editing, node, path, siblings }: Edits & { node:
       <div data-add={group.id}><AddButtons editing={editing} group={group.id}/></div>
     </> : core.op === 'DURING' ? <WindowFields editing={editing} window={core} name={name}/> : <PredicateFields editing={editing} p={core as DraftPredicate} name={name}/>}
     <div className={styles.adds}>
-      {!has('NOT') && <button type="button" className={styles.quiet} data-modify="NOT" disabled={disabled || !fits(negated)} aria-label={t('Add “not” to {0}', name)} onClick={() => edit(negated, t('“Not” added to {0}.', name), `${at} [data-modifier="NOT"] button`)}>{t('Add “not”')}</button>}
-      {core.op !== 'DURING' && !has('SUSTAINED') && <button type="button" className={styles.quiet} data-modify="SUSTAINED" disabled={disabled || !fits(held)} aria-label={t('Has to hold for a time: {0}', name)}
+      {!has('NOT') && <button type="button" className={styles.quiet} data-modify="NOT" title={fits(negated) ? undefined : tight} disabled={disabled || !fits(negated)} aria-label={t('Add “not” to {0}', name)} onClick={() => edit(negated, t('“Not” added to {0}.', name), `${at} [data-modifier="NOT"] button`)}>{t('Add “not”')}</button>}
+      {core.op !== 'DURING' && !has('SUSTAINED') && <button type="button" className={styles.quiet} data-modify="SUSTAINED" title={fits(held) ? undefined : tight} disabled={disabled || !fits(held)} aria-label={t('Has to hold for a time: {0}', name)}
         onClick={() => edit(held, undefined, `${at} [data-modifier="SUSTAINED"] input`)}>{t('Has to hold for a time')}</button>}
-      {deep && <p className={styles.note}>{t('No other level fits here: a condition has at most {0} parts in {1} levels.', String(EXPRESSION_LIMITS.nodes), String(EXPRESSION_LIMITS.depth))}</p>}
     </div>
   </div>;
 }

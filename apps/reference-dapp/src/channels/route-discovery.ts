@@ -28,12 +28,16 @@ import type { ChannelHost } from './runtime.ts';
  * web reads. The deployment bucket is shared, so neither the webhook IP nor a Telegram identifier is used as a client address. */
 export function channelMarketReads(env: Env, host: ChannelHost, store: Pick<ChannelContext['store'], 'allow'>, now: () => Date): NonNullable<ChannelContext['market']> | null {
   if (!copilotToolsEnabled(env)) return null;
+  const admitted = channelMarketAdmission(env, host, store, now);
+  return conversationId => marketReader(marketReadActions(cost => admitted(conversationId, cost)));
+}
+/** One admission for every public market read a chat makes, CoinGecko's and the yield markets' alike. `conversationId` absent: a tool of the agent, whose turn the conversation's model allowance bounds. */
+export function channelMarketAdmission(env: Env, host: ChannelHost, store: Pick<ChannelContext['store'], 'allow'>, now: () => Date): (conversationId?: string, cost?: number) => Promise<boolean> {
   // Telegram as a whole takes at most half of the deployment's market budget a minute, so the web chat and the automation worker keep room.
   const channelShare = Math.max(1, Math.floor(webMarketDeploymentLimit(env).perMinute / 2));
-  return conversationId => marketReader(marketReadActions(async cost =>
-    await store.allow(`channel:market:${conversationId}`, WEB_MARKET_LIMIT.perMinute, 60, now(), cost)
+  return async (conversationId, cost = 1) => (conversationId === undefined || await store.allow(`channel:market:${conversationId}`, WEB_MARKET_LIMIT.perMinute, 60, now(), cost))
     && await store.allow('channel:market:all', channelShare, 60, now(), cost)
-    && await publicRequestAllowed(async () => new Headers(), webMarketDeploymentLimit(env), env, { host: async () => host, now }, cost)));
+    && await publicRequestAllowed(async () => new Headers(), webMarketDeploymentLimit(env), env, { host: async () => host, now }, cost);
 }
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -57,5 +61,5 @@ export function channelRouteToolkit(env: Env, ports: Ports = {}): CopilotToolkit
   const discover: NonNullable<CopilotToolPorts['discover']> = async () => ({ ok: false, code });
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the lending comparison does not depend on the universal router's mode.
   return copilotToolkitOf(scopeOfEnv(env), { discover, prepareCatalogs: ports.prepareCatalogs ?? authoringCatalogPreparer(env),
-    ...ports.lendingMarkets ? { lendingMarkets: ports.lendingMarkets } : {} });
+    ...ports.lendingMarkets ? { lendingMarkets: ports.lendingMarkets } : {}, ...ports.market ? { market: ports.market } : {} });
 }

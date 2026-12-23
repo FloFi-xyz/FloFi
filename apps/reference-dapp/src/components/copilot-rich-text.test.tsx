@@ -108,6 +108,8 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: rich AI replies', () => {
   });
 
   it('formats figures compactly without changing them, in the interface language', () => {
+    // A rate too small for two digits is not 0%, and the card says it as the list beside it does.
+    expect([0.0012, 0.0049, 0.005, 0, -0.001].map(value => formatFigure(value, 'percent', undefined, 'EN'))).toEqual(['under 0.01%', 'under 0.01%', '0.01%', '0%', 'under 0.01%']); expect(formatFigure(0.0012, 'percent', undefined, 'PT')).toBe('menos de 0,01%');
     expect(formatFigure(4_512_345.67, 'usd', undefined, 'EN')).toBe('$4.51M');
     expect(formatFigure(1.2345, 'usd', undefined, 'EN')).toBe('$1.2345');
     expect(formatFigure(0.000012345, 'usd', undefined, 'EN')).toBe('$0.000012345');
@@ -207,4 +209,16 @@ describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: the person\'s own portfolio, drawn'
     expect(out).toContain('$4.5M');
     expect(out).not.toContain('data-tone');
   });
+});
+
+describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: a rate history, drawn', () => {
+  const line = (points: readonly { readonly label: string; readonly value: number; readonly day?: number }[]) => html(block({ type: 'line', title: 'APY of USDC', format: 'percent', points }));
+  const path = (out: string) => /<path[^>]* d="([^"]+)"/.exec(out)![1]!;
+  it('places each reading on its own day and leaves the missing days open', () => {
+    const joined = path(line([{ label: 'Dec 1', value: 4, day: 0 }, { label: 'Dec 2', value: 5, day: 1 }, { label: 'Dec 3', value: 4, day: 2 }])); expect(joined.match(/M/g)).toHaveLength(1);
+    const open = path(line([{ label: 'Dec 1', value: 4, day: 0 }, { label: 'Dec 2', value: 5, day: 1 }, { label: 'Dec 9', value: 4, day: 8 }, { label: 'Dec 10', value: 4, day: 9 }])); expect(open.match(/M/g)).toHaveLength(2); expect(open).toContain('M266.67,'); expect(open).toContain('L33.33,');
+  });
+  it('a reading alone between two gaps is still seen', () => { expect(path(line([{ label: 'a', value: 4, day: 0 }, { label: 'b', value: 5, day: 4 }, { label: 'c', value: 4, day: 9 }])).match(/h0\.01/g)).toHaveLength(3); });
+  it('a line without days is drawn as before, and any line says its ends in words', () => { const out = line([{ label: 'Dec 1', value: 4 }, { label: 'Dec 9', value: 5 }]); expect(path(out).match(/M/g)).toHaveLength(1); expect(out).toContain('Dec 1'); expect(out).toContain('Dec 9'); expect(out).toMatch(/aria-label="[^"]*APY of USDC/); });
+  it('credits DefiLlama with one fixed link, only on FloFi\'s own credit line', () => { for (const text of ['Rates.\n\nSource: DefiLlama', 'Taxas.\n\nFonte: DefiLlama']) expect(html(text)).toMatch(/<a [^>]*href="https:\/\/defillama\.com[^"]*"/); expect(html('See [DefiLlama](https://evil.example)')).not.toContain('href="https://evil'); });
 });

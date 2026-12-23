@@ -34,7 +34,7 @@ describe('one evaluation as its owner sees it', () => {
       ['TRUE', `The health factor of your Aave V3 position on Base is above 1.5The position has no debtMetFloFi, from your wallet · ${when}`],
       ['UNKNOWN', 'Your wallet balance of ETH on Base is above 10 ETHYour wallet could not be readNot known'],
       ['FALSE', `The time is from 09:00 to 18:00, Mon, Tue, Wed, Thu, Fri (${TZ})Not met`]]);
-    expect(treeText(readings())).toContain('FloFi cannot say whether the whole condition is met, because a value it needs is not known.');
+    expect(treeText(readings())).toContain('Not known now: a value is missing.');
   });
   it('says how long a part that has to hold has held, and when nobody is counting', () => {
     const held = (since: string | null, seen: string | null) => treeText(readings({ report: report({ sustained: [{ id: 's', minutes: 30, since, seen }] }) }));
@@ -45,7 +45,7 @@ describe('one evaluation as its owner sees it', () => {
   });
   it('evidence from before the last edit names what was measured, never today’s comparisons', () => {
     const text = treeText(readings({ report: report({ earlier: true }) }));
-    expect(text).toContain('Read before the last edit of this automation'); expect(text).toContain('Asset price$2,950.12'); expect(text).not.toContain('is below $3,000'); expect(text).toContain('Days and times');
+    expect(text).toContain('Read before the last edit.'); expect(text).toContain('Asset price$2,950.12'); expect(text).not.toContain('is below $3,000'); expect(text).toContain('Days and times');
     // The same when this page cannot read the condition at all.
     expect(treeText(readings({ expression: null }))).toContain('Asset price$2,950.12');
   });
@@ -70,8 +70,8 @@ describe('the values before saving', () => {
   it('are read once, and again only when asked; one that cannot be read never stops the person from saving', async () => {
     f.preview.mockResolvedValue({ ok: true, value: { report: report() } });
     expect(text()).toContain('Reading the values now…'); expect(again().disabled).toBe(true); await flush();
-    expect(text()).toContain('$2,950.12'); expect(text()).toContain('One of these values cannot be read now. You can still save. A check that cannot read a value it needs changes nothing and proposes nothing.');
-    expect(text()).toContain('starts counting at the first check after you save'); expect(f.preview).toHaveBeenCalledExactlyOnceWith(owner, input, expect.any(AbortSignal));
+    expect(text()).toContain('$2,950.12'); expect(text()).toContain('One of these values cannot be read now. You can still save.');
+    expect(text()).toContain('The time starts counting after you save.'); expect(f.preview).toHaveBeenCalledExactlyOnceWith(owner, input, expect.any(AbortSignal));
     (again().onClick as () => void)(); expect(text()).toContain('Reading the values now…'); expect(f.preview).toHaveBeenCalledTimes(2);
     // The first read was abandoned: its late answer is not shown as the new one.
     expect((f.preview.mock.calls[0]![2] as AbortSignal).aborted).toBe(true);
@@ -81,6 +81,6 @@ describe('the values before saving', () => {
     expect(text()).toContain('FloFi could not read the values now. Too many price checks'); expect(treeNodes(show()).some(node => node.type === 'li')).toBe(false);
     harness.unmount(); harness = new TreeHarness(); f.preview.mockResolvedValue({ ok: true, value: { report: report({ truth: 'TRUE', leaves: [leaf('eth', 'PRICE', { value: '2950' })] }) } });
     const one = { ...WHOLE, root: { op: 'IS', id: 'eth', metric: 'PRICE', comparison: 'LT', value: '3000', subject: { asset: 'ETH' } } } as Expression; show(one); await flush();
-    expect(treeText(show(one))).toContain('The condition is met now. After you save, FloFi waits until it stops being met and is met again'); expect(treeText(show(one))).not.toContain('has to hold');
+    expect(treeText(show(one))).toContain('Already met now: FloFi tells you the next time it becomes true.'); expect(treeText(show(one))).not.toContain('starts counting');
   });
 });

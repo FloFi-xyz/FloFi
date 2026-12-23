@@ -484,3 +484,12 @@ describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: an expression rule in words', () =>
     for (const text of Object.entries(ERROR_TEXT).filter(([code]) => /^(?:CONDITION|YIELD|HOLDING)_/.test(code)).map(([, value]) => value)) for (const value of [text, portuguese[text]!]) expect(value).not.toContain('—');
   });
 });
+describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: what the answers say of a change and of a condition', () => {
+  it('a saved automation is edited on its page, and the chat still replaces it', () => {
+    expect(automationFaq('SCHEDULE_CHANGE', 'EN')).toMatch(/choose Edit to change an automation’s condition, schedule, amount or limits.*Where Edit is not shown/s);
+    expect(automationFaq('SCHEDULE_CHANGE', 'PT')).toMatch(/escolha Editar para mudar a condição, o horário, o valor ou os limites.*Onde Editar não aparece/s);
+  });
+  it('why it did not run is not only about a price', () => {
+    expect(automationFaq('WHY_NOT_RUN', 'EN')).toContain('its condition was not met, or a value it needs could not be read'); expect(automationFaq('WHY_NOT_RUN', 'PT')).toContain('a condição não foi atingida, ou um valor de que ela precisa não pôde ser lido');
+  });
+});

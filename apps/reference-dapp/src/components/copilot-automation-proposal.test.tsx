@@ -5,6 +5,7 @@ import { deferred, HookHarness } from '../test-utils/hook-harness';
 import { CopilotAutomationProposal } from './copilot-automation-proposal';
 import { keepPage, recallPage } from '../state/page-memory';
 import { TokenIdentity, TokenRouteNote } from './automation-token-picker';
+import { ConditionPreview } from './condition-report';
 import type { AutomationInput } from '../automations/definition';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import type { CapabilityView } from '../automations/views';
@@ -222,8 +223,23 @@ describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: a proposal with a condition of seve
   it('shows the full sentence and creates exactly that expression', async () => {
     f.overview.mockResolvedValue({ ok: true, value: { capabilities: able } }); show(); await flush(); const tree = show(), text = textOf(tree);
     expect(text).toContain('Condition trigger'); expect(text).toContain('If the ETH price is below $3,000 or not (the value in your wallet outside positions is above $500)'); expect(text).toContain('30 minutes · Europe/Lisbon'); expect(text).toContain('Notify me only');
-    expect(text).toContain('Its values are shown only to you'); expect(text).not.toMatch(/undefined|Price falls|Price rises/); expect(nodes(tree).some(node => node.type === 'dt' && textOf(node) === 'Asset')).toBe(false);
+    expect(text).not.toMatch(/undefined|Price falls|Price rises/); expect(nodes(tree).some(node => node.type === 'dt' && textOf(node) === 'Asset')).toBe(false);
     await button(tree).props.onClick?.(); await flush(); expect(f.create).toHaveBeenCalledExactlyOnceWith(wallet, proposal);
+  });
+  it('reads every value now through the preview, saves nothing with it, and says where each comes from', async () => {
+    f.overview.mockResolvedValue({ ok: true, value: { capabilities: able } }); show(); await flush(); const tree = show(), previews = () => nodes(show()).filter(node => node.type === ConditionPreview);
+    expect(previews()).toHaveLength(1); expect(previews()[0]!.props).toMatchObject({ owner: wallet, expression, timezone: 'Europe/Lisbon', input: { kind: 'PRICE_TRIGGER', expression, action: null } });
+    expect(textOf(tree)).toContain('Read from'); expect(textOf(tree)).toContain('Chainlink'); expect(f.create).not.toHaveBeenCalled();
+    // The preview reads a condition, never its trade; one that cannot be created here is not read, and one already created is not read again.
+    const trade = { ...proposal, action: { kind: 'ROUTE', asset: 'ETH', side: 'BUY', network: 'base', amount: '10', slippageBps: 50 } } as AutomationInput; show(trade); await flush();
+    expect(nodes(show(trade)).find(node => node.type === ConditionPreview)!.props).toMatchObject({ input: { action: null } });
+    show(); await flush(); await button(show()).props.onClick?.(); await flush(); expect(f.create).toHaveBeenCalledOnce(); expect(previews()).toHaveLength(0);
+    host.unmount(); host = new HookHarness(); f.overview.mockResolvedValue({ ok: true, value: { capabilities } }); show(); await flush(); expect(previews()).toHaveLength(0);
+  });
+  it('one price keeps the card it always had', async () => {
+    const one = { ...proposal, expression: undefined, condition: { asset: 'ETH', type: 'PRICE_BELOW', threshold: '3000', checkEveryMinutes: 15 } } as unknown as AutomationInput; delete (one as { expression?: unknown }).expression;
+    f.overview.mockResolvedValue({ ok: true, value: { capabilities: able } }); show(one); await flush(); const tree = show(one);
+    expect(nodes(tree).some(node => node.type === ConditionPreview)).toBe(false); expect(textOf(tree)).not.toContain('Read from'); expect(textOf(tree)).toContain('Price falls below $3000');
   });
   it('is never offered as automatic, and is not created where one of its values is not read', async () => {
     f.delegation.mockReturnValue({ overview: { availability: { enabled: true, executor: null }, authorizations: [] } }); f.overview.mockResolvedValue({ ok: true, value: { capabilities: able } });
@@ -244,12 +260,12 @@ describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: a proposal with a condition of seve
     const trade = about(REAL, { kind: 'ROUTE', asset: 'TOKEN', token: cbbtc(REAL), side: 'BUY', network: 'base', amount: '10', slippageBps: 50 }), ask = vi.fn(), draw = (input: AutomationInput) => host.render(() => CopilotAutomationProposal({ input, owner: wallet, dismiss: vi.fn(), ask }));
     f.route.mockReturnValue({ status: 'unavailable', text: 'No route.', temporary: false, retry: vi.fn() }); f.overview.mockResolvedValue({ ok: true, value: { capabilities: priced } }); draw(trade); await flush(); const tree = draw(trade);
     const offered = () => [...nodes(draw(trade)).filter(node => node.type === TokenRouteNote).map(node => (node.props as { onAlert?: unknown }).onAlert), ...nodes(draw(trade)).filter(node => node.type === 'button' && textOf(node) === 'Create a price alert instead')].filter(Boolean);
-    expect(offered()).toEqual([]); expect(textOf(tree)).toContain('The condition can still be watched without a trade: create it on the Automations page and choose to be notified only.'); expect(button(tree).props.disabled).toBe(true);
+    expect(offered()).toEqual([]); expect(textOf(tree)).toContain('You can still create it on the Automations page as an alert only.'); expect(button(tree).props.disabled).toBe(true);
     // The token of the trade is already named whole as its asset: it is not said twice.
     expect(textOf(tree)).toContain(REAL); expect(nodes(tree).filter(node => node.type === TokenIdentity)).toHaveLength(0);
     // Not said where the condition itself is not read here: watching it alone would be refused too.
-    host.unmount(); host = new HookHarness(); f.overview.mockResolvedValue({ ok: true, value: { capabilities: { ...priced, conditionMetrics: ['APY'] } } }); draw(trade); await flush(); expect(textOf(draw(trade))).toContain('FloFi cannot read one of these values here.'); expect(textOf(draw(trade))).not.toContain('watched without a trade');
+    host.unmount(); host = new HookHarness(); f.overview.mockResolvedValue({ ok: true, value: { capabilities: { ...priced, conditionMetrics: ['APY'] } } }); draw(trade); await flush(); expect(textOf(draw(trade))).toContain('FloFi cannot read one of these values here.'); expect(textOf(draw(trade))).not.toContain('as an alert only');
     // Refused by the deployment instead of by the route: the same.
-    host.unmount(); host = new HookHarness(); f.overview.mockResolvedValue({ ok: true, value: { capabilities: { ...priced, routes: priced.routes.map(route => ({ ...route, executable: false, reason: 'REAL_FUNDS_DISABLED' })) } } }); draw(trade); await flush(); expect(offered()).toEqual([]); expect(textOf(draw(trade))).toContain('watched without a trade'); expect(ask).not.toHaveBeenCalled();
+    host.unmount(); host = new HookHarness(); f.overview.mockResolvedValue({ ok: true, value: { capabilities: { ...priced, routes: priced.routes.map(route => ({ ...route, executable: false, reason: 'REAL_FUNDS_DISABLED' })) } } }); draw(trade); await flush(); expect(offered()).toEqual([]); expect(textOf(draw(trade))).toContain('as an alert only'); expect(ask).not.toHaveBeenCalled();
   });
 });

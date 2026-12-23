@@ -173,7 +173,7 @@ describe('portfolio questions in Telegram', () => {
     const { out, text } = await c.say('Analyze my portfolio');
     expect(out.replies.every(reply => reply.text.length <= 4_096)).toBe(true);
     expect(text).toMatch(/…and \d+ more, worth \$[\d.,]+ together\./);
-    expect(text).toContain('Read only: nothing was proposed, signed or sent.');
+    expect(text).toMatch(/\(Complete\)\s*$/);
   });
   it('a failed, foreign or test read shows no figure', async () => {
     const answers = [{ ok: false as const, code: 'PORTFOLIO_BUSY' }, { ok: true as const, snapshot: fixtureSnapshot({ wallets: [{ namespace: 'eip155', address: '0x' + '9'.repeat(40), verified: true, origin: 'ACCOUNT' }], rows: [], risk: [], protocols: [], networks: [] }) }, { ok: true as const, snapshot: fixtureSnapshot({ mocked: true }) }];

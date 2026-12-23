@@ -174,6 +174,14 @@ describe('positions', () => {
     expect(value.totals).toEqual({ walletUsd: '0.00', defiUsd: '180.25', grossUsd: '180.25', debtUsd: '50.00', netUsd: '130.25', complete: false });
   });
 
+  it('states the whole rate of a deposit paid rewards into itself (Jupiter Lend Earn) beside its base rate, and adds nothing where there is none', async () => {
+    const earn = (rewardsAprBps: number | null) => [scan({ ...KAMINO, protocol: 'Jupiter Lend', positions: [{ id: 'e', type: 'SUPPLIED', assets: [asset(SOLANA_USDC, 'USDC', 6, '5000000')],
+      lending: { ref: { protocol: 'jupiter-lend', chain: SOLANA, kind: 'JUPITER_EARN', positionId: mintAt(62), owner: SOLANA_WALLET }, supplied: [{ mint: SOLANA_USDC, aprBps: 300, units: '1', ...rewardsAprBps === null ? {} : { rewardsAprBps } }], borrowed: [], risk: { model: 'NONE' } } as unknown as LendingPositionView }] })];
+    const row = async (rewards: number | null) => (await snapshot([solana()], { prices: feeds({ SOL: '150', USDC: '1' }), solana: { lamports: 0n } }, { positions: async () => earn(rewards) })).rows.find(item => item.kind === 'SUPPLIED')!;
+    // The figures of the yield market of the same deposit (`yield-service.ts`): 3.00% APR alone, and with 2.00% of rewards.
+    expect(await row(200)).toMatchObject({ apyPercent: '3.04', apyRewardedPercent: '5.12' }); for (const none of [0, null]) { const plain = await row(none); expect(plain.apyPercent).toBe('3.04'); expect(plain).not.toHaveProperty('apyRewardedPercent'); }
+  });
+
   it('never prices or asks a market about MOCKED positions, except with a test price', async () => {
     const world = (id: 'chainlink' | 'fixture'): FakeWorld => ({ prices: feeds({ ETH: '3000', USDC: '1' }, id), modes: { base: 'harness' }, evm: { base: { native: 10n ** 18n } } }), cg = market({ [DAI]: '1' }, { native: 1 });
     const positions = async () => [scan({ ...AAVE, provenance: 'MOCKED', positions: [{ id: 'a', type: 'SUPPLIED', assets: [asset(BASE_USDC, 'USDC', 6, '5000000'), asset(DAI, 'DAI', 18, '5')] }] })];

@@ -126,6 +126,13 @@ describe('BUILD §9 (2) "Deposit SOL as collateral and borrow USDC on Jupiter Le
 });
 
 describe('BUILD §9 (3) and (4): deterministic comparisons, never "safe", never a choice', () => {
+  it('its numbers replace those of a list of yield markets shown before it: "the second" is the second of this one', () => {
+    const older = { ids: ['solana-lending:jupiter-lend-earn-usdt', 'solana-lending:kamino-main-sol', 'solana-lending:kamino-main-usdt'], ask: 'DISCOVER' as const, scope: {} };
+    const s = session(); s.yieldReader = () => 'YIELD_DATA_UNAVAILABLE'; s.state = { ...s.state, yields: older }; const reply = s.say('Compare Kamino and Jupiter Lend for depositing USDC')!;
+    expect(reply.text).toMatch(/^2\. Jupiter Lend Earn · USDC/m); expect(reply.yields).toEqual({ ids: ['solana-lending:kamino-main-usdc', 'solana-lending:jupiter-lend-earn-usdc'], ask: 'COMPARE', scope: { assets: ['USDC'], networks: ['solana'] }, last: true }); expect(s.state.yields).toEqual(reply.yields);
+    // A comparison to borrow numbers markets nobody deposits in by that number: the older list is over all the same.
+    const b = session(); b.yieldReader = () => 'YIELD_DATA_UNAVAILABLE'; b.state = { ...b.state, yields: older }; b.say('Compare Kamino and Jupiter Lend for borrowing USDC against SOL'); expect(b.state.yields?.ids).toEqual([]);
+  });
   it.each([['Compare Kamino and Jupiter Lend for depositing USDC', 'EN'], ['Compare a Kamino e a Jupiter Lend para depositar USDC', 'PT']] as const)('%s', (text, language) => {
     const s = session();
     s.interfaceLanguage = language;
@@ -522,10 +529,10 @@ describe('Conversational review fixes (flofi-chat)', () => {
     expect(jup.text).toContain('Listed with Jupiter Lend first, as you named it; each number is its overall rank by the base rate.');
     expect(jup.text.indexOf('2. Jupiter Lend Earn · USDC')).toBeLessThan(jup.text.indexOf('1. Kamino Main Market · USDC'));
     const aave = session().say('Compare Kamino and Aave for depositing USDC')!;
-    expect(aave.text).toContain('Aave V3 is not part of this comparison');
+    expect(aave.text).toContain('This comparison is of Solana only. Aave V3 lends on Ethereum, Base and Arbitrum One'); expect(aave.text).not.toContain('not read here');
     const pt = session();
     pt.interfaceLanguage = 'PT';
-    expect(pt.say('Compare a Kamino e a Aave para depositar USDC')!.text).toContain('A Aave V3 não faz parte desta comparação');
+    expect(pt.say('Compare a Kamino e a Aave para depositar USDC')!.text).toContain('Esta comparação é só da Solana. A Aave V3 empresta na Ethereum, na Base e na Arbitrum One');
   });
   it.each([['compare their rates', 'EN'], ['compare as taxas delas', 'PT']] as const)('C-3 "%s" while the protocol question is open compares that question, which stays open', (text, language) => {
     const s = session();

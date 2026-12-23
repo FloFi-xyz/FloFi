@@ -94,8 +94,9 @@ describe('the sentence of the defect in the web chat', () => {
     }
     expect(sent()).not.toMatch(PRIVATE);
   });
-  it('an order, custody and where to earn are the model\'s, with no read of the portfolio', async () => {
-    for (const text of ['Can you wrap my ETH?', 'Does FloFi hold my funds?', 'como faço meu dinheiro render?']) {
+  // Where to earn is FloFi's own answer now (`copilot-ai-yields.test.ts`).
+  it('an order and custody are the model\'s, with no read of the portfolio', async () => {
+    for (const text of ['Can you wrap my ETH?', 'Does FloFi hold my funds?']) {
       f.agent.mockClear();
       expect((await say(await opened(), text)).text, text).toBe('Hello.');
       expect(f.agent, text).toHaveBeenCalledTimes(1);

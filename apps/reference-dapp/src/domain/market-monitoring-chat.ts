@@ -25,6 +25,8 @@ import { onchainTokenIdentity } from './onchain-market';
 import { translate } from '../i18n/translate';
 import { monitorNetwork, monitorQuote, monitorSwap, validateAutomationInput, type AutomationInput } from './copilot-automation';
 import { DEFAULT_SLIPPAGE_BPS } from './slippage-policy';
+import { statedSlippage } from './condition-authoring';
+import { saysMore } from './condition-chat';
 import { marketAskKey, marketNetworksMentioned, marketUnsupportedText, mintsIn, ORDINAL_WORDS, UNSUPPORTED_MARKET_NETWORK, priceText, shownInert, shownText, unavailableText, unreadIdentity, type CopilotMarketFacts, type CopilotMarketRead, type MarketContext, type MarketTokenRef } from './market-intelligence-chat';
 
 type Language = 'EN' | 'PT';
@@ -43,7 +45,7 @@ export type MonitorPending = { readonly token: MarketTokenRef; readonly frequenc
   /** The tokens FloFi listed because the name written has several, and the request that named it: picking one answers that same request. */
   readonly choice?: undefined } | MonitorChoice;
 export type MonitorChoice = { readonly choice: { readonly request: string; readonly candidates: readonly Position[] }; readonly purchase?: undefined };
-type Action = { readonly side: 'BUY' | 'SELL'; readonly amount: string };
+type Action = { readonly side: 'BUY' | 'SELL'; readonly amount: string; /** The slippage limit the person wrote; FloFi's usual one without it. */ readonly slippageBps?: number };
 export type MonitorPlan =
   | { readonly type: 'PRICE'; readonly direction: 'ABOVE' | 'BELOW' | 'REACH'; readonly threshold: string; readonly action: Action | null }
   | { readonly type: 'PERCENT'; readonly direction: 'DROP' | 'RISE'; readonly percent: string; readonly reference: string | 'CURRENT'; readonly action: Action | null }
@@ -106,6 +108,8 @@ const PT_ORDINAL_USE = /(?<![\p{L}\p{N}])(?:segunda|quarta|quinta|sexta)\s+(?:mo
 const PT_BARE_WEEKDAY = /(?<![\p{L}\p{N}])(?:segunda|terça|terca|quarta|quinta|sexta)(?![\p{L}\p{N}-])(?!\s+(?:moeda|op[çc][ãa]o|posi[çc][ãa]o|da\s+lista|do\s+ranking))/giu;
 const FOCUS = word(String.raw`(?:this|that)\s+(?:(?:base|ethereum|arbitrum(?:\s+one)?|robinhood(?:\s+chain)?|solana)\s+)?(?:stock\s+)?token|this\s+one|that\s+one|it|the\s+token\s+(?:we|i|you)\s+(?:just\s+)?(?:researched|analy[sz]ed|looked\s+at|discussed)|` +
   String.raw`esse\s+token|este\s+token|essa\s+moeda|esta\s+moeda|ele|o\s+token\s+que\s+(?:acabamos\s+de\s+|acabei\s+de\s+)?(?:pesquis\w*|analis\w*)`);
+/** A token named by its place in the list, with the word it stands beside. "Na segunda" alone is a day in Portuguese, and stays one. */
+const POINTED = word(String.raw`(?:(?:of\s+)?(?:the|o|a|do|da|no|na)\s+)?(?:(?:${ORDINAL_WORDS.map(([source]) => source).join('|')})\s+(?:one|token|coin|asset|result|moeda|ativo|resultado|item)|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d(?:st|nd|rd|th)|primeiro|segundo|terceiro|quarto|quinto|sexto|s[ée]timo|oitavo|nono|d[ée]cimo|(?:token|coin|moeda|number|n[úu]mero)\s+#?\d{1,2}|#\d{1,2})(?:\s+(?:in|on|of|from|da|na)\s+(?:the\s+|that\s+)?(?:list|lista))?`);
 const MINTS = /(?<![A-Za-z0-9])(?:0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})(?![A-Za-z0-9])/g;
 const PRICE = /(?:US\$|\$)\s*(\d+(?:[.,]\d+)?)|(\d+(?:[.,]\d+)?)\s*(?:usd|dollars?|d[óo]lares?)(?![\p{L}])/iu;
 const PERCENT = /(\d+(?:[.,]\d+)?)\s*%/;
@@ -276,7 +280,7 @@ function tokenNamed(text: string): { readonly name: string; readonly marked: boo
   return !name || name.length < 2 || name.length > 40 || LISTED.test(name) || NOT_A_TICKER.test(name) ? null : { name, marked: tickers.length === 1 };
 }
 /** The networks a request's token is searched on: the ones it names, else every network whose tokens an automation can name. */
-const searchChains = (text: string): readonly string[] => {
+export const searchChains = (text: string): readonly string[] => {
   const named = marketNetworksMentioned(text).map(id => networkOfCopilot(id).chain);
   return named.length ? named : TOKEN_NETWORKS.map(network => network.chain);
 };
@@ -397,7 +401,7 @@ export function marketMonitorTurn(text: string, context: (MarketContext & { read
   if (LISTED_SYMBOL.test(recurring ? plain.replace(LISTED_AMOUNT, ' ') : plain)) return null;
   const named = tokenNamed(text);
   if (named && (named.marked || priced || recurring || frequencyOf(said) !== null) && named.name.toLowerCase() !== pending?.token.symbol?.toLowerCase())
-    return UNSUPPORTED_MARKET_NETWORK.test(text) ? { kind: 'UNSUPPORTED', reason: 'NETWORK' } : { kind: 'SEARCH', name: named.name, chains: searchChains(text), request: text };
+    return UNSUPPORTED_MARKET_NETWORK.test(text) ? { kind: 'UNSUPPORTED', reason: 'NETWORK' } : !recurring && saysMore(aboutToken(text, { address: '', name: named.name, symbol: null }), { asked: true }) ? null : { kind: 'SEARCH', name: named.name, chains: searchChains(text), request: text };
   return pending && !otherSubject(text, pending.token) ? requestTurn(text, pending.token) : null;
 }
 /** The answer to a question about a price condition ("10 USDC", "above $0.05", "from its current price"), read with the request it completes; null when it is not one. */
@@ -410,10 +414,25 @@ function conditionAnswered(text: string, plain: string, token: MarketTokenRef, {
   // A value written again replaces the first one; everything else of the request stands.
   const without = (from: string, patterns: readonly RegExp[]) => patterns.reduce((left, pattern) => pattern.test(said) ? left.replace(new RegExp(pattern.source, 'giu'), ' ') : left, from);
   const direction = moves.some(pattern => pattern.test(said)) ? moves.reduce((left, pattern) => left.replace(new RegExp(pattern.source, 'giu'), ' '), request) : request;
-  return requestTurn(`${without(direction, asks === 'AMOUNT' ? [AMOUNT_STABLE] : [PRICE, PERCENT])} ${said}`, token);
+  return requestTurn(`${without(direction, asks === 'AMOUNT' ? [AMOUNT_STABLE] : [PRICE, PERCENT])} ${said}`, token, asks === 'AMOUNT' && !SELL.test(said) ? `buy it ${said}` : `${token.symbol ?? token.address} ${said}`);
 }
-/** The same request once its token is known: the condition, the schedule and the swap are read from the words, and the token from its address only. */
-function requestTurn(text: string, subject: MarketTokenRef): MarketMonitorTurn | null {
+/** The words with every way of naming the one token ("this token", "the second one", its address) as "it", so what is left is only what the request says about it. */
+const aboutToken = (text: string, token: MarketTokenRef | null): string => {
+  const named = [POINTED, FOCUS, ...token ? [token.address, token.name, token.symbol].flatMap(value => value ? [word(value.replace(/^\$/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))] : []) : []];
+  return named.reduce((left, pattern) => left.replace(new RegExp(pattern.source, 'giu'), ' it '), text.replace(/\bmy\s+target\s+price\b|\bmeu\s+pre[çc]o[\s-]+alvo\b/giu, ' '));
+};
+/**
+ * The same request once its token is known: the condition, the schedule and the swap are read from the words, and the token from its address only. BUILD-FLOFI-DEFI-INTELLIGENCE-001 (C04): what
+ * this path proposes or asks is one price condition. A "not", a second condition, a duration, another step or a word FloFi does not know is for the reader of whole conditions
+ * (`condition-chat.ts`): taking the part this path understands turned "does not rise above" into "rises above".
+ */
+function requestTurn(text: string, subject: MarketTokenRef, /** The words that say the condition, when the text joins an earlier request with its answer. */ stated = text): MarketMonitorTurn | null {
+  const turn = tokenTurn(text, subject);
+  if (!turn || turn.kind !== 'PROPOSE' && turn.kind !== 'ASK' || requestOf(text).recurring) return turn;
+  const plan = turn.kind === 'PROPOSE' ? turn.plan : null, below = plan?.type === 'PRICE' && plan.direction !== 'REACH' ? plan.direction === 'BELOW' : plan?.type === 'PERCENT' ? plan.direction === 'DROP' : undefined;
+  return saysMore(aboutToken(stated, subject), { token: subject, asked: !plan, ...below === undefined ? {} : { below } }) ? null : turn;
+}
+function tokenTurn(text: string, subject: MarketTokenRef): MarketMonitorTurn | null {
   const { plain, said, monitor, conditional, recurring } = requestOf(text);
   // A condition written on SOL, ETH or BTC ("if SOL drops below $100, buy ... of the second token") is never read as one on the token named.
   if (listedMint(subject.address) || (!recurring && LISTED_SYMBOL.test(plain))) return null;
@@ -432,8 +451,10 @@ function requestTurn(text: string, subject: MarketTokenRef): MarketMonitorTurn |
     return completePurchase(subject, frequency, weekday, timeWritten(plain), LISTED_SYMBOL.test(plain) ? null : purchaseAmount(plain, monitorQuote(network)), slippageOf(plain), zoneWritten(plain));
   }
   if (unsold && ACTION.test(plain)) return { kind: 'UNSUPPORTED', reason: 'SALE' };
-  const action = ACTION.test(plain) ? actionOf(plain, monitorQuote(network)) : null;
-  const percent = PERCENT.exec(plain), price = PRICE.exec(plain);
+  // "With 5% slippage" is the limit of the swap, never how far the price moves.
+  const words = plain.replace(new RegExp(SLIPPAGE.source, 'giu'), ' '), limit = statedSlippage(plain, 'EN');
+  const swap = ACTION.test(plain) ? actionOf(words, monitorQuote(network)) : null, action = swap && swap !== 'INVALID' && limit !== null ? { ...swap, slippageBps: limit } : swap;
+  const percent = PERCENT.exec(words), price = PRICE.exec(words);
   const ask = (reason: 'THRESHOLD' | 'REFERENCE' | 'AMOUNT'): MarketMonitorTurn => ({ kind: 'ASK', reason, token: subject,
     pending: { token: subject, frequency: null, weekday: null, time: null, condition: { request: text, asks: reason } } });
   if (percent && (DROP.test(plain) || RISE.test(plain))) {
@@ -559,7 +580,7 @@ const sameName = (value: string | null | undefined, name: string) => value != nu
  * liquidity.
  */
 export function marketMonitorSearch(turn: Extract<MarketMonitorTurn, { kind: 'SEARCH' }>, facts: CopilotMarketFacts | undefined, language: Language):
-  { readonly read: CopilotMarketRead } | { readonly turn: MarketMonitorTurn | null } | { readonly text: string; readonly choice?: MonitorChoice['choice'] } {
+  { readonly read: CopilotMarketRead } | { readonly turn: MarketMonitorTurn | null; /** The one exact token found. */ readonly token: MarketTokenRef } | { readonly text: string; readonly choice?: MonitorChoice['choice'] } {
   const { name, chains, request } = turn, ask = { mode: 'search' as const, query: name }, shown = shownInert(name, 40) ?? '';
   if (!facts) return { read: { kind: 'DISCOVER', ask: { ...ask, chains }, catalogs: true } };
   const reads = chains.map(chain => ({ chain, found: facts.discoveries?.find(item => item.key === marketAskKey({ ...ask, chain })) }));
@@ -569,7 +590,7 @@ export function marketMonitorSearch(turn: Extract<MarketMonitorTurn, { kind: 'SE
     .sort((a, b) => (b.liquidityUsd ?? -1) - (a.liquidityUsd ?? -1)).map(row => row.token);
   const exact = rows.filter(token => sameName(token.symbol, name) || sameName(token.name, name)), close = rows.filter(token => [token.symbol, token.name].some(value => value?.toLowerCase().includes(name.toLowerCase())));
   const only = exact.length === 1 && !unread.length ? exact[0]! : null, chain = only ? chainOf(only) : null;
-  if (only && (chain === SOLANA_MAINNET_CHAIN ? close[0] === only : sameName(exactCatalogSymbol(chain!, only.address, only.decimals ?? null), only.symbol ?? ''))) return { turn: requestTurn(request, only) };
+  if (only && (chain === SOLANA_MAINNET_CHAIN ? close[0] === only : sameName(exactCatalogSymbol(chain!, only.address, only.decimals ?? null), only.symbol ?? ''))) return { turn: requestTurn(request, only), token: only };
   const missed = unread.length ? [translate(language, 'FloFi could not search {0} right now.', networksOf(unread))] : [];
   const listed = (exact.length ? exact : close).slice(0, SEARCH_CANDIDATES).map((token, position) => ({ position, token }));
   if (!listed.length) return { text: [translate(language, 'FloFi found no token called {0} with market data on {1}. Paste its address and say its network.', shown, networksOf(reads.filter(({ found }) => found?.view))), ...missed].join(' ') };
@@ -662,7 +683,7 @@ export function marketMonitorAnswer(turn: Extract<MarketMonitorTurn, { kind: 'PR
         checkEveryMinutes: MONITOR_CHECK_EVERY_MINUTES }
       : { type: above ? 'PRICE_ABOVE' as const : 'PRICE_BELOW' as const, asset: 'TOKEN' as const, token: tokenRef, threshold: plan.threshold, checkEveryMinutes: MONITOR_CHECK_EVERY_MINUTES };
     const action = plan.action ? { kind: 'ROUTE' as const, asset: 'TOKEN' as const, token: tokenRef, side: plan.action.side, network, amount: plan.action.amount,
-      slippageBps: DEFAULT_SLIPPAGE_BPS } : null;
+      slippageBps: plan.action.slippageBps ?? DEFAULT_SLIPPAGE_BPS } : null;
     input = { version: 1, kind: 'PRICE_TRIGGER', name: translate(language, '{0} price alert', short), timezone, condition, action,
       limits: { maxAmountPerExecution: plan.action?.amount ?? null, maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null }, expiresAt: null };
     const what = plan.type === 'PERCENT'

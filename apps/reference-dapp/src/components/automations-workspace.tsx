@@ -29,6 +29,7 @@ import { CanvasAutomation, type CanvasAutomationDraft } from './canvas-automatio
 import { bindingViolation, NO_LIMITS } from '../automations/limits';
 import { validateAutomationInput, type AutomationInput, type ActionRequest } from '../automations/definition';
 import { automationCapabilityIssue } from '../domain/copilot-automation';
+import { readAutomationHandoff, type AutomationHandoff } from '../domain/automation-link';
 import { observedOf, type RouteAction } from '../automations/assets';
 import { TOKEN_SALE_UNAVAILABLE, tokenRouteOf, tokenSaleIssue, tokenSellable, tokenSwapAsset, sameToken, WATCH_MAX, type AutomationToken } from '../domain/automation-token';
 import { useTokenRoute } from '../state/automation-tokens';
@@ -41,6 +42,7 @@ import { actionText, conditionText, ERROR_TEXT, KIND_LABEL, OCCURRENCE_LABEL, OU
 import { checkDraft, conditionLeaves, draftOf, draftSentence, expressionTokens, newerConditionText, newPredicate, RULE_CONDITION_NEWER, ruleCondition, ruleConditionText, sourcesOf, startingPredicate, type DraftCheck, type DraftNode, type DraftPredicate, type DraftPrice } from '../domain/condition-draft';
 import type { Language } from '../i18n/language';
 import { ConditionPreview, ConditionReadings, focusConditionProblem, sourceText } from './condition-report';
+import { WaitingLine } from '../appv2/waiting';
 import conditionStyles from './condition-editor.module.css';
 // Loaded when somebody writes a condition with several parts: the Canvas and every other page share this module and never need it.
 const ConditionEditor = lazy(() => import('./condition-editor').then(module => ({ default: module.ConditionEditor })));
@@ -357,7 +359,23 @@ export function draftOfRule(rule: RuleView): Partial<Draft> {
     cooldown: String(l.cooldownMinutes), maxSlippage: String(l.maxSlippageBps ?? '') };
 }
 
-export function CreateForm({ editing, capabilities, owner, busy, run, initial, onCreated, initialStep = 1, onDraftChange, onStepChange, otherWallet = null }: { editing?: RuleView; capabilities: CapabilityView; owner: WorkflowOwner; busy: boolean;
+/**
+ * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (C07): an automation written in a chat, as the form's first draft. Every value was checked when the link was read (`domain/automation-link.ts`);
+ * the form checks it all again, and nothing is created before the person presses Create.
+ */
+export function draftOfHandoff(handed: AutomationHandoff): Partial<Draft> {
+  const traded = (action: RouteAction | null) => action ? draftOfRoute(action) : { source: 'NONE' as const };
+  if (!handed.complete) return { kind: 'PRICE_TRIGGER', name: handed.name, timezone: handed.timezone, every: String(handed.checkEveryMinutes), several: true, expression: handed.root, ...traded(handed.action) };
+  const { input } = handed, action = 'action' in input && input.action?.kind === 'ROUTE' ? input.action : null;
+  if (input.kind === 'DAILY_WATCH') return { kind: input.kind, name: input.name, watch: [...input.watch.assets], tokens: 'tokens' in input.watch ? input.watch.tokens : [], frequency: input.schedule.frequency, time: input.schedule.time, timezone: input.schedule.timezone, weekday: String(input.schedule.weekday ?? 1) };
+  if (input.kind === 'SCHEDULED_DCA') return { kind: input.kind, name: input.name, frequency: input.schedule.frequency, time: input.schedule.time, timezone: input.schedule.timezone, weekday: String(input.schedule.weekday ?? 1), ...traded(action) };
+  if (input.expression) return { kind: input.kind, name: input.name, timezone: input.timezone, several: true, expression: draftOf(input.expression.root), every: String(input.expression.checkEveryMinutes), ...traded(action) };
+  const c = input.condition;
+  return { kind: input.kind, name: input.name, timezone: input.timezone, condition: c.type, every: String(c.checkEveryMinutes), ...'percent' in c ? { reference: c.reference, percent: c.percent } : { threshold: c.threshold },
+    asset: c.asset, ...c.asset === 'TOKEN' ? { token: c.token } : {}, ...traded(action) };
+}
+
+export function CreateForm({ editing, capabilities, owner, busy, run, initial, onCreated, initialStep = 1, unfinished = false, onDraftChange, onStepChange, otherWallet = null }: { /** The condition came with parts to choose: each says what it misses from the start. */ unfinished?: boolean; editing?: RuleView; capabilities: CapabilityView; owner: WorkflowOwner; busy: boolean;
   run: (work: () => Promise<{ ok: boolean; code?: string }>, done?: Done) => Promise<boolean>; initial?: Partial<Draft>; onCreated?: () => void; initialStep?: number; onDraftChange?: (draft: Draft) => void; onStepChange?: (step: number) => void;
   otherWallet?: RouteWallet | null }) {
   const { t, language } = useLocale(), text = useAutomationText();
@@ -371,7 +389,7 @@ export function CreateForm({ editing, capabilities, owner, busy, run, initial, o
   });
   const [step, setStep] = useState(initialStep), [issue, setIssue] = useState<string | null>(null);
   /** Whether the person tried to go on with the condition as it is: only then does each part say what it misses. */
-  const [conditionTried, setConditionTried] = useState(false);
+  const [conditionTried, setConditionTried] = useState(unfinished);
   // What the owner typed in percent; the draft keeps the exact basis points (or an invalid marker validation refuses).
   const [percent, setPercent] = useState(() => ({ slippageBps: bpsToPercent(d.slippageBps), maxSlippage: d.maxSlippage ? bpsToPercent(d.maxSlippage) : '' }));
   const heading = useRef<HTMLHeadingElement | null>(null);
@@ -1015,6 +1033,9 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
   const [access, setAccess] = useState<{ scope: typeof scope; required: boolean } | null>(null);
   const [creating, setCreating] = useState<Kind | null>(null);
   const [creationDraft, setCreationDraft] = useState<Partial<Draft>>({}), [creationStep, setCreationStep] = useState(1);
+  const [handed, setHanded] = useState<'READY' | 'UNFINISHED' | null>(null);
+  /** How many links opened the form: each one starts it again, so a second link never shows what the first one held. */
+  const [opened, setOpened] = useState(0);
   const operationLock = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
@@ -1137,6 +1158,23 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
   useEffect(() => { if (enabled && proven && verificationRequired) void refresh(); }, [enabled, proven, verificationRequired, refresh]);
   // A routine chosen before the overview was readable (V2-QA-020) is checked once against the deployment's availability when it arrives.
   const unconfirmedRoutine = useRef(false);
+  // C07: a link from a chat holds an automation in its fragment. It opens this form filled in and creates nothing; it is taken out of the address once read, and a link that is not
+  // exactly one FloFi writes opens the page as usual. The wallet may still have to be connected or verified: the draft waits for it.
+  useEffect(() => {
+    const open = () => {
+      const { hash, pathname, search } = window.location;
+      if (!hash?.startsWith('#automation=')) return;
+      const found = readAutomationHandoff(hash);
+      window.history.replaceState(window.history.state, '', pathname + search);
+      if (!found) { setNotice('That link holds no automation FloFi can open.'); return; }
+      const draft = draftOfHandoff(found);
+      unconfirmedRoutine.current = true;
+      setMode('CONFIRM'); setCreationDraft(draft); setCreationStep(found.complete ? 3 : 2); setCreating(draft.kind!); setHanded(found.complete ? 'READY' : 'UNFINISHED'); setOpened(count => count + 1);
+    };
+    open();
+    window.addEventListener('hashchange', open);
+    return () => window.removeEventListener('hashchange', open);
+  }, []);
   useEffect(() => {
     if (!overview || last || !unconfirmedRoutine.current) return;
     unconfirmedRoutine.current = false;
@@ -1258,13 +1296,13 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
   const perWalletLinks = Boolean(other && otherOverview && !overview?.telegram.account && !otherOverview.telegram.account);
   // The other wallet's state is never an empty list while it is unknown: loading, a proof to give, or a read to retry.
   const otherNotice = !other || !otherRead || otherRead.status === 'ok' ? null
-    : otherRead.status === 'loading' ? <p className="ux-panel-text" role="status">{t('Loading the automations of your {0} wallet {1}…', ...otherKind_!)}</p>
+    : otherRead.status === 'loading' ? <WaitingLine className="ux-panel-text">{t('Loading the automations of your {0} wallet {1}…', ...otherKind_!)}</WaitingLine>
       : otherRead.status === 'required' ? <div className="ux-list-empty"><p>{t('Verify your {0} wallet {1} to see its automations.', ...otherKind_!)}</p>
         {otherWallet?.proof && <WalletProof namespace={other.namespace} proof={otherWallet.owner ? otherWallet.proof : { ...otherWallet.proof, proven: null }} automationOwner={other.address} onDemand/>}</div>
         : <p className="ux-panel-text" role="alert">{t('The automations of your {0} wallet {1} could not be loaded. This is not a change to your automations.', ...otherKind_!)}{' '}
           <button type="button" className="ux-button ux-button-small" onClick={reloadOther}>{t('Retry')}</button></p>;
   const [privateOpen,setPrivateOpen] = useState(false);
-  const choose = (kind: Kind, unconfirmed = false) => { setMode('CONFIRM'); setCreationDraft({}); setCreationStep(1); setCreating(kind); unconfirmedRoutine.current = unconfirmed; };
+  const choose = (kind: Kind, unconfirmed = false) => { setHanded(null); setMode('CONFIRM'); setCreationDraft({}); setCreationStep(1); setCreating(kind); unconfirmedRoutine.current = unconfirmed; };
   // V2-QA-020: without the owner's overview (the wallet is not verified yet) the routines are offered as they are described; the deployment's
   // availability is read with the overview, and a routine chosen before it that turns out unavailable is closed again (effect above).
   const routines = (capabilities: CapabilityView | null) => <><div className="automation-choices">{(['SCHEDULED_DCA', 'PRICE_TRIGGER', 'DAILY_WATCH'] as const).map(kind => {
@@ -1292,11 +1330,11 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
         {/* A FloFi access (Flight) refusal says what it is: retrying cannot change it. Anything else is temporary. */}
         {/^BETA_/.test(availabilityIssue) ? <p>{text.error(availabilityIssue)}</p> : <><p>{t('Automations are temporarily unavailable. This is not a change to your automations.')}</p>
         <button type="button" className="ux-button ux-button-small" onClick={load}>{t('Retry')}</button></>}</div>
-      : enabled === null ? <div className="ux-panel ux-list-empty automation-loading" role="status" aria-busy="true"><p>{t('Loading automations…')}</p></div>
+      : enabled === null ? <div className="automation-loading" aria-busy="true"><WaitingLine className="ux-panel ux-list-empty">{t('Loading automations…')}</WaitingLine></div>
       // P0 approved UX (board 12): a deployment without automations shows one "Coming soon" state, never a form or a disabled control.
       : !enabled ? <section className="ux-panel ux-empty automation-coming-soon" aria-label={t('Automations')}><StatusTag tone="soon">{t('Coming soon')}</StatusTag>
         <h2>{t('Recurring buys, price triggers and daily watches')}</h2><p>{t('Automations are not enabled on this deployment.')}</p></section>
-        : !owner ? <div className="ux-panel ux-list-empty" role={restoring ? 'status' : undefined}><p>{t(restoring ? 'Restoring wallet…' : 'Connect a wallet in the wallet selector to use automations.')}</p></div>
+        : !owner ? restoring ? <WaitingLine className="ux-panel ux-list-empty">{t('Restoring wallet…')}</WaitingLine> : <div className="ux-panel ux-list-empty"><p>{t('Connect a wallet in the wallet selector to use automations.')}</p></div>
           // V2-QA-020: the page opens for the connected wallet. Its automations, proposals and settings are private: until this wallet is proven
           // in this browser or held by the signed-in FloFi account, those sections ask for the existing wallet proof in place (one explicit
           // signature, only when the owner asks for it) and creating asks for it before the form. Nothing private is read or shown without it.
@@ -1310,7 +1348,7 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
                 <div className="ux-list-empty"><p>{t('Verify wallet ownership to see your automations.')}</p>{!(canvas || creating) && verify}</div>
               </section>
             </>
-            : !overview ? <div role="status"><p>{t(error ? 'Automations could not be loaded. Try again.' : 'Loading automations…')}</p>{error && <button type="button" className="ux-button ux-button-small" onClick={() => void refresh()}>{t('Retry')}</button>}</div> : <>
+            : !overview ? error ? <div role="status"><p>{t('Automations could not be loaded. Try again.')}</p><button type="button" className="ux-button ux-button-small" onClick={() => void refresh()}>{t('Retry')}</button></div> : <WaitingLine>{t('Loading automations…')}</WaitingLine> : <>
               {/* Board 12: "Waiting for you" opens the page only while something waits; empty, the page starts with creating. */}
               {showSignatures && recentPanel}
               {overview.pending.length + otherPending.length > 0 && <section className="ux-panel ux-panel-attention automation-waiting" aria-labelledby="automation-pending">
@@ -1331,8 +1369,9 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
                         <label><input type="radio" name="automation-mode" checked={mode === 'CONFIRM'} onChange={() => setMode('CONFIRM')}/> {t('Ask every time')}</label>
                         <label><input type="radio" name="automation-mode" checked={mode === 'DELEGATED'} disabled={!proven || !delegationReady || Boolean(delegationBlocked) || creating === 'DAILY_WATCH'} onChange={() => setMode('DELEGATED')}/> {t('Automatic within limits')}</label>
                       </div><p className="muted">{t('Your wallet confirms and pays network fees.')}</p>
+                        {handed && <p role="status">{t(handed === 'READY' ? 'Filled in from a link. Check it before you create it.' : 'Filled in from a link. Check it and choose what is missing.')}</p>}
                         {mode === 'DELEGATED' && proven && delegationReady && !delegationBlocked ? <DelegatedCreate owner={owner} busy={busy} run={run} onReview={setReview}/>
-                          : <CreateForm key={`${ownerKey}:${creating}`} capabilities={overview.capabilities} owner={owner} busy={held} run={run} onCreated={() => setCreating(null)} initialStep={creationStep} onStepChange={setCreationStep} onDraftChange={setCreationDraft} otherWallet={otherWallet} initial={{ kind: creating, ...(creating === 'PRICE_TRIGGER' && !overview.capabilities.routes.some(r => r.executable || mayOwn(r, otherWallet)) ? { source: 'NONE' as const } : {}), ...creationDraft }}/>}</>}
+                          : <CreateForm key={`${ownerKey}:${creating}:${opened}`} capabilities={overview.capabilities} owner={owner} busy={held} run={run} onCreated={() => { setHanded(null); setCreating(null); }} initialStep={creationStep} unfinished={handed === 'UNFINISHED'} onStepChange={setCreationStep} onDraftChange={setCreationDraft} otherWallet={otherWallet} initial={{ kind: creating, ...(creating === 'PRICE_TRIGGER' && !overview.capabilities.routes.some(r => r.executable || mayOwn(r, otherWallet)) ? { source: 'NONE' as const } : {}), ...creationDraft }}/>}</>}
                   </>}
               </section>
               <section className="ux-panel" aria-labelledby="automation-rules">

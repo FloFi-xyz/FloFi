@@ -53,6 +53,7 @@ export type SnapshotRow = {
   /** Whether FloFi's execution catalog holds this exact asset. Discovery never makes an asset executable. */ readonly catalog: boolean;
   /** Percent APY of a lending row, as read from the protocol; null when it was not read. Aave: the supply (or, on a DEBT row, borrow) rate compounded per
    * second. Kamino and Jupiter Lend state an APR: this is the APY FloFi derives from it everywhere (`solanaLendingApyBps`), rewards never added. */ readonly apyPercent: string | null;
+  /** The whole rate of a deposit whose protocol pays its rewards into the same position (Jupiter Lend Earn), by the conversion a yield market's rate uses. Absent: `apyPercent` is all there is. */ readonly apyRewardedPercent?: string;
   /** A liquidity position only, as its pool stood when it was read: whether the current price is inside the position's range. Null or absent: it was not read. */
   readonly rangeState?: 'IN_RANGE' | 'BELOW_RANGE' | 'ABOVE_RANGE' | null;
 };
