@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
-import { lazy, Suspense, useEffect, useId, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { COINGECKO_API_URL } from '../domain/market-overview';
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
-import { keepPage, recallPage } from '../state/page-memory';
+import { keepPage, PAGE_KEPT_MS, recallPage } from '../state/page-memory';
+import { loadPortfolioSnapshot } from '../state/portfolio-snapshot';
 import { useProductBootstrap } from '../state/product-bootstrap';
 import { useLocale } from '../i18n/locale';
 import { useFloFiPrivy } from '../accounts/privy-context';
@@ -14,20 +15,26 @@ import { openAccount } from './account-dialog';
 import { Dropdown } from './settings-select';
 import { formatUsd, useSharedPortfolio, watchPortfolio } from './portfolio-store';
 import { formatObservedAt, formatTokenAmount, holdingKey, partialValuation, portfolioSummary, priceObservedAt, shortAddress, sumUsd, type PortfolioHolding } from '../domain/wallet-portfolio';
+import { bitcoinToRead, portfolioRequest } from '../domain/portfolio-request';
+import type { SnapshotPriceSource, SnapshotRow } from '../domain/portfolio-snapshot';
+import { networkName, snapshotGroups, UNPRICED_TEXT } from '../domain/portfolio-snapshot-text';
 import { positionsWalletKey, type DefiPosition, type PositionScan, type PositionWallet } from '../domain/defi-positions';
 import { lendingPositionKey } from '../domain/solana-lending-positions';
 import { positionValuation } from '../domain/liquidity-position-display';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
+import { Allocation, Headline, leadingOf, PartCard, Parts, PositionFacts, UnverifiedTokens, WalletList, type Leading, type PortfolioOverview } from './portfolio-overview';
+import { useSlow, Waiting, WaitingLine } from './waiting';
 import styles from './page.module.css';
 
 /**
  * APPV2 — Portfolio ("/app/dashboard · Portfólio" board).
  *
- * Every figure is one the existing Dashboard already reads, from the same sources: the wallet's liquid balances and their verified prices
- * (`walletPortfolio`, as "Your wallet" reads them) and the wallet's DeFi position scans (`/api/dashboard/positions`, as "My DeFi Positions"
- * reads them). Nothing is priced, converted or estimated here: a value shown is the one the read returned, and a total is the exact sum of
- * returned values (`sumUsd`), said to be partial whenever a part has no value. A position's own controls are the existing ones, shown in
- * place when the card is opened; they only prepare a step in the Editor, as before.
+ * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A07): the totals, the allocation, every wallet of the person and what is missing are the canonical snapshot's
+ * (`usePortfolioSnapshot`; the one the chat shows), drawn by `portfolio-overview.tsx`. It reads more than the balances and takes longer, so until it answers
+ * (and when it cannot) the page shows the connected wallets' balances the sidebar already has (`useSharedPortfolio`), and says that they are only those.
+ * The position cards and their actions stay on the wallet's own scan (`/api/dashboard/positions`). Nothing is priced, converted or estimated here: a value is
+ * the one a read returned, and a total is an exact sum, said to be partial beside the figure whenever a part of it is missing. A position's own controls are
+ * the existing ones, shown in place when the card is opened; they only prepare a step in the Editor, as before.
  *
  * Kept from the existing page although the board does not draw them, because they are how the owner reaches a record that needs them: the
  * records that need the owner and the current execution (only when there is one), and the way to the execution history.
@@ -41,12 +48,25 @@ import styles from './page.module.css';
 type Wallets = NonNullable<ShellView['portfolio']>;
 type Language = 'EN' | 'PT';
 
-/** The positions the DeFi section last showed for its wallet (`page-memory.ts`), drawn on the next visit while it is scanned again. */
+/** The positions the DeFi section last showed for its wallet, and the snapshot (`page-memory.ts`), drawn on the next visit while they are read again. */
 type KeptPositions = { readonly wallets: readonly PositionWallet[]; readonly wallet: string; readonly scans: readonly PositionScan[] };
+type KeptPage = { readonly positions?: KeptPositions & { readonly at: number }; readonly snapshot?: PortfolioOverview & { readonly at: number } };
+/** Both parts share one place, so a settled operation, another account and a sign-out drop both; keeping one never makes the other look newer than it is. */
+const keepPart = (identity: string | null, part: KeptPage) => keepPage<KeptPage>('positions', identity, { ...recallPage<KeptPage>('positions', identity), ...part });
+function recallPart<K extends keyof KeptPage>(identity: string | null, part: K): KeptPage[K] | null {
+  const kept = recallPage<KeptPage>('positions', identity)?.[part];
+  return kept && Date.now() - kept.at <= PAGE_KEPT_MS ? kept : null;
+}
+/** Visits of this page in this tab: a question asked before Privy says who is here is this visit's alone. */
+let visits = 0;
 type Scans = { readonly wallets: readonly PositionWallet[] | null; readonly selected: PositionWallet | null; readonly scans: readonly PositionScan[] | null; readonly loading: boolean };
-/** The wallets FloFi can scan and the scans of one of them: the existing reads, re-asked when a wallet proof changes or on Refresh. */
-export function usePositions(evm: string | null, solana: string | null, chosen: string | null) {
-  const [version, setVersion] = useState({ proof: 0, refresh: 0 });
+/**
+ * Whose figures this page may draw, and when they are asked for again: `scope` changes (what was drawn is dropped) with the wallets, the session, a wallet proof and an
+ * operation that settled; `key` also with Refresh, which keeps what is shown until the new answer. Both count from this visit on, so neither can say whether a read an
+ * earlier visit left under way is still the answer: `asking` does, for the person seen here (`loadPortfolioSnapshot` adds the moment it is asked).
+ */
+function useReadScope(evm: string | null, solana: string | null) {
+  const [version, setVersion] = useState({ proof: 0, refresh: 0 }), [visit] = useState(() => ++visits);
   useEffect(() => {
     const changed = () => setVersion(value => ({ ...value, proof: value.proof + 1 }));
     window.addEventListener(WALLET_PROOF_CHANGED, changed);
@@ -65,7 +85,13 @@ export function usePositions(evm: string | null, solana: string | null, chosen: 
   // MASTER-003 P13: the scan of a wallet stays on screen while that same wallet is scanned again (Refresh, or the next visit to this page). Another wallet or session, a
   // wallet proof and an execution that settled (it may have changed a position: `revalidatePortfolio`) still start from nothing.
   const identity = user !== undefined && (evm || solana) ? JSON.stringify([conversationScope, user, evm?.toLowerCase(), solana]) : null;
-  const [kept] = useState(() => recallPage<KeptPositions>('positions', identity));
+  const asking = () => JSON.stringify([conversationScope, user === undefined ? visit : { user }, changes]);
+  return { scope, key, identity, asking, privy, known: user !== undefined, refresh: () => setVersion(value => ({ ...value, refresh: value.refresh + 1 })) };
+}
+/** The wallets FloFi can scan and the scans of one of them: the existing reads, re-asked when a wallet proof changes or on Refresh. */
+export function usePositions(evm: string | null, solana: string | null, chosen: string | null) {
+  const { scope, key, identity, refresh } = useReadScope(evm, solana);
+  const [kept] = useState(() => recallPart(identity, 'positions'));
   const [directory, setDirectory] = useState<{ readonly key: string; readonly scope: string; readonly wallets: readonly PositionWallet[] | null } | null>(kept && scope ? { key: '', scope, wallets: kept.wallets } : null);
   useEffect(() => {
     if (!scope || !key) return;
@@ -96,10 +122,63 @@ export function usePositions(evm: string | null, solana: string | null, chosen: 
   const last = !current && selected && scanned?.scope === scope && scanned.wallet === positionsWalletKey(selected) ? scanned.scans : null;
   const behind = last?.some(scan => scan.positions.length > 0) ? last : null;
   useEffect(() => {
-    if (current?.scans && wallets && selected) keepPage<KeptPositions>('positions', identity, { wallets, wallet: positionsWalletKey(selected), scans: current.scans });
+    if (current?.scans && wallets && selected) keepPart(identity, { positions: { wallets, wallet: positionsWalletKey(selected), scans: current.scans, at: Date.now() } });
   }, [identity, current]);
   const state: Scans = { wallets: wallets ?? null, selected, scans: current ? current.scans : behind, loading: wallets === undefined || Boolean(selected && !current) };
-  return { ...state, unavailable: wallets === null || Boolean(current && current.scans === null), refresh: () => setVersion(value => ({ ...value, refresh: value.refresh + 1 })) };
+  return { ...state, unavailable: wallets === null || Boolean(current && current.scans === null), refresh };
+}
+
+/** The whole snapshot costs more than the balances: while the page stays open it is read again this often, not at every refresh of the sidebar's card. */
+const SNAPSHOT_AGAIN_MS = 5 * 60_000, BITCOIN_WAIT_MS = 3_000;
+/**
+ * The account's Bitcoin wallet, as FloFi's server lists the ones this account proved: the browser names no other. It is waited for briefly, so a slow list delays the
+ * snapshot by that much at most: the figures are then partial, and say so.
+ */
+async function bitcoinWallet(privy: ReturnType<typeof useFloFiPrivy>): Promise<{ readonly address: string | null; readonly session: string | null; readonly others: number; readonly unknown: boolean }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const unknown = { address: null, session: null, others: 0, unknown: true };
+  try {
+    return await Promise.race([(async () => {
+      if (privy && !privy.ready) return unknown;
+      const session = privy?.authenticated ? await privy.getAccessToken().catch(() => null) : null;
+      const list = await (await import('../app/account-action')).bitcoinWalletList(session);
+      return list.ok ? { ...bitcoinToRead(list.value), session, unknown: false } : unknown;
+    })(), new Promise<typeof unknown>(resolve => { timer = setTimeout(() => resolve(unknown), BITCOIN_WAIT_MS); })]);
+  } catch { return unknown; } finally { clearTimeout(timer); }
+}
+/**
+ * The person's whole portfolio: the connected wallets and every other wallet of the session, as `/api/dashboard/snapshot` reads them. Kept, dropped and read again by the
+ * same rules as the positions. `bitcoin`: the account can hold Bitcoin wallets here.
+ */
+export function usePortfolioSnapshot(evm: string | null, solana: string | null, bitcoin: boolean) {
+  const { scope, key, identity, asking, privy, known, refresh } = useReadScope(evm, solana);
+  const [kept] = useState(() => recallPart(identity, 'snapshot'));
+  // Only the restored session can name the account's own Bitcoin wallet. It is waited for, not for ever: the balances are on screen meanwhile. When it comes back after that, the
+  // question was asked without it and is asked once more (`named`), behind the figures already shown.
+  const named = !bitcoin || known, [waited, setWaited] = useState(false), ready = named || waited;
+  useEffect(() => { if (ready) return; const timer = setTimeout(() => setWaited(true), BITCOIN_WAIT_MS); return () => clearTimeout(timer); }, [ready]);
+  const [read, setRead] = useState<{ readonly key: string; readonly scope: string; readonly value: PortfolioOverview | null; readonly failed: boolean } | null>(kept && scope ? { key: '', scope, value: kept, failed: false } : null);
+  const asked = useRef(0);
+  useEffect(() => {
+    if (!scope || !key || !ready) return;
+    let current = true;
+    asked.current = Date.now();
+    // A refresh that failed keeps the last figures of the same person, with their own time, and the page says so.
+    const failed = () => setRead(last => ({ key, scope, value: last?.scope === scope ? last.value : null, failed: true }));
+    void (bitcoin ? bitcoinWallet(privy) : Promise.resolve(null)).then(async wallet => {
+      if (!current) return;
+      const result = await loadPortfolioSnapshot(asking(), portfolioRequest({ evm, solana }, wallet));
+      if (!current) return;
+      if (!result.ok) return failed();
+      setRead({ key, scope, failed: false, value: { snapshot: result.snapshot, left: { omittedWallets: result.omittedWallets, bitcoinUnproven: result.bitcoin === 'NOT_PROVEN', bitcoinUnknown: Boolean(wallet?.unknown), otherBitcoin: wallet?.others ?? 0 } } });
+    }).catch(() => { if (current) failed(); });
+    return () => { current = false; };
+  // `privy` is read when the question is asked: only who is signed in (`scope`), or knowing it at last (`named`), asks again.
+  }, [key, bitcoin, ready, named]);
+  useEffect(() => watchPortfolio(done => { if (!done && Date.now() - asked.current >= SNAPSHOT_AGAIN_MS) refresh(); }), []);
+  const mine = read && read.scope === scope ? read : null, current = mine?.key === key ? mine : null;
+  useEffect(() => { if (current?.value && !current.failed) keepPart(identity, { snapshot: { ...current.value, at: Date.now() } }); }, [identity, current]);
+  return { value: mine?.value ?? null, loading: Boolean(scope) && !current, failed: Boolean(current?.failed), refresh };
 }
 
 /**
@@ -133,9 +212,21 @@ function heldValues(rows: readonly DefiPosition[], now: number): (string | null)
   return rows.filter(row => row.type !== 'VARIABLE_DEBT').flatMap(row => row.assets.filter(asset => asset.units !== null && asset.units !== '0')
     .map(asset => asset.valuation && Date.parse(asset.valuation.expiresAt) > now ? asset.valuation.usd : null));
 }
+/**
+ * What the snapshot counts for a card's assets, when every one of them has a value there. A scan prices with the verified feed alone, so a card it could not value would
+ * otherwise say "unavailable" beside a total that holds it.
+ */
+export function countedValue(group: Pick<Group, 'scan' | 'rows'>, overview: PortfolioOverview | null, owner: PositionWallet | null): string | null {
+  const index = overview && owner ? overview.snapshot.wallets.findIndex(wallet => wallet.namespace === owner.namespace && (owner.namespace === 'eip155' ? wallet.address.toLowerCase() === owner.address.toLowerCase() : wallet.address === owner.address)) : -1;
+  if (!overview || index < 0) return null;
+  const { chain, protocol } = group.scan, first = group.rows[0]!, id = first.lending ? lendingPositionKey(first.lending.ref) : first.type === 'LIQUIDITY' ? `${chain}:${protocol}:${first.id}` : `${chain}:${protocol}`;
+  const assets = new Set(group.rows.filter(row => row.type !== 'VARIABLE_DEBT').flatMap(row => row.assets.map(asset => asset.address.toLowerCase())));
+  const rows = overview.snapshot.rows.filter(row => row.wallet === index && row.positionId === id && (row.kind === 'SUPPLIED' || row.kind === 'LIQUIDITY') && assets.has((row.asset.address ?? '').toLowerCase()));
+  return rows.length > 0 && rows.every(row => row.valueUsd !== null) ? sumUsd(rows.map(row => row.valueUsd)) : null;
+}
 const RANGE = { IN_RANGE: ['success', 'In range'], BELOW_RANGE: ['attention', 'Out of range (below)'], ABOVE_RANGE: ['attention', 'Out of range (above)'] } as const;
 
-function PositionCard({ group, now, language, wallet }: { group: Group; now: number; language: Language; wallet: Wallets }) {
+function PositionCard({ group, now, language, wallet, counted }: { group: Group; now: number; language: Language; wallet: Wallets; counted: string | null }) {
   const { t: tr } = useLocale();
   const [open, setOpen] = useState(false);
   const detailsId = useId();
@@ -150,7 +241,7 @@ function PositionCard({ group, now, language, wallet }: { group: Group; now: num
   const valuation = positionValuation(group.rows.filter(row => row.type !== 'VARIABLE_DEBT').flatMap(row => row.assets), now);
   return <li className={styles.position} data-open={open || undefined}>
     <div className={styles.positionHead}><strong>{title}</strong><span className={styles.pill} data-tone={tone}>{tr(state)}</span></div>
-    <span className={styles.monoLine}>{values.length === 0 ? group.scan.network : <>{valuation.kind === 'COMPLETE' ? formatUsd(valuation.usd, language)
+    <span className={styles.monoLine}>{values.length === 0 ? group.scan.network : <>{valuation.kind === 'COMPLETE' ? formatUsd(valuation.usd, language) : counted !== null ? formatUsd(counted, language)
       : valuation.kind === 'PARTIAL' ? tr('≈ {0} (partial)', formatUsd(valuation.usd, language)) : tr('Valuation unavailable')} · {group.scan.network}</>}</span>
     <div><button type="button" className={styles.link} aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen(value => !value)}>{tr(open ? 'Hide details' : 'Details and actions')}</button></div>
     {/* The existing position view, whole: its amounts, facts, notices and the actions that prepare a step in the Editor. */}
@@ -179,6 +270,15 @@ function privatePrices(holdings: readonly PortfolioHolding[]) {
 const PrivateBalancePanel = process.env.FLOFI_CLOAK_REVISION
   ? lazy(() => import('./private-balance').then(module => ({ default: module.PrivateBalancePanel }))) : null;
 
+/** One line of the assets table: a balance of the snapshot, or of the connected wallets' read until there is one. */
+type AssetLine = { readonly key: string; readonly symbol: string; readonly name: string | null; readonly network: string; readonly address: string | null; readonly amount: string | null; readonly code: string | null;
+  readonly valueUsd: string | null; readonly why: string | null; readonly price: { readonly source: SnapshotPriceSource; readonly observedAt: string } | null };
+const snapshotLines = ({ snapshot }: PortfolioOverview, language: Language): AssetLine[] => snapshotGroups(snapshot).listed.map((row: SnapshotRow, i) => {
+  const units = row.displayUnits === undefined ? row.units : row.displayUnits;
+  return { key: `${row.wallet}:${row.asset.key}:${i}`, symbol: row.asset.symbol, name: row.asset.name, network: networkName(row.network), address: snapshot.wallets[row.wallet]!.address,
+    amount: units === null ? null : formatTokenAmount(units, row.asset.decimals, language), code: units === null ? row.unpriced : null, valueUsd: row.valueUsd, why: row.valueUsd === null ? UNPRICED_TEXT[row.unpriced ?? 'NO_PRICE'] : null,
+    price: row.price };
+});
 /** P01: the longest the balances wait for the first history answer of a visit before they are drawn anyway. */
 const HISTORY_WAIT_MS = 3_000;
 export function PortfolioPage({ overview, wallet, label }: { overview: DashboardOverview; wallet: Wallets; label: string }) {
@@ -215,6 +315,7 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
   const balances = historyPending ? { ...read, portfolio: null, loading: true, failed: false } : read;
   const [chosen, setChosen] = useState<string | null>(null);
   const positions = usePositions(evm, solana, chosen);
+  const whole = usePortfolioSnapshot(evm, solana, Boolean(wallet.bitcoin)), overall = historyPending ? null : whole.value;
   // Valuations expire: the page re-reads the clock when the earliest one does, so an expired value is never shown as current.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -237,16 +338,30 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
   // Only positions the wallet holds are drawn. A protocol or network that could not be read gets no card of its own: one line says the scan is
   // incomplete (so "nothing found" is never read as "nothing held"), and a protocol that is not scanned for this wallet is not mentioned.
   const scanState = positionScanState(positions.scans ?? []);
-  const coinGecko = holdings.some(h => h.price?.source === 'COINGECKO');
-  const chainlink = holdings.some(h => h.price?.source === 'CHAINLINK');
-  const pricesAt = portfolio ? formatObservedAt(priceObservedAt(portfolio), language) : null;
-  const updated = portfolio ? formatObservedAt(portfolio.observedAt, language) : null;
+  const lines = useMemo((): AssetLine[] => overall ? snapshotLines(overall, language) : holdings.map(holding => ({ key: holdingKey(holding), symbol: holding.symbol, name: holding.name, network: holding.network,
+    address: addressOf(holding), amount: holding.displayUnits === null ? null : formatTokenAmount(holding.displayUnits, holding.decimals, language), code: holding.unavailableCode, valueUsd: holding.valueUsd, why: null, price: holding.price })),
+  [overall, summary, language]);
+  const coinGecko = lines.some(line => line.price?.source === 'COINGECKO'), chainlink = lines.some(line => line.price?.source === 'CHAINLINK'), fixture = lines.some(line => line.price?.source === 'FIXTURE');
+  const priceTimes = lines.flatMap(line => line.valueUsd !== null && line.price ? [line.price.observedAt] : []).sort();
+  const pricesAt = overall ? formatObservedAt(priceTimes[0] ?? null, language) : portfolio ? formatObservedAt(priceObservedAt(portfolio), language) : null;
+  const updated = formatObservedAt(overall?.snapshot.observedAt ?? portfolio?.observedAt ?? null, language);
+  const refreshing = balances.loading || whole.loading, refreshAll = () => { balances.refresh(); whole.refresh(); };
+  // The figures come in once. Only when the whole portfolio takes long do the connected wallets' balances lead meanwhile, and the state beside the figure says that they are not everything.
+  const reading = !overall && !whole.failed && (whole.loading || balances.loading), slow = useSlow(reading), waiting = reading && !slow;
+  const leading: Leading = waiting ? { label: tr('Net worth'), usd: null, state: 'waiting', notes: [] } : overall ? { ...leadingOf(overall, tr), ...whole.failed ? { failed: tr('Refresh failed. Try again.') } : {} }
+    : { label: tr(portfolio && partialValuation(portfolio) ? 'Partial balance' : 'Total balance'), usd: portfolio?.pricedTotalUsd ?? null, state: whole.loading || !portfolio && balances.loading ? 'reading' : portfolio ? 'partial' : 'unavailable',
+      notes: !portfolio ? [] : [...whole.failed ? [tr('The whole portfolio could not be read now. These are the balances of the connected wallets.')] : [tr('Connected wallets only. Positions and your other wallets are still being read.')],
+        ...portfolio.pricedTotalUsd === null && holdings.length ? [tr(portfolio.priceSource ? 'No verified USD price for these assets.' : 'USD values are unavailable on this deployment.')] : []] };
+  const shown = overall ? overall.snapshot.coverage.networks : null;
+  const empty = shown ? shown.every(network => network.status === 'NOT_ENABLED') ? 'No network is enabled for balance reads on this deployment.' : shown.some(network => network.status === 'COMPLETE' || network.status === 'PARTIAL')
+    ? 'No balances found on the networks read.' : 'Wallet balances are unavailable right now.'
+    : summary && !summary.read.length && !summary.unavailable.length ? 'No network is enabled for balance reads on this deployment.' : summary?.read.length ? 'No balances found on the networks read.' : 'Wallet balances are unavailable right now.';
 
   return <main id="workspace" className={styles.main} tabIndex={-1} aria-label={label}>
     <div className={styles.column}>
       <h1 className={styles.title}>{tr('Portfolio')}</h1>
 
-      {!connected ? <p className={styles.state} role="status">{tr(overview.restoring ? 'Restoring wallet…' : 'Connect a wallet to see its balances.')}</p> : <>
+      {!connected ? overview.restoring ? <WaitingLine className={styles.state}>{tr('Restoring wallet…')}</WaitingLine> : <p className={styles.state} role="status">{tr('Connect a wallet to see its balances.')}</p> : <>
         {overview.needs && <section className={styles.panel} aria-labelledby={needsId}>
           <div className={styles.panelHead}><h2 id={needsId} className={styles.panelTitle}>{tr('Needs you')}</h2>
             <span className={styles.pill} data-tone="attention" aria-label={tr(overview.needsCount === 1 ? '{0} record needs you' : '{0} records need you', overview.needsCount)}>{overview.needsCount}</span></div>
@@ -258,23 +373,14 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
           <div className={`${styles.panelBody} ${styles.legacy}`}>{overview.current}</div>
         </section>}
 
+        <Headline leading={leading} language={language}/>
         <div className={styles.stats}>
-          <div className={styles.stat} aria-busy={balances.loading}>
-            <span className={styles.statLabel}>{tr(portfolio && partialValuation(portfolio) ? 'Partial balance' : 'Total balance')}</span>
-            <p className={styles.statValue}>{portfolio?.pricedTotalUsd ? formatUsd(portfolio.pricedTotalUsd, language) : '—'}</p>
-            {portfolio && <p className={styles.statNote}>{portfolio.pricedTotalUsd !== null ? tr('Verified prices only')
-              : holdings.length ? tr(portfolio.priceSource ? 'No verified USD price for these assets.' : 'USD values are unavailable on this deployment.') : null}</p>}
-          </div>
-          <div className={styles.stat} aria-busy={positions.loading}>
-            <span className={styles.statLabel}>{tr('In DeFi positions')}</span>
-            <p className={styles.statValue}>{inPositions ? formatUsd(inPositions, language) : '—'}</p>
-            {positions.scans && held.length > 0 && <p className={styles.statNote}>{heldPriced === held.length ? tr('Verified prices only') : tr('{0} of {1} holdings priced', heldPriced, held.length)}
-              {positions.selected && (positions.wallets?.length ?? 0) > 1 && <> · {shortAddress(positions.selected.address)}</>}</p>}
-          </div>
-          <div className={styles.stat}>
-            <span className={styles.statLabel}>{tr('Wallets')}</span>
-            <p className={styles.statValue}>{[evm, solana].filter(Boolean).length}</p>
-          </div>
+          {overall ? <Parts {...overall} language={language}/> : <>
+            <PartCard label={tr('In wallets')} part={{ usd: portfolio?.pricedTotalUsd ?? null, complete: !portfolio || !partialValuation(portfolio) }} language={language} busy={balances.loading} waiting={waiting}/>
+            <PartCard label={tr('In DeFi positions')} part={{ usd: inPositions, complete: inPositions === null || heldPriced === held.length && scanState === 'complete' && (positions.wallets?.length ?? 0) < 2 }} language={language} busy={positions.loading || whole.loading} waiting={waiting}
+              note={positions.scans && held.length > 0 ? <p className={styles.statNote}>{heldPriced === held.length ? tr('Verified prices only') : tr('{0} of {1} holdings priced', heldPriced, held.length)}
+                {positions.selected && (positions.wallets?.length ?? 0) > 1 && <> · {shortAddress(positions.selected.address)}</>}</p> : undefined}/>
+            <PartCard label={tr('Debt')} part={{ usd: null, complete: true }} language={language} busy={whole.loading} waiting={waiting}/></>}
         </div>
 
         {PrivateBalancePanel && revision && solana && <div className={styles.headActions} role="group" aria-label={language === 'PT' ? 'Saldos' : 'Balances'}>
@@ -290,34 +396,27 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
           <div className={styles.panelHead}>
             <h2 id={assetsId} className={styles.panelTitle}>{tr('Assets')}</h2>
             <div className={styles.headActions}>
-              {portfolio?.mocked && <span className={styles.pill} data-tone="attention">{tr('Test data (MOCKED)')}</span>}
-              {(portfolio || balances.failed) && <button type="button" className={styles.outline} onClick={balances.refresh} disabled={balances.loading}>{tr(balances.loading ? 'Refreshing…' : balances.failed && !portfolio ? 'Retry' : 'Refresh')}</button>}
+              {(overall?.snapshot.mocked ?? portfolio?.mocked) && <span className={styles.pill} data-tone="attention">{tr('Test data (MOCKED)')}</span>}
+              {(portfolio || overall || balances.failed || waiting) && <button type="button" className={styles.outline} onClick={refreshAll} disabled={refreshing}>{tr(refreshing && !waiting ? 'Refreshing…' : balances.failed && !portfolio && !overall && !waiting ? 'Retry' : 'Refresh')}</button>}
             </div>
           </div>
-          {!portfolio ? <p className={styles.panelBody} role={balances.failed ? 'alert' : 'status'}>{tr(balances.failed ? 'Wallet balances are unavailable right now.' : 'Reading wallet balances…')}</p>
-            : holdings.length === 0 ? <p className={styles.panelBody}>{tr(!summary!.read.length && !summary!.unavailable.length ? 'No network is enabled for balance reads on this deployment.'
-              : summary!.read.length ? 'No balances found on the networks read.' : 'Wallet balances are unavailable right now.')}</p>
+          {waiting || !portfolio && !overall ? <p className={styles.panelBody} role={balances.failed ? 'alert' : 'status'}>{balances.failed && !waiting ? tr('Wallet balances are unavailable right now.') : <Waiting>{tr('Reading wallet balances…')}</Waiting>}</p>
+            : lines.length === 0 ? <p className={styles.panelBody}>{tr(empty)}</p>
             : <div className={styles.tableWrap} tabIndex={0} role="region" aria-labelledby={assetsId}><table className={styles.table}>
               <thead><tr><th scope="col">{tr('Asset')}</th><th scope="col">{tr('Network')}</th><th scope="col">{tr('Wallet')}</th>
                 <th scope="col" className={styles.end}>{tr('Quantity')}</th><th scope="col" className={styles.end}>{tr('Value')}</th></tr></thead>
-              <tbody>{holdings.map(holding => {
-                const address = addressOf(holding);
-                return <tr key={holdingKey(holding)}>
-                  <td title={holding.name}>{holding.symbol}</td>
-                  <td>{holding.network}</td>
-                  <td title={address ?? undefined}>{address ? shortAddress(address) : '—'}</td>
-                  <td className={styles.end} data-code={holding.unavailableCode ?? undefined}>{holding.displayUnits === null ? tr('Unavailable') : formatTokenAmount(holding.displayUnits, holding.decimals, language)}</td>
-                  <td className={styles.end} title={holding.price?.source === 'COINGECKO' ? 'CoinGecko' : holding.price?.source === 'CHAINLINK' ? 'Chainlink' : undefined}>{holding.valueUsd !== null ? formatUsd(holding.valueUsd, language) : '—'}</td>
-                </tr>;
-              })}</tbody>
+              <tbody>{lines.map(line => <tr key={line.key}>
+                <td title={line.name ?? undefined}>{line.symbol}</td>
+                <td>{line.network}</td>
+                <td title={line.address ?? undefined}>{line.address ? shortAddress(line.address) : '—'}</td>
+                <td className={styles.end} data-code={line.code ?? undefined}>{line.amount ?? tr('Unavailable')}</td>
+                <td className={styles.end} title={line.price?.source === 'COINGECKO' ? 'CoinGecko' : line.price?.source === 'CHAINLINK' ? 'Chainlink' : undefined}>{line.valueUsd !== null ? formatUsd(line.valueUsd, language) : '—'}
+                  {line.why && <small>{tr(line.why)}</small>}</td>
+              </tr>)}</tbody>
             </table></div>}
-          {portfolio && (balances.failed || summary!.unavailable.length > 0 || summary!.partial.length > 0 || portfolio.unpricedCount > 0 || portfolio.unlisted > 0 || (summary!.pricedCount > 0 && pricesAt)) && <div className={styles.panelFoot}>
-            {balances.failed && <p className={styles.note} role="alert">{tr('Refresh failed. Showing the last available balances; try refreshing again.')}</p>}
-            {summary!.unavailable.length > 0 && <p className={styles.note}>{tr('Some networks could not be read.')}</p>}
-            {summary!.partial.length > 0 && <p className={styles.note}>{tr('Some token balances could not be read.')}</p>}
-            {portfolio.unpricedCount > 0 && <p className={styles.note}>{tr(portfolio.unpricedCount === 1 ? '1 holding has no available valuation.' : '{0} holdings have no available valuation.', portfolio.unpricedCount)}</p>}
-            {portfolio.unlisted > 0 && <p className={styles.note}>{tr(portfolio.unlisted === 1 ? '1 unlisted token not shown' : '{0} unlisted tokens not shown', portfolio.unlisted)}</p>}
-            {summary!.pricedCount > 0 && pricesAt && <p className={styles.note}>{portfolio.holdings.some(holding => holding.price?.source === 'FIXTURE')
+          {!waiting && (priceTimes.length > 0 && pricesAt || !overall && portfolio && balances.failed) && <div className={styles.panelFoot}>
+            {!overall && portfolio && balances.failed && <p className={styles.note} role="alert">{tr('Refresh failed. Try again.')}</p>}
+            {priceTimes.length > 0 && pricesAt && <p className={styles.note}>{fixture
               ? tr('Prices: test fixture (MOCKED), observed {0}. Not market data.', pricesAt) : coinGecko
                 ? <>{tr('Prices observed {0}.', pricesAt)} {chainlink && 'Chainlink · '}<a className={styles.link} href={COINGECKO_API_URL} target="_blank" rel="noopener noreferrer">CoinGecko</a></>
                 : tr('Prices: Chainlink USD feeds on Base, observed {0}. Values are estimates, not quotes.', pricesAt)}
@@ -340,20 +439,24 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
                 {(positions.wallets?.length ?? 0) > 1 && <span aria-hidden="true">{tr('Refreshing…')}</span>}</button>}
             </div>
           </div>
-          {positions.loading && !positions.scans ? <p className={styles.state} role="status">{tr(positions.wallets ? 'Scanning DeFi positions…' : 'Checking wallets for DeFi positions…')}</p>
+          {positions.loading && !positions.scans ? <p className={styles.state} role="status"><Waiting>{tr(positions.wallets ? 'Scanning DeFi positions…' : 'Checking wallets for DeFi positions…')}</Waiting></p>
             : positions.wallets === null ? <p className={styles.state} role="alert">{tr('Wallets are temporarily unavailable.')}</p>
             : !positions.wallets.length ? <p className={styles.state} role="status">{tr('Verify or link this wallet to scan its DeFi positions.')}</p>
             : !positions.selected ? null
             : !positions.scans ? <p className={styles.state} role="alert">{tr('DeFi positions are temporarily unavailable.')}</p>
             : <>
-              {groups.length > 0 ? <ul className={styles.positions}>{groups.map(group => <PositionCard key={group.key} group={group} now={now} language={language} wallet={wallet}/>)}</ul>
+              {groups.length > 0 ? <ul className={styles.positions}>{groups.map(group => <PositionCard key={group.key} group={group} now={now} language={language} wallet={wallet} counted={countedValue(group, overall, positions.selected)}/>)}</ul>
                 : <p className={styles.state} role="status">{tr(scanState === 'unread' ? 'DeFi positions are temporarily unavailable.'
                   : scanState === 'incomplete' ? 'No positions found. Some scans could not be completed.' : 'No positions found in this scan.')}</p>}
               {groups.length > 0 && scanState !== 'complete' && <p className={styles.note} role="status">{tr('Some scans could not be completed.')}</p>}
             </>}
-          {/* V2 UX cleanup 001: the coverage is named, not explained (the scan itself is unchanged). */}
-          <p className={styles.note}>{tr('Position coverage')}</p>
         </section>
+        {overall && <>
+          <PositionFacts snapshot={overall.snapshot} language={language}/>
+          <UnverifiedTokens snapshot={overall.snapshot} language={language}/>
+          <Allocation snapshot={overall.snapshot} language={language}/>
+          <WalletList snapshot={overall.snapshot} language={language}/>
+        </>}
 
         {wallet.bitcoin && <div className={styles.legacy}>{wallet.bitcoin}</div>}
 

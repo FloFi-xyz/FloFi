@@ -1,11 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { HookHarness, deferred } from '../test-utils/hook-harness';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
-import { AccountTelegram, forgetTelegramCodes, usePendingSignatures, AutomationInbox, AutomationsWorkspace, CreateForm, draftOfRule, bpsToPercent, percentToBps, type RouteWallet } from './automations-workspace';
+import { AccountTelegram, forgetTelegramCodes, usePendingSignatures, AutomationInbox, AutomationsWorkspace, CreateForm, draftOfRule, HistoryPanel, bpsToPercent, percentToBps, type RouteWallet } from './automations-workspace';
 import { createTelegramLinkCode, unlinkTelegram } from '../app/automation-action';
 import { AutomationTokenPicker, TokenIdentity, TokenRouteNote, WatchTokens } from './automation-token-picker';
+import { ConditionPreview, ConditionReadings } from './condition-report';
+import { validateAutomationInput } from '../automations/definition';
+import { METRICS, type Expression } from '../automations/expression';
+import { draftOf, type DraftNode } from '../domain/condition-draft';
+import { automationHandoffPath } from '../domain/automation-link';
+import { portuguese } from '../i18n/pt';
+import styles from './condition-editor.module.css';
 import { WalletProof } from './wallet-proof';
 import { forgetPages, keepPage, recallPage } from '../state/page-memory';
 import type { CapabilityView, OverviewView } from '../automations/views';
@@ -223,6 +231,129 @@ describe('Creating an automation of any token by its network and address', () =>
     const props = nodes(work()).find(e => typeof e.type === 'function' && e.type.name === 'PendingCard')!;
     const card = new HookHarness().render(() => (props.type as unknown as (p: Props) => ReactNode)(props.props));
     expect(button(card, 'Buy')).toBeUndefined(); expect(textOf(card)).not.toContain('This network needs a wallet');
+  });
+});
+
+describe('Conditions with several parts (BUILD-FLOFI-DEFI-INTELLIGENCE-001, C05)', () => {
+  const caps: CapabilityView = { ...capabilities, conditionMetrics: METRICS.filter(metric => metric !== 'IN_RANGE'), tokenPrices: { source: 'coingecko', maxAgeSeconds: 900, minCheckEveryMinutes: 5 } };
+  const AAVE = 'aave-v3:base:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', CBBTC = { network: 'base', mint: '0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf', decimals: 8, symbol: 'cbBTC' } as const;
+  /** Nested as a person or the chat would write it, with everything the one price condition cannot say. */
+  const WHOLE: Expression = { version: 1, checkEveryMinutes: 30, root: { op: 'AND', id: 'root', nodes: [{ op: 'IS', id: 'eth', metric: 'PRICE', comparison: 'LT', value: '3000', subject: { asset: 'ETH' } },
+    { op: 'SUSTAINED', id: 'held', minutes: 60, node: { op: 'OR', id: 'any', nodes: [{ op: 'IS', id: 'btc', metric: 'PRICE', comparison: 'LTE', value: '90000', subject: { asset: 'TOKEN', token: CBBTC } },
+      { op: 'IS', id: 'apy', metric: 'APY', comparison: 'GT', value: '5', subject: { kind: 'MARKET', id: AAVE } }] } }] } };
+  const SENTENCE = 'If the ETH price is below $3,000 and ((the cbBTC (0xcb…33bf) · base price is at or below $90,000 or the APY of Aave V3 USDC on Base is above 5%) at every check for 1 hour)';
+  const AT = '2027-01-05T10:00:00.000Z';
+  const saved = (patch: Partial<OverviewView['rules'][number]> = {}): OverviewView['rules'][number] => ({ name: 'My rule', ruleId: 'rule-1', kind: 'PRICE_TRIGGER', state: 'ACTIVE', executionMode: 'CONFIRM_EACH_TIME', version: 4, timezone: 'Europe/Lisbon', telegramEnabled: true,
+    schedule: null, condition: null, expression: WHOLE, watch: null, limits: { maxAmountPerExecution: null, maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null }, action: null, authorizationId: null, source: null,
+    nextEvaluationAt: '2027-01-05T10:30:00.000Z', lastEvaluationAt: AT, lastOutcome: 'CONDITION_UNKNOWN', lastObservation: null, armed: true, attention: null, expiresAt: null, createdAt: AT, pending: 0, ...patch });
+  const report = { truth: 'UNKNOWN' as const, asOf: AT, leaves: [{ id: 'eth', metric: 'PRICE' as const, truth: 'TRUE' as const, value: '2950', code: null, observedAt: AT, source: 'CHAINLINK', private: false },
+    { id: 'apy', metric: 'APY' as const, truth: 'UNKNOWN' as const, value: null, code: 'YIELD_SOURCE_UNAVAILABLE', observedAt: null, source: null, private: false }] };
+  const button = (tree: ReactNode, text: string) => nodes(tree).find(e => e.type === 'button' && textOf(e) === text)?.props;
+  /** The editor is loaded on demand and tested on its own (`condition-editor.test.tsx`): here only what the form gives it and does with its answer. */
+  const editor = (tree: ReactNode) => nodes(tree).find(e => 'draft' in e.props && 'checkEveryMinutes' in e.props)?.props as { draft: DraftNode; onChange(draft: DraftNode): void; issues: ReadonlyMap<string, { text: string }> | null; owner: unknown; timezone: string; checkEveryMinutes: number } | undefined;
+  const radio = (tree: ReactNode, label: string) => (nodes(nodes(tree).find(e => e.type === 'label' && textOf(e).trim() === label)!.props.children).find(e => e.type === 'input')!.props.onChange as () => void)();
+  const alert = { kind: 'PRICE_TRIGGER' as const, name: 'ETH dip', source: 'NONE' as const, threshold: '3000', timezone: 'Europe/Lisbon' };
+  const edit = (rule: OverviewView['rules'][number], capability = caps) => host.render(() => CreateForm({ owner, capabilities: capability, editing: rule, initial: draftOfRule(rule), busy: false, run: async task => (await task()).ok }));
+  /** One component of the page drawn by itself, as its parent gives it to React. */
+  const draw = (tree: ReactNode, name: string) => { const props = nodes(tree).find(e => typeof e.type === 'function' && e.type.name === name)!; return new HookHarness().render(() => (props.type as unknown as (p: Props) => ReactNode)(props.props)); };
+
+  it('is a choice beside the one price condition, which stays the form it was; a deployment that reads none offers no choice', async () => {
+    await submit(form(alert)); expect(textOf(form(alert))).not.toContain('Several conditions'); expect(find(form(alert), e => e.props['aria-label'] === 'Threshold (USD)').value).toBe('3000');
+    host.unmount(); host = new HookHarness(); await submit(form(alert, caps)); const tree = form(alert, caps);
+    expect(textOf(tree)).toContain('One price condition'); expect(textOf(tree)).toContain('Several conditions'); expect(find(tree, e => e.props['aria-label'] === 'Threshold (USD)').value).toBe('3000'); expect(editor(tree)).toBeUndefined();
+    await submit(tree); await submit(form(alert, caps));
+    expect(f.create).toHaveBeenCalledExactlyOnceWith(owner, expect.objectContaining({ condition: { asset: 'ETH', type: 'PRICE_BELOW', threshold: '3000', checkEveryMinutes: 15 } })); expect(f.create.mock.calls[0]![1]).not.toHaveProperty('expression');
+  });
+  it('starts from what was typed, says what is missing before going on, and creates the expression exactly as confirmed', async () => {
+    await submit(form(alert, caps)); radio(form(alert, caps), 'Several conditions'); let tree = form(alert, caps);
+    expect(editor(tree)).toMatchObject({ draft: { op: 'IS', metric: 'PRICE', comparison: 'LT', value: '3000', subject: { asset: 'ETH' } }, checkEveryMinutes: 15, timezone: 'Europe/Lisbon', owner, issues: null });
+    expect(nodes(tree).some(e => e.props['aria-label'] === 'Threshold (USD)')).toBe(false);
+    editor(tree)!.onChange({ op: 'AND', id: 'g1', nodes: [editor(tree)!.draft, { ...editor(tree)!.draft, id: 'c2', value: '' } as DraftNode] });
+    vi.stubGlobal('document', Object.assign(tab, { querySelector: () => null, querySelectorAll: () => [] })); await submit(form(alert, caps)); tree = form(alert, caps);
+    expect(textOf(tree)).toContain('When should it happen?'); expect(textOf(tree)).toContain('Some parts of the condition are not complete yet.'); expect([...editor(tree)!.issues!]).toEqual([['c2', { text: 'Enter a number.', field: 'value' }]]);
+    change(form(alert, caps), 'Check every', '30'); editor(form(alert, caps))!.onChange(draftOf(WHOLE.root)); await submit(form(alert, caps)); tree = form(alert, caps);
+    // The review says the whole sentence, reads every value once, and names each exact token.
+    expect(textOf(tree)).toContain(`${SENTENCE} · checked every 30 min (Europe/Lisbon)`); expect(textOf(tree)).toContain('Notify me only'); expect(nodes(tree).filter(e => e.type === TokenIdentity).map(e => e.props.token)).toEqual([CBBTC]);
+    expect(find(tree, e => e.type === ConditionPreview)).toMatchObject({ owner, expression: WHOLE, input: { kind: 'PRICE_TRIGGER', expression: WHOLE, action: null } }); expect(f.create).not.toHaveBeenCalled();
+    // What is asked of the preview is itself a valid automation: the engine refuses anything else before it reads a value.
+    expect(validateAutomationInput(find(tree, e => e.type === ConditionPreview).input, Date.now())).toMatchObject({ ok: true });
+    await submit(tree); expect(f.create).toHaveBeenCalledExactlyOnceWith(owner, expect.objectContaining({ kind: 'PRICE_TRIGGER', name: 'ETH dip', timezone: 'Europe/Lisbon', expression: WHOLE, action: null })); expect(f.create.mock.calls[0]![1]).not.toHaveProperty('condition');
+  });
+  it('a condition about other assets can prepare a trade; the same choice back keeps both conditions as they were typed', async () => {
+    const trade = { ...alert, source: 'ROUTE' as const, asset: 'WETH' as const, amount: '10' };
+    await submit(form(trade, caps)); radio(form(trade, caps), 'Several conditions'); const typed = { ...editor(form(trade, caps))!.draft, subject: { asset: 'BTC' } } as DraftNode; editor(form(trade, caps))!.onChange(typed);
+    radio(form(trade, caps), 'One price condition'); expect(find(form(trade, caps), e => e.props['aria-label'] === 'Threshold (USD)').value).toBe('3000'); radio(form(trade, caps), 'Several conditions'); expect(editor(form(trade, caps))!.draft).toEqual(typed);
+    await submit(form(trade, { ...caps, observable: ['ETH', 'BTC'] })); await submit(form(trade, { ...caps, observable: ['ETH', 'BTC'] }));
+    expect(f.create).toHaveBeenCalledExactlyOnceWith(owner, expect.objectContaining({ expression: expect.objectContaining({ root: expect.objectContaining({ subject: { asset: 'BTC' } }) }), action: expect.objectContaining({ asset: 'WETH', amount: '10' }) }));
+  });
+  it('editing keeps the whole expression: a new name alone sends every part back, and one price condition is never offered in its place', async () => {
+    const rule = saved(); f.edit.mockResolvedValue({ ok: true, value: rule }); change(edit(rule), 'Name', 'Renamed'); expect(nodes(edit(rule)).some(e => e.props['aria-label'] === 'Watched asset')).toBe(false);
+    await submit(edit(rule)); const tree = edit(rule); expect(textOf(tree)).not.toContain('One price condition'); expect(editor(tree)).toMatchObject({ draft: draftOf(WHOLE.root), checkEveryMinutes: 30 });
+    await submit(tree); await submit(edit(rule));
+    expect(f.edit).toHaveBeenCalledExactlyOnceWith(owner, 'rule-1', 4, expect.objectContaining({ name: 'Renamed', expression: WHOLE, action: null }), true); expect(f.edit.mock.calls[0]![3]).not.toHaveProperty('condition');
+  });
+  it('is refused before saving where this deployment does not read one of its values', async () => {
+    const rule = saved(), blind = { ...caps, conditionMetrics: ['PRICE'] as const }; await submit(edit(rule, blind)); await submit(edit(rule, blind));
+    expect(textOf(edit(rule, blind))).toContain('FloFi cannot read one of these values here. Remove it from the condition.'); expect(textOf(edit(rule, blind))).toContain('When should it happen?'); expect(f.edit).not.toHaveBeenCalled();
+  });
+  it('a condition from a newer FloFi is never opened, and could not be saved as another one if it were', async () => {
+    const rule = saved({ expression: null }); expect(draftOfRule(rule)).toMatchObject({ several: true, expression: null }); vi.stubGlobal('document', Object.assign(tab, { querySelector: () => null, querySelectorAll: () => [] }));
+    await submit(edit(rule)); await submit(edit(rule)); expect(textOf(edit(rule))).toContain('This condition was saved by a newer version of FloFi. It cannot be edited here.'); expect(f.edit).not.toHaveBeenCalled();
+    host.unmount(); host = new HookHarness(); f.overview.mockResolvedValue({ ok: true, value: { ...overview, capabilities: caps, rules: [rule] } }); work(); await flush(); work(); await flush(); const card = draw(work(), 'RuleCard');
+    expect(textOf(card)).toContain('This condition needs a newer version of FloFi. It is not checked'); expect(button(card, 'Edit')).toBeUndefined(); expect(button(card, 'Pause')).toBeDefined();
+  });
+  it('the card says the whole condition, each last value and when it was checked; pausing it is unchanged', async () => {
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, capabilities: caps, rules: [saved({ report })] } }); work(); await flush(); work(); await flush(); const card = draw(work(), 'RuleCard'), text = textOf(card);
+    expect(text).toContain('Condition trigger'); expect(text).toContain(SENTENCE); expect(text).toContain('checked every 30 min'); expect(text).toContain('A value could not be read. Nothing changed'); expect(text).toContain('Read fromChainlink + CoinGecko + FloFi, from the chain');
+    expect(find(card, e => e.type === ConditionReadings)).toMatchObject({ expression: WHOLE, report, timezone: 'Europe/Lisbon' }); expect(button(card, 'Edit')).toBeDefined(); expect(button(card, 'Archive')).toBeDefined();
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, capabilities: caps, rules: [saved({ report: null })] } }); host.unmount(); host = new HookHarness(); forgetPages(); work(); await flush(); work(); await flush(); expect(textOf(draw(work(), 'RuleCard'))).toContain('FloFi has not read this condition yet.');
+  });
+  it('keeps the one thing at that step that is called "Condition": the select, so nothing that finds it by name meets two', async () => {
+    const trade = { ...alert, source: 'ROUTE' as const, asset: 'WETH' as const, amount: '10' };
+    await submit(form(trade, caps)); const tree = form(trade, caps), named = (name: string) => nodes(tree).filter(e => typeof e.type === 'string' && e.props['aria-label'] === name);
+    expect(named('Condition').map(e => e.type)).toEqual(['select']); expect(named('How many conditions').map(e => e.props.role)).toEqual(['radiogroup']); expect(portuguese['How many conditions']).toBe('Quantas condições');
+  });
+  it('gives the choice between one and several a phone-sized target', async () => {
+    await submit(form(alert, caps)); const group = nodes(form(alert, caps)).find(e => e.props['aria-label'] === 'How many conditions')!; expect(String(group.props.className).split(' ')).toContain(styles.mode); expect(styles.mode).toBeTruthy();
+    const css = readFileSync(new URL('./condition-editor.module.css', import.meta.url), 'utf8'), phone = css.slice(css.indexOf('@media (max-width: 800px)'), css.indexOf('@media (max-width: 480px)')); expect(phone).toMatch(/\.mode label \{[^}]*min-height: var\(--v2-target\)/);
+  });
+  it('where no price is read, conditions about yields and wallets can still be created, and nothing about a price is offered', async () => {
+    const blind = { ...caps, priceSource: 'off', priceEvidence: null, observable: [], tokenPrices: null, conditionMetrics: ['APY', 'TVL', 'BALANCE_USD', 'HEALTH_FACTOR'] } as unknown as CapabilityView, tile = (tree: ReactNode, name: string) => nodes(tree).find(e => e.type === 'button' && textOf(e).includes(name))!;
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, capabilities: blind } }); work(); await flush(); const tree = work(); expect(tile(tree, 'Price trigger').props.disabled).toBe(false); expect(textOf(tile(tree, 'Price trigger'))).toContain('when the conditions you choose are met');
+    // A daily watch says prices, so it still needs them.
+    expect(nodes(tree).filter(e => e.props.className === 'automation-choice' && e.props.disabled).map(textOf)).toEqual([expect.stringContaining('A verified price source is required on this deployment.')]);
+    host.unmount(); host = new HookHarness(); const start = { kind: 'PRICE_TRIGGER' as const, name: 'Rate', amount: '10', timezone: 'UTC' }, assets = nodes(form(start, blind)).find(e => e.type === 'select' && e.props['aria-label'] === 'Asset')!;
+    // What a trade trades needs no price: its condition is about something else.
+    expect(nodes(assets.props.children).filter(e => e.type === 'option' && !e.props.disabled).map(e => e.props.value)).toEqual(expect.arrayContaining(['ETH', 'WETH']));
+    await submit(form(start, blind)); const when = form(start, blind); expect(editor(when)).toMatchObject({ draft: { op: 'IS', metric: 'APY', subject: null } }); expect(textOf(when)).not.toContain('One price condition'); expect(nodes(when).some(e => e.props['aria-label'] === 'Threshold (USD)')).toBe(false);
+    editor(when)!.onChange({ ...editor(when)!.draft, value: '5', subject: { kind: 'MARKET', id: AAVE } } as DraftNode); await submit(form(start, blind)); await submit(form(start, blind));
+    expect(f.create).toHaveBeenCalledExactlyOnceWith(owner, expect.objectContaining({ kind: 'PRICE_TRIGGER', expression: expect.objectContaining({ root: expect.objectContaining({ metric: 'APY' }) }), action: expect.objectContaining({ asset: 'ETH' }) }));
+  });
+  it('without a price and without conditions the trigger stays unavailable, as before', async () => {
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, capabilities: { ...capabilities, observable: [] } } }); work(); await flush();
+    expect(nodes(work()).find(e => e.type === 'button' && textOf(e).includes('Price trigger'))!.props.disabled).toBe(true);
+  });
+  it('a condition about the EVM wallet is not created for a Solana wallet: the form goes back to it and says why', async () => {
+    const solana = { namespace: 'solana' as const, address: 'So11111111111111111111111111111111111111112' }, about = { op: 'IS', id: 'c1', metric: 'NETWORK_ALLOCATION', comparison: 'LT', value: '10', subject: { network: 'base' }, right: null, reference: '', days: '7' } as DraftNode;
+    const draw = () => host.render(() => CreateForm({ owner: solana, capabilities: caps, busy: false, run: async task => (await task()).ok, initial: { ...alert, several: true, expression: about }, initialStep: 3 }));
+    vi.stubGlobal('document', Object.assign(tab, { querySelector: () => null, querySelectorAll: () => [] })); await submit(draw()); const tree = draw();
+    expect(f.create).not.toHaveBeenCalled(); expect(textOf(tree)).toContain('When should it happen?'); expect(textOf(tree)).toContain('Some parts of the condition are not complete yet.'); expect(editor(tree)!.issues!.get('c1')).toMatchObject({ field: 'subject', text: expect.stringContaining('does not use that network') });
+  });
+  it('checks a condition against the wallet its trade needs, not the one shown', async () => {
+    const routes = [...caps.routes, { asset: 'SOL', network: 'solana', networkLabel: 'Solana', base: 'SOL', quote: 'USDC', executable: false, reason: 'AUTOMATION_WALLET_NAMESPACE_MISMATCH', fundsClass: 'REAL_FUNDS' }] as unknown as CapabilityView['routes'], solana = { namespace: 'solana' as const, address: 'So11111111111111111111111111111111111111112' };
+    const mine = { ...caps, observable: ['ETH', 'SOL'], routes } as CapabilityView, theirs = { ...mine, routes: routes.map(route => ({ ...route, executable: route.network === 'solana', reason: route.network === 'solana' ? null : 'AUTOMATION_WALLET_NAMESPACE_MISMATCH' })) } as CapabilityView; f.overview.mockResolvedValue({ ok: true, value: { ...overview, capabilities: theirs } });
+    const about = { op: 'IS', id: 'c1', metric: 'HEALTH_FACTOR', comparison: 'LT', value: '1.5', subject: { network: 'base', protocol: 'Aave V3', positionId: 'eip155:8453:Aave V3' }, right: null, reference: '', days: '7' } as DraftNode, route: RouteWallet = { kind: 'solana', owner: solana, proof: { proven: solana.address } as RouteWallet['proof'] };
+    const draw = () => host.render(() => CreateForm({ owner, capabilities: mine, busy: false, run: async task => (await task()).ok, initial: { kind: 'PRICE_TRIGGER', name: 'n', asset: 'ETH', amount: '10', several: true, expression: about }, otherWallet: route }));
+    vi.stubGlobal('document', Object.assign(tab, { querySelector: () => null, querySelectorAll: () => [] })); draw(); change(draw(), 'Asset', 'SOL'); draw(); await flush(); draw(); await flush(); await submit(draw()); expect(editor(draw())!.owner).toEqual(solana);
+    await submit(draw()); expect(textOf(draw())).toContain('When should it happen?'); expect(editor(draw())!.issues!.get('c1')).toMatchObject({ field: 'subject' });
+    editor(draw())!.onChange({ ...about, metric: 'NETWORK_ALLOCATION', value: '10', subject: { network: 'solana' } } as DraftNode); await submit(draw()); expect(find(draw(), e => e.type === ConditionPreview).owner).toEqual(solana);
+  });
+  it('history keeps the evidence of each evaluation and proposal, and a waiting proposal shows what made it', async () => {
+    const occurrence = { occurrenceId: 'occ-1', ruleId: 'rule-1', ruleName: 'My rule', kind: 'PRICE' as const, state: 'PENDING_OWNER' as const, dueAt: AT, expiresAt: AT, action: null, observations: [], outcome: null, decidedAt: null, approval: null, notifications: [], report };
+    const history = new HookHarness().render(() => HistoryPanel({ history: { rule: saved(), occurrences: [occurrence], entries: [{ at: AT, outcome: 'ARMED', occurrenceId: null, observation: null, detail: null, report: { ...report, earlier: true } }, { at: AT, outcome: 'AUTOMATION_EDITED', occurrenceId: null, observation: null, detail: null }] }, onClose() {} }));
+    expect(nodes(history).filter(e => typeof e.type === 'function' && e.type.name === 'Evidence').map(e => (e.props.report as { earlier?: true }).earlier ?? false)).toEqual([false, true]);
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, capabilities: caps, rules: [saved()], pending: [occurrence] } }); work(); await flush(); work(); await flush(); const pending = draw(work(), 'PendingCard');
+    expect(textOf(pending)).toContain(SENTENCE); expect(textOf(pending)).toContain('Condition trigger'); expect(find(pending, e => e.type === ConditionReadings)).toMatchObject({ expression: WHOLE, report });
   });
 });
 
@@ -1011,5 +1142,58 @@ describe('P06: account-level Telegram in the Notifications section', () => {
     host.unmount(); host = new HookHarness();
     page(); await flush(); page(); await flush();
     expect(notificationSections(page())).toHaveLength(2);
+  });
+});
+
+describe('An automation handed over by a chat (BUILD-FLOFI-DEFI-INTELLIGENCE-001, C07)', () => {
+  const able: CapabilityView = { ...capabilities, observable: ['ETH', 'BTC'], conditionMetrics: METRICS.filter(metric => metric !== 'IN_RANGE') };
+  const limits = { maxAmountPerExecution: null, maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null };
+  const expression: Expression = { version: 1, checkEveryMinutes: 15, root: { op: 'OR', id: 'g1', nodes: [{ op: 'IS', id: 'c1', metric: 'PRICE', comparison: 'LT', value: '3000', subject: { asset: 'ETH' } },
+    { op: 'NOT', id: 'n1', node: { op: 'IS', id: 'c2', metric: 'PRICE', comparison: 'GT', value: '90000', subject: { asset: 'BTC' } } }] } };
+  const input = { version: 1 as const, kind: 'PRICE_TRIGGER' as const, name: 'Alert: ETH, BTC', timezone: 'Europe/Lisbon', expression, action: null, limits, expiresAt: null };
+  /** Opens the page at a link; what is left in the address is what it wrote there. */
+  function at(path: string) {
+    const left: string[] = [];
+    Object.assign(browser, { location: { search: '', pathname: '/app/automations', hash: path.slice('/app/automations'.length) }, history: { state: null, replaceState: (_: unknown, __: string, url: string) => { left.push(url); (browser as unknown as { location: { hash: string } }).location.hash = ''; } } });
+    return left;
+  }
+  it('opens the form at its review with exactly what was understood, takes it out of the address and creates nothing', async () => {
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, capabilities: able } });
+    const left = at(automationHandoffPath({ input })!); work(); await flush();
+    const tree = work(), props = find(tree, e => e.type === CreateForm) as Parameters<typeof CreateForm>[0];
+    expect(left).toEqual(['/app/automations']); expect(props).toMatchObject({ initialStep: 3, unfinished: false, initial: { kind: 'PRICE_TRIGGER', name: 'Alert: ETH, BTC', timezone: 'Europe/Lisbon', source: 'NONE', several: true, every: '15', expression: draftOf(expression.root) } });
+    expect(textOf(tree)).toContain('Filled in from a link. Check it before you create it.');
+    const opened = new HookHarness(), draw = () => opened.render(() => CreateForm({ ...props, run: async task => (await task()).ok }));
+    draw(); await flush(); expect(textOf(draw())).toContain('If the ETH price is below $3,000 or not (the BTC price is above $90,000)');
+    expect(f.create).not.toHaveBeenCalled();
+    await (find(draw(), e => e.type === 'form').onSubmit as (event: unknown) => Promise<void>)({ preventDefault() {} }); await flush();
+    expect(f.create).toHaveBeenCalledExactlyOnceWith(owner, expect.objectContaining({ kind: 'PRICE_TRIGGER', timezone: 'Europe/Lisbon', expression, action: null })); opened.unmount();
+  });
+  it('with something of the wallet to choose it opens at the condition and says so', async () => {
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, capabilities: able } });
+    const holding = { op: 'IS', id: 'c2', metric: 'BALANCE_USD', comparison: 'LT', value: '50', subject: { network: 'base', address: null, symbol: 'ETH', decimals: 18 } } as const;
+    at(automationHandoffPath({ input: { ...input, expression: { ...expression, root: { op: 'AND', id: 'g1', nodes: [expression.root.op === 'OR' ? expression.root.nodes[0]! : expression.root, holding] } } } })!); work(); await flush();
+    const tree = work();
+    expect(find(tree, e => e.type === CreateForm)).toMatchObject({ initialStep: 2, unfinished: true, initial: { several: true, expression: { op: 'AND', nodes: [{ metric: 'PRICE', value: '3000' }, { metric: 'BALANCE_USD', value: '50', subject: null }] } } });
+    expect(textOf(tree)).toContain('Filled in from a link. Check it and choose what is missing.');
+  });
+  it('a second link while the form is open starts it again with what that one holds', async () => {
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, capabilities: able } });
+    const form = () => nodes(work()).find(e => e.type === CreateForm)! as Element & { key: string | null };
+    at(automationHandoffPath({ input })!); work(); await flush(); const first = form();
+    const other = { ...input, expression: { version: 1 as const, checkEveryMinutes: 15, root: { op: 'IS' as const, id: 'c1', metric: 'PRICE' as const, comparison: 'LT' as const, value: '1000', subject: { asset: 'ETH' as const } } } };
+    at(automationHandoffPath({ input: other })!); browser.dispatchEvent(new Event('hashchange')); work(); await flush(); const second = form();
+    // The form keeps its own draft for as long as it is the same one: another key is what makes it another form.
+    expect(second.props).toMatchObject({ initial: { expression: { value: '1000' } } }); expect(second.key).not.toBe(first.key);
+  });
+  it('waits for a wallet that has to be connected or verified, and opens then', async () => {
+    f.overview.mockResolvedValue({ ok: true, value: { ...overview, capabilities: able } }); at(automationHandoffPath({ input })!);
+    const page = (who: typeof owner | null) => host.render(() => AutomationsWorkspace({ owner: who }));
+    page(null); await flush(); expect(nodes(page(null)).some(e => e.type === CreateForm)).toBe(false);
+    page(owner); await flush(); expect(find(page(owner), e => e.type === CreateForm)).toMatchObject({ initialStep: 3 });
+  });
+  it('a link FloFi did not write opens the page as usual, says so and fills nothing in', async () => {
+    const left = at('/app/automations#automation=eyJ2IjoxfQ'); work(); await flush(); const tree = work();
+    expect(nodes(tree).some(e => e.type === CreateForm)).toBe(false); expect(left).toEqual(['/app/automations']); expect(textOf(tree)).toContain('That link holds no automation FloFi can open.');
   });
 });

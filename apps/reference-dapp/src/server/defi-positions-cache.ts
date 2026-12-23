@@ -6,9 +6,10 @@
  * Held on globalThis: the Dashboard route and the position server actions can run as separate bundles of one server process, and the actions must
  * reach the very cache the route serves (`forgetWalletPositions`).
  */
-import { positionsWalletKey, type PositionScan, type PositionWallet } from '../domain/defi-positions';
+import { positionsWalletKey, type PositionScan, type PositionWallet } from '../domain/defi-positions.ts';
 
-export type CachedPositionScan = { readonly read: Promise<readonly PositionScan[]>; readonly startedAt: number; expires: number };
+export type CachedPositionScan = { readonly read: Promise<readonly PositionScan[]>; /** What it has read at this moment, unfinished protocols as unavailable. */ readonly soFar: () => readonly PositionScan[];
+  readonly startedAt: number; expires: number };
 const shared = globalThis as unknown as Record<symbol, Map<string, CachedPositionScan> | undefined>;
 export const positionScanCache: Map<string, CachedPositionScan> = (shared[Symbol.for('flofi.defi-positions.cache')] ??= new Map());
 

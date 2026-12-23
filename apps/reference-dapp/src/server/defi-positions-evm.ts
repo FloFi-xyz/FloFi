@@ -5,12 +5,12 @@ import { catalogAsset, catalogPoolOn, UNISWAP_V3_ARBITRUM_LIQUIDITY, UNISWAP_V3_
   type AssetCatalog, type CanonicalAsset, type UniswapCatalogLiquidity } from '@defi-workflow-engine/action-registry';
 import { decodeUniswapAmounts, decodeUniswapPosition, encodeUniswapCollect, rpcHash, rpcHex, rpcRecord, sqrtRatioAtTick, supplyCall, UNISWAP_MAX_UINT128,
   UNISWAP_Q96, uniswapQuotePriceAtSqrt, uniswapQuotePriceAtTick, uniswapRangeState, type AaveMarketCatalog } from '@defi-workflow-engine/reference-compiler';
-import { liquidityPositionOperations, type LiquidityPositionView } from '../domain/liquidity-positions';
-import { type DefiPosition, type PositionAsset, type PositionScan } from '../domain/defi-positions';
-import { shortAddress } from '../domain/wallet-portfolio';
-import { type CatalogNetworkId } from './catalog-networks';
-import { type Rpc } from './public-testnet-service';
-import { decodeAggregate3, encodeAggregate3, MULTICALL3 } from './wallet-portfolio';
+import { liquidityPositionOperations, type LiquidityPositionView } from '../domain/liquidity-positions.ts';
+import { type DefiPosition, type PositionAsset, type PositionScan } from '../domain/defi-positions.ts';
+import { shortAddress } from '../domain/wallet-portfolio.ts';
+import { type CatalogNetworkId } from './catalog-networks.ts';
+import { type Rpc } from './public-testnet-service.ts';
+import { decodeAggregate3, encodeAggregate3, MULTICALL3 } from './wallet-portfolio.ts';
 
 export const POSITION_EVM_METHODS = ['eth_chainId', 'eth_getBlockByNumber', 'eth_getCode', 'eth_call'] as const;
 export const UNISWAP_POSITION_LIMIT = 20;
@@ -24,7 +24,16 @@ type ScanData = Pick<PositionScan, 'status' | 'positions' | 'observedAt' | 'risk
 type AssetInput = Omit<PositionAsset, 'valuation'>;
 export type ValuePositionAsset = (asset: AssetInput) => PositionAsset;
 const BIGNUM = /^(0|[1-9][0-9]{0,77})$/;
-const isPositive = (value: string) => BIGNUM.test(value) && BigInt(value) > 0n;
+const isPositive = (value: string | undefined): value is string => value !== undefined && BIGNUM.test(value) && BigInt(value) > 0n;
+
+/** AaveOracle's 8-decimal USD price as a plain decimal, or undefined when the oracle did not answer (Aave reads it as 0). */
+function oraclePrice(price: string): { readonly oraclePriceUsd?: string } {
+  if (!isPositive(price)) return {};
+  const units = price.padStart(9, '0'), fraction = units.slice(-8).replace(/0+$/, '');
+  return { oraclePriceUsd: `${units.slice(0, -8)}${fraction ? `.${fraction}` : ''}` };
+}
+/** A rate is shown only when the reserve was read in full: a failed read leaves zeros that are not a rate. */
+const apyPercent = (complete: boolean | undefined, percent: number) => complete !== false && Number.isFinite(percent) && percent >= 0 && percent < 1e6 ? String(percent) : null;
 
 export function aavePositions(catalog: AaveMarketCatalog, value: ValuePositionAsset): ScanData {
   const positions: DefiPosition[] = [];
@@ -41,17 +50,20 @@ export function aavePositions(catalog: AaveMarketCatalog, value: ValuePositionAs
     const { symbol, decimals } = reserve;
     if (isPositive(reserve.wallet.supplied)) positions.push({
       id: `${reserve.asset}:supply`, type: 'SUPPLIED', collateralEnabled: reserve.wallet.collateralEnabled,
-      assets: [value({ address: reserve.asset, symbol, decimals, units: reserve.wallet.supplied })],
+      apyPercent: apyPercent(reserve.complete, reserve.supplyApyPercent),
+      assets: [value({ address: reserve.asset, symbol, decimals, units: reserve.wallet.supplied, ...oraclePrice(reserve.price) })],
     });
     if (isPositive(reserve.wallet.debt)) positions.push({
       id: `${reserve.asset}:debt`, type: 'VARIABLE_DEBT',
-      assets: [value({ address: reserve.asset, symbol, decimals, units: reserve.wallet.debt })],
+      apyPercent: apyPercent(reserve.complete, reserve.borrowApyPercent),
+      assets: [value({ address: reserve.asset, symbol, decimals, units: reserve.wallet.debt, ...oraclePrice(reserve.price) })],
     });
   }
   const summary = catalog.account;
   if (summary && isPositive(summary.debtBase) && !positions.some(position => position.type === 'VARIABLE_DEBT')) incomplete = true;
   const risk = summary && isPositive(summary.debtBase) && BIGNUM.test(summary.healthFactor) && /^[0-9]{1,5}$/.test(summary.liquidationThresholdBps)
-    ? { healthFactor: summary.healthFactor, liquidationThresholdBps: summary.liquidationThresholdBps } : undefined;
+    ? { healthFactor: summary.healthFactor, liquidationThresholdBps: summary.liquidationThresholdBps,
+      ...isPositive(summary.collateralBase) ? { ltvBps: Number((BigInt(summary.debtBase) * 10_000n + BigInt(summary.collateralBase) - 1n) / BigInt(summary.collateralBase)) } : {} } : undefined;
   return { status: read ? incomplete ? 'PARTIAL' : 'COMPLETE' : 'UNAVAILABLE',
     observedAt: read ? catalog.observedAt : null, positions, ...risk && { risk } };
 }

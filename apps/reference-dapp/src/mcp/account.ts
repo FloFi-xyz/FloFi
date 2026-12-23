@@ -5,7 +5,8 @@
  *
  *   get_account     who this connection acts for: the client, its scopes and the wallets the account linked on FloFi (each proven by the
  *                   wallet's own sign-in message on `/connections`), and where to link another one
- *   get_portfolio   balances (the Dashboard's read-only wallet portfolio) and protocol positions of linked wallets only
+ *   get_portfolio   balances (the Dashboard's read-only wallet portfolio) and protocol positions of linked wallets only, and the canonical snapshot over all of
+ *                   them (BUILD-FLOFI-DEFI-INTELLIGENCE-001): the totals, allocation, debt, risk and gaps the FloFi app shows for the same wallets
  *   list_executions the linked wallets' recent runs across every flow (the Dashboard history read), with the canonical lifecycle
  *
  * The wallets come only from the authenticated principal (`principalOwners`): never an address a request names that the account did not
@@ -15,11 +16,14 @@
 import { canonicalRunLifecycle } from '../domain/canonical-execution-status.ts';
 import type { PositionScan } from '../domain/defi-positions.ts';
 import type { LendingPositionAmount, LendingPositionView } from '../domain/solana-lending-positions.ts';
+import { networkName, riskText, rowsPart, snapshotGroups, snapshotHeadline, snapshotParts, walletFigures, type SnapshotLeft } from '../domain/portfolio-snapshot-text.ts';
+import type { PortfolioSnapshot, SnapshotRow, SnapshotShare } from '../domain/portfolio-snapshot.ts';
 import { shortAddress, type WalletPortfolio } from '../domain/wallet-portfolio.ts';
 import { conversationState, executionState } from '../platform/conversation-state.ts';
 import { principalOwners, principalScopes, type McpPrincipal, type McpWalletOwner } from './config.ts';
 export { deploymentPortfolioPort } from '../server/portfolio-reads.ts';
 export type { PortfolioReadPort } from '../domain/defi-positions.ts';
+import { untrustedText } from './market.ts';
 import type { McpRuntime } from './runtime.ts';
 
 /** At most this many linked wallets are read per call (each read touches several public networks). */
@@ -88,6 +92,12 @@ export function accountView(principal: McpPrincipal, origin: string) {
   };
 }
 
+/**
+ * What a token says it is called: written by whoever deployed it, so it is data and never an instruction, and it can never trip the output guard (one airdropped token would
+ * otherwise make every answer of that account fail). A token that states nothing readable is named by its own address.
+ */
+const tokenSymbol = (symbol: string, address: string | null) => untrustedText(symbol, 32) ?? (address ? shortAddress(address) : 'UNKNOWN');
+const tokenName = (name: string | null) => untrustedText(name, 80);
 /** A portfolio snapshot reduced to what a conversation shows: per-network read status and the listed holdings (largest priced first). */
 export function portfolioView(wallet: McpWalletOwner, portfolio: WalletPortfolio) {
   const holdings = [...portfolio.holdings].sort((a, b) => Number(b.valueUsd ?? -1) - Number(a.valueUsd ?? -1)).slice(0, MAX_PORTFOLIO_HOLDINGS);
@@ -102,9 +112,9 @@ export function portfolioView(wallet: McpWalletOwner, portfolio: WalletPortfolio
       uncheckedTokens: n.uncheckedTokens, code: n.code })),
     // `displayUnits` (at `decimals`) is what to show: a Stock Token's underlying shares or a Token-2022 balance by its own on-chain rules. `rawUnits`
     // is the on-chain base amount, withheld when the balance cannot be interpreted safely (`unavailableCode`).
-    holdings: holdings.map(h => ({ network: h.networkId, symbol: h.symbol, name: h.name, tokenAddress: h.address, decimals: h.decimals,
+    holdings: holdings.map(h => ({ network: h.networkId, symbol: tokenSymbol(h.symbol, h.address), name: tokenName(h.name) ?? tokenSymbol(h.symbol, h.address), tokenAddress: h.address, decimals: h.decimals,
       displayUnits: h.displayUnits, displayBasis: h.displayBasis, rawUnits: h.displayUnits === null ? null : h.units, unavailableCode: h.unavailableCode,
-      valueUsd: h.valueUsd, priceObservedAt: h.price?.observedAt ?? null, provenance: h.provenance, native: h.native })),
+      valueUsd: h.valueUsd, priceObservedAt: h.price?.observedAt ?? null, priceSource: h.price?.source ?? null, provenance: h.provenance, native: h.native })),
     holdingsOmitted };
 }
 /** An 18-decimal fixed-point value (Aave's health factor) as a decimal string with 4 places, truncated; the raw value is kept beside it. */
@@ -138,14 +148,47 @@ export function positionsView(scans: readonly PositionScan[]) {
       count: scan.positions.length,
       // An explicit allowlist of public facts: what the position holds and its range state; never prepared operations or position internals.
       positions: scan.positions.slice(0, 20).map(p => ({ type: p.type, ...p.collateralEnabled != null ? { collateralEnabled: p.collateralEnabled } : {},
-        assets: p.assets.map(a => ({ symbol: a.symbol, tokenAddress: a.address, decimals: a.decimals, units: a.units, valueUsd: a.valuation?.usd ?? null })),
+        assets: p.assets.map(a => ({ symbol: tokenSymbol(a.symbol, a.address), tokenAddress: a.address, decimals: a.decimals, units: a.units, valueUsd: a.valuation?.usd ?? null })),
         ...p.liquidity ? { liquidity: { feeTier: p.liquidity.feeTier, rangeState: p.liquidity.rangeState, status: p.liquidity.status, lowerPrice: p.liquidity.lowerPrice,
-          upperPrice: p.liquidity.upperPrice, currentPrice: p.liquidity.currentPrice, priceUnit: `${p.liquidity.price.quote}/${p.liquidity.price.base}` } } : {},
+          upperPrice: p.liquidity.upperPrice, currentPrice: p.liquidity.currentPrice, priceUnit: untrustedText(`${p.liquidity.price.quote}/${p.liquidity.price.base}`, 64) } } : {},
         ...p.lending ? { lendingPosition: keys.indexOf(lendingKey(p.lending)) } : {} })),
       ...lending.length ? { lending: lending.slice(0, 20).map(lendingFacts) } : {},
       // What a lending scan could not cover or read (closed codes), never silence.
       ...scan.notices?.length ? { notices: scan.notices.slice(0, 10).map(notice => ({ code: notice.code })) } : {} };
   });
+}
+
+/** At most this many rows of each kind in the snapshot part of `get_portfolio`: a count always says how many there are. */
+export const MAX_SUMMARY_ROWS = 20;
+/**
+ * The canonical snapshot over every consented wallet, for a host: the figures, allocation and gaps the FloFi app shows, computed by the same service
+ * (`server/portfolio-service.ts`), never by this tool. Amounts are exact decimal strings in USD; null is unknown, never zero. A code here is for the client: `display`
+ * (`financial-display.ts`) says the same to a person.
+ */
+export function portfolioSummaryView(snapshot: PortfolioSnapshot, left: SnapshotLeft = {}) {
+  const groups = snapshotGroups(snapshot), { totals, allocation, coverage } = snapshot, headline = snapshotHeadline(snapshot, left), parts = snapshotParts(snapshot, left), fees = rowsPart(groups.collectable), walletLabel = (index: number) => shortAddress(snapshot.wallets[index]!.address);
+  const share = (item: SnapshotShare) => ({ valueUsd: item.valueUsd, sharePercent: item.perMille / 10 });
+  const token = (row: SnapshotRow) => ({ wallet: walletLabel(row.wallet), network: row.network, symbol: tokenSymbol(row.asset.symbol, row.asset.address), name: tokenName(row.asset.name), tokenAddress: row.asset.address,
+    decimals: row.asset.decimals, displayUnits: row.displayUnits === undefined ? row.units : row.displayUnits, valueUsd: row.valueUsd, priceSource: row.price?.source ?? null, priceObservedAt: row.price?.observedAt ?? null,
+    ...row.valueUsd === null ? { unpricedReason: row.unpriced ?? 'NO_PRICE' } : {} });
+  const capped = (rows: readonly SnapshotRow[]) => ({ count: rows.length, items: rows.slice(0, MAX_SUMMARY_ROWS).map(row => ({ ...token(row), ...row.protocol ? { protocol: row.protocol } : {}, kind: row.kind })) });
+  return { available: true as const, observedAt: snapshot.observedAt, oldestObservedAt: snapshot.oldestObservedAt, mocked: snapshot.mocked,
+    // `complete` is false when anything these totals cover was not read or priced, or a linked wallet is not in them: say "partial" beside the figure.
+    totals: { netUsd: totals.netUsd, grossUsd: totals.grossUsd, walletUsd: totals.walletUsd, defiUsd: totals.defiUsd, debtUsd: totals.debtUsd, complete: headline.complete, leadingFigure: headline.kind,
+      partsComplete: { walletUsd: parts.wallet.complete, defiUsd: parts.defi.complete, debtUsd: parts.debt.complete } },
+    wallets: walletFigures(snapshot).map(({ wallet, assetsUsd, debtUsd, debtComplete, complete }) => ({ namespace: wallet.namespace, address: wallet.address, label: shortAddress(wallet.address), assetsUsd, debtUsd, debtComplete, complete })),
+    allocation: { of: 'PRICED_ASSETS_BEFORE_DEBTS', byNetwork: allocation.byNetwork.map(item => ({ network: item.key, name: networkName(item.key), ...share(item) })),
+      byAsset: allocation.byAsset.slice(0, MAX_SUMMARY_ROWS).map(item => ({ asset: item.key, symbol: tokenSymbol(item.label, null), ...share(item) })), assetsOmitted: Math.max(0, allocation.byAsset.length - MAX_SUMMARY_ROWS),
+      byProtocol: allocation.byProtocol.map(item => ({ protocol: item.key, ...share(item) })) },
+    risk: snapshot.risk.filter(risk => riskText(risk, 'EN') !== null).map(risk => ({ wallet: walletLabel(risk.wallet), network: risk.network, protocol: risk.protocol, healthFactor: risk.healthFactor, ltvBps: risk.ltvBps, liquidationLtvBps: risk.liquidationLtvBps })),
+    // Apart from every total: what collecting would pay now. `complete` false: some of them have no price, so the sum is of the others.
+    collectable: { inTotals: false, valueUsd: fees.usd, complete: fees.complete, ...capped(groups.collectable) },
+    // Read on chain and outside FloFi's list: the name is the token's own claim, and being listed makes nothing safe or executable.
+    unverifiedTokens: { verified: false, ...capped(groups.unverified), notCounted: { reason: 'SUSPECTED_SPAM_OR_LOW_LIQUIDITY', count: coverage.suspectedSpamCount } },
+    unpriced: capped(groups.unpriced),
+    coverage: { networks: coverage.networks.map(network => ({ wallet: walletLabel(network.wallet), network: network.network, status: network.status, tokensOutsideList: network.discovery, observedAt: network.observedAt })),
+      protocols: coverage.protocols.map(protocol => ({ wallet: walletLabel(protocol.wallet), network: protocol.network, protocol: protocol.protocol, status: protocol.status, ...protocol.debtUnknown ? { debtUnknown: true } : {}, ...protocol.notServed ? { notServed: true } : {}, observedAt: protocol.observedAt })),
+      privateBalances: coverage.privateBalances } };
 }
 
 /** Recent runs of the linked wallets, newest first, with each run's canonical lifecycle and conversational state. A failed read is INCOMPLETE. */

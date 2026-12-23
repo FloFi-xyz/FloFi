@@ -156,7 +156,7 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
       if (changed) await tx.query(`UPDATE automation_occurrences SET state='EXPIRED', decided_at=$3, outcome='AUTOMATION_EDITED'
         WHERE tenant_id=$1 AND rule_id=$2 AND state='PENDING_OWNER'`, [tenantId, ruleId, now]);
       await tx.query(`INSERT INTO automation_evaluations (tenant_id,rule_id,at,outcome,detail) VALUES ($1,$2,$3,'AUTOMATION_EDITED',$4::jsonb)`,
-        [tenantId, ruleId, now, JSON.stringify({ version: expectedVersion + 1 })]);
+        [tenantId, ruleId, now, JSON.stringify({ version: expectedVersion + 1, changed })]);
       return ruleOf(row);
     }),
     createRule: (rule, now, maxRules, within) => db.transaction(async tx => {
@@ -268,6 +268,12 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
       return (await db.query(`SELECT e.* FROM automation_evaluations e JOIN automation_rules r ON r.tenant_id = e.tenant_id AND r.rule_id = e.rule_id
           WHERE e.tenant_id = $1 AND r.owner_namespace = $2 AND r.owner_account = $3 AND e.rule_id = $4 ORDER BY e.at DESC, e.evaluation_id DESC LIMIT $5`,
       [tenantId, owner.namespace, owner.address, ruleId, Math.min(Math.max(1, limit), 200)])).rows.map(evaluationOf);
+    },
+    async lastEdits(owner, ruleId) {
+      // An edit recorded before `changed` was says nothing about it: it counts as one.
+      return new Map((await db.query<{ rule_id: string; at: Date | string }>(`SELECT e.rule_id, max(e.at) AS at FROM automation_evaluations e JOIN automation_rules r ON r.tenant_id = e.tenant_id AND r.rule_id = e.rule_id
+          WHERE e.tenant_id = $1 AND r.owner_namespace = $2 AND r.owner_account = $3 AND ($4::text IS NULL OR e.rule_id = $4) AND e.outcome = 'AUTOMATION_EDITED'
+          AND e.detail->>'changed' IS DISTINCT FROM 'false' GROUP BY e.rule_id`, [tenantId, owner.namespace, owner.address, ruleId ?? null])).rows.map(row => [String(row.rule_id), date(row.at)]));
     },
     async notifications(owner, occurrenceIds) {
       if (!occurrenceIds.length) return [];

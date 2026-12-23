@@ -2,23 +2,22 @@
 
 import { AAVE_V3_MARKETS, ARBITRUM_BASE_ASSETS, BASE_BASE_ASSETS, ETHEREUM_BASE_ASSETS, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY as ORCA,
   ROBINHOOD_BASE_ASSETS, type CanonicalAsset } from '@defi-workflow-engine/action-registry';
-import { supplyReserves } from '../app/supply-action';
-import { deploymentPriceSource } from '../automations/config';
-import { feedMaxAgeMs, observationFresh, type PriceFeedAsset, type PriceObservation, type PriceSource } from '../automations/price-source';
-import { positionsWalletKey, type PositionAsset, type PositionScan, type PositionWallet } from '../domain/defi-positions';
-import { usdAmount } from '../domain/usd-estimate';
-import { CATALOG_NETWORKS, type CatalogNetworkId } from './catalog-networks';
-import { createAdmissionLimiter } from './admission-limiter';
-import { isHostedDeployment } from './deployment';
-import { aavePositions, POSITION_EVM_METHODS, uniswapPositions, UNISWAP_POSITION_DEPLOYMENTS, type ValuePositionAsset } from './defi-positions-evm';
-import { orcaPositions } from './defi-positions-solana';
-import { SOLANA_LENDING_POSITION_PROTOCOLS, SOLANA_LENDING_POSITION_SETUP, solanaLendingScan } from './defi-positions-solana-lending';
-import { cloudFlowMode } from './flow-runtime';
-import { createSolanaRpc, solanaRpcOverride } from './solana-rpc';
-import { ORCA_MAINNET_HARNESS_RPC } from './orca-mainnet-harness';
-import { recordLiquidityOutcome } from './liquidity-lifecycle-telemetry';
-import { positionScanCache, type CachedPositionScan } from './defi-positions-cache';
-import { CANONICAL_STABLECOINS, defaultMode, EVM_NETWORKS } from './wallet-portfolio';
+import { deploymentPriceSource } from '../automations/config.ts';
+import { feedMaxAgeMs, observationFresh, type PriceFeedAsset, type PriceObservation, type PriceSource } from '../automations/price-source.ts';
+import { positionsWalletKey, type PositionAsset, type PositionScan, type PositionWallet } from '../domain/defi-positions.ts';
+import { usdAmount } from '../domain/usd-estimate.ts';
+import { CATALOG_NETWORKS, type CatalogNetworkId } from './catalog-networks.ts';
+import { aaveMarketReserves } from './aave-market-reads.ts';
+import { createAdmissionLimiter } from './admission-limiter.ts';
+import { isHostedDeployment } from './deployment.ts';
+import { aavePositions, POSITION_EVM_METHODS, uniswapPositions, UNISWAP_POSITION_DEPLOYMENTS, type ValuePositionAsset } from './defi-positions-evm.ts';
+import { orcaPositions } from './defi-positions-solana.ts';
+import { SOLANA_LENDING_POSITION_PROTOCOLS, SOLANA_LENDING_POSITION_SETUP, solanaLendingScan } from './defi-positions-solana-lending.ts';
+import { createSolanaRpc, solanaRpcOverride } from './solana-rpc.ts';
+import { ORCA_MAINNET_HARNESS_RPC } from './orca-mainnet-harness.ts';
+import { recordLiquidityOutcome } from './liquidity-lifecycle-telemetry.ts';
+import { positionScanCache, type CachedPositionScan } from './defi-positions-cache.ts';
+import { CANONICAL_STABLECOINS, EVM_NETWORKS, portfolioGate, strictFlowMode } from './wallet-portfolio.ts';
 
 const registeredAssets: Readonly<Record<CatalogNetworkId, readonly CanonicalAsset[]>> = {
   ethereum: ETHEREUM_BASE_ASSETS.assets, base: BASE_BASE_ASSETS.assets,
@@ -26,7 +25,10 @@ const registeredAssets: Readonly<Record<CatalogNetworkId, readonly CanonicalAsse
 };
 const SOLANA_SETUP = { protocol: 'Orca Whirlpools', network: ORCA.network, chain: ORCA.chain } as const;
 const CACHE_LIMIT = 200, COMPLETE_TTL_MS = 30_000, PARTIAL_TTL_MS = 5_000, BUDGET_MS = 12_000;
-const limiter = createAdmissionLimiter({ windowMs: 60_000, maxConcurrent: 2, maxPerWindow: 16 });
+/** Wallets scanned at once in this process, whoever asks: a caller with several wallets takes turns (`portfolio-service.ts`). */
+export const POSITION_SCANS_AT_ONCE = 2;
+// The same window as the balances (`portfolio-admission.ts`): one snapshot scans up to six wallets, and 16 scans a minute refused the third person to ask.
+const limiter = createAdmissionLimiter({ windowMs: 60_000, maxConcurrent: POSITION_SCANS_AT_ONCE, maxPerWindow: 60 });
 type CachedScan = CachedPositionScan;
 /** The shared per-wallet scan cache (server/defi-positions-cache.ts), which position actions reach without importing this module. */
 const cache: Map<string, CachedScan> = positionScanCache;
@@ -43,10 +45,11 @@ function budget<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
     if (signal.aborted) stop();
   });
 }
-function rpcBeforeDeadline<R extends string>(rpc: (method: R, params: readonly unknown[]) => Promise<unknown>, signal: AbortSignal) {
+function rpcBeforeDeadline<R extends string>(rpc: (method: R, params: readonly unknown[], context: { readonly signal: AbortSignal }) => Promise<unknown>, signal: AbortSignal) {
   return (method: R, params: readonly unknown[]) => {
     if (signal.aborted) return Promise.reject(new Error('POSITION_SCAN_TIMEOUT'));
-    return budget(rpc(method, params), signal);
+    // The signal travels with the call: one still queued on a paced client when the budget ends is dropped, never sent.
+    return budget(rpc(method, params, { signal }), signal);
   };
 }
 
@@ -88,27 +91,29 @@ function attachPrices(scans: readonly PositionScan[], prices: Awaited<ReturnType
 }
 
 const unvalued: ValuePositionAsset = asset => ({ ...asset, valuation: null });
-async function scanOne(source: Pick<PositionScan, 'protocol' | 'network' | 'chain'>, signal: AbortSignal, work: () => Promise<PositionScan>): Promise<PositionScan> {
+type ScanJob = { readonly source: Pick<PositionScan, 'protocol' | 'network' | 'chain'>; readonly work: () => Promise<PositionScan> };
+async function scanOne({ source, work }: ScanJob, signal: AbortSignal): Promise<PositionScan> {
   try { return await budget(work(), signal); }
   catch { return snapshotState(source, 'UNAVAILABLE'); }
 }
 
-function evmScans(owner: string, now: Date, signal: AbortSignal): readonly Promise<PositionScan>[] {
+function evmScans(owner: string, now: Date, signal: AbortSignal): readonly ScanJob[] {
   return EVM_NETWORKS.flatMap(id => {
     const network = CATALOG_NETWORKS[id], context = { network: network.name, chain: network.chain };
     const aave = { ...context, protocol: 'Aave V3' } as const, uniswap = { ...context, protocol: 'Uniswap V3' } as const;
     const lending = AAVE_V3_MARKETS.some(market => market.chain === network.chain);
     return [
-      scanOne(aave, signal, async () => {
+      { source: aave, work: async () => {
         if (!lending) return snapshotState(aave, 'UNSUPPORTED');
-        const result = await supplyReserves(network.chain, owner);
+        const result = await aaveMarketReserves(network.chain, owner, { signal });
         if (!result.ok) return snapshotState(aave, /NOT_ENABLED|NETWORK_UNAVAILABLE/.test(result.code) ? 'NETWORK_UNAVAILABLE' : 'UNAVAILABLE');
         if (result.value.chain !== network.chain || !result.value.provenance || (result.value.provenance === 'MOCKED' && isHostedDeployment(process.env)))
           return snapshotState(aave, 'UNAVAILABLE');
         return { ...aave, ...aavePositions(result.value, unvalued), provenance: result.value.provenance };
-      }),
-      scanOne(uniswap, signal, async () => {
-        const mode = await defaultMode(id, process.env);
+      } },
+      { source: uniswap, work: async () => {
+        // Read strictly: a gate that could not answer is an unavailable scan, never a network this deployment switched off.
+        const mode = await portfolioGate(id, process.env, signal);
         if (mode === 'off') return snapshotState(uniswap, 'NETWORK_UNAVAILABLE');
         const rpc = rpcBeforeDeadline(network.rpc(mode, process.env, POSITION_EVM_METHODS), signal);
         // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: the network's validated catalog decides which pools FloFi can manage; if it cannot be read in time,
@@ -116,9 +121,17 @@ function evmScans(owner: string, now: Date, signal: AbortSignal): readonly Promi
         const catalog = await budget(network.catalogFor(mode)(network.chain), signal).catch(() => null);
         return { ...uniswap, ...await uniswapPositions(rpc, UNISWAP_POSITION_DEPLOYMENTS[id], owner, now, registeredAssets[id], unvalued, mode === 'live',
           { network: network.name, catalog }), provenance: mode === 'live' ? 'PUBLIC_MAINNET' : 'MOCKED' };
-      }),
+      } },
     ];
   });
+}
+/** Every scan a wallet of this namespace gets, in order: what a caller reports when it did not scan (an unproven wallet) or the whole read failed. */
+export function positionScanSources(namespace: PositionWallet['namespace']): readonly Pick<PositionScan, 'protocol' | 'network' | 'chain'>[] {
+  return namespace === 'solana' ? [SOLANA_SETUP, ...SOLANA_LENDING_POSITION_PROTOCOLS.map(protocol => SOLANA_LENDING_POSITION_SETUP[protocol])]
+    : EVM_NETWORKS.flatMap(id => {
+      const { name: network, chain } = CATALOG_NETWORKS[id];
+      return [...AAVE_V3_MARKETS.some(market => market.chain === chain) ? [{ protocol: 'Aave V3', network, chain } as const] : [], { protocol: 'Uniswap V3', network, chain } as const];
+    });
 }
 type Env = Readonly<Record<string, string | undefined>>;
 /**
@@ -134,19 +147,19 @@ export function solanaPositionSource(env: Env, cloud: string | null): { readonly
   return { endpoint: solanaRpcOverride(env.GRYLOO_SOLANA_RPC_URL, 'POSITION_SOLANA_RPC_CONFIGURATION_INVALID') ?? ORCA.rpc, loopback: false, provenance: 'PUBLIC_MAINNET' };
 }
 async function solanaScan(owner: string, now: Date, signal: AbortSignal): Promise<PositionScan> {
-  const source = solanaPositionSource(process.env, await cloudFlowMode('orca-liquidity-mainnet'));
+  const source = solanaPositionSource(process.env, await strictFlowMode('orca-liquidity-mainnet', process.env, signal));
   if (!source) return snapshotState(SOLANA_SETUP, 'NETWORK_UNAVAILABLE');
-  const transport = createSolanaRpc(source.endpoint, source.loopback);
-  const rpc = rpcBeforeDeadline((method, params) => {
+  const transport = createSolanaRpc(source.endpoint, source.loopback) as (method: string, params: readonly unknown[], context?: { readonly signal?: AbortSignal }) => Promise<unknown>;
+  const rpc = rpcBeforeDeadline((method, params, context) => {
     if (method !== 'getGenesisHash' && method !== 'getTokenAccountsByOwner' && method !== 'getMultipleAccounts')
       return Promise.reject(new Error('POSITION_SOLANA_METHOD_DENIED'));
-    return transport(method, params);
+    return transport(method, params, context);
   }, signal);
   return { ...SOLANA_SETUP, ...await orcaPositions(rpc, owner, now, unvalued), provenance: source.provenance };
 }
 
-/** Lending scans are not liquidity: they never count as liquidity discovery telemetry (BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001). */
-const LENDING_PROTOCOLS: ReadonlySet<PositionScan['protocol']> = new Set(['Aave V3', 'Kamino Lend', 'Jupiter Lend']);
+/** Lending scans can hold a debt, and are not liquidity: they never count as liquidity discovery telemetry (BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001). */
+export const LENDING_PROTOCOLS: ReadonlySet<PositionScan['protocol']> = new Set(['Aave V3', 'Kamino Lend', 'Jupiter Lend']);
 /** BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: content-free discovery outcomes per liquidity network (bucketed counts; no address or position id). */
 function discoveryOutcomes(scans: readonly PositionScan[]): void {
   for (const scan of scans) {
@@ -157,15 +170,20 @@ function discoveryOutcomes(scans: readonly PositionScan[]): void {
     if (scan.status !== 'COMPLETE') recordLiquidityOutcome({ outcome: 'INSPECTION_UNAVAILABLE', protocol, network: scan.network, code: `POSITION_SCAN_${scan.status}`, provenance });
   }
 }
-async function readPositions(owner: PositionWallet): Promise<readonly PositionScan[]> {
-  const started = new Date();
-  const signal = AbortSignal.timeout(BUDGET_MS);
+/** One wallet's scans, and at any moment what they have read so far: a protocol that has not answered yet is unavailable, never empty. */
+function readPositions(owner: PositionWallet, budgetMs: number): { readonly read: Promise<readonly PositionScan[]>; readonly soFar: () => readonly PositionScan[] } {
+  const started = new Date(), signal = AbortSignal.timeout(budgetMs);
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana wallet is also scanned for its Kamino Lend and Jupiter Lend positions, one scan per protocol,
-  // through the shared lending reads (their own flow gates, transports, 10 s budget and cache), within this scan's 12 s budget.
-  const scans = await Promise.all(owner.namespace === 'eip155' ? evmScans(owner.address, started, signal)
-    : [scanOne(SOLANA_SETUP, signal, () => solanaScan(owner.address, started, signal)),
-      ...SOLANA_LENDING_POSITION_PROTOCOLS.map(protocol => scanOne(SOLANA_LENDING_POSITION_SETUP[protocol], signal,
-        () => solanaLendingScan(protocol, owner.address, process.env, started)))]);
+  // through the shared lending reads (their own flow gates, transports, 10 s budget and cache), within this scan's budget.
+  const jobs: readonly ScanJob[] = owner.namespace === 'eip155' ? evmScans(owner.address, started, signal)
+    : [{ source: SOLANA_SETUP, work: () => solanaScan(owner.address, started, signal) },
+      ...SOLANA_LENDING_POSITION_PROTOCOLS.map(protocol => ({ source: SOLANA_LENDING_POSITION_SETUP[protocol],
+        work: () => solanaLendingScan(protocol, owner.address, process.env, started) }))];
+  const finished = jobs.map(job => snapshotState(job.source, 'UNAVAILABLE'));
+  const read = Promise.all(jobs.map(async (job, i) => (finished[i] = await scanOne(job, signal)))).then(scans => valuedScans(scans, signal));
+  return { read, soFar: () => [...finished] };
+}
+async function valuedScans(scans: readonly PositionScan[], signal: AbortSignal): Promise<readonly PositionScan[]> {
   discoveryOutcomes(scans);
   const requested = new Set<PriceFeedAsset>();
   for (const scan of scans) {
@@ -187,17 +205,26 @@ async function readPositions(owner: PositionWallet): Promise<readonly PositionSc
  */
 const settledScan = (scan: PositionScan) => scan.status === 'COMPLETE' || scan.status === 'UNSUPPORTED' ||
   (scan.status === 'NETWORK_UNAVAILABLE' && (scan.protocol === 'Kamino Lend' || scan.protocol === 'Jupiter Lend'));
+/** `entry` after at most `ms`: the whole scan when it ends by then, else the protocols that finished, with the others unavailable. */
+function scansWithin(entry: CachedScan, ms: number): Promise<readonly PositionScan[]> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([entry.read, new Promise<readonly PositionScan[]>(resolve => { timer = setTimeout(() => resolve(entry.soFar()), Math.max(ms, 0)); })])
+    .finally(() => clearTimeout(timer));
+}
 /**
  * Callers check ownership first: the Dashboard's owner-checked route, and (BUILD-FLOFI-UNIVERSAL-CHANNELS-001) MCP `get_portfolio` for wallets an
  * OAuth account linked after `/connections` disclosed position reads. Short, bounded, wallet-scoped cache, including inflight deduplication.
+ *
+ * `budgetMs`: the time a caller with several wallets has for this one (at most the scan's own 12 s). A scan it starts ends by then and gives its slot back; one
+ * it joins goes on for whoever started it. Either way the caller gets every protocol that answered: one that hangs costs only itself.
  */
-export function readWalletPositions(owner: PositionWallet): Promise<readonly PositionScan[]> {
+export function readWalletPositions(owner: PositionWallet, options: { readonly budgetMs?: number } = {}): Promise<readonly PositionScan[]> {
   const key = positionsWalletKey(owner), now = Date.now(), existing = cache.get(key);
-  if (existing && existing.expires > now) return existing.read;
+  if (existing && existing.expires > now) return options.budgetMs === undefined ? existing.read : scansWithin(existing, options.budgetMs);
   const release = limiter.acquire();
   if (!release) return Promise.reject(new Error('POSITION_SCAN_BUSY'));
-  const read = readPositions(owner).finally(release);
-  const entry = { read, startedAt: now, expires: now + BUDGET_MS };
+  const budgetMs = Math.max(1, Math.min(BUDGET_MS, Math.floor(options.budgetMs ?? BUDGET_MS))), { read: scans, soFar } = readPositions(owner, budgetMs), read = scans.finally(release);
+  const entry: CachedScan = { read, soFar, startedAt: now, expires: now + budgetMs };
   cache.set(key, entry);
   void read.then(scans => {
     entry.expires = Date.now() + (scans.every(settledScan) ? COMPLETE_TTL_MS : PARTIAL_TTL_MS);
@@ -206,4 +233,4 @@ export function readWalletPositions(owner: PositionWallet): Promise<readonly Pos
   return read;
 }
 /** Re-exported for the Dashboard's own callers and tests. */
-export { forgetWalletPositions } from './defi-positions-cache';
+export { forgetWalletPositions } from './defi-positions-cache.ts';

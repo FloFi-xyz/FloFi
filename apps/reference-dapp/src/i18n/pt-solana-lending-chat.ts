@@ -150,8 +150,8 @@ export const portugueseSolanaLendingChat: Readonly<Record<string, string>> = Obj
   // Comparisons: a named protocol first, Aave named (domain/solana-lending-copilot.ts).
   'Listed with {0} first, as you named it; each number is its overall rank by the base rate.':
     'O {0} aparece primeiro, como você pediu; cada número é a posição geral pela taxa base.',
-  'Aave V3 is not part of this comparison: FloFi lends through Aave V3 on Ethereum, Base and Arbitrum One, and its rates are not read here.':
-    'A Aave V3 não faz parte desta comparação: a FloFi usa a Aave V3 na Ethereum, na Base e na Arbitrum One, e as taxas dela não são lidas aqui.',
+  'This comparison is of Solana only. Aave V3 lends on Ethereum, Base and Arbitrum One: ask for the USDC rate on Aave to see it.':
+    'Esta comparação é só da Solana. A Aave V3 empresta na Ethereum, na Base e na Arbitrum One: pergunte a taxa de USDC na Aave para ver.',
   // Closed SOLANA_LENDING_* codes of the chat grammar and the Copilot plan (domain/solana-lending-copilot.ts `solanaLendingCodeText`).
   'That protocol has more than one market for this asset. Name the market: its id (for example jupiter-lend-earn-sol), a Jupiter Lend vault (vault SOL/USDC or vault SOL/USDT) or Earn.':
     'Esse protocolo tem mais de um mercado para este ativo. Diga o mercado: o id dele (por exemplo jupiter-lend-earn-sol), um cofre do Jupiter Lend (cofre SOL/USDC ou cofre SOL/USDT) ou Earn.',

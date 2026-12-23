@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { automationWalletKind, groundAutomationDraft, parseAutomationDraft, proposalWords, rescheduleDraft, type AutomationDraft } from './copilot-automation';
+import { automationCapabilityIssue, automationWalletKind, groundAutomationDraft, parseAutomationDraft, proposalWords, rescheduleDraft, type AutomationDraft } from './copilot-automation';
 import { parseCopilotIntentV2 } from './copilot-intent-v2';
 import { validateAutomationInput } from '../automations/definition';
+import { expressionText } from '../automations/expression';
 import { CopilotSession } from './copilot-session.test-harness';
 
 const draft = (patch: Partial<AutomationDraft> = {}): AutomationDraft => ({ kind: 'SCHEDULED_DCA', asset: 'ETH', side: 'BUY', network: 'BASE_SEPOLIA', amount: '10', spendAsset: 'USDC', time: '09:00', condition: null, threshold: null, percent: null,
@@ -454,4 +455,76 @@ it.each(['Buy 10 USDC of Bitcoin every day at 9:00 on Base', 'Comprar 10 USDC de
   const recipient = 'bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq', raw = draft({ asset: 'BTC', network: 'BASE' });
   expect(groundAutomationDraft(raw, text, 'UTC')).toMatchObject({ kind: 'CLARIFICATION', missing: ['recipient'] });
   expect(groundAutomationDraft(raw, text + ' → ' + recipient, 'UTC')).toMatchObject({ kind: 'PROPOSAL', input: { action: { quote: 'USDC', recipient } } });
+});
+
+describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: a proposal with a condition of several parts', () => {
+  const token = { network: 'base' as const, mint: '0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf', decimals: 8, symbol: 'cbBTC' };
+  const input = (root: Extract<Parameters<typeof proposalWords>[0], { expression: unknown }>['expression']['root']): Parameters<typeof proposalWords>[0] => ({ version: 1, kind: 'PRICE_TRIGGER', name: 'x', timezone: 'UTC', action: null, expiresAt: null,
+    expression: { version: 1, checkEveryMinutes: 15, root }, limits: { maxAmountPerExecution: null, maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null } });
+  const eth = { op: 'IS' as const, id: 'a', metric: 'PRICE' as const, comparison: 'LT' as const, value: '3000', subject: { asset: 'ETH' as const } }, apy = { op: 'IS' as const, id: 'b', metric: 'APY' as const, comparison: 'GT' as const, value: '5',
+    subject: { kind: 'MARKET' as const, id: 'aave-v3:base:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913' } };
+  const capabilities = { priceSource: 'chainlink', priceEvidence: 'PUBLIC_READ_ONLY', observable: ['ETH'], routes: [], unavailable: [], conditionMetrics: ['PRICE', 'PRICE_DIFFERENCE', 'APY'], tokenPrices: null } as const;
+  it('is said whole, never only its first comparison', () => {
+    const words = proposalWords(input({ op: 'AND', id: 'g', nodes: [eth, { op: 'NOT', id: 'n', node: apy }] }));
+    expect(words).toBe('the ETH price is below $3,000 and not (the APY of Aave V3 USDC on Base is above 5%) checked every 15 minutes');
+  });
+  it('is refused where the deployment does not read one of its values, an asset or a token', () => {
+    const issue = (root: Parameters<typeof input>[0], patch = {}) => automationCapabilityIssue(input(root), { ...capabilities, ...patch }), both = { op: 'AND' as const, id: 'g', nodes: [eth, apy] };
+    expect(issue(both)).toBeNull(); expect(issue(both, { conditionMetrics: ['PRICE'] })).toBe('FloFi cannot read one of these values here. Remove it from the condition.'); expect(issue(both, { conditionMetrics: undefined })).not.toBeNull();
+    expect(issue({ ...eth, subject: { asset: 'SOL' } })).toMatch(/no price source for Solana/); expect(issue({ op: 'IS', id: 'c', metric: 'PRICE_DIFFERENCE', comparison: 'GT', value: '1', subject: { asset: 'ETH' }, right: { asset: 'TOKEN', token } })).toMatch(/no price source for this token/);
+    expect(issue({ ...eth, subject: { asset: 'TOKEN', token } }, { tokenPrices: { source: 'coingecko', maxAgeSeconds: 900, minCheckEveryMinutes: 5 } })).toBeNull();
+  });
+});
+
+// BUILD-FLOFI-DEFI-INTELLIGENCE-001 (C04): the draft of a model against the words of the person. Before it, one matching clause was enough and the others were forgotten.
+describe('a condition is grounded whole, or asked about', () => {
+  const NOW = Date.parse('2026-12-23T12:00:00Z');
+  const buy = (patch: Partial<AutomationDraft> = {}) => draft({ kind: 'PRICE_TRIGGER', network: 'BASE', amount: '50', time: null, condition: 'PRICE_BELOW', threshold: '3000', ...patch });
+  const ground = (text: string, patch: Partial<AutomationDraft> = {}, language: 'EN' | 'PT' = 'EN') => groundAutomationDraft(buy(patch), text, 'UTC', NOW, language);
+  const said = (result: ReturnType<typeof ground>) => result.kind === 'PROPOSAL' && result.input.kind === 'PRICE_TRIGGER' && result.input.expression ? expressionText(result.input.expression, 'EN', 'UTC') : result.kind === 'PROPOSAL' ? 'one price' : result.kind;
+  it.each([
+    ['If ETH falls below $3000 and BTC falls below $90000, buy 50 USDC of ETH on Base.', 'the ETH price is below $3,000 and the BTC price is below $90,000'],
+    ['If ETH falls below $3000 or BTC falls below $90000, buy 50 USDC of ETH on Base.', 'the ETH price is below $3,000 or the BTC price is below $90,000'],
+    ['If ETH falls below $3000 and BTC is not below $90000, buy 50 USDC of ETH on Base.', 'the ETH price is below $3,000 and not (the BTC price is below $90,000)'],
+    ['Se o ETH cair abaixo de $3.000 e o BTC cair abaixo de $90.000, compre 50 USDC de ETH na Base.', 'the ETH price is below $3,000 and the BTC price is below $90,000'],
+    ['If ETH stays below $3000 for 2 hours, buy 50 USDC of ETH on Base.', 'the ETH price is below $3,000 at every check for 2 hours'],
+    ['Buy 50 USDC of ETH on Base if ETH is below $3000, only on weekdays', 'the ETH price is below $3,000 and (the day is Mon to Fri (UTC))'],
+  ])('no part is dropped: %s', (text, expected) => expect(said(ground(text))).toBe(expected));
+  it('a negation is never read as its opposite', () => {
+    const result = ground('If ETH is not below $3000, buy 50 USDC of ETH on Base.');
+    expect(said(result)).toBe('not (the ETH price is below $3,000)');
+    for (const text of ['If ETH falls below $3000, do not buy 50 USDC of ETH on Base.', 'Do not buy 50 USDC of ETH on Base if ETH falls below $3000.', 'Se o ETH cair abaixo de $3000, não compre 50 USDC de ETH na Base.']) expect(ground(text).kind, text).toBe('CLARIFICATION');
+  });
+  it.each<readonly [string, string, Partial<AutomationDraft>]>([
+    ['a number nobody said', 'If ETH falls, buy 50 USDC of ETH on Base.', {}], ['another number', 'If ETH falls below $2800, buy 50 USDC of ETH on Base.', {}], ['the other direction', 'If ETH rises above $3000, buy 50 USDC of ETH on Base.', {}],
+    ['a move for a level', 'If ETH falls 5%, buy 50 USDC of ETH on Base.', {}], ['a reference nobody said', 'If ETH drops 5%, buy 50 USDC of ETH on Base.', { condition: 'PERCENT_DROP', percent: '5' }],
+    ['a source FloFi does not read', 'If ETH falls below $3000 and volume rises, buy 50 USDC of ETH on Base.', {}], ['one half of a mixed list', 'If ETH falls below $3000 and BTC below $90000 or SOL below $100, buy 50 USDC of ETH on Base.', {}],
+    ['a currency nobody said', 'If ETH falls below 3000 and BTC below 90000, buy 50 USDC of ETH on Base.', {}],
+  ])('a draft with %s proposes nothing it says', (_, text, patch) => {
+    const result = ground(text, patch);
+    if (result.kind !== 'PROPOSAL') return void expect(['CLARIFICATION', 'UNSUPPORTED']).toContain(result.kind);
+    // The words alone were enough: the condition is theirs and not the draft's.
+    expect(JSON.stringify(result.input)).not.toMatch(/"threshold":"3000"|"value":"3000","subject":\{"asset":"ETH"\},"comparison":"LT"/);
+    expect(text).toMatch(/2800|rises above/);
+  });
+  it('an alert needs no trade, for the three assets with a feed', () => {
+    for (const [asset, price] of [['ETH', '3000'], ['BTC', '90000'], ['SOL', '100']] as const) {
+      const result = ground(`Notify me if ${asset} falls below $${price}`, { asset, side: null, network: null, amount: null, spendAsset: null, threshold: price });
+      expect(result).toMatchObject({ kind: 'PROPOSAL', input: { kind: 'PRICE_TRIGGER', action: null, expression: { root: { metric: 'PRICE', subject: { asset }, comparison: 'LT', value: price } } } });
+      if (result.kind === 'PROPOSAL') { expect(validateAutomationInput(result.input, NOW).ok).toBe(true); expect(automationWalletKind(result.input)).toBeNull(); }
+    }
+  });
+  it('the trade is the one its own words name, never an asset of the condition', () => {
+    const result = ground('If BTC falls below $90000 and SOL is below $100, buy 50 USDC of ETH on Base.', { asset: 'BTC', threshold: '90000' });
+    expect(result.kind).not.toBe('PROPOSAL');
+    expect(ground('If BTC falls below $90000 and SOL is below $100, buy 50 USDC of ETH on Base.')).toMatchObject({ kind: 'PROPOSAL', input: { action: { asset: 'ETH', side: 'BUY', network: 'base', amount: '50' } } });
+  });
+  // Written by the implementation before C04 (commit d5ab32bd) for the same words and drafts.
+  it.each<readonly [string, 'EN' | 'PT', Partial<AutomationDraft>, string]>([
+    ['If ETH falls below $3000, buy 50 USDC of ETH on Base.', 'EN', {}, '{"kind":"PROPOSAL","input":{"version":1,"kind":"PRICE_TRIGGER","name":"ETH Price trigger","timezone":"UTC","condition":{"type":"PRICE_BELOW","asset":"ETH","threshold":"3000","checkEveryMinutes":15},"action":{"kind":"ROUTE","asset":"ETH","side":"BUY","network":"base","amount":"50","slippageBps":100},"limits":{"maxAmountPerExecution":"50","maxAmountPerPeriod":null,"maxOccurrencesPerPeriod":null,"cooldownMinutes":0,"maxSlippageBps":null},"expiresAt":null}}'],
+    ['Se o ETH subir acima de $5.000, venda 0,1 ETH na Base.', 'PT', { side: 'SELL', amount: '0.1', spendAsset: 'ETH', condition: 'PRICE_ABOVE', threshold: '5000' }, '{"kind":"PROPOSAL","input":{"version":1,"kind":"PRICE_TRIGGER","name":"ETH Gatilho de preço","timezone":"UTC","condition":{"type":"PRICE_ABOVE","asset":"ETH","threshold":"5000","checkEveryMinutes":15},"action":{"kind":"ROUTE","asset":"ETH","side":"SELL","network":"base","amount":"0.1","slippageBps":100},"limits":{"maxAmountPerExecution":"0.1","maxAmountPerPeriod":null,"maxOccurrencesPerPeriod":null,"cooldownMinutes":0,"maxSlippageBps":null},"expiresAt":null}}'],
+    ['If ETH falls 5% from $3000, buy 50 USDC of ETH on Base.', 'EN', { condition: 'PERCENT_DROP', percent: '5' }, '{"kind":"PROPOSAL","input":{"version":1,"kind":"PRICE_TRIGGER","name":"ETH Price trigger","timezone":"UTC","condition":{"type":"PERCENT_DROP","asset":"ETH","reference":"3000","percent":"5","checkEveryMinutes":15},"action":{"kind":"ROUTE","asset":"ETH","side":"BUY","network":"base","amount":"50","slippageBps":100},"limits":{"maxAmountPerExecution":"50","maxAmountPerPeriod":null,"maxOccurrencesPerPeriod":null,"cooldownMinutes":0,"maxSlippageBps":null},"expiresAt":null}}'],
+    ['If ETH falls below $3000, buy ETH on Base.', 'EN', { amount: null }, '{"kind":"CLARIFICATION","message":"What amount and input asset should each proposal spend?","missing":["amount","spendAsset"]}'],
+    ['If ETH falls, buy 50 USDC of ETH on Base.', 'EN', { condition: null, threshold: null }, '{"kind":"CLARIFICATION","message":"What USD price threshold and direction should trigger the proposal?","missing":["threshold","condition"]}'],
+  ])('one price with a trade is byte for byte what it was: %s', (text, language, patch, before) => expect(JSON.stringify(ground(text, patch, language))).toBe(before));
 });

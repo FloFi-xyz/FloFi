@@ -344,9 +344,11 @@ export function answerQuestion(topic: CopilotQuestionTopic, step: WorkflowStep |
       : (pt ? 'A revisão automática não tem apontamentos para a revisão atual.' : 'The automatic review has no findings for the current revision.'),
       facts.findings.map(item => `${item.severity === 'BLOCK' ? (pt ? 'Bloqueio' : 'Blocking') : (pt ? 'Aviso' : 'Warning')} · ${item.message}`));
     case 'CAPABILITIES': return answer(m.capabilities);
-    case 'MARKET_DATA': return answer(pt ? 'O Flofi não tem preços ao vivo, APY, saldos, preço de gas, tempo de bridge nem health factor neste espaço de trabalho, e o Copilot nunca estima esses valores.'
-      : 'Flofi has no live prices, APY, balances, gas prices, bridge times or health factors in this workspace, and the Copilot never estimates them.',
-      [pt ? 'Cotações e resultados simulados aparecem apenas na simulação e na Review, vindos dos provedores do próprio fluxo.' : 'Quotes and simulated outcomes appear only in the simulation and Review, from the flow\'s own providers.']);
+    case 'MARKET_DATA': return answer(pt ? 'O Flofi não tem preços ao vivo, APY, preço de gas nem tempo de bridge para mostrar aqui, e o Copilot nunca estima esses valores.'
+      : 'Flofi has no live prices, APY, gas prices or bridge times to show here, and the Copilot never estimates them.',
+      // What the person holds is not market data and is never refused: FloFi's own report answers it (domain/portfolio-chat.ts).
+      [pt ? 'Para os seus saldos, posições e dívidas, pergunte "Quanto eu tenho?": o FloFi lê as suas carteiras e mostra.' : 'For your own balances, positions and debts, ask "How much do I have?": FloFi reads your wallets and shows them.',
+        pt ? 'Cotações e resultados simulados aparecem apenas na simulação e na Review, vindos dos provedores do próprio fluxo.' : 'Quotes and simulated outcomes appear only in the simulation and Review, from the flow\'s own providers.']);
     // BUILD-FLOFI-UNIFIED-COPILOT-001: the engine answers a named concept, automation behaviour or FloFi screen itself; these are the general answers
     // when the question names none of them.
     case 'CONCEPT': return answer(pt ? 'Posso explicar conceitos de DeFi como pools de liquidez, colateral, health factor, slippage, perda impermanente, bridges e approvals. Qual deles?'

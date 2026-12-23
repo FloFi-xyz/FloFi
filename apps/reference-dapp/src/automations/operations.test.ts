@@ -51,3 +51,15 @@ describe('automation operations: replace', () => {
     expect(s.replace).not.toHaveBeenCalled();
   });
 });
+
+describe('automation operations: preview', () => {
+  it('takes exactly one input, creates nothing and is not idempotency-keyed', async () => {
+    const preview = vi.fn(async () => ({})), create = vi.fn(), reading = { preview, create } as unknown as AutomationService;
+    expect(isAutomationOperation('preview')).toBe(true);
+    expect(IDEMPOTENT_OPERATIONS.has('preview')).toBe(false);
+    await runAutomationOperation(reading, OWNER, 'preview', [{ version: 1 }], 'acc');
+    expect(preview.mock.calls).toEqual([[OWNER, { version: 1 }, 'acc']]);
+    for (const args of [[], [{}, 'x']]) await expect(runAutomationOperation(reading, OWNER, 'preview', args)).rejects.toThrow('AUTOMATION_INPUT_INVALID');
+    expect(create).not.toHaveBeenCalled();
+  });
+});

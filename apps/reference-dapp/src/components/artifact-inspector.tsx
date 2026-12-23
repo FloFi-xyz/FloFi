@@ -73,8 +73,8 @@ const sameCross = (typed: CrossChainLiquidityInput, applied: CrossChainLiquidity
 /** `open` is false while the settings popover is closed (it stays mounted). */
 type InspectorProps = { selectedId: string | null; select: (id: string | null) => void; open?: boolean };
 const SELF_TRANSFER_NOTE = 'Recipient: your connected owner wallet (a self-transfer), bound at Review. Only the network fee is spent. A chain execution proof, not a DeFi action.';
-// UX-001: on a recipient-capable network the destination is the card's "To" address, committed with the proposal and bound at Review.
-const SEND_RECIPIENT_NOTE = 'Recipient: the address in the card\'s To field, bound at Review. Only the reviewed amount moves; the network fee is paid in ETH.';
+// UX-001: on a recipient-capable network the destination is the card's "To" address, committed with the proposal and bound at Review: the card and Review show it, so nothing is
+// explained here (owner request of 2026-12-23). A network whose Send only goes back to the owner's own wallet still says so.
 /** BUILD-FIX-UX-001: the slippage field's own validation message (shown under the field; the workflow is unchanged). Board 16: in percent, never bps. */
 function slippageMessage(cause: unknown) {
   const code = cause instanceof Error ? cause.message : '';
@@ -358,8 +358,8 @@ function CanonicalArtifactInspector({ selectedId, select, open = true }: Inspect
     {setup?.action === 'pool' && !setup.cryptoSelection && <UniswapLiquidityForm key={setup.id} nodeId={setup.id} reviewFormId={poolReviewFormId(setup.id)}/>}
     {(setup?.action === 'pool' && setup.cryptoSelection || node && cryptoSelections[node.nodeId]?.action === 'pool') && <CryptoPoolForm key={`${setup?.id ?? node!.nodeId}:${setup?.cryptoSelection?.network ?? cryptoSelections[node!.nodeId]?.network}`} nodeId={setup?.id ?? node!.nodeId}/>}
     {/* P0 workflow execution: a Send's amount and recipient apply directly from its card (Enter or leaving it); no Review/Apply proposal. */}
-    {node?.actionType === 'asset.transfer' && selection && <form id={supplyReviewFormId(node.nodeId)} onSubmit={event => { event.preventDefault(); setError(commitCanvasAmount(node.nodeId) ?? ''); }}><p>{tr(recipientPolicy(selection.network).kind === 'ADDRESS' ? SEND_RECIPIENT_NOTE : SELF_TRANSFER_NOTE)}</p>{error && <p role="alert">{tr(error)}</p>}</form>}
-    {setup?.action === 'transfer' && <p>{tr(setup.cryptoSelection && recipientPolicy(setup.cryptoSelection.network).kind === 'ADDRESS' ? SEND_RECIPIENT_NOTE : SELF_TRANSFER_NOTE)}</p>}
+    {node?.actionType === 'asset.transfer' && selection && <form id={supplyReviewFormId(node.nodeId)} onSubmit={event => { event.preventDefault(); setError(commitCanvasAmount(node.nodeId) ?? ''); }}>{recipientPolicy(selection.network).kind !== 'ADDRESS' && <p>{tr(SELF_TRANSFER_NOTE)}</p>}{error && <p role="alert">{tr(error)}</p>}</form>}
+    {setup?.action === 'transfer' && !(setup.cryptoSelection && recipientPolicy(setup.cryptoSelection.network).kind === 'ADDRESS') && <p>{tr(SELF_TRANSFER_NOTE)}</p>}
     {/* P0 workflow execution: every new card (Swap, Bridge, Supply, Borrow, Repay, Withdraw, Send) applies its amount directly (Enter, or Simulate). */}
     {setup && setup.action !== 'pool' && <form className="inspector-form" aria-label={tr(`Configure ${setupSummary(setup, context).action}`)} onSubmit={event => { event.preventDefault(); setError(commitCanvasAmount(setup.id) ?? ''); }}>
       <label htmlFor="configure-action-amount">{tr("Source amount (")}{tr(setup.cryptoSelection?.from ?? (setup.action === 'swap' ? inputSymbol(setup.direction ?? 'USDC_TO_WETH') : 'USDC'))})</label>

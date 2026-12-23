@@ -47,3 +47,53 @@ export function priceFromNumber(value: number): string | null {
 export const AMOUNT_SCALE = 18;
 /** Percentages carry 2 decimals ("5", "2.5", "12.75"). */
 export const PERCENT_SCALE = 2;
+
+// ── Signed decimals (BUILD-FLOFI-DEFI-INTELLIGENCE-001: a change, a rate or a net value can be negative) ───────────────────────────────────────
+const SIGNED = /^(-?)(0|[1-9][0-9]{0,29})(?:\.([0-9]{1,30}))?$/;
+type Signed = { readonly units: bigint; readonly scale: number };
+function signedOf(value: unknown): Signed | null {
+  const match = typeof value === 'string' ? SIGNED.exec(value) : null;
+  if (!match) return null;
+  const fraction = match[3] ?? '', units = BigInt(match[2]! + fraction);
+  return { units: match[1] ? -units : units, scale: fraction.length };
+}
+const align = (a: Signed, b: Signed) => {
+  const scale = Math.max(a.scale, b.scale);
+  return { scale, a: a.units * 10n ** BigInt(scale - a.scale), b: b.units * 10n ** BigInt(scale - b.scale) };
+};
+/** The one spelling of a signed decimal (no trailing zeros, no "-0"), or null when it is not a plain decimal. */
+export function canonicalDecimal(value: unknown): string | null {
+  const parsed = signedOf(value);
+  return parsed && formatScaled(parsed.units, parsed.scale);
+}
+/** How many fractional digits a signed decimal has once spelled canonically; null when it is not one. */
+export const fractionDigits = (value: unknown): number | null => { const text = canonicalDecimal(value); return text === null ? null : text.split('.')[1]?.length ?? 0; };
+/** −1, 0 or 1 for a < b, a = b, a > b, exactly; null when either is not a plain signed decimal. */
+export function compareDecimals(left: unknown, right: unknown): -1 | 0 | 1 | null {
+  const a = signedOf(left), b = signedOf(right);
+  if (!a || !b) return null;
+  const same = align(a, b);
+  return same.a < same.b ? -1 : same.a > same.b ? 1 : 0;
+}
+/** left − right, exactly; null when either is not a plain signed decimal. */
+export function subtractDecimals(left: unknown, right: unknown): string | null {
+  const a = signedOf(left), b = signedOf(right);
+  if (!a || !b) return null;
+  const same = align(a, b);
+  return formatScaled(same.a - same.b, same.scale);
+}
+/** A percentage threshold carries at most this many decimals. */
+export const PERCENT_THRESHOLD_SCALE = 4;
+const RATIO_SCALE = 8;
+/**
+ * (part / whole) × 100 for two signed decimals, `whole` positive; null otherwise. A division rarely ends, so the result is cut toward −∞ at 8 decimals and a
+ * ninth digit `1` marks that something was cut. Thresholds have at most PERCENT_THRESHOLD_SCALE decimals, so comparing this value with one always gives the
+ * same answer as the exact ratio: a fall of 4.9999999999% never reads as 5%.
+ */
+export function percentOf(part: unknown, whole: unknown): string | null {
+  const a = signedOf(part), b = signedOf(whole);
+  if (!a || !b || b.units <= 0n) return null;
+  const same = align(a, b), scaled = same.a * 100n * 10n ** BigInt(RATIO_SCALE);
+  const cut = scaled % same.b === 0n ? scaled / same.b : scaled / same.b - (scaled < 0n ? 1n : 0n);
+  return scaled % same.b === 0n ? formatScaled(cut, RATIO_SCALE) : formatScaled(cut * 10n + 1n, RATIO_SCALE + 1);
+}

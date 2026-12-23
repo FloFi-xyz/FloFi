@@ -144,6 +144,16 @@ describe('onchain identity and contracts', () => {
 });
 
 describe('CoinGecko onchain provider', () => {
+  it('asks again, past the shared cache, for a price the cache kept longer than a price may value anything', async () => {
+    const NOW = Date.parse('2026-12-23T12:00:00Z'), prices = (at: number) => json({ data: { id: 'x', type: 'simple_token_price', attributes: { token_prices: { [WOJAK]: '0.002' } } } }, 200, { date: new Date(at).toUTCString() });
+    // The Data Cache answers with what it kept (20 minutes old); CoinGecko itself answers with now.
+    const { calls } = upstream(), old = vi.fn(async (url: string, init: RequestInit) => { calls.push({ url, init }); return prices(init.cache === 'force-cache' ? NOW - 20 * 60_000 : NOW); });
+    expect(await provider(old, { now: () => NOW }).onchain.tokenPrices({ chain: SOLANA_MAINNET_CHAIN, addresses: [WOJAK] })).toMatchObject({ kind: 'OK', stale: false, retrievedAt: new Date(NOW).toISOString() });
+    expect(calls.map(call => call.init.cache)).toEqual(['force-cache', 'no-store']);
+    // One the cache kept for a minute or two is used as it is, and a second request that fails leaves the old answer as old as it says.
+    calls.length = 0; const kept = vi.fn(async (url: string, init: RequestInit) => { calls.push({ url, init }); return prices(NOW - 2 * 60_000); }); await provider(kept, { now: () => NOW }).onchain.tokenPrices({ chain: SOLANA_MAINNET_CHAIN, addresses: [WOJAK] }); expect(calls).toHaveLength(1);
+    const down = vi.fn(async (_url: string, init: RequestInit) => init.cache === 'force-cache' ? prices(NOW - 20 * 60_000) : json({}, 401)); expect(await provider(down, { now: () => NOW }).onchain.tokenPrices({ chain: SOLANA_MAINNET_CHAIN, addresses: [WOJAK] })).toMatchObject({ kind: 'OK', retrievedAt: new Date(NOW - 20 * 60_000).toISOString() });
+  });
   it('reads the three endpoints on the configured plan\'s host with the key only as its header, through the shared cache', async () => {
     const { fetcher, calls } = upstream(), { onchain } = provider(fetcher);
     const [trending, market, info] = await Promise.all([onchain.trendingPools({ chain: SOLANA_MAINNET_CHAIN }), onchain.tokenMarket(token), onchain.tokenMetadata(token)]);

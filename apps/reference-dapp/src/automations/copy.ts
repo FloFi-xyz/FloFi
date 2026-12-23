@@ -9,7 +9,8 @@ import { NETWORKS } from '../engine/strategy-engine';
 import type { StrategySpec } from '../engine/strategy-spec';
 import type { OccurrenceRecord, RuleRecord } from './store.ts';
 import { isPercentCondition } from './trigger.ts';
-import { swapAssetLabel, tokenLabel, usd as explainUsd } from './explain.ts';
+import { evidenceOf, conditionReport, expressionText, parseExpression } from './expression.ts';
+import { observedLines, swapAssetLabel, tokenLabel, usd as explainUsd } from './explain.ts';
 
 export type Language = 'EN' | 'PT';
 type Observed = { readonly asset?: string; readonly priceUsd?: string; readonly source?: string; readonly evidence?: string; readonly previousPriceUsd?: string | null;
@@ -54,6 +55,27 @@ const walletLine = (rule: RuleRecord, strategy: StrategySpec | null, pt: boolean
   return `${pt ? 'Carteira' : 'Wallet'}: ${rule.owner.namespace === 'solana' ? 'Solana' : 'EVM'} ${short}${network ? ` · ${pt ? 'Rede' : 'Network'}: ${network}` : ''}`;
 };
 export const notificationText = (language: Language, rule: RuleRecord, occurrence: OccurrenceRecord): string => notificationReply(language, rule, occurrence).text;
+/** At most this many read values in one message; the rest are in the app. */
+const NOTIFIED_VALUES = 6;
+/** The longest message of an expression rule. A chat cuts a longer one at its end (Telegram at 4,096 characters), which is where it says what is asked of the owner. */
+export const NOTIFICATION_MAX = 4_000;
+/**
+ * BUILD-FLOFI-DEFI-INTELLIGENCE-001: what an expression rule's notification says, from its own words and the occurrence's immutable evidence. A figure of the
+ * owner's wallet is never written into a chat: the line says it was read and that FloFi shows it. `room`: the characters the rest of the message leaves; read values
+ * give way first, then the end of the condition, and the message says that FloFi has the rest.
+ */
+function conditionLines(language: Language, rule: RuleRecord, occurrence: OccurrenceRecord, room: number): readonly string[] {
+  const pt = language === 'PT', expression = parseExpression(rule.definition.expression), evidence = evidenceOf(occurrence.observation);
+  if (!expression) return [];
+  const condition = `${pt ? 'Condição' : 'Condition'}: ${expressionText(expression, language, rule.timezone)}`, cut = pt ? '… (veja a condição inteira no FloFi)' : '… (see the whole condition in FloFi)';
+  if (condition.length > room) return [`${condition.slice(0, condition.lastIndexOf(' ', room - cut.length))}${cut}`];
+  const lines = (evidence ? observedLines(expression, conditionReport(evidence), language) : []).map(line => `• ${line}`), rest = (n: number) => pt ? `• e mais ${n} no FloFi` : `• and ${n} more in FloFi`;
+  const block = (shown: number) => [condition, ...lines.slice(0, shown), ...shown < lines.length ? [rest(lines.length - shown)] : []];
+  let shown = Math.min(lines.length, NOTIFIED_VALUES);
+  while (shown > 0 && block(shown).join('\n').length > room) shown--;
+  const fitted = block(shown);
+  return fitted.join('\n').length > room ? [condition] : fitted;
+}
 /** The notification and how it is set: its heading in bold and, in a daily watch, one monospaced line per price. */
 export function notificationReply(language: Language, rule: RuleRecord, occurrence: OccurrenceRecord): { readonly text: string;
   readonly format: { readonly title: string; readonly mono?: readonly string[] } } {
@@ -67,14 +89,16 @@ export function notificationReply(language: Language, rule: RuleRecord, occurren
     return { text: [title, ...assets, ...sources.length ? [`${pt ? 'Preços' : 'Prices'}: ${sources.join(' · ')}`] : []].join('\n'), format: { title, mono: assets } };
   }
   const title = pt ? `Automação do FloFi “${name}”` : `FloFi automation “${name}”`, lines = [title];
-  if (occurrence.kind === 'PRICE') {
+  // What the message ends with: the wallet, what is asked of its owner, and that nothing is authorized. It always fits.
+  const ending = [walletLine(rule, strategy, pt), act ? (pt ? `Preparar ${act}?` : `Prepare ${act}?`) : (pt ? 'Esta automação só avisa você.' : 'This automation only notifies you.'), ...act ? [footer] : []];
+  if (occurrence.kind === 'PRICE' && rule.definition.expression !== undefined) {
+    lines[0] += pt ? ': a sua condição foi atingida.' : ': your condition is met.';
+    lines.push(...conditionLines(language, rule, occurrence, NOTIFICATION_MAX - [lines[0]!, ...ending].join('\n').length - 1));
+  } else if (occurrence.kind === 'PRICE') {
     const o = (occurrence.observation ?? {}) as Observed;
     lines[0] += pt ? `: ${subject(o)} observado em ${usd(o.priceUsd ?? '0', pt)} (${provenance(o, pt)}) — a sua condição “${conditionText(rule, pt)}” foi atingida.`
       : `: ${subject(o)} observed at ${usd(o.priceUsd ?? '0', pt)} (${provenance(o, pt)}) — your condition “${conditionText(rule, pt)}” is met.`;
   } else lines[0] += pt ? ' chegou ao horário agendado.' : ' is due.';
-  lines.push(walletLine(rule, strategy, pt));
-  lines.push(act ? (pt ? `Preparar ${act}?` : `Prepare ${act}?`) : (pt ? 'Esta automação só avisa você.' : 'This automation only notifies you.'));
-  if (act) lines.push(footer);
-  return { text: lines.join('\n'), format: { title } };
+  return { text: [...lines, ...ending].join('\n'), format: { title } };
 }
 export const notificationLinkLabel = (language: Language) => language === 'PT' ? 'Abrir no FloFi' : 'Open in FloFi';

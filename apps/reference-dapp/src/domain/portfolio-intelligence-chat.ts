@@ -16,12 +16,13 @@
  * Pure: no network, wallet, clock or model. Copy is English with its Portuguese in `i18n/pt-portfolio-intelligence-chat.ts` (`translate`).
  */
 import { SOLANA_MAINNET_CHAIN as SOLANA, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
-import { NETWORKS, networkIdentity, networkOfCopilot } from './network-registry';
+import { NETWORKS, networkIdentity } from './network-registry';
 import { onchainNetwork } from './onchain-market';
 import { translate } from '../i18n/translate';
-import { markdownText, marketNetworksMentioned, pctText, shownInert, unavailableText, usdText, type MarketContext, type MarketTokenRef } from './market-intelligence-chat';
+import { markdownText, pctText, shownInert, unavailableText, usdText, type MarketContext, type MarketTokenRef } from './market-intelligence-chat';
 import { visualFence, visualLabel, type Visual, type VisualFigure } from './copilot-visuals';
-import { PORTFOLIO_HISTORY_ASSETS, PORTFOLIO_MAX_DAYS, signedCents, type PortfolioScope, type PortfolioAnalysis, type PortfolioAsset, type PortfolioPnl } from './portfolio-intelligence';
+import { PORTFOLIO_EVM_NETWORKS, PORTFOLIO_NETWORKS, portfolioIntent, type PortfolioAskKind, type PortfolioNetwork, type PortfolioScopeAsk, type PortfolioThread } from './portfolio-intent';
+import { PORTFOLIO_HISTORY_ASSETS, signedCents, type PortfolioScope, type PortfolioAnalysis, type PortfolioAsset, type PortfolioPnl } from './portfolio-intelligence';
 import { formatAllocationShare, formatObservedAt, formatTokenAmount, formatUsdValue, normalizeEvmAddress, shortAddress } from './wallet-portfolio';
 
 type Language = 'EN' | 'PT';
@@ -35,8 +36,11 @@ export type PortfolioView = { readonly kind: 'OK' | 'PARTIAL'; readonly analysis
 export type PortfolioFact = { readonly key: string; readonly owner: string; readonly days: number; readonly view?: PortfolioView; readonly unavailable?: string };
 export const portfolioKey = (owner: string, days: number, scope?: PortfolioScope): string =>
   scope ? JSON.stringify([owner, days, scope.chains, scope.solana]) : `${owner}|${days}`;
-/** What the conversation keeps of the last portfolio answer (with the list in `MarketContext.list`): whose wallet, which question, which period. */
-export type PortfolioContext = { readonly scope?: PortfolioScope; readonly owner: string; readonly ask: PortfolioAsk; readonly days: number };
+/**
+ * What the conversation keeps of the last portfolio answer (with the list in `MarketContext.list`): whose wallet, which question, which period. `key`: the holdings came from the
+ * portfolio snapshot, whose wallets are the connected ones and the account's: they are this conversation's only while that same set and account stand.
+ */
+export type PortfolioContext = { readonly scope?: PortfolioScope; readonly owner: string; readonly ask: PortfolioAsk; readonly days: number; readonly key?: string };
 export type PortfolioTurn =
   | { readonly kind: 'ANALYZE'; readonly chains?: readonly string[]; readonly ask: PortfolioAsk; readonly days: number }
   | { readonly kind: 'UNSUPPORTED'; readonly reason: 'NETWORK' | 'PERIOD' };
@@ -44,76 +48,43 @@ export type PortfolioTurn =
 export const PORTFOLIO_LISTED = 15;
 
 // ---------------------------------------------------------------------------------------------------------------- words
+// The words are read once, for the web chat and Telegram alike, in `domain/portfolio-intent.ts`. What follows only says which of its questions this analysis answers.
+export { periodWritten } from './portfolio-intent';
 const word = (source: string) => new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${source})(?![\p{L}\p{N}])`, 'iu');
-const MINE = word(String.raw`my\s+(?:[\p{L}]+\s+){0,4}(?:portfolio|wallet|holdings?|assets|tokens|coins|cryptos?|bag|investments?)|what\s+(?:do\s+)?i\s+(?:hold|own)|`
-  + String.raw`(?:minha|meu|meus|minhas)\s+(?:(?:solana\s+)?(?:carteira|portf[óo]lio)|ativos|tokens|moedas|criptos?|criptomoedas|investimentos|holdings?)|o\s+que\s+eu\s+tenho`);
-const ASKS: readonly (readonly [PortfolioAsk, RegExp])[] = [
-  ['PNL', word(String.raw`pnl|p\s*&\s*l|profits?|losses|lucros?|preju[íi]zos?|ganhos|perdas|(?:un)?realized|(?:n[ãa]o\s+)?realizad[oa]s?`)],
-  ['MOVERS', word(String.raw`increas(?:e|ed|ing)|went\s+up|go(?:ne)?\s+up|rose|risen|gain(?:ed|ers?)|pump(?:ed)?|decreas(?:e|ed|ing)|went\s+down|fell|fallen|dropp?ed|losers?|movers?|`
-    + String.raw`subi(?:u|ram|ndo)|valoriza(?:ram|ou|ndo)|ca[íi](?:u|ram|ndo)|desvaloriza(?:ram|ou|ndo)`)],
-  ['PERFORMANCE', word(String.raw`perform(?:ance|ed)?|returns?|desempenho|rendimento|rentabilidade|how\s+(?:did|has|have)|como\s+(?:foi|foram|se\s+sa[íi]ram?|est[áa]\s+indo)|evolu[çc][ãa]o`)],
-  ['ALLOCATION', word(String.raw`allocat\w*|represent\w*|most\s+of|majority|largest|biggest|concentrat\w*|breakdown|distribut\w*|composition|weights?|`
-    + String.raw`aloca\w*|representa\w*|maior(?:es)?\s+(?:parte|fatia|posi[çc][ãa]o|ativos?)|maiores|concentra\w*|distribui\w*|composi[çc][ãa]o|divis[ãa]o|peso`)],
-  ['VALUE', word(String.raw`worth|valu(?:e|ed|ation)|total|how\s+much|balance|quanto\s+(?:vale|valem|tenho|d[áa])|valor|vale|saldo`)],
-  ['OVERVIEW', word(String.raw`analy[sz](?:e|is)|overview|summary|summari[sz]e|review|look\s+at|check|show|analis(?:e|a|ar)|an[áa]lise|resumo|resum(?:a|ir)|vis[ãa]o\s+geral|mostr(?:e|a|ar)|veja|como\s+est[áa]|how(?:\s+is|\s+are|['’]s)\s+[^?.!]{0,40}?(?:doing|going|looking|performing)|what\s+(?:do\s+)?i\s+(?:hold|own)`)],
-];
-// Requests to act on funds keep their routing (CG-005 and FloFi's authoring), as in Market Intelligence.
-const EXECUTION = word(String.raw`swap|buy|sell|trade|bridge|send|transfer|supply|borrow|lend|stake|deposit|withdraw|repay|rebalance|compr(?:a|ar|e)|vend(?:a|er|e)|troc(?:a|ar|que)|`
-  + String.raw`envi(?:a|ar|e)|transfer(?:ir|e)|deposit(?:a|ar|e)|sac(?:a|ar|que)|aplic(?:a|ar|que)|invist(?:a|o)|investir|rebalance(?:ar|ie)`);
-// The wallet itself (connecting, switching, its address or keys) is not a portfolio question.
-const WALLET_ITSELF = word(String.raw`(?:dis)?connect\w*|(?:des)?conect\w*|link(?:ed)?|vincul\w*|switch|address|endere[çc]o|seed|private\s+key|chave|log(?:ged)?\s*in|login`);
 // Portuguese words of these questions that the chat's language reading does not list ("Analise minha carteira Solana").
-const PT_CUES = word(String.raw`minha|meu|meus|minhas|carteira|ativos|desempenho|analise|quanto|quais|qual|hoje|[úu]ltim[oa]s|dias|subiram|lucro|rendimento|deles|e\s+n[oa]s`);
-const EN_CUES = word(String.raw`my|the|what|which|how|of|over|today|and|did|is`);
+const PT_CUES = word(String.raw`minha|meu|meus|minhas|carteiras?|ativos|desempenho|analise|quanto|quais|qual|hoje|[úu]ltim[oa]s|dias|subiram|lucro|rendimento|deles|e\s+n[oa]s?|saldos?|tenho|posi[çc][õo]es|d[íi]vida|patrim[ôo]nio|moedas|mostra|mostre|lista|liste|devo|dispon[íi]vel|parado|sem\s+pre[çc]o`);
+const EN_CUES = word(String.raw`my|the|what|which|how|of|over|today|and|did|is|do|have|show|in|on`);
 /** Portuguese when these words say so and no English function word does; else null (the conversation's language stands). */
 export const portfolioRequestLanguage = (text: string): Language | null => PT_CUES.test(text) && !EN_CUES.test(text) ? 'PT' : null;
 const EVM_CHAINS = NETWORKS.filter(n => n.chain !== SOLANA && onchainNetwork(n.chain)).map(n => n.chain);
-const OTHER_NETWORK = word(String.raw`optimism|polygon|bsc|bnb\s+chain|avalanche|bitcoin|devnet|sepolia|testnet|sui|tron|zksync|linea|scroll`);
-// A follow-up about the portfolio FloFi just analyzed ("and over 30 days?", "quais deles subiram?"), never one naming a position or a mint.
-// It opens with "and" / "e" / "what about", or points back at the holdings ("which of them", "quais deles"); other short questions keep their routing.
-const FOLLOW = /^\s*(?:and|e|what\s+about|how\s+about|e\s+quanto)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])(?:them|those|deles|delas|desses|dessas|destes|destas)(?![\p{L}\p{N}])/iu;
-const POSITIONAL = word(String.raw`first|second|third|fourth|fifth|\d+(?:st|nd|rd|th)|primeir[oa]|segund[oa]|terceir[oa]|quart[oa]|quint[oa]|#\s*\d+|n[úu]mero\s+\d+|token\s+\d+`);
-const MINT = /(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/;
-const NUMBER_WORDS: Readonly<Record<string, number>> = { 'one': 1, 'um': 1, 'uma': 1, 'two': 2, 'dois': 2, 'duas': 2, 'three': 3, 'tr\u00eas': 3, 'tres': 3,
-  'five': 5, 'cinco': 5, 'seven': 7, 'sete': 7, 'ten': 10, 'dez': 10, 'fourteen': 14, 'quatorze': 14, 'catorze': 14, 'fifteen': 15, 'quinze': 15, 'thirty': 30, 'trinta': 30 };
-const numberOf = (written: string): number | null => /^\d+$/.test(written) ? Number(written) : NUMBER_WORDS[written.toLowerCase()] ?? null;
-/** The period the words name, in days (1 = the past 24 hours); 'TOO_LONG' past what FloFi reads; null when none is named. */
-export function periodWritten(text: string): number | 'TOO_LONG' | null {
-  let found: number | null = null;
-  for (const match of text.matchAll(/(?<![\p{L}\p{N}])(\d{1,4}|\p{L}+)\s*-?\s*(?:days?|dias?)(?![\p{L}])|(?<![\p{L}\p{N}])(\d{1,4})\s*d(?![\p{L}\p{N}])/giu)) {
-    found = numberOf((match[1] ?? match[2])!);
-    if (found !== null) break;
-  }
-  if (found === null) {
-    const weeks = /(?<![\p{L}\p{N}])(?:(\d{1,2}|\p{L}+)\s+)?(?:weeks?|semanas?)(?![\p{L}])/iu.exec(text);
-    if (weeks) found = (weeks[1] ? numberOf(weeks[1]) ?? 1 : 1) * 7;
-  }
-  found ??= word(String.raw`months?|m[êe]s(?:es)?`).test(text) ? 30
-    : word(String.raw`today|hoje|24\s*h(?:ours?|oras)?|past\s+day|last\s+day|[úu]ltimo\s+dia|daily|di[áa]ri[oa]`).test(text) ? 1 : null;
-  if (found === null) return word(String.raw`years?|anos?|quarters?|trimestres?|all[\s-]+time|desde\s+sempre|ytd`).test(text) ? 'TOO_LONG' : null;
-  return found < 1 ? null : found > PORTFOLIO_MAX_DAYS ? 'TOO_LONG' : found;
+const chainOf = (network: PortfolioNetwork) => networkIdentity(network)!.chain;
+/** The questions this analysis can answer: price moves, performance and PnL always; the others only where no snapshot is read (`CopilotEnvironment.portfolioReads`). */
+const ANALYSED: Readonly<Partial<Record<PortfolioAskKind, PortfolioAsk>>> = { TOTAL: 'VALUE', OVERVIEW: 'OVERVIEW', HOLDINGS: 'OVERVIEW', NETWORKS: 'OVERVIEW', WALLETS: 'OVERVIEW', ALLOCATION: 'ALLOCATION', MOVERS: 'MOVERS', PERFORMANCE: 'PERFORMANCE', PNL: 'PNL' };
+/** Asked about prices moving, not about what is held now: answered from this analysis on every surface that reads it. */
+export const analysedAsk = (ask: PortfolioAskKind): boolean => ask === 'MOVERS' || ask === 'PERFORMANCE' || ask === 'PNL';
+/** The analysis a question asks for, one it cannot serve (another network, a longer period), or null (a question only the snapshot answers). */
+export function analysisTurn(intent: PortfolioScopeAsk): PortfolioTurn | null {
+  const ask = ANALYSED[intent.ask];
+  if (!ask || !analysedAsk(intent.ask) && (intent.assets?.length || intent.protocols?.length || intent.unread?.kind === 'PROTOCOL')) return null;
+  if (intent.unread?.kind === 'NETWORK' || intent.networks?.includes('bitcoin')) return { kind: 'UNSUPPORTED', reason: 'NETWORK' };
+  if (intent.days === 'TOO_LONG') return { kind: 'UNSUPPORTED', reason: 'PERIOD' };
+  const chains = intent.networks?.length === PORTFOLIO_EVM_NETWORKS.length && !intent.networks.includes('solana') ? EVM_CHAINS : intent.networks?.map(chainOf);
+  return { kind: 'ANALYZE', ask, days: intent.days ?? (ask === 'PERFORMANCE' ? 7 : 1), ...chains?.length ? { chains } : {} };
 }
-
+/** What an earlier analysis was about, as a question may refer to it. */
+export function threadOfAnalysis(context: PortfolioContext | null | undefined): PortfolioThread | null {
+  if (!context) return null;
+  const networks = (context.scope?.chains ?? (normalizeEvmAddress(context.owner) ? [] : [SOLANA])).flatMap(chain => PORTFOLIO_NETWORKS.filter(key => chainOf(key) === chain));
+  const scope: PortfolioScopeAsk = { ask: context.ask === 'VALUE' ? 'TOTAL' : context.ask, ...networks.length ? { networks } : {}, ...analysedAsk(context.ask === 'VALUE' ? 'TOTAL' : context.ask) ? { days: context.days } : {} };
+  return { root: scope, last: scope };
+}
 /**
- * A portfolio question FloFi answers itself, one it cannot serve (another network, a longer period), or null (not about the user's own portfolio:
- * the message keeps its current routing). `context`: the conversation's last market context, whose `portfolio` makes "and over 30 days?" a follow-up.
+ * A portfolio question this analysis answers itself, one it cannot serve (another network, a longer period), or null (not about the user's own portfolio, or about more than it
+ * reads: the message keeps its routing). `context`: the conversation's last market context, whose `portfolio` makes "and over 30 days?" a follow-up.
  */
 export function portfolioLocalTurn(text: string, context: (MarketContext & { readonly portfolio?: PortfolioContext | null }) | null): PortfolioTurn | null {
-  // A lending protocol's positions keep their own answer ("what do I hold on Aave?").
-  if (EXECUTION.test(text) || WALLET_ITSELF.test(text) || /(?<![\p{L}])(?:aave|kamino|jup(?:iter)?\s+lend)(?![\p{L}])/iu.test(text)) return null;
-  const mine = MINE.test(text), previous = context?.portfolio ?? null, period = periodWritten(text);
-  const ask = ASKS.find(([, pattern]) => pattern.test(text))?.[0] ?? null;
-  const followUp = !mine && previous !== null && !POSITIONAL.test(text) && !MINT.test(text) && (ask !== null || period !== null) && FOLLOW.test(text);
-  if (!mine && !followUp) return null;
-  const chosen = ask ?? (followUp ? (period !== null && previous!.ask !== 'MOVERS' ? 'PERFORMANCE' : previous!.ask) : null);
-  if (!chosen) return null;
-  const names = marketNetworksMentioned(text).map(id => networkOfCopilot(id).chain);
-  if (OTHER_NETWORK.test(text) || names.some(chain => !onchainNetwork(chain))) return { kind: 'UNSUPPORTED', reason: 'NETWORK' };
-  if (period === 'TOO_LONG') return { kind: 'UNSUPPORTED', reason: 'PERIOD' };
-  const days = period ?? (chosen === 'PERFORMANCE' ? 7 : 1);
-  const chains = names.length ? names : word('evm').test(text) ? EVM_CHAINS
-    : followUp && !word('multichain|consolidated|consolidado|consolidada').test(text) ? previous?.scope?.chains ?? [SOLANA] : null;
-  return { kind: 'ANALYZE', ask: chosen, days, ...chains ? { chains } : {} };
+  const intent = portfolioIntent(text, threadOfAnalysis(context?.portfolio), true);
+  return intent && analysisTurn(intent);
 }
 
 // ---------------------------------------------------------------------------------------------------------------- answers
@@ -279,6 +250,9 @@ function footer(analysis: PortfolioAnalysis, language: Language): string[] {
   const lines = analysis.networks ? analysis.networks.filter(n => n.status === 'READ').map(n =>
     translate(language, '{0} on-chain balances read at {1}.', n.name, when(n.observedAt, language))) : [analysis.slot !== null ? translate(language, 'Balances: read on chain from Solana at {0} (slot {1}).', when(analysis.observedAt, language), String(analysis.slot))
     : translate(language, 'Balances: read on chain from Solana at {0}.', when(analysis.observedAt, language))];
+  // One price policy: the verified feed first, CoinGecko by exact address for what no feed covers. The sources are said in that order.
+  if (analysis.assets.some(asset => asset.valueSource === 'CHAINLINK')) lines.push(analysis.networks
+    ? translate(language, 'A verified Chainlink price is used first; CoinGecko\'s fills in the rest.') : translate(language, 'SOL, USDC and USDT are valued by this deployment\'s verified Chainlink feed; CoinGecko values the rest.'));
   if (analysis.prices.retrievedAt && analysis.assets.some(a => a.valueSource === 'COINGECKO')) lines.push(analysis.prices.stale
     ? translate(language, 'Prices: CoinGecko onchain reference prices (GeckoTerminal), retrieved {0} and served from FloFi\'s cache after a failed refresh; not executable quotes.', when(analysis.prices.retrievedAt, language))
     : translate(language, 'Prices: CoinGecko onchain reference prices (GeckoTerminal), retrieved {0}; not executable quotes.', when(analysis.prices.retrievedAt, language)));
@@ -286,8 +260,6 @@ function footer(analysis: PortfolioAnalysis, language: Language): string[] {
     lines.push(translate(language, 'Native ETH uses the CoinGecko Ether reference price.'));
   if (analysis.assets.some(asset => asset.tokenUnits))
     lines.push(translate(language, 'Stock token values use the on-chain token price and token count. Share amounts reflect the Robinhood multiplier.'));
-  if (analysis.assets.some(asset => asset.valueSource === 'CHAINLINK')) lines.push(analysis.networks
-    ? translate(language, 'Chainlink provides verified fallback prices where available.') : translate(language, 'Where CoinGecko stated no price, SOL, USDC or USDT is valued by this deployment\'s verified Chainlink feed.'));
   if (analysis.mocked) lines.push(translate(language, 'Test data: these balances or prices come from a loopback harness or a fixture, not from the public network.'));
   lines.push(translate(language, 'Read only: nothing was proposed, signed or sent. Information only: not a recommendation.'));
   return lines;
@@ -449,11 +421,11 @@ function performanceBlocks(view: PortfolioView, language: Language): string[] {
 function sourcesLine(analysis: PortfolioAnalysis, language: Language): string {
   const read = analysis.networks?.filter(n => n.status === 'READ').map(n => n.observedAt).filter((at): at is string => !!at).sort()[0] ?? analysis.observedAt;
   const parts = [translate(language, 'Balances read on chain: {0}.', when(read, language))];
+  if (analysis.assets.some(asset => asset.valueSource === 'CHAINLINK')) parts.push(translate(language, 'A verified Chainlink price is used first; CoinGecko\'s fills in the rest.'));
   if (analysis.prices.retrievedAt && analysis.assets.some(a => a.valueSource === 'COINGECKO')) parts.push(analysis.prices.stale
     ? translate(language, 'Prices: CoinGecko onchain reference, {0} (cached after a failed refresh); not executable quotes.', when(analysis.prices.retrievedAt, language))
     : translate(language, 'Prices: CoinGecko onchain reference, {0}; not executable quotes.', when(analysis.prices.retrievedAt, language)));
   if (analysis.assets.some(asset => asset.valueSource === 'COINGECKO_NATIVE')) parts.push(translate(language, 'Native ETH uses the CoinGecko Ether reference price.'));
-  if (analysis.assets.some(asset => asset.valueSource === 'CHAINLINK')) parts.push(translate(language, 'Chainlink provides verified fallback prices where available.'));
   if (analysis.assets.some(asset => asset.tokenUnits)) parts.push(translate(language, 'Stock token values use the on-chain token price and token count. Share amounts reflect the Robinhood multiplier.'));
   return parts.join(' ');
 }

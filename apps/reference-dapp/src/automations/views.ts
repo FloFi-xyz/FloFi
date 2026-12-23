@@ -17,6 +17,21 @@ export type ObservationView = { readonly asset: string; readonly priceUsd: strin
   /** CG-008: the token observed by mint, and CoinGecko's attribution (provider, its answer time is `observedAt`, the token's last trade). */
   readonly token?: MarketTokenView; readonly provider?: string; readonly lastTradeAt?: string | null }
   | { readonly asset: string; readonly code: string; readonly token?: MarketTokenView };
+/**
+ * BUILD-FLOFI-DEFI-INTELLIGENCE-001: what one evaluation of a condition expression read. `leaves` holds every comparison and time window in reading order. `value` is
+ * the exact figure in the metric's unit (`expression.ts` readingText formats it); a leaf with `private: true` is a figure of the owner's own wallet: for the owner's
+ * screen only, never for a notification, a tool result or any text a model may read (`publicReport`). A leaf that was read can still have a `code` and no `value`: the
+ * position has no debt, so its health factor has no limit (POSITION_NO_DEBT). Whether it is unknown is its `truth`, not its code.
+ */
+export type ConditionLeafView = { readonly id: string; readonly metric: import('./expression').Metric | null; readonly truth: import('./expression').Truth; readonly value: string | null; readonly code: string | null;
+  readonly observedAt: string | null; readonly source: string | null; readonly private: boolean };
+export type ConditionReportView = { readonly truth: import('./expression').Truth; readonly asOf: string; readonly leaves: readonly ConditionLeafView[];
+  /** Each "at every check for N minutes": since when it holds (null: it does not, or nobody knows). Only on the rule's own latest report. */
+  readonly sustained?: readonly { readonly id: string; readonly minutes: number; readonly since: string | null; readonly seen: string | null }[];
+  /** Recorded before the rule was last edited: its leaf ids may name other comparisons than the rule's expression has now. */ readonly earlier?: true };
+/** A condition read once before it is saved: nothing was created or changed. */
+export type ConditionPreviewView = { readonly expression: import('./expression').Expression | null; readonly text: Readonly<Record<'EN' | 'PT', string>> | null; readonly condition: RuleView['condition'];
+  readonly report: ConditionReportView | null; readonly action: ActionView; readonly checkEveryMinutes: number | null };
 export type RuleView = {
   /** Absent until the versioned edit migration has been applied. */
   readonly telegramEnabled?: boolean;
@@ -27,6 +42,10 @@ export type RuleView = {
   readonly schedule: { readonly frequency: 'DAILY' | 'WEEKLY'; readonly weekday: number | null; readonly time: string } | null;
   readonly condition: { readonly type: string; readonly asset: string; readonly threshold: string | null; readonly reference: string | null; readonly percent: string | null;
     readonly effectiveThreshold: string; readonly checkEveryMinutes: number; readonly token?: MarketTokenView } | null;
+  /** A condition expression (then `condition` is null). Null: the stored one belongs to a newer FloFi and is not evaluated here. Absent for every other rule. */
+  readonly expression?: import('./expression').Expression | null;
+  /** The whole expression in words, exact, in both languages. */ readonly expressionText?: Readonly<Record<'EN' | 'PT', string>>;
+  /** The latest evaluation of the expression; right after a creation or an edit, the first reading made then. */ readonly report?: ConditionReportView | null;
   readonly watch: { readonly assets: readonly string[]; readonly tokens?: readonly MarketTokenView[] } | null;
   readonly limits: { readonly maxAmountPerExecution: string | null; readonly maxAmountPerPeriod: { readonly amount: string; readonly period: string } | null;
     readonly maxOccurrencesPerPeriod: { readonly count: number; readonly period: string } | null; readonly cooldownMinutes: number; readonly maxSlippageBps: number | null };
@@ -48,6 +67,7 @@ export type OccurrenceView = {
   readonly occurrenceId: string; readonly ruleId: string; readonly ruleName: string; readonly kind: 'SCHEDULE' | 'PRICE' | 'WATCH';
   readonly state: 'PENDING_OWNER' | 'APPROVAL_CREATED' | 'COMPLETED' | 'DISMISSED' | 'EXPIRED' | 'DELEGATED'; readonly dueAt: string; readonly expiresAt: string;
   readonly action: ActionView; readonly observations: readonly ObservationView[]; readonly outcome: string | null; readonly decidedAt: string | null;
+  /** What made an expression rule's condition true (the immutable evidence of this occurrence). */ readonly report?: ConditionReportView;
   /** `runsComplete` false: a run read failed, so the listed runs may not be all of them (never "no runs"). */
   readonly approval: { readonly status: string; readonly runs: readonly RunView[]; readonly runsComplete: boolean;
     /** Older runs of the wallet were not examined: with no run listed, never "no run of this proposal". */
@@ -55,13 +75,15 @@ export type OccurrenceView = {
   readonly notifications: readonly { readonly channel: string; readonly status: string; readonly code: string | null }[];
 };
 export type HistoryEntryView = { readonly at: string; readonly outcome: string; readonly occurrenceId: string | null; readonly observation: ObservationView | null;
-  readonly detail: Readonly<Record<string, unknown>> | null };
+  readonly detail: Readonly<Record<string, unknown>> | null; /** The evidence of an expression rule's evaluation. */ readonly report?: ConditionReportView };
 export type RouteCapability = { readonly side?: 'BUY' | 'SELL'; readonly bitcoinSource?: string; readonly asset: TradedAssetView; readonly network: string; readonly networkLabel: string; readonly quote: string; readonly base: string;
   readonly executable: boolean; readonly reason: string | null; readonly fundsClass: 'TEST_FUNDS' | 'REAL_FUNDS' };
 export type CapabilityView = {
   readonly accountHeld?: boolean;
   readonly priceSource: 'off' | 'chainlink' | 'fixture'; readonly priceEvidence: 'PUBLIC_READ_ONLY' | 'MOCKED' | null; readonly observable: readonly ObservedAssetView[];
   readonly routes: readonly RouteCapability[]; readonly unavailable: readonly { readonly asset: TradedAssetView; readonly code: string }[];
+  /** The metrics a condition expression can use on this deployment; every other one is refused at creation (CONDITION_METRIC_UNAVAILABLE). */
+  readonly conditionMetrics?: readonly import('./expression').Metric[];
   /** The `observable` assets without a Chainlink feed here, read from CoinGecko. */
   readonly referencePrices?: readonly ObservedAssetView[];
   /** CG-008: whether Solana tokens by exact mint can be observed here (CoinGecko), how stale a price may be, and how often a rule may check. */

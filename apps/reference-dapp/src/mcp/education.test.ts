@@ -206,10 +206,15 @@ describe('list_automation_types: what automations are, never a way to create one
       description: 'Prepares a buy of a fixed amount every week or every day.' });
     expect((pt.output.kinds as { label: string; description: string }[])[0]).toEqual({ kind: 'SCHEDULED_DCA', label: 'Compra recorrente',
       description: 'Prepara uma compra de valor fixo toda semana ou todo dia.' });
+    // A condition is of one price or several parts, and may only notify.
+    expect((en.output.kinds as { kind: string; description: string }[])[1]).toMatchObject({ kind: 'PRICE_TRIGGER', description: 'Prepares a buy or a sell, or only tells you, when a price or several conditions you choose are met.' });
+    expect((pt.output.kinds as { kind: string; description: string }[])[1]!.description).toBe('Prepara uma compra ou uma venda, ou só avisa você, quando um preço ou várias condições que você escolher forem atingidos.');
     expect(en.output.faq).toEqual(AUTOMATION_FAQ_TOPICS.map(topic => ({ topic, answer: automationFaq(topic, 'EN') })));
     expect(pt.output.faq).toEqual(AUTOMATION_FAQ_TOPICS.map(topic => ({ topic, answer: automationFaq(topic, 'PT') })));
     expect(String(en.output.management)).toMatch(/only by its owner in the FloFi app.*cannot create, change, pause, resume, archive or approve/);
     expect(String(pt.output.management)).toMatch(/apenas pelo dono no app da FloFi/);
+    // C07: a condition is read here and written in FloFi; nothing here composes, creates or changes one.
+    expect(String(en.output.management)).toContain('A condition, whether one price or several parts joined by AND, OR and NOT, can be read here and is written in FloFi'); expect(String(pt.output.management)).toContain('pode ser lida aqui e é escrita no FloFi');
   });
 });
 

@@ -118,4 +118,14 @@ describe('CopilotAutomationManager', () => {
     expect(textOf(show('LIST', 'minhas automações', null))).toContain('Connect a wallet in the wallet selector to use automations.');
     expect(f.overview).toHaveBeenCalledTimes(1);
   });
+  it('BUILD-FLOFI-DEFI-INTELLIGENCE-001: lists and pauses a condition with several parts by its whole sentence, and never offers to reschedule it', async () => {
+    const root = { op: 'AND' as const, id: 'g', nodes: [{ op: 'IS' as const, id: 'a', metric: 'PRICE' as const, comparison: 'LT' as const, value: '3000', subject: { asset: 'ETH' as const } }, { op: 'IS' as const, id: 'b', metric: 'PRICE' as const, comparison: 'GT' as const, value: '90000', subject: { asset: 'BTC' as const } }] };
+    const saved = rule('x', 'ACTIVE', 5, { kind: 'PRICE_TRIGGER', schedule: null, condition: null, expression: { version: 1, checkEveryMinutes: 15, root } }), sentence = 'the ETH price is below $3,000 and the BTC price is above $90,000';
+    f.overview.mockResolvedValue({ ok: true, value: { rules: [saved] } }); f.change.mockResolvedValue({ ok: true, value: { ...saved, state: 'PAUSED' } });
+    show('LIST', 'list'); await flush(); expect(textOf(show('LIST', 'list'))).toContain(sentence);
+    show('PAUSE', 'pause'); await flush(); expect(textOf(show('PAUSE', 'pause'))).toContain(sentence); await button(show('PAUSE', 'pause'), 'Pause')!.props.onClick!(); await flush(); expect(f.change).toHaveBeenCalledWith(wallet, 'x', 3, 'PAUSE');
+    show('RESCHEDULE', 'Muda para segunda'); await flush(); expect(textOf(show('RESCHEDULE', 'Muda para segunda'))).toContain('None of your saved automations can take this change.'); expect(f.replace).not.toHaveBeenCalled();
+    // A condition this page does not know yet is said to be from a newer FloFi, never as half a sentence.
+    f.overview.mockResolvedValue({ ok: true, value: { rules: [{ ...saved, expression: { ...saved.expression, root: { ...root, op: 'XOR' } } }] } }); show('LIST', 'list again'); await flush(); const unknown = textOf(show('LIST', 'list again')); expect(unknown).toContain('This condition needs a newer version of FloFi.'); expect(unknown).not.toContain('undefined');
+  });
 });

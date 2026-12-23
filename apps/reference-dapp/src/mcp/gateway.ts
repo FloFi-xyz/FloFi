@@ -51,6 +51,8 @@ import { createRequestBudget, isDeadlineError, MCP_UPSTREAM_TIMEOUTS, withinBudg
 import { deploymentAutomationReader, type AutomationReadPort } from './automations.ts';
 import { deploymentPortfolioPort, type PortfolioReadPort } from './account.ts';
 import { deploymentMarketPort, type MarketReadPort } from './market.ts';
+import { deploymentYieldPort } from './yield.ts';
+import type { YieldReadPort } from '../domain/yield-market.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 export type GatewayLogger = { readonly info: (event: string, fields?: Readonly<Record<string, string | number | boolean | null>>) => void;
@@ -64,6 +66,8 @@ export type GatewayOptions = { readonly env?: Env; readonly runtime?: McpRuntime
   readonly portfolio?: PortfolioReadPort;
   /** Tests: the read-only CoinGecko market port of the CG-007 market tools (default: the deployment's Market Intelligence services). */
   readonly market?: MarketReadPort;
+  /** Tests: the read-only yield port of the yield tools (default: the deployment's yield service). */
+  readonly yields?: YieldReadPort;
   /** Tests: the native wallet signing service (default: the deployment's, where the `FLOFI_NATIVE_SIGNING` switch is on; null: not offered). */
   readonly native?: McpNativeSigning | null;
   readonly budgetMs?: number; readonly marginMs?: number };
@@ -303,7 +307,7 @@ async function serve(request: Request, options: GatewayOptions, budget: RequestB
   const scope = networkScope({ ...process.env, ...env });
   const automations = options.automations ?? deploymentAutomationReader(env, budget);
   const portfolio = options.portfolio ?? deploymentPortfolioPort(env);
-  const market = options.market ?? deploymentMarketPort();
+  const market = options.market ?? deploymentMarketPort(env), yields = options.yields ?? deploymentYieldPort(env);
   // BUILD-FLOFI-NATIVE-CHANNEL-SIGNING-001: the deployment's native signing service, loaded only when a panel tool asks for it.
   const native = options.native !== undefined ? options.native : active.kind === 'mcp-oauth' && state && oauth && nativeSigningSwitch(env)
     ? deploymentNativeSigning(env) : null;
@@ -320,7 +324,7 @@ async function serve(request: Request, options: GatewayOptions, budget: RequestB
   const claudeDomain = ui && oauth && active.kind === 'mcp-oauth' && active.clientId.startsWith('https://claude.ai/') && env.FLOFI_MCP_CLAUDE_UI_DOMAIN === 'enabled'
     ? claudeAppDomain(oauth.resource) : null;
   const report = (fields: Readonly<Record<string, string | number | boolean | null>>) => logger?.info('mcp.panel.diagnostic', { request_id: budget.requestId, principal: active.id, ...fields });
-  const handler = createMcpHandler(() => createFlofiMcpServer({ principal: active, runtime, policy, ui: ui ? { ...ui, claudeDomain } : ui, scope, budget, automations, portfolio, market,
+  const handler = createMcpHandler(() => createFlofiMcpServer({ principal: active, runtime, policy, ui: ui ? { ...ui, claudeDomain } : ui, scope, budget, automations, portfolio, market, yields,
     publicStudioIntegrations, native, report,
     ...simulationWallets ? { simulationWallets } : {}, ...accountWallets ? { accountWallets } : {}, ...bitcoinOriginWallet ? { bitcoinOriginWallet } : {},
     ...state ? { state } : {}, ...oauth ? { oauth } : {},

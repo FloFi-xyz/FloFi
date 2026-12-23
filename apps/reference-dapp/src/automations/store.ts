@@ -108,6 +108,8 @@ export interface AutomationStore {
   readonly listOccurrences: (owner: Owner, filter: { readonly ruleId?: string; readonly open?: boolean; readonly applied?: boolean; readonly limit: number }, now: Date) => Promise<readonly OccurrenceRecord[]>;
   readonly getOccurrence: (owner: Owner, occurrenceId: string, now: Date) => Promise<OccurrenceRecord | null>;
   readonly history: (owner: Owner, ruleId: string, limit: number) => Promise<readonly EvaluationRecord[]>;
+  /** When each of the owner's rules (or `ruleId` alone) last had more than its name or its notifications changed: evidence from before that is about another rule. */
+  readonly lastEdits: (owner: Owner, ruleId?: string) => Promise<ReadonlyMap<string, Date>>;
   readonly notifications: (owner: Owner, occurrenceIds: readonly string[]) => Promise<readonly NotificationRecord[]>;
   /** The owner ends an open occurrence: DISMISSED (or COMPLETED for a watch report the owner acted on). */
   /** Ends an open occurrence; with `expectedHandoffId`, only if its handoff is still that one (AUTOMATION_OCCURRENCE_CHANGED otherwise). */

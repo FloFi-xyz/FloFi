@@ -200,14 +200,18 @@ describe('connected EVM portfolios', () => {
       return cg.tokenPrices(input);
     } }, native: async () => ({ kind: 'FOUND', asset: { id: 'ethereum', slug: 'ethereum', usd: 3000, change24h: null,
       volume24hUsd: null, marketCapUsd: null, history: null } }) });
-    const result = await service.valueMissing(read, async () => true);
+    const unanswered = vi.fn(), result = await service.valueMissing(read, async () => true, unanswered);
     expect(result.holdings.map(h => h.valueUsd)).toEqual([null, null, '3.00', null, null]);
+    // Part of the wallet was valued and part was not answered: the caller is told, so it keeps no such result for anyone else.
+    expect(unanswered).toHaveBeenCalled();
     expect(result.pricedTotalUsd).toBe('3.00');
   });
   it('uses the exact Solana mint, keeps Chainlink SOL and leaves unquoted holdings unavailable', async () => {
     const read = await walletReader(undefined, HOLDINGS, chainlink({ SOL: '150' }))({ evm: null, solana: OWNER });
     const { service, fetcher } = intelligence({ env: PRO });
-    const result = await service.valueMissing(read, async cost => cost === 1);
+    const unanswered = vi.fn(), result = await service.valueMissing(read, async cost => cost === 1, unanswered);
+    // CoinGecko stating no price is an answer.
+    expect(unanswered).not.toHaveBeenCalled();
     expect(result.holdings.filter(h => h.symbol === 'USDC').map(h => h.valueUsd)).toEqual(['499.95', '25.00']);
     expect(result.holdings.find(h => h.native)?.price?.source).toBe('CHAINLINK');
     expect(result).toMatchObject({ priceSource: 'MIXED', pricedTotalUsd: '1288.41', unpricedCount: 1 });
@@ -228,7 +232,7 @@ describe('connected EVM portfolios', () => {
     const provider = createCoinGeckoOnchainProvider({ env: PRO, fetcher, now });
     const wallet = vi.fn(snapshot);
     const service = createPortfolioIntelligence({ wallet, provider, now, native: async () => ({ kind: 'FOUND',
-      asset: { id: 'ethereum', slug: 'ethereum', usd: 3000, change24h: 2, volume24hUsd: null, marketCapUsd: null, history: null } }) });
+      asset: { id: 'ethereum', slug: 'ethereum', usd: 3000, change24h: 2, volume24hUsd: null, marketCapUsd: null, history: null, updatedAt: '2026-12-10T11:59:00.000Z' } }) });
     const result = await service.analyze({ owner, scope: { chains }, days: 7 });
     expect(wallet).toHaveBeenCalledWith({ evm: owner, solana: null });
     if (!('analysis' in result)) throw new Error(result.code);
@@ -252,12 +256,24 @@ describe('connected EVM portfolios', () => {
     const fetcher = vi.fn(async (url: string) => url.includes('/token_price/')
       ? Response.json({ data: { attributes: { token_prices: { [token]: '5' } } } }) : Response.json({ data: { attributes: {} } }));
     const native = vi.fn(async () => ({ kind: 'FOUND' as const,
-      asset: { id: 'ethereum', slug: 'ethereum', usd: 3000, change24h: 2, volume24hUsd: null, marketCapUsd: null, history: null } }));
-    const service = createPortfolioIntelligence({ wallet: snapshot, provider: createCoinGeckoOnchainProvider({ env: PRO, fetcher, now }), now, native });
+      asset: { id: 'ethereum', slug: 'ethereum', usd: 3000, change24h: 2, volume24hUsd: null, marketCapUsd: null, history: null, updatedAt: '2026-12-10T11:59:00.000Z' } }));
+    // Ether on Base already has the verified feed's value (the Dashboard shows it), which no market budget decides.
+    const wallet = async () => { const read = await snapshot(); return { ...read, holdings: read.holdings.map(h => h.native
+      ? { ...h, price: { usd: '2999', source: 'CHAINLINK' as const, observedAt: read.observedAt }, valueUsd: '2999.00' } : h) }; };
+    const service = createPortfolioIntelligence({ wallet, provider: createCoinGeckoOnchainProvider({ env: PRO, fetcher, now }), now, native });
     // Base, Ethereum and Robinhood Chain are read (Arbitrum One is unavailable): a price batch and wallet PnL each, and Ether's coin price once
     // (its price and 24h chart, shared by every EVM network).
     const refused = vi.fn(async () => false);
-    expect(await service.analyze({ owner, scope: { chains }, days: 7 }, { admit: refused })).toEqual({ kind: 'UNAVAILABLE', code: 'MARKET_REQUEST_LIMITED' });
+    const limited = await service.analyze({ owner, scope: { chains }, days: 7 }, { admit: refused });
+    // BUILD-FLOFI-DEFI-INTELLIGENCE-001 (intentional change of this pin): a refused budget used to drop the whole analysis. The balances were read, so
+    // they stay (PARTIAL), with the feed's value and the reason for every other one; nothing upstream is asked and no PnL is invented.
+    if (!('analysis' in limited)) throw new Error(limited.code);
+    expect(limited.kind).toBe('PARTIAL');
+    expect(limited.analysis.assets.map(asset => [asset.native, asset.amount, asset.valueUsd, asset.valueSource, asset.unvalued, asset.unvaluedCode])).toEqual([
+      [true, '1000000000000000000', '2999.00', 'CHAINLINK', null, null], ...['1000000000000000000', '1000000000000000000', '2000000000000000000'].map(amount =>
+        [false, amount, null, null, 'PRICES_UNAVAILABLE', 'MARKET_REQUEST_LIMITED'])]);
+    expect(limited.analysis).toMatchObject({ valuation: { totalUsd: '2999.00', valued: 1, unvalued: 3, complete: false }, prices: { unavailable: 'MARKET_REQUEST_LIMITED' } });
+    expect(limited.analysis.networks!.find(n => n.chain === base)!.pnl).toEqual({ status: 'UNAVAILABLE', reason: 'MARKET_REQUEST_LIMITED' });
     expect(refused).toHaveBeenCalledExactlyOnceWith(8);
     expect(fetcher).not.toHaveBeenCalled();
     expect(native).not.toHaveBeenCalled();
@@ -277,14 +293,16 @@ describe('connected EVM portfolios', () => {
       ? Response.json({ data: { attributes: { token_prices: { [token]: '5' } } } }) : Response.json({ data: { attributes: {} } }));
     const native = vi.fn(async () => ({ kind: 'FOUND' as const, asset: { id: 'ethereum', slug: 'ethereum', usd: 3000, change24h: 2, volume24hUsd: null, marketCapUsd: null,
       history: null, updatedAt: '2026-12-10T11:30:00.000Z' } }));
-    // Native ETH held on Base and on Ethereum: one coin read, its 30-minute-old update time is the prices' oldest, and they are stale.
+    // Native ETH held on Base and on Ethereum: one coin read, its 30-minute-old update time is the prices' oldest, and they are stale. A stale price
+    // values nothing (BUILD-FLOFI-DEFI-INTELLIGENCE-001, intentional change of this pin: the Dashboard already refused it, so the two totals differed).
     const wallet = async () => { const read = await snapshot(); const base = read.holdings.find(h => h.native)!;
       return { ...read, holdings: [...read.holdings, { ...base, networkId: 'ethereum' as const, network: 'ethereum', chain: eth }] }; };
     const service = createPortfolioIntelligence({ wallet, provider: createCoinGeckoOnchainProvider({ env: PRO, fetcher, now }), now, native });
     const result = await service.analyze({ owner, scope: { chains } });
     if (!('analysis' in result)) throw new Error(result.code);
     expect(native).toHaveBeenCalledTimes(1);
-    expect(result.analysis.assets.filter(asset => asset.native).map(asset => [asset.chain, asset.valueSource])).toEqual([[base, 'COINGECKO_NATIVE'], [eth, 'COINGECKO_NATIVE']]);
+    expect(result.analysis.assets.filter(asset => asset.native).map(asset => [asset.chain, asset.valueUsd, asset.unvalued, asset.unvaluedCode]))
+      .toEqual([[base, null, 'PRICES_UNAVAILABLE', 'PRICE_STALE'], [eth, null, 'PRICES_UNAVAILABLE', 'PRICE_STALE']]);
     expect(result.analysis.prices).toMatchObject({ retrievedAt: '2026-12-10T11:30:00.000Z', stale: true });
   });
 

@@ -8,7 +8,7 @@ import type { SolanaAssetCatalog } from '../domain/solana-asset-catalog.ts';
 import type { PortfolioNetworkId } from '../domain/wallet-portfolio.ts';
 import type { Rpc } from './public-testnet-service.ts';
 import { CATALOG_NETWORKS, type CatalogNetworkId } from './catalog-networks.ts';
-import { CANONICAL_STABLECOINS, decodeAggregate3, encodeAggregate3, ETHEREUM_USDT, MULTICALL3, PORTFOLIO_CHUNK, PORTFOLIO_MAX_TOKENS, portfolioAccounts, readWalletPortfolio,
+import { CANONICAL_STABLECOINS, decodeAggregate3, encodeAggregate3, ETHEREUM_USDT, MULTICALL3, PORTFOLIO_CHUNK, PORTFOLIO_MAX_TOKENS, portfolioAccounts, portfolioGate, readWalletPortfolio,
   type PortfolioCache, type PortfolioMode, type WalletPortfolioSeams } from './wallet-portfolio.ts';
 
 // Everything here is a closed, in-process fake: no test reaches a public RPC, token list or price feed.
@@ -486,6 +486,98 @@ describe('wallet portfolio: input, enablement and cache', () => {
     expect(second).toBe(first);
     expect(log.filter(entry => entry.method === 'eth_chainId')).toHaveLength(1);
     expect([...cache.values()][0]!.ttlMs).toBe(30_000);
+  });
+});
+
+describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: one read per wallet, shared by whoever asks', () => {
+  const solo = { evm: OWNER, solana: null }, pair = { evm: OWNER, solana: SOL_OWNER }, reads = (log: { method: string }[]) => log.filter(entry => entry.method === 'eth_blockNumber').length;
+  it('a pair and a single read of the same wallet share its entry, and the same two reads give the same snapshot', async () => {
+    const log: { method: string; params: readonly unknown[] }[] = [], cache: PortfolioCache = new Map(), calls: string[] = [];
+    const options = seams({ modes: { base: 'live', solana: 'live' }, log, cache, chains: { base: base({ [USDC]: 5n }, 1n) }, solana: solanaRpc({ calls, lamports: 7 }) });
+    const both = await readWalletPortfolio(pair, {}, options), alone = await readWalletPortfolio(solo, {}, options);
+    expect(reads(log)).toBe(1);
+    expect([...cache.keys()]).toEqual([`evm:${OWNER}`, `solana:${SOL_OWNER}`]);
+    expect(both.accounts).toEqual([{ ecosystem: 'evm', address: OWNER }, { ecosystem: 'solana', address: SOL_OWNER }]);
+    expect(both.networks.map(network => network.id)).toEqual(['ethereum', 'base', 'arbitrum-one', 'robinhood', 'solana']);
+    expect(both.holdings.map(holding => holding.symbol)).toEqual(['ETH', 'USDC', 'SOL']);
+    expect(alone.holdings).toEqual(both.holdings.slice(0, 2));
+    // The same object again, so a valuation kept for the snapshot is kept.
+    expect(await readWalletPortfolio(pair, {}, options)).toBe(both);
+    expect(calls.filter(method => method === 'getGenesisHash')).toHaveLength(1);
+  });
+  it('joins a read in flight until it settles, however long it takes, and starts the freshness window then', async () => {
+    vi.useFakeTimers({ now: NOW });
+    try {
+      const log: { method: string; params: readonly unknown[] }[] = [], cache: PortfolioCache = new Map();
+      const options = seams({ modes: { base: 'live' }, log, cache, budgetMs: 12_000 }), chain = evmRpc(base({}, 1n), log);
+      // Nine seconds before the first answer: the old join window was five seconds from the start, so a third caller read everything again.
+      const slow: WalletPortfolioSeams = { ...options, evmRpc: () => async (method, params) => { if (method === 'eth_chainId') await new Promise(resolve => setTimeout(resolve, 9_000)); return chain(method, params); } };
+      const first = readWalletPortfolio(solo, {}, slow);
+      await vi.advanceTimersByTimeAsync(6_000);
+      const third = readWalletPortfolio(solo, {}, slow);
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(await third).toBe(await first);
+      expect(reads(log)).toBe(1);
+      await vi.advanceTimersByTimeAsync(28_000);
+      await readWalletPortfolio(solo, {}, options);
+      expect(reads(log)).toBe(1);
+      await vi.advanceTimersByTimeAsync(3_000);
+      await readWalletPortfolio(solo, {}, options);
+      expect(reads(log)).toBe(2);
+    } finally { vi.useRealTimers(); }
+  });
+  it('keeps only a whole answer for 30 s: a gap in the tokens, the network or a price is asked again after 5 s', async () => {
+    const window = async (options: Parameters<typeof seams>[0]) => { const cache: PortfolioCache = new Map(); await readWalletPortfolio(solo, {}, seams({ modes: { base: 'live' }, ...options, cache })); await Promise.resolve(); return [...cache.values()][0]!.ttlMs; };
+    const whole = { chains: { base: base({ [WETH]: 1n }, 1n) }, prices: prices({ ETH: '3000' }) };
+    expect(await window(whole)).toBe(30_000);
+    expect(await window({ ...whole, catalogs: { base: new Error('BASE_TOKEN_LIST_UNAVAILABLE') } })).toBe(5_000); // NATIVE_ONLY
+    expect(await window({ ...whole, chains: { base: base({ [WETH]: 'revert' }, 1n) } })).toBe(5_000); // PARTIAL
+    expect(await window({ ...whole, prices: prices({}) })).toBe(5_000); // the feed did not answer
+    expect(await window({ ...whole, chains: { base: base({}, 1n, { failOn: 'eth_blockNumber' }) } })).toBe(5_000);
+    // A deployment without that feed, or a catalog past the per-read cap, answers the same however often it is asked.
+    expect(await window({ ...whole, prices: prices({}, 'chainlink', ['SOL']) })).toBe(30_000);
+    const large = Array.from({ length: PORTFOLIO_MAX_TOKENS + 1 }, (_, i) => asset('base', `T${i}`, address(0x5000 + i), 18));
+    expect(await window({ ...whole, catalogs: { base: catalog('base', large) } })).toBe(30_000);
+  });
+  it('a settled operation drops both of a pair\'s wallets, and a read that began before it cannot come back', async () => {
+    const cache: PortfolioCache = new Map(), gate = Promise.withResolvers<void>(), before = seams({ modes: { base: 'live' }, cache, chains: { base: base({ [USDC]: 100n }) } }), chain = evmRpc(base({ [USDC]: 100n }));
+    const stale = readWalletPortfolio(solo, {}, { ...before, evmRpc: () => async (method, params) => { if (method === 'eth_call') await gate.promise; return chain(method, params); } });
+    const fresh = await readWalletPortfolio(pair, {}, { ...seams({ modes: { base: 'live' }, cache, chains: { base: base({ [USDC]: 0n }) } }), settled: true });
+    gate.resolve();
+    expect((await stale).holdings.some(holding => holding.address === USDC)).toBe(true);
+    expect((await readWalletPortfolio(solo, {}, before)).holdings).toEqual([]);
+    expect(await readWalletPortfolio(pair, {}, before)).toBe(fresh);
+  });
+  it('stops the calls of a network that ran out of time, and none of another\'s', async () => {
+    const signals: Record<string, AbortSignal[]> = { base: [], ethereum: [] };
+    const options = seams({ modes: { base: 'live', ethereum: 'live' }, budgetMs: 40 }), chain = evmRpc({ chainId: 1, native: 1n, balances: {} });
+    const portfolio = await readWalletPortfolio(solo, {}, { ...options, evmRpc: id => async (method, params, context) => {
+      signals[id]!.push(context!.signal!);
+      if (id === 'base') return new Promise(() => undefined);
+      expect(context!.signal!.aborted).toBe(false);
+      return chain(method, params);
+    } });
+    expect(portfolio.networks.find(network => network.id === 'base')).toMatchObject({ status: 'UNAVAILABLE', code: 'PORTFOLIO_READ_TIMEOUT' });
+    expect(portfolio.networks.find(network => network.id === 'ethereum')).toMatchObject({ status: 'READ' });
+    // The call left behind carries an aborted signal: a paced client drops it when its turn comes, instead of sending it.
+    expect(signals.base).toHaveLength(1);
+    expect(signals.base![0]!.aborted).toBe(true);
+  });
+  it('a gate that could not answer is an outage; only a deployment that says no is NOT_ENABLED', async () => {
+    const outage = await readWalletPortfolio(solo, {}, { ...seams({}), mode: async id => { if (id === 'base') throw new Error('CLOUD_API_UNAVAILABLE'); return 'off'; } });
+    expect(outage.networks.map(network => [network.id, network.status, network.code])).toEqual([['ethereum', 'NOT_ENABLED', 'NETWORK_NOT_ENABLED'], ['base', 'UNAVAILABLE', 'PORTFOLIO_NETWORK_GATE_UNAVAILABLE'],
+      ['arbitrum-one', 'NOT_ENABLED', 'NETWORK_NOT_ENABLED'], ['robinhood', 'NOT_ENABLED', 'NETWORK_NOT_ENABLED']]);
+    // Through the deployment's own gate: the API is down, says off, says live, or the runtime was never configured.
+    const remote = { API_BASE_URL: 'http://127.0.0.1:9' }, answer = (body: unknown, status = 200) => vi.fn(async () => Response.json(body, { status }));
+    try {
+      vi.stubGlobal('fetch', answer({ ok: false, code: 'SERVICE_BROKEN' }, 500));
+      await expect(portfolioGate('base', remote)).rejects.toThrow('PORTFOLIO_NETWORK_GATE_UNAVAILABLE');
+      vi.stubGlobal('fetch', answer({ ok: true, value: 'off' }));
+      expect(await portfolioGate('base', remote)).toBe('off');
+      vi.stubGlobal('fetch', answer({ ok: true, value: 'live' }));
+      expect(await portfolioGate('base', remote)).toBe('live');
+      expect(await portfolioGate('base', { FLOFI_DEPLOYMENT: 'hosted' })).toBe('off');
+    } finally { vi.unstubAllGlobals(); }
   });
 });
 

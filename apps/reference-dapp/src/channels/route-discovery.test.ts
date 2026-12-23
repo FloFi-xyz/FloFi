@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from '../domain/intelligence/intelligence.test-harness';
 import { decideTurn, freshState, parseState } from './core/conversation.ts';
 import { strategyOfCommand } from './core/strategy.ts';
+import { readAutomationHandoff } from '../domain/automation-link';
 import { marketReader } from '../state/copilot-market-reads.ts';
 import { setActiveNetworkScope } from '../domain/network-scope';
 import type { MarketDiscoveryView, MarketResearchView } from '../domain/market-intelligence-chat';
@@ -85,7 +86,8 @@ describe('Issue #149: Channel Core route discovery gate', () => {
     for (const file of ['http.ts', 'dispatch-http.ts']) {
       const source = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8');
       // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Telegram turns pass the read-only lending comparison port (`channels/lending.ts`) through the same gate.
-      expect(source, file).toMatch(/toolkit: channelRouteToolkit\(env(?:, [^)]*\{ lendingMarkets: channelLendingMarkets\(env\) \} : \{\})?\)/);
+      // BUILD-FLOFI-DEFI-INTELLIGENCE-001: and the read-only yield tools (`channels/yields.ts`), Telegram only as well.
+      expect(source, file).toMatch(/toolkit: channelRouteToolkit\(env, (?:route === 'telegram'|channel === 'TELEGRAM') \? \{ lendingMarkets: channelLendingMarkets\(env\), \.\.\.yieldTools \? \{ market: yieldTools \} : \{\} \} : \{\}\)/);
       expect(source, file).not.toMatch(/channelCopilotToolkit\(/);
     }
   });
@@ -163,7 +165,8 @@ describe('Telegram public Market Intelligence', () => {
   });
   it('never infers a portfolio owner from the chat or reads their wallet', async () => {
     const c = telegram(), result = await c.say('Analyze my portfolio on Base');
-    expect(result.body).toMatch(/connect.*wallet/i);
+    // BUILD-FLOFI-DEFI-INTELLIGENCE-001 (intentional): a chat has no wallet to connect; without a portfolio grant on this deployment it says where the portfolio is.
+    expect(result.body).toContain('This chat cannot read your portfolio.');
     expect(result.replies.at(-1)?.link?.url).toBe('/app/dashboard');
     expect(c.read).not.toHaveBeenCalled();
     expect(c.interpret).not.toHaveBeenCalled();
@@ -175,7 +178,8 @@ describe('Telegram public Market Intelligence', () => {
     const alert = await c.say('Notify me when this Base token reaches $0.50');
     expect(alert).toMatchObject({ command: null, action: 'REPLY', outcome: 'COPILOT_AUTOMATION_PROPOSAL' });
     expect(alert.state.copilot).toMatchObject({ automation: { created: false, input: { condition: { token: { network: 'base', mint: address } } } } });
-    expect(alert.replies.at(-1)?.link?.url).toBe('/app/automations');
+    // C07: the link opens the Automations form filled in with exactly this alert; it creates nothing.
+    expect(readAutomationHandoff(alert.replies.at(-1)!.link!.url.slice('/app/automations'.length))).toMatchObject({ complete: true, input: { kind: 'PRICE_TRIGGER', action: null, condition: { type: 'PRICE_BELOW', threshold: '0.50', token: { network: 'base', mint: address } } } });
     expect((await c.say('cancel')).state.copilot).toBeNull();
     expect(c.interpret).not.toHaveBeenCalled();
   });

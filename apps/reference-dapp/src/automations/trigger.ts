@@ -21,9 +21,11 @@
  * The caller may also consume a crossing without a proposal for its own reasons (a limit), exactly like COOLDOWN.
  */
 import { divCeil, divFloor, parseScaled, PERCENT_SCALE, PRICE_SCALE, TOKEN_PRICE_SCALE } from './decimal.ts';
+import type { SustainState } from './expression.ts';
 
 export const OBSERVED_ASSETS = ['ETH', 'BTC', 'SOL'] as const;
 export type ObservedAsset = (typeof OBSERVED_ASSETS)[number];
+export const isObservedAsset = (value: unknown): value is ObservedAsset => (OBSERVED_ASSETS as readonly unknown[]).includes(value);
 export type ConditionType = 'PRICE_BELOW' | 'PRICE_ABOVE' | 'PERCENT_DROP' | 'PERCENT_RISE';
 /**
  * CG-008: a token named by its exact network and address (Market Intelligence: discovery, research, a portfolio holding), observed through CoinGecko's
@@ -35,6 +37,8 @@ export const MARKET_NETWORKS = ['solana', 'base', 'ethereum', 'arbitrum-one', 'r
 export type MarketToken = { readonly network: (typeof MARKET_NETWORKS)[number]; readonly mint: string; readonly decimals: number; readonly symbol: string | null };
 /** Preserve the original watch history keys for Solana. EVM addresses are only unique within one network. */
 export const marketTokenKey = (token: MarketToken) => token.network === 'solana' ? token.mint : `${token.network}:${token.mint.toLowerCase()}`;
+/** CG-008: a token by exact network and address, as a person reads it: its display symbol and its address, shortened (the full one is in the rule). */
+export const tokenLabel = (token: { readonly network?: string; readonly mint: string; readonly symbol: string | null }) => `${token.symbol ?? 'Token'} (${token.mint.slice(0, 4)}…${token.mint.slice(-4)})${token.network && token.network !== 'solana' ? ' · ' + token.network : ''}`;
 /** What a condition observes: an asset of the deployment's price source, or an exact token (`asset` 'TOKEN'). */
 export type ConditionSubject = { readonly asset: ObservedAsset; readonly token?: never } | { readonly asset: 'TOKEN'; readonly token: MarketToken };
 export type AbsoluteCondition = ConditionSubject & { readonly type: 'PRICE_BELOW' | 'PRICE_ABOVE'; readonly threshold: string };
@@ -43,7 +47,9 @@ export type PercentCondition = ConditionSubject & { readonly type: 'PERCENT_DROP
 export const conditionScale = (condition: ConditionSubject): number => condition.asset === 'TOKEN' ? TOKEN_PRICE_SCALE : PRICE_SCALE;
 export type PriceCondition = AbsoluteCondition | PercentCondition;
 export const isPercentCondition = (c: PriceCondition): c is PercentCondition => c.type === 'PERCENT_DROP' || c.type === 'PERCENT_RISE';
-export type TriggerState = { readonly armed: boolean | null; readonly epoch: number; readonly cooldownUntil: string | null; readonly lastTriggeredAt: string | null };
+export type TriggerState = { readonly armed: boolean | null; readonly epoch: number; readonly cooldownUntil: string | null; readonly lastTriggeredAt: string | null;
+  /** The sustained clocks of an expression rule (`expression.ts`), stamped with the rule version they were counted under. Absent for every other rule. */
+  readonly clocks?: SustainState };
 export const INITIAL_TRIGGER_STATE: TriggerState = Object.freeze({ armed: null, epoch: 0, cooldownUntil: null, lastTriggeredAt: null });
 
 /** A price observation as the comparison needs it: the price at PRICE_SCALE and when the source says it was true. */
@@ -85,13 +91,12 @@ export function conditionMet(condition: PriceCondition, price: bigint): boolean 
 }
 
 /**
- * One evaluation of a price rule. `fresh` is false for an observation older than the source's maximum age (or absent): nothing
- * changes. `cooldownMs` starts at each trigger.
+ * One evaluation of a rule whose condition currently reads `met`: the edge semantics above, whatever the condition is (a price, or an expression of
+ * `expression.ts`). `met` null is an unknown condition: nothing changes, so it can neither fire, rearm nor use up a crossing. `cooldownMs` starts at
+ * each trigger.
  */
-export function stepTrigger(condition: PriceCondition, state: TriggerState, point: PricePoint | null, fresh: boolean, now: number, cooldownMs: number): TriggerStep {
-  const price = point ? parseScaled(point.priceUsd, conditionScale(condition)) : null;
-  if (!point || !fresh || price === null || price <= 0n) return { outcome: 'OBSERVATION_STALE', state, triggerKey: null, met: null };
-  const met = conditionMet(condition, price);
+export function stepMet(met: boolean | null, state: TriggerState, now: number, cooldownMs: number): TriggerStep {
+  if (met === null) return { outcome: 'OBSERVATION_STALE', state, triggerKey: null, met: null };
   if (state.armed === null) return { outcome: met ? 'CONDITION_ALREADY_MET' : 'ARMED', met, triggerKey: null,
     state: { ...state, armed: !met, epoch: met ? state.epoch : state.epoch + 1 } };
   if (state.armed && met) {
@@ -102,6 +107,11 @@ export function stepTrigger(condition: PriceCondition, state: TriggerState, poin
   if (state.armed) return { outcome: 'CONDITION_NOT_MET', met, triggerKey: null, state };
   if (!met) return { outcome: 'REARMED', met, triggerKey: null, state: { ...state, armed: true, epoch: state.epoch + 1 } };
   return { outcome: 'CONDITION_STILL_MET', met, triggerKey: null, state };
+}
+/** One evaluation of a price rule. `fresh` is false for an observation older than the source's maximum age (or absent): nothing changes. */
+export function stepTrigger(condition: PriceCondition, state: TriggerState, point: PricePoint | null, fresh: boolean, now: number, cooldownMs: number): TriggerStep {
+  const price = point ? parseScaled(point.priceUsd, conditionScale(condition)) : null;
+  return stepMet(!point || !fresh || price === null || price <= 0n ? null : conditionMet(condition, price), state, now, cooldownMs);
 }
 /** A crossing consumed without a proposal (a limit refused it): disarmed like a trigger, no cooldown, no occurrence. */
 export const consumeCrossing = (state: TriggerState): TriggerState => ({ ...state, armed: false });

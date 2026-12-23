@@ -54,7 +54,18 @@ export type CopilotAgentRequest = { readonly version: typeof COPILOT_AGENT_VERSI
 export type CopilotAgentResult =
   | { readonly ok: true; readonly text: string; readonly intent: unknown | null; readonly lifecycle: CopilotAgentLifecycle | null;
     /** The reply was cut at the output limit; what was written is shown and said to be partial. */ readonly truncated?: boolean;
-    readonly telegramRead?: 'balances' | 'positions' | 'portfolio';
+    /**
+     * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A04): the model asked FloFi to show the person their portfolio (its tool `show_portfolio_report`): the closed fields of the question, never a
+     * figure. The surface reads the portfolio and FloFi writes the report; the model's part of the turn is over and it receives nothing.
+     */
+    readonly portfolio?: import('./portfolio-intent').PortfolioScopeAsk;
+    /** B04: the model asked FloFi to show what the person's own assets could earn (`show_portfolio_yield`), in closed fields. As for the portfolio: FloFi reads and answers, and the model receives nothing. */
+    readonly earning?: import('./yield-chat').YieldScope;
+    /**
+     * B03: the markets a yield tool returned in this turn, as FloFi writes them for the person (`text`, from the tool's own result) and as the conversation remembers them (`context`, ids alone).
+     * The model wrote none of it, and only the ids are kept where a model may read them.
+     */
+    readonly yields?: { readonly text: string; readonly context: import('./yield-chat').YieldContext };
     readonly contextKey?: string;
     /** The read-only tools this turn ran (names only): a market list the model showed replaces nothing FloFi stored. */
     readonly tools?: readonly string[];

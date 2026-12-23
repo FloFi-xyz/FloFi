@@ -14,13 +14,13 @@ import { JUPITER_LEND_MAINNET, KAMINO_LEND_MAINNET, KAMINO_MAIN_MARKET, type Jup
 import { solanaLendingFullRepayCeiling, type JupiterEarnPositionView, type JupiterVaultPositionView, type KaminoObligationView, type SolanaLendingDiscoveredPosition,
   type SolanaLendingMarketsRead, type SolanaLendingMarketView } from '@defi-workflow-engine/reference-compiler';
 import type { SolanaLendingProtocol } from '@defi-workflow-engine/workflow-contracts';
-import type { DefiPosition, PositionAsset, PositionScan, PositionScanNotice } from '../domain/defi-positions';
+import type { DefiPosition, PositionAsset, PositionScan, PositionScanNotice } from '../domain/defi-positions.ts';
 import { lendingPositionKey, type LendingPositionAmount, type LendingPositionIdentifier, type LendingPositionReadOnly, type LendingPositionValue,
-  type LendingPositionView } from '../domain/solana-lending-positions';
-import { forgetWalletPositions } from './defi-positions-cache';
-import { isHostedDeployment } from './deployment';
-import { SOLANA_LENDING_DEPLOYMENT } from './solana-lending-deployment';
-import { forgetSolanaLendingReadsAfter, solanaLendingMarketsRead, solanaLendingPositionsRead, type SolanaLendingPositionsDiscovery } from './solana-lending-reads';
+  type LendingPositionView } from '../domain/solana-lending-positions.ts';
+import { forgetWalletPositions } from './defi-positions-cache.ts';
+import { isHostedDeployment } from './deployment.ts';
+import { SOLANA_LENDING_DEPLOYMENT } from './solana-lending-deployment.ts';
+import { forgetSolanaLendingReadsAfter, solanaLendingMarketsRead, solanaLendingPositionsRead, type SolanaLendingPositionsDiscovery } from './solana-lending-reads.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 export const SOLANA_LENDING_POSITION_PROTOCOLS: readonly SolanaLendingProtocol[] = Object.freeze(['kamino-lend', 'jupiter-lend']);
@@ -136,7 +136,19 @@ export function solanaLendingPositionView(found: SolanaLendingDiscoveredPosition
   } catch { /* malformed: reported below */ }
   return null;
 }
-const asset = (entry: LendingPositionAmount): Omit<PositionAsset, 'valuation'> => ({ address: entry.mint, symbol: entry.symbol, decimals: entry.decimals, units: entry.units });
+/**
+ * The protocol's own USD price of one whole token, from the value it gives this exact amount (Kamino; 18 decimals, rounded down), so the portfolio
+ * snapshot can value an asset no feed and no market source prices. Jupiter Lend states no USD value: nothing is derived for it.
+ */
+function oraclePrice(entry: LendingPositionAmount): { readonly oraclePriceUsd?: string } {
+  if (entry.valueUsd === null || !USD.test(entry.valueUsd) || entry.units === null || BigInt(entry.units) <= 0n) return {};
+  const scaled = microUsd(entry.valueUsd) * 10n ** BigInt(entry.decimals + 12) / BigInt(entry.units);
+  if (scaled <= 0n) return {};
+  const fraction = (scaled % 10n ** 18n).toString().padStart(18, '0').replace(/0+$/, '');
+  return { oraclePriceUsd: `${scaled / 10n ** 18n}${fraction ? `.${fraction}` : ''}` };
+}
+const asset = (entry: LendingPositionAmount): Omit<PositionAsset, 'valuation'> =>
+  ({ address: entry.mint, symbol: entry.symbol, decimals: entry.decimals, units: entry.units, ...oraclePrice(entry) });
 /**
  * A position's rows: what it supplies (collateral, except an Earn deposit) and what it owes, each carrying the same view. Unvalued here: the
  * Dashboard attaches a fresh live Chainlink valuation to PUBLIC_MAINNET scans only (SOL, USDC, USDT), apart from the protocol's oracle values.

@@ -18,10 +18,20 @@ import { positionValuation, rangeDisplay, compactDecimal } from '../../domain/li
 import { aaveMarketLink, lendingPositionLink, liquidityPositionLink, type ProtocolLink } from '../../domain/protocol-links';
 import styles from './defi-positions.module.css';
 
+/**
+ * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A07): the server scans two wallets at a time, and the same page's portfolio snapshot scans the person's wallets too (it is bounded to
+ * 20 s). So "busy" is waited for, in few and growing steps, and only then said to be unavailable.
+ */
+const BUSY_WAITS_MS: readonly number[] = [1_000, 2_000, 3_000, 4_000, 5_000, 6_000];
+const pause = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
+  const stop = () => { clearTimeout(timer); reject(new DOMException('Aborted', 'AbortError')); }, timer = setTimeout(() => { signal.removeEventListener('abort', stop); resolve(); }, ms);
+  if (signal.aborted) stop(); else signal.addEventListener('abort', stop, { once: true });
+});
 /** The position read (the wallet directory, or one wallet's scans). Exported for APPV2's Portfolio, which asks the same question the same way. */
 export async function read<T>(signal: AbortSignal, wallet?: PositionWallet): Promise<T> {
-  const response = await fetch('/api/dashboard/positions', { cache: 'no-store', credentials: 'same-origin', signal,
-    ...wallet && { headers: { 'x-flofi-account': wallet.address } } });
+  const ask = () => fetch('/api/dashboard/positions', { cache: 'no-store', credentials: 'same-origin', signal, ...wallet && { headers: { 'x-flofi-account': wallet.address } } });
+  let response = await ask();
+  for (const wait of BUSY_WAITS_MS) { if (response.status !== 429) break; await pause(wait, signal); response = await ask(); }
   const body = await response.json() as { readonly ok: boolean; readonly value: T };
   if (!response.ok || !body.ok) throw new Error('POSITION_SCAN_UNAVAILABLE');
   return body.value;

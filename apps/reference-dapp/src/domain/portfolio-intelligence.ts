@@ -4,13 +4,14 @@
  *
  * - Balances and identity come only from FloFi's own wallet read (`server/wallet-portfolio.ts`, the Dashboard's read): native ETH, ERC-20s, native SOL, and the SPL /
  *   Token-2022 mints of the verified token list, each by its exact mint. CoinGecko never states a balance here.
- * - Values: a holding's shown balance at CoinGecko's onchain reference price for that exact mint (native SOL at the wrapped SOL mint's price);
- *   where CoinGecko states none, the deployment's verified feed the Dashboard already used, if any. A holding with neither is listed unvalued, with
- *   the reason, and the total says it is partial. Nothing is assumed (a stablecoin is never "$1").
+ * - Values follow the one policy of every surface (BUILD-FLOFI-DEFI-INTELLIGENCE-001): the deployment's verified feed first, and CoinGecko's onchain reference
+ *   price of the exact contract or mint (native SOL at the wrapped SOL mint's price) where no feed serves the asset. Never by symbol. A holding with neither is
+ *   listed unvalued, with the reason, and the total says it is partial. Nothing is assumed (a stablecoin is never "$1").
  * - Kept apart: the current value; a price movement (CoinGecko's, per token); the estimated change of the current balances' value had they been held
  *   over the whole period (a price effect only: never profit, and blind to deposits, withdrawals, transfers and trades); and CoinGecko's realized /
  *   unrealized PnL of the wallet (its own all-time figures, Analyst plan and above). FloFi holds no past balances, so it never states an actual return.
- * - Protocol positions (lending deposits, liquidity) are not wallet holdings here; the wallet read already keeps their receipt tokens out.
+ * - Protocol positions (lending deposits, liquidity) and debts are not wallet holdings here; the wallet read already keeps their receipt tokens out. The whole
+ *   portfolio, with both and the net, is `domain/portfolio-snapshot.ts`: this analysis adds price moves, concentration and PnL of the wallet's balances.
  *
  * Client-safe: no I/O.
  */

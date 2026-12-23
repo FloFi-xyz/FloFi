@@ -29,6 +29,10 @@ const definitions = [
     'public-testnet.spec.ts', 'robinhood-network.spec.ts', 'swap-authoring.spec.ts', 'visual-shell.spec.ts', 'credentials.spec.ts', 'beta-ui.spec.ts', ...v2Only], {}],
   ['default-product-2', ['site.spec.ts', 'build-entry.spec.ts', 'privacy-notice.spec.ts', 'editor-redesign.spec.ts',
     'dashboard-run-details.spec.ts', 'editor-header-new-workflow.spec.ts', 'ux-polish-004.spec.ts',
+    // BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A07): V2's Portfolio page on the whole-portfolio snapshot (partial totals, unverified tokens, another wallet, phone, Portuguese).
+    'portfolio-ux004.spec.ts',
+    // Owner request of 2026-12-23: Agents, Portfolio and Saved plans never swap a loading text, an early "none" or a provisional figure for the answer.
+    'quiet-loading.spec.ts',
     // BUILD-FLOFI-EXECUTION-UX-RELIABILITY-001 (UX-01): the owner's chat bubbles keep short messages on one line at every zoom, width and theme.
     'chat-message-wrapping.spec.ts',
     // BUILD-FLOFI-IDENTITY-RECOVERY-UX-001 (UX-02): 25% · 50% · 75% · Max under FloFi's amount question (real component, fixture balances).

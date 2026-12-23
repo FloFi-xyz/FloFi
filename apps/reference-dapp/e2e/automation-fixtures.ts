@@ -4,7 +4,7 @@
  * reads of this spec's own rows. Nothing here contacts a price provider, a chat or a chain; the token is generated per run by
  * playwright.config.ts and never committed.
  */
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { createDatabase } from '@defi-workflow-engine/cloud-runtime';
 import { E2E_APP_ORIGIN } from './app-origin';
@@ -48,3 +48,14 @@ export const ruleOf = async (owner: string, name: string) => (await query<{ rule
   'SELECT rule_id, next_evaluation_at, state FROM automation_rules WHERE owner_account = $1 AND display_name = $2', [owner.toLowerCase(), name]))[0]!;
 export const occurrencesOf = (ruleId: string) => query<{ occurrence_id: string; state: string; trigger_key: string; handoff_id: string | null }>(
   'SELECT occurrence_id, state, trigger_key, handoff_id FROM automation_occurrences WHERE rule_id = $1 ORDER BY created_at', [ruleId]);
+/** The owner-applied optional 0048 (edits in place), once per disposable database. */
+export async function allowEdits(): Promise<void> {
+  const [column] = await query("SELECT 1 FROM information_schema.columns WHERE table_name = 'automation_rules' AND column_name = 'telegram_enabled'");
+  if (!column) await query(await readFile(new URL('../../../packages/cloud-runtime/optional-migrations/0048_automation_edits.sql', import.meta.url), 'utf8'));
+}
+/** BUILD-FLOFI-DEFI-INTELLIGENCE-001 (C05): one card of the condition editor by its place ("Condition 2.1", "Group 2"), and one of its fields. */
+export const conditionCard = (editor: Locator, name: string) => editor.getByRole('group', { name, exact: true });
+export const conditionField = (editor: Locator, name: string, label: string) => conditionCard(editor, name).getByLabel(label, { exact: true });
+/** The stored condition of a rule: exactly what the engine evaluates. */
+export const expressionOf = async (ruleId: string) => (await query<{ expression: { root: unknown; checkEveryMinutes: number } | null; version: number }>(
+  "SELECT definition->'expression' AS expression, version FROM automation_rules WHERE rule_id = $1", [ruleId]))[0]!;
