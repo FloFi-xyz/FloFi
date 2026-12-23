@@ -121,7 +121,8 @@ describe('catalog swap attempts', () => {
     expect(await resolveManagedSigning(context, evm(signedSwap), deps(swapRun(), { fees: async () => { throw new Error('down'); } }))).toEqual({ ok: false, code: 'FLOFI_WALLET_NETWORK_READ_FAILED' });
   });
   it('requires the reviewed nonce and fees exactly on a strict (owner-bound) swap, without reading the chain', async () => {
-    const strict = swapRun({ ownerReview: { account: OWNER } }, { tx: { ...swapAttempt().tx, nonce: '0x7', maxFeePerGas: '0x77359400', maxPriorityFeePerGas: '0xf4240' } });
+    const tx = { ...swapAttempt().tx, nonce: '0x7', maxFeePerGas: '0x77359400', maxPriorityFeePerGas: '0xf4240' };
+    const strict = swapRun({ ownerReview: { account: OWNER, step: 'swap', transaction: tx } }, { tx });
     const reads = deps(strict, { pendingNonce: async () => { throw new Error('not read'); }, fees: async () => { throw new Error('not read'); } });
     const result = await resolveManagedSigning(context, evm(signedSwap), reads);
     expect(result.ok && result.value.summary.lines.find(line => line.label.startsWith('Max network fee'))?.label).toBe('Max network fee');

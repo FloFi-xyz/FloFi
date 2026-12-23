@@ -736,13 +736,36 @@ describe('L: pending, delayed, reverted, expired and refunded bridges', () => {
     await c.service.report(run.id, { kind: 'HASH', hash });
     expect(await c.service.observe(run.id)).toMatchObject({ phase: 'FAILED', verdict: 'FAILED', error: 'UNIVERSAL_DEPOSIT_REVERTED' });
   });
+  it('MASTER-003 P03: a Solana deposit that landed is never "expired, not executed" because a node lagged or pruned its window', async () => {
+    let node: ((method: string, params: readonly unknown[]) => unknown) | null = null;
+    const c = await setup({ solanaRpc: rpc => async (method, params) => { const said = node?.(method, params); if (said instanceof Error) throw said; return said === undefined ? rpc(method, params) : said; } });
+    const w = sol(), run = await reviewed(c, w, c.wallet.publicKey), begun = await c.service.begin(run.id, c.wallet.publicKey, w);
+    if (begun.ecosystem !== 'SOLANA') throw new Error('expected Solana');
+    const submitted = await c.service.submit(run.id, c.wallet.sign(begun.unsignedTransaction)), since = (run.review.source as { slot: number }).slot;
+    c.solana.land(submitted.attempts.at(-1)!.transactionHash!);
+    c.solana.advance(1_000);
+    const unseen = (method: string) => method === 'getSignatureStatuses' ? { context: { slot: c.solana.state.slot }, value: [null] } : method === 'getTransaction' ? null : undefined;
+    for (const answer of [
+      (method: string, params: readonly unknown[]) => method === 'getBlock' && (params[0] as number) <= since ? new Error('MOCK_BLOCK_NOT_AVAILABLE') : unseen(method),
+      (method: string) => method === 'getSignatureStatuses' ? { context: { slot: since }, value: [null] } : unseen(method),
+    ]) {
+      node = answer;
+      const observed = await c.service.observe(run.id);
+      expect(observed).toMatchObject({ error: 'UNIVERSAL_TRANSACTION_NOT_OBSERVED', authorization: submitted.authorization });
+      expect(observed.requote).not.toBe(true);
+      expect(observed.attempts.at(-1)!.state).not.toBe('NOT_FOUND');
+      await expect(c.service.begin(run.id, c.wallet.publicKey, w)).rejects.toThrow('UNIVERSAL_ATTEMPT_ACTIVE_OBSERVE_EXISTING');
+    }
+    node = null;
+    expect(await c.service.observe(run.id)).toMatchObject({ source: { transactionHash: submitted.attempts.at(-1)!.transactionHash } });
+  });
   it('an expired Solana transaction that never landed is not executed; a fresh quote and Review are required', async () => {
     const c = await setup(), w = sol(), run = await reviewed(c, w, c.wallet.publicKey);
     const begun = await c.service.begin(run.id, c.wallet.publicKey, w);
     if (begun.ecosystem !== 'SOLANA') throw new Error('expected Solana');
     c.solana.state.dropSends = true;
     expect((await c.service.submit(run.id, c.wallet.sign(begun.unsignedTransaction))).attempts.at(-1)!.state).toBe('SUBMISSION_RESULT_UNKNOWN');
-    c.solana.state.height += 1_000;
+    c.solana.advance(1_000);
     const expired = await c.service.observe(run.id);
     expect(expired).toMatchObject({ phase: 'PREPARED', requote: true, error: 'UNIVERSAL_TRANSACTION_EXPIRED_NOT_EXECUTED', authorization: null });
     expect(expired.attempts.at(-1)!.state).toBe('NOT_FOUND');
@@ -766,7 +789,7 @@ describe('L: pending, delayed, reverted, expired and refunded bridges', () => {
     expect(sends).toHaveLength(2);
     expect(new Set(sends).size).toBe(1);
     // Past the validity: nothing is sent any more, and every reader agrees it was not executed.
-    c.solana.state.height += 1_000;
+    c.solana.advance(1_000);
     const expired = await c.service.observe(run.id);
     expect(sends).toHaveLength(2);
     expect(expired).toMatchObject({ phase: 'PREPARED', verdict: 'PENDING', requote: true, error: 'UNIVERSAL_TRANSACTION_EXPIRED_NOT_EXECUTED',

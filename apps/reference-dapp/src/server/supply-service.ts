@@ -52,7 +52,7 @@ export function createSupplyService(input:{rpc:SupplyRpc;rpcs?:Readonly<Partial<
   const simulate=(workflow:SemanticWorkflow,account:string,rpc:SupplyRpc)=>{
     const chain=workflow.nodes.find(n=>['supply','borrow','repay','withdraw'].includes(n.actionType))?.chainId;
     return simulateSupply(workflow,account,rpc,Date.now(),chain==='eip155:42161'?{gasLimit:nitroGasLimit,maxFeePerGas:nitroMaxFeePerGas}
-      // BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P05): Base and Ethereum take a tip, and FloFi Wallet signs EIP-1559 there: its Review binds the network's own.
+      // BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P05): Base and Ethereum take a tip, and the wallet is asked for an EIP-1559 request there: its Review binds the network's own.
       :chain==='eip155:8453'||chain==='eip155:1'?{...SUPPLY_FEE_POLICY,reviewPriorityFee:true}:undefined);
   };
   const feePreflight=async(review:SupplyReview,index:number,state:SupplyReview['state'])=>{

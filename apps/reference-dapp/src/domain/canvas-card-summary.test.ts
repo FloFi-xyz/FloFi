@@ -4,7 +4,7 @@ import { baseAssetRegistry, referenceRegistry } from '@defi-workflow-engine/acti
 import { createReviewContext } from '@defi-workflow-engine/reference-linter';
 import { editorReducer, initialEditor, type EditorState } from './editor';
 import type { Command } from './commands';
-import { composerActions, composerConnections, composerSummary } from './composer-presentation';
+import { composerActions, composerConnections, composerSummary, namedRoute, nextStepRoutes, routeProviderName, selectedRoute, stepRoute } from './composer-presentation';
 import { canvasCardFlow, canvasCardParams, shortRecipient } from './canvas-card-summary';
 import { translate } from '../i18n/locale';
 
@@ -76,5 +76,62 @@ describe('BUILD-FLOFI-BUILDER-UX-002 Canvas card summary', () => {
     const before = JSON.stringify(linked.workflow);
     for (const item of composerActions(linked.workflow)) { canvasCardFlow(composerSummary(linked.workflow, item, context)); canvasCardParams(item); }
     expect(JSON.stringify(linked.workflow)).toBe(before);
+  });
+});
+
+/**
+ * MASTER-003 P10: the chat names (and marks) the route a bridge step was given. It comes from the Review recorded for exactly that step, never from words, and a step without
+ * one keeps its router's name.
+ */
+describe('MASTER-003 P10: the selected route of a bridge step', () => {
+  const bridge = (amount: string, routing = 'BEST') => apply(initialEditor(), { type: 'ADD_UNIVERSAL_BRIDGE', input: { source: 'base', destination: 'solana', inputAsset: 'USDC', outputAsset: 'USDC', amount, recipient: 'CONNECTED_DESTINATION_WALLET', slippage: '100', routing } }).workflow;
+  const workflow = bridge('20'), node = composerActions(workflow)[0]!;
+  type Read = NonNullable<Parameters<typeof selectedRoute>[2]>;
+  const record = (route: object, of = workflow) => ({ workflow: of, review: { nodeId: composerActions(of)[0]!.nodeId, route } }) as unknown as Read;
+  it('is the reviewed route\'s provider by name, whichever router chose it', () => {
+    expect(composerSummary(workflow, node, context).provider).toBe('Universal Router');
+    for (const [id, name] of [['relay', 'Relay'], ['mayan', 'Mayan'], ['across', 'Across'], ['lifi', 'LI.FI'], ['layerzero', 'LayerZero']] as const) {
+      expect(selectedRoute(workflow, node, record({ provider: id })), id).toBe(name);
+      expect(selectedRoute(workflow, node, record({ routingProvider: id })), id).toBe(name);
+    }
+  });
+  it('is null while nothing was selected, for a step edited since, another step or another workflow: never a guess', () => {
+    expect(selectedRoute(workflow, node, null)).toBeNull(); expect(selectedRoute(workflow, node, undefined)).toBeNull();
+    expect(selectedRoute(workflow, node, record({ provider: 'relay' }, bridge('21')))).toBeNull();
+    expect(selectedRoute(workflow, node, record({ provider: 'relay' }, { ...workflow, workflowId: 'another-workflow' }))).toBeNull();
+    expect(selectedRoute(workflow, node, { ...record({ provider: 'relay' }), review: { nodeId: 'node-009', route: { provider: 'relay' } } })).toBeNull();
+    // An id FloFi has no name for is not shown raw.
+    expect(selectedRoute(workflow, node, record({ provider: 'someone-new' }))).toBeNull();
+    for (const id of [null, undefined, '', 'Relay route', 'constructor', 'best']) expect(routeProviderName(id), String(id)).toBeNull();
+  });
+  it('a step of a sequence is compared as its runtime received it (its amount bound to what arrived)', () => {
+    const bound = bridge('19.5');
+    expect(selectedRoute(bound, node, record({ provider: 'relay' }, bound))).toBe('Relay');
+    expect(selectedRoute(workflow, node, record({ provider: 'relay' }, bound))).toBeNull();
+  });
+  it('a bridge asked for one provider names it from the start; one that compares routes, and any other step, names none', () => {
+    for (const [routing, name] of [['RELAY', 'Relay'], ['MAYAN', 'Mayan'], ['ACROSS', 'Across'], ['LIFI', 'LI.FI'], ['BEST', null]] as const) {
+      const asked = composerActions(bridge('20', routing))[0]!;
+      expect(namedRoute(asked), routing).toBe(name); expect(stepRoute(null, asked), routing).toBe(name);
+    }
+    expect(namedRoute(composerActions(apply(initialEditor(), swap).workflow)[0]!)).toBeNull();
+  });
+  it('follows the selected route and keeps it for an unchanged step after the next step takes the record; an edit, a removal or another workflow drops it', () => {
+    const relay = nextStepRoutes(null, workflow, workflow, [record({ provider: 'relay' }), null]);
+    expect(stepRoute(relay, node)).toBe('Relay');
+    // Nothing new: the same object (the shell sets state only on a change).
+    expect(nextStepRoutes(relay, workflow, workflow, [record({ provider: 'relay' }), null])).toBe(relay);
+    // A fresh Review chose another route.
+    expect(stepRoute(nextStepRoutes(relay, workflow, workflow, [record({ provider: 'mayan' })]), node)).toBe('Mayan');
+    // The record is gone or belongs to another step: this one keeps the route it had.
+    const later = { ...record({ provider: 'mayan' }), review: { nodeId: 'node-009', route: { provider: 'mayan' } } };
+    for (const records of [[null, null], [later]]) expect(nextStepRoutes(relay, workflow, workflow, records)).toBe(relay);
+    // Edited (another amount), removed, or another plan with the very same step: no route until its own Review.
+    const edited = bridge('21');
+    expect(nextStepRoutes(relay, edited, edited, [record({ provider: 'relay' })])).toBeNull();
+    expect(nextStepRoutes(relay, { ...workflow, nodes: [] }, workflow, [null])).toBeNull();
+    const other = { ...workflow, workflowId: 'another-workflow' };
+    expect(nextStepRoutes(relay, other, other, [record({ provider: 'relay' })])).toBeNull();
+    expect(nextStepRoutes(null, workflow, workflow, [null, undefined])).toBeNull();
   });
 });

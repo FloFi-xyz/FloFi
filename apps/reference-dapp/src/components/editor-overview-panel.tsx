@@ -3,6 +3,7 @@
 import { useId, useState } from 'react';
 import { useLocale } from '../i18n/locale';
 import { EDITOR_INVALID_DETAIL, type EditorOverview } from '../domain/editor-overview';
+import { integrationOf, ProviderMark } from './brand-icon';
 
 /** The Canvas listens for this event to bring a step into view and focus it (presentation only; selection is the shell's own `select`). */
 export const CANVAS_FOCUS_EVENT = 'flofi:canvas-focus';
@@ -26,7 +27,9 @@ export function highlightCanvasSteps(nodeIds: readonly string[]) {
  * and no "Configured" label repeat here; only a step that needs attention (or a draft) says so. Read-only: "Show step" only selects and reveals
  * the card (nothing is edited, simulated or approved).
  */
-export function EditorOverviewPanel({ overview, showStep }: { overview: EditorOverview; showStep: (nodeId: string) => void }) {
+export function EditorOverviewPanel({ overview, providers, showStep }: { overview: EditorOverview; showStep: (nodeId: string) => void;
+  /** MASTER-003 P10: what each step names, by its id: its own protocol, or the route its bridge was given (its router until one is selected). */
+  providers?: Readonly<Record<string, string>> }) {
   const { t: tr } = useLocale();
   const [open, setOpen] = useState(false);
   const listId = useId();
@@ -39,14 +42,15 @@ export function EditorOverviewPanel({ overview, showStep }: { overview: EditorOv
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
     </button>
     <div id={listId} className="editor-overview-body" hidden={!open}>
-      <ol className="editor-overview-steps">{overview.steps.map(step => <li key={step.nodeId} data-card-status={step.status.kind}>
+      <ol className="editor-overview-steps">{overview.steps.map(step => { const stated = providers?.[step.nodeId], provider = integrationOf(stated) ? stated : null; return <li key={step.nodeId} data-card-status={step.status.kind}>
         <button type="button" onClick={() => showStep(step.nodeId)}
           aria-label={step.status.kind === 'configured' ? tr('Show step {0}: {1}', step.step, tr(step.action)) : tr('Show step {0}: {1} ({2})', step.step, tr(step.action), tr(step.status.label))}>
           <span className="editor-step-number" aria-hidden="true">{step.step}</span>
-          <span className="editor-overview-step-text"><span className="editor-overview-step-action">{tr(step.action)}</span>{step.flow && <span className="editor-overview-step-flow">{tr(step.flow)}</span>}</span>
+          <span className="editor-overview-step-text"><span className="editor-overview-step-action"><ProviderMark provider={provider} action={step.action}/>{tr(step.action)}</span>
+            {(step.flow || provider) && <span className="editor-overview-step-flow">{[step.flow && tr(step.flow), provider && !step.flow?.includes(provider) ? provider : null].filter(Boolean).join(' · ')}</span>}</span>
           {step.status.kind !== 'configured' && <span className="editor-card-status" data-card-status={step.status.kind} aria-hidden="true">{tr(step.status.label)}</span>}
         </button>
-      </li>)}</ol>
+      </li>; })}</ol>
       {/* The Editor footer is the one live region for these notices; this plan is read on demand. */}
       {first ? <div className="editor-overview-attention">
         <p><strong>{tr('Step {0} needs attention', first.step)}</strong><span>{tr(first.status.detail)}</span></p>

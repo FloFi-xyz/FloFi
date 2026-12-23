@@ -24,6 +24,25 @@ async function reviewed(s: Awaited<ReturnType<typeof setup>>, wf = workflow()) {
   return s.service.review(simulated.id, simulated.review.commitment, wf);
 }
 describe('Jupiter service lifecycle (MOCKED loopback, no public submission)', () => {
+  it('a swap that landed is never "expired, not executed" because a node failed, lagged or pruned its window', async () => {
+    const s = await setup({ send: 'RPC_ERROR_AFTER_LANDING' }), record = await reviewed(s), begin = await s.service.begin(record.id, s.wallet.owner, workflow());
+    await s.service.submit(record.id, s.wallet.sign(begin.unsignedTransaction));
+    s.env.advance(200);
+    // MASTER-003 P03: it landed, but the node FloFi asks says otherwise. Told "expired, not executed", the owner would make the same swap again.
+    const since = record.review.simulationResult.slot, unseen = (method: string) => method === 'getSignatureStatuses' ? { context: { slot: s.env.state.slot }, value: [null] } : method === 'getTransaction' ? null : undefined;
+    for (const [name, answer] of Object.entries<(method: string, params: readonly unknown[]) => unknown>({
+      'the status read fails': method => method === 'getSignatureStatuses' ? new Error('SOLANA_RPC_ERROR') : undefined,
+      'the node pruned the window': (method, params) => method === 'getBlock' && (params[0] as number) <= since ? new Error('SOLANA_RPC_ERROR') : unseen(method),
+      'the status node is behind the finalized slot': method => method === 'getSignatureStatuses' ? { context: { slot: since }, value: [null] } : unseen(method),
+    })) {
+      const node = createJupiterService({ rpc: async (method, params) => { const said = answer(method, params); if (said instanceof Error) throw said; return said === undefined ? s.env.rpc(method, params) : said; }, http: s.env.http, journalDir: s.dir, provenance: 'MOCKED', executionEnabled: true, now: () => Date.parse('2026-10-01T12:05:00.000Z') });
+      const observed = await node.observe(record.id);
+      expect([observed.verdict, observed.attempt!.state, observed.authorization], name).toEqual(['PENDING', 'SUBMISSION_RESULT_UNKNOWN', record.authorization]);
+      await expect(node.begin(record.id, s.wallet.owner, workflow()), name).rejects.toThrow('JUPITER_EXISTING_ATTEMPT_OBSERVE_ONLY');
+    }
+    expect(await s.make().observe(record.id)).toMatchObject({ verdict: 'RECONCILED', attempt: { state: 'CONFIRMED' } });
+    expect(s.env.state.sent).toHaveLength(1);
+  });
   it('refuses the public quote subject as a financial owner even when it has a fixture balance', async () => {
     const s = await setup(), owner = UNIVERSAL_QUOTE_SUBJECTS.SOLANA;
     s.env.fund(owner, 3_000_000_000n, { USDC: 100_000_000n });

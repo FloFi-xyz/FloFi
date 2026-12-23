@@ -95,6 +95,8 @@ export function createRobinhoodMockChain(catalog: AssetCatalog, options: { reado
     stocks: new Map<string, MockStock>(), pools: new Map<string, { token0: string; token1: string } & MockPool>(),
     code: new Map<string, string>(), receipts: new Map<string, Record<string, unknown>>(), transactions: new Map<string, Record<string, unknown>>(),
     gasPrice: 10_000_000n, gasUsed: 120_000n, blockTime: new Map<number, number>(), codeOverride: new Map<string, string>(),
+    /** MASTER-003 P05/P06: false plays a node without `eth_simulateV1`; `simulatedGas` is what its n-th call uses and needs before refunds (default `gasUsed`). */
+    simulates: true, /** Nitro: the posting gas a simulation leaves out (an estimate and a receipt hold it). */ postingGas: 0n, simulatedGas: [] as { readonly used: bigint; readonly most?: bigint }[],
     /** BUILD-BASE-001: a token whose `decimals()` differs from its catalog entry (a wrong list record). */ decimalsOverride: new Map<string, number>(),
     /** BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001: tokens whose `transferFrom` logs the remaining allowance (see MockApply). */ transferFromApproval: new Set<string>(),
     /** Balances, native balances and nonces as they were at the end of each past block (historical reads). */
@@ -168,6 +170,8 @@ export function createRobinhoodMockChain(catalog: AssetCatalog, options: { reado
       if (selector === '0x97a4064f') return word(BigInt(stock.effectiveAt ?? 0));
     }
     if (base && to === '0x420000000000000000000000000000000000000f' && selector === '0xf1c7a58b') return word(state.l1Fee);
+    // Nitro's NodeInterface.gasEstimateL1Component: the posting gas of a call that is not run, then the two prices it was made of.
+    if (arb && to === '0x00000000000000000000000000000000000000c8' && selector === '0x77d488a2') return word(state.postingGas) + word(state.gasPrice).slice(2) + word(1n).slice(2);
     if (selector === '0x313ce567') return word(BigInt(state.decimalsOverride.get(to) ?? tokenDecimals(to)));
     if (selector === '0x70a08231') return word(view.balances.get(key(to, readAddress(data, 0))) ?? 0n);
     if (selector === '0xdd62ed3e') return word(state.allowances.get(allowanceKey(to, readAddress(data, 0), readAddress(data, 1))) ?? 0n);
@@ -201,6 +205,21 @@ export function createRobinhoodMockChain(catalog: AssetCatalog, options: { reado
     }
     if (method === 'eth_estimateGas') return '0x' + state.gasUsed.toString(16);
     if (method === 'eth_call') { const request = params[0] as { to: string; data: string }; return call(request.to, request.data, at(params[1])); }
+    // The calls run in order by the rules of a mined transaction (`include`), each on what the ones before it left, and nothing of it stays.
+    if (method === 'eth_simulateV1') {
+      if (!state.simulates) throw new Error('PUBLIC_RPC_METHOD_UNAVAILABLE');
+      const { blockStateCalls: [block] } = params[0] as { blockStateCalls: { calls: { from: string; to: string; data: string; value: string }[] }[] };
+      const { balances, allowances, native, nonces, transactions, receipts, blockTime } = state;
+      Object.assign(state, { balances: new Map(balances), allowances: new Map(allowances), native: new Map(native), nonces: new Map(nonces), transactions: new Map(transactions), receipts: new Map(receipts), blockTime: new Map(blockTime) });
+      try {
+        return [{ calls: block!.calls.map((tx, index) => {
+          const gas = state.simulatedGas[index] ?? { used: state.gasUsed, most: state.gasUsed };
+          const ran = { gasUsed: '0x' + gas.used.toString(16), ...gas.most === undefined ? {} : { maxUsedGas: '0x' + gas.most.toString(16) }, logs: [] };
+          try { include(tx); return { ...ran, status: '0x1', returnData: tx.data.startsWith('0x095ea7b3') ? word(1n) : '0x' }; }
+          catch (cause) { return { ...ran, status: '0x0', returnData: '0x', error: { code: 3, message: (cause as Error).message } }; }
+        }) }];
+      } finally { Object.assign(state, { balances, allowances, native, nonces, transactions, receipts, blockTime }); }
+    }
     if (method === 'eth_getTransactionReceipt') return state.receipts.get(String(params[0])) ?? null;
     if (method === 'eth_getTransactionByHash') return state.transactions.get(String(params[0])) ?? null;
     if (method === 'eth_getLogs') {

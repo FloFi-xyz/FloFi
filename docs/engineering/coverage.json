@@ -2034,6 +2034,10 @@
       "path": "apps/reference-dapp/src/user-funded/decline-proof.test.ts",
       "stage": "unit"
     },
+    "app.state.universal-router-session": {
+      "path": "apps/reference-dapp/src/state/universal-router-session.test.tsx",
+      "stage": "unit"
+    },
     "app.state.router-store": {
       "path": "apps/reference-dapp/src/state/router-store.test.tsx",
       "stage": "unit"
@@ -3709,6 +3713,10 @@
       "path": "apps/reference-dapp/src/user-funded/own-batch.test.ts",
       "stage": "unit"
     },
+    "app.user-funded.first-batch": {
+      "path": "apps/reference-dapp/src/user-funded/first-batch.test.ts",
+      "stage": "unit"
+    },
     "app.user-funded.solana-step": {
       "path": "apps/reference-dapp/src/user-funded/solana-step.test.ts",
       "stage": "unit"
@@ -3740,6 +3748,34 @@
     "app.workflow-runs.first-use-run.pg": {
       "path": "apps/reference-dapp/src/workflow-runs/first-use-run.pg.test.ts",
       "stage": "postgres"
+    },
+    "app.server.swap-one-review": {
+      "path": "apps/reference-dapp/src/server/swap-one-review.test.ts",
+      "stage": "unit"
+    },
+    "app.state.swap-one-review": {
+      "path": "apps/reference-dapp/src/state/swap-one-review.test.tsx",
+      "stage": "unit"
+    },
+    "app.app.api.app.reads.route": {
+      "path": "apps/reference-dapp/src/app/api/app/reads/route.test.ts",
+      "stage": "unit"
+    },
+    "app.app.page-reads": {
+      "path": "apps/reference-dapp/src/app/page-reads.test.ts",
+      "stage": "unit"
+    },
+    "app.state.page-memory": {
+      "path": "apps/reference-dapp/src/state/page-memory.test.ts",
+      "stage": "unit"
+    },
+    "app.state.local-rehearsals": {
+      "path": "apps/reference-dapp/src/state/local-rehearsals.test.tsx",
+      "stage": "unit"
+    },
+    "app.appv2.revisits": {
+      "path": "apps/reference-dapp/src/appv2/revisits.test.tsx",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -4313,7 +4349,8 @@
         "apps/reference-dapp/src/domain/bitcoin-bridge-status.ts",
         "apps/reference-dapp/src/components/dashboard/bitcoin-bridge-chat-card.tsx",
         "apps/reference-dapp/src/wallet/flofi-lending-transaction.ts",
-        "apps/reference-dapp/src/server/managed-evm-transaction.ts"
+        "apps/reference-dapp/src/server/managed-evm-transaction.ts",
+        "apps/reference-dapp/src/app/api/app/reads/route.ts"
       ],
       "suites": [
         "app.accounts.account-csp",
@@ -4407,7 +4444,10 @@
         "app.app.flofi-wallet-batch",
         "app.server.managed-signing-wallet-batch",
         "app.wallet.flofi-evm-provider-batch",
-        "app.server.managed-signing-first-use"
+        "app.server.managed-signing-first-use",
+        "app.server.swap-one-review",
+        "app.app.api.app.reads.route",
+        "app.app.page-reads"
       ],
       "gaps": [
         "Live Privy is unverified: the suites verify real ES256 access tokens with the official @privy-io/node SDK against a local key, and the browser suite uses the MOCKED loopback Privy stand-in (e2e/privy-emulator.ts). They certify FloFi's verification, linking, isolation and signing-gate rules, not Privy itself; docs/deploy/LIVE-VERIFICATION-PRIVY.md is the owner's live check.",
@@ -5493,7 +5533,8 @@
         "apps/reference-dapp/src/app/dashboard-reads.ts",
         "apps/reference-dapp/src/app/api/dashboard/activity/route.ts",
         "apps/reference-dapp/src/app/wallet-activity-reads.ts",
-        "apps/reference-dapp/src/app/api/dashboard/positions/route.ts"
+        "apps/reference-dapp/src/app/api/dashboard/positions/route.ts",
+        "apps/reference-dapp/src/app/page-reads.ts"
       ],
       "suites": [
         "action-registry.engineering-regression",
@@ -5509,7 +5550,8 @@
         "app.app.api.dashboard.activity.route",
         "app.api.dashboard-positions",
         "app.app.api.build-estimate.route",
-        "app.api.flofi-readiness"
+        "app.api.flofi-readiness",
+        "app.app.page-reads"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -7438,7 +7480,9 @@
         "reference-compiler.jupiter-unlisted-mints",
         "reference-compiler.native-eth",
         "reference-compiler.orca-mainnet-liquidity",
-        "app.domain.slippage-range-message"
+        "app.domain.slippage-range-message",
+        "app.server.swap-one-review",
+        "app.state.swap-one-review"
       ],
       "gaps": [
         "Public-wallet execution and live price/provider changes need separate acceptance; execution-boundary quote movement within the reviewed bounds is covered offline by BUILD-FLOFI-E2E-RELIABILITY-001 (superseding draft PR #137), not by mainnet evidence.",
@@ -7648,7 +7692,8 @@
         "app.lib.dashboard.terminal-outcomes",
         "app.domain.execution-explanation",
         "app.domain.copilot-workflow-draft",
-        "app.domain.last-workflow"
+        "app.domain.last-workflow",
+        "app.state.swap-one-review"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -8787,8 +8832,15 @@
         "apps/reference-dapp/public/brand/site/mascot-search.svg",
         "apps/reference-dapp/public/brand/site/mascot-wave.svg",
         "apps/reference-dapp/public/brand/site/protocol-aave.svg",
+        "apps/reference-dapp/public/brand/site/protocol-across.svg",
+        "apps/reference-dapp/public/brand/site/protocol-cow.svg",
         "apps/reference-dapp/public/brand/site/protocol-jupiter.svg",
-        "apps/reference-dapp/public/brand/site/protocol-orca.png"
+        "apps/reference-dapp/public/brand/site/protocol-kamino.svg",
+        "apps/reference-dapp/public/brand/site/protocol-layerzero.svg",
+        "apps/reference-dapp/public/brand/site/protocol-lifi.svg",
+        "apps/reference-dapp/public/brand/site/protocol-mayan.svg",
+        "apps/reference-dapp/public/brand/site/protocol-orca.png",
+        "apps/reference-dapp/public/brand/site/protocol-relay.svg"
       ],
       "suites": [
         "app.e2e.canvas-keyboard",
@@ -9895,7 +9947,8 @@
       "sources": [
         "packages/reference-reconciler/src/mode-b.ts",
         "packages/reference-reconciler/src/personal-sign.ts",
-        "packages/reference-reconciler/src/raw-transaction.ts"
+        "packages/reference-reconciler/src/raw-transaction.ts",
+        "packages/reference-reconciler/src/solana-absence.ts"
       ],
       "suites": [
         "app.state.wallet-review-continuity",
@@ -9904,11 +9957,17 @@
         "app.wallet.solana-wallet",
         "reference-executor.recovery",
         "reference-executor.restart.fork",
-        "reference-reconciler.evidence"
+        "reference-reconciler.evidence",
+        "reference-reconciler.solana-batch-payment",
+        "app.server.jupiter-service",
+        "app.server.solana-transfer-service",
+        "app.server.universal-router.mayan-service",
+        "app.workflow-runs.solana-step-run.pg"
       ],
       "gaps": [
         "Injected test wallets do not certify browser extension hardware/user ceremonies or real signatures; production delegated signing is unavailable.",
-        "Mapped fork suites include existing owner-gated cases that may skip; a successful stage is not proof those optional cases ran."
+        "Mapped fork suites include existing owner-gated cases that may skip; a successful stage is not proof those optional cases ran.",
+        "The Solana absence proof takes an RPC endpoint as one provider: a pool that mixes nodes with and without the window's ledger is not told apart."
       ]
     },
     {
@@ -10635,7 +10694,9 @@
         "app.server.build-estimate-latency",
         "app.platform.state-host.pg",
         "app.server.readiness",
-        "app.server.swap-deadline"
+        "app.server.swap-deadline",
+        "app.server.swap-one-review",
+        "app.state.local-rehearsals"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -10912,6 +10973,7 @@
         "reference-reconciler.bridge",
         "app.state.settlement-sync",
         "app.domain.execution-ux-reliability",
+        "app.state.universal-router-session",
         "app.state.router-store",
         "app.state.destination-wallets",
         "app.state.capability-probe",
@@ -11088,7 +11150,8 @@
         "reference-compiler.native-eth",
         "reference-compiler.orca-mainnet-liquidity",
         "app.state.flofi-wallet-solana-stores",
-        "app.state.public-swap-follow"
+        "app.state.public-swap-follow",
+        "app.state.swap-one-review"
       ],
       "gaps": [
         "Public-wallet execution and live price/provider changes need separate acceptance; execution-boundary quote movement within the reviewed bounds is covered offline by BUILD-FLOFI-E2E-RELIABILITY-001 (superseding draft PR #137), not by mainnet evidence.",
@@ -11214,7 +11277,9 @@
         "app.state.workflow-store-batch-payment",
         "app.state.workflow-store-amount-ready",
         "app.state.public-swap-follow",
-        "app.state.run-record-follow"
+        "app.state.run-record-follow",
+        "app.state.swap-one-review",
+        "app.state.local-rehearsals"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -11303,6 +11368,7 @@
         "app.components.user-funded-browser-own-batch",
         "app.editor.workflow-execution-own-batch",
         "app.user-funded.own-batch",
+        "app.user-funded.first-batch",
         "app.user-funded.solana-step",
         "app.workflow-runs.flofi-wallet-batch-run.pg",
         "app.workflow-runs.solana-step-run.pg",
@@ -11384,7 +11450,8 @@
         "app.wallet.zeroex-gasless-signing",
         "app.server.managed-signing-circle",
         "app.wallet.uniswap-position-eip1193",
-        "app.user-funded.own-batch"
+        "app.user-funded.own-batch",
+        "app.user-funded.first-batch"
       ],
       "gaps": [
         "Injected test wallets do not certify browser extension hardware/user ceremonies or real signatures; production delegated signing is unavailable.",
@@ -12208,7 +12275,8 @@
         "apps/reference-dapp/src/appv2/private-entry.module.css",
         "apps/reference-dapp/src/appv2/private-entry.tsx",
         "apps/reference-dapp/src/appv2/visit-recovery.ts",
-        "apps/reference-dapp/src/appv2/automation-shortcut.tsx"
+        "apps/reference-dapp/src/appv2/automation-shortcut.tsx",
+        "apps/reference-dapp/src/state/page-memory.ts"
       ],
       "suites": [
         "app.appv2.agents",
@@ -12238,7 +12306,9 @@
         "app.appv2.processing-shimmer",
         "app.appv2.picker-balances",
         "app.appv2.settings-select",
-        "app.appv2.visit-recovery"
+        "app.appv2.visit-recovery",
+        "app.state.page-memory",
+        "app.appv2.revisits"
       ],
       "gaps": [
         "V2 browser coverage at /app includes every customer journey: network selection, wallet isolation, Chat, Automation, Canvas authoring, swap, lending, liquidity positions, batch signing, execution history, portfolio and preferences. Tests tagged @rollback exercise only the previous shell's header, drawer, toolbar, Build 0 entry, Dashboard pages and pixel baselines; they are not V2 evidence, and neither are the /approve, /admin and /__engineering profiles. V2 has no pixel baselines, and its Portfolio page has unit suites and one browser journey, not the previous Dashboard's component harness.",

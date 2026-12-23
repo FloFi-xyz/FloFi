@@ -71,6 +71,16 @@ describe('the agent request', () => {
     expect(JSON.stringify(agentToolDefinitions({ surface: 'WEB', workflow: true }))).not.toMatch(/"EXECUTE"|"CONFIRM"|"SIGN"|"SUBMIT"/);
     expect(copilotAgentInstructions('TELEGRAM')).toContain('plain text');
   });
+  it('MASTER-003 P12: every surface is told to leave a routine ETH swap unexplained and to answer "ETH or WETH?" briefly when asked', () => {
+    for (const surface of ['WEB', 'TELEGRAM', 'WHATSAPP'] as const) {
+      const instructions = copilotAgentInstructions(surface);
+      expect(instructions, surface).toContain('A swap with ETH needs no explanation: never volunteer that it uses ETH rather than WETH, or how the ETH is sent or paid out.');
+      expect(instructions, surface).toContain('If the user asks which of the two they get, or corrects it, say it in one short sentence.');
+      // The two stay different tokens for every request the model fills, and FloFi's former sentence is nowhere in what the model reads.
+      expect(instructions, surface).toContain('ETH and WETH are different tokens');
+      expect(instructions, surface).not.toMatch(/native ETH itself|ETH nativo|router pays you/i);
+    }
+  });
   it('reads its switch and budgets from the environment, inside fixed bounds', () => {
     expect(copilotAgentEnabled({})).toBe(true);
     expect(copilotAgentEnabled({ FLOFI_COPILOT_AGENT: 'off' })).toBe(false);

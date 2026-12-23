@@ -5,11 +5,13 @@ import { setPendingChatMessage } from '../state/transfer-message-draft';
 import { FLOFI_WELCOME, FLOFI_WELCOME_COMMANDS, FLOFI_WELCOME_REPLAY } from '../domain/assistant-welcome';
 import { translate, useLocale } from '../i18n/locale';
 import { providerCredit, RichReply } from './copilot-rich-text';
+import { ProviderMark } from './brand-icon';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { copilotAgent, copilotInterpret, copilotTurnReport, copilotStatus } from '../app/copilot-action';
 import { nextStreamView, streamCopilotAgent, type CopilotStreamView } from '../state/copilot-agent-stream';
 import { turnMetrics } from '../domain/intelligence/turn-metrics';
+import { pageRead } from '../app/page-reads';
 import { learningApply, learningFeedback, learningObserve, learningStatus } from '../app/learning-action';
 import { learningCopy } from '../domain/copilot-learning-copy';
 import type { LearningStatusView } from '../learning/web-actions';
@@ -147,11 +149,13 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   latest.current = { workflow, wallet, environment, capability, flows, jupiter, orca, composition };
   // BUILD-CHAT-LEARNING-001: this browser's learning context (null until loaded, or when learning is off).
   const [learning, setLearning] = useState<LearningStatusView | null>(null);
-  const learningView = useRef<LearningStatusView | null>(null), identity = useRef<LearningNamespace | null>(null);
+  const learningView = useRef<LearningStatusView | null>(null), identity = useRef<LearningNamespace | null>(null), learningRead = useRef(0);
   const refreshLearning = useCallback(async (namespace?: LearningNamespace | null) => {
     if (namespace !== undefined) identity.current = namespace;
-    const view = await learningStatus(identity.current ?? undefined).catch(() => null);
-    learningView.current = view; setLearning(view);
+    // MASTER-003 P13: reads no longer wait for each other, so one that began before a consent or a proof never replaces the answer of a later one.
+    const known = identity.current, read = ++learningRead.current;
+    const view = await (known ? learningStatus(known) : pageRead('learning', () => learningStatus())).catch(() => null);
+    if (read === learningRead.current) { learningView.current = view; setLearning(view); }
     return view;
   }, []);
   useEffect(() => {
@@ -188,7 +192,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   useEffect(() => {
     let stopped = false;
     // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: whether this server answers with the conversational agent (live providers only; replay keeps the interpreter).
-    const pending = copilotStatus().then(result => { agentic.current = result.agent === true; return result.mode; }, () => 'off' as const);
+    const pending = pageRead('copilot', copilotStatus).then(result => { agentic.current = result.agent === true; return result.mode; }, () => 'off' as const);
     status.current = pending;
     void pending.then(next => {
       if (stopped) return;
@@ -754,7 +758,8 @@ export function useFollowLatest(enabled: boolean, messages: number, busy: boolea
  * A Copilot answer: its text, deterministic notes, and clarification options that are sent as the next message. BUILD-FLOFI-COPILOT-PRESENTATION-001:
  * an AI reply (`rich`) is rendered as rich text with FloFi's checked visual blocks; its quick actions are sent exactly like an option.
  */
-export function CopilotMessage({ text, notes, options, link, explorer, verbatim, rich, actions, disabled, onPick }: { text: string; notes?: readonly string[] | undefined; options?: readonly string[] | undefined;
+export function CopilotMessage({ text, steps, notes, options, link, explorer, verbatim, rich, actions, disabled, onPick }: { text: string;
+  /** MASTER-003 P10: the steps this confirmation names, each with its protocol or router mark before the text. */ steps?: ChatMessage['steps']; notes?: readonly string[] | undefined; options?: readonly string[] | undefined;
   /** BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: an execution confirmation's transaction pages (https only; written by FloFi from the run's record). */
   explorer?: readonly { readonly url: string; readonly label: string }[] | undefined;
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: options that are the user's own words (saved names): shown and sent exactly as saved, never translated. */
@@ -771,7 +776,7 @@ export function CopilotMessage({ text, notes, options, link, explorer, verbatim,
   disabled: boolean; onPick(option: string): void }) {
   const { t: tr } = useLocale();
   return <>
-    {rich ? <RichReply text={text} busy={disabled} onAction={actions ? onPick : undefined}/> : <p>{providerCredit(tr(text)) ?? tr(text)}</p>}
+    {rich ? <RichReply text={text} busy={disabled} onAction={actions ? onPick : undefined}/> : <p>{steps?.map((step, index) => <ProviderMark key={index} provider={step.provider} action={step.action}/>)}{providerCredit(tr(text)) ?? tr(text)}</p>}
     {notes && notes.length > 0 && <ul className="copilot-notes">{notes.map((note, index) => <li key={index}>{tr(note)}</li>)}</ul>}
     {link && /^\/(?:app|connections)(?:\/[a-z-]+)*$/.test(link.path) && <p className="copilot-link"><a href={link.path}>{tr(link.label)} →</a></p>}
     {explorer?.filter(item => /^https:\/\//.test(item.url)).map(item => <p key={item.url} className="copilot-link copilot-explorer-link">

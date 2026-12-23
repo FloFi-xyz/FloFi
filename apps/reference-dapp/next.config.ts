@@ -8,7 +8,8 @@ import { cloakBuildRevision, cloakReadOrigin } from './src/privacy/build-gate.ts
  * that refuses to run (src/vendor/privy-removed-dependency.ts). Privy imports them only inside features FloFi never turns on.
  */
 const PRIVY_REMOVED = './src/vendor/privy-removed-dependency.ts';
-export const PRIVY_REMOVED_DEPENDENCIES = Object.freeze(['@walletconnect/ethereum-provider', '@walletconnect/universal-provider', 'x402/client', '@stripe/crypto']);
+export const PRIVY_REMOVED_DEPENDENCIES = Object.freeze(['@walletconnect/ethereum-provider', '@walletconnect/universal-provider',
+  '@x402/core/schemas', '@x402/core/utils', '@x402/evm/exact/v1/client', '@stripe/crypto']);
 /** The only repository files server code reads at runtime by path (relative to this app): Copilot replay and recorded Base observations. */
 export const RUNTIME_FIXTURES = Object.freeze(['./e2e/copilot/replay.json', './e2e/copilot/replay-v2.json', './e2e/observations/base-recorded-observations.json']);
 export const TRACE_EXCLUDES = Object.freeze(['./e2e/visual-evidence/**', './e2e/fork/**', './e2e/**/*.ts', './src/**/testdata/**', './src/**/*.fixture.json',

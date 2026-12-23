@@ -77,6 +77,18 @@ describe('FloFi Wallet entries', () => {
     expect(walletPreference().solana).toBe(names[1]);
     expect(addWalletReference(EMPTY_CREDENTIALS, { ecosystem: 'solana', address: other, providerKey: names[1]!, providerName: names[1]!, network: 'solana:mainnet' }, new Date(0)).wallets[0]!.providerKey).toBe(names[1]);
   });
+  // MASTER-003 P13: the read goes out beside the page's Server Actions, no longer behind them.
+  it('retires no wallet on a “nobody is signed in” read beside a sign-in that replaces the session: it asks once more, in turn with it', async () => {
+    const { sync, evm } = await load(), wallets = [{ ecosystem: 'evm', address: EVM_A, label: 'A' }], asked = vi.fn();
+    info.value = { walletOrigin: null, wallets }; await sync.syncFloFiWallets({ force: true });
+    const provider = evm.evmWalletEntries()[0]!.provider;
+    // The route answers with the session the sign-in just ended; the action, queued behind the sign-in, with the new one.
+    Object.assign(window, { location: { pathname: '/app' } }); vi.stubGlobal('fetch', async (url: string) => { asked(url); return Response.json({ ok: true, value: { ok: true, value: null } }); });
+    await sync.syncFloFiWallets({ force: true });
+    expect(asked).toHaveBeenCalledExactlyOnceWith('/api/app/reads?read=flofi-wallet'); expect(evm.evmWalletEntries().map(entry => entry.provider)).toEqual([provider]);
+    // A real sign-out: both say so.
+    info.value = null; await sync.syncFloFiWallets({ force: true }); expect(evm.evmWalletEntries()).toEqual([]);
+  });
   it('offers nothing inside a frame', async () => {
     const { sync, evm, channel } = await load(true);
     info.value = { walletOrigin: 'https://wallet.flofi.test', wallets: [{ ecosystem: 'evm', address: EVM_A, label: 'A' }] };

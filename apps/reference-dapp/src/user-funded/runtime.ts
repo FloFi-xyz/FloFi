@@ -40,6 +40,16 @@ function flowTokenGas(env: Env): Pick<UserFundedFacts, 'koraTokenGas' | 'gasless
   const gasless = gaslessSwapChains(env);
   return { ...readKoraGasConfig(env).enabled ? { koraTokenGas: true } : {}, ...gasless.length ? { gaslessSwapChains: gasless } : {} };
 }
+/**
+ * MASTER-003 (P02): where a plain FloFi Wallet address may upgrade itself in its own first Batch Payment: every EVM mainnet this deployment serves, unless the
+ * operator turned it off (`FLOFI_FIRST_BATCH=off`: the payment then goes through Circle or a bundler, as before). Each preparation still reads the chain first.
+ */
+const firstBatchChainsOf = (env: Env, chains: readonly string[]): readonly string[] => env.FLOFI_FIRST_BATCH === 'off' ? [] : chains.filter(c => c.startsWith('eip155:'));
+/** The chains where such an address has any way to make it: its own transaction, or a bundler. */
+const firstUseChainsOf = (env: Env, chains: readonly string[], bundlers: readonly string[]) => {
+  const all = [...new Set([...firstBatchChainsOf(env, chains), ...bundlers])];
+  return all.length ? { firstUseChains: all } : {};
+};
 export type UserFundedRuntime = { readonly facts: UserFundedFacts; readonly deps: UserFundedDeps | null };
 
 /**
@@ -54,7 +64,7 @@ export function userFundedFactsOf(env: Env): UserFundedFacts {
   // ADR-0010 review (C5): where a group's fee may be paid in USDC through Circle (the same chains `circleDepsOf` serves): its plan says "at least".
   const circle = readCircleGasConfig(env), tokenGasChains = circle.enabled ? circle.chains.filter(c => bundlerChains.includes(c)) : [];
   return { enabled: true, code: null, chains, bundlerChains, solanaNonceAccounts: config.solanaNonceAccounts, bridgeRoutes: batchBridgeRoutes(chains, CROSSCHAIN_ROUTER_PROFILES),
-    ...tokenGasChains.length ? { tokenGasChains } : {}, ...bundlerChains.length ? { firstUseChains: bundlerChains } : {}, ...flowTokenGas(env) };
+    ...tokenGasChains.length ? { tokenGasChains } : {}, ...firstUseChainsOf(env, chains, bundlerChains), ...flowTokenGas(env) };
 }
 /** The deployment's user-funded facts and transports. Disabled or misconfigured: facts say why, and there are no transports at all. */
 export function userFundedRuntime(env: Env, fetchImpl: typeof fetch = fetch, host?: { db: Database; tenantId: string }): UserFundedRuntime {
@@ -87,7 +97,7 @@ export function userFundedRuntime(env: Env, fetchImpl: typeof fetch = fetch, hos
   const facts: UserFundedFacts = { enabled: true, code: null, chains, bundlerChains: [...bundlers.keys()],
     solanaNonceAccounts: config.solanaNonceAccounts, bridgeRoutes: batchBridgeRoutes(chains, CROSSCHAIN_ROUTER_PROFILES),
     // Review C5: a plan counts a group on these chains as "at least" one interaction (two signatures when Circle pays).
-    ...circle ? { tokenGasChains: circle.chains } : {}, ...bundlers.size ? { firstUseChains: [...bundlers.keys()] } : {}, ...flowTokenGas(env) };
+    ...circle ? { tokenGasChains: circle.chains } : {}, ...firstUseChainsOf(env, chains, [...bundlers.keys()]), ...flowTokenGas(env) };
   // The Router's own Across adapter per batchable route (read-only quotes and deposit status; pins: the profile's own, never overridden here).
   const http = createRouterHttp(fetchImpl), acrossRoutes = new Map<string, AcrossRoute>();
   const across = (source: string, destination: string): AcrossRoute | null => {
@@ -120,7 +130,7 @@ export function userFundedRuntime(env: Env, fetchImpl: typeof fetch = fetch, hos
     try { return (await import('../platform-fee/integrated.ts')).groupFeeStillCollectable(env, fee); }
     catch { return false; }
   };
-  const deps: UserFundedDeps = { chains: facts.chains, evm: chain => evm.get(chain) ?? null, bundler: chain => bundlers.get(chain) ?? null, across, sponsorship, circle, platformFee, platformFeeStillCollectable,
+  const deps: UserFundedDeps = { chains: facts.chains, evm: chain => evm.get(chain) ?? null, bundler: chain => bundlers.get(chain) ?? null, across, sponsorship, circle, platformFee, platformFeeStillCollectable, firstBatchChains: firstBatchChainsOf(env, chains),
     solana: solanaUrl ? createSolanaRpc(solanaUrl, false) : null,
     jupiter: solanaEnabled ? createJupiterHttp(JUPITER_SOLANA_MAINNET.api + JUPITER_SOLANA_MAINNET.endpoint, env.JUPITER_API_KEY) : null, now: () => new Date(),
     // ADR-0010 §4: Pimlico's Kora fee payer for Solana groups the owner's SOL cannot pay (FLOFI_KORA_TOKEN_GAS=enabled; the public endpoint only).

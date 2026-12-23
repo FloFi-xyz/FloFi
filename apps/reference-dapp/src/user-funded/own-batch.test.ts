@@ -18,7 +18,7 @@ import { forgetCircleVerifications } from './circle-gas.ts';
 import type { EvmGroupCalls } from './evm-calls.ts';
 import { floFiCardFee } from './flofi-batch.ts';
 import { prepareGroup, reconcileEvmGroup, supersede, type Prepared, type UserFundedDeps } from './groups.ts';
-import { observeOwnBatch } from './own-batch-observe.ts';
+import { callsDeadlineOf, observeOwnBatch, ownBatchNeverRuns } from './own-batch-observe.ts';
 import { delegatedCode, ownBatchOf, ownBatchTransaction } from './own-batch.ts';
 
 const NOW = new Date('2026-12-22T12:00:00Z'), CHAIN = 'eip155:8453', RUN = 'wfr_' + 'f'.repeat(26), USDC = BASE_MAINNET_SWAP.usdc, R = ['2', '3'].map(x => '0x' + x.repeat(40));
@@ -181,6 +181,18 @@ describe('MASTER-002 P01: what the chain says about it', () => {
       expect(await over((m, q) => m === 'eth_getBlockByNumber' && q[0] !== 'safe' ? { number: q[0], ...block } : undefined), JSON.stringify(block)).toEqual({ status: 'PENDING' });
     expect(await over((m, q) => m === 'eth_getBlockByNumber' && q[0] !== 'safe' ? { number: '0x1', transactions: ['0x' + '1'.repeat(64)] } : undefined)).toEqual({ status: 'PENDING' });
     expect(await observeOwnBatch(s.transport, p.group as EvmGroupCalls, ownBatchOf(p)!, p.request as eip5792.SendCallsRequest, hash, null)).toEqual({ status: 'PENDING' });
+  });
+  it('MASTER-003 P02: a batch never sent can never run any more only past its deadline on the chain\'s own clock, with its number unused there and now, from one node', async () => {
+    const s = await setup(), p = await s.prepared(), group = p.group as EvmGroupCalls, own = ownBatchOf(p)!, deadline = Number(callsDeadlineOf(group));
+    const never = (rpc: (m: string, q: readonly unknown[]) => unknown = () => undefined) => ownBatchNeverRuns({ ...s.transport, rpc: async (m: string, q: readonly unknown[]) => { const v = rpc(m, q); return v === undefined ? s.transport.rpc(m, q) : v; } } as ChainTransport, group, own);
+    s.at(new Date((deadline + 60) * 1_000)); expect(await never()).toBe(false);
+    s.at(new Date((deadline + 61) * 1_000)); expect(await never()).toBe(true);
+    const used = '0x' + (BigInt(own.nonce) + 1n).toString(16);
+    expect(await never((m, q) => m === 'eth_getTransactionCount' && q[1] === 'latest' ? used : undefined)).toBe(false); expect(await never(m => m === 'eth_getTransactionCount' ? used : undefined)).toBe(false);
+    for (const broken of ['eth_getBlockByNumber', 'eth_getTransactionCount']) expect(await never(m => { if (m === broken) throw new Error('RPC'); return undefined; }), broken).toBe(false);
+    expect(await never(m => m === 'eth_getBlockByNumber' ? null : undefined)).toBe(false);
+    // Calls that carry no deadline could still run in a later block.
+    expect(await ownBatchNeverRuns(s.transport, { ...group, calls: group.calls.filter(c => c.kind !== 'DEADLINE_GUARD') }, own)).toBe(false);
   });
   it('a node that dropped its old transactions never closes a batch that landed: it waits, then reconciles through a provider that still has it', async () => {
     let archive = false;

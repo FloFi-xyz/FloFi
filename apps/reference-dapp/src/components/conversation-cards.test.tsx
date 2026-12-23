@@ -7,10 +7,12 @@
  */
 import { JUPITER_PERPS_MATERIAL_DETAILS } from '../domain/jupiter-perps-presentation';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { existsSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ConversationReview } from '../domain/conversation-lifecycle';
 import { ConversationReviewCard, MATERIAL_STEP_DETAILS, compactNetworkFee, shortAmount, type CompactReviewStep } from './conversation-cards';
+import { ProviderMark } from './brand-icon';
 
 // BUILD-FLOFI-UNIFIED-COPILOT-001: the signed-in account's saved recipients, from the (mocked) in-memory store; the address matching is the real one.
 const saved = vi.hoisted(() => ({ state: { status: 'IDLE', recipients: [] as unknown[], code: null as string | null } }));
@@ -227,5 +229,54 @@ describe('BUILD-FLOFI-MAINNET-EXEC-002 compact chat Review', () => {
     const unlimited = visible(renderToStaticMarkup(createElement(ConversationReviewCard, { review: review({ approvals: [
       { symbol: 'WETH', value: 'Unlimited approval', spender: 'Across', network: 'Arbitrum One' }] }), language: 'EN' })));
     expect(unlimited).toContain('<dt>Permission</dt><dd>Unlimited approval WETH → Across</dd>');
+  });
+});
+
+/** MASTER-003 P10: the mark beside each structured action: an approved local file, a named integration's monogram, or the action's own icon. Never a guess and never a remote image. */
+describe('MASTER-003 P10: protocol and router marks', () => {
+  const mark = (provider: string | null | undefined, action = 'Swap') => renderToStaticMarkup(createElement(ProviderMark, { provider, action }));
+  it('shows the approved local logo of the provider the step states, in any of its names', () => {
+    for (const [name, src] of [['Uniswap', '/brand/crypto/tokens/uni.svg'], ['Uniswap V3', '/brand/crypto/tokens/uni.svg'], ['Uniswap v3', '/brand/crypto/tokens/uni.svg'], ['Jupiter', '/brand/site/protocol-jupiter.svg'],
+      ['Jupiter Lend', '/brand/site/protocol-jupiter.svg'], ['Jupiter Perps', '/brand/site/protocol-jupiter.svg'], ['Aave V3', '/brand/site/protocol-aave.svg'], ['Orca Whirlpools', '/brand/site/protocol-orca.png'],
+      ['Relay', '/brand/site/protocol-relay.svg'], ['Across', '/brand/site/protocol-across.svg'], ['Mayan', '/brand/site/protocol-mayan.svg'], ['Kamino Lend', '/brand/site/protocol-kamino.svg'],
+      ['LI.FI · Across', '/brand/site/protocol-lifi.svg'], ['LayerZero', '/brand/site/protocol-layerzero.svg'], ['CoW Protocol', '/brand/site/protocol-cow.svg']] as const) {
+      expect(mark(name), name).toContain(`src="${src}"`);
+      expect(existsSync(new URL(`../../public${src}`, import.meta.url)), src).toBe(true);
+    }
+    // A mark its owner draws in one light colour keeps a dark ground, so it reads in both themes.
+    for (const name of ['Aave V3', 'Across', 'Mayan', 'Kamino Lend', 'LI.FI', 'LayerZero', 'CoW Protocol']) expect(mark(name), name).toContain('data-ground="dark"');
+    for (const name of ['Uniswap', 'Jupiter', 'Orca', 'Relay']) expect(mark(name), name).not.toContain('data-ground');
+  });
+  it('names an integration without a file by its own monogram, and gives one integration the same mark in every one of its names', () => {
+    const html = mark('0x'); expect(html).toContain('>0X</span>'); expect(html).not.toContain('<img');
+    expect(mark('LI.FI', 'Bridge')).toBe(mark('LI.FI · Across', 'Bridge'));
+  });
+  it('shows the action itself while no provider is known: a route not selected yet, a wallet send, an id it does not know', () => {
+    const generic = mark(null, 'Bridge');
+    expect(generic).toContain('data-provider="none"'); expect(generic).toContain('<svg'); expect(generic).not.toContain('<img');
+    for (const name of ['', undefined, 'Universal Router', 'Cross-chain Router', 'Router', 'Provider not specified', 'evm.someone-new', 'Send via Uniswap']) expect(mark(name, 'Bridge'), String(name)).toBe(generic);
+    expect(mark('Wallet send', 'Send')).toContain('data-provider="none"'); expect(mark('Wallet send', 'Send')).not.toBe(generic);
+  });
+  it('is decorative and local: the name is always the text beside it, and no source leaves FloFi', () => {
+    for (const name of ['Uniswap V3', 'Aave V3', 'Relay', null]) {
+      const html = mark(name);
+      expect(html).toMatch(/<span class="provider-mark"[^>]* aria-hidden="true">.+<\/span>$/); expect(html).not.toMatch(/https?:\/\/|alt="[^"]/);
+    }
+  });
+  it('stands beside each step of the Review the chat presents, from the reviewed route itself; a later Review shows its own', () => {
+    const shown = (provider: string | null) => renderToStaticMarkup(createElement(ConversationReviewCard, { review: review({ steps: [step({ action: 'Bridge', networks: 'Base → Solana', provider })] }), language: 'EN' }));
+    expect(shown('Relay')).toMatch(/<div class="conversation-review-head"><span class="provider-mark" data-provider="Relay"[^>]*><img [^>]*src="\/brand\/site\/protocol-relay\.svg"[^>]*><\/span><strong>1\. Bridge · Base → Solana · Relay<\/strong><\/div>/);
+    expect(shown('Mayan')).toContain('data-provider="Mayan"'); expect(shown(null)).toContain('data-provider="none"');
+    // A step-by-step workflow: every step has its mark; one not reviewed yet names its own protocol, and a bridge no route until its own Review.
+    const sequence = { total: 3, current: 1, finished: false, issue: null, awaitingDelivery: false, steps: [
+      { number: 1, action: 'Swap', amount: '2 USDC', detail: 'USDC → ETH', network: 'Base', provider: 'Uniswap', state: 'CURRENT', funding: null, delivered: null },
+      { number: 2, action: 'Supply', amount: '1 USDC', detail: null, network: 'Base', provider: 'Aave V3', state: 'NEXT', funding: null, delivered: null },
+      { number: 3, action: 'Bridge', amount: '1 USDC', detail: 'USDC → USDC', network: 'Base → Solana', provider: 'Universal Router', state: 'NEXT', funding: null, delivered: null }] } as const;
+    const html = renderToStaticMarkup(createElement(ConversationReviewCard, { review: review({ sequence }), language: 'EN' }));
+    expect([...html.matchAll(/data-provider="([^"]*)"/g)].map(match => match[1])).toEqual(['Uniswap', 'Aave', 'none']);
+    expect(html).toContain('<strong>2. Supply · Base · Aave V3</strong>'); expect(html).toContain('<strong>3. Bridge · Base → Solana</strong>');
+    // A Review kept before steps named their protocol reads as it did.
+    const kept = { ...sequence, steps: sequence.steps.map(({ provider: _provider, ...rest }) => { void _provider; return rest; }) };
+    expect(renderToStaticMarkup(createElement(ConversationReviewCard, { review: review({ sequence: kept }), language: 'EN' }))).toContain('<strong>2. Supply · Base</strong>');
   });
 });

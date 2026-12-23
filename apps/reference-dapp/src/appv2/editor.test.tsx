@@ -219,6 +219,23 @@ describe('APPV2 conversation and Canvas', () => {
     const only = render({ steps: 0, plan: [], savedPlans: { overview: () => ({ count: 0, steps: [], networks: [], state: 'draft', attention: [], drafts: 0, invalid: false }) }, drafts });
     expect(only).toContain('2 steps'); expect(only.split('Amount to set')).toHaveLength(3);
   });
+  it('MASTER-003 P10: each step of the plan carries its provider\'s mark; a bridge names its router until a route is selected, then that route, and follows it', () => {
+    closeCanvas();
+    const steps = (route: string | null) => [{ nodeId: 'n1', action: 'Swap', provider: 'Uniswap', chain: 'Base (8453)', amount: '1 USDC', pair: 'USDC → ETH' },
+      { nodeId: 'n2', action: 'Bridge', provider: 'Universal Router', route, chain: 'Base (8453) → Solana', amount: '20 USDC', pair: 'USDC → SOL' },
+      { nodeId: 'n3', action: 'Send', provider: 'Wallet send', chain: 'Base (8453)', amount: '1 USDC', pair: undefined }];
+    const rows = (route: string | null) => { const html = render({ plan: steps(route), workflow: { workflowId: 'w1', nodes: [] } }); return [...html.matchAll(/<li class="[^"]*planStep[^"]*".*?<\/li>/g)].map(match => match[0]); };
+    const waiting = rows(null);
+    expect(waiting.map(row => /data-provider="([^"]*)"/.exec(row)?.[1])).toEqual(['Uniswap', 'none', 'none']);
+    expect(waiting[0]).toContain('src="/brand/crypto/tokens/uni.svg"'); expect(waiting[1]).toContain('Universal Router · Base → Solana');
+    const relay = rows('Relay'), mayan = rows('Mayan');
+    expect(relay[1]).toContain('data-provider="Relay"'); expect(relay[1]).toContain('Relay · Base → Solana'); expect(relay[1]).not.toContain('Universal Router');
+    expect(mayan[1]).toContain('data-provider="Mayan"'); expect(mayan[1]).toContain('Mayan · Base → Solana'); expect(mayan[1]).not.toContain('Relay');
+    // A drafted step states no provider it does not have.
+    const draft = render({ steps: 0, plan: [], workflow: { workflowId: 'w1', nodes: [] }, drafts: [{ id: 'd1', action: 'Bridge', provider: '', chain: 'Solana → Base', amount: null, pair: 'USDC → USDC' }],
+      savedPlans: { overview: () => ({ count: 0, steps: [], networks: [], state: 'draft', attention: [], drafts: 0, invalid: false }) } });
+    expect(draft).toContain('data-provider="none"');
+  });
   it('an empty plan shows no plan card', () => {
     closeCanvas();
     const html = render({ steps: 0, plan: [] });

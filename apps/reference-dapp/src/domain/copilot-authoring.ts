@@ -800,7 +800,8 @@ function planSwap(a: CopilotSwapAction, g: Grounding): Plan {
     const amount = amountOf(a.amount, g, 'swap');
     const slippage = slippageOf(a.slippageBps, DEFAULT_SLIPPAGE, g, notes, DIRECT_SWAP_MAXIMUM_SLIPPAGE_BPS, true);
     const from = input.asset.symbol, to = output.asset.symbol, label = COPILOT_NETWORK_LABEL[network];
-    if (from === 'ETH' || to === 'ETH') notes.push([from, to].includes('WETH') ? m.wrapNote : m.nativeEthNote);
+    // MASTER-003 P12: only a WETH9 conversion needs a note (the slippage of its sentence never applies). An ETH swap names ETH itself; it is not explained.
+    if ([from, to].includes('ETH') && [from, to].includes('WETH')) notes.push(m.wrapNote);
     if (network === 'BASE' && [from, to].every(symbol => symbol === 'USDC' || symbol === 'WETH'))
       return { sentence: `swap ${amount} ${from} to ${to} on Base slippage ${slippage} bps`, expect: 'ADD_SWAP', notes };
     // BUILD-FLOFI-PRODUCT-POLISH-006 (P01): a swap's answer no longer repeats who signs (the Review and the wallet request say it, for this

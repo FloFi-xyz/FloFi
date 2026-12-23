@@ -6,6 +6,7 @@ import { modeBConfirm, modeBExecution, modeBInfo, modeBInstallationStep, modeBPr
 import type { ModeBPrepared } from '../server/mode-b-service';
 import { connectWallet, injectedProvider, type WalletConnection } from '../wallet/eip1193';
 import { useWorkflow } from './workflow-store';
+import { useLocalRehearsal } from './product-bootstrap';
 
 type Info = Awaited<ReturnType<typeof modeBInfo>> extends { ok: true; value: infer T } ? T :
   { available: boolean; owner?: string; executor?: string; safe?: string; executions?: readonly { executionId: string; preparedAt: string }[] };
@@ -49,7 +50,9 @@ export function ModeBProvider({ children }: { children: ReactNode }) {
     setStatus(value);
     return value;
   }, []);
+  const offered = useLocalRehearsal('modeB');
   useEffect(() => {
+    if (!offered) { setInfo({ available: false }); return; }
     let mounted = true;
     modeBInfo().then(async result => {
       const value = unwrap(result);
@@ -62,7 +65,7 @@ export function ModeBProvider({ children }: { children: ReactNode }) {
       }
     }).catch(cause => { if (mounted) setError(code(cause)); });
     return () => { mounted = false; };
-  }, []);
+  }, [offered]);
   const prepare = useCallback(() => guarded('Simulating finite authority', async () => {
     const workflow = workflowRef.current;
     const prepared = unwrap(await modeBPrepare({ workflow }));

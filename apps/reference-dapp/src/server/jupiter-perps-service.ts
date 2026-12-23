@@ -28,6 +28,7 @@ import { buildJupiterPerpsEvidence, classifyJupiterPerpsEvidence, jupiterPerpsAb
   type JupiterPerpsObservation } from '@defi-workflow-engine/reference-reconciler';
 import { isJupiterPerpsNode, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { assertExecutionEnabled } from './execution-guard.ts';
+import { provenSolanaDecision } from './solana-landing.ts';
 import { solanaTransactionClaim } from './solana-transaction-claim.ts';
 import { submissionCheckFailure } from './solana-submit-checks.ts';
 
@@ -265,7 +266,9 @@ export function createJupiterPerpsService(input: { rpc: SolanaRpc; http: Jupiter
       const observation = await reconcileJupiterPerpsAttempt(rpc, { review: record.review, attempt });
       // NOT_EXECUTED only on the reconciler's proof: the signature absent in a status answer at or past the finalized slot, and that finalized
       // block past the height after which the prepared blockhash can no longer land. Anything less proves nothing: WAIT and observe again.
-      const decision = jupiterPerpsAbsenceDecision(observation, attempt.prepared.absentAfterBlockHeight);
+      // MASTER-003 P03: and only while the RPC still serves the attempt's window (a node that pruned it answers "not there" too).
+      const decision = await provenSolanaDecision(rpc, jupiterPerpsAbsenceDecision(observation, attempt.prepared.absentAfterBlockHeight),
+        { signature: attempt.signature, sinceSlot: attempt.prepared.simulationResult.slot, lastValidBlockHeight: attempt.prepared.absentAfterBlockHeight });
       if (decision === 'WAIT') return settle(stored, { ...record, error: observation.reason === 'TRANSACTION_NOT_OBSERVED' ? `${X}_TRANSACTION_NOT_OBSERVED` : observation.reason });
       if (decision === 'EXPIRED') {
         let next: JupiterPerpsRun = record;

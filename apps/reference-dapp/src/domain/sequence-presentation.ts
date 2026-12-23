@@ -7,7 +7,7 @@
 import { formatAssetAmount } from '@defi-workflow-engine/action-registry';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import type { Workflow } from './initial-workflow';
-import { composerSummary } from './composer-presentation';
+import { composerSummary, stepRoute, type StepRoutes } from './composer-presentation';
 import type { SequenceStep } from './workflow-sequence';
 import type { SequenceView } from '../state/workflow-store';
 import { translate } from '../i18n/locale';
@@ -15,6 +15,8 @@ import { translate } from '../i18n/locale';
 type Language = 'EN' | 'PT';
 export type SequenceStepPresentation = {
   readonly number: number; readonly action: string; readonly amount: string | null; readonly detail: string | null; readonly network: string;
+  /** MASTER-003 P10: the step's own protocol, or the route its bridge was given (its router until one is selected). Absent in a Review kept before it was recorded. */
+  readonly provider?: string | null;
   /** COMPLETED: executed and reconciled; CURRENT: the step simulated, reviewed and signed now; NEXT: simulated after the steps before it. */
   readonly state: 'COMPLETED' | 'CURRENT' | 'NEXT';
   /** A funded step: the producing step's number, the authored cap, and (once known) the amount it spends. */
@@ -23,11 +25,11 @@ export type SequenceStepPresentation = {
 };
 export type SequencePresentation = { readonly total: number; readonly current: number; readonly finished: boolean; readonly steps: readonly SequenceStepPresentation[] };
 
-function card(workflow: Workflow, context: ReviewContext, nodeId: string) {
+function card(workflow: Workflow, context: ReviewContext, nodeId: string, routes: StepRoutes | null = null) {
   const node = workflow.nodes.find(item => item.nodeId === nodeId);
   if (!node) return null;
   const summary = composerSummary(workflow, node, context);
-  return { action: summary.action, amount: summary.amount === 'Amount not available' ? null : summary.amount, detail: summary.bridgePair ?? summary.detail ?? null, network: summary.chain };
+  return { action: summary.action, amount: summary.amount === 'Amount not available' ? null : summary.amount, detail: summary.bridgePair ?? summary.detail ?? null, network: summary.chain, provider: stepRoute(routes, node) ?? summary.provider };
 }
 /** The symbol a card amount is written in ("0.001 WETH" → "WETH"). */
 const symbolOf = (amount: string | null) => amount?.split(' ').slice(1).join(' ') || '';
@@ -40,9 +42,9 @@ export function sequenceStepLabel(workflow: Workflow, context: ReviewContext, st
   const summary = card(workflow, context, step.nodeId);
   return summary ? [summary.action, summary.amount, summary.detail && !summary.amount?.includes(summary.detail) ? summary.detail : null, summary.network].filter(Boolean).join(' · ') : step.nodeId;
 }
-export function presentSequence(workflow: Workflow, context: ReviewContext, sequence: SequenceView): SequencePresentation {
+export function presentSequence(workflow: Workflow, context: ReviewContext, sequence: SequenceView, routes: StepRoutes | null = null): SequencePresentation {
   const steps = sequence.steps.map((step, index): SequenceStepPresentation => {
-    const summary = card(workflow, context, step.nodeId), done = sequence.completed[index];
+    const summary = card(workflow, context, step.nodeId, routes), done = sequence.completed[index];
     const state = index < sequence.completed.length ? 'COMPLETED' : index === sequence.cursor ? 'CURRENT' : 'NEXT';
     const producer = step.fundedBy === null ? null : sequence.steps[step.fundedBy]!, producerDone = step.fundedBy === null ? undefined : sequence.completed[step.fundedBy];
     const bound = producerDone?.received && step.input ? BigInt(producerDone.received) < BigInt(step.input.amount) ? producerDone.received : step.input.amount : null;
@@ -50,7 +52,7 @@ export function presentSequence(workflow: Workflow, context: ReviewContext, sequ
     const outputSymbol = /→\s*([^\s·]+)\s*$/.exec(summary?.detail ?? '')?.[1] ?? '';
     const output = done?.received && step.output ? `${formatAssetAmount(done.received, step.output.decimals)}${outputSymbol ? ` ${outputSymbol}` : ''}` : null;
     return { number: index + 1, action: summary?.action ?? 'Action', amount: summary?.amount ?? null, detail: summary?.detail ?? null, network: summary?.network ?? step.chainId,
-      state, delivered: output, funding: producer && step.input ? { from: producer.index + 1, cap: summary?.amount ?? formatted(step.input.amount, step, null),
+      provider: summary?.provider ?? null, state, delivered: output, funding: producer && step.input ? { from: producer.index + 1, cap: summary?.amount ?? formatted(step.input.amount, step, null),
         bound: bound ? formatted(bound, step, summary?.amount ?? null) : null } : null };
   });
   return { total: steps.length, current: sequence.cursor + 1, finished: sequence.finished, steps };

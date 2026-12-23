@@ -8,6 +8,7 @@ import type { LiquidityOperation, PreparedLiquidity, LiquidityStatus } from '../
 import { connectWallet, injectedProvider, requestExactTransaction, type WalletConnection } from '../wallet/eip1193';
 import { liquidityCallFromReview, verifyLiquidityBrowserPayload, type LiquidityVerified } from '../wallet/liquidity-eip1193';
 import { useWorkflow } from './workflow-store';
+import { useLocalRehearsal } from './product-bootstrap';
 const errorCode = (cause: unknown) => cause instanceof Error && /^[A-Z][A-Z0-9_]{2,63}$/.test(cause.message)
   ? cause.message : 'LIQUIDITY_CLIENT_ERROR';
 function unwrap<T>(result: LiquidityResult<T>): T { if (!result.ok) throw new Error(result.code); return result.value; }
@@ -42,7 +43,9 @@ export function LiquidityProvider({ children }: { children: ReactNode }) {
     busyRef.current = true; setBusy(label); setError(null);
     action().catch(cause => setError(errorCode(cause))).finally(() => { busyRef.current = false; setBusy(null); });
   }, []);
+  const offered = useLocalRehearsal('liquidity');
   useEffect(() => {
+    if (!offered) { setInfo({ available: false, reason: 'LIQUIDITY_OFF' }); return; }
     let cancelled = false;
     liquidityStatus().then(async response => {
       const result = unwrap(response);
@@ -58,7 +61,7 @@ export function LiquidityProvider({ children }: { children: ReactNode }) {
       }
     }).catch(cause => { if (!cancelled) setError(errorCode(cause)); });
     return () => { cancelled = true; };
-  }, []);
+  }, [offered]);
   const refresh = useCallback(() => guarded('Refreshing local fork status', async () => {
     const result = unwrap(await liquidityStatus()); setInfo(result);
     if (result.available) { setStatus(result.status); setPrepared(result.status.prepared); }

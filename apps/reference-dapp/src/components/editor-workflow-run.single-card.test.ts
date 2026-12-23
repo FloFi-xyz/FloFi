@@ -81,6 +81,16 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: one card in the Editor\'
     expect(render(false)).toMatchObject({ available: true, canReview: true });
   });
 
+  it('MASTER-003 P13: an availability asked for the previous wallet never replaces the answer of the wallet connected now', async () => {
+    const effects = () => hooks.effects.filter(Boolean).map(effect => effect()).filter(cleanup => typeof cleanup === 'function') as (() => void)[];
+    let late!: (value: typeof availability.value) => void; availability.value = new Promise(resolve => { late = resolve; }) as never;
+    render(); const previous = effects(); await new Promise(resolve => setTimeout(resolve, 0));
+    // Another wallet: React ends the previous effects and runs them again.
+    availability.value = { enabled: false, code: 'ACCOUNT_SESSION_REQUIRED', singleStep: false }; render(); for (const end of previous) end(); effects(); await new Promise(resolve => setTimeout(resolve, 0));
+    expect(render()).toMatchObject({ available: false }); late({ enabled: true, code: null, singleStep: true }); await new Promise(resolve => setTimeout(resolve, 0));
+    expect(render()).toMatchObject({ available: false, canReview: false });
+  });
+
   it('one Authorize → exactly ONE wallet batch, no sign-in prompt with a valid session, automatic report to the completed run', async () => {
     availability.value = { enabled: true, code: null, singleStep: true };
     render(); await settle();

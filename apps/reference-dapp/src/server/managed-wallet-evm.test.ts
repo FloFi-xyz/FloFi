@@ -2,7 +2,8 @@
 // BUILD-FLOFI-AUTH-WALLETS-001: FloFi Wallet's EVM network side serves the four catalog mainnets only, broadcasts exactly the re-resolved
 // attempt's owner-signed transaction once, and decides an unclear send by reading the network, never by sending again.
 import { describe, expect, it, vi } from 'vitest';
-import { erc7710 } from '@defi-workflow-engine/reference-compiler';
+import { erc4337, erc7710 } from '@defi-workflow-engine/reference-compiler';
+import { evmWallet } from '../delegation/delegation.test-harness.ts';
 import { memorySignerProvider } from '@defi-workflow-engine/reference-executor';
 import { CATALOG_NETWORKS, type CatalogNetworkRuntime } from './catalog-networks';
 import { createManagedWalletEvm, expectedBroadcast, managedEvmNetwork, MANAGED_EVM_READ_METHODS, rawTransactionSender } from './managed-wallet-evm';
@@ -139,5 +140,21 @@ describe('the managed-wallet-evm cloud flow', () => {
     expect(flowMode('managed-wallet-evm', { GRYLOO_BASE_MAINNET: 'live' })).toBe('live');
     expect(flowMode('managed-wallet-evm', { GRYLOO_BASE_MAINNET_HARNESS: 'MOCKED_LOOPBACK_ONLY' })).toBe('harness');
     expect(flowMode('managed-wallet-evm', { GRYLOO_BASE_MAINNET_HARNESS: 'MOCKED_LOOPBACK_ONLY', VERCEL: '1' })).toBe('off');
+  });
+});
+
+describe('MASTER-003 P02: the broadcast of a transaction that also upgrades the address', () => {
+  it('is sent only with the very authorization the gate resolved, and an ordinary one never with any', async () => {
+    const owner = await evmWallet(), from = owner.address.toLowerCase(), tuple = { chainId: 8453, address: erc4337.SIMPLE_7702_ACCOUNT_V0_8, nonce: 8n };
+    const authorization = erc4337.signedEip7702Authorization(tuple, await owner.signDigest(erc4337.eip7702AuthorizationHash(tuple)), from), base = { chainId: 8453n, nonce: 7n, maxPriorityFeePerGas: 1_000_000n, maxFeePerGas: 2_000_000_000n, gasLimit: 90_000n, to: from, value: 0n, data: '0x34fcd5be' };
+    const upgrade = await owner.signTransaction({ ...base, authorization }), plain = await owner.signTransaction(base), sent: string[] = [];
+    const s = service({ read: chain().read, send: async raw => { sent.push(raw); return { ok: true, result: raw === upgrade.raw ? upgrade.hash : plain.hash }; } });
+    const expected = expectedBroadcast(decodeSignedEip1559(upgrade.raw)!.tx, upgrade.hash), ordinary = expectedBroadcast(decodeSignedEip1559(plain.raw)!.tx, plain.hash);
+    expect(ordinary).not.toHaveProperty('authorization'); expect(JSON.parse(JSON.stringify(expected))).toEqual(expected);
+    for (const patch of [undefined, { ...expected.authorization!, nonce: '9' }, { ...expected.authorization!, address: '0x' + '9'.repeat(40) }, { ...expected.authorization!, chainId: 1 }, { ...expected.authorization!, s: '0x01' }])
+      await expect(s.broadcast('0x2105', upgrade.raw, { ...expected, authorization: patch } as never)).rejects.toThrow('FLOFI_WALLET_SIGNER_MISMATCH');
+    await expect(s.broadcast('0x2105', plain.raw, { ...ordinary, authorization: expected.authorization! })).rejects.toThrow('FLOFI_WALLET_SIGNER_MISMATCH');
+    expect(sent).toEqual([]);
+    expect(await s.broadcast('0x2105', upgrade.raw, expected)).toEqual({ kind: 'HASH', hash: upgrade.hash }); expect(sent).toEqual([upgrade.raw]);
   });
 });

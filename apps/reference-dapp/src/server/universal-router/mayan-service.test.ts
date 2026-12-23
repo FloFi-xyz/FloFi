@@ -86,6 +86,9 @@ async function setup(options: { relayFeeUnits?: bigint; mayan?: (url: string) =>
     tokens: chain === UNIVERSAL_NETWORKS.base.chain ? { [BASE_USDC]: 6 } : chain === UNIVERSAL_NETWORKS['arbitrum-one'].chain ? { [ARB_USDC]: 6 }
       : chain === UNIVERSAL_NETWORKS.ethereum.chain ? { [ETH_USDC]: 6 } : {} })]));
   const solana = createSolanaMock(D.solana, { mints: { [SOL_USDC]: 6 } });
+  /** What the Solana node answers otherwise than the chain (an Error is thrown; undefined: the chain's own answer). */
+  const node: { answer?: (method: string, params: readonly unknown[]) => unknown } = {};
+  const solanaRpc: typeof solana.rpc = async (method, params) => { const said = node.answer?.(method, params); if (said instanceof Error) throw said; return said === undefined ? solana.rpc(method, params) : said; };
   proofs.height = solana.state.height;
   const relayMock = createRelayMock({ now: () => clock, decimals: () => 6, symbol: () => 'USDC', ...options.relayFeeUnits !== undefined ? { feeUnits: options.relayFeeUnits } : {} });
   const mayanCalls: string[] = [];
@@ -98,12 +101,12 @@ async function setup(options: { relayFeeUnits?: bigint; mayan?: (url: string) =>
   }, post: async () => { throw new Error('UNEXPECTED_POST'); } };
   const dir = await mkdtemp(join(tmpdir(), 'flofi-mayan-'));
   const create = () => createUniversalRouterService({ storage: createFileExecutionStorage(dir, 'UNIVERSAL_BUSY'), evmRpcs: Object.fromEntries(Object.entries(evm).map(([c, m]) => [c, m.rpc])),
-    solanaRpc: solana.rpc, providers: { relay: createRelayProvider({ http: relayMock.http }), mayan: createMayanProvider({ http: mayanHttp, randomKey: () => 4242 + seeds++ }) },
+    solanaRpc, providers: { relay: createRelayProvider({ http: relayMock.http }), mayan: createMayanProvider({ http: mayanHttp, randomKey: () => 4242 + seeds++ }) },
     provenance: 'MOCKED', executionEnabled: true, now: () => new Date(clock), mockedDeployment: D });
   const wallet = owner();
   solana.setLamports(wallet.publicKey, 2_000_000_000n);
   solana.setToken(wallet.publicKey, SOL_USDC, 500_000_000n);
-  return { service: create(), create, solana, evm, wallet, mayanCalls, dir, tick: (ms: number) => { clock += ms; } };
+  return { service: create(), create, node, solana, evm, wallet, mayanCalls, dir, tick: (ms: number) => { clock += ms; } };
 }
 type Ctx = Awaited<ReturnType<typeof setup>>;
 async function authorized(c: Ctx, w = bridge()) {
@@ -242,6 +245,31 @@ describe('BUILD-FLOFI-MAYAN-INTEGRATION-001 signing, settlement and reconciliati
     await c.service.observe(other.id);
     const second = await c.service.observe(other.id);
     expect(second).toMatchObject({ phase: 'RECONCILIATION_REQUIRED', verdict: 'DIVERGENT', error: 'UNIVERSAL_DELIVERY_CLAIMED_BY_ANOTHER_RUN' });
+  });
+  it('MASTER-003 P03: a Mayan deposit FloFi does not see expires only on the chain\'s proof; one that landed late is recognised, never repeated', async () => {
+    for (const landed of [true, false]) {
+      const c = await setup(), run = await authorized(c), begun = await c.service.begin(run.id, c.wallet.publicKey, bridge());
+      if (begun.ecosystem !== 'SOLANA') throw new Error('expected Solana');
+      const sent = await c.service.submit(run.id, c.wallet.sign(begun.unsignedTransaction)), signature = sent.attempts.at(-1)!.transactionHash!, since = (run.review.source as SolanaReviewSource).slot;
+      const seen = proofs.landed.getMockImplementation()!;
+      proofs.landed.mockImplementation(() => null);
+      c.solana.advance(1_000);
+      // Past its validity and not seen, by a node that no longer keeps the window it was sent in: nothing is said of it, and nothing is asked again.
+      c.node.answer = (method, params) => method === 'getBlock' && (params[0] as number) <= since ? new Error('MOCK_BLOCK_NOT_AVAILABLE') : undefined;
+      const unproven = await c.service.observe(run.id);
+      expect(unproven).toMatchObject({ error: 'UNIVERSAL_TRANSACTION_NOT_OBSERVED', authorization: sent.authorization });
+      expect([unproven.requote ?? false, unproven.attempts.at(-1)!.state === 'NOT_FOUND']).toEqual([false, false]);
+      await expect(c.service.begin(run.id, c.wallet.publicKey, bridge())).rejects.toThrow('UNIVERSAL_ATTEMPT_ACTIVE_OBSERVE_EXISTING');
+      delete c.node.answer;
+      if (landed) {
+        c.solana.state.transactions.set(signature, { slot: c.solana.state.slot, meta: { err: null } }); proofs.landed.mockImplementation(seen);
+        expect(await c.service.observe(run.id)).toMatchObject({ source: { transactionHash: signature } });
+      } else {
+        expect(await c.service.observe(run.id)).toMatchObject({ requote: true, authorization: null, error: 'UNIVERSAL_TRANSACTION_EXPIRED_NOT_EXECUTED', attempts: [{ state: 'NOT_FOUND' }] });
+        await expect(c.service.review(run.id, run.review.commitment, bridge())).rejects.toThrow('UNIVERSAL_REQUOTE_REQUIRED');
+      }
+      expect([...c.solana.state.sent.keys()]).toEqual([signature]);
+    }
   });
   it('a changed transaction is refused before anything is sent: a missing message-account signature, other bytes, or another signer', async () => {
     const c = await setup();

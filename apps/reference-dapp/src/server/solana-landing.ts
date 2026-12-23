@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { SolanaRpc } from '@defi-workflow-engine/reference-compiler';
+import { proveSolanaAbsence } from '@defi-workflow-engine/reference-reconciler';
 import { executionRefusal } from './execution-guard.ts';
 
 /**
@@ -48,4 +49,17 @@ export async function rebroadcastSolanaTransaction(rpc: SolanaRpc, input: Solana
     // Preflight already ran on the first send; the RPC forwards these bytes to the current leaders once (the next observation re-sends again).
     return await rpc('sendTransaction', [input.transaction, { encoding: 'base64', skipPreflight: true, maxRetries: 0 }]) === input.signature;
   } catch { return false; }
+}
+
+/**
+ * MASTER-003 P03: a signed attempt is "expired, never executed" only on the chain's own proof (`solana-absence.ts` in the reconciler), never on a height and
+ * a status read apart. A failed status read, a node behind the finalized slot or one that no longer keeps the attempt's window says "not seen" too, and the
+ * owner would be told to make the same payment again. Without the proof the attempt stays as it is and is observed again.
+ */
+export async function provenSolanaDecision<D extends 'FOUND' | 'WAIT' | 'EXPIRED'>(rpc: SolanaRpc, decision: D,
+  attempt: { readonly signature: string | null | undefined; /** The slot the Review read the chain at. */ readonly sinceSlot: number; readonly lastValidBlockHeight: number }): Promise<D | 'WAIT'> {
+  if (decision !== 'EXPIRED') return decision;
+  if (!attempt.signature) return 'WAIT';
+  const { signature, sinceSlot, lastValidBlockHeight } = attempt, proof = await proveSolanaAbsence(rpc, { signatures: [signature], sinceSlot, lastValidBlockHeight });
+  return proof.state === 'PROVEN' && proof.absent.length ? decision : 'WAIT';
 }

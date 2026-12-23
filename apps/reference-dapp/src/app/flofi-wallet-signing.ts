@@ -237,7 +237,8 @@ export function signingGate(store: Pick<AccountStore, 'consumeProof'>, wallets: 
     // Owner requirement: so must a Circle upgrade's EIP-7702 authorization.
     if ((resolved.value.evm || resolved.value.typedData || resolved.value.authorization) && resolved.value.expiresAtMs - (deps.now ?? Date.now)() < PRIVY_EVM_SIGNING_WINDOW_MS) return { ok: false, code: 'FLOFI_WALLET_REVIEW_EXPIRING' };
     // P05 (flofi-bridge review): a flow's own gate can be open while its source network's owner execution is off. Never sign what FloFi won't send.
-    const closed = resolved.value.evm ? await deps.broadcastRefusal?.(resolved.value.evm.chainId) : null;
+    // MASTER-003 (P02): nor an account upgrade whose own transaction FloFi would not send.
+    const sends = resolved.value.evm?.chainId ?? resolved.value.authorization?.chainId, closed = sends !== undefined ? await deps.broadcastRefusal?.(sends) : null;
     if (closed) return { ok: false, code: closed };
     let claimed: boolean;
     try {

@@ -65,6 +65,14 @@ describe('shared wallet and existing Review capability', () => {
     Object.assign(run, { divergence: undefined, quote: { ...run.quote, ownerReview: undefined } });
     expect(useReviewAuthorization('public').authorization.ready).toBe(false);
   });
+  it('MASTER-003 P05: a Base Review whose network fee was read for a wallet belongs to that wallet; one made without a wallet stays open to the first', () => {
+    const fixture = reviewFixture();
+    if (fixture.source.kind !== 'public' || !fixture.source.state.run) throw Error('fixture');
+    const saved = fixture.source.state.run, on = (fields: object) => { f.stores.public = { run: { ...saved, quote: { ...saved.quote, chainId: 8453, ...fields } }, available: true, busy: false, retired: false, recoveryOnly: false, review: vi.fn() };
+      return useReviewAuthorization('public').authorization; };
+    expect(on({ networkFee: { owner: reviewOwner, requests: [] } })).toMatchObject({ owner: reviewOwner, chain: 'eip155:8453', ready: true });
+    expect(on({})).toMatchObject({ owner: null, ready: true });
+  });
   it('review UX5: a 0x Gasless Review lists its Permit2 approval as a token permission (exact, or unlimited), and a native one adds none', () => {
     const fixture = reviewFixture();
     if (fixture.source.kind !== 'public' || !fixture.source.state.run) throw Error('fixture');

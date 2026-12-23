@@ -95,7 +95,9 @@ describe('capabilities, assets, context and validation', () => {
     const native = await runCopilotTool('resolve_asset', '{"network":"base","reference":"eth"}', pt), token = await runCopilotTool('resolve_asset', '{"network":"base","reference":"cbbtc"}', pt);
     expect(native.output).toMatchObject({ ok: true, symbol: 'ETH', native: true, note: COPILOT_TOOL_NOTES.PT.native });
     expect(token.output).toMatchObject({ ok: true, symbol: 'cbBTC', note: COPILOT_TOOL_NOTES.PT.token });
-    expect((await runCopilotTool('resolve_asset', '{"network":"base","reference":"eth"}', ctx())).output).toMatchObject({ note: 'Native coin (not a wrapped token).' });
+    expect((await runCopilotTool('resolve_asset', '{"network":"base","reference":"eth"}', ctx())).output).toMatchObject({ native: true, note: 'The network’s native coin.' });
+    // MASTER-003 P12: a model repeats what a fact says; the coin's own fact makes no comparison with WETH (`native` already tells the two apart).
+    for (const notes of Object.values(COPILOT_TOOL_NOTES)) expect(notes.native).not.toMatch(/wrapped|encapsulad|WETH/i);
     const valid = await runCopilotTool('validate_strategy', JSON.stringify({ strategy: JSON.stringify({ action: 'swap', network: 'base', inputAsset: 'USDC', outputAsset: 'ETH', amount: '1' }) }), pt);
     expect(valid.output).toMatchObject({ ok: true, valid: true, authority: COPILOT_TOOL_NOTES.PT.authority });
     const plan = await runCopilotTool('plan_goal', JSON.stringify({ sourceNetwork: 'base', sourceAsset: 'USDC', amount: '25', targetNetwork: 'solana', targetAsset: 'SOL', use: 'HOLD', preference: null }), pt);

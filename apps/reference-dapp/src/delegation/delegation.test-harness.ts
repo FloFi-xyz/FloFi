@@ -6,7 +6,7 @@
  * Credentials and signs the ONE workflow authorization exactly as the UI does, through the service. Evidence from it is MOCKED.
  */
 import { createWorker, createPostgresWorkQueue, type Database, type Logger } from '@defi-workflow-engine/cloud-runtime';
-import { associatedTokenAddress, erc7710, fromBase64, serializeSignedTransaction, splDelegation, toBase64 } from '@defi-workflow-engine/reference-compiler';
+import { associatedTokenAddress, erc4337, erc7710, fromBase64, serializeSignedTransaction, splDelegation, toBase64 } from '@defi-workflow-engine/reference-compiler';
 import { memorySignerProvider, type DelegatedSignerProvider } from '@defi-workflow-engine/reference-executor';
 import { evaluateRule } from '../automations/evaluator.ts';
 import { automationLogger } from '../automations/log.ts';
@@ -42,8 +42,13 @@ export async function evmWallet() {
       return '0x' + word(sig.r) + word(sig.s) + (sig.yParity + 27).toString(16);
     },
     /** MASTER-002 (P01): an EIP-1559 transaction signed as an embedded wallet does (its raw bytes and hash; nothing is sent). */
-    async signTransaction(tx: erc7710.Eip1559) {
+    async signTransaction(tx: erc7710.Eip1559 & { readonly authorization?: erc4337.SignedEip7702Authorization }) {
       signatures++;
+      // MASTER-003 (P02): with an authorization, a type-4 transaction that carries exactly it.
+      if (tx.authorization) {
+        const upgrade = { ...tx, authorization: tx.authorization }, s = await ownerKeys.signEvmDigest(key.ref, erc7710.bytesOf(erc4337.eip7702TransactionSigningHash(upgrade)));
+        return erc4337.signedEip7702Transaction(upgrade, s.yParity, s.r, s.s);
+      }
       const sig = await ownerKeys.signEvmDigest(key.ref, erc7710.bytesOf(erc7710.eip1559SigningHash(tx)));
       return erc7710.signedEip1559(tx, sig.yParity, sig.r, sig.s);
     } };

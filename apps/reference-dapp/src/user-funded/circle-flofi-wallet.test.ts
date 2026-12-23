@@ -18,9 +18,9 @@ import { createEvmDouble } from '../delegation/harness/evm-double.ts';
 import { createCircleDouble } from '../delegation/harness/circle-double.ts';
 import { requirementOf } from '../delegation/steps.ts';
 import { composeWorkflow } from '../engine/strategy-engine';
-import { authorizeGroup, checkUserOperation, prepareGroup, reconcileEvmGroup, relayUserOperation, type Prepared, type UserFundedDeps } from './groups.ts';
+import { authorizeGroup, checkUserOperation, circleAfterClose, prepareGroup, reconcileEvmGroup, relayUserOperation, type Prepared, type UserFundedDeps } from './groups.ts';
 import { createBundlerClient } from './bundler.ts';
-import { circleFactsOf, circleOperationOf, circlePermitOf, circleUpgradeAuthorization, circleUserOpHash, consentCircleUpgrade, finalizeCircleAuthorization,
+import { circleFactsOf, circleOperationOf, circlePermitOf, circleSignedAuthorization, circleUpgradeAuthorization, circleUserOpHash, consentCircleUpgrade, finalizeCircleAuthorization,
   finalizeCirclePermit, forgetCircleVerifications } from './circle-gas.ts';
 
 const NOW = new Date('2026-11-13T12:00:00Z');
@@ -32,7 +32,8 @@ const SIMPLE_CODE = '0xef0100' + erc4337.SIMPLE_7702_ACCOUNT_V0_8.slice(2);
 
 async function setup(input: { chainId: ChainId; eth?: bigint; account?: 'PLAIN' | 'SIMPLE_7702' | 'DELEGATOR' | 'OTHER'; nonce?: bigint; wallet?: 'INJECTED' | 'FLOFI_WALLET' }) {
   const { profile, network } = PROFILES[input.chainId], chain = `eip155:${input.chainId}`;
-  const evm = createEvmDouble(input.chainId, () => Math.floor(NOW.getTime() / 1000), { profile });
+  let now = NOW;
+  const evm = createEvmDouble(input.chainId, () => Math.floor(now.getTime() / 1000), { profile });
   const circle = createCircleDouble(evm, { chainId: input.chainId });
   const owner = await evmWallet(), stranger = await evmWallet(), address = owner.address.toLowerCase();
   evm.control.fundNative(address, input.eth ?? 0n);
@@ -43,7 +44,7 @@ async function setup(input: { chainId: ChainId; eth?: bigint; account?: 'PLAIN' 
   if (input.account === 'OTHER') evm.control.setCode(address, '0xef0100' + '12'.repeat(20));
   const transport: ChainTransport = guarded(chain, 'read', 'MOCKED', circle.rpc);
   const deps: UserFundedDeps = { chains: [chain], evm: c => c === chain ? transport : null, bundler: c => c === chain ? circle.bundler : null, solana: null, jupiter: null,
-    now: () => NOW, circle: { chains: [chain], price: async () => ({ ethUsd: 3_000n * 10n ** 8n, usdcUsd: null, observedAt: NOW.toISOString() }) } };
+    now: () => now, circle: { chains: [chain], price: async () => ({ ethUsd: 3_000n * 10n ** 8n, usdcUsd: null, observedAt: NOW.toISOString() }) } };
   const c = composeWorkflow({ version: 2, steps: [{ action: 'transfer', network, asset: 'USDC', amount: '1', recipient: R1 }] });
   if (!c.ok) throw new Error(c.code);
   const req = requirementOf(c);
@@ -52,7 +53,7 @@ async function setup(input: { chainId: ChainId; eth?: bigint; account?: 'PLAIN' 
   const group = { runId: 'wfr_' + 'f'.repeat(26), groupIndex: 0, strategy: 'EVM_OWNER_STEP' as const, chain, feePayer: address, stepFrom: 0, stepTo: 0, tokenGas: true,
     wallet: input.wallet ?? 'FLOFI_WALLET' as const };
   const prepare = () => prepareGroup(deps, c, req.value, group);
-  return { evm, circle, owner, stranger, address, deps, chainId: input.chainId, usdc: profile.usdc, prepare };
+  return { evm, circle, owner, stranger, address, deps, chainId: input.chainId, usdc: profile.usdc, prepare, setNow: (ms: number) => { now = new Date(ms); } };
 }
 type Ctx = Awaited<ReturnType<typeof setup>>;
 const factsOf = (p: Readonly<Record<string, unknown>>) => circleFactsOf(p) ?? (() => { throw new Error('CIRCLE_EXPECTED'); })();
@@ -188,6 +189,29 @@ describe('FloFi Wallet + Circle: never replaces a delegation, never signs a stal
     await expect(ctx.circle.bundler.sendCircle!(op, erc4337.ENTRY_POINT_V0_7, auth)).rejects.toThrow();
     expect(ctx.circle.control.sends()).toBe(0);
     expect(ctx.evm.control.codeOf(ctx.address)).toBe('0x');
+  });
+});
+
+describe('MASTER-003 (P08): an operation that upgrades the address, never included by the network', () => {
+  it('closes as not included with the address untouched; included after that, no step runs, yet the address is upgraded and the fee charged in USDC, as the owner is told', async () => {
+    const ctx = await setup({ chainId: 8453 }), consented = value(consentCircleUpgrade(value(await ctx.prepare()).prepared, NOW)) as Prepared;
+    const authorized = value(await finalizeCircleAuthorization(ctx.deps, consented, await signAuthorization(ctx, consented))) as Prepared;
+    const f = value(await finalizeCirclePermit(ctx.deps, authorized, await signPermit(ctx, authorized))) as Prepared, facts = factsOf(f);
+    const authorization = value(authorizeGroup(f, { kind: 'EVM_USER_OPERATION', signature: await signOperation(ctx, f) }, ctx.address, NOW));
+    const submitted = value(await checkUserOperation(ctx.deps, f, authorization, ctx.address)), settle = () => reconcileEvmGroup(ctx.deps, f, submitted, authorization);
+    ctx.circle.control.dropNextSend();
+    expect(await relayUserOperation(ctx.deps, f, authorization)).toEqual({ ok: true, value: f.userOpHash });
+    ctx.setNow((Number(facts.deadline) + 60) * 1000);
+    expect(await settle()).toEqual({ status: 'FAILED', code: 'CIRCLE_OPERATION_NOT_INCLUDED', gasPaid: null, transactions: [], notExecuted: [f.userOpHash], provenAtBlock: '100' });
+    expect(ctx.circle.control.sends()).toBe(1); expect(ctx.evm.control.codeOf(ctx.address)).toBe('0x');
+    // What the sentence says could still happen, and nothing else: the same signed bytes, from whoever still holds them.
+    const usdc = () => ctx.evm.control.tokenBalance(ctx.usdc, ctx.address), before = usdc();
+    await ctx.circle.bundler.sendCircle!(circleOperationOf(facts, ctx.address, String(authorization.signature)), facts.entryPoint, circleSignedAuthorization(facts, ctx.address) ?? undefined);
+    expect(ctx.evm.control.tokenBalance(ctx.usdc, R1)).toBe(0n);
+    expect(ctx.evm.control.codeOf(ctx.address)).toBe(SIMPLE_CODE);
+    expect(before - usdc()).toBeGreaterThan(0n); expect(before - usdc()).toBeLessThanOrEqual(BigInt(facts.permitCap));
+    expect(await settle()).toMatchObject({ status: 'FAILED', code: 'USER_OPERATION_REVERTED', gasPaid: { paidInToken: { amount: (before - usdc()).toString() } } });
+    expect(await circleAfterClose(ctx.deps, f, submitted, 100n)).toMatchObject({ code: 'CIRCLE_OPERATION_INCLUDED_LATE', gasPaid: { paidInToken: { amount: (before - usdc()).toString() } } });
   });
 });
 

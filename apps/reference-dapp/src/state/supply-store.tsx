@@ -3,7 +3,7 @@
 import { WalletPendingNotice } from '../components/wallet-pending-notice';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
-import { lendingProfileOfChain, supplyFloFiWalletTransaction, supplyWalletNonce, supplyWalletTransaction, assertSupplyWalletTransaction } from '../domain/supply-authoring';
+import { lendingProfileOfChain, supplyExternalWalletTransaction, supplyFloFiWalletTransaction, supplyWalletNonce, assertSupplyWalletTransaction } from '../domain/supply-authoring';
 import { lendingProtocolOf } from '../domain/solana-lending-authoring';
 import { useWorkflow } from './workflow-store';
 import { injected, useBuild009Wallet } from './build009-wallet-store';
@@ -192,8 +192,9 @@ export function SupplyProvider({children}:{children:ReactNode}){
       accept(begin.value.record);step=begin.value.step;
       if(begin.value.record.review.commitment!==record.review.commitment)throw new Error('SUPPLY_AUTHORIZATION_REPLACED');
       assertSupplyWalletTransaction(begin.value.transaction,record.review,step);
-      // P05: FloFi Wallet signs EIP-1559 only: the same reviewed request, capped at the reviewed gas price. Every other wallet keeps its request.
-      const transaction=isFloFiSigningTarget(provider)?supplyFloFiWalletTransaction(begin.value.transaction,record.review):supplyWalletTransaction(begin.value.transaction);diagnostic.transaction=transaction;
+      // P05: FloFi Wallet signs EIP-1559 only: the same reviewed request, capped at the reviewed gas price. MASTER-003 P04: every other wallet is asked for that
+      // form too, without a nonce, so it pays the block's price plus the reviewed tip and never the whole ceiling.
+      const transaction=isFloFiSigningTarget(provider)?supplyFloFiWalletTransaction(begin.value.transaction,record.review):supplyExternalWalletTransaction(begin.value.transaction,record.review);diagnostic.transaction=transaction;
       await validateSession(begin.value.record.attempts.at(-1)!.nonce); // Fail closed if session changes during durable preparation.
       const handoff=await supplyHandoff(record.id,step,true);if(!handoff.ok)throw new Error(handoff.code);
       if(latestWallet.current.account!==session.account)throw new Error('SUPPLY_WRONG_ACCOUNT');

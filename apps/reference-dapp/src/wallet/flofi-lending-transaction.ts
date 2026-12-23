@@ -2,9 +2,10 @@
 /**
  * P05: the EIP-1559 form of a reviewed Aave request for FloFi Wallet. The Aave services review a legacy gas price; FloFi Wallet signs type 2
  * transactions only, so its request carries the same call, nonce and gas with a fee cap that is exactly the reviewed gas price.
+ * MASTER-003 P04: every other wallet is asked for this form too (`supplyExternalWalletTransaction`).
  *
- * The lending reconcilers accept this form today: a cap of at most the reviewed price, an effective price of at most the reviewed price and, on
- * Arbitrum, no priority fee (the chain takes none).
+ * The lending reconcilers accept this form today: a cap of at most the reviewed price and an effective price of at most the reviewed price. On Arbitrum
+ * One no priority fee is asked for: its node suggests none, and one that is offered is charged (read on chain on 2026-12-23).
  *
  * BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P05): elsewhere the priority fee is the one the Review bound (`priorityFee`), so the transaction pays the block's base
  * fee plus that tip and never more than the cap. A Review without one (stored before it, or made while the network's tip could not be read) keeps the
@@ -23,6 +24,12 @@ const quantity = (value: unknown): bigint => {
   return BigInt(value);
 };
 const hex = (value: bigint) => `0x${value.toString(16)}`;
+
+/**
+ * MASTER-003 P04: whether the reviewed request has a tip of its own, so its EIP-1559 form pays the block's price and not the whole ceiling: the Review bound
+ * the network's tip, or the chain is Arbitrum One, which needs none.
+ */
+export const lendingTipReviewed = (chainId: string, priorityFee: string | undefined): boolean => priorityFee !== undefined || quantity(chainId) === ARBITRUM_ONE;
 
 /** Every field is required (decimal or hex quantities in, hex out); a missing or malformed one throws, so nothing partial is ever sent or matched. */
 export function lendingEip1559Transaction(reviewed: LendingLegacyTransaction): LendingEip1559Transaction {

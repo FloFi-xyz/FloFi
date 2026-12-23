@@ -6,6 +6,7 @@ import { cookies, headers } from 'next/headers';
 import { connection } from 'next/server';
 import { currentAccountBootstrap } from '../../server/conversation-scope';
 import { engineeringUiAllowed } from '../../server/engineering-ui';
+import { localRehearsals } from '../../server/deployment';
 import { networkScope } from '../../server/network-scope';
 import { copilotConfiguredMode } from '../../server/copilot-providers';
 import { ProductWorkspace } from '../../components/product-workspace';
@@ -83,7 +84,8 @@ export default async function ProductLayout({ children }: { children: ReactNode 
     privacyNotice: parsePrivacyNotice(jar.get(PRIVACY_NOTICE_COOKIE)?.value) ?? 'UNANSWERED' as const,
     // BUILD-FLOFI-UX-FIX-003: what `learningAvailability()` returns, known with the page instead of asked when Settings first opens.
     learningTier: learningConfig(process.env).enabled ? 'ENABLED' as const : sessionAdaptation(process.env) ? 'SESSION' as const : 'OFF' as const,
-    platformFeeCollection: platformFeeActivation(process.env).collection.active };
+    platformFeeCollection: platformFeeActivation(process.env).collection.active,
+    localRehearsals: localRehearsals(process.env) };
   // BUILD-FLOFI-PRIVY-UX-001: the person's Privy wallets sign here (with Privy's own confirmation), and Disconnect logs out of Privy. The page
   // runs under the proxy's nonce policy (account-csp.ts productPagePolicy): Next.js puts the nonce on its own scripts.
   const workspace = { initialWorkflowId, engineeringEnabled, networkScope: networkScope(), bootstrap };

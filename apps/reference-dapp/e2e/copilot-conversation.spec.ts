@@ -167,6 +167,43 @@ test('a bridge asks where it should go, the button answer needs no model, and "t
   await revision(page, 3); await expect(page.locator('.build-flow-surface .composer-card')).toHaveCount(1);
 });
 
+/** MASTER-003 P11: "Continue my request" and "Discard request" were laid out at the conversation's left edge, against the sidebar, away from the composer. */
+test('the answers of a request still open line up with the composer at every width, once, and a discarded request stays discarded', async ({ page }) => {
+  await installSupplyWallet(page);
+  await openBuilder(page);
+  const answers = page.locator('.copilot').getByRole('button', { name: /^(Continue my|Discard) request$/ });
+  /** Where the two answers sit against the message field: their start against its start, the space above it, and whether they stay within it. */
+  const place = () => page.evaluate(() => {
+    const buttons = [...document.querySelectorAll('.copilot-pending button')].map(button => button.getBoundingClientRect()), field = document.querySelector('.copilot .chat-form .chat-input')!.getBoundingClientRect();
+    return { start: Math.round(Math.min(...buttons.map(box => box.left)) - field.left), within: buttons.every(box => box.right <= field.right + 1 && box.left >= field.left - 1),
+      above: Math.round(field.top - Math.max(...buttons.map(box => box.bottom))), heights: new Set(buttons.map(box => Math.round(box.height))).size };
+  });
+  const aligned = async (where: string) => {
+    await expect(answers, where).toHaveCount(2);
+    await expect.poll(async () => { const { above, ...rest } = await place(); return { ...rest, spaced: above >= 8 && above <= 24 }; }, { message: where }).toEqual({ start: 0, within: true, heights: 1, spaced: true });
+  };
+  await ask(page, 'Quero colocar 5 USDC na Aave.');
+  await expect(copilotSays(page)).toContainText('Em qual rede?');
+  await expect(answers).toHaveCount(0);
+  await ask(page, 'o que é slippage?');
+  // Beside the Canvas, then with the conversation alone: a wide screen, a laptop, below the sidebar's breakpoint and a phone.
+  await aligned('beside the Canvas');
+  await page.getByRole('button', { name: 'Close canvas', exact: true }).click();
+  for (const [width, height] of [[1920, 1080], [1280, 800], [900, 900], [390, 844], [320, 640]] as const) { await page.setViewportSize({ width, height }); await aligned(`${width}px`); }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // Continuing asks the open question again; discarding ends the request, and a later question does not bring it back.
+  await answers.first().click();
+  await expect(copilotSays(page)).toContainText('Em qual rede?');
+  await ask(page, 'o que é slippage?');
+  await expect(answers).toHaveCount(2);
+  await answers.last().click();
+  await expect(answers).toHaveCount(0);
+  await ask(page, 'o que é slippage?');
+  await expect(page.locator('.copilot .chat-form')).toBeVisible();
+  await expect(answers).toHaveCount(0);
+  await expect(page.locator('.summary-bar[data-workflow-revision="0"], [data-canvas="closed"]').first()).toBeAttached();
+});
+
 test('Cloak requests stay out of public proposals and the conversation transcript', async ({ page }) => {
   await installSupplyWallet(page);
   await openBuilder(page);

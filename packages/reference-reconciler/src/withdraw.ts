@@ -91,7 +91,7 @@ export async function reconcileWithdrawAttempt(review:SupplyReview,attempt:Suppl
     const final=rpcRecord(await rpc('eth_getBlockByNumber',[supplyHex(block),false]));if(rpcHash(final.hash)!==post.blockHash)throw new Error('WITHDRAW_REORG');
     // OP Stack receipts must carry the L1 data fee; an L1 receipt must not. Either way the cost is fully explained.
     if((receipt.l1Fee===undefined)===p.l1DataFee)throw new Error('WITHDRAW_NETWORK_COST_MISMATCH');
-    base.cost=lendingTransactionCost(review,tx,receipt,0);
+    base.cost=lendingTransactionCost(review,receipt,0);
     if(!wrapped){
       const [beforeNonce,afterNonce]=await Promise.all([rpc('eth_getTransactionCount',[review.account,supplyHex(block-1)]),rpc('eth_getTransactionCount',[review.account,supplyHex(block)])]);
       if(rpcUint(beforeNonce)!==BigInt(attempt.nonce)||rpcUint(afterNonce)!==rpcUint(beforeNonce)+1n)throw new Error('WITHDRAW_OWNER_NONCE_MISMATCH');

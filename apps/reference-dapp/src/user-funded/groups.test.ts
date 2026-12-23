@@ -407,13 +407,15 @@ describe('BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 Solana group submission and reconci
     const { compileMessageV0, serializeMessageV0, serializeTransaction, toBase64 } = await import('@defi-workflow-engine/reference-compiler');
     const tx = (payer: string) => toBase64(serializeTransaction(new Uint8Array(64).fill(1), serializeMessageV0(compileMessageV0(payer, [{ programId: '11111111111111111111111111111111',
       accounts: [{ pubkey: payer, isSigner: true, isWritable: true }], data: new Uint8Array([2, 0, 0, 0]) }], 'GHtXQBsoZHVnNFa9YevAzFr17DJjgHXk3ycTKD5xD3Zi', {}))));
-    const prepared = { kind: 'SOLANA_SIGN_ALL', transactions: [{ stepIndex: 0, lastValidBlockHeight: 150, minimumOut: null }, { stepIndex: 1, lastValidBlockHeight: 150, minimumOut: null }] } as unknown as Prepared;
+    const prepared = { kind: 'SOLANA_SIGN_ALL', transactions: [0, 1].map(stepIndex => ({ stepIndex, lastValidBlockHeight: 150, sinceSlot: 90, minimumOut: null })) } as unknown as Prepared;
     const authorization = { transactions: [{ signature: 'sig0', transaction: tx(owner) }, { signature: 'sig1', transaction: tx(owner) }] };
     const deps: UserFundedDeps = { chains: [SOLANA], evm: () => null, bundler: () => null, jupiter: null, now: () => new Date(), solana: async (method, params) => {
-      if (method === 'getSignatureStatuses') return { value: (params[0] as string[]).map(s => statuses.get(s) ?? null) };
-      if (method === 'getBlockHeight') return height;
+      if (method === 'getSignatureStatuses') return { context: { slot: height }, value: (params[0] as string[]).map(s => statuses.get(s) ?? null) };
+      if (method === 'getBlockHeight' || method === 'getSlot') return height;
+      if (method === 'getBlock') return { blockHeight: params[0] };
       if (method === 'sendTransaction') { sent.push(String(params[0])); return 'ok'; }
-      if (method === 'getTransaction') return { meta: { err: null, fee: 5000, preBalances: [100_000, 0], postBalances: [95_000, 0], preTokenBalances: [], postTokenBalances: [] } };
+      if (method === 'getTransaction') return statuses.has(String(params[0]))
+        ? { meta: { err: null, fee: 5000, preBalances: [100_000, 0], postBalances: [95_000, 0], preTokenBalances: [], postTokenBalances: [] } } : null;
       throw new Error(method);
     } };
     expect(await advanceSolanaSubmission(deps, prepared, authorization, owner)).toMatchObject({ state: 'SENT', index: 0 });
@@ -444,15 +446,18 @@ describe('BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 Solana group submission and reconci
     const { compileMessageV0, serializeMessageV0, serializeTransaction, toBase64 } = await import('@defi-workflow-engine/reference-compiler');
     const tx = (payer: string) => toBase64(serializeTransaction(new Uint8Array(64).fill(1), serializeMessageV0(compileMessageV0(payer, [{ programId: '11111111111111111111111111111111',
       accounts: [{ pubkey: payer, isSigner: true, isWritable: true }], data: new Uint8Array([2, 0, 0, 0]) }], 'GHtXQBsoZHVnNFa9YevAzFr17DJjgHXk3ycTKD5xD3Zi', {}))));
-    const three = { kind: 'SOLANA_SIGN_ALL', transactions: [0, 1, 2].map(i => ({ stepIndex: i, lastValidBlockHeight: 150, minimumOut: null })) } as unknown as Prepared;
+    const three = { kind: 'SOLANA_SIGN_ALL', transactions: [0, 1, 2].map(i => ({ stepIndex: i, lastValidBlockHeight: 150, sinceSlot: 60, minimumOut: null })) } as unknown as Prepared;
     const authorization = { transactions: [0, 1, 2].map(i => ({ signature: `sig${i}`, transaction: tx(owner) })) };
-    let reads = 0;
+    let reads = 0, startServed = true;
     const deps: UserFundedDeps = { chains: [SOLANA], evm: () => null, bundler: () => null, jupiter: null, now: () => new Date(), solana: async (method, params) => {
       if (method === 'getSignatureStatuses') {
         reads++;
-        return { value: (params[0] as string[]).map(s => statuses.get(s) ?? (reads > 1 && s === landedOnReread ? { confirmationStatus: 'confirmed', err: null } : null)) };
+        return { context: { slot: finalized }, value: (params[0] as string[]).map(s => statuses.get(s) ?? (reads > 1 && s === landedOnReread ? { confirmationStatus: 'confirmed', err: null } : null)) };
       }
       if (method === 'getBlockHeight') return (params[0] as { commitment: string }).commitment === 'finalized' ? finalized : confirmed;
+      if (method === 'getSlot') return finalized;
+      if (method === 'getBlock') { if (params[0] as number <= 60 && !startServed) throw new Error('SOLANA_RPC_ERROR'); return { blockHeight: params[0] }; }
+      if (method === 'getTransaction') return null;
       if (method === 'sendTransaction') { sent.push(String(params[0])); return 'ok'; }
       throw new Error(method);
     } };
@@ -472,10 +477,34 @@ describe('BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 Solana group submission and reconci
     // Finalized past it, but a fresh status read finds it landed after all: still never declared expired.
     finalized = 152; landedOnReread = 'sig1'; reads = 0;
     expect(await advanceSolanaSubmission(deps, three, authorization, owner)).toMatchObject({ state: 'WAITING', index: 1 });
-    // Provably expired: finalized past it and unknown on a fresh read.
-    landedOnReread = null;
-    expect(await advanceSolanaSubmission(deps, three, authorization, owner)).toMatchObject({ state: 'EXPIRED', index: 1, code: 'SOLANA_BLOCKHASH_EXPIRED' });
+    // MASTER-003 P03: unknown on a fresh read too, but from a node that no longer keeps the window it was sent in: "not there" proves nothing.
+    landedOnReread = null; startServed = false;
+    expect(await advanceSolanaSubmission(deps, three, authorization, owner)).toMatchObject({ state: 'WAITING', index: 1 });
+    // Provably expired: finalized past it, unknown on a fresh read, and its window still served.
+    startServed = true;
+    const expired = await advanceSolanaSubmission(deps, three, authorization, owner);
+    expect(expired).toMatchObject({ state: 'EXPIRED', index: 1, code: 'SOLANA_BLOCKHASH_EXPIRED' });
+    expect(expired.landed).toBeUndefined();
+    // MASTER-003 P03: a later transaction the owner's wallet sent itself ran all the same: it is named, so its step is never lost with the one that expired.
+    statuses.set('sig2', { confirmationStatus: 'finalized', err: null });
+    expect(await advanceSolanaSubmission(deps, three, authorization, owner)).toMatchObject({ state: 'EXPIRED', index: 1, landed: [2] });
     expect(sent).toHaveLength(1);
+    // MASTER-003 P03: one that failed on chain waits for the same proof about the ones after it, which the owner's wallet holds signed too.
+    statuses.clear(); statuses.set('sig0', { confirmationStatus: 'finalized', err: { InstructionError: [0, 'Custom'] } });
+    confirmed = 120; finalized = 110;
+    expect(await advanceSolanaSubmission(deps, three, authorization, owner)).toMatchObject({ state: 'WAITING', index: 0, code: null });
+    confirmed = 160; finalized = 152; startServed = false;
+    expect(await advanceSolanaSubmission(deps, three, authorization, owner)).toMatchObject({ state: 'WAITING', index: 0, code: null });
+    startServed = true;
+    expect(await advanceSolanaSubmission(deps, three, authorization, owner)).toEqual({ state: 'FAILED', index: 0, code: 'SOLANA_TRANSACTION_FAILED' });
+    statuses.set('sig2', { confirmationStatus: 'finalized', err: null });
+    expect(await advanceSolanaSubmission(deps, three, authorization, owner)).toEqual({ state: 'FAILED', index: 0, code: 'SOLANA_TRANSACTION_FAILED', landed: [2] });
+    expect(sent).toHaveLength(1);
+    // The step after a failed transaction keeps its own facts, and every transaction on chain its fee.
+    const chain: UserFundedDeps = { ...deps, solana: async (method, params) => method === 'getTransaction' ? { meta: { err: params[0] === 'sig0' ? { InstructionError: [0, 'Custom'] } : null, fee: 5000,
+      preBalances: [100_000, 0], postBalances: [params[0] === 'sig0' ? 95_000 : 85_000, 0], preTokenBalances: [], postTokenBalances: [] } } : null };
+    expect(await reconcileSolanaGroup(chain, { ...three, transactions: [0, 2].map(i => (three.transactions as readonly unknown[])[i]) } as unknown as Prepared, { hashes: ['sig0', 'sig2'] }, SOLANA, owner))
+      .toMatchObject({ status: 'FAILED', code: 'SOLANA_TRANSACTION_FAILED', gasPaid: { amount: '10000' }, transactions: ['sig0', 'sig2'], steps: [{ stepIndex: 2, spent: [{ amount: '10000' }] }] });
   });
   it('P0 regression: a first transaction already SENT is never declared expired for lack of budget while its blockhash is still valid', async () => {
     const sent: string[] = [];

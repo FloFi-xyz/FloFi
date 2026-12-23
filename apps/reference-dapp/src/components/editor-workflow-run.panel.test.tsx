@@ -703,6 +703,26 @@ describe('BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: Workflow progress says what the 
     expect(defaultView(partial)).toContain('Workflow partially completed');
     expect(partial).toContain('Partially completed: the reconciled steps stay done');
   });
+  it('MASTER-003 P08: a Circle-paid operation the network never included says it did not run and what it could still charge (EN/PT)', () => {
+    const payment = { mechanism: 'CIRCLE_USDC_PAYMASTER' as const, stage: 'OPERATION' as const, signatures: 2 as const, paymaster: OWNER, entryPoint: OWNER, permitCap: '210000', token: OWNER, symbol: 'USDC', decimals: 6 };
+    const ended = (patch: Partial<Group> = {}, run: Partial<RunView> = {}) => state({ phase: 'done', run: runOf({ state: 'FAILED', code: 'CIRCLE_OPERATION_NOT_INCLUDED', stepCount: 1, nextAction: 'NONE', steps: [step(0, 'FAILED')],
+      groups: [group(0, { strategy: 'EVM_USER_OPERATION', state: 'FAILED', code: 'CIRCLE_OPERATION_NOT_INCLUDED', signed: true, gasPayment: payment, ...patch })], ...run }) });
+    const en = render(ended()), pt = render(ended(), 'PT');
+    expect(defaultView(en)).toContain('Workflow failed');
+    expect(en).toContain('<p role="status">The network did not include this request before its time window ended, so its steps did not run and can no longer run. If the network still includes it, its network fee is charged in USDC.</p>');
+    expect(pt).toContain('<p role="status">A rede não incluiu este pedido antes de o prazo dele acabar, então as etapas dele não foram executadas e não podem mais ser. Se a rede ainda o incluir, a taxa de rede dele é cobrada em USDC.</p>');
+    expect(render(ended({ gasPayment: { ...payment, signatures: 3, upgrade: { delegate: OWNER, chainId: 8453, consented: true } } }))).toContain('If the network still includes it, your address is upgraded and its network fee is charged in USDC.');
+    for (const html of [en, pt]) expect(html).not.toMatch(/[Nn]othing was (?:sent|charged)|[Nn]ada foi (?:enviado|cobrado)|resubmits it/);
+    // What the chain showed after it closed is said instead: included after all, with what that cost, or cancelled by its owner.
+    const late = { code: 'CIRCLE_OPERATION_INCLUDED_LATE', submissions: [{ chain: 'eip155:8453', hash: '0x' + '8'.repeat(64), explorerUrl: null }] };
+    expect(render(ended(late))).toContain('so its steps did not run and can no longer run. Its network fee was charged in USDC.</p>');
+    expect(render(ended({ ...late, gasPayment: { ...payment, signatures: 3, upgrade: { delegate: OWNER, chainId: 8453, consented: true } } }), 'PT')).toContain('O seu endereço foi atualizado e a taxa de rede foi cobrada em USDC.</p>');
+    expect(render(ended({ code: 'CIRCLE_OPERATION_CANCELLED' }))).toContain('You cancelled it, so its network fee can no longer be charged.</p>');
+    for (const patch of [late, { code: 'CIRCLE_OPERATION_CANCELLED' }]) expect(render(ended(patch))).not.toMatch(/still includes it|did not relay/);
+    // Stopped at it after another step was done: that stays done, and the workflow can be ended here.
+    const halted = render(ended({ steps: [1, 1] }, { state: 'HALTED', halted: 'PARTIAL', stepCount: 2, currentStep: 1, nextAction: 'OWNER_DECIDES', steps: [step(0, 'RECONCILED'), step(1, 'FAILED')] }));
+    expect(halted).toContain('its steps did not run and can no longer run'); expect(halted).toContain(END);
+  });
   it('Details is open while the owner is asked to authorize (its disclosures in view), collapsed otherwise', () => {
     const due = runOf({ steps: [step(0, 'RECONCILED'), step(1, 'DELEGATED')], currentStep: 1, groups: [group(0, { state: 'RECONCILED', signed: true }), group(1, { state: 'PLANNED' })] });
     expect(render(state({ run: due, review: review() }))).toMatch(/editor-run-details" open=""><summary>Details/);

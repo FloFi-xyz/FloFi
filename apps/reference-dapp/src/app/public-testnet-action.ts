@@ -35,7 +35,7 @@ function catalogService(network: CatalogNetworkRuntime): PublicTestnetService {
   let service = catalogServices.get(network.id);
   if (!service) {
     service = createPublicTestnetService({ rpc: async () => { throw new Error('PUBLIC_NETWORK_UNAVAILABLE'); },
-      rpcs: { [network.chain]: network.rpc(mode, process.env) }, journalDir: join(dir, 'swap'), idPrefix: network.prefixes.swap,
+      rpcs: { [network.chain]: network.rpc(mode, process.env, network.liquidityRpcMethods) }, journalDir: join(dir, 'swap'), idPrefix: network.prefixes.swap,
       catalog: network.swapRuntime(mode, process.env, network.catalogFor(mode)),
       // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the platform fee inside the swap (the trusted server configuration).
       feePlan: integratedFeePlanner(process.env) });

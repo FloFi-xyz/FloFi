@@ -62,4 +62,10 @@ export const portugueseMainnetExec: Readonly<Record<string, string>> = {
   'The unwrap of your WETH failed on chain. Nothing was bridged; your WETH stays in your wallet.':
     'A conversão do seu WETH falhou na rede. Nada foi enviado pela ponte; seu WETH continua na sua carteira.',
   'The simulation of the WETH unwrap failed. Nothing was signed.': 'A simulação da conversão de WETH falhou. Nada foi assinado.',
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-003 (P05): the network fee of a swap on Base.
+  'Ceiling for the token approval request.': 'Teto para o pedido de aprovação do token.',
+  'Estimated network fee for token approval': 'Taxa estimada de rede para aprovar o token',
+  'Covers the token approval and the swap. Fee ceiling, not an additional charge.': 'Cobre a aprovação do token e o swap. Limite da taxa, sem custo adicional.',
+  'The network fee shown covers only the token approval. The swap\'s own fee is not available yet; your wallet shows it before you confirm the swap.':
+    'A taxa de rede mostrada cobre apenas a aprovação do token. A taxa do próprio swap ainda não está disponível; sua carteira a mostra antes de você confirmar o swap.',
 };

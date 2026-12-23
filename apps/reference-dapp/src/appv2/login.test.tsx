@@ -33,13 +33,24 @@ describe('APPV2 sign-in', () => {
     expect(button(html, 'Create a wallet with email or Google')).toContain('disabled=""');
     expect(button(html, 'Browser wallet')).toContain('disabled=""');
   });
-  it('offers the managed methods behind one row and the one wallet sign-in (the board\'s first and last wallet rows), and no provider FloFi cannot open here', () => {
+  it('offers the managed methods behind one row and the wallet sign-in in one row, and no provider FloFi cannot open here', () => {
     const html = render(state({ accounts: true, google: true, email: true, wallet: true, managedWallets: true }));
     expect(html).toContain('The wallet is yours. Ready in seconds.');
     expect(html).toContain('or use your wallet');
-    expect(html).toContain('Browser wallet'); expect(html).toContain('Other wallets');
+    expect(html).toContain('Browser wallet');
     for (const absent of ['WalletConnect', 'Phantom', 'QR code']) expect(html).not.toContain(absent);
     expect(html).toMatch(/href="\/terms">Terms<\/a>/); expect(html).toMatch(/href="\/privacy">Privacy<\/a>/);
+  });
+  it('MASTER-003 P09: the wallet sign-in is offered once, by the row that names examples and says there are more; the second row that opened the same chooser is gone, in either language', () => {
+    const offered = state({ accounts: true, google: true, apple: true, email: true, wallet: true, managedWallets: true });
+    for (const [language, row, gone] of [['EN', 'Browser wallet', 'Other wallets'], ['PT', 'Carteira do navegador', 'Outras carteiras']] as const) {
+      const html = renderToStaticMarkup(<LocaleProvider initialLanguage={language}><FloFiPrivyContext.Provider value={privy}><SignInV2 state={offered} initialError={null} returnTo="/app" mode={null}/></FloFiPrivyContext.Provider></LocaleProvider>);
+      const rows = html.slice(html.indexOf(language === 'EN' ? 'or use your wallet' : 'ou use a sua carteira')).match(/<button[^>]*>.*?<\/button>/g)!;
+      expect(rows).toHaveLength(1); expect(rows[0]).toContain(row); expect(rows[0]).toContain('MetaMask, Rabby…');
+      expect(html).not.toContain(gone);
+      // The managed entry beside it is untouched.
+      expect(button(html, language === 'EN' ? 'Create a wallet with email or Google' : 'Criar carteira com email ou Google')).toContain('aria-expanded="false"');
+    }
   });
   it('keeps the step-up and move modes of the existing screen', () => {
     expect(render(state({ accounts: true, google: true }), true, 'reauth')).toContain('data-sign-in-mode="reauth"');

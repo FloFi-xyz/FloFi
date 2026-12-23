@@ -6,7 +6,7 @@ import type { SupplyReview } from '@defi-workflow-engine/reference-compiler';
 import { resolveAssetReference } from './asset-catalogs';
 import { networkIdentity } from './network-registry';
 import { lendingProtocolOf } from './solana-lending-authoring';
-import { lendingEip1559Transaction } from '../wallet/flofi-lending-transaction';
+import { lendingEip1559Transaction, lendingTipReviewed } from '../wallet/flofi-lending-transaction';
 /**
  * Aave V3 authoring for each registered lending profile: Base Sepolia USDC, Ethereum Sepolia WBTC and (BUILD AAVE-V3-EXPANSION-001) every
  * listed reserve of the Ethereum, Base and Arbitrum One mainnet markets. The named network selects the market; the asset selects one of
@@ -113,6 +113,16 @@ export function supplyWalletTransaction(prepared:Record<string,string>):Record<s
 export function supplyFloFiWalletTransaction(prepared:Record<string,string>,review:Pick<SupplyReview,'priorityFee'>={}):Record<string,string> {
   const {from,to,data,value,chainId,nonce,gas,gasPrice}=supplyWalletTransactionFields(prepared);
   return {...lendingEip1559Transaction({from,to,data,value,chainId,nonce,gas,gasPrice,priorityFee:review.priorityFee})};
+}
+/**
+ * MASTER-003 P04: the same request for every other wallet. As prepared it is a legacy one at twice the network's gas price, and it pays that price whole: the
+ * networks charge a legacy price in full, and a wallet that turns it into EIP-1559 (MetaMask, Rabby) offers the price as the tip too. The wallet is asked
+ * for the form FloFi Wallet signs instead: the reviewed call and gas limit, the reviewed price as the maximum, and the tip the Review bound. The nonce stays
+ * the wallet's own. A Review without a tip (made before MASTER-002, or while the network's could not be read) keeps the request it was reviewed with.
+ */
+export function supplyExternalWalletTransaction(prepared:Record<string,string>,review:Pick<SupplyReview,'priorityFee'>={}):Record<string,string> {
+  const {chainId}=supplyWalletTransactionFields(prepared);
+  return supplyWalletTransaction(lendingTipReviewed(chainId,review.priorityFee)?supplyFloFiWalletTransaction(prepared,review):prepared);
 }
 function supplyWalletTransactionFields(prepared:Record<string,string>) {
   const field=(name:string)=>{const value=prepared[name];if(typeof value!=='string')throw new Error('SUPPLY_WALLET_QUANTITY_INVALID');return value;};

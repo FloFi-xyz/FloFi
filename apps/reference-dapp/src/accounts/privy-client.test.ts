@@ -9,21 +9,28 @@ import { createRequire } from 'node:module';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { ARBITRUM_ONE, ETHEREUM_MAINNET, ROBINHOOD_CHAIN_MAINNET } from '@defi-workflow-engine/action-registry';
-import { embeddedWallets, floFiPrivyConfig, PRIVY_EVM_CHAINS, privyErrorCode, privyOwnSolanaWallets, signerDocument } from './privy-client';
+import { embeddedWallets, floFiPrivyConfig, PRIVY_EVM_CHAINS, privyErrorCode, privyOwnSolanaWallets, privyTransaction, signerDocument } from './privy-client';
 import { signerPolicy } from './signer-pages';
 import { createExportSession, floFiPrivyWalletIssue, floFiSignerIssue, privyCanSign, privyExportErrorCode, type FloFiPrivy, type PrivySigningReadiness } from './privy-context';
 import { markFloFiAccount } from '../wallet/flofi-wallet-channel';
 import { PRIVY_CONNECT_SOURCES } from './privy-hosts';
 
+/**
+ * The one module of the installed Privy SDK that holds `marker`. The SDK's private file names change between releases, its rules must not: an upgrade that
+ * drops a marker, or keeps it in two places, fails here and is looked at.
+ */
+const sdkRequire = createRequire(import.meta.url), sdk = dirname(sdkRequire.resolve('@privy-io/react-auth'));
+function sdkModule(marker: string): string {
+  const found = readdirSync(sdk).filter(name => name.endsWith('.js') && readFileSync(join(sdk, name), 'utf8').includes(marker));
+  expect(found, marker).toHaveLength(1);
+  return join(sdk, found[0]!);
+}
+
 describe('FloFi’s Privy configuration', () => {
   it('disables the actual SDK catalog fetch while retaining detected external wallets and Coinbase', () => {
     // Exercise the pinned SDK's own behavior, not a duplicate of its catalog wallet list.
-    // Private module names deliberately fail closed when an SDK upgrade changes this contract.
-    const require = createRequire(import.meta.url), sdk = dirname(require.resolve('@privy-io/react-auth'));
-    const guards = readdirSync(sdk).find(name => /^guards-.*\.js$/.test(name))!;
-    const view = readdirSync(sdk).find(name => /^ConnectWalletView-.*\.js$/.test(name))!;
-    const { shouldFetchWcRegistryListings } = require(join(sdk, guards)) as { shouldFetchWcRegistryListings(list: readonly string[]): boolean };
-    const { WalletFilterer } = require(join(sdk, view)) as { WalletFilterer: new (chain: string, list: readonly string[]) => {
+    const { shouldFetchWcRegistryListings } = sdkRequire(sdkModule('exports.shouldFetchWcRegistryListings=')) as { shouldFetchWcRegistryListings(list: readonly string[]): boolean };
+    const { WalletFilterer } = sdkRequire(sdkModule('exports.WalletFilterer=')) as { WalletFilterer: new (chain: string, list: readonly string[]) => {
       getWallets(connectors: unknown[], listings: unknown[]): { wallets: { id: string; source: string; chainType: string }[]; walletCount: number } } };
     const config = floFiPrivyConfig({ apple: false }), list = config.appearance!.walletList!;
     expect(shouldFetchWcRegistryListings([...list, 'metamask', 'phantom', 'rabby_wallet', 'solflare', 'backpack'])).toBe(true);
@@ -47,10 +54,7 @@ describe('FloFi’s Privy configuration', () => {
   });
   it('lets Privy derive the wallet families from the app settings instead of forcing Solana wallets the app refuses (Phantom/Solflare P0)', () => {
     // The pinned SDK's own rule: an explicit `appearance.walletChainType` wins; otherwise `wallet_auth` / `solana_wallet_auth` decide.
-    const require = createRequire(import.meta.url), sdk = dirname(require.resolve('@privy-io/react-auth'));
-    const context = readdirSync(sdk).find(name => /^privy-context-.*\.js$/.test(name))!;
-    const source = readFileSync(join(sdk, context), 'utf8');
-    expect(source).toContain('walletChainType:t?.appearance?.walletChainType??(({evmWalletAuth:e,solanaWalletAuth:t})=>e&&t?"ethereum-and-solana":e?"ethereum-only"'
+    sdkModule('walletChainType:t?.appearance?.walletChainType??(({evmWalletAuth:e,solanaWalletAuth:t})=>e&&t?"ethereum-and-solana":e?"ethereum-only"'
       + ':t?"solana-only":"ethereum-only")({evmWalletAuth:e.wallet_auth??!1,solanaWalletAuth:e.solana_wallet_auth??!1})');
     const client = readFileSync(new URL('./privy-client.tsx', import.meta.url), 'utf8').replace(/\/\/.*$/gm, '');
     expect(client).not.toMatch(/walletChainType\s*:/);
@@ -62,7 +66,7 @@ describe('FloFi’s Privy configuration', () => {
     expect(config.loginMethods).toEqual(['google', 'email', 'wallet']);
     expect(floFiPrivyConfig({ apple: true }).loginMethods).toEqual(['google', 'apple', 'email', 'wallet']);
     expect(JSON.stringify(config)).not.toMatch(/signers|delegat|walletConnectCloudProjectId|sms|passkey/i);
-    // No nonce is handed to Privy (Privy 3.51.0 has no such option): what Privy loads must match the page policy's hosts.
+    // No nonce is handed to Privy (its option serves only the bot protection's loader): what Privy loads must match the page policy's hosts.
     expect(Object.keys(config)).not.toContain('scriptNonce');
   });
   it('signs on exactly Base, Ethereum, Arbitrum One and Robinhood Chain mainnet, each reachable under the CSP', () => {
@@ -101,7 +105,7 @@ describe('Privy errors and wallets', () => {
       expect(privyErrorCode(wrapped(cause)), String(cause)).not.toBe('PRIVY_USER_CANCELLED');
   });
   it('names a login Privy refused because a session was still open (the real SDK’s own texts), never the generic failure', () => {
-    // Texts of @privy-io/react-auth 3.51.0 (login, loginWithSiwe, the OAuth completion step).
+    // Texts of @privy-io/react-auth 3.53.1 (login, loginWithSiwe, the OAuth completion step).
     for (const text of ['Attempted to log in, but user is already logged in. Use a `link` helper instead.', 'User already authenticated',
       'Cannot login with OAuth because no OAuth flow is in progress'])
       expect(privyErrorCode(new Error(text), 'PRIVY_SIGN_IN_FAILED'), text).toBe('PRIVY_SIGN_IN_INTERRUPTED');
@@ -109,7 +113,7 @@ describe('Privy errors and wallets', () => {
     expect(privyErrorCode(new Error('User already has an embedded wallet'))).toBe('PRIVY_WALLET_LIMIT');
   });
   it('PR #254 follow-up: names Google sign-in refused inside an app\'s built-in browser (the real SDK\'s own text), never the generic retry', () => {
-    // @privy-io/react-auth 3.51.0 `initLoginWithHeadlessOAuth`: a React Native WebView (a wallet app's browser), a Facebook/Instagram/Snapchat/LinkedIn
+    // @privy-io/react-auth 3.53.1 `initLoginWithHeadlessOAuth`: a React Native WebView (a wallet app's browser), a Facebook/Instagram/Snapchat/LinkedIn
     // browser, or no usable local storage. Retrying in place can never succeed, so the person is told to open a regular browser or use another method.
     const text = 'It looks like you\'re using an in-app browser.  To log in, please try again using an external browser.';
     expect(privyErrorCode(new Error(text), 'PRIVY_SIGN_IN_FAILED')).toBe('PRIVY_OAUTH_EMBEDDED_BROWSER');
@@ -237,4 +241,25 @@ it('waits for provider dismissal even if the SDK callback is missing and accepts
   await expect(session.run(async () => { throw new Error('provider failed'); })).rejects.toThrow('provider failed');
   await session.run(async () => undefined);
   expect(session.active()).toBe(false);
+});
+
+describe('MASTER-003 (P01, P02): a transaction that also upgrades the address, through the installed SDK', () => {
+  const FROM = '0x' + '1'.repeat(40), DELEGATE = '0xe6cae83bde06e4c305530e199d7217f42808555b', tx = { to: FROM, value: '0x0', data: '0x34fcd5be00', chainId: 8453, nonce: '0x7', gas: '0x30d40', maxFeePerGas: '0x77359400', maxPriorityFeePerGas: '0xf4240' };
+  const upgrade = { ...tx, authorization: { contractAddress: DELEGATE, nonce: '0x8', signature: '0x' + '5c'.repeat(32) + '6d'.repeat(32) + '1c' } };
+  it('an ordinary transaction stays type 2 and names no list; a list larger than the SDK can count is refused', () => {
+    expect(privyTransaction(FROM, tx)).toEqual({ from: FROM, to: FROM, value: '0x0', data: tx.data, chainId: 8453, nonce: '0x7', gasLimit: '0x30d40', maxFeePerGas: '0x77359400', maxPriorityFeePerGas: '0xf4240', type: 2 });
+    expect(() => privyTransaction(FROM, { ...upgrade, authorization: { ...upgrade.authorization, nonce: '0xffffffffffffffff' } })).toThrow('FLOFI_WALLET_AUTHORIZATION_UNSUPPORTED');
+  });
+  // Types do not say it (Privy's `UnsignedTransactionRequest` has no `authorizationList`), so the real code is run: an SDK that drops the list, or asks a network for it, fails here.
+  it('the SDK\'s own preparation and wallet request keep every field and the exact authorization, and ask no network', async () => {
+    const file = sdkModule('authorizationList:e.authorizationList'), dependency = createRequire(file), module = sdkRequire(file) as Record<string, unknown>, asked: string[] = [];
+    const { createPublicClient, custom } = dependency('viem') as { createPublicClient: (x: object) => object; custom: (x: object) => object }, { base } = dependency('viem/chains') as { base: object };
+    const client = createPublicClient({ chain: base, transport: custom({ request: async ({ method }: { method: string }) => { asked.push(method); throw new Error('NO_NETWORK'); } }) });
+    const prepare = Object.values(module).find(f => typeof f === 'function' && String(f).includes('authorizationList:e.authorizationList')) as (tx: object, client: object, from: string) => Promise<object>;
+    const prepared = await prepare(privyTransaction(FROM, upgrade), client, FROM);
+    const { toWalletApiUnsignedEthTransaction } = dependency('@privy-io/js-sdk-core') as { toWalletApiUnsignedEthTransaction: (x: object) => object };
+    for (const value of [privyTransaction(FROM, upgrade), prepared]) expect(toWalletApiUnsignedEthTransaction(value)).toMatchObject({ type: 4, from: FROM, to: FROM, nonce: '0x7', chain_id: '0x2105', data: tx.data, value: '0x0', gas_limit: '0x30d40',
+      max_fee_per_gas: '0x77359400', max_priority_fee_per_gas: '0xf4240', authorization_list: [{ contract: DELEGATE, chain_id: '0x2105', nonce: '0x8', r: '0x' + '5c'.repeat(32), s: '0x' + '6d'.repeat(32), y_parity: 1 }] });
+    expect(asked).toEqual([]);
+  });
 });

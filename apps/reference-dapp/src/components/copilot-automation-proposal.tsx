@@ -12,6 +12,7 @@ import { useLocale } from '../i18n/locale';
 import { priceDifferenceLabel } from '../domain/slippage-policy';
 import { alertRequest } from '../domain/market-monitoring-chat';
 import { useTokenRoute } from '../state/automation-tokens';
+import { forgetPage } from '../state/page-memory';
 import { TokenRouteNote } from './automation-token-picker';
 import { DELEGATION_ERROR_TEXT, DelegatedLimitsFlow, useDelegation, useDelegationEnabled, useDelegationRunner } from './delegated-automations';
 import { WalletProof, type useWalletProof } from './wallet-proof';
@@ -86,7 +87,8 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
       else if (result.code === 'WALLET_SESSION_REQUIRED') { setAccess(null); setVerification(ownerKey); }
       else setError('FloFi could not complete this ({0}).'.replace('{0}', result.code));
     } catch { if (current === generation.current) setError('Automations are unavailable on this deployment right now.'); }
-    finally { lock.current = false; if (current === generation.current) setBusy(false); }
+    // MASTER-003 P13: what the Automations page remembers is from before this one, whatever its answer.
+    finally { forgetPage('automations'); lock.current = false; if (current === generation.current) setBusy(false); }
   }
   const notifyOnly = !action;
   const route = action?.kind === 'ROUTE' ? capabilities?.routes.find(r => r.network === action.network && r.asset === action.asset && (action.asset !== 'BTC' || r.quote === action.quote && r.side === action.side)) : null;

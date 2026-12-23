@@ -167,6 +167,9 @@ describe('Jupiter Perps coordinator (MOCKED re-keyed transcripts)', () => {
     expect(submitted.attempt!.state).toBe('SUBMISSION_RESULT_UNKNOWN');
     const height = submitted.attempt!.prepared.absentAfterBlockHeight;
     expect((await s.observe(submitted, { status: null, blockHeight: height })).verdict).toBe('PENDING');
+    // MASTER-003 P03: past it, but from a node that no longer keeps the attempt's window: nothing is proven.
+    expect(await s.observe(submitted, { status: null, blockHeight: height + 1, pruned: true })).toMatchObject({ verdict: 'PENDING', attempt: { state: 'SUBMISSION_RESULT_UNKNOWN' } });
+    await expect(s.begin(record.id)).rejects.toThrow('JUPITER_PERPS_EXISTING_ATTEMPT_OBSERVE_ONLY');
     const expired = await s.observe(submitted, { status: null, blockHeight: height + 1 });
     expect(expired).toMatchObject({ verdict: 'NOT_EXECUTED', error: 'JUPITER_PERPS_TRANSACTION_EXPIRED_NOT_EXECUTED', authorization: null, evidence: null,
       attempt: { state: 'NOT_FOUND', reconciled: false } });

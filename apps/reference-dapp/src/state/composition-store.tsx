@@ -6,6 +6,7 @@ import { compositionInfo, compositionPrepare, compositionExecution, compositionI
   compositionConfirm, compositionRunWorker, compositionRecoverKnown } from '../app/composition-action';
 import { connectWallet, injectedProvider, type WalletConnection } from '../wallet/eip1193';
 import { useWorkflow } from './workflow-store';
+import { useLocalRehearsal } from './product-bootstrap';
 const Context = createContext<Store | null>(null);
 type Info = Awaited<ReturnType<typeof compositionInfo>> extends { ok: true; value: infer T } ? T :
   { available: boolean; owner?: string; executor?: string; safe?: string; environment?: 'MOCKED' | 'FORK_REPRODUCED'; executions?: readonly { executionId: string; preparedAt: string }[] };
@@ -44,7 +45,9 @@ export function CompositionProvider({ children }: { children: ReactNode }) {
     const value = unwrap(await compositionExecution({ executionId }));
     setStatus(value); return value;
   }, []);
+  const offered = useLocalRehearsal('composition');
   useEffect(() => {
+    if (!offered) { setInfo({ available: false }); return; }
     let mounted = true;
     compositionInfo().then(async result => {
       const value = unwrap(result);
@@ -55,7 +58,7 @@ export function CompositionProvider({ children }: { children: ReactNode }) {
         if (mounted) setStatus(recovered); }
     }).catch(e => { if (mounted) setError(code(e)); });
     return () => { mounted = false; };
-  }, []);
+  }, [offered]);
   const prepare = useCallback(() => guarded('Preparing composition', async () => {
     const workflow = workflowRef.current;
     const prepared = unwrap(await compositionPrepare({ workflow }));

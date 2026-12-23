@@ -9,6 +9,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFloFiPrivy } from '../accounts/privy-context';
 import { accountState } from '../app/account-action';
+import { pageRead } from '../app/page-reads';
 import { resolveDestinationWallet, type DestinationCandidate, type DestinationEcosystem, type DestinationInventory, type DestinationResolution } from '../domain/destination-wallet';
 import { useCredentials } from './credentials-store';
 import { useOptionalJupiter } from './jupiter-store';
@@ -115,7 +116,7 @@ export const retryAccountWallets = invalidateAccountWallets;
 // Never associate a response with an unknown session while Privy is restoring.
 export function refreshCredentialsAccount(sessionKey: string | null) {
   invalidateAccountWallets();
-  const request = accountState();
+  const request = pageRead('account', accountState);
   if (sessionKey !== null) void readAccountWallets(sessionKey, request);
   return request;
 }
@@ -126,7 +127,7 @@ function readAccountWallets(key: string, first?: ReturnType<typeof accountState>
   // A read superseded by another session's or by an invalidation stops retrying; its answer reaches no reader of another session (each reader
   // checks its own session before using it).
   const readState = () => {
-    if (!first) return accountState();
+    if (!first) return pageRead('account', accountState);
     const request = first;
     first = undefined;
     return request;

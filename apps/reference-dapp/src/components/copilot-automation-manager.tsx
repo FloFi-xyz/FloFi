@@ -14,6 +14,7 @@ import type { RuleView } from '../automations/views';
 import type { CopilotAutomationOperation } from '../domain/copilot-intent-v2';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { useLocale } from '../i18n/locale';
+import { forgetPage } from '../state/page-memory';
 import { WalletProof, type useWalletProof } from './wallet-proof';
 
 type Load = { readonly owner: string; readonly rules: readonly RuleView[] } | null;
@@ -88,7 +89,8 @@ export function CopilotAutomationManager({ operation, request, owner, proof, dis
         else setError(t('FloFi could not complete this ({0}).', result.code));
       }
     } catch { if (current === generation.current) setError('Automations are unavailable on this deployment right now.'); }
-    finally { lock.current = false; if (current === generation.current) setBusy(false); }
+    // MASTER-003 P13: what the Automations page remembers is from before this change, whatever its answer.
+    finally { forgetPage('automations'); lock.current = false; if (current === generation.current) setBusy(false); }
   }
 
   const verb = operation === 'PAUSE' ? 'Pause' : operation === 'RESUME' ? 'Resume' : operation === 'ARCHIVE' ? 'Archive (delete)' : operation === 'RESCHEDULE' ? 'Change schedule' : null;

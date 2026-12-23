@@ -81,10 +81,6 @@
 .divider { display: flex; align-items: center; gap: 12px; margin: 4px 0; color: var(--v2-muted); font: 400 13px/1.4 var(--v2-font-sans); }
 .divider span { flex: 1; height: 1px; background: var(--v2-line); }
 
-.others { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 48px; padding: 0 16px; border: 0; border-radius: var(--v2-radius-lg); background: transparent; color: var(--v2-ink); font: 400 15px/1.3 var(--v2-font-sans); text-align: left; cursor: pointer; }
-.others:hover:not(:disabled) { background: var(--v2-soft); }
-.others:disabled { opacity: .5; cursor: default; }
-
 /* What this deployment, or this sign-in, is in: said in the card, in its own voice. */
 .note { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 14px 16px; border-radius: var(--v2-radius-lg); background: var(--v2-soft); }
 .note strong { font: 600 14px/1.4 var(--v2-font-sans); color: var(--v2-ink); }

@@ -577,6 +577,7 @@ FloFi a payer. FloFi-paid sponsorship (ADR-0009, `FLOFI_GAS_SPONSORSHIP`, `FLOFI
 
 | Variable | Purpose | Secret | Where | Dev | CI | Preview | Prod | Default / when missing |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `FLOFI_FIRST_BATCH` | `off`: a FloFi Wallet address that was never upgraded sends its first Batch Payment only through Circle or a bundler, as before MASTER-003. Unset (default): it may upgrade itself and pay in one transaction of its own, in ETH, without a bundler ([USER-FUNDED-EXECUTION.md](USER-FUNDED-EXECUTION.md)) | no | Vercel + worker | — | — | optional | optional | on: a kill switch, never a requirement |
 | `FLOFI_CIRCLE_USDC_GAS` | `enabled`: workflow runs may pay an EVM group's network fee in USDC through Circle's paymaster when the owner's ETH cannot (needs `FLOFI_BUNDLER_RPC_<chainId>` and the Chainlink price source `FLOFI_AUTOMATION_*` with an `ETH=` feed) | no | Vercel + worker | — | tests set it | optional | optional | off: `CIRCLE_GAS_NOT_ENABLED` |
 | `FLOFI_CIRCLE_USDC_GAS_CHAINS` | subset of `eip155:1,eip155:8453,eip155:42161` | no | Vercel + worker | — | — | optional | optional | all three |
 | `FLOFI_KORA_TOKEN_GAS` | `enabled`: Solana fees paid in USDC/USDT to Pimlico's hosted Kora fee payer when the owner's SOL cannot | no | API + worker + Vercel | — | tests set it | optional | optional | off: `KORA_NOT_ENABLED` |

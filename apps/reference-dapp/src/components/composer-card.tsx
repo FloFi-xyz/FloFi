@@ -9,9 +9,8 @@ import { useDisplayPrices, useLiveQuote } from '../state/build-estimate';
 import { Handle, Position } from '@xyflow/react';
 import type { composerSummary, composerNodeState } from '../domain/composer-presentation';
 import type { Command } from '../domain/commands';
-import type { CanvasAction } from '../domain/canvas-authoring';
 import { BatchPaymentFields, type BatchPaymentCardData } from './batch-payment-fields';
-import { ActionIcon } from './action-icon';
+import { ActionIcon, ACTION_NAME_ICONS } from './action-icon';
 import { TRANSFER_MESSAGE_MAX, TRANSFER_MESSAGE_PROBLEM_TEXT, transferMessageProblem } from '../domain/transfer-message';
 import { TokenBrandIcon, NetworkBrandIcon } from './brand-icon';
 import { lazy, Suspense, cloneElement, createContext, isValidElement, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties, type FocusEvent, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
@@ -71,11 +70,6 @@ export function poolProposalTarget(command: Command): string | null {
   if (command.type === 'SET_CRYPTO_ACTION' && command.input.selection.action === 'pool') return command.nodeId;
   return ['SET_LIQUIDITY', 'SET_UNISWAP_LIQUIDITY', 'SET_SOLANA_LIQUIDITY'].includes(command.type) && 'nodeId' in command ? command.nodeId : null;
 }
-
-const actionIcons: Record<string, CanvasAction | 'stocks' | 'transfer' | 'batch'> = {
-  Swap: 'swap', Bridge: 'bridge', 'Pool / Liquidity': 'pool', 'Prepare liquidity': 'pool',
-  Supply: 'supply', Lending: 'lending', Borrow: 'borrow', Repay: 'repay', Withdraw: 'withdraw', Send: 'transfer', Stocks: 'stocks', 'Batch Payment': 'batch',
-};
 
 /**
  * Contributions supply both assets together; only conversions show direction. BUILD-SOLANA-MAINNET-001 (requirement C): on a Swap card the same
@@ -981,7 +975,7 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
       <Handle id="input" type="target" position={card.vertical ? Position.Top : Position.Left} isConnectable={!card.inspection && Boolean(card.connectable)}/>
       {execution && <CanvasExecutionBadge execution={execution} vertical={card.vertical}/>}
       <div className="composer-card-head">
-      <strong className="composer-action-title"><span className="composer-step-number">{tr(card.step)}</span><span className="composer-step-dot">. </span><span className="composer-action-name">{tr(card.summary.action)}</span><ActionIcon action={actionIcons[card.summary.action] ?? (card.summary.position ? 'pool' : 'action')}/></strong>
+      <strong className="composer-action-title"><span className="composer-step-number">{tr(card.step)}</span><span className="composer-step-dot">. </span><span className="composer-action-name">{tr(card.summary.action)}</span><ActionIcon action={ACTION_NAME_ICONS[card.summary.action] ?? (card.summary.position ? 'pool' : 'action')}/></strong>
       {poolCard ? null : <span className="composer-metadata">
         <span className="composer-provider" title={estimate?.provider ? tr('Estimate from {0}', estimate.provider) : undefined}>
           {tr(estimate?.provider || card.summary.provider.replace(/Cross-chain Router/g, 'Router') || 'Provider not specified')}</span>

@@ -11,7 +11,7 @@
 import { test as base, expect, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { rm, writeFile } from 'node:fs/promises';
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { build } from 'vite';
 import { tmpdir } from 'node:os';
@@ -111,12 +111,15 @@ test('the actual pinned Privy catalog hook needs no WalletConnect permission in 
   // No Privy emulator here: execute the installed SDK hook. Only its app-config context is a fixture.
   // This isolates catalog behavior; the remaining tests cover FloFi's auth/signing flows with loopback providers.
   const require = createRequire(import.meta.url), sdk = dirname(require.resolve('@privy-io/react-auth'));
-  const guards = join(sdk, readdirSync(sdk).find(name => /^guards-.*\.js$/.test(name))!);
+  // The SDK's private file names change between releases; what a module exports is what this test is about. Exactly one must hold each.
+  const holding = (marker: string) => { const found = readdirSync(sdk).filter(name => name.endsWith('.js') && readFileSync(join(sdk, name), 'utf8').includes(marker));
+    expect(found, marker).toHaveLength(1); return found[0]!; };
+  const guards = join(sdk, holding('exports.shouldFetchWcRegistryListings=')), context = holding('exports.useAppConfig=');
   const result = await build({ configFile: false, logLevel: 'error',
     plugins: [{ name: 'isolated-privy-catalog', enforce: 'pre',
       resolveId(id, importer) {
         if (id === 'catalog-probe' || id.endsWith('/catalog-probe')) return '\0catalog-probe';
-        if (importer === guards && /privy-context-/.test(id)) return '\0catalog-context';
+        if (importer === guards && id.includes(context)) return '\0catalog-context';
       },
       load(id) {
         if (id === '\0catalog-context') return 'export const useAppConfig = () => ({walletConnectCloudProjectId: "fixture-only"});';
@@ -142,7 +145,7 @@ test('the actual pinned Privy catalog hook needs no WalletConnect permission in 
   expect(entry.code).toContain('fixture-only'); // Fail if SDK/CJS changes bypass the isolated context fixture.
   const nonce = cspNonce(), policy = accountPagePolicy(nonce, {});
   expect(policy).not.toMatch(/walletconnect/);
-  await page.route('**/__catalog-probe.js', route => route.fulfill({ contentType: 'application/javascript', body: entry.code }));
+  await page.route('**/__catalog-probe.js', route => route.fulfill({ contentType: 'application/javascript; charset=utf-8', body: entry.code }));
   await page.route('**/__catalog-probe', route => route.fulfill({ contentType: 'text/html', headers: { 'content-security-policy': policy },
     body: '<!doctype html><div id="probe"></div><script src="/__catalog-probe.js"></script>' }));
   const list = PRIVY_WALLET_LIST;
@@ -211,8 +214,10 @@ test('the landing opens sign-in with exactly Google, Email and the browser walle
   await (await signInMethod(page, 'Google')).waitFor();
   const methods = page.getByRole('group', { name: 'Sign-in methods' });
   await expect(methods.getByRole('button')).toHaveText(['Google', 'Email']);
-  for (const button of [...await methods.getByRole('button').all(), browserWallet(page), page.getByRole('button', { name: 'Other wallets', exact: true })])
-    await expect(button).toBeEnabled();
+  for (const button of [...await methods.getByRole('button').all(), browserWallet(page)]) await expect(button).toBeEnabled();
+  // MASTER-003 P09: one wallet row; the second one opened the same chooser.
+  await expect(browserWallet(page)).toHaveCount(1); await expect(browserWallet(page)).toContainText('MetaMask, Rabby…');
+  await expect(page.getByRole('button', { name: 'Other wallets' })).toHaveCount(0);
   await expect(page.getByText(/turnkey/i)).toHaveCount(0);
   await shot(page, '01-login-desktop-dark');
   // The account pages' nonce policy allows Privy's API and wallet frame, and nothing else outside FloFi.
@@ -233,7 +238,7 @@ test('the landing opens sign-in with exactly Google, Email and the browser walle
   await (await signInMethod(page, 'Google')).waitFor();
   await expect(page.getByRole('group', { name: 'Métodos de login' }).getByRole('button')).toHaveText(['Google', 'Email']);
   await expect(browserWallet(page)).toContainText('Carteira do navegador');
-  await expect(page.getByRole('button', { name: 'Outras carteiras', exact: true })).toBeEnabled();
+  await expect(browserWallet(page)).toBeEnabled(); await expect(page.getByRole('button', { name: 'Outras carteiras' })).toHaveCount(0);
   await shot(page, '03-login-mobile-light-pt');
 });
 

@@ -21,6 +21,7 @@ import { purchaseSwapEdit, type PurchaseAsset, AUTOMATION_CARD_ID, CARD_ISSUE, a
 import type { Workflow } from '../domain/initial-workflow';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { useTokenRoute, type TokenRouteState } from './automation-tokens';
+import { forgetPage } from './page-memory';
 
 // ── The card, kept in this browser beside the Canvas layout ──────────────────────────────────────────────────────────────────────
 export const automationCardKey = (workflowId: string) => `flofi:canvas-automation:${workflowId}`;
@@ -228,6 +229,8 @@ export function useCanvasAutomationController({ session, checking = false, dispa
       const result = await work();
       if (result.ok) { if (done) setMessage({ tone: 'status', text: done }); } else fail(result.code);
     } catch { fail(undefined); } finally {
+      // MASTER-003 P13: what the Automations page remembers is from before this change, whatever its answer.
+      forgetPage('automations');
       lock.current = false; setBusy(false);
       // Refresh from the current session's effect. A late mutation must never abort
       // the new session's overview and replace it with a read keyed to the old proof.

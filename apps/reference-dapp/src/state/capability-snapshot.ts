@@ -6,6 +6,7 @@
  * rejects, exactly where the store's own action call rejected before, so each store keeps its existing fallback. Deployment facts only; every
  * operation still checks on the server when it runs.
  */
+import { pageRead } from '../app/page-reads';
 import { deploymentCapabilities, type CapabilityKey, type CapabilityValue, type DeploymentCapabilities } from '../app/capability-action';
 import { acrossInfo } from '../app/across-action';
 import { automationsAvailability } from '../app/automation-action';
@@ -65,7 +66,7 @@ const reads = new Map<CapabilityKey, Promise<unknown>>();
 
 function answers(): Promise<DeploymentCapabilities> {
   if (snapshot) return snapshot;
-  const work = deploymentCapabilities();
+  const work = pageRead('capabilities', deploymentCapabilities);
   snapshot = work; snapshotAt = Date.now();
   // Only a batch that did not answer at all is forgotten; a probe it does not hold is asked alone (below), so one failing probe never repeats the others.
   work.catch(() => { if (snapshot === work) snapshot = null; });

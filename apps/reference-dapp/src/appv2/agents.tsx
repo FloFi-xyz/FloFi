@@ -2,7 +2,11 @@
 'use client';
 import { useEffect, useId, useState } from 'react';
 import { useLocale } from '../i18n/locale';
+import { useFloFiPrivy } from '../accounts/privy-context';
+import { forgetPage, keepPage, recallPage } from '../state/page-memory';
+import { useProductBootstrap } from '../state/product-bootstrap';
 import { assistantConnections, connectionsView, withdrawApproval, type AssistantConnections, type ConnectionsView } from '../app/connections-action';
+import { pageRead } from '../app/page-reads';
 import { ASSISTANT_PROVIDERS, ASSISTANT_SETUP, FLOFI_MCP_ENDPOINT, type AssistantProvider } from '../domain/assistant-connections';
 import { shortAddress } from '../domain/wallet-portfolio';
 import { Icon, paths } from './icons';
@@ -38,22 +42,48 @@ function Mark({ provider }: { provider: AssistantProvider }) {
     : <><img className={styles.blossomLight} src="/brand/providers/openai-blossom-black.svg" alt="" width={44} height={44}/>
       <img className={styles.blossomDark} src="/brand/providers/openai-blossom-white.svg" alt="" width={44} height={44}/></>}</span>;
 }
+type Connections = { readonly view: ConnectionsView | null; readonly code: string | null };
 const DESCRIPTION: Readonly<Record<AssistantProvider, string>> = { Claude: 'Add the FloFi connector to Claude.', ChatGPT: 'Add the FloFi app to ChatGPT.' };
 
 export function AgentsPage({ label }: { label: string }) {
   const { t: tr, language } = useLocale();
-  const [assistants, setAssistants] = useState<AssistantConnections | null>(null);
-  const [connections, setConnections] = useState<{ readonly view: ConnectionsView | null; readonly code: string | null } | null>(null);
+  // MASTER-003 P13: a later visit of the same session draws what this page last read while both reads run again. Nothing is kept while Privy still restores.
+  const { conversationScope = null } = useProductBootstrap(), privy = useFloFiPrivy();
+  const identity = privy && !privy.ready ? null : JSON.stringify([conversationScope, privy?.userId ?? null]);
+  const [remembered] = useState(() => recallPage<{ readonly assistants: AssistantConnections | null; readonly connections: Connections | null }>('agents', identity));
+  const [assistants, setAssistants] = useState<AssistantConnections | null>(remembered?.assistants ?? null);
+  const [connections, setConnections] = useState<Connections | null>(remembered?.connections ?? null);
+  // As in Credentials: what is remembered only shapes the page. A request is withdrawn, and "none" is said, once this visit read them for the session the cookie holds now.
+  const [read, setRead] = useState({ assistants: false, connections: false });
+  // Another account in this page (it signed in from another tab): nothing read for the previous one is drawn or kept, and both are read again.
+  const [session, setSession] = useState({ identity, reads: 0 });
+  if (identity !== null && identity !== session.identity) {
+    const changed = session.identity !== null;
+    setSession({ identity, reads: session.reads + (changed ? 1 : 0) });
+    if (changed) { setAssistants(null); setConnections(null); setRead({ assistants: false, connections: false }); }
+  }
   const [open, setOpen] = useState<AssistantProvider | null>(null);
   const [copied, setCopied] = useState<string | null>(null), [busy, setBusy] = useState(false);
   const connectId = useId(), requestsId = useId(), connectedId = useId(), stepsId = useId();
   useEffect(() => {
     let mounted = true;
-    assistantConnections().then(result => { if (mounted && result.ok) setAssistants(result.value); }).catch(() => undefined);
-    connectionsView().then(result => { if (mounted) setConnections(result.ok ? { view: result.value, code: null } : { view: null, code: result.code }); },
-      () => { if (mounted) setConnections({ view: null, code: 'CONNECTIONS_UNAVAILABLE' }); });
+    if (session.reads) forgetPage('agents');
+    // A read that failed or was refused shows and keeps nothing of the last one.
+    pageRead('assistants', assistantConnections).then(result => result.ok ? result.value : null, () => null)
+      .then(value => { if (mounted) { setAssistants(value); setRead(done => ({ ...done, assistants: true })); } });
+    pageRead('connections', connectionsView).then((result): Connections => result.ok ? { view: result.value, code: null } : { view: null, code: result.code }, () => ({ view: null, code: 'CONNECTIONS_UNAVAILABLE' }))
+      .then(value => { if (mounted) { setConnections(value); setRead(done => ({ ...done, connections: true })); } });
     return () => { mounted = false; };
-  }, []);
+  }, [session.reads]);
+  useEffect(() => {
+    // Only what this visit read (drawing the last read again never renews its age), and a definite answer only: a deployment without agent connections is
+    // one; a failed read is asked again from its loading state.
+    const drawn = session.reads ? null : remembered, last = { assistants: drawn?.assistants ?? null, connections: drawn?.connections ?? null };
+    if (assistants === last.assistants && connections === last.connections) return;
+    const own = { assistants: assistants === last.assistants ? null : assistants,
+      connections: connections !== last.connections && (connections?.code === null || connections?.code === 'MCP_OAUTH_NOT_ENABLED') ? connections : null };
+    keepPage('agents', identity, own.assistants || own.connections ? own : null);
+  }, [identity, assistants, connections, remembered, session.reads]);
   const endpoint = assistants?.endpoint ?? FLOFI_MCP_ENDPOINT;
   async function copy() {
     // Cleared first, so a second copy is announced again.
@@ -62,7 +92,8 @@ export function AgentsPage({ label }: { label: string }) {
   }
   async function change(work: () => ReturnType<typeof withdrawApproval>) {
     if (busy) return;
-    setBusy(true);
+    // What was read before a change is not remembered: its answer is, when this page is still here to see it.
+    setBusy(true); forgetPage('agents');
     try { const result = await work(); setConnections(current => result.ok ? { view: result.value, code: null } : { view: current?.view ?? null, code: result.code }); }
     catch { setConnections(current => ({ view: current?.view ?? null, code: 'CONNECTIONS_FAILED' })); } finally { setBusy(false); }
   }
@@ -76,7 +107,9 @@ export function AgentsPage({ label }: { label: string }) {
   return <main id="workspace" className={page.main} tabIndex={-1} aria-label={label}>
     <div className={`${page.column} ${styles.column}`}>
       <div>
-        <h1 className={page.title}>{tr('Agents')}</h1>
+        {/* What it found last is on screen while it is read again: said beside the page's one short title, where it moves nothing on a phone either. */}
+        <div className={page.sectionHead}><h1 className={page.title}>{tr('Agents')}</h1>
+          {(requests.length > 0 && !read.connections || connected.length > 0 && !read.assistants) && <span className={page.note}>{tr('Refreshing…')}</span>}</div>
         <p className={page.lede}>{tr('The same FloFi in the app, in the chat and in your AI. The AI suggests. You sign here.')}</p>
       </div>
 
@@ -113,11 +146,11 @@ export function AgentsPage({ label }: { label: string }) {
 
       <section className={page.section} aria-labelledby={requestsId}>
         <h2 id={requestsId} className={page.panelTitle}>{tr('Requests waiting for your signature')}</h2>
-        {requests.length === 0 ? <p className={styles.request} role="status"><span className={styles.requestText}><span>{tr(connections === null ? 'Checking your assistant connection…' : 'No request is waiting.')}</span></span></p>
+        {requests.length === 0 ? <p className={styles.request} role="status"><span className={styles.requestText}><span>{tr(connections === null || connections.view && !read.connections ? 'Checking your assistant connection…' : 'No request is waiting.')}</span></span></p>
           : <><ul className={styles.rows}>{requests.map(request => <li key={request.approvalId} className={styles.request}>
           <span className={page.pill} data-tone="attention">{tr('Awaiting')}</span>
           <span className={styles.requestText}>{tr('Requested by {0}', request.client)} <span>· {tr(request.fundsClass === 'REAL_FUNDS' ? 'real funds' : 'test funds')} · <time dateTime={request.createdAt}>{date(request.createdAt)}</time></span></span>
-          <button type="button" className={styles.rowAction} disabled={busy} onClick={() => void change(() => withdrawApproval(request.approvalId))}>{tr('Withdraw request')}</button>
+          <button type="button" className={styles.rowAction} disabled={busy || !read.connections} onClick={() => void change(() => withdrawApproval(request.approvalId))}>{tr('Withdraw request')}</button>
         </li>)}</ul></>}
       </section>
 
@@ -129,8 +162,8 @@ export function AgentsPage({ label }: { label: string }) {
           {/* What an agent can read is managed on the existing Connections page (linking a wallet with a fresh proof, removing a link), unchanged. */}
           <a className={page.outline} href="/connections">{tr('Manage')}</a>
         </li>)}</ul>
-          : <p className={`${page.panel} ${styles.empty}`} role="status">{tr(connections === null && assistants === null ? 'Checking your assistant connection…'
-            : connections?.code === 'MCP_OAUTH_NOT_ENABLED' ? 'Agent connections are not enabled on this deployment.' : 'No agent connected yet. Connect one above, then return here in the same browser.')}</p>}
+          : <p className={`${page.panel} ${styles.empty}`} role="status">{tr(connections?.code === 'MCP_OAUTH_NOT_ENABLED' ? 'Agent connections are not enabled on this deployment.'
+            : !read.assistants || connections === null && assistants === null ? 'Checking your assistant connection…' : 'No agent connected yet. Connect one above, then return here in the same browser.')}</p>}
         {connections?.code && connections.code !== 'MCP_OAUTH_NOT_ENABLED' && <p className={page.note} role="alert">{tr('Connections are unavailable right now. Return to your assistant and try again later.')}</p>}
         <p className={page.note}>{tr('Nothing happens without your signature. Every transaction goes through your wallet.')}</p>
       </section>

@@ -32,28 +32,26 @@ overrides:
   'eslint@10.10.0>cross-spawn': 7.1.1
   # GHSA-37g9-w4hg-h9qr: retain the existing WebSocket consumers and upgrade within ws 8.
   '@solana/rpc-subscriptions-channel-websocket@8.5.0>ws': 8.23.0
-  'viem@2.57.8>ws': 8.23.0
+  'viem@2.57.17>ws': 8.23.0
+  # MASTER-003 P01: one viem copy, Privy's own pin, as before the upgrade (else @base-org/account keeps 2.57.8 with the ws above unpatched).
+  '@base-org/account@1.1.1>viem': 2.57.17
   # BUILD-FLOFI-PRIVY-UX-001: Privy's React SDK lists packages for features FloFi does not use. FloFi removes them (owner review,
   # docs/builds/BUILD-FLOFI-PRIVY-UX-001.md §Dependencies); next.config.ts resolves their lazy imports to a module that refuses to run.
   # - WalletConnect (also disabled in FloFi's Privy config, `externalWallets.walletConnect.enabled: false`): WalletConnect Community
   #   License (proprietary; network and paid-commercial conditions). FloFi has never offered WalletConnect; injected wallets are unchanged.
-  # - x402 payments (`useX402Fetch`, unused): pulls wagmi connectors and the MetaMask SDK (ConsenSys non-commercial licence).
+  # - x402 payments (`useX402Fetch`, unused): payment code FloFi did not review. Until 3.51.0 it was `x402`, with wagmi and the MetaMask SDK.
   # - Stripe crypto onramp (`useFundWallet` card onramp, unused).
-  '@privy-io/react-auth@3.51.0>@walletconnect/ethereum-provider': '-'
-  '@privy-io/react-auth@3.51.0>@walletconnect/universal-provider': '-'
-  '@privy-io/react-auth@3.51.0>x402': '-'
-  '@privy-io/react-auth@3.51.0>@stripe/crypto': '-'
-  # GHSA-mrhx-c7xc-m3w5 (high), as for the MCP SDK above: Privy's @privy-io/api-base@1.12.0 asks for zod ^3.25.76 (no fixed 3.x exists).
-  # It builds one error schema with z.object / z.string().optional() / z.nativeEnum, unchanged in zod 4.6.6 (apps/reference-dapp/src/accounts/privy-zod.test.ts parses it).
-  '@privy-io/api-base@1.12.0>zod': 4.6.6
+  '@privy-io/react-auth@3.53.1>@walletconnect/ethereum-provider': '-'
+  '@privy-io/react-auth@3.53.1>@walletconnect/universal-provider': '-'
+  '@privy-io/react-auth@3.53.1>@x402/core': '-'
+  '@privy-io/react-auth@3.53.1>@x402/evm': '-'
+  '@privy-io/react-auth@3.53.1>@stripe/crypto': '-'
 patchedDependencies:
   'circomlibjs@0.1.7': patches/circomlibjs@0.1.7.patch
   '@streamparser/json@0.0.26': patches/@streamparser__json@0.0.26.patch
   '@xyflow/system@0.0.82': patches/@xyflow__system@0.0.82.patch
 peerDependencyRules:
   allowedVersions:
-    # BUILD-FLOFI-PRIVY-UX-001: Privy pins viem 2.57.8 in @privy-io/react-auth and @privy-io/js-sdk-core but 2.56.5 in its own
-    # @privy-io/ethereum (same minor line; one viem copy). @privy-io/node's optional @solana/kit peer is for its solana-kit entry, which
-    # FloFi does not import; the React SDK's Solana support uses @solana/kit 8.5.0 with the matching @solana-program packages.
-    '@privy-io/ethereum@0.2.5>viem': 2.57.8
+    # BUILD-FLOFI-PRIVY-UX-001: @privy-io/node's optional @solana/kit peer is for its solana-kit entry, which FloFi does not import; the React
+    # SDK's Solana support uses @solana/kit 8.5.0 with the matching @solana-program packages.
     '@privy-io/node@0.36.0>@solana/kit': 8.5.0

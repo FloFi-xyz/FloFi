@@ -69,9 +69,9 @@ export async function requestThroughPrivy(request: FloFiWalletRequest): Promise<
         let signed: string;
         try {
           signed = await privy.signEvmTransaction(request.address, { to: tx.to, value: tx.value, data: tx.data, chainId: Number(BigInt(tx.chainId)),
-            nonce: tx.nonce, gas: tx.gas, maxFeePerGas: tx.maxFeePerGas, maxPriorityFeePerGas: tx.maxPriorityFeePerGas }, privyReview(gate.value));
+            nonce: tx.nonce, gas: tx.gas, maxFeePerGas: tx.maxFeePerGas, maxPriorityFeePerGas: tx.maxPriorityFeePerGas, ...tx.authorization ? { authorization: tx.authorization } : {} }, privyReview(gate.value));
         } catch (cause) { throw afterPrivy(cause, 'FLOFI_WALLET_SUBMISSION_UNKNOWN'); }
-        // Only the exact approved nine fields leave this function: bytes Privy signed differently are dropped, never broadcast (the attempt's
+        // Only the exact approved fields leave this function (MASTER-003 P02: the authorization list included): bytes Privy signed differently are dropped, never broadcast (the attempt's
         // single signature is spent, so the outcome is unknown and reconciled, but nothing was submitted).
         try { return { signedTransaction: verifySignedEip1559(tx, signed) }; } catch { throw new Error('FLOFI_WALLET_SIGNATURE_UNKNOWN'); }
       }

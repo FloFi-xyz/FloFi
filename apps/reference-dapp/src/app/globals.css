@@ -522,6 +522,15 @@
 .brand-icon[data-mark="logo"]{border-radius:50%}
 :is(.composer-token-avatar,.composer-network-badge,.composer-bridge-network-icon,.composer-stock-mark)>.brand-icon{border-radius:50%}
 :is(.composer-token-avatar,.composer-network-badge,.composer-bridge-network-icon,.composer-stock-mark)>.brand-icon[data-shape="glyph"]{border-radius:0;padding:15%}
+/* MASTER-003 P10: the mark beside a structured action in the chat: one 20px box for a protocol's logo, its monogram, or the action's own icon while
+   no provider is known. In a sentence it sits on the first line, before the words. */
+.provider-mark{display:inline-grid;place-items:center;flex:none;box-sizing:border-box;width:20px;height:20px;overflow:hidden;border-radius:50%;font-size:11px;line-height:1}
+.provider-mark[data-ground="dark"]{padding:3px;background:#2a2f3a}
+.provider-mark[data-provider="none"]{border-radius:6px;background:var(--brand-disc);color:var(--muted)}
+.provider-mark>svg{width:14px;height:14px}
+/* Centred on the words by its own box: a baseline would follow what is inside (a logo's edge, a monogram's letters) and set each mark at another height. */
+.message p>.provider-mark{position:relative;top:-1px;margin-right:8px;vertical-align:middle}
+.message p>.provider-mark+.provider-mark{margin-left:-4px}
 .composer-equity-pill{position:relative;color:var(--blue);font:inherit;cursor:pointer}
 .composer-equity-pill:hover,.composer-equity-pill[aria-expanded="true"]{border-color:var(--accent-border);background:var(--accent-quiet)}
 .composer-robinhood-avatar{background:#ccff00}
@@ -2008,6 +2017,8 @@ button.wallet-option .wallet-option-status{border-color:var(--accent-line);backg
 .conversation-review{margin-top:8px;border:1px solid var(--line);border-radius:8px;background:var(--paper);padding:10px 12px;font-size:13px;line-height:1.45}
 .conversation-review-steps{margin:0;padding:0;list-style:none;display:grid;gap:10px}
 .conversation-review-steps>li{display:grid;gap:4px}
+.conversation-review-head{display:flex;align-items:flex-start;gap:8px}
+.conversation-review-head>strong{min-width:0}
 .conversation-review-route{color:var(--muted);overflow-wrap:anywhere}
 .conversation-review dl{margin:0;display:grid;gap:4px}
 .conversation-review dl>div{display:flex;justify-content:space-between;align-items:baseline;gap:10px}

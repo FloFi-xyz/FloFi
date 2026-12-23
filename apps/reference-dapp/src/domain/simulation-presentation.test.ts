@@ -5,9 +5,10 @@ import { createBaseSepoliaReviewContext } from '@defi-workflow-engine/reference-
 import { editorReducer, initialEditor } from './editor';
 import { canvasAddCommand } from './canvas-authoring';
 import { payableCosts } from './conversation-lifecycle';
+import { translate } from '../i18n/translate';
 import { projectReview } from './review-presentation';
 import { reviewFixture, reviewNow } from '../test-utils/review-fixture';
-import { EXECUTION_PAUSED_MESSAGE, projectSimulation, simulationStatusPresentation, simulationAmount, simulationPriceImpact, simulationError, SIMULATION_AVAILABILITY_CHECKING, type SimulationSource } from './simulation-presentation';
+import { EXECUTION_PAUSED_MESSAGE, projectSimulation, simulationStatusPresentation, simulationAmount, simulationPriceImpact, simulationError, SIMULATION_AVAILABILITY_CHECKING, type SimulationSource, simulationProvider } from './simulation-presentation';
 const context = createBaseSepoliaReviewContext(), now = Date.parse('2026-10-06T12:00:00Z');
 const expiry = new Date(now + 120_000).toISOString();
 const swap = editorReducer(initialEditor(), { type: 'ADD_SWAP', direction: 'USDC_TO_WETH', amount: '100', slippage: '50', source: 'CHAT', baseRevision: 0 }, context).workflow;
@@ -48,6 +49,20 @@ describe('simulation financial presentation', () => {
     expect(result.steps[0]).toMatchObject({ result: null, provider: null, minimum: null, priceImpact: null, slippage: null, configuredSlippage: '0.50%' });
     expect(result.fees).toEqual([]); expect(result.status).toBe('attention');
   });
+  it('MASTER-003 P10: names the route an executed bridge took, not only its router; an id it does not know stays unnamed', () => {
+    expect(['relay', 'mayan', 'layerzero', 'across', 'lifi'].map(simulationProvider)).toEqual(['Relay', 'Mayan', 'LayerZero', 'Across', 'LI.FI']);
+    for (const id of ['', 'someone-new']) expect(simulationProvider(id), id).toBeNull();
+  });
+  it('MASTER-003 P12: a swap that spends ETH says only that the fee leaves the same balance; ETH itself is not explained, in either language', () => {
+    const spends = project(snapshot('public', { run: { workflow: swap, attempts: [], outcome: null, quote: { ...quote, native: 'INPUT', inputSymbol: 'ETH', outputSymbol: 'USDC',
+      amountIn: '1000000000000000', expectedOut: '3000000', minimumOut: '2985000' } } })), told = spends.warnings.map(warning => warning.message);
+    expect(told).toContain('The network fee is paid separately from the same ETH balance.');
+    expect(told.join(' ')).not.toMatch(/native ETH|sends it with the request|no token approval/);
+    expect(translate('PT', 'The network fee is paid separately from the same ETH balance.')).toBe('A taxa de rede é paga à parte, do mesmo saldo de ETH.');
+    // A WETH9 conversion has its own terms and keeps them.
+    const wrap = project(snapshot('public', { run: { workflow: swap, attempts: [], outcome: null, quote: { ...quote, native: 'INPUT', conversion: 'WRAP', inputSymbol: 'ETH', amountIn: '1000000000000000', expectedOut: '1000000000000000', minimumOut: '1000000000000000' } } }));
+    expect(wrap.warnings.map(warning => warning.message).join(' ')).toContain('exactly 1:1, no pool, no price impact and no slippage');
+  });
   it('keeps the USDC to native ETH pool floor indicative even when a gas estimate exists', () => {
     const nativeQuote = { ...quote, native: 'OUTPUT', outputSymbol: 'ETH', amountIn: '1000000',
       expectedOut: '500000000000000', minimumOut: '497500000000000',
@@ -63,6 +78,35 @@ describe('simulation financial presentation', () => {
     const exact = projectQuote({ ownerReview: { step: 'swap', feeBudgetWei: '10000000000000' } });
     expect(exact.steps[0]?.poolQuoteOnly).toBeUndefined();
     expect(exact.fees).toMatchObject([{ value: '0.00001 ETH', treatment: 'CEILING' }]);
+    // MASTER-003 P06: a Review that also bound the swap ran that exact swap, and its one maximum is both requests' together.
+    const both = projectQuote({ ownerReview: { step: 'approval', feeBudgetWei: '10000000000000', next: { feeBudgetWei: '15000000000000', transaction: { nonce: '0x1' } } } });
+    expect(both.steps[0]?.poolQuoteOnly).toBeUndefined(); expect(both.warnings.map(warning => warning.message).join()).not.toContain('pool quote');
+    expect(both.fees).toMatchObject([{ label: 'Maximum network fee', value: '0.000025 ETH', note: 'Covers the token approval and the swap. Fee ceiling, not an additional charge.', treatment: 'CEILING' }]);
+  });
+  it('MASTER-003 P06: a swap that did not start after its approval says why, beside a Review that can be accepted or still stands', () => {
+    const at = (code: string) => project(snapshot('public', { requoted: { code, runId: 'x' }, run: { workflow: swap, quote: { ...quote, chainId: 42161, ownerReview: { step: 'swap', feeBudgetWei: '10000000000000' } }, attempts: [], outcome: null } }));
+    for (const [code, reason] of [['QUOTE_EXPIRED_REVIEW_REQUIRED', 'The reviewed quote expired before the next request could start.'], ['QUOTE_CHANGED_REVIEW_REQUIRED', 'The quote moved outside the bounds of your Review.'],
+      ['OWNER_STATE_CHANGED_REVIEW_REQUIRED', 'Your wallet’s on-chain state or the network fee changed since the Review (for example its next transaction number, allowance or the fee ceiling).'],
+      ['APPROVAL_NOT_RECONCILED', simulationError('APPROVAL_NOT_RECONCILED')], ['EXECUTION_BUSY', 'Another request for this workflow is still in progress.']] as const) {
+      expect(at(code).warnings).toContainEqual({ severity: 'attention', message: reason }); expect(at(code).status).not.toBe('blocked'); expect(at(code).fees).toHaveLength(1);
+      expect(translate('PT', reason)).not.toBe(reason);
+    }
+  });
+  it('MASTER-003 P05: a swap on Base states its estimated and its maximum network fee, and what they cover', () => {
+    const requests = [{ step: 'approval' }, { step: 'swap' }], native = { native: 'OUTPUT', outputSymbol: 'ETH', amountIn: '1000000', expectedOut: '500000000000000', minimumOut: '497500000000000' };
+    const shown = (networkFee?: object, fields: object = {}) => project(snapshot('public', { run: { workflow: swap, quote: { ...quote, chainId: 8453, ...fields, ...networkFee ? { networkFee: { estimatedWei: '1780000000000', maximumWei: '5680000000000', ...networkFee } } : {} }, attempts: [], outcome: null } }));
+    const both = shown({ requests });
+    expect(both.fees).toEqual([{ label: 'Estimated network fee', value: '0.00000178 ETH', treatment: 'ADDITIONAL' },
+      { label: 'Maximum network fee', value: '0.00000568 ETH', note: 'Covers the token approval and the swap. Fee ceiling, not an additional charge.', treatment: 'CEILING' }]);
+    expect(shown({ requests: requests.slice(1) }).fees[1]).toMatchObject({ value: '0.00000568 ETH', note: 'Fee ceiling, not an additional charge.' });
+    // The exact swap was run: neither figure needs the "pool quote" caveat, native ETH out included.
+    for (const view of [both, shown({ requests }, native)]) { expect(view.steps[0]?.poolQuoteOnly).toBeUndefined(); expect(view.warnings.map(w => w.message).join()).not.toMatch(/pool quote|only the token approval/); }
+    // Only the approval could be measured: its own figures, and the swap's fee is said to be unknown, never left out in silence.
+    const approval = shown({ requests: requests.slice(0, 1) }, native);
+    expect(approval.fees[1]).toMatchObject({ note: 'Ceiling for the token approval request.', treatment: 'CEILING' }); expect(approval.steps[0]?.poolQuoteOnly).toBe(true);
+    expect(approval.warnings.map(w => w.message)).toContain('The network fee shown covers only the token approval. The swap\'s own fee is not available yet; your wallet shows it before you confirm the swap.');
+    // Without the field (no wallet yet, or a Review made before it): no figure at all, and the same words as before.
+    expect(shown().fees).toEqual([]); expect(shown().warnings.map(w => w.message)).toContain('This is a pool quote. Network fees and exact transaction simulation are not available yet.');
   });
   it('hides expired and differently bound quotes', () => {
     const expired = project(publicSource(), now + 120_000);

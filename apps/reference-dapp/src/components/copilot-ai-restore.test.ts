@@ -23,11 +23,11 @@ import type { SavedRecipient } from '../domain/saved-recipients';
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 const f = vi.hoisted(() => ({ store: null as unknown as Record<string, unknown>, wallet: { account: null as string | null, chainId: null as string | null },
   status: null as unknown as Promise<{ mode: string }>, configured: undefined as string | undefined, catalogs: null as Promise<void> | null,
-  recipients: [] as unknown[], recipientStatus: 'READY' as string, interpret: vi.fn(), readBalance: vi.fn(), agent: vi.fn() }));
+  recipients: [] as unknown[], recipientStatus: 'READY' as string, interpret: vi.fn(), readBalance: vi.fn(), agent: vi.fn(), learning: vi.fn() }));
 vi.mock('../appv2/portfolio-store', () => ({ shortcutPortfolio: f.readBalance }));
 vi.mock('../state/copilot-agent-stream', () => ({ streamCopilotAgent: f.agent }));
 vi.mock('../app/copilot-action', () => ({ copilotStatus: () => f.status, copilotInterpret: (...args: unknown[]) => f.interpret(...args), copilotTurnReport: async () => undefined }));
-vi.mock('../app/learning-action', () => ({ learningStatus: async () => null, learningFeedback: async () => undefined, learningObserve: async () => undefined,
+vi.mock('../app/learning-action', () => ({ learningStatus: async () => f.learning(), learningFeedback: async () => undefined, learningObserve: async () => undefined,
   learningApply: async () => ({ ok: false, code: 'LEARNING_UNAVAILABLE' }) }));
 vi.mock('./wallet-proof', () => ({ LEARNING_CHANGED: 'flofi:test-learning-changed' }));
 vi.mock('../state/workflow-store', () => ({ useWorkflow: () => f.store }));
@@ -87,9 +87,16 @@ beforeAll(() => {
 beforeEach(() => {
   vi.stubGlobal('window', { addEventListener: () => undefined, removeEventListener: () => undefined });
   f.status = Promise.resolve({ mode: 'replay' }); f.configured = undefined; f.catalogs = null; f.recipients = []; f.recipientStatus = 'READY';
-  f.interpret.mockReset(); f.interpret.mockResolvedValue({ ok: false, code: 'COPILOT_UNAVAILABLE' });
+  f.interpret.mockReset(); f.interpret.mockResolvedValue({ ok: false, code: 'COPILOT_UNAVAILABLE' }); f.learning.mockReset(); f.learning.mockResolvedValue(null);
 });
 afterEach(() => { harness.unmount(); vi.unstubAllGlobals(); });
+
+it('MASTER-003 P13: a learning read that began before a Privacy & memory choice never replaces what was read after it', async () => {
+  page(askedAmount()); const before = deferred<unknown>(), off = { enabled: false }; f.learning.mockReturnValue(before.promise);
+  const copilot = await opened(); f.learning.mockResolvedValue(off); await copilot.refreshLearning();
+  before.resolve({ enabled: true, learning: { memory: 'WALLET', automatic: 'ON' } }); await flush();
+  expect(render().learning).toBe(off);
+});
 
 describe('useCopilotInterpreter: a kept question reopened (review CHAT-12)', () => {
   it('re-review F4: a reopened question whose request names a saved recipient of this page is not saved again', async () => {
