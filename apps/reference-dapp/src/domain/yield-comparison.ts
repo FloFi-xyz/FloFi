@@ -16,8 +16,9 @@ import { AAVE_V3_MARKETS, SOLANA_LENDING_PROFILES, solanaLendingAssetOf } from '
 import type { PortfolioSnapshot, SnapshotRow } from './portfolio-snapshot.ts';
 import { networkIdentity } from './network-registry.ts';
 import { centsText, signedCents } from './portfolio-intelligence.ts';
+import { PLATFORM_FEE_BPS } from '../platform-fee/policy.ts';
 import { CANONICAL_STABLECOINS, displayPriceAsset } from './price-assets.ts';
-import { aaveYieldId, APY_DIGITS, compareDecimals, cutDecimal, decimalAtLeast, decimalPerMille, solanaLendingYieldId, subtractDecimals, yieldAssetKey, type YieldMarket } from './yield-market.ts';
+import { aaveYieldId, APY_DIGITS, compareDecimals, cutDecimal, decimalAtLeast, decimalUnits, decimalPerMille, solanaLendingYieldId, subtractDecimals, yieldAssetKey, type YieldMarket } from './yield-market.ts';
 
 /** Same network before others, usual rates before unusual ones, then the higher rate. An order for reading, not a ranking of quality. */
 export const YIELD_COMPARISON_RULE = 'SAME_NETWORK_THEN_USUAL_THEN_APY' as const;
@@ -76,13 +77,14 @@ export function crossNetworkAsset(network: string, address: string | null): stri
 /** "Aave V3" and "aave-v3" name one protocol: positions carry the first, markets the second. */
 export const protocolKey = (protocol: string): string => protocol.trim().toLowerCase().replace(/[\s_]+/g, '-');
 /** The kind and id that end a lending position's key (`lendingPositionKey`: `<chain>:<protocol>:<kind>:<id>`). */
-const positionRef = (row: SnapshotRow) => (row.positionId ?? '').split(':').slice(-2);
+const positionRef = (row: { readonly positionId: string | null }) => (row.positionId ?? '').split(':').slice(-2);
 /**
  * The FloFi market a position's deposit is in, by the position's own identity and exact asset. Aave has one market per
  * asset and network, and FloFi reads Kamino obligations of the Main Market alone. A Jupiter Lend deposit is an Earn deposit only when its share mint says so: the same
  * mint in a Borrow vault is collateral at another rate, in no market a yield is offered in. Null when nothing proves one.
  */
-function marketOfPosition(row: SnapshotRow, protocol: string, asset: string): string | null {
+export function marketOfPosition(row: { readonly network: string; readonly protocol: string | null; readonly positionId: string | null; readonly asset: Pick<SnapshotRow['asset'], 'address'> }): string | null {
+  const protocol = protocolKey(row.protocol ?? ''), asset = yieldAssetKey(row.network, row.asset.address);
   if (protocol === 'aave-v3') return row.asset.address ? aaveYieldId(row.network, row.asset.address) : null;
   const [kind, id] = positionRef(row), markets = row.network === 'solana' ? SOLANA_LENDING_PROFILES.find(profile => profile.protocol === protocol)?.markets ?? [] : [];
   const market = markets.find(item => (kind === 'KAMINO_OBLIGATION' && item.product === 'KAMINO_RESERVE' || kind === 'JUPITER_EARN' && item.product === 'JUPITER_EARN' && item.fTokenMint === id)
@@ -102,6 +104,45 @@ function costsOf(relation: YieldAlternative['relation'], verified: VerifiedSwitc
   const amounts = kinds.map(kind => { const cents = signedCents(verified?.[kind]); return { kind, cents: cents !== null && cents >= 0n ? cents : null }; });
   const cents = amounts.some(item => item.cents === null) ? null : amounts.reduce((sum, item) => sum + item.cents!, 0n);
   return { items: amounts.map(item => ({ kind: item.kind, usd: item.cents === null ? 'UNKNOWN' : centsText(item.cents) })), totalUsd: cents === null ? 'UNKNOWN' : centsText(cents), cents };
+}
+/** One move into a yield market, as far as its costs can be known without asking anybody. */
+export type OfflineMove = {
+  /** The market the deposit leaves, or null for a balance in the wallet. */ readonly from: string | null; readonly to: string;
+  /** What enters from the owner's own wallet, in USD to the cent. "0.00" when the deposit takes only what the withdrawal before it delivers: FloFi's fee is of the capital that enters, once. */
+  readonly principalUsd: string;
+  /** Whether this deployment collects FloFi's fee (`platform-fee/activation.ts`). */ readonly feeCollected: boolean;
+  /** SOL in USD, or null when it was not read. */ readonly solUsd: string | null;
+  /** Every account the move uses was read to exist (`solanaAccountsExist`), so it pays no rent. */ readonly accountsExist: boolean;
+};
+/** The most lamports one operation of a Solana lending market can pay for its transaction: the base fee and the reviewed priority fee at the protocol's compute limit. */
+function lendingFeeLamports(marketId: string): bigint | null {
+  const id = /^solana-lending:(.+)$/.exec(marketId)?.[1], profile = id === undefined ? undefined : SOLANA_LENDING_PROFILES.find(item => item.markets.some(market => market.id === id));
+  return profile ? BigInt(profile.baseFeeLamports) + (BigInt(profile.maximumComputeUnits) * BigInt(profile.computeUnitPriceMicroLamports) + 999_999n) / 1_000_000n : null;
+}
+/**
+ * The costs of a move that are known offline, each an upper bound in cents, and nothing else: what is absent here is unknown, and one unknown kind means no break-even
+ * (`costsOf`). FloFi's own fee follows from the capital that enters. A network fee is known only on Solana, whose registered lending transactions have a fixed limit, and
+ * only when no account has to be created: an EVM fee needs an estimate, which Simulate makes. A bridge fee and slippage need a live quote and are never here.
+ */
+export function offlineSwitchCosts(move: OfflineMove): VerifiedSwitchCosts {
+  const principal = signedCents(move.principalUsd), steps = move.from === null ? [move.to] : [move.from, move.to], fees = steps.map(lendingFeeLamports);
+  const price = move.accountsExist && fees.every(fee => fee !== null) ? decimalUnits(move.solUsd, 8) : null;
+  // Lamports × (USD × 10^8) ÷ 10^15 is cents, rounded up.
+  const network = price !== null && price > 0n ? (fees.reduce<bigint>((sum, fee) => sum + fee!, 0n) * price + 999_999_999_999_999n) / 1_000_000_000_000_000n : null;
+  const platform = principal === null || principal < 0n ? null : move.feeCollected ? (principal * BigInt(PLATFORM_FEE_BPS) + 9_999n) / 10_000n : 0n;
+  return { ...network === null ? {} : { NETWORK_FEES: centsText(network) }, ...platform === null ? {} : { PLATFORM_FEE: centsText(platform) } };
+}
+/**
+ * Whether a move between Solana lending markets creates no account, judged from the wallet's own snapshot: it already has a deposit in the market it enters (its obligation, farm
+ * account or share account are there), and, when it leaves another market, a balance of the asset in the wallet for the withdrawal to land in. SOL is wrapped and unwrapped inside
+ * the transaction itself. A wallet with two Kamino obligations is not judged: which one a deposit enters is decided when it is prepared.
+ */
+export function solanaAccountsExist(rows: readonly SnapshotRow[], wallet: number, from: string | null, to: string): boolean {
+  const own = rows.filter(row => row.wallet === wallet && row.network === 'solana'), supplied = own.filter(row => row.kind === 'SUPPLIED' && row.units !== '0');
+  const target = supplied.filter(row => marketOfPosition(row) === to), id = /^solana-lending:(.+)$/.exec(to)?.[1], profile = SOLANA_LENDING_PROFILES.find(item => item.markets.some(market => market.id === id));
+  if (!target.length || !profile || profile.protocol === 'kamino-lend' && new Set(own.filter(row => protocolKey(row.protocol ?? '') === 'kamino-lend').map(row => row.positionId)).size !== 1) return false;
+  const asset = yieldAssetKey('solana', target[0]!.asset.address);
+  return from === null || asset === 'native' || own.some(row => row.kind === 'LIQUID' && row.units !== null && row.units !== '0' && yieldAssetKey('solana', row.asset.address) === asset);
 }
 /** What makes a rate less comparable. The reward share is of the rewards inside `apy`: a reward the provider states beside a rate read on chain is not part of that rate. */
 export function yieldFlags(market: YieldMarket): readonly YieldComparisonFlag[] {
@@ -156,7 +197,7 @@ export function compareWithPortfolio(snapshot: PortfolioSnapshot, markets: reado
       return;
     }
     const protocol = protocolKey(row.protocol ?? ''), asset = yieldAssetKey(row.network, row.asset.address);
-    const own = marketOfPosition(row, protocol, asset);
+    const own = marketOfPosition(row);
     const inIt = (market: YieldMarket) => own !== null && (market.id === own
       // The provider also lists other instances of one protocol (Aave Prime, other Kamino markets): only the one FloFi's registry proved is where the position is.
       || market.source === 'DEFILLAMA' && market.execution.kind === 'EXECUTABLE' && market.execution.action === 'supply' && market.protocol === protocol && market.network === row.network

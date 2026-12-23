@@ -10,12 +10,12 @@ import { createTokenIntelligence } from '../server/token-intelligence';
 import { validateAutomationInput, type AutomationInput } from '../automations/definition';
 import { CopilotSession } from './copilot-session.test-harness';
 import { discoveryView, MARKET_READS_PER_TURN, marketAskKey, researchView, type CopilotMarketFacts, type CopilotMarketRead, type MarketDiscoveryView, type MarketResearchView } from './market-intelligence-chat';
-import { automationWalletKind } from './copilot-automation';
-import { alertRequest, marketMonitorAnswer, marketMonitorAskText, marketMonitorTurn, priceDecimal } from './market-monitoring-chat';
+import { automationWalletKind, type AutomationDraft } from './copilot-automation';
+import { alertRequest, marketMonitorAnswer, marketMonitorAskText, marketMonitorTurn, priceDecimal, purchaseAnswered } from './market-monitoring-chat';
 import { registerNetworkCatalog, resetNetworkCatalogs } from './asset-catalogs';
 import { TOKEN_SALE_UNAVAILABLE } from './automation-token';
 import { baseCatalog } from '../server/base-mainnet.test-harness';
-import { automationCreated, type CopilotReply } from './copilot-conversation';
+import { automationCreated, automationZoned, type CopilotReply } from './copilot-conversation';
 
 const KEY = 'CG-monitor-test-key-0123456789';
 const WSOL = 'So11111111111111111111111111111111111111112', USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -623,5 +623,167 @@ describe('a message is completed only with the token it is about', () => {
     const s = bought(); expect(proposal(s, s.say('Buy 10 USDC of WIF every Monday at 9am BRT'))).toMatchObject({ schedule: { time: '09:00', timezone: 'America/Sao_Paulo' } });
     const asked = market([BONK_ROW]); asked.say('Buy BONK every Monday at 9am BRT');
     expect(proposal(asked, asked.say('10 USDC'))).toMatchObject({ schedule: { weekday: 1, time: '09:00', timezone: 'America/Sao_Paulo' }, action: { amount: '10' } });
+  });
+});
+
+describe('owner report of 2026-12-23: a purchase said over several messages, and words that are no token', () => {
+  afterEach(() => resetNetworkCatalogs());
+  it('the words of an operation are never searched as a token', () => {
+    for (const text of ['pode preparar uma operação de compra 1USDC por dia', 'quero fazer um aporte de 10 USDC por semana', 'monte uma estratégia de compra de 10 USDC todo dia às 9h da manhã', 'programe uma compra automática de 5 USDC por dia às 8h da noite',
+      'prepare a purchase operation of 1 USDC per day', 'set up an automatic trade of 10 USDC every week in the morning', 'compre 10 USDC por dia de uma moeda']) expect(marketMonitorTurn(text, null), text).toBeNull();
+  });
+  it('an ordinary word is a token only when one is called that or begins so; a ticker still lists the closest', () => {
+    const s = market([{ ...BONK_ROW, symbol: 'ZUCK', name: 'Compra Segura' }]);
+    expect(() => s.say('compra segura de 1 USDC por dia')).toThrow(/unexpected model call/);
+    const named = market([BONK_ROW]); expect(named.say('compre 10 USDC de bonk todo dia às 9h')?.kind).toBe('AUTOMATION_PROPOSAL');
+    // "Chainlink" is how people call LINK, whose name is longer: the one that begins so is listed to confirm.
+    const link = { address: '0x514910771af9ca656af840dff83e8264ecf986ca', chain: ETHEREUM, symbol: 'LINK', name: 'ChainLink Token', decimals: 18 };
+    for (const text of ['me avise quando chainlink cair abaixo de $10', 'compre 10 USDC de chainlink na Ethereum toda segunda às 9h', 'notify me when chainlink drops below $10']) { const said = market([link]).say(text); expect(said?.kind, text).toBe('ANSWER'); expect(said?.text, text).toContain(`LINK · Ethereum · ${link.address}`); }
+  });
+  it('a name where a request puts its token is answered by that name when nobody has it, and never read as a word', () => {
+    for (const [text, said] of [['compre 10 USDC de dogwifhat na Base toda segunda às 9h', /não encontrou um token chamado dogwifhat/], ['buy 10 USDC of dogwifhat on Base every Monday at 9am', /found no token called dogwifhat/], ['monitore dogwifhat na Base todo dia às 9h', /não encontrou um token chamado dogwifhat/],
+      ['me avise quando o chainlnk cair abaixo de $10', /não encontrou um token chamado chainlnk/], ['notify me when dogwifhat drops below $1', /found no token called dogwifhat/], ['quero comprar dogwifhat todo dia às 9h', /não encontrou um token chamado dogwifhat/]] as const) expect(market([]).say(text)?.text, text).toMatch(said);
+  });
+  it('a word that is also a ticker is the token when it is written as one', () => {
+    for (const [text, name] of [['Buy 10 USDC of NIGHT on Solana every Monday at 9:00', 'NIGHT'], ['monitor NIGHT on Solana every day at 9am', 'NIGHT'], ['compre 10 USDC de TRADE na Ethereum toda segunda às 9h', 'TRADE'], ['compre 10 USDC de BOT na Base todo dia às 9h', 'BOT'], ['compre 10 USDC de night na Solana toda segunda às 9h', 'night'], ['buy 10 USDC of trade on Ethereum every Monday at 9am', 'trade']] as const)
+      expect(marketMonitorTurn(text, null), text).toMatchObject({ kind: 'SEARCH', name });
+    for (const text of ['buy 10 USDC every day in the morning', 'PREPARE UMA OPERAÇÃO DE 10 USDC POR DIA DE NOITE', 'compre 10 USDC de manhã todo dia', 'compre 10 USDC de noite todo dia']) expect(marketMonitorTurn(text, null), text).toBeNull();
+  });
+  const OPEN = ['quero comprar 1 usdc de btc todo dia as 9h'], DRAFT: AutomationDraft = { kind: 'SCHEDULED_DCA', asset: 'BTC', side: 'BUY', network: null, amount: '1', spendAsset: 'USDC', time: '09:00', condition: null, threshold: null, percent: null, frequency: 'DAILY', weekday: null, timezone: null };
+  /** What FloFi makes of a message while it waits for `asked` about the purchase that `earlier` opened. */
+  const answered = (text: string, { earlier = OPEN, asked = ['network'], ...draft }: Partial<AutomationDraft> & { readonly earlier?: readonly string[]; readonly asked?: readonly string[] } = {}) => purchaseAnswered(text, earlier, { draft: { ...DRAFT, ...draft }, asked });
+  const request = (...said: Parameters<typeof answered>) => { const turn = answered(...said); return turn?.kind === 'SEARCH' ? [turn.name, turn.chains.length, turn.request] : turn; };
+  it('the token named in the answer completes the open purchase with everything already said', () => {
+    registerNetworkCatalog(baseCatalog());
+    for (const text of ['pode ser na Base cbBTC', 'cbBTC on Base', 'cbBTC, na Base.', 'quero cbBTC na rede Base', 'usa cbBTC na Base', 'vamos de cbBTC na Base', 'esse mesmo, cbBTC na Base', 'cbBTC na Base tá bom', 'cbBTC na Base, pode ser?', 'cbBTC na Base pfv, obrigado', 'acho que cbBTC na Base', 'igual, só que cbBTC na Base', 'go with cbBTC on Base', 'cbBTC on Base is fine, thanks']) expect(request(text), text).toEqual(['cbBTC', 1, 'buy 1 usdc of $cbBTC on Base every day at 09:00']);
+    expect(request('prefiro cbbtc na base')).toEqual(['cbbtc', 1, 'buy 1 usdc of cbbtc on Base every day at 09:00']);
+    // No network yet: every one is searched, and FloFi asks which.
+    expect(request('cbBTC')).toEqual(['cbBTC', 5, 'buy 1 usdc of $cbBTC every day at 09:00']);
+    expect(request('WBTC na Arbitrum One')).toEqual(['WBTC', 1, 'buy 1 usdc of $WBTC on Arbitrum One every day at 09:00']);
+    // The latest value of each kind wins, whichever message says it.
+    expect(request('5 USDC de cbBTC na Base às 8h da noite BRT', { earlier: [...OPEN, 'melhor toda sexta'] })).toEqual(['cbBTC', 1, 'buy 5 USDC of $cbBTC on Base every Friday at 20:00 brasilia time']);
+    expect(request('cbBTC na Base ao meio-dia')).toEqual(['cbBTC', 1, 'buy 1 usdc of $cbBTC on Base every day at 12:00']);
+    expect(request('cbBTC', { earlier: ['quero comprar 1 usdc de btc na Base todo dia ao meio-dia'], network: 'BASE', time: '12:00', asked: ['recipient'] })).toEqual(['cbBTC', 1, 'buy 1 usdc of $cbBTC on Base every day at 12:00']);
+    // What was never said is asked, one thing at a time.
+    expect(answered(`${CBBTC} na Base`, { earlier: ['quero comprar btc todo dia'], amount: null, spendAsset: null, time: null, asked: ['amount', 'spendAsset'] })).toMatchObject({ kind: 'ASK', reason: 'PURCHASE_AMOUNT', token: { chain: BASE, address: CBBTC } });
+  });
+  it('a new amount FloFi cannot place, and one that was never each purchase’s, is asked and never the old one', () => {
+    registerNetworkCatalog(baseCatalog());
+    for (const text of ['cbBTC on Base, 5 instead of 10 USDC', 'cbBTC na Base, 5 em vez de 10 USDC', 'cbBTC na Base, de 10 USDC para 5']) expect(request(text), text).toEqual(['cbBTC', 1, 'buy 5 USDC of $cbBTC on Base every day at 09:00']);
+    for (const text of ['melhor 5, cbBTC na Base', 'muda para 5 e na Base cbBTC', '5 dólares de cbBTC na Base', 'make it $5 of cbBTC on Base']) expect(request(text), text).toEqual(['cbBTC', 1, 'buy $cbBTC on Base every day at 09:00']);
+    for (const said of ['compre BTC todo dia às 9h, no máximo 100 USDC no total', 'tenho 500 USDC e quero comprar BTC todo dia às 9h']) {
+      expect(request('cbBTC na Base', { earlier: [said], amount: null, spendAsset: null, asked: ['amount', 'spendAsset'] }), said).toEqual(['cbBTC', 1, 'buy $cbBTC on Base every day at 09:00']);
+      // Not even where the model took it for that.
+      expect(request('cbBTC na Base', { earlier: [said], amount: /\d+(?= USDC)/.exec(said)![0] }), said).toEqual(['cbBTC', 1, 'buy $cbBTC on Base every day at 09:00']);
+    }
+    for (const text of [`compre ${CBBTC} na Base todo dia às 9h, no máximo 100 USDC no total`, `tenho 500 USDC, compre ${CBBTC} na Base todo dia às 9h`, `compre ${CBBTC} na Base todo dia às 9h, no máximo 100 USDC`, `compre ${CBBTC} na Base todo dia às 9h, 300 USDC por mês`]) expect(marketMonitorTurn(text, null), text).toMatchObject({ kind: 'ASK', reason: 'PURCHASE_AMOUNT' });
+    for (const text of [`buy 10 USDC of ${CBBTC} on Base every day at 9am, 1% max slippage`, `buy ${CBBTC} on Base every day at 9am with 10 USDC max slippage 1%`, `compre ${CBBTC} na Base todo dia às 9h com 10 USDC máximo 1% de slippage`, `buy up to 10 USDC of ${CBBTC} on Base every day at 9am, 1% slippage`]) expect(marketMonitorTurn(text, null), text).toMatchObject({ kind: 'PROPOSE', plan: { amount: '10', slippageBps: 100 } });
+    // Asked how much each one spends, a limit is each one's; a total is still none.
+    for (const [text, amount] of [['no máximo 10 USDC', '10'], ['10 USDC max', '10'], ['5 por dia', '5'], ['up to 10 USDC', '10']] as const) { const s = market([BONK_ROW]); s.say('compre BONK todo dia às 9h'); expect(proposal(s, s.say(text)), text).toMatchObject({ action: { amount }, schedule: { frequency: 'DAILY', time: '09:00' } }); }
+    const s = market([BONK_ROW]); s.say('compre BONK todo dia às 9h'); expect(s.say('100 USDC no total')?.text).toMatch(/Quanto cada compra/);
+  });
+  it('a change of the hour is the new one, and two hours at once are asked', () => {
+    for (const text of ['10am instead of 9am', 'instead of 9am make it 10am', 'from 9am to 10am', 'de 9h para 10h', 'às 10h em vez de 9h', 'em vez das 9h, 10h', 'muda das 9h para as 10h']) { const s = market([BONK_ROW]); s.say('compre 10 USDC de BONK todo dia às 9h'); expect(proposal(s, s.say(text)), text).toMatchObject({ schedule: { frequency: 'DAILY', time: '10:00' }, action: { amount: '10' } }); }
+    for (const text of ['às 9h e às 21h', '9am and 9pm']) { const s = market([BONK_ROW]); s.say('compre 10 USDC de BONK todo dia às 9h'); expect(s.say(text)?.text, text).toMatch(/Em que horário|At what time/); }
+  });
+  it('an hour that can be two is asked, and one the draft read differently too', () => {
+    registerNetworkCatalog(baseCatalog());
+    for (const text of ['cbBTC na Base às 12h da manhã', 'cbBTC na Base às 9h e às 21h', 'cbBTC on Base at 9am and 9pm']) expect(request(text), text).toEqual(['cbBTC', 1, 'buy 1 usdc of $cbBTC on Base every day']); expect(request('cbBTC on Base at 10am instead of 9am')).toEqual(['cbBTC', 1, 'buy 1 usdc of $cbBTC on Base every day at 10:00']); expect(marketMonitorTurn(`compre 10 USDC de ${CBBTC} na Base todo dia às 9h e às 21h`, null)).toMatchObject({ kind: 'ASK', reason: 'PURCHASE_TIME' }); expect(request('cbBTC na Base', { time: '21:00' })).toEqual(['cbBTC', 1, 'buy 1 usdc of $cbBTC on Base every day']);
+  });
+  it('the hours of the proposal being changed stay on its clock, and "on my time" is the person’s own', () => {
+    registerNetworkCatalog(baseCatalog()); const zoned = (text: string, zone: string | null, earlier = ['every day at 09:00 America/Sao_Paulo buy ETH with 10 USDC on Base']) => { const turn = purchaseAnswered(text, earlier, { draft: { ...DRAFT, amount: '10', asset: null }, asked: ['asset'], zone }); return turn?.kind === 'SEARCH' ? turn.request : turn; };
+    expect(zoned('cbBTC na Base', 'America/Sao_Paulo')).toBe('buy 10 USDC of $cbBTC on Base every day at 09:00 brasilia time'); expect(zoned('cbBTC na Base', null)).toBe('buy 10 USDC of $cbBTC on Base every day at 09:00');
+    expect(zoned('cbBTC na Base no meu horário', 'America/Sao_Paulo')).toBe('buy 10 USDC of $cbBTC on Base every day at 09:00'); expect(zoned('cbBTC na Base', 'Asia/Kathmandu')).toBe('buy 10 USDC of $cbBTC on Base every day');
+    expect(request('cbBTC na Base', { earlier: ['quero aportar 1 usdc em btc todo dia às 9h de Brasília'] })).toEqual(['cbBTC', 1, 'buy 1 usdc of $cbBTC on Base every day at 09:00 brasilia time']);
+  });
+  it('a network the person only refused is not the purchase’s', () => {
+    for (const refused of ['qualquer rede menos a Base', 'any network except Base', 'Base não quero']) expect(request('cbBTC', { earlier: [...OPEN, refused] }), refused).toEqual(['cbBTC', 5, 'buy 1 usdc of $cbBTC every day at 09:00']);
+  });
+  it('any other message is not the answer to that question', () => {
+    registerNetworkCatalog(baseCatalog());
+    for (const text of ['tanto faz', 'na Base', 'BTC', 'o que é cbBTC?', 'swap 5 USDC to cbBTC on Base', 'não quero cbBTC', 'cbBTC ou WBTC', 'venda cbBTC na Base', 'cbBTC na Base ou na Ethereum', 'minha carteira na Base', 'uma moeda boa na Base',
+      'preço do BONK', 'BONK price', 'pesquise o BONK na Solana', 'research BONK on Solana', 'o BONK subiu hoje', 'cbBTC menos na Base', 'PODE SER NA REDE MAIS BARATA', 'ARB', 'na ARB', '5 DAI', '50 BRL']) expect(answered(text), text).toBeNull();
+    // A wallet, an exchange or a coin it is paid with is not the Bitcoin of the request, and a purchase of ETH keeps ETH.
+    for (const text of ['no cbBTC', 'no cbBTC please', 'not cbBTC on Base', 'na OKX', 'MetaMask', 'Base, na MetaMask', 'BLZ', 'WEB3', 'DAI na Base', 'na Base com EURC']) expect(answered(text), text).toBeNull(); for (const asset of ['ETH', 'WETH', 'SOL'] as const) for (const text of ['na Base, com DAI', 'cbBTC na Base']) expect(answered(text, { asset }), `${asset}: ${text}`).toBeNull();
+    // What is open is a report, a sale or one purchase only.
+    for (const earlier of [['me avise o preço do btc todo dia às 9h'], ['venda 1 usdc de btc todo dia'], ['compre 1 usdc de btc'], []]) expect(answered('cbBTC na Base', { earlier }), String(earlier)).toBeNull();
+    for (const other of [{ kind: 'DAILY_WATCH', side: null, asked: ['asset'] }, { side: 'SELL' }, { asked: ['schedule'] }, { asked: ['time'] }, { asked: ['side'] }, { asked: [] }] as const) expect(answered('cbBTC na Base', other), JSON.stringify(other)).toBeNull();
+    // The address that answers "which address should receive the BTC?" is the person's own, and never looked up as a token.
+    for (const address of ['3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy', '1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2', CBBTC]) expect(answered(address, { network: 'BASE', earlier: ['compre 1 usdc de btc na Base todo dia às 9h'], asked: ['recipient'] }), address).toBeNull();
+    expect(answered('cbBTC na Polygon')).toMatchObject({ kind: 'UNSUPPORTED', reason: 'NETWORK' });
+  });
+  it('a name nobody has on that network leaves the open purchase as it was', () => {
+    registerNetworkCatalog(baseCatalog());
+    const rows = [{ address: CBBTC, chain: BASE, symbol: 'cbBTC', name: 'Coinbase Wrapped BTC', decimals: 8 }], s = market(rows), read = { version: '2', language: 'PT', kind: 'AUTOMATION', draft: { ...DRAFT, amount: '10' } };
+    expect(s.say('quero comprar 10 USDC de BTC todo dia às 9h', read)?.kind).toBe('CLARIFICATION'); const nobody = s.say('tBTC na Base'); expect(nobody?.text).toMatch(/não encontrou um token chamado tBTC/); expect(s.state.draft?.intent.kind).toBe('AUTOMATION');
+    expect(proposal(s, s.say('cbBTC na Base'))).toMatchObject({ kind: 'SCHEDULED_DCA', schedule: { frequency: 'DAILY', time: '09:00' }, action: { amount: '10', token: { mint: CBBTC } } }); expect(s.state.draft).toBeNull();
+  });
+  it('a time zone said by its place is read with the hour, and names no token', () => {
+    for (const [said, zone] of [['no horário de Brasília', 'America/Sao_Paulo'], ['horário de Lisboa', 'Europe/Lisbon'], ['London time', 'Europe/London'], ['WET', 'Europe/Lisbon'], ['no meu horário', 'UTC'], ['my time', 'UTC']] as const) {
+      const s = market([BONK_ROW]); expect(proposal(s, s.say(`compre 10 USDC de bonk todo dia às 9h ${said}`)), said).toMatchObject({ kind: 'SCHEDULED_DCA', schedule: { frequency: 'DAILY', time: '09:00', timezone: zone }, action: { token: { mint: BONK } } });
+      expect(s.marketRequests[0], said).toMatchObject({ ask: { query: 'bonk' } });
+    }
+    registerNetworkCatalog(baseCatalog()); expect(answered('cbBTC na Base, horário de Lisboa')).toMatchObject({ kind: 'SEARCH', name: 'cbBTC', request: 'buy 1 usdc of $cbBTC on Base every day at 09:00 lisbon time' });
+  });
+  it('the clock chosen on the card stays with what is said next', () => {
+    const s = market([BONK_ROW]); s.timezone = 'America/Sao_Paulo'; expect(proposal(s, s.say('compre 10 USDC de BONK todo dia às 9h'))).toMatchObject({ schedule: { timezone: 'America/Sao_Paulo' } });
+    s.state = automationZoned(s.state, 'UTC'); expect(s.state.automation!.input).toMatchObject({ schedule: { time: '09:00', timezone: 'UTC' } });
+    expect(proposal(s, s.say('às 10h'))).toMatchObject({ schedule: { time: '10:00', timezone: 'UTC' }, action: { amount: '10' } }); const own = market([BONK_ROW]); own.timezone = 'America/Sao_Paulo'; own.say('compre 10 USDC de BONK todo dia às 9h'); own.state = automationZoned(own.state, 'UTC'); expect(proposal(own, own.say('às 11h no meu fuso'))).toMatchObject({ schedule: { time: '11:00', timezone: 'America/Sao_Paulo' } }); expect(proposal(s, s.say('melhor 20 USDC'))).toMatchObject({ schedule: { time: '10:00', timezone: 'UTC' }, action: { amount: '20' } });
+    // A new purchase is on the person's own clock again; one already created is not moved from here.
+    expect(proposal(s, s.say('compre 5 USDC de BONK toda segunda às 9h'))).toMatchObject({ schedule: { timezone: 'America/Sao_Paulo' } }); const saved = automationCreated(s.state); expect(automationZoned(saved, 'UTC')).toBe(saved);
+  });
+  const CB = [{ address: CBBTC, chain: BASE, symbol: 'cbBTC', name: 'Coinbase Wrapped BTC', decimals: 8 }, { address: CBBTC, chain: ETHEREUM, symbol: 'cbBTC', name: 'Coinbase Wrapped BTC', decimals: 8 }], AERO = { address: '0x940181a94a35a4569e4529a3cdfb74e38fd98631', chain: BASE, symbol: 'AERO', name: 'Aerodrome Finance', decimals: 18 };
+  /** A purchase of cbBTC whose network is open: FloFi listed where it found it. */
+  const listed = () => { registerNetworkCatalog(baseCatalog()); const s = market(CB), asked = s.say('compre 10 USDC de cbBTC todo dia às 9h'); expect(asked?.text).toContain('Diga o número ("o 2º") ou a rede'); return s; };
+  it('a token FloFi listed is picked by its number, its network or its name, as it says to, with anything else the answer changes', () => {
+    for (const text of ['o 1º', 'a 1ª', '1', '1º', 'o primeiro', 'the 1st', 'Base', 'na Base', 'cbBTC na Base', 'cbBTC on Base', 'pode ser na Base', 'pode ser o 1º', 'prefiro na Base', 'Coinbase Wrapped BTC na Base', 'esse mesmo, na Base']) { const s = listed(); expect(proposal(s, s.say(text)), text).toMatchObject({ action: { amount: '10', network: 'base', token: { mint: CBBTC } }, schedule: { frequency: 'DAILY', time: '09:00' } }); }
+    for (const [text, changed] of [['na Base, 20 USDC', { action: { amount: '20' }, schedule: { frequency: 'DAILY', time: '09:00' } }], ['o 1º, às 10h', { action: { amount: '10' }, schedule: { time: '10:00' } }], ['na Base às 9 da noite de Brasília', { schedule: { time: '21:00', timezone: 'America/Sao_Paulo' } }], ['cbBTC na Base, toda sexta', { schedule: { frequency: 'WEEKLY', weekday: 5, time: '09:00' } }],
+      ['na Base, em UTC', { schedule: { time: '09:00', timezone: 'UTC' } }]] as const) { const s = listed(); s.timezone = 'Europe/Lisbon'; expect(proposal(s, s.say(text)), text).toMatchObject(changed); }
+    const two = listed(); expect(two.say('na Base às 9h e às 21h')?.text).toMatch(/^Em que horário/); for (const text of ['o 5º', 'número 7']) expect(listed().say(text)?.kind, text).toBe('UNSUPPORTED');
+    for (const text of ['qual tem mais liquidez?', 'a mais barata', 'AERO na Base', 'não na Base']) expect(marketMonitorTurn(text, { list: [], ask: null, focus: [], monitor: listed().state.marketMonitor! }), text).not.toMatchObject({ kind: 'PROPOSE' });
+  });
+  it('FloFi’s question about a purchase stays open behind an answer about something else, and not behind another question or request', () => {
+    const TEXT = { version: '2', kind: 'QUESTION', language: 'PT', topic: 'OTHER', target: null, answer: 'Sai do valor da própria compra.' };
+    const s = listed(); expect(s.say('quanto é a taxa?', TEXT)?.kind).toBe('ANSWER'); expect(proposal(s, s.say('Base'))).toMatchObject({ action: { amount: '10', network: 'base' } });
+    const made = listed(); made.say('Base'); made.state = automationCreated(made.state); made.say('quanto é a taxa?', TEXT); expect(made.state.marketMonitor ?? null).toBeNull();
+    const asks = listed(); asks.say('quanto é a taxa?', { ...TEXT, answer: 'Depende da rede. Qual delas?' }); expect(asks.state.marketMonitor ?? null).toBeNull();
+  });
+  it('a total, a budget or what the person has is asked about, never each purchase’s, however the token was named', () => {
+    registerNetworkCatalog(baseCatalog());
+    for (const said of ['com orçamento de 300 USDC', 'até completar 300 USDC', 'com teto de 300 USDC', 'com os 300 USDC que tenho', 'total 300 USDC', '300 USDC no mês', 'com um total de 300 USDC']) { const s = market([CB[0]!]); expect(s.say(`compre cbBTC na Base todo dia às 9h, ${said}`)?.text, said).toMatch(/^Quanto cada compra de cbBTC deve gastar em USDC/);
+      expect(proposal(s, s.say('5 USDC')), said).toMatchObject({ action: { amount: '5' }, schedule: { time: '09:00' } }); }
+    for (const said of ['with a budget of 300 USDC', 'until I spend 300 USDC', 'no more than 300 USDC', '300 USDC over 30 days']) expect(market([CB[0]!]).say(`buy cbBTC on Base every day at 9am, ${said}`)?.text, said).toMatch(/^How much USDC should each purchase of cbBTC spend/);
+    // A hundred a week is not a hundred a day, and a hundred a week it is.
+    expect(market([CB[0]!]).say('compre 100 USDC por semana de cbBTC na Base, todo dia às 9h')?.text).toMatch(/^Quanto cada compra/); const weekly = market([CB[0]!]); expect(proposal(weekly, weekly.say('compre 100 USDC de cbBTC na Base por semana, toda segunda às 9h'))).toMatchObject({ action: { amount: '100' }, schedule: { frequency: 'WEEKLY', weekday: 1 } });
+    for (const earlier of ['tenho um orçamento de 100 USDC e quero comprar BTC todo dia às 9h', 'I only have 100 USDC and want to buy BTC every day at 9am']) expect(request('cbBTC na Base', { earlier: [earlier], amount: '100' }), earlier).toEqual(['cbBTC', 1, 'buy $cbBTC on Base every day at 09:00']);
+  });
+  it('asking for the price is a report, however it is said, and a trade that is refused is none', () => {
+    registerNetworkCatalog(baseCatalog());
+    for (const text of ['quero um relatório do preço do cbBTC na Base todo dia às 9h', 'me informe o preço do cbBTC na Base todo dia às 9h', 'me mande o preço do cbBTC na Base todo dia às 9h', 'verifique o preço do cbBTC na Base todo dia às 9h', 'me lembre do preço do cbBTC na Base todo dia às 9h', 'report the price of cbBTC on Base every day at 9am', 'check cbBTC on Base every day at 9am',
+      'monitore cbBTC na Base todo dia às 9h, sem comprar', 'monitor cbBTC on Base every day at 9am, no trades', 'não quero comprar, só monitore cbBTC na Base todo dia às 9h', 'relatório do investimento em cbBTC na Base todo dia às 9h', 'me mostra a cotação do cbBTC na Base todo dia às 9h']) { const s = market([CB[0]!]); expect(proposal(s, s.say(text)), text).toMatchObject({ kind: 'DAILY_WATCH', schedule: { frequency: 'DAILY', time: '09:00' }, watch: { tokens: [{ mint: CBBTC }] } }); }
+    // The figures of a day are a question about the market.
+    for (const text of ['show me BONK daily price', 'mostre o preço diário do BONK', 'check the daily volume of BONK on Solana', 'BONK weekly price chart']) expect(marketMonitorTurn(text, null), text).toBeNull(); expect(marketMonitorTurn('quero um relatório diário do preço do cbBTC na Base', null)).toMatchObject({ kind: 'SEARCH', name: 'cbBTC' });
+    // An alert that says not to buy is the alert; "preço médio" and an amount are a purchase.
+    expect(marketMonitorTurn('me avise quando cbBTC na Base cair abaixo de $50000, sem comprar nada', null)).toMatchObject({ kind: 'SEARCH', name: 'cbBTC' });
+    for (const text of ['faça preço médio de 10 USDC em cbBTC na Base todo dia às 9h, compre', 'invista 10 USDC em cbBTC na Base todo dia às 9h']) { const s = market([CB[0]!]); expect(proposal(s, s.say(text)), text).toMatchObject({ kind: 'SCHEDULED_DCA', action: { amount: '10' } }); }
+  });
+  it('the clock is the one the words say, asked about where FloFi has no name for it, and changed on its own', () => {
+    registerNetworkCatalog(baseCatalog()); const s = market([CB[0]!]); s.timezone = 'America/Sao_Paulo'; const said = (text: string) => proposal(s, s.say(text));
+    expect(s.say('compre 10 USDC de cbBTC na Base todo dia às 9h GMT-5')?.text).toBe('Em qual fuso é esse horário? Diga uma cidade (por exemplo "horário de Nova York") ou "meu fuso".'); expect(said('horário de Nova York')).toMatchObject({ schedule: { time: '09:00', timezone: 'America/New_York' }, action: { amount: '10' } });
+    for (const [text, timezone] of [['em UTC', 'UTC'], ['no horário de Lisboa', 'Europe/Lisbon'], ['no meu fuso', 'America/Sao_Paulo']] as const) expect(said(text), text).toMatchObject({ schedule: { time: '09:00', timezone }, action: { amount: '10' } });
+    const daily = market([CB[0]!]); expect(proposal(daily, daily.say('buy 10 USDC of cbBTC on Base everyday at 9am'))).toMatchObject({ schedule: { frequency: 'DAILY', time: '09:00' } });
+    expect(said('muda das 9h para as 10h')).toMatchObject({ schedule: { time: '10:00' } }); expect(said('às 11h em vez das 10h')).toMatchObject({ schedule: { time: '11:00' } }); expect(said('muda para 5 em vez de 10 USDC')).toMatchObject({ action: { amount: '5' }, schedule: { time: '11:00' } });
+    expect(said('cbBTC na Base, 7 USDC')).toMatchObject({ action: { amount: '7' }, schedule: { time: '11:00' } });
+    for (const [text, time, timezone] of [['às 12h UTC (9h no meu horário)', '12:00', 'UTC'], ['às 9h no meu horário (12h UTC)', '09:00', 'America/Sao_Paulo'], ['às 9h UTC, não no meu horário', '09:00', 'UTC'], ['às 9h, não no horário de Londres', '09:00', 'America/Sao_Paulo'], ['às 9 da noite de Brasília', '21:00', 'America/Sao_Paulo'], ['às 9h UTC+0', '09:00', 'UTC']] as const) {
+      const one = market([CB[0]!]); one.timezone = 'America/Sao_Paulo'; expect(proposal(one, one.say(`compre 10 USDC de cbBTC na Base todo dia ${text}`)), text).toMatchObject({ schedule: { time, timezone } }); }
+  });
+  it('another token than Bitcoin answers the open purchase where the answer says its network', () => {
+    registerNetworkCatalog(baseCatalog()); expect(request('melhor AERO na Base')).toEqual(['AERO', 1, 'buy 1 usdc of $AERO on Base every day at 09:00']); expect(request('cbBTC na Base às 9h de Brasília')).toEqual(['cbBTC', 1, 'buy 1 usdc of $cbBTC on Base every day at 09:00 brasilia time']);
+    for (const text of ['AERO', 'na Base, com AERO', 'na Base com DAI', 'Phantom na Base', 'na Base, usando EURC']) expect(answered(text), text).toBeNull();
+    const s = market([AERO]); s.say('quero comprar 10 USDC de BTC todo dia às 9h', { version: '2', language: 'PT', kind: 'AUTOMATION', draft: { ...DRAFT, amount: '10' } }); expect(proposal(s, s.say('melhor AERO na Base'))).toMatchObject({ action: { amount: '10', token: { mint: AERO.address } } });
+  });
+  it('WBTC is bought by its exact contract, as any other token', () => {
+    expect(marketMonitorTurn('Buy 10 USDC of WBTC on Ethereum every Monday at 9:00', null)).toMatchObject({ kind: 'SEARCH', name: 'WBTC', chains: [ETHEREUM] });
+    expect(marketMonitorTurn('Buy 10 USDC of BTC on Ethereum every Monday at 9:00', null)).toBeNull();
   });
 });

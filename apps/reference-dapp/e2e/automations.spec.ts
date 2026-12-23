@@ -63,15 +63,20 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     await expect(f.getByRole('heading', { name: 'When should it happen?', exact: true })).toBeVisible();
     await f.getByLabel('Day', { exact: true }).selectOption('1');
     await f.getByLabel('Time', { exact: true }).fill('09:00');
-    await f.getByRole('combobox', { name: 'Time zone', exact: true }).fill('Europe/Lisbon');
+    // Brazil, Lisbon and UTC are one press away; the field takes any other zone, and both always say the same one.
+    const zone = f.getByRole('group', { name: 'Time zone', exact: true }), typed = f.getByRole('combobox', { name: 'Time zone', exact: true });
+    await zone.getByRole('radio', { name: 'UTC', exact: true }).check(); await expect(typed).toHaveValue('UTC');
+    await typed.fill('Europe/Lisbon'); await expect(zone.getByRole('radio', { name: 'Lisbon', exact: true })).toBeChecked();
     await f.getByRole('button', { name: 'Continue', exact: true }).click();
     await expect(f.getByRole('heading', { name: 'Review and authorize', exact: true })).toBeVisible();
+    await zone.getByRole('radio', { name: 'UTC', exact: true }).check(); await expect(f).toContainText('Every Monday at 09:00 (UTC)');
+    await zone.getByRole('radio', { name: 'Lisbon', exact: true }).check();
     await expect(f).toContainText('Every Monday at 09:00 (Europe/Lisbon)');
     await expect(f).toContainText('Prepare 50 USDC → WETH on Base Sepolia');
-    await expect(f).toContainText('Max per execution50');
     // P0 approved UX (board 12): the route's slippage reads as "Max price difference" in percent (100 bps = 1%).
     await expect(f).toContainText('Max price difference1%');
-    await expect(f).toContainText('Execution: Ask me before every execution');
+    // Owner decision of 2026-12-23: figures and short labels. A limit nobody set is not listed, and the mode chosen above says how it runs.
+    await expect(workspace.getByRole('radio', { name: 'Ask every time', exact: true })).toBeChecked(); await expect(f).not.toContainText(/Ask me before|Limits bound|manifest review|Not set|Cooldown|Max per execution/);
     await f.screenshot({ path: '/tmp/flofi-ux004-automations-review.png' });
     await f.getByRole('button', { name: 'Create automation', exact: true }).click();
     const card = workspace.getByRole('article', { name: 'Automation Weekly ETH', exact: true });
@@ -334,8 +339,8 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     await expect(picker.locator('[data-picker-row]').filter({ hasText: 'Bitcoin' })).toHaveCount(0);
     await picker.locator('[data-picker-row]').filter({ hasText: 'Solana' }).first().click();
     await expect(watched).toHaveText(['BTC', 'SOL']);
-    // P07: Brazil or Lisbon.
-    await expect(card.getByRole('group', { name: 'Time zone', exact: true }).locator('label')).toHaveText(['Brazil', 'Lisbon']);
+    // P07: Brazil, Lisbon or UTC.
+    await expect(card.getByRole('group', { name: 'Time zone', exact: true }).locator('label')).toHaveText(['Brazil', 'Lisbon', 'UTC']);
     await card.getByRole('radio', { name: 'Lisbon', exact: true }).check();
     await expect(create).toBeEnabled();
 

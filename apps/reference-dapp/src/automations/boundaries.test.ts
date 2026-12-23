@@ -114,9 +114,14 @@ describe('BUILD-AUTOMATION-001 authority boundary', () => {
     }
     // The API adds exactly two POST routes (owner operations, automation approval links); the closed operation list has no execution verb
     // (`replace` is a schedule change: create the new rule and archive the old one; `edit` and `editSchedule` change one saved rule in place; `preview` reads
-    // a condition once and stores nothing. CRUD only).
+    // a condition once and stores nothing. CRUD only). BUILD-FLOFI-POSITION-GUARDIAN-001: `guardianPrepare` reads the owner's position and answers with a draft for the owner's own editor; it
+    // approves, runs and stores nothing of it.
     expect(code('src/automations/api.ts').match(/pattern: \/\^.*?\$\//g)).toEqual(['pattern: /^\\/v1\\/automations\\/([A-Za-z]{1,40})$/', 'pattern: /^\\/v1\\/approvals\\/(view|claim|apply|share|resume)$/']);
-    expect(code('src/automations/operations.ts')).toMatch(/AUTOMATION_OPERATIONS = Object\.freeze\(\['overview', 'create', 'setState', 'rebind', 'history', 'open', 'dismiss', 'prepareWatch', 'telegramLinkCode',\s+'telegramUnlink', 'telegramPortfolio', 'replace', 'edit', 'editSchedule', 'preview'\]/);
+    expect(code('src/automations/operations.ts')).toMatch(/AUTOMATION_OPERATIONS = Object\.freeze\(\['overview', 'create', 'setState', 'rebind', 'history', 'open', 'dismiss', 'prepareWatch', 'telegramLinkCode',\s+'telegramUnlink', 'telegramPortfolio', 'replace', 'edit', 'editSchedule', 'preview', 'guardianPrepare'\]/);
+    // What writes that draft is the only server module the operations load, and only when an owner asks for one. No check of a rule can reach it: neither the scheduler nor the worker.
+    expect(importsOf(join(app, 'src/automations/operations.ts')).filter(specifier => specifier.startsWith('../server/'))).toEqual(['../server/guardian-prepare.ts']);
+    expect(code('src/automations/operations.ts')).toMatch(/await import\('\.\.\/server\/guardian-prepare\.ts'\)/);
+    for (const entry of ['src/automations/dispatch.ts', 'src/automations/worker.ts', 'backend/automation-worker.ts']) expect(closure(join(app, entry)).filter(file => /^src\/(?:server\/guardian-prepare|automations\/operations)/.test(file)), entry).toEqual([]);
   });
 
   it('keeps direct RPC calls confined to the read-only price transport, which refuses every non-read method', () => {

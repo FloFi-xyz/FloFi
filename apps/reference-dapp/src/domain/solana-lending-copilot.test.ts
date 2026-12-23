@@ -570,7 +570,7 @@ describe('Conversational review fixes (flofi-chat)', () => {
   });
   it('C-6 a read that failed for a connected owner keeps its closed code (never "connect your wallet")', () => {
     const failed = session({ unavailable: 'KAMINO_LEND_SERVICE_UNAVAILABLE' }).say('Show my lending positions on Solana')!;
-    expect(failed.text).toBe('FloFi could not read your Kamino Lend and Jupiter Lend positions just now (KAMINO_LEND_SERVICE_UNAVAILABLE). Nothing is estimated; try again in a moment, or see them on the FloFi Dashboard.');
+    expect(failed.text).toBe('FloFi could not read your Kamino Lend and Jupiter Lend positions just now (KAMINO_LEND_SERVICE_UNAVAILABLE). Nothing is estimated; try again in a moment, or see them in Portfolio → DeFi positions.');
     const s = session();
     s.lendingReader = request => ({ owner: OWNER, comparisons: request.kind === 'COMPARE' ? request.queries.map(query => ({ key: lendingQueryKey(query), comparison: null, unavailable: 'SOLANA_LENDING_READ_TIMEOUT' })) : [] });
     s.interfaceLanguage = 'PT';

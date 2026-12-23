@@ -157,7 +157,8 @@ describe('one agent turn', () => {
     expect(discover).toHaveBeenCalledTimes(1);
     // Default (Anthropic, channels): every capability from the first round, one tool list for the whole turn.
     // BUILD-FLOFI-DEFI-INTELLIGENCE-001 (intentional): plus the content-free tool that asks FloFi to show the person's own portfolio.
-    expect(names(bodies[0]!)).toEqual([...COPILOT_TOOL_DEFINITIONS.map(tool => tool.name), 'show_portfolio_report', 'show_portfolio_yield', 'flofi_reference', ...WORKFLOW_NAMES, 'workflow_lifecycle']);
+    // BUILD-FLOFI-POSITION-GUARDIAN-001 (intentional): and the one that asks FloFi to answer about their Guardians, beside it on both providers.
+    expect(names(bodies[0]!)).toEqual([...COPILOT_TOOL_DEFINITIONS.map(tool => tool.name), 'show_portfolio_report', 'show_portfolio_yield', 'show_guardians', 'flofi_reference', ...WORKFLOW_NAMES, 'workflow_lifecycle']);
     expect(names(bodies[1]!)).toEqual(names(bodies[0]!));
     const continued = bodies[1]!.input as { type?: string; call_id?: string; output?: string }[];
     expect(continued.filter(item => item.type === 'function_call')).toHaveLength(2);

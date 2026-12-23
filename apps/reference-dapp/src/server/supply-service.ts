@@ -116,17 +116,18 @@ export function createSupplyService(input:{rpc:SupplyRpc;rpcs?:Readonly<Partial<
   let reservesInFlight=0;
   return {
     load,
-    /** Live reserve availability, balances and account aggregates for the pickers. Read-only display information; never an authorization. */
-    async reserves(chain:string,account?:string):Promise<AaveMarketCatalog>{
+    /** Live reserve availability, balances and account aggregates for the pickers. Read-only display information; never an authorization. `fresh`: a read that began
+     *  before this call is not used (an amount is worked out from it), within the same bound of reads in flight. */
+    async reserves(chain:string,account?:string,fresh=false):Promise<AaveMarketCatalog>{
       if(!AAVE_V3_MARKETS.some(market=>market.chain===chain)||catalogNetworkOfChain(chain)?.prefixes.lending!==idPrefix)throw new Error('SUPPLY_NETWORK_UNAVAILABLE');
       const owner=account===undefined?'':account.toLowerCase(),key=`${chain}|${owner}`,now=Date.now(),hit=reserveCache.get(key);
-      if(hit&&now-hit.at<15_000)return hit.value;
+      if(!fresh&&hit&&now-hit.at<15_000)return hit.value;
       if(reservesInFlight>=2)throw new Error('SUPPLY_RPC_RATE_LIMITED');
       reservesInFlight++;
       const provenance=input.provenance==='MOCKED'?'MOCKED' as const:'PUBLIC_MAINNET' as const;
       const value=discoverAaveReserves(rpcFor(chain),chain,account).then(catalog=>({...catalog,provenance}));
       reserveCache.set(key,{at:now,value});if(reserveCache.size>256)reserveCache.delete(reserveCache.keys().next().value!);
-      value.catch(()=>reserveCache.delete(key)).finally(()=>{reservesInFlight--;});
+      value.catch(()=>{if(reserveCache.get(key)?.value===value)reserveCache.delete(key);}).finally(()=>{reservesInFlight--;});
       return value;
     },
     async simulate(workflowInput:unknown,account:string):Promise<SupplyRecord>{

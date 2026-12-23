@@ -35,7 +35,8 @@ export type LendingPositionAmount = { readonly marketId: string | null; readonly
 /** A position total: protocol-oracle USD (Kamino), or units of the vault's debt asset at the vault oracle price (Jupiter Lend vault). */
 export type LendingPositionValue = { readonly kind: 'USD'; readonly amount: string } | { readonly kind: 'TOKEN'; readonly units: string; readonly symbol: string; readonly decimals: number };
 export type LendingPositionRisk =
-  | { readonly model: 'KAMINO_LTV'; readonly ltvBps: number | null; readonly maxLtvBps: number | null; readonly liquidationLtvBps: number | null }
+  /** `unread`: why the figures are null when Kamino has them and they are not current (a closed code): by a reserve's own rule, its price is too old. */
+  | { readonly model: 'KAMINO_LTV'; readonly ltvBps: number | null; readonly maxLtvBps: number | null; readonly liquidationLtvBps: number | null; readonly unread?: string }
   | { readonly model: 'JUPITER_VAULT_RATIO'; readonly debtRatioBps: number | null; readonly collateralFactorBps: number | null;
     readonly liquidationThresholdBps: number | null; readonly liquidationMaxLimitBps: number | null }
   | { readonly model: 'NONE' };

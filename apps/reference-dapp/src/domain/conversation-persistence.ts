@@ -27,6 +27,8 @@ import { PORTFOLIO_RECALL, PORTFOLIO_RECALL_MAX } from './portfolio-chat';
 import { looksSecret } from './copilot-conversation';
 import { hasUnsafeCharacters } from './copilot-intent';
 import { portfolioSubjectOf } from './portfolio-intent';
+import { guardianMemoryOf } from './guardian-chat';
+import { GUARDIAN_CARDS_MAX, guardianCardOf } from './guardian-card';
 import { yieldContextOf } from './yield-chat';
 import { pageExitInProgress } from '../accounts/page-exit';
 
@@ -112,9 +114,12 @@ function reviewShape(value: unknown): boolean {
  * BUILD-FLOFI-DEFI-INTELLIGENCE-001: the two notes of a private answer, each checked. A note for the model that does not read as one is replaced, never dropped: without it the
  * answer's own text would reach a model. A subject that does not read as one is dropped: the next question then stands on its own.
  */
-function privateNotes(message: Record<string, unknown>): Pick<ChatMessage, 'recall' | 'portfolio' | 'yields'> {
+function privateNotes(message: Record<string, unknown>): Pick<ChatMessage, 'recall' | 'portfolio' | 'yields' | 'guardians' | 'guardianCards'> {
   const { recall, portfolio } = message, subject = message.role === 'ai' ? portfolioSubjectOf(portfolio) : null, yields = message.role === 'ai' ? yieldContextOf(message.yields) : null;
-  return { ...recall === undefined ? {} : { recall: typeof recall === 'string' && recall.trim() && recall.length <= PORTFOLIO_RECALL_MAX && !hasUnsafeCharacters(recall) ? recall : PORTFOLIO_RECALL.SHOWN }, ...subject ? { portfolio: subject } : {}, ...yields ? { yields } : {} };
+  // A Guardian card names wallets and positions, so each is read whole again. One that does not read as one is not shown, and the message stays.
+  const guardians = message.role !== 'you' ? guardianMemoryOf(message.guardians) : null, cards = message.role === 'ai' && Array.isArray(message.guardianCards) ? message.guardianCards.slice(0, GUARDIAN_CARDS_MAX).flatMap(card => guardianCardOf(card) ?? []) : null;
+  return { ...recall === undefined ? {} : { recall: typeof recall === 'string' && recall.trim() && recall.length <= PORTFOLIO_RECALL_MAX && !hasUnsafeCharacters(recall) ? recall : PORTFOLIO_RECALL.SHOWN }, ...subject ? { portfolio: subject } : {}, ...yields ? { yields } : {},
+    ...guardians ? { guardians } : {}, ...cards ? { guardianCards: cards } : {} };
 }
 /** A content rendering whose Review is not readable any more keeps its text, notes and everything else. */
 function withReadableReview<T extends { review?: unknown }>(value: T): T {
@@ -155,7 +160,7 @@ export function storedMessage(value: unknown): ChatMessage | null {
     void _ignored;
     return storedMessage(plain);
   }
-  const { recall: _recall, portfolio: _portfolio, yields: _yields, ...plainMessage } = message; void _recall; void _portfolio; void _yields;
+  const { recall: _recall, portfolio: _portfolio, yields: _yields, guardians: _guardians, guardianCards: _cards, ...plainMessage } = message; void _recall; void _portfolio; void _yields; void _guardians; void _cards;
   const restored = withReadableReview(historical({ ...plainMessage as unknown as ChatMessage, ...privateNotes(message),
     ...message.marketMemory !== undefined ? { marketMemory: message.role === 'ai' ? marketPatchOf(message.marketMemory) : null } : {} }));
   return restored.variants ? { ...restored, variants: { EN: withReadableReview(restored.variants.EN), PT: withReadableReview(restored.variants.PT) } } : restored;

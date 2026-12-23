@@ -1,5 +1,8 @@
 # FloFi UX 004
 
+> Historical record of the Dashboard before App V2. The product is V2 at `/app`: see the [engineering map](README.md),
+> [DEFI-INTELLIGENCE.md](DEFI-INTELLIGENCE.md) and [POSITION-GUARDIAN.md](POSITION-GUARDIAN.md).
+
 Base: `639912515e848f94ebd6b18438ae63c354b1db80`, branch `feat/flofi-ux-004`.
 The worktree was clean at investigation; no additional worktree was created.
 

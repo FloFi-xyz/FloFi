@@ -39,6 +39,11 @@ import type { ChannelAdapter, ChannelAddress, ChannelImage, ChannelReply, Channe
 
 export type DeliveryContext = {
   readonly portfolioTag?: (conversation: string) => Promise<string | null>;
+  /**
+   * BUILD-FLOFI-POSITION-GUARDIAN-001: the opaque marks of the wallets whose figures a chat may read now (`ChannelReply.granted`). Asked at the moment of each send; without it, or when it
+   * cannot be answered, the message goes out without its figures. Never a reason not to send.
+   */
+  readonly grants?: (conversation: string) => Promise<readonly string[]>;
   readonly tenantId: string; readonly origin: string; readonly keys: ChannelKeys; readonly store: ChannelStore; readonly adapter: ChannelAdapter;
   readonly handoffs: Pick<HandoffStore, 'revokeForRequester'>; readonly log: ChannelLogger; readonly now: () => Date;
   /** BUILD-WORKFLOW-VISUAL-PRESENTATION-001: the shared workflow renderer; none = replies are sent as text only. */
@@ -106,7 +111,7 @@ export function conversationAddress(ctx: Pick<DeliveryContext, 'tenantId' | 'key
 /** The approval button's words: a provider that shows its buttons beside the link says both parts of what it opens; the others keep their one word. */
 export const approvalLinkLabel = (adapter: Pick<ChannelAdapter, 'linkWithChoices'>, language: ChannelLanguage) =>
   adapter.linkWithChoices ? channelCopy(language).reviewLabel : channelCopy(language).linkLabel;
-/** A sealed body stays well inside the outbox's 16 KiB ciphertext bound; a visual that would not fit is left out (the text never is). */
+/** A sealed body stays well inside the outbox's 16 KiB ciphertext bound; a visual or a text with figures that would not fit is left out (the text itself never is). */
 export const MAX_SEALED_BODY_BYTES = 12_288;
 /**
  * A sealed outbound body. A reply is sealed WITHOUT its link (an approval link is attached in memory at send time), unless the link is
@@ -116,21 +121,23 @@ export const MAX_SEALED_BODY_BYTES = 12_288;
 export function sealReply(ctx: Pick<DeliveryContext, 'tenantId' | 'keys'>, outboxId: string, reply: ChannelReply, origin: string | null = null): Buffer {
   const keep = reply.link !== null && (pageLink(reply.link.url) || (origin !== null && (workspaceLink(reply.link.url, origin) || nativeConfirmLink(reply.link.url, origin))));
   // Native start buttons carry a token and are never stored (they are attached again at send time).
-  const { visual, ...rest } = reply, body = { ...rest, link: keep ? reply.link : null, walletLinks: undefined };
-  const withVisual = visual ? JSON.stringify({ ...body, visual }) : null;
-  const json = withVisual && Buffer.byteLength(withVisual) <= MAX_SEALED_BODY_BYTES ? withVisual : JSON.stringify(body);
+  const { visual, granted, ...rest } = reply, body = { ...rest, link: keep ? reply.link : null, walletLinks: undefined };
+  const whole = visual || granted ? JSON.stringify({ ...body, visual, granted }) : null;
+  const json = whole && Buffer.byteLength(whole) <= MAX_SEALED_BODY_BYTES ? whole : JSON.stringify(body);
   return seal(ctx.keys.seal, json, bodyContext(ctx, outboxId));
 }
-/** BUILD-AUTOMATION-001: the owner's own FloFi Automations workspace, optionally one occurrence (an opaque id) — never a secret. */
+/** BUILD-AUTOMATION-001: the owner's own FloFi Automations workspace, optionally one occurrence, or the Agents page with one Guardian open or a link FloFi wrote for it (`guardian-link.ts`) — never a secret. */
 import { cloakHandoffUrl, readCloakHandoff } from '../../domain/cloak-intent.ts';
 import { isAutomationHandoff } from '../../domain/automation-link.ts';
+import { isGuardianLink } from '../../domain/guardian-link.ts';
 function privatePage(url: string) {
   const seed = readCloakHandoff(url.slice('/app/dashboard'.length));
   return !!seed && cloakHandoffUrl('', seed) === url;
 }
 export function workspaceLink(url: string, origin: string): boolean {
   const workspace = `${origin}/app/automations`, occurrence = `${workspace}?occurrence=`;
-  return (url.startsWith(origin) && (privatePage(url.slice(origin.length)) || isAutomationHandoff(url.slice(origin.length)))) || url === workspace || (url.startsWith(occurrence) && /^occ_[a-z2-7]{26}$/.test(url.slice(occurrence.length))) || FLOFI_PAGES.some(page => url === `${origin}${page}`);
+  return (url.startsWith(origin) && (privatePage(url.slice(origin.length)) || isAutomationHandoff(url.slice(origin.length)) || isGuardianLink(url.slice(origin.length)))) || url === workspace
+    || (url.startsWith(occurrence) && /^occ_[a-z2-7]{26}$/.test(url.slice(occurrence.length))) || FLOFI_PAGES.some(page => url === `${origin}${page}`);
 }
 /**
  * BUILD-FLOFI-NATIVE-CHANNEL-SIGNING-001: the confirmation of one native signing Review (its approval, its session and a single-use tag valid for at most
@@ -148,9 +155,9 @@ export const safeWalletLinks = (links: NonNullable<ChannelReply['walletLinks']>,
  * BUILD-FLOFI-UNIFIED-COPILOT-001: the closed set of secret-free FloFi pages a Copilot answer may point to ("where do I see my automations?"). A
  * reply carries the relative path; delivery resolves it against its own trusted origin, so no other host or path can ever be sent.
  */
-export const FLOFI_PAGES: readonly string[] = Object.freeze(['/app/automations', '/app/credentials', '/app/workflows', '/app/dashboard', '/app/agents', '/app/passkeys',
+export const FLOFI_PAGES: readonly string[] = Object.freeze(['/app', '/app/automations', '/app/credentials', '/app/workflows', '/app/dashboard', '/app/agents', '/app/passkeys',
   '/app/privacy', '/connections']);
-export const pageLink = (url: string): boolean => FLOFI_PAGES.includes(url) || privatePage(url) || isAutomationHandoff(url);
+export const pageLink = (url: string): boolean => FLOFI_PAGES.includes(url) || privatePage(url) || isAutomationHandoff(url) || isGuardianLink(url);
 export const newOutboxId = () => channelRowId('cho');
 
 const UNSAFE = [/0x[0-9a-fA-F]{67,}/, /[A-Za-z0-9+/]{200,}={0,2}/, /flofi_(?:at|rt|code|csrf)_/, /\bBearer\s/i, /flofi_[a-z]{0,6}hs_/];
@@ -266,8 +273,11 @@ async function send(ctx: DeliveryContext, address: ChannelAddress, reply: Channe
     let result: SendResult;
     if (reply.portfolioTag && await ctx.portfolioTag?.(o.conversationId).catch(() => null) !== reply.portfolioTag)
       return { result: { ok: false, code: 'PORTFOLIO_ACCESS_CHANGED', failure: 'PERMANENT', retryAfterMs: null }, sends: attempt };
-    const outgoing = { ...reply };
+    const { granted, ...outgoing } = reply;
     delete outgoing.portfolioTag;
+    // The figures leave FloFi only under a grant that is live now. The text without them is the message, never a failure.
+    const live = granted && textSafe(granted.text) ? await ctx.grants?.(o.conversationId).catch(() => null) : null;
+    if (granted && live?.includes(granted.mark)) Object.assign(outgoing, { text: granted.text, format: granted.format });
     try { result = await ctx.adapter.send(address, outgoing, o.outboxId, { kind: o.kind, windowOpen, ...image ? { image } : {} }); }
     catch { result = { ok: false, code: 'PROVIDER_SEND_FAILED', failure: 'UNCERTAIN', retryAfterMs: null }; }
     const done = { result, sends: attempt + 1 };

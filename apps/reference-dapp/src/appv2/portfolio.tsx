@@ -18,13 +18,21 @@ import { formatObservedAt, formatTokenAmount, holdingKey, partialValuation, port
 import { bitcoinToRead, portfolioRequest } from '../domain/portfolio-request';
 import type { SnapshotPriceSource, SnapshotRow } from '../domain/portfolio-snapshot';
 import { networkName, snapshotGroups, UNPRICED_TEXT } from '../domain/portfolio-snapshot-text';
+import { formatScaled } from '../automations/decimal';
 import { positionsWalletKey, type DefiPosition, type PositionScan, type PositionWallet } from '../domain/defi-positions';
 import { lendingPositionKey } from '../domain/solana-lending-positions';
 import { positionValuation } from '../domain/liquidity-position-display';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
 import { Allocation, Headline, leadingOf, PartCard, Parts, PositionFacts, UnverifiedTokens, WalletList, type Leading, type PortfolioOverview } from './portfolio-overview';
 import { useSlow, Waiting, WaitingLine } from './waiting';
+import { guardianMetricText, guardianValueText, type GuardianMetric } from '../automations/guardian';
+import { guardedPosition } from '../domain/guardian-view';
+import { useGuardians, type Guardians } from '../state/guardians';
+import { watchOptionsOf } from './guardian-draft';
+import type { GuardianOpener } from './guardian-prepare';
+import { useNowTime, usePositionGuardians } from './guardians';
 import styles from './page.module.css';
+import own from './portfolio.module.css';
 
 /**
  * APPV2 — Portfolio ("/app/dashboard · Portfólio" board).
@@ -32,6 +40,7 @@ import styles from './page.module.css';
  * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A07): the totals, the allocation, every wallet of the person and what is missing are the canonical snapshot's
  * (`usePortfolioSnapshot`; the one the chat shows), drawn by `portfolio-overview.tsx`. It reads more than the balances and takes longer, so until it answers
  * (and when it cannot) the page shows the connected wallets' balances the sidebar already has (`useSharedPortfolio`), and says that they are only those.
+ * BUILD-FLOFI-POSITION-GUARDIAN-001 (P11): each card also says which Guardian watches exactly its position, in exactly the wallet on screen, and starts one from it (`guardians.tsx`).
  * The position cards and their actions stay on the wallet's own scan (`/api/dashboard/positions`). Nothing is priced, converted or estimated here: a value is
  * the one a read returned, and a total is an exact sum, said to be partial beside the figure whenever a part of it is missing. A position's own controls are
  * the existing ones, shown in place when the card is opened; they only prepare a step in the Editor, as before.
@@ -191,18 +200,21 @@ export function positionScanState(scans: readonly Pick<PositionScan, 'status'>[]
   return asked.some(scan => scan.status === 'COMPLETE' || scan.status === 'PARTIAL') ? 'incomplete' : 'unread';
 }
 
-/** One card: a plain position, or a lending position's rows together (as the existing list groups them). */
+/**
+ * One card: a plain position, or a lending position's rows together (as the existing list groups them). An Aave account on a network is one position: every deposit of it backs every debt, it has
+ * one health factor and one Guardian watches it, so its rows are one card.
+ */
 type Group = { readonly key: string; readonly scan: PositionScan; readonly rows: readonly DefiPosition[] };
-function groupsOf(scans: readonly PositionScan[]): Group[] {
+export function groupsOf(scans: readonly PositionScan[]): Group[] {
   const groups: Group[] = [];
   for (const scan of scans) {
     const lending = new Map<string, DefiPosition[]>();
     for (const position of scan.positions) {
-      if (!position.lending) { groups.push({ key: `${scan.chain}:${scan.protocol}:${position.id}`, scan, rows: [position] }); continue; }
-      const key = lendingPositionKey(position.lending.ref), rows = lending.get(key);
+      if (!position.lending && position.type === 'LIQUIDITY') { groups.push({ key: `${scan.chain}:${scan.protocol}:${position.id}`, scan, rows: [position] }); continue; }
+      const key = position.lending ? lendingPositionKey(position.lending.ref) : '', rows = lending.get(key);
       if (rows) { rows.push(position); continue; }
       const created = [position];
-      lending.set(key, created); groups.push({ key: `${scan.chain}:${scan.protocol}:${key}`, scan, rows: created });
+      lending.set(key, created); groups.push({ key: `${scan.chain}:${scan.protocol}${key && `:${key}`}`, scan, rows: created });
     }
   }
   return groups;
@@ -226,24 +238,38 @@ export function countedValue(group: Pick<Group, 'scan' | 'rows'>, overview: Port
 }
 const RANGE = { IN_RANGE: ['success', 'In range'], BELOW_RANGE: ['attention', 'Out of range (below)'], ABOVE_RANGE: ['attention', 'Out of range (above)'] } as const;
 
-function PositionCard({ group, now, language, wallet, counted }: { group: Group; now: number; language: Language; wallet: Wallets; counted: string | null }) {
+/** The rate of a deposit that is alone, or the figure the protocol itself says its loan by: a health factor on Aave, a loan-to-value on the others. Null: the scan does not state one. */
+export function positionFigure({ scan, rows }: Pick<Group, 'scan' | 'rows'>, language: Language): string | null {
+  const said = (metric: GuardianMetric, value: string) => { const name = guardianMetricText(metric, language); return `${name.charAt(0).toUpperCase()}${name.slice(1)} ${guardianValueText(metric, value, null, language)}`; };
+  const risk = rows[0]?.lending?.risk, ratio = risk?.model === 'KAMINO_LTV' ? risk.ltvBps : risk?.model === 'JUPITER_VAULT_RATIO' ? risk.debtRatioBps : null, owes = rows.some(row => row.type === 'VARIABLE_DEBT');
+  if (rows[0]?.type === 'LIQUIDITY') return null;
+  if (!rows[0]?.lending && scan.risk && /^[0-9]{1,78}$/.test(scan.risk.healthFactor)) return said('HEALTH_FACTOR', formatScaled(BigInt(scan.risk.healthFactor) / 10n ** 14n, 4));
+  if (owes) return ratio === null ? null : said('LTV', formatScaled(BigInt(ratio), 2));
+  return rows.length === 1 && rows[0]?.apyPercent ? said('SUPPLY_APY', rows[0].apyPercent) : null;
+}
+type Watching = { readonly guardians: Guardians; readonly opener: GuardianOpener; readonly owner: PositionWallet; readonly now: number };
+function PositionCard({ group, now, language, wallet, counted, watching }: { group: Group; now: number; language: Language; wallet: Wallets; counted: string | null; watching: Watching }) {
   const { t: tr } = useLocale();
   const [open, setOpen] = useState(false);
   const detailsId = useId();
+  const position = useMemo(() => guardedPosition(watching.owner, group.scan, group.rows[0]!), [group, watching.owner]), options = useMemo(() => watchOptionsOf(watching.owner, group.scan, group.rows), [group, watching.owner]);
+  const guard = usePositionGuardians({ guardians: watching.guardians, opener: watching.opener, position, options, figure: positionFigure(group, language), now: watching.now });
   const first = group.rows[0]!, liquidity = first.liquidity, lending = first.lending;
   const symbols = liquidity ? `${liquidity.token0.symbol}/${liquidity.token1.symbol}` : [...new Set(group.rows.flatMap(row => row.assets.map(asset => asset.symbol)))].join(' · ');
   const title = lending ? lending.label : `${group.scan.protocol} · ${symbols}`;
   const debt = group.rows.some(row => row.type === 'VARIABLE_DEBT' && row.assets.some(asset => asset.units !== '0'));
   const [tone, state] = liquidity ? liquidity.status === 'EMPTY' ? [undefined, 'No liquidity'] as const : liquidity.rangeState ? RANGE[liquidity.rangeState] : [undefined, 'Liquidity position'] as const
-    : first.type === 'VARIABLE_DEBT' && !lending ? ['attention', 'Variable debt'] as const : debt ? ['attention', 'Supplied and borrowed'] as const : ['info', 'Deposited'] as const;
+    : !lending && group.rows.every(row => row.type === 'VARIABLE_DEBT') ? ['attention', 'Variable debt'] as const : debt ? ['attention', 'Supplied and borrowed'] as const : ['info', 'Deposited'] as const;
   // P03 (BUILD-FLOFI-PRODUCT-FIX-002): a position with some assets priced shows the priced part marked partial (never as the total), not "unavailable".
   const values = heldValues(group.rows, now);
   const valuation = positionValuation(group.rows.filter(row => row.type !== 'VARIABLE_DEBT').flatMap(row => row.assets), now);
-  return <li className={styles.position} data-open={open || undefined}>
+  return <li className={styles.position} data-open={open || guard.open || undefined}>
     <div className={styles.positionHead}><strong>{title}</strong><span className={styles.pill} data-tone={tone}>{tr(state)}</span></div>
     <span className={styles.monoLine}>{values.length === 0 ? group.scan.network : <>{valuation.kind === 'COMPLETE' ? formatUsd(valuation.usd, language) : counted !== null ? formatUsd(counted, language)
       : valuation.kind === 'PARTIAL' ? tr('≈ {0} (partial)', formatUsd(valuation.usd, language)) : tr('Valuation unavailable')} · {group.scan.network}</>}</span>
-    <div><button type="button" className={styles.link} aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen(value => !value)}>{tr(open ? 'Hide details' : 'Details and actions')}</button></div>
+    {guard.line}
+    <div className={own.links}><button type="button" className={styles.link} aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen(value => !value)}>{tr(open ? 'Hide details' : 'Details and actions')}</button>{guard.action}</div>
+    {guard.panel}
     {/* The existing position view, whole: its amounts, facts, notices and the actions that prepare a step in the Editor. */}
     <div id={detailsId} className={styles.legacy} hidden={!open}>
       {open && <PositionResults scans={[{ ...group.scan, positions: group.rows }]} prepare={wallet.prepare} prepareLending={wallet.prepareLending}/>}
@@ -279,6 +305,7 @@ const snapshotLines = ({ snapshot }: PortfolioOverview, language: Language): Ass
     amount: units === null ? null : formatTokenAmount(units, row.asset.decimals, language), code: units === null ? row.unpriced : null, valueUsd: row.valueUsd, why: row.valueUsd === null ? UNPRICED_TEXT[row.unpriced ?? 'NO_PRICE'] : null,
     price: row.price };
 });
+const NO_OPENER: GuardianOpener = { wallets: { evm: null, solana: null }, open: () => 'GUARDIAN_PREPARE_UNAVAILABLE' };
 /** P01: the longest the balances wait for the first history answer of a visit before they are drawn anyway. */
 const HISTORY_WAIT_MS = 3_000;
 export function PortfolioPage({ overview, wallet, label }: { overview: DashboardOverview; wallet: Wallets; label: string }) {
@@ -315,6 +342,8 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
   const balances = historyPending ? { ...read, portfolio: null, loading: true, failed: false } : read;
   const [chosen, setChosen] = useState<string | null>(null);
   const positions = usePositions(evm, solana, chosen);
+  // The Guardians of the wallet whose positions are on screen: never of another one. A shell that opens no prepared workflow asks for none.
+  const guardians = useGuardians({ enabled: connected && Boolean(wallet.guardians), wallet: positions.selected }), watchedAt = useNowTime(), opener = wallet.guardians ?? NO_OPENER;
   const whole = usePortfolioSnapshot(evm, solana, Boolean(wallet.bitcoin)), overall = historyPending ? null : whole.value;
   // Valuations expire: the page re-reads the clock when the earliest one does, so an expired value is never shown as current.
   const [now, setNow] = useState(() => Date.now());
@@ -445,7 +474,8 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
             : !positions.selected ? null
             : !positions.scans ? <p className={styles.state} role="alert">{tr('DeFi positions are temporarily unavailable.')}</p>
             : <>
-              {groups.length > 0 ? <ul className={styles.positions}>{groups.map(group => <PositionCard key={group.key} group={group} now={now} language={language} wallet={wallet} counted={countedValue(group, overall, positions.selected)}/>)}</ul>
+              {groups.length > 0 ? <ul className={styles.positions}>{groups.map(group => <PositionCard key={group.key} group={group} now={now} language={language} wallet={wallet} counted={countedValue(group, overall, positions.selected)}
+                watching={{ guardians, opener, owner: positions.selected!, now: watchedAt }}/>)}</ul>
                 : <p className={styles.state} role="status">{tr(scanState === 'unread' ? 'DeFi positions are temporarily unavailable.'
                   : scanState === 'incomplete' ? 'No positions found. Some scans could not be completed.' : 'No positions found in this scan.')}</p>}
               {groups.length > 0 && scanState !== 'complete' && <p className={styles.note} role="status">{tr('Some scans could not be completed.')}</p>}

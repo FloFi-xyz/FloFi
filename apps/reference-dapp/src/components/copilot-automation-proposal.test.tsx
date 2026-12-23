@@ -6,6 +6,8 @@ import { CopilotAutomationProposal } from './copilot-automation-proposal';
 import { keepPage, recallPage } from '../state/page-memory';
 import { TokenIdentity, TokenRouteNote } from './automation-token-picker';
 import { ConditionPreview } from './condition-report';
+import { ZoneChoice } from './zone-choice';
+import { inTimeZone } from '../domain/automation-zone';
 import type { AutomationInput } from '../automations/definition';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import type { CapabilityView } from '../automations/views';
@@ -71,11 +73,17 @@ describe('Chat automation uses the real owner-scoped management boundary', () =>
     // Account management permission is not promoted to the independent delegated signing proof.
     expect(f.delegation).toHaveBeenLastCalledWith(null, false);
     expect(textOf(tree)).toContain('Every Monday at 09:00 (Europe/Lisbon)');
-    // BUILD-FLOFI-UX-AUTOMATION-001: the owning wallet is named before Create.
-    expect(textOf(tree)).toContain('This automation is created for your EVM wallet 0xaaaa…aaaa.');
+    // BUILD-FLOFI-UX-AUTOMATION-001: the owning wallet is named before Create. Owner decision of 2026-12-23: as a label with its value, and no sentence says again that nothing is authorized.
+    expect(textOf(tree)).toContain('EVM wallet0xaaaa…aaaa'); expect(textOf(tree)).not.toMatch(/Ask me before|authorizes no|manifest review|signature/i);
     for (const constraint of ['40 / month', '4 / month', 'Cooldown (minutes)60', 'Max price difference limit0.5%', 'Max price difference0.5%', '2027-01-01T00:00:00Z']) expect(textOf(tree)).toContain(constraint);
     await button(tree).props.onClick?.(); await flush();
-    expect(f.create).toHaveBeenCalledExactlyOnceWith(wallet, input); expect(textOf(read())).toContain('Automation created. FloFi will ask you before every execution.');
+    expect(f.create).toHaveBeenCalledExactlyOnceWith(wallet, input); expect(textOf(read())).toContain('Automation created'); expect(textOf(read())).not.toContain('will ask you');
+  });
+  it('a limit nobody set is not listed', async () => {
+    const limits = { maxAmountPerExecution: '10', maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null }, plain = { ...input, limits, expiresAt: null } as AutomationInput;
+    host.render(() => CopilotAutomationProposal({ input: plain, owner: wallet, dismiss: vi.fn() })); await flush(); const text = textOf(host.render(() => CopilotAutomationProposal({ input: plain, owner: wallet, dismiss: vi.fn() })));
+    const lower = textOf(host.render(() => CopilotAutomationProposal({ input: { ...plain, limits: { ...limits, maxAmountPerExecution: '9' } } as AutomationInput, owner: wallet, dismiss: vi.fn() }))); expect(lower).toContain('Max per execution9');
+    expect(text).toContain('Recurring buy'); expect(text).toContain('Max price difference'); expect(text).not.toMatch(/Max per execution|Cooldown|Max price difference limit|per period|Expires on|—/);
   });
   it('MASTER-003 P13: an automation created in the chat drops what the Automations page remembers, also when its answer is lost', async () => {
     for (const lost of [false, true]) {
@@ -110,6 +118,33 @@ describe('Chat automation uses the real owner-scoped management boundary', () =>
     const render = () => host.render(() => CopilotAutomationProposal({ input: watch, owner: wallet, dismiss: vi.fn() }));
     render(); await flush(); const tree = render(); expect(button(tree).props.disabled).toBe(true);
     expect(textOf(tree)).toContain('FloFi has no price source for Ethereum right now. Choose another asset.'); expect(f.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('owner request of 2026-12-23: the clock of a proposal is chosen on its card', () => {
+  const choice = (tree: ReactNode) => nodes(tree).find(node => node.type === ZoneChoice as unknown)?.props as { value: string; disabled: boolean; onChange(timezone: string): void } | undefined;
+  it('offers the time zones of every automation card, and another one is the same proposal: nothing is read again', async () => {
+    const onZone = vi.fn(), render = (shown: AutomationInput) => host.render(() => CopilotAutomationProposal({ input: shown, owner: wallet, dismiss: vi.fn(), onZone }));
+    render(input); await flush(); expect(choice(render(input))).toMatchObject({ value: 'Europe/Lisbon' });
+    choice(render(input))!.onChange('UTC'); expect(onZone).toHaveBeenCalledExactlyOnceWith('UTC');
+    const utc = inTimeZone(input, 'UTC'), tree = render(utc); expect(choice(tree)).toMatchObject({ value: 'UTC' }); expect(textOf(tree)).toContain('Every Monday at 09:00 (UTC)'); expect(textOf(tree)).not.toContain('Loading automations');
+    await flush(); expect(f.overview).toHaveBeenCalledOnce(); expect(button(render(utc)).props.disabled).toBe(false);
+    await button(render(utc)).props.onClick?.(); await flush(); expect(f.create).toHaveBeenCalledExactlyOnceWith(wallet, utc); expect(choice(render(utc))).toBeUndefined();
+  });
+  it('is fixed once Create was sent and its answer was lost, and a saved rule is shown on the clock it is on', async () => {
+    const onZone = vi.fn(), onCreated = vi.fn(), render = (shown: AutomationInput) => host.render(() => CopilotAutomationProposal({ input: shown, owner: wallet, dismiss: vi.fn(), onZone, onCreated, proposalId: 'proposal-1' }));
+    f.overview.mockResolvedValue({ ok: true, value: { capabilities, rules: [] } }); f.create.mockRejectedValueOnce(new Error('network')); render(input); await flush(); expect(choice(render(input))!.disabled).toBe(false);
+    await button(render(input)).props.onClick?.(); await flush(); expect(choice(render(input))!.disabled).toBe(true); expect(textOf(render(input))).toContain('Automations are unavailable on this deployment right now.');
+    // The same one may be sent again, exactly as it was: the server answers with the rule it saved.
+    await button(render(input)).props.onClick?.(); await flush(); expect(f.create.mock.calls).toEqual([[wallet, input, 'proposal-1'], [wallet, input, 'proposal-1']]); expect(onCreated).toHaveBeenCalledExactlyOnceWith('persisted-rule');
+    // Opened somewhere else, on another clock: what is saved is what the card says.
+    host.unmount(); host = new HookHarness(); f.overview.mockResolvedValue({ ok: true, value: { capabilities, rules: [{ ruleId: 'rule-1', proposalId: 'proposal-1', timezone: 'Europe/Lisbon' }] } });
+    const utc = inTimeZone(input, 'UTC'); render(utc); await flush(); expect(textOf(render(utc))).toContain('Every Monday at 09:00 (Europe/Lisbon)'); expect(textOf(render(utc))).toContain('Automation created'); expect(choice(render(utc))).toBeUndefined();
+  });
+  it('is not asked where no hour is said', async () => {
+    const alert = { version: 1, kind: 'PRICE_TRIGGER', name: 'ETH', timezone: 'Europe/Lisbon', condition: { type: 'PRICE_BELOW', asset: 'ETH', threshold: '3000', checkEveryMinutes: 15 }, action: null,
+      limits: { maxAmountPerExecution: null, maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null }, expiresAt: null } as AutomationInput;
+    const render = () => host.render(() => CopilotAutomationProposal({ input: alert, owner: wallet, dismiss: vi.fn(), onZone: vi.fn() })); render(); await flush(); expect(choice(render())).toBeUndefined();
   });
 });
 

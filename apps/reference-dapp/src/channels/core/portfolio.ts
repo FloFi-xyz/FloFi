@@ -6,6 +6,7 @@ import { portfolioFailedText, portfolioHeldNowText, portfolioReportText, portfol
 import { PORTFOLIO_EVM_NETWORKS, type PortfolioIntent } from '../../domain/portfolio-intent.ts';
 import type { SnapshotWallet } from '../../domain/portfolio-snapshot.ts';
 import type { PortfolioReadResult } from '../../domain/copilot-conversation.ts';
+import type { GuardianChannelReads } from '../../domain/guardian-channel.ts';
 import { shortAddress, type PortfolioLanguage, type WalletPortfolio } from '../../domain/wallet-portfolio.ts';
 import type { PortfolioReadPort, PositionWallet } from '../../domain/defi-positions.ts';
 
@@ -13,6 +14,8 @@ export type TelegramPortfolio = {
   readonly tag: string;
   readonly wallets: readonly PositionWallet[];
   readonly port: PortfolioReadPort;
+  /** BUILD-FLOFI-POSITION-GUARDIAN-001: the Guardians of these same wallets, under this same grant. Absent: this deployment does not read them here. */
+  readonly guardians?: GuardianChannelReads;
 };
 function belongs(snapshot: WalletPortfolio, wallet: PositionWallet) {
   const [account] = snapshot.accounts;

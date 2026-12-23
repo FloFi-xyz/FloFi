@@ -16,7 +16,7 @@
 import { createWorker, type Logger, type WorkQueue } from '@defi-workflow-engine/cloud-runtime';
 import { sweepPrivateSchedules } from './private-schedules.ts';
 import { notificationLinkLabel } from './copy.ts';
-import { occurrenceLink } from './notify.ts';
+import { chatKey, occurrenceLink } from './notify.ts';
 import { targetsOf } from './subscriptions.ts';
 import type { OccurrenceRecord } from './store.ts';
 import { handoffTracksSettlement, ruleScope } from './approval.ts';
@@ -66,13 +66,18 @@ async function syncExecution(rt: AutomationWorkRuntime, o: OccurrenceRecord) {
     : row.observing || ['DIVERGENT', 'UNKNOWN', 'SUBMISSION_RESULT_UNKNOWN'].includes(row.status) ? 'OBSERVING'
     : ['FAILED', 'NOT_EXECUTED', 'REJECTED', 'CANCELLED'].includes(row.status) ? 'FAILED' : null;
   if (!event) return false;
+  let waiting = false;
   if (rt.notifier) for (const target of await targetsOf(db, tenantId, o.owner, rt.now())) {
     if (target.channel !== 'TELEGRAM') continue;
-    const sent = await rt.notifier.send(target.conversationId, `automation:${o.occurrenceId}:${event}`, language => ({
+    // The outbox takes lowercase keys only (migration 0009): an event named as it is written here was refused, and with it every message and every completion.
+    const key = await chatKey(db, tenantId, `automation:${o.occurrenceId}:${event.toLowerCase()}`, target.conversationId);
+    const sent = await rt.notifier.send(target.conversationId, key, language => ({
       text: eventCopy[event][language === 'PT' ? 1 : 0], choices: [],
       link: { label: notificationLinkLabel(language), url: occurrenceLink(rt.origin, o.occurrenceId) } }));
-    if (sent.report?.retrying || sent.code === 'SUBSCRIBER_ADDRESS_UNREADABLE') return false;
+    // One chat that cannot be reached now holds the completion back, never another chat's message.
+    if (sent.report?.retrying || sent.code === 'SUBSCRIBER_ADDRESS_UNREADABLE') waiting = true;
   }
+  if (waiting) return false;
   if (event === 'RECONCILED') return rt.store.completeApproval(o.occurrenceId, o.handoffId!, rt.now(), 'EXECUTION_RECONCILED');
   if (event === 'FAILED' || event === 'REFUNDED') {
     await rt.store.decide(o.owner, o.occurrenceId, 'DISMISSED', `EXECUTION_${event}`, rt.now(), o.handoffId);
@@ -92,7 +97,8 @@ export async function sweepAutomations(rt: AutomationWorkRuntime, limits: Dispat
     const h = await rt.handoffs.forRequester(o.handoffId!, ruleScope(o.ruleId), rt.now()).catch(() => null);
     if (h?.status !== 'APPLIED') continue;
     if (handoffTracksSettlement(h)) {
-      if (await syncExecution(rt, o).catch(() => false)) synced++;
+      // Tried again at the next pass, and never in silence: what failed here once was every one of these messages.
+      if (await syncExecution(rt, o).catch(() => { rt.log.warn('automation.settlement_sync_failed', { occurrence: o.occurrenceId }); return false; })) synced++;
     } else if (await rt.store.completeApproval(o.occurrenceId, h.handoffId, rt.now())) synced++;
   }
   await rt.store.purge(rt.now()).catch(() => undefined);

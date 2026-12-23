@@ -50,12 +50,13 @@ describe('channel conversations share the Copilot\'s education, continuity and g
   it('answers configuration questions with a relative FloFi page that delivery resolves on its own origin, and never applies a change', async () => {
     const c = chat([], 'WHATSAPP');
     const reply = (await c.say('Como vejo as transações anteriores?')).replies[0]!;
-    expect(reply.link).toEqual({ label: 'Seus fluxos', url: '/app/workflows' });
-    expect(pageLink('/app/workflows')).toBe(true);
+    // The execution history is in My account, on FloFi's own page.
+    expect(reply.link).toEqual({ label: 'Histórico de execuções', url: '/app' });
+    expect([pageLink('/app'), pageLink('/app/workflows'), pageLink('/app?next=x'), pageLink('/app#x')]).toEqual([true, true, false, false]);
     expect(pageLink('https://evil.example/app/workflows')).toBe(false);
     expect(workspaceLink('https://flofi.xyz/app/credentials', 'https://flofi.xyz')).toBe(true);
     expect(workspaceLink('https://flofi.xyz/app/settings', 'https://flofi.xyz')).toBe(false);
-    expect(outputSafe({ ...reply, link: { label: reply.link!.label, url: 'https://flofi.xyz/app/workflows' } }, 'https://flofi.xyz')).toBe(true);
+    expect(outputSafe({ ...reply, link: { label: reply.link!.label, url: 'https://flofi.xyz/app' } }, 'https://flofi.xyz')).toBe(true);
     expect(outputSafe({ ...reply, link: { label: 'x', url: 'https://flofi.xyz/approve' } }, 'https://flofi.xyz')).toBe(false);
     expect(sealReply).toBeTypeOf('function');
   });
@@ -65,9 +66,9 @@ describe('channel conversations share the Copilot\'s education, continuity and g
     const proposed = (await c.say('Compra 20 USDC de ETH toda sexta às 10h na Base')).replies[0]!;
     expect(proposed.text).toMatch(/^Para criar esta automação, abra Automações no app FloFi/);
     // C07: FloFi says what it understood, and the link opens the form filled in with exactly that. It creates nothing.
-    expect(proposed.text).toContain('O FloFi entendeu: uma compra de ETH com 20 USDC na Base, toda semana, sexta-feira às 10:00 (UTC).');
+    expect(proposed.text).toContain('O FloFi entendeu: uma compra de ETH com 20 USDC na Base, toda semana, sexta-feira às 10:00 (seu fuso).');
     expect(proposed.link?.label).toBe('Abrir em Automações');
-    expect(readAutomationHandoff(proposed.link!.url.slice('/app/automations'.length))).toMatchObject({ complete: true, input: { kind: 'SCHEDULED_DCA', schedule: { frequency: 'WEEKLY', weekday: 5, time: '10:00', timezone: 'UTC' }, action: { asset: 'ETH', side: 'BUY', network: 'base', amount: '20' } } });
+    expect(readAutomationHandoff(proposed.link!.url.slice('/app/automations'.length))).toMatchObject({ complete: true, deviceZone: true, input: { kind: 'SCHEDULED_DCA', schedule: { frequency: 'WEEKLY', weekday: 5, time: '10:00', timezone: 'UTC' }, action: { asset: 'ETH', side: 'BUY', network: 'base', amount: '20' } } });
     expect(pageLink(proposed.link!.url)).toBe(true);
     expect((await c.say('E se o preço cair?')).replies[0]!.text).toMatch(/^Uma compra recorrente propõe a compra/);
     const listed = (await c.say('quais automações eu tenho?')).replies[0]!;

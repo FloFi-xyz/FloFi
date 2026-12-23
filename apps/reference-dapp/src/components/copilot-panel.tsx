@@ -7,13 +7,14 @@ import type { WorkflowOwner } from '../domain/saved-workflow';
 import type { useWalletProof } from './wallet-proof';
 import { createContext, lazy, Suspense, useContext, type FormEvent, type ReactNode } from 'react';
 import type { FlofiConversation } from '../state/flofi-conversation';
-import { shownMessage, type ChatMessage } from '../domain/chat-message';
+import { isZoneNote, shownMessage, type ChatMessage } from '../domain/chat-message';
 import { ConversationReviewCard, NetworkChoices, networkChoiceOptions } from './conversation-cards';
 import { ASSIST_COPY } from '../domain/copilot-assist';
 import { ChatActions, CopilotMessage, copilotIntro, copilotLabel, useFollowLatest } from './copilot-ai';
 import { RichReply } from './copilot-rich-text';
 import { streamProgressLabel } from '../state/copilot-agent-stream';
 import { CopilotAutomationManager } from './copilot-automation-manager';
+import { GuardianCards } from './copilot-guardian-card';
 import { AmountShortcuts } from './amount-shortcuts';
 import { BitcoinChatCard } from './dashboard/bitcoin-chat-card';
 import { BitcoinBridgeChatCard } from './dashboard/bitcoin-bridge-chat-card';
@@ -74,7 +75,7 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
   /** P1-03: selects a Canvas step and brings its card into view (the plan's "Show step"); default: the Canvas focus event alone. */
   showStep?: ((nodeId: string) => void) | undefined }) {
   const { t: tr, language } = useLocale();
-  const { copilot, messages, busy, input, setInput, send } = conversation;
+  const { copilot, busy, input, setInput, send } = conversation, messages = conversation.messages.filter(message => !isZoneNote(message));
   const presentation = useContext(CopilotPresentationContext);
   const log = useFollowLatest(copilot.enabled || conversation.direct, messages.length, busy);
   const last = messages.at(-1);
@@ -149,11 +150,13 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
         {!copilot.streamed?.text || streamProgressLabel(copilot.streamed) ? <p>{tr(copilot.streamed ? streamProgressLabel(copilot.streamed) ?? "Interpreting your message…" : "Interpreting your message…")}</p> : null}</div>),
       conversation.automation && <CopilotAutomationProposal key="automation-proposal" input={conversation.automation} owner={automation ? automation.owner : owner}
         {...(automation ? { proof: automation.proof, walletKind: automation.kind } : proof ? { proof } : {})} dismiss={conversation.dismissAutomation} ask={send}
-        proposalId={conversation.automationCard?.proposalId} createdRuleId={conversation.automationCard?.ruleId}
+        proposalId={conversation.automationCard?.proposalId} createdRuleId={conversation.automationCard?.ruleId} onZone={conversation.zoneAutomation}
         onCreated={ruleId => { conversation.createdAutomation(ruleId); automation?.onCreated?.(); }}/>,
       conversation.manage && <CopilotAutomationManager key="automation-manage" operation={conversation.manage.operation} request={conversation.manage.request}
         owner={automation ? automation.owner : owner} {...(automation ? { proof: automation.proof } : proof ? { proof } : {})}
         dismiss={conversation.dismissManage}/>,
+      /* BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): the Guardian cards of the last answer, each with the one button that does what it says. */
+      Boolean(conversation.guardianCards?.length) && <GuardianCards key="guardian-cards" records={conversation.guardianCards} owner={owner} proof={proof} disabled={busy || !interactive} onChange={conversation.guardianCardChanged} onChoose={conversation.chooseGuardian}/>,
       ...planAt === null && planCard ? [planCard] : []]}
     </div>
     {/* MASTER-003 P11: between the messages and the composer, on the composer's own measure (`.copilot-pending`). */}

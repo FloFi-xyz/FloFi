@@ -22,9 +22,12 @@ export const EVALUATION_RETENTION_DAYS = 90, HANDOFF_RETENTION_DAYS = 30;
  * Evaluation outcomes that are the scheduler working as designed; anything else in the range is surfaced as an automation issue. CONDITION_UNKNOWN (an expression
  * whose readings did not settle it) and CONDITION_UNSUPPORTED are left out on purpose, like a stale or failed price: rules that cannot decide are what an operator
  * needs to see. They are recorded only when the outcome changes, so a wallet without the watched position counts once, not at every check.
+ *
+ * BUILD-FLOFI-POSITION-GUARDIAN-001: a Guardian that recorded its condition, whose alert ended, whose position its owner closed, whose wallet left the account or whose
+ * workflow was prepared did what it is for. One that cannot read what it watches is CONDITION_UNKNOWN and stays an issue, as above.
  */
 export const ROUTINE_EVALUATIONS = new Set(['TRIGGERED', 'WATCH_REPORTED', 'CONDITION_NOT_MET', 'CONDITION_STILL_MET', 'COOLDOWN', 'REARMED', 'MISSED', 'LIMIT_BLOCKED',
-  'DONE', 'APPROVAL_APPLIED', 'OCCURRENCE_EXPIRED']);
+  'DONE', 'APPROVAL_APPLIED', 'OCCURRENCE_EXPIRED', 'CONDITION_MET', 'CONDITION_CLEARED', 'GUARDIAN_POSITION_CLOSED', 'GUARDIAN_WALLET_REVOKED', 'GUARDIAN_PREPARED']);
 export const DELEGATED_GROUPS: Readonly<Record<string, 'COMPLETED' | 'BLOCKED' | 'FAILED' | 'UNCERTAIN' | 'HALTED' | 'IN_PROGRESS'>> = {
   SETTLED: 'COMPLETED', BLOCKED: 'BLOCKED', FAILED: 'FAILED', UNCERTAIN: 'UNCERTAIN', HALTED: 'HALTED',
   QUEUED: 'IN_PROGRESS', AUTHORITY_VERIFIED: 'IN_PROGRESS', RESERVED: 'IN_PROGRESS', RUNNING: 'IN_PROGRESS' };

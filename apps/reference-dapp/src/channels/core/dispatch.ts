@@ -31,7 +31,7 @@ import type { ChannelAdapter, ChannelId } from './types.ts';
 export type DispatchContext = {
   readonly core: ChannelCoreConfig; readonly store: ChannelStore; readonly platform: ChannelPlatform; readonly log: ChannelLogger; readonly now: () => Date;
   /** The enabled providers, by channel: their outbound adapters and their turn services (work for a disabled provider waits). */
-  readonly adapters: ReadonlyMap<ChannelId, ChannelAdapter>; readonly services: ReadonlyMap<ChannelId, Pick<ChannelService, 'drain'> & Partial<Pick<ChannelService, 'portfolioTag'>>>;
+  readonly adapters: ReadonlyMap<ChannelId, ChannelAdapter>; readonly services: ReadonlyMap<ChannelId, Pick<ChannelService, 'drain'> & Partial<Pick<ChannelService, 'portfolioTag' | 'grants'>>>;
   /** Test seams for delivery. */
   readonly sleep?: (ms: number) => Promise<void>; readonly random?: () => number;
 };
@@ -64,8 +64,8 @@ export async function dispatchChannels(ctx: DispatchContext, limits: DispatchLim
       sealContext(ctx.core.tenantId, 'channel_conversations', ref.conversationId, 'state')) : null;
     let report: DeliveryReport;
     try {
-      const portfolioTag = ctx.services.get(ref.channel)?.portfolioTag;
-      report = await deliverConversation({ ...portfolioTag ? { portfolioTag } : {}, tenantId: ctx.core.tenantId, origin: ctx.core.origin, keys: ctx.core.keys, store: ctx.store, adapter,
+      const { portfolioTag, grants } = ctx.services.get(ref.channel) ?? {};
+      report = await deliverConversation({ ...portfolioTag ? { portfolioTag } : {}, ...grants ? { grants } : {}, tenantId: ctx.core.tenantId, origin: ctx.core.origin, keys: ctx.core.keys, store: ctx.store, adapter,
         handoffs: ctx.platform.handoffs, log: ctx.log, now: ctx.now, ...ctx.sleep ? { sleep: ctx.sleep } : {}, ...ctx.random ? { random: ctx.random } : {} },
       ref.conversationId, { kinds: ['REPLY', 'APPROVAL', 'NOTIFICATION'], language: parseStateLanguage(state, ctx.core.language) });
     } catch { ctx.log.warn('channel.dispatch.delivery_failed', { channel: ref.channel, conversation: ref.conversationId }); continue; }

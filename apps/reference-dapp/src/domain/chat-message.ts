@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { ConversationLanguage, ConversationReview } from './conversation-lifecycle';
 import type { AwaitingAmount } from './amount-shortcuts';
+import { validTimeZone } from '../automations/schedule';
+import { inTimeZone } from './automation-zone';
 
 /**
  * One FloFi chat message (`state/flofi-conversation.ts` writes them; `components/copilot-panel.tsx` shows them). Presentation only: a message
@@ -35,6 +37,10 @@ export type ChatMessage = {
   readonly portfolio?: import('./portfolio-intent').PortfolioSubject;
   /** The yield markets this message numbered, by id, so "the 2nd" still means one of them after a reload. Never a rate or a name; checked again on read. */
   readonly yields?: import('./yield-chat').YieldContext;
+  /** BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): the Guardians this message numbered or was about, by id alone, so "the 2nd" still means one of them after a reload. Checked again on read. */
+  readonly guardians?: import('./guardian-chat').GuardianMemory;
+  /** P09: the Guardian cards on screen after this message; none when the list is empty. Shown again only while the person has said nothing since. Checked again on read; its button is verified by the server. */
+  readonly guardianCards?: readonly import('./guardian-card').GuardianCardRecord[];
   readonly automationCard?: { readonly proposalId: string; readonly input: import('../automations/definition').AutomationInput; readonly ruleId?: string };
   /**
    * BUILD-PRIVACY-004: a Cloak operation card, pre-filled from the person's request. Live in this tab only: `historical` drops it, so
@@ -90,6 +96,11 @@ export type ChatMessage = {
    */
   readonly bitcoinBridge?: import('./bitcoin-bridge-chat').BitcoinBridgeChatCard;
 };
+/** P09: the Guardian cards a conversation shows when it is opened again: the ones it was left on. A later message of the person closed them, as it does live. */
+export function openGuardianCards(messages: readonly ChatMessage[]): NonNullable<ChatMessage['guardianCards']> {
+  const at = messages.findLastIndex(message => message.guardianCards !== undefined || message.role === 'you');
+  return messages[at]?.guardianCards ?? [];
+}
 /** At most this many marks beside one confirmation. */
 export const CHAT_STEP_MARKS = 8;
 /** One rendering of a FloFi message. */
@@ -107,15 +118,21 @@ export type Rendering = string | readonly [string, Partial<ChatContent>?];
 
 /** The text `dismissAutomation` records when the owner dismisses a Chat automation proposal. */
 export const AUTOMATION_DISMISSED = 'Proposal dismissed.';
+const ZONED = 'Proposal time zone: ';
+/** The clock the person put a proposal on, on its card. The history keeps each message as it was first written, so the choice is one of its own; no surface shows it. */
+export const automationZoneNote = (timezone: string): string => `${ZONED}${timezone}`;
+export const isZoneNote = (message: Pick<ChatMessage, 'role' | 'text'>): boolean => message.role === 'system' && message.text.startsWith(ZONED);
 /**
  * P07 (BUILD-FLOFI-MULTICHAIN-AUTOMATION-001): the automation card a restored conversation shows again, as the live conversation keeps it: the
  * latest proposal or created receipt (later messages do not remove it), unless the owner dismissed it afterwards. A receipt carries the
  * server's rule id, so a restored card is created-state and never offers Create automation again.
  */
 export function openAutomationCard(messages: readonly ChatMessage[]): ChatMessage['automationCard'] | null {
+  let timezone: string | null = null;
   for (let index = messages.length - 1; index >= 0; index--) {
-    const message = messages[index]!;
-    if (message.automationCard) return message.automationCard;
+    const message = messages[index]!, card = message.automationCard;
+    if (card) return timezone && !card.ruleId ? { ...card, input: inTimeZone(card.input, timezone) } : card;
+    if (isZoneNote(message)) { const chosen = message.text.slice(ZONED.length); timezone ??= validTimeZone(chosen) ? chosen : null; }
     if (message.role === 'system' && message.text === AUTOMATION_DISMISSED) return null;
   }
   return null;

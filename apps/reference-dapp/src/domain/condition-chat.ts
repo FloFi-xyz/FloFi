@@ -7,13 +7,13 @@
  */
 import { quoteOfNetwork } from '../automations/assets.ts';
 import type { AutomationInput } from '../automations/definition.ts';
-import { nodesOf } from '../automations/expression.ts';
 import type { Language } from '../i18n/language.ts';
 import { translate } from '../i18n/translate.ts';
 import { authorCondition, parseAutomationDraft, renamed, type AutomationDraft, type AutomationGrounding } from './copilot-automation.ts';
 import { answeredRequest, conditionSentence, conditionWords, intervalOf, readCondition, type Choice, type ConditionContext, type ConditionLookup, type Need } from './condition-authoring.ts';
 import { editCondition, expressionOfInput } from './condition-edit.ts';
 import { automationHandoffPath } from './automation-link.ts';
+import { inOwnWords } from './automation-zone.ts';
 import type { MarketTokenRef } from './market-intelligence-chat.ts';
 import { networkIdentity } from './network-registry.ts';
 import { bpsToPercent, DEFAULT_SLIPPAGE_BPS } from './slippage-policy.ts';
@@ -120,23 +120,21 @@ export function saysMore(text: string, { token = null, below, asked = false }: {
 }
 const WEEKDAY = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'] as const;
 /** What FloFi understood of a proposal, whole and in its own words, for a chat that shows no card. */
-export function automationText(input: AutomationInput, language: Language, /** The time zone is FloFi's default here, not one the person gave. */ defaultZone = false): string {
+export function automationText(input: AutomationInput, language: Language): string {
   const t = (key: string, ...params: string[]) => translate(language, key, ...params), lines: string[] = [], action = 'action' in input && input.action?.kind === 'ROUTE' ? input.action : null;
   const asset = action ? action.asset === 'TOKEN' ? action.token.symbol ?? `${action.token.mint.slice(0, 6)}…${action.token.mint.slice(-4)}` : action.asset : '', spend = action ? action.side === 'BUY' ? action.asset !== 'TOKEN' && action.quote || (quoteOfNetwork(action.network) ?? 'USDC') : asset : '';
-  const where = action ? networkIdentity(action.network)?.name ?? action.network : '';
+  const where = action ? networkIdentity(action.network)?.name ?? action.network : '', own = (text: string) => inOwnWords(text, language);
   if (input.kind === 'PRICE_TRIGGER') {
     const expression = expressionOfInput(input);
-    lines.push(conditionSentence(expression, language, input.timezone), t('Checked every {0} minutes.', String(expression.checkEveryMinutes)), !action ? t('When it becomes true, FloFi notifies you.')
+    lines.push(own(conditionSentence(expression, language, input.timezone)), t('Checked every {0} minutes.', String(expression.checkEveryMinutes)), !action ? t('When it becomes true, FloFi notifies you.')
       : action.side === 'BUY' ? t('When it becomes true, FloFi prepares a purchase of {0} with {1} {2} on {3}, for you to review and sign.', asset, action.amount, spend, where) : t('When it becomes true, FloFi prepares a sale of {0} {1} on {2}, for you to review and sign.', action.amount, asset, where));
     const limit = (bps: number) => { const percent = bpsToPercent(String(bps)); return `${language === 'PT' ? percent.replace('.', ',') : percent}%`; };
     if (action && action.slippageBps !== DEFAULT_SLIPPAGE_BPS) lines.push(action.slippageBps < DEFAULT_SLIPPAGE_BPS ? t('The max price difference is {0}.', limit(action.slippageBps)) : t('The form opens with a max price difference of {1}, not {0}. You can raise it there.', limit(action.slippageBps), limit(DEFAULT_SLIPPAGE_BPS)));
-    if (defaultZone && input.timezone === 'UTC' && nodesOf(expression.root).some(node => node.op === 'DURING')) lines.push(t('Times are in UTC. To change it, say for example “São Paulo time”.'));
   } else {
     const { schedule } = input, daily = schedule.frequency === 'DAILY', when = [...daily ? [] : [t(WEEKDAY[(schedule.weekday ?? 1) - 1]!)], schedule.time, schedule.timezone];
-    lines.push(input.kind === 'DAILY_WATCH' ? t(daily ? 'FloFi understood: a report of the price of {0}, every day at {1} ({2}).' : 'FloFi understood: a report of the price of {0}, every week on {1} at {2} ({3}).', [...input.watch.assets, ...'tokens' in input.watch ? input.watch.tokens.map(token => token.symbol ?? token.mint) : []].join(', '), ...when)
+    lines.push(own(input.kind === 'DAILY_WATCH' ? t(daily ? 'FloFi understood: a report of the price of {0}, every day at {1} ({2}).' : 'FloFi understood: a report of the price of {0}, every week on {1} at {2} ({3}).', [...input.watch.assets, ...'tokens' in input.watch ? input.watch.tokens.map(token => token.symbol ?? token.mint) : []].join(', '), ...when)
       : action?.side === 'SELL' ? t(daily ? 'FloFi understood: a sale of {0} {1} on {2}, every day at {3} ({4}).' : 'FloFi understood: a sale of {0} {1} on {2}, every week on {3} at {4} ({5}).', action.amount, asset, where, ...when)
-        : t(daily ? 'FloFi understood: a purchase of {0} with {1} {2} on {3}, every day at {4} ({5}).' : 'FloFi understood: a purchase of {0} with {1} {2} on {3}, every week on {4} at {5} ({6}).', asset, action?.amount ?? '', spend, where, ...when));
-    if (defaultZone && schedule.timezone === 'UTC') lines.push(t('Times are in UTC. You can change it in the form.'));
+        : t(daily ? 'FloFi understood: a purchase of {0} with {1} {2} on {3}, every day at {4} ({5}).' : 'FloFi understood: a purchase of {0} with {1} {2} on {3}, every week on {4} at {5} ({6}).', asset, action?.amount ?? '', spend, where, ...when)));
   }
   return lines.join('\n');
 }

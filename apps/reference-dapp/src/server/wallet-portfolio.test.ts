@@ -317,6 +317,11 @@ describe('wallet portfolio: Solana reads the owner and its token accounts', () =
       ['USDC', USDC_MINT, '50000000', null], ['WSOL', WSOL_MINT, '1000000000', '150.00']]);
     expect(portfolio).toMatchObject({ unlisted: 1, pricedTotalUsd: '450.00', unpricedCount: 1, priceSource: 'CHAINLINK', mocked: false });
   });
+  it('marks what sits in an account its issuer froze: still the person\'s balance, shown and valued, and not movable', async () => {
+    const rpc = solanaRpc({ lamports: 0, classic: [rpcAccount(TOKEN_PROGRAM, tokenAccount(USDC_MINT, SOL_OWNER, 30_000_000n, 2)), rpcAccount(TOKEN_PROGRAM, tokenAccount(USDC_MINT, SOL_OWNER, 20_000_000n)), rpcAccount(TOKEN_PROGRAM, tokenAccount(WSOL_MINT, SOL_OWNER, 5n))] });
+    const portfolio = await readWalletPortfolio({ evm: null, solana: SOL_OWNER }, {}, seams({ modes: { solana: 'live' }, solana: rpc }));
+    expect(portfolio.holdings.map(h => [h.symbol, h.units, h.displayUnits, h.frozenUnits, 'frozenUnits' in h])).toEqual([['USDC', '50000000', '50000000', '30000000', true], ['WSOL', '5', '5', undefined, false]]);
+  });
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Jupiter Lend Earn share (jlToken) is an Earn deposit, shown only in the DeFi positions scan.
   it('keeps Jupiter Lend Earn share tokens (jlTokens) out of liquid holdings — even when the verified list names them — and never counts them as unlisted', async () => {
     const JL_USDC = '9BEcn9aPEmhSPbPQeFGjidRiEKki46fVQDyPpSQXPA2D', JL_SOL = '2uQsyo1fXXQkDtcpXnLofWy88PxcvnfH2L8FPSE62FVU';

@@ -2,7 +2,7 @@
 // Disposable PostgreSQL. Independent pools share limits without persisting raw addresses.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
-import { publicRequestAllowed, webMarketDeploymentLimit, WEB_MARKET_LIMIT, type PublicLimit } from './public-request-limit.ts';
+import { LIMIT_WAIT_MS, publicRequestAllowed, webMarketDeploymentLimit, WEB_MARKET_LIMIT, type PublicLimit } from './public-request-limit.ts';
 
 let t: TestDatabase;
 beforeAll(async () => { t = await createTestDatabase(); });
@@ -11,6 +11,9 @@ const env = { VERCEL: '1', DATABASE_URL: 'fixture', FLOFI_SESSION_SECRET: 's'.re
 const from = (ip: string) => async () => new Headers({ 'x-vercel-forwarded-for': ip });
 const at = new Date('2026-12-01T12:00:10Z');
 const limit: PublicLimit = { scope: 'copilot', perMinute: 3 };
+/** A database that is ready only after `ms`, as one whose connection has to be opened first: production takes 110 to 160 ms. */
+const readyAfter = (ms: number) => async () => { await new Promise(done => { setTimeout(done, ms); }); return { db: t.db, tenantId: 'default' }; };
+const counts = async (minute: Date) => (await t.db.query<{ count: number }>("SELECT count FROM mcp_rate_limits WHERE bucket LIKE 'public:copilot:%' AND window_start = $1", [minute])).rows.map(row => row.count);
 
 describe('public Web provider abuse counter', () => {
   it('shares the per-source window across pools and isolates other sources and surfaces', async () => {
@@ -65,6 +68,44 @@ describe('public Web provider abuse counter', () => {
     expect(WEB_MARKET_LIMIT).toEqual({ scope: 'market', perMinute: 96 });
     expect(webMarketDeploymentLimit({})).toEqual({ scope: 'market-all', perMinute: 24, shared: true });
     expect(webMarketDeploymentLimit({ COINGECKO_API_PLAN: 'pro' }).perMinute).toBe(300);
+  });
+
+  it('counts a request whose connection had to be opened first', async () => {
+    const minute = new Date('2026-12-01T13:00:00Z'), log = vi.fn(), deps = { host: readyAfter(160), now: () => minute, log };
+    const answers: boolean[] = [];
+    for (let i = 0; i < 4; i++) answers.push(await publicRequestAllowed(from('203.0.113.50'), limit, env, deps));
+    expect(answers).toEqual([true, true, true, false]);
+    expect(await counts(minute)).toEqual([3]);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('lets a request go ahead when the database is slower than a person should wait, and still counts it in its own minute', async () => {
+    const minute = new Date('2026-12-01T13:10:00Z'), one = { ...limit, perMinute: 1 }, log = vi.fn(), started = performance.now();
+    // The clock is past the minute when the count lands: it belongs to the minute of the request.
+    const now = vi.fn(() => new Date(minute.getTime() + 60_000)).mockImplementationOnce(() => new Date(minute.getTime() + 59_900));
+    expect(await publicRequestAllowed(from('203.0.113.51'), one, env, { host: readyAfter(LIMIT_WAIT_MS + 200), now, log })).toBe(true);
+    expect(performance.now() - started).toBeLessThan(LIMIT_WAIT_MS + 150);
+    expect(log.mock.calls).toEqual([[JSON.stringify({ event: 'flofi.public_limit', scope: 'copilot', outcome: 'LIMITER_LATE' })]]);
+    expect(await counts(minute)).toEqual([]);
+    await vi.waitFor(async () => { expect(await counts(minute)).toEqual([1]); }, { timeout: 3_000 });
+    expect(await publicRequestAllowed(from('203.0.113.51'), one, env, { host: readyAfter(0), now: () => minute, log })).toBe(false);
+  });
+
+  it('waits once for a counter that does not answer, then only briefly until it answers again', async () => {
+    const minute = new Date('2026-12-01T13:20:00Z'), log = vi.fn();
+    const ask = async (host: () => Promise<{ db: TestDatabase['db']; tenantId: string }>) => {
+      const started = performance.now(), allowed = await publicRequestAllowed(from('203.0.113.52'), limit, env, { host, now: () => minute, log });
+      return { allowed, ms: performance.now() - started };
+    };
+    const silent = () => new Promise<never>(() => undefined), first = await ask(silent), second = await ask(silent);
+    expect([first.allowed, second.allowed]).toEqual([true, true]);
+    expect(first.ms).toBeGreaterThan(LIMIT_WAIT_MS - 50);
+    expect(second.ms).toBeLessThan(LIMIT_WAIT_MS / 2);
+    expect(log).toHaveBeenCalledTimes(2);
+    // One answer, and a connection that has to be opened is waited for again.
+    for (const host of [readyAfter(0), readyAfter(160), readyAfter(160)]) expect((await ask(host)).allowed).toBe(true);
+    expect((await ask(readyAfter(160))).allowed).toBe(false);
+    expect(log).toHaveBeenCalledTimes(2);
   });
 
   it('keeps the existing local protections when trusted attribution or the counter is unavailable', async () => {

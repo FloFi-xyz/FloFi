@@ -1466,7 +1466,7 @@ export const DOCS: Readonly<Record<SiteLanguage, { readonly pages: readonly DocP
            "flofi.strategy"
           ],
           [
-           "get_supported_networks, get_supported_assets, get_capabilities, plan_strategy, compose_strategy, validate_strategy, review_strategy, simulate_strategy; explain_concept, explain_strategy, get_platform_help e list_automation_types (conhecimento geral e guia do FloFi, nunca dados ao vivo); discover_yield_markets, compare_yield_markets e get_yield_history (taxas públicas com a fonte, sem recomendação)"
+           "get_supported_networks, get_supported_assets, get_capabilities, plan_strategy, compose_strategy, validate_strategy, review_strategy, simulate_strategy; explain_concept, explain_strategy, get_platform_help e list_automation_types (conhecimento geral e guia do FloFi, nunca dados ao vivo); draft_guardian (escreve um Guardian e devolve um link; não cria nada); discover_yield_markets, compare_yield_markets e get_yield_history (taxas públicas com a fonte, sem recomendação)"
           ]
          ],
          [
@@ -1482,7 +1482,7 @@ export const DOCS: Readonly<Record<SiteLanguage, { readonly pages: readonly DocP
            "flofi.runs"
           ],
           [
-           "get_account, get_portfolio, compare_portfolio_yield, list_executions, get_execution_status, get_evidence e get_automation_status (somente leitura) apenas para carteiras vinculadas no FloFi; automações só são criadas ou alteradas pelo dono no app FloFi"
+           "get_account, get_portfolio, compare_portfolio_yield, list_executions, get_execution_status, get_evidence, get_automation_status, list_guardians, get_guardian e propose_guardian_change (somente leitura; uma mudança é um link que o dono confirma no FloFi) apenas para carteiras vinculadas no FloFi; automações só são criadas ou alteradas pelo dono no app FloFi"
           ]
          ]
         ]
@@ -3532,7 +3532,7 @@ export const DOCS: Readonly<Record<SiteLanguage, { readonly pages: readonly DocP
            "flofi.strategy"
           ],
           [
-           "get_supported_networks, get_supported_assets, get_capabilities, plan_strategy, compose_strategy, validate_strategy, review_strategy, simulate_strategy; explain_concept, explain_strategy, get_platform_help and list_automation_types (general knowledge and FloFi's guide, never live data); discover_yield_markets, compare_yield_markets and get_yield_history (public rates with their source, never a recommendation)"
+           "get_supported_networks, get_supported_assets, get_capabilities, plan_strategy, compose_strategy, validate_strategy, review_strategy, simulate_strategy; explain_concept, explain_strategy, get_platform_help and list_automation_types (general knowledge and FloFi's guide, never live data); draft_guardian (writes a Guardian and returns a link; it creates nothing); discover_yield_markets, compare_yield_markets and get_yield_history (public rates with their source, never a recommendation)"
           ]
          ],
          [
@@ -3548,7 +3548,7 @@ export const DOCS: Readonly<Record<SiteLanguage, { readonly pages: readonly DocP
            "flofi.runs"
           ],
           [
-           "get_account, get_portfolio, compare_portfolio_yield, list_executions, get_execution_status, get_evidence and get_automation_status (read-only), only for wallets linked on FloFi; automations are created or changed only by their owner in the FloFi app"
+           "get_account, get_portfolio, compare_portfolio_yield, list_executions, get_execution_status, get_evidence, get_automation_status, list_guardians, get_guardian and propose_guardian_change (read-only; a change is a link the owner confirms in FloFi), only for wallets linked on FloFi; automations are created or changed only by their owner in the FloFi app"
           ]
          ]
         ]

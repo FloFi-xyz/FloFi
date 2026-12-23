@@ -10,7 +10,7 @@ import type { EditorOverview, EditorStep } from '../domain/editor-overview';
 import { FLOFI_WELCOME, FLOFI_WELCOME_COMMANDS } from '../domain/assistant-welcome';
 import { LocaleProvider, translate } from '../i18n/locale';
 import { conversationCopy } from '../domain/conversation-copy';
-import { shownMessage } from '../domain/chat-message';
+import { automationZoneNote, shownMessage } from '../domain/chat-message';
 import type { ChatMessage, FlofiConversation } from '../state/flofi-conversation';
 
 // Presentation unit: the conversation itself is covered by the lifecycle and interpreter suites.
@@ -49,6 +49,10 @@ describe('Copilot product presentation', () => {
     expect(html).toContain('Yes, I confirm'); expect(html).toContain('Do you confirm this workflow?');
     expect(html).not.toContain('>Add another action</button>'); expect(html).not.toContain('>Review workflow</button>');
     expect(html.match(/class="copilot-options"/g)).toHaveLength(1);
+  });
+  it('never shows the line that keeps the clock of a proposal, and the message before it is still the latest', () => {
+    const html = renderToStaticMarkup(createElement(CopilotPanel, { conversation: conversation(true, [{ id: 1, role: 'flofi', language: 'EN', text: 'Which day?', question: 'Which day?', options: ['Monday', 'Friday'] }, { id: 2, role: 'system', text: automationZoneNote('Europe/Lisbon') }]) }));
+    expect(html).toContain('Monday'); expect(html).not.toMatch(/Europe\/Lisbon|time zone/);
   });
 });
 

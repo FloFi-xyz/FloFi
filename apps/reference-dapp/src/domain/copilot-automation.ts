@@ -10,6 +10,9 @@ import { portugueseAutomations } from '../i18n/pt-automations';
 import { DEFAULT_SLIPPAGE_BPS } from './slippage-policy';
 import { ERROR_TEXT, parseScheduleChange } from '../automations/explain';
 import { validTimeZone } from '../automations/schedule';
+import { amountMoved, amountsWritten } from './automation-amount';
+import { clockOf, clocksIn, hoursRead, OWN_CLOCK_ZONE, timeZoneOf } from './automation-zone';
+import { foldText } from './condition-words';
 import { tokenRouteOf, tokenSaleIssue } from './automation-token';
 
 import { expressionText, marketName, METRIC_LABEL, predicatesOf, type Expression, type Predicate } from '../automations/expression';
@@ -98,7 +101,7 @@ const quoteOf = (network: string): string => quoteOfNetwork(network) ?? 'USDC';
  * typed without an accent, was asked for again and again.
  */
 const plain = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-const DAILY = /\b(?:daily|every day|each day|per day|a day|todos os dias|todo dia|todo o dia|diariamente|diari[ao]s?|por dia|cada dia)\b/;
+const DAILY = /\b(?:daily|every ?day|each day|per day|a day|todos os dias|todo dia|todo o dia|diariamente|diari[ao]s?|por dia|cada dia)\b/;
 const WEEKLY = /(?<![\w-])(?:weekly|every week|each week|once a week|per week|a week|semanal(?:mente)?|toda(?:s)? (?:as )?semanas?|todas as semanas|a cada semana|uma vez por semana|por semana|cada semana)\b/;
 const RECURRING = /\b(?:recorrentes?|recurring|recurrent|repeat\w*|repet\w*|dca)\b/;
 const WEEKDAY_WORDS = ['monday|segunda(?:-feira)?', 'tuesday|terca(?:-feira)?', 'wednesday|quarta(?:-feira)?', 'thursday|quinta(?:-feira)?',
@@ -145,35 +148,72 @@ function zoneNamed(zone: string, words: string): boolean {
     return phrase.length > 3 && timed(phrase);
   });
 }
-/** The times the person wrote ("12:00", "às 12h", "15h30", "at 9", "3pm", "meio-dia"), as HH:mm. */
-function timesIn(words: string): Set<string> {
-  const text = plain(words), found = new Set<string>();
-  const add = (hour: number, minute: number) => { if (hour <= 23 && minute <= 59) found.add(`${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`); };
-  for (const m of text.matchAll(/\b(\d{1,2})(?::([0-5]\d)|h([0-5]\d)?)?\s*(am|pm|a\.m\.|p\.m\.)?(?![\d.,%])/g)) {
-    const before = text.slice(Math.max(0, m.index - 4), m.index), explicit = m[2] !== undefined || m[0].includes('h') || m[4] !== undefined;
-    if (!explicit && !/(?:\bat|\bas|\ba|\bpara)\s*$/.test(before)) continue;
-    let hour = Number(m[1]);
-    if (m[4]) { if (hour < 1 || hour > 12) continue; hour = hour % 12 + (m[4].startsWith('p') ? 12 : 0); }
-    add(hour, Number(m[2] ?? m[3] ?? 0));
-  }
-  if (/\b(?:meio-dia|meio dia|noon|midday)\b/.test(text)) add(12, 0);
-  if (/\b(?:meia-noite|meia noite|midnight)\b/.test(text)) add(0, 0);
-  return found;
-}
+/** The times the person wrote ("12:00", "às 12h", "15h30", "at 9", "3pm", "meio-dia", "8 e meia da noite"), as HH:mm. */
+const timesIn = (words: string): Set<string> => new Set(clocksIn(words).flatMap(({ time }) => time ?? []));
 const BUY = /\b(?:buy|purchase|compr\w*)\b/i, SELL = /\b(?:sell|vend\w*)\b/i;
+/** A purchase said with another verb ("invest 10 USDC a day", "aportar", "DCA"), and a trade whose side is not said yet ("swap", "prepare a trade", "preparar uma operação"), on words without accents. */
+const INVESTS = /\b(?:invest\w*|invist\w*|accumulat\w*|acumul\w*|aport\w*|dca)\b/i, TRADES = /\b(?:swap\w*|trades?|trading|troc\w*|negoci\w*|operac\w*|aplic(?:ar|a|o|ue))\b/;
+const buys = (words: string) => BUY.test(words) || INVESTS.test(words), trades = (words: string) => buys(words) || SELL.test(words) || TRADES.test(words);
 const BELOW = /\b(?:below|under|abaixo|menos de)\b/i, ABOVE = /\b(?:above|over|acima|mais de)\b/i;
 const DROP = /\b(?:drops?|dropped|falls?|fell|declines?|cai|cair|caiu|desce|descer|desceu)\b/i, RISE = /\b(?:rises?|rose|climbs?|gains?|sobe|subir|subiu)\b/i;
+/** Asking to be told, on words without accents: "monitore", "me avise", "notificação de preço", "price report". */
+const TOLD = /\b(?:watch\w*|check\w*|monitor\w*|track\w*|verific\w*|acompanh\w*|observ\w*|notif\w*|avis\w*|alert\w*|inform\w*|report\w*|relatori\w*|remind\w*|lembr\w*|chec\w*|olh\w*|consult\w*|mostr\w*|updates?|tell|prices?|precos?|cotac\w*)\b/;
+/** Being told and nothing else: the trade it also names is the one the person does not want ("não quero comprar, só me avisa"). */
+const ONLY_TOLD = /\b(?:only|just|apenas|somente)\b|\bso\s+(?:me\s+|o\s+|a\s+)?(?:avis|notif|acompanh|monitor|verific|observ|inform|lembr|chec|olh|consult|mostr)\w*/;
+const WAITS = /\b(?:when|once|if|quando|assim que|se|caso)\b/;
+/** "No trades", "sem operações", "não quero comprar": the trade is named to be left out. */
+const NO_TRADE = /\b(?:no|not|don'?t|never|without|sem|nao|nunca|nada de)\s+(?:\w+\s+){0,2}(?:trad|swap|buy|sell|purchas|compr|vend|troc|oper|negoci|invest|invist)\w*/, MONEY = /\d\s*(?:usd[a-z]*|dolar|dollar|w?eth\b|sol\b|btc\b)/;
+/**
+ * Whether the latest of these words that says either asks to be told, or for a trade. A scheduled check never trades, so it may never stand for one. Beside words that ask to be told, only buying, selling or an
+ * amount is a trade: "the trading price", "my investment" and "so I can trade" are not.
+ */
+export const askedToTell = (words: string): boolean => {
+  const said = plain(words).split('\n').findLast(line => TOLD.test(line) || trades(line)) ?? '';
+  return NO_TRADE.test(said) || TOLD.test(said) && (!BUY.test(said) && !SELL.test(said) && !(trades(said) && MONEY.test(said)) || ONLY_TOLD.test(said));
+};
+/** A message without the trade it says not to make ("monitore, sem comprar nada"), in the same places: what is left is what the person asks for. */
+export const withoutRefusedTrade = (text: string): string => [...foldText(text).matchAll(new RegExp(String.raw`${NO_TRADE.source}(?:\s+(?:nada|anything|any|nenhum\w*))?`, 'g'))]
+  .reduce((left, m) => left.slice(0, m.index) + ' '.repeat(m[0].length) + left.slice(m.index + m[0].length), text);
+/** A symbol as people write it, also right after its amount ("1USDC"), never inside another word ("cbBTC" is not BTC). */
+const symbolIn = (symbol: string, text: string) => new RegExp(`(?<![\\p{L}_])${symbol}(?![\\p{L}\\p{N}_])`, 'iu').test(text);
+/** Whether a ticker is written that is none of the assets and coins FloFi reads by themselves ("cbBTC", "BONK"); "1USDC" is an amount. */
+const otherTicker = (text: string): boolean => OTHER_TICKER.test(text.replace(/\d+(?:[.,]\d+)?\s*(?:(?:dev)?USD[CGT]|W?ETH|SOL|BTC)(?![\p{L}\p{N}])/giu, ' '));
+const OTHER_TICKER = /(?<![\p{L}\p{N}])\$?(?!(?:W?ETH|SOL|BTC|USD[CGT]?|DEVUSDC|devUSDC|UTC|GMT|BRT|EST|PST|CET|WET|DCA|AM|PM|OK)(?![\p{L}\p{N}]))(?=[A-Za-z0-9]*[A-Z][A-Za-z0-9]*[A-Z])[A-Za-z0-9]{2,20}(?![\p{L}\p{N}])/u;
+/**
+ * Whether the latest message says a choice the model read for an automation that is still open. These values are FloFi's own names ("SCHEDULED_DCA", "WEEKLY"), which nobody writes: looked for as they are,
+ * they were never found and the first reading stood for ever, so "prepare a purchase" could not answer "only check, or prepare a trade?". Null: a value people do write, looked for as any other.
+ */
+export function automationChoiceStated(field: string, value: unknown, text: string): boolean | null {
+  const words = plain(text);
+  switch (field) {
+    case 'kind': return value === 'DAILY_WATCH' ? askedToTell(text) : value === 'SCHEDULED_DCA' ? trades(words) || RECURRING.test(words) : [BELOW, ABOVE, DROP, RISE, WAITS].some(pattern => pattern.test(words));
+    case 'side': return value === 'BUY' ? buys(words) : SELL.test(words);
+    case 'condition': return (value === 'PRICE_BELOW' ? BELOW : value === 'PRICE_ABOVE' ? ABOVE : value === 'PERCENT_DROP' ? DROP : RISE).test(words);
+    case 'frequency': return value === 'DAILY' ? DAILY.test(words) : WEEKLY.test(words) || WEEKDAYS.some((_, day) => named(day).test(words));
+    case 'weekday': return named(WEEKDAYS.indexOf(value as (typeof WEEKDAYS)[number])).test(words);
+    case 'time': return timesIn(text).has(String(value)) || null;
+    case 'timezone': return zoneNamed(String(value), text);
+    case 'asset': return value === 'OTHER' ? otherTicker(text) : value === 'BTC' && /\bbitcoin\b/.test(words) || null;
+    default: return null;
+  }
+}
 
+/** What a trade can spend. */
+const SPENT = ['USDC', 'USDG', 'USDT', 'BTC', 'devUSDC', 'ETH', 'WETH', 'SOL'] as const;
 type TradeAction = Extract<PriceTrigger['action'], { kind: 'ROUTE' }> & { asset: 'ETH' | 'WETH' | 'SOL' | 'BTC' };
 /** What a draft trades, each value checked against the person's words: the side, the amount and what it spends, the network, and for Bitcoin its stablecoin and address. */
 function groundTrade(raw: AutomationDraft, request: string, language: CopilotLanguage): { ok: true; action: TradeAction } | { ok: false; grounding: AutomationGrounding } {
   const ask = (message: string, ...missing: import('./copilot-draft').DraftField[]) => ({ ok: false as const, grounding: { kind: 'CLARIFICATION' as const, message, missing } });
   const refuse = (message: string) => ({ ok: false as const, grounding: { kind: 'UNSUPPORTED' as const, message } });
-  if (!raw.side || !(raw.side === 'BUY' ? BUY : SELL).test(request)) return ask('Should FloFi prepare a buy or a sell?', 'side');
+  if (!raw.side || !(raw.side === 'BUY' ? buys(request) : SELL.test(request))) return ask('Should FloFi prepare a buy or a sell?', 'side');
   let bitcoin: { quote: string; recipient: string } | null = null;
-  if (!raw.amount || !groundedAmount(request, raw.amount) || !raw.spendAsset || !new RegExp(`\\b${raw.spendAsset}\\b`, 'i').test(request)) return ask('What amount and input asset should each proposal spend?', 'amount', 'spendAsset');
-  const money = [...request.matchAll(/(\d+(?:[.,]\d+)*)\s*(USDC|USDG|USDT|BTC|devUSDC|ETH|WETH|SOL)\b/gi)];
+  if (!raw.amount || !groundedAmount(request, raw.amount) || !raw.spendAsset || !symbolIn(raw.spendAsset, request)) return ask('What amount and input asset should each proposal spend?', 'amount', 'spendAsset');
+  const lines = request.split('\n').map(line => amountMoved(line, SPENT)), money = [...lines.join('\n').matchAll(/(\d+(?:[.,]\d+)*)\s*(USDC|USDG|USDT|BTC|devUSDC|ETH|WETH|SOL)\b/gi)];
   if (!money.some(m => m[2]!.toUpperCase() === raw.spendAsset && groundedAmount(m[1]!, raw.amount!))) return ask('What amount and input asset should each proposal spend?', 'amount', 'spendAsset');
+  // The latest message that says one amount says the amount ("muda para 20 USDC"), whatever a draft kept. All of the purchases together, a month of them or what the person has is not what each one spends.
+  const spends = SPENT.filter(unit => unit.toUpperCase() === raw.spendAsset!.toUpperCase()), line = lines.findLast(own => amountsWritten(own, spends).length > 0) ?? '', said = amountsWritten(line, spends);
+  const own = said.filter(({ digits }) => groundedAmount(digits, raw.amount!)), repeats = raw.kind === 'SCHEDULED_DCA', daily = repeats && DAILY.test(plain(request));
+  if (said.length === 1 && !own.length || repeats && own.length > 0 && own.every(({ whole, weekly }) => whole || weekly && daily)) return ask('What amount and input asset should each proposal spend?', 'amount', 'spendAsset');
   if (raw.network && !(raw.network in NETWORK) && (raw.network === 'OTHER' || mentionedNetworks(request).includes(raw.network))) return refuse('This automation route is not supported.');
   if (!raw.network || !(raw.network in NETWORK) || !mentionedNetworks(request).includes(raw.network as Exclude<AutomationDraft['network'], 'OTHER' | null>) ||
     (['BASE', 'SOLANA', 'ETHEREUM', 'ARBITRUM', 'ROBINHOOD'].includes(raw.network) && TESTNET_WORDS.test(request))) return ask('Which network should this automation use? Name the test network or mainnet explicitly.', 'network');
@@ -208,13 +248,13 @@ function routeIssue(action: TradeAction): string | null {
  */
 function groundOne(raw: AutomationDraft, text: string, timezone: string, now: number, language: CopilotLanguage,
   /** The open request (and the shown proposal's values): its financial fields, a schedule read without the model, a bare-number time, exclusions. */
-  request: string): AutomationGrounding {
+  request: string, /** The person's own clock, where `timezone` is the one of the proposal being changed. */ device = timezone): AutomationGrounding {
   const ask = (message: string, ...missing: import('./copilot-draft').DraftField[]): AutomationGrounding => ({ kind: 'CLARIFICATION', message, missing });
   const refuse = (message: string): AutomationGrounding => ({ kind: 'UNSUPPORTED', message });
   if (raw.asset === 'BTC') request = request.replace(/\bbitcoin\b/gi, 'BTC');
   // Any other token is read by its exact network and address (`market-monitoring-chat.ts`), from one complete request.
   if (raw.asset === 'OTHER') return ask('Which exact token? Write the whole request with its symbol or address and its network, for example "Buy 10 USDC of BONK on Solana every Monday at 9:00".', 'asset');
-  if (!raw.asset || !new RegExp(`\\b${raw.asset}\\b`, 'i').test(request)) return ask('Which asset should this automation watch or trade?', 'asset');
+  if (!raw.asset || !symbolIn(raw.asset, request)) return ask('Which asset should this automation watch or trade?', 'asset');
   const traded = raw.asset;
   // The frequency and weekday the model read must be the person's: a daily schedule needs their "every day"; a weekly one needs the weekday
   // they named and their own sign that it repeats (a weekly word, "every/toda/cada Saturday", a plural, "recorrente"): a one-time date or
@@ -242,20 +282,24 @@ function groundOne(raw: AutomationDraft, text: string, timezone: string, now: nu
     && (everyDay(day).test(words) || WEEKLY.test(own) || RECURRING.test(own) || WEEKLY.test(latest) || RECURRING.test(latest));
   if (raw.kind !== 'PRICE_TRIGGER' && !daily && !weekly) return ask('Should this automation repeat daily or on which weekday?', 'schedule');
   const weekdays = weekly ? [day + 1] : [];
-  // An explicitly requested time zone, when the person's words ask for it; otherwise their device's.
-  if (raw.timezone && raw.timezone !== timezone && !zoneNamed(raw.timezone, text)) return ask('Which time zone should this automation use?', 'schedule');
-  const zone = raw.timezone ?? timezone;
+  // The clock is the one the person's own words name, beside the hour where they name two; then one the draft read in them; then `timezone`. A question of theirs ("what time is it in UTC?") names none, and
+  // UTC nobody asked for is what a reader writes where it knows no time zone.
+  const asked = new Set(request.split('\n')), clock = clockOf(text.split('\n').filter(line => asked.has(line) || !/\?\s*$/.test(line)), raw.time), read = raw.timezone && raw.timezone !== timezone && !(timezone === OWN_CLOCK_ZONE && raw.timezone === 'UTC') ? raw.timezone : null;
+  // One the draft read and nobody wrote is asked about, but where the proposal being changed was put on another clock than the person's own: that one stays.
+  const written = !read || clock !== null && clock !== 'UNCLEAR' && clock.zone === read || zoneNamed(read, text);
+  if (clock === 'UNCLEAR' || !written && timezone === device) return ask('Which time zone should this automation use?', 'schedule');
+  const zone = clock ? clock.zone ?? device : read && written ? read : timezone;
   const watch = raw.kind === 'DAILY_WATCH';
-  if (watch && (!/\b(?:watch|check|monitor\w*|verifica\w*|acompanha\w*)\b/i.test(request) || BUY.test(request) || SELL.test(request))) return ask('Should FloFi only check the asset, or prepare a trade?', 'kind');
+  if (watch && !askedToTell(request)) return ask('Should FloFi only check the asset, or prepare a trade?', 'kind');
   const trade = watch ? null : groundTrade(raw, request, language);
   if (trade && !trade.ok) return trade.grounding;
   const schedule = { frequency: daily ? 'DAILY' as const : 'WEEKLY' as const, weekday: daily ? null : weekdays[0] ?? null, time: raw.time ?? '', timezone: zone };
   if (raw.kind !== 'PRICE_TRIGGER') {
     const bareTime = /(?:^|\n)(\d{1,2})(?::([0-5]\d)|h)?[.!]?(?:$|\n)/.exec(request);
     // The latest message that gives a time is the time ("prefiro às 15h" wins over an earlier 12:00 the model may have kept).
-    const latestTimes = [...text.split('\n').map(timesIn).filter(found => found.size > 0).at(-1) ?? []];
+    const latestTimes = text.split('\n').map(hoursRead).findLast(hours => hours !== null);
     if (!raw.time || !(bareTime && `${bareTime[1]!.padStart(2, '0')}:${bareTime[2] ?? '00'}` === raw.time) && !timesIn(text).has(raw.time)
-      || latestTimes.length === 1 && latestTimes[0] !== raw.time) return ask('At what time should FloFi check this routine?', 'time');
+      || latestTimes && !latestTimes.has(raw.time)) return ask('At what time should FloFi check this routine?', 'time');
   }
   const percentMove = raw.kind === 'PRICE_TRIGGER' && (raw.condition === 'PERCENT_DROP' || raw.condition === 'PERCENT_RISE');
   if (percentMove) {
@@ -276,7 +320,7 @@ function groundOne(raw: AutomationDraft, text: string, timezone: string, now: nu
   const action = trade?.action ?? null, routed = action && routeIssue(action);
   if (routed) return refuse(routed);
   const limits = { maxAmountPerExecution: raw.amount, maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null };
-  const label = raw.kind === 'DAILY_WATCH' ? 'Daily watch' : raw.kind === 'SCHEDULED_DCA' ? 'Scheduled DCA' : 'Price trigger';
+  const label = raw.kind === 'DAILY_WATCH' ? 'Daily watch' : raw.kind === 'SCHEDULED_DCA' ? raw.side === 'SELL' ? 'Recurring sale' : 'Recurring buy' : 'Price trigger';
   const name = `${raw.asset} ${language === 'PT' ? portugueseAutomations[label] ?? label : label}`;
   // The price observed is the traded asset's own (WETH follows ETH/USD); the action trades exactly the asset named.
   const observed = observedOf(raw.asset);
@@ -374,7 +418,7 @@ function sameComparison(input: AutomationInput, reading: ConditionReading): bool
  * can neither add to it, lose a part of it nor turn it round. Exactly one price comparison with a trade keeps its own form and its own questions, once every other word is accounted for.
  */
 export function groundAutomationDraft(raw: AutomationDraft, text: string, timezone: string, now = Date.now(), language: CopilotLanguage = 'EN', request: string = text, conditions?: ConditionOptions): AutomationGrounding {
-  const one = (draft = raw) => groundOne(draft, text, timezone, now, language, request);
+  const one = (draft = raw) => groundOne(draft, text, timezone, now, language, request, conditions?.ctx.timezone);
   if (raw.kind !== 'PRICE_TRIGGER') return one();
   const ctx: ConditionContext = conditions?.ctx ?? { language, timezone, now, reads: { markets: false, portfolio: false, tokens: false }, owners: [], market: null }, messages = conditions?.messages ?? [request], shown = conditions?.shown ?? null;
   // One line, one message: the lines that state a condition are read together, and the ones that only answer FloFi's question about the trade ("10 USDC", "on Base") never are. A whole request
@@ -491,7 +535,7 @@ export function proposalWords(input: AutomationInput): string {
   const parts: string[] = [];
   if ('schedule' in input && input.schedule) {
     const s = input.schedule;
-    parts.push(s.frequency === 'DAILY' ? 'every day' : `every ${WEEKDAY_EN[(s.weekday ?? 1) - 1]}`, `at ${s.time}`, s.timezone);
+    parts.push(s.frequency === 'DAILY' ? 'every day' : `every ${WEEKDAY_EN[(s.weekday ?? 1) - 1]}`, `at ${s.time}`, ...s.timezone === OWN_CLOCK_ZONE ? [] : [s.timezone]);
   }
   const action = 'action' in input ? input.action : null;
   if (action?.kind === 'ROUTE' && action.asset !== 'TOKEN') parts.push(tradeWords(action));
@@ -505,13 +549,29 @@ export function proposalWords(input: AutomationInput): string {
   }
   return parts.join(' ');
 }
+/**
+ * What a new request takes from the proposal on screen when it names no asset ("now prepare a purchase of 1 USDC a day", right after a daily report on BTC): the asset, and the time it had. Never an amount,
+ * a side, a network or how often it repeats: those are the person's to say. Nothing when the request names an asset of its own, and no time when it was said on another clock than `timezone`, the one a new
+ * request is read on.
+ */
+export function proposalSubject(input: AutomationInput, request: string, timezone: string): readonly string[] {
+  if (/(?<![\p{L}\p{N}])(?:W?ETH|SOL|W?BTC|ethereum|bitcoin)(?![\p{L}\p{N}])/iu.test(request) || otherTicker(request)) return [];
+  const action = 'action' in input ? input.action : null, traded = action?.kind === 'ROUTE' && action.asset !== 'TOKEN' ? action.asset : null, watched = input.kind === 'DAILY_WATCH' && !('tokens' in input.watch) && input.watch.assets.length === 1 ? input.watch.assets[0]! : null;
+  const asset = traded ?? watched;
+  return asset ? [`${asset}${'schedule' in input && input.schedule && timeZoneOf(input) === timezone ? ` at ${input.schedule.time}` : ''}`] : [];
+}
 /** What a proposal trades, in the words `groundTrade` reads. */
 function tradeWords(action: Exclude<Extract<PriceTrigger['action'], { kind: 'ROUTE' }>, { asset: 'TOKEN' }>): string {
   const spend = action.side === 'BUY' ? action.quote ?? quoteOf(action.network) : action.asset;
   return [...action.asset === 'BTC' && action.quote && action.recipient ? [action.quote, action.recipient] : [], action.side === 'BUY' ? 'buy' : 'sell', action.asset, `${action.amount} ${spend}`, `on ${NETWORK_WORDS[action.network] ?? action.network}`].join(' ');
 }
+/** Where a trade runs, not what it trades: "melhor na Ethereum", "rede Solana", "Ethereum" as the whole answer. */
+const RUNS_ON = /(?<![\p{L}\p{N}])(?:(?:on|in|via|to|na|no|em|pra|para)\s+(?:(?:the|a|o)\s+)?(?:(?:rede|network)\s+)?|(?:rede|network)\s+(?:d[aeo]\s+)?)(?:ethereum|solana)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])(?:ethereum|solana)\s+(?:network|chain|mainnet)(?![\p{L}\p{N}])|^\s*(?:ethereum|solana)\s*[.!]?\s*$/giu;
+/** An amount to spend alone ("muda para 20 USDC") changes the proposal on screen, and so does its network where it trades (`trades`); neither is a request of its own. */
+export const newAutomationRequest = (text: string, trades = false): boolean => NEW_REQUEST.test((trades ? text.replace(RUNS_ON, ' ') : text).replace(/\d+(?:[.,]\d+)*\s*(?:USDC|USDG|USDT)(?![\p{L}\p{N}])/giu, ' '));
+/** "No mesmo horário": the hour of the proposal on screen. */
+export const SAME_TIME = /(?<![\p{L}\p{N}])(?:mesm[oa]\s+(?:hor[áa]rio|hora)|same\s+(?:time|hour))(?![\p{L}\p{N}])/iu;
 /** BUILD-FLOFI-UX-AUTOMATION-001: words that make a message a new request, not a change to the proposal shown (`rescheduleDraft`'s own rule). */
-export const newAutomationRequest = (text: string): boolean => NEW_REQUEST.test(text);
 const NEW_REQUEST = /\b(?:buy|sell|swap|send|transfer|bridge|supply|deposit|borrow|withdraw|watch|alert|compr\w*|vend\w*|envi\w*|mand\w*|transfer\w*|deposit\w*|empresta\w*|sac\w*|fornec\w*|monitor\w*|eth|weth|usdc|usdg|usdt|btc|wbtc|sol|arb|dai|ethereum|bitcoin|solana)\b/i;
 export function rescheduleDraft(current: AutomationInput, text: string, now = Date.now()): AutomationInput | null {
   // "Buy ETH every day" after a proposal is a new request (its own amount and asset come from the user's words), not a new schedule for this one.

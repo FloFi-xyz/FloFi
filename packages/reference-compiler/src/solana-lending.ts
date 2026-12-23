@@ -66,8 +66,9 @@ export type SolanaLendingTokenAmount = { readonly mint: string; readonly symbol:
 /** Kamino obligation, decoded and recomputed from refreshed reserve state. USD values are decimal strings (protocol oracle prices). */
 export type KaminoObligationView = { readonly model: 'KAMINO_OBLIGATION'; readonly obligation: string; readonly exists: boolean; readonly lendingMarket: string;
   readonly tag: number; readonly elevationGroup: number;
-  readonly deposits: readonly (SolanaLendingTokenAmount & { readonly reserve: string; readonly collateralAmount: string; readonly valueUsd: string | null })[];
-  readonly borrows: readonly (SolanaLendingTokenAmount & { readonly reserve: string; readonly valueUsd: string | null })[];
+  /** `priceValidUntil` (discovery only): the Unix second its own reserve lets the price behind these values be used until. */
+  readonly deposits: readonly (SolanaLendingTokenAmount & { readonly reserve: string; readonly collateralAmount: string; readonly valueUsd: string | null; readonly priceValidUntil?: number })[];
+  readonly borrows: readonly (SolanaLendingTokenAmount & { readonly reserve: string; readonly valueUsd: string | null; readonly priceValidUntil?: number })[];
   readonly depositedValueUsd: string; readonly debtValueUsd: string; readonly adjustedDebtValueUsd: string;
   readonly borrowLimitUsd: string; readonly liquidationLimitUsd: string;
   /** Borrow-factor-adjusted debt / deposits; max LTV = borrow limit / deposits; liquidation LTV = liquidation limit / deposits (bps; null without deposits). */

@@ -8,7 +8,7 @@ import { JUPITER_LEND_MAINNET, KAMINO_LEND_MAINNET, type JupiterEarnMarket, type
 import { createMockedJupiterLendChain, createMockedKaminoChain, createMockedSolanaWallet, simulateSolanaLending, solanaLendingFullRepayCeiling } from '@defi-workflow-engine/reference-compiler';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import type { PositionScan } from '../domain/defi-positions';
-import { lendingPositionChoice, lendingPositionTargets, type LendingPositionView } from '../domain/solana-lending-positions';
+import { lendingPositionChoice, lendingPositionKey, lendingPositionTargets, type LendingPositionView } from '../domain/solana-lending-positions';
 import { createSolanaLendingWorkflowNode } from '../domain/solana-lending-authoring';
 import { holdingAmount, lendingHoldings, type LendingPositionsRead } from '../domain/solana-lending-copilot';
 import { parseTokenAmount } from '../domain/jupiter-authoring';
@@ -18,6 +18,8 @@ import { forgetSolanaLendingPositionsAfter, solanaLendingPositionScan, solanaLen
 import { forgetSolanaLendingReads, solanaLendingMarketsRead, solanaLendingPositionsRead } from './solana-lending-reads';
 
 const NOW_S = Math.floor(Date.parse('2026-11-29T04:00:00.000Z') / 1000), SOL = 1_000_000_000n, NOW = new Date('2026-11-29T04:00:00.000Z');
+/** Seconds after the replayed Kamino reserves were last refreshed. */
+const REFRESHED = new Date('2026-11-29T03:31:30.000Z');
 const reserveOf = (id: string) => (KAMINO_LEND_MAINNET.markets.find(m => m.id === id) as KaminoReserveMarket).reserve;
 const EARN_USDC = JUPITER_LEND_MAINNET.markets.find(m => m.id === 'jupiter-lend-earn-usdc') as JupiterEarnMarket;
 const KAMINO = { GRYLOO_KAMINO_LENDING_HARNESS: 'MOCKED_LOOPBACK_ONLY' }, JUPITER = { GRYLOO_JUPITER_LEND_HARNESS: 'MOCKED_LOOPBACK_ONLY' }, BOTH = { ...KAMINO, ...JUPITER };
@@ -45,9 +47,11 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs();
 
 describe('Dashboard lending scans (Kamino Lend, Jupiter Lend)', () => {
   it('Kamino Lend: an obligation opened outside FloFi, with supplied and borrowed rows, protocol-native LTV risk, APR from the market read and a Repay all ceiling', async () => {
+    // The replayed reserves were refreshed at 03:31 and allow a price of two minutes: the clock is theirs, or the loan would have no risk that is current.
+    vi.useFakeTimers({ now: REFRESHED, toFake: ['Date'] });
     const { kamino } = loopback(), owner = createMockedSolanaWallet().owner;
     const obligation = kamino.seedObligation(owner, { deposits: [{ reserve: reserveOf('kamino-main-sol'), liquidity: 10n * SOL }], borrows: [{ reserve: reserveOf('kamino-main-usdc'), amount: 100_000_000n }] });
-    const scan = await solanaLendingScan('kamino-lend', owner, KAMINO, NOW);
+    const scan = await solanaLendingScan('kamino-lend', owner, KAMINO, REFRESHED);
     expect(scan).toMatchObject({ protocol: 'Kamino Lend', network: 'Solana', chain: KAMINO_LEND_MAINNET.chain, status: 'COMPLETE', provenance: 'MOCKED' });
     expect(scan.risk).toBeUndefined();
     expect(scan.positions.map(p => [p.type, p.assets.map(a => a.symbol), p.collateralEnabled ?? null])).toEqual([['SUPPLIED', ['SOL'], true], ['VARIABLE_DEBT', ['USDC'], null]]);
@@ -164,8 +168,56 @@ describe('Dashboard lending scans (Kamino Lend, Jupiter Lend)', () => {
     const negative = { ...markets, markets: markets.markets.map(m => m.marketId === 'jupiter-lend-vault-1' ? { ...m, borrowAprBps: -120 } : m) };
     const scan = solanaLendingPositionScan('jupiter-lend', owner, read, negative, { now: NOW, hosted: false });
     expect(scan).toMatchObject({ status: 'PARTIAL', notices: [{ code: 'JUPITER_LEND_POSITION_LIQUIDATED', position: liquidated.position }] });
+    // It is carried under the key it had while it was listed, so whoever watched it finds it.
+    expect(scan.liquidated).toEqual([lendingPositionKey({ protocol: 'jupiter-lend', chain: JUPITER_LEND_MAINNET.chain, kind: 'JUPITER_VAULT', positionId: liquidated.position, owner })]);
     const [vault] = viewsOf(scan) as [LendingPositionView];
     expect(vault).toMatchObject({ ref: { positionId: away.position }, manageable: false, readOnly: 'NOT_MANAGEABLE', borrowed: [{ aprBps: -120 }] });
+    // Not known whether it was liquidated is not liquidated; nor is one left out for any other reason, one nobody could name, or one of the other protocol.
+    const notice = (reason: string, position: string | null, protocol: 'jupiter-lend' | 'kamino-lend' = 'jupiter-lend') => ({ protocol, reason: `JUPITER_LEND_${reason}`, position });
+    const others = [...['LIQUIDATION_STATE_UNKNOWN', 'VAULT_NOT_SUPPORTED', 'SHARES_NOT_IN_OWNER_ATA'].map(reason => notice(reason, liquidated.position)), notice('POSITION_LIQUIDATED', null),
+      notice('POSITION_LIQUIDATED', 'not an address'), notice('POSITION_LIQUIDATED', liquidated.position, 'kamino-lend')];
+    for (const other of others) expect(solanaLendingPositionScan('jupiter-lend', owner, { ...read, notices: [other] }, negative, { now: NOW, hosted: false }), JSON.stringify(other)).not.toHaveProperty('liquidated');
+  });
+
+  it('BUILD-FLOFI-POSITION-GUARDIAN-001: a loan whose reserves say that their price is too old has no risk figure now, and keeps its amounts and rates', async () => {
+    vi.useFakeTimers({ now: REFRESHED, toFake: ['Date'] });
+    const { kamino } = loopback(), owner = createMockedSolanaWallet().owner, saver = createMockedSolanaWallet().owner;
+    kamino.seedObligation(owner, { deposits: [{ reserve: reserveOf('kamino-main-sol'), liquidity: 10n * SOL }], borrows: [{ reserve: reserveOf('kamino-main-usdc'), amount: 100_000_000n }] });
+    kamino.seedObligation(saver, { deposits: [{ reserve: reserveOf('kamino-main-sol'), liquidity: 10n * SOL }] });
+    const read = async (of = owner) => {
+      forgetSolanaLendingReads();
+      const scan = await solanaLendingScan('kamino-lend', of, KAMINO, new Date());
+      return { scan, view: viewsOf(scan)[0]!, prices: scan.positions.flatMap(position => position.assets.map(asset => asset.oraclePriceUsd !== undefined)) };
+    };
+    expect(await read()).toMatchObject({ view: { risk: { ltvBps: expect.any(Number) }, collateralValue: { kind: 'USD' } }, prices: [true, true] });
+    // SOL allows two minutes and USDC three: at two and a half only the collateral's price is old, and the ratio rests on both.
+    vi.setSystemTime(new Date('2026-11-29T03:33:50.000Z'));
+    const half = await read();
+    expect(half.view.risk).toEqual({ model: 'KAMINO_LTV', ltvBps: null, maxLtvBps: null, liquidationLtvBps: null, unread: 'KAMINO_PRICES_STALE' });
+    expect(half.view).toMatchObject({ collateralValue: null, debtValue: { kind: 'USD' }, borrowCapacity: null, supplied: [{ units: expect.any(String), valueUsd: null, aprBps: expect.any(Number) }],
+      borrowed: [{ valueUsd: expect.any(String) }] });
+    expect(half).toMatchObject({ scan: { status: 'COMPLETE' }, prices: [false, true] });
+    // Without a debt no price can make it worse.
+    expect((await read(saver)).view.risk).toMatchObject({ ltvBps: 0 });
+  });
+
+  it('BUILD-FLOFI-POSITION-GUARDIAN-001: the age of a price is known for every reserve and without the markets read, and one nobody knows is not a current price', async () => {
+    vi.useFakeTimers({ now: REFRESHED, toFake: ['Date'] });
+    const { kamino } = loopback(), owner = createMockedSolanaWallet().owner, LATE = new Date('2026-11-29T03:40:00.000Z');
+    kamino.seedObligation(owner, { deposits: [{ reserve: reserveOf('kamino-main-sol'), liquidity: 10n * SOL }], borrows: [{ reserve: reserveOf('kamino-main-usdc'), amount: 100_000_000n }] });
+    const read = await solanaLendingPositionsRead(KAMINO, owner, ['kamino-lend']), markets = await solanaLendingMarketsRead(KAMINO, ['kamino-lend']), found = read.positions[0]!, view = found.view;
+    if (view.model !== 'KAMINO_OBLIGATION') throw new Error('model');
+    const risk = (now: Date, rates: typeof markets | null, deposit: object = {}) => {
+      const scan = solanaLendingPositionScan('kamino-lend', owner, { ...read, positions: [{ ...found, view: { ...view, deposits: view.deposits.map(entry => ({ ...entry, ...deposit })) } }] }, rates, { now, hosted: false });
+      return viewsOf(scan)[0]!.risk;
+    };
+    const stale = { model: 'KAMINO_LTV', ltvBps: null, maxLtvBps: null, liquidationLtvBps: null, unread: 'KAMINO_PRICES_STALE' };
+    // The markets read failed: the scan is still accounted for, so what it says of the loan must be current.
+    expect([risk(REFRESHED, null), risk(LATE, null)]).toEqual([expect.objectContaining({ ltvBps: expect.any(Number) }), stale]);
+    // A reserve FloFi does not register (a liquid staking token as collateral), with the time its own reserve allows.
+    const other = { reserve: createMockedSolanaWallet().owner, symbol: null }, until = (at: string) => ({ ...other, priceValidUntil: Date.parse(at) / 1_000 });
+    expect([risk(REFRESHED, markets, until('2026-11-29T03:31:30.000Z')), risk(REFRESHED, markets, until('2026-11-29T03:31:29.000Z'))]).toEqual([expect.objectContaining({ ltvBps: expect.any(Number) }), stale]);
+    expect(risk(REFRESHED, markets, { ...other, priceValidUntil: undefined })).toEqual(stale);
   });
 
   it('"Withdraw all" from the Dashboard and from Chat expects exactly the deposit as read (rounded down), never more, and Simulate accepts that amount', async () => {

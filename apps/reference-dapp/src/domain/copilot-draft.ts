@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { CopilotAction, CopilotNetwork } from './copilot-intent';
 import type { CopilotIntentV2 } from './copilot-intent-v2';
+import { automationChoiceStated } from './copilot-automation';
 import { groundedAddress, groundedAmount, groundedBps, groundedSigned } from './copilot-authoring';
 import { copilotNetworksMentioned, networkIdentity, networkOfCopilot } from './network-registry';
 import { resolveAssetReference } from './asset-catalogs';
@@ -42,7 +43,7 @@ function rangeReplaced(before: Record<string, unknown>, out: Record<string, unkn
   if (now === 'PERCENT') return bound('upper') || /%|percent|por ?cento|porcentagem|percentual/i.test(text);
   return bound('lower') || bound('upper') || (now === 'TICK' && /\bticks?\b/i.test(text));
 }
-function mergeFields(before: object, interpreted: object, text: string): Record<string, unknown> {
+function mergeFields(before: object, interpreted: object, text: string, said: (field: string, value: unknown, text: string) => boolean = stated): Record<string, unknown> {
   const out = { ...record(interpreted) };
   const range = rangeReplaced(record(before), out, text);
   if (range === false) for (const field of RANGE_FIELDS) out[field] = record(before)[field];
@@ -56,7 +57,7 @@ function mergeFields(before: object, interpreted: object, text: string): Record<
       continue;
     }
     if (value === null || value === undefined || Array.isArray(value) && !value.length) continue;
-    if (!equal(value, out[field]) && !stated(field, out[field], text)) out[field] = value;
+    if (!equal(value, out[field]) && !said(field, out[field], text)) out[field] = value;
     if (out[field] === null || out[field] === undefined) out[field] = value;
   }
   return out;
@@ -92,7 +93,7 @@ export function mergeDraftIntent(before: CopilotIntentV2 | null, interpreted: Co
     before.actions.every((a, i) => a.type === interpreted.actions[i]!.type)) return { ...interpreted, actions: interpreted.actions.map((action, i) =>
       mergeFields(before.actions[i]!, action, latest) as CopilotAction) };
   if (before?.kind === 'AUTOMATION' && interpreted.kind === 'AUTOMATION') return { ...interpreted,
-    draft: mergeFields(before.draft, interpreted.draft, latest) as typeof interpreted.draft };
+    draft: mergeFields(before.draft, interpreted.draft, latest, (field, value, text) => automationChoiceStated(field, value, text) ?? stated(field, value, text)) as typeof interpreted.draft };
   // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: an open position request keeps what it already settled (protocol, network, pair, the percentage of a partial
   // removal) unless the answer states another; a percentage never survives into a collection, an exit or a read.
   if (before?.kind === 'POSITION' && interpreted.kind === 'POSITION') {
@@ -155,6 +156,8 @@ export function draftSlots(intent: CopilotIntentV2): readonly string[] {
   // settles one of them is progress, so answering FloFi's position questions never exhausts the clarification budget.
   if (intent.kind === 'POSITION') return [...(['protocol', 'network', 'percent'] as const).flatMap(field => intent[field] === null ? [] : [`0:${field}`]),
     ...intent.select?.ordinal ? ['0:ordinal'] : [], ...(intent.select?.assets ?? []).map(asset => `0:asset:${asset.toUpperCase()}`)];
+  // What an automation is, trades and spends, where and when: each answer that settles one of them is progress too, once.
+  if (intent.kind === 'AUTOMATION') return Object.entries(intent.draft).flatMap(([field, value]) => value === null ? [] : [field === 'kind' ? `0:kind:${value}` : `0:${field}`]);
   const actions = intent.kind === 'ACTION' ? [intent.action] : intent.kind === 'COMPOSITION' ? intent.actions : [];
   return actions.flatMap((action, step) => Object.entries(action).flatMap(([field, value]): string[] => {
     if (field === 'type') return [];

@@ -88,7 +88,7 @@ closed).
 
 | Kind | Example | Action |
 | --- | --- | --- |
-| Scheduled DCA | Every Monday 09:00 Europe/Lisbon | a bound swap (USDC → ETH on Base, USDC → any token with a route, …) proposed each time, or from a saved single-swap workflow |
+| Recurring buy | Every Monday 09:00 Europe/Lisbon | a bound swap (USDC → ETH on Base, USDC → any token with a route, …) proposed each time, or from a saved single-swap workflow |
 | Price trigger | If ETH falls below $3,000 / BTC falls 5 % from $100,000 / any token by its exact address | a bound swap of the observed asset, or "notify me only" |
 | Several conditions | If ETH is below $3,000 AND the Aave USDC rate on Base stays above 5 % for 2 hours, or NOT (health factor below 1.5) | a bound swap, or "notify me only" |
 | Daily watch | Every day 09:00, check BTC / ETH / SOL or other tokens (3 in all) | a report only; Ignore, or Buy / Sell of a listed asset (below) |

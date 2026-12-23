@@ -63,3 +63,20 @@ describe('automation operations: preview', () => {
     expect(create).not.toHaveBeenCalled();
   });
 });
+
+describe('automation operations: guardianPrepare', () => {
+  const mark = '1a2b3c4d', OCC = 'occ_aaaaaaaaaaaaaaaaaaaaaaaaaa', position = { from: 'POSITION', network: 'base', protocol: 'Aave V3', positionId: 'eip155:8453:Aave V3', asset: null, recipe: { kind: 'WITHDRAW' } };
+  const run = async (...args: unknown[]) => { const guardianPrepare = vi.fn<(...asked: unknown[]) => Promise<object>>(async () => ({})); await runAutomationOperation({ guardianPrepare } as unknown as AutomationService, OWNER, 'guardianPrepare', args, 'acc'); return guardianPrepare.mock.calls; };
+  it('can be repeated without a key, and passes on exactly what it checked, for the verified owner alone', async () => {
+    expect(isAutomationOperation('guardianPrepare')).toBe(true);
+    expect(IDEMPOTENT_OPERATIONS.has('guardianPrepare')).toBe(false);
+    for (const request of [{ from: 'OCCURRENCE', occurrenceId: OCC, target: null }, { from: 'OCCURRENCE', occurrenceId: OCC, target: mark }, { from: 'RULE', ruleId: RULE, target: mark }, position,
+      { from: 'RULE', ruleId: RULE, target: mark, choice: { asset: 'base:native', market: null } }, { from: 'RULE', ruleId: RULE, target: mark, choice: { asset: null, market: 'solana-lending:jupiter-earn-usdc' } }]) expect(await run(request)).toEqual([[OWNER, request]]);
+    // A deposit is named with its asset, and a recipe is what its own reader makes of it.
+    expect(await run({ ...position, asset: 'base:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', recipe: { kind: 'REPAY', target: { value: '01.80', metric: 'LTV' } } }).catch((e: Error) => e.message)).toBe('AUTOMATION_INPUT_INVALID');
+  });
+  it('takes one request and nothing beside it', async () => {
+    for (const args of [[], [position, null], [undefined], [[position]], [{ ...position, from: 'position' }], [{ ...position, note: 'x' }], [{ from: 'RULE', ruleId: 'a'.repeat(65), target: mark }], [{ from: 'RULE', ruleId: RULE, target: null }], [{ from: 'RULE', ruleId: RULE, target: mark.toUpperCase() }]])
+      await expect(run(...args), JSON.stringify(args)).rejects.toThrow('AUTOMATION_INPUT_INVALID');
+  });
+});

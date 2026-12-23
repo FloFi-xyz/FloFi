@@ -159,7 +159,8 @@ export function createChannelService(ctx: ChannelContext) {
   const portfolio = async (id: string) => adapter.channel === 'TELEGRAM'
     ? await ctx.subscriptions?.portfolio?.(id, ctx.now()).catch(() => null) ?? null : null;
   const portfolioTag = async (id: string) => (await portfolio(id))?.tag ?? null;
-  const delivery: DeliveryContext = { portfolioTag, tenantId: tenant, origin: core.origin, keys, store, adapter, handoffs: ctx.platform.handoffs, log, now: ctx.now,
+  const grants = async (id: string) => await ctx.subscriptions?.grants?.(id, ctx.now()) ?? [];
+  const delivery: DeliveryContext = { portfolioTag, grants, tenantId: tenant, origin: core.origin, keys, store, adapter, handoffs: ctx.platform.handoffs, log, now: ctx.now,
     ...ctx.sleep ? { sleep: ctx.sleep } : {}, ...ctx.random ? { random: ctx.random } : {}, ...ctx.visuals ? { visuals: ctx.visuals } : {}, ...nativeLinks ? { nativeLinks } : {} };
   const subjectKey = (m: InboundMessage) => `${m.channel}:${m.subject.business}:${m.subject.user}`;
   /** Choices the provider cannot show as buttons are listed as numbers (answerable by number), in the reply's language. */
@@ -588,6 +589,6 @@ export function createChannelService(ctx: ChannelContext) {
     const state = conversation.status === 'ACTIVE' ? open(keys.seal, conversation.stateSealed, stateContext(conversationId)) : null;
     return deliverConversation(delivery, conversationId, { kinds: ['REPLY', 'APPROVAL', 'NOTIFICATION'], language: parseStateLanguage(state, core.language) });
   };
-  return { ingest, drain, deliver, portfolioTag };
+  return { ingest, drain, deliver, portfolioTag, grants };
 }
 export type ChannelService = ReturnType<typeof createChannelService>;

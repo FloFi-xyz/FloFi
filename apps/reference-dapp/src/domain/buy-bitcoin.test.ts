@@ -100,9 +100,11 @@ describe('BTC-NATIVE-001 Buy Bitcoin conversation (chat review findings)', () =>
   });
   it('never reads questions, alerts, schedules, conditions or other requests as a purchase', () => {
     for (const text of ['I want to know the price of bitcoin', 'I want an alert when the price of BTC drops', 'Quanto vale 1 bitcoin em reais?',
-      'Compre 100 USDC em Bitcoin toda semana', 'Buy BTC with 100 USDC on Base when BTC drops below 90k', 'DCA 50 USDC into bitcoin every week',
+      'Compre 100 USDC em Bitcoin toda semana', 'compre 10 USDC de bitcoin todo sábado às 9h', 'compre 10 USDC de bitcoin todos os domingos', 'compre 10 USDC de bitcoin às segundas', 'compre 10 USDC de bitcoin de segunda a sexta', 'buy 10 USDC of bitcoin on Mondays', 'compre 10 USDC de bitcoin 1x por semana', 'buy 10 USDC of BTC everyday at 9am', 'buy 10 USDC of bitcoin hourly', 'buy 10 USDC of bitcoin biweekly', 'compre 10 USDC de bitcoin quinzenalmente às 9h', 'compre 10 USDC de bitcoin nos fins de semana', 'compre 10 USDC de bitcoin de 2 em 2 dias', 'compre 10 USDC de bitcoin dia sim, dia não', 'compre 10 USDC de bitcoin a partir de amanhã, um por dia', 'quero comprar 1 usdc de btc por dia', 'compre 10 USDC de bitcoin por semana', 'Buy bitcoin with 20 USDC per week', 'buy 50 USDC of BTC a month', 'compre bitcoin com 5 USDC todo o dia', 'Buy BTC with 100 USDC on Base when BTC drops below 90k', 'DCA 50 USDC into bitcoin every week',
       'what is bitcoin?', 'bridge 5 USDC from Base to Solana', 'Swap 100 USDC to cbBTC on Base', 'show my BTC chart'])
       expect(readBuyBitcoin(text), text).toBeNull();
+    // How long it is kept, or when the person comes back, is no schedule.
+    for (const text of ['buy 100 USDC of bitcoin and hold for a month', 'buy 100 USDC of bitcoin, I will wait a week', 'compre 100 USDC de bitcoin, volto daqui a semana que vem']) expect(readBuyBitcoin(text), text).not.toBeNull();
     // Selling another asset FOR BTC is a purchase of BTC; selling BTC is refused.
     expect(readBuyBitcoin('Sell 0.5 ETH for BTC on Arbitrum')).toMatchObject({ asset: 'ETH', source: 'arbitrum-one', amount: { kind: 'EXACT', value: '0.5' } });
     expect(() => readBuyBitcoin('Sell my bitcoin for USDC')).toThrow('BUY_BITCOIN_SELL_UNSUPPORTED');

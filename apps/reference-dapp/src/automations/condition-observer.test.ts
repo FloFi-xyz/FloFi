@@ -40,7 +40,7 @@ const valueOf = (reading: Reading | undefined) => !reading ? 'MISSING' : reading
 afterEach(() => { vi.useRealTimers(); });
 
 describe('what a deployment can offer', () => {
-  it('lists only metrics it has a source for: never history without a provider, never a price range', () => {
+  it('lists only metrics it has a source for: never history without a provider', () => {
     const { source } = prices({ ETH: '3000' }), { port } = yields([]), portfolio = async (): Promise<PortfolioSnapshotResult> => ({ ok: false, code: 'X' });
     expect([...createConditionObserver({ price: prices({}).source, tokens: null }).metrics()]).toEqual([]);
     expect([...observer({ price: source }).metrics()]).toEqual(['PRICE', 'PRICE_CHANGE', 'PRICE_DIFFERENCE']);
@@ -48,7 +48,9 @@ describe('what a deployment can offer', () => {
     expect([...observer({ yields: port }).metrics()]).toEqual(['APY', 'APY_BASE', 'APY_REWARD', 'APY_DIFFERENCE', 'TVL']);
     expect([...observer({ yields: port, yieldHistory: true }).metrics()]).toContain('TVL_CHANGE');
     const full = createConditionObserver({ price: prices({ ETH: '1', USDC: '1' }).source, tokens: null, yields: port, yieldHistory: true, portfolio }).metrics();
-    expect(METRICS.filter(metric => !full.has(metric))).toEqual(['IN_RANGE']);
+    expect(METRICS.filter(metric => !full.has(metric))).toEqual([]);
+    // Whether a pool position is in its range is a figure of the wallet, like its value.
+    expect([...observer({ portfolio }).metrics()]).toContain('IN_RANGE');
   });
   it('a metric it does not list is a coded reading, never a value', async () => {
     expect(await one({}, apy('a', 'LT', '4'))).toEqual({ ok: false, code: 'CONDITION_METRIC_UNAVAILABLE' });
@@ -247,6 +249,30 @@ describe('the owner\'s own wallet', () => {
     const pool = (id: string, kind: SnapshotRow['kind'], valueUsd: string) => row({ kind, protocol: 'Uniswap V3', positionId: id, valueUsd }), all = { metric: 'COLLECTABLE_FEES_USD', subject: { protocol: 'Uniswap V3', network: 'base', positionId: null } };
     const rows = [pool('n:1', 'LIQUIDITY', '50.00'), pool('n:1', 'COLLECTABLE_FEE', '3.00'), pool('n:2', 'LIQUIDITY', '5.00')];
     expect([await ask(all, having({ rows })), await ask(all, having({ rows: [...rows, pool('n:2', 'COLLECTABLE_FEE', '0.50')] }))]).toEqual(['POSITION_FEES_NOT_READ', '3.5']);
+  });
+  it('fees that were read as nothing are zero, and what a protocol only recorded settles a comparison only where more would not change it', async () => {
+    const subject = { protocol: 'Uniswap V3', network: 'base', positionId: 'n:1' };
+    const pool = (kind: SnapshotRow['kind'], valueUsd: string, patch: Partial<SnapshotRow> = {}) => row({ kind, protocol: 'Uniswap V3', positionId: 'n:1', valueUsd, ...patch });
+    const fees = (rows: SnapshotRow[], comparison = 'GT', value = '20') => ask({ metric: 'COLLECTABLE_FEES_USD', subject, comparison, value }, having({ rows: [pool('LIQUIDITY', '50.00'), ...rows] }));
+    expect([await fees([pool('COLLECTABLE_FEE', '0.00', { units: '0' }), pool('COLLECTABLE_FEE', '0.00', { units: '0' })]), await fees([])]).toEqual(['0', 'POSITION_FEES_NOT_READ']);
+    const recorded = (valueUsd: string) => [pool('COLLECTABLE_FEE', valueUsd, { recorded: true })];
+    expect([await fees(recorded('25.00')), await fees(recorded('5.00')), await fees(recorded('25.00'), 'LT'), await fees(recorded('5.00'), 'LT')]).toEqual(['25', 'POSITION_FEES_RECORDED_ONLY', '25', 'POSITION_FEES_RECORDED_ONLY']);
+  });
+  it('says whether one pool position is in its range, by the pool\'s own rule', async () => {
+    const pool = (positionId: string, rangeState: NonNullable<SnapshotRow['rangeState']> | null, units: string | null = '5') =>
+      ['0', units].map(side => row({ kind: 'LIQUIDITY', protocol: 'Uniswap V3', positionId, rangeState, units: side }));
+    const range = (rows: SnapshotRow[], positionId: string | null = 'n:1', patch: Partial<PortfolioSnapshot> = {}) => ask({ metric: 'IN_RANGE', subject: { protocol: 'Uniswap V3', network: 'base', positionId } }, having({ rows, ...patch }));
+    // One side of a position that is out of its range is exactly nothing: it is still there.
+    expect([await range(pool('n:1', 'IN_RANGE')), await range(pool('n:1', 'BELOW_RANGE')), await range(pool('n:1', 'ABOVE_RANGE'))]).toEqual(['1', '0', '0']);
+    expect([await range(pool('n:1', null)), await range(pool('n:1', 'BELOW_RANGE', '0')), await range([])]).toEqual(['POSITION_RANGE_NOT_READ', 'POSITION_EMPTY', 'POSITION_NOT_FOUND']);
+    const two = [...pool('n:1', 'BELOW_RANGE'), ...pool('n:2', 'IN_RANGE')], partly = covered([net('base')], [scan('Uniswap V3', 'PARTIAL')]);
+    // Named: that one, also when others were not read. Not named: the only one that has something left.
+    expect([await range(two), await range(two, 'n:2'), await range(two, null), await range([...two, ...pool('n:3', 'IN_RANGE', '0')].slice(2), null)]).toEqual(['0', '1', 'POSITION_AMBIGUOUS', '1']);
+    expect([await range(two, 'n:1', partly), await range(two, null, partly), await range(two, 'n:9', partly)]).toEqual(['0', 'POSITIONS_UNAVAILABLE', 'POSITIONS_UNAVAILABLE']);
+  });
+  it('a risk that rests on prices past their age is unknown with that reason', async () => {
+    const stale = having({ risk: [{ ...base.risk[0]!, healthFactor: null, ltvBps: null, liquidationLtvBps: null, unread: 'KAMINO_PRICES_STALE' }] });
+    expect(await Promise.all(['LTV', 'LIQUIDATION_DISTANCE'].map(metric => ask({ metric, subject: aave }, stale)))).toEqual(['KAMINO_PRICES_STALE', 'KAMINO_PRICES_STALE']);
   });
   it('a token that stands for a lending position is never read as a wallet balance', async () => {
     const market = AAVE_V3_MARKETS.find(item => item.network === 'Base')!, reserve = market.reserves.find(item => item.asset === BASE_USDC)!, earn = JUPITER_LEND_MAINNET.markets.find(item => item.product === 'JUPITER_EARN')!;

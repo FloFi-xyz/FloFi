@@ -61,6 +61,8 @@ export type CopilotAgentResult =
     readonly portfolio?: import('./portfolio-intent').PortfolioScopeAsk;
     /** B04: the model asked FloFi to show what the person's own assets could earn (`show_portfolio_yield`), in closed fields. As for the portfolio: FloFi reads and answers, and the model receives nothing. */
     readonly earning?: import('./yield-chat').YieldScope;
+    /** BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): the model asked FloFi to answer about the person's Guardians (`show_guardians`), in closed fields. As for the portfolio, it receives nothing. */
+    readonly guardians?: import('./guardian-chat').GuardianAsked;
     /**
      * B03: the markets a yield tool returned in this turn, as FloFi writes them for the person (`text`, from the tool's own result) and as the conversation remembers them (`context`, ids alone).
      * The model wrote none of it, and only the ids are kept where a model may read them.

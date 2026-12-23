@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/**
+ * The native coin FloFi leaves in a wallet for network fees, per network (base units). A leaf module: the amount shortcuts of every surface, and the Guardian that says how
+ * much of a balance is free (`automations/guardian-assets.ts`), use the one table without loading the editor.
+ *
+ * Deliberately above a normal fee there (Ethereum L1 ≈ 0.01 ETH covers an approval plus a swap at a busy base fee; L2s 0.0005 ETH; Solana 0.01 SOL covers fees, priority and new
+ * token-account rent). A network without an entry has no reserve FloFi can state: no Max is offered there, and no part of its coin is called free.
+ */
+import { networkIdentity } from './network-registry.ts';
+
+export const NATIVE_FEE_RESERVE: Readonly<Record<string, bigint>> = Object.freeze({
+  'eip155:1': 10_000_000_000_000_000n, 'eip155:8453': 500_000_000_000_000n, 'eip155:42161': 500_000_000_000_000n, 'eip155:4663': 500_000_000_000_000n,
+  'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp': 10_000_000n,
+});
+/** The reserve of a network by its registry key ("base"), or null where none is stated. */
+export const nativeReserveOf = (network: string): bigint | null => { const chain = networkIdentity(network)?.chain; return chain !== undefined && Object.hasOwn(NATIVE_FEE_RESERVE, chain) ? NATIVE_FEE_RESERVE[chain]! : null; };

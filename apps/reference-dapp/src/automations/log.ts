@@ -6,7 +6,7 @@
  *
  * Events: automation.evaluated, automation.trigger_matched, automation.condition_not_met (on state changes only),
  * automation.occurrence_created, automation.approval_requested, automation.open_refused, automation.notification_attempted, automation.paused,
- * automation.resumed, automation.archived, automation.expired, automation.dispatch, automation.*_failed.
+ * automation.resumed, automation.archived, automation.expired, automation.guardian_revoked, automation.guardian_prepared, automation.dispatch, automation.*_failed.
  */
 type Fields = Readonly<Record<string, string | number | boolean | null | undefined>>;
 export type AutomationLogSink = { readonly info: (event: string, fields?: Fields) => void; readonly warn: (event: string, fields?: Fields) => void };
@@ -15,7 +15,9 @@ export type AutomationLogger = AutomationLogSink;
 const ALLOWED = new Set(['rule', 'occurrence', 'handoff', 'kind', 'outcome', 'code', 'count', 'missed', 'duration_ms', 'channel', 'status', 'source', 'evidence', 'asset',
   'state', 'enqueued', 'processed', 'expired', 'synced', 'truncated', 'delivery', 'duplicate', 'version',
   // BUILD-FLOFI-DEFI-INTELLIGENCE-001: how many comparisons an expression has and how many were not read. Never which, and never a figure.
-  'predicates', 'unread']);
+  'predicates', 'unread',
+  // BUILD-FLOFI-POSITION-GUARDIAN-001: the type of a Guardian (`unread` is then how many checks in a row left something unread). Never what it watches or what it read.
+  'guardian']);
 const SAFE_STRING = /^(?:[A-Z][A-Z0-9_]{1,80}|aut_[a-z2-7]{26}|occ_[a-z2-7]{26}|apr_[a-z2-7]{26}|[a-z]{2,16})$/;
 function clean(fields: Fields = {}): Record<string, string | number | boolean | null> {
   const out: Record<string, string | number | boolean | null> = {};

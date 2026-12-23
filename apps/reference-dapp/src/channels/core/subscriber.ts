@@ -21,6 +21,8 @@ import type { ChannelAdapter, ChannelId, ChannelReply } from './types.ts';
 export type SubscriptionLink = { readonly ok: true; readonly label: string; readonly days: number; readonly account?: boolean; readonly repeated?: true } | { readonly ok: false; readonly code: string };
 export type ChannelSubscriptions = {
   readonly portfolio?: (conversation: string, now: Date) => Promise<import('./portfolio.ts').TelegramPortfolio | null>;
+  /** BUILD-FLOFI-POSITION-GUARDIAN-001: what `DeliveryContext.grants` asks: the marks of the wallets whose figures this chat may read now. */
+  readonly grants?: (conversation: string, now: Date) => Promise<readonly string[]>;
   readonly link: (input: { readonly channel: ChannelId; readonly conversationId: string; readonly code: string; readonly now: Date }) => Promise<SubscriptionLink>;
   readonly unlink: (conversationId: string) => Promise<boolean>;
 };

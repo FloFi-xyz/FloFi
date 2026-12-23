@@ -8,8 +8,10 @@
 import { catalogPoolOn, ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY, type UniswapPoolProfile } from '@defi-workflow-engine/action-registry';
 import { orcaPriceFromSqrtPrice, orcaSqrtPriceAtTick, sqrtRatioAtTick, UNISWAP_MAX_SQRT_RATIO, UNISWAP_MAX_TICK, UNISWAP_MIN_SQRT_RATIO, UNISWAP_MIN_TICK,
   uniswapAlignPriceRange, uniswapBandAroundSqrtPriceIn, uniswapPriceAtSqrt, uniswapPriceAtTick, type UniswapPriceOrientation } from '@defi-workflow-engine/reference-compiler';
-import { priceBoundsAround, validPoolPrice } from './pool-price-bounds';
-import { solanaLiquidityTicks } from './solana-liquidity-authoring';
+import { fullRange } from './liquidity-position-display.ts';
+import type { LiquidityPositionView } from './liquidity-positions.ts';
+import { priceBoundsAround, validPoolPrice } from './pool-price-bounds.ts';
+import { solanaLiquidityTicks } from './solana-liquidity-authoring.ts';
 
 /** Which pool a price is needed for: the identity the surface reads (and the engine checks again before using the answer). */
 export type PoolRef =
@@ -127,10 +129,10 @@ export type CatalogPoolView = { readonly profile: UniswapPoolProfile; readonly o
 /** Dollar stablecoins by catalog symbol (one list for the pool's quote side and for the dialogue's "$" / "dollars" units). */
 const USD_STABLE = new Set(['USDC', 'USDT', 'USDG', 'DAI', 'USDBC', 'USDS', 'PYUSD', 'USDC.E', 'USDT0', 'USD₮0']);
 export const isUsdStable = (symbol: string): boolean => USD_STABLE.has(symbol.toUpperCase());
+/** The direction a person reads the price of a pool in, from its tokens in the pool's own order. */
+const readingDirection = (symbol0: string, symbol1: string): UniswapPriceOrientation => isUsdStable(symbol1) && !isUsdStable(symbol0) ? 'TOKEN1_PER_TOKEN0' : 'TOKEN0_PER_TOKEN1';
 export function catalogPoolView(chain: string, tokenA: PoolToken, tokenB: PoolToken, fee: number): CatalogPoolView {
-  const profile = catalogPoolOn(chain, tokenA, tokenB, fee);
-  const stable0 = isUsdStable(profile.token0.symbol), stable1 = isUsdStable(profile.token1.symbol);
-  const orientation: UniswapPriceOrientation = stable1 && !stable0 ? 'TOKEN1_PER_TOKEN0' : 'TOKEN0_PER_TOKEN1';
+  const profile = catalogPoolOn(chain, tokenA, tokenB, fee), orientation = readingDirection(profile.token0.symbol, profile.token1.symbol);
   const [quote, base] = orientation === 'TOKEN1_PER_TOKEN0' ? [profile.token1.symbol, profile.token0.symbol] : [profile.token0.symbol, profile.token1.symbol];
   return { profile, orientation, quote, base,
     ref: { kind: 'UNISWAP_V3', chain: profile.chain, pool: profile.pool, tokenA: tokenA.address.toLowerCase(), tokenB: tokenB.address.toLowerCase(), fee: profile.feeTier } };
@@ -181,6 +183,23 @@ export function catalogPriceRange(view: CatalogPoolView, lower: string, upper: s
 export function catalogTickRange(view: CatalogPoolView, tickLower: number, tickUpper: number, read: GoodRead | null): ResolvedRange {
   return { tickLower, tickUpper, ...conversion(() => catalogBounds(view, tickLower, tickUpper)), reference: catalogReference(view, read),
     ...catalogPosition(view, read, tickLower, tickUpper), ...conversion(() => poolOrder(view, tickLower, tickUpper)) };
+}
+
+// ── A position's own range, as its owner reads it ───────────────────────────────────────────────────────────────────────────────────────
+/**
+ * `quote` per one `base`, `lower` below `upper` and `current` between them exactly when the position is in range. A Uniswap position view states its range in the pool's own
+ * order (token0 per token1, where a higher tick is a LOWER price), so on Base a WETH/USDC view reads WETH per USDC and its "below range" is a price above the one a person
+ * knows: this is the same range in USDC per WETH. `current` null: the pool's price was not read. `full`: the whole usable range, whose bounds are no prices to name.
+ */
+export type PositionRange = { readonly lower: string; readonly upper: string; readonly current: string | null; readonly base: string; readonly quote: string; readonly full: boolean };
+/** `sqrtPrice`: the raw Q96 square-root price of a Uniswap pool, read with the position; null for one that was not read, and for Orca, whose view already reads USDC per SOL. */
+export function positionRange(view: LiquidityPositionView, sqrtPrice: bigint | null): PositionRange {
+  const full = fullRange(view), { token0, token1 } = view;
+  if (view.ref.protocol === 'ORCA' || readingDirection(token0.symbol, token1.symbol) === 'TOKEN0_PER_TOKEN1')
+    return { lower: view.lowerPrice, upper: view.upperPrice, current: view.currentPrice, base: view.price.base, quote: view.price.quote, full };
+  const at = (tick: number) => uniswapPriceAtTick(tick, token0.decimals, token1.decimals, 'TOKEN1_PER_TOKEN0');
+  return { lower: at(view.tickLower), upper: at(view.tickUpper), current: sqrtPrice === null ? null : uniswapPriceAtSqrt(sqrtPrice, token0.decimals, token1.decimals, 'TOKEN1_PER_TOKEN0'),
+    base: token0.symbol, quote: token1.symbol, full };
 }
 
 /** A percentage of the conversational grammar: 0.01–90 with at most two decimals (the Canvas control's bounds). */

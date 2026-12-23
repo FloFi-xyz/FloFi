@@ -7,8 +7,12 @@
  * at once instead of expiring as if it had never been attempted.
  */
 import { describe, expect, it } from 'vitest';
-import { BACKOFF_SECONDS, failedTransiently, MAX_SEND_ATTEMPTS, nextRetryAt, retryDelayMs, SCHEDULER_INTERVAL_MS } from './delivery.ts';
-import { RETENTION } from './store.ts';
+import { guardianLinkPath } from '../../domain/guardian-link.ts';
+import { channelKeys, open, seal, sealContext } from './crypto.ts';
+import { addressContext, BACKOFF_SECONDS, deliverConversation, failedTransiently, MAX_SEALED_BODY_BYTES, MAX_SEND_ATTEMPTS, nextRetryAt, outputSafe, pageLink, retryDelayMs, SCHEDULER_INTERVAL_MS, sealReply, workspaceLink,
+  type DeliveryContext } from './delivery.ts';
+import { RETENTION, type OutboxRecord } from './store.ts';
+import type { ChannelReply, SendResult } from './types.ts';
 
 const LIFE = RETENTION.transientMs, TICK = SCHEDULER_INTERVAL_MS;
 /**
@@ -92,5 +96,63 @@ describe('BUILD-CHANNELS-001 outbound retry policy', () => {
     expect(failedTransiently({ errorCode: 'PROVIDER_THROTTLED' })).toBe(true);
     expect(failedTransiently({ errorCode: null })).toBe(false);
     expect(failedTransiently({ errorCode: 'ORDER_HELD' })).toBe(false);
+  });
+});
+
+const ORIGIN = 'https://flofi.example', KEYS = channelKeys('k'.repeat(40)), CHAT = `chc_${'c'.repeat(26)}`, OUTBOX = `cho_${'a'.repeat(26)}`;
+describe('BUILD-FLOFI-POSITION-GUARDIAN-001: the link to one Guardian', () => {
+  const guardian = `${ORIGIN}/app/agents?guardian=aut_${'b'.repeat(26)}`, reply: ChannelReply = { text: 'Loan Guardian', choices: [], link: { label: 'Open in FloFi', url: guardian } };
+  it('is an opaque id on this deployment\'s Agents page and nothing else, and a stored message keeps it', () => {
+    expect([workspaceLink(guardian, ORIGIN), outputSafe(reply, ORIGIN)]).toEqual([true, true]);
+    expect(JSON.parse(open(KEYS.seal, sealReply({ tenantId: 'default', keys: KEYS }, OUTBOX, reply, ORIGIN), sealContext('default', 'channel_outbox', OUTBOX, 'body'))!)).toMatchObject({ link: { url: guardian } });
+    for (const url of [`${guardian}2`, guardian.slice(0, -1), `${guardian}&amount=5`, `${guardian}#x`, guardian.replace('aut_', 'occ_'), guardian.replace('aut_', 'grd_'), guardian.replace('?guardian=', '?rule='), guardian.replace('/app/agents', '/app/automations'),
+      guardian.replace(ORIGIN, 'https://evil.example'), guardian.replace(ORIGIN, `${ORIGIN}.evil.example`), guardian.replace('b'.repeat(26), 'B'.repeat(26))]) {
+      expect(workspaceLink(url, ORIGIN), url).toBe(false);
+      expect(outputSafe({ ...reply, link: { label: 'x', url } }, ORIGIN), url).toBe(false);
+    }
+    // A reply of the chat itself may open the same page (it answers about that Guardian), or a link FloFi wrote for it, and nothing beside them.
+    const page = guardian.slice(ORIGIN.length), change = guardianLinkPath({ kind: 'CHANGE', ruleId: `aut_${'b'.repeat(26)}`, op: 'PAUSE' })!;
+    for (const path of [page, change]) expect([pageLink(path), workspaceLink(`${ORIGIN}${path}`, ORIGIN), outputSafe({ ...reply, link: { label: 'x', url: `${ORIGIN}${path}` } }, ORIGIN)], path).toEqual([true, true, true]);
+    for (const path of [`${page}2`, `${page}&amount=5`, `${change}A`, change.replace('#', '?'), change.replace('#guardian=', '#approve=')]) expect([pageLink(path), workspaceLink(`${ORIGIN}${path}`, ORIGIN)], path).toEqual([false, false]);
+  });
+});
+
+describe('BUILD-FLOFI-POSITION-GUARDIAN-001: a message with its owner\'s figures beside the one without', () => {
+  const granted = { mark: 'm1', text: 'Aave V3 on Base: health factor 1.42', format: { title: 'Aave V3' } }, reply: ChannelReply = { text: 'Your condition is met.', format: { title: 'Your' }, choices: [], link: null, granted };
+  /** One queued message, delivered as often as `run` is called; `grants` answers what the chat may read at that moment. */
+  function queued(message: ChannelReply, results: readonly SendResult[] = []) {
+    let now = new Date('2026-12-23T12:00:00Z');
+    const answers = [...results], sent: Record<string, unknown>[] = [], ended: string[] = [], row = { outboxId: OUTBOX, conversationId: CHAT, kind: 'NOTIFICATION', sequence: 0, status: 'PENDING', attempts: 0, createdAt: now, errorCode: null as string | null,
+      bodySealed: sealReply({ tenantId: 'default', keys: KEYS }, OUTBOX, message, ORIGIN) };
+    const set = (status: string, more: object = {}) => async () => { Object.assign(row, { status }, more); }, store = { settleStale: async () => 0, expireUncertain: async () => [], waitingBehind: async () => new Set<string>(),
+      conversation: async () => ({ addressSealed: seal(KEYS.seal, JSON.stringify({ kind: 'TELEGRAM_CHAT', value: '1' }), addressContext('default', CHAT)), lastInboundAt: null }),
+      claimDue: async () => row.status === 'PENDING' ? [{ ...row } as unknown as OutboxRecord] : [], markSent: set('SENT'), markRetry: set('PENDING', { attempts: 1, errorCode: 'PROVIDER_UNAVAILABLE' }), markEnded: async (_: string, status: string, code: string) => { ended.push(code); row.status = status; } };
+    const run = (grants?: DeliveryContext['grants']) => deliverConversation({ tenantId: 'default', origin: ORIGIN, keys: KEYS, store, handoffs: {}, log: { info: () => undefined, warn: () => undefined }, now: () => now, random: () => 0.5, ...grants ? { grants } : {},
+      adapter: { channel: 'TELEGRAM', windowHours: null, outsideWindow: [], confirmsUncertainSends: false, send: async (_: unknown, outgoing: Record<string, unknown>) => { sent.push(outgoing); return answers.shift() ?? { ok: true, providerMessageId: '1' }; } } } as unknown as DeliveryContext,
+    CHAT, { kinds: ['NOTIFICATION'] });
+    return { run, sent, ended, later: () => { now = new Date(now.getTime() + 60_000); } };
+  }
+  it('sends the figures only while the chat holds that very grant, and the other text in every other case: it always sends', async () => {
+    const plain = { text: 'Your condition is met.', format: { title: 'Your' }, choices: [], link: null };
+    const cases: readonly (readonly [string, DeliveryContext['grants'], Record<string, unknown>])[] = [['live', async chat => chat === CHAT ? ['other', 'm1'] : [], { ...plain, text: granted.text, format: granted.format }],
+      ['none', async () => [], plain], ['another', async () => ['m2'], plain], ['unreadable', async () => { throw new Error('DATABASE'); }, plain], ['not asked here', undefined, plain]];
+    for (const [name, grants, expected] of cases) {
+      const d = queued(reply);
+      expect(await d.run(grants), name).toMatchObject({ sent: 1, failed: 0, skipped: 0 });
+      // What the provider gets has neither the mark nor the text that was not chosen.
+      expect(d.sent, name).toEqual([expected]);
+    }
+  });
+  it('asks again at each attempt: a consent withdrawn while Telegram was not answering takes the figures with it', async () => {
+    let live = true;
+    const d = queued(reply, [{ ok: false, code: 'PROVIDER_UNAVAILABLE', failure: 'TRANSIENT', retryAfterMs: null }]), grants = async () => live ? ['m1'] : [];
+    expect(await d.run(grants)).toMatchObject({ sent: 0, retrying: 1 });
+    live = false; d.later();
+    expect(await d.run(grants)).toMatchObject({ sent: 1 });
+    expect(d.sent.map(message => message.text)).toEqual([granted.text, 'Your condition is met.']);
+  });
+  it('a text with figures that the guard refuses, or that would not fit beside the other, is left out and never the message', async () => {
+    const unsafe = queued({ ...reply, granted: { ...granted, text: `x 0x${'a'.repeat(80)}` } }), large = queued({ ...reply, granted: { ...granted, text: 'é'.repeat(MAX_SEALED_BODY_BYTES / 2) } });
+    for (const d of [unsafe, large]) { expect(await d.run(async () => ['m1'])).toMatchObject({ sent: 1 }); expect(d.sent[0]!.text).toBe('Your condition is met.'); expect(d.ended).toEqual([]); }
   });
 });

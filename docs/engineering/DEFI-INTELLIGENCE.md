@@ -109,10 +109,11 @@ Limits      = 8 comparisons, 16 nodes, 4 levels, 7 days of sustained time
 | Market | price, change from a reference, difference between two assets, distance from $1 |
 | Yield | APY, base APY, rewards APY, APY difference, TVL. TVL change only with a provider that has history |
 | Portfolio | balance, its value, share of an asset or network, value outside positions, value in DeFi, debt, net value |
-| Position | health factor, loan-to-value, distance to liquidation, APY, value, fees to collect |
+| Position | health factor, loan-to-value, distance to liquidation, APY, value, fees to collect, in its price range |
 | Time | a daily window in the rule's time zone |
 
-Not offered, because no source states them: volatility, reward amounts, and whether a liquidity position is in range.
+Not offered, because no source states them: volatility and reward amounts. Conditions about each position of a wallet, one by one, are
+[Position Guardians](POSITION-GUARDIAN.md).
 
 **Written in plain language.** "Notify me if ETH is below $3,000 or BTC is not above $90,000, only on weekdays" is read by FloFi's own reader
 (`domain/condition-authoring.ts`), never by the model. Every word becomes a part of the condition, is asked about, or is named as something
@@ -143,7 +144,7 @@ seconds; a wallet's snapshot is shared only among that owner's rules. Two portfo
 together can read unknown until the next check.
 
 **Privacy.** Comparisons on a wallet are marked private. The owner sees their values. Notifications, explanations and MCP withhold them, and
-MCP also withholds whether such a rule holds.
+MCP also withholds whether such a rule holds. A Guardian's alert may carry them to a Telegram chat that holds the portfolio consent.
 
 ## 4. Boundaries
 

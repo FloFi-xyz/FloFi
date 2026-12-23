@@ -41,7 +41,7 @@ function messages() {
  * today, and adding its Portuguese is a visible text change left for the owner (reported, not made).
  */
 const TABLES: Readonly<Record<string, readonly string[]>> = { 'settings.tsx': ['TAB_LABEL'], 'editor.tsx': ['MENU', 'NAMES', 'PHASE_PILL'],
-  'portfolio.tsx': ['RANGE'], 'agents.tsx': ['DESCRIPTION'] };
+  'portfolio.tsx': ['RANGE'], 'agents.tsx': ['DESCRIPTION'], 'guardian-form.tsx': ['COMPARISON', 'RANGES', 'MODE', 'RECIPE'] };
 const TONES: ReadonlySet<string> = new Set(['success', 'attention', 'neutral', 'danger', 'info', 'progress', 'warning']);
 function tableValues() {
   const values: [string, string][] = [];

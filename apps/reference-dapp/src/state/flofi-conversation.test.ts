@@ -4,12 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hashArtifactBytes } from '@defi-workflow-engine/workflow-contracts';
 import { deferred, HookHarness } from '../test-utils/hook-harness';
 import { reviewFixture, reviewNow, reviewOwner } from '../test-utils/review-fixture';
-import { emptyWorkflow } from '../domain/initial-workflow';
+import { emptyWorkflow, isPreparedWorkflow } from '../domain/initial-workflow';
+import { GUARDIAN_RECALL } from '../domain/guardian-chat';
 import { editorReducer, initialEditor, type EditorState } from '../domain/editor';
 import { parseLocalCommand, type Command } from '../domain/commands';
 import type { SimulationSource } from '../domain/simulation-presentation';
 import type { ConversationBridge, FlofiConversation } from './flofi-conversation';
-import { shownMessage } from '../domain/chat-message';
+import { AUTOMATION_DISMISSED, automationZoneNote, isZoneNote, openAutomationCard, shownMessage } from '../domain/chat-message';
+import { recalledText } from '../domain/portfolio-chat';
 import { setActiveNetworkScope } from '../domain/network-scope';
 import { translate } from '../i18n/translate';
 import { portuguese } from '../i18n/pt';
@@ -21,7 +23,7 @@ import { conversationCopy } from '../domain/conversation-copy';
  */
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 const f = vi.hoisted(() => ({ solanaOwner: null as string | null, store: null as unknown as Record<string, unknown>, propose: [] as unknown[], respond: null as null | ((text: string) => Promise<unknown>),
-  floFi: false, canSign: true, clears: 0, drafting: false, recipients: [] as unknown[], portfolio: null as null | ((text: string) => Promise<unknown>) }));
+  guardian: {} as Record<string, unknown>, floFi: false, canSign: true, clears: 0, drafting: false, recipients: [] as unknown[], portfolio: null as null | ((text: string) => Promise<unknown>) }));
 // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: the person's FloFi wallet (Privy) readiness, as the Canvas Authorize reads it.
 vi.mock('../wallet/flofi-wallet-channel', () => ({ usesFloFiWallet: () => f.floFi }));
 vi.mock('../accounts/privy-context', () => ({ useFloFiPrivy: () => ({ ready: true, authenticated: true, embedded: [], canSign: () => f.canSign }),
@@ -35,13 +37,15 @@ vi.mock('../app/solana-asset-catalog-action', () => ({ loadSolanaAuthoringAssetC
 vi.mock('../components/copilot-ai', () => ({ copilotHelp: () => null,
   useCopilotInterpreter: () => ({ mode: f.respond ? 'replay' : 'off', enabled: Boolean(f.respond), busy: false, mayInterpret: Boolean(f.respond), reset: () => undefined, clear: () => { f.clears += 1; },
     committed: () => undefined, language: () => 'EN', drafting: () => f.drafting, respond: (text: string, language?: unknown, base?: unknown) => f.portfolio ? f.portfolio(text) : (f.respond as unknown as (...args: unknown[]) => Promise<unknown>)(text, language, base),
-    asksPortfolio: (text: string) => Boolean(f.portfolio) && /portfolio|do I have|positions earned/i.test(text), savedRecipients: () => f.recipients, solanaOwner: () => f.solanaOwner }) }));
+    asksPortfolio: (text: string) => Boolean(f.portfolio) && /portfolio|do I have|positions earned/i.test(text), savedRecipients: () => f.recipients, solanaOwner: () => f.solanaOwner, ...f.guardian }) }));
 const { useFlofiConversation, localPrivateRequest } = await import('./flofi-conversation');
 
 const fixture = reviewFixture(), context = fixture.context;
 let editor: EditorState, past: EditorState[];
+/** Cards waiting on the Canvas for their amount: no step of the workflow yet. */
+let cards: { readonly actionSetup?: object; readonly batchSetup?: object; readonly queuedSetups?: readonly object[] } = {};
 function store() {
-  f.store = { state: editor, context, pending: null,
+  f.store = { state: editor, context, pending: null, ...cards,
     propose: (command: Command) => f.propose.push(command), dismissProposal: () => undefined,
     commitChatCommand: (command: Command) => {
       const before = editor.workflow, next = editorReducer(editor, command, context);
@@ -96,7 +100,7 @@ beforeEach(() => {
   // The engines are certified on test networks (as the unit suites run); the public Mainnet-only refusal has its own case below.
   setActiveNetworkScope('ENGINEERING');
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(reviewNow);
-  editor = initialEditor(); past = []; f.propose = []; f.respond = null; f.portfolio = null; f.recipients = []; direct = true; reviewedPatch = {};
+  editor = initialEditor(); past = []; cards = {}; f.propose = []; f.respond = null; f.portfolio = null; f.guardian = {}; f.recipients = []; direct = true; reviewedPatch = {};
   // Like the real controls, authorizing starts at the click (a start that never becomes active is reported by the chat).
   controls = { authorize: vi.fn(() => { controls.authorizing = true; return { started: true, issue: null }; }), request: vi.fn(), checkStatus: vi.fn() };
   harness.slots = []; store(); lifecycle(); simulate.mockClear();
@@ -2160,4 +2164,138 @@ describe('BUILD-FLOFI-PRODUCT-FIX-008 (P06): one conversation, several independe
     expect(editor.workflow).toMatchObject({ workflowId: 'workflow-renewed', nodes: [] }); expect(startNewWorkflow).not.toHaveBeenCalled(); expect(leaveWorkflow).toHaveBeenCalledTimes(1);
     expect(last(chat).text).toMatch(/^New workflow ready\./); expect(chat.messages.filter(message => message.role === 'you')).toHaveLength(2);
   });
+});
+
+describe('owner request of 2026-12-23: the clock of an automation proposal, chosen on its card', () => {
+  const input = { version: 1, kind: 'DAILY_WATCH', name: 'BTC report', schedule: { frequency: 'DAILY', weekday: null, time: '09:00', timezone: 'America/Sao_Paulo' }, watch: { assets: ['BTC'] }, expiresAt: null }, utc = { ...input, schedule: { ...input.schedule, timezone: 'UTC' } };
+  let told: string[]; beforeEach(() => { told = []; f.guardian = { automationZoned: (timezone: string) => told.push(timezone) }; f.respond = async () => ({ kind: 'AUTOMATION_PROPOSAL', text: 'Here it is.', notes: [], options: [], automation: input }); });
+  afterEach(() => { f.guardian = {}; f.respond = null; });
+  it('is the same proposal on the card, in the message that keeps it and in what the chat changes next', async () => {
+    const chat = await say('BTC price every day at 9'), { proposalId } = chat.automationCard!; expect(chat.automation).toEqual(input);
+    chat.zoneAutomation('UTC'); const after = render(); expect(after.automationCard).toEqual({ proposalId, input: utc }); expect(told).toEqual(['UTC']);
+    expect(after.messages.find(message => message.automationCard)?.automationCard).toEqual({ proposalId, input: utc });
+  });
+  it('is kept by a history that keeps every message as it was first written, and shown by no surface', async () => {
+    const chat = await say('BTC price every day at 9'), kept = [...chat.messages]; chat.zoneAutomation('UTC'); const after = render(), added = after.messages.slice(kept.length);
+    expect(added.map(isZoneNote)).toEqual([true]); expect(openAutomationCard(kept)?.input).toEqual(input); expect(openAutomationCard([...kept, ...added])?.input).toEqual(utc);
+    // The latest one chosen counts, a note nobody can read is none, and a rule already created stays on its own.
+    const note = (timezone: string) => ({ ...added[0]!, id: 99, text: automationZoneNote(timezone) }); expect(openAutomationCard([...kept, ...added, note('Europe/Lisbon')])?.input).toMatchObject({ schedule: { timezone: 'Europe/Lisbon' } }); expect(openAutomationCard([...kept, note('Mars/Olympus')])?.input).toEqual(input);
+    const card = kept.find(message => message.automationCard)!; expect(openAutomationCard([{ ...card, automationCard: { ...card.automationCard!, ruleId: 'rule-1' } }, ...added])?.input).toEqual(input); expect(openAutomationCard([...kept, ...added, { ...added[0]!, text: AUTOMATION_DISMISSED }])).toBeNull();
+  });
+  it('is fixed once the automation is created', async () => {
+    const chat = await say('BTC price every day at 9'); chat.createdAutomation('rule-1'); const made = render(); made.zoneAutomation('UTC');
+    expect(render().automationCard).toMatchObject({ ruleId: 'rule-1', input }); expect(told).toEqual([]);
+  });
+});
+
+describe('BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): the person\'s Guardians in the chat', () => {
+  const COMMAND = 'swap 10 USDC to WETH on Base Sepolia slippage 100 bps', card = { kind: 'CHANGE', change: 'PAUSE', items: [{ id: `grd_${'a'.repeat(26)}`, name: 'My loan', detail: null }], chosen: [`grd_${'a'.repeat(26)}`] }, memory = { ids: [`grd_${'a'.repeat(26)}`], last: true, key: 'mine' };
+  const reply = (over: Record<string, unknown> = {}) => ({ kind: 'ANSWER', text: 'Confirm on the card.', notes: [], options: [], recall: 'Flofi showed a card.', guardians: memory, ...over });
+  const prepared = (over: Record<string, unknown> = {}) => ({ recipe: 'REBALANCE', owner: { namespace: 'eip155', address: '0x1111111111111111111111111111111111111111' }, network: 'base', stage: { step: 1, of: 2 }, observedAt: '', limits: ['GUARDIAN_LIMIT_STEP_2_LATER'],
+    command: { ...parseLocalCommand(COMMAND, emptyWorkflow('workflow-any'), context, null), source: 'CHAT', baseRevision: 0 }, steps: [{ EN: 'Close WETH/USDC and collect the fees', PT: 'Encerrar WETH/USDC e coletar as taxas' }],
+    figures: [{ label: { EN: 'You get back', PT: 'Você recebe de volta' }, value: { EN: '4,321 USDC', PT: '4.321 USDC' }, kind: 'ESTIMATE' }], ...over });
+  const reopen = { ...memory, reopen: { owner: {}, place: {}, recipe: {} } };
+  let kept: unknown[], leaveWorkflow = vi.fn();
+  const answers = (value: unknown) => { f.respond = async () => value; };
+  afterEach(() => { conversationId = null; });
+  beforeEach(() => { conversationId = 'conversation-guardian'; kept = []; leaveWorkflow = vi.fn(); f.guardian = { asksGuardians: (text: string) => /show|which/i.test(text) ? 'SEE' : /guardian|pool|yes|new position/i.test(text) ? 'CHANGE' : null, whose: () => 'mine', guardianCards: (cards: unknown) => kept.push(cards), guardiansSaved: (ids: unknown) => kept.push(ids), guardianMemory: () => memory, rebalanceOpen: () => true, asksPortfolio: () => false }; });
+
+  it('a card is on screen with an id of its own, the same card keeps it, and the next message closes it', async () => {
+    answers(reply({ guardianCards: [card] }));
+    const [record] = (await say('Pause my loan Guardian')).guardianCards; expect(record).toMatchObject({ key: 'mine', card }); expect(record!.proposalId).toMatch(/^[a-z2-7]{26}$/);
+    expect(last(render())).toMatchObject({ role: 'ai', recall: 'Flofi showed a card.', guardians: memory, guardianCards: [record] });
+    expect((await say('yes')).guardianCards).toEqual([record]);
+    answers({ kind: 'ANSWER', text: 'Slippage is a gap.', notes: [], options: [] });
+    expect((await say('what is slippage?')).guardianCards).toEqual([]);
+  });
+  it('a card of another wallet or account is not drawn', async () => {
+    answers(reply({ guardianCards: [card] })); await say('Pause my loan Guardian'); f.guardian = { ...f.guardian, whose: () => 'someone else' };
+    expect(render().guardianCards).toEqual([]);
+  });
+  it('one its owner closes says nothing, and does not come back with the conversation', async () => {
+    answers(reply({ guardianCards: [card] })); const [record] = (await say('Pause my loan Guardian')).guardianCards, before = render().messages.length;
+    render().guardianCardChanged(record!.proposalId, { ...card, chosen: [] } as never); await flush(); expect(render().guardianCards[0]!.card).toMatchObject({ chosen: [] });
+    render().guardianCardChanged(record!.proposalId, null); await flush();
+    expect(render().guardianCards).toEqual([]); expect(render().messages).toHaveLength(before); expect(last(render()).guardianCards).toEqual([]);
+  });
+  it('what its button did is said once, and is what the next words are about', async () => {
+    answers(reply({ guardianCards: [card] })); const [record] = (await say('Pause my loan Guardian')).guardianCards;
+    render().guardianCardChanged(record!.proposalId, null, { ids: memory.ids, text: 'Paused.' }); await flush();
+    expect(render().guardianCards).toEqual([]); expect(last(render())).toMatchObject({ role: 'ai', text: 'Paused.', guardians: memory, guardianCards: [] }); expect(kept).toEqual([[], memory.ids]);
+  });
+  it('a prepared workflow starts at once: its step, figures and limits, and then the ordinary simulate, review and sign', async () => {
+    answers(reply({ text: '', guardians: reopen, guardianPrepared: prepared() }));
+    const chat = await say('Prepare a rebalance for my pool');
+    expect(editor.workflow.nodes).toHaveLength(1);
+    expect(last(chat)).toMatchObject({ role: 'flofi', text: 'Step 1 of 2: Close WETH/USDC and collect the fees.', guardians: reopen, options: ['Add another action', 'Review workflow', 'Undo this change'] });
+    expect(last(chat).notes).toEqual(['You get back: ≈ 4,321 USDC', 'Step 2 opens when the exit is confirmed.']);
+    expect(simulate).not.toHaveBeenCalled(); expect(controls.request).not.toHaveBeenCalled();
+  });
+  it('has an identity that says its figures are private, on an empty Canvas too, and what is said of a change to it is read back without them', async () => {
+    const empty = editor.workflow.workflowId; answers(reply({ text: '', guardians: reopen, guardianPrepared: prepared() })); await say('Prepare a rebalance for my pool');
+    expect(editor.workflow.workflowId).not.toBe(empty); expect(isPreparedWorkflow(editor.workflow)).toBe(true); expect(editor.workflow.nodes).toHaveLength(1);
+    const edit = { ...parseLocalCommand(`set ${editor.workflow.nodes[0]!.nodeId} amount 12`, editor.workflow, context, null), source: 'CHAT', baseRevision: editor.workflow.revision }; answers({ kind: 'PROPOSAL', text: 'Interpreted as “12”.', notes: [], options: [], command: edit, sentence: 'Swap 12 USDC for WETH' });
+    const said = last(await say('make it 12')); expect(said.role).toBe('ai'); expect(said.text).toContain('10'); expect(recalledText(said)).toBe(GUARDIAN_RECALL.CHANGED);
+  });
+  it('a request that takes its amount from one, and starts apart, is as private as it is; one with an amount of the person\'s own is an ordinary workflow', async () => {
+    for (const [amount, own] of [['10', false], ['12', true]] as const) {
+      editor = initialEditor(); reviewedPatch = {}; harness.unmount(); harness.slots = []; store(); lifecycle(); answers(reply({ text: '', guardians: memory, guardianPrepared: prepared() })); await say('Prepare a rebalance for my pool');
+      f.guardian = { ...f.guardian, privateAmounts: () => ['10'] }; reviewedPatch = { leaveWorkflow, keepWorkflow: vi.fn(async () => true), standing: 'OPEN', continuable: true }; lifecycle(reviewedPatch); render(); const from = editor.workflow; expect(isPreparedWorkflow(from)).toBe(true);
+      answers({ kind: 'PROPOSAL', text: 'Read.', notes: [], options: [], sentence: 'swap', command: { ...parseLocalCommand(`swap ${amount} USDC to WETH on Base Sepolia slippage 100 bps`, from, context, null), source: 'CHAT', baseRevision: from.revision } });
+      expect(last(await say('and the same amount once more')).options).toContain('Start a separate workflow'); await say('Start a separate workflow');
+      expect(editor.workflow.workflowId).not.toBe(from.workflowId); expect(editor.workflow.nodes).toHaveLength(1); expect(isPreparedWorkflow(editor.workflow), amount).toBe(!own);
+    }
+  });
+  it('what is said of the cards laid out beside it keeps the note a model may read in its place', async () => {
+    const command = parseLocalCommand(COMMAND, editor.workflow, context, null); f.store = { ...f.store, draftChatSteps: () => (f.store.commitChatCommand as (command: Command) => unknown)({ ...command, source: 'CHAT' } as Command) };
+    answers({ kind: 'PROPOSAL', text: 'I laid out the 2 steps: Swap 10 USDC.', recall: 'I laid out the 2 steps: Swap … USDC.', notes: [], options: [], sentence: 'swap', command, drafts: [{ action: 'bridge' }] });
+    expect(last(await say('lay out the same amount and a bridge'))).toMatchObject({ role: 'ai', text: 'I laid out the 2 steps: Swap 10 USDC.', recall: 'I laid out the 2 steps: Swap … USDC.' });
+  });
+  it('beside a plan nobody started is never one more step of it: the plan is kept first, and stays when it cannot be', async () => {
+    await say(COMMAND); const shown = editor.workflow, keepWorkflow = vi.fn(async () => false); reviewedPatch = { leaveWorkflow, keepWorkflow, standing: null }; lifecycle(reviewedPatch); render();
+    answers(reply({ text: '', guardians: reopen, guardianPrepared: prepared() }));
+    expect(last(await say('Prepare a rebalance for my pool')).options).toEqual(['Start a separate workflow']); expect(editor.workflow).toBe(shown);
+    expect(last(await say('Start a separate workflow')).text).toMatch(/^I could not save this unfinished workflow/); expect(editor.workflow).toBe(shown);
+    keepWorkflow.mockResolvedValue(true); const chat = await say('Start a separate workflow');
+    expect(editor.workflow.workflowId).not.toBe(shown.workflowId); expect(isPreparedWorkflow(editor.workflow)).toBe(true); expect(editor.workflow.nodes).toHaveLength(1); expect(past.at(-1)!.workflow).toBe(shown); expect(last(chat).text).toBe('Step 1 of 2: Close WETH/USDC and collect the fees.');
+  });
+  it('beside cards still waiting for an amount is held as beside a plan with steps: they stay, and it is said', async () => {
+    const shown = editor.workflow, keepWorkflow = vi.fn(async () => true); answers(reply({ text: '', guardians: reopen, guardianPrepared: prepared() }));
+    for (const standing of [null, 'ENDED'] as const) for (const waiting of [{ actionSetup: { id: 'setup-1' } }, { queuedSetups: [{ id: 'setup-2' }] }, { batchSetup: { id: 'setup-3' } }]) {
+      cards = waiting; store(); reviewedPatch = { leaveWorkflow, keepWorkflow, standing }; lifecycle(reviewedPatch); render();
+      const chat = await say('Prepare a rebalance for my pool'); expect(last(chat).text).toMatch(/^This workflow is not finished/); expect(last(chat).options).toEqual(['Start a separate workflow']); expect(editor.workflow).toBe(shown);
+      // No saved plan holds such a card, so it is not left for another workflow even then.
+      expect(last(await say('Start a separate workflow')).text).toMatch(/^I could not save this unfinished workflow/); expect(editor.workflow).toBe(shown);
+    }
+    expect(keepWorkflow).not.toHaveBeenCalled(); expect(leaveWorkflow).not.toHaveBeenCalled();
+    cards = {}; store(); reviewedPatch = { leaveWorkflow, keepWorkflow, standing: null }; lifecycle(reviewedPatch); render(); expect(last(await say('Start a separate workflow')).text).toBe('Step 1 of 2: Close WETH/USDC and collect the fees.');
+  });
+  it('when the exit is over, its second half is the first thing offered', async () => {
+    answers(reply({ text: '', guardians: reopen, guardianPrepared: prepared() })); await say('Prepare a rebalance for my pool');
+    reviewedPatch = { leaveWorkflow, keepWorkflow: vi.fn(async () => true), standing: 'ENDED', continuable: false, workflowRun: { run: null, phase: 'wallet', error: null, owner: null } }; lifecycle(reviewedPatch); render();
+    const TX = '0x' + '1'.repeat(64), run = { workflowRunId: 'wfr_' + 'c'.repeat(26), approvalId: 'apr_' + 'c'.repeat(26), state: 'COMPLETED', mode: 'USER_FUNDED', stepCount: 1, currentStep: 0, code: null, workflowHash: '0x' + '0'.repeat(64), expiresAt: '2999-01-01T00:00:00.000Z', completedAt: null, createdAt: '2026-12-08T00:00:00.000Z', updatedAt: '2026-12-08T00:00:00.000Z',
+      stepsVisible: true, nextAction: 'NONE', halted: null, resumable: false, authority: 'NONE', note: null, steps: [{ index: 0, action: 'swap', state: 'RECONCILED', flow: null, stepWorkflowHash: null, code: null, bound: null, outcome: { executionId: 'ex', kind: 'swap', status: 'RECONCILED', evidence: null, submissions: [{ chain: 'eip155:8453', hash: TX, explorerUrl: `https://basescan.org/tx/${TX}` }], spent: [], received: [], receiptUrl: null } }], groups: [] };
+    lifecycle({ ...reviewedPatch, workflowRun: { run, phase: 'running', error: null, owner: null } as never }); expect(last(render()).options![0]).toBe('Prepare the new position');
+  });
+  it('for another wallet of the person says which one to connect', async () => {
+    answers(reply({ text: '', guardianPrepared: prepared({ owner: { namespace: 'solana', address: 'So11111111111111111111111111111111111111112' } }) }));
+    expect(last(await say('Prepare a rebalance for my pool')).notes![0]).toMatch(/^It is for your wallet So1.*\. Connect it to simulate and sign\.$/);
+  });
+  it('beside an unfinished workflow waits, is never added to it, and starts apart when the person says so', async () => {
+    await say(COMMAND); const shown = editor.workflow;
+    reviewedPatch = { leaveWorkflow, keepWorkflow: vi.fn(async () => true), standing: 'OPEN', continuable: true }; lifecycle(reviewedPatch); render(); answers(reply({ guardianCards: [{ kind: 'PICK', items: [] }] })); await say('Prepare a rebalance for my pool');
+    f.guardian = { ...f.guardian, chooseGuardian: async () => reply({ text: '', guardians: reopen, guardianPrepared: prepared() }) };
+    render().chooseGuardian({ op: 'EDIT', id: '', request: '' }); await flush();
+    let chat = render(); expect(editor.workflow).toBe(shown); expect(last(chat).options).toEqual(['Start a separate workflow']);
+    // Pressing a choice is the person's answer, and no message of theirs.
+    expect(chat.messages.filter(message => message.role === 'you')).toHaveLength(2);
+    chat = await say('Start a separate workflow'); expect(editor.workflow.workflowId).not.toBe(shown.workflowId); expect(last(chat).text).toBe('Step 1 of 2: Close WETH/USDC and collect the fees.'); expect(leaveWorkflow).toHaveBeenCalledTimes(1);
+  });
+  it('beside an open confirmation is seen without confirming anything, and the question keeps its buttons', async () => {
+    await say(COMMAND); await say('Review workflow'); reviewedPatch = reviewed(); lifecycle(reviewedPatch); render(); const asked = render().question; expect(asked).toBeTruthy();
+    answers(reply({ text: '1. **My loan**', markdown: true }));
+    const chat = await say('Show my Guardians'); expect(last(chat)).toMatchObject({ text: '1. **My loan**', rich: true, options: ['Yes, I confirm', 'No'] }); expect(chat.question).toBe(asked);
+    expect(controls.authorize).not.toHaveBeenCalled(); expect(controls.request).not.toHaveBeenCalled();
+  });
+  it('is answered with no assistant at all', async () => { f.portfolio = async () => reply({ text: '1. **My loan**', markdown: true }); expect(last(await say('Show my Guardians')).text).toBe('1. **My loan**'); });
 });

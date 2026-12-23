@@ -79,9 +79,13 @@ through the production adapter. It never runs in `pnpm test` or CI and touches n
 | "How much do I have?", "minhas dívidas" | the shared portfolio snapshot, as plain text | the portfolio grant of this chat (Automations → Notifications). Checked again at delivery: revoked means not sent |
 | "Where can I earn on USDC?" | the shared yield service, on chain rates | nothing: public figures, within the chat's market limits |
 | "Where can my assets earn?" | both of the above | the portfolio grant |
+| "Show my Guardians", "which positions need attention?", "how is my loan Guardian?", "its history" | the account's Guardians, read as the FloFi app reads them (`channels/guardians.ts`) | the portfolio grant. Checked again at delivery |
+| "Notify me when my health factor falls below 1.5", "create a Guardian for my pools" | the Guardian in words and a link to the form filled in on the Agents page | nothing: only the person's own words are in it |
+| "Pause my loan Guardian", "change it to 1.8", "delete it", "prepare a rebalance" | one short answer with a link where the owner confirms | nothing. With the grant the Guardian is named and the change is ready to confirm |
 | "Notify me if ETH falls below $3,000 and ..." | the condition as one sentence and a link to the filled-in form | nothing: the person creates it in the app with their wallet |
 
-No figure of a person's money reaches the model or stays in the conversation. WhatsApp has none of these. No new variable.
+No figure of a person's money reaches the model or stays in the conversation. Of Guardians it keeps the rule ids and kinds of the last list, for the next message only and under the same grant.
+Nothing said in a chat changes a Guardian: whoever holds the phone could otherwise silence the alert of a loan. All of this works with no model configured. WhatsApp has none of these. No new variable.
 
 ## 6. Wallet and mobile limitations
 

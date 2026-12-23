@@ -8,9 +8,9 @@ import { positionsWalletKey, type DefiPosition, type PositionAsset, type Positio
 import { lendingPositionActions, lendingPositionChoice, lendingPositionKey, lendingPositionTargets, type LendingPositionAction, type LendingPositionAmount,
   type LendingPositionTarget, type LendingPositionValue, type LendingPositionView } from '../../domain/solana-lending-positions';
 import type { SolanaLendingInput } from '../../domain/solana-lending-authoring';
-import { liquidityPositionChoiceValid, type LiquidityPositionChoice, type LiquidityPositionView } from '../../domain/liquidity-positions';
+import type { LiquidityPositionChoice, LiquidityPositionView } from '../../domain/liquidity-positions';
+import { liquidityPositionActions, liquidityPositionChoiceFor, liquidityPositionPoolOf } from '../../domain/liquidity-position-choice';
 import type { LiquidityPositionPoolInput } from '../../domain/commands';
-import { DEFAULT_SLIPPAGE_BPS } from '../../domain/slippage-policy';
 import { WALLET_PROOF_CHANGED } from '../../domain/wallet-proof-events';
 import { formatObservedAt, formatTokenAmount, formatUsdValue, shortAddress } from '../../domain/wallet-portfolio';
 import { useLocale } from '../../i18n/locale';
@@ -409,36 +409,9 @@ export function LendingActionForm({ ref, id, action, targets, target, typed, err
   </form>;
 }
 
-/** The Dashboard's three position actions; each is offered only when the verified view lists its operation. */
-export type LiquidityPositionAction = 'COLLECT' | 'REMOVE' | 'CLOSE';
+/** What an owner can choose for a position lives with the other position rules; a Guardian's preparation on the server uses the same. */
+export { liquidityPositionActions, liquidityPositionChoiceFor, liquidityPositionPoolOf, type LiquidityPositionAction } from '../../domain/liquidity-position-choice';
 const SHARES = [2_500, 5_000, 7_500] as const;
-/** The actions a verified position offers now, only from `view.operations` (capability-driven; never inferred here). */
-export function liquidityPositionActions(view: Pick<LiquidityPositionView, 'operations' | 'manageable'>): LiquidityPositionAction[] {
-  if (!view.manageable.ok) return [];
-  return [...view.operations.includes('COLLECT') ? ['COLLECT' as const] : [], ...view.operations.includes('DECREASE') ? ['REMOVE' as const] : [],
-    ...view.operations.includes('EXIT') ? ['CLOSE' as const] : []];
-}
-/**
- * The owner's choice for one action. Remove liquidity: a share of the position (100% removes everything and keeps a Uniswap NFT); Close position:
- * a Uniswap exit that burns the emptied NFT only because the owner picked it, an Orca exit (which always closes the position). Null when the
- * view does not offer it.
- */
-export function liquidityPositionChoiceFor(view: LiquidityPositionView, action: LiquidityPositionAction, shareBps = 5_000): LiquidityPositionChoice | null {
-  if (!liquidityPositionActions(view).includes(action)) return null;
-  const orca = view.ref.protocol === 'ORCA', position = view.ref;
-  let choice: LiquidityPositionChoice | null;
-  if (action === 'COLLECT') choice = { position, operation: 'COLLECT', partBps: null, close: false };
-  else if (action === 'CLOSE') choice = { position, operation: 'EXIT', partBps: null, close: true };
-  // 100%: every unit of liquidity, the Uniswap NFT kept (an Orca exit always closes its position, so it is "Close position" only).
-  else if (shareBps >= 10_000) choice = !orca && view.operations.includes('EXIT') ? { position, operation: 'EXIT', partBps: null, close: false } : null;
-  else choice = { position, operation: 'DECREASE', partBps: shareBps, close: false };
-  return choice && liquidityPositionChoiceValid(choice) ? choice : null;
-}
-/** The pool node a position operation is prepared on: the verified pool, its exact range and the principal it held (never deposited). */
-export function liquidityPositionPoolOf(view: LiquidityPositionView): LiquidityPositionPoolInput {
-  return { token0: view.token0, token1: view.token1, feeTier: view.feeTier, tickLower: view.tickLower, tickUpper: view.tickUpper,
-    amount0: view.principal[0] ?? '0', amount1: view.principal[1] ?? '0', slippageBps: DEFAULT_SLIPPAGE_BPS };
-}
 const rangeLabel = { IN_RANGE: 'In range', BELOW_RANGE: 'Out of range (below)', ABOVE_RANGE: 'Out of range (above)' } as const;
 const unmanageable: Readonly<Record<string, string>> = {
   POOL_NOT_VERIFIED: 'FloFi cannot verify this pool, so it cannot prepare actions for this position.',

@@ -29,6 +29,8 @@ export type YieldMarket = {
   readonly apyMean30d: string | null;
   readonly tvlUsd: string | null;
   /** What `tvlUsd` measures for this source: a lending TVL from DefiLlama is the liquidity still available, not all deposits. */ readonly tvlBasis: 'SUPPLIED' | 'AVAILABLE_LIQUIDITY' | 'POOL' | null;
+  /** What can be withdrawn or borrowed from a lending market now, in USD: the asset the market itself holds, at its oracle's price. Null: the source states none; absent: it was not read. */
+  readonly availableUsd?: string | null;
   readonly stablecoin: boolean | null; readonly outlier: boolean;
   /** When the source says the figures were true. Null when it does not say: then only `retrievedAt` may be shown, as "retrieved at". */ readonly observedAt: string | null;
   readonly retrievedAt: string;
@@ -104,6 +106,11 @@ export function cutDecimal(value: string | null | undefined, digits: number): st
   if (units === null || !Number.isInteger(digits) || digits < 0 || digits > SCALE) return null;
   const step = 10n ** BigInt(SCALE - digits);
   return decimalText(units / step * step);
+}
+/** A decimal string × 10^`digits`, cut (never rounded); null when it is not one. For arithmetic that must round its own way at the end. */
+export function decimalUnits(value: string | null | undefined, digits: number): bigint | null {
+  const units = cutDecimal(value, digits) === null ? null : scaled(value);
+  return units === null ? null : units / 10n ** BigInt(SCALE - digits);
 }
 /** Fractional digits a rate keeps. */
 export const APY_DIGITS = 4;

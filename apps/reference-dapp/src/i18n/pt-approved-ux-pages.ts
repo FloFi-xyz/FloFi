@@ -69,8 +69,6 @@ export const portugueseApprovedUxPages: Readonly<Record<string, string>> = {
     'O fluxo salvo mudou depois que esta automação foi criada. A FloFi não propõe nada até você reassociá-la à versão atual.',
   'This action no longer reproduces with FloFi’s current engine. FloFi proposes nothing until you rebind it.':
     'Esta ação não se reproduz mais com o motor atual da FloFi. A FloFi não propõe nada até você reassociá-la.',
-  'Limits bound what FloFi proposes. They are not on-chain spending limits: every execution still needs your review and your wallet signature.':
-    'Os limites restringem o que a FloFi propõe. Não são limites de gasto on-chain: cada execução ainda precisa da sua revisão e da assinatura da sua carteira.',
   'In FloFi': 'Na FloFi', 'always on — proposals wait for you in this workspace.': 'sempre ativas — as propostas aguardam você nesta área.',
   'Send this message to the FloFi bot within 10 minutes:': 'Envie esta mensagem ao bot da FloFi nos próximos 10 minutos:',
   'A notification never authorizes anything. It only brings you back here, where your own wallet decides.':

@@ -116,6 +116,15 @@ describe('BUILD-AUTOMATION-001 Automations BFF on the remote runtime', () => {
   });
 });
 
+describe('BUILD-FLOFI-POSITION-GUARDIAN-001: a refused preparation keeps what can be picked', () => {
+  it('passes on what is missing and the choices of the API, and nothing else of its answer', async () => {
+    vi.mocked(historyPrincipals).mockResolvedValue([evm]);
+    const choices = [{ asset: 'base:0x1', market: null, label: { EN: 'USDC', PT: 'USDC' }, detail: null }], ask = (body: object) => automationOperation('guardianPrepare', [{}], evm, { env: REMOTE, transport: reply(body), account: async () => null });
+    expect(await ask({ ok: false, code: 'GUARDIAN_PREPARE_CHOOSE_ASSET', detail: { choices, owner: 'x' }, stack: 'internal' })).toEqual({ ok: false, code: 'GUARDIAN_PREPARE_CHOOSE_ASSET', detail: { choices } });
+    for (const detail of [undefined, null, 'text', { owner: 'x' }]) expect(await ask({ ok: false, code: 'POSITION_NOT_FOUND', detail })).toEqual({ ok: false, code: 'POSITION_NOT_FOUND' });
+  });
+});
+
 // BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): the verified FloFi account session travels server-to-server only with the operations that read or change
 // the Telegram link and, since BUILD-AUTOMATION-BITCOIN-SOLANA-001, with create, open and prepareWatch (a Bitcoin sale is bound to the account's
 // verified UniSat link; a Daily Watch action may use the account's wallet of the other namespace). Never with any other operation, never from

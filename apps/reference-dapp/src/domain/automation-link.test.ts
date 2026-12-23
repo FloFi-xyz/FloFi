@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AutomationInput } from '../automations/definition';
 import { automationHandoffPath, HANDOFF_MAX, isAutomationHandoff, readAutomationHandoff } from './automation-link';
+import { inTimeZone, OWN_CLOCK_ZONE } from './automation-zone';
 import { draftOf, type DraftNode } from './condition-draft';
 import { conditionSentence, readCondition, readyCondition, type ConditionContext } from './condition-authoring';
 
@@ -27,6 +28,25 @@ describe('a finished automation', () => {
     expect(open(automationHandoffPath({ input: dca })!)).toEqual({ input: dca, complete: true });
     const bitcoin = { ...dca, action: { kind: 'ROUTE', asset: 'BTC', side: 'BUY', network: 'base', amount: '20', quote: 'USDC', recipient: 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', slippageBps: 100 } } as unknown as AutomationInput;
     expect(automationHandoffPath({ input: bitcoin })).toBeNull();
+  });
+});
+describe('hours of whoever opens it', () => {
+  const daily = { version: 1, kind: 'DAILY_WATCH', name: 'BTC report', schedule: { frequency: 'DAILY', weekday: null, time: '09:00', timezone: 'UTC' }, watch: { assets: ['BTC'] }, expiresAt: null } as unknown as AutomationInput;
+  const eth = { ...draftOf(expressionOf('Notify me if ETH falls below $3,000')), value: '' } as DraftNode, unfinished = { name: 'Alert', timezone: 'UTC', checkEveryMinutes: 15, root: eth };
+  it('a chat that knows no time zone says so in its link, finished or not', () => {
+    const own = [automationHandoffPath({ input: inTimeZone(daily, OWN_CLOCK_ZONE) })!, automationHandoffPath({ ...unfinished, timezone: OWN_CLOCK_ZONE })!] as const;
+    expect(open(own[0])).toEqual({ input: daily, complete: true, deviceZone: true }); expect(open(own[1])).toEqual({ complete: false, ...unfinished, action: null, deviceZone: true }); expect(own.every(isAutomationHandoff)).toBe(true);
+    // UTC the person asked for is UTC wherever the link is opened.
+    for (const path of [automationHandoffPath({ input: daily })!, automationHandoffPath(unfinished)!]) expect(open(path)).not.toHaveProperty('deviceZone');
+  });
+  it('a zone the person named is theirs', () => {
+    const lisbon = { ...daily, schedule: { ...(daily as { schedule: object }).schedule, timezone: 'Europe/Lisbon' } } as unknown as AutomationInput;
+    expect(open(automationHandoffPath({ input: lisbon })!)).toEqual({ input: lisbon, complete: true });
+  });
+  it('a link says it one way only', () => {
+    for (const zone of ['UTC', 'America/Sao_Paulo', '', null, 1, true]) expect(readAutomationHandoff(encode({ v: 1, input: daily, zone })), String(zone)).toBeNull();
+    expect(readAutomationHandoff(encode({ v: 1, input: { ...daily, schedule: { frequency: 'DAILY', weekday: null, time: '09:00', timezone: 'Europe/Lisbon' } }, zone: 'DEVICE' }))).toBeNull(); expect(readAutomationHandoff(encode({ v: 1, input: daily, zone: 'DEVICE', more: 1 }))).toBeNull();
+    for (const value of [[], 'x', null]) expect(readAutomationHandoff(encode(value))).toBeNull();
   });
 });
 describe('what is the person’s own is left out', () => {
