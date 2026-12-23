@@ -29,7 +29,8 @@ let zones: ReadonlySet<string> | null = null;
 /** The IANA zone identifiers this runtime knows (plus `UTC`): anything else, an abbreviation or an offset string, is refused. */
 export function validTimeZone(value: unknown): value is string {
   if (typeof value !== 'string' || value.length < 1 || value.length > 64) return false;
-  zones ??= new Set([...Intl.supportedValuesOf('timeZone'), 'UTC']);
+  // The list names each zone once, and UTC under neither of its names.
+  zones ??= new Set([...Intl.supportedValuesOf('timeZone'), 'UTC', 'Etc/UTC']);
   if (!zones.has(value)) return false;
   try { new Intl.DateTimeFormat('en-US', { timeZone: value }); return true; } catch { return false; }
 }

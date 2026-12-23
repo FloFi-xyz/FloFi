@@ -29,6 +29,7 @@
       "apps/reference-dapp/src/mcp/*automation*",
       "apps/reference-dapp/src/domain/condition-*",
       "apps/reference-dapp/src/components/condition-*",
+      "apps/reference-dapp/src/components/zone-choice*",
       "apps/reference-dapp/src/state/*condition-*",
       "apps/reference-dapp/src/domain/guardian-*",
       "apps/reference-dapp/src/server/guardian-*",

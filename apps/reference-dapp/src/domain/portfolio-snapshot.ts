@@ -63,6 +63,8 @@ export type SnapshotRow = {
   /** LIQUIDITY only: the position's price range and the pool's price, in the direction a person reads them (`rangeState` is in the pool's own ticks). Absent: it was not read. */ readonly range?: PositionRange;
   /** LIQUIDITY only: both tokens the pool holds, uncollected fees included, at the prices of this snapshot. Null: an amount or a price of it was not read. Absent: not asked. */ readonly poolTvlUsd?: string | null;
   /** LIQUIDITY only: FloFi verified the pool of the position. Anyone can send a position in a pool they made. Absent: it did not. */ readonly poolVerified?: true;
+  /** A side of a position in a verified pool whose token has no price here: what it is worth at the pool's own price, and never more than the pool holds of the other token. It only tells what is
+   *  small from what is not: it is no price and is in no total, because anyone can move a pool. */ readonly poolValueUsd?: string;
   /** COLLECTABLE_FEE only: `units` is what the protocol last recorded and not what collecting would pay now, which is at least this. */ readonly recorded?: true;
   /** SUPPLIED only: false when this deposit backs no debt (its owner switched it off as collateral, or the product never is one), null when that was not read. Absent: it does. */ readonly collateral?: false | null;
 };

@@ -169,12 +169,13 @@ function guardianFull(language: Language, name: string, guardian: Guardian, targ
 /**
  * Two messages for one alert. The first is for any linked chat: the kind of Guardian, that its condition is met, the wallet, the time and what to do next. It says nothing that is
  * watched, nothing that was read and no number of the owner's, and it leaves out the Guardian's name too, which is free text and often says them. `full` says them all, for a chat
- * its owner lets read the portfolio: `channels/core/delivery.ts` asks whether it still may as it sends, and sends the first one otherwise. `cleared`: the alert is over.
+ * its owner lets read the portfolio: `channels/core/delivery.ts` asks whether it still may as it sends, and sends the first one otherwise. `cleared`: the alert is over, and `found` is what the
+ * check that ended it found.
  */
-export function guardianNotice(language: Language, rule: RuleRecord, occurrence: OccurrenceRecord, event?: 'cleared'): GuardianNotice {
+export function guardianNotice(language: Language, rule: RuleRecord, occurrence: OccurrenceRecord, event?: 'cleared', found: unknown = rule.lastObservation): GuardianNotice {
   const guardian = parseGuardian(storedGuardian(rule)), report = guardianReport(occurrence.observation), over = event === 'cleared';
-  // An alert that several loans shared can be over for the others: one that was liquidated since has an alert of its own, and is never said to be back to normal.
-  const lost = new Set(over ? guardianReport(rule.lastObservation)?.targets.flatMap(target => target.state === 'LIQUIDATED' ? [target.key] : []) : []), targets = (report?.targets ?? []).filter(target => !lost.has(target.key));
+  // Of the targets an alert shared, only the ones that check read and found clear are said to be over: another may have been liquidated, closed or left unread since.
+  const clear = new Set(over ? guardianReport(found)?.targets.flatMap(target => target.state === 'OPEN' && target.truth === 'FALSE' ? [target.key] : []) : []), targets = (report?.targets ?? []).filter(target => !over || clear.has(target.key));
   // Nothing is prepared for a position that was liquidated, so nothing is offered when the alert is about nothing else.
   const recipe = over || targets.length && targets.every(target => target.state === 'LIQUIDATED') ? null : guardian?.recipe ?? null, details = translate(language, 'Open FloFi to see the details.');
   const at = over ? occurrence.decidedAt ?? occurrence.updatedAt : report ? new Date(report.asOf) : occurrence.dueAt;

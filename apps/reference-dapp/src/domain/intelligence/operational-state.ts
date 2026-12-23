@@ -12,7 +12,7 @@
  *
  * The transcript is context for the model only; financial values come from this state and the user's validated words. The `contextCard` is
  * the sanitized part a model may read through a tool: step kinds, networks and FloFi's own step summaries, never node ids, chain ids, wallet
- * addresses or recipients. Of a workflow FloFi prepared from a Guardian or a position it says the steps and none of their figures (`privateSteps`). Pure.
+ * addresses or recipients. Of a workflow FloFi prepared from a Guardian or a position it says the steps and none of the figures that came with it (`privateAmounts`). Pure.
  */
 import type { CopilotConversation, CopilotEnvironment } from '../copilot-conversation';
 import { stepSummary } from '../copilot-answers';
@@ -24,6 +24,7 @@ import { officialCatalogLoaded } from '../asset-catalogs';
 import { validatedDraftFields } from '../copilot-draft';
 import { formatTokenAmount } from '../jupiter-authoring';
 import { copilotLendingOwner } from '../solana-lending-copilot';
+import { amountReadings, canonicalDecimal } from '../written-number';
 
 export const CONTEXT_CARD_VERSION = 1;
 export const CONTEXT_CARD_LIMITS = Object.freeze({ maxSteps: 8, maxSummaryLength: 160, maxFields: 24, maxValueLength: 60, maxBytes: 6_000 });
@@ -68,27 +69,38 @@ export const redactCard = (text: string): string => redactPositionIds(text.repla
 // ── BUILD-FLOFI-POSITION-GUARDIAN-001: a workflow FloFi prepared from a Guardian or a position ────────────────────────────────────────────
 /** Where a step keeps its amounts (`workflow-steps.ts` StepDetail). */
 const AMOUNTS: ReadonlySet<string> = new Set(['amount', 'amountA', 'amountB', 'maxUsdc', 'maxWeth', 'maxSol', 'maxDevUsdc', 'supply', 'borrow', 'total']);
-const amountsIn = (value: unknown): readonly string[] => !value || typeof value !== 'object' ? [] : Object.entries(value).flatMap(([key, item]) => typeof item === 'string' ? AMOUNTS.has(key) && item ? [item] : [] : amountsIn(item));
-const withoutAmounts = (value: unknown): unknown => Array.isArray(value) ? value.map(withoutAmounts) : !value || typeof value !== 'object' ? value
-  : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, typeof item === 'string' && AMOUNTS.has(key) ? '' : withoutAmounts(item)]));
-/** The amounts of a prepared workflow as this page first saw them. */
-export type PreparedAmounts = { readonly workflowId: string; readonly steps: ReadonlyMap<string, string> };
+const amountsIn = (value: unknown): readonly string[] => !value || typeof value !== 'object' ? [] : Object.entries(value).flatMap(([key, item]) => typeof item === 'string' ? AMOUNTS.has(key) && /\d/.test(item) ? [item] : [] : amountsIn(item));
+const amountsOf = ({ workflow, context }: Pick<CopilotEnvironment, 'workflow' | 'context'>): readonly string[] => [...new Set(workflowSteps(workflow, context).flatMap(step => amountsIn(step.detail)))];
+/** Whether an amount is one of these, however it is spelled. */
+const among = (amounts: readonly string[]) => { const known = new Set(amounts.map(canonicalDecimal)); return (written: string): boolean => amountReadings(written).some(value => known.has(value)); };
+/** The amounts of a prepared workflow as this page first saw them: what the person writes after that is theirs. */
+export type PreparedAmounts = { readonly workflowId: string; readonly amounts: readonly string[] };
 export function preparedAmounts(last: PreparedAmounts | null, { workflow, context }: Pick<CopilotEnvironment, 'workflow' | 'context'>): PreparedAmounts | null {
   if (!isPreparedWorkflow(workflow)) return null;
-  return last?.workflowId === workflow.workflowId ? last : workflow.nodes.length ? { workflowId: workflow.workflowId, steps: new Map(workflowSteps(workflow, context).map(step => [step.nodeId, amountsIn(step.detail).join()])) } : null;
+  return last?.workflowId === workflow.workflowId ? last : workflow.nodes.length ? { workflowId: workflow.workflowId, amounts: amountsOf({ workflow, context }) } : null;
 }
-/** The steps the person added or gave another amount since then: what they say is theirs. */
-export const ownAmounts = (seen: PreparedAmounts | null, { workflow, context }: Pick<CopilotEnvironment, 'workflow' | 'context'>): ReadonlySet<string> => new Set(seen?.workflowId !== workflow.workflowId ? []
-  : workflowSteps(workflow, context).filter(step => seen.steps.get(step.nodeId) !== amountsIn(step.detail).join()).map(step => step.nodeId));
-/** The steps whose figures no model is told. Every one of a prepared workflow, but for the ones known to be the person's own: after a reload that is not known, and none of them is. */
-export const privateSteps = (env: Pick<CopilotEnvironment, 'workflow' | 'context' | 'ownAmounts'>): readonly WorkflowStep[] => !isPreparedWorkflow(env.workflow) ? []
-  : workflowSteps(env.workflow, env.context).filter(step => step.kind !== 'TEMPLATE' && !env.ownAmounts?.has(step.nodeId));
-/** A sentence of FloFi's without the amounts of these steps. */
-export const withoutFigures = (text: string, steps: readonly WorkflowStep[]): string => [...new Set(steps.flatMap(step => amountsIn(step.detail)))].sort((a, b) => b.length - a.length)
-  .reduce((said, amount) => said.replace(new RegExp(`(?<![\\d.,])${amount.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\d]|[.,]\\d)`, 'g'), '…'), text);
+/**
+ * The amounts no model is told, wherever they stand: in the step they came in, in one the person adds with "the same amount", in a line FloFi wrote. After a reload which ones came with the workflow
+ * is not known, and every amount of it is one of them.
+ */
+export const privateAmounts = (env: Pick<CopilotEnvironment, 'workflow' | 'context' | 'preparedAmounts'>): readonly string[] => !isPreparedWorkflow(env.workflow) ? []
+  : env.preparedAmounts?.workflowId === env.workflow.workflowId ? env.preparedAmounts.amounts : amountsOf(env);
+/** Whether a command holds one of these amounts: a workflow that starts with it is as private as the one it was read in. */
+export const holdsAmount = (command: object, amounts: readonly string[]): boolean => amountsIn(command).some(among(amounts));
+/** A sentence of FloFi's without these amounts. The number of a step, a percentage and basis points are none. */
+export function withoutFigures(text: string, amounts: readonly string[]): string {
+  if (!amounts.length) return text;
+  const kept = among(amounts);
+  return text.replace(/(?<![\d.,\p{L}]|\b(?:step|passo|etapa) )\d+(?:[.,]\d+)*(?!\d|[.,]\d|\s?%|\s?bps\b)/giu, figure => kept(figure) ? '…' : figure);
+}
 const PRIVATE_FIGURE = 'shown only to the user';
-const privateSummary = (step: WorkflowStep): string => !amountsIn(step.detail).length ? stepSummary(step, 'EN')
-  : `${stepSummary({ ...step, detail: withoutAmounts(step.detail) as WorkflowStep['detail'] }, 'EN').replace(/ \((?:at most|expected) [^)]*\)/, '').replace(' ≤', '').replace(/ {2,}/g, ' ')} · amount ${PRIVATE_FIGURE}`;
+const withoutAmounts = (value: unknown, kept: (amount: string) => boolean): unknown => Array.isArray(value) ? value.map(item => withoutAmounts(item, kept)) : !value || typeof value !== 'object' ? value
+  : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, typeof item === 'string' && AMOUNTS.has(key) ? kept(item) ? '' : item : withoutAmounts(item, kept)]));
+function summaryFor(step: WorkflowStep, kept: (amount: string) => boolean): string {
+  if (!amountsIn(step.detail).some(kept)) return stepSummary(step, 'EN');
+  // Where an amount was, the summary has two spaces.
+  return `${stepSummary({ ...step, detail: withoutAmounts(step.detail, kept) as WorkflowStep['detail'] }, 'EN').replace(/ \((?:at most|expected) {2}[^)]*\)/, '').replace(/ ≤(?= {2})/, '').replace(/ {2,}/g, ' ')} · amount ${PRIVATE_FIGURE}`;
+}
 
 const OPERATION: Readonly<Record<string, string>> = { SWAP: 'swap', BRIDGE: 'bridge', SUPPLY: 'supply', BORROW: 'borrow', REPAY: 'repay', WITHDRAW: 'withdraw',
   LIQUIDITY: 'add_liquidity', TRANSFER: 'transfer' };
@@ -97,7 +109,9 @@ const NETWORK_FIELDS: Readonly<Record<string, string>> = { asset: 'network', inp
 
 /** The operational state of `conversation` against `env`, now. */
 export function operationalState(conversation: CopilotConversation, env: CopilotEnvironment): OperationalState {
-  const draft = conversation.draft, intent = draft?.intent ?? null, text = conversation.segment.join('\n'), kept = privateSteps(env), withheld = kept.length > 0;
+  const draft = conversation.draft, intent = draft?.intent ?? null, text = conversation.segment.join('\n'), amounts = privateAmounts(env), kept = among(amounts), all = workflowSteps(env.workflow, env.context).filter(step => step.kind !== 'TEMPLATE');
+  // One amount that is kept keeps the figures of the whole simulation: a cost or FloFi's fee tells the amount it was taken from. So does a step that states none, for the simulation says what it pays.
+  const withheld = isPreparedWorkflow(env.workflow) && all.some(step => { const said = amountsIn(step.detail); return !said.length || said.some(kept); });
   const actions = intent?.kind === 'ACTION' ? [intent.action] : intent?.kind === 'COMPOSITION' ? intent.actions : [];
   const validated = intent ? validatedDraftFields(intent, text) : [];
   const corrected = new Set(conversation.ledger?.corrected ?? []), carried = new Set(draft?.extras?.carried ?? []);
@@ -110,22 +124,21 @@ export function operationalState(conversation: CopilotConversation, env: Copilot
     const network = (action as Record<string, unknown>)[action.type === 'BRIDGE' ? (field === 'outputAsset' ? 'destinationNetwork' : 'sourceNetwork') : NETWORK_FIELDS[field] ?? 'network'];
     const chain = typeof network === 'string' ? networkIdentity(network)?.chain ?? null : null;
     const verification = !ASSET_FIELDS.has(field) ? 'NOT_APPLICABLE' : evidence?.identity ? 'VERIFIED' : chain && !officialCatalogLoaded(chain) ? 'AWAITING_VERIFICATION' : 'NOT_APPLICABLE';
-    // An amount FloFi carried over from a step it prepared is that step's figure still.
-    fields.push({ step, field, value: withheld && status === 'CARRIED' && /amount/i.test(field) ? null : value.slice(0, CONTEXT_CARD_LIMITS.maxValueLength), status, verification });
+    // An amount FloFi carried over from a step it prepared is that step's figure still, and so is one the person chose by its button. What they wrote themselves the model reads in their message.
+    fields.push({ step, field, value: /amount/i.test(field) && kept(value) ? null : value.slice(0, CONTEXT_CARD_LIMITS.maxValueLength), status, verification });
   }
   const missing = draft?.expected?.filter(field => field !== 'target') ?? [];
   for (const field of missing) if (!fields.some(item => item.field === field)) fields.push({ step: 0, field, value: null, status: 'MISSING', verification: 'NOT_APPLICABLE' });
   const asked = Object.fromEntries((conversation.ledger?.asked ?? []).map(item => [item.field, item.count]));
-  const steps = workflowSteps(env.workflow, env.context).filter(step => step.kind !== 'TEMPLATE').slice(0, CONTEXT_CARD_LIMITS.maxSteps).map(step => {
+  const steps = all.slice(0, CONTEXT_CARD_LIMITS.maxSteps).map(step => {
     const node = env.workflow.nodes.find(item => item.nodeId === step.nodeId);
-    return { index: step.index, kind: step.kind, network: node ? networkIdentity(node.chainId)?.name ?? null : null, summary: redactCard(kept.some(item => item.nodeId === step.nodeId) ? privateSummary(step) : stepSummary(step, 'EN')) };
+    return { index: step.index, kind: step.kind, network: node ? networkIdentity(node.chainId)?.name ?? null : null, summary: redactCard(summaryFor(step, kept)) };
   });
   const pending = env.pending ? conversation.referents.find(referent => referent.command === env.pending!.command) : undefined;
   const evmNetwork = env.walletChainId ? networkIdentity(env.walletChainId)?.name ?? null : null;
   const details = env.facts?.simulation?.details, bounded = (value: string) => redactCard(value).slice(0, CONTEXT_CARD_LIMITS.maxValueLength);
   const simulation: OperationalSimulation | null = details ? { status: details.status, revision: details.revision,
     expiresAt: details.status === 'CURRENT' && details.expiresAt !== null ? new Date(details.expiresAt).toISOString() : null,
-    // The figures of a simulation are of the whole workflow (a cost or FloFi's fee tells the amount it was taken from), so one step that is kept keeps them all.
     steps: details.steps.slice(0, CONTEXT_CARD_LIMITS.maxSteps).map(step => withheld ? { step: step.number, action: bounded(step.action), input: PRIVATE_FIGURE, output: null, minimum: null } : ({ step: step.number, action: bounded(step.action), input: bounded(step.input),
       output: step.output === null ? null : bounded(step.output), minimum: step.minimum === null ? null : bounded(step.minimum) })),
     costs: withheld ? [] : details.costs.slice(0, CONTEXT_CARD_LIMITS.maxSteps).map(line => ({ label: bounded(line.label), value: bounded(line.value) })),
@@ -136,7 +149,7 @@ export function operationalState(conversation: CopilotConversation, env: Copilot
     request: { open: Boolean(draft) || conversation.segment.length > 0, kind: intent?.kind ?? null,
       operations: [...new Set(actions.map(action => OPERATION[action.type] ?? action.type.toLowerCase()))], fields, missing,
       asked, repeatedQuestions: conversation.ledger?.repeats ?? 0, clarifications: conversation.clarifications },
-    pending: env.pending ? { summary: redactCard(withoutFigures(pending?.sentence ?? env.pending.command.type, kept)) } : null,
+    pending: env.pending ? { summary: redactCard(withoutFigures(pending?.sentence ?? env.pending.command.type, amounts)) } : null,
     steps, wallet: { evm: { connected: Boolean(env.wallet), network: env.wallet ? evmNetwork : null },
       solana: { connected: Boolean(env.verified?.solanaOwner), ...lendingCard(env) } },
     proposalsShown: conversation.referents.length, ...simulation ? { simulation } : {} };

@@ -3,7 +3,7 @@
  * BUILD-FLOFI-POSITION-GUARDIAN-001: what one check of a Stablecoin, Yield or Idle balance Guardian reads, through the read sources every rule shares. No network and no database:
  * every price, rate, market and wallet below is invented; the shapes and the addresses are the real contracts.
  */
-import { JUPITER_LEND_MAINNET } from '@defi-workflow-engine/action-registry';
+import { AAVE_V3_MARKETS, JUPITER_LEND_MAINNET } from '@defi-workflow-engine/action-registry';
 import { describe, expect, it } from 'vitest';
 import type { PortfolioSnapshot, PortfolioSnapshotResult, SnapshotNetworkCoverage, SnapshotProtocolCoverage, SnapshotRow } from '../domain/portfolio-snapshot.ts';
 import { aaveYieldId, solanaLendingYieldId, type YieldMarket, type YieldMarketsResult, type YieldReadPort, type YieldSourceStatus } from '../domain/yield-market.ts';
@@ -419,14 +419,43 @@ describe('balances that are free', () => {
 });
 
 describe('market prices', () => {
-  it('are asked for only to compare dollars: a peg and a balance in units need none, and lose nothing without them', async () => {
+  it('are asked for where a figure in dollars decides: always for free balances, whose floor is a dollar, and for a coin only when dollars are compared', async () => {
     const none: Commitments = { ok: true, byAsset: new Map() }, rows = [row(GHO, '40', null, { unpriced: 'PRICES_UNAVAILABLE' }), row(USDC, '900', '900.00')], quotes = tokens({ [GHO]: { usd: '0.97', reserve: 5_000_000 } }), chainlink = feeds({ USDC: '1' });
     const asked = async (of: Guardian) => { const seen = await look(of, { wallet: snapshot(rows), price: chainlink.source, market: quotes.source, port: yields([market(AAVE)]).port, commitments: none }); return { parts: (seen.asked as [unknown, { parts?: string }][]).map(([, ask]) => ask.parts ?? 'ALL'), observed: seen.observed }; };
     const pegs = await asked(guardian('STABLECOIN', [is('c1', 'PEG_DEVIATION', 'GT', '0.5')])), free = await asked(guardian('IDLE', [is('c1', 'AVAILABLE_BALANCE', 'GT', '1')], wallet({ assets: [GHO] })));
-    expect([pegs.parts, free.parts]).toEqual([['UNPRICED'], ['UNPRICED']]);
+    expect([pegs.parts, free.parts]).toEqual([['UNPRICED'], ['ALL']]);
     expect([read(pegs.observed, GHO), read(pegs.observed, USDC), read(free.observed, GHO)]).toEqual(['3', '0', '40']);
     expect((await asked(guardian('STABLECOIN', [is('c1', 'PEG_DEVIATION', 'GT', '0.5'), is('c2', 'EXPOSURE_USD', 'GT', '5')]))).parts).toEqual(['ALL']);
-    expect((await asked(guardian('IDLE', [is('c1', 'AVAILABLE_USD', 'GT', '500')]))).parts).toEqual(['ALL']);
+    for (const leaf of [is('c1', 'AVAILABLE_USD', 'GT', '500'), is('c1', 'AVAILABLE_BALANCE', 'GT', '1'), is('c1', 'BEST_APY', 'GT', '3', { market: here })]) expect((await asked(guardian('IDLE', [leaf]))).parts, leaf.metric).toEqual(['ALL']);
+  });
+  it('keep thirty cents out of a Guardian that compares no dollars, whatever another rule read just before', async () => {
+    const rate = guardian('IDLE', [is('c1', 'BEST_APY', 'GT', '3', { market: here })]), port = yields([market(aaveYieldId('base', YIELD_TOKENS.baseWeth))]).port, price = feeds({}).source;
+    // A wallet as each read of it says: without the market, nobody knows what the dust is worth.
+    const portfolio: PortfolioReader = async (_owner, ask) => ({ ok: true, snapshot: snapshot([row(WETH, '0.0001', ask?.parts === 'UNPRICED' ? null : '0.30')]) }), deps = { price, tokens: null };
+    for (const before of [null, 'ALL'] as const) {
+      const sources = createReadSources({ ...deps, yields: port, portfolio });
+      if (before) await sources.snapshot(EVM, NOW, before);
+      expect(keys(await assetGuardian({ owner: EVM, guardian: rate, now: NOW }, sources, deps)), String(before)).toEqual([]);
+    }
+  });
+});
+
+describe('a free place', () => {
+  const worth = (observed: GuardianObserved) => Object.fromEntries(observed.targets.map(item => [item.subject.asset, item.worth ?? null]));
+  it('goes to the largest of every type, so each target says what it is worth when that is known', async () => {
+    const supplied = (key: string, whole: string, usd: string | null) => row(key, whole, usd, { kind: 'SUPPLIED', protocol: 'Aave V3', positionId: `${key.split(':')[0]}:Aave V3` }), port = yields([market(AAVE)]).port;
+    const held = [row(USDC, '900', '899.10'), row(WETH, '1.5', '4500.00'), row(DAI, '100', null)], deposits = [supplied(USDC, '1000', '1000.00'), supplied(DAI, '500', null)];
+    expect(worth((await look(guardian('IDLE', [is('c1', 'BEST_APY', 'GT', '3', { market: here })]), { wallet: snapshot(held), port })).observed)).toEqual({ [USDC]: '899.1', [WETH]: '4500', [DAI]: null });
+    expect(worth((await look(guardian('YIELD', [is('c1', 'MARKET_APY', 'LT', '3')]), { wallet: snapshot(deposits), port })).observed)).toEqual({ [USDC]: '1000', [DAI]: null });
+    // A coin is worth all the wallet has in it.
+    expect(worth((await look(guardian('STABLECOIN', [is('c1', 'EXPOSURE_USD', 'GT', '100')]), { wallet: snapshot([...held, ...deposits]) })).observed)).toEqual({ [USDC]: '1899.1', [DAI]: null });
+  });
+  it('is the largest balance\'s when a wallet has more assets than a Guardian follows', async () => {
+    const assets = [...new Set(AAVE_V3_MARKETS.find(item => item.chain === 'eip155:1')!.reserves.map(reserve => `ethereum:${reserve.asset.toLowerCase()}`))].filter(key => suppliableMarkets({ network: 'ethereum', address: key.split(':')[1]! }, []).length).sort().slice(0, 12), last = assets.at(-1)!;
+    expect(assets).toHaveLength(12);
+    const of = guardian('IDLE', [is('c1', 'BEST_APY', 'GT', '3', { market: here })]), { observed } = await look(of, { wallet: snapshot(assets.map(key => row(key, '10', key === last ? '90000.00' : '10.00'))), port: yields([]).port });
+    const { report } = stepGuardian(of, observed, INITIAL_TRIGGER_STATE, { version: 1, now: NOW, timezone: 'UTC' })!;
+    expect([report.targets.length, report.untracked, report.targets.some(item => item.asset === last)]).toEqual([10, 2, true]);
   });
 });
 

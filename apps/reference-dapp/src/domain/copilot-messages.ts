@@ -413,6 +413,7 @@ const EN = {
   walletChanged: 'Your wallet or its network changed while Flofi Copilot was interpreting, so nothing was proposed. Send your message again.',
   draftStale: 'The workflow, proposal or wallet changed after Flofi asked. Send your request again.',
   tooManyClarifications: 'Flofi still cannot prepare this request. Describe the whole action in one message, for example “swap 2 USDC to WETH on Base Sepolia”.',
+  tooManyAutomationQuestions: 'Flofi still cannot prepare this automation. Describe all of it in one message, for example “buy 10 USDC of ETH on Base every day at 9:00”.',
   secret: 'Never share a private key or seed phrase. Flofi never needs one, and this message was not sent anywhere.',
   // Context-aware Solana Devnet liquidity (PR B): aliases, "these/same/remaining tokens", percentage ranges, yes/no and position management.
   devUsdcNetworkNote: 'devUSDC exists only on Solana Devnet (test tokens), so Flofi used Solana Devnet.',
@@ -698,6 +699,7 @@ const PT: CopilotCopy = {
   walletChanged: 'Sua carteira ou a rede dela mudou enquanto o Flofi Copilot interpretava, então nada foi proposto. Envie sua mensagem de novo.',
   draftStale: 'O fluxo, a proposta ou a carteira mudou depois da pergunta do Flofi. Envie seu pedido de novo.',
   tooManyClarifications: 'O Flofi ainda não consegue preparar este pedido. Descreva a ação completa em uma mensagem, por exemplo “troca 2 USDC por WETH na Base Sepolia”.',
+  tooManyAutomationQuestions: 'O Flofi ainda não consegue preparar esta automação. Descreva tudo em uma mensagem, por exemplo “compre 10 USDC de ETH na Base todo dia às 9h”.',
   secret: 'Nunca compartilhe uma chave privada ou frase-semente. O Flofi nunca precisa disso, e esta mensagem não foi enviada para lugar nenhum.',
   devUsdcNetworkNote: 'devUSDC só existe na Solana Devnet (tokens de teste), então o Flofi usou a Solana Devnet.',
   yesWhich: 'Qual delas? Escolha uma das opções.',

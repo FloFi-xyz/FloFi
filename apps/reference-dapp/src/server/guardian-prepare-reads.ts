@@ -31,6 +31,7 @@ import { catalogNetworkOfChain } from './catalog-networks.ts';
 import { forgetWalletPositions, readWalletPositions, solanaPositionSource } from './defi-positions.ts';
 import { POSITION_EVM_METHODS } from './defi-positions-evm.ts';
 import type { RunHistory, SalesQuery, SentRuns } from './guardian-prepare-runs.ts';
+import type { Sale } from './position-exit-receipt.ts';
 import type { Rpc } from './public-testnet-service.ts';
 import { createSolanaRpc } from './solana-rpc.ts';
 import { forgetSolanaLendingReads, solanaLendingMarketsRead } from './solana-lending-reads.ts';
@@ -201,7 +202,7 @@ export function prepareReads(owner: PositionWallet, now: Date, env: Env, seams: 
       }) };
     }, 'GUARDIAN_PREPARE_RUNS_UNREADABLE'),
     /** Whether a swap that has no run of a flow sold one of these coins, or may still. */
-    soldInRuns: (sale: Omit<SalesQuery, 'owner'>): Promise<boolean> =>
+    soldInRuns: (sale: Omit<SalesQuery, 'owner'>): Promise<Sale> =>
       closed(async () => seams.soldInRuns ? seams.soldInRuns({ ...sale, owner }, now, prepareCatalogs) : refuse('GUARDIAN_PREPARE_RUNS_UNREADABLE'), 'GUARDIAN_PREPARE_RUNS_UNREADABLE'),
   });
 }

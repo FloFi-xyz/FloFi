@@ -7,9 +7,12 @@ import { OWNER_A, OWNER_B } from './automation.test-harness.ts';
 import { createConditionObserver, createReadSources, MAX_AGE_MS, MEMO_MS, type ConditionObserverDeps, type PortfolioReader } from './condition-observer.ts';
 import { evaluateExpression, type Reading } from './expression.ts';
 import { balance } from './expression.test-harness.ts';
-import { targetKey, type Guardian, type GuardianExpression, type GuardianMetric, type GuardianObserved, type GuardianPredicate, type GuardianType } from './guardian.ts';
+import { targetKey, targetMark, type Guardian, type GuardianExpression, type GuardianMetric, type GuardianObserved, type GuardianPredicate, type GuardianType } from './guardian.ts';
+import { followedMarks, stepGuardian } from './guardian-evaluator.ts';
 import { createGuardianObserver, rangeDistance } from './guardian-observer.ts';
+import type { TokenPriceSource } from './market-source.ts';
 import { OFF_SOURCE, type PriceSource } from './price-source.ts';
+import { INITIAL_TRIGGER_STATE, marketTokenKey } from './trigger.ts';
 
 const NOW = new Date('2026-10-08T10:00:00.000Z'), later = (ms: number) => new Date(NOW.getTime() + ms), ago = (ms: number) => new Date(NOW.getTime() - ms).toISOString(), SCANNED = ago(20_000);
 const USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', WETH = '0x4200000000000000000000000000000000000006', SOLANA = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
@@ -43,7 +46,7 @@ const said = (reading: Reading | undefined) => !reading ? 'MISSING' : reading.ok
 /** Each target by its position id with what was read of it, in the order of the comparisons. */
 const told = (seen: GuardianObserved) => Object.fromEntries(seen.targets.map(target => [target.subject.positionId, [...target.readings.values()].map(said)]));
 /** The ones a Guardian that follows nothing yet would take on. */
-const taken = (seen: GuardianObserved) => seen.targets.filter(target => !target.aside);
+const taken = (seen: GuardianObserved) => seen.targets.filter(target => !target.aside && !target.unvalued);
 afterEach(() => { vi.useRealTimers(); });
 
 const AAVE = 'eip155:8453:Aave V3', ARBITRUM = 'eip155:42161:Aave V3', KAMINO = `${SOLANA}:kamino-lend:KAMINO_OBLIGATION:Ob1`, VAULT = `${SOLANA}:jupiter-lend:JUPITER_VAULT:Va1`;
@@ -128,6 +131,14 @@ describe('loans', () => {
     // Over the whole wallet it is no loan to take on any more, and one that is followed reads that it is safe: its alert ends as a recovery and not as a position that is gone.
     expect(await see(free, guardian('LENDING', WALLET, is('HEALTH_FACTOR', 'LT', '1.5')))).toMatchObject({ scan: 'COMPLETE', code: null, targets: [{ aside: true, state: 'OPEN' }] });
   });
+  it('is worth what it owes, and a deposit without a debt what is in it: a free place goes to the largest', async () => {
+    const at = { network: 'arbitrum-one', positionId: ARBITRUM }, worth = async (rows: readonly SnapshotRow[], scans = evmScans, more: Partial<PortfolioSnapshot> = {}) => Object.fromEntries((await see(snapshotOf(rows, scans, more), guardian('LENDING', WALLET, is('SUPPLY_APY')))).targets.map(target => [target.subject.positionId, target.worth ?? null]));
+    expect(await worth([...loan, row({ ...at, valueUsd: '900.00' })])).toEqual({ [AAVE]: '1500.5', [ARBITRUM]: '900' });
+    // A debt without a price, one that only its risk proves, and an account that was not read whole.
+    expect(await worth([...loan, row({ kind: 'DEBT', valueUsd: null, unpriced: 'NO_PRICE' })])).toEqual({ [AAVE]: null });
+    expect(await worth(loan.slice(0, 1), evmScans, { risk: [loanRisk] })).toEqual({ [AAVE]: null });
+    expect(await worth(loan, [scan('Aave V3', 'base', { status: 'PARTIAL', debtUnknown: true })])).toEqual({ [AAVE]: null });
+  });
   it('a deposit that backs no debt is not collateral, and one nobody could tell leaves the sum unknown', async () => {
     const backing = async (...rows: SnapshotRow[]) => told(await see(snapshotOf(rows, evmScans, { risk: [loanRisk] }), guardian('LENDING', WALLET, is('COLLATERAL_USD'))))[AAVE];
     expect(await backing(row({ valueUsd: '3000.00' }), row({ ...eth, valueUsd: '500.00', collateral: false }))).toEqual(['3000']);
@@ -183,18 +194,70 @@ describe('what a scan proves', () => {
     expect(await ask({ status: 'PARTIAL' })).toMatchObject({ scan: 'PARTIAL', targets: [{ readings: new Map([['DEBT_USD', expect.objectContaining({ value: '40' })]]) }] });
     expect(await ask({ status: 'PARTIAL', accounted: true })).toMatchObject({ scan: 'COMPLETE', code: null });
   });
-  it('a pool position anyone could have sent is set aside: dust, or tokens nobody verified; one whose value is not known is not small', async () => {
+  it('a pool position anyone could have sent is set aside: dust, or tokens nobody verified; one nobody can say is worth a dollar is only counted', async () => {
     const pool = (id: string, one: Row, two: Row = one, fee: Row | null = null) => [one, two].map((side, i) => row({ ...i ? {} : eth, protocol: 'Uniswap V3', positionId: id, kind: 'LIQUIDITY', rangeState: 'IN_RANGE', ...side }))
       .concat(fee ? [row({ protocol: 'Uniswap V3', positionId: id, kind: 'COLLECTABLE_FEE', ...fee })] : []);
-    const rows = [...pool('big', { valueUsd: '900.10' }), ...pool('unknown', { valueUsd: '0.10' }, { valueUsd: null, unpriced: 'PRICES_UNAVAILABLE' }), ...pool('dust', { valueUsd: '0.49' }), ...pool('dollar', { valueUsd: '1.00' }, { units: '0', valueUsd: null, unpriced: 'NO_PRICE' }),
+    const none = { valueUsd: null, unpriced: 'PRICES_UNAVAILABLE' } as const, inPool = (poolValueUsd: string): Row => ({ ...none, poolVerified: true, poolValueUsd });
+    const rows = [...pool('big', { valueUsd: '900.10' }), ...pool('unknown', { valueUsd: '0.10' }, none), ...pool('blank', none), ...pool('half known', { valueUsd: '900.10' }, none), ...pool('in its pool', { units: '0', valueUsd: '0.00', poolVerified: true }, inPool('2500.00')),
+      ...pool('dust in its pool', { units: '0', valueUsd: '0.00', poolVerified: true }, inPool('0.02')), ...pool('dust', { valueUsd: '0.49' }), ...pool('dollar', { valueUsd: '1.00' }, { units: '0', valueUsd: null, unpriced: 'NO_PRICE' }),
       ...pool('strange', { valueUsd: '5000.00', catalog: false }), ...pool('half', { valueUsd: '5000.00' }, { valueUsd: '5000.00', catalog: false }), ...pool('verified', { valueUsd: '7.00', catalog: false, poolVerified: true })];
-    const places = async (type: GuardianType, scope: Guardian['scope'], leaf: GuardianPredicate, of = rows) => Object.fromEntries((await see(snapshotOf(of, evmScans), guardian(type, scope, leaf))).targets.map(target => [target.subject.positionId, [target.worth ?? null, target.aside ?? false]]));
-    expect(await places('LIQUIDITY', WALLET, is('IN_RANGE', 'LT'))).toEqual({ big: ['1800.2', false], unknown: [null, false], dust: ['0.98', true], dollar: ['1', false], strange: ['10000', true], half: ['10000', true], verified: ['14', false] });
+    const places = async (type: GuardianType, scope: Guardian['scope'], leaf: GuardianPredicate, of = rows) => Object.fromEntries((await see(snapshotOf(of, evmScans), guardian(type, scope, leaf))).targets.map(target => [target.subject.positionId, [target.worth ?? null, target.aside ? 'ASIDE' : target.unvalued ? 'COUNTED' : 'TAKEN']]));
+    expect(await places('LIQUIDITY', WALLET, is('IN_RANGE', 'LT'))).toEqual({ big: ['1800.2', 'TAKEN'], unknown: [null, 'COUNTED'], blank: [null, 'COUNTED'], 'half known': ['900.1', 'TAKEN'], 'in its pool': ['2500', 'TAKEN'], 'dust in its pool': ['0.02', 'ASIDE'], dust: ['0.98', 'ASIDE'], dollar: ['1', 'TAKEN'],
+      strange: ['10000', 'ASIDE'], half: ['10000', 'ASIDE'], verified: ['14', 'TAKEN'] });
     // The one position its owner named is followed whatever it is worth, and whatever it holds.
-    for (const id of ['dust', 'strange']) expect(await places('LIQUIDITY', position('base', 'Uniswap V3', id), is('IN_RANGE', 'LT'))).toEqual({ [id]: [null, false] });
+    for (const id of ['dust', 'strange', 'unknown']) expect(await places('LIQUIDITY', position('base', 'Uniswap V3', id), is('IN_RANGE', 'LT'))).toEqual({ [id]: [null, 'TAKEN'] });
     // Fees count for a Guardian of fees: they wait in a position whose liquidity is gone.
     const empty = { units: '0', valueUsd: '0.00' }, fees = [...pool('left', empty, empty, { valueUsd: '30.00' }), ...pool('cents', empty, empty, { valueUsd: '0.30' })];
-    expect(await places('REWARDS', WALLET, is('FEES_USD'), fees)).toEqual({ left: ['30', false], cents: ['0.3', true] });
+    expect(await places('REWARDS', WALLET, is('FEES_USD'), fees)).toEqual({ left: ['30', 'TAKEN'], cents: ['0.3', 'ASIDE'] });
+  });
+  it('a pool of two tokens without a feed asks the market what it is worth, only until it is followed', async () => {
+    const CB = `0x${'c'.repeat(40)}`, WB = `0x${'d'.repeat(40)}`, none = { valueUsd: null, unpriced: 'PRICES_UNAVAILABLE' } as const, asked: string[][] = [];
+    const pool = (id: string, ...units: readonly [string, string]) => units.map((value, i) => row({ symbol: i ? 'WBTC' : 'cbBTC', address: i ? WB : CB, protocol: 'Uniswap V3', positionId: id, kind: 'LIQUIDITY', rangeState: 'IN_RANGE', units: value, ...none }));
+    const market = (usd: string | null): TokenPriceSource => ({ id: 'fixture', maxAgeMs: 900_000, observe: async tokens => { asked.push(tokens.map(token => token.mint)); return new Map(tokens.map(token => [marketTokenKey(token), usd === null ? { ok: false, code: 'PRICE_SOURCE_RATE_LIMITED' }
+      : { ok: true, observation: { asset: 'TOKEN', token, priceUsd: usd, observedAt: NOW.toISOString(), receivedAt: NOW.toISOString(), source: 'FIXTURE', evidence: 'MOCKED', provenance: { provider: 'coingecko', api: 'onchain', network: token.network, mint: token.mint, lastTradeAt: null } } }] as const)); } });
+    const watched = guardian('LIQUIDITY', WALLET, is('IN_RANGE', 'LT')), rows = [...pool('real', '20000', '10000'), ...pool('dust', '3', '2')];
+    const places = async (usd: string | null, more: { readonly known?: ReadonlySet<string> } = {}, of: Guardian = watched) => Object.fromEntries((await observerOf({ portfolio: reads(snapshotOf(rows, evmScans)), tokens: market(usd) }).guardians.observe({ owner: OWNER_A, guardian: of, now: NOW, ...more }))
+      .targets.map(target => [target.subject.positionId, [target.worth ?? null, target.aside ? 'ASIDE' : target.unvalued ? 'COUNTED' : 'TAKEN']]));
+    // Six decimals here: 0.02 and 0.01 of a coin at 100,000 dollars. One request for both tokens of both positions.
+    expect(await places('100000')).toEqual({ real: ['3000', 'TAKEN'], dust: ['0.5', 'ASIDE'] }); expect(asked).toEqual([[CB, WB]]);
+    // The market did not answer: nobody knows, so it is counted and asked again at the next check.
+    expect(await places(null)).toEqual({ real: [null, 'COUNTED'], dust: [null, 'COUNTED'] }); expect(asked).toHaveLength(2);
+    // The one it follows asks nothing more, and neither does a Guardian of one position.
+    const marks = (...ids: readonly string[]) => new Set(ids.map(positionId => targetMark(targetKey({ network: 'base', protocol: 'Uniswap V3', positionId, asset: null }))));
+    expect(await places('100000', { known: marks('real', 'dust') })).toEqual({ real: [null, 'COUNTED'], dust: [null, 'COUNTED'] }); await places('100000', {}, guardian('LIQUIDITY', position('base', 'Uniswap V3', 'real'), is('IN_RANGE', 'LT'))); expect(asked).toHaveLength(2);
+    // Two checks of the whole rule: taken on by what the market said, kept when it says nothing.
+    let state = INITIAL_TRIGGER_STATE; const check = async (usd: string | null) => { const known = followedMarks(watched, state), seen = await observerOf({ portfolio: reads(snapshotOf(rows, evmScans)), tokens: market(usd) }).guardians.observe({ owner: OWNER_A, guardian: watched, now: NOW, known });
+      const step = stepGuardian(watched, seen, state, { version: 1, now: NOW, timezone: 'UTC' })!; state = step.state; return [step.report.targets.map(target => target.positionId), step.report.untracked]; };
+    expect(await check('100000')).toEqual([['real'], 0]); expect([...followedMarks(watched, state)]).toEqual([...marks('real')]); expect(await check(null)).toEqual([['real'], 1]);
+    for (const broken of [null, { guard: 'x' }, { ...state, guard: { v: 1, t: { nothex: [] } } }]) expect(followedMarks(watched, broken).size).toBe(0);
+  });
+  it('a value only its own pool gives a position never comes before one that a feed or the market values, and the market is asked about it', async () => {
+    const CB = `0x${'c'.repeat(40)}`, watched = guardian('LIQUIDITY', WALLET, is('IN_RANGE', 'LT')), asked: string[][] = [];
+    const market = (usd: string | null): TokenPriceSource => ({ id: 'fixture', maxAgeMs: 900_000, observe: async tokens => { asked.push(tokens.map(token => token.mint)); return new Map(tokens.map(token => [marketTokenKey(token), usd === null ? { ok: false, code: 'PRICE_SOURCE_RATE_LIMITED' }
+      : { ok: true, observation: { asset: 'TOKEN', token, priceUsd: usd, observedAt: NOW.toISOString(), receivedAt: NOW.toISOString(), source: 'FIXTURE', evidence: 'MOCKED', provenance: { provider: 'coingecko', api: 'onchain', network: token.network, mint: token.mint, lastTradeAt: null } } }] as const)); } });
+    const of = (id: string, one: Row, two: Row) => [one, two].map((side, i) => row({ ...i ? { symbol: 'cbBTC', address: CB } : eth, protocol: 'Uniswap V3', positionId: id, kind: 'LIQUIDITY', rangeState: 'IN_RANGE', poolVerified: true, ...side })), nothing = { units: '0', valueUsd: '0.00' };
+    // Anyone can open the pool of two listed tokens at a price nobody would pay: thirty cents of cbBTC are "worth" all the ether in it.
+    const sent = Array.from({ length: 12 }, (_, i) => of(`sent${i}`, nothing, { units: '3', valueUsd: null, unpriced: 'PRICES_UNAVAILABLE', poolValueUsd: '120.00' })).flat(), owned = [['small', '50.00'], ['middle', '90.00'], ['large', '5000.00']].flatMap(([id, valueUsd]) => of(id!, { valueUsd: valueUsd! }, nothing));
+    const taken = async (usd: string | null, rows = [...sent, ...owned]) => { const seen = await observerOf({ portfolio: reads(snapshotOf(rows, evmScans)), tokens: market(usd) }).guardians.observe({ owner: OWNER_A, guardian: watched, now: NOW });
+      const step = stepGuardian(watched, seen, INITIAL_TRIGGER_STATE, { version: 1, now: NOW, timezone: 'UTC' })!; return [step.report.targets.map(target => target.positionId).sort(), step.report.untracked]; };
+    // The market says that they are dust: none of them is taken on.
+    expect(await taken('100000')).toEqual([['large', 'middle', 'small'], 0]); expect(asked).toEqual([[CB]]);
+    // It says nothing: the owner's own three come first, whatever the others claim.
+    const [followed, left] = await taken(null) as [string[], number]; expect(followed).toEqual(expect.arrayContaining(['large', 'middle', 'small'])); expect(followed).toHaveLength(10); expect(left).toBe(5);
+    // One of the owner's that only its pool values is followed too, behind them, by what its pool says.
+    const own = of('in its pool', nothing, { units: '9000', valueUsd: null, unpriced: 'PRICES_UNAVAILABLE', poolValueUsd: '9000.00' }); expect((await taken(null, [...sent, ...owned, ...own]))[0]).toContain('in its pool');
+  });
+  it('strangers\' positions without a known value alert nobody and leave the places to the ones their owner opens', async () => {
+    const watched = guardian('LIQUIDITY', WALLET, is('IN_RANGE', 'LT')), of = (id: string, ...sides: [Row, Row]) => sides.map((side, i) => row({ ...i ? { symbol: 'cbBTC', address: `0x${'c'.repeat(40)}` } : eth, protocol: 'Uniswap V3', positionId: id, kind: 'LIQUIDITY', rangeState: 'IN_RANGE', ...side }));
+    const real = ['a', 'b', 'c'].flatMap(id => of(id, { valueUsd: '500.00' }, { valueUsd: null, unpriced: 'PRICES_UNAVAILABLE' })), later = of('later', { valueUsd: '3000.00' }, { units: '0', valueUsd: '0.00' });
+    const sent = Array.from({ length: 8 }, (_, i) => of(`dust${i}`, { units: '0', valueUsd: '0.00', rangeState: 'BELOW_RANGE' }, { units: '3', valueUsd: null, unpriced: 'PRICES_UNAVAILABLE', rangeState: 'BELOW_RANGE' })).flat();
+    let state = INITIAL_TRIGGER_STATE;
+    const check = async (rows: readonly SnapshotRow[]) => { const step = stepGuardian(watched, await see(snapshotOf(rows, evmScans), watched), state, { version: 1, now: NOW, timezone: 'UTC' })!; state = step.state; return [step.outcome, step.report.targets.map(target => target.positionId), step.report.untracked]; };
+    expect(await check(real)).toEqual(['CONDITION_NOT_MET', ['a', 'b', 'c'], 0]);
+    expect(await check([...real, ...sent])).toEqual(['CONDITION_NOT_MET', ['a', 'b', 'c'], 8]);
+    expect(await check([...real, ...sent, ...later])).toEqual(['CONDITION_NOT_MET', ['a', 'b', 'c', 'later'], 8]);
+    // One it follows keeps its place when its value stops being known.
+    expect(await check([...real.map(item => ({ ...item, valueUsd: null, unpriced: 'PRICES_UNAVAILABLE' as const })), ...later])).toEqual(['CONDITION_NOT_MET', ['a', 'b', 'c', 'later'], 0]);
   });
   it('a position in a pool FloFi never lists does not keep the one that was closed', async () => {
     const pools = async (patch: Partial<SnapshotProtocolCoverage>) => (await see(snapshotOf([], [{ ...solanaScans[0]!, status: 'PARTIAL', ...patch }], {}, SOL), guardian('LIQUIDITY', WALLET, is('IN_RANGE', 'LT')), {}, SOL)).scan;

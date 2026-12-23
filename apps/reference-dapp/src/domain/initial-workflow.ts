@@ -33,7 +33,8 @@ const PREPARED = 'workflow-prepared-';
  * request to a model says them (`intelligence/operational-state.ts`). Its identity tells which one it is, wherever it is kept and opened again.
  */
 export const emptyPreparedWorkflow = (): Workflow => emptyWorkflow(`${PREPARED}${crypto.randomUUID()}`);
-export const isPreparedWorkflow = ({ workflowId }: { readonly workflowId: string }): boolean => workflowId.startsWith(PREPARED);
+/** One without an identity (a request from outside the editor) is not one of them. */
+export const isPreparedWorkflow = ({ workflowId }: { readonly workflowId?: string }): boolean => workflowId?.startsWith(PREPARED) === true;
 /** Engineering / unit-test starting graph: one non-executing mock read at `node-001`. Not the product's empty canvas. */
 export function templateWorkflow(): Workflow {
   return freeze<SemanticWorkflow>({

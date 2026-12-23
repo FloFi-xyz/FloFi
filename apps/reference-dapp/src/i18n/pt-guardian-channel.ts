@@ -14,6 +14,7 @@ export const portugueseGuardianChannel: Readonly<Record<string, string>> = Objec
   'your time zone': 'seu fuso', 'This condition is a starting point.': 'Esta condição é um ponto de partida.', 'It prepares a workflow to {0}.': 'Ele prepara um fluxo para {0}.',
   'Create it in FloFi: the form opens filled in.': 'Crie no FloFi: o formulário abre preenchido.', 'Create it in FloFi. In the form, choose {0}.': 'Crie no FloFi. No formulário, escolha {0}.', 'the condition': 'a condição', 'what it watches': 'o que ele acompanha',
   'what to prepare': 'o que preparar', 'Create a Guardian in FloFi, on the Agents page.': 'Crie um Guardian no FloFi, na página Agentes.',
+  'A link carries a price difference of up to {0}. A wider one is set in the form.': 'Um link leva uma diferença de preço de até {0}. Uma maior é definida no formulário.',
   // The same link, on the Agents page (`appv2/guardian-link.ts`)
   'Choose what it watches.': 'Escolha o que ele acompanha.', 'Pause this Guardian?': 'Pausar este Guardian?', 'Resume this Guardian?': 'Retomar este Guardian?', 'That link holds nothing FloFi can open.': 'Esse link não tem nada que o FloFi possa abrir.',
   // To change

@@ -30,9 +30,17 @@ Editing in place needs migration 0048, as for every automation.
 Each arms, fires, cools down and recovers by itself in `trigger_state.guard`. A rule follows 10 targets (`GUARDIAN_LIMITS`), the most that fits
 the 1,024 bytes migration 0010 allows with a clock and a baseline each. The rest are counted and shown as not followed.
 
-**Who gets a place.** What is already followed keeps its place. A free one goes to the largest known value, then to the unknown ones. Anyone can send a
-position to a wallet, so a Guardian of the whole wallet takes on a pool position only when both tokens are in the catalog or FloFi verified the pool,
-and not when it is known to be worth less than $1. Those are not counted as left out. A Guardian of one position follows it whatever it is worth.
+**Who gets a place.** What is already followed keeps its place. A free one goes to the largest known value (of a loan, its debt), then to the unknown
+ones. Anyone can send a position to a wallet, so a Guardian of the whole wallet takes on a pool position only when both tokens are in the catalog or
+FloFi verified the pool, and only when it is worth $1 or more. One that fails either test is not counted as left out. A Guardian of one position follows
+it whatever it is worth.
+
+**What a pool position is worth.** The sum of its sides that have a price, and that is enough when it reaches $1. When it does not, CoinGecko is asked for
+the tokens of the other sides at each check until the position is followed: 20 tokens at most, in one batch. Where it says nothing, a side is valued at the
+pool's own price, only when FloFi verified the pool and never above what the pool holds of the other token. Anyone can open an unused pool at any price, so
+a position valued that way waits behind every one that a feed or CoinGecko values. A registered dollar coin without a feed (USDG) counts as $1 here. A
+position that is still not known to reach $1 is not taken on and does not alert; it is counted as not followed. None of this is a figure the Guardian
+compares or shows.
 
 ## 2. What it reads
 
@@ -68,9 +76,10 @@ claims, euro and real pegs, a sum across networks. Orca fees are the recorded on
 
 1. The worker's sweep finds due rules, as before. Rules of one wallet fall due together and share one read; wallets are spread over the interval.
 2. If the Guardian was made under a FloFi account and the wallet left it, nothing is read: the rule pauses with `GUARDIAN_WALLET_REVOKED`.
-3. The wallet's positions are read once. Types that need no balance ask for positions only: no balance, token index or CoinGecko request. Stablecoins and
-   idle balances ask CoinGecko to value the wallet only when the condition compares dollars; without that, a coin without a verified feed has no known
-   value, and the $1 floor of idle balances does not apply to it.
+3. The wallet's positions are read once. Types that need no balance ask for positions only: no balance or token index, and no CoinGecko request but the one
+   above. Idle
+   balances always ask CoinGecko to value the wallet, because their $1 floor is in dollars. Stablecoins ask it only when the condition compares dollars;
+   their floor is one whole coin.
 4. Each target is evaluated with the grammar, the three truths and the clocks of every other condition.
 5. The new state, at most one alert that lists every target that crossed, the history and the notification are one transaction.
 
@@ -79,7 +88,8 @@ when the cooldown ends, if it still holds. While it keeps holding nobody is told
 clears it. An asset that was spent and comes back waits for the same cooldown.
 
 **A liquidation is an alert of its own**, once for each, whatever was told before and whatever the cooldown. The alert about the danger before it ends as
-`POSITION_LIQUIDATED`. A loan that was repaid is over, not closed, so its alert ends with the recovery message.
+`POSITION_LIQUIDATED`. A loan that was repaid is over, not closed, so its alert ends with the recovery message. That message names only
+the targets that the check that ended the alert read and found clear.
 
 **What is gone.** Only a scan that found and read every position proves that one was closed. An amount that is missing, or a position in an Orca pool FloFi
 does not list, takes nothing away from that. More than 20 Uniswap NFTs does.
@@ -115,11 +125,18 @@ that sells one of the two exit coins is in flight or landed after the exit: a ru
 delegated step (`server/guardian-prepare-runs.ts`). Swaps of other coins do not count. A record that cannot be read refuses as well, and what is left
 can be done by hand. Only runs that were sent are listed, so simulations never hide an exit.
 
+A wallet can send a swap and its answer never reach FloFi. A swap or a wallet batch asked for after the exit, whose transaction nobody looks for, never
+turns into "nothing sold" with time: step 2 stays refused (`GUARDIAN_PREPARE_EXIT_SWAP_UNKNOWN`) and the position can be opened by hand. On Ethereum and
+Arbitrum FloFi looks for a swap by its owner's nonce, so one it has not found when its time is over does not count. Nor does a request its owner rejected
+in the wallet, unless the network shows that it was executed; a rejected batch counts while it is valid, because it can still be confirmed. Nor does a
+batch whose time was over before the exit, or an unwrap, which has no deadline, asked a day or more before it.
+
 **Where a deposit goes.** MIGRATE and SUPPLY only use markets the Guardian's own condition counts (its networks and minimum size). When the highest rate
 is on another network, the counted markets are named and the owner picks. FloFi's fee is added and shown only where the flow that runs the step
 collects it: not for a Solana lending market, a bridge or a swap on Robinhood Chain. The owner's Aave account is read again for each preparation.
 
-**Opening it.** A prepared workflow never takes the place of one that is being executed or is not finished: Build keeps it and the page says why.
+**Opening it.** A prepared workflow never takes the place of one that is being executed or is not finished, nor of a card that is still being set up:
+Build keeps it and the page says why.
 
 A refusal is a closed code with words (`domain/guardian-prepare-text.ts`), and says what is missing or what can be picked.
 
@@ -130,14 +147,17 @@ gets them only while it holds the portfolio consent (migration 0047), asked agai
 of Guardian needs attention and links to the app. An alert is never dropped for that. Its title is the type alone when the Guardian's name reads like a link.
 
 **Names.** By default a Guardian is named after what it watches, so its name is private too: an MCP client gets the type in its place, and the
-condition as it was set, without the asset the last check found.
+condition as it was set, without the asset the last check found. Of a Guardian of one position it gets "One position", never the protocol or the network.
 
-**A prepared workflow.** Its amounts come from the position. The chat's context card says its steps and none of their figures, nor those of its
-simulation, live and when it is opened again (`isPreparedWorkflow`, `domain/intelligence/operational-state.ts`). A step whose amount the person changes on the
-page may say it. Workflows people write are as before.
+**A prepared workflow.** Its amounts come from the position. The chat's context card says its steps and none of the amounts it came with, nor the figures of
+its simulation, live and when it is opened again (`privateAmounts`, `domain/intelligence/operational-state.ts`). They stay out wherever they stand: in a step
+the person adds with "the same amount", beside an amount they changed, in the lines FloFi writes in the history and saves with an answer, and in a pressed
+step button, which is kept as a neutral choice (`optionChosen`). An amount the person writes may be said on that page; after a reload none of that
+workflow's is. A request that takes one of these amounts into a workflow of its own makes that one private too. Workflows people write are as before.
 
 MCP and Telegram can read, and can draft or propose a change as a link its owner confirms in FloFi. Neither changes a Guardian. An edit lists every
-setting it changes as "was → new", in the answer and above the button of the form. A question opened by a link starts on Cancel.
+setting it changes as "was → new", in the answer and above the button of the form, as its link carries it: a price difference above 1% is brought down to
+1%, and Telegram says so. A question opened by a link starts on Cancel.
 
 ## 6. Limits
 

@@ -928,7 +928,7 @@ export function readCondition(request: string, ctx: ConditionContext): Condition
   if (several) { reader.needs.length = 0; reader.need('ONE_RESULT', all); }
   const sides = new Set(trades.flatMap(region => of(region, 'ACTION').map(w => w.trade))), side = sides.has('BUY') ? 'BUY' as const : sides.has('SELL') ? 'SELL' as const : null, other = sides.has('OTHER');
   const lookup = reader.markets.length || reader.tokens.length || reader.portfolio ? { ...NOTHING, markets: reader.markets, tokens: reader.tokens, portfolio: reader.portfolio } : null;
-  return { request, language, root: root && numbered(root), needs: reader.needs, odd: reader.odd, lookup, every: every[0]?.minutes ?? null, zone: zones[0]?.zone ?? null, alert, refused, choose: reader.choose, clauses: reader.clauses,
+  return { request, language, root: root && numbered(root), needs: reader.needs, odd: reader.odd, lookup, every: every[0]?.minutes ?? null, zone: zones[0] ? zones[0].zone ?? ctx.timezone : null, alert, refused, choose: reader.choose, clauses: reader.clauses,
     trade: trades.length ? { side, other, steps, slippageBps, caps: caps.map(w => request.slice(w.at, w.end)), text: trades.map(region => { const [at, end] = spanOf(region); return request.slice(at, end); }).join('\n') } : null };
 }
 

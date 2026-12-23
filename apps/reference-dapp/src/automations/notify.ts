@@ -18,6 +18,7 @@ import type { Database, Queryable } from '@defi-workflow-engine/cloud-runtime';
 import type { ChannelReply } from '../channels/core/types.ts';
 import type { SubscriberResult } from '../channels/core/subscriber.ts';
 import { guardianLinkLabel, guardianNotice, isGuardian, notificationLinkLabel, notificationReply, type Language } from './copy.ts';
+import { guardianReport } from './guardian-evaluator.ts';
 import type { AutomationLogger } from './log.ts';
 import { OPEN_OCCURRENCE, type AutomationStore, type OccurrenceRecord, type RuleRecord } from './store.ts';
 import { targetsOf, telegramGrantMarks } from './subscriptions.ts';
@@ -50,9 +51,14 @@ async function current(deps: NotifyDeps, o: OccurrenceRecord, event: NotifyEvent
   const edited = (await deps.store.lastEdits(o.owner, o.ruleId)).get(o.ruleId);
   return !edited || edited < o.createdAt;
 }
+/** What the check that ended an alert found: its whole report while no later one took its place, and then what the history kept of it. */
+async function endedBy(deps: NotifyDeps, rule: RuleRecord, o: OccurrenceRecord): Promise<unknown> {
+  const at = o.decidedAt?.getTime(), last = guardianReport(rule.lastObservation);
+  return last && Date.parse(last.asOf) === at ? rule.lastObservation : (await deps.store.history(o.owner, o.ruleId, 200, ['REARMED'])).find(entry => entry.at.getTime() === at)?.observation ?? null;
+}
 /** A Guardian's message for one chat. With the mark of a live grant the text with its figures is sealed beside the other, and Channel Core decides between them as it sends. */
-function guardianMessage(origin: string, language: Language, rule: RuleRecord, o: OccurrenceRecord, event: NotifyEvent | undefined, mark: string | undefined): ChannelReply {
-  const { full, prepares, ...notice } = guardianNotice(language, rule, o, event), url = prepares ? occurrenceLink(origin, o.occurrenceId) : guardianLink(origin, rule.ruleId);
+function guardianMessage(origin: string, language: Language, rule: RuleRecord, o: OccurrenceRecord, event: NotifyEvent | undefined, found: unknown, mark: string | undefined): ChannelReply {
+  const { full, prepares, ...notice } = guardianNotice(language, rule, o, event, found), url = prepares ? occurrenceLink(origin, o.occurrenceId) : guardianLink(origin, rule.ruleId);
   return { ...notice, choices: [], link: { label: guardianLinkLabel(language, prepares), url }, ...mark && full ? { granted: { mark, ...full } } : {} };
 }
 
@@ -72,7 +78,7 @@ export async function notifyOccurrence(deps: NotifyDeps, occurrenceId: string, e
   if (!o || !await current(deps, o, event, now)) return none;
   const rule = await deps.store.ruleById(o.ruleId);
   if (!rule) return none;
-  const guardian = isGuardian(rule), message = `automation:${o.occurrenceId}${event ? `:${event}` : ''}`;
+  const guardian = isGuardian(rule), found = guardian && event ? await endedBy(deps, rule, o) : null, message = `automation:${o.occurrenceId}${event ? `:${event}` : ''}`;
   const ordinary = (language: Language): ChannelReply => ({ ...notificationReply(language, rule, o), choices: [],
     link: { label: notificationLinkLabel(language), url: occurrenceLink(deps.origin, o.occurrenceId) } });
   const targets = (await targetsOf(deps.db, deps.tenantId, o.owner, now)).filter(t => t.channel === 'TELEGRAM');
@@ -92,7 +98,7 @@ export async function notifyOccurrence(deps: NotifyDeps, occurrenceId: string, e
     // A consent that cannot be read is no consent, and never a reason to keep the alert back.
     const [mark] = guardian ? await telegramGrantMarks(deps.db, deps.tenantId, target.conversationId, now, o.owner).catch(() => []) : [];
     const key = await chatKey(deps.db, deps.tenantId, message, target.conversationId);
-    const result = await deps.notifier.send(target.conversationId, key, language => guardian ? guardianMessage(deps.origin, language, rule, o, event, mark) : ordinary(language));
+    const result = await deps.notifier.send(target.conversationId, key, language => guardian ? guardianMessage(deps.origin, language, rule, o, event, found, mark) : ordinary(language));
     const unreadable = result.code === 'SUBSCRIBER_ADDRESS_UNREADABLE';
     const status = result.queued ? 'QUEUED' : unreadable ? 'FAILED' : 'SKIPPED';
     if (result.queued) queued++;

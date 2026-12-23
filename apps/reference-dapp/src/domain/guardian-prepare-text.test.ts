@@ -39,13 +39,19 @@ describe('the words of a refusal and of a limit', () => {
 
 describe('opening a prepared workflow', () => {
   it('never takes the place of a workflow that is being executed, waits for its owner, or has steps nobody ran', () => {
-    const asked = (standing: Parameters<typeof openingRefusal>[0]['standing'], steps = true, executing = false) => openingRefusal({ executing, standing, steps });
+    const asked = (standing: Parameters<typeof openingRefusal>[0]['standing'], steps = true, executing = false) => openingRefusal({ executing, standing, steps, settingUp: false });
     expect([asked(null, true, true), asked('SETTLING'), asked('WALLET')]).toEqual(['POSITION_WORKFLOW_EXECUTING', 'POSITION_WORKFLOW_EXECUTING', 'POSITION_WORKFLOW_EXECUTING']);
     // A withdrawal that landed while its supply is still to be signed; a draft.
     expect([asked('OPEN'), asked(null)]).toEqual(['GUARDIAN_PREPARE_WORKFLOW_UNFINISHED', 'GUARDIAN_PREPARE_WORKFLOW_UNFINISHED']);
     expect(guardianPrepareText('GUARDIAN_PREPARE_WORKFLOW_UNFINISHED', 'PT')).toContain('ficou como está');
     // An empty Canvas, and one whose workflow ran to its end: step 2 of a rebalance opens where step 1 ended.
     expect([asked(null, false), asked('ENDED')]).toEqual([null, null]);
+  });
+  it('never drops a card that is being set up, on an empty Canvas or beside a workflow that ran to its end', () => {
+    const asked = (standing: 'ENDED' | null, steps: boolean) => openingRefusal({ executing: false, standing, steps, settingUp: true });
+    expect([asked(null, false), asked('ENDED', true)]).toEqual(['GUARDIAN_PREPARE_WORKFLOW_UNFINISHED', 'GUARDIAN_PREPARE_WORKFLOW_UNFINISHED']);
+    // The page counts the card being set up, the batch being filled in and the cards drafted behind them: none of them is a step yet.
+    expect(readFileSync(join(SRC, 'components/app-shell.tsx'), 'utf8')).toContain('openingRefusal({ executing: editingPaused, standing, steps: composerActions(state.workflow).length > 0, settingUp: Boolean(actionSetup || batchSetup || queuedSetups.length) })');
   });
 });
 

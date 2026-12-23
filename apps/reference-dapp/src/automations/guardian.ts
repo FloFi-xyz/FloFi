@@ -210,10 +210,13 @@ export function targetMark(key: string): string {
 export type GuardianObserved = { readonly scan: 'COMPLETE' | 'PARTIAL' | 'UNAVAILABLE'; readonly code: string | null; readonly busy?: true;
   readonly targets: readonly { readonly subject: GuardianSubject; readonly state: 'OPEN' | 'LIQUIDATED'; readonly readings: ReadonlyMap<string, Reading>;
     /** What all of it is worth in USD, when that is known: a free place goes to the largest first. */ readonly worth?: string;
-    /** Followed only when it already is, and otherwise not even counted: dust, tokens nobody verified, or a deposit whose loan was repaid. */ readonly aside?: true }[] };
+    /** Only the price of its own pool says so, which whoever opened the pool set: it waits behind every one that a feed or a market values. */ readonly pooled?: true;
+    /** Followed only when it already is, and otherwise not even counted: dust, tokens nobody verified, or a deposit whose loan was repaid. */ readonly aside?: true;
+    /** Nobody can say that it is worth a dollar, so a stranger may have sent it: followed only when it already is, and otherwise counted as not followed. */ readonly unvalued?: true }[] };
 /** Reads everything one Guardian watches in its rule's own wallet, once, for one instant. It never throws and never picks the targets it likes: all of the scope, in a stable order. */
 export interface GuardianObserver {
-  readonly observe: (input: { readonly owner: { readonly namespace: string; readonly address: string }; readonly guardian: Guardian; readonly now: Date }) => Promise<GuardianObserved>;
+  /** `known`: the marks of the targets it already follows. What a target is worth only decides whether to take it on, so nothing is asked for that about one of them. */
+  readonly observe: (input: { readonly owner: { readonly namespace: string; readonly address: string }; readonly guardian: Guardian; readonly now: Date; readonly known?: ReadonlySet<string> }) => Promise<GuardianObserved>;
   /** The metrics this deployment can read now; the others are refused at creation. */ readonly metrics: () => ReadonlySet<GuardianMetric>;
 }
 
@@ -225,7 +228,7 @@ export type GuardianReadingView = { readonly id: string; readonly metric: Guardi
 export type GuardianTargetView = GuardianSubject & { readonly state: GuardianTargetState; readonly truth: Truth; /** The owner was told, and it is not over. */ readonly alerted: boolean; readonly readings: readonly GuardianReadingView[];
   /** CLOSED, of a Guardian that rebalances: the check that first did not find it. It stays in the report while the second half of a rebalance can follow. */ readonly closedAt?: string };
 export type GuardianReportView = { readonly asOf: string; /** Whether everything in the scope was read. */ readonly scan: 'COMPLETE' | 'PARTIAL' | 'UNAVAILABLE'; readonly code: string | null; readonly targets: readonly GuardianTargetView[];
-  /** Beyond what one Guardian follows. */ readonly untracked: number };
+  /** Beyond what one Guardian follows, or of a value nobody can state (`unvalued`). */ readonly untracked: number };
 /** Why a Guardian asks for its owner: a condition holds, a workflow can be prepared, what it watched is gone, it cannot read, or it lost its wallet. */
 export type GuardianAttention = 'PREPARE' | 'ALERT' | 'CLOSED' | 'UNREAD' | 'REVOKED';
 export type GuardianView = Omit<Guardian, 'version' | 'account'> & { readonly text: Readonly<Record<'EN' | 'PT', string>>; readonly report: GuardianReportView | null; readonly attention: GuardianAttention | null };

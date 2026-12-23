@@ -201,9 +201,9 @@ describe('a Guardian\'s alert', () => {
   }
   /** The next check finds the alert over (or its position gone), and the store ends it and queues what is to be told. */
   async function ends({ h }: Deployment, ruleId: string, how: Pick<EvaluationCommit, 'cleared' | 'ended'> = { cleared: ['price:1'] }) {
-    const at = h.now();
+    const at = h.now(), lastObservation = encodeGuardianReport({ asOf: at.toISOString(), scan: 'COMPLETE', code: null, untracked: 0, targets: how.cleared ? [{ ...aave('base'), state: 'OPEN', truth: 'FALSE', alerted: false, readings: [] }] : [] });
     await t.db.query('UPDATE automation_rules SET next_evaluation_at = $2 WHERE rule_id = $1', [ruleId, at]);
-    expect(await h.store.evaluate(ruleId, at, async () => ({ nextEvaluationAt: new Date(at.getTime() + NEVER * 60_000), lastOutcome: 'REARMED', evaluations: [], ...how }))).toMatchObject({ kind: 'COMMITTED' });
+    expect(await h.store.evaluate(ruleId, at, async () => ({ nextEvaluationAt: new Date(at.getTime() + NEVER * 60_000), lastOutcome: 'REARMED', evaluations: [], lastObservation, ...how }))).toMatchObject({ kind: 'COMMITTED' });
   }
   /** The same item once more, as a retry, another replica or a mistake would bring it. */
   const again = (occurrenceId: string, key: string) => t.db.query(`INSERT INTO work_items (tenant_id, kind, dedupe_key, run_id, payload, state, available_at) VALUES ('default', 'automation.notify', $1, NULL, $2, 'READY', now())`, [key, JSON.stringify({ occurrenceId, event: 'cleared' })]);
@@ -333,6 +333,33 @@ describe('a Guardian\'s alert', () => {
     await finds('1.7', 3); expect(d.read(TELEGRAM_USER).slice(1).map(lines => lines.slice(0, 3))).toEqual([['Loan Guardian “My Aave loan”', 'The alert is over: Aave V3 on Base', 'Your condition is no longer met: health factor is below 1.5']]);
     // Another crossing is another alert.
     await finds('1.2'); expect(d.read(TELEGRAM_USER).map(lines => lines[1])).toEqual(['Aave V3 on Base: health factor 1.42', 'The alert is over: Aave V3 on Base', 'Aave V3 on Base: health factor 1.2']);
+  });
+  describe('that three loans shared, of which one was liquidated and is gone', () => {
+    const loan = (network: string, healthFactor: string | null) => target(aave(network), { c1: healthFactor }, healthFactor === null ? 'LIQUIDATED' : 'OPEN'), over = (lines: readonly string[][]) => lines.map(line => line[1]!).filter(line => line.startsWith('The alert is over'));
+    /** Told together; one is liquidated; one recovers and the liquidated one leaves the wallet; then the last one recovers and the alert is over. */
+    async function shared() {
+      const wallet = scriptedGuardians(), d = deployment(undefined, wallet.observer), check = async (...found: ReturnType<typeof loan>[]) => { wallet.see(observed(...found)); d.h.advance(15 * 60_000); await d.dispatch(); };
+      return { d, check, run: async () => {
+        await d.h.store.createRule(saved(newAutomationId('aut'), OWNER_A, d.h.now()), d.h.now(), 25);
+        await check(loan('base', '1.2'), loan('ethereum', '1.3'), loan('arbitrum-one', '1.4')); await check(loan('base', '1.2'), loan('ethereum', null), loan('arbitrum-one', '1.4'));
+        await check(loan('base', '1.2'), loan('arbitrum-one', '2')); await check(loan('base', '2'), loan('arbitrum-one', '2'));
+      } };
+    }
+    it('ends with the names of the two that recovered', async () => {
+      const { d, run } = await shared();
+      await d.linkAccount(OWNER_A, await d.chat(TELEGRAM_USER)); await d.consent(true);
+      await run();
+      expect(over(d.read(TELEGRAM_USER))).toEqual(['The alert is over: Aave V3 on Base, Aave V3 on Arbitrum One']);
+    });
+    it('and with what the check that ended it found, when a later one came before the message', async () => {
+      const { d, check, run } = await shared();
+      await run();
+      // Another loan under the id of the liquidated one, before anybody could be told.
+      await check(loan('base', '2'), loan('ethereum', '3'), loan('arbitrum-one', '2'));
+      await d.linkAccount(OWNER_A, await d.chat(TELEGRAM_USER)); await d.consent(true);
+      await again((await t.db.query<{ occurrence_id: string }>(`SELECT occurrence_id FROM automation_occurrences WHERE trigger_key = 'price:1'`)).rows[0]!.occurrence_id, 'late'); await d.dispatch();
+      expect(over(d.read(TELEGRAM_USER))).toEqual(['The alert is over: Aave V3 on Base']);
+    });
   });
   it('an alert that ended for another reason, too long ago, or of a Guardian edited since has no end to tell', async () => {
     const d = deployment();

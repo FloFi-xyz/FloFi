@@ -26,7 +26,7 @@ import { canonicalDecimal, compareDecimals, percentOf, subtractDecimals, truncat
 import { display, evaluateExpression, leavesOf, nodesOf, SUSTAIN_GRACE_MS, type Reading, type SustainClock, type TreeNode, type Truth } from './expression.ts';
 import { GUARDIAN_LIMITS, GUARDIAN_METRICS, GUARDIAN_TARGET, guardianChange, guardianMetricUnit, targetKey, targetMark, type Guardian, type GuardianExpression, type GuardianMetric, type GuardianObserved, type GuardianPredicate,
   type GuardianReadingView, type GuardianReportView, type GuardianSubject, type GuardianTargetState, type GuardianTargetView } from './guardian.ts';
-import type { TriggerState } from './trigger.ts';
+import { validTriggerState, type TriggerState } from './trigger.ts';
 
 const MINUTE = 60_000, SHORTEST_CHECK = 5;
 /** What migration 0010 allows `trigger_state` and an observation, in the bytes of their text. */
@@ -124,6 +124,8 @@ export function postponedGuard(guardian: Guardian, state: TriggerState): Trigger
 }
 /** Checks in a row that left something unread; the owner is asked to look after `UNREAD_CHECKS`. */
 export const UNREAD_CHECKS = 3;
+/** The marks of the targets a Guardian already follows, from its stored state; none when that cannot be read. */
+export const followedMarks = (guardian: Guardian, state: unknown): ReadonlySet<string> => new Set(validTriggerState(state) ? guardOf(state.guard, guardian.expression)?.targets.keys() : []);
 export const unreadChecks = (state: TriggerState): number => count(state.guard?.u) ? state.guard!.u! : 0;
 
 // ── One target, read once ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -219,8 +221,9 @@ function listedOf(observed: GuardianObserved): { readonly listed: ReadonlyMap<st
 }
 /** How long an alert waits for its owner, and how long the second half of a rebalance can be asked for from the Guardian that saw the first one. */
 export const ALERT_MS = 72 * 3_600_000;
-/** The largest known value first, the unknown ones after it, and otherwise in the scan's own order. */
-const byWorth = ([, a]: readonly [string, Listed], [, b]: readonly [string, Listed]): number => a.worth === undefined || b.worth === undefined ? Number(a.worth === undefined) - Number(b.worth === undefined) : compareDecimals(b.worth, a.worth) ?? 0;
+/** The largest value first of those a feed or a market gives one, then of those only their own pool does, then the unknown ones, and otherwise in the scan's own order. */
+const byWorth = ([, a]: readonly [string, Listed], [, b]: readonly [string, Listed]): number => { const rank = (target: Listed) => target.worth === undefined ? 2 : target.pooled ? 1 : 0;
+  return rank(a) - rank(b) || (a.worth !== undefined && b.worth !== undefined ? compareDecimals(b.worth, a.worth) ?? 0 : 0); };
 const subjectOf = ({ label, network, protocol, positionId, asset, symbol, backsDebt }: GuardianSubject): GuardianSubject =>
   ({ key: targetKey({ network, protocol, positionId, asset }), label, network, protocol, positionId, asset, symbol, ...backsDebt ? { backsDebt } : {} });
 
@@ -232,9 +235,9 @@ export function stepGuardian(guardian: Guardian, observed: GuardianObserved, sta
   const most = trackable(expression), asset = GUARDIAN_TARGET[guardian.type] === 'ASSET', names = new Map((context.previous?.targets ?? []).map(target => [targetMark(target.key), target]));
   /** An asset that was spent, remembered only for when it was last told: it is not there, takes no place and is not missed. */
   const spent = (mark: string): boolean => { const { told, last } = prior.get(mark)!, was = names.get(mark)?.state; return asset && !listed.has(mark) && told === null && last !== null && (was === undefined || was === 'CLOSED'); };
-  // The ones it already follows keep their place; new ones take what is left, by what they are worth. What a partial scan does not list was not proved gone.
+  // The ones it already follows keep their place; new ones take what is left, by what they are worth. What nobody can value waits, and is counted. What a partial scan does not list was not proved gone.
   const kept = [...prior.keys()].filter(mark => !spent(mark) && (listed.has(mark) || !complete)), room = Math.max(0, most - kept.length);
-  const followed = new Set([...kept, ...[...listed].filter(([mark, target]) => !prior.has(mark) && !target.aside).sort(byWorth).slice(0, room).map(([mark]) => mark)]);
+  const followed = new Set([...kept, ...[...listed].filter(([mark, target]) => !prior.has(mark) && !target.aside && !target.unvalued).sort(byWorth).slice(0, room).map(([mark]) => mark)]);
   const next = new Map<string, TargetState>(), views: { readonly mark: string; readonly view: Omit<GuardianTargetView, 'alerted'> }[] = [], crossed = new Set<string>(), over = new Set<string>(), closed = new Set<string>();
   /** Alerts by what became of one of their targets: clear again, gone, or gone after a liquidation. */ const clear = new Set<number>(), gone = new Set<number>(), standing = new Set<number>(), struck = new Set<number>();
   let waiting = false, near = false, remaining: number | null = null, unread = false, doubt = false, code: string | null = null;

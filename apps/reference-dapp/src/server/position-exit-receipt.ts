@@ -116,28 +116,41 @@ const delivered = (exit: ExitReceipt, coin: unknown): boolean => same(exit.chain
 const NOTHING_SOLD: ReadonlySet<unknown> = new Set(['REJECTED', 'REVERTED', 'SIGNING', 'ABANDONED', 'REFUSED']);
 /** A swap can land until ten minutes after its Review expires (`onchainSwapDeadline`); ten more for the two clocks. */
 const LANDS_WITHIN_MS = 1_200_000;
+/** Unwrapping has no deadline on chain. A request for it that nobody answered is of another time once it is this much older than the exit. */
+const UNWRAP_AGE_MS = 86_400_000;
+/** true: it sold one of the coins, or was sent and may. UNKNOWN: its wallet was asked after the exit and nobody can say whether it sent it, now or later. */
+export type Sale = boolean | 'UNKNOWN';
 /**
  * Whether a run of this network's swap flow sold one of the two coins this exit delivered after it, or may still do so. Then what the exit delivered is not all there any more, and
  * a second step built again would sell the wallet's own money. A swap of other coins, and one that ended before the exit, says nothing of it. Null: not the record of a swap.
  */
-export function soldAfter(value: unknown, exit: ExitReceipt, now: Date): boolean | null {
+export function soldAfter(value: unknown, exit: ExitReceipt, now: Date): Sale | null {
   const record = object(value);
   return exit.protocol === 'ORCA' ? soldOnSolana(record, exit) : soldOnEvm(record, exit, now);
 }
-function soldOnEvm(record: Raw, exit: ExitReceipt, now: Date): boolean | null {
+function soldOnEvm(record: Raw, exit: ExitReceipt, now: Date): Sale | null {
   const quote = object(record.quote), { attempts, gasless = [] } = record;
   if (!whole(quote.chainId) || typeof quote.inputToken !== 'string' || !Array.isArray(attempts) || !Array.isArray(gasless)) return null;
   if (`eip155:${quote.chainId}` !== exit.chain || !delivered(exit, quote.inputToken)) return false;
-  // A date that is missing compares as neither before nor after, so what depends on it is never let go. Unwrapping has no deadline on chain.
-  const last = Date.parse(quote.conversion === undefined ? String(quote.expiresAt) : '') + LANDS_WITHIN_MS, exited = Date.parse(exit.reviewedAt ?? '');
-  return [...attempts.map(object).filter(attempt => attempt.step === 'swap'), ...gasless.map(object)].some(attempt => {
-    const { status, blockNumber } = object(attempt.receipt), landed = height(blockNumber), { state } = attempt;
+  // A date that is missing compares as neither before nor after, so what depends on it is never let go.
+  const unwraps = quote.conversion !== undefined, last = Date.parse(unwraps ? '' : String(quote.expiresAt)) + LANDS_WITHIN_MS, exited = Date.parse(exit.reviewedAt ?? '');
+  const sales = [...attempts.map(object).filter(attempt => attempt.step === 'swap'), ...gasless.map(object)].map((attempt): Sale => {
+    const { status, blockNumber } = object(attempt.receipt), landed = height(blockNumber), { state } = attempt, asked = Date.parse(String(attempt.createdAt));
     if (!same(exit.chain, attempt.account, exit.owner)) return false;
     if (landed !== null) return status === 1 && landed >= exit.at;
-    if (NOTHING_SOLD.has(state) || state === 'FAILED' && attempt.final === true || record.divergence === 'NONCE_CONSUMED_BY_DIFFERENT_TRANSACTION') return false;
-    // Nobody saw it land. It could only have done so before the exit when its time was over by then, and a request the wallet never answered (PREPARED) is over with its time.
-    return !(last < exited) && !(state === 'PREPARED' && last < now.getTime());
+    // The wallet said that it was rejected, and the network that it was executed all the same.
+    const executed = state === 'REJECTED' && record.divergence === 'REJECTED_ATTEMPT_EXECUTED';
+    if (!executed && NOTHING_SOLD.has(state) || state === 'FAILED' && attempt.final === true || record.divergence === 'NONCE_CONSUMED_BY_DIFFERENT_TRANSACTION') return false;
+    // Nobody saw it land. It could only have done so before the exit when its time was over by then.
+    const unanswered = typeof attempt.txHash !== 'string' && (state === 'PREPARED' || state === 'UNKNOWN') && record.divergence === undefined;
+    if (last < exited || unanswered && unwraps && asked + UNWRAP_AGE_MS <= exited) return false;
+    if (!unanswered) return true;
+    // Its wallet may have sent it and the answer been lost. One that was never answered (PREPARED) is over with its time when it was asked before the exit, or when FloFi looks for its
+    // transaction, by its owner's nonce (`ownerReview`), and has not found it. Nobody looks for any other: asked after the exit it may be the swap of a second step, and time never settles it.
+    const before = asked < exited;
+    return state === 'PREPARED' && last < now.getTime() && (before || quote.ownerReview !== undefined) ? false : before || 'UNKNOWN';
   });
+  return sales.includes(true) || (sales.includes('UNKNOWN') ? 'UNKNOWN' : false);
 }
 function soldOnSolana(record: Raw, exit: ExitReceipt): boolean | null {
   const review = object(record.review), { state } = object(record.attempt), { mint } = object(review.input);

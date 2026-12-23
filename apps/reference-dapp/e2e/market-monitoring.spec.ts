@@ -187,7 +187,7 @@ test.describe('CG-009 Market Monitoring (MOCKED CoinGecko prices, loopback; no t
     await expect(cards.last()).toContainText(WOJAK);
     // A recurring purchase is a Solana swap: this owner has no Solana wallet, so it is proposed with its exact mint and cannot be created.
     expect(await ask(page, 'Buy 10 USDC of dogwifhat every Monday at 9:00')).toContain(WIF);
-    await expect(cards.last()).toContainText('Scheduled DCA');
+    await expect(cards.last()).toContainText('Recurring buy');
     await expect(cards.last().getByRole('button', { name: 'Create automation', exact: true })).toBeDisabled();
     expect(await rules()).toHaveLength(1);
 

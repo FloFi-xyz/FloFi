@@ -54,6 +54,7 @@ const REFUSALS = Object.freeze({
   GUARDIAN_PREPARE_EXIT_NOT_FOUND: 'This position was not closed by a FloFi transaction of this wallet, so there is nothing to build step 2 from.',
   GUARDIAN_PREPARE_EXIT_SPENT: 'This wallet no longer has all that the exit delivered.',
   GUARDIAN_PREPARE_EXIT_SWAPPED: 'This wallet already started a swap of a token the exit delivered. Step 2 is not built again. You can open the new position by hand.',
+  GUARDIAN_PREPARE_EXIT_SWAP_UNKNOWN: 'A swap was asked for after the exit and its result is not known. Step 2 is not built again. You can open the new position by hand.',
   GUARDIAN_PREPARE_REOPENED: 'A new position was already opened in this pool after the exit.',
   GUARDIAN_PREPARE_REOPEN_PENDING: 'A new position in this pool is being confirmed.',
   // Coins, deposits and balances
@@ -103,10 +104,12 @@ export const guardianLimitText = (code: string, language: Language): string | nu
 /**
  * Why a prepared workflow does not take the place of the one on the Canvas now, or null when it can. `standing`: how that one stands (`workflowStanding`, `domain/execution-result.ts`);
  * null: nothing of it ran. One that is waiting for its owner, and one with steps that nobody ran, is its owner's to finish or to leave: it is never replaced by a click on another page.
+ * Neither is a card that is still being set up, wherever the workflow beside it stands.
  */
-export const openingRefusal = ({ executing, standing, steps }: { readonly executing: boolean; readonly standing: 'ENDED' | 'SETTLING' | 'WALLET' | 'OPEN' | null; /** Whether it has any. */ readonly steps: boolean }):
+export const openingRefusal = ({ executing, standing, steps, settingUp }: { readonly executing: boolean; readonly standing: 'ENDED' | 'SETTLING' | 'WALLET' | 'OPEN' | null; /** Whether it has any. */ readonly steps: boolean;
+  /** Whether a card is being set up or waits to be: it is not a step yet. */ readonly settingUp: boolean }):
   'POSITION_WORKFLOW_EXECUTING' | 'GUARDIAN_PREPARE_WORKFLOW_UNFINISHED' | null => executing || standing === 'WALLET' || standing === 'SETTLING' ? 'POSITION_WORKFLOW_EXECUTING'
-  : standing === 'OPEN' || standing === null && steps ? 'GUARDIAN_PREPARE_WORKFLOW_UNFINISHED' : null;
+  : settingUp || standing === 'OPEN' || standing === null && steps ? 'GUARDIAN_PREPARE_WORKFLOW_UNFINISHED' : null;
 
 // ── Steps and figures ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 export type BothLanguages = { readonly EN: string; readonly PT: string };

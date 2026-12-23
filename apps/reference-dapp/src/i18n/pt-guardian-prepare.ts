@@ -47,6 +47,8 @@ export const portugueseGuardianPrepare: Readonly<Record<string, string>> = Objec
   'This wallet no longer has all that the exit delivered.': 'Esta carteira não tem mais tudo o que a saída entregou.',
   'This wallet already started a swap of a token the exit delivered. Step 2 is not built again. You can open the new position by hand.':
     'Esta carteira já iniciou a troca de um token que a saída entregou. A etapa 2 não é montada de novo. Abra a nova posição manualmente.',
+  'A swap was asked for after the exit and its result is not known. Step 2 is not built again. You can open the new position by hand.':
+    'Uma troca foi pedida depois da saída e o resultado não é conhecido. A etapa 2 não é montada de novo. Abra a nova posição manualmente.',
   'A new position was already opened in this pool after the exit.': 'Uma nova posição já foi aberta nesta pool depois da saída.',
   'A new position in this pool is being confirmed.': 'Uma nova posição nesta pool está sendo confirmada.',
   // Coins, deposits and balances

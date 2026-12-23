@@ -5,7 +5,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { HookHarness, deferred } from '../test-utils/hook-harness';
 import { alertOf, EVM_A, EVM_B, guardianId, guardianRule, guardiansView, guardianView, poolTarget, reading, report, ruleId, target } from '../test-utils/guardian-fixture';
 import { fixtureSnapshot } from '../test-utils/portfolio-snapshot-fixture';
-import { applyCommand, buildWorkflow, contextFor } from '../domain/copilot-test-fixtures';
+import { intent } from '../domain/copilot-session.test-harness';
+import { applyCommand, buildWorkflow, contextFor, FIXTURE } from '../domain/copilot-test-fixtures';
 import { emptyPreparedWorkflow, emptyWorkflow, type Workflow } from '../domain/initial-workflow';
 import { storedMessage } from '../domain/conversation-persistence';
 import type { ChatMessage } from '../domain/chat-message';
@@ -129,6 +130,21 @@ describe('a workflow FloFi prepared', () => {
       await opened(); await say('what is slippage?'); expect(steps()[1]).toBe('Swap USDC → WETH · Base Sepolia · amount shown only to the user');
       // The same steps in a workflow the person wrote are as they were.
       opens({ ...workflow, workflowId: 'workflow-mine' }); await opened(); await say('what is slippage?'); expect(steps()[0]).toBe('Withdraw 1234.56 USDC · Aave V3 · Base Sepolia');
+    } finally { f.store = kept; }
+  });
+  it('nor in a step the person adds with that amount, beside an amount they changed, in a refusal that names the step, or in a step button pressed in a conversation opened again', async () => {
+    const kept = before(), withdraw = 'withdraw 1234.56 USDC from Aave on Base Sepolia', base = emptyPreparedWorkflow(), of = (words: string[], revision: number) => ({ ...base, revision, nodes: buildWorkflow(words).nodes }) as Workflow, private_ = /1234|0\.05 WETH/;
+    try {
+      opens(of([withdraw, FIXTURE.uniswap], 2)); await opened(); await say('what is slippage?');
+      opens(of([withdraw, FIXTURE.uniswap.replace('100 USDC', '7 USDC'), 'supply 1234.56 USDC to Aave on Base Sepolia'], 4)); render(); await flush(); await say('and what is a stablecoin?');
+      expect(steps()).toEqual(['Withdraw USDC · Aave V3 · Base Sepolia · amount shown only to the user', 'Liquidity ≤ 7 USDC + WETH · Uniswap v3 · Base Sepolia · amount shown only to the user', 'Supply USDC · Aave V3 · Base Sepolia · amount shown only to the user']);
+      f.agent.mockResolvedValueOnce({ ok: true, text: '', intent: intent.edit({ slippageBps: '100' }, { step: 'SUPPLY' }), lifecycle: null }); const refused = await say('change the slippage of the supply to 1%');
+      expect([refused.kind, refused.text]).toEqual(['UNSUPPORTED', 'Flofi cannot change the range of step 3 (Supply 1234.56 USDC · Aave V3 · Base Sepolia).']);
+      await say('and what is a bridge?'); expect(sent()).toContain('Flofi declined: Flofi cannot change the range of step 3 (Supply … USDC'); expect(sent()).not.toMatch(private_);
+      const label = 'Step 1 · Withdraw 1234.56 USDC · Aave V3 · Base Sepolia', position = 'Uniswap v3 · Base · WETH/USDC 0.05% · #5005 · 0.05 WETH + 1234.56 USDC · in range', again = await opened(); f.agent.mockClear();
+      again.recall([message(1, 'you', { text: 'change the amount to 40' }), message(2, 'ai', { text: 'Which step do you mean?' }), message(3, 'you', { text: label }), message(4, 'ai', refused), message(5, 'you', { text: 'close my pool' }), message(6, 'ai', { text: 'Which position?' }), message(7, 'you', { text: position }), message(8, 'ai', { text: 'Done.' })]);
+      await say('what is slippage?'); expect(f.agent.mock.calls.at(-1)![0].messages.map((entry: { text: string }) => entry.text)).toEqual(['change the amount to 40', 'Which step do you mean?', '[chose step 1: Withdraw]', expect.stringMatching(/^Flofi declined/), 'close my pool', 'Which position?', '[chose one of the positions FloFi listed]', 'Done.', 'what is slippage?']);
+      expect(sent()).not.toMatch(private_);
     } finally { f.store = kept; }
   });
 });

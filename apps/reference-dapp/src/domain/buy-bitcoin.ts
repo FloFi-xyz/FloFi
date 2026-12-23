@@ -62,7 +62,10 @@ const BUY_OUTPUT_AMOUNT = new RegExp(String.raw`(?<![a-z])(?:compr\w*|buy|purcha
 /** Questions about Bitcoin (price, alerts, charts) are never a purchase. */
 const INFORMATIONAL = /(?<![a-z])(?:price|prices|preco|precos|cotacao|quanto\s+(?:vale|custa|esta)|how\s+much\s+(?:is|does)|alert\w*|alerta\w*|notif\w*|avis\w*|grafico|chart\w*|news|noticia\w*)(?![a-z])/;
 /** A schedule or a condition is an automation (the Copilot's automation path), never a one-time purchase that silently drops it. */
-const RECURRING = /(?<![a-z])(?:every|each|weekly|daily|monthly|toda\s+(?:semana|segunda|terca|quarta|quinta|sexta|manha|noite|vez)|todo\s+(?:dia|mes)|todos\s+os\s+(?:dias|meses)|cada|semanal\w*|diari\w*|mensal\w*|when|whenever|quando|if|below|abaixo|above|acima|dca|recorr\w*|recurr\w*|schedul\w*|agend\w*|caso)(?![a-z])/;
+const RECURRING = new RegExp(String.raw`(?<![a-z])(?:every(?:day)?|each|weekly|daily|nightly|hourly|monthly|bi-?weekly|fortnight\w*|quinzena\w*|fi(?:m|ns)\s+de\s+semana|weekends?|dia\s+sim|toda\s+hora|de\s+hora\s+em\s+hora|\d+\s+em\s+\d+|tod[oa]s?\s+(?:[oa]s?\s+)?(?:dias?|semanas?|mes(?:es)?|manhas?|tardes?|noites?|vez(?:es)?|segundas?|tercas?|quartas?|quintas?|sextas?|sabados?|domingos?)|` +
+  String.raw`(?:aos|as|nas|nos)\s+(?:segundas|tercas|quartas|quintas|sextas|sabados|domingos)|on\s+(?:mon|tues|wednes|thurs|fri|satur|sun)days|segunda\s+a\s+(?:sexta|sabado|domingo)|cada|semanal\w*|diari\w*|mensal\w*|when|whenever|quando|if|below|abaixo|above|acima|dca|recorr\w*|recurr\w*|schedul\w*|agend\w*|caso)(?![a-z])` +
+  // "100 USDC a week", "bitcoin por dia", "1x por semana": how often, right after what is bought or spent. "Hold for a month" says how long.
+  String.raw`|(?:\d\s*x?|(?<![a-z])(?:usd[a-z]?|dolar(?:es)?|dollars?|reais|w?eth|sol|bitcoin|btc|sats?|vez(?:es)?|times?|once|twice|uma?|one))\s+(?:por|per|a|ao)\s+(?:dia|semana|mes|day|week|month)(?![a-z])`);
 const SELF_WORDS = /(?<![a-z])(?:minha\s+carteira|meu\s+endereco|para\s+mim|pra\s+mim|my\s+(?:bitcoin\s+|btc\s+)?wallet|to\s+me|myself)(?![a-z])/;
 const CANCEL = /^(?:cancel|cancela|cancelar|cancele|stop|parar|pare|esquece|esqueca|deixa|nevermind|never\s+mind|nao|no)$/;
 /** An action verb of another FloFi request: such a message is a new request, never an answer to the open Buy Bitcoin question. */

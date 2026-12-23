@@ -1321,7 +1321,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
    * but the one it was built for. The plan of one that ran to its end is kept beside its record, as the chat does.
    */
   function openPreparedWorkflow({ command, owner: { namespace, address } }: Parameters<GuardianOpener['open']>[0]): string | null {
-    const refusal = openingRefusal({ executing: editingPaused, standing, steps: composerActions(state.workflow).length > 0 });
+    const refusal = openingRefusal({ executing: editingPaused, standing, steps: composerActions(state.workflow).length > 0, settingUp: Boolean(actionSetup || batchSetup || queuedSetups.length) });
     if (refusal) return refusal;
     const connected = namespace === 'solana' ? solanaSession?.account.address === address : connectedWallet.account?.toLowerCase() === address.toLowerCase();
     if (!connected) return 'WALLET_SESSION_REQUIRED';

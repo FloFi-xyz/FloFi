@@ -53,8 +53,9 @@ describe('the runs of a flow', () => {
   });
 });
 
-/** A workflow run of `OWNER` whose steps are one group its wallet signs together, or one per step. */
-async function grouped(strategy: unknown, { strategy: how = 'EVM_WALLET_BATCH', validUntil = at(60) }: { readonly strategy?: 'EVM_WALLET_BATCH' | 'EVM_USER_OPERATION' | 'EVM_OWNER_STEP'; readonly validUntil?: Date } = {}) {
+const REQUEST = '0x' + '11'.repeat(32), batchOf = (preparedAt: Date, over: Readonly<Record<string, unknown>> = {}) => ({ kind: 'EVM_WALLET_BATCH', request: { id: REQUEST }, calls: [], preparedAt: preparedAt.toISOString(), ...over });
+/** A workflow run of `OWNER` whose steps are one group its wallet signs together, or one per step. `askedAt`: when its wallet was asked. */
+async function grouped(strategy: unknown, { strategy: how = 'EVM_WALLET_BATCH', askedAt = at(1), validUntil = at(60) }: { readonly strategy?: 'EVM_WALLET_BATCH' | 'EVM_USER_OPERATION' | 'EVM_OWNER_STEP'; readonly askedAt?: Date; readonly validUntil?: Date } = {}) {
   const store = createPgWorkflowRunStore(t.db, 'default'), handoffs = createPgHandoffStore(t.db, 'default'), w = composeWorkflow(strategy), owner = { namespace: 'eip155', address: OWNER } as const, runId = typedId('wfr'), handoffId = typedId('apr'), secretDigest = randomBytes(32);
   if (!w.ok) throw new Error(w.code);
   await handoffs.create({ handoffId, requester: { kind: 'AUTOMATION_RULE', ref: typedId('aut') }, grantId: null, requesterContext: {}, secretDigest, clientId: 'flofi-automations', clientName: 'FloFi', strategy: w.strategy, workflowHash: w.workflowHash, engineVersion: 'flofi-engine-2',
@@ -62,7 +63,7 @@ async function grouped(strategy: unknown, { strategy: how = 'EVM_WALLET_BATCH', 
   await handoffs.claim(secretDigest, owner, at(-20), 3_600, () => ({ ok: true, share: false })); await handoffs.apply(secretDigest, owner, at(-10));
   await store.create({ runId, handoffId, requester: { kind: 'AUTOMATION_RULE', ref: 'aut_run' }, owner, wallets: { eip155: OWNER }, strategy: w.strategy, workflowHash: w.workflowHash, engineVersion: 'flofi-engine-2', stepCount: w.steps.length, expiresAt: at(600) }, at(-10));
   await store.startUserFunded(runId, [{ index: 0, namespace: 'eip155', chain: BASE, feePayer: OWNER, stepFrom: 0, stepTo: w.steps.length - 1, strategy: how, signing: 'WHEN_DUE', awaitsDelivery: null } as never], at(-9));
-  const move = async (from: GroupState, to: GroupState) => { expect(await store.groupTransition(runId, 0, [from], to, to === 'PREPARED' ? { prepared: { calls: [] }, validUntil } : to === 'AUTHORIZED' ? { authorization: { batchId: '0x1' } } : to === 'SUBMITTED' ? { submission: { transactionHash: '0x1' } } : {})).not.toBeNull(); };
+  const move = async (from: GroupState, to: GroupState) => { expect(await store.groupTransition(runId, 0, [from], to, to === 'PREPARED' ? { prepared: batchOf(askedAt), validUntil } : to === 'AUTHORIZED' ? { authorization: { batchId: '0x1' } } : to === 'SUBMITTED' ? { submission: { transactionHash: '0x1' } } : {})).not.toBeNull(); };
   const outcome = (): StepOutcome => ({ kind: 'USER_FUNDED_GROUP', executionId: `${runId}:g0`, flow: null, status: 'RECONCILED', transactions: [], evidence: null, spent: [], received: [], observedAt: NOW.toISOString() });
   /** The database dates a change itself: a test then says when it was. */
   const settle = async (index: number, state: 'RECONCILED' | 'FAILED' | 'BLOCKED', when: Date, code: string | null = null) => {
@@ -70,7 +71,16 @@ async function grouped(strategy: unknown, { strategy: how = 'EVM_WALLET_BATCH', 
     await t.db.query('UPDATE workflow_run_steps SET state = $3, code = $4, updated_at = $5, outcome = $6::jsonb, strategy = COALESCE(strategy, \'{}\'::jsonb), workflow_hash = COALESCE(workflow_hash, $7) WHERE run_id = $1 AND step_index = $2', [runId, index, state, code, when, state === 'RECONCILED' ? JSON.stringify(outcome()) : null, w.workflowHash]);
     await t.db.query('ALTER TABLE workflow_run_steps ENABLE TRIGGER USER');
   };
-  return { move, settle };
+  const again = async (prepared: Readonly<Record<string, unknown>>, until: Date | null, to: GroupState = 'PREPARED') => { expect(await store.groupTransition(runId, 0, ['PREPARED'], to, { prepared, validUntil: until })).not.toBeNull(); };
+  const decline = (preparedAt = askedAt) => store.recordDecline(runId, 0, REQUEST, preparedAt.toISOString());
+  /** Its owner ends the run, as the product does; the database dates it, and the test says when it was. */
+  const end = async (when: Date) => {
+    await store.cancel(runId, (await store.byId(runId))!.version, 'WORKFLOW_RUN_CANCELLED', when);
+    await t.db.query('ALTER TABLE workflow_run_steps DISABLE TRIGGER USER');
+    await t.db.query('UPDATE workflow_run_steps SET updated_at = $2 WHERE run_id = $1', [runId, when]);
+    await t.db.query('ALTER TABLE workflow_run_steps ENABLE TRIGGER USER');
+  };
+  return { move, settle, again, decline, end };
 }
 describe('a swap that has no run of a flow', () => {
   it('counts from when its owner may have signed it until it ends with nothing sold', async () => {
@@ -78,8 +88,8 @@ describe('a swap that has no run of a flow', () => {
     const { move, settle } = await grouped({ version: 2, steps: [SELL, PAY] });
     expect(await sold()).toBe(false);
     await move('PLANNED', 'PREPARED');
-    // The wallet may be confirming it, for as long as it is valid.
-    expect([await sold(), await sold({}, at(63))]).toEqual([true, false]);
+    // The wallet may have confirmed it and its answer been lost: its validity settles nothing.
+    expect([await sold(), await sold({}, at(63))]).toEqual(['UNKNOWN', 'UNKNOWN']);
     await move('PREPARED', 'AUTHORIZED');
     expect(await sold({}, at(6_000))).toBe(true);
     await move('AUTHORIZED', 'SUBMITTED');
@@ -89,6 +99,44 @@ describe('a swap that has no run of a flow', () => {
     // Nobody can say whether the wallet sent this one.
     await settle(0, 'BLOCKED', at(5), 'WALLET_BATCH_OUTCOME_UNKNOWN');
     expect(await sold()).toBe(true);
+  });
+  it('is not known when the wallet was asked after the exit and never answered, whether its run is open or ended, and holds nothing back once its owner rejected it', async () => {
+    const lost = await grouped({ version: 2, steps: [SELL, PAY] }, { askedAt: at(1), validUntil: at(11) }), year = at(365 * 1_440);
+    await lost.move('PLANNED', 'PREPARED');
+    expect([await sold({}, year), await sold({ coins: [USDC] }, year)]).toEqual(['UNKNOWN', false]);
+    await lost.end(at(20));
+    expect(await sold({}, year)).toBe('UNKNOWN');
+    await t.db.query('TRUNCATE workflow_runs, mcp_handoffs CASCADE');
+    const rejected = await grouped({ version: 2, steps: [SELL, PAY] }, { askedAt: at(1), validUntil: at(11) });
+    await rejected.move('PLANNED', 'PREPARED'); await rejected.decline();
+    // The same request can still be confirmed while it is valid.
+    expect([await sold({}, at(5)), await sold({}, at(14))]).toEqual([true, false]);
+    // Prepared again beside the first: this one is another request, and nobody answered it.
+    await rejected.again(batchOf(at(15), { superseded: [{ group: {}, fromBlock: null }] }), at(25));
+    expect(await sold({}, year)).toBe('UNKNOWN');
+    await rejected.decline(at(15)); await rejected.end(at(40));
+    expect(await sold({}, year)).toBe(false);
+  });
+  it('is not known either while its group waits to be prepared again, and FloFi Wallet\'s own is never sent while it is only prepared', async () => {
+    const lost = await grouped({ version: 2, steps: [SELL, PAY] }), minutes = (value: number) => new Date(Date.now() + value * 60_000);
+    await lost.move('PLANNED', 'PREPARED');
+    await lost.again(batchOf(at(1), { self: { nonce: '1' } }), at(60));
+    expect(await sold({}, at(5))).toBe(false);
+    // Only what was handed out before is kept then, and the database says when.
+    await lost.again({ kind: 'EVM_WALLET_BATCH', superseded: [{ group: {}, fromBlock: null }] }, null, 'PLANNED');
+    expect([await sold({ since: minutes(-1) }), await sold({ since: minutes(60) })]).toEqual(['UNKNOWN', false]);
+  });
+  it('cannot be of the exit when its time was over before it, whenever its run ended', async () => {
+    const old = await grouped({ version: 2, steps: [SELL, PAY] }, { askedAt: at(-4_320), validUntil: at(-4_310) });
+    await old.move('PLANNED', 'PREPARED');
+    expect(await sold()).toBe(false);
+    await old.end(at(5));
+    expect([await sold(), await sold({}, at(400 * 1_440))]).toEqual([false, false]);
+    await t.db.query('TRUNCATE workflow_runs, mcp_handoffs CASCADE');
+    // Asked before the exit and still valid after it, it may have sold after it.
+    const near = await grouped({ version: 2, steps: [SELL, PAY] }, { askedAt: at(-12), validUntil: at(-2) });
+    await near.move('PLANNED', 'PREPARED'); await near.end(at(5));
+    expect([await sold(), await sold({ since: new Date(EXIT.getTime() + 1) })]).toEqual([true, false]);
   });
   it('is of these coins, this wallet and this network, and after the exit', async () => {
     const { move, settle } = await grouped({ version: 2, steps: [SELL, PAY] });

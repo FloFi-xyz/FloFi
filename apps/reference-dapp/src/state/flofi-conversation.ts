@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ConversationIdentity, RestoredThread } from './conversation-binding';
 export type { ConversationIdentity, RestoredThread } from './conversation-binding';
 import type { AutomationInput } from '../automations/definition';
+import { inTimeZone } from '../domain/automation-zone';
 import { copilotCopy } from '../domain/copilot-messages';
 import { ownPublicDestination, parseCloakIntent, privateFollowUp, type CloakSeed } from '../domain/cloak-intent';
 import { privateOperationRunning } from '../privacy/activity';
@@ -108,12 +109,13 @@ import { keptCards, type GuardianCard, type GuardianCardRecord, type GuardianThe
 import type { PreparedWorkflowView } from '../automations/views';
 import { shortAddress } from '../domain/wallet-portfolio';
 import { randomBase32, clarificationShape, perpsContextShape, type PerpsPositionReference, type SavedClarification, type SavedPerpsContext } from '../domain/conversation-history';
-import { AUTOMATION_DISMISSED, openAutomationCard, openGuardianCards, type ChatContent, type ChatMessage, type Rendering } from '../domain/chat-message';
+import { AUTOMATION_DISMISSED, automationZoneNote, openAutomationCard, openGuardianCards, type ChatContent, type ChatMessage, type Rendering } from '../domain/chat-message';
 import { languageRequest, replyLanguage, restoredConversationLanguage, type ConversationLanguageState } from '../domain/conversation-language';
 import { assistantSimulation } from '../domain/assistant-facts';
 import { answerReadOnly, readOnlyQuestion } from '../domain/assistant-answers';
 import { termAnswer, termQuestion } from '../domain/operation-terms';
 import { answerConcept, conceptQuestion } from '../domain/intelligence/concepts';
+import { holdsAmount } from '../domain/intelligence/operational-state';
 import { learningCopy } from '../domain/copilot-learning-copy';
 import { workflowSteps } from '../domain/workflow-steps';
 import { aboutNextRequest, bindingIssue, classifyAnswer, continuationReason, conversationExecution, executionQuestion, executionStatusAnswer, reviewExpired, conversationPhase, conversationReview, describeChatChange, executionContinuation, lifecycleRequest, lostSteps,
@@ -285,7 +287,7 @@ function requotedOf(state: unknown): { readonly code: string; readonly runId?: s
 
 type CommitMeta = { exact: boolean; role: 'flofi' | 'ai'; language: ConversationLanguage; notes: readonly string[]; summary?: string;
   readonly batch?: CommitBatch; readonly confirmation?: Readonly<Record<ConversationLanguage, string>>; readonly prepared?: PreparedCommit };
-type DraftedRequest = { readonly command: Command | null; readonly drafts: readonly CanvasSetupDraft[]; readonly text: string; readonly notes: readonly string[]; readonly language: ConversationLanguage };
+type DraftedRequest = { readonly command: Command | null; readonly drafts: readonly CanvasSetupDraft[]; readonly text: string; readonly notes: readonly string[]; readonly language: ConversationLanguage; readonly recall?: string };
 /** P06: a request kept beside an unfinished workflow, exactly as FloFi read it. */
 type HeldRequest = { readonly command: Command; readonly meta: CommitMeta } | DraftedRequest;
 
@@ -827,6 +829,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   const nextOptions = (c: Copy, continuable: boolean, view: ConversationBridge, language: ConversationLanguage) =>
     // P09: the exit of a rebalance is over and nothing holds its assets yet: its second half comes first.
     [...exitWorkflow.current === latest.current.state.workflow.workflowId && copilot.rebalanceOpen?.() ? [translate(language, 'Prepare the new position')] : [], ...continuable || !view.leaveWorkflow ? [c.addAnother] : [], c.modify, ...view.startNewWorkflow || view.leaveWorkflow ? [c.startNew] : []];
+  /** Whether a card on the Canvas still waits for its amount. It is no step yet, so no saved plan holds it and another workflow would drop it. */
+  const settingUp = () => { const { actionSetup, batchSetup, queuedSetups } = latest.current.workflow; return Boolean(actionSetup || batchSetup || queuedSetups?.length); };
   /**
    * P06: what a new operation asked for now does beside the workflow shown. Its own workflow at once when that one ended or only settles; held, and said,
    * when that one still needs its owner or its wallet (never cancelled, never overwritten); null when it belongs to the workflow shown, as before.
@@ -835,6 +839,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const view = latest.current.bridge, workflowId = latest.current.state.workflow.workflowId, stands = view.standing, turn = turnRef.current;
     if (!direct || !operation || !view.leaveWorkflow) return null;
     // P09: a plan nobody started yet takes an ordinary request as its next step. What the server built is a workflow of its own, so that plan is kept first, as any unfinished one is.
+    if (own && settingUp()) return 'HELD';
     if (!stands) return !own || !actionable(latest.current.state.workflow) ? null : turn?.separate ? 'OPEN' : 'HELD';
     const extend = !own && !turn?.separate && (extending.current === workflowId || Boolean(turn && extendsCurrentWorkflow(turn.text)));
     if (stands === 'ENDED') return extend && view.continuable ? null : stands;
@@ -860,7 +865,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     setQuestion(null); extending.current = null; held.current = null; next.current = null; lastCommit.current = null; reviewLock.current = null; watch.current = null; restored.current = null;
     resume.current = null; handover.current = null; lastReview.current = null; requote.current = null; declined.current = new Set(); finished.current = null;
   }
-  const nextBase = () => turnRef.current?.base ?? emptyWorkflow(`workflow-${crypto.randomUUID()}`);
+  /** The empty workflow a request starts apart. One that takes its amount from a workflow FloFi prepared ("the same amount") is as private as that one. */
+  const nextBase = (command: Command | null) => command && holdsAmount(command, copilot.privateAmounts?.() ?? []) ? emptyPreparedWorkflow() : turnRef.current?.base ?? emptyWorkflow(`workflow-${crypto.randomUUID()}`);
 
   function commit(scope: number, command: Command, meta: CommitMeta) {
     const now = latest.current, before = now.state.workflow, own = meta.prepared !== undefined, apart = besides(own || addsOperation(command, before), own);
@@ -877,7 +883,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       say(scope, meta.language, (language, c) => [c.destructive(lostSteps(before, preview.workflow, command, now.context, language).join(', ')),
         { notes: commitNotes(meta, language), options: [c.applyEdit, c.discardEdit] }], meta.role); return;
     }
-    const result = separate ? workflow.startChatWorkflow(own ? emptyPreparedWorkflow() : nextBase(), command) : commitChatCommand(command);
+    const result = separate ? workflow.startChatWorkflow(own ? emptyPreparedWorkflow() : nextBase(command), command) : commitChatCommand(command);
     if (!result.ok) {
       // A refusal sentence (a test network in the public product) is shown as is (the interface translates it); an editor code gets the
       // Copilot's existing explanation.
@@ -938,7 +944,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const { command, drafts, language } = given, apart = besides(!command || addsOperation(command, latest.current.state.workflow));
     if (apart === 'HELD') { hold(scope, language, 'ai', given); return; }
     if (latest.current.bridge.editingPaused && !apart) { say(scope, language, shown => translate(shown, EDITING_PAUSED), 'ai'); return; }
-    const drafted = apart ? workflow.startChatWorkflow(nextBase(), command, drafts) : workflow.draftChatSteps(command, drafts);
+    const drafted = apart ? workflow.startChatWorkflow(nextBase(command), command, drafts) : workflow.draftChatSteps(command, drafts);
     if (!drafted.ok) {
       const error = drafted.error;
       say(scope, language, (shown, c) => error === 'NO_CHANGE' ? c.noChange : error.startsWith('LOCKED_PARAMETER') ? c.locked : / /.test(error) && !/^[A-Z_]+:/.test(error) ? error
@@ -947,7 +953,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     }
     if (command) copilot.committed(command, drafted.expected, false);
     if (apart) leave(); else setQuestion(null);
-    append(scope, { role: 'ai', text: given.text, notes: [...apart ? [conversationCopy(language).apart[apart]] : [], ...given.notes] });
+    append(scope, { role: 'ai', text: given.text, notes: [...apart ? [conversationCopy(language).apart[apart]] : [], ...given.notes], ...given.recall ? { recall: given.recall } : {} });
   }
 
   // ── Review ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1761,11 +1767,11 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     /** P09: a message about the person's Guardians is FloFi's to answer from them, whatever else is open, and never a word about this workflow. */
     const guarding = exactCommand ? null : copilot.asksGuardians?.(text) ?? null;
     // An unfinished workflow is left only once it can be opened again.
-    const planned = Boolean(waiting && 'meta' in waiting && waiting.meta.prepared) && !latest.current.bridge.standing && actionable(latest.current.state.workflow);
-    if (separate && (planned || latest.current.bridge.standing === 'OPEN' || latest.current.bridge.standing === 'WALLET')) {
-      const kept = await latest.current.bridge.keepWorkflow?.();
+    const built = Boolean(waiting && 'meta' in waiting && waiting.meta.prepared), cards = built && settingUp(), planned = built && !latest.current.bridge.standing && actionable(latest.current.state.workflow);
+    if (separate && (cards || planned || latest.current.bridge.standing === 'OPEN' || latest.current.bridge.standing === 'WALLET')) {
+      const kept = !cards && await latest.current.bridge.keepWorkflow?.();
       if (scope !== session.current) return;
-      if (!kept && (planned || latest.current.bridge.standing === 'OPEN')) { held.current = waiting; say(scope, language, (_, c) => [c.notKept, { options: [c.startSeparate] }]); return; }
+      if (!kept && (cards || planned || latest.current.bridge.standing === 'OPEN')) { held.current = waiting; say(scope, language, (_, c) => [c.notKept, { options: [c.startSeparate] }]); return; }
     }
     // The operation as FloFi already read it, with every answer given on the way: its last sentence ("2x") would not say it again.
     if (resumed) {
@@ -2031,7 +2037,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         // BUILD-FLOFI-PRODUCT-FIX-004 (P04): the plan's complete steps are committed and the steps without an amount become the Canvas's draft cards,
         // in one undoable entry. Authoring only: nothing is simulated, reviewed or signed, and Simulate stays held while a card is left.
         if (direct && reply.drafts?.length) {
-          placeDrafts(scope, { command: reply.command ?? null, drafts: reply.drafts, text: reply.text, notes: reply.notes ?? [], language: copilot.language() === 'PT' ? 'PT' : 'EN' });
+          placeDrafts(scope, { command: reply.command ?? null, drafts: reply.drafts, text: reply.text, notes: reply.notes ?? [], language: copilot.language() === 'PT' ? 'PT' : 'EN', ...reply.recall ? { recall: reply.recall } : {} });
           return;
         }
         if (direct && reply.command) {
@@ -2424,6 +2430,14 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     dismissAutomation: () => {
       setAutomation(null); copilot.automationDismissed?.();
       if (automationCard) append(session.current, { role: 'system', text: AUTOMATION_DISMISSED });
+    },
+    /** The hours of the proposal on screen, on another clock: the card, the message that keeps it and what the chat changes next are the same proposal. */
+    zoneAutomation: (timezone: string) => {
+      if (!automationCard || automationCard.ruleId || threadKey.current !== conversationKey) return;
+      const card = { ...automationCard, input: inTimeZone(automationCard.input, timezone) };
+      setAutomation(card); copilot.automationZoned?.(timezone);
+      setThread(old => ({ ...old, messages: old.messages.map(message => message.automationCard?.proposalId === card.proposalId && !message.automationCard.ruleId ? { ...message, automationCard: card } : message) }));
+      append(session.current, { role: 'system', text: automationZoneNote(timezone) });
     },
     createdAutomation: (ruleId: string) => {
       if (!automationCard || automationCard.ruleId || threadKey.current !== conversationKey) return;

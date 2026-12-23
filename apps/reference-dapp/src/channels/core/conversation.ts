@@ -33,6 +33,7 @@ import { PORTFOLIO_RECALL, portfolioNotHereText } from '../../domain/portfolio-c
 import { askedAloud, fittedTo, ownFundsIntent, portfolioGuard, portfolioIntent, portfolioIntentOf, portfolioSubjectOf, threadAfter, type PortfolioIntent, type PortfolioSubject } from '../../domain/portfolio-intent';
 import { portfolioRequestLanguage } from '../../domain/portfolio-intelligence-chat';
 import { automationHandoffPath, isAutomationHandoff } from '../../domain/automation-link';
+import { inOwnWords, OWN_CLOCK_ZONE } from '../../domain/automation-zone';
 import { automationText, conditionPendingOf } from '../../domain/condition-chat';
 import { GUARDIAN_RECALL, guardianAnswer, guardianAskedHere, guardianThreadOf, readsGuardians, type GuardianThread } from '../../domain/guardian-channel';
 import { guardianIntent, type GuardianIntent } from '../../domain/guardian-intent';
@@ -292,7 +293,8 @@ function environment(pending: Command | null, learning: CopilotLearning | null =
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: with lending reads, FloFi reads on request (read-only) the public market comparison; no owner wallet is
   // known here, so no position is ever read.
   const verified = lending?.facts ? { verified: { orcaPrice: null, solanaOwner: null, orcaPositions: null, remaining: [], lending: lending.facts } } : {};
-  return { workflow: BASE, context: CONTEXT, wallet: null, walletChainId: null, pending: visible, facts: buildCopilotFacts({ workflow: BASE, context: CONTEXT, pending: visible }),
+  // This chat knows no device: an hour is the one on the person's own clock, which the form reads where they open it, unless they name another.
+  return { workflow: BASE, context: CONTEXT, wallet: null, walletChainId: null, timezone: OWN_CLOCK_ZONE, pending: visible, facts: buildCopilotFacts({ workflow: BASE, context: CONTEXT, pending: visible }),
     ...learning ? { learning } : {}, surface, ...lending ? { lendingReads: true, ...verified } : {}, ...agent ? { agent: true } : {} };
 }
 /** BUILD-FLOFI-UNIFIED-COPILOT-001: the FloFi pages a channel reply may link to (relative; delivery resolves them against its trusted origin). */
@@ -751,14 +753,15 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   // Automations are created and changed only in the FloFi app (owner wallet proof); the chat says so and links there, never a dead-end button.
   const handoff = HANDOFF[next.language === 'PT' ? 'PT' : 'EN'];
   // C07: what FloFi understood of an automation, whole, and a link that opens the form filled in with it. It creates nothing, and holds no wallet address, asset or position of the person's.
-  const proposed = reply.kind === 'AUTOMATION_PROPOSAL' && reply.automation ? reply.automation : null, filled = proposed && automationHandoffPath({ input: proposed }), said = proposed && automationText(proposed, next.language === 'PT' ? 'PT' : 'EN', env.timezone === undefined);
+  const spoken = next.language === 'PT' ? 'PT' : 'EN';
+  const proposed = reply.kind === 'AUTOMATION_PROPOSAL' && reply.automation ? reply.automation : null, filled = proposed && automationHandoffPath({ input: proposed }), said = proposed && automationText(proposed, spoken);
   const explained = [handoff.automationProposal, ...filled ? [handoff.filled] : []].join(' ');
   const shown = proposed ? (proposed.kind === 'PRICE_TRIGGER' ? [said, explained] : [explained, said]).join('\n') : reply.kind === 'AUTOMATION_PROPOSAL' ? handoff.automationProposal : reply.kind === 'AUTOMATION_MANAGE' ? handoff.manage : reply.text;
   const page = reply.kind === 'AUTOMATION_PROPOSAL' || reply.kind === 'AUTOMATION_MANAGE' ? { label: filled ? handoff.open : handoff.automations, url: filled ?? '/app/automations' }
     : reply.link && (CHANNEL_PAGES.has(reply.link.path) || isAutomationHandoff(reply.link.path)) ? { label: reply.link.label, url: reply.link.path } : null;
   // Closing an unfinished request never touches a proposal that is already waiting to be signed: say so, with the word that withdraws it.
   const waiting = pending && Object.values(DRAFT_DISMISSED).some(dismissed => dismissed === reply.text) ? [lm.proposalKept] : [];
-  const body = [shown, ...reply.notes, ...waiting].filter(Boolean).join('\n') || failureText('COPILOT_UNAVAILABLE', next.language);
+  const body = inOwnWords([shown, ...reply.notes, ...waiting].filter(Boolean).join('\n'), spoken) || failureText('COPILOT_UNAVAILABLE', next.language);
   const after = withCopilot({ ...greeted, language: next.language, choices, requests,
     ...shareWallet && portfolio ? { shareWallet, portfolioTag: portfolio.tag, choosingWallet: false } : {} }, next, env);
   const replies = market && reply.markdown && reply.topic === 'MARKET_DATA' ? marketMessages(body, choices, page) : [{ text: body, choices, link: page }];

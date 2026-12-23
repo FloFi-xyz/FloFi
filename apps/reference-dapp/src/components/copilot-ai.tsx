@@ -19,7 +19,7 @@ import { LEARNING_CHANGED } from './wallet-proof';
 import type { Command } from '../domain/commands';
 import { amountSource, workflowTouches, type AwaitingAmount } from '../domain/amount-shortcuts';
 import type { Workflow } from '../domain/initial-workflow';
-import { ownAmounts, preparedAmounts, type PreparedAmounts } from '../domain/intelligence/operational-state';
+import { preparedAmounts, privateAmounts, type PreparedAmounts } from '../domain/intelligence/operational-state';
 import { chainStatus } from '../domain/artifact-chain';
 import { buildCopilotFacts, simulationFlowOf, type CopilotFacts, type SimulationFlow } from '../domain/copilot-answers';
 import { assistantSimulation } from '../domain/assistant-facts';
@@ -30,8 +30,7 @@ import { recalledText } from '../domain/portfolio-chat';
 import { mentionsOwnFunds, portfolioSubjectOf } from '../domain/portfolio-intent';
 import { applyMarketPatch, marketPatchOf } from '../domain/market-agent-context';
 import { openAutomationCard, type ChatMessage } from '../domain/chat-message';
-import { COPILOT_TRANSCRIPT } from '../domain/copilot-intent-v2';
-import { DRAFT_DISMISSED, bounded, resolveWalletShare, proposeHoldingSequence, automationCreated, automationDismissed, awaitingAmount as engineAwaitingAmount, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn, asksPortfolio, asksYields, asksGuardians, guardianCardsShown, guardianChosenTurn, guardiansSaved, needsWallets, portfolioKeyOf, portfolioOnlyTurn, withRecall,
+import { DRAFT_DISMISSED, askedLine, bounded, optionChosen, resolveWalletShare, proposeHoldingSequence, automationCreated, automationDismissed, automationZoned, awaitingAmount as engineAwaitingAmount, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn, asksPortfolio, asksYields, asksGuardians, guardianCardsShown, guardianChosenTurn, guardiansSaved, needsWallets, portfolioKeyOf, portfolioOnlyTurn, withRecall,
   type PortfolioReadResult, type TurnStart, type AgentTurnResult, type CopilotConversation, type CopilotEnvironment, type CopilotReply, type CopilotResultV2, type CopilotVerified, type ReplyLearning } from '../domain/copilot-conversation';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult } from '../domain/copilot-agent';
 import { namesSavedRecipient, rebindCopilot, restorableCopilot, restoredCopilot, snapshotOf, UNBOUND_SNAPSHOT, type ContextSnapshot, type CopilotBinding,
@@ -248,7 +247,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   const turnBase = useRef<Workflow | null>(null);
   /** The empty workflow the last such operation was read against: a question left open about it waits for its answer there. */
   const aside = useRef<Workflow | null>(null);
-  /** P09: the amounts of a workflow FloFi prepared, as this page first saw it: what the person changes after that is theirs. */
+  /** P09: the amounts of a workflow FloFi prepared, as this page first saw it: what the person writes after that is theirs. */
   const prepared = useRef<PreparedAmounts | null>(null);
   /** The workflow, proposal, wallet and facts a message is written against (everything but the saved recipients). */
   const contextNow = useCallback((): CopilotEnvironment => {
@@ -283,7 +282,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     const view = learningView.current;
     const interfaceLanguage = interfaceLanguageRef.current, replyLanguage = replyLanguageRef.current;
     return { ...interfaceLanguage ? { interfaceLanguage } : {}, ...replyLanguage ? { replyLanguage } : {}, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, workflow: current, context: store.context, wallet: now.wallet.account, walletChainId: now.wallet.chainId, pending: store.pending, facts,
-      verified, ...view?.enabled ? { learning: view.learning } : {}, surface: 'WEB', poolReads: true, lendingReads: true, marketReads: true, portfolioReads: true, yieldReads: true, conditionReads: true, guardianReads: true, ownAmounts: ownAmounts(prepared.current, { workflow: current, context: store.context }), accountKey: accountRef.current?.scope ?? null,
+      verified, ...view?.enabled ? { learning: view.learning } : {}, surface: 'WEB', poolReads: true, lendingReads: true, marketReads: true, portfolioReads: true, yieldReads: true, conditionReads: true, guardianReads: true, preparedAmounts: prepared.current, accountKey: accountRef.current?.scope ?? null,
       ...agentic.current ? { agent: true } : {}, ...direct ? { canvasDrafts: true } : {} };
   }, []);
   const environmentNow = useCallback((): CopilotEnvironment => ({ ...contextNow(), ...recipientsNow() }), [contextNow, recipientsNow]);
@@ -455,6 +454,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   /** The owner created the automation FloFi proposed: a later schedule change is a confirmed replacement of the saved rule. */
   const automationCreatedNow = useCallback(() => { conversation.current = automationCreated(conversation.current); }, []);
   const automationDismissedNow = useCallback(() => { conversation.current = automationDismissed(conversation.current); }, []);
+  const automationZonedNow = useCallback((timezone: string) => { conversation.current = automationZoned(conversation.current, timezone); }, []);
   /** BUILD-CHAT-LEARNING-001: performs the memory action the user just confirmed, and reports the turn's content-free feedback. */
   const settle = useCallback(async (input: CopilotReply): Promise<CopilotReply> => {
     let reply = input;
@@ -816,10 +816,10 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   }, [interpret, portfolioAlone]);
   const proposalSentence = useCallback((command: Command | undefined) => command ? proposals.current.get(command) ?? null : null, []);
   return { mode, enabled: mode === 'live' || mode === 'replay', mayInterpret: mode === 'loading' || mode === 'live' || mode === 'replay', busy, respond, streamed, stop, stoppable,
-    reset, proposalSentence, learning, refreshLearning, committed, clear, language, drafting, explaining, automationCreated: automationCreatedNow, automationDismissed: automationDismissedNow,
+    reset, proposalSentence, learning, refreshLearning, committed, clear, language, drafting, explaining, automationCreated: automationCreatedNow, automationDismissed: automationDismissedNow, automationZoned: automationZonedNow,
     pendingAside: () => {
       const current = conversation.current;
-      return Boolean(current.draft?.question && current.transcript.at(-1)?.text !== COPILOT_TRANSCRIPT.asked + current.draft.question);
+      return Boolean(current.draft?.question && current.transcript.at(-1)?.text !== askedLine(current.draft));
     },
     awaitingAmount: awaitingAmountNow, restorable, restore, holdsRequest,
     routeExact: async (command: Command, language: 'EN' | 'PT') => {
@@ -836,6 +836,8 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     guardianCards: (cards: readonly GuardianCard[]) => { conversation.current = guardianCardsShown(conversation.current, cards); },
     guardiansSaved: (ids: readonly string[]) => { conversation.current = guardiansSaved(conversation.current, ids, whose()); },
     guardianMemory: () => conversation.current.guardians ?? null,
+    /** P09: the amounts of the workflow shown that no model is told: another one that starts with one of them is private too. */
+    privateAmounts: () => privateAmounts(contextNow()),
     /** P09: the exit of a rebalance was started here and its second half was not. */
     rebalanceOpen: () => Boolean(conversation.current.guardians?.reopen),
     marketMemory: () => {
@@ -848,7 +850,8 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       const cardAt = messages.findLastIndex(message => message.automationCard !== undefined), card = messages.slice(cardAt + 1).some(message => message.plan || message.steps?.length) ? null : openAutomationCard(messages);
       const boundary = messages.findLastIndex(message => message.role !== 'you' && (message.text === DRAFT_DISMISSED.EN || message.text === DRAFT_DISMISSED.PT));
       const transcript = bounded(messages.slice(boundary + 1).slice(-24).flatMap((message): import('../domain/copilot-conversation').TranscriptEntry[] => {
-        if (message.role === 'you') return [{ role: 'user', text: message.text, agent: true }];
+        // A pressed button that names a step or a position is recalled as the choice it was: its label says what that one pays or holds.
+        if (message.role === 'you') return [{ role: 'user', text: optionChosen(message.text) ?? message.text, agent: true }];
         if (message.role !== 'ai') return [];
         // A private answer is recalled as the note kept with it, never as its text: what the person holds is theirs, after a reload too.
         return [{ role: 'assistant', text: recalledText(message), agent: true }];

@@ -13,7 +13,7 @@
  * A Guardian of another account and an id that does not exist are the same answer.
  */
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
-import { nativeAsset, networkName } from '../automations/expression.ts';
+import { nativeAsset, networkName, say } from '../automations/expression.ts';
 import { comparesMarkets, GUARDIAN_LIFECYCLE, GUARDIAN_LIMITS, GUARDIAN_METRICS, GUARDIAN_MODES, GUARDIAN_RECIPES, GUARDIAN_TYPE_WORDS, GUARDIAN_TYPES, guardianMetrics, guardianPreset, guardianText, guardianTypeText, readGuardianExpression,
   readGuardianRecipe, type GuardianExpression, type GuardianMode, type GuardianRecipe, type GuardianType } from '../automations/guardian.ts';
 import { MARKET_NETWORKS } from '../automations/trigger.ts';
@@ -127,6 +127,8 @@ function assetName(key: string): string | null {
   const found = id === 'native' ? null : resolveAssetReference(chain, id), symbol = id === 'native' ? nativeAsset(network).symbol : PEGGED_ASSETS.get(key)?.symbol ?? (found?.kind === 'FOUND' ? found.asset.symbol : null);
   return symbol && `${symbol} (${networkName(network)})`;
 }
+/** Where it looks, as its owner chose it. Of one position it says only that it is one: its protocol and network are part of what the wallet holds. */
+const scopeOf = (entry: GuardianEntry, language: Language): string => entry.guardian?.scope.kind === 'POSITION' ? say(language, 'One position', 'Uma posição') : scopeLine(entry, language);
 /**
  * What a Guardian is set to do and whether it runs. The same for a loan that is fine and one that is about to be liquidated: nothing of its report, its attention, its alerts or their number is here.
  * That its wallet left the account is about the account, and says why it stopped.
@@ -136,7 +138,7 @@ function statusOf(entry: GuardianEntry, language: Language, origin: string) {
   const running = rules.filter(rule => rule.state === 'ACTIVE'), checks = (running.length ? running : rules).map(rule => ordinaryChecks(rule.owner, rule)), first = (times: readonly (string | null)[]) => times.some(at => at === null) ? null : [...times].sort()[0] ?? null;
   return { guardianId: entry.id, ruleIds: rules.map(rule => rule.ruleId), name: typeLabel(entry, language), type: guardian?.type ?? null, typeLabel: typeLabel(entry, language), state: entry.state, stateLabel: statusLabel(entry, language),
     ...rules.some(rule => rule.guardian?.attention === 'REVOKED') ? { walletRemovedFromAccount: true } : {}, wallets: rules.map(rule => walletLabel(rule.owner)),
-    condition: guardian?.text[language] ?? null, ...guardian ? marketsOf(guardian.expression, language) : {}, checkEveryMinutes: guardian?.expression.checkEveryMinutes ?? null, scope: guardian ? scopeLine(entry, language) : null, ...names.length ? { assets: names } : {}, ...names.length < assets.length ? { assetsNotNamed: true } : {},
+    condition: guardian?.text[language] ?? null, ...guardian ? marketsOf(guardian.expression, language) : {}, checkEveryMinutes: guardian?.expression.checkEveryMinutes ?? null, scope: guardian ? scopeOf(entry, language) : null, ...names.length ? { assets: names } : {}, ...names.length < assets.length ? { assetsNotNamed: true } : {},
     mode: guardian?.mode ?? null, prepares: guardian?.recipe?.kind ?? null, cooldownMinutes: guardian?.cooldownMinutes ?? null, tellWhenOver: guardian?.recovery ?? null,
     lastCheckAt: first(checks.map(({ last }) => last)), nextCheckAt: running.length ? [...checks.flatMap(({ next }) => next ?? [])].sort()[0] ?? null : null, link: `${origin}${guardianPagePath(rules[0]!.ruleId)}` };
 }

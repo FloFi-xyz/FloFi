@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { ConversationLanguage, ConversationReview } from './conversation-lifecycle';
 import type { AwaitingAmount } from './amount-shortcuts';
+import { validTimeZone } from '../automations/schedule';
+import { inTimeZone } from './automation-zone';
 
 /**
  * One FloFi chat message (`state/flofi-conversation.ts` writes them; `components/copilot-panel.tsx` shows them). Presentation only: a message
@@ -116,15 +118,21 @@ export type Rendering = string | readonly [string, Partial<ChatContent>?];
 
 /** The text `dismissAutomation` records when the owner dismisses a Chat automation proposal. */
 export const AUTOMATION_DISMISSED = 'Proposal dismissed.';
+const ZONED = 'Proposal time zone: ';
+/** The clock the person put a proposal on, on its card. The history keeps each message as it was first written, so the choice is one of its own; no surface shows it. */
+export const automationZoneNote = (timezone: string): string => `${ZONED}${timezone}`;
+export const isZoneNote = (message: Pick<ChatMessage, 'role' | 'text'>): boolean => message.role === 'system' && message.text.startsWith(ZONED);
 /**
  * P07 (BUILD-FLOFI-MULTICHAIN-AUTOMATION-001): the automation card a restored conversation shows again, as the live conversation keeps it: the
  * latest proposal or created receipt (later messages do not remove it), unless the owner dismissed it afterwards. A receipt carries the
  * server's rule id, so a restored card is created-state and never offers Create automation again.
  */
 export function openAutomationCard(messages: readonly ChatMessage[]): ChatMessage['automationCard'] | null {
+  let timezone: string | null = null;
   for (let index = messages.length - 1; index >= 0; index--) {
-    const message = messages[index]!;
-    if (message.automationCard) return message.automationCard;
+    const message = messages[index]!, card = message.automationCard;
+    if (card) return timezone && !card.ruleId ? { ...card, input: inTimeZone(card.input, timezone) } : card;
+    if (isZoneNote(message)) { const chosen = message.text.slice(ZONED.length); timezone ??= validTimeZone(chosen) ? chosen : null; }
     if (message.role === 'system' && message.text === AUTOMATION_DISMISSED) return null;
   }
   return null;

@@ -210,6 +210,14 @@ describe('targets that come, go and are liquidated', () => {
     expect([ids(now.report.targets), now.report.untracked]).toEqual([[1, 2, 3, 4, 5, 6, 7, 9, 10, 11], 1]);
     expect(w.check(observed(worth(2, null), worth(3, '9.5'), ...many))).toMatchObject({ closed: [{ positionId: pool(1).positionId }], crossed: [{ positionId: pool(8).positionId }] });
   });
+  it('takes on nothing whose value nobody can state, tells nobody of it and counts it, and keeps one it follows', () => {
+    const w = watch(guardianOf('LIQUIDITY', { expression: tree(is('c1', 'IN_RANGE', 'LT', '1')) })), at = (id: number, more: object = {}) => ({ ...target(pool(id), { c1: '0' }), ...more }), unvalued = { unvalued: true as const };
+    const first = w.check(observed(at(1, { worth: '50' }), at(2, unvalued), at(3, unvalued)));
+    expect([first.crossed.map(item => item.positionId), first.report.targets.length, first.report.untracked]).toEqual([[pool(1).positionId], 1, 2]);
+    // Its value is known now: it is taken on, and told of. The first one's is not any more, and it stays.
+    const next = w.check(observed(at(1, unvalued), at(2, { worth: '7' }), at(3, unvalued)));
+    expect([next.crossed.map(item => item.positionId), next.closed, next.report.targets.length, next.report.untracked]).toEqual([[pool(2).positionId], [], 2, 1]);
+  });
   it('a loan that was repaid ends its alert as a recovery, and is not a loan to take on', () => {
     const repaid = (figure: Reading) => observed({ ...target(aave(), { c1: figure }), aside: true as const }), free = { ...read('1000000'), unbounded: 'POSITION_NO_DEBT' }, w = watch(guardianOf('LENDING', { expression: HF }));
     w.check(observed(loan('1.3')));

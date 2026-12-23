@@ -10,7 +10,7 @@ import { editorReducer, initialEditor, type EditorState } from '../domain/editor
 import { parseLocalCommand, type Command } from '../domain/commands';
 import type { SimulationSource } from '../domain/simulation-presentation';
 import type { ConversationBridge, FlofiConversation } from './flofi-conversation';
-import { shownMessage } from '../domain/chat-message';
+import { AUTOMATION_DISMISSED, automationZoneNote, isZoneNote, openAutomationCard, shownMessage } from '../domain/chat-message';
 import { recalledText } from '../domain/portfolio-chat';
 import { setActiveNetworkScope } from '../domain/network-scope';
 import { translate } from '../i18n/translate';
@@ -42,8 +42,10 @@ const { useFlofiConversation, localPrivateRequest } = await import('./flofi-conv
 
 const fixture = reviewFixture(), context = fixture.context;
 let editor: EditorState, past: EditorState[];
+/** Cards waiting on the Canvas for their amount: no step of the workflow yet. */
+let cards: { readonly actionSetup?: object; readonly batchSetup?: object; readonly queuedSetups?: readonly object[] } = {};
 function store() {
-  f.store = { state: editor, context, pending: null,
+  f.store = { state: editor, context, pending: null, ...cards,
     propose: (command: Command) => f.propose.push(command), dismissProposal: () => undefined,
     commitChatCommand: (command: Command) => {
       const before = editor.workflow, next = editorReducer(editor, command, context);
@@ -98,7 +100,7 @@ beforeEach(() => {
   // The engines are certified on test networks (as the unit suites run); the public Mainnet-only refusal has its own case below.
   setActiveNetworkScope('ENGINEERING');
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(reviewNow);
-  editor = initialEditor(); past = []; f.propose = []; f.respond = null; f.portfolio = null; f.guardian = {}; f.recipients = []; direct = true; reviewedPatch = {};
+  editor = initialEditor(); past = []; cards = {}; f.propose = []; f.respond = null; f.portfolio = null; f.guardian = {}; f.recipients = []; direct = true; reviewedPatch = {};
   // Like the real controls, authorizing starts at the click (a start that never becomes active is reported by the chat).
   controls = { authorize: vi.fn(() => { controls.authorizing = true; return { started: true, issue: null }; }), request: vi.fn(), checkStatus: vi.fn() };
   harness.slots = []; store(); lifecycle(); simulate.mockClear();
@@ -2164,6 +2166,28 @@ describe('BUILD-FLOFI-PRODUCT-FIX-008 (P06): one conversation, several independe
   });
 });
 
+describe('owner request of 2026-12-23: the clock of an automation proposal, chosen on its card', () => {
+  const input = { version: 1, kind: 'DAILY_WATCH', name: 'BTC report', schedule: { frequency: 'DAILY', weekday: null, time: '09:00', timezone: 'America/Sao_Paulo' }, watch: { assets: ['BTC'] }, expiresAt: null }, utc = { ...input, schedule: { ...input.schedule, timezone: 'UTC' } };
+  let told: string[]; beforeEach(() => { told = []; f.guardian = { automationZoned: (timezone: string) => told.push(timezone) }; f.respond = async () => ({ kind: 'AUTOMATION_PROPOSAL', text: 'Here it is.', notes: [], options: [], automation: input }); });
+  afterEach(() => { f.guardian = {}; f.respond = null; });
+  it('is the same proposal on the card, in the message that keeps it and in what the chat changes next', async () => {
+    const chat = await say('BTC price every day at 9'), { proposalId } = chat.automationCard!; expect(chat.automation).toEqual(input);
+    chat.zoneAutomation('UTC'); const after = render(); expect(after.automationCard).toEqual({ proposalId, input: utc }); expect(told).toEqual(['UTC']);
+    expect(after.messages.find(message => message.automationCard)?.automationCard).toEqual({ proposalId, input: utc });
+  });
+  it('is kept by a history that keeps every message as it was first written, and shown by no surface', async () => {
+    const chat = await say('BTC price every day at 9'), kept = [...chat.messages]; chat.zoneAutomation('UTC'); const after = render(), added = after.messages.slice(kept.length);
+    expect(added.map(isZoneNote)).toEqual([true]); expect(openAutomationCard(kept)?.input).toEqual(input); expect(openAutomationCard([...kept, ...added])?.input).toEqual(utc);
+    // The latest one chosen counts, a note nobody can read is none, and a rule already created stays on its own.
+    const note = (timezone: string) => ({ ...added[0]!, id: 99, text: automationZoneNote(timezone) }); expect(openAutomationCard([...kept, ...added, note('Europe/Lisbon')])?.input).toMatchObject({ schedule: { timezone: 'Europe/Lisbon' } }); expect(openAutomationCard([...kept, note('Mars/Olympus')])?.input).toEqual(input);
+    const card = kept.find(message => message.automationCard)!; expect(openAutomationCard([{ ...card, automationCard: { ...card.automationCard!, ruleId: 'rule-1' } }, ...added])?.input).toEqual(input); expect(openAutomationCard([...kept, ...added, { ...added[0]!, text: AUTOMATION_DISMISSED }])).toBeNull();
+  });
+  it('is fixed once the automation is created', async () => {
+    const chat = await say('BTC price every day at 9'); chat.createdAutomation('rule-1'); const made = render(); made.zoneAutomation('UTC');
+    expect(render().automationCard).toMatchObject({ ruleId: 'rule-1', input }); expect(told).toEqual([]);
+  });
+});
+
 describe('BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): the person\'s Guardians in the chat', () => {
   const COMMAND = 'swap 10 USDC to WETH on Base Sepolia slippage 100 bps', card = { kind: 'CHANGE', change: 'PAUSE', items: [{ id: `grd_${'a'.repeat(26)}`, name: 'My loan', detail: null }], chosen: [`grd_${'a'.repeat(26)}`] }, memory = { ids: [`grd_${'a'.repeat(26)}`], last: true, key: 'mine' };
   const reply = (over: Record<string, unknown> = {}) => ({ kind: 'ANSWER', text: 'Confirm on the card.', notes: [], options: [], recall: 'Flofi showed a card.', guardians: memory, ...over });
@@ -2213,6 +2237,20 @@ describe('BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): the person\'s Guardians in th
     const edit = { ...parseLocalCommand(`set ${editor.workflow.nodes[0]!.nodeId} amount 12`, editor.workflow, context, null), source: 'CHAT', baseRevision: editor.workflow.revision }; answers({ kind: 'PROPOSAL', text: 'Interpreted as “12”.', notes: [], options: [], command: edit, sentence: 'Swap 12 USDC for WETH' });
     const said = last(await say('make it 12')); expect(said.role).toBe('ai'); expect(said.text).toContain('10'); expect(recalledText(said)).toBe(GUARDIAN_RECALL.CHANGED);
   });
+  it('a request that takes its amount from one, and starts apart, is as private as it is; one with an amount of the person\'s own is an ordinary workflow', async () => {
+    for (const [amount, own] of [['10', false], ['12', true]] as const) {
+      editor = initialEditor(); reviewedPatch = {}; harness.unmount(); harness.slots = []; store(); lifecycle(); answers(reply({ text: '', guardians: memory, guardianPrepared: prepared() })); await say('Prepare a rebalance for my pool');
+      f.guardian = { ...f.guardian, privateAmounts: () => ['10'] }; reviewedPatch = { leaveWorkflow, keepWorkflow: vi.fn(async () => true), standing: 'OPEN', continuable: true }; lifecycle(reviewedPatch); render(); const from = editor.workflow; expect(isPreparedWorkflow(from)).toBe(true);
+      answers({ kind: 'PROPOSAL', text: 'Read.', notes: [], options: [], sentence: 'swap', command: { ...parseLocalCommand(`swap ${amount} USDC to WETH on Base Sepolia slippage 100 bps`, from, context, null), source: 'CHAT', baseRevision: from.revision } });
+      expect(last(await say('and the same amount once more')).options).toContain('Start a separate workflow'); await say('Start a separate workflow');
+      expect(editor.workflow.workflowId).not.toBe(from.workflowId); expect(editor.workflow.nodes).toHaveLength(1); expect(isPreparedWorkflow(editor.workflow), amount).toBe(!own);
+    }
+  });
+  it('what is said of the cards laid out beside it keeps the note a model may read in its place', async () => {
+    const command = parseLocalCommand(COMMAND, editor.workflow, context, null); f.store = { ...f.store, draftChatSteps: () => (f.store.commitChatCommand as (command: Command) => unknown)({ ...command, source: 'CHAT' } as Command) };
+    answers({ kind: 'PROPOSAL', text: 'I laid out the 2 steps: Swap 10 USDC.', recall: 'I laid out the 2 steps: Swap … USDC.', notes: [], options: [], sentence: 'swap', command, drafts: [{ action: 'bridge' }] });
+    expect(last(await say('lay out the same amount and a bridge'))).toMatchObject({ role: 'ai', text: 'I laid out the 2 steps: Swap 10 USDC.', recall: 'I laid out the 2 steps: Swap … USDC.' });
+  });
   it('beside a plan nobody started is never one more step of it: the plan is kept first, and stays when it cannot be', async () => {
     await say(COMMAND); const shown = editor.workflow, keepWorkflow = vi.fn(async () => false); reviewedPatch = { leaveWorkflow, keepWorkflow, standing: null }; lifecycle(reviewedPatch); render();
     answers(reply({ text: '', guardians: reopen, guardianPrepared: prepared() }));
@@ -2220,6 +2258,17 @@ describe('BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): the person\'s Guardians in th
     expect(last(await say('Start a separate workflow')).text).toMatch(/^I could not save this unfinished workflow/); expect(editor.workflow).toBe(shown);
     keepWorkflow.mockResolvedValue(true); const chat = await say('Start a separate workflow');
     expect(editor.workflow.workflowId).not.toBe(shown.workflowId); expect(isPreparedWorkflow(editor.workflow)).toBe(true); expect(editor.workflow.nodes).toHaveLength(1); expect(past.at(-1)!.workflow).toBe(shown); expect(last(chat).text).toBe('Step 1 of 2: Close WETH/USDC and collect the fees.');
+  });
+  it('beside cards still waiting for an amount is held as beside a plan with steps: they stay, and it is said', async () => {
+    const shown = editor.workflow, keepWorkflow = vi.fn(async () => true); answers(reply({ text: '', guardians: reopen, guardianPrepared: prepared() }));
+    for (const standing of [null, 'ENDED'] as const) for (const waiting of [{ actionSetup: { id: 'setup-1' } }, { queuedSetups: [{ id: 'setup-2' }] }, { batchSetup: { id: 'setup-3' } }]) {
+      cards = waiting; store(); reviewedPatch = { leaveWorkflow, keepWorkflow, standing }; lifecycle(reviewedPatch); render();
+      const chat = await say('Prepare a rebalance for my pool'); expect(last(chat).text).toMatch(/^This workflow is not finished/); expect(last(chat).options).toEqual(['Start a separate workflow']); expect(editor.workflow).toBe(shown);
+      // No saved plan holds such a card, so it is not left for another workflow even then.
+      expect(last(await say('Start a separate workflow')).text).toMatch(/^I could not save this unfinished workflow/); expect(editor.workflow).toBe(shown);
+    }
+    expect(keepWorkflow).not.toHaveBeenCalled(); expect(leaveWorkflow).not.toHaveBeenCalled();
+    cards = {}; store(); reviewedPatch = { leaveWorkflow, keepWorkflow, standing: null }; lifecycle(reviewedPatch); render(); expect(last(await say('Start a separate workflow')).text).toBe('Step 1 of 2: Close WETH/USDC and collect the fees.');
   });
   it('when the exit is over, its second half is the first thing offered', async () => {
     answers(reply({ text: '', guardians: reopen, guardianPrepared: prepared() })); await say('Prepare a rebalance for my pool');

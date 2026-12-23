@@ -10,7 +10,7 @@ import { createTestWallet, type TestWallet } from '../../../packages/reference-r
 import { test, expect, readWorkflowIr } from './fixtures';
 import { installJourneyWallet, walletRequests } from './journey-fixtures';
 import { chooseTheme, portfolioPositions } from './build-entry-navigation';
-import { allowEdits, assertAutomationHarness, dispatch, occurrencesOf, query } from './automation-fixtures';
+import { allowEdits, assertAutomationHarness, dispatch, occurrencesOf, query, setPrices } from './automation-fixtures';
 import { positionsControl, type SeededPositions } from './liquidity-position-fixtures';
 
 test.beforeAll(async () => {
@@ -96,7 +96,8 @@ test('from a position of the Portfolio: it watches exactly that position, tells 
 test('from the Agents page: every pool of the wallet, and what it prepares opens in Build as exactly that step', async ({ page, networkGuard }) => {
   test.setTimeout(120_000);
   const wallet = createTestWallet(), out = POOL_TICK + 1_000;
-  await harness('chain', { action: 'reset' });
+  // This chain has no batch reader, so the pool's own price cannot say what the position is worth: a Guardian of the whole wallet follows it by the price of ether.
+  await harness('chain', { action: 'reset' }); await setPrices({ ETH: '3000' });
   const seeded = await positionsControl<SeededPositions>({ action: 'reset', owner: wallet.address.toLowerCase(), positions: [{ tickLower: out, tickUpper: out + 2_000, liquidity: '2000000000000000' }] });
   await open(page, wallet);
   const section = guardiansOf(page); await section.getByRole('button', { name: 'New Guardian', exact: true }).click();

@@ -136,17 +136,29 @@ describe('whether the coins of an exit were already used for another position', 
 });
 
 describe('whether a swap sold what an exit delivered', () => {
-  it('counts an EVM request that nobody answered for as long as it can land, and one that was sent until its outcome is known', async () => {
+  it('counts an EVM request until its outcome is known, and says apart the one that nobody answered', async () => {
     const world = await uniswapWorld('base'), receipt = receiptOf((await exited(world)).record, positionOf(world)), exitedAt = Date.parse(receipt.reviewedAt!), later = (ms: number) => new Date(exitedAt + ms);
     const { ASKED: { record: asked }, SENT: { record: sent }, DONE: { record: done } } = await baseSwap('USDC', receipt.at + 5, later(0)), { attempts, quote } = asked as { attempts: Json[]; quote: { expiresAt: string } }, last = attempts.length - 1;
     const over = Date.parse(quote.expiresAt) + 1_200_000 - exitedAt, state = (record: unknown, value: string) => changed(record, ['attempts', last, 'state'], value);
-    expect([soldAfter(asked, receipt, later(over)), soldAfter(asked, receipt, later(over + 1))]).toEqual([true, false]);
-    // Sent, or perhaps sent: time alone does not settle it.
-    for (const record of [sent, state(asked, 'UNKNOWN'), state(sent, 'PENDING')]) expect(soldAfter(record, receipt, later(over + 1))).toBe(true);
+    // Nobody looks for its transaction on this network, so its time settles nothing: the wallet may have sent it and its answer been lost.
+    for (const record of [asked, state(asked, 'UNKNOWN')]) expect([over, over + 1, over + 400 * 86_400_000].map(ms => soldAfter(record, receipt, later(ms)))).toEqual(['UNKNOWN', 'UNKNOWN', 'UNKNOWN']);
+    for (const record of [sent, state(sent, 'PENDING')]) expect(soldAfter(record, receipt, later(over + 1))).toBe(true);
+    // Asked before the exit, it is not the swap of a second step: it counts for as long as it can land. A date that is missing is not "before".
+    const earlier = changed(asked, ['attempts', last, 'createdAt'], new Date(exitedAt - 1).toISOString());
+    expect([soldAfter(earlier, receipt, later(over)), soldAfter(earlier, receipt, later(over + 1))]).toEqual([true, false]);
+    expect([soldAfter(changed(earlier, ['attempts', last, 'createdAt'], null), receipt, later(over + 1)), soldAfter(earlier, { ...receipt, reviewedAt: null }, later(over + 1))]).toEqual(['UNKNOWN', 'UNKNOWN']);
+    // FloFi looks for the transaction of a request bound to its owner's nonce: one that it did not find by then never landed.
+    const bound = changed(asked, ['quote', 'ownerReview'], { account: receipt.owner });
+    expect([soldAfter(bound, receipt, later(over)), soldAfter(bound, receipt, later(over + 1))]).toEqual(['UNKNOWN', false]);
+    // Found in a shape that FloFi does not reconcile, it executed all the same.
+    expect(soldAfter(changed(bound, ['divergence'], 'RELAYED_EXECUTION_UNSUPPORTED_SHAPE'), receipt, later(over + 1))).toBe(true);
     // One that could only have landed before the exit was reviewed is not of its coins, and neither is one that ended with nothing sold.
     const old = (record: unknown) => changed(record, ['quote', 'expiresAt'], new Date(exitedAt - 1_200_001).toISOString());
-    expect([soldAfter(old(state(asked, 'UNKNOWN')), receipt, later(0)), soldAfter(changed(old(state(asked, 'UNKNOWN')), ['quote', 'conversion'], 'UNWRAP'), receipt, later(0))]).toEqual([false, true]);
+    expect([soldAfter(old(state(asked, 'UNKNOWN')), receipt, later(0)), soldAfter(changed(old(state(asked, 'UNKNOWN')), ['quote', 'conversion'], 'UNWRAP'), receipt, later(0))]).toEqual([false, 'UNKNOWN']);
     for (const nothing of ['REJECTED', 'REVERTED']) expect(soldAfter(state(asked, nothing), receipt, later(0)), nothing).toBe(false);
+    // The wallet said that it was rejected, and the network that it was executed.
+    const executed = changed(state(asked, 'REJECTED'), ['divergence'], 'REJECTED_ATTEMPT_EXECUTED');
+    expect([soldAfter(executed, receipt, later(over + 1)), soldAfter(old(executed), receipt, later(0)), soldAfter(changed(executed, ['attempts', last, 'state'], 'REVERTED'), receipt, later(0))]).toEqual([true, false, false]);
     expect(soldAfter(changed(sent, ['divergence'], 'NONCE_CONSUMED_BY_DIFFERENT_TRANSACTION'), receipt, later(0))).toBe(false);
     expect(soldAfter(changed(sent, ['divergence'], 'TRANSACTION_MISMATCH'), receipt, later(0))).toBe(true);
     // What landed is dated by its own block, and one that reverted sold nothing.
@@ -159,6 +171,15 @@ describe('whether a swap sold what an exit delivered', () => {
     // Another network's swap is not this one's; what is not a swap record is not read as "nothing".
     expect(soldAfter(changed(done, ['quote', 'chainId'], 1), receipt, NOW)).toBe(false);
     for (const unknown of [null, 'x', {}, changed(done, ['attempts'], null)]) expect(soldAfter(unknown, receipt, NOW)).toBeNull();
+  });
+  it('dates an unwrap by when it was asked, because it has no deadline', async () => {
+    const world = await uniswapWorld('base'), receipt = receiptOf((await exited(world)).record, positionOf(world)), exitedAt = Date.parse(receipt.reviewedAt!), day = 86_400_000;
+    const { ASKED: { record: asked }, SENT: { record: sent } } = await baseSwap('WETH', receipt.at + 5, new Date(exitedAt)), last = (asked as { attempts: Json[] }).attempts.length - 1;
+    const unwrap = (record: unknown, before: number, state?: string) => { const dated = changed(changed(record, ['quote', 'conversion'], 'UNWRAP'), ['attempts', last, 'createdAt'], new Date(exitedAt - before).toISOString()); return state ? changed(dated, ['attempts', last, 'state'], state) : dated; };
+    // Left without an answer weeks before the exit, in either form, it never holds back what the exit paid.
+    for (const state of ['PREPARED', 'UNKNOWN']) expect([60 * day, day, day - 1].map(before => soldAfter(unwrap(asked, before, state), receipt, new Date(exitedAt + 365 * day))), state).toEqual([false, false, true]);
+    // Asked after it, nobody can say. With a hash it was sent, and may land at any time.
+    expect([soldAfter(unwrap(asked, -5_000), receipt, new Date(exitedAt + 365 * day)), soldAfter(unwrap(sent, 60 * day), receipt, new Date(exitedAt))]).toEqual(['UNKNOWN', true]);
   });
   it('counts a Solana swap from when it is sent until the chain says that it did not land', async () => {
     const world = await orcaWorld(), receipt = receiptOf((await exited(world)).record, positionOf(world)), { SENT: { record: sent }, DONE: { record: done } } = await jupiterSwap('SOL', receipt.at + 5, NOW, receipt.owner);

@@ -34,7 +34,8 @@ server and the V2 components. No new table, migration, service, dependency, envi
 
 | Read | Budget |
 | --- | --- |
-| A wallet | one read shared by the rules of that wallet for 30 s, two at once per process. Loan, pool and fee Guardians ask for positions only: no balance, token index or CoinGecko request |
+| A wallet | one read shared by the rules of that wallet for 30 s, two at once per process. Loan, pool and fee Guardians ask for positions only: no balance or token index |
+| New pool positions of two tokens without a feed | CoinGecko, for those tokens, until the position is followed: at most 20 in one batch |
 | Markets | the existing caches, shared by every Guardian of a process |
 | Pegs | Chainlink first. CoinGecko only for coins without a feed, or away from the peg |
 | No room for a read | tried again in a minute, at most three times in a row |
@@ -49,6 +50,19 @@ server and the V2 components. No new table, migration, service, dependency, envi
 - A liquidated Jupiter Lend position was left out in silence.
 - The public request counter gave up before an idle instance could connect to the database, so most requests of a quiet site went uncounted.
 - A long page let the window scroll into an empty area below it (`appv2/shell.module.css`): the page now holds its own absolutely placed words.
+- An automation asked for over several messages, in the web chat and in Telegram (owner report of 2026-12-23): "prepare a purchase" could never answer "only check the asset, or prepare a trade?", because the first
+  reading of a closed choice always stood; a price notification was taken for a trade to ask about; "operação" was searched as a token; "1USDC" and "às 15h30," were not read; a token named after the rest
+  ("cbBTC on Base") never completed the purchase; and "buy BTC … por dia" opened a single purchase of Bitcoin. Tests: `domain/copilot-automation.test.ts`, `domain/market-monitoring-chat.test.ts`,
+  `channels/core/conversation-market-monitoring.test.ts` (the reported conversation, message by message).
+- An hour said in Telegram was saved in UTC, because a chat knows no device: "09:00" opened the form as 09:00 UTC. It is now the person's own hour: the form opens it in the zone of their device, unless they
+  asked for UTC or named a zone. That clock travels with the proposal as a zone of its own (`OWN_CLOCK_ZONE`), so a later question about UTC never moves it. Every automation card offers UTC beside Brazil and
+  Lisbon: the Canvas card, the proposal in the chat and the Automations form (`domain/automation-zone.ts`). A zone chosen on the chat card is kept by the history as a line that no surface shows.
+- "100 USDC no total", "tenho 300 USDC" and "300 USDC por mês" were proposed as each purchase. What each one spends is asked (`domain/automation-amount.ts`), whoever read the request. Two hours, a clock with no name
+  ("GMT-5") and a token found on several networks are asked too, and the answers FloFi suggests ("o 1º", a network) pick one.
+- Owner decision of 2026-12-23, on the automation proposal in the chat and the Review step of the form: figures and short labels only. The sentences about what an execution, a limit or a creation does not
+  authorize are gone (the chat message above the card and the mode chosen in the form say it once), a limit nobody set is not listed, the wallet is a row, and "Scheduled DCA" is "Recurring buy" as elsewhere.
+- Hours are read by one reader in both paths of the chat, with "meio-dia", "8 e meia da noite", "half past 8" and "8 p.m.". One that can be two ("12 da manhã") is asked.
+- A rejection in the wallet was reported from `/approve` only for a payment, so the next step of a prepared rebalance waited for it for ever.
 - A "Monitor my Aave position and tell me if my health factor…" sentence asked about dollars.
 
 ## 5. Not verified

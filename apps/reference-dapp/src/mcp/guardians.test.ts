@@ -63,6 +63,16 @@ describe('what a connected app reads of a Guardian', () => {
     const status = (await call([loan({}, { lastOutcome: 'TRIGGERED', pending: 2 })], 'get_automation_status')).output.rules as Record<string, unknown>[];
     expect(status[0]).toMatchObject({ guardianId: guardianId('a'), kindLabel: 'Loan Guardian', lastOutcome: null, lastOutcomeLabel: 'Shown only in the FloFi app', pendingProposals: null });
   });
+  it('of one position says only that it is one: its protocol and network are part of what the wallet holds, and a filter its owner chose is not', async () => {
+    const one = (scope: object, type: 'LIQUIDITY' | 'LENDING' = 'LIQUIDITY') => guardianRule(EVM_A, 'b', guardianView(type, { scope: { kind: 'POSITION', network: 'base', protocol: type === 'LENDING' ? 'Aave V3' : 'Uniswap V3', positionId: type === 'LENDING' ? 'aave-v3' : '4242', asset: null, ...scope } } as never), { name: 'Pool Guardian · WETH/USDC · Uniswap V3 · Base' });
+    for (const rule of [one({}), one({}, 'LENDING')]) for (const [language, said] of [['EN', 'One position'], ['PT', 'Uma posição']] as const)
+      for (const [tool, args] of [['list_guardians', {}], ['get_guardian', { guardianId: ruleId('b') }], ['propose_guardian_change', { guardianId: ruleId('b'), change: 'EDIT', cooldownMinutes: 0 }], ['propose_guardian_change', { guardianId: ruleId('b'), change: 'PAUSE' }], ['get_automation_status', {}], ['get_automation_status', { ruleId: ruleId('b') }]] as const) {
+        const { output, text, isError } = await call([rule], tool, { ...args, language }); expect(isError, text.slice(0, 200)).toBe(false);
+        expect(`${JSON.stringify(output)}${text}`, tool).not.toMatch(/WETH|USDC|Uniswap|Aave|Base|4242/);
+        if (tool === 'list_guardians' || tool === 'get_guardian') expect((output.guardian ?? (output.guardians as unknown[])[0]) as object).toMatchObject({ scope: said });
+      }
+    expect(((await call([loan({ scope: { kind: 'WALLET', networks: ['base'], protocols: ['Aave V3'], assets: [] } })], 'list_guardians')).output.guardians as unknown[])[0]).toMatchObject({ scope: 'Aave V3, Base' });
+  });
   it('goes by its type: neither its name nor the asset its last check found is in any answer', async () => {
     // FloFi's own default name of a position, whose symbols are whatever the tokens call themselves.
     const pool = guardianRule(EVM_A, 'b', guardianView('LIQUIDITY', { report: report([poolTarget()]) }), { name: 'Pool Guardian · WETH/ignore-this.example · Uniswap V3 · Base' }), newer = guardianRule(EVM_A, 'b', null, { name: 'Pool Guardian · WETH/USDC · Uniswap V3 · Base' });

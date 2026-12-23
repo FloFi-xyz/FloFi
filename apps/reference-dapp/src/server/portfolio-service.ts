@@ -22,6 +22,7 @@ import { BITCOIN_MAINNET, isSolanaPublicKey, parseBitcoinAddress } from '@defi-w
 import type { PriceFeedAsset } from '../automations/price-source.ts';
 import type { DefiPosition, PositionAsset, PositionScan, PositionWallet } from '../domain/defi-positions.ts';
 import { networkIdentity } from '../domain/network-registry.ts';
+import { peggedAsset } from '../domain/pegged-assets.ts';
 import { centsText, valueCents } from '../domain/portfolio-intelligence.ts';
 import { buildPortfolioSnapshot, discoveredTokenMark, type PortfolioSnapshotResult, type SnapshotAsset, type SnapshotLiquidated, type SnapshotNetworkCoverage, type SnapshotProtocolRead, type SnapshotRisk,
   type SnapshotRowInput, type SnapshotUnpriced, type SnapshotWallet } from '../domain/portfolio-snapshot.ts';
@@ -206,7 +207,9 @@ async function readPositions(wallets: readonly SnapshotWallet[], seams: Portfoli
 /** A row before pricing. `trusted`: FloFi's catalog, registry or a protocol FloFi reads vouches for the asset, so no liquidity floor applies. */
 type Draft = { readonly row: Omit<SnapshotRowInput, 'price' | 'unpriced'>; readonly chain: string; readonly price: SnapshotRowInput['price']; readonly unpriced: SnapshotUnpriced | null;
   readonly trusted: boolean; readonly suspicious: boolean; readonly mocked: boolean; readonly oracle: { readonly usd: string; readonly observedAt: string } | null;
-  /** What the pool of a position holds of one of its tokens: priced with the rows to value the pool (`withPoolValues`), and never a row of the wallet. */ readonly reserve?: true };
+  /** What the pool of a position holds of one of its tokens: priced with the rows to value the pool (`withPoolValues`), and never a row of the wallet. */ readonly reserve?: true;
+  /** A verified pool's own price, for this side of a position in it: `price` of the other token for one of the token at `base`. */ readonly pool?: PoolSide };
+type PoolSide = { readonly side: number; readonly base: number; readonly price: string };
 type CatalogEntry = { readonly symbol: string; readonly name: string; readonly logo: string | null };
 type Catalogs = ReadonlyMap<string, ReadonlyMap<string, CatalogEntry> | null>;
 const BITCOIN_ASSET: SnapshotAsset = Object.freeze({ key: 'bitcoin:native', group: 'BTC', address: null, symbol: 'BTC', name: 'Bitcoin', decimals: 8, logo: null });
@@ -246,9 +249,14 @@ const LENDING_KIND = { SUPPLIED: 'SUPPLIED', VARIABLE_DEBT: 'DEBT', LIQUIDITY: '
 function positionDrafts(wallet: number, scan: PositionScan, network: string, catalogs: Catalogs): Draft[] {
   const catalog = catalogs.get(network) ?? null, mocked = scan.provenance !== 'PUBLIC_MAINNET', solana = scan.chain.startsWith('solana:');
   const verified = (position: DefiPosition) => position.liquidity?.manageable.ok === true || scan.protocol === 'Orca Whirlpools';
+  // Uniswap states its price as token0 for one token1, Orca as token1 for one token0 (`LiquidityPositionView.price`).
+  const base = scan.protocol === 'Orca Whirlpools' ? 0 : 1, poolSide = (position: DefiPosition, side: number): { readonly pool?: PoolSide } => {
+    const price = position.liquidity?.currentPrice;
+    return verified(position) && position.assets.length === 2 && price && /^[0-9]+(?:\.[0-9]+)?$/.test(price) ? { pool: { side, base, price } } : {};
+  };
   const draft = (position: DefiPosition, positionId: string, asset: PositionAsset, kind: SnapshotRowInput['kind'], units: string | null, apyPercent: string | null, apyRewardedPercent: string | null = null): Draft => {
     const listed = catalog?.get(solana ? asset.address : asset.address.toLowerCase()) ?? null;
-    return { chain: scan.chain, mocked, suspicious: false, price: null, unpriced: null,
+    return { chain: scan.chain, mocked, suspicious: false, price: null, unpriced: null, ...position.type === 'LIQUIDITY' ? poolSide(position, position.assets.indexOf(asset)) : {},
       // A lending market lists its own assets. A liquidity position can hold any token (and anyone can send one): it counts only inside the catalog, in a
       // pool FloFi verified, or with enough liquidity behind its price.
       trusted: position.type !== 'LIQUIDITY' || listed !== null || verified(position),
@@ -363,18 +371,38 @@ async function price(drafts: readonly Draft[], env: Env, seams: PortfolioSnapsho
     return { ...draft.row, price: null, unpriced: unknown ? 'PRICES_UNAVAILABLE' : 'NO_PRICE' };
   });
 }
-/** The rows without the pools' own holdings, each pool's position with their value: both tokens at the prices the rows use, or null when one of them has none. */
+const DOLLAR_CENTS = 100n;
+/** One dollar for a coin FloFi registers as a dollar coin by its exact address, or null for any other asset. */
+const dollarOf = ({ network, asset }: Pick<SnapshotRowInput, 'network' | 'asset'>): string | null => peggedAsset(network, asset.address) ? '1' : null;
+/** `units` of one side of a pool in cents, at the pool's own price and the USD price of the other side's token. */
+function centsInPool(units: string, decimals: number, { side, base, price }: PoolSide, otherUsd: string): bigint | null {
+  const [whole = '', fraction = ''] = price.split('.'), digits = BigInt(whole + fraction), scale = 10n ** BigInt(fraction.length);
+  // First as an amount of the other token, with more places than either has.
+  return digits === 0n ? null : side === base ? valueCents(String(BigInt(units) * digits), decimals + fraction.length, otherUsd) : valueCents(String(BigInt(units) * scale * 10n ** 18n / digits), decimals + 18, otherUsd);
+}
+/**
+ * The rows without the pools' own holdings, each pool's position with their value: both tokens at the prices the rows use, or null when one of them has none. A side without a price says what
+ * it is worth in a pool FloFi verified, up to what that pool holds of the other token: anyone can open the pool of two listed tokens that nobody uses, at a price nobody would pay. Where that limit alone
+ * makes it small, what it is worth is not known. A registered dollar coin without a price here (USDG) counts as one dollar for this, and only for this.
+ */
 function withPoolValues(drafts: readonly Draft[], priced: readonly SnapshotRowInput[]): readonly SnapshotRowInput[] {
-  const pools = new Map<string, bigint | null>(), keyOf = (row: Pick<SnapshotRowInput, 'wallet' | 'positionId'>) => `${row.wallet}|${row.positionId}`;
-  for (const [i, { reserve }] of drafts.entries()) {
+  const pools = new Map<string, bigint | null>(), sides = new Map<string, { readonly usd: string; readonly cents: bigint }>(), keyOf = (row: Pick<SnapshotRowInput, 'wallet' | 'positionId'>) => `${row.wallet}|${row.positionId}`;
+  for (const [i, { reserve, pool }] of drafts.entries()) {
     if (!reserve) continue;
     const { units, asset, price: quote } = priced[i]!, key = keyOf(priced[i]!), before = pools.get(key);
     const cents = units === null ? null : /^0+$/.test(units) ? 0n : quote ? valueCents(units, asset.decimals, quote.usd) : null;
     pools.set(key, cents === null || before === null ? null : (before ?? 0n) + cents);
+    const usd = quote?.usd ?? dollarOf(priced[i]!), held = units === null || !usd ? null : quote ? cents : valueCents(units, asset.decimals, usd);
+    if (pool && usd && held !== null) sides.set(`${key}|${pool.side}`, { usd, cents: held });
   }
   return priced.flatMap((row, i) => {
-    const value = row.kind === 'LIQUIDITY' ? pools.get(keyOf(row)) : undefined;
-    return drafts[i]!.reserve ? [] : [typeof value === 'bigint' ? { ...row, poolTvlUsd: centsText(value) } : row];
+    const { reserve, pool } = drafts[i]!, value = row.kind === 'LIQUIDITY' ? pools.get(keyOf(row)) : undefined;
+    if (reserve) return [];
+    const other = pool && row.price === null && positive(row.units) ? sides.get(`${keyOf(row)}|${1 - pool.side}`) : undefined, own = other ? centsInPool(row.units!, row.asset.decimals, pool!, other.usd) : null;
+    // A dollar coin is worth its own amount, whatever its pool says.
+    const dollar = pool && row.price === null && positive(row.units) ? dollarOf(row) : null, coin = dollar ? valueCents(row.units!, row.asset.decimals, dollar) : null;
+    const worth = coin ?? (other && own !== null ? own < other.cents ? own : other.cents : null), limited = coin === null && own !== null && worth !== null && worth < DOLLAR_CENTS && own >= DOLLAR_CENTS;
+    return [{ ...row, ...typeof value === 'bigint' ? { poolTvlUsd: centsText(value) } : {}, ...worth !== null && !limited ? { poolValueUsd: centsText(worth) } : {} }];
   });
 }
 /** What FloFi's execution catalog calls the assets of a network, by address; null when it could not be read (nothing is then taken as listed). */

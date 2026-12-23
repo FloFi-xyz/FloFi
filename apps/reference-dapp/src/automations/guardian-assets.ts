@@ -14,7 +14,8 @@
  *
  * One Guardian can be the rules of several wallets, with one scope between them: what it names on a network this wallet cannot be on is another wallet's rule's, and no gap here.
  *
- * Market prices: what the wallet holds is priced by a market source only for a comparison in dollars. A peg is asked of each coin by itself, and a balance is in units.
+ * Market prices: what the wallet holds is priced by a market source for idle balances, whose floor of one dollar decides which of them there are, and for a coin only when dollars are compared:
+ * a peg is asked of each coin by itself.
  *
  * Peg: a verified dollar feed (Chainlink, for USDC and USDT) is read first and answers alone while it says the coin is near its peg. When it says the coin is off, the market price
  * of the exact address is asked too, if enough money stands behind it to be an opinion, and when the two answer the comparison differently nobody is told (PEG_SOURCES_DISAGREE). A
@@ -63,7 +64,11 @@ type Reads = { readonly sources: ReadSources; readonly deps: AssetGuardianDeps; 
 /** An asset of a snapshot by its key: `<network>:<address | native>`. */
 export type AssetRef = { readonly network: string; /** Null: the native asset. */ readonly address: string | null };
 export const assetOfKey = (key: string): AssetRef => { const at = key.indexOf(':'), address = key.slice(at + 1); return { network: key.slice(0, at), address: address === 'native' ? null : address }; };
-const target = (subject: GuardianSubject, readings: ReadonlyMap<string, Reading>): Target => ({ subject, state: 'OPEN', readings });
+/** `rows`: what the wallet has of it, for what it is worth when all of them have a value. */
+const target = (subject: GuardianSubject, readings: ReadonlyMap<string, Reading>, rows: readonly SnapshotRow[] = []): Target => {
+  const sum = rows.length ? valueOf(rows) : null;
+  return { subject, state: 'OPEN', readings, ...sum?.ok ? { worth: sum.usd } : {} };
+};
 function assetSubject(key: string, symbol: string | null): GuardianSubject {
   const { network, address } = assetOfKey(key);
   return { key, label: symbol ?? (address === null ? key : `${address.slice(0, 6)}…${address.slice(-4)}`), network, protocol: null, positionId: null, asset: key, symbol };
@@ -179,7 +184,8 @@ async function stablecoins({ owner, now }: Input, scope: WalletScope, leaves: re
   // A coin its owner named and FloFi registers no peg for stays a target that says so: dropping it would look like it is being watched.
   const strangers = named ? scope.assets.filter(key => !PEGGED_ASSETS.has(key)) : [];
   return answered(held, [...held.coins.map(coin => target(assetSubject(coin.key, coin.symbol), readingsOf(leaves, leaf => leaf.metric === 'PEG_DEVIATION' ? distances.get(coin.key)?.get(leaf.id) ?? failed('READING_MISSING')
-    : leaf.metric === 'EXPOSURE_USD' ? !read ? failed('READING_MISSING') : read.ok ? exposure(read.snapshot, coin, now) : read : failed('CONDITION_METRIC_UNAVAILABLE')))),
+    : leaf.metric === 'EXPOSURE_USD' ? !read ? failed('READING_MISSING') : read.ok ? exposure(read.snapshot, coin, now) : read : failed('CONDITION_METRIC_UNAVAILABLE')),
+    read?.ok ? read.snapshot.rows.filter(row => row.asset.key === coin.key && HELD.has(row.kind)) : [])),
   ...strangers.map(key => target(assetSubject(key, null), readingsOf(leaves, () => failed('PEG_NOT_SUPPORTED'))))]);
 }
 
@@ -260,7 +266,7 @@ async function deposits({ owner, guardian: { scope }, now }: Input, leaves: read
     // An Aave account is one position; a Kamino obligation and a Jupiter Lend vault each are their own. A debt read as exactly zero is none.
     const backs = snapshot.rows.some(item => item.kind === 'DEBT' && item.network === row.network && protocolKey(item.protocol ?? '') === protocolKey(row.protocol ?? '') && (item.positionId === null || row.positionId === null || item.positionId === row.positionId) && !noUnits(item));
     const place = { network: row.network, protocol: row.protocol, positionId: row.positionId, asset: row.asset.key };
-    return target({ key: targetKey(place), label: row.asset.symbol, ...place, symbol: row.asset.symbol, ...backs ? { backsDebt: true as const } : {} }, readings);
+    return target({ key: targetKey(place), label: row.asset.symbol, ...place, symbol: row.asset.symbol, ...backs ? { backsDebt: true as const } : {} }, readings, [row]);
   }));
   // Only a lending protocol holds a deposit: a pool scan that failed says nothing about one.
   const parts = protocolParts(snapshot, now, networks.length > 0, scan => LENDING.has(scan.protocol) && within(networks, scan.network) && (!protocols.length || protocols.includes(scan.protocol)));
@@ -293,7 +299,8 @@ export function idleParts(snapshot: PortfolioSnapshot, key: string, commitments:
     unpriced: cents === null ? rows[0]?.unpriced ?? 'NO_PRICE' : null, observedAt: network.observedAt ?? snapshot.observedAt };
 }
 async function idle({ owner, now }: Input, scope: WalletScope, leaves: readonly GuardianPredicate[], { sources, deps }: Reads): Promise<GuardianObserved> {
-  const read = await sources.snapshot(owner, now, leaves.some(leaf => leaf.metric === 'AVAILABLE_USD') ? 'ALL' : 'UNPRICED'), { commitments: reader } = deps;
+  // Always with its prices: a dollar is the least an asset must be worth to be listed, so without them dust would be listed or not by what another rule happened to ask for.
+  const read = await sources.snapshot(owner, now), { commitments: reader } = deps;
   if (!read.ok) return nothing(read.code);
   const { snapshot } = read, elsewhere = [...new Set(leaves.flatMap(leaf => leaf.market?.networks ?? []))];
   const liquid = snapshot.rows.filter(row => row.kind === 'LIQUID' && row.catalog && within(scope.networks, row.network) && row.units !== null && UNITS.test(row.units) && !noUnits(row) && !(row.valueUsd !== null && compareDecimals(row.valueUsd, ONE_DOLLAR) === -1));
@@ -306,7 +313,7 @@ async function idle({ owner, now }: Input, scope: WalletScope, leaves: readonly 
     for (const leaf of leaves) readings.set(leaf.id, leaf.metric === 'AVAILABLE_BALANCE' ? free.ok ? reading(free.available, free.observedAt, PORTFOLIO_SOURCE, snapshot.mocked) : free
       : leaf.metric === 'AVAILABLE_USD' ? !free.ok ? free : free.availableUsd === null ? failed(free.unpriced ?? 'NO_PRICE') : reading(canonicalDecimal(free.availableUsd), free.observedAt, PORTFOLIO_SOURCE, snapshot.mocked)
         : leaf.metric === 'BEST_APY' ? offered(leaf, await highestOffer(asset, { networks: leaf.market?.networks ?? [], minTvlUsd: leaf.market?.minTvlUsd ?? null }, null, sources, now), rateReading, now.toISOString(), snapshot.mocked) : failed('CONDITION_METRIC_UNAVAILABLE'));
-    return target(assetSubject(key, symbol), readings);
+    return target(assetSubject(key, symbol), readings, snapshot.rows.filter(row => row.kind === 'LIQUID' && row.asset.key === key));
   }));
   // Only assets of the catalog are listed, and the balance read covers all of them: a search for other tokens that failed takes nothing away.
   const networks = scope.assets.length ? [...new Set(scope.assets.map(key => assetOfKey(key).network))] : scope.networks;

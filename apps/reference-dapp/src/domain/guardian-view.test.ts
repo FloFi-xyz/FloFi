@@ -116,8 +116,8 @@ describe('a quiet refresh', () => {
     expect(view({})).toEqual([null, null]);
     expect(view({ unread: [{ ...EVM_B, code: 'X_FAILED' }], omittedWallets: 1 })).toEqual(['Wallet 0xb2b2…b2b2 could not be read. 1 more wallet is not shown.', 'A carteira 0xb2b2…b2b2 não pôde ser lida. Mais 1 carteira não aparece aqui.']);
     expect(view({ unread: [{ ...EVM_A, code: 'X_FAILED' }, { ...EVM_B, code: 'X_FAILED' }], omittedWallets: 3, walletsUnknown: true })[0]).toBe('The list of your wallets could not be read. 2 wallets could not be read. 3 more wallets are not shown.');
-    expect(both(language => partialText({ partial: true, gaps: ['POSITIONS_UNAVAILABLE'], untracked: 4 }, language))).toEqual(['Part of what it watches could not be read in the last check. Your positions could not be read. Not followed here: 4. A Guardian follows a limited number in each wallet.',
-      'Parte do que ele acompanha não pôde ser lida na última verificação. Suas posições não puderam ser lidas. Fora do acompanhamento: 4. Um Guardian acompanha um número limitado em cada carteira.']);
+    expect(both(language => partialText({ partial: true, gaps: ['POSITIONS_UNAVAILABLE'], untracked: 4 }, language))).toEqual(['Part of what it watches could not be read in the last check. Your positions could not be read. Not followed here: 4. A Guardian follows a limited number in each wallet, and a pool position only when its value is known.',
+      'Parte do que ele acompanha não pôde ser lida na última verificação. Suas posições não puderam ser lidas. Fora do acompanhamento: 4. Um Guardian acompanha um número limitado em cada carteira, e uma posição em pool só quando o valor dela é conhecido.']);
     expect(partialText({ partial: false, gaps: [], untracked: 0 }, 'EN')).toBeNull();
   });
 });

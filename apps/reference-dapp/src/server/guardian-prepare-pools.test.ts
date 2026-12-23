@@ -300,13 +300,26 @@ describe('a rebalance, step 2 of 2', () => {
     expect([SIMULATED.status, SENT.status, DONE.status]).toEqual(['SIMULATED', orca ? 'PENDING' : 'HASH', 'RECONCILED']);
     expect(codeOf(await after(world, [SIMULATED]))).toBe('OK');
     // An EVM wallet sends what it was asked itself. FloFi sends a Solana transaction, so an unsigned one never left.
-    expect(codeOf(await after(world, [ASKED]))).toBe(orca ? 'OK' : 'GUARDIAN_PREPARE_EXIT_SWAPPED');
+    expect(codeOf(await after(world, [ASKED]))).toBe(orca ? 'OK' : 'GUARDIAN_PREPARE_EXIT_SWAP_UNKNOWN');
     expect(codeOf(await after(world, [SENT]))).toBe('GUARDIAN_PREPARE_EXIT_SWAPPED');
     const refused = await after(world, [DONE]);
     expect([codeOf(refused), figureOf(refused, 'The exit delivered')?.value]).toEqual(['GUARDIAN_PREPARE_EXIT_SWAPPED', amountsWords([{ units: receipt.received[0], token: receipt.token0 }, { units: receipt.received[1], token: receipt.token1 }])]);
     // Either coin of the exit is one too many; one that landed before the exit is only the past.
     expect(codeOf(await after(world, [(await run(receipt.at + 5, 'coin')).DONE]))).toBe('GUARDIAN_PREPARE_EXIT_SWAPPED');
     expect(codeOf(await after(world, [(await run(receipt.at - 1)).DONE]))).toBe('OK');
+  });
+  it('is not built again a year after its swap was asked and the wallet\'s answer was lost, and says that the result is not known', async () => {
+    const world = await worldOn('base'), { receipt } = await closed(world), { ASKED, DONE } = await baseSwap('USDC', receipt.at + 5, world.now()), later = { ...world, now: () => new Date(world.now().getTime() + 365 * 86_400_000) };
+    const refused = await after(later, [ASKED]);
+    expect([codeOf(refused), figureOf(refused, 'The exit delivered')?.kind]).toEqual(['GUARDIAN_PREPARE_EXIT_SWAP_UNKNOWN', 'EXACT']);
+    // One that is known to have sold is said first, and a request that its owner rejected holds nothing back.
+    expect(codeOf(await after(later, [ASKED, { ...DONE, runId: 'bas-another' }]))).toBe('GUARDIAN_PREPARE_EXIT_SWAPPED');
+    const rejected = structuredClone(ASKED) as unknown as { record: { attempts: { state: string }[] } };
+    rejected.record.attempts.at(-1)!.state = 'REJECTED';
+    expect(codeOf(await after(later, [rejected as unknown as StoredRun]))).toBe('OK');
+    // The same for a swap that has no run of a flow.
+    expect(codeOf(await after(later, [], { soldInRuns: async () => 'UNKNOWN' }))).toBe('GUARDIAN_PREPARE_EXIT_SWAP_UNKNOWN');
+    expect(codeOf(await after(later, [ASKED], { soldInRuns: async () => true }))).toBe('GUARDIAN_PREPARE_EXIT_SWAPPED');
   });
   it('is not held back by a swap of other coins or of another wallet, and is refused when a swap cannot be read', async () => {
     const world = await worldOn('base'), { receipt } = await closed(world), other = await baseSwap('cbBTC', receipt.at + 5, world.now()), { DONE } = await baseSwap('USDC', receipt.at + 5, world.now());

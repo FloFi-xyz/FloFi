@@ -40,7 +40,7 @@ import { observationFresh, type PriceObservation, type PriceResult, type PriceSo
 import { tokenObservationFresh, type TokenObservation, type TokenPriceResult, type TokenPriceSource } from './market-source.ts';
 import { dueAt, latestSlotAtOrBefore, nextPriceCheck, periodStart, type Schedule } from './schedule.ts';
 import { GUARDIAN_TARGET, parseGuardian, type Guardian, type GuardianObserved, type GuardianObserver, type GuardianTargetView } from './guardian.ts';
-import { ALERT_MS, BUSY_RETRY_MS, encodeGuardianReport, guardianReport, postponedGuard, stepGuardian, walletOffset } from './guardian-evaluator.ts';
+import { ALERT_MS, BUSY_RETRY_MS, encodeGuardianReport, followedMarks, guardianReport, postponedGuard, stepGuardian, walletOffset } from './guardian-evaluator.ts';
 import { evaluateExpression, expressionEvidence, hasSustained, parseExpression, predicatesOf, sustainedBefore, sustainedClocks, sustainedFresh, sustainedUnproven, sustainState, type ConditionObserver, type Expression, type Predicate, type Reading } from './expression.ts';
 import type { Attention, AutomationStore, EvaluationCommit, EvaluationReads, EvaluationResult, NewEvaluation, NewOccurrence, Owner, RuleRecord } from './store.ts';
 import { marketTokenKey, stepMet, stepTrigger, validTriggerState, INITIAL_TRIGGER_STATE, type TriggerState } from './trigger.ts';
@@ -214,16 +214,16 @@ async function expressed(deps: EvaluatorDeps, rule: RuleRecord, reads: Evaluatio
 /** What phase 1 found of a Guardian. REVOKED: its account no longer holds the wallet, and nothing was read. */
 type Watched = { readonly guardian: Guardian; readonly found: GuardianObserved | 'REVOKED' };
 /** Everything a Guardian watches, read once for `now`. Without an observer, or if one breaks its promise not to throw, nothing was read: unknown, never gone. */
-export async function readGuarded(observer: GuardianObserver | null | undefined, owner: Owner, guardian: Guardian, now: Date): Promise<GuardianObserved> {
+export async function readGuarded(observer: GuardianObserver | null | undefined, owner: Owner, guardian: Guardian, now: Date, /** The marks of the targets it already follows. */ known?: ReadonlySet<string>): Promise<GuardianObserved> {
   const none = (code: string): GuardianObserved => ({ scan: 'UNAVAILABLE', code, targets: [] });
-  return observer ? observer.observe({ owner, guardian, now }).catch(() => none('READING_FAILED')) : none('CONDITION_SOURCE_OFF');
+  return observer ? observer.observe({ owner, guardian, now, ...known ? { known } : {} }).catch(() => none('READING_FAILED')) : none('CONDITION_SOURCE_OFF');
 }
 async function watched(deps: EvaluatorDeps, rule: RuleRecord, guardian: Guardian, now: Date): Promise<Watched> {
   if (guardian.account !== null) {
     if (!deps.authorized) return { guardian, found: { scan: 'UNAVAILABLE', code: 'GUARDIAN_ACCOUNT_UNVERIFIED', targets: [] } };
     if (!await deps.authorized(rule.owner, guardian.account)) return { guardian, found: 'REVOKED' };
   }
-  return { guardian, found: await readGuarded(deps.guardians, rule.owner, guardian, now) };
+  return { guardian, found: await readGuarded(deps.guardians, rule.owner, guardian, now, followedMarks(guardian, rule.triggerState)) };
 }
 /** A Guardian: each of its targets by its own state, then at most one alert for the ones that crossed now. */
 function guarded(deps: EvaluatorDeps, rule: RuleRecord, now: Date, watch: Watched | null): EvaluationCommit {

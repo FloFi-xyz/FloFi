@@ -1833,7 +1833,6 @@ button.wallet-option .wallet-option-status{border-color:var(--accent-line);backg
 .automation-assets{display:flex;flex-wrap:wrap;gap:14px;font-size:13px}
 .automation-assets label{display:inline-flex;align-items:center;gap:6px}
 .automation-assets p{flex-basis:100%}
-.automation-execution{margin:0;font-size:13px}
 .automation-history-list{list-style:none;padding:0;margin:8px 0 16px;display:grid;gap:6px;font-size:13px;line-height:1.5}
 .automation-history h3{font-size:14px;margin:16px 0 6px}
 .automation-archived summary{cursor:pointer;color:var(--muted);font-size:13px;margin:14px 0}

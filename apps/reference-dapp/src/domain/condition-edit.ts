@@ -73,6 +73,8 @@ function names(p: Predicate, words: readonly Word[]): boolean {
 export function editCondition(input: PriceTrigger, message: string, ctx: ConditionContext, namespace?: string, latest = true): ConditionEdit | null {
   const text = message.trim().replace(/[.!]+$/, ''), folded = foldText(text), before = expressionOfInput(input), root = draftOf(before.root), leaves = predicatesOf(before.root), usd = leaves.some(p => metricUnit(p.metric) === 'USD' || p.metric === 'PRICE_CHANGE');
   if (!text || text.length > 400 || /\?$/.test(text)) return null;
+  /** The clock its hours are on from now: the one the message names, the person's own included, else the one they are on. */
+  const zoneOf = (words: readonly Word[]): string => { const named = of(words, 'ZONE')[0]; return named ? named.zone ?? ctx.timezone : input.timezone; };
   const own: ConditionContext = { ...ctx, timezone: input.timezone, usd }, t = (key: string, ...params: string[]) => translate(ctx.language, key, ...params), shown = conditionSentence(before, ctx.language, input.timezone);
   const ask = (lead: string, choices: readonly Choice[] = [], named = false): ConditionEdit => ({ kind: 'ASK', request: text, needs: [], question: { text: [lead, ...named ? choices.map((choice, i) => `${i + 1}. ${choice.label}`) : []].join('\n'), options: named ? choices.map((_, i) => String(i + 1)) : choices.map(choice => choice.label),
     choices: named ? choices.map((choice, i) => ({ label: String(i + 1), request: choice.request })) : choices, drop: [] } });
@@ -127,7 +129,7 @@ export function editCondition(input: PriceTrigger, message: string, ctx: Conditi
     const top = unwrap(root), onlyWindow = !JSON.stringify(reading.root).includes('"IS"'), stated = tail ? opOf(tail[1]!.toLowerCase()) : join ? opOf(join[1]!) : onlyWindow ? 'AND' : top.core.op === 'AND' || top.core.op === 'OR' ? groupsOf(root).length === 1 && !top.modifiers.length ? top.core.op : null : null;
     // One comparison and another one: together, or either? The words "add" does not say it.
     if (!stated) return ask(t('Should all of these be true (and), or is any one of them enough (or)?'), (['and', 'or'] as const).map(word => ({ label: t(word === 'and' ? 'All of them (and)' : 'Any of them (or)'), request: `${word} ${rest}` })));
-    return done({ op: stated, id: 'added', nodes: [root, reading.root] }, reading.every ?? before.checkEveryMinutes, reading.zone ?? input.timezone);
+    return done({ op: stated, id: 'added', nodes: [root, reading.root] }, reading.every ?? before.checkEveryMinutes, zoneOf(conditionWords(rest, ctx.language)));
   }
 
   // A new value for something that is there. Without a verb ("2,800", "BTC 85 mil") every word has to be that value.
@@ -141,7 +143,7 @@ export function editCondition(input: PriceTrigger, message: string, ctx: Conditi
   if (others.length || numbers.length > 1 || cmps.length > 1 || hold.length > 1 || every.length > 1) return change ? unclear() : null;
   if (every[0]?.minutes === null) return unclear();
   /** Said beside a change, how often and which time zone change with it. */
-  const next = { every: every[0]?.minutes ?? before.checkEveryMinutes, zone: zone?.zone ?? input.timezone };
+  const next = { every: every[0]?.minutes ?? before.checkEveryMinutes, zone: zoneOf(words) };
   if (!numbers.length && !cmps.length && !window.length) {
     if (hold.length + every.length + (zone ? 1 : 0) !== 1 || named.length && !hold.length) return change ? unclear() : null;
     if (every.length || zone) return done(root, next.every, next.zone);

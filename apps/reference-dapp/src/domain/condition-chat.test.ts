@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { AutomationInput } from '../automations/definition';
 import { FIXTURE_CBBTC, FIXTURE_EVM, FIXTURE_USDC, fixtureInput, fixtureRow, fixtureSnapshot } from '../test-utils/portfolio-snapshot-fixture';
 import { readAutomationHandoff } from './automation-link';
+import { OWN_CLOCK_ZONE } from './automation-zone';
 import { conditionSentence } from './condition-authoring';
 import { groundAutomationDraft } from './copilot-automation';
 import { automationText, conditionPendingOf, MAX_CONDITION_QUESTIONS, saysMore } from './condition-chat';
@@ -268,11 +269,14 @@ describe('a condition with a trade', () => {
 });
 
 describe('what a chat without a card says', () => {
-  const proposal = (words: string): AutomationInput => session().say(words)!.automation!;
+  const proposal = (words: string, timezone = 'UTC'): AutomationInput => session({ timezone }).say(words)!.automation!;
   it('the whole condition, how often it is checked and what happens', () => {
     expect(automationText(proposal('Notify me if ETH falls below $3,000 or BTC is not above $90,000'), 'EN')).toBe('If the ETH price is below $3,000 or not (the BTC price is above $90,000).\nChecked every 15 minutes.\nWhen it becomes true, FloFi notifies you.');
-    expect(automationText(proposal('Me avise se o ETH cair abaixo de $3.000 só em dias úteis das 9 às 18'), 'PT', true)).toBe('Se o preço de ETH está abaixo de $3.000 e (o horário está entre 09:00 e 18:00, seg a sex (UTC)).\n'
-      + 'Verificado a cada 15 minutos.\nQuando for verdade, o FloFi avisa você.\nHorários em UTC. Para mudar, diga por exemplo “horário de Brasília”.');
+    expect(automationText(proposal('Me avise se o ETH cair abaixo de $3.000 só em dias úteis das 9 às 18', OWN_CLOCK_ZONE), 'PT')).toBe('Se o preço de ETH está abaixo de $3.000 e (o horário está entre 09:00 e 18:00, seg a sex (seu fuso)).\n'
+      + 'Verificado a cada 15 minutos.\nQuando for verdade, o FloFi avisa você.');
+    // With no hour in it, the time zone is not spoken of; one the person asked for is written as it is.
+    expect(automationText(proposal('Notify me if ETH falls below $3,000 or BTC is above $90,000', OWN_CLOCK_ZONE), 'EN')).not.toMatch(/time zone|UTC/);
+    expect(automationText(proposal('Me avise se o ETH cair abaixo de $3.000 só em dias úteis das 9 às 18'), 'PT')).toContain('seg a sex (UTC)).');
   });
   it('a question kept by a channel is read back whole or not at all', () => {
     const s = session(); s.say('Notify me if ETH falls below 3000');

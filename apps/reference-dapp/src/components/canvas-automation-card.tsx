@@ -15,7 +15,7 @@ import { EXECUTION_ROUTES, type RouteAction } from '../automations/assets';
 import type { AutomationKind } from '../automations/definition';
 import { actionText, conditionText, formatWhen, KIND_LABEL, ruleKindLabel, scheduleText, STATE_LABEL, tokenLabel, WEEKDAYS } from '../automations/explain';
 import { ruleCondition, ruleConditionText } from '../domain/condition-draft';
-import { CARD_CONDITION_LABEL, CARD_TIME_ZONES, canvasUnsupported, cardSchedulePatch, AUTOMATION_CARD_KINDS, type AutomationCard, type CardAsset, type CardCondition } from '../domain/canvas-automation';
+import { CARD_CONDITION_LABEL, canvasUnsupported, cardSchedulePatch, AUTOMATION_CARD_KINDS, type AutomationCard, type CardAsset, type CardCondition } from '../domain/canvas-automation';
 import { observedOf, tokenStrategyAsset, quoteOfNetwork } from '../automations/assets';
 import { NETWORKS } from '../engine/strategy-engine';
 import { useLocale } from '../i18n/locale';
@@ -32,6 +32,7 @@ import { AssetPicker, PICKER_EXIT_MS } from '../appv2/asset-picker';
 import { Icon, paths } from '../appv2/icons';
 import { Dropdown } from '../appv2/settings-select';
 import { TokenChip, useClosingPanel } from './composer-card';
+import { Choice, ZoneChoice } from './zone-choice';
 import { unsupportedSwapMint } from '../state/automation-tokens';
 import { WATCH_MAX, TOKEN_NETWORKS, automationToken, sameToken, tokenNetwork, tokenSwapAsset, routeOfToken, type AutomationToken } from '../domain/automation-token';
 
@@ -58,25 +59,6 @@ function Field({ label, children }: { label: string; children: (id: string) => R
   const id = useId();
   return <div className="composer-recipient"><label htmlFor={id}>{label}</label>{children(id)}</div>;
 }
-/**
- * BUILD-FLOFI-UX-POLISH-001 (P07): a choice among a few named options, each visible in full (the card's type, its time zone): a group of radio
- * buttons drawn as pills, like the card's assets. The same value as the select it replaces; nothing else about the card changes.
- */
-function Choice<T extends string>({ legend, value, options, disabled, onChange }: { legend: string; value: T; options: readonly { readonly value: T; readonly label: string }[];
-  disabled: boolean; onChange(value: T): void }) {
-  const name = useId();
-  return <fieldset className="automation-card-choice" disabled={disabled}><legend>{legend}</legend>
-    {options.map(option => <label key={option.value} data-on={option.value === value || undefined}>
-      <input type="radio" name={name} value={option.value} checked={option.value === value} onChange={() => onChange(option.value)}/>{option.label}</label>)}
-  </fieldset>;
-}
-/** The card's time zone: Brazil or Lisbon; a zone given elsewhere (the chat, the Automations page) stays offered as it is. */
-function ZoneChoice({ value, disabled, edit }: { value: string; disabled: boolean; edit: CanvasAutomationController['edit'] }) {
-  const { t: tr } = useLocale();
-  const options = CARD_TIME_ZONES.map(zone => ({ value: zone.value, label: tr(zone.label) }));
-  return <Choice legend={tr('Time zone')} value={value} disabled={disabled} onChange={timezone => edit({ timezone })}
-    options={options.some(option => option.value === value) ? options : [...options, { value, label: value || tr('Not set') }]}/>;
-}
 /** A field whose value is one of FloFi's dropdown options (the same component as the cards' settings). */
 function Choices({ label, value, options, disabled, onChange }: { label: string; value: string; options: Parameters<typeof Dropdown>[0]['options']; disabled: boolean; onChange(value: string): void }) {
   return <div className="composer-recipient"><span className="automation-card-label" aria-hidden="true">{label}</span><Dropdown fill name={label} value={value} options={options} disabled={disabled} onChange={onChange}/></div>;
@@ -94,7 +76,7 @@ function ScheduleInputs({ card, edit, disabled, zoneLocked }: { card: Automation
       <span className="automation-card-time"><Dropdown fill name={tr('Hour')} value={hour} disabled={disabled} options={plainOptions(HOURS)} onChange={next => edit({ time: `${next}:${minute}` })}/>
         <span aria-hidden="true">:</span><Dropdown fill name={tr('Minute')} value={minute} disabled={disabled} options={plainOptions(MINUTES)} onChange={next => edit({ time: `${hour}:${next}` })}/></span></div>
   </div>
-  <ZoneChoice value={card.timezone} disabled={disabled || zoneLocked} edit={edit}/></>;
+  <ZoneChoice value={card.timezone} disabled={disabled || zoneLocked} onChange={timezone => edit({ timezone })}/></>;
 }
 
 type PanelRules = { readonly id: string; readonly networkKey: string; readonly networks: readonly string[]; readonly symbol: string; readonly selected: string;
@@ -258,7 +240,7 @@ function DraftFields({ automation, card, picker, watch }: { picker: ReturnType<t
       <Field label={tr('Check every (minutes)')}>{id => <input id={id} className="composer-recipient-input numeric" inputMode="numeric" autoComplete="off" maxLength={4} value={card.every} disabled={paused}
         onChange={event => edit({ every: event.target.value.replace(/\D/g, '') })}/>}</Field>
     </div>
-    <ZoneChoice value={card.timezone} disabled={paused} edit={edit}/></> : <ScheduleInputs card={card} edit={edit} disabled={paused} zoneLocked={false}/>}
+    <ZoneChoice value={card.timezone} disabled={paused} onChange={timezone => edit({ timezone })}/></> : <ScheduleInputs card={card} edit={edit} disabled={paused} zoneLocked={false}/>}
     {card.kind !== 'DAILY_WATCH' && <><p className="composer-quote-note automation-card-operation" data-linked={route ? 'true' : 'false'}>
       <span>{tr('Operation')}</span>{' '}
       {route ? <>{routeLabel(route, tr)} <button type="button" className="composer-amount-cancel" disabled={paused} onClick={() => automation.link(null)}>{tr('Disconnect')}</button></>

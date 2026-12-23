@@ -200,7 +200,7 @@ export function missingText(view: Pick<GuardiansView, 'unread' | 'omittedWallets
 /** Why the latest figures of one Guardian may not be all of them, or null. */
 export function partialText(entry: Pick<GuardianEntry, 'partial' | 'gaps' | 'untracked'>, language: Language): string | null {
   const parts = [entry.partial ? translate(language, 'Part of what it watches could not be read in the last check.') : null, ...new Set(entry.gaps.map(code => `${codeText(code, language)}.`)),
-    entry.untracked ? translate(language, 'Not followed here: {0}. A Guardian follows a limited number in each wallet.', entry.untracked) : null];
+    entry.untracked ? translate(language, 'Not followed here: {0}. A Guardian follows a limited number in each wallet, and a pool position only when its value is known.', entry.untracked) : null];
   return parts.filter(Boolean).join(' ') || null;
 }
 

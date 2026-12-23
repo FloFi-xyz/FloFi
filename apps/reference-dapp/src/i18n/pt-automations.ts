@@ -41,7 +41,7 @@ export const portugueseAutomations: Readonly<Record<string, string>> = {
   'test fixture (MOCKED)': 'dados de teste (MOCKED)', 'no price source on this deployment': 'sem fonte de preços neste ambiente',
   '1 automation proposal is waiting for you.': '1 proposta de automação está à sua espera.', '{0} automation proposals are waiting for you.': '{0} propostas de automação estão à sua espera.',
   // Kinds, states, schedule
-  'Scheduled DCA': 'DCA agendado', 'Price trigger': 'Gatilho de preço', 'Daily watch': 'Ronda diária', 'Archived': 'Arquivada', 'Paused': 'Em pausa',
+  'Recurring sale': 'Venda recorrente', 'Price trigger': 'Gatilho de preço', 'Daily watch': 'Ronda diária', 'Archived': 'Arquivada', 'Paused': 'Em pausa',
   'Awaiting you': 'À sua espera', 'Opened for review': 'Aberta para revisão', 'Loaded into your workflow': 'Carregada no seu fluxo', 'Dismissed': 'Recusada',
   'Ask me before every execution': 'Perguntar-me antes de cada execução', 'Every day at {0} ({1})': 'Todos os dias às {0} ({1})', 'Every {0} at {1} ({2})': 'Todas as semanas, {0} às {1} ({2})',
   'Monday': 'segunda-feira', 'Tuesday': 'terça-feira', 'Wednesday': 'quarta-feira', 'Thursday': 'quinta-feira', 'Friday': 'sexta-feira', 'Saturday': 'sábado', 'Sunday': 'domingo',
@@ -89,8 +89,6 @@ export const portugueseAutomations: Readonly<Record<string, string>> = {
   'Test network: the swap executes at the test pool’s price, not at the observed market price.': 'Rede de testes: a troca é executada ao preço do pool de testes, não ao preço de mercado observado.',
   'Max per execution': 'Máximo por execução', 'Max amount per period': 'Valor máximo por período', 'Max proposals per period': 'Máximo de propostas por período',
   'Cooldown (minutes)': 'Intervalo de espera (minutos)', 'Max slippage (bps)': 'Desvio máximo (bps)', 'Expires on': 'Expira em',
-  'Limits bound what FloFi proposes. They are not on-chain spending limits: every execution still needs your review and your wallet signature.':
-    'Os limites restringem o que o FloFi propõe. Não são limites de gasto on-chain: cada execução continua precisando da sua revisão e da assinatura da sua carteira.',
   'Create automation': 'Criar automação', 'Amount period': 'Período do valor', 'Proposal period': 'Período das propostas',
   // Notifications
   'Notifications': 'Notificações', 'In FloFi': 'No FloFi', 'always on — proposals wait for you in this workspace.': 'sempre ativas — as propostas esperam por si nesta área.',
@@ -118,7 +116,6 @@ export const portugueseAutomations: Readonly<Record<string, string>> = {
   'This automation already runs on that schedule.': 'Esta automação já roda nesse agendamento.',
   'FloFi cannot change the schedule of this automation. Create a new one instead.': 'O FloFi não consegue mudar o agendamento desta automação. Crie uma nova.',
   // Notices and errors
-  'Automation created. FloFi will ask you before every execution.': 'Automação criada. O FloFi pergunta-lhe antes de cada execução.',
   'Automation created for your Solana wallet. Select that wallet in the wallet selector to see and manage it.': 'Automação criada para a sua carteira Solana. Selecione essa carteira no seletor de carteira para vê-la e gerenciá-la.',
   'Automation created for your EVM wallet. Select that wallet in the wallet selector to see and manage it.': 'Automação criada para a sua carteira EVM. Selecione essa carteira no seletor de carteira para vê-la e gerenciá-la.',
   'This network uses your Solana wallet. Connect or verify it to continue; your draft is kept.': 'Esta rede usa a sua carteira Solana. Conecte ou verifique essa carteira para continuar; seu rascunho é mantido.',
@@ -193,7 +190,6 @@ export const portugueseAutomations: Readonly<Record<string, string>> = {
   "Advanced settings": "Configurações avançadas",
   "Not set": "Não definido",
   "No expiration": "Sem vencimento",
-  "Creation saves the automation. Proposals still require a fresh simulation, manifest review and your wallet authorization.": "A criação salva a automação. Cada proposta ainda exige uma nova simulação, revisão do manifesto e autorização da sua carteira.",
   "Automatic execution requires a supported bounded authorization and executor. It is unavailable for this session or deployment.": "A execução automática exige autorização com limites e um executor compatível. Ela está indisponível para esta sessão ou ambiente.",
   "No automations yet. Choose a routine above.": "Você ainda não tem automações. Escolha uma rotina acima.",
   "Your wallet confirms and pays network fees.": "Sua carteira confirma e paga as taxas de rede.",

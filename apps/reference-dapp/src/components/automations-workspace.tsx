@@ -24,6 +24,8 @@ import type { WorkflowOwner } from '../domain/saved-workflow';
 import { useLocale } from '../i18n/locale';
 import { automationRunLabel, pendingSignatures } from './automation-run-status';
 import { WalletProof, type useWalletProof } from './wallet-proof';
+import { ZoneChoice } from './zone-choice';
+import { nodesOf } from '../automations/expression';
 import type { ReviewView } from '../delegation/views';
 import { AuthorizationReview, DelegatedAuthorizations, DelegatedCreate, DELEGATION_ERROR_TEXT, useDelegation } from './delegated-automations';
 import { CanvasAutomation, type CanvasAutomationDraft } from './canvas-automation';
@@ -86,7 +88,7 @@ function changeOf(o: ObservationView): string | null {
 }
 const browserZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } };
 let zoneList: readonly string[] | null = null;
-const zones = () => zoneList ??= (() => { try { return Intl.supportedValuesOf('timeZone'); } catch { return ['UTC']; } })();
+const zones = () => zoneList ??= (() => { try { return [...new Set(['UTC', ...Intl.supportedValuesOf('timeZone')])]; } catch { return ['UTC']; } })();
 
 function When({ iso, zone }: { iso: string | null; zone: string }) {
   const { language } = useLocale();
@@ -396,6 +398,8 @@ export function draftOfRule(rule: RuleView): Partial<Draft> {
  * the form checks it all again, and nothing is created before the person presses Create.
  */
 export function draftOfHandoff(handed: AutomationHandoff): Partial<Draft> {
+  // The chat that wrote it knew no time zone: "9:00" is nine on the clock of whoever opens it.
+  if (handed.deviceZone) { const { deviceZone: _device, ...said } = handed; void _device; return { ...draftOfHandoff(said), timezone: browserZone() }; }
   const traded = (action: RouteAction | null) => action ? draftOfRoute(action) : { source: 'NONE' as const };
   if (!handed.complete) return { kind: 'PRICE_TRIGGER', name: handed.name, timezone: handed.timezone, every: String(handed.checkEveryMinutes), several: true, expression: handed.root, ...traded(handed.action) };
   const { input } = handed, action = 'action' in input && input.action?.kind === 'ROUTE' ? input.action : null;
@@ -540,7 +544,7 @@ export function CreateForm({ editing, capabilities, owner, busy, run, initial, o
         return { ok: false, code: 'ROUTE_WALLET_SESSION_REQUIRED' };
       }
       return result;
-    }, editing ? 'Automation updated.' : notifyOnly ? 'Automation created' : !elsewhere ? 'Automation created. FloFi will ask you before every execution.' : target.namespace === 'solana'
+    }, editing ? 'Automation updated.' : notifyOnly || !elsewhere ? 'Automation created' : target.namespace === 'solana'
       ? 'Automation created for your Solana wallet. Select that wallet in the wallet selector to see and manage it.'
       : 'Automation created for your EVM wallet. Select that wallet in the wallet selector to see and manage it.');
     if (created) onCreated?.();
@@ -549,7 +553,7 @@ export function CreateForm({ editing, capabilities, owner, busy, run, initial, o
   const field = (label: string, control: ReactNode, wide = false) => <label className={wide ? 'automation-field automation-field-wide' : 'automation-field'}>{label}{named(control, label)}</label>;
   const periodSelect = (value: string, onChange: (v: string) => void, label: string) => <select aria-label={t(label)} value={value} onChange={e => onChange(e.currentTarget.value)}>{['DAY', 'WEEK', 'MONTH'].map(p => <option key={p} value={p}>{t(p.toLowerCase())}</option>)}</select>;
   const checkEverySelect = <select value={d.every} onChange={e => set('every', e.currentTarget.value)}>{Array.from(new Set(['5', '15', '30', '60', '240', '1440', d.every])).map(m => <option key={m} value={m}>{t('{0} minutes', m)}</option>)}</select>;
-  const expression = checked?.ok ? checked.expression : null;
+  const expression = checked?.ok ? checked.expression : null, hours = d.kind !== 'PRICE_TRIGGER' || Boolean(expression && nodesOf(expression.root).some(node => node.op === 'DURING'));
   return <form className="automation-form automation-guided" aria-label={t(editing ? 'Edit automation' : 'Create an automation')} onSubmit={event => void submit(event)}>
     <ol className="automation-stepper" aria-label={t('Creation steps')}>{['What', 'When', 'Review'].map((label, i) => <li key={label} aria-current={step === i + 1 ? 'step' : undefined}><span>{i + 1}</span>{t(label)}</li>)}</ol>
     <h3 ref={heading} tabIndex={-1}>{t(step === 1 ? 'What do you want to do?' : step === 2 ? 'When should it happen?' : notifyOnly ? 'Review' : 'Review and authorize')}</h3>
@@ -616,7 +620,9 @@ export function CreateForm({ editing, capabilities, owner, busy, run, initial, o
         {d.condition === 'PRICE_BELOW' || d.condition === 'PRICE_ABOVE' ? field(t('Threshold (USD)'), <input inputMode="decimal" value={d.threshold} onChange={e => set('threshold', e.currentTarget.value.trim())} required/>) : <>{field(t('Reference price (USD)'), <input inputMode="decimal" value={d.reference} onChange={e => set('reference', e.currentTarget.value.trim())} required/>)}{field(t('Percentage'), <input inputMode="decimal" value={d.percent} onChange={e => set('percent', e.currentTarget.value.trim())} required/>)}</>}
         {field(t('Check every'), checkEverySelect)}
       </>}
-      {field(t('Time zone'), <><input list="automation-zones" aria-label={t('Time zone')} value={d.timezone} onChange={e => set('timezone', e.currentTarget.value.trim())} required/><datalist id="automation-zones">{zones().map(z => <option key={z} value={z}/>)}</datalist></>)}
+      {/* The same named zones as every automation card, and a field for any other. */}
+      <div className="automation-field-wide automation-zone"><ZoneChoice value={d.timezone} disabled={busy} others={false} onChange={timezone => set('timezone', timezone)}/>
+        <label className="automation-field"><input list="automation-zones" aria-label={t('Time zone')} value={d.timezone} onChange={e => set('timezone', e.currentTarget.value.trim())} required/><datalist id="automation-zones">{zones().map(z => <option key={z} value={z}/>)}</datalist></label></div>
     </div>
     <details className="automation-advanced"><summary>{t('Advanced settings')}</summary><div className="automation-grid">
       {d.kind !== 'DAILY_WATCH' && <>
@@ -630,6 +636,8 @@ export function CreateForm({ editing, capabilities, owner, busy, run, initial, o
       {field(t('Expires on'), <input type="date" disabled={Boolean(editing)} value={d.expires} onChange={e => set('expires', e.currentTarget.value)}/>)}
     </div></details></>}
     {step >= 2 && <div className="automation-review-summary"><strong>{d.name}</strong>{/* While a condition is written its editor already says it whole. */ !(several && step === 2) && <p>{summary}</p>}
+      {/* A link from a chat opens here: the clock its hours are on is chosen without going back. */}
+      {step === 3 && !editing && hours && <ZoneChoice value={d.timezone} disabled={busy} onChange={timezone => set('timezone', timezone)}/>}
       {d.asset === 'BTC' && d.source === 'ROUTE' && d.kind !== 'DAILY_WATCH' && <p>{d.side === 'BUY' ? 'Bitcoin' : `UniSat ${effectiveRoute?.bitcoinSource} → ${d.quote}`} · {d.recipient}</p>}
       <p>{d.kind === 'DAILY_WATCH' ? `${t('Assets')}: ${[...d.watch, ...d.tokens.map(tokenLabel)].join(', ')} · ${t('Notify me only')}` : d.source === 'NONE' ? t('Notify me only') : t('Prepare {0} {1} → {2} on {3}', d.amount, d.side === 'BUY' ? route?.quote ?? '' : route?.base ?? '', d.side === 'BUY' ? route?.base ?? '' : route?.quote ?? '', t(route?.networkLabel ?? d.network))}</p>
       {/* P04: the last look before Create names each exact token: a symbol alone cannot tell two tokens apart. */}
@@ -639,20 +647,18 @@ export function CreateForm({ editing, capabilities, owner, busy, run, initial, o
     {step === 3 && expression && <ConditionPreview owner={routeOwner ?? owner} expression={expression} timezone={d.timezone} input={{ version: 1, kind: 'PRICE_TRIGGER', name: d.name, timezone: d.timezone, expression, action: null, limits: NO_LIMITS, expiresAt: null }}/>}
     {step === 3 && <>
       {editing && <p>{t(telegram ? 'Telegram when connected' : 'Notifications: FloFi')}</p>}
-      {!notifyOnly && <><p className="automation-execution"><strong>{t('Execution')}:</strong> {t('Ask me before every execution')}</p>
-      <p>{t('Limits bound what FloFi proposes. They are not on-chain spending limits: every execution still needs your review and your wallet signature.')}</p></>}
+      {/* Owner decision of 2026-12-23: figures and short labels only, and a limit nobody set is not listed. How it runs is the mode chosen above. */}
       <dl className="automation-facts">
         {d.kind !== 'DAILY_WATCH' && <>
-          {!notifyOnly && <div><dt>{t('Max per execution')}</dt><dd>{d.maxPerExecution || (d.source === 'ROUTE' ? d.amount : t('Not set'))}</dd></div>}
-          {!notifyOnly && <div><dt>{t('Max amount per period')}</dt><dd>{d.periodAmount ? `${d.periodAmount} / ${t(d.periodAmountPeriod.toLowerCase())}` : t('Not set')}</dd></div>}
-          <div><dt>{t('Max proposals per period')}</dt><dd>{d.periodCount ? `${d.periodCount} / ${t(d.periodCountPeriod.toLowerCase())}` : t('Not set')}</dd></div>
-          <div><dt>{t('Cooldown (minutes)')}</dt><dd>{d.cooldown || '0'}</dd></div>
+          {!notifyOnly && d.maxPerExecution && <div><dt>{t('Max per execution')}</dt><dd>{d.maxPerExecution}</dd></div>}
+          {!notifyOnly && d.periodAmount && <div><dt>{t('Max amount per period')}</dt><dd>{`${d.periodAmount} / ${t(d.periodAmountPeriod.toLowerCase())}`}</dd></div>}
+          {d.periodCount && <div><dt>{t('Max proposals per period')}</dt><dd>{`${d.periodCount} / ${t(d.periodCountPeriod.toLowerCase())}`}</dd></div>}
+          {Number(d.cooldown) > 0 && <div><dt>{t('Cooldown (minutes)')}</dt><dd>{d.cooldown}</dd></div>}
           {d.source === 'ROUTE' && <div><dt>{t('Max price difference')}</dt><dd>{percentLabel(d.slippageBps)}</dd></div>}
-          {!notifyOnly && <div><dt>{t('Max price difference limit')}</dt><dd>{d.maxSlippage ? percentLabel(d.maxSlippage) : t('Not set')}</dd></div>}
+          {!notifyOnly && d.maxSlippage && <div><dt>{t('Max price difference limit')}</dt><dd>{percentLabel(d.maxSlippage)}</dd></div>}
         </>}
         <div><dt>{t('Expires on')}</dt><dd>{d.expires ? `${d.expires} UTC` : t('No expiration')}</dd></div>
       </dl>
-      {!notifyOnly && <p className="muted">{t('Creation saves the automation. Proposals still require a fresh simulation, manifest review and your wallet authorization.')}</p>}
     </>}
     {issue && <p role="alert">{ERROR_TEXT[issue] ? text.error(issue) : t(issue)}</p>}
     <div className="automation-row-actions">{editing && <button type="button" className="workspace-action" disabled={busy} onClick={onCreated}>{t('Cancel')}</button>}{step > 1 && <button type="button" className="workspace-action" disabled={busy} onClick={() => move(step - 1)}>{t('Back')}</button>}<button type="submit" className="workspace-action primary-action" disabled={busy || Boolean(actionIssue) || subjectMissing || routeRefused}>{t(busy ? editing ? 'Saving…' : 'Creating automation…' : step === 3 ? editing ? 'Save changes' : 'Create automation' : 'Continue')}</button></div>

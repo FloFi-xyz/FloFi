@@ -22,6 +22,9 @@ const guardian = (type: GuardianType, over: Partial<Guardian> = {}): Guardian =>
 const occurrence = (targets: readonly GuardianTargetView[], over: Partial<OccurrenceRecord> = {}): OccurrenceRecord => ({ occurrenceId: `occ_${'b'.repeat(26)}`, kind: 'PRICE', strategy: null, dueAt: new Date(AT), decidedAt: null, updatedAt: new Date(AT),
   observation: encodeGuardianReport({ asOf: AT, scan: 'COMPLETE', code: null, targets, untracked: 0 }), ...over }) as unknown as OccurrenceRecord;
 const rule = (value: Guardian | unknown, name = 'My loans'): RuleRecord => ({ ruleId: `aut_${'c'.repeat(26)}`, name, timezone: ZONE, owner: OWNER, definition: { condition: null, guardian: value } }) as unknown as RuleRecord;
+const clear = (item: GuardianTargetView): GuardianTargetView => ({ ...item, truth: 'FALSE', alerted: false });
+/** The rule after the check that ended the alert, with what that check found. */
+const after = (value: RuleRecord, targets: readonly GuardianTargetView[]): RuleRecord => ({ ...value, lastObservation: encodeGuardianReport({ asOf: AT, scan: 'COMPLETE', code: null, untracked: 0, targets }) });
 const position = { positionId: 'p2', label: 'WETH/USDC', protocol: 'Uniswap V3' }, asset = { positionId: null, protocol: null, label: 'USDC', symbol: 'USDC', asset: `base:${USDC}` };
 /** Each type as its preset watches it, and one target that meets it. */
 const CASES: Readonly<Record<GuardianType, { readonly target: GuardianTargetView; readonly en: readonly [string, string]; readonly pt: readonly [string, string] }>> = {
@@ -77,7 +80,7 @@ describe('a Guardian\'s alert', () => {
     expect([guardianLinkLabel('EN', true), guardianLinkLabel('PT', true), guardianLinkLabel('EN', false), guardianLinkLabel('PT', false)]).toEqual(['Prepare in FloFi', 'Preparar no FloFi', 'Open in FloFi', 'Abrir no FloFi']);
   });
   it('the end of an alert has its own short text, at the time it ended', () => {
-    const ended = '2026-12-23T19:05:00.000Z', value = rule(guardian('LENDING')), o = occurrence([CASES.LENDING.target, { ...CASES.LENDING.target, network: 'ethereum' }], { decidedAt: new Date(ended) });
+    const ended = '2026-12-23T19:05:00.000Z', two = [CASES.LENDING.target, { ...CASES.LENDING.target, network: 'ethereum' }], value = after(rule(guardian('LENDING')), two.map(clear)), o = occurrence(two, { decidedAt: new Date(ended) });
     expect([WHEN.EN, formatWhen(ended, ZONE, 'EN')]).toEqual([expect.stringMatching(/\b14:30 \(America\/Sao_Paulo\)$/), expect.stringMatching(/\b16:05 \(America\/Sao_Paulo\)$/)]);
     expect(guardianNotice('EN', value, o, 'cleared')).toEqual({ prepares: false, format: { title: 'Loan Guardian' }, text: ['Loan Guardian', 'The alert is over. Your condition is no longer met.', 'Wallet: EVM 0xa1a1…a1a1', formatWhen(ended, ZONE, 'EN')].join('\n'),
       full: { format: { title: 'Loan Guardian “My loans”' }, text: ['Loan Guardian “My loans”', 'The alert is over: Aave V3 on Base, Aave V3 on Ethereum', 'Your condition is no longer met: distance to liquidation is below 20%', 'Wallet: EVM 0xa1a1…a1a1', formatWhen(ended, ZONE, 'EN')].join('\n') } });
@@ -107,13 +110,17 @@ describe('a Guardian\'s alert', () => {
 });
 
 describe('an alert two loans shared', () => {
-  it('is over for the one that recovered, and is not said to be over for the one that was liquidated since', () => {
+  it('is over for the ones the check that ended it found clear, and for no other', () => {
     const value = rule(guardian('LENDING')), two = [target({}, { metric: 'LIQUIDATION_DISTANCE', value: '12' }), target({ network: 'ethereum' }, { metric: 'LIQUIDATION_DISTANCE', value: '9' })], o = occurrence(two, { decidedAt: new Date(AT) });
-    const since = (state: GuardianTargetView['state']) => ({ ...value, lastObservation: encodeGuardianReport({ asOf: AT, scan: 'COMPLETE', code: null, untracked: 0, targets: [two[0]!, { ...two[1]!, state }] }) }) as RuleRecord;
-    const said = (of: RuleRecord) => guardianNotice('EN', of, o, 'cleared').full!.text.split('\n')[1];
-    expect([said(since('LIQUIDATED')), said(since('OPEN'))]).toEqual(['The alert is over: Aave V3 on Base', 'The alert is over: Aave V3 on Base, Aave V3 on Ethereum']);
+    const since = (...other: readonly Partial<GuardianTargetView>[]) => after(value, [clear(two[0]!), ...other.map(found => ({ ...two[1]!, ...found }))]);
+    const said = (of: RuleRecord) => guardianNotice('EN', of, o, 'cleared').full?.text.split('\n')[1] ?? null, both = 'The alert is over: Aave V3 on Base, Aave V3 on Ethereum', one = 'The alert is over: Aave V3 on Base';
+    expect(said(since({ truth: 'FALSE' }))).toBe(both);
+    // Liquidated; liquidated and gone from the report since; in danger again, which another alert told; closed; and not read.
+    expect([said(since({ state: 'LIQUIDATED' })), said(since()), said(since({ truth: 'TRUE' })), said(since({ state: 'CLOSED', truth: 'FALSE' })), said(since({ state: 'UNREAD', truth: 'UNKNOWN' }))]).toEqual(Array(5).fill(one));
+    // Nobody can say which: then the message names none.
+    expect([said(value), guardianNotice('EN', value, o, 'cleared').text.split('\n')[1]]).toEqual([null, 'The alert is over. Your condition is no longer met.']);
     // The alert itself, told again by a retry, still names both.
-    expect(guardianNotice('EN', since('LIQUIDATED'), o).full!.text).toContain('Ethereum');
+    expect(guardianNotice('EN', since({ state: 'LIQUIDATED' }), o).full!.text).toContain('Ethereum');
   });
 });
 describe('what a message of FloFi\'s never becomes', () => {
@@ -121,14 +128,14 @@ describe('what a message of FloFi\'s never becomes', () => {
     const many = Array.from({ length: 10 }, (_, i) => target({ label: `P${i}`, network: 'arbitrum-one' }, { metric: 'LIQUIDATION_DISTANCE', value: `${i}` }));
     const lines = guardianNotice('EN', rule(guardian('LENDING')), occurrence(many)).full!.text.split('\n');
     expect(lines.slice(1, 7)).toEqual([...many.slice(0, 5).map((t, i) => `• ${t.label} · Aave V3 on Arbitrum One: distance to liquidation ${i}%`), '+5 in FloFi']);
-    expect(guardianNotice('PT', rule(guardian('LENDING')), occurrence(many), 'cleared').full!.text.split('\n')[1]).toMatch(/^O alerta terminou: P0 · Aave V3 na Arbitrum One, .*P4 · Aave V3 na Arbitrum One \+5 no FloFi$/);
+    expect(guardianNotice('PT', after(rule(guardian('LENDING')), many.map(clear)), occurrence(many), 'cleared').full!.text.split('\n')[1]).toMatch(/^O alerta terminou: P0 · Aave V3 na Arbitrum One, .*P4 · Aave V3 na Arbitrum One \+5 no FloFi$/);
 
     const figure = `${'9'.repeat(24)}.${'8'.repeat(18)}`, w = 'W'.repeat(40), metrics = ['MARKET_APY', 'MARKET_APY_BASE', 'MARKET_APY_REWARD', 'MARKET_TVL_USD'] as const;
     const windows = Array.from({ length: 6 }, (_, i) => ({ op: 'DURING' as const, id: `w${i}`, weekdays: [1, 2, 3, 4, 5, 6], from: '22:00', to: '06:00' }));
     const largest = guardian('YIELD', { mode: 'PREPARE', recipe: { kind: 'MIGRATE' }, expression: { version: 1, checkEveryMinutes: 15, root: { op: 'AND', id: 'a1', nodes: [...metrics.map((metric, i) => ({ op: 'IS' as const, id: `c${i + 1}`, metric, comparison: 'LTE' as const, value: '-1.2345', change: true as const })).slice(0, 4), ...windows] } } });
     const wide = Array.from({ length: 10 }, () => target({ label: w, protocol: w, network: 'arbitrum-one', symbol: w }, ...metrics.map(metric => ({ metric, value: figure, from: `-${figure}` }))));
     for (const language of ['EN', 'PT'] as const) for (const event of [undefined, 'cleared'] as const) {
-      const { full, text } = guardianNotice(language, { ...rule(largest, 'n'.repeat(80)), timezone: 'America/Argentina/ComodRivadavia' }, occurrence(wide, { decidedAt: new Date(AT) }), event);
+      const { full, text } = guardianNotice(language, { ...after(rule(largest, 'n'.repeat(80)), wide.map(clear)), timezone: 'America/Argentina/ComodRivadavia' }, occurrence(wide, { decidedAt: new Date(AT) }), event);
       expect(full!.text.length).toBeLessThanOrEqual(GUARDIAN_NOTICE_MAX);
       // Both together are far from the size at which a sealed message would leave the one with figures out.
       expect(Buffer.byteLength(JSON.stringify({ text, granted: full }))).toBeLessThan(MAX_SEALED_BODY_BYTES / 2);
@@ -148,7 +155,7 @@ describe('what a message of FloFi\'s never becomes', () => {
     expect(said({ label: 'crv.finance/USDC', asset: null, protocol: 'Orca Whirlpools', network: 'solana' })).toBe('Orca Whirlpools on Solana: distance from its peg 0.8%');
   });
   it('a carrier of them in its title: a Guardian named after such a token goes by its type', () => {
-    const titled = (name: string, event?: 'cleared') => { const { full } = guardianNotice('EN', rule(guardian('LIQUIDITY'), name), occurrence([target(position, { metric: 'IN_RANGE', value: '0' })], { decidedAt: new Date(AT) }), event); return [full!.format.title, full!.text.split('\n')[0]]; };
+    const titled = (name: string, event?: 'cleared') => { const seen = [target(position, { metric: 'IN_RANGE', value: '0' })], { full } = guardianNotice('EN', after(rule(guardian('LIQUIDITY'), name), seen.map(clear)), occurrence(seen, { decidedAt: new Date(AT) }), event); return [full!.format.title, full!.text.split('\n')[0]]; };
     for (const name of ['Pool Guardian · WETH/claim-x.com · Uniswap V3 · Base', 'https://a.example', 't.me/free', 'Pool of @flofi_support']) for (const event of [undefined, 'cleared'] as const) expect(titled(name, event), name).toEqual(['Pool Guardian', 'Pool Guardian']);
     for (const name of ['Pool Guardian · WETH/USDC.e · Uniswap V3 · Base', 'Below 1.5, v2']) expect(titled(name), name).toEqual([`Pool Guardian “${name}”`, `Pool Guardian “${name}”`]);
   });

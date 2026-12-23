@@ -8,7 +8,10 @@
  *   one position  is every row and risk under one position id: a whole Aave account on a network, one Kamino obligation, one Jupiter Lend vault or Earn deposit, one pool NFT
  *   the scope     a Guardian of one position is given that position or nothing, never another one. One of the wallet is given all of its kind, new ones too, in one stable order
  *   set aside     anyone can send a position to a wallet, and a loan can be repaid: a pool position of tokens nobody verified or worth less than a dollar, and a deposit whose loan is
- *                 gone, are given with that mark. The evaluator keeps the ones it already follows, so that they can end, and takes on no new one
+ *                 gone, are given with that mark. The evaluator keeps the ones it already follows, so that they can end, and takes on no new one. This read asks no market, so a side of a
+ *                 pool position can have no price: one that is not known to be worth a dollar without it (all of it in cbBTC, which no feed follows) asks the market for its tokens, until it is
+ *                 followed. Where the market says nothing and FloFi verified the pool, the pool's own price does (`pooled`), and the position waits behind every one of a known value: anyone can
+ *                 open a pool at a price nobody would pay. Where that says nothing either it is marked too (`unvalued`): it is not taken on, and it is counted among the ones that are not followed
  *   what is gone  only a scan that accounted for everything it found proves that a position is not there. After any other one it was only not listed
  *
  * A figure that was not read whole is a closed code, so its comparison is UNKNOWN: never zero, never the part that was read. What the protocol says is said as it says it:
@@ -20,12 +23,13 @@ import type { PositionRange } from '../domain/pool-range.ts';
 import type { PortfolioSnapshot, SnapshotProtocolCoverage, SnapshotRisk, SnapshotRow } from '../domain/portfolio-snapshot.ts';
 import { marketOfPosition } from '../domain/yield-comparison.ts';
 import { ABOVE_ANY_THRESHOLD, atLeast, debtFree, evidenceOf, failed, fresh, joined, LENDING, MAX_AGE_MS, NO_DEBT, noUnits, older, PORTFOLIO_SOURCE, reading, riskFigure, valueOf,
-  type ConditionObserverDeps, type Rate, type ReadSources, type RiskMetric } from './condition-observer.ts';
-import { canonicalDecimal, compareDecimals, formatScaled, percentOf, subtractDecimals } from './decimal.ts';
-import { leavesOf, predicateTruth, yieldSubjectKey, type Reading } from './expression.ts';
+  type ConditionObserverDeps, type Price, type Rate, type ReadSources, type RiskMetric } from './condition-observer.ts';
+import { canonicalDecimal, compareDecimals, formatScaled, parseScaled, percentOf, subtractDecimals, TOKEN_PRICE_SCALE, truncateDecimal } from './decimal.ts';
+import { leavesOf, predicateTruth, priceSubjectKey, yieldSubjectKey, type PriceSubject, type Reading } from './expression.ts';
 import { assetGuardian, assetGuardianMetrics, type AssetGuardianDeps } from './guardian-assets.ts';
-import { GUARDIAN_METRICS, targetKey, type Guardian, type GuardianMetric, type GuardianObserved, type GuardianObserver, type GuardianPredicate, type GuardianScope,
+import { GUARDIAN_METRICS, targetKey, targetMark, type Guardian, type GuardianMetric, type GuardianObserved, type GuardianObserver, type GuardianPredicate, type GuardianScope,
   type GuardianSubject } from './guardian.ts';
+import { MARKET_NETWORKS } from './trigger.ts';
 
 /** `sources`: the reads this process shares with its rules (`createReadSources`). `assets`: the reader of the other three types; default: `guardian-assets.ts`. */
 export type GuardianObserverDeps = ConditionObserverDeps & Pick<AssetGuardianDeps, 'commitments'> & { readonly sources: ReadSources; readonly assets?: typeof assetGuardian };
@@ -87,21 +91,50 @@ function positionsOf(snapshot: PortfolioSnapshot, { type, scope }: Guardian, now
       observedAt: fresh(at, now, MAX_AGE_MS.portfolio) ? at : null, whole: place.protocol !== 'Aave V3' || scan?.status === 'COMPLETE' }];
   });
 }
-type Found = Pick<Target, 'worth' | 'aside'> & { readonly position: Position };
+type Found = Pick<Target, 'worth' | 'pooled' | 'aside' | 'unvalued'> & { readonly position: Position; /** A market could still say what it is worth. */ readonly doubtful?: true };
 /** Less than this is what a stranger sends, or what a withdrawal leaves. */
 const DUST_USD = '1';
-/** Which of them a Guardian can follow. One position is followed whatever is left in it, as long as it is there: its owner asked about that one. */
-function followed(positions: readonly Position[], { type, scope }: Guardian, metrics: ReadonlySet<GuardianMetric>): readonly Found[] {
+/** Which of them a Guardian can follow. One position is followed whatever is left in it, as long as it is there: its owner asked about that one. `market`: what the market says a side is worth. */
+function followed(positions: readonly Position[], { type, scope }: Guardian, metrics: ReadonlySet<GuardianMetric>, market: ReadonlyMap<SnapshotRow, string> = new Map()): readonly Found[] {
   const lending = type === 'LENDING', one = scope.kind === 'POSITION', loans = [...metrics].some(metric => OF_A_DEBT.has(metric)), backed = metrics.has('COLLATERAL_USD');
   // Fees can wait in a pool position whose liquidity is gone.
   const part = (position: Position) => left(type === 'LIQUIDITY' ? kinds(position.rows, 'LIQUIDITY') : position.rows);
   return positions.filter(position => part(position).length > 0 || lending && (position.liquidated || position.risk !== null)).map((position): Found => {
     if (one) return { position };
-    if (lending) return { position, ...(!loans || owes(position)) && (!backed || owes(position) || kinds(position.rows, 'SUPPLIED').some(row => row.collateral !== false)) ? {} : { aside: true } };
-    // A value that is not known is not small: it only waits behind the ones that are.
-    const pool = kinds(position.rows, 'LIQUIDITY'), sum = valueOf(part(position)), dust = sum.ok && compareDecimals(sum.usd, DUST_USD) === -1, known = pool.length > 0 && pool.every(row => row.catalog) || pool.some(row => row.poolVerified);
-    return { position, ...sum.ok ? { worth: sum.usd } : {}, ...dust || !known ? { aside: true } : {} };
+    if (lending) {
+      // A loan is what it owes; a position without a debt, what is in it. A part of an account is not the account.
+      const debts = left(kinds(position.rows, 'DEBT')), counted = debts.length ? debts : owes(position) ? [] : part(position), sum = position.whole && counted.length ? valueOf(counted) : null;
+      return { position, ...sum?.ok ? { worth: sum.usd } : {}, ...(!loans || owes(position)) && (!backed || owes(position) || kinds(position.rows, 'SUPPLIED').some(row => row.collateral !== false)) ? {} : { aside: true } };
+    }
+    const pool = kinds(position.rows, 'LIQUIDITY'), sides = part(position), known = pool.length > 0 && pool.every(row => row.catalog) || pool.some(row => row.poolVerified);
+    // The sides that have a value are the least it is worth, and a dollar of them is enough.
+    const worth = (of: (row: SnapshotRow) => string | null) => { const valued = sides.flatMap(row => { const valueUsd = of(row); return valueUsd === null ? [] : [{ ...row, valueUsd }]; }), sum = valueOf(valued);
+      return { is: sum.ok ? { worth: sum.usd } : {}, whole: valued.length === sides.length, small: !sum.ok || compareDecimals(sum.usd, DUST_USD) === -1 }; };
+    const stated = worth(row => row.valueUsd ?? market.get(row) ?? null);
+    if (!known || stated.whole || !stated.small) return { position, ...stated.is, ...!known || stated.small ? { aside: true } : {} };
+    const own = worth(row => row.valueUsd ?? market.get(row) ?? row.poolValueUsd ?? null);
+    return { position, doubtful: true, ...own.small && !own.whole ? { unvalued: true } : { ...own.is, pooled: true, ...own.small ? { aside: true } : {} } };
   });
+}
+/** The most tokens one check asks the market about to know what is worth following. */
+const MARKET_TOKENS = 20;
+/** What the market says each side without a price of these positions is worth, by its row. It only decides which positions are taken on: no figure a Guardian compares or shows comes from here. */
+async function marketWorth(positions: readonly Position[], sources: ReadSources, now: Date): Promise<ReadonlyMap<SnapshotRow, string>> {
+  const tokens = new Map<string, Extract<PriceSubject, { asset: 'TOKEN' }>>(), subjects = new Map<SnapshotRow, string>();
+  for (const row of positions.flatMap(position => left(position.rows)).filter(row => row.valueUsd === null)) {
+    const { address, decimals } = row.asset, network = MARKET_NETWORKS.find(item => item === row.network);
+    if (!network || address === null || decimals === null) continue;
+    const subject = { asset: 'TOKEN' as const, token: { network, mint: address, decimals, symbol: null } }, key = priceSubjectKey(subject);
+    if (!tokens.has(key) && tokens.size >= MARKET_TOKENS) continue;
+    tokens.set(key, subject); subjects.set(row, key);
+  }
+  const prices = tokens.size ? await sources.prices([...tokens.values()], now) : new Map<string, Price>(), worth = new Map<SnapshotRow, string>();
+  for (const [row, key] of subjects) {
+    const price = prices.get(key), scaled = price?.ok ? parseScaled(price.usd, TOKEN_PRICE_SCALE) : null, units = row.units, cents = scaled === null || units === null || !/^\d+$/.test(units) ? null
+      : truncateDecimal(formatScaled(BigInt(units) * scaled, row.asset.decimals! + TOKEN_PRICE_SCALE), 2);
+    if (cents !== null) worth.set(row, cents);
+  }
+  return worth;
 }
 /**
  * What the scans of the scope prove together. COMPLETE: a position that is not listed is not there. A network this deployment does not serve is outside a Guardian of the whole
@@ -212,17 +245,19 @@ function readingOf(leaf: GuardianPredicate, position: Position, { mocked, rates 
 /** This process had no room to read: that says nothing about the wallet or a protocol, and the next try may be soon. */
 const BUSY: ReadonlySet<string> = new Set(['PORTFOLIO_BUSY', 'POSITION_SCAN_BUSY']);
 const unread = (code: string): GuardianObserved => ({ scan: 'UNAVAILABLE', code: failed(code).code, targets: [], ...BUSY.has(code) ? { busy: true as const } : {} });
-async function positionGuardian({ owner, guardian, now }: Input, sources: ReadSources): Promise<GuardianObserved> {
+async function positionGuardian({ owner, guardian, now, known }: Input, sources: ReadSources): Promise<GuardianObserved> {
   const read = await sources.snapshot(owner, now, 'POSITIONS'), leaves = leavesOf(guardian.expression.root), metrics = new Set(leaves.map(leaf => leaf.metric));
   if (!read.ok) return unread(read.code);
-  const { snapshot } = read, positions = followed(positionsOf(snapshot, guardian, now), guardian, metrics);
+  const { snapshot } = read, listed = positionsOf(snapshot, guardian, now), first = followed(listed, guardian, metrics);
+  const doubtful = first.filter(item => item.doubtful && !known?.has(targetMark(item.position.subject.key))).map(item => item.position), worth = doubtful.length ? await marketWorth(doubtful, sources, now) : null;
+  const positions = worth?.size ? followed(listed, guardian, metrics, worth) : first;
   const deposits = metrics.has('MARKET_LIQUIDITY_USD') ? positions.flatMap(({ position }) => left(kinds(position.rows, 'SUPPLIED'))) : [];
   const markets = [...new Set(deposits.flatMap(row => marketOfPosition(row) ?? []))];
   const figures: Figures = { mocked: snapshot.mocked, rates: markets.length ? await sources.rates(markets.map(id => ({ kind: 'MARKET', id })), now) : new Map() };
   // One figure that cannot be worked out costs only itself.
   const of = (leaf: GuardianPredicate, position: Position): Reading => { try { return readingOf(leaf, position, figures); } catch { return failed('READING_FAILED'); } };
-  return { ...scanOf(snapshot, guardian, now), targets: positions.map(({ position, ...place }): Target => ({ subject: position.subject, state: position.liquidated ? 'LIQUIDATED' : 'OPEN',
-    readings: new Map(leaves.map(leaf => [leaf.id, of(leaf, position)])), ...place })) };
+  return { ...scanOf(snapshot, guardian, now), targets: positions.map(({ position, doubtful: _asked, ...place }): Target => { void _asked; return { subject: position.subject, state: position.liquidated ? 'LIQUIDATED' : 'OPEN',
+    readings: new Map(leaves.map(leaf => [leaf.id, of(leaf, position)])), ...place }; }) };
 }
 export function createGuardianObserver(deps: GuardianObserverDeps): GuardianObserver {
   const { sources, assets = assetGuardian } = deps, portfolio = Boolean(deps.portfolio), yields = sources.yields !== null;

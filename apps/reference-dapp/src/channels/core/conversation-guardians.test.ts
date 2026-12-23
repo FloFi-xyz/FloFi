@@ -142,6 +142,17 @@ describe('a new Guardian and a change, as links', () => {
     expect((await chat().say('Pause my Yield Guardian'))).toMatchObject({ text: 'Rates · Paused', link: `/app/agents?guardian=${ruleId('d')}` });
     expect((await chat({ language: 'PT' }).say('Exclua meu Guardian de empréstimo')).text).toBe('Para excluir “My loan”, confirme no FloFi. Ele continua ativo até lá.');
   });
+  it('is worded as the link carries it: a price difference wider than a link may hold is brought down, and that is said', async () => {
+    const expression = pool.guardian!.expression, prepares = (slippageBps: number) => guardianRule(EVM_A, 'c', guardianView('LIQUIDITY', { id: guardianId('b'), mode: 'PREPARE', expression, recipe: { kind: 'REBALANCE', range: { kind: 'KEEP_WIDTH' }, slippageBps } }), { name: 'WETH pool' });
+    const ask = 'Change my pool Guardian to prepare a rebalance with 3% slippage', wide = 'A link carries a price difference of up to 1%. A wider one is set in the form.', head = 'To change “WETH pool”, confirm in FloFi. It stays as it is until then.';
+    const edit = await chat({ rules: [pool] }).say(ask); expect(edit.opened).toMatchObject({ op: 'EDIT', edit: { mode: 'PREPARE', recipe: { kind: 'REBALANCE', slippageBps: 100 } } });
+    expect(edit.text).toBe(`${head}\nWhat it does: Notify me → Prepare a workflow\nWorkflow: — → Rebalance the position (New range: Same width as now, Max price difference: 1%)\n${wide}`);
+    // The limit it already has is the most a link holds: nothing changes, and the answer says why.
+    expect((await chat({ rules: [prepares(100)] }).say(ask)).text).toBe(`${head}\n${wide}`);
+    expect((await chat({ rules: [prepares(50)] }).say('Change my pool Guardian to prepare a rebalance with 1% slippage')).text).not.toContain('A link carries');
+    expect((await chat({ rules: [pool], language: 'PT' }).say('Altere meu Guardian de liquidez para preparar um rebalanceamento com 3% de slippage')).text).toContain('Diferença máxima de preço: 1%)\nUm link leva uma diferença de preço de até 1%. Uma maior é definida no formulário.');
+    const made = await chat().say('Create a Guardian for my pools that prepares a rebalance with 3% slippage'); expect(made.opened).toMatchObject({ kind: 'DRAFT', draft: { recipe: { slippageBps: 100 } } }); expect(made.text).toContain(wide);
+  });
   it('several at once, and one that cannot be read by this FloFi, go to the page', async () => {
     const { text, link, opened } = await chat().say('Pause all my Guardians'); expect(text).toContain('Nothing was changed here.\nMy loan · Monitoring'); expect([link, opened]).toEqual(['/app/agents', null]);
     const newer = guardianRule(EVM_A, 'f', null, { name: 'Newer' }); expect((await chat({ rules: [newer] }).say('Show my Guardians')).text).toBe('1. Newer · Needs a newer version of FloFi\nGuardian');

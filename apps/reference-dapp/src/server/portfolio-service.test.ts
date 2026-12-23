@@ -281,6 +281,43 @@ describe('BUILD-FLOFI-POSITION-GUARDIAN-001: what a watch of the positions needs
       expect(value).toMatchObject({ parts: 'POSITIONS', totals: { walletUsd: null, grossUsd: null, netUsd: null, debtUsd: '202.00', complete: false },
         allocation: { byNetwork: [], byAsset: [], byProtocol: [], byWallet: [] }, coverage: { networks: [], protocols: [{ protocol: 'Aave V3', status: 'COMPLETE' }, { protocol: 'Uniswap V3' }] } });
     });
+    it('says what a side without a price is worth in its own pool, only where FloFi verified the pool and never more than the pool could pay', async () => {
+      const cb = (units: string) => asset(CBBTC, 'cbBTC', 8, units), deep: Pool['reserves'] = [String(1_000n * ONE), '3000000000'], thin: Pool['reserves'] = [String(ONE / 1_000n), '3000000000'];
+      const side = (id: string, assets: readonly PositionAsset[], reserves: Pool['reserves'], currentPrice: string | null, input: object = {}) => { const position = lp(id, assets, reserves); return { ...position, liquidity: { ...position.liquidity, currentPrice, ...input } } as typeof position; };
+      const pools = [side('1', [weth('0'), cb('10000000')], deep, '30', { collectable: ['0', '1000000'] }), side('2', [cb('10000000'), weth('0')], [deep[1], deep[0]], '0.033333333'), side('3', [weth('0'), cb('3')], deep, '30'),
+        // Anyone can open the pool of two listed tokens that nobody uses, at any price: what is in it is all it could pay.
+        side('4', [weth('0'), cb('1')], thin, '900000000'), side('5', [weth('0'), cb('10000000')], deep, '30', { manageable: { ok: false, reason: 'POOL_NOT_VERIFIED' } }),
+        side('6', [weth('0'), cb('10000000')], null, '30'), side('7', [weth('0'), cb('10000000')], deep, null), side('8', [weth(String(ONE)), usdc('5')], [String(ONE), '1'], '0.0003')];
+      const of = async (wallet: SnapshotWallet, scans: readonly PositionScan[], prices: ReturnType<typeof feeds>) => {
+        const result = await alone([wallet], { wallet: worldSeams({ ...world, prices }), positions: async () => scans, prices: market({}).prices });
+        if (!result.ok) throw new Error(result.code);
+        return result.snapshot;
+      };
+      const value = await of(evm(), [scan({ ...UNISWAP, positions: pools })], feeds({ ETH: '3000', USDC: '1' })), cbBTC = value.rows.filter(row => row.asset.symbol === 'cbBTC');
+      // 0.1 at 30 WETH each, in both orders of a pool; its fee; dust; what the thin pool holds of WETH; and nothing where the pool is not verified or was not read.
+      expect(cbBTC.map(row => [row.positionId!.split(':').at(-1), row.kind, row.poolValueUsd ?? null])).toEqual([['1', 'LIQUIDITY', '9000.00'], ['1', 'COLLECTABLE_FEE', '900.00'], ['2', 'LIQUIDITY', '9000.00'], ['3', 'LIQUIDITY', '0.00'],
+        ['4', 'LIQUIDITY', '3.00'], ['5', 'LIQUIDITY', null], ['6', 'LIQUIDITY', null], ['7', 'LIQUIDITY', null]]);
+      // It is no price: the row still has none, no total counts it, and a side with a price says nothing of the kind.
+      expect(cbBTC.every(row => row.valueUsd === null && row.price === null && row.unpriced === 'PRICES_UNAVAILABLE')).toBe(true);
+      expect(value.totals.defiUsd).toBe('3000.00');
+      expect(value.rows.filter(row => row.asset.symbol !== 'cbBTC').some(row => 'poolValueUsd' in row)).toBe(false);
+      // Orca states USDC per SOL. The feed of USDC did not answer.
+      const orca = scan({ protocol: 'Orca Whirlpools', network: 'Solana', chain: SOLANA, positions: [side('9', [asset('So11111111111111111111111111111111111111112', 'SOL', 9, '0'), asset(SOLANA_USDC, 'USDC', 6, '50000000')], ['9000000000', '1'], '150')] });
+      expect((await of(solana(), [orca], feeds({ SOL: '150' }))).rows.map(row => [row.asset.symbol, row.valueUsd, row.poolValueUsd ?? null])).toEqual([['SOL', '0.00', null], ['USDC', null, '50.00']]);
+    });
+    it('counts a registered dollar coin as one dollar there, and does not call small what only the pool’s own size limits', async () => {
+      const USDG = '0x5fc5360d0400a0fd4f2af552add042d716f1d168', STOCK = '0x7777777777777777777777777777777777777777', chain = 'eip155:4663', stock = (units: string) => asset(STOCK, 'TSLA', 18, units), usdg = (units: string) => asset(USDG, 'USDG', 6, units);
+      const side = (id: string, assets: readonly PositionAsset[], reserves: Pool['reserves'], currentPrice: string) => { const position = lp(id, assets, reserves); return { ...position, id: `${chain}:uniswap-v3:${id}`, liquidity: { ...position.liquidity, currentPrice } } as typeof position; };
+      const of = async (positions: readonly ReturnType<typeof side>[], on: { readonly network: string; readonly chain: string }) => { const result = await alone([evm()], { wallet: worldSeams(world), positions: async () => [scan({ ...UNISWAP, ...on, positions })], prices: market({}).prices }); if (!result.ok) throw new Error(result.code); return result.snapshot; };
+      // Uniswap states the price as token0 for one token1: 400 USDG for one share, in a pool that holds 100,000 USDG.
+      const value = await of([side('1', [usdg('25000000'), stock(String(ONE / 2n))], ['100000000000', String(250n * ONE)], '400'), side('2', [usdg('0'), stock(String(ONE))], ['100000000000', String(250n * ONE)], '400')], { network: 'Robinhood Chain', chain });
+      expect(value.rows.map(row => [row.asset.symbol, row.valueUsd, row.poolValueUsd ?? null])).toEqual([['USDG', null, '25.00'], ['TSLA', null, '200.00'], ['USDG', '0.00', null], ['TSLA', null, '400.00']]);
+      // It is no price: no total counts it, and what the pool holds has no value either.
+      expect(value.rows.every(row => row.price === null && row.poolTvlUsd !== undefined && row.poolTvlUsd === null)).toBe(true); expect(value.totals.defiUsd).not.toBe('625.00');
+      // 0.1 cbBTC at 30 WETH each in a pool that holds 0.0001 WETH: nobody knows what it is worth. 3 units of it are small whatever the pool holds.
+      const thin = await of([side('4', [weth('0'), asset(CBBTC, 'cbBTC', 8, '10000000')], [String(ONE / 10_000n), '3000000000'], '30'), side('5', [weth('0'), asset(CBBTC, 'cbBTC', 8, '3')], [String(ONE / 10_000n), '3000000000'], '30')], { network: 'Base', chain: UNISWAP.chain });
+      expect(thin.rows.filter(row => row.asset.symbol === 'cbBTC').map(row => row.poolValueUsd ?? null)).toEqual([null, '0.00']);
+    });
     it('is as quiet on Solana, where the scan reads the token accounts it needs by itself', async () => {
       const log: NonNullable<FakeWorld['log']> = [], cg = market({}), indexer = vi.fn(async () => ({}));
       const kamino = scan({ ...KAMINO, positions: [{ id: mintAt(61), type: 'SUPPLIED', apyPercent: '4', assets: [asset(SOLANA_USDC, 'USDC', 6, '5000000')] }] });

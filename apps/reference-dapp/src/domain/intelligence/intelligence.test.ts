@@ -15,8 +15,13 @@ import { lendingReservesFor } from '../supply-authoring';
 import { NETWORKS } from '../network-registry';
 import { setActiveNetworkScope } from '../network-scope';
 import { CopilotSession, act, intent } from '../copilot-session.test-harness';
-import { emptyConversation, proposeHoldingSequence } from '../copilot-conversation';
-import { FIXTURE } from '../copilot-test-fixtures';
+import { translate } from '../../i18n/translate';
+import { askedLine, emptyConversation, finishAgentTurn, finishTurn, optionChosen, proposeHoldingSequence, startTurn, withRecall } from '../copilot-conversation';
+import { stepSummary } from '../copilot-answers';
+import { copilotCopy } from '../copilot-messages';
+import { buildWorkflow, contextFor, FIXTURE } from '../copilot-test-fixtures';
+import { recalledText } from '../portfolio-chat';
+import { workflowSteps } from '../workflow-steps';
 import { requestContext } from '../../server/copilot-service';
 import { codeCapabilities } from '../../engine/capability-catalog';
 import { composeWorkflow } from '../../engine/strategy-engine';
@@ -25,7 +30,7 @@ import { fiatCandidates, fiatReference, lookupAsset } from './asset-resolution';
 import { planGoal, type Goal } from './goal-planner';
 import { goalStrategy } from './goal-strategy';
 import { factNumbers, groundedProse } from './grounding';
-import { contextCard, contextKey, operationalState, redactCard } from './operational-state';
+import { contextCard, contextKey, operationalState, preparedAmounts, redactCard } from './operational-state';
 import { parseTurnMetrics, turnMetrics } from './turn-metrics';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from './intelligence.test-harness';
 
@@ -262,7 +267,7 @@ describe('operational state and the sanitized context card', () => {
     const FIGURES = /1234|56[.,]78|0\.04|0\.0001|1\.1/, details = { workflowId: 'w', revision: 2, status: 'CURRENT', expiresAt: Date.parse('2026-11-28T12:05:00Z'), steps: [{ number: 1, kind: 'WITHDRAW', action: 'Withdraw', input: '1234.56 USDC', output: '1234.55 USDC', outputLabel: '', minimum: '1234.5 USDC', provider: 'Aave V3' }],
       costs: [{ label: 'Maximum network fee', value: '0.0001 ETH', treatment: 'CEILING' }], additional: [], ceilings: [], missing: [], platformFee: { rate: '0.80%', status: 'FEEABLE', amounts: ['0.04 USDC'], recorded: '0.04 USDC' }, problem: null, actionable: true } as const;
     const s = new CopilotSession(['withdraw 1234.56 USDC from Aave on Base Sepolia', 'swap 56.78 USDC to WETH on Base Sepolia slippage 50 bps', 'repay 1234.1 USDC to Aave on Base Sepolia', FIXTURE.uniswap]), authored = s.workflow; s.facts = { simulation: { status: 'CURRENT', details } };
-    const card = (own?: readonly string[]) => contextCard(operationalState(s.state, { ...s.env(), ...own ? { ownAmounts: new Set(own) } : {} }));
+    const card = (seen?: readonly string[]) => contextCard(operationalState(s.state, { ...s.env(), ...seen ? { preparedAmounts: { workflowId: s.workflow.workflowId, amounts: seen } } : {} }));
     // One the person wrote says its amounts, as before.
     expect(card().steps[0]!.summary).toBe('Withdraw 1234.56 USDC · Aave V3 · Base Sepolia'); expect(card().simulation).toMatchObject({ steps: [{ input: '1234.56 USDC' }], platformFee: { amounts: ['0.04 USDC'] } });
     s.workflow = { ...authored, workflowId: emptyPreparedWorkflow().workflowId };
@@ -271,8 +276,8 @@ describe('operational state and the sanitized context card', () => {
     expect(card().simulation).toEqual({ status: 'CURRENT', revision: 2, expiresAt: '2026-11-28T12:05:00.000Z', steps: [{ step: 1, action: 'Withdraw', input: 'shown only to the user', output: null, minimum: null }], costs: [], platformFee: { rate: '0.80%', amounts: [], recorded: null, charged: false } });
     expect(JSON.stringify(card())).not.toMatch(FIGURES); expect(() => requestContext({ context: card() })).not.toThrow();
     // The person changed one amount: that step says it, and the figures of the whole, which also tell the others, stay out.
-    const second = s.workflow.nodes[1]!.nodeId, edited = card([second]); expect(edited.steps[1]!.summary).toBe('Swap 56.78 USDC → WETH · Base Sepolia'); expect(edited.steps[0]!.summary).not.toMatch(FIGURES); expect(edited.simulation).toMatchObject({ costs: [], steps: [{ input: 'shown only to the user' }] });
-    expect(card(s.workflow.nodes.map(node => node.nodeId)).simulation).toMatchObject({ steps: [{ input: '1234.56 USDC' }] });
+    const edited = card(['1234.56', '1234.1', '100', '0.05']); expect(edited.steps[1]!.summary).toBe('Swap 56.78 USDC → WETH · Base Sepolia'); expect(edited.steps[0]!.summary).not.toMatch(FIGURES); expect(edited.simulation).toMatchObject({ costs: [], steps: [{ input: 'shown only to the user' }] });
+    expect(card([]).simulation).toMatchObject({ steps: [{ input: '1234.56 USDC' }] });
   });
   it('an amount carried from such a step, or said in a change to it, is not told to a model either', () => {
     setActiveNetworkScope('ENGINEERING'); const s = new CopilotSession(['withdraw 1234.56 USDC from Aave on Base Sepolia', 'swap 56.78 USDC to WETH on Base Sepolia slippage 50 bps']); s.workflow = { ...s.workflow, workflowId: emptyPreparedWorkflow().workflowId };
@@ -283,6 +288,81 @@ describe('operational state and the sanitized context card', () => {
     expect(open.request.fields).toContainEqual({ step: 0, field: 'amount', value: null, status: 'CARRIED', verification: 'NOT_APPLICABLE' }); expect(JSON.stringify([open, s.state.transcript])).not.toMatch(/1234|56\.78/); s.say('cancel');
     // The number the person writes is theirs.
     s.say('make the swap 40 USDC', intent.edit({ amount: '40' }, { step: 'SWAP' })); expect(contextCard(operationalState(s.state, s.env())).pending!.summary).toContain('40 USDC');
+  });
+  it('an amount is kept wherever it stands: in a step the person adds with it, and beside the one they changed', () => {
+    setActiveNetworkScope('ENGINEERING');
+    const on = (words: string[]) => { const s = new CopilotSession(words); s.workflow = { ...s.workflow, workflowId: emptyPreparedWorkflow().workflowId }; const seen = preparedAmounts(null, s.env()); return { s, card: () => contextCard(operationalState(s.state, { ...s.env(), preparedAmounts: seen })) }; };
+    const supply = on(['supply 1234.56 USDC to Aave on Base Sepolia']); supply.s.say('and withdraw the same amount', intent.action(act.lending('WITHDRAW'), 'EN', { from: { step: 'SUPPLY', ordinal: null }, fields: ['amount', 'network', 'asset'] })); supply.s.apply();
+    expect(supply.card().steps.map(step => step.summary)).toEqual(['Supply USDC · Aave V3 · Base Sepolia · amount shown only to the user', 'Withdraw USDC · Aave V3 · Base Sepolia · amount shown only to the user']); expect(JSON.stringify(supply.card())).not.toContain('1234');
+    supply.s.say('make the withdrawal 40 USDC', intent.edit({ amount: '40' }, { step: 'WITHDRAW' })); supply.s.apply(); expect(supply.card().steps[1]!.summary).toBe('Withdraw 40 USDC · Aave V3 · Base Sepolia');
+    // The same number by another spelling is the same amount.
+    supply.s.say('make the withdrawal 1234.560 USDC', intent.edit({ amount: '1234.560' }, { step: 'WITHDRAW' })); if (supply.s.pending) supply.s.apply(); expect(supply.card().steps[1]!.summary).not.toContain('1234');
+    const pool = on([FIXTURE.uniswap]); pool.s.say('make the USDC maximum 7', intent.edit({ deposits: [{ asset: 'USDC', maxAmount: '7' }] }, { step: 'LIQUIDITY' }));
+    expect(pool.s.state.transcript.at(-1)!.text).toBe('Flofi proposed: add liquidity 7 USDC and … WETH ticks 193370 to 200320 on Base Sepolia slippage 100 bps'); pool.s.apply();
+    expect(pool.card().steps[0]!.summary).toBe('Liquidity ≤ 7 USDC + WETH · Uniswap v3 · Base Sepolia · amount shown only to the user');
+    // Opened again, whose each amount is is not known any more.
+    expect(contextCard(operationalState(pool.s.state, pool.s.env())).steps[0]!.summary).toBe('Liquidity USDC + WETH · Uniswap v3 · Base Sepolia · amount shown only to the user');
+  });
+  it('what FloFi says of such a step is for the person: the history and the note saved with the answer have no amount, and a pressed step is a neutral choice', () => {
+    setActiveNetworkScope('ENGINEERING'); const FIGURE = /1234|56[.,]78/, supply = ['supply 1234.56 USDC to Aave on Base Sepolia'], two = ['withdraw 1234.56 USDC from Aave on Base Sepolia', 'swap 56.78 USDC to WETH on Base Sepolia slippage 50 bps'];
+    for (const agent of [false, true]) {
+      const on = (words: string[]) => { const s = new CopilotSession(words); s.workflow = { ...s.workflow, workflowId: emptyPreparedWorkflow().workflowId }; return s; }, env = (s: CopilotSession) => ({ ...s.env(), ...agent ? { agent: true } : {} });
+      const say = (s: CopilotSession, text: string, value: unknown = null) => { const start = startTurn(s.state, text, env(s)), out = start.kind === 'LOCAL' ? start : agent ? finishAgentTurn(start.turn, { ok: true, text: '', intent: value, lifecycle: null } as never, env(s)) : finishTurn(start.turn, { ok: true, intent: value } as never, env(s)); s.state = out.next; return withRecall(out.reply, out.next); };
+      const sent = (s: CopilotSession) => { const next = startTurn(s.state, 'please bridge 5 USDC to Arbitrum', env(s)); if (next.kind !== 'REMOTE') throw new Error(next.reply.text); return JSON.stringify([next.request, next.agentRequest]); };
+      const cases: readonly (readonly [string, string[], string, unknown])[] = [['UNSUPPORTED', supply, 'change its slippage to 1%', intent.edit({ slippageBps: '100' }, { step: 'SUPPLY' })], ['UNSUPPORTED', two, 'make the slippage 0.5%', intent.edit({ slippageBps: '50' }, { step: 'SWAP' })],
+        // The amount of the step is no word of the person's, so FloFi asks for it and names it.
+        ...agent ? [['CLARIFICATION', supply, 'now take that out', intent.action(act.lending('WITHDRAW', { network: 'BASE_SEPOLIA', asset: 'USDC' }), 'EN', { from: { step: 'SUPPLY', ordinal: null }, fields: ['amount'] })] as const] : []];
+      for (const [kind, words, text, value] of cases) {
+        const s = on(words), said = say(s, text, value); expect([said.kind, FIGURE.test(said.text)], `${text}: ${said.text}`).toEqual([kind, true]);
+        expect(recalledText(said)).toMatch(/…/); expect(recalledText(said)).not.toMatch(FIGURE); expect(sent(s)).not.toMatch(FIGURE);
+      }
+      for (const language of ['EN', 'PT'] as const) {
+        const s = on(two), asked = say(s, language === 'EN' ? 'change the amount to 40' : 'mude o valor para 40', intent.edit({ amount: '40' }, {}, language)); expect(asked.options[0]).toMatch(FIGURE);
+        const chosen = say(s, asked.options[0]!); expect(chosen.kind, chosen.text).toBe('PROPOSAL'); expect(chosen.sentence).toContain('40');
+        expect(s.state.transcript.findLast(entry => entry.role === 'user')!.text).toBe('[chose step 1: Withdraw]'); expect(sent(s)).not.toMatch(FIGURE);
+      }
+      // Written in English on a screen in Portuguese: the button shows, and sends, the same answer in Portuguese.
+      const s = on(two), asked = say(s, 'change the amount to 40', intent.edit({ amount: '40' }, {})), pressed = translate('PT', asked.options[0]!); expect(pressed).toMatch(/^Etapa 1 · Withdraw 1234\.56 USDC/);
+      const start = startTurn(s.state, pressed, env(s)); expect(start).toMatchObject({ kind: 'LOCAL', reply: { kind: 'PROPOSAL', sentence: expect.stringContaining('40') } }); if (start.kind === 'LOCAL') s.state = start.next;
+      expect(s.state.transcript.findLast(entry => entry.role === 'user')!.text).toBe('[chose step 1: Withdraw]'); expect(sent(s)).not.toMatch(FIGURE);
+    }
+  });
+  it('the amount on the button the person pressed is one they said, and no model is told it when it is private', () => {
+    setActiveNetworkScope('ENGINEERING'); const words = ['withdraw 3 USDC from Aave on Base Sepolia', 'swap 7 USDC to WETH on Base Sepolia slippage 50 bps'];
+    for (const own of [true, false]) {
+      const s = new CopilotSession(words); if (!own) s.workflow = { ...s.workflow, workflowId: emptyPreparedWorkflow().workflowId }; const env = { ...s.env(), agent: true };
+      const first = startTurn(s.state, 'cut the amount in half', env); if (first.kind !== 'REMOTE') throw new Error(first.reply.text);
+      const asked = finishAgentTurn(first.turn, { ok: true, text: '', intent: intent.edit({ amount: '1.5' }, {}), lifecycle: null } as never, env); expect(asked.reply.options[0]).toBe('Step 1 · Withdraw 3 USDC · Aave V3 · Base Sepolia');
+      const pressed = startTurn(asked.next, asked.reply.options[0]!, env); if (pressed.kind !== 'LOCAL') throw new Error('REMOTE'); expect(pressed.reply, String(own)).toMatchObject({ kind: 'PROPOSAL', sentence: 'withdraw 1.5 USDC from Aave on Base Sepolia' });
+      expect(JSON.stringify(contextCard(operationalState(pressed.next, env)))).not.toMatch(own ? /never/ : /Withdraw 3 USDC|"3"/);
+    }
+  });
+  it('a yes to a question about a workflow that ended never asks it again, with the amount it named', () => {
+    setActiveNetworkScope('ENGINEERING'); const s = new CopilotSession(['supply 1234.56 USDC to Aave on Base Sepolia']); s.workflow = { ...s.workflow, workflowId: emptyPreparedWorkflow().workflowId }; const env = () => ({ ...s.env(), agent: true });
+    const first = startTurn(s.state, 'now take that out', env()); if (first.kind !== 'REMOTE') throw new Error(first.reply.text);
+    const asked = finishAgentTurn(first.turn, { ok: true, text: '', intent: intent.action(act.lending('WITHDRAW', { network: 'BASE_SEPOLIA', asset: 'USDC' }), 'EN', { from: { step: null, ordinal: null }, fields: ['amount'] }), lifecycle: null } as never, env());
+    expect(asked.reply.text).toContain('1234.56'); s.state = asked.next; expect(startTurn(s.state, 'yes', env())).toMatchObject({ kind: 'LOCAL', reply: { kind: 'CLARIFICATION', text: asked.reply.text } });
+    s.workflow = initialWorkflow(); const next = startTurn(s.state, 'yes', env()); if (next.kind !== 'LOCAL') throw new Error('REMOTE');
+    expect(next.reply).toMatchObject({ kind: 'FAILED', code: 'COPILOT_CONTEXT_CHANGED' }); expect(recalledText(withRecall(next.reply, next.next))).not.toContain('1234');
+  });
+  it('such an amount is not repeated in another workflow, and a question that names it is still the open one', () => {
+    setActiveNetworkScope('ENGINEERING'); const s = new CopilotSession(['supply 1234.56 USDC to Aave on Base Sepolia']), ordinary = s.workflow; s.workflow = { ...ordinary, workflowId: emptyPreparedWorkflow().workflowId };
+    const reuse = { from: { step: null, ordinal: null }, fields: ['amount', 'network', 'asset'] };
+    expect(s.say('and withdraw the same amount', intent.action(act.lending('WITHDRAW'), 'EN', reuse))!.kind).toBe('PROPOSAL'); s.apply();
+    // The next workflow of the same conversation is the person's own, and says its amounts to a model.
+    s.workflow = initialWorkflow(); const again = s.say('now supply the same amount again', intent.action(act.lending('SUPPLY'), 'EN', reuse))!; expect([again.kind, again.command ?? null], again.text).toEqual(['UNSUPPORTED', null]); expect(JSON.stringify(s.state.transcript)).not.toContain('1234');
+    const agent = new CopilotSession(['supply 1234.56 USDC to Aave on Base Sepolia']); agent.workflow = { ...ordinary, workflowId: emptyPreparedWorkflow().workflowId }; const env = { ...agent.env(), agent: true };
+    const say = (text: string, value: unknown, words = '') => { const start = startTurn(agent.state, text, env); if (start.kind !== 'REMOTE') throw new Error(start.reply.text); const out = finishAgentTurn(start.turn, { ok: true, text: words, intent: value, lifecycle: null } as never, env); agent.state = out.next; return out.reply; };
+    const asked = say('now take that out', intent.action(act.lending('WITHDRAW', { network: 'BASE_SEPOLIA', asset: 'USDC' }), 'EN', { from: { step: 'SUPPLY', ordinal: null }, fields: ['amount'] })); expect(asked).toMatchObject({ kind: 'CLARIFICATION', text: expect.stringContaining('1234.56') });
+    expect(agent.state.transcript.at(-1)!.text).toBe(askedLine(agent.state.draft!)); expect(say('what is slippage?', null, 'A gap between two prices.').notes.join()).toContain(asked.text);
+  });
+  it('a button that names a step or a position is recognised in both languages, whatever the step', () => {
+    const steps = [...buildWorkflow(['withdraw 1234.56 USDC from Aave on Base Sepolia', 'swap 56.78 USDC to WETH on Base Sepolia slippage 50 bps', FIXTURE.uniswap]).nodes], workflow = { ...emptyPreparedWorkflow(), nodes: steps } as never;
+    for (const language of ['EN', 'PT'] as const) for (const step of workflowSteps(workflow, contextFor(workflow))) { const m = copilotCopy(language), summary = stepSummary(step, language), kind = summary.split(' ')[0]!;
+      expect(optionChosen(m.stepOption(step.index, summary))).toBe(`[chose step ${step.index}: ${kind}]`); for (const label of [m.stepOption(step.index, summary), m.pendingOption(summary)]) expect(optionChosen(translate('PT', label)), label).toBe(optionChosen(label)); expect(optionChosen(m.pendingOption(summary))).toBe(`[chose the pending proposal: ${kind}]`); }
+    // A loan or a deposit to choose says what the person owes or has there.
+    for (const label of ['4321.5 USDT owed on Kamino Main Market · USDT (Kamino Lend)', '4321.5 USDT devidos em Kamino Main Market · USDT (Kamino Lend)', '12 SOL supplied on JLP Market · SOL (Jupiter Lend)', '12 SOL depositados em JLP Market · SOL (Jupiter Lend)']) expect(optionChosen(label), label).toBe('[chose one of the positions FloFi listed]');
+    for (const words of ['12 SOL owed on my loan', 'Step 1', 'change step 1 to 40', 'Withdraw 1234.56 USDC · Aave V3', '1234.56 USDC', 'the pending proposal']) expect(optionChosen(words), words).toBeNull();
   });
   it('turn metrics are counters and codes only, and strict parsing refuses anything else', () => {
     const s = new CopilotSession();
