@@ -10,13 +10,14 @@
  *   observation    get_execution_status, get_evidence                                 (owner-scoped durable reads)
  *   education      explain_concept, explain_strategy, get_platform_help              (FloFi's general knowledge and product guide; never live data)
  *   automations    list_automation_types (static), get_automation_status             (read-only; owner-scoped, as each linked wallet)
+ *   Guardians      list_guardians, get_guardian, draft_guardian, propose_guardian_change   (BUILD-FLOFI-POSITION-GUARDIAN-001: read-only; a draft or a change is a link the owner confirms, `guardians.ts`)
  *   market         discover_tokens, research_token, compare_tokens, analyze_portfolio and Solana compatibility tools
  *                  discover_solana_tokens, research_solana_token, compare_solana_tokens   (CG-007: CoinGecko reference data, `market.ts`)
  *                  analyze_solana_portfolio                                           (the account's own linked Solana wallets)
  *   yields         discover_yield_markets, compare_yield_markets, get_yield_history   (BUILD-FLOFI-DEFI-INTELLIGENCE-001: public rates with their source, `yield.ts`)
  *                  compare_portfolio_yield                                            (the account's own consented wallets beside FloFi's lending markets)
  *
- * No automation tool creates, pauses, resumes, archives, replaces or approves anything: automations are managed by their owner in the FloFi app.
+ * No automation or Guardian tool creates, pauses, resumes, archives, replaces or approves anything: automations are managed by their owner in the FloFi app.
  *
  * There is no tool that submits, signs, authorizes a Review, begins/hands off/reports an attempt, invalidates, recovers or
  * accepts calldata, keys or seed phrases. A contract address is accepted only as an exact market token identity (the market tools) or a
@@ -77,6 +78,7 @@ import { CONCEPT_IDS, CONCEPT_LEVELS, CONCEPT_PROTOCOLS } from '../domain/intell
 import { matchPlatformTopic, platformAnswer, platformGuide, type PlatformTopic } from '../domain/intelligence/platform-guide';
 import { explainConcept, explainWorkflow } from '../platform/explain.ts';
 import { AUTOMATION_MANAGEMENT, AUTOMATION_RULE_ID, automationStatus, automationTypes, type AutomationReadPort } from './automations.ts';
+import { guardianChange, guardianDraft, guardianList, GuardianSchemas, guardianStatus } from './guardians.ts';
 import { accountView, balancesUnreadableReason, historyView, linkedOwners, MAX_ACCOUNT_WALLETS, omittedOwners, portfolioOwners, portfolioReadState, portfolioSummaryView, portfolioView, positionsView,
   type PortfolioReadPort } from './account.ts';
 import { approvalState, authoringState, conversationState, executionState, simulationState, userFacingError, validationState } from '../platform/conversation-state.ts';
@@ -95,6 +97,8 @@ export const MCP_SERVER_VERSION = '0.1.0';
 export const MCP_TOOL_NAMES = Object.freeze(['get_supported_networks', 'get_supported_assets', 'get_capabilities', 'compose_strategy', 'validate_strategy',
   'simulate_strategy', 'review_strategy', 'get_execution_status', 'get_evidence', 'plan_strategy', 'explain_concept', 'explain_strategy', 'get_platform_help',
   'list_automation_types', 'get_automation_status', 'get_account', 'get_portfolio', 'list_executions',
+  // BUILD-FLOFI-POSITION-GUARDIAN-001 (P13): Guardians (read only; the last two write links the owner confirms).
+  'list_guardians', 'get_guardian', 'draft_guardian', 'propose_guardian_change',
   // CG-007: CoinGecko-powered Market Intelligence (read only).
   'discover_tokens', 'research_token', 'compare_tokens', 'analyze_portfolio',
   'discover_solana_tokens', 'research_solana_token', 'compare_solana_tokens', 'analyze_solana_portfolio',
@@ -137,6 +141,10 @@ export const MCP_INSTRUCTIONS = `FloFi's official production website is ${FLOFI_
   'FloFi; never present an explanation as a quote. ' +
   'list_automation_types and get_automation_status are read-only: creating, changing, pausing, resuming or archiving an automation happens only in the ' +
   'FloFi app with the owner\'s own confirmation, never through MCP. A condition is read here and written in FloFi: never compose one as if it were saved. FloFi never moves funds or signs from MCP. ' +
+  // BUILD-FLOFI-POSITION-GUARDIAN-001 (P13)
+  'Guardians watch the owner\'s own loans, pools, stablecoins, deposits, idle balances and fees one by one: list_guardians and get_guardian say what each is set to do and whether it runs, never what it found (that is ' +
+  'only in the FloFi app: say so, and never guess that a position is fine or at risk). draft_guardian and propose_guardian_change create and change nothing: they return a link where the owner reviews and confirms in ' +
+  'FloFi. Give the link as it is and say that nothing is active or changed until then. Use the person\'s own numbers; when they gave none, leave conditions out and say that the values are a starting point. ' +
   'Account questions: get_account (linked wallets; a new wallet is linked only on the FloFi Connections link it returns), get_portfolio (balances, ' +
   'positions, debt and the total over the linked wallets, in `summary` and `display`: never add wallets up yourself, and say "partial" beside a total whose complete is false) and list_executions (their history). To continue after the person says they signed or asks whether it completed, read ' +
   'get_approval_status (list_approvals finds earlier requests); report only its conversationState — CONFIRMED is the only completed state, and STATUS_UNKNOWN or ' +
@@ -184,7 +192,7 @@ export const MCP_INSTRUCTIONS = `FloFi's official production website is ${FLOFI_
   'and want SOL on solana"), compose_strategy for named steps; to change a strategy, compose again with every step. Check and price, optional and only ' +
   'when the person asks for findings, a preview or a quote: validate_strategy, review_strategy, simulate_strategy (the only source of a quote). Hand ' +
   'to the owner when they ask to execute: request_user_approval (it authorizes nothing; cancel_approval withdraws it). The person\'s own data: ' +
-  'get_account, get_portfolio, list_executions, get_automation_status. Follow an execution: get_approval_status, list_approvals, get_execution_status, ' +
+  'get_account, get_portfolio, list_executions, get_automation_status, list_guardians. Follow an execution: get_approval_status, list_approvals, get_execution_status, ' +
   'get_evidence. Read each result\'s structured content: `conversationState` says where the conversation stands and `readiness` what a result ' +
   'establishes; a simulation of a single step adds `display`, the exact amounts to show; a call FloFi refused has a `code` for you to act on and a ' +
   'second text block written for the person. Tell apart, in what you say, general knowledge, data a FloFi tool verified, an estimate a FloFi tool ' +
@@ -437,7 +445,7 @@ export const TOOL_SCOPES: Readonly<Record<ToolName, McpScope>> = Object.freeze({
   get_supported_networks: 'flofi.strategy', get_supported_assets: 'flofi.strategy', get_capabilities: 'flofi.strategy', compose_strategy: 'flofi.strategy', plan_strategy: 'flofi.strategy',
   validate_strategy: 'flofi.strategy', simulate_strategy: 'flofi.strategy', review_strategy: 'flofi.strategy', get_execution_status: 'flofi.runs', get_evidence: 'flofi.runs',
   explain_concept: 'flofi.strategy', explain_strategy: 'flofi.strategy', get_platform_help: 'flofi.strategy', list_automation_types: 'flofi.strategy',
-  get_automation_status: 'flofi.runs', get_account: 'flofi.runs', get_portfolio: 'flofi.runs', list_executions: 'flofi.runs',
+  get_automation_status: 'flofi.runs', list_guardians: 'flofi.runs', get_guardian: 'flofi.runs', propose_guardian_change: 'flofi.runs', draft_guardian: 'flofi.strategy', get_account: 'flofi.runs', get_portfolio: 'flofi.runs', list_executions: 'flofi.runs',
   discover_tokens: 'flofi.strategy', research_token: 'flofi.strategy', compare_tokens: 'flofi.strategy', analyze_portfolio: 'flofi.runs',
   discover_solana_tokens: 'flofi.strategy', research_solana_token: 'flofi.strategy', compare_solana_tokens: 'flofi.strategy', analyze_solana_portfolio: 'flofi.runs',
   discover_yield_markets: 'flofi.strategy', compare_yield_markets: 'flofi.strategy', get_yield_history: 'flofi.strategy', compare_portfolio_yield: 'flofi.runs',
@@ -574,7 +582,7 @@ const DEFAULT_POLICY = readHandoffPolicy({});
  */
 type TimeoutClass = 'READ_ONLY' | 'STATUS_READ' | 'EFFECT_UNKNOWN';
 const TIMEOUT_CLASS: Readonly<Partial<Record<ToolName, TimeoutClass>>> = Object.freeze({ get_execution_status: 'STATUS_READ', get_evidence: 'STATUS_READ',
-  get_automation_status: 'STATUS_READ', list_executions: 'STATUS_READ', list_approvals: 'STATUS_READ', cancel_approval: 'EFFECT_UNKNOWN',
+  get_automation_status: 'STATUS_READ', list_guardians: 'STATUS_READ', get_guardian: 'STATUS_READ', list_executions: 'STATUS_READ', list_approvals: 'STATUS_READ', cancel_approval: 'EFFECT_UNKNOWN',
   get_approval_status: 'STATUS_READ', get_execution_progress: 'STATUS_READ', request_user_approval: 'EFFECT_UNKNOWN', open_approval_session: 'EFFECT_UNKNOWN',
   start_wallet_session: 'EFFECT_UNKNOWN', confirm_wallet_review: 'EFFECT_UNKNOWN' });
 const DEADLINE_CODES: ReadonlySet<string> = new Set<DeadlineCode>(['MCP_REQUEST_TIMEOUT', 'MCP_UPSTREAM_TIMEOUT', 'MCP_REQUEST_CANCELLED']);
@@ -1109,6 +1117,39 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
     const status = await automationStatus(ctx.automations, owners, args.ruleId, language, ctx.budget);
     return { ok: true, language, ...status, accessBasis: accessBasis(ctx), readOnly: true, management: AUTOMATION_MANAGEMENT[language], authority: AUTHORITY };
   });
+
+  // ── Guardians: read-only too. What one found is never here, and a draft or a change is a link the owner confirms in FloFi ─────────────────
+  const site = ctx.oauth?.origin ?? FLOFI_PRODUCTION_ORIGIN;
+  /** The wallets a Guardian read is made as, and the port it is made through, or the refusal every owner-scoped automation read gives. */
+  const guardianReads = (): { readonly owners: ReturnType<typeof principalOwners>; readonly port: AutomationReadPort } => {
+    const owners = principalOwners(ctx.principal);
+    if (!owners.length) return failWith('MCP_WALLET_LINK_REQUIRED', { accessBasis: accessBasis(ctx), ...ctx.principal.kind === 'mcp-oauth'
+      ? { next: 'The owner links a wallet to this account on FloFi\'s Connections page (/connections); Guardians are read only for linked wallets.' } : {} });
+    return ctx.automations ? { owners, port: ctx.automations } : failWith('AUTOMATIONS_NOT_ENABLED');
+  };
+  const confirmed = 'Give the person this link. Nothing is active or changed until its owner reviews it and confirms on the Agents page of FloFi. The link is no approval and holds no wallet.';
+  register('list_guardians', 'Guardians', 'The Guardians of the wallets this account linked on FloFi: what each one watches, its condition in words, mode (MONITOR, NOTIFY, PREPARE), whether it is running, and its last and ' +
+    'next ordinary check. A Guardian watches the owner\'s positions or assets one by one. What it found, its alerts and every figure of the owner\'s wallet are never here: they are shown only in the FloFi app. ' +
+    'If a wallet cannot be read the result is INCOMPLETE, never an empty list. Read-only.', GuardianSchemas.list, { ...pure, idempotentHint: false }, async args => {
+    const { owners, port } = guardianReads(), language = args.language ?? 'EN';
+    return { ok: true, language, ...await guardianList(port, owners, language, site, ctx.budget), accessBasis: accessBasis(ctx), readOnly: true, authority: AUTHORITY };
+  });
+  register('get_guardian', 'Guardian status', 'One Guardian of the account by its `guardianId`: the settings and state of list_guardians, and what its owner did to it (created, edited, paused, resumed) with the times. That a ' +
+    'check found something, that an alert was sent and when are shown only in the FloFi app. Another account\'s Guardian and an unknown id are both GUARDIAN_NOT_FOUND. Read-only.', GuardianSchemas.one,
+  { ...pure, idempotentHint: false }, async args => {
+    const { owners, port } = guardianReads(), language = args.language ?? 'EN';
+    return { ok: true, language, ...await guardianStatus(port, owners, args.guardianId, language, site, ctx.budget), accessBasis: accessBasis(ctx), readOnly: true, authority: AUTHORITY };
+  });
+  register('draft_guardian', 'Draft a Guardian', 'Write a new Guardian for the person to review: what it watches (`type`), where, its conditions with the person\'s own thresholds, and the mode. Returns the condition in FloFi\'s ' +
+    'words and a link that opens the form filled in on FloFi\'s Agents page. It creates nothing and reads nobody\'s wallet: the owner chooses the wallets there and confirms. Without `conditions` the values are FloFi\'s starting ' +
+    'point (`startingPoint`), not advice. `chooseInFloFi` says what the link leaves open.', GuardianSchemas.draft, pure, args => ({ ok: true, language: args.language ?? 'EN', ...guardianDraft(args, site), next: confirmed, authority: AUTHORITY }));
+  register('propose_guardian_change', 'Propose a change to a Guardian', 'Write a change to one of the account\'s own Guardians for its owner to confirm: EDIT its settings, or PAUSE, RESUME or DELETE it. Checks that the Guardian is the ' +
+    'account\'s and can take the change, and returns a link where the owner confirms in FloFi. It changes nothing: the Guardian stays exactly as it is until then (`applied` is always false). What it watches and its type cannot be ' +
+    'edited. Another account\'s Guardian and an unknown id are both GUARDIAN_NOT_FOUND.', GuardianSchemas.change, { ...pure, idempotentHint: false }, async args => {
+    const { owners, port } = guardianReads();
+    return { ok: true, language: args.language ?? 'EN', ...await guardianChange(port, owners, args, site, ctx.budget), next: confirmed, accessBasis: accessBasis(ctx), authority: AUTHORITY };
+  });
+
   // BUILD-FLOFI-UNIVERSAL-CHANNELS-001: who this connection acts for, what its linked wallets hold and what they ran — so a conversation never needs the Dashboard.
   const origin = ctx.oauth?.origin ?? FLOFI_PRODUCTION_ORIGIN;
   const linkRequired = () => failWith('MCP_WALLET_LINK_REQUIRED', { accessBasis: accessBasis(ctx), ...ctx.principal.kind === 'mcp-oauth'
@@ -1468,7 +1509,7 @@ const ApprovalSchemas = {
  * call, so building the server no longer proves they compile; mcp/tool-schemas.test.ts compiles each one under strict Ajv instead.
  */
 export const TOOL_INPUT_SCHEMAS: readonly TSchema[] = Object.freeze([...Object.values(SCHEMAS.PUBLIC_MAINNET), ...Object.values(SCHEMAS.ENGINEERING),
-  ...Object.values(ApprovalSchemas), ...Object.values(MarketSchemas), ...Object.values(MultichainMarketSchemas), ...Object.values(YieldSchemas)]);
+  ...Object.values(ApprovalSchemas), ...Object.values(MarketSchemas), ...Object.values(MultichainMarketSchemas), ...Object.values(YieldSchemas), ...Object.values(GuardianSchemas)]);
 /**
  * An approval as a list shows it, without reading its runs: an APPLIED one, and a claimed multi-step one (its run starts at the claim and can sign
  * steps while the handoff still reads CLAIMED or later EXPIRED), is UNKNOWN there — get_approval_status reads the runs.

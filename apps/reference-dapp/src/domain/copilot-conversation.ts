@@ -59,6 +59,8 @@ import { aboutLiquidity, askedAloud, asksYield, balanceRefusal, fittedTo, namesO
 import { YIELD_RECALL, YIELD_ROWS, yieldComparisonText, yieldFailedText, yieldHistoryText, yieldHoldingsText, yieldListText, yieldMarketText, yieldOtherText, yieldPoolText, yieldRefusedText, yieldStoppedText, yieldUnreadText } from './yield-chat-text';
 import { comparisonRead, depositRequested, inScope, integratedProtocol, marketMeant, marketsRead, protocolsWithout, readOf, yieldContextOf, yieldIntent, yieldLanguage, yieldScopeOf, type YieldAnswer, type YieldContext, type YieldFacts, type YieldIntent, type YieldRead } from './yield-chat';
 import { registeredMarketId } from './yield-text';
+import { GUARDIAN_RECALL, guardianAnswer, guardianAsked, guardianAskedOf, guardianChosen, guardianMessage, guardiansElsewhere, type GuardianAsked, type GuardianFacts, type GuardianGiven, type GuardianMemory, type GuardianOutcome, type GuardianPending, type GuardianRead } from './guardian-chat';
+import type { GuardianCard, GuardianThen } from './guardian-card';
 import { yieldRequestWithAmounts } from './yield-execution';
 import type { YieldMarket } from './yield-market';
 import { connectWalletOption, PORTFOLIO_RECALL, PORTFOLIO_RECALL_MAX, portfolioConnectText, portfolioFailedText, portfolioNotHereText, portfolioReportList, portfolioReportText, portfolioUnreadText, type PortfolioReport } from './portfolio-chat';
@@ -220,6 +222,11 @@ export type CopilotConversation = {
   readonly marketMonitor?: MonitorPending | null;
   /** BUILD-FLOFI-DEFI-INTELLIGENCE-001 (C04): FloFi's open question about a condition: the person's own words so far. The next message only may complete it. */
   readonly conditionAsk?: ConditionPending | null;
+  /**
+   * BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): the Guardians FloFi showed last, by id, FloFi's open question about one, and the cards on screen. None of it is ever sent: a model reads the note of
+   * each answer (`GUARDIAN_RECALL`). Like `yields`, a list of anything else ends this one, and another wallet or account ends all of it.
+   */
+  readonly guardians?: GuardianMemory | null; readonly guardianAsk?: GuardianPending | null; readonly guardianCards?: readonly GuardianCard[] | null;
   /** FloFi's open, optional offer to save a typed public address in Credentials (never required; anything else drops it). */
   readonly recipientOffer?: RecipientOffer | null;
   /** Addresses whose save offer the user declined in this conversation: never offered again. */
@@ -326,6 +333,11 @@ export type CopilotEnvironment = {
    * `conditionRead` is set asks it to read and answer the same message again with `conditionFacts`. Neither ever enters a model's request.
    */
   readonly conditionReads?: boolean; readonly conditionFacts?: Pick<ConditionFacts, 'markets' | 'portfolio'>;
+  /**
+   * BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): the surface reads the person's Guardians, their history and what can be prepared, on request. A reply whose `guardianRead` is set asks it to read and answer
+   * the same message again with `guardianFacts`. Neither ever enters a model's request. Absent: this surface has no Guardians of its own, and a message about them keeps its routing.
+   */
+  readonly guardianReads?: boolean; readonly guardianFacts?: GuardianFacts;
   /** The signed-in account as the page knows it, by its opaque scope only (null: a guest): with the wallets, whose a portfolio report was. */
   readonly accountKey?: string | null;
   /** Tests only: the time pool reads are judged fresh against (default: now). */
@@ -426,6 +438,10 @@ export type CopilotReply = {
   readonly lendingRead?: CopilotLendingRead;
   /** CG-004: the market read FloFi needs before it can answer (read-only; see `CopilotEnvironment.marketReads`). */
   readonly marketRead?: CopilotMarketRead;
+  /** P09: what FloFi has to read of the person's Guardians before it can answer (see `CopilotEnvironment.guardianReads`). */ readonly guardianRead?: GuardianRead;
+  /** P09: the Guardians this answer numbered, by id, for the surface to store with the message, so "the 2nd" still means one of them after a reload. */ readonly guardians?: GuardianMemory;
+  /** P09: the cards this answer puts on screen, each with the one button that does what it says. A card that was already there comes back as the same object. Absent: none is left. */ readonly guardianCards?: readonly GuardianCard[];
+  /** P09: a workflow the server built for a Guardian or a position, for the surface to start as a workflow of its own: simulated, reviewed and signed like any other. */ readonly guardianPrepared?: import('../automations/views').PreparedWorkflowView;
   /** C04: what FloFi has to look up to know what a condition names (read-only; see `CopilotEnvironment.conditionReads`). */
   readonly conditionRead?: ConditionRead;
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: the options are the user's own saved names, shown and sent exactly as saved (never translated). */ readonly verbatimOptions?: true;
@@ -1679,7 +1695,7 @@ function lendingTurn(state: CopilotConversation, text: string, env: CopilotEnvir
   // The surface reads (read-only) and answers this same message again; the open request, if any, is untouched.
   if (answer.read) return { kind: 'LOCAL', reply: reply('ANSWER', '', { code: LENDING_READ_CODE, lendingRead: answer.read }), next: state };
   const summary = turn.kind === 'POSITIONS' ? 'Flofi listed the owner\'s Solana lending positions.' : 'Flofi compared Solana lending markets.';
-  const value = withDraftReminder(reply('ANSWER', answer.text, { topic: 'MARKET_DATA', ...answer.list ? { yields: answer.list } : {} }), state, language), listed = answer.list ? { yields: answer.list } : {};
+  const value = withDraftReminder(reply('ANSWER', answer.text, { topic: 'MARKET_DATA', ...answer.list ? { yields: answer.list } : {} }), state, language), listed = answer.list ? { yields: answer.list, guardians: withoutGuardianList(state) } : {};
   return { kind: 'LOCAL', reply: value, next: state.draft ? aside(state, text, summary, listed) : { ...closeSegment(state), ...listed, transcript: bounded([...state.transcript, { role: 'user', text }, { role: 'assistant', text: summary }]) } };
 }
 // ── CG-004: Market Intelligence (CoinGecko onchain data, Solana) ─────────────────────────────────────────────────────────────────
@@ -1692,7 +1708,7 @@ const MARKET_SUMMARY = { DISCOVER: 'Flofi listed tokens from CoinGecko market da
 function answeredTurn(state: CopilotConversation, text: string, language: CopilotLanguage, value: CopilotReply, summary: string, market: MarketContext | null | undefined,
   extra: Partial<CopilotConversation> = {}): TurnStart {
   // The conversation continues in the language FloFi just answered in ("pesquise o segundo" after a Portuguese list stays Portuguese).
-  const patch = { ...market === undefined ? {} : { market, ...market?.list.length ? { yields: null } : {} }, ...state.languageSet ? {} : { language }, ...extra };
+  const patch = { ...market === undefined ? {} : { market, ...market?.list.length ? { yields: null, guardians: withoutGuardianList(state) } : {} }, ...state.languageSet ? {} : { language }, ...extra };
   const next: CopilotConversation = state.draft ? aside(state, text, summary, patch)
     : { ...closeSegment(state), ...patch, transcript: bounded([...state.transcript, { role: 'user', text }, { role: 'assistant', text: summary }]) };
   return { kind: 'LOCAL', reply: withDraftReminder(value, state, language), next };
@@ -1746,7 +1762,7 @@ function portfolioTurn(state: CopilotConversation, text: string, env: CopilotEnv
   const rich = env.surface === 'WEB', language = !preferredLanguage(state, env) && !messageLanguage(text) ? portfolioRequestLanguage(text) ?? chosen : chosen;
   const done = (value: CopilotReply, summary: string, market?: MarketContext | null, kept: PortfolioSubject | null = null) => answeredTurn(state, text, language, value, summary, market,
     // A report has rows of its own: from here on "the 2nd" is none of the markets listed before it, on this page as after a reload (`recall`) and in Telegram.
-    { portfolio: kept, ...kept ? { yields: null } : {} });
+    { portfolio: kept, ...kept ? { yields: null, guardians: withoutGuardianList(state) } : {} });
   // A chat channel whose account shares no portfolio with it is never told to connect a wallet: it has none to connect.
   if ((env.surface === 'TELEGRAM' || env.surface === 'WHATSAPP') && !env.wallet && !lendingOwner(env)) return done(reply('ANSWER', portfolioNotHereText(language),
     { topic: 'MARKET_DATA', link: { label: language === 'PT' ? 'Painel' : 'Dashboard', path: '/app/dashboard' } }), PORTFOLIO_RECALL.WALLET);
@@ -1783,9 +1799,17 @@ export function withRecall(value: CopilotReply, next: CopilotConversation): Copi
 export function portfolioOnlyTurn(current: CopilotConversation, raw: string, env: CopilotEnvironment): TurnStart | null {
   const text = raw.trim(), subject = subjectNow(current, env), state = current.portfolio ? { ...current, portfolio: null } : current;
   if (!text || text.length > COPILOT_LIMITS.maxUserMessageLength || hasUnsafeCharacters(text) || looksSecret(text) || requestsPrivacy(text)) return null;
-  const language = preferredLanguage(state, env) ?? messageLanguage(text) ?? questionLanguage(text) ?? state.language, yields = yieldTurn(state, text, env, language);
-  return yields ?? portfolioTurn(withoutLastYields(state), text, env, language, subject, { alone: true });
+  const language = preferredLanguage(state, env) ?? messageLanguage(text) ?? questionLanguage(text) ?? state.language, guarded = guardianTurn(state, text, env, conditionSpokenIn(state, text, env));
+  if (guarded) return guarded;
+  const rest = withoutGuardianTurn(state);
+  return yieldTurn(rest, text, env, language) ?? portfolioTurn(withoutLastYields(rest), text, env, language, subject, { alone: true });
 }
+const conditionSpokenIn = (state: CopilotConversation, text: string, env: CopilotEnvironment): CopilotLanguage => preferredLanguage(state, env) ?? messageLanguage(text) ?? questionLanguage(text) ?? conditionLanguage(text, state.language);
+/** A message about something else: the Guardian cards close, FloFi's question about one is over, and "it" is none of them. */
+const withoutGuardianTurn = (state: CopilotConversation): CopilotConversation => state.guardians?.last || state.guardianAsk || state.guardianCards
+  ? { ...state, guardians: withoutLastGuardians(state.guardians), guardianAsk: null, guardianCards: null } : state;
+/** Another list was numbered: "the 2nd" is none of the Guardians. The second half of a rebalance is no list, and stays. */
+const withoutGuardianList = ({ guardians }: CopilotConversation): GuardianMemory | null => guardians?.reopen ? { ids: [], key: guardians.key, reopen: guardians.reopen } : null;
 /** The markets shown last are no longer the last thing said: a number still means one of them, "and on Solana?" no longer does. */
 const withoutLastYields = (state: CopilotConversation): CopilotConversation => { if (!state.yields?.last) return state; const { last: _last, ...yields } = state.yields; void _last; return { ...state, yields }; };
 /**
@@ -1838,7 +1862,7 @@ export function yieldTurn(state: CopilotConversation, text: string, env: Copilot
     // A sentence of FloFi's own is plain text; only an answer with figures is written as Markdown.
     return answeredTurn(state, text, language, reply('ANSWER', text_, { topic: 'MARKET_DATA', ...shown && !options ? { markdown: true as const } : {}, ...options ? { options } : {}, ...shown && yields ? { yields } : {} }),
       // Whatever follows from the person's own list is as private as the list: its markets are the ones that take what they hold, so an id would tell a model what that is.
-      shown && key !== undefined && summary !== YIELD_RECALL.HOLDINGS ? YIELD_RECALL.HOLDINGS_MARKET : summary, shown ? null : undefined, { yields });
+      shown && key !== undefined && summary !== YIELD_RECALL.HOLDINGS ? YIELD_RECALL.HOLDINGS_MARKET : summary, shown ? null : undefined, { yields, ...shown?.list ? { guardians: withoutGuardianList(state) } : {} });
   };
   const stopped = (said: string, summary: string = YIELD_RECALL.STOPPED) => answered(said, summary, null);
   const reading = (yieldRead: YieldRead | null, more: Partial<CopilotReply> = {}): TurnStart => ({ kind: 'LOCAL', reply: reply('ANSWER', '', { code: YIELD_READ_CODE, ...yieldRead ? { yieldRead } : {}, ...more }), next: state });
@@ -2079,6 +2103,54 @@ function openConditionTurn(state: CopilotConversation, pending: ConditionPending
 export function aboutCondition(state: CopilotConversation, text: string, env: CopilotEnvironment, language: CopilotLanguage): boolean {
   return Boolean((state.conditionAsk || state.automation) && openConditionTurn({ ...state, conditionAsk: null }, state.conditionAsk ?? null, text, env, language)) || conditionRequest(text, conditionContext(state, env, language)) !== null;
 }
+// ── BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): the person's Guardians ───────────────────────────────────────────────────────────────────────────
+const GUARDIAN_READ_CODE = 'COPILOT_GUARDIAN_READ_REQUIRED';
+/** What a Guardian message is read with. While a request of the person waits for an answer of its own, "it" and "yes" are about that one. */
+function guardianGiven(state: CopilotConversation, env: CopilotEnvironment, language: CopilotLanguage): GuardianGiven {
+  const solana = lendingOwner(env), key = portfolioKeyOf(env), open = Boolean(state.draft || state.batchQuestion), mine = state.guardians?.key === key, memory = mine ? open ? withoutLastGuardians(state.guardians) : state.guardians! : null;
+  return { language, timezone: env.timezone ?? 'UTC', now: env.now ?? Date.now(), key, memory, ask: mine ? state.guardianAsk ?? null : null, cards: open || !mine ? [] : state.guardianCards ?? [], facts: env.guardianFacts ?? {},
+    connected: [...env.wallet ? [{ namespace: 'eip155' as const, address: env.wallet.toLowerCase() }] : [], ...solana ? [{ namespace: 'solana' as const, address: solana }] : []] };
+}
+/** The Guardians shown last are no longer the last thing said: a number still means one of them where a Guardian is named, "it" no longer does. */
+function withoutLastGuardians(guardians: GuardianMemory | null | undefined): GuardianMemory | null { if (!guardians?.last) return guardians ?? null; const { last: _last, ...rest } = guardians; void _last; return rest; }
+/** Whether FloFi itself answers this message from the person's Guardians, and whether it only looks at them (`SEE`). */
+export const asksGuardians = (state: CopilotConversation, text: string, env: CopilotEnvironment): 'SEE' | 'CHANGE' | null => env.guardianReads ? guardianMessage(text.trim(), guardianGiven(state, env, state.language)) : null;
+/**
+ * A message about the person's Guardians, answered by FloFi with or without a model (`guardian-chat.ts`): what is seen is written here, and what would change one is a card whose button its owner
+ * presses. The transcript keeps only that it was shown. `asked`: what a model asked FloFi to show, in closed fields.
+ */
+function guardianTurn(state: CopilotConversation, text: string, env: CopilotEnvironment, language: CopilotLanguage, asked?: GuardianAsked): TurnStart | null {
+  if (!env.guardianReads) return null;
+  const given = guardianGiven(state, env, language), outcome = asked ? guardianAsked(text, asked, given) : guardianAnswer(text, given);
+  return outcome && guardianSaid(state, env, outcome, (value, extra, market) => answeredTurn(state, text, language, value, outcome.kind === 'SAY' ? outcome.recall : '', market, extra));
+}
+function guardianSaid(state: CopilotConversation, env: CopilotEnvironment, outcome: GuardianOutcome, answered: (value: CopilotReply, extra: Partial<CopilotConversation>, market: null | undefined) => TurnStart): TurnStart {
+  // The surface reads and answers this same message again; the open request, if any, is untouched.
+  if (outcome.kind === 'READ') return { kind: 'LOCAL', reply: reply('ANSWER', '', { code: GUARDIAN_READ_CODE, guardianRead: outcome.read }), next: state };
+  const { text, recall, markdown, options, link, ask, cards, prepared, refused: stopped } = outcome, listed = Boolean(outcome.memory?.ids.length || cards?.length), key = portfolioKeyOf(env);
+  // A card or a question belongs to the wallets and the account it was made for, also when no Guardian was listed with it.
+  const memory = outcome.memory ?? (cards?.length || ask ? withoutLastGuardians(state.guardians?.key === key ? state.guardians : null) ?? { ids: [], key } : undefined);
+  const value = reply(stopped ? 'UNSUPPORTED' : 'ANSWER', text, { recall, topic: 'AUTOMATIONS', ...markdown ? { markdown } : {}, ...options?.length ? { options } : {}, ...link ? { link } : {}, ...memory ? { guardians: memory } : {}, ...cards?.length ? { guardianCards: cards } : {},
+    ...prepared ? { guardianPrepared: prepared } : {} });
+  // One list at a time is "the list", and one card is "it": what was numbered or proposed before this is neither any more.
+  return answered(value, { guardians: memory ?? withoutLastGuardians(state.guardians?.key === key ? state.guardians : null), guardianAsk: ask ?? null, guardianCards: cards?.length ? cards : null, conditionAsk: null,
+    ...listed ? { yields: null, portfolio: null, ...state.automation?.created === false ? { automation: null } : {} } : {} }, listed ? null : undefined);
+}
+/** The person pressed a choice of a card: the answer to what was asked, with nothing of it written as a message of theirs. */
+export function guardianChosenTurn(state: CopilotConversation, then: GuardianThen, env: CopilotEnvironment): TurnStart {
+  const outcome = guardianChosen(then, guardianGiven(state, env, preferredLanguage(state, env) ?? state.language));
+  return guardianSaid(state, env, outcome, (value, extra, market) => {
+    const said: TranscriptEntry = { role: 'assistant', text: outcome.kind === 'SAY' ? outcome.recall : '' }, last = state.transcript.at(-1);
+    return { kind: 'LOCAL', reply: value, next: { ...state, ...extra, ...market === null ? { market } : {}, transcript: bounded([...last?.role === 'assistant' ? state.transcript.slice(0, -1) : state.transcript, said]) } };
+  });
+}
+/** The person changed a value on a card, or closed it: "make it 1.8" is about the card as it is now. */
+export const guardianCardsShown = (state: CopilotConversation, cards: readonly GuardianCard[]): CopilotConversation => ({ ...state, guardianCards: cards.length ? cards : null });
+/** The button of a card was pressed and these Guardians changed: they are what "it" means next. One just created is named by the rule it was saved as. */
+export const guardiansSaved = (state: CopilotConversation, ids: readonly string[], key: string): CopilotConversation => {
+  const { reopen } = state.guardians ?? {};
+  return ids.length ? { ...state, guardians: { ids, ...ids.length === 1 ? { focus: ids[0]! } : {}, last: true, key, ...reopen ? { reopen } : {} } } : state;
+};
 const MARKET_EXECUTION_SUMMARY = { AMBIGUOUS: 'Flofi asked which token from the market data the user meant.',
   DECIMALS: 'Flofi said the market data did not state the decimals an exact token reference needs.' } as const;
 /**
@@ -2381,9 +2453,14 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
     if (held) return held;
     state = { ...state, batchHold: null };
   }
-  // C04: FloFi's question about a condition, or the condition on screen, is what a short answer or a change is about. Any other message leaves the question behind.
   // "Me avise quando o gas ..." is few words, and the words of a condition say its language when nothing else does.
-  const conditionSpoken = preferredLanguage(state, env) ?? messageLanguage(text) ?? questionLanguage(text) ?? conditionLanguage(text, state.language);
+  const conditionSpoken = conditionSpokenIn(state, text, env);
+  // P09: right after a Guardian answer, a question about one or a card of one, "it", "the 2nd", "1.8" and "yes" are about that. Any other message leaves it behind.
+  if (state.guardians && state.guardians.key !== portfolioKeyOf(env)) state = { ...state, guardians: null, guardianAsk: null, guardianCards: null };
+  const guarding = Boolean(state.guardians?.last || state.guardians?.reopen || state.guardianAsk || state.guardianCards?.length), followed = guarding ? guardianTurn(state, text, env, conditionSpoken) : null;
+  if (followed) return followed;
+  state = withoutGuardianTurn(state);
+  // C04: FloFi's question about a condition, or the condition on screen, is what a short answer or a change is about. Any other message leaves the question behind.
   const conditionAsked = state.conditionAsk ?? null, about = conditionAsked || state.automation ? openConditionTurn({ ...state, conditionAsk: null }, conditionAsked, text, env, conditionSpoken) : null;
   // A lookup answers this same message again, so the question stays open until then.
   if (about) return about.kind === 'LOCAL' && (about.reply.conditionRead || about.reply.marketRead) ? { ...about, next: current } : about;
@@ -2405,6 +2482,9 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
   // it asks where the person's own funds could earn, which that comparison of two protocols does not answer.
   const earns = !answered && asksYield(text) && namesOwnFunds(text) && !lendingProtocolsWritten(text).protocols.length;
   if (!answered && !monitoring) {
+    // P09: "monitor my pool", "pause my Aave Guardian", "which positions need attention?": about each of the person's own positions, and never a condition on a price or a balance.
+    const guarded = guarding ? null : guardianTurn(state, text, env, conditionSpoken);
+    if (guarded) return guarded;
     // C04: "notify me if ...", read whole by FloFi: the condition a person states is never a model's to rephrase.
     const alert = conditionTurn(state, text, env, conditionSpoken, conditionRequest(text, conditionContext(state, env, conditionSpoken)), own => conditionRequest(text, own));
     if (alert) return alert;
@@ -2806,6 +2886,14 @@ export function finishAgentTurn(pending: PendingTurn, result: CopilotAgentResult
   // P02/P03: what this turn's market tools returned is memory BEFORE a capability call is resolved, so "research it, then buy it" in one turn
   // resolves against the token just read (the engine still accepts only that token's exact asset).
   const turn: PendingTurn = { ...pending, state: withoutAgentShownMarket(pending.state, result), before: withoutAgentShownMarket(pending.before, result) };
+  // P09: the model named, in closed fields, what the person asks of their Guardians: FloFi reads them and answers, and the model receives nothing.
+  if (result.guardians) {
+    const asked = turn.state.segment.at(-1) ?? '', spoken = conditionSpokenIn(turn.state, asked, env), shown = asked ? guardianTurn(turn.before, asked, agentEnv, spoken, guardianAskedOf(result.guardians)) : null;
+    if (shown?.kind === 'LOCAL') return { reply: shown.reply, next: shown.next };
+    // A surface that reads no Guardians says where they are, instead of an empty answer.
+    const { text, link } = guardiansElsewhere(spoken);
+    return terminal(turn.state, reply('ANSWER', text, { topic: 'AUTOMATIONS', link }), GUARDIAN_RECALL.ELSEWHERE);
+  }
   // The model asked FloFi to show the person's portfolio, or said it cannot be shown: FloFi reads it and answers itself. A changed workflow says nothing about their money.
   const latest = turn.state.segment.at(-1) ?? '', instead = portfolioInstead(turn, agentEnv, result.portfolio ? fittedTo(latest, portfolioIntentOf(result.portfolio))
     : result.intent === null && !result.lifecycle ? portfolioGuard(latest, result.text, turn.portfolio?.thread ?? null) : null);
@@ -2878,7 +2966,7 @@ const yieldNote = (context: YieldContext): string => context.focus && context.id
 function withoutAgentShownMarket(state: CopilotConversation, result: Extract<CopilotAgentResult, { ok: true }>): CopilotConversation {
   // The markets of a yield tool are the list now, and a list of tokens shown by another tool ends the markets shown before it.
   const shown = result.yields ? yieldContextOf(result.yields.context) : null;
-  if (shown) return { ...state, market: null, yields: { ...shown, last: true } };
+  if (shown) return { ...state, market: null, yields: { ...shown, last: true }, guardians: withoutGuardianList(state) };
   const patch = result.market === undefined ? null : marketPatchOf(result.market);
   const ran = (pattern: RegExp) => result.tools?.some(name => pattern.test(name)) ?? false;
   let market = patch ? applyMarketPatch(state.market, patch) : state.market ?? null;
@@ -2886,7 +2974,7 @@ function withoutAgentShownMarket(state: CopilotConversation, result: Extract<Cop
   // the older list or focus is not left to answer them (asked, never resolved to an older token).
   if (market && !patch?.list && ran(/^discover_(?:solana_)?tokens$/)) market = { ...market, list: [], ask: null, focus: patch?.focus ?? [] };
   if (market && !patch && ran(/^(?:research_(?:solana_)?token|compare_(?:solana_)?tokens)$/)) market = { ...market, focus: [] };
-  return market === (state.market ?? null) ? state : { ...state, market, ...patch?.list?.length ? { yields: null } : {} };
+  return market === (state.market ?? null) ? state : { ...state, market, ...patch?.list?.length ? { yields: null, guardians: withoutGuardianList(state) } : {} };
 }
 /**
  * The engine outcomes a model may put into its own words: a question, a refusal or a failure to prepare that is only FloFi's sentence (and its

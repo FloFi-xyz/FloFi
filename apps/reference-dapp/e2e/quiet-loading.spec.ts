@@ -5,11 +5,12 @@ import { test, expect } from './fixtures';
 import type { Page } from '@playwright/test';
 import { createTestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
 import { fixtureSnapshot } from '../src/test-utils/portfolio-snapshot-fixture';
+import { EVM_A, guardianId, guardianRule, guardiansView, guardianView, target } from '../src/test-utils/guardian-fixture';
 import { installJourneyWallet } from './journey-fixtures';
 
 const HELD_MS = 1_200;
 const held = () => new Promise(resolve => setTimeout(resolve, HELD_MS));
-/** Every different text drawn in the page's main region, in order. What only a screen reader gets (clipped to one pixel) is not drawn. */
+/** Every different text drawn in the page's main region, in order. What only a screen reader gets (clipped to one pixel) is not drawn, and neither is what is laid out and kept out of sight. */
 async function recordTexts(page: Page) {
   await page.addInitScript(() => {
     const seen: string[] = []; (window as unknown as { seenTexts: string[] }).seenTexts = seen;
@@ -18,7 +19,7 @@ async function recordTexts(page: Page) {
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), parts: string[] = [];
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         const box = node.parentElement!.getBoundingClientRect(), text = node.textContent!.replace(/\u00a0/g, ' ').trim();
-        if (text && box.width > 1 && box.height > 1) parts.push(text);
+        if (text && box.width > 1 && box.height > 1 && getComputedStyle(node.parentElement!).visibility === 'visible') parts.push(text);
       }
       const text = parts.join(' '); if (text && text !== seen.at(-1)) seen.push(text);
     };
@@ -40,7 +41,18 @@ test('Agents: the answer takes its place once, with no loading line and no early
   await expect(waiting).toContainText('No request is waiting.'); await expect(page.getByRole('region', { name: 'Connected agents', exact: true })).toContainText('No agent connected yet.');
   // The box is where it was, as tall as it was.
   expect(await waiting.boundingBox()).toEqual(before);
-  const seen = await texts(); expect(seen.filter(text => LOADING.test(text))).toEqual([]); expect(seen.length, seen.join('\n---\n')).toBeLessThanOrEqual(3);
+  const seen = await texts(); expect(seen.filter(text => LOADING.test(text))).toEqual([]); // One before the answers, and one for each of the page's three reads: the Guardians' (BUILD-FLOFI-POSITION-GUARDIAN-001), the assistants' and the connections'.
+  expect(seen.length, seen.join('\n---\n')).toBeLessThanOrEqual(4);
+  networkGuard.assertClean();
+});
+
+test('Agents: the Guardians and what comes after them are seen together, so a list never pushes the page down', async ({ page, networkGuard }) => {
+  const report = (id: string) => ({ asOf: new Date().toISOString(), scan: 'COMPLETE' as const, code: null, untracked: 0, targets: [target({ positionId: id })] }), rule = (letter: string, name: string) => guardianRule(EVM_A, letter, guardianView('LENDING', { id: guardianId(letter), report: report(letter) }), { name });
+  await page.route('**/api/guardians', async route => { await held(); await route.fulfill({ json: { ok: true, value: guardiansView([rule('a', 'First loan'), rule('b', 'Second loan')]) } }); });
+  const texts = await recordTexts(page); await page.goto('/app/agents');
+  await expect(page.getByRole('region', { name: 'Guardians', exact: true }).getByRole('listitem')).toHaveCount(2); await expect(page.getByRole('region', { name: 'Connect an agent', exact: true })).toBeVisible();
+  const seen = await texts(); expect(seen.filter(text => LOADING.test(text))).toEqual([]);
+  expect(seen.filter(text => text.includes('Connect an agent') && !text.includes('Second loan')), seen.join('\n---\n')).toEqual([]);
   networkGuard.assertClean();
 });
 

@@ -14,6 +14,7 @@ import { ChatActions, CopilotMessage, copilotIntro, copilotLabel, useFollowLates
 import { RichReply } from './copilot-rich-text';
 import { streamProgressLabel } from '../state/copilot-agent-stream';
 import { CopilotAutomationManager } from './copilot-automation-manager';
+import { GuardianCards } from './copilot-guardian-card';
 import { AmountShortcuts } from './amount-shortcuts';
 import { BitcoinChatCard } from './dashboard/bitcoin-chat-card';
 import { BitcoinBridgeChatCard } from './dashboard/bitcoin-bridge-chat-card';
@@ -154,6 +155,8 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
       conversation.manage && <CopilotAutomationManager key="automation-manage" operation={conversation.manage.operation} request={conversation.manage.request}
         owner={automation ? automation.owner : owner} {...(automation ? { proof: automation.proof } : proof ? { proof } : {})}
         dismiss={conversation.dismissManage}/>,
+      /* BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): the Guardian cards of the last answer, each with the one button that does what it says. */
+      Boolean(conversation.guardianCards?.length) && <GuardianCards key="guardian-cards" records={conversation.guardianCards} owner={owner} proof={proof} disabled={busy || !interactive} onChange={conversation.guardianCardChanged} onChoose={conversation.chooseGuardian}/>,
       ...planAt === null && planCard ? [planCard] : []]}
     </div>
     {/* MASTER-003 P11: between the messages and the composer, on the composer's own measure (`.copilot-pending`). */}

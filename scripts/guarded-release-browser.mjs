@@ -64,7 +64,8 @@ const definitions = [
   ['execution-continuity-new-visit', ['execution-continuity.spec.ts', 'visit-recovery.spec.ts', '--grep', 'production regression: same MetaMask|lost second wallet response|new visit'], executionContinuity],
   // BUILD-AUTOMATION-001: Automations (fixture price source, test clock) into the owner's /approve → Simulate → Review; never a transaction.
   // Public product presentation and network catalog. Only a loopback Base catalog and disposable database.
-  ['product-v2', ['product-v2.spec.ts'], { FLOFI_E2E_NETWORK_SCOPE: 'PUBLIC_MAINNET', GRYLOO_BASE_MAINNET_E2E: 'MOCKED_LOOPBACK_ONLY',
+  // BUILD-FLOFI-POSITION-GUARDIAN-001: and the Guardians of a wallet's positions on that same loopback Base (guardians.spec.ts).
+  ['product-v2', ['product-v2.spec.ts', 'guardians.spec.ts'], { FLOFI_E2E_NETWORK_SCOPE: 'PUBLIC_MAINNET', GRYLOO_BASE_MAINNET_E2E: 'MOCKED_LOOPBACK_ONLY',
     GRYLOO_CLOUD_RUNTIME_E2E: 'EMBEDDED_LOOPBACK_ONLY', GRYLOO_AUTOMATION_E2E: 'FIXTURE_LOOPBACK_ONLY',
     FLOFI_AUTOMATION_HANDOFF_MAINNET_NETWORKS: 'base', FLOFI_SWAP_READ_E2E: 'MOCKED_LOOPBACK_ONLY',
     TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],

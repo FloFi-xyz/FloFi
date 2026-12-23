@@ -37,6 +37,7 @@ import { assistantConnections, type AssistantConnections } from '../app/connecti
 import { ASSISTANT_PROVIDERS, ASSISTANT_SETUP, FLOFI_MCP_ENDPOINT, type AssistantProvider } from '../domain/assistant-connections';
 import { usesFloFiWallet } from '../wallet/flofi-wallet-channel';
 import { useFloFiPrivy } from '../accounts/privy-context';
+import type { GuardiansContext } from '../appv2/guardians';
 import { refreshCredentialsAccount } from '../state/destination-wallets';
 import { ecosystemOfAddress, SAVED_RECIPIENT_ECOSYSTEM_NAME, SAVED_RECIPIENT_LIMITS, type SavedRecipientEcosystem, type SavedRecipientStatus,
   type SavedRecipientView } from '../domain/saved-recipients';
@@ -726,11 +727,14 @@ function PasskeysWorkspace({ access }: { access?: DelegationAccess | undefined }
  */
 export type SecondaryPresentation = { workflows?(navigation: Partial<WorkflowNavigation>): ReactNode;
   /** BUILD-FLOFI-PRODUCT-FIX-005 (P04): the Automations page's Telegram connection alone (same owner, proof and actions), drawn by My account. */
-  notifications?(view: AccountTelegramView): ReactNode };
+  notifications?(view: AccountTelegramView): ReactNode;
+  /** BUILD-FLOFI-POSITION-GUARDIAN-001 (P10): the Agents page, with the wallet on screen, its proof and the way a prepared workflow is opened. */
+  guardians?(context: GuardiansContext | undefined): ReactNode };
 export function SecondaryProductWorkspace({ workspace, workflows, automations, presentation }: { workspace: SecondaryWorkspace['id']; workflows?: WorkflowNavigation | undefined;
   automations?: AutomationNavigation | undefined; presentation?: SecondaryPresentation | undefined }) {
   const access: DelegationAccess | undefined = automations?.proof ? { owner: automations.owner ?? null, proof: automations.proof } : undefined;
   if (workspace === 'workflows' && presentation?.workflows) return <>{presentation.workflows({ ...workflows, create: workflows?.create ?? automations?.openChat })}</>;
+  if (workspace === 'agents' && presentation?.guardians) return <>{presentation.guardians(automations?.guardianOpener && { ...automations.guardianOpener, owner: automations.owner, proof: automations.proof, restoring: automations.restoring ?? false })}</>;
   if (workspace === 'automations' && presentation?.notifications) return <AccountTelegram key={`${automations?.owner?.namespace ?? ''}:${automations?.owner?.address ?? ''}:${automations?.proof?.accountKey ?? ''}`}
     owner={automations?.owner} proof={automations?.proof} restoring={automations?.restoring} render={presentation.notifications}/>;
   // Board 11: Your workflows' "Create workflow" opens the Chat entry (the shell's own open-chat callback, also used by Automations).

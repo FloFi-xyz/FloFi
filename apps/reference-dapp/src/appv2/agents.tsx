@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { useLocale } from '../i18n/locale';
 import { useFloFiPrivy } from '../accounts/privy-context';
 import { forgetPage, keepPage, recallPage } from '../state/page-memory';
@@ -11,11 +11,14 @@ import { ASSISTANT_PROVIDERS, ASSISTANT_SETUP, FLOFI_MCP_ENDPOINT, type Assistan
 import { shortAddress } from '../domain/wallet-portfolio';
 import { Icon, paths } from './icons';
 import { Waiting } from './waiting';
+import { GuardiansFirst, type GuardiansContext } from './guardians';
 import page from './page.module.css';
 import styles from './agents.module.css';
 
 /**
  * APPV2 — Agents ("/app/agents + /connections · Agentes (MCP)" board).
+ *
+ * BUILD-FLOFI-POSITION-GUARDIAN-001 (P10): the person's Guardians come first (`guardians.tsx`), with their own reads and state. What follows is about the assistants outside FloFi.
  *
  * The page reads what the existing Agents and Connections pages read, with the same server actions, and draws the board: the MCP endpoint this
  * deployment serves and the assistants connected to this browser's FloFi connection account (`assistantConnections`), and that account's
@@ -46,7 +49,10 @@ function Mark({ provider }: { provider: AssistantProvider }) {
 type Connections = { readonly view: ConnectionsView | null; readonly code: string | null };
 const DESCRIPTION: Readonly<Record<AssistantProvider, string>> = { Claude: 'Add the FloFi connector to Claude.', ChatGPT: 'Add the FloFi app to ChatGPT.' };
 
-export function AgentsPage({ label }: { label: string }) {
+/** What the shell does not serve Guardians to (a test, another surface) is the page as it was. */
+const WithGuardians = ({ context, children }: { context: GuardiansContext | undefined; children: ReactNode }) => context ? <GuardiansFirst context={context}>{children}</GuardiansFirst> : <>{children}</>;
+
+export function AgentsPage({ label, guardians }: { label: string; guardians?: GuardiansContext | undefined }) {
   const { t: tr, language } = useLocale();
   // MASTER-003 P13: a later visit of the same session draws what this page last read while both reads run again. Nothing is kept while Privy still restores.
   const { conversationScope = null } = useProductBootstrap(), privy = useFloFiPrivy();
@@ -114,6 +120,7 @@ export function AgentsPage({ label }: { label: string }) {
         <p className={page.lede}>{tr('The same FloFi in the app, in the chat and in your AI. The AI suggests. You sign here.')}</p>
       </div>
 
+      <WithGuardians context={guardians}>
       <section className={page.section} aria-labelledby={connectId}>
         <h2 id={connectId} className={page.panelTitle}>{tr('Connect an agent')}</h2>
         <div className={styles.providers}>
@@ -169,6 +176,7 @@ export function AgentsPage({ label }: { label: string }) {
         {connections?.code && connections.code !== 'MCP_OAUTH_NOT_ENABLED' && <p className={page.note} role="alert">{tr('Connections are unavailable right now. Return to your assistant and try again later.')}</p>}
         <p className={page.note}>{tr('Nothing happens without your signature. Every transaction goes through your wallet.')}</p>
       </section>
+      </WithGuardians>
     </div>
   </main>;
 }

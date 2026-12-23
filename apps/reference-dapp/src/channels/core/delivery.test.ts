@@ -7,6 +7,7 @@
  * at once instead of expiring as if it had never been attempted.
  */
 import { describe, expect, it } from 'vitest';
+import { guardianLinkPath } from '../../domain/guardian-link.ts';
 import { channelKeys, open, seal, sealContext } from './crypto.ts';
 import { addressContext, BACKOFF_SECONDS, deliverConversation, failedTransiently, MAX_SEALED_BODY_BYTES, MAX_SEND_ATTEMPTS, nextRetryAt, outputSafe, pageLink, retryDelayMs, SCHEDULER_INTERVAL_MS, sealReply, workspaceLink,
   type DeliveryContext } from './delivery.ts';
@@ -109,8 +110,10 @@ describe('BUILD-FLOFI-POSITION-GUARDIAN-001: the link to one Guardian', () => {
       expect(workspaceLink(url, ORIGIN), url).toBe(false);
       expect(outputSafe({ ...reply, link: { label: 'x', url } }, ORIGIN), url).toBe(false);
     }
-    // A reply of the chat itself still names FloFi pages only, without a query.
-    expect(pageLink(guardian.slice(ORIGIN.length))).toBe(false);
+    // A reply of the chat itself may open the same page (it answers about that Guardian), or a link FloFi wrote for it, and nothing beside them.
+    const page = guardian.slice(ORIGIN.length), change = guardianLinkPath({ kind: 'CHANGE', ruleId: `aut_${'b'.repeat(26)}`, op: 'PAUSE' })!;
+    for (const path of [page, change]) expect([pageLink(path), workspaceLink(`${ORIGIN}${path}`, ORIGIN), outputSafe({ ...reply, link: { label: 'x', url: `${ORIGIN}${path}` } }, ORIGIN)], path).toEqual([true, true, true]);
+    for (const path of [`${page}2`, `${page}&amount=5`, `${change}A`, change.replace('#', '?'), change.replace('#guardian=', '#approve=')]) expect([pageLink(path), workspaceLink(`${ORIGIN}${path}`, ORIGIN)], path).toEqual([false, false]);
   });
 });
 

@@ -50,12 +50,13 @@ describe('channel conversations share the Copilot\'s education, continuity and g
   it('answers configuration questions with a relative FloFi page that delivery resolves on its own origin, and never applies a change', async () => {
     const c = chat([], 'WHATSAPP');
     const reply = (await c.say('Como vejo as transações anteriores?')).replies[0]!;
-    expect(reply.link).toEqual({ label: 'Seus fluxos', url: '/app/workflows' });
-    expect(pageLink('/app/workflows')).toBe(true);
+    // The execution history is in My account, on FloFi's own page.
+    expect(reply.link).toEqual({ label: 'Histórico de execuções', url: '/app' });
+    expect([pageLink('/app'), pageLink('/app/workflows'), pageLink('/app?next=x'), pageLink('/app#x')]).toEqual([true, true, false, false]);
     expect(pageLink('https://evil.example/app/workflows')).toBe(false);
     expect(workspaceLink('https://flofi.xyz/app/credentials', 'https://flofi.xyz')).toBe(true);
     expect(workspaceLink('https://flofi.xyz/app/settings', 'https://flofi.xyz')).toBe(false);
-    expect(outputSafe({ ...reply, link: { label: reply.link!.label, url: 'https://flofi.xyz/app/workflows' } }, 'https://flofi.xyz')).toBe(true);
+    expect(outputSafe({ ...reply, link: { label: reply.link!.label, url: 'https://flofi.xyz/app' } }, 'https://flofi.xyz')).toBe(true);
     expect(outputSafe({ ...reply, link: { label: 'x', url: 'https://flofi.xyz/approve' } }, 'https://flofi.xyz')).toBe(false);
     expect(sealReply).toBeTypeOf('function');
   });

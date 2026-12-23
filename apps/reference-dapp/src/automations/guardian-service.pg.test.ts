@@ -290,6 +290,10 @@ describe('preparing a workflow', () => {
     await service.guardianPrepare(OWNER_A, from);
     const { network, protocol, positionId, asset } = mine;
     expect(prepare.mock.calls.map(([asked]) => [asked.recipe, asked.target])).toEqual([0, 1].map(() => [REBALANCE, { network, protocol, positionId, asset }]));
+    // Also when neither a check nor an alert names it any more: the Guardian's own scope does.
+    await t.db.query('UPDATE automation_rules SET last_observation = NULL WHERE rule_id = $1', [ruleId]);
+    await service.guardianPrepare(OWNER_A, from);
+    expect(prepare.mock.calls.at(-1)![0].target).toMatchObject({ network, protocol, positionId, asset });
     // Not proved gone is not gone, and what a reconciled exit cannot confirm is the builder's own refusal.
     guardians.see(partial());
     expect(await refusal(service.guardianPrepare(OWNER_A, from))).toBe('CONDITION_UNKNOWN');

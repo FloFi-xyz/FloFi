@@ -161,12 +161,13 @@ import { CanvasAutomationAction } from './canvas-automation-card';
 import { CanvasAutomationContext, openRuleInCanvas, useCanvasAutomationController } from '../state/canvas-automation';
 import { BuildEntry } from './build-entry';
 import { openCanvas, usePrivateMode } from '../appv2/canvas-state';
+import type { GuardianOpener } from '../appv2/guardian-prepare';
 import { beginAnew } from '../appv2/visit-recovery';
 import { BUILD_ENTRY, buildEntryFresh, buildEntryLanding } from '../domain/build-entry';
 import { editorOverview, EMPTY_EDITOR_OVERVIEW, type EditorOverview } from '../domain/editor-overview';
 import { EditorOverviewPanel, focusCanvasStep } from './editor-overview-panel';
 import { EditorStepper } from './editor-stepper';
-import { isPristineDraft, type Workflow } from '../domain/initial-workflow';
+import { emptyWorkflow, isPristineDraft, type Workflow } from '../domain/initial-workflow';
 import { editorPersistencePath } from '../domain/editor-persistence';
 import { conversationStorage, forgetConversations } from '../domain/conversation-persistence';
 import { editorStageReasons } from '../domain/editor-stages';
@@ -227,7 +228,7 @@ export type ShellView = {
    * account's Bitcoin wallet, and the overview itself drawn by a presentation (`render`), from the same reads and with the same actions.
    */
   readonly portfolio?: { readonly evm: string | null; readonly solana: string | null; readonly prepare: PreparePosition; readonly prepareLending: PrepareLendingPosition;
-    readonly bitcoin: ReactNode; render(overview: DashboardPresentation): ReactNode };
+    readonly bitcoin: ReactNode; /** BUILD-FLOFI-POSITION-GUARDIAN-001 (P11): how a position opens the workflow its Guardian prepared. */ readonly guardians?: GuardianOpener; render(overview: DashboardPresentation): ReactNode };
   /**
    * The one conversation and the workflow it is about, as the Chat entry receives them: the request being typed (kept across sections), the
    * workflow's proposal, the network of the connected wallet (the same label the conversation reads; null: none), and the owner's saved
@@ -334,7 +335,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const [interactive, setInteractive] = useState(false);
   useEffect(() => { setInteractive(true); }, []);
   const { state, context, dispatch: dispatchCardEdit, reviewError, authoringIncomplete, restoreWorkflow, restorationEpoch, browserCanvasId, propose, createNewWorkflow, adoptDraftIdentity, newWorkflow, runtimeWorkflow, sequence, sequenceRestore: storedRestore, completeSequenceStep,
-    recordExecutedAction, followSoleRun, executedActions, amountInputs, actionSetup, queuedSetups = [], commitCanvasAmount, cancelCanvasAmount, removeActionSetup, pending: proposal, canvasRestoring,
+    startChatWorkflow, recordExecutedAction, followSoleRun, executedActions, amountInputs, actionSetup, queuedSetups = [], commitCanvasAmount, cancelCanvasAmount, removeActionSetup, pending: proposal, canvasRestoring,
     review: workflowReview, cryptoSelections = {}, bridgeNetworkInputs = {}, recipientInputs = {}, stagedPosition = null, clearStagedPosition, stageLiquidityPosition, stageLendingPosition,
     batchSetup = null, batchDrafts = {}, applyBatchDraft, discardBatchDraft, draftReady = false, draftIssue = null, applyReadyDraft } = useWorkflow();
   // BUILD-FLOFI-RELIABILITY-FIX-001 (P03): Simulate is held only while a draft is incomplete or invalid. A valid amount typed on the one card being
@@ -1313,6 +1314,20 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     planRead.current++;
     setWorkflowName('Your Workflow'); selectAction(null); setSaveNotice(null); setShowVerification(false); setAutomateCanvas(false); setTab('Build');
   }
+  /**
+   * BUILD-FLOFI-POSITION-GUARDIAN-001 (P03): a workflow the server prepared for a Guardian, a position or an alert starts as a NEW workflow with its one command, and Build opens on it. The command
+   * is checked before anything is replaced; nothing is simulated, reviewed or signed here. Refused while this workflow is being executed, and for any wallet but the one it was built for.
+   */
+  function openPreparedWorkflow({ command, owner: { namespace, address } }: Parameters<GuardianOpener['open']>[0]): string | null {
+    if (editingPaused) return 'POSITION_WORKFLOW_EXECUTING';
+    const connected = namespace === 'solana' ? solanaSession?.account.address === address : connectedWallet.account?.toLowerCase() === address.toLowerCase();
+    if (!connected) return 'WALLET_SESSION_REQUIRED';
+    if (!startChatWorkflow(emptyWorkflow(`workflow-${crypto.randomUUID()}`), command).ok) return 'GUARDIAN_PREPARE_STEP_UNSUPPORTED';
+    conversationBinding?.renew();
+    leaveWorkflow(); setWorkflowEpoch(epoch => epoch + 1); openCanvas();
+    return null;
+  }
+  const guardianOpener: GuardianOpener = { wallets: { evm: connectedWallet.account, solana: solanaSession?.account.address ?? null }, open: openPreparedWorkflow };
   // BUILD-FLOFI-AUTOMATION-CANVAS-001: the Canvas's Automation card acts for the wallet the Automations page acts for (`pageOwner`), through the
   // same server operations; it reads nothing until a card is on the Canvas.
   const canvasAutomation = useCanvasAutomationController({ session: JSON.stringify([pageProof.accountKey, pageProof.proven, pageProof.proofRevision]), checking: pageProof.checking, workflow: state.workflow, dispatch: dispatchCardEdit,
@@ -1461,7 +1476,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
       records: id === 'workflows' && pageOwner ? <DashboardWorkspace mode="records" workflowName={workflowName} progress={executionProgress} recovery={executionProgress.recovery} workflowProgress={workflowProgress}
         wallet={{ ...reviewBinding.wallet, account: pageOwner.address }} context={context} runId={null} build={() => setTab('Build')} execute={() => setTab('Execute')} navigate={navigate ?? (() => undefined)}
         openWorkflow={{ names: new Map(pageLibrary.list?.items.map(item => [item.workflowId, item.name] as const) ?? []), open: id => { void reopenWorkflow(id, pageLibrary); } }} signInPrompt={pageLibrary.error === 'WALLET_SESSION_REQUIRED'}/> : undefined }}
-      automations={{ onOverview: signatures.publish, owner: pageOwner, restoring: pageRestoring, proof: pageProof, otherWallet: { kind: otherKind, owner: otherOwner, proof: otherProof },
+      automations={{ onOverview: signatures.publish, owner: pageOwner, restoring: pageRestoring, proof: pageProof, otherWallet: { kind: otherKind, owner: otherOwner, proof: otherProof }, guardianOpener,
         addAutomation, openChat: () => setTab(BUILD_ENTRY), onPropose: command => { propose({ ...command, baseRevision: state.workflow.revision }); setTab('Build'); },
         // MASTER-003 P13: it opens the Canvas itself, as "Create in Canvas" does: an automation's card is drawn nowhere else, and nothing opens the Canvas for a page left.
         openInCanvas: pageOwner ? rule => { openRuleInCanvas(state.workflow, rule, pageOwner); openCanvas(); setTab('Build'); navigate?.('/app'); } : undefined,
@@ -1529,7 +1544,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
       build={() => setTab('Build')} execute={() => setTab('Execute')} navigate={navigate ?? (() => undefined)} create={entry ? startNewChatWorkflow : undefined} present={overview}/>;
     const body = <main id="workspace" className="main" tabIndex={-1} aria-label={tr("Dashboard")}>{dashboardWorkspace()}</main>;
   return present ? framed(present(shellView('dashboard', body, dashboardRoute?.runId ? {} : { portfolio: { evm: connectedWallet.account, solana: solanaSession?.account.address ?? null,
-      prepare: prepareLiquidityPosition, prepareLending: prepareLendingPosition, bitcoin: !engineering && accountPresence?.signedIn ? <BitcoinWallet key={conversationScope}/> : null,
+      prepare: prepareLiquidityPosition, prepareLending: prepareLendingPosition, guardians: guardianOpener, bitcoin: !engineering && accountPresence?.signedIn ? <BitcoinWallet key={conversationScope}/> : null,
       render: dashboardWorkspace } }))) : <div className="app-shell" inert={!interactive}><a className="skip-link" href="#workspace">{tr("Skip to workspace")}</a><TopBar tab={tab} setTab={setTab} pathname={pathname ?? null} engineering={engineering} entry={entry} newWorkflow={startNewChatWorkflow}/>{betaNotice}
     {body}
   </div>; }

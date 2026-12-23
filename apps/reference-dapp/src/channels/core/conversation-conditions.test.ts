@@ -46,9 +46,10 @@ describe('a condition written on Telegram', () => {
   });
   it('about the person’s own wallet opens the form and says what to choose, whatever they consented to', async () => {
     for (const portfolio of [undefined, null] as const) {
-      const c = chat({ portfolio } as never), { reply, outcome } = await c.say('Notify me when my health factor on Aave falls below 1.5');
-      expect(outcome).not.toMatch(/PORTFOLIO/); expect(reply.text).toContain('Choose what is yours in the form');
-      expect(opened(reply.link?.url)).toMatchObject({ complete: false, root: { metric: 'HEALTH_FACTOR', value: '1.5', subject: null } });
+      // A loan, a pool or a deposit is a Guardian's (`conversation-guardians.test.ts`); beside a price it is still a condition.
+      const c = chat({ portfolio } as never), { reply, outcome } = await c.say('Notify me if ETH falls below $3,000 and my health factor on Aave falls below 1.5');
+      expect(outcome).not.toMatch(/PORTFOLIO|GUARDIAN/); expect(reply.text).toContain('Choose what is yours in the form');
+      expect(opened(reply.link?.url)).toMatchObject({ complete: false, root: { op: 'AND', nodes: [{ metric: 'PRICE' }, { metric: 'HEALTH_FACTOR', value: '1.5', subject: null }] } });
     }
   });
   it('a market this chat cannot look up is not said not to exist', async () => {

@@ -30,7 +30,7 @@ import { mentionsOwnFunds, portfolioSubjectOf } from '../domain/portfolio-intent
 import { applyMarketPatch, marketPatchOf } from '../domain/market-agent-context';
 import { openAutomationCard, type ChatMessage } from '../domain/chat-message';
 import { COPILOT_TRANSCRIPT } from '../domain/copilot-intent-v2';
-import { DRAFT_DISMISSED, bounded, resolveWalletShare, proposeHoldingSequence, automationCreated, automationDismissed, awaitingAmount as engineAwaitingAmount, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn, asksPortfolio, asksYields, needsWallets, portfolioOnlyTurn, withRecall,
+import { DRAFT_DISMISSED, bounded, resolveWalletShare, proposeHoldingSequence, automationCreated, automationDismissed, awaitingAmount as engineAwaitingAmount, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn, asksPortfolio, asksYields, asksGuardians, guardianCardsShown, guardianChosenTurn, guardiansSaved, needsWallets, portfolioKeyOf, portfolioOnlyTurn, withRecall,
   type PortfolioReadResult, type TurnStart, type AgentTurnResult, type CopilotConversation, type CopilotEnvironment, type CopilotReply, type CopilotResultV2, type CopilotVerified, type ReplyLearning } from '../domain/copilot-conversation';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult } from '../domain/copilot-agent';
 import { namesSavedRecipient, rebindCopilot, restorableCopilot, restoredCopilot, snapshotOf, UNBOUND_SNAPSHOT, type ContextSnapshot, type CopilotBinding,
@@ -51,6 +51,11 @@ import { conditionMarkets } from '../app/automation-reads';
 import { CONDITION_READS_PER_TURN, conditionReader, type ConditionReadFacts } from '../state/copilot-condition-reads';
 import { aboutOwnWallet } from '../domain/condition-chat';
 import { isAutomationHandoff } from '../domain/automation-link';
+import { guardianMemoryOf, GUARDIAN_READS_PER_TURN, type GuardianFacts } from '../domain/guardian-chat';
+import type { GuardianCard, GuardianThen } from '../domain/guardian-card';
+import { guardianReader } from '../state/copilot-guardian-reads';
+import { guardiansSnapshot } from '../app/guardian-reads';
+import { guardianHistory, prepareGuardian } from '../app/guardian-action';
 import { yieldContextOf, YIELD_READS_PER_TURN, type YieldFacts, type YieldRead } from '../domain/yield-chat';
 import { discoverMarketAction, researchTokenAction } from '../app/market-intelligence-action';
 import { analyzePortfolioAction } from '../app/portfolio-intelligence-action';
@@ -275,7 +280,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     const view = learningView.current;
     const interfaceLanguage = interfaceLanguageRef.current, replyLanguage = replyLanguageRef.current;
     return { ...interfaceLanguage ? { interfaceLanguage } : {}, ...replyLanguage ? { replyLanguage } : {}, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, workflow: current, context: store.context, wallet: now.wallet.account, walletChainId: now.wallet.chainId, pending: store.pending, facts,
-      verified, ...view?.enabled ? { learning: view.learning } : {}, surface: 'WEB', poolReads: true, lendingReads: true, marketReads: true, portfolioReads: true, yieldReads: true, conditionReads: true, accountKey: accountRef.current?.scope ?? null,
+      verified, ...view?.enabled ? { learning: view.learning } : {}, surface: 'WEB', poolReads: true, lendingReads: true, marketReads: true, portfolioReads: true, yieldReads: true, conditionReads: true, guardianReads: true, accountKey: accountRef.current?.scope ?? null,
       ...agentic.current ? { agent: true } : {}, ...direct ? { canvasDrafts: true } : {} };
   }, []);
   const environmentNow = useCallback((): CopilotEnvironment => ({ ...contextNow(), ...recipientsNow() }), [contextNow, recipientsNow]);
@@ -501,6 +506,21 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     const [yieldFacts, portfolioReport] = await Promise.all([reply.yieldRead ? readYieldMarkets(reply.yieldRead, facts) : null, own]).finally(() => setStreamed(null));
     return { ...yieldFacts ? { yieldFacts } : {}, ...portfolioReport ? { portfolioReport } : {} };
   }, [readPortfolio]);
+  /** Whose this page is now, by the same opaque key the conversation keeps with what it showed. */
+  const whose = useCallback((): string => { const { evm, solana } = positionOwners(latest.current); return portfolioKeyOf({ wallet: evm, verified: { orcaPrice: null, orcaPositions: null, remaining: [], solanaOwner: null, lendingOwner: solana }, accountKey: accountRef.current?.scope ?? null }); }, []);
+  /** BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): the reads one message about the person's Guardians needs, and the same message answered again with them, until FloFi has its answer. Null: the conversation ended. */
+  const guard = useCallback(async (settled: () => Promise<void>, first: TurnStart, answer: (facts: GuardianFacts) => TurnStart | null, ended: () => boolean): Promise<TurnStart | null> => {
+    const owners = positionOwners(latest.current), shown = owners.evm ? { namespace: 'eip155' as const, address: owners.evm } : owners.solana ? { namespace: 'solana' as const, address: owners.solana } : null;
+    const read = guardianReader({ guardians: () => guardiansSnapshot(undefined, shown), history: guardianHistory, portfolio: () => readPortfolio(settled), prepare: prepareGuardian, whose });
+    let start: TurnStart = first, facts: GuardianFacts = {};
+    for (let reads = 0; start.kind === 'LOCAL' && start.reply.guardianRead && reads < GUARDIAN_READS_PER_TURN; reads++) {
+      setStreamed({ text: '', progress: 'TOOLS', tools: ['show_guardians'] });
+      facts = await read(start.reply.guardianRead, facts).finally(() => setStreamed(null));
+      if (ended()) return null;
+      start = answer(facts) ?? start;
+    }
+    return start;
+  }, [readPortfolio, whose]);
   const interpret = useCallback(async (text: string): Promise<CopilotReply> => {
     setBusy(true);
     const turn = generation.current, ended = () => generation.current !== turn;
@@ -513,7 +533,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       // The networks of the tokens listed or studied last count as named, as on the channels ("buy 25 USDC of the second token when ...").
       const { market: listed, segment, draft } = conversation.current;
       // A question about the person's funds asked while the page is still restoring their wallets waits for them, a moment at most.
-      if (needsWallets(conversation.current, text, contextNow()) || aboutOwnWallet(text)) { await settled(); if (ended()) return dropped; }
+      if (needsWallets(conversation.current, text, contextNow()) || aboutOwnWallet(text) || asksGuardians(conversation.current, text, contextNow())) { await settled(); if (ended()) return dropped; }
       await ensureCopilotCatalogs([...segment, text, monitorNetworkNames([...listed?.list ?? [], ...listed?.focus ?? []])].join('\n'), draft?.intent);
       // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: a short answer about a position (FloFi's open position question, or a change right after it prepared one) is
       // resolved locally from the verified facts: facts older than POSITION_FACT_LIMITS.freshMs are read again first, never for longer than a moment
@@ -548,6 +568,11 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
         if (!loaded) fetched.current = { ...fetched.current, price: null };
       }
       let start = startTurn(before, text, { ...(devnetPercent ? contextNow() : sent), ...recipientsNow() });
+      if (start.kind === 'LOCAL' && start.reply.guardianRead) {
+        const guarded = await guard(settled, start, guardianFacts => startTurn(before, text, { ...contextNow(), ...recipientsNow(), guardianFacts }), ended);
+        if (!guarded) return dropped;
+        start = guarded;
+      }
       // BUILD-P1: FloFi needs a pool's current price for this answer: read it (read-only, this turn only) and answer the same message again with it.
       // A request touching several pools (a composition) asks for each in turn, up to POOL_READS_PER_TURN reads for this message.
       const reads: PoolPriceRead[] = [];
@@ -667,6 +692,11 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
           return answer ? finishAgentTurn(pending, answer, env) : finishTurn(pending, result, env);
         };
         let finished = finish(withLendingReads(withPoolReads(environmentNow(), later), lendingLater));
+        // P09: the model named what the person asks of their Guardians: FloFi reads them now and answers in the model's place.
+        if (finished.reply.guardianRead) {
+          const guarded = await guard(settled, { kind: 'LOCAL', ...finished }, guardianFacts => ({ kind: 'LOCAL', ...finish({ ...environmentNow(), guardianFacts }) }), ended);
+          return guarded?.kind === 'LOCAL' ? { reply: guarded.reply, next: guarded.next } : null;
+        }
         while (finished.reply.pool && later.length < POOL_READS_PER_TURN) {
           later.push(await readPool(finished.reply.pool));
           if (ended()) return null;
@@ -711,18 +741,34 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       // The step of the execution journey the user asked for in their own words: the chat starts FloFi's own journey (never the model).
       return show(await settle(withRecall(finished.lifecycle ? { ...finished.reply, journey: finished.lifecycle } : finished.reply, finished.next)));
     } finally { if (!ended()) { setBusy(false); setStreamed(null); setStoppable(false); stopper.current = null; } }
-  }, [contextNow, recipientsNow, environmentNow, show, settle, loadVerified, loadPositions, route, portfolioWallets, readYields]);
+  }, [contextNow, recipientsNow, environmentNow, show, settle, loadVerified, loadPositions, route, portfolioWallets, readYields, guard]);
+  /** P09: a choice pressed on a Guardian card. It is the person's answer to what FloFi asked, so it is read as one and not written as a message. Null: the conversation ended meanwhile. */
+  const chooseGuardian = useCallback(async (then: GuardianThen, language?: 'EN' | 'PT'): Promise<CopilotReply | null> => {
+    const turn = generation.current, ended = () => generation.current !== turn, before = conversation.current;
+    replyLanguageRef.current = language ?? null; setBusy(true);
+    try {
+      const answer = (guardianFacts: GuardianFacts) => guardianChosenTurn(before, then, { ...environmentNow(), guardianFacts }), start = await guard(walletsWait(portfolioWallets), answer({}), answer, ended);
+      if (start?.kind !== 'LOCAL') return null;
+      conversation.current = start.next;
+      return withRecall(start.reply, start.next);
+    } finally { if (!ended()) { setBusy(false); setStreamed(null); } }
+  }, [environmentNow, guard, portfolioWallets]);
   /**
    * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A04): the same portfolio answer on a deployment with no assistant (switched off, or not configured). FloFi reads and writes it itself, so it never
    * depended on one. Null: the message is about something else.
    */
   const portfolioAlone = useCallback(async (text: string): Promise<CopilotReply | null> => {
-    if (!asksPortfolio(conversation.current, text, contextNow(), true) && !asksYields(conversation.current, text, contextNow())) return null;
+    const guarding = asksGuardians(conversation.current, text, contextNow()) !== null;
+    if (!guarding && !asksPortfolio(conversation.current, text, contextNow(), true) && !asksYields(conversation.current, text, contextNow())) return null;
     setBusy(true);
     const turn = generation.current, ended = () => generation.current !== turn, before = conversation.current, settled = walletsWait(portfolioWallets);
     try {
-      if (needsWallets(before, text, contextNow(), true)) await settled();
+      if (guarding || needsWallets(before, text, contextNow(), true)) await settled();
       let env = environmentNow(), start: TurnStart | null = portfolioOnlyTurn(before, text, env);
+      if (start?.kind === 'LOCAL' && start.reply.guardianRead) {
+        start = await guard(settled, start, guardianFacts => portfolioOnlyTurn(before, text, { ...environmentNow(), guardianFacts }), ended);
+        if (!start) return { kind: 'FAILED', code: 'COPILOT_CONVERSATION_ENDED', text: '', notes: [], options: [] };
+      }
       for (let reads = 0; start?.kind === 'LOCAL' && (start.reply.portfolioRead || start.reply.marketRead || start.reply.yieldRead) && reads < YIELD_READS_PER_TURN; reads++) {
         const { portfolioReport, yieldFacts } = env;
         env = { ...environmentNow(), ...portfolioReport ? { portfolioReport } : {}, ...yieldFacts ? { yieldFacts } : {}, ...start.reply.marketRead ? { marketFacts: await readMarket(start.reply.marketRead, env.marketFacts) } : await readYields(start.reply, yieldFacts, settled) };
@@ -733,7 +779,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       conversation.current = start.next;
       return withRecall(start.reply, start.next);
     } finally { if (!ended()) setBusy(false); }
-  }, [contextNow, environmentNow, portfolioWallets, readYields]);
+  }, [contextNow, environmentNow, portfolioWallets, readYields, guard]);
   /** The Copilot's reply, or null when it is not enabled on this server (the caller shows its exact-grammar guidance). */
   const respond = useCallback(async (said: string, language?: 'EN' | 'PT', base?: Workflow): Promise<CopilotReply | null> => {
     // BUILD-FLOFI-PRODUCT-FIX-003 (P05): after the assistant did not answer in time (or could not be reached), "Send again" resends the person's own
@@ -778,11 +824,20 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     },
     /** Whether this message asks about the person's own funds or about yield markets, which FloFi answers with or without an assistant. */
     asksPortfolio: (text: string) => asksPortfolio(conversation.current, text, contextNow(), mode === 'off') || asksYields(conversation.current, text, contextNow()),
+    /** P09: whether FloFi answers this message from the person's Guardians, and whether it only looks at them (`SEE`), which confirms nothing beside an open confirmation. */
+    asksGuardians: (text: string) => asksGuardians(conversation.current, text, contextNow()),
+    chooseGuardian, whose,
+    /** P09: the cards on screen as they are now, after their owner changed a value, or closed or finished one. */
+    guardianCards: (cards: readonly GuardianCard[]) => { conversation.current = guardianCardsShown(conversation.current, cards); },
+    guardiansSaved: (ids: readonly string[]) => { conversation.current = guardiansSaved(conversation.current, ids, whose()); },
+    guardianMemory: () => conversation.current.guardians ?? null,
+    /** P09: the exit of a rebalance was started here and its second half was not. */
+    rebalanceOpen: () => Boolean(conversation.current.guardians?.reopen),
     marketMemory: () => {
       const market = conversation.current.market;
       return market?.portfolio ? null : marketPatchOf(market);
     },
-    recall: (messages: readonly ChatMessage[]) => {
+    recall: (messages: readonly ChatMessage[], cards: readonly GuardianCard[] = []) => {
       const patch = marketPatchOf(messages.findLast(message => message.marketMemory !== undefined)?.marketMemory);
       // The card stays on the page; once the plan changed after it, "make it 200" is about the plan and not about the alert.
       const cardAt = messages.findLastIndex(message => message.automationCard !== undefined), card = messages.slice(cardAt + 1).some(message => message.plan || message.steps?.length) ? null : openAutomationCard(messages);
@@ -796,10 +851,13 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       // A05: the report still last on the page is what "and on Base?" is about; its key is checked against the wallets and account of the next message.
       const portfolio = portfolioSubjectOf(messages.at(-1)?.portfolio);
       // B03: the markets numbered last, unless another list came after them: a number then means one of that list, or nothing.
-      const at = messages.findLastIndex(message => message.yields !== undefined), after = messages.slice(at + 1).some(message => message.portfolio !== undefined || Boolean(message.marketMemory?.list?.length));
+      const at = messages.findLastIndex(message => message.yields !== undefined), listedAfter = (from: number) => messages.slice(from + 1).some(message => message.portfolio !== undefined || message.yields !== undefined || Boolean(message.marketMemory?.list?.length)), after = messages.slice(at + 1).some(message => message.portfolio !== undefined || Boolean(message.guardians?.ids.length || message.guardianCards?.length) || Boolean(message.marketMemory?.list?.length));
       const markets = at < 0 || after ? null : yieldContextOf(messages[at]!.yields), { last: _last, ...older } = markets ?? {}; void _last;
       const yields = markets && at === messages.length - 1 ? markets : markets ? older as typeof markets : null;
-      conversation.current = { ...conversation.current, transcript, portfolio, yields, market: patch ? applyMarketPatch(null, patch) : null,
+      // P09: the Guardians numbered last, by the same rule. The second half of a rebalance stays open whatever was listed after it, until it is prepared.
+      const guardedAt = messages.findLastIndex(message => message.guardians !== undefined), held = guardedAt < 0 ? null : guardianMemoryOf(messages[guardedAt]!.guardians), { last: _shown, ...earlier } = held ?? { ids: [], key: '' }; void _shown;
+      const guardians = !held ? null : listedAfter(guardedAt) ? held.reopen ? { ids: [], key: held.key, reopen: held.reopen } : null : guardedAt === messages.length - 1 ? held : earlier;
+      conversation.current = { ...conversation.current, transcript, portfolio, yields, guardians, guardianAsk: null, guardianCards: cards.length ? cards : null, market: patch ? applyMarketPatch(null, patch) : null,
         automation: card ? { input: card.input, created: Boolean(card.ruleId) } : null };
     },
     // BTC-NATIVE-001: the Solana owner the balance shortcuts read (the same one the Copilot's own amount question uses).

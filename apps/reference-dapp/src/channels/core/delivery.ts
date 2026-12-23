@@ -126,17 +126,18 @@ export function sealReply(ctx: Pick<DeliveryContext, 'tenantId' | 'keys'>, outbo
   const json = whole && Buffer.byteLength(whole) <= MAX_SEALED_BODY_BYTES ? whole : JSON.stringify(body);
   return seal(ctx.keys.seal, json, bodyContext(ctx, outboxId));
 }
-/** BUILD-AUTOMATION-001: the owner's own FloFi Automations workspace, optionally one occurrence, or one Guardian on the Agents page (opaque ids) — never a secret. */
+/** BUILD-AUTOMATION-001: the owner's own FloFi Automations workspace, optionally one occurrence, or the Agents page with one Guardian open or a link FloFi wrote for it (`guardian-link.ts`) — never a secret. */
 import { cloakHandoffUrl, readCloakHandoff } from '../../domain/cloak-intent.ts';
 import { isAutomationHandoff } from '../../domain/automation-link.ts';
+import { isGuardianLink } from '../../domain/guardian-link.ts';
 function privatePage(url: string) {
   const seed = readCloakHandoff(url.slice('/app/dashboard'.length));
   return !!seed && cloakHandoffUrl('', seed) === url;
 }
 export function workspaceLink(url: string, origin: string): boolean {
-  const workspace = `${origin}/app/automations`, occurrence = `${workspace}?occurrence=`, guardian = `${origin}/app/agents?guardian=`;
-  return (url.startsWith(origin) && (privatePage(url.slice(origin.length)) || isAutomationHandoff(url.slice(origin.length)))) || url === workspace || (url.startsWith(occurrence) && /^occ_[a-z2-7]{26}$/.test(url.slice(occurrence.length)))
-    || (url.startsWith(guardian) && /^aut_[a-z2-7]{26}$/.test(url.slice(guardian.length))) || FLOFI_PAGES.some(page => url === `${origin}${page}`);
+  const workspace = `${origin}/app/automations`, occurrence = `${workspace}?occurrence=`;
+  return (url.startsWith(origin) && (privatePage(url.slice(origin.length)) || isAutomationHandoff(url.slice(origin.length)) || isGuardianLink(url.slice(origin.length)))) || url === workspace
+    || (url.startsWith(occurrence) && /^occ_[a-z2-7]{26}$/.test(url.slice(occurrence.length))) || FLOFI_PAGES.some(page => url === `${origin}${page}`);
 }
 /**
  * BUILD-FLOFI-NATIVE-CHANNEL-SIGNING-001: the confirmation of one native signing Review (its approval, its session and a single-use tag valid for at most
@@ -154,9 +155,9 @@ export const safeWalletLinks = (links: NonNullable<ChannelReply['walletLinks']>,
  * BUILD-FLOFI-UNIFIED-COPILOT-001: the closed set of secret-free FloFi pages a Copilot answer may point to ("where do I see my automations?"). A
  * reply carries the relative path; delivery resolves it against its own trusted origin, so no other host or path can ever be sent.
  */
-export const FLOFI_PAGES: readonly string[] = Object.freeze(['/app/automations', '/app/credentials', '/app/workflows', '/app/dashboard', '/app/agents', '/app/passkeys',
+export const FLOFI_PAGES: readonly string[] = Object.freeze(['/app', '/app/automations', '/app/credentials', '/app/workflows', '/app/dashboard', '/app/agents', '/app/passkeys',
   '/app/privacy', '/connections']);
-export const pageLink = (url: string): boolean => FLOFI_PAGES.includes(url) || privatePage(url) || isAutomationHandoff(url);
+export const pageLink = (url: string): boolean => FLOFI_PAGES.includes(url) || privatePage(url) || isAutomationHandoff(url) || isGuardianLink(url);
 export const newOutboxId = () => channelRowId('cho');
 
 const UNSAFE = [/0x[0-9a-fA-F]{67,}/, /[A-Za-z0-9+/]{200,}={0,2}/, /flofi_(?:at|rt|code|csrf)_/, /\bBearer\s/i, /flofi_[a-z]{0,6}hs_/];

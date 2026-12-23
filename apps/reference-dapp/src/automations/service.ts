@@ -52,7 +52,7 @@ import { conditionReport, evaluateExpression, evidenceOf, expressionEvidence, ex
   type Expression, type ExpressionEvidence, type Predicate } from './expression.ts';
 import { formatScaled } from './decimal.ts';
 import { limitViolation, readConditions, readGuarded } from './evaluator.ts';
-import { GUARDIAN_TARGET, guardianText, parseGuardian, readGuardianRecipe, targetMark, type Guardian, type GuardianAttention, type GuardianObserver, type GuardianRecipe, type GuardianReportView, type GuardianSubject,
+import { GUARDIAN_TARGET, guardianText, parseGuardian, readGuardianRecipe, targetKey, targetMark, type Guardian, type GuardianAttention, type GuardianObserver, type GuardianRecipe, type GuardianReportView, type GuardianSubject,
   type GuardianView } from './guardian.ts';
 import { guardianReport, POSITION_LIQUIDATED, recheckGuardian, stepGuardian, UNREAD_CHECKS, unreadChecks, walletOffset } from './guardian-evaluator.ts';
 import { bindingViolation } from './limits.ts';

@@ -495,7 +495,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
             <div className={`app-shell ${styles.page}${active === 'credentials' ? ` ${pages.credentials}` : ''}`} data-mobile-pane={view.mobilePane}>
               {/* Saved plans, Agents and Portfolio are V2's own pages, drawn from the existing page's own data and actions; every other page is the existing one. */}
               {active === 'workflows' ? view.page('workflows', { workflows: nav => <SavedPlans nav={nav} plans={view.savedPlans} label={tr('Saved plans')}/> })
-                : active === 'agents' ? <AgentsPage label={tr('Agents')}/>
+                : active === 'agents' ? view.page('agents', { guardians: context => <AgentsPage label={tr('Agents')} guardians={context}/> })
                 : view.portfolio ? view.portfolio.render(overview => <PortfolioPage overview={overview} wallet={view.portfolio!} label={tr('Portfolio')}/>)
                 // Privacy & memory reached by its address: the same Conversation history section as the Settings tab, above the existing page.
                 : view.pathname === '/app/privacy' ? <><div className={styles.privacyHistory}><ConversationHistory/></div>{view.body}</>

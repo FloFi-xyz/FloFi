@@ -32,8 +32,11 @@ import { portugueseAutomationConditions } from './pt-automation-conditions';
 import { portugueseConditionEditor } from './pt-condition-editor';
 import { portugueseConditionAuthoring } from './pt-condition-authoring';
 import { portugueseGuardianAuthoring } from './pt-guardian-authoring';
+import { portugueseGuardianChannel } from './pt-guardian-channel';
+import { portugueseGuardianChat } from './pt-guardian-chat';
 import { portugueseGuardianEngine } from './pt-guardian-engine';
 import { portugueseGuardianNotify } from './pt-guardian-notify';
+import { portugueseGuardianPage } from './pt-guardian-page';
 import { portugueseGuardianPrepare } from './pt-guardian-prepare';
 import { portugueseGuardianView } from './pt-guardian-view';
 import { portugueseDelegation } from './pt-delegation';
@@ -170,8 +173,11 @@ export const portuguese: Readonly<Record<string, string>> = {
   ...portugueseConditionEditor,
   ...portugueseConditionAuthoring,
   ...portugueseGuardianAuthoring,
+  ...portugueseGuardianChannel,
+  ...portugueseGuardianChat,
   ...portugueseGuardianEngine,
   ...portugueseGuardianNotify,
+  ...portugueseGuardianPage,
   ...portugueseGuardianPrepare,
   ...portugueseGuardianView,
   ...portugueseRobinhood,

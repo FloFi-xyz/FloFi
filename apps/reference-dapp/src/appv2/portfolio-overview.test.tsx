@@ -21,7 +21,7 @@ vi.mock('../app/portfolio-action', () => ({ walletPortfolio: vi.fn() }));
 vi.mock('../app/account-action', () => ({ bitcoinWalletList: f.bitcoin }));
 vi.mock('../state/jupiter-store', () => ({ useJupiter: vi.fn() }));
 vi.mock('../components/dashboard/defi-positions', () => ({ PositionResults: () => null, read: (...args: unknown[]) => f.positions(...args) }));
-const { countedValue, PortfolioPage, usePortfolioSnapshot } = await import('./portfolio');
+const { countedValue, groupsOf, PortfolioPage, positionFigure, usePortfolioSnapshot } = await import('./portfolio');
 const { AppV2Locale, translateV2 } = await import('./locale');
 const { revalidatePortfolio } = await import('./portfolio-store');
 void AppV2Locale;
@@ -214,4 +214,21 @@ it('a card the scan could not value shows what the total counts for it, only whe
   const group = { scan, rows: [{ id: 'x:supply', type: 'SUPPLIED', assets: [asset] }] } as unknown as Parameters<typeof countedValue>[0], owner = { namespace: 'eip155' as const, address: FIXTURE_EVM };
   expect(countedValue(group, { snapshot: fixtureSnapshot(), left: {} }, owner)).toBe('5000.00'); expect(countedValue(group, { snapshot: fixtureSnapshot(), left: {} }, { ...owner, address: '0x' + '2'.repeat(40) })).toBeNull(); expect(countedValue(group, null, owner)).toBeNull();
   expect(countedValue(group, { snapshot: fixtureSnapshot({ rows: fixtureInput().rows.map(row => ({ ...row, price: null })) }), left: {} }, owner)).toBeNull();
+});
+
+// BUILD-FLOFI-POSITION-GUARDIAN-001 (P11): an Aave account is one position, so it is one card with one Guardian; the figure a card says of its position is the protocol's own.
+describe('a position as one card', () => {
+  const asset = (symbol: string, units = '1') => ({ symbol, address: '0x' + 'c'.repeat(40), decimals: 6, units, valuation: null });
+  const scan = (over: object) => ({ protocol: 'Aave V3', network: 'Base', chain: 'eip155:8453', status: 'COMPLETE', observedAt: null, provenance: 'PUBLIC_MAINNET', positions: [], ...over }) as unknown as Parameters<typeof groupsOf>[0][number];
+  const supply = { id: 'a:supply', type: 'SUPPLIED', assets: [asset('USDC')], apyPercent: '3.21' }, debt = { id: 'b:debt', type: 'VARIABLE_DEBT', assets: [asset('WETH')] };
+  it('every deposit and debt of an Aave account on a network is one card; each pool position and each network stays its own', () => {
+    const groups = groupsOf([scan({ positions: [supply, { ...supply, id: 'c:supply' }, debt] }), scan({ chain: 'eip155:1', network: 'Ethereum', positions: [supply] }), scan({ protocol: 'Uniswap V3', positions: [{ id: '1', type: 'LIQUIDITY', assets: [] }, { id: '2', type: 'LIQUIDITY', assets: [] }] })]);
+    expect(groups.map(group => [group.key, group.rows.length])).toEqual([['eip155:8453:Aave V3', 3], ['eip155:1:Aave V3', 1], ['eip155:8453:Uniswap V3:1', 1], ['eip155:8453:Uniswap V3:2', 1]]);
+  });
+  it('says a health factor of Aave alone, a loan-to-value of the others, the rate of a lone deposit, and nothing it was not told', () => {
+    const say = (over: object, rows: object[]) => positionFigure({ scan: scan(over), rows: rows as never }, 'EN'), lending = (risk: object) => ({ ref: {}, risk });
+    expect(say({ risk: { healthFactor: '1829999999999999999', liquidationThresholdBps: '8000' } }, [supply, debt])).toBe('Health factor 1.82'); expect(say({}, [supply])).toBe('Supply APY 3.21%'); expect(say({}, [supply, debt])).toBeNull(); expect(say({}, [supply, { ...supply, id: 'c' }])).toBeNull();
+    expect(say({ protocol: 'Kamino Lend' }, [{ ...supply, lending: lending({ model: 'KAMINO_LTV', ltvBps: 5425 }) }, { ...debt, lending: lending({}) }])).toBe('Loan-to-value 54.25%'); expect(say({ protocol: 'Jupiter Lend' }, [{ ...debt, lending: lending({ model: 'JUPITER_VAULT_RATIO', debtRatioBps: null }) }])).toBeNull();
+    expect(say({ protocol: 'Uniswap V3' }, [{ id: '1', type: 'LIQUIDITY', assets: [] }])).toBeNull(); expect(positionFigure({ scan: scan({}), rows: [supply] as never }, 'PT')).toBe('APY do depósito 3,21%');
+  });
 });

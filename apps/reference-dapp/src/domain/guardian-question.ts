@@ -36,7 +36,7 @@ const ORDER: readonly GuardianQuestionCode[] = ['NOT_OFFERED', 'ONE_KIND', 'TOO_
 type Said = readonly [en: string, pt: string];
 const TYPE_WORDS: Readonly<Record<GuardianType, Said>> = { LENDING: ['for my loans', 'dos meus empréstimos'], LIQUIDITY: ['for my pools', 'das minhas pools'], STABLECOIN: ['for my stablecoins', 'das minhas stablecoins'],
   YIELD: ['for my deposits', 'dos meus depósitos'], IDLE: ['for my idle balance', 'do meu saldo parado'], REWARDS: ['for my rewards', 'das minhas recompensas'] };
-const STEP_LABELS: Readonly<Record<GuardianRecipe['kind'], string>> = { REPAY: 'repay part of the debt', ADD_COLLATERAL: 'add collateral', WITHDRAW: 'withdraw the deposit', COLLECT: 'collect the fees', EXIT: 'close the position',
+export const STEP_LABELS: Readonly<Record<GuardianRecipe['kind'], string>> = { REPAY: 'repay part of the debt', ADD_COLLATERAL: 'add collateral', WITHDRAW: 'withdraw the deposit', COLLECT: 'collect the fees', EXIT: 'close the position',
   MIGRATE: 'move the deposit to another market', REBALANCE: 'rebalance the position', CONVERT: 'convert the stablecoin', SUPPLY: 'supply the available balance' };
 const STEP_WORDS: Readonly<Record<GuardianRecipe['kind'], Said>> = { REPAY: ['a repayment', 'um pagamento'], ADD_COLLATERAL: ['more collateral', 'mais garantia'], WITHDRAW: ['a withdrawal', 'um saque'],
   COLLECT: ['collecting the fees', 'a coleta das taxas'], EXIT: ['an exit', 'uma saída'], MIGRATE: ['a migration', 'uma migração'], REBALANCE: ['a rebalance', 'um rebalanceamento'], CONVERT: ['a conversion', 'uma conversão'],

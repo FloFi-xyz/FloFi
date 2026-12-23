@@ -35,6 +35,10 @@ export type ChatMessage = {
   readonly portfolio?: import('./portfolio-intent').PortfolioSubject;
   /** The yield markets this message numbered, by id, so "the 2nd" still means one of them after a reload. Never a rate or a name; checked again on read. */
   readonly yields?: import('./yield-chat').YieldContext;
+  /** BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): the Guardians this message numbered or was about, by id alone, so "the 2nd" still means one of them after a reload. Checked again on read. */
+  readonly guardians?: import('./guardian-chat').GuardianMemory;
+  /** P09: the Guardian cards on screen after this message; none when the list is empty. Shown again only while the person has said nothing since. Checked again on read; its button is verified by the server. */
+  readonly guardianCards?: readonly import('./guardian-card').GuardianCardRecord[];
   readonly automationCard?: { readonly proposalId: string; readonly input: import('../automations/definition').AutomationInput; readonly ruleId?: string };
   /**
    * BUILD-PRIVACY-004: a Cloak operation card, pre-filled from the person's request. Live in this tab only: `historical` drops it, so
@@ -90,6 +94,11 @@ export type ChatMessage = {
    */
   readonly bitcoinBridge?: import('./bitcoin-bridge-chat').BitcoinBridgeChatCard;
 };
+/** P09: the Guardian cards a conversation shows when it is opened again: the ones it was left on. A later message of the person closed them, as it does live. */
+export function openGuardianCards(messages: readonly ChatMessage[]): NonNullable<ChatMessage['guardianCards']> {
+  const at = messages.findLastIndex(message => message.guardianCards !== undefined || message.role === 'you');
+  return messages[at]?.guardianCards ?? [];
+}
 /** At most this many marks beside one confirmation. */
 export const CHAT_STEP_MARKS = 8;
 /** One rendering of a FloFi message. */
