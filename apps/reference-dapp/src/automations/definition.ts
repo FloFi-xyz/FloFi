@@ -12,16 +12,20 @@
  * (`asset: 'TOKEN'`, `token`) through CoinGecko, with prices and thresholds at 18 decimals; a price trigger on a token may prepare a supported swap of
  * that exact token (`ROUTE` with `asset: 'TOKEN'`), quoted, simulated and verified on chain again before its owner signs. A SCHEDULED_DCA buys any such
  * token (BUY only: a recurring purchase), and its stored definition keeps the exact token (`token`) beside the action bound by value.
+ *
+ * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (additive; every stored definition stays valid): a PRICE_TRIGGER carries either the one `condition` above, unchanged, or an
+ * `expression` (`expression.ts`: AND, OR, NOT, sustained, prices, yields, the owner's own wallet). Exactly one of them. An expression is stored in
+ * `definition.expression` with `condition` null, so a reader that does not know it finds no condition instead of a wrong one. An expression that is one price
+ * comparison today's condition can express, for the asset its action trades, is stored as that condition: one meaning has one stored form. An expression's
+ * action may trade any supported asset (nothing says which of its assets is "the" one), and its exact token is kept in `token`.
  */
 import { Type, type Static } from '@sinclair/typebox';
 import { compileSchema } from '../engine/strategy-spec';
 import { AMOUNT_SCALE, parseScaled } from './decimal.ts';
 import { assertLimits, NO_LIMITS, type Limits } from './limits.ts';
 import { assertSchedule, validTimeZone, type Schedule } from './schedule.ts';
-import { isSolanaPublicKey } from '@defi-workflow-engine/workflow-contracts';
-import { conditionThreshold, MARKET_NETWORKS, marketTokenKey, OBSERVED_ASSETS, type MarketToken, type PriceCondition } from './trigger.ts';
-import { networkIdentity } from '../domain/network-registry.ts';
-import { onchainTokenIdentity } from '../domain/onchain-market.ts';
+import { canonicalMarketToken, readExpression, windowsReachable, type Expression } from './expression.ts';
+import { conditionThreshold, isObservedAsset, MARKET_NETWORKS, marketTokenKey, OBSERVED_ASSETS, type MarketToken, type PriceCondition } from './trigger.ts';
 import { observedOf, TRADED_ASSETS } from './assets.ts';
 
 export const AUTOMATION_KINDS = ['SCHEDULED_DCA', 'PRICE_TRIGGER', 'DAILY_WATCH'] as const;
@@ -79,10 +83,16 @@ export const AutomationInputSchema = Type.Union([
   Type.Object({ version: Type.Literal(1), kind: Type.Literal('SCHEDULED_DCA'), name: Name, schedule: ScheduleInput, action: ActionInput, limits: LimitsInput, expiresAt: Expiry }, strict),
   Type.Object({ version: Type.Literal(1), kind: Type.Literal('PRICE_TRIGGER'), name: Name, timezone: Type.String({ minLength: 1, maxLength: 64 }), condition: Condition,
     action: Type.Union([ActionInput, Type.Null()]), limits: LimitsInput, expiresAt: Expiry }, strict),
+  // The expression is closed by its own walk (`readExpression`): the same one that reads a stored row.
+  Type.Object({ version: Type.Literal(1), kind: Type.Literal('PRICE_TRIGGER'), name: Name, timezone: Type.String({ minLength: 1, maxLength: 64 }), expression: Type.Unsafe<Expression>({ type: 'object' }),
+    action: Type.Union([ActionInput, Type.Null()]), limits: LimitsInput, expiresAt: Expiry }, strict),
   Type.Object({ version: Type.Literal(1), kind: Type.Literal('DAILY_WATCH'), name: Name, schedule: ScheduleInput,
     watch: Watch, expiresAt: Expiry }, strict),
 ]);
-export type AutomationInput = Static<typeof AutomationInputSchema>;
+type Parsed = Static<typeof AutomationInputSchema>;
+/** `condition` or `expression`, never both. A consumer that reads `condition` has to say what it does when there is none. */
+export type AutomationInput = Exclude<Parsed, { kind: 'PRICE_TRIGGER' }> | (Extract<Parsed, { condition: unknown }> & { expression?: undefined })
+  | (Extract<Parsed, { expression: unknown }> & { condition?: undefined });
 export type ActionRequest = Static<typeof ActionInput>;
 const schema = compileSchema<AutomationInput>(AutomationInputSchema);
 
@@ -92,13 +102,17 @@ export type Definition = {
   readonly bitcoinAccount?: string;
   readonly schedule: Schedule | null;
   readonly condition: (PriceCondition & { readonly checkEveryMinutes: number }) | null;
+  /** A condition expression (then `condition` is null). A stored one is read through `parseExpression`, never trusted as it is. */
+  readonly expression?: Expression;
   readonly watch: { readonly assets: readonly (typeof OBSERVED_ASSETS)[number][]; readonly tokens?: readonly MarketToken[] } | null;
-  /** The exact token a SCHEDULED_DCA buys, by network and address (absent for a listed asset or a saved workflow). */
+  /** The exact token the action of a SCHEDULED_DCA or of an expression trades, by network and address (absent for a listed asset or a saved workflow). */
   readonly token?: MarketToken;
   readonly limits: Limits;
 };
 export type ValidatedInput = { readonly kind: AutomationKind; readonly name: string; readonly timezone: string; readonly definition: Definition;
-  readonly action: ActionRequest | null; readonly expiresAt: Date | null };
+  readonly action: ActionRequest | null; readonly expiresAt: Date | null;
+  /** The expression the owner sent, also when `definition` holds it as a single condition: what a first reading evaluates (never stored from here). */
+  readonly expression?: Expression };
 export const MAX_EXPIRY_MS = 2 * 366 * 86_400_000;
 const nameOf = (raw: string) => {
   const name = raw.trim();
@@ -106,12 +120,29 @@ const nameOf = (raw: string) => {
   return name;
 };
 export const validName = (raw: unknown): raw is string => { try { return typeof raw === 'string' && Boolean(nameOf(raw)); } catch { return false; } };
-/** CG-008: a token reference as stored: a real Solana public key or normalized ERC-20 address, its display symbol trimmed (or null). */
-function tokenOf(token: MarketToken): MarketToken {
-  const identity = onchainTokenIdentity(networkIdentity(token.network)?.chain ?? '', token.mint);
-  if (!identity || (token.network === 'solana' && !isSolanaPublicKey(token.mint))) throw new Error('AUTOMATION_TOKEN_INVALID');
-  const symbol = token.symbol === null ? null : token.symbol.trim() || null;
-  return { network: token.network, mint: identity.address, decimals: token.decimals, symbol };
+const tokenOf = (token: MarketToken): MarketToken => { const canonical = canonicalMarketToken(token); if (!canonical) throw new Error('AUTOMATION_TOKEN_INVALID'); return canonical; };
+type StoredCondition = PriceCondition & { readonly checkEveryMinutes: number };
+/**
+ * An action must trade the asset a condition observes: an ETH condition cannot propose a SOL swap (it may propose native ETH or WETH, both ETH's price), and a
+ * token condition only a swap of that exact mint. A saved workflow is checked where it is bound (`service.ts`).
+ */
+const tradesObserved = (condition: PriceCondition, action: ActionRequest | null): boolean => action?.kind !== 'ROUTE'
+  || (action.asset === 'TOKEN' ? 'TOKEN' : observedOf(action.asset)) === condition.asset && (condition.asset !== 'TOKEN' || action.asset === 'TOKEN' && action.network === condition.token.network
+    && marketTokenKey(action.token) === marketTokenKey(condition.token) && action.token.decimals === condition.token.decimals);
+/**
+ * The condition an expression already is, when it is one price comparison the single condition states exactly: strictly below or above a price, or a fall or a rise
+ * of at least a percentage from a reference. Null for everything else (including `at or below`, a stablecoin, or a percentage with more than two decimals).
+ */
+export function conditionOfExpression(expression: Expression): StoredCondition | null {
+  const p = expression.root, { checkEveryMinutes } = expression;
+  if (p.op !== 'IS' || (p.metric !== 'PRICE' && p.metric !== 'PRICE_CHANGE')) return null;
+  const subject = p.subject.asset === 'TOKEN' ? { asset: 'TOKEN' as const, token: p.subject.token } : isObservedAsset(p.subject.asset) ? { asset: p.subject.asset } : null;
+  if (!subject) return null;
+  const fall = p.value.startsWith('-'), condition: StoredCondition | null = p.metric === 'PRICE'
+    ? p.comparison === 'LT' || p.comparison === 'GT' ? { type: p.comparison === 'LT' ? 'PRICE_BELOW' : 'PRICE_ABOVE', ...subject, threshold: p.value, checkEveryMinutes } : null
+    : p.comparison === (fall ? 'LTE' : 'GTE') ? { type: fall ? 'PERCENT_DROP' : 'PERCENT_RISE', ...subject, reference: p.reference, percent: p.value.replace('-', ''), checkEveryMinutes } : null;
+  // What the condition itself refuses (a third decimal in the percentage, more than +1000%) stays an expression.
+  try { return condition && conditionThreshold(condition) > 0n ? condition : null; } catch { return null; }
 }
 
 /** The validated, normalized input, or a closed code (`AUTOMATION_INPUT_INVALID` for the schema, a specific code otherwise). */
@@ -154,16 +185,22 @@ export function validateAutomationInput(input: unknown, now: number): { readonly
         definition: { schedule, condition: null, watch: null, ...token ? { token } : {}, limits } } };
     }
     if (!validTimeZone(input.timezone)) return { ok: false, code: 'AUTOMATION_SCHEDULE_INVALID' };
-    const condition = (input.condition.asset === 'TOKEN' ? { ...input.condition, token: tokenOf(input.condition.token) } : { ...input.condition }) as PriceCondition & { checkEveryMinutes: number };
+    const value = { kind: input.kind, name, timezone: input.timezone, action, expiresAt } as const;
+    if (input.expression) {
+      const read = readExpression(input.expression);
+      if (!read.ok) return read;
+      const { expression } = read, single = conditionOfExpression(expression);
+      // Asked of new input only: a stored rule is never made unreadable by it.
+      if (!windowsReachable(expression, input.timezone, now)) return { ok: false, code: 'CONDITION_WINDOW_NEVER_CHECKED' };
+      if (single && tradesObserved(single, action)) return { ok: true, value: { ...value, expression, definition: { schedule: null, condition: single, watch: null, limits } } };
+      if (action?.kind === 'ROUTE' && action.asset === 'TOKEN' && action.network !== action.token.network) return { ok: false, code: 'AUTOMATION_ROUTE_NETWORK_UNSUPPORTED' };
+      return { ok: true, value: { ...value, expression, definition: { schedule: null, condition: null, expression, watch: null,
+        ...action?.kind === 'ROUTE' && action.asset === 'TOKEN' ? { token: action.token } : {}, limits } } };
+    }
+    const condition = (input.condition.asset === 'TOKEN' ? { ...input.condition, token: tokenOf(input.condition.token) } : { ...input.condition }) as StoredCondition;
     conditionThreshold(condition);
-    // An action must trade the observed asset: an ETH condition cannot propose a SOL swap (it may propose native ETH or WETH, both ETH's price), and a
-    // token condition only a swap of that exact mint.
-    if (input.action?.kind === 'ROUTE' && ((input.action.asset === 'TOKEN' ? 'TOKEN' : observedOf(input.action.asset)) !== condition.asset
-      || (condition.asset === 'TOKEN' && input.action.asset === 'TOKEN' && (input.action.network !== condition.token.network
-        || marketTokenKey(input.action.token) !== marketTokenKey(condition.token) || input.action.token.decimals !== condition.token.decimals))))
-      return { ok: false, code: 'AUTOMATION_ACTION_ASSET_MISMATCH' };
-    return { ok: true, value: { kind: input.kind, name, timezone: input.timezone, action, expiresAt,
-      definition: { schedule: null, condition, watch: null, limits } } };
+    if (!tradesObserved(condition, input.action)) return { ok: false, code: 'AUTOMATION_ACTION_ASSET_MISMATCH' };
+    return { ok: true, value: { ...value, definition: { schedule: null, condition, watch: null, limits } } };
   } catch (cause) {
     return { ok: false, code: cause instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(cause.message) ? cause.message : 'AUTOMATION_INPUT_INVALID' };
   }

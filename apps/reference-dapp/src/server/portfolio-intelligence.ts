@@ -9,19 +9,23 @@
  *   else its most liquid pool's (every plan), as Token Intelligence (CG-003) reads them.
  * - `wallet_pnl`: CoinGecko's realized and unrealized PnL of the wallet (Analyst plan and above), kept only when it is about this wallet.
  *
+ * One valuation policy for every surface (BUILD-FLOFI-DEFI-INTELLIGENCE-001; the Dashboard, MCP, Telegram, the portfolio snapshot and this analysis): the
+ * verified Chainlink feed first, CoinGecko by exact address where no feed served it, never by symbol, and never a price that is stale. A refused market
+ * budget leaves the balances and says why they have no value; it never drops them.
+ *
  * Read-only: nothing is signed, sent or stored. The analysis says what it could not read or value, and nothing is estimated in place of it.
  */
 import { SOLANA_MAINNET_CHAIN, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
-import type { OhlcvSeries } from '../domain/onchain-activity';
-import { knownPriceDecimals } from '../domain/price-assets';
-import { networkIdentity } from '../domain/network-registry';
-import { onchainTokenIdentity } from '../domain/onchain-market';
-import { readMarketAsset } from './market-asset';
+import type { OhlcvSeries } from '../domain/onchain-activity.ts';
+import { knownPriceDecimals } from '../domain/price-assets.ts';
+import { networkIdentity } from '../domain/network-registry.ts';
+import { onchainNetwork, onchainTokenIdentity } from '../domain/onchain-market.ts';
+import { readMarketAsset } from './market-asset.ts';
 import { centsText, decimalText, perMilleShares, PORTFOLIO_HISTORY_ASSETS, PORTFOLIO_MAX_DAYS, priceEffectCents, signedCents, valueCents, type PortfolioAnalysis,
-  validPortfolioScope, type PortfolioScope, type PortfolioAsset, type PortfolioPeriodMove, type PortfolioPnl, type PortfolioUnvaluedReason, type PortfolioValueSource } from '../domain/portfolio-intelligence';
-import { sumUsd, type PortfolioHolding, type WalletPortfolio } from '../domain/wallet-portfolio';
-import { coinGeckoOnchain, ONCHAIN_CACHE_POLICIES, TOKEN_PRICE_BATCH, type CoinGeckoOnchainProvider, type OnchainRead } from './coingecko-onchain';
-import { readWalletPortfolio } from './wallet-portfolio';
+  validPortfolioScope, type PortfolioScope, type PortfolioAsset, type PortfolioPeriodMove, type PortfolioPnl, type PortfolioUnvaluedReason, type PortfolioValueSource } from '../domain/portfolio-intelligence.ts';
+import { sumUsd, type PortfolioHolding, type WalletPortfolio } from '../domain/wallet-portfolio.ts';
+import { coinGeckoOnchain, ONCHAIN_CACHE_POLICIES, TOKEN_PRICE_BATCH, type CoinGeckoOnchainProvider, type OnchainRead } from './coingecko-onchain.ts';
+import { readWalletPortfolio } from './wallet-portfolio.ts';
 
 const CHAIN = SOLANA_MAINNET_CHAIN, WSOL = SOLANA_MAINNET_TOKENS.SOL.mint, DAY_MS = 86_400_000;
 /** A start price is the daily close nearest before the period's start, at most this much earlier (a token can skip days without swaps). */
@@ -43,52 +47,93 @@ export type PortfolioAnalysisOutcome =
 
 const reasonOf = (read: Exclude<OnchainRead<unknown>, { kind: 'OK' }>): string => read.kind === 'NOT_FOUND' ? 'NOT_FOUND' : read.reason;
 
+/** CoinGecko's reference price of one exact asset. `freshAt`: when it was true, or null when it is too old to value a balance with. */
+export type ReferenceQuote = { readonly priceUsd: string; readonly change24h: number | null; readonly freshAt: string | null;
+  /** The token's reserves over all its pools, in USD, as CoinGecko states them (null: not stated, or the native coin). */ readonly reserveUsd: number | null };
+type Held = { readonly quote: ReferenceQuote | null; readonly retrievedAt: string; readonly until: number };
+type Market = { readonly found: Map<string, ReferenceQuote>; readonly failed: Map<string, string>; retrievedAt: string | null; stale: boolean; unavailable: string | null };
+/**
+ * Quotes read in the last minute, per provider: the Dashboard, the snapshot and a channel asking about the same wallet use the same price and spend the
+ * market budget once. Only a fresh answer is held (a price, or "CoinGecko states none"); a failure never is.
+ */
+const QUOTE_HOLD_MS = 60_000, QUOTE_ENTRIES = 4_000;
+const quoteBooks = new WeakMap<object, Map<string, Held>>();
+
 export function createPortfolioIntelligence({ wallet = input => readWalletPortfolio(input), native = readMarketAsset, provider = coinGeckoOnchain, now = Date.now }:
   { wallet?: WalletReader; native?: typeof readMarketAsset; provider?: Provider; now?: () => number } = {}) {
-  /** Reference prices of these mints, read in batches; a batch that fails leaves its mints unpriced with the reason. */
-  async function prices(chain: string, mints: readonly string[], nativeOnce?: () => ReturnType<typeof native>) {
-    const contracts = mints.filter(mint => mint !== 'native');
+  const book = quoteBooks.get(provider) ?? new Map<string, Held>();
+  quoteBooks.set(provider, book);
+  // Ether is every EVM network's native coin: one quote serves them all.
+  const bookKey = (chain: string, mint: string) => mint === 'native' ? 'native' : `${chain}|${mint}`;
+  const heldQuote = (chain: string, mint: string) => { const held = book.get(bookKey(chain, mint)); return held && now() < held.until ? held : null; };
+  function hold(chain: string, mint: string, quote: ReferenceQuote | null, retrievedAt: string, maxAgeMs: number) {
+    const key = bookKey(chain, mint);
+    book.delete(key);
+    book.set(key, { quote, retrievedAt, until: Math.min(now() + QUOTE_HOLD_MS, Date.parse(retrievedAt) + maxAgeMs) });
+    while (book.size > QUOTE_ENTRIES) book.delete(book.keys().next().value!);
+  }
+
+  /** Reference prices of these mints: those held, then the rest in batches; a batch that fails leaves its mints unpriced with the reason. */
+  async function prices(chain: string, mints: readonly string[], refused: boolean, nativeOnce?: () => ReturnType<typeof native>): Promise<Market> {
+    const market: Market = { found: new Map(), failed: new Map(), retrievedAt: null, stale: false, unavailable: null };
+    const dated = (at: string) => { if (market.retrievedAt === null || at < market.retrievedAt) market.retrievedAt = at; };
+    const missing = mints.filter(mint => {
+      const held = heldQuote(chain, mint);
+      if (!held) return true;
+      if (held.quote) { market.found.set(mint, held.quote); dated(held.retrievedAt); }
+      return false;
+    });
+    if (refused) {
+      for (const mint of missing) market.failed.set(mint, 'MARKET_REQUEST_LIMITED');
+      if (missing.length) market.unavailable = 'MARKET_REQUEST_LIMITED';
+      return market;
+    }
+    const contracts = missing.filter(mint => mint !== 'native');
     const batches = Array.from({ length: Math.ceil(contracts.length / TOKEN_PRICE_BATCH) }, (_, i) => contracts.slice(i * TOKEN_PRICE_BATCH, (i + 1) * TOKEN_PRICE_BATCH));
     const reads = await Promise.allSettled(batches.map(addresses => provider.tokenPrices({ chain, addresses })));
-    const found = new Map<string, { priceUsd: string; change24h: number | null; freshAt: string | null }>(), failed = new Map<string, string>();
-    let retrievedAt: string | null = null, stale = false, unavailable: string | null = null;
     reads.forEach((result, i) => {
       const read = result.status === 'fulfilled' ? result.value : { kind: 'UNAVAILABLE', reason: 'INVALID_RESPONSE', status: null, retryAfterMs: null, source: null } as const;
       if (read.kind === 'OK') {
-        const age = now() - Date.parse(read.retrievedAt);
-        const freshAt = !read.stale && age >= 0 && age <= ONCHAIN_CACHE_POLICIES.token_price.maxStaleMs ? read.retrievedAt : null;
-        for (const price of read.data.prices) found.set(price.address, { ...price, freshAt });
-        retrievedAt = retrievedAt === null || read.retrievedAt < retrievedAt ? read.retrievedAt : retrievedAt;
-        stale ||= read.stale;
+        const age = now() - Date.parse(read.retrievedAt), maxAge = ONCHAIN_CACHE_POLICIES.token_price.maxStaleMs;
+        const freshAt = !read.stale && age >= 0 && age <= maxAge ? read.retrievedAt : null;
+        for (const { address, priceUsd, change24h, totalReserveUsd } of read.data.prices) market.found.set(address, { priceUsd, change24h, freshAt, reserveUsd: totalReserveUsd });
+        if (freshAt) for (const mint of batches[i]!) hold(chain, mint, market.found.get(mint) ?? null, freshAt, maxAge);
+        dated(read.retrievedAt);
+        market.stale ||= read.stale || !freshAt;
       } else if (read.kind !== 'NOT_FOUND') {
-        unavailable ??= reasonOf(read);
-        for (const mint of batches[i]!) failed.set(mint, reasonOf(read));
+        market.unavailable ??= reasonOf(read);
+        for (const mint of batches[i]!) market.failed.set(mint, reasonOf(read));
       }
     });
     // Ethereum's native coin has no ERC-20 address. Never query (or attribute PnL to) WETH in its place. Ether is every EVM market network's
     // native coin: one read per analysis serves them all. Its CoinGecko update time counts in the prices' age; an old or failed read says so.
-    if (mints.includes('native')) {
+    if (missing.includes('native')) {
       const coin = await (nativeOnce ?? (() => native({ chain, asset: 'native', decimals: 18 })))();
       const priceUsd = coin?.kind === 'FOUND' && coin.asset.usd !== null ? decimalText(coin.asset.usd) : null;
       if (coin?.kind === 'FOUND' && priceUsd) {
-        const at = coin.asset.updatedAt ?? null;
-        const oldest = retrievedAt as string | null; // assigned in the batch callbacks above
-        if (at && (oldest === null || at < oldest)) retrievedAt = at;
-        const age = at ? now() - Date.parse(at) : NaN;
-        const freshAt = age >= 0 && age <= NATIVE_PRICE_MAX_AGE_MS ? at : null;
-        found.set('native', { priceUsd, change24h: coin.asset.change24h, freshAt });
-        if (!freshAt) stale = true;
+        const at = coin.asset.updatedAt ?? null, age = at ? now() - Date.parse(at) : NaN;
+        if (at) dated(at);
+        const freshAt = age >= 0 && age <= NATIVE_PRICE_MAX_AGE_MS ? at : null, quote = { priceUsd, change24h: coin.asset.change24h, freshAt, reserveUsd: null };
+        market.found.set('native', quote);
+        if (freshAt) hold(chain, 'native', quote, freshAt, NATIVE_PRICE_MAX_AGE_MS); else market.stale = true;
       } else {
-        failed.set('native', coin?.kind ?? 'NOT_CONFIGURED');
-        unavailable ??= coin?.kind ?? 'NOT_CONFIGURED';
+        market.failed.set('native', coin?.kind ?? 'NOT_CONFIGURED');
+        market.unavailable ??= coin?.kind ?? 'NOT_CONFIGURED';
       }
     }
-    return { found, failed, retrievedAt, stale, unavailable };
+    return market;
   }
 
   const priceMint = (holding: PortfolioHolding) => holding.address ?? (holding.chain === CHAIN ? WSOL : 'native');
   // A stock token price describes one on-chain token, while the Dashboard shows the multiplier-adjusted share count.
   const priceable = (holding: PortfolioHolding) => holding.displayUnits !== null && (holding.displayBasis === 'RAW' || holding.displayBasis === 'STOCK_MULTIPLIER');
+
+  /** Why a quote may not value a balance now (null: it may): one rule for every surface, so a stale price never gives two of them different totals. */
+  const quoteProblem = (market: Market, mint: string): { readonly unvalued: PortfolioUnvaluedReason; readonly code: string | null } | null => {
+    const quote = market.found.get(mint);
+    if (quote) return quote.freshAt ? null : { unvalued: 'PRICES_UNAVAILABLE', code: 'PRICE_STALE' };
+    return market.failed.has(mint) ? { unvalued: 'PRICES_UNAVAILABLE', code: market.failed.get(mint)! } : { unvalued: 'NO_PRICE', code: null };
+  };
 
   function validIdentity(h: PortfolioHolding) {
     if (h.native) return h.address === null && h.decimals === (h.chain === CHAIN ? 9 : 18);
@@ -97,17 +142,22 @@ export function createPortfolioIntelligence({ wallet = input => readWalletPortfo
     return decimals === undefined || decimals === h.decimals;
   }
 
-  // Both surfaces charge the existing market budget before requesting any reference prices. Only analysis reads PnL.
-  async function marketsFor(holdings: readonly PortfolioHolding[], chains: readonly string[], admit: PortfolioAnalysisOptions['admit'], pnl: boolean) {
-    const groups = chains.map(chain => ({ chain, mints: [...new Set(holdings.filter(h => h.chain === chain && priceable(h)).map(priceMint))] }));
-    const ether = groups.find(group => group.mints.includes('native'));
-    const cost = groups.reduce((n, { mints }) => n + Math.ceil(mints.filter(m => m !== 'native').length / TOKEN_PRICE_BATCH)
+  /**
+   * Every surface charges the caller's market budget before requesting any reference price; what was read in the last minute costs nothing. Refused:
+   * nothing is requested and the assets without a held quote say so. Only analysis reads PnL (`pnl`), which alone names a wallet.
+   */
+  async function marketsFor(groups: readonly { readonly chain: string; readonly mints: readonly string[] }[], admit: PortfolioAnalysisOptions['admit'], pnl: boolean) {
+    const missing = groups.map(({ chain, mints }) => ({ chain, mints: mints.filter(mint => !heldQuote(chain, mint)) }));
+    const ether = missing.find(group => group.mints.includes('native'));
+    const cost = missing.reduce((n, { mints }) => n + Math.ceil(mints.filter(m => m !== 'native').length / TOKEN_PRICE_BATCH)
       + Number(pnl), ether ? 2 : 0);
-    if (admit && !await admit(cost)) return null;
-    const nativeRead = ether ? native({ chain: ether.chain, asset: 'native', decimals: 18 }).catch(() => null) : null;
-    return new Map(await Promise.all(groups.map(async ({ chain, mints }) =>
-      [chain, await prices(chain, mints, nativeRead ? () => nativeRead : undefined)] as const)));
+    const refused = !!admit && cost > 0 && !await admit(cost);
+    const nativeRead = ether && !refused ? native({ chain: ether.chain, asset: 'native', decimals: 18 }).catch(() => null) : null;
+    return { refused, markets: new Map(await Promise.all(groups.map(async ({ chain, mints }) =>
+      [chain, await prices(chain, mints, refused, nativeRead ? () => nativeRead : undefined)] as const))) };
   }
+  const mintsOf = (holdings: readonly PortfolioHolding[], chains: readonly string[]) =>
+    chains.map(chain => ({ chain, mints: [...new Set(holdings.filter(h => h.chain === chain && priceable(h)).map(priceMint))] }));
 
   /** The price at the period's start: the daily close nearest before it, from the token's own chart, else its most liquid pool's. */
   async function startPrice(chain: string, mint: string, days: number): Promise<Pick<PortfolioPeriodMove, 'startPriceUsd' | 'startAt' | 'source' | 'pool' | 'unavailable'>> {
@@ -133,24 +183,47 @@ export function createPortfolioIntelligence({ wallet = input => readWalletPortfo
   }
 
   return {
-    /** Dashboard only. Keep verified feeds and the original wallet snapshot. No PnL or wallet addresses go to the price provider. */
-    async valueMissing(read: WalletPortfolio, admit: (cost: number) => Promise<boolean>): Promise<WalletPortfolio> {
+    /**
+     * Reference prices of exact assets for the portfolio snapshot (`portfolio-service.ts`), by the same quotes, budget and freshness rule as the other
+     * surfaces. `address` null: the network's native coin. Contracts and mints only: no wallet address is an input here.
+     */
+    async references(assets: readonly { readonly chain: string; readonly address: string | null }[], admit?: PortfolioAnalysisOptions['admit']) {
+      const mintOf = ({ chain, address }: { readonly chain: string; readonly address: string | null }) => address ?? (chain === CHAIN ? WSOL : 'native');
+      // The browser tests' loopback CoinGecko is test data: it never values a balance here (as on the Dashboard).
+      const usable = provider.mocked?.() ? [] : assets.filter(({ chain, address }) => onchainNetwork(chain) && (address === null || onchainTokenIdentity(chain, address)?.address === address));
+      const chains = [...new Set(usable.map(asset => asset.chain))];
+      const { markets } = await marketsFor(chains.map(chain => ({ chain, mints: [...new Set(usable.filter(asset => asset.chain === chain).map(mintOf))] })), admit, false);
+      return (asset: { readonly chain: string; readonly address: string | null }): { readonly quote: ReferenceQuote } | { readonly unvalued: PortfolioUnvaluedReason } => {
+        const market = markets.get(asset.chain), mint = mintOf(asset);
+        if (!market) return { unvalued: 'NO_PRICE' };
+        const problem = quoteProblem(market, mint);
+        return problem ? { unvalued: problem.unvalued } : { quote: market.found.get(mint)! };
+      };
+    },
+
+    /**
+     * The canonical value of a wallet's balances (the Dashboard, MCP and Telegram, through `portfolio-service.ts`): the verified feeds and the original
+     * snapshot are kept, and only a holding no feed priced takes CoinGecko's. No PnL and no wallet address goes to the price provider.
+     * `unanswered` is called when a price was refused by the budget, failed or came stale: the result is then this caller's, not the last word on the read
+     * (another caller, or a later one, may get that price). An asset CoinGecko states no price for is an answer.
+     */
+    async valueMissing(read: WalletPortfolio, admit: (cost: number) => Promise<boolean>, unanswered?: () => void): Promise<WalletPortfolio> {
       if (read.mocked || provider.mocked?.()) return read;
       const missing = read.holdings.filter(h => h.valueUsd === null && h.provenance === 'PUBLIC_MAINNET' && priceable(h)
         && !h.unavailableCode && networkIdentity(h.chain)?.key === h.networkId
         && read.networks.some(n => n.id === h.networkId && n.chain === h.chain && n.status === 'READ' && n.provenance === 'PUBLIC_MAINNET')
         && validIdentity(h));
       if (!missing.length) return read;
-      const markets = await marketsFor(missing, [...new Set(missing.map(h => h.chain))], admit, false);
-      if (!markets) return read;
+      const { markets } = await marketsFor(mintsOf(missing, [...new Set(missing.map(h => h.chain))]), admit, false);
       const eligible = new Set(missing);
       const holdings = read.holdings.map((holding): PortfolioHolding => {
         if (!eligible.has(holding)) return holding;
-        const quote = markets.get(holding.chain)?.found.get(priceMint(holding));
-        if (!quote?.freshAt) return holding;
+        const market = markets.get(holding.chain)!, problem = quoteProblem(market, priceMint(holding)), quote = problem ? null : market.found.get(priceMint(holding))!;
+        if (problem?.unvalued === 'PRICES_UNAVAILABLE') unanswered?.();
+        if (!quote) return holding;
         const cents = valueCents(holding.units, holding.decimals, quote.priceUsd);
         return cents === null ? holding : { ...holding, valueUsd: centsText(cents),
-          price: { usd: quote.priceUsd, source: 'COINGECKO', observedAt: quote.freshAt } };
+          price: { usd: quote.priceUsd, source: 'COINGECKO', observedAt: quote.freshAt! } };
       });
       if (!holdings.some(h => h.price?.source === 'COINGECKO')) return read;
       return { ...read, holdings, pricedTotalUsd: sumUsd(holdings.map(h => h.valueUsd)),
@@ -190,9 +263,8 @@ export function createPortfolioIntelligence({ wallet = input => readWalletPortfo
       }
 
       // A metered caller is charged the CoinGecko requests this analysis can make before any of them: price batches, the native coin and
-      // wallet PnL per network. A refusal reads nothing upstream.
-      const markets = await marketsFor(holdings, readable.map(n => n.chain), admit, true);
-      if (!markets) return { kind: 'UNAVAILABLE', code: 'MARKET_REQUEST_LIMITED' };
+      // wallet PnL per network. A refusal reads nothing upstream and keeps the balances, with the verified feeds' values and the reason for the rest.
+      const { markets, refused } = await marketsFor(mintsOf(holdings, readable.map(n => n.chain)), admit, true);
 
       const drafts = holdings.map((holding, order) => {
         const market = markets.get(holding.chain)!;
@@ -200,14 +272,15 @@ export function createPortfolioIntelligence({ wallet = input => readWalletPortfo
         const key = holding.chain + '|' + mint;
         let priceUsd: string | null = null, cents: bigint | null = null, valueSource: PortfolioValueSource | null = null;
         let unvalued: PortfolioUnvaluedReason | null = null, unvaluedCode: string | null = null;
+        const problem = quoteProblem(market, mint);
         if (holding.displayUnits === null) { unvalued = 'BALANCE_UNAVAILABLE'; unvaluedCode = holding.unavailableCode; }
         else if (!priceable(holding)) unvalued = 'DISPLAY_BASIS_UNSUPPORTED';
-        else if (quote && (cents = valueCents(holding.units, holding.decimals, quote.priceUsd)) !== null) { priceUsd = quote.priceUsd; valueSource = mint === 'native' ? 'COINGECKO_NATIVE' : 'COINGECKO'; }
-        // The deployment's verified feed prices the shown balance: never a stock token's multiplier-adjusted share count (a token price basis).
-        else if (holding.price && holding.valueUsd && holding.displayBasis === 'RAW') { priceUsd = holding.price.usd; cents = valueCents(holding.displayUnits, holding.decimals, holding.price.usd); valueSource = holding.price.source; }
-        else if (market.failed.has(mint)) { unvalued = 'PRICES_UNAVAILABLE'; unvaluedCode = market.failed.get(mint)!; }
-        else unvalued = 'NO_PRICE';
-        if (cents === null && !unvalued) { unvalued = 'NO_PRICE'; priceUsd = null; valueSource = null; }
+        // The value the wallet read already carries is the policy's own (a verified feed, or CoinGecko where the caller's read was valued before).
+        else if (holding.price && holding.valueUsd && (cents = signedCents(holding.valueUsd)) !== null) {
+          priceUsd = holding.price.usd; valueSource = holding.price.source === 'COINGECKO' && mint === 'native' ? 'COINGECKO_NATIVE' : holding.price.source;
+        } else if (quote && !problem && (cents = valueCents(holding.units, holding.decimals, quote.priceUsd)) !== null) {
+          priceUsd = quote.priceUsd; valueSource = mint === 'native' ? 'COINGECKO_NATIVE' : 'COINGECKO';
+        } else { unvalued = problem?.unvalued ?? 'NO_PRICE'; unvaluedCode = problem?.code ?? null; }
         return { holding, order, mint, key, quote, priceUsd, cents, valueSource, unvalued, unvaluedCode };
       });
       // Largest value first; unvalued holdings after, in the wallet read's order.
@@ -216,10 +289,11 @@ export function createPortfolioIntelligence({ wallet = input => readWalletPortfo
       const valued = drafts.filter(draft => draft.cents !== null), shares = perMilleShares(valued.map(draft => draft.cents!));
       const share = new Map(valued.map((draft, i) => [draft, shares[i]!] as const));
 
-      // The period's moves: 1 day from CoinGecko's 24h change; longer from daily charts of the largest holdings CoinGecko priced.
+      // The period's moves: 1 day from CoinGecko's 24h change; longer from daily charts of the largest holdings CoinGecko knows. A move compares two
+      // CoinGecko prices of the asset, whichever source its value comes from.
       const starts = new Map<string, Awaited<ReturnType<typeof startPrice>>>();
       if (days > 1) {
-        const largest = new Map(valued.filter(d => d.valueSource === 'COINGECKO').map(d => [d.key, d]));
+        const largest = new Map(valued.filter(d => d.quote && d.mint !== 'native').map(d => [d.key, d]));
         const selected = [...largest.values()].slice(0, PORTFOLIO_HISTORY_ASSETS);
         // At most three requests each (the token's chart, else its pools and its top pool's chart); refused: the moves say so, nothing is read.
         if (admit && selected.length && !await admit(selected.length * 3))
@@ -231,7 +305,7 @@ export function createPortfolioIntelligence({ wallet = input => readWalletPortfo
       const periodOf = (draft: (typeof drafts)[number]): PortfolioPeriodMove | null => {
         if (draft.cents === null) return null;
         const blank = { days, startPriceUsd: null, startAt: null, changePercentage: null, estimatedChangeUsd: null, source: null, pool: null };
-        if (!draft.quote || (draft.valueSource !== 'COINGECKO' && draft.valueSource !== 'COINGECKO_NATIVE')) return { ...blank, unavailable: 'NO_REFERENCE_PRICE' };
+        if (!draft.quote) return { ...blank, unavailable: refused ? 'MARKET_REQUEST_LIMITED' : 'NO_REFERENCE_PRICE' };
         let start: Pick<PortfolioPeriodMove, 'startPriceUsd' | 'startAt' | 'source' | 'pool' | 'unavailable'>;
         if (draft.mint === 'native' && days > 1) return { ...blank, unavailable: 'NATIVE_HISTORY_UNAVAILABLE' };
         if (days === 1) {
@@ -247,14 +321,14 @@ export function createPortfolioIntelligence({ wallet = input => readWalletPortfo
       };
 
       // CoinGecko's PnL, for this wallet only; each held mint gets its own statistics once (native SOL and wrapped SOL share one mint).
-      const pnlReads = new Map(await Promise.all(readable.map(async ({ chain }) =>
+      const pnlReads = new Map(refused ? [] : await Promise.all(readable.map(async ({ chain }) =>
         [chain, await provider.walletPnl({ chain, address: chain === CHAIN ? solana! : evm! })] as const)));
       const attributed = new Set<string>();
       let position = 0;
       const assets: PortfolioAsset[] = drafts.map(draft => {
         const { holding } = draft, wrapped = !holding.native && holding.address === WSOL;
-        const response = pnlReads.get(holding.chain)!;
-        const stats = attributed.has(draft.key) || response.kind !== 'OK' ? undefined
+        const response = pnlReads.get(holding.chain);
+        const stats = attributed.has(draft.key) || response?.kind !== 'OK' ? undefined
           : response.data.tokens.find(t => t.address === draft.mint && (t.decimals === null || t.decimals === holding.decimals));
         if (stats) attributed.add(draft.key);
         return { chain: holding.chain, ...holding.displayBasis === 'STOCK_MULTIPLIER' ? { tokenUnits: holding.units } : {},
@@ -269,7 +343,7 @@ export function createPortfolioIntelligence({ wallet = input => readWalletPortfo
         const pnl: PortfolioPnl = pnlRead?.kind === 'OK'
           ? { status: 'OK', realizedUsd: pnlRead.data.realizedPnlUsd, unrealizedUsd: pnlRead.data.unrealizedPnlUsd, tokensTraded: pnlRead.data.tokensTraded,
             heldMatched: assets.filter(a => a.chain === network.chain && a.pnl).length, morePages: pnlRead.data.morePages, retrievedAt: pnlRead.retrievedAt, stale: pnlRead.stale }
-          : { status: 'UNAVAILABLE', reason: pnlRead ? reasonOf(pnlRead) : network.status };
+          : { status: 'UNAVAILABLE', reason: pnlRead ? reasonOf(pnlRead) : refused && network.status === 'READ' ? 'MARKET_REQUEST_LIMITED' : network.status };
         return { ...network, pnl };
       });
       const first = reports[0]!, single = reports.length === 1;

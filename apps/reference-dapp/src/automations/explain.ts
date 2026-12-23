@@ -10,6 +10,7 @@
  *   labels               OUTCOME_LABEL, ERROR_TEXT, STATE_LABEL, KIND_LABEL, OCCURRENCE_LABEL, WEEKDAYS (moved from the workspace unchanged)
  *   ruleSummary          one line: kind, name, action, schedule or condition, state and execution mode
  *   explainRuleStatus    why a rule ran, did not run, or when it is evaluated next — only from recorded facts; a missing fact is named, never guessed
+ *   explainRuleStatusForModel   the same for a text a model may read: a condition on the owner's wallet tells its state, never what its checks found
  *   AUTOMATION_FAQ       short answers that state what the code does (EN/PT), `automationFaq` and the keyword matcher `matchAutomationFaq`
  *   parseScheduleChange  a deterministic EN/PT reading of a schedule change ("muda para sexta", "change it to Friday 9:30"); it fails closed —
  *                        a word it did not read and that is no filler, a symbol or emoji, or a reading out of place ("in 2h", "from 9am",
@@ -17,7 +18,9 @@
  */
 import { translate } from '../i18n/translate.ts';
 import type { Language } from '../i18n/language.ts';
-import type { HistoryEntryView, ObservationView, OccurrenceView, RuleView, SchedulePatchView } from './views.ts';
+import { comparesWallet, expressionText, nodesOf, publicReport, readingText, subjectText, WALLET_NOT_READ, type Expression, type Predicate } from './expression.ts';
+import { tokenLabel } from './trigger.ts';
+import type { ConditionReportView, HistoryEntryView, ObservationView, OccurrenceView, RuleView, SchedulePatchView } from './views.ts';
 
 export type { Language } from '../i18n/language.ts';
 type Kind = RuleView['kind'];
@@ -28,6 +31,8 @@ export const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday',
 export const STATE_LABEL: Readonly<Record<string, string>> = { ACTIVE: 'Active', PAUSED: 'Paused', EXPIRED: 'Expired', ARCHIVED: 'Archived' };
 // P0 approved UX (board 12): plain names for the three routines.
 export const KIND_LABEL: Readonly<Record<Kind, string>> = { SCHEDULED_DCA: 'Recurring buy', PRICE_TRIGGER: 'Price trigger', DAILY_WATCH: 'Daily watch' };
+/** The name of a rule's kind: a price trigger that carries a condition expression is not only about a price. */
+export const ruleKindLabel = (rule: Pick<RuleView, 'kind' | 'expression'>): string => rule.expression !== undefined ? 'Condition trigger' : KIND_LABEL[rule.kind];
 export const OCCURRENCE_LABEL: Readonly<Record<string, string>> = { PENDING_OWNER: 'Awaiting you', APPROVAL_CREATED: 'Opened for review', COMPLETED: 'Loaded into your workflow',
   DISMISSED: 'Dismissed', EXPIRED: 'Expired' };
 export const OUTCOME_LABEL: Readonly<Record<string, string>> = {
@@ -43,6 +48,9 @@ export const OUTCOME_LABEL: Readonly<Record<string, string>> = {
   PRICE_NOT_STATED: 'No market price for this asset — ignored', PRICE_ASSET_UNSUPPORTED: 'No price source for this asset right now — FloFi will try again',
   OCCURRENCE_EXPIRED: 'Expired', AUTOMATION_REBOUND_WITHDRAWN: 'Withdrawn by a rebind',
   ASSET_CATALOG_UNAVAILABLE: 'Token swap catalog unavailable — FloFi will try again',
+  AUTOMATION_EDITED: 'Edited',
+  // BUILD-FLOFI-DEFI-INTELLIGENCE-001: an expression whose truth is not known changes nothing, whatever it was before.
+  CONDITION_UNKNOWN: 'A value could not be read. Nothing changed', CONDITION_UNSUPPORTED: 'This condition needs a newer version of FloFi. It is not checked',
   // Schedule change by replacement (the old rule's history and withdrawn proposals; the new rule's history).
   AUTOMATION_REPLACED: 'Replaced by a new automation with a changed schedule', AUTOMATION_REPLACEMENT: 'Created to replace an earlier automation (schedule changed)' };
 export const ERROR_TEXT: Readonly<Record<string, string>> = {
@@ -74,9 +82,36 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   AUTOMATION_CHAT_NOTIFICATIONS_UNAVAILABLE: 'Telegram notifications are not available on this deployment.',
   AUTOMATION_WALLET_NAMESPACE_MISMATCH: 'This network needs a wallet of another kind than the one you proved. Only your own wallet can approve its proposals.',
   ROUTE_WALLET_SESSION_REQUIRED: 'Verify the wallet this network uses to create this automation.',
+  // Condition expressions (`expression.ts`, `service.ts`).
+  CONDITION_NO_LONGER_MET: 'The condition is not met now, so FloFi prepared nothing. You can open this proposal again while it lasts, if the condition is met.',
+  CONDITION_UNKNOWN: 'FloFi could not read every value of the condition now, so it prepared nothing. Try again in a moment.',
+  CONDITION_UNSUPPORTED: 'This condition was saved by a newer version of FloFi and cannot be checked here.', CONDITION_VERSION_UNSUPPORTED: 'This condition was made for another version of FloFi.',
+  CONDITION_METRIC_UNAVAILABLE: 'FloFi cannot read one of these values here. Remove it from the condition.', CONDITION_METRIC_UNKNOWN: 'FloFi cannot check one of these values. Remove it from the condition.',
+  CONDITION_THRESHOLD_INVALID: 'Check the numbers of the condition. One is out of range, has too many decimals, or makes a comparison that is always or never true.',
+  CONDITION_SUBJECT_INVALID: 'Check what the condition compares. FloFi cannot identify one of the assets, markets or positions.',
+  CONDITION_TOO_COMPLEX: 'This condition is too long. Use at most 8 comparisons, in at most 4 levels.', CONDITION_WINDOW_INVALID: 'Check the days and times of the condition.',
+  CONDITION_WINDOW_NEVER_CHECKED: 'No check falls inside the times of this condition, so it would never be met. Check it more often, or choose a longer time.',
+  CONDITION_SUSTAINED_INVALID: 'A condition can be required to hold for at least one check interval and at most 7 days.',
+  CONDITION_WALLET_NETWORK_MISMATCH: 'This condition reads a network your connected wallet does not use. Connect the wallet of that network.',
+  AUTOMATION_PREVIEW_UNSUPPORTED: 'Only a condition can be read before it is saved.', ASSET_IDENTITY_MISMATCH: 'This asset is not the one in your wallet. Choose it again.',
+  HOLDING_IS_POSITION: 'This token stands for a lending position, not for a wallet balance. Compare the value of the position instead.',
+  YIELD_MARKET_NOT_FOUND: 'FloFi does not find this market. Choose another one.', YIELD_NOT_STATED: 'This market does not state the value you chose. Choose another one.',
+  YIELD_SOURCE_DISABLED: 'The source of this market is not enabled here. Choose another one.', YIELD_HISTORY_UNAVAILABLE: 'There is no history of this market here, so its change cannot be checked.',
   // Schedule change by replacement (`service.ts` replace).
   AUTOMATION_SCHEDULE_UNCHANGED: 'This automation already runs on that schedule.',
   AUTOMATION_REPLACE_UNSUPPORTED: 'FloFi cannot change the schedule of this automation. Create a new one instead.' };
+
+/** Why one comparison of a condition has no value now (`condition-observer.ts`), for the rule's own page. */
+const READING_TEXT: Readonly<Record<string, string>> = { PRICE_STALE: 'The price is too old', PRICE_NOT_STATED: 'There is no market price', YIELD_STALE: 'The market figures are too old', YIELD_NOT_STATED: 'The source does not state this value',
+  YIELD_MARKET_NOT_FOUND: 'The market was not found', YIELD_HISTORY_GAP: 'The market history has a gap', YIELD_HISTORY_UNAVAILABLE: 'There is no market history', PORTFOLIO_PARTIAL: 'Part of your wallet could not be read, so the total is not known',
+  PORTFOLIO_TOTAL_WITHHELD: 'Part of your wallet could not be read, so the total is not known', PORTFOLIO_WALLET_UNVERIFIED: 'Positions are read only for a verified wallet', PORTFOLIO_EMPTY: 'The wallet has no priced assets',
+  PORTFOLIO_NETWORK_NOT_ENABLED: 'This network is not read here', HOLDING_NOT_FOUND: 'The asset was not found in your wallet, and FloFi cannot confirm that the balance is zero', NO_PRICE: 'There is no market price',
+  LOW_LIQUIDITY: 'The market is too small for a reliable price', SUSPECTED_SPAM: 'This token looks like spam and has no price', POSITION_NOT_FOUND: 'This position was not found in your wallet',
+  POSITION_AMBIGUOUS: 'There is more than one of these positions. Choose one', POSITION_RISK_NOT_STATED: 'The protocol does not state this value for this position', POSITION_NO_DEBT: 'The position has no debt',
+  HOLDING_IS_POSITION: 'This token stands for a lending position. Compare the value of the position instead', [WALLET_NOT_READ]: 'Your wallet could not be read', POSITION_FEES_NOT_READ: 'The fees of this position were not read',
+  CONDITION_METRIC_UNAVAILABLE: 'FloFi cannot read this value here' };
+export const readingProblem = (code: string, language: Language): string => translate(language, READING_TEXT[code] ?? (code.startsWith('PRICE') ? 'The price could not be read' : code.startsWith('YIELD') ? 'The market could not be read'
+  : code.startsWith('PORTFOLIO') || code.startsWith('POSITION') || code.startsWith('BALANCE') ? 'Your wallet could not be read' : 'This value could not be read'));
 
 // ── Shared text pieces (the workspace renders the same keys) ─────────────────────────────────────────────────────────────────────────
 const say = (language: Language, en: string, pt: string) => language === 'PT' ? pt : en;
@@ -88,8 +123,7 @@ export const usd = (value: string) => {
   if (whole === '0' && lead >= 2 && lead < fraction.length) return `$0.${fraction.slice(0, lead + 6).replace(/0+$/, '')}`;
   return `$${whole!.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${fraction ? `.${fraction.slice(0, 2).padEnd(2, '0')}` : ''}`;
 };
-/** CG-008: a token by exact network and address, as a person reads it: its display symbol and its address, shortened (the full one is in the rule). */
-export const tokenLabel = (token: { readonly network?: string; readonly mint: string; readonly symbol: string | null }) => `${token.symbol ?? 'Token'} (${token.mint.slice(0, 4)}…${token.mint.slice(-4)})${token.network && token.network !== 'solana' ? ' · ' + token.network : ''}`;
+export { tokenLabel };
 type TradedToken = { readonly mint: string; readonly symbol: string | null };
 /**
  * One leg of a bound swap as a person reads it. A Solana token is bound as `mint@decimals`: its symbol when the rule knows it and its shortened mint, never
@@ -120,6 +154,24 @@ export const conditionText = (c: NonNullable<RuleView['condition']>, language: L
   : c.type === 'PRICE_ABOVE' ? translate(language, 'If {0} rises above {1}', subjectOf(c), usd(c.threshold!))
     : c.type === 'PERCENT_DROP' ? translate(language, 'If {0} falls {1}% from {2} (at or below {3})', subjectOf(c), c.percent!, usd(c.reference!), usd(c.effectiveThreshold))
       : translate(language, 'If {0} rises {1}% from {2} (at or above {3})', subjectOf(c), c.percent!, usd(c.reference!), usd(c.effectiveThreshold));
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+/** The whole condition of an expression rule, in the words of `expression.ts` ("If the ETH price is below $3,000 and …"); empty for any other rule. */
+export const expressionLine = (rule: Pick<RuleView, 'expression' | 'timezone'>, language: Language): string => rule.expression === undefined ? ''
+  : rule.expression === null ? translate(language, 'This condition needs a newer version of FloFi. It is not checked') : `${say(language, 'If', 'Se')} ${expressionText(rule.expression, language, rule.timezone)}`;
+/**
+ * What an evaluation read, one line per comparison ("The ETH price: $2,950.12"), without any figure of the owner's own wallet: these lines reach notifications, the
+ * chat and MCP. The rule's own page shows the private ones from its report. Evidence older than the last edit is not matched to today's comparisons.
+ */
+export function observedLines(expression: Expression, report: ConditionReportView, language: Language): readonly string[] {
+  if (report.earlier) return [];
+  const predicates = new Map(nodesOf(expression.root).filter((node): node is Predicate => node.op === 'IS').map(node => [node.id, node]));
+  return publicReport(report).leaves.flatMap(leaf => {
+    const predicate = predicates.get(leaf.id);
+    if (!predicate || predicate.metric !== leaf.metric) return [];
+    const value = leaf.value !== null ? readingText(predicate, leaf.value, language) : leaf.code ? readingProblem(leaf.code, language) : translate(language, 'read in your wallet, shown only in FloFi');
+    return [`${capital(subjectText(predicate, language))}: ${value}`];
+  });
+}
 export const actionText = (a: RuleView['action'], language: Language): string => a
   ? translate(language, 'Prepare {0} {1} → {2} on {3}', a.amount, actionAssets(a).input, actionAssets(a).output, translate(language, a.networkLabel)) : translate(language, 'Notify me only');
 
@@ -128,12 +180,13 @@ export function ruleSummary(rule: RuleView, language: Language): string {
   const what = rule.kind === 'DAILY_WATCH' ? `${[...rule.watch?.assets ?? [], ...(rule.watch?.tokens ?? []).map(tokenLabel)].join(' / ')} · ${translate(language, 'Notify me')}`
     : rule.executionMode === 'DELEGATED_WITH_LIMITS' && !rule.action ? translate(language, 'Multi-step workflow (see Automatic within limits)') : actionText(rule.action, language);
   const when = rule.schedule ? scheduleText(rule, language)
-    : rule.condition ? `${conditionText(rule.condition, language)} · ${translate(language, 'checked every {0} min', String(rule.condition.checkEveryMinutes))}` : '';
+    : rule.condition ? `${conditionText(rule.condition, language)} · ${translate(language, 'checked every {0} min', String(rule.condition.checkEveryMinutes))}`
+      : rule.expression ? `${expressionLine(rule, language)} · ${translate(language, 'checked every {0} min', String(rule.expression.checkEveryMinutes))}` : expressionLine(rule, language);
   // CG-008: a token's price is CoinGecko's reference price read at each check, never a stream.
   const market = rule.condition?.asset === 'TOKEN' || rule.watch?.tokens?.length ? translate(language, 'CoinGecko reference price, read at each check (not real-time)') : '';
   // Delegated execution is retired (EXECUTOR_FUNDED_GAS_RETIRED): an existing delegated rule is never presented as an available mode.
   const mode = !rule.action && rule.executionMode === 'CONFIRM_EACH_TIME' ? '' : translate(language, rule.executionMode === 'DELEGATED_WITH_LIMITS' ? 'Automatic within limits (retired on this deployment)' : 'Ask me before every execution');
-  return `${translate(language, KIND_LABEL[rule.kind])} “${rule.name}”: ${[what, when, market, labelOf(language, STATE_LABEL, rule.state), mode].filter(Boolean).join(' · ')}`;
+  return `${translate(language, ruleKindLabel(rule))} “${rule.name}”: ${[what, when, market, labelOf(language, STATE_LABEL, rule.state), mode].filter(Boolean).join(' · ')}`;
 }
 
 // ── Why it ran, did not run, or runs next ────────────────────────────────────────────────────────────────────────────────────────────
@@ -142,12 +195,12 @@ export type AutomationExplanation = { readonly lines: readonly string[]; readonl
 const PRICE_FAILURE = /^PRICE_(?:STALE|SOURCE_[A-Z_]+|FEED_MISMATCH|ASSET_UNSUPPORTED|NOT_STATED|BELOW_PRECISION|OBSERVATION_TIME_UNAVAILABLE)$/;
 /** Owner and lifecycle events in a rule's history: not evaluations. */
 const MANAGEMENT = new Set(['AUTOMATION_CREATED', 'AUTOMATION_PAUSED', 'AUTOMATION_RESUMED', 'AUTOMATION_ARCHIVED', 'AUTOMATION_EXPIRED', 'AUTOMATION_REBOUND',
-  'AUTOMATION_REPLACED', 'AUTOMATION_REPLACEMENT', 'APPROVAL_REQUESTED', 'APPROVAL_APPLIED', 'OWNER_DISMISSED', 'OWNER_PREPARED_BUY', 'OWNER_PREPARED_SELL']);
+  'AUTOMATION_REPLACED', 'AUTOMATION_REPLACEMENT', 'AUTOMATION_EDITED', 'APPROVAL_REQUESTED', 'APPROVAL_APPLIED', 'OWNER_DISMISSED', 'OWNER_PREPARED_BUY', 'OWNER_PREPARED_SELL']);
 /** Evaluations that produced something for the owner. */
 const PRODUCED = new Set(['TRIGGERED', 'WATCH_REPORTED']);
 /** Evaluations that explain a missing proposal. */
 const blocking = (outcome: string) => outcome === 'MISSED' || outcome === 'LIMIT_BLOCKED' || outcome === 'WORKFLOW_CHANGED' || outcome === 'STRATEGY_STALE'
-  || outcome === 'COOLDOWN' || outcome === 'ASSET_CATALOG_UNAVAILABLE' || PRICE_FAILURE.test(outcome);
+  || outcome === 'COOLDOWN' || outcome === 'ASSET_CATALOG_UNAVAILABLE' || outcome === 'CONDITION_UNKNOWN' || outcome === 'CONDITION_UNSUPPORTED' || PRICE_FAILURE.test(outcome);
 /** `limits.ts` occurrenceViolation codes, as a reason. */
 const LIMIT_REASON: Readonly<Record<string, readonly [string, string]>> = {
   LIMIT_AMOUNT_PER_EXECUTION: ['the amount is above your maximum per execution', 'o valor está acima do seu máximo por execução'],
@@ -159,9 +212,31 @@ const LIMIT_REASON: Readonly<Record<string, readonly [string, string]>> = {
 };
 const observedPrice = (o: ObservationView | null | undefined) => o && 'priceUsd' in o ? `${subjectOf(o)} ${usd(o.priceUsd)}` : null;
 
+type Condition = { readonly expression: Expression | null; readonly report: ConditionReportView | null } | null;
+const conditionOf = (rule: RuleView, report: ConditionReportView | null | undefined): Condition => rule.expression === undefined ? null : { expression: rule.expression, report: report ?? null };
+/** At most this many read values are named in one sentence. */
+const VALUES_IN_A_SENTENCE = 4;
+/** The outcomes an expression rule words differently: its condition is not a price that crosses. Null: the shared sentence says it. */
+function conditionSentence(language: Language, outcome: string, { expression, report }: NonNullable<Condition>): string | null {
+  const lines = expression && report ? observedLines(expression, report, language) : [], named = lines.slice(0, VALUES_IN_A_SENTENCE), more = lines.length - named.length;
+  const seen = named.length ? `. ${say(language, 'Read', 'Lido')}: ${named.join('; ')}${more ? say(language, `; and ${more} more`, `; e mais ${more}`) : ''}.` : '.';
+  switch (outcome) {
+    case 'ARMED': case 'CONDITION_NOT_MET': return say(language, 'the condition was not met', 'a condição não foi atingida') + seen;
+    case 'CONDITION_ALREADY_MET': return say(language, 'the condition was already met when the automation started or resumed; FloFi waits for it to stop being met and be met again.',
+      'a condição já estava atingida quando a automação começou ou foi retomada; o FloFi espera ela deixar de ser atingida e ser atingida de novo.');
+    case 'CONDITION_STILL_MET': return say(language, 'the condition was still met since the last proposal; FloFi proposes again only after it stops being met and is met again.',
+      'a condição continuava atingida desde a última proposta; o FloFi só propõe de novo depois que ela deixar de ser atingida e for atingida outra vez.');
+    case 'REARMED': return say(language, 'the condition stopped being met; FloFi is watching for the next time.', 'a condição deixou de ser atingida; o FloFi está observando a próxima vez.');
+    case 'COOLDOWN': return say(language, 'the condition was met during the cooldown, so no proposal was made.', 'a condição foi atingida durante o intervalo de espera, então nenhuma proposta foi feita.');
+    case 'CONDITION_UNKNOWN': return say(language, 'FloFi could not read a value the condition needs, so nothing changed and nothing was proposed', 'o FloFi não conseguiu ler um valor de que a condição precisa, então nada mudou e nada foi proposto') + seen;
+    case 'CONDITION_UNSUPPORTED': return say(language, 'the condition was saved by a newer version of FloFi, so it was not checked and nothing changed.', 'a condição foi salva por uma versão mais nova do FloFi, então não foi verificada e nada mudou.');
+  }
+  return null;
+}
 /** One recorded outcome as a sentence (without its time). Unknown codes are named as recorded, never interpreted. */
-function outcomeSentence(language: Language, outcome: string, detail: Readonly<Record<string, unknown>> | null, observation: ObservationView | null): string {
-  const pt = language === 'PT', price = observedPrice(observation);
+function outcomeSentence(language: Language, outcome: string, detail: Readonly<Record<string, unknown>> | null, observation: ObservationView | null, condition: Condition = null): string {
+  const pt = language === 'PT', price = observedPrice(observation), own = condition && conditionSentence(language, outcome, condition);
+  if (own) return own;
   switch (outcome) {
     case 'TRIGGERED': return say(language, 'it ran: FloFi created a proposal for you.', 'rodou: o FloFi criou uma proposta para você.');
     case 'WATCH_REPORTED': return say(language, 'it ran: FloFi reported the market round.', 'rodou: o FloFi enviou a ronda de mercado.');
@@ -192,6 +267,7 @@ function outcomeSentence(language: Language, outcome: string, detail: Readonly<R
     case 'COOLDOWN': return say(language, 'the price crossed during the cooldown, so no proposal was made.', 'o preço cruzou durante o intervalo de espera, então nenhuma proposta foi feita.');
     case 'DUPLICATE_TRIGGER': return say(language, 'that trigger had already been handled; the duplicate was ignored.', 'esse gatilho já tinha sido tratado; o duplicado foi ignorado.');
     case 'NOT_DUE': return say(language, 'nothing was due yet at that evaluation.', 'nada estava previsto ainda naquela avaliação.');
+    case 'AUTOMATION_EDITED': return say(language, 'you edited it.', 'você a editou.');
     case 'AUTOMATION_CREATED': return say(language, 'the automation was created.', 'a automação foi criada.');
     case 'AUTOMATION_PAUSED': return say(language, 'you paused it.', 'você a pausou.');
     case 'AUTOMATION_RESUMED': return say(language, 'you resumed it.', 'você a retomou.');
@@ -211,7 +287,6 @@ function outcomeSentence(language: Language, outcome: string, detail: Readonly<R
     `o FloFi não tinha um preço recente utilizável (${labelOf(language, OUTCOME_LABEL, outcome)}), então nada mudou.`);
   return pt ? `resultado registrado: ${labelOf(language, OUTCOME_LABEL, outcome)}.` : `recorded outcome: ${labelOf(language, OUTCOME_LABEL, outcome)}.`;
 }
-const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const at = (language: Language, iso: string | null, timezone: string) => iso ? `${formatWhen(iso, timezone, language)} — ` : '';
 
 function stateLines(rule: RuleView, history: readonly HistoryEntryView[] | null, language: Language): string[] {
@@ -251,11 +326,11 @@ function evaluationLines(rule: RuleView, history: readonly HistoryEntryView[] | 
   if (history === null) {
     // Without the history only the rule's own last outcome is a fact.
     if (!rule.lastOutcome) return [];
-    return [`${say(language, 'Last evaluation', 'Última avaliação')}: ${at(language, rule.lastEvaluationAt, rule.timezone)}${outcomeSentence(language, rule.lastOutcome, null, rule.lastObservation)}`];
+    return [`${say(language, 'Last evaluation', 'Última avaliação')}: ${at(language, rule.lastEvaluationAt, rule.timezone)}${outcomeSentence(language, rule.lastOutcome, null, rule.lastObservation, conditionOf(rule, rule.report))}`];
   }
   const entries = [...history].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).filter(e => !MANAGEMENT.has(e.outcome));
   if (!entries.length) return rule.lastOutcome && rule.lastEvaluationAt
-    ? [`${say(language, 'Last evaluation', 'Última avaliação')}: ${at(language, rule.lastEvaluationAt, rule.timezone)}${outcomeSentence(language, rule.lastOutcome, null, rule.lastObservation)}`]
+    ? [`${say(language, 'Last evaluation', 'Última avaliação')}: ${at(language, rule.lastEvaluationAt, rule.timezone)}${outcomeSentence(language, rule.lastOutcome, null, rule.lastObservation, conditionOf(rule, rule.report))}`]
     : [say(language, 'FloFi has not recorded any evaluation of this automation yet.', 'O FloFi ainda não registrou nenhuma avaliação desta automação.')];
   const latest = entries[0]!;
   // A price check is recorded in the history only when its outcome changes (`evaluator.ts` priced): a later check with the same outcome lives on
@@ -263,17 +338,17 @@ function evaluationLines(rule: RuleView, history: readonly HistoryEntryView[] | 
   const unchanged = rule.kind === 'PRICE_TRIGGER' && rule.lastEvaluationAt !== null && rule.lastOutcome === latest.outcome
     && Date.parse(rule.lastEvaluationAt) > Date.parse(latest.at);
   const lines = unchanged ? [`${say(language, 'Latest evaluation', 'Última avaliação')}: ${at(language, rule.lastEvaluationAt, rule.timezone)}${
-    outcomeSentence(language, latest.outcome, latest.detail, rule.lastObservation)}`,
-  say(language, `Recorded since ${formatWhen(latest.at, rule.timezone, language)} and still the case at the latest evaluation (FloFi records a price check in the history only when its outcome changes).`,
-    `Registrado desde ${formatWhen(latest.at, rule.timezone, language)} e ainda era assim na última avaliação (o FloFi só registra uma verificação de preço no histórico quando o resultado muda).`)]
+    outcomeSentence(language, latest.outcome, latest.detail, rule.lastObservation, conditionOf(rule, rule.report))}`,
+  say(language, `Recorded since ${formatWhen(latest.at, rule.timezone, language)} and still the case at the latest evaluation (FloFi records a ${rule.expression === undefined ? 'price' : 'condition'} check in the history only when its outcome changes).`,
+    `Registrado desde ${formatWhen(latest.at, rule.timezone, language)} e ainda era assim na última avaliação (o FloFi só registra uma verificação de ${rule.expression === undefined ? 'preço' : 'condição'} no histórico quando o resultado muda).`)]
     : [`${say(language, 'Latest recorded evaluation', 'Última avaliação registrada')}: ${at(language, latest.at, rule.timezone)}${
-      outcomeSentence(language, latest.outcome, latest.detail, latest.observation)}`];
+      outcomeSentence(language, latest.outcome, latest.detail, latest.observation, conditionOf(rule, latest.report))}`];
   // The latest fact that blocked a proposal since the last one produced, when it is not the latest entry itself.
   const lastProduced = entries.findIndex(e => PRODUCED.has(e.outcome));
   const blocker = entries.slice(1, lastProduced === -1 ? undefined : lastProduced).find(e => blocking(e.outcome));
-  if (blocker && !blocking(latest.outcome)) lines.push(`${say(language, 'Earlier', 'Antes')}: ${at(language, blocker.at, rule.timezone)}${outcomeSentence(language, blocker.outcome, blocker.detail, blocker.observation)}`);
+  if (blocker && !blocking(latest.outcome)) lines.push(`${say(language, 'Earlier', 'Antes')}: ${at(language, blocker.at, rule.timezone)}${outcomeSentence(language, blocker.outcome, blocker.detail, blocker.observation, conditionOf(rule, blocker.report))}`);
   if (lastProduced > 0) lines.push(`${say(language, 'Last time it ran', 'Última vez que rodou')}: ${at(language, entries[lastProduced]!.at, rule.timezone)}${
-    outcomeSentence(language, entries[lastProduced]!.outcome, entries[lastProduced]!.detail, entries[lastProduced]!.observation)}`);
+    outcomeSentence(language, entries[lastProduced]!.outcome, entries[lastProduced]!.detail, entries[lastProduced]!.observation, conditionOf(rule, entries[lastProduced]!.report))}`);
   return lines;
 }
 
@@ -333,7 +408,7 @@ function occurrenceLines(o: OccurrenceView, timezone: string, language: Language
  * instead of guessing.
  */
 export function explainRuleStatus(rule: RuleView, history: readonly HistoryEntryView[] | null, occurrences: readonly OccurrenceView[] | null, language: Language): AutomationExplanation {
-  const lines = [...stateLines(rule, history, language), ...evaluationLines(rule, history, language)].map(capitalized);
+  const lines = [...stateLines(rule, history, language), ...evaluationLines(rule, history, language)].map(capital);
   if (occurrences === null) lines.push(say(language, 'FloFi did not read this automation’s proposals here, so it cannot say whether one was created, opened or expired.',
     'O FloFi não leu aqui as propostas desta automação, então não pode dizer se alguma foi criada, aberta ou expirou.'));
   else {
@@ -343,6 +418,16 @@ export function explainRuleStatus(rule: RuleView, history: readonly HistoryEntry
   }
   if (history === null) lines.push(say(language, 'FloFi did not read this automation’s evaluation history here, so it cannot say what happened at each evaluation.',
     'O FloFi não leu aqui o histórico de avaliações desta automação, então não pode dizer o que aconteceu em cada avaliação.'));
+  return { lines, text: lines.join('\n') };
+}
+
+/**
+ * The same for a text a model may read (MCP). What the checks of a condition on the owner's wallet found, and whether they made a proposal, says how the wallet compares
+ * with the person's numbers: then only the rule's own state is told, and that the rest is in FloFi. Every other rule reads exactly as above.
+ */
+export function explainRuleStatusForModel(rule: RuleView, history: readonly HistoryEntryView[] | null, occurrences: readonly OccurrenceView[] | null, language: Language): AutomationExplanation {
+  if (!rule.expression || !comparesWallet(rule.expression)) return explainRuleStatus(rule, history, occurrences, language);
+  const lines = [...stateLines(rule, history, language).map(capital), translate(language, 'This condition reads your wallet, so what its checks found and the proposals they made are shown only in the FloFi app.')];
   return { lines, text: lines.join('\n') };
 }
 

@@ -20,6 +20,11 @@
  *                 CONFIRM_EACH_TIME mode, re-checked like a creation — and the old rule archived (compare-and-set on its version), both in
  *                 ONE transaction; the old rule's open proposals are withdrawn. A paused rule's replacement stays paused, and its limits
  *                 keep counting the occurrences of the rules it replaced (`pg-store.ts` lineage)
+ *
+ * BUILD-FLOFI-DEFI-INTELLIGENCE-001, condition expressions (`expression.ts`). `create`, `edit` and `preview` refuse a metric this deployment cannot read
+ * (CONDITION_METRIC_UNAVAILABLE), read every comparison once and return what they read, so the owner sees today's values before the first check. `preview` does the
+ * same and saves nothing. `open` evaluates the expression again, after the previous approval link was withdrawn: a condition that is no longer met
+ * (CONDITION_NO_LONGER_MET) or cannot be read now (CONDITION_UNKNOWN) prepares nothing. Rules without an expression are opened exactly as before.
  */
 import { requestHash, type Database } from '@defi-workflow-engine/cloud-runtime';
 import { savedWorkflowHash } from '../domain/saved-workflow.ts';
@@ -36,9 +41,11 @@ import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import type { TokenPriceSource } from './market-source.ts';
 import { bindStrategy, prepareBoundCatalog, prepareTokenCatalog, singleStrategy, sourceDrift, strategyOfSavedWorkflow, verifyBinding, type Binding } from './binding.ts';
 import type { AutomationConfig } from './config.ts';
-import { validateAutomationInput, type ActionRequest, type Definition } from './definition.ts';
+import { validateAutomationInput, type ActionRequest, type Definition, type ValidatedInput } from './definition.ts';
+import { conditionReport, evaluateExpression, evidenceOf, expressionEvidence, expressionText, parseExpression, predicatesOf, sustainedClocks, sustainedProgress, sustainedUnproven, type ConditionObserver,
+  type Expression, type ExpressionEvidence, type Predicate } from './expression.ts';
 import { formatScaled } from './decimal.ts';
-import { limitViolation } from './evaluator.ts';
+import { limitViolation, readConditions } from './evaluator.ts';
 import { bindingViolation } from './limits.ts';
 import type { AutomationLogger } from './log.ts';
 import type { PriceSource } from './price-source.ts';
@@ -48,7 +55,7 @@ import { setTelegramConsent, telegramConsent, ACCOUNT_ID, accountBucket, account
   priceCheckBucket, unlinkOwner } from './subscriptions.ts';
 import { conditionScale, conditionThreshold, OBSERVED_ASSETS, type MarketToken, type ObservedAsset } from './trigger.ts';
 import { onceEachRun, recordedRunFacts } from './run-facts.ts';
-import type { ActionView, CapabilityView, HistoryEntryView, LinkCodeView, ObservationView, OccurrenceView, OpenedView, OverviewView, ReplacedView, RuleHistoryView, RuleView,
+import type { ActionView, CapabilityView, ConditionPreviewView, ConditionReportView, HistoryEntryView, LinkCodeView, ObservationView, OccurrenceView, OpenedView, OverviewView, ReplacedView, RuleHistoryView, RuleView,
   RouteCapability, SchedulePatchView } from './views.ts';
 
 export type ServiceDeps = {
@@ -57,6 +64,7 @@ export type ServiceDeps = {
   /** CG-008: CoinGecko observations of Solana tokens by exact mint (null or absent: token conditions and watches cannot be created here). */
   readonly tokens?: TokenPriceSource | null;
   /** Where a token's price is asked for at creation (`runtime.ts`); absent: `tokens`. */ readonly tokenCheck?: TokenPriceSource | null;
+  /** The readings of condition expressions (absent or null: no expression can be saved or opened here). */ readonly conditions?: ConditionObserver | null;
   /** Whether a channel that can carry automation notifications (Telegram) is enabled on this deployment. */
   readonly telegramAvailable: boolean;
   /**
@@ -71,6 +79,11 @@ const refuse = (code: string): never => { throw new Error(code); };
 /** The exact token a rule's action trades by network and address: the one its condition observes, or the one it buys on a schedule. */
 /** More than an owner's rules (`MAX_RULES_PER_OWNER`) can need. */
 const PRICE_CHECKS_PER_HOUR = 30;
+/** First readings of expressions per owner and hour, in a budget of their own: a review step reads again each time the person changes something. */
+const CONDITION_READS_PER_HOUR = 60;
+/** Readings that say the comparison can never be made as it stands; every other failure may pass by the next check, and the rule can be saved. */
+const NEVER_READABLE: ReadonlyMap<string, string> = new Map([['PRICE_ASSET_UNSUPPORTED', 'PRICE_ASSET_NOT_OBSERVABLE'], ['PRICE_BELOW_PRECISION', 'PRICE_NOT_STATED'],
+  ...['PRICE_NOT_STATED', 'YIELD_MARKET_NOT_FOUND', 'YIELD_NOT_STATED', 'YIELD_SOURCE_DISABLED', 'YIELD_HISTORY_UNAVAILABLE', 'ASSET_IDENTITY_MISMATCH', 'HOLDING_IS_POSITION', 'CONDITION_METRIC_UNAVAILABLE'].map(code => [code, code] as const)]);
 const actionToken = (definition: Definition | undefined): MarketToken | null => definition?.condition?.asset === 'TOKEN' ? definition.condition.token : definition?.token ?? null;
 function actionView(strategy: StrategySpec | null, token: MarketToken | null = null): ActionView {
   if (strategy?.action === 'bridge') {
@@ -92,7 +105,19 @@ function observations(raw: Readonly<Record<string, unknown>> | null): Observatio
   if (Array.isArray((raw as { assets?: unknown }).assets)) return (raw as { assets: ObservationView[] }).assets;
   return typeof (raw as { asset?: unknown }).asset === 'string' ? [raw as ObservationView] : [];
 }
-export function ruleView(rule: RuleRecord, pending = 0): RuleView {
+const conditionView = (c: Definition['condition']): RuleView['condition'] => c ? { type: c.type, asset: c.asset, threshold: 'threshold' in c ? c.threshold : null, reference: 'reference' in c ? c.reference : null,
+  percent: 'percent' in c ? c.percent : null, effectiveThreshold: formatScaled(conditionThreshold(c), conditionScale(c)), checkEveryMinutes: c.checkEveryMinutes,
+  ...c.asset === 'TOKEN' ? { token: { ...c.token } } : {} } : null;
+/** The expression part of a rule's view: the condition itself, its exact words and its latest evaluation (or the first reading an owner just asked for). */
+function expressionView(rule: RuleRecord, first?: ExpressionEvidence | null): Pick<RuleView, 'expression' | 'expressionText' | 'report'> {
+  if (rule.kind !== 'PRICE_TRIGGER' || rule.definition.expression === undefined) return {};
+  const expression = parseExpression(rule.definition.expression), evidence = first ?? evidenceOf(rule.lastObservation);
+  if (!expression) return { expression: null };
+  return { expression, expressionText: textOf(expression, rule.timezone),
+    report: evidence ? conditionReport(evidence, sustainedProgress(expression, sustainedClocks(rule.triggerState.clocks, rule.version))) : null };
+}
+const textOf = (expression: Expression, timezone: string) => ({ EN: expressionText(expression, 'EN', timezone), PT: expressionText(expression, 'PT', timezone) });
+export function ruleView(rule: RuleRecord, pending = 0, first?: ExpressionEvidence | null): RuleView {
   const d = rule.definition, c = d.condition;
   let editRoute;
   if (rule.telegramEnabled !== undefined && rule.binding && rule.executionMode === 'CONFIRM_EACH_TIME') {
@@ -104,9 +129,7 @@ export function ruleView(rule: RuleRecord, pending = 0): RuleView {
   return { ...editRoute ? { editRoute } : {}, ...rule.telegramEnabled !== undefined ? { telegramEnabled: rule.telegramEnabled } : {}, ...rule.proposal ? { proposalId: rule.proposal.id } : {}, ruleId: rule.ruleId, name: rule.name, kind: rule.kind, state: rule.state, executionMode: rule.executionMode, authorizationId: rule.authorizationId,
     version: rule.version, timezone: rule.timezone,
     schedule: d.schedule ? { frequency: d.schedule.frequency, weekday: d.schedule.weekday, time: d.schedule.time } : null,
-    condition: c ? { type: c.type, asset: c.asset, threshold: 'threshold' in c ? c.threshold : null, reference: 'reference' in c ? c.reference : null,
-      percent: 'percent' in c ? c.percent : null, effectiveThreshold: formatScaled(conditionThreshold(c), conditionScale(c)), checkEveryMinutes: c.checkEveryMinutes,
-      ...c.asset === 'TOKEN' ? { token: { ...c.token } } : {} } : null,
+    condition: conditionView(c), ...expressionView(rule, first),
     watch: d.watch ? { assets: [...d.watch.assets], ...d.watch.tokens ? { tokens: d.watch.tokens.map(token => ({ ...token })) } : {} } : null, limits: d.limits,
     action: actionView(singleStrategy(rule.binding?.strategy ?? null), actionToken(d)),
     source: rule.binding?.source ? { workflowId: rule.binding.source.workflowId, version: rule.binding.source.version } : null,
@@ -115,8 +138,13 @@ export function ruleView(rule: RuleRecord, pending = 0): RuleView {
     armed: rule.kind === 'PRICE_TRIGGER' ? rule.triggerState.armed : null, attention: rule.attention, expiresAt: rule.expiresAt?.toISOString() ?? null,
     createdAt: rule.createdAt.toISOString(), pending };
 }
-const historyView = (e: EvaluationRecord): HistoryEntryView => ({ at: e.at.toISOString(), outcome: e.outcome, occurrenceId: e.occurrenceId,
-  observation: observations(e.observation)[0] ?? null, detail: e.detail });
+/** The evidence of one evaluation or occurrence; `editedAt`: the rule's last edit, before which the leaf ids may have named other comparisons. */
+const reportView = (observation: Readonly<Record<string, unknown>> | null, at: Date, editedAt: Date | null = null): { readonly report?: ConditionReportView } => {
+  const evidence = evidenceOf(observation);
+  return evidence ? { report: { ...conditionReport(evidence), ...editedAt && at < editedAt ? { earlier: true as const } : {} } } : {};
+};
+const historyView = (e: EvaluationRecord, editedAt: Date | null): HistoryEntryView => ({ at: e.at.toISOString(), outcome: e.outcome, occurrenceId: e.occurrenceId,
+  observation: observations(e.observation)[0] ?? null, detail: e.detail, ...reportView(e.observation, e.at, editedAt) });
 /** Key-order-independent JSON, to compare a stored definition (jsonb) with a freshly validated one. */
 const canonical = (value: unknown): string => JSON.stringify(value, (_key, v: unknown) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v as object).sort().map(k => [k, (v as Record<string, unknown>)[k]])) : v);
@@ -203,6 +231,38 @@ export function createAutomationService(deps: ServiceDeps) {
       if (result.code === 'PRICE_NOT_STATED' || result.code === 'PRICE_BELOW_PRECISION') refuse('PRICE_NOT_STATED');
     }
   }
+  /** The networks a wallet comparison names: a rule reads its owner's wallet only, so they must be networks that wallet lives on. */
+  const walletNetwork = (p: Predicate): string | null => p.metric === 'BALANCE' || p.metric === 'BALANCE_USD' || p.metric === 'ASSET_ALLOCATION' || p.metric === 'NETWORK_ALLOCATION' || p.metric === 'HEALTH_FACTOR'
+    || p.metric === 'LTV' || p.metric === 'LIQUIDATION_DISTANCE' || p.metric === 'POSITION_APY' || p.metric === 'POSITION_USD' || p.metric === 'COLLECTABLE_FEES_USD' || p.metric === 'IN_RANGE' ? p.subject.network : null;
+  /**
+   * Whether this deployment can read an expression at all, then its first reading: what every comparison is worth now. A comparison no source will ever answer
+   * refuses the rule; one that failed for now does not. Nothing is stored: the rule arms at its first check, as every price rule does.
+   */
+  async function firstReading(owner: Owner, expression: Expression, timezone: string, now: Date, creating: boolean): Promise<ExpressionEvidence> {
+    const predicates = predicatesOf(expression.root), offered = deps.conditions?.metrics();
+    if (!offered || predicates.some(p => !offered.has(p.metric))) refuse('CONDITION_METRIC_UNAVAILABLE');
+    if (predicates.some(p => { const network = walletNetwork(p); return network !== null && (network === 'solana') !== (owner.namespace === 'solana'); })) refuse('CONDITION_WALLET_NETWORK_MISMATCH');
+    const assets = predicates.flatMap(p => p.metric === 'PRICE' || p.metric === 'PRICE_CHANGE' || p.metric === 'PEG_DEVIATION' ? [p.subject.asset] : p.metric === 'PRICE_DIFFERENCE' ? [p.subject.asset, p.right.asset] : []);
+    if (assets.some(asset => asset === 'TOKEN' ? !deps.tokens : !deps.price.assets.includes(asset))) refuse('PRICE_ASSET_NOT_OBSERVABLE');
+    // The read uses the deployment's shared keys and endpoints: never for an owner who cannot create the rule, and bounded for the others.
+    if (creating && (await store.listRules(owner)).filter(rule => rule.state !== 'ARCHIVED').length >= MAX_RULES_PER_OWNER) refuse('AUTOMATION_RULE_LIMIT');
+    if (!await deps.allow(`${priceCheckBucket(config.keys, owner)}:conditions`, CONDITION_READS_PER_HOUR, 3_600, now)) refuse('AUTOMATION_PRICE_CHECK_LIMITED');
+    const readings = await readConditions(deps.conditions, owner, predicates, now);
+    for (const reading of readings.values()) if (!reading.ok && NEVER_READABLE.has(reading.code)) refuse(NEVER_READABLE.get(reading.code)!);
+    return expressionEvidence(expression, evaluateExpression(expression, readings, { now: now.getTime(), timezone }), readings, now);
+  }
+  /**
+   * The expression again, when its owner opens a proposal: the clocks its checks left count, and nothing is written. Null when it is met. A sustained condition that
+   * this version of the rule has not read yet (its clocks belong to another one, or no check since could read it) was not watched: nobody knows, so it does not pass.
+   */
+  async function conditionRefusal(rule: RuleRecord, now: Date): Promise<'CONDITION_NO_LONGER_MET' | 'CONDITION_UNKNOWN' | 'CONDITION_UNSUPPORTED' | null> {
+    if (rule.kind !== 'PRICE_TRIGGER' || rule.definition.expression === undefined) return null;
+    const expression = parseExpression(rule.definition.expression);
+    if (!expression) return 'CONDITION_UNSUPPORTED';
+    const readings = await readConditions(deps.conditions, rule.owner, predicatesOf(expression.root), now), { clocks } = rule.triggerState;
+    const { truth } = evaluateExpression(expression, readings, { now: now.getTime(), timezone: rule.timezone, clocks: sustainedClocks(clocks, rule.version), unproven: sustainedUnproven(clocks, rule.version, true) });
+    return truth === 'TRUE' ? null : truth === 'FALSE' ? 'CONDITION_NO_LONGER_MET' : 'CONDITION_UNKNOWN';
+  }
   async function bindingAllowed(rule: Pick<RuleRecord, 'definition'>, binding: Binding) {
     const strategy = singleStrategy(binding.strategy) ?? refuse('AUTOMATION_ACTION_UNSUPPORTED');
     // P04 review: a proposal records what it spends. One that could not be recorded would fail at every occurrence, unseen: it is never accepted.
@@ -272,13 +332,14 @@ export function createAutomationService(deps: ServiceDeps) {
     return { accountHeld, priceSource: deps.price.id, priceEvidence: deps.price.id === 'chainlink' ? 'PUBLIC_READ_ONLY' : deps.price.id === 'fixture' ? 'MOCKED' : null,
       // A stablecoin feed configured for the Dashboard portfolio is never an automation trigger asset.
       observable: deps.price.assets.filter((asset): asset is ObservedAsset => (OBSERVED_ASSETS as readonly string[]).includes(asset)), routes, unavailable,
+      ...deps.conditions ? { conditionMetrics: [...deps.conditions.metrics()] } : {},
       ...deps.price.reference?.length ? { referencePrices: deps.price.reference as readonly ObservedAsset[] } : {},
       tokenPrices: deps.tokens ? { source: deps.tokens.id, maxAgeSeconds: Math.round(deps.tokens.maxAgeMs / 1000), minCheckEveryMinutes: 5 } : null,
       tokenRoute: solana ? { network: 'solana', networkLabel: solana.networkLabel, executable: solana.executable, reason: solana.reason, fundsClass: solana.fundsClass } : null };
   }
 
   /** The owner's view of one occurrence: its approval state and, once applied, the runs of the owner's own wallet that reviewed exactly it. */
-  async function occurrenceView(o: OccurrenceRecord, rules: ReadonlyMap<string, RuleRecord>, withProgress: boolean, notified: ReadonlyMap<string, OccurrenceView['notifications']>, reads = onceEachRun(deps.runtime)): Promise<OccurrenceView> {
+  async function occurrenceView(o: OccurrenceRecord, rules: ReadonlyMap<string, RuleRecord>, withProgress: boolean, notified: ReadonlyMap<string, OccurrenceView['notifications']>, reads = onceEachRun(deps.runtime), editedAt: Date | null = null): Promise<OccurrenceView> {
     let approval: OccurrenceView['approval'] = null, settles = false;
     if (o.handoffId && withProgress) {
       const h = await deps.handoffs.forRequester(o.handoffId, ruleScope(o.ruleId), deps.now());
@@ -302,7 +363,7 @@ export function createAutomationService(deps: ServiceDeps) {
     }
     const state = !settles && approval?.status === 'APPLIED' && o.state === 'APPROVAL_CREATED' ? 'COMPLETED' : o.state;
     return { occurrenceId: o.occurrenceId, ruleId: o.ruleId, ruleName: rules.get(o.ruleId)?.name ?? '', kind: o.kind, state, dueAt: o.dueAt.toISOString(), expiresAt: o.expiresAt.toISOString(),
-      action: actionView(singleStrategy(o.strategy), actionToken(rules.get(o.ruleId)?.definition)), observations: observations(o.observation), outcome: o.outcome, decidedAt: o.decidedAt?.toISOString() ?? null, approval,
+      action: actionView(singleStrategy(o.strategy), actionToken(rules.get(o.ruleId)?.definition)), observations: observations(o.observation), ...reportView(o.observation, o.createdAt, editedAt), outcome: o.outcome, decidedAt: o.decidedAt?.toISOString() ?? null, approval,
       notifications: notified.get(o.occurrenceId) ?? [] };
   }
   /**
@@ -325,10 +386,10 @@ export function createAutomationService(deps: ServiceDeps) {
     return map;
   }
 
-  async function prepareRule(owner: Owner, input: unknown, account: string | null) {
+  async function prepareRule(owner: Owner, input: unknown, account: string | null, purpose: 'CREATE' | 'EDIT' | 'PREVIEW') {
     const now = deps.now(), validated = validateAutomationInput(input, now.getTime());
     if (!validated.ok) refuse(validated.code);
-    const v = validated.ok ? validated.value : refuse('AUTOMATION_INPUT_INVALID');
+    let v: ValidatedInput = validated.ok ? validated.value : refuse('AUTOMATION_INPUT_INVALID');
     const traded = actionToken(v.definition);
     if (v.action && traded && !await prepareTokenCatalog(traded)) refuse('AUTOMATION_TOKEN_ROUTE_UNAVAILABLE');
     const binding = v.action ? await bind(owner, v.action) : null;
@@ -338,6 +399,9 @@ export function createAutomationService(deps: ServiceDeps) {
     const bitcoinSource = single?.action === 'bridge' && single.sourceNetwork === 'bitcoin'
       ? await linkedBitcoin(owner, account) ?? refuse('BITCOIN_WALLET_PROOF_REQUIRED') : null;
     if (bitcoinSource && (v.action?.kind !== 'ROUTE' || v.action.asset !== 'BTC' || v.action.bitcoinSource !== bitcoinSource)) refuse('BITCOIN_WALLET_PROOF_REQUIRED');
+    // A single condition trades the asset it watches. An expression whose saved workflow trades another one stays an expression, which has no such rule.
+    if (v.expression && v.definition.condition && single && !(v.definition.condition.asset === 'TOKEN' ? tradesToken(single, v.definition.condition.token) : observedAssetOf(single) === v.definition.condition.asset))
+      v = { ...v, definition: { ...v.definition, condition: null, expression: v.expression } };
     if (binding) await bindingAllowed({ definition: v.definition }, binding);
     const condition = v.definition.condition;
     if (condition && binding && condition.asset !== 'TOKEN' && observedAssetOf(single!) !== condition.asset) refuse('AUTOMATION_ACTION_ASSET_MISMATCH');
@@ -345,11 +409,12 @@ export function createAutomationService(deps: ServiceDeps) {
       if (!deps.price.assets.includes(asset)) refuse('PRICE_ASSET_NOT_OBSERVABLE');
     // CG-008: a token is observable only where this deployment reads CoinGecko.
     if ((condition?.asset === 'TOKEN' || v.definition.watch?.tokens?.length) && !deps.tokens) refuse('PRICE_ASSET_NOT_OBSERVABLE');
-    await priced(owner, condition?.asset === 'TOKEN' ? [condition.token] : v.definition.watch?.tokens ?? [], now);
+    const reads = v.expression && (v.definition.expression || purpose === 'PREVIEW' && deps.conditions), first = reads ? await firstReading(owner, v.expression!, v.timezone, now, purpose === 'CREATE') : null;
+    if (!reads) await priced(owner, condition?.asset === 'TOKEN' ? [condition.token] : v.definition.watch?.tokens ?? [], now);
     const schedule = v.definition.schedule;
     // Slots before creation never count as missed; a price rule observes at once (arming on its first fresh observation).
     const nextEvaluationAt = schedule ? new Date(nextSlotAfter(schedule, now.getTime()).at) : now;
-    return { now, v, bitcoinSource, binding, nextEvaluationAt, schedule };
+    return { now, v, bitcoinSource, binding, nextEvaluationAt, schedule, first };
   }
 
   return {
@@ -364,14 +429,14 @@ export function createAutomationService(deps: ServiceDeps) {
       if (current.version !== version) refuse('AUTOMATION_VERSION_CONFLICT');
       if (typeof telegramEnabled !== 'boolean' || current.executionMode !== 'CONFIRM_EACH_TIME' || current.telegramEnabled === undefined)
         refuse('AUTOMATION_REPLACE_UNSUPPORTED');
-      const { now, v, bitcoinSource, binding, nextEvaluationAt, schedule } = await prepareRule(owner, input, account);
+      const { now, v, bitcoinSource, binding, nextEvaluationAt, schedule, first } = await prepareRule(owner, input, account, 'EDIT');
       if (v.kind !== current.kind || v.expiresAt?.getTime() !== current.expiresAt?.getTime() ||
           canonical(binding?.source) !== canonical(current.binding?.source)) refuse('AUTOMATION_REPLACE_UNSUPPORTED');
       const definition = bitcoinSource ? { ...v.definition, bitcoinSource, bitcoinAccount: account! } : v.definition;
       const changed = canonical(definition) !== canonical(current.definition) || current.timezone !== v.timezone ||
         canonical(binding) !== canonical(current.binding);
       return ruleView(await store.editRule({ ruleId, owner, name: v.name, kind: v.kind, definition, binding, timezone: v.timezone,
-        expiresAt: v.expiresAt, nextEvaluationAt, scheduleCursor: schedule ? now : null }, version, telegramEnabled, changed, now));
+        expiresAt: v.expiresAt, nextEvaluationAt, scheduleCursor: schedule ? now : null }, version, telegramEnabled, changed, now), 0, first);
     },
     async overview(owner: Owner, account: string | null = null): Promise<OverviewView> {
       const now = deps.now(), rules = await store.listRules(owner), owned = new Map(rules.map(r => [r.ruleId, r]));
@@ -379,15 +444,17 @@ export function createAutomationService(deps: ServiceDeps) {
       // handoffs independently of the short history window and share each run lookup across proposals.
       const [occurrences, applied] = await Promise.all([store.listOccurrences(owner, { limit: 60 }, now),
         store.listOccurrences(owner, { applied: true, limit: 200 }, now)]);
-      const reads = onceEachRun(deps.runtime);
+      const reads = onceEachRun(deps.runtime), editOf = (o: OccurrenceRecord) => edited.get(o.ruleId) ?? null;
+      // Only the evidence of a condition can have outlived the comparisons it names.
+      const edited: ReadonlyMap<string, Date> = [...occurrences, ...applied].some(o => evidenceOf(o.observation)) ? await store.lastEdits(owner) : new Map();
       const open = occurrences.filter(o => o.state === 'PENDING_OWNER' || o.state === 'APPROVAL_CREATED');
       const notified = await notificationsOf(owner, occurrences.slice(0, 30));
-      const pending = await Promise.all(open.map(o => occurrenceView(o, owned, true, notified, reads)));
+      const pending = await Promise.all(open.map(o => occurrenceView(o, owned, true, notified, reads, editOf(o))));
       const history = occurrences.filter(o => !open.includes(o)).slice(0, 20);
       const live = new Set(applied.map(o => o.occurrenceId));
       const shown = new Set([...history, ...open].map(o => o.occurrenceId));
       const candidates = [...history, ...applied.filter(o => !shown.has(o.occurrenceId))];
-      const progress = await Promise.all(candidates.map((o, i) => occurrenceView(o, owned, o.handoffId !== null && (i < 5 || live.has(o.occurrenceId)), notified, reads)));
+      const progress = await Promise.all(candidates.map((o, i) => occurrenceView(o, owned, o.handoffId !== null && (i < 5 || live.has(o.occurrenceId)), notified, reads, editOf(o))));
       const recent = progress.filter((o, i) => i < history.length || o.approval?.runs.some(run => run.reviewExpiresAt));
       const counts = new Map<string, number>();
       const waiting = pending.filter(o => o.approval?.status !== 'APPLIED' && (o.state === 'PENDING_OWNER' || o.state === 'APPROVAL_CREATED'));
@@ -403,12 +470,22 @@ export function createAutomationService(deps: ServiceDeps) {
 
     async create(owner: Owner, input: unknown, proposalId?: string, account: string | null = null): Promise<RuleView> {
       if (proposalId !== undefined && !/^[a-zA-Z0-9._:-]{1,256}$/.test(proposalId)) refuse('AUTOMATION_INPUT_INVALID');
-      const { now, v, bitcoinSource, binding, nextEvaluationAt, schedule } = await prepareRule(owner, input, account);
+      const { now, v, bitcoinSource, binding, nextEvaluationAt, schedule, first } = await prepareRule(owner, input, account, 'CREATE');
       const rule = await store.createRule({ ruleId: deps.newId('aut'), owner, name: v.name, kind: v.kind, definition: bitcoinSource ? { ...v.definition, bitcoinSource, bitcoinAccount: account! } : v.definition, binding, timezone: v.timezone,
         ...proposalId ? { proposal: { id: proposalId, digest: requestHash('automation-proposal', canonical(input)) } } : {},
         expiresAt: v.expiresAt, nextEvaluationAt, scheduleCursor: schedule ? now : null }, now, MAX_RULES_PER_OWNER);
       deps.log.info('automation.created', { rule: rule.ruleId, kind: rule.kind });
-      return ruleView(rule);
+      return ruleView(rule, 0, first);
+    },
+    /**
+     * A condition trigger read once before it is saved, with every check of a creation: its exact words, what each comparison is worth now, and what it would
+     * prepare. Nothing is stored. The action is composed, never priced or simulated.
+     */
+    async preview(owner: Owner, input: unknown, account: string | null = null): Promise<ConditionPreviewView> {
+      const { v, binding, first } = await prepareRule(owner, input, account, 'PREVIEW');
+      if (v.kind !== 'PRICE_TRIGGER') refuse('AUTOMATION_PREVIEW_UNSUPPORTED');
+      return { expression: v.expression ?? null, text: v.expression ? textOf(v.expression, v.timezone) : null, condition: conditionView(v.definition.condition), report: first ? conditionReport(first) : null,
+        action: actionView(singleStrategy(binding?.strategy ?? null), actionToken(v.definition)), checkEveryMinutes: v.definition.condition?.checkEveryMinutes ?? v.definition.expression?.checkEveryMinutes ?? null };
     },
 
     async setState(owner: Owner, ruleId: string, expectedVersion: number, action: 'PAUSE' | 'RESUME' | 'ARCHIVE'): Promise<RuleView> {
@@ -497,9 +574,9 @@ export function createAutomationService(deps: ServiceDeps) {
 
     async history(owner: Owner, ruleId: string): Promise<RuleHistoryView> {
       const now = deps.now(), rule = await store.getRule(owner, ruleId) ?? refuse('AUTOMATION_NOT_FOUND');
-      const [entries, list] = await Promise.all([store.history(owner, ruleId, 100), store.listOccurrences(owner, { ruleId, limit: 50 }, now)]);
-      const owned = new Map([[rule.ruleId, rule]]), notified = await notificationsOf(owner, list);
-      return { rule: ruleView(rule), entries: entries.map(historyView), occurrences: await Promise.all(list.map((o, i) => occurrenceView(o, owned, i < 10, notified))) };
+      const [entries, list, edited] = await Promise.all([store.history(owner, ruleId, 100), store.listOccurrences(owner, { ruleId, limit: 50 }, now), store.lastEdits(owner, ruleId)]);
+      const owned = new Map([[rule.ruleId, rule]]), notified = await notificationsOf(owner, list), editedAt = edited.get(ruleId) ?? null;
+      return { rule: ruleView(rule), entries: entries.map(e => historyView(e, editedAt)), occurrences: await Promise.all(list.map((o, i) => occurrenceView(o, owned, i < 10, notified, undefined, editedAt))) };
     },
 
     /** The owner opens an occurrence for review: a fresh handoff on the shared approval model (see the module comment). */
@@ -520,6 +597,9 @@ export function createAutomationService(deps: ServiceDeps) {
       if (rule.definition.bitcoinSource && (account !== rule.definition.bitcoinAccount || await linkedBitcoin(owner, account) !== rule.definition.bitcoinSource)) refuse('BITCOIN_WALLET_PROOF_REQUIRED');
       // The previous handoff is withdrawn FIRST, so it can never be used alongside the new one (one occurrence, at most one proposal).
       await withdraw(o, now);
+      // An expression is asked again now. After the withdrawal: a condition that no longer holds leaves no earlier link that still would.
+      const unmet = await conditionRefusal(rule, now);
+      if (unmet) { deps.log.info('automation.open_refused', { rule: rule.ruleId, occurrence: occurrenceId, code: unmet }); refuse(unmet); }
       const approval = await requestApproval({ origin: config.origin, scheme, handoffs: deps.handoffs, allow: deps.allow, runtime: deps.runtime, policy: config.policy,
         rules: AUTOMATION_HANDOFF_RULES, now }, automationRequester(rule, o), o.strategy, o.workflowHash!);
       if (!approval.ok) refuse(approval.code);

@@ -49,6 +49,17 @@ describe('provider credentials never reach the browser', () => {
     // CG-001: the onchain provider takes the key from `coinGeckoConfig` and builds its URLs from the configured base alone.
     expect(source.filter(file => file.path === 'server/coingecko-onchain.ts' && /coinGeckoConfig\(env\)/.test(file.text)).length).toBe(1);
   });
+  it('keeps the yield provider\'s host and key in one server module (BUILD-FLOFI-DEFI-INTELLIGENCE-001)', () => {
+    expect(source.filter(file => /llama\.fi/.test(file.text)).map(file => file.path)).toEqual(['server/defillama-yields.ts']);
+    // One module reads the key and one sends it. The automation worker only asks which mode is on, to say which conditions it can read.
+    expect(source.filter(file => /env\.FLOFI_DEFILLAMA_API_KEY/.test(file.text)).map(file => file.path)).toEqual(['server/yield-provider-config.ts']);
+    expect(source.filter(file => /yieldProviderConfig\b/.test(file.text)).map(file => file.path).sort()).toEqual(['server/defillama-yields.ts', 'server/yield-provider-config.ts']);
+    // Everything else reads yields through the service, and the browser through FloFi's own answers.
+    expect(source.filter(file => /from\s+['"][^'"]*\/defillama-yields(?:\.ts)?['"]/.test(file.text)).map(file => file.path)).toEqual(['server/yield-service.ts']);
+    const imports = browser.flatMap(file => [...file.text.matchAll(/^import\s+(?!type\b)[^;]*?from\s+['"]([^'"]+)['"]/gm)]
+      .filter(match => /server\/(?:defillama-yields|yield-service|aave-market-reads)/.test(match[1]!)).map(match => `${file.path}: ${match[0]}`));
+    expect(imports).toEqual([]);
+  });
 });
 
 describe('wallet provider calls FloFi never makes', () => {

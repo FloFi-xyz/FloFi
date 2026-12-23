@@ -2,9 +2,11 @@
 /** The shared automation copy (`explain.ts`): summaries, recorded-fact explanations, FAQ answers and the deterministic schedule-change reading. */
 import { describe, expect, it } from 'vitest';
 import { portuguese } from '../i18n/pt';
-import { AUTOMATION_FAQ, AUTOMATION_FAQ_TOPICS, automationFaq, ERROR_TEXT, explainRuleStatus, KIND_LABEL, matchAutomationFaq, OCCURRENCE_LABEL, OUTCOME_LABEL,
-  parseScheduleChange, ruleSummary, STATE_LABEL, WEEKDAYS, type AutomationFaqTopic } from './explain';
-import type { HistoryEntryView, OccurrenceView, RuleView } from './views';
+import { AUTOMATION_FAQ, AUTOMATION_FAQ_TOPICS, automationFaq, ERROR_TEXT, explainRuleStatus, explainRuleStatusForModel, KIND_LABEL, matchAutomationFaq, OCCURRENCE_LABEL, OUTCOME_LABEL,
+  observedLines, parseScheduleChange, readingProblem, ruleKindLabel, ruleSummary, STATE_LABEL, WEEKDAYS, type AutomationFaqTopic } from './explain';
+import { METRIC_LABEL } from './expression';
+import { all, apy, balance, expression, price } from './expression.test-harness';
+import type { ConditionReportView, HistoryEntryView, OccurrenceView, RuleView } from './views';
 
 const ACTION: NonNullable<RuleView['action']> = { network: 'base', networkLabel: 'Base', inputAsset: 'USDC', outputAsset: 'WETH', amount: '50', slippageBps: 50, side: 'BUY',
   fundsClass: 'REAL_FUNDS' };
@@ -422,4 +424,63 @@ describe('parseScheduleChange — controlled finalization pass (four root causes
     ['aos sábados às 10h', weekly(6, '10:00')], ['pode mudar para sexta?', weekly(5, '07:45')], ['can you change it to friday', weekly(5, '07:45')],
     ['make it friday', weekly(5, '07:45')], ['make it friday at 10am', weekly(5, '10:00')], ['friday @ 10am', weekly(5, '10:00')], ['todo dia 9h', daily('09:00')],
   ])('must work: %j → %j', (text, expected) => expect(parseScheduleChange(text, at0745)).toEqual(expected));
+});
+
+describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: an expression rule in words', () => {
+  const root = all('r', price('eth', 'ETH', 'LT', '3000'), apy('rate', 'GTE', '4'), balance('usdc', 'GT', '1000'));
+  const report = (patch: Partial<ConditionReportView> = {}): ConditionReportView => ({ truth: 'UNKNOWN', asOf: '2026-11-09T09:00:00.000Z', leaves: [
+    { id: 'eth', metric: 'PRICE', truth: 'TRUE', value: '2950.5', code: null, observedAt: '2026-11-09T08:59:00.000Z', source: 'CHAINLINK', private: false },
+    { id: 'rate', metric: 'APY', truth: 'UNKNOWN', value: null, code: 'YIELD_STALE', observedAt: null, source: null, private: false },
+    { id: 'usdc', metric: 'BALANCE', truth: 'TRUE', value: '98765.4321', code: null, observedAt: null, source: 'FLOFI_PORTFOLIO', private: true }], ...patch });
+  const conditional = (patch: Partial<RuleView> = {}) => rule({ name: 'Dip with yield', kind: 'PRICE_TRIGGER', schedule: null, armed: true, lastOutcome: 'CONDITION_UNKNOWN', expression: expression(root), report: report(), ...patch });
+  it('is summarized by its whole condition, not as "notify me" alone', () => {
+    expect(ruleSummary(conditional({ action: null }), 'EN')).toBe('Condition trigger “Dip with yield”: Notify me only · If the ETH price is below $3,000 and the APY of Aave V3 USDC on Base is at or above 4% and your wallet balance of USDC (0x83…2913) on Base is above 1,000 USDC'
+      + ' · checked every 15 min · Active');
+    expect(ruleSummary(conditional(), 'PT')).toContain('Gatilho por condição “Dip with yield”: Preparar 50 USDC → WETH na Base · Se o preço de ETH está abaixo de $3.000 e o APY de Aave V3 USDC na Base está igual ou acima de 4%');
+    expect([ruleKindLabel(conditional()), ruleKindLabel(priceRule())]).toEqual(['Condition trigger', 'Price trigger']);
+    expect(ruleSummary(conditional({ expression: null, report: null }), 'PT')).toContain('Esta condição precisa de uma versão mais nova do FloFi. Ela não é verificada');
+  });
+  it('says what was read and what could not be, never a figure of the wallet', () => {
+    const en = explainRuleStatus(conditional(), null, null, 'EN').text, pt = explainRuleStatus(conditional(), null, null, 'PT').text;
+    expect(en).toContain('FloFi could not read a value the condition needs, so nothing changed and nothing was proposed. Read: The ETH price: $2,950.50; The APY of Aave V3 USDC on Base: The market figures are too old; '
+      + 'Your wallet balance of USDC (0x83…2913) on Base: read in your wallet, shown only in FloFi.');
+    expect(pt).toContain('o FloFi não conseguiu ler um valor de que a condição precisa, então nada mudou e nada foi proposto. Lido: O preço de ETH: $2.950,50; O APY de Aave V3 USDC na Base: Os dados do mercado estão antigos demais;');
+    for (const text of [en, pt, ruleSummary(conditional(), 'EN')]) expect(text).not.toMatch(/98[.,]?765/);
+    // Evidence recorded before an edit belongs to other comparisons.
+    expect(observedLines(expression(root), report({ earlier: true }), 'EN')).toEqual([]);
+    // A leaf whose metric is not the one the rule compares now is not shown as if it were.
+    expect(observedLines(expression(root), report({ leaves: [{ ...report().leaves[0]!, metric: 'TVL' }] }), 'EN')).toEqual([]);
+  });
+  it('for a model, a condition on the wallet tells its state and nothing its checks found', () => {
+    const at = '2026-11-09T09:00:00.000Z', history = [entry(at, 'TRIGGERED'), entry('2026-11-08T09:00:00.000Z', 'CONDITION_NOT_MET')], proposals = [occurrence({ ruleId: conditional().ruleId })];
+    for (const language of ['EN', 'PT'] as const) {
+      const told = new Set(['TRIGGERED', 'CONDITION_NOT_MET', 'CONDITION_STILL_MET', 'CONDITION_UNKNOWN', 'LIMIT_BLOCKED', 'COOLDOWN'].flatMap(lastOutcome => [[history, proposals], [[], []], [null, null]].map(([entries, list]) =>
+        explainRuleStatusForModel(conditional({ lastOutcome, report: report({ truth: 'TRUE' }) }), entries as never, list as never, language).text)));
+      expect(told.size).toBe(1);
+      expect([...told][0]).toMatch(language === 'EN' ? /^It is active\. Next evaluation: .*\nThis condition reads your wallet, so what its checks found and the proposals they made are shown only in the FloFi app\.$/ : /^Ela está ativa\. Próxima avaliação: .*\nEsta condição lê a sua carteira, /);
+    }
+    // What its owner has to do about it is still said, and a rule on the market alone reads as everywhere else.
+    expect(explainRuleStatusForModel(conditional({ attention: 'WORKFLOW_CHANGED' }), history, proposals, 'EN').text).toContain('until you rebind it');
+    const market = conditional({ expression: expression(price('eth', 'ETH', 'LT', '3000')) });
+    expect(explainRuleStatusForModel(market, history, proposals, 'EN')).toEqual(explainRuleStatus(market, history, proposals, 'EN'));
+    expect(explainRuleStatusForModel(rule(), history, proposals, 'EN')).toEqual(explainRuleStatus(rule(), history, proposals, 'EN'));
+  });
+  it('never speaks of a price that crosses, for any outcome', () => {
+    for (const outcome of ['ARMED', 'CONDITION_NOT_MET', 'CONDITION_ALREADY_MET', 'CONDITION_STILL_MET', 'REARMED', 'COOLDOWN', 'CONDITION_UNKNOWN', 'CONDITION_UNSUPPORTED']) for (const language of ['EN', 'PT'] as const) {
+      const [, line] = explainRuleStatus(conditional({ lastOutcome: outcome, report: null }), null, null, language).lines;
+      expect(line, outcome).not.toMatch(/price|preço|cross|cruz|recorded outcome|resultado registrado/i);
+      expect(line, outcome).toMatch(/condition|condição/);
+    }
+  });
+  it('an edit is something the owner did, not an evaluation', () => {
+    const { text } = explainRuleStatus(conditional({ lastOutcome: null, lastEvaluationAt: null }), [entry('2026-11-09T09:00:00.000Z', 'AUTOMATION_EDITED')], [], 'EN');
+    expect(text).toContain('has not recorded any evaluation');
+    expect(text).not.toContain('AUTOMATION_EDITED');
+  });
+  it('every label, refusal and reason has its Portuguese, without a dash that reads as machine text', () => {
+    const codes = ['PRICE_STALE', 'PRICE_SOURCE_TIMEOUT', 'YIELD_STALE', 'YIELD_SOURCE_ERROR', 'PORTFOLIO_BUSY', 'PORTFOLIO_PARTIAL', 'POSITION_NOT_FOUND', 'POSITIONS_UNAVAILABLE', 'BALANCE_UNAVAILABLE', 'HOLDING_NOT_FOUND', 'HOLDING_IS_POSITION', 'POSITION_NO_DEBT', 'POSITION_RISK_NOT_STATED', 'WALLET_NOT_READ', 'READING_FAILED', 'CONDITION_SOURCE_OFF'];
+    for (const code of codes) { expect(readingProblem(code, 'PT'), code).not.toBe(readingProblem(code, 'EN')); expect(readingProblem(code, 'EN'), code).not.toContain('_'); }
+    for (const label of [...Object.values(METRIC_LABEL), ruleKindLabel(conditional())]) expect(Object.hasOwn(portuguese, label), label).toBe(true);
+    for (const text of Object.entries(ERROR_TEXT).filter(([code]) => /^(?:CONDITION|YIELD|HOLDING)_/.test(code)).map(([, value]) => value)) for (const value of [text, portuguese[text]!]) expect(value).not.toContain('—');
+  });
 });

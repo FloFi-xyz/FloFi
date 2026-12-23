@@ -7,6 +7,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { explainRuleStatus, ruleSummary } from '../automations/explain';
+import { all, apy, balance, expression, price } from '../automations/expression.test-harness';
 import type { HistoryEntryView, OccurrenceView, OverviewView, RuleHistoryView, RuleView } from '../automations/views';
 import { deploymentAutomationReader, type AutomationReadPort } from './automations';
 import type { McpWalletOwner } from './config';
@@ -256,5 +257,50 @@ describe('CG-008 market monitoring rules in the MCP status (read only, unchanged
     const types = (await session({ env, token: alice.token, automations: port }).callTool('list_automation_types', {})).output;
     expect(types).toMatchObject({ marketMonitoring: { priceSource: { provider: 'coingecko', referencePrice: true, realTime: false, maxAgeSeconds: 300 },
       frequency: expect.stringMatching(/recurring purchase at its scheduled time.*not real-time/), action: expect.stringMatching(/never authorizes/) } });
+  });
+});
+
+describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: a condition expression in an answer an AI model reads', () => {
+  it('states the condition and what markets said, and withholds every figure of the owner\'s wallet', async () => {
+    const root = all('r', price('eth', 'ETH', 'LT', '3000'), apy('rate', 'GTE', '4'), balance('usdc', 'GT', '1000'));
+    const conditional = rule({ kind: 'PRICE_TRIGGER', schedule: null, lastOutcome: 'CONDITION_NOT_MET', expression: expression(root), report: { truth: 'FALSE', asOf: '2026-11-09T09:00:00.000Z', leaves: [
+      { id: 'eth', metric: 'PRICE', truth: 'TRUE', value: '2950.5', code: null, observedAt: '2026-11-09T08:59:00.000Z', source: 'CHAINLINK', private: false },
+      { id: 'rate', metric: 'APY', truth: 'TRUE', value: '4.5', code: null, observedAt: '2026-11-09T08:59:00.000Z', source: 'FLOFI_ONCHAIN', private: false },
+      { id: 'usdc', metric: 'BALANCE', truth: 'FALSE', value: '12.345678', code: null, observedAt: '2026-11-09T08:59:00.000Z', source: 'FLOFI_PORTFOLIO', private: true }] } });
+    const result = await session({ env, token: alice.token, automations: store({ [`eip155:${A}`]: [conditional] }).port }).callTool('get_automation_status', {});
+    expect(result.isError, result.text.slice(0, 300)).toBe(false);
+    expect((result.output.rules as Record<string, unknown>[])[0]).toMatchObject({ kindLabel: 'Condition trigger', condition: { checkEveryMinutes: 15, truth: null, evaluatedAt: '2026-11-09T09:00:00.000Z',
+      text: expect.stringContaining('If the ETH price is below $3,000 and the APY of Aave V3 USDC on Base is at or above 4%'),
+      values: ['The ETH price: $2,950.50', 'The APY of Aave V3 USDC on Base: 4.5%', 'Your wallet balance of USDC (0x83…2913) on Base: read in your wallet, shown only in FloFi'],
+      comparisons: [{ metric: 'PRICE', truth: 'TRUE', withheld: false }, { metric: 'APY', truth: 'TRUE', withheld: false }, { metric: 'BALANCE', truth: null, withheld: true }] } });
+    expect(result.text).not.toContain('12.34');
+    // A condition on the market alone says whether it is met.
+    const market = rule({ kind: 'PRICE_TRIGGER', schedule: null, lastOutcome: 'CONDITION_NOT_MET', expression: expression(price('eth', 'ETH', 'LT', '3000')), report: { truth: 'FALSE', asOf: '2026-11-09T09:00:00.000Z', leaves: [] } });
+    expect((await session({ env, token: alice.token, automations: store({ [`eip155:${A}`]: [market] }).port }).callTool('get_automation_status', {})).output.rules).toMatchObject([{ lastOutcome: 'CONDITION_NOT_MET', pendingProposals: 1, condition: { truth: 'FALSE' } }]);
+    // A rule without one says nothing about it.
+    const plain = await session({ env, token: alice.token, automations: store(OWNED).port }).callTool('get_automation_status', {});
+    expect((plain.output.rules as Record<string, unknown>[])[0]).not.toHaveProperty('condition');
+  });
+  it('says the same about a condition on the wallet whatever the wallet holds, and whatever its checks did', async () => {
+    const position = { protocol: 'Aave V3', network: 'base', positionId: null }, health = { op: 'IS', id: 'a', metric: 'HEALTH_FACTOR', subject: position, comparison: 'LT', value: '1.5' } as const;
+    const answer = async (root: Parameters<typeof expression>[0], leaf: object, patch: Partial<RuleView>, ruleId?: string) => {
+      const conditional = rule({ kind: 'PRICE_TRIGGER', schedule: null, expression: expression(root), ...patch, report: { truth: 'UNKNOWN', asOf: '2026-11-09T09:00:00.000Z', ...patch.report, leaves: [{ id: 'a', metric: 'HEALTH_FACTOR', truth: 'UNKNOWN', value: null, code: null, observedAt: null, source: null, private: true, ...leaf }] } } as Partial<RuleView>);
+      const result = await session({ env, token: alice.token, automations: store({ [`eip155:${A}`]: [conditional] }).port }).callTool('get_automation_status', ruleId ? { ruleId } : {});
+      expect(result.isError, result.text.slice(0, 300)).toBe(false);
+      return JSON.stringify(result.output.rules);
+    };
+    // Why there is no figure is one sentence, for every reason an observer has.
+    const codes = ['PORTFOLIO_EMPTY', 'PORTFOLIO_PARTIAL', 'PORTFOLIO_TOTAL_WITHHELD', 'PORTFOLIO_WALLET_UNVERIFIED', 'POSITION_NOT_FOUND', 'POSITION_AMBIGUOUS', 'POSITION_RISK_NOT_STATED', 'POSITION_FEES_NOT_READ', 'POSITIONS_UNAVAILABLE', 'HOLDING_NOT_FOUND', 'HOLDING_IS_POSITION', 'BALANCE_UNAVAILABLE', 'LOW_LIQUIDITY', 'SUSPECTED_SPAM', 'NO_PRICE'];
+    const unread = new Set(await Promise.all(codes.map(code => answer(health, { code }, { lastOutcome: 'CONDITION_UNKNOWN' }))));
+    expect(unread.size).toBe(1);
+    expect([...unread][0]).toContain('The health factor of your Aave V3 position on Base: Your wallet could not be read');
+    // A read figure: its side of the threshold is in no field, no label and no sentence, with or without the rule's history.
+    const read = { truth: 'TRUE', value: '1.04', observedAt: '2026-11-09T08:59:00.000Z', source: 'FLOFI_PORTFOLIO' }, held = async (ruleId?: string) => new Set(await Promise.all([[read, 'TRIGGERED', 1, 'TRUE'], [read, 'CONDITION_STILL_MET', 0, 'TRUE'], [{ ...read, truth: 'FALSE', value: '3' }, 'CONDITION_NOT_MET', 0, 'FALSE'],
+      [{ ...read, truth: 'FALSE', value: null, code: 'POSITION_NO_DEBT' }, 'REARMED', 0, 'FALSE']].map(([leaf, lastOutcome, pending, truth]) => answer(health, leaf as object, { lastOutcome, pending, report: { truth } } as Partial<RuleView>, ruleId))));
+    for (const seen of [await held(), await held(id('a'))]) {
+      expect(seen.size).toBe(1);
+      expect(JSON.parse([...seen][0]!)[0]).toMatchObject({ state: 'ACTIVE', lastOutcome: null, lastOutcomeLabel: 'Shown only in the FloFi app', pendingProposals: null, condition: { truth: null, comparisons: [{ metric: 'HEALTH_FACTOR', truth: null, withheld: true }] },
+        explanation: expect.stringContaining('shown only in the FloFi app') });
+    }
   });
 });

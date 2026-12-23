@@ -18,13 +18,16 @@ import { readChannelDeployment } from '../channels/registry.ts';
 import { createPgHandoffStore, deploymentEngineRuntime, fixedWindow, typedId, type EngineRuntime, type HandoffStore, type WindowLimit } from '../platform/index.ts';
 import { embeddedRuntime, flowRuntimeKind } from '../server/flow-runtime.ts';
 import { priceSourceOf, type AutomationConfig } from './config.ts';
+import { createConditionObserver, type PortfolioReader } from './condition-observer.ts';
 import { evaluateRule, type EvaluatorDeps } from './evaluator.ts';
+import type { ConditionObserver } from './expression.ts';
 import type { AutomationLogger } from './log.ts';
 import { notifyOccurrence, type ChannelNotifier } from './notify.ts';
 import { createPgAutomationStore } from './pg-store.ts';
 import type { PriceSource } from './price-source.ts';
 import { creationPriceCheck, marketSourcesOf, type TokenPriceSource } from './market-source.ts';
 import type { AutomationStore } from './store.ts';
+import type { YieldMarketsResult, YieldReadPort } from '../domain/yield-market.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 export type AutomationHost = { readonly db: Database; readonly tenantId: string };
@@ -45,7 +48,9 @@ export async function automationHost(env: Env, config: AutomationConfig, host?: 
 export type AutomationSeams = { readonly runtime?: EngineRuntime; readonly price?: PriceSource; readonly channelSeams?: ProviderSeams; readonly channelLog?: ChannelLogSink | null;
   readonly fetch?: typeof fetch;
   /** CG-008: the tests' token source (default: CoinGecko where its server-side key is configured on this process, else none). */
-  readonly tokens?: TokenPriceSource | null };
+  readonly tokens?: TokenPriceSource | null;
+  /** BUILD-FLOFI-DEFI-INTELLIGENCE-001: the tests' yield port and wallet snapshot reader (default: this deployment's own, loaded on first use), or null for none. */
+  readonly yields?: YieldReadPort | null; readonly portfolio?: PortfolioReader | null; /** All readings at once, instead of the sources above. */ readonly conditions?: ConditionObserver };
 /**
  * BUILD-FLOFI-RELIABILITY-FIX-001 (P04-B): why this process has no Telegram notifier (the channel configuration's own refusal code), or null when it
  * has one. In the standard topology the Railway worker is the only automation processor (no cron calls the web dispatch), so a worker without the
@@ -91,20 +96,48 @@ export function channelNotifier(env: Env, host: AutomationHost, now: () => Date,
  * the origin of notification links. No engine runtime (nothing here runs a flow) and no key material (nothing here mints approvals).
  */
 import { cloakHandoffOrigin } from '../server/deployment.ts';
+import { yieldProviderMode } from '../server/yield-provider-config.ts';
 export type AutomationWorkRuntime = { readonly privateSchedules?: boolean; readonly origin: string; readonly host: AutomationHost; readonly store: AutomationStore; readonly handoffs: HandoffStore;
   readonly price: PriceSource; readonly notifier: ChannelNotifier | null; readonly log: AutomationLogger; readonly now: () => Date;
   /** CG-008: CoinGecko observations of Solana tokens by exact mint, or null where this process has no CoinGecko configuration. */
   readonly tokens: TokenPriceSource | null;
   /** The same prices read only to refuse a token without one when its rule is created (`creationPriceCheck`). */
-  readonly tokenCheck?: TokenPriceSource | null };
+  readonly tokenCheck?: TokenPriceSource | null;
+  /** The readings of condition expressions: these prices, the yield port and the rule owner’s own wallet. */ readonly conditions?: ConditionObserver };
 /** The web deployment's runtime: the work runtime plus what the owner's operations need (configuration, abuse limiter, engine gates). */
 export type AutomationRuntime = AutomationWorkRuntime & { readonly config: AutomationConfig; readonly allow: WindowLimit; readonly engine: EngineRuntime };
+const portUnavailable: YieldMarketsResult = Object.freeze({ markets: [], total: 0, observedAt: new Date(0).toISOString(), sources: Object.freeze([{ source: 'FLOFI_ONCHAIN' as const, status: 'UNAVAILABLE' as const,
+  code: 'YIELD_SOURCE_UNAVAILABLE', retrievedAt: null }]) });
+/**
+ * The deployment's yield port and wallet reader, loaded the first time a condition needs them: a process whose rules only watch prices never loads either. Both only
+ * read. A module that cannot be loaded here is an unavailable source (its comparisons are unknown), never a failed evaluation.
+ */
+function deploymentYields(env: Env): YieldReadPort {
+  const port = async () => (await import('../server/yield-service.ts')).yieldService(env);
+  return { markets: query => port().then(p => p.markets(query)).catch(() => portUnavailable), byId: ids => port().then(p => p.byId(ids)).catch(() => portUnavailable),
+    history: (id, days) => port().then(p => p.history(id, days)).catch(() => ({ ok: false, code: 'SOURCE_UNAVAILABLE' }) as const) };
+}
+const deploymentPortfolio = (env: Env): PortfolioReader => async wallet => {
+  try { return await (await import('../server/portfolio-service.ts')).readPortfolioSnapshot({ wallets: [{ ...wallet, verified: true, origin: 'ACCOUNT' }], env }); }
+  catch { return { ok: false, code: 'PORTFOLIO_UNAVAILABLE' }; }
+};
+/** Whether this deployment has a yield provider with history (`server/yield-provider-config.ts`); without one a TVL change cannot be read. */
+const yieldHistory = (env: Env) => yieldProviderMode(env) !== 'off';
+const observers = new WeakMap<object, ConditionObserver>();
+/** One observer per process and environment, so every rule and every owner's request share its short memo (a wallet's snapshot only for that wallet). A test's seams get their own. */
+function conditionsOf(env: Env, price: PriceSource, tokens: TokenPriceSource | null, seams: AutomationSeams): ConditionObserver {
+  const own = Object.keys(seams).some(key => key === 'price' || key === 'tokens' || key === 'yields' || key === 'portfolio' || key === 'fetch'), held = own ? undefined : observers.get(env);
+  if (held) return held;
+  const observer = createConditionObserver({ price, tokens, yields: seams.yields !== undefined ? seams.yields : own ? null : deploymentYields(env), yieldHistory: seams.yields ? true : yieldHistory(env),
+    portfolio: seams.portfolio !== undefined ? seams.portfolio : own ? null : deploymentPortfolio(env) });
+  if (!own) observers.set(env, observer);
+  return observer;
+}
 export function automationWorkRuntime(env: Env, settings: Pick<AutomationConfig, 'origin' | 'price'>, host: AutomationHost, log: AutomationLogger, now: () => Date,
   seams: AutomationSeams = {}): AutomationWorkRuntime {
-  const market = marketSourcesOf(env, priceSourceOf(settings.price, seams.fetch), seams.fetch);
+  const market = marketSourcesOf(env, priceSourceOf(settings.price, seams.fetch), seams.fetch), price = seams.price ?? market.price, tokens = seams.tokens !== undefined ? seams.tokens : market.tokens;
   return { privateSchedules: cloakHandoffOrigin(env) === settings.origin, origin: settings.origin, host, store: createPgAutomationStore(host.db, host.tenantId), handoffs: createPgHandoffStore(host.db, host.tenantId),
-    price: seams.price ?? market.price, notifier: channelNotifier(env, host, now, seams), log, now,
-    tokens: seams.tokens !== undefined ? seams.tokens : market.tokens,
+    price, notifier: channelNotifier(env, host, now, seams), log, now, tokens, conditions: seams.conditions ?? conditionsOf(env, price, tokens, seams),
     tokenCheck: seams.tokens !== undefined ? seams.tokens : seams.fetch ? market.tokens : creationPriceCheck(env) };
 }
 export function automationRuntime(env: Env, config: AutomationConfig, host: AutomationHost, log: AutomationLogger, now: () => Date, seams: AutomationSeams = {}): AutomationRuntime {
@@ -119,7 +152,7 @@ export const NOTIFY_RETRY_MS = 60_000;
 export const NOTIFY_BLOCKED_RETRY_MS = 300_000;
 /** The work handlers of automations (the same in the scheduler endpoint's drain and in the Railway worker). */
 export function automationHandlers(rt: AutomationWorkRuntime): Record<(typeof AUTOMATION_WORK_KINDS)[number], WorkHandler> {
-  const evaluator: EvaluatorDeps = { store: rt.store, price: rt.price, log: rt.log, now: rt.now, newId: newAutomationId, tokens: rt.tokens };
+  const evaluator: EvaluatorDeps = { store: rt.store, price: rt.price, log: rt.log, now: rt.now, newId: newAutomationId, tokens: rt.tokens, conditions: rt.conditions ?? null };
   return {
     'automation.evaluate': async (item, settle) => {
       const ruleId = item.payload.ruleId;

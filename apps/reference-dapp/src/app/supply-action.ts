@@ -5,7 +5,8 @@ import { createSupplyService, type SupplyWalletDiagnostic, type SupplyService } 
 import { join } from 'node:path';
 import { createCatalogLendingReadRpc, createLendingReadRpcs } from '../server/supply-rpc';
 import { cloudFlow } from './cloud-flow';
-import { catalogNetworkOfChain, catalogNetworkOfRun, catalogNetworkOfWorkflow, localCatalogNetworkMode, type CatalogNetworkRuntime } from '../server/catalog-networks';
+import { aaveMarketReserves } from '../server/aave-market-reads';
+import { catalogNetworkOfRun, catalogNetworkOfWorkflow, localCatalogNetworkMode, type CatalogNetworkRuntime } from '../server/catalog-networks';
 import type { AaveMarketCatalog } from '@defi-workflow-engine/reference-compiler';
 let service:SupplyService|null=null;
 function current():SupplyService {
@@ -85,9 +86,6 @@ export async function supplyHandoff(id:string,step:'APPROVAL'|'SUPPLY'|'BORROW'|
  * owner, balances and account aggregates). Read-only: it prepares and authorizes nothing; Simulate re-reads everything it relies on.
  */
 export async function supplyReserves(chain:string,account?:string):Promise<{ok:true;value:AaveMarketCatalog}|{ok:false;code:string}>{
-  const network=catalogNetworkOfChain(chain);
-  if(!network?.flows.lending||(account!==undefined&&!/^0x[0-9a-fA-F]{40}$/.test(account)))return{ok:false,code:'SUPPLY_NETWORK_UNAVAILABLE'};
-  const args=account===undefined?[chain]:[chain,account];
-  const cloud=await cloudFlow<AaveMarketCatalog>(network.flows.lending,'reserves',args);if(cloud)return cloud;
-  try{return{ok:true,value:await catalog(network).reserves(chain,account)};}catch(cause){const code=cause instanceof Error?cause.message:'';return{ok:false,code:/^[A-Z][A-Z0-9_]{2,80}$/.test(code)?code:'SUPPLY_SERVICE_UNAVAILABLE'};}
+  // BUILD-FLOFI-DEFI-INTELLIGENCE-001: the read itself lives in the server module every surface and the worker share (no Next.js request in its closure).
+  return aaveMarketReserves(chain,account);
 }

@@ -3,10 +3,10 @@
 import { ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY as PROFILE } from '@defi-workflow-engine/action-registry';
 import { decodeOrcaPosition, decodeRpcAccount, decodeSplTokenAccount, decodeToken2022Account, decodeWhirlpool, orcaLiquidityAmounts, orcaPositionAddress,
   orcaPositionTokenAccount, orcaPriceFromSqrtPrice, orcaSqrtPriceAtTick, readSolanaAccounts, verifySolanaCluster, type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
-import { liquidityPositionOperations, type LiquidityPositionView } from '../domain/liquidity-positions';
+import { liquidityPositionOperations, type LiquidityPositionView } from '../domain/liquidity-positions.ts';
 import { isSolanaPublicKey } from '@defi-workflow-engine/workflow-contracts';
-import type { DefiPosition, PositionScan } from '../domain/defi-positions';
-import type { ValuePositionAsset } from './defi-positions-evm';
+import type { DefiPosition, PositionScan } from '../domain/defi-positions.ts';
+import type { ValuePositionAsset } from './defi-positions-evm.ts';
 
 export const ORCA_POSITION_LIMIT = 40;
 const TOKEN_ACCOUNT_LIMIT = 400;
@@ -64,7 +64,12 @@ export async function orcaPositions(rpc: SolanaRpc, owner: string, now: Date, va
     try {
       const position = decodeOrcaPosition(keys[2 + index * 2]!, positionAccount.data);
       if (position.positionMint !== candidate.mint) throw invalid();
-      if (position.whirlpool !== PROFILE.pool.address) continue;
+      // BUILD-FLOFI-DEFI-INTELLIGENCE-001: this scan values the registered pool only. A position holding something in any other Whirlpool was skipped in
+      // silence, so the wallet was told its positions were complete: it is still not listed, and the scan now says it is partial.
+      if (position.whirlpool !== PROFILE.pool.address) {
+        if (BigInt(position.liquidity) || position.feeOwedA !== '0' || position.feeOwedB !== '0') partial = true;
+        continue;
+      }
       const certificate = snapshot.accounts[1 + index * 2];
       if (!certificate || certificate.owner !== candidate.program) throw invalid();
       const token = decodeSplTokenAccount(certificate.data, candidate.program === PROFILE.programs.token2022);

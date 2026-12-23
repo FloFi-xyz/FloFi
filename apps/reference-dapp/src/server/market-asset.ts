@@ -26,7 +26,12 @@ const MARKET_ASSET_ENTRIES = 300;
 const TIMEOUT_MS = 5_000;
 const LEAN = 'localization=false&tickers=false&community_data=false&developer_data=false&sparkline=false';
 
-class Refused extends Error { constructor(readonly status: number, readonly pause: number) { super('MARKET_ASSET_SOURCE_FAILED'); } }
+// Fields declared and assigned by hand: the worker loads this module on plain Node, which refuses TypeScript parameter properties.
+class Refused extends Error {
+  readonly status: number;
+  readonly pause: number;
+  constructor(status: number, pause: number) { super('MARKET_ASSET_SOURCE_FAILED'); this.status = status; this.pause = pause; }
+}
 
 export function createMarketAssetReader({ env, fetcher = fetch, now = Date.now }: { env: Env; fetcher?: Fetch; now?: () => number }) {
   const held = new Map<string, { readonly read: MarketAssetRead; readonly until: number }>();

@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/**
+ * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (B04): a person's holdings beside the yield markets that take the same asset. Pure: it reads nothing, and FloFi renders its result
+ * itself, because every figure here is about the person's money and none of them ever reaches an AI model.
+ *
+ *  - It compares, it does not advise. Alternatives come in one stated order (`YIELD_COMPARISON_RULE`); no field says which one to choose, and a higher rate is never
+ *    called better or safer. What makes a rate less comparable is stated as a flag next to it.
+ *  - Only the same exact asset is compared, by address or mint. On another network that means the same issuer's asset (`crossNetworkAsset`), and the move needs a bridge.
+ *    ETH and WETH are two assets. Liquidity pools are left out: they hold a second asset and carry impermanent loss.
+ *  - One basis on both sides: a market's `apy` is its whole rate, so a position proved to be in a market is compared at that market's `apy` too. Jupiter Lend Earn pays
+ *    rewards the snapshot's own rate leaves out: without its market in the list, what the deposit earns is unknown, and so is every difference.
+ *  - The yearly figure is gross and an estimate: today's value at the difference between today's rates, held still for a year.
+ *  - A switching cost is known only when the caller supplies a verified amount. Otherwise it is UNKNOWN, and with any cost unknown there is no break-even.
+ */
+import { SOLANA_LENDING_PROFILES, solanaLendingAssetOf } from '@defi-workflow-engine/action-registry';
+import type { PortfolioSnapshot, SnapshotRow } from './portfolio-snapshot.ts';
+import { networkIdentity } from './network-registry.ts';
+import { centsText, signedCents } from './portfolio-intelligence.ts';
+import { CANONICAL_STABLECOINS, displayPriceAsset } from './price-assets.ts';
+import { aaveYieldId, APY_DIGITS, compareDecimals, cutDecimal, decimalAtLeast, decimalPerMille, solanaLendingYieldId, subtractDecimals, yieldAssetKey, type YieldMarket } from './yield-market.ts';
+
+/** Same network before others, usual rates before unusual ones, then the higher rate. An order for reading, not a ranking of quality. */
+export const YIELD_COMPARISON_RULE = 'SAME_NETWORK_THEN_USUAL_THEN_APY' as const;
+export const LOW_TVL_USD = '1000000';
+/** From this share of the rate on, in thousandths, rewards are pointed out: they are paid in another token and can end. */
+export const REWARD_SHARE_PER_MILLE = 250;
+
+export type SwitchCostKind = 'NETWORK_FEES' | 'PLATFORM_FEE' | 'BRIDGE_FEE' | 'SLIPPAGE';
+/** USD amounts to the cent ("1.50") the caller verified, from a quote it holds for this very move, by kind. A kind that is absent or malformed is unknown. */
+export type VerifiedSwitchCosts = Readonly<Partial<Record<SwitchCostKind, string>>>;
+export type SwitchCosts = { readonly items: readonly { readonly kind: SwitchCostKind; readonly usd: string | 'UNKNOWN' }[]; readonly totalUsd: string | 'UNKNOWN' };
+export type YieldComparisonFlag = 'VARIABLE_RATE' | 'OUTLIER' | 'LOW_TVL' | 'TVL_UNKNOWN' | 'REWARD_SHARE';
+export type YieldAlternative = {
+  readonly market: YieldMarket;
+  readonly relation: 'SAME_NETWORK' | 'NEEDS_BRIDGE';
+  /** The market's APY minus what the holding earns now, in percentage points, signed; null when the current rate is unknown. */ readonly differencePoints: string | null;
+  /** Estimated gross difference over a year at today's value and rates, signed USD; null when it cannot be computed. */ readonly yearlyUsd: string | null;
+  readonly costs: SwitchCosts;
+  /** Whole days of the difference that pay for the move. Set only when `breakEven` is KNOWN. */ readonly breakEvenDays: number | null;
+  readonly breakEven: 'KNOWN' | 'COSTS_UNKNOWN' | 'NO_GAIN';
+  readonly flags: readonly YieldComparisonFlag[];
+};
+type Holding = { /** Stable within the snapshot. */ readonly key: string; readonly wallet: number; readonly network: string; readonly symbol: string; readonly address: string | null;
+  readonly valueUsd: string; readonly alternatives: readonly YieldAlternative[]; /** How many matched, beyond the ones listed. */ readonly alternativesTotal: number };
+export type IdleHolding = Holding;
+export type EarningHolding = Holding & { readonly protocol: string; readonly positionId: string | null; /** The market the position is proved to be in, when it is one of `markets`. */ readonly marketId: string | null;
+  /** What the deposit earns now, on the basis of the markets beside it; null when that is not known. */ readonly apy: string | null;
+  /** A reward rate the provider states for that market and `apy` does not hold: the person may earn it too, so a gain may be smaller than shown. */ readonly apyRewardApart: string | null;
+  /** The same position owes a debt: moving the deposit can lower its health factor or be refused. */ readonly backsDebt: boolean };
+export type YieldPortfolioComparison = {
+  readonly rule: typeof YIELD_COMPARISON_RULE;
+  readonly observedAt: string;
+  readonly idle: readonly IdleHolding[]; readonly earning: readonly EarningHolding[];
+  /** Holdings left out and why, so that a partial comparison never reads as a complete one. */
+  readonly notCompared: { readonly unpriced: number; readonly belowMinimum: number; readonly withoutMarket: number; readonly liquidity: number };
+  readonly snapshotComplete: boolean;
+};
+export type YieldComparisonOptions = {
+  /** Verified costs of moving one holding (its `key`) into one market (its id), when the caller has them. */ readonly costs?: (holding: string, market: string) => VerifiedSwitchCosts | null;
+  readonly minimumUsd?: string; readonly alternatives?: number;
+};
+
+/** The issuer's asset behind an address, for the few identities FloFi holds on several networks; null for any other, which is then compared on its own network only. */
+export function crossNetworkAsset(network: string, address: string | null): string | null {
+  const chain = networkIdentity(network)?.chain;
+  if (!chain) return null;
+  const key = yieldAssetKey(network, address);
+  if (key === 'native') return chain.startsWith('eip155:') ? 'ETH' : null;
+  return CANONICAL_STABLECOINS.get(`${chain}:${key}`)?.asset ?? (displayPriceAsset({ chainId: chain, decimals: 18, address: key }) === 'ETH' ? 'WETH' : null);
+}
+/** "Aave V3" and "aave-v3" name one protocol: positions carry the first, markets the second. */
+const protocolKey = (protocol: string) => protocol.trim().toLowerCase().replace(/[\s_]+/g, '-');
+/** The kind and id that end a lending position's key (`lendingPositionKey`: `<chain>:<protocol>:<kind>:<id>`). */
+const positionRef = (row: SnapshotRow) => (row.positionId ?? '').split(':').slice(-2);
+/**
+ * The FloFi market a position's deposit is in, by the position's own identity and exact asset. Aave has one market per
+ * asset and network, and FloFi reads Kamino obligations of the Main Market alone. A Jupiter Lend deposit is an Earn deposit only when its share mint says so: the same
+ * mint in a Borrow vault is collateral at another rate, in no market a yield is offered in. Null when nothing proves one.
+ */
+function marketOfPosition(row: SnapshotRow, protocol: string, asset: string): string | null {
+  if (protocol === 'aave-v3') return row.asset.address ? aaveYieldId(row.network, row.asset.address) : null;
+  const [kind, id] = positionRef(row), markets = row.network === 'solana' ? SOLANA_LENDING_PROFILES.find(profile => profile.protocol === protocol)?.markets ?? [] : [];
+  const market = markets.find(item => (kind === 'KAMINO_OBLIGATION' && item.product === 'KAMINO_RESERVE' || kind === 'JUPITER_EARN' && item.product === 'JUPITER_EARN' && item.fTokenMint === id)
+    && yieldAssetKey('solana', solanaLendingAssetOf(item, 'supply')?.mint ?? '') === asset);
+  return market ? solanaLendingYieldId(market.id) : null;
+}
+/** `cents` × `points` percent, in signed cents, cut toward zero. */
+function percentOfCents(cents: bigint, points: string): bigint | null {
+  const cut = cutDecimal(points, APY_DIGITS), match = cut === null ? null : /^(-?)(\d+)(?:\.(\d+))?$/.exec(cut);
+  if (!match) return null;
+  const scaled = BigInt(match[2]! + (match[3] ?? '').padEnd(APY_DIGITS, '0'));
+  const amount = cents * scaled / (100n * 10n ** BigInt(APY_DIGITS));
+  return match[1] ? -amount : amount;
+}
+function costsOf(relation: YieldAlternative['relation'], verified: VerifiedSwitchCosts | null): SwitchCosts & { readonly cents: bigint | null } {
+  const kinds: readonly SwitchCostKind[] = relation === 'NEEDS_BRIDGE' ? ['NETWORK_FEES', 'PLATFORM_FEE', 'BRIDGE_FEE', 'SLIPPAGE'] : ['NETWORK_FEES', 'PLATFORM_FEE'];
+  const amounts = kinds.map(kind => { const cents = signedCents(verified?.[kind]); return { kind, cents: cents !== null && cents >= 0n ? cents : null }; });
+  const cents = amounts.some(item => item.cents === null) ? null : amounts.reduce((sum, item) => sum + item.cents!, 0n);
+  return { items: amounts.map(item => ({ kind: item.kind, usd: item.cents === null ? 'UNKNOWN' : centsText(item.cents) })), totalUsd: cents === null ? 'UNKNOWN' : centsText(cents), cents };
+}
+/** What makes a rate less comparable. The reward share is of the rewards inside `apy`: a reward the provider states beside a rate read on chain is not part of that rate. */
+export function yieldFlags(market: YieldMarket): readonly YieldComparisonFlag[] {
+  const reward = decimalPerMille(market.source === 'FLOFI_ONCHAIN' || market.apyBase !== null ? subtractDecimals(market.apy, market.apyBase) : market.apyReward, market.apy);
+  return ['VARIABLE_RATE', ...market.outlier ? ['OUTLIER' as const] : [], ...market.tvlUsd === null ? ['TVL_UNKNOWN' as const] : decimalAtLeast(market.tvlUsd, LOW_TVL_USD) ? [] : ['LOW_TVL' as const],
+    ...reward !== null && reward >= REWARD_SHARE_PER_MILLE ? ['REWARD_SHARE' as const] : []];
+}
+/** A market a deposit of one asset can be compared with: a stated rate, open as far as FloFi knows, and nothing but that asset in it. */
+const comparable = (market: YieldMarket) => market.apy !== null && market.execution.kind !== 'CLOSED_NOW' && market.category !== 'LIQUIDITY' && market.tokens.length === 1;
+
+export function compareWithPortfolio(snapshot: PortfolioSnapshot, markets: readonly YieldMarket[], options: YieldComparisonOptions = {}): YieldPortfolioComparison {
+  const offers = markets.filter(comparable), minimum = signedCents(options.minimumUsd ?? '1.00') ?? 100n, shown = Math.min(Math.max(Math.trunc(options.alternatives ?? 5), 1), 20);
+  const left = { unpriced: 0, belowMinimum: 0, withoutMarket: 0, liquidity: 0 };
+
+  /** The markets that take this exact asset, except the one it is already in. `apy`: what it earns now. */
+  function holdingOf(row: SnapshotRow, key: string, cents: bigint, apy: string | null, current: (market: YieldMarket) => boolean): Holding {
+    const asset = yieldAssetKey(row.network, row.asset.address), issuer = crossNetworkAsset(row.network, row.asset.address);
+    const alternatives = offers.flatMap((market): YieldAlternative[] => {
+      const [token] = market.tokens, same = market.network === row.network;
+      if (current(market) || !(same ? yieldAssetKey(market.network, token!.address) === asset : issuer !== null && crossNetworkAsset(market.network, token!.address) === issuer)) return [];
+      const relation = same ? 'SAME_NETWORK' as const : 'NEEDS_BRIDGE' as const, differencePoints = subtractDecimals(market.apy, apy);
+      const yearly = differencePoints === null ? null : percentOfCents(cents, differencePoints), costs = costsOf(relation, options.costs?.(key, market.id) ?? null);
+      const breakEven = yearly !== null && yearly <= 0n ? 'NO_GAIN' as const : yearly === null || costs.cents === null ? 'COSTS_UNKNOWN' as const : 'KNOWN' as const;
+      return [{ market, relation, differencePoints, yearlyUsd: yearly === null ? null : centsText(yearly), costs: { items: costs.items, totalUsd: costs.totalUsd },
+        breakEvenDays: breakEven === 'KNOWN' ? Number((costs.cents! * 365n + yearly! - 1n) / yearly!) : null, breakEven, flags: yieldFlags(market) }];
+    });
+    alternatives.sort((a, b) => Number(a.relation === 'NEEDS_BRIDGE') - Number(b.relation === 'NEEDS_BRIDGE') || Number(a.market.outlier) - Number(b.market.outlier)
+      || -(compareDecimals(a.market.apy, b.market.apy) ?? 0) || (a.market.id < b.market.id ? -1 : 1));
+    return { key, wallet: row.wallet, network: row.network, symbol: row.asset.symbol, address: row.asset.address, valueUsd: centsText(cents), alternatives: alternatives.slice(0, shown),
+      alternativesTotal: alternatives.length };
+  }
+  /** The row's value when it can be compared; otherwise it is counted under why not. */
+  function valueOf(row: SnapshotRow): bigint | null {
+    const cents = signedCents(row.valueUsd);
+    if (cents === null) { left.unpriced += 1; return null; }
+    if (cents < minimum) { left.belowMinimum += 1; return null; }
+    return cents;
+  }
+
+  const idle: IdleHolding[] = [], earning: EarningHolding[] = [];
+  // A debt read as exactly zero is none; one that was not read may be there.
+  const debts = snapshot.rows.filter(row => row.kind === 'DEBT' && row.protocol !== null && row.units !== '0');
+  snapshot.rows.forEach((row, index) => {
+    if (row.kind === 'LIQUIDITY') { left.liquidity += 1; return; }
+    if (row.kind !== 'LIQUID' && row.kind !== 'SUPPLIED') return;
+    const cents = valueOf(row);
+    if (cents === null) return;
+    if (row.kind === 'LIQUID') {
+      // Idle means it earns nothing where it is, so the whole rate is the difference.
+      const holding = holdingOf(row, `${row.wallet}:${row.asset.key}`, cents, '0', () => false);
+      if (holding.alternativesTotal) idle.push(holding); else left.withoutMarket += 1;
+      return;
+    }
+    const protocol = protocolKey(row.protocol ?? ''), asset = yieldAssetKey(row.network, row.asset.address);
+    const own = marketOfPosition(row, protocol, asset);
+    const inIt = (market: YieldMarket) => own !== null && (market.id === own
+      // The provider also lists other instances of one protocol (Aave Prime, other Kamino markets): only the one FloFi's registry proved is where the position is.
+      || market.source === 'DEFILLAMA' && market.execution.kind === 'EXECUTABLE' && market.execution.action === 'supply' && market.protocol === protocol && market.network === row.network
+        && market.tokens.length === 1 && yieldAssetKey(market.network, market.tokens[0]!.address) === asset && (market.execution.market === null || solanaLendingYieldId(market.execution.market) === own));
+    // A market has one supply rate, so the market's is the position's. The rate the snapshot read is the same one, except where it may leave Jupiter Lend Earn's rewards out.
+    const mine = markets.find(inIt) ?? null, live = mine?.source === 'FLOFI_ONCHAIN' ? mine.apy : null, base = protocol === 'jupiter-lend' && positionRef(row)[0] !== 'JUPITER_VAULT';
+    const stated = base ? null : cutDecimal(row.apyPercent, APY_DIGITS), apy = live ?? stated ?? mine?.apy ?? null, apart = base || !mine ? null : live !== null ? mine.enrichment?.apyReward : stated !== null ? mine.apyReward : null;
+    earning.push({ ...holdingOf(row, `${row.wallet}:${row.positionId ?? index}:${row.asset.key}`, cents, apy, inIt), protocol, positionId: row.positionId, marketId: mine?.id ?? null, apy,
+      apyRewardApart: apart && compareDecimals(apart, '0') === 1 ? apart : null,
+      // An Aave account is one position; each Kamino obligation and Jupiter Lend vault is its own, and an Earn deposit backs none of them.
+      backsDebt: debts.some(debt => debt.wallet === row.wallet && debt.network === row.network && protocolKey(debt.protocol!) === protocol && (debt.positionId === null || row.positionId === null || debt.positionId === row.positionId)) });
+  });
+  const byValue = (a: Holding, b: Holding) => { const difference = signedCents(b.valueUsd)! - signedCents(a.valueUsd)!; return difference > 0n ? 1 : difference < 0n ? -1 : a.key < b.key ? -1 : 1; };
+  return { rule: YIELD_COMPARISON_RULE, observedAt: snapshot.observedAt, idle: idle.sort(byValue), earning: earning.sort(byValue), notCompared: left, snapshotComplete: snapshot.totals.complete };
+}

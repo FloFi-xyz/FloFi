@@ -8,6 +8,7 @@
  *   - the canonical object is validated by the canonical `validateAutomationInput`, never by a second schema;
  *   - nothing here decides the execution mode: a caller reaches this only after the owner explicitly chose "Automatic within limits";
  *   - confirm-mode limits are proposal limits, not authority: delegated limits come from `terms` (what the owner reviews and signs);
+ *   - a condition expression is never delegated: its owner confirms every occurrence, and it is evaluated again when they open one (`DELEGATION_NOT_APPLICABLE`);
  *   - a daily watch or a notify-only trigger executes nothing, so there is nothing to delegate (`DELEGATION_NOT_APPLICABLE`);
  *   - a saved-workflow action is refused until it reuses AUTOMATION-001's saved-workflow binding (`DELEGATED_SAVED_WORKFLOW_NOT_IMPLEMENTED`);
  *   - "Automate this workflow" sends the exact Canvas workflow: its steps are re-derived here from the document by exact node reproduction
@@ -35,7 +36,8 @@ export function delegatedSourceFromAutomation(automation: unknown, terms: Delega
   const canonical = validateAutomationInput(automation, now);
   if (!canonical.ok) return canonical;
   const input = automation as AutomationInput;
-  if (input.kind === 'DAILY_WATCH' || !input.action) return { ok: false, code: 'DELEGATION_NOT_APPLICABLE' };
+  // Also an expression FloFi would store as a single condition: what the owner wrote decides, not how it is kept.
+  if (input.kind === 'DAILY_WATCH' || !input.action || input.kind === 'PRICE_TRIGGER' && !input.condition) return { ok: false, code: 'DELEGATION_NOT_APPLICABLE' };
   if (input.action.kind !== 'ROUTE') return { ok: false, code: 'DELEGATED_SAVED_WORKFLOW_NOT_IMPLEMENTED' };
   // CG-008: a token by mint is never delegated (owner-confirmed occurrences only).
   const action = input.action, condition = input.kind === 'PRICE_TRIGGER' ? input.condition : null;

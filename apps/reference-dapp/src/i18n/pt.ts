@@ -26,6 +26,7 @@ import { productPortuguese } from './pt-product';
 import { domainPortuguese } from './pt-domain';
 import { portugueseWallets } from './pt-wallets';
 import { portugueseAutomations } from './pt-automations';
+import { portugueseAutomationConditions } from './pt-automation-conditions';
 import { portugueseDelegation } from './pt-delegation';
 import { portugueseRobinhood } from './pt-robinhood';
 import { portugueseBase } from './pt-base';
@@ -153,6 +154,7 @@ export const portuguese: Readonly<Record<string, string>> = {
   ...portugueseUniversalBridge,
   ...portugueseBuyBitcoin,
   ...portugueseAutomations,
+  ...portugueseAutomationConditions,
   ...portugueseRobinhood,
   ...portugueseBase,
   ...portugueseSolanaComposition,
