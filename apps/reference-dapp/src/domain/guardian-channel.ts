@@ -13,16 +13,16 @@
  */
 import { formatWhen } from '../automations/explain.ts';
 import { networkName, say as bilingual } from '../automations/expression.ts';
-import { GUARDIAN_TYPES, guardianPreset, guardianText, guardianTypeText, type GuardianType } from '../automations/guardian.ts';
+import { GUARDIAN_TYPES, guardianPreset, guardianText, guardianTypeText, type GuardianExpression, type GuardianType } from '../automations/guardian.ts';
 import type { GuardiansView, RuleHistoryView } from '../automations/views.ts';
 import type { Language } from '../i18n/language.ts';
 import { translate } from '../i18n/translate.ts';
 import { guardianDrafts, guardianEdited, guardianSettled, saysNoChange, type GuardianSaid } from './guardian-authoring.ts';
 import { guardianSentence, type GuardianAsked } from './guardian-chat.ts';
 import { guardianIntent, type GuardianIntent } from './guardian-intent.ts';
-import { guardianLinkPath, guardianLinkScope, guardianPagePath, GUARDIANS_PAGE, type GuardianLinkEdit } from './guardian-link.ts';
+import { changedLine, guardianChanges, guardianLinkPath, guardianLinkScope, guardianMarkets, guardianPagePath, GUARDIANS_PAGE, withLinkEdit, type GuardianLinkEdit } from './guardian-link.ts';
 import { guardianQuestion, STEP_LABELS } from './guardian-question.ts';
-import { alertsLabel, attentionLabel, attentionText, checkLine, groupGuardians, guardianRefs, historyLines, missingText, partialText, refusalText, scopeLine, statusLabel, targetLine, typeLabel, unreadText, valueLine,
+import { alertsLabel, attentionLabel, attentionText, checkLine, groupGuardians, guardianRefs, guardianSettings, historyLines, missingText, partialText, refusalText, scopeLine, statusLabel, targetLine, typeLabel, unreadText, valueLine,
   type GuardianEntry, type WatchedTarget } from './guardian-view.ts';
 import { shortAddress } from './wallet-portfolio.ts';
 
@@ -61,6 +61,9 @@ export const readsGuardians = ({ op }: GuardianIntent): boolean => op === 'LIST'
 
 /** What it waits for, said as that and not as what is so now. */
 const condition = (clause: string, language: Language): string => `${bilingual(language, 'Condition', 'Condição')}: ${clause}`;
+/** The other markets a condition compares with, when they are not the usual ones. */
+const markets = (expression: GuardianExpression, language: Language): string => { const { networks, minTvl } = guardianMarkets(expression, language) ?? { networks: '', minTvl: null };
+  return lines(networks && networks !== translate(language, 'Same network') && `${translate(language, 'Markets')}: ${networks}`, minTvl && `${translate(language, 'Minimum TVL (USD)')}: ${minTvl}`); };
 const lines = (...parts: readonly (string | null | false | undefined)[]): string => parts.filter(Boolean).join('\n');
 const idOf = (entry: GuardianEntry): string => entry.rules[0]!.ruleId;
 const has = (entry: GuardianEntry, id: string): boolean => entry.rules.some(rule => rule.ruleId === id);
@@ -145,7 +148,9 @@ function change(entry: GuardianEntry, intent: GuardianIntent, language: Language
   const edit = op === 'EDIT' && intent.draft ? changed(entry, intent.draft) : null, path = guardianLinkPath(op === 'EDIT' ? { kind: 'CHANGE', ruleId, op, edit } : { kind: 'CHANGE', ruleId, op });
   // A pause that is not running keeps nothing running, so a Guardian that is paused is deleted without that sentence.
   const text = translate(language, op === 'DELETE' && !checks(entry) ? 'To delete “{0}”, confirm in FloFi.' : CONFIRM[op], entry.name);
-  return { text: lines(text, edit?.expression && condition(guardianText(edit.expression, language, null, entry.rules[0]!.timezone), language)), link: path ? link(language, path) : page };
+  // Every setting that changes, as it is and as it would be: the condition is not the only one that can end an alert.
+  const saved = edit && guardianSettings(entry), next = saved && withLinkEdit(saved, edit);
+  return { text: lines(text, ...saved && next ? guardianChanges(saved, next, language).map(changedLine) : []), link: path ? link(language, path) : page };
 }
 /** A new Guardian, as FloFi read it, and the form filled in with it. Only the person's own words are in it, so no grant is needed. */
 function drafted(said: GuardianSaid, language: Language): GuardianMessage | null {
@@ -155,7 +160,7 @@ function drafted(said: GuardianSaid, language: Language): GuardianMessage | null
   const path = guardianLinkPath({ kind: 'DRAFT', draft: { type, mode: said.mode ?? 'NOTIFY', scope, expression: own, recipe, cooldownMinutes: said.cooldownMinutes ?? start.cooldownMinutes, recovery: said.recovery ?? start.recovery } });
   const where = [...said.scope.protocols, ...said.scope.networks.map(networkName), ...said.scope.assets].join(' · ');
   const choose = [...own ? [] : ['the condition'], ...scope ? [] : ['what it watches'], ...said.mode === 'PREPARE' && !recipe ? ['what to prepare'] : []].map(part => translate(language, part));
-  return { text: lines([guardianTypeText(type, language), ...where ? [where] : []].join(' · '), own && condition(guardianText(own, language, said.scope.assets.length === 1 ? said.scope.assets[0]! : null, translate(language, 'your time zone')), language),
+  return { text: lines([guardianTypeText(type, language), ...where ? [where] : []].join(' · '), own && condition(guardianText(own, language, said.scope.assets.length === 1 ? said.scope.assets[0]! : null, translate(language, 'your time zone')), language), own && markets(own, language),
     own && preset && translate(language, 'This condition is a starting point.'), recipe && translate(language, 'It prepares a workflow to {0}.', translate(language, STEP_LABELS[recipe.kind])),
     choose.length ? translate(language, 'Create it in FloFi. In the form, choose {0}.', choose.join(', ')) : translate(language, 'Create it in FloFi: the form opens filled in.')), link: link(language, path ?? GUARDIANS_PAGE) };
 }

@@ -48,6 +48,12 @@ describe('Guardian model', () => {
     expect(guardianText(expression('BORROW_APY', '2'), 'PT')).toBe('taxa do empréstimo subiu mais de 2 pontos percentuais');
     expect(guardianText(expression('MARKET_LIQUIDITY_USD', '-20', 'LTE'), 'EN')).toBe('available liquidity fell by at least 20%');
   });
+  it('leaves out the name of an asset without a trace, for whoever may not know what the wallet holds', () => {
+    const read = readGuardianExpression({ version: 1, checkEveryMinutes: 60, root: { op: 'AND', id: 'a', nodes: [{ op: 'IS', id: 'c1', metric: 'AVAILABLE_BALANCE', comparison: 'GT', value: '1' }, { op: 'IS', id: 'c2', metric: 'AVAILABLE_BALANCE', comparison: 'LT', value: '9' }] } }, 'IDLE');
+    if (!read.ok) throw new Error(read.code);
+    expect([guardianText(read.expression, 'EN', 'USDC'), guardianText(read.expression, 'EN'), guardianText(read.expression, 'PT', null)]).toEqual(['available balance is above 1 USDC and available balance is below 9 USDC',
+      'available balance is above 1 and available balance is below 9', 'saldo disponível está acima de 1 e saldo disponível está abaixo de 9']);
+  });
   it('is evaluated by the same three-valued engine', () => {
     const { expression } = guardian(), at = { now: Date.parse('2026-12-23T12:00:00Z'), timezone: 'UTC' };
     const reading = (value: string) => new Map([['c1', { ok: true as const, value, observedAt: '2026-12-23T12:00:00Z', source: 'FLOFI_PORTFOLIO', evidence: 'PUBLIC_READ_ONLY' as const }]]);

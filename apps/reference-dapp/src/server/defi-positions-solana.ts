@@ -49,7 +49,7 @@ function poolReserves(vaults: readonly (ReturnType<typeof decodeRpcAccount> | un
 }
 /** Standalone position certificates in this wallet on the registered pool. Bundled NFTs are outside this scan's scope. */
 export async function orcaPositions(rpc: SolanaRpc, owner: string, now: Date, value: ValuePositionAsset):
-  Promise<Pick<PositionScan, 'status' | 'positions' | 'observedAt'>> {
+  Promise<Pick<PositionScan, 'status' | 'positions' | 'observedAt' | 'otherPools'>> {
   await verifySolanaCluster(rpc, PROFILE.genesisHash);
   const listed = await Promise.allSettled(programIds.map(program => tokenCandidates(rpc, owner, program)));
   const results = listed.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
@@ -69,6 +69,7 @@ export async function orcaPositions(rpc: SolanaRpc, owner: string, now: Date, va
   if (pool.whirlpoolsConfig !== PROFILE.whirlpoolsConfig || pool.tokenMintA !== PROFILE.pool.tokenMintA || pool.tokenMintB !== PROFILE.pool.tokenMintB ||
       pool.tokenVaultA !== PROFILE.pool.tokenVaultA || pool.tokenVaultB !== PROFILE.pool.tokenVaultB || pool.tickSpacing !== PROFILE.pool.tickSpacing ||
       pool.feeRate !== PROFILE.feeTier || BigInt(pool.sqrtPrice) <= 0n) throw invalid();
+  let otherPools = false;
   const positions = new Map<string, DefiPosition>(), reserves = poolReserves(snapshot.accounts.slice(-2));
   for (const [index, candidate] of selected.entries()) {
     const positionAccount = snapshot.accounts[2 + index * 2];
@@ -77,9 +78,10 @@ export async function orcaPositions(rpc: SolanaRpc, owner: string, now: Date, va
       const position = decodeOrcaPosition(keys[2 + index * 2]!, positionAccount.data);
       if (position.positionMint !== candidate.mint) throw invalid();
       // BUILD-FLOFI-DEFI-INTELLIGENCE-001: this scan values the registered pool only. A position holding something in any other Whirlpool was skipped in
-      // silence, so the wallet was told its positions were complete: it is still not listed, and the scan now says it is partial.
+      // silence, so the wallet was told its positions were complete: it is still not listed, and the scan now says it is partial. That lasts as long as the
+      // position does and says nothing against the registered pool, so it is told apart from a certificate that was not read.
       if (position.whirlpool !== PROFILE.pool.address) {
-        if (BigInt(position.liquidity) || position.feeOwedA !== '0' || position.feeOwedB !== '0') partial = true;
+        if (BigInt(position.liquidity) || position.feeOwedA !== '0' || position.feeOwedB !== '0') otherPools = true;
         continue;
       }
       const certificate = snapshot.accounts[1 + index * 2];
@@ -122,5 +124,5 @@ export async function orcaPositions(rpc: SolanaRpc, owner: string, now: Date, va
       });
     } catch { partial = true; }
   }
-  return { status: partial ? 'PARTIAL' : 'COMPLETE', positions: [...positions.values()], observedAt: now.toISOString() };
+  return { status: partial || otherPools ? 'PARTIAL' : 'COMPLETE', positions: [...positions.values()], observedAt: now.toISOString(), ...otherPools && !partial ? { otherPools } : {} };
 }

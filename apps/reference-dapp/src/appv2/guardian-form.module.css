@@ -48,6 +48,10 @@
 .now { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .now li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; font: 400 13px/1.6 var(--v2-font-mono); color: var(--v2-muted); }
 .now strong { font-weight: 500; color: var(--v2-ink); }
+.changes { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 12px 14px; border-radius: var(--v2-radius-md); background: var(--v2-soft); list-style: none; }
+.changes li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; font: 400 14px/1.5 var(--v2-font-sans); color: var(--v2-ink); overflow-wrap: anywhere; }
+.changes li > :first-child { color: var(--v2-muted); }
+.changes strong { font-weight: 500; }
 .checks { display: flex; flex-direction: column; justify-content: center; gap: 8px; min-height: 62px; }
 .checks label { display: inline-flex; align-items: center; gap: 8px; font: 400 14px/1.4 var(--v2-font-sans); color: var(--v2-ink); cursor: pointer; }
 .failure p { margin: 0; font: 400 14px/1.5 var(--v2-font-sans); color: var(--v2-red); }

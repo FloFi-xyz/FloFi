@@ -5,6 +5,7 @@
  */
 export const portugueseGuardianPrepare: Readonly<Record<string, string>> = Object.freeze({
   'FloFi cannot prepare this for what you chose.': 'O FloFi não consegue preparar isto para o que você escolheu.',
+  'The workflow in Build is not finished, so it was left as it is. Finish it or start a new one, then open this one.': 'O fluxo aberto no Build não terminou, então ficou como está. Termine-o ou comece um novo e depois abra este.',
   'FloFi could not prepare this now. Try again in a moment.': 'O FloFi não conseguiu preparar isto agora. Tente de novo em instantes.',
   'FloFi is reading many wallets now. Try again in a moment.': 'O FloFi está lendo muitas carteiras agora. Tente de novo em instantes.',
   'One of the steps this needs is not available here now.': 'Uma das etapas necessárias não está disponível aqui agora.',
@@ -44,6 +45,8 @@ export const portugueseGuardianPrepare: Readonly<Record<string, string>> = Objec
   'FloFi could not confirm what the exit delivered, so it cannot build step 2 from it.': 'O FloFi não conseguiu confirmar o que a saída entregou, então não consegue montar a etapa 2 a partir dela.',
   'This position was not closed by a FloFi transaction of this wallet, so there is nothing to build step 2 from.': 'Esta posição não foi encerrada por uma transação desta carteira no FloFi, então não há de onde montar a etapa 2.',
   'This wallet no longer has all that the exit delivered.': 'Esta carteira não tem mais tudo o que a saída entregou.',
+  'This wallet already started a swap of a token the exit delivered. Step 2 is not built again. You can open the new position by hand.':
+    'Esta carteira já iniciou a troca de um token que a saída entregou. A etapa 2 não é montada de novo. Abra a nova posição manualmente.',
   'A new position was already opened in this pool after the exit.': 'Uma nova posição já foi aberta nesta pool depois da saída.',
   'A new position in this pool is being confirmed.': 'Uma nova posição nesta pool está sendo confirmada.',
   // Coins, deposits and balances
@@ -54,7 +57,7 @@ export const portugueseGuardianPrepare: Readonly<Record<string, string>> = Objec
   'FloFi has no market for this token on this network.': 'O FloFi não tem um mercado para este token nesta rede.',
   'FloFi has no other market for this token on this network.': 'O FloFi não tem outro mercado para este token nesta rede.',
   'FloFi cannot move this token to that market.': 'O FloFi não consegue levar este token para esse mercado.',
-  'The markets for this token are on other networks. Choose one.': 'Os mercados deste token estão em outras redes. Escolha um.',
+  'This token has markets on other networks. Choose where it goes.': 'Este token tem mercados em outras redes. Escolha para onde ele vai.',
   'This wallet has more than one position in that market, so FloFi cannot say which one takes the deposit.': 'Esta carteira tem mais de uma posição nesse mercado, então o FloFi não consegue dizer qual recebe o depósito.',
   'This market does not take this deposit now.': 'Este mercado não aceita este depósito agora.',
   'The rates of these markets could not be read. Try again in a moment.': 'As taxas destes mercados não puderam ser lidas. Tente de novo em instantes.',

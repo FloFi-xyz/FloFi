@@ -33,8 +33,11 @@ import { tokenObservationFresh, type TokenPriceSource } from './market-source.ts
 import { feedMaxAgeMs, type PriceSource } from './price-source.ts';
 import { marketTokenKey, type MarketToken } from './trigger.ts';
 
-/** What a snapshot is asked for. POSITIONS: only what the protocols say of the wallet, without its balances, the search for other tokens or a market price source. */
-export type SnapshotParts = 'ALL' | 'POSITIONS';
+/**
+ * What a snapshot is asked for. POSITIONS: only what the protocols say of the wallet, without its balances, the search for other tokens or a market price source. UNPRICED: everything
+ * but the market prices, for a check that compares no value: a price source has one budget for everybody, and a wallet is looked at all day. What a verified feed or a protocol prices keeps its price.
+ */
+export type SnapshotParts = 'ALL' | 'UNPRICED' | 'POSITIONS';
 /** `slotWaitMs`: how long the read may wait for one of the process's read slots before it says that it is busy; the reader has its own default. */
 export type PortfolioReader = (wallet: { readonly namespace: 'eip155' | 'solana'; readonly address: string }, ask?: { readonly parts?: SnapshotParts; readonly slotWaitMs?: number }) => Promise<PortfolioSnapshotResult>;
 export type ConditionObserverDeps = { readonly price: PriceSource; readonly tokens: TokenPriceSource | null; readonly yields?: YieldReadPort | null;
@@ -389,12 +392,17 @@ export function createReadSources(deps: ConditionObserverDeps): ReadSources {
   async function snapshot(owner: { readonly namespace: string; readonly address: string }, now: Date, parts: SnapshotParts = 'ALL'): Promise<{ readonly ok: true; readonly snapshot: PortfolioSnapshot } | Failed> {
     const read = deps.portfolio, { namespace, address } = owner, { slotWaitMs } = deps;
     if (!read || (namespace !== 'eip155' && namespace !== 'solana')) return failed('PORTFOLIO_UNAVAILABLE');
-    const whole = `portfolio:${namespace}:${address}`, wait = slotWaitMs === undefined ? {} : { slotWaitMs };
-    const ask = (part: SnapshotParts) => once<PortfolioSnapshotResult>(now, part === 'ALL' ? whole : `${whole}:positions`, () => bounded<PortfolioSnapshotResult>(
+    const keyOf = (part: SnapshotParts) => `portfolio:${namespace}:${address}${part === 'ALL' ? '' : `:${part.toLowerCase()}`}`, wait = slotWaitMs === undefined ? {} : { slotWaitMs };
+    const ask = (part: SnapshotParts) => once<PortfolioSnapshotResult>(now, keyOf(part), () => bounded<PortfolioSnapshotResult>(
       () => read({ namespace, address }, { ...part === 'ALL' ? {} : { parts: part }, ...wait }), code => failed(`PORTFOLIO_${code}`), SNAPSHOT_BUDGET_MS + (slotWaitMs ?? 0)), value => value.ok);
-    // A whole snapshot that another rule asked for holds the positions too, unless its scans did not run.
-    const held = parts === 'POSITIONS' ? await shared.recall<PortfolioSnapshotResult>(at(now), whole) : null;
-    const result = held?.ok && held.snapshot.coverage.protocols.some(scan => scan.status !== 'UNAVAILABLE') ? held : await ask(parts);
+    // A snapshot that another rule asked for and that holds more answers too, unless its scans did not run.
+    const more: readonly SnapshotParts[] = parts === 'ALL' ? [] : parts === 'UNPRICED' ? ['ALL'] : ['ALL', 'UNPRICED'];
+    let held: PortfolioSnapshotResult | null = null;
+    for (const part of more) {
+      const other: PortfolioSnapshotResult | null = held ? null : await shared.recall<PortfolioSnapshotResult>(at(now), keyOf(part));
+      if (other?.ok && other.snapshot.coverage.protocols.some(scan => scan.status !== 'UNAVAILABLE')) held = other;
+    }
+    const result = held ?? await ask(parts);
     if (!result.ok) return failed(result.code);
     const found = result.snapshot, same = (wallet: PortfolioSnapshot['wallets'][number]) => wallet.namespace === namespace && (namespace === 'eip155' ? wallet.address.toLowerCase() === address.toLowerCase() : wallet.address === address);
     // A rule reads one wallet, its owner's. An answer about anything else is not used.

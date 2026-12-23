@@ -21,7 +21,7 @@ export const UNISWAP_POSITION_DEPLOYMENTS: Readonly<Record<CatalogNetworkId, Uni
   'arbitrum-one': UNISWAP_V3_ARBITRUM_LIQUIDITY,
   robinhood: UNISWAP_V3_ROBINHOOD_CATALOG,
 };
-type ScanData = Pick<PositionScan, 'status' | 'positions' | 'observedAt' | 'risk'>;
+type ScanData = Pick<PositionScan, 'status' | 'positions' | 'observedAt' | 'risk' | 'accounted'>;
 type AssetInput = Omit<PositionAsset, 'valuation'>;
 export type ValuePositionAsset = (asset: AssetInput) => PositionAsset;
 const BIGNUM = /^(0|[1-9][0-9]{0,77})$/;
@@ -209,6 +209,8 @@ export async function uniswapPositions(rpc: Rpc, profile: UniswapCatalogLiquidit
     data: encodeUniswapCollect({ tokenId: position.id, recipient: owner, amount0Max: UNISWAP_MAX_UINT128, amount1Max: UNISWAP_MAX_UINT128 }) }, at])
     .then(result => { const amounts = decodeUniswapAmounts(rpcHex(result)); return [amounts.amount0.toString(), amounts.amount1.toString()] as const; })
     .catch(() => null))) : [];
+  // From here on every NFT was found and read: what can still be missing is an amount of one that is listed.
+  const counted = !incomplete;
   const entries = positions.map((position, i): DefiPosition => {
     let amounts: [bigint, bigint] | null = null;
     try {
@@ -231,7 +233,7 @@ export async function uniswapPositions(rpc: Rpc, profile: UniswapCatalogLiquidit
     return { id: position.id.toString(), type: 'LIQUIDITY', assets, ...liquidity && pool ? { liquidity, pool } : {} };
   });
   await canonical();
-  return { status: incomplete ? 'PARTIAL' : 'COMPLETE', positions: entries, observedAt: now.toISOString() };
+  return { status: incomplete ? 'PARTIAL' : 'COMPLETE', positions: entries, observedAt: now.toISOString(), ...incomplete && counted ? { accounted: true } : {} };
 }
 
 /** The pool's Q96 square-root price from its slot0, or null when that was not read. */

@@ -57,7 +57,7 @@ export const OUTCOME_LABEL: Readonly<Record<string, string>> = {
   // BUILD-FLOFI-DEFI-INTELLIGENCE-001: an expression whose truth is not known changes nothing, whatever it was before.
   CONDITION_UNKNOWN: 'A value could not be read. Nothing changed', CONDITION_UNSUPPORTED: 'This condition needs a newer version of FloFi. It is not checked',
   // BUILD-FLOFI-POSITION-GUARDIAN-001: Guardians. CONDITION_CLEARED ends an alert whose targets are all back to normal.
-  CONDITION_MET: 'Condition met', CONDITION_CLEARED: 'Back to normal', GUARDIAN_POSITION_CLOSED: 'Position closed', GUARDIAN_WALLET_REVOKED: 'Stopped: the wallet left your account', GUARDIAN_PREPARED: 'Workflow prepared',
+  CONDITION_MET: 'Condition met', CONDITION_CLEARED: 'Back to normal', GUARDIAN_POSITION_CLOSED: 'Position closed', POSITION_LIQUIDATED: 'The position was liquidated', GUARDIAN_WALLET_REVOKED: 'Stopped: the wallet left your account', GUARDIAN_PREPARED: 'Workflow prepared',
   // Schedule change by replacement (the old rule's history and withdrawn proposals; the new rule's history).
   AUTOMATION_REPLACED: 'Replaced by a new automation with a changed schedule', AUTOMATION_REPLACEMENT: 'Created to replace an earlier automation (schedule changed)' };
 export const ERROR_TEXT: Readonly<Record<string, string>> = {
@@ -207,7 +207,8 @@ export function ruleSummary(rule: RuleView, language: Language): string {
   const market = rule.condition?.asset === 'TOKEN' || rule.watch?.tokens?.length ? translate(language, 'CoinGecko reference price, read at each check (not real-time)') : '';
   // Delegated execution is retired (EXECUTOR_FUNDED_GAS_RETIRED): an existing delegated rule is never presented as an available mode.
   const mode = !rule.action && rule.executionMode === 'CONFIRM_EACH_TIME' ? '' : translate(language, rule.executionMode === 'DELEGATED_WITH_LIMITS' ? 'Automatic within limits (retired on this deployment)' : 'Ask me before every execution');
-  return `${translate(language, ruleKindLabel(rule))} “${rule.name}”: ${[what, when, market, labelOf(language, STATE_LABEL, rule.state), mode].filter(Boolean).join(' · ')}`;
+  // Without a name it goes by its kind (`mcp/automations.ts` publicRule).
+  return `${translate(language, ruleKindLabel(rule))}${rule.name && ` “${rule.name}”`}: ${[what, when, market, labelOf(language, STATE_LABEL, rule.state), mode].filter(Boolean).join(' · ')}`;
 }
 
 // ── Why it ran, did not run, or runs next ────────────────────────────────────────────────────────────────────────────────────────────

@@ -134,6 +134,19 @@ describe('what a wallet\'s open work still needs', () => {
     await r.done(0);
     expect(await needs()).toEqual({ [USDC]: ['90000000', 1], 'base:native': ['10000000000000000', 1] });
   });
+  it('counts on what an earlier step brings only as far as it is known to, once', async () => {
+    const WITHDRAW = (amount: string) => ({ action: 'withdraw', network: 'base', asset: 'USDC', amount });
+    const alone = async (strategy: unknown) => { await t.db.query('TRUNCATE workflow_runs CASCADE'); await run(strategy); return (await needs() as Record<string, (string | number)[]>)[USDC]?.[0]; };
+    // Ten come in and ninety go out: eighty are the wallet's own.
+    expect(await alone({ version: 2, steps: [WITHDRAW('10'), PAY('90')] })).toBe('80000000');
+    expect(await alone({ version: 2, steps: [WITHDRAW('10'), PAY('8'), PAY('8')] })).toBe('6000000');
+    expect(await alone({ version: 2, steps: [WITHDRAW('10'), WITHDRAW('5'), PAY('15')] })).toBeUndefined();
+    // What comes later pays for nothing before it, and what a bound step takes is not there twice.
+    expect(await alone({ version: 2, steps: [PAY('8'), WITHDRAW('10')] })).toBe('8000000');
+    expect(await alone({ version: 2, steps: [WITHDRAW('10'), PAY('8'), PAY('5')], bindings: [{ step: 1, amountFrom: 0 }] })).toBe('3000000');
+    // Nobody knows what a sale will bring: a payment that is not bound to it counts whole.
+    expect(await alone({ version: 2, steps: [SELL, PAY('90')] })).toBe('90000000');
+  });
   it('leaves out what ended, and keeps what may have been sent', async () => {
     const steps = { version: 2, steps: [PAY('10'), PAY('20'), PAY('30')] };
     const failed = await run(steps);

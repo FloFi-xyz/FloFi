@@ -132,8 +132,11 @@ describe('a new Guardian and a change, as links', () => {
   });
   it('a change to one Guardian is named, says what stays until it is confirmed, and holds only what changes', async () => {
     const edit = await chat().say('Change my liquidation alert to 1.8');
-    expect(edit.text).toBe('To change “My loan”, confirm in FloFi. It stays as it is until then.\nCondition: health factor is below 1.8'); expect(edit.privateReport).toBe(true);
+    expect(edit.text).toBe('To change “My loan”, confirm in FloFi. It stays as it is until then.\nCondition: health factor is below 1.5 → health factor is below 1.8'); expect(edit.privateReport).toBe(true);
     expect(edit.opened).toMatchObject({ kind: 'CHANGE', ruleId: ruleId('b'), op: 'EDIT', edit: { type: 'LENDING', expression: { root: { value: '1.8' } } } }); expect(Object.keys((edit.opened as { edit: object }).edit)).toEqual(['type', 'expression']);
+    // A change that is not of the condition is said too: this one ends the alerts.
+    const quiet = await chat().say('Change my loan Guardian to only monitor');
+    expect(quiet.opened).toMatchObject({ op: 'EDIT', edit: { mode: 'MONITOR' } }); expect(quiet.text).toContain('\nWhat it does: Notify me → Only record');
     expect((await chat().say('Resume my Yield Guardian'))).toMatchObject({ text: 'To resume “Rates”, confirm in FloFi. It stays paused until then.', opened: { op: 'RESUME', ruleId: ruleId('d') } });
     // Already so: there is nothing to confirm.
     expect((await chat().say('Pause my Yield Guardian'))).toMatchObject({ text: 'Rates · Paused', link: `/app/agents?guardian=${ruleId('d')}` });

@@ -12,9 +12,9 @@ import { positionsWalletKey, type PositionScan } from '../domain/defi-positions'
 import { amountsWords } from '../domain/guardian-prepare-text';
 import { liquidityPositionChoiceFor, liquidityPositionPoolOf } from '../domain/liquidity-position-choice';
 import { PLATFORM_FEE_BPS } from '../platform-fee/policy';
-import { assetOf, codeOf, dollarOf, drawnSteps, engineWith, figureOf, orcaWorld, portfolioOf, prepare, registerCatalogs, TICK_OF_3000, uniswapWorld, type Change, type PoolWorld } from './guardian-prepare.test-harness';
+import { assetOf, baseSwap, codeOf, dollarOf, drawnSteps, engineWith, figureOf, jupiterSwap, orcaWorld, portfolioOf, prepare, registerCatalogs, TICK_OF_3000, uniswapWorld, type Change, type PoolWorld, type StoredRun } from './guardian-prepare.test-harness';
 import { positionScanCache } from './defi-positions-cache';
-import { prepareGuardianWorkflow, type GuardianPrepareResult } from './guardian-prepare';
+import { prepareGuardianWorkflow, type GuardianPrepareResult, type GuardianPrepareSeams } from './guardian-prepare';
 import { readExit } from './position-exit-receipt';
 
 type Prepared = Extract<GuardianPrepareResult, { ok: true }>['value'];
@@ -289,6 +289,55 @@ describe('a rebalance, step 2 of 2', () => {
     // A token that a partial read does not list was not read as zero.
     expect(codeOf(await prepare(world, REBALANCE, holding(0n, received[1], ['base'])))).toBe('GUARDIAN_PREPARE_BALANCE_UNREADABLE');
     expect(codeOf(await prepare(world, REBALANCE, { seams: { balances: async () => { throw new Error('rpc'); } } }))).toBe('GUARDIAN_PREPARE_BALANCE_UNREADABLE');
+  });
+  /** The rebalance with more runs in the wallet's records than the exit's own. */
+  const after = (world: PoolWorld, runs: readonly StoredRun[], seams: GuardianPrepareSeams = {}) => prepare(world, REBALANCE, { seams: { engine: engineWith(() => [...world.runs, ...runs]), ...seams } });
+  it.each(['base', 'solana'] as const)('is not built twice: once its swap started, what is in the wallet is not the exit\'s any more (%s)', async network => {
+    const world = await worldOn(network), { receipt } = await closed(world), orca = network === 'solana', dollar = orca ? 1 : receipt.token0.symbol === 'USDC' ? 0 : 1, now = world.now();
+    const run = (at: number, sells: 'coin' | 'dollar' = 'dollar') => orca ? jupiterSwap(sells === 'dollar' ? 'USDC' : 'SOL', at, now, world.owner.address) : baseSwap(sells === 'dollar' ? 'USDC' : 'WETH', at, now), { SIMULATED, ASKED, SENT, DONE } = await run(receipt.at + 5);
+    // The wallet had money of its own before the exit, so what it holds hides what was sold.
+    expect(world.balances()[dollar]).toBeGreaterThan(receipt.received[dollar]);
+    expect([SIMULATED.status, SENT.status, DONE.status]).toEqual(['SIMULATED', orca ? 'PENDING' : 'HASH', 'RECONCILED']);
+    expect(codeOf(await after(world, [SIMULATED]))).toBe('OK');
+    // An EVM wallet sends what it was asked itself. FloFi sends a Solana transaction, so an unsigned one never left.
+    expect(codeOf(await after(world, [ASKED]))).toBe(orca ? 'OK' : 'GUARDIAN_PREPARE_EXIT_SWAPPED');
+    expect(codeOf(await after(world, [SENT]))).toBe('GUARDIAN_PREPARE_EXIT_SWAPPED');
+    const refused = await after(world, [DONE]);
+    expect([codeOf(refused), figureOf(refused, 'The exit delivered')?.value]).toEqual(['GUARDIAN_PREPARE_EXIT_SWAPPED', amountsWords([{ units: receipt.received[0], token: receipt.token0 }, { units: receipt.received[1], token: receipt.token1 }])]);
+    // Either coin of the exit is one too many; one that landed before the exit is only the past.
+    expect(codeOf(await after(world, [(await run(receipt.at + 5, 'coin')).DONE]))).toBe('GUARDIAN_PREPARE_EXIT_SWAPPED');
+    expect(codeOf(await after(world, [(await run(receipt.at - 1)).DONE]))).toBe('OK');
+  });
+  it('is not held back by a swap of other coins or of another wallet, and is refused when a swap cannot be read', async () => {
+    const world = await worldOn('base'), { receipt } = await closed(world), other = await baseSwap('cbBTC', receipt.at + 5, world.now()), { DONE } = await baseSwap('USDC', receipt.at + 5, world.now());
+    for (const run of [other.ASKED, other.SENT, other.DONE]) expect(codeOf(await after(world, [run])), run.status).toBe('OK');
+    const stranger = structuredClone(DONE) as unknown as { record: { attempts: { account: string }[] } };
+    for (const attempt of stranger.record.attempts) attempt.account = `0x${'7'.repeat(40)}`;
+    expect(codeOf(await after(world, [stranger as unknown as StoredRun]))).toBe('OK');
+    expect(codeOf(await after(world, [{ ...DONE, record: { format: 'something new' } }]))).toBe('GUARDIAN_PREPARE_RUNS_UNREADABLE');
+  });
+  it('asks this deployment\'s records for the swaps that have no run of a flow, and does not guess without them', async () => {
+    for (const network of ['base', 'solana'] as const) {
+      const world = await worldOn(network), { receipt, record } = await closed(world), soldInRuns = vi.fn(async () => true), { observedAt } = (record as { review: { observedAt: string } }).review;
+      expect(codeOf(await after(world, [], { soldInRuns })), network).toBe('GUARDIAN_PREPARE_EXIT_SWAPPED');
+      expect(soldInRuns.mock.calls).toEqual([[{ owner: world.owner, chain: receipt.chain, coins: [receipt.token0.address, receipt.token1.address], since: new Date(observedAt) }, world.now(), expect.any(Function)]]);
+      expect(codeOf(await after(world, [], { soldInRuns: async () => { throw new Error('db'); } })), network).toBe('GUARDIAN_PREPARE_RUNS_UNREADABLE');
+      expect(codeOf(await prepareGuardianWorkflow({ owner: world.owner, recipe: REBALANCE, target: world.target, now: world.now(), env: {} }, Object.fromEntries(Object.entries(world.seams).filter(([key]) => key !== 'soldInRuns')))), network).toBe('GUARDIAN_PREPARE_RUNS_UNREADABLE');
+    }
+  });
+  it('finds the exit behind any number of later simulations, and never says that it was not made here when not every run was read', async () => {
+    const world = await worldOn('base'), first = valueOf(await prepare(world, { kind: 'COLLECT' }));
+    await world.run(first.command, 'SIMULATED');
+    const [simulated] = world.runs;
+    await closed(world);
+    const later = Array.from({ length: 25 }, (_, i): StoredRun => ({ ...simulated!, runId: `balp-later-${i}` })), sentRuns = vi.fn(async ({ flow }: { readonly flow: string }) => ({ all: true, runIds: world.runs.filter(run => run.flow === flow && run !== simulated).map(run => run.runId) }));
+    // The engine's own list is the latest 25 of any kind.
+    expect(codeOf(await after(world, later))).toBe('GUARDIAN_PREPARE_RUNS_UNREADABLE');
+    expect(codeOf(await after(world, later, { sentRuns }))).toBe('OK');
+    expect(sentRuns.mock.calls.map(([query]) => query)).toEqual([{ flow: 'base-liquidity', owner: world.owner.address, unsent: ['SIMULATED', 'AUTHORIZED', 'PREPARED'], since: null }, { flow: 'base-swap', owner: world.owner.address, unsent: ['SIMULATED', 'AUTHORIZED'], since: expect.any(Date) }]);
+    expect(codeOf(await after(world, later, { sentRuns: async () => ({ runIds: [], all: true }) }))).toBe('GUARDIAN_PREPARE_EXIT_NOT_FOUND');
+    // More swaps since the exit than were read: one of them may be the one.
+    expect(codeOf(await after(world, [], { sentRuns: async query => ({ ...await sentRuns(query), all: query.flow !== 'base-swap' }) }))).toBe('GUARDIAN_PREPARE_RUNS_UNREADABLE');
   });
   it('waits for a new position that is on its way', async () => {
     for (const network of ['base', 'solana'] as const) {

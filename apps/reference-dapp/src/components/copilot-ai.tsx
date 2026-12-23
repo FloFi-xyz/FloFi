@@ -19,6 +19,7 @@ import { LEARNING_CHANGED } from './wallet-proof';
 import type { Command } from '../domain/commands';
 import { amountSource, workflowTouches, type AwaitingAmount } from '../domain/amount-shortcuts';
 import type { Workflow } from '../domain/initial-workflow';
+import { ownAmounts, preparedAmounts, type PreparedAmounts } from '../domain/intelligence/operational-state';
 import { chainStatus } from '../domain/artifact-chain';
 import { buildCopilotFacts, simulationFlowOf, type CopilotFacts, type SimulationFlow } from '../domain/copilot-answers';
 import { assistantSimulation } from '../domain/assistant-facts';
@@ -247,6 +248,8 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   const turnBase = useRef<Workflow | null>(null);
   /** The empty workflow the last such operation was read against: a question left open about it waits for its answer there. */
   const aside = useRef<Workflow | null>(null);
+  /** P09: the amounts of a workflow FloFi prepared, as this page first saw it: what the person changes after that is theirs. */
+  const prepared = useRef<PreparedAmounts | null>(null);
   /** The workflow, proposal, wallet and facts a message is written against (everything but the saved recipients). */
   const contextNow = useCallback((): CopilotEnvironment => {
     // P06: a new operation beside a finished workflow is interpreted against its own empty workflow, for that turn only.
@@ -280,7 +283,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     const view = learningView.current;
     const interfaceLanguage = interfaceLanguageRef.current, replyLanguage = replyLanguageRef.current;
     return { ...interfaceLanguage ? { interfaceLanguage } : {}, ...replyLanguage ? { replyLanguage } : {}, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, workflow: current, context: store.context, wallet: now.wallet.account, walletChainId: now.wallet.chainId, pending: store.pending, facts,
-      verified, ...view?.enabled ? { learning: view.learning } : {}, surface: 'WEB', poolReads: true, lendingReads: true, marketReads: true, portfolioReads: true, yieldReads: true, conditionReads: true, guardianReads: true, accountKey: accountRef.current?.scope ?? null,
+      verified, ...view?.enabled ? { learning: view.learning } : {}, surface: 'WEB', poolReads: true, lendingReads: true, marketReads: true, portfolioReads: true, yieldReads: true, conditionReads: true, guardianReads: true, ownAmounts: ownAmounts(prepared.current, { workflow: current, context: store.context }), accountKey: accountRef.current?.scope ?? null,
       ...agentic.current ? { agent: true } : {}, ...direct ? { canvasDrafts: true } : {} };
   }, []);
   const environmentNow = useCallback((): CopilotEnvironment => ({ ...contextNow(), ...recipientsNow() }), [contextNow, recipientsNow]);
@@ -343,6 +346,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   const committing = useRef<{ readonly command: Command; readonly expected: string } | null>(null);
   // BUILD-CHAT-LEARNING-002: a change of the workflow outside the chat may correct a value FloFi read on its own in a step the user applied.
   const ir = workflow.state.workflow;
+  useEffect(() => { prepared.current = preparedAmounts(prepared.current, { workflow: ir, context: workflow.context }); }, [ir]);
   useEffect(() => {
     const marker = committing.current;
     if (marker && JSON.stringify(ir) === marker.expected) {
@@ -511,7 +515,8 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   /** BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): the reads one message about the person's Guardians needs, and the same message answered again with them, until FloFi has its answer. Null: the conversation ended. */
   const guard = useCallback(async (settled: () => Promise<void>, first: TurnStart, answer: (facts: GuardianFacts) => TurnStart | null, ended: () => boolean): Promise<TurnStart | null> => {
     const owners = positionOwners(latest.current), shown = owners.evm ? { namespace: 'eip155' as const, address: owners.evm } : owners.solana ? { namespace: 'solana' as const, address: owners.solana } : null;
-    const read = guardianReader({ guardians: () => guardiansSnapshot(undefined, shown), history: guardianHistory, portfolio: () => readPortfolio(settled), prepare: prepareGuardian, whose });
+    // A read of its own (`signal`): one started before the account changed is never joined, whoever asked it.
+    const read = guardianReader({ guardians: () => guardiansSnapshot(new AbortController().signal, shown), history: guardianHistory, portfolio: () => readPortfolio(settled), prepare: prepareGuardian, whose });
     let start: TurnStart = first, facts: GuardianFacts = {};
     for (let reads = 0; start.kind === 'LOCAL' && start.reply.guardianRead && reads < GUARDIAN_READS_PER_TURN; reads++) {
       setStreamed({ text: '', progress: 'TOOLS', tools: ['show_guardians'] });

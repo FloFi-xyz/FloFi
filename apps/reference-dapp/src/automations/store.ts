@@ -80,6 +80,7 @@ export type EvaluationCommit = {
   /** BUILD-FLOFI-POSITION-GUARDIAN-001: the wallet left the account the Guardian was created in. The rule becomes PAUSED and what was waiting for its owner ends with `lastOutcome`. */ readonly pause?: true;
   /** Trigger keys of a Guardian's alerts whose every target is clear again: the ones still waiting end as CONDITION_CLEARED, and with `recovery` a linked chat is told once. */ readonly cleared?: readonly string[];
   /** Trigger keys of alerts whose targets are gone: they end with this outcome, and nobody is told that anything recovered. */ readonly ended?: { readonly keys: readonly string[]; readonly outcome: string };
+  /** Trigger keys of alerts whose loans were liquidated since: they end as POSITION_LIQUIDATED, and the occurrence of this same commit tells of it. */ readonly replaced?: readonly string[];
   /** Nothing was read and nothing is said to have been: only the next check and the trigger state change, and the rule keeps its last outcome and the time of its last check. */ readonly postponed?: true;
 };
 export type EvaluationResult =
@@ -115,7 +116,8 @@ export interface AutomationStore {
   readonly rebind: (owner: Owner, ruleId: string, expectedVersion: number, binding: Binding, now: Date) => Promise<RuleRecord>;
   readonly listOccurrences: (owner: Owner, filter: { readonly ruleId?: string; readonly open?: boolean; readonly applied?: boolean; readonly limit: number }, now: Date) => Promise<readonly OccurrenceRecord[]>;
   readonly getOccurrence: (owner: Owner, occurrenceId: string, now: Date) => Promise<OccurrenceRecord | null>;
-  readonly history: (owner: Owner, ruleId: string, limit: number) => Promise<readonly EvaluationRecord[]>;
+  /** `outcomes`: only the records of these, counted by themselves. */
+  readonly history: (owner: Owner, ruleId: string, limit: number, outcomes?: readonly string[]) => Promise<readonly EvaluationRecord[]>;
   /** When each of the owner's rules (or `ruleId` alone) last had more than its name or its notifications changed: evidence from before that is about another rule. */
   readonly lastEdits: (owner: Owner, ruleId?: string) => Promise<ReadonlyMap<string, Date>>;
   readonly notifications: (owner: Owner, occurrenceIds: readonly string[]) => Promise<readonly NotificationRecord[]>;

@@ -42,6 +42,8 @@ const see = (snapshot: PortfolioSnapshot | PortfolioSnapshotResult, watched: Gua
 const said = (reading: Reading | undefined) => !reading ? 'MISSING' : reading.ok ? reading.unbounded ?? reading.value : reading.code;
 /** Each target by its position id with what was read of it, in the order of the comparisons. */
 const told = (seen: GuardianObserved) => Object.fromEntries(seen.targets.map(target => [target.subject.positionId, [...target.readings.values()].map(said)]));
+/** The ones a Guardian that follows nothing yet would take on. */
+const taken = (seen: GuardianObserved) => seen.targets.filter(target => !target.aside);
 afterEach(() => { vi.useRealTimers(); });
 
 const AAVE = 'eip155:8453:Aave V3', ARBITRUM = 'eip155:42161:Aave V3', KAMINO = `${SOLANA}:kamino-lend:KAMINO_OBLIGATION:Ob1`, VAULT = `${SOLANA}:jupiter-lend:JUPITER_VAULT:Va1`;
@@ -81,14 +83,16 @@ describe('loans', () => {
     const at = { network: 'solana', protocol: 'Kamino Lend' }, risks = [risk(KAMINO, { ...at, ltvBps: 6_000, liquidationLtvBps: 7_500 }), risk(VAULT, { ...at, protocol: 'Jupiter Lend', ltvBps: 8_100, liquidationLtvBps: 8_000 })];
     const watched = guardian('LENDING', WALLET, is('LIQUIDATION_DISTANCE', 'LT', '20'), is('LTV'), is('HEALTH_FACTOR', 'LT', '1.5')), one = await see(snapshotOf(rows, solanaScans, { risk: risks }, SOL), watched, {}, SOL);
     expect(one).toMatchObject({ scan: 'COMPLETE', code: null });
-    expect(one.targets.map(({ subject, state }) => [subject.label, subject.network, subject.protocol, state])).toEqual([['Jupiter Lend · SOL/USDT', 'solana', 'Jupiter Lend', 'OPEN'],
+    expect(taken(one).map(({ subject, state }) => [subject.label, subject.network, subject.protocol, state])).toEqual([['Jupiter Lend · SOL/USDT', 'solana', 'Jupiter Lend', 'OPEN'],
       ['Kamino Lend · SOL/USDC', 'solana', 'Kamino Lend', 'OPEN']]);
     // Past its limit the distance is negative; only Aave states a health factor, and nobody else's ratio is turned into one.
-    expect(told(one)).toEqual({ [VAULT]: ['-1.25', '81', 'POSITION_RISK_NOT_STATED'], [KAMINO]: ['20', '60', 'POSITION_RISK_NOT_STATED'] });
+    expect(told({ ...one, targets: taken(one) })).toEqual({ [VAULT]: ['-1.25', '81', 'POSITION_RISK_NOT_STATED'], [KAMINO]: ['20', '60', 'POSITION_RISK_NOT_STATED'] });
     expect(one.targets[0]!.subject.key).toBe(targetKey(one.targets[0]!.subject));
+    // The deposit is there, for a Guardian that already follows it: a loan its owner repaid.
+    expect(one.targets.filter(target => target.aside).map(target => target.subject.positionId)).toEqual([EARN]);
     const other = await see(snapshotOf([...rows].reverse(), solanaScans, { risk: [...risks].reverse() }, SOL), watched, {}, SOL);
-    expect(other.targets.map(target => target.subject.positionId)).toEqual([VAULT, KAMINO]);
-    const about = async (leaf: GuardianPredicate) => (await see(snapshotOf(rows, solanaScans, { risk: risks }, SOL), guardian('LENDING', WALLET, leaf), {}, SOL)).targets.map(target => target.subject.positionId);
+    expect(taken(other).map(target => target.subject.positionId)).toEqual([VAULT, KAMINO]);
+    const about = async (leaf: GuardianPredicate) => taken(await see(snapshotOf(rows, solanaScans, { risk: risks }, SOL), guardian('LENDING', WALLET, leaf), {}, SOL)).map(target => target.subject.positionId);
     expect([await about(is('SUPPLY_APY')), await about(is('COLLATERAL_USD', 'LT', '1000'))]).toEqual([[EARN, VAULT, KAMINO], [VAULT, KAMINO]]);
   });
   it('reads each figure as its protocol states it, and sums exactly', async () => {
@@ -121,8 +125,8 @@ describe('loans', () => {
     const truth = async (leaf: GuardianPredicate) => evaluateExpression(every(leaf), await ask(leaf), { now: NOW.getTime(), timezone: 'UTC' }).truth;
     expect([await truth(is('HEALTH_FACTOR', 'LT', '1.5')), await truth(is('BORROW_APY', 'GT', '8'))]).toEqual(['FALSE', 'FALSE']);
     expect([await truth(is('BORROW_APY', 'LT', '3')), await truth(is('BORROW_APY', 'GTE', '2', { change: true }))]).toEqual(['UNKNOWN', 'UNKNOWN']);
-    // Over the whole wallet it is no loan any more, and a scan that was read whole says so.
-    expect(await see(free, guardian('LENDING', WALLET, is('HEALTH_FACTOR', 'LT', '1.5')))).toEqual({ scan: 'COMPLETE', code: null, targets: [] });
+    // Over the whole wallet it is no loan to take on any more, and one that is followed reads that it is safe: its alert ends as a recovery and not as a position that is gone.
+    expect(await see(free, guardian('LENDING', WALLET, is('HEALTH_FACTOR', 'LT', '1.5')))).toMatchObject({ scan: 'COMPLETE', code: null, targets: [{ aside: true, state: 'OPEN' }] });
   });
   it('a deposit that backs no debt is not collateral, and one nobody could tell leaves the sum unknown', async () => {
     const backing = async (...rows: SnapshotRow[]) => told(await see(snapshotOf(rows, evmScans, { risk: [loanRisk] }), guardian('LENDING', WALLET, is('COLLATERAL_USD'))))[AAVE];
@@ -178,6 +182,23 @@ describe('what a scan proves', () => {
     // The snapshot's totals accept a class of obligations it never searches. Whether a watched one is still there they do not say.
     expect(await ask({ status: 'PARTIAL' })).toMatchObject({ scan: 'PARTIAL', targets: [{ readings: new Map([['DEBT_USD', expect.objectContaining({ value: '40' })]]) }] });
     expect(await ask({ status: 'PARTIAL', accounted: true })).toMatchObject({ scan: 'COMPLETE', code: null });
+  });
+  it('a pool position anyone could have sent is set aside: dust, or tokens nobody verified; one whose value is not known is not small', async () => {
+    const pool = (id: string, one: Row, two: Row = one, fee: Row | null = null) => [one, two].map((side, i) => row({ ...i ? {} : eth, protocol: 'Uniswap V3', positionId: id, kind: 'LIQUIDITY', rangeState: 'IN_RANGE', ...side }))
+      .concat(fee ? [row({ protocol: 'Uniswap V3', positionId: id, kind: 'COLLECTABLE_FEE', ...fee })] : []);
+    const rows = [...pool('big', { valueUsd: '900.10' }), ...pool('unknown', { valueUsd: '0.10' }, { valueUsd: null, unpriced: 'PRICES_UNAVAILABLE' }), ...pool('dust', { valueUsd: '0.49' }), ...pool('dollar', { valueUsd: '1.00' }, { units: '0', valueUsd: null, unpriced: 'NO_PRICE' }),
+      ...pool('strange', { valueUsd: '5000.00', catalog: false }), ...pool('half', { valueUsd: '5000.00' }, { valueUsd: '5000.00', catalog: false }), ...pool('verified', { valueUsd: '7.00', catalog: false, poolVerified: true })];
+    const places = async (type: GuardianType, scope: Guardian['scope'], leaf: GuardianPredicate, of = rows) => Object.fromEntries((await see(snapshotOf(of, evmScans), guardian(type, scope, leaf))).targets.map(target => [target.subject.positionId, [target.worth ?? null, target.aside ?? false]]));
+    expect(await places('LIQUIDITY', WALLET, is('IN_RANGE', 'LT'))).toEqual({ big: ['1800.2', false], unknown: [null, false], dust: ['0.98', true], dollar: ['1', false], strange: ['10000', true], half: ['10000', true], verified: ['14', false] });
+    // The one position its owner named is followed whatever it is worth, and whatever it holds.
+    for (const id of ['dust', 'strange']) expect(await places('LIQUIDITY', position('base', 'Uniswap V3', id), is('IN_RANGE', 'LT'))).toEqual({ [id]: [null, false] });
+    // Fees count for a Guardian of fees: they wait in a position whose liquidity is gone.
+    const empty = { units: '0', valueUsd: '0.00' }, fees = [...pool('left', empty, empty, { valueUsd: '30.00' }), ...pool('cents', empty, empty, { valueUsd: '0.30' })];
+    expect(await places('REWARDS', WALLET, is('FEES_USD'), fees)).toEqual({ left: ['30', false], cents: ['0.3', true] });
+  });
+  it('a position in a pool FloFi never lists does not keep the one that was closed', async () => {
+    const pools = async (patch: Partial<SnapshotProtocolCoverage>) => (await see(snapshotOf([], [{ ...solanaScans[0]!, status: 'PARTIAL', ...patch }], {}, SOL), guardian('LIQUIDITY', WALLET, is('IN_RANGE', 'LT')), {}, SOL)).scan;
+    expect([await pools({}), await pools({ otherPools: true })]).toEqual(['PARTIAL', 'COMPLETE']);
   });
   it('nothing was read, a network is off, a protocol is not served: each is its own answer', async () => {
     const off = (network: string, patch = {}) => evmScans.map(item => item.network === network ? { ...item, status: 'UNSUPPORTED' as const, observedAt: null, ...patch } : item);

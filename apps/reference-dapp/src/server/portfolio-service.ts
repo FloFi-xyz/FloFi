@@ -245,16 +245,18 @@ function apyOfApr(aprBps: number | null | undefined): string | null {
 const LENDING_KIND = { SUPPLIED: 'SUPPLIED', VARIABLE_DEBT: 'DEBT', LIQUIDITY: 'LIQUIDITY' } as const;
 function positionDrafts(wallet: number, scan: PositionScan, network: string, catalogs: Catalogs): Draft[] {
   const catalog = catalogs.get(network) ?? null, mocked = scan.provenance !== 'PUBLIC_MAINNET', solana = scan.chain.startsWith('solana:');
+  const verified = (position: DefiPosition) => position.liquidity?.manageable.ok === true || scan.protocol === 'Orca Whirlpools';
   const draft = (position: DefiPosition, positionId: string, asset: PositionAsset, kind: SnapshotRowInput['kind'], units: string | null, apyPercent: string | null, apyRewardedPercent: string | null = null): Draft => {
     const listed = catalog?.get(solana ? asset.address : asset.address.toLowerCase()) ?? null;
     return { chain: scan.chain, mocked, suspicious: false, price: null, unpriced: null,
       // A lending market lists its own assets. A liquidity position can hold any token (and anyone can send one): it counts only inside the catalog, in a
       // pool FloFi verified, or with enough liquidity behind its price.
-      trusted: position.type !== 'LIQUIDITY' || listed !== null || position.liquidity?.manageable.ok === true || scan.protocol === 'Orca Whirlpools',
+      trusted: position.type !== 'LIQUIDITY' || listed !== null || verified(position),
       oracle: asset.oraclePriceUsd && scan.observedAt ? { usd: asset.oraclePriceUsd, observedAt: scan.observedAt } : null,
       row: { wallet, network, kind, protocol: scan.protocol, positionId, asset: assetOf(network, scan.chain, { ...asset, symbol: listed?.symbol ?? asset.symbol, name: listed?.name ?? null, logo: listed?.logo ?? null }),
         units, discovery: 'POSITION', catalog: listed !== null, apyPercent, ...apyRewardedPercent !== null ? { apyRewardedPercent } : {},
         ...kind === 'LIQUIDITY' && position.liquidity ? { rangeState: position.liquidity.rangeState } : {}, ...kind === 'LIQUIDITY' && position.pool ? { range: position.pool.range, poolTvlUsd: null } : {},
+        ...kind === 'LIQUIDITY' && verified(position) ? { poolVerified: true } : {},
         ...kind === 'SUPPLIED' && (position.collateralEnabled === false || position.collateralEnabled === null) ? { collateral: position.collateralEnabled } : {} } };
   };
   return scan.positions.flatMap(position => {
@@ -290,11 +292,11 @@ function protocolRead(wallet: number, network: string, scan: PositionScan, lendi
   // did not run): a gap. On a network that is off, or without that market, there is nothing the snapshot covers.
   const off = scan.status === 'NETWORK_UNAVAILABLE', status = off ? 'UNSUPPORTED' : scan.status, notices = scan.notices ?? [];
   const limited = status === 'PARTIAL' && notices.length > 0 && notices.every(notice => LIMITED_NOTICES.has(notice.code));
-  // Every position it found is said: each notice is about rates alone, or names a position that was liquidated.
-  const accounted = status === 'PARTIAL' && notices.length > 0 && notices.every(notice => notice.code === 'SOLANA_LENDING_RATES_UNAVAILABLE'
-    || notice.position !== null && scan.liquidated?.some(key => key.endsWith(`:${notice.position}`)));
+  // Every position it found is said: each notice is about rates alone, or names a position that was liquidated. A pool scan has no notices and says it itself.
+  const accounted = status === 'PARTIAL' && (scan.accounted === true || notices.length > 0 && notices.every(notice => notice.code === 'SOLANA_LENDING_RATES_UNAVAILABLE'
+    || notice.position !== null && scan.liquidated?.some(key => key.endsWith(`:${notice.position}`))));
   return { wallet, network, protocol: scan.protocol, status, observedAt: scan.observedAt, lending, gap: status === 'PARTIAL' ? limited ? 'LIMITED' : 'MISSING' : off && enabled ? 'MISSING' : 'NONE',
-    ...accounted ? { accounted } : {} };
+    ...accounted ? { accounted } : {}, ...status === 'PARTIAL' && scan.otherPools ? { otherPools: true } : {} };
 }
 /** The scans a wallet would have had, when none ran: nothing on a network this deployment does not enable. */
 const unscanned = (wallet: number, namespace: 'eip155' | 'solana', status: 'WALLET_UNVERIFIED' | 'UNAVAILABLE', facts: ScanFacts, enabled: (network: string) => boolean): SnapshotProtocolRead[] =>

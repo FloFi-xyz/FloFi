@@ -30,6 +30,10 @@ Editing in place needs migration 0048, as for every automation.
 Each arms, fires, cools down and recovers by itself in `trigger_state.guard`. A rule follows 10 targets (`GUARDIAN_LIMITS`), the most that fits
 the 1,024 bytes migration 0010 allows with a clock and a baseline each. The rest are counted and shown as not followed.
 
+**Who gets a place.** What is already followed keeps its place. A free one goes to the largest known value, then to the unknown ones. Anyone can send a
+position to a wallet, so a Guardian of the whole wallet takes on a pool position only when both tokens are in the catalog or FloFi verified the pool,
+and not when it is known to be worth less than $1. Those are not counted as left out. A Guardian of one position follows it whatever it is worth.
+
 ## 2. What it reads
 
 | Type | Figures |
@@ -50,7 +54,12 @@ converted into each other.
   is asked too, and two sources that disagree give no answer. Other coins need a market with at least $1M of reserves.
 - **Another market** is one FloFi can use now, for the same issuer's asset. On one EVM network Aave is the only lender, so an EVM deposit has an
   alternative only when its owner accepts other networks.
-- **Unknown is never a yes.** A figure that was not read, is old or is partial changes no state, tells nobody and ends no alert.
+- **No market qualifies is an answer.** When every market was read and none is open, usual and large enough, "more than" is false and an earlier alert
+  ends (`NO_QUALIFYING_MARKET`). "Less than" has no answer then.
+- **Unknown is never a yes.** A figure that was not read, is old or is partial changes no state, tells nobody and ends no alert. A Kamino loan rests on
+  the prices its reserves keep, so each reserve's own age limit is checked, for the reserves FloFi does not register too.
+- **Available balance.** Open work counts what a withdrawal or a loan will bring only for its exact amount. What a swap or a bridge will bring counts only
+  for the step that is bound to it.
 
 Not read, and not offered: Raydium, Orca pools other than the registered SOL/USDC, yield of a pool, impermanent loss, Aave and Kamino reward
 claims, euro and real pegs, a sum across networks. Orca fees are the recorded ones and can be higher.
@@ -59,13 +68,21 @@ claims, euro and real pegs, a sum across networks. Orca fees are the recorded on
 
 1. The worker's sweep finds due rules, as before. Rules of one wallet fall due together and share one read; wallets are spread over the interval.
 2. If the Guardian was made under a FloFi account and the wallet left it, nothing is read: the rule pauses with `GUARDIAN_WALLET_REVOKED`.
-3. The wallet's positions are read once. Types that need no balance ask for positions only: no balance, token index or CoinGecko request.
+3. The wallet's positions are read once. Types that need no balance ask for positions only: no balance, token index or CoinGecko request. Stablecoins and
+   idle balances ask CoinGecko to value the wallet only when the condition compares dollars; without that, a coin without a verified feed has no known
+   value, and the $1 floor of idle balances does not apply to it.
 4. Each target is evaluated with the grammar, the three truths and the clocks of every other condition.
 5. The new state, at most one alert that lists every target that crossed, the history and the notification are one transaction.
 
 **Differences from a price rule, on purpose.** A condition that already holds at the first check does alert. A crossing inside the cooldown is told
 when the cooldown ends, if it still holds. While it keeps holding nobody is told twice. A pause keeps what was told; a change of the question
-clears it.
+clears it. An asset that was spent and comes back waits for the same cooldown.
+
+**A liquidation is an alert of its own**, once for each, whatever was told before and whatever the cooldown. The alert about the danger before it ends as
+`POSITION_LIQUIDATED`. A loan that was repaid is over, not closed, so its alert ends with the recovery message.
+
+**What is gone.** Only a scan that found and read every position proves that one was closed. An amount that is missing, or a position in an Orca pool FloFi
+does not list, takes nothing away from that. More than 20 Uniswap NFTs does.
 
 **Next check.** The owner's interval, or sooner (never under 5 minutes) when a figure is within 10% of its threshold or a time is being counted. A
 process with no room for the read tries again in a minute, at most three times in a row.
@@ -90,7 +107,19 @@ returns one authoring command for a new workflow. Simulate, Review and the walle
 **A rebalance is two workflows.** The engine keeps a position operation alone in its workflow. Step 1 removes the liquidity and collects. Step 2 swaps
 what is needed and opens the new position from exactly what step 1's reconciled receipt delivered, never from the rest of the wallet. Step 1 is
 offered only when step 2 can be built: catalog tokens, a range that compiles for the pool, and on Orca tick arrays that exist. Between the
-steps the tokens are in the wallet. Estimates are labelled as estimates.
+steps the tokens are in the wallet. A Guardian of the whole wallet keeps the closed position in its report for 72 hours, so step 2 can still be
+offered. Estimates are labelled as estimates.
+
+**Step 2 is built once.** Its swap is a run of its own, so step 2 is refused (`GUARDIAN_PREPARE_EXIT_SWAPPED`) while a swap of this wallet on this network
+that sells one of the two exit coins is in flight or landed after the exit: a run of the swap flow, a group its owner signed in a workflow run, or a
+delegated step (`server/guardian-prepare-runs.ts`). Swaps of other coins do not count. A record that cannot be read refuses as well, and what is left
+can be done by hand. Only runs that were sent are listed, so simulations never hide an exit.
+
+**Where a deposit goes.** MIGRATE and SUPPLY only use markets the Guardian's own condition counts (its networks and minimum size). When the highest rate
+is on another network, the counted markets are named and the owner picks. FloFi's fee is added and shown only where the flow that runs the step
+collects it: not for a Solana lending market, a bridge or a swap on Robinhood Chain. The owner's Aave account is read again for each preparation.
+
+**Opening it.** A prepared workflow never takes the place of one that is being executed or is not finished: Build keeps it and the page says why.
 
 A refusal is a closed code with words (`domain/guardian-prepare-text.ts`), and says what is missing or what can be picked.
 
@@ -98,13 +127,24 @@ A refusal is a closed code with words (`domain/guardian-prepare-text.ts`), and s
 
 A Guardian's targets and figures are its owner's own. They are drawn by FloFi and never reach an AI model, a log or an MCP client. A Telegram chat
 gets them only while it holds the portfolio consent (migration 0047), asked again at the moment of delivery; without it the alert says which kind
-of Guardian needs attention and links to the app. An alert is never dropped for that.
+of Guardian needs attention and links to the app. An alert is never dropped for that. Its title is the type alone when the Guardian's name reads like a link.
 
-MCP and Telegram can read, and can draft or propose a change as a link its owner confirms in FloFi. Neither changes a Guardian.
+**Names.** By default a Guardian is named after what it watches, so its name is private too: an MCP client gets the type in its place, and the
+condition as it was set, without the asset the last check found.
+
+**A prepared workflow.** Its amounts come from the position. The chat's context card says its steps and none of their figures, nor those of its
+simulation, live and when it is opened again (`isPreparedWorkflow`, `domain/intelligence/operational-state.ts`). A step whose amount the person changes on the
+page may say it. Workflows people write are as before.
+
+MCP and Telegram can read, and can draft or propose a change as a link its owner confirms in FloFi. Neither changes a Guardian. An edit lists every
+setting it changes as "was → new", in the answer and above the button of the form. A question opened by a link starts on Cancel.
 
 ## 6. Limits
 
 - 10 targets a rule, 25 live rules a wallet (shared with ordinary automations), 6 wallets a session.
 - History keeps changes for 90 days. An open alert waits 72 hours.
+- Deploy the worker before the web when you can. An older worker that meets a Guardian puts it off by up to an hour; the first sweep of a newer one takes
+  it up again within five minutes.
+- A log says that a Guardian was checked, postponed, not supported or revoked, never what the check found.
 - Deleting archives the rule: it is never evaluated again and its history stays.
 - Tokens discovered outside the catalog are not followed as idle balances.

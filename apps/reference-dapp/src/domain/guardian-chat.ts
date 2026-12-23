@@ -58,7 +58,7 @@ export const GUARDIAN_RECALL = Object.freeze({
   SHOWN: 'Flofi showed the user their own Guardians. What they watch and what was read is private and is not repeated here.', NOTHING: 'Flofi said that no Guardian of the user matches.',
   UNREAD: 'Flofi said that the user\'s Guardians could not be read right now.', WALLET: 'Flofi asked the user to connect or verify a wallet to manage Guardians.',
   CARD: 'Flofi showed the user a card for a Guardian. Only the button on it creates or changes one, and its contents are private.', BUTTON: 'Flofi said that only the button on the card creates or changes a Guardian.', CLOSED: 'Flofi closed the Guardian card. Nothing was changed.',
-  ASKED: 'Flofi asked for what is missing in a request about a Guardian.', CHOICE: 'Flofi asked the user to choose on the screen what a request is about.', PREPARED: 'Flofi prepared a workflow for the user to simulate, review and sign.',
+  ASKED: 'Flofi asked for what is missing in a request about a Guardian.', CHOICE: 'Flofi asked the user to choose on the screen what a request is about.', PREPARED: 'Flofi prepared a workflow for the user to simulate, review and sign.', CHANGED: 'Flofi changed the workflow it had prepared, as the user asked. Its amounts are private and are not repeated here.',
   SAVED: 'The user pressed the button of a Guardian card and Flofi did what it says.', REFUSED: 'Flofi said why it could not do that for a Guardian.', ELSEWHERE: 'Flofi said where the user\'s Guardians are.' } as const);
 
 // ── What is read ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

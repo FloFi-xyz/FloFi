@@ -10,7 +10,8 @@
  *   delegated work    what a delegated execution reserved and has not settled
  *
  * Amounts are the ones of the strategy itself, read by the engine that would execute it (`stepInputs`): never a symbol, never the display fields of a row. An input that an earlier
- * step will deliver does not come out of the wallet; once that step reconciled, what it delivered IS in the wallet, so the next step needs it from there. A step that may already
+ * step will deliver does not come out of the wallet; once that step reconciled, what it delivered IS in the wallet, so the next step needs it from there. Without a binding between
+ * the two, only the exact amount a withdrawal or a loan brings is counted on: what a swap or a bridge will bring is an estimate, and the rest comes out of the wallet. A step that may already
  * have been sent still counts, because nobody knows yet whether its money left: the figure can be too high for a while, and is never too low for that reason.
  *
  * Not seen from here, and to be said wherever the figure is shown: a draft that only lives in a browser, a proposal nobody claimed yet (it names no wallet), a single action already
@@ -51,18 +52,25 @@ type Work = { readonly strategy: unknown; readonly hash: string; /** One entry p
 const ENDED: ReadonlySet<string> = new Set(['RECONCILED', 'FAILED', 'SKIPPED']);
 /** The actions that only bring something in. Every other one takes something out of the wallet and states the most it takes (`MAXIMUM_INPUT`). */
 const BRINGS: ReadonlySet<string> = new Set(['borrow', 'withdraw']);
-type Limit = { readonly kind: string; readonly quantity: { readonly asset: { readonly chainId: string } } };
+type Limit = { readonly kind: string; readonly quantity: { readonly asset: { readonly chainId: string }; readonly amount: string } };
+const limitsOf = (step: Composition): readonly Limit[] => step.workflow.nodes.flatMap(node => node.actionType.startsWith('mock-') ? [] : (node.userConstraints as unknown as readonly Limit[]).filter(limit => limit.kind === 'MAXIMUM_INPUT'));
 const unreadable = (code: string): never => { throw new Error(code); };
 /** What a step takes from a wallet of this namespace. The engine leaves out an input it cannot identify: here that is an amount nobody can state, never one of zero. */
 function inputsOf(step: Composition, namespace: string): ReturnType<typeof stepInputs> {
   if (BRINGS.has(step.strategy.action)) return [];
   const own = (chainId: string) => chainId.startsWith(`${namespace}:`), inputs = stepInputs(step).filter(input => own(input.chainId));
-  const stated = step.workflow.nodes.flatMap(node => node.actionType.startsWith('mock-') ? [] : (node.userConstraints as unknown as readonly Limit[]).filter(limit => limit.kind === 'MAXIMUM_INPUT'));
+  const stated = limitsOf(step);
   return stated.length && stated.filter(limit => own(limit.quantity.asset.chainId)).length === inputs.length ? inputs : unreadable('COMMITMENTS_UNREADABLE');
+}
+/** The exact amount a withdrawal or a loan brings in, or null for any other step: nobody knows yet what a swap or a bridge will. */
+function broughtBy(step: Composition): { readonly key: string; readonly units: bigint } | null {
+  const output = BRINGS.has(step.strategy.action) ? stepOutput(step) : null, key = output && keyOf(output), [limit] = limitsOf(step);
+  return key && limit && /^[0-9]{1,78}$/.test(limit.quantity.amount) ? { key, units: BigInt(limit.quantity.amount) } : null;
 }
 /** What one piece of work takes from this wallet's own balances, by snapshot key. */
 function needsOf(work: Work, workflow: WorkflowComposition, namespace: string, feeOnTop: boolean): ReadonlyMap<string, bigint> {
-  const needs = new Map<string, bigint>(), sent = new Map<string, bigint>(), stateOf = (step: number) => work.steps?.[step]?.state ?? 'PENDING';
+  /** `coming`: what earlier steps will bring and no step has used yet. */
+  const needs = new Map<string, bigint>(), sent = new Map<string, bigint>(), coming = new Map<string, bigint>(), stateOf = (step: number) => work.steps?.[step]?.state ?? 'PENDING';
   if (work.steps && work.steps.length !== workflow.steps.length) unreadable('COMMITMENTS_UNREADABLE');
   for (const [index, step] of workflow.steps.entries()) {
     if (ENDED.has(stateOf(index))) continue;
@@ -72,12 +80,16 @@ function needsOf(work: Work, workflow: WorkflowComposition, namespace: string, f
     const exact = resolved?.ok ? stepInputs(resolved) : [];
     for (const input of inputsOf(step, namespace)) {
       const bound = workflow.bindings.find(item => item.step === index && sameAsset(item.asset, input));
-      const feeds = workflow.steps.slice(0, index).flatMap((earlier, from) => { const output = stepOutput(earlier); return output && sameAsset(output, input) ? [from] : []; });
-      if (bound ? stateOf(bound.amountFrom) !== 'RECONCILED' : feeds.some(from => !ENDED.has(stateOf(from)))) continue;
-      const key = keyOf(input) ?? unreadable('COMMITMENTS_UNREADABLE'), units = BigInt(exact.find(item => sameAsset(item, input))?.amount ?? input.amount);
-      needs.set(key, (needs.get(key) ?? 0n) + units);
+      const key = keyOf(input) ?? unreadable('COMMITMENTS_UNREADABLE'), units = BigInt(exact.find(item => sameAsset(item, input))?.amount ?? input.amount), waits = bound !== undefined && stateOf(bound.amountFrom) !== 'RECONCILED';
+      const ready = bound && !waits ? 0n : coming.get(key) ?? 0n, used = ready < units ? ready : units;
+      coming.set(key, (coming.get(key) ?? 0n) - used);
+      // A bound step takes no more than what its own source delivers.
+      if (waits || used === units) continue;
+      needs.set(key, (needs.get(key) ?? 0n) + units - used);
       if (step.strategy.action === 'transfer') sent.set(key, (sent.get(key) ?? 0n) + units);
     }
+    const brought = broughtBy(step);
+    if (brought) coming.set(brought.key, (coming.get(brought.key) ?? 0n) + brought.units);
   }
   if (feeOnTop) for (const [key, units] of sent) needs.set(key, needs.get(key)! + platformFeeAmount(units));
   return needs;

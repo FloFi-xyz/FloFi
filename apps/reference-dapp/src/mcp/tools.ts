@@ -1127,9 +1127,9 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
       ? { next: 'The owner links a wallet to this account on FloFi\'s Connections page (/connections); Guardians are read only for linked wallets.' } : {} });
     return ctx.automations ? { owners, port: ctx.automations } : failWith('AUTOMATIONS_NOT_ENABLED');
   };
-  const confirmed = 'Give the person this link. Nothing is active or changed until its owner reviews it and confirms on the Agents page of FloFi. The link is no approval and holds no wallet.';
+  const confirmed = 'Give the person this link. Nothing is active or changed until its owner reviews it and confirms on the Agents page of FloFi. The link is no approval and holds no wallet.', told = 'Tell the person every line of `changes`. ';
   register('list_guardians', 'Guardians', 'The Guardians of the wallets this account linked on FloFi: what each one watches, its condition in words, mode (MONITOR, NOTIFY, PREPARE), whether it is running, and its last and ' +
-    'next ordinary check. A Guardian watches the owner\'s positions or assets one by one. What it found, its alerts and every figure of the owner\'s wallet are never here: they are shown only in the FloFi app. ' +
+    'next ordinary check. `name` is what kind it is: the name its owner gave it is not told. A Guardian watches the owner\'s positions or assets one by one. What it found, its alerts and every figure of the owner\'s wallet are never here: they are shown only in the FloFi app. ' +
     'If a wallet cannot be read the result is INCOMPLETE, never an empty list. Read-only.', GuardianSchemas.list, { ...pure, idempotentHint: false }, async args => {
     const { owners, port } = guardianReads(), language = args.language ?? 'EN';
     return { ok: true, language, ...await guardianList(port, owners, language, site, ctx.budget), accessBasis: accessBasis(ctx), readOnly: true, authority: AUTHORITY };
@@ -1144,10 +1144,10 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
     'words and a link that opens the form filled in on FloFi\'s Agents page. It creates nothing and reads nobody\'s wallet: the owner chooses the wallets there and confirms. Without `conditions` the values are FloFi\'s starting ' +
     'point (`startingPoint`), not advice. `chooseInFloFi` says what the link leaves open.', GuardianSchemas.draft, pure, args => ({ ok: true, language: args.language ?? 'EN', ...guardianDraft(args, site), next: confirmed, authority: AUTHORITY }));
   register('propose_guardian_change', 'Propose a change to a Guardian', 'Write a change to one of the account\'s own Guardians for its owner to confirm: EDIT its settings, or PAUSE, RESUME or DELETE it. Checks that the Guardian is the ' +
-    'account\'s and can take the change, and returns a link where the owner confirms in FloFi. It changes nothing: the Guardian stays exactly as it is until then (`applied` is always false). What it watches and its type cannot be ' +
+    'account\'s and can take the change, and returns a link where the owner confirms in FloFi. It changes nothing: the Guardian stays exactly as it is until then (`applied` is always false). `changes` lists every setting an EDIT would change, as was → new. What it watches and its type cannot be ' +
     'edited. Another account\'s Guardian and an unknown id are both GUARDIAN_NOT_FOUND.', GuardianSchemas.change, { ...pure, idempotentHint: false }, async args => {
     const { owners, port } = guardianReads();
-    return { ok: true, language: args.language ?? 'EN', ...await guardianChange(port, owners, args, site, ctx.budget), next: confirmed, accessBasis: accessBasis(ctx), authority: AUTHORITY };
+    return { ok: true, language: args.language ?? 'EN', ...await guardianChange(port, owners, args, site, ctx.budget), next: args.change === 'EDIT' ? told + confirmed : confirmed, accessBasis: accessBasis(ctx), authority: AUTHORITY };
   });
 
   // BUILD-FLOFI-UNIVERSAL-CHANNELS-001: who this connection acts for, what its linked wallets hold and what they ran — so a conversation never needs the Dashboard.

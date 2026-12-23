@@ -52,8 +52,8 @@ import { conditionReport, evaluateExpression, evidenceOf, expressionEvidence, ex
   type Expression, type ExpressionEvidence, type Predicate } from './expression.ts';
 import { formatScaled } from './decimal.ts';
 import { limitViolation, readConditions, readGuarded } from './evaluator.ts';
-import { GUARDIAN_TARGET, guardianText, parseGuardian, readGuardianRecipe, targetKey, targetMark, type Guardian, type GuardianAttention, type GuardianObserver, type GuardianRecipe, type GuardianReportView, type GuardianSubject,
-  type GuardianView } from './guardian.ts';
+import { GUARDIAN_LIFECYCLE, GUARDIAN_TARGET, guardianText, parseGuardian, readGuardianRecipe, targetKey, targetMark, type Guardian, type GuardianAttention, type GuardianObserver, type GuardianRecipe, type GuardianReportView, type GuardianSubject,
+  type GuardianView, type MarketChoice } from './guardian.ts';
 import { guardianReport, POSITION_LIQUIDATED, recheckGuardian, stepGuardian, UNREAD_CHECKS, unreadChecks, walletOffset } from './guardian-evaluator.ts';
 import { bindingViolation } from './limits.ts';
 import type { AutomationLogger } from './log.ts';
@@ -88,7 +88,7 @@ const refuse = (code: string): never => { throw new Error(code); };
 /** One position, deposit or asset of the owner's own wallet, as the server's own scan named it. */
 export type PrepareTarget = Pick<GuardianSubject, 'network' | 'protocol' | 'positionId' | 'asset'>;
 export type PrepareGuardian = (input: { readonly owner: Owner; readonly recipe: GuardianRecipe; readonly target: PrepareTarget; readonly now: Date;
-  /** The market its owner picked to move to. */ readonly market?: string }) => Promise<{ readonly ok: true; readonly value: PreparedWorkflowView } | { readonly ok: false; readonly code: string } & GuardianPrepareDetail>;
+  /** The market its owner picked to move to. */ readonly market?: string; /** The markets each comparison of the Guardian's condition counts; absent: it names none. */ readonly markets?: readonly MarketChoice[] }) => Promise<{ readonly ok: true; readonly value: PreparedWorkflowView } | { readonly ok: false; readonly code: string } & GuardianPrepareDetail>;
 /** A preparation that was refused with more to say than its code: what is missing, or what the owner can pick. It goes to that owner's screen and nowhere else, never to a log. */
 export class PreparationRefused extends Error {
   readonly detail: GuardianPrepareDetail;
@@ -154,7 +154,7 @@ function attentionOf(rule: Pick<RuleRecord, 'state' | 'lastOutcome' | 'triggerSt
 function guardianOf(guardian: Guardian, rule: Pick<RuleRecord, 'state' | 'lastOutcome' | 'triggerState' | 'timezone'>, report: GuardianReportView | null): GuardianView {
   const { id, type, mode, scope, expression, cooldownMinutes, recovery, recipe } = guardian, symbols = new Set(report?.targets.map(target => target.symbol) ?? []), symbol = symbols.size === 1 ? [...symbols][0]! : null;
   // An amount of the asset itself takes its name from the targets when they share one.
-  const text = (language: 'EN' | 'PT') => guardianText(expression, language, symbol, rule.timezone).replace(/ {2,}/g, ' ').trim();
+  const text = (language: 'EN' | 'PT') => guardianText(expression, language, symbol, rule.timezone);
   return { id, type, mode, scope, expression, cooldownMinutes, recovery, recipe, text: { EN: text('EN'), PT: text('PT') }, report, attention: attentionOf(rule, guardian, report) };
 }
 function guardianView(rule: RuleRecord, seen?: GuardianReportView | null): Pick<RuleView, 'guardian'> {
@@ -713,9 +713,10 @@ export function createAutomationService(deps: ServiceDeps) {
 
     async history(owner: Owner, ruleId: string): Promise<RuleHistoryView> {
       const now = deps.now(), rule = await store.getRule(owner, ruleId) ?? refuse('AUTOMATION_NOT_FOUND');
-      const [entries, list, edited] = await Promise.all([store.history(owner, ruleId, 100), store.listOccurrences(owner, { ruleId, limit: 50 }, now), store.lastEdits(owner, ruleId)]);
+      const [entries, list, edited, steps] = await Promise.all([store.history(owner, ruleId, 100), store.listOccurrences(owner, { ruleId, limit: 50 }, now), store.lastEdits(owner, ruleId),
+        rule.definition.guardian === undefined ? null : store.history(owner, ruleId, 50, GUARDIAN_LIFECYCLE)]);
       const owned = new Map([[rule.ruleId, rule]]), notified = await notificationsOf(owner, list), editedAt = edited.get(ruleId) ?? null;
-      return { rule: (await asHeldNow(owner, [rule]))(ruleView(rule)), entries: entries.map(e => historyView(e, editedAt)), occurrences: await Promise.all(list.map((o, i) => occurrenceView(o, owned, i < 10, notified, undefined, editedAt))) };
+      return { rule: (await asHeldNow(owner, [rule]))(ruleView(rule)), entries: entries.map(e => historyView(e, editedAt)), ...steps ? { steps: steps.map(e => historyView(e, editedAt)) } : {}, occurrences: await Promise.all(list.map((o, i) => occurrenceView(o, owned, i < 10, notified, undefined, editedAt))) };
     },
 
     /** The owner opens an occurrence for review: a fresh handoff on the shared approval model (see the module comment). */
@@ -807,9 +808,9 @@ export function createAutomationService(deps: ServiceDeps) {
       const now = deps.now(), prepare = deps.prepareGuardian ?? refuse('GUARDIAN_PREPARE_UNAVAILABLE');
       const allowed = async () => { if (!await deps.allow(`${priceCheckBucket(config.keys, owner)}:prepare`, PREPARATIONS_PER_HOUR, 3_600, now)) refuse('AUTOMATION_PRICE_CHECK_LIMITED'); };
       // A token picked for it is one of this same position: it never turns the alert about one deposit into a workflow about another.
-      const { choice } = request, built = async (recipe: GuardianRecipe, { network, protocol, positionId, asset }: PrepareTarget): Promise<PreparedWorkflowView> => {
+      const { choice } = request, built = async (recipe: GuardianRecipe, { network, protocol, positionId, asset }: PrepareTarget, markets: readonly MarketChoice[] = []): Promise<PreparedWorkflowView> => {
         if (choice?.asset && (networkOf(choice.asset) !== network || asset !== null && asset !== choice.asset)) refuse('GUARDIAN_TARGET_NOT_FOUND');
-        const result = await prepare({ owner, recipe, target: { network, protocol, positionId, asset: choice?.asset ?? asset }, now, ...choice?.market ? { market: choice.market } : {} });
+        const result = await prepare({ owner, recipe, target: { network, protocol, positionId, asset: choice?.asset ?? asset }, now, ...choice?.market ? { market: choice.market } : {}, ...markets.length ? { markets } : {} });
         if (result.ok) return result.value;
         throw new PreparationRefused(result.code, { ...result.figures?.length ? { figures: result.figures } : {}, ...result.choices?.length ? { choices: result.choices } : {} });
       };
@@ -846,9 +847,11 @@ export function createAutomationService(deps: ServiceDeps) {
       const reopening = checked?.closed === true && recipe.kind === 'REBALANCE' && known !== undefined;
       const refused = !checked ? 'CONDITION_UNSUPPORTED' : reopening ? null : checked.closed ? 'POSITION_NOT_FOUND' : checked.truth === 'FALSE' ? 'CONDITION_NO_LONGER_MET'
         : checked.truth === 'UNKNOWN' || !checked.subject ? 'CONDITION_UNKNOWN' : checked.liquidated ? POSITION_LIQUIDATED : null;
-      if (refused) { deps.log.info('automation.open_refused', { rule: rule.ruleId, ...alert ? { occurrence: alert.occurrenceId } : {}, guardian: guardian.type, code: refused }); refuse(refused); }
+      // The log does not say what became of the position, only that nothing was prepared for it; its owner is told why.
+      if (refused) { deps.log.info('automation.open_refused', { rule: rule.ruleId, ...alert ? { occurrence: alert.occurrenceId } : {}, guardian: guardian.type,
+        code: refused === 'CONDITION_UNKNOWN' || refused === 'CONDITION_UNSUPPORTED' ? refused : 'GUARDIAN_PREPARE_REFUSED' }); refuse(refused); }
       // What is prepared is what this very scan found under that name.
-      const prepared = await built(recipe, reopening ? known! : checked!.subject!);
+      const prepared = await built(recipe, reopening ? known! : checked!.subject!, leavesOf(guardian.expression.root).flatMap(leaf => leaf.market ?? []));
       await store.recordPrepared(owner, rule.ruleId, alert?.occurrenceId ?? null, { recipe: recipe.kind, target: mark }, now);
       deps.log.info('automation.guardian_prepared', { rule: rule.ruleId, ...alert ? { occurrence: alert.occurrenceId } : {}, guardian: guardian.type });
       return prepared;

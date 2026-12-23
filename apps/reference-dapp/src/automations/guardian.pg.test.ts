@@ -343,6 +343,56 @@ describe('what is kept and what starts over', () => {
     expect(await alerts(ruleId)).toMatchObject([{ trigger_key: 'price:1', outcome: 'AUTOMATION_EDITED' }, { trigger_key: 'price:2', state: 'PENDING_OWNER' }]);
   });
 
+  it('a liquidation is an alert of its own, and ends the one about the danger before it', async () => {
+    await linkChat(OWNER_A);
+    const { check, service, quiet } = start(), { ruleId } = await service.create(OWNER_A, input('LENDING', { cooldownMinutes: 360 }));
+    await check(ruleId, observed(health('1.2')));
+    expect(await check(ruleId, observed(target(aave(), { c1: { ok: false, code: 'POSITION_LIQUIDATED' } }, 'LIQUIDATED')))).toBe('TRIGGERED');
+    expect(await alerts(ruleId)).toMatchObject([{ trigger_key: 'price:1', state: 'COMPLETED', outcome: 'POSITION_LIQUIDATED' }, { trigger_key: 'price:2', state: 'PENDING_OWNER' }]);
+    // Two alerts are told, and nothing of the first one is said to be back to normal.
+    expect((await told()).map(item => item.payload)).toEqual((await alerts(ruleId)).map(alert => ({ occurrenceId: alert.occurrence_id })));
+    quiet();
+  });
+
+  it('a log says that a Guardian was checked and never what the check found', async () => {
+    const { h, check, service } = start(), { ruleId } = await service.create(OWNER_A, input()), from = h.lines.length;
+    for (const seen of [observed(health('2')), observed(health('1.2')), observed(health('1.1')), partial(health(null)), observed(health('1.9')), observed()]) await check(ruleId, seen);
+    const lines = h.lines.slice(from).map(line => JSON.parse(line) as { event: string; outcome?: string; rule?: string }).filter(line => line.rule === ruleId);
+    expect(new Set(lines.map(line => `${line.event} ${line.outcome}`))).toEqual(new Set(['automation.evaluated GUARDIAN_CHECKED']));
+    expect(lines).toHaveLength(6);
+    for (const line of lines) expect(line).not.toHaveProperty('duplicate');
+  });
+
+  it('what its owner did to it is read by itself, however much its checks recorded since', async () => {
+    const { service } = start(), { ruleId, version } = await service.create(OWNER_A, input()), paused = await service.setState(OWNER_A, ruleId, version, 'PAUSE');
+    await service.setState(OWNER_A, ruleId, paused.version, 'RESUME');
+    const steps = async () => (await service.history(OWNER_A, ruleId)).steps!.map(step => step.outcome), before = await steps();
+    expect(before).toEqual(['AUTOMATION_RESUMED', 'AUTOMATION_PAUSED']);
+    await t.db.query(`INSERT INTO automation_evaluations (tenant_id, rule_id, at, outcome) SELECT 'default', $1, now() + make_interval(mins => n), CASE n % 2 WHEN 0 THEN 'REARMED' ELSE 'TRIGGERED' END FROM generate_series(1, 120) n`, [ruleId]);
+    const history = await service.history(OWNER_A, ruleId);
+    expect([history.entries.length, history.entries.some(entry => entry.outcome === 'AUTOMATION_PAUSED')]).toEqual([100, false]);
+    expect(await steps()).toEqual(before);
+  });
+
+  it('one that an older worker put off is taken up again by the next sweep of a worker that can read it, and never in a loop', async () => {
+    const { h, guardians, service } = start(), { ruleId } = await service.create(OWNER_A, input());
+    guardians.see(observed(health('1.2')));
+    // What the older worker leaves: checked now, not understood, and again in an hour.
+    const older = async () => { await t.db.query(`UPDATE automation_rules SET last_outcome = 'CONDITION_UNSUPPORTED', last_evaluation_at = $2, next_evaluation_at = $3 WHERE rule_id = $1`, [ruleId, h.now(), new Date(h.now().getTime() + 3_600_000)]); };
+    await older();
+    h.advance(4 * 60_000); await dispatch(h);
+    expect((await row(ruleId)).last_outcome).toBe('CONDITION_UNSUPPORTED');
+    h.advance(60_000); await dispatch(h);
+    expect((await row(ruleId)).last_outcome).toBe('TRIGGERED');
+    // One that this worker cannot read either is looked at every five minutes, and reads no wallet.
+    const future = { ...(await row(ruleId)).definition.guardian as object, version: 2 };
+    await t.db.transaction(async tx => { await tx.query(`SELECT set_config('flofi.edit_rule', $1, true)`, [ruleId]); await tx.query(`UPDATE automation_rules SET definition = jsonb_set(definition, '{guardian}', $2::jsonb), version = version + 1 WHERE rule_id = $1`, [ruleId, JSON.stringify(future)]); });
+    await older();
+    const reads = guardians.calls.length, looks = [];
+    for (let i = 0; i < 6; i++) { h.advance(2 * 60_000); await dispatch(h); looks.push((await row(ruleId)).last_evaluation_at!.getTime()); }
+    expect([new Set(looks).size, guardians.calls.length - reads]).toEqual([3, 0]);
+  });
+
   it('an older process answers that it needs a newer one and changes nothing; so does this one for a Guardian from the future', async () => {
     const { h, guardians, check, deps, service } = start(), { ruleId } = await service.create(OWNER_A, input());
     await check(ruleId, observed(health('1.2')));

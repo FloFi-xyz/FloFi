@@ -16,6 +16,7 @@ export const portugueseGuardianPage: Readonly<Record<string, string>> = Object.f
   'What it does': 'O que ele faz', 'Only record': 'Só registrar', 'Prepare a workflow': 'Preparar um fluxo', 'Choose': 'Escolher', 'Repay the loan': 'Pagar o empréstimo', 'Add collateral': 'Adicionar garantia',
   'Withdraw the deposit': 'Sacar o depósito', 'Rebalance the position': 'Rebalancear a posição', 'Remove the liquidity': 'Retirar a liquidez', 'Collect the fees': 'Coletar as taxas', 'Convert the coin': 'Converter a moeda', 'Move the deposit': 'Mover o depósito',
   'Supply the balance': 'Depositar o saldo', 'Until': 'Até', 'New range': 'Nova faixa', 'Same width as now': 'Mesma largura de agora', 'Percent on each side': 'Percentual de cada lado', 'Into': 'Para', 'Keep in the wallet': 'Manter na carteira',
+  'Changes': 'Mudanças', 'yes': 'sim', 'no': 'não',
   'Notify again after': 'Avisar de novo após', 'Tell me when it is over': 'Avisar quando passar', 'Also on Telegram': 'Também no Telegram',
   // A prepared workflow
   'Prepare workflow': 'Preparar fluxo', 'Prepare step 2': 'Preparar etapa 2', 'Prepared workflow': 'Fluxo preparado', 'Choose one': 'Escolha uma opção', 'Estimate': 'Estimativa', 'Open in Build': 'Abrir no Build',

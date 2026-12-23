@@ -14,6 +14,8 @@
  *
  * One Guardian can be the rules of several wallets, with one scope between them: what it names on a network this wallet cannot be on is another wallet's rule's, and no gap here.
  *
+ * Market prices: what the wallet holds is priced by a market source only for a comparison in dollars. A peg is asked of each coin by itself, and a balance is in units.
+ *
  * Peg: a verified dollar feed (Chainlink, for USDC and USDT) is read first and answers alone while it says the coin is near its peg. When it says the coin is off, the market price
  * of the exact address is asked too, if enough money stands behind it to be an opinion, and when the two answer the comparison differently nobody is told (PEG_SOURCES_DISAGREE). A
  * second source that does not answer does not disagree. Every other coin has only that market price, and then the money behind it is required. Known limits of the feed: it is of the
@@ -170,7 +172,7 @@ function heldPegs(snapshot: PortfolioSnapshot, networks: readonly string[], now:
   return { ...scanned([...whole, ...protocolParts(snapshot, now, false, scan => within(networks, scan.network))]), coins };
 }
 async function stablecoins({ owner, now }: Input, scope: WalletScope, leaves: readonly GuardianPredicate[], reads: Reads): Promise<GuardianObserved> {
-  const named = scope.assets.length > 0, compared = leaves.some(leaf => leaf.metric === 'EXPOSURE_USD'), read = !named || compared ? await reads.sources.snapshot(owner, now) : null;
+  const named = scope.assets.length > 0, compared = leaves.some(leaf => leaf.metric === 'EXPOSURE_USD'), read = !named || compared ? await reads.sources.snapshot(owner, now, compared ? 'ALL' : 'UNPRICED') : null;
   if (!named && !read!.ok) return nothing(read!.code);
   const held = !named && read?.ok ? heldPegs(read.snapshot, scope.networks, now) : { scan: 'COMPLETE' as const, code: null, coins: scope.assets.flatMap(key => PEGGED_ASSETS.get(key) ?? []) };
   const distances = await pegs(held.coins, leaves.filter(leaf => leaf.metric === 'PEG_DEVIATION'), reads);
@@ -198,7 +200,7 @@ export function suppliableMarkets(asset: AssetRef, networks: readonly string[]):
 /**
  * The market with the highest rate FloFi can supply this asset to now, other than `except`, or why nobody can say. A higher rate is not a better or safer market. Every market it
  * could be must have been read, with its rate, and with its size when the owner asked for one: the one that is missing may be it. A market this deployment does not serve, one that
- * takes no deposit now and one with an unusual rate are not offers.
+ * takes no deposit now and one with an unusual rate are not offers. When all of them were read and none is one, that is an answer (NO_QUALIFYING_MARKET).
  */
 export async function highestOffer(asset: AssetRef, choice: MarketChoice, except: string | null, sources: Pick<ReadSources, 'rates'>, now: Date): Promise<Rate> {
   const ids = suppliableMarkets(asset, choice.networks).filter(id => id !== except);
@@ -214,7 +216,17 @@ export async function highestOffer(asset: AssetRef, choice: MarketChoice, except
   const large = minTvlUsd === null ? offers : offers.filter(offer => { const size = compareDecimals(offer.market.tvlUsd, minTvlUsd); return size !== null && size >= 0; });
   const best = large.reduce<(typeof offers)[number] | undefined>((top, offer) => higher(offer.market, top?.market) ? offer : top, undefined);
   if (minTvlUsd !== null && offers.some(offer => offer.market.tvlUsd === null && higher(offer.market, best?.market))) return failed('YIELD_TVL_NOT_STATED');
-  return best ?? failed('YIELD_MARKET_NOT_FOUND');
+  return best ?? failed(NONE_QUALIFIES);
+}
+const NONE_QUALIFIES = 'NO_QUALIFYING_MARKET';
+/**
+ * A comparison with the best offer. When every market was read and none qualifies, no rate is above anything: "more than" is false, so an alert about an offer that closed ends and
+ * the next offer is told. It is no rate that could meet "less than": that one has no answer.
+ */
+function offered(leaf: GuardianPredicate, offer: Rate, compare: (offer: Extract<Rate, { ok: true }>) => Reading, observedAt: string, mocked: boolean): Reading {
+  if (offer.ok) return compare(offer);
+  const none = { ...reading('-100000', observedAt, 'FLOFI_ONCHAIN', mocked), unbounded: offer.code };
+  return offer.code === NONE_QUALIFIES && predicateTruth(leaf, none) === 'FALSE' ? none : offer;
 }
 /** One figure of the market a deposit is in. What the provider added beside the chain's own read keeps the provider's name and age. */
 function marketReading(metric: GuardianMetric, rate: Rate): Reading {
@@ -242,8 +254,8 @@ async function deposits({ owner, guardian: { scope }, now }: Input, leaves: read
     for (const leaf of leaves) {
       if (leaf.metric !== 'BETTER_APY' || !rate.ok) { readings.set(leaf.id, marketReading(leaf.metric, rate)); continue; }
       const offer = await highestOffer({ network: row.network, address: row.asset.address }, { networks: leaf.market?.networks ?? [], minTvlUsd: leaf.market?.minTvlUsd ?? null }, market, sources, now);
-      readings.set(leaf.id, !offer.ok ? offer : rate.market.apy === null ? failed('YIELD_NOT_STATED')
-        : reading(subtractDecimals(offer.market.apy, rate.market.apy), older(rate.observedAt, offer.observedAt), joined(rate.market.source, offer.market.source), Boolean(rate.market.mocked || offer.market.mocked)));
+      readings.set(leaf.id, offered(leaf, offer, ({ market: best, observedAt }) => rate.market.apy === null ? failed('YIELD_NOT_STATED')
+        : reading(subtractDecimals(best.apy, rate.market.apy), older(rate.observedAt, observedAt), joined(rate.market.source, best.source), Boolean(rate.market.mocked || best.mocked)), rate.observedAt, rate.market.mocked === true));
     }
     // An Aave account is one position; a Kamino obligation and a Jupiter Lend vault each are their own. A debt read as exactly zero is none.
     const backs = snapshot.rows.some(item => item.kind === 'DEBT' && item.network === row.network && protocolKey(item.protocol ?? '') === protocolKey(row.protocol ?? '') && (item.positionId === null || row.positionId === null || item.positionId === row.positionId) && !noUnits(item));
@@ -281,7 +293,7 @@ export function idleParts(snapshot: PortfolioSnapshot, key: string, commitments:
     unpriced: cents === null ? rows[0]?.unpriced ?? 'NO_PRICE' : null, observedAt: network.observedAt ?? snapshot.observedAt };
 }
 async function idle({ owner, now }: Input, scope: WalletScope, leaves: readonly GuardianPredicate[], { sources, deps }: Reads): Promise<GuardianObserved> {
-  const read = await sources.snapshot(owner, now), { commitments: reader } = deps;
+  const read = await sources.snapshot(owner, now, leaves.some(leaf => leaf.metric === 'AVAILABLE_USD') ? 'ALL' : 'UNPRICED'), { commitments: reader } = deps;
   if (!read.ok) return nothing(read.code);
   const { snapshot } = read, elsewhere = [...new Set(leaves.flatMap(leaf => leaf.market?.networks ?? []))];
   const liquid = snapshot.rows.filter(row => row.kind === 'LIQUID' && row.catalog && within(scope.networks, row.network) && row.units !== null && UNITS.test(row.units) && !noUnits(row) && !(row.valueUsd !== null && compareDecimals(row.valueUsd, ONE_DOLLAR) === -1));
@@ -293,7 +305,7 @@ async function idle({ owner, now }: Input, scope: WalletScope, leaves: readonly 
     const asset = assetOfKey(key), free = idleParts(snapshot, key, committed), readings = new Map<string, Reading>(), symbol = snapshot.rows.find(row => row.asset.key === key)?.asset.symbol ?? registeredAsset(asset)?.symbol ?? null;
     for (const leaf of leaves) readings.set(leaf.id, leaf.metric === 'AVAILABLE_BALANCE' ? free.ok ? reading(free.available, free.observedAt, PORTFOLIO_SOURCE, snapshot.mocked) : free
       : leaf.metric === 'AVAILABLE_USD' ? !free.ok ? free : free.availableUsd === null ? failed(free.unpriced ?? 'NO_PRICE') : reading(canonicalDecimal(free.availableUsd), free.observedAt, PORTFOLIO_SOURCE, snapshot.mocked)
-        : leaf.metric === 'BEST_APY' ? rateReading(await highestOffer(asset, { networks: leaf.market?.networks ?? [], minTvlUsd: leaf.market?.minTvlUsd ?? null }, null, sources, now)) : failed('CONDITION_METRIC_UNAVAILABLE'));
+        : leaf.metric === 'BEST_APY' ? offered(leaf, await highestOffer(asset, { networks: leaf.market?.networks ?? [], minTvlUsd: leaf.market?.minTvlUsd ?? null }, null, sources, now), rateReading, now.toISOString(), snapshot.mocked) : failed('CONDITION_METRIC_UNAVAILABLE'));
     return target(assetSubject(key, symbol), readings);
   }));
   // Only assets of the catalog are listed, and the balance read covers all of them: a search for other tokens that failed takes nothing away.

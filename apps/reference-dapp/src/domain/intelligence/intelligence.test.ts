@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { bestHoldingSequence } from './goal-routing';
 import { lintWorkflow } from '@defi-workflow-engine/reference-linter';
-import { initialWorkflow } from '../initial-workflow';
+import { emptyPreparedWorkflow, initialWorkflow } from '../initial-workflow';
 import { editorReducer } from '../editor';
 import { stepAssets, workflowSequence, boundAmount } from '../workflow-sequence';
 import type { BuildEstimate } from '../build-estimate';
@@ -16,6 +16,8 @@ import { NETWORKS } from '../network-registry';
 import { setActiveNetworkScope } from '../network-scope';
 import { CopilotSession, act, intent } from '../copilot-session.test-harness';
 import { emptyConversation, proposeHoldingSequence } from '../copilot-conversation';
+import { FIXTURE } from '../copilot-test-fixtures';
+import { requestContext } from '../../server/copilot-service';
 import { codeCapabilities } from '../../engine/capability-catalog';
 import { composeWorkflow } from '../../engine/strategy-engine';
 import { capabilityGap, networkCapabilityProfile, networkCapabilityProfiles, networksWith, universalBridgeNetworks } from './capability-api';
@@ -254,6 +256,33 @@ describe('operational state and the sanitized context card', () => {
     expect(contextKey(card)).toBe(contextKey(JSON.parse(JSON.stringify(card)) as typeof card));
     expect(contextKey(card)).not.toBe(contextKey({ ...card, revision: card.revision + 1 }));
     expect(redactCard('to GsWtMd3S5133XPhnfeR1CvPLcLxBSknhVhmaW7fHevBq')).toBe('to [address]');
+  });
+  it('a workflow FloFi prepared from a Guardian or a position keeps its steps in the card and none of its figures; an amount the person set may show', () => {
+    setActiveNetworkScope('ENGINEERING');
+    const FIGURES = /1234|56[.,]78|0\.04|0\.0001|1\.1/, details = { workflowId: 'w', revision: 2, status: 'CURRENT', expiresAt: Date.parse('2026-11-28T12:05:00Z'), steps: [{ number: 1, kind: 'WITHDRAW', action: 'Withdraw', input: '1234.56 USDC', output: '1234.55 USDC', outputLabel: '', minimum: '1234.5 USDC', provider: 'Aave V3' }],
+      costs: [{ label: 'Maximum network fee', value: '0.0001 ETH', treatment: 'CEILING' }], additional: [], ceilings: [], missing: [], platformFee: { rate: '0.80%', status: 'FEEABLE', amounts: ['0.04 USDC'], recorded: '0.04 USDC' }, problem: null, actionable: true } as const;
+    const s = new CopilotSession(['withdraw 1234.56 USDC from Aave on Base Sepolia', 'swap 56.78 USDC to WETH on Base Sepolia slippage 50 bps', 'repay 1234.1 USDC to Aave on Base Sepolia', FIXTURE.uniswap]), authored = s.workflow; s.facts = { simulation: { status: 'CURRENT', details } };
+    const card = (own?: readonly string[]) => contextCard(operationalState(s.state, { ...s.env(), ...own ? { ownAmounts: new Set(own) } : {} }));
+    // One the person wrote says its amounts, as before.
+    expect(card().steps[0]!.summary).toBe('Withdraw 1234.56 USDC · Aave V3 · Base Sepolia'); expect(card().simulation).toMatchObject({ steps: [{ input: '1234.56 USDC' }], platformFee: { amounts: ['0.04 USDC'] } });
+    s.workflow = { ...authored, workflowId: emptyPreparedWorkflow().workflowId };
+    expect(card().steps.map(({ kind, summary }) => [kind, summary])).toEqual([['WITHDRAW', 'Withdraw USDC · Aave V3 · Base Sepolia · amount shown only to the user'], ['SWAP', 'Swap USDC → WETH · Base Sepolia · amount shown only to the user'],
+      ['REPAY', 'Repay USDC · Aave V3 · Base Sepolia · amount shown only to the user'], ['LIQUIDITY', 'Liquidity USDC + WETH · Uniswap v3 · Base Sepolia · amount shown only to the user']]);
+    expect(card().simulation).toEqual({ status: 'CURRENT', revision: 2, expiresAt: '2026-11-28T12:05:00.000Z', steps: [{ step: 1, action: 'Withdraw', input: 'shown only to the user', output: null, minimum: null }], costs: [], platformFee: { rate: '0.80%', amounts: [], recorded: null, charged: false } });
+    expect(JSON.stringify(card())).not.toMatch(FIGURES); expect(() => requestContext({ context: card() })).not.toThrow();
+    // The person changed one amount: that step says it, and the figures of the whole, which also tell the others, stay out.
+    const second = s.workflow.nodes[1]!.nodeId, edited = card([second]); expect(edited.steps[1]!.summary).toBe('Swap 56.78 USDC → WETH · Base Sepolia'); expect(edited.steps[0]!.summary).not.toMatch(FIGURES); expect(edited.simulation).toMatchObject({ costs: [], steps: [{ input: 'shown only to the user' }] });
+    expect(card(s.workflow.nodes.map(node => node.nodeId)).simulation).toMatchObject({ steps: [{ input: '1234.56 USDC' }] });
+  });
+  it('an amount carried from such a step, or said in a change to it, is not told to a model either', () => {
+    setActiveNetworkScope('ENGINEERING'); const s = new CopilotSession(['withdraw 1234.56 USDC from Aave on Base Sepolia', 'swap 56.78 USDC to WETH on Base Sepolia slippage 50 bps']); s.workflow = { ...s.workflow, workflowId: emptyPreparedWorkflow().workflowId };
+    const changed = s.say('make the slippage 1%', intent.edit({ slippageBps: '100' }, { step: 'SWAP' }))!; expect(changed.kind, changed.text).toBe('PROPOSAL'); expect(changed.sentence).toContain('56.78');
+    const card = contextCard(operationalState(s.state, s.env())); expect(card.pending).not.toBeNull(); expect(JSON.stringify([card, s.state.transcript])).not.toMatch(/1234|56\.78/); s.dismiss();
+    // "The same amount" is that step's amount still, while the rest of the request is open.
+    s.say('supply the same amount to Aave', intent.action(act.lending('SUPPLY'), 'EN', { from: { step: 'WITHDRAW', ordinal: null }, fields: ['amount'] })); const open = contextCard(operationalState(s.state, s.env()));
+    expect(open.request.fields).toContainEqual({ step: 0, field: 'amount', value: null, status: 'CARRIED', verification: 'NOT_APPLICABLE' }); expect(JSON.stringify([open, s.state.transcript])).not.toMatch(/1234|56\.78/); s.say('cancel');
+    // The number the person writes is theirs.
+    s.say('make the swap 40 USDC', intent.edit({ amount: '40' }, { step: 'SWAP' })); expect(contextCard(operationalState(s.state, s.env())).pending!.summary).toContain('40 USDC');
   });
   it('turn metrics are counters and codes only, and strict parsing refuses anything else', () => {
     const s = new CopilotSession();

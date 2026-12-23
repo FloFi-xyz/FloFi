@@ -265,7 +265,9 @@ describe('preparing a workflow', () => {
     // The alert is as it was, and each refusal was said without a figure.
     expect((await service.overview(OWNER_A)).pending).toHaveLength(1);
     expect((await service.history(OWNER_A, ruleId)).entries.some(e => e.outcome === 'GUARDIAN_PREPARED')).toBe(false);
-    expect(h.lines.filter(line => line.includes('automation.open_refused')).map(line => JSON.parse(line) as object)).toContainEqual({ event: 'automation.open_refused', rule: ruleId, occurrence: occurrenceId, guardian: 'LENDING', code: 'CONDITION_NO_LONGER_MET' });
+    // A log does not say what became of the position: over, gone and liquidated are one code there.
+    expect(h.lines.filter(line => line.includes('automation.open_refused')).map(line => JSON.parse(line) as object)).toEqual(['GUARDIAN_PREPARE_REFUSED', 'CONDITION_UNKNOWN', 'CONDITION_UNKNOWN', 'CONDITION_UNKNOWN', 'GUARDIAN_PREPARE_REFUSED', 'GUARDIAN_PREPARE_REFUSED']
+      .map(code => ({ event: 'automation.open_refused', rule: ruleId, occurrence: occurrenceId, guardian: 'LENDING', code })));
     // What the preparation itself refuses is said as it said it, with what it says is missing or can be picked, and is not history either.
     const words = (text: string) => ({ EN: text, PT: text }), choices = [{ asset: BASE_USDC, market: null, label: words('USDC'), detail: words('120.5 USDC') }], figures = [{ label: words('Missing'), value: words('20.5 USDC'), kind: 'EXACT' as const }];
     guardians.see(observed(health('1.2'))); prepare.mockResolvedValueOnce({ ok: false, code: 'GUARDIAN_PREPARE_CHOOSE_ASSET', choices, figures: [] }).mockResolvedValueOnce({ ok: false, code: 'GUARDIAN_PREPARE_BALANCE_SHORT', figures });
@@ -304,6 +306,19 @@ describe('preparing a workflow', () => {
     expect(await refusal(exit.service.guardianPrepare(OWNER_A, { from: 'RULE', ruleId: exit.ruleId, target: mark }))).toBe('POSITION_NOT_FOUND');
   });
 
+  it('the second half of a rebalance is still offered by a Guardian of the whole wallet some checks later', async () => {
+    const REBALANCE: GuardianRecipe = { kind: 'REBALANCE', range: { kind: 'KEEP_WIDTH' }, slippageBps: 50 }, mine = pool(7), next = target(pool(8), { c1: '1' }), s = start();
+    s.guardians.see(observed(target(mine, { c1: '0' })));
+    const { ruleId } = await s.service.create(OWNER_A, input('LIQUIDITY', { mode: 'PREPARE', recipe: REBALANCE }));
+    await s.check(ruleId);
+    for (const seen of [observed(next), observed(next), observed(next)]) await s.check(ruleId, seen);
+    const { rules: [rule] } = await s.service.overview(OWNER_A);
+    expect(rule!.guardian).toMatchObject({ attention: null, report: { targets: [{ state: 'OPEN' }, { state: 'CLOSED', positionId: mine.positionId }] } });
+    await s.service.guardianPrepare(OWNER_A, { from: 'RULE', ruleId, target: markOf(mine) });
+    const { network, protocol, positionId, asset } = mine;
+    expect(s.prepare.mock.lastCall![0]).toMatchObject({ recipe: REBALANCE, target: { network, protocol, positionId, asset } });
+  });
+
   it('a condition that has to last is asked with the time its checks have counted, not from the beginning', async () => {
     const s = start(), lasting = tree(held('s1', 30, is('c1', 'HEALTH_FACTOR', 'LT', '1.5')), 5);
     s.guardians.see(observed(health('1.2')));
@@ -336,6 +351,8 @@ describe('preparing a workflow', () => {
     await check(ruleId);
     await service.guardianPrepare(OWNER_A, { from: 'RULE', ruleId, target: dep, choice: { asset: null, market: AAVE_ETHEREUM } });
     expect(prepare.mock.lastCall![0]).toMatchObject({ recipe: MIGRATE, target: { asset: BASE_USDC }, market: AAVE_ETHEREUM });
+    // With the markets the condition counts, which are the only ones it may go to.
+    expect(prepare.mock.lastCall![0].markets).toEqual([{ networks: [], minTvlUsd: null }]);
     expect(await refusal(service.guardianPrepare(OWNER_A, { from: 'RULE', ruleId, target: dep, choice: { asset: WETH, market: null } }))).toBe('GUARDIAN_TARGET_NOT_FOUND');
   });
 

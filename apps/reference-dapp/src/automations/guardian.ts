@@ -208,7 +208,9 @@ export function targetMark(key: string): string {
  * that a PARTIAL scan does not list was not proved gone. `busy`: this process had no room for the read, so nothing was asked and it is worth asking again soon.
  */
 export type GuardianObserved = { readonly scan: 'COMPLETE' | 'PARTIAL' | 'UNAVAILABLE'; readonly code: string | null; readonly busy?: true;
-  readonly targets: readonly { readonly subject: GuardianSubject; readonly state: 'OPEN' | 'LIQUIDATED'; readonly readings: ReadonlyMap<string, Reading> }[] };
+  readonly targets: readonly { readonly subject: GuardianSubject; readonly state: 'OPEN' | 'LIQUIDATED'; readonly readings: ReadonlyMap<string, Reading>;
+    /** What all of it is worth in USD, when that is known: a free place goes to the largest first. */ readonly worth?: string;
+    /** Followed only when it already is, and otherwise not even counted: dust, tokens nobody verified, or a deposit whose loan was repaid. */ readonly aside?: true }[] };
 /** Reads everything one Guardian watches in its rule's own wallet, once, for one instant. It never throws and never picks the targets it likes: all of the scope, in a stable order. */
 export interface GuardianObserver {
   readonly observe: (input: { readonly owner: { readonly namespace: string; readonly address: string }; readonly guardian: Guardian; readonly now: Date }) => Promise<GuardianObserved>;
@@ -220,12 +222,15 @@ export interface GuardianObserver {
 export type GuardianTargetState = 'OPEN' | 'CLOSED' | 'LIQUIDATED' | 'UNREAD';
 export type GuardianReadingView = { readonly id: string; readonly metric: GuardianMetric; readonly truth: Truth; readonly value: string | null; readonly code: string | null; readonly observedAt: string | null;
   readonly source: string | null; /** Of a change: what the figure was at the first check. */ readonly from?: string | null };
-export type GuardianTargetView = GuardianSubject & { readonly state: GuardianTargetState; readonly truth: Truth; /** The owner was told, and it is not over. */ readonly alerted: boolean; readonly readings: readonly GuardianReadingView[] };
+export type GuardianTargetView = GuardianSubject & { readonly state: GuardianTargetState; readonly truth: Truth; /** The owner was told, and it is not over. */ readonly alerted: boolean; readonly readings: readonly GuardianReadingView[];
+  /** CLOSED, of a Guardian that rebalances: the check that first did not find it. It stays in the report while the second half of a rebalance can follow. */ readonly closedAt?: string };
 export type GuardianReportView = { readonly asOf: string; /** Whether everything in the scope was read. */ readonly scan: 'COMPLETE' | 'PARTIAL' | 'UNAVAILABLE'; readonly code: string | null; readonly targets: readonly GuardianTargetView[];
   /** Beyond what one Guardian follows. */ readonly untracked: number };
 /** Why a Guardian asks for its owner: a condition holds, a workflow can be prepared, what it watched is gone, it cannot read, or it lost its wallet. */
 export type GuardianAttention = 'PREPARE' | 'ALERT' | 'CLOSED' | 'UNREAD' | 'REVOKED';
 export type GuardianView = Omit<Guardian, 'version' | 'account'> & { readonly text: Readonly<Record<'EN' | 'PT', string>>; readonly report: GuardianReportView | null; readonly attention: GuardianAttention | null };
+/** The recorded steps that say nothing of what a check found: what the owner did to it, that it ended, and that its wallet left the account. */
+export const GUARDIAN_LIFECYCLE = ['AUTOMATION_EDITED', 'AUTOMATION_PAUSED', 'AUTOMATION_RESUMED', 'AUTOMATION_EXPIRED', 'GUARDIAN_WALLET_REVOKED'] as const;
 /** What an owner sends: everything but the identity the server gives. */
 export type GuardianDraft = Omit<Guardian, 'version' | 'id' | 'account'> & { readonly name: string };
 /** The Guardian block of an automation input (`definition.ts`): the web server gives the id, so several wallets can share it, and the automation service the rest. */
@@ -261,8 +266,9 @@ export function guardianPredicateText(p: GuardianPredicate, language: Language, 
   }
   return `${name} ${compared(p.comparison, inUnit(RULES[p.metric].unit, p.value, symbol ?? '', language), language)}`;
 }
-/** The whole condition as one clause without "if", exact. */
-export const guardianText = (expression: GuardianExpression, language: Language, symbol: string | null = null, timezone?: string): string => treeText(expression, language, p => guardianPredicateText(p, language, symbol), timezone);
+/** The whole condition as one clause without "if", exact. `symbol`: of an amount of the asset itself. Null leaves it out: the name of what a wallet holds is not part of what its owner asked. */
+export const guardianText = (expression: GuardianExpression, language: Language, symbol: string | null = null, timezone?: string): string =>
+  treeText(expression, language, p => guardianPredicateText(p, language, symbol), timezone).replace(/ {2,}/g, ' ').trim();
 /** Where it looks, without a figure: "Aave V3 on Base", "all your wallet", "USDC on Base". */
 export function guardianScopeText(guardian: Pick<Guardian, 'type' | 'scope'>, language: Language): string {
   const { scope } = guardian;

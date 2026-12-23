@@ -40,7 +40,7 @@ import { observationFresh, type PriceObservation, type PriceResult, type PriceSo
 import { tokenObservationFresh, type TokenObservation, type TokenPriceResult, type TokenPriceSource } from './market-source.ts';
 import { dueAt, latestSlotAtOrBefore, nextPriceCheck, periodStart, type Schedule } from './schedule.ts';
 import { GUARDIAN_TARGET, parseGuardian, type Guardian, type GuardianObserved, type GuardianObserver, type GuardianTargetView } from './guardian.ts';
-import { BUSY_RETRY_MS, encodeGuardianReport, guardianReport, postponedGuard, stepGuardian, walletOffset } from './guardian-evaluator.ts';
+import { ALERT_MS, BUSY_RETRY_MS, encodeGuardianReport, guardianReport, postponedGuard, stepGuardian, walletOffset } from './guardian-evaluator.ts';
 import { evaluateExpression, expressionEvidence, hasSustained, parseExpression, predicatesOf, sustainedBefore, sustainedClocks, sustainedFresh, sustainedUnproven, sustainState, type ConditionObserver, type Expression, type Predicate, type Reading } from './expression.ts';
 import type { Attention, AutomationStore, EvaluationCommit, EvaluationReads, EvaluationResult, NewEvaluation, NewOccurrence, Owner, RuleRecord } from './store.ts';
 import { marketTokenKey, stepMet, stepTrigger, validTriggerState, INITIAL_TRIGGER_STATE, type TriggerState } from './trigger.ts';
@@ -59,7 +59,7 @@ const tokenKey = (mint: string) => `token:${mint}`;
 /** How soon a due recurring buy is evaluated again after its official swap catalog could not be read (a temporary failure). */
 export const CATALOG_RETRY_MINUTES = 5;
 /** How long an occurrence waits for its owner. A Guardian's alert has no price that goes stale: what it prepares is computed when it is opened. */
-export const OCCURRENCE_TTL = Object.freeze({ scheduleMaxMs: 24 * 3_600_000, priceMs: 6 * 3_600_000, guardianMs: 72 * 3_600_000 });
+export const OCCURRENCE_TTL = Object.freeze({ scheduleMaxMs: 24 * 3_600_000, priceMs: 6 * 3_600_000, guardianMs: ALERT_MS });
 
 /** The public part of an observation that history and notifications may keep (CG-008: a token's mint, CoinGecko's attribution and its last trade). */
 export const observationView = (o: PriceObservation | TokenObservation) => o.asset === 'TOKEN'
@@ -248,11 +248,11 @@ function guarded(deps: EvaluatorDeps, rule: RuleRecord, now: Date, watch: Watche
   const happened = [...step.crossed.length ? [entry(outcome, step.crossed, occurrence)] : [], ...step.over.length ? [entry('REARMED', step.over)] : [],
     ...step.closed.length && GUARDIAN_TARGET[guardian.type] !== 'ASSET' ? [entry('GUARDIAN_POSITION_CLOSED', step.closed)] : []];
   const unknown = outcome === 'CONDITION_UNKNOWN', evaluations = happened.length || rule.lastOutcome === outcome ? happened
-    : [entry(outcome, unknown ? report.targets.filter(target => target.truth === 'UNKNOWN') : report.targets, null, unknown && step.code ? { code: step.code } : null)];
+    : [entry(outcome, unknown ? report.targets.filter(target => target.truth === 'UNKNOWN') : report.targets.filter(target => target.closedAt === undefined), null, unknown && step.code ? { code: step.code } : null)];
   const keys = (epochs: readonly number[]) => epochs.map(epoch => `price:${epoch}`);
   return { nextEvaluationAt: new Date(Math.min(nextPriceCheck(now.getTime(), every, offset), nextPriceCheck(now.getTime(), step.nextCheckMinutes, offset))), triggerState: step.state,
     lastObservation: encodeGuardianReport(report), lastOutcome: outcome, occurrence, evaluations,
-    ...alerts && step.cleared.length ? { cleared: keys(step.cleared) } : {}, ...alerts && step.ended.length ? { ended: { keys: keys(step.ended), outcome: GUARDIAN_TARGET[guardian.type] === 'ASSET' ? 'CONDITION_CLEARED' : 'GUARDIAN_POSITION_CLOSED' } } : {} };
+    ...alerts && step.cleared.length ? { cleared: keys(step.cleared) } : {}, ...alerts && step.ended.length ? { ended: { keys: keys(step.ended), outcome: GUARDIAN_TARGET[guardian.type] === 'ASSET' ? 'CONDITION_CLEARED' : 'GUARDIAN_POSITION_CLOSED' } } : {}, ...alerts && step.replaced.length ? { replaced: keys(step.replaced) } : {} };
 }
 
 export type EvaluationReport = EvaluationResult | { readonly kind: 'FAILED'; readonly code: string };
@@ -291,17 +291,19 @@ export async function evaluateRule(deps: EvaluatorDeps, ruleId: string): Promise
     : scheduled(deps, locked, reads, now, watch, catalog), rule.version);
   const duration_ms = Math.round(performance.now() - started);
   if (result.kind === 'SKIPPED') { deps.log.info('automation.evaluated', { rule: ruleId, outcome: `SKIPPED_${result.reason}`, duration_ms }); return result; }
-  const guard = watching ? result.rule.triggerState.guard : undefined;
-  deps.log.info('automation.evaluated', { rule: ruleId, kind: rule.kind, outcome: guard?.b ? 'GUARDIAN_POSTPONED' : result.rule.lastOutcome, duration_ms, duplicate: result.duplicate,
+  const guard = watching ? result.rule.triggerState.guard : undefined, guardedRule = rule.definition.guardian !== undefined, { lastOutcome } = result.rule;
+  // Whether a Guardian's condition holds is its owner's: a log says that it was checked, or why it was not.
+  const outcome = !guardedRule ? lastOutcome : guard?.b ? 'GUARDIAN_POSTPONED' : lastOutcome === 'CONDITION_UNSUPPORTED' || lastOutcome === 'GUARDIAN_WALLET_REVOKED' ? lastOutcome : 'GUARDIAN_CHECKED';
+  deps.log.info('automation.evaluated', { rule: ruleId, kind: rule.kind, outcome, duration_ms, ...guardedRule ? {} : { duplicate: result.duplicate },
     ...price?.ok ? { source: price.observation.source.toLowerCase(), evidence: price.observation.evidence } : price ? { code: price.code } : {},
     // Of a Guardian: its type, how many checks in a row left something unread, and why in one closed code. What it watches and what it found never reach a log.
     ...watching ? { guardian: watching.guardian.type, unread: guard?.u ?? 0, ...watching.found !== 'REVOKED' && watching.found.code ? { code: watching.found.code } : {} } : {},
     // Counts and the first closed code only: which asset, market or wallet figure was read never reaches a log.
     ...conditions ? { predicates: predicates.length, unread: predicates.filter(p => !conditions.readings.get(p.id)?.ok).length, code: predicates.flatMap(p => { const r = conditions.readings.get(p.id); return r && !r.ok ? [r.code] : []; })[0] } : {} });
-  if (result.occurrence) {
+  if (result.occurrence && !guardedRule) {
     deps.log.info('automation.trigger_matched', { rule: ruleId, kind: result.occurrence.kind, occurrence: result.occurrence.occurrenceId });
     deps.log.info('automation.occurrence_created', { rule: ruleId, occurrence: result.occurrence.occurrenceId, state: result.occurrence.state });
-  } else if (result.rule.lastOutcome === 'CONDITION_NOT_MET' && rule.lastOutcome !== 'CONDITION_NOT_MET') deps.log.info('automation.condition_not_met', { rule: ruleId });
+  } else if (!guardedRule && lastOutcome === 'CONDITION_NOT_MET' && rule.lastOutcome !== 'CONDITION_NOT_MET') deps.log.info('automation.condition_not_met', { rule: ruleId });
   if (result.rule.state === 'EXPIRED') deps.log.info('automation.expired', { rule: ruleId });
   if (watching?.found === 'REVOKED') deps.log.info('automation.guardian_revoked', { rule: ruleId, guardian: watching.guardian.type });
   return result;

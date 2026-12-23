@@ -11,10 +11,11 @@ import { YIELD_TOKENS } from '../test-utils/yield-provider-fixture.ts';
 import type { Commitments } from './commitments.ts';
 import { createReadSources, type PortfolioReader } from './condition-observer.ts';
 import { assetGuardian, assetGuardianMetrics, idleParts, PEG_RESERVE_FLOOR_USD, suppliableMarkets } from './guardian-assets.ts';
+import { stepGuardian } from './guardian-evaluator.ts';
 import { readGuardian, targetKey, type Guardian, type GuardianMetric, type GuardianObserved, type GuardianPredicate, type GuardianScope, type GuardianType, type MarketChoice } from './guardian.ts';
 import type { TokenPriceResult, TokenPriceSource } from './market-source.ts';
 import type { PriceFeedAsset, PriceResult, PriceSource } from './price-source.ts';
-import { marketTokenKey } from './trigger.ts';
+import { INITIAL_TRIGGER_STATE, marketTokenKey } from './trigger.ts';
 
 const NOW = new Date('2026-12-23T12:00:00.000Z'), ago = (ms: number) => new Date(NOW.getTime() - ms).toISOString();
 const EVM = { namespace: 'eip155', address: '0x' + 'a1'.repeat(20) } as const, SOLANA = { namespace: 'solana', address: 'Owner1111111111111111111111111111111111111' } as const;
@@ -96,7 +97,7 @@ async function look(of: Guardian, { wallet: held, price = feeds({}).source, mark
   const sources = createReadSources({ price, tokens: quotes, yields: port, portfolio }), observed = await assetGuardian({ owner, guardian: of, now }, sources, { price, tokens: quotes, commitments: commitments && (async () => commitments) });
   return { observed, asked };
 }
-const read = (observed: GuardianObserved, key: string, id = 'c1') => { const found = observed.targets.find(item => item.subject.key === key)?.readings.get(id); return !found ? 'MISSING' : found.ok ? found.value : found.code; };
+const read = (observed: GuardianObserved, key: string, id = 'c1') => { const found = observed.targets.find(item => item.subject.key === key)?.readings.get(id); return !found ? 'MISSING' : found.ok ? found.unbounded ?? found.value : found.code; };
 const keys = (observed: GuardianObserved) => observed.targets.map(item => item.subject.key);
 
 describe('stablecoins named by their owner', () => {
@@ -210,6 +211,8 @@ describe('every stablecoin a wallet has', () => {
     // Read in part: enough when all it could not read was rates, not when it searched less than it could, and not from an old scan.
     expect([await after({ protocols: [scan('base', 'Aave V3', 'PARTIAL', { accounted: true })] }), await after({ protocols: [scan('base', 'Aave V3', 'PARTIAL')] }), await after({ protocols: [scan('base', 'Aave V3', 'COMPLETE', { observedAt: ago(11 * 60_000) })] })])
       .toEqual([['COMPLETE', null, 0], ['PARTIAL', 'POSITIONS_UNAVAILABLE', 0], ['PARTIAL', 'POSITIONS_UNAVAILABLE', 0]]);
+    // The coin may be in the pool FloFi does not list.
+    expect(await after({ protocols: [scan('base', 'Uniswap V3', 'PARTIAL', { otherPools: true })] })).toEqual(['PARTIAL', 'POSITIONS_UNAVAILABLE', 0]);
   });
   it('is unknown, not smaller, while a part of it was not read or has no price', async () => {
     const at = async (patch: Parameters<typeof snapshot>[1], list = rows) => read((await look(holds, { wallet: snapshot(list, patch) })).observed, USDC);
@@ -286,13 +289,30 @@ describe('deposits that earn', () => {
     // Its own rate too.
     expect(await against([{ ...both[0]!, apy: null }, both[1]!])).toBe('YIELD_NOT_STATED');
     // Read, and not an offer: closed, unusual, or not served by this deployment.
-    for (const patch of [{ execution: { kind: 'CLOSED_NOW', reason: 'SUPPLY_CAP_REACHED' } }, { outlier: true }] as Partial<YieldMarket>[]) expect(await against([both[0]!, { ...both[1]!, ...patch }])).toBe('YIELD_MARKET_NOT_FOUND');
+    for (const patch of [{ execution: { kind: 'CLOSED_NOW', reason: 'SUPPLY_CAP_REACHED' } }, { outlier: true }] as Partial<YieldMarket>[]) expect(await against([both[0]!, { ...both[1]!, ...patch }])).toBe('NO_QUALIFYING_MARKET');
     const part = (protocol: string, state: 'OK' | 'DISABLED') => ({ protocol, network: 'solana', status: state, code: null, observedAt: null });
-    expect(await against([both[0]!], here, undefined, [status({ parts: [part('kamino-lend', 'OK'), part('jupiter-lend', 'DISABLED')] })])).toBe('YIELD_MARKET_NOT_FOUND');
+    expect(await against([both[0]!], here, undefined, [status({ parts: [part('kamino-lend', 'OK'), part('jupiter-lend', 'DISABLED')] })])).toBe('NO_QUALIFYING_MARKET');
+  });
+  it('are above nothing when every market was read and none qualifies, so an alert ends and the next offer is told; "less than" has no answer then', async () => {
+    const closed = [market(KAMINO, { apy: '4' }), market(EARN, { apy: '9', execution: { kind: 'CLOSED_NOW', reason: 'SUPPLY_CAP_REACHED' } })], open = [closed[0]!, market(EARN, { apy: '9' })];
+    const about = (comparison: GuardianPredicate['comparison'], value: string) => guardian('YIELD', [is('c1', 'BETTER_APY', comparison, value, { market: here })]), see = async (of: Guardian, markets: YieldMarket[]) => (await look(of, { owner: SOLANA, wallet: snapshot([kamino], { owner: SOLANA }), port: yields(markets).port })).observed;
+    const checks = async (of: Guardian, ...offers: YieldMarket[][]) => {
+      const said: unknown[] = []; let state = INITIAL_TRIGGER_STATE;
+      for (const markets of offers) { const step = stepGuardian(of, await see(of, markets), state, { version: 1, now: NOW, timezone: 'UTC' })!; state = step.state; said.push([step.outcome, step.cleared, step.code]); }
+      return said;
+    };
+    expect(await checks(about('GTE', '2'), open, closed, closed, open)).toEqual([['TRIGGERED', [], null], ['REARMED', [1], null], ['CONDITION_NOT_MET', [], null], ['TRIGGERED', [], null]]);
+    expect((await see(about('GT', '-99999'), closed)).targets[0]!.readings.get('c1')).toMatchObject({ ok: true, unbounded: 'NO_QUALIFYING_MARKET' });
+    // Neither a yes nor something that went unread.
+    expect((await see(about('LT', '2'), closed)).targets[0]!.readings.get('c1')).toEqual({ ok: false, code: 'NO_QUALIFYING_MARKET' });
+    expect(await checks(about('LT', '2'), closed)).toEqual([['CONDITION_NOT_MET', [], null]]);
+    // The best rate for a free balance says the same.
+    const idle = async (comparison: 'GT' | 'LTE') => read((await look(guardian('IDLE', [is('rate', 'BEST_APY', comparison, '3', { market: { networks: [], minTvlUsd: '99000000' } })]), { wallet: snapshot([row(USDC, '900', '900.00')]), port: yields([market(AAVE)]).port })).observed, USDC, 'rate');
+    expect([await idle('GT'), await idle('LTE')]).toEqual(['NO_QUALIFYING_MARKET', 'NO_QUALIFYING_MARKET']);
   });
   it('count only markets as large as the owner asked, and a size nobody stated may be the one', async () => {
     const sized = (tvlUsd: string | null, apy = '9') => [market(KAMINO, { apy: '4' }), market(EARN, { apy, tvlUsd })], large: MarketChoice = { networks: [], minTvlUsd: '5000000' };
-    expect([await against(sized('5000000'), large), await against(sized('4999999.99'), large), await against(sized(null), large), await against(sized(null, '3'), large)]).toEqual(['5', 'YIELD_MARKET_NOT_FOUND', 'YIELD_TVL_NOT_STATED', 'YIELD_TVL_NOT_STATED']);
+    expect([await against(sized('5000000'), large), await against(sized('4999999.99'), large), await against(sized(null), large), await against(sized(null, '3'), large)]).toEqual(['5', 'NO_QUALIFYING_MARKET', 'YIELD_TVL_NOT_STATED', 'YIELD_TVL_NOT_STATED']);
     // One that is known to be large enough and pays more settles it, whatever the other's size is.
     expect(await against([...sized(null, '7'), market(AAVE, { apy: '8' })], { networks: ['solana', 'base'], minTvlUsd: '5000000' })).toBe('4');
   });
@@ -395,6 +415,18 @@ describe('balances that are free', () => {
         .toEqual(['PORTFOLIO_NETWORK_NOT_ENABLED', 'PORTFOLIO_NETWORK_UNAVAILABLE', 'HOLDING_NOT_FOUND', 'COMMITMENTS_NOT_READ']);
       expect(parts([row(DAI, '100', null)], DAI)).toMatchObject({ available: '100', availableUsd: null, unpriced: 'NO_PRICE' });
     });
+  });
+});
+
+describe('market prices', () => {
+  it('are asked for only to compare dollars: a peg and a balance in units need none, and lose nothing without them', async () => {
+    const none: Commitments = { ok: true, byAsset: new Map() }, rows = [row(GHO, '40', null, { unpriced: 'PRICES_UNAVAILABLE' }), row(USDC, '900', '900.00')], quotes = tokens({ [GHO]: { usd: '0.97', reserve: 5_000_000 } }), chainlink = feeds({ USDC: '1' });
+    const asked = async (of: Guardian) => { const seen = await look(of, { wallet: snapshot(rows), price: chainlink.source, market: quotes.source, port: yields([market(AAVE)]).port, commitments: none }); return { parts: (seen.asked as [unknown, { parts?: string }][]).map(([, ask]) => ask.parts ?? 'ALL'), observed: seen.observed }; };
+    const pegs = await asked(guardian('STABLECOIN', [is('c1', 'PEG_DEVIATION', 'GT', '0.5')])), free = await asked(guardian('IDLE', [is('c1', 'AVAILABLE_BALANCE', 'GT', '1')], wallet({ assets: [GHO] })));
+    expect([pegs.parts, free.parts]).toEqual([['UNPRICED'], ['UNPRICED']]);
+    expect([read(pegs.observed, GHO), read(pegs.observed, USDC), read(free.observed, GHO)]).toEqual(['3', '0', '40']);
+    expect((await asked(guardian('STABLECOIN', [is('c1', 'PEG_DEVIATION', 'GT', '0.5'), is('c2', 'EXPOSURE_USD', 'GT', '5')]))).parts).toEqual(['ALL']);
+    expect((await asked(guardian('IDLE', [is('c1', 'AVAILABLE_USD', 'GT', '500')]))).parts).toEqual(['ALL']);
   });
 });
 

@@ -5,7 +5,8 @@
  * owner confirms in FloFi.
  *
  *   list_guardians, get_guardian   what each one is set to do, and that it runs. What its checks found is the owner's own position beside the owner's own number, and this answer reaches an AI model:
- *                                  no figure, target, truth, alert or count of them, no time of one, and the time of a check only on the Guardian's ordinary clock (`ordinaryChecks`)
+ *                                  no figure, target, truth, alert or count of them, no time of one, and the time of a check only on the Guardian's ordinary clock (`ordinaryChecks`). It goes by its
+ *                                  type: its name often says what the person holds (`publicRule`)
  *   draft_guardian                 a new one in words, and the form filled in with it. It reads nobody's data
  *   propose_guardian_change        an edit, a pause, a resume or a deletion of one of the account's own, ready to confirm
  *
@@ -13,13 +14,13 @@
  */
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { nativeAsset, networkName } from '../automations/expression.ts';
-import { comparesMarkets, GUARDIAN_LIMITS, GUARDIAN_METRICS, GUARDIAN_MODES, GUARDIAN_RECIPES, GUARDIAN_TYPE_WORDS, GUARDIAN_TYPES, guardianMetrics, guardianPreset, guardianText, guardianTypeText, readGuardianExpression,
+import { comparesMarkets, GUARDIAN_LIFECYCLE, GUARDIAN_LIMITS, GUARDIAN_METRICS, GUARDIAN_MODES, GUARDIAN_RECIPES, GUARDIAN_TYPE_WORDS, GUARDIAN_TYPES, guardianMetrics, guardianPreset, guardianText, guardianTypeText, readGuardianExpression,
   readGuardianRecipe, type GuardianExpression, type GuardianMode, type GuardianRecipe, type GuardianType } from '../automations/guardian.ts';
 import { MARKET_NETWORKS } from '../automations/trigger.ts';
 import type { GuardiansView, HistoryEntryView, OverviewView, RuleHistoryView } from '../automations/views.ts';
 import { resolveAssetReference } from '../domain/asset-catalogs.ts';
-import { convertInto, guardianLinkPath, guardianLinkScope, guardianPagePath, type GuardianLinkEdit } from '../domain/guardian-link.ts';
-import { groupGuardians, guardianRefs, outcomeText, scopeLine, statusLabel, typeLabel, type GuardianEntry } from '../domain/guardian-view.ts';
+import { changedLine, convertInto, guardianChanges, guardianLinkPath, guardianLinkScope, guardianMarkets, guardianPagePath, withLinkEdit, type GuardianLinkEdit } from '../domain/guardian-link.ts';
+import { groupGuardians, guardianRefs, guardianSettings, outcomeText, scopeLine, statusLabel, typeLabel, type GuardianEntry } from '../domain/guardian-view.ts';
 import { networkIdentity } from '../domain/network-registry.ts';
 import { PEGGED_ASSETS } from '../domain/pegged-assets.ts';
 import { PORTFOLIO_PROTOCOLS, type PortfolioNetwork, type PortfolioProtocol } from '../domain/portfolio-intent.ts';
@@ -27,7 +28,7 @@ import { DEFAULT_SLIPPAGE_BPS } from '../domain/slippage-policy.ts';
 import { shortAddress } from '../domain/wallet-portfolio.ts';
 import type { Language } from '../i18n/language.ts';
 import { refuse } from '../platform/refusal.ts';
-import { ordinaryChecks, readOwners, type AutomationReadPort, type OwnerRead } from './automations.ts';
+import { ordinaryChecks, publicRule, readOwners, type AutomationReadPort, type OwnerRead } from './automations.ts';
 import type { McpWalletOwner } from './config.ts';
 import type { RequestBudget } from './deadline.ts';
 
@@ -95,6 +96,8 @@ function recipeOf(type: GuardianType, prepare: NonNullable<Settings['prepare']>,
   return read ?? refuse('GUARDIAN_RECIPE_INVALID', { message: `A ${type} Guardian prepares ${GUARDIAN_RECIPES[type].join(' or ')}. REPAY and ADD_COLLATERAL need untilMetric and until (a health factor above 1); CONVERT needs coin.` });
 }
 const modeOf = ({ mode, prepare }: Settings, start: GuardianMode): GuardianMode => prepare && mode && mode !== 'PREPARE' ? refuse('GUARDIAN_RECIPE_INVALID', { message: 'prepare goes with mode PREPARE only.' }) : prepare ? 'PREPARE' : mode ?? start;
+/** The other markets of a condition, which its words do not say. */
+const marketsOf = (expression: GuardianExpression, language: Language) => { const otherMarkets = guardianMarkets(expression, language); return otherMarkets ? { otherMarkets } : {}; };
 const unlinkable = () => refuse('GUARDIAN_INVALID', { message: 'This does not fit in a link. The person can write it in FloFi, on the Agents page.' });
 
 // ── draft_guardian ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -104,7 +107,7 @@ export function guardianDraft(args: Static<typeof GuardianSchemas.draft>, origin
   const expression = expressionOf(type, args, start.expression), mode = modeOf(args, 'NOTIFY'), recipe = args.prepare ? recipeOf(type, args.prepare, networks) : null;
   const scope = guardianLinkScope({ networks: networks as readonly PortfolioNetwork[], protocols: (args.protocols ?? []) as readonly PortfolioProtocol[], assets }, type), cooldownMinutes = args.cooldownMinutes ?? start.cooldownMinutes, recovery = args.tellWhenOver ?? start.recovery;
   const path = guardianLinkPath({ kind: 'DRAFT', draft: { type, mode, scope, expression, cooldownMinutes, recovery, recipe } }) ?? unlinkable();
-  return { type, typeLabel: guardianTypeText(type, language), condition: guardianText(expression, language, assets.length === 1 ? assets[0]! : null), checkEveryMinutes: expression.checkEveryMinutes, mode, networks, protocols: args.protocols ?? [], assets, cooldownMinutes, tellWhenOver: recovery,
+  return { type, typeLabel: guardianTypeText(type, language), condition: guardianText(expression, language, assets.length === 1 ? assets[0]! : null), ...marketsOf(expression, language), checkEveryMinutes: expression.checkEveryMinutes, mode, networks, protocols: args.protocols ?? [], assets, cooldownMinutes, tellWhenOver: recovery,
     prepares: recipe?.kind ?? null, /** The person named no number: these are values to review, not advice. */ startingPoint: !args.conditions, chooseInFloFi: [...scope ? [] : ['WHAT_IT_WATCHES'], ...mode === 'PREPARE' && !recipe ? ['WHAT_TO_PREPARE'] : []],
     created: false as const, link: `${origin}${path}` };
 }
@@ -115,7 +118,7 @@ const walletLabel = ({ namespace, address }: McpWalletOwner) => ({ namespace, la
 async function guardiansOf(port: AutomationReadPort, owners: readonly McpWalletOwner[], budget?: RequestBudget) {
   const reads = await readOwners<OverviewView>(owners, owner => port.overview(owner, owners), budget), failed = reads.flatMap(({ owner, result }) => result.ok ? [] : [{ wallet: walletLabel(owner), code: result.code }]);
   if (failed.length === owners.length && failed.every(({ code }) => code === 'AUTOMATIONS_NOT_ENABLED')) refuse('AUTOMATIONS_NOT_ENABLED');
-  const wallets = owners.map(({ namespace, address }) => ({ namespace, address })), rules: GuardiansView['rules'] = reads.flatMap(({ owner, result }) => result.ok ? result.value.rules.filter(rule => rule.guardian !== undefined).map(rule => ({ ...rule, owner: { namespace: owner.namespace, address: owner.address } })) : []);
+  const wallets = owners.map(({ namespace, address }) => ({ namespace, address })), rules: GuardiansView['rules'] = reads.flatMap(({ owner, result }) => result.ok ? result.value.rules.filter(rule => rule.guardian !== undefined).map(rule => ({ ...publicRule(rule), owner: { namespace: owner.namespace, address: owner.address } })) : []);
   return { failed, entries: groupGuardians({ wallets, rules, pending: [], unread: [], omittedWallets: 0, metrics: [], telegramLinked: false }) };
 }
 /** An asset of a scope by its symbol, or null when FloFi's lists do not name it. Never its address. */
@@ -131,22 +134,21 @@ function assetName(key: string): string | null {
 function statusOf(entry: GuardianEntry, language: Language, origin: string) {
   const { guardian, rules } = entry, assets = [...new Set(rules.flatMap(rule => rule.guardian?.scope.kind === 'WALLET' ? rule.guardian.scope.assets : []))], names = [...new Set(assets.flatMap(key => assetName(key) ?? []))];
   const running = rules.filter(rule => rule.state === 'ACTIVE'), checks = (running.length ? running : rules).map(rule => ordinaryChecks(rule.owner, rule)), first = (times: readonly (string | null)[]) => times.some(at => at === null) ? null : [...times].sort()[0] ?? null;
-  return { guardianId: entry.id, ruleIds: rules.map(rule => rule.ruleId), name: entry.name, type: guardian?.type ?? null, typeLabel: typeLabel(entry, language), state: entry.state, stateLabel: statusLabel(entry, language),
+  return { guardianId: entry.id, ruleIds: rules.map(rule => rule.ruleId), name: typeLabel(entry, language), type: guardian?.type ?? null, typeLabel: typeLabel(entry, language), state: entry.state, stateLabel: statusLabel(entry, language),
     ...rules.some(rule => rule.guardian?.attention === 'REVOKED') ? { walletRemovedFromAccount: true } : {}, wallets: rules.map(rule => walletLabel(rule.owner)),
-    condition: guardian?.text[language] ?? null, checkEveryMinutes: guardian?.expression.checkEveryMinutes ?? null, scope: guardian ? scopeLine(entry, language) : null, ...names.length ? { assets: names } : {}, ...names.length < assets.length ? { assetsNotNamed: true } : {},
+    condition: guardian?.text[language] ?? null, ...guardian ? marketsOf(guardian.expression, language) : {}, checkEveryMinutes: guardian?.expression.checkEveryMinutes ?? null, scope: guardian ? scopeLine(entry, language) : null, ...names.length ? { assets: names } : {}, ...names.length < assets.length ? { assetsNotNamed: true } : {},
     mode: guardian?.mode ?? null, prepares: guardian?.recipe?.kind ?? null, cooldownMinutes: guardian?.cooldownMinutes ?? null, tellWhenOver: guardian?.recovery ?? null,
     lastCheckAt: first(checks.map(({ last }) => last)), nextCheckAt: running.length ? [...checks.flatMap(({ next }) => next ?? [])].sort()[0] ?? null : null, link: `${origin}${guardianPagePath(rules[0]!.ruleId)}` };
 }
-/** Recorded steps that say nothing of what a check found: what the owner did to it, that it ended, and that its wallet left the account. */
-const LIFECYCLE: ReadonlySet<string> = new Set(['AUTOMATION_EDITED', 'AUTOMATION_PAUSED', 'AUTOMATION_RESUMED', 'AUTOMATION_EXPIRED', 'GUARDIAN_WALLET_REVOKED']);
+const LIFECYCLE: ReadonlySet<string> = new Set(GUARDIAN_LIFECYCLE);
 const HISTORY = 20;
 const INCOMPLETE: Readonly<Record<Language, string>> = { EN: 'Some linked wallets could not be read now: their Guardians are UNKNOWN (not "none"). Try again.', PT: 'Algumas carteiras vinculadas não puderam ser lidas agora: os Guardians delas são DESCONHECIDOS (não "nenhum"). Tente de novo.' };
 export const GUARDIAN_FINDINGS: Readonly<Record<Language, string>> = { EN: 'What the checks found, the alerts and their times are shown only in the FloFi app.', PT: 'O que as verificações encontraram, os alertas e os horários deles aparecem só no app FloFi.' };
 const readState = (failed: readonly unknown[], language: Language) => ({ status: failed.length ? 'INCOMPLETE' as const : 'COMPLETE' as const, complete: !failed.length, failedReads: failed, ...failed.length ? { note: INCOMPLETE[language] } : {} });
 export async function guardianList(port: AutomationReadPort, owners: readonly McpWalletOwner[], language: Language, origin: string, budget?: RequestBudget) {
   const { entries, failed } = await guardiansOf(port, owners, budget);
-  // By name, so that the order says nothing of which one needs its owner (`groupGuardians` puts that one first).
-  const guardians = [...entries].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : 1).map(entry => statusOf(entry, language, origin));
+  // By type and id, so that the order says nothing of which one needs its owner (`groupGuardians` puts that one first).
+  const order = ({ guardian, id }: GuardianEntry) => `${guardian?.type ?? ''} ${id}`, guardians = [...entries].sort((a, b) => order(a) < order(b) ? -1 : 1).map(entry => statusOf(entry, language, origin));
   return { ...readState(failed, language), guardians, findings: GUARDIAN_FINDINGS[language] };
 }
 /** The account's own Guardian of this id, or a refusal that is the same for one of somebody else. */
@@ -157,8 +159,8 @@ async function ownGuardian(port: AutomationReadPort, owners: readonly McpWalletO
 export async function guardianStatus(port: AutomationReadPort, owners: readonly McpWalletOwner[], id: string, language: Language, origin: string, budget?: RequestBudget) {
   const { entry, failed } = await ownGuardian(port, owners, id, budget), wallets = entry.rules.map(rule => rule.owner);
   const reads: readonly OwnerRead<RuleHistoryView>[] = await readOwners<RuleHistoryView>(wallets, owner => port.history(owner, entry.rules.find(rule => rule.owner === owner)!.ruleId, owners), budget);
-  const step = (at: string, outcome: string) => ({ at, outcome, label: outcomeText(outcome, language) }), entries: readonly HistoryEntryView[] = reads.flatMap(({ result }) => result.ok ? result.value.entries : []);
-  // The creation comes from the rule itself: the record keeps the latest steps only, and that it is no longer there would say how many alerts came after it.
+  const step = (at: string, outcome: string) => ({ at, outcome, label: outcomeText(outcome, language) }), entries: readonly HistoryEntryView[] = reads.flatMap(({ result }) => result.ok ? result.value.steps ?? result.value.entries : []);
+  // The steps are read by themselves, not picked from the latest records of any kind: a step that left those would say how many findings came after it. The creation comes from the rule itself: the record keeps the latest steps only, and that it is no longer there would say how many alerts came after it.
   const history = [...entries.filter(({ outcome }) => LIFECYCLE.has(outcome)).map(({ at, outcome }) => step(at, outcome)), ...entry.rules.map(rule => step(rule.createdAt, 'AUTOMATION_CREATED'))].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, HISTORY);
   return { ...readState(failed, language), guardian: statusOf(entry, language, origin), history, historyComplete: reads.every(({ result }) => result.ok), findings: GUARDIAN_FINDINGS[language] };
 }
@@ -168,7 +170,7 @@ export async function guardianStatus(port: AutomationReadPort, owners: readonly 
 export async function guardianChange(port: AutomationReadPort, owners: readonly McpWalletOwner[], args: Static<typeof GuardianSchemas.change>, origin: string, budget?: RequestBudget) {
   const { guardianId, change, language = 'EN', ...settings } = args, said = Object.keys(settings).length > 0;
   if (said !== (change === 'EDIT')) refuse('GUARDIAN_CHANGE_INVALID', { message: said ? `${change} takes no settings.` : 'Say at least one setting to change.' });
-  const { entry } = await ownGuardian(port, owners, guardianId, budget), { guardian } = entry, ruleId = entry.rules[0]!.ruleId, common = { guardianId: entry.id, name: entry.name, change, state: entry.state, stateLabel: statusLabel(entry, language), applied: false as const };
+  const { entry } = await ownGuardian(port, owners, guardianId, budget), { guardian } = entry, ruleId = entry.rules[0]!.ruleId, common = { guardianId: entry.id, name: typeLabel(entry, language), change, state: entry.state, stateLabel: statusLabel(entry, language), applied: false as const };
   if (!guardianRefs(entry, change).length) refuse('GUARDIAN_CHANGE_NOT_POSSIBLE', { guardianId: entry.id, state: entry.state, message: guardian ? `This Guardian cannot take ${change} in the state it is in.` : 'A newer FloFi saved this Guardian: it can only be paused or deleted.' });
   if (change !== 'EDIT' || !guardian) return { ...common, link: `${origin}${guardianLinkPath(change === 'EDIT' ? { kind: 'CHANGE', ruleId, op: change, edit: null } : { kind: 'CHANGE', ruleId, op: change }) ?? unlinkable()}` };
   const { type } = guardian, touches = settings.conditions || settings.checkEveryMinutes !== undefined || settings.join || settings.sustainedMinutes !== undefined, mode = modeOf(settings, guardian.mode), own = guardian.scope.kind === 'WALLET' ? guardian.scope.networks : [guardian.scope.network];
@@ -178,7 +180,8 @@ export async function guardianChange(port: AutomationReadPort, owners: readonly 
   const edit: GuardianLinkEdit = { type, ...mode !== guardian.mode || recipe ? { mode } : {}, ...expression ? { expression } : {}, ...settings.cooldownMinutes !== undefined ? { cooldownMinutes: settings.cooldownMinutes } : {}, ...settings.tellWhenOver !== undefined ? { recovery: settings.tellWhenOver } : {}, ...recipe ? { recipe } : {} };
   // The mode it already has changes nothing, and an edit of nothing is not a link.
   if (Object.keys(edit).length === 1) refuse('GUARDIAN_CHANGE_INVALID', { message: 'This is how the Guardian is already set.' });
-  return { ...common, now: { condition: guardian.text[language], checkEveryMinutes: guardian.expression.checkEveryMinutes, mode: guardian.mode, prepares: guardian.recipe?.kind ?? null, cooldownMinutes: guardian.cooldownMinutes, tellWhenOver: guardian.recovery },
+  const saved = guardianSettings(entry)!;
+  return { ...common, /** Every setting that changes, in words, for the person to be told of. */ changes: guardianChanges(saved, withLinkEdit(saved, edit) ?? saved, language).map(changedLine), now: { condition: guardian.text[language], checkEveryMinutes: guardian.expression.checkEveryMinutes, mode: guardian.mode, prepares: guardian.recipe?.kind ?? null, cooldownMinutes: guardian.cooldownMinutes, tellWhenOver: guardian.recovery },
     proposed: { ...expression ? { condition: guardianText(expression, language, null, entry.rules[0]!.timezone), checkEveryMinutes: expression.checkEveryMinutes } : {}, ...edit.mode ? { mode } : {}, ...recipe ? { prepares: recipe.kind } : {},
       ...edit.cooldownMinutes === undefined ? {} : { cooldownMinutes: edit.cooldownMinutes }, ...edit.recovery === undefined ? {} : { tellWhenOver: edit.recovery } }, link: `${origin}${guardianLinkPath({ kind: 'CHANGE', ruleId, op: 'EDIT', edit }) ?? unlinkable()}` };
 }

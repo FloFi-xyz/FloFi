@@ -4,12 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hashArtifactBytes } from '@defi-workflow-engine/workflow-contracts';
 import { deferred, HookHarness } from '../test-utils/hook-harness';
 import { reviewFixture, reviewNow, reviewOwner } from '../test-utils/review-fixture';
-import { emptyWorkflow } from '../domain/initial-workflow';
+import { emptyWorkflow, isPreparedWorkflow } from '../domain/initial-workflow';
+import { GUARDIAN_RECALL } from '../domain/guardian-chat';
 import { editorReducer, initialEditor, type EditorState } from '../domain/editor';
 import { parseLocalCommand, type Command } from '../domain/commands';
 import type { SimulationSource } from '../domain/simulation-presentation';
 import type { ConversationBridge, FlofiConversation } from './flofi-conversation';
 import { shownMessage } from '../domain/chat-message';
+import { recalledText } from '../domain/portfolio-chat';
 import { setActiveNetworkScope } from '../domain/network-scope';
 import { translate } from '../i18n/translate';
 import { portuguese } from '../i18n/pt';
@@ -2205,13 +2207,19 @@ describe('BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): the person\'s Guardians in th
     expect(last(chat).notes).toEqual(['You get back: ≈ 4,321 USDC', 'Step 2 opens when the exit is confirmed.']);
     expect(simulate).not.toHaveBeenCalled(); expect(controls.request).not.toHaveBeenCalled();
   });
+  it('has an identity that says its figures are private, on an empty Canvas too, and what is said of a change to it is read back without them', async () => {
+    const empty = editor.workflow.workflowId; answers(reply({ text: '', guardians: reopen, guardianPrepared: prepared() })); await say('Prepare a rebalance for my pool');
+    expect(editor.workflow.workflowId).not.toBe(empty); expect(isPreparedWorkflow(editor.workflow)).toBe(true); expect(editor.workflow.nodes).toHaveLength(1);
+    const edit = { ...parseLocalCommand(`set ${editor.workflow.nodes[0]!.nodeId} amount 12`, editor.workflow, context, null), source: 'CHAT', baseRevision: editor.workflow.revision }; answers({ kind: 'PROPOSAL', text: 'Interpreted as “12”.', notes: [], options: [], command: edit, sentence: 'Swap 12 USDC for WETH' });
+    const said = last(await say('make it 12')); expect(said.role).toBe('ai'); expect(said.text).toContain('10'); expect(recalledText(said)).toBe(GUARDIAN_RECALL.CHANGED);
+  });
   it('beside a plan nobody started is never one more step of it: the plan is kept first, and stays when it cannot be', async () => {
     await say(COMMAND); const shown = editor.workflow, keepWorkflow = vi.fn(async () => false); reviewedPatch = { leaveWorkflow, keepWorkflow, standing: null }; lifecycle(reviewedPatch); render();
     answers(reply({ text: '', guardians: reopen, guardianPrepared: prepared() }));
     expect(last(await say('Prepare a rebalance for my pool')).options).toEqual(['Start a separate workflow']); expect(editor.workflow).toBe(shown);
     expect(last(await say('Start a separate workflow')).text).toMatch(/^I could not save this unfinished workflow/); expect(editor.workflow).toBe(shown);
     keepWorkflow.mockResolvedValue(true); const chat = await say('Start a separate workflow');
-    expect(editor.workflow.workflowId).not.toBe(shown.workflowId); expect(editor.workflow.nodes).toHaveLength(1); expect(past.at(-1)!.workflow).toBe(shown); expect(last(chat).text).toBe('Step 1 of 2: Close WETH/USDC and collect the fees.');
+    expect(editor.workflow.workflowId).not.toBe(shown.workflowId); expect(isPreparedWorkflow(editor.workflow)).toBe(true); expect(editor.workflow.nodes).toHaveLength(1); expect(past.at(-1)!.workflow).toBe(shown); expect(last(chat).text).toBe('Step 1 of 2: Close WETH/USDC and collect the fees.');
   });
   it('when the exit is over, its second half is the first thing offered', async () => {
     answers(reply({ text: '', guardians: reopen, guardianPrepared: prepared() })); await say('Prepare a rebalance for my pool');

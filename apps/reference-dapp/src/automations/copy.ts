@@ -126,8 +126,10 @@ const NOTICE_TARGETS = 5, NOTICE_CONDITION = 400;
 /** What a recipe does, after "You can prepare a workflow to" (catalog keys, `i18n/pt-guardian-notify.ts`). */
 const RECIPE_WORDS: Readonly<Record<GuardianRecipe['kind'], string>> = { REPAY: 'repay part of the debt', ADD_COLLATERAL: 'add collateral', WITHDRAW: 'withdraw the deposit', COLLECT: 'collect the fees',
   EXIT: 'close the position', MIGRATE: 'move the deposit to another market', REBALANCE: 'rebalance the position', CONVERT: 'convert the stablecoin', SUPPLY: 'supply the available balance' };
+/** What a chat turns into a link or a mention by itself. */
+const LURE = /[\p{L}\p{N}-]\.\p{L}{2,}|@/u;
 /** A token names itself, so its symbol can be a lure: one that is not plain, or that reads like a link, is never repeated in a message of FloFi's. */
-const plain = (text: string | null): text is string => text !== null && /^[\p{L}\p{N} $₮%.+/&()-]{1,40}$/u.test(text) && !/[\p{L}\p{N}-]\.\p{L}{2,}/u.test(text);
+const plain = (text: string | null): text is string => text !== null && /^[\p{L}\p{N} $₮%.+/&()-]{1,40}$/u.test(text) && !LURE.test(text);
 /** "Aave V3 on Base", "WETH/USDC · Uniswap V3 on Base", "USDC on Base". */
 function targetText({ label, asset, protocol, network }: GuardianSubject, language: Language): string {
   const name = plain(label) ? label : asset ? tokenLabel({ mint: asset.slice(asset.indexOf(':') + 1), symbol: null }) : null;
@@ -150,9 +152,9 @@ function guardianCondition(guardian: Guardian, targets: readonly GuardianTargetV
   const text = guardianText(guardian.expression, language, symbol, timezone).replace(/ {2,}/g, ' ').trim();
   return text.length <= NOTICE_CONDITION ? text : `${text.slice(0, text.lastIndexOf(' ', NOTICE_CONDITION))}${conditionCut(language)}`;
 }
-/** The message with everything in it. `where`: the wallet and the time, as in the one without figures. `next`: what the owner can do, or null when the alert is over. */
+/** The message with everything in it. `name`: FloFi's own default name holds the token's symbols, so one that is a lure gives way to the type. `where`: the wallet and the time, as in the one without figures. `next`: what the owner can do, or null when the alert is over. */
 function guardianFull(language: Language, name: string, guardian: Guardian, targets: readonly GuardianTargetView[], timezone: string, where: readonly string[], next: string | null): Alert {
-  const kind = guardianTypeText(guardian.type, language), title = name === kind ? kind : `${kind} “${name}”`, condition = guardianCondition(guardian, targets, language, timezone);
+  const kind = guardianTypeText(guardian.type, language), title = name === kind || LURE.test(name) ? kind : `${kind} “${name}”`, condition = guardianCondition(guardian, targets, language, timezone);
   const rest = (shown: number) => shown < targets.length ? [translate(language, '+{0} in FloFi', String(targets.length - shown))] : [];
   if (next === null) {
     const names = targets.slice(0, NOTICE_TARGETS).map(target => targetText(target, language));
@@ -170,7 +172,9 @@ function guardianFull(language: Language, name: string, guardian: Guardian, targ
  * its owner lets read the portfolio: `channels/core/delivery.ts` asks whether it still may as it sends, and sends the first one otherwise. `cleared`: the alert is over.
  */
 export function guardianNotice(language: Language, rule: RuleRecord, occurrence: OccurrenceRecord, event?: 'cleared'): GuardianNotice {
-  const guardian = parseGuardian(storedGuardian(rule)), report = guardianReport(occurrence.observation), targets = report?.targets ?? [], over = event === 'cleared';
+  const guardian = parseGuardian(storedGuardian(rule)), report = guardianReport(occurrence.observation), over = event === 'cleared';
+  // An alert that several loans shared can be over for the others: one that was liquidated since has an alert of its own, and is never said to be back to normal.
+  const lost = new Set(over ? guardianReport(rule.lastObservation)?.targets.flatMap(target => target.state === 'LIQUIDATED' ? [target.key] : []) : []), targets = (report?.targets ?? []).filter(target => !lost.has(target.key));
   // Nothing is prepared for a position that was liquidated, so nothing is offered when the alert is about nothing else.
   const recipe = over || targets.length && targets.every(target => target.state === 'LIQUIDATED') ? null : guardian?.recipe ?? null, details = translate(language, 'Open FloFi to see the details.');
   const at = over ? occurrence.decidedAt ?? occurrence.updatedAt : report ? new Date(report.asOf) : occurrence.dueAt;

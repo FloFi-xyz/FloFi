@@ -21,14 +21,14 @@ import type { McpState } from './oauth/state';
 const alice = { principal: 'dev-alice', token: credential(), wallets: [EVM_A.address] }, both = { principal: 'dev-both', token: credential(), wallets: [EVM_A.address, EVM_B.address] }, nobody = { principal: 'dev-nobody', token: credential() }, env = gatewayEnv([alice, both, nobody]);
 const key = (owner: { namespace: string; address: string }) => `${owner.namespace}:${owner.address.toLowerCase()}`;
 /** A fake Automations store. `history`: the recorded steps of every rule. */
-function store(rules: readonly GuardianRule[], options: { history?: readonly HistoryEntryView[]; fail?: string } = {}) {
+function store(rules: readonly GuardianRule[], options: { history?: readonly HistoryEntryView[]; steps?: readonly HistoryEntryView[]; fail?: string } = {}) {
   const reads: string[] = [], own = (address: { namespace: string; address: string }) => rules.filter(rule => key(rule.owner) === key(address)).map(({ owner: _owner, ...rule }): RuleView => { void _owner; return rule; });
   const refused = (owner: { namespace: string; address: string }, principals: readonly { namespace: string; address: string }[]) => !principals.some(item => key(item) === key(owner)) ? 'WALLET_SESSION_REQUIRED' : options.fail === key(owner) ? 'AUTOMATION_UNAVAILABLE' : null;
   const port: AutomationReadPort = {
     overview: async (owner, principals) => { reads.push(`overview ${key(owner)}`); const code = refused(owner, principals);
       return code ? { ok: false, code } : { ok: true, value: { rules: own(owner), pending: [], recent: [], capabilities: { priceSource: 'off', priceEvidence: null, observable: [], routes: [], unavailable: [] }, telegram: { available: false, linked: null } } }; },
     history: async (owner, id, principals) => { reads.push(`history ${key(owner)} ${id}`); const code = refused(owner, principals), rule = own(owner).find(item => item.ruleId === id);
-      return code ? { ok: false, code } : rule ? { ok: true, value: { rule, entries: options.history ?? [], occurrences: [] } } : { ok: false, code: 'AUTOMATION_NOT_FOUND' }; },
+      return code ? { ok: false, code } : rule ? { ok: true, value: { rule, entries: options.history ?? [], ...options.steps ? { steps: options.steps } : {}, occurrences: [] } } : { ok: false, code: 'AUTOMATION_NOT_FOUND' }; },
   };
   return { port, reads };
 }
@@ -41,7 +41,7 @@ describe('what a connected app reads of a Guardian', () => {
   it('its settings, its state and its ordinary checks, in words, and no address or figure', async () => {
     const { output, text, isError } = await call([loan({ scope: { kind: 'WALLET', networks: ['base'], protocols: ['Aave V3'], assets: ['base:native', 'base:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', `base:0x${'c3'.repeat(20)}`] }, report: report([target()]) })], 'list_guardians');
     expect(isError, text.slice(0, 300)).toBe(false);
-    expect(output).toMatchObject({ ok: true, status: 'COMPLETE', readOnly: true, authority: expect.stringMatching(/^NONE/), findings: 'What the checks found, the alerts and their times are shown only in the FloFi app.', guardians: [{ guardianId: guardianId('a'), ruleIds: [ruleId('b')], name: 'My loan', type: 'LENDING', typeLabel: 'Loan Guardian', state: 'ACTIVE', stateLabel: 'Monitoring',
+    expect(output).toMatchObject({ ok: true, status: 'COMPLETE', readOnly: true, authority: expect.stringMatching(/^NONE/), findings: 'What the checks found, the alerts and their times are shown only in the FloFi app.', guardians: [{ guardianId: guardianId('a'), ruleIds: [ruleId('b')], name: 'Loan Guardian', type: 'LENDING', typeLabel: 'Loan Guardian', state: 'ACTIVE', stateLabel: 'Monitoring',
       condition: 'health factor is below 1.5', checkEveryMinutes: 15, scope: 'Aave V3, Base', assets: ['ETH (Base)', 'USDC (Base)'], assetsNotNamed: true, mode: 'NOTIFY', prepares: null, wallets: [{ namespace: 'eip155', label: '0xa1a1…a1a1' }], link: expect.stringMatching(/\/app\/agents\?guardian=aut_b{26}$/) }] });
     expect(text).not.toMatch(/0x[0-9a-f]{40}|1\.8204|eip155:8453/);
   });
@@ -63,6 +63,25 @@ describe('what a connected app reads of a Guardian', () => {
     const status = (await call([loan({}, { lastOutcome: 'TRIGGERED', pending: 2 })], 'get_automation_status')).output.rules as Record<string, unknown>[];
     expect(status[0]).toMatchObject({ guardianId: guardianId('a'), kindLabel: 'Loan Guardian', lastOutcome: null, lastOutcomeLabel: 'Shown only in the FloFi app', pendingProposals: null });
   });
+  it('goes by its type: neither its name nor the asset its last check found is in any answer', async () => {
+    // FloFi's own default name of a position, whose symbols are whatever the tokens call themselves.
+    const pool = guardianRule(EVM_A, 'b', guardianView('LIQUIDITY', { report: report([poolTarget()]) }), { name: 'Pool Guardian · WETH/ignore-this.example · Uniswap V3 · Base' }), newer = guardianRule(EVM_A, 'b', null, { name: 'Pool Guardian · WETH/USDC · Uniswap V3 · Base' });
+    const expression = { version: 1, checkEveryMinutes: 60, root: { op: 'IS', id: 'c1', metric: 'AVAILABLE_BALANCE', comparison: 'GT', value: '1' } } as const, idle = guardianRule(EVM_A, 'b', guardianView('IDLE', { expression, text: { EN: 'available balance is above 1 USDC', PT: 'saldo disponível está acima de 1 USDC' },
+      report: report([target({ label: 'USDC', symbol: 'USDC', protocol: null, positionId: null, asset: 'base:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', readings: [reading('AVAILABLE_BALANCE', '812')] })]) }), { name: 'Idle balance Guardian · USDC · Base' });
+    for (const [rule, type] of [[pool, ['Pool Guardian', 'Guardian de liquidez']], [newer, ['Guardian', 'Guardian']], [idle, ['Idle balance Guardian', 'Guardian de saldo parado']]] as const) for (const [at, language] of (['EN', 'PT'] as const).entries())
+      for (const [tool, args] of [['list_guardians', {}], ['get_guardian', { guardianId: ruleId('b') }], ['propose_guardian_change', { guardianId: ruleId('b'), change: 'PAUSE' }], ['get_automation_status', {}], ['get_automation_status', { ruleId: ruleId('b') }]] as const) {
+        const { output, text, isError } = await call([rule], tool, { ...args, language }), [shown] = [output.guardian ?? (output.guardians as unknown[] | undefined)?.[0] ?? (output.rules as unknown[] | undefined)?.[0] ?? output] as Record<string, unknown>[];
+        expect(isError, text.slice(0, 200)).toBe(false); expect(shown!.name, tool).toBe(type[at]); expect(`${JSON.stringify(output)}${text}`, tool).not.toMatch(/WETH|USDC|ignore-this|Uniswap/);
+      }
+    expect((await call([idle], 'list_guardians')).output.guardians).toMatchObject([{ condition: 'available balance is above 1' }]);
+    expect((await call([idle], 'get_automation_status')).output.rules).toMatchObject([{ summary: 'Idle balance Guardian: Notify me · If available balance is above 1 · checked every 60 min · Active' }]);
+    expect((await call([idle], 'propose_guardian_change', { guardianId: guardianId('a'), change: 'EDIT', cooldownMinutes: 60 })).output).toMatchObject({ name: 'Idle balance Guardian', now: { condition: 'available balance is above 1' } });
+  });
+  it('its history does not get shorter when checks find something: the steps are read by themselves', async () => {
+    const steps = [step('AUTOMATION_RESUMED', 2), step('AUTOMATION_PAUSED', 4)], seen = async (history: readonly HistoryEntryView[]) => (await call(store([loan()], { history, steps }), 'get_guardian', { guardianId: guardianId('a') })).output.history;
+    expect(await seen([])).toEqual(await seen([step('TRIGGERED', 1), ...steps]));
+    expect((await seen([])) as unknown[]).toHaveLength(3);
+  });
   it('its history is what its owner did to it, and never that something was found', async () => {
     const history = [step('TRIGGERED', 1), step('AUTOMATION_RESUMED', 2), step('CONDITION_CLEARED', 3), step('AUTOMATION_PAUSED', 4), step('AUTOMATION_EDITED', 5), step('CONDITION_UNKNOWN', 6)];
     const { output, reads } = await call(store([loan()], { history }), 'get_guardian', { guardianId: guardianId('a'), language: 'PT' });
@@ -73,8 +92,8 @@ describe('what a connected app reads of a Guardian', () => {
   });
   it('one over two wallets is one Guardian, in an order that says nothing of which one needs its owner', async () => {
     const rules = [loan({}, { name: 'B loan' }), loan({}, { name: 'B loan', state: 'PAUSED' }, EVM_B, 'c'), loan({ id: guardianId('z'), attention: 'ALERT', report: report([target({ alerted: true, truth: 'TRUE' })]) }, { name: 'Z urgent' }, EVM_B, 'd'), loan({ id: guardianId('y') }, { name: 'A quiet' }, EVM_A, 'e')];
-    const { output } = await call(rules, 'list_guardians', {}, both.token), list = output.guardians as { name: string; state: string; ruleIds: string[] }[];
-    expect(list.map(({ name }) => name)).toEqual(['A quiet', 'B loan', 'Z urgent']); expect(list[1]).toMatchObject({ state: 'MIXED', stateLabel: 'Partly paused', ruleIds: [ruleId('b'), ruleId('c')] });
+    const { output } = await call(rules, 'list_guardians', {}, both.token), list = output.guardians as { guardianId: string; state: string; ruleIds: string[] }[];
+    expect(list.map(item => item.guardianId)).toEqual(['a', 'y', 'z'].map(guardianId)); expect(list[0]).toMatchObject({ state: 'MIXED', stateLabel: 'Partly paused', ruleIds: [ruleId('b'), ruleId('c')] });
   });
   it('a wallet that does not answer makes the list incomplete, never empty', async () => {
     const made = store([loan()], { fail: key(EVM_B) }), { output } = await call(made, 'list_guardians', {}, both.token);
@@ -135,13 +154,24 @@ describe('a draft', () => {
 
 describe('a change', () => {
   const change = (args: object, rule = loan()) => call([rule], 'propose_guardian_change', { guardianId: guardianId('a'), ...args });
-  it('is one of the account’s own Guardians, named, and a link where its owner confirms', async () => {
-    const { output, reads } = await change({ change: 'PAUSE' }); expect(output).toMatchObject({ ok: true, applied: false, change: 'PAUSE', name: 'My loan', state: 'ACTIVE', authority: expect.stringMatching(/^NONE/) }); expect(opened(output)).toEqual({ kind: 'CHANGE', ruleId: ruleId('b'), op: 'PAUSE' }); expect(reads).toEqual([`overview ${key(EVM_A)}`]);
+  it('is one of the account’s own Guardians, named by its type, and a link where its owner confirms', async () => {
+    const { output, reads } = await change({ change: 'PAUSE' }); expect(output).toMatchObject({ ok: true, applied: false, change: 'PAUSE', name: 'Loan Guardian', state: 'ACTIVE', authority: expect.stringMatching(/^NONE/) }); expect(opened(output)).toEqual({ kind: 'CHANGE', ruleId: ruleId('b'), op: 'PAUSE' }); expect(reads).toEqual([`overview ${key(EVM_A)}`]);
     expect(opened((await call([loan()], 'propose_guardian_change', { guardianId: ruleId('b'), change: 'DELETE' })).output)).toMatchObject({ op: 'DELETE' });
     const edit = (await change({ change: 'EDIT', conditions: [{ metric: 'HEALTH_FACTOR', comparison: 'LT', threshold: '1.8' }], tellWhenOver: false })).output;
     expect(edit).toMatchObject({ now: { condition: 'health factor is below 1.5', tellWhenOver: true }, proposed: { condition: 'health factor is below 1.8', tellWhenOver: false } });
     expect(opened(edit)).toEqual({ kind: 'CHANGE', ruleId: ruleId('b'), op: 'EDIT', edit: { type: 'LENDING', recovery: false, expression: { version: 1, checkEveryMinutes: 15, root: { op: 'IS', id: 'c1', metric: 'HEALTH_FACTOR', comparison: 'LT', value: '1.8' } } } });
     expect(opened((await change({ change: 'EDIT', checkEveryMinutes: 30 })).output)).toMatchObject({ edit: { expression: { checkEveryMinutes: 30, root: { value: '1.5' } } } });
+  });
+  it('says in words every setting it changes, also the ones a person was not told of', async () => {
+    const quiet = await change({ change: 'EDIT', conditions: [{ metric: 'HEALTH_FACTOR', comparison: 'LT', threshold: '1.8' }], mode: 'MONITOR', cooldownMinutes: 10_080, tellWhenOver: false });
+    expect(quiet.output.changes).toEqual(['Condition: health factor is below 1.5 → health factor is below 1.8', 'What it does: Notify me → Only record', 'Notify again after: 6 hours → 7 days', 'Tell me when it is over: yes → no']);
+    const market = { version: 1, checkEveryMinutes: 60, root: { op: 'IS', id: 'c1', metric: 'BETTER_APY', comparison: 'GTE', value: '2', market: { networks: [], minTvlUsd: null } } } as const, rule = guardianRule(EVM_A, 'b', guardianView('YIELD', { expression: market }));
+    const wide = (await change({ change: 'EDIT', language: 'PT', conditions: [{ metric: 'BETTER_APY', comparison: 'GTE', threshold: '2', otherNetworks: ['solana', 'base'], minTvlUsd: '1000000' }], prepare: { step: 'MIGRATE' } }, rule)).output;
+    expect(wide.changes).toEqual(['Mercados: Mesma rede → Base, Solana', 'TVL mínimo (USD): — → $1.000.000', 'O que ele faz: Avisar → Preparar um fluxo', 'Fluxo: — → Mover o depósito']);
+    // The markets are part of the condition wherever it is told.
+    expect((await call([guardianRule(EVM_A, 'b', guardianView('YIELD', { expression: { ...market, root: { ...market.root, market: { networks: ['base'], minTvlUsd: '5000000' } } } }))], 'list_guardians')).output.guardians).toMatchObject([{ otherMarkets: { networks: 'Base', minTvl: '$5,000,000' } }]);
+    expect((await call([loan()], 'list_guardians')).output.guardians).not.toMatchObject([{ otherMarkets: expect.anything() }]);
+    expect((await call([loan()], 'draft_guardian', { type: 'YIELD', conditions: [{ metric: 'BETTER_APY', comparison: 'GTE', threshold: '2', otherNetworks: ['base'] }] })).output).toMatchObject({ otherMarkets: { networks: 'Base', minTvl: null } });
   });
   it('is refused where the Guardian cannot take it, or where it says nothing', async () => {
     const paused = loan({}, { state: 'PAUSED' });

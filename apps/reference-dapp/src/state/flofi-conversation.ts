@@ -101,7 +101,7 @@ import { translate } from '../i18n/locale';
 import type { ExecutionControls } from './execution-controls';
 import { conversationStorage, forgetConversations, historical, pruneConversations, readConversation, writeConversation } from '../domain/conversation-persistence';
 import { conversationCopy } from '../domain/conversation-copy';
-import { emptyWorkflow } from '../domain/initial-workflow';
+import { emptyPreparedWorkflow, emptyWorkflow, isPreparedWorkflow } from '../domain/initial-workflow';
 import { aboutCurrentWorkflow, addsOperation, asksForOperation, extendsCurrentWorkflow } from '../domain/workflow-renewal';
 import { GUARDIAN_RECALL, preparedNotes, preparedTitle, type GuardianMemory } from '../domain/guardian-chat';
 import { keptCards, type GuardianCard, type GuardianCardRecord, type GuardianThen } from '../domain/guardian-card';
@@ -497,7 +497,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
    * (model notes the message carries).
    */
   const say = (scope: number, language: ConversationLanguage, build: (language: ConversationLanguage, c: Copy) => Rendering,
-    role: ChatMessage['role'] = 'flofi', fixed: Partial<ChatContent> & Pick<ChatMessage, 'focus' | 'steps' | 'awaitingAmount' | 'bitcoinSend' | 'bitcoinBridge' | 'guardians'> = {}) => {
+    role: ChatMessage['role'] = 'flofi', fixed: Partial<ChatContent> & Pick<ChatMessage, 'focus' | 'steps' | 'awaitingAmount' | 'bitcoinSend' | 'bitcoinBridge' | 'guardians' | 'recall'> = {}) => {
     const render = (l: ConversationLanguage): ChatContent => { const out = build(l, conversationCopy(l)); return typeof out === 'string' ? { text: out } : { text: out[0], ...out[1] ?? {} }; };
     const variants = { EN: render('EN'), PT: render('PT') };
     // A09: written in the person's conversational language rather than the interface's: it stays in that language after a switch.
@@ -746,7 +746,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   useEffect(() => {
     // Approval surfaces: a reopened workflow keeps the conversation, but no open question of the previous workflow.
     // BUILD-FLOFI-E2E-RELIABILITY-001: the previous workflow's follow-up (and its permission to re-quote by itself) does not carry over either.
-    if (lastWorkflow.current !== workflowId) { lastWorkflow.current = workflowId; if (direct) return; setQuestion(null); pendingCommit.current = null; lastCommit.current = null;
+    if (lastWorkflow.current !== workflowId) { lastWorkflow.current = workflowId; if (direct || pendingCommit.current?.prepared) return; setQuestion(null); pendingCommit.current = null; lastCommit.current = null;
       watch.current = null; reviewLock.current = null; requote.current = null; resume.current = null; handover.current = null; finished.current = null; }
   }, [workflowId]);
 
@@ -778,7 +778,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     // P1-03: the cards this change added or edited (highlighted on the Canvas, and "View in plan" brings the first into view), and the steps it affects.
     const changed = commit.summary ? [] : chatChangedSteps(commit.before, stored), funding = sequenceFunding(stored, context);
     // MASTER-003 P10: each step it names, for its protocol or router mark (a prepared position change included).
-    const marks = chatChangeMarks(commit.before, stored, context), about = { ...changed[0] ? { focus: changed[0] } : {}, ...marks.length ? { steps: marks } : {}, ...commit.prepared?.memory ? { guardians: commit.prepared.memory } : {} };
+    const marks = chatChangeMarks(commit.before, stored, context), about = { ...changed[0] ? { focus: changed[0] } : {}, ...marks.length ? { steps: marks } : {}, ...commit.prepared?.memory ? { guardians: commit.prepared.memory } : {},
+      // What an answer in the assistant's place says of a prepared workflow names its amounts: read back, it is only that it was changed.
+      ...commit.role === 'ai' && isPreparedWorkflow(stored) ? { recall: GUARDIAN_RECALL.CHANGED } : {} };
     if (commit.confirmation) {
       // A perps step is its workflow's only action: its confirmation says exactly what was asked, and offers Review or Undo (never another action).
       const confirmation = commit.confirmation;
@@ -862,8 +864,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
 
   function commit(scope: number, command: Command, meta: CommitMeta) {
     const now = latest.current, before = now.state.workflow, own = meta.prepared !== undefined, apart = besides(own || addsOperation(command, before), own);
-    /** What the server built for a position is a workflow of its own also on a surface that cannot leave one in place. */
-    const separate = Boolean(apart) || own && actionable(before);
+    /** What the server built for a position is always a workflow of its own, on an empty Canvas too: its identity says that its figures are private. */
+    const separate = Boolean(apart) || own;
     if (apart === 'HELD') { hold(scope, meta.language, meta.role, { command, meta }); return; }
     if (now.bridge.editingPaused && !apart) { say(scope, meta.language, language => [translate(language, EDITING_PAUSED), { notes: commitNotes(meta, language) }], meta.role); return; }
     const preview = editorReducer(now.state, command, now.context);
@@ -875,7 +877,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       say(scope, meta.language, (language, c) => [c.destructive(lostSteps(before, preview.workflow, command, now.context, language).join(', ')),
         { notes: commitNotes(meta, language), options: [c.applyEdit, c.discardEdit] }], meta.role); return;
     }
-    const result = separate ? workflow.startChatWorkflow(nextBase(), command) : commitChatCommand(command);
+    const result = separate ? workflow.startChatWorkflow(own ? emptyPreparedWorkflow() : nextBase(), command) : commitChatCommand(command);
     if (!result.ok) {
       // A refusal sentence (a test network in the public product) is shown as is (the interface translates it); an editor code gets the
       // Copilot's existing explanation.
@@ -913,7 +915,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       const reply = await copilot.chooseGuardian(then, language);
       if (!reply || scope !== session.current) return;
       const cards = guardianReply(reply, before);
-      if (reply.guardianPrepared) { turnRef.current = { text: '', separate: false, base: emptyWorkflow(`workflow-${crypto.randomUUID()}`) }; startPrepared(scope, reply.guardianPrepared, reply.guardians ?? null, language); return; }
+      if (reply.guardianPrepared) { turnRef.current = { text: '', separate: false, base: emptyPreparedWorkflow() }; startPrepared(scope, reply.guardianPrepared, reply.guardians ?? null, language); return; }
       append(scope, { role: 'ai', text: reply.text, options: reply.options, ...reply.markdown ? { rich: true } : {}, ...reply.link ? { link: reply.link } : {}, ...privateNotesOf(reply), ...cards });
     } finally { if (scope === session.current) { lock.current = false; setSending(false); } }
   }

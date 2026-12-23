@@ -281,7 +281,7 @@ export const targetLine = ({ label, protocol, network }: Pick<GuardianTargetView
   [label, ...protocol && !label.includes(protocol) ? [protocol] : [], networkName(network)].join(' · ');
 const TARGET_WORDS: Readonly<Record<Exclude<GuardianTargetState, 'OPEN' | 'UNREAD'>, Words>> = { CLOSED: ['Closed', 'Fechada'], LIQUIDATED: ['Liquidated', 'Liquidada'] };
 /** A comparison that was decided although its figure has no number: the position has no such limit. */
-const LIMITLESS: Readonly<Record<string, string>> = { POSITION_NO_DEBT: 'no debt', POSITION_FULL_RANGE: 'full range' };
+const LIMITLESS: Readonly<Record<string, string>> = { POSITION_NO_DEBT: 'no debt', POSITION_FULL_RANGE: 'full range', NO_QUALIFYING_MARKET: 'no other market qualifies now' };
 /**
  * One figure with its name: "Health factor 1.42", "Out of range", "Borrow rate 7.1% (was 5%)". What is not known is a dash (`codeText` says why); a figure the position does not have, such as
  * the health factor of a deposit without a debt, says so.
@@ -332,7 +332,7 @@ const UNREAD_TEXT: Readonly<Record<string, string>> = {
   POSITIONS_UNAVAILABLE: 'Your positions could not be read', PORTFOLIO_STALE: 'The last reading is too old', POSITION_LIQUIDATED: 'The position was liquidated', POSITION_EMPTY: 'The position is empty',
   POSITION_FULL_RANGE: 'The position covers the full range', POSITION_COLLATERAL_NOT_READ: 'FloFi could not read which deposits back the loan', POSITION_RANGE_NOT_READ: 'The price range could not be read',
   POOL_TVL_NOT_READ: 'The pool TVL could not be read', POSITION_FEES_RECORDED_ONLY: 'Only the fees recorded so far are known', KAMINO_PRICES_STALE: 'The prices of the loan are too old', LIQUIDITY_NOT_STATED: 'The source does not state the available liquidity',
-  YIELD_TVL_NOT_STATED: 'The source does not state the TVL of this market', NO_OTHER_MARKET: 'There is no other market to compare with', NO_LENDING_MARKET: 'FloFi has no lending market for this asset',
+  YIELD_TVL_NOT_STATED: 'The source does not state the TVL of this market', NO_OTHER_MARKET: 'There is no other market to compare with', NO_QUALIFYING_MARKET: 'No other market qualifies now', NO_LENDING_MARKET: 'FloFi has no lending market for this asset',
   PEG_SOURCES_DISAGREE: 'Two price sources disagree', PEG_MARKET_TOO_THIN: 'The market is too small for a reliable price', PEG_RESERVES_NOT_STATED: 'The source does not state the size of this market',
   PEG_NOT_SUPPORTED: 'FloFi does not follow the peg of this coin', BALANCE_NOT_SPENDABLE: 'This balance cannot be spent', NATIVE_RESERVE_UNKNOWN: 'The gas reserve of this network is not known',
   COMMITMENTS_NOT_READ: WORK_NOT_READ, COMMITMENTS_TOO_MANY: WORK_NOT_READ, COMMITMENTS_UNAVAILABLE: WORK_NOT_READ, COMMITMENTS_UNREADABLE: WORK_NOT_READ, ASSET_CATALOG_UNAVAILABLE: WORK_NOT_READ,

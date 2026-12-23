@@ -9,7 +9,8 @@
  *                 (on Orca, with the accounts that keep its ticks), the owner's records readable, and the whole of step 2 built once by the engine with the amounts of now
  *   step 2 of 2   a new position, with the swap its split needs, from exactly what that exit delivered: principal and fees, as the owner's own reconciled record proves them
  * Which of the two is next is read each time from the position and the owner's records, and is kept nowhere. An exit that is on its way, that proved nothing, whose coins
- * were spent or that a later position already used is refused with its own code. The rest of the balance and the records of other wallets are never part of it.
+ * were spent or that a later position already used is refused with its own code. So is one whose coins a swap already sold, whatever ran it: the swap of step 2 is a run of its own, and
+ * built twice it would sell what was the wallet's before. The rest of the balance and the records of other wallets are never part of it.
  */
 import { ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY as ORCA } from '@defi-workflow-engine/action-registry';
 import { orcaPriceFromSqrtPrice, uniswapPriceAtSqrt } from '@defi-workflow-engine/reference-compiler';
@@ -27,9 +28,9 @@ import { catalogPoolView, catalogTickRange, orcaTickRange, type CatalogPoolView 
 import { deploymentGate } from '../platform/index.ts';
 import type { FlowName } from '../../backend/flows.ts';
 import { catalogNetworkOfChain } from './catalog-networks.ts';
-import { check, drawn, feeOf, listTokens, recipeOf, shortOf, unitsOf, viewOf, type Checked, type Preparation } from './guardian-prepare-build.ts';
+import { check, drawn, feeOf, listTokens, recipeOf, shortOf, swapFeeBps, unitsOf, viewOf, type Checked, type Preparation } from './guardian-prepare-build.ts';
 import { isNativeSol, refuse, tokenAt } from './guardian-prepare-reads.ts';
-import { readExit, reopenedAfter, type ExitedPosition, type ExitReceipt } from './position-exit-receipt.ts';
+import { readExit, reopenedAfter, soldAfter, type ExitedPosition, type ExitReceipt } from './position-exit-receipt.ts';
 
 type Tokens = { readonly token0: LiquidityPositionToken; readonly token1: LiquidityPositionToken };
 type Pair = readonly [bigint, bigint];
@@ -44,6 +45,8 @@ export function slippageWords(bps: number): BothLanguages {
 // ── One position ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** The one flow that opens and closes positions on a network, and keeps their records. */
 const poolFlow = (chain: string): FlowName => chain === ORCA.chain ? 'orca-liquidity-mainnet' : catalogNetworkOfChain(chain)?.flows.liquidity ?? refuse('GUARDIAN_PREPARE_TARGET_INVALID');
+/** The one flow that swaps on a network. */
+const swapFlow = (chain: string): FlowName => chain === ORCA.chain ? 'jupiter-swap' : catalogNetworkOfChain(chain)?.flows.swap ?? refuse('GUARDIAN_PREPARE_TARGET_INVALID');
 /** `proved`: the whole wallet was read, so a position that is not listed is not there. */
 type PositionRead = { readonly view: LiquidityPositionView | null; readonly proved: boolean; readonly observedAt: string; readonly positionId: string };
 async function readPosition({ reads, target, chain, now }: Preparation): Promise<PositionRead> {
@@ -156,7 +159,7 @@ type Reopening = Checked & { readonly plan: RebalancePlan; readonly draft: Draft
 async function reopening(context: Preparation, open: OpenPool, range: TickRange, amounts: Pair, exited: boolean, slippageBps: number): Promise<Reopening> {
   const { reads, chain } = context, { tokens, pool, pair } = open, put = await usable(context, open, amounts, exited);
   if (chain === ORCA.chain && !await reads.rangeOpen(range)) return refuse('GUARDIAN_PREPARE_RANGE_NOT_OPEN');
-  const plan = planRebalance(pool, range, put, { slippageBps, feeBps: reads.feeBps }) ?? refuse('GUARDIAN_PREPARE_AMOUNT_TOO_SMALL'), { lower, upper } = open.edges(range);
+  const plan = planRebalance(pool, range, put, { slippageBps, feeBps: swapFeeBps(context) }) ?? refuse('GUARDIAN_PREPARE_AMOUNT_TOO_SMALL'), { lower, upper } = open.edges(range);
   const words = preparedStep('OPEN', `${pair.base}/${pair.quote}`, decimalWords(lower), decimalWords(upper), pairWords(pair));
   const draft = rebalanceDraft(tokens, plan, openStep(tokens, plan.maxima, range, open.feeTier, pool.feeTier, slippageBps, words), slippageBps);
   return { plan, draft, ...await check(context, draft) };
@@ -167,7 +170,7 @@ type Rebalance = Extract<GuardianRecipe, { readonly kind: 'REBALANCE' }>;
 export async function rebalance(context: Preparation): Promise<PreparedWorkflowView> {
   const recipe = recipeOf(context, 'REBALANCE'), { chain, owner, reads, now } = context, { view, proved, observedAt, positionId } = await readPosition(context);
   // Read before step 1 too: an exit that is on its way must not be prepared twice, and without these records there could be no step 2.
-  const records = await reads.records(poolFlow(chain)), position: ExitedPosition = { protocol: chain === ORCA.chain ? 'ORCA' : 'UNISWAP_V3', chain, positionId, owner: owner.address };
+  const { records, all } = await reads.records(poolFlow(chain)), position: ExitedPosition = { protocol: chain === ORCA.chain ? 'ORCA' : 'UNISWAP_V3', chain, positionId, owner: owner.address };
   const exits = records.flatMap(record => readExit(record, position, now) ?? []);
   if (exits.some(exit => exit.state === 'PENDING')) return refuse('GUARDIAN_PREPARE_EXIT_PENDING');
   if (view?.status === 'OPEN') return stepOne(context, view, recipe, observedAt);
@@ -176,7 +179,9 @@ export async function rebalance(context: Preparation): Promise<PreparedWorkflowV
   if (exits.some(exit => exit.state === 'UNPROVEN' && (!paid || exit.since === null || exit.since >= paid.at))) return refuse('GUARDIAN_PREPARE_EXIT_UNPROVEN');
   if (paid) return stepTwo(context, paid, records, recipe);
   // Emptied somewhere else, with something still owed to it: its exit collects that, and its record is a receipt like any other.
-  return view ? stepOne(context, view, recipe, observedAt) : refuse(proved ? 'GUARDIAN_PREPARE_EXIT_NOT_FOUND' : 'GUARDIAN_PREPARE_POSITION_UNREADABLE');
+  if (view) return stepOne(context, view, recipe, observedAt);
+  // An exit that is not among the runs that were read may be among the ones that were not.
+  return refuse(!proved ? 'GUARDIAN_PREPARE_POSITION_UNREADABLE' : all ? 'GUARDIAN_PREPARE_EXIT_NOT_FOUND' : 'GUARDIAN_PREPARE_RUNS_UNREADABLE');
 }
 async function stepOne(context: Preparation, view: LiquidityPositionView, { range: choice, slippageBps }: Rebalance, observedAt: string): Promise<PreparedWorkflowView> {
   const command = await positionCommand(context, view, 'EXIT', slippageBps), open = await openPool(context, { ...view, pool: view.ref.pool }), { pair } = open;
@@ -188,11 +193,22 @@ async function stepOne(context: Preparation, view: LiquidityPositionView, { rang
     figures: [priceFigure(open), rangeFigure('OLD_RANGE', open, old, 'EXACT'), rangeFigure('NEW_RANGE', open, range, 'ESTIMATE'),
       preparedFigure('RETURNS', bothWords(view, returns), 'ESTIMATE'), preparedFigure('SLIPPAGE', slippageWords(slippageBps), 'EXACT')] });
 }
+/**
+ * Whether a swap of this wallet, on this network, sold one of the coins of the exit after it, or is on its way: a run of the swap flow, or a step of a workflow run or of a delegated
+ * execution that has none. One that cannot be read may be the one that matters.
+ */
+async function soldSince({ reads, chain, now }: Preparation, exit: ExitReceipt): Promise<boolean> {
+  const since = exit.reviewedAt === null ? null : new Date(exit.reviewedAt), { records, all } = await reads.records(swapFlow(chain), since), sold = records.map(record => soldAfter(record, exit, now));
+  if (sold.includes(true)) return true;
+  if (!all || sold.includes(null)) return refuse('GUARDIAN_PREPARE_RUNS_UNREADABLE');
+  return reads.soldInRuns({ chain, since, coins: [exit.token0, exit.token1].map(({ address }) => chain === ORCA.chain ? address : address.toLowerCase()) });
+}
 async function stepTwo(context: Preparation, exit: ExitReceipt, records: readonly unknown[], { range: choice, slippageBps }: Rebalance): Promise<PreparedWorkflowView> {
   const { reads, now } = context, { received } = exit, later = records.flatMap(record => reopenedAfter(record, exit, now) ?? []);
   if (later.length) return refuse(later.includes('OPENED') ? 'GUARDIAN_PREPARE_REOPENED' : 'GUARDIAN_PREPARE_REOPEN_PENDING');
-  const open = await openPool(context, exit), { tokens } = open, held: Pair = [await holds(reads, tokens[0]), await holds(reads, tokens[1])];
   const delivered = preparedFigure('DELIVERED', bothWords(exit, received), 'EXACT');
+  if (await soldSince(context, exit)) return refuse('GUARDIAN_PREPARE_EXIT_SWAPPED', { figures: [delivered] });
+  const open = await openPool(context, exit), { tokens } = open, held: Pair = [await holds(reads, tokens[0]), await holds(reads, tokens[1])];
   // The rest of the wallet is no part of a rebalance: if what the exit paid was spent, other money would have to take its place.
   if (held[0] < received[0] || held[1] < received[1]) return refuse('GUARDIAN_PREPARE_EXIT_SPENT', { figures: [delivered, preparedFigure('HELD', bothWords(exit, held), 'EXACT')] });
   const range = rangeOf(newRange(open.pool, exit.range, choice, true)), { plan, draft, composed, command } = await reopening(context, open, range, received, true, slippageBps);

@@ -68,7 +68,7 @@ export type Expression = Tree<Predicate>;
 export type Reading = { readonly ok: true; readonly value: string; readonly observedAt: string; readonly source: string; readonly evidence: 'PUBLIC_READ_ONLY' | 'MOCKED';
     /**
      * The figure was read and has no upper limit now, for this closed reason (a health factor without any debt): it is above every threshold. `value` is then only a
-     * placeholder above what a threshold may be, and is never kept or shown.
+     * placeholder above what a threshold may be, and is never kept or shown. A negative placeholder is the opposite: below every threshold (there is no offer to compare with).
      */ readonly unbounded?: string }
   | { readonly ok: false; readonly code: string };
 /** `gap`: the clock was restarted because FloFi missed checks, not because the condition was seen false. Until it completes, the node is UNKNOWN. */
@@ -344,7 +344,7 @@ const truthOf = (value: boolean): Truth => value ? 'TRUE' : 'FALSE';
 const HOLDS: Readonly<Record<Comparison, (order: -1 | 0 | 1) => boolean>> = { LT: o => o < 0, LTE: o => o <= 0, GT: o => o > 0, GTE: o => o >= 0 };
 /** The truth of one predicate for its reading: a missing, failed or unreadable one is UNKNOWN. */
 export function predicateTruth(predicate: Leaf, reading: Reading | undefined): Truth {
-  const order = !reading?.ok ? null : reading.unbounded !== undefined ? 1 : reading.value.length <= 64 ? compareDecimals(reading.value, predicate.value) : null;
+  const order = !reading?.ok ? null : reading.unbounded !== undefined ? reading.value.startsWith('-') ? -1 : 1 : reading.value.length <= 64 ? compareDecimals(reading.value, predicate.value) : null;
   return order === null ? 'UNKNOWN' : truthOf(HOLDS[predicate.comparison](order));
 }
 const DAY_MINUTES = 1_440;

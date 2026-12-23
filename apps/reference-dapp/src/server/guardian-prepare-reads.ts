@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
  * BUILD-FLOFI-POSITION-GUARDIAN-001: everything a Guardian's preparation reads, and the one way it refuses. Each read is the reader some surface already uses, asked again for
- * exactly the verified wallet of the call: a scan or a balance that was cached before the owner asked is dropped first. (A lending market's own figures may be up to 30 seconds
- * old, as everywhere.) Read-only: nothing here simulates, signs, sends or logs, and an answer that is not whole is a closed code, never a part of one.
+ * exactly the verified wallet of the call: a scan, a balance or an Aave account that was cached before the owner asked is not used. (A lending market's own figures may be up to 30
+ * seconds old, as everywhere.) Read-only: nothing here simulates, signs, sends or logs, and an answer that is not whole is a closed code, never a part of one.
  */
 import { ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY as ORCA, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import { decodeWhirlpool, orcaLiquidityTickArray, readSolanaAccounts, rpcHex, supplyCall, type AaveMarketCatalog, type SolanaLendingMarketView,
@@ -30,6 +30,7 @@ import { strategyCatalogPreparer } from './authoring-catalogs.ts';
 import { catalogNetworkOfChain } from './catalog-networks.ts';
 import { forgetWalletPositions, readWalletPositions, solanaPositionSource } from './defi-positions.ts';
 import { POSITION_EVM_METHODS } from './defi-positions-evm.ts';
+import type { RunHistory, SalesQuery, SentRuns } from './guardian-prepare-runs.ts';
 import type { Rpc } from './public-testnet-service.ts';
 import { createSolanaRpc } from './solana-rpc.ts';
 import { forgetSolanaLendingReads, solanaLendingMarketsRead } from './solana-lending-reads.ts';
@@ -61,6 +62,9 @@ export type GuardianPrepareSeams = {
   readonly prepareCatalogs?: (strategy: unknown) => Promise<boolean>;
   /** What the wallet's open work still needs (`automations/commitments.ts`), bound to this deployment's database. Absent: it was not checked, and the workflow says so. */
   readonly commitments?: CommitmentReader | null;
+  /** What the wallet already sent, from this deployment's database (`guardian-prepare-runs.ts`). Absent: the engine's own list of each flow, which counts simulations too. */
+  readonly sentRuns?: RunHistory['sentRuns'];
+  /** The same for the swaps that have no run of a flow. Absent: nobody can say, so no second step is built. */ readonly soldInRuns?: RunHistory['soldInRuns'];
   /** Whether FloFi's fee is collected here now; default: this deployment's own activation. */ readonly feeCollected?: boolean;
 };
 
@@ -101,8 +105,12 @@ const poolReads = (env: Env) => ({
 // ── The reads of one preparation ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** A network that is switched off here is not a failed read, and a reader with no room now is worth asking again. */
 const OFF = /NOT_ENABLED|NETWORK_UNAVAILABLE/, BUSY = /BUSY|RATE_LIMITED/;
-/** A run that was only simulated, authorized or prepared: nothing left FloFi. */
-const UNSENT: ReadonlySet<string> = new Set(['SIMULATED', 'AUTHORIZED', 'PREPARED']);
+/** A run that was only simulated, authorized or prepared: nothing left FloFi. An EVM swap that is PREPARED is in the hands of the wallet, which sends it itself. */
+const UNASKED: readonly string[] = Object.freeze(['SIMULATED', 'AUTHORIZED']), UNSENT: readonly string[] = Object.freeze([...UNASKED, 'PREPARED']);
+/** How many runs of a flow the engine lists. */
+const LISTED = 25;
+/** The records of a wallet's runs. `all`: false when there are more than were read. */
+export type Records = { readonly records: readonly unknown[]; readonly all: boolean };
 const same = (a: string | null, b: string): boolean => a !== null && (b.startsWith('0x') ? a.toLowerCase() === b.toLowerCase() : a === b);
 /** A read that throws is this code. One that was refused keeps its own. */
 async function closed<T>(read: () => Promise<T>, code: GuardianPrepareCode): Promise<T> {
@@ -126,13 +134,18 @@ export function prepareReads(owner: PositionWallet, now: Date, env: Env, seams: 
       return await readWalletPositions(owner);
     } catch (cause) { return refuse(cause instanceof Error && BUSY.test(cause.message) ? 'GUARDIAN_PREPARE_BUSY' : 'GUARDIAN_PREPARE_POSITION_UNREADABLE'); }
   });
+  const prepareCatalogs = seams.prepareCatalogs ?? strategyCatalogPreparer(env);
+  const listed = async (flow: FlowName, unsent: readonly string[]): Promise<SentRuns> => {
+    const read = await engine.runs?.(flow, owner.address), runs = read?.ok ? read.value : refuse('GUARDIAN_PREPARE_RUNS_UNREADABLE');
+    return { runIds: runs.filter(run => run.flow === flow && !unsent.includes(run.status)).map(run => run.runId), all: runs.length < LISTED };
+  };
   const portfolio = once(() => closed(() => {
     const [evm, solana] = owner.namespace === 'eip155' ? [owner.address, null] : [null, owner.address];
     // `settled`: a snapshot made before this request is dropped, and the wallet is read again.
     return seams.balances?.(owner) ?? readWalletPortfolio({ evm, solana }, env, { settled: true });
   }, 'GUARDIAN_PREPARE_BALANCE_UNREADABLE'));
   return Object.freeze({
-    engine, rates, prepareCatalogs: seams.prepareCatalogs ?? strategyCatalogPreparer(env),
+    engine, rates, prepareCatalogs,
     feeBps: seams.feeCollected ?? platformFeeActivation(env, now.getTime()).collection.active ? BigInt(PLATFORM_FEE_BPS) : 0n,
     /** One protocol's scan of the wallet. `chain`: Uniswap has one scan per network. */
     async scan(protocol: PositionProtocol, chain: string): Promise<PositionScan> {
@@ -145,7 +158,7 @@ export function prepareReads(owner: PositionWallet, now: Date, env: Env, seams: 
     },
     /** One Aave market with the owner's own account in it. */
     async aave(chain: string): Promise<AaveMarketCatalog> {
-      const read = await (seams.aave ?? ((network, wallet) => aaveMarketReserves(network, wallet, { env })))(chain, owner.address);
+      const read = await (seams.aave ?? ((network, wallet) => aaveMarketReserves(network, wallet, { env, fresh: true })))(chain, owner.address);
       return read.ok ? read.value : refuse(OFF.test(read.code) ? 'GUARDIAN_PREPARE_STEP_NOT_ENABLED' : BUSY.test(read.code) ? 'GUARDIAN_PREPARE_BUSY' : 'GUARDIAN_PREPARE_POSITION_UNREADABLE');
     },
     solanaMarkets: async (protocol: SolanaLendingProtocol): Promise<readonly SolanaLendingMarketView[]> =>
@@ -175,15 +188,21 @@ export function prepareReads(owner: PositionWallet, now: Date, env: Env, seams: 
       return read.sqrtPrice > 0n && Number.isSafeInteger(read.tick) ? read : refuse('GUARDIAN_PREPARE_POOL_UNREADABLE');
     },
     rangeOpen: (range: TickRange): Promise<boolean> => closed(() => rangeOpen(range), 'GUARDIAN_PREPARE_POOL_UNREADABLE'),
-    /** The durable records of the wallet's own latest runs of one flow that sent something. One that cannot be read makes all of them unreadable: it may be the one that matters. */
-    records: (flow: FlowName): Promise<readonly unknown[]> => closed(async () => {
-      const listed = await engine.runs?.(flow, owner.address);
-      const sent = listed?.ok ? listed.value.filter(run => run.flow === flow && !UNSENT.has(run.status)) : refuse('GUARDIAN_PREPARE_RUNS_UNREADABLE');
-      return mapBounded(sent, READ_FAN_OUT, async run => {
-        const read = await engine.record?.(flow, run.runId, owner.address);
+    /**
+     * The durable records of the wallet's own latest runs of one flow that sent something. One that cannot be read makes all of them unreadable: it may be the one that matters.
+     * `swapsSince`: of a swap flow, only what may have landed from then on (null: everything), with what its wallet was asked and did not answer.
+     */
+    records: (flow: FlowName, swapsSince?: Date | null): Promise<Records> => closed(async () => {
+      const unsent = swapsSince === undefined ? UNSENT : UNASKED;
+      const { runIds, all } = await (seams.sentRuns?.({ flow, owner: owner.address, unsent, since: swapsSince ?? null }) ?? listed(flow, unsent));
+      return { all, records: await mapBounded(runIds, READ_FAN_OUT, async runId => {
+        const read = await engine.record?.(flow, runId, owner.address);
         return read?.ok ? read.value : refuse('GUARDIAN_PREPARE_RUNS_UNREADABLE');
-      });
+      }) };
     }, 'GUARDIAN_PREPARE_RUNS_UNREADABLE'),
+    /** Whether a swap that has no run of a flow sold one of these coins, or may still. */
+    soldInRuns: (sale: Omit<SalesQuery, 'owner'>): Promise<boolean> =>
+      closed(async () => seams.soldInRuns ? seams.soldInRuns({ ...sale, owner }, now, prepareCatalogs) : refuse('GUARDIAN_PREPARE_RUNS_UNREADABLE'), 'GUARDIAN_PREPARE_RUNS_UNREADABLE'),
   });
 }
 /** A token of a network by its own address; native SOL by its wrapped mint, as the engine names it. */

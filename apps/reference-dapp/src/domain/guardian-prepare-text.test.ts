@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { portuguese } from '../i18n/pt';
 import { portugueseGuardianPrepare } from '../i18n/pt-guardian-prepare';
-import { amountsWords, amountWords, decimalWords, GUARDIAN_LIMIT_CODES, GUARDIAN_PREPARE_CODES, guardianLimitText, guardianPrepareText, isGuardianPrepareCode, pairWords, preparedFigure, preparedStep, rangeWords, type FigureWords, type StepWords } from './guardian-prepare-text';
+import { amountsWords, amountWords, decimalWords, GUARDIAN_LIMIT_CODES, GUARDIAN_PREPARE_CODES, guardianLimitText, guardianPrepareText, isGuardianPrepareCode, openingRefusal, pairWords, preparedFigure, preparedStep, rangeWords, type FigureWords, type StepWords } from './guardian-prepare-text';
 
 const SRC = fileURLToPath(new URL('..', import.meta.url)), USDC = { symbol: 'USDC', decimals: 6 }, WETH = { symbol: 'WETH', decimals: 18 };
 const OPINION = /\b(?:best|optimal|safe|safest|profitable|recommend\w*|guarantee\w*|melhor|melhores|ótim[oa]|ideal|segur[oa]|lucrativ[oa]|recomend\w*)\b/i;
@@ -34,6 +34,18 @@ describe('the words of a refusal and of a limit', () => {
     expect([isGuardianPrepareCode('GUARDIAN_PREPARE_EMODE'), isGuardianPrepareCode('constructor'), isGuardianPrepareCode('UNISWAP_X')]).toEqual([true, false, false]);
     expect(guardianPrepareText('UNISWAP_SOMETHING', 'EN')).toBe(guardianPrepareText('GUARDIAN_PREPARE_UNAVAILABLE', 'EN'));
     expect([guardianLimitText('toString', 'EN'), guardianLimitText('GUARDIAN_LIMIT_NEW', 'PT')]).toEqual([null, null]);
+  });
+});
+
+describe('opening a prepared workflow', () => {
+  it('never takes the place of a workflow that is being executed, waits for its owner, or has steps nobody ran', () => {
+    const asked = (standing: Parameters<typeof openingRefusal>[0]['standing'], steps = true, executing = false) => openingRefusal({ executing, standing, steps });
+    expect([asked(null, true, true), asked('SETTLING'), asked('WALLET')]).toEqual(['POSITION_WORKFLOW_EXECUTING', 'POSITION_WORKFLOW_EXECUTING', 'POSITION_WORKFLOW_EXECUTING']);
+    // A withdrawal that landed while its supply is still to be signed; a draft.
+    expect([asked('OPEN'), asked(null)]).toEqual(['GUARDIAN_PREPARE_WORKFLOW_UNFINISHED', 'GUARDIAN_PREPARE_WORKFLOW_UNFINISHED']);
+    expect(guardianPrepareText('GUARDIAN_PREPARE_WORKFLOW_UNFINISHED', 'PT')).toContain('ficou como está');
+    // An empty Canvas, and one whose workflow ran to its end: step 2 of a rebalance opens where step 1 ended.
+    expect([asked(null, false), asked('ENDED')]).toEqual([null, null]);
   });
 });
 

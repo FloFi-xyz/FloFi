@@ -247,6 +247,12 @@ describe('Uniswap wallet-held positions', () => {
     expect(await scan(uniswapFixture({ count: 100n }))).toMatchObject({ status: 'PARTIAL', positions: [{ id: '7' }] });
     expect(await scan(uniswapFixture({ badPool: true }))).toMatchObject({ status: 'PARTIAL', positions: [{ assets: [{ units: null }, { units: null }] }] });
   });
+  it('BUILD-FLOFI-POSITION-GUARDIAN-001: says when only an amount is missing, so a position that is not listed is known to be gone', async () => {
+    expect(await scan(uniswapFixture({ badPool: true }))).toHaveProperty('accounted', true);
+    // More NFTs than it reads, and nothing missing at all.
+    expect(await scan(uniswapFixture({ count: 100n }))).not.toHaveProperty('accounted');
+    expect(await scan(uniswapFixture())).not.toHaveProperty('accounted');
+  });
   it('rejects a different owner, a changed deployment or a reorg', async () => {
     await expect(scan(uniswapFixture({ owner: OTHER }))).rejects.toThrow('POSITION_DATA_UNAVAILABLE');
     await expect(scan(uniswapFixture({ badCode: true }))).rejects.toThrow('POSITION_DEPLOYMENT_CHANGED');
@@ -328,7 +334,7 @@ describe('Orca direct standalone position discovery', () => {
     for (const vaults of ['missing', 'of another token'] as const) expect(await scan(orcaFixture({ vaults })), vaults).toMatchObject({ status: 'COMPLETE', positions: [{ id: MINT, pool: { reserves: null } }] });
   });
   it('BUILD-FLOFI-DEFI-INTELLIGENCE-001: a position in a Whirlpool this scan does not value makes it PARTIAL, never complete without it', async () => {
-    expect(await scan(orcaFixture({ otherPool: 'held' }))).toMatchObject({ status: 'PARTIAL', positions: [] });
+    expect(await scan(orcaFixture({ otherPool: 'held' }))).toMatchObject({ status: 'PARTIAL', positions: [], otherPools: true });
     // One with nothing left in it is not a gap.
     expect(await scan(orcaFixture({ otherPool: 'emptied' }))).toMatchObject({ status: 'COMPLETE', positions: [] });
   });
@@ -336,6 +342,8 @@ describe('Orca direct standalone position discovery', () => {
     expect(await scan(orcaFixture({ empty: true }))).toMatchObject({ status: 'COMPLETE', positions: [] });
     expect(await scan(orcaFixture({ empty: true, fail: 'one' }))).toMatchObject({ status: 'PARTIAL', positions: [] });
     expect(await scan(orcaFixture({ transferred: true }))).toMatchObject({ status: 'PARTIAL', positions: [] });
+    // A certificate that was not read may be of any pool: nothing is proved gone then.
+    for (const fixture of [{ empty: true, fail: 'one' }, { transferred: true }] as const) expect(await scan(orcaFixture(fixture)), JSON.stringify(fixture)).not.toHaveProperty('otherPools');
     await expect(scan(orcaFixture({ fail: 'all' }))).rejects.toThrow('POSITION_SOLANA_RPC_INVALID');
     await expect(scan(orcaFixture({ oldSlot: true }))).rejects.toThrow('POSITION_SOLANA_RPC_INVALID');
   });

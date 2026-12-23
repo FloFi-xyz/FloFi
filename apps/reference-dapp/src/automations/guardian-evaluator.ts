@@ -10,8 +10,10 @@
  *   TRUE, told        nothing: nobody is told twice of the same thing
  *   FALSE, told       it is over; an alert whose every target is over is cleared
  *   UNKNOWN           changes nothing, whatever the reason: it never fires, clears or closes. Only its sustained clocks go on waiting, or expire
- *   not listed        by a whole scan: closed, and its state is dropped. By a partial one: not read
- *   liquidated        a condition about the risk of a loan holds, whatever else could not be read of it: the worst news must not be the quietest
+ *   not listed        by a whole scan: closed, and its state is dropped. By a partial one: not read. An asset that was spent keeps the time of its last alert until the time
+ *                     between two alerts ends, so having it again is not a way round it. One that a rebalance closed stays in the report for as long as an alert waits
+ *   liquidated        a condition about the risk of a loan holds, whatever else could not be read of it: the worst news must not be the quietest. It is an alert of its own,
+ *                     once for each liquidation, whatever was told before and whatever the time between two alerts
  *
  * What a check leaves is `trigger_state.guard` = { v, t, b?, u? }: the rule version its clocks belong to, one compact tuple per target under its mark, and how many
  * checks in a row found no room to read (`b`) or left a target unread (`u`). The 0010 CHECK allows trigger_state 1024 bytes and an observation 4096, so both formats
@@ -22,7 +24,7 @@
  */
 import { canonicalDecimal, compareDecimals, percentOf, subtractDecimals, truncateDecimal } from './decimal.ts';
 import { display, evaluateExpression, leavesOf, nodesOf, SUSTAIN_GRACE_MS, type Reading, type SustainClock, type TreeNode, type Truth } from './expression.ts';
-import { GUARDIAN_LIMITS, GUARDIAN_METRICS, guardianChange, guardianMetricUnit, targetKey, targetMark, type Guardian, type GuardianExpression, type GuardianMetric, type GuardianObserved, type GuardianPredicate,
+import { GUARDIAN_LIMITS, GUARDIAN_METRICS, GUARDIAN_TARGET, guardianChange, guardianMetricUnit, targetKey, targetMark, type Guardian, type GuardianExpression, type GuardianMetric, type GuardianObserved, type GuardianPredicate,
   type GuardianReadingView, type GuardianReportView, type GuardianSubject, type GuardianTargetState, type GuardianTargetView } from './guardian.ts';
 import type { TriggerState } from './trigger.ts';
 
@@ -126,8 +128,8 @@ export const unreadChecks = (state: TriggerState): number => count(state.guard?.
 
 // ── One target, read once ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 export const POSITION_LIQUIDATED = 'POSITION_LIQUIDATED';
-/** What a comparison of one target has no answer to, however often it is read: nothing went unread, and waiting does not help. It still never fires, and its reason is shown. */
-const NO_ANSWER: ReadonlySet<string> = new Set(['NO_OTHER_MARKET', 'NO_LENDING_MARKET', 'POSITION_NO_DEBT', 'PEG_NOT_SUPPORTED', 'POSITION_RISK_NOT_STATED']);
+/** What a comparison of one target has no answer to although everything was read: nothing went unread. It still never fires, and its reason is shown. */
+const NO_ANSWER: ReadonlySet<string> = new Set(['NO_OTHER_MARKET', 'NO_LENDING_MARKET', 'NO_QUALIFYING_MARKET', 'POSITION_NO_DEBT', 'PEG_NOT_SUPPORTED', 'POSITION_RISK_NOT_STATED']);
 /** On which side of a threshold each risk figure of a loan is dangerous. */
 const DANGER: Readonly<Partial<Record<GuardianMetric, 'LOW' | 'HIGH'>>> = Object.freeze({ HEALTH_FACTOR: 'LOW', LIQUIDATION_DISTANCE: 'LOW', LTV: 'HIGH' });
 /** What a liquidated loan reads as: past every threshold on its dangerous side. The figure is a placeholder and is never shown. */
@@ -205,6 +207,7 @@ export type GuardianStep = { readonly state: TriggerState; readonly report: Guar
   /** Told of now, together. */ readonly crossed: readonly GuardianTargetView[]; /** No longer so. */ readonly over: readonly GuardianTargetView[]; /** Gone, by a whole scan. */ readonly closed: readonly GuardianTargetView[];
   /** The alerts (their epoch) whose every target is clear again. */ readonly cleared: readonly number[];
   /** The alerts whose last targets are gone: nothing of them is left to tell, and that is not a recovery. */ readonly ended: readonly number[];
+  /** The alerts whose last targets were liquidated since: a newer alert says so. */ readonly replaced: readonly number[];
   readonly truth: Truth; readonly outcome: GuardianOutcome; /** Why something could not be read. */ readonly code: string | null; readonly nextCheckMinutes: number };
 export type GuardianOutcome = 'TRIGGERED' | 'CONDITION_MET' | 'REARMED' | 'CONDITION_STILL_MET' | 'COOLDOWN' | 'CONDITION_NOT_MET' | 'CONDITION_UNKNOWN' | 'GUARDIAN_POSITION_CLOSED';
 const instant = ({ now, due }: GuardianContext): number => due && now.getTime() - due.getTime() >= 0 && now.getTime() - due.getTime() <= SUSTAIN_GRACE_MS ? due.getTime() : now.getTime();
@@ -214,28 +217,37 @@ function listedOf(observed: GuardianObserved): { readonly listed: ReadonlyMap<st
   for (const target of observed.targets) { const mark = targetMark(targetKey(target.subject)); if (!listed.has(mark)) listed.set(mark, target); }
   return { listed, doubled: observed.targets.length - listed.size };
 }
+/** How long an alert waits for its owner, and how long the second half of a rebalance can be asked for from the Guardian that saw the first one. */
+export const ALERT_MS = 72 * 3_600_000;
+/** The largest known value first, the unknown ones after it, and otherwise in the scan's own order. */
+const byWorth = ([, a]: readonly [string, Listed], [, b]: readonly [string, Listed]): number => a.worth === undefined || b.worth === undefined ? Number(a.worth === undefined) - Number(b.worth === undefined) : compareDecimals(b.worth, a.worth) ?? 0;
 const subjectOf = ({ label, network, protocol, positionId, asset, symbol, backsDebt }: GuardianSubject): GuardianSubject =>
   ({ key: targetKey({ network, protocol, positionId, asset }), label, network, protocol, positionId, asset, symbol, ...backsDebt ? { backsDebt } : {} });
 
 /** One check of a Guardian, or null when its stored state cannot be read (nothing may be decided then). `state` is the rule's whole trigger state: `epoch` counts its alerts. */
 export function stepGuardian(guardian: Guardian, observed: GuardianObserved, state: TriggerState, context: GuardianContext): GuardianStep | null {
-  const { expression, scope, mode } = guardian, guard = guardOf(state.guard, expression);
+  const { expression, scope, mode, recipe } = guardian, guard = guardOf(state.guard, expression);
   if (!guard) return null;
   const at = instant(context), sustained = sustainedIds(expression), prior = statesOf(guard, context.version, sustained), complete = observed.scan === 'COMPLETE', { listed, doubled } = listedOf(observed);
-  // The ones it already follows keep their place; new ones take what is left, in the scan's own order. What a partial scan does not list was not proved gone.
-  const kept = [...prior.keys()].filter(mark => listed.has(mark) || !complete), room = Math.max(0, trackable(expression) - kept.length);
-  const followed = new Set([...kept, ...[...listed.keys()].filter(mark => !prior.has(mark)).slice(0, room)]), names = new Map((context.previous?.targets ?? []).map(target => [targetMark(target.key), target]));
+  const most = trackable(expression), asset = GUARDIAN_TARGET[guardian.type] === 'ASSET', names = new Map((context.previous?.targets ?? []).map(target => [targetMark(target.key), target]));
+  /** An asset that was spent, remembered only for when it was last told: it is not there, takes no place and is not missed. */
+  const spent = (mark: string): boolean => { const { told, last } = prior.get(mark)!, was = names.get(mark)?.state; return asset && !listed.has(mark) && told === null && last !== null && (was === undefined || was === 'CLOSED'); };
+  // The ones it already follows keep their place; new ones take what is left, by what they are worth. What a partial scan does not list was not proved gone.
+  const kept = [...prior.keys()].filter(mark => !spent(mark) && (listed.has(mark) || !complete)), room = Math.max(0, most - kept.length);
+  const followed = new Set([...kept, ...[...listed].filter(([mark, target]) => !prior.has(mark) && !target.aside).sort(byWorth).slice(0, room).map(([mark]) => mark)]);
   const next = new Map<string, TargetState>(), views: { readonly mark: string; readonly view: Omit<GuardianTargetView, 'alerted'> }[] = [], crossed = new Set<string>(), over = new Set<string>(), closed = new Set<string>();
-  /** Alerts by what became of one of their targets: clear again, gone, or gone after a liquidation. */ const clear = new Set<number>(), gone = new Set<number>(), standing = new Set<number>();
+  /** Alerts by what became of one of their targets: clear again, gone, or gone after a liquidation. */ const clear = new Set<number>(), gone = new Set<number>(), standing = new Set<number>(), struck = new Set<number>();
   let waiting = false, near = false, remaining: number | null = null, unread = false, doubt = false, code: string | null = null;
 
   for (const [mark, target] of listed) {
     if (!followed.has(mark)) continue;
-    const checked = checkTarget(guardian, target, prior.get(mark) ?? newTarget(sustained), at, context.timezone), { truth } = checked;
+    const before = prior.get(mark) ?? newTarget(sustained), checked = checkTarget(guardian, target, before, at, context.timezone), { truth } = checked, liquidation = target.state === 'LIQUIDATED' && !before.liquidated;
+    // A loan that was repaid, asked what only a debt answers: it is no target of this Guardian any more.
+    if (target.aside && checked.unanswerable) { followed.delete(mark); continue; }
     let { told, last } = checked.state;
-    if (truth === 'TRUE' && told === null) {
-      if (last !== null && at < last + guardian.cooldownMinutes * MINUTE) waiting = true;
-      else { crossed.add(mark); told = state.epoch + 1; last = at; }
+    if (truth === 'TRUE' && (told === null || liquidation)) {
+      if (!liquidation && last !== null && at < last + guardian.cooldownMinutes * MINUTE) waiting = true;
+      else { if (told !== null) struck.add(told); crossed.add(mark); told = state.epoch + 1; last = at; }
     } else if (truth === 'FALSE' && told !== null) { over.add(mark); clear.add(told); told = null; }
     next.set(mark, { ...checked.state, told, last });
     near ||= checked.near;
@@ -244,34 +256,40 @@ export function stepGuardian(guardian: Guardian, observed: GuardianObserved, sta
     if (truth === 'UNKNOWN' && checked.unread) { unread = true; code ??= checked.readings.find(reading => reading.truth === 'UNKNOWN' && !NO_ANSWER.has(reading.code ?? ''))?.code ?? null; }
     views.push({ mark, view: { ...subjectOf(target.subject), state: target.state, truth, readings: checked.readings } });
   }
+  /** The second half of a rebalance starts from the position the first one closed. A Guardian of one position names it itself; one of the wallet would forget it at the next check. */
+  const reopens = recipe?.kind === 'REBALANCE' && scope.kind === 'WALLET';
   /** A target that is not listed, by the name its last report gave it; one position is also named by the scope itself. */
   const absent = (mark: string, status: 'UNREAD' | 'CLOSED'): void => {
     const known = names.get(mark) ?? (scope.kind === 'POSITION' ? { ...scope, label: scope.protocol, symbol: null, key: '' } : null);
-    if (known) views.push({ mark, view: { ...subjectOf(known), state: status, truth: status === 'CLOSED' ? 'FALSE' : 'UNKNOWN', readings: [] } });
+    if (known) views.push({ mark, view: { ...subjectOf(known), state: status, truth: status === 'CLOSED' ? 'FALSE' : 'UNKNOWN', readings: [], ...status === 'CLOSED' && reopens ? { closedAt: context.now.toISOString() } : {} } });
   };
   for (const mark of kept) if (!listed.has(mark)) { next.set(mark, prior.get(mark)!); unread = true; code ??= observed.code; absent(mark, 'UNREAD'); }
-  for (const [mark, target] of prior) if (!followed.has(mark)) {
+  for (const [mark, target] of prior) if (!followed.has(mark) && !spent(mark)) {
     closed.add(mark);
     // A loan that was liquidated and then disappeared did not recover: its alert stays open until its owner sees it or it lapses.
     if (target.told !== null) (target.liquidated ? standing : gone).add(target.told);
     absent(mark, 'CLOSED');
   }
+  if (reopens) for (const target of [...names.values()].filter(({ key, closedAt }) => closedAt !== undefined && context.now.getTime() - Date.parse(closedAt) < ALERT_MS && !listed.has(targetMark(key)))
+    .sort((a, b) => Date.parse(b.closedAt!) - Date.parse(a.closedAt!)).slice(0, GUARDIAN_LIMITS.targets)) views.push({ mark: targetMark(target.key), view: { ...subjectOf(target), state: 'CLOSED', truth: 'FALSE', readings: [], closedAt: target.closedAt! } });
   // One position is all there is to it: once a whole scan did not list it, it stays closed until a scan lists it again.
   const own = scope.kind === 'POSITION' ? targetMark(targetKey(scope)) : null, shut = own !== null && !next.has(own) && (complete || names.get(own)?.state === 'CLOSED');
   if (own !== null && !next.has(own) && !closed.has(own)) absent(own, shut ? 'CLOSED' : 'UNREAD');
   if (!next.size && !complete && !shut) { unread = true; code ??= observed.code; }
 
   for (const { told } of next.values()) if (told !== null) standing.add(told);
-  const ended = [...clear, ...gone].filter((epoch, i, all) => !standing.has(epoch) && all.indexOf(epoch) === i), truths = views.map(item => item.view.truth);
+  // Of an alert that several targets share, a liquidation among them is no recovery and no closing.
+  const ended = [...clear, ...gone].filter((epoch, i, all) => !standing.has(epoch) && !struck.has(epoch) && all.indexOf(epoch) === i), replaced = [...struck].filter(epoch => !standing.has(epoch)), truths = views.map(item => item.view.truth);
   const view = ({ mark, view: item }: (typeof views)[number]): GuardianTargetView => ({ ...item, alerted: mode !== 'MONITOR' && (next.get(mark)?.told ?? null) !== null });
   const of = (marks: ReadonlySet<string>) => views.filter(item => marks.has(item.mark)).map(view);
   // A target nobody can answer for does not make the others unknown.
   const truth: Truth = truths.includes('TRUE') ? 'TRUE' : unread || doubt ? 'UNKNOWN' : 'FALSE', told = [...next.values()].some(target => target.told !== null);
+  for (const [mark, { last }] of prior) if (asset && !next.has(mark) && last !== null && at < last + guardian.cooldownMinutes * MINUTE && next.size < most) next.set(mark, { ...newTarget(sustained), last });
   const outcome: GuardianOutcome = crossed.size ? mode === 'MONITOR' ? 'CONDITION_MET' : 'TRIGGERED' : shut ? 'GUARDIAN_POSITION_CLOSED' : over.size ? 'REARMED'
     : truth === 'TRUE' ? waiting && !told ? 'COOLDOWN' : 'CONDITION_STILL_MET' : truth === 'UNKNOWN' ? 'CONDITION_UNKNOWN' : 'CONDITION_NOT_MET';
   return { state: { ...state, ...crossed.size ? { epoch: state.epoch + 1, lastTriggeredAt: context.now.toISOString() } : {}, guard: storedGuard(context.version, next, expression, 0, unread ? Math.min(guard.unread + 1, 99) : 0) },
-    report: { asOf: context.now.toISOString(), scan: observed.scan, code: observed.code === null ? null : codeOf(observed.code), targets: views.map(view), untracked: doubled + [...listed.keys()].filter(mark => !followed.has(mark)).length },
-    crossed: of(crossed), over: of(over), closed: of(closed), cleared: ended.filter(epoch => clear.has(epoch)), ended: ended.filter(epoch => !clear.has(epoch)),
+    report: { asOf: context.now.toISOString(), scan: observed.scan, code: observed.code === null ? null : codeOf(observed.code), targets: views.map(view), untracked: doubled + [...listed].filter(([mark, target]) => !followed.has(mark) && !target.aside).length },
+    crossed: of(crossed), over: of(over), closed: of(closed), cleared: ended.filter(epoch => clear.has(epoch)), ended: ended.filter(epoch => !clear.has(epoch)), replaced,
     truth, outcome, code: code === null ? null : codeOf(code), nextCheckMinutes: nextMinutes(expression.checkEveryMinutes, near, remaining) };
 }
 /**
@@ -293,6 +311,7 @@ export function recheckGuardian(guardian: Guardian, observed: GuardianObserved, 
  * `last_observation`, an occurrence's observation and a history row: { kind, v, asOf, scan, code, untracked, p, s, t }. `p` names the comparisons once ([id, metric, 1 when
  * it is about a change]), `s` holds every text once, and each target of `t` is numbers into it: [state, truth, marks (1 told of, 2 backs a debt), network, protocol, position
  * (its beginning and its end), asset (the same), label, symbol, …one [truth, value, age in seconds, source, code, from] per comparison]. −1 and a missing end are "none".
+ * One that was closed has no comparisons, and may have how many seconds ago that was instead.
  * Evidence outlives an edit, so it says itself what it compared.
  */
 type StoredReport = { readonly kind: 'GUARDIAN'; readonly v: 1; readonly asOf: string; readonly scan: GuardianReportView['scan']; readonly code: string | null; readonly untracked: number;
@@ -324,8 +343,8 @@ function encoded(report: GuardianReportView, targets: readonly GuardianTargetVie
   };
   const t = targets.map(target => [STATES.indexOf(target.state), TRUTHS.indexOf(target.truth), (target.alerted ? 1 : 0) + (target.backsDebt ? 2 : 0), index(target.network.toWellFormed()),
     index(target.protocol?.toWellFormed() ?? null), ...split(target.positionId), ...split(target.asset),
-    index(shown(target.label, LABEL_BYTES)), index(target.symbol === null ? null : shown(target.symbol, SYMBOL_BYTES)), ...target.readings.map(item => reading(item, quiet && target.truth === 'FALSE' && !target.alerted))]);
-  return { kind: 'GUARDIAN', v: 1, asOf: report.asOf, scan: report.scan, code: report.code, untracked: report.untracked + report.targets.length - targets.length,
+    index(shown(target.label, LABEL_BYTES)), index(target.symbol === null ? null : shown(target.symbol, SYMBOL_BYTES)), ...target.closedAt === undefined ? target.readings.map(item => reading(item, quiet && target.truth === 'FALSE' && !target.alerted)) : [Math.max(0, asOf - Math.floor(Date.parse(target.closedAt) / 1_000))]]);
+  return { kind: 'GUARDIAN', v: 1, asOf: report.asOf, scan: report.scan, code: report.code, untracked: report.untracked + report.targets.filter(target => target.closedAt === undefined && !targets.includes(target)).length,
     p: first.map(item => item.from === undefined ? [item.id, item.metric] : [item.id, item.metric, 1]), s: texts, t };
 }
 /**
@@ -355,13 +374,14 @@ export function guardianReport(stored: unknown): GuardianReportView | null {
       const [state, truth, marks, network, protocol, positionStart, position, assetStart, asset, label, symbol, ...readings] = row as readonly unknown[];
       const subject = { network: text(network) ?? fail(), protocol: text(protocol), positionId: joined(positionStart, position), asset: joined(assetStart, asset) };
       if (!count(marks) || marks > 3) return fail();
+      const closed = readings.length === 1 && count(readings[0]) ? readings.pop() as number : null;
       return { key: targetKey(subject), label: text(label) ?? '', ...subject, symbol: text(symbol), ...marks >= 2 ? { backsDebt: true as const } : {},
         state: pick(STATES, state), truth: pick(TRUTHS, truth), alerted: marks % 2 === 1, readings: readings.map((item, i): GuardianReadingView => {
         const [id, metric, change] = p[i] ?? fail(), [holds, value, age, source, code, from] = Array.isArray(item) ? item as readonly unknown[] : fail();
         if (!GUARDIAN_METRICS.includes(metric as GuardianMetric)) fail();
         return { id, metric: metric as GuardianMetric, truth: pick(TRUTHS, holds), value: figure(value), code: text(code),
           observedAt: Number.isSafeInteger(age) ? new Date((asOf - (age as number)) * 1_000).toISOString() : null, source: text(source), ...change === 1 ? { from: figure(from) } : {} };
-      }) };
+      }), ...closed === null ? {} : { closedAt: new Date((asOf - closed) * 1_000).toISOString() } };
     }) };
   } catch { return null; }
 }

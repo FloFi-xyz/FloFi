@@ -5,8 +5,8 @@
  */
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { GuardianPrepareTarget } from './guardian-prepare';
-import { orcaWorld, prepare, registerCatalogs, uniswapWorld, type PoolWorld } from './guardian-prepare.test-harness';
-import { readExit, reopenedAfter, type ExitedPosition, type ExitReceipt } from './position-exit-receipt';
+import { baseSwap, jupiterSwap, orcaWorld, prepare, registerCatalogs, uniswapWorld, type PoolWorld } from './guardian-prepare.test-harness';
+import { readExit, reopenedAfter, soldAfter, type ExitedPosition, type ExitReceipt } from './position-exit-receipt';
 
 type Json = Record<string, unknown>;
 const NOW = new Date('2026-12-23T12:00:00.000Z');
@@ -132,5 +132,41 @@ describe('whether the coins of an exit were already used for another position', 
     expect(reopenedAfter(sent, receipt, NOW)).toBe('PENDING');
     expect(reopenedAfter(changed(changed(after, ['verdict'], 'DIVERGENT'), ['observations'], [{ transactionFailed: true, slot: receipt.at + 9 }]), receipt, NOW)).toBeNull();
     for (const nothing of [null, 'x', {}]) expect(reopenedAfter(nothing, receipt, NOW)).toBeNull();
+  });
+});
+
+describe('whether a swap sold what an exit delivered', () => {
+  it('counts an EVM request that nobody answered for as long as it can land, and one that was sent until its outcome is known', async () => {
+    const world = await uniswapWorld('base'), receipt = receiptOf((await exited(world)).record, positionOf(world)), exitedAt = Date.parse(receipt.reviewedAt!), later = (ms: number) => new Date(exitedAt + ms);
+    const { ASKED: { record: asked }, SENT: { record: sent }, DONE: { record: done } } = await baseSwap('USDC', receipt.at + 5, later(0)), { attempts, quote } = asked as { attempts: Json[]; quote: { expiresAt: string } }, last = attempts.length - 1;
+    const over = Date.parse(quote.expiresAt) + 1_200_000 - exitedAt, state = (record: unknown, value: string) => changed(record, ['attempts', last, 'state'], value);
+    expect([soldAfter(asked, receipt, later(over)), soldAfter(asked, receipt, later(over + 1))]).toEqual([true, false]);
+    // Sent, or perhaps sent: time alone does not settle it.
+    for (const record of [sent, state(asked, 'UNKNOWN'), state(sent, 'PENDING')]) expect(soldAfter(record, receipt, later(over + 1))).toBe(true);
+    // One that could only have landed before the exit was reviewed is not of its coins, and neither is one that ended with nothing sold.
+    const old = (record: unknown) => changed(record, ['quote', 'expiresAt'], new Date(exitedAt - 1_200_001).toISOString());
+    expect([soldAfter(old(state(asked, 'UNKNOWN')), receipt, later(0)), soldAfter(changed(old(state(asked, 'UNKNOWN')), ['quote', 'conversion'], 'UNWRAP'), receipt, later(0))]).toEqual([false, true]);
+    for (const nothing of ['REJECTED', 'REVERTED']) expect(soldAfter(state(asked, nothing), receipt, later(0)), nothing).toBe(false);
+    expect(soldAfter(changed(sent, ['divergence'], 'NONCE_CONSUMED_BY_DIFFERENT_TRANSACTION'), receipt, later(0))).toBe(false);
+    expect(soldAfter(changed(sent, ['divergence'], 'TRANSACTION_MISMATCH'), receipt, later(0))).toBe(true);
+    // What landed is dated by its own block, and one that reverted sold nothing.
+    const block = (value: number) => changed(done, ['attempts', last, 'receipt', 'blockNumber'], value);
+    expect([soldAfter(done, receipt, NOW), soldAfter(block(receipt.at), receipt, NOW), soldAfter(block(receipt.at - 1), receipt, NOW), soldAfter(changed(done, ['attempts', last, 'receipt', 'status'], 0), receipt, NOW)]).toEqual([true, true, false, false]);
+    // On Robinhood Chain the wallet may only sign, and the request is sent for it.
+    const gasless = (value: Json) => changed(changed(asked, ['attempts'], []), ['gasless'], [{ account: receipt.owner, final: false, receipt: null, ...value }]);
+    expect(['SIGNING', 'REFUSED', 'SUBMITTED', 'FAILED'].map(value => soldAfter(gasless({ state: value }), receipt, later(0)))).toEqual([false, false, true, true]);
+    expect(soldAfter(gasless({ state: 'FAILED', final: true }), receipt, later(0))).toBe(false);
+    // Another network's swap is not this one's; what is not a swap record is not read as "nothing".
+    expect(soldAfter(changed(done, ['quote', 'chainId'], 1), receipt, NOW)).toBe(false);
+    for (const unknown of [null, 'x', {}, changed(done, ['attempts'], null)]) expect(soldAfter(unknown, receipt, NOW)).toBeNull();
+  });
+  it('counts a Solana swap from when it is sent until the chain says that it did not land', async () => {
+    const world = await orcaWorld(), receipt = receiptOf((await exited(world)).record, positionOf(world)), { SENT: { record: sent }, DONE: { record: done } } = await jupiterSwap('SOL', receipt.at + 5, NOW, receipt.owner);
+    const state = (value: string) => soldAfter(changed(sent, ['attempt', 'state'], value), receipt, NOW), slot = (value: unknown) => soldAfter(changed(done, ['observations', 0, 'slot'], value), receipt, NOW);
+    expect(['SUBMITTING', 'SUBMISSION_RESULT_UNKNOWN', 'PENDING'].map(state)).toEqual([true, true, true]);
+    expect(['PREPARED', 'CANCELLED', 'REVERTED', 'NOT_FOUND', 'EXPIRED'].map(state)).toEqual([false, false, false, false, false]);
+    expect([slot(receipt.at + 5), slot(receipt.at), slot(receipt.at - 1), slot(null)]).toEqual([true, true, false, true]);
+    expect(soldAfter(changed(done, ['review', 'owner'], 'x'), receipt, NOW)).toBe(false);
+    for (const unknown of [null, {}, changed(done, ['format'], 'gryloo.orca-devnet-run.v1')]) expect(soldAfter(unknown, receipt, NOW)).toBeNull();
   });
 });

@@ -9,21 +9,24 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AAVE_V3_MARKETS, ARBITRUM_BASE_ASSETS, BASE_BASE_ASSETS, catalogAsset, catalogPoolOn, ETHEREUM_BASE_ASSETS, JUPITER_LEND_MAINNET, KAMINO_LEND_MAINNET,
-  ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY as ORCA, parseArbitrumTokenList, parseBaseTokenList, parseEthereumTokenList, ROBINHOOD_BASE_ASSETS, SOLANA_MAINNET_TOKENS, type AssetCatalog } from '@defi-workflow-engine/action-registry';
+  ORCA_WHIRLPOOLS_MAINNET_LIQUIDITY as ORCA, parseArbitrumTokenList, parseBaseTokenList, parseEthereumTokenList, ROBINHOOD_BASE_ASSETS, SOLANA_MAINNET_TOKENS, type AssetCatalog, type CanonicalAsset } from '@defi-workflow-engine/action-registry';
 import { associatedTokenAddress, createMockedJupiterLendChain, createMockedKaminoChain, createMockedSolanaDevnetOrca, createMockedSolanaWallet, discoverAaveReserves,
-  discoverSolanaLendingPositions, fromBase64, parseTransaction, readSolanaLendingMarkets, serializeSignedTransaction, toBase64, type MockedJupiterLendOptions, type MockedOrcaOptions, type SolanaLendingMarketView } from '@defi-workflow-engine/reference-compiler';
+  discoverSolanaLendingPositions, fromBase64, createMockedSolanaJupiter, parseTransaction, readSolanaLendingMarkets, serializeSignedTransaction, toBase64, type MockedJupiterLendOptions, type MockedOrcaOptions, type SolanaLendingMarketView } from '@defi-workflow-engine/reference-compiler';
 import { createFileExecutionStorage } from '@defi-workflow-engine/reference-executor';
 import { lintWorkflow } from '@defi-workflow-engine/reference-linter';
-import { readConcentratedLiquidity, type SemanticWorkflow, type SolanaLendingProtocol } from '@defi-workflow-engine/workflow-contracts';
+import { createCatalogSwapNode, readConcentratedLiquidity, type SemanticWorkflow, type SolanaLendingProtocol } from '@defi-workflow-engine/workflow-contracts';
 import { aaveReserveConfig, createAaveMarketFixture, type AaveFixturePosition, type AaveFixtureReserve } from '../../../../packages/reference-compiler/test/aave-market-fixture';
 import { createUniswapLiquidityChain, UNI_MOCK_CODE_PINS, UNI_OWNER } from '../../e2e/uniswap-liquidity-harness';
-import type { FlowName } from '../../backend/flows';
-import type { GuardianRecipe } from '../automations/guardian';
+import { FLOWS, type FlowName } from '../../backend/flows';
+import type { GuardianRecipe, MarketChoice } from '../automations/guardian';
 import { registerNetworkCatalog } from '../domain/asset-catalogs';
 import type { Command } from '../domain/commands';
 import type { PositionScan, PositionWallet } from '../domain/defi-positions';
 import { editorReducer, initialEditor } from '../domain/editor';
 import { orcaPositionRequestOf, uniswapPositionRequestOf } from '../domain/liquidity-positions';
+import { cryptoReviewContext } from '../domain/crypto-action-picker';
+import { createSolanaSwapNode } from '../domain/jupiter-authoring';
+import { createSwapNode } from '../domain/swap-authoring';
 import { networkIdentity } from '../domain/network-registry';
 import { lendingPositionKey } from '../domain/solana-lending-positions';
 import type { PortfolioNetworkId, WalletPortfolio } from '../domain/wallet-portfolio';
@@ -37,8 +40,10 @@ import { orcaPositions } from './defi-positions-solana';
 import { solanaLendingPositionScan } from './defi-positions-solana-lending';
 import { prepareGuardianWorkflow, type GuardianPrepareResult, type GuardianPrepareSeams, type GuardianPrepareTarget } from './guardian-prepare';
 import { orcaPoolNow, orcaRangeOpen, uniswapPoolNow } from './guardian-prepare-reads';
+import { createJupiterService } from './jupiter-service';
 import { createOrcaLiquidityService } from './orca-liquidity-service';
-import { officialCatalog } from './robinhood-mainnet.test-harness';
+import { createPublicTestnetService } from './public-testnet-service';
+import { createRobinhoodMockChain, mockCatalogRuntime, officialCatalog } from './robinhood-mainnet.test-harness';
 import { solanaLendingJson } from './solana-lending-reads';
 import { createUniswapLiquidityService } from './uniswap-liquidity-service';
 import { createYieldService, type YieldServiceDeps } from './yield-service';
@@ -61,7 +66,7 @@ export function assetOf(network: PoolNetwork, symbol: string) {
   return { symbol: found.symbol, address: found.address!.toLowerCase(), decimals: found.decimals };
 }
 
-export type StoredRun = { readonly flow: FlowName; readonly runId: string; readonly owner: string; readonly record: unknown };
+export type StoredRun = { readonly flow: FlowName; readonly runId: string; readonly owner: string; readonly record: unknown; /** As its flow projects it; default: `statusOf`. */ readonly status?: string };
 type Raw = Readonly<Record<string, unknown>>;
 /** The status a run is listed with (`backend/flows.ts`): the verdict, else where its open request is, else whether it was authorized. */
 function statusOf(record: unknown): string {
@@ -76,10 +81,12 @@ const recorder = (runs: StoredRun[], flow: FlowName, owner: string) => <T extend
   return record;
 };
 const never = async (): Promise<never> => { throw new Error('NOT_ASKED'); };
+/** A deployment whose workflow runs and delegated executions sold nothing. */
+const NOTHING_ELSE = { soldInRuns: async () => false } as const satisfies GuardianPrepareSeams;
 type Deployment = { readonly off?: readonly string[]; /** Whether an owner's wallet may execute, where a flow has a switch for it. */ readonly execution?: boolean; readonly unreadable?: boolean };
 /** A deployment with every flow on, or without some. Its record read answers whoever asks for a run by its id, as the flows' own `status` does. */
 export function engineWith(runs: () => readonly StoredRun[], { off = [], execution = true, unreadable = false }: Deployment = {}): EngineRuntime {
-  const summary = ({ runId, flow, owner, record }: StoredRun) => ({ runId, flow, status: statusOf(record), ownerAccount: owner, hasEvidence: false, updatedAt: '2026-12-23T12:00:00.000Z' });
+  const summary = ({ runId, flow, owner, record, status = statusOf(record) }: StoredRun) => ({ runId, flow, status, ownerAccount: owner, hasEvidence: false, updatedAt: '2026-12-23T12:00:00.000Z' });
   return { kind: 'embedded', mode: async flow => off.includes(flow) ? 'off' : 'live', info: async () => ({ executionEnabled: execution }), preview: never, run: never, journal: never, evidence: never,
     runs: async flow => ({ ok: true, value: runs().filter(run => run.flow === flow).slice(-25).reverse().map(summary) }),
     record: async (flow, runId) => {
@@ -104,10 +111,10 @@ export function portfolioOf(owner: PositionWallet, networks: Readonly<Record<str
 const unvalued = <T,>(asset: T) => ({ ...asset, valuation: null });
 
 export type World = { readonly owner: PositionWallet; readonly target: GuardianPrepareTarget; readonly now: () => Date; readonly seams: GuardianPrepareSeams };
-export type Change = { readonly target?: Partial<GuardianPrepareTarget>; readonly market?: string; readonly seams?: GuardianPrepareSeams; readonly owner?: PositionWallet };
+export type Change = { readonly target?: Partial<GuardianPrepareTarget>; readonly market?: string; readonly markets?: readonly MarketChoice[]; readonly seams?: GuardianPrepareSeams; readonly owner?: PositionWallet };
 /** Asks for a recipe as the service does. */
-export function prepare(world: World, recipe: GuardianRecipe, { target, market, seams, owner = world.owner }: Change = {}): Promise<GuardianPrepareResult> {
-  return prepareGuardianWorkflow({ owner, recipe, target: { ...world.target, ...target }, now: world.now(), env: {}, ...market ? { market } : {} }, { ...world.seams, ...seams });
+export function prepare(world: World, recipe: GuardianRecipe, { target, market, markets, seams, owner = world.owner }: Change = {}): Promise<GuardianPrepareResult> {
+  return prepareGuardianWorkflow({ owner, recipe, target: { ...world.target, ...target }, now: world.now(), env: {}, ...market ? { market } : {}, ...markets ? { markets } : {} }, { ...world.seams, ...seams });
 }
 /** What an owner's empty Canvas holds after the command: the editor's own reducer, which also refuses what it would not take. */
 export function onCanvas(command: Command): SemanticWorkflow {
@@ -155,7 +162,7 @@ export async function uniswapWorld(network: PoolNetwork, seed: UniswapSeed = {})
     now: chain.clock, mockedCodePins: UNI_MOCK_CODE_PINS, executionEnabled: true, catalog: { chain: caip, catalogFor: async () => catalog, codePins: chain.catalogPins } });
   const owner: PositionWallet = { namespace: 'eip155', address: UNI_OWNER }, runs: StoredRun[] = [], keep = recorder(runs, LIQUIDITY_FLOW[network], UNI_OWNER);
   const balanceOf = (coin: 0 | 1) => chain.snapshot.balances[tokens[coin].address]![UNI_OWNER] ?? 0n, balances = () => [balanceOf(0), balanceOf(1)] as const;
-  const seams: GuardianPrepareSeams = { engine: engineWith(() => runs), prepareCatalogs: async () => true, feeCollected: false, pool: ({ address }) => uniswapPoolNow(chain.rpc, address),
+  const seams: GuardianPrepareSeams = { ...NOTHING_ELSE, engine: engineWith(() => runs), prepareCatalogs: async () => true, feeCollected: false, pool: ({ address }) => uniswapPoolNow(chain.rpc, address),
     positions: async wallet => {
       const scan = await uniswapPositions(chain.rpc, UNISWAP_POSITION_DEPLOYMENTS[network], wallet.address, chain.clock(), PINNED[network].assets, unvalued, false, { network: name, catalog });
       return [{ protocol: 'Uniswap V3', network: name, chain: caip, provenance: 'MOCKED', ...scan }];
@@ -208,7 +215,7 @@ export async function orcaWorld(seed: OrcaSeed = {}): Promise<PoolWorld & { read
   const service = createOrcaLiquidityService({ rpc: env.rpc, journalDir: await directory('orca'), profile: ORCA, provenance: 'MOCKED', executionEnabled: true, now: () => clock });
   const account = associatedTokenAddress(wallet.owner, USDC.mint, ORCA.programs.token, ORCA.programs.associatedToken);
   const balances = () => [env.state.lamports.get(wallet.owner) ?? 0n, env.state.tokens.get(account)?.amount ?? 0n] as const;
-  const seams: GuardianPrepareSeams = { engine: engineWith(() => runs), prepareCatalogs: async () => true, feeCollected: false, pool: () => orcaPoolNow(env.rpc), rangeOpen: range => orcaRangeOpen(env.rpc, range),
+  const seams: GuardianPrepareSeams = { ...NOTHING_ELSE, engine: engineWith(() => runs), prepareCatalogs: async () => true, feeCollected: false, pool: () => orcaPoolNow(env.rpc), rangeOpen: range => orcaRangeOpen(env.rpc, range),
     positions: async ({ address }) => [{ protocol: 'Orca Whirlpools', network: 'Solana', chain: ORCA.chain, provenance: 'MOCKED', ...await orcaPositions(env.rpc, address, now(), unvalued) }],
     balances: async who => portfolioOf(who, { solana: [{ symbol: 'SOL', address: null, decimals: 9, units: balances()[0] }, { symbol: 'USDC', address: USDC.mint, decimals: 6, units: balances()[1] }] }) };
   return { owner, now, target: { network: 'solana', protocol: 'Orca Whirlpools', positionId: `${ORCA.chain}:Orca Whirlpools:${mint}`, asset: null }, seams, runs, balances, env, mint,
@@ -234,6 +241,56 @@ export async function orcaWorld(seed: OrcaSeed = {}): Promise<PoolWorld & { read
       const sent = keep(await service.load(id));
       return until === 'SENT' ? sent : keep(await service.observe(id));
     } };
+}
+
+// ── Swaps ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/** The same swap as its flow keeps it at each moment. ASKED: the wallet has the request and gave no answer. */
+export type SwapStages = Readonly<Record<'SIMULATED' | 'ASKED' | 'SENT' | 'DONE', StoredRun>>;
+const stored = (flow: FlowName, owner: string, record: unknown): StoredRun => {
+  const { run } = FLOWS[flow].projector('run.jsonl', new TextEncoder().encode(`${JSON.stringify(record)}\n`))!;
+  return { flow, runId: run.runId, owner, record: structuredClone(record), status: run.status };
+};
+/** One swap of the Uniswap wallet on Base by the real swap service, on a MOCKED chain of its own, that lands in block `at`. */
+export async function baseSwap(sells: 'WETH' | 'USDC' | 'cbBTC', at: number, now: Date): Promise<SwapStages> {
+  const catalog = CATALOGS.base, [from, to] = [sells, sells === 'USDC' ? 'WETH' : 'USDC'].map(symbol => catalogAsset(catalog, { symbol })!) as [CanonicalAsset, CanonicalAsset];
+  let clock = now.getTime();
+  const chain = createRobinhoodMockChain(catalog, { now: () => clock, network: 'base' }), amount = 10n ** BigInt(from.decimals) / 100n;
+  chain.addPool(from.address!, to.address!, { fee: 500, liquidity: 10n ** 24n, rate: { [from.address!]: 10n ** BigInt(18 + to.decimals - from.decimals + (sells === 'USDC' ? -3 : 3)), [to.address!]: 10n ** BigInt(18 + from.decimals - to.decimals) } });
+  chain.fund(from.address!, UNI_OWNER, amount * 10n);
+  chain.fundNative(UNI_OWNER, 10n ** 18n);
+  chain.state.head = at - 2;
+  const service = createPublicTestnetService({ rpc: never, rpcs: { [from.chain]: chain.rpc }, journalDir: await directory('swap'), idPrefix: 'bas', now: () => new Date(clock), catalog: mockCatalogRuntime(catalog) });
+  const ref = (token: CanonicalAsset) => ({ chain: token.chain, address: token.address!, decimals: token.decimals, officialId: null });
+  const { quote: { executionId: id } } = await service.prepare({ schemaVersion: '1.0.0', workflowId: 'workflow-local', revision: 1, resourceEdges: [],
+    // Base's own pair is authored by its symbols, as the chat and the Canvas do.
+    nodes: [sells === 'cbBTC' ? createCatalogSwapNode('node-002', { chain: from.chain, input: ref(from), output: ref(to), amount: amount.toString(), slippageBps: 50 })
+      : createSwapNode('node-002', sells === 'USDC' ? 'USDC_TO_WETH' : 'WETH_TO_USDC', '0.01', '50', cryptoReviewContext('Base'))] }, UNI_OWNER);
+  const seen = () => stored('base-swap', UNI_OWNER, service.load(id)), send = async () => { const { attempt, tx } = await service.begin(id, UNI_OWNER); return () => service.report(id, attempt.attemptId, { kind: 'HASH', txHash: chain.apply(tx) }); };
+  const SIMULATED = seen();
+  service.review(id, service.load(id).quote.manifestHash);
+  (await send())();
+  await service.observe(id);
+  clock += 5_000;
+  service.review(id, (await service.refresh(id)).quote.manifestHash);
+  const answer = await send(), ASKED = seen();
+  answer();
+  const SENT = seen();
+  await service.observe(id);
+  return { SIMULATED, ASKED, SENT, DONE: seen() };
+}
+/** One swap by the real Jupiter service, on a MOCKED chain and with a key of its own, that lands in slot `at`; its record then names `owner`. */
+export async function jupiterSwap(sells: 'SOL' | 'USDC', at: number, now: Date, owner: string): Promise<SwapStages> {
+  const env = createMockedSolanaJupiter(), wallet = createMockedSolanaWallet(), service = createJupiterService({ rpc: env.rpc, http: env.http, journalDir: await directory('jupiter'), provenance: 'MOCKED', executionEnabled: true, now: () => now.getTime() });
+  env.fund(wallet.owner, 3_000_000_000n, { USDC: 100_000_000n });
+  env.state.slot = at - 1;
+  const workflow: SemanticWorkflow = { schemaVersion: '1.0.0', workflowId: 'workflow-local', revision: 1, resourceEdges: [], nodes: [createSolanaSwapNode('node-002', { network: 'Solana', from: sells, to: sells === 'SOL' ? 'USDC' : 'SOL', amount: sells === 'SOL' ? '0.1' : '10', slippage: '50' })] };
+  const { id, review } = await service.simulate(workflow, wallet.owner), seen = async () => { const record = structuredClone(await service.load(id)); record.review.owner = owner; return stored('jupiter-swap', owner, record); }, SIMULATED = await seen();
+  await service.review(id, review.commitment, workflow);
+  const { unsignedTransaction } = await service.begin(id, wallet.owner, workflow), ASKED = await seen();
+  await service.submit(id, wallet.sign(unsignedTransaction));
+  const SENT = await seen();
+  await service.observe(id);
+  return { SIMULATED, ASKED, SENT, DONE: await seen() };
 }
 
 // ── Lending ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

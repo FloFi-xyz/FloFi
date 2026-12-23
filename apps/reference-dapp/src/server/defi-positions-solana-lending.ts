@@ -62,20 +62,27 @@ function ratesOf(protocol: SolanaLendingProtocol, read: SolanaLendingMarketsRead
 const amount = (input: Omit<LendingPositionAmount, 'rewardsAprBps' | 'withdrawableUnits' | 'repayAllUnits'> & Partial<LendingPositionAmount>): LendingPositionAmount =>
   ({ rewardsAprBps: null, withdrawableUnits: null, repayAllUnits: null, ...input });
 
-function kaminoView(found: SolanaLendingDiscoveredPosition, view: KaminoObligationView, owner: string, rates: SolanaLendingPositionRates): LendingPositionView {
+function kaminoView(found: SolanaLendingDiscoveredPosition, view: KaminoObligationView, owner: string, rates: SolanaLendingPositionRates, now: Date): LendingPositionView {
   const marketOf = (reserve: string) => KAMINO_LEND_MAINNET.markets.find(m => m.address === reserve) ?? null;
   const noDebt = view.borrows.length === 0;
-  /** Whether a reserve says that its own price is too old. One FloFi does not register, or whose market was not read, says nothing. */
-  const old = (reserve: string) => { const market = marketOf(reserve), notes = market ? rates.byMarket.get(market.id)?.notes : undefined; return Array.isArray(notes) && notes.includes(OLD_PRICE); };
-  const oldDeposits = view.deposits.some(d => old(d.reserve)), oldDebts = view.borrows.some(b => old(b.reserve));
+  /**
+   * Whether a reserve no longer lets its own price be used. Each obligation is read with its reserves, the ones FloFi does not register too, and says it itself: it does not rest on
+   * the markets read, which has the registered ones only and can fail alone. Without that, only a market that was read can vouch for its price; an age nobody knows is not a current one.
+   */
+  const old = ({ reserve, priceValidUntil }: KaminoObligationView['borrows'][number]) => {
+    if (priceValidUntil !== undefined) return Math.floor(now.getTime() / 1_000) > priceValidUntil;
+    const market = marketOf(reserve), notes = market ? rates.byMarket.get(market.id)?.notes : undefined;
+    return !Array.isArray(notes) || notes.includes(OLD_PRICE);
+  };
+  const oldDeposits = view.deposits.some(old), oldDebts = view.borrows.some(old);
   const supplied = view.deposits.map(d => {
     const market = marketOf(d.reserve), rate = market ? rates.byMarket.get(market.id) : undefined, held = units(d.amount);
-    return amount({ marketId: market?.id ?? null, symbol: d.symbol ?? shortMint(d.mint), mint: d.mint, decimals: d.decimals, units: held, valueUsd: old(d.reserve) ? null : usd(d.valueUsd),
+    return amount({ marketId: market?.id ?? null, symbol: d.symbol ?? shortMint(d.mint), mint: d.mint, decimals: d.decimals, units: held, valueUsd: old(d) ? null : usd(d.valueUsd),
       aprBps: rate ? rateBps(rate.supplyAprBps) : null, withdrawableUnits: noDebt && rate ? minUnits(held, units(rate.availableLiquidity)) : null });
   });
   const borrowed = view.borrows.map(b => {
     const market = marketOf(b.reserve), rate = market ? rates.byMarket.get(market.id) : undefined, owed = units(b.amount);
-    return amount({ marketId: market?.id ?? null, symbol: b.symbol ?? shortMint(b.mint), mint: b.mint, decimals: b.decimals, units: owed, valueUsd: old(b.reserve) ? null : usd(b.valueUsd),
+    return amount({ marketId: market?.id ?? null, symbol: b.symbol ?? shortMint(b.mint), mint: b.mint, decimals: b.decimals, units: owed, valueUsd: old(b) ? null : usd(b.valueUsd),
       aprBps: rate ? rateBps(rate.borrowAprBps) : null, repayAllUnits: market ? repayAll('kamino-lend', owed) : null });
   });
   const limit = oldDeposits ? null : usd(view.borrowLimitUsd), adjusted = oldDebts ? null : usd(view.adjustedDebtValueUsd);
@@ -138,10 +145,10 @@ function earnView(found: SolanaLendingDiscoveredPosition, view: JupiterEarnPosit
     manageable: found.manageable && readOnly === null, readOnly, slot: view.slot, ratesObservedAt: rates.observedAt, ratesSlot: rates.slot };
 }
 /** One discovered position as the Dashboard's view (null when its shape is not one FloFi knows: it is then reported, never guessed). */
-export function solanaLendingPositionView(found: SolanaLendingDiscoveredPosition, owner: string, rates: SolanaLendingPositionRates): LendingPositionView | null {
+export function solanaLendingPositionView(found: SolanaLendingDiscoveredPosition, owner: string, rates: SolanaLendingPositionRates, now: Date = new Date()): LendingPositionView | null {
   try {
     const view = found.view;
-    if (found.protocol === 'kamino-lend' && view.model === 'KAMINO_OBLIGATION') return kaminoView(found, view, owner, rates);
+    if (found.protocol === 'kamino-lend' && view.model === 'KAMINO_OBLIGATION') return kaminoView(found, view, owner, rates, now);
     if (found.protocol === 'jupiter-lend' && view.model === 'JUPITER_VAULT') return vaultView(found, view, owner, rates);
     if (found.protocol === 'jupiter-lend' && view.model === 'JUPITER_EARN') return earnView(found, view, owner, rates);
   } catch { /* malformed: reported below */ }
@@ -195,7 +202,7 @@ export function solanaLendingPositionScan(protocol: SolanaLendingProtocol, owner
   if (failed && !found.length) return { ...empty('UNAVAILABLE', notices), provenance: read === 'MOCKED' ? 'MOCKED' : 'PUBLIC_MAINNET' };
   const rates = ratesOf(protocol, markets), views: LendingPositionView[] = [];
   for (const p of found) {
-    const view = solanaLendingPositionView(p, owner, rates);
+    const view = solanaLendingPositionView(p, owner, rates, options.now);
     if (view) views.push(view); else notices.push({ code: 'SOLANA_LENDING_POSITION_UNREADABLE', position: null });
   }
   if (views.length && rates.unavailable) notices.push({ code: 'SOLANA_LENDING_RATES_UNAVAILABLE', position: null });

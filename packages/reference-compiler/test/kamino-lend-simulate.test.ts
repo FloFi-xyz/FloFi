@@ -361,7 +361,8 @@ describe('Kamino Lend positions and markets', () => {
       const far = chain.seedObligation(owner, { id: 9, deposits: [{ reserve: USDC.reserve, liquidity: USDC_UNIT }] });
       chain.seedObligation(createMockedSolanaWallet().owner, { deposits: [{ reserve: USDC.reserve, liquidity: USDC_UNIT }] });
       const views = await discoverKaminoPositions(chain.rpc, KAMINO_LEND_MAINNET, owner, { skipped });
-      return { views, skipped, a, b, e, far };
+      const until = (reserve: string) => { const { liquidity, config } = chain.reserve(reserve)!; return Number(liquidity.marketPriceLastUpdatedTs + config.tokenInfo.maxAgePriceSeconds); };
+      return { views, skipped, a, b, e, far, until };
     };
     const served = await run('SERVED'), denied = await run('DENIED');
     expect(new Set(served.views.map(v => v.obligation))).toEqual(new Set([served.a, served.b, served.e, served.far]));
@@ -370,7 +371,8 @@ describe('Kamino Lend positions and markets', () => {
     expect(new Set(denied.views.map(v => v.obligation))).toEqual(new Set([denied.a, denied.b, denied.e]));
     expect(denied.skipped).toEqual([{ obligation: '*', reason: 'DISCOVERY_VANILLA_IDS_ONLY' }]);
     const a = served.views.find(v => v.obligation === served.a)!;
-    expect(a).toMatchObject({ source: 'CHAIN_RECOMPUTED', deposits: [{ reserve: SOL.reserve }], borrows: [{ reserve: USDC.reserve, amount: '50000000' }] });
+    expect(a).toMatchObject({ source: 'CHAIN_RECOMPUTED', deposits: [{ reserve: SOL.reserve, priceValidUntil: served.until(SOL.reserve) }],
+      borrows: [{ reserve: USDC.reserve, amount: '50000000', priceValidUntil: served.until(USDC.reserve) }] });
     expect(served.views.filter(v => kaminoObligationManageable(v)).map(v => v.obligation).sort()).toEqual([served.a, served.b, served.far].sort());
     // Elevation group 1 of the Main Market (85% / 92%, real fixture bytes) applies to the eMode obligation's deposits; it is display only.
     expect(served.views.find(v => v.obligation === served.e)).toMatchObject({ elevationGroup: 1, maxLtvBps: 8499, liquidationLtvBps: 9199, deposits: [{ reserve: USDC.reserve }] });

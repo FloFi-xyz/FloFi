@@ -96,11 +96,12 @@ function History({ entry }: { entry: GuardianEntry }) {
 const ASKS = { DELETE: 'Delete this Guardian?', PAUSE: 'Pause this Guardian?', RESUME: 'Resume this Guardian?' } as const;
 function Row({ entry, guardians, opener, now, open, editing, asks: linked = null, onOpen, onEdit, onDeleted, form }: { entry: GuardianEntry; guardians: Guardians; opener: GuardianOpener; now: number; open: boolean; editing: boolean; /** A change a link asks its owner to confirm here. */ asks?: Exclude<GuardianChange, 'EDIT'> | null; onOpen(open: boolean): void; onEdit(open: boolean): void; onDeleted(): void; form: ReactNode }) {
   const { t: tr, language } = useLocale(), id = useId(), [asking, setAsking] = useState<Exclude<GuardianChange, 'EDIT'> | null>(null), [failure, setFailure] = useState<readonly string[]>([]);
-  const prepare = useGuardianPrepare(opener), items = preparations(entry), edit = useRef<HTMLButtonElement>(null), ask = useRef<HTMLButtonElement>(null), confirm = useRef<HTMLButtonElement>(null);
+  const prepare = useGuardianPrepare(opener), items = preparations(entry), edit = useRef<HTMLButtonElement>(null), ask = useRef<HTMLButtonElement>(null), confirm = useRef<HTMLButtonElement>(null), cancel = useRef<HTMLButtonElement>(null), byLink = useRef(false);
   // Changed only from what this visit read, one change at a time.
   const held = guardians.busy || !guardians.read, partial = partialText(entry, language), asks = attentionText(entry, language), wallets = entry.rules.map(rule => shortAddress(rule.owner.address));
-  useEffect(() => { if (asking) confirm.current?.focus(); }, [asking]);
-  useEffect(() => { if (linked && guardianRefs(entry, linked).length > 0) setAsking(linked); }, [linked]);
+  // The answer to a question its owner asked. One that a link asks starts on Cancel: a key pressed as the page opens must not delete or silence anything.
+  useEffect(() => { const at = byLink.current ? cancel.current : confirm.current; if (asking) (byLink.current && at?.disabled ? at.closest('li') : at)?.focus(); }, [asking]);
+  useEffect(() => { if (linked && guardianRefs(entry, linked).length > 0) { byLink.current = true; setAsking(linked); } }, [linked]);
   const change = async (kind: Exclude<GuardianChange, 'EDIT'>) => {
     setFailure([]);
     const result = await guardians.change(() => changeGuardian(guardianRefs(entry, kind), kind)), problems = result.ok ? changeProblems(result.value, language) : [];
@@ -127,10 +128,10 @@ function Row({ entry, guardians, opener, now, open, editing, asks: linked = null
       {guardianRefs(entry, 'EDIT').length > 0 && <button ref={edit} type="button" className={page.outline} disabled={held} aria-expanded={editing} onClick={() => onEdit(!editing)}>{tr('Edit')}</button>}
       {guardianRefs(entry, 'PAUSE').length > 0 && <button type="button" className={page.outline} disabled={held} onClick={() => void change('PAUSE')}>{tr('Pause')}</button>}
       {guardianRefs(entry, 'RESUME').length > 0 && <button type="button" className={page.outline} disabled={held} onClick={() => void change('RESUME')}>{tr('Resume')}</button>}
-      {!asking ? <button ref={ask} type="button" className={page.outline} disabled={held} onClick={() => setAsking('DELETE')}>{tr('Delete')}</button>
+      {!asking ? <button ref={ask} type="button" className={page.outline} disabled={held} onClick={() => { byLink.current = false; setAsking('DELETE'); }}>{tr('Delete')}</button>
         : <span className={styles.confirm} role="group" aria-label={tr(ASKS[asking])}><span>{tr(ASKS[asking])}</span>
           <button ref={confirm} type="button" className={asking === 'DELETE' ? styles.danger : page.primary} disabled={held} onClick={() => void change(asking)}>{tr(asking === 'DELETE' ? 'Delete' : asking === 'PAUSE' ? 'Pause' : 'Resume')}</button>
-          <button type="button" className={page.outline} disabled={held} onClick={() => { setAsking(null); requestAnimationFrame(() => ask.current?.focus()); }}>{tr('Cancel')}</button></span>}
+          <button ref={cancel} type="button" className={page.outline} disabled={held} onClick={() => { setAsking(null); requestAnimationFrame(() => ask.current?.focus()); }}>{tr('Cancel')}</button></span>}
     </div>
     {failure.length > 0 && <div role="alert" className={styles.failure}>{failure.map(text => <p key={text}>{text}</p>)}</div>}
     <PreparedPanel prepare={prepare} opener={opener}/>

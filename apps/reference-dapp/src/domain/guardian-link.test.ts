@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { guardianPreset, targetKey, targetMark, type GuardianExpression, type GuardianRecipe } from '../automations/guardian';
 import { ruleId } from '../test-utils/guardian-fixture';
-import { convertInto, guardianLinkPath, guardianLinkScope, guardianPagePath, GUARDIANS_PAGE, isGuardianLink, placeOfMark, readGuardianLink, withLinkEdit, type GuardianLink, type GuardianLinkDraft } from './guardian-link';
+import { convertInto, guardianChanges, guardianLinkPath, guardianLinkScope, guardianPagePath, GUARDIANS_PAGE, isGuardianLink, placeOfMark, readGuardianLink, withLinkEdit, type GuardianLink, type GuardianLinkDraft } from './guardian-link';
 import type { GuardianSettings } from './guardian-view';
 import { DEFAULT_SLIPPAGE_BPS } from './slippage-policy';
 
@@ -90,5 +90,22 @@ describe('what a link names', () => {
     const path = guardianLinkPath({ kind: 'CHANGE', ruleId: ruleId('b'), op: 'PAUSE' })!;
     expect([path, guardianPagePath(ruleId('b'))].map(isGuardianLink)).toEqual([true, true]);
     for (const other of [`${path}A`, `https://evil.example${path}`, `${GUARDIANS_PAGE}?next=x#guardian=`, guardianPagePath('occ_x'), `${guardianPagePath(ruleId('b'))}&x=1`, GUARDIANS_PAGE]) expect(isGuardianLink(other), other).toBe(false);
+  });
+});
+
+describe('what an edit changes, in words', () => {
+  const saved: GuardianSettings = { name: 'Mine', type: 'LENDING', mode: 'NOTIFY', scope: { kind: 'WALLET', networks: [], protocols: [], assets: [] }, expression: health, cooldownMinutes: 360, recovery: true, recipe: null, timezone: 'UTC', telegram: true };
+  const lines = (was: GuardianSettings, now: Partial<GuardianSettings>, language: 'EN' | 'PT' = 'EN') => guardianChanges(was, { ...was, ...now }, language).map(({ label, was: before, now: after }) => `${label}: ${before} → ${after}`);
+  it('names each setting that is another one, and no other', () => {
+    expect(lines(saved, {})).toEqual([]);
+    expect(lines(saved, { expression: { ...health, checkEveryMinutes: 60 }, cooldownMinutes: 0, recovery: false, mode: 'MONITOR' })).toEqual(['Check every: 15 minutes → 1 hour', 'What it does: Notify me → Only record', 'Notify again after: 6 hours → At once', 'Tell me when it is over: yes → no']);
+    expect(lines(saved, { mode: 'MONITOR', recovery: false }, 'PT')).toEqual(['O que ele faz: Avisar → Só registrar', 'Avisar quando passar: sim → não']);
+  });
+  it('says all of what it prepares, its limits included', () => {
+    const prepares = (recipe: GuardianRecipe): Partial<GuardianSettings> => ({ mode: 'PREPARE', recipe }), base = { ...saved, ...prepares({ kind: 'REPAY', target: { metric: 'HEALTH_FACTOR', value: '1.8' } }) };
+    expect(lines(base, prepares({ kind: 'REPAY', target: { metric: 'LTV', value: '40.5' } }))).toEqual(['Workflow: Repay the loan (Until: health factor 1.8) → Repay the loan (Until: loan-to-value 40.5%)']);
+    expect(lines({ ...saved, ...prepares(rebalance(50)) }, prepares({ kind: 'REBALANCE', range: { kind: 'PERCENT', percent: '5' }, slippageBps: 100 }))).toEqual(['Workflow: Rebalance the position (New range: Same width as now, Max price difference: 0.5%) → Rebalance the position (New range: ±5%, Max price difference: 1%)']);
+    expect(lines({ ...saved, ...prepares({ kind: 'CONVERT', to: convertInto('USDC', ['base']), slippageBps: 50 }) }, prepares({ kind: 'CONVERT', to: convertInto('USDC', ['base', 'solana']), slippageBps: 50 }))).toEqual(['Workflow: Convert the coin (Into: USDC (Base), Max price difference: 0.5%) → Convert the coin (Into: USDC (Base, Solana), Max price difference: 0.5%)']);
+    expect(lines({ ...saved, ...prepares({ kind: 'SUPPLY', keep: '0' }) }, prepares({ kind: 'SUPPLY', keep: '12.5' }), 'PT')).toEqual(['Fluxo: Depositar o saldo (Manter na carteira: 0) → Depositar o saldo (Manter na carteira: 12,5)']);
   });
 });

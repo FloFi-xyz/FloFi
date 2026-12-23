@@ -24,7 +24,7 @@ import { automationWorkerParts, type AutomationWorkerParts } from './worker.ts';
 const doubles = vi.hoisted(() => ({ portfolio: vi.fn(), prepare: vi.fn() }));
 vi.mock('../server/portfolio-service.ts', () => ({ readPortfolioSnapshot: doubles.portfolio }));
 vi.mock('../server/yield-service.ts', () => ({ yieldService: () => ({ byId: vi.fn(), markets: vi.fn(), history: vi.fn() }) }));
-vi.mock('../server/guardian-prepare.ts', () => ({ prepareGuardianWorkflow: doubles.prepare }));
+vi.mock('../server/guardian-prepare.ts', () => ({ prepareGuardianWorkflow: doubles.prepare, runHistory: () => ({}) }));
 
 const ACCOUNT = `acct_${'1'.repeat(32)}`, TOKEN = 'guardian-api-token-'.padEnd(48, 'x'), API_ENV = { FLOFI_AUTOMATIONS: 'enabled', FLOFI_AUTOMATION_SECRET: 'guardian-automation-secret-'.padEnd(64, 's'), FLOFI_PUBLIC_ORIGIN: 'http://127.0.0.1:3999', GRYLOO_PUBLIC_TESTNET: 'record' };
 let t: TestDatabase, server: ReturnType<typeof createHttpServer>, base = '', clock = new Date('2026-10-08T10:00:00Z');

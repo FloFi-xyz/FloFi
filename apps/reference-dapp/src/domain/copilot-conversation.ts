@@ -87,7 +87,7 @@ import { amountReading, applyBatchEdit, bareAddress, BATCH_CHAT_COPY, batchChang
   resolveBatchRecipient, writtenRecipient, type BatchAnswers, type BatchAsk, type BatchEdit, type BatchRefusal, type NamedPayment } from './batch-payment-chat';
 import { authoringAssetSymbol, resolveNetworkAsset } from './asset-catalogs';
 import { lendingProfileOfReserve } from './supply-authoring';
-import { contextCard, contextKey, operationalState, type CopilotContextCard } from './intelligence/operational-state';
+import { contextCard, contextKey, operationalState, privateSteps, withoutFigures, type CopilotContextCard } from './intelligence/operational-state';
 import { groundedProse } from './intelligence/grounding';
 import { liquidityPositionChoiceValid, liquidityPositionKey, type LiquidityPositionChoice, type LiquidityPositionOperation, type LiquidityPositionView } from './liquidity-positions';
 import { assetNamed, closeNamed, describePosition, halfNamed, liquidityRemovalNamed, ordinalNamed, pairMatches, pairName, positionDetails, positionKey, positionLine,
@@ -338,6 +338,8 @@ export type CopilotEnvironment = {
    * the same message again with `guardianFacts`. Neither ever enters a model's request. Absent: this surface has no Guardians of its own, and a message about them keeps its routing.
    */
   readonly guardianReads?: boolean; readonly guardianFacts?: GuardianFacts;
+  /** Of a workflow FloFi prepared (`isPreparedWorkflow`), the steps whose amount is the person's own (`ownAmounts`): a model may read it. Absent: none is known to be. */
+  readonly ownAmounts?: ReadonlySet<string>;
   /** The signed-in account as the page knows it, by its opaque scope only (null: a guest): with the wallets, whose a portfolio report was. */
   readonly accountKey?: string | null;
   /** Tests only: the time pool reads are judged fresh against (default: now). */
@@ -2989,7 +2991,7 @@ function agentFeedbackFor(value: CopilotReply, intent: unknown, env: CopilotEnvi
   if (!text || text.length > COPILOT_AGENT_LIMITS.maxFeedbackLength || options.length > COPILOT_AGENT_LIMITS.maxFeedbackOptions
     || options.some(option => option.length > COPILOT_LIMITS.maxOptionLength)) return null;
   const all = [text, ...options].join('\n'), recipients = [...env.recipients ?? [], ...masks];
-  if (redact(all, all.length) !== all || (recipients.length > 0 && maskSavedRecipients(all, recipients) !== all)) return null;
+  if (redact(all, all.length) !== all || (recipients.length > 0 && maskSavedRecipients(all, recipients) !== all) || withoutFigures(all, privateSteps(env)) !== all) return null;
   return { intent, outcome: value.kind, text, options: [...options] };
 }
 /**
@@ -4835,7 +4837,7 @@ function propose(state: CopilotConversation, env: CopilotEnvironment, command: C
     JSON.stringify(lendingDetails(preview.workflow)) === JSON.stringify(lendingDetails(env.workflow))));
   if (unchanged) return refused(state, m, m.refusal.NO_CHANGE(label));
   return terminal(recordProposal(state, env, command, sentence, learned), reply('PROPOSAL', text, { notes: [...new Set(notes)], command, sentence }),
-    COPILOT_TRANSCRIPT.proposed + sentence);
+    COPILOT_TRANSCRIPT.proposed + withoutFigures(sentence, privateSteps(env)));
 }
 
 /** Replace the provisional single-step proposal before publishing it. Keep only the selected steps in conversational memory. */

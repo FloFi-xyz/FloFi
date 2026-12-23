@@ -522,7 +522,7 @@ describe('BUILD-FLOFI-POSITION-GUARDIAN-001: a Guardian in the shared words', ()
     expect([watchesWallet(guarding()), watchesWallet(guarding({}, null)), watchesWallet(rule()), watchesWallet({ expression: expression(price('eth', 'ETH', 'LT', '3000')) }), watchesWallet({ expression: expression(balance('usdc', 'GT', '1000')) })]).toEqual([true, true, false, false, true]);
   });
   it('every outcome and refusal has plain words in both languages', () => {
-    for (const outcome of [...OUTCOMES, 'CONDITION_CLEARED', 'GUARDIAN_PREPARED']) expect([outcome, OUTCOME_LABEL[outcome] !== undefined && Object.hasOwn(portuguese, OUTCOME_LABEL[outcome]!)]).toEqual([outcome, true]);
+    for (const outcome of [...OUTCOMES, 'CONDITION_CLEARED', 'GUARDIAN_PREPARED', 'POSITION_LIQUIDATED']) expect([outcome, OUTCOME_LABEL[outcome] !== undefined && Object.hasOwn(portuguese, OUTCOME_LABEL[outcome]!)]).toEqual([outcome, true]);
     for (const code of ['GUARDIAN_INVALID', 'GUARDIAN_VERSION_UNSUPPORTED', 'GUARDIAN_SCOPE_INVALID', 'GUARDIAN_CONDITION_INVALID', 'GUARDIAN_RECIPE_INVALID', 'GUARDIAN_NOT_FOUND', 'GUARDIAN_EDIT_REQUIRED', 'GUARDIAN_TYPE_FIXED', 'GUARDIAN_WALLET_REVOKED', 'GUARDIAN_RECIPE_UNSUPPORTED', 'GUARDIAN_HAS_NO_RECIPE',
       'GUARDIAN_TARGET_REQUIRED', 'GUARDIAN_TARGET_NOT_FOUND', 'GUARDIAN_PREPARE_UNAVAILABLE', 'POSITION_NOT_FOUND', 'POSITION_RISK_NOT_STATED', 'POSITION_LIQUIDATED', 'POSITIONS_UNAVAILABLE', 'NO_OTHER_MARKET', 'NO_LENDING_MARKET', 'CONDITION_NO_LONGER_MET', 'CONDITION_UNKNOWN']) {
       const text = ERROR_TEXT[code];

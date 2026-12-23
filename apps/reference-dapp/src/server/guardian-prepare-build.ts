@@ -7,15 +7,16 @@
  *   allowed    step by step, by the flows this deployment has switched on for an owner's wallet
  * so a workflow that could only run in part is never shown as a whole one. It reads no chain, and stores, approves, signs and sends nothing.
  */
+import { SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
 import { lintWorkflow } from '@defi-workflow-engine/reference-linter';
 import { readConcentratedLiquidity } from '@defi-workflow-engine/workflow-contracts';
-import type { GuardianRecipe } from '../automations/guardian.ts';
+import type { GuardianRecipe, MarketChoice } from '../automations/guardian.ts';
 import type { PreparedWorkflowView } from '../automations/views.ts';
 import { commandIsValid, type Command } from '../domain/commands.ts';
 import type { PositionWallet } from '../domain/defi-positions.ts';
 import { editorReducer, initialEditor } from '../domain/editor.ts';
 import { amountsWords, amountWords, preparedFigure, type BothLanguages, type GuardianLimitCode, type PreparedFigure } from '../domain/guardian-prepare-text.ts';
-import { draftStrategy, type Draft, type DraftStep, type DraftToken } from '../domain/guardian-workflow.ts';
+import { draftStrategy, type Draft, type DraftStep, type DraftToken, type LendingPlace } from '../domain/guardian-workflow.ts';
 import { networkIdentity } from '../domain/network-registry.ts';
 import { workflowSequence } from '../domain/workflow-sequence.ts';
 import { composeWorkflowBound, dappReviewContext, reviewContextOf, type Composition, type WorkflowComposition } from '../engine/strategy-engine.ts';
@@ -28,6 +29,7 @@ import { refuse, type PrepareReads } from './guardian-prepare-reads.ts';
 export type GuardianPrepareTarget = { readonly network: string; readonly protocol: string | null; readonly positionId: string | null; readonly asset: string | null };
 /** One preparation: the verified wallet, what was asked, and the reads made for it. `chain`: the target's CAIP-2 chain. */
 export type Preparation = { readonly owner: PositionWallet; readonly recipe: GuardianRecipe; readonly target: GuardianPrepareTarget; readonly market: string | null;
+  /** The markets each comparison of the owner's condition counts. */ readonly markets: readonly MarketChoice[];
   readonly now: Date; readonly chain: string; readonly reads: PrepareReads };
 export const recipeOf = <K extends GuardianRecipe['kind']>({ recipe }: Preparation, ...kinds: readonly K[]): Extract<GuardianRecipe, { readonly kind: K }> =>
   (kinds as readonly string[]).includes(recipe.kind) ? recipe as Extract<GuardianRecipe, { readonly kind: K }> : refuse('GUARDIAN_PREPARE_TARGET_INVALID');
@@ -109,9 +111,16 @@ export async function built(context: Preparation, draft: Draft, said: Said): Pro
 /** What a wallet needs of a token, what it has and what is missing. */
 export const shortOf = (token: DraftToken, needed: bigint, held: bigint): readonly PreparedFigure[] =>
   ([['NEEDED', needed], ['HELD', held], ['MISSING', needed - held]] as const).map(([label, units]) => preparedFigure(label, amountWords(units, token), 'EXACT'));
-/** FloFi's own fee, as its ledger computes it, while this deployment collects it: on the capital that enters the workflow, once. */
-export function feeOf({ reads }: Preparation, composed: WorkflowComposition, draft: Draft): readonly PreparedFigure[] {
-  if (reads.feeBps === 0n) return [];
+/** The networks whose swap carries FloFi's fee: Jupiter's, and the router FloFi verified for it (`public-testnet-service.ts`; Robinhood Chain's is not). */
+const FEE_IN_SWAP: ReadonlySet<string> = new Set(['eip155:1', 'eip155:8453', 'eip155:42161', SOLANA_MAINNET_CHAIN]);
+/** FloFi's fee, in basis points, where what runs the step takes it, and 0 where it does not: nothing is added for a fee that nobody takes. */
+export const swapFeeBps = ({ reads, chain }: Preparation): bigint => FEE_IN_SWAP.has(chain) ? reads.feeBps : 0n;
+/** A deposit into Aave can carry it. The flow of a Solana lending market has none. */
+export const supplyFeeBps = ({ reads }: Preparation, protocol: LendingPlace['protocol']): bigint => protocol === 'aave-v3' ? reads.feeBps : 0n;
+/** FloFi's own fee, as its ledger computes it, where it is collected: on the capital that enters the workflow, once. A workflow with a bridge carries none, since what it sends can still come back. */
+export function feeOf(context: Preparation, composed: WorkflowComposition, draft: Draft): readonly PreparedFigure[] {
+  const taken = draft.steps.map(({ strategy: { action, protocol } }) => action === 'swap' ? swapFeeBps(context) : action === 'supply' && protocol === undefined ? supplyFeeBps(context, 'aave-v3') : 0n);
+  if (draft.steps.some(step => step.strategy.action === 'bridge') || taken.every(bps => bps === 0n)) return [];
   const tokens = draft.steps.flatMap(step => step.moves.map(move => move.token)), lines = workflowFeeBasis(composed).lines.flatMap(line => {
     const token = tokens.find(item => item.chain === line.chainId && item.address === line.address);
     return token ? [{ units: BigInt(line.fee), token }] : [];

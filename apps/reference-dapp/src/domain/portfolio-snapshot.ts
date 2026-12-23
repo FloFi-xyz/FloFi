@@ -62,6 +62,7 @@ export type SnapshotRow = {
   readonly rangeState?: 'IN_RANGE' | 'BELOW_RANGE' | 'ABOVE_RANGE' | null;
   /** LIQUIDITY only: the position's price range and the pool's price, in the direction a person reads them (`rangeState` is in the pool's own ticks). Absent: it was not read. */ readonly range?: PositionRange;
   /** LIQUIDITY only: both tokens the pool holds, uncollected fees included, at the prices of this snapshot. Null: an amount or a price of it was not read. Absent: not asked. */ readonly poolTvlUsd?: string | null;
+  /** LIQUIDITY only: FloFi verified the pool of the position. Anyone can send a position in a pool they made. Absent: it did not. */ readonly poolVerified?: true;
   /** COLLECTABLE_FEE only: `units` is what the protocol last recorded and not what collecting would pay now, which is at least this. */ readonly recorded?: true;
   /** SUPPLIED only: false when this deposit backs no debt (its owner switched it off as collateral, or the product never is one), null when that was not read. Absent: it does. */ readonly collateral?: false | null;
 };
@@ -76,7 +77,8 @@ export type SnapshotProtocolCoverage = { readonly wallet: number; readonly netwo
    * With UNSUPPORTED only: the protocol does run on that network, whose balances were asked for, and this deployment has its reads switched off. Whatever the
    * wallet holds there is in no total, so `complete` is false. Absent on UNSUPPORTED: there is nothing to read (no such market, or a network that is off).
    */ readonly notServed?: boolean;
-  /** With PARTIAL only: every position the scan found is in the rows or in `liquidated`, so one that is in neither is not there. What it could not read is amounts or rates. */ readonly accounted?: true };
+  /** With PARTIAL only: every position the scan found is in the rows or in `liquidated`, so one that is in neither is not there. What it could not read is amounts or rates. */ readonly accounted?: true;
+  /** With PARTIAL only: everything was read but positions in pools FloFi never lists. A listed one that is gone is gone; what the wallet has in the protocol is more than the rows say. */ readonly otherPools?: true };
 export type SnapshotRisk = { readonly wallet: number; readonly network: string; readonly protocol: string; readonly positionId: string | null;
   /** Aave only, as a decimal with 4 places, rounded down ("1.8042"). Never derived for another protocol. */ readonly healthFactor: string | null;
   readonly ltvBps: number | null; readonly liquidationLtvBps: number | null;
@@ -223,7 +225,7 @@ export function buildPortfolioSnapshot(input: SnapshotInput): PortfolioSnapshot 
     risk: input.risk, ...input.liquidated?.length ? { liquidated: input.liquidated } : {}, ...input.parts ? { parts: input.parts } : {},
     coverage: { networks: input.networks,
       protocols: input.protocols.map(protocol => { const { wallet: index, network, protocol: name, status, observedAt } = protocol;
-        return { wallet: index, network, protocol: name, status, observedAt, ...debtUnknown(protocol) ? { debtUnknown: true } : {}, ...notServed(protocol) ? { notServed: true } : {}, ...protocol.accounted ? { accounted: true } : {} }; }),
+        return { wallet: index, network, protocol: name, status, observedAt, ...debtUnknown(protocol) ? { debtUnknown: true } : {}, ...notServed(protocol) ? { notServed: true } : {}, ...protocol.accounted ? { accounted: true } : {}, ...protocol.otherPools ? { otherPools: true } : {} }; }),
       unpricedCount: unpriced.length, suspectedSpamCount: rows.filter(markedRow).length, privateBalances: 'NOT_INCLUDED' },
     mocked: input.mocked,
   };

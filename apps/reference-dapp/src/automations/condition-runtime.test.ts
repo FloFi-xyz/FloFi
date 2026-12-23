@@ -56,6 +56,17 @@ describe('the condition readings of a deployment', () => {
     expect(seen).toEqual({ scan: 'COMPLETE', code: null, targets: [] });
     expect(doubles.portfolio.mock.calls.map(([asked]) => (asked as { parts?: string }).parts ?? 'ALL')).toEqual(['ALL']);
   });
+  it('BUILD-FLOFI-POSITION-GUARDIAN-001: refuses the market budget for a peg of the whole wallet, and a Guardian of loans shares that read', async () => {
+    const scope = { kind: 'WALLET', networks: [], protocols: [], assets: [] } as const, at = now.toISOString(), wallets = [{ namespace: 'eip155', address: OWNER_A.address, verified: true, origin: 'ACCOUNT' }];
+    const of = (type: 'STABLECOIN' | 'LENDING'): Guardian => ({ version: 1, id: `grd_${'a'.repeat(26)}`, account: null, type, mode: 'NOTIFY', scope, recipe: null, ...guardianPreset(type) });
+    doubles.portfolio.mockReset().mockResolvedValue({ ok: true, snapshot: { observedAt: at, wallets, rows: [], risk: [], coverage: { networks: [], protocols: [{ wallet: 0, network: 'base', protocol: 'Aave V3', status: 'COMPLETE', observedAt: at }] }, mocked: false } });
+    const rt = work({}), look = (type: 'STABLECOIN' | 'LENDING') => rt.guardians!.observe({ owner: OWNER_A, guardian: of(type), now });
+    await Promise.all([look('STABLECOIN'), look('LENDING')]);
+    expect(doubles.portfolio).toHaveBeenCalledTimes(1);
+    const [asked] = doubles.portfolio.mock.calls[0]! as [{ parts?: string; admit?: () => Promise<boolean> }];
+    expect(asked).not.toHaveProperty('parts');
+    expect(await asked.admit!()).toBe(false);
+  });
   it('a composer that cannot be loaded or throws is an unread value', async () => {
     doubles.broken = true;
     doubles.portfolio.mockRejectedValue(new Error('https://key@host'));

@@ -27,6 +27,13 @@ export function initialWorkflow(): Workflow {
 }
 /** The same empty draft under a new identity (P06: the chat's next independent workflow). */
 export const emptyWorkflow = (workflowId: string): Workflow => freeze<SemanticWorkflow>({ ...structuredClone(initialWorkflow()) as SemanticWorkflow, workflowId });
+const PREPARED = 'workflow-prepared-';
+/**
+ * BUILD-FLOFI-POSITION-GUARDIAN-001: the empty draft of a workflow FloFi builds from a Guardian or a position. Its amounts are figures of what the person holds, which they never wrote, so no
+ * request to a model says them (`intelligence/operational-state.ts`). Its identity tells which one it is, wherever it is kept and opened again.
+ */
+export const emptyPreparedWorkflow = (): Workflow => emptyWorkflow(`${PREPARED}${crypto.randomUUID()}`);
+export const isPreparedWorkflow = ({ workflowId }: { readonly workflowId: string }): boolean => workflowId.startsWith(PREPARED);
 /** Engineering / unit-test starting graph: one non-executing mock read at `node-001`. Not the product's empty canvas. */
 export function templateWorkflow(): Workflow {
   return freeze<SemanticWorkflow>({

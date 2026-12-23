@@ -79,5 +79,7 @@ export type PositionScan = {
    * is left of them cannot be stated, and each has its notice too. Absent: none.
    */
   readonly liquidated?: readonly string[];
+  /** Pool scans, with PARTIAL only: every certificate the wallet has was found and read, so what is missing is only an amount or a pool. A position that is not in `positions` is not there. */ readonly accounted?: true;
+  /** Pool scans, with PARTIAL only: the same, except that the wallet also has positions in pools this scan never lists. One it did list before and does not now is gone. */ readonly otherPools?: true;
 };
 export const positionsWalletKey = (wallet: PositionWallet) => `${wallet.namespace}:${wallet.address}`;

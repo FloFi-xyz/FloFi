@@ -621,7 +621,11 @@ export async function discoverKaminoPositions(rpc: SolanaRpc, profile: SolanaLen
     if (used.some(key => reserves.get(key) === null)) { skip(f.address, 'RESERVE_UNREADABLE'); return; }
     if (used.some(key => reserves.get(key)!.lendingMarket !== market)) { skip(f.address, 'RESERVE_OUTSIDE_MARKET'); return; }
     if (obligation.elevationGroup !== 0 && !kaminoElevationGroup(lendingMarket, obligation.elevationGroup)) { skip(f.address, 'ELEVATION_GROUP_UNKNOWN'); return; }
-    views.push(kaminoObligationView(f.address, obligation, reserves as Map<string, DecodedKaminoReserve>, read.slot, 'CHAIN_RECOMPUTED', lendingMarket));
+    // The values rest on the price each reserve keeps, whatever its age: how long that reserve lets it be used goes with it, for every reserve and not only the registered ones.
+    const priced = <T extends { readonly reserve: string }>(entry: T) => { const { liquidity, config } = reserves.get(entry.reserve)!;
+      return { ...entry, priceValidUntil: Number(liquidity.marketPriceLastUpdatedTs + config.tokenInfo.maxAgePriceSeconds) }; };
+    const view = kaminoObligationView(f.address, obligation, reserves as Map<string, DecodedKaminoReserve>, read.slot, 'CHAIN_RECOMPUTED', lendingMarket);
+    views.push({ ...view, deposits: view.deposits.map(priced), borrows: view.borrows.map(priced) });
   });
   return views;
 }

@@ -162,12 +162,13 @@ import { CanvasAutomationContext, openRuleInCanvas, useCanvasAutomationControlle
 import { BuildEntry } from './build-entry';
 import { openCanvas, usePrivateMode } from '../appv2/canvas-state';
 import type { GuardianOpener } from '../appv2/guardian-prepare';
+import { openingRefusal } from '../domain/guardian-prepare-text';
 import { beginAnew } from '../appv2/visit-recovery';
 import { BUILD_ENTRY, buildEntryFresh, buildEntryLanding } from '../domain/build-entry';
 import { editorOverview, EMPTY_EDITOR_OVERVIEW, type EditorOverview } from '../domain/editor-overview';
 import { EditorOverviewPanel, focusCanvasStep } from './editor-overview-panel';
 import { EditorStepper } from './editor-stepper';
-import { emptyWorkflow, isPristineDraft, type Workflow } from '../domain/initial-workflow';
+import { emptyPreparedWorkflow, isPristineDraft, type Workflow } from '../domain/initial-workflow';
 import { editorPersistencePath } from '../domain/editor-persistence';
 import { conversationStorage, forgetConversations } from '../domain/conversation-persistence';
 import { editorStageReasons } from '../domain/editor-stages';
@@ -1316,13 +1317,16 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   }
   /**
    * BUILD-FLOFI-POSITION-GUARDIAN-001 (P03): a workflow the server prepared for a Guardian, a position or an alert starts as a NEW workflow with its one command, and Build opens on it. The command
-   * is checked before anything is replaced; nothing is simulated, reviewed or signed here. Refused while this workflow is being executed, and for any wallet but the one it was built for.
+   * is checked before anything is replaced; nothing is simulated, reviewed or signed here. Refused while this workflow is being executed or is not finished (`openingRefusal`), and for any wallet
+   * but the one it was built for. The plan of one that ran to its end is kept beside its record, as the chat does.
    */
   function openPreparedWorkflow({ command, owner: { namespace, address } }: Parameters<GuardianOpener['open']>[0]): string | null {
-    if (editingPaused) return 'POSITION_WORKFLOW_EXECUTING';
+    const refusal = openingRefusal({ executing: editingPaused, standing, steps: composerActions(state.workflow).length > 0 });
+    if (refusal) return refusal;
     const connected = namespace === 'solana' ? solanaSession?.account.address === address : connectedWallet.account?.toLowerCase() === address.toLowerCase();
     if (!connected) return 'WALLET_SESSION_REQUIRED';
-    if (!startChatWorkflow(emptyWorkflow(`workflow-${crypto.randomUUID()}`), command).ok) return 'GUARDIAN_PREPARE_STEP_UNSUPPORTED';
+    if (!startChatWorkflow(emptyPreparedWorkflow(), command).ok) return 'GUARDIAN_PREPARE_STEP_UNSUPPORTED';
+    if (conversationBinding && standing === 'ENDED') void keepWorkflow();
     conversationBinding?.renew();
     leaveWorkflow(); setWorkflowEpoch(epoch => epoch + 1); openCanvas();
     return null;

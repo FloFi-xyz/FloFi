@@ -12,7 +12,7 @@ import { NATIVE_FEE_RESERVE } from '../domain/native-reserve';
 import { lendingPositionKey } from '../domain/solana-lending-positions';
 import { aaveYieldId, solanaLendingYieldId } from '../domain/yield-market';
 import { PLATFORM_FEE_BPS } from '../platform-fee/policy';
-import type { GuardianPrepareResult, GuardianPrepareSeams } from './guardian-prepare';
+import { prepareGuardianWorkflow, type GuardianPrepareResult, type GuardianPrepareSeams } from './guardian-prepare';
 import { aaveWorld, assetOf, chainOf, codeOf, drawnSteps, engineWith, EVM_OWNER, figureOf, portfolioOf, prepare, registerCatalogs, reserveKey, solanaLendingWorld, type Change,
   type EvmAccount, type EvmNetwork, type PoolNetwork, type World } from './guardian-prepare.test-harness';
 
@@ -105,6 +105,29 @@ describe('a loan taken to its owner\'s target', () => {
     expect(figureOf(result, 'FloFi fee')).toMatchObject({ kind: 'EXACT', value: amountWords(fee, assetOf('base', 'WETH')) });
     // A repayment has none.
     expect(figureOf(await prepare(world, health('2'), { seams: { feeCollected: true } }), 'FloFi fee')).toBeNull();
+  });
+  it('adds and shows no fee where the flow that runs the step takes none', async () => {
+    const collected = { seams: { feeCollected: true } }, world = solanaLendingWorld({ vault: { collateral: 20_000_000_000n, debt: 700_000_000n } }), [positionId] = await world.keys('jupiter-lend'), target = { protocol: 'Jupiter Lend', positionId: positionId! };
+    const more = ltv('20', 'ADD_COLLATERAL'), balances = async () => portfolioOf(world.owner, { solana: [{ symbol: 'SOL', address: null, decimals: 9, units: 10n ** 12n }] });
+    const free = await prepare(world, more, { target, seams: { balances } }), charged = await prepare(world, more, { target, seams: { balances, feeCollected: true } });
+    expect(drawnSteps(valueOf(charged).command).steps[0]!.takes).toEqual(drawnSteps(valueOf(free).command).steps[0]!.takes);
+    expect([figureOf(charged, 'FloFi fee'), figureOf(charged, 'Amount')]).toEqual([null, figureOf(free, 'Amount')]);
+    // Nor a workflow with a bridge, nor a swap on Robinhood Chain.
+    const across = aaveWorld({ base: { reserves: { USDC }, positions: { USDC: { wallet: 700_000_000n } } }, 'arbitrum-one': { reserves: { USDC } } }, { network: 'base', protocol: null, positionId: null, asset: reserveKey('base', 'USDC') });
+    expect(figureOf(await prepare(across, { kind: 'SUPPLY', keep: '0' }, { ...collected, market: aaveYieldId('arbitrum-one', assetKeyAddress('arbitrum-one', 'USDC')) }), 'FloFi fee')).toBeNull();
+    for (const [network, fee] of [['robinhood', false], ['base', true]] as const) {
+      const [from, to] = network === 'base' ? ['DAI', 'USDC'] as const : ['USDG', 'WETH'] as const, token = assetOf(network, from), holding = { balances: async () => portfolioOf(EVM_OWNER, { [network]: [{ ...token, units: 10n ** BigInt(token.decimals + 3) }] }), feeCollected: true };
+      const result = await prepare(across, { kind: 'CONVERT', to: { [network]: `${network}:${assetOf(network, to).address}` }, slippageBps: 50 }, { target: { network, asset: `${network}:${token.address}` }, seams: holding });
+      expect([codeOf(result), figureOf(result, 'FloFi fee') !== null], network).toEqual(['OK', fee]);
+    }
+  });
+  it('is worked out from the account as it is now, never from one read before the owner asked', async () => {
+    const world = loanOn('base'), asked: unknown[] = [], { aave, ...seams } = world.seams;
+    vi.stubGlobal('fetch', async (url: string | URL, init: { readonly body: string }) => { asked.push([new URL(url).pathname.split('/').slice(-2).join('/'), (JSON.parse(init.body) as { args: unknown }).args]);
+      return Response.json({ ok: true, value: (await aave!('eip155:8453', EVM_OWNER.address) as { value: unknown }).value }); });
+    const result = await prepareGuardianWorkflow({ owner: world.owner, recipe: health('2'), target: world.target, now: world.now(), env: { API_BASE_URL: 'https://api.flofi.example/', API_AUTH_TOKEN: 'token' } }, seams);
+    vi.unstubAllGlobals();
+    expect([codeOf(result), asked]).toEqual(['OK', [[expect.stringContaining('reserves'), ['eip155:8453', EVM_OWNER.address, true]]]]);
   });
   it('is refused, with its reason, when there is no debt, no need, no way, or no whole account', async () => {
     const asked = async (world: World, recipe: GuardianRecipe = health('2'), change: Change = {}) => codeOf(await prepare(world, recipe, change));
@@ -348,6 +371,35 @@ describe('an idle balance supplied', () => {
     expect(prepared.limits).toContain('GUARDIAN_LIMIT_BRIDGE');
     // By itself it stays on its own network, whatever another one pays.
     expect(drawnSteps(valueOf(await prepare(world, supply())).command).steps.map(step => step.chain)).toEqual(['eip155:8453']);
+  });
+  it('goes to no market the owner\'s condition leaves out: the ones it counts are named when the highest is on another network', async () => {
+    const usdc = (network: EvmNetwork) => aaveYieldId(network, assetKeyAddress(network, 'USDC')), at = { network: 'base', ...idle(reserveKey('base', 'USDC')) } as const;
+    const world = aaveWorld({ base: { reserves: { USDC }, positions: { USDC: { wallet: 700_000_000n } } }, 'arbitrum-one': { reserves: { USDC: { ...USDC, apy: 6n } } }, ethereum: { reserves: { USDC: { ...USDC, apy: 9n } } } }, at);
+    const counted = (networks: readonly string[], minTvlUsd: string | null = null) => ({ markets: [{ networks, minTvlUsd }] }), named = async (change: Change) => { const result = await prepare(world, supply(), change); return [codeOf(result), choicesOf(result).map(choice => choice.market)]; };
+    // The condition held because of Arbitrum, so Base is not where it goes.
+    expect(await named(counted(['arbitrum-one']))).toEqual(['GUARDIAN_PREPARE_CHOOSE_MARKET', [usdc('arbitrum-one')]]);
+    expect(await named(counted(['arbitrum-one', 'base']))).toEqual(['GUARDIAN_PREPARE_CHOOSE_MARKET', [usdc('arbitrum-one'), usdc('base')]]);
+    expect(await named({ ...counted(['arbitrum-one']), market: usdc('arbitrum-one') })).toEqual(['OK', []]);
+    // Picking one it leaves out is refused too.
+    for (const market of [usdc('base'), usdc('ethereum')]) expect(await named({ ...counted(['arbitrum-one']), market })).toEqual(['GUARDIAN_PREPARE_MARKET_UNSUPPORTED', []]);
+    // Only the asset's own network, as without a condition.
+    expect(await named(counted([]))).toEqual(['OK', []]);
+    // Several comparisons: every network one of them names.
+    expect(await named({ markets: [{ networks: [], minTvlUsd: null }, { networks: ['ethereum'], minTvlUsd: null }] })).toEqual(['GUARDIAN_PREPARE_CHOOSE_MARKET', [usdc('base'), usdc('ethereum')]]);
+    // The highest is on Solana, where this wallet cannot go.
+    const { seams: { yields }, now } = solanaLendingWorld({});
+    expect(codeOf(await prepare({ ...world, now }, supply(), { ...counted(['solana']), seams: { yields: yields! } }))).toBe('GUARDIAN_PREPARE_OTHER_WALLET_NEEDED');
+  });
+  it('goes to no market smaller than the owner\'s minimum, whatever it pays', async () => {
+    const world = solanaLendingWorld({ usdc: 80_000_000n }), at = { target: idle(`solana:${SOL_USDC.mint}`) }, { markets } = await world.seams.yields!.markets({ networks: ['solana'] });
+    const [large, small] = markets.filter(item => item.symbol === 'USDC' && item.execution.kind === 'EXECUTABLE').sort((a, b) => Number(b.tvlUsd) - Number(a.tvlUsd)), counted = (minTvlUsd: string | null) => ({ ...at, markets: [{ networks: [], minTvlUsd }] });
+    // The smaller one pays more here.
+    const yields = { ...world.seams.yields!, byId: async (ids: readonly string[]) => { const read = await world.seams.yields!.byId(ids); return { ...read, markets: read.markets.map(item => item.id === small!.id ? { ...item, apy: '9' } : item) }; } }, seams = { yields };
+    const goes = async (change: Change) => { const result = await prepare(world, supply(), { ...change, seams }); return result.ok ? (result.value.command as { input?: { selection: { market: string } } }).input!.selection.market : result.code; };
+    const id = (item: typeof large) => item!.id.split(':').at(-1);
+    expect([await goes(at), await goes(counted(null)), await goes(counted(large!.tvlUsd))]).toEqual([id(small), id(small), id(large)]);
+    expect(await goes({ ...counted(large!.tvlUsd), market: small!.id })).toBe('GUARDIAN_PREPARE_MARKET_UNSUPPORTED');
+    expect(await goes(counted('999999999999999'))).toBe('GUARDIAN_PREPARE_NO_MARKET');
   });
   it('says FloFi\'s fee while it is collected', async () => {
     const result = await prepare(wallet('base', 1_000_000_000n), supply(), { seams: { feeCollected: true } });

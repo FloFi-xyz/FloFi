@@ -213,6 +213,8 @@ describe('BUILD-FLOFI-POSITION-GUARDIAN-001: what a watch of the positions needs
     const value = await snapshot([evm()], world, { positions, prices: cg.prices }), of = (id: string) => value.rows.filter(row => row.positionId === `${BASE}:Uniswap V3:${id}`);
     // 1,000 WETH at $3,000 and $4,000,000; the empty side of the position is priced for the pool it is in.
     expect(of('7').map(row => [row.kind, row.poolTvlUsd, row.rangeState, row.range])).toEqual(Array(2).fill(['LIQUIDITY', '7000000.00', 'BELOW_RANGE', RANGE]));
+    // FloFi verified the pool: anyone can send a position in one it did not.
+    expect(of('7').every(row => row.poolVerified === true)).toBe(true);
     expect([of('8'), of('9'), of('10')].map(rows => rows.map(row => row.poolTvlUsd))).toEqual([[null, null], ['1007.00', '1007.00'], [null, null]]);
     expect(value.totals).toMatchObject({ walletUsd: '3050.00', defiUsd: '3002.00', grossUsd: '6052.00' });
     expect(value.rows.filter(row => row.kind === 'LIQUIDITY')).toHaveLength(8);
@@ -246,6 +248,13 @@ describe('BUILD-FLOFI-POSITION-GUARDIAN-001: what a watch of the positions needs
       { notices: [{ code: 'KAMINO_LEND_DISCOVERY_VANILLA_IDS_ONLY', position: null }] }, {}];
     for (const other of others) expect(of(await read(other)), JSON.stringify(other)).not.toHaveProperty('accounted');
     expect(await read({ status: 'COMPLETE' })).not.toHaveProperty('liquidated');
+    // A pool scan has no notices: it says itself what it accounted for.
+    const pools = async (patch: Partial<PositionScan>) => (await snapshot([solana()], { prices: feeds({ SOL: '150', USDC: '1' }), solana: { lamports: 0n } },
+      { positions: async () => [scan({ protocol: 'Orca Whirlpools', network: 'Solana', chain: SOLANA, status: 'PARTIAL', ...patch })] })).coverage.protocols.find(item => item.protocol === 'Orca Whirlpools')!;
+    expect(await pools({ accounted: true })).toMatchObject({ status: 'PARTIAL', accounted: true });
+    expect(await pools({ otherPools: true })).toEqual(expect.objectContaining({ status: 'PARTIAL', otherPools: true }));
+    expect(await pools({ otherPools: true })).not.toHaveProperty('accounted');
+    expect(await pools({})).not.toHaveProperty('accounted');
   });
 
   describe('the positions alone', () => {

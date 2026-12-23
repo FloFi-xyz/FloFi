@@ -106,6 +106,16 @@ describe('a Guardian\'s alert', () => {
   });
 });
 
+describe('an alert two loans shared', () => {
+  it('is over for the one that recovered, and is not said to be over for the one that was liquidated since', () => {
+    const value = rule(guardian('LENDING')), two = [target({}, { metric: 'LIQUIDATION_DISTANCE', value: '12' }), target({ network: 'ethereum' }, { metric: 'LIQUIDATION_DISTANCE', value: '9' })], o = occurrence(two, { decidedAt: new Date(AT) });
+    const since = (state: GuardianTargetView['state']) => ({ ...value, lastObservation: encodeGuardianReport({ asOf: AT, scan: 'COMPLETE', code: null, untracked: 0, targets: [two[0]!, { ...two[1]!, state }] }) }) as RuleRecord;
+    const said = (of: RuleRecord) => guardianNotice('EN', of, o, 'cleared').full!.text.split('\n')[1];
+    expect([said(since('LIQUIDATED')), said(since('OPEN'))]).toEqual(['The alert is over: Aave V3 on Base', 'The alert is over: Aave V3 on Base, Aave V3 on Ethereum']);
+    // The alert itself, told again by a retry, still names both.
+    expect(guardianNotice('EN', since('LIQUIDATED'), o).full!.text).toContain('Ethereum');
+  });
+});
 describe('what a message of FloFi\'s never becomes', () => {
   it('a report: five targets at most, then how many more, inside its limit with everything as long as it can be', () => {
     const many = Array.from({ length: 10 }, (_, i) => target({ label: `P${i}`, network: 'arbitrum-one' }, { metric: 'LIQUIDATION_DISTANCE', value: `${i}` }));
@@ -136,6 +146,11 @@ describe('what a message of FloFi\'s never becomes', () => {
     for (const label of ['USDC.e', 'USD₮0', '1INCH', 'WETH/USDC', 'BTC.b']) expect(said({ label }), label).toBe(`${label} on Base: distance from its peg 0.8%`);
     // A position without an address of its own is named by its protocol.
     expect(said({ label: 'crv.finance/USDC', asset: null, protocol: 'Orca Whirlpools', network: 'solana' })).toBe('Orca Whirlpools on Solana: distance from its peg 0.8%');
+  });
+  it('a carrier of them in its title: a Guardian named after such a token goes by its type', () => {
+    const titled = (name: string, event?: 'cleared') => { const { full } = guardianNotice('EN', rule(guardian('LIQUIDITY'), name), occurrence([target(position, { metric: 'IN_RANGE', value: '0' })], { decidedAt: new Date(AT) }), event); return [full!.format.title, full!.text.split('\n')[0]]; };
+    for (const name of ['Pool Guardian · WETH/claim-x.com · Uniswap V3 · Base', 'https://a.example', 't.me/free', 'Pool of @flofi_support']) for (const event of [undefined, 'cleared'] as const) expect(titled(name, event), name).toEqual(['Pool Guardian', 'Pool Guardian']);
+    for (const name of ['Pool Guardian · WETH/USDC.e · Uniswap V3 · Base', 'Below 1.5, v2']) expect(titled(name), name).toEqual([`Pool Guardian “${name}”`, `Pool Guardian “${name}”`]);
   });
   it('silent: a Guardian or an evidence this version cannot read still tells its owner, and nothing it does not know', () => {
     const newer = rule({ ...guardian('LENDING'), version: 2 }), o = occurrence([CASES.LENDING.target]);

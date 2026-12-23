@@ -4109,6 +4109,10 @@
       "path": "apps/reference-dapp/src/server/guardian-prepare-pools.test.ts",
       "stage": "unit"
     },
+    "app.server.guardian-prepare-runs.pg": {
+      "path": "apps/reference-dapp/src/server/guardian-prepare-runs.pg.test.ts",
+      "stage": "postgres"
+    },
     "app.server.guardian-prepare": {
       "path": "apps/reference-dapp/src/server/guardian-prepare.test.ts",
       "stage": "unit"
@@ -13576,6 +13580,7 @@
         "apps/reference-dapp/src/server/guardian-prepare-build.ts",
         "apps/reference-dapp/src/server/guardian-prepare-pools.ts",
         "apps/reference-dapp/src/server/guardian-prepare-reads.ts",
+        "apps/reference-dapp/src/server/guardian-prepare-runs.ts",
         "apps/reference-dapp/src/server/guardian-prepare.ts",
         "apps/reference-dapp/src/server/position-exit-receipt.ts"
       ],
@@ -13586,6 +13591,7 @@
         "app.domain.liquidity-rebalance",
         "app.server.guardian-prepare-boundary",
         "app.server.guardian-prepare-pools",
+        "app.server.guardian-prepare-runs.pg",
         "app.server.guardian-prepare",
         "app.server.position-exit-receipt"
       ],
@@ -13718,6 +13724,7 @@
     "app.automations.guardian.pg",
     "app.automations.notify.pg",
     "app.server.guardian-operation.pg",
+    "app.server.guardian-prepare-runs.pg",
     "app.channels.telegram.guardians.pg"
   ]
 }

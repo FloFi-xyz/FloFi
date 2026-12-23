@@ -53,5 +53,5 @@ server and the V2 components. No new table, migration, service, dependency, envi
 ## 5. Not verified
 
 No live RPC, price provider, Telegram or model was used in tests. Nothing was signed or sent on mainnet. A rebalance through a reconciled exit
-is proved from scripted run records, not in a browser. The amounts of a prepared step are part of the owner's workflow on the Canvas, so the chat's
-context card carries them as it does for every other step.
+is proved from scripted run records, not in a browser. The amounts of a prepared step stay out of the chat's context card; after a reload that is so
+also for an amount the person changed, because which ones are theirs is only known on the page where they changed it.

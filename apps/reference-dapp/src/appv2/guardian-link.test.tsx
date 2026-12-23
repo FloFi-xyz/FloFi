@@ -58,6 +58,18 @@ describe('the form of a link', () => {
     expect(editedDraft(saved, settings, { type: 'LENDING', expression: health })).toEqual({ ...saved, conditions: [{ ...saved.conditions[0]!, value: '1.4' }] });
     expect(editedDraft(saved, settings, { type: 'LENDING', mode: 'MONITOR', cooldownMinutes: 5, recovery: false })).toEqual({ ...saved, mode: 'MONITOR', cooldown: 5, recovery: false }); expect(editedDraft(saved, settings, { type: 'YIELD', cooldownMinutes: 5 })).toBe(saved);
   });
+  it('an edit lists what "Save changes" would change, as was and new, and follows the form', () => {
+    const [entry] = groupGuardians(guardiansView([guardianRule(EVM_A, 'b', guardianView('LENDING'))])), view = guardiansView([], { wallets: [EVM_A], metrics: GUARDIAN_METRICS });
+    const form = (link: GuardianFormProps['link']) => { host = new HookHarness(); const props = { guardians: { view, change: vi.fn(), busy: false }, entry, link, wallet: EVM_A, onClose: vi.fn(), onSaved: vi.fn() } as unknown as GuardianFormProps; return () => tree(() => GuardianForm(props)); };
+    const listed = (drawn: unknown) => all(drawn).filter(element => element.type === 'ul' && element.props['aria-label'] === 'Changes').flatMap(list => all(list).filter(element => element.type === 'li').map(words));
+    const quiet = form({ type: 'LENDING', expression: health, mode: 'MONITOR', cooldownMinutes: 60 }); quiet();
+    expect(listed(quiet())).toEqual(['Condition: health factor is below 1.5 → health factor is below 1.4', 'What it does: Notify me → Only record', 'Notify again after: 6 hours → 1 hour']);
+    // Above the button, so it is read before it.
+    const order = all(quiet()).filter(element => element.props['aria-label'] === 'Changes' || element.props.type === 'submit').map(element => element.type); expect(order).toEqual(['ul', 'button']);
+    (all(quiet()).filter(element => element.props.type === 'radio')[1]!.props.onChange as () => void)(); quiet(); expect(listed(quiet())).not.toContain('What it does: Notify me → Only record');
+    // Opened by its owner, or by a link that only says which one, it is an ordinary form.
+    const own = form(null); own(); expect(listed(own())).toEqual([]);
+  });
   it('is sent only by the owner’s own button', async () => {
     f.create.mockResolvedValue({ ok: true, value: [{ ...EVM_A, ok: true, ruleId: ruleId('b'), code: null }] }); const view = guardiansView([], { wallets: [EVM_A], metrics: GUARDIAN_METRICS }), change = vi.fn(async (work: () => Promise<unknown>) => work());
     const props = { guardians: { view, change, busy: false }, wallet: EVM_A, link: draft({ scope: null }), onClose: vi.fn(), onSaved: vi.fn() } as unknown as GuardianFormProps, form = () => tree(() => GuardianForm(props));
@@ -77,6 +89,18 @@ describe('the link itself', () => {
   });
   it('one that FloFi did not write opens nothing and is said', () => { expect(at(`${hash(pause)}A`).read()).toEqual({ link: null, broken: true, count: 1 }); });
   it('no link at all is nothing', () => { const page = at(''); expect(page.read()).toEqual({ link: null, broken: false, count: 0 }); expect(page.replaceState).not.toHaveBeenCalled(); });
+  it('a question a link asks puts the focus on Cancel, so a key pressed then changes nothing; the owner’s own question keeps it on the answer', () => {
+    f.held = { view: guardiansView([guardianRule(EVM_A, 'b', guardianView('LENDING'))]), read: true, code: null, off: false, busy: false, refresh: () => undefined, change: vi.fn() };
+    for (const op of ['DELETE', 'PAUSE'] as const) {
+      const section = () => tree(() => GuardiansSection({ context: { wallets: { evm: EVM_A.address, solana: null }, open: () => null, owner: EVM_A, proof: {}, restoring: false } as never, guardians: f.held as never })); host = new HookHarness(); at(hash({ ...pause, op }), false); section();
+      const [row] = all(section()).filter(element => typeof element.type === 'function' && 'asks' in element.props), focused: string[] = []; host = new HookHarness();
+      // Each button gets its element before the effects run, as the browser gives it.
+      const drawn = () => tree(() => { const node = (row!.type as (props: unknown) => ReactNode)(row!.props); for (const element of all(node)) if (element.type === 'button' && element.props.ref) (element.props.ref as { current: unknown }).current = { focus: () => focused.push(words(element)) }; return node; });
+      drawn(); expect(focused, op).toEqual(['Cancel']);
+      (all(drawn()).find(element => element.type === 'button' && words(element) === 'Cancel')!.props.onClick as () => void)(); drawn(); (all(drawn()).find(element => element.type === 'button' && words(element) === 'Delete')!.props.onClick as () => void)(); drawn();
+      expect(focused, op).toEqual(['Cancel', 'Delete']); expect((f.held as { change: ReturnType<typeof vi.fn> }).change).not.toHaveBeenCalled();
+    }
+  });
   it('a change waits on its own row for the owner’s button, and one of a Guardian that is not here is said', async () => {
     f.change.mockResolvedValue({ ok: true, value: [{ ...EVM_A, ok: true, ruleId: ruleId('b'), code: null }] }); f.held = { view: guardiansView([guardianRule(EVM_A, 'b', guardianView('LENDING')), guardianRule(EVM_A, 'c', guardianView('LIQUIDITY', { id: `grd_${'c'.repeat(26)}` }))]), read: true, code: null, off: false, busy: false, refresh: () => undefined, change: async (work: () => Promise<unknown>) => work() };
     const section = () => tree(() => GuardiansSection({ context: { wallets: { evm: EVM_A.address, solana: null }, open: () => null, owner: EVM_A, proof: {}, restoring: false } as never, guardians: f.held as never })), page = at(hash(pause), false), rows = () => all(section()).filter(element => typeof element.type === 'function' && 'asks' in element.props);

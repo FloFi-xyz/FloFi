@@ -12,7 +12,7 @@ import { createGuardian, editGuardian } from '../app/guardian-action';
 import { previewGuardianNow } from '../app/guardian-reads';
 import type { ConditionPreviewResult } from '../app/api/automations/preview/route';
 import { durationText, networkName } from '../automations/expression';
-import { GUARDIAN_LIMITS, GUARDIAN_MODES, GUARDIAN_TARGET, guardianMetricText, guardianText, guardianTypeText, readGuardianExpression, type GuardianMetric, type GuardianMode, type GuardianRecipe } from '../automations/guardian';
+import { GUARDIAN_LIMITS, GUARDIAN_MODES, GUARDIAN_TARGET, guardianMetricText, guardianText, guardianTypeText, readGuardianExpression, type GuardianMetric, type GuardianRecipe } from '../automations/guardian';
 import { changeProblems, guardianRefs, guardianSettings, refusalText, targetLine, valueLine, walletKey, type GuardianEntry, type GuardianSettings, type GuardianWallet } from '../domain/guardian-view';
 import { shortAddress } from '../domain/wallet-portfolio';
 import type { Language } from '../i18n/language';
@@ -20,7 +20,7 @@ import { useLocale } from '../i18n/locale';
 import type { Guardians } from '../state/guardians';
 import { addCondition, ANY_NETWORK, assetOptions, coinsFor, comparisonsOf, COOLDOWNS, ENTER_NUMBER, expressionOf, holdsFor, INTERVALS, marketChoice, metricsFor, newCondition, networksFor, newDraft, onAave, ownName, positionOf, readDraft, recipesFor, savedDraft,
   settled, snapshotOptions, typesFor, unitOf, withEvery, withType, type DraftComparison, type DraftCondition, type FormContext, type GuardianDraftForm, type WatchOption } from './guardian-draft';
-import type { GuardianLinkDraft, GuardianLinkEdit } from '../domain/guardian-link';
+import { GUARDIAN_MODE_LABELS, GUARDIAN_RECIPE_LABELS, guardianChanges, withLinkEdit, type GuardianLinkDraft, type GuardianLinkEdit } from '../domain/guardian-link';
 import { editedDraft, linkedDraft, type LinkedDraft } from './guardian-link';
 import type { PortfolioSnapshot } from '../domain/portfolio-snapshot';
 import { Icon, paths } from './icons';
@@ -31,9 +31,6 @@ import styles from './guardian-form.module.css';
 
 const COMPARISON: Readonly<Record<DraftComparison, string>> = { LT: 'Below', LTE: 'At or below', GT: 'Above', GTE: 'At or above', RISE: 'Rises by more than', RISE_LEAST: 'Rises by at least', FALL: 'Falls by more than', FALL_LEAST: 'Falls by at least' };
 const RANGES: Readonly<Partial<Record<DraftComparison, string>>> = { LT: 'Out of its price range', GTE: 'In its price range' };
-const MODE: Readonly<Record<GuardianMode, string>> = { MONITOR: 'Only record', NOTIFY: 'Notify me', PREPARE: 'Prepare a workflow' };
-const RECIPE: Readonly<Record<GuardianRecipe['kind'], string>> = { REPAY: 'Repay the loan', ADD_COLLATERAL: 'Add collateral', WITHDRAW: 'Withdraw the deposit', REBALANCE: 'Rebalance the position', EXIT: 'Remove the liquidity', COLLECT: 'Collect the fees',
-  CONVERT: 'Convert the coin', MIGRATE: 'Move the deposit', SUPPLY: 'Supply the balance' };
 const browserZone = (): string => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } };
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const problemText = (code: string, tr: (key: string) => string, language: Language) => code === ENTER_NUMBER ? tr('Enter a number.') : refusalText(code, language);
@@ -135,6 +132,8 @@ export function GuardianForm(props: GuardianFormProps) {
   const number = (field: string, name: string, value: string, set: (value: string) => void, unit: ReturnType<typeof unitOf> = 'NONE') => <span className={styles.number}>{unit === 'USD' && <span aria-hidden="true">$</span>}
     <input inputMode="decimal" autoComplete="off" maxLength={32} aria-label={name} value={value} disabled={busy} {...marks(field)} onChange={event => set(event.currentTarget.value)}/>
     {unit === 'PERCENT' ? <span aria-hidden="true">%</span> : unit === 'POINTS' ? <span>{tr('points')}</span> : null}</span>;
+  // Opened by a link, it says what its button would change: whoever wrote the link may have told its owner of one setting and not of the others.
+  const { link = null } = props, saved = entry && link && !('scope' in link) ? guardianSettings(entry) : null, changed = saved ? guardianChanges(saved, read.ok ? read.settings : withLinkEdit(saved, link as GuardianLinkEdit) ?? saved, language) : [];
   const metrics = metricsFor(draft, context), aave = onAave(draft, context), title = tr(entry ? 'Edit Guardian' : 'New Guardian');
 
   async function save(event: FormEvent) {
@@ -202,10 +201,10 @@ export function GuardianForm(props: GuardianFormProps) {
     </fieldset>
 
     <fieldset className={styles.part} data-problem={problem('recipe') ? '' : undefined}><legend>{tr('What it does')}</legend>
-      <div className={styles.modes}>{GUARDIAN_MODES.filter(mode => mode !== 'PREPARE' || recipesFor(draft, context).length > 0).map(mode => <label key={mode} className={styles.chip}><input type="radio" name={`${id}-mode`} disabled={busy} checked={draft.mode === mode} onChange={() => change({ mode })}/><span>{tr(MODE[mode])}</span></label>)}</div>
+      <div className={styles.modes}>{GUARDIAN_MODES.filter(mode => mode !== 'PREPARE' || recipesFor(draft, context).length > 0).map(mode => <label key={mode} className={styles.chip}><input type="radio" name={`${id}-mode`} disabled={busy} checked={draft.mode === mode} onChange={() => change({ mode })}/><span>{tr(GUARDIAN_MODE_LABELS[mode])}</span></label>)}</div>
       {draft.mode === 'PREPARE' && <div className={styles.grid}>
         <Field label={tr('Workflow')} problem={problem('recipe')} id={`${id}-recipe`}><Dropdown fill name={tr('Workflow')} disabled={busy} value={draft.recipe.kind ?? ''} onChange={value => recipe({ kind: value as GuardianRecipe['kind'] || null })}
-          options={[...draft.recipe.kind ? [] : [{ value: '', label: tr('Choose') }], ...recipesFor(draft, context).map(kind => ({ value: kind, label: tr(RECIPE[kind]) }))]}/></Field>
+          options={[...draft.recipe.kind ? [] : [{ value: '', label: tr('Choose') }], ...recipesFor(draft, context).map(kind => ({ value: kind, label: tr(GUARDIAN_RECIPE_LABELS[kind]) }))]}/></Field>
         {(draft.recipe.kind === 'REPAY' || draft.recipe.kind === 'ADD_COLLATERAL') && <Field label={tr('Until')} problem={problem('goal')} id={`${id}-goal`}><span className={styles.with}>
           {aave ? <Dropdown fill name={tr('Until')} disabled={busy} value={draft.recipe.metric} options={(['HEALTH_FACTOR', 'LTV'] as const).map(metric => ({ value: metric, label: capital(guardianMetricText(metric, language)) }))} onChange={value => recipe({ metric: value as 'HEALTH_FACTOR' | 'LTV', goal: '' })}/>
             : <span className={styles.fixed}>{capital(guardianMetricText('LTV', language))}</span>}{number('goal', `${tr('Until')}: ${tr('Value')}`, draft.recipe.goal, goal => recipe({ goal }), draft.recipe.metric === 'LTV' ? 'PERCENT' : 'NONE')}</span></Field>}
@@ -223,6 +222,7 @@ export function GuardianForm(props: GuardianFormProps) {
       </div>}
     </fieldset>
 
+    {changed.length > 0 && <ul className={styles.changes} aria-label={tr('Changes')}>{changed.map(({ label, was, now: next }) => <li key={label}><span>{label}: </span><span>{was} → <strong>{next}</strong></span></li>)}</ul>}
     {failure.length > 0 && <div role="alert" className={styles.failure}>{failure.map(text => <p key={text}>{text}</p>)}</div>}
     <div className={styles.actions}><button type="submit" className={page.primary} disabled={busy}>{tr(entry ? 'Save changes' : 'Create Guardian')}</button><button type="button" className={page.outline} disabled={busy} onClick={onClose}>{tr('Cancel')}</button></div>
   </form>;

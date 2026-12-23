@@ -57,6 +57,8 @@ const evaluationOf = (row: Row): EvaluationRecord => ({ evaluationId: String(row
 /** An open occurrence past its expiry reads as EXPIRED (the scheduler writes it; reads never wait for it). */
 const lapsed = (o: OccurrenceRecord, now: Date): OccurrenceRecord => OPEN_OCCURRENCE.includes(o.state) && o.expiresAt <= now
   ? { ...o, state: 'EXPIRED', outcome: 'OCCURRENCE_EXPIRED', decidedAt: o.expiresAt } : o;
+/** How long a Guardian that could not be read waits before a process tries again, at most: the shortest time a Guardian can have between two checks. */
+const UNSUPPORTED_RETRY_MINUTES = 5;
 const OPEN = `state IN ('PENDING_OWNER', 'APPROVAL_CREATED')`;
 /** Occurrences a limit counts: open, taken up, or opened by the owner before they expired (their approval may still have been used). */
 const COUNTED = `(state IN ('PENDING_OWNER', 'APPROVAL_CREATED', 'COMPLETED', 'DELEGATED') OR (state = 'EXPIRED' AND handoff_id IS NOT NULL))`;
@@ -290,10 +292,10 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
       const o = await ownerOccurrence(db, owner, occurrenceId, false);
       return o ? lapsed(o, now) : null;
     },
-    async history(owner, ruleId, limit) {
+    async history(owner, ruleId, limit, outcomes) {
       return (await db.query(`SELECT e.* FROM automation_evaluations e JOIN automation_rules r ON r.tenant_id = e.tenant_id AND r.rule_id = e.rule_id
-          WHERE e.tenant_id = $1 AND r.owner_namespace = $2 AND r.owner_account = $3 AND e.rule_id = $4 ORDER BY e.at DESC, e.evaluation_id DESC LIMIT $5`,
-      [tenantId, owner.namespace, owner.address, ruleId, Math.min(Math.max(1, limit), 200)])).rows.map(evaluationOf);
+          WHERE e.tenant_id = $1 AND r.owner_namespace = $2 AND r.owner_account = $3 AND e.rule_id = $4 AND ($6::text[] IS NULL OR e.outcome = ANY($6)) ORDER BY e.at DESC, e.evaluation_id DESC LIMIT $5`,
+      [tenantId, owner.namespace, owner.address, ruleId, Math.min(Math.max(1, limit), 200), outcomes ? [...outcomes] : null])).rows.map(evaluationOf);
     },
     async lastEdits(owner, ruleId) {
       // An edit recorded before `changed` was says nothing about it: it counts as one.
@@ -356,6 +358,11 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
       return row ? occurrenceOf(row) : null;
     },
     async enqueueDue(now, limit) {
+      // An older process that evaluates a Guardian cannot read it and puts it off by up to an hour. The first process that can takes it from there: one whose last answer was that it could not
+      // be read is due again after the shortest time between two checks. One that this process cannot read either costs that look and is put off again.
+      await db.query(`UPDATE automation_rules SET next_evaluation_at = $2 WHERE (tenant_id, rule_id) IN (SELECT r.tenant_id, r.rule_id FROM automation_rules r WHERE r.tenant_id = $1 AND r.state = 'ACTIVE'
+        AND r.last_outcome = 'CONDITION_UNSUPPORTED' AND r.definition ? 'guardian' AND r.next_evaluation_at > $2 AND r.last_evaluation_at <= $2::timestamptz - make_interval(mins => $3)
+        ORDER BY r.next_evaluation_at LIMIT $4 FOR UPDATE SKIP LOCKED)`, [tenantId, now, UNSUPPORTED_RETRY_MINUTES, limit]);
       // Lock the selected rule version before inserting: a stale MVCC snapshot must not recreate a slot after its open dedupe key retires.
       // Busy due rules are left for the next sweep; the lock covers only this statement and the selected rules.
       const { rowCount } = await db.query(`INSERT INTO work_items (tenant_id, kind, dedupe_key, run_id, payload, state, available_at)
@@ -406,6 +413,7 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
       const cleared = await endAlerts(tx, ruleId, commit.cleared ?? [], 'CONDITION_CLEARED', now);
       if (parseGuardian(rule.definition.guardian)?.recovery) for (const occurrenceId of cleared) await enqueueNotify(tx, rule, occurrenceId, now, 'cleared');
       if (commit.ended) await endAlerts(tx, ruleId, commit.ended.keys, commit.ended.outcome, now);
+      if (commit.replaced) await endAlerts(tx, ruleId, commit.replaced, 'POSITION_LIQUIDATED', now);
       if (commit.pause) await endOpen(tx, ruleId, commit.lastOutcome, now);
       for (const e of commit.evaluations) await tx.query(`INSERT INTO automation_evaluations (tenant_id, rule_id, at, outcome, trigger_key, occurrence_id, observation, detail)
         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb)`, [tenantId, ruleId, e.at, duplicate && e.occurrenceId ? 'DUPLICATE_TRIGGER' : e.outcome, e.triggerKey,

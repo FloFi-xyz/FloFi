@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** BUILD-FLOFI-POSITION-GUARDIAN-001: one check of a Guardian, target by target (pure). The database, the worker and the owner's operations are `guardian.pg.test.ts`. */
 import { describe, expect, it } from 'vitest';
+import type { Reading } from './expression.ts';
 import { read } from './expression.test-harness.ts';
 import { GUARDIAN_LIMITS, readGuardianExpression, targetKey, type Guardian, type GuardianMetric, type GuardianObserved, type GuardianReportView, type GuardianSubject } from './guardian.ts';
 import { BUSY_RETRIES, encodeGuardianReport, GUARD_BYTES, guardianReport, jsonbBytes, postponedGuard, recheckGuardian, REPORT_BYTES, stepGuardian, trackable, unreadChecks, walletOffset, type GuardianContext, type GuardianStep } from './guardian-evaluator.ts';
@@ -170,12 +171,85 @@ describe('targets that come, go and are liquidated', () => {
     // "Tell me when it is safe again" is not said of a loan that was liquidated; a condition about something else reads what it reads.
     for (const root of [is('c1', 'HEALTH_FACTOR', 'GT', '3'), is('c1', 'LTV', 'LT', '40'), not('n', is('c1', 'LTV', 'GT', '80'))]) expect(tells(root).outcome, JSON.stringify(root)).toBe('CONDITION_NOT_MET');
     expect(tells(is('c1', 'BORROW_APY', 'GT', '9')).outcome).toBe('CONDITION_UNKNOWN');
-    // Told once. Gone afterwards, it did not recover: that alert stays open. Healthy again, it is over.
+    // An alert of its own, although its owner was told of the danger before. Gone afterwards, it did not recover: that alert stays open. Healthy again, it is over.
     const w = watch(guardianOf('LENDING', { expression: HF }));
-    w.check(observed(loan('1.4'))); expect(w.check(observed(gone({ c1: none })))).toMatchObject({ outcome: 'CONDITION_STILL_MET', report: { targets: [{ state: 'LIQUIDATED', alerted: true }] } });
-    expect(w.check(observed())).toMatchObject({ closed: [{ state: 'CLOSED' }], cleared: [], ended: [] });
+    w.check(observed(loan('1.4'))); expect(w.check(observed(gone({ c1: none })))).toMatchObject({ outcome: 'TRIGGERED', state: { epoch: 2 }, replaced: [1], cleared: [], ended: [], report: { targets: [{ state: 'LIQUIDATED', alerted: true }] } });
+    expect(w.check(observed())).toMatchObject({ closed: [{ state: 'CLOSED' }], cleared: [], ended: [], replaced: [] });
     const back = watch(guardianOf('LENDING', { expression: HF }));
     back.check(observed(gone({ c1: none }))); expect(back.check(observed(loan('2')))).toMatchObject({ outcome: 'REARMED', cleared: [1] });
+  });
+  it('tells of each liquidation once, whatever was told before and whatever the time between two alerts', () => {
+    const gone = (network = 'base') => target(aave(network), { c1: { ok: false, code: 'POSITION_LIQUIDATED' } }, 'LIQUIDATED'), w = watch(guardianOf('LENDING', { expression: HF, cooldownMinutes: 360 }));
+    w.check(observed(loan('1.4'))); w.check(observed(loan('1.8')));
+    expect(w.check(observed(loan('1.3'))).outcome).toBe('COOLDOWN');
+    expect(w.check(observed(gone()))).toMatchObject({ outcome: 'TRIGGERED', state: { epoch: 2 }, crossed: [{ state: 'LIQUIDATED' }] });
+    for (const found of [observed(gone()), partial(), observed(gone())]) expect(w.check(found)).toMatchObject({ crossed: [], replaced: [], state: { epoch: 2 } });
+    w.renewed(); expect(w.check(observed(gone())).crossed).toEqual([]);
+    // It was saved, and it was liquidated again: that is another one.
+    expect(w.check(observed(loan('2')))).toMatchObject({ outcome: 'REARMED', cleared: [2] });
+    expect(w.check(observed(gone()))).toMatchObject({ outcome: 'TRIGGERED', state: { epoch: 3 } });
+    // One alert about two loans stays open for the other one, and when both change at once nothing is said to be back to normal.
+    const two = watch(guardianOf('LENDING', { expression: HF })); two.check(observed(loan('1.4'), loan('1.3', 'ethereum')));
+    expect(two.check(observed(gone(), loan('1.3', 'ethereum')))).toMatchObject({ outcome: 'TRIGGERED', replaced: [], cleared: [], ended: [] });
+    expect(two.check(observed(gone(), loan('1.9', 'ethereum')))).toMatchObject({ outcome: 'REARMED', cleared: [1] });
+    const both = watch(guardianOf('LENDING', { expression: HF })); both.check(observed(loan('1.4'), loan('1.3', 'ethereum')));
+    expect(both.check(observed(gone(), loan('1.9', 'ethereum')))).toMatchObject({ outcome: 'TRIGGERED', replaced: [1], cleared: [], ended: [] });
+  });
+  it('gives a free place to what is worth most, takes on nothing that was set aside, and keeps what it follows', () => {
+    const w = watch(guardianOf('LIQUIDITY', { expression: tree(is('c1', 'IN_RANGE', 'LT', '1')) })), worth = (id: number, usd: string | null, aside = false) => ({ ...target(pool(id), { c1: '0' }), ...usd === null ? {} : { worth: usd }, ...aside ? { aside: true as const } : {} });
+    const ids = (list: readonly { readonly positionId: string | null }[]) => list.map(item => Number(item.positionId!.split(':').at(-1))), dust = Array.from({ length: 12 }, (_, i) => worth(100 + i, '0.02', true));
+    // Eight strangers' positions beside three real ones: nobody is told of them, and they are not said to be left out.
+    const first = w.check(observed(...dust, worth(1, '50'), worth(2, null), worth(3, '9.5')));
+    expect([ids(first.crossed), first.report.untracked]).toEqual([[1, 2, 3], 0]);
+    const many = [worth(4, null), worth(5, '20'), worth(6, '1000'), worth(7, '3'), worth(8, null), worth(9, '40'), worth(10, '100'), worth(11, '7')];
+    // Seven places for eight: the ones without a known value come last, in the order of the scan.
+    const full = w.check(observed(...dust, worth(1, '50'), worth(2, null), worth(3, '9.5'), ...many));
+    expect([ids(full.crossed), full.report.untracked]).toEqual([[4, 5, 6, 7, 9, 10, 11], 1]);
+    // What was worth something and is dust now keeps its place, and can end.
+    const now = w.check(observed(worth(1, '0.10', true), worth(2, null), worth(3, '9.5'), ...many));
+    expect([ids(now.report.targets), now.report.untracked]).toEqual([[1, 2, 3, 4, 5, 6, 7, 9, 10, 11], 1]);
+    expect(w.check(observed(worth(2, null), worth(3, '9.5'), ...many))).toMatchObject({ closed: [{ positionId: pool(1).positionId }], crossed: [{ positionId: pool(8).positionId }] });
+  });
+  it('a loan that was repaid ends its alert as a recovery, and is not a loan to take on', () => {
+    const repaid = (figure: Reading) => observed({ ...target(aave(), { c1: figure }), aside: true as const }), free = { ...read('1000000'), unbounded: 'POSITION_NO_DEBT' }, w = watch(guardianOf('LENDING', { expression: HF }));
+    w.check(observed(loan('1.3')));
+    expect(w.check(repaid(free))).toMatchObject({ outcome: 'REARMED', cleared: [1], ended: [], closed: [], report: { targets: [{ state: 'OPEN', alerted: false }] } });
+    expect(w.check(repaid(free))).toMatchObject({ outcome: 'CONDITION_NOT_MET', closed: [] });
+    expect(watch(guardianOf('LENDING', { expression: HF })).check(repaid(free)).report).toMatchObject({ targets: [], untracked: 0 });
+    // A rate it does not pay any more has no answer: then it is no target of this Guardian, as before.
+    const rate = watch(guardianOf('LENDING', { expression: tree(is('c1', 'BORROW_APY', 'LT', '3')) })), none = { ok: false, code: 'POSITION_NO_DEBT' } as const; rate.check(observed(target(aave(), { c1: '2' })));
+    expect(rate.check(repaid(none))).toMatchObject({ outcome: 'CONDITION_NOT_MET', closed: [{ state: 'CLOSED' }], ended: [1], cleared: [] });
+    expect(rate.check(repaid(none)).report.targets).toEqual([]);
+  });
+  it('an asset that was spent and came back waits for the time between two alerts like one that stayed', () => {
+    const idle = guardianOf('IDLE', { expression: tree(is('c1', 'AVAILABLE_USD', 'GT', '500'), 60), cooldownMinutes: 240 }), money = (value: string) => observed(target(coin(), { c1: value })), w = watch(idle);
+    expect(w.check(money('600')).outcome).toBe('TRIGGERED');
+    expect(w.check(observed())).toMatchObject({ outcome: 'CONDITION_NOT_MET', closed: [{ state: 'CLOSED' }], ended: [1] });
+    // Remembered, and neither there nor missed.
+    expect(w.check(partial())).toMatchObject({ outcome: 'CONDITION_UNKNOWN', closed: [], report: { targets: [] } });
+    expect(w.check(money('600'))).toMatchObject({ outcome: 'COOLDOWN', crossed: [], state: { epoch: 1 } });
+    expect(w.check(money('600'))).toMatchObject({ outcome: 'TRIGGERED', state: { epoch: 2 } });
+    // When the time is over nothing is left of it.
+    w.check(observed()); w.check(observed(), 180); w.check(observed());
+    expect(w.state.guard!.t).toEqual({});
+    // It never takes the place of an asset that is there.
+    const assets = Array.from({ length: 11 }, (_, i) => coin(`base:0x${(i + 1).toString(16).padStart(40, '0')}`, 'X')), full = watch(idle), ten = (from: number) => observed(...assets.slice(from, from + 10).map(item => target(item, { c1: '600' })));
+    full.check(ten(0));
+    expect(full.check(ten(1))).toMatchObject({ crossed: [{ key: assets[10]!.key }], report: { untracked: 0 } });
+    expect(Object.keys(full.state.guard!.t)).toHaveLength(10);
+  });
+  it('a position that a rebalance closed stays in the report of the wallet for as long as an alert waits, and no other Guardian keeps one', () => {
+    const rebalance = guardianOf('LIQUIDITY', { mode: 'PREPARE', expression: tree(is('c1', 'IN_RANGE', 'LT', '1'), 60), recipe: { kind: 'REBALANCE', range: { kind: 'KEEP_WIDTH' }, slippageBps: 50 } }), w = watch(rebalance), out = target(pool(1), { c1: '0' }), next = target(pool(2), { c1: '1' });
+    w.check(observed(out));
+    const closed = w.check(observed(next)), at = new Date(w.now).toISOString(), kept = { positionId: pool(1).positionId, label: 'WETH/USDC', state: 'CLOSED', truth: 'FALSE', alerted: false, closedAt: at };
+    expect(closed).toMatchObject({ ended: [1], report: { targets: [{ state: 'OPEN' }, kept] } });
+    // At the next checks, one that failed included, and it takes no place, no state and no news of its own.
+    for (const found of [observed(next), partial(), observed(next)]) expect(w.check(found)).toMatchObject({ closed: [], report: { untracked: 0, targets: [{ positionId: pool(2).positionId }, kept] } });
+    expect(Object.keys(w.state.guard!.t)).toEqual([markOf(pool(2))]);
+    expect(w.check(observed(next), 68 * 60).report.targets).toMatchObject([{ state: 'OPEN' }, kept]);
+    expect(w.check(observed(next)).report.targets).toHaveLength(1);
+    const exit = watch({ ...rebalance, recipe: { kind: 'EXIT' } }); exit.check(observed(out)); exit.check(observed(next));
+    expect(exit.check(observed(next)).report.targets).toHaveLength(1);
   });
   it('follows at most ten, in the order they were found, says how many are left, and gives a free place to the next', () => {
     const w = watch(guardianOf('LIQUIDITY', { expression: tree(is('c1', 'IN_RANGE', 'LT', '1')) })), inside = (...ids: number[]) => observed(...ids.map(id => target(pool(id), { c1: '1' }))), many = Array.from({ length: 13 }, (_, i) => i + 1);

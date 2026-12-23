@@ -14,10 +14,12 @@
  * Pure: no I/O, clock or wallet.
  */
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
-import { closed, nativeAsset } from '../automations/expression.ts';
-import { GUARDIAN_MODES, GUARDIAN_TARGET, GUARDIAN_TYPES, GUARDIAN_VERSION, guardianPreset, readGuardian, targetKey, targetMark, type GuardianDraft, type GuardianExpression, type GuardianMode,
+import { closed, durationText, inUnit, leavesOf, nativeAsset, networkName } from '../automations/expression.ts';
+import { GUARDIAN_MODES, GUARDIAN_TARGET, GUARDIAN_TYPES, GUARDIAN_VERSION, guardianMetricText, guardianPreset, guardianText, readGuardian, targetKey, targetMark, type GuardianDraft, type GuardianExpression, type GuardianMode,
   type GuardianRecipe, type GuardianScope, type GuardianType } from '../automations/guardian.ts';
 import { MARKET_NETWORKS } from '../automations/trigger.ts';
+import type { Language } from '../i18n/language.ts';
+import { translate } from '../i18n/translate.ts';
 import { resolveAssetReference } from './asset-catalogs.ts';
 import { HANDOFF_MAX } from './automation-link.ts';
 import type { GuardianWhere } from './guardian-authoring.ts';
@@ -122,6 +124,40 @@ export function withLinkEdit(settings: GuardianSettings, edit: GuardianLinkEdit)
   const { type, ...changes } = edit, mode = changes.mode ?? settings.mode, recipe = mode === 'PREPARE' ? changes.recipe ?? settings.recipe : null;
   return type !== settings.type || mode === 'PREPARE' && !recipe ? null : { ...settings, ...changes, mode, recipe };
 }
+
+// ── What an edit changes, in words ───────────────────────────────────────────────────────────────────────────────────────────────────────
+/** What each mode and each recipe is called in the form (catalog keys, `i18n/pt-guardian-page.ts`). */
+export const GUARDIAN_MODE_LABELS: Readonly<Record<GuardianMode, string>> = { MONITOR: 'Only record', NOTIFY: 'Notify me', PREPARE: 'Prepare a workflow' };
+export const GUARDIAN_RECIPE_LABELS: Readonly<Record<GuardianRecipe['kind'], string>> = { REPAY: 'Repay the loan', ADD_COLLATERAL: 'Add collateral', WITHDRAW: 'Withdraw the deposit', REBALANCE: 'Rebalance the position', EXIT: 'Remove the liquidity', COLLECT: 'Collect the fees',
+  CONVERT: 'Convert the coin', MIGRATE: 'Move the deposit', SUPPLY: 'Supply the balance' };
+const NONE = '—';
+/** Which other markets a condition compares with, which its own sentence does not say. Null: it compares with none. `minTvl` null: no least size. */
+export function guardianMarkets(expression: GuardianExpression, language: Language): { readonly networks: string; readonly minTvl: string | null } | null {
+  const choices = leavesOf(expression.root).flatMap(leaf => leaf.market ?? []), each = (text: (choice: typeof choices[number]) => string) => [...new Set(choices.map(text))].join(' / ');
+  if (!choices.length) return null;
+  const least = each(({ minTvlUsd }) => minTvlUsd === null ? NONE : inUnit('USD', minTvlUsd, '', language));
+  return { networks: each(({ networks }) => !networks.length ? translate(language, 'Same network') : networks.length === MARKET_NETWORKS.length ? translate(language, 'Any network') : networks.map(networkName).join(', ')), minTvl: least === NONE ? null : least };
+}
+function recipeWords(recipe: GuardianRecipe | null, language: Language): string {
+  if (!recipe) return NONE;
+  const t = (key: string) => translate(language, key), percent = (value: string) => inUnit('PERCENT', value, '', language), coin = (key: string) => PEGGED_ASSETS.get(key)?.symbol ?? NONE;
+  const more: readonly (readonly [string, string])[] = recipe.kind === 'REPAY' || recipe.kind === 'ADD_COLLATERAL' ? [['Until', `${guardianMetricText(recipe.target.metric, language)} ${inUnit(recipe.target.metric === 'LTV' ? 'PERCENT' : 'RATIO', recipe.target.value, '', language)}`]]
+    : recipe.kind === 'REBALANCE' ? [['New range', recipe.range.kind === 'KEEP_WIDTH' ? t('Same width as now') : `±${percent(recipe.range.percent)}`]]
+      : recipe.kind === 'CONVERT' ? [['Into', `${[...new Set(Object.values(recipe.to).map(coin))].join(', ')} (${Object.keys(recipe.to).map(networkName).join(', ')})`]] : recipe.kind === 'SUPPLY' ? [['Keep in the wallet', inUnit('RATIO', recipe.keep, '', language)]] : [];
+  const said = [...more, ...'slippageBps' in recipe ? [['Max price difference', percent(String(recipe.slippageBps / 100))] as const] : []].map(([label, value]) => `${t(label)}: ${value}`);
+  return `${t(GUARDIAN_RECIPE_LABELS[recipe.kind])}${said.length ? ` (${said.join(', ')})` : ''}`;
+}
+type Changeable = Pick<GuardianSettings, 'mode' | 'expression' | 'cooldownMinutes' | 'recovery' | 'recipe' | 'timezone'>;
+export type GuardianChanged = { readonly label: string; readonly was: string; readonly now: string };
+/** Every setting an edit gives another value, each as it was and as it would be, in the order of the form. A link can change several, and its owner was perhaps told of one. */
+export function guardianChanges(was: Changeable, now: Changeable, language: Language): readonly GuardianChanged[] {
+  const t = (key: string) => translate(language, key), wait = (minutes: number) => minutes ? durationText(minutes, language) : t('At once'), yes = (value: boolean) => t(value ? 'yes' : 'no');
+  const read = ({ mode, expression, cooldownMinutes, recovery, recipe, timezone }: Changeable): readonly string[] => { const markets = guardianMarkets(expression, language);
+    return [guardianText(expression, language, null, timezone).replace(/ {2,}/g, ' ').trim(), markets?.networks ?? NONE, markets?.minTvl ?? NONE, durationText(expression.checkEveryMinutes, language), t(GUARDIAN_MODE_LABELS[mode]), recipeWords(recipe, language), wait(cooldownMinutes), yes(recovery)]; };
+  const before = read(was), after = read(now);
+  return ['Condition', 'Markets', 'Minimum TVL (USD)', 'Check every', 'What it does', 'Workflow', 'Notify again after', 'Tell me when it is over'].flatMap((label, at) => before[at] === after[at] ? [] : [{ label: t(label), was: before[at]!, now: after[at]! }]);
+}
+export const changedLine = ({ label, was, now }: GuardianChanged): string => `${label}: ${was} → ${now}`;
 
 // ── What a request writes in it ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** Above this, a scope lists more assets than a Guardian keeps. */

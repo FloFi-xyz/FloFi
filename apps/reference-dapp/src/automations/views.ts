@@ -112,7 +112,8 @@ export type TelegramView = { readonly available: boolean; readonly linked: { rea
   readonly heldByAccount?: boolean };
 export type OverviewView = { readonly rules: readonly RuleView[]; readonly pending: readonly OccurrenceView[]; readonly recent: readonly OccurrenceView[];
   readonly capabilities: CapabilityView; readonly telegram: TelegramView };
-export type RuleHistoryView = { readonly rule: RuleView; readonly entries: readonly HistoryEntryView[]; readonly occurrences: readonly OccurrenceView[] };
+export type RuleHistoryView = { readonly rule: RuleView; readonly entries: readonly HistoryEntryView[]; readonly occurrences: readonly OccurrenceView[];
+  /** Of a Guardian: its latest `GUARDIAN_LIFECYCLE` steps, read by themselves. The entries keep the latest records of any kind, so a step that leaves them says how many findings came after it. */ readonly steps?: readonly HistoryEntryView[] };
 export type OpenedView = { readonly approvalUrl: string; readonly expiresAt: string };
 /** A schedule change by replacement: the new rule (same action, limits, expiry and mode) and the archived one it replaced. */
 export type ReplacedView = { readonly created: RuleView; readonly archived: RuleView };

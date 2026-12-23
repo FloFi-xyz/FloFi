@@ -14,9 +14,10 @@
 import { AAVE_V3_MARKETS, aaveReserveProfile, solanaLendingAssetOf, solanaLendingMarketById, SOLANA_MAINNET_CHAIN, SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import type { AaveMarketCatalog } from '@defi-workflow-engine/reference-compiler';
 import type { Rate } from '../automations/condition-observer.ts';
+import { compareDecimals } from '../automations/decimal.ts';
 import { yieldSubjectKey } from '../automations/expression.ts';
 import { assetOfKey, highestOffer, suppliableMarkets } from '../automations/guardian-assets.ts';
-import type { GuardianRecipe } from '../automations/guardian.ts';
+import type { GuardianRecipe, MarketChoice } from '../automations/guardian.ts';
 import type { GuardianPrepareDetail, PreparedWorkflowView } from '../automations/views.ts';
 import { resolveNetworkAsset } from '../domain/asset-catalogs.ts';
 import type { PositionProtocol, PositionWallet } from '../domain/defi-positions.ts';
@@ -30,15 +31,18 @@ import { peggedAsset } from '../domain/pegged-assets.ts';
 import { lendingPositionKey, type LendingPositionView } from '../domain/solana-lending-positions.ts';
 import { crossNetworkAsset } from '../domain/yield-comparison.ts';
 import { aaveYieldId, decimalUnits, parseYieldMarketId, solanaLendingYieldId, yieldAssetKey, type YieldMarket } from '../domain/yield-market.ts';
-import { built, listTokens, networkName, recipeOf, shortOf, unitsOf, type GuardianPrepareTarget, type Preparation } from './guardian-prepare-build.ts';
+import { built, listTokens, networkName, recipeOf, shortOf, supplyFeeBps, unitsOf, type GuardianPrepareTarget, type Preparation } from './guardian-prepare-build.ts';
 import { collectOrExit, rebalance, slippageWords } from './guardian-prepare-pools.ts';
 import { isNativeSol, prepareReads, Refusal, refuse, tokenAt, type GuardianPrepareSeams, type PrepareChoice } from './guardian-prepare-reads.ts';
 
 export type { GuardianPrepareTarget } from './guardian-prepare-build.ts';
 export type { GuardianPrepareSeams, PrepareChoice } from './guardian-prepare-reads.ts';
+export { runHistory } from './guardian-prepare-runs.ts';
 export type GuardianPrepareInput = { readonly owner: PositionWallet; readonly recipe: GuardianRecipe; readonly target: GuardianPrepareTarget; readonly now: Date;
   readonly env: Readonly<Record<string, string | undefined>>;
-  /** A yield market's id (`domain/yield-market.ts`), for MIGRATE and SUPPLY. Absent: the highest rate FloFi can use on the asset's own network. */ readonly market?: string };
+  /** A yield market's id (`domain/yield-market.ts`), for MIGRATE and SUPPLY. Absent: the highest rate FloFi can use on the asset's own network. */ readonly market?: string;
+  /** The markets each comparison of the owner's condition counts (its networks, its minimum size): a deposit goes to no other. Absent: no condition names any. */
+  readonly markets?: readonly MarketChoice[] };
 /** What a refusal says beside its code is the owner's own, for their screen only: what is missing, and what can be picked. */
 export type GuardianPrepareResult = { readonly ok: true; readonly value: PreparedWorkflowView } | { readonly ok: false; readonly code: string } & GuardianPrepareDetail;
 
@@ -47,10 +51,10 @@ const RECIPES: Readonly<Record<GuardianRecipe['kind'], (context: Preparation) =>
 /** Prepares one recipe for one thing of one verified wallet. It never throws and logs nothing: a refusal is a closed code of `domain/guardian-prepare-text.ts`. */
 export async function prepareGuardianWorkflow(input: GuardianPrepareInput, seams: GuardianPrepareSeams = {}): Promise<GuardianPrepareResult> {
   try {
-    const { recipe, target, now, env, market = null } = input, network = networkIdentity(target.network);
+    const { recipe, target, now, env, market = null, markets = [] } = input, network = networkIdentity(target.network);
     const owner: PositionWallet = input.owner.namespace === 'eip155' ? { ...input.owner, address: input.owner.address.toLowerCase() } : input.owner;
     if (!network || network.key !== target.network || !network.chain.startsWith(`${owner.namespace}:`)) return refuse('GUARDIAN_PREPARE_TARGET_INVALID');
-    return { ok: true, value: await RECIPES[recipe.kind]({ owner, recipe, target, market, now, chain: network.chain, reads: prepareReads(owner, now, env, seams) }) };
+    return { ok: true, value: await RECIPES[recipe.kind]({ owner, recipe, target, market, markets, now, chain: network.chain, reads: prepareReads(owner, now, env, seams) }) };
   } catch (cause) {
     const code = cause instanceof Error && isGuardianPrepareCode(cause.message) ? cause.message : 'GUARDIAN_PREPARE_UNAVAILABLE';
     return { ok: false, code, ...cause instanceof Refusal ? cause.detail : {} };
@@ -116,8 +120,8 @@ async function restore(context: Preparation): Promise<PreparedWorkflowView> {
   // A health factor is Aave's own. FloFi does not work one out for another protocol.
   if (goal.metric === 'HEALTH_FACTOR' && !lending.aave) return refuse('GUARDIAN_PREPARE_METRIC_UNSUPPORTED');
   if (atGoal(view.loan, goal)) return refuse('GUARDIAN_PREPARE_TARGET_REACHED');
-  // FloFi's fee comes out of what is supplied, so what has to arrive decides what is handed over. A repayment has none.
-  const handed = (option: RestoreOption): RestoreOption => repaying ? option : { ...option, units: grossOf(option.units, context.reads.feeBps) };
+  // Where FloFi's fee is taken out of what is supplied, what has to arrive decides what is handed over. A repayment has none, and neither has a Solana market.
+  const handed = (option: RestoreOption): RestoreOption => repaying ? option : { ...option, units: grossOf(option.units, supplyFeeBps(context, lending.placeOf(option.item).protocol)) };
   const { item, units, after } = await paidOption(lending, chosen(context, lending, restoreOptions(view, kind, goal)).map(handed)), token = tokenOf(item);
   const { now, after: then, unit } = MEASURES[goal.metric];
   const said = (label: typeof now | typeof then, value: string | null, sort: PreparedFigure['kind']) => value === null ? [] : [preparedFigure(label, decimalWords(value, unit), sort)];
@@ -177,31 +181,39 @@ async function ratesOf({ reads, now }: Preparation, ids: readonly string[]): Pro
   return ids.map(id => ({ id, rate: rates.get(yieldSubjectKey({ kind: 'MARKET', id })) }));
 }
 /** What `highestOffer` says when every market was read and none of them is an offer. Any other code is a rate nobody read. */
-const NONE_HERE: ReadonlySet<string> = new Set(['NO_OTHER_MARKET', 'NO_LENDING_MARKET', 'YIELD_MARKET_NOT_FOUND']);
+const NONE_HERE: ReadonlySet<string> = new Set(['NO_OTHER_MARKET', 'NO_LENDING_MARKET', 'NO_QUALIFYING_MARKET', 'YIELD_MARKET_NOT_FOUND']);
+/** What the owner's condition counts as a market for an asset of this network: of several comparisons, every network one of them names, and the largest minimum. Null: it names none. */
+function allowedBy({ markets }: Preparation, network: string): MarketChoice | null {
+  const largest = markets.reduce<string | null>((most, { minTvlUsd: next }) => next !== null && (most === null || compareDecimals(next, most) === 1) ? next : most, null);
+  return markets.length ? { networks: [...new Set(markets.flatMap(item => item.networks.length ? item.networks : [network]))], minTvlUsd: largest } : null;
+}
 /**
- * Where a deposit of this asset goes: the market its owner named, or the highest rate FloFi can use on the asset's own network, by the same rule a Guardian's condition is
- * judged by (`highestOffer`). When there is none on that network, the ones on other networks are named and none is taken: going there needs a bridge, and that is the
- * owner's to decide. `from`: the market it is in now.
+ * Where a deposit of this asset goes: the market its owner named, or the highest rate FloFi can use among the ones their condition counts, by the same rule the condition is judged
+ * by (`highestOffer`); without a condition, among the ones on the asset's own network. When that one is on another network, or there is none, the markets it could go to are named
+ * and none is taken: going there needs a bridge, and that is the owner's to decide. `from`: the market it is in now.
  */
 async function destination(context: Preparation, asset: string, from: string | null): Promise<Destination> {
   const { reads, market, now, owner } = context, wanted = assetOfKey(asset), own = (id: string) => placeOf(id)?.chain.startsWith(`${owner.namespace}:`) === true;
+  const allowed = allowedBy(context, wanted.network), { networks, minTvlUsd } = allowed ?? { networks: [], minTvlUsd: null };
+  const every = suppliableMarkets(wanted, allowed ? networks : LENDING_NETWORKS).filter(id => id !== from), large = ({ tvlUsd }: YieldMarket) => minTvlUsd === null || (compareDecimals(tvlUsd, minTvlUsd) ?? -1) >= 0;
   const taken = (found: YieldMarket): Destination => found.execution.kind === 'CLOSED_NOW' ? refuse('GUARDIAN_PREPARE_MARKET_CLOSED')
     : { market: found, ...(found.execution.kind === 'EXECUTABLE' ? placeOf(found.id) : null) ?? refuse('GUARDIAN_PREPARE_MARKET_UNSUPPORTED') };
   if (market !== null) {
-    if (market === from || !suppliableMarkets(wanted, LENDING_NETWORKS).includes(market)) return refuse('GUARDIAN_PREPARE_MARKET_UNSUPPORTED');
+    if (!every.includes(market)) return refuse('GUARDIAN_PREPARE_MARKET_UNSUPPORTED');
     if (!own(market)) return refuse('GUARDIAN_PREPARE_OTHER_WALLET_NEEDED');
     const rate = (await ratesOf(context, [market]))[0]?.rate;
-    return rate?.ok ? taken(rate.market) : refuse(rate?.code === 'YIELD_SOURCE_DISABLED' ? 'GUARDIAN_PREPARE_STEP_NOT_ENABLED' : 'GUARDIAN_PREPARE_RATES_UNREADABLE');
+    if (!rate?.ok) return refuse(rate?.code === 'YIELD_SOURCE_DISABLED' ? 'GUARDIAN_PREPARE_STEP_NOT_ENABLED' : 'GUARDIAN_PREPARE_RATES_UNREADABLE');
+    return large(rate.market) ? taken(rate.market) : refuse('GUARDIAN_PREPARE_MARKET_UNSUPPORTED');
   }
-  const offer = await highestOffer(wanted, { networks: [], minTvlUsd: null }, from, { rates: reads.rates }, now);
-  if (offer.ok) return taken(offer.market);
-  if (!NONE_HERE.has(offer.code)) return refuse('GUARDIAN_PREPARE_RATES_UNREADABLE');
-  const elsewhere = suppliableMarkets(wanted, LENDING_NETWORKS).filter(id => id !== from && own(id) && placeOf(id)?.token.network !== wanted.network);
-  const choices = (await ratesOf(context, elsewhere)).flatMap(({ id, rate }): PrepareChoice[] => {
-    const label = placeOf(id)?.place.label, apy = rate?.ok && rate.market.execution.kind === 'EXECUTABLE' ? rate.market.apy : null;
+  const offer = await highestOffer(wanted, { networks, minTvlUsd }, from, { rates: reads.rates }, now), here = (id: string) => placeOf(id)?.token.network === wanted.network;
+  if (offer.ok && here(offer.market.id)) return taken(offer.market);
+  if (!offer.ok && !NONE_HERE.has(offer.code)) return refuse('GUARDIAN_PREPARE_RATES_UNREADABLE');
+  const choices = (await ratesOf(context, every.filter(id => own(id) && (offer.ok || !here(id))))).flatMap(({ id, rate }): PrepareChoice[] => {
+    const label = placeOf(id)?.place.label, apy = rate?.ok && rate.market.execution.kind === 'EXECUTABLE' && large(rate.market) ? rate.market.apy : null;
     return label && apy !== null ? [{ asset: null, market: id, label: { EN: label, PT: label }, detail: percent(apy) }] : [];
   });
-  return choices.length ? refuse('GUARDIAN_PREPARE_CHOOSE_MARKET', { choices }) : refuse(from === null ? 'GUARDIAN_PREPARE_NO_MARKET' : 'GUARDIAN_PREPARE_NO_OTHER_MARKET');
+  if (choices.length) return refuse('GUARDIAN_PREPARE_CHOOSE_MARKET', { choices });
+  return refuse(offer.ok ? 'GUARDIAN_PREPARE_OTHER_WALLET_NEEDED' : from === null ? 'GUARDIAN_PREPARE_NO_MARKET' : 'GUARDIAN_PREPARE_NO_OTHER_MARKET');
 }
 type Arrival = { readonly place: LendingPlace; readonly limits: readonly GuardianLimitCode[] };
 /** Whether the market takes this amount now, which position of the wallet it joins there, and whether that position has a loan the deposit would also stand behind. */

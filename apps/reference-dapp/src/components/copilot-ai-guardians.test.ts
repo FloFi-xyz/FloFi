@@ -5,8 +5,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { HookHarness, deferred } from '../test-utils/hook-harness';
 import { alertOf, EVM_A, EVM_B, guardianId, guardianRule, guardiansView, guardianView, poolTarget, reading, report, ruleId, target } from '../test-utils/guardian-fixture';
 import { fixtureSnapshot } from '../test-utils/portfolio-snapshot-fixture';
-import { contextFor } from '../domain/copilot-test-fixtures';
-import { emptyWorkflow } from '../domain/initial-workflow';
+import { applyCommand, buildWorkflow, contextFor } from '../domain/copilot-test-fixtures';
+import { emptyPreparedWorkflow, emptyWorkflow, type Workflow } from '../domain/initial-workflow';
 import { storedMessage } from '../domain/conversation-persistence';
 import type { ChatMessage } from '../domain/chat-message';
 import type { CopilotReply } from '../domain/copilot-conversation';
@@ -73,7 +73,7 @@ describe.each(['live', 'replay', 'unavailable', 'off'])('assistant %s', mode => 
     expect(render().asksGuardians('Show my Guardians')).toBe('SEE'); expect(render().asksGuardians('Pause my loan Guardian')).toBe('CHANGE'); expect(render().asksGuardians('Swap 10 USDC to ETH')).toBeNull();
     const shown = await say('Mostra meus guardians');
     expect(shown).toMatchObject({ kind: 'ANSWER', markdown: true, recall: GUARDIAN_RECALL.SHOWN }); expect(shown.text).toContain('My hidden loan');
-    expect(f.guardians).toHaveBeenCalledTimes(1); expect(f.guardians).toHaveBeenCalledWith(undefined, EVM_A);
+    expect(f.guardians).toHaveBeenCalledTimes(1); expect(f.guardians).toHaveBeenCalledWith(expect.any(AbortSignal), EVM_A);
     expect((await say('pausa o segundo')).guardianCards).toMatchObject([{ kind: 'CHANGE', change: 'PAUSE', chosen: [guardianId('a')] }]);
     expect((await say('sim')).text).toBe('Use o botão Pausar do cartão.');
     expect(f.agent).not.toHaveBeenCalled(); expect(f.interpret).not.toHaveBeenCalled(); expect(f.load).not.toHaveBeenCalled();
@@ -101,6 +101,10 @@ describe('the reads', () => {
     expect(await say('Prepare a rebalance for my pool Guardian')).toMatchObject({ kind: 'UNSUPPORTED', text: 'The exit of this position is not confirmed yet. Step 2 opens when it is.' });
     expect(f.prepare).toHaveBeenCalledWith({ ...EVM_A }, { from: 'OCCURRENCE', occurrenceId: `occ_${'x'.repeat(26)}`, target: targetMark(poolTarget().key) });
   });
+  it('is never one that was already on its way: each question has a read of its own', async () => {
+    await opened(); await say('Show my Guardians'); account = { scope: 'two' }; render(); await say('Show my Guardians');
+    const signals = f.guardians.mock.calls.map(call => call[0] as AbortSignal); expect(signals).toHaveLength(2); for (const signal of signals) expect(signal).toBeInstanceOf(AbortSignal); expect(signals[0]).not.toBe(signals[1]);
+  });
   it('one that comes back for another wallet or account is not shown', async () => {
     for (const leave of [() => { f.wallet = { ...f.wallet, account: EVM_B.address }; }, () => { account = { scope: 'two' }; }]) {
       f.wallet = { ...f.wallet, account: EVM_A.address }; account = { scope: 'one' }; await opened();
@@ -108,6 +112,24 @@ describe('the reads', () => {
       const asked = say('Show my Guardians'); await flush(); leave(); render(); late.resolve(guardiansView([loan]));
       expect((await asked).text).toBe('The account changed. Open the page again.');
     }
+  });
+});
+
+describe('a workflow FloFi prepared', () => {
+  const before = () => f.store, opens = (workflow: Workflow) => { f.store = { ...f.store, state: { workflow, error: null }, context: contextFor(workflow) }; };
+  const steps = () => f.agent.mock.calls.at(-1)![0].context.steps.map((step: { summary: string }) => step.summary) as string[];
+  it('says no amount to a model, live and when it is opened again; one its owner changes on this page is theirs', async () => {
+    const kept = before(), base = emptyPreparedWorkflow(), { nodes } = buildWorkflow(['withdraw 1234.56 USDC from Aave on Base Sepolia', 'swap 56.78 USDC to WETH on Base Sepolia slippage 50 bps']), workflow = { ...base, revision: 1, nodes } as Workflow;
+    try {
+      opens(workflow); await opened(); await say('what is slippage?');
+      expect(steps()).toEqual(['Withdraw USDC · Aave V3 · Base Sepolia · amount shown only to the user', 'Swap USDC → WETH · Base Sepolia · amount shown only to the user']);
+      const edited = applyCommand(workflow, { type: 'SET_SWAP_AMOUNT', nodeId: nodes[1]!.nodeId, amount: '40', source: 'CHAT', baseRevision: 1 } as never); opens(edited); render(); await flush(); await say('and what is a stablecoin?');
+      expect(steps()).toEqual(['Withdraw USDC · Aave V3 · Base Sepolia · amount shown only to the user', 'Swap 40 USDC → WETH · Base Sepolia']); expect(sent()).not.toMatch(/1234|56\.78/);
+      // Opened again, whose each amount is is not known any more.
+      await opened(); await say('what is slippage?'); expect(steps()[1]).toBe('Swap USDC → WETH · Base Sepolia · amount shown only to the user');
+      // The same steps in a workflow the person wrote are as they were.
+      opens({ ...workflow, workflowId: 'workflow-mine' }); await opened(); await say('what is slippage?'); expect(steps()[0]).toBe('Withdraw 1234.56 USDC · Aave V3 · Base Sepolia');
+    } finally { f.store = kept; }
   });
 });
 

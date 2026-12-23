@@ -15,10 +15,11 @@ import { EXECUTION_ROUTES } from '../automations/assets.ts';
 import { AUTOMATION_KINDS, EXECUTION_MODE, type AutomationKind } from '../automations/definition.ts';
 import { AUTOMATION_FAQ_TOPICS, automationFaq, explainRuleStatusForModel, expressionLine, KIND_LABEL, observedLines, OUTCOME_LABEL, ruleKindLabel, ruleSummary, STATE_LABEL, watchesWallet, type Language } from '../automations/explain.ts';
 import { predicatesOf, publicReport } from '../automations/expression.ts';
-import { GUARDIAN_TYPES, guardianTypeText } from '../automations/guardian.ts';
+import { GUARDIAN_TYPES, guardianText, guardianTypeText } from '../automations/guardian.ts';
 import { walletOffset } from '../automations/guardian-evaluator.ts';
 import { nextPriceCheck } from '../automations/schedule.ts';
 import type { OverviewView, RuleHistoryView, RuleView } from '../automations/views.ts';
+import { typeLabel } from '../domain/guardian-view.ts';
 import { platformAnswer } from '../domain/intelligence/platform-guide.ts';
 import { translate } from '../i18n/translate.ts';
 import { refuse } from '../platform/refusal.ts';
@@ -118,14 +119,24 @@ export function automationTypes(language: Language) {
 // ── get_automation_status ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const label = (language: Language, table: Readonly<Record<string, string>>, code: string | null) => code === null ? null : table[code] ? translate(language, table[code]!) : code;
 /**
+ * A Guardian as an app outside FloFi may know it: without its name, which by default says what the person holds in the words of whoever made the token, and with its condition as it was set, without
+ * the asset its last check found. Every answer here and in `guardians.ts` is made from this one. Any other rule is as it was.
+ */
+export function publicRule<T extends RuleView>(rule: T): T {
+  if (rule.guardian === undefined) return rule;
+  const { guardian } = rule, text = (language: Language) => guardianText(guardian!.expression, language, null, rule.timezone).replace(/ {2,}/g, ' ').trim();
+  return { ...rule, name: '', ...guardian ? { guardian: { ...guardian, text: { EN: text('EN'), PT: text('PT') } } } : {} };
+}
+/**
  * One rule as FloFi's own records state it, with FloFi's explanation. Never an approval link, a balance or another owner's data. For a condition on the owner's own wallet, and for a Guardian,
  * the outcome of its checks and its proposals are left out as well (`withheld`): beside the person's number, each one says on which side of it their money was. What the
  * owner has to do about the rule (`attention`) stays.
  */
-function ruleStatus(owner: McpWalletOwner, stored: RuleView, history: RuleHistoryView | null, language: Language) {
+function ruleStatus(owner: McpWalletOwner, read: RuleView, history: RuleHistoryView | null, language: Language) {
+  const stored = publicRule(read);
   // A Guardian is told by its settings only (`guardians.ts` has the rest): also when it was checked says how near it is to alerting.
   const withheld = watchesWallet(stored), checks = stored.guardian === undefined ? null : ordinaryChecks(owner, stored), rule = checks ? { ...stored, lastEvaluationAt: checks.last, nextEvaluationAt: checks.next } : stored;
-  return { ruleId: rule.ruleId, name: rule.name, kind: rule.kind, kindLabel: translate(language, ruleKindLabel(rule)), state: rule.state,
+  return { ruleId: rule.ruleId, name: rule.guardian === undefined ? rule.name : typeLabel({ guardian: rule.guardian }, language), kind: rule.kind, kindLabel: translate(language, ruleKindLabel(rule)), state: rule.state,
     stateLabel: label(language, STATE_LABEL, rule.state), executionMode: rule.executionMode, owner: { namespace: owner.namespace, address: owner.address },
     ...rule.guardian ? { guardianId: rule.guardian.id } : {},
     summary: ruleSummary(rule, language), nextEvaluationAt: rule.nextEvaluationAt, lastEvaluationAt: rule.lastEvaluationAt,

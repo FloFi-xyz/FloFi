@@ -182,6 +182,7 @@ describe('words', () => {
     expect(line(reading('BETTER_APY', '2', 'TRUE'))).toEqual(['Extra APY elsewhere 2 percentage points', 'APY a mais em outro mercado 2 pontos percentuais']);
     expect(line(reading('LTV', null, 'UNKNOWN', { code: 'PORTFOLIO_BUSY' }))).toEqual(['Loan-to-value —', 'LTV —']);
     expect(line(reading('HEALTH_FACTOR', null, 'FALSE', { code: 'POSITION_NO_DEBT' }))).toEqual(['Health factor: no debt', 'Fator de saúde: sem dívida']);
+    expect(line(reading('BETTER_APY', null, 'FALSE', { code: 'NO_QUALIFYING_MARKET' }))).toEqual(['Extra APY elsewhere: no other market qualifies now', 'APY a mais em outro mercado: nenhum outro mercado atende aos critérios agora']);
     expect(line(reading('RANGE_DISTANCE', null, 'FALSE', { code: 'POSITION_FULL_RANGE' }))).toEqual(['Distance to the range edge: full range', 'Distância até a borda da faixa: faixa inteira']);
     for (const metric of GUARDIAN_METRICS) for (const text of line(reading(metric, '1'), 'USDC')) expect(text, metric).toMatch(/^\p{Lu}[^\n]*$/u);
   });

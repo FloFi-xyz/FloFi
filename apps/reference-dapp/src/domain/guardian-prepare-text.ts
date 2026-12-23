@@ -13,6 +13,7 @@ import { displayTokenAmount } from './token-amount-display.ts';
 
 const REFUSALS = Object.freeze({
   GUARDIAN_PREPARE_TARGET_INVALID: 'FloFi cannot prepare this for what you chose.',
+  GUARDIAN_PREPARE_WORKFLOW_UNFINISHED: 'The workflow in Build is not finished, so it was left as it is. Finish it or start a new one, then open this one.',
   GUARDIAN_PREPARE_UNAVAILABLE: 'FloFi could not prepare this now. Try again in a moment.',
   GUARDIAN_PREPARE_BUSY: 'FloFi is reading many wallets now. Try again in a moment.',
   GUARDIAN_PREPARE_STEP_NOT_ENABLED: 'One of the steps this needs is not available here now.',
@@ -52,6 +53,7 @@ const REFUSALS = Object.freeze({
   GUARDIAN_PREPARE_EXIT_UNPROVEN: 'FloFi could not confirm what the exit delivered, so it cannot build step 2 from it.',
   GUARDIAN_PREPARE_EXIT_NOT_FOUND: 'This position was not closed by a FloFi transaction of this wallet, so there is nothing to build step 2 from.',
   GUARDIAN_PREPARE_EXIT_SPENT: 'This wallet no longer has all that the exit delivered.',
+  GUARDIAN_PREPARE_EXIT_SWAPPED: 'This wallet already started a swap of a token the exit delivered. Step 2 is not built again. You can open the new position by hand.',
   GUARDIAN_PREPARE_REOPENED: 'A new position was already opened in this pool after the exit.',
   GUARDIAN_PREPARE_REOPEN_PENDING: 'A new position in this pool is being confirmed.',
   // Coins, deposits and balances
@@ -62,7 +64,7 @@ const REFUSALS = Object.freeze({
   GUARDIAN_PREPARE_NO_MARKET: 'FloFi has no market for this token on this network.',
   GUARDIAN_PREPARE_NO_OTHER_MARKET: 'FloFi has no other market for this token on this network.',
   GUARDIAN_PREPARE_MARKET_UNSUPPORTED: 'FloFi cannot move this token to that market.',
-  GUARDIAN_PREPARE_CHOOSE_MARKET: 'The markets for this token are on other networks. Choose one.',
+  GUARDIAN_PREPARE_CHOOSE_MARKET: 'This token has markets on other networks. Choose where it goes.',
   GUARDIAN_PREPARE_SEVERAL_POSITIONS: 'This wallet has more than one position in that market, so FloFi cannot say which one takes the deposit.',
   GUARDIAN_PREPARE_MARKET_CLOSED: 'This market does not take this deposit now.',
   GUARDIAN_PREPARE_RATES_UNREADABLE: 'The rates of these markets could not be read. Try again in a moment.',
@@ -97,6 +99,14 @@ export const isGuardianPrepareCode = (code: string): code is GuardianPrepareCode
 export const guardianPrepareText = (code: string, language: Language): string => translate(language, isGuardianPrepareCode(code) ? REFUSALS[code] : REFUSALS.GUARDIAN_PREPARE_UNAVAILABLE);
 /** What a prepared workflow does not do, or null for a code this version does not know. */
 export const guardianLimitText = (code: string, language: Language): string | null => Object.hasOwn(LIMITS, code) ? translate(language, LIMITS[code as GuardianLimitCode]) : null;
+
+/**
+ * Why a prepared workflow does not take the place of the one on the Canvas now, or null when it can. `standing`: how that one stands (`workflowStanding`, `domain/execution-result.ts`);
+ * null: nothing of it ran. One that is waiting for its owner, and one with steps that nobody ran, is its owner's to finish or to leave: it is never replaced by a click on another page.
+ */
+export const openingRefusal = ({ executing, standing, steps }: { readonly executing: boolean; readonly standing: 'ENDED' | 'SETTLING' | 'WALLET' | 'OPEN' | null; /** Whether it has any. */ readonly steps: boolean }):
+  'POSITION_WORKFLOW_EXECUTING' | 'GUARDIAN_PREPARE_WORKFLOW_UNFINISHED' | null => executing || standing === 'WALLET' || standing === 'SETTLING' ? 'POSITION_WORKFLOW_EXECUTING'
+  : standing === 'OPEN' || standing === null && steps ? 'GUARDIAN_PREPARE_WORKFLOW_UNFINISHED' : null;
 
 // ── Steps and figures ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 export type BothLanguages = { readonly EN: string; readonly PT: string };

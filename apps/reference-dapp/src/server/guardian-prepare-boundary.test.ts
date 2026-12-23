@@ -11,7 +11,7 @@ import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
 
 const APP = fileURLToPath(new URL('../..', import.meta.url)), ENTRY = 'src/server/guardian-prepare.ts';
-const OWN = ['server/guardian-prepare.ts', 'server/guardian-prepare-build.ts', 'server/guardian-prepare-pools.ts', 'server/guardian-prepare-reads.ts', 'server/position-exit-receipt.ts', 'domain/guardian-workflow.ts', 'domain/guardian-prepare-text.ts',
+const OWN = ['server/guardian-prepare.ts', 'server/guardian-prepare-build.ts', 'server/guardian-prepare-pools.ts', 'server/guardian-prepare-reads.ts', 'server/guardian-prepare-runs.ts', 'server/position-exit-receipt.ts', 'domain/guardian-workflow.ts', 'domain/guardian-prepare-text.ts',
   'domain/lending-restore.ts', 'domain/liquidity-rebalance.ts', 'domain/liquidity-position-choice.ts'];
 const source = (file: string) => readFileSync(join(APP, file), 'utf8');
 /** Without comments, which speak of what the code does not do. */

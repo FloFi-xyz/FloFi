@@ -203,7 +203,7 @@ type Rpc = Parameters<typeof readSolanaLendingMarkets>[0];
 async function readSolana(rpc: Rpc, owner: string, protocol: 'kamino-lend' | 'jupiter-lend', now: number): Promise<{ readonly position: LendingPositionView; readonly markets: readonly SolanaLendingMarketView[]; readonly view: LoanView }> {
   const read = solanaLendingJson(await readSolanaLendingMarkets(rpc, [protocol], now, { provenance: 'MOCKED' }));
   const found = solanaLendingJson(await discoverSolanaLendingPositions(rpc, owner, [protocol], now)).positions[0]!;
-  const byMarket = new Map(read.markets.map(item => [item.marketId, item])), position = solanaLendingPositionView(found, owner, { byMarket, observedAt: null, slot: null, unavailable: null })!;
+  const byMarket = new Map(read.markets.map(item => [item.marketId, item])), position = solanaLendingPositionView(found, owner, { byMarket, observedAt: null, slot: null, unavailable: null }, new Date(now))!;
   return { position, markets: read.markets, view: viewOf(solanaLoan(position, read.markets)) };
 }
 const only = (options: readonly { readonly item: LoanAsset; readonly units: bigint; readonly after: Loan }[]) => { expect(options).toHaveLength(1); return options[0]!; };

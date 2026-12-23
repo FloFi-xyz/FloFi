@@ -129,8 +129,9 @@ function deploymentYields(env: Env): YieldReadPort {
   return { markets: query => port().then(p => p.markets(query)).catch(() => portUnavailable), byId: ids => port().then(p => p.byId(ids)).catch(() => portUnavailable),
     history: (id, days) => port().then(p => p.history(id, days)).catch(() => ({ ok: false, code: 'SOURCE_UNAVAILABLE' }) as const) };
 }
+const NO_BUDGET = async (): Promise<boolean> => false;
 const deploymentPortfolio = (env: Env): PortfolioReader => async (wallet, { parts, slotWaitMs } = {}) => {
-  try { return await (await import('../server/portfolio-service.ts')).readPortfolioSnapshot({ wallets: [{ ...wallet, verified: true, origin: 'ACCOUNT' }], env, ...parts ? { parts } : {}, ...slotWaitMs === undefined ? {} : { seams: { slotWaitMs } } }); }
+  try { return await (await import('../server/portfolio-service.ts')).readPortfolioSnapshot({ wallets: [{ ...wallet, verified: true, origin: 'ACCOUNT' }], env, ...parts === 'UNPRICED' ? { admit: NO_BUDGET } : parts ? { parts } : {}, ...slotWaitMs === undefined ? {} : { seams: { slotWaitMs } } }); }
   catch { return { ok: false, code: 'PORTFOLIO_UNAVAILABLE' }; }
 };
 /** Whether this deployment has a yield provider with history (`server/yield-provider-config.ts`); without one a TVL change cannot be read. */
