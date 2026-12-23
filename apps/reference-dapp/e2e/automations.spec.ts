@@ -787,7 +787,7 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     await expect(edit).toHaveCount(0);
     await expect(card).toContainText(whole.replace('$250', '$260'));
     const edited = await expressionOf(rule.rule_id);
-    expect(edited.version).toBe(saved.version + 1);
+    expect(Number(edited.version)).toBe(Number(saved.version) + 1);
     expect(JSON.stringify(edited.expression)).toBe(JSON.stringify(saved.expression).replace('"250"', '"260"'));
     expect((await walletRequests(page)).filter(m => SIGNING.includes(m))).toEqual([]);
     networkGuard.assertClean();

@@ -238,7 +238,8 @@ test('V2 Portfolio: both themes, Portuguese and a phone hold every part without 
     }
   }
   await page.setViewportSize({ width: 1440, height: 1000 }); await page.getByRole('button', { name: 'Open wallet menu' }).click(); await page.getByRole('menuitemradio', { name: 'PT' }).click(); await page.keyboard.press('Escape');
-  await expect(view.region('Patrimônio líquido')).toContainText('$5.662,00'); await expect(view.region('Patrimônio líquido')).toContainText('Completo'); await expect(view.region('Tokens fora da lista da FloFi')).toContainText('Não verificado pela FloFi');
+  // The unverified $12.00 token is there twice.
+  await expect(view.region('Patrimônio líquido')).toContainText('$5.674,00'); await expect(view.region('Patrimônio líquido')).toContainText('Completo'); await expect(view.region('Tokens fora da lista da FloFi')).toContainText('Não verificado pela FloFi');
   await page.setViewportSize({ width: 320, height: 1000 }); expect(await fits(page)).toBe(true);
 });
 
