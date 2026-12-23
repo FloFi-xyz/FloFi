@@ -145,7 +145,7 @@ test('the actual pinned Privy catalog hook needs no WalletConnect permission in 
   expect(entry.code).toContain('fixture-only'); // Fail if SDK/CJS changes bypass the isolated context fixture.
   const nonce = cspNonce(), policy = accountPagePolicy(nonce, {});
   expect(policy).not.toMatch(/walletconnect/);
-  await page.route('**/__catalog-probe.js', route => route.fulfill({ contentType: 'application/javascript', body: entry.code }));
+  await page.route('**/__catalog-probe.js', route => route.fulfill({ contentType: 'application/javascript; charset=utf-8', body: entry.code }));
   await page.route('**/__catalog-probe', route => route.fulfill({ contentType: 'text/html', headers: { 'content-security-policy': policy },
     body: '<!doctype html><div id="probe"></div><script src="/__catalog-probe.js"></script>' }));
   const list = PRIVY_WALLET_LIST;
