@@ -42,13 +42,15 @@ export type CircleDoubleOptions = {
     readonly paymasterPostOpGasLimit: bigint };
   /** The gas an executed operation actually used, and its price (the EntryPoint's `actualGasCost` = their product). */
   readonly actualGasUsed?: bigint; readonly gasPrice?: bigint;
+  /** MASTER-002 (P02): a chain Circle does not serve (Robinhood Chain): the EntryPoints and the bundler alone, no paymaster or USDC. */ readonly withoutCircle?: true;
 };
 export type CircleDouble = ReturnType<typeof createCircleDouble>;
 
 export function createCircleDouble(evm: EvmDouble, options: CircleDoubleOptions) {
-  const chainId = options.chainId, pins = C.circlePinsOf(chainId) ?? (() => { throw new Error('CIRCLE_CHAIN_NOT_MODELED'); })();
+  const chainId = options.chainId, pins = options.withoutCircle ? { usdc: '', paymasters: {} as Readonly<Record<string, string>> } : C.circlePinsOf(chainId) ?? (() => { throw new Error('CIRCLE_CHAIN_NOT_MODELED'); })();
   const usdc = pins.usdc, usdcPerEth = options.usdcPerEth ?? 3_000_000_000n, surcharge = options.surchargeBps ?? 1_000n;
   const permitNonces = new Map<string, bigint>(), entryPointNonces = new Map<string, bigint>();
+  const deposits = new Map<string, bigint>();
   const operations = new Map<string, { readonly txHash: string | null; readonly sender: string; readonly nonce: bigint }>();
   let unverified: 'NO_CODE' | 'WRONG_ENTRY_POINT' | 'WRONG_DOMAIN' | null = null, dropNext = false, sends = 0, estimates = 0, entryPointQueries = 0;
   let additional = options.additionalGasCharge === undefined ? 40_000n : options.additionalGasCharge;
@@ -80,7 +82,7 @@ export function createCircleDouble(evm: EvmDouble, options: CircleDoubleOptions)
   };
 
   // ── The bundler (JSON-RPC behind FloFi's own client) ─────────────────────────────────────────────────────────────────────
-  type Checked = { readonly op: erc4337.PackedUserOperation; readonly kind: erc4337.OwnerAccountKind; readonly paymaster: string; readonly data: C.CirclePaymasterData;
+  type Checked = { readonly op: erc4337.PackedUserOperation; readonly kind: erc4337.OwnerAccountKind; readonly paymaster: string; readonly data: C.CirclePaymasterData | null;
     readonly prefund: bigint; readonly delegate: string | undefined; readonly applyAuthorization: () => void };
   let authorizationsApplied = 0;
   async function validate(rpcOp: erc4337.RpcUserOperation & { readonly eip7702Auth?: unknown }, entryPoint: string, send: boolean): Promise<Checked> {
@@ -118,6 +120,12 @@ export function createCircleDouble(evm: EvmDouble, options: CircleDoubleOptions)
       if (!valid) return refuse('AA24 signature error');
     }
     const pm = erc4337.unpackPaymasterAndData(op.paymasterAndData);
+    // MASTER-002 (P02): no paymaster: the EntryPoint takes the whole prefund from the account (its deposit first), before the calls run.
+    if (!pm) {
+      const prefund = erc4337.maxPrefund(erc4337.userOperationGas(op)), deposit = deposits.get(sender) ?? 0n;
+      if (BigInt(String(await evm.rpc('eth_getBalance', [sender, 'latest']))) + deposit < prefund) return refuse('AA21 didn\'t pay prefund');
+      return { op, kind, paymaster: '0x' + '0'.repeat(40), data: null, prefund, delegate, applyAuthorization };
+    }
     if (!pm || pm.paymaster !== C.circlePaymasterOf(chainId, ep)) return refuse('AA30 paymaster not deployed');
     let data: C.CirclePaymasterData;
     try { data = C.decodeCirclePaymasterData(pm.data); } catch { return refuse('AA33 reverted: invalid paymaster data'); }
@@ -144,18 +152,27 @@ export function createCircleDouble(evm: EvmDouble, options: CircleDoubleOptions)
     // The bundle's type-4 transaction applies the owner's authorization first (persisted whatever the operation's own outcome).
     c.applyAuthorization();
     const calls = erc4337.decodeOwnerAccountCallData(c.kind, c.op.callData);
-    const actualGasCost = (options.actualGasUsed ?? 180_000n) * (options.gasPrice ?? 1_000_000_000n), charge = prefundOf(actualGasCost);
+    const actualGasCost = (options.actualGasUsed ?? 180_000n) * (options.gasPrice ?? 1_000_000_000n), charge = prefundOf(actualGasCost), data = c.data;
+    const mined = (txHash: string) => {
+      entryPointNonces.set(nonceKey(ep, sender, key), (entryPointNonces.get(nonceKey(ep, sender, key)) ?? 0n) + 1n);
+      operations.set(userOpHash, { txHash, sender, nonce: c.op.nonce });
+      return userOpHash;
+    };
+    if (!data) {
+      // The account pays what its deposit does not cover; what the operation did not use is credited to that deposit, never sent back.
+      const deposit = deposits.get(sender) ?? 0n, missing = c.prefund > deposit ? c.prefund - deposit : 0n, balance = BigInt(String(await evm.rpc('eth_getBalance', [sender, 'latest'])));
+      evm.control.fundNative(sender, balance - missing); deposits.set(sender, deposit + missing - actualGasCost);
+      return mined(evm.control.entryPointOperation(sender, calls, { entryPoint: ep, userOpHash, paymaster: c.paymaster, bundler: BUNDLER, nonce: c.op.nonce, actualGasCost, validation: () => [], postOp: () => [] }));
+    }
     const txHash = evm.control.entryPointOperation(sender, calls, { entryPoint: ep, userOpHash, paymaster: c.paymaster, bundler: BUNDLER, nonce: c.op.nonce, actualGasCost,
       validation: () => {
         // The paymaster's validation: USDC.permit (sets the allowance, consumes the nonce), then the prefund pulled against it.
         permitNonces.set(sender, (permitNonces.get(sender) ?? 0n) + 1n);
-        evm.control.setAllowance(usdc, sender, c.paymaster, c.data.permitAmount - c.prefund);
-        return [{ address: usdc, topics: [APPROVAL, topic(sender), topic(c.paymaster)], data: word(c.data.permitAmount) }, usdcTransfer(sender, c.paymaster, c.prefund)];
+        evm.control.setAllowance(usdc, sender, c.paymaster, data.permitAmount - c.prefund);
+        return [{ address: usdc, topics: [APPROVAL, topic(sender), topic(c.paymaster)], data: word(data.permitAmount) }, usdcTransfer(sender, c.paymaster, c.prefund)];
       },
       postOp: () => c.prefund > charge ? [usdcTransfer(c.paymaster, sender, c.prefund - charge)] : [] });
-    entryPointNonces.set(nonceKey(ep, sender, key), (entryPointNonces.get(nonceKey(ep, sender, key)) ?? 0n) + 1n);
-    operations.set(userOpHash, { txHash, sender, nonce: c.op.nonce });
-    return userOpHash;
+    return mined(txHash);
   }
   const bundlerRpc = async (method: string, params: readonly unknown[]): Promise<unknown> => {
     const p = params as unknown[];
@@ -164,11 +181,11 @@ export function createCircleDouble(evm: EvmDouble, options: CircleDoubleOptions)
       case 'eth_supportedEntryPoints': entryPointQueries += 1; return [...options.supportedEntryPoints ?? [erc4337.ENTRY_POINT_V0_7, erc4337.ENTRY_POINT_V0_8]];
       case 'eth_estimateUserOperationGas': {
         estimates += 1;
-        await validate(p[0] as erc4337.RpcUserOperation, String(p[1]), false);
+        const asked = await validate(p[0] as erc4337.RpcUserOperation, String(p[1]), false);
         const e = options.estimate ?? { verificationGasLimit: 110_000n, callGasLimit: 160_000n, preVerificationGas: 60_000n, paymasterVerificationGasLimit: 120_000n,
           paymasterPostOpGasLimit: 30_000n };
         return { verificationGasLimit: hex(e.verificationGasLimit), callGasLimit: hex(e.callGasLimit), preVerificationGas: hex(e.preVerificationGas),
-          paymasterVerificationGasLimit: hex(e.paymasterVerificationGasLimit), paymasterPostOpGasLimit: hex(e.paymasterPostOpGasLimit) };
+          ...asked.data ? { paymasterVerificationGasLimit: hex(e.paymasterVerificationGasLimit), paymasterPostOpGasLimit: hex(e.paymasterPostOpGasLimit) } : {} };
       }
       case 'eth_sendUserOperation': return send(p[0] as erc4337.RpcUserOperation, String(p[1]));
       case 'eth_getUserOperationReceipt': {
@@ -194,6 +211,8 @@ export function createCircleDouble(evm: EvmDouble, options: CircleDoubleOptions)
       /** The next accepted operation is lost (never mined, then unknown to the bundler): FloFi must resend the same bytes, never others. */
       dropNextSend() { dropNext = true; },
       sends: () => sends, estimates: () => estimates,
+      /** MASTER-002 (P02): the ETH the EntryPoint holds for an account (what its owner-paid operations did not use). */
+      depositOf: (owner: string) => deposits.get(owner.toLowerCase()) ?? 0n,
       /** How many EIP-7702 authorizations a mined bundle applied (an owner's first-use upgrade). */
       authorizationsApplied: () => authorizationsApplied,
       /** How many times the bundler was asked which EntryPoints it serves (FloFi's client caches the answer per process). */

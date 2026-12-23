@@ -34,7 +34,9 @@ const WALLET_BATCH_OUTCOME_UNKNOWN = 'WALLET_BATCH_OUTCOME_UNKNOWN';
  * the chain can never prove it did not (`workflow-runs/service.ts`, named here as `WALLET_BATCH_OUTCOME_UNKNOWN` is). Its recipients may have been
  * paid: worded exactly as WALLET_BATCH_OUTCOME_UNKNOWN, never "stopped before submission" or "stopped before any step completed".
  */
-const MAY_HAVE_EXECUTED: ReadonlySet<string> = new Set([WALLET_BATCH_OUTCOME_UNKNOWN, 'BATCH_PAYMENT_EARLIER_REQUEST_LANDED', 'BATCH_PAYMENT_EARLIER_REQUEST_UNPROVABLE']);
+const MAY_HAVE_EXECUTED: ReadonlySet<string> = new Set([WALLET_BATCH_OUTCOME_UNKNOWN, 'BATCH_PAYMENT_EARLIER_REQUEST_LANDED', 'BATCH_PAYMENT_EARLIER_REQUEST_UNPROVABLE',
+  // MASTER-002 (P04): the same two for a Solana step FloFi Wallet signs as its own group.
+  'SOLANA_STEP_EARLIER_REQUEST_LANDED', 'SOLANA_STEP_EARLIER_REQUEST_UNPROVABLE']);
 const mayHaveExecuted = (code: string | null | undefined) => typeof code === 'string' && MAY_HAVE_EXECUTED.has(code);
 /** Whether a batch of the run may have executed without FloFi knowing (a step or group carries one of `MAY_HAVE_EXECUTED`). */
 const batchOutcomeUnknown = (run: WorkflowRunProgress) => [...run.groups ?? [], ...run.steps].some(item => mayHaveExecuted(item.code))

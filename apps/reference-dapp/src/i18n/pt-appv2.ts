@@ -207,9 +207,9 @@ export const portugueseAppV2: Readonly<Record<string, string>> = {
   // Agents
   'The same FloFi in the app, in the chat and in your AI. The AI suggests. You sign here.': 'O mesmo FloFi no app, no chat e na sua IA. A IA sugere. Você assina aqui.',
   'Connect an agent': 'Conectar um agente',
-  'Add FloFi as a custom connector.': 'Adicione a FloFi como conector personalizado.',
-  'Add FloFi as an app in ChatGPT.': 'Adicione a FloFi como app no ChatGPT.',
-  'See the steps': 'Ver o passo a passo',
+  'Add the FloFi connector to Claude.': 'Adicione o conector da FloFi ao Claude.',
+  'Add the FloFi app to ChatGPT.': 'Adicione o app da FloFi ao ChatGPT.',
+  'View step-by-step guide': 'Ver o passo a passo',
   'Hide the steps': 'Ocultar o passo a passo',
   'Another agent': 'Outro agente',
   'MCP server address:': 'Endereço do servidor MCP:',

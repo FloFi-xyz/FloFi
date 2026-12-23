@@ -16,6 +16,7 @@
  */
 import { circlePaymaster } from '@defi-workflow-engine/reference-compiler';
 import { circleFactsOf } from '../user-funded/circle-facts';
+import { firstUseFactsOf } from '../user-funded/first-use-facts';
 
 export type Answer<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly code: string };
 /** What the server's preparation of a group returns (`PreparedGroupView`): the artifact and the run's wallet that signs it. */
@@ -25,11 +26,12 @@ export type PreparedCircleGroup = { readonly prepared: unknown; readonly feePaye
  * a FloFi Wallet Batch Payment, whose only atomic path is this operation: "Not now" leaves every payment unsent (there are no single steps instead).
  */
 export type CircleConsentOffer = { readonly chainId: number; readonly upgrade: boolean; readonly maxFee: string; readonly payment?: true;
+  /** MASTER-002 (P02): the fee is paid in the address's own ETH (`maxFee` in wei), as its first operation; absent: in USDC through Circle. */ readonly eth?: true;
   /** The preparation this card shows; the owner's answer names it (`CircleFacts.preparationId`; absent only on one stored before identities). */
   readonly preparationId?: string };
 
 /** The networks where Circle's paymaster is pinned (Ethereum, Base, Arbitrum One): only there may a group's fee be paid in USDC through Circle. */
-const circleChain = (chain: string) => /^eip155:[1-9][0-9]{0,18}$/.test(chain) && circlePaymaster.circlePinsOf(Number(chain.slice('eip155:'.length))) !== null;
+export const circleChain = (chain: string) => /^eip155:[1-9][0-9]{0,18}$/.test(chain) && circlePaymaster.circlePinsOf(Number(chain.slice('eip155:'.length))) !== null;
 type RunLike = { readonly mode: string | null; readonly state: string; readonly currentStep: number;
   readonly steps: readonly { readonly index: number; readonly state: string }[];
   readonly groups?: readonly { readonly index: number; readonly chain: string; readonly strategy: string; readonly state: string; readonly steps: readonly [number, number] }[] | null };
@@ -52,6 +54,9 @@ export function floFiWalletCircleGroup(run: RunLike, wallet: string | null | und
  */
 export function circleConsentOffer(prepared: unknown): CircleConsentOffer | null {
   const p = prepared && typeof prepared === 'object' ? prepared as Readonly<Record<string, unknown>> : null;
+  // MASTER-002 (P02): a Batch Payment that upgrades the address and pays in ETH: always asked about while its upgrade is unsigned, never silent.
+  const first = p ? firstUseFactsOf(p) : null;
+  if (first) return first.stage === 'AUTHORIZATION' ? { chainId: first.upgrade.chainId, upgrade: true, maxFee: first.maximum, payment: true, eth: true, preparationId: first.preparationId } : null;
   const c = p?.kind === 'EVM_USER_OPERATION' ? circleFactsOf(p) : null;
   if (!c || c.plannedStrategy !== 'EVM_OWNER_STEP' && !c.atomicOnly || c.stage === 'OPERATION' || c.permitSignature || c.upgrade?.signature) return null;
   const chainId = Number(p!.chainId);

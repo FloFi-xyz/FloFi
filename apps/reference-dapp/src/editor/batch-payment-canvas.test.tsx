@@ -67,7 +67,7 @@ describe('BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 Batch Payment card (Ca
     expect(html).toContain('aria-label="Recipient 3 amount (USDC)"');
     expect(html).toContain('3 recipients');
     expect(html).toContain('Total: 150 USDC');
-    expect(html).toContain('All payments run together in one wallet approval, or none of them run.');
+    expect(html).toContain('All payments run together, or none of them run.');
     expect(html).toMatch(/<button type="submit" class="composer-amount-apply">Apply batch payment<\/button>/);
     const duplicate = renderToStaticMarkup(createElement(BatchPaymentFields, { batch: data([{ recipient: A, amount: '1' }, { recipient: A, amount: '2' }]) }));
     expect(duplicate).toContain('An address appears more than once. Remove the repeated recipient: payments are never merged.');

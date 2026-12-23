@@ -682,9 +682,17 @@ test.describe('post-#254 hotfix: Agents connects Claude and ChatGPT', () => {
   test('V2: each assistant shows its own steps and the FloFi MCP address to copy; nothing is assumed connected (EN, PT, phone)', async ({ page, context, networkGuard }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: E2E_APP_ORIGIN });
     await page.goto('/app/agents');
-    const agents = main(page), card = (provider: string) => agents.locator('div, li, article').filter({ has: page.locator('strong', { hasText: new RegExp(`^${provider}$`) }) }).filter({ has: page.getByRole('button', { name: /^(See|Hide) the steps$/ }) }).last();
+    const agents = main(page), card = (provider: string) => agents.locator('div, li, article').filter({ has: page.locator('strong', { hasText: new RegExp(`^${provider}$`) }) }).filter({ has: page.getByRole('button', { name: /^(View step-by-step guide|Hide the steps)$/ }) }).last();
     const claude = card('Claude').getByRole('button'), chatgpt = card('ChatGPT').getByRole('button');
-    await expect(claude).toHaveText('See the steps'); await expect(chatgpt).toHaveText('See the steps');
+    await expect(claude).toHaveText('View step-by-step guide'); await expect(chatgpt).toHaveText('View step-by-step guide');
+    // BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P08): side by side, both buttons have one size and one line, however long each card's sentence is.
+    const level = async (first: Locator, second: Locator) => {
+      const [a, b] = [(await first.boundingBox())!, (await second.boundingBox())!];
+      expect({ y: b.y, width: b.width, height: b.height }).toEqual({ y: a.y, width: a.width, height: a.height });
+      expect(b.x).toBeGreaterThan(a.x + a.width);
+    };
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await level(claude, chatgpt);
     // This loopback deployment has no live assistant connection: none is claimed.
     await expect(agents.getByText('Agent connected', { exact: true })).toHaveCount(0);
     await expect(agents.getByText(/^(Agent connections are not enabled on this deployment\.|No agent connected yet\..*)$/)).toBeVisible();
@@ -717,7 +725,10 @@ test.describe('post-#254 hotfix: Agents connects Claude and ChatGPT', () => {
     await chooseLanguage(context, 'PT');
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.reload();
-    await agents.getByRole('button', { name: 'Ver o passo a passo', exact: true }).nth(1).click();
+    const guides = agents.getByRole('button', { name: 'Ver o passo a passo', exact: true });
+    await expect(guides).toHaveCount(2);
+    await level(guides.nth(0), guides.nth(1));
+    await guides.nth(1).click();
     const ptSetup = agents.getByRole('region', { name: 'Conectar o ChatGPT à FloFi', exact: true });
     await expect(ptSetup).toContainText('ative o Modo de desenvolvedor');
     await expect(ptSetup.getByRole('button', { name: 'Copiar a URL do servidor MCP da FloFi', exact: true })).toBeVisible();

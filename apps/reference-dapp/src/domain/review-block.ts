@@ -6,7 +6,7 @@
  * value carries the full value for a tooltip.
  */
 import { shortTokenDecimal } from './token-amount-display';
-import { feeAmountText } from './token-fee';
+import { feeAmountText, FIRST_USE_SIGNATURES } from './token-fee';
 import type { EditorExecutionReview, ReviewAmount } from '../editor/workflow-execution';
 
 /** A catalog key and its parameters; `full` holds the untruncated amounts (tooltip). */
@@ -188,8 +188,8 @@ export function reviewBlockView(review: EditorExecutionReview): ReviewBlockView 
   return { steps: review.steps.map(stepLine), minimum, fee, permissions: permissionLines, access, otherPermissions,
     ...solana.length ? { feeNote: BigInt(deposits) > 0n ? text('Includes up to {0} in deposits for recipients who need a token account.', [feeAmountText(deposits, 'lamports')]) : null } : {},
     // The one-time smart-account upgrade happens inside a confirmation: it is an account change the owner approves, so it is said here.
-    setup: counts.oneTimeSetup.includes('EVM_SMART_ACCOUNT_UPGRADE') ? text('includes a one-time smart-account upgrade of this account') : null,
-    signatures: circle.length ? text('Two signatures: a USDC permit for the fee, then the operation') : null,
+    setup: counts.oneTimeSetup.includes('EVM_SMART_ACCOUNT_UPGRADE') || review.groups.some(g => g.firstUse) ? text('includes a one-time smart-account upgrade of this account') : null,
+    signatures: circle.length ? text('Two signatures: a USDC permit for the fee, then the operation') : review.groups.some(g => g.firstUse) ? text(FIRST_USE_SIGNATURES) : null,
     walletRequests: counts.networkSwitches > 0
       ? text(counts.atLeast ? 'at least {0} + {1} network switch(es)' : '{0} + {1} network switch(es)', [String(counts.walletPrompts), String(counts.networkSwitches)])
       : counts.atLeast ? text('at least {0}', [String(counts.walletPrompts)]) : text('{0}', [String(counts.walletPrompts)]) };

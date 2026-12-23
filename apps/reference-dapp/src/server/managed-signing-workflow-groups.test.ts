@@ -5,12 +5,14 @@
  * FloFi never relayed. Each is re-derived from the stored run; another run, owner, group, network, byte or state never matches.
  * MOCKED loopback doubles; nothing is signed here (the gate decides whether Privy may be asked).
  */
-import { describe, expect, it } from 'vitest';
-import { createMockedSolanaTransferChain, createMockedSolanaWallet, erc4337, SOLANA_MAINNET_TOKENS, SOLANA_MAINNET_TRANSFER } from '@defi-workflow-engine/reference-compiler';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createMockedSolanaJupiter, createMockedSolanaTransferChain, createMockedSolanaWallet, erc4337, SOLANA_MAINNET_TOKENS, SOLANA_MAINNET_TRANSFER } from '@defi-workflow-engine/reference-compiler';
 import { requirementOf } from '../delegation/steps.ts';
 import { composeWorkflow } from '../engine/strategy-engine';
 import { prepareGroup, type Prepared, type SolanaGroupTx, type UserFundedDeps } from '../user-funded/groups.ts';
-import { OPERATION_REVOKE_GAS, operationRevokeSigningContext, solanaBatchSigningContext } from '../wallet/flofi-signing.ts';
+import { koraGasFromEnv } from '../gas-abstraction/kora/runtime.ts';
+import { startKoraDouble, type KoraDouble } from '../test-utils/kora-double.ts';
+import { OPERATION_REVOKE_GAS, operationRevokeSigningContext, solanaBatchSigningContext, solanaStepSigningContext } from '../wallet/flofi-signing.ts';
 import { parseSigningRequest, resolveManagedSigning, type CircleSigningRun, type ManagedSigningDeps, type ManagedSigningRequest } from './managed-signing.ts';
 
 const NOW = new Date('2026-11-27T12:00:00.000Z'), RUN = 'wfr_' + 'a'.repeat(26), OTHER_RUN = 'wfr_' + 'b'.repeat(26), NO_MATCH = { ok: false, code: 'FLOFI_WALLET_NO_MATCHING_REVIEW' };
@@ -82,6 +84,102 @@ describe('P05: FloFi Wallet signs a workflow run\'s due Solana Batch Payment', (
   });
 });
 
+/**
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P04): a run of two Solana steps, its second step due: PREPARED as FloFi Wallet's own one-transaction group. MOCKED
+ * transfer cluster, MOCKED Jupiter and the loopback Kora double only.
+ */
+const doubles: KoraDouble[] = [];
+afterEach(async () => { while (doubles.length) await doubles.pop()!.close(); });
+async function step(kind: 'SOL' | 'USDC' | 'SWAP' | 'KORA') {
+  const USDC = SOLANA_MAINNET_TOKENS.USDC.mint, SOLANA = SOLANA_MAINNET_TRANSFER.chain, wallet = createMockedSolanaWallet(), owner = wallet.owner, recipient = createMockedSolanaWallet().owner;
+  let deps: UserFundedDeps = { chains: [SOLANA], evm: () => null, bundler: () => null, jupiter: null, solana: null, now: () => NOW }, signer: string | null = null;
+  if (kind === 'SWAP') {
+    const chain = createMockedSolanaJupiter();
+    chain.fund(owner, 5_000_000_000n, { USDC: 100_000_000n });
+    deps = { ...deps, solana: chain.rpc, jupiter: chain.http as unknown as NonNullable<UserFundedDeps['jupiter']> };
+  } else {
+    const chain = createMockedSolanaTransferChain({});
+    chain.createMint(USDC, { decimals: 6 });
+    if (kind === 'KORA') {
+      const double = await startKoraDouble({ rpc: chain.rpc, tokens: [{ mint: USDC, decimals: 6 }] });
+      doubles.push(double);
+      chain.fundWallet(double.signer, 5_000_000_000n); chain.fundToken(double.payment, USDC, 0n);
+      const kora = koraGasFromEnv({ FLOFI_KORA_TOKEN_GAS: 'enabled', FLOFI_PIMLICO_KORA_RPC_URL: double.url, FLOFI_KORA_SIGNER: double.signer, FLOFI_KORA_PAYMENT_ADDRESS: double.payment });
+      deps = { ...deps, kora }; signer = double.signer;
+    } else chain.fundWallet(owner, 10_000_000_000n);
+    chain.fundToken(owner, USDC, 100_000_000n);
+    deps = { ...deps, solana: chain.rpc };
+  }
+  const send = (asset: string, amount: string) => ({ action: 'transfer', network: 'solana', asset, amount, recipient });
+  const composed = composeWorkflow({ version: 2, steps: [send('SOL', '0.1'),
+    kind === 'SWAP' ? { action: 'swap', network: 'solana', inputAsset: 'USDC', outputAsset: 'SOL', amount: '5' } : kind === 'SOL' ? send('SOL', '1.5') : send('USDC', '7')] });
+  if (!composed.ok) throw new Error(composed.code);
+  const r = value(await prepareGroup(deps, composed, value(requirementOf(composed)), { runId: RUN, groupIndex: 1, strategy: 'SOLANA_SIGN_ALL', chain: SOLANA, feePayer: owner, stepFrom: 1, stepTo: 1,
+    wallet: 'FLOFI_WALLET' }));
+  const tx = (r.prepared as unknown as { transactions: readonly SolanaGroupTx[] }).transactions[0]!;
+  const group: Group = { groupIndex: 1, chain: SOLANA, feePayer: owner, strategy: 'SOLANA_SIGN_ALL', state: 'PREPARED', stepFrom: 1, stepTo: 1, validUntil: r.validUntil, prepared: r.prepared, authorization: null };
+  const run: CircleSigningRun['run'] = { runId: RUN, mode: 'USER_FUNDED', state: 'RUNNING', currentStep: 1 };
+  const gate = (patch: { run?: Partial<CircleSigningRun['run']>; group?: Partial<Group>; others?: readonly Group[]; managed?: boolean; now?: number } = {}): ManagedSigningDeps => ({
+    load: async (_flow, id) => id === RUN ? { run: { ...run, ...patch.run }, groups: [...patch.others ?? [], { ...group, ...patch.group }] } : (() => { throw new Error('WORKFLOW_RUN_NOT_FOUND'); })(),
+    managed: (ecosystem, address) => patch.managed !== false && ecosystem === 'solana' && address === owner, now: () => patch.now ?? NOW.getTime() });
+  const request = (patch: Partial<Extract<ManagedSigningRequest, { ecosystem: 'solana' }>> = {}): ManagedSigningRequest =>
+    ({ ecosystem: 'solana', chain: 'solana:mainnet', address: owner, message: fromBase64(tx.message), wire: fromBase64(tx.unsignedTransaction), ...patch });
+  return { owner, recipient, signer, tx, group, prepared: r.prepared as Prepared, validUntil: r.validUntil.getTime(), gate, request, context: solanaStepSigningContext(RUN)! };
+}
+
+describe('MASTER-002 P04: FloFi Wallet signs a workflow run\'s due Solana step, one transaction and one confirmation at a time', () => {
+  it('a transfer, a swap and a transfer whose fee Kora fronts: exactly the prepared bytes, said in the step\'s own words', async () => {
+    for (const [kind, action, expected] of [['SOL', 'Transfer', { 'You send': '1.5 SOL', 'Max network cost': expect.stringMatching(/^0\.0000\d+ SOL$/) }], ['USDC', 'Transfer', { 'You send': '7 USDC', 'Token mint': SOLANA_MAINNET_TOKENS.USDC.mint }],
+      ['SWAP', 'Swap', { 'You pay': '5 USDC', Provider: 'Jupiter' }], ['KORA', 'Transfer', { 'You send': '7 USDC' }]] as const) {
+      const s = await step(kind);
+      expect(s.context).toEqual({ flow: 'solana-workflow-step', runId: RUN });
+      const parsed = parseSigningRequest({ op: 'solana_sign_transaction', address: s.owner, chain: 'solana:mainnet', transaction: s.tx.unsignedTransaction, signing: s.context })!;
+      const r = value(await resolveManagedSigning(parsed.context, parsed.request, s.gate())), lines = Object.fromEntries(r.summary.lines.map(l => [l.label, l.value]));
+      expect(r, kind).toMatchObject({ attempt: `solana-workflow-step:${RUN}:g1:${s.tx.messageHash}`, owner: s.owner, expiresAtMs: s.validUntil,
+        summary: { network: 'Solana', chain: 'solana:mainnet', realFunds: true, action, owner: s.owner } });
+      expect(lines, kind).toMatchObject({ Step: '2', ...expected });
+      if (kind !== 'SWAP') expect(lines.Recipient).toBe(s.recipient);
+      else expect([lines['Expected to receive'], lines['Minimum received'], lines['Max slippage']].every(Boolean)).toBe(true);
+      // Kora: the network fee is said in the token the owner repays it in, never as SOL they would not pay.
+      expect(JSON.stringify(r.summary.lines).includes('Max network cost'), kind).toBe(kind !== 'KORA');
+      expect(s.tx.gas?.feePayer ?? null).toBe(s.signer);
+    }
+  });
+  it('another byte, wallet, run, group, step or state is never signed; nor after the preparation expired', async () => {
+    const s = await step('USDC'), at = (deps: ManagedSigningDeps, request = s.request(), context = s.context) => resolveManagedSigning(context, request, deps);
+    expect((await at(s.gate())).ok).toBe(true);
+    const changed = Uint8Array.from(fromBase64(s.tx.message)); changed[changed.length - 1]! ^= 1;
+    expect(await at(s.gate(), s.request({ message: changed }))).toEqual(NO_MATCH);
+    expect(await at(s.gate(), s.request({ address: createMockedSolanaWallet().owner }))).toEqual(NO_MATCH);
+    expect(await at(s.gate({ managed: false }))).toEqual(NO_MATCH);
+    expect(await at(s.gate({ group: { authorization: { transactions: ['AQ=='] } } }))).toEqual(NO_MATCH);
+    expect(await at(s.gate({ group: { feePayer: createMockedSolanaWallet().owner } }))).toEqual(NO_MATCH);
+    for (const state of ['PLANNED', 'AUTHORIZED', 'SUBMITTED', 'UNCERTAIN', 'RECONCILED', 'FAILED']) expect(await at(s.gate({ group: { state } })), state).toEqual(NO_MATCH);
+    // `currentStep: 0`: the earlier step is not reconciled yet, so this one is never signed in advance.
+    for (const run of [{ state: 'HALTED' }, { state: 'CANCELLED' }, { state: 'COMPLETED' }, { mode: 'OWNER_EACH_STEP' }, { currentStep: 0 }, { currentStep: 2 }, { runId: OTHER_RUN }])
+      expect(await at(s.gate({ run })), JSON.stringify(run)).toEqual(NO_MATCH);
+    expect(await at(s.gate({ now: s.validUntil }))).toEqual({ ok: false, code: 'FLOFI_WALLET_REVIEW_EXPIRED' });
+    // The run's other groups never lend their state; another flow of the same run never signs a step; a foreign run cannot be read.
+    expect((await at(s.gate({ others: [{ ...s.group, groupIndex: 0, stepFrom: 0, stepTo: 0, state: 'RECONCILED' }] }))).ok).toBe(true);
+    expect(await at(s.gate(), s.request(), solanaBatchSigningContext(RUN)!)).toEqual(NO_MATCH);
+    expect(await at(s.gate(), s.request(), solanaStepSigningContext(OTHER_RUN)!)).toEqual({ ok: false, code: 'FLOFI_WALLET_REVIEW_UNAVAILABLE' });
+    expect(solanaStepSigningContext('sol_' + 'a'.repeat(26))).toBeNull();
+  });
+  it('a group of several transactions, or without its step\'s facts, or whose words are not its bytes: never signed', async () => {
+    const s = await step('USDC'), other = createMockedSolanaWallet().owner, at = (prepared: unknown) => resolveManagedSigning(s.context, s.request(), s.gate({ group: { prepared: prepared as Group['prepared'] } }));
+    const { step: facts, ...bare } = s.tx, transfer = facts as Extract<NonNullable<SolanaGroupTx['step']>, { kind: 'TRANSFER' }>;
+    for (const transactions of [[s.tx, s.tx], [bare], [{ ...s.tx, step: { ...transfer, recipient: other } }], [{ ...s.tx, step: { ...transfer, amount: '1' }, spend: { ...s.tx.spend, amount: '1' } }], [{ ...s.tx, stepIndex: 0 }]])
+      expect(await at({ ...s.prepared, transactions })).toEqual(NO_MATCH);
+    // A Batch Payment is signed through its own flow only.
+    const batch = await solana();
+    expect(await resolveManagedSigning(solanaStepSigningContext(RUN)!, batch.request(), batch.gate())).toEqual(NO_MATCH);
+    // With Kora the person's own slot is the second one: a request that pays the fee from another signer is another transaction.
+    const kora = await step('KORA');
+    const withoutTerms = { ...kora.tx }; delete (withoutTerms as { gas?: unknown }).gas;
+    expect(await resolveManagedSigning(kora.context, kora.request(), kora.gate({ group: { prepared: { ...kora.prepared, transactions: [withoutTerms] } } }))).toEqual(NO_MATCH);
+  });
+});
+
 describe('P05: FloFi Wallet sends the cancellation of a signed operation FloFi never relayed', () => {
   const OWNER = '0x' + '1a'.repeat(20), FEES = { maxFeePerGas: 1_000_000_000n, maxPriorityFeePerGas: 1_000_000n };
   const group = (patch: Partial<Group> = {}): Group => ({ groupIndex: 1, chain: 'eip155:8453', feePayer: OWNER, strategy: 'EVM_USER_OPERATION', state: 'AUTHORIZED', stepFrom: 1, stepTo: 2,
@@ -124,7 +222,8 @@ describe('P05: FloFi Wallet sends the cancellation of a signed operation FloFi n
     expect(await resolveManagedSigning(context, request({ maxFeePerGas: FEES.maxFeePerGas * 100n }), gate())).toEqual({ ok: false, code: 'FLOFI_WALLET_FEE_TOO_HIGH' });
     expect(await resolveManagedSigning(context, request(), gate([group()], {}, false))).toEqual(NO_MATCH);
     expect(await resolveManagedSigning(operationRevokeSigningContext(RUN, 1)!, request(), gate())).toEqual(NO_MATCH);
-    // Robinhood Chain relays no operation, so there is no cancellation flow for it.
-    expect(operationRevokeSigningContext(RUN, 4663)).toBeNull();
+    // MASTER-002 (P02): Robinhood Chain relays an address's first operation once a bundler is configured, so it can be cancelled there too; no other network.
+    expect(operationRevokeSigningContext(RUN, 4663)).toEqual({ flow: 'robinhood-operation-revoke', runId: RUN });
+    for (const chainId of [10, 84532]) expect(operationRevokeSigningContext(RUN, chainId)).toBeNull();
   });
 });

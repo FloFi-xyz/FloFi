@@ -97,7 +97,8 @@ export async function createAccountLinkCode(db: Database, tenantId: string, keys
 export const priceCheckBucket = (keys: AutomationKeys, owner: Owner) => ownerBucket(keys, owner).replace('automation:link:', 'automation:price:');
 export const accountBucket = (keys: AutomationKeys, accountId: string) => `automation:link:${createHmac('sha256', keys.linkCode).update(`account:${accountId}`).digest('hex').slice(0, 32)}`;
 
-export type LinkResult = { readonly ok: true; readonly owner: Owner | null; readonly account: boolean; readonly expiresAt: Date } | { readonly ok: false; readonly code: 'AUTOMATION_LINK_CODE_INVALID' };
+/** `repeated` (P11): the code was used before, by this very conversation, and the link it made is still in place: nothing changed now. */
+export type LinkResult = { readonly ok: true; readonly owner: Owner | null; readonly account: boolean; readonly expiresAt: Date; readonly repeated?: true } | { readonly ok: false; readonly code: 'AUTOMATION_LINK_CODE_INVALID' };
 /**
  * Consumes a code once and links the conversation: a wallet code to its owner (moving the conversation from any earlier owner), an account code
  * (0044) to its account (moving the conversation from any earlier account, and the account from any earlier chat).
@@ -111,7 +112,10 @@ export async function consumeLinkCode(db: Database, tenantId: string, keys: Auto
     const row = (await tx.query<{ owner_namespace: Owner['namespace']; owner_account: string }>(`UPDATE automation_link_codes SET consumed_at = $3
       WHERE tenant_id = $1 AND code_digest = $2 AND consumed_at IS NULL AND expires_at > $3 RETURNING owner_namespace, owner_account`,
     [tenantId, digestOf(keys, code), input.now])).rows[0];
-    if (!row) return accounts ? linkAccount(tx, tenantId, keys, code, input) : { ok: false, code: 'AUTOMATION_LINK_CODE_INVALID' } as const;
+    if (!row) {
+      const linked = accounts ? await linkAccount(tx, tenantId, keys, code, input) : { ok: false, code: 'AUTOMATION_LINK_CODE_INVALID' } as const;
+      return linked.ok ? linked : await linkedByCode(tx, tenantId, keys, code, input, accounts) ?? linked;
+    }
     const owner: Owner = { namespace: row.owner_namespace, address: row.owner_account }, expiresAt = new Date(input.now.getTime() + LINK_TTL_MS);
     const released = (await tx.query<{ conversation_id: string }>(`DELETE FROM automation_notification_targets WHERE tenant_id = $1
       AND (conversation_id = $2 OR (owner_namespace = $3 AND owner_account = $4 AND channel = $5)) RETURNING conversation_id`,
@@ -139,6 +143,25 @@ async function linkAccount(tx: Queryable, tenantId: string, keys: AutomationKeys
   await tx.query(`UPDATE channel_conversations SET retain_until = GREATEST(coalesce(retain_until, $3), $3) WHERE tenant_id = $1 AND conversation_id = $2`,
     [tenantId, input.conversationId, expiresAt]);
   return { ok: true, owner: null, account: true, expiresAt };
+}
+/**
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P11): the live link THIS conversation got from THIS code, or null. Start pressed twice (the page reopens the same open
+ * code) answered "not valid" in a chat that had just been connected. A code stays single-use: this reads, links nothing and extends nothing. Any other
+ * chat, a link made by another code and one ended since are told exactly what an unknown code is told, so a code says nothing about anyone's link.
+ */
+async function linkedByCode(tx: Queryable, tenantId: string, keys: AutomationKeys, code: string, input: { readonly channel: string; readonly conversationId: string;
+  readonly now: Date }, accounts: boolean): Promise<LinkResult | null> {
+  // A link is written with the instant its code was consumed: the pair names this code's own link.
+  const values = [tenantId, digestOf(keys, code), input.channel, input.conversationId, input.now];
+  const wallet = (await tx.query<{ owner_namespace: Owner['namespace']; owner_account: string; expires_at: Date }>(`SELECT t.owner_namespace, t.owner_account, t.expires_at
+    FROM automation_link_codes c JOIN automation_notification_targets t ON t.tenant_id = c.tenant_id AND t.owner_namespace = c.owner_namespace
+      AND t.owner_account = c.owner_account AND t.linked_at = c.consumed_at
+    WHERE c.tenant_id = $1 AND c.code_digest = $2 AND t.channel = $3 AND t.conversation_id = $4 AND t.expires_at > $5`, values)).rows[0];
+  if (wallet) return { ok: true, owner: { namespace: wallet.owner_namespace, address: wallet.owner_account }, account: false, expiresAt: new Date(wallet.expires_at), repeated: true };
+  const account = accounts ? (await tx.query<{ expires_at: Date }>(`SELECT t.expires_at FROM automation_account_link_codes c
+    JOIN automation_account_notification_targets t ON t.tenant_id = c.tenant_id AND t.account_id = c.account_id AND t.linked_at = c.consumed_at
+    WHERE c.tenant_id = $1 AND c.code_digest = $2 AND t.channel = $3 AND t.conversation_id = $4 AND t.expires_at > $5`, values)).rows[0] : undefined;
+  return account ? { ok: true, owner: null, account: true, expiresAt: new Date(account.expires_at), repeated: true } : null;
 }
 /** Ends the account's link on a channel (one account-level action in FloFi). Requires 0044. */
 export async function unlinkAccount(db: Database, tenantId: string, accountId: string, channel: string): Promise<boolean> {

@@ -29,6 +29,7 @@ import type { OwnerAnswer, WalletProfile } from '../workflow-runs/execution-grou
 import type { ApprovalRequesterKind, HandoffRecord, HandoffStore, RequesterScope, WalletRef } from './handoff-store.ts';
 import { refuse } from './refusal.ts';
 import { recordWalletBatchRefusal, recordWalletDecline } from '../workflow-runs/service.ts';
+import { atomicProfile } from '../domain/wallet-capabilities.ts';
 
 /** A requester kind's own rule for who may claim its handoffs (e.g. only an intended wallet). Evaluated on the handoff's immutable data. */
 export type ClaimPolicy = (handoff: HandoffRecord, wallet: WalletRef) => Promise<ClaimVerdict> | ClaimVerdict;
@@ -322,17 +323,15 @@ export async function workflowRunAuthorize(surface: ApprovalSurface, secret: unk
 }
 
 // ── BUILD-FLOFI-UNIVERSAL-WORKFLOW-002: user-funded execution groups ─────────────────────────────────────────────────────────
-const CHAIN = /^(eip155:[1-9][0-9]{0,18}|solana:[1-9A-HJ-NP-Za-km-z]{32})$/;
 /** The wallet capabilities the browser reported (EIP-5792 `atomic` per chain, Wallet Standard multi-sign): parsed strictly; they only choose the interaction. */
 export function walletProfileOf(value: unknown): WalletProfile {
   const v = value && typeof value === 'object' ? value as Record<string, unknown> : refuse('WALLET_PROFILE_INVALID');
   let eip155: WalletProfile['eip155'] | null = null, solana: WalletProfile['solana'] | null = null;
   if (v.eip155 !== undefined && v.eip155 !== null) {
     const e = typeof v.eip155 === 'object' ? v.eip155 as Record<string, unknown> : refuse('WALLET_PROFILE_INVALID');
-    const atomic: Record<string, 'supported' | 'ready' | 'unsupported'> = {};
-    for (const [chain, status] of Object.entries(e.atomic && typeof e.atomic === 'object' ? e.atomic as Record<string, unknown> : {}))
-      if (CHAIN.test(chain) && chain.startsWith('eip155:') && (status === 'supported' || status === 'ready' || status === 'unsupported')) atomic[chain] = status;
-    eip155 = { wallet: e.wallet === 'FLOFI_WALLET' ? 'FLOFI_WALLET' : 'INJECTED', atomic: e.wallet === 'FLOFI_WALLET' ? {} : atomic, typedData: e.typedData === true };
+    const wallet = e.wallet === 'FLOFI_WALLET' ? 'FLOFI_WALLET' : 'INJECTED';
+    // BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P06): FloFi Wallet's own answer counts too, in the two words it can say (`wallet-capabilities.ts`).
+    eip155 = { wallet, atomic: atomicProfile(wallet, e.atomic), typedData: e.typedData === true };
   }
   if (v.solana !== undefined && v.solana !== null) {
     const so = typeof v.solana === 'object' ? v.solana as Record<string, unknown> : refuse('WALLET_PROFILE_INVALID');

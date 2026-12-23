@@ -10,6 +10,8 @@
  *                         single-use grant for exactly these calls and FloFi's paymaster proxy URL) that the browser hands to a wallet reporting
  *                         EIP-5792 `paymasterService`; the owner's balance must cover the fee ceiling unless the offer is then REQUIRED (the
  *                         owner holds too little native gas: nothing is sent unsponsored)
+ *                         MASTER-002 (P01): prepared for FloFi Wallet it also carries `self` (`own-batch.ts`): one transaction of the owner's
+ *                         already upgraded address to itself, its number, gas and fees fixed here; FloFi records it, then sends it once
  *   EVM_USER_OPERATION    prepare: the owner's own user operation (no factory, no paymaster) and its EIP-712 typed data; authorize: the owner's
  *                         signature, recovered to the owner; submit (when due): simulated by the bundler first, then relayed; the EntryPoint
  *                         charges the owner's account; reconcile: the bundle receipt's UserOperationEvent (sender = owner, paymaster = 0)
@@ -54,7 +56,7 @@ import type { BundlerClient } from './bundler.ts';
 import type { FeeLine } from '../platform-fee/principal.ts';
 import { buildEvmGroupCalls, deductPlatformFee, DEPENDENT_CALL_GAS, evmCallsOf, L1_FEE_UPPER_BOUND_SELECTOR, OP_GAS_PRICE_ORACLE, OP_STACK_CHAIN_IDS, withPlatformFeeCalls,
   type AssetAmountFact, type EvmGroupCalls, type PlatformFeeLeg } from './evm-calls.ts';
-import { reconcileUserOperation, reconcileWalletBatch, type CircleReconciliation, type PlatformFeeProof, type ReconciledReceipt, type SponsoredOperations,
+import { reconcileUserOperation, reconcileWalletBatch, type CircleReconciliation, type OwnerPaidUpgrade, type PlatformFeeProof, type ReconciledReceipt, type SponsoredOperations,
   type StepFacts } from './evm-reconcile.ts';
 import type { OwnerNative } from './decline-proof.ts';
 import type { SponsorshipPort } from '../gas-sponsorship/runtime.ts';
@@ -62,9 +64,15 @@ import type { AcrossRoutes } from './bridge-calls.ts';
 import { assertUserFundedSubmission, type GasPaidFact } from './gas-payer.ts';
 import { checkBatchPaymentTokens, isAaveCall, simulateWalletBatch, type BatchSimulation } from './batch-simulation.ts';
 import { selectGasMechanism, type MechanismUnavailable } from '../gas-abstraction/mechanism.ts';
-import { authorizeCircleOperation, checkCircleSubmission, circleAttempt, circleRelaySend, circleCallsDeadline, CIRCLE_RELAY_MARGIN_SECONDS, circleDeadlinePassed, circleFactsOf, circleOperationOf, circleRelayOpen,
-  circleUserOpHash, type CircleDeps, type CircleFacts } from './circle-gas.ts';
+import { authorizeCircleOperation, checkCircleSubmission, circleAttempt, circleRelaySend, circleCallsDeadline, CIRCLE_RELAY_MARGIN_SECONDS, circleDeadlinePassed, circleFactsOf, circleRelayOpen,
+  circleUserOpHash, type CircleDeps } from './circle-gas.ts';
+import { firstUseFactsOf, isFirstUse, stagedFactsOf, stagedOperationOf, type StagedFacts } from './first-use-facts.ts';
+import { authorizeFirstUseOperation, checkFirstUseSubmission, circleCannotCarry, firstUseAttempt } from './first-use.ts';
 import { gaslessStepModeRefusal } from './gasless-groups.ts';
+import { assertSolanaStepArtifact, isSolanaStepPrepared, swapStepFacts, transferStepFacts, type SolanaStepFacts } from './solana-step.ts';
+import { delegatedCode, ownBatchOf, type OwnBatchFacts } from './own-batch.ts';
+import { callsDeadlineOf, observeOwnBatch } from './own-batch-observe.ts';
+import { newCirclePreparationId } from './circle-facts.ts';
 
 const WSOL = 'So11111111111111111111111111111111111111112';
 /** How long a prepared EVM group's quotes are honoured before it must be prepared again. */
@@ -196,6 +204,29 @@ const nativeSpend = (group: EvmGroupCalls) => group.calls.reduce((sum, c) => c.k
   ? sum + BigInt(c.amount) : sum, 0n);
 
 /**
+ * MASTER-002 (P01): the owner's FloFi Wallet address, read at ONE block (code and transaction number together) plus its pending number: a reviewed smart
+ * account with nothing else on its way. Its next number binds the batch, so a transaction waiting in the mempool is refused, never raced.
+ */
+type OwnAccount = { readonly kind: erc4337.OwnerAccountKind; readonly delegate: string; readonly nonce: bigint };
+async function ownBatchAccount(t: ChainTransport, owner: string): Promise<Result<OwnAccount>> {
+  const primary = { primaryOnly: true };
+  const block = String(await t.rpc('eth_blockNumber', [], primary));
+  const [code, at, pending] = await Promise.all([t.rpc('eth_getCode', [owner, block], primary), t.rpc('eth_getTransactionCount', [owner, block], primary),
+    t.rpc('eth_getTransactionCount', [owner, 'pending'], primary)]);
+  const kind = erc4337.ownerAccountKindOfCode(code);
+  if (!kind) return no('EVM_SMART_ACCOUNT_REQUIRED');
+  if (big(at) !== big(pending)) return no('WALLET_BATCH_NONCE_PENDING');
+  return ok({ kind, delegate: erc4337.OWNER_ACCOUNT_KINDS[kind].delegate.toLowerCase(), nonce: big(at) });
+}
+/** Whether the group's address is a reviewed smart account now (a transaction waiting on it does not change that). Unreadable throws: never "it is not". */
+async function batchesForItself(deps: UserFundedDeps, g: GroupInput): Promise<boolean> {
+  const t = deps.evm(g.chain), account = t && await ownBatchAccount(t, g.feePayer.toLowerCase());
+  return account !== null && (account.ok || account.code === 'WALLET_BATCH_NONCE_PENDING');
+}
+/** Gas headroom of an own batch over the node's estimate of exactly it, in percent. Nitro prices its L1 data in gas, which moves between blocks. */
+const OWN_BATCH_GAS_PERCENT = 130n, OWN_BATCH_NITRO_GAS_PERCENT = 150n, NITRO_CHAIN_IDS: ReadonlySet<number> = new Set([42161, 4663]);
+
+/**
  * ADR-0010: the shortfall of a group whose owner cannot pay the native fee, or — when the policy picks it — the Circle-paid operation that replaces
  * it (`circle-gas.ts` decides eligibility for exactly these calls; `selectGasMechanism` decides). `circleOnly` (a due user operation asking
  * whether Circle applies): the same, but a batch the owner COULD pay natively answers CIRCLE_NOT_NEEDED and the caller keeps its own shortfall.
@@ -215,7 +246,11 @@ async function prepareWalletBatch(deps: UserFundedDeps, requirement: WorkflowReq
   // Only the owner's own verified MetaMask EIP-7702 smart account (the same delegator a user operation requires): any other code — a foreign
   // delegation, a contract wallet FloFi has not verified — is not charged.
   let fee = options.fee ?? null;
-  if (fee?.kind === 'COLLECT' && String(await t.rpc('eth_getCode', [g.feePayer.toLowerCase(), 'latest'])).toLowerCase() !== '0xef0100' + erc4337.DELEGATOR_IMPLEMENTATION.slice(2).toLowerCase())
+  // MASTER-002 (P01): FloFi Wallet's batch is its own transaction from an address that already IS a reviewed smart account (nothing is ever upgraded by
+  // it), so its fee leg is carried by either of them, the Simple7702Account FloFi itself installs with consent included.
+  const own = g.wallet === 'FLOFI_WALLET' && !options.circleOnly ? await ownBatchAccount(t, g.feePayer.toLowerCase()) : null;
+  if (own && !own.ok) return no(own.code);
+  if (fee?.kind === 'COLLECT' && !own?.ok && String(await t.rpc('eth_getCode', [g.feePayer.toLowerCase(), 'latest'])).toLowerCase() !== delegatedCode(erc4337.DELEGATOR_IMPLEMENTATION))
     fee = { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_ACCOUNT_UPGRADE_NOT_ALLOWED' };
   const collect = fee?.kind === 'COLLECT' ? fee : null;
   const built = await buildEvmGroupCalls(collect ? deductPlatformFee(requirement, collect.legs) : requirement, g.stepFrom, g.stepTo, { chains: deps.chains, owner: g.feePayer,
@@ -228,6 +263,8 @@ async function prepareWalletBatch(deps: UserFundedDeps, requirement: WorkflowReq
   if (collect && group.calls.some(c => (c.kind === 'ERC20_TRANSFER' || c.kind === 'NATIVE_TRANSFER') && c.to.toLowerCase() === collect.treasury.toLowerCase()))
     return prepareWalletBatch(deps, requirement, g, guaranteed, { ...options, fee: { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_TREASURY_IS_PARTY' } });
   const stepOfCall = (index: number | null) => index === null ? null : group.steps.find(s => s.calls.includes(index))?.stepIndex ?? null;
+  // MASTER-002 (P01): a call back into the owner's own account could nest another batch inside what the owner reads: never in an own batch.
+  if (own) { const nested = calls.findIndex(c => c.target.toLowerCase() === group.owner); if (nested >= 0) return no('WALLET_BATCH_CALLS_ACCOUNT', stepOfCall(nested)); }
   // P0 workflow execution: the WHOLE batch is simulated in order from the owner's account before anything is offered (every call succeeds, each
   // swap meets its signed minimum and the owner receives exactly what its pool sent, an Aave borrow leaves a health factor of at least 2.0),
   // and its fee estimate uses each call's simulated gas.
@@ -277,28 +314,44 @@ async function prepareWalletBatch(deps: UserFundedDeps, requirement: WorkflowReq
   // On an OP Stack chain the owner also pays the L1 data fee of the batch transaction (an EIP-7702 `execute(batch)` self-call carrying every
   // call): its upper bound from the chain's GasPriceOracle is part of the fee ceiling the owner's balance must cover and the review shows.
   let l1FeeUpperBound = 0n;
+  // MASTER-002 (P01): the exact transaction FloFi Wallet will sign is estimated whole, from the owner's address to itself: the only figure its gas limit
+  // may come from (a sum of separate calls is not this transaction). Circle's operation, when the ETH is short, keeps the simulated calls' gas.
+  const ownData = own?.ok ? erc4337.ownerAccountCallData(own.value.kind, calls) : null;
+  const simulatedGas = gas;
+  if (ownData && fees.balance >= nativeSpend(group)) {
+    try { gas = big(await t.rpc('eth_estimateGas', [{ from: group.owner, to: group.owner, value: '0x0', data: ownData }])); }
+    catch (cause) { return no(codeOf(cause, '') === 'DELEGATION_RPC_UNAVAILABLE' ? 'USER_FUNDED_RPC_UNAVAILABLE' : 'SIMULATION_REVERTED', group.steps[0]?.stepIndex ?? null); }
+  }
+  const gasLimit = ownData ? gas * (NITRO_CHAIN_IDS.has(group.chainId) ? OWN_BATCH_NITRO_GAS_PERCENT : OWN_BATCH_GAS_PERCENT) / 100n : gas;
   if (OP_STACK_CHAIN_IDS.has(group.chainId)) {
-    const size = (erc4337.batchCallData(calls).length - 2) / 2;
+    const size = ((ownData ?? erc4337.batchCallData(calls)).length - 2) / 2;
     try { l1FeeUpperBound = big(await t.rpc('eth_call', [{ to: OP_GAS_PRICE_ORACLE, data: L1_FEE_UPPER_BOUND_SELECTOR + (BigInt(size) + 120n).toString(16).padStart(64, '0') }, 'latest'])); }
     catch (cause) { return no(codeOf(cause, '') === 'DELEGATION_RPC_UNAVAILABLE' ? 'USER_FUNDED_RPC_UNAVAILABLE' : 'USER_FUNDED_L1_FEE_UNAVAILABLE', group.steps[0]?.stepIndex ?? null); }
   }
-  const maxFeePerGas = fees.maximum, maxCost = gas * maxFeePerGas + l1FeeUpperBound;
+  const maxFeePerGas = fees.maximum, maxCost = gasLimit * maxFeePerGas + l1FeeUpperBound;
   // ADR-0009: FloFi's sponsorship offer for exactly these calls (null where no paymaster is configured, the day's budget is spent, or the offer
-  // cannot be made now: the batch is then owner-paid, as always).
-  const offer = deps.sponsorship && !options.circleOnly ? await deps.sponsorship.offer({ chain: g.chain, owner: group.owner, calls, maxFeePerGas, gas,
+  // cannot be made now: the batch is then owner-paid, as always). Never for FloFi Wallet's own batch, which its owner always pays (MASTER-002, P01).
+  const offer = deps.sponsorship && !options.circleOnly && !own ? await deps.sponsorship.offer({ chain: g.chain, owner: group.owner, calls, maxFeePerGas, gas,
     ttlSeconds: EVM_PREPARED_TTL_MS / 1000, preview: g.preview === true }).catch(() => null) : null;
   // Financial isolation: the owner's own native balance must cover the fee ceiling plus any native value sent; nobody else's ever does. With a
   // sponsorship offer it must still cover the native value: the offer is then REQUIRED (sent only sponsored, never owner-paid without the gas).
   const ownerCovers = fees.balance >= maxCost + nativeSpend(group);
-  const viaCircle = () => circleAttempt(deps, { runId: g.runId, groupIndex: g.groupIndex, chain: g.chain, strategy: options.plannedStrategy ?? g.strategy,
-    ...g.wallet ? { wallet: g.wallet } : {}, group, calls, simulation, simulatedGas: gas, fees, l1FeeUpperBound, nativeRequired: maxCost + nativeSpend(group),
+  const circleInput = () => ({ runId: g.runId, groupIndex: g.groupIndex, chain: g.chain, strategy: options.plannedStrategy ?? g.strategy,
+    ...g.wallet ? { wallet: g.wallet } : {}, group, calls, simulation, simulatedGas, fees, l1FeeUpperBound, nativeRequired: maxCost + nativeSpend(group),
     nativeSpend: nativeSpend(group), now: deps.now(), deadline, ...options.atomicOnly ? { atomicOnly: true } : {} });
+  const viaCircle = () => circleAttempt(deps, circleInput());
   // P05: nothing else carries this payment atomically for FloFi Wallet, so why the operation is not available is the answer (never "add ETH").
   if (options.atomicOnly) {
     const circle = await viaCircle();
-    if (!circle.considered) return no('BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE');
-    if (!circle.candidate.eligible || !circle.prepared) return no(circle.candidate.eligible ? 'USER_FUNDED_GROUP_NOT_PREPARABLE' : circle.candidate.code);
-    return ok({ ...circle.prepared, ...feeRecord(fee) } as Prepared);
+    if (circle.considered && circle.candidate.eligible && circle.prepared) return ok({ ...circle.prepared, ...feeRecord(fee) } as Prepared);
+    const why = !circle.considered ? 'BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE' : circle.candidate.eligible ? 'USER_FUNDED_GROUP_NOT_PREPARABLE' : circle.candidate.code;
+    // MASTER-002 (P02): where Circle itself cannot carry it, a plain address may still make the payment in one operation paid in its own ETH.
+    if (!circleCannotCarry(circle.considered, why)) return no(why);
+    const first = await firstUseAttempt(deps, circleInput());
+    if (first.ok) return ok({ ...first.prepared, ...feeRecord(fee) } as Prepared);
+    // Circle's own reason stands where Circle is offered. Where it is not, the first use's own answer is the reason (its ETH too, which may be added).
+    if (circle.considered) return no(why);
+    return first.short ? nativeShortfall(group, fees.balance, first.short.maximum, nativeSpend(group)) : no(first.code);
   }
   if (!ownerCovers && !(offer && fees.balance >= nativeSpend(group))) {
     const short = nativeShortfall(group, fees.balance, maxCost, nativeSpend(group));
@@ -325,6 +378,8 @@ async function prepareWalletBatch(deps: UserFundedDeps, requirement: WorkflowReq
   // One id per group, the same for every preparation of it: a wallet that honours EIP-5792 ids refuses to execute the group twice (a retry
   // after a lost answer, a reload, a re-preparation after expiry) and lets the owner's browser read the first batch back instead.
   const request = eip5792.sendCallsRequest(group.chainId, group.owner, calls, walletBatchId(g.runId, g.groupIndex));
+  const self: OwnBatchFacts | null = own?.ok ? { accountKind: own.value.kind, delegate: own.value.delegate, nonce: own.value.nonce.toString(), gas: gasLimit.toString(),
+    maxFeePerGas: maxFeePerGas.toString(), maxPriorityFeePerGas: (fees.priority < maxFeePerGas ? fees.priority : maxFeePerGas).toString(), preparationId: newCirclePreparationId() } : null;
   // Receipts older than this preparation can never reconcile this group (an old owner transaction is not this batch).
   const fromBlock = big(await t.rpc('eth_blockNumber', [])).toString();
   // BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001 (History deletion): the owner's pending transaction count read BEFORE the request leaves FloFi.
@@ -342,10 +397,11 @@ async function prepareWalletBatch(deps: UserFundedDeps, requirement: WorkflowReq
     }, () => null),
   ]);
   return ok({ kind: 'EVM_WALLET_BATCH', chainId: group.chainId, owner: group.owner, group, request, fromBlock, ...ownerNonce !== null ? { ownerNonce } : {}, ...ownerNative ? { ownerNative } : {},
-    ...fromBlockHash ? { fromBlockHash } : {}, simulation, ...feeRecord(fee),
+    ...fromBlockHash ? { fromBlockHash } : {}, simulation, ...feeRecord(fee), ...self ? { self } : {},
     ...sponsorship ? { sponsorship } : {},
     fee: { payer: group.owner, unit: 'wei', estimatedGas: gas.toString(), maxFeePerGas: maxFeePerGas.toString(), maxCost: maxCost.toString(),
-      l1FeeUpperBound: l1FeeUpperBound.toString(), estimated: true, sponsorship: sponsorship ? sponsorship.required ? 'REQUIRED' : 'OFFERED' : null } });
+      // MASTER-002 (P01): FloFi fixes an own batch's gas and price, so its figure is a true maximum, except where an L1 data fee is charged beside it.
+      l1FeeUpperBound: l1FeeUpperBound.toString(), estimated: self === null || l1FeeUpperBound > 0n, sponsorship: sponsorship ? sponsorship.required ? 'REQUIRED' : 'OFFERED' : null } });
 }
 
 async function prepareUserOperation(deps: UserFundedDeps, requirement: WorkflowRequirement, g: GroupInput, guaranteed: ReadonlyMap<number, AssetAmountFact>,
@@ -431,10 +487,11 @@ async function prepareFloFiWalletCircle(deps: UserFundedDeps, requirement: Workf
  * by payment, so the wallet's one atomic path is the owner's own EIP-7702 operation (every call or none): its network fee is paid from the owner's
  * USDC through Circle, whatever ETH the address holds, after the owner agrees in FloFi. Built exactly as a due wallet batch (deadline-bounded calls,
  * simulated whole); without Circle on the chain, or an eligible account and USDC, it is refused with that reason and nothing is prepared.
+ * MASTER-002 (P02): unless the address was never upgraded and its own ETH can pay that operation (`first-use.ts`), on a chain with a bundler.
  */
 async function prepareFloFiWalletPayment(deps: UserFundedDeps, requirement: WorkflowRequirement, g: GroupInput, guaranteed: ReadonlyMap<number, AssetAmountFact>,
   fee: GroupFeeDecision | null): Promise<Result<Prepared>> {
-  if (!g.chain.startsWith('eip155:') || !deps.circle?.chains.includes(g.chain)) return no('BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE');
+  if (!g.chain.startsWith('eip155:') || !deps.circle?.chains.includes(g.chain) && !deps.bundler(g.chain)) return no('BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE');
   return prepareWalletBatch(deps, requirement, { ...g, strategy: 'EVM_WALLET_BATCH', preview: true }, guaranteed, { circleOnly: true, atomicOnly: true, plannedStrategy: 'EVM_USER_OPERATION',
     ...fee ? { fee: fee.kind === 'COLLECT' ? { kind: 'NOT_COLLECTED', code: 'PLATFORM_FEE_GAS_MODE_UNSUPPORTED' } : fee } : {} });
 }
@@ -447,17 +504,17 @@ export const opOf = (s: SerialOp, signature = '0x'): erc4337.PackedUserOperation
   accountGasLimits: s.accountGasLimits, preVerificationGas: BigInt(s.preVerificationGas), gasFees: s.gasFees, paymasterAndData: s.paymasterAndData ?? '0x', signature });
 /**
  * ADR-0010: the operation a prepared artifact signs and relays: a Circle-paid one is rebuilt from its verified facts (never from the stored op
- * alone), an owner-paid one from its serialized op (no paymaster).
+ * alone), as is a first use paid in ETH (MASTER-002, P02); an owner-paid one from its serialized op (no paymaster).
  */
-function preparedOperation(prepared: Prepared, signature = '0x'): { readonly op: erc4337.PackedUserOperation; readonly circle: CircleFacts | null } {
-  const circle = circleFactsOf(prepared);
-  if (!circle) return { op: opOf(prepared.op as SerialOp, signature), circle: null };
-  const op = circleOperationOf(circle, String(prepared.owner), signature);
+function preparedOperation(prepared: Prepared, signature = '0x'): { readonly op: erc4337.PackedUserOperation; readonly staged: StagedFacts | null } {
+  const staged = stagedFactsOf(prepared);
+  if (!staged) return { op: opOf(prepared.op as SerialOp, signature), staged: null };
+  const op = stagedOperationOf(staged, String(prepared.owner), signature);
   // The stored op must be exactly the one rebuilt from the facts the owner reviewed (a tampered artifact is never relayed).
   const stored = prepared.op as SerialOp | undefined;
   if (!stored || stored.paymasterAndData !== op.paymasterAndData || stored.callData !== op.callData || stored.accountGasLimits !== op.accountGasLimits
     || stored.gasFees !== op.gasFees || stored.nonce !== op.nonce.toString() || stored.preVerificationGas !== op.preVerificationGas.toString()) throw new Error('CIRCLE_OPERATION_INVALID');
-  return { op, circle };
+  return { op, staged };
 }
 
 /** One reviewed Solana transaction of a group (what the owner signs and what FloFi verifies; never the whole Review artifact chain). */
@@ -473,8 +530,11 @@ export type SolanaGroupTx = { readonly stepIndex: number; readonly kind: 'JUPITE
   /**
    * Kora transactions: the slot the Review read the chain at (a lost answer is searched for in the owner's history from there). KAN-20, a Batch
    * Payment transaction: the same slot, from which an earlier preparation's landing is searched for before the group is prepared again (C.4 H3).
+   * MASTER-002 (P04): so does a step FloFi Wallet signs as its own group.
    */
   readonly sinceSlot?: number;
+  /** BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P04): a step FloFi Wallet signs as its own group: what its confirmation states (`solana-step.ts`). */
+  readonly step?: SolanaStepFacts;
   /** KAN-20: a Batch Payment transaction's legs (one per payment, in manifest order; each its own run step). */
   readonly legs?: readonly SolanaBatchLeg[];
   /** KAN-20: a Batch Payment transaction's reviewed facts (the manifest hash binds chain, owner, asset and every payment in order). */
@@ -634,6 +694,8 @@ async function buildSolanaGroup(deps: UserFundedDeps, composition: WorkflowCompo
   if (batch === 'INVALID') return no('SOLANA_BATCH_PAYMENT_GROUP_INVALID', g.stepFrom);
   if (batch) return buildSolanaBatchGroup(deps, composition, g, batch, kora, deps.solana);
   const txs: SolanaGroupTx[] = [];
+  // MASTER-002 (P04): FloFi Wallet's one-step group carries what its confirmation states and the slot its Review read the chain at.
+  const own = g.wallet === 'FLOFI_WALLET' && g.stepFrom === g.stepTo;
   for (let index = g.stepFrom; index <= g.stepTo; index++) {
     const step = requirement.steps[index]!;
     // The compiler's builders take the canonical workflow as a plain (mutable-typed) value; it is never modified.
@@ -648,7 +710,8 @@ async function buildSolanaGroup(deps: UserFundedDeps, composition: WorkflowCompo
         txs.push({ stepIndex: index, kind: 'TRANSFER', owner: review.owner, message: review.message, messageHash: review.messageHash, unsignedTransaction: review.unsignedTransaction,
           lookupTables: {}, lastValidBlockHeight: review.lastValidBlockHeight, estimatedFeeLamports: review.estimatedFeeLamports,
           spend: { asset: assetKey({ chain: step.chain, address: review.asset.mint ?? WSOL }), amount: review.amount }, minimumOut: null,
-          maximumNetworkCostLamports: review.maximumNetworkCostLamports, ...review.gas ? { gas: review.gas, spendAccount: review.token?.sourceAccount ?? '', sinceSlot: review.simulationResult.slot } : {} });
+          maximumNetworkCostLamports: review.maximumNetworkCostLamports, ...review.gas ? { gas: review.gas, spendAccount: review.token?.sourceAccount ?? '', sinceSlot: review.simulationResult.slot } : {},
+          ...own ? { step: transferStepFacts(review), sinceSlot: review.simulationResult.slot } : {} });
       } else if (step.action === 'swap') {
         if (!deps.jupiter) return no('JUPITER_UNAVAILABLE', index);
         const review: JupiterReview = kora ? await simulateKoraJupiterSwap(workflow, g.feePayer, deps.jupiter, deps.solana, kora.port, now, { groupShortfall: true })
@@ -660,13 +723,16 @@ async function buildSolanaGroup(deps: UserFundedDeps, composition: WorkflowCompo
           spend: { asset: assetKey({ chain: step.chain, address: r.quote.inputMint }), amount: r.quote.inAmount },
           minimumOut: { asset: assetKey({ chain: step.chain, address: r.quote.outputMint }), amount: r.quote.otherAmountThreshold },
           ...r.maximumNetworkCostLamports !== undefined ? { maximumNetworkCostLamports: String(r.maximumNetworkCostLamports) } : {},
-          ...review.gas ? { gas: review.gas, spendAccount: review.inspection.ownerInputAccount, sinceSlot: review.simulationResult.slot } : {} });
+          ...review.gas ? { gas: review.gas, spendAccount: review.inspection.ownerInputAccount, sinceSlot: review.simulationResult.slot } : {},
+          ...own ? { step: swapStepFacts(review), sinceSlot: review.simulationResult.slot } : {} });
       } else return no(`USER_FUNDED_ACTION_NOT_BUILDABLE:${step.action.toUpperCase()}`, index);
     } catch (cause) { return no(codeOf(cause, 'SIMULATION_FAILED'), index); }
     const last = txs.at(-1)!, feePayer = parseMessageV0(fromBase64(last.message)).staticKeys[0] ?? '';
     // S1: the fee payer of every transaction (static key 0 of its message) is the owner — or, ADR-0010, the pinned Kora signer the owner repays.
     assertUserFundedSubmission({ kind: 'SOLANA_TRANSACTION', feePayer, ownerWallet: g.feePayer, ...last.gas && kora ? { tokenFee: { mechanism: KORA_MECHANISM,
       relayer: last.gas.feePayer, pinnedRelayers: [kora.feePayer], token: last.gas.token.mint, amount: last.gas.amount } } : {} });
+    // MASTER-002 (P04): checked exactly as the signing gate will check it: words FloFi could not prove from the bytes are never stored.
+    if (own) try { assertSolanaStepArtifact(last, g.feePayer); } catch (cause) { return no(codeOf(cause, 'SOLANA_STEP_TRANSACTION_CHANGED'), index); }
   }
   // Two byte-identical messages would carry one signature: the chain runs it once while reconciliation would count it twice.
   if (new Set(txs.map(x => x.messageHash)).size !== txs.length) return no('SOLANA_GROUP_DUPLICATE_TRANSACTION', txs.at(-1)!.stepIndex);
@@ -755,9 +821,16 @@ export async function prepareGroup(deps: UserFundedDeps, composition: WorkflowCo
     // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the group's platform fee decision (EVM batches only; every other strategy is several transactions).
     const fee = deps.platformFee && (g.strategy === 'EVM_WALLET_BATCH' || g.strategy === 'EVM_USER_OPERATION')
       ? await deps.platformFee({ composition, requirement, group: g }) : null;
+    const flofiPayment = g.strategy === 'EVM_USER_OPERATION' && g.wallet === 'FLOFI_WALLET' && options.delayed !== true && hasBatchPayment(requirement, g);
     if (g.strategy === 'EVM_WALLET_BATCH') r = await prepareWalletBatch(deps, requirement, g, guaranteed, { fee });
-    else if (g.strategy === 'EVM_USER_OPERATION' && g.wallet === 'FLOFI_WALLET' && options.delayed !== true && hasBatchPayment(requirement, g))
-      r = await prepareFloFiWalletPayment(deps, requirement, g, guaranteed, fee);
+    else if (flofiPayment) {
+      // MASTER-002 (P01): planned as one operation while the address was plain (or its code could not be read), and a reviewed smart account by now: another
+      // payment of this run, or another run, upgraded it. It sends its own batch, exactly as if it had been planned so. Only the chain decides this. Short
+      // of ETH, Circle's operation carries the payment as before, and where that cannot either, the missing ETH is the reason (it may be added).
+      const own = await batchesForItself(deps, g) ? await prepareWalletBatch(deps, requirement, { ...g, strategy: 'EVM_WALLET_BATCH', tokenGas: false }, guaranteed, { fee }) : null;
+      const operation = !own || !own.ok && own.code === 'USER_FUNDED_INSUFFICIENT_NATIVE_BALANCE' ? await prepareFloFiWalletPayment(deps, requirement, g, guaranteed, fee) : null;
+      r = operation && (operation.ok || !own) ? operation : own!;
+    }
     else if (g.strategy === 'EVM_USER_OPERATION') r = await prepareUserOperation(deps, requirement, g, guaranteed, options.delayed === true, fee);
     else if (g.strategy === 'SOLANA_SIGN_ALL') r = await prepareSolanaSignAll(deps, composition, requirement, g);
     else if (g.strategy === 'EVM_OWNER_STEP') r = await prepareFloFiWalletCircle(deps, requirement, g, guaranteed);
@@ -769,7 +842,8 @@ export async function prepareGroup(deps: UserFundedDeps, composition: WorkflowCo
     // signatures arriving later are refused at authorization (USER_FUNDED_PREPARED_EXPIRED; the owner prepares again from a fresh blockhash)
     // instead of being accepted and then blocked, unsent, for lack of budget.
     // ADR-0010: a Circle-paid operation is a due group's, bound to fresh quotes, a price and its swaps' on-chain deadline: a short window, inside it.
-    const validUntil = new Date(circleFactsOf(r.value) ? now + CIRCLE_PREPARED_TTL_MS : g.strategy === 'EVM_USER_OPERATION' ? now + 24 * 3_600_000
+    // MASTER-002 (P02): so is a first use paid in ETH.
+    const validUntil = new Date(stagedFactsOf(r.value) ? now + CIRCLE_PREPARED_TTL_MS : g.strategy === 'EVM_USER_OPERATION' && r.value.kind !== 'EVM_WALLET_BATCH' ? now + 24 * 3_600_000
       : g.strategy === 'SOLANA_SIGN_ALL' ? now + solanaPreparedTtlMs((r.value.transactions as readonly unknown[]).length) : now + EVM_PREPARED_TTL_MS);
     return ok({ prepared: { ...r.value, preparedAt: new Date(now).toISOString() }, validUntil });
   } catch (cause) { return no(codeOf(cause, 'USER_FUNDED_PREPARE_FAILED')); }
@@ -787,10 +861,12 @@ export function authorizeGroup(prepared: Prepared, answer: OwnerAnswer, owner: s
   if (answer.kind === 'EVM_WALLET_BATCH') {
     try { return ok({ kind: answer.kind, batchId: eip5792.sendCallsId(answer.batchId), at }); } catch { return no('EIP5792_RESPONSE_INVALID'); }
   }
-  if (answer.kind === 'EVM_USER_OPERATION' && circleFactsOf(prepared)) {
+  const staged = answer.kind === 'EVM_USER_OPERATION' ? stagedFactsOf(prepared) : null;
+  if (answer.kind === 'EVM_USER_OPERATION' && staged) {
+    // MASTER-002 (P02): a first use paid in ETH, only once its upgrade was agreed to and signed.
     // ADR-0010: a Circle-paid operation — only once its permit was signed and verified (stage OPERATION), and only the owner's signature of exactly
     // the operation rebuilt from those facts, in the account's own scheme (the DeleGator's domain on v0.7, the EntryPoint's typed hash on v0.8).
-    const checked = authorizeCircleOperation(prepared, answer.signature, owner);
+    const checked = (isFirstUse(staged) ? authorizeFirstUseOperation : authorizeCircleOperation)(prepared, answer.signature, owner);
     if (!checked.ok) return no(checked.code);
     return ok({ kind: answer.kind, signature: answer.signature.toLowerCase(), signer: owner.toLowerCase(), at });
   }
@@ -829,6 +905,7 @@ export async function checkUserOperation(deps: UserFundedDeps, prepared: Prepare
   const chain = `eip155:${String(prepared.chainId)}`, bundler = deps.bundler(chain);
   if (!bundler) return no('USER_OPERATION_BUNDLER_UNAVAILABLE');
   if (circleFactsOf(prepared)) return checkCircleOperation(deps, prepared, authorization, owner);
+  if (firstUseFactsOf(prepared)) return checkFirstUseOperation(deps, prepared, authorization, owner);
   const op = opOf(prepared.op as SerialOp, String(authorization.signature));
   assertUserFundedSubmission({ kind: 'EVM_USER_OPERATION', feePayer: op.sender, ownerWallet: owner, sponsorship: op.paymasterAndData });
   try {
@@ -866,6 +943,25 @@ async function checkCircleOperation(deps: UserFundedDeps, prepared: Prepared, au
     submittedAt: deps.now().toISOString() });
 }
 /**
+ * MASTER-002 (P02): the due-time check of a first use paid in ETH, before anything is relayed: Circle's order, without its permit. The operation rebuilt
+ * from its facts, no sponsorship, the owner's ETH and the upgrade read again, then the bundler's simulation inside every signed limit.
+ */
+async function checkFirstUseOperation(deps: UserFundedDeps, prepared: Prepared, authorization: Readonly<Record<string, unknown>>, owner: string): Promise<Result<Readonly<Record<string, unknown>>>> {
+  if (!circleRelayOpen(prepared, deps.now())) return no('FIRST_USE_DEADLINE_PASSED');
+  const bundler = deps.bundler(`eip155:${String(prepared.chainId)}`);
+  if (!bundler?.estimateFirstUse) return no('USER_OPERATION_BUNDLER_UNAVAILABLE');
+  let op: erc4337.PackedUserOperation;
+  try { op = preparedOperation(prepared, String(authorization.signature)).op; } catch (cause) { return no(codeOf(cause, 'CIRCLE_OPERATION_INVALID')); }
+  const checked = await checkFirstUseSubmission(deps, prepared, op, owner);
+  if (!checked.ok) return no(checked.code);
+  const { facts, send } = checked.value;
+  try {
+    const need = await bundler.estimateFirstUse(op, send.auth, send.upgrade), [verificationGasLimit, callGasLimit] = erc4337.unpackUints(op.accountGasLimits);
+    if (need.verificationGasLimit > verificationGasLimit || need.callGasLimit > callGasLimit || need.preVerificationGas > op.preVerificationGas) return no('USER_OPERATION_GAS_LIMIT_TOO_LOW');
+  } catch (cause) { return no(codeOf(cause, 'USER_OPERATION_REJECTED')); }
+  return ok({ kind: 'EVM_USER_OPERATION', userOpHash: circleUserOpHash(facts, Number(prepared.chainId), op), entryPoint: facts.entryPoint, hashes: [], submittedAt: deps.now().toISOString() });
+}
+/**
  * Relays the owner-signed operation to the bundler. Called only after its submission was recorded (exactly one process won that write), and
  * again by reconciliation while neither the chain nor the bundler knows it: the same signed bytes, so a resend can never be a second operation.
  */
@@ -876,16 +972,18 @@ export async function relayUserOperation(deps: UserFundedDeps, prepared: Prepare
   const bundler = deps.bundler(`eip155:${String(prepared.chainId)}`);
   if (!bundler) return no('USER_OPERATION_BUNDLER_UNAVAILABLE');
   try {
-    const { op, circle } = preparedOperation(prepared, String(authorization.signature));
+    const { op, staged } = preparedOperation(prepared, String(authorization.signature));
     // ADR-0010: a Circle-paid operation goes to its own EntryPoint, through the bundler's Circle-only path (any other paymaster is refused there),
     // and never at or after its calls' deadline minus the margin (review C2: first relay and resend alike).
-    if (circle && !circleRelayOpen(prepared, deps.now())) return no('CIRCLE_OPERATION_DEADLINE_PASSED');
+    if (staged && !circleRelayOpen(prepared, deps.now())) return no(isFirstUse(staged) ? 'FIRST_USE_DEADLINE_PASSED' : 'CIRCLE_OPERATION_DEADLINE_PASSED');
     // Owner requirement: an upgrade travels with exactly the owner's recorded authorization (the same bytes on every resend, like the operation),
     // or, final review (P3), without it once the account is already delegated to exactly its delegate (that delegation consumed its nonce).
-    if (circle) {
-      if (!bundler.sendCircle) return no('USER_OPERATION_BUNDLER_UNAVAILABLE');
+    if (staged) {
+      // MASTER-002 (P02): a first use paid in ETH goes through the bundler's own path for it, which refuses any paymaster.
+      const first = isFirstUse(staged);
+      if (first ? !bundler.sendFirstUse : !bundler.sendCircle) return no('USER_OPERATION_BUNDLER_UNAVAILABLE');
       const send = await circleRelaySend(deps, prepared);
-      return ok(await bundler.sendCircle(op, circle.entryPoint, send.auth, send.upgrade));
+      return ok(first ? await bundler.sendFirstUse!(op, send.auth, send.upgrade) : await bundler.sendCircle!(op, staged.entryPoint, send.auth, send.upgrade));
     }
     return ok(await bundler.send(op));
   } catch (cause) { return no(codeOf(cause, 'USER_OPERATION_REJECTED')); }
@@ -1000,12 +1098,22 @@ export async function solanaSendBudget(deps: UserFundedDeps, prepared: Prepared)
  *   UNPROVABLE  it can never be decided (no Review slot recorded, more owner history in its window than a scan reads): fail closed
  */
 export type SolanaBatchSettlement = { readonly outcome: 'LIVE' | 'UNKNOWN' | 'ABSENT' } | SolanaBatchEarlierRequestStop;
+/**
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P04): the unsigned Solana preparations that are prepared again only once the chain proves the earlier one never
+ * landed: a Batch Payment, and a step FloFi Wallet signs as its own group. A person who cancels in FloFi Wallet may ask again, but only their browser
+ * says it was a cancel: the earlier message must have expired unseen first, so no order of events pays twice.
+ */
+export const settlesEarlierSolanaRequest = (prepared: Readonly<Record<string, unknown>> | null | undefined): boolean => isSolanaBatchPrepared(prepared) || isSolanaStepPrepared(prepared);
+/** The code each undecided or stopping settlement is said with (a Batch Payment's words name every recipient; a step's do not). */
+export const earlierSolanaRequestCode = (prepared: Readonly<Record<string, unknown>> | null | undefined, outcome: Exclude<SolanaBatchSettlement['outcome'], 'ABSENT'>): string =>
+  isSolanaStepPrepared(prepared) ? `SOLANA_STEP_EARLIER_REQUEST_${outcome === 'UNKNOWN' ? 'UNPROVEN' : outcome}`
+    : outcome === 'LIVE' ? 'SOLANA_BATCH_PAYMENT_EARLIER_REQUEST_LIVE' : `BATCH_PAYMENT_EARLIER_REQUEST_${outcome === 'UNKNOWN' ? 'UNPROVEN' : outcome}`;
 /** The settlements that stop the group for good (it is never prepared again). */
 export type SolanaBatchEarlierRequestStop = { readonly outcome: 'UNPROVABLE' } | { readonly outcome: 'LANDED'; readonly signature: string };
 export async function settleExpiredSolanaBatch(deps: Pick<UserFundedDeps, 'solana'>, prepared: Readonly<Record<string, unknown>>): Promise<SolanaBatchSettlement> {
   const rpc = deps.solana;
   if (!rpc) return { outcome: 'UNKNOWN' };
-  const tx = isSolanaBatchPrepared(prepared) ? (prepared.transactions as readonly Partial<SolanaGroupTx>[])[0]! : null;
+  const tx = settlesEarlierSolanaRequest(prepared) ? (prepared.transactions as readonly Partial<SolanaGroupTx>[])[0]! : null;
   // FloFi's own frozen artifact without a provable window: never decided as absent.
   if (!tx || !Number.isSafeInteger(tx.lastValidBlockHeight) || (tx.lastValidBlockHeight as number) < 0 || typeof tx.owner !== 'string' || typeof tx.message !== 'string')
     return { outcome: 'UNPROVABLE' };
@@ -1014,7 +1122,9 @@ export async function settleExpiredSolanaBatch(deps: Pick<UserFundedDeps, 'solan
   if (!Number.isSafeInteger(finalized) || (finalized as number) < 0) return { outcome: 'UNKNOWN' };
   if ((finalized as number) <= tx.lastValidBlockHeight!) return { outcome: 'LIVE' };
   if (!Number.isSafeInteger(tx.sinceSlot) || (tx.sinceSlot as number) < 0) return { outcome: 'UNPROVABLE' };
-  const found = await findLandedSolanaBatchPreparation(rpc, { owner: tx.owner, message: tx.message, sinceSlot: tx.sinceSlot!, lastValidBlockHeight: tx.lastValidBlockHeight! });
+  // FloFi Wallet adds nothing to what it signs, and a Kora transaction has another first signer: a step's landed copy is its exact message.
+  const found = await findLandedSolanaBatchPreparation(rpc, { owner: tx.owner, message: tx.message, sinceSlot: tx.sinceSlot!, lastValidBlockHeight: tx.lastValidBlockHeight!,
+    ...tx.step ? { exact: true as const } : {} });
   if (found.state === 'FOUND') return found.failed ? { outcome: 'ABSENT' } : { outcome: 'LANDED', signature: found.signature };
   return found.state === 'ABSENT' ? { outcome: 'ABSENT' } : found.state === 'UNKNOWN' ? { outcome: 'UNKNOWN' } : { outcome: 'UNPROVABLE' };
 }
@@ -1208,7 +1318,9 @@ export type Reconciled = { readonly status: 'PENDING' }
       /** BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: the batch's platform fee legs as its reconciliation proved them. */
       readonly platformFee?: PlatformFeeProof }
   | { readonly status: 'FAILED'; readonly code: string; readonly gasPaid: GasPaidFact | null; readonly transactions: readonly string[]; readonly steps?: readonly StepFacts[];
-    readonly group?: EvmGroupCalls }
+    readonly group?: EvmGroupCalls;
+    /** MASTER-002 (P01): the hash FloFi recorded and sent that the chain proves never ran. Apart from `transactions`, which every reader takes for ones on chain. */
+    readonly notExecuted?: readonly string[] }
   /**
    * The chain did NOT revert what was reported, yet it does not match what the owner signed (a leg missing, an amount other than signed, a
    * transaction from another account or carrying other calls — e.g. a smart wallet that executed the batch through its own relayer): funds may
@@ -1355,6 +1467,8 @@ export function supersededWalletBatches(prepared: Prepared | null): readonly Sup
  */
 export function supersede(previous: Prepared | null): readonly Superseded[] {
   if (!previous || previous.kind !== 'EVM_WALLET_BATCH') return [];
+  // MASTER-002 (P01): FloFi is the only sender of FloFi Wallet's own batch and records it before sending, so a replaced preparation of it was never sent.
+  if (ownBatchOf(previous)) return supersededWalletBatches(previous);
   const sponsor = sponsorOf(previous.sponsorship);
   const own = previous.group ? [{ group: previous.group as EvmGroupCalls, fromBlock: typeof previous.fromBlock === 'string' ? previous.fromBlock : null,
     ...sponsor ? { sponsor } : {} }] : [];
@@ -1370,10 +1484,23 @@ export async function reconcileEvmGroup(deps: UserFundedDeps, prepared: Prepared
   // historical, so a provider without that transaction index is a reason to ask the next endpoint, never a pending answer.
   const historical = options.observedSource ? new Set([options.observedSource, ...(Array.isArray(submission.hashes) ? submission.hashes : [])]
     .filter((h): h is string => typeof h === 'string').map(h => h.toLowerCase())) : null;
-  const t: ChainTransport = historical ? { ...transport, rpc: (method, params, context) =>
-    transport.rpc(method, params, typeof params[0] === 'string' && historical.has(params[0].toLowerCase()) ? { ...context, historicalTransaction: true } : context) } : transport;
+  const observing = (hashes: ReadonlySet<string>): ChainTransport => ({ ...transport, rpc: (method, params, context) =>
+    transport.rpc(method, params, typeof params[0] === 'string' && hashes.has(params[0].toLowerCase()) ? { ...context, historicalTransaction: true } : context) });
+  let t: ChainTransport = historical ? observing(historical) : transport;
   if (prepared.kind === 'EVM_WALLET_BATCH') {
     const hashes = (submission.hashes ?? []) as string[];
+    // MASTER-002 (P01): FloFi Wallet's own batch is one transaction FloFi recorded before it sent it: judged against exactly that transaction, and
+    // closed as never executed once the chain proves it cannot run any more (nothing else could tell a dropped transaction from a slow one).
+    const ownBatch = ownBatchOf(prepared);
+    if (ownBatch) {
+      const seen = hashes.length === 1 ? await observeOwnBatch(t, group, ownBatch, prepared.request as eip5792.SendCallsRequest, hashes[0]!,
+        typeof prepared.fromBlock === 'string' ? prepared.fromBlock : null) : { status: 'PENDING' as const };
+      if (seen.status === 'NEVER_RAN') return { status: 'FAILED', code: seen.code, gasPaid: null, transactions: [], notExecuted: [...hashes] };
+      if (seen.status === 'MISMATCH') return { status: 'UNMATCHED', code: seen.code, gasPaid: null, transactions: [...hashes] };
+      if (seen.status === 'PENDING') return { status: 'PENDING' };
+      // It landed, perhaps where only another provider still has it: every read of it below may move on from a node that does not.
+      t = observing(new Set(hashes.map(h => h.toLowerCase())));
+    }
     // ADR-0009: the operations FloFi's paymaster sponsored under a preparation's grant (none: the batch can only reconcile as owner-paid).
     // A preparation with a grant whose operations cannot be read now (storage unavailable, or this process has no sponsorship port) decides
     // nothing: the group stays PENDING (review P2), never UNMATCHED for want of a read. BUILD-FLOFI-MAINNET-EXEC-002 review (round 2): a grant
@@ -1415,19 +1542,26 @@ export async function reconcileEvmGroup(deps: UserFundedDeps, prepared: Prepared
   }
   const bundler = deps.bundler(group.chain), userOpHash = String(submission.userOpHash);
   const receipt = bundler ? await bundler.receipt(userOpHash).catch(() => null) : null;
+  // MASTER-002 (P02): whatever a bundler still holds, an address's first operation that no finalized block includes past its calls' own deadline can pay
+  // nobody any more, so its run is not left waiting. Circle's keeps its own rule (`reconcileLostUserOperation`).
+  if (!receipt && await firstUseNeverRan(t, group, prepared, deps.now())) return { status: 'FAILED', code: 'FIRST_USE_NOT_INCLUDED', gasPaid: null, transactions: [] };
   // Recorded, but the bundler neither has a receipt nor knows it: whether it executed is read from the chain, never taken from the bundler's
   // word (`reconcileLostUserOperation`): it is relayed again (the SAME signed bytes) only while its nonce is provably unconsumed.
   if (!receipt && bundler && authorization && await bundler.known(userOpHash).then(k => !k, () => false))
     return reconcileLostUserOperation(deps, t, group, prepared, authorization, userOpHash, runOwner, options.observeOnly === true);
-  return userOperationOutcome(await reconcileUserOperation(t, group, userOpHash, receipt?.transactionHash ?? null, circleReconciliationOf(prepared)));
+  return userOperationOutcome(await reconcileUserOperation(t, group, userOpHash, receipt?.transactionHash ?? null, stagedReconciliationOf(prepared)));
 }
-/** ADR-0010: what a Circle-paid group's reconciliation checks (its EntryPoint, the pinned paymaster, USDC and the cap); null for any other group. */
-function circleReconciliationOf(prepared: Prepared): CircleReconciliation | null {
-  const c = circleFactsOf(prepared);
+/**
+ * ADR-0010: what a Circle-paid group's reconciliation checks (its EntryPoint, the pinned paymaster, USDC and the cap); null for any other group. MASTER-002
+ * (P02): a first use paid in ETH checks its EntryPoint, that no paymaster paid, and the delegation that landed.
+ */
+function stagedReconciliationOf(prepared: Prepared): CircleReconciliation | OwnerPaidUpgrade | null {
+  const first = firstUseFactsOf(prepared), c = circleFactsOf(prepared);
+  if (first) return { entryPoint: first.entryPoint, paymaster: null, delegate: first.upgrade.delegate };
   return c ? { entryPoint: c.entryPoint, paymaster: c.paymaster, usdc: c.usdc, cap: BigInt(c.permitCap), ...c.upgrade ? { delegate: c.upgrade.delegate } : {} } : null;
 }
-/** The EntryPoint a prepared operation was signed for: a Circle-paid one names its own; FloFi's owner-paid operations are v0.7. */
-const entryPointOf = (prepared: Prepared): string => circleFactsOf(prepared)?.entryPoint ?? erc4337.ENTRY_POINT_V0_7;
+/** The EntryPoint a prepared operation was signed for: one signed in stages (Circle's, or a first use) names its own; FloFi's other owner-paid operations are v0.7. */
+const entryPointOf = (prepared: Prepared): string => stagedFactsOf(prepared)?.entryPoint ?? erc4337.ENTRY_POINT_V0_7;
 /**
  * What the chain shows of a user operation, as the group's outcome: only a reverted operation FAILED; a mismatch it did not revert is UNMATCHED.
  * ADR-0010 review (C1): a reconciled operation keeps its own-logs receipt (a Circle-paid group may carry an Across deposit, whose delivery is
@@ -1442,7 +1576,7 @@ const userOperationOutcome = (r: Awaited<ReturnType<typeof reconcileUserOperatio
  * operation's closed relay window (review C2) is decided by the next pass too, from its deadline.
  */
 const RESEND_RETRYABLE: ReadonlySet<string> = new Set(['USER_OPERATION_BUNDLER_UNAVAILABLE', 'USER_OPERATION_FEE_TOO_LOW', 'USER_OPERATION_NONCE_INVALID',
-  'EXECUTION_PAUSED', 'EXECUTION_PAUSE_CONFIGURATION_INVALID', 'CIRCLE_OPERATION_DEADLINE_PASSED']);
+  'EXECUTION_PAUSED', 'EXECUTION_PAUSE_CONFIGURATION_INVALID', 'CIRCLE_OPERATION_DEADLINE_PASSED', 'FIRST_USE_DEADLINE_PASSED']);
 /**
  * Bounds of the chain search for a forgotten operation's own `UserOperationEvent`: blocks per `eth_getLogs` request (the range the router's log
  * scans use) and requests per pass, newest first, never below the preparation's block when the artifact records one (`fromBlock`). A search
@@ -1483,6 +1617,16 @@ async function circleDeadlineNonce(t: ChainTransport, op: erc4337.PackedUserOper
   };
   try { return await (t.withReadProvider ? t.withReadProvider('circle-deadline-finality', observe) : observe(t.rpc)); }
   catch { return null; }
+}
+/**
+ * MASTER-002 (P02): whether the payments of a first use can never run any more: at a FINALIZED block past the deadline its calls carry on chain, the
+ * operation's EntryPoint nonce is still unused. In any later block the calls revert, all of them, so an inclusion then costs its network fee and
+ * moves nothing else. Unreadable, a deadline the calls do not carry, or a consumed nonce: false (the ordinary observation decides).
+ */
+async function firstUseNeverRan(t: ChainTransport, group: EvmGroupCalls, prepared: Prepared, now: Date): Promise<boolean> {
+  const facts = firstUseFactsOf(prepared), deadline = callsDeadlineOf(group);
+  if (!facts || deadline === null || now.getTime() / 1000 < Number(deadline) + CIRCLE_RELAY_MARGIN_SECONDS) return false;
+  try { return await circleDeadlineNonce(t, opOf(prepared.op as SerialOp), facts.entryPoint, Number(deadline)) === false; } catch { return false; }
 }
 type EventSearch = { readonly state: 'FOUND'; readonly transactionHash: string } | { readonly state: 'NOT_FOUND' } | { readonly state: 'UNREADABLE' };
 /**
@@ -1530,7 +1674,7 @@ async function reconcileLostUserOperation(deps: UserFundedDeps, t: ChainTranspor
   let op: erc4337.PackedUserOperation;
   try { op = opOf(prepared.op as SerialOp); } catch { return { status: 'PENDING' }; }
   const entryPoint = entryPointOf(prepared);
-  const circleClosed = Boolean(circleFactsOf(prepared) && !circleRelayOpen(prepared, deps.now()));
+  const circleClosed = Boolean(stagedFactsOf(prepared) && !circleRelayOpen(prepared, deps.now()));
   const canRelay = !observeOnly && !circleClosed;
   let consumed = await userOperationNonceConsumed(t, op, entryPoint, canRelay);
   // A fallback can locate positive evidence while the primary is unreachable. An unreadable primary grants no retry.
@@ -1561,5 +1705,5 @@ async function reconcileLostUserOperation(deps: UserFundedDeps, t: ChainTranspor
   const found = await findUserOperationEvent(t, userOpHash, fromBlock, entryPoint);
   if (found.state === 'UNREADABLE') return { status: 'PENDING' };
   if (found.state === 'NOT_FOUND') return { status: 'UNMATCHED', code: 'USER_OPERATION_NONCE_CONSUMED_UNRECONCILED', gasPaid: null, transactions: [] };
-  return userOperationOutcome(await reconcileUserOperation(t, group, userOpHash, found.transactionHash, circleReconciliationOf(prepared), true));
+  return userOperationOutcome(await reconcileUserOperation(t, group, userOpHash, found.transactionHash, stagedReconciliationOf(prepared), true));
 }

@@ -14,6 +14,21 @@ export const portugueseUserFunded: Readonly<Record<string, string>> = {
   'One signature now; FloFi relays it when due': 'Uma assinatura agora; a FloFi a encaminha quando chegar a vez',
   'One wallet confirmation per step': 'Uma confirmação na carteira por etapa',
   'One Solana signing request for every transaction': 'Um pedido de assinatura Solana para todas as transações',
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P04): several Solana steps with FloFi Wallet.
+  'One FloFi Wallet confirmation per transaction': 'Uma confirmação na FloFi Wallet por transação',
+  'FloFi Wallet confirms each Solana transaction separately, one after another. Steps already confirmed stay done.':
+    'A FloFi Wallet confirma cada transação Solana separadamente, uma depois da outra. As etapas já confirmadas continuam feitas.',
+  'You can authorize it again in about a minute, once the earlier request has expired.': 'Você pode autorizar de novo em cerca de um minuto, quando o pedido anterior expirar.',
+  'Nothing was sent. The request FloFi prepared earlier for this step can still land on Solana for a short time, so FloFi asks your wallet again only once it no longer can. Try again in a minute.':
+    'Nada foi enviado. O pedido que a FloFi preparou antes para esta etapa ainda pode ser executado na Solana por pouco tempo, então a FloFi só pede de novo à sua carteira quando ele não puder mais ser executado. Tente de novo em um minuto.',
+  'FloFi cannot check yet whether the earlier request of this step ran on Solana, so it does not ask your wallet again. Try again in a minute.':
+    'A FloFi ainda não consegue verificar se o pedido anterior desta etapa foi executado na Solana, então não pede de novo à sua carteira. Tente de novo em um minuto.',
+  'A transaction you signed earlier for this step ran on Solana outside FloFi, so FloFi will not ask your wallet again. Check your wallet\'s activity, then end the workflow.':
+    'Uma transação que você assinou antes para esta etapa foi executada na Solana fora da FloFi, então a FloFi não vai pedir de novo à sua carteira. Confira a atividade da sua carteira e depois encerre o workflow.',
+  'FloFi cannot prove from the chain that the earlier request of this step never ran, so it will not ask your wallet again. Check your wallet\'s activity, then end the workflow.':
+    'A FloFi não consegue provar pela rede que o pedido anterior desta etapa nunca foi executado, então não vai pedir de novo à sua carteira. Confira a atividade da sua carteira e depois encerre o workflow.',
+  'The prepared transaction is not exactly this step, so FloFi did not ask your wallet to sign it. Nothing was signed or sent.':
+    'A transação preparada não é exatamente esta etapa, então a FloFi não pediu a assinatura à sua carteira. Nada foi assinado nem enviado.',
   'One Solana signing request now': 'Um pedido de assinatura Solana agora',
   'One Solana prompt per step': 'Um pedido Solana por etapa',
   // Group states: specific wording (the generic 'Planned' / 'Prepared' / 'Submitted' keys belong to other surfaces' translations).
@@ -23,7 +38,39 @@ export const portugueseUserFunded: Readonly<Record<string, string>> = {
     'Um grupo deste fluxo ainda pode estar em execução a partir da sua carteira. Aguarde a reconciliação e tente novamente.',
   'This group can be authorized only when it becomes due, after the previous group reconciled.': 'Este grupo só pode ser autorizado quando chegar a vez dele, depois que o grupo anterior for reconciliado.',
   'This preparation expired. Authorize again to get fresh quotes.': 'Esta preparação expirou. Autorize novamente para obter cotações novas.',
-  'This group needs your wallet to already be a MetaMask smart account on this network.': 'Este grupo exige que a sua carteira já seja uma conta inteligente MetaMask nesta rede.',
+  'This group needs your address to already be a smart account on this network.': 'Este grupo exige que o seu endereço já seja uma conta inteligente nesta rede.',
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P01): FloFi Wallet's own batch, one transaction FloFi records before it sends it.
+  'FloFi Wallet confirms each step of this workflow separately.': 'A FloFi Wallet confirma cada etapa deste fluxo separadamente.',
+  'One FloFi Wallet confirmation, if your address can batch': 'Uma confirmação na FloFi Wallet, se o seu endereço puder agrupar',
+  'Your address has another transaction waiting on this network, so FloFi did not ask you to confirm this batch. Try again when that transaction is confirmed.':
+    'O seu endereço tem outra transação aguardando nesta rede, então a FloFi não pediu para você confirmar este lote. Tente de novo quando essa transação for confirmada.',
+  'A step of this batch acts on your own address, so FloFi does not run it as a batch. Nothing was sent.':
+    'Uma etapa deste lote age sobre o seu próprio endereço, então a FloFi não a executa em lote. Nada foi enviado.',
+  'Another transaction of your address took this batch\'s place, so none of its steps ran.': 'Outra transação do seu endereço ocupou o lugar deste lote, então nenhuma etapa dele foi executada.',
+  'The network did not include this batch before it expired, so none of its steps ran.': 'A rede não incluiu este lote antes de ele expirar, então nenhuma etapa dele foi executada.',
+  'Your address is no longer the smart account this batch was prepared for. Nothing was sent. Review it again.':
+    'O seu endereço não é mais a conta inteligente para a qual este lote foi preparado. Nada foi enviado. Revise de novo.',
+  // MASTER-002 (P02): an address's first operation, paid in its own ETH.
+  'The upgrade is an EIP-7702 delegation of this FloFi Wallet address on {0} to the open-source Simple7702Account contract, so every payment runs in one operation (all of them or none). You pay its network fee in ETH.':
+    'A atualização é uma delegação EIP-7702 deste endereço da FloFi Wallet na {0} para o contrato de código aberto Simple7702Account, para que todos os pagamentos sejam feitos em uma única operação (todos ou nenhum). Você paga a taxa de rede em ETH.',
+  'The part of this maximum that the fee does not use is not returned to your balance: it stays as this address\'s deposit in the EntryPoint contract, and FloFi does not withdraw it.':
+    'A parte deste máximo que a taxa não usar não volta para o seu saldo: ela fica como depósito deste endereço no contrato EntryPoint, e a FloFi não o retira.',
+  'Two signatures follow this first time: the upgrade, then the operation.': 'Nesta primeira vez, são duas assinaturas: a atualização e depois a operação.',
+  'Network fee, at most {0}, from your ETH': 'Taxa de rede, no máximo {0}, do seu ETH',
+  'After the upgrade, swaps from this address on Robinhood Chain need ETH for their network fee.': 'Depois da atualização, trocas deste endereço na Robinhood Chain precisam de ETH para a taxa de rede.',
+  'One operation signed in FloFi Wallet (all payments or none); its network fee is paid from your ETH': 'Uma operação assinada na FloFi Wallet (todos os pagamentos ou nenhum); a taxa de rede é paga com o seu ETH',
+  'Two signatures: the smart-account upgrade, then the operation': 'Duas assinaturas: a atualização para conta inteligente e depois a operação',
+  'This operation needs a higher network fee than the maximum you agreed to, so nothing was sent. Authorize again to see the new maximum.':
+    'Esta operação precisa de uma taxa de rede maior que o máximo com que você concordou, então nada foi enviado. Autorize de novo para ver o novo máximo.',
+  'FloFi did not send this request after its time window ended (it would only have failed and still cost you the network fee). It did not execute, and no network fee was taken.':
+    'A FloFi não enviou este pedido depois que o prazo dele terminou (ele só falharia e ainda custaria a taxa de rede). Ele não foi executado e nenhuma taxa de rede foi cobrada.',
+  'Signature 1 of 2: the smart-account upgrade you agreed to. It is used only inside this operation.': 'Assinatura 1 de 2: a atualização para conta inteligente com que você concordou. Ela só é usada dentro desta operação.',
+  'Signature 2 of 2: the operation. FloFi relays it, and its network fee is paid from your ETH.': 'Assinatura 2 de 2: a operação. A FloFi a transmite, e a taxa de rede é paga com o seu ETH.',
+  'All {0} steps run as ONE operation on {1} from your own address: two signatures in FloFi Wallet (the smart-account upgrade, then the operation), then FloFi relays it. Its network fee is paid from your ETH.':
+    'As {0} etapas rodam como UMA operação na {1} a partir do seu próprio endereço: duas assinaturas na FloFi Wallet (a atualização para conta inteligente e depois a operação), e a FloFi a transmite. A taxa de rede é paga com o seu ETH.',
+  'All {0} steps run in {2} wallet requests; a later group is asked when it becomes due.': 'As {0} etapas rodam em {2} pedidos à carteira; um grupo seguinte é pedido quando chegar a vez dele.',
+  'FloFi Wallet did not finish this batch, so nothing was sent. Authorize it again.': 'A FloFi Wallet não concluiu este lote, então nada foi enviado. Autorize de novo.',
+  'This batch changed while you were confirming it, so FloFi did not send it. Authorize it again.': 'Este lote mudou enquanto você o confirmava, então a FloFi não o enviou. Autorize de novo.',
   'Switch your wallet to the network of this group, then try again.': 'Troque a sua carteira para a rede deste grupo e tente novamente.',
   'The request was rejected in your wallet. Nothing was signed.': 'O pedido foi recusado na sua carteira. Nada foi assinado.',
   'Connect the Solana wallet of this workflow (the one you proved), then try again.': 'Conecte a carteira Solana deste fluxo (a que você comprovou) e tente novamente.',
@@ -37,6 +84,8 @@ export const portugueseUserFunded: Readonly<Record<string, string>> = {
     'O agrupamento depende do que a sua carteira suporta: a FloFi consulta a sua carteira antes de qualquer assinatura, e uma carteira que não agrupa confirma cada etapa.',
   'About {0} in network fees (an estimate; your wallet shows the final fee)': 'Cerca de {0} em taxas de rede (uma estimativa; a sua carteira mostra a taxa final)',
   'Waiting for your wallet to report the batch…': 'Aguardando a sua carteira informar o lote…',
+  'The network did not include {0}. Its payments can no longer run, but it could still cost its network fee until you cancel it with one transaction from your own wallet.':
+    'A rede não incluiu {0}. Os pagamentos não podem mais ser executados, mas a operação ainda pode custar a taxa de rede até você cancelá-la com uma transação da sua própria carteira.',
   'You signed {0} as an operation FloFi did not relay. It stays valid until you cancel it with one transaction from your own wallet.':
     'Você assinou {0} como uma operação que a FloFi não encaminhou. Ela continua válida até você cancelá-la com uma transação da sua própria carteira.',
   'Cancel the signed operation for {0} in my wallet': 'Cancelar na minha carteira a operação assinada de {0}',

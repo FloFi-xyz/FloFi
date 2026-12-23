@@ -222,6 +222,9 @@ export function createChannelService(ctx: ChannelContext) {
       }
     } catch (cause) {
       log.warn('channel.drain.stopped', { channel: adapter.channel, conversation: conversationId, code: cause instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(cause.message) ? cause.message : 'CHANNEL_DRAIN_FAILED' });
+      // P11: this holder stopped, so its lease ends now (only its own token's) and the person's next message is read at once, not after the lease ran out.
+      // The event it stopped on is still first in line and still bounded by its attempts.
+      await store.abandon(conversationId, token).catch(() => undefined);
     }
     return { processed };
   }
@@ -244,13 +247,18 @@ export function createChannelService(ctx: ChannelContext) {
           bodySealed: sealReply(delivery, outboxId, reportTag ? { ...reply, portfolioTag: reportTag } : reply), handoffId: approval ? extra.approvalReply!.handoffId : null });
         if (approval && reply.link) links.set(outboxId, reply.link.url);
       }
-      const stateSealed = next === undefined ? undefined : next === null ? null : seal(keys.seal, JSON.stringify(next), stateContext(conversationId));
+      // BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P11): a chat that stays opted out keeps no state (0009's own rule). Writing one made the whole turn fail: a refused
+      // code left its event pending and the lease held, so the next, valid code was not read either.
+      const kept = conversation.status === 'ACTIVE' || extra.conversationStatus === 'ACTIVE' ? next : undefined;
+      const stateSealed = kept === undefined ? undefined : kept === null ? null : seal(keys.seal, JSON.stringify(kept), stateContext(conversationId));
       await store.completeTurn(conversationId, token, { channel: event.channel, eventDigest: event.eventDigest, status: extra.status ?? 'DONE', outcome,
         handoffId: extra.handoffId ?? null, ...stateSealed === undefined ? {} : { stateSealed }, ...extra.conversationStatus ? { conversationStatus: extra.conversationStatus } : {},
         outbox }, now);
       log.info('channel.turn', { channel: adapter.channel, conversation: conversationId, outcome, count: replies.length, duration_ms: Math.round(performance.now() - started) });
     };
     if (!payload) { await commit('PAYLOAD_UNREADABLE', [], undefined, { status: 'FAILED' }); return { address: null, language: state.language }; }
+    // An opted-out chat has no stored address: what still answers it (its own connection code, a warning about a secret) goes to where it wrote from.
+    const answerTo = conversation.status === 'ACTIVE' ? null : payload.sendTo;
     if (event.attempts > MAX_EVENT_ATTEMPTS) { await commit('EVENT_ATTEMPTS_EXHAUSTED', [], undefined, { status: 'FAILED' }); return { address: null, language: state.language }; }
     const m = channelCopy(state.language), active = conversation.status === 'ACTIVE';
     if (now.getTime() - event.sentAt.getTime() > RETENTION.transientMs) {
@@ -363,17 +371,18 @@ export function createChannelService(ctx: ChannelContext) {
           else {
             const linked = await ctx.subscriptions.link({ channel: adapter.channel, conversationId, code: decision.subscribeCode, now })
               .catch(() => ({ ok: false, code: 'SUBSCRIBE_FAILED' }) as const);
-            reply = linked.ok ? linked.account ? lm.subscribedAccount(linked.days) : lm.subscribed(linked.label, linked.days) : lm.subscribeFailed;
-            outcome = linked.ok ? 'SUBSCRIBED' : 'SUBSCRIBE_REFUSED';
+            reply = linked.ok ? linked.repeated ? lm.subscribedAlready : linked.account ? lm.subscribedAccount(linked.days) : lm.subscribed(linked.label, linked.days) : lm.subscribeFailed;
+            outcome = linked.ok ? linked.repeated ? 'SUBSCRIBED_ALREADY' : 'SUBSCRIBED' : 'SUBSCRIBE_REFUSED';
           }
         }
-        const resumed = !active && outcome === 'SUBSCRIBED';
+        // A repeated code whose own link is live but whose chat is still stopped is a turn that ended between the two: the chat is resumed now.
+        const resumed = !active && (outcome === 'SUBSCRIBED' || outcome === 'SUBSCRIBED_ALREADY');
         await commit(outcome, [...decision.replies, text(reply)], state, resumed ? { conversationStatus: 'ACTIVE' } : {});
         if (resumed) {
           await store.storeAddress(conversationId, seal(keys.seal, JSON.stringify(payload.sendTo), addressContext(tenant, conversationId)));
           return { address: payload.sendTo, language: state.language };
         }
-        return { address: null, language: state.language };
+        return { address: answerTo, language: state.language };
       }
       case 'LINK': {
         if (!state.pending) { await commit(decision.outcome, [...decision.replies, text(lm.noPending)], state); return { address: null, language: state.language }; }
@@ -429,7 +438,7 @@ export function createChannelService(ctx: ChannelContext) {
         await commit(proposed.outcome, [...decision.replies, ...proposed.replies], proposed.state, { handoffId: proposed.handoffId, approvalReply: proposed.approvalReply });
         return { address: null, language: state.language };
       }
-      default: await commit(decision.outcome, decision.replies, state); return { address: null, language: state.language };
+      default: await commit(decision.outcome, decision.replies, state); return { address: answerTo, language: state.language };
     }
   }
   /**

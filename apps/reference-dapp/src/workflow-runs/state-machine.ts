@@ -98,11 +98,21 @@ export const OWNER_STEP_EXPIRY_GRACE_MS = 24 * 3_600_000;
  * or a prepared wallet batch the owner's wallet may still be confirming (inside its validity). A user operation or Solana signatures FloFi has
  * not relayed are not: ending the run skips them. The ONE rule for the store's cancellation and the owner's "End workflow".
  */
-export function groupInFlight(g: { readonly state: string; readonly strategy: string; readonly validUntil: Date | string | null }, now: Date): boolean {
+export function groupInFlight(g: { readonly state: string; readonly strategy: string; readonly validUntil: Date | string | null; readonly prepared?: unknown; readonly flofiSends?: true },
+  now: Date): boolean {
   if (g.state === 'SUBMITTED' || g.state === 'UNCERTAIN') return true;
-  if (g.strategy !== 'EVM_WALLET_BATCH') return false;
+  if (g.strategy !== 'EVM_WALLET_BATCH' || floFiSends(g)) return false;
   // A prepared batch counts as in flight until its validity plus the settle margin (`WALLET_BATCH_SETTLE_MS`).
   return g.state === 'AUTHORIZED' || (g.state === 'PREPARED' && g.validUntil !== null && new Date(g.validUntil).getTime() + WALLET_BATCH_SETTLE_MS > now.getTime());
+}
+/**
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P01): whether a PREPARED wallet batch is FloFi Wallet's own (`user-funded/own-batch.ts`). FloFi is its only sender and records it
+ * (SUBMITTED) before sending, so while it is PREPARED nothing of it was sent: the owner may end the run at once, and it is never "may have executed".
+ * An earlier batch of the same group that another wallet holds keeps the general rule. A view says it with `flofiSends`.
+ */
+export function floFiSends(g: { readonly state: string; readonly prepared?: unknown; readonly flofiSends?: true }): boolean {
+  const p = g.prepared as { readonly self?: unknown; readonly superseded?: unknown } | null | undefined;
+  return g.state === 'PREPARED' && (g.flofiSends === true || Boolean(p && typeof p === 'object' && p.self && !(Array.isArray(p.superseded) && p.superseded.length)));
 }
 /**
  * Final review: how long after a wallet batch's validity FloFi still treats it as executable before ending its run, blocking it at the run's
@@ -132,10 +142,12 @@ export const WALLET_REQUEST_REJECTED = 'WALLET_REQUEST_REJECTED';
  * nothing irreversible happened.
  */
 export function walletBatchUnanswered(g: { readonly strategy: string; readonly prepared: unknown; readonly authorization: unknown }): boolean {
-  return g.strategy === 'EVM_WALLET_BATCH' && g.prepared !== null && g.prepared !== undefined && (g.authorization === null || g.authorization === undefined);
+  return g.strategy === 'EVM_WALLET_BATCH' && g.prepared !== null && g.prepared !== undefined && (g.authorization === null || g.authorization === undefined)
+    // MASTER-002 (P01): FloFi Wallet's own batch, unsent while PREPARED. Once stopped (BLOCKED, SKIPPED) it stays what it was: never sent.
+    && !floFiSends({ state: 'PREPARED', prepared: g.prepared });
 }
 export function canEndWorkflow(run: { readonly state: string; readonly mode: string | null }, steps: readonly { readonly state: string }[],
-  groups: readonly { readonly state: string; readonly strategy: string; readonly validUntil: Date | string | null }[] = [], now: Date = new Date()): boolean {
+  groups: readonly { readonly state: string; readonly strategy: string; readonly validUntil: Date | string | null; readonly flofiSends?: true }[] = [], now: Date = new Date()): boolean {
   // A user-funded run's DELEGATED steps are grouped steps; whether one may be in flight is decided by its group (`groupInFlight`).
   const inFlight = run.mode === 'USER_FUNDED' ? ['AWAITING_OWNER', 'UNCERTAIN'] : ['AWAITING_OWNER', 'UNCERTAIN', 'DELEGATED'];
   return run.mode !== 'DELEGATED' && ['PENDING', 'RUNNING', 'HALTED'].includes(run.state) && !steps.some(step => inFlight.includes(step.state))

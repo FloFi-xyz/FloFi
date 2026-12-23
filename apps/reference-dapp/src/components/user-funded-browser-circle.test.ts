@@ -20,11 +20,11 @@ vi.mock('../wallet/evm-discovery', () => {
     isFloFiWalletKey: () => wallet.flofi };
 });
 // P05: the bindings the page hands FloFi Wallet (that wallet's channel keeps them for its own targets only), and the chosen Solana wallet.
-const bound = vi.hoisted(() => ({ log: [] as unknown[], solana: null as string | null, session: null as unknown }));
+const bound = vi.hoisted(() => ({ log: [] as unknown[], solana: null as string | null, session: null as unknown, fails: null as string | null }));
 vi.mock('../wallet/flofi-wallet-channel', async original => ({ ...await original<object>(), bindFloFiSigning: (target: unknown, context: unknown) => void bound.log.push([target, context]) }));
 vi.mock('../wallet/wallet-registry', async original => ({ ...await original<object>(), walletPreference: () => ({ solana: bound.solana, evm: null }) }));
 vi.mock('../wallet/solana-wallet', async original => ({ ...await original<object>(), connectSolanaWallet: async () => bound.session,
-  signAllWithSolanaWallet: async (_session: unknown, txs: readonly string[]) => { bound.log.push(['sign', txs]); return txs.map(tx => `signed:${tx}`); } }));
+  signAllWithSolanaWallet: async (_session: unknown, txs: readonly string[]) => { bound.log.push(['sign', txs]); if (bound.fails) throw new Error(bound.fails); return txs.map(tx => `signed:${tx}`); } }));
 const { isCirclePaid, signCirclePaidGroup, signCirclePermit, signCircleOperation, entryPointOfGroup, revokeUserOperation, signSolanaGroup, walletProfile } = await import('./user-funded-browser');
 const { OPERATION_REVOKE_GAS } = await import('../wallet/flofi-signing');
 const { createTestWallet } = await import('../../../../packages/reference-reconciler/test/test-wallet.ts');
@@ -44,7 +44,7 @@ const operationStage = () => {
 const signed = () => wallet.log.filter(e => e.method === 'eth_signTypedData_v4');
 
 beforeEach(() => {
-  wallet.log.length = 0; wallet.flofi = false; bound.log.length = 0; bound.solana = null;
+  wallet.log.length = 0; wallet.flofi = false; bound.log.length = 0; bound.solana = null; bound.fails = null;
   wallet.answers = { eth_chainId: () => '0x2105', eth_signTypedData_v4: () => SIGNATURE };
 });
 
@@ -191,6 +191,17 @@ describe('P05: what the page hands FloFi Wallet for a workflow run\'s own groups
     // An unknown wallet promises nothing, exactly as before.
     expect((await walletProfile(null, [], true)).solana).toEqual({ wallet: 'WALLET_STANDARD', signMultiple: false, nonceAccounts: 0 });
     await expect(signSolanaGroup(SOLANA_OWNER, ['AQID'], RUN)).rejects.toThrow('SOLANA_WALLET_SESSION_REQUIRED');
+  });
+  it('BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P04): one Solana step of a run: bound to its own flow; asked twice for the same bytes, it says nothing was sent, never "simulate again"', async () => {
+    const target = { name: 'wallet' };
+    bound.solana = null; bound.session = { account: { address: SOLANA_OWNER }, wallet: target };
+    expect(await signSolanaGroup(SOLANA_OWNER, ['AQID'], RUN, 'FloFi Wallet', true)).toEqual(['signed:AQID']);
+    expect(bound.log).toEqual([[target, { flow: 'solana-workflow-step', runId: RUN }], ['sign', ['AQID']]]);
+    for (const [thrown, wallet, step, code] of [['FLOFI_WALLET_SIGNATURE_UNKNOWN', 'FloFi Wallet', true, 'SOLANA_STEP_EARLIER_REQUEST_LIVE'], ['FLOFI_WALLET_REJECTED', 'FloFi Wallet', true, 'FLOFI_WALLET_REJECTED'],
+      ['FLOFI_WALLET_SIGNATURE_UNKNOWN', 'FloFi Wallet', false, 'FLOFI_WALLET_SIGNATURE_UNKNOWN'], ['FLOFI_WALLET_SIGNATURE_UNKNOWN', 'Phantom', true, 'FLOFI_WALLET_SIGNATURE_UNKNOWN']] as const) {
+      bound.fails = thrown;
+      await expect(signSolanaGroup(SOLANA_OWNER, ['AQID'], RUN, wallet, step), `${thrown} ${wallet} ${step}`).rejects.toThrow(code);
+    }
   });
   it('FloFi Wallet is recognized by every name it lists (an account with several Solana addresses names each one)', async () => {
     const profileOf = async (name: string | null) => { bound.solana = name; return (await walletProfile(null, [], true)).solana; };

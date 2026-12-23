@@ -28,7 +28,8 @@ export type ChannelAddress = { readonly kind: string; readonly value: string };
 export type InboundContent =
   /**
    * `command`: the provider's own command (Telegram's `/start`): its English word says nothing about the person's language. `locale`: the language the
-   * provider reports for the person's app, used only while a conversation has no language of its own.
+   * provider reports for the person's app, used only while a conversation has no language of its own. `telegramStart`: FloFi's own connection link was
+   * opened (Telegram's Start payload): `automations <CODE>`, or `start` when what arrived is no code.
    */
   | { readonly kind: 'TEXT'; readonly text: string; readonly telegramStart?: true; readonly command?: true; readonly locale?: 'EN' | 'PT' }
   /** The user tapped one of FloFi's own choices: its id and visible label. */

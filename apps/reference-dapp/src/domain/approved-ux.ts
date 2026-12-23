@@ -190,7 +190,12 @@ export function walletRequestView(review: ReviewShape, run: RunShape | null): Wa
  */
 export type CircleSignatureView = { readonly eyebrow: { readonly text: string; readonly parameters: readonly string[] };
   readonly detail: { readonly text: string; readonly parameters: readonly string[] }; readonly status: string };
-export function circleSignatureView(stage: 1 | 2 | 3, cap: string, of: 2 | 3 = 2): CircleSignatureView {
+export function circleSignatureView(stage: 1 | 2 | 3, cap: string, of: 2 | 3 = 2, eth = false): CircleSignatureView {
+  // MASTER-002 (P02): an address's first operation paid in its own ETH: the upgrade, then the operation. No permit, and no one else takes the fee.
+  if (eth) return { eyebrow: { text: 'EXECUTION · SIGNATURE {0} OF {1}', parameters: [String(stage), '2'] },
+    detail: stage === 1 ? { text: 'Signature 1 of 2: the smart-account upgrade you agreed to. It is used only inside this operation.', parameters: [] }
+      : { text: 'Signature 2 of 2: the operation. FloFi relays it, and its network fee is paid from your ETH.', parameters: [] },
+    status: stage === 1 ? 'Sign the smart-account upgrade in FloFi Wallet. It sends no transaction.' : 'Sign the operation in your wallet. It sends no transaction: FloFi relays it.' };
   if (of === 3) return { eyebrow: { text: 'EXECUTION · SIGNATURE {0} OF {1}', parameters: [String(stage), '3'] },
     detail: stage === 1 ? { text: 'Signature 1 of 3: the smart-account upgrade you agreed to. It is used only inside this operation.', parameters: [] }
       : stage === 2 ? { text: 'Signature 2 of 3: USDC permit, at most {0}. It lets Circle\'s paymaster take the network fee from your USDC.', parameters: [cap] }
@@ -238,6 +243,26 @@ export const SOLANA_BATCH_REFUSAL: Readonly<Record<string, string>> = Object.fre
   SOLANA_BATCH_PAYMENT_EARLIER_REQUEST_LIVE: 'Nothing was sent. The request FloFi prepared earlier for this Batch Payment can still land on Solana for a short time; FloFi asks your wallet again only once it can no longer land. Try again in a minute.',
   // C.4 (H3): the run is halted for good; the existing UNPROVEN / UNPROVABLE words are unchanged (platform/conversation-state.ts).
   BATCH_PAYMENT_EARLIER_REQUEST_LANDED: 'A transaction you signed earlier for this Batch Payment landed on Solana outside FloFi, so FloFi will not ask your wallet again (that would pay every recipient twice). Check your wallet\'s activity, then end the run.',
+});
+/** BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P04): why a Solana step FloFi Wallet signs by itself is not asked for again (yet, or at all). */
+export const SOLANA_STEP_REFUSAL: Readonly<Record<string, string>> = Object.freeze({
+  SOLANA_STEP_EARLIER_REQUEST_LIVE: 'Nothing was sent. The request FloFi prepared earlier for this step can still land on Solana for a short time, so FloFi asks your wallet again only once it no longer can. Try again in a minute.',
+  SOLANA_STEP_EARLIER_REQUEST_UNPROVEN: 'FloFi cannot check yet whether the earlier request of this step ran on Solana, so it does not ask your wallet again. Try again in a minute.',
+  SOLANA_STEP_EARLIER_REQUEST_LANDED: 'A transaction you signed earlier for this step ran on Solana outside FloFi, so FloFi will not ask your wallet again. Check your wallet\'s activity, then end the workflow.',
+  SOLANA_STEP_EARLIER_REQUEST_UNPROVABLE: 'FloFi cannot prove from the chain that the earlier request of this step never ran, so it will not ask your wallet again. Check your wallet\'s activity, then end the workflow.',
+  SOLANA_STEP_TRANSACTION_CHANGED: 'The prepared transaction is not exactly this step, so FloFi did not ask your wallet to sign it. Nothing was signed or sent.',
+});
+/** BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P01): FloFi Wallet's own batch, refused before anything of it was sent. */
+export const OWN_BATCH_REFUSAL: Readonly<Record<string, string>> = Object.freeze({
+  WALLET_BATCH_NONCE_PENDING: 'Your address has another transaction waiting on this network, so FloFi did not ask you to confirm this batch. Try again when that transaction is confirmed.',
+  WALLET_BATCH_CALLS_ACCOUNT: 'A step of this batch acts on your own address, so FloFi does not run it as a batch. Nothing was sent.',
+  // The FloFi fee the Review showed is no longer what this preparation would carry (`workflow-runs/service.ts`).
+  PLATFORM_FEE_CHANGED_PREPARE_AGAIN: 'The FloFi fee is no longer what your review showed, so nothing was sent. Review it again.',
+});
+/** MASTER-002 (P01): how FloFi Wallet's own batch ended without running: its group is Failed, and no step of it moved anything. */
+export const OWN_BATCH_ENDED: Readonly<Record<string, string>> = Object.freeze({
+  WALLET_BATCH_NUMBER_USED: 'Another transaction of your address took this batch\'s place, so none of its steps ran.',
+  WALLET_BATCH_DEADLINE_PASSED: 'The network did not include this batch before it expired, so none of its steps ran.',
 });
 /** KAN-20: any other refusal of a Solana Batch Payment's preparation (a `SOLANA_BATCH_PAYMENT_*` code), with its code. */
 export const SOLANA_BATCH_FALLBACK = 'FloFi could not prepare this Solana Batch Payment ({0}). Nothing was signed or sent.';

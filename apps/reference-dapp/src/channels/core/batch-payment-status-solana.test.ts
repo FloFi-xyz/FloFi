@@ -81,6 +81,20 @@ describe('KAN-20: a Solana Batch Payment run in a chat', () => {
     }
   });
 
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P04): the same settlement of ONE Solana step FloFi Wallet signs by itself: it may have paid, so it is said that way.
+  it.each(['SOLANA_STEP_EARLIER_REQUEST_LANDED', 'SOLANA_STEP_EARLIER_REQUEST_UNPROVABLE'])('a single step BLOCKED %s says it may have executed, never "before anything was sent" (EN/PT)', code => {
+    const one = composeWorkflow({ action: 'transfer', network: 'solana', asset: 'SOL', amount: '0.01', recipient: A });
+    if (!one.ok) throw new Error(one.code);
+    const single = { ...handoff, strategy: one.strategy, workflowHash: one.workflowHash } as unknown as HandoffRecord;
+    const run = runOf({ state: 'HALTED', code, halted: 'STOPPED', nextAction: 'OWNER_DECIDES', stepCount: 1, workflowHash: one.workflowHash, steps: [{ ...leg(0, 'BLOCKED'), code }],
+      groups: [{ ...group('BLOCKED'), steps: [0, 0], code }] });
+    for (const [language, said] of [['EN', /it may have executed; check your wallet's activity/], ['PT', /pode ter sido executada; confira a atividade da sua carteira/]] as const) {
+      const text = statusReplies(language, { handoff: single, progress: progressOf(run) })[0]!.text;
+      expect(text, language).toMatch(said);
+      expect(text, language).not.toMatch(/stopped before submission|before anything was sent|antes do envio|antes de qualquer envio/);
+    }
+  });
+
   // End rewrites the group's and every leg's code to OWNER_CANCELLED; the server keeps the earlier request in the group's outcome and its view says
   // so (`mayHaveExecuted`). The ended run still reads "may have executed", never "not run" or "ended without completing (OWNER_CANCELLED)".
   it('after End, a batch whose earlier request may have paid every recipient still reads "outcome unknown" (EN/PT)', () => {

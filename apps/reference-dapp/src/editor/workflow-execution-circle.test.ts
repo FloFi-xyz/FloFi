@@ -20,10 +20,11 @@ const transfers = (network: string) => ({ version: 2, steps: [
   { action: 'transfer', network, asset: 'USDC', amount: '2', recipient: '0x' + '3'.repeat(40) }] });
 
 async function reviewOn(chainId: 1 | 8453, eth: bigint, options: { readonly tokenGasChains?: readonly string[]; readonly strategy?: unknown; readonly chains?: readonly string[];
-  readonly wallet?: 'INJECTED' | 'FLOFI_WALLET'; /** Absent: MetaMask's DeleGator; NONE: a plain address (what FloFi Wallet creates). */ readonly account?: 'NONE' } = {}) {
+  readonly wallet?: 'INJECTED' | 'FLOFI_WALLET'; /** Absent: MetaMask's DeleGator; NONE: a plain address (what FloFi Wallet creates); FOREIGN: a delegate FloFi did not review. */ readonly account?: 'NONE' | 'FOREIGN' } = {}) {
   const chain = `eip155:${chainId}`, profile = chainId === 1 ? ETHEREUM_MAINNET_SWAP : BASE_MAINNET_SWAP;
   const evm = createEvmDouble(chainId, () => Math.floor(NOW.getTime() / 1000), { profile }), circle = createCircleDouble(evm, { chainId });
-  if (options.account !== 'NONE') evm.control.upgrade(OWNER);
+  if (options.account === 'FOREIGN') evm.control.setCode(OWNER, '0xef0100' + '5'.repeat(40));
+  else if (options.account !== 'NONE') evm.control.upgrade(OWNER);
   evm.control.fundToken(OWNER, profile.usdc, 50_000_000n); evm.control.fundNative(OWNER, eth);
   const transport = guarded(chain, 'read', 'MOCKED', circle.rpc);
   const deps: UserFundedDeps = { chains: [chain], evm: c => c === chain ? transport : null, bundler: c => c === chain ? circle.bundler : null, solana: null, jupiter: null,
@@ -139,10 +140,18 @@ describe('P05: the Editor\'s Review of a Batch Payment with FloFi Wallet', () =>
     }
   });
   it('an address whose delegate FloFi Wallet cannot use is refused in that reason\'s words, with nothing offered', async () => {
-    const { review } = await reviewOn(8453, 10n ** 18n, circleBase); // The double's account is MetaMask's DeleGator.
+    const { review } = await reviewOn(8453, 10n ** 18n, { ...circleBase, account: 'FOREIGN' });
     expect(review.refusal).toMatchObject({ code: 'CIRCLE_ACCOUNT_UNSUPPORTED' });
     expect(review.validUntil).toBeNull();
     expect(review.groups[0]).not.toHaveProperty('gasPayment');
+  });
+  // MASTER-002 (P01): the capability of this address was not known when it was planned (this profile reports none), so the chain decides at preparation.
+  it('an address that already is MetaMask\'s reviewed smart account sends its own batch, paid in ETH, in one confirmation', async () => {
+    const { review, circle } = await reviewOn(8453, 10n ** 18n, circleBase);
+    expect(review.refusal).toBeNull();
+    expect(review.groups[0]).toMatchObject({ fee: { payer: OWNER }, ownFee: 'TODAY' });
+    expect(review.groups[0]).not.toHaveProperty('gasPayment');
+    expect(circle.control.sends()).toBe(0);
   });
   it('without Circle on the network it is refused as a payment that cannot run atomically here, never offered step by step', async () => {
     await expect(reviewOn(8453, 10n ** 18n, { strategy: BATCH, wallet: 'FLOFI_WALLET' })).rejects.toThrow('BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE');

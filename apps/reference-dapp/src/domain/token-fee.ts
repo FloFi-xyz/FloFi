@@ -49,7 +49,7 @@ export const CIRCLE_REFUSAL: Readonly<Record<string, string>> = {
   CIRCLE_PERMIT_STAGE_INVALID: 'This request already moved on. Nothing was sent; load it again.',
   CIRCLE_PERMIT_MISMATCH: 'What your wallet would sign did not match the network fee FloFi showed, so your wallet was not asked. Nothing was sent.',
   CIRCLE_WALLET_UNSUPPORTED: 'FloFi Wallet pays network fees in USDC only in a workflow authorized in groups through a FloFi approval link (/approve), after its one-time smart-account upgrade. Here, add ETH on this network to this wallet to pay the network fee. Nothing was sent.',
-  CIRCLE_PAYMASTER_REFUSED: 'Circle declined to take this network fee in USDC just now. Nothing was sent; try again later. ETH on this network can pay it instead, except for a Batch Payment with FloFi Wallet.',
+  CIRCLE_PAYMASTER_REFUSED: 'Circle declined to take this network fee in USDC just now. Nothing was sent; try again later. ETH on this network can pay it instead, except for the first Batch Payment of a FloFi Wallet address.',
   CIRCLE_INSUFFICIENT_USDC: 'This wallet does not hold enough USDC for the steps and the network fee. Nothing was sent.',
   CIRCLE_PAYMASTER_GAS_INVALID: 'The network fee of this request could not be bounded, so nothing was sent. Try again.',
   CIRCLE_OPERATION_INVALID: 'The prepared request did not match what you approved, so nothing was sent.',
@@ -84,6 +84,10 @@ export const CIRCLE_REFUSAL: Readonly<Record<string, string>> = {
   CIRCLE_PAYMASTER_UNVERIFIED: 'Circle\'s contract could not be verified on this network, so nothing was signed or sent. Try again in a moment.',
   CIRCLE_NATIVE_VALUE_UNCOVERED: 'This wallet does not hold enough ETH for these payments. Nothing was signed or sent.',
   FLOFI_WALLET_SIGNATURE_UNKNOWN: 'FloFi Wallet may have signed, but FloFi did not receive the signature, so nothing was sent. This request expires within a few minutes; then continue, and FloFi prepares a new one for you to sign.',
+  // MASTER-002 (P02): a first operation paid in ETH.
+  FIRST_USE_MAXIMUM_EXCEEDED: 'This operation needs a higher network fee than the maximum you agreed to, so nothing was sent. Authorize again to see the new maximum.',
+  FIRST_USE_DEADLINE_PASSED: 'FloFi did not send this request after its time window ended (it would only have failed and still cost you the network fee). It did not execute, and no network fee was taken.',
+  FIRST_USE_NOT_INCLUDED: 'The network did not include this request before its time window ended, so its payments did not run and can no longer run. If the network still includes it, it can only cost its network fee.',
 };
 /**
  * Review UX1: the Editor's whole-workflow Review bound who pays group 1's network fee (ETH, or USDC through Circle). The run prepared it with the
@@ -165,8 +169,24 @@ export const CIRCLE_PAYMENT_CONSENT: Readonly<Record<'UPGRADE_TITLE' | 'UPGRADE_
   NOTE: 'Choosing Not now signs nothing and sends no payment. FloFi never splits a Batch Payment into separate transfers.',
   DONE: 'FloFi withdrew the request: nothing of it is sent or used, and no payment is made one by one. Authorize it again when you are ready, or end the workflow.',
 };
+/**
+ * MASTER-002 (P02): the same card where the payment is the address's first operation and its fee is paid in ETH (Circle cannot carry it here). `{0}`: the network.
+ * DEPOSIT: the EntryPoint gives back nothing to the wallet; what the fee did not use stays there for this address. FloFi's later batches are the address's own transactions, which never use it.
+ */
+export const FIRST_USE_CONSENT: Readonly<Record<'WHAT' | 'DEPOSIT' | 'SIGNATURES' | 'FEE' | 'ROBINHOOD', string>> = {
+  WHAT: 'The upgrade is an EIP-7702 delegation of this FloFi Wallet address on {0} to the open-source Simple7702Account contract, so every payment runs in one operation (all of them or none). You pay its network fee in ETH.',
+  DEPOSIT: 'The part of this maximum that the fee does not use is not returned to your balance: it stays as this address\'s deposit in the EntryPoint contract, and FloFi does not withdraw it.',
+  SIGNATURES: 'Two signatures follow this first time: the upgrade, then the operation.',
+  FEE: 'Network fee, at most {0}, from your ETH',
+  ROBINHOOD: 'After the upgrade, swaps from this address on Robinhood Chain need ETH for their network fee.',
+};
+/** MASTER-002 (P02): how such a group is authorized. */
+export const FIRST_USE_HOW = 'One operation signed in FloFi Wallet (all payments or none); its network fee is paid from your ETH';
+export const FIRST_USE_SIGNATURES = 'Two signatures: the smart-account upgrade, then the operation';
 /** P05: how a FloFi Wallet Batch Payment group is authorized, before it is prepared (its signatures are then counted: two, or three the first time). */
-export const FLOFI_PAYMENT_HOW = 'One operation signed in FloFi Wallet (all payments or none); its network fee is paid from your USDC through Circle';
+export const FLOFI_PAYMENT_HOW = 'One operation signed in FloFi Wallet (all payments or none); its network fee is paid from your USDC through Circle, or from your ETH when Circle cannot carry it';
+/** MASTER-002 (P01): the fee of FloFi Wallet's own batch where an L1 data fee is added to what FloFi fixed. */
+export const OWN_BATCH_FEE_TODAY = 'about {0} in network fees, from your ETH (up to {1} at today\'s prices)';
 /**
  * Owner requirement (FloFi Wallet + Circle), the Editor's step-by-step Review (`EditorExecutionReview.circleOnApproval`): where paying the fee in USDC
  * with FloFi Wallet is really available (a user-funded run approved on /approve), and that every step run here pays its network fee in ETH.

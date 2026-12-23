@@ -46,8 +46,12 @@ export const CHAIN_DEADLINE_MARGIN_S = 60n;
  */
 const PROVABLE_CALLS: ReadonlySet<string> = new Set(['ERC20_APPROVE', 'UNISWAP_V3_EXACT_INPUT_SINGLE', 'AAVE_V3_SUPPLY', 'AAVE_V3_BORROW', 'AAVE_V3_REPAY',
   'AAVE_V3_WITHDRAW', 'ERC20_TRANSFER', 'NATIVE_TRANSFER', 'PLATFORM_FEE', 'ACROSS_DEPOSIT', 'DEADLINE_GUARD']);
-/** The account code whose every way of sending value this proof can observe: none (a plain EOA), or MetaMask's pinned EIP-7702 delegator. */
-const OBSERVABLE_CODE: ReadonlySet<string> = new Set(['0x', '0xef0100' + erc4337.DELEGATOR_IMPLEMENTATION.slice(2).toLowerCase()]);
+/**
+ * The account code whose every way of sending value this proof can observe: none (a plain EOA), MetaMask's pinned EIP-7702 delegator, or (MASTER-002 P01)
+ * the pinned Simple7702Account, which runs calls only for the account itself (its own transaction number moves) or its EntryPoint (its event is scanned).
+ */
+const OBSERVABLE_CODE: ReadonlySet<string> = new Set(['0x', '0xef0100' + erc4337.DELEGATOR_IMPLEMENTATION.slice(2).toLowerCase(),
+  '0xef0100' + erc4337.SIMPLE_7702_ACCOUNT_V0_8.slice(2).toLowerCase()]);
 /** What a preparation that sends native value records of the owner's account at its own block (`groups.ts`). */
 export type OwnerNative = { readonly balance: string; readonly code: string };
 /** The widest block range scanned (in `SCAN_CHUNK_BLOCKS` steps); a longer range is never claimed as proven. */

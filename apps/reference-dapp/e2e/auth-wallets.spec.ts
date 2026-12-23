@@ -431,6 +431,38 @@ test('Import key: a dedicated FloFi screen per ecosystem; the key goes only to P
   expect(await query("SELECT label, origin, export FROM flofi_account_wallets WHERE label='My Rabby key'")).toEqual([{ label: 'My Rabby key', origin: 'IMPORTED', export: 'PRIVATE_KEY' }]);
 });
 
+// BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P10): Portuguese has the longest labels of the pair and of its menus.
+test('Import wallet stands beside Add wallet in the Wallets header; both menus stay on a phone screen and My account still reaches it', async ({ page }) => {
+  await setup(page, { google: 'e2e-ana' });
+  await chooseLanguage(page.context(), 'PT');
+  await googleSignIn(page);
+  await expect(page).toHaveURL(/\/app$/);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/app/credentials#import-wallet');
+  const wallets = page.getByRole('region', { name: 'Carteiras', exact: true }), heading = wallets.getByRole('heading', { name: 'Carteiras', exact: true });
+  const add = wallets.getByRole('button', { name: 'Adicionar carteira', exact: true }), bring = wallets.getByRole('button', { name: 'Importar carteira', exact: true });
+  await expect(bring).toBeInViewport({ ratio: 1 });
+  expect(await bring.evaluate(button => button.closest('#import-wallet') !== null && button.closest('.ux-panel-head') !== null)).toBe(true);
+  const [title, first, second] = [(await heading.boundingBox())!, (await add.boundingBox())!, (await bring.boundingBox())!];
+  expect({ y: second.y, height: second.height }).toEqual({ y: first.y, height: first.height });
+  expect(second.x).toBeGreaterThan(first.x + first.width);
+  // The same header row as the title.
+  expect(Math.abs(first.y + first.height / 2 - title.y - title.height / 2)).toBeLessThanOrEqual(2);
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const [button, actions] of [[add, ['Conectar uma carteira que você já tem', 'Criar carteira']], [bring, ['Importar carteira EVM', 'Importar carteira Solana']]] as const) {
+      await button.click();
+      const menu = wallets.getByRole('menu').filter({ visible: true });
+      await expect(menu.getByRole('menuitem')).toHaveText([...actions]);
+      const box = (await menu.boundingBox())!;
+      expect(box.x, `${actions[0]} at ${width}px`).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width, `${actions[0]} at ${width}px`).toBeLessThanOrEqual(width);
+      await page.keyboard.press('Escape');
+      await expect(button).toBeFocused();
+    }
+  }
+});
+
 test('a wallet whose save never finished is recovered on the next visit, and Create never makes a second one', async ({ page }) => {
   await setup(page, { google: 'e2e-bruno' });
   await googleSignIn(page);

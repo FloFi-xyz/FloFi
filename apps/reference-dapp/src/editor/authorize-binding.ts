@@ -68,10 +68,15 @@ export function reviewedWallets<W extends ProvenWallet>(principals: readonly W[]
   return wallets.some(w => w.namespace === 'eip155') ? { ok: true, wallets } : { ok: false, code: 'EVM_WALLET_PROOF_REQUIRED' };
 }
 
-/** Whether a started run is exactly the reviewed workflow with the reviewed groups (mechanism and steps, in order). */
-export function runMatchesBinding(run: { readonly workflowHash: string; readonly groups?: readonly { readonly strategy: string; readonly steps: readonly [number, number] }[] },
+/**
+ * Whether a started run is exactly the reviewed workflow with the reviewed groups (mechanism and steps, in order). MASTER-002 (P01): the run plans from what
+ * the browser could read of the wallet; the Review read the chain. A FloFi Wallet Batch Payment reviewed as the address's own batch is that same
+ * group when the run planned it as one operation: its preparation reads the chain too, and `reviewedGas` still binds who pays its network fee.
+ */
+export function runMatchesBinding(run: { readonly workflowHash: string; readonly groups?: readonly { readonly strategy: string; readonly signing?: string; readonly steps: readonly [number, number] }[] },
   binding: ReviewedBinding): boolean {
   const groups = run.groups ?? [];
   return run.workflowHash === binding.workflowHash && groups.length === binding.groups.length
-    && groups.every((g, i) => g.strategy === binding.groups[i]!.strategy && g.steps[0] === binding.groups[i]!.steps[0] && g.steps[1] === binding.groups[i]!.steps[1]);
+    && groups.every((g, i) => (g.strategy === binding.groups[i]!.strategy || binding.groups[i]!.strategy === 'EVM_WALLET_BATCH' && g.strategy === 'EVM_USER_OPERATION' && g.signing === 'WHEN_DUE')
+      && g.steps[0] === binding.groups[i]!.steps[0] && g.steps[1] === binding.groups[i]!.steps[1]);
 }

@@ -57,10 +57,12 @@ describe('accounts and networks', () => {
     expect(await provider.request({ method: 'eth_getTransactionCount', params: [OWNER, 'pending'] })).toBe('0x7');
     expect(deps.pendingNonce).toHaveBeenCalledWith('0x2105', OWNER);
     expect((await failure(provider.request({ method: 'eth_getTransactionCount', params: [RECIPIENT, 'pending'] }))).code).toBe(4100);
-    for (const method of ['eth_sign', 'eth_signTransaction', 'wallet_sendCalls', 'eth_sendRawTransaction'])
+    for (const method of ['eth_sign', 'eth_signTransaction', 'wallet_showCallsStatus', 'eth_sendRawTransaction'])
       expect((await failure(provider.request({ method }))).code).toBe(4200);
     // BUILD-FLOFI-GAS-ABSTRACTION-MULTICHAIN-003: typed data is now signable, but only for a bound reviewed run of a connected account (else 4100).
     expect((await failure(provider.request({ method: 'eth_signTypedData_v4' }))).code).toBe(4100);
+    // MASTER-002 (P01): so is a batch (`flofi-evm-provider-batch.test.ts`).
+    expect((await failure(provider.request({ method: 'wallet_sendCalls' }))).code).toBe(4100);
     expect(deps.request).not.toHaveBeenCalled();
   });
   it('disconnects its sessions when retired', async () => {

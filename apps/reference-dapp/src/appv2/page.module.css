@@ -130,6 +130,9 @@
 .position[data-open] { grid-column: 1 / -1; }
 .positionHead { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
 .positionHead strong { min-width: 0; font: 600 15px/1.4 var(--v2-font-sans); color: var(--v2-ink); overflow-wrap: anywhere; }
+/* BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P09): the wallet to scan: one width for every wallet and Refresh's height, so a choice moves nothing. */
+.walletSelect { width: 190px; max-width: 100%; }
+.walletSelect button[role="combobox"] { height: 40px; }
 .select { height: 40px; padding: 0 12px; border: 1px solid var(--v2-line); border-radius: var(--v2-radius-sm); background: var(--v2-paper); color: var(--v2-ink); font: 400 13px/1.4 var(--v2-font-mono); }
 
 /* ── the existing elements these pages host ────────────────────────────────────────────────────────────────────────────────────────────── */

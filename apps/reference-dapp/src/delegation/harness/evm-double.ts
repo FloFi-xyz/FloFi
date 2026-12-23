@@ -378,7 +378,15 @@ export function createEvmDouble(chainId: number, clock: () => number = () => Mat
         sends += 1;
         nonces.set(signed.from, expected + 1n);
         native.set(signed.from, (native.get(signed.from) ?? 0n) - 200_000n * 1_000_000_000n);
+        const before = snapshotState();
         return mine(signed.hash, signed.from, lower(signed.tx.to), signed.tx.data, signed.tx.nonce, () => {
+          // MASTER-002 (P01): an address calling itself runs the account code it is delegated to (every call or none); without code it succeeds, doing nothing.
+          if (lower(signed.tx.to) === signed.from) {
+            const kind = erc4337.ownerAccountKindOfCode(code.get(signed.from) ?? '0x');
+            if (!kind) return [];
+            try { return erc4337.decodeOwnerAccountCallData(kind, signed.tx.data).flatMap(c => execute(signed.from, c)); }
+            catch (cause) { restoreState(before); throw cause; }
+          }
           if (lower(signed.tx.to) !== F.delegationManager || !signed.tx.data.startsWith(D.REDEEM_DELEGATIONS_SELECTOR)) fail('CALL_NOT_MODELED');
           return redeem(signed.from, signed.tx.data);
         });

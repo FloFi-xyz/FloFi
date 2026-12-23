@@ -7,9 +7,13 @@
  * BUILD-FLOFI-GAS-ABSTRACTION-MULTICHAIN-003 (ADR-0010): the same allowlist (no paymaster or gas-price method is added) also carries operations
  * whose network fee Circle's pinned USDC paymaster fronts and charges back to the owner in USDC, on EntryPoint v0.7 or v0.8 (`estimateCircle`,
  * `sendCircle`); every other paymaster is still refused before the bundler is asked.
+ *
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P02): and a FloFi Wallet address's first operation, paid in its own ETH on EntryPoint v0.8 (`estimateFirstUse`,
+ * `sendFirstUse`): exactly no paymaster, and the upgrade to the pinned Simple7702Account under the same rules as Circle's.
  */
 import { circlePaymaster, erc4337 } from '@defi-workflow-engine/reference-compiler';
 import { assertExecutionEnabled } from '../server/execution-guard.ts';
+import { assertFirstUseOperation } from './first-use-facts.ts';
 
 type Rpc = (method: string, params: readonly unknown[]) => Promise<unknown>;
 export const BUNDLER_METHODS: ReadonlySet<string> = new Set(['eth_chainId', 'eth_supportedEntryPoints', 'eth_estimateUserOperationGas', 'eth_sendUserOperation',
@@ -93,6 +97,14 @@ export type BundlerClient = {
    */
   readonly sendCircle?: (op: erc4337.PackedUserOperation, entryPoint: string, eip7702Auth?: erc4337.SignedEip7702Authorization, upgrade?: CircleUpgradeSend) => Promise<string>;
   /**
+   * BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P02): an operation of an address being upgraded to the pinned `Simple7702Account` v0.8, on EntryPoint v0.8, whose fee the
+   * EntryPoint takes from that address: it must carry the EIP-7702 marker and exactly no paymaster. With the owner's authorization, or without it for
+   * a sender already delegated to that account (`upgrade.delegated`), as `sendCircle`. Absent on a double that does not model it: refused by the caller.
+   */
+  readonly estimateFirstUse?: (op: erc4337.PackedUserOperation, eip7702Auth?: erc4337.SignedEip7702Authorization, upgrade?: CircleUpgradeSend) =>
+    Promise<ReturnType<typeof erc4337.bundlerGasEstimate>>;
+  readonly sendFirstUse?: (op: erc4337.PackedUserOperation, eip7702Auth?: erc4337.SignedEip7702Authorization, upgrade?: CircleUpgradeSend) => Promise<string>;
+  /**
    * ADR-0010 review (C3): whether the bundler serves `entryPoint` (its `eth_supportedEntryPoints`, read once per client and cached on success).
    * Throws the transport's closed code (or USER_OPERATION_ENTRY_POINT_UNSUPPORTED when it serves neither v0.7 nor v0.8). Asked before Circle is
    * offered, so the owner never signs a permit for an operation this bundler cannot carry.
@@ -146,6 +158,19 @@ export function createBundlerClient(chainId: number, rpc: Rpc): BundlerClient {
       || entryPoint.toLowerCase() !== erc4337.ENTRY_POINT_V0_8) throw new BundlerError('ERC4337_EIP7702_AUTH_REFUSED');
     return erc4337.SIMPLE_7702_ACCOUNT_V0_8;
   };
+  /** The wire form of a first-use operation, refused before anything is asked unless it is exactly one (`BundlerClient.estimateFirstUse`). */
+  const firstUseWire = (op: erc4337.PackedUserOperation, auth: erc4337.SignedEip7702Authorization | undefined, upgrade: CircleUpgradeSend | undefined) => {
+    try {
+      assertFirstUseOperation(op, op.sender);
+      upgradeOf(op, erc4337.ENTRY_POINT_V0_8, auth, upgrade);
+      // The authorization is the sender's own: another key's would delegate someone else's account.
+      if (auth && erc4337.recoverEip7702AuthorizationSigner(auth) !== op.sender.toLowerCase()) throw new BundlerError('ERC4337_EIP7702_AUTH_REFUSED');
+    } catch (cause) { throw cause instanceof BundlerError ? cause : new BundlerError(cause instanceof Error ? cause.message : 'ERC4337_INIT_CODE_REFUSED'); }
+    const gas = erc4337.userOperationGas(op), quantity = (v: bigint) => '0x' + v.toString(16);
+    return { sender: op.sender, nonce: quantity(op.nonce), factory: '0x7702', factoryData: '0x', callData: op.callData, callGasLimit: quantity(gas.callGasLimit),
+      verificationGasLimit: quantity(gas.verificationGasLimit), preVerificationGas: quantity(gas.preVerificationGas), maxFeePerGas: quantity(gas.maxFeePerGas),
+      maxPriorityFeePerGas: quantity(gas.maxPriorityFeePerGas), signature: op.signature, ...auth ? { eip7702Auth: erc4337.toBundlerEip7702Auth(auth) } : {} };
+  };
   return {
     chainId, verify,
     async servesEntryPoint(entryPoint) { await verify(); return verified!.has(entryPoint.toLowerCase()); },
@@ -171,6 +196,20 @@ export function createBundlerClient(chainId: number, rpc: Rpc): BundlerClient {
       let hash: unknown;
       try { hash = await rpc('eth_sendUserOperation', [wire, entryPoint.toLowerCase()]); }
       catch (cause) { throw circleBundlerRefusal(cause); }
+      if (typeof hash !== 'string' || hash.toLowerCase() !== expected) throw new BundlerError('USER_OPERATION_HASH_MISMATCH');
+      return expected;
+    },
+    async estimateFirstUse(op, eip7702Auth, upgrade) {
+      await served(erc4337.ENTRY_POINT_V0_8);
+      return erc4337.bundlerGasEstimate(await rpc('eth_estimateUserOperationGas', [firstUseWire(op, eip7702Auth, upgrade), erc4337.ENTRY_POINT_V0_8]));
+    },
+    async sendFirstUse(op, eip7702Auth, upgrade) {
+      await served(erc4337.ENTRY_POINT_V0_8);
+      const wire = firstUseWire(op, eip7702Auth, upgrade);
+      if (!/^0x[0-9a-f]{130}$/.test(op.signature)) throw new BundlerError('USER_OPERATION_SIGNATURE_INVALID');
+      const expected = erc4337.userOpHashFor(op, chainId, erc4337.ENTRY_POINT_V0_8, erc4337.SIMPLE_7702_ACCOUNT_V0_8);
+      assertExecutionEnabled();
+      const hash = await rpc('eth_sendUserOperation', [wire, erc4337.ENTRY_POINT_V0_8]);
       if (typeof hash !== 'string' || hash.toLowerCase() !== expected) throw new BundlerError('USER_OPERATION_HASH_MISMATCH');
       return expected;
     },

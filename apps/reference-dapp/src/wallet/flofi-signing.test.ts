@@ -25,6 +25,12 @@ describe('signing binding', () => {
       'base-liquidity-position', 'arbitrum-liquidity-position', 'ethereum-liquidity-position', 'kamino-lending', 'jupiter-lend', 'orca-liquidity-mainnet',
       // P05: a workflow run's Solana Batch Payment, and the owner's cancellation of a signed operation FloFi never relayed.
       'solana-batch-payment', 'base-operation-revoke', 'arbitrum-operation-revoke', 'ethereum-operation-revoke',
+      // BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P04): a workflow run's due Solana step, one transaction per confirmation.
+      'solana-workflow-step',
+      // MASTER-002 (P01): a workflow run's due batch, one transaction of an already upgraded address to itself, on each FloFi mainnet.
+      'base-wallet-batch', 'arbitrum-wallet-batch', 'ethereum-wallet-batch', 'robinhood-wallet-batch',
+      // MASTER-002 (P02): and the first operation of an address never upgraded, paid in its own ETH, with its cancellation on Robinhood Chain.
+      'base-first-use', 'arbitrum-first-use', 'ethereum-first-use', 'robinhood-first-use', 'robinhood-operation-revoke',
       // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P02): Jupiter Perps on Solana mainnet.
       'jupiter-perps'].sort());
     // Its runs are inferred from their own namespace, and it signs only with FloFi's own durable row of the run.

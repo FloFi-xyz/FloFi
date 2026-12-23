@@ -193,7 +193,7 @@ export function SupplyProvider({children}:{children:ReactNode}){
       if(begin.value.record.review.commitment!==record.review.commitment)throw new Error('SUPPLY_AUTHORIZATION_REPLACED');
       assertSupplyWalletTransaction(begin.value.transaction,record.review,step);
       // P05: FloFi Wallet signs EIP-1559 only: the same reviewed request, capped at the reviewed gas price. Every other wallet keeps its request.
-      const transaction=isFloFiSigningTarget(provider)?supplyFloFiWalletTransaction(begin.value.transaction):supplyWalletTransaction(begin.value.transaction);diagnostic.transaction=transaction;
+      const transaction=isFloFiSigningTarget(provider)?supplyFloFiWalletTransaction(begin.value.transaction,record.review):supplyWalletTransaction(begin.value.transaction);diagnostic.transaction=transaction;
       await validateSession(begin.value.record.attempts.at(-1)!.nonce); // Fail closed if session changes during durable preparation.
       const handoff=await supplyHandoff(record.id,step,true);if(!handoff.ok)throw new Error(handoff.code);
       if(latestWallet.current.account!==session.account)throw new Error('SUPPLY_WRONG_ACCOUNT');

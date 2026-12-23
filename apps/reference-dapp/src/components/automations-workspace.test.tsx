@@ -3,14 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { HookHarness, deferred } from '../test-utils/hook-harness';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
-import { usePendingSignatures, AutomationInbox, AutomationsWorkspace, CreateForm, draftOfRule, bpsToPercent, percentToBps, type RouteWallet } from './automations-workspace';
+import { AccountTelegram, forgetTelegramCodes, usePendingSignatures, AutomationInbox, AutomationsWorkspace, CreateForm, draftOfRule, bpsToPercent, percentToBps, type RouteWallet } from './automations-workspace';
 import { createTelegramLinkCode, unlinkTelegram } from '../app/automation-action';
 import { AutomationTokenPicker, TokenIdentity, TokenRouteNote, WatchTokens } from './automation-token-picker';
 import { WalletProof } from './wallet-proof';
 import type { CapabilityView, OverviewView } from '../automations/views';
 const f = vi.hoisted(() => ({ overview: vi.fn(), edit: vi.fn(), create: vi.fn(), history: vi.fn(), enabled: true, availability: null as null | { enabled: boolean; code: string | null } | Error,
   reads: [] as string[], signals: [] as (AbortSignal | undefined)[],
-  asked: [] as unknown[], live: { status: 'checking' } as { status: string; text?: string; temporary?: boolean; expected?: string; symbol?: string } }));
+  asked: [] as unknown[], privy: null as null | { ready: boolean; userId: string | null }, live: { status: 'checking' } as { status: string; text?: string; temporary?: boolean; expected?: string; symbol?: string } }));
 // The live quote of a token's swap (`state/automation-tokens.ts`, tested there): here only its answer matters.
 vi.mock('../state/automation-tokens', () => ({ useTokenRoute: (action: { token: unknown } | null) => { if (action) f.asked.push(action); return action ? { ...f.live, retry() {} } : { status: 'idle', retry() {} }; } }));
 vi.mock('./automation-token-picker', () => ({ AutomationTokenPicker: () => null, WatchTokens: () => null, TokenRouteNote: () => null, TokenIdentity: () => null }));
@@ -28,6 +28,7 @@ vi.mock('../app/automation-reads', () => ({ AUTOMATIONS_OFF: new Set(['AUTOMATIO
   } }));
 vi.mock('../app/automation-action', () => ({ editAutomation: f.edit, createAutomation: f.create, automationHistory: f.history, automationOverview: (o: unknown) => f.overview(o),
   changeAutomationState: vi.fn(), createTelegramLinkCode: vi.fn(), dismissAutomationOccurrence: vi.fn(), openAutomationOccurrence: vi.fn(), prepareWatchProposal: vi.fn(), rebindAutomation: vi.fn(), unlinkTelegram: vi.fn() }));
+vi.mock('../accounts/privy-context', () => ({ currentFloFiPrivy: () => f.privy }));
 vi.mock('../app/workflow-action', () => ({ listWorkflows: async () => ({ ok: true, value: { items: [] } }) }));
 vi.mock('./wallet-proof', () => ({ WalletProof: () => null }));
 vi.mock('./canvas-automation', () => ({ CanvasAutomation: () => null }));
@@ -51,7 +52,7 @@ let host: HookHarness;
 let tab: EventTarget & { visibilityState: 'visible' | 'hidden' };
 let browser: EventTarget;
 beforeEach(() => {
-  vi.clearAllMocks(); host = new HookHarness(); f.enabled = true; f.availability = null; f.reads = []; f.signals = []; f.asked.length = 0; f.live = { status: 'checking' };
+  vi.clearAllMocks(); forgetTelegramCodes(); f.privy = null; host = new HookHarness(); f.enabled = true; f.availability = null; f.reads = []; f.signals = []; f.asked.length = 0; f.live = { status: 'checking' };
   tab = Object.assign(new EventTarget(), { visibilityState: 'visible' as const });
   browser = Object.assign(new EventTarget(), { location: { search: '' } });
   vi.spyOn(browser, 'addEventListener'); vi.spyOn(browser, 'removeEventListener');
@@ -678,12 +679,12 @@ describe('P06: account-level Telegram in the Notifications section', () => {
   const telegram = (account: OverviewView['telegram']['account']) => ({ available: true, linked: { expiresAt: '2027-03-13T23:01:17.219Z', scope: account ? 'ACCOUNT' as const : 'WALLET' as const }, account });
   const page = () => host.render(() => AutomationsWorkspace({ owner, otherWallet }));
 
-  it.each(['open', 'blocked', 'closed', 'throws'])('opens Telegram during the click, retains the manual fallback and refreshes on return (popup %s)', async allowed => {
+  it.each(['open', 'blocked', 'closed', 'throws'])('Connect goes straight to the bot during the click and says nothing; only a refused tab leaves its link; it refreshes on return (popup %s)', async allowed => {
     const assign = vi.fn(), replace = vi.fn(() => { if (allowed === 'throws') throw new Error(); });
     const open = vi.fn(() => allowed !== 'blocked' ? { closed: allowed === 'closed', location: { replace }, close: vi.fn() } : null);
     Object.assign(browser, { open, location: { assign } });
-    const code = 'ABCD-EFGH-JKLM', command = `automations ${code}`;
-    vi.mocked(createTelegramLinkCode).mockResolvedValue({ ok: true, value: { code, command, expiresAt: '2027-01-01T00:00:00Z' } });
+    const code = 'ABCD-EFGH-JKLM', command = `automations ${code}`, bot = `https://t.me/FloFiAppBot?start=auto_${code}`;
+    vi.mocked(createTelegramLinkCode).mockResolvedValue({ ok: true, value: { code, command, expiresAt: new Date(Date.now() + 600_000).toISOString() } });
     f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: { available: true, linked: null, account: { linked: false, holdsWallet: true } } } });
     work(); await flush(); work(); await flush();
     const section = notificationSections(work())[0]!;
@@ -693,18 +694,28 @@ describe('P06: account-level Telegram in the Notifications section', () => {
     expect(open).toHaveBeenCalledOnce();
     expect(replace).not.toHaveBeenCalled();
     await flush();
-    expect(allowed === 'open' ? replace : assign).toHaveBeenCalledWith(`https://t.me/FloFiAppBot?start=auto_${code}`);
-    if (allowed === 'open') expect(assign).not.toHaveBeenCalled();
-    expect(textOf(render())).toContain(command);
+    if (allowed === 'open') expect(replace).toHaveBeenCalledWith(bot);
+    // MASTER-002 (P11): this page is never sent to Telegram. The tab opened: nothing is said, no code and no steps. Refused: the same link, to tap.
+    expect(assign).not.toHaveBeenCalled();
+    const links = () => nodes(render()).filter(e => e.type === 'a').map(e => (e.props as { href: string }).href);
+    expect(links()).toEqual(allowed === 'open' ? [] : [bot]);
+    expect(textOf(render())).not.toContain(code);
+    if (allowed === 'open') expect(textOf(render())).toMatch(/Telegram ?Connect Telegram$/);
+    // Pressed again at once: the same code in a new tab, no second code, and this page still here.
+    (find(render(), e => e.type === 'button' && textOf(e) === 'Connect Telegram').onClick as () => void)();
+    await flush();
+    expect(open).toHaveBeenCalledTimes(2);
+    if (allowed === 'open') expect(replace).toHaveBeenCalledTimes(2);
+    expect(assign).not.toHaveBeenCalled();
+    expect(createTelegramLinkCode).toHaveBeenCalledOnce();
     f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: telegram({ linked: true, holdsWallet: true }) } });
     focus(); await flush();
     expect(textOf(render(notificationSections(work())[0]!))).toContain('Disconnect Telegram');
     child.unmount();
   });
 
-  // BUILD-FLOFI-PRODUCT-FIX-004 (P01): while a code is open the persisted state is re-read every few seconds (the link happens in Telegram), the
-  // fallbacks stay on screen, a wallet-only code says so when the wallet has an account, and an expired code asks for a new one.
-  it('polls the persisted link while a code is open, then stops once linked; fallbacks, scope and expiry are shown', async () => {
+  // BUILD-FLOFI-PRODUCT-FIX-004 (P01): while a code is open the persisted state is re-read every few seconds (the link happens in Telegram).
+  it('polls the persisted link while a code is open, then stops once linked', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'Date'] });
     vi.setSystemTime(new Date('2026-12-17T16:27:15Z'));
     Object.assign(browser, { open: vi.fn(() => null), location: { assign: vi.fn() } });
@@ -716,10 +727,7 @@ describe('P06: account-level Telegram in the Notifications section', () => {
     const child = new HookHarness(), render = () => { const el = notificationSections(work())[0]!; return child.render(() => (el.type as (props: unknown) => ReactNode)(el.props)); };
     (find(render(), e => e.type === 'button' && textOf(e) === 'Connect Telegram').onClick as () => void)();
     await flush(); work(); await flush();
-    const shown = textOf(render());
-    expect(shown).toContain(command);
-    expect(shown).toContain('Open Telegram Web');
-    expect(shown).toContain('This code connects this wallet only.');
+    expect(textOf(render())).toMatch(/Connect Telegram ?Open Telegram$/);
     const reads = f.overview.mock.calls.length;
     vi.advanceTimersByTime(4_000); await flush();
     expect(f.overview.mock.calls.length).toBeGreaterThan(reads);
@@ -733,7 +741,7 @@ describe('P06: account-level Telegram in the Notifications section', () => {
     child.unmount();
   });
 
-  it('an expired code asks for a new one instead of offering the old command', async () => {
+  it('Connect asks for a new code two minutes later, or once the old one expired, whose link is no longer offered', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'Date'] });
     vi.setSystemTime(new Date('2026-12-17T16:27:15Z'));
     Object.assign(browser, { open: vi.fn(() => null), location: { assign: vi.fn() } });
@@ -743,12 +751,119 @@ describe('P06: account-level Telegram in the Notifications section', () => {
     const child = new HookHarness(), render = () => { const el = notificationSections(work())[0]!; return child.render(() => (el.type as (props: unknown) => ReactNode)(el.props)); };
     (find(render(), e => e.type === 'button' && textOf(e) === 'Connect Telegram').onClick as () => void)();
     await flush(); work(); await flush(); render();
-    expect(textOf(render())).not.toContain('This code connects this wallet only.');
-    vi.advanceTimersByTime(10 * 60_000 + 1); await flush(); render();
-    const shown = textOf(render());
-    expect(shown).toContain('This code expired. Choose Connect Telegram for a new one.');
-    expect(shown).not.toContain('automations ABCD-EFGH-JKLM');
+    const links = () => nodes(render()).filter(e => e.type === 'a').map(e => (e.props as { href: string }).href), bot = (code: string) => `https://t.me/FloFiAppBot?start=auto_${code}`;
+    const press = async (code: string, expiresAt: string) => {
+      vi.mocked(createTelegramLinkCode).mockResolvedValue({ ok: true, value: { code, command: `automations ${code}`, expiresAt, scope: 'ACCOUNT' } });
+      (find(render(), e => e.type === 'button' && textOf(e) === 'Connect Telegram').onClick as () => void)();
+      await flush(); work(); await flush();
+    };
+    expect(links()).toEqual([bot('ABCD-EFGH-JKLM')]);
+    // The bot may have answered that the code no longer works (another device asked for one), so it is not opened for ten minutes.
+    vi.advanceTimersByTime(119_000); await press('NEWC-NEWC-NEWC', '2026-12-17T16:40:15Z');
+    expect(links()).toEqual([bot('ABCD-EFGH-JKLM')]); expect(createTelegramLinkCode).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(1_000); await press('NEWC-NEWC-NEWC', '2026-12-17T16:39:15Z');
+    expect(links()).toEqual([bot('NEWC-NEWC-NEWC')]); expect(createTelegramLinkCode).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(10 * 60_000 + 1); await flush();
+    expect(links()).toEqual([]);
+    await press('LAST-LAST-LAST', '2026-12-17T16:59:15Z');
+    expect(links()).toEqual([bot('LAST-LAST-LAST')]);
     child.unmount();
+  });
+
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P11): one open code for the whole page. The server keeps one unused code per account, so a second one asked for by
+  // another surface (or by the same one drawn again) killed the code Telegram was about to send.
+  describe('P11: the open code belongs to the page', () => {
+    const unlinked = (account: OverviewView['telegram']['account'] = { linked: false, holdsWallet: true }) => ({ ok: true, value: { ...overview, telegram: { available: true, linked: null, account } } });
+    const link = (code: string, scope: 'ACCOUNT' | 'WALLET' = 'ACCOUNT') => ({ ok: true as const, value: { code, command: `automations ${code}`, expiresAt: new Date(Date.now() + 600_000).toISOString(), scope } });
+    type View = Parameters<Parameters<typeof AccountTelegram>[0]['render']>[0];
+    /** My account's and the Canvas card's surface: what it hands its own layout to draw. */
+    const surface = (harness: HookHarness, wallet = owner) => { let view!: View; harness.render(() => AccountTelegram({ owner: wallet, render: value => { view = value; return null; } })); return view; };
+    /** The code of the link a surface offers when the browser refused the tab (as here), else null. */
+    const offered = (view: View) => nodes(view.detail).filter(e => e.type === 'a').map(e => (e.props as { href: string }).href.replace('https://t.me/FloFiAppBot?start=auto_', ''))[0] ?? null;
+    const settled = async (harness: HookHarness, wallet = owner) => { surface(harness, wallet); await flush(); surface(harness, wallet); await flush(); return surface(harness, wallet); };
+    beforeEach(() => { Object.assign(browser, { open: vi.fn(() => null) }); f.privy = { ready: true, userId: 'person-1' }; f.overview.mockResolvedValue(unlinked()); });
+
+    it('Automations, My account and the Canvas open the same code, a surface drawn again keeps it, and linking ends it everywhere', async () => {
+      vi.mocked(createTelegramLinkCode).mockResolvedValueOnce(link('AAAA-AAAA-AAAA'));
+      const first = new HookHarness(), second = new HookHarness();
+      (await settled(first)).connect(); await flush();
+      expect(offered(surface(first))).toBe('AAAA-AAAA-AAAA');
+      expect(offered((await settled(second)))).toBe('AAAA-AAAA-AAAA');
+      // The other surface's button opens the same code instead of replacing it.
+      surface(second).connect(); await flush();
+      expect(createTelegramLinkCode).toHaveBeenCalledOnce();
+      first.unmount();
+      const again = new HookHarness();
+      expect(offered((await settled(again)))).toBe('AAAA-AAAA-AAAA');
+      // Linked in Telegram: the surface that reads it first ends the code and the others read the link.
+      f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: telegram({ linked: true, holdsWallet: true }) } });
+      focus(); await flush(); surface(again); await flush(); surface(second); await flush();
+      expect(surface(again)).toMatchObject({ state: 'linked', detail: null });
+      expect(surface(second)).toMatchObject({ state: 'linked', detail: null });
+      again.unmount(); second.unmount();
+    });
+
+    it('a surface that has not read the disconnect yet never drops the code another one just asked for', async () => {
+      vi.mocked(createTelegramLinkCode).mockResolvedValueOnce(link('AAAA-AAAA-AAAA'));
+      f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: telegram({ linked: true, holdsWallet: true }) } });
+      const stale = new HookHarness(), fresh = new HookHarness();
+      expect(await settled(stale)).toMatchObject({ state: 'linked' });
+      f.overview.mockResolvedValue(unlinked());
+      (await settled(fresh)).connect(); await flush();
+      expect(surface(stale)).toMatchObject({ state: 'linked' }); await flush();
+      expect(offered(surface(fresh))).toBe('AAAA-AAAA-AAAA');
+      stale.unmount(); fresh.unmount();
+    });
+
+    it('a code asked for before the page knows who is signed in stays with that account, and with no other', async () => {
+      vi.mocked(createTelegramLinkCode).mockResolvedValueOnce(link('AAAA-AAAA-AAAA'));
+      f.privy = { ready: false, userId: null } as never;
+      const early = new HookHarness();
+      (await settled(early)).connect(); await flush();
+      f.privy = { ready: true, userId: 'person-1' };
+      surface(early); await flush();
+      expect(offered(surface(early))).toBe('AAAA-AAAA-AAAA');
+      f.privy = { ready: true, userId: 'person-2' };
+      surface(early); await flush();
+      expect(surface(early).detail).toBeNull();
+      early.unmount();
+    });
+
+    it('a code is never shown to another account, nor a wallet\'s own code beside another wallet', async () => {
+      vi.mocked(createTelegramLinkCode).mockResolvedValueOnce(link('AAAA-AAAA-AAAA')).mockResolvedValueOnce(link('CCCC-CCCC-CCCC', 'WALLET'));
+      const mine = new HookHarness();
+      (await settled(mine)).connect(); await flush();
+      expect(offered(surface(mine))).toBe('AAAA-AAAA-AAAA');
+      f.privy = { ready: true, userId: 'person-2' };
+      expect(surface(mine).detail).toBeNull();
+      // Signed out: this wallet's own code, which another wallet of the page does not show.
+      f.privy = { ready: true, userId: null }; f.overview.mockResolvedValue(unlinked(null as never));
+      (await settled(mine)).connect(); await flush();
+      expect(offered(surface(mine))).toBe('CCCC-CCCC-CCCC');
+      const wallet = new HookHarness();
+      expect((await settled(wallet, other)).detail).toBeNull();
+      // Someone else signed in while the server answered: that code is neither shown nor opened.
+      vi.mocked(createTelegramLinkCode).mockImplementationOnce(async () => { f.privy = { ready: true, userId: 'person-3' }; return link('DDDD-DDDD-DDDD'); });
+      surface(wallet, other).connect(); await flush();
+      expect(surface(wallet, other).detail).toBeNull();
+      mine.unmount(); wallet.unmount();
+    });
+
+    it('an overview slower than the repeated read still arrives: the read on its way is joined, never aborted', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
+      vi.mocked(createTelegramLinkCode).mockResolvedValue(link('AAAA-AAAA-AAAA'));
+      const surfaceHost = new HookHarness();
+      (await settled(surfaceHost)).connect(); await flush(); surface(surfaceHost); await flush(); surface(surfaceHost);
+      const slow = deferred<unknown>(), reads = f.overview.mock.calls.length;
+      f.overview.mockReturnValue(slow.promise);
+      vi.advanceTimersByTime(20_000); await flush();
+      expect(f.overview.mock.calls.length).toBe(reads + 1);
+      expect(f.signals.at(-1)!.aborted).toBe(false);
+      slow.resolve({ ok: true, value: { ...overview, telegram: telegram({ linked: true, holdsWallet: true }) } });
+      await flush();
+      expect(surface(surfaceHost).state).toBe('linked');
+      surfaceHost.unmount();
+    });
   });
 
   // BUILD-FLOFI-PRODUCT-FIX-003 (P01): the page reported "Telegram unlinked." whatever the server removed; the result now decides what is said,
@@ -795,6 +910,11 @@ describe('P06: account-level Telegram in the Notifications section', () => {
     const rendered = new HookHarness().render(() => (section!.type as (props: unknown) => ReactNode)(section!.props));
     expect(textOf(rendered)).toContain('this wallet is not linked to your account');
     expect(nodes(rendered).some(e => e.type === 'button' && textOf(e) === 'Connect Telegram')).toBe(false);
+    // MASTER-002 (P11): the account's link can be ended from here too; without it this wallet could neither use that chat nor connect another.
+    vi.mocked(unlinkTelegram).mockResolvedValue({ ok: true, value: { unlinked: true, linked: false } });
+    (find(rendered, e => e.type === 'button' && textOf(e) === 'Disconnect Telegram').onClick as () => void)();
+    expect(unlinkTelegram).toHaveBeenCalledWith(owner);
+    await flush();
 
     f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: { available: true, linked: null, account: null } } });
     host.unmount(); host = new HookHarness();

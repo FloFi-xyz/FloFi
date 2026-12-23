@@ -40,6 +40,12 @@ export async function evmWallet() {
       signatures++;
       const sig = await ownerKeys.signEvmDigest(key.ref, erc7710.bytesOf(digest));
       return '0x' + word(sig.r) + word(sig.s) + (sig.yParity + 27).toString(16);
+    },
+    /** MASTER-002 (P01): an EIP-1559 transaction signed as an embedded wallet does (its raw bytes and hash; nothing is sent). */
+    async signTransaction(tx: erc7710.Eip1559) {
+      signatures++;
+      const sig = await ownerKeys.signEvmDigest(key.ref, erc7710.bytesOf(erc7710.eip1559SigningHash(tx)));
+      return erc7710.signedEip1559(tx, sig.yParity, sig.r, sig.s);
     } };
 }
 /** A Solana wallet of the test (in memory): signs a transaction message as `solana:signTransaction` would. */
