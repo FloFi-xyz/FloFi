@@ -103,7 +103,7 @@ describe('what a person holds, when part of the markets could not be read', () =
     const { text: chat } = yieldHoldingsText({}, report([deposit]), await answerYieldRead(yieldFixture(down), { kind: 'HOLDINGS' }), 'PT', 'TELEGRAM'); expect(chat).toMatch(/^Nenhuma taxa maior entre os mercados lidos agora/);
   });
   it('idle money whose only markets were not read is not said to have none', async () => {
-    const text = await holdings([fixtureRow({ wallet: 1, network: 'solana', symbol: 'USDC', address: YIELD_TOKENS.solanaUsdc, units: '100000000', usd: '1', group: 'USDC' })], { assets: ['USDC'] }, { down: ['base', 'ethereum', 'arbitrum-one'], solanaDown: ['jupiter-lend'], aave: {} }); expect(text).toContain('Kamino Lend · Solana'); expect(badge(text).tone).toBe('partial');
+    const text = await holdings([fixtureRow({ wallet: 1, network: 'solana', symbol: 'USDC', address: YIELD_TOKENS.solanaUsdc, units: '100000000', usd: '1', group: 'USDC' })], { assets: ['USDC'] }, { down: ['base', 'ethereum', 'arbitrum-one'], solanaDown: ['jupiter-lend'], aave: {} }); expect(text).toContain('Kamino Lend · Solana'); expect(badge(text)?.tone).toBe('partial');
     const none = await holdings([fixtureRow({ symbol: 'cbBTC', address: YIELD_TOKENS.baseUsdc.replace(/^0x.{40}$/, '0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf'), units: '1000000', usd: '100000', group: 'cbBTC' })], {}, { down: ['base'] }); expect(none).toContain('### Some markets could not be read now'); expect(none).not.toContain('Nothing you hold');
   });
 });
