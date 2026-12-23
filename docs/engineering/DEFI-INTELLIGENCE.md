@@ -120,7 +120,7 @@ FloFi cannot check. A missing number, currency, asset, market or direction is on
 the trade, checked against the person's own words. The proposal shows the whole sentence, the values now and where they are read from, and
 Create saves exactly that expression. A message can change it ("make it 2,800", "troca o e por ou"). Telegram answers with the sentence and a
 link that opens the Automations form filled in. The link holds no address, holding or position, is validated again when it opens, and creates
-nothing by itself.
+nothing by itself. A token in it keeps its symbol only when an official list gives that symbol to its address.
 
 **Three answers.** Every comparison is true, false or unknown, combined as in Kleene logic: false decides an AND, true decides an OR, and
 otherwise unknown stays unknown. A figure that was not read, is too old, is partial or is missing is unknown. **Unknown changes no state,
@@ -130,7 +130,9 @@ closed walk.
 **Age.** Prices keep their source's bound. A rate or balance read on chain: 10 minutes. The provider's list: 3 hours. Its history: 2 days.
 
 **Sustained time** is stored with the rule version in `trigger_state`. It survives a worker restart. It starts again after an edit, a resume
-or a gap longer than two checks, and stays unknown until the whole time was watched, so downtime never creates a second proposal.
+or a gap longer than two checks. After a gap it stays unknown until the whole time was watched, so downtime never creates a second proposal.
+In a new rule the time counts from the first check: that is enough to wait for it, and never enough to say that it did not hold, so under a
+"not" it is unknown too. A part whose time was complete before a pause or an edit waits for a new crossing.
 
 **A condition grants nothing.** When it holds, FloFi records one occurrence and asks the owner. When the owner opens it, the expression is
 evaluated again: `CONDITION_NO_LONGER_MET` or `CONDITION_UNKNOWN` refuse it. Simulation, review and the wallet's own signature follow as
@@ -148,6 +150,7 @@ MCP also withholds whether such a rule holds.
 - A figure of a person's money never enters a prompt, a tool result, a transcript, memory or a log. The model can only ask FloFi to show a
   private report.
 - Provider text is untrusted data: control and invisible characters are removed, length is bounded, and no provider text reaches an error.
+- An address nobody proved in this browser gets public balances only, at most 20 snapshots a minute per client.
 - Addresses go to the deployment's RPC providers and, for tokens outside the catalog and the History, to Alchemy. CoinGecko receives contracts
   and mints. DefiLlama receives no address of a person.
 - Only `server/defillama-yields.ts` names the provider's host (`server/provider-boundary.test.ts`).

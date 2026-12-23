@@ -130,7 +130,8 @@ test('a prompt-injected or invented model answer never becomes a proposal', asyn
 test('unsupported requests are explained, not invented', async ({ page }) => {
   await openBuilder(page);
   await ask(page, 'Stake 10 ETH on Lido');
-  await expect(copilotSays(page)).toContainText('Staking is not supported by Flofi.');
+  // BUILD-FLOFI-DEFI-INTELLIGENCE-001 (intentional): FloFi says itself which protocol it cannot deposit in, before any model is asked.
+  await expect(copilotSays(page)).toContainText('FloFi has no integration with Lido.');
   await expect(copilotSays(page)).not.toContainText('Flofi Copilot can author:');
   await ask(page, 'Tenho 500 USDC. Coloca 300 na Aave e troca 200 por ETH.');
   // A09 (intentional): a Portuguese request is understood and answered in Portuguese, whatever the interface language (English here).

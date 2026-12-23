@@ -78,6 +78,7 @@ export const ONCHAIN_CACHE_POLICIES: Readonly<Record<OnchainEndpoint, OnchainCac
   coin_price: { freshMs: 60_000, sharedRevalidateS: 60, maxStaleMs: 5 * 60_000, notFoundMs: 10 * 60_000 },
   wallet_pnl: { freshMs: 60_000, sharedRevalidateS: 60, maxStaleMs: 10 * 60_000, notFoundMs: 10 * 60_000 },
 });
+const PRICES: ReadonlySet<OnchainEndpoint> = new Set(['token_price', 'coin_price']);
 /** CoinGecko returns at most 40 top holders on Solana (50 elsewhere). */
 export const TOP_HOLDERS_MAX = 40;
 /** CoinGecko's megafilter sort orders (docs.coingecko.com, read 2026-12-10). */
@@ -202,12 +203,12 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
   /** A wallet's PnL and a person's search text are never kept in the platform's shared Data Cache (outside FloFi's retention): this provider's
    * own short in-process cache still shares one request between concurrent callers. */
   const personal = (path: string) => path.startsWith('/onchain/wallets/') || path.startsWith('/onchain/search/');
-  async function fetchOnce(config: CoinGeckoConfig, path: string, policy: OnchainCachePolicy): Promise<Fetched> {
+  async function fetchOnce(config: CoinGeckoConfig, path: string, policy: OnchainCachePolicy, shared = sharedCache): Promise<Fetched> {
     let response: Response;
     try {
       response = await fetcher(`${config.base}${path}`, {
         headers: { accept: 'application/json', [config.header]: config.key },
-        ...sharedCache && !personal(path) ? { cache: 'force-cache' as const, next: { revalidate: policy.sharedRevalidateS } } : { cache: 'no-store' as const },
+        ...shared && !personal(path) ? { cache: 'force-cache' as const, next: { revalidate: policy.sharedRevalidateS } } : { cache: 'no-store' as const },
         redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
@@ -228,9 +229,9 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
       return { ok: false, reason: timedOut(error) ? 'TIMEOUT' : 'INVALID_RESPONSE', status: response.status, pause: MARKET_RETRY_MS, keyWide: false };
     }
   }
-  async function fetchBounded(config: CoinGeckoConfig, path: string, policy: OnchainCachePolicy): Promise<Fetched> {
+  async function fetchBounded(config: CoinGeckoConfig, path: string, policy: OnchainCachePolicy, shared = sharedCache): Promise<Fetched> {
     for (let attempt = 1; ; attempt += 1) {
-      const fetched = await fetchOnce(config, path, policy);
+      const fetched = await fetchOnce(config, path, policy, shared);
       if (fetched.ok || fetched.notFound || !RETRYABLE.includes(fetched.reason) || attempt >= ONCHAIN_ATTEMPTS) return fetched;
       await sleep(ONCHAIN_RETRY_BACKOFF_MS * attempt);
     }
@@ -249,7 +250,10 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
   async function refresh<T>(config: CoinGeckoConfig, key: string, path: string, source: OnchainSource,
     parse: (body: unknown) => T | null | typeof NOT_FOUND): Promise<OnchainRead<T>> {
     const policy = ONCHAIN_CACHE_POLICIES[source.endpoint];
-    const fetched = await fetchBounded(config, path, policy);
+    let fetched = await fetchBounded(config, path, policy);
+    // The shared Data Cache hands over what it kept, however old, while it asks again behind it. A price past its own limit values nothing, so the first person to look after a quiet while
+    // would see assets without a price: a price that old is asked for once more, from CoinGecko itself.
+    if (sharedCache && PRICES.has(source.endpoint) && fetched.ok && now() - fetched.retrievedAt > policy.maxStaleMs) { const again = await fetchBounded(config, path, policy, false); if (again.ok) fetched = again; }
     const kept = entry(key);
     const fail = (reason: OnchainUnavailableReason, status: number | null, pause: number, keyWide: boolean) => {
       const failure: Failure = { reason, status, until: now() + pause };

@@ -126,9 +126,9 @@ test('read-only questions are answered from Flofi state: no proposal, no change,
   await expect(answer()).toContainText('This adapter is not available in this environment.');
   await expect(answer()).toContainText('Output is an unquoted placeholder. Execution is unavailable.');
   await ask(page, 'What is the APY on Aave right now?');
-  // BUILD-FLOFI-DEFI-INTELLIGENCE-001 (intentional): what the person holds is no longer in this refusal; FloFi's own report answers it (the test below).
-  await expect(answer()).toContainText('Flofi has no live prices, APY, gas prices or bridge times to show here');
-  await expect(answer()).toContainText('Read only: nothing was proposed, changed, signed or executed.');
+  // BUILD-FLOFI-DEFI-INTELLIGENCE-001 (intentional): FloFi reads yields itself now. This closed deployment has no source of them, so it says so and shows no rate.
+  await expect(answer()).toContainText('No yield market is available here now.');
+  await expect(answer()).not.toContainText('%');
   await expect(proposal(page)).toHaveCount(0);
   await revision(page, 1);
   await expect(node(page, 'node-002').getByRole('textbox', { name: 'Source amount (USDC)', exact: true })).toHaveValue('3');
