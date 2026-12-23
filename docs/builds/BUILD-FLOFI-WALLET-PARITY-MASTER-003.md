@@ -102,7 +102,8 @@ the tab regains focus. It authorizes nothing: actions wait for this visit's own 
 
 ### Measured
 
-Not measured yet: the numbers of the integrated build go here before the pull request opens.
+Base `80134d5` and this build were measured on the same machine, alternated, with production builds, local PostgreSQL and closed doubles. The tables, with the number of samples
+and their ranges, are in the description of this build's pull request. They are not production times: a cold start on Vercel and the production database are not in them.
 
 ## Provider limitations that stay
 

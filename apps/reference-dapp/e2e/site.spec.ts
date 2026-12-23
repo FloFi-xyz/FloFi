@@ -427,7 +427,9 @@ test('the artwork is served byte for byte from the approved artifact', async ({ 
   }
   // KAN-31 (FIX-05): the protocol marks are served byte for byte from their recorded brand sources; the SVGs carry no script or link.
   const marks = [...record.matchAll(/\| `(protocol-[a-z]+\.(?:svg|png))` \| [^|]+ \| `([0-9a-f]{64})` \|/g)];
-  expect(marks.map(([, file]) => file)).toEqual(['protocol-aave.svg', 'protocol-jupiter.svg', 'protocol-orca.png']);
+  expect(marks.map(([, file]) => file)).toEqual(['protocol-aave.svg', 'protocol-jupiter.svg', 'protocol-orca.png',
+    // MASTER-003 (P10): the integrations a structured action can name, from each brand's own vector.
+    'protocol-relay.svg', 'protocol-across.svg', 'protocol-mayan.svg', 'protocol-kamino.svg', 'protocol-lifi.svg', 'protocol-layerzero.svg', 'protocol-cow.svg']);
   for (const [, file = '', digest] of marks) {
     const body = await (await request.get(`/brand/site/${file}`)).body();
     expect(createHash('sha256').update(body).digest('hex'), file).toBe(digest);

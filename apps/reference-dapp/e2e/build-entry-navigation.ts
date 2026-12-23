@@ -115,12 +115,13 @@ export const portfolioPositions = (page: Page) => page.getByRole('region', { nam
 /**
  * Portfolio's positions once their scan answered, each with its "Details and actions" open (its facts and the actions that only prepare a
  * step). A wallet FloFi has not verified in this browser session is verified first, as an owner does: Execution history's "Verify wallet"
- * (one sign-in message, never a transaction). A verified wallet is not asked again.
+ * (one sign-in message, never a transaction). A verified wallet is not asked again. Details already open stay open while the wallet is scanned again
+ * (MASTER-003 P13).
  */
 export async function openPortfolioPositions(page: Page): Promise<Locator> {
-  const section = portfolioPositions(page), closed = section.getByRole('button', { name: /^(Details and actions|Detalhes e ações)$/ });
+  const section = portfolioPositions(page), closed = section.getByRole('button', { name: /^(Details and actions|Detalhes e ações)$/ }), opened = section.getByRole('button', { name: /^(Hide details|Ocultar detalhes)$/ });
   const unverified = section.getByText(/^(Verify or link this wallet to scan its DeFi positions\.|Verifique ou vincule esta carteira para consultar suas posições DeFi\.)$/);
-  await expect(closed.first().or(unverified)).toBeVisible({ timeout: 30_000 });
+  await expect(closed.or(opened).or(unverified).first()).toBeVisible({ timeout: 30_000 });
   if (await unverified.isVisible()) {
     await page.getByRole('button', { name: /^(View execution history|Ver histórico de execuções)$/ }).last().click();
     const verify = page.getByRole('tabpanel').getByRole('button', { name: /^(Verify wallet|Verificar carteira)$/ });
