@@ -48,6 +48,7 @@ server and the V2 components. No new table, migration, service, dependency, envi
 - Ordinary conditions could not use "in its price range", although the snapshot had it.
 - A liquidated Jupiter Lend position was left out in silence.
 - The public request counter gave up before an idle instance could connect to the database, so most requests of a quiet site went uncounted.
+- A long page let the window scroll into an empty area below it (`appv2/shell.module.css`): the page now holds its own absolutely placed words.
 - A "Monitor my Aave position and tell me if my health factor…" sentence asked about dollars.
 
 ## 5. Not verified

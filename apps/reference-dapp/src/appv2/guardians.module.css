@@ -14,7 +14,7 @@
 .list { margin: 0; padding: 0; list-style: none; }
 .row { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 16px 20px; outline: 0; }
 .row + .row { border-top: 1px solid var(--v2-line); }
-.row:focus-visible { outline: 3px solid var(--v2-link); outline-offset: -3px; }
+.row:focus-visible { outline: 3px solid var(--v2-link); outline-offset: -3px; border-radius: calc(var(--v2-radius-xl) - 1px); }
 .main { display: flex; align-items: flex-start; gap: 14px; min-width: 0; }
 .marks { flex: none; display: flex; align-items: center; min-height: 26px; padding-top: 2px; }
 .mark { display: grid; place-items: center; width: 24px; height: 24px; color: var(--v2-muted); }

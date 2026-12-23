@@ -34,8 +34,8 @@ async function check(ruleId: string) {
   expect((await dispatch()).status).toBe(200);
 }
 async function choose(form: Locator, field: string, option: string | RegExp) { await form.getByRole('combobox', { name: new RegExp(`^${field}: `) }).click(); await form.getByRole('option', { name: option, exact: typeof option === 'string' }).click(); }
-/** No page is wider than its window, and neither is the section. */
-const fits = (page: Page) => page.evaluate(() => { const root = document.querySelector('[data-guardians]') ?? document.querySelector('main#workspace'); return document.documentElement.scrollWidth <= innerWidth && [root, ...root?.querySelectorAll('*') ?? []].every(node => !node || node.getBoundingClientRect().right <= innerWidth + 1); });
+/** No page is wider than its window, and neither is the section; the page scrolls inside its frame, so the window itself never does. */
+const fits = (page: Page) => page.evaluate(() => { const root = document.querySelector('[data-guardians]') ?? document.querySelector('main#workspace'); return document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight && [root, ...root?.querySelectorAll('*') ?? []].every(node => !node || node.getBoundingClientRect().right <= innerWidth + 1); });
 async function open(page: Page, wallet: TestWallet) {
   await installJourneyWallet(page, [wallet], { chain: '0x2105' });
   await page.goto('/app/agents');
