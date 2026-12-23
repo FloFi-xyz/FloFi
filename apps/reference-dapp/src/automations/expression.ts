@@ -53,12 +53,16 @@ export type Metric = Predicate['metric'];
  * is not; `to` may be "24:00" (midnight at the end of the day). A window whose `to` is not after `from` ends the next day and belongs to the day it starts.
  */
 export type TimeWindow = { readonly op: 'DURING'; readonly id: string; readonly weekdays: readonly number[]; readonly from: string; readonly to: string };
-export type ConditionNode = Predicate | TimeWindow
-  | { readonly op: 'AND' | 'OR'; readonly id: string; readonly nodes: readonly ConditionNode[] }
-  | { readonly op: 'NOT'; readonly id: string; readonly node: ConditionNode }
+/** A comparison as the tree sees it, whatever it measures: the grammar, the evaluation and the clocks below are the same for a rule's predicates and for a Guardian's (`guardian.ts`). */
+export type Leaf = { readonly op: 'IS'; readonly id: string; readonly comparison: Comparison; readonly value: string };
+export type TreeNode<L extends Leaf> = L | TimeWindow
+  | { readonly op: 'AND' | 'OR'; readonly id: string; readonly nodes: readonly TreeNode<L>[] }
+  | { readonly op: 'NOT'; readonly id: string; readonly node: TreeNode<L> }
   /** TRUE once `node` was TRUE at every check for `minutes`. A gap longer than two checks restarts the clock: downtime is not proof. */
-  | { readonly op: 'SUSTAINED'; readonly id: string; readonly minutes: number; readonly node: ConditionNode };
-export type Expression = { readonly version: typeof EXPRESSION_VERSION; readonly root: ConditionNode; readonly checkEveryMinutes: number };
+  | { readonly op: 'SUSTAINED'; readonly id: string; readonly minutes: number; readonly node: TreeNode<L> };
+export type Tree<L extends Leaf> = { readonly version: typeof EXPRESSION_VERSION; readonly root: TreeNode<L>; readonly checkEveryMinutes: number };
+export type ConditionNode = TreeNode<Predicate>;
+export type Expression = Tree<Predicate>;
 
 /** One metric read for one evaluation: an exact decimal in the metric's unit, or the closed code that says why it is unknown. */
 export type Reading = { readonly ok: true; readonly value: string; readonly observedAt: string; readonly source: string; readonly evidence: 'PUBLIC_READ_ONLY' | 'MOCKED';
@@ -91,7 +95,7 @@ export type MetricUnit = 'USD' | 'PERCENT' | 'POINTS' | 'ASSET' | 'RATIO' | 'STA
  * `above` / `floor` / `ceiling` / `max` bound the threshold: greater than `above`; at least `floor` and at most `ceiling`, the values the metric itself cannot
  * pass (a comparison that is always or never true is refused); at most `max`.
  */
-type MetricRule = { readonly unit: MetricUnit; readonly private: boolean; readonly digits: number; readonly above?: string; readonly floor?: string; readonly ceiling?: string; readonly max: string };
+export type MetricRule = { readonly unit: MetricUnit; readonly private: boolean; readonly digits: number; readonly above?: string; readonly floor?: string; readonly ceiling?: string; readonly max: string };
 const USD_MAX = '1000000000000000', RATE_MAX = '100000', percent = PERCENT_THRESHOLD_SCALE;
 const RULES: Readonly<Record<Metric, MetricRule>> = Object.freeze({
   PRICE: { unit: 'USD', private: false, digits: PRICE_SCALE, above: '0', max: '1000000000000' },
@@ -134,24 +138,24 @@ export const METRIC_LABEL: Readonly<Record<Metric, string>> = Object.freeze({ PR
 // ── Reading an expression: one closed walk for the owner's input and for a stored row ────────────────────────────────────────────────────
 /** The mainnet networks a wallet or a market condition may name. */
 const CONDITION_NETWORKS: readonly string[] = MARKET_NETWORKS;
-const COMPARISONS: readonly Comparison[] = ['LT', 'LTE', 'GT', 'GTE'];
+export const COMPARISONS: readonly Comparison[] = ['LT', 'LTE', 'GT', 'GTE'];
 const ID = /^[A-Za-z][A-Za-z0-9_-]{0,15}$/;
 /** Display text (a symbol, a market label): no control, bidirectional or invisible character. */
 const HIDDEN: readonly (readonly [number, number])[] = [[0, 0x1f], [0x7f, 0x9f], [0x200b, 0x200f], [0x202a, 0x202e], [0x2060, 0x2069], [0xfeff, 0xfeff]];
-const display = (value: unknown, max: number): value is string => typeof value === 'string' && value.length >= 1 && value.length <= max && value.trim() === value && value.isWellFormed()
+export const display = (value: unknown, max: number): value is string => typeof value === 'string' && value.length >= 1 && value.length <= max && value.trim() === value && value.isWellFormed()
   && ![...value].some(char => HIDDEN.some(([from, to]) => char.codePointAt(0)! >= from && char.codePointAt(0)! <= to));
 /** A position as a portfolio snapshot names it (`SnapshotRow.positionId`): its chain, protocol and own id. */
 const POSITION_ID = /^[A-Za-z0-9][A-Za-z0-9 :._/-]{0,159}$/, PROTOCOL = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/, EXACT_ASSET = /^[A-Za-z][A-Za-z0-9.]{0,15}$/;
 const fail = (code: string): never => { throw new Error(code); };
 const invalid = () => fail('AUTOMATION_CONDITION_INVALID');
-type Raw = Readonly<Record<string, unknown>>;
+export type Raw = Readonly<Record<string, unknown>>;
 /** A plain object with exactly `keys` (and nothing but `optional` besides them). */
-function closed(value: unknown, keys: readonly string[], optional: readonly string[] = []): Raw {
+export function closed(value: unknown, keys: readonly string[], optional: readonly string[] = []): Raw {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return invalid();
   const own = Object.keys(value);
   return keys.every(key => own.includes(key)) && own.every(key => keys.includes(key) || optional.includes(key)) ? value as Raw : invalid();
 }
-const conditionNetwork = (value: unknown): string => typeof value === 'string' && CONDITION_NETWORKS.includes(value) ? value : fail('CONDITION_SUBJECT_INVALID');
+export const conditionNetwork = (value: unknown): string => typeof value === 'string' && CONDITION_NETWORKS.includes(value) ? value : fail('CONDITION_SUBJECT_INVALID');
 /** CG-008: a token reference as stored: a real Solana public key or normalized ERC-20 address, its display symbol trimmed (or null). Null when it is not one. */
 export function canonicalMarketToken(token: MarketToken): MarketToken | null {
   const identity = onchainTokenIdentity(networkIdentity(token.network)?.chain ?? '', token.mint);
@@ -224,10 +228,11 @@ const positive = (value: unknown, digits: number, max = '1000000000000'): string
   return text !== null && compareDecimals(text, '0') === 1 && compareDecimals(text, max) !== 1 && fractionDigits(text)! <= digits ? text : fail('CONDITION_THRESHOLD_INVALID');
 };
 /** The person's own number in its canonical spelling, inside what the metric can reach. A comparison that would be always true or never true is refused. */
-function thresholdOf(metric: Metric, comparison: Comparison, raw: unknown, digits: number): string {
-  const rule = RULES[metric], value = typeof raw === 'string' && raw.length <= 48 ? canonicalDecimal(raw) : null, refuse = () => fail('CONDITION_THRESHOLD_INVALID');
+export function thresholdOf(rule: MetricRule, comparison: Comparison, raw: unknown, digits: number): string {
+  const value = typeof raw === 'string' && raw.length <= 48 ? canonicalDecimal(raw) : null, refuse = () => fail('CONDITION_THRESHOLD_INVALID');
   if (value === null || fractionDigits(value)! > digits || compareDecimals(value, rule.max) === 1) return refuse();
-  if (metric === 'IN_RANGE') return value === '1' && (comparison === 'LT' || comparison === 'GTE') ? value : refuse();
+  // A state is one question: 1 it is so, below 1 it is not.
+  if (rule.unit === 'STATE') return value === '1' && (comparison === 'LT' || comparison === 'GTE') ? value : refuse();
   if (rule.above !== undefined && compareDecimals(value, rule.above) !== 1) return refuse();
   const floor = rule.floor === undefined ? 1 : compareDecimals(value, rule.floor)!, ceiling = rule.ceiling === undefined ? -1 : compareDecimals(value, rule.ceiling)!;
   if (floor < 0 || (floor === 0 && (comparison === 'LT' || comparison === 'GTE')) || ceiling > 0 || (ceiling === 0 && (comparison === 'GT' || comparison === 'LTE'))) return refuse();
@@ -240,7 +245,7 @@ function predicateOf(value: unknown): Predicate {
   if (typeof metric !== 'string' || !Object.hasOwn(RULES, metric)) return fail('CONDITION_METRIC_UNKNOWN');
   const extra = EXTRA[metric], raw = closed(value, ['op', 'id', 'metric', 'comparison', 'value', 'subject', ...extra ? [extra] : []]);
   const comparison = COMPARISONS.includes(raw.comparison as Comparison) ? raw.comparison as Comparison : invalid();
-  const base = { op: 'IS' as const, id: raw.id as string, comparison }, at = (digits = RULES[metric].digits) => thresholdOf(metric, comparison, raw.value, digits);
+  const base = { op: 'IS' as const, id: raw.id as string, comparison }, at = (digits = RULES[metric].digits) => thresholdOf(RULES[metric], comparison, raw.value, digits);
   switch (metric) {
     case 'PRICE': { const subject = priceSubject(raw.subject); return { ...base, metric, subject, value: at(priceDigits(subject)) }; }
     case 'PRICE_CHANGE': { const subject = priceSubject(raw.subject); return { ...base, metric, subject, reference: positive(raw.reference, priceDigits(subject)), value: at() }; }
@@ -277,22 +282,25 @@ function windowOf(value: unknown): TimeWindow {
     || !validTime(raw.from) || !(raw.to === '24:00' || validTime(raw.to)) || raw.from === raw.to) return fail('CONDITION_WINDOW_INVALID');
   return { op: 'DURING', id: raw.id as string, weekdays: [...days as number[]].sort((a, b) => a - b), from: raw.from, to: raw.to as string };
 }
+export type TreeRead<L extends Leaf> = { readonly ok: true; readonly expression: Tree<L> } | { readonly ok: false; readonly code: string };
 /** Expression → its canonical form (exact keys, canonical references and decimals), or the closed code of the first problem. */
-export function readExpression(value: unknown): { readonly ok: true; readonly expression: Expression } | { readonly ok: false; readonly code: string } {
+export const readExpression = (value: unknown): TreeRead<Predicate> => readTree(value, predicateOf);
+/** The same walk for any kind of comparison: `leaf` reads one closed `IS` node, or throws its code. */
+export function readTree<L extends Leaf>(value: unknown, leaf: (node: Raw) => L): TreeRead<L> {
   try {
     const raw = closed(value, ['version', 'root', 'checkEveryMinutes']), every = raw.checkEveryMinutes;
     if (raw.version !== EXPRESSION_VERSION) fail('CONDITION_VERSION_UNSUPPORTED');
     if (!Number.isInteger(every) || (every as number) < 5 || (every as number) > 1_440) invalid();
     const ids = new Set<string>();
     let predicates = 0;
-    const walk = (item: unknown, depth: number): ConditionNode => {
+    const walk = (item: unknown, depth: number): TreeNode<L> => {
       if (!item || typeof item !== 'object' || Array.isArray(item)) return invalid();
       const node = item as Raw, { op, id } = node;
       if (typeof id !== 'string' || !ID.test(id) || ids.has(id)) return invalid();
       ids.add(id);
       if (ids.size > EXPRESSION_LIMITS.nodes || depth > EXPRESSION_LIMITS.depth) return fail('CONDITION_TOO_COMPLEX');
       switch (op) {
-        case 'IS': return ++predicates > EXPRESSION_LIMITS.predicates ? fail('CONDITION_TOO_COMPLEX') : predicateOf(node);
+        case 'IS': return ++predicates > EXPRESSION_LIMITS.predicates ? fail('CONDITION_TOO_COMPLEX') : leaf(node);
         case 'DURING': return windowOf(node);
         case 'AND': case 'OR': {
           const { nodes } = closed(node, ['op', 'id', 'nodes']);
@@ -320,12 +328,14 @@ export function readExpression(value: unknown): { readonly ok: true; readonly ex
 /** The canonical expression, or null. Used on input AND on every read of a stored row: a row this version cannot read is never evaluated. */
 export function parseExpression(value: unknown): Expression | null { const read = readExpression(value); return read.ok ? read.expression : null; }
 /** Every node, in reading order (a parent before its children). */
-export function nodesOf(root: ConditionNode): readonly ConditionNode[] {
-  return [root, ...root.op === 'AND' || root.op === 'OR' ? root.nodes.flatMap(nodesOf) : root.op === 'NOT' || root.op === 'SUSTAINED' ? nodesOf(root.node) : []];
+export function nodesOf<L extends Leaf>(root: TreeNode<L>): readonly TreeNode<L>[] {
+  return [root, ...root.op === 'AND' || root.op === 'OR' ? root.nodes.flatMap(node => nodesOf(node)) : root.op === 'NOT' || root.op === 'SUSTAINED' ? nodesOf(root.node) : []];
 }
 /** Every predicate, in reading order. */
-export const predicatesOf = (root: ConditionNode): readonly Predicate[] => nodesOf(root).filter((node): node is Predicate => node.op === 'IS');
-const sustainedOf = (root: ConditionNode) => nodesOf(root).filter((node): node is Extract<ConditionNode, { op: 'SUSTAINED' }> => node.op === 'SUSTAINED');
+export const leavesOf = <L extends Leaf>(root: TreeNode<L>): readonly L[] => nodesOf(root).filter((node): node is L => node.op === 'IS');
+export const predicatesOf = (root: ConditionNode): readonly Predicate[] => leavesOf(root);
+type SustainedNode<L extends Leaf> = { readonly op: 'SUSTAINED'; readonly id: string; readonly minutes: number; readonly node: TreeNode<L> };
+const sustainedOf = <L extends Leaf>(root: TreeNode<L>): readonly SustainedNode<L>[] => nodesOf(root).filter(node => node.op === 'SUSTAINED') as readonly unknown[] as readonly SustainedNode<L>[];
 
 // ── Evaluation ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const both = (truths: readonly Truth[]): Truth => truths.includes('FALSE') ? 'FALSE' : truths.includes('UNKNOWN') ? 'UNKNOWN' : 'TRUE';
@@ -333,7 +343,7 @@ const negated = (truth: Truth): Truth => truth === 'TRUE' ? 'FALSE' : truth === 
 const truthOf = (value: boolean): Truth => value ? 'TRUE' : 'FALSE';
 const HOLDS: Readonly<Record<Comparison, (order: -1 | 0 | 1) => boolean>> = { LT: o => o < 0, LTE: o => o <= 0, GT: o => o > 0, GTE: o => o >= 0 };
 /** The truth of one predicate for its reading: a missing, failed or unreadable one is UNKNOWN. */
-export function predicateTruth(predicate: Predicate, reading: Reading | undefined): Truth {
+export function predicateTruth(predicate: Leaf, reading: Reading | undefined): Truth {
   const order = !reading?.ok ? null : reading.unbounded !== undefined ? 1 : reading.value.length <= 64 ? compareDecimals(reading.value, predicate.value) : null;
   return order === null ? 'UNKNOWN' : truthOf(HOLDS[predicate.comparison](order));
 }
@@ -351,7 +361,7 @@ const WINDOW_HORIZON_DAYS = 28;
  * Whether every time window of an expression meets a check at all. Checks run at the multiples of the interval on the UTC clock (`nextPriceCheck`), wherever the
  * window is: one shorter than the interval can fall between two checks every day, and would be FALSE for ever without anybody noticing.
  */
-export function windowsReachable(expression: Expression, timezone: string, now: number): boolean {
+export function windowsReachable<L extends Leaf>(expression: Tree<L>, timezone: string, now: number): boolean {
   const step = expression.checkEveryMinutes * 60_000, today = zonedParts(now, timezone);
   return nodesOf(expression.root).every(node => node.op !== 'DURING' || Array.from({ length: WINDOW_HORIZON_DAYS + 1 }, (_, i) => addDays(today, i)).some(day => {
     if (!node.weekdays.includes(isoWeekday(day))) return false;
@@ -382,11 +392,11 @@ export type ExpressionEvaluation = { readonly truth: Truth; /** Every node by id
  * `fresh`: the same for a rule that is read for the first time (or `true`, for all, when there are no clocks). Its time counts from now, so it is not sustained yet, and that is enough to wait
  * for it. It is not enough to say "it has not held for two hours": under a NOT it is UNKNOWN until the time completes or a check sees it false.
  */
-export function evaluateExpression(expression: Expression, readings: ReadonlyMap<string, Reading>,
+export function evaluateExpression<L extends Leaf>(expression: Tree<L>, readings: ReadonlyMap<string, Reading>,
   context: { readonly now: number; readonly timezone: string; readonly clocks?: Readonly<Record<string, SustainClock>> | null; readonly unproven?: boolean | readonly string[]; readonly fresh?: readonly string[] }): ExpressionEvaluation {
   const nodes: Record<string, Truth> = {}, clocks: Record<string, SustainClock> = {}, unproven: string[] = [], fresh: string[] = [], { now } = context, every = expression.checkEveryMinutes, maxGap = sustainGapMs(every);
   const listed = (ids: boolean | readonly string[] | undefined, id: string) => ids === true || Array.isArray(ids) && ids.includes(id);
-  const walk = (node: ConditionNode, denied = false): Truth => nodes[node.id] = ((): Truth => {
+  const walk = (node: TreeNode<L>, denied = false): Truth => nodes[node.id] = ((): Truth => {
     switch (node.op) {
       case 'IS': return predicateTruth(node, readings.get(node.id));
       case 'DURING': return truthOf(insideWindow(node, now, context.timezone));
@@ -422,7 +432,7 @@ export const sustainedFresh = (state: unknown, version: number): readonly string
  * The sustained nodes whose time was complete when an earlier version was read last. After a pause or an edit nobody saw them false, so completing the time again is no new crossing: the rule
  * waits for one, as a price already met does.
  */
-export function sustainedBefore(state: unknown, expression: Expression): readonly string[] {
+export function sustainedBefore<L extends Leaf>(state: unknown, expression: Tree<L>): readonly string[] {
   const version = (state as Partial<SustainState> | null | undefined)?.version, clocks = typeof version === 'number' ? sustainedClocks(state, version) : null, every = expression.checkEveryMinutes;
   return sustainedOf(expression.root).filter(node => clocks && Object.hasOwn(clocks, node.id) && onGrid(clocks[node.id]!.seen, every) - onGrid(clocks[node.id]!.since, every) >= node.minutes * 60_000).map(node => node.id);
 }
@@ -435,11 +445,11 @@ export function sustainedClocks(state: unknown, version: number): Readonly<Recor
     .map(([id, clock]) => [id, { since: clock.since, seen: clock.seen, ...clock.gap === true ? { gap: true as const } : {}, ...clock.fresh === true ? { fresh: true as const } : {} }]));
 }
 /** How long each sustained node has held at its last checks, for the owner's view. */
-export const sustainedProgress = (expression: Expression, clocks: Readonly<Record<string, SustainClock>> | null) => sustainedOf(expression.root).map(node => {
+export const sustainedProgress = <L extends Leaf>(expression: Tree<L>, clocks: Readonly<Record<string, SustainClock>> | null) => sustainedOf(expression.root).map(node => {
   const clock = clocks && Object.hasOwn(clocks, node.id) ? clocks[node.id]! : null;
   return { id: node.id, minutes: node.minutes, since: clock ? new Date(clock.since).toISOString() : null, seen: clock ? new Date(clock.seen).toISOString() : null };
 });
-export const hasSustained = (expression: Expression): boolean => sustainedOf(expression.root).length > 0;
+export const hasSustained = <L extends Leaf>(expression: Tree<L>): boolean => sustainedOf(expression.root).length > 0;
 const CODE = /^[A-Z][A-Z0-9_]{2,60}$/, SOURCE = /^[A-Z][A-Z0-9_+]{1,40}$/;
 /**
  * What was read and what it made true, for the rule's history and its occurrence: every predicate and time window in reading order (a window has no value).
@@ -483,7 +493,7 @@ export const publicReport = (report: Report) => ({ truth: report.leaves.some(lea
 export const comparesWallet = (expression: Expression): boolean => predicatesOf(expression.root).some(p => privateMetric(p.metric));
 
 // ── The one wording of a condition (page, chat, Telegram, MCP and notifications) ─────────────────────────────────────────────────────────
-const say = (language: Language, en: string, pt: string) => language === 'PT' ? pt : en;
+export const say = (language: Language, en: string, pt: string) => language === 'PT' ? pt : en;
 /** 1234567.5 → "1,234,567.5" (EN) · "1.234.567,5" (PT). Every digit is kept; a negative number uses the minus sign. */
 function numberText(value: string, language: Language): string {
   const [whole = '0', fraction] = value.replace('-', '').split('.'), grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, language === 'PT' ? '.' : ',');
@@ -495,8 +505,10 @@ const dollars = (value: string, language: Language) => {
   return `${value.startsWith('-') ? '−' : ''}$${numberText(fraction ? `${whole}.${fraction.padEnd(2, '0')}` : whole, language)}`;
 };
 const magnitude = (value: string) => value.replace('-', '');
-const unitText = (metric: Metric, value: string, symbol: string, language: Language): string => {
-  switch (metricUnit(metric)) {
+const unitText = (metric: Metric, value: string, symbol: string, language: Language): string => inUnit(metricUnit(metric), value, symbol, language);
+/** A figure in its unit, every digit kept. */
+export const inUnit = (unit: MetricUnit, value: string, symbol: string, language: Language): string => {
+  switch (unit) {
     case 'USD': return dollars(value, language);
     case 'PERCENT': return `${numberText(value, language)}%`;
     case 'POINTS': return `${numberText(value, language)} ${say(language, magnitude(value) === '1' ? 'percentage point' : 'percentage points', magnitude(value) === '1' ? 'ponto percentual' : 'pontos percentuais')}`;
@@ -506,7 +518,7 @@ const unitText = (metric: Metric, value: string, symbol: string, language: Langu
   }
 };
 /** A value cut for reading: two decimals, or six significant digits when it is smaller than a cent. The exact one is in the evidence. */
-function readable(value: string): string {
+export function readable(value: string): string {
   const [whole = '0', fraction = ''] = value.split('.'), zeros = fraction.length - fraction.replace(/^0+/, '').length;
   const digits = magnitude(whole) === '0' && zeros >= 2 && zeros < fraction.length ? zeros + 6 : 2;
   return canonicalDecimal(fraction ? `${whole}.${fraction.slice(0, digits)}` : whole) ?? value;
@@ -514,7 +526,7 @@ function readable(value: string): string {
 /** What was read for a predicate, in its unit ("$2,950.12", "4.21%", "1.5 USDC"). A private one (`privateMetric`) is for its owner's own screen only. */
 export const readingText = (predicate: Predicate, value: string, language: Language): string =>
   unitText(predicate.metric, metricUnit(predicate.metric) === 'ASSET' ? value : readable(value), predicate.metric === 'BALANCE' ? predicate.subject.symbol : '', language);
-const networkName = (key: string) => networkIdentity(key)?.name ?? key;
+export const networkName = (key: string) => networkIdentity(key)?.name ?? key;
 const priceName = (subject: PriceSubject) => subject.asset === 'TOKEN' ? tokenLabel(subject.token) : subject.asset;
 const short = (text: string) => text.length > 14 ? `${text.slice(0, 6)}…${text.slice(-4)}` : text;
 /** A market by its registered name, or by its source and shortened id when only the provider knows it (then with the label it was chosen under). */
@@ -538,7 +550,7 @@ const positionName = (subject: PositionSubject, language: Language) => {
   const last = subject.positionId?.split(':').at(-1), id = last && last !== subject.protocol ? ` ${short(last)}` : '';
   return say(language, `your ${subject.protocol} position${id} on ${networkName(subject.network)}`, `sua posição${id} em ${subject.protocol} na ${networkName(subject.network)}`);
 };
-const compared = (comparison: Comparison, value: string, language: Language) => {
+export const compared = (comparison: Comparison, value: string, language: Language) => {
   const [en, pt] = { LT: ['below', 'abaixo de'], LTE: ['at or below', 'igual ou abaixo de'], GT: ['above', 'acima de'], GTE: ['at or above', 'igual ou acima de'] }[comparison] as [string, string];
   return say(language, `is ${en} ${value}`, `está ${pt} ${value}`);
 };
@@ -620,10 +632,11 @@ function windowText(window: TimeWindow, language: Language, timezone?: string): 
  * The whole condition as one clause without "if", exact: a group inside another is always in brackets, "not" always brackets what it denies, and every number
  * keeps all its digits. `timezone` names the zone of its time windows (the rule's own).
  */
-export function expressionText(expression: Expression, language: Language, timezone?: string): string {
-  const text = (node: ConditionNode): string => {
+export const expressionText = (expression: Expression, language: Language, timezone?: string): string => treeText(expression, language, p => predicateText(p, language), timezone);
+export function treeText<L extends Leaf>(expression: Tree<L>, language: Language, leaf: (node: L) => string, timezone?: string): string {
+  const text = (node: TreeNode<L>): string => {
     switch (node.op) {
-      case 'IS': return predicateText(node, language);
+      case 'IS': return leaf(node);
       case 'DURING': return windowText(node, language, timezone);
       case 'AND': case 'OR': return node.nodes.map(child => child.op === 'IS' || child.op === 'NOT' ? text(child) : `(${text(child)})`).join(node.op === 'AND' ? say(language, ' and ', ' e ') : say(language, ' or ', ' ou '));
       case 'NOT': return `${say(language, 'not', 'não')} (${text(node.node)})`;
