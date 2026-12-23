@@ -12,7 +12,14 @@ describe('APPV2 agents', () => {
   const html = renderToStaticMarkup(<AgentsPage label="Agents"/>);
   it('offers the two assistants and the MCP endpoint for any other agent', () => {
     expect(html).toContain('Connect an agent');
-    for (const text of ['<strong>Claude</strong>', '<strong>ChatGPT</strong>', 'Another agent', 'https://flofi.xyz/api/mcp', 'See the steps']) expect(html).toContain(text);
+    for (const text of ['Claude</strong>', 'ChatGPT</strong>', 'Another agent', 'https://flofi.xyz/api/mcp', 'Add the FloFi connector to Claude.', 'Add the FloFi app to ChatGPT.']) expect(html).toContain(text);
+    // One wording for both: the same call to action, beside each provider's own kind of connection.
+    expect(html.split('>View step-by-step guide</button>')).toHaveLength(3);
+    // Each button is described by its own provider's name, which the shared wording does not say.
+    for (const provider of ['Claude', 'ChatGPT']) {
+      const id = html.match(new RegExp(`<strong id="([^"]+)">${provider}</strong>`))![1]!;
+      expect(html.split(`aria-describedby="${id}"`)).toHaveLength(2);
+    }
     // The providers' own marks, from the repository's official copies: never a redrawn or generic icon.
     for (const mark of ['/brand/providers/claude-spark.svg', '/brand/providers/openai-blossom-black.svg', '/brand/providers/openai-blossom-white.svg']) expect(html).toContain(mark);
     for (const section of ['Connect an agent', 'Requests waiting for your signature', 'Connected agents']) expect(html).toContain(section);

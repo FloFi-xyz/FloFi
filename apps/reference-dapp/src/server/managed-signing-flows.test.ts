@@ -216,14 +216,16 @@ describe('P05 R1: the certified Router on every mainnet route', () => {
 // ── Aave V3 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 type AaveModel = { state: Json; history: Map<number, unknown>; rpc: (method: string, params: readonly unknown[]) => Promise<unknown> };
 const AAVE = [['base-aave', 'baave', AAVE_V3_BASE], ['arbitrum-aave', 'araave', AAVE_V3_ARBITRUM], ['ethereum-aave', 'etaave', AAVE_V3_ETHEREUM]] as const;
-async function aave(p: AaveLendingProfile, idPrefix: string) {
+/** `tip`: what the network answers for its suggested priority fee; absent, the read fails (as on the shared harness). */
+async function aave(p: AaveLendingProfile, idPrefix: string, tip?: bigint) {
   const model = createSupplyHarness(p) as AaveModel;
   Object.assign(model.state, { owner: REPAY_OWNER, allowanceSlot: mockAllowanceSlot(REPAY_OWNER, p), balance: 1_000_000_000n });
   // Arbitrum One's reserve carries its own mocked configuration (as in `arbitrum-lending.test.ts`).
   if (p.chain === 'eip155:42161') Object.assign(model.state, { scaled: 800_000_000n, scaledDebt: 40_000_000n, userConfig: 3n << 24n,
     reserveConfig: 7500n | (7800n << 16n) | (6n << 48n) | (1n << 56n) | (1n << 58n) | (225000000n << 80n) | (250000000n << 116n) });
   model.history.set(model.state.block as number, { ...model.state });
-  const service = createSupplyService({ rpc: async () => { throw new Error('SUPPLY_NETWORK_UNAVAILABLE'); }, rpcs: { [p.chain]: model.rpc as never }, journalDir: await temporary('flofi-sign-aave-'),
+  const service = createSupplyService({ rpc: async () => { throw new Error('SUPPLY_NETWORK_UNAVAILABLE'); }, rpcs: { [p.chain]: (tip === undefined ? model.rpc
+    : async (method: string, params: readonly unknown[]) => method === 'eth_maxPriorityFeePerGas' ? '0x' + tip.toString(16) : model.rpc(method, params)) as never }, journalDir: await temporary('flofi-sign-aave-'),
     provenance: 'MOCKED', idPrefix: idPrefix as never, executionEnabled: true });
   return { model, service };
 }
@@ -260,6 +262,32 @@ describe('P05 R2: Aave V3 on Base, Arbitrum One and Ethereum', () => {
     }
     expect(seen).toEqual(['supply:APPROVAL:Token approval:1 USDC', 'supply:SUPPLY:Supply:1 USDC', 'borrow:BORROW:Borrow:0.01 USDC', 'repay:APPROVAL:Token approval:0.005 USDC', 'repay:REPAY:Repay:0.005 USDC',
       'withdraw:WITHDRAW:Withdraw:0.1 USDC']);
+  });
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P05): the tip is the Review's own, never the cap: on Base and Ethereum a tip equal to the cap paid twice the market price.
+  it.each(AAVE)('%s: the tip the Review bound is the only one signed, under the same cap, and it reconciles', async (flow, prefix, p) => {
+    const tip = 70_000n, { model, service } = await aave(p, prefix, tip), w = aaveWorkflow(p, 'supply', '1000000'), nitro = p.chain === 'eip155:42161';
+    let run = await service.simulate(w, REPAY_OWNER);
+    expect(run.review.priorityFee).toBe(nitro ? undefined : tip.toString());
+    run = await service.review(run.id, run.review.commitment, w);
+    const context = signingContextOf(run.id, 'aave-supply'), steps: string[] = [];
+    for (let i = 0; i < 2 && run.verdict === 'PENDING'; i++) {
+      const begin = await service.begin(run.id, REPAY_OWNER, w);
+      // The prepared request, and so every other wallet's, is unchanged: the Review alone carries the tip.
+      expect(begin.transaction).not.toHaveProperty('maxPriorityFeePerGas');
+      assertSupplyWalletTransaction(begin.transaction, run.review, begin.step);
+      const handed = await service.handoff(run.id, begin.step, true), wallet = supplyFloFiWalletTransaction(begin.transaction, run.review);
+      expect([BigInt(wallet.maxFeePerGas!), BigInt(wallet.maxPriorityFeePerGas!)]).toEqual([BigInt(run.review.gasPrice), nitro ? 0n : tip]);
+      const tx = walletRequest(wallet, handed.attempts.at(-1)!.nonce);
+      await certify(context, handed as never, tx, Date.now());
+      // Any other tip is refused: none, one wei more or less, the whole cap (a request built without the Review), and this one for a Review that bound none.
+      for (const other of [nitro ? 1n : 0n, tip + 1n, tip - 1n, BigInt(run.review.gasPrice)])
+        expect(await ask(context, { ...tx, maxPriorityFeePerGas: hex(other.toString()) }, handed, REPAY_OWNER, Date.now()), String(other)).toMatchObject({ ok: false });
+      expect((await ask(context, tx, withReview(handed as never, { priorityFee: undefined }), REPAY_OWNER, Date.now())).ok).toBe(nitro);
+      const hash = await model.rpc('MOCK_submit', [{ ...tx, type: '0x2', value: '0x0' }]) as string;
+      await service.report(run.id, begin.step, { kind: 'HASH', hash }); run = await service.observe(run.id);
+      expect(run.attempts.at(-1)).toMatchObject({ step: begin.step, state: 'CONFIRMED', reconciled: true }); steps.push(begin.step);
+    }
+    expect([steps, run.verdict]).toEqual([['APPROVAL', 'SUPPLY'], 'RECONCILED']);
   });
 });
 

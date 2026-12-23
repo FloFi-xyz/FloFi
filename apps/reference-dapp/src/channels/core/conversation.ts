@@ -366,8 +366,10 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   const storable = !!input.learning && input.learning.memory !== 'SESSION';
   const memoryCommand = storable && !local ? MEMORY_COMMANDS.find(([, pattern]) => pattern.test(normalized)) : undefined;
   const stepCommand = !local ? STEP_COMMANDS.find(([, pattern]) => pattern.test(normalized)) : undefined;
-  // The provider's own command (/start, /new, /help) is the same English word in every language: it never changes the conversation's.
-  const slash = content.kind === 'TEXT' && content.command === true;
+  // The provider's own command (/start, /new, /help) is the same English word in every language: it never changes the conversation's. Nor does
+  // FloFi's connection link (P11), whose word is FloFi's own.
+  const connecting = content.kind === 'TEXT' && content.telegramStart === true;
+  const slash = connecting || content.kind === 'TEXT' && content.command === true;
   if (local?.[2] && !slash) state = { ...state, language: local[2] };
   if (stepCommand && !slash) state = { ...state, language: stepCommand[2] };
   if (memoryCommand && !slash) state = { ...state, language: memoryCommand[2] };
@@ -378,6 +380,9 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   // their explicit request to reconnect, so it reaches the subscription path even after STOP (only a code FloFi issued and nobody used links).
   // Anything else from an opted-out chat stays ignored, as before.
   const startingSubscription = content.kind === 'TEXT' && local?.[0] === 'SUBSCRIBE';
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P11): the connection link arrived without a code FloFi can read. The person asked to connect, so they are told
+  // how, also after STOP (which stays in force); the welcome alone said nothing about it.
+  if (connecting && !startingSubscription) return decision('REPLY', 'START_LINK_UNREADABLE', [text(m.subscribeFailed)], { ...state, greeted: true });
   if (optedOut && !startingSubscription) return local?.[0] === 'OPT_IN' ? decision('OPT_IN', 'OPTED_IN', [text(m.optedIn), telegram ? startReply(state.language, input.support) : text(m.help(input.support, input.privacy))], { ...freshState(state.language), greeted: true })
     : decision('IGNORE', 'IGNORED_OPTED_OUT', []);
   // BTC-NATIVE-001 (security review): an open Buy Bitcoin question lives for exactly one turn; any other turn (CANCEL, a new request…) drops it.

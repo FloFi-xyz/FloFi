@@ -28,7 +28,7 @@
  */
 import type { GroupPatch, GroupRecord, RunRecord, RunScope, WorkflowRunStore } from './pg-store.ts';
 import type { ExecutionGroup } from './execution-groups.ts';
-import { plannedStrategyOf } from '../user-funded/circle-facts.ts';
+import { plannedStrategyOf } from '../user-funded/first-use-facts.ts';
 
 export const GAS_MECHANISM_SWITCHED = 'GAS_MECHANISM_SWITCHED';
 type Store = Pick<RunScope, 'steps' | 'stepTransition'>;

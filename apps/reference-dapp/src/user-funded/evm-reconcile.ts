@@ -302,6 +302,8 @@ function reconcileSponsoredBatch(group: EvmGroupCalls, r: EvmReceipt, fromBlock:
  * operation's block must be exactly `0xef0100 ‖ delegate` (the pinned Simple7702Account v0.8).
  */
 export type CircleReconciliation = { readonly entryPoint: string; readonly paymaster: string; readonly usdc: string; readonly cap: bigint; readonly delegate?: string };
+/** MASTER-002 (P02): the same of an operation that upgraded the owner's address and whose fee the EntryPoint took from that address: no paymaster may have paid. */
+export type OwnerPaidUpgrade = { readonly entryPoint: string; readonly paymaster: null; readonly delegate: string };
 /**
  * The USDC the owner paid Circle for one operation, from the receipt alone: owner↔paymaster USDC transfers in the bundle's validation phase (before
  * the EntryPoint's `BeforeExecution`) and in the operation's own segment. Returns the fee and the segment's other logs (the step legs).
@@ -339,9 +341,13 @@ async function delegationLanded(t: ChainTransport, owner: string, delegate: stri
   }
   return 'LANDED';
 }
-/** Reconciles an owner user operation from its bundle transaction's receipt on the chain (`circle`: ADR-0010, a Circle-paid operation's facts). */
+/**
+ * Reconciles an owner user operation from its bundle transaction's receipt on the chain (`staged`: ADR-0010, a Circle-paid operation's facts; MASTER-002, a
+ * first use's, paid by the owner's address itself).
+ */
 export async function reconcileUserOperation(t: ReconciliationTransport, group: EvmGroupCalls, userOpHash: string, transactionHash: string | null,
-  circle: CircleReconciliation | null = null, observedOnChain = false): Promise<GroupReconciliation> {
+  staged: CircleReconciliation | OwnerPaidUpgrade | null = null, observedOnChain = false): Promise<GroupReconciliation> {
+  const circle = staged && staged.paymaster !== null ? staged : null;
   if (!transactionHash) return { status: 'PENDING' };
   const params = [transactionHash];
   const r = (observedOnChain ? await t.rpc('eth_getTransactionReceipt', params, { historicalTransaction: true })
@@ -349,7 +355,7 @@ export async function reconcileUserOperation(t: ReconciliationTransport, group: 
   if (!r) return { status: 'PENDING' };
   if (t.batchPayment && (!sameHash(r.transactionHash, transactionHash) || r.status !== '0x1'))
     return { status: 'MISMATCH', code: 'RECONCILIATION_TRANSACTION_MISMATCH', gasPaid: null, transactions: [transactionHash] };
-  const entryPoint = circle?.entryPoint.toLowerCase() ?? erc4337.ENTRY_POINT_V0_7;
+  const entryPoint = staged?.entryPoint.toLowerCase() ?? erc4337.ENTRY_POINT_V0_7;
   const event = erc4337.userOperationEvent(r.logs ?? [], userOpHash, entryPoint);
   if (!event) return { status: 'MISMATCH', code: 'USER_OPERATION_EVENT_MISSING', gasPaid: null, transactions: [transactionHash] };
   if (event.sender.toLowerCase() !== group.owner) return { status: 'MISMATCH', code: 'GAS_PAYER_NOT_OWNER', gasPaid: null, transactions: [transactionHash] };
@@ -364,8 +370,8 @@ export async function reconcileUserOperation(t: ReconciliationTransport, group: 
   if (fee && !fee.ok) return { status: 'MISMATCH', code: fee.code, gasPaid: null, transactions: [transactionHash] };
   // Owner requirement: an upgrade landed exactly to the pinned delegate (its EntryPoint validated the operation through it, so anything else is a
   // contradiction FloFi never reconciles). Read at the operation's own block when the node still serves that state.
-  if (circle?.delegate) {
-    if (await delegationLanded(t, group.owner, circle.delegate, r.blockNumber) === 'OTHER') return { status: 'MISMATCH', code: 'CIRCLE_DELEGATION_NOT_LANDED', gasPaid: null, transactions: [transactionHash] };
+  if (staged?.delegate) {
+    if (await delegationLanded(t, group.owner, staged.delegate, r.blockNumber) === 'OTHER') return { status: 'MISMATCH', code: 'CIRCLE_DELEGATION_NOT_LANDED', gasPaid: null, transactions: [transactionHash] };
   }
   const gasPaid: GasPaidFact = circle && fee?.ok ? { payer: circle.paymaster.toLowerCase(), amount: event.actualGasCost.toString(), unit: 'wei', source: 'USER_OPERATION_EVENT',
     paidInToken: { mechanism: 'CIRCLE_USDC_PAYMASTER', token: circle.usdc.toLowerCase(), symbol: 'USDC', decimals: 6, amount: fee.paid.toString(), payee: circle.paymaster.toLowerCase() } }

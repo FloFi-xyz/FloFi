@@ -129,8 +129,18 @@ export function allowanceSlot(profile: AaveLendingProfile, account: string, slot
   const first = hashWords(supplyWord(account)+supplyWord(slot));
   return hashWords(supplyWord(profile.pool)+first.slice(2));
 }
-export type SupplyFeePolicy = { gasLimit: (estimate:bigint)=>bigint; maxFeePerGas:(price:bigint)=>bigint };
-const defaultFeePolicy:SupplyFeePolicy={gasLimit:gas=>(gas*150n+99n)/100n,maxFeePerGas:price=>price*2n};
+/** `reviewPriorityFee`: the Review also binds the network's own tip (`SupplyReview.priorityFee`), for the chains whose wallet request may carry one. */
+export type SupplyFeePolicy = { gasLimit: (estimate:bigint)=>bigint; maxFeePerGas:(price:bigint)=>bigint; reviewPriorityFee?: true };
+export const SUPPLY_FEE_POLICY:SupplyFeePolicy=Object.freeze({gasLimit:(gas:bigint)=>(gas*150n+99n)/100n,maxFeePerGas:(price:bigint)=>price*2n});
+/**
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P05): the tip the network suggests now, never above the reviewed ceiling. An EIP-1559 request whose tip equals
+ * its ceiling always pays the whole ceiling (twice the gas price read here); with this tip it pays the block's base fee plus the tip, and the ceiling
+ * stays what it was. A tip that cannot be read, or that is zero (a request without one may wait for good), is no reason to refuse: the Review then
+ * binds none and the request keeps its earlier form.
+ */
+async function suggestedPriorityFee(rpc: SupplyRpc, ceiling: bigint): Promise<string|null> {
+  try { const tip=rpcUint(await rpc('eth_maxPriorityFeePerGas',[]));return tip<=0n?null:(tip>ceiling?ceiling:tip).toString(); } catch { return null; }
+}
 async function simulateSupplyWithAllowanceOverride(rpc: SupplyRpc, profile: AaveLendingProfile, transactions: SupplyTransaction[], state: SupplyState, amount: string, fees:SupplyFeePolicy): Promise<{gasLimits:string[];observation:unknown}> {
   const tag=supplyHex(state.block), approval=transactions.length===2?transactions[0]:null, supply=transactions.at(-1)!;
   let approvalReturn:'true'|'NO_RETURN_DATA'|null=null;
@@ -175,6 +185,8 @@ async function simulateSupplyWithAllowanceOverride(rpc: SupplyRpc, profile: Aave
 export type SupplyReview = { withdraw?: { expectedPostHealthFactor:string; collateralAfter:string; collateralAfterBase:string; walletAfter:string }; repay?: { interestRateMode:2; expectedPostHealthFactor:string; debtAfterBase:string; debtAfter:string }; borrow?: { interestRateMode:2; expectedPostHealthFactor:string; debtAfterBase:string }; format: 'gryloo.supply-review.v1'; workflow: SemanticWorkflow; account: string; beneficiary: string; amount: string;
   pool: string; asset: string; aToken: string; chain: string; approvalRequired: boolean; allowance: string; state: SupplyState;
   transactions: SupplyTransaction[]; gasLimits: string[]; gasPrice: string; expiresAt: string; commitment: string;
+  /** BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P05): the reviewed tip per gas (wei, at most `gasPrice`), read by the EIP-1559 form only; absent on a Review without one. */
+  priorityFee?: string;
   artifactSet: ArtifactSet; simulation: SimulationBundle; policy: AuthorizationPolicy; manifest: StrategyManifest; plan: ExecutionPlan };
 export function compileSupplyCalls(workflow: SemanticWorkflow, accountInput: string, allowance: string): SupplyTransaction[] {
   if(workflow.nodes.some(n=>n.actionType==='withdraw')) return compileWithdrawCalls(workflow,accountInput);
@@ -194,7 +206,7 @@ export function compileSupplyCalls(workflow: SemanticWorkflow, accountInput: str
   return calls;
 }
 /** Only reads. Exact sequential call simulation uses ephemeral RPC state, never sends. */
-export async function simulateSupply(workflow: SemanticWorkflow, accountInput: string, rpc: SupplyRpc, now = Date.now(), fees:SupplyFeePolicy=defaultFeePolicy): Promise<SupplyReview> {
+export async function simulateSupply(workflow: SemanticWorkflow, accountInput: string, rpc: SupplyRpc, now = Date.now(), fees:SupplyFeePolicy=SUPPLY_FEE_POLICY): Promise<SupplyReview> {
   // Canonical hashing validates the frozen shared IR before protocol interpretation.
   const semanticHash = supplyArtifactHash('semantic-workflow',workflow);
   const node = workflow.nodes.find(n => ['supply','borrow','repay','withdraw'].includes(n.actionType));
@@ -220,9 +232,10 @@ export async function simulateSupply(workflow: SemanticWorkflow, accountInput: s
   const gasPrice = fees.maxFeePerGas(BigInt(state.gasPrice)).toString();
   const gasBudget = gasLimits.reduce((a,g) => a+BigInt(g)*BigInt(gasPrice),0n) + (profile.l1DataFee?10_000_000_000_000n:0n);
   if (BigInt(state.nativeBalance) < gasBudget || BigInt(gasPrice) <= 0n) throw new Error('SUPPLY_INSUFFICIENT_ETH');
+  const tip = fees.reviewPriorityFee ? await suggestedPriorityFee(rpc,BigInt(gasPrice)) : null, priorityFee = tip === null ? {} : {priorityFee:tip};
   const expiresAt = new Date(now+120_000).toISOString();
   const artifactSet: ArtifactSet = { schemaVersion:'1.0.0',artifactSetId:'supply-artifacts',semanticWorkflowHash:semanticHash,
-    artifacts:[{artifactId:'supply-state',nodeId:node.nodeId,artifactHash:supplyHash({state,transactions,gasLimits,gasPrice,response})}] };
+    artifacts:[{artifactId:'supply-state',nodeId:node.nodeId,artifactHash:supplyHash({state,transactions,gasLimits,gasPrice,...priorityFee,response})}] };
   const artifactHash = supplyArtifactHash('artifact-set',artifactSet);
   const asset = fields.asset, quantity = { asset, amount: fields.amount };
   const simulation: SimulationBundle = { schemaVersion:'1.0.0',simulationId:'supply-simulation',semanticWorkflowRevision:workflow.revision,
@@ -254,7 +267,7 @@ export async function simulateSupply(workflow: SemanticWorkflow, accountInput: s
       executionKind:'DIRECT_TRANSACTION',payloadHash:hashSupplyValue(tx,'payload')}))}],checkpointIds:[],enforcement:'NOT_ENFORCED'};
   supplyArtifactHash('execution-plan',plan);
   const review = {...withdrawal?{withdraw:{expectedPostHealthFactor:withdrawal.healthFactorAfter,collateralAfter:withdrawal.collateralAfter,collateralAfterBase:withdrawal.collateralAfterBase,walletAfter:withdrawal.walletAfter}}:{},...repayment?{repay:{interestRateMode:2 as const,expectedPostHealthFactor:repayment.healthFactorAfter,debtAfterBase:repayment.debtAfterBase,debtAfter:repayment.debtAfter}}:{},...estimate?{borrow:{interestRateMode:2 as const,expectedPostHealthFactor:estimate.healthFactorAfter,debtAfterBase:estimate.debtAfterBase}}:{},format:'gryloo.supply-review.v1' as const,workflow,account,beneficiary:fields.beneficiary,amount:quantity.amount,pool:profile.pool,asset:profile.asset,
-    aToken:profile.aToken,chain:profile.chain,approvalRequired:transactions.length===2,allowance:state.allowance,state,transactions,gasLimits,gasPrice,expiresAt,
+    aToken:profile.aToken,chain:profile.chain,approvalRequired:transactions.length===2,allowance:state.allowance,state,transactions,gasLimits,gasPrice,...priorityFee,expiresAt,
     artifactSet,simulation,policy,manifest,plan};
   return {...review,commitment:supplyHash(review)};
 }

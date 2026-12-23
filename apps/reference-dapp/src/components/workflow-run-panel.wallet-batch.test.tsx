@@ -23,16 +23,16 @@ vi.mock('react', async importOriginal => {
     useRef: (v: unknown) => ({ current: v }), useEffect: () => undefined };
 });
 vi.mock('../i18n/locale', () => ({ useLocale: () => ({ t: (key: string, ...args: string[]) => key.replace(/\{(\d+)\}/g, (_, i: string) => args[Number(i)] ?? '') }) }));
-const server = vi.hoisted(() => ({ prepare: vi.fn(), authorize: vi.fn(), report: vi.fn(), start: vi.fn(), decline: vi.fn() }));
+const server = vi.hoisted(() => ({ status: vi.fn(async (): Promise<unknown> => { throw new Error('NOT_CALLED_HERE'); }), prepare: vi.fn(), authorize: vi.fn(), report: vi.fn(), start: vi.fn(), decline: vi.fn() }));
 vi.mock('../app/approve-action', () => {
   const never = async () => { throw new Error('NOT_CALLED_HERE'); };
   return { authorizeWorkflowRunHandoff: never, cancelWorkflowRunHandoff: never, continueWorkflowRunHandoff: never, resumeWorkflowRunHandoff: never,
-    reviewWorkflowRunAuthorization: never, startWorkflowRunHandoff: never, workflowRunStatusHandoff: never,
+    reviewWorkflowRunAuthorization: never, startWorkflowRunHandoff: never, workflowRunStatusHandoff: server.status,
     prepareUserFundedGroup: server.prepare, authorizeUserFundedGroup: server.authorize, reportUserFundedBatch: server.report, reportUserFundedRejection: server.decline,
     startUserFundedWorkflowRun: server.start };
 });
-const browser = vi.hoisted(() => ({ send: vi.fn(), hashes: vi.fn(), profile: vi.fn(), accounts: vi.fn(), signSolana: vi.fn() }));
-vi.mock('./user-funded-browser', () => ({ evmWalletKind: () => 'INJECTED', batchHandout: () => undefined, batchSponsorshipOf: () => null, keepBatchHandout: () => undefined, sendWalletBatch: browser.send, walletBatchHashes: browser.hashes, walletProfile: browser.profile,
+const browser = vi.hoisted(() => ({ own: vi.fn(), send: vi.fn(), hashes: vi.fn(), profile: vi.fn(), accounts: vi.fn(), signSolana: vi.fn() }));
+vi.mock('./user-funded-browser', () => ({ evmWalletKind: () => 'INJECTED', batchHandout: () => undefined, batchSponsorshipOf: () => null, keepBatchHandout: () => undefined, sendOwnBatch: browser.own, sendWalletBatch: browser.send, walletBatchHashes: browser.hashes, walletProfile: browser.profile,
   revokeUserOperation: vi.fn(), signSolanaGroup: browser.signSolana, signUserOperation: vi.fn(), isCirclePaid: () => false }));
 vi.mock('../wallet/evm-discovery', () => {
   const provider = { request: async ({ method }: { method: string }) => method === 'eth_accounts' ? browser.accounts() : null };
@@ -120,6 +120,33 @@ beforeEach(() => {
   browser.send.mockImplementation(sendThen(async onSending => { asked(onSending); return ANSWERED; }));
   browser.profile.mockResolvedValue({});
   browser.accounts.mockResolvedValue(['0x' + '99'.repeat(20)]);
+});
+
+/** BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P01): FloFi Wallet's own batch: FloFi's run records it before it is sent, so the run is what the page reads next. */
+describe('FloFi Wallet\'s own batch on /approve', () => {
+  const self = { accountKind: 'SIMPLE_7702_V0_8', delegate: '0xe6cae83bde06e4c305530e199d7217f42808555b', nonce: '7', gas: '200000', maxFeePerGas: '2', maxPriorityFeePerGas: '1', preparationId: 'a'.repeat(32) };
+  const at = (state: string) => ({ ok: true, value: { state, view: { workflowRun: { run: { groups: [{ state }] } } } } });
+  beforeEach(() => { server.prepare.mockResolvedValue({ ok: true, value: { ...PREPARED.value, prepared: { ...PREPARED.value.prepared, self } } }); server.status.mockResolvedValue(at('SUBMITTED')); });
+  it('sent: the run\'s own record is shown; nothing is reported by the page and no attempt is kept', async () => {
+    browser.own.mockResolvedValue('SENT');
+    expect(await click(claim({}), AUTHORIZE)).toEqual({ proposal: at('SUBMITTED').value, error: null });
+    expect(browser.own).toHaveBeenCalledWith(expect.objectContaining({ self }), { runId: 'wfr_' + 'a'.repeat(26) });
+    for (const f of [browser.send, server.authorize, server.report, server.decline]) expect(f).not.toHaveBeenCalled();
+    expect(attempts()).toEqual({});
+  });
+  it('no answer: the run says whether it was sent; still waiting there, it was not, and it may be asked again', async () => {
+    browser.own.mockResolvedValue('CHECK');
+    expect(await click(claim({}), AUTHORIZE)).toEqual({ proposal: at('SUBMITTED').value, error: null });
+    server.status.mockResolvedValue({ ok: false, code: 'APPROVAL_UNAVAILABLE' });
+    expect((await click(claim({}), AUTHORIZE)).error).toBe('FLOFI_WALLET_SUBMISSION_UNKNOWN');
+    expect(attempts()).toEqual({});
+  });
+  it('a cancel in FloFi Wallet keeps its words, and the next click prepares and asks again', async () => {
+    browser.own.mockRejectedValueOnce(new Error('FLOFI_WALLET_REJECTED')).mockResolvedValueOnce('SENT');
+    expect((await click(claim({}), AUTHORIZE)).error).toBe('FLOFI_WALLET_REJECTED');
+    expect((await click(claim({}), AUTHORIZE)).error).toBeNull();
+    expect(server.prepare).toHaveBeenCalledTimes(2); expect(browser.own).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('Arbitrum Batch Payment on /approve', () => {
@@ -400,5 +427,45 @@ describe('T5: a Solana Batch Payment group on /approve is ONE transaction, signe
     expect(batch).not.toContain('One Solana signing request for every transaction');
     expect(shown(solanaGroup())).toContain('One Solana signing request for every transaction');
     expect(shown(group())).not.toContain('atomic transaction');
+  });
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P04): FloFi Wallet signs each Solana step as a group of its own.
+  describe('several Solana steps with FloFi Wallet: one confirmation per transaction, one after another', () => {
+    const RUN = 'wfr_' + 'a'.repeat(26), stepPrepared = { kind: 'SOLANA_SIGN_ALL', transactions: [{ kind: 'TRANSFER', step: { kind: 'TRANSFER' }, unsignedTransaction: UNSIGNED }] };
+    const text = (node: ReactNode): string => typeof node === 'string' || typeof node === 'number' ? String(node) : Array.isArray(node) ? node.map(text).join('')
+      : node && typeof node === 'object' && 'props' in node ? text((node as ReactElement<{ children?: ReactNode }>).props.children) : '';
+    const two = claim({ groups: [solanaGroup({ index: 0, steps: [0, 0], state: 'RECONCILED' }), solanaGroup({ index: 1, steps: [1, 1], state: 'PLANNED', signing: 'WHEN_DUE' })], currentStep: 1 });
+    const shown = () => text(WorkflowRunPanel({ claim: two, approvalId: APPROVAL, secret: null, onProposal: vi.fn(), onError: vi.fn() }) as ReactElement);
+    beforeEach(() => {
+      signer.session = { account: { address: SOL_OWNER }, wallet: { name: 'FloFi Wallet' } };
+      server.prepare.mockResolvedValue({ ok: true, value: { feePayer: SOL_OWNER, validUntil: '2026-11-09T00:01:00.000Z', prepared: stepPrepared } });
+    });
+    it('the due step is prepared for FloFi Wallet, signed bound to its own flow, and authorized with that one transaction', async () => {
+      browser.signSolana.mockResolvedValue([SIGNED]);
+      expect(await click(two, 'Authorize Step 2 now')).toEqual({ proposal: { authorized: true }, error: null });
+      expect(server.prepare).toHaveBeenCalledExactlyOnceWith(APPROVAL, 1, undefined, 'FLOFI_WALLET');
+      expect(browser.signSolana).toHaveBeenCalledExactlyOnceWith(SOL_OWNER, [UNSIGNED], RUN, 'FloFi Wallet', true);
+      expect(server.authorize).toHaveBeenCalledExactlyOnceWith(APPROVAL, 1, { kind: 'SOLANA_SIGN_ALL', transactions: [SIGNED] });
+    });
+    it('cancelled, or no answer: said as that, nothing authorized; a Solana group of an external wallet is prepared for that wallet', async () => {
+      for (const code of ['FLOFI_WALLET_REJECTED', 'SOLANA_STEP_EARLIER_REQUEST_LIVE']) {
+        browser.signSolana.mockRejectedValueOnce(new Error(code));
+        expect(await click(two, 'Authorize Step 2 now')).toEqual({ proposal: null, error: code });
+      }
+      expect(server.authorize).not.toHaveBeenCalled();
+      signer.session = { account: { address: SOL_OWNER }, wallet: { name: 'Phantom' } };
+      server.prepare.mockClear(); browser.signSolana.mockClear().mockResolvedValue([SIGNED]);
+      await click(two, 'Authorize Step 2 now');
+      expect(server.prepare).toHaveBeenCalledExactlyOnceWith(APPROVAL, 1, undefined, 'INJECTED');
+      expect(browser.signSolana).toHaveBeenCalledExactlyOnceWith(SOL_OWNER, [UNSIGNED], RUN, 'Phantom');
+    });
+    it('says one confirmation per transaction, one after another, with FloFi Wallet only; never atomic, never one request for all', () => {
+      const words = 'FloFi Wallet confirms each Solana transaction separately, one after another. Steps already confirmed stay done.';
+      const flofi = shown();
+      expect([flofi.includes(words), flofi.includes('One FloFi Wallet confirmation per transaction')]).toEqual([true, true]);
+      expect(flofi).not.toMatch(/One Solana signing request for every transaction|atomic/);
+      signer.session = { account: { address: SOL_OWNER }, wallet: { name: 'Phantom' } };
+      expect(shown()).toContain('One Solana signing request for every transaction');
+      expect(shown()).not.toContain('FloFi Wallet confirms');
+    });
   });
 });

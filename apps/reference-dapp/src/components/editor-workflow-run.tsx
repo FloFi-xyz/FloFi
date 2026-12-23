@@ -29,15 +29,15 @@ import { authorizeEditorWorkflow, editorWorkflowExecutionAvailability, reviewEdi
 import { authorizeUserFundedGroup, cancelWorkflowRunHandoff, consentUserFundedGroupUpgrade, declineUserFundedGroupCircle, permitUserFundedGroup, prepareUserFundedGroup, reportUserFundedBatch, reportUserFundedRefusal,
   reportUserFundedRejection, resumeWorkflowRunHandoff, upgradeUserFundedGroup, workflowRunStatusHandoff } from '../app/approve-action';
 import { CIRCLE_FEE_CAP_ROSE_CONFIRM, CIRCLE_FEE_CONFIRM, CIRCLE_NOTHING_SENT, CIRCLE_ON_APPROVAL, CIRCLE_PAYMENT_CONSENT, CIRCLE_REFUSAL, EDITOR_MECHANISM_CHANGED,
-  EDITOR_MECHANISM_CHANGED_NOT_STARTED, feeAmountText, FLOFI_PAYMENT_HOW, KORA_RECOVERY_INCOMPLETE, KORA_RECOVERY_INCOMPLETE_TEXT,
+  EDITOR_MECHANISM_CHANGED_NOT_STARTED, feeAmountText, FIRST_USE_CONSENT, FIRST_USE_HOW, FIRST_USE_SIGNATURES, FLOFI_PAYMENT_HOW, OWN_BATCH_FEE_TODAY, KORA_RECOVERY_INCOMPLETE, KORA_RECOVERY_INCOMPLETE_TEXT,
   nativeLaterMessage } from '../domain/token-fee';
 import { circleFactsOf } from '../user-funded/circle-facts';
-import { circleConsentOffer, type CircleConsentOffer } from './flofi-wallet-circle-flow';
+import { circleChain, circleConsentOffer, type CircleConsentOffer } from './flofi-wallet-circle-flow';
 import { CircleConsentCard } from './circle-consent-card';
 import type { EditorExecutionReview, ReviewAmount } from '../editor/workflow-execution';
 import type { ClaimedProposal } from '../platform/approvals';
 import type { RunView } from '../workflow-runs/service';
-import { circleSignatureView, SOLANA_BATCH_FALLBACK, SOLANA_BATCH_REFUSAL, walletRequestView, withoutChainId } from '../domain/approved-ux';
+import { circleSignatureView, OWN_BATCH_ENDED, OWN_BATCH_REFUSAL, SOLANA_BATCH_FALLBACK, SOLANA_BATCH_REFUSAL, walletRequestView, withoutChainId } from '../domain/approved-ux';
 import { reviewBlockView, reviewStepItems, type ReviewBlockText, type ReviewStepItem } from '../domain/review-block';
 import { BlockerPanel, ExpiredReviewAlert, MaximumFeeRow, RefreshBadge } from './review-summary-panel';
 import { ReviewWalletAsks } from './review-wallet-asks';
@@ -48,11 +48,13 @@ import { TechnicalBody, TechnicalGroup } from './technical-body';
 import { WALLET_BATCH_OUTCOME_UNKNOWN, canEndWorkflow, haltedAs, refusedInWallet, refusedPaymentEndsAt, walletBatchRefusalCode } from '../workflow-runs/state-machine';
 import { useLocale } from '../i18n/locale';
 import { revalidatePortfolio } from '../appv2/portfolio-store';
-import { batchHandout, batchSponsorshipOf, evmWalletKind, isCirclePaid, keepBatchHandout, sendWalletBatch, signCirclePaidGroup, signSolanaGroup, signUserOperation,
+import { batchHandout, batchSponsorshipOf, evmWalletKind, isCirclePaid, keepBatchHandout, sendOwnBatch, sendWalletBatch, signCirclePaidGroup, signSolanaGroup, signUserOperation,
   walletBatchHashes, walletProfile } from './user-funded-browser';
 import { useWalletProof } from './wallet-proof';
 import { floFiSignerIssue } from '../accounts/privy-context';
 import { floFiWalletMessage } from '../wallet/flofi-signing';
+import { ownBatchOf } from '../user-funded/own-batch';
+import { firstUseFactsOf, isFirstUse, stagedFactsOf } from '../user-funded/first-use-facts';
 import { OBSERVATION_TIMEOUT_MS } from '../domain/observation-schedule';
 import { EXECUTION_PHASE_LABEL } from '../domain/execution-phase';
 import { awaitedDelivery, networkLabel, runProgress, runStepPhase } from '../workflow-runs/run-step-phase';
@@ -125,6 +127,8 @@ const TRANSIENT_REVIEW_FAILURE: ReadonlySet<string> = new Set(['EDITOR_REVIEW_RA
  */
 const STEP_BY_STEP_REFUSALS: ReadonlySet<string> = new Set(['USER_FUNDED_SIMULATION_UNAVAILABLE', 'SIMULATION_SWAP_OUTPUT_SHORT', 'USER_FUNDED_DEADLINE_UNAVAILABLE',
   'TOKEN_METADATA_MISMATCH', 'CONTRACT_CODE_MISSING',
+  // MASTER-002 (P01): a step that pays the owner's own address never runs inside FloFi Wallet's own batch; its own flow sends it.
+  'WALLET_BATCH_CALLS_ACCOUNT',
   // ADR-0010 §5 (review Z1): a short-ETH Robinhood Chain batch of swaps: each swap can pay its own fee in tokens through 0x Gasless, step by step.
   'USER_FUNDED_GASLESS_REQUIRES_STEP_MODE']);
 /** Whether a whole-workflow Review sends the owner to the step-by-step path: it planned one, or refused the batch for good. */
@@ -538,6 +542,16 @@ export function useEditorWorkflowRun(input: { readonly conversationId?: string |
       }
     }
     setPhase('wallet');
+    if (ownBatchOf(p)) {
+      // MASTER-002 (P01): FloFi Wallet's own batch. Its run records the transaction before FloFi sends it, so the run is what is read next, always: a
+      // batch still waiting there was never sent, and the owner may authorize it again.
+      const runId = runRef.current?.workflowRunId, sent = await sendOwnBatch(p, runId ? { runId } : undefined);
+      const status = await workflowRunStatusHandoff(id);
+      if (!status.ok) throw new Error(sent === 'SENT' ? status.code : 'FLOFI_WALLET_SUBMISSION_UNKNOWN');
+      adopt(status.value); setPhase('running');
+      if (sent === 'CHECK' && status.value.view.workflowRun?.run.groups?.[index]?.state === 'PREPARED') throw new Error('FLOFI_WALLET_BATCH_UNANSWERED');
+      return;
+    }
     if (p.kind === 'EVM_WALLET_BATCH') {
       const request = p.request as eip5792.SendCallsRequest;
       const payment = paymentRun.current === id;
@@ -604,15 +618,16 @@ export function useEditorWorkflowRun(input: { readonly conversationId?: string |
       await recordBatch(id, index, batchId);
       return;
     }
-    if (isCirclePaid(p)) {
+    if (isCirclePaid(p) || firstUseFactsOf(p)) {
       // ADR-0010: the fee is paid from the owner's USDC through Circle — the permit, then the operation (each re-derived and checked by the page
       // before the wallet is asked); FloFi relays the operation once it is authorized. Review UX4: the page says which of the two signatures the
       // wallet shows (the permit and its cap, then the operation), advancing when FloFi's permit step answers with the operation to sign.
       // P05: a FloFi Wallet address upgraded inside the operation signs that upgrade first (three signatures), after the consent above.
-      const facts = circleFactsOf(p)!, of = facts.upgrade ? 3 as const : 2 as const, runId = runRef.current?.workflowRunId;
-      const show = (stage: typeof facts.stage) => setSigning({ stage: stage === 'AUTHORIZATION' ? 1 : stage === 'PERMIT' ? of === 3 ? 2 : 1 : of, cap: facts.permitCap, ...of === 3 ? { of } : {} });
+      // MASTER-002 (P02): an address's first operation paid in its own ETH: the same sequence without a permit (the upgrade, then the operation).
+      const facts = stagedFactsOf(p)!, first = isFirstUse(facts), of = facts.upgrade && !first ? 3 as const : 2 as const, runId = runRef.current?.workflowRunId;
+      const show = (stage: typeof facts.stage) => setSigning(isFirstUse(facts) ? { stage: stage === 'AUTHORIZATION' ? 1 : 2, cap: '0', eth: true } : { stage: stage === 'AUTHORIZATION' ? 1 : stage === 'PERMIT' ? of === 3 ? 2 : 1 : of, cap: facts.permitCap, ...of === 3 ? { of } : {} });
       const advance = <T extends { ok: true; value: { prepared: unknown } } | { ok: false; code: string }>(answered: T): T => {
-        const stage = answered.ok ? circleFactsOf(answered.value.prepared as Readonly<Record<string, unknown>> | null)?.stage : undefined;
+        const stage = answered.ok ? stagedFactsOf(answered.value.prepared as Readonly<Record<string, unknown>> | null)?.stage : undefined;
         if (stage) show(stage);
         return answered;
       };
@@ -711,8 +726,9 @@ export function useEditorWorkflowRun(input: { readonly conversationId?: string |
     if (namespace === 'solana') throw new Error('EDITOR_EXECUTION_PLAN_UNVERIFIED');
     // Only a wallet batch has planned values to compare with what the owner accepted; any other kind is never handed to the wallet from here —
     // except ADR-0010's Circle-paid operation, which carries the same batch's planned calls (compared below exactly as a batch's).
-    const circle = circleFactsOf(prepared.prepared as Readonly<Record<string, unknown>> | null);
-    if (kind !== 'EVM_WALLET_BATCH' && !(kind === 'EVM_USER_OPERATION' && circle)) throw new Error('EDITOR_EXECUTION_PLAN_UNVERIFIED');
+    // MASTER-002 (P02): so does an address's first operation paid in ETH; its maximum is shown on the consent card before every signature.
+    const circle = circleFactsOf(prepared.prepared as Readonly<Record<string, unknown>> | null), first = firstUseFactsOf(prepared.prepared as Readonly<Record<string, unknown>> | null);
+    if (kind !== 'EVM_WALLET_BATCH' && !(kind === 'EVM_USER_OPERATION' && (circle || first))) throw new Error('EDITOR_EXECUTION_PLAN_UNVERIFIED');
     // ADR-0010 §2: the reviewed group is asked only with the fee mechanism the owner reviewed — a fee that changed hands (the owner's ETH now
     // covers it, or no longer does) is never applied silently: GAS_MECHANISM_CHANGED_REVIEW_REQUIRED (the panel offers to end this run and review
     // again). Review UX1: a higher USDC cap than the accepted one is NOT a mechanism change — it is shown and confirmed below.
@@ -984,9 +1000,9 @@ const HOW: Readonly<Record<string, string>> = { EVM_WALLET_BATCH: 'One wallet co
 const CIRCLE_HOW = 'Two signatures: a USDC permit for the fee, then the operation';
 const CIRCLE_UPGRADE_HOW = 'Three signatures: the smart-account upgrade, a USDC permit for the fee, then the operation';
 /** How one group is authorized, in words. P05: an operation signed only when due is a FloFi Wallet Batch Payment's. */
-const howOf = (g: { readonly strategy: string; readonly signing: string; readonly gasPayment?: object | null | undefined }, solanaBatch: boolean): string => g.gasPayment
+const howOf = (g: { readonly strategy: string; readonly signing: string; readonly chain?: string; readonly gasPayment?: object | null | undefined; readonly firstUse?: unknown }, solanaBatch: boolean): string => g.firstUse ? FIRST_USE_SIGNATURES : g.gasPayment
   ? 'signatures' in g.gasPayment && g.gasPayment.signatures === 3 ? CIRCLE_UPGRADE_HOW : CIRCLE_HOW : solanaBatch ? HOW.SOLANA_BATCH!
-  : g.strategy === 'EVM_USER_OPERATION' && g.signing === 'WHEN_DUE' ? FLOFI_PAYMENT_HOW : HOW[g.strategy] ?? g.strategy;
+  : g.strategy === 'EVM_USER_OPERATION' && g.signing === 'WHEN_DUE' ? g.chain && !circleChain(g.chain) ? FIRST_USE_HOW : FLOFI_PAYMENT_HOW : HOW[g.strategy] ?? g.strategy;
 /**
  * Review UX2: who receives a network fee the owner pays in a token, by the group's network — the /approve rule: Pimlico's Kora fee payer on
  * Solana (in the group's own fee token), Circle's paymaster on an EVM network (always USDC).
@@ -996,6 +1012,8 @@ const tokenFeeKey = (chain: string) => chain.startsWith('solana:') ? 'Network fe
 export const EXECUTION_REASON: Readonly<Record<string, string>> = {
   WALLET_ATOMIC_BATCH_UNSUPPORTED: 'Your wallet does not offer atomic batching on this network, so each step is confirmed in your wallet.',
   WALLET_ATOMIC_BATCH_UNKNOWN: 'Your wallet did not report atomic batching on this network, so each step is confirmed in your wallet.',
+  // MASTER-002 (P01): the address could batch, and its steps keep their own flows here because those collect FloFi's fee.
+  FLOFI_WALLET_CONFIRMS_EACH_STEP: 'FloFi Wallet confirms each step of this workflow separately.',
   USER_FUNDED_NOT_FEWER_INTERACTIONS: 'Grouping would not ask your wallet fewer times for this workflow, so each step is confirmed on its own.',
   USER_FUNDED_CHAIN_DISABLED: 'Grouped authorization is not enabled for this network on this FloFi deployment.',
   WORKFLOW_BINDING_RESOLVED_WHEN_DUE: 'A step spends what an earlier step delivers on another network; it is authorized when that delivery lands.',
@@ -1152,6 +1170,7 @@ export const EXECUTION_REFUSAL: Readonly<Record<string, string>> = {
   EDITOR_MECHANISM_CHANGED_NOT_STARTED,
   ...SOLANA_BATCH_REFUSAL,
   ...SOLANA_BATCH_RUN_REFUSAL,
+  ...OWN_BATCH_REFUSAL,
 };
 /** The words the Review panel uses for a refusal or an action's error (BUILD-FLOFI-UX-EDITOR-FINOPS-001: also said by the Simulate panel). */
 export const workflowRunErrorText = (error: string) => EXECUTION_REFUSAL[error] ?? floFiWalletMessage(error)
@@ -1218,7 +1237,7 @@ const stepText = (run: RunView, step: RunView['steps'][number]) => {
 };
 
 /** A Circle-paid request being signed: which signature the wallet shows now, and of how many (absent: two). */
-export type CircleSigning = { readonly stage: 1 | 2 | 3; readonly cap: string; readonly of?: 3 };
+export type CircleSigning = { readonly stage: 1 | 2 | 3; readonly cap: string; readonly of?: 3; /** MASTER-002 (P02): a first use paid in ETH (two signatures, no permit). */ readonly eth?: true };
 /** A Review line: its translated words, with every amount, asset and network in the numeric face. */
 /** UX-01/UX-03: the step names a summary card uses (a transfer reads "Send", as on its Canvas card). */
 const STEP_TITLE: Readonly<Record<string, string>> = { ...ACTION, transfer: 'Send' };
@@ -1334,7 +1353,8 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
   // The due group's request can no longer be prepared: no "Authorize" (it would only be refused); the panel says why instead.
   const windowClosed = dueGroup !== null && !due;
   // The prepared wallet request(s) of the run view, dated by the LATEST validity: while any of them is still valid it is never called expired.
-  const preparedUntil = run?.groups.filter(g => g.state === 'PREPARED' && g.strategy === 'EVM_WALLET_BATCH' && g.validUntil && Number.isFinite(Date.parse(g.validUntil)))
+  // FloFi Wallet's own batch is in no wallet (MASTER-002, P01: only FloFi sends it), so it holds nothing back.
+  const preparedUntil = run?.groups.filter(g => g.state === 'PREPARED' && g.strategy === 'EVM_WALLET_BATCH' && !g.flofiSends && g.validUntil && Number.isFinite(Date.parse(g.validUntil)))
     .map(g => g.validUntil!).sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
   // A prepared wallet request still valid (the wallet may hold it): the run cannot be ended yet.
   const heldUntil = preparedUntil && Date.parse(preparedUntil) > now ? preparedUntil : null;
@@ -1396,6 +1416,8 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
   const groupWords = (g: RunView['groups'][number]) => g.delivery?.state === 'AWAITING_DESTINATION' && (g.state === 'SUBMITTED' || g.state === 'UNCERTAIN') && awaited
     ? `${tr(EXECUTION_PHASE_LABEL.CONFIRMED_AT_SOURCE, tr(awaited.source))} · ${tr(EXECUTION_PHASE_LABEL.AWAITING_DESTINATION, tr(awaited.destination))}`
     : g.state === 'FAILED' && g.code === 'BRIDGE_REFUNDED' ? tr('Refunded') : tr(refusedInWallet(g) ? 'Refused in your wallet' : stateText(GROUP_STATE, g));
+  // MASTER-002 (P01): a FloFi Wallet batch the chain proved never ran says so.
+  const neverRan = run?.groups.map(g => OWN_BATCH_ENDED[g.code ?? '']).find(Boolean) ?? null;
   const bridgeTo = review?.steps.find(step => step.action === 'bridge')?.destination ?? null;
   // Board 06: before any run exists (nothing authorized yet), the Review reads as what the owner is authorizing, in plain words; everything else it
   // said before stays in its records (V2 UX cleanup 001: no Technical details). A run, or one that cannot be loaded, keeps its own view.
@@ -1423,13 +1445,18 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
         sol(g.solanaBatch.maximumAccountCreationLamports))
       : tr('about {0} in network fees; your wallet pays it in SOL', sol(g.solanaBatch.estimatedFeeLamports))
     : g.fee?.sponsorship === 'REQUIRED' ? tr('Sponsored network fee: FloFi offers to pay it (your wallet must support sponsored fees on this network)')
+    // MASTER-002: a fee FloFi fixed (a first use, FloFi Wallet's own batch): the wallet sets none of it.
+    : (g.firstUse || g.ownFee === 'MAXIMUM') && g.fee ? tr(FIRST_USE_CONSENT.FEE, eth(g.fee.maxWei))
+    : g.ownFee && g.fee ? tr(OWN_BATCH_FEE_TODAY, eth(g.fee.estimatedWei), eth(g.fee.maxWei))
     : g.fee ? tr('about {0} in network fees (up to {1} at today\'s prices; your wallet sets the final fee)', eth(g.fee.estimatedWei), eth(g.fee.maxWei))
+    : run?.groups[g.index]?.maxFee?.unit === 'wei' && !run.groups[g.index]!.maxFee!.estimated ? tr('At most {0} in network fees', eth(run.groups[g.index]!.maxFee!.amount))
     : run?.groups[g.index]?.maxFee?.unit === 'wei' ? tr('up to {0} in network fees at today\'s prices; your wallet sets the final fee', eth(run.groups[g.index]!.maxFee!.amount))
     : run?.groups[g.index]?.maxFee?.unit === 'lamports' && !run.groups[g.index]!.maxFee!.token
       ? tr('up to {0} in network fees and account deposits; your wallet pays it in SOL', feeAmountText(run.groups[g.index]!.maxFee!.amount, 'lamports'))
     : run?.groups[g.index]?.maxFee?.token ? tr(tokenFeeKey(run.groups[g.index]!.chain), groupFee(run.groups[g.index]!.maxFee!), run.groups[g.index]!.maxFee!.token!.symbol) : null;
   const circleWords = (g: EditorExecutionReview['groups'][number]) => circleDetails(g.gasPayment ?? run?.groups[g.index]?.gasPayment ?? null).replace(/^ · /, '');
-  const expiredQuote = (g: EditorExecutionReview['groups'][number]) => run?.groups[g.index]?.state === 'PREPARED' && run.groups[g.index]!.validUntil && Date.parse(run.groups[g.index]!.validUntil!) <= now
+  // Not FloFi Wallet's own batch (MASTER-002, P01): no wallet holds a request of it to reject.
+  const expiredQuote = (g: EditorExecutionReview['groups'][number]) => run?.groups[g.index]?.state === 'PREPARED' && !run.groups[g.index]!.flofiSends && run.groups[g.index]!.validUntil && Date.parse(run.groups[g.index]!.validUntil!) <= now
     ? tr(freshRequest ? 'its quote expired at {0}: reject the request in your wallet; FloFi prepares a fresh one'
       : phase === 'wallet' ? 'its quote expired at {0}: reject the request in your wallet; FloFi does not prepare another one for this workflow'
       : 'its quote expired at {0}: FloFi does not ask your wallet for it again; check your wallet\'s activity, then you can end the workflow',
@@ -1494,6 +1521,9 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
             : review.groups[0]?.fee?.sponsorship === 'OFFERED'
             ? 'All {0} steps run as ONE wallet confirmation on {1}: one atomic transaction from your own wallet; FloFi offers to pay its network fee, and your wallet pays it only if it does not support sponsored fees.'
             : 'All {0} steps run as ONE wallet confirmation on {1}: one atomic transaction from your own wallet, which pays the network fee.'
+          : review.groups.some(g => g.firstUse) ? review.groups.length === 1
+            ? 'All {0} steps run as ONE operation on {1} from your own address: two signatures in FloFi Wallet (the smart-account upgrade, then the operation), then FloFi relays it. Its network fee is paid from your ETH.'
+            : 'All {0} steps run in {2} wallet requests; a later group is asked when it becomes due.'
           : review.mode === 'GROUPED' ? 'All {0} steps run in {2} wallet confirmations, one per group; a later group is asked when it becomes due.'
           : 'This workflow needs a confirmation in your wallet for each step on its own.', String(review.stepCount), review.groups[0]?.network ?? '', String(review.counts.walletPrompts))}
           {bridgeTo && review.mode !== 'STEP_BY_STEP' ? <> {tr('Then FloFi waits for the bridge delivery on {0} and completes the workflow once it has verified it; you can leave this page meanwhile.', tr(bridgeTo))}</> : null}</p>}
@@ -1569,7 +1599,9 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
     || (review?.validUntil && expired ? tr(EXECUTION_REFUSAL.REVIEW_EXPIRED!) : null);
   const feeBlocked = Boolean(review?.refusal?.evidence && !run && !state.started && !state.unloaded);
   // Review round 2: the "your wallet sets the final fee" qualifier only where the wallet may pay a priced fee (never a REQUIRED-sponsored one).
-  const priced = Boolean(review?.groups.some(g => g.fee && g.fee.sponsorship !== 'REQUIRED'));
+  // Nor for a fee FloFi fixed (MASTER-002): a maximum needs no qualifier, and one with an L1 data fee is said at today's prices.
+  const priced = Boolean(review?.groups.some(g => g.fee && g.fee.sponsorship !== 'REQUIRED' && !g.firstUse && g.ownFee !== 'MAXIMUM'));
+  const walletSetsFee = Boolean(review?.groups.some(g => g.fee && g.fee.sponsorship !== 'REQUIRED' && !g.firstUse && !g.ownFee));
   // Review round 2 (ADR-0009): the visible note says who pays each network fee. FloFi offers to pay a sponsored request's fee (REQUIRED: the
   // wallet must support sponsored fees, or nothing is sent; OFFERED: the wallet pays it only when it cannot take the sponsorship); the wallet
   // pays every other fee. Without any sponsorship it is the existing sentence.
@@ -1612,6 +1644,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
     if (g.gasPaid) return paidWords(g.gasPaid, g.chain);
     if (reviewed) return feeWords(reviewed);
     return g.maxFee?.token ? tr(tokenFeeKey(g.chain), groupFee(g.maxFee), g.maxFee.token.symbol)
+      : g.maxFee?.unit === 'wei' && !g.maxFee.estimated ? tr('At most {0} in network fees', eth(g.maxFee.amount))
       : g.maxFee?.unit === 'wei' ? tr('up to {0} in network fees at today\'s prices; your wallet sets the final fee', eth(g.maxFee.amount))
       : g.maxFee?.unit === 'lamports' ? tr('up to {0} in network fees and account deposits; your wallet pays it in SOL', feeAmountText(g.maxFee.amount, 'lamports')) : null;
   };
@@ -1683,7 +1716,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
       <dl className="review-panel-rows review-block-rows review-decision-rows">
         {review.groups.flatMap(principalRows)}
         {block.minimum && <div><dt>{tr('Minimum you receive')}</dt><dd title={block.minimum.full ?? undefined}><span>{rich(tr, block.minimum)}</span></dd></div>}
-        {block.fee && <MaximumFeeRow value={feeValue(block)} walletPays={walletPays} priced={priced} valueTitle={block.fee.full ?? undefined}/>}
+        {block.fee && <MaximumFeeRow value={feeValue(block)} walletPays={walletPays} priced={priced} walletSets={walletSetsFee} valueTitle={block.fee.full ?? undefined}/>}
         {/* V2 UX cleanup 001: the FloFi fee each batch carries and the Aave health factor after it, when they apply. */}
         {review.groups.map(g => platformFeeRow(g, undefined))}{healthRows}
       </dl>
@@ -1722,7 +1755,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
         <dl className="review-panel-rows review-block-rows review-decision-rows">
           {review!.groups.flatMap(principalRows)}
           {block.minimum && <div><dt>{tr('Minimum you receive')}</dt><dd title={block.minimum.full ?? undefined}><span>{rich(tr, block.minimum)}</span></dd></div>}
-          {block.fee && <MaximumFeeRow value={feeValue(block)} walletPays={walletPays} priced={priced} valueTitle={block.fee.full ?? undefined}/>}
+          {block.fee && <MaximumFeeRow value={feeValue(block)} walletPays={walletPays} priced={priced} walletSets={walletSetsFee} valueTitle={block.fee.full ?? undefined}/>}
           {/* V2 UX cleanup 001: the FloFi fee each batch carries and the Aave health factor after it, when they apply. */}
           {review!.groups.map(g => platformFeeRow(g, undefined))}{healthRows}
         </dl>
@@ -1743,7 +1776,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
     {state.consent && <CircleConsentCard offer={state.consent.offer} network={withoutChainId(networkLabel(`eip155:${state.consent.offer.chainId}`))} onAnswer={state.consent.answer}/>}
     {state.declined && !state.consent && <p role="status">{tr(CIRCLE_PAYMENT_CONSENT.DONE)}</p>}
     {phase === 'wallet' && state.signing && (() => {
-      const view = circleSignatureView(state.signing.stage, usdcFee(state.signing.cap), state.signing.of);
+      const view = circleSignatureView(state.signing.stage, usdcFee(state.signing.cap), state.signing.of, state.signing.eth);
       return <div className="execution-wallet-request" data-phase={phase} data-circle-signature={state.signing.stage}>
         <p className="eyebrow">{tr(view.eyebrow.text, ...view.eyebrow.parameters)}</p>
         <h4>{tr('Confirm in your wallet')}</h4>
@@ -1817,6 +1850,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
     {run?.state === 'ATTENTION' && (run.groups.some(g => g.code === KORA_RECOVERY_INCOMPLETE)
       ? <p role="status" data-attention={KORA_RECOVERY_INCOMPLETE}>{tr(KORA_RECOVERY_INCOMPLETE_TEXT)}</p>
       : <p role="status">{tr('A submitted step has no final outcome yet. FloFi keeps observing it and never resubmits it.')}</p>)}
+    {neverRan && <p role="status">{tr(neverRan)}</p>}
     {halted && <p role="status">{halted === 'NOTHING_SENT'
       ? <>{tr('Stopped before anything was sent: your funds stay in your wallet.')}{resumable && endable ? <> {tr('You can run each step through its own flow from here, or end the workflow.')}</> : null}</>
       // A batch that may have executed unseen: neither "before any step completed" nor that the reconciled steps' funds still rest in the wallet
@@ -1828,7 +1862,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
     {/* "Never recorded", not "never reached FloFi": an answer may have arrived after the stop and been refused (WALLET_BATCH_ANSWERED_AFTER_STOP, logged). */}
     {unanswered && <p role="status">{tr('A batch was handed to your wallet and FloFi never recorded an answer for it: it may have executed before it expired. Check your wallet\'s activity.')}</p>}
     {windowClosed && error !== 'WORKFLOW_RUN_EXPIRED' && <p className="muted" role="note">{tr(RUN_WINDOW_CLOSED)}</p>}
-    {phase === 'wallet' && <p role="status">{state.signing ? tr(circleSignatureView(state.signing.stage, '', state.signing.of).status)
+    {phase === 'wallet' && <p role="status">{state.signing ? tr(circleSignatureView(state.signing.stage, '', state.signing.of, state.signing.eth).status)
       : tr('Confirm the request in your wallet. It shows every call of the batch and the network fee.')}</p>}
     {phase === 'confirming' && <p role="status">{tr('Waiting for your wallet to report the batch…')}</p>}
     {phase === 'proving' && <p role="status">{tr('Sign the FloFi sign-in message in your wallet (once per session). It authorizes no transaction.')}</p>}

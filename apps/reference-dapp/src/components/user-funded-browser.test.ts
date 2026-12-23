@@ -193,6 +193,16 @@ describe('sendWalletBatch', () => {
       await expect(sendWalletBatch(request, onSending, offer)).resolves.toBe(BATCH);
       expect(sentWith()).toEqual([{ paymasterService: { url: offer.url, context: offer.context, optional: true } }, null]);
     });
+    it('a wallet that takes its time to answer is waited for: never read as one without sponsorship, which would leave the owner to pay without a word', async () => {
+      vi.useFakeTimers();
+      try {
+        wallet.answers.wallet_getCapabilities = () => new Promise(resolve => { setTimeout(() => resolve({ '0x2105': { paymasterService: { supported: true } } }), 30_000); });
+        const result = sendWalletBatch(request, onSending, offer);
+        await vi.advanceTimersByTimeAsync(29_000); expect(sent()).toBe(0);
+        await vi.advanceTimersByTimeAsync(1_000);
+        await expect(result).resolves.toBe(BATCH); expect(sentWith()).toEqual([{ paymasterService: { url: offer.url, context: offer.context, optional: true } }]);
+      } finally { vi.useRealTimers(); }
+    });
     it('a REQUIRED offer (the owner cannot pay the fee) is never sent unsponsored: an unsupporting wallet is not asked; a refusal is not retried', async () => {
       wallet.answers.wallet_getCapabilities = () => ({ '0x2105': { atomic: { status: 'supported' } } });
       await expect(sendWalletBatch(request, onSending, { ...offer, required: true })).rejects.toThrow('GAS_SPONSORSHIP_WALLET_UNSUPPORTED');

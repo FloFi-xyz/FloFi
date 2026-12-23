@@ -292,13 +292,14 @@ export function InfoHint({ text }: { text: string }) {
  * producer), and under it who pays it when that is the owner's wallet, with the pricing caveat as contextual help. Never a USD figure without a
  * verified price (none reaches this panel).
  */
-export function MaximumFeeRow({ value, walletPays, priced, valueTitle }: { value: ReactNode; walletPays: boolean; priced: boolean; valueTitle?: string | undefined }) {
+export function MaximumFeeRow({ value, walletPays, priced, walletSets = true, valueTitle }: { value: ReactNode; walletPays: boolean; priced: boolean;
+  /** False when FloFi fixed the fee (MASTER-002): the hint that the wallet sets it is then left out. */ walletSets?: boolean; valueTitle?: string | undefined }) {
   const { t } = useLocale();
   return <div className="review-fee-row"><dt>{t('Max network fee')}</dt>
     <dd><span className="review-fee-value" title={valueTitle}>{value}</span>{(walletPays || priced) && <small className="review-block-qualifier review-fee-note">
       {/* The pricing caveat stays visible ("at today's prices"); the hint says the wallet sets the final fee (flofi-security review). */}
       <span>{walletPays && priced ? t('Paid by your wallet · at today\'s prices') : walletPays ? t('Paid by your wallet') : t('At today\'s prices')}</span>
-      {priced && <InfoHint text="At today's prices; your wallet sets the final fee."/>}</small>}</dd></div>;
+      {priced && walletSets && <InfoHint text="At today's prices; your wallet sets the final fee."/>}</small>}</dd></div>;
 }
 /** C2: a value that only a refreshed Review can state (never a stale figure); `hint` says why, on hover and to assistive technology. */
 export function RefreshBadge({ text, hint = null }: { text: string; hint?: string | null }) {

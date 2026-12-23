@@ -15,6 +15,16 @@ describe('lendingEip1559Transaction', () => {
     expect(lendingEip1559Transaction({ ...legacy, chainId: '42161', nonce: '0x7', gas: '0x33450', gasPrice: '0x16e360' })).toMatchObject({ chainId: '0xa4b1', nonce: '0x7', gas: '0x33450',
       maxFeePerGas: '0x16e360', maxPriorityFeePerGas: '0x0' });
   });
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P05)
+  it('pays the reviewed tip under the same cap when the Review bound one, and still none on Arbitrum One', () => {
+    expect(lendingEip1559Transaction({ ...legacy, priorityFee: '1000' })).toEqual({ ...lendingEip1559Transaction(legacy), maxPriorityFeePerGas: '0x3e8' });
+    expect(lendingEip1559Transaction({ ...legacy, priorityFee: '1000' })).not.toHaveProperty('priorityFee');
+    expect(lendingEip1559Transaction({ ...legacy, priorityFee: legacy.gasPrice })).toEqual(lendingEip1559Transaction(legacy));
+    expect(lendingEip1559Transaction({ ...legacy, chainId: '0xa4b1', priorityFee: '1000' })).toMatchObject({ maxPriorityFeePerGas: '0x0' });
+  });
+  it('refuses a tip above the cap or an unreadable one', () => {
+    for (const priorityFee of ['1500001', '', '-1', '1.5', 'abc']) expect(() => lendingEip1559Transaction({ ...legacy, priorityFee }), priorityFee).toThrow('SUPPLY_WALLET_QUANTITY_INVALID');
+  });
   it.each(['gas', 'gasPrice', 'nonce', 'chainId', 'value'] as const)('refuses an unreadable %s instead of guessing one', field => {
     for (const value of ['', '-1', '1.5', '0x', 'abc']) expect(() => lendingEip1559Transaction({ ...legacy, [field]: value }), value).toThrow('SUPPLY_WALLET_QUANTITY_INVALID');
   });

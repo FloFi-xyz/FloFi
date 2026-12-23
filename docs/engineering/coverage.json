@@ -3684,6 +3684,62 @@
     "reference-compiler.solana-message": {
       "path": "packages/reference-compiler/test/solana-message.test.ts",
       "stage": "unit"
+    },
+    "app.app.flofi-wallet-batch": {
+      "path": "apps/reference-dapp/src/app/flofi-wallet-batch.test.ts",
+      "stage": "unit"
+    },
+    "app.components.user-funded-browser-own-batch": {
+      "path": "apps/reference-dapp/src/components/user-funded-browser-own-batch.test.ts",
+      "stage": "unit"
+    },
+    "app.editor.workflow-execution-own-batch": {
+      "path": "apps/reference-dapp/src/editor/workflow-execution-own-batch.test.ts",
+      "stage": "unit"
+    },
+    "app.server.managed-signing-wallet-batch": {
+      "path": "apps/reference-dapp/src/server/managed-signing-wallet-batch.test.ts",
+      "stage": "unit"
+    },
+    "app.server.workflow-run-surface": {
+      "path": "apps/reference-dapp/src/server/workflow-run-surface.test.ts",
+      "stage": "unit"
+    },
+    "app.user-funded.own-batch": {
+      "path": "apps/reference-dapp/src/user-funded/own-batch.test.ts",
+      "stage": "unit"
+    },
+    "app.user-funded.solana-step": {
+      "path": "apps/reference-dapp/src/user-funded/solana-step.test.ts",
+      "stage": "unit"
+    },
+    "app.wallet.flofi-evm-provider-batch": {
+      "path": "apps/reference-dapp/src/wallet/flofi-evm-provider-batch.test.ts",
+      "stage": "unit"
+    },
+    "app.workflow-runs.flofi-wallet-batch-run.pg": {
+      "path": "apps/reference-dapp/src/workflow-runs/flofi-wallet-batch-run.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.workflow-runs.solana-step-run.pg": {
+      "path": "apps/reference-dapp/src/workflow-runs/solana-step-run.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.user-funded.first-use": {
+      "path": "apps/reference-dapp/src/user-funded/first-use.test.ts",
+      "stage": "unit"
+    },
+    "app.server.managed-signing-first-use": {
+      "path": "apps/reference-dapp/src/server/managed-signing-first-use.test.ts",
+      "stage": "unit"
+    },
+    "app.components.first-use-flow": {
+      "path": "apps/reference-dapp/src/components/first-use-flow.test.tsx",
+      "stage": "unit"
+    },
+    "app.workflow-runs.first-use-run.pg": {
+      "path": "apps/reference-dapp/src/workflow-runs/first-use-run.pg.test.ts",
+      "stage": "postgres"
     }
   },
   "requiredUnitSuites": [
@@ -4347,7 +4403,11 @@
         "app.components.approval-sign-in",
         "app.components.dashboard.bitcoin-wallet",
         "app.server.managed-signing-perps",
-        "app.state.flofi-wallet-solana-stores"
+        "app.state.flofi-wallet-solana-stores",
+        "app.app.flofi-wallet-batch",
+        "app.server.managed-signing-wallet-batch",
+        "app.wallet.flofi-evm-provider-batch",
+        "app.server.managed-signing-first-use"
       ],
       "gaps": [
         "Live Privy is unverified: the suites verify real ES256 access tokens with the official @privy-io/node SDK against a local key, and the browser suite uses the MOCKED loopback Privy stand-in (e2e/privy-emulator.ts). They certify FloFi's verification, linking, isolation and signing-gate rules, not Privy itself; docs/deploy/LIVE-VERIFICATION-PRIVY.md is the owner's live check.",
@@ -11190,7 +11250,13 @@
         "apps/reference-dapp/src/workflow-runs/owner-step-circle.ts",
         "apps/reference-dapp/src/user-funded/decline-proof.ts",
         "apps/reference-dapp/src/user-funded/wallet-batch-investigation.ts",
-        "apps/reference-dapp/src/user-funded/single-transfer.ts"
+        "apps/reference-dapp/src/user-funded/single-transfer.ts",
+        "apps/reference-dapp/src/user-funded/own-batch.ts",
+        "apps/reference-dapp/src/user-funded/own-batch-observe.ts",
+        "apps/reference-dapp/src/user-funded/flofi-batch.ts",
+        "apps/reference-dapp/src/user-funded/solana-step.ts",
+        "apps/reference-dapp/src/user-funded/first-use.ts",
+        "apps/reference-dapp/src/user-funded/first-use-facts.ts"
       ],
       "suites": [
         "app.user-funded.groups",
@@ -11233,7 +11299,16 @@
         "app.user-funded.single-transfer",
         "app.user-funded.flofi-batch-payment",
         "app.workflow-runs.native-transfer-run.pg",
-        "app.workflow-runs.flofi-batch-payment-run.pg"
+        "app.workflow-runs.flofi-batch-payment-run.pg",
+        "app.components.user-funded-browser-own-batch",
+        "app.editor.workflow-execution-own-batch",
+        "app.user-funded.own-batch",
+        "app.user-funded.solana-step",
+        "app.workflow-runs.flofi-wallet-batch-run.pg",
+        "app.workflow-runs.solana-step-run.pg",
+        "app.user-funded.first-use",
+        "app.components.first-use-flow",
+        "app.workflow-runs.first-use-run.pg"
       ],
       "gaps": [
         "MOCKED loopback chain doubles and fakes only: no owner-signed mainnet user-funded execution recorded. The browser suite (app.e2e.editor-wallet-batch) proves the Editor sends ONE EIP-5792 wallet_sendCalls batch to a scripted wallet double on the MOCKED Base chain; real wallet behaviour (MetaMask EIP-5792 atomic batches and 7702 upgrade prompts, Phantom/Solflare multi-input solana:signTransaction prompts) and real bundlers are not exercised in CI."
@@ -11291,7 +11366,8 @@
         "apps/reference-dapp/src/wallet/wallet-hint.ts",
         "apps/reference-dapp/src/wallet/wallet-registry.ts",
         "apps/reference-dapp/src/wallet/zeroex-gasless-signing.ts",
-        "apps/reference-dapp/src/wallet/uniswap-position-eip1193.ts"
+        "apps/reference-dapp/src/wallet/uniswap-position-eip1193.ts",
+        "apps/reference-dapp/src/domain/wallet-capabilities.ts"
       ],
       "suites": [
         "app.state.wallet-review-continuity",
@@ -11307,7 +11383,8 @@
         "app.wallet.solana-wallet-kora",
         "app.wallet.zeroex-gasless-signing",
         "app.server.managed-signing-circle",
-        "app.wallet.uniswap-position-eip1193"
+        "app.wallet.uniswap-position-eip1193",
+        "app.user-funded.own-batch"
       ],
       "gaps": [
         "Injected test wallets do not certify browser extension hardware/user ceremonies or real signatures; production delegated signing is unavailable.",
@@ -11688,7 +11765,8 @@
         "apps/reference-dapp/src/workflow-runs/execution-origins.ts",
         "apps/reference-dapp/src/workflow-runs/approval-page-origin.ts",
         "apps/reference-dapp/src/workflow-runs/action-page.ts",
-        "apps/reference-dapp/src/workflow-runs/bitcoin-origin-step.ts"
+        "apps/reference-dapp/src/workflow-runs/bitcoin-origin-step.ts",
+        "apps/reference-dapp/src/workflow-runs/own-batch-record.ts"
       ],
       "suites": [
         "action-registry.engineering-regression",
@@ -11717,7 +11795,11 @@
         "app.backend.execution-origins-cloud.pg",
         "app.workflow-runs.expiry-observation.pg",
         "app.workflow-runs.bitcoin-origin-runs",
-        "app.workflow-runs.bitcoin-origin-run.pg"
+        "app.workflow-runs.bitcoin-origin-run.pg",
+        "app.server.workflow-run-surface",
+        "app.workflow-runs.flofi-wallet-batch-run.pg",
+        "app.workflow-runs.solana-step-run.pg",
+        "app.workflow-runs.first-use-run.pg"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",

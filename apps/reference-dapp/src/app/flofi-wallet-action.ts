@@ -17,10 +17,12 @@ import { assertExecutionEnabled, cloakExecutionRefusal } from '../server/executi
  * - `floFiEvmBroadcast`: FloFi broadcasts an owner-signed transaction only after re-resolving the reviewed attempt it is bound to: the
  *   signed bytes are decoded here, their sender must be that attempt's owner and a Privy wallet of this account, every field must equal
  *   the attempt's, and each attempt is broadcast at most once. An unclear outcome is UNKNOWN, never a refusal.
+ * - `floFiEvmAtomic` / `floFiEvmBatchReceipt` (MASTER-002, P01): what FloFi Wallet answers EIP-5792 with, for the account's own addresses only.
  * None of these actions signs anything or holds a key: signatures happen in Privy's frame, after the person confirms there.
  */
 import { accountHost, currentAccountSession, type AccountHost } from '../accounts/account-host';
 import type { AccountSessionToken } from '../accounts/account-session';
+import { erc4337 } from '@defi-workflow-engine/reference-compiler';
 import { sealWalletHandoff } from '../accounts/wallet-session';
 import { managedWalletsAvailable, walletOrigin } from '../accounts/wallet-origin';
 import { canonicalAddress } from '../accounts/account-model';
@@ -31,7 +33,8 @@ import { expectedBroadcast, managedEvmNetwork, type ManagedEvmBroadcast, type Ma
 import type { PublicRun } from '../server/public-testnet-service';
 import { requestOrigin } from '../server/session-principal';
 import { isSigningFlow, parseSigningContext, type SigningContext, type SigningSummary } from '../wallet/flofi-signing';
-import { claimAttempt, managedEvmBroadcast, managedEvmFees, managedEvmPendingNonce, managedOwnerDeliveryRefusal, managedWallets, signingDeps, signingGate } from './flofi-wallet-signing';
+import { claimAttempt, groupTransport, managedEvmAccountCode, managedEvmBroadcast, managedEvmBroadcastRefusal, managedEvmFees, managedEvmPendingNonce, managedOwnerDeliveryRefusal, managedWallets,
+  recordManagedBatch, signingDeps, signingGate } from './flofi-wallet-signing';
 
 type Result<T> = { ok: true; value: T } | { ok: false; code: string };
 export type FloFiManagedWallet = { readonly ecosystem: 'evm' | 'solana'; readonly address: string; readonly label: string };
@@ -134,6 +137,37 @@ export async function floFiEvmFees(chainId: string): Promise<Result<ManagedEvmFe
 }
 
 /**
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P01): whether this account's own address can run several calls as one transaction on each of these chains, as FloFi
+ * Wallet answers `wallet_getCapabilities`: `supported` only for an address delegated now to a smart account FloFi reviewed and can encode for. A chain
+ * that cannot be read, or where workflow groups are off, is left out: unknown, never "no".
+ */
+export async function floFiEvmAtomic(address: string, chainIds: readonly string[]): Promise<Result<Readonly<Record<string, 'supported' | 'unsupported'>>>> {
+  try {
+    const owner = canonicalAddress('evm', address) ?? fail('FLOFI_WALLET_REQUEST_INVALID');
+    const networks = Array.isArray(chainIds) && chainIds.length <= 8 ? chainIds.flatMap(id => managedEvmNetwork(id) ?? []) : fail('FLOFI_WALLET_REQUEST_INVALID');
+    const { host, session } = await signedIn();
+    if (!(await accountManagedWallets(host, session)).some(wallet => wallet.ecosystem === 'evm' && wallet.address === owner)) fail('FLOFI_WALLET_ACCOUNT_MISMATCH');
+    const read = await Promise.all(networks!.map(async network => {
+      const code = await managedEvmAccountCode(network.chainId, owner!).catch(() => null);
+      return code === null ? [] : [[`0x${network.chainId.toString(16)}`, erc4337.ownerAccountKindOfCode(code) ? 'supported' as const : 'unsupported' as const] as const];
+    }));
+    return { ok: true, value: Object.fromEntries(read.flat()) };
+  } catch (cause) { return failure(cause, 'FLOFI_WALLET_NETWORK_READ_FAILED'); }
+}
+/** The receipt of a batch FloFi Wallet sent, for `wallet_getCallsStatus`: public chain facts, or null while the chain has none. */
+export type BatchReceipt = { readonly transactionHash: string; readonly status: string; readonly blockNumber: string; readonly blockHash: string; readonly gasUsed: string };
+export async function floFiEvmBatchReceipt(chainId: string, hash: string): Promise<Result<BatchReceipt | null>> {
+  try {
+    const network = managedEvmNetwork(chainId) ?? fail('FLOFI_WALLET_NETWORK_UNSUPPORTED');
+    if (typeof hash !== 'string' || !/^0x[0-9a-f]{64}$/.test(hash)) fail('FLOFI_WALLET_REQUEST_INVALID');
+    await signedIn();
+    const r = await (await groupTransport(network!.chainId) ?? fail('FLOFI_WALLET_NETWORK_UNSUPPORTED'))!.rpc('eth_getTransactionReceipt', [hash]) as Record<string, unknown> | null;
+    if (!r) return { ok: true, value: null };
+    return { ok: true, value: { transactionHash: hash, status: String(r.status), blockNumber: String(r.blockNumber), blockHash: String(r.blockHash), gasUsed: String(r.gasUsed) } };
+  } catch (cause) { return failure(cause, 'FLOFI_WALLET_NETWORK_READ_FAILED'); }
+}
+
+/**
  * BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P11): FloFi sent this swap for FloFi Wallet, so FloFi records its hash itself, as the page's own report does right
  * after (the run accepts the same hash twice). A page that loses this action's answer (a suspended tab, a dropped connection) knew no hash, and a swap on
  * Base or Robinhood Chain binds no nonce to find it by: it executed, and its run stayed unresolved. Every other flow is observed by its reviewed nonce.
@@ -168,7 +202,18 @@ export async function floFiEvmBroadcast(signing: unknown, raw: unknown): Promise
     if (!match.evm || match.owner !== decoded!.tx.from) fail('FLOFI_WALLET_SIGNER_MISMATCH');
     const refusal = await managedOwnerDeliveryRefusal(context!, match.owner, record);
     if (refusal) fail(refusal);
+    // MASTER-002 (P01): a closed network is found before the batch is recorded as sent, never after.
+    const closed = match.batch ? await managedEvmBroadcastRefusal(match.evm!.chainId) : null;
+    if (closed) fail(closed);
     if (!await claimAttempt(host.store, 'broadcast', match.attempt, match.expiresAtMs)) fail('FLOFI_WALLET_ALREADY_SIGNED');
+    // MASTER-002 (P01): FloFi is the only sender of FloFi Wallet's batch, so its run records the transaction BEFORE it is sent. Not recorded (prepared
+    // again, stopped, ended): nothing is sent. Recorded: whatever happens to this answer, the run follows that exact transaction to its end.
+    if (match.batch) {
+      if (!await recordManagedBatch(context!.runId, match.batch, decoded!.hash)) fail(Date.now() >= match.expiresAtMs ? 'FLOFI_WALLET_REVIEW_EXPIRED' : 'FLOFI_WALLET_BATCH_NOT_RECORDED');
+      const sent = await managedEvmBroadcast(match.evm!.chainId, (raw as string).toLowerCase(), expectedBroadcast(decoded!.tx, decoded!.hash))
+        .catch((): ManagedEvmBroadcast => ({ kind: 'UNKNOWN', code: 'FLOFI_WALLET_BROADCAST_UNCONFIRMED' }));
+      return { ok: true, value: sent };
+    }
     const value = await managedEvmBroadcast(match.evm!.chainId, (raw as string).toLowerCase(), expectedBroadcast(decoded!.tx, decoded!.hash));
     if (value.kind === 'HASH') await recordSwapHash(context!, record, value.hash);
     return { ok: true, value };

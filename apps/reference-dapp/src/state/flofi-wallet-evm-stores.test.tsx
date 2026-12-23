@@ -130,14 +130,15 @@ const universalCase: Case = { name: 'universal bridge from Base', flow: 'univers
       universalInvalidate: on(s.invalidate as never) };
     return { rpc: base.rpc as never, now, load: s.load, send: tx => base.wallet.send(tx as never).hash, steps: ['APPROVAL', 'DEPOSIT'] };
   } };
-const aaveCase = (flow: string, idPrefix: string, p: AaveLendingProfile): Case => ({ name: flow, flow, provider: SupplyProvider as never, use: useSupply as never,
+const aaveCase = (flow: string, idPrefix: string, p: AaveLendingProfile, tip?: string): Case => ({ name: flow, flow, provider: SupplyProvider as never, use: useSupply as never,
   refused: ['SUPPLY_WALLET_REQUEST_REFUSED', 'SUPPLY_WALLET_REQUEST_REFUSED'], async setup() {
     const model = createSupplyHarness(p) as { state: Record<string, unknown>; history: Map<number, unknown>; rpc: (method: string, params: readonly unknown[]) => Promise<unknown> };
     Object.assign(model.state, { owner: REPAY_OWNER, allowanceSlot: mockAllowanceSlot(REPAY_OWNER, p), balance: 1_000_000_000n });
     if (p.chain === 'eip155:42161') Object.assign(model.state, { scaled: 800_000_000n, scaledDebt: 40_000_000n, userConfig: 3n << 24n,
       reserveConfig: 7500n | (7800n << 16n) | (6n << 48n) | (1n << 56n) | (1n << 58n) | (225000000n << 80n) | (250000000n << 116n) });
     model.history.set(model.state.block as number, { ...model.state });
-    const s = createSupplyService({ rpc: async () => { throw new Error('SUPPLY_NETWORK_UNAVAILABLE'); }, rpcs: { [p.chain]: model.rpc as never }, journalDir: await temporary('flofi-bind-aave-'), provenance: 'MOCKED',
+    const s = createSupplyService({ rpc: async () => { throw new Error('SUPPLY_NETWORK_UNAVAILABLE'); }, rpcs: { [p.chain]: (tip === undefined ? model.rpc
+      : async (method: string, params: readonly unknown[]) => method === 'eth_maxPriorityFeePerGas' ? tip : model.rpc(method, params)) as never }, journalDir: await temporary('flofi-bind-aave-'), provenance: 'MOCKED',
       idPrefix: idPrefix as never, executionEnabled: true });
     f.owner = REPAY_OWNER as string; f.chain = p.chainHex;
     f.workflow = { schemaVersion: '1.0.0', workflowId: 'lending', revision: 1, resourceEdges: [], nodes: [createSupplyNode('supply', { chain: p.chain, asset: { chainId: p.chain, address: p.asset, decimals: p.decimals }, amount: '1000000',
@@ -239,6 +240,18 @@ describe('P05: the store names its reviewed run at its one FloFi Wallet request'
     // Aave's reviewed legacy request stays legacy for every other wallet.
     expect('gasPrice' in sends()[0]!.tx).toBe(c.flow.endsWith('-aave'));
     expect(run().attempts.map(attempt => attempt.step)).toEqual(env.steps.slice(0, 1));
+  }, 30_000);
+  // BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P05): the store hands FloFi Wallet the tip its Review bound; another wallet's request never carries it.
+  it('base-aave: FloFi Wallet is asked for the reviewed tip under the same cap; another wallet keeps the reviewed legacy request', async () => {
+    const c = aaveCase('base-aave', 'baave', AAVE_V3_BASE, '0x11170'), env = await start(c, true);
+    for (const step of env.steps) { await act(() => store.execute()); expect(store.error, step).toBeNull(); }
+    const { gasPrice } = (store.record as unknown as { review: { gasPrice: string } }).review;
+    expect(sends().map(entry => [BigInt(entry.tx.maxFeePerGas!), BigInt(entry.tx.maxPriorityFeePerGas!)])).toEqual(env.steps.map(() => [BigInt(gasPrice), 70_000n]));
+    host.unmount(); host = new HookHarness(); seen.length = 0;
+    await start(c, false); await act(() => store.execute());
+    expect(store.error).toBeNull();
+    expect(BigInt(sends()[0]!.tx.gasPrice!)).toBe(BigInt(gasPrice));
+    expect(sends()[0]!.tx).not.toHaveProperty('maxPriorityFeePerGas');
   }, 30_000);
   it.each(CASES)('$name: a FloFi Wallet refusal keeps its own code, never "declined"; nothing was sent and the attempt is closed', async c => {
     for (const [index, [code, message]] of ([[4100, 'FLOFI_WALLET_NO_MATCHING_REVIEW'], [4200, 'FLOFI_WALLET_FLOW_NOT_SUPPORTED']] as const).entries()) {

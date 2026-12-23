@@ -33,6 +33,7 @@ import { approvalSurface } from '../server/approval-surface';
 import { requestWebSurface } from '../server/chat-initiation';
 import { currentWalletPrincipals } from '../server/session-principal';
 import { userFundedRuntime } from '../user-funded/runtime';
+import { runFacts } from '../server/workflow-run-surface';
 import { startEditorWorkflowRun } from './editor-run-action';
 import { requirementOf } from '../delegation/steps';
 
@@ -115,7 +116,7 @@ export async function reviewEditorWorkflow(workflow: unknown, owner: string, pro
       return !gates.supportedByCode.execute ? gates.supportedByCode.reason ?? 'OWNER_EXECUTION_NOT_IMPLEMENTED'
         : !gates.enabledByDeployment.enabled ? gates.enabledByDeployment.reason ?? 'FLOW_NOT_ENABLED' : null;
     };
-    return await reviewEditorExecution({ workflow, owner, profile: walletProfileOf(profile), facts: runtime.facts, deps: runtime.deps, now: new Date(), stepRefusal,
+    return await reviewEditorExecution({ workflow, owner, profile: walletProfileOf(profile), facts: runFacts(env, runtime.facts), deps: runtime.deps, now: new Date(), stepRefusal,
       singleStep });
   } catch (cause) { return failure(cause); }
 }

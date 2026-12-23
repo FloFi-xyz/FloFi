@@ -422,6 +422,76 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     networkGuard.assertClean();
   });
 
+  /**
+   * BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P11, P07): connecting Telegram from the page. This profile serves no chat, so the bot's side is stood in for at the
+   * page's own requests: the server's refusal becomes a code, its overview says when Telegram linked it (the real webhook, code and link are proven on
+   * PostgreSQL in `src/automations/account-notifications.pg.test.ts`), and the new tab is recorded instead of opened (nothing reaches Telegram).
+   */
+  test('Telegram: Connect opens the bot in a new tab, this page keeps the draft and shows the link by itself, and it reconnects after a disconnect', async ({ page, networkGuard }) => {
+    const owner = createTestWallet(), codes = ['AAAA-BBBB-CCCC', 'DDDD-EEEE-FFFF'], bot = (code: string) => `https://t.me/FloFiAppBot?start=auto_${code}`;
+    let linked = false, issued = 0;
+    await installJourneyWallet(page, [owner], { chain: '0x14a34' });
+    await page.addInitScript(() => {
+      const tabs = window as unknown as { openedTabs: string[]; refuseTabs?: boolean };
+      tabs.openedTabs = [];
+      window.open = () => tabs.refuseTabs ? null : { closed: false, opener: null, close() {}, location: { replace(url: string) { tabs.openedTabs.push(url); } } } as unknown as Window;
+    });
+    const opened = () => page.evaluate(() => (window as unknown as { openedTabs: string[] }).openedTabs);
+    await page.route('**/api/automations/overview*', async route => {
+      const response = await route.fetch(), body = await response.json() as { value?: { overview?: { value?: { telegram: unknown } } } };
+      if (body.value?.overview?.value) body.value.overview.value.telegram = { available: true, linked: linked ? { expiresAt: '2099-01-01T00:00:00.000Z', scope: 'WALLET' } : null, account: null };
+      await route.fulfill({ response, json: body });
+    });
+    await page.route('**/app/automations', async route => {
+      if (route.request().method() !== 'POST' || !route.request().headers()['next-action']) return route.fallback();
+      const response = await route.fetch();
+      let body = await response.text();
+      if (body.includes('AUTOMATION_CHAT_NOTIFICATIONS_UNAVAILABLE')) {
+        const code = codes[issued++]!;
+        body = body.replace('{"ok":false,"code":"AUTOMATION_CHAT_NOTIFICATIONS_UNAVAILABLE"}',
+          JSON.stringify({ ok: true, value: { code, command: `automations ${code}`, expiresAt: new Date(Date.now() + 600_000).toISOString(), scope: 'WALLET' } }));
+      } else if (body.includes('"unlinked":false')) { linked = false; body = body.replace('"unlinked":false', '"unlinked":true'); }
+      await route.fulfill({ response, body });
+    });
+    const workspace = await proveOwner(page, owner.address), notifications = workspace.getByRole('region', { name: 'Notifications', exact: true });
+    const connect = notifications.getByRole('button', { name: 'Connect Telegram', exact: true }), disconnect = notifications.getByRole('button', { name: 'Disconnect Telegram', exact: true });
+    // P07: one card. Of everything around the section's text up to the page itself, exactly one element draws a border.
+    expect(await notifications.getByText('always on').evaluate(node => { let borders = 0;
+      for (let e = node.parentElement; e && !e.classList.contains('automations'); e = e.parentElement) if (parseFloat(getComputedStyle(e).borderTopWidth) > 0) borders++;
+      return borders; })).toBe(1);
+
+    // An automation half written when the person decides to connect.
+    await workspace.getByRole('button', { name: /Recurring buy/ }).click();
+    const name = form(page).getByRole('textbox', { name: 'Name', exact: true });
+    await name.fill('Draft stays');
+    await connect.click();
+    // Straight to the bot. Nothing is said here: no code, no steps, no link.
+    await expect.poll(opened).toEqual([bot(codes[0]!)]);
+    await expect(notifications).not.toContainText('AAAA-BBBB-CCCC');
+    await expect(notifications.getByRole('link')).toHaveCount(0);
+    // Pressed again: the same code in another tab. This page never left.
+    await connect.click();
+    await expect.poll(opened).toEqual([bot(codes[0]!), bot(codes[0]!)]);
+    expect(issued).toBe(1);
+    // Start, in Telegram. Nothing is pressed here.
+    linked = true;
+    await expect(disconnect).toBeVisible({ timeout: 15_000 });
+    await expect(name).toHaveValue('Draft stays');
+
+    // Disconnect, then connect again in a browser that refuses the tab: a new code, and the same link here to tap.
+    await disconnect.click();
+    await expect(connect).toBeVisible();
+    await page.evaluate(() => { (window as unknown as { refuseTabs: boolean }).refuseTabs = true; });
+    await connect.click();
+    await expect(notifications.getByRole('link', { name: 'Open Telegram', exact: true })).toHaveAttribute('href', bot(codes[1]!));
+    await expect(notifications).not.toContainText('DDDD-EEEE-FFFF');
+    await expect(connect).toBeEnabled();
+    await expect(name).toHaveValue('Draft stays');
+    await expect(page).toHaveURL(/\/app\/automations$/);
+    expect(await opened()).toHaveLength(2);
+    networkGuard.assertClean();
+  });
+
   /** BUILD-FLOFI-PRODUCT-FIX-009 (P04): the clock on the Canvas is a second way to the one card "Add step" adds, never a second card. */
   test('Canvas Automation card: the clock shortcut opens the one card and brings it into view, on a desktop and on a phone', async ({ page, networkGuard }) => {
     const owner = createTestWallet();

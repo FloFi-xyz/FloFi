@@ -37,7 +37,7 @@ const SOL_SWAP = { action: 'swap', network: 'solana', inputAsset: 'USDC', output
 const SOL_SEND = { action: 'transfer', network: 'solana', asset: 'SOL', amount: '0.01', recipient: '7Np41oeYqPefeNQEHSv1UDhYrehxin3NStELsSKCT4K2' };
 
 describe('ADR-0010 review C5: a group whose network fee Circle may pay is never counted as one sure wallet interaction', () => {
-  it('on a chain where the fee may be paid in USDC: flagged, "at least", never "single"; native-only deployments, other chains and FloFi Wallet unchanged', () => {
+  it('on a chain where the fee may be paid in USDC: flagged, "at least", never "single"; native-only deployments and other chains unchanged', () => {
     const facts: UserFundedFacts = { ...ALL, tokenGasChains: ['eip155:8453'] };
     const p = plan({ version: 2, steps: [SWAP_BASE, SEND_BASE] }, METAMASK, facts);
     // The plan cannot know the owner's ETH when the group becomes due: one confirmation if ETH pays, two signatures (permit, operation) if Circle does.
@@ -50,13 +50,53 @@ describe('ADR-0010 review C5: a group whose network fee Circle may pay is never 
     const native = plan({ version: 2, steps: [SWAP_BASE, SEND_BASE] }, METAMASK);
     expect(native.groups[0]).not.toHaveProperty('tokenGas');
     expect(native.interactions).toMatchObject({ single: true, atLeast: false });
-    // A chain where Circle is not offered, and FloFi Wallet (never handed a Circle permit): unchanged.
+    // A chain where Circle is not offered: unchanged.
     const arbitrum = plan({ version: 2, steps: [{ ...SWAP_BASE, network: 'arbitrum-one' }, { ...SEND_BASE, network: 'arbitrum-one' }] }, METAMASK, facts);
     expect(arbitrum.groups[0]).not.toHaveProperty('tokenGas');
     expect(arbitrum.interactions).toMatchObject({ single: true });
-    const flofi = plan({ version: 2, steps: [SWAP_BASE, SEND_BASE] }, { eip155: { wallet: 'FLOFI_WALLET', atomic: { 'eip155:8453': 'supported' }, typedData: true } }, facts);
-    expect(flofi.groups[0]).toMatchObject({ strategy: 'EVM_WALLET_BATCH' });
-    expect(flofi.groups[0]).not.toHaveProperty('tokenGas');
+  });
+  it('MASTER-002 (P01): an upgraded FloFi Wallet address is planned like any wallet that batches; its steps stay only where their own flows collect the fee', () => {
+    const facts: UserFundedFacts = { ...ALL, tokenGasChains: ['eip155:8453'] };
+    const wallet = (kind: 'FLOFI_WALLET' | 'INJECTED', status: 'supported' | 'ready' | 'unsupported'): WalletProfile => ({ eip155: { wallet: kind, atomic: { 'eip155:8453': status }, typedData: true } });
+    const of = (input: unknown, options: Parameters<typeof planExecutionGroups>[4] = {}, status: 'supported' | 'ready' | 'unsupported' = 'supported', f = facts, kind: 'FLOFI_WALLET' | 'INJECTED' = 'FLOFI_WALLET') => {
+      const p = planExecutionGroups(req(input), f, wallet(kind, status), buildable(f), options);
+      if (!p.ok) throw new Error(p.code);
+      return p;
+    };
+    const two = { version: 2, steps: [SWAP_BASE, SEND_BASE] }, longer = { version: 2, steps: [SWAP_BASE, SEND_BASE, SOL_SEND] }, card = SWAP_BASE;
+    // One confirmation if ETH pays; two signatures if Circle does (this address signs both): never counted as one sure interaction there.
+    expect(of(two).groups).toMatchObject([{ strategy: 'EVM_WALLET_BATCH', signing: 'UPFRONT', stepFrom: 0, stepTo: 1, interactions: 1, setup: [], tokenGas: 'CIRCLE_USDC_PAYMASTER' }]);
+    expect(of(two, {}, 'supported', ALL).interactions).toMatchObject({ single: true, atLeast: false });
+    // The same EVM plan as another wallet's: a part of a longer workflow and one card included.
+    for (const input of [two, longer, card]) expect(of(input).groups[0]).toEqual(of(input, {}, 'supported', facts, 'INJECTED').groups[0]);
+    // A deployment whose step flows charge a run's steps, and one Editor card whose batch would drop the fee: today's owner steps, said as FloFi Wallet's
+    // own way, never "your wallet did not report". Another wallet is not affected by either.
+    for (const [input, options, f] of [[two, {}, { ...facts, stepFee: true }], [card, { ownCardFlow: true }, facts]] as const) {
+      expect(of(input, options, 'supported', f as UserFundedFacts).groups).toMatchObject([{ strategy: 'EVM_OWNER_STEP', downgrades: ['FLOFI_WALLET_CONFIRMS_EACH_STEP'] }]);
+      expect(of(input, options, 'supported', f as UserFundedFacts, 'INJECTED').groups[0]).toMatchObject({ strategy: 'EVM_WALLET_BATCH' });
+    }
+    // A plain address is a known no; `ready` is a word FloFi Wallet never says, and it batches nothing.
+    expect(of(two, {}, 'unsupported').groups).toMatchObject([{ strategy: 'EVM_OWNER_STEP', downgrades: ['WALLET_ATOMIC_BATCH_UNSUPPORTED'] }]);
+    expect(of(two, {}, 'ready').groups[0]).toMatchObject({ strategy: 'EVM_OWNER_STEP', setup: [] });
+    // A Batch Payment has no other way to run, whatever its fee; one transfer always has its own.
+    const payment = { action: 'batch_payment', network: 'base', asset: 'USDC', recipients: ['2', '3'].map(x => ({ recipient: '0x' + x.repeat(40), amount: '1' })) };
+    expect(of(payment, {}, 'supported', { ...facts, stepFee: true }).groups).toMatchObject([{ strategy: 'EVM_WALLET_BATCH', signing: 'UPFRONT', stepTo: 1 }]);
+    expect(of(payment, {}, 'unsupported').groups).toMatchObject([{ strategy: 'EVM_USER_OPERATION', signing: 'WHEN_DUE' }]);
+    for (const batchSingleTransfer of [true, false]) expect(of(SEND_BASE, { batchSingleTransfer }).groups).toMatchObject([{ strategy: 'EVM_OWNER_STEP' }]);
+  });
+  it('MASTER-002 (P02): a plain FloFi Wallet address\'s Batch Payment is one operation wherever a bundler may carry it, two signatures where only ETH can pay it; nothing else changes', () => {
+    const RH = 'eip155:4663', wallet: WalletProfile = { eip155: { wallet: 'FLOFI_WALLET', atomic: { [RH]: 'unsupported' }, typedData: true } }, bundled: UserFundedFacts = { ...ALL, firstUseChains: [RH] };
+    const recipients = ['2', '3'].map(x => ({ recipient: '0x' + x.repeat(40), amount: '1' })), payment = { action: 'batch_payment', network: 'robinhood', asset: 'USDG', recipients };
+    const p = plan(payment, wallet, bundled);
+    expect(p.groups).toMatchObject([{ strategy: 'EVM_USER_OPERATION', signing: 'WHEN_DUE', stepFrom: 0, stepTo: 1, interactions: 2 }]);
+    expect(p.groups[0]).not.toHaveProperty('tokenGas'); expect(p.interactions).toMatchObject({ whenDue: 2, single: false, atLeast: false });
+    expect(describeGroup(p.groups[0]!)).toMatch(/every payment, or none; its network fee is paid in ETH by your address \(two signatures the first time/);
+    // Where Circle may pay, the plan says what it said; without a bundler, today's refusal; ordinary steps and other wallets as before.
+    expect(plan(payment, wallet, { ...bundled, tokenGasChains: [RH] }).groups[0]).toMatchObject({ strategy: 'EVM_USER_OPERATION', interactions: 1, tokenGas: 'CIRCLE_USDC_PAYMASTER' });
+    expect(() => plan(payment, wallet)).toThrow('BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE');
+    expect(() => plan(payment, { eip155: { ...wallet.eip155!, wallet: 'INJECTED' } }, bundled)).toThrow('BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE');
+    const steps = { version: 2, steps: recipients.map(r => ({ action: 'transfer', network: 'robinhood', asset: 'USDG', ...r })) };
+    expect(plan(steps, wallet, bundled).groups).toEqual(plan(steps, wallet).groups);
   });
   it('owner requirement (FloFi Wallet + Circle): a FloFi Wallet group stays owner steps; on a Circle chain it is flagged as possibly Circle-paid when due', () => {
     const facts: UserFundedFacts = { ...ALL, tokenGasChains: ['eip155:8453'] };
@@ -183,9 +223,38 @@ describe('BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 execution groups', () => {
     const bound = plan({ version: 2, steps: [SOL_SWAP, { ...SOL_SEND, amount: '0.02' }], bindings: [{ step: 1, amountFrom: 0 }] }, METAMASK);
     expect(bound.groups.map(g => [g.strategy, g.signing, g.stepFrom])).toEqual([['SOLANA_SIGN_ALL', 'UPFRONT', 0], ['SOLANA_SIGN_ALL', 'WHEN_DUE', 1]]);
     // FloFi Wallet (Privy) shows one confirmation per Solana transaction: one interaction per step, never claimed as one.
+    // MASTER-002 (P04): each is a group of one transaction, so the later one is only signed once the earlier one reconciled.
     const flofi = plan({ version: 2, steps: [SOL_SWAP, SOL_SEND] }, FLOFI);
-    expect(flofi.groups.map(g => [g.strategy, g.interactions])).toEqual([['SOLANA_OWNER_STEP', 2]]);
-    expect(flofi.groups[0]!.downgrades).toContain('SOLANA_MULTI_SIGN_UNSUPPORTED');
+    expect(flofi.groups.map(g => [g.strategy, g.stepFrom, g.stepTo, g.interactions, g.signing])).toEqual([['SOLANA_SIGN_ALL', 0, 0, 1, 'UPFRONT'], ['SOLANA_SIGN_ALL', 1, 1, 1, 'WHEN_DUE']]);
+    expect(flofi.interactions).toMatchObject({ upfront: 1, whenDue: 1, perNamespace: { solana: 2 }, single: false });
+  });
+
+  describe('BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P04): FloFi Wallet signs several Solana steps as consecutive one-transaction groups', () => {
+    const shape = (input: unknown, wallets = FLOFI, facts = ALL) => plan(input, wallets, facts).groups.map(g => [g.strategy, g.stepFrom, g.stepTo, g.signing]);
+    const SOL_SEND_2 = { ...SOL_SEND, recipient: 'Gh9ZwEmdLJ8DscKNTkTqPbNwLNNBjuSzaG9Vp2KGtKJr' };
+
+    it('three steps: three groups of one transaction; an external wallet keeps ONE request for all of them', () => {
+      const three = { version: 2, steps: [SOL_SWAP, SOL_SEND, SOL_SEND_2] };
+      expect(shape(three)).toEqual([['SOLANA_SIGN_ALL', 0, 0, 'UPFRONT'], ['SOLANA_SIGN_ALL', 1, 1, 'WHEN_DUE'], ['SOLANA_SIGN_ALL', 2, 2, 'WHEN_DUE']]);
+      expect(shape(three, METAMASK)).toEqual([['SOLANA_SIGN_ALL', 0, 2, 'UPFRONT']]);
+      // The cut comes from what FloFi Wallet signs per request, never from a dependency: no downgrade is claimed.
+      expect(plan(three, FLOFI).groups.flatMap(g => g.downgrades)).toEqual([]);
+    });
+    it('a dependent step still says so and spends what the earlier step really delivered', () => {
+      const p = plan({ version: 2, steps: [SOL_SWAP, { ...SOL_SEND, amount: '0.02' }], bindings: [{ step: 1, amountFrom: 0 }] }, FLOFI);
+      expect(p.groups.map(g => [g.strategy, g.stepFrom, g.stepTo])).toEqual([['SOLANA_SIGN_ALL', 0, 0], ['SOLANA_SIGN_ALL', 1, 1]]);
+      expect(p.groups[1]!.steps[0]).toMatchObject({ amount: 'RECONCILED_ACTUAL', boundTo: 0 });
+    });
+    it('fee gate: where a step\'s own flow would collect FloFi\'s fee, it stays there exactly as before; an external wallet never reads that fact', () => {
+      const two = { version: 2, steps: [SOL_SWAP, SOL_SEND] }, charged: UserFundedFacts = { ...ALL, stepFee: true };
+      const p = plan(two, FLOFI, charged);
+      expect(p.groups.map(g => [g.strategy, g.stepFrom, g.stepTo, g.interactions, g.downgrades])).toEqual([['SOLANA_OWNER_STEP', 0, 1, 2, ['SOLANA_MULTI_SIGN_UNSUPPORTED']]]);
+      expect(plan(two, METAMASK, charged).groups).toEqual(plan(two, METAMASK).groups);
+    });
+    it('user-funded Solana disabled: owner steps in one group, with the reason (unchanged)', () => {
+      const p = plan({ version: 2, steps: [SOL_SWAP, SOL_SEND] }, FLOFI, { ...ALL, chains: ALL.chains.filter(c => !c.startsWith('solana:')) });
+      expect(p.groups.map(g => [g.strategy, g.stepFrom, g.stepTo, g.downgrades[0]])).toEqual([['SOLANA_OWNER_STEP', 0, 1, 'USER_FUNDED_CHAIN_DISABLED']]);
+    });
   });
 
   it('a Solana step spending an output of an earlier step of its group starts a new sign-all group with a closed reason: SOLANA_GROUP_STEP_DEPENDENT', () => {
@@ -267,7 +336,8 @@ describe('KAN-20: a Solana Batch Payment is ONE sign-all group of exactly its le
       expect(p.interactions).toMatchObject({ upfront: 1, whenDue: 0, single: true });
     }
     // Beside another Solana step: that step keeps its own prompt (two transactions are never one FloFi Wallet request), the batch stays whole.
-    expect(plan({ version: 2, steps: [OTHER, SOL_BATCH] }, flofi).groups.map(g => [g.strategy, g.stepFrom, g.stepTo, g.signing])).toEqual([['SOLANA_OWNER_STEP', 0, 0, 'WHEN_DUE'],
+    // MASTER-002 (P04): that prompt is a group of its own transaction now, no longer a step of its own flow.
+    expect(plan({ version: 2, steps: [OTHER, SOL_BATCH] }, flofi).groups.map(g => [g.strategy, g.stepFrom, g.stepTo, g.signing])).toEqual([['SOLANA_SIGN_ALL', 0, 0, 'UPFRONT'],
       ['SOLANA_SIGN_ALL', 1, 3, 'WHEN_DUE']]);
   });
 
@@ -280,8 +350,9 @@ describe('KAN-20: a Solana Batch Payment is ONE sign-all group of exactly its le
     for (const solana of [undefined, { wallet: 'WALLET_STANDARD' as const, signMultiple: false, nonceAccounts: 0 }])
       expect(refused(USDC_BATCH, { eip155: METAMASK.eip155!, ...solana ? { solana } : {} }))
         .toEqual({ ok: false, code: 'BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE', because: ['SOLANA_MULTI_SIGN_UNSUPPORTED'] });
-    // A non-batch Solana group of FloFi Wallet keeps its owner steps and code (unchanged).
-    expect(plan({ version: 2, steps: [SOL_SWAP, SOL_SEND] }, flofi).groups.map(g => [g.strategy, g.downgrades])).toEqual([['SOLANA_OWNER_STEP', ['SOLANA_MULTI_SIGN_UNSUPPORTED']]]);
+    // An external wallet that signs one transaction per request keeps its owner steps and code (unchanged).
+    expect(plan({ version: 2, steps: [SOL_SWAP, SOL_SEND] }, { ...METAMASK, solana: { wallet: 'WALLET_STANDARD', signMultiple: false, nonceAccounts: 0 } })
+      .groups.map(g => [g.strategy, g.downgrades])).toEqual([['SOLANA_OWNER_STEP', ['SOLANA_MULTI_SIGN_UNSUPPORTED']]]);
   });
 
   it('compositions (design 5): Swap/Withdraw -> Bridge -> Batch, Bridge -> Batch, Jupiter -> Batch, Batch alone at 8: the batch is always ONE group of its legs', () => {

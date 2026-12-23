@@ -228,4 +228,15 @@
 @media(max-width:560px){.ux-page .wallet-activity-row{grid-template-columns:28px minmax(0,1fr)}.ux-page .wallet-activity-icon{width:28px;height:28px}
   .ux-page .wallet-activity-amount{grid-column:2;white-space:normal;overflow-wrap:anywhere}}
 
-.ux-page #import-wallet .ux-menu-list { left: 0; right: auto; }
+/* BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P07): Notifications is the panel's own content, not a card inside it. A line separates two wallets' sections. */
+.ux-page .automation-notifications p{margin:10px 0 0;line-height:1.55}
+.ux-page .automation-notifications+.automation-notifications{margin-top:18px;padding-top:18px;border-top:1px solid var(--line)}
+
+/* BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P10): Add wallet and Import wallet side by side. Both menus open under the pair, so neither leaves a phone's screen. */
+.ux-page .ux-panel-head>.credentials-wallet-actions{position:relative;flex-wrap:wrap}
+.ux-page .credentials-wallet-actions .ux-menu{position:static}
+.ux-page .credentials-wallet-actions>#import-wallet{display:flex}
+.ux-page .credentials-wallet-actions .ux-menu-list{width:max-content;max-width:calc(100vw - 48px)}
+.ux-page .credentials-wallet-actions .ux-menu-list>*{white-space:normal}
+/* A phone keeps the pair on one line in both languages. */
+@media(max-width:700px){.ux-page .credentials-wallet-actions .ux-menu>.ux-button{padding:0 12px}}

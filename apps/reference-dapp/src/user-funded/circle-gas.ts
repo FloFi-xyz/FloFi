@@ -57,9 +57,11 @@ import { assertUserFundedSubmission } from './gas-payer.ts';
 import type { GroupStrategy } from '../workflow-runs/execution-groups.ts';
 import { circleFactsOf, circleGasPayment, circleOperationOf, circleOperationTypedData, circlePermitOf, circleSignedAuthorization, circleUpgradeAuthorization,
   circleUserOpHash, expectationOf, gasOf, newCirclePreparationId, paymasterGasOf, verifyCircleOperationSignature, type CircleFacts } from './circle-facts.ts';
+import { stagedFactsOf, withStagedFacts, type StagedFacts } from './first-use-facts.ts';
 
 export { circleFactsOf, circleGasPayment, circleOperationOf, circleOperationTypedData, circlePermitOf, circleSignedAuthorization, circleUpgradeAuthorization,
-  circleUserOpHash, plannedStrategyOf, verifyCircleOperationSignature, type CircleFacts, type CircleGas, type CircleUpgrade } from './circle-facts.ts';
+  circleUserOpHash, verifyCircleOperationSignature, type CircleFacts, type CircleGas, type CircleUpgrade } from './circle-facts.ts';
+export { plannedStrategyOf } from './first-use-facts.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 type Rpc = ChainTransport['rpc'];
@@ -147,7 +149,7 @@ async function additionalGasCharge(rpc: Rpc, paymaster: string): Promise<bigint 
 }
 async function readUint(rpc: Rpc, to: string, data: string): Promise<bigint> { return C.decodeUintAnswer(await rpc('eth_call', [{ to, data }, 'latest'])); }
 /** The sequence of nonce `key` from `EntryPoint.getNonce` (`key << 64 | sequence`), or null when the answer is about another key. */
-async function entryPointSequence(rpc: Rpc, entryPoint: string, owner: string, key: bigint): Promise<bigint | null> {
+export async function entryPointSequence(rpc: Rpc, entryPoint: string, owner: string, key: bigint): Promise<bigint | null> {
   const n = erc4337.decodeGetNonce(await rpc('eth_call', [{ to: entryPoint, data: erc4337.getNonceCall(owner, key) }, 'latest']));
   return n >> 64n === key ? n & ((1n << 64n) - 1n) : n >> 64n === 0n ? n : null;
 }
@@ -160,8 +162,9 @@ type FloFiWalletAccount = { readonly ok: true; readonly code: string; readonly u
  *   no code                                upgraded inside the operation, only where Circle's v0.8 paymaster exists and no transaction is pending
  *                                          (the authorization's nonce must be the account's next one): `upgrade` with that nonce
  *   any other code                         never replaced (CIRCLE_ACCOUNT_UNSUPPORTED: a MetaMask DeleGator, another delegate, a contract)
+ * `circle` false (MASTER-002, a first use paid in ETH): the same rules without Circle's paymaster.
  */
-async function floFiWalletAccount(rpc: Rpc, owner: string, chainId: number): Promise<FloFiWalletAccount> {
+export async function floFiWalletAccount(rpc: Rpc, owner: string, chainId: number, circle = true): Promise<FloFiWalletAccount> {
   let code: string, nonce: bigint, pending: bigint;
   try {
     const primary = { primaryOnly: true };
@@ -173,7 +176,7 @@ async function floFiWalletAccount(rpc: Rpc, owner: string, chainId: number): Pro
   } catch { return { ok: false, code: 'USER_FUNDED_RPC_UNAVAILABLE' }; }
   if (erc4337.ownerAccountKindOfCode(code) === 'SIMPLE_7702_V0_8') return { ok: true, code, upgrade: undefined };
   if (code !== '0x' && code !== '') return { ok: false, code: 'CIRCLE_ACCOUNT_UNSUPPORTED' };
-  if (!C.circlePaymasterOf(chainId, erc4337.ENTRY_POINT_V0_8)) return { ok: false, code: 'CIRCLE_ACCOUNT_ENTRYPOINT_UNSUPPORTED' };
+  if (circle && !C.circlePaymasterOf(chainId, erc4337.ENTRY_POINT_V0_8)) return { ok: false, code: 'CIRCLE_ACCOUNT_ENTRYPOINT_UNSUPPORTED' };
   if (pending !== nonce || nonce >= 1n << 64n) return { ok: false, code: 'CIRCLE_ACCOUNT_NONCE_PENDING' };
   return { ok: true, code: '0x', upgrade: { delegate: erc4337.SIMPLE_7702_ACCOUNT_V0_8, chainId, nonce: nonce.toString() } };
 }
@@ -208,7 +211,7 @@ export type CircleSend = { readonly auth?: erc4337.SignedEip7702Authorization | 
  * operation signature is accepted (`authorizeUserFundedGroup`); NONE for an operation without an upgrade.
  */
 export async function circleUpgradeState(deps: CircleRuntimeDeps, prepared: Readonly<Record<string, unknown>>): Promise<'NONE' | 'APPLIES' | 'DELEGATED' | 'STALE' | 'UNAVAILABLE'> {
-  const c = circleFactsOf(prepared);
+  const c = stagedFactsOf(prepared);
   if (!c?.upgrade) return 'NONE';
   const t = deps.evm(`eip155:${String(prepared.chainId)}`);
   return t ? upgradeStillApplies(t.rpc, String(prepared.owner).toLowerCase(), c.upgrade) : 'UNAVAILABLE';
@@ -219,7 +222,7 @@ export async function circleUpgradeState(deps: CircleRuntimeDeps, prepared: Read
  * authorization (the bundler and the chain decide; nothing else is ever sent).
  */
 export async function circleRelaySend(deps: CircleRuntimeDeps, prepared: Readonly<Record<string, unknown>>): Promise<CircleSend> {
-  const c = circleFactsOf(prepared), owner = String(prepared.owner).toLowerCase();
+  const c = stagedFactsOf(prepared), owner = String(prepared.owner).toLowerCase();
   if (!c?.upgrade) return {};
   const auth = circleSignedAuthorization(c, owner) ?? undefined;
   return await circleUpgradeState(deps, prepared) === 'DELEGATED' ? { upgrade: { delegated: true } } : { auth };
@@ -230,6 +233,15 @@ export async function circleRelaySend(deps: CircleRuntimeDeps, prepared: Readonl
 export const CIRCLE_PHASE1 = Object.freeze({ accountVerificationGas: 250_000n, preVerificationGas: 150_000n, callGasPaddingPercent: 130n, callGasExtra: 50_000n,
   /** An upgrade's authorization costs the bundler's type-4 transaction 25,000 gas (EIP-7702 PER_EMPTY_ACCOUNT_COST), repaid in preVerificationGas. */
   eip7702AuthorizationGas: 30_000n });
+/**
+ * The limits an operation is first shown with: the simulated calls with headroom, a verification allowance for either pinned account, and a
+ * pre-verification allowance that covers an OP Stack chain's L1 data fee twice over at today's base price.
+ */
+export function phase1Gas(input: Pick<CircleAttemptInput, 'simulatedGas' | 'l1FeeUpperBound'> & { readonly fees: { readonly gasPrice: bigint } }, upgrade: boolean) {
+  const l1Allowance = input.l1FeeUpperBound > 0n && input.fees.gasPrice > 0n ? (input.l1FeeUpperBound * 2n + input.fees.gasPrice - 1n) / input.fees.gasPrice : 0n;
+  return { verificationGasLimit: CIRCLE_PHASE1.accountVerificationGas, callGasLimit: input.simulatedGas * CIRCLE_PHASE1.callGasPaddingPercent / 100n + CIRCLE_PHASE1.callGasExtra,
+    preVerificationGas: CIRCLE_PHASE1.preVerificationGas + input.simulatedGas / 2n + l1Allowance + (upgrade ? CIRCLE_PHASE1.eip7702AuthorizationGas : 0n) };
+}
 /**
  * The bundler estimates the final operation before the owner signs it, so it carries a stub signature: a canonical (r < n, low-s) 65-byte ECDSA
  * signature that recovers to an unrelated address — both pinned accounts validate with OpenZeppelin's `ECDSA.recover`, which REVERTS on a malformed
@@ -247,7 +259,7 @@ export type CircleAttemptInput = {
   /** P05: a FloFi Wallet Batch Payment, whose only atomic path is this operation (`CircleFacts.atomicOnly`). */ readonly atomicOnly?: boolean;
   /** Review C2: the unix second the calls are refused on chain after (the deadline the batch was built with). */ readonly deadline: number };
 export type CircleAttempt = { readonly considered: false } | { readonly considered: true; readonly candidate: MechanismCandidate; readonly prepared: Readonly<Record<string, unknown>> | null };
-type CircleRuntimeDeps = { readonly evm: (chain: string) => ChainTransport | null; readonly bundler: (chain: string) => BundlerClient | null;
+export type CircleRuntimeDeps = { readonly evm: (chain: string) => ChainTransport | null; readonly bundler: (chain: string) => BundlerClient | null;
   readonly circle?: CircleDeps | null };
 const unavailable = (code: string): CircleAttempt => ({ considered: true, candidate: { mechanism: 'CIRCLE_USDC_PAYMASTER', eligible: false, code }, prepared: null });
 
@@ -299,15 +311,10 @@ export async function circleAttempt(deps: CircleRuntimeDeps, input: CircleAttemp
       readUint(t.rpc, pins.usdc, C.permitNoncesCall(owner))]);
   } catch { return unavailable('USER_FUNDED_RPC_UNAVAILABLE'); }
   if (sequence === null) return unavailable('USER_FUNDED_RPC_UNAVAILABLE');
-  // Conservative phase-1 limits: the simulated calls with headroom, a verification allowance for either pinned account, a pre-verification
-  // allowance that covers an OP Stack chain's L1 data fee twice over at today's base price, and Circle's own paymaster limits.
   const maxFeePerGas = input.fees.gasPrice * 2n + input.fees.priority;
   if (maxFeePerGas <= 0n) return unavailable('USER_FUNDED_RPC_UNAVAILABLE');
-  const l1Allowance = input.l1FeeUpperBound > 0n && input.fees.gasPrice > 0n ? (input.l1FeeUpperBound * 2n + input.fees.gasPrice - 1n) / input.fees.gasPrice : 0n;
-  const gas: erc4337.UserOperationGas = { verificationGasLimit: CIRCLE_PHASE1.accountVerificationGas,
-    callGasLimit: input.simulatedGas * CIRCLE_PHASE1.callGasPaddingPercent / 100n + CIRCLE_PHASE1.callGasExtra,
-    preVerificationGas: CIRCLE_PHASE1.preVerificationGas + input.simulatedGas / 2n + l1Allowance + (upgrade ? CIRCLE_PHASE1.eip7702AuthorizationGas : 0n), maxFeePerGas,
-    maxPriorityFeePerGas: input.fees.priority };
+  // Conservative phase-1 limits (`phase1Gas`), and Circle's own paymaster limits.
+  const gas: erc4337.UserOperationGas = { ...phase1Gas(input, upgrade !== undefined), maxFeePerGas, maxPriorityFeePerGas: input.fees.priority };
   const pmGas = { verificationGasLimit: C.CIRCLE_PAYMASTER_GAS.verification, postOpGasLimit };
   const nativeWorst = C.circleMaxNativeCost(gas, pmGas);
   const permitCap = C.circleUsdcWorstCase({ nativeWei: nativeWorst, ethUsd: price.ethUsd, usdcUsd: price.usdcUsd });
@@ -343,11 +350,29 @@ const no = (code: string): CircleResult<never> => ({ ok: false, code });
  * and idempotent (a repeated consent keeps the first time).
  */
 export function consentCircleUpgrade(prepared: Readonly<Record<string, unknown>>, now: Date): CircleResult<Readonly<Record<string, unknown>>> {
-  const c = circleFactsOf(prepared);
+  const c = stagedFactsOf(prepared);
   if (!c?.upgrade) return no('CIRCLE_UPGRADE_NOT_PREPARED');
   if (c.stage !== 'AUTHORIZATION') return no('CIRCLE_AUTHORIZATION_STAGE_INVALID');
   if (c.upgrade.consentedAt) return { ok: true, value: prepared };
-  return { ok: true, value: { ...prepared, circle: { ...c, upgrade: { ...c.upgrade, consentedAt: now.toISOString() } } } };
+  return { ok: true, value: withStagedFacts(prepared, { ...c, upgrade: { ...c.upgrade, consentedAt: now.toISOString() } }) };
+}
+/** The upgrade's signed authorization, verified and still applying, with how the operation then travels. Shared by Circle's phase 0 and a first use's. */
+export async function verifyUpgradeAuthorization<F extends StagedFacts>(deps: CircleRuntimeDeps, prepared: Readonly<Record<string, unknown>>, c: F | null,
+  signature: string): Promise<CircleResult<{ readonly facts: F & { readonly upgrade: NonNullable<F['upgrade']> }; readonly send: CircleSend; readonly rpc: Rpc }>> {
+  if (!c?.upgrade) return no('CIRCLE_UPGRADE_NOT_PREPARED');
+  if (c.stage !== 'AUTHORIZATION') return no('CIRCLE_AUTHORIZATION_STAGE_INVALID');
+  if (!c.upgrade.consentedAt) return no('CIRCLE_UPGRADE_CONSENT_REQUIRED');
+  const chainId = Number(prepared.chainId), owner = String(prepared.owner).toLowerCase();
+  if (c.upgrade.chainId !== chainId) return no('CIRCLE_AUTHORIZATION_INVALID');
+  if (typeof signature !== 'string' || !/^0x[0-9a-fA-F]{130}$/.test(signature)) return no('CIRCLE_AUTHORIZATION_INVALID');
+  let auth: erc4337.SignedEip7702Authorization;
+  try { auth = erc4337.signedEip7702Authorization(circleUpgradeAuthorization(c), signature, owner); } catch { return no('CIRCLE_AUTHORIZATION_INVALID'); }
+  const t = deps.evm(`eip155:${chainId}`);
+  if (!t) return no('USER_FUNDED_RPC_UNAVAILABLE');
+  const applies = await upgradeStillApplies(t.rpc, owner, c.upgrade);
+  if (applies === 'STALE' || applies === 'UNAVAILABLE') return no(upgradeRefusal(applies));
+  return { ok: true, value: { facts: { ...c, upgrade: { ...c.upgrade, signature: signature.toLowerCase() } } as F & { readonly upgrade: NonNullable<F['upgrade']> },
+    send: applies === 'DELEGATED' ? { upgrade: { delegated: true } } : { auth }, rpc: t.rpc } };
 }
 /**
  * Phase 0: the owner signed the upgrade's EIP-7702 authorization. Verified (signer = the owner; exactly the recorded tuple: this chain, the pinned
@@ -356,19 +381,9 @@ export function consentCircleUpgrade(prepared: Readonly<Record<string, unknown>>
  * Returns the artifact at stage PERMIT.
  */
 export async function finalizeCircleAuthorization(deps: CircleRuntimeDeps, prepared: Readonly<Record<string, unknown>>, signature: string): Promise<CircleResult<Readonly<Record<string, unknown>>>> {
-  const c = circleFactsOf(prepared);
-  if (!c?.upgrade) return no('CIRCLE_UPGRADE_NOT_PREPARED');
-  if (c.stage !== 'AUTHORIZATION') return no('CIRCLE_AUTHORIZATION_STAGE_INVALID');
-  if (!c.upgrade.consentedAt) return no('CIRCLE_UPGRADE_CONSENT_REQUIRED');
-  const chainId = Number(prepared.chainId), owner = String(prepared.owner).toLowerCase();
-  if (c.upgrade.chainId !== chainId) return no('CIRCLE_AUTHORIZATION_INVALID');
-  if (typeof signature !== 'string' || !/^0x[0-9a-fA-F]{130}$/.test(signature)) return no('CIRCLE_AUTHORIZATION_INVALID');
-  try { erc4337.signedEip7702Authorization(circleUpgradeAuthorization(c), signature, owner); } catch { return no('CIRCLE_AUTHORIZATION_INVALID'); }
-  const t = deps.evm(`eip155:${chainId}`);
-  if (!t) return no('USER_FUNDED_RPC_UNAVAILABLE');
-  const applies = await upgradeStillApplies(t.rpc, owner, c.upgrade);
-  if (applies === 'STALE' || applies === 'UNAVAILABLE') return no(upgradeRefusal(applies));
-  const facts: CircleFacts = { ...c, stage: 'PERMIT', upgrade: { ...c.upgrade, signature: signature.toLowerCase() } };
+  const verified = await verifyUpgradeAuthorization(deps, prepared, circleFactsOf(prepared), signature);
+  if (!verified.ok) return verified;
+  const facts: CircleFacts = { ...verified.value.facts, stage: 'PERMIT' };
   return { ok: true, value: { ...prepared, circle: facts, gasPayment: circleGasPayment(facts) } };
 }
 
@@ -463,16 +478,20 @@ export async function checkCircleSubmission(deps: CircleRuntimeDeps, prepared: R
   if (!t) return no('USER_FUNDED_RPC_UNAVAILABLE');
   const nonce = await permitNonceUnmoved(t.rpc, c, owner.toLowerCase());
   if (nonce !== 'OK') return no(nonce === 'MOVED' ? 'CIRCLE_PERMIT_EXPIRED' : 'USER_FUNDED_RPC_UNAVAILABLE');
-  // An upgrade is relayed only with the owner's own authorization of exactly the recorded tuple, while it still applies (never one that would
-  // replace a delegation made meanwhile: the account's nonce would have moved).
-  if (c.upgrade) {
-    let auth: erc4337.SignedEip7702Authorization | null;
-    try { auth = circleSignedAuthorization(c, owner.toLowerCase()); } catch { return no('CIRCLE_AUTHORIZATION_INVALID'); }
-    const applies = await upgradeStillApplies(t.rpc, owner.toLowerCase(), c.upgrade);
-    if (applies === 'STALE' || applies === 'UNAVAILABLE') return no(upgradeRefusal(applies));
-    return { ok: true, value: { facts: c, send: applies === 'DELEGATED' ? { upgrade: { delegated: true } } : { auth: auth ?? undefined } } };
-  }
-  return { ok: true, value: { facts: c, send: {} } };
+  const send = await upgradeSend(t.rpc, c, owner);
+  return send.ok ? { ok: true, value: { facts: c, send: send.value } } : send;
+}
+/**
+ * How a signed operation's upgrade travels now: only with the owner's own authorization of exactly the recorded tuple, while it still applies (never one
+ * that would replace a delegation made meanwhile: the account's nonce would have moved), or without it once the account is that delegation already.
+ */
+export async function upgradeSend(rpc: Rpc, c: StagedFacts, owner: string): Promise<CircleResult<CircleSend>> {
+  if (!c.upgrade) return { ok: true, value: {} };
+  let auth: erc4337.SignedEip7702Authorization | null;
+  try { auth = circleSignedAuthorization(c, owner.toLowerCase()); } catch { return no('CIRCLE_AUTHORIZATION_INVALID'); }
+  const applies = await upgradeStillApplies(rpc, owner.toLowerCase(), c.upgrade);
+  if (applies === 'STALE' || applies === 'UNAVAILABLE') return no(upgradeRefusal(applies));
+  return { ok: true, value: applies === 'DELEGATED' ? { upgrade: { delegated: true } } : { auth: auth ?? undefined } };
 }
 /**
  * Review C2: how long before its calls' on-chain deadline a Circle-paid operation is last handed to a bundler (first relay or resend of a lost one).
@@ -486,7 +505,7 @@ export const CIRCLE_RELAY_MARGIN_SECONDS = 60;
  * carry (a deadline guard, a swap's own). Null when none is known (never sent then).
  */
 export function circleCallsDeadline(prepared: Readonly<Record<string, unknown>>): number | null {
-  const c = circleFactsOf(prepared);
+  const c = stagedFactsOf(prepared);
   const group = prepared.group && typeof prepared.group === 'object' ? prepared.group as { readonly calls?: unknown } : null;
   const calls = Array.isArray(group?.calls) ? group.calls as readonly { readonly kind?: unknown; readonly deadline?: unknown }[] : [];
   const known = [c?.deadline, ...calls.filter(x => x && (x.kind === 'DEADLINE_GUARD' || x.kind === 'UNISWAP_V3_EXACT_INPUT_SINGLE')).map(x => x.deadline)]

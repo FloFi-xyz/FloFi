@@ -245,6 +245,17 @@ describe('R06: the native network fee of a group at six significant digits', () 
     expect(html).toContain('about 0.0579239 ETH in network fees (up to 0.115848 ETH at today&#x27;s prices; your wallet sets the final fee)');
     expect(html).not.toContain('0.057924 ETH');
   });
+  // MASTER-002: FloFi fixed the gas and the fee price of its wallet's own batch and of a first use, so the wallet sets none of it.
+  it('a fee FloFi fixed is a maximum, or "at today\'s prices" where an L1 data fee is added; never one the wallet sets', () => {
+    const base = swapBridgeReview().groups[0]!, fee = { ...base.fee!, estimatedWei: '100000000000000', maxWei: '200000000000000' };
+    const shown = (patch: object) => render(state({ review: swapBridgeReview({ groups: [{ ...base, fee, ...patch }] }), started: true }));
+    for (const patch of [{ ownFee: 'MAXIMUM' }, { firstUse: true }]) expect(shown(patch)).toContain('Network fee, at most 0.0002 ETH, from your ETH');
+    expect(shown({ ownFee: 'TODAY' })).toContain('about 0.0001 ETH in network fees, from your ETH (up to 0.0002 ETH at today&#x27;s prices)');
+    for (const patch of [{ ownFee: 'MAXIMUM' }, { ownFee: 'TODAY' }, { firstUse: true }]) expect(shown(patch)).not.toContain('your wallet sets the final fee');
+    const row = (patch: object) => render(state({ review: swapBridgeReview({ groups: [{ ...base, fee, ...patch }] }) }));
+    expect(row({ ownFee: 'MAXIMUM' })).toContain('<span>Paid by your wallet</span></small>');
+    expect(row({ ownFee: 'TODAY' })).toContain('<span>Paid by your wallet · at today&#x27;s prices</span></small>');
+  });
   it('a fee below a millionth of an ETH keeps its significant digits instead of "< 0.000001 ETH"', () => {
     const html = render(state({ review: review('123456789', '987654321987'), started: true }));
     expect(html).toContain('about 0.000000000123457 ETH in network fees (up to 0.000000987655 ETH');

@@ -235,6 +235,22 @@ describe('P05: authorizing a Batch Payment group (one operation) with FloFi Wall
     expect(server.authorize).not.toHaveBeenCalled();
     expect(server.continue).not.toHaveBeenCalled();
   });
+  it('MASTER-002 (P02): an address\'s first operation paid in ETH asks the same way, with its own offer: agreed, it is signed for this run and authorized once; "Not now" signs nothing', async () => {
+    const firstUse = { stage: 'AUTHORIZATION', accountKind: 'SIMPLE_7702_V0_8', entryPoint: erc4337.ENTRY_POINT_V0_8, nonce: '9', callData: facts.callData, maximum: '450000000000000', nativeSpend: '0', deadline: '1800000000',
+      gas: { verificationGasLimit: '100000', callGasLimit: '100000', preVerificationGas: '100000', maxFeePerGas: '1500000000', maxPriorityFeePerGas: '1' }, upgrade: facts.upgrade, preparationId: 'c'.repeat(32), atomicOnly: true,
+      plannedStrategy: 'EVM_USER_OPERATION' }, prepared = { kind: 'EVM_USER_OPERATION', chainId: 8453, owner: OWNER, firstUse, fee: { unit: 'wei', maxCost: '450000000000000' } };
+    server.prepare.mockResolvedValue({ ok: true, value: { ...CIRCLE.value, prepared } });
+    for (const agreed of [false, true]) {
+      hooks.refs.length = 0; hooks.sets.length = 0;
+      const r = click(claim(payment()), 'Authorize');
+      await answerCard(agreed);
+      await settled(r);
+      expect(hooks.sets).toContainEqual({ chainId: 8453, upgrade: true, maxFee: '450000000000000', payment: true, eth: true, preparationId: firstUse.preparationId });
+      expect(browser.sign).toHaveBeenCalledTimes(agreed ? 1 : 0); expect(server.authorize).toHaveBeenCalledTimes(agreed ? 1 : 0); expect(server.decline).toHaveBeenCalledTimes(1);
+    }
+    expect(browser.sign.mock.calls[0]!.slice(0, 2)).toEqual([OWNER, prepared]);
+    expect(server.authorize).toHaveBeenCalledWith(APPROVAL, 0, { kind: 'EVM_USER_OPERATION', signature: SIGNATURE });
+  });
   it('"Not now" for an ordinary step whose stored Circle preparation already made its group one operation: that step goes on in ETH, as its card said', async () => {
     server.prepare.mockResolvedValue(CIRCLE);
     const r = click(claim(payment()), 'Authorize');

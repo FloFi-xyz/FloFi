@@ -20,6 +20,8 @@ describe('round 4 F5: an asset no batch may move is a permanent due-time refusal
       // The batch builder still raises exactly this closed code (a renamed code would silently stop being permanent).
       expect(readFileSync(new URL('../user-funded/evm-calls.ts', import.meta.url), 'utf8')).toContain(`'${code}'`);
     }
+    // MASTER-002 (P01): a step that sends to the owner's own upgraded address: never inside its batch, and its own flow still sends it.
+    expect(PERMANENT_DUE_REFUSALS.has('WALLET_BATCH_CALLS_ACCOUNT')).toBe(true);
     // A transient refusal is never permanent: it is retried while the run is open.
     for (const code of ['USER_FUNDED_RPC_UNAVAILABLE', 'USER_FUNDED_PREPARED_STILL_VALID', 'WORKFLOW_RUN_EXPIRED']) expect(PERMANENT_DUE_REFUSALS.has(code), code).toBe(false);
   });

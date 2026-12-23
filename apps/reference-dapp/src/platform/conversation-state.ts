@@ -101,7 +101,7 @@ export type WorkflowRunFacts = { readonly state: string; readonly nextAction: st
   readonly code?: string | null;
   readonly stepsVisible?: boolean;
   readonly currentStep?: number; readonly steps?: readonly { readonly index?: number; readonly state: string; readonly code?: string | null }[];
-  readonly groups?: readonly { readonly state: string; readonly steps: readonly [number, number]; readonly code?: string | null }[] };
+  readonly groups?: readonly { readonly state: string; readonly steps: readonly [number, number]; readonly code?: string | null; readonly mayHaveExecuted?: true }[] };
 /** A wallet batch handed to the owner's wallet that FloFi never heard back about: it may have executed (`workflow-runs/state-machine.ts`). */
 const BATCH_OUTCOME_UNKNOWN = 'WALLET_BATCH_OUTCOME_UNKNOWN';
 /**
@@ -127,7 +127,8 @@ export function workflowRunState(run: WorkflowRunFacts): ConversationState {
   const reconciledSteps = (run.steps ?? []).some(step => step.state === 'RECONCILED');
   if (run.stepsVisible !== false && run.code === 'BRIDGE_REFUNDED' && run.state === 'FAILED' && !reconciledSteps) return conversationState('REFUNDED', 'BRIDGE_REFUNDED');
   // An ended or stopped run that handed a batch to the wallet and never heard back: it may have executed — never "cancelled" or "not run".
-  if (run.state !== 'COMPLETED' && ((run.groups ?? []).some(g => g.code === BATCH_OUTCOME_UNKNOWN) || (run.steps ?? []).some(s => s.code === BATCH_OUTCOME_UNKNOWN)))
+  // MASTER-002 (P04): after End rewrites the codes, a Solana request that may have run is known only by the group's own record, as the channels read it.
+  if (run.state !== 'COMPLETED' && ((run.groups ?? []).some(g => g.code === BATCH_OUTCOME_UNKNOWN || g.mayHaveExecuted === true) || (run.steps ?? []).some(s => s.code === BATCH_OUTCOME_UNKNOWN)))
     return conversationState('NEEDS_ATTENTION', 'BATCH_OUTCOME_UNKNOWN', { final: false, nextStep: 'OWNER_DECIDES_IN_SIGNING_PAGE' });
   // The same rule as the channels' workflow observation: only while the run waits on the current step's reconciliation, never for a partly executed batch.
   const partlyExecuted = [run, ...run.groups ?? [], ...run.steps ?? []].some(item => item.code === 'WALLET_BATCH_PARTIALLY_EXECUTED');
@@ -342,6 +343,22 @@ const FAMILIES: readonly (readonly [RegExp, Plain])[] = [
       'wallet again (that would pay every recipient twice). Check your wallet\u2019s activity, then end the run.',
     PT: 'Uma transação que você assinou antes para este Pagamento em lote foi executada na Solana fora do FloFi, então o FloFi não vai pedir de novo à sua carteira (isso ' +
       'pagaria cada destinatário duas vezes). Confira a atividade da sua carteira e depois encerre a execução.' }],
+  // MASTER-002 (P04): the same four for one Solana step FloFi Wallet signs by itself.
+  [/^SOLANA_STEP_EARLIER_REQUEST_LIVE$/, { EN: 'Nothing was sent. The request FloFi prepared earlier for this step can still land on Solana for a short time, so FloFi asks ' +
+      'your wallet again only once it no longer can. Try again in a minute.',
+    PT: 'Nada foi enviado. O pedido que o FloFi preparou antes para esta etapa ainda pode ser executado na Solana por pouco tempo, então o FloFi só pede de novo à sua ' +
+      'carteira quando ele não puder mais ser executado. Tente de novo em um minuto.' }],
+  [/^SOLANA_STEP_EARLIER_REQUEST_UNPROVEN$/, { EN: 'FloFi cannot check yet whether the earlier request of this step ran on Solana, so it does not ask your wallet again. ' +
+      'Try again in a minute.',
+    PT: 'O FloFi ainda não consegue verificar se o pedido anterior desta etapa foi executado na Solana, então não pede de novo à sua carteira. Tente de novo em um minuto.' }],
+  [/^SOLANA_STEP_EARLIER_REQUEST_LANDED$/, { EN: 'A transaction you signed earlier for this step ran on Solana outside FloFi, so FloFi will not ask your wallet again. ' +
+      'Check your wallet\u2019s activity, then end the run.',
+    PT: 'Uma transação que você assinou antes para esta etapa foi executada na Solana fora do FloFi, então o FloFi não vai pedir de novo à sua carteira. Confira a ' +
+      'atividade da sua carteira e depois encerre a execução.' }],
+  [/^SOLANA_STEP_EARLIER_REQUEST_UNPROVABLE$/, { EN: 'FloFi cannot prove from the chain that the earlier request of this step never ran, so it will not ask your wallet again. ' +
+      'Check your wallet\u2019s activity, then end the run.',
+    PT: 'O FloFi não consegue provar pela rede que o pedido anterior desta etapa nunca foi executado, então não vai pedir de novo à sua carteira. Confira a atividade da ' +
+      'sua carteira e depois encerre a execução.' }],
   // KAN-20: the Solana-only authoring refusals (the EVM recipient sentence above is unchanged) and the Solana Batch Payment core's refusal families, each
   // before the generic families that would word them as "too many requests", "invalid details" or "not available".
   [/^BATCH_PAYMENT_SOLANA_RECIPIENT_INVALID$/, { EN: 'A recipient is not a Solana wallet address FloFi can pay: it must be a base58 address written exactly as given ' +

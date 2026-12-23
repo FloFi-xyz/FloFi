@@ -23,7 +23,9 @@
  *
  *   EVM_WALLET_BATCH       EIP-5792 `wallet_sendCalls` (atomic required, no capabilities): one wallet confirmation; the wallet signs and
  *                          sends from the owner's account. A wallet reporting `atomic: ready` upgrades the account to its own smart account
- *                          inside that same confirmation (one-time setup, shown by the wallet).
+ *                          inside that same confirmation (one-time setup, shown by the wallet). FloFi Wallet reports `supported` only for an
+ *                          address already upgraded to a reviewed smart account: its batch is one transaction of that address to itself, which
+ *                          the owner confirms in FloFi Wallet, pays in ETH, and FloFi sends (`user-funded/own-batch.ts`).
  *   EVM_USER_OPERATION     an ERC-4337 v0.7 user operation of the owner's own EIP-7702 MetaMask smart account, signed upfront as EIP-712
  *                          typed data (one signature); FloFi relays it through a bundler when due; the EntryPoint charges the gas to the
  *                          owner's account prefund. Needs an upgraded account and a bundler for that chain. Never for a group with an Aave
@@ -32,6 +34,8 @@
  *   EVM_OWNER_STEP         the step's own flow (simulate → review → wallet confirmation), one or more confirmations per step.
  *   SOLANA_SIGN_ALL        one wallet prompt signs every transaction of the group (Wallet Standard `solana:signTransaction` with several
  *                          inputs); FloFi submits them in order, each after the previous confirmed. Recent blockhashes: submitted at once.
+ *                          BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P04): FloFi Wallet confirms one transaction per request, so its groups hold ONE step
+ *                          each (`FLOFI_SOLANA_GROUP_STEPS`): signed, submitted and reconciled before the next one is prepared. Never atomic.
  *   SOLANA_DURABLE_NONCE   the same, signed upfront with owner-controlled durable nonce accounts (one-time setup transaction, owner-paid
  *                          rent, refundable), so a delayed group stays valid until its delivery; revocable by advancing the nonce.
  *   SOLANA_OWNER_STEP      the step's own flow, one wallet prompt per transaction.
@@ -83,18 +87,35 @@ export type UserFundedFacts = { readonly enabled: boolean; readonly code: string
    */
   readonly tokenGasChains?: readonly string[];
   /**
+   * BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P02): the chains whose configured bundler may carry a FloFi Wallet address's FIRST atomic operation paid in its own ETH
+   * (`user-funded/first-use.ts`: decided when it is prepared, only for a Batch Payment, only where Circle cannot carry it). Every chain with a bundler.
+   */
+  readonly firstUseChains?: readonly string[];
+  /**
    * Review B1/LQ1 (ADR-0010 §4, §5): where a step's own flow may pay its fee in a token when the owner's native coin is short — Pimlico's Kora on
    * Solana swaps and transfers (`koraTokenGas`), 0x Gasless on Robinhood Chain ERC-20 swaps (`gaslessSwapChains`). Read only to warn, before the
    * first signature, about later steps on the same chain that still need the native coin (`gas-abstraction/native-later.ts`); never a plan input.
    */
-  readonly koraTokenGas?: boolean; readonly gaslessSwapChains?: readonly string[] };
+  readonly koraTokenGas?: boolean; readonly gaslessSwapChains?: readonly string[];
+  /**
+   * BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P01, P04): true where a step of a run would be charged FloFi's fee by its own flow here (`runStepCollectsFee`,
+   * from the server's own configuration: the local services only). A grouped step may carry no fee, so such a step stays in its own flow for FloFi
+   * Wallet: the fee never disappears because of how the wallet signs. Absent (every deployment): a run's step is never charged alone.
+   */
+  readonly stepFee?: true };
+/**
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P04): how many Solana transactions FloFi Wallet signs in one group. Privy shows one confirmation per
+ * transaction and returns a signature only once its own screen is closed, while a blockhash lives about a minute: collecting several signatures
+ * before the first is sent would let the later ones expire in the person's hands. One: each is signed, sent and confirmed before the next.
+ */
+export const FLOFI_SOLANA_GROUP_STEPS = 1;
 /**
  * What the owner's wallets can do, as reported in the browser at `/approve` (EIP-5792 `wallet_getCapabilities`, Wallet Standard features).
  * Reports only choose the interaction; every artifact is still verified server-side (signer, account code, calls) before it is used.
  */
 export type WalletProfile = {
   readonly eip155?: { readonly wallet: 'INJECTED' | 'FLOFI_WALLET';
-    /** Per CAIP-2 chain: the wallet's EIP-5792 `atomic` capability status. Absent: unknown / not reported. */
+    /** Per CAIP-2 chain: the wallet's EIP-5792 `atomic` capability status (`domain/wallet-capabilities.ts`). Absent: unknown / not reported. */
     readonly atomic: Readonly<Record<string, 'supported' | 'ready' | 'unsupported'>>;
     /** The wallet signs EIP-712 typed data for the account's own user operations. */
     readonly typedData: boolean };
@@ -156,7 +177,7 @@ export const defaultBuildable = (s: StepRequirement): boolean => USER_FUNDED_BUI
  * exactly those legs. EVM steps never meet this cut, so every EVM plan is unchanged.
  */
 function partition(steps: readonly StepRequirement[], buildable: (s: StepRequirement) => boolean,
-  bindings: WorkflowRequirement['bindings'], atomic: NonNullable<WorkflowRequirement['atomic']> = []): { readonly members: StepRequirement[]; readonly dependent: boolean }[] {
+  bindings: WorkflowRequirement['bindings'], atomic: NonNullable<WorkflowRequirement['atomic']> = [], solanaSteps = Number.POSITIVE_INFINITY): { readonly members: StepRequirement[]; readonly dependent: boolean }[] {
   const out: { members: StepRequirement[]; dependent: boolean }[] = [];
   let current: StepRequirement[] = [], dependent = false;
   const close = () => { if (current.length) out.push({ members: current, dependent }); current = []; dependent = false; };
@@ -167,11 +188,13 @@ function partition(steps: readonly StepRequirement[], buildable: (s: StepRequire
     const dependsInside = step.namespace === 'solana' && bindings.some(b => b.step === step.index && current.some(c => c.index === b.amountFrom));
     const batchStart = step.namespace === 'solana' && atomic.some(a => a.from === step.index);
     const batchEnd = step.namespace === 'solana' && atomic.some(a => a.to === step.index);
+    // MASTER-002 (P04): a wallet that signs one Solana transaction per request gets one step per group; a Batch Payment's legs are one transaction already.
+    const full = step.namespace === 'solana' && current.length >= solanaSteps && !atomic.some(a => a.from < step.index && step.index <= a.to);
     const sameChainBuildable = last !== undefined && buildable(step) && buildable(last) && last.chain === step.chain && last.action !== 'bridge';
-    const joinable = sameChainBuildable && !dependsInside && !batchStart;
+    const joinable = sameChainBuildable && !dependsInside && !batchStart && !full;
     if (!joinable) close();
     current.push(step);
-    if (sameChainBuildable && dependsInside) dependent = true;
+    if (sameChainBuildable && dependsInside && !full) dependent = true;
     if (!buildable(step) || step.action === 'bridge' || batchEnd) close();
   }
   close();
@@ -192,9 +215,14 @@ export const isSingleEvmTransfer = (requirement: WorkflowRequirement): boolean =
  * A single EVM transfer (`isSingleEvmTransfer`) for a reported wallet runs through its own flow whatever that wallet can batch: a batch would only
  * add a way to fail. `batchSingleTransfer` keeps it one wallet batch where the batch carries what a plain transaction cannot
  * (`user-funded/single-transfer.ts`: a FloFi fee leg, a fee paid in USDC through Circle, a sponsorship it needs).
+ *
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P01, P06): a FloFi Wallet address that is already a reviewed smart account (`supported`) is planned like any wallet
+ * that batches; the FloFi fee follows the one rule of every batch (`platform-fee/integrated.ts` `groupFeePlan`). Its steps keep their own flows only
+ * where those would charge the fee and the batch might not: this deployment's step flows charge a run's steps (`facts.stepFee`), or the run is ONE
+ * Editor card (`ownCardFlow`), whose own flow runs outside any run and collects (`user-funded/flofi-batch.ts`). A Batch Payment has no other way to run.
  */
 export function planExecutionGroups(requirement: WorkflowRequirement, facts: UserFundedFacts, wallets?: WalletProfile,
-  isBuildable: (s: StepRequirement) => boolean | string = defaultBuildable, options: { readonly batchSingleTransfer?: boolean } = {}): GroupPlan {
+  isBuildable: (s: StepRequirement) => boolean | string = defaultBuildable, options: { readonly batchSingleTransfer?: boolean; readonly ownCardFlow?: boolean } = {}): GroupPlan {
   /**
    * P0 universal execution: why a step cannot join a batch, as the builder's own closed code (slippage above the batch limit, an Aave beneficiary
    * that is not the owner, native ETH, ...) instead of one generic code on every surface. Null when it can.
@@ -218,7 +246,10 @@ export function planExecutionGroups(requirement: WorkflowRequirement, facts: Use
   const bindingOf = (index: number) => requirement.bindings.find(b => b.step === index) ?? null;
   const groups: ExecutionGroup[] = [];
   let stepCursor = 0;
-  for (const { members, dependent } of partition(requirement.steps, buildable, requirement.bindings, requirement.atomic ?? [])) {
+  // MASTER-002 (P04): FloFi Wallet's one-step Solana groups, only where this deployment groups Solana steps and grouping one costs FloFi no fee.
+  const flofiSolana = profile.solana?.wallet === 'FLOFI_WALLET' && facts.stepFee !== true && facts.chains.some(c => c.startsWith('solana:'));
+  for (const { members, dependent } of partition(requirement.steps, buildable, requirement.bindings, requirement.atomic ?? [],
+    flofiSolana ? FLOFI_SOLANA_GROUP_STEPS : undefined)) {
     const first = members[0]!, chain = first.chain, namespace = namespaceOfChain(chain);
     if (first.index !== stepCursor) return { ok: false, code: 'WORKFLOW_GROUP_ORDER_INVALID' };
     stepCursor = members.at(-1)!.index + 1;
@@ -235,7 +266,12 @@ export function planExecutionGroups(requirement: WorkflowRequirement, facts: Use
     if (namespace === 'eip155') {
       const evm = profile.eip155;
       const atomic = evm?.atomic[chain] ?? null;
-      const canBatch = chainEnabled && allBuildable && (atomic === 'supported' || atomic === 'ready');
+      const holdsPayment = (requirement.atomic ?? []).some(a => first.index <= a.from && a.to <= members.at(-1)!.index);
+      // MASTER-002 (P01): FloFi Wallet's own batch (`supported` only: it never upgrades an address by itself), under the rule above.
+      // ONE transfer never: its own flow is one plain transaction already, and carries FloFi's fee.
+      const floFi = evm?.wallet === 'FLOFI_WALLET', ownFlows = floFi && !holdsPayment && (facts.stepFee === true || options.ownCardFlow === true || isSingleEvmTransfer(requirement));
+      const offersBatch = (atomic === 'supported' || atomic === 'ready' && !floFi) && !ownFlows;
+      const canBatch = chainEnabled && allBuildable && offersBatch;
       // A user operation needs the account to ALREADY be a smart account (`supported`): a typed-data signature cannot upgrade it, and an
       // operation signed for a plain account is only refused by the bundler after the delivery landed.
       const canUserOp = chainEnabled && allBuildable && evm?.wallet === 'INJECTED' && evm.typedData && facts.bundlerChains.includes(chain) && atomic === 'supported';
@@ -249,10 +285,10 @@ export function planExecutionGroups(requirement: WorkflowRequirement, facts: Use
       const spentSwap = members.some(m => m.action === 'swap' && requirement.bindings.some(b => b.amountFrom === m.index && members.some(c => c.index === b.step)));
       // P0 hotfix (E1): a bridge's Across quote and fill deadline are fixed when it is signed: never a user operation signed upfront and relayed later.
       const bridge = members.some(m => m.action === 'bridge');
-      // P05: FloFi Wallet has no EIP-5792 atomic batch, and a Batch Payment is never split into owner steps: on a chain where Circle may pay the fee,
-      // the group that holds one runs as ONE atomic operation of the owner's own (EIP-7702) account, prepared, simulated and signed when due.
-      const payment = !canBatch && evm?.wallet === 'FLOFI_WALLET' && chainEnabled && allBuildable && (facts.tokenGasChains ?? []).includes(chain)
-        && (requirement.atomic ?? []).some(a => first.index <= a.from && a.to <= members.at(-1)!.index);
+      // P05: a plain FloFi Wallet address has no atomic batch, and a Batch Payment is never split into owner steps: on a chain where Circle may pay the fee,
+      // the group that holds one runs as ONE atomic operation of the owner's own (EIP-7702) account, prepared, simulated and signed when due. MASTER-002 (P02):
+      // so it does where only a bundler is configured (Robinhood Chain, for one): the address then pays that operation in ETH.
+      const payment = !canBatch && floFi && chainEnabled && allBuildable && holdsPayment && [...facts.tokenGasChains ?? [], ...facts.firstUseChains ?? []].includes(chain);
       if (payment) { strategy = 'EVM_USER_OPERATION'; signing = 'WHEN_DUE'; }
       else if (awaitsDelivery !== null) {
         if (canUserOp && !aave && !spentSwap && !bridge) strategy = 'EVM_USER_OPERATION';
@@ -264,15 +300,19 @@ export function planExecutionGroups(requirement: WorkflowRequirement, facts: Use
         }
       } else if (ownTransfer) strategy = 'EVM_OWNER_STEP';
       else if (canBatch) strategy = 'EVM_WALLET_BATCH';
-      else { if (chainEnabled && allBuildable) downgrades.push(atomic === 'unsupported' ? 'WALLET_ATOMIC_BATCH_UNSUPPORTED' : 'WALLET_ATOMIC_BATCH_UNKNOWN'); strategy = 'EVM_OWNER_STEP'; }
+      else { if (chainEnabled && allBuildable) downgrades.push(atomic === 'unsupported' ? 'WALLET_ATOMIC_BATCH_UNSUPPORTED'
+        : floFi && atomic === 'supported' ? 'FLOFI_WALLET_CONFIRMS_EACH_STEP' : 'WALLET_ATOMIC_BATCH_UNKNOWN'); strategy = 'EVM_OWNER_STEP'; }
       if (strategy === 'EVM_WALLET_BATCH' && atomic === 'ready') setup.push('EVM_SMART_ACCOUNT_UPGRADE');
     } else {
       const sol = profile.solana;
       // KAN-20: a Solana Batch Payment group (exactly its legs) is ONE transaction. P05: FloFi Wallet, which signs one transaction per request, signs it
-      // bound to the workflow run (`solana-batch-payment`); any other group of several transactions stays one prompt per step for it, as before.
+      // bound to the workflow run (`solana-batch-payment`).
       const solanaBatch = (requirement.atomic ?? []).some(a => a.from === first.index && a.to === members.at(-1)!.index);
       const flofiBatch = solanaBatch && sol?.wallet === 'FLOFI_WALLET';
-      const canSignAll = chainEnabled && allBuildable && (sol?.signMultiple === true || flofiBatch);
+      // MASTER-002 (P04): and any other single step, whose one transaction it signs the same way, unless the step's own flow is where FloFi's fee is
+      // charged (`stepFee`): then it stays there, as before.
+      const flofiStep = !solanaBatch && flofiSolana;
+      const canSignAll = chainEnabled && allBuildable && (sol?.signMultiple === true || flofiBatch || flofiStep);
       // Durable nonces (SOLANA_DURABLE_NONCE) are not offered in this build (ADR-0008): FloFi's Solana builders need the input balance to
       // simulate the exact message, which a post-delivery group does not have yet. Such a group is signed when due (one more interaction).
       if (awaitsDelivery !== null) {
@@ -303,15 +343,16 @@ export function planExecutionGroups(requirement: WorkflowRequirement, facts: Use
       downgrades.push('WORKFLOW_BINDING_RESOLVED_WHEN_DUE'); signing = 'WHEN_DUE';
       if (strategy === 'EVM_USER_OPERATION') strategy = profile.eip155?.atomic[chain] === 'supported' || profile.eip155?.atomic[chain] === 'ready' ? 'EVM_WALLET_BATCH' : 'EVM_OWNER_STEP';
     }
-    const interactions = ownerStep ? members.length : 1;
-    // ADR-0010 review (C5): a batch or user operation on a chain where Circle may pay the fee, for a wallet that could sign its permit (never FloFi
-    // Wallet): one confirmation if the owner's ETH pays when it is prepared, two signatures if Circle does — not knowable now.
+    // MASTER-002 (P02): a first use paid in ETH is two signatures, the upgrade then the operation (where Circle may pay, `tokenGas` says "at least").
+    const interactions = ownerStep ? members.length : strategy === 'EVM_USER_OPERATION' && profile.eip155?.wallet === 'FLOFI_WALLET' && !(facts.tokenGasChains ?? []).includes(chain) ? 2 : 1;
+    // ADR-0010 review (C5): a batch or user operation on a chain where Circle may pay the fee: one confirmation if the owner's ETH pays when it is
+    // prepared, two signatures if Circle does — not knowable now. MASTER-002 (P01): FloFi Wallet's own batch included (it signs Circle's typed data too).
     // Owner requirement (FloFi Wallet + Circle): a FloFi Wallet group of buildable steps on such a chain stays owner steps (its own flows, the owner's
     // ETH paying, exactly as before) — and, when due, ONLY if the owner's ETH cannot pay it, may run as one Circle-paid operation of the owner's own
     // address instead (three signatures the first time, after the owner agrees to the EIP-7702 upgrade; two afterwards): decided when prepared.
-    // P05: a FloFi Wallet user operation is only ever its Batch Payment group (above), whose fee Circle always pays.
-    const tokenGas = (facts.tokenGasChains ?? []).includes(chain) && ((strategy === 'EVM_WALLET_BATCH' || strategy === 'EVM_USER_OPERATION')
-      && (profile.eip155?.wallet === 'INJECTED' || strategy === 'EVM_USER_OPERATION') || strategy === 'EVM_OWNER_STEP' && profile.eip155?.wallet === 'FLOFI_WALLET' && chainEnabled && allBuildable);
+    // P05: a FloFi Wallet user operation is only ever its Batch Payment group (above), whose fee Circle pays wherever it can.
+    const tokenGas = (facts.tokenGasChains ?? []).includes(chain) && (strategy === 'EVM_WALLET_BATCH' || strategy === 'EVM_USER_OPERATION'
+      || strategy === 'EVM_OWNER_STEP' && profile.eip155?.wallet === 'FLOFI_WALLET' && chainEnabled && allBuildable);
     groups.push({ index: groups.length, namespace, chain, steps, stepFrom: first.index, stepTo: members.at(-1)!.index, strategy, signing, awaitsDelivery,
       interactions, setup: [...new Set(setup)], downgrades: assumed ? [...downgrades, 'WALLET_CAPABILITIES_ASSUMED'] : downgrades, feePayer: 'OWNER_WALLET',
       ...tokenGas ? { tokenGas: 'CIRCLE_USDC_PAYMASTER' as const } : {} });
@@ -356,9 +397,12 @@ export function describeGroup(g: ExecutionGroup): string {
     SOLANA_DURABLE_NONCE: 'one Solana wallet prompt now (durable nonces); FloFi submits when the delivery lands', SOLANA_OWNER_STEP: 'one Solana wallet prompt per step',
   };
   // ADR-0010 review (C5): the fee of such a group may be paid from the owner's USDC through Circle — then two signatures, said in words.
-  // P05: an operation signed when due is a FloFi Wallet Batch Payment's (any other wallet's is signed upfront): its fee is always paid in USDC.
+  // P05: an operation signed when due is a FloFi Wallet Batch Payment's (any other wallet's is signed upfront). MASTER-002 (P02): without Circle on the
+  // chain, its fee is paid in the address's own ETH, and it exists only to upgrade the address the first time.
+  if (!g.tokenGas && g.strategy === 'EVM_USER_OPERATION' && g.signing === 'WHEN_DUE')
+    return `${steps} on ${g.chain}: one atomic operation signed in FloFi Wallet${g.awaitsDelivery !== null ? ', when the delivery lands' : ''}: every payment, or none; its network fee is paid in ETH by your address (two signatures the first time: a smart-account upgrade you agree to first, then the operation)`;
   if (g.tokenGas && g.strategy === 'EVM_USER_OPERATION' && g.signing === 'WHEN_DUE')
-    return `${steps} on ${g.chain}: one atomic operation signed in FloFi Wallet${g.awaitsDelivery !== null ? ', when the delivery lands' : ''}: every payment, or none; its network fee is paid from your USDC through Circle (three signatures the first time (a smart-account upgrade you agree to first, a USDC permit, then the operation), two afterwards).`;
+    return `${steps} on ${g.chain}: one atomic operation signed in FloFi Wallet${g.awaitsDelivery !== null ? ', when the delivery lands' : ''}: every payment, or none; its network fee is paid from your USDC through Circle (three signatures the first time (a smart-account upgrade you agree to first, a USDC permit, then the operation), two afterwards), or in ETH by your address when Circle cannot carry it (two signatures the first time).`;
   const tokenGas = !g.tokenGas ? '' : g.strategy === 'EVM_OWNER_STEP'
     ? ' (when your ETH cannot pay them, FloFi Wallet can pay them in USDC through Circle as one operation instead: three signatures the first time (a smart-account upgrade you agree to first, a USDC permit, then the operation), two afterwards)'
     : ' (in USDC through Circle when your ETH cannot pay them: then two signatures (a USDC permit, then the operation) instead of one)';

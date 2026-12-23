@@ -134,6 +134,10 @@ export function createPgChannelStore(db: Database, tenantId: string): ChannelSto
       [tenantId, conversationId, token])).rows[0];
       return Boolean(row);
     },
+    async abandon(conversationId, token) {
+      await db.query(`UPDATE channel_conversations SET lease_token = NULL, lease_until = NULL WHERE tenant_id = $1 AND conversation_id = $2 AND lease_token = $3`,
+        [tenantId, conversationId, token]);
+    },
     async claimDue(conversationId, now, limit, kinds) {
       const rows = (await db.query(`UPDATE channel_outbox SET status = 'SENDING', updated_at = $3 WHERE (tenant_id, outbox_id) IN (
           SELECT tenant_id, outbox_id FROM channel_outbox WHERE tenant_id = $1 AND conversation_id = $2 AND kind = ANY($5::text[])

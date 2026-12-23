@@ -12,7 +12,8 @@ import { CERTIFIED_FORWARD_MIGRATIONS, createLogger, createPostgresWorkQueue, fo
 import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
-import { botApi, textUpdate, telegramEnv, telegramRequest, TELEGRAM_USER, visibleText } from '../channels/telegram/fixtures.test-harness.ts';
+import { botApi, textUpdate, telegramEnv, telegramRequest, TELEGRAM_OTHER_USER, TELEGRAM_USER, visibleText } from '../channels/telegram/fixtures.test-harness.ts';
+import { telegramUserDigest } from '../channels/telegram/config.ts';
 import { handleTelegramWebhook } from '../channels/telegram/handler.ts';
 import { applyApproval, claimApproval, resumeApproval, createPgHandoffStore, fixedWindow } from '../platform/index.ts';
 import { automationHarness, enabledRuntime, OWNER_A, OWNER_B, scriptedPrices, weeklyDca } from './automation.test-harness.ts';
@@ -46,7 +47,8 @@ const holdWallet = (address: string) => t.db.query(`INSERT INTO flofi_account_wa
   VALUES ('default', 'EVM', $1, $2, 'EXTERNAL', 'io.metamask', 'MetaMask', 'NONE', 'MetaMask')`, [address, ACCOUNT]);
 
 function deployment() {
-  const f = telegramEnv({ FLOFI_AUTOMATIONS: 'enabled', FLOFI_AUTOMATION_SECRET: 'automation-secret-'.padEnd(48, 'x') }), api = botApi();
+  const f = telegramEnv({ FLOFI_AUTOMATIONS: 'enabled', FLOFI_AUTOMATION_SECRET: 'automation-secret-'.padEnd(48, 'x'),
+    FLOFI_TELEGRAM_ALLOWED_USERS: [TELEGRAM_USER, TELEGRAM_OTHER_USER].map(user => telegramUserDigest(String(user))).join(',') }), api = botApi();
   const config = readAutomationConfig(f.env) as AutomationConfig;
   if (!config.enabled) throw new Error('AUTOMATION_CONFIG');
   const host = { db: t.db, tenantId: 'default' };
@@ -57,7 +59,8 @@ function deployment() {
     channelLog: sink });
   const service = createAutomationService({ config, db: t.db, store: createPgAutomationStore(t.db, 'default'), handoffs: createPgHandoffStore(t.db, 'default'),
     allow: fixedWindow(t.db, 'default').allow, runtime: enabledRuntime, price: prices.source, log: automationLogger(sink), now, newId: newAutomationId, telegramAvailable: true });
-  const say = (text: string) => handleTelegramWebhook(telegramRequest(textUpdate(text, { user: TELEGRAM_USER }), f.webhookSecret), { env: f.env, host, runtime: enabledRuntime,
+  const say = (text: string, user = TELEGRAM_USER, language = 'en') => handleTelegramWebhook(telegramRequest(textUpdate(text, { user,
+    from: { id: user, is_bot: false, first_name: 'Test', language_code: language } }), f.webhookSecret), { env: f.env, host, runtime: enabledRuntime,
     fetch: api.fetch, interpreter: null, logger: sink, sleep: async () => undefined });
   const dispatch = () => dispatchAutomations(rt(), createPostgresWorkQueue({ db: t.db, ownerId: 'w', tenantId: 'default' }), silent, 'w');
   return { api, service, say, dispatch, keys: config.keys, set(at: string) { clock = new Date(at); } };
@@ -275,6 +278,117 @@ describe('BUILD-FLOFI-PRODUCT-FIX-004 (P01): reconnecting a chat that sent STOP,
     expect((await d.service.overview(OWNER_A)).telegram).toMatchObject({ account: null, heldByAccount: true });
     expect((await d.service.overview(OWNER_B)).telegram).toMatchObject({ heldByAccount: false });
     expect((await d.service.overview(OWNER_A, ACCOUNT)).telegram).not.toHaveProperty('heldByAccount');
+  });
+});
+
+describe('BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P11): a connection attempt always gets an answer, and never blocks the next one', () => {
+  beforeEach(async () => { await t.db.query('TRUNCATE mcp_rate_limits'); await holdWallet(OWNER_A.address); });
+  const linkedRows = async () => (await t.db.query('SELECT account_id FROM automation_account_notification_targets ORDER BY account_id')).rows.map(r => r.account_id);
+  const chats = async () => (await t.db.query(`SELECT status, state_ciphertext IS NULL AS stateless, address_ciphertext IS NULL AS addressless, lease_token IS NULL AS free
+    FROM channel_conversations`)).rows;
+  const pending = async () => (await t.db.query(`SELECT 1 FROM channel_events WHERE status = 'PENDING'`)).rowCount;
+  const REFUSED = /^That code is not valid/, CONNECTED = /^This chat now receives FloFi automation notifications for every wallet of your FloFi account/;
+  const STOPPED = { status: 'OPTED_OUT', stateless: true, addressless: true, free: true };
+
+  it('after STOP, a refused code is answered and leaves the chat stopped; the next valid code links at once', async () => {
+    const d = deployment();
+    await d.say('/start'); await d.say('stop');
+    // Used up, unknown and too many: each is answered, none restarts the chat, stores anything about it or keeps its lease.
+    for (const text of ['/start auto_AAAA-BBBB-CCCC', 'automations AAAA-BBBB-CCCC', 'AAAA-BBBB-CCCC']) {
+      const before = d.api.texts().length;
+      await d.say(text);
+      expect(d.api.texts()).toHaveLength(before + 1);
+      expect(d.api.texts().at(-1)).toMatch(REFUSED);
+      expect(await chats()).toEqual([STOPPED]);
+      expect(await pending()).toBe(0);
+    }
+    expect(await linkedRows()).toEqual([]);
+    await d.say(`/start auto_${(await d.service.telegramLinkCode(OWNER_A, ACCOUNT)).code}`);
+    expect(d.api.texts().at(-1)).toMatch(CONNECTED);
+    expect(await linkedRows()).toEqual([ACCOUNT]);
+    expect(await chats()).toEqual([{ status: 'ACTIVE', stateless: false, addressless: false, free: true }]);
+  });
+
+  it('after STOP, the attempt limit and a message that looks like a secret are answered too, and anything else stays unanswered', async () => {
+    const d = deployment();
+    await d.say('/start'); await d.say('stop');
+    for (let i = 0; i < 5; i++) await d.say('AAAA-BBBB-CCCC');
+    await d.say('AAAA-BBBB-CCCC');
+    expect(d.api.texts().at(-1)).not.toMatch(REFUSED);
+    await d.say('my seed phrase is abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about');
+    expect(d.api.texts().at(-1)).toMatch(/seed phrase|private key/i);
+    const before = d.api.texts().length;
+    await d.say('hello');
+    expect(d.api.texts()).toHaveLength(before);
+    expect(await chats()).toEqual([STOPPED]);
+    expect(await pending()).toBe(0);
+  });
+
+  it('Start pressed again with the code that connected this chat says it is connected; another chat, or a link ended since, learns nothing', async () => {
+    const d = deployment(), { code } = await d.service.telegramLinkCode(OWNER_A, ACCOUNT);
+    await d.say(`/start auto_${code}`);
+    expect(d.api.texts().at(-1)).toMatch(CONNECTED);
+    const link = async () => (await t.db.query('SELECT conversation_id, linked_at, expires_at FROM automation_account_notification_targets')).rows;
+    const first = await link();
+    await d.say(`/start auto_${code}`);
+    expect(d.api.texts().at(-1)).toBe('This chat is already connected to FloFi notifications.');
+    // Nothing was linked, moved or extended.
+    expect(await link()).toEqual(first);
+    await d.say(`/start auto_${code}`, TELEGRAM_OTHER_USER);
+    expect(d.api.texts().at(-1)).toMatch(REFUSED);
+    expect(await link()).toEqual(first);
+    // Disconnected in FloFi: the old code is an old code again, and a new one connects.
+    await d.service.telegramUnlink(OWNER_A, ACCOUNT);
+    await d.say(`/start auto_${code}`);
+    expect(d.api.texts().at(-1)).toMatch(REFUSED);
+    await d.say(`/start auto_${(await d.service.telegramLinkCode(OWNER_A, ACCOUNT)).code}`);
+    expect(d.api.texts().at(-1)).toMatch(CONNECTED);
+  });
+
+  it('a chat still marked stopped although its code linked it (the turn ended between the two) is resumed by the same code', async () => {
+    const d = deployment();
+    await d.say('/start'); await d.say('stop');
+    const { code } = await d.service.telegramLinkCode(OWNER_A, ACCOUNT);
+    await d.say(`/start auto_${code}`);
+    await t.db.query("UPDATE channel_conversations SET status = 'OPTED_OUT', state_ciphertext = NULL, address_ciphertext = NULL");
+    await d.say(`/start auto_${code}`);
+    expect(d.api.texts().at(-1)).toBe('This chat is already connected to FloFi notifications.');
+    expect(await linkedRows()).toEqual([ACCOUNT]);
+    expect(await chats()).toEqual([{ status: 'ACTIVE', stateless: false, addressless: false, free: true }]);
+  });
+
+  it('the same holds for the code of a wallet without an account', async () => {
+    const d = deployment();
+    const wallet = await d.service.telegramLinkCode(OWNER_B, null);
+    await d.say(wallet.code); await d.say(wallet.code);
+    expect(d.api.texts().at(-1)).toBe('This chat is already connected to FloFi notifications.');
+    await d.say(wallet.code, TELEGRAM_OTHER_USER);
+    expect(d.api.texts().at(-1)).toMatch(REFUSED);
+  });
+
+  it('a Start link whose code did not arrive whole says how to connect; harmless whitespace is not a reason to refuse; plain /start is unchanged', async () => {
+    const d = deployment();
+    await d.say('/start');
+    const welcome = d.api.texts().at(-1)!;
+    expect(welcome).toMatch(/^Hi! I set up swaps, transfers and alerts/);
+    for (const broken of ['/start auto_', '/start auto_AAAA-BBBB', '/start auto_AAAA-BBBB-CCCC extra']) { await d.say(broken); expect(d.api.texts().at(-1)).toMatch(REFUSED); }
+    await d.say('/start');
+    expect(d.api.texts().at(-1)).toBe(welcome);
+    await d.say('stop'); await d.say('/start auto_');
+    expect(d.api.texts().at(-1)).toMatch(REFUSED);
+    expect(await chats()).toEqual([STOPPED]);
+    await d.say(`/start   auto_ ${(await d.service.telegramLinkCode(OWNER_A, ACCOUNT)).code}  `);
+    expect(d.api.texts().at(-1)).toMatch(CONNECTED);
+  });
+
+  it('connecting never changes the language of the chat: the first exchange speaks the app\'s, a later one keeps the conversation\'s', async () => {
+    const d = deployment();
+    await d.say(`/start auto_${(await d.service.telegramLinkCode(OWNER_A, ACCOUNT)).code}`, TELEGRAM_USER, 'pt-br');
+    expect(d.api.texts().at(-1)).toMatch(/^Esta conversa agora recebe as notificações/);
+    await d.say(`/start auto_${(await d.service.telegramLinkCode(OWNER_A, ACCOUNT)).code}`, TELEGRAM_USER, 'pt-br');
+    expect(d.api.texts().at(-1)).toMatch(/^Esta conversa agora recebe as notificações/);
+    await d.say('/help', TELEGRAM_USER, 'pt-br');
+    expect(d.api.texts().at(-1)).not.toMatch(/\bYou\b/);
   });
 });
 

@@ -83,11 +83,17 @@ export async function loadSigningRun(flow: SigningFlow, runId: string): Promise<
       return unwrap(await solanaMainnetLiquidityStatus(runId));
     }
     // Owner requirement (FloFi Wallet + Circle): the user-funded workflow run and its groups, exactly as the run store holds them.
-    case 'base-circle-gas': case 'arbitrum-circle-gas': case 'ethereum-circle-gas': return loadCircleSigningRun(runId);
+    // MASTER-002 (P02): and for its due first use paid in ETH, the same operation strategy.
+    case 'base-circle-gas': case 'arbitrum-circle-gas': case 'ethereum-circle-gas':
+    case 'base-first-use': case 'arbitrum-first-use': case 'ethereum-first-use': case 'robinhood-first-use': return loadCircleSigningRun(runId);
+    // MASTER-002 (P01): the same run and groups, for its due FloFi Wallet batch (with the same delivery re-check: an EVM group may spend what a bridge delivered).
+    case 'base-wallet-batch': case 'arbitrum-wallet-batch': case 'ethereum-wallet-batch': case 'robinhood-wallet-batch': return loadCircleSigningRun(runId, 'EVM_WALLET_BATCH');
     // P05: the same run and groups, for its due Solana Batch Payment or the cancellation of an operation it can no longer relay. Neither needs the
     // delivery re-check of a Circle-paid group: only an EVM token received from a universal route carries a delivery proof (`proofRequired`), a Solana
     // preparation read its deliveries when it was made and lives only as long as its blockhash, and a cancellation moves nothing.
-    case 'solana-batch-payment': case 'base-operation-revoke': case 'arbitrum-operation-revoke': case 'ethereum-operation-revoke':
+    // MASTER-002 (P04): nor does its due Solana step, for the same reason.
+    case 'solana-batch-payment': case 'solana-workflow-step': case 'base-operation-revoke': case 'arbitrum-operation-revoke': case 'ethereum-operation-revoke':
+    case 'robinhood-operation-revoke':
       return (await loadGroupRun(runId)).loaded;
   }
 }
@@ -105,9 +111,9 @@ async function loadGroupRun(runId: string) {
   if (!run) throw new Error('WORKFLOW_RUN_NOT_FOUND');
   return { store, loaded: { run, groups: await store.groups(runId) } satisfies CircleSigningRun };
 }
-async function loadCircleSigningRun(runId: string): Promise<CircleSigningRun> {
+async function loadCircleSigningRun(runId: string, strategy: 'EVM_USER_OPERATION' | 'EVM_WALLET_BATCH' = 'EVM_USER_OPERATION'): Promise<CircleSigningRun> {
   const { store, loaded: { run, groups } } = await loadGroupRun(runId);
-  const group = groups.find(g => g.state === 'PREPARED' && g.strategy === 'EVM_USER_OPERATION' && g.stepFrom <= run.currentStep && run.currentStep <= g.stepTo);
+  const group = groups.find(g => g.state === 'PREPARED' && g.strategy === strategy && g.stepFrom <= run.currentStep && run.currentStep <= g.stepTo);
   const refusal = group ? preparedGroupDeliveryRefusal(run, group, await store.steps(runId)) : null;
   if (refusal) throw new Error(refusal);
   return { run, groups };
@@ -127,6 +133,28 @@ export async function managedOwnerDeliveryRefusal(context: SigningContext, owner
   if (!run) return required ? 'EXECUTION_RUN_NOT_FOUND' : null;
   return loadedOwnerStepDeliveryRefusal(host.db, { tenantId: host.tenantId, flow, owner,
     workflowId: run.workflow_id, createdAt: run.created_at, load: async () => record });
+}
+
+/**
+ * BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P01): the read-only transport a workflow run's EVM groups are prepared with on this deployment, or null where that chain is not
+ * enabled for them. FloFi Wallet's batch capability, its gate and its receipts read the chain through it, so they exist exactly where a batch can.
+ */
+export async function groupTransport(chainId: number) {
+  const { userFundedRuntime } = await import('../user-funded/runtime.ts');
+  return userFundedRuntime(process.env).deps?.evm(`eip155:${chainId}`) ?? null;
+}
+export async function managedEvmAccountCode(chainId: number, address: string): Promise<string> {
+  const code = await (await groupTransport(chainId))?.rpc('eth_getCode', [address.toLowerCase(), 'latest']);
+  if (typeof code !== 'string' || !/^0x[0-9a-fA-F]*$/.test(code)) throw new Error('FLOFI_WALLET_NETWORK_READ_FAILED');
+  return code.toLowerCase();
+}
+/** MASTER-002 (P01): FloFi's record of a batch in its run, before it is sent, and only while its FloFi fee leg (if any) is still one FloFi collects. */
+export async function recordManagedBatch(runId: string, batch: { readonly groupIndex: number; readonly preparationId: string }, hash: string): Promise<boolean> {
+  const [{ store, loaded }, { userFundedRuntime }, { preparedPlatformFee }, { recordOwnBatch }] = await Promise.all([loadGroupRun(runId), import('../user-funded/runtime.ts'),
+    import('../user-funded/groups.ts'), import('../workflow-runs/own-batch-record.ts')]);
+  const fee = preparedPlatformFee(loaded.groups.find(g => g.groupIndex === batch.groupIndex)?.prepared);
+  if (fee && !await (userFundedRuntime(process.env).deps?.platformFeeStillCollectable?.(fee) ?? false)) return false;
+  return recordOwnBatch(store, runId, { ...batch, hash }, new Date());
 }
 
 let local: ManagedWalletEvm | null = null;
@@ -167,7 +195,7 @@ export function signingDeps(wallets: readonly AccountWallet[]): ManagedSigningDe
     managed: (ecosystem, address) => managed.some(wallet => wallet.ecosystem === ecosystem && wallet.address === canonicalAddress(ecosystem, address)),
     pendingNonce: async (chainId, address) => BigInt(await managedEvmPendingNonce(chainId, address)),
     fees: async chainId => { const fees = await managedEvmFees(chainId); return { maxFeePerGas: BigInt(fees.maxFeePerGas), maxPriorityFeePerGas: BigInt(fees.maxPriorityFeePerGas) }; },
-    broadcastRefusal: managedEvmBroadcastRefusal,
+    broadcastRefusal: managedEvmBroadcastRefusal, accountCode: managedEvmAccountCode,
   };
 }
 export const claimDigest = (purpose: 'signature' | 'broadcast', attempt: string) => createHash('sha256').update(`flofi-wallet-${purpose}:${attempt}`).digest('hex');

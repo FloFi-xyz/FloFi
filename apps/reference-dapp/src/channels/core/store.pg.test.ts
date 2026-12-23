@@ -75,6 +75,18 @@ describe('BUILD-CHANNELS-001 channel store (PostgreSQL, migration 0009)', () => 
     await expect(t.db.query(`UPDATE channel_events SET payload_ciphertext = $2 WHERE conversation_id = $1`, [c.conversationId, randomBytes(40)])).rejects.toThrow();
   });
 
+  it('a holder whose turn failed ends its own lease with the event still pending; it never ends another holder\'s (MASTER-002 P11)', async () => {
+    const s = store(), c = await conversation(), failed = leaseToken(), next = leaseToken();
+    await s.recordEvents([event(c.conversationId, 'failed-turn')], NOW);
+    expect(await s.acquire(c.conversationId, failed, NOW, 300)).toBe(true);
+    await s.nextEvent(c.conversationId, failed, NOW);
+    await s.abandon(c.conversationId, failed);
+    expect(await s.acquire(c.conversationId, next, NOW, 300)).toBe(true);
+    expect((await s.nextEvent(c.conversationId, next, NOW))?.attempts).toBe(2);
+    await s.abandon(c.conversationId, failed);
+    expect(await s.acquire(c.conversationId, failed, NOW, 300)).toBe(false);
+  });
+
   it('delivers the outbox once per key, in order, and applies provider reports monotonically (crash recovery included)', async () => {
     const s = store(), c = await conversation();
     expect((await s.enqueue(c.conversationId, [outbox(`notify:${c.conversationId}:a`, 0), outbox(`notify:${c.conversationId}:b`, 1)], NOW)).length).toBe(2);

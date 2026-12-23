@@ -214,8 +214,8 @@ function approvalLine(step: WorkflowStep, pt: boolean): string {
       : 'Composition: a USDC approval to the Aave Pool before Supply and an approval to the swap router before Swap; each step is signed separately.';
     case 'TEMPLATE': return pt ? 'Template: nunca executa e não precisa de approval.' : 'Template: never executes and needs no approval.';
     case 'TRANSFER': return pt ? 'Envio: sem approval; sua carteira assina a única transação, mostrada na Review.' : 'Send: no approval; your wallet signs the single transaction, shown in Review.';
-    case 'BATCH_PAYMENT': return pt ? 'Pagamento em lote: sem approval; sua carteira autoriza todos os pagamentos de uma vez, em um lote atômico (todos ou nenhum), mostrado na Review.'
-      : 'Batch Payment: no approval; your wallet authorizes every payment at once, as one atomic batch (all or none), shown in Review.';
+    case 'BATCH_PAYMENT': return pt ? 'Pagamento em lote: sem approval; todos os pagamentos vão juntos, em uma operação atômica (todos ou nenhum), mostrada na Review.'
+      : 'Batch Payment: no approval; every payment goes together, in one atomic operation (all or none), shown in Review.';
     case 'OTHER': return pt ? 'Este passo tem seu próprio painel de Review, que lista cada transação.' : 'This step has its own Review panel, which lists every transaction.';
   }
 }

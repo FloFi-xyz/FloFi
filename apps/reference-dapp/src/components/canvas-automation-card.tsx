@@ -21,6 +21,7 @@ import { useLocale } from '../i18n/locale';
 import { ActionIcon } from './action-icon';
 import { TokenIdentity, TokenRouteNote } from './automation-token-picker';
 import { AccountTelegram } from './automations-workspace';
+import { currentFloFiPrivy } from '../accounts/privy-context';
 import { useCanvasAutomation, type CanvasAutomationController } from '../state/canvas-automation';
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import { MARKET_ASSETS } from '../domain/market-overview';
@@ -323,11 +324,12 @@ function Card({ automation, card, connecting }: { automation: CanvasAutomationCo
     <form className="composer-amount-form automation-card-fields nodrag nopan" aria-label={tr('Automation settings')} onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}
       onSubmit={event => { event.preventDefault(); if (!action.disabled && action.kind !== 'status' && action.kind !== 'verify') automation.act(); }}>
       {bound ? <RuleFields automation={automation} card={card}/> : <DraftFields automation={automation} card={card} picker={picker} watch={watch.node}/>}
-      {telegram?.available && automation.owner ? <AccountTelegram key={automation.owner.namespace + automation.owner.address} owner={automation.owner} render={view =>
+      {telegram?.available && automation.owner ? <AccountTelegram key={automation.owner.namespace + automation.owner.address + (currentFloFiPrivy()?.userId ?? '')} owner={automation.owner} render={view =>
         <div className="automation-card-notifications">
           <span>{tr(view.state === 'linked' && rule?.telegramEnabled !== false ? 'Notifications: FloFi and Telegram' : 'Notifications: FloFi')}</span>
           {view.state === 'unlinked' && <button type="button" className="telegram-connect" disabled={view.busy} onClick={view.connect}>{tr('Connect Telegram')}</button>}
           {view.state !== 'linked' && view.detail}
+          {view.state === 'verify' && <span>{tr('Verify this wallet to connect Telegram.')}</span>}
         </div>}/> : <span className="composer-quote-note">{tr('Notifications: FloFi')}</span>}
       {action.note && <span className="composer-amount-error" role="status">{tr(action.note)}</span>}
       {message && <span className={message.tone === 'error' ? 'composer-amount-error' : 'composer-quote-note'} role={message.tone === 'error' ? 'alert' : 'status'}>{tr(message.text, message.code ?? '')}</span>}
