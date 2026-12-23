@@ -67,22 +67,28 @@ test('V2 sidebar, portfolio, history, Telegram, privacy and saved preferences', 
 test('moving between the conversation, the Canvas and the pages keeps one shell, waits for no round trip and queues few Server Actions', async ({ page }) => {
   test.setTimeout(60_000);
   const parts = ['[data-appv2]', '[data-appv2] > aside', '[data-appv2] [data-tour="wallets"] > *', '#appv2-main'];
-  const actions: string[] = [], reads: string[] = [], documents: string[] = [], fetched = new Set<string>(), fetching = { open: 0, last: 0 };
+  const actions: string[] = [], reads: string[] = [], documents: string[] = [], fetched = new Set<string>(), fetching = { open: 0, last: 0 }, opening = { open: 0, last: 0 };
+  const isOpening = (request: Request) => Boolean(request.headers()['next-action']) || new URL(request.url()).pathname === '/api/app/reads';
   page.on('request', request => {
     const url = new URL(request.url());
     if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documents.push(url.pathname);
     if (request.headers()['next-action']) actions.push(request.headers()['next-action']!);
     if (url.pathname === '/api/app/reads') reads.push(url.searchParams.get('read')!);
     if (request.headers().rsc) { fetching.open++; fetching.last = Date.now(); }
+    if (isOpening(request)) { opening.open++; opening.last = Date.now(); }
   });
-  const answered = (request: Request) => { if (request.headers().rsc) { fetching.open--; fetching.last = Date.now(); } };
+  const answered = (request: Request) => {
+    if (request.headers().rsc) { fetching.open--; fetching.last = Date.now(); }
+    if (isOpening(request)) { opening.open--; opening.last = Date.now(); }
+  };
   page.on('requestfailed', answered);
   page.on('requestfinished', request => { answered(request); if (request.headers().rsc) fetched.add(new URL(request.url()).pathname); });
   await page.goto('/app');
   const app = page.locator('[data-appv2]'), nav = app.getByRole('navigation', { name: 'Main' });
   const heading = (name: string) => app.getByRole('heading', { name, exact: true, level: 1 });
   await app.locator('main#workspace[data-ready]').waitFor();
-  await page.waitForLoadState('networkidle');
+  // Until every read and action of the page itself has ended. Not until the network is idle: the market figures come from another service, which never answers here.
+  await expect.poll(() => reads.length > 0 && opening.open === 0 && Date.now() - opening.last > 1_000).toBe(true);
   // The opening reads went out together over GET; what stays an action needs an argument, a token or the page's own path.
   expect(new Set(reads)).toEqual(new Set(['capabilities', 'conversations', 'copilot', 'editor-execution', 'learning', 'solana-session', 'wallet-session', ...reads.filter(name => name === 'flofi-wallet' || name === 'account')]));
   expect(actions.length, 'Server Actions queued by one page load').toBeLessThanOrEqual(4);
