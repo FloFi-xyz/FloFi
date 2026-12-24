@@ -99,6 +99,10 @@ describe('a saved Guardian', () => {
     expect(f.edit).toHaveBeenCalledWith([{ ...EVM_A, ruleId: ruleId('a'), version: 7 }, { ...EVM_B, ruleId: ruleId('b'), version: 2 }], { ...now, expression: { ...now.expression, root: { ...now.expression.root, value: '1.8' } } });
     expect(said).toEqual([{ ids: [guardianId('a')], text: 'Saved.' }]);
   });
+  it('marks the new values nobody gave, and only those, until its owner types one', () => {
+    holding(guardiansView(rules)); put({ kind: 'EDIT', id: guardianId('a'), settings: guardianSettings({ rules })!, starts: ['is:c1'] });
+    expect(text(show()).match(/Starting point/g)).toHaveLength(1); type(0, '1.9'); expect(text(show())).not.toContain('Starting point');
+  });
   it('that changed in the meantime is not overwritten, and the card says why', async () => {
     holding(guardiansView(rules)); put({ kind: 'EDIT', id: guardianId('a'), settings: guardianSettings({ rules })! });
     f.edit.mockResolvedValue(answer([EVM_A, ruleId('a')], [EVM_B, null, 'AUTOMATION_VERSION_CONFLICT']));
@@ -123,6 +127,13 @@ describe('a saved Guardian', () => {
   });
 });
 
+it('the other markets a condition compares with are on the card, which its sentence does not say', () => {
+  const expression = (networks: readonly string[], minTvlUsd: string | null) => ({ version: 1 as const, checkEveryMinutes: 60, root: { op: 'IS' as const, id: 'c1', metric: 'BETTER_APY' as const, comparison: 'GTE' as const, value: '2', market: { networks, minTvlUsd } } }), all = settings().scope;
+  const yields = (networks: readonly string[], minTvlUsd: string | null, starts: GuardianDraftCard['starts'] = []) => put(draft({ starts, settings: settings({ type: 'YIELD', scope: all, expression: expression(networks, minTvlUsd) }) }));
+  yields(['base', 'solana'], '10000000', ['tvl']); expect(text(show())).toContain('Base, Solana'); expect(text(show())).toContain('$10,000,000'); expect(text(show()).match(/Starting point/g)).toHaveLength(1);
+  // The usual one needs no line of its own.
+  yields([], null); expect(text(show())).not.toMatch(/Markets|Minimum TVL/);
+});
 it('a choice is a button that hands over exactly what it says', async () => {
   const then: GuardianThen = { op: 'PREPARE', owner: EVM_A, request: { from: 'RULE', ruleId: ruleId('a'), target: '0a0b0c0d', choice: { asset: 'base:native', market: null } } };
   put({ kind: 'PICK', items: [{ label: '1,500 USDC', detail: 'Health factor after 2', then }] });

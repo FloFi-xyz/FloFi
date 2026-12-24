@@ -14,17 +14,17 @@
  */
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { nativeAsset, networkName, say } from '../automations/expression.ts';
-import { comparesMarkets, GUARDIAN_LIFECYCLE, GUARDIAN_LIMITS, GUARDIAN_METRICS, GUARDIAN_MODES, GUARDIAN_RECIPES, GUARDIAN_TYPE_WORDS, GUARDIAN_TYPES, guardianMetrics, guardianPreset, guardianText, guardianTypeText, readGuardianExpression,
-  readGuardianRecipe, type GuardianExpression, type GuardianMode, type GuardianRecipe, type GuardianType } from '../automations/guardian.ts';
+import { GUARDIAN_LIFECYCLE, GUARDIAN_LIMITS, GUARDIAN_METRICS, GUARDIAN_MODES, GUARDIAN_RECIPES, GUARDIAN_TYPE_WORDS, GUARDIAN_TYPES, guardianMetrics, guardianPreset, guardianText, guardianTypeText, readGuardianExpression,
+  type GuardianExpression } from '../automations/guardian.ts';
 import { MARKET_NETWORKS } from '../automations/trigger.ts';
 import type { GuardiansView, HistoryEntryView, OverviewView, RuleHistoryView } from '../automations/views.ts';
 import { resolveAssetReference } from '../domain/asset-catalogs.ts';
-import { changedLine, convertInto, guardianChanges, guardianLinkPath, guardianLinkScope, guardianMarkets, guardianPagePath, withLinkEdit, type GuardianLinkEdit } from '../domain/guardian-link.ts';
+import { changedLine, guardianChanges, guardianLinkPath, guardianLinkScope, guardianMarkets, guardianPagePath, withLinkEdit, type GuardianLinkEdit } from '../domain/guardian-link.ts';
+import { guardianCondition, guardianMode, guardianRecipe, type GuardianMade } from '../domain/guardian-spec.ts';
 import { groupGuardians, guardianRefs, guardianSettings, outcomeText, scopeLine, statusLabel, typeLabel, type GuardianEntry } from '../domain/guardian-view.ts';
 import { networkIdentity } from '../domain/network-registry.ts';
 import { PEGGED_ASSETS } from '../domain/pegged-assets.ts';
 import { PORTFOLIO_PROTOCOLS, type PortfolioNetwork, type PortfolioProtocol } from '../domain/portfolio-intent.ts';
-import { DEFAULT_SLIPPAGE_BPS } from '../domain/slippage-policy.ts';
 import { shortAddress } from '../domain/wallet-portfolio.ts';
 import type { Language } from '../i18n/language.ts';
 import { refuse } from '../platform/refusal.ts';
@@ -70,32 +70,9 @@ export const GuardianSchemas = {
     ...SETTINGS, language: Language }, strict),
   change: Type.Object({ guardianId: GuardianId, change: literals(['EDIT', 'PAUSE', 'RESUME', 'DELETE'] as const, 'EDIT takes the settings to change, at least one; the others stay as they are. PAUSE, RESUME and DELETE take none.'), ...SETTINGS, language: Language }, strict),
 } satisfies Record<string, TSchema>;
-type Settings = Pick<Static<typeof GuardianSchemas.change>, keyof typeof SETTINGS>;
 
-/** A condition in the grammar every Guardian is stored in, or a refusal with the reader's own code. */
-function expressionOf(type: GuardianType, { conditions, join, sustainedMinutes, checkEveryMinutes }: Settings, start: GuardianExpression): GuardianExpression {
-  if (!conditions) { if (join || sustainedMinutes !== undefined) refuse('GUARDIAN_CONDITION_INVALID', { message: 'join and sustainedMinutes are of the conditions: send the conditions too, whole.' }); return { ...start, checkEveryMinutes: checkEveryMinutes ?? start.checkEveryMinutes }; }
-  if (conditions.length > 1 && !join) refuse('GUARDIAN_CONDITION_INVALID', { message: 'With two or more conditions, say in join whether ALL must hold or ANY one is enough. Ask the person.' });
-  const nodes = conditions.map(({ metric, comparison, threshold, sinceFirstCheck, otherNetworks, minTvlUsd }, i) => {
-    const id = `c${i + 1}`, range = metric === 'IN_RANGE';
-    if (range !== (comparison === undefined && threshold === undefined)) refuse('GUARDIAN_CONDITION_INVALID', { message: range ? 'IN_RANGE takes no comparison and no threshold.' : `${metric} needs a comparison and the person's threshold.` });
-    if (!comparesMarkets(metric) && (otherNetworks || minTvlUsd)) refuse('GUARDIAN_CONDITION_INVALID', { message: `${metric} is not compared with other markets.` });
-    return { op: 'IS', id, metric, comparison: range ? 'LT' : comparison, value: range ? '1' : threshold, ...sinceFirstCheck ? { change: true } : {}, ...comparesMarkets(metric) ? { market: { networks: otherNetworks ?? [], minTvlUsd: minTvlUsd ?? null } } : {} };
-  });
-  const all = nodes.length > 1 ? { op: join === 'ANY' ? 'OR' : 'AND', id: 'a1', nodes } : nodes[0], root = sustainedMinutes === undefined ? all : { op: 'SUSTAINED', id: 's1', minutes: sustainedMinutes, node: all };
-  // A clock shorter than the type's usual interval is still seen at more than one check.
-  const every = checkEveryMinutes ?? (sustainedMinutes !== undefined && sustainedMinutes < 2 * start.checkEveryMinutes ? 5 : start.checkEveryMinutes), read = readGuardianExpression({ version: 1, root, checkEveryMinutes: every }, type);
-  return read.ok ? read.expression : refuse(read.code);
-}
-/** What to prepare, always within the usual price difference: a wider one is the owner's to set, in the form. */
-function recipeOf(type: GuardianType, prepare: NonNullable<Settings['prepare']>, networks: readonly string[]): GuardianRecipe {
-  const { step, untilMetric, until, rangePercent, coin, keep } = prepare, own: Readonly<Record<string, unknown>> = step === 'REPAY' || step === 'ADD_COLLATERAL' ? { target: { metric: untilMetric, value: until } }
-    : step === 'REBALANCE' ? { range: rangePercent === undefined ? { kind: 'KEEP_WIDTH' } : { kind: 'PERCENT', percent: rangePercent }, slippageBps: DEFAULT_SLIPPAGE_BPS }
-      : step === 'CONVERT' ? { to: coin ? convertInto(coin, networks.length ? networks : undefined) : {}, slippageBps: DEFAULT_SLIPPAGE_BPS } : step === 'SUPPLY' ? { keep: keep ?? '0' } : {};
-  const read = (GUARDIAN_RECIPES[type] as readonly string[]).includes(step) ? readGuardianRecipe({ kind: step, ...own }) : null;
-  return read ?? refuse('GUARDIAN_RECIPE_INVALID', { message: `A ${type} Guardian prepares ${GUARDIAN_RECIPES[type].join(' or ')}. REPAY and ADD_COLLATERAL need untilMetric and until (a health factor above 1); CONVERT needs coin.` });
-}
-const modeOf = ({ mode, prepare }: Settings, start: GuardianMode): GuardianMode => prepare && mode && mode !== 'PREPARE' ? refuse('GUARDIAN_RECIPE_INVALID', { message: 'prepare goes with mode PREPARE only.' }) : prepare ? 'PREPARE' : mode ?? start;
+/** What the shared builder made (`domain/guardian-spec.ts`), or a refusal with the code of the reader of every stored Guardian. */
+const built = <T,>(made: GuardianMade<T>): T => made.ok ? made.value : refuse(made.stored, { message: made.detail });
 /** The other markets of a condition, which its words do not say. */
 const marketsOf = (expression: GuardianExpression, language: Language) => { const otherMarkets = guardianMarkets(expression, language); return otherMarkets ? { otherMarkets } : {}; };
 const unlinkable = () => refuse('GUARDIAN_INVALID', { message: 'This does not fit in a link. The person can write it in FloFi, on the Agents page.' });
@@ -104,7 +81,7 @@ const unlinkable = () => refuse('GUARDIAN_INVALID', { message: 'This does not fi
 /** A new Guardian in FloFi's words, and the page that opens the form filled in with it. Nothing is created and nobody's data is read. */
 export function guardianDraft(args: Static<typeof GuardianSchemas.draft>, origin: string) {
   const { type } = args, language = args.language ?? 'EN', networks = args.networks ?? [], assets = args.assets ?? [], start = guardianPreset(type, { aave: args.protocols?.length === 1 && args.protocols[0] === 'Aave V3' });
-  const expression = expressionOf(type, args, start.expression), mode = modeOf(args, 'NOTIFY'), recipe = args.prepare ? recipeOf(type, args.prepare, networks) : null;
+  const expression = built(guardianCondition(type, args, start.expression)), mode = built(guardianMode(args, 'NOTIFY')), recipe = args.prepare ? built(guardianRecipe(type, args.prepare, networks)) : null;
   const scope = guardianLinkScope({ networks: networks as readonly PortfolioNetwork[], protocols: (args.protocols ?? []) as readonly PortfolioProtocol[], assets }, type), cooldownMinutes = args.cooldownMinutes ?? start.cooldownMinutes, recovery = args.tellWhenOver ?? start.recovery;
   const path = guardianLinkPath({ kind: 'DRAFT', draft: { type, mode, scope, expression, cooldownMinutes, recovery, recipe } }) ?? unlinkable();
   return { type, typeLabel: guardianTypeText(type, language), condition: guardianText(expression, language, assets.length === 1 ? assets[0]! : null), ...marketsOf(expression, language), checkEveryMinutes: expression.checkEveryMinutes, mode, networks, protocols: args.protocols ?? [], assets, cooldownMinutes, tellWhenOver: recovery,
@@ -175,8 +152,8 @@ export async function guardianChange(port: AutomationReadPort, owners: readonly 
   const { entry } = await ownGuardian(port, owners, guardianId, budget), { guardian } = entry, ruleId = entry.rules[0]!.ruleId, common = { guardianId: entry.id, name: typeLabel(entry, language), change, state: entry.state, stateLabel: statusLabel(entry, language), applied: false as const };
   if (!guardianRefs(entry, change).length) refuse('GUARDIAN_CHANGE_NOT_POSSIBLE', { guardianId: entry.id, state: entry.state, message: guardian ? `This Guardian cannot take ${change} in the state it is in.` : 'A newer FloFi saved this Guardian: it can only be paused or deleted.' });
   if (change !== 'EDIT' || !guardian) return { ...common, link: `${origin}${guardianLinkPath(change === 'EDIT' ? { kind: 'CHANGE', ruleId, op: change, edit: null } : { kind: 'CHANGE', ruleId, op: change }) ?? unlinkable()}` };
-  const { type } = guardian, touches = settings.conditions || settings.checkEveryMinutes !== undefined || settings.join || settings.sustainedMinutes !== undefined, mode = modeOf(settings, guardian.mode), own = guardian.scope.kind === 'WALLET' ? guardian.scope.networks : [guardian.scope.network];
-  const expression = touches ? expressionOf(type, settings, guardian.expression) : null, recipe = settings.prepare ? recipeOf(type, settings.prepare, own) : null, read = expression && readGuardianExpression(expression, type);
+  const { type } = guardian, touches = settings.conditions || settings.checkEveryMinutes !== undefined || settings.join || settings.sustainedMinutes !== undefined, mode = built(guardianMode(settings, guardian.mode)), own = guardian.scope.kind === 'WALLET' ? guardian.scope.networks : [guardian.scope.network];
+  const expression = touches ? built(guardianCondition(type, settings, guardian.expression)) : null, recipe = settings.prepare ? built(guardianRecipe(type, settings.prepare, own)) : null, read = expression && readGuardianExpression(expression, type);
   if (read && !read.ok) refuse(read.code);
   if (mode === 'PREPARE' && !recipe && !guardian.recipe) refuse('GUARDIAN_RECIPE_INVALID', { message: 'Say in prepare what it should prepare.' });
   const edit: GuardianLinkEdit = { type, ...mode !== guardian.mode || recipe ? { mode } : {}, ...expression ? { expression } : {}, ...settings.cooldownMinutes !== undefined ? { cooldownMinutes: settings.cooldownMinutes } : {}, ...settings.tellWhenOver !== undefined ? { recovery: settings.tellWhenOver } : {}, ...recipe ? { recipe } : {} };

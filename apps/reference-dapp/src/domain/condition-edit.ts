@@ -55,13 +55,24 @@ const NAMES: ReadonlySet<Word['k']> = new Set(['ASSET', 'ADDRESS', 'PROTOCOL', '
 /** What a comparison, a day or a time is said with; without any, "add 100 USDC to Aave" is a deposit and not a part of the condition. */
 const SAYS: ReadonlySet<Word['k']> = new Set(['CMP', 'MOVE', 'REACH', 'RANGE', 'PEG', 'DIFF', 'DAYS', 'HOURS', 'HOLD']);
 const groupsOf = (node: DraftNode): readonly DraftGroup[] => node.op === 'AND' || node.op === 'OR' ? [node, ...node.nodes.flatMap(groupsOf)] : node.op === 'NOT' || node.op === 'SUSTAINED' ? groupsOf(node.node) : [];
-const holdsOf = (node: DraftNode): readonly { readonly card: string; readonly modifier: string }[] => { const { modifiers, core } = unwrap(node);
+/** Every "for N minutes" of a condition: the card it is said of, and its own id. */
+export const holdsOf = (node: DraftNode): readonly { readonly card: string; readonly modifier: string }[] => { const { modifiers, core } = unwrap(node);
   return [...modifiers.filter(m => m.op === 'SUSTAINED').map(m => ({ card: core.id, modifier: m.id })), ...core.op === 'AND' || core.op === 'OR' ? core.nodes.flatMap(holdsOf) : []]; };
-const windowsOf = (node: DraftNode): readonly string[] => node.op === 'DURING' ? [node.id] : node.op === 'AND' || node.op === 'OR' ? node.nodes.flatMap(windowsOf) : node.op === 'NOT' || node.op === 'SUSTAINED' ? windowsOf(node.node) : [];
-const flat = (node: DraftNode): DraftNode => node.op === 'AND' || node.op === 'OR' ? { ...node, nodes: node.nodes.map(flat).flatMap(child => child.op === node.op ? (child as DraftGroup).nodes : [child]) } : node.op === 'NOT' || node.op === 'SUSTAINED' ? { ...node, node: flat(node.node) } : node;
+export const windowsOf = (node: DraftNode): readonly string[] => node.op === 'DURING' ? [node.id] : node.op === 'AND' || node.op === 'OR' ? node.nodes.flatMap(windowsOf) : node.op === 'NOT' || node.op === 'SUSTAINED' ? windowsOf(node.node) : [];
+/** The same condition with no "and" directly inside an "and", and no "or" inside an "or". */
+export const flat = (node: DraftNode): DraftNode => node.op === 'AND' || node.op === 'OR' ? { ...node, nodes: node.nodes.map(flat).flatMap(child => child.op === node.op ? (child as DraftGroup).nodes : [child]) } : node.op === 'NOT' || node.op === 'SUSTAINED' ? { ...node, node: flat(node.node) } : node;
 
+/** The comparisons of a condition joined the other way, or why they cannot be. `id`: for the "and" that keeps a window apart. */
+export function joinedAs(root: DraftNode, to: 'AND' | 'OR', id: string): DraftNode | 'SINGLE' | 'ALREADY' | 'SEVERAL' {
+  const joined = groupsOf(root).filter(group => group.nodes.filter(node => unwrap(node).core.op !== 'DURING').length > 1), groups = joined.filter(group => group.op !== to), [group] = groups;
+  if (!group) return joined.length ? 'ALREADY' : 'SINGLE';
+  if (groups.length > 1) return 'SEVERAL';
+  // A window that limits the whole ("only on weekdays") keeps its "and": it is not one of the comparisons.
+  const windows = group.op === 'AND' ? group.nodes.filter(node => unwrap(node).core.op === 'DURING') : [], rest = group.nodes.filter(node => !windows.includes(node));
+  return changeCard(root, group.id, node => { const { modifiers, core } = unwrap(node), next: DraftNode = { ...core as DraftGroup, op: to, nodes: rest }; return [...modifiers].reverse().reduce<DraftNode>((inner, m) => ({ ...m, node: inner }) as DraftNode, windows.length ? { op: 'AND', id, nodes: [next, ...windows] } : next); })!;
+}
 /** Whether the words name this comparison: every asset, protocol, network and metric they say is one of its own. */
-function names(p: Predicate, words: readonly Word[]): boolean {
+export function names(p: Predicate, words: readonly Word[]): boolean {
   const text = foldText(subjectText(p, 'EN')).replace(/[^\p{L}\p{N}.]+/gu, ' '), has = (part: string) => ` ${text} `.includes(` ${foldText(part)} `);
   return words.every(w => w.k === 'ASSET' ? has(w.symbol) || w.network !== null && has(networkIdentity(w.network)?.name ?? w.network) : w.k === 'PROTOCOL' ? w.name.split(' ').every(has) || w.token !== null && has(w.token) : w.k === 'NETWORK' ? (networkIdentity(w.network)?.name ?? w.network).split(' ').every(has)
     : w.k === 'METRIC' ? p.metric === w.metric || w.metric === 'APY' && p.metric === 'APY_DIFFERENCE' || w.metric === 'TVL' && p.metric === 'TVL_CHANGE' : w.k === 'ADDRESS' ? text.includes(w.address.slice(-4).toLowerCase()) : w.k === 'PEG' ? p.metric === 'PEG_DEVIATION' : w.k === 'PRICE' ? p.metric.startsWith('PRICE') : true);
@@ -95,12 +106,10 @@ export function editCondition(input: PriceTrigger, message: string, ctx: Conditi
   // "Troca o e por ou", "use or instead of and", "either one is enough".
   const swapped = SWITCH.exec(folded), instead = swapped ? null : INSTEAD.exec(folded), to = swapped ? opOf(swapped[2]!) : instead ? opOf(instead[1]!) : ANY.test(folded) ? 'OR' : ALL.test(folded) ? 'AND' : null;
   if (to) {
-    const joined = groupsOf(root).filter(group => group.nodes.filter(node => unwrap(node).core.op !== 'DURING').length > 1), groups = joined.filter(group => group.op !== to);
-    if (!groups.length) return joined.length ? ask(t('It already works that way: {0}', shown)) : ask(t('There is only one comparison: {0}', shown));
-    // A window that limits the whole ("only on weekdays") keeps its "and": it is not one of the comparisons.
-    const [group] = groups as [DraftGroup], windows = group.op === 'AND' ? group.nodes.filter(node => unwrap(node).core.op === 'DURING') : [], rest = group.nodes.filter(node => !windows.includes(node));
-    if (groups.length > 1) return ask(t('Which “and” or “or”? Write the condition again, or change it on the Automations page. It is: {0}', shown));
-    return done(changeCard(root, group.id, node => { const { modifiers, core } = unwrap(node), next: DraftNode = { ...core as DraftGroup, op: to, nodes: rest }; return [...modifiers].reverse().reduce<DraftNode>((inner, m) => ({ ...m, node: inner }) as DraftNode, windows.length ? { op: 'AND', id: 'window-and', nodes: [next, ...windows] } : next); }));
+    const joined = joinedAs(root, to, 'window-and');
+    if (joined === 'SINGLE') return ask(t('There is only one comparison: {0}', shown));
+    if (joined === 'ALREADY') return ask(t('It already works that way: {0}', shown));
+    return joined === 'SEVERAL' ? ask(t('Which “and” or “or”? Write the condition again, or change it on the Automations page. It is: {0}', shown)) : done(joined);
   }
 
   const remove = REMOVE.exec(folded), add = remove ? null : ADD.exec(folded), change = remove || add ? null : CHANGE.exec(folded), join = remove || add || change ? null : JOIN.exec(folded), lead = (remove ?? add ?? change ?? join)?.[0].length ?? 0;
@@ -207,7 +216,7 @@ export function editCondition(input: PriceTrigger, message: string, ctx: Conditi
     return modifiers.filter(m => !(renewed && m.op === 'NOT')).reduceRight<DraftNode>((inner, m) => ({ ...m, node: inner }) as DraftNode, changed); }), next.every, next.zone);
 }
 /** What each "not" around a comparison is said of: the comparison itself (its id), or something that holds it. */
-function deniedAt(node: DraftNode, id: string, around: readonly string[] = []): readonly string[] {
+export function deniedAt(node: DraftNode, id: string, around: readonly string[] = []): readonly string[] {
   const { modifiers, core } = unwrap(node), last = modifiers.at(-1)?.op === 'NOT', denied = modifiers.filter(m => m.op === 'NOT').map((_, i, all) => core.op === 'IS' && last && i === all.length - 1 ? core.id : 'MORE');
   return core.op === 'IS' ? core.id === id ? [...around, ...denied] : [] : core.op === 'AND' || core.op === 'OR' ? core.nodes.flatMap(child => deniedAt(child, id, [...around, ...denied])) : [];
 }

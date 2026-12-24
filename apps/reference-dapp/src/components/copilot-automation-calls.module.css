@@ -1,0 +1,25 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/*
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: the cards of the chat about saved automations (copilot-automation-calls.tsx). The frame is the one of the chat's automation proposal; here are its lists, values and
+ * choices. Design System tokens only, light and dark from tokens.css, and one column at 390px.
+ */
+.card { display: grid; gap: var(--v2-space-3); min-width: 0; color: var(--v2-ink); font: var(--v2-text-body); text-align: left; }
+.card h3, .card p { margin: 0; overflow-wrap: anywhere; }
+.card :is(button, input, a):focus-visible { outline: 3px solid var(--v2-link); outline-offset: 2px; }
+.items { display: grid; gap: var(--v2-space-2); margin: 0; padding: 0; list-style: none; }
+.items li { display: grid; gap: var(--v2-space-1); min-width: 0; overflow-wrap: anywhere; }
+.items li + li { padding-top: var(--v2-space-2); border-top: 1px solid var(--v2-line); }
+.items small { color: var(--v2-muted); font: var(--v2-text-label); }
+.item { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--v2-space-2); }
+.item label { display: contents; }
+.place { color: var(--v2-muted); font: var(--v2-text-label); }
+.rows { display: grid; gap: var(--v2-space-2); margin: 0; }
+.row { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--v2-space-1) var(--v2-space-3); min-width: 0; }
+.row dt { flex: 0 0 88px; color: var(--v2-muted); font: var(--v2-text-label); }
+.row dd { flex: 1 1 160px; display: grid; gap: 2px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.row del { color: var(--v2-muted); }
+.row ins { text-decoration: none; font-weight: 600; }
+.problem { padding: var(--v2-space-2) var(--v2-space-3); border-radius: var(--v2-radius-sm); background: var(--v2-red-soft); color: var(--v2-red); }
+.note { color: var(--v2-muted); font: var(--v2-text-label); }
+.lines { white-space: pre-line; }
+@media (pointer: coarse) { .item { min-height: 44px; align-items: center; } }

@@ -344,9 +344,35 @@ export function applyBatchEdit(edit: BatchEdit, input: BatchPaymentInput, recipi
       break;
     }
   }
+  return authoredPayments(input, payments);
+}
+/** The edited list under the card's own validation, or why it is refused. */
+function authoredPayments(input: BatchPaymentInput, payments: BatchPaymentInput['payments']): EditOutcome {
   const next: BatchPaymentInput = { network: input.network, asset: input.asset, payments };
-  try { createAuthoredBatchPayment('batch-payment-chat', next); } catch (cause) { return refuse({ code: 'AUTHORING', error: cause instanceof Error ? cause.message : 'BATCH_PAYMENT_FIELDS_INVALID' }); }
+  try { createAuthoredBatchPayment('batch-payment-chat', next); } catch (cause) { return { kind: 'REFUSE', reason: { code: 'AUTHORING', error: cause instanceof Error ? cause.message : 'BATCH_PAYMENT_FIELDS_INVALID' } }; }
   return { kind: 'INPUT', input: next };
+}
+/**
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: a change of this Batch Payment as an agent types it, once FloFi has resolved every person in it to an address (the model
+ * only knows the numbers it gave them). `pays` is the recipient the payment has now; `amount` makes the new amount from the current one, so "5 more for
+ * Ana" is computed here; null keeps it.
+ */
+export type PaymentChange = { readonly op: 'ADD'; readonly recipient: string; readonly amount: string } | { readonly op: 'REMOVE'; readonly pays: string }
+  | { readonly op: 'CHANGE'; readonly pays: string; readonly recipient: string | null; readonly amount: ((current: string) => string) | null }
+  | { readonly op: 'EACH'; readonly amount: (current: string) => string };
+export function applyPaymentChange(change: PaymentChange, input: BatchPaymentInput, recipients: readonly SavedRecipient[]): EditOutcome {
+  const at = (address: string) => input.payments.findIndex(payment => sameRecipient(input.network, payment.recipient, address));
+  const refuse = (reason: BatchRefusal): EditOutcome => ({ kind: 'REFUSE', reason }), payments = input.payments.map(payment => ({ ...payment }));
+  if (change.op === 'EACH') return authoredPayments(input, payments.map(payment => ({ ...payment, amount: change.amount(payment.amount) })));
+  if (change.op === 'ADD') return at(change.recipient) >= 0 ? refuse({ code: 'ALREADY_IN', name: recipientName(change.recipient, recipients) })
+    : authoredPayments(input, [...payments, { recipient: change.recipient, amount: change.amount }]);
+  const found = at(change.pays);
+  if (found < 0) return refuse({ code: 'NOT_FOUND', phrase: recipientName(change.pays, recipients) });
+  if (change.op === 'REMOVE') return authoredPayments(input, payments.filter((_, index) => index !== found));
+  const taken = change.recipient === null ? -1 : at(change.recipient);
+  if (taken >= 0 && taken !== found) return refuse({ code: 'ALREADY_IN', name: recipientName(change.recipient!, recipients) });
+  return authoredPayments(input, payments.map((payment, index) => index !== found ? payment
+    : { recipient: change.recipient ?? payment.recipient, amount: change.amount ? change.amount(payment.amount) : payment.amount }));
 }
 
 // ── What the chat says ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────

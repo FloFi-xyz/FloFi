@@ -21,6 +21,9 @@
  *     `RecipientOutcome<T>`: `{ ok: true, value }` or `{ ok: false, code, existing? }` with a closed code (see recipient-action.ts).
  *     RECIPIENT_EXISTS carries the record already saved for that address (nothing was changed). RECIPIENT_ECOSYSTEM_UNAVAILABLE (BTC-NATIVE-001:
  *     a Bitcoin address on a deployment without migration 0040) refuses only that save: the list and its status are kept.
+ *   - `changeRecipientAddress({ id, label, address })` — the same name for another address. The store has no such write by design (an address never changes in place), so it is a new
+ *     record beside the old one, the old one removed, and the name given to the new one: at no moment is the person left without either. Read from the server first, so asking again after
+ *     an answer that never came goes on from what was done.
  *   - `savedRecipientForAddress(address, recipients)` — the saved recipient whose canonical address equals `address` exactly (display only:
  *     an address is never derived from a name), or null.
  *   - `invalidateSavedRecipients()` — drops the list (status `IDLE`); the next `loadSavedRecipients` reads the current session again.
@@ -32,7 +35,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { useFloFiPrivy } from '../accounts/privy-context';
 import { pageRead } from '../app/page-reads';
 import { listSavedRecipients, removeSavedRecipient, renameSavedRecipient, saveRecipient, type SaveRecipientInput } from '../app/recipient-action';
-import { ecosystemOfAddress, savedRecipientAddress, type SavedRecipient, type SavedRecipientView } from '../domain/saved-recipients';
+import { ecosystemOfAddress, recipientLabelKey, savedRecipientAddress, SAVED_RECIPIENT_LIMITS, type SavedRecipient, type SavedRecipientView } from '../domain/saved-recipients';
 
 export type SavedRecipientsStatus = 'IDLE' | 'LOADING' | 'READY' | 'SIGNED_OUT' | 'UNAVAILABLE' | 'ERROR';
 export type SavedRecipientsState = { readonly status: SavedRecipientsStatus; readonly recipients: readonly SavedRecipientView[]; readonly code: string | null };
@@ -165,6 +168,43 @@ export async function removeRecipientReference(id: string): Promise<RecipientOut
   if (!result.ok && result.code !== 'RECIPIENT_NOT_FOUND') return refused(closed(result.code));
   changedSince(started, () => state.recipients.filter(recipient => recipient.id !== id));
   return result.ok ? { ok: true, value: null } : { ok: false, code: 'RECIPIENT_NOT_FOUND' };
+}
+
+/** The name a new address carries while the old record still holds the person's own: "Ana (2)". The first one is always the same, so a repeat finds what it started. */
+const spareLabels = (label: string): readonly string[] => {
+  const room = SAVED_RECIPIENT_LIMITS.labelMax - 4, base = [...label].reduce((kept, char) => kept.length + char.length <= room ? kept + char : kept, '').trimEnd();
+  return [2, 3, 4, 5].map(turn => `${base} (${turn})`);
+};
+export async function changeRecipientAddress({ id, label, address }: { readonly id: string; readonly label: string; readonly address: string }): Promise<RecipientOutcome<SavedRecipientView>> {
+  const list = await loadSavedRecipients();
+  if (list.status !== 'READY') return { ok: false, code: list.code ?? 'RECIPIENTS_REQUEST_FAILED' };
+  const spares = spareLabels(label), spare = (recipient: SavedRecipient) => spares.some(name => recipientLabelKey(name) === recipientLabelKey(recipient.label));
+  const old = list.recipients.find(recipient => recipient.id === id), held = savedRecipientForAddress(address, list.recipients);
+  if (held && held.id === id) return { ok: true, value: held };
+  // Done by an earlier press whose answer never came.
+  if (!old && held && recipientLabelKey(held.label) === recipientLabelKey(label)) return { ok: true, value: held };
+  if (!old && !held) return { ok: false, code: 'RECIPIENT_NOT_FOUND' };
+  if (held && !spare(held)) return { ok: false, code: 'RECIPIENT_EXISTS', existing: held };
+  let next = held;
+  if (!next) {
+    const free = spares.find(name => !list.recipients.some(recipient => recipientLabelKey(recipient.label) === recipientLabelKey(name)));
+    const saved = await saveRecipientReference({ label: free ?? spares[0]!, address });
+    if (!saved.ok) return saved;
+    next = saved.value;
+  }
+  if (old) {
+    const removed = await removeRecipientReference(old.id);
+    if (!removed.ok && removed.code !== 'RECIPIENT_NOT_FOUND') {
+      // An answer that never came may still have removed it, so the list is read before anything is taken back: only while the old record is there does the new one go.
+      const now = await loadSavedRecipients(), left = now.status === 'READY' ? now.recipients.some(recipient => recipient.id === old.id) : null;
+      if (left !== false) {
+        const back = left ? await removeRecipientReference(next.id) : null;
+        return { ok: false, code: removed.code, ...back && (back.ok || back.code === 'RECIPIENT_NOT_FOUND') ? {} : { existing: next } };
+      }
+    }
+  }
+  const named = await renameRecipientReference(next.id, label);
+  return named.ok ? named : { ok: false, code: named.code, existing: next };
 }
 
 /** The saved recipient whose canonical address is exactly `address` (EVM compared in lower case after the EIP-55 rule; Solana as typed; Bitcoin

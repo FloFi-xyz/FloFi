@@ -91,3 +91,28 @@ describe('V2-QA-013 refused list re-check', () => {
     vi.mocked(openWorkflow).mockResolvedValue({ ok: false, code: 'WALLET_SESSION_REQUIRED' }); expect(await read().keep(workflow, 'x', true)).toBe(false);
   });
 });
+
+// BUILD-FLOFI-AI-ORCHESTRATION-001: the same plans, written for the chat: each says what became of it.
+describe('a plan written for the chat', () => {
+  const missing = { ok: false as const, code: 'WORKFLOW_NOT_FOUND' }, id = workflow.workflowId;
+  it('is saved from what is stored now, and left alone when it is already exactly that', async () => {
+    vi.mocked(openWorkflow).mockResolvedValueOnce(missing); expect(await read().store(workflow, 'Mine')).toEqual({ ok: true, id, name: 'My workflow' }); expect(saveWorkflow).toHaveBeenLastCalledWith(owner, workflow, 'Mine', 0);
+    // Stored at 3 under another name: only the name changes. Stored exactly so: an automation bound to it is not disturbed.
+    await read().store(workflow, 'Mine'); expect(saveWorkflow).toHaveBeenLastCalledWith(owner, workflow, 'Mine', 3); vi.mocked(saveWorkflow).mockClear(); expect(await read().store(workflow, 'My workflow')).toEqual({ ok: true, id, name: 'My workflow' }); expect(saveWorkflow).not.toHaveBeenCalled();
+  });
+  it('is renamed without its content, and only while it is saved', async () => {
+    await read().rename(id, 'Friday'); expect(saveWorkflow).toHaveBeenLastCalledWith(owner, workflow, 'Friday', 3); vi.mocked(openWorkflow).mockResolvedValueOnce(missing); expect(await read().rename(id, 'Friday')).toEqual({ ok: false, code: 'WORKFLOW_NOT_FOUND' });
+    // A run's own record is no saved plan.
+    vi.mocked(openWorkflow).mockResolvedValueOnce({ ok: true, value: { ...saved(), version: null } }); expect(await read().rename(id, 'Friday')).toEqual({ ok: false, code: 'WORKFLOW_NOT_FOUND' }); expect(saveWorkflow).toHaveBeenCalledOnce();
+  });
+  it('is copied once under the identity it was given, however often it is asked', async () => {
+    const copy = { ...saved(1), workflowId: 'workflow-copy', name: 'Copy', workflow: { ...workflow, workflowId: 'workflow-copy' } }; vi.mocked(openWorkflow).mockResolvedValueOnce(missing); vi.mocked(saveWorkflow).mockResolvedValueOnce({ ok: true, value: copy });
+    expect(await read().copy(id, 'Copy', 'workflow-copy')).toEqual({ ok: true, id: 'workflow-copy', name: 'Copy' }); expect(openWorkflow).toHaveBeenLastCalledWith(owner, id); expect(saveWorkflow).toHaveBeenLastCalledWith(owner, copy.workflow, 'Copy', 0);
+    vi.mocked(openWorkflow).mockResolvedValueOnce({ ok: true, value: copy }); expect(await read().copy(id, 'Copy', 'workflow-copy')).toEqual({ ok: true, id: 'workflow-copy', name: 'Copy' }); expect(saveWorkflow).toHaveBeenCalledOnce();
+    vi.mocked(openWorkflow).mockResolvedValueOnce(missing); vi.mocked(saveWorkflow).mockResolvedValueOnce({ ok: true, value: copy }); expect(await read().copy(workflow, 'Copy', 'workflow-copy')).toMatchObject({ ok: true }); expect(saveWorkflow).toHaveBeenLastCalledWith(owner, copy.workflow, 'Copy', 0);
+  });
+  it('that is refused, or whose answer never came, is never said to be saved', async () => {
+    vi.mocked(saveWorkflow).mockResolvedValueOnce({ ok: false, code: 'WORKFLOW_VERSION_CONFLICT' }); expect(await read().rename(id, 'Friday')).toEqual({ ok: false, code: 'WORKFLOW_VERSION_CONFLICT' }); vi.mocked(saveWorkflow).mockRejectedValueOnce(Error('network')); expect(await read().rename(id, 'Friday')).toEqual({ ok: false, code: 'WORKFLOW_UNAVAILABLE' });
+    vi.mocked(openWorkflow).mockResolvedValueOnce({ ok: false, code: 'WALLET_SESSION_REQUIRED' }); expect(await read().store(workflow, 'Mine')).toEqual({ ok: false, code: 'WALLET_SESSION_REQUIRED' }); who = null; expect(await read().store(workflow, 'Mine')).toEqual({ ok: false, code: 'WALLET_REQUIRED' });
+  });
+});

@@ -60,7 +60,7 @@ export function parseAutomationDraft(raw: unknown): AutomationDraft {
   const percent = v.percent === null ? null : p.text(v.percent, 8);
   if (percent !== null && !PERCENT.test(percent)) return p.fail();
   const timezone = v.timezone === null ? null : p.text(v.timezone, 64);
-  if (timezone !== null && (!ZONE.test(timezone) || !validTimeZone(timezone))) return p.fail();
+  if (timezone !== null && !ruleTimeZone(timezone)) return p.fail();
   return { kind: p.oneOf(['SCHEDULED_DCA', 'PRICE_TRIGGER', 'DAILY_WATCH'] as const, v.kind),
     asset: p.nullableOneOf(['ETH', 'WETH', 'SOL', 'BTC', 'OTHER'] as const, v.asset), side: p.nullableOneOf(['BUY', 'SELL'] as const, v.side),
     network: p.nullableOneOf(AUTOMATION_NETWORKS, v.network), amount: p.amount(v.amount),
@@ -200,7 +200,7 @@ export function automationChoiceStated(field: string, value: unknown, text: stri
 
 /** What a trade can spend. */
 const SPENT = ['USDC', 'USDG', 'USDT', 'BTC', 'devUSDC', 'ETH', 'WETH', 'SOL'] as const;
-type TradeAction = Extract<PriceTrigger['action'], { kind: 'ROUTE' }> & { asset: 'ETH' | 'WETH' | 'SOL' | 'BTC' };
+export type TradeAction = Extract<PriceTrigger['action'], { kind: 'ROUTE' }> & { asset: 'ETH' | 'WETH' | 'SOL' | 'BTC' };
 /** What a draft trades, each value checked against the person's words: the side, the amount and what it spends, the network, and for Bitcoin its stablecoin and address. */
 function groundTrade(raw: AutomationDraft, request: string, language: CopilotLanguage): { ok: true; action: TradeAction } | { ok: false; grounding: AutomationGrounding } {
   const ask = (message: string, ...missing: import('./copilot-draft').DraftField[]) => ({ ok: false as const, grounding: { kind: 'CLARIFICATION' as const, message, missing } });
@@ -233,12 +233,22 @@ function groundTrade(raw: AutomationDraft, request: string, language: CopilotLan
   return { ok: true, action: { kind: 'ROUTE', ...bitcoin, asset: raw.asset as TradeAction['asset'], side: raw.side, network, amount: raw.amount, slippageBps: DEFAULT_SLIPPAGE_BPS } };
 }
 /** Why FloFi has no route for a trade, or null. */
-function routeIssue(action: TradeAction): string | null {
+export function routeIssue(action: TradeAction): string | null {
   const route = routeStrategy(action);
   // BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: native ETH where only WETH trades (the test networks) is said as such, never traded as WETH.
   if (!route.ok && action.asset === 'ETH' && routeStrategy({ ...action, asset: 'WETH' }).ok) return 'This network has no native ETH automation route; it trades WETH. Ask for WETH to use it.';
   return route.ok ? null : 'The input asset does not match this automation route.';
 }
+
+/** The name FloFi gives an automation of one asset. */
+export function automationName(kind: AutomationInput['kind'], asset: string, side: 'BUY' | 'SELL' | null, language: CopilotLanguage): string {
+  const label = kind === 'DAILY_WATCH' ? 'Daily watch' : kind === 'SCHEDULED_DCA' ? side === 'SELL' ? 'Recurring sale' : 'Recurring buy' : 'Price trigger';
+  return `${asset} ${language === 'PT' ? portugueseAutomations[label] ?? label : label}`;
+}
+/** The stablecoin a purchase spends on a network. */
+export const purchaseQuote = (network: string): string => quoteOf(network);
+/** A time zone a rule may be put on: one this runtime knows, and never an Etc/GMT±N, whose sign is the opposite of what people write. */
+export const ruleTimeZone = (value: string): boolean => ZONE.test(value) && validTimeZone(value);
 
 /**
  * Untrusted interpretation → grounded input of the existing Automation domain. No IO or authority. BUILD-FLOFI-UX-AUTOMATION-001: `text` is the
@@ -320,8 +330,7 @@ function groundOne(raw: AutomationDraft, text: string, timezone: string, now: nu
   const action = trade?.action ?? null, routed = action && routeIssue(action);
   if (routed) return refuse(routed);
   const limits = { maxAmountPerExecution: raw.amount, maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null };
-  const label = raw.kind === 'DAILY_WATCH' ? 'Daily watch' : raw.kind === 'SCHEDULED_DCA' ? raw.side === 'SELL' ? 'Recurring sale' : 'Recurring buy' : 'Price trigger';
-  const name = `${raw.asset} ${language === 'PT' ? portugueseAutomations[label] ?? label : label}`;
+  const name = automationName(raw.kind, raw.asset, raw.side, language);
   // The price observed is the traded asset's own (WETH follows ETH/USD); the action trades exactly the asset named.
   const observed = observedOf(raw.asset);
   const input: AutomationInput = raw.kind === 'DAILY_WATCH' ? { version: 1, kind: raw.kind, name, schedule, watch: { assets: [observed] }, expiresAt: null }
@@ -335,9 +344,9 @@ function groundOne(raw: AutomationDraft, text: string, timezone: string, now: nu
 // ── BUILD-FLOFI-DEFI-INTELLIGENCE-001 (C04): conditions ──────────────────────────────────────────────────────────────────────────────────
 /** What a condition is read with: what the surface can look up, the person's own messages of this request, and the proposal on screen this may be a change to. */
 export type ConditionOptions = { readonly ctx: ConditionContext; readonly messages: readonly string[]; readonly shown: PriceTrigger | null };
-const NO_LIMIT = { maxAmountPerExecution: null, maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null } as const;
+export const NO_LIMIT = { maxAmountPerExecution: null, maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null } as const;
 /** The kind of wallet whose assets or positions a condition compares, or null when it reads no particular one; 'BOTH' when it asks for two, which no rule has. */
-function walletOf(expression: Expression): 'solana' | 'eip155' | 'BOTH' | null {
+export function walletOf(expression: Expression): 'solana' | 'eip155' | 'BOTH' | null {
   const kinds = new Set(predicatesOf(expression.root).flatMap(p => 'network' in p.subject ? [p.subject.network === 'solana' ? 'solana' as const : 'eip155' as const] : []));
   return kinds.size > 1 ? 'BOTH' : [...kinds][0] ?? null;
 }
@@ -346,13 +355,18 @@ const metricName = (language: CopilotLanguage) => (p: Predicate): string => {
   const label = translate(language, METRIC_LABEL[p.metric]), market = 'kind' in p.subject ? p.subject.kind === 'MARKET' ? marketName(p.subject, language) : p.subject.asset : null;
   return market ? `${p.metric.startsWith('APY') ? 'APY' : label} · ${market}` : label;
 };
-const nameOf = (expression: Expression, traded: string | null, language: CopilotLanguage): string => (traded ? `${traded} ${translate(language, 'Condition trigger')}` : translate(language, 'Alert: {0}', conditionName(expression, metricName(language)))).slice(0, 80).trim();
+/** The name FloFi gives an automation of a whole condition. `traded`: what its trade buys or sells, by symbol. */
+export const conditionRuleName = (expression: Expression, traded: string | null, language: CopilotLanguage): string => (traded ? `${traded} ${translate(language, 'Condition trigger')}` : translate(language, 'Alert: {0}', conditionName(expression, metricName(language)))).slice(0, 80).trim();
 /** The name FloFi gave an automation follows a change of its condition: a notification is titled with it. */
 export function renamed(before: PriceTrigger, after: AutomationInput, language: CopilotLanguage): AutomationInput {
   if (after.kind !== 'PRICE_TRIGGER' || !after.expression) return after;
-  const traded = before.action?.kind === 'ROUTE' ? before.action.asset : null, given = before.expression ? (['EN', 'PT'] as const).find(own => before.name === nameOf(before.expression!, traded, own)) : language;
-  return given ? { ...after, name: nameOf(after.expression, traded, given) } : after;
+  const traded = before.action?.kind === 'ROUTE' ? before.action.asset : null, given = before.expression ? (['EN', 'PT'] as const).find(own => before.name === conditionRuleName(before.expression!, traded, own)) : language;
+  return given ? { ...after, name: conditionRuleName(after.expression, traded, given) } : after;
 }
+type RouteRequest = Extract<PriceTrigger['action'], { kind: 'ROUTE' }>;
+/** A whole condition with what it prepares, or nothing: an alert. The amount of the trade is the most it ever spends at once. */
+export const conditionInput = ({ expression, action, timezone, name }: { readonly expression: Expression; readonly action: RouteRequest | null; readonly timezone: string; readonly name: string }): AutomationInput =>
+  ({ version: 1, kind: 'PRICE_TRIGGER', name, timezone, expression, action, limits: { ...NO_LIMIT, maxAmountPerExecution: action?.amount ?? null }, expiresAt: null });
 const NOTIFY_ONLY = 'Only notify me', REFUSED = 'You said what FloFi should not do. Say what it should do, and when.';
 /**
  * A condition in the person's words as a proposal, one question, or what has to be looked up. `trade`: what the model read of the trade, checked here against the words beside the
@@ -398,7 +412,7 @@ export function authorCondition(request: string, ctx: ConditionContext, options:
   if (!ready.ok) return ask(t(ready.message ?? ERROR_TEXT.AUTOMATION_CONDITION_INVALID!));
   const { expression } = ready.value;
   if (walletOf(expression) === 'BOTH') return ask(t('One automation reads one wallet. Write one alert for Solana and one for the other network.'));
-  const input: AutomationInput = { version: 1, kind: 'PRICE_TRIGGER', name: nameOf(expression, action?.asset ?? null, language), timezone, expression, action, limits: { ...NO_LIMIT, maxAmountPerExecution: action?.amount ?? null }, expiresAt: null };
+  const input = conditionInput({ expression, action, timezone, name: conditionRuleName(expression, action?.asset ?? null, language) });
   const validated = validateAutomationInput(input, ctx.now);
   return validated.ok ? { kind: 'PROPOSAL', input, ...caps } : ask(t(ERROR_TEXT[validated.code] ?? ERROR_TEXT.AUTOMATION_CONDITION_INVALID!));
 }

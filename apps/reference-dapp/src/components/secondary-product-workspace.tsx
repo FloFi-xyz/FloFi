@@ -18,8 +18,7 @@ import { useJupiter } from '../state/jupiter-store';
 import { brandLabel, LABEL_MAX, networkLabel, type SavedCard } from '../domain/credentials';
 import { removeSavedCredential, renameSavedCredential, saveCardReference, saveWalletReference, useCredentials } from '../state/credentials-store';
 import { evmNetworkRef, useWalletConnection, type ConnectedWallet } from '../state/wallet-connection';
-import { evmWalletEntries } from '../wallet/evm-discovery';
-import { solanaWalletChoices } from '../wallet/solana-wallet';
+import { activateWallet } from '../state/wallet-activation';
 import { EVM_WALLET_NETWORKS } from '../wallet/evm-networks';
 import { withoutChainId } from '../domain/approved-ux';
 import { ECOSYSTEM_LABEL } from '../wallet/wallet-registry';
@@ -571,24 +570,16 @@ function CredentialsWorkspace() {
     if (wallet.ecosystem === 'evm') evm.reset(); else void solana.disconnect();
     setStatus(`${wallet.label} disconnected.`);
   }
-  /** Connects exactly this entry's wallet: its saved provider, or the provider of the account wallet (FloFi wallets through FloFi's own provider). */
+  /** Connects exactly this entry's wallet (`state/wallet-activation.ts`, shared with the chat) and says here what did not happen. */
   async function activate(entry: WalletInventoryEntry) {
     setStatus('');
-    const providerKey = entry.saved?.providerKey ?? (entry.designation === 'privy' ? floFiWalletProviderKey(entry.ecosystem, entry.address) : entry.providerKey);
-    const providerName = entry.saved?.providerName ?? entry.providerName;
-    const mismatch = (address: string) => setStatus(`${providerName} connected ${address.slice(0, 6)}…${address.slice(-4)}, not this saved wallet. Choose ${entry.address.slice(0, 6)}…${entry.address.slice(-4)} in ${providerName} to use it.`);
-    if (!providerKey) { setStatus(entry.designation === 'privy' ? 'Your FloFi wallet is still loading in this page. Try again in a moment.' : `${providerName} isn't detected in this browser.`); return; }
-    if (entry.ecosystem === 'evm') {
-      const found = evmWalletEntries().find(candidate => candidate.choice.key === providerKey);
-      if (!found) { setStatus(`${providerName} isn't detected in this browser.`); return; }
-      const session = await evm.connectWith(found.choice.id);
-      if (session && session.account !== entry.address.toLowerCase()) mismatch(session.account);
-      return;
-    }
-    if (!solanaWalletChoices().some(choice => choice.key === providerKey)) { setStatus(`${providerName} isn't detected in this browser.`); return; }
-    const session = await solana.connectWith(providerKey, connection.solanaChain);
-    if (!session) setStatus(`${providerName} did not connect.`);
-    else if (session.account.address !== entry.address) mismatch(session.account.address);
+    const done = await activateWallet(entry, { evm, solana, solanaChain: connection.solanaChain });
+    if (done.ok) return;
+    const { providerName } = done;
+    if (done.code === 'OTHER_ADDRESS') setStatus(`${providerName} connected ${done.address.slice(0, 6)}…${done.address.slice(-4)}, not this saved wallet. Choose ${entry.address.slice(0, 6)}…${entry.address.slice(-4)} in ${providerName} to use it.`);
+    else if (done.code === 'LOADING') setStatus('Your FloFi wallet is still loading in this page. Try again in a moment.');
+    else if (done.code === 'NOT_DETECTED') setStatus(`${providerName} isn't detected in this browser.`);
+    else if (!done.said) setStatus(`${providerName} did not connect.`);
   }
   const createImport = signedIn && account!.availability.managedWallets;
   const walletsLoading = !entries.length && (!accountLoaded || evm.restoring || solana.restoring);

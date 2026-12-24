@@ -138,7 +138,8 @@ export function guardianMarkets(expression: GuardianExpression, language: Langua
   const least = each(({ minTvlUsd }) => minTvlUsd === null ? NONE : inUnit('USD', minTvlUsd, '', language));
   return { networks: each(({ networks }) => !networks.length ? translate(language, 'Same network') : networks.length === MARKET_NETWORKS.length ? translate(language, 'Any network') : networks.map(networkName).join(', ')), minTvl: least === NONE ? null : least };
 }
-function recipeWords(recipe: GuardianRecipe | null, language: Language): string {
+/** What a step prepares and its values, in words. */
+export function recipeWords(recipe: GuardianRecipe | null, language: Language): string {
   if (!recipe) return NONE;
   const t = (key: string) => translate(language, key), percent = (value: string) => inUnit('PERCENT', value, '', language), coin = (key: string) => PEGGED_ASSETS.get(key)?.symbol ?? NONE;
   const more: readonly (readonly [string, string])[] = recipe.kind === 'REPAY' || recipe.kind === 'ADD_COLLATERAL' ? [['Until', `${guardianMetricText(recipe.target.metric, language)} ${inUnit(recipe.target.metric === 'LTV' ? 'PERCENT' : 'RATIO', recipe.target.value, '', language)}`]]

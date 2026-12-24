@@ -179,3 +179,32 @@ describe('saved recipients store', () => {
     expect(await read).toEqual({ status: 'READY', recipients: [solana], code: null });
   });
 });
+
+// BUILD-FLOFI-AI-ORCHESTRATION-001: a contact's address changed from the chat. The account's store has no such write: it is three, and any of them can fail.
+describe('the address of a saved name', () => {
+  const next = 'GsWtMd3S5133XPhnfeR1CvPLcLxBSknhVhmaW7fHevBq', fresh = view('z', 'Maria (2)', next, 'SOLANA'), change = () => store.changeRecipientAddress({ id: maria.id, label: 'Maria', address: next });
+  /** The account as the server holds it, so that each answer is what is really there. */
+  let held: SavedRecipientView[];
+  beforeEach(() => {
+    held = [maria]; actions.list.mockImplementation(async () => ({ ok: true, value: [...held] })); actions.save.mockImplementation(async ({ label, address }: { label: string; address: string }) => { held.push({ ...fresh, label, address }); return { ok: true, value: held.at(-1)! }; });
+    actions.remove.mockImplementation(async (id: string) => { held = held.filter(item => item.id !== id); return { ok: true, value: null }; }); actions.rename.mockImplementation(async (id: string, label: string) => { held = held.map(item => item.id === id ? { ...item, label } : item); return { ok: true, value: held.find(item => item.id === id)! }; });
+  });
+  it('moves to the new one and keeps its name', async () => {
+    expect(await change()).toEqual({ ok: true, value: { ...fresh, label: 'Maria' } }); expect(held).toEqual([{ ...fresh, label: 'Maria' }]); expect(store.savedRecipientsSnapshot().recipients).toEqual(held);
+    // Asked again after an answer that never came, nothing is written twice.
+    actions.save.mockClear(); expect(await change()).toMatchObject({ ok: true }); expect(actions.save).not.toHaveBeenCalled();
+  });
+  it('never leaves the person without it: what fails is taken back or said', async () => {
+    actions.save.mockResolvedValueOnce({ ok: false, code: 'RECIPIENT_LIMIT' }); expect(await change()).toEqual({ ok: false, code: 'RECIPIENT_LIMIT' }); expect(held).toEqual([maria]);
+    actions.remove.mockResolvedValueOnce({ ok: false, code: 'RECIPIENTS_RATE_LIMITED' }); expect(await change()).toEqual({ ok: false, code: 'RECIPIENTS_RATE_LIMITED' }); expect(held).toEqual([maria]);
+    // The old one went and only its answer was lost: the new one stays and takes the name.
+    actions.remove.mockImplementationOnce(async (id: string) => { held = held.filter(item => item.id !== id); throw Error('network'); }); expect(await change()).toMatchObject({ ok: true }); expect(held).toEqual([{ ...fresh, label: 'Maria' }]);
+  });
+  it('whose name could not be given back is finished by asking again', async () => {
+    actions.rename.mockResolvedValueOnce({ ok: false, code: 'RECIPIENTS_REQUEST_FAILED' }); expect(await change()).toEqual({ ok: false, code: 'RECIPIENTS_REQUEST_FAILED', existing: fresh }); expect(held).toEqual([fresh]); expect(await change()).toMatchObject({ ok: true }); expect(held).toEqual([{ ...fresh, label: 'Maria' }]);
+  });
+  it('is not one another name already has, and a list that cannot be read changes nothing', async () => {
+    held = [maria, solana]; expect(await change()).toEqual({ ok: false, code: 'RECIPIENT_EXISTS', existing: solana }); actions.list.mockResolvedValueOnce({ ok: false, code: 'RECIPIENTS_REQUEST_FAILED' }); expect(await change()).toEqual({ ok: false, code: 'RECIPIENTS_REQUEST_FAILED' });
+    held = []; expect(await change()).toEqual({ ok: false, code: 'RECIPIENT_NOT_FOUND' }); expect(actions.save).not.toHaveBeenCalled();
+  });
+});

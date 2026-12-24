@@ -167,7 +167,8 @@ describe.each(['OPENAI', 'ANTHROPIC'] as const)('through %s', provider => {
     const port = yieldFixture({ provider: true }), s = new CopilotSession([], '0x' + '1'.repeat(40)); s.surface = 'WEB'; s.accountKey = 'account-one';
     const report = { ok: true as const, report: { snapshot: fixtureSnapshot(), omittedWallets: 0, bitcoin: 'NONE' as const } };
     let facts: YieldFacts = [], own: Partial<CopilotEnvironment> = {};
-    const env = () => ({ ...s.env(), agent: true, yieldReads: true, portfolioReads: true, yieldFacts: facts, ...own }) as CopilotEnvironment;
+    // `structured`: the messages FloFi answers here are actions (a button, an option it offers); what a person types is the model's (BUILD-FLOFI-AI-ORCHESTRATION-001).
+    const env = () => ({ ...s.env(), agent: true, structured: true, yieldReads: true, portfolioReads: true, yieldFacts: facts, ...own }) as CopilotEnvironment;
     /** FloFi's own answer to a message, with the reads it asks for. */
     const answer = async (text: string) => {
       facts = []; own = {}; let start = startTurn(s.state, text, env());

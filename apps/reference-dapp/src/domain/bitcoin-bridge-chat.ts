@@ -35,7 +35,7 @@ export type BitcoinBridgeChatCard =
 /** A request waiting for one field FloFi asked for (the network, the amount or the receiving address). */
 export type BitcoinBridgeOpen = { readonly field: 'network' | 'amount' | 'recipient'; readonly networks: readonly UniversalSourceNetworkKey[];
   readonly symbol?: BitcoinOriginSymbol; readonly destination?: UniversalSourceNetworkKey; readonly amount?: BitcoinTransferAmount; readonly recipient?: string;
-  readonly slippageBps?: number };
+  readonly slippageBps?: number; /** They named who receives it and FloFi could not identify them: an address answers it, never their own wallet. */ readonly askRecipient?: true };
 export type BitcoinBridgeChatTurn =
   | { readonly kind: 'CARD'; readonly card: BitcoinBridgeChatCard; readonly text: Copy; readonly notes: Readonly<Record<BitcoinBridgeChatLanguage, readonly string[]>> }
   | { readonly kind: 'ASK'; readonly open: BitcoinBridgeOpen; readonly text: Copy; readonly options: readonly string[] }
@@ -71,7 +71,7 @@ const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/, SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-
 const OTHER_ASSET_AMOUNT = /(?:\d[\d.,]*\s*(?:usdc|usdt|usdg|dai|eth|weth|sol|usd|dollars?|dolares|reais|brl|euros?)\b)|(?:[$€]\s?\d)|(?:r\$\s?\d)/;
 const SLIPPAGE = /(?:(\d+(?:[.,]\d+)?)\s?%\s*(?:de\s+)?(?:slippage|deslizamento))|(?:(?:slippage|deslizamento)\s*(?:de\s+|of\s+)?(\d+(?:[.,]\d+)?)\s?%)|(?:(?:slippage|deslizamento)\s*(?:de\s+|of\s+)?(\d+)\s?bps)/;
 
-const refuse = (code: string, en: string, pt: string): BitcoinBridgeChatTurn => ({ kind: 'REFUSED', code, text: { EN: en, PT: pt } });
+const refuse = (code: string, en: string, pt: string): Extract<BitcoinBridgeChatTurn, { kind: 'REFUSED' }> => ({ kind: 'REFUSED', code, text: { EN: en, PT: pt } });
 const outputsOf = (key: UniversalSourceNetworkKey) => BITCOIN_ORIGIN_RELAY_OUTPUTS[key];
 const networksOf = (symbol: BitcoinOriginSymbol) => UNIVERSAL_SOURCE_NETWORK_KEYS.filter(key => outputsOf(key).some(o => o.symbol === symbol));
 const nameOf = (key: UniversalSourceNetworkKey) => UNIVERSAL_NETWORKS[key].name;
@@ -90,7 +90,7 @@ function amountCopy(amount: BitcoinTransferAmount): Copy {
 }
 
 type Reading = { readonly symbol?: BitcoinOriginSymbol; readonly destination?: UniversalSourceNetworkKey; readonly amount?: BitcoinTransferAmount; readonly invalidAmount?: true;
-  readonly recipient?: string; readonly slippageBps?: number };
+  readonly recipient?: string; readonly slippageBps?: number; readonly askRecipient?: true };
 
 /**
  * The chat turn for a Bitcoin-origin conversion or its status, or null when the message is not one (it then goes to the native send reader, Buy
@@ -103,6 +103,39 @@ export function bitcoinBridgeChatTurn(text: string, options: { readonly open?: B
   const fresh = read(text, Boolean(options.recentBridge));
   if (fresh) return fresh.kind === 'TURN' ? fresh.turn : complete(fresh.reading, connected);
   return options.open ? answer(text, options.open, connected) : null;
+}
+
+/** Whether the words name a network FloFi does not deliver to from Bitcoin. */
+export const namesUnavailableNetwork = (text: string): boolean => words(fold(text), UNSUPPORTED_NETWORKS);
+/** The bitcoin origin's own refusals, shared by the words' reader and the typed entry. */
+const SEVERAL_RECIPIENTS = () => refuse('BITCOIN_BRIDGE_RECIPIENT_AMBIGUOUS', 'Your message has more than one receiving address. Convert to one address at a time. Nothing was prepared.',
+  'A sua mensagem tem mais de um endereço de recebimento. Converta para um endereço de cada vez. Nada foi preparado.');
+export const bitcoinSlippageRefusal = (bps: number): Extract<BitcoinBridgeChatTurn, { kind: 'REFUSED' }> | null => Number.isInteger(bps) && bps >= 1 && bps <= UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS ? null
+  : refuse('BITCOIN_BRIDGE_SLIPPAGE_OUT_OF_RANGE', `Slippage must be between 0.01% and ${UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS / 100}%. Nothing was prepared.`,
+    `O slippage deve ficar entre 0,01% e ${UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS / 100}%. Nada foi preparado.`);
+const statusCard = (): BitcoinBridgeChatTurn => ({ kind: 'CARD', card: { intent: 'STATUS' }, text: {
+  EN: 'Your latest bridge from Bitcoin is below, read from FloFi’s record: the Bitcoin deposit, Relay’s order, the delivery or refund and the explorer links. FloFi keeps checking it until it settles.',
+  PT: 'A sua conversão mais recente a partir do Bitcoin está abaixo, lida do registro da FloFi: o depósito em Bitcoin, a ordem da Relay, a entrega ou o reembolso e os links dos exploradores. A FloFi continua verificando até a conclusão.' },
+  notes: { EN: [], PT: [] } });
+/**
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: a request already understood (`domain/guided-flows.ts`: closed values a model typed), so no words are read here. What
+ * the person did not settle is absent and asked, as always. `asset` is the symbol to receive; `recipient` is an address the person wrote or saved. With
+ * `askRecipient` they named someone FloFi could not identify: the connected wallet is never taken in their place, the address is asked, also once the other
+ * questions are answered. `askAsset`: the asset is not settled, and the network's own coin is never taken for it.
+ */
+export type BitcoinBridgeAsked = { readonly intent: 'STATUS' } | { readonly intent: 'BRIDGE'; readonly asset?: string; readonly destination?: UniversalSourceNetworkKey;
+  readonly amount?: BitcoinTransferAmount; readonly invalidAmount?: boolean; readonly recipient?: string; readonly severalRecipients?: boolean; readonly askRecipient?: boolean;
+  readonly askAsset?: boolean; readonly slippageBps?: number };
+export function bitcoinBridgeTurnOf(asked: BitcoinBridgeAsked, connected: BitcoinBridgeConnected = {}): BitcoinBridgeChatTurn {
+  if (asked.intent === 'STATUS') return statusCard();
+  const written = asked.asset?.toUpperCase(), symbol = UNIVERSAL_SOURCE_NETWORK_KEYS.flatMap(key => outputsOf(key)).find(output => output.symbol === written)?.symbol;
+  if (written && !symbol) return unsupported('BITCOIN_BRIDGE_ASSET_UNSUPPORTED', written, written);
+  if (asked.askAsset) return refuse('BITCOIN_BRIDGE_ASSET_REQUIRED', 'Name the asset to receive. For example: convert 0.01 BTC to USDC on Base.', 'Informe o ativo a receber. Por exemplo: converta 0,01 BTC em USDC na Base.');
+  if (asked.severalRecipients) return SEVERAL_RECIPIENTS();
+  const slippage = asked.slippageBps === undefined ? null : bitcoinSlippageRefusal(asked.slippageBps);
+  return slippage ?? complete({ ...symbol ? { symbol } : {}, ...asked.destination ? { destination: asked.destination } : {}, ...asked.amount ? { amount: asked.amount } : {},
+    ...asked.invalidAmount ? { invalidAmount: true } : {}, ...asked.recipient ? { recipient: asked.recipient } : {}, ...asked.slippageBps !== undefined ? { slippageBps: asked.slippageBps } : {},
+    ...asked.askRecipient && !asked.recipient ? { askRecipient: true } : {} }, connected);
 }
 
 type Read = { readonly kind: 'TURN'; readonly turn: BitcoinBridgeChatTurn } | { readonly kind: 'READING'; readonly reading: Reading };
@@ -119,10 +152,7 @@ function read(text: string, recentBridge: boolean): Read | null {
   const converting = words(folded, CONVERT), moving = words(folded, MOVE);
   // Status: "status of my bitcoin bridge", "como está minha conversão de bitcoin" (or, after a Bitcoin-origin card, "como está minha conversão?").
   if (words(folded, STATUS) && words(folded, BRIDGE_WORDS) && (native || recentBridge) && !/\d/.test(unslipped))
-    return { kind: 'TURN', turn: { kind: 'CARD', card: { intent: 'STATUS' }, text: {
-      EN: 'Your latest bridge from Bitcoin is below, read from FloFi’s record: the Bitcoin deposit, Relay’s order, the delivery or refund and the explorer links. FloFi keeps checking it until it settles.',
-      PT: 'A sua conversão mais recente a partir do Bitcoin está abaixo, lida do registro da FloFi: o depósito em Bitcoin, a ordem da Relay, a entrega ou o reembolso e os links dos exploradores. A FloFi continua verificando até a conclusão.' },
-      notes: { EN: [], PT: [] } } };
+    return { kind: 'TURN', turn: statusCard() };
   if (!native || (!converting && !moving)) return null;
   const btcAt = at(folded, NATIVE);
   // The destination: a verified asset, an unsupported asset, a verified network or an unsupported network named AFTER the bitcoin it converts.
@@ -154,15 +184,12 @@ function read(text: string, recentBridge: boolean): Read | null {
   const { amount, invalid } = bitcoinChatAmount(slippageMatch ? text.replace(new RegExp(slippageMatch[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), ' ') : text);
   // A plain "send 0.01 BTC" (no destination asset or network) is a native transfer; only a conversion with an amount asks where it goes.
   if (!symbol && !destination && !(converting && (amount || invalid))) return null;
-  if (addresses.length > 1 && new Set(addresses.map(a => EVM_ADDRESS.test(a) ? a.toLowerCase() : a)).size > 1) return { kind: 'TURN', turn: refuse('BITCOIN_BRIDGE_RECIPIENT_AMBIGUOUS',
-    'Your message has more than one receiving address. Convert to one address at a time. Nothing was prepared.',
-    'A sua mensagem tem mais de um endereço de recebimento. Converta para um endereço de cada vez. Nada foi preparado.') };
+  if (addresses.length > 1 && new Set(addresses.map(a => EVM_ADDRESS.test(a) ? a.toLowerCase() : a)).size > 1) return { kind: 'TURN', turn: SEVERAL_RECIPIENTS() };
   let slippageBps: number | undefined;
   if (slippageMatch) {
     const bps = slippageMatch[3] ? Number(slippageMatch[3]) : Math.round(Number((slippageMatch[1] ?? slippageMatch[2])!.replace(',', '.')) * 100);
-    if (!Number.isInteger(bps) || bps < 1 || bps > UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS) return { kind: 'TURN', turn: refuse('BITCOIN_BRIDGE_SLIPPAGE_OUT_OF_RANGE',
-      `Slippage must be between 0.01% and ${UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS / 100}%. Nothing was prepared.`,
-      `O slippage deve ficar entre 0,01% e ${UNIVERSAL_ROUTER_MAXIMUM_SLIPPAGE_BPS / 100}%. Nada foi preparado.`) };
+    const refused = bitcoinSlippageRefusal(bps);
+    if (refused) return { kind: 'TURN', turn: refused };
     slippageBps = bps;
   }
   return { kind: 'READING', reading: { ...symbol ? { symbol } : {}, ...destination ? { destination } : {}, ...amount ? { amount } : {}, ...invalid ? { invalidAmount: true } : {},
@@ -172,7 +199,8 @@ function read(text: string, recentBridge: boolean): Read | null {
 /** The owner's answer to the one field FloFi asked for; null when the message does not answer it (it is then read as a new message). */
 function answer(text: string, open: BitcoinBridgeOpen, connected: BitcoinBridgeConnected): BitcoinBridgeChatTurn | null {
   const folded = fold(text).trim(), base: Reading = { ...open.symbol ? { symbol: open.symbol } : {}, ...open.destination ? { destination: open.destination } : {},
-    ...open.amount ? { amount: open.amount } : {}, ...open.recipient ? { recipient: open.recipient } : {}, ...open.slippageBps !== undefined ? { slippageBps: open.slippageBps } : {} };
+    ...open.amount ? { amount: open.amount } : {}, ...open.recipient ? { recipient: open.recipient } : {}, ...open.slippageBps !== undefined ? { slippageBps: open.slippageBps } : {},
+    ...open.askRecipient ? { askRecipient: true } : {} };
   if (open.field === 'network') {
     const key = open.networks.find(network => words(folded, NETWORKS.find(n => n.key === network)!.pattern) || fold(nameOf(network)) === folded);
     return key ? complete({ ...base, destination: key }, connected) : null;
@@ -187,17 +215,17 @@ function answer(text: string, open: BitcoinBridgeOpen, connected: BitcoinBridgeC
   // The receiving address: one written now, or a wallet connected since FloFi asked (a short reply such as "done" or "conectei").
   const address = text.split(/\s+/).map(token => token.replace(/[.!?:,;]+$/, '')).find(token => EVM_ADDRESS.test(token) || SOLANA_ADDRESS.test(token));
   if (address) return complete({ ...base, recipient: address }, connected);
-  return folded.split(/\s+/).length <= 4 && words(folded, CONFIRM) ? complete(base, connected, true) : null;
+  return !open.askRecipient && folded.split(/\s+/).length <= 4 && words(folded, CONFIRM) ? complete(base, connected, true) : null;
 }
 
 /** A reading with every field FloFi needs: the card, or the one question still open. */
-function complete(reading: Reading, connected: BitcoinBridgeConnected, retry = false): BitcoinBridgeChatTurn | null {
+function complete(reading: Reading, connected: BitcoinBridgeConnected, retry = false): BitcoinBridgeChatTurn {
   if (reading.invalidAmount && !reading.amount) return refuse('BITCOIN_TRANSFER_AMOUNT_INVALID',
     'The amount was not read: BTC has at most 8 decimal places, and a percentage is 1 to 100. Ask again with the amount. Nothing was prepared.',
     'O valor não foi lido: o BTC tem no máximo 8 casas decimais, e uma porcentagem vai de 1 a 100. Peça de novo com o valor. Nada foi preparado.');
   const { symbol, destination } = reading;
   const keep = { ...reading.amount ? { amount: reading.amount } : {}, ...reading.recipient ? { recipient: reading.recipient } : {},
-    ...reading.slippageBps !== undefined ? { slippageBps: reading.slippageBps } : {} };
+    ...reading.slippageBps !== undefined ? { slippageBps: reading.slippageBps } : {}, ...reading.askRecipient && !reading.recipient ? { askRecipient: true as const } : {} };
   if (symbol && destination && !outputsOf(destination).some(o => o.symbol === symbol))
     return unsupported('BITCOIN_BRIDGE_ROUTE_UNSUPPORTED', `${symbol} on ${nameOf(destination)}`, `${symbol} na rede ${nameOf(destination)}`);
   if (!destination) {
@@ -227,6 +255,8 @@ function complete(reading: Reading, connected: BitcoinBridgeConnected, retry = f
       `${short(reading.recipient)} não é um endereço válido na rede ${network}. Informe um endereço da rede ${network}, ou deixe-o de fora para receber na sua carteira ${wallet} conectada. Nada foi preparado.`);
     recipient = check.address;
   } else {
+    if (reading.askRecipient) return { kind: 'ASK', open: { field: 'recipient', ...asked }, options: [], text: {
+      EN: `Which ${network} address receives the ${output.symbol}? Write the address.`, PT: `Qual endereço da rede ${network} recebe o ${output.symbol}? Informe o endereço.` } };
     const mine = ecosystem === 'SOLANA' ? connected.SOLANA : connected.EVM, check = mine ? checkDestinationAddress(destination, mine) : null;
     if (!check?.ok) return { kind: 'ASK', open: { field: 'recipient', ...asked },
       options: [], text: retry ? {

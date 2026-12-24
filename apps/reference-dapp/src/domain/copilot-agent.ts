@@ -11,8 +11,12 @@
  *   lifecycle  a step of the existing execution journey the user asked for in conversation (simulate and review, refresh, status, undo). The
  *              surface starts the same deterministic journey its buttons start; the final confirmation and the wallet signature stay the user's.
  *
+ * BUILD-FLOFI-AI-ORCHESTRATION-001 adds a fourth: `asks`, what the round asked FloFi to do itself (show the person's own money, manage their Guardians,
+ * automations or account, start a guided flow), in closed fields. FloFi reads, shows or writes where the person is; the model receives none of it.
+ *
  * Pure and deterministic: no I/O, no clock, no secrets.
  */
+import { agentTypedOf, type AgentTyped } from './agent-typed';
 import { COPILOT_LIMITS, hasUnsafeCharacters, type CopilotThreadMessage } from './copilot-intent';
 import type { CopilotContextCard } from './intelligence/operational-state';
 
@@ -30,6 +34,16 @@ export const COPILOT_AGENT_LIMITS = Object.freeze({
 /** The steps of the execution journey a conversation may start. Each is the journey's own entry point; none of them signs or submits. */
 export const COPILOT_AGENT_LIFECYCLE = ['REVIEW', 'REFRESH', 'ROUTE', 'STATUS', 'UNDO'] as const;
 export type CopilotAgentLifecycle = (typeof COPILOT_AGENT_LIFECYCLE)[number];
+/** How many things one round may ask FloFi to do itself. At most one of a turn changes the plan (an intent) or starts a journey step. */
+export const AGENT_MAX_ASKS = 4;
+/** What a round asked FloFi to do itself, in the order the model asked. Closed fields only: never a figure, an id or an address of the person's own. */
+export type SurfaceAsk =
+  | { readonly kind: 'PORTFOLIO'; readonly asked: import('./portfolio-intent').PortfolioScopeAsk }
+  | { readonly kind: 'EARNING'; readonly asked: import('./yield-chat').YieldScope }
+  | { readonly kind: 'GUARDIANS'; readonly asked: import('./guardian-spec').GuardianCall }
+  | { readonly kind: 'AUTOMATIONS'; readonly asked: import('./automation-rules').AutomationCall }
+  | { readonly kind: 'ACCOUNT'; readonly asked: import('./account-actions').AccountAsk }
+  | { readonly kind: 'GUIDED'; readonly asked: import('./guided-flows').GuidedAsk };
 
 /** What FloFi's engine answered to the capability the model called, handed back so the model can say it naturally or correct its arguments. */
 export type CopilotAgentFeedback = {
@@ -37,6 +51,7 @@ export type CopilotAgentFeedback = {
   readonly outcome: 'CLARIFICATION' | 'UNSUPPORTED' | 'FAILED';
   /** FloFi's own words for the outcome (saved names masked, addresses redacted). */ readonly text: string;
   readonly options: readonly string[];
+  /** What the same call stated beside the intent (`AgentTyped`), so the model corrects the whole request and not half of it. */ readonly typed?: AgentTyped;
   /** True on the last allowed round: the model may only phrase the outcome, never call a workflow capability again. */ readonly final: boolean;
 };
 export type CopilotAgentRequest = { readonly version: typeof COPILOT_AGENT_VERSION; readonly messages: readonly CopilotThreadMessage[];
@@ -75,7 +90,10 @@ export type CopilotAgentResult =
      * P02: what this turn's market tools listed, researched or compared (FloFi's own tool outputs, never the model's words), for the conversation's
      * market memory. Checked again by the browser (`marketPatchOf`).
      */
-    readonly market?: import('./market-agent-context').MarketContextPatch }
+    readonly market?: import('./market-agent-context').MarketContextPatch;
+    /** BUILD-FLOFI-AI-ORCHESTRATION-001: what the round asked FloFi to do itself, in order (at most `AGENT_MAX_ASKS`). */ readonly asks?: readonly SurfaceAsk[];
+    /** The agent's own fields beside `intent` (a share of the balance, a contact, a relative change): the interpreter's contract does not have them. */ readonly typed?: AgentTyped;
+    /** Calls of the round that did not run (a second change of the plan): FloFi says that one was made. */ readonly notRun?: number }
   | { readonly ok: false; readonly code: string; readonly retryAfterSeconds?: number };
 /**
  * BUILD-FLOFI-AGENTIC-PERFORMANCE-001: what a streamed agent turn shows before its result. `text` is the current provider round's answer so far,
@@ -120,14 +138,16 @@ export function agentMessagesOf(input: unknown): CopilotThreadMessage[] {
 export function agentFeedbackOf(input: unknown): CopilotAgentFeedback | null {
   const value = (input as { engine?: unknown } | null)?.engine;
   if (value === undefined) return null;
-  if (!plain(value, ['intent', 'outcome', 'text', 'options', 'final']) || typeof value.final !== 'boolean'
+  const typed = value && typeof value === 'object' && Object.hasOwn(value, 'typed');
+  if (!plain(value, ['intent', 'outcome', 'text', 'options', 'final', ...typed ? ['typed'] : []]) || typeof value.final !== 'boolean'
     || (value.outcome !== 'CLARIFICATION' && value.outcome !== 'UNSUPPORTED' && value.outcome !== 'FAILED')) return refuse();
   if (!Array.isArray(value.options) || value.options.length > COPILOT_AGENT_LIMITS.maxFeedbackOptions) return refuse();
   let size: number;
   try { size = JSON.stringify(value.intent).length; } catch { return refuse(); }
   if (!value.intent || typeof value.intent !== 'object' || size > 8_192) return refuse();
+  const stated = agentTypedOf(value.typed);
   return { intent: value.intent, outcome: value.outcome, text: prose(value.text, COPILOT_AGENT_LIMITS.maxFeedbackLength),
-    options: value.options.map(option => prose(option, COPILOT_LIMITS.maxOptionLength)), final: value.final };
+    options: value.options.map(option => prose(option, COPILOT_LIMITS.maxOptionLength)), ...Object.keys(stated).length ? { typed: stated } : {}, final: value.final };
 }
 export const isAgentRequestError = (cause: unknown): boolean => cause instanceof AgentRequestError;
 

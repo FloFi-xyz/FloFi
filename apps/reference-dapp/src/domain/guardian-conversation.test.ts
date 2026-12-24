@@ -45,9 +45,10 @@ class Talk {
   readonly mode: Mode; state: CopilotConversation = emptyConversation(); reads: GuardianRead[] = []; sent: string[] = []; view: GuardiansView = VIEW; positions: PortfolioSnapshot = snapshot(); account = 'account-one'; wallet: string | null = EVM_A.address;
   prepare: (read: NonNullable<GuardianRead['prepare']>) => NonNullable<GuardianFacts['prepared']>['read'] = () => ({ ok: true, value: preparedView() });
   readonly base = new CopilotSession([], EVM_A.address); readonly messages: ChatMessage[] = [];
+  /** BUILD-FLOFI-AI-ORCHESTRATION-001: with the agent FloFi reads words only of an action (a button, one of its options, an exact command). What a person types is the model's. */ typed = false;
   constructor(mode: Mode = 'agent') { this.mode = mode; }
   env(facts?: GuardianFacts): CopilotEnvironment {
-    return { ...this.base.env(), wallet: this.wallet, accountKey: this.account, surface: 'WEB', timezone: 'America/Sao_Paulo', now: Date.parse(NOW), guardianReads: true, portfolioReads: true, yieldReads: true, marketReads: true, conditionReads: true, canvasDrafts: true, ...this.mode === 'agent' ? { agent: true } : {}, ...facts ? { guardianFacts: facts } : {} };
+    return { ...this.base.env(), wallet: this.wallet, accountKey: this.account, surface: 'WEB', timezone: 'America/Sao_Paulo', now: Date.parse(NOW), guardianReads: true, portfolioReads: true, yieldReads: true, marketReads: true, conditionReads: true, canvasDrafts: true, ...this.mode === 'agent' ? { agent: true, ...this.typed ? {} : { structured: true } } : {}, ...facts ? { guardianFacts: facts } : {} };
   }
   read(read: GuardianRead, facts: GuardianFacts): GuardianFacts {
     this.reads.push(read);
@@ -122,6 +123,12 @@ describe.each(MODES)('the owner\'s sentences, answered by FloFi (%s)', mode => {
   });
 });
 
+it('what a person types with the agent on is the model\'s to understand, whatever FloFi could read in it: nothing is answered, read or asked first', () => {
+  for (const [en, pt] of SENTENCES) for (const text of [en, pt, 'pausa esse guardiao', 'Prepare the repayment']) {
+    const talk = new Talk(); talk.typed = true;
+    expect(talk.say(text), text).toBeNull(); expect(talk.sent, text).toHaveLength(1); expect(talk.reads, text).toEqual([]);
+  }
+});
 it('answers the same whatever model there is', () => {
   for (const [en, pt] of SENTENCES) for (const text of [en, pt]) {
     const [agent, interpreter, none] = MODES.map(mode => { const talk = new Talk(mode), reply = talk.say(text)!; return JSON.stringify([reply.kind, reply.text, reply.guardianCards, reply.guardians, reply.recall, talk.reads]); });

@@ -19,6 +19,9 @@ import { COPILOT_AGENT_LIFECYCLE, COPILOT_AGENT_LIMITS, addressValuesIn, agentFe
   type CopilotAgentResult, type CopilotAgentStreamEvent } from '../domain/copilot-agent';
 import { CopilotIntentError, type CopilotThreadMessage } from '../domain/copilot-intent';
 import { COPILOT_INTENT_V2_VERSION, COPILOT_OUTPUT_SCHEMA_V2, parseCopilotIntentV2, type CopilotIntentV2 } from '../domain/copilot-intent-v2';
+import { AGENT_PAYMENT_OPS, AGENT_SHARE_KINDS, AMOUNT_CHANGE_OPS, AgentTypedError, contactNumber, readAgentTyped, type AgentTyped } from '../domain/agent-typed';
+import { parseAgentIntent } from '../domain/copilot-draft';
+import { SAVED_RECIPIENT_MARKER } from '../domain/saved-recipients';
 import { CONCEPT_IDS, answerConcept, type ConceptId } from '../domain/intelligence/concepts';
 import { PLATFORM_TOPICS, platformAnswer, type PlatformSurface, type PlatformTopic } from '../domain/intelligence/platform-guide';
 import { guardianAskedOf } from '../domain/guardian-chat';
@@ -191,33 +194,55 @@ function forAgent(schema: unknown): unknown {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(schema)) {
     if (key === 'description' && typeof value === 'string') out[key] = value.startsWith('Exactly the number the user wrote') ? AMOUNT
-      : value.replace(/exactly as written/g, 'as the user means it').replace(/ in the current request/g, '');
+      : value.replace('SUPPLY: supply it on Aave.', 'SUPPLY: supply it to a lending market.').replace(/exactly as written/g, 'as the user means it').replace(/ in the current request/g, '');
     else out[key] = forAgent(value);
   }
   return out;
 }
 const LANGUAGE = property('ACTION', 'language'), TARGET = property('EDIT', 'target'), ACTION = property('ACTION', 'action');
+// BUILD-FLOFI-AI-ORCHESTRATION-001: the fields an agent states beside the interpreter's shapes (`domain/agent-typed.ts`). The interpreter's schema does not change.
+const nullable = (value: Schema, description: string): Schema => ({ anyOf: [value, { type: 'null' }], description });
+const text = (description: string): Schema => ({ type: ['string', 'null'], description });
+const SHARE_FIELD = nullable(object({ kind: { type: 'string', enum: [...AGENT_SHARE_KINDS] }, value: text('PERCENT "12.5"; FRACTION "3/4"; ALL_EXCEPT what stays in the wallet, "50" of the token or "25%"; null for ALL.') }),
+  'A part of the user\'s own balance, instead of amount: "all my USDC", "half", "three quarters", "everything but 50", "keep 25% of it". FloFi reads the balance and computes it; you never see the figure. Null when they gave ' +
+  'an amount, when it depends on an earlier step, or when they did not say how much ("a small part", "most of it").');
+const AMOUNT_SAID = text('Only when the amount is not that same number in digits in their message ("mil", "a couple hundred", "1.5k", "split 90 in two", "double it"): the words that give it, copied exactly from one of their messages. Null otherwise.');
+const RECIPIENT_REF = text('Whose wallet, when it is not an address they typed: "SELF" for their own, "#1" for the contact shown as [#1], "NAMED" for a contact they named in clear. Never the person who only asked for it or was mentioned. Null when it is an address or not said.');
+const RECIPIENT_NAME = text('With "NAMED": the name as they wrote it, "[saved recipient]" included. Null otherwise.');
+const LENDING_PROTOCOL = { type: ['string', 'null'], enum: ['AAVE_V3', 'KAMINO_LEND', 'JUPITER_LEND', null], description: 'The lending protocol they mean, however they spelled it. Null when they did not say.' };
+const PLACEMENT = { type: ['string', 'null'], enum: ['NEW', 'CONTINUE', null], description: 'NEW when they start something of its own ("forget that, just …", an unrelated request), CONTINUE when it goes on with the plan shown ("then bridge the output"). Null when you cannot tell.' };
+const SCOPE = { type: ['string', 'null'], enum: ['PROPOSED', 'WORKFLOW', null], description: 'PROPOSED for a step of the proposal still open, WORKFLOW for one already in the plan. Null when they did not say which.' };
+const PAYS: Schema = { share: SHARE_FIELD, amountSaid: AMOUNT_SAID }, TO: Schema = { recipientRef: RECIPIENT_REF, recipientName: RECIPIENT_NAME };
+/** Each kind of step with the agent's fields it can carry: its amount as a share or in words, and whose wallet it pays. */
+const AGENT_ACTION: Schema = { ...ACTION, anyOf: (ACTION.anyOf as Schema[]).map(item => { const kind = String((item.properties as Record<string, { enum?: string[] }>).type?.enum?.[0]);
+  return object({ ...item.properties as Schema, ...kind === 'LIQUIDITY' ? { amountSaid: AMOUNT_SAID } : PAYS, ...kind === 'TRANSFER' || kind === 'BRIDGE' ? TO : {} }); }) };
 /** The uncompacted argument schema of each workflow capability: every property required, nullable where optional (as the engine's parser expects). */
 const WORKFLOW_SCHEMAS: Readonly<Record<string, Schema>> = Object.freeze({
   propose_workflow_steps: forAgent(object({
     language: LANGUAGE,
     actions: { type: 'array', description: 'Every step the user asked for, in their order (one, or up to eight dependent steps); never fewer than they asked for. Several payments to different recipients (two to eight TRANSFER actions, each with its ' +
-      'own recipient and amount) become one Batch Payment.', items: ACTION },
+      'own recipient and amount) become one Batch Payment.', items: AGENT_ACTION },
     reuse: { ...property('ACTION', 'reuse'), description: 'For one step that should take values from an existing step you cannot see in full (for example "send it to the same address"): ' +
       'which step and which fields. Null otherwise.' },
-    insert: { anyOf: [object({ position: property('INSERT', 'position'), anchor: property('INSERT', 'anchor') }), { type: 'null' }],
-      description: 'Only to place ONE new step before or after an existing step; null to add at the end (the usual case).' },
     draft: { type: ['boolean', 'null'], description: 'True only when the user asks FloFi to build the workflow or Canvas now and set the missing values themselves ' +
       '("just build it, I will fill in the amounts", "monta o fluxo que eu coloco os valores"). FloFi then lays out every step as an editable draft, with each ' +
       'unknown amount left null for the user to set, instead of asking. Null otherwise.' },
+    placement: PLACEMENT,
   })) as Schema,
   change_workflow_step: forAgent(object({
     language: LANGUAGE,
     mode: { type: 'string', enum: ['EDIT', 'REPEAT'], description: 'EDIT changes an existing or just-proposed step in place. REPEAT adds a new step like an existing one, with the changes applied.' },
-    target: TARGET, changes: property('EDIT', 'changes'),
+    target: TARGET, scope: SCOPE,
+    changes: object({ ...(property('EDIT', 'changes').properties as Schema),
+      amountChange: nullable(object({ op: { type: 'string', enum: [...AMOUNT_CHANGE_OPS] }, value: { type: 'string', description: 'Digits, the figure they said: "100", "10", "2".' }, unit: { type: 'string', enum: ['TOKEN', 'PERCENT'] } }),
+        'A change relative to the amount it has now, instead of amount: "increase it by 100" INCREASE 100 TOKEN, "10% less" DECREASE 10 PERCENT, "double it" MULTIPLY 2 TOKEN. "Change it to 100" is amount "100". FloFi computes the result.'),
+      ...PAYS, ...TO, protocol: LENDING_PROTOCOL }),
+    payment: nullable(object({ op: { type: 'string', enum: [...AGENT_PAYMENT_OPS] }, ref: text('The recipient it pays now: "#1", or "NAMED".'), name: text('With "NAMED": the name as they wrote it.'), address: text('Or its address, as they typed it.') }),
+      'Only for one payment of a Batch Payment, with the new values in changes: ADD one, CHANGE or REMOVE the one paying ref ("use [#2] instead of [#1]": CHANGE ref "#1", changes.recipientRef "#2"), EACH for the same change to all. Null otherwise.'),
   })) as Schema,
-  remove_workflow_step: forAgent(object({ language: LANGUAGE, target: property('REMOVE', 'target') })) as Schema,
-  plan_workflow_for_goal: forAgent(object({ language: LANGUAGE, goal: property('GOAL', 'goal') })) as Schema,
+  remove_workflow_step: forAgent(object({ language: LANGUAGE, target: property('REMOVE', 'target'), scope: SCOPE,
+    all: { type: ['boolean', 'null'], description: 'True only when they ask to remove every step the target names, or both or all of them. Null for one step.' } })) as Schema,
+  plan_workflow_for_goal: forAgent(object({ language: LANGUAGE, goal: object({ ...(property('GOAL', 'goal').properties as Schema), protocol: LENDING_PROTOCOL, ...PAYS, ...TO }), placement: PLACEMENT })) as Schema,
   manage_liquidity_position: forAgent(object(Object.fromEntries(['language', 'operation', 'protocol', 'network', 'percent', 'select'].map(name => [name, property('POSITION', name)])))) as Schema,
   propose_automation: forAgent(object({ language: LANGUAGE, draft: property('AUTOMATION', 'draft') })) as Schema,
   manage_automation: forAgent(object({ language: LANGUAGE, operation: property('AUTOMATION_MANAGE', 'operation') })) as Schema,
@@ -225,9 +250,9 @@ const WORKFLOW_SCHEMAS: Readonly<Record<string, Schema>> = Object.freeze({
 const WORKFLOW_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
   propose_workflow_steps: 'Ask FloFi to add new steps to the user\'s workflow: swap, transfer (send), bridge, lending (supply, borrow, repay, withdraw) or adding liquidity. ' +
     'Call it once you know what the user wants; FloFi validates every value, asks the user for anything still missing, and shows a proposal they must approve. Nothing is executed.',
-  change_workflow_step: 'Ask FloFi to change a step that already exists or that it just proposed ("make it 20", "use Arbitrum instead", "change the second swap to 3"), or to repeat one ' +
-    'with changes ("do the same on Base"). Set only the fields that change. Describe the step by kind and position; both null means the most recent one.',
-  remove_workflow_step: 'Ask FloFi to remove a step from the user\'s workflow.',
+  change_workflow_step: 'Ask FloFi to change a step that already exists, that it just proposed or that it is still asking about ("make it 20", "10% more", "use Arbitrum instead", "send it to [#2]", "change the second swap to 3"), or to repeat one ' +
+    'with changes ("do the same on Base"). Set only the fields that change. Describe the step by kind and position; both null means the most recent one. The other steps stay as they are.',
+  remove_workflow_step: 'Ask FloFi to remove a step from the user\'s workflow, to take one out of the open proposal, or to drop the proposal or the request it is still asking about ("cancel that", "never mind").',
   plan_workflow_for_goal: 'The user described an outcome rather than steps ("I have USDC on Base and want SOL on Solana", "put my USDC to work on Aave"). FloFi plans the steps ' +
     'from its own route and capability registries and proposes them. Use it when the path needs planning; use propose_workflow_steps when the user named the steps.',
   manage_liquidity_position: 'The user\'s EXISTING liquidity positions: list them, inspect one, collect fees, remove part or all of the liquidity, or close one. FloFi reads the ' +
@@ -369,6 +394,9 @@ export function schemaIssue(schema: unknown, value: unknown, path = 'arguments')
     if (typeof value !== 'string') return `${path}: expected text${value === null ? ' (null is not allowed here)' : ''}`;
     return Array.isArray(schema.enum) && !(schema.enum as unknown[]).includes(value) ? `${path}: "${value.slice(0, 40)}" is not one of ${(schema.enum as string[]).slice(0, 40).join(', ')}` : null;
   }
+  if (schema.type === 'integer' || schema.type === 'number') return typeof value === 'number' && Number.isFinite(value) && (schema.type === 'number' || Number.isInteger(value))
+    && !(typeof schema.minimum === 'number' && value < schema.minimum) && !(typeof schema.maximum === 'number' && value > schema.maximum) ? null
+    : `${path}: expected ${schema.type === 'integer' ? 'a whole number' : 'a number'}${typeof schema.minimum === 'number' ? ` from ${schema.minimum}` : ''}${typeof schema.maximum === 'number' ? ` to ${schema.maximum}` : ''}`;
   if (schema.type === 'boolean') return typeof value === 'boolean' ? null : `${path}: expected true or false`;
   if (schema.type === 'array') {
     if (!Array.isArray(value)) return `${path}: expected a list`;
@@ -388,10 +416,31 @@ export function schemaIssue(schema: unknown, value: unknown, path = 'arguments')
   return null;
 }
 
-type Terminal = { readonly kind: 'INTENT'; readonly intent: CopilotIntentV2 } | { readonly kind: 'LIFECYCLE'; readonly step: CopilotAgentLifecycle };
+/** `typed`: what the call states beside the intent (`AgentTyped`), when it states anything. */
+type Terminal = { readonly kind: 'INTENT'; readonly intent: CopilotIntentV2; readonly typed?: AgentTyped } | { readonly kind: 'LIFECYCLE'; readonly step: CopilotAgentLifecycle };
 type Checked = { readonly ok: true; readonly terminal: Terminal } | { readonly ok: false; readonly output: Record<string, unknown> };
 const invalid = (detail: string): Checked => ({ ok: false, output: { ok: false, code: 'ARGUMENTS_INVALID', detail,
   hint: 'Correct the arguments and call the capability again, or ask the user for what is missing. Nothing was proposed.' } });
+const STEP_FIELDS = ['share', 'amountSaid', 'recipientRef', 'recipientName'] as const;
+/**
+ * The agent's own fields of one object, taken out so what is left is exactly the interpreter's shape. A contact's number written where an address goes is the
+ * contact, and the mask of one FloFi gave no number is the name FloFi hid: it asks which contact that is, and never pays the person's own wallet instead.
+ * `whose`: two destinations stated for one payment. FloFi picks neither, and the model says it again.
+ */
+function withoutTyped(value: unknown, extra: readonly string[] = []): { readonly plain: Record<string, unknown>; readonly typed: Record<string, unknown>; readonly whose: string | null } {
+  const plain: Record<string, unknown> = { ...value as Record<string, unknown> }, typed: Record<string, unknown> = {};
+  for (const key of [...STEP_FIELDS, ...extra]) { if (plain[key] !== null && plain[key] !== undefined) typed[key] = plain[key]; delete plain[key]; }
+  const address = plain.recipient, number = contactNumber(address), own = typeof address === 'string' && /^(?:SELF|CONNECTED_OWNER)$/i.test(address.trim());
+  const masked = typeof address === 'string' && address.trim().toLowerCase() === SAVED_RECIPIENT_MARKER, named = typed.recipientRef ?? (typed.recipientName ? 'NAMED' : undefined), stated = number ?? (own ? 'SELF' : undefined);
+  if (stated || masked) plain.recipient = null;
+  if (stated) typed.recipientRef ??= stated;
+  if (masked && named === undefined) { typed.recipientRef = 'NAMED'; typed.recipientName = SAVED_RECIPIENT_MARKER; }
+  const whose = named !== undefined && (stated ? contactNumber(named) !== stated && named !== stated : typeof address === 'string' && address.trim() !== '' && !masked) ? 'give one of recipient, recipientRef, never two different ones' : null;
+  return { plain, typed, whose };
+}
+/** One amount, stated one way. */
+const twice = (path: string, ways: Readonly<Record<string, unknown>>): string | null => { const given = Object.keys(ways).filter(key => ways[key] !== null && ways[key] !== undefined);
+  return given.length > 1 ? `${path}: give one of ${given.join(', ')}, never two` : null; };
 /** Typed capability arguments → the intent the engine validates. A value the strict parser refuses goes back to the model with the reason. */
 export function workflowCall(name: string, raw: string, forced: 'EN' | 'PT' | null): Checked | null {
   if (name !== 'workflow_lifecycle' && !Object.hasOwn(WORKFLOW_SCHEMAS, name)) return null;
@@ -402,30 +451,48 @@ export function workflowCall(name: string, raw: string, forced: 'EN' | 'PT' | nu
     return (COPILOT_AGENT_LIFECYCLE as readonly unknown[]).includes(step) ? { ok: true, terminal: { kind: 'LIFECYCLE', step: step as CopilotAgentLifecycle } }
       : invalid(`arguments.step: expected one of ${COPILOT_AGENT_LIFECYCLE.join(', ')}`);
   }
+  // Steps go at the end of the plan: the engine has no place in between, so a call that asks for one hears it instead of being refused later as unsupported.
+  if (name === 'propose_workflow_steps' && record(parsed) && Object.hasOwn(parsed, 'insert')) {
+    const { insert, ...rest } = parsed;
+    if (insert !== null) return invalid('arguments.insert: FloFi adds new steps at the end; tell the user, or rebuild the steps in the order they want');
+    parsed = rest;
+  }
   const schema = WORKFLOW_SCHEMAS[name]!, args = withDefaults(schema, parsed);
   const issue = schemaIssue(schema, args);
   if (issue || !record(args)) return invalid(issue ?? 'arguments: expected an object');
   const head = { version: COPILOT_INTENT_V2_VERSION, language: forced ?? args.language };
-  let intent: Record<string, unknown>;
+  let intent: Record<string, unknown>, stated: Record<string, unknown> = {};
   switch (name) {
     case 'propose_workflow_steps': {
-      const actions = args.actions as unknown[], insert = args.insert as { position: unknown; anchor: unknown } | null;
+      const steps = (args.actions as unknown[]).map(action => withoutTyped(action)), actions = steps.map(step => step.plain);
       if (!actions.length) return invalid('arguments.actions: at least one step is required');
-      if (insert && actions.length !== 1) return invalid('arguments.insert: only one step can be placed before or after another; use null to add steps at the end');
-      const draft = args.draft === true && !insert ? { draft: true } : {};
-      intent = insert ? { ...head, kind: 'INSERT', position: insert.position, anchor: insert.anchor, action: actions[0] }
-        : actions.length === 1 ? { ...head, kind: 'ACTION', action: actions[0], reuse: args.reuse, ...draft } : { ...head, kind: 'COMPOSITION', actions, ...draft };
+      const both = steps.map((step, at) => twice(`arguments.actions[${at}]`, { amount: step.plain.amount, share: step.typed.share }) ?? (step.whose && `arguments.actions[${at}]: ${step.whose}`)).find(issue => issue !== null);
+      if (both) return invalid(both);
+      stated = { steps: steps.map(step => step.typed), placement: args.placement };
+      const draft = args.draft === true ? { draft: true } : {};
+      intent = actions.length === 1 ? { ...head, kind: 'ACTION', action: actions[0], reuse: args.reuse, ...draft } : { ...head, kind: 'COMPOSITION', actions, ...draft };
       break;
     }
-    case 'change_workflow_step': intent = { ...head, kind: args.mode, target: args.target, changes: args.changes }; break;
-    case 'remove_workflow_step': intent = { ...head, kind: 'REMOVE', target: args.target }; break;
-    case 'plan_workflow_for_goal': intent = { ...head, kind: 'GOAL', goal: args.goal, answer: null }; break;
+    case 'change_workflow_step': {
+      const { plain, typed, whose } = withoutTyped(args.changes, ['amountChange', 'protocol']), both = twice('arguments.changes', { amount: plain.amount, share: typed.share, amountChange: typed.amountChange }) ?? (whose && `arguments.changes: ${whose}`);
+      if (both) return invalid(both);
+      stated = { change: { ...typed, payment: args.payment }, scope: args.scope };
+      intent = { ...head, kind: args.mode, target: args.target, changes: plain }; break;
+    }
+    case 'remove_workflow_step': stated = { scope: args.scope, all: args.all }; intent = { ...head, kind: 'REMOVE', target: args.target }; break;
+    case 'plan_workflow_for_goal': {
+      const { plain, typed, whose } = withoutTyped(args.goal, ['protocol']), both = twice('arguments.goal', { 'source.amount': (plain.source as { amount?: unknown }).amount, share: typed.share }) ?? (whose && `arguments.goal: ${whose}`);
+      if (both) return invalid(both);
+      stated = { goal: typed, placement: args.placement };
+      intent = { ...head, kind: 'GOAL', goal: plain, answer: null }; break;
+    }
     case 'manage_liquidity_position': { const { language: _language, ...rest } = args; void _language; intent = { ...head, kind: 'POSITION', ...rest }; break; }
     case 'propose_automation': intent = { ...head, kind: 'AUTOMATION', draft: args.draft }; break;
     default: intent = { ...head, kind: 'AUTOMATION_MANAGE', operation: args.operation };
   }
-  try { return { ok: true, terminal: { kind: 'INTENT', intent: parseCopilotIntentV2(intent) } }; }
+  try { const typed = readAgentTyped(stated); return { ok: true, terminal: { kind: 'INTENT', intent: parseAgentIntent(intent, typed), ...Object.keys(typed).length ? { typed } : {} } }; }
   catch (cause) {
+    if (cause instanceof AgentTypedError) return invalid(`arguments.${cause.field}: ${cause.message}`);
     const code = cause instanceof CopilotIntentError ? cause.message : 'COPILOT_INTENT_INVALID';
     return invalid(code === 'COPILOT_TOO_MANY_ACTIONS' ? 'arguments.actions: one request holds at most eight steps, the most a workflow holds; tell the user plainly which requested steps do not fit, never drop one silently'
       : 'a value has a format FloFi does not accept: amounts and bounds are plain digits like "1.5" (no symbols, units or commas), slippage is whole basis points, an address is ' +

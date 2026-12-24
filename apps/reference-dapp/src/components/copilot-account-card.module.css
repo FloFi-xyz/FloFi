@@ -1,0 +1,28 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/*
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: the account cards of the chat (copilot-account-card.tsx). The frame is the one of the chat's other cards; here are the rows, addresses and choices. Design System
+ * tokens only, light and dark from tokens.css, and one column at 390px.
+ */
+.card { display: grid; gap: var(--v2-space-3); min-width: 0; color: var(--v2-ink); font: var(--v2-text-body); text-align: left; }
+.card h3 { margin: 0; overflow-wrap: anywhere; }
+.card p { margin: 0; }
+.card :is(button, a):focus-visible { outline: 3px solid var(--v2-link); outline-offset: 2px; }
+.rows { display: grid; gap: var(--v2-space-2); margin: 0; }
+.row { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--v2-space-1) var(--v2-space-3); min-width: 0; }
+.row dt { flex: 0 0 88px; color: var(--v2-muted); font: var(--v2-text-label); }
+.row dd { flex: 1 1 200px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.address { min-width: 0; overflow-wrap: anywhere; word-break: break-all; }
+.card .note { color: var(--v2-muted); font: var(--v2-text-label); }
+.card .problem { padding: var(--v2-space-2) var(--v2-space-3); border-radius: var(--v2-radius-sm); background: var(--v2-red-soft); color: var(--v2-red); }
+.items { display: grid; gap: var(--v2-space-3); margin: 0; padding: 0; list-style: none; }
+.items li { display: grid; gap: 2px; min-width: 0; }
+.line { display: flex; align-items: center; justify-content: space-between; gap: var(--v2-space-2); min-width: 0; }
+.line button { flex: none; }
+.name { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--v2-space-1) var(--v2-space-2); min-width: 0; overflow-wrap: anywhere; }
+.name i { color: var(--v2-muted); font-style: normal; }
+.name small, .pick small { color: var(--v2-muted); font: var(--v2-text-label); }
+.mark { padding: 1px 8px; border-radius: 999px; background: var(--v2-blue-soft); color: var(--v2-link); font: var(--v2-text-label); font-style: normal; }
+.detail { display: grid; gap: var(--v2-space-2); min-width: 0; }
+.pick { display: grid; gap: var(--v2-space-2); }
+.pick > button[type="button"] { display: grid; gap: 2px; width: 100%; text-align: left; font: var(--v2-text-body); overflow-wrap: anywhere; }
+.link { display: inline-flex; align-items: center; text-decoration: none; }

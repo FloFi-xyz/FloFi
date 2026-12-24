@@ -14,7 +14,7 @@
  */
 import { EXPRESSION_LIMITS, leavesOf, nodesOf, type Comparison } from '../automations/expression.ts';
 import { compareDecimals, subtractDecimals } from '../automations/decimal.ts';
-import { GUARDIAN_LIMITS, GUARDIAN_RECIPES, GUARDIAN_TARGET, GUARDIAN_TYPES, guardianChange, guardianMetrics, guardianMetricUnit, guardianPreset, readGuardianExpression, type Guardian, type GuardianExpression,
+import { comparesMarkets, GUARDIAN_LIMITS, GUARDIAN_RECIPES, GUARDIAN_TARGET, GUARDIAN_TYPES, guardianChange, guardianMetrics, guardianMetricUnit, guardianPreset, readGuardianExpression, type Guardian, type GuardianExpression,
   type GuardianMetric, type GuardianMode, type GuardianPredicate, type GuardianRecipe, type GuardianType, type MarketChoice } from '../automations/guardian.ts';
 import type { Language } from '../i18n/language.ts';
 import type { GuardianIntent } from './guardian-intent.ts';
@@ -623,8 +623,11 @@ const unitOf = (leaf: GuardianPredicate) => leaf.change ? guardianChange(leaf.me
 /**
  * A Guardian as it is after an edit, or what the edit leaves open. A number replaces the one of the comparison it fits, and nothing else moves: "change it to 1.8" keeps the side, the time and the days.
  * A bare number takes the unit of the only comparison there is, except where it may be a health factor beside a distance to liquidation: 1.8% would be an alert that comes too late.
+ *
+ * `typed`: of a request in closed fields (`guardian-spec.ts`) and not of words, which leave things out. A figure it names is that one and never another that takes the same unit, a condition is the whole
+ * new one, a side says whether a move is a rise or a fall, and a time of 0 is none.
  */
-export function guardianEdited(current: GuardianSettled, said: GuardianSaid): { readonly ok: true; readonly value: GuardianSettled } | { readonly ok: false; readonly missing: readonly GuardianQuestion[] } {
+export function guardianEdited(current: GuardianSettled, said: GuardianSaid, typed = false): { readonly ok: true; readonly value: GuardianSettled } | { readonly ok: false; readonly missing: readonly GuardianQuestion[] } {
   const refuse = (code: GuardianQuestionCode, more: Omit<GuardianQuestion, 'code' | 'at' | 'end'> = {}) => ({ ok: false as const, missing: [{ code, ...more, at: 0, end: 0 }] });
   if (said.missing.length) return { ok: false, missing: said.missing };
   if (said.type && said.type !== current.type) return refuse('ONE_KIND');
@@ -634,18 +637,21 @@ export function guardianEdited(current: GuardianSettled, said: GuardianSaid): { 
   if (said.expression) {
     const next = unwindowed(said.expression.root), told = leavesOf(next.core), own = leavesOf(core), sustained = nodesOf(next.core).flatMap(node => node.op === 'SUSTAINED' ? [node.minutes] : []);
     // The same figures with other numbers change in place. Anything else is a new condition, whole.
-    const inPlace = told.length < own.length && !sustained.length && told.every(leaf => own.filter(item => item.metric === leaf.metric).length === 1);
-    core = inPlace ? mapped(core, node => { const leaf = node.op === 'IS' ? told.find(item => item.metric === node.metric) : undefined; return leaf ? { ...leaf, id: node.id } : node; }) : next.core;
+    const inPlace = !typed && told.length < own.length && !sustained.length && told.every(leaf => own.filter(item => item.metric === leaf.metric).length === 1);
+    core = inPlace ? mapped(core, node => { const leaf = node.op === 'IS' ? told.find(item => item.metric === node.metric) : undefined; return leaf ? { ...leaf, id: node.id } : node; }) : typed && !sustained.length ? lasting(next.core, core.op === 'SUSTAINED' ? core.minutes : null) : next.core;
     if (next.windows.length) windows = next.windows;
   }
   if (change?.amount) {
     const { amount, comparison, metrics } = change, [other] = metrics, side = other && (comparison ?? WATCHED_SIDE[other]), ratio = other && guardianMetricUnit(other) === 'RATIO', only = leaves.length === 1 ? leaves[0]! : null;
     // "Change it to a health factor of 1.5", of a Guardian on the distance to liquidation: another figure in the place of the only one it had.
     if (metrics.length === 1 && only && only.metric !== other && side && guardianMetrics(current.type).includes(other!) && (ratio ? amount.unit === null : amount.unit === guardianMetricUnit(other!))) {
-      const root = mapped(current.expression.root, node => node.op === 'IS' && node.id === only.id ? { op: 'IS', id: node.id, metric: other!, comparison: side, value: amount.value! } : node);
-      return guardianEdited({ ...current, expression: { ...current.expression, root } }, { ...said, change: { ...change, amount: null } });
+      const root = mapped(current.expression.root, node => node.op === 'IS' && node.id === only.id ? { op: 'IS', id: node.id, metric: other!, comparison: side, value: amount.value!, ...typed && comparesMarkets(other!) ? { market: { networks: [], minTvlUsd: null } } : {} } : node);
+      return guardianEdited({ ...current, expression: { ...current.expression, root } }, { ...said, change: { ...change, amount: null } }, typed);
     }
-    const meant = metrics.length ? leaves.filter(leaf => metrics.includes(leaf.metric)) : leaves, named = meant.length ? meant : leaves, was = change.from ? named.filter(leaf => leaf.value.replace('-', '') === change.from!.value) : [];
+    const meant = metrics.length ? leaves.filter(leaf => metrics.includes(leaf.metric)) : leaves;
+    // Without a side to compare the other figure on, that is asked. `metrics` empty: no number of this Guardian is of it.
+    if (typed && other && !meant.length) return only && !side && (ratio ? amount.unit === null : amount.unit === guardianMetricUnit(other)) ? refuse('DIRECTION', { metric: other, amount }) : refuse('VALUE', { metric: other, metrics: [] });
+    const named = meant.length ? meant : leaves, was = change.from ? named.filter(leaf => leaf.value.replace('-', '') === change.from!.value) : [];
     // "From 1.5 to 1.8" says which of several numbers it is. Of a single one, the owner sees the number it has on the card.
     const list = was.length ? was : named, exact = list.filter(leaf => amount.unit === null ? unitOf(leaf) === 'RATIO' : unitOf(leaf) === amount.unit), leaf = exact.length === 1 ? exact[0]! : amount.unit === null && list.length === 1 ? list[0]! : null;
     if (!leaf) {
@@ -653,14 +659,14 @@ export function guardianEdited(current: GuardianSettled, said: GuardianSaid): { 
       return points.length === 1 ? refuse('POINTS', { metric: points[0]!.metric, amount }) : list.length > 1 ? refuse('WHICH', { amount, metrics: list.map(item => item.metric) }) : refuse('VALUE', list[0] ? { metric: list[0].metric } : {});
     }
     if (amount.unit === null && (leaf.metric === 'LIQUIDATION_DISTANCE' || leaf.metric === 'LTV') && compareDecimals(amount.value, '10') === -1) return refuse('PERCENT', { metric: leaf.metric, amount });
-    const value = leaf.change && leaf.value.startsWith('-') ? `-${amount.value}` : amount.value!;
+    const value = leaf.change && (typed && comparison ? isBelow(comparison) : leaf.value.startsWith('-')) ? `-${amount.value}` : amount.value!;
     core = mapped(core, node => node.op === 'IS' && node.id === leaf.id ? { ...node, value, comparison: comparison ?? node.comparison } : node);
   }
   if (change?.minutes) {
     const { minutes } = change, held = nodesOf(core).filter(node => node.op === 'SUSTAINED').length;
     if (held > 1) return refuse('HOLD');
     core = held ? mapped(core, node => node.op === 'SUSTAINED' ? { ...node, minutes } : node) : lasting(core, minutes);
-  }
+  } else if (typed && change?.minutes === 0) core = mapped(core, node => node.op === 'SUSTAINED' ? node.node : node);
   if (change?.window) windows = [change.window];
   const root = numbered(group('AND', [core, ...windows])!), shortest = shortestHold(root);
   // Only another time asks for another interval: a new number leaves how often it is checked as it was.

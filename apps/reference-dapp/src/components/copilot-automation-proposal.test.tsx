@@ -2,12 +2,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { deferred, HookHarness } from '../test-utils/hook-harness';
-import { CopilotAutomationProposal } from './copilot-automation-proposal';
+import { CopilotAutomationProposal, CopilotAutomationProposals } from './copilot-automation-proposal';
 import { keepPage, recallPage } from '../state/page-memory';
 import { TokenIdentity, TokenRouteNote } from './automation-token-picker';
 import { ConditionPreview } from './condition-report';
 import { ZoneChoice } from './zone-choice';
 import { inTimeZone } from '../domain/automation-zone';
+import type { AutomationReport } from '../domain/automation-changes';
 import type { AutomationInput } from '../automations/definition';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import type { CapabilityView } from '../automations/views';
@@ -302,5 +303,26 @@ describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: a proposal with a condition of seve
     host.unmount(); host = new HookHarness(); f.overview.mockResolvedValue({ ok: true, value: { capabilities: { ...priced, conditionMetrics: ['APY'] } } }); draw(trade); await flush(); expect(textOf(draw(trade))).toContain('FloFi cannot read one of these values here.'); expect(textOf(draw(trade))).not.toContain('as an alert only');
     // Refused by the deployment instead of by the route: the same.
     host.unmount(); host = new HookHarness(); f.overview.mockResolvedValue({ ok: true, value: { capabilities: { ...priced, routes: priced.routes.map(route => ({ ...route, executable: false, reason: 'REAL_FUNDS_DISABLED' })) } } }); draw(trade); await flush(); expect(offered()).toEqual([]); expect(textOf(draw(trade))).toContain('as an alert only'); expect(ask).not.toHaveBeenCalled();
+  });
+});
+describe('BUILD-FLOFI-AI-ORCHESTRATION-001: several proposals of one request', () => {
+  const sol = { ...input, name: 'SOL', action: { kind: 'ROUTE', asset: 'SOL', side: 'BUY', network: 'solana', amount: '10', slippageBps: 50 } } as AutomationInput, solana: WorkflowOwner = { namespace: 'solana', address: '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU' };
+  it('each card has its own id, its own wallet and its own results', () => {
+    const calls: unknown[] = [], tree = host.render(() => CopilotAutomationProposals({ cards: [{ proposalId: 'p1', input, notes: ['Check these numbers: 10 USDC.'] }, { proposalId: 'p2', input: sol, ruleId: 'aut_2' }], walletFor: kind => ({ owner: kind === 'solana' ? solana : wallet }), dismiss: id => calls.push(['dismiss', id]), onCreated: (id, ruleId) => calls.push(['created', id, ruleId]), onReport: (id, report) => calls.push([id, report.text]) }));
+    const cards = nodes(tree).filter(node => (node.type as unknown) === CopilotAutomationProposal).map(node => node.props as unknown as Parameters<typeof CopilotAutomationProposal>[0]); expect(cards.map(card => [card.proposalId, card.owner?.namespace, card.walletKind, card.createdRuleId])).toEqual([['p1', 'eip155', 'eip155', undefined], ['p2', 'solana', 'solana', 'aut_2']]);
+    cards[0]!.dismiss(); cards[1]!.onCreated!('aut_9'); cards[0]!.onReport!({ text: 'x', recall: 'y' }); expect(calls).toEqual([['dismiss', 'p1'], ['created', 'p2', 'aut_9'], ['p1', 'x']]);
+  });
+  it('shows what to look at, and says what its button did or why it did not', async () => {
+    const reports: AutomationReport[] = [], render = () => host.render(() => CopilotAutomationProposal({ input, owner: wallet, dismiss: vi.fn(), proposalId: 'p1', notes: ['Check these numbers: 10 USDC.'], onReport: report => reports.push(report) })); f.overview.mockResolvedValue({ ok: true, value: { capabilities, rules: [] } });
+    render(); await flush(); expect(textOf(render())).toContain('Check these numbers: 10 USDC.'); f.create.mockResolvedValueOnce({ ok: false, code: 'AUTOMATION_RULE_LIMIT' }); await button(render()).props.onClick?.(); await flush();
+    expect(reports).toEqual([{ text: 'The automation was not created. You have reached the maximum number of automations.', recall: 'Flofi could not save that. Nothing changed, and the user was told why.' }]);
+    await button(render()).props.onClick?.(); await flush(); expect(reports[1]).toEqual({ text: 'Automation created: Weekly ETH.', recall: 'Flofi created the automation after the user pressed the button.' }); expect(reports[1]!.recall).not.toContain('Weekly');
+  });
+  it('an end said in the chat is shown on the clock of the automation', () => { const until = (expiresAt: string) => textOf(host.render(() => CopilotAutomationProposal({ input: { ...input, expiresAt } as AutomationInput, owner: null, dismiss: vi.fn() }))), zone = (input as { schedule: { timezone: string } }).schedule.timezone; expect(until('2027-06-30T22:59:59Z')).toContain(`Expires on${new Intl.DateTimeFormat('en-GB', { timeZone: zone, dateStyle: 'medium', timeStyle: 'short' }).format(new Date('2027-06-30T22:59:59Z'))} (${zone})`); });
+  it('a token with no route becomes the same alert, with no words to read again', async () => {
+    const token = { network: 'solana' as const, mint: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', decimals: 5, symbol: 'BONK' }, onAlert = vi.fn(), ask = vi.fn();
+    const trade = { version: 1, kind: 'PRICE_TRIGGER', name: 'BONK', timezone: 'UTC', expression: { version: 1, checkEveryMinutes: 15, root: { op: 'IS', id: 'c1', metric: 'PRICE', comparison: 'LTE', value: '0.00001', subject: { asset: 'TOKEN', token } } }, action: { kind: 'ROUTE', asset: 'TOKEN', token, side: 'BUY', network: 'solana', amount: '10', slippageBps: 50 }, limits: { maxAmountPerExecution: '10', maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null }, expiresAt: null } as AutomationInput;
+    const render = () => host.render(() => CopilotAutomationProposal({ input: trade, owner: solana, dismiss: vi.fn(), ask, onAlert })); f.overview.mockResolvedValue({ ok: true, value: { capabilities: { ...capabilities, conditionMetrics: ['PRICE'], tokenPrices: { source: 'coingecko', maxAgeSeconds: 60, minCheckEveryMinutes: 5 }, tokenRoute: { network: 'solana', networkLabel: 'Solana', executable: true, reason: null, fundsClass: 'REAL_FUNDS' } } } }); render(); await flush();
+    const note = nodes(render()).find(node => node.type === TokenRouteNote as unknown)!.props as unknown as { onAlert(): void }; note.onAlert(); expect(onAlert).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: null, name: 'Alert: BONK', expression: (trade as { expression: unknown }).expression })); expect(ask).not.toHaveBeenCalled();
   });
 });

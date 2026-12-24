@@ -486,7 +486,8 @@ describe('explicit purchase constraints under a conflicting interpretation', () 
     const out = agentSay(s, 'Quero comprar 200 USDT em WBTC, rede da Arbitrum.', called(purchase()));
     expect(out.reply.command).toBeUndefined();
     expect(s.workflow).toBe(before);
-    expect(out.feedback).toBeUndefined();
+    // BUILD-FLOFI-AI-ORCHESTRATION-001: the model hears that its call does not match the request, so it can correct it instead of asking the person again.
+    expect(out.feedback).toMatchObject({ outcome: 'CLARIFICATION', intent: { action: { inputAsset: 'USDC', amount: '200' } } });
   });
   it.each(['buy 0.5 ETH for USDC', 'comprar 0,5 ETH por USDC', 'buy 0.5 ETH on Base', 'Ok, quero comprar 0,5 ETH na rede da Base'])('%s does not spend the desired output', text => {
     const out = agentSay(session(), text, called(purchase({ amount: '0.5', network: 'BASE' })));
@@ -553,12 +554,12 @@ describe('canonical fixed-input purchases', () => {
       expect(JSON.stringify(s.workflow)).toContain('200000000');
     }
   });
-  it('does not present a model suggestion as a verified alternative, then accepts an explicit new budget', () => {
+  it('a suggestion of the model is words: it prepares and changes nothing, and an explicit new budget is accepted', () => {
     const s = session();
     const old = s.workflow;
     const answer = agentSay(s, 'Quero comprar 200 USDT em WBTC, rede da Arbitrum.', said('Use 750 USDC instead.'));
-    expect(answer.reply.text).toContain('200 USDT');
-    expect(answer.reply.text).not.toContain('750');
+    // BUILD-FLOFI-AI-ORCHESTRATION-001: the model's own sentence is shown as it wrote it; FloFi's purchase reader no longer replaces a reply with its own.
+    expect(answer.reply).toMatchObject({ kind: 'ANSWER', text: 'Use 750 USDC instead.' });
     expect(answer.reply.command).toBeUndefined();
     expect(s.workflow).toBe(old);
     expect(agentSay(s, 'Ok, buy ETH with 200 USDC on Arbitrum', called(valid)).reply.command).toMatchObject({ input: { amount: '200', selection: { from: 'USDC' } } });
@@ -578,7 +579,9 @@ it('requires a new explicit budget before accepting the payment alternative on t
   const alternative = intent.action(act.swap({ network: 'ARBITRUM', inputAsset: 'USDC', outputAsset: 'WBTC', amount: '200' }));
   const old = s.workflow;
   expect(agentSay(s, ask, called(alternative)).reply.command).toBeUndefined();
-  const info = startTurn(s.state, 'Quais tokens estão disponíveis na Arbitrum?', { ...s.env(), agent: true });
+  // BUILD-FLOFI-AI-ORCHESTRATION-001: typed, the question is the model's; pressed, FloFi's catalog answers it as before.
+  expect(startTurn(s.state, 'Quais tokens estão disponíveis na Arbitrum?', { ...s.env(), agent: true }).kind).toBe('REMOTE');
+  const info = startTurn(s.state, 'Quais tokens estão disponíveis na Arbitrum?', { ...s.env(), agent: true, structured: true });
   expect(info).toMatchObject({ kind: 'LOCAL', reply: { kind: 'ANSWER' } });
   if (info.kind !== 'LOCAL') throw Error('Expected catalog answer');
   expect(info.reply.command).toBeUndefined();

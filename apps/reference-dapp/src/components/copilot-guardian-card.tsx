@@ -8,11 +8,13 @@
  */
 import { useId, useRef, useState, type ReactNode } from 'react';
 import { changeGuardian, createGuardian, editGuardian } from '../app/guardian-action';
+import { leavesOf } from '../automations/expression';
 import { guardianText, type GuardianRecipe } from '../automations/guardian';
 import type { GuardianChangeView } from '../automations/views';
 import { draftWallets, guardianFields, recipesOffered, samePlace, symbolCounted, watchesPositions, withGuardianField, withGuardianMode, withPlace, type GuardianCard, type GuardianCardRecord, type GuardianChangeCard, type GuardianDraftCard,
   type GuardianEditCard, type GuardianField, type GuardianPickCard, type GuardianThen } from '../domain/guardian-card';
 import { guardianModeText } from '../domain/guardian-chat';
+import { guardianMarkets } from '../domain/guardian-link';
 import { changeProblems, groupGuardians, guardianRefs, refusalText, walletKey, type GuardianEntry, type GuardianSettings, type GuardianWallet } from '../domain/guardian-view';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { shortAddress } from '../domain/wallet-portfolio';
@@ -62,9 +64,12 @@ function Settings({ settings, starts, locked, telegram, onSettings, onValid }: {
     if (next) onSettings(next);
     onValid(invalid(values).length === 0);
   };
+  const markets = guardianMarkets(settings.expression, language), elsewhere = leavesOf(settings.expression.root).some(leaf => leaf.market?.networks.length);
   const recipes = recipesOffered(settings), mode = (value: string) => { const [kind = 'NOTIFY', recipe] = value.split(':') as [GuardianSettings['mode'], GuardianRecipe['kind']?]; onSettings(withGuardianMode(settings, kind, recipe)); };
   return <>
-    <dl className={styles.rows}><Row label={t('Condition')}>{capital(guardianText(settings.expression, language, symbolCounted(settings), settings.timezone))}</Row></dl>
+    <dl className={styles.rows}><Row label={t('Condition')}>{capital(guardianText(settings.expression, language, symbolCounted(settings), settings.timezone))}</Row>
+      {/* The other markets a condition compares with are not in its sentence, and nobody can agree to what is not on the card. */ markets && (elsewhere || markets.minTvl) && <>
+        <Row label={t('Markets')}>{markets.networks}</Row>{markets.minTvl && <Row label={t('Minimum TVL (USD)')}>{markets.minTvl}{starts.includes('tvl') && <em className={styles.start}>{t('Starting point')}</em>}</Row>}</>}</dl>
     <div className={styles.fields}>{fields.map(field => <label key={field.id} className={styles.field}><span>{field.label}{(starts === 'ALL' || starts.includes(field.id)) && texts[field.id] === undefined ? <em className={styles.start}>{t('Starting point')}</em> : null}</span>
       <span className={styles.value} data-invalid={wrong.includes(field.id) || undefined}>{field.before && <i>{field.before}</i>}<input inputMode="decimal" autoComplete="off" maxLength={26} value={field.value} placeholder={field.empty} disabled={locked} aria-invalid={wrong.includes(field.id) || undefined}
         onChange={event => typed(field, event.target.value)}/>{field.after && <i>{field.after}</i>}</span></label>)}
@@ -120,7 +125,7 @@ function EditCard({ record: { proposalId }, card, guardians, disabled, onChange 
   }
   return <Frame title={settings.name}>
     {now && now !== next && <dl className={styles.rows}><Row label={t('Now')}>{capital(now)}</Row></dl>}
-    <Settings settings={settings} starts={[]} locked={saving} telegram={guardians.view?.telegramLinked === true} onSettings={value => onChange(proposalId, { ...card, settings: value })} onValid={setValid}/>
+    <Settings settings={settings} starts={card.starts ?? []} locked={saving} telegram={guardians.view?.telegramLinked === true} onSettings={value => onChange(proposalId, { ...card, settings: value })} onValid={setValid}/>
     {guardians.read && !refs.length && <p role="alert">{entry ? t('This Guardian cannot be edited here. Create a new one instead.') : t('This Guardian no longer exists.')}</p>}
     <ProblemList problems={problems}/>
     <Actions t={t} label={t('Save')} busy={saving} disabled={disabled || !valid || !refs.length || guardians.busy} onPress={() => void save()} onClose={() => onChange(proposalId, null)}/>
