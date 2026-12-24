@@ -68,7 +68,7 @@ export function WalletBatchCheck({ csrf, runId, groups, history, canCheck }: Bat
         {groups.map(g => <option key={g.index} value={g.index}>Group {g.index + 1} · {g.chain}</option>)}
       </select></label>
       <p>FloFi request <code>{group.batchId}</code>. Use the original wallet’s <code>wallet_getCallsStatus</code> response for this request.
-        Enter its batch id and transaction hash together, or leave both blank for a nonce diagnostic.</p>
+        Enter its batch id and transaction hash together, or leave both blank: FloFi then reads everything the account did while the request was valid, and can prove that it never ran.</p>
       <label>Returned batch id <input disabled={busy} autoComplete="off" maxLength={256} value={batchId} onChange={event => setBatchId(event.target.value)} /></label>
       <label>Returned transaction hash <input disabled={busy} autoComplete="off" maxLength={66} value={hash} onChange={event => setHash(event.target.value)} /></label>
       {alternateId ?
@@ -77,7 +77,7 @@ export function WalletBatchCheck({ csrf, runId, groups, history, canCheck }: Bat
     </form> : null}
     {error ? <p className="admin-alert" role="alert">Check unavailable. <code>{error}</code></p> : null}
     {finding ? <p role="status"><strong>Group {index + 1} · {OUTCOME[finding.outcome]}</strong> · <code>{finding.code}</code>
-      {finding.block ? ` · block ${finding.block}` : ''}{finding.candidate ? <><br/>{CANDIDATE[finding.candidate]}</> : null}
+      {finding.block ? ` · block ${finding.block}` : ''}{finding.transactionHash ? <> · transaction <code>{finding.transactionHash}</code></> : null}{finding.candidate ? <><br/>{CANDIDATE[finding.candidate]}</> : null}
       {DIAGNOSTIC[finding.code] ? <><br/>{DIAGNOSTIC[finding.code]}</> : null}</p> : null}
     {history.length ? <ul className="admin-note-list" aria-label="Recorded wallet batch checks">{history.map(h => <li key={h.eventId}>
       <strong>Group {h.index + 1} · {h.contradicted ? `${OUTCOME.UNRESOLVED} (earlier proof superseded)` : OUTCOME[h.outcome]}</strong> · <code>{h.code}</code>{h.block ? ` · block ${h.block}` : ''}

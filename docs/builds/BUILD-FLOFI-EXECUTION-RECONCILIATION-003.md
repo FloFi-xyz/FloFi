@@ -23,9 +23,9 @@ here names an incident, a run or a wallet.
 | Scope | Result |
 |---|---|
 | P01 reconciliation independence | A submitted step is recorded from, in order: the identity frozen at preparation, a composition with its catalogs loaded on demand, or the approved artifact itself. New executions keep every gate; an unreadable catalog makes an unsent operation wait instead of failing. |
-| P02 cross-chain settlement | The observed bridge progress is saved before anything can stop the pass; an expired run is still observed; delisting, a catalog outage, a restart or an earlier release's artifact do not matter. Destination scans narrow to 500 and 100 blocks for providers that refuse wide ranges, and keep what they covered. Nothing is sent again. |
+| P02 cross-chain settlement | The observed bridge progress is saved before anything can stop the pass; an expired run is still observed; delisting, a catalog outage, a restart or an earlier release's artifact do not matter. Destination scans narrow to 500 and 100 blocks for providers that refuse wide ranges, and keep what they covered, also when the provider then stops answering. Nothing is sent again. |
 | P03 EVM transfers | Log reads fail over among the providers already configured; one answer always comes whole from one provider and a refusal is never an empty result. Range refusals narrow the window. Scans resume in process and keep the persisted `finalized` cursor. A spent budget is armed again after 6 hours. |
-| P04 wallet batches | `batch-window.ts` lists what the account did between the preparation and the first final block past the deadline: EXECUTED, NOT_EXECUTED or UNPROVEN. An open run records the lost answer and reconciles it, or ends as an expired request; anything else stays unknown. A run waits up to an hour for its deadline to be final on chain. One transaction completes one run. |
+| P04 wallet batches | `batch-window.ts` lists what the account did between the preparation and the first final block past the deadline: EXECUTED, NOT_EXECUTED or UNPROVEN. An open run records the lost answer and reconciles it, or ends as an expired request; anything else stays unknown. A run waits up to an hour for its deadline to be final on chain. One transaction completes one run of its owner. |
 | P05 worker | Progress-aware cadence, slower repetition of an unchanged answer (never a give-up), automatic re-arm, release of a flag that a later check resolved. Logs: `reconcile.settled`, `reconcile.renewed`, `reconcile.resumed`, `workflow_run.recovered`, `workflow_run.batch_window`, `workflow_run.step_recorded_from_artifact`. |
 | P06 state parity | One run is read through the owner's view, MCP and copilot status, MCP panel, Telegram, chat, Canvas, Automations and Admin in one test. Found and fixed: the chat called an unknown outcome "did not complete" and "Stopped before submission". History reads a proven batch as an expired request. Portfolio reads balances from the chain, not from runs. |
 | P07 regression and recovery | Section 4 and section 6. |
@@ -65,7 +65,7 @@ of the four counts as resolved until production shows it.**
 
 The first two incidents need no procedure. For a run that already closed with an unknown wallet batch, in this order:
 
-1. Admin, Support, the run's incident: **Run check**. Read-only and audited. It now proves non-execution from the account's own window.
+1. Admin, Support, the run's incident: **Check batch evidence**, with both wallet fields blank. Read-only and audited. It now proves non-execution from the account's own window.
 2. Dry run, the default. It runs in a READ ONLY transaction and lists each run with its last check:
 
 ```bash
@@ -77,6 +77,8 @@ node apps/reference-dapp/backend/admin-cli.ts settle-wallet-batches --tenant def
 ```bash
 node apps/reference-dapp/backend/admin-cli.ts settle-wallet-batches --tenant default --run <run id> --apply --approval-ref <reference>
 ```
+
+The result is read in Support: a settled run leaves the incidents, one that could not be proven stays. The command's own list cannot show it.
 
 The command refuses a run whose check was not conclusive. It writes an audit event and queues the run; the worker then proves it **again** and adds one append-only
 event beside the closed records. The operator cannot state an outcome. Closed rows, balances and transactions never change, and a wallet answer that arrived
@@ -91,6 +93,8 @@ None. `settle-wallet-batches` uses `DATABASE_ADMIN_OPERATIONS_URL`, as the other
 - The providers configured in production were not visible to this build. If none of them answers `eth_getLogs` on Base, the transfer stays pending: said as such, never called failed.
 - A batch window needs a provider with historical state. Without one the outcome stays unknown, as before. Its logs come from one provider that holds the same final block:
   a provider that silently omits a log is not detected, as in the existing decline proof. A refusal or an error never counts as an empty answer.
+- Ending a run while no provider answers still closes its unanswered batch as unknown. Section 6 covers it afterwards when the batch never ran.
+- Outside Batch Payment, a native batch that the wallet itself reported still reconciles when the account's code at that block cannot be read, as before.
 - A call that the wallet altered (another approval amount) and sent on its own is not recognized as a piece of the batch.
 - A batch whose owner's account runs code other than the pinned delegates, or that made more than 24 transactions in the window, is never classified.
 - A group put back to its plan after several handed-out requests keeps "unknown" when nothing is prepared on it.
@@ -99,7 +103,8 @@ None. `settle-wallet-batches` uses `DATABASE_ADMIN_OPERATIONS_URL`, as the other
 
 ## 9. Specialist review
 
-One round, read-only: flofi-workflow, flofi-security and flofi-wallet-execution. Every finding below was reproduced by a failing test before it was fixed.
+Read-only: flofi-workflow, flofi-security and flofi-wallet-execution, with a follow-up on their findings; then flofi-bridge, flofi-transfer-payments and flofi-admin-analytics.
+Every behaviour below was reproduced by a failing test before it was fixed; texts were only corrected.
 
 | Severity | Finding | Fix |
 |---|---|---|
@@ -110,6 +115,11 @@ One round, read-only: flofi-workflow, flofi-security and flofi-wallet-execution.
 | Low | One transaction could complete two runs | Claimed under a lock per transaction, in every writer |
 | Low | A wallet answer after a settlement was hidden; an answer under the wallet's own id was refused | The answer outweighs the settlement; its transactions are compared instead of its id |
 | Low | A reverted copy hid a separate payment or an incomplete list of requests | Told as unknown |
+| Medium | Follow-up: the claim on a transaction covered every person of the deployment, so a hash that somebody else reported first, or a bundle shared by sponsored batches, blocked its real owner | Only batches of the same owner on the same network; a sponsored one is identified by its operation |
+| Medium | Bridge, transfers: a log query refused with HTTP 400 in unknown words no longer reached the next provider of the bridge pool | It is that endpoint's refusal again; only what it says about the range is taken from it |
+| Low | A read that failed late in a narrow bridge scan lost what the pass had covered | Kept |
+| Low | Progress of a later discovery kept a recovery run's duplicate check from advancing | Progress counts from its own first block |
+| Low | Admin: the audited basis of a release was always "archive"; a found transaction was neither named nor checked against other executions; three texts were outdated | Corrected |
 
 ## 10. Certification and acceptance
 

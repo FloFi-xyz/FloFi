@@ -62,5 +62,6 @@ export async function settleWalletBatches(host: { readonly db: Database; readonl
     }
   }
   return { mode: input.apply ? 'APPLY' : 'DRY_RUN', candidates, queued, skipped,
-    note: 'A queued run is read again on chain by the worker, which records only what it proves itself. Closed records, balances and transactions are never changed; an unproven outcome stays unknown.' };
+    note: 'A queued run is read again on chain by the worker, which records only what it proves itself. Closed records, balances and transactions are never changed; an unproven outcome stays unknown. '
+      + 'This list cannot show what the worker found (this login reads no run event): a run with requestedAt set is settled when its incident is gone from Support, and still unknown while it is there.' };
 }

@@ -76,6 +76,8 @@ transport: (chain: string) => ChainTransport | null): Promise<WalletBatchFinding
     // historical group version read, even if an independent workflow change lands later.
     const current = await takeGroup(tx, tenantId, runId, index);
     let finding: WalletBatchFinding = result;
+    // The transaction in question: the one the wallet reported, or the one FloFi found in the batch's window.
+    const candidate = walletStatus?.hash ?? result.transactionHash ?? null;
     if (current?.version !== group.version) {
       finding = { outcome: 'UNRESOLVED', code: 'WALLET_BATCH_RECORD_CHANGED' };
     } else if (result.outcome === 'PROVEN_NON_EXECUTION') {
@@ -86,7 +88,7 @@ transport: (chain: string) => ChainTransport | null): Promise<WalletBatchFinding
           ) AS reported`, [tenantId, runId, String(index)]);
         if (rows[0]?.reported) finding = { outcome: 'UNRESOLVED', code: 'WALLET_BATCH_LATE_ANSWER_REPORTED' };
       }
-    } else if (walletStatus && result.candidate) {
+    } else if (candidate && result.candidate) {
       // Suppress a conflicting candidate already recorded by FloFi or compatible with another current preparation.
       // Even if nothing overlaps, the operator's reported hash never establishes the batch's outcome.
       const duplicate = await tx.query<{ conflicting: boolean }>(
@@ -96,12 +98,12 @@ transport: (chain: string) => ChainTransport | null): Promise<WalletBatchFinding
               OR (outcome->'transactions') @> jsonb_build_array(jsonb_build_object('hash', $7::text))))
            OR EXISTS (SELECT 1 FROM execution_attempts WHERE tenant_id = $1 AND transaction_hash = $7) AS conflicting`,
         [tenantId, runId, index, group.chain, group.fee_payer, JSON.stringify((group.prepared?.request as { calls?: unknown } | undefined)?.calls ?? null),
-          walletStatus.hash]);
+          candidate]);
       if (duplicate.rows[0]?.conflicting) finding = { outcome: 'UNRESOLVED', code: 'WALLET_BATCH_EVIDENCE_ALREADY_ASSOCIATED' };
     }
-    const evidence = finding.candidate && finding.blockHash && walletStatus && input.auditKey
+    const evidence = finding.candidate && finding.blockHash && candidate && input.auditKey
       ? await periodFingerprinter(tx, tenantId, input.auditKey, () => now)(JSON.stringify([
-        'wallet-batch', tenantId, runId, index, group.version, group.chain, walletStatus.hash, finding.blockHash,
+        'wallet-batch', tenantId, runId, index, group.version, group.chain, candidate, finding.blockHash,
       ]))
       : null;
     await recordAudit(tx, tenantId, { actor, kind: AUDIT_KIND, outcome: 'OK', code: finding.code, target,

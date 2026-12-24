@@ -29,7 +29,7 @@ import { orcaLiquidityResponse } from '../src/server/orca-liquidity-response.ts'
 
 import { createSavedWorkflowStore, EXECUTED_WORKFLOW_RUN, validWorkflowId } from '../src/server/saved-workflow-store.ts';
 import { validateSavedWorkflow, workflowOwner, WORKFLOW_OWNER_HEADER, type WorkflowOwner } from '../src/domain/saved-workflow.ts';
-import { ATTENTION_RELEASE_BASIS, releaseResolvedArchiveAttention } from '../src/admin/support/attention-release.ts';
+import { releaseResolvedArchiveAttention } from '../src/admin/support/attention-release.ts';
 import { createOwnerHistory, MAX_AGE_MS, MAX_DELIVERIES, savedWorkflowDeleted, type HistoryDisposition, type HistoryKind } from '@defi-workflow-engine/cloud-runtime';
 import { investigateNonceConflict, NONCE_CONFLICT_CODE, nonceConflictPacing, nonceConflictSubject, STABLE_ESCALATION_CODE,
   type NonceConflictPacing } from '../src/server/nonce-conflict.ts';
@@ -731,7 +731,7 @@ export function createBackend(options: BackendOptions) {
    * rows: `attention-release.ts`). Advisory: a failed release fails nothing; the historical repair (`release-attention`) applies the same predicate later.
    */
   const releaseAttention = async (tenantId: string, runId: string, workId: string | null, log: Logger): Promise<void> => {
-    try { if (await releaseResolvedArchiveAttention(db, tenantId, runId, workId)) log.info('evidence.attention_released', { run_id: runId, basis: ATTENTION_RELEASE_BASIS }); }
+    try { if (await releaseResolvedArchiveAttention(db, tenantId, runId, workId)) log.info('evidence.attention_released', { run_id: runId }); }
     catch { log.warn('evidence.attention_release_failed', { run_id: runId }); }
   };
   /** Read-only observation of an attempt that may have reached the network. Never submits; never touches PREPARED. */

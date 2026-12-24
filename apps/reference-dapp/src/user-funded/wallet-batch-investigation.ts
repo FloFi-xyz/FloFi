@@ -17,6 +17,7 @@ export type WalletBatchFinding = {
   readonly block?: string;
   readonly blockHash?: string;
   readonly candidate?: 'CONFIRMED_EXECUTION' | 'CONFIRMED_FAILURE';
+  /** The candidate FloFi found by itself, for the operator who asked. The audit keeps a fingerprint, never the hash. */ readonly transactionHash?: string;
 };
 export type ReportedWalletStatus = { readonly batchId: string; readonly requestId?: string; readonly hash: string };
 export function validReportedBatchId(id: string): boolean {
@@ -102,7 +103,7 @@ export async function inspectWalletBatch(t: ChainTransport | null, input: {
     // (`batch-window.ts`). It proves that the batch never ran, or names the transaction that carries it; whatever it cannot settle is asked as before.
     if (!input.walletStatus) {
       const seen = await observeBatchWindow({ ...t, rpc: bounded(t.rpc) }, p, { signal });
-      if (seen.state === 'EXECUTED') return receiptFinding(!seen.reverted, BigInt(seen.block), seen.blockHash);
+      if (seen.state === 'EXECUTED') return { ...receiptFinding(!seen.reverted, BigInt(seen.block), seen.blockHash), transactionHash: seen.transactionHash };
       if (seen.state === 'NOT_EXECUTED') return seen.elsewhere === null ? { outcome: 'PROVEN_NON_EXECUTION', code: 'WALLET_BATCH_WINDOW_PROVEN', block: seen.provenAtBlock, blockHash: seen.blockHash }
         : { ...unresolved('WALLET_BATCH_EFFECT_OUTSIDE_REQUEST'), block: seen.provenAtBlock };
     }

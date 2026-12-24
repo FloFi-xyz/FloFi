@@ -23,7 +23,9 @@ import type { Database } from '@defi-workflow-engine/cloud-runtime';
 import { recordAudit } from '../store.ts';
 
 export const ATTENTION_RELEASE_AUDIT_KIND = 'SUPPORT_ATTENTION_RELEASE';
-export const ATTENTION_RELEASE_BASIS = 'EVIDENCE_ARCHIVED_AFTER_ARCHIVE_STOP';
+/** What answered the tasks that had stopped, by their kinds: the archive that later succeeded, the check that a later one finished, or both. */
+export const attentionReleaseBasis = (kinds: readonly string[]) => !kinds.includes('reconcile') ? 'EVIDENCE_ARCHIVED_AFTER_ARCHIVE_STOP'
+  : kinds.every(kind => kind === 'reconcile') ? 'CHECK_COMPLETED_AFTER_CHECK_STOP' : 'CHECK_AND_ARCHIVE_COMPLETED_AFTER_STOP';
 const APPROVAL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{2,127}$/;
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
@@ -39,17 +41,18 @@ const RESOLVED = `r.attention_required AND NOT r.needs_observation AND r.status 
     AND o.kind = 'evidence.archive' AND o.id::text IS DISTINCT FROM $3::text)`;
 
 export type AttentionReleaseCandidate = { readonly runId: string; readonly flow: string; readonly status: string; readonly provenance: string;
-  readonly errorCode: string | null; readonly stoppedArchiveTasks: readonly string[]; readonly evidenceArchivedAt: string };
+  readonly errorCode: string | null; readonly stoppedTasks: readonly string[]; readonly basis: ReturnType<typeof attentionReleaseBasis>; readonly evidenceArchivedAt: string };
 export type AttentionRelease = { readonly mode: 'DRY_RUN' | 'APPLY'; readonly candidates: readonly AttentionReleaseCandidate[];
   readonly released: readonly string[]; readonly skipped: readonly { readonly runId: string; readonly code: string }[]; readonly note: string };
 
-type Row = { run_id: string; flow: string; status: string; provenance: string; error_code: string | null; stopped: string[]; archived_at: Date };
+type Row = { run_id: string; flow: string; status: string; provenance: string; error_code: string | null; stopped: string[]; kinds: string[]; archived_at: Date };
 const SELECT = `SELECT r.run_id, r.flow, r.status, r.provenance, r.error_code,
     ARRAY(SELECT d.id::text FROM work_items d WHERE d.tenant_id = r.tenant_id AND d.run_id = r.run_id AND d.state = 'DEAD' ORDER BY d.id) AS stopped,
+    ARRAY(SELECT DISTINCT d.kind FROM work_items d WHERE d.tenant_id = r.tenant_id AND d.run_id = r.run_id AND d.state = 'DEAD') AS kinds,
     (SELECT min(e.created_at) FROM evidence_objects e WHERE e.tenant_id = r.tenant_id AND e.run_id = r.run_id) AS archived_at
   FROM execution_runs r`;
 const candidateOf = (row: Row): AttentionReleaseCandidate => ({ runId: row.run_id, flow: row.flow, status: row.status, provenance: row.provenance,
-  errorCode: row.error_code, stoppedArchiveTasks: row.stopped, evidenceArchivedAt: row.archived_at.toISOString() });
+  errorCode: row.error_code, stoppedTasks: row.stopped, basis: attentionReleaseBasis(row.kinds), evidenceArchivedAt: row.archived_at.toISOString() });
 
 /**
  * The worker's own release, right after an `evidence.archive` task archived a run's bundle (one statement, the same predicate). Returns whether the
@@ -91,7 +94,7 @@ export async function releaseResolvedAttention(host: { readonly db: Database; re
       if (!locked.rows[0]) return false;
       await tx.query(`UPDATE execution_runs SET attention_required = false WHERE tenant_id = $1 AND run_id = $2`, [host.tenantId, candidate.runId]);
       await recordAudit(tx, host.tenantId, { actor: input.apply!.actor, kind: ATTENTION_RELEASE_AUDIT_KIND, outcome: 'OK', target: `run:${candidate.runId}`,
-        detail: { runId: candidate.runId, basis: ATTENTION_RELEASE_BASIS, automatic: false, approvalRef: input.apply!.approvalRef,
+        detail: { runId: candidate.runId, basis: attentionReleaseBasis(locked.rows[0].kinds), automatic: false, approvalRef: input.apply!.approvalRef,
           stoppedTasks: locked.rows[0].stopped.join(','), status: locked.rows[0].status, at: input.now.toISOString() } });
       return true;
     });

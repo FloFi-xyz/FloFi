@@ -165,7 +165,7 @@ export function executionIncident(run: ExecutionSnapshot, facts: RunRecoveryFact
       title = kind === 'OBSERVATION_STOPPED' ? 'Transaction check stopped' : 'Transaction check not scheduled';
       summary = kind === 'OBSERVATION_STOPPED'
         ? 'FloFi stopped checking this execution’s transaction before reaching a final answer. Until it is checked again, its result stays unknown.'
-        : run.attentionRequired ? 'This execution still needs its transaction checked, but no check is queued, and the background sweeper never re-queues a flagged execution.'
+        : run.attentionRequired ? 'This execution still needs its transaction checked, but no check is queued. The background sweeper queues a flagged execution again only after its last check finished, or some hours after it ran out of attempts.'
         : 'This execution still needs its transaction checked, but no check is queued. The background sweeper normally re-queues it within a minute — the worker may not be running.';
       const action = actions[0]!;
       if (attention.observation === 'OPERATOR_REVIEW') {

@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { createTestDatabase, type TestDatabase } from '../../../../packages/cloud-runtime/test/pg-harness.ts';
 import { createEvmDouble } from '../delegation/harness/evm-double.ts';
 import { BASE_MAINNET_SWAP } from '../domain/public-testnet-swap.ts';
-import { claimApproval, workflowRunStatus } from '../platform/index.ts';
+import { claimApproval, workflowRunStatus, type WalletRef } from '../platform/index.ts';
 import { workflowRunCancel, workflowRunUserFundedAuthorize, workflowRunUserFundedPrepare, workflowRunUserFundedReport, workflowRunUserFundedStart } from '../platform/approve.ts';
 import { ownedRun } from '../platform/workflow-run-approvals.ts';
 import { runAdminCommand } from '../admin/cli-commands.ts';
@@ -62,13 +62,13 @@ async function handedOut(db: TestDatabase['db'], asset: 'USDC' | 'ETH' = 'USDC',
   if (preparedLate) { h.d.advance((await h.store.byId((await ownedRun(h.runs, approval.approvalId, wallets)).runId))!.expiresAt.getTime() - h.d.now().getTime() - 15 * 60_000); await mine(1); }
   const p = (await workflowRunUserFundedPrepare(h.surface, approval.approvalId, wallets, 0)).prepared as unknown as Batch;
   const runId = (await ownedRun(h.runs, approval.approvalId, wallets)).runId;
-  /** A second run of the same owner with the same payments, handed out as well. */
-  const another = async () => {
+  /** A second run with the same payments, handed out as well: of the same owner, or of another person of this deployment. */
+  const another = async (wallets: readonly WalletRef[] = [h.evm, h.sol]) => {
     const approval = await h.request({ version: 2, steps: [pay('USDC', A, '1.5'), pay('USDC', B, '2')] });
     await claimApproval(h.surface, approval.secret, wallets, true, h.d.now());
     await workflowRunUserFundedStart(h.surface, approval.approvalId, wallets, METAMASK);
     const p = (await workflowRunUserFundedPrepare(h.surface, approval.approvalId, wallets, 0)).prepared as unknown as Batch;
-    return { approval, p, runId: (await ownedRun(h.runs, approval.approvalId, wallets)).runId };
+    return { approval, p, runId: (await ownedRun(h.runs, approval.approvalId, wallets)).runId, wallets };
   };
   const executes = async () => {
     h.d.advance(20_000); await mine(1);
@@ -130,6 +130,32 @@ describe('BUILD-FLOFI-EXECUTION-RECONCILIATION-003: the wallet executed the batc
     const [free, freeRun] = (await s.h.store.groups(s.runId))[0]!.state === 'PREPARED' ? [s.approval, s.p] as const : [other.approval, other.p] as const;
     await workflowRunUserFundedAuthorize(s.h.surface, free.approvalId, s.wallets, 0, { kind: 'EVM_WALLET_BATCH', batchId: freeRun.request.id });
     await expect(workflowRunUserFundedReport(s.h.surface, free.approvalId, s.wallets, 0, [hash])).rejects.toThrow('EIP5792_RESPONSE_INVALID');
+  }));
+  it('what somebody else reports first never takes a transaction from the owner who sent it', withDatabase(async db => {
+    for (const lost of [false, true]) {
+      const s = await handedOut(db), stranger: WalletRef = { namespace: 'eip155', address: '0x' + 'c3'.repeat(20) };
+      s.base.control.upgrade(stranger.address); s.base.control.fundNative(stranger.address, 10n ** 17n); s.base.control.fundToken(stranger.address, USDC, 50_000_000n);
+      const other = await s.another([stranger]), hash = await s.executes();
+      await workflowRunUserFundedAuthorize(s.h.surface, other.approval.approvalId, other.wallets, 0, { kind: 'EVM_WALLET_BATCH', batchId: other.p.request.id });
+      await workflowRunUserFundedReport(s.h.surface, other.approval.approvalId, other.wallets, 0, [hash]);
+      expect((await s.h.store.byId(other.runId))!.state).not.toBe('COMPLETED');
+      if (lost) { await s.windowCloses(); await s.pass(); }
+      else {
+        await workflowRunUserFundedAuthorize(s.h.surface, s.approval.approvalId, s.wallets, 0, { kind: 'EVM_WALLET_BATCH', batchId: s.p.request.id });
+        await workflowRunUserFundedReport(s.h.surface, s.approval.approvalId, s.wallets, 0, [hash]);
+      }
+      expect(await s.h.store.byId(s.runId)).toMatchObject({ state: 'COMPLETED', code: null });
+    }
+  }));
+  it('two sponsored operations in one bundle are two batches: their transaction alone never refuses the second', withDatabase(async db => {
+    const s = await handedOut(db), other = await s.another(), hash = '0x' + '9'.repeat(64);
+    await db.query('ALTER TABLE workflow_run_groups DISABLE TRIGGER USER');
+    await db.query(`UPDATE workflow_run_groups SET prepared = prepared || '{"sponsorship":{"grantId":"grant-synthetic","paymaster":"0x${'d4'.repeat(20)}"}}'::jsonb WHERE run_id = ANY($1::text[])`, [[s.runId, other.runId]]);
+    await db.query('ALTER TABLE workflow_run_groups ENABLE TRIGGER USER');
+    for (const { runId, p } of [s, other]) {
+      expect(await s.h.store.groupTransition(runId, 0, ['PREPARED'], 'AUTHORIZED', { authorization: { kind: 'EVM_WALLET_BATCH', batchId: p.request.id } })).not.toBeNull();
+      expect(await s.h.store.groupTransition(runId, 0, ['AUTHORIZED'], 'SUBMITTED', { submission: { kind: 'EVM_WALLET_BATCH', batchId: p.request.id, hashes: [hash], submittedAt: s.h.d.now().toISOString() } })).toMatchObject({ state: 'SUBMITTED' });
+    }
   }));
   it('its owner ends the workflow before the worker looked: it is reconciled, never ended as unknown', withDatabase(async db => {
     const s = await handedOut(db); await s.executes(); await s.windowCloses();
@@ -242,6 +268,9 @@ describe('BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P07): the operator procedure
     const view = await s.view();
     expect(view.state).toBe('HALTED'); expect(view.note ?? '').not.toContain('may have executed');
     expect(await s.listed()).toBe(false);
+    // The operator's login reads no run event: its list says that it cannot show what the worker found, and where that is.
+    const after = await s.settle();
+    expect(after.candidates).toMatchObject([{ runId: s.runId, requestedAt: expect.any(String) }]); expect(after.note).toContain('This list cannot show what the worker found');
     expect(await s.rows()).toEqual(before);
     expect(s.base.control.sends()).toBe(0);
     // The wallet answers after all: that evidence outweighs the settlement, whenever it arrives.
@@ -252,10 +281,18 @@ describe('BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P07): the operator procedure
   }));
   it('a batch that did run is never settled as unsent: the check names a candidate only, and the approved command refuses it', withDatabase(async db => {
     const s = await closedAsUnknown(db, 'USDC', true);
-    expect(await s.check()).toMatchObject({ outcome: 'UNRESOLVED', candidate: 'CONFIRMED_EXECUTION' });
+    // The transaction it found is named to the operator who asked, and only a fingerprint of the evidence is kept.
+    expect(await s.check()).toMatchObject({ outcome: 'UNRESOLVED', candidate: 'CONFIRMED_EXECUTION', transactionHash: s.hash });
+    expect(JSON.stringify((await db.query(`SELECT detail FROM admin_audit_events WHERE kind = 'SUPPORT_WALLET_BATCH_CHECK'`)).rows)).not.toContain(s.hash!);
     expect(await s.settle({ apply: true, run: s.runId, 'approval-ref': 'OPS-1' })).toMatchObject({ queued: [], skipped: [{ code: 'WALLET_BATCH_CHECK_NOT_CONCLUSIVE' }] });
     expect(await s.items()).toEqual([]);
     expect(await s.listed()).toBe(true);
+  }));
+  it('a transaction that already counts for another execution is not offered as this batch', withDatabase(async db => {
+    const s = await closedAsUnknown(db, 'USDC', true), other = await s.another();
+    await workflowRunUserFundedAuthorize(s.h.surface, other.approval.approvalId, other.wallets, 0, { kind: 'EVM_WALLET_BATCH', batchId: other.p.request.id });
+    await workflowRunUserFundedReport(s.h.surface, other.approval.approvalId, other.wallets, 0, [s.hash!]);
+    expect(await s.check()).toMatchObject({ outcome: 'UNRESOLVED', code: 'WALLET_BATCH_EVIDENCE_ALREADY_ASSOCIATED' });
   }));
   it('an answer the wallet gave after the stop outweighs the proof: nothing is recorded and the run stays an incident', withDatabase(async db => {
     const s = await closedAsUnknown(db, 'ETH');

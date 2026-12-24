@@ -52,7 +52,7 @@ async function sent(db: TestDatabase['db']) {
   arb.control.setDecimals(WBTC, 8); arb.control.setPrice(1_300n);
   const base = createEvmDouble(8453, now, { profile: BASE_MAINNET_SWAP, across: { spokePool: P.destination.spokePool, token: P.destination.token, code: ACROSS_DOUBLE_SPOKE_CODE,
     role: 'destination' } });
-  const across = acrossDouble(P, now), faults: { base: boolean; range: number | null } = { base: false, range: null };
+  const across = acrossDouble(P, now), faults: { base: boolean; range: number | null; burst: number | null } = { base: false, range: null, burst: null };
   const ranges: number[] = [];
   const baseReads: typeof base.rpc = (method, params) => {
     if (faults.base) return Promise.reject(new Error('DELEGATION_RPC_UNAVAILABLE'));
@@ -60,6 +60,8 @@ async function sent(db: TestDatabase['db']) {
       const { fromBlock, toBlock } = params[0] as { fromBlock: string; toBlock: string }, blocks = Number(BigInt(toBlock) - BigInt(fromBlock)) + 1;
       ranges.push(blocks);
       // A provider that answers narrow ranges only, as its transport reports it (`public-testnet-rpc.ts`).
+      // And only so many of them in a row, as a rate limit does.
+      if (faults.burst !== null && blocks <= faults.range && ranges.filter(n => n <= faults.range!).length % faults.burst === 0) return Promise.reject(new Error('PUBLIC_RPC_UNAVAILABLE'));
       if (blocks > faults.range) return Promise.reject(Object.assign(new Error('PUBLIC_RPC_UNAVAILABLE'), { rpcErrorCode: -32600, rpcRangeRefused: true }));
     }
     return base.rpc(method, params);
@@ -218,6 +220,16 @@ describe('BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P02, P03): a destination pro
     // Each pass went on from the last one, and none asked for more than it takes to learn the provider's limit.
     expect(from.map(Number)).toEqual([...from.map(Number)].sort((a, b) => a - b)); expect(new Set(from).size).toBe(from.length);
     expect(s.ranges.filter(n => n > 100).length).toBeLessThanOrEqual(2 * from.length);
+  }));
+});
+
+describe('BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (bridge review): a provider of narrow ranges that also stops answering after a few', () => {
+  it('keeps every window it answered, so each pass goes further and the fill is reached', withDatabase(async db => {
+    const s = await sent(db);
+    s.base.control.mineBlocks(1_500); const fillHash = s.fill(); s.base.control.mineBlocks(5);
+    s.faults.range = 100; s.faults.burst = 6;
+    for (let pass = 0; pass < 8 && (await s.h.store.byId(s.runId))!.state !== 'COMPLETED'; pass++) { s.h.d.advance(3_600_000); await worker(s, 'DOWN'); }
+    await expectCompleted(s, fillHash);
   }));
 });
 

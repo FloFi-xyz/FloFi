@@ -18,3 +18,24 @@ it('a log-range refusal from a client without read context fails over to the nex
     expect(await rpc('eth_getLogs', [{ address: '0x' + '1'.repeat(40), fromBlock: '0x1', toBlock: '0x7d0' }])).toEqual([]);
   } finally { fetchMock.mockRestore(); }
 });
+
+// BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (bridge and transfer reviews): a refusal in words FloFi does not know is still only this endpoint's.
+it.each([400, 413, 422])('HTTP %i on a log query gives way to the next endpoint whatever its body says, and a body that names the range is still told as one', async status => {
+  const { createBaseSepoliaReadRpc, logRangeRefused } = await import('./public-testnet-rpc');
+  const answer = (body: unknown, code = 200) => new Response(JSON.stringify(body), { status: code, headers: { 'content-type': 'application/json' } });
+  let message = 'ranges over 10000 blocks are not supported on freetier';
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+    const { method } = JSON.parse(String((init as RequestInit).body)) as { method: string };
+    if (method === 'eth_chainId') return answer({ jsonrpc: '2.0', id: 1, result: '0x2105' });
+    return String(url).includes('capped') ? answer({ jsonrpc: '2.0', id: 1, error: { code: 35, message } }, status) : answer({ jsonrpc: '2.0', id: 1, result: [] });
+  });
+  try {
+    const methods = ['eth_chainId', 'eth_getLogs'], query = [{ address: '0x' + '1'.repeat(40), fromBlock: '0x1', toBlock: '0x7d0' }];
+    const capped = createBaseSepoliaReadRpc('https://capped.example/rpc', methods, 3_000);
+    expect(await failoverReadRpc([capped, createBaseSepoliaReadRpc('https://full.example/rpc', methods, 3_000)], 8453)('eth_getLogs', query)).toEqual([]);
+    const unknown = await capped('eth_getLogs', query).catch((cause: unknown) => cause);
+    expect(unknown).toMatchObject({ message: 'PUBLIC_RPC_UNAVAILABLE' }); expect(logRangeRefused(unknown)).toBe(false);
+    message = 'block range is limited to 100';
+    expect(logRangeRefused(await capped('eth_getLogs', query).catch((cause: unknown) => cause))).toBe(true);
+  } finally { fetchMock.mockRestore(); }
+});

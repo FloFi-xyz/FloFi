@@ -218,8 +218,9 @@ export function createRobinhoodTransferService(input: { rpc?: TransferRpc; rpcs?
     scan: { readonly cleanThrough?: number; readonly complete: boolean; readonly unavailable?: true }): Promise<TransferRecord> => {
     if (finalized === null || scan.cleanThrough === undefined || record.relayCleanScan && record.relayCleanScan.from !== from) return record;
     // Capped at the finalized block read BEFORE the scan (a block read later can only be at or above it).
-    const through = Math.min(scan.cleanThrough, finalized), known = cleanScanOf(record)?.through ?? from - 1, persisted = record.relayCleanScan?.through ?? from - 1;
+    const through = Math.min(scan.cleanThrough, finalized), kept = cleanScanOf(record), known = kept?.from === from ? kept.through : from - 1, persisted = record.relayCleanScan?.through ?? from - 1;
     if (through < from) return record;
+    // Progress counts from its own first block only: what a discovery from a later block covered says nothing about a check that starts at the first attempt.
     if (through > known) rememberCleanScan(record.id, { from, through });
     // BUILD-FLOFI-EXECUTION-RECONCILIATION-003: an attempt whose hash is still looked for keeps its progress in this process only (the journal's prefix
     // belongs to a submitted transaction): its bounded discovery scan goes on instead of reading the same first blocks for ever.

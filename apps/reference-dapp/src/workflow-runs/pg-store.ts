@@ -179,13 +179,20 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
       .map(r => ({ ...r.detail as { group: number; chain: string; steps: readonly [number, number]; closedAs?: string }, ...r.detail as Omit<AfterClose, 'code'>, code: String(r.code) }));
   };
   /**
-   * BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (security review): whether these transactions may count for this group: no other group of the tenant, of any run, counts one of them. Under a lock per
-   * transaction, so that of two groups claiming one at the same time only one gets it.
+   * BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (security review): whether these transactions may count for this group: no other batch of the SAME owner on the same network, in any run, counts one
+   * of them. A batch its owner pays has one sender, so nobody else's group can own its transaction: what another person reported, before the chain said whose it is, is never a claim on
+   * it. A sponsored batch is an operation inside a bundle that may hold others: its operation identifies it at reconciliation, not the transaction. Under a lock per transaction, so that
+   * of two groups claiming one at the same time only one gets it.
    */
   const claimTransactions = async (tx: Queryable, runId: string, groupIndex: number, hashes: readonly string[]): Promise<boolean> => {
-    for (const hash of [...hashes].sort()) await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify(['flofi.wallet-batch-transaction', tenantId, hash])]);
-    return (await tx.query(`SELECT 1 FROM workflow_run_groups WHERE tenant_id = $1 AND submission->'hashes' ?| $2::text[] AND (run_id, group_index) <> ($3, $4) LIMIT 1`,
-      [tenantId, [...hashes], runId, groupIndex])).rows.length === 0;
+    const { rows: [own] } = await tx.query<{ chain: string; fee_payer: string; prepared: { sponsorship?: unknown; superseded?: unknown } | null }>(
+      'SELECT chain, fee_payer, prepared FROM workflow_run_groups WHERE tenant_id = $1 AND run_id = $2 AND group_index = $3', [tenantId, runId, groupIndex]);
+    if (!own) return false;
+    const earlier = own.prepared?.superseded;
+    if (own.prepared?.sponsorship || Array.isArray(earlier) && earlier.some(e => (e as { sponsor?: unknown } | null)?.sponsor)) return true;
+    for (const hash of [...hashes].sort()) await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify(['flofi.wallet-batch-transaction', tenantId, own.chain, own.fee_payer, hash])]);
+    return (await tx.query(`SELECT 1 FROM workflow_run_groups WHERE tenant_id = $1 AND chain = $5 AND fee_payer = $6 AND submission->'hashes' ?| $2::text[] AND (run_id, group_index) <> ($3, $4) LIMIT 1`,
+      [tenantId, [...hashes], runId, groupIndex, own.chain, own.fee_payer])).rows.length === 0;
   };
   /**
    * BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P04): a closed batch whose outcome was unknown, read with what the chain has shown since (`settleClosedBatch`):

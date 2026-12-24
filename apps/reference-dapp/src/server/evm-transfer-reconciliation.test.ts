@@ -351,6 +351,21 @@ describe('BUILD-FLOFI-EXECUTION-RECONCILIATION-003 every relay scan goes on wher
     expect(observed).toMatchObject({ verdict: 'RECONCILED', attempt: { transactionHash: hash } });
     expect(passes).toBeGreaterThan(1);
   });
+  it('a recovery run whose hash arrives after a long discovery still finishes its duplicate check, which starts at the first attempt', async () => {
+    const s = service(), w = flow(), first = await s.simulate(w, owner);
+    await s.review(first.id, first.review.commitment, w); await s.begin(first.id, owner, w); await s.handoff(first.id);
+    await s.walletFailure(first.id, { invoked: true, rejectionCode: 4001, code: 'TRANSFER_REJECTED', calls: [{ method: 'eth_sendTransaction', submission: true, error: { code: 4001 } }] });
+    clock += 11 * 60_000; chain.mine(3_000);
+    const fresh = await s.recoverReview(first.id);
+    await s.review(fresh.id, fresh.review.commitment, w);
+    const { transaction } = await s.begin(fresh.id, owner, w); await s.handoff(fresh.id);
+    fault = rangeCapped(ALCHEMY_FREE_BASE_LOG_RANGE); finalizedDepth = 5; chain.mine(4_000);
+    for (let i = 0; i < 6; i++) expect((await s.observe(fresh.id)).verdict).toBe('PENDING');
+    await s.report(fresh.id, { kind: 'HASH', hash: chain.apply(transaction) }); chain.mine(20);
+    let observed = await s.observe(fresh.id), passes = 1;
+    while (observed.verdict === 'PENDING' && passes < 6) { observed = await s.observe(fresh.id); passes++; }
+    expect(observed).toMatchObject({ verdict: 'RECONCILED', error: null });
+  });
   it('the shared scan of the swaps resumes after the blocks it proved free, only up to the finalized one, and never past a redemption', async () => {
     const P = { chainId: 8453, l1DataFee: true }, none = async () => false, scan = relayScans();
     const call = { account: owner, tx: { to: usdc.address!, data: '0xa9059cbb', value: '0x0' } };

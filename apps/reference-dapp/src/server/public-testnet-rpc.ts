@@ -104,6 +104,11 @@ export function createBaseSepoliaReadRpc(url: string, methods: readonly string[]
       if (text.length > limit) throw new Error('PUBLIC_RPC_RESPONSE_TOO_LARGE');
       const result: unknown = JSON.parse(text);
       if (!response.ok && (!result || typeof result !== 'object' || !('error' in result))) throw new Error('PUBLIC_RPC_UNAVAILABLE');
+      if (refusal) {
+        // Only what it says about the range is taken from it: in any other words it is this endpoint's refusal, as before, and the pool asks the next one.
+        try { rpcResult(result); } catch (cause) { if (logRangeRefused(cause)) throw cause; }
+        throw Object.assign(new Error('PUBLIC_RPC_UNAVAILABLE'), { rpcErrorCode: response.status });
+      }
       return rpcResult(result, failover ? { method, params, status: response.status, historicalTransaction: context?.historicalTransaction === true } : undefined);
     } catch (cause) {
       if (cause instanceof Error && /^[A-Z_]+$/.test(cause.message)) throw cause;
