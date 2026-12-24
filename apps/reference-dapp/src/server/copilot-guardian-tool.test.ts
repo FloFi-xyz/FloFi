@@ -35,19 +35,27 @@ async function run(provider: 'OPENAI' | 'ANTHROPIC', script: readonly (Call | st
 const loan = guardianRule(EVM_A, 'a', guardianView('LENDING', { attention: 'ALERT', report: report([target({ alerted: true, label: 'Secret vault', readings: [reading('HEALTH_FACTOR', '1.4242', 'TRUE')] })]) }), { name: 'My hidden loan' });
 const PRIVATE = /1[.,]42|Secret vault|hidden|0xa1a1|grd_|aut_|7[,.]?162|cbBTC/;
 
-describe.each(['OPENAI', 'ANTHROPIC'] as const)('show_guardians on %s', provider => {
+describe.each(['OPENAI', 'ANTHROPIC'] as const)('manage_guardians on %s', provider => {
   it.each(['WEB', 'TELEGRAM'] as const)('is there on %s from the first round, and its call ends the model\'s part of the turn with closed fields only', async surface => {
-    const { result, sent, tools } = await run(provider, [{ name: GUARDIAN_TOOL_NAME, args: { op: 'CREATE', types: ['LENDING', 'EVERYTHING'], networks: ['base', 'mars'], value: '1.8', figure: '1.4242', note: 'their loan' } }], asked(), { surface });
+    const guardian = { type: 'LENDING', networks: ['base'], conditions: [{ metric: 'HEALTH_FACTOR', comparison: 'LT', threshold: '1.8' }] };
+    const { result, sent, tools } = await run(provider, [{ name: GUARDIAN_TOOL_NAME, args: { op: 'CREATE', guardians: [guardian] } }], asked(), { surface });
     expect(sent).toHaveLength(1);
     expect(tools[0]).toContain(GUARDIAN_TOOL_NAME);
-    expect(result).toEqual({ ok: true, text: '', intent: null, lifecycle: null, guardians: { op: 'CREATE', types: ['LENDING'], networks: ['base'], value: '1.8' }, tools: [GUARDIAN_TOOL_NAME] });
+    const read = readGuardianCall({ op: 'CREATE', guardians: [guardian] }); if (!read.ok) throw new Error(read.code);
+    expect(result).toEqual({ ok: true, text: '', intent: null, lifecycle: null, asks: [{ kind: 'GUARDIANS', asked: read.call }], tools: [GUARDIAN_TOOL_NAME] });
   });
-  it('a call filled in badly still shows the list, never an error', async () => {
-    for (const args of [{}, { op: 'CONFIRM' }, { op: 7, types: 'LENDING' }]) expect((await run(provider, [{ name: GUARDIAN_TOOL_NAME, args }], asked())).result).toMatchObject({ ok: true, guardians: { op: 'LIST' } });
+  // BUILD-FLOFI-AI-ORCHESTRATION-001 (intentional): a call that is not whole was a list the person did not ask for. The model hears which field, and corrects it or asks.
+  it('a call filled in badly shows nothing: the model hears what is wrong in the same turn', async () => {
+    for (const [args, code] of [[{}, 'OP_INVALID'], [{ op: 'CONFIRM' }, 'OP_INVALID'], [{ op: 'PAUSE' }, 'WHICH_REQUIRED'], [{ op: 'CREATE', guardians: [{ type: 'LENDING', networks: ['mars'] }] }, null]] as const) {
+      const { result, sent } = await run(provider, [{ name: GUARDIAN_TOOL_NAME, args }, { name: GUARDIAN_TOOL_NAME, args: { op: 'LIST' } }], asked()), read = readGuardianCall(args); if (read.ok) throw new Error('expected a refusal');
+      expect(sent).toHaveLength(2); if (code) expect(read.code).toBe(code);
+      for (const part of [read.code, read.field]) expect(sent[1], JSON.stringify(args)).toContain(part);
+      expect(result).toMatchObject({ ok: true, asks: [{ kind: 'GUARDIANS', asked: { op: 'LIST' } }] });
+    }
   });
-  it('is not offered where FloFi shows none: WhatsApp, or a turn without FloFi\'s tools', async () => {
+  it('is not offered where FloFi shows none, WhatsApp; turning FloFi\'s read-only tools off does not take it away', async () => {
     expect((await run(provider, ['Hello.'], asked(), { surface: 'WHATSAPP' })).tools[0]).not.toContain(GUARDIAN_TOOL_NAME);
-    expect((await run(provider, ['Hello.'], asked(), { toolkit: false })).tools[0]).not.toContain(GUARDIAN_TOOL_NAME);
+    for (const surface of ['WEB', 'TELEGRAM'] as const) expect((await run(provider, ['Hello.'], asked(), { surface, toolkit: false })).tools[0]).toContain(GUARDIAN_TOOL_NAME);
   });
   it.each(['live', 'after a reload'])('no request holds a Guardian, a target or a figure after FloFi showed them (%s)', async when => {
     const base = new CopilotSession([], EVM_A.address), facts: GuardianFacts = { view: { ok: true, value: guardiansView([loan], { metrics: [] }) }, portfolio: { ok: true, value: fixtureSnapshot() },
@@ -70,7 +78,7 @@ describe.each(['OPENAI', 'ANTHROPIC'] as const)('show_guardians on %s', provider
 });
 
 it('the model is told to hand the message over, never to say that something was created, and its fields are closed', () => {
-  for (const surface of ['WEB', 'TELEGRAM'] as const) { const told = copilotAgentInstructions(surface); expect(told).toContain('when show_guardians is among your tools, call it at once'); expect(told).toContain('only the user\'s button does that'); }
+  for (const surface of ['WEB', 'TELEGRAM'] as const) { const told = copilotAgentInstructions(surface); expect(told).toContain('when manage_guardians is among your tools, call it at once'); expect(told).toContain('only the user\'s own confirmation creates, changes, pauses or deletes one'); }
   type Field = { type?: string; enum?: string[]; required?: string[]; additionalProperties?: boolean; properties?: Record<string, Field>; items?: Field };
   const parameters = (GUARDIAN_TOOL as { parameters: Field }).parameters, { which, where, guardians, set } = parameters.properties!;
   expect(parameters).toMatchObject({ required: ['op'], additionalProperties: false });

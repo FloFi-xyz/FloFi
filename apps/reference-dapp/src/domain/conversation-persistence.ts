@@ -20,13 +20,17 @@
  * leaving through sign-out or account deletion (`pageExitInProgress`), which remove what this tab kept.
  */
 import { validateAutomationInput } from '../automations/definition';
+import { accountCardOf } from './account-actions';
+import type { SavedCall } from './automation-changes';
+import { readAutomationCall } from './automation-rules';
 import { marketPatchOf } from './market-agent-context';
 import { visualPlaceholders, withoutActionBlocks } from './copilot-visuals';
-import { CHAT_STEP_MARKS, type ChatContent, type ChatMessage } from './chat-message';
+import { CHAT_CARDS_MAX, CHAT_NAMED_MAX, CHAT_STEP_MARKS, type AutomationCallRecord, type AutomationCardRecord, type ChatContent, type ChatMessage } from './chat-message';
 import { PORTFOLIO_RECALL, PORTFOLIO_RECALL_MAX } from './portfolio-chat';
 import { looksSecret } from './copilot-conversation';
 import { hasUnsafeCharacters } from './copilot-intent';
 import { portfolioSubjectOf } from './portfolio-intent';
+import { SAVED_RECIPIENT_ID, SAVED_RECIPIENT_LIMITS } from './saved-recipients';
 import { guardianMemoryOf } from './guardian-chat';
 import { GUARDIAN_CARDS_MAX, guardianCardOf } from './guardian-card';
 import { yieldContextOf } from './yield-chat';
@@ -35,6 +39,8 @@ import { pageExitInProgress } from '../accounts/page-exit';
 export const CONVERSATION_STORAGE_PREFIX = 'flofi:conversation:v1:';
 /** APPV2: the tab's copy of a guest's V2 conversations carried through sign-in (`appv2/conversation-sync.ts`); forgotten with the rest. */
 export const V2_VISIT_STORAGE_KEY = 'flofi:v2-visit-conversations:v1';
+/** Which amounts of a plan FloFi took from a balance (`state/derived-amounts.ts`), so no model is told them in a later conversation of this tab; forgotten with the rest. */
+export const DERIVED_AMOUNTS_STORAGE_KEY = 'flofi:derived-amounts:v1';
 const FORMAT = 'flofi.conversation.v1';
 // At most about 2 million characters for the whole tab (10 × 200 000), well inside the browser's sessionStorage quota for this origin.
 export const CONVERSATION_LIMITS = Object.freeze({ messages: 200, bytes: 200_000, conversations: 10, retentionMs: 24 * 60 * 60_000 });
@@ -121,6 +127,47 @@ function privateNotes(message: Record<string, unknown>): Pick<ChatMessage, 'reca
   return { ...recall === undefined ? {} : { recall: typeof recall === 'string' && recall.trim() && recall.length <= PORTFOLIO_RECALL_MAX && !hasUnsafeCharacters(recall) ? recall : PORTFOLIO_RECALL.SHOWN }, ...subject ? { portfolio: subject } : {}, ...yields ? { yields } : {},
     ...guardians ? { guardians } : {}, ...cards ? { guardianCards: cards } : {} };
 }
+/** BUILD-FLOFI-AI-ORCHESTRATION-001: the contacts a message named. One that does not read as one is left out: the contacts of now still mask theirs. */
+function namedContacts(value: unknown): Pick<ChatMessage, 'named'> {
+  const named = !Array.isArray(value) ? [] : value.slice(0, CHAT_NAMED_MAX).flatMap(item => record(item) && typeof item.id === 'string' && SAVED_RECIPIENT_ID.test(item.id) && typeof item.label === 'string' && item.label.trim()
+    && item.label.length <= SAVED_RECIPIENT_LIMITS.labelMax && !hasUnsafeCharacters(item.label) ? [{ id: item.id, label: item.label }] : []);
+  return named.length ? { named } : {};
+}
+// BUILD-FLOFI-AI-ORCHESTRATION-001: the cards of an agent conversation. Each is read whole again here, and one that does not read as itself is not shown: the message stays, with its text.
+const PROPOSAL_ID = /^[a-z2-7]{26}$/, RULE_ID = /^aut_[a-z2-7]{26}$/, CARD_KEY = /^[A-Za-z0-9._-]{1,128}$/, CARD_OWNER = /^(?:eip155:0x[0-9a-f]{40}|solana:[1-9A-HJ-NP-Za-km-z]{32,44})$/i;
+const CARD_NOTE_MAX = 400;
+const cardNotes = (value: unknown): readonly string[] | null => strings(value) && value.length <= 8 && value.every(note => note.length <= CARD_NOTE_MAX && !hasUnsafeCharacters(note)) ? value : null;
+/** What every card has: the act its button does, and whose it is. */
+const cardHead = (value: unknown): (Record<string, unknown> & { readonly proposalId: string; readonly key: string }) | null =>
+  record(value) && typeof value.proposalId === 'string' && PROPOSAL_ID.test(value.proposalId) && typeof value.key === 'string' && CARD_KEY.test(value.key) ? value as Record<string, unknown> & { readonly proposalId: string; readonly key: string } : null;
+function automationCardOf(value: unknown): AutomationCardRecord | null {
+  const card = cardHead(value), input = card && validateAutomationInput(card.input, Date.now());
+  if (!card || !input?.ok || card.ruleId !== undefined && !(typeof card.ruleId === 'string' && RULE_ID.test(card.ruleId)) || card.owner !== undefined && !(typeof card.owner === 'string' && CARD_OWNER.test(card.owner))) return null;
+  const notes = cardNotes(card.notes);
+  return { proposalId: card.proposalId, key: card.key, input: card.input as AutomationCardRecord['input'], ...card.ruleId ? { ruleId: card.ruleId as string } : {}, ...card.owner ? { owner: card.owner as string } : {}, ...notes?.length ? { notes } : {} };
+}
+/** What was asked of a saved automation, by the reader of the calls themselves. The one FloFi makes (`REPLACE`) names an automation this conversation created. */
+function savedCallOf(value: unknown): SavedCall | null {
+  if (!record(value)) return null;
+  if (value.op !== 'REPLACE') { const read = readAutomationCall(value); return read.ok && read.call.op !== 'PROPOSE' ? read.call : null; }
+  const { rule, input } = value, notes = cardNotes(value.notes);
+  return record(rule) && typeof rule.owner === 'string' && CARD_OWNER.test(rule.owner) && typeof rule.ruleId === 'string' && RULE_ID.test(rule.ruleId) && validateAutomationInput(input, Date.now()).ok
+    ? { op: 'REPLACE', rule: { owner: rule.owner, ruleId: rule.ruleId }, input: input as AutomationCardRecord['input'], ...notes?.length ? { notes } : {} } : null;
+}
+function automationCallOf(value: unknown): AutomationCallRecord | null {
+  const card = cardHead(value), call = card && savedCallOf(card.call);
+  return card && call ? { proposalId: card.proposalId, key: card.key, call } : null;
+}
+type AgentCards = Pick<ChatMessage, 'automationCards' | 'automationCalls' | 'accountCards' | 'closed'>;
+function agentCards(message: Record<string, unknown>): AgentCards {
+  const of = <T,>(value: unknown, read: (item: unknown) => T | null): readonly T[] | null => message.role === 'ai' && Array.isArray(value) ? value.slice(0, CHAT_CARDS_MAX).flatMap(item => read(item) ?? []) : null;
+  const automations = of(message.automationCards, automationCardOf), calls = of(message.automationCalls, automationCallOf), account = of(message.accountCards, accountCardOf);
+  // What a message closed is kept whole or the card would come back: an id that does not read as one closes nothing.
+  // An automation that was created and whose receipt does not read as one any more is closed too: its proposal, on an earlier message, must never be there to press again.
+  const lost = message.role === 'ai' && Array.isArray(message.automationCards) ? message.automationCards.slice(0, CHAT_CARDS_MAX).flatMap(item => { const card = cardHead(item); return card && card.ruleId !== undefined && !automationCardOf(item) ? [card.proposalId] : []; }) : [];
+  const ids = [...message.role !== 'you' && Array.isArray(message.closed) ? message.closed.filter((id): id is string => typeof id === 'string' && PROPOSAL_ID.test(id)) : [], ...lost], closed = ids.length ? ids : null;
+  return { ...automations ? { automationCards: automations } : {}, ...calls ? { automationCalls: calls } : {}, ...account ? { accountCards: account } : {}, ...closed ? { closed } : {} };
+}
 /** A content rendering whose Review is not readable any more keeps its text, notes and everything else. */
 function withReadableReview<T extends { review?: unknown }>(value: T): T {
   if (value.review === undefined || reviewShape(value.review)) return value;
@@ -160,8 +207,8 @@ export function storedMessage(value: unknown): ChatMessage | null {
     void _ignored;
     return storedMessage(plain);
   }
-  const { recall: _recall, portfolio: _portfolio, yields: _yields, guardians: _guardians, guardianCards: _cards, ...plainMessage } = message; void _recall; void _portfolio; void _yields; void _guardians; void _cards;
-  const restored = withReadableReview(historical({ ...plainMessage as unknown as ChatMessage, ...privateNotes(message),
+  const { recall: _recall, portfolio: _portfolio, yields: _yields, guardians: _guardians, guardianCards: _cards, automationCards: _automations, automationCalls: _calls, accountCards: _account, closed: _closed, named: _named, ...plainMessage } = message; void _recall; void _portfolio; void _yields; void _guardians; void _cards; void _automations; void _calls; void _account; void _closed; void _named;
+  const restored = withReadableReview(historical({ ...plainMessage as unknown as ChatMessage, ...privateNotes(message), ...namedContacts(message.named), ...agentCards(message),
     ...message.marketMemory !== undefined ? { marketMemory: message.role === 'ai' ? marketPatchOf(message.marketMemory) : null } : {} }));
   return restored.variants ? { ...restored, variants: { EN: withReadableReview(restored.variants.EN), PT: withReadableReview(restored.variants.PT) } } : restored;
 }
@@ -256,6 +303,6 @@ export function forgetConversations(storage: WriteStorage, only?: { readonly sco
   try {
     if (only) { const key = conversationStorageKey(only.scope, only.workflowId); if (key) storage.removeItem(key); return; }
     for (const entry of storedKeys(storage)) storage.removeItem(entry.key);
-    storage.removeItem(V2_VISIT_STORAGE_KEY);
+    storage.removeItem(V2_VISIT_STORAGE_KEY); storage.removeItem(DERIVED_AMOUNTS_STORAGE_KEY);
   } catch { /* storage is optional */ }
 }

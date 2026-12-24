@@ -5,7 +5,7 @@
  * that is measured by the real-model evaluation (`copilot-agent-eval.live.test.ts`), never here.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { COPILOT_AGENT_BUDGET, agentBudget, agentToolDefinitions, buildAgentRequest, copilotAgentEnabled, copilotAgentInstructions, readAgentRound, referenceLookup,
+import { COPILOT_AGENT_BUDGET, agentBudget, agentSurfaceTools, agentToolDefinitions, buildAgentRequest, copilotAgentEnabled, copilotAgentInstructions, readAgentRound, referenceLookup,
   runCopilotAgent, schemaIssue, workflowCall, workflowInProgress, agentLeanStart } from './copilot-agent';
 import type { CopilotHttpResponse, CopilotTelemetry, CopilotTransport } from './copilot-service';
 import { COPILOT_TOOL_DEFINITIONS, copilotToolkitOf, type RouteDiscovery } from '../platform/copilot-tools';
@@ -35,7 +35,9 @@ const discovery: RouteDiscovery = { observedAt: '2026-10-30T04:00:00.000Z', stat
 const swap = { type: 'SWAP', network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH', amount: '10', slippageBps: null };
 const names = (body: Record<string, unknown>) => (body.tools as { name: string }[]).map(tool => tool.name);
 const opens = calls({ name: 'open_workflow_capabilities', args: {}, id: 'call_open' });
-const WORKFLOW_NAMES = ['propose_workflow_steps', 'change_workflow_step', 'remove_workflow_step', 'plan_workflow_for_goal', 'manage_liquidity_position', 'propose_automation', 'manage_automation'];
+const WORKFLOW_NAMES = ['propose_workflow_steps', 'change_workflow_step', 'remove_workflow_step', 'plan_workflow_for_goal', 'manage_liquidity_position', 'propose_automations', 'change_automation'];
+/** What FloFi does itself for the person on the web, from the first round (BUILD-FLOFI-AI-ORCHESTRATION-001). */
+const OWN_NAMES = ['show_portfolio_report', 'show_portfolio_yield', 'manage_guardians', 'manage_recipients', 'manage_wallets', 'manage_plans', 'manage_settings', 'show_activity', 'open_page', 'start_guided_flow', 'manage_automations'];
 
 describe('the agent request', () => {
   it('reserves space for a credit only for successful market data reads', async () => {
@@ -158,7 +160,8 @@ describe('one agent turn', () => {
     // Default (Anthropic, channels): every capability from the first round, one tool list for the whole turn.
     // BUILD-FLOFI-DEFI-INTELLIGENCE-001 (intentional): plus the content-free tool that asks FloFi to show the person's own portfolio.
     // BUILD-FLOFI-POSITION-GUARDIAN-001 (intentional): and the one that asks FloFi to answer about their Guardians, beside it on both providers.
-    expect(names(bodies[0]!)).toEqual([...COPILOT_TOOL_DEFINITIONS.map(tool => tool.name), 'show_portfolio_report', 'show_portfolio_yield', 'show_guardians', 'flofi_reference', ...WORKFLOW_NAMES, 'workflow_lifecycle']);
+    // BUILD-FLOFI-AI-ORCHESTRATION-001 (intentional): and the tools of their account, guided flows and saved automations.
+    expect(names(bodies[0]!)).toEqual([...COPILOT_TOOL_DEFINITIONS.map(tool => tool.name), ...OWN_NAMES, 'flofi_reference', ...WORKFLOW_NAMES, 'workflow_lifecycle']);
     expect(names(bodies[1]!)).toEqual(names(bodies[0]!));
     const continued = bodies[1]!.input as { type?: string; call_id?: string; output?: string }[];
     expect(continued.filter(item => item.type === 'function_call')).toHaveLength(2);
@@ -192,8 +195,9 @@ describe('one agent turn', () => {
     // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: the model decides; nothing is inferred from the user's words.
     const lean = scripted([say('Hi! How can I help?')]);
     await runCopilotAgent(request('hi'), { ...lean, settings, leanStart: true });
-    expect(names(lean.bodies[0]!)).toEqual(['flofi_reference', 'open_workflow_capabilities', 'workflow_lifecycle']);
-    expect(JSON.stringify(lean.bodies[0]!.tools).length).toBeLessThan(JSON.stringify(agentToolDefinitions({ surface: 'WEB', workflow: true })).length / 5);
+    // BUILD-FLOFI-AI-ORCHESTRATION-001 (intentional): what FloFi does for the person itself is there from the first round; only what the opener stands for is not.
+    expect(names(lean.bodies[0]!)).toEqual([...OWN_NAMES, 'flofi_reference', 'open_workflow_capabilities', 'workflow_lifecycle']);
+    expect(JSON.stringify(lean.bodies[0]!.tools).length - JSON.stringify(agentSurfaceTools('WEB')).length).toBeLessThan(JSON.stringify(agentToolDefinitions({ surface: 'WEB', workflow: true })).length / 5);
     const direct = scripted([calls({ name: 'propose_workflow_steps', args: { language: 'EN', actions: [swap] } }), say('Let me set that up.')]);
     const refused = await runCopilotAgent(request('swap 10 usdc to eth on base'), { ...direct, settings, leanStart: true });
     expect(refused).toMatchObject({ ok: true, intent: null });

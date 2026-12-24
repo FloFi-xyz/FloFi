@@ -10,10 +10,12 @@ import { alertOf, EVM_A, EVM_B, guardianId, guardianRule, guardiansView, guardia
 import { fixtureRow, fixtureSnapshot } from '../test-utils/portfolio-snapshot-fixture';
 import { openGuardianCards, type ChatMessage } from './chat-message';
 import { storedMessage } from './conversation-persistence';
+import type { SurfaceAsk } from './copilot-agent';
 import { asksGuardians, emptyConversation, finishAgentTurn, finishTurn, guardianCardsShown, guardianChosenTurn, guardiansSaved, portfolioKeyOf, portfolioOnlyTurn, startTurn, withRecall, type CopilotConversation, type CopilotEnvironment, type CopilotReply, type TurnStart } from './copilot-conversation';
 import { CopilotSession } from './copilot-session.test-harness';
 import type { GuardianCard, GuardianThen } from './guardian-card';
-import { GUARDIAN_RECALL, GUARDIAN_READS_PER_TURN, guardianAskedOf, guardianMemoryOf, prepareKey, type GuardianAsked, type GuardianFacts, type GuardianRead } from './guardian-chat';
+import { GUARDIAN_RECALL, GUARDIAN_READS_PER_TURN, guardianMemoryOf, prepareKey, type GuardianFacts, type GuardianRead } from './guardian-chat';
+import { readGuardianCall } from './guardian-spec';
 import { targetMark } from '../automations/guardian';
 import type { PortfolioSnapshot } from './portfolio-snapshot';
 
@@ -70,7 +72,7 @@ class Talk {
     return reply;
   }
   /** One message. Null: FloFi left it to a model that was not scripted (or there is none). */
-  say(text: string, model?: { readonly guardians: GuardianAsked } | { readonly text: string }): CopilotReply | null {
+  say(text: string, model?: { readonly asks: readonly SurfaceAsk[] } | { readonly text: string }): CopilotReply | null {
     const before = this.state;
     if (this.mode === 'none') return this.keep(this.settle(facts => portfolioOnlyTurn(before, text, this.env(facts))), text);
     const start = this.settle(facts => startTurn(before, text, this.env(facts)));
@@ -296,31 +298,37 @@ describe('what is not known is said', () => {
 });
 
 describe('what a model may ask for', () => {
-  const asked = (value: unknown) => ({ guardians: guardianAskedOf(value) });
-  it('keeps closed fields alone, whatever it sends', () => {
-    expect(guardianAskedOf({ op: 'SEND_ALL', types: ['LENDING', 'NOPE'], networks: ['base', 'mars'], assets: ['usdc', '0x' + '1'.repeat(40)], value: '1.4242 of 777', place: 0, note: 'they owe 777' })).toEqual({ op: 'LIST', types: ['LENDING'], networks: ['base'], assets: ['USDC'] });
-    expect(guardianAskedOf(null)).toEqual({ op: 'LIST' });
+  /** The call as the server hands it over: read by the call's own reader, there and here. */
+  const asked = (value: unknown) => { const read = readGuardianCall(value); if (!read.ok) throw new Error(`${read.code} ${read.field}`); return { asks: [{ kind: 'GUARDIANS' as const, asked: read.call }] }; };
+  it('keeps closed fields alone, whatever it sends: a call that is not one never reaches the person\'s Guardians', () => {
+    for (const value of [{ op: 'SEND_ALL', where: { types: ['LENDING'] } }, { op: 'LIST', note: 'they owe 777' }, { op: 'LIST', where: { assets: ['0x' + '1'.repeat(40)] } }, null]) {
+      expect(readGuardianCall(value).ok, JSON.stringify(value)).toBe(false);
+      const talk = new Talk(), start = startTurn(talk.state, 'Zeig mir meine Wächter', talk.env()); if (start.kind !== 'REMOTE') throw new Error('expected the model');
+      expect(finishAgentTurn(start.turn, { ok: true, text: '', intent: null, lifecycle: null, asks: [{ kind: 'GUARDIANS', asked: value as never }] }, talk.env()).reply).toMatchObject({ kind: 'FAILED', code: 'COPILOT_RESPONSE_INVALID' });
+      expect(talk.reads).toEqual([]);
+    }
   });
   it('gets FloFi\'s own answer for words no reader knows, with nothing back', () => {
     const talk = new Talk(), reply = talk.say('Zeig mir meine Wächter', asked({ op: 'LIST' }))!;
     expect(reply.text).toContain('My secret loan');
     expect(talk.sent).toHaveLength(1);
-    expect(card(talk.say('Halte den zweiten an', asked({ op: 'PAUSE', place: 2 })), 'CHANGE').chosen).toEqual([guardianId('b')]);
+    expect(card(talk.say('Halte den zweiten an', asked({ op: 'PAUSE', which: { ref: 'PLACES', places: [2] } })), 'CHANGE').chosen).toEqual([guardianId('b')]);
     quiet(talk);
   });
-  it('sets a number only when the person wrote it: otherwise FloFi\'s starting point, or its question', () => {
-    const create = (text: string, value: string) => card(new Talk().say(text, asked({ op: 'CREATE', types: ['LENDING'], protocols: ['Aave V3'], metric: 'HEALTH_FACTOR', side: 'BELOW', value })), 'DRAFT');
-    expect(create('Warne mich bei einem Gesundheitsfaktor von 1,3 auf Aave', '1.3')).toMatchObject({ starts: expect.any(Array), settings: { expression: { root: { metric: 'HEALTH_FACTOR', comparison: 'LT', value: '1.3' } } } });
-    expect(create('Warne mich, bevor es auf Aave gefährlich wird', '1.3')).toMatchObject({ starts: 'ALL', settings: { expression: { root: { value: '1.5' } } } });
-    expect(new Talk().say('Ich möchte einen Wächter', asked({ op: 'CREATE' }))).toMatchObject({ text: 'What should FloFi watch?', recall: GUARDIAN_RECALL.ASKED });
+  it('sets the number of the call, and marks as a starting point one the person did not write', () => {
+    const create = (text: string, threshold: string) => card(new Talk().say(text, asked({ op: 'CREATE', guardians: [{ type: 'LENDING', protocols: ['Aave V3'], conditions: [{ metric: 'HEALTH_FACTOR', comparison: 'LT', threshold }] }] })), 'DRAFT');
+    expect(create('Warne mich bei einem Gesundheitsfaktor von 1,3 auf Aave', '1.3')).toMatchObject({ starts: ['every', 'cooldown'], settings: { expression: { root: { metric: 'HEALTH_FACTOR', comparison: 'LT', value: '1.3' } } } });
+    expect(create('Warne mich, bevor es auf Aave gefährlich wird', '1.3')).toMatchObject({ starts: 'ALL', settings: { expression: { root: { value: '1.3' } } } });
   });
   it('never creates, changes or confirms: each operation that would is a card', () => {
-    for (const op of ['CREATE', 'EDIT', 'PAUSE', 'DELETE'] as const) expect(cards(new Talk().say('Mach das bitte', asked({ op, types: ['LENDING'] }))).map(item => item.kind), op).toEqual([{ CREATE: 'DRAFT', EDIT: 'EDIT', PAUSE: 'CHANGE', DELETE: 'CHANGE' }[op]]);
+    const which = { ref: 'MATCHING' }, where = { types: ['LENDING'] };
+    for (const [call, kind] of [[{ op: 'CREATE', guardians: [{ type: 'LENDING' }] }, 'DRAFT'], [{ op: 'EDIT', which, where }, 'EDIT'], [{ op: 'PAUSE', which, where }, 'CHANGE'], [{ op: 'DELETE', which, where }, 'CHANGE']] as const)
+      expect(cards(new Talk().say('Mach das bitte', asked(call))).map(item => item.kind), call.op).toEqual([kind]);
   });
   it('is told where they are on a surface that reads none', () => {
     const talk = new Talk(), start = startTurn(talk.state, 'Zeig mir meine Wächter', { ...talk.env(), guardianReads: false });
     if (start.kind !== 'REMOTE') throw new Error('expected the model');
-    expect(finishAgentTurn(start.turn, { ok: true, text: '', intent: null, lifecycle: null, guardians: { op: 'LIST' } }, { ...talk.env(), guardianReads: false }).reply).toMatchObject({ text: 'Your Guardians are on the Agents page.', link: { path: '/app/agents' } });
+    expect(finishAgentTurn(start.turn, { ok: true, text: '', intent: null, lifecycle: null, asks: [{ kind: 'GUARDIANS', asked: { op: 'LIST' } }] }, { ...talk.env(), guardianReads: false }).reply).toMatchObject({ text: 'Your Guardians are on the Agents page.', link: { path: '/app/agents' } });
   });
 });
 

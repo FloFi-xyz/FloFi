@@ -73,6 +73,7 @@ import { ActionSettingsPopover } from './artifact-inspector';
 import { CopilotPanel } from './copilot-panel';
 import { useFlofiConversation, type FlofiConversation } from '../state/flofi-conversation';
 import { useCopilotAccount } from '../state/copilot-account';
+import { copyIdFor } from '../state/derived-amounts';
 import type { AccountShell } from '../state/copilot-account-actions';
 import { MobileBuildNavigation, useMobilePane } from './mobile-build-navigation';
 import { ExecutionPanel } from './execution-panel';
@@ -1360,7 +1361,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
       save: name => namedHere(state.workflow.workflowId, library.store(state.workflow as SemanticWorkflow, name)),
       rename: (who, id, name) => namedHere(id, libraryOf(who)?.rename(id, name) ?? Promise.resolve(planGone)),
       name: setWorkflowName,
-      copy: (who, id, name, copyId) => libraryOf(who)?.copy(id ?? state.workflow as SemanticWorkflow, name, copyId) ?? Promise.resolve(planGone),
+      copy: (who, id, name, copyId) => libraryOf(who)?.copy(id ?? state.workflow as SemanticWorkflow, name, copyIdFor(id ?? state.workflow.workflowId, copyId)) ?? Promise.resolve(planGone),
       keep: () => standing === null ? owner ? library.keep(state.workflow as SemanticWorkflow, workflowName, true) : Promise.resolve(false) : keepWorkflow(),
       open: async (who, id) => { const from = libraryOf(who); if (!from) return false; settleRepeat(); const opened = await reopenWorkflow(id, from); if (opened) openCanvas(); return opened; },
       prepare: requestRepeat, startNew: startNewChatWorkflow, change: (who, id, action) => libraryOf(who)?.changeHistory(id, action) ?? Promise.resolve(planGone) },
@@ -1421,7 +1422,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
         : 'This workflow runs as one workflow run: choose Simulate workflow, then Continue to authorization and Execute workflow.')
         : simulationDisabled || !actionable || lifecycleState.invalidWorkflow ? destinationIssueIn(shown, 'approve-embedded')
           ?? simulationReasonIn(shown) ?? translate(shown, 'Simulation is not available for this workflow.') : null),
-      connectWallet: () => void walletConnection.connect(), ...{ account }, startNewWorkflow, standing, ...conversationBinding ? { keepWorkflow, leaveWorkflow } : {}, perps: solanaPerps, executedActions, continuable: Boolean(sequence?.finished) || actionDone || groupedSingleDone || soleRestore?.status === 'COMPLETED', blocker: blockerView, editingPaused,
+      connectWallet: () => void walletConnection.connect(), account, startNewWorkflow, standing, ...conversationBinding ? { keepWorkflow, leaveWorkflow } : {}, perps: solanaPerps, executedActions, continuable: Boolean(sequence?.finished) || actionDone || groupedSingleDone || soleRestore?.status === 'COMPLETED', blocker: blockerView, editingPaused,
       workflowProgress,
       // BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: this workflow's own whole-workflow run, so the chat confirms its outcome once from the run's record.
       workflowRun: { run: ownWorkflowRun, phase: workflowRunHere.phase, error: workflowRunHere.error, owner: workflowRunHere.review?.owner ?? ownWorkflowRun?.groups[0]?.feePayer ?? null } } });
@@ -1488,13 +1489,19 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const automationOwner: WorkflowOwner | null = !automationKind || automationKind === owner?.namespace ? owner
     : automationKind === 'solana' ? solanaSession ? { namespace: 'solana', address: solanaSession.account.address } : null
     : connectedWallet.account ? { namespace: 'eip155', address: connectedWallet.account } : null;
-  const ownAutomationProof = useWalletProof(automationOwner && automationOwner.namespace !== owner?.namespace ? automationOwner.namespace : null,
+  // BUILD-FLOFI-AI-ORCHESTRATION-001: several proposals can each need another kind of wallet, and a saved automation can be in either wallet: the page's other one, with a proof of its own, is there for them.
+  const secondKind = owner?.namespace === 'solana' ? 'eip155' : 'solana', secondOwner: WorkflowOwner | null = !owner ? null : secondKind === 'solana' ? solanaSession ? { namespace: 'solana', address: solanaSession.account.address } : null
+    : connectedWallet.account ? { namespace: 'eip155', address: connectedWallet.account } : null;
+  const secondUsed = Boolean(secondOwner) && (conversation.automationCalls.length > 0 || conversation.automationCards.some(card => automationWalletKind(card.input) === secondKind));
+  const ownAutomationProof = useWalletProof(automationOwner && automationOwner.namespace !== owner?.namespace ? automationOwner.namespace : secondUsed ? secondKind : null,
     solanaSession?.chain ?? defaultProofChain());
+  const walletFor = (kind: 'solana' | 'eip155' | null) => !kind || kind === owner?.namespace ? { owner, proof } : kind === secondKind && owner ? { owner: secondOwner, proof: ownAutomationProof } : { owner: automationOwner?.namespace === kind ? automationOwner : null, proof: ownAutomationProof };
+  const automationPrincipals = [...owner ? [{ owner, proof }] : [], ...secondOwner ? [{ owner: secondOwner, proof: ownAutomationProof }] : []];
   const automationProof = automationOwner && automationOwner.namespace !== owner?.namespace ? ownAutomationProof : proof;
   // What the docked chat's plan names beside each step (the plan card reads the same routes).
   const stepProviders = useMemo(() => Object.fromEntries(composerActions(state.workflow).map(node => [node.nodeId, stepRoute(routes, node) ?? composerSummary(state.workflow, node, context).provider])),
     [state.workflow, context, routes]);
-  const chat = <CopilotPanel conversation={conversation} interactive={interactive} owner={owner} proof={proof} automation={{ owner: automationOwner, kind: automationKind, proof: automationProof,
+  const chat = <CopilotPanel conversation={conversation} interactive={interactive} owner={owner} proof={proof} automation={{ owner: automationOwner, kind: automationKind, proof: automationProof, walletFor, principals: automationPrincipals,
     onCreated: () => { if (proposalKind) setCreatedKind({ thread: conversation.threadId, kind: proposalKind }); } }} reviewInPanel={reviewBlock && groupedPrimary}
     placeholder={assistantStage.placeholder} stageNote={assistantStage.note} showStep={showStep}
     overview={tab === 'Build' && chatFirst ? <EditorOverviewPanel overview={overview} providers={stepProviders} showStep={showStep}/> : undefined}/>;

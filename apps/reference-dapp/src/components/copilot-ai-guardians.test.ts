@@ -10,6 +10,7 @@ import { applyCommand, buildWorkflow, contextFor, FIXTURE } from '../domain/copi
 import { emptyPreparedWorkflow, emptyWorkflow, type Workflow } from '../domain/initial-workflow';
 import { storedMessage } from '../domain/conversation-persistence';
 import type { ChatMessage } from '../domain/chat-message';
+import { answer, guardians } from '../test-utils/agent-turn';
 import type { CopilotReply } from '../domain/copilot-conversation';
 import type { GuardianPickCard } from '../domain/guardian-card';
 import { GUARDIAN_RECALL } from '../domain/guardian-chat';
@@ -50,6 +51,8 @@ const render = () => harness.render(() => useCopilotInterpreter({ direct: true, 
 const flush = async () => { for (let i = 0; i < 8; i++) await new Promise(resolve => setTimeout(resolve, 0)); };
 async function opened() { harness.unmount(); harness.slots = []; render(); await flush(); return render(); }
 const say = async (text: string): Promise<CopilotReply> => { const reply = await render().respond(text); if (!reply) throw new Error(`no answer: ${text}`); return reply; };
+/** The same words as an action: a button of FloFi's, or exactly an option it offers. With the agent on, that is what FloFi's own readers still answer; a sentence the person typed is the model's. */
+const press = async (text: string): Promise<CopilotReply> => { const reply = await render().respond(text, undefined, undefined, { structured: true }); if (!reply) throw new Error(`no answer: ${text}`); return reply; };
 const sent = () => JSON.stringify([...f.agent.mock.calls.map(call => call[0]), ...f.interpret.mock.calls.map(call => call[0])]);
 const loan = guardianRule(EVM_A, 'a', guardianView('LENDING', { attention: 'ALERT', report: report([target({ alerted: true, readings: [reading('HEALTH_FACTOR', '1.4242', 'TRUE')] })]) }), { name: 'My hidden loan' });
 const pools = guardianRule(EVM_A, 'b', guardianView('LIQUIDITY', { id: guardianId('b'), mode: 'PREPARE', recipe, attention: 'PREPARE', report: report([poolTarget({ alerted: true, readings: [reading('IN_RANGE', '0', 'TRUE')] }), poolTarget({ positionId: 'eip155:8453:Uniswap V3:5005', alerted: true, readings: [reading('IN_RANGE', '0', 'TRUE')] })]) }), { name: 'My hidden pools' });
@@ -71,17 +74,17 @@ afterEach(() => { harness.unmount(); vi.unstubAllGlobals(); });
 describe.each(['live', 'replay', 'unavailable', 'off'])('assistant %s', mode => {
   beforeEach(async () => { f.mode = mode; await opened(); });
   it('FloFi answers from one read, with no model asked, and the next words are about it', async () => {
-    expect(render().asksGuardians('Show my Guardians')).toBe('SEE'); expect(render().asksGuardians('Pause my loan Guardian')).toBe('CHANGE'); expect(render().asksGuardians('Swap 10 USDC to ETH')).toBeNull();
-    const shown = await say('Mostra meus guardians');
+    expect(render().asksGuardians('Show my Guardians', true)).toBe('SEE'); expect(render().asksGuardians('Pause my loan Guardian', true)).toBe('CHANGE'); expect(render().asksGuardians('Swap 10 USDC to ETH', true)).toBeNull();
+    const shown = await press('Mostra meus guardians');
     expect(shown).toMatchObject({ kind: 'ANSWER', markdown: true, recall: GUARDIAN_RECALL.SHOWN }); expect(shown.text).toContain('My hidden loan');
     expect(f.guardians).toHaveBeenCalledTimes(1); expect(f.guardians).toHaveBeenCalledWith(expect.any(AbortSignal), EVM_A);
-    expect((await say('pausa o segundo')).guardianCards).toMatchObject([{ kind: 'CHANGE', change: 'PAUSE', chosen: [guardianId('a')] }]);
-    expect((await say('sim')).text).toBe('Use o botão Pausar do cartão.');
+    expect((await press('pausa o segundo')).guardianCards).toMatchObject([{ kind: 'CHANGE', change: 'PAUSE', chosen: [guardianId('a')] }]);
+    expect((await press('sim')).text).toBe('Use o botão Pausar do cartão.');
     expect(f.agent).not.toHaveBeenCalled(); expect(f.interpret).not.toHaveBeenCalled(); expect(f.load).not.toHaveBeenCalled();
   });
   it('a choice pressed on a card is prepared, and is no message of the person\'s', async () => {
-    await say('Which positions need attention?');
-    const pick = (await say('prepare the first one')).guardianCards![0] as GuardianPickCard;
+    await press('Which positions need attention?');
+    const pick = (await press('prepare the first one')).guardianCards![0] as GuardianPickCard;
     expect(pick).toMatchObject({ kind: 'PICK', items: [{ label: 'WETH/USDC · Uniswap V3 · Base' }, {}] }); expect(f.prepare).not.toHaveBeenCalled();
     expect(await render().chooseGuardian(pick.items[1]!.then)).toMatchObject({ guardianPrepared: prepared, recall: GUARDIAN_RECALL.PREPARED });
     expect(f.prepare).toHaveBeenCalledTimes(1); expect(f.prepare).toHaveBeenCalledWith({ ...EVM_A }, { from: 'RULE', ruleId: ruleId('b'), target: targetMark(poolTarget({ positionId: 'eip155:8453:Uniswap V3:5005' }).key) });
@@ -96,21 +99,21 @@ describe('the reads', () => {
   });
   it('one that fails is said in words, and an alert\'s own preparation is asked for by the alert', async () => {
     await opened(); f.guardians.mockRejectedValueOnce(new Error('AUTOMATION_UNAVAILABLE'));
-    expect(await say('Show my Guardians')).toMatchObject({ text: 'Guardians are unavailable right now. Try again in a moment.', recall: GUARDIAN_RECALL.UNREAD });
+    expect(await press('Show my Guardians')).toMatchObject({ text: 'Guardians are unavailable right now. Try again in a moment.', recall: GUARDIAN_RECALL.UNREAD });
     const alerted = { ...pools, guardian: { ...pools.guardian!, report: report([poolTarget({ alerted: true, readings: [reading('IN_RANGE', '0', 'TRUE')] })]) } };
     f.guardians.mockResolvedValue(guardiansView([alerted], { metrics: [], pending: [alertOf(alerted, 'x')] })); f.prepare.mockResolvedValue({ ok: false, code: 'GUARDIAN_PREPARE_EXIT_PENDING' });
-    expect(await say('Prepare a rebalance for my pool Guardian')).toMatchObject({ kind: 'UNSUPPORTED', text: 'The exit of this position is not confirmed yet. Step 2 opens when it is.' });
+    expect(await press('Prepare a rebalance for my pool Guardian')).toMatchObject({ kind: 'UNSUPPORTED', text: 'The exit of this position is not confirmed yet. Step 2 opens when it is.' });
     expect(f.prepare).toHaveBeenCalledWith({ ...EVM_A }, { from: 'OCCURRENCE', occurrenceId: `occ_${'x'.repeat(26)}`, target: targetMark(poolTarget().key) });
   });
   it('is never one that was already on its way: each question has a read of its own', async () => {
-    await opened(); await say('Show my Guardians'); account = { scope: 'two' }; render(); await say('Show my Guardians');
+    await opened(); await press('Show my Guardians'); account = { scope: 'two' }; render(); await press('Show my Guardians');
     const signals = f.guardians.mock.calls.map(call => call[0] as AbortSignal); expect(signals).toHaveLength(2); for (const signal of signals) expect(signal).toBeInstanceOf(AbortSignal); expect(signals[0]).not.toBe(signals[1]);
   });
   it('one that comes back for another wallet or account is not shown', async () => {
     for (const leave of [() => { f.wallet = { ...f.wallet, account: EVM_B.address }; }, () => { account = { scope: 'two' }; }]) {
       f.wallet = { ...f.wallet, account: EVM_A.address }; account = { scope: 'one' }; await opened();
       const late = deferred<ReturnType<typeof guardiansView>>(); f.guardians.mockReturnValueOnce(late.promise);
-      const asked = say('Show my Guardians'); await flush(); leave(); render(); late.resolve(guardiansView([loan]));
+      const asked = press('Show my Guardians'); await flush(); leave(); render(); late.resolve(guardiansView([loan]));
       expect((await asked).text).toBe('The account changed. Open the page again.');
     }
   });
@@ -151,21 +154,30 @@ describe('a workflow FloFi prepared', () => {
 
 describe('the model', () => {
   it('names what to show for words no reader knows: FloFi reads once and answers, and no request holds anything of it', async () => {
-    await opened(); f.agent.mockResolvedValueOnce({ ok: true, text: '', intent: null, lifecycle: null, guardians: { op: 'LIST' }, tools: ['show_guardians'] });
+    await opened(); f.agent.mockResolvedValueOnce(answer([guardians({ op: 'LIST' })], '', { tools: ['manage_guardians'] }));
     expect((await say('Zeig mir meine Wächter')).text).toContain('My hidden loan'); expect(f.guardians).toHaveBeenCalledTimes(1);
-    f.agent.mockResolvedValueOnce({ ok: true, text: '', intent: null, lifecycle: null, guardians: { op: 'PAUSE', place: 1 }, tools: ['show_guardians'] });
+    f.agent.mockResolvedValueOnce(answer([guardians({ op: 'PAUSE', which: { ref: 'PLACES', places: [1] } })], '', { tools: ['manage_guardians'] }));
     expect((await say('Halte den ersten an')).guardianCards).toMatchObject([{ kind: 'CHANGE', chosen: [guardianId('b')] }]);
     await say('and what is slippage?');
-    expect(sent()).toContain(GUARDIAN_RECALL.SHOWN); expect(sent()).toContain(GUARDIAN_RECALL.CARD); expect(sent()).not.toMatch(PRIVATE);
+    expect(sent()).toContain(GUARDIAN_RECALL.SHOWN); expect(sent()).toContain(GUARDIAN_RECALL.CARD_CHANGE); expect(sent()).not.toMatch(PRIVATE);
+  });
+  it('is what reads a typed sentence about them, whatever a reader of phrases would have made of it', async () => {
+    await opened(); expect(render().asksGuardians('Show my Guardians')).toBeNull(); expect((await say('Show my Guardians')).text).toBe('Hello.'); expect(f.guardians).not.toHaveBeenCalled(); expect(f.agent).toHaveBeenCalledTimes(1);
+  });
+  it('asks for a pause and a new threshold in one message: both cards are there, from one read, and stay while it answers something else', async () => {
+    await opened(); f.agent.mockResolvedValueOnce(answer([guardians({ op: 'PAUSE', which: { ref: 'ALL' }, where: { types: ['LIQUIDITY'] } }), guardians({ op: 'EDIT', which: { ref: 'MATCHING' }, where: { types: ['LENDING'] }, set: { threshold: { value: '1.8', unit: 'RATIO' } } })]));
+    const both = await say('pausa o das minhas pools e põe 1.8 no do empréstimo'); expect(f.guardians).toHaveBeenCalledTimes(1);
+    expect(both.guardianCards).toMatchObject([{ kind: 'CHANGE', change: 'PAUSE', chosen: [guardianId('b')] }, { kind: 'EDIT', id: guardianId('a') }]); expect(JSON.stringify(both.guardianCards![1])).toContain('1.8');
+    expect((await say('e o que é health factor?')).guardianCards).toEqual(both.guardianCards); expect(sent()).not.toMatch(PRIVATE);
   });
   it('reads a conversation given back the same way, and "the second one" still means one of the list', async () => {
-    await opened(); const first = await say('Show my Guardians'), history = [message(1, 'you', { text: 'Show my Guardians' }), message(2, 'ai', first)];
+    await opened(); const first = await press('Show my Guardians'), history = [message(1, 'you', { text: 'Show my Guardians' }), message(2, 'ai', first)];
     const again = await opened(); again.recall(history);
-    expect((await say('pause the second one')).guardianCards).toMatchObject([{ chosen: [guardianId('a')] }]);
+    expect((await press('pause the second one')).guardianCards).toMatchObject([{ chosen: [guardianId('a')] }]);
     const later = await opened(); later.recall(history); await say('and what is slippage?');
     expect(sent()).toContain(GUARDIAN_RECALL.SHOWN); expect(sent()).not.toMatch(PRIVATE);
     // Another wallet reads nothing of it: the words mean nothing there.
     f.wallet = { ...f.wallet, account: EVM_B.address }; const other = await opened(); other.recall(history); f.agent.mockClear(); f.guardians.mockClear();
-    expect(render().asksGuardians('pause the second one')).toBeNull(); expect((await say('pause the second one')).text).toBe('Hello.'); expect(f.guardians).not.toHaveBeenCalled();
+    expect(render().asksGuardians('pause the second one', true)).toBeNull(); expect((await press('pause the second one')).text).toBe('Hello.'); expect(f.guardians).not.toHaveBeenCalled();
   });
 });

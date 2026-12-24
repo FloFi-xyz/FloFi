@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/**
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: the panel of a conversation a model reads. What is proven here: a button of FloFi's is sent as pressed (with the message it was on), a suggestion the model wrote is
+ * not, every message of the last answer keeps its buttons, and several cards are there at once, each below the message that brought it, moved and never mounted again.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TreeHarness, treeNodes, treeText, type TreeNode } from '../test-utils/tree-harness';
+import type { ChatMessage, FlofiConversation } from '../state/flofi-conversation';
+
+vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks, useContext: () => ({}), useSyncExternalStore: (_: unknown, get: () => unknown) => get(), useId: () => 'id' }));
+vi.mock('../i18n/locale', () => ({ useLocale: () => ({ language: 'EN', t: (value: string, ...args: unknown[]) => value.replace(/\{(\d+)\}/g, (_, index) => String(args[Number(index)])) }), translate: (_: string, value: string) => value }));
+vi.mock('./copilot-automation-proposal', () => ({ CopilotAutomationProposal: () => 'ONE', CopilotAutomationProposals: ({ cards }: { cards: readonly { proposalId: string }[] }) => `PROPOSAL ${cards.map(card => card.proposalId).join()}` }));
+vi.mock('./copilot-automation-calls', () => ({ CopilotAutomationCalls: ({ call }: { call: { op: string } }) => `SAVED ${call.op}` }));
+vi.mock('./copilot-account-card', () => ({ AccountCards: ({ records }: { records: readonly { proposalId: string }[] }) => `ACCOUNT ${records.map(record => record.proposalId).join()}` }));
+vi.mock('./copilot-guardian-card', () => ({ GuardianCards: ({ records }: { records: readonly unknown[] }) => `GUARDIANS ${records.length}` }));
+const { CopilotPanel } = await import('./copilot-panel');
+const { CopilotAutomationProposals } = await import('./copilot-automation-proposal');
+
+const input = { version: 1, kind: 'PRICE_TRIGGER', name: 'Alert: ETH', timezone: 'UTC', condition: { asset: 'ETH', type: 'PRICE_BELOW', threshold: '3000' }, action: null, limits: { maxAmountPerExecution: null, maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null }, expiresAt: null };
+const messages: ChatMessage[] = [{ id: 1, role: 'you', text: 'two alerts, my contacts and remove Ana' }, { id: 2, role: 'ai', text: 'Two proposals.', options: ['Undo this change'] }, { id: 3, role: 'ai', text: 'Remove Ana?', options: ['Review workflow'] }];
+const send = vi.fn(), created = vi.fn();
+function conversation(more: Partial<Record<keyof FlofiConversation, unknown>> = {}): FlofiConversation {
+  const at: Record<string, number> = { a: 2, b: 2, c: 3 };
+  return { messages, input: '', setInput: vi.fn(), send, submit: vi.fn(), busy: false, direct: true, question: null, execution: null, phase: 'AUTHORING', copilot: { mode: 'live', enabled: true, busy: false, mayInterpret: true, portfolio: vi.fn() }, automation: null, dismissAutomation: vi.fn(),
+    anchored: true, cardAt: (id: string) => at[id] ?? null, pressable: (id: number) => id > 1, theirWords: () => [], ruleMemory: { places: [], last: null }, account: {}, accountCards: [{ proposalId: 'c', key: 'k', card: { kind: 'LIST', area: 'RECIPIENTS' } }], automationCalls: [],
+    automationCards: [{ proposalId: 'a', key: 'k', input }, { proposalId: 'b', key: 'k', input }], automationCardChanged: { dismiss: vi.fn(), zone: vi.fn(), created, report: vi.fn(), alert: vi.fn() }, automationCallChanged: { report: vi.fn(), dismiss: vi.fn() }, accountCardChanged: vi.fn(), chooseAccount: vi.fn(), guardianCards: [], ...more } as unknown as FlofiConversation;
+}
+let tree: TreeHarness;
+const draw = (chat: FlofiConversation, more: Record<string, unknown> = {}) => tree.render(CopilotPanelElement({ conversation: chat, ...more }));
+const CopilotPanelElement = (props: Record<string, unknown>) => ({ $$typeof: Symbol.for('react.transitional.element'), type: CopilotPanel, key: null, props, _store: {} }) as unknown as TreeNode;
+const button = (value: ReturnType<typeof draw>, label: string) => { const found = treeNodes(value).find(node => node.type === 'button' && treeText(node) === label); if (!found) throw new Error(`${label}: ${treeNodes(value).filter(node => node.type === 'button').map(treeText).join(' | ')}`); return found as unknown as { props: { onClick(): void; disabled?: boolean } }; };
+beforeEach(() => { tree = new TreeHarness(); send.mockReset(); created.mockReset(); vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }), addEventListener: () => undefined, removeEventListener: () => undefined }); });
+afterEach(() => { tree.unmount(); vi.unstubAllGlobals(); });
+
+describe('what is sent', () => {
+  it('a button of FloFi\'s is pressed, with the message it was on; both messages of the last answer keep theirs', () => {
+    const shown = draw(conversation()); button(shown, 'Undo this change').props.onClick(); button(shown, 'Review workflow').props.onClick();
+    expect(send.mock.calls).toEqual([['Undo this change', { pressed: true, from: 2 }], ['Review workflow', { pressed: true, from: 3 }]]);
+  });
+  it('without a model reading, only the last message keeps its buttons', () => { const shown = draw(conversation({ anchored: false, pressable: undefined })); expect(() => button(shown, 'Undo this change')).toThrow(); button(shown, 'Review workflow'); });
+});
+
+describe('several cards at once', () => {
+  it('each is below the message that brought it, and stays the same card when a later message comes', () => {
+    const text = treeText(draw(conversation())); expect(text.indexOf('Two proposals.')).toBeLessThan(text.indexOf('PROPOSAL a')); expect(text.indexOf('PROPOSAL a')).toBeLessThan(text.indexOf('PROPOSAL b')); expect(text.indexOf('PROPOSAL b')).toBeLessThan(text.indexOf('Remove Ana?')); expect(text.indexOf('Remove Ana?')).toBeLessThan(text.indexOf('ACCOUNT c'));
+    const later = treeText(draw(conversation({ messages: [...messages, { id: 4, role: 'you', text: 'thanks' }, { id: 5, role: 'ai', text: 'You are welcome.' }] }))); expect(later.indexOf('PROPOSAL b')).toBeLessThan(later.indexOf('Remove Ana?')); expect(later.indexOf('ACCOUNT c')).toBeLessThan(later.indexOf('You are welcome.')); expect(later.match(/PROPOSAL a/g)).toHaveLength(1);
+  });
+  it('no single proposal is drawn beside them, and without anchors they come after the last message', () => {
+    expect(treeText(draw(conversation({ automation: input })))).not.toContain('ONE'); const text = treeText(draw(conversation({ anchored: false }))); expect(text.indexOf('Remove Ana?')).toBeLessThan(text.indexOf('PROPOSAL a'));
+    expect(treeText(draw(conversation({ automationCards: [], accountCards: [], automation: input })))).toContain('ONE');
+  });
+  it('a created one is kept with the wallet it was created in', () => {
+    const wallet = { namespace: 'eip155', address: `0x${'1'.repeat(40)}` }, refreshed = vi.fn(); draw(conversation(), { automation: { owner: wallet, kind: null, proof: null, walletFor: () => ({ owner: wallet }), principals: [], onCreated: refreshed } });
+    (tree.propsOf(CopilotAutomationProposals)[0] as unknown as { onCreated(id: string, rule: string): void }).onCreated('a', 'rule'); expect(created).toHaveBeenCalledWith('a', 'rule', wallet); expect(refreshed).toHaveBeenCalledTimes(1);
+  });
+});

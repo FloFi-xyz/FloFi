@@ -146,6 +146,9 @@ describe('the browser reads the stream', () => {
   it('names only the step really running', () => {
     expect(streamProgressLabel(nextStreamView(null, { type: 'progress', step: 'TOOLS', tools: ['find_routes'] }))).toBe('Checking routes and quotes…');
     expect(streamProgressLabel(nextStreamView(null, { type: 'progress', step: 'WORKFLOW' }))).toBe('Preparing the proposal…');
+    // What FloFi does itself is named by the same words, and one with none of its own is FloFi working.
+    for (const [tool, label] of [['manage_guardians', 'Reading your Guardians…'], ['show_portfolio_report', 'Reading your portfolio…'], ['propose_automations', 'Preparing the proposal…'], ['manage_recipients', 'Checking with FloFi…'], ['start_guided_flow', 'Checking with FloFi…']] as const)
+      expect(streamProgressLabel(nextStreamView(null, { type: 'progress', step: 'TOOLS', tools: [tool] })), tool).toBe(label);
     expect(streamProgressLabel(nextStreamView(null, { type: 'text', text: 'hi' }))).toBeNull();
   });
 });

@@ -41,7 +41,12 @@ type Entry = { readonly modes: readonly PlatformMode[]; readonly path: keyof typ
   readonly surfaces: readonly PlatformSurface[]; readonly keywords: readonly RegExp[];
   /** Words that make the same question about the user's own workflow rather than FloFi (answered from the workflow's canonical facts instead). */
   readonly unless?: RegExp;
-  readonly copy: Readonly<Record<CopilotLanguage, { readonly label: string; readonly text: string }>> };
+  readonly copy: Readonly<Record<CopilotLanguage, { readonly label: string; readonly text: string }>>;
+  /**
+   * BUILD-FLOFI-AI-ORCHESTRATION-001: what the web chat does about it itself when its assistant is the agent, whose tools reach the same functions as the page
+   * (`domain/account-actions.ts`, `domain/automation-rules.ts`). No other surface has them: a chat channel and MCP keep the page, and are never told otherwise.
+   */
+  readonly here?: Readonly<Record<CopilotLanguage, string>> };
 const ALL: readonly PlatformSurface[] = PLATFORM_SURFACES;
 /**
  * Words about the owner's liquidity positions, and the surfaces that cannot manage them in this build. Each starts a word ("help" is not "lp",
@@ -91,7 +96,8 @@ const GUIDE: Readonly<Record<PlatformTopic, Entry>> = {
   CONNECT_WALLET: { modes: ['EXPLAIN', 'NAVIGATE'], path: 'credentials', requires: 'NONE', surfaces: ALL,
     keywords: [/(?:conect|connect|ligar|vincul|link|usar|use|adicionar|add|trocar de|switch)\w*\s+(?:a\s+|o\s+|my\s+|minha\s+|meu\s+)?(?:flofi wallet|phantom|metamask|meta mask|rabby|coinbase wallet|backpack|solflare|carteira|wallet)/, /(?:como|how)\s+(?:eu\s+)?(?:conecto|connect)/],
     copy: { EN: { label: 'Credentials', text: 'Use Connect wallet in FloFi and choose your wallet: FloFi Wallet (yours when you sign in to a FloFi account), Phantom (Solana or EVM), MetaMask, Rabby, Coinbase Wallet, Backpack or Solflare. FloFi only reads your public address; your wallet asks you to approve every signature, and FloFi never asks for a seed phrase. Connected and saved wallets are listed in Credentials.' },
-      PT: { label: 'Credentials', text: 'Use Conectar carteira na FloFi e escolha sua carteira: FloFi Wallet (a sua, quando você entra em uma conta FloFi), Phantom (Solana ou EVM), MetaMask, Rabby, Coinbase Wallet, Backpack ou Solflare. A FloFi só lê seu endereço público; sua carteira pede sua aprovação para cada assinatura, e a FloFi nunca pede frase semente. Carteiras conectadas e salvas aparecem em Credentials.' } } },
+      PT: { label: 'Credentials', text: 'Use Conectar carteira na FloFi e escolha sua carteira: FloFi Wallet (a sua, quando você entra em uma conta FloFi), Phantom (Solana ou EVM), MetaMask, Rabby, Coinbase Wallet, Backpack ou Solflare. A FloFi só lê seu endereço público; sua carteira pede sua aprovação para cada assinatura, e a FloFi nunca pede frase semente. Carteiras conectadas e salvas aparecem em Credentials.' } },
+    here: { EN: 'You can also ask here to connect one, and FloFi shows the button.', PT: 'Você também pode pedir aqui para conectar uma, e o FloFi mostra o botão.' } },
   SUPPORTED_NETWORKS: { modes: ['EXPLAIN'], path: null, requires: 'NONE', surfaces: ALL,
     keywords: [/(?:quais|which|what)\s+(?:redes|networks|chains|blockchains)/, /(?:redes|networks|chains)\s+(?:suportad|support|disponive|available)/],
     unless: /(?:^|\s)(?:this|it|isso|esse|este|essa|esta|meu|minha|my|workflow|fluxo|estrategia|strategy)(?:\s|$)/,
@@ -100,15 +106,18 @@ const GUIDE: Readonly<Record<PlatformTopic, Entry>> = {
   SAVED_WALLETS: { modes: ['EXPLAIN', 'NAVIGATE', 'APPLY_CHANGE'], path: 'credentials', requires: 'ACCOUNT_SESSION', surfaces: ALL,
     keywords: [/(?:salvar|save|guardar|favorit)\w*\s+(?:a\s+|uma\s+|my\s+|minha\s+)?(?:carteira|wallet)/, /(?:carteiras|wallets)\s+(?:salvas|saved)/, /(?:renomear|rename|remover|remove)\s+(?:a\s+|uma\s+)?(?:carteira|wallet)/],
     copy: { EN: { label: 'Credentials', text: 'Your own wallets are in Credentials → Wallets: wallets on your FloFi account, and wallets saved on this device. You can rename or remove them there. To keep an address you send to (someone else\'s, or your own on another network), save it as a recipient instead: Credentials → Saved recipients.' },
-      PT: { label: 'Credentials', text: 'Suas carteiras ficam em Credentials → Carteiras: as da sua conta FloFi e as salvas neste dispositivo. Lá você pode renomear ou remover. Para guardar um endereço para onde você envia (de outra pessoa, ou seu em outra rede), salve-o como destinatário: Credentials → Destinatários salvos.' } } },
+      PT: { label: 'Credentials', text: 'Suas carteiras ficam em Credentials → Carteiras: as da sua conta FloFi e as salvas neste dispositivo. Lá você pode renomear ou remover. Para guardar um endereço para onde você envia (de outra pessoa, ou seu em outra rede), salve-o como destinatário: Credentials → Destinatários salvos.' } },
+    here: { EN: 'You can also ask here to list, choose, rename or remove one.', PT: 'Você também pode pedir aqui para listar, escolher, renomear ou remover uma.' } },
   SAVED_RECIPIENTS: { modes: ['EXPLAIN', 'NAVIGATE', 'READ', 'PREPARE_CHANGE', 'APPLY_CHANGE'], path: 'credentials', requires: 'ACCOUNT_SESSION', surfaces: ['WEB'],
     keywords: [/(?:destinatari|recipient|address book|agenda de enderecos|enderecos salvos|saved addresses|contatos)/],
     copy: { EN: { label: 'Credentials', text: 'Saved recipients are names for public addresses you send to, kept on your FloFi account (Credentials → Saved recipients). After you send to a new address, FloFi can offer to save it; then you can say "send 10 USDC to <name>". A saved name is not proof the wallet is yours and authorizes nothing: every transaction is still reviewed and signed by you.' },
-      PT: { label: 'Credentials', text: 'Destinatários salvos são nomes para endereços públicos para onde você envia, guardados na sua conta FloFi (Credentials → Destinatários salvos). Depois de enviar para um endereço novo, a FloFi pode oferecer salvá-lo; aí você pode dizer "envia 10 USDC para <nome>". Um nome salvo não prova que a carteira é sua e não autoriza nada: toda transação continua sendo revisada e assinada por você.' } } },
+      PT: { label: 'Credentials', text: 'Destinatários salvos são nomes para endereços públicos para onde você envia, guardados na sua conta FloFi (Credentials → Destinatários salvos). Depois de enviar para um endereço novo, a FloFi pode oferecer salvá-lo; aí você pode dizer "envia 10 USDC para <nome>". Um nome salvo não prova que a carteira é sua e não autoriza nada: toda transação continua sendo revisada e assinada por você.' } },
+    here: { EN: 'You can also ask here to list, save, rename or remove one, or to change its address.', PT: 'Você também pode pedir aqui para listar, salvar, renomear ou remover um, ou mudar o endereço dele.' } },
   AUTOMATIONS: { modes: ['EXPLAIN', 'NAVIGATE', 'READ', 'PREPARE_CHANGE', 'APPLY_CHANGE'], path: 'automations', requires: 'WALLET_PROOF', surfaces: ALL,
     keywords: [/(?:onde|where)\b.{0,30}?\b(?:automac|automation)/, /(?:configurac|settings?|config)\w*\s+(?:da|de|of|dessa|desta|the)\s+(?:automac|automation)/],
     copy: { EN: { label: 'Automations', text: 'Your automations are on the Automations page: their state, next run, history and occurrences waiting for you, with Pause, Resume and Archive (delete). You can also ask here ("which automations do I have?", "pause it", "change it to Friday"); any change is prepared for you to confirm.' },
-      PT: { label: 'Automações', text: 'Suas automações ficam na página Automações: estado, próxima execução, histórico e ocorrências esperando por você, com Pausar, Retomar e Arquivar (excluir). Você também pode pedir aqui ("quais automações eu tenho?", "pausa essa", "muda para sexta"); toda mudança é preparada para você confirmar.' } } },
+      PT: { label: 'Automações', text: 'Suas automações ficam na página Automações: estado, próxima execução, histórico e ocorrências esperando por você, com Pausar, Retomar e Arquivar (excluir). Você também pode pedir aqui ("quais automações eu tenho?", "pausa essa", "muda para sexta"); toda mudança é preparada para você confirmar.' } },
+    here: { EN: 'You can also ask here for a new one, or for what is waiting for you.', PT: 'Você também pode pedir aqui uma nova, ou o que está esperando por você.' } },
   AUTHORIZATIONS: { modes: ['EXPLAIN', 'NAVIGATE', 'APPLY_CHANGE'], path: 'credentials', requires: 'OWNER_SIGNATURE', surfaces: ALL,
     keywords: [/(?:revog|revok|cancel|remov|tirar)\w*\s+(?:a\s+|uma\s+|an?\s+|o\s+|my\s+|minha\s+)?(?:autoriza|authoriz|permiss|permission|approval|aprova|delega|delegation|allowance)/, /(?:autorizac|authoriz|delegac|delegat)\w*\s+(?:ativas|active|existentes|existing)/],
     copy: { EN: { label: 'Credentials', text: 'FloFi asks for exact token approvals, never unlimited ones; an approval you gave stays until you change it in your wallet or with a revoke tool. Execution credentials (delegated authority, where enabled) are revoked in Credentials → Execution credentials, followed by the on-chain revocation your wallet signs. AI-agent connections are ended on the Connections page, and passkeys in Passkeys.' },
@@ -116,11 +125,13 @@ const GUIDE: Readonly<Record<PlatformTopic, Entry>> = {
   NOTIFICATIONS: { modes: ['EXPLAIN', 'NAVIGATE', 'APPLY_CHANGE'], path: 'automations', requires: 'WALLET_PROOF', surfaces: ALL,
     keywords: [/(?:notifica|notification|alerta|alert|aviso|mensagens? da flofi)/],
     copy: { EN: { label: 'Automations', text: 'Notifications come from your automations. In FloFi they are always shown on the Automations page. Telegram notifications can be unlinked there (Notifications), or stopped from Telegram by sending STOP. There is no e-mail notification.' },
-      PT: { label: 'Automações', text: 'As notificações vêm das suas automações. Na FloFi elas sempre aparecem na página Automações. As notificações no Telegram podem ser desvinculadas lá (Notificações), ou paradas pelo Telegram enviando STOP. Não há notificação por e-mail.' } } },
+      PT: { label: 'Automações', text: 'As notificações vêm das suas automações. Na FloFi elas sempre aparecem na página Automações. As notificações no Telegram podem ser desvinculadas lá (Notificações), ou paradas pelo Telegram enviando STOP. Não há notificação por e-mail.' } },
+    here: { EN: 'You can also ask here whether Telegram is connected, and connect or disconnect it.', PT: 'Você também pode perguntar aqui se o Telegram está conectado, e conectar ou desconectar.' } },
   ACCOUNT_SETTINGS: { modes: ['EXPLAIN'], path: null, requires: 'NONE', surfaces: ALL,
     keywords: [/(?:configurac|settings|preferenc|idioma|language|tema|theme|dark mode|modo escuro)/],
     copy: { EN: { label: 'Settings', text: 'Settings is the menu in FloFi\'s top bar: language, light or dark theme, your account (which opens Credentials), Privacy & memory, and Disconnect.' },
-      PT: { label: 'Configurações', text: 'As configurações ficam no menu da barra superior da FloFi: idioma, tema claro ou escuro, sua conta (que abre Credentials), Privacidade e memória, e Desconectar.' } } },
+      PT: { label: 'Configurações', text: 'As configurações ficam no menu da barra superior da FloFi: idioma, tema claro ou escuro, sua conta (que abre Credentials), Privacidade e memória, e Desconectar.' } },
+    here: { EN: 'You can also ask here to change the language or the theme.', PT: 'Você também pode pedir aqui para mudar o idioma ou o tema.' } },
   PRIVACY_SECURITY: { modes: ['EXPLAIN', 'NAVIGATE', 'APPLY_CHANGE'], path: 'privacy', requires: 'ACCOUNT_SESSION', surfaces: ALL,
     keywords: [/(?:privacidade|privacy|memoria|memory|meus dados|my data|seguranca da conta|account security)/],
     copy: { EN: { label: 'Privacy & memory', text: 'Privacy & memory (from the settings menu) controls what the Copilot may remember about how you write, and lets you erase it. FloFi never stores a seed phrase or private key and never signs for you.' },
@@ -128,7 +139,8 @@ const GUIDE: Readonly<Record<PlatformTopic, Entry>> = {
   HISTORY: { modes: ['EXPLAIN', 'NAVIGATE', 'READ'], path: 'app', requires: 'WALLET_PROOF', surfaces: ALL,
     keywords: [/(?:historico|history|transac\w*\s+anterior|previous transactions|past transactions|execucoes anteriores|past runs|o que eu ja fiz|what i did)/],
     copy: { EN: { label: 'Execution history', text: 'Past executions are in My account → Execution history, each with its steps, transactions and receipts. They are read for the wallet you connected and proved.' },
-      PT: { label: 'Histórico de execuções', text: 'Execuções anteriores ficam em Minha conta → Histórico de execuções, cada uma com passos, transações e recibos. Elas são lidas para a carteira que você conectou e comprovou.' } } },
+      PT: { label: 'Histórico de execuções', text: 'Execuções anteriores ficam em Minha conta → Histórico de execuções, cada uma com passos, transações e recibos. Elas são lidas para a carteira que você conectou e comprovou.' } },
+    here: { EN: 'You can also ask here to see your recent activity.', PT: 'Você também pode pedir aqui para ver sua atividade recente.' } },
   EXECUTION_STATUS: { modes: ['EXPLAIN', 'NAVIGATE', 'READ'], path: 'app', requires: 'WALLET_PROOF', surfaces: ALL,
     keywords: [/(?:status|andamento|progress)\s+(?:da|de|of|do)\s+(?:execuc|execution|transac|transaction|run)/, /(?:por que|why)\s+(?:minha|my)\s+(?:transac|transaction|execuc|execution)\s+(?:falhou|failed)/],
     copy: { EN: { label: 'FloFi', text: 'The current run of your workflow shows its status in Execute, step by step, with each error explained. FloFi never retries a transaction on its own.' },
@@ -136,7 +148,8 @@ const GUIDE: Readonly<Record<PlatformTopic, Entry>> = {
   WORKFLOW_SAVING: { modes: ['EXPLAIN', 'NAVIGATE', 'APPLY_CHANGE'], path: 'workflows', requires: 'WALLET_PROOF', surfaces: ['WEB'],
     keywords: [/(?:salvar|save|guardar)\s+(?:o\s+|meu\s+|my\s+|this\s+|esse\s+)?(?:fluxo|workflow|estrategia|strategy)/, /(?:fluxos|workflows)\s+(?:salvos|saved)/],
     copy: { EN: { label: 'Saved plans', text: 'Save the workflow on the canvas with Save; saved workflows are listed in Saved plans, where you can open them again.' },
-      PT: { label: 'Planos salvos', text: 'Salve o fluxo no canvas com Salvar; os fluxos salvos ficam em Planos salvos, onde você pode abri-los de novo.' } } },
+      PT: { label: 'Planos salvos', text: 'Salve o fluxo no canvas com Salvar; os fluxos salvos ficam em Planos salvos, onde você pode abri-los de novo.' } },
+    here: { EN: 'You can also ask here to save this plan, or to list, open, rename, copy, archive or delete one.', PT: 'Você também pode pedir aqui para salvar este plano, ou listar, abrir, renomear, copiar, arquivar ou excluir um.' } },
   DELETE_ACCOUNT: { modes: ['EXPLAIN', 'NAVIGATE', 'APPLY_CHANGE'], path: 'credentials', requires: 'ACCOUNT_SESSION', surfaces: ALL,
     keywords: [/(?:excluir|apagar|deletar|delete|close|encerrar)\s+(?:a\s+|minha\s+|my\s+)?(?:conta|account)/],
     copy: { EN: { label: 'Credentials', text: 'You can delete your FloFi account at the end of Credentials (Danger zone), after a recent sign-in. It removes your account, its sign-in identities, sessions, the wallet addresses saved to the account and its saved recipients (wallets saved only on this device stay in this browser until you remove them). It never touches funds in your wallets.' },
@@ -157,13 +170,16 @@ export function matchPlatformTopic(text: string): PlatformTopic | null {
 }
 export type PlatformAnswer = { readonly topic: PlatformTopic; readonly text: string; readonly link: { readonly path: string; readonly label: string } | null;
   readonly modes: readonly PlatformMode[]; readonly requires: PlatformRequirement };
-/** FloFi's answer for a topic on a surface: the guidance, and the page to open when the surface can link to it. */
-export function platformAnswer(topic: PlatformTopic, language: CopilotLanguage, surface: PlatformSurface = 'WEB'): PlatformAnswer {
+/**
+ * FloFi's answer for a topic on a surface: the guidance, and the page to open when the surface can link to it. `chat`: the web chat's assistant can do it too (`Entry.here`), as the agent's own
+ * reference reads; FloFi's canned answer without the agent says only where the page is.
+ */
+export function platformAnswer(topic: PlatformTopic, language: CopilotLanguage, surface: PlatformSurface = 'WEB', chat: boolean = surface === 'WEB'): PlatformAnswer {
   const entry = GUIDE[topic], copy = entry.copy[language];
   const link = entry.path && entry.modes.includes('NAVIGATE') ? { path: PLATFORM_PATHS[entry.path], label: copy.label } : null;
   // A surface never applies a change: on chat channels and MCP, APPLY_CHANGE is only ever a link to the owner's own screen.
   const modes = surface === 'WEB' ? entry.modes : entry.modes.filter(mode => mode !== 'APPLY_CHANGE' && mode !== 'PREPARE_CHANGE');
-  return { topic, text: copy.text, link, modes, requires: entry.requires };
+  return { topic, text: chat && surface === 'WEB' && entry.here ? `${copy.text} ${entry.here[language]}` : copy.text, link, modes, requires: entry.requires };
 }
 /** The guide's public projection (MCP discovery): every topic with its modes, requirement, page and label. No user data. */
 export const platformGuide = (language: CopilotLanguage, surface: PlatformSurface = 'MCP') =>

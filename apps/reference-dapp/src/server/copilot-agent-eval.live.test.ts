@@ -108,7 +108,9 @@ async function play(s: CopilotSession, message: string, item: EvalCase, path: 'i
   };
   let answer = await ask(request), rounds = 0;
   // BUILD-FLOFI-DEFI-INTELLIGENCE-001: the call ends the model's turn and FloFi writes the report itself; no wallet is read here, so the judge is told what FloFi was asked to show.
-  if (answer.ok && answer.portfolio) return done({ kind: 'ANSWER', text: `(FloFi showed the person its own portfolio report: ${JSON.stringify(answer.portfolio)})`, notes: [], options: [] }, 'MODEL', { tools: [...called, ...answer.tools ?? []] });
+  // BUILD-FLOFI-AI-ORCHESTRATION-001: the same for everything FloFi does itself, in the order it was asked. An automation is judged by what the model stated: its card is drawn where the person is.
+  if (answer.ok && answer.asks?.length && answer.intent === null && !answer.lifecycle) return done({ kind: 'ANSWER', text: [`(FloFi did or showed this itself: ${JSON.stringify(answer.asks)})`, answer.text].filter(Boolean).join('\n'), notes: [], options: [] },
+    'MODEL', { tools: [...called, ...answer.tools ?? []], ...answer.asks.some(asked => asked.kind === 'AUTOMATIONS') ? { outcome: 'AUTOMATION' as const } : {} });
   let out: AgentTurnResult = finishAgentTurn(start.turn, answer, now());
   for (let round = 1; out.feedback && round <= COPILOT_AGENT_LIMITS.maxFeedbackRounds; round++) {
     rounds = round;

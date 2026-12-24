@@ -4,7 +4,11 @@ import { holdsRecoveryPhrase } from './bip39-english';
 import { relativeAnswerIn, relativeAmountIn, walletShare, type RelativeAmount } from './relative-amount';
 import { parseCloakIntent } from './cloak-intent';
 import { visualPlaceholders } from './copilot-visuals';
-import { COPILOT_AGENT_LIMITS, COPILOT_AGENT_VERSION, type CopilotAgentFeedback, type CopilotAgentLifecycle, type CopilotAgentRequest, type CopilotAgentResult } from './copilot-agent';
+import { accountAskOf } from './account-actions';
+import { AGENT_MAX_ASKS, COPILOT_AGENT_LIMITS, COPILOT_AGENT_VERSION, type CopilotAgentFeedback, type CopilotAgentLifecycle, type CopilotAgentRequest, type CopilotAgentResult, type SurfaceAsk } from './copilot-agent';
+import { answerRules, pickedOption, proposeRules, readAutomationCall, rulesPendingOf, same as sameValue, type ProposeCall, type RuleContext, type RuleItem, type RuleOption, type RulesOutcome, type RulesPending } from './automation-rules';
+import { readGuidedCall } from './guided-flows';
+import { readGuardianCall, type GuardianCall } from './guardian-spec';
 import { activeNetworkScope, introducedTestNetworks, mentionsTestNetwork, publicText, testNetworkMessage } from './network-scope';
 import { inTimeZone, timeZoneOf } from './automation-zone';
 import { automationFaq, groundAutomationDraft, matchAutomationFaq, newAutomationRequest, proposalSubject, proposalWords, rescheduleDraft, SAME_TIME } from './copilot-automation';
@@ -58,11 +62,11 @@ import { ambiguousAnswer, marketAnswer, marketLocalTurn, marketUnsupportedText, 
 import { marketMonitorAmbiguous, marketMonitorAnswer, marketMonitorAskText, marketMonitorSearch, marketMonitorTurn, marketMonitorUnsupportedText, monitorRequestLanguage, purchaseAnswered, searchChains, type MarketMonitorTurn,
   type MonitorPending } from './market-monitoring-chat';
 import { analysedAsk, analysisTurn, portfolioOwner, portfolioOwnerMatches, portfolioAnswer, portfolioRequestLanguage, portfolioUnsupportedText, portfolioWalletRequiredText, threadOfAnalysis } from './portfolio-intelligence-chat';
-import { aboutLiquidity, askedAloud, asksYield, balanceRefusal, fittedTo, namesOwnFunds, ownFundsIntent, portfolioGuard, portfolioIntent, portfolioIntentOf, threadAfter, type PortfolioIntent, type PortfolioSubject } from './portfolio-intent';
+import { aboutLiquidity, askedAloud, asksYield, balanceRefusal, fittedTo, namesOwnFunds, ownFundsIntent, portfolioGuard, portfolioIntent, portfolioIntentOf, portfolioScopeOf, threadAfter, type PortfolioIntent, type PortfolioSubject } from './portfolio-intent';
 import { YIELD_RECALL, YIELD_ROWS, yieldComparisonText, yieldFailedText, yieldHistoryText, yieldHoldingsText, yieldListText, yieldMarketText, yieldOtherText, yieldPoolText, yieldRefusedText, yieldStoppedText, yieldUnreadText } from './yield-chat-text';
 import { comparisonRead, depositRequested, inScope, integratedProtocol, marketMeant, marketsRead, protocolsWithout, readOf, yieldContextOf, yieldIntent, yieldLanguage, yieldScopeOf, type YieldAnswer, type YieldContext, type YieldFacts, type YieldIntent, type YieldRead } from './yield-chat';
 import { registeredMarketId } from './yield-text';
-import { GUARDIAN_RECALL, guardianAnswer, guardianAsked, guardianAskedOf, guardianChosen, guardianMessage, guardiansElsewhere, type GuardianAsked, type GuardianFacts, type GuardianGiven, type GuardianMemory, type GuardianOutcome, type GuardianPending, type GuardianRead } from './guardian-chat';
+import { GUARDIAN_RECALL, guardianAnswer, guardianCalls, guardianChosen, guardianMessage, guardiansElsewhere, type GuardianFacts, type GuardianGiven, type GuardianMemory, type GuardianOutcome, type GuardianPending, type GuardianRead } from './guardian-chat';
 import type { GuardianCard, GuardianThen } from './guardian-card';
 import { yieldRequestWithAmounts } from './yield-execution';
 import type { YieldMarket } from './yield-market';
@@ -260,6 +264,16 @@ export type CopilotConversation = {
    * or null input after a management turn — so "e se o preço cair?" or "muda para segunda" refers to it.
    */
   readonly automation?: { readonly input: AutomationInput | null; readonly created: boolean } | null;
+  /**
+   * BUILD-FLOFI-AI-ORCHESTRATION-001: the automations FloFi proposed from an agent's typed rules, in the order they were shown, and whether the owner created each. A
+   * model changes one by saying the whole of it again (`ProposeCall.replaces`), and what it names of them is resolved here. Kept on this device: a model reads their `recall`.
+   */
+  readonly proposals?: readonly ProposedRule[];
+  /**
+   * BUILD-FLOFI-AI-ORCHESTRATION-001: FloFi's open choice about such rules ("which of your positions?"): the same call, what was already picked, and the options as they
+   * were shown. A label says what the person holds, so only an option pressed or typed exactly answers it, here, and no model is told one. Any other message closes it.
+   */
+  readonly rulesAsk?: { readonly pending: RulesPending; readonly options: readonly RuleOption[]; /** Whose (`portfolioKeyOf`). */ readonly key: string } | null;
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: every saved recipient this conversation has mentioned. Masking keeps using them even if the list is later
    * unavailable, renamed or removed, so a name once masked is never sent to a model in a later turn (local state only, never sent anywhere). */
   readonly recipientMasks?: readonly SavedRecipient[];
@@ -276,6 +290,9 @@ export type CopilotConversation = {
    */
   readonly derived?: readonly string[];
 };
+type ProposedRule = { readonly input: AutomationInput; readonly created: boolean; /** Whose it was made for (`portfolioKeyOf`): it may name a position of theirs, which is no other wallet's. */ readonly key: string };
+/** The newest of them: three proposals of one message, changed a few times. */
+const MAX_PROPOSALS = 9;
 /** How many of them are remembered; the oldest leave with the messages that held them. */
 const MAX_DERIVED = 32;
 const withDerived = (state: CopilotConversation, env: CopilotEnvironment, amount: string): CopilotConversation =>
@@ -308,6 +325,11 @@ export type MemoryAction = { readonly op: 'SAVE'; readonly entry: LexiconEntry }
 export type LearningSignal = 'CORRECTION' | 'CLARIFICATION_ANSWERED' | 'REPEATED_FAILURE' | 'SUGGESTION_CONFIRMED' | 'SUGGESTION_REJECTED';
 type MemoryOffer = { readonly action: MemoryAction; readonly declined: string };
 export type CopilotEnvironment = {
+  /**
+   * BUILD-FLOFI-AI-ORCHESTRATION-001: everything else the message asked for, as its validated calls hold it (`askedBeside`). "Save 0xabc as Maria and send 10 USDC to Ana": that address is the
+   * contact's, so the send does not ask what it is. An answer of the model that corrects one call names only that one, so a surface keeps this from the first.
+   */
+  readonly beside?: string;
   /** Enables grounding of relative amounts only, never a signer or recipient. */
   readonly telegramPortfolio?: boolean;
   readonly timezone?: string; readonly workflow: Workflow; readonly context: ReviewContext; readonly wallet: string | null; readonly walletChainId: string | null;
@@ -488,6 +510,11 @@ export type CopilotReply = {
   readonly link?: { readonly path: string; readonly label: string };
   /** FloFi's optional offer after a proposal (save the typed address): shown as its own message with its two answers; never required. */
   readonly offer?: { readonly text: string; readonly options: readonly string[] };
+  /**
+   * BUILD-FLOFI-AI-ORCHESTRATION-001: the automations this answer proposes, each with what the person should look at first; `automation` is set too when there is one alone.
+   * `automationsReplace`: they take the place of the proposals on screen nobody created yet; when the one they change was created, the surface shows the change to the saved one.
+   */
+  readonly automations?: readonly RuleItem[]; readonly automationsReplace?: true;
   readonly options: readonly string[]; readonly automation?: AutomationInput; readonly command?: Command; readonly sentence?: string; readonly topic?: CopilotQuestionTopic;
   /** BUILD-P1: the pool whose current price FloFi needs before it can continue (read-only; see `CopilotEnvironment.poolReads`). */
   readonly pool?: PoolRef;
@@ -762,6 +789,23 @@ const HEX_SECRET = /(?<![0-9a-fA-F])(?:0x)?[0-9a-fA-F]{64}(?![0-9a-fA-F])/;
 // BUILD-FLOFI-AI-ORCHESTRATION-001: a recovery phrase is told by its words (the BIP-39 list), not by twelve short words in a row: "swap half the usdc into eth
 // and then supply the rest into aave" was refused as one, on every surface.
 export const looksSecret = (text: string): boolean => mentionsPrivacyKey(text) || SECRET_WORDS.test(text) || HEX_SECRET.test(text) || holdsRecoveryPhrase(text);
+// BUILD-FLOFI-AI-ORCHESTRATION-001: the other shapes a wallet exports a key in. With an agent everything a person types goes to a model, so a message that holds one stays here as well.
+const BASE58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz', OF_BASE58 = '[1-9A-HJ-NP-Za-km-z]', alone = (shape: string): string => `(?<!${OF_BASE58})(?:${shape})(?!${OF_BASE58})`;
+/** A Bitcoin key in its wallet-import form, and the bytes of a Solana keypair file. */
+const EXPORTED_KEY = new RegExp(`${alone(`[59]${OF_BASE58}{50}|[KLc]${OF_BASE58}{51}`)}|\\[\\s*(?:\\d{1,3}\\s*,\\s*){31,}\\d{1,3}\\s*\\]`), SIXTY_FOUR_BYTES = new RegExp(alone(`${OF_BASE58}{85,88}`), 'g');
+/** 64 bytes in base58 are a Solana secret key or the signature of a transaction, which anyone may read. The scalar that ends a signature is below the order of the curve, so its last byte is at most 0x10; the last byte of nearly every key is not. */
+const holdsExportedKey = (text: string): boolean => EXPORTED_KEY.test(text) || [...text.matchAll(SIXTY_FOUR_BYTES)].some(([run]) => [...run].reduce((rest, digit) => (rest * 58 + BASE58.indexOf(digit)) % 256, 0) > 0x10);
+const LINK_CODE_WITHIN = /(?<![A-Z0-9-])[A-HJ-NP-Z2-9]{4}(?:-[A-HJ-NP-Z2-9]{4}){2}(?![A-Z0-9-])/;
+/**
+ * A one-time code that links Telegram, alone or in a sentence (`LINK_CODE`, `automations/subscriptions.ts`): whoever sends it to the bot gets the person's notifications. Small letters link just the same, and a
+ * phone may turn the hyphens into dashes; small letters without a digit are ordinary words.
+ */
+export function holdsLinkCode(text: string): boolean {
+  const plain = text.replace(/[\u2010-\u2015\u2212]/g, '-');
+  return LINK_CODE_WITHIN.test(plain) || [...plain.toUpperCase().matchAll(new RegExp(LINK_CODE_WITHIN, 'g'))].some(([code]) => /\d/.test(code));
+}
+/** What no model may read of what a person typed: a key or a recovery phrase in any shape, and a code that links their Telegram. */
+export const keptFromModels = (text: string): boolean => looksSecret(text) || holdsExportedKey(text) || holdsLinkCode(text);
 // Carrying a value from an earlier step needs the user's own reuse wording; repeating a whole proposal needs a repeat cue.
 const REUSE_CUE = /\b(?:same|again|also|too|as before|like before|mesm[oa]s?|igual|iguais|de novo|novamente|tamb[ée]m|outra vez|como antes)\b/i;
 const REPEAT_CUE = /\b(?:same|again|repeat|once more|as before|like before|mesm[oa]s?|igual|de novo|novamente|repet\w*|outra vez|como antes)\b/i;
@@ -827,6 +871,8 @@ export function bounded(entries: readonly TranscriptEntry[]): TranscriptEntry[] 
 const plainEntries = (entries: readonly TranscriptEntry[]): TranscriptEntry[] => entries.some(entry => entry.agent) ? entries.map(({ role, text }) => ({ role, text })) : [...entries];
 /** The user's entry for a position button FloFi listed: no digit, percentage, network, protocol or ordinal the request could be grounded in. */
 const POSITION_OPTION_CHOSEN = '[chose one of the positions FloFi listed]';
+/** The same for a choice about an automation's rules: a holding, a position, a market or a token. */
+const RULE_OPTION_CHOSEN = '[chose one of the options FloFi listed]';
 const STEP_BUTTON = /^(?:(?:Step|Passo|Etapa) (\d{1,3})|The pending proposal|A proposta pendente) · (\p{L}+)/u, POSITION_BUTTON = /^(?:Uniswap v3|Orca) · [^·]+ · \S+\/\S+ [\d.]+% · /u;
 /** A loan or a deposit to repay or withdraw from (`holdingOption`): it says what the person owes or has there. */
 const HOLDING_BUTTON = /^[\d.,]+ \S{1,16} (?:(?:owed|supplied) on|(?:devidos|depositados) em) .+ \([^()]+\)$/u;
@@ -841,11 +887,19 @@ export function optionChosen(label: string): string | null {
 /** The person's message as the history keeps it. */
 const userEntry = (text: string): TranscriptEntry => ({ role: 'user', text: optionChosen(text) ?? text });
 /**
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: what the history will keep of this message in place of its words, or null when it keeps them: a figure of a balance button, or a button that says what the person
+ * holds. The surface stores it with the message, so a conversation opened again tells a model no more than the live one did.
+ */
+export const keptInstead = (state: CopilotConversation, text: string, balance: boolean): string | null =>
+  balance ? BALANCE_ANSWER : pickedOption(state.rulesAsk?.options ?? [], asOffered(state, text)) ? RULE_OPTION_CHOSEN : optionChosen(text);
+/** An amount of a plan the surface made itself with a figure from a balance (its own guided purchase): no model is told it, as for the ones the engine filled in. */
+export const withBalanceAmount = (state: CopilotConversation, env: CopilotEnvironment, amount: string): CopilotConversation => withDerived(state, env, amount);
+/**
  * One of the answers FloFi offered, as it was offered. The screen shows them, and a press sends them, in the language of the interface, which can be another one than the conversation's: matched only as
  * offered, the press was a message for the model, with everything the label says.
  */
 function asOffered(state: CopilotConversation, text: string): string {
-  const offered = state.draft ? [...state.draft.options.map(option => option.label), ...state.draft.shown ?? []] : [];
+  const offered = [...state.rulesAsk?.options.map(option => option.label) ?? [], ...state.draft ? [...state.draft.options.map(option => option.label), ...state.draft.shown ?? []] : []];
   return offered.includes(text) ? text : offered.find(label => inPortuguese(label) === text) ?? text;
 }
 /**
@@ -915,8 +969,11 @@ const suppressedPair = (state: CopilotConversation, entry: LexiconEntry) => (sta
 /**
  * The lexicon a turn grounds with — this conversation's stated and adapted meanings, the identity's saved and learned ones, FloFi's glossary —
  * re-validated, one per term. BUILD-CHAT-LEARNING-002: an inferred meaning the user corrected in this conversation is withdrawn for it.
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: with the agent, only what the person said a word means. The model reads their words, so a meaning FloFi inferred from them neither
+ * widens nor questions what it typed, and nothing new is inferred (`withAdaptation`).
  */
 export const lexiconOf = (state: CopilotConversation, env: CopilotEnvironment): LexiconEntry[] => !env.learning ? []
+  : env.agent ? mergeLexicon(parseLexicon(state.aliases ?? [], 'SESSION'), parseLexicon(env.learning.private, 'PRIVATE'))
   : mergeLexicon(parseLexicon(state.aliases ?? [], 'SESSION'), parseLexicon(state.adapted ?? [], 'ADAPTED'), parseLexicon(env.learning.private, 'PRIVATE'),
     parseLexicon(env.learning.learned ?? [], 'LEARNED'), parseLexicon(env.learning.global, 'GLOBAL')).filter(entry => statedSource(entry.source) || !suppressedPair(state, entry));
 /**
@@ -949,7 +1006,7 @@ export function applyAdaptation(state: CopilotConversation, adaptation: Adaptati
 }
 /** BUILD-CHAT-LEARNING-002: a signal's effect on the conversation (adapted, withdrawn) and on the reply (observations, content-free events). */
 function withAdaptation(result: Result, env: CopilotEnvironment, adaptation: Adaptation): Result {
-  if (!env.learning || adaptation === NO_ADAPTATION || (!adaptation.observations.length && !adaptation.events.length && !adaptation.adapted.length)) return result;
+  if (!env.learning || env.agent || adaptation === NO_ADAPTATION || (!adaptation.observations.length && !adaptation.events.length && !adaptation.adapted.length)) return result;
   const prior = result.reply.learning, observations = env.learning.automatic === 'ON' ? adaptation.observations : [];
   return { next: applyAdaptation(result.next, adaptation), reply: { ...result.reply, learning: { used: prior?.used ?? [], signals: prior?.signals ?? [],
     observations: [...prior?.observations ?? [], ...observations], events: [...prior?.events ?? [], ...adaptation.events] } } };
@@ -1053,13 +1110,35 @@ function changedSteps(env: CopilotEnvironment, command: Command): WorkflowStep[]
 const pendingSteps = (env: CopilotEnvironment): WorkflowStep[] => env.pending && env.pending.command.type !== 'REMOVE' ? changedSteps(env, env.pending.command) : [];
 /** Records a proposal the user can now see, whoever made it (the Copilot or the exact grammar). */
 /** BUILD-FLOFI-UNIFIED-COPILOT-001: the owner created the automation FloFi proposed (its later changes are a confirmed replacement of the saved rule). */
-export const automationCreated = (state: CopilotConversation): CopilotConversation =>
-  state.automation ? { ...state, automation: { ...state.automation, created: true } } : state;
+export const automationCreated = (state: CopilotConversation, input?: AutomationInput): CopilotConversation => {
+  const next = cardChanged(state, input, item => ({ ...item, created: true }));
+  return next.automation && ofCard(next.automation, input) ? { ...next, automation: { ...next.automation, created: true } } : next;
+};
 /** The person put the hours of the proposal on another clock, on its card: a later change ("às 10h") keeps it. */
-export const automationZoned = (state: CopilotConversation, timezone: string): CopilotConversation => !state.automation?.input || state.automation.created ? state
-  : { ...state, automation: { ...state.automation, input: inTimeZone(state.automation.input, timezone) }, ...state.marketMonitor?.purchase?.proposed ? { marketMonitor: { ...state.marketMonitor, timezone } } : {} };
+export const automationZoned = (state: CopilotConversation, timezone: string, input?: AutomationInput): CopilotConversation => {
+  const next = cardChanged(state, input, item => ({ ...item, input: inTimeZone(item.input, timezone) }));
+  return !next.automation?.input || next.automation.created || !ofCard(next.automation, input) ? next
+    : { ...next, automation: { ...next.automation, input: inTimeZone(next.automation.input, timezone) }, ...next.marketMonitor?.purchase?.proposed ? { marketMonitor: { ...next.marketMonitor, timezone } } : {} };
+};
 /** C04: the owner dismissed the proposal, so "make it 2,800" is no longer about it. */
-export const automationDismissed = (state: CopilotConversation): CopilotConversation => state.automation?.created === false ? { ...state, automation: null, ...state.conditionAsk ? { conditionAsk: null } : {} } : state;
+export const automationDismissed = (state: CopilotConversation, input?: AutomationInput): CopilotConversation => {
+  const next = cardChanged(state, input, () => null);
+  return next.automation?.created === false && ofCard(next.automation, input) ? { ...next, automation: null, ...next.conditionAsk ? { conditionAsk: null } : {} } : next;
+};
+/** BUILD-FLOFI-AI-ORCHESTRATION-001: a proposal that took another's place on its own card (the alert of a purchase nothing can prepare): what is said next is about the new one. */
+export const automationReplaced = (state: CopilotConversation, before: AutomationInput, after: AutomationInput): CopilotConversation => {
+  const next = cardChanged(state, before, item => ({ ...item, input: after }));
+  return next.automation?.created === false && ofCard(next.automation, before) ? { ...next, automation: { ...next.automation, input: after } } : next;
+};
+/**
+ * Which proposal the button of a card is about: the one that says what the card does (`input`, as the surface was given it). A surface that shows one card at a time
+ * leaves it out, and it is then the one nobody created yet, when there is only one.
+ */
+const ofCard = (item: { readonly input: AutomationInput | null }, input: AutomationInput | undefined): boolean => input === undefined || item.input !== null && sameValue(item.input, input);
+function cardChanged(state: CopilotConversation, input: AutomationInput | undefined, change: (item: ProposedRule) => ProposedRule | null): CopilotConversation {
+  const { proposals } = state, open = proposals?.flatMap((item, at) => !item.created && ofCard(item, input) ? [at] : []) ?? [];
+  return !proposals || !open.length || input === undefined && open.length > 1 ? state : { ...state, proposals: proposals.flatMap((item, at) => at === open.at(-1) ? change(item) ?? [] : [item]) };
+}
 export function recordProposal(state: CopilotConversation, env: CopilotEnvironment, command: Command, sentence?: string,
   learned: { readonly readings: readonly ProposalReading[]; readonly request: string } | null = null): CopilotConversation {
   if (state.referents[0]?.command === command) return state;
@@ -1781,7 +1860,7 @@ function yesOrNo(state: CopilotConversation, text: string, env: CopilotEnvironme
 const readersRun = (env: Pick<CopilotEnvironment, 'agent' | 'structured'>): boolean => env.agent !== true || env.structured === true;
 /** A value on its own (a figure, a percentage, yes or no): it can only answer the question FloFi has open. The shape of the message, never its meaning. */
 const BARE_VALUE = /^(?:us\$|r\$|\$|€)?\s*\d[\d.,]*\s*(?:%|\p{L}{1,10})?$/iu;
-const bareReply = (text: string): boolean => BARE_VALUE.test(text.trim().replace(/[.!]+$/, '')) || YES.test(text) || NO.test(text);
+export const bareReply = (text: string): boolean => BARE_VALUE.test(text.trim().replace(/[.!]+$/, '')) || YES.test(text) || NO.test(text);
 /** The open request ends and the conversation goes on: the exchange that ended it stays in the history a model reads. */
 const droppedDraft = (state: CopilotConversation, text: string, said: string): CopilotConversation => ({ ...closeSegment(state), marketOrder: null,
   transcript: bounded([...state.transcript, { ...userEntry(text), agent: true }, { role: 'assistant', text: said }]) });
@@ -1886,7 +1965,7 @@ function conceptReply(env: CopilotEnvironment, language: CopilotLanguage, id: Co
 }
 /** FloFi's guide to one of its own screens or settings, with the page to open when the surface can link to it. */
 function platformReply(topic: PlatformTopic, language: CopilotLanguage, env: CopilotEnvironment): CopilotReply {
-  const answer = platformAnswer(topic, language, env.surface ?? 'WEB');
+  const answer = platformAnswer(topic, language, env.surface ?? 'WEB', env.agent === true);
   return reply('ANSWER', answer.text, { topic: 'PLATFORM', ...answer.link ? { link: answer.link } : {} });
 }
 const AUTOMATION_WORD = /(?:^|\s)(?:automac\w*|automation\w*|automatiz\w*|dca|recorrente|recurring|compra recorrente)(?:\s|$)/;
@@ -2012,14 +2091,14 @@ const subjectNow = (state: CopilotConversation, env: CopilotEnvironment): Portfo
 /** The question about the person's own funds a message asks, as far as this conversation goes. `alone`: no model answers here, so nothing better will read what the strict reading leaves. */
 const fundsAsked = (state: CopilotConversation, text: string, subject: PortfolioSubject | null | undefined, alone = false): PortfolioIntent | null =>
   portfolioIntent(text, subject?.thread ?? threadOfAnalysis(state.market?.portfolio), !subject) ?? (alone ? ownFundsIntent(text) : null);
-/** Whether FloFi itself answers this message from the person's portfolio. */
+/** Whether FloFi itself answers this message from the person's portfolio, with no model asked first. With the agent that is only an action: a typed sentence is the model's (`readersRun`), here and in the two below. */
 export function asksPortfolio(state: CopilotConversation, text: string, env: CopilotEnvironment, alone = false): boolean {
-  return Boolean(env.portfolioReads) && fundsAsked(state, text, state.portfolio, alone) !== null;
+  return readersRun(env) && Boolean(env.portfolioReads) && fundsAsked(state, text, state.portfolio, alone) !== null;
 }
 /** Whether that answer needs their wallets: the surface first lets the ones it is restoring come back, so an early question is not told to connect one. What FloFi does not read needs none. */
 export function needsWallets(state: CopilotConversation, text: string, env: CopilotEnvironment, alone = false): boolean {
-  const asked = env.portfolioReads ? fundsAsked(state, text, state.portfolio, alone) : null;
-  return asked !== null && !asked.unread || Boolean(env.portfolioReads) && yieldAsked(state, text, env)?.kind === 'HOLDINGS';
+  const asked = env.portfolioReads && readersRun(env) ? fundsAsked(state, text, state.portfolio, alone) : null;
+  return asked !== null && !asked.unread || readersRun(env) && Boolean(env.portfolioReads) && yieldAsked(state, text, env)?.kind === 'HOLDINGS';
 }
 /**
  * The person's answer to FloFi's open question for an amount, when it is a share of what they hold: "half", "25%", "tudo", and the same said in full ("todo o USDC que eu tenho", "all
@@ -2109,12 +2188,12 @@ const conditionSpokenIn = (state: CopilotConversation, text: string, env: Copilo
 /** A message about something else: the Guardian cards close, FloFi's question about one is over, and "it" is none of them. */
 const withoutGuardianTurn = (state: CopilotConversation): CopilotConversation => state.guardians?.last || state.guardianAsk || state.guardianCards
   ? { ...state, guardians: withoutLastGuardians(state.guardians), guardianAsk: null, guardianCards: null } : state;
-/** Another list was numbered: "the 2nd" is none of the Guardians. The second half of a rebalance is no list, and stays. */
-const withoutGuardianList = ({ guardians }: CopilotConversation): GuardianMemory | null => guardians?.reopen ? { ids: [], key: guardians.key, reopen: guardians.reopen } : null;
+/** Another list was numbered: "the 2nd" is none of the Guardians. The second half of a rebalance is no list, and stays; so does whose the cards still on screen are. */
+const withoutGuardianList = ({ guardians, guardianCards }: CopilotConversation): GuardianMemory | null => !guardians || !guardians.reopen && !guardianCards?.length ? null : { ids: [], key: guardians.key, ...guardians.reopen ? { reopen: guardians.reopen } : {} };
 /** The markets shown last are no longer the last thing said: a number still means one of them, "and on Solana?" no longer does. */
 const withoutLastYields = (state: CopilotConversation): CopilotConversation => { if (!state.yields?.last) return state; const { last: _last, ...yields } = state.yields; void _last; return { ...state, yields }; };
 /**
- * The report in place of what a model answered: it asked FloFi to show it (`asked`), or it refused what FloFi can show (`portfolioGuard`). Null: the model's answer stands. The
+ * The report in place of a model's refusal of what FloFi can show (`portfolioGuard`), or of what the interpreter could only decline. Null: the model's answer stands. The
  * exchange is recorded as the person's question and FloFi's report, so the refusal is not read back to a model on the next message.
  */
 function portfolioInstead(turn: PendingTurn, env: CopilotEnvironment, asked: PortfolioIntent | null): AgentTurnResult | null {
@@ -2145,7 +2224,7 @@ function yieldAsked(state: CopilotConversation, text: string, env: CopilotEnviro
   return intent && !leftToLending(text, intent, state) ? intent : null;
 }
 /** Whether FloFi answers this message from the yield markets, on a surface that has no model to ask. */
-export const asksYields = (state: CopilotConversation, text: string, env: CopilotEnvironment): boolean => yieldAsked(state, text, env) !== null;
+export const asksYields = (state: CopilotConversation, text: string, env: CopilotEnvironment): boolean => readersRun(env) && yieldAsked(state, text, env) !== null;
 /**
  * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (B): a question about where funds can earn, answered by FloFi from the reads the surface makes on request, and no model asked: a list, a comparison, one
  * market, its history, or what the person's own assets could earn beside the markets that take them. A deposit in a market of the list is read again and handed to the existing authoring
@@ -2415,16 +2494,26 @@ function guardianGiven(state: CopilotConversation, env: CopilotEnvironment, lang
 }
 /** The Guardians shown last are no longer the last thing said: a number still means one of them where a Guardian is named, "it" no longer does. */
 function withoutLastGuardians(guardians: GuardianMemory | null | undefined): GuardianMemory | null { if (!guardians?.last) return guardians ?? null; const { last: _last, ...rest } = guardians; void _last; return rest; }
-/** Whether FloFi itself answers this message from the person's Guardians, and whether it only looks at them (`SEE`). */
-export const asksGuardians = (state: CopilotConversation, text: string, env: CopilotEnvironment): 'SEE' | 'CHANGE' | null => env.guardianReads ? guardianMessage(text.trim(), guardianGiven(state, env, state.language)) : null;
+/** Whether FloFi itself answers this message from the person's Guardians, and whether it only looks at them (`SEE`). With the agent, only an action (`readersRun`). */
+export const asksGuardians = (state: CopilotConversation, text: string, env: CopilotEnvironment): 'SEE' | 'CHANGE' | null => env.guardianReads && readersRun(env) ? guardianMessage(text.trim(), guardianGiven(state, env, state.language)) : null;
 /**
- * A message about the person's Guardians, answered by FloFi with or without a model (`guardian-chat.ts`): what is seen is written here, and what would change one is a card whose button its owner
- * presses. The transcript keeps only that it was shown. `asked`: what a model asked FloFi to show, in closed fields.
+ * A message about the person's Guardians, answered by FloFi without a model (`guardian-chat.ts`): what is seen is written here, and what would change one is a card whose button its owner
+ * presses. The transcript keeps only that it was shown.
  */
-function guardianTurn(state: CopilotConversation, text: string, env: CopilotEnvironment, language: CopilotLanguage, asked?: GuardianAsked): TurnStart | null {
+function guardianTurn(state: CopilotConversation, text: string, env: CopilotEnvironment, language: CopilotLanguage): TurnStart | null {
   if (!env.guardianReads) return null;
-  const given = guardianGiven(state, env, language), outcome = asked ? guardianAsked(text, asked, given) : guardianAnswer(text, given);
+  const outcome = guardianAnswer(text, guardianGiven(state, env, language));
   return outcome && guardianSaid(state, env, outcome, (value, extra, market) => answeredTurn(state, text, language, value, outcome.kind === 'SAY' ? outcome.recall : '', market, extra));
+}
+/**
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: what an agent asked of the person's Guardians, in closed calls: the same lists and cards, made of the fields and never of words (`guardianCalls`). `words`: the
+ * person's own messages, only to tell their numbers from the model's. The cards on screen are what the calls point at, also while a request of theirs waits for an answer.
+ */
+function guardianCallTurn(state: CopilotConversation, text: string, env: CopilotEnvironment, language: CopilotLanguage, calls: readonly GuardianCall[], words: readonly string[]): TurnStart {
+  // A surface that reads no Guardians says where they are, instead of an empty answer.
+  if (!env.guardianReads) { const { text: elsewhere, link } = guardiansElsewhere(language); return answeredTurn(state, text, language, reply('ANSWER', elsewhere, { topic: 'AUTOMATIONS', link }), GUARDIAN_RECALL.ELSEWHERE, undefined); }
+  const outcome = guardianCalls(calls, guardianGiven({ ...state, draft: null, batchQuestion: null }, env, language), words);
+  return guardianSaid(state, env, outcome, (value, extra, market) => answeredTurn(state, text, language, value, outcome.kind === 'SAY' ? outcome.recall : '', market, extra));
 }
 function guardianSaid(state: CopilotConversation, env: CopilotEnvironment, outcome: GuardianOutcome, answered: (value: CopilotReply, extra: Partial<CopilotConversation>, market: null | undefined) => TurnStart): TurnStart {
   // The surface reads and answers this same message again; the open request, if any, is untouched.
@@ -2691,8 +2780,8 @@ export function startTurn(current: CopilotConversation, raw: string, env: Copilo
   const start = readTurn(current.referents.some(item => item.within) ? { ...current, referents: current.referents.filter(item => !item.within || item.within === env.workflow.workflowId) } : current, raw, env);
   return start.kind === 'LOCAL' ? sealed(stillAsking(start, current.marketMonitor, current.market), env) : start;
 }
-/** What a fallback reading may leave open for the next message: nothing it did not find open. */
-const OPEN_QUESTIONS = ['draft', 'batchQuestion', 'batchHold', 'conditionAsk', 'marketMonitor', 'guardianAsk', 'recipientOffer', 'offer', 'automation'] as const;
+/** What a fallback reading leaves as it found it: the questions open for the next message, and what a word or the reply language is to mean from now on. */
+const LEFT_BY_A_READ = ['draft', 'batchQuestion', 'batchHold', 'conditionAsk', 'marketMonitor', 'guardianAsk', 'recipientOffer', 'offer', 'automation', 'aliases', 'adapted', 'suppressed', 'languageSet'] as const;
 /**
  * BUILD-FLOFI-AI-ORCHESTRATION-001: the model could not answer (`text` is the message it was given, `state` the conversation before it). FloFi's own readers read
  * the message once, as they do without an agent, and their answer is used only when it is a read: a report, a list, an explanation, or the read-only request
@@ -2706,8 +2795,9 @@ export function localReadFallback(state: CopilotConversation, text: string, env:
   if (start.kind !== 'LOCAL') return null;
   const { reply: said, next } = start;
   if (said.kind !== 'ANSWER' || said.command || said.drafts || said.automation || said.manage || said.recipientSave || said.memory || said.offer || said.dismiss || said.guardianPrepared || said.guardianCards?.length || said.pool || said.conditionRead) return null;
-  if (OPEN_QUESTIONS.some(key => JSON.stringify(next[key] ?? null) !== JSON.stringify(state[key] ?? null))) return null;
-  return start;
+  if (said.automations || said.learning?.observations?.length || LEFT_BY_A_READ.some(key => JSON.stringify(next[key] ?? null) !== JSON.stringify(state[key] ?? null))) return null;
+  // The choice about an automation stays open too: its buttons are still there.
+  return state.rulesAsk ? { ...start, next: { ...next, rulesAsk: state.rulesAsk } } : start;
 }
 /**
  * BUILD-FLOFI-AI-ORCHESTRATION-001: what the surface said itself (a journey step, an account change, a page it opened), kept in the history a model reads, so
@@ -2716,7 +2806,7 @@ export function localReadFallback(state: CopilotConversation, text: string, env:
  */
 export function noteSurfaceReply(state: CopilotConversation, userText: string, summary: string): CopilotConversation {
   const text = userText.trim(), line = redact(withoutFigures(summary.trim(), state.derived ?? []));
-  if (!line || looksSecret(text)) return state;
+  if (!line || keptFromModels(text)) return state;
   const said = text && text.length <= COPILOT_LIMITS.maxUserMessageLength && !hasUnsafeCharacters(text) ? [{ ...userEntry(text), agent: true as const }] : [];
   return { ...state, transcript: bounded([...state.transcript, ...said, { role: 'assistant', text: line }]) };
 }
@@ -2756,13 +2846,19 @@ function readTurn(current: CopilotConversation, raw: string, env: CopilotEnviron
   if (!text || text.length > COPILOT_LIMITS.maxUserMessageLength || hasUnsafeCharacters(text))
     return { kind: 'LOCAL', reply: reply('FAILED', failureText('COPILOT_INPUT_INVALID', language)), next: state };
   // No model runs for a secret, so its language comes from the conversation or from the Portuguese wording that matched.
-  if (looksSecret(text)) return { kind: 'LOCAL', reply: reply('UNSUPPORTED', /chaves?\s+privad|frases?\s+(?:semente|secreta|de\s+recupera)|palavras\s+secretas/i.test(text)
+  if (looksSecret(text) || env.agent && holdsExportedKey(text)) return { kind: 'LOCAL', reply: reply('UNSUPPORTED', /chaves?\s+privad|frases?\s+(?:semente|secreta|de\s+recupera)|palavras\s+secretas/i.test(text)
     ? copilotCopy('PT').secret : m.secret), next: state };
   // Like the secret refusal above, this reply creates nothing and discards nothing: open questions and drafts stay as they were.
   if (requestsPrivacy(text)) return { kind: 'LOCAL', reply: reply('UNSUPPORTED', privacyUnavailable(messageLanguage(text) ?? language)), next: state };
   // BUILD-FLOFI-AI-ORCHESTRATION-001: from here on, `readers` says whether FloFi reads phrases in this message, and `bare` that it is only a value: with the agent,
   // what answers FloFi's own open question. Everything else the person typed goes to the model unread.
-  const readers = readersRun(env), bare = !readers && bareReply(text);
+  const readers = readersRun(env), bare = !readers && bareReply(text), choosing = Boolean(state.rulesAsk);
+  if (state.rulesAsk) {
+    const chosen = rulesChosen(state, text, env, language);
+    // A lookup answers this same message again, so the choice stays open until then.
+    if (chosen) return chosen.kind === 'LOCAL' && readsMore(chosen.reply) ? { ...chosen, next: current } : chosen;
+    state = { ...state, rulesAsk: null };
+  }
   if (readers && (state.draft || state.batchQuestion) && dismissesDraft(text, state)) {
     const spoken = state.languageSet ?? messageLanguage(text) ?? language;
     // An agent keeps the conversation: "the same network" said next still has one.
@@ -2801,7 +2897,9 @@ function readTurn(current: CopilotConversation, raw: string, env: CopilotEnviron
   // BUILD-FLOFI-UNIFIED-COPILOT-001: FloFi's optional offer to save a typed address is answered by its buttons or words; anything else drops it.
   const assistLanguage = preferredLanguage(state, env) ?? messageLanguage(text) ?? questionLanguage(text) ?? state.language;
   if (state.recipientOffer) {
-    const offered = answerRecipientOffer(state, state.recipientOffer, text, assistLanguage, env);
+    // With the agent, its buttons and a plain yes or no: "save it as Ana and send her 10" is the model's, which has a tool for each.
+    const own = readers || YES.test(text) || NO.test(text) || text === state.recipientOffer.suggestion || [ASSIST_COPY.EN, ASSIST_COPY.PT].some(copy => text === copy.recipientSaveOption || text === copy.recipientNotNowOption);
+    const offered = own ? answerRecipientOffer(state, state.recipientOffer, text, assistLanguage, env) : null;
     if (offered) return offered;
     state = { ...state, recipientOffer: null };
   }
@@ -2817,6 +2915,8 @@ function readTurn(current: CopilotConversation, raw: string, env: CopilotEnviron
   if (state.guardians && state.guardians.key !== portfolioKeyOf(env)) state = { ...state, guardians: null, guardianAsk: null, guardianCards: null };
   const guarding = Boolean(state.guardians?.last || state.guardians?.reopen || state.guardianAsk || state.guardianCards?.length), followed = guarding && (readers || bare && state.guardianAsk) ? guardianTurn(state, text, env, conditionSpoken) : null;
   if (followed) return followed;
+  // With the agent, what is on screen stays until its answer says what the message is about ("make it 1.8" is about a card; `agentFinished`). FloFi's own answers below leave it behind.
+  const cards = env.agent && guarding ? { guardians: state.guardians ?? null, guardianCards: state.guardianCards ?? null } : null;
   state = withoutGuardianTurn(state);
   // C04: FloFi's question about a condition, or the condition on screen, is what a short answer or a change is about. Any other message leaves the question behind.
   const conditionAsked = state.conditionAsk ?? null, about = (readers || bare && conditionAsked) && (conditionAsked || state.automation) ? openConditionTurn({ ...state, conditionAsk: null }, conditionAsked, text, env, conditionSpoken) : null;
@@ -2938,7 +3038,8 @@ function readTurn(current: CopilotConversation, raw: string, env: CopilotEnviron
     if (paid) return { kind: 'LOCAL', ...tallied(resolveIntent(paid.intent, answeredDraft(state, paid.intent, text), env, null, paid.extras), env) };
     const positioned = readers || bare ? positionTurn(state, draft, picked, env) : null;
     if (positioned) return positioned;
-    const ranged = rangeTurn(state, draft, picked, env, m);
+    // "Make the lower one 120" is a sentence; a figure alone and one of FloFi's own answers are not.
+    const ranged = readers || bare || (draft.shown ?? []).includes(picked) ? rangeTurn(state, draft, picked, env, m) : null;
     if (ranged) return ranged;
     if (draft.intent.kind === 'COMPOSITION' && draft.expected?.includes('network') && draft.intent.actions.every(action =>
       action.type === 'TRANSFER' && action.network === null) && newestNamedBatch(state, env.recipients ?? [])) {
@@ -3023,6 +3124,7 @@ function readTurn(current: CopilotConversation, raw: string, env: CopilotEnviron
     if (edit) { const local = stepEditTurn(state, text, edit, env); if (local) return local; }
   }
   // A balance button whose question is no longer open: the model hears that an amount was given, and not the figure.
+  if (cards) state = { ...state, ...cards };
   let next = withUser(state, text, env.agent === true, env.agent === true && env.balanceAnswer === true ? BALANCE_ANSWER : undefined);
   // BUILD-FLOFI-INTELLIGENCE-001: FloFi's sanitized context card travels with the request; the model reads it only through a read-only tool.
   // What the person holds in a lending position is a figure of their money: the card says a wallet is connected, never what is in it.
@@ -3060,7 +3162,8 @@ function readTurn(current: CopilotConversation, raw: string, env: CopilotEnviron
   if (!env.agent) return { kind: 'REMOTE', request, turn };
   // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: whether FloFi was completing a request before this message (the card cannot say: this message is already
   // in its segment). Only which capabilities the model starts with depends on it.
-  const awaiting = Boolean(state.draft || state.batchQuestion) || state.segment.length > 0;
+  // An automation nobody created yet, or a choice about one, is work in progress too: "make it 25" is about it.
+  const awaiting = Boolean(state.draft || state.batchQuestion) || state.segment.length > 0 || choosing || ownRules(state, env).some(item => !item.created);
   // BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001 (P02): the conversation's market memory travels with every agent turn (the same `state.market` the
   // deterministic follow-ups read), so the model resolves "the 4th" or "that token" against the list the person saw.
   // BUILD-FLOFI-DEFI-INTELLIGENCE-001: a list of the person's own holdings is theirs, not market data: FloFi resolves "the 2nd" of it itself and no model is told what they hold.
@@ -3076,6 +3179,17 @@ const contactRefs = (masks: readonly SavedRecipient[]): ReadonlyMap<string, stri
   for (const recipient of masks) if (!refs.has(recipient.id)) refs.set(recipient.id, `[#${refs.size + 1}]`);
   return refs;
 };
+/**
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: a contact a message named, as it was called then. A name is masked by the contacts of now, so one renamed or removed since would reach a model as it was written once
+ * the conversation is opened again: each message keeps whom it named (`ChatMessage.named`), by the contact's id and the name it had, never its address.
+ */
+export type NamedContact = Pick<SavedRecipient, 'id' | 'label'>;
+export const contactsNamed = (text: string, recipients: readonly SavedRecipient[]): readonly NamedContact[] => recipients.filter(recipient => maskSavedRecipients(text, [recipient]) !== text).map(({ id, label }) => ({ id, label }));
+/** The conversation with the contacts its messages named, numbered as they were. One that is not there any more, or not known yet, is still masked, and is nobody's wallet. */
+export function withContactsNamed(state: CopilotConversation, named: readonly NamedContact[], recipients: readonly SavedRecipient[]): CopilotConversation {
+  const rows = [...new Map(named.map(({ id, label }) => [`${id} ${label}`, { address: '\u0000', ecosystem: 'SOLANA' as const, createdAt: '', updatedAt: '', ...recipients.find(recipient => recipient.id === id), id, label }])).values()];
+  return rows.length ? { ...state, recipientMasks: [...rows, ...(state.recipientMasks ?? []).filter(mask => !rows.some(row => row.id === mask.id && row.label === mask.label))].slice(0, SAVED_RECIPIENT_LIMITS.maxPerAccount) } : state;
+}
 /** An address on its own answers FloFi's "which wallet?": the request keeps everything else, and the wallet the agent had in mind is replaced. */
 function payeeAnswer(draft: Draft, text: string): { readonly intent: CopilotIntentV2; readonly extras: Extras } | null {
   const address = bareAddress(text), field = draft.expected?.length === 1 ? draft.expected[0] : null;
@@ -3093,7 +3207,7 @@ const withoutLendingFigures = (env: CopilotEnvironment): CopilotEnvironment => {
  * retrying a model tool call, or interpreting a model-suggested change as consent.
  * `typed` (an agent's one swap or bridge): the same check of the addresses, the figures and the two sides, told to the model so it corrects its call. The
  * networks are compared where every step's are (`networkCarried`), and an amount said in words stands on the words it quotes. */
-export function purchaseIssue(raw: string, language: CopilotLanguage, env: Pick<CopilotEnvironment, 'wallet' | 'verified'>, intent?: CopilotIntentV2, typed?: AgentStep): string | null {
+export function purchaseIssue(raw: string, language: CopilotLanguage, env: Pick<CopilotEnvironment, 'wallet' | 'verified' | 'beside'>, intent?: CopilotIntentV2, typed?: AgentStep): string | null {
   const request = purchaseSlots(raw);
   // A question, an honest refusal or a clarification proposes nothing: the model may ask for the missing network or token.
   // A desired output still gets the fixed-input explanation below.
@@ -3133,6 +3247,7 @@ export function purchaseIssue(raw: string, language: CopilotLanguage, env: Pick<
           !matches(value, action.outputAsset ?? null, action.destinationNetwork)) return clarify;
         continue;
       }
+      if (ofAnother(value, role, env)) continue;
       if (role === 'UNKNOWN') return askRole;
       if (action?.type === 'BRIDGE') {
         if (!action.recipient || !same(value, action.recipient)) return clarify;
@@ -3183,7 +3298,7 @@ export function purchaseIssue(raw: string, language: CopilotLanguage, env: Pick<
 }
 
 /** Finishes a model turn against the current state. A changed workflow, proposal or wallet discards the answer. */
-export const finishTurn = (turn: PendingTurn, result: CopilotResultV2, env: CopilotEnvironment): Result => sealed(stillAsking(finished(turn, result, env), turn.asking, turn.before.market), env);
+export const finishTurn = (turn: PendingTurn, result: CopilotResultV2, env: CopilotEnvironment): Result => sealed(stillAsking(finished(env.agent ? turn : { ...turn, before: withoutGuardianTurn(turn.before), state: withoutGuardianTurn(turn.state) }, result, env), turn.asking, turn.before.market), env);
 function finished(turn: PendingTurn, result: CopilotResultV2, env: CopilotEnvironment): Result {
   // BUILD-CHAT-LEARNING-001: a reply language the user chose wins over the language of their message (display copy only).
   const preferred = preferredLanguage(turn.state, env), language = preferred ?? turn.state.language, m = copilotCopy(language), rollback = turn.before.draft ? turn.before : closeSegment(turn.before);
@@ -3260,7 +3375,7 @@ function finished(turn: PendingTurn, result: CopilotResultV2, env: CopilotEnviro
   // conversation; evidence for the identity's starting language only, never a setting, and only where persistent learning is permitted).
   // P0 approved UX: with an interface language the interpreter is told to answer in it, so its language is no independent evidence: nothing is
   // observed then (the screen's language governs, and a heuristic alone never becomes a learned preference).
-  const said = !forced && env.learning?.automatic === 'ON' && !turn.state.languageObserved ? messageLanguage(turn.state.segment.at(-1) ?? '') : null,
+  const said = !forced && !env.agent && env.learning?.automatic === 'ON' && !turn.state.languageObserved ? messageLanguage(turn.state.segment.at(-1) ?? '') : null,
     read = intent.language;
   if (preferred && intent.language !== preferred) intent = { ...intent, language: preferred };
   const answered = resolveIntent(intent, { ...turn.state, draft: turn.before.draft, language: intent.language, slots: progressed.slots, ...progressed.progress ? { clarifications: 0 } : {} }, env, null, inherited);
@@ -3278,8 +3393,174 @@ export type AgentTurnResult = Result & {
   /** The step of the execution journey the user asked for; the surface starts its own deterministic journey (never the model). */
   readonly lifecycle?: CopilotAgentLifecycle;
 };
+
+// ── BUILD-FLOFI-AI-ORCHESTRATION-001: what an agent asked FloFi to do itself ─────────────────────────────────────────────────────────────────
+/** What FloFi says around them. Short, and in the language it already answers in. */
+const ASKS_COPY = {
+  EN: { one: 'Review it before you create it.', several: 'Review each one before you create it.', updated: 'Updated. Review it before you create it.',
+    unread: 'FloFi could not prepare that automation. Say it again in other words.', rest: 'The rest was not done. Ask for it after this.' },
+  PT: { one: 'Revise antes de criar.', several: 'Revise cada uma antes de criar.', updated: 'Atualizado. Revise antes de criar.',
+    unread: 'O FloFi não conseguiu preparar essa automação. Peça de novo com outras palavras.', rest: 'O resto não foi feito. Peça depois disto.' },
+} as const;
+/** What the history keeps of a turn FloFi could not do whole, or of a rule it could not read. No person reads these. */
+const ASKS_RECALL = { UNREAD: 'Flofi could not prepare that automation.', REST: 'Flofi said that the rest of the message was not done.' } as const;
+/** The same, for a surface that stopped a step because the one it needed was not done (`agent-turn-order.ts`). */
+export const restNotDone = (language: CopilotLanguage): Pick<CopilotReply, 'text'> & { readonly recall: string } => ({ text: ASKS_COPY[language].rest, recall: ASKS_RECALL.REST });
+/**
+ * One thing an agent turn does. `PLAN` is `finishAgentTurn` with the turn's result: the change of the plan, the journey step, or the model's own words. `WORDS`: what the model answered beside a change
+ * of the plan ("swap 10 USDC to ETH, and what is slippage?"), which is `finishAgentTurn` again with this step's own `result`.
+ */
+export type AgentTurnStep = { readonly kind: 'PLAN' } | { readonly kind: 'WORDS'; readonly result: Extract<CopilotAgentResult, { ok: true }> } | { readonly kind: 'ASK'; readonly ask: SurfaceAsk };
+export type AgentAskAnswer =
+  | { readonly kind: 'REPLY'; readonly reply: CopilotReply; readonly next: CopilotConversation; readonly feedback?: Omit<CopilotAgentFeedback, 'final'> }
+  | { readonly kind: 'SURFACE'; readonly ask: SurfaceAsk; readonly next: CopilotConversation };
+/** An ask as this browser reads it: every one by its own module's reader, whatever the server sent. */
+function readAsk(value: unknown): SurfaceAsk | null {
+  const { kind, asked } = isRecord(value) ? value : {};
+  switch (kind) {
+    case 'PORTFOLIO': { const scope = portfolioScopeOf(asked); return scope && { kind, asked: scope }; }
+    case 'EARNING': return isRecord(asked) ? { kind, asked: yieldScopeOf(asked) } : null;
+    case 'GUARDIANS': { const read = readGuardianCall(asked); return read.ok ? { kind, asked: read.call } : null; }
+    case 'AUTOMATIONS': { const read = readAutomationCall(asked); return read.ok ? { kind, asked: read.call } : null; }
+    case 'ACCOUNT': { const call = accountAskOf(asked); return call && { kind, asked: call }; }
+    case 'GUIDED': { const read = readGuidedCall(asked); return read.ok ? { kind, asked: read.call } : null; }
+    default: return null;
+  }
+}
+/** The steps of a turn, and how many things the message asked for that none of them does. */
+function turnSteps(result: CopilotAgentResult): { readonly steps: readonly AgentTurnStep[]; readonly lost: number } {
+  if (!result.ok) return { steps: [{ kind: 'PLAN' }], lost: 0 };
+  // A server that states only the older field of its one ask.
+  const given: readonly unknown[] = Array.isArray(result.asks) && result.asks.length ? result.asks : result.portfolio ? [{ kind: 'PORTFOLIO', asked: portfolioIntentOf(result.portfolio) }] : result.earning ? [{ kind: 'EARNING', asked: result.earning }] : [];
+  const plans = result.intent !== null || result.lifecycle !== null, at = plans ? Math.min(result.intentAt ?? given.length, given.length) : -1;
+  const steps: AgentTurnStep[] = [], seen = new Set<string>();
+  let lost = result.notRun ?? 0, guardians = -1;
+  given.forEach((value, index) => {
+    if (index === at) steps.push({ kind: 'PLAN' });
+    const ask = readAsk(value), key = JSON.stringify(ask);
+    if (seen.has(key)) return;
+    if (!ask || seen.size >= AGENT_MAX_ASKS) { lost += 1; return; }
+    seen.add(key);
+    const first = steps[guardians];
+    if (ask.kind === 'GUARDIANS' && first?.kind === 'ASK' && first.ask.kind === 'GUARDIANS') { steps[guardians] = { kind: 'ASK', ask: { ...first.ask, more: [...first.ask.more ?? [], ask.asked] } }; return; }
+    if (ask.kind === 'GUARDIANS') guardians = steps.length;
+    steps.push({ kind: 'ASK', ask });
+  });
+  // The model's own words come last, and so does what FloFi says of the things it did not do. With nothing done at all there is no rest: the answer could not be read.
+  const said = Boolean(result.text.trim() || result.yields), nothing = !steps.length && !plans && !said;
+  if (at === given.length || !plans && (said || lost || nothing)) steps.push({ kind: 'PLAN' });
+  if (result.intent !== null && result.text.trim()) { const { text, truncated, market, tools } = result; steps.push({ kind: 'WORDS', result: { ok: true, text, intent: null, lifecycle: null, ...truncated ? { truncated } : {}, ...market ? { market } : {}, ...tools ? { tools } : {} } }); }
+  return { steps, lost: nothing ? 0 : lost };
+}
+/**
+ * What an agent turn does, in the order the model asked: each ask read again here (one that does not read is dropped, and counted as not done), and `PLAN` where `finishAgentTurn` runs. All the
+ * Guardian calls of a turn are one step, where the first of them was.
+ *
+ * A surface goes through them with the state each one leaves: `answerAgentAsk` for an ask, starting from `pending.before`, and `finishAgentTurn(pending, result, env, state)` for the plan and the
+ * words, whose last argument is left out while no step came before.
+ */
+export const agentTurnSteps = (result: CopilotAgentResult): readonly AgentTurnStep[] => turnSteps(result).steps;
+/** What an answer of the model asked for beside its change of the plan, as one lowercase text to look an address up in (`CopilotEnvironment.beside`). The closed fields of validated calls only. */
+export const askedBeside = (result: CopilotAgentResult): string => JSON.stringify(turnSteps(result).steps.flatMap(step => step.kind === 'ASK' ? [step.ask] : [])).toLowerCase();
+/** Whether an address of the message is what another call of it is about, and so nothing the plan left out. One written as a destination (`RECIPIENT`) is one, whatever else it is for. */
+const ofAnother = (address: string, role: ReturnType<typeof financialIdentifiers>[number]['role'] | undefined, { beside }: Pick<CopilotEnvironment, 'beside'>): boolean => role === 'UNKNOWN' && Boolean(beside?.includes(address.toLowerCase()));
+const asksGuardianCards = (result: CopilotAgentResult | undefined): boolean => result !== undefined && turnSteps(result).steps.some(step => step.kind === 'ASK' && step.ask.kind === 'GUARDIANS');
+/** Whether a reply only says what FloFi has to read before it can answer. */
+const readsMore = (value: CopilotReply): boolean => Boolean(value.portfolioRead || value.yieldRead || value.marketRead || value.conditionRead || value.guardianRead || value.lendingRead || value.pool);
+/** The Guardian cards the conversation still holds are still on screen: the answer says so, because a surface closes the ones an answer does not carry. */
+const carryingCards = <T extends Result>(turn: T): T => !turn.next.guardianCards?.length || turn.reply.guardianCards || readsMore(turn.reply) ? turn : { ...turn, reply: { ...turn.reply, guardianCards: turn.next.guardianCards } };
+/** The person's own messages as this browser keeps them, latest last: what tells a number they wrote from one the model did. A button that says what they hold is not one. */
+const personWords = (state: CopilotConversation): readonly string[] => state.transcript.flatMap(entry => entry.role === 'user' ? [entry.text] : []);
+/**
+ * Answers one thing an agent asked FloFi to do, against the state the step before it left (`pending.before` for the first).
+ *
+ *  - `REPLY`: FloFi's engine answered. A reply that asks for a read is no answer yet: the surface reads and calls this again with the facts, as for any local answer, and `next` is the state it gave.
+ *    `feedback`: the model may correct its call, exactly as for `finishAgentTurn`; its next result is gone through again from the state this step started with.
+ *  - `SURFACE`: the surface does it itself (the account, a guided flow, a saved automation) and then records it with `noteSurfaceReply(next, first ? text : '', recall)`.
+ *
+ * `first`: the person's message is not in the history yet. It is kept once, however many things it asked for, and each answer leaves one line that says nothing of theirs. `result`: the whole answer of
+ * the model, for the market data its tools read and for what comes after this step.
+ */
+export function answerAgentAsk(pending: PendingTurn, state: CopilotConversation, ask: SurfaceAsk, env: CopilotEnvironment, { first, result }: { readonly first: boolean; readonly result: CopilotAgentResult }): AgentAskAnswer {
+  const agentEnv: CopilotEnvironment = env.agent ? env : { ...env, agent: true }, text = pending.state.segment.at(-1) ?? '', words = personWords(pending.state);
+  // The first step says what the message is about: the Guardian cards on screen stay only for a turn that asks about them. A card an earlier step of this turn put there stays too.
+  const read = first && result?.ok ? withoutAgentShownMarket(state, result) : state, from = first && !asksGuardianCards(result) ? withoutGuardianTurn(read) : read, masks = pending.state.recipientMasks;
+  if (ask.kind === 'ACCOUNT' || ask.kind === 'GUIDED' || ask.kind === 'AUTOMATIONS' && ask.asked.op !== 'PROPOSE') return { kind: 'SURFACE', ask, next: masks ? { ...from, recipientMasks: masks } : from };
+  // FloFi's open question is not said to be waiting right before the same turn answers it.
+  const { question: _question, ...unasked } = from.draft ?? {} as Partial<Draft>, asked = from.draft && result?.ok && result.intent !== null ? { ...from, draft: unasked as Draft } : from; void _question;
+  const spoken = conditionSpokenIn(pending.state, text, agentEnv), chosen = preferredLanguage(pending.state, agentEnv) ?? messageLanguage(text) ?? questionLanguage(text) ?? pending.state.language;
+  // A surface that reads no portfolio still says where it is.
+  const elsewhere = (): TurnStart => answeredTurn(asked, text, chosen, reply('ANSWER', portfolioNotHereText(chosen), { topic: 'MARKET_DATA' }), PORTFOLIO_RECALL.WALLET, undefined);
+  let feedback: Omit<CopilotAgentFeedback, 'final'> | undefined, start: TurnStart, whole: TranscriptEntry | undefined;
+  switch (ask.kind) {
+    // Only of an action does FloFi read the words beside the call ("except stablecoins"): a sentence is the model's reading, which the call states.
+    case 'PORTFOLIO': { const intent: PortfolioIntent = { ...ask.asked, followUp: false }; start = agentEnv.portfolioReads && portfolioTurn(asked, text, agentEnv, chosen, pending.portfolio ?? null, { asked: readersRun(agentEnv) ? fittedTo(text, intent) : intent }) || elsewhere(); break; }
+    case 'EARNING': start = agentEnv.portfolioReads && agentEnv.yieldReads && yieldTurn(asked, text, agentEnv, chosen, { kind: 'HOLDINGS', scope: ask.asked }) || elsewhere(); break;
+    case 'GUARDIANS': start = guardianCallTurn(asked, text, agentEnv, spoken, [ask.asked, ...ask.more ?? []], words); break;
+    case 'AUTOMATIONS': {
+      const call = ask.asked as ProposeCall, ctx = rulesContext(asked, agentEnv, spoken, words, call), said = rulesSaid(proposeRules(call, ctx), asked, agentEnv, spoken, ownRules(pending.before, agentEnv));
+      start = 'read' in said ? { kind: 'LOCAL', reply: said.read, next: state } : answeredTurn(asked, text, spoken, said.reply, said.line, said.market, said.extra);
+      if (!('read' in said)) whole = ruleLine(said);
+      if ('invalid' in said && said.invalid) feedback = { intent: { kind: 'AUTOMATIONS', call }, outcome: 'CLARIFICATION', text: said.invalid.slice(0, COPILOT_AGENT_LIMITS.maxFeedbackLength), options: [] };
+    }
+  }
+  if (start.kind !== 'LOCAL' || readsMore(start.reply)) return { kind: 'REPLY', reply: start.kind === 'LOCAL' ? start.reply : reply('ANSWER', ''), next: state };
+  // The message is in the history once. A plan that was discarded before this step took it back out.
+  const line = whole ?? start.next.transcript.at(-1)!, message = pending.state.transcript.at(-1)!, told = first ? pending.state.transcript : state.transcript.findLast(entry => entry.role === 'user')?.text === message.text ? state.transcript : [...state.transcript, message];
+  const next: CopilotConversation = { ...start.next, draft: start.next.draft ? from.draft : null, ...masks ? { recipientMasks: masks } : {}, transcript: bounded([...told, line]) };
+  const turn = carryingCards(sealed({ reply: withRecall(start.reply, next), next }, agentEnv));
+  return { kind: 'REPLY', reply: turn.reply, next: turn.next, ...feedback ? { feedback } : {} };
+}
+/** The proposals of this wallet and this account. */
+const ownRules = (state: CopilotConversation, env: CopilotEnvironment): readonly ProposedRule[] => { const key = portfolioKeyOf(env); return (state.proposals ?? []).filter(item => item.key === key); };
+/** What typed rules are resolved with: the wallet and the markets as for a written condition, the person's own messages, and the proposals a change is of. */
+function rulesContext(state: CopilotConversation, env: CopilotEnvironment, language: CopilotLanguage, said: readonly string[], call: ProposeCall): RuleContext {
+  const all = ownRules(state, env), open = all.filter(item => !item.created), legacy = shownProposal(state);
+  // One that was created is still what "make it 25" is of: its clock and the position it names were chosen once.
+  const shown = open.length ? open.map(item => item.input) : legacy ? [legacy] : all.slice(-call.rules.length).map(item => item.input);
+  return { ...conditionContext(state, env, language), said, marketFacts: env.marketFacts, shown };
+}
+type RulesSaid = { readonly read: CopilotReply } | { readonly reply: CopilotReply; readonly line: string; readonly extra: Partial<CopilotConversation>; readonly market?: MarketContext; /** For the model, never shown. */ readonly invalid?: string };
+/** Its line in the history. A proposal is kept whole, at the length of a model's own reply: to change one number the model says all of it again. */
+const ruleLine = ({ line, reply: said }: Extract<RulesSaid, { readonly line: string }>): TranscriptEntry => ({ role: 'assistant', text: line, ...said.automations ? { agent: true as const } : {} });
+/** One outcome of typed rules as FloFi's reply, with the state it leaves. `before`: the proposals a change replaces, which are never the ones this same message made. */
+function rulesSaid(outcome: RulesOutcome, state: CopilotConversation, env: CopilotEnvironment, language: CopilotLanguage, before: readonly ProposedRule[]): RulesSaid {
+  const copy = ASKS_COPY[language], key = portfolioKeyOf(env), closed: Partial<CopilotConversation> = { rulesAsk: null };
+  switch (outcome.kind) {
+    case 'READ': return { read: outcome.conditionRead ? reply('ANSWER', '', { code: CONDITION_READ_CODE, conditionRead: outcome.conditionRead }) : reply('ANSWER', '', { code: MARKET_READ_CODE, marketRead: outcome.marketRead! }) };
+    case 'ASK': {
+      const options = outcome.options.map(option => option.label);
+      return { reply: reply('ANSWER', outcome.text, { recall: outcome.recall, topic: 'AUTOMATIONS', ...options.length ? { options, verbatimOptions: true as const } : {} }), line: outcome.recall,
+        extra: outcome.pending ? { rulesAsk: { pending: outcome.pending, options: outcome.options, key } } : closed, ...outcome.tokens?.length ? { market: { list: outcome.tokens, ask: null, focus: [] } } : {} };
+    }
+    case 'FORM': return { reply: reply('ANSWER', outcome.text, { recall: outcome.recall, topic: 'AUTOMATIONS', link: { path: outcome.path, label: conditionCopy('OPEN', language) } }), line: outcome.recall, extra: closed };
+    case 'INVALID': return { reply: reply('CLARIFICATION', copy.unread), line: ASKS_RECALL.UNREAD, extra: closed, invalid: `${outcome.code} at ${outcome.field}: ${outcome.detail}` };
+    case 'PROPOSALS': {
+      const { items, replaces } = outcome, line = items.map(item => item.recall).join(' '), kept = (state.proposals ?? []).filter(item => item.created || !(replaces && before.includes(item)) && !items.some(({ input }) => sameValue(input, item.input)));
+      const [only] = items.length === 1 ? items : [];
+      return { line, reply: reply('AUTOMATION_PROPOSAL', replaces ? copy.updated : only ? copy.one : copy.several, { recall: line.slice(0, PORTFOLIO_RECALL_MAX).replace(/[\uD800-\uDBFF]$/, ''), automations: items, ...replaces ? { automationsReplace: true as const } : {},
+        ...only ? { automation: only.input, notes: only.notes } : {} }),
+        extra: { ...closed, conditionAsk: null, marketMonitor: null, automation: only ? { input: only.input, created: false } : null, proposals: [...kept, ...items.map(({ input }) => ({ input, created: false, key }))].slice(-MAX_PROPOSALS) } };
+    }
+  }
+}
+/** The option of FloFi's open choice about an automation's rules that was pressed, or typed exactly, answered here: the label says what the person holds, so it is no message for a model. */
+function rulesChosen(state: CopilotConversation, text: string, env: CopilotEnvironment, language: CopilotLanguage): TurnStart | null {
+  const { options = [], pending, key } = state.rulesAsk ?? {}, option = pickedOption(options, text), open = option && key === portfolioKeyOf(env) ? rulesPendingOf(pending, env.now ?? Date.now()) : null;
+  if (!option) return null;
+  const from = withoutGuardianTurn(state), said: RulesSaid = open ? rulesSaid(answerRules(open, option.pick, rulesContext(from, env, language, personWords(state), open.call)), from, env, language, ownRules(from, env))
+    : { reply: reply('CLARIFICATION', ASKS_COPY[language].unread), line: ASKS_RECALL.UNREAD, extra: { rulesAsk: null } };
+  if ('read' in said) return { kind: 'LOCAL', reply: said.read, next: state };
+  const done = answeredTurn(from, text, language, said.reply, said.line, said.market, said.extra);
+  return done.kind !== 'LOCAL' ? done : { ...done, next: { ...done.next, transcript: bounded([...withUser(state, text, undefined, RULE_OPTION_CHOSEN).transcript, ruleLine(said)]) } };
+}
+
 /** BUILD-FLOFI-COPILOT-PRESENTATION-001: the history keeps a line naming each visual block, so the reply's own words stay within its bound. */
 const agentEntry = (text: string): TranscriptEntry => ({ role: 'assistant', text: visualPlaceholders(text), agent: true });
+/** What the history says of a journey step the surface starts. The two that only show something say what was answered. */
+const stepLine = (step: CopilotAgentLifecycle): string => step === 'COSTS' ? 'Flofi answered what this would cost, from the simulation on the page.' : step === 'BLOCKER' ? 'Flofi answered what keeps the plan from going on.' : COPILOT_TRANSCRIPT.started + step;
+/** The steps that only say something of the plan as it is now, so a plan the same message opened is the one they are about. */
+const STEP_READS: ReadonlySet<CopilotAgentLifecycle> = new Set(['STATUS', 'COSTS', 'BLOCKER']);
 /**
  * BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: finishes an agent turn against the current state.
  *
@@ -3289,76 +3570,92 @@ const agentEntry = (text: string): TranscriptEntry => ({ role: 'assistant', text
  *    missing, or FloFi cannot do it), `feedback` carries FloFi's own words so the model can say them naturally or correct its arguments;
  *  - a journey step is returned for the surface to start.
  * A changed workflow, proposal or wallet discards the answer, exactly as for the interpreter.
+ *
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: `after` is the state the turn's asks left, when there were any before this step (`agentTurnSteps`): the message and FloFi's lines about them are already in it, and
+ * they are no reason to discard the plan. What one of them changed is: a plan opened, or a wallet chosen, in the same turn is not the one the model read. A result whose only content is one ask of the
+ * engine's is answered here directly.
  */
-export const finishAgentTurn = (pending: PendingTurn, result: CopilotAgentResult, env: CopilotEnvironment): AgentTurnResult => sealed(stillAsking(agentFinished(pending, result, env), pending.asking, pending.before.market), env);
-function agentFinished(pending: PendingTurn, result: CopilotAgentResult, env: CopilotEnvironment): AgentTurnResult {
-  const agentEnv: CopilotEnvironment = env.agent ? env : { ...env, agent: true };
+export const finishAgentTurn = (pending: PendingTurn, result: CopilotAgentResult, env: CopilotEnvironment, after?: CopilotConversation): AgentTurnResult => {
+  const turn = after ? resumed(pending, after) : pending;
+  return sealed(carryingCards(stillAsking(agentFinished(turn, result, env, after ?? null), turn.asking, turn.before.market)), env);
+};
+/** The turn as its asks left it: the same message and the same open request, in the state of now. */
+function resumed(pending: PendingTurn, after: CopilotConversation): PendingTurn {
+  const { segment, ledger, recipientMasks } = pending.state, held = pending.before.batchQuestion;
+  const before: CopilotConversation = held && !after.batchQuestion ? { ...after, batchQuestion: held } : after;
+  return { ...pending, before, state: { ...before, draft: null, segment, ledger: { ...after.ledger ?? ledger ?? EMPTY_LEDGER, turns: Math.max(after.ledger?.turns ?? 0, ledger?.turns ?? 0) }, ...recipientMasks ? { recipientMasks } : {} } };
+}
+function agentFinished(pending: PendingTurn, result: CopilotAgentResult, env: CopilotEnvironment, after: CopilotConversation | null): AgentTurnResult {
+  const agentEnv: CopilotEnvironment = { ...env, agent: true, beside: (env.beside ?? '') + askedBeside(result) };
   if (!result.ok) return finishTurn(pending, result, agentEnv);
+  const { steps, lost } = turnSteps(result), [only] = steps;
+  if (!after && steps.length === 1 && only?.kind === 'ASK') {
+    const answered = answerAgentAsk(pending, pending.before, only.ask, agentEnv, { first: true, result });
+    if (answered.kind === 'REPLY') { const { kind: _kind, ...turn } = answered; void _kind; return turn; }
+  }
+  const words = result.intent === null && !result.lifecycle, latest = pending.state.segment.at(-1) ?? '';
+  // A change of the plan or a journey step is about something else than the Guardian cards on screen. The model's words are not, and neither is a turn that asked about them.
+  const on = (state: CopilotConversation) => { const read = withoutAgentShownMarket(state, result); return words || asksGuardianCards(result) ? read : withoutGuardianTurn(read); };
   // P02/P03: what this turn's market tools returned is memory BEFORE a capability call is resolved, so "research it, then buy it" in one turn
   // resolves against the token just read (the engine still accepts only that token's exact asset).
-  const turn: PendingTurn = { ...pending, state: withoutAgentShownMarket(pending.state, result), before: withoutAgentShownMarket(pending.before, result) };
-  // P09: the model named, in closed fields, what the person asks of their Guardians: FloFi reads them and answers, and the model receives nothing.
-  if (result.guardians) {
-    const asked = turn.state.segment.at(-1) ?? '', spoken = conditionSpokenIn(turn.state, asked, env), shown = asked ? guardianTurn(turn.before, asked, agentEnv, spoken, guardianAskedOf(result.guardians)) : null;
-    if (shown?.kind === 'LOCAL') return { reply: shown.reply, next: shown.next };
-    // A surface that reads no Guardians says where they are, instead of an empty answer.
-    const { text, link } = guardiansElsewhere(spoken);
-    return terminal(turn.state, reply('ANSWER', text, { topic: 'AUTOMATIONS', link }), GUARDIAN_RECALL.ELSEWHERE);
+  const turn: PendingTurn = { ...pending, state: on(pending.state), before: on(pending.before) };
+  // BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A04, B04): a refusal in place of FloFi's report. Only of an action: the model has a call for the report and for what the person's own assets could earn, and is told
+  // no balance, so its words hold none to keep from anyone. What a typed sentence was about is the model's to say.
+  if (words && !after && readersRun(agentEnv)) {
+    const instead = portfolioInstead(turn, agentEnv, portfolioGuard(latest, result.text, turn.portfolio?.thread ?? null));
+    if (instead) return instead;
+    const earning = asksYield(latest) && namesOwnFunds(latest) && balanceRefusal(result.text) && agentEnv.portfolioReads && agentEnv.yieldReads
+      ? yieldTurn(turn.before, latest, agentEnv, preferredLanguage(turn.state, env) ?? messageLanguage(latest) ?? questionLanguage(latest) ?? turn.state.language, { kind: 'HOLDINGS', scope: {} }) : null;
+    if (earning?.kind === 'LOCAL') return { reply: earning.reply, next: earning.next };
   }
-  // The model asked FloFi to show the person's portfolio, or said it cannot be shown: FloFi reads it and answers itself. A changed workflow says nothing about their money.
-  const latest = turn.state.segment.at(-1) ?? '', instead = portfolioInstead(turn, agentEnv, result.portfolio ? fittedTo(latest, portfolioIntentOf(result.portfolio))
-    : result.intent === null && !result.lifecycle ? portfolioGuard(latest, result.text, turn.portfolio?.thread ?? null) : null);
-  if (instead) return instead;
-  // B04: the same for what their own assets could earn, which the model asks FloFi to show and never sees.
-  const earning = result.earning ? yieldScopeOf(result.earning) : result.intent === null && !result.lifecycle && asksYield(latest) && namesOwnFunds(latest) && balanceRefusal(result.text) ? {} : null;
-  if (earning) {
-    const shown = agentEnv.portfolioReads && agentEnv.yieldReads && latest ? yieldTurn(turn.before, latest, agentEnv, preferredLanguage(turn.state, env) ?? messageLanguage(latest) ?? questionLanguage(latest) ?? turn.state.language, { kind: 'HOLDINGS', scope: earning }) : null;
-    if (shown?.kind === 'LOCAL') return { reply: shown.reply, next: shown.next };
-  }
-  if (result.portfolio || result.earning) {
-    // A surface that reads no portfolio still says where it is, instead of an empty answer.
-    const said = portfolioNotHereText(preferredLanguage(turn.state, env) ?? messageLanguage(turn.state.segment.at(-1) ?? '') ?? turn.state.language);
-    return terminal(turn.state, reply('ANSWER', said, { topic: 'MARKET_DATA' }), PORTFOLIO_RECALL.WALLET);
-  }
+  const language = preferredLanguage(turn.state, env) ?? turn.state.language, m = copilotCopy(language);
+  // The rest of the message, said once and shortly: with what was done, or alone when that is all there is to say.
+  const withRest = <T extends Result>(done: T): T => !lost || done.reply.kind === 'FAILED' || readsMore(done.reply) ? done
+    : { ...done, reply: done.reply.text.trim() ? { ...done.reply, notes: [...done.reply.notes, ASKS_COPY[language].rest] } : { ...done.reply, text: ASKS_COPY[language].rest } };
+  // After an ask the message stays in the history, so what became of the rest of it does too.
+  const untold = (discarded: Result): Result => !after ? discarded : { ...discarded, next: { ...discarded.next, transcript: bounded([...discarded.next.transcript, { role: 'assistant', text: COPILOT_TRANSCRIPT.declined + discarded.reply.text }]) } };
   if (result.intent !== null) {
     const typed = agentTypedOf(result.typed), finished = finishTurn(turn, { ok: true, intent: result.intent as CopilotIntentV2, typed, ...result.contextKey ? { contextKey: result.contextKey } : {} }, agentEnv);
     const resolved = finished.reply.kind === 'PROPOSAL' && typed.placement ? { ...finished, reply: { ...finished.reply, placement: typed.placement } } : finished;
     // A turn discarded for a changed workflow, proposal or wallet is over: nothing to correct, and its history holds no reply of this turn.
     const stale = contextChange(turn.snapshot, snapshotOf(agentEnv)) !== null || (Boolean(turn.contextKey) && result.contextKey !== undefined && result.contextKey !== turn.contextKey);
-    const written = resolved.next.transcript.at(-1)?.role === 'assistant' && resolved.next.transcript.at(-2)?.role === 'user';
-    const feedback = stale || !written ? null : agentFeedbackFor(resolved.reply, result.intent, typed, agentEnv, resolved.next);
-    return feedback ? { ...resolved, feedback } : resolved;
+    if (stale) return untold(resolved);
+    const [previous, last] = resolved.next.transcript.slice(-2), written = last?.role === 'assistant' && (after ? previous?.text === after.transcript.at(-1)?.text : previous?.role === 'user');
+    const feedback = written ? agentFeedbackFor(resolved.reply, result.intent, typed, agentEnv, resolved.next) : null;
+    return { ...withRest(resolved), ...feedback ? { feedback } : {} };
   }
-  const language = preferredLanguage(turn.state, env) ?? turn.state.language, m = copilotCopy(language);
-  const change = contextChange(turn.snapshot, snapshotOf(env));
-  if (change) return { reply: reply('FAILED', change === 'WORKFLOW' ? m.workflowChanged : change === 'PROPOSAL' ? m.proposalChanged : m.walletChanged), next: closeSegment(turn.before) };
-  if (turn.contextKey && result.contextKey !== undefined && result.contextKey !== turn.contextKey) return { reply: reply('FAILED', m.workflowChanged), next: closeSegment(turn.before) };
+  // Words, and a step that only says something of the plan as it is, hold for the plan an ask of the same message opened.
+  const holds = after !== null && (words || STEP_READS.has(result.lifecycle!)), change = holds ? null : contextChange(turn.snapshot, snapshotOf(env));
+  if (change || !holds && turn.contextKey && result.contextKey !== undefined && result.contextKey !== turn.contextKey)
+    return untold({ reply: reply('FAILED', change === 'PROPOSAL' ? m.proposalChanged : change === 'WALLET' ? m.walletChanged : m.workflowChanged), next: closeSegment(turn.before) });
   // BUILD-FLOFI-AI-ORCHESTRATION-001: a reply in words plans nothing, so it is shown as it was written: "Should I buy 2 NFTs?" is a question, and its answer
   // is not a purchase to check. What the person decides next is checked when it is a call.
   // B03: the markets a yield tool returned, drawn by FloFi from the tool's own result and shown under the model's words; it never typed their rates.
   const card = result.yields && yieldContextOf(result.yields.context) ? result.yields : null, text = result.text.trim();
-  if (!text && !card && !result.lifecycle) return finishTurn(turn, { ok: false, code: 'COPILOT_RESPONSE_INVALID' }, agentEnv);
+  if (!text && !card && !result.lifecycle && !lost) return finishTurn(turn, { ok: false, code: 'COPILOT_RESPONSE_INVALID' }, agentEnv);
   const spoken = withContactNames(text, turn.state.recipientMasks), words_ = result.truncated && text ? `${spoken}\n\n${m.agentTruncated}` : spoken, said = card ? [words_, card.text].filter(Boolean).join('\n\n') : words_;
   // FloFi's open question (a draft) survives a side conversation: the model answered something else, the request is still there to complete, and
   // FloFi says so, as after any aside, so a later "yes" or amount answers a question the user has just been shown again.
   // With no open question the exchange is over as a request: the next message's deterministic checks (whose address, which position, "to my
   // wallet", test-network wording) read that message only, never the words of an earlier chat. What carries over is the model's own reading of the
   // conversation, and an address the user wrote (`Grounding.addressText`).
+  // After other steps of the turn, the request is as they left it, and so is what FloFi just asked about it.
   // What a model reads of it later: its own words and the ids of the markets, never the card, whose names a provider wrote.
-  const noted = card ? yieldNote(card.context) : null, draft = turn.before.draft, state = turn.state, entry = noted ? { ...agentEntry(text), text: [agentEntry(text).text, noted].filter(Boolean).join('\n') } : agentEntry(text || `${COPILOT_TRANSCRIPT.started}${result.lifecycle}`);
+  const noted = card ? yieldNote(card.context) : null, draft = turn.before.draft, state = turn.state, left: CopilotConversation = !after ? { ...state, segment: state.segment.slice(0, -1) } : { ...turn.before, ledger: state.ledger!, ...state.recipientMasks ? { recipientMasks: state.recipientMasks } : {} };
+  const entry: TranscriptEntry = noted ? { ...agentEntry(text), text: [agentEntry(text).text, noted].filter(Boolean).join('\n') } : text ? agentEntry(text)
+    : !result.lifecycle ? { role: 'assistant', text: ASKS_RECALL.REST } : agentEntry(stepLine(result.lifecycle));
   const held = turn.before.batchQuestion, contacts = env.recipients ?? [];
   const answer = state.segment.at(-1) ?? '';
   // A second question can follow a network or per-person answer. Keep only the bounded payment request, never a new topic.
   const continued = held && !contextChange(held.snapshot, turn.snapshot) && held.words.length < COPILOT_V2_LIMITS.maxSegmentUserTurns
     && (exactBatchNetwork(answer) || eachPayment(answer, contacts) || /^(?:os dois|as duas|ambos|ambas|both)[.!]?$/i.test(answer.trim()));
-  const words = newestNamedBatch(state, contacts) ? state.segment : continued ? [...held.words, answer] : null;
-  const batchQuestion = !draft && !result.lifecycle && contacts.length && words ? { words, snapshot: turn.snapshot } : null;
-  const known = state;
-  const next: CopilotConversation = draft ? { ...known, draft, segment: state.segment.slice(0, -1), transcript: bounded([...state.transcript, entry]) }
-    : { ...closeSegment(known), ...batchQuestion ? { batchQuestion } : {}, transcript: bounded([...state.transcript, entry]) };
-  const kept: Partial<CopilotReply> = { agent: true, ...card && noted ? { recall: `${agentEntry(text).text.slice(0, Math.max(0, PORTFOLIO_RECALL_MAX - noted.length - 1)).replace(/[\uD800-\uDBFF]$/, '')}\n${noted}`.trim(), yields: card.context } : {} };
-  const answered = draft && !result.lifecycle ? withDraftReminder(reply('ANSWER', said, kept), turn.before, language) : reply('ANSWER', said, kept);
-  return tallied({ reply: answered, next, ...result.lifecycle ? { lifecycle: result.lifecycle } : {} } as AgentTurnResult, agentEnv) as AgentTurnResult;
+  const payment = newestNamedBatch(state, contacts) ? state.segment : continued ? [...held.words, answer] : null;
+  const batchQuestion = !draft && !result.lifecycle && contacts.length && payment ? { words: payment, snapshot: turn.snapshot } : null;
+  const next: CopilotConversation = draft ? { ...left, draft, transcript: bounded([...state.transcript, entry]) }
+    : { ...closeSegment(left), ...batchQuestion ? { batchQuestion } : {}, transcript: bounded([...state.transcript, entry]) };
+  const kept: Partial<CopilotReply> = { ...text || card || result.lifecycle ? { agent: true as const } : { recall: ASKS_RECALL.REST }, ...card && noted ? { recall: `${agentEntry(text).text.slice(0, Math.max(0, PORTFOLIO_RECALL_MAX - noted.length - 1)).replace(/[\uD800-\uDBFF]$/, '')}\n${noted}`.trim(), yields: card.context } : {} };
+  const answered = draft && !result.lifecycle && !after ? withDraftReminder(reply('ANSWER', said, kept), turn.before, language) : reply('ANSWER', said, kept);
+  return tallied(withRest({ reply: answered, next, ...result.lifecycle ? { lifecycle: result.lifecycle } : {} } as AgentTurnResult), agentEnv) as AgentTurnResult;
 }
 /**
  * BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001 (P02): the market data the model showed with FloFi's market tools becomes the conversation's market memory,
@@ -3408,7 +3705,8 @@ function agentFeedbackFor(value: CopilotReply, intent: unknown, typed: AgentType
 /** A contact's number in a model's reply, as the person knows it. The history keeps the number. */
 const withContactNames = (text: string, masks: readonly SavedRecipient[] | undefined): string => {
   if (!masks?.length || !text.includes('[#')) return text;
-  const names = new Map([...contactRefs(masks)].map(([id, ref]) => [ref, masks.find(recipient => recipient.id === id)!.label]));
+  // One that was renamed since is called what it is called now.
+  const names = new Map([...contactRefs(masks)].map(([id, ref]) => [ref, masks.findLast(recipient => recipient.id === id)!.label]));
   return text.replace(/\[#\d{1,3}\]/g, ref => names.get(ref) ?? ref);
 };
 /**
@@ -3420,8 +3718,8 @@ export function phraseAgentOutcome(outcome: AgentTurnResult, phrased: CopilotAge
   void _feedback;
   const text = phrased.ok && phrased.intent === null && !phrased.lifecycle ? phrased.text.trim() : '';
   if (!text) return kept;
-  const transcript = kept.next.transcript, last = transcript.at(-1);
-  return { reply: { ...kept.reply, text: withContactNames(text, kept.next.recipientMasks), notes: [], agent: true },
+  const transcript = kept.next.transcript, last = transcript.at(-1), rest = kept.reply.notes.filter(note => note === ASKS_COPY.EN.rest || note === ASKS_COPY.PT.rest);
+  return { reply: { ...kept.reply, text: withContactNames(text, kept.next.recipientMasks), notes: rest, agent: true },
     next: { ...kept.next, transcript: bounded([...last?.role === 'assistant' ? transcript.slice(0, -1) : transcript, agentEntry(text)]) } };
 }
 
@@ -4028,7 +4326,9 @@ function typedRecipients(actions: readonly CopilotAction[], state: CopilotConver
   // "Send it to 0x…" with a contact, the own wallet or nobody typed: an address of this message that the request uses nowhere is asked about, never left out in silence.
   const latest = state.segment.at(-1) ?? '', paying = filled.findIndex((action, index) => action.type === 'TRANSFER' || action.type === 'BRIDGE'
     ? action.recipient === null ? action.type === 'BRIDGE' || stepTyped(extras, index).recipientRef === 'SELF' : !groundedAddress(latest, action.recipient) : false);
-  if (paying >= 0 && addressLeftOut(filled, state, env)) { const action = filled[paying]!; return whichWallet(paying, action.type === 'BRIDGE' ? action.destinationNetwork : action.type === 'TRANSFER' ? action.network : null); }
+  // One that another call of the message is about ("save 0x… as Maria") was not left out, where this pays a contact the proposal names. A bridge to nobody or to the own wallet still asks: it would not say so.
+  const { beside: _beside, ...alone } = env, contact = paying >= 0 && addresses.length > 0 && (filled[paying] as { readonly recipient?: string | null }).recipient; void _beside;
+  if (paying >= 0 && addressLeftOut(filled, state, contact ? env : alone)) { const action = filled[paying]!; return whichWallet(paying, action.type === 'BRIDGE' ? action.destinationNetwork : action.type === 'TRANSFER' ? action.network : null); }
   return { actions: filled, addresses, notes: [...new Set(notes)], id: null };
 }
 /** Whether the newest message writes a wallet address that no step of the request pays, that is no token of it and no wallet of the person's own. */
@@ -4038,7 +4338,8 @@ function addressLeftOut(actions: readonly CopilotAction[], state: CopilotConvers
     ...assetValuesOf(action).flatMap(([field, value]) => { const network = field === 'outputAsset' && action.type === 'BRIDGE' ? action.destinationNetwork : inputNetworkOf(action);
       const found = typeof value === 'string' && network && network !== 'OTHER' ? lookupAsset(networkOfCopilot(network).key, value) : null;
       return typeof value === 'string' ? [value.split('@')[0], found?.kind === 'FOUND' ? found.identity.address : null] : []; })])].flatMap(value => value ? [same(value)] : []));
-  return [...addressesWritten(latest, true), ...addressesWritten(latest, false)].some(address => !used.has(same(address)) && !latest.includes(`${address}@`));
+  const roles = new Map(financialIdentifiers(latest).map(({ role, value }) => [same(value), role]));
+  return [...addressesWritten(latest, true), ...addressesWritten(latest, false)].some(address => !used.has(same(address)) && !latest.includes(`${address}@`) && !ofAnother(address, roles.get(same(address)), env));
 }
 
 // ── BUILD-FLOFI-INTELLIGENCE-001: capability discovery and goal-to-workflow planning ─────────────────────────────────────────────
@@ -5446,7 +5747,8 @@ function author(intent: CopilotIntentV2, actions: readonly CopilotAction[], comp
   const used = usedEntries(segmentText(state), lexicon, outcome.sentence);
   // BUILD-CHAT-LEARNING-002: how each field was read — the request's own words up to FloFi's first question, then the user's answers.
   const asked = state.askedAt ?? state.segment.length, request = state.segment.slice(0, asked).join('\n'), answers = state.segment.slice(asked).join('\n');
-  const readings = env.learning ? proposalReadings(stepFields(changedSteps(env, command)[0]), request, answers, lexicon, carried) : [];
+  // With the agent every field is the model's reading of the conversation, so none of them says what a word of the person means.
+  const readings = env.learning && !env.agent ? proposalReadings(stepFields(changedSteps(env, command)[0]), request, answers, lexicon, carried) : [];
   const proposed = propose(state, env, command, outcome.sentence, describe(outcome.sentence), [...notes, ...saved.notes, ...outcome.notes, ...used.map(entry => usedNote(entry, language))], label,
     readings.length ? { readings, request } : null);
   if (proposed.reply.kind !== 'PROPOSAL') return proposed;

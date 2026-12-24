@@ -3,14 +3,17 @@
 /**
  * BUILD-FLOFI-AI-ORCHESTRATION-001: the person's account as the chat uses it. It reads what one ask needs, has `domain/account-actions.ts` decide, does at once what needs no button
  * (`copilot-account-actions.ts`) and hands back what to say. Everything read here is the person's own and stays in this page: a model gets nothing of it, and the conversation keeps `recall` for one.
+ *
+ * Every read and write names the account this page was loaded for (`scope`), and the server refuses it when the browser is signed in to another one meanwhile (`accounts/account-scope.ts`).
  */
 import { useMemo, useRef, useState } from 'react';
 import { readTheme, selectTheme } from '../accounts/account-theme';
 import { useFloFiPrivy } from '../accounts/privy-context';
 import { accountState, bitcoinWalletList, removeAccountWallet, renameAccountWallet, type AccountState } from '../app/account-action';
 import { AUTOMATIONS_OFF, automationSnapshot } from '../app/automation-reads';
-import { pageRead } from '../app/page-reads';
-import { accountAbout, ownWallets, planOwnerKey, resolveAccountAsk, type AccountAsk, type AccountCard, type AccountCardRecord, type AccountFacts, type AccountResolution, type OwnWallet, type PlanOwner } from '../domain/account-actions';
+import { openWorkflow } from '../app/workflow-action';
+import { accountAbout, ownWallets, planOwnerKey, resolveAccountAsk, type AccountAsk, type AccountCard, type AccountCardRecord, type AccountFacts, type AccountResolution, type AccountWrite, type OwnWallet, type PlanOwner } from '../domain/account-actions';
+import { ACCOUNT_RECALL, accountProblem } from '../domain/account-action-text';
 import { bitcoinToRead } from '../domain/portfolio-request';
 import { ecosystemOfAddress } from '../domain/saved-recipients';
 import { canonicalWalletAddress, walletInventory, type ActiveWallet, type WalletInventoryEntry } from '../domain/wallet-inventory';
@@ -19,7 +22,7 @@ import type { Language } from '../i18n/language';
 import { isFloFiWalletChoice } from '../wallet/flofi-wallet-sync';
 import { beginWalletSelection } from '../wallet/wallet-hint';
 import { useBuild009Wallet } from './build009-wallet-store';
-import { runAccountWrite, sessionAccount, type AccountOutcome, type AccountPorts, type AccountShell, type PlanShell } from './copilot-account-actions';
+import { canvasUnverified, runAccountWrite, SESSION_OVER, type AccountOutcome, type AccountPorts, type AccountShell, type AccountUnread, type PlanShell } from './copilot-account-actions';
 import { loadCredentials, removeSavedCredential, renameSavedCredential, saveWalletReference, useCredentials } from './credentials-store';
 import { BROWSER_WALLET, invalidateAccountWallets } from './destination-wallets';
 import { useJupiter } from './jupiter-store';
@@ -45,6 +48,7 @@ export type CopilotAccount = {
 /** What each kind of ask reads, and nothing it does not need. */
 export type AccountReaders = { recipients(): Promise<SavedRecipientsState>; wallets(bitcoin: boolean): Promise<AccountFacts['wallets']>; plans(): Promise<PlanShell>; bound(owner: PlanOwner): Promise<AccountFacts['plans']['bound']>; several(): boolean;
   readonly language: Language; theme(): 'light' | 'dark' };
+const NO_CONTACTS: SavedRecipientsState = { status: 'IDLE', recipients: [], code: null };
 const NO_CANVAS: AccountFacts['plans']['canvas'] = { id: '', name: null, steps: 0, settingUp: false, incomplete: false, saved: false, owner: null };
 const CHANGES_A_PLAN: ReadonlySet<string> = new Set(['SAVE', 'RENAME', 'DELETE', 'OPEN', 'PREPARE', 'NEW']);
 export async function accountFacts(ask: AccountAsk, { words, masks, tokens }: Pick<AccountAskContext, 'words' | 'masks' | 'tokens'>, readers: AccountReaders, last?: AccountFacts['last']): Promise<AccountFacts> {
@@ -104,7 +108,7 @@ export function useCopilotAccount({ scope: verified, conversation = '', shell }:
   const scope = known.current, privy = useFloFiPrivy(), evm = useBuild009Wallet(), solana = useJupiter(), credentials = useCredentials(), recipients = useSavedRecipients(), { language, setLanguage } = useLocale(), { state: { workflow } } = useWorkflow();
   /** The account as this page last read it for the chat, and the Bitcoin address with it. Never written anywhere, and dropped with the account it belongs to. */
   const [held, setHeld] = useState<{ readonly scope: string | null; readonly account: AccountState | null; readonly bitcoin: string | null }>({ scope, account: null, bitcoin: null });
-  const heldNow = useRef(held), here = `${scope ?? ''}|${conversation}`, last = useRef<{ readonly of: string; readonly value: Last; /** The message each area was last asked about in. */ readonly said: { readonly [A in Area]?: string | undefined } }>({ of: here, value: {}, said: {} });
+  const contacts = useRef<SavedRecipientsState | null>(null), heldNow = useRef(held), here = `${scope ?? ''}|${conversation}`, last = useRef<{ readonly of: string; readonly value: Last; /** The message each area was last asked about in. */ readonly said: { readonly [A in Area]?: string | undefined } }>({ of: here, value: {}, said: {} });
   const hold = (next: typeof held) => { heldNow.current = next; setHeld(next); };
   const latest = useRef({ evm, solana, shell, scope, here, language, privy, workflow });
   latest.current = { evm, solana, shell, scope, here, language, privy, workflow };
@@ -117,16 +121,18 @@ export function useCopilotAccount({ scope: verified, conversation = '', shell }:
   const accountHeld = () => heldNow.current.scope === latest.current.scope ? heldNow.current.account : null;
   const shown = () => { const owner = latest.current.shell.plans.owner; return owner ? owner.namespace === 'solana' ? 'solana' as const : 'evm' as const : null; };
   /** The Bitcoin address this account proved (UniSat's, else its own), read only when it is asked about. */
-  async function readBitcoin(): Promise<string | null> {
-    const active = latest.current.privy, session = active?.ready && active.authenticated ? await active.getAccessToken().catch(() => null) : null, list = await bitcoinWalletList(session);
+  async function readBitcoin(mine: string): Promise<string | null> {
+    const active = latest.current.privy, session = active?.ready && active.authenticated ? await active.getAccessToken().catch(() => null) : null, list = await bitcoinWalletList(session, mine);
     return list.ok ? bitcoinToRead(list.value).address : null;
   }
-  async function readAccount(withBitcoin: boolean): Promise<AccountState | null> {
-    const mine = latest.current.scope, prior = heldNow.current.scope === mine ? heldNow.current.bitcoin : null;
-    const [account, proved] = await Promise.all([pageRead('account', accountState).catch(() => null),
-      withBitcoin && mine ? Promise.race([readBitcoin().catch(() => null), new Promise<null>(resolve => setTimeout(() => resolve(null), BITCOIN_WAIT_MS))]) : prior]);
-    if (latest.current.scope === mine) hold({ scope: mine, account: account && !account.accountUnavailable ? account : null, bitcoin: proved });
-    return account && !account.accountUnavailable ? account : null;
+  /** `mine`: the account it is read for. Another one's is never answered, and what the page held of its own goes once the session is not its own any more. */
+  async function readAccount(withBitcoin: boolean, mine: string): Promise<AccountState | AccountUnread> {
+    const prior = heldNow.current.scope === mine ? heldNow.current.bitcoin : null;
+    const [account, proved] = await Promise.all([accountState(mine).catch(() => null),
+      withBitcoin ? Promise.race([readBitcoin(mine).catch(() => null), new Promise<null>(resolve => setTimeout(() => resolve(null), BITCOIN_WAIT_MS))]) : prior]);
+    const read = !account || account.accountUnavailable ? 'ACCOUNT_UNCHECKED' : account.accountChanged ? 'ACCOUNT_SESSION_CHANGED' : !account.account ? 'ACCOUNT_SESSION_REQUIRED' : account, own = typeof read !== 'string';
+    if (latest.current.scope === mine) hold({ scope: mine, account: own ? read : null, bitcoin: own || read === 'ACCOUNT_UNCHECKED' ? proved : null });
+    return read;
   }
   const remembered = (): Last => last.current.of === latest.current.here ? last.current.value : {};
   /** "It" is what the message before this one was about. After one about something else, it may be of that. */
@@ -137,59 +143,79 @@ export function useCopilotAccount({ scope: verified, conversation = '', shell }:
   };
   // Built once: each of them reads the page as it is when it is called.
   const actions = useMemo(() => {
-    const ports: AccountPorts = {
-      session: async () => {
-        const now = await sessionAccount(latest.current.scope);
-        // Another account's names and wallets are never left on this page.
-        if (now === 'CHANGED' || now === 'SIGNED_OUT') { invalidateSavedRecipients(); invalidateAccountWallets(); hold({ scope: latest.current.scope, account: null, bitcoin: null }); }
-        return now;
-      },
-      recipients: { read: () => loadSavedRecipients(), save: saveRecipientReference, rename: renameRecipientReference, remove: removeRecipientReference, change: changeRecipientAddress },
+    /** Nothing of this page's account is left on it once the browser is signed in to another one, or to none. */
+    const dropped = (code: string): void => { if (SESSION_OVER.has(code)) { invalidateSavedRecipients(); invalidateAccountWallets(); hold({ scope: latest.current.scope, account: null, bitcoin: null }); } };
+    const told = async <T extends { readonly ok: true } | { readonly ok: false; readonly code: string }>(work: Promise<T>): Promise<T> => { const result = await work; if (!result.ok) dropped(result.code); return result; };
+    /** `mine`: the account on screen when it was asked for. A change is made in that one or in none, whatever this page shows by the time it is made. */
+    const portsFor = (mine: string | null): AccountPorts => ({
+      recipients: { read: () => loadSavedRecipients({ scope: mine }), save: input => told(saveRecipientReference(input, mine)), rename: (id, label) => told(renameRecipientReference(id, label, mine)), remove: id => told(removeRecipientReference(id, mine)),
+        change: input => told(changeRecipientAddress(input, mine)) },
       wallets: {
         find: (key, ecosystem, address) => { const entries = listed(accountHeld()), same = entries.filter(entry => entry.ecosystem === ecosystem && canonicalWalletAddress(ecosystem, entry.address) === canonicalWalletAddress(ecosystem, address)); return entries.find(entry => entry.key === key) ?? (same.length === 1 ? same[0]! : null); },
-        read: async () => { if (!latest.current.scope) return listed(null); const account = await readAccount(false); return account && listed(account); },
-        rename: renameAccountWallet, remove: removeAccountWallet, changed: () => { invalidateAccountWallets(); void readAccount(false); },
+        read: async kept => { if (!mine) return kept ? 'ACCOUNT_SESSION_REQUIRED' : listed(null); const account = await readAccount(false, mine); if (typeof account !== 'string') return listed(account); dropped(account); return account; },
+        rename: (id, label) => told(renameAccountWallet(id, label, mine)), remove: id => told(removeAccountWallet(id, mine)), changed: () => { invalidateAccountWallets(); if (mine) void readAccount(false, mine); },
         keepHere: wallet => { saveWalletReference(wallet); }, renameHere: (id, label) => { renameSavedCredential(id, label); }, removeHere: id => { removeSavedCredential(id); },
         select: ecosystem => beginWalletSelection(ecosystem)(), connect: ecosystems => latest.current.shell.connect(ecosystems),
         activate: entry => { const now = latest.current; return activateWallet(entry, { evm: now.evm, solana: now.solana, solanaChain: connectionSolanaChain(now.workflow.nodes.map(node => node.chainId), now.solana.walletChain) }); },
         disconnect: ecosystem => { if (ecosystem === 'evm') latest.current.evm.reset(); else void latest.current.solana.disconnect(); },
       },
       plans: () => latest.current.shell.plans, language: value => setLanguage(value), theme: selectTheme,
-    };
-    const readers = (): AccountReaders => ({ recipients: () => loadSavedRecipients({ ifStale: true }), bound: owner => boundPlans(owner), language: latest.current.language, theme: readTheme,
+      // The read a plan is kept after (`keep`, `state/saved-workflows.ts`): only the server knows which wallets this browser may act for.
+      verified: async (owner, id) => { const held = await openWorkflow(owner, id); return held.ok || held.code === 'WORKFLOW_NOT_FOUND' ? true : held.code === 'WALLET_SESSION_REQUIRED' ? false : null; },
+    });
+    /** `over`: told when an answer says that the browser is signed in to another account. */
+    const readersFor = (mine: string | null, over: () => void): AccountReaders => ({ recipients: async () => { const read = await loadSavedRecipients({ ifStale: true, scope: mine }); if (read.code === 'ACCOUNT_SESSION_CHANGED') over(); return read; }, bound: owner => boundPlans(owner), language: latest.current.language, theme: readTheme,
       several: () => Boolean(latest.current.evm.account && latest.current.solana.session),
       wallets: async withBitcoin => {
         await until(() => !latest.current.evm.restoring && !latest.current.solana.restoring);
-        const account = latest.current.scope ? await readAccount(withBitcoin) : null, known = account ?? accountHeld();
-        return { list: ownWallets(listed(known), shown(), withBitcoin ? heldNow.current.bitcoin : null), managed: Boolean(known?.availability.accounts && known.availability.managedWallets), unread: latest.current.scope !== null && !account };
+        const read = mine ? await readAccount(withBitcoin, mine) : null, account = typeof read === 'string' ? null : read, known = account ?? accountHeld();
+        if (read === 'ACCOUNT_SESSION_CHANGED') over();
+        return { list: ownWallets(listed(known), shown(), withBitcoin ? heldNow.current.bitcoin : null), managed: Boolean(known?.availability.accounts && known.availability.managedWallets), unread: mine !== null && !account };
       },
       plans: async () => { await until(() => !latest.current.shell.plans.loading); return latest.current.shell.plans; } });
-    const press = async (record: AccountCardRecord, said: Language): Promise<AccountOutcome> => {
-      if (record.card.kind !== 'CONFIRM') return { status: 'CANCELLED', text: '', recall: '', card: null };
-      const of = latest.current.here, outcome = await runAccountWrite(record.proposalId, record.card.write, ports, said);
+    const act = async (id: string, write: AccountWrite, said: Language, mine: string | null, of: string): Promise<AccountOutcome> => {
+      const outcome = await runAccountWrite(id, write, portsFor(mine), said);
       remember(outcome.last, of);
       return outcome;
     };
     return {
-      press,
+      press: async ({ proposalId, card }: AccountCardRecord, said: Language): Promise<AccountOutcome> => card.kind !== 'CONFIRM' ? { status: 'CANCELLED', text: '', recall: '', card: null } : act(proposalId, card.write, said, latest.current.scope, latest.current.here),
       answer: async (ask: AccountAsk, context: AccountAskContext, picked?: string): Promise<AccountAnswer> => {
-        const of = latest.current.here, area = areaOf(ask.area);
+        const { here: of, scope: mine } = latest.current, area = areaOf(ask.area);
         // The choice was made: what it listed is no longer what a number counts in.
         if (picked && area && remembered().listed?.[area]?.whole === false) remember({ listed: { ...remembered().listed, [area]: undefined } });
-        const facts = await accountFacts(ask, context, readers(), lastNow(context.words)), decided = resolveAccountAsk(ask, facts, context.language, picked);
+        let over = false;
+        const facts = await accountFacts(ask, context, readersFor(mine, () => { over = true; }), lastNow(context.words));
+        // Nothing of the account that is signed in now is shown as this page's.
+        if (over) { dropped('ACCOUNT_SESSION_CHANGED'); return { text: accountProblem('ACCOUNT_SESSION_CHANGED', context.language)!, recall: ACCOUNT_RECALL.REFUSED, card: null }; }
+        const decided = resolveAccountAsk(ask, facts, context.language, picked);
         if (area) remember(shownIn(area, decided, facts, remembered().listed), of, { [area]: context.words.at(-1) });
-        if (decided.kind !== 'DO') return { text: decided.text, recall: decided.recall, card: decided.card };
-        const outcome = await press({ proposalId: context.id, key: '', card: { kind: 'CONFIRM', write: decided.write } }, context.language);
+        if (decided.kind !== 'DO') {
+          // A button that saves the plan on the Canvas first would never work while its wallet is not verified here: that is said, and the button says what is lost.
+          const { card } = decided, { id, owner } = facts.plans.canvas, write = card?.kind === 'CONFIRM' && 'leaves' in card.write && card.write.leaves.as === 'KEPT' ? card.write : null;
+          return write && owner && await portsFor(mine).verified(owner, id).catch(() => null) === false
+            ? { text: canvasUnverified(owner.address, context.language), recall: decided.recall, card: { kind: 'CONFIRM', write: { ...write, leaves: { as: 'LOST' } } } } : { text: decided.text, recall: decided.recall, card };
+        }
+        const outcome = await act(context.id, decided.write, context.language, mine, of);
         // Nobody knows whether it was done: the same change waits on a card, under the same id, and pressing it reads what is there before it writes.
         return { text: outcome.text, recall: outcome.recall, card: outcome.status === 'UNKNOWN' ? { kind: 'CONFIRM', write: decided.write } : outcome.card, ...outcome.left ? { left: true as const } : {} };
       },
-      read: (area: 'RECIPIENTS' | 'WALLETS' | 'PLANS' | 'ACTIVITY') => { if (area === 'RECIPIENTS' && savedRecipientsSnapshot().status === 'IDLE') void loadSavedRecipients({ ifStale: true }); if (area === 'WALLETS' && latest.current.scope && !accountHeld()) void readAccount(true); },
+      read: (area: 'RECIPIENTS' | 'WALLETS' | 'PLANS' | 'ACTIVITY') => {
+        const { scope: mine } = latest.current, now = savedRecipientsSnapshot();
+        if (area === 'RECIPIENTS' && (now.status === 'IDLE' || now.scope !== mine)) void loadSavedRecipients({ ifStale: true, scope: mine });
+        if (area === 'WALLETS' && mine && !accountHeld()) void readAccount(true, mine);
+      },
       navigate: (path: string) => latest.current.shell.navigate(path),
     };
   }, []);
   // The device's references are read by `listed` itself; subscribing draws the list again when they change.
   void credentials;
   const mine = held.scope === scope ? held : null;
+  // The contacts of this page are in the same store as those of the pages, which read whichever account is signed in. A card draws only a list that was proven to be this account's: the one there, or the
+  // last that was while another read is in its place. Once the list is gone, so is that one.
+  const proven = recipients.scope === scope;
+  if (proven) contacts.current = recipients; else if (!recipients.recipients.length) contacts.current = null;
+  const own = proven || !recipients.recipients.length ? recipients : contacts.current?.scope === scope ? contacts.current : NO_CONTACTS;
   // The wallets are put together only when a card draws them: the shell renders far more often than that.
-  return { ...actions, view: { recipients, get wallets() { return ownWallets(listed(mine?.account ?? null), shown(), mine?.bitcoin ?? null); }, plans: shell.plans, several: Boolean(evm.account && solana.session), notifications: shell.notifications } };
+  return { ...actions, view: { recipients: own, get wallets() { return ownWallets(listed(mine?.account ?? null), shown(), mine?.bitcoin ?? null); }, plans: shell.plans, several: Boolean(evm.account && solana.session), notifications: shell.notifications } };
 }

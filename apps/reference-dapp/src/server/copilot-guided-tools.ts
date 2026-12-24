@@ -51,7 +51,7 @@ const tool = (web: boolean): Readonly<Record<string, unknown>> => Object.freeze(
 const TOOLS: Readonly<Record<GuidedToolSurface, Readonly<Record<string, unknown>>>> = Object.freeze({ WEB: tool(true), TELEGRAM: tool(false) });
 /** What the agent is told of it, one paragraph of `# Knowledge and facts`, in place of the line that said these flows could only be described. */
 export const guidedInstruction = (surface: GuidedToolSurface): string => (surface === 'WEB' ? '- JUPITER PERPS and NATIVE BITCOIN: ' : '- NATIVE BITCOIN: ')
-  + `when ${GUIDED_TOOL_NAME} is among your tools and the user asks to ${surface === 'WEB' ? 'open, close, change or see a leveraged position on SOL, BTC or ETH, or to ' : ''}buy, send or convert native bitcoin, call it at once with what they settled and write nothing else. FloFi asks for the rest. `
+  + `when ${GUIDED_TOOL_NAME} is among your tools and the user asks to ${surface === 'WEB' ? 'open, close, change or see a leveraged position on SOL, BTC or ETH, or to ' : ''}buy, send or convert native bitcoin, call it at once with what they settled: FloFi asks for the rest. `
   + 'Never pick a direction, a leverage, an amount or an address for them. When they only want to understand or compare, answer in words. '
   + (surface === 'WEB' ? 'FloFi has market opens and full closes only: no limit order, stop loss, take profit, partial close, or change of an open position, and no other perpetuals protocol; say so when they ask for one.'
     : 'Jupiter Perps is in the FloFi web app only: say so when they ask for it here.');

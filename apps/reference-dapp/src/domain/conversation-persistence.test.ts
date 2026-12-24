@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** HOTFIX-P1-FLIGHT-ACCESS-AND-CHAT-RECOVERY-001: what this tab keeps of the FloFi chat, for whom and for how long. A memory Storage only. */
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { ChatMessage } from './chat-message';
+import { readAutomationCall } from './automation-rules';
+import { automationZoneNote, openAccountRecords, openAutomationCalls, openAutomationCards, type ChatMessage } from './chat-message';
 import { CONVERSATION_LIMITS, CONVERSATION_STORAGE_PREFIX, conversationStorageKey, forgetConversations, historical, mayHoldSecret, pruneConversations, readConversation, storedMessage, writeConversation } from './conversation-persistence';
 import { conversationScopeOf } from '../server/conversation-scope';
 import { keptMessage } from './conversation-history';
 import { PORTFOLIO_RECALL } from './portfolio-chat';
+const readCall = (value: unknown) => { const read = readAutomationCall(value); if (!read.ok) throw new Error(read.detail); return read.call; };
 const KEY = new Uint8Array(32).fill(7);
 
 let map: Map<string, string>;
@@ -253,4 +255,36 @@ describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: the notes kept with a private answe
   it('the account\'s conversation history keeps both, checked the same way', () => {
     expect(keptMessage(storedMessage(report)!)).toMatchObject({ recall: report.recall, portfolio: subject });
   });
+});
+
+describe('BUILD-FLOFI-AI-ORCHESTRATION-001: the cards of an agent conversation', () => {
+  const id = (letter: string) => letter.repeat(26), KEPT = 'k.1', owner = `eip155:0x${'1'.repeat(40)}`;
+  const alert = { version: 1, kind: 'PRICE_TRIGGER', name: 'Alert: ETH', timezone: 'UTC', expression: { version: 1, checkEveryMinutes: 15, root: { op: 'IS', id: 'c1', metric: 'PRICE', comparison: 'LT', value: '3000', subject: { asset: 'ETH' } } }, action: null, limits: { maxAmountPerExecution: null, maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null }, expiresAt: null };
+  const ai = (at: number, more: Record<string, unknown>) => storedMessage({ id: at, role: 'ai', text: 'Here.', ...more })!, you = (at: number) => storedMessage({ id: at, role: 'you', text: 'ok' })!;
+  const card = (letter: string, more: Record<string, unknown> = {}) => ({ proposalId: id(letter), key: KEPT, input: alert, ...more }), receipt = (letter: string) => card(letter, { ruleId: `aut_${id('e')}`, owner });
+  it('several proposals are open together after later messages, until each is closed or created', () => {
+    const shown = ai(1, { automationCards: [card('a'), card('b')] }); expect(openAutomationCards([shown, you(2)]).map(item => item.proposalId)).toEqual([id('a'), id('b')]);
+    expect(openAutomationCards([shown, storedMessage({ id: 2, role: 'system', text: 'x', closed: [id('a')] })!]).map(item => item.proposalId)).toEqual([id('b')]);
+    expect(openAutomationCards([shown, ai(2, { automationCards: [receipt('a')] })])).toMatchObject([{ proposalId: id('a'), ruleId: `aut_${id('e')}` }, { proposalId: id('b') }]);
+  });
+  it('one that was created and whose receipt no longer reads as one never comes back to be pressed again', () => {
+    for (const broken of [card('a', { ruleId: 'rule-1' }), card('a', { ruleId: `aut_${id('e')}`, owner: 'nobody' }), card('a', { ruleId: 7 })]) expect(openAutomationCards([ai(1, { automationCards: [card('a')] }), ai(2, { automationCards: [broken] })])).toEqual([]);
+  });
+  it('a card that does not read as itself is not shown, and its message stays', () => {
+    for (const bad of [card('a', { proposalId: 'x' }), card('a', { key: 'has space' }), card('a', { input: { ...alert, kind: 'TRANSFER' } }), 7, null]) { const read = ai(1, { automationCards: [bad] }); expect(read.text).toBe('Here.'); expect(openAutomationCards([read])).toEqual([]); }
+    expect(openAutomationCalls([ai(1, { automationCalls: [{ proposalId: id('a'), key: KEPT, call: { op: 'SEND' } }] })])).toEqual([]); expect(openAccountRecords([ai(1, { accountCards: [{ proposalId: id('a'), key: KEPT, card: { kind: 'CONFIRM', write: { op: 'RECIPIENT_REMOVE' } } }] })])).toEqual([]);
+    expect(storedMessage({ ...you(1), automationCards: [card('a')] })).not.toHaveProperty('automationCards');
+  });
+  it('a card that acts on what is there now is open only while the person has said nothing since', () => {
+    const calls = ai(1, { automationCalls: [{ proposalId: id('a'), key: KEPT, call: readCall({ op: 'PAUSE', target: { all: true } }) }], accountCards: [{ proposalId: id('b'), key: KEPT, card: { kind: 'LIST', area: 'PLANS' } }] });
+    expect([openAutomationCalls([calls]).length, openAccountRecords([calls]).length]).toEqual([1, 1]); expect([openAutomationCalls([calls, you(2)]).length, openAccountRecords([calls, you(2)]).length]).toEqual([0, 0]);
+  });
+  it('the clock of one proposal is its own', () => {
+    const shown = [ai(1, { automationCards: [card('a'), card('b')] }), storedMessage({ id: 2, role: 'system', text: automationZoneNote('Europe/Lisbon', id('b')) })!]; expect(openAutomationCards(shown).map(item => (item.input as { timezone?: string }).timezone)).toEqual(['UTC', 'Europe/Lisbon']);
+  });
+  it('the contacts a message named come back with it, and nothing that is no contact does', () => {
+    const id = `rcp_${'a'.repeat(26)}`, of = (named: unknown) => storedMessage({ id: 1, role: 'you', text: 'pay Ana', named })!.named; expect(of([{ id, label: 'Ana' }])).toEqual([{ id, label: 'Ana' }]);
+    expect(of([{ id, label: 'Ana', address: '0x3333333333333333333333333333333333333333' }])).toEqual([{ id, label: 'Ana' }]); for (const bad of [undefined, 'Ana', [{ id: 'ana', label: 'Ana' }], [{ id, label: '' }], [{ id, label: 'x'.repeat(41) }], [{ id, label: 'A\u202ena' }], [null]]) expect(of(bad)).toBeUndefined();
+  });
+  it('a conversation of an earlier build opens as it did', () => { const old = [storedMessage({ id: 1, role: 'you', text: 'hi' })!, storedMessage({ id: 2, role: 'ai', text: 'Hello.' })!]; expect([openAutomationCards(old), openAutomationCalls(old), openAccountRecords(old)]).toEqual([[], [], []]); expect(Object.keys(old[1]!).sort()).toEqual(['id', 'role', 'text']); });
 });

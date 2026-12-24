@@ -50,6 +50,8 @@ const render = () => harness.render(() => useCopilotInterpreter({ direct: true, 
 const flush = async () => { for (let i = 0; i < 8; i++) await new Promise(resolve => setTimeout(resolve, 0)); };
 async function opened() { harness.unmount(); harness.slots = []; render(); await flush(); return render(); }
 const say = async (copilot: ReturnType<typeof useCopilotInterpreter>, text: string) => { const reply = await copilot.respond(text); if (!reply) throw new Error(`no answer: ${text}`); return reply; };
+/** The same words as an action: a button of FloFi's, or exactly an option it offers. With the agent on, that is what FloFi's own readers still answer; a sentence the person typed is the model's. */
+const press = async (copilot: ReturnType<typeof useCopilotInterpreter>, text: string) => { const reply = await copilot.respond(text, undefined, undefined, { structured: true }); if (!reply) throw new Error(`no answer: ${text}`); return reply; };
 const served = () => ({ ok: true, snapshot: fixtureSnapshot(), omittedWallets: 0, bitcoin: 'NONE' });
 const sent = () => JSON.stringify([...f.agent.mock.calls.map(call => call[0]), ...f.interpret.mock.calls.map(call => call[0])]);
 /** The chat's message for a reply, as the page appends it, then as this browser or the account's history gives it back. */
@@ -67,12 +69,12 @@ afterEach(() => { harness.unmount(); vi.unstubAllGlobals(); });
 
 describe('a yield question in the web chat', () => {
   it.each(['live', 'replay', 'unavailable', 'off'])('assistant %s: FloFi\'s own answer, from one public read, with no model asked and no wallet read', async mode => {
-    f.mode = mode; const copilot = await opened(); expect(copilot.asksPortfolio('where can I earn on USDC?')).toBe(true); const reply = await say(copilot, 'where can I earn on USDC?');
+    f.mode = mode; const copilot = await opened(); expect(copilot.asksPortfolio('where can I earn on USDC?', true)).toBe(true); const reply = await press(copilot, 'where can I earn on USDC?');
     expect(reply).toMatchObject({ kind: 'ANSWER', markdown: true }); expect(reply.text).toContain('4.12% APY'); expect(reply.recall).toMatch(/^Flofi listed yield markets/); expect(bodies).toHaveLength(1); expect(f.load).not.toHaveBeenCalled(); expect(f.agent).not.toHaveBeenCalled(); expect(f.interpret).not.toHaveBeenCalled();
   });
   it('makes no yield read for any other message', async () => { const copilot = await opened(); for (const text of ['hi', 'What is slippage?', 'what is APY?']) await copilot.respond(text); expect(fetcher).not.toHaveBeenCalled(); });
   it('compares the person\'s own assets from both reads made together, and the public one says nothing about them', async () => {
-    const wallets = deferred<unknown>(); f.load.mockReturnValueOnce(wallets.promise); const copilot = await opened(), asked = say(copilot, 'como faço meu dinheiro render?'); await flush();
+    const wallets = deferred<unknown>(); f.load.mockReturnValueOnce(wallets.promise); const copilot = await opened(), asked = press(copilot, 'como faço meu dinheiro render?'); await flush();
     expect(f.load, 'the portfolio is being read').toHaveBeenCalledTimes(1); expect(bodies, 'and the markets at the same time').toEqual(['{"kind":"HOLDINGS"}']); wallets.resolve(served());
     const reply = await asked; expect(reply.text.replace(/\u00a0/g, ' ')).toContain('US$ 150,00 parados'); expect(reply.recall).toBe(YIELD_RECALL.HOLDINGS); expect(f.agent).not.toHaveBeenCalled();
     await copilot.respond('and what is slippage?'); expect(f.agent).toHaveBeenCalledTimes(1); expect(sent()).toContain(YIELD_RECALL.HOLDINGS); expect(sent()).not.toMatch(PRIVATE); expect(sent()).not.toMatch(/aave-v3:|solana-lending:/);
@@ -80,21 +82,26 @@ describe('a yield question in the web chat', () => {
   it('the model asks FloFi to compare them: the answer is FloFi\'s, in place of its words, and it is sent no figure', async () => {
     f.agent.mockResolvedValue({ ok: true, text: '', intent: null, lifecycle: null, earning: {}, tools: ['show_portfolio_yield'] }); const reply = await say(await opened(), 'Mes jetons peuvent-ils rapporter ?'); expect(reply.text).toContain('$150.00 idle'); expect(reply.recall).toBe(YIELD_RECALL.HOLDINGS); expect(f.load).toHaveBeenCalledTimes(1); expect(sent()).not.toMatch(PRIVATE);
   });
+  it('typed with the agent on, both questions are the model\'s: its own tool answers the public one, and what their assets could earn is asked of FloFi beside another answer', async () => {
+    const copilot = await opened(); expect((await say(copilot, 'where can I earn on USDC?')).text).toBe('Hello.'); expect(fetcher).not.toHaveBeenCalled();
+    f.agent.mockResolvedValue({ ok: true, text: '', intent: null, lifecycle: null, asks: [{ kind: 'EARNING', asked: {} }], tools: ['show_portfolio_yield'] });
+    const reply = await say(copilot, 'como faço meu dinheiro render?'); expect(reply.text.replace(/\u00a0/g, ' ')).toContain('US$ 150,00 parados'); expect(reply.recall).toBe(YIELD_RECALL.HOLDINGS); expect(f.load).toHaveBeenCalledTimes(1); expect(sent()).not.toMatch(PRIVATE);
+  });
   it('a server that refuses or fails is said in words, with no figure', async () => {
-    for (const answer of [async () => Response.json({ ok: false, code: 'YIELD_REQUEST_LIMITED' }, { status: 429 }), async () => { throw new TypeError('offline'); }, async () => Response.json({ ok: true, value: { markets: 'x' } })]) { fetcher.mockImplementation(answer as never); const reply = await say(await opened(), 'where can I earn on USDC?'); expect(reply.text).not.toMatch(/\d%|YIELD_|offline/); expect(reply.text).toMatch(/Ask again/); }
+    for (const answer of [async () => Response.json({ ok: false, code: 'YIELD_REQUEST_LIMITED' }, { status: 429 }), async () => { throw new TypeError('offline'); }, async () => Response.json({ ok: true, value: { markets: 'x' } })]) { fetcher.mockImplementation(answer as never); const reply = await press(await opened(), 'where can I earn on USDC?'); expect(reply.text).not.toMatch(/\d%|YIELD_|offline/); expect(reply.text).toMatch(/Ask again/); }
   });
   it('a read made for one account is never shown to the next', async () => {
-    account = { scope: 'account-one' }; const first = deferred<unknown>(); f.load.mockReturnValueOnce(first.promise); const copilot = await opened(), asked = say(copilot, 'where can my tokens earn?'); await flush(); account = { scope: 'account-two' }; render(); first.resolve(served());
+    account = { scope: 'account-one' }; const first = deferred<unknown>(); f.load.mockReturnValueOnce(first.promise); const copilot = await opened(), asked = press(copilot, 'where can my tokens earn?'); await flush(); account = { scope: 'account-two' }; render(); first.resolve(served());
     const reply = await asked; expect(reply.text).not.toMatch(PRIVATE); expect(f.load).toHaveBeenCalledTimes(1);
   });
 });
 describe('a conversation read back', () => {
   it('keeps what the numbers meant, reads the rates again, and shows the old card with its own time', async () => {
-    const reply = await say(await opened(), 'where can I earn on USDC on Base?'), stored = [message(1, 'you', { text: 'where can I earn on USDC on Base?' }), message(2, 'ai', reply as never)];
-    expect(stored[1]!.text).toContain('Dec 20, 2026, 12:00 PM UTC'); expect(JSON.stringify(stored[1]!.yields)).not.toMatch(/4\.12|apy"/i); options = { aave: { 'base:USDC': 2.5 } }; const later = await opened(); later.clear(); later.recall(stored); const again = await say(later, 'tell me about the 1st'); expect(again.text).toContain('2.5'); expect(again.text).not.toContain('4.12');
+    const reply = await press(await opened(), 'where can I earn on USDC on Base?'), stored = [message(1, 'you', { text: 'where can I earn on USDC on Base?' }), message(2, 'ai', reply as never)];
+    expect(stored[1]!.text).toContain('Dec 20, 2026, 12:00 PM UTC'); expect(JSON.stringify(stored[1]!.yields)).not.toMatch(/4\.12|apy"/i); options = { aave: { 'base:USDC': 2.5 } }; const later = await opened(); later.clear(); later.recall(stored); const again = await press(later, 'tell me about the 1st'); expect(again.text).toContain('2.5'); expect(again.text).not.toContain('4.12');
   });
   it('a later list of another kind is what its numbers mean', async () => {
-    const reply = await say(await opened(), 'where can I earn on USDC on Base?'), report = await say(await opened(), 'How much do I have?'); const stored = [message(1, 'you', { text: 'a' }), message(2, 'ai', reply as never), message(3, 'you', { text: 'b' }), storedMessage(JSON.parse(JSON.stringify({ id: 4, role: 'ai', text: report.text, rich: true, recall: report.recall, portfolio: report.portfolio })))!];
-    const later = await opened(); later.clear(); later.recall(stored); bodies = []; await later.respond('tell me about the 1st'); expect(bodies.some(body => body.includes('aave-v3'))).toBe(false);
+    const reply = await press(await opened(), 'where can I earn on USDC on Base?'), report = await press(await opened(), 'How much do I have?'); const stored = [message(1, 'you', { text: 'a' }), message(2, 'ai', reply as never), message(3, 'you', { text: 'b' }), storedMessage(JSON.parse(JSON.stringify({ id: 4, role: 'ai', text: report.text, rich: true, recall: report.recall, portfolio: report.portfolio })))!];
+    const later = await opened(); later.clear(); later.recall(stored); bodies = []; await press(later, 'tell me about the 1st'); expect(bodies.some(body => body.includes('aave-v3'))).toBe(false);
   });
 });

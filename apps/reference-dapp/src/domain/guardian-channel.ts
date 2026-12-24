@@ -9,7 +9,7 @@
  *   to go on    "the second one", "its history": the conversation keeps rule ids and kinds, never a name or a figure, and each id is looked up again among what the grant reads now
  *
  * `held`: the answer says something of what the person holds, so it leaves only while the grant stands (`delivery.ts`). A model takes part only by naming, in closed fields, what is asked
- * (`guardianCallHere`): it is told nothing of the answer. English keys; Portuguese in
+ * (`guardianCallsHere`): it is told nothing of the answer. English keys; Portuguese in
  * `i18n/pt-guardian-channel.ts`. Pure but for the reads it is given.
  */
 import { formatWhen } from '../automations/explain.ts';
@@ -19,8 +19,8 @@ import type { GuardiansView, RuleHistoryView } from '../automations/views.ts';
 import type { Language } from '../i18n/language.ts';
 import { translate } from '../i18n/translate.ts';
 import { guardianDrafts, guardianEdited, guardianSettled, saysNoChange, type GuardianQuestion, type GuardianSaid } from './guardian-authoring.ts';
-import { guardianSentence, setApart, type GuardianAsked } from './guardian-chat.ts';
-import { guardianIntent, type GuardianCalledIntent, type GuardianIntent } from './guardian-intent.ts';
+import { setApart } from './guardian-chat.ts';
+import type { GuardianCalledIntent, GuardianIntent } from './guardian-intent.ts';
 import { changedLine, guardianChanges, guardianLinkPath, guardianLinkScope, guardianMarkets, guardianPagePath, GUARDIANS_PAGE, readGuardianLink, recipeWords, withLinkEdit, type GuardianLinkEdit } from './guardian-link.ts';
 import { guardianQuestion, STEP_LABELS } from './guardian-question.ts';
 import { guardianEditedBy, guardianEditedPartly, guardianHeard, guardianLacks, guardianRecipe, guardianSaidOf, guardianUnsaid, typeOfStep, type GuardianAsk, type GuardianCall, type GuardianSet } from './guardian-spec.ts';
@@ -50,16 +50,6 @@ export function guardianThreadOf(value: unknown): GuardianThread | null {
     && (focus === undefined || rule(focus) && ids.includes(focus)) ? { key, ids, ...focus === undefined ? {} : { focus }, types: types as GuardianType[] } : null;
 }
 /**
- * What a model asked FloFi to answer (`show_guardians`), as the request it stands for. A new Guardian, an edit and a step to prepare are written in FloFi's own words, with only the numbers the person
- * wrote, and read by the same reader as every message; anything else is its closed fields.
- */
-export function guardianAskedHere(asked: GuardianAsked, raw: string, thread: GuardianThread | null, language: Language): { readonly raw: string; readonly intent: GuardianIntent } {
-  const { op, types, networks, protocols, assets, all, state, days, place } = asked, given: GuardianIntent = { op, ...types ? { types } : {}, ...networks ? { networks } : {}, ...protocols ? { protocols } : {}, ...assets ? { assets } : {}, ...all ? { all } : {}, ...state ? { state } : {}, ...days ? { days } : {}, ...place ? { ordinals: [place] } : {}, followUp: false };
-  if (op !== 'CREATE' && op !== 'EDIT' && op !== 'PREPARE') return { raw, intent: given };
-  const sentence = guardianSentence(asked, raw, language), intent = guardianIntent(sentence, { language: 'EN', last: thread });
-  return { raw: sentence, intent: intent && intent.op === op ? { ...intent, ...place ? { ordinals: [place] } : {} } : given };
-}
-/**
  * A Guardian call (`guardian-spec.ts`) as the request `guardianAnswer` answers here: its fields are used as they are, and no word is read again. `words`: what the person wrote in this chat, only to tell
  * their own numbers from the model's. No card is on screen here, so the card and "it" are what was shown last.
  */
@@ -73,6 +63,19 @@ export function guardianCallHere(call: GuardianCall, words: readonly string[], t
   // A step for a position belongs to the Guardians of its kind, when there is one.
   const kind = call.op !== 'PREPARE' || where.types ? null : call.continueRebalance ? 'LIQUIDITY' : call.type ?? (!which && call.prepare ? typeOfStep(call.prepare.step) : null);
   return { op: call.op, ...kind ? { types: [kind] } : {}, ...where, ...call.op === 'HISTORY' && call.days ? { days: call.days } : {}, ...places ? { ordinals: places } : {}, ...which?.ref === 'ALL' || which?.all ? { all: true as const } : {}, followUp: thread !== null && (which?.ref === 'SHOWN' || which?.ref === 'CARD'), called };
+}
+/**
+ * All the Guardian calls of one message, as the requests they are here. The same one sent twice is one, and so are the changes to the same Guardians that name different settings ("make it 1.8 and only once a
+ * day"): one link carries them, and confirming it does not leave the rest behind.
+ */
+export function guardianCallsHere(calls: readonly GuardianCall[], words: readonly string[], thread: GuardianThread | null, language: Language): readonly GuardianIntent[] {
+  const kept: GuardianCall[] = [], same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  for (const call of calls) {
+    if (kept.some(other => same(other, call))) continue;
+    const at = call.op !== 'EDIT' || !call.set ? -1 : kept.findIndex(other => other.op === 'EDIT' && other.set && same(other.which, call.which) && same(other.where, call.where) && !Object.keys(other.set).some(key => key in call.set!)), before = kept[at];
+    if (before?.op === 'EDIT' && call.op === 'EDIT') kept[at] = { ...before, set: { ...before.set, ...call.set } as GuardianSet }; else kept.push(call);
+  }
+  return kept.map(call => guardianCallHere(call, words, thread, language));
 }
 /** What a link has no place for. */
 function without(asks: readonly Pick<GuardianAsk, 'name' | 'telegram' | 'wallets'>[]): Pick<GuardianCalledIntent, 'open'> {
@@ -255,4 +258,20 @@ export async function guardianAnswer(raw: string, intent: GuardianIntent, reads:
     case 'PAUSE': case 'RESUME': case 'DELETE': case 'EDIT':
       return answer(about.entries, second ? one(lines(translate(language, 'Change these in FloFi, on the Agents page. Nothing was changed here.'), ...cut(about.entries, LISTED, language, entry => heading(entry, language)))) : [change(only!, intent, language)]);
   }
+}
+/**
+ * Several requests of one message as one answer: from one read of the Guardians, each by the places the person saw when they wrote, and what links to the same page said together. What goes on from it is
+ * the last list or Guardian it showed.
+ */
+export async function guardianAnswers(raw: string, intents: readonly GuardianIntent[], reads: GuardianChannelReads | null, thread: GuardianThread | null, language: Language, now: number): Promise<GuardianAnswer> {
+  let view: ReturnType<GuardianChannelReads['view']> | null = null;
+  const once = reads && { view: () => view ??= reads.view(), histories: reads.histories }, answers: GuardianAnswer[] = [], messages: GuardianMessage[] = [];
+  for (const intent of intents) answers.push(await guardianAnswer(raw, intent, once, thread, language, now));
+  for (const message of answers.flatMap(answer => answer.messages)) {
+    const last = messages.at(-1);
+    if (messages.some(({ text, link: to }) => text === message.text && to?.path === message.link?.path)) continue;
+    if (last && last.link?.path === GUARDIANS_PAGE && message.link?.path === GUARDIANS_PAGE) messages[messages.length - 1] = { ...last, text: `${last.text}\n\n${message.text}` }; else messages.push(message);
+  }
+  const outcome = (['GUARDIANS_READ', 'GUARDIANS_NOT_READ', 'GUARDIAN_LINK', 'GUARDIANS_NOT_HERE'] as const).find(kind => answers.some(answer => answer.outcome === kind)) ?? 'GUARDIAN_LINK';
+  return { outcome, messages, held: answers.some(answer => answer.held), thread: answers.findLast(answer => answer.thread !== null)?.thread ?? null };
 }

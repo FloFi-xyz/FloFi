@@ -193,6 +193,6 @@ describe.each(['OPENAI', 'ANTHROPIC'] as const)('through %s', provider => {
 
 describe('what the model is told', () => {
   it('to leave every figure to FloFi, never to choose, and that a market FloFi cannot act on may still be researched', () => {
-    for (const surface of ['WEB', 'TELEGRAM'] as const) { const told = copilotAgentInstructions(surface); for (const part of ['never write a rate, a difference or a yearly amount', 'Never call a market the best or the safest', 'A market can be researched even when FloFi cannot act on it', 'offer a deposit only in one marked EXECUTABLE', 'call show_portfolio_yield and write nothing else', 'you can still research their rates with the yield tools']) expect(told, surface).toContain(part); expect(told).not.toMatch(/llama/i); }
+    for (const surface of ['WEB', 'TELEGRAM'] as const) { const told = copilotAgentInstructions(surface); for (const part of ['never write a rate, a difference or a yearly amount', 'Never call a market the best or the safest', 'A market can be researched even when FloFi cannot act on it', 'offer a deposit only in one marked EXECUTABLE', 'call show_portfolio_yield and write nothing about it', 'you can still research their rates with the yield tools']) expect(told, surface).toContain(part); expect(told).not.toMatch(/llama/i); }
   });
 });

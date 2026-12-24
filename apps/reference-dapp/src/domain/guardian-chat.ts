@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
  * BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): what FloFi answers to a message about the person's Guardians. One reading (`guardian-intent.ts`), one answer, whatever model this deployment has or whether
- * it has one: a model can only name what to show in closed fields (`GuardianAsked`), and then the same functions answer.
+ * it has one: a model names what to show or to offer in closed calls (`GuardianCall`), and then the same functions answer.
  *
  *   seen       the list, what needs its owner, one Guardian and its history are written here from the server's own records
  *   changed    a creation, an edit, a pause and a deletion are a card with a button (`guardian-card.ts`). No word confirms one, "yes" and "create it" included: the answer points to the button
@@ -21,7 +21,7 @@ import { foldText } from './condition-words.ts';
 import { guardianDrafts, guardianEdited, guardianSettled, saysNoChange, type GuardianQuestion, type GuardianSaid } from './guardian-authoring.ts';
 import { draftWallets, GUARDIAN_CARDS_MAX, guardianFields, guardianWalletOf, isGuardianRef, samePlace, watchesPositions, type GuardianCard, type GuardianChangeKind, type GuardianDraftCard, type GuardianEditCard, type GuardianPickCard, type GuardianPlace,
   type GuardianThen } from './guardian-card.ts';
-import { GUARDIAN_OPS, guardianIntent, type GuardianIntent, type GuardianOp } from './guardian-intent.ts';
+import { guardianIntent, type GuardianIntent, type GuardianOp } from './guardian-intent.ts';
 import { recipeWords } from './guardian-link.ts';
 import { guardianLimitText } from './guardian-prepare-text.ts';
 import { guardianAnswered, guardianQuestion, METRIC_PHRASES, STEP_LABELS } from './guardian-question.ts';
@@ -32,7 +32,7 @@ import { guardianWords, hasWord } from './guardian-words.ts';
 import { markdownText, shownInert } from './market-intelligence-chat.ts';
 import { PEGGED_ASSETS } from './pegged-assets.ts';
 import { portfolioUnreadText } from './portfolio-chat.ts';
-import { PORTFOLIO_NETWORKS, PORTFOLIO_PROTOCOLS, type PortfolioNetwork, type PortfolioProtocol } from './portfolio-intent.ts';
+import type { PortfolioNetwork, PortfolioProtocol } from './portfolio-intent.ts';
 import type { PortfolioSnapshot, SnapshotRow } from './portfolio-snapshot.ts';
 
 // ── What the conversation keeps ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -700,22 +700,11 @@ function prepareCalled(call: Extract<GuardianCall, { readonly op: 'PREPARE' }>, 
   });
 }
 
-// ── What a model may ask FloFi to show ───────────────────────────────────────────────────────────────────────────────────────────────────
-/** The closed fields of `show_guardians`. `place`: in the list shown last, from 1. A number is only ever used when the person wrote it. */
+// ── What a model asked before its calls were typed ───────────────────────────────────────────────────────────────────────────────────────
+// BUILD-FLOFI-AI-ORCHESTRATION-001: read only by the chat channels (`guardianAskedHere`), until they take the typed call (`guardianCallHere`). The web answers `GuardianCall`s (`guardianCalls`, above).
+/** Its closed fields. `place`: in the list shown last, from 1. A number is only ever used when the person wrote it. */
 export type GuardianAsked = { readonly op: GuardianOp; readonly types?: readonly GuardianType[]; readonly networks?: readonly PortfolioNetwork[]; readonly protocols?: readonly PortfolioProtocol[]; readonly assets?: readonly string[]; readonly all?: true; readonly state?: 'ACTIVE' | 'PAUSED';
   readonly days?: number; readonly place?: number; readonly metric?: GuardianMetric; readonly side?: 'BELOW' | 'ABOVE'; readonly value?: string; readonly minutes?: number; readonly prepare?: GuardianRecipe['kind'] };
-/** The figures a model can name: the ones a request has words for. */
-export const ASKED_METRICS: readonly GuardianMetric[] = (Object.keys(METRIC_PHRASES) as GuardianMetric[]).filter(metric => metric !== 'SUPPLY_APY' && metric !== 'AVAILABLE_BALANCE' && metric !== 'MARKET_TVL_USD' && metric !== 'BEST_APY');
-export const ASKED_RECIPES: readonly GuardianRecipe['kind'][] = ['REPAY', 'ADD_COLLATERAL', 'REBALANCE', 'EXIT', 'COLLECT', 'MIGRATE', 'WITHDRAW', 'CONVERT', 'SUPPLY'];
-/** Each field checked by itself. Anything that is not one is left out, and an operation that is not one is the list. */
-export function guardianAskedOf(value: unknown): GuardianAsked {
-  const raw = (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Readonly<Record<string, unknown>>, among = <T extends string>(list: readonly T[], item: unknown): T | undefined => list.find(known => known === item);
-  const many = <T extends string>(list: readonly T[], items: unknown): readonly T[] => Array.isArray(items) ? list.filter(known => items.includes(known)) : [], whole = (item: unknown, max: number): number | undefined => typeof item === 'number' && Number.isInteger(item) && item >= 1 && item <= max ? item : undefined;
-  const types = many(GUARDIAN_TYPES, raw.types), networks = many(PORTFOLIO_NETWORKS, raw.networks), protocols = many(PORTFOLIO_PROTOCOLS, raw.protocols), assets = Array.isArray(raw.assets) ? [...new Set(raw.assets.filter((item): item is string => typeof item === 'string' && /^[A-Za-z][A-Za-z0-9.]{1,11}$/.test(item)).map(item => item.toUpperCase()))].slice(0, 4) : [];
-  const metric = among(ASKED_METRICS, raw.metric), side = among(['BELOW', 'ABOVE'] as const, raw.side), state = among(['ACTIVE', 'PAUSED'] as const, raw.state), prepare = among(ASKED_RECIPES, raw.prepare), days = whole(raw.days, 365), place = whole(raw.place, LISTED_MAX), minutes = whole(raw.minutes, 10_080);
-  return { op: among(GUARDIAN_OPS, raw.op) ?? 'LIST', ...types.length ? { types } : {}, ...networks.length ? { networks } : {}, ...protocols.length ? { protocols } : {}, ...assets.length ? { assets } : {}, ...raw.all === true ? { all: true as const } : {}, ...state ? { state } : {}, ...days ? { days } : {},
-    ...place ? { place } : {}, ...metric ? { metric } : {}, ...side ? { side } : {}, ...typeof raw.value === 'string' && /^[0-9]{1,15}(?:\.[0-9]{1,8})?$/.test(raw.value) ? { value: raw.value } : {}, ...minutes ? { minutes } : {}, ...prepare ? { prepare } : {} };
-}
 /** The words of FloFi's own requests, always in English and read by the same reader: they are never shown. */
 const NOUNS: Readonly<Record<GuardianType, readonly [one: string, all: string, kind: string]>> = { LENDING: ['loan', 'loans', 'loan'], LIQUIDITY: ['pool', 'pools', 'pool'], STABLECOIN: ['stablecoins', 'stablecoins', 'stablecoin'], YIELD: ['deposit', 'deposits', 'yield'],
   IDLE: ['idle balance', 'idle balance', 'idle balance'], REWARDS: ['rewards', 'rewards', 'rewards'] };
@@ -737,15 +726,4 @@ export function guardianSentence(asked: GuardianAsked, text: string, language: L
   if (phrase && number) return join('Notify me when the', phrase, 'of', mine, where, 'is', side === 'ABOVE' || !side && !['HEALTH_FACTOR', 'LIQUIDATION_DISTANCE', 'RANGE_DISTANCE', 'MARKET_LIQUIDITY_USD'].includes(metric!) ? 'above' : 'below', number, held, then);
   if (type === 'LIQUIDITY') return join('Notify me when', mine, where, all ? 'go out of range' : 'goes out of range', held, then);
   return type ? join('Create a Guardian for', mine, where) : 'Create a Guardian';
-}
-/** What a model asked FloFi to show or to offer, answered as if the person had said it in FloFi's own words. */
-export function guardianAsked(text: string, asked: GuardianAsked, given: GuardianGiven): GuardianOutcome {
-  if (left(given)) return unread('ACCOUNT_CHANGED', given.language);
-  const { op, place, value: _value, metric: _metric, side: _side, minutes: _minutes, prepare: _prepare, ...rest } = asked, { memory } = given, only = place && memory ? memory.ids[place - 1] : undefined; void _value; void _metric; void _side; void _minutes; void _prepare;
-  if (place && !only) return says(translate(given.language, 'There is no number {0} in that list.', String(place)), GUARDIAN_RECALL.NOTHING);
-  const list = () => answerTo(text, { op: 'LIST', followUp: false }, given) ?? says(translate(given.language, 'You have no Guardian yet.'), GUARDIAN_RECALL.NOTHING);
-  if (op !== 'CREATE' && op !== 'EDIT' && op !== 'PREPARE') return answerTo(text, { ...rest, op, followUp: false }, given, only) ?? list();
-  const sentence = guardianSentence(asked, text, given.language);
-  // Without a card or a list to point at, FloFi's own sentence is a whole request.
-  return requested(sentence, { ...given, cards: op === 'EDIT' ? given.cards : [], ask: null, memory: memory && (only || op !== 'CREATE') ? memory : null }, only) ?? (op === 'CREATE' ? requested('Create a Guardian', { ...given, cards: [], ask: null }) : null) ?? list();
 }

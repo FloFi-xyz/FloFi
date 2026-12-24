@@ -5,7 +5,7 @@ import type { AccountWrite, PlanLeft } from '../domain/account-actions';
 import type { SavedRecipientView } from '../domain/saved-recipients';
 import type { WalletInventoryEntry } from '../domain/wallet-inventory';
 import { deferred } from '../test-utils/hook-harness';
-import { forgetAccountWrites, runAccountWrite, sessionAccount, type AccountPorts, type PlanShell } from './copilot-account-actions';
+import { forgetAccountWrites, runAccountWrite, type AccountPorts, type PlanShell } from './copilot-account-actions';
 
 const at = '2026-12-01T12:00:00.000Z', EVM = '0x52908400098527886e0f7030069857d2e4169ee7', SOL = 'GsWtMd3S5133XPhnfeR1CvPLcLxBSknhVhmaW7fHevBq', OWN = '0x' + 'a1'.repeat(20), ID = 'b'.repeat(26);
 const person = (id: string, label: string, address = EVM, ecosystem: SavedRecipientView['ecosystem'] = 'EVM'): SavedRecipientView => ({ id: `rcp_${id.padEnd(26, 'a')}`, label, address, ecosystem, createdAt: at, updatedAt: at, status: 'EXTERNAL' });
@@ -18,7 +18,7 @@ beforeEach(() => {
   forgetAccountWrites(); order = [];
   plans = { owner, items: [], error: null, loading: false, opening: null, canvas: { id: 'workflow-9', name: null, steps: 2, settingUp: false, incomplete: false, saved: false, owner }, save: vi.fn(async (name: string) => ({ ok: true as const, id: 'workflow-9', name })), rename: vi.fn(async (_owner, id: string, name: string) => ({ ok: true as const, id, name })),
     name: vi.fn(), copy: vi.fn(async (_owner, _id, name: string, id: string) => ({ ok: true as const, id, name })), keep: vi.fn(async () => { order.push('keep'); return true; }), open: vi.fn(async () => { order.push('open'); return true; }), prepare: vi.fn(() => { order.push('prepare'); }), startNew: vi.fn(() => { order.push('new'); }), change: vi.fn(async () => ({ ok: true as const, disposition: 'ARCHIVED' as const })) };
-  ports = { session: vi.fn(async () => 'SAME' as const), recipients: { read: vi.fn(async () => ready(ana)), save: vi.fn(async input => ({ ok: true as const, value: person('c', input.label, input.address) })), rename: vi.fn(async (_id: string, label: string) => ({ ok: true as const, value: { ...ana, label } })), remove: vi.fn(async () => ({ ok: true as const, value: null })), change: vi.fn(async input => ({ ok: true as const, value: person('d', input.label, input.address) })) },
+  ports = { verified: vi.fn(async () => true), recipients: { read: vi.fn(async () => ready(ana)), save: vi.fn(async input => ({ ok: true as const, value: person('c', input.label, input.address) })), rename: vi.fn(async (_id: string, label: string) => ({ ok: true as const, value: { ...ana, label } })), remove: vi.fn(async () => ({ ok: true as const, value: null })), change: vi.fn(async input => ({ ok: true as const, value: person('d', input.label, input.address) })) },
     wallets: { find: vi.fn(() => entry()), read: vi.fn(async () => [entry()]), rename: vi.fn(async () => ({ ok: true as const })), remove: vi.fn(async () => ({ ok: true as const })), changed: vi.fn(), keepHere: vi.fn(), renameHere: vi.fn(), removeHere: vi.fn(), select: vi.fn(), activate: vi.fn(async () => ({ ok: true as const, address: OWN })),
       connect: vi.fn(async () => ({ ecosystem: 'evm' as const, address: OWN, providerKey: 'io.metamask', providerName: 'MetaMask', network: null })), disconnect: vi.fn() },
     plans: () => plans, language: vi.fn(), theme: vi.fn() };
@@ -34,13 +34,17 @@ describe('a contact', () => {
     pending.resolve({ ok: true, value: person('c', 'Bia') });
     expect(await work).toEqual({ status: 'DONE', text: `Saved “Bia”: ${EVM} (EVM).`, recall: 'Flofi saved the contact the user asked for.', card: null, last: { recipient: person('c', 'Bia').id } });
   });
-  it('is never written to another account: the session is compared first, and an answer that proves nothing is a refusal', async () => {
-    for (const [session, text] of [['CHANGED', 'signed in to another account'], ['SIGNED_OUT', 'Sign in again'], ['UNREAD', 'could not be checked now']] as const) {
-      vi.mocked(ports.session).mockResolvedValueOnce(session); expect(await run(save)).toMatchObject({ status: 'FAILED', text: expect.stringContaining(text) });
+  it('is never written to another account: the server compares it in the write itself, and its refusal is what is said', async () => {
+    const remove: AccountWrite = { op: 'RECIPIENT_REMOVE', id: ana.id, label: 'Ana', address: EVM }, rename: AccountWrite = { op: 'RECIPIENT_RENAME', id: ana.id, from: 'Ana', address: EVM, label: 'Bia' };
+    for (const [code, text] of [['ACCOUNT_SESSION_CHANGED', 'signed in to another account'], ['ACCOUNT_SESSION_REQUIRED', 'Sign in again']] as const) {
+      for (const write of [ports.recipients.save, ports.recipients.rename, ports.recipients.remove, ports.wallets.rename, ports.wallets.remove]) vi.mocked(write as () => Promise<unknown>).mockResolvedValueOnce({ ok: false, code });
+      for (const write of [save, rename, remove, { op: 'WALLET_RENAME', key: 'k', from: 'Main', address: OWN, label: 'Cofre' }, { op: 'WALLET_REMOVE', key: 'k', label: 'Main', address: OWN, device: false }] satisfies AccountWrite[]) expect(await run(write), write.op).toMatchObject({ status: 'FAILED', text: expect.stringContaining(text) });
     }
-    vi.mocked(ports.session).mockRejectedValueOnce(Error('network')); expect((await run({ op: 'RECIPIENT_REMOVE', id: ana.id, label: 'Ana', address: EVM })).status).toBe('FAILED');
-    vi.mocked(ports.session).mockResolvedValueOnce('CHANGED'); expect((await run({ op: 'WALLET_REMOVE', key: 'k', label: 'Main', address: OWN, device: false })).status).toBe('FAILED');
-    for (const write of [ports.recipients.save, ports.recipients.remove, ports.wallets.remove]) expect(write).not.toHaveBeenCalled();
+    // One request each, no read before or after it, and nothing of this device was changed instead.
+    for (const write of [ports.recipients.save, ports.recipients.rename, ports.recipients.remove, ports.wallets.rename, ports.wallets.remove]) expect(write).toHaveBeenCalledTimes(2);
+    for (const other of [ports.recipients.read, ports.wallets.read, ports.wallets.changed, ports.wallets.disconnect, ports.wallets.removeHere, ports.wallets.renameHere]) expect(other).not.toHaveBeenCalled();
+    // Nothing was done under those ids: once the page's own account is signed in again, the same button does it.
+    expect((await run(save)).status).toBe('DONE');
   });
   it('pressed twice is saved once, and pressed again after it was done answers the same', async () => {
     const [a, b] = await Promise.all([run(save), run(save)]); expect(a).toBe(b); expect(await run(save)).toBe(a); expect(ports.recipients.save).toHaveBeenCalledOnce();
@@ -108,10 +112,24 @@ describe('a wallet of an account that was not read yet', () => {
     const remove: AccountWrite = { op: 'WALLET_REMOVE', key: 'account:evm', label: 'Main', address: OWN, device: false };
     vi.mocked(ports.wallets.find).mockReturnValueOnce(bare); expect((await run(remove)).status).toBe('DONE'); expect(ports.wallets.remove).toHaveBeenCalledWith(`evm:${OWN}`);
     // The session ended: the account lists nothing, which is no proof that the wallet left it.
-    vi.mocked(ports.wallets.find).mockReturnValue(bare); vi.mocked(ports.session).mockResolvedValueOnce('SIGNED_OUT'); expect((await run(remove, 'c'.repeat(26))).status).toBe('FAILED'); expect(ports.wallets.removeHere).not.toHaveBeenCalled(); expect(ports.wallets.disconnect).toHaveBeenCalledOnce();
+    vi.mocked(ports.wallets.find).mockReturnValue(bare); vi.mocked(ports.wallets.read).mockResolvedValueOnce('ACCOUNT_SESSION_REQUIRED'); expect(await run(remove, 'c'.repeat(26))).toMatchObject({ status: 'FAILED', text: expect.stringContaining('Sign in again') }); expect(ports.wallets.removeHere).not.toHaveBeenCalled(); expect(ports.wallets.disconnect).toHaveBeenCalledOnce();
+  });
+  it('whose change was never answered is looked for before it is made again', async () => {
+    const rename: AccountWrite = { op: 'WALLET_RENAME', key: 'k', from: 'Main', address: OWN, label: 'Cofre' }, named = entry({ account: { ...entry().account!, label: 'Cofre' } });
+    // Made, and only the answer was lost: whether the request died on its way back or the service failed after it wrote.
+    for (const [at, code] of ['ACCOUNTS_UNAVAILABLE', 'ACCOUNT_REQUEST_FAILED'].entries()) {
+      vi.mocked(ports.wallets.rename).mockResolvedValueOnce({ ok: false, code }); vi.mocked(ports.wallets.read).mockResolvedValueOnce([named]); expect((await run(rename, 'cd'[at]!.repeat(26))).status).toBe('DONE');
+    }
+    // Nobody can say, not even whose account it was by then: it is not said to be done, nor not to be.
+    vi.mocked(ports.wallets.rename).mockRejectedValueOnce(Error('network')); vi.mocked(ports.wallets.read).mockResolvedValueOnce('ACCOUNT_SESSION_CHANGED'); expect(await run(rename)).toMatchObject({ status: 'UNKNOWN', text: expect.stringContaining('not certain') });
+    // Pressed again, the account is read first, and a name it already has is not written again.
+    const calls = vi.mocked(ports.wallets.rename).mock.calls.length; vi.mocked(ports.wallets.read).mockResolvedValueOnce([named]); expect(await run(rename)).toMatchObject({ status: 'DONE', text: '“Main” is now “Cofre”.' }); expect(ports.wallets.rename).toHaveBeenCalledTimes(calls);
+    // A removal whose answer was lost is not asked for again once the account does not hold the wallet.
+    const remove: AccountWrite = { op: 'WALLET_REMOVE', key: 'k', label: 'Main', address: OWN, device: false }; vi.mocked(ports.wallets.remove).mockRejectedValueOnce(Error('network')); vi.mocked(ports.wallets.read).mockResolvedValueOnce('ACCOUNT_UNCHECKED').mockResolvedValue([entry({ account: null })]);
+    expect((await run(remove, 'e'.repeat(26))).status).toBe('UNKNOWN'); vi.mocked(ports.wallets.find).mockReturnValue(null); expect((await run(remove, 'e'.repeat(26))).status).toBe('DONE'); expect(ports.wallets.remove).toHaveBeenCalledOnce();
   });
   it('that cannot be read changes nothing', async () => {
-    vi.mocked(ports.wallets.find).mockReturnValue(bare); vi.mocked(ports.wallets.read).mockResolvedValue(null);
+    vi.mocked(ports.wallets.find).mockReturnValue(bare); vi.mocked(ports.wallets.read).mockResolvedValue('ACCOUNT_UNCHECKED');
     for (const write of [{ op: 'WALLET_RENAME', key: 'k', from: 'Main', address: OWN, label: 'Cofre' }, { op: 'WALLET_REMOVE', key: 'k', label: 'Main', address: OWN, device: false }] satisfies AccountWrite[]) expect(await run(write)).toMatchObject({ status: 'FAILED', text: expect.stringContaining('nothing was changed') });
     expect(ports.wallets.renameHere).not.toHaveBeenCalled(); expect(ports.wallets.removeHere).not.toHaveBeenCalled();
     // One that only this device keeps needs no account.
@@ -129,6 +147,8 @@ describe('what is said of a change', () => {
     vi.mocked(ports.recipients.change).mockResolvedValue({ ok: false, code: 'RECIPIENTS_REQUEST_FAILED', existing: half }); vi.mocked(ports.recipients.read).mockResolvedValue(ready(half));
     expect(await run(change)).toMatchObject({ status: 'FAILED', text: 'This is not finished: the new address is saved as “Ana (2)”. Try again to finish it.', card: { kind: 'LIST', only: [half.id] } }); expect((await runAccountWrite(ID, change, ports, 'PT')).text).toMatch(/^Isso não terminou/);
     vi.mocked(ports.recipients.change).mockResolvedValue({ ok: false, code: 'RECIPIENT_EXISTS', existing: ana }); expect((await run(change)).text).toBe('That address is already saved as “Ana”.');
+    // Another account was signed in between its steps: what was done is still said, and nothing of the contacts is drawn from a page that dropped them.
+    vi.mocked(ports.recipients.change).mockResolvedValue({ ok: false, code: 'ACCOUNT_SESSION_CHANGED', existing: half }); expect(await run(change)).toMatchObject({ status: 'FAILED', text: expect.stringContaining('This is not finished'), card: null });
   });
 });
 
@@ -147,6 +167,8 @@ describe('a saved plan', () => {
   });
   it('of a wallet that is not verified here leads to the page where it is', async () => {
     vi.mocked(plans.save).mockResolvedValue({ ok: false, code: 'WALLET_SESSION_REQUIRED' }); expect(await run({ op: 'PLAN_SAVE', id: 'workflow-9', name: 'DCA', bound: [] })).toMatchObject({ status: 'FAILED', text: expect.stringContaining('Verify this wallet'), card: { kind: 'PAGE', page: 'SAVED_PLANS' } });
+    // That page lists, and verifies, another wallet than the Canvas's.
+    plans = { ...plans, owner: { namespace: 'solana', address: SOL } }; expect(await run({ op: 'PLAN_SAVE', id: 'workflow-9', name: 'DCA', bound: [] })).toMatchObject({ status: 'FAILED', text: expect.stringContaining('0xa1a1…a1a1 is verified: press “Save plan” on the Canvas'), card: null });
   });
   it('takes the place of unfinished work only after that was saved', async () => {
     plans = { ...plans, opening: 'GUARDIAN_PREPARE_WORKFLOW_UNFINISHED' }; const kept = { as: 'KEPT', name: null, settingUp: false, bound: [] } as const;
@@ -155,6 +177,17 @@ describe('a saved plan', () => {
     // Nothing was open when it was asked for, and now something is: it is not lost to an old answer.
     order = []; expect((await run(open({ as: 'NOTHING' }), 'c'.repeat(26))).text).toBe('The plan on the Canvas changed. Ask again.'); expect(order).toEqual([]);
     plans = { ...plans, opening: 'POSITION_WORKFLOW_EXECUTING' }; expect((await run(open(kept), 'd'.repeat(26))).status).toBe('FAILED'); expect(order).toEqual([]);
+  });
+  it('whose wallet is not verified here says so, and never only that it could not be saved', async () => {
+    plans = { ...plans, opening: 'GUARDIAN_PREPARE_WORKFLOW_UNFINISHED' }; vi.mocked(plans.keep).mockResolvedValue(false); vi.mocked(ports.verified).mockResolvedValue(false); const kept = { as: 'KEPT', name: null, settingUp: false, bound: null } as const;
+    // The Saved plans page verifies the wallet it lists, which may be another one than that of the Canvas.
+    expect(await run(open(kept))).toEqual({ status: 'FAILED', text: 'The plan on the Canvas stays open. It cannot be saved until wallet 0xa1a1…a1a1 is verified: press “Save plan” on the Canvas.', recall: 'Flofi could not do what the user asked in their account, and said why.', card: { kind: 'PAGE', page: 'SAVED_PLANS' } });
+    expect(ports.verified).toHaveBeenCalledWith(owner, 'workflow-9'); plans = { ...plans, owner: { namespace: 'solana', address: SOL } }; expect(await runAccountWrite(ID, { op: 'PLAN_NEW', leaves: kept }, ports, 'PT')).toMatchObject({ text: expect.stringMatching(/^O plano no Canvas continua aberto.*0xa1a1…a1a1/), card: null });
+    expect(plans.open).not.toHaveBeenCalled(); expect(plans.startNew).not.toHaveBeenCalled();
+    // Any other reason, or none that could be read, is not taken for that one.
+    for (const other of [true, null]) { vi.mocked(ports.verified).mockResolvedValueOnce(other); expect((await run(open(kept))).text).toBe('The plan on the Canvas could not be saved, so it stays open.'); } vi.mocked(ports.verified).mockRejectedValueOnce(Error('network')); expect((await run(open(kept))).text).toBe('The plan on the Canvas could not be saved, so it stays open.');
+    // What the button said is lost is lost, and only then.
+    expect((await run(open({ as: 'LOST' }))).status).toBe('DONE'); expect(plans.open).toHaveBeenCalledOnce();
   });
   it('is opened and simulated by the Editor\'s own Simulate, and a new one leaves this conversation', async () => {
     plans = { ...plans, canvas: { ...plans.canvas, steps: 0 } }; await run({ op: 'PLAN_PREPARE', owner, id: 'workflow-1', name: 'DCA', leaves: { as: 'NOTHING' } }); expect(order).toEqual(['open', 'prepare']);
@@ -172,11 +205,14 @@ describe('the rest', () => {
   it('sets the language and the theme', async () => {
     expect((await run({ op: 'LANGUAGE', value: 'PT' })).text).toBe('O FloFi agora está em português.'); expect(ports.language).toHaveBeenCalledWith('PT'); await run({ op: 'THEME', value: 'dark' }, 'c'.repeat(26)); expect(ports.theme).toHaveBeenCalledWith('dark');
   });
-  it('knows whose session answers from the one read that compares it, and takes nothing else for a proof', async () => {
-    const answers = (code: string | null) => sessionAccount('scope', async (id, after, scope) => { expect([id, after, scope]).toEqual([expect.stringMatching(/^cnv_[a-z2-7]{26}$/), 0, 'scope']); return code ? { ok: false, code } : { ok: true }; });
-    for (const code of ['CONVERSATION_NOT_FOUND', 'CONVERSATIONS_UNAVAILABLE', 'CONVERSATIONS_RATE_LIMITED', null]) expect(await answers(code), String(code)).toBe('SAME');
-    expect(await answers('ACCOUNT_SESSION_CHANGED')).toBe('CHANGED'); expect(await answers('ACCOUNT_SESSION_REQUIRED')).toBe('SIGNED_OUT');
-    for (const code of ['CONVERSATIONS_REQUEST_FAILED', 'ACCOUNTS_UNAVAILABLE', 'CONVERSATION_CROSS_ORIGIN_REFUSED', '']) expect(await answers(code || 'X')).toBe('UNREAD');
-    expect(await sessionAccount(null, async () => { throw Error('offline'); })).toBe('UNREAD');
+  it('takes nothing but the account that was read for whose session it is', async () => {
+    const remove: AccountWrite = { op: 'WALLET_REMOVE', key: 'k', label: 'Main', address: OWN, device: false }; vi.mocked(ports.wallets.find).mockReturnValue(entry({ account: null, saved: { id: 's' } as never }));
+    for (const [answer, text] of [['ACCOUNT_SESSION_CHANGED', 'signed in to another account'], ['ACCOUNT_SESSION_REQUIRED', 'Sign in again'], ['ACCOUNT_UNCHECKED', 'could not be checked now']] as const) { vi.mocked(ports.wallets.read).mockResolvedValueOnce(answer); expect((await run(remove)).text).toContain(text); }
+    vi.mocked(ports.wallets.read).mockRejectedValueOnce(Error('offline')); expect((await run(remove)).text).toContain('could not be checked now');
+    expect(ports.wallets.read).toHaveBeenLastCalledWith(true); expect(ports.wallets.removeHere).not.toHaveBeenCalled(); expect(ports.wallets.disconnect).not.toHaveBeenCalled();
+    // The account of this page was read and does not keep it any more: what is left here goes too.
+    expect((await run(remove)).status).toBe('DONE'); expect(ports.wallets.remove).not.toHaveBeenCalled(); expect(ports.wallets.removeHere).toHaveBeenCalledWith('s');
+    // A page signed out may still name a wallet of this device, and nothing it says is of an account.
+    await run({ op: 'WALLET_RENAME', key: 'saved:s', from: 'Main', address: OWN, label: 'Cofre' }, 'c'.repeat(26)); expect(ports.wallets.read).toHaveBeenLastCalledWith(false); await run({ op: 'WALLET_RENAME', key: `account:evm:${OWN}`, from: 'Main', address: OWN, label: 'Cofre' }, 'd'.repeat(26)); expect(ports.wallets.read).toHaveBeenLastCalledWith(true);
   });
 });

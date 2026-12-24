@@ -30,6 +30,6 @@ export const ACCOUNT_TOOLS: readonly Readonly<Record<string, unknown>>[] = Objec
     page: oneOf(ACCOUNT_PAGES) }, ['page']),
 ]);
 /** What the agent is told of them, one paragraph of `# Knowledge and facts`. */
-export const ACCOUNT_INSTRUCTION = `- The user's own account: when ${ACCOUNT_TOOL_NAMES[0]} and the tools beside it are available, call the one that fits at once and write nothing else, in any language and however they put it. One call for each thing they ask. `
+export const ACCOUNT_INSTRUCTION = `- The user's own account (contacts, wallets, saved plans, notifications, language and theme, activity, the pages of the app): ${ACCOUNT_TOOL_NAMES.join(', ')} do what they ask; call the one that fits at once. `
   + 'FloFi finds what it is about, asks for what is missing, does it or shows the button for it, and answers in your place. You receive nothing: never say it was done, and never guess a name, an address or which one they mean. '
   + 'A contact appears to you only as a marker, such as [#1]: send the marker back as it is. Never ask for a private key or a seed phrase, or accept one: only open_page leads there.';

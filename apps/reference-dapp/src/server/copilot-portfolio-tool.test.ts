@@ -35,14 +35,17 @@ describe.each(['OPENAI', 'ANTHROPIC'] as const)('show_portfolio_report on %s', p
     expect(sent).toHaveLength(1);
     expect(tools[0]).toContain(PORTFOLIO_TOOL_NAME);
     expect(result).toMatchObject({ ok: true, text: '', intent: null, lifecycle: null, portfolio: { ask: 'BALANCE', assets: ['USDC'], networks: ['base'] }, tools: [PORTFOLIO_TOOL_NAME] });
+    // The same question in the list of what the turn asked for, which a tab of this version reads.
+    expect(result).toMatchObject({ asks: [{ kind: 'PORTFOLIO', asked: { ask: 'BALANCE', assets: ['USDC'], networks: ['base'] } }] });
     expect(JSON.stringify(result)).not.toMatch(/7162|mars|0x1/);
   });
   it('a call filled in badly still asks for the portfolio, never an error', async () => {
     for (const args of [{}, { ask: 'SEND_ALL' }, { ask: 7, networks: 'base' }]) expect((await run(provider, [{ name: PORTFOLIO_TOOL_NAME, args }], asked())).result).toMatchObject({ ok: true, portfolio: { ask: 'OVERVIEW' } });
   });
-  it('is not offered where FloFi shows no portfolio: WhatsApp, or a turn without FloFi\'s tools', async () => {
+  it('is not offered where FloFi shows no portfolio, WhatsApp; turning FloFi\'s read-only tools off does not take it away', async () => {
     expect((await run(provider, ['Hello.'], asked(), { surface: 'WHATSAPP' })).tools[0]).not.toContain(PORTFOLIO_TOOL_NAME);
-    expect((await run(provider, ['Hello.'], asked(), { toolkit: false })).tools[0]).not.toContain(PORTFOLIO_TOOL_NAME);
+    // BUILD-FLOFI-AI-ORCHESTRATION-001 (intentional): FloFi reads the portfolio where the person is, not in the toolkit, and no phrase reader answers for the model any more.
+    for (const surface of ['WEB', 'TELEGRAM'] as const) expect((await run(provider, ['Hello.'], asked(), { surface, toolkit: false })).tools[0]).toContain(PORTFOLIO_TOOL_NAME);
   });
   it('after FloFi showed the person everything they have, the next request holds none of it', async () => {
     const s = new CopilotSession([]); s.surface = 'WEB'; s.accountKey = 'account-one';

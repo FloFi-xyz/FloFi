@@ -180,6 +180,55 @@ describe('saved recipients store', () => {
   });
 });
 
+// BUILD-FLOFI-AI-ORCHESTRATION-001: the chat names the account its page was loaded for; the pages name none, and read whichever is signed in.
+describe('a list asked for by the account it must be of', () => {
+  /** The server: whose session it is, and what each account holds. */
+  let session: string | null, held: Record<string, SavedRecipientView[]>;
+  const CHANGED = { ok: false, code: 'ACCOUNT_SESSION_CHANGED' }, compared = <T>(scope: string | undefined, work: (mine: string) => T) => session === null ? { ok: false, code: 'ACCOUNT_SESSION_REQUIRED' } : scope !== undefined && scope !== session ? CHANGED : { ok: true, value: work(session) };
+  beforeEach(() => {
+    session = 'mine'; held = { mine: [maria], other: [solana] };
+    actions.list.mockImplementation(async (scope?: string) => compared(scope, mine => [...held[mine]!])); actions.save.mockImplementation(async ({ label, address }: { label: string; address: string }, scope?: string) => compared(scope, mine => { const item = view('n', label, address, 'SOLANA'); held[mine] = [...held[mine]!, item]; return item; }));
+    actions.rename.mockImplementation(async (id: string, label: string, scope?: string) => compared(scope, mine => { held[mine] = held[mine]!.map(item => item.id === id ? { ...item, label } : item); return held[mine]!.find(item => item.id === id)!; }));
+    actions.remove.mockImplementation(async (id: string, scope?: string) => compared(scope, mine => { held[mine] = held[mine]!.filter(item => item.id !== id); return null; }));
+  });
+  it('is compared by the server, says whose it is, and is reused only by who asks for the same one', async () => {
+    expect(await store.loadSavedRecipients({ scope: 'mine' })).toEqual({ status: 'READY', recipients: [maria], code: null, scope: 'mine' }); expect(actions.list).toHaveBeenCalledExactlyOnceWith('mine');
+    await store.loadSavedRecipients({ ifStale: true, scope: 'mine' }); await store.loadSavedRecipients({ ifStale: true }); expect(actions.list).toHaveBeenCalledOnce();
+    // One read for whoever is signed in proves nothing, however fresh it is.
+    store.invalidateSavedRecipients(); await store.loadSavedRecipients(); expect(store.savedRecipientsSnapshot()).not.toHaveProperty('scope'); await store.loadSavedRecipients({ ifStale: true, scope: 'mine' }); expect(actions.list.mock.calls).toEqual([['mine'], [], ['mine']]);
+  });
+  it('is never another account\'s: not one the page read, not one being read, and nothing of it stays', async () => {
+    session = 'other'; expect((await store.loadSavedRecipients()).recipients).toEqual([solana]);
+    expect(await store.loadSavedRecipients({ ifStale: true, scope: 'mine' })).toEqual({ status: 'ERROR', recipients: [], code: 'ACCOUNT_SESSION_CHANGED' }); expect(store.savedRecipientsSnapshot().recipients).toEqual([]);
+    // Asked for while a page's read is on its way: that answer is the page's, and this caller gets its own.
+    const [page, chat] = await Promise.all([store.loadSavedRecipients(), store.loadSavedRecipients({ ifStale: true, scope: 'mine' })]); expect(page.recipients).toEqual([solana]); expect(chat).toMatchObject({ status: 'ERROR', recipients: [], code: 'ACCOUNT_SESSION_CHANGED' });
+    // One that failed over a list the page holds hands none of it over.
+    await store.loadSavedRecipients(); actions.list.mockRejectedValueOnce(Error('network')); expect(await store.loadSavedRecipients({ scope: 'mine' })).toMatchObject({ status: 'ERROR', recipients: [], code: 'RECIPIENTS_REQUEST_FAILED' }); expect(store.savedRecipientsSnapshot().recipients).toEqual([solana]);
+    // Superseded by the page's own read of the other account while it was on its way.
+    let late!: (value: unknown) => void; actions.list.mockReturnValueOnce(new Promise(done => { late = done; })); const pending = store.loadSavedRecipients({ scope: 'mine' }); store.invalidateSavedRecipients(); await store.loadSavedRecipients(); late({ ok: true, value: [maria] }); expect(await pending).toMatchObject({ status: 'ERROR', recipients: [] });
+  });
+  it('is written only in that account, and a refusal leaves neither account\'s names here', async () => {
+    const said = { label: 'Bia', address: SOL }; await store.loadSavedRecipients({ scope: 'mine' }); expect(await store.saveRecipientReference(said, 'mine')).toMatchObject({ ok: true }); expect(store.savedRecipientsSnapshot()).toMatchObject({ recipients: [{ label: 'Maria' }, { label: 'Bia' }], scope: 'mine' });
+    session = 'other'; const before = { ...held };
+    for (const write of [() => store.saveRecipientReference(said, 'mine'), () => store.renameRecipientReference(solana.id, 'Bia', 'mine'), () => store.removeRecipientReference(solana.id, 'mine'), () => store.changeRecipientAddress({ id: solana.id, label: 'Minha Solana', address: EVM }, 'mine')]) {
+      await store.loadSavedRecipients(); expect(await write()).toEqual({ ok: false, code: 'ACCOUNT_SESSION_CHANGED' }); expect(store.savedRecipientsSnapshot()).toEqual({ status: 'ERROR', recipients: [], code: 'ACCOUNT_SESSION_CHANGED' });
+    }
+    expect(held).toEqual(before); session = null; expect(await store.saveRecipientReference(said, 'mine')).toEqual({ ok: false, code: 'ACCOUNT_SESSION_REQUIRED' }); expect(store.savedRecipientsSnapshot().status).toBe('SIGNED_OUT');
+    // Signed in to it again, from another tab: the page of the account finds it without being loaded again.
+    session = 'mine'; expect((await store.loadSavedRecipients({ ifStale: true, scope: 'mine' })).status).toBe('READY');
+  });
+  it('is not called this account\'s any more after a page wrote without saying for whom', async () => {
+    await store.loadSavedRecipients({ scope: 'mine' }); await store.renameRecipientReference(maria.id, 'Mãe'); expect(actions.rename).toHaveBeenLastCalledWith(maria.id, 'Mãe', undefined); expect(store.savedRecipientsSnapshot()).toEqual({ status: 'READY', recipients: [{ ...maria, label: 'Mãe' }], code: null });
+    await store.loadSavedRecipients({ ifStale: true, scope: 'mine' }); expect(actions.list).toHaveBeenCalledTimes(2);
+  });
+  it('is one account\'s through every step of a change of address: another one signed in halfway is never touched', async () => {
+    held.other = [{ ...maria }]; await store.loadSavedRecipients({ scope: 'mine' }); const save = actions.save.getMockImplementation()!; actions.save.mockImplementationOnce(async (...args: unknown[]) => { const saved = await save(...args); session = 'other'; return saved; });
+    expect(await store.changeRecipientAddress({ id: maria.id, label: 'Maria', address: SOL }, 'mine')).toMatchObject({ ok: false, code: 'ACCOUNT_SESSION_CHANGED', existing: { label: 'Maria (2)' } }); expect(held.other).toEqual([maria]); expect(held.mine!.map(item => item.label)).toEqual(['Maria', 'Maria (2)']);
+    // Back in this account, asking again finishes it and saves nothing twice.
+    session = 'mine'; expect(await store.changeRecipientAddress({ id: maria.id, label: 'Maria', address: SOL }, 'mine')).toMatchObject({ ok: true, value: { label: 'Maria', address: SOL } }); expect(held.mine!.map(item => [item.label, item.address])).toEqual([['Maria', SOL]]); expect(actions.save).toHaveBeenCalledOnce();
+  });
+});
+
 // BUILD-FLOFI-AI-ORCHESTRATION-001: a contact's address changed from the chat. The account's store has no such write: it is three, and any of them can fail.
 describe('the address of a saved name', () => {
   const next = 'GsWtMd3S5133XPhnfeR1CvPLcLxBSknhVhmaW7fHevBq', fresh = view('z', 'Maria (2)', next, 'SOLANA'), change = () => store.changeRecipientAddress({ id: maria.id, label: 'Maria', address: next });

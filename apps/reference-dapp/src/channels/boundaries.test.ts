@@ -51,8 +51,8 @@ function closure(entry: string, stops: ReadonlySet<string> = new Set()) {
   return { files: [...files].map(rel), packages: [...packages] };
 }
 
-/** Like `closure`, through runtime imports only (`import type` / `export type` statements are erased and never load a module). */
-function runtimeClosure(entry: string, stops: ReadonlySet<string> = new Set()): string[] {
+/** Like `closure`, through runtime imports only (`import type` / `export type` statements are erased and never load a module). `lazy` false: what loading it loads, without what a call would. */
+function runtimeClosure(entry: string, stops: ReadonlySet<string> = new Set(), lazy = true): string[] {
   const files = new Set<string>(), queue = [entry];
   while (queue.length) {
     const file = queue.pop()!;
@@ -60,7 +60,7 @@ function runtimeClosure(entry: string, stops: ReadonlySet<string> = new Set()): 
     files.add(file);
     if (stops.has(rel(file))) continue;
     for (const [statement, specifier] of importsOf(file)) {
-      if (!specifier.startsWith('.') || /^(?:import|export)\s+type\b/.test(statement)) continue;
+      if (!specifier.startsWith('.') || /^(?:import|export)\s+type\b/.test(statement) || !lazy && statement.startsWith('import(')) continue;
       const next = resolveFile(file, specifier);
       if (next && /\.(?:ts|tsx)$/.test(next)) queue.push(next);
     }
@@ -132,7 +132,7 @@ describe('BUILD-CHANNELS-001 channel boundaries', () => {
     // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: plus the agent turn (`server/copilot-agent.ts`), imported by the interpreter only (checked above): the same
     // model boundary as `copilot-service.ts`, with the same read-only tools. It never simulates, signs or sends either.
     const servers = [...channelFiles].flatMap(file => importsOf(join(app, file)).map(([, s]) => s.startsWith('.') ? target(join(app, file), s) : s)).filter(t => t.startsWith('src/server/'));
-    expect([...new Set(servers)].sort()).toEqual(['src/server/authoring-catalogs.ts', 'src/server/channel-copilot-toolkit.ts', 'src/server/copilot-agent.ts', 'src/server/copilot-metrics-store.ts', 'src/server/copilot-providers.ts', 'src/server/copilot-runtime.ts', 'src/server/copilot-service.ts',
+    expect([...new Set(servers)].sort()).toEqual(['src/server/authoring-catalogs.ts', 'src/server/channel-copilot-toolkit.ts', 'src/server/copilot-agent.ts', 'src/server/copilot-metrics-store.ts', 'src/server/copilot-price-tool.ts', 'src/server/copilot-providers.ts', 'src/server/copilot-public-tools.ts', 'src/server/copilot-runtime.ts', 'src/server/copilot-service.ts',
       'src/server/copilot-yield-tools.ts', 'src/server/deployment.ts', 'src/server/guardian-operation.ts', 'src/server/market-intelligence-reads.ts', 'src/server/platform-state-host.ts', 'src/server/portfolio-reads.ts', 'src/server/public-request-limit.ts',
       'src/server/solana-lending-reads.ts', 'src/server/workflow-visual-image.ts', 'src/server/yield-service.ts']);
     // BUILD-FLOFI-POSITION-GUARDIAN-001 (intentional change of this pin): the Guardians of a chat's granted wallets, through the operations the FloFi app reads them with, reached only from their own
@@ -146,6 +146,14 @@ describe('BUILD-CHANNELS-001 channel boundaries', () => {
       expect(code(join(app, entry)), entry).not.toMatch(/eth_sendTransaction|sendRawTransaction|signTransaction|signMessage|sendTransaction|privateKey|createWalletClient|callFlow\(|\.(?:simulate|review|begin|submit|observe)\(/);
       expect(runtimeClosure(join(app, entry), new Set(['src/server/flow-runtime.ts'])).filter(f => /^backend\/|^src\/(?:app|mcp|accounts|workflow-runs)\/|wallet-session|session-principal|server\/portfolio-|approval|native-signing|solana-lending-service|solana-transaction-claim|reference-(?:executor|reconciler)/.test(f)), entry).toEqual([]);
     }
+    // BUILD-FLOFI-AI-ORCHESTRATION-001 (intentional change of this pin): the market and price tools of Telegram's agent, the ones the web agent has, reached only from the same wiring. Loading them loads no
+    // account, wallet session, flow or approval code; the one MCP module is the read-only market port, whose services load when a tool is called, and the tools never call its portfolio read.
+    for (const entry of ['src/server/copilot-public-tools.ts', 'src/server/copilot-price-tool.ts'])
+      expect([...channelFiles].filter(file => importsOf(join(app, file)).some(([, s]) => s.startsWith('.') && target(join(app, file), s) === entry)), entry).toEqual(['src/channels/yields.ts']);
+    expect(runtimeClosure(join(app, 'src/server/copilot-public-tools.ts'), new Set(), false).filter(f => /^backend\/|^src\/(?:app|mcp|workflow-runs|channels)\/|flow-runtime|wallet-session|session-principal|server\/portfolio-|handoff|approval|native-signing|cloud-api|solana-lending-service|solana-transaction-claim|reference-(?:executor|reconciler)/.test(f))).toEqual(['src/mcp/market.ts']);
+    expect(code(join(app, 'src/server/copilot-market-tools.ts'))).not.toMatch(/\.portfolio\b/);
+    for (const file of ['src/server/copilot-public-tools.ts', 'src/server/copilot-market-tools.ts', 'src/server/copilot-price-tool.ts', 'src/mcp/market.ts'])
+      expect(code(join(app, file)), file).not.toMatch(/eth_sendTransaction|sendRawTransaction|signTransaction|signMessage|sendTransaction|privateKey|createWalletClient|callFlow\(|\.(?:simulate|review|begin|submit)\(/);
     // Only the consent-aware subscription wiring may construct the shared portfolio reader.
     expect([...channelFiles].filter(file => importsOf(join(app, file)).some(([, s]) => s.startsWith('.') && target(join(app, file), s) === 'src/server/portfolio-reads.ts')))
       .toEqual(['src/channels/subscriptions.ts']);

@@ -61,7 +61,7 @@ import { parseStateLanguage } from './state-language.ts';
 import { continuationUrl, OPEN_RUN, statusReplies } from './status.ts';
 import { RETENTION, type ChannelStore, type ConversationRecord, type NewOutbox, type PendingEvent } from './store.ts';
 import { SUBSCRIBE_LIMIT, type ChannelSubscriptions } from './subscriber.ts';
-import { canonicalStrategy, canonicalWorkflow, type ChannelWorkflow } from './strategy.ts';
+import { canonicalStrategy, canonicalWorkflow, oneProposal, stepCommands, type ChannelWorkflow } from './strategy.ts';
 import { logChannelTurn } from './interpreter.ts';
 import { isStrategyWorkflow } from '../../engine/strategy-spec';
 import type { ChannelAdapter, ChannelAddress, ChannelReply, ChannelVisualRenderer, DeliveryUpdate, InboundMessage } from './types.ts';
@@ -138,15 +138,17 @@ export function authorizationFacts(plan: AuthorizationPlan): AuthorizationFacts 
 }
 
 /** BUILD-CHAT-E2E-001: one line per step of the conversation's step list (kept steps, then the pending one), in FloFi's own words. */
-function stepLines(state: ChannelState): string[] {
-  return [...state.steps ?? [], ...state.pending ? [state.pending] : []].map(command => {
+function stepLines(state: ChannelState, agentic: boolean): string[] {
+  const kept = [...state.steps ?? [], ...state.pending ? [state.pending] : []];
+  // With the agent a plan is often one proposal of several steps: each is a line of its own, by the number "remove step 2" names.
+  return (agentic ? stepCommands(kept) : kept).map(command => {
     const c = canonicalStrategy(command);
     return c.ok ? c.steps.map(s => stepSummary(s, state.language)).join(' + ') : command.type;
   });
 }
 
 export function createChannelService(ctx: ChannelContext) {
-  const { core, store, adapter, log } = ctx, keys = core.keys, tenant = core.tenantId;
+  const { core, store, adapter, log } = ctx, keys = core.keys, tenant = core.tenantId, agentic = Boolean(ctx.interpreter?.agent && core.copilot);
   const languageOf = (intent: unknown): 'EN' | 'PT' | null => { const value = (intent as { language?: unknown } | null)?.language; return value === 'EN' || value === 'PT' ? value : null; };
   const stateContext = (conversationId: string) => sealContext(tenant, 'channel_conversations', conversationId, 'state');
   const payloadContext = (digest: Buffer) => sealContext(tenant, 'channel_events', digest.toString('hex'), 'payload');
@@ -242,10 +244,12 @@ export function createChannelService(ctx: ChannelContext) {
     try { payload = JSON.parse(open(keys.seal, event.payloadSealed, payloadContext(event.eventDigest)) ?? 'null') as Payload | null; } catch { payload = null; }
     let state = parseState(conversation.status === 'ACTIVE' ? open(keys.seal, conversation.stateSealed, stateContext(conversationId)) : null, core.language);
     let reportTag: string | undefined;
+    /** BUILD-FLOFI-AI-ORCHESTRATION-001: what the message asked for after the one thing the turn performs: sent after its messages, whatever became of it. */
+    let trailing: readonly ChannelReply[] = [];
     const commit = async (outcome: string, replies: readonly ChannelReply[], next: ChannelState | null | undefined, extra: { handoffId?: string | null;
       conversationStatus?: 'ACTIVE' | 'OPTED_OUT'; status?: 'DONE' | 'FAILED'; approvalReply?: { reply: ChannelReply; handoffId: string } | null } = {}) => {
       const outbox: NewOutbox[] = [];
-      for (const [i, original] of replies.entries()) {
+      for (const [i, original] of [...replies, ...trailing].entries()) {
         const outboxId = newOutboxId(), approval = extra.approvalReply?.reply === original, reply = fitted(original, state.language);
         outbox.push({ outboxId, dedupeKey: `reply:${event.eventDigest.toString('hex').slice(0, 32)}:${i}`, kind: approval ? 'APPROVAL' : 'REPLY', sequence: i,
           bodySealed: sealReply(delivery, outboxId, reportTag ? { ...reply, portfolioTag: reportTag } : reply), handoffId: approval ? extra.approvalReply!.handoffId : null });
@@ -258,7 +262,7 @@ export function createChannelService(ctx: ChannelContext) {
       await store.completeTurn(conversationId, token, { channel: event.channel, eventDigest: event.eventDigest, status: extra.status ?? 'DONE', outcome,
         handoffId: extra.handoffId ?? null, ...stateSealed === undefined ? {} : { stateSealed }, ...extra.conversationStatus ? { conversationStatus: extra.conversationStatus } : {},
         outbox }, now);
-      log.info('channel.turn', { channel: adapter.channel, conversation: conversationId, outcome, count: replies.length, duration_ms: Math.round(performance.now() - started) });
+      log.info('channel.turn', { channel: adapter.channel, conversation: conversationId, outcome, count: outbox.length, duration_ms: Math.round(performance.now() - started) });
     };
     if (!payload) { await commit('PAYLOAD_UNREADABLE', [], undefined, { status: 'FAILED' }); return { address: null, language: state.language }; }
     // An opted-out chat has no stored address: what still answers it (its own connection code, a warning about a secret) goes to where it wrote from.
@@ -322,12 +326,15 @@ export function createChannelService(ctx: ChannelContext) {
       ...session && session.learning.memory !== 'UNAVAILABLE' ? { learning: session.learning } : {} });
     // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: an agent's own words that the delivery guard would drop (a long opaque string, a credential-shaped
     // phrase) are replaced here, so the user gets FloFi's failure text instead of silence.
-    if (decision.action === 'REPLY' && decision.outcome.startsWith('COPILOT_') && decision.replies.some(reply => !textSafe(reply.text)))
-      decision = { ...decision, replies: decision.replies.map(reply => textSafe(reply.text) ? reply : { ...reply, text: failureText('COPILOT_UNAVAILABLE', decision.state.language), choices: [] }) };
-    // A token's name comes from its contract: a line the delivery guard would refuse is left out and said, so one airdropped token never silences the whole answer.
-    if ((decision.privateReport || decision.outcome === 'YIELD_READ') && decision.replies.some(reply => !textSafe(reply.text)))
-      decision = { ...decision, replies: decision.replies.map(reply => textSafe(reply.text) ? reply
-        : { ...reply, text: reply.text.split('\n').map(line => textSafe(line) ? line : portfolioLineLeftOutText(decision.state.language)).join('\n') }) };
+    // BUILD-FLOFI-AI-ORCHESTRATION-001: in an answer of several parts (`parts`) the model's words may be beside a report, a link or the proposal, so every message of it is checked.
+    const guarded = (replies: readonly ChannelReply[]): readonly ChannelReply[] => {
+      if (replies.every(reply => textSafe(reply.text))) return replies;
+      // A token's name comes from its contract: a line the delivery guard would refuse is left out and said, so one airdropped token never silences the whole answer.
+      if (decision.privateReport || decision.outcome === 'YIELD_READ') return replies.map(reply => textSafe(reply.text) ? reply
+        : { ...reply, text: reply.text.split('\n').map(line => textSafe(line) ? line : portfolioLineLeftOutText(decision.state.language)).join('\n') });
+      return decision.parts || decision.action === 'REPLY' && decision.outcome.startsWith('COPILOT_') ? replies.map(reply => textSafe(reply.text) ? reply : { ...reply, text: failureText('COPILOT_UNAVAILABLE', decision.state.language), choices: [] }) : replies;
+    };
+    decision = { ...decision, replies: guarded(decision.replies), ...decision.after ? { after: guarded(decision.after) } : {} };
     // Every answer that shows what the person holds carries its grant's tag, checked again at each send: revoked, unlinked or another account, it is not delivered.
     if (decision.privateReport) reportTag = access?.tag;
     else if (!['OPT_OUT', 'SUBSCRIBE', 'CANCEL'].includes(decision.action)) reportTag = decision.state.portfolioTag;
@@ -338,11 +345,12 @@ export function createChannelService(ctx: ChannelContext) {
     }
     if (session) decision = await learn(decision, principal!, session, conversationId);
     // BUILD-FLOFI-INTELLIGENCE-001: the turn's content-free record, under the Copilot's own telemetry switch.
-    if (decision.metrics) {
-      if (ctx.metrics) await ctx.metrics(decision.metrics);
-      else logChannelTurn(process.env, decision.metrics);
+    for (const record of [...decision.metrics ? [decision.metrics] : [], ...decision.moreMetrics ?? []]) {
+      if (ctx.metrics) await ctx.metrics(record);
+      else logChannelTurn(process.env, record);
     }
     state = decision.state;
+    trailing = decision.after ?? [];
     const lm = channelCopy(state.language);
     switch (decision.action) {
       case 'IGNORE': await commit(decision.outcome, [], undefined); return { address: null, language: state.language };
@@ -414,6 +422,11 @@ export function createChannelService(ctx: ChannelContext) {
         return { address: null, language: state.language };
       }
       case 'PROPOSE': {
+        // BUILD-FLOFI-AI-ORCHESTRATION-001: "cancel the first" and "make the swap 20" of a workflow already in the owner's signing flow are edits of its step list, refused as REMOVE STEP is.
+        if (decision.revises && prior.pending && stepCommands([...prior.steps ?? [], prior.pending]).length > 1 && inSigningFlow(await endChannelApproval(ctx.platform, conversationId, prior.approvalId, now))) {
+          await commit('WORKFLOW_ALREADY_APPLIED', [...decision.replies, text(lm.workflowApplied)], { ...state, steps: [], pending: null, approvalId: null, ...state.signing ? { signing: false } : {} });
+          return { address: null, language: state.language };
+        }
         const proposed = await propose(conversationId, state, decision.command!, decision.aiInterpreted, decision.notes, now);
         await commit(proposed.outcome, [...decision.replies, ...proposed.replies], proposed.state, { handoffId: proposed.handoffId, approvalReply: proposed.approvalReply });
         return { address: null, language: state.language };
@@ -426,11 +439,11 @@ export function createChannelService(ctx: ChannelContext) {
           return { address: null, language: state.language };
         }
         const kept = state.steps?.length ?? 0;
-        await commit(decision.outcome, [...decision.replies, text(lm.stepsList(stepLines(state))), text(lm.stepKept(kept))], { ...state, approvalId: null });
+        await commit(decision.outcome, [...decision.replies, text(lm.stepsList(stepLines(state, agentic))), text(lm.stepKept(kept))], { ...state, approvalId: null });
         return { address: null, language: state.language };
       }
       case 'STEPS': {
-        await commit(decision.outcome, [...decision.replies, text(lm.stepsList(stepLines(state)))], state);
+        await commit(decision.outcome, [...decision.replies, text(lm.stepsList(stepLines(state, agentic)))], state);
         return { address: null, language: state.language };
       }
       case 'WORKFLOW': {
@@ -497,12 +510,14 @@ export function createChannelService(ctx: ChannelContext) {
    * read-only preview → the "strategy ready" reply carrying the link in memory and the canonical workflow's visual (presentation only:
    * the visual's workflow hash is the handoff's own).
    */
-  async function propose(conversationId: string, state: ChannelState, command: Command, aiInterpreted: boolean, notes: readonly string[], now: Date) {
+  async function propose(conversationId: string, state: ChannelState, asked: Command, aiInterpreted: boolean, notes: readonly string[], now: Date) {
     // BUILD-CHAT-E2E-001: with kept steps, the proposal is the whole step list as ONE canonical workflow (and one approval).
     const m = channelCopy(state.language), ended = await endChannelApproval(ctx.platform, conversationId, state.approvalId, now), revoked = ended === 'REVOKED';
     // BUILD-FLOFI-UNIVERSAL-CHANNELS-001: a workflow already in the owner's signing flow may have run; its kept steps are never proposed again.
-    const dropped = inSigningFlow(ended) && (state.steps?.length ?? 0) > 0, kept = dropped ? [] : state.steps ?? [], strategy = canonicalWorkflow([...kept, command]);
-    if (!strategy.ok) return { outcome: 'PROPOSAL_NOT_CANONICAL', replies: [text(m.refused(strategy.code))], state: { ...state, ...dropped ? { steps: [] } : {}, pending: null, approvalId: null },
+    const dropped = inSigningFlow(ended) && (state.steps?.length ?? 0) > 0, kept = dropped ? [] : state.steps ?? [];
+    // BUILD-FLOFI-AI-ORCHESTRATION-001: with the agent the steps kept and the new one are one proposal, as if asked for in one message, so the next change can be about any of them.
+    const whole = agentic && kept.length ? oneProposal([...kept, asked]) : null, command = whole ?? asked, strategy = canonicalWorkflow(whole ? [whole] : [...kept, command]);
+    if (!strategy.ok) return { outcome: 'PROPOSAL_NOT_CANONICAL', replies: [text(m.refused(strategy.code))], state: { ...state, ...dropped ? { steps: [] } : {}, pending: null, approvalId: null, ...state.signing ? { signing: false } : {} },
       handoffId: null, approvalReply: null };
     const intendedWallet = state.shareWallet ?? strategy.intendedWallet;
     if (state.shareWallet && strategy.intendedWallet && (strategy.intendedWallet.namespace !== state.shareWallet.namespace ||
@@ -511,7 +526,8 @@ export function createChannelService(ctx: ChannelContext) {
         state: freshState(state.language), handoffId: null, approvalReply: null };
     const approval = await createChannelApproval(ctx.platform, channelRequester(adapter, conversationId, intendedWallet), strategy, now);
     if (!approval.ok) return { outcome: `APPROVAL_REFUSED`, replies: [text([m.refused(approval.code), ...approval.blockers].join('\n'))],
-      state: { ...state, ...dropped ? { steps: [] } : {}, pending: strategy.command, approvalId: null }, handoffId: null, approvalReply: null };
+      // The whole of what was asked stays, never only its last step; and no link was sent, so a "yes" after this is not about signing one.
+      state: { ...state, ...dropped || whole ? { steps: [] } : {}, pending: command.type === 'ADD_SEQUENCE' ? command : strategy.command, approvalId: null, ...state.signing ? { signing: false } : {} }, handoffId: null, approvalReply: null };
     const preview = core.simulation ? await previewOf(conversationId, strategy, now) : { kind: 'DISABLED' } as const;
     const specs = isStrategyWorkflow(strategy.spec) ? strategy.spec.steps : [strategy.spec];
     const networks = [...new Set(specs.flatMap(spec => spec.action === 'bridge' ? [spec.sourceNetwork, spec.destinationNetwork] : [(spec as { network: string }).network]))];
@@ -533,7 +549,7 @@ export function createChannelService(ctx: ChannelContext) {
     visual: { model: strategy.visual, language: state.language } };
     return { outcome: 'APPROVAL_CREATED', replies: [reply], handoffId: approval.approvalId, approvalReply: { reply, handoffId: approval.approvalId },
       state: { ...state, pending: command.type === 'ADD_SEQUENCE' ? command : strategy.command,
-        ...kept.length ? { steps: kept } : dropped ? { steps: [] } : {}, approvalId: approval.approvalId,
+        ...whole ? { steps: [] } : kept.length ? { steps: kept } : dropped ? { steps: [] } : {}, approvalId: approval.approvalId,
         lastApprovalId: approval.approvalId } };
   }
 

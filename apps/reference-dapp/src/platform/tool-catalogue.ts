@@ -5,7 +5,8 @@
  * the surfaces' own tests against `toolsOn`).
  *
  * It holds no schema, no handler and no wording: each surface keeps the definition it sends and the validator its handler runs. What repeated these facts
- * reads them here: the MCP scopes, timeouts and app-only tools (`mcp/tools.ts`) and the toolkit's telemetry categories (`platform/copilot-tools.ts`).
+ * reads them here: the MCP scopes, timeouts and app-only tools (`mcp/tools.ts`), the toolkit's telemetry categories (`platform/copilot-tools.ts`), and the
+ * categories of the agent's other tools with the surfaces that offer what FloFi does for the person itself (`server/copilot-agent.ts`).
  *
  * The closed replay's interpreter is not a tool surface: it is sent the read-only toolkit and answers with an intent. Pure: no import.
  */

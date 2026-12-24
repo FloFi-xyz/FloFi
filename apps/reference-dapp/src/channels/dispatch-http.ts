@@ -18,7 +18,7 @@ import { channelLogger, type ChannelLogSink } from './core/log.ts';
 import { createChannelService } from './core/service.ts';
 import type { ChannelVisualRenderer } from './core/types.ts';
 import { channelLendingMarkets, channelLendingReads } from './lending.ts';
-import { channelYieldReads, channelYieldTools } from './yields.ts';
+import { channelPublicTools, channelYieldReads } from './yields.ts';
 import { channelSubscriptions } from './subscriptions.ts';
 import { channelProviders, type ProviderSeams } from './providers.ts';
 import { channelProviderStatus, readChannelDeployment } from './registry.ts';
@@ -58,12 +58,12 @@ export async function handleChannelDispatch(request: Request, options: ChannelOp
   if ('code' in host) return json(503, { ok: false, code: host.code });
   const { store, platform } = channelRuntime(env, core, host, options.runtime);
   const providers = channelProviders(result.deployment, options.seams);
-  const admitted = channelMarketAdmission(env, host, store, now), yieldTools = channelYieldTools(env, admitted);
+  const admitted = channelMarketAdmission(env, host, store, now), publicTools = channelPublicTools(env, admitted);
   // BUILD-ADMIN-001: each channel's service interprets with that channel's Copilot settings scope.
   const interpreterFor = (channel: string) => options.interpreter !== undefined ? options.interpreter
     : channelInterpreter(env, { enabled: core.copilot, live: channelLiveCopilot(env, channel === 'WHATSAPP' ? 'WHATSAPP' : 'TELEGRAM', host),
       billingSurface: channel === 'WHATSAPP' ? 'WHATSAPP' : 'TELEGRAM',
-      toolkit: channelRouteToolkit(env, channel === 'TELEGRAM' ? { lendingMarkets: channelLendingMarkets(env), ...yieldTools ? { market: yieldTools } : {} } : {}), metrics: async record => {
+      toolkit: channelRouteToolkit(env, channel === 'TELEGRAM' ? { lendingMarkets: channelLendingMarkets(env), ...publicTools ? { market: publicTools } : {} } : {}), metrics: async record => {
         if (!copilotMetricsEnabled(env, record.mode)) return;
         const at = now();
         await Promise.all([recordCopilotMetrics(() => persistCopilotInterpretation(host, record, at)),

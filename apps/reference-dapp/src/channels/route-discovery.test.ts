@@ -14,12 +14,18 @@ import { setActiveNetworkScope } from '../domain/network-scope';
 import type { MarketDiscoveryView, MarketResearchView } from '../domain/market-intelligence-chat';
 import type { UniversalHttp } from '../server/universal-router/http.ts';
 import { universalRouterMode } from '../server/universal-router/runtime.ts';
+import type { CopilotAgentRequest, CopilotAgentResult } from '../domain/copilot-agent';
+import { marketStrategyAsset } from '../domain/market-execution';
+import type { CopilotResultV2 } from '../domain/copilot-conversation';
+import { toolsOn } from '../platform/tool-catalogue';
+import { agentSurfaceTools, agentToolDefinitions, workflowCall } from '../server/copilot-agent';
 
 // The web path in local mode (no cloud runtime), and no catalog download on either path.
 vi.mock('../server/flow-runtime.ts', () => ({ cloudFlow: async () => null }));
 vi.mock('../server/authoring-catalogs.ts', () => ({ authoringCatalogPreparer: () => async () => undefined }));
 const { marketReadActions } = await import('../server/market-intelligence-reads');
 const { channelMarketReads, channelRouteDiscoveryMode, channelRouteToolkit } = await import('./route-discovery');
+const { channelPublicTools } = await import('./yields');
 const { copilotToolkit } = await import('../server/copilot-toolkit');
 
 beforeAll(registerFixtureCatalogs);
@@ -86,8 +92,9 @@ describe('Issue #149: Channel Core route discovery gate', () => {
     for (const file of ['http.ts', 'dispatch-http.ts']) {
       const source = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8');
       // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: Telegram turns pass the read-only lending comparison port (`channels/lending.ts`) through the same gate.
-      // BUILD-FLOFI-DEFI-INTELLIGENCE-001: and the read-only yield tools (`channels/yields.ts`), Telegram only as well.
-      expect(source, file).toMatch(/toolkit: channelRouteToolkit\(env, (?:route === 'telegram'|channel === 'TELEGRAM') \? \{ lendingMarkets: channelLendingMarkets\(env\), \.\.\.yieldTools \? \{ market: yieldTools \} : \{\} \} : \{\}\)/);
+      // BUILD-FLOFI-DEFI-INTELLIGENCE-001: and the read-only yield tools (`channels/yields.ts`), Telegram only as well. BUILD-FLOFI-AI-ORCHESTRATION-001: with the market and price tools beside them.
+      expect(source, file).toMatch(/publicTools = (?:route === 'telegram' \? )?channelPublicTools\(env, admitted\)/);
+      expect(source, file).toMatch(/toolkit: channelRouteToolkit\(env, (?:route === 'telegram'|channel === 'TELEGRAM') \? \{ lendingMarkets: channelLendingMarkets\(env\), \.\.\.publicTools \? \{ market: publicTools \} : \{\} \} : \{\}\)/);
       expect(source, file).not.toMatch(/channelCopilotToolkit\(/);
     }
   });
@@ -113,12 +120,13 @@ describe('Telegram public Market Intelligence', () => {
     retrievedAt, stale: false, source: { provider: 'coingecko', api: 'onchain' },
   } };
 
-  function telegram() {
-    const interpret = vi.fn(async () => ({ ok: false as const, code: 'COPILOT_UNAVAILABLE' as const }));
+  /** `agent`: the model of these chats never answers (the provider is down), or answers with these in turn, or (false) there is none and FloFi's own readers read first. `interpret` counts the calls. */
+  function telegram(agent: false | readonly CopilotAgentResult[] = []) {
+    const script = [...agent || []], interpret = vi.fn<(request: unknown) => Promise<CopilotAgentResult & CopilotResultV2>>(async () => (script.shift() ?? { ok: false, code: 'COPILOT_UNAVAILABLE' }) as never);
     const read = vi.fn(marketReader({ discover: async ask => ({ ok: true, value: discover(ask.chain!) }), research: async () => ({ ok: true, value: research }) }));
     let state = { ...freshState('EN'), greeted: true };
     const say = async (text: string, surface: 'TELEGRAM' | 'WHATSAPP' = 'TELEGRAM') => {
-      const result = await decideTurn({ state, content: { kind: 'TEXT', text }, optedOut: false, interpret, agent: interpret, market: read, support: 's', privacy: 'p', surface });
+      const result = await decideTurn({ state, content: { kind: 'TEXT', text }, optedOut: false, interpret, ...agent ? { agent: interpret } : {}, market: read, support: 's', privacy: 'p', surface });
       state = parseState(JSON.stringify(result.state), 'EN');
       return { ...result, body: result.replies.map(r => r.text).join('\n') };
     };
@@ -141,7 +149,7 @@ describe('Telegram public Market Intelligence', () => {
     expect(result.replies.every(reply => reply.text.trim().length > 0)).toBe(true);
   });
   it('retains the exact contract through discovery, JSON persistence, research and proposal without making a model call', async () => {
-    const c = telegram(), listed = await c.say('Show me the 10 trending tokens on Base');
+    const c = telegram(false), listed = await c.say('Show me the 10 trending tokens on Base');
     expect(listed.body).toContain('Base');
     expect(listed.command).toBeNull();
     const found = await c.say('Research the second token');
@@ -164,15 +172,40 @@ describe('Telegram public Market Intelligence', () => {
     expect(c.read).toHaveBeenCalledTimes(1);
   });
   it('never infers a portfolio owner from the chat or reads their wallet', async () => {
-    const c = telegram(), result = await c.say('Analyze my portfolio on Base');
+    const c = telegram(false), result = await c.say('Analyze my portfolio on Base');
     // BUILD-FLOFI-DEFI-INTELLIGENCE-001 (intentional): a chat has no wallet to connect; without a portfolio grant on this deployment it says where the portfolio is.
     expect(result.body).toContain('This chat cannot read your portfolio.');
     expect(result.replies.at(-1)?.link?.url).toBe('/app/dashboard');
     expect(c.read).not.toHaveBeenCalled();
     expect(c.interpret).not.toHaveBeenCalled();
+    // The same answer stands in for a model that is down.
+    const down = telegram(), said = await down.say('Analyze my portfolio on Base');
+    expect(said.body).toContain('This chat cannot read your portfolio.'); expect(down.read).not.toHaveBeenCalled(); expect(down.interpret).toHaveBeenCalledTimes(1);
+  });
+  it('a market question typed to a provider that is down is still answered, once, and an order or an alert is never guessed', async () => {
+    const c = telegram(), listed = await c.say('Show me the 10 trending tokens on Base');
+    expect(listed).toMatchObject({ outcome: 'COPILOT_ANSWER', command: null }); expect(listed.body).toContain('CoinGecko'); expect(c.interpret).toHaveBeenCalledTimes(1);
+    // What the list was of is remembered as after any other: "the second token" is one of it, in Portuguese too.
+    expect((await c.say('pesquise o segundo token')).body).toContain(address);
+    for (const order of ['Swap 10 USDC into this token on Base', 'Notify me when this Base token reaches $0.50', 'compre 5 USDC do segundo token']) {
+      const failed = await c.say(order); expect(failed, order).toMatchObject({ action: 'REPLY', outcome: 'COPILOT_FAILED', command: null }); expect(failed.state.pending, order).toBeNull(); expect(failed.replies.at(-1)!.link, order).toBeNull();
+    }
+  });
+  it('the model that answers names a token of its own list, and FloFi resolves that exact contract', async () => {
+    const shown = { ok: true, text: 'Here are two on Base.', intent: null, lifecycle: null, tools: ['discover_tokens'], market: { list: [{ ...token, address: '0x' + '1'.repeat(40), symbol: 'ONE', name: 'One' }, token] } } as unknown as CopilotAgentResult;
+    const order = workflowCall('propose_workflow_steps', JSON.stringify({ language: 'EN', actions: [{ type: 'SWAP', network: 'BASE', inputAsset: 'USDC', outputAsset: marketStrategyAsset(token, false), amount: '10', slippageBps: null }], placement: null }), null);
+    if (!order?.ok || order.terminal.kind !== 'INTENT') throw new Error(JSON.stringify(order));
+    const c = telegram([shown, { ok: true, text: '', intent: order.terminal.intent, lifecycle: null, ...order.terminal.typed ? { typed: order.terminal.typed } : {} }]);
+    expect((await c.say('qué hay de nuevo en Base?')).body).toBe('Here are two on Base.');
+    const proposed = await c.say('mete 10 USDC en el segundo'); expect([proposed.action, proposed.body]).toEqual(['PROPOSE', '']);
+    // What it wrote is the exact asset FloFi gave it for the second of the list.
+    expect((c.interpret.mock.calls[1]![0] as CopilotAgentRequest).market!.list[1]).toMatchObject({ position: 2, address, asset: marketStrategyAsset(token, false) });
+    expect(strategyOfCommand(proposed.command!)).toMatchObject({ action: 'swap', network: 'base', inputAsset: 'USDC', outputAsset: 'WETH', amount: '10' });
+    // The reader of market sentences was not asked: the model has tools of its own for them.
+    expect(c.read).not.toHaveBeenCalled(); expect(c.interpret).toHaveBeenCalledTimes(2);
   });
   it('resolves a price alert for the researched contract, leaves creation in FloFi and clears references on cancel', async () => {
-    const c = telegram();
+    const c = telegram(false);
     await c.say('Show me the 10 trending tokens on Base');
     await c.say('Research the second token');
     const alert = await c.say('Notify me when this Base token reaches $0.50');
@@ -190,7 +223,7 @@ describe('Telegram public Market Intelligence', () => {
       metadata: null, market: { priceUsd: 60000, totalReserveUsd: null, fdvUsd: null, marketCapUsd: null, volume24hUsd: null }, holders: null, pools: null, history: null, trades: null,
       observations: [], limitations: [], notices: [], sections: [], retrievedAt, stale: false, source: { provider: 'coingecko', api: 'onchain' } } } }));
     const interpret = vi.fn(async () => ({ ok: false as const, code: 'COPILOT_UNAVAILABLE' as const })), catalogs = vi.fn(async () => undefined);
-    const say = (text: string) => decideTurn({ state: { ...freshState('EN'), greeted: true }, content: { kind: 'TEXT', text }, optedOut: false, interpret, agent: interpret, catalogs,
+    const say = (text: string) => decideTurn({ state: { ...freshState('EN'), greeted: true }, content: { kind: 'TEXT', text }, optedOut: false, interpret, catalogs,
       market: marketReader({ discover: discovery, research }), support: 's', privacy: 'p', surface: 'TELEGRAM' });
     const alert = await say('Notify me when cbBTC drops 10% from now');
     expect(alert).toMatchObject({ outcome: 'COPILOT_AUTOMATION_PROPOSAL', command: null });
@@ -199,6 +232,16 @@ describe('Telegram public Market Intelligence', () => {
     const purchase = await say('Buy 10 USDC of cbBTC on Base every Monday at 9am');
     expect(purchase.state.copilot).toMatchObject({ automation: { created: false, input: { kind: 'SCHEDULED_DCA', action: { side: 'BUY', network: 'base', amount: '10', token: { mint: cbbtc.address } } } } });
     expect(purchase.state.approvalId).toBeNull(); expect(interpret).not.toHaveBeenCalled();
+  });
+  it('gives Telegram\'s agent every tool the catalogue lists there, charged to the chat\'s admission, and none of the market tools to WhatsApp', async () => {
+    const admitted = vi.fn<(conversation?: string, cost?: number) => Promise<boolean>>(async () => false), tools = channelPublicTools({}, admitted)!;
+    const names = (surface: 'TELEGRAM' | 'WHATSAPP') => [...new Set([...channelRouteToolkit({}, surface === 'TELEGRAM' ? { market: tools } : {})!.definitions, ...agentSurfaceTools(surface), ...agentToolDefinitions({ surface, workflow: true, open: true }), ...agentToolDefinitions({ surface, workflow: true, open: false })].map(tool => String(tool.name)))];
+    // `flofi_reference` and the opener are the agent's own on every surface.
+    for (const surface of ['TELEGRAM', 'WHATSAPP'] as const) for (const name of toolsOn(surface).filter(name => name !== 'flofi_reference')) expect(names(surface), `${name} on ${surface}`).toContain(name);
+    for (const name of ['discover_tokens', 'research_token', 'compare_tokens', 'get_market_price', 'discover_yield_markets']) { expect(names('TELEGRAM')).toContain(name); expect(names('WHATSAPP')).not.toContain(name); }
+    const refused = await tools.run('discover_tokens', JSON.stringify({ mode: 'trending', network: 'base' }), context); expect(JSON.stringify(refused.output)).toMatch(/"ok":false|LIMIT/);
+    for (const [conversation] of admitted.mock.calls) expect(conversation).toBeUndefined();
+    expect(channelPublicTools({ FLOFI_COPILOT_TOOLS: 'off' }, admitted)).toBeNull();
   });
   it('charges the conversation before provider access and honors the operator switch', async () => {
     const allow = vi.fn(async () => false), host = { tenantId: 'test', db: {} as never }, now = () => new Date(retrievedAt);

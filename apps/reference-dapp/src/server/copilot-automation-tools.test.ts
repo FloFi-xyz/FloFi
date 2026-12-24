@@ -18,7 +18,7 @@ describe('the automation tools of the agent', () => {
     expect(automationToolCall('propose_automations', '{"rules":[{"kind":"PRICE_REPORT","schedule":{"frequency":"DAILY","time":"08:00"},"report":[{"asset":"ETH"}]}]}', NOW)).toMatchObject({ ok: true, call: { op: 'PROPOSE', replaces: false, rules: [{ kind: 'PRICE_REPORT' }] } });
   });
   it('a tool never does another\'s work, and what is wrong is said where it is', () => {
-    expect(automationToolCall('show_guardians', '{}', NOW)).toBeNull(); expect(automationToolCall('manage_automations', '{"op":"CHANGE","changes":[{"type":"RENAME","name":"x"}]}', NOW)).toMatchObject({ ok: false, code: 'NOT_THIS_TOOL' }); expect(automationToolCall('manage_automations', 'x', NOW)).toMatchObject({ ok: false, code: 'ARGUMENTS_INVALID', detail: 'not valid JSON' }); expect(automationToolCall('manage_automations', '[]', NOW)).toMatchObject({ ok: false });
+    expect(automationToolCall('manage_guardians', '{}', NOW)).toBeNull(); expect(automationToolCall('manage_automations', '{"op":"CHANGE","changes":[{"type":"RENAME","name":"x"}]}', NOW)).toMatchObject({ ok: false, code: 'NOT_THIS_TOOL' }); expect(automationToolCall('manage_automations', 'x', NOW)).toMatchObject({ ok: false, code: 'ARGUMENTS_INVALID', detail: 'not valid JSON' }); expect(automationToolCall('manage_automations', '[]', NOW)).toMatchObject({ ok: false });
     expect(automationToolCall('manage_automations', '{"op":"PAUSE","target":{"ruleId":"aut_x"}}', NOW)).toMatchObject({ ok: false, field: 'target.ruleId' }); expect(automationToolCall('change_automation', '{"changes":[{"type":"AMOUNT","op":"INCREASE"}]}', NOW)).toMatchObject({ ok: false, code: 'VALUE_MISSING', field: 'changes[0].value', detail: expect.stringContaining('Ask them') });
   });
 });

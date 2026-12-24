@@ -31,8 +31,11 @@ export const COPILOT_AGENT_LIMITS = Object.freeze({
   /** How many times one turn may hand an engine result back to the model (to rephrase it, or to correct its own arguments). */ maxFeedbackRounds: 2,
   maxFeedbackLength: 1_200, maxFeedbackOptions: 6,
 });
-/** The steps of the execution journey a conversation may start. Each is the journey's own entry point; none of them signs or submits. */
-export const COPILOT_AGENT_LIFECYCLE = ['REVIEW', 'REFRESH', 'ROUTE', 'STATUS', 'UNDO'] as const;
+/**
+ * The steps of the execution journey a conversation may start. Each is the journey's own entry point; none of them signs or submits.
+ * COSTS and BLOCKER are read: FloFi shows the figures of the current simulation, or says what keeps the workflow from going on.
+ */
+export const COPILOT_AGENT_LIFECYCLE = ['REVIEW', 'REFRESH', 'ROUTE', 'STATUS', 'UNDO', 'COSTS', 'BLOCKER'] as const;
 export type CopilotAgentLifecycle = (typeof COPILOT_AGENT_LIFECYCLE)[number];
 /** How many things one round may ask FloFi to do itself. At most one of a turn changes the plan (an intent) or starts a journey step. */
 export const AGENT_MAX_ASKS = 4;
@@ -40,14 +43,15 @@ export const AGENT_MAX_ASKS = 4;
 export type SurfaceAsk =
   | { readonly kind: 'PORTFOLIO'; readonly asked: import('./portfolio-intent').PortfolioScopeAsk }
   | { readonly kind: 'EARNING'; readonly asked: import('./yield-chat').YieldScope }
-  | { readonly kind: 'GUARDIANS'; readonly asked: import('./guardian-spec').GuardianCall }
+  | { readonly kind: 'GUARDIANS'; readonly asked: import('./guardian-spec').GuardianCall;
+      /** The other Guardian calls of the same turn: they are answered together, from one read (`agentTurnSteps`). The server sends one ask for each. */ readonly more?: readonly import('./guardian-spec').GuardianCall[] }
   | { readonly kind: 'AUTOMATIONS'; readonly asked: import('./automation-rules').AutomationCall }
   | { readonly kind: 'ACCOUNT'; readonly asked: import('./account-actions').AccountAsk }
   | { readonly kind: 'GUIDED'; readonly asked: import('./guided-flows').GuidedAsk };
 
 /** What FloFi's engine answered to the capability the model called, handed back so the model can say it naturally or correct its arguments. */
 export type CopilotAgentFeedback = {
-  /** The intent the engine resolved, exactly as the server returned it. */ readonly intent: unknown;
+  /** What the engine resolved, exactly as the server returned it: a CopilotIntentV2, or `{ kind: 'AUTOMATIONS', call }` for a proposed automation FloFi refused. */ readonly intent: unknown;
   readonly outcome: 'CLARIFICATION' | 'UNSUPPORTED' | 'FAILED';
   /** FloFi's own words for the outcome (saved names masked, addresses redacted). */ readonly text: string;
   readonly options: readonly string[];
@@ -76,7 +80,7 @@ export type CopilotAgentResult =
     readonly portfolio?: import('./portfolio-intent').PortfolioScopeAsk;
     /** B04: the model asked FloFi to show what the person's own assets could earn (`show_portfolio_yield`), in closed fields. As for the portfolio: FloFi reads and answers, and the model receives nothing. */
     readonly earning?: import('./yield-chat').YieldScope;
-    /** BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): the model asked FloFi to answer about the person's Guardians (`show_guardians`), in closed fields. As for the portfolio, it receives nothing. */
+    /** BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): the older, untyped request about the person's Guardians. No server sends it any more (`asks`, `GUARDIANS`) and the web does not read it: kept until the chat channels take the typed call. */
     readonly guardians?: import('./guardian-chat').GuardianAsked;
     /**
      * B03: the markets a yield tool returned in this turn, as FloFi writes them for the person (`text`, from the tool's own result) and as the conversation remembers them (`context`, ids alone).
@@ -91,7 +95,8 @@ export type CopilotAgentResult =
      * market memory. Checked again by the browser (`marketPatchOf`).
      */
     readonly market?: import('./market-agent-context').MarketContextPatch;
-    /** BUILD-FLOFI-AI-ORCHESTRATION-001: what the round asked FloFi to do itself, in order (at most `AGENT_MAX_ASKS`). */ readonly asks?: readonly SurfaceAsk[];
+    /** BUILD-FLOFI-AI-ORCHESTRATION-001: what the round asked FloFi to do itself, in order (at most `AGENT_MAX_ASKS`). A surface goes through them with `agentTurnSteps` (`domain/copilot-conversation.ts`). */ readonly asks?: readonly SurfaceAsk[];
+    /** How many of `asks` were asked before the plan change or journey step of the same turn; absent when there is none. */ readonly intentAt?: number;
     /** The agent's own fields beside `intent` (a share of the balance, a contact, a relative change): the interpreter's contract does not have them. */ readonly typed?: AgentTyped;
     /** Calls of the round that did not run (a second change of the plan): FloFi says that one was made. */ readonly notRun?: number }
   | { readonly ok: false; readonly code: string; readonly retryAfterSeconds?: number };

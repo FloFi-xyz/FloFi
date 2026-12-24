@@ -600,7 +600,8 @@ export function commandIsValid(input: unknown): input is Command {
     case 'DISCONNECT': return [command.from, command.to].every(value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value));
     // BUILD-SOLANA-MAINNET-001 (requirement D): any action can be deleted, whatever its identifier (authored, Copilot, lending or BUILD-009 ids).
     case 'REMOVE': return nodeRef(command.nodeId);
-    case 'REMOVE_MANY': return command.source === 'CANVAS' && Array.isArray(command.nodeIds)
+    // The Canvas selection, or "remove both" in the chat (a proposal the person still applies).
+    case 'REMOVE_MANY': return Array.isArray(command.nodeIds)
       && command.nodeIds.length > 0 && command.nodeIds.length <= 1024
       && command.nodeIds.every(nodeRef) && new Set(command.nodeIds).size === command.nodeIds.length;
     case 'AUTHOR_COMPOSITION': {

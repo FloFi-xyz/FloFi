@@ -75,7 +75,7 @@ export function nextStreamView(view: CopilotStreamView | null, event: CopilotAge
   if (event.type === 'text') return { text: event.text, progress: null, tools: [] };
   return { text: view?.text ?? '', progress: event.step, tools: event.step === 'TOOLS' ? event.tools : [] };
 }
-/** The step as the chat names it: only what is really running (FloFi's read-only tools by kind, or FloFi preparing a proposal). */
+/** The step as the chat names it: only what is really running (FloFi's tools by kind, or FloFi preparing a proposal). A tool with no words of its own is FloFi working. */
 export function streamProgressLabel(view: CopilotStreamView): string | null {
   if (view.progress === 'WORKFLOW') return 'Preparing the proposal…';
   if (view.progress !== 'TOOLS') return null;
@@ -83,7 +83,8 @@ export function streamProgressLabel(view: CopilotStreamView): string | null {
   if (['find_routes', 'get_quote', 'plan_goal'].some(tool => tools.has(tool))) return 'Checking routes and quotes…';
   if (tools.has('show_portfolio_yield')) return 'Comparing your assets with the markets…';
   if (tools.has('show_portfolio_report')) return 'Reading your portfolio…';
-  if (tools.has('show_guardians')) return 'Reading your Guardians…';
+  if (tools.has('manage_guardians')) return 'Reading your Guardians…';
+  if (['propose_automations', 'change_automation'].some(tool => tools.has(tool))) return 'Preparing the proposal…';
   if (['discover_yield_markets', 'compare_yield_markets', 'get_yield_history'].some(tool => tools.has(tool))) return 'Reading yield markets…';
   if (tools.has('compare_lending_markets')) return 'Comparing lending markets…';
   if (tools.has('resolve_asset')) return 'Looking up the token…';

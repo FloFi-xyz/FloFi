@@ -5,7 +5,7 @@
  * takes the button of a card. It stands beside the tools of the person's portfolio and not among the workflow capabilities, so both providers have it from the first round.
  *
  * BUILD-FLOFI-AI-ORCHESTRATION-001: the fields are the whole request, for no word is read again after them. A call that is not whole is answered with a code (`readGuardianCall`), so the model corrects it
- * or asks. The tool keeps its name: what a call does is show a list, a history or a card, and never the change itself.
+ * or asks. What a call does is show a list, a history or a card, and never the change itself.
  */
 import { COMPARISONS } from '../automations/expression';
 import { GUARDIAN_LIMITS, GUARDIAN_METRICS, GUARDIAN_MODES, GUARDIAN_RECIPES, GUARDIAN_TYPES, guardianMetrics } from '../automations/guardian';
@@ -14,7 +14,7 @@ import { GUARDIAN_CARDS_MAX } from '../domain/guardian-card';
 import { GUARDIAN_CALL_OPS, GUARDIAN_REFS, GUARDIAN_STEPS, GUARDIAN_UNITS } from '../domain/guardian-spec';
 import { PORTFOLIO_NETWORKS, PORTFOLIO_PROTOCOLS } from '../domain/portfolio-intent';
 
-export const GUARDIAN_TOOL_NAME = 'show_guardians';
+export const GUARDIAN_TOOL_NAME = 'manage_guardians';
 type Schema = Readonly<Record<string, unknown>>;
 const said = (description: string): Schema => ({ type: 'string', description }), one = (values: readonly string[], description?: string): Schema => ({ type: 'string', enum: [...values], ...description ? { description } : {} });
 const many = (values: readonly string[], description?: string): Schema => ({ type: 'array', items: { type: 'string', enum: [...values] }, ...description ? { description } : {} }), whole = (description: string): Schema => ({ type: 'integer', description });
@@ -52,6 +52,6 @@ export const GUARDIAN_TOOL: Readonly<Record<string, unknown>> = Object.freeze({ 
     type: one(GUARDIAN_TYPES, 'PREPARE: the kind of position, when the step does not say it.'), prepare: { ...PREPARE, description: 'PREPARE: the step now. Without `which` it is for a position of theirs and needs its goal.' },
     continueRebalance: flag('PREPARE: open the new position after the exit of a rebalance.') }, ['op']) });
 /** What the agent is told of it, one paragraph of `# Knowledge and facts`. */
-export const GUARDIAN_INSTRUCTION = '- Guardians (monitoring or alerts about the user\'s own loans, pools, deposits, stablecoins or idle balances; which of their positions need attention; preparing a rebalance): when show_guardians is among your tools, call it at once and write nothing else. '
-  + 'FloFi reads their Guardians and answers in your place. Never say that one was created, changed, paused or deleted: only the user\'s button does that. Never send a number the user did not give; when a goal or a number is needed and they gave none, ask for it in one short question. '
+export const GUARDIAN_INSTRUCTION = `- Guardians (monitoring or alerts about the user's own loans, pools, deposits, stablecoins or idle balances; which of their positions need attention; preparing a rebalance or a repayment): when ${GUARDIAN_TOOL_NAME} is among your tools, call it at once. `
+  + 'You never see their Guardians: FloFi reads them and answers in your place, and only the user\'s own confirmation creates, changes, pauses or deletes one. Never send a number the user did not give: when a goal or a number is needed, ask for it. '
   + 'A number for a card on screen is an EDIT of CARD, never of a saved Guardian.';

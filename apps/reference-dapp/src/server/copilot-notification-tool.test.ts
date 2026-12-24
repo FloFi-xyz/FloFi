@@ -22,7 +22,7 @@ describe('P04-A: the agent knows FloFi\'s Telegram integration and the person\'s
       expect(instructions).toContain('Never say FloFi has no Telegram integration.');
       expect(instructions).toContain('get_notification_status');
     }
-    expect(telegramCapabilityNote()).toMatch(/propose_automation .*nothing is scheduled until they confirm/);
+    expect(telegramCapabilityNote()).toMatch(/propose_automations.*nothing is scheduled until they confirm/);
     // Surfaces without the status tool (the Telegram and WhatsApp agents) never claim a link state.
     expect(telegramCapabilityNote()).toContain('Without that tool you cannot see their link state: never claim it');
   });

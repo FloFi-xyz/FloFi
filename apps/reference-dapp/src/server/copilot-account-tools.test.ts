@@ -10,7 +10,7 @@ describe('the account tools', () => {
   it('are few and small, and have names every provider takes', () => {
     expect(tools.map(tool => tool.name)).toEqual([...ACCOUNT_TOOL_NAMES]);
     for (const { name, strict, parameters } of tools) { expect(name).toMatch(/^[a-z_]{1,64}$/); expect(strict).toBe(false); expect(parameters.additionalProperties).toBe(false); expect(isAccountTool(name)).toBe(true); for (const field of parameters.required) expect(parameters.properties).toHaveProperty(field); }
-    expect(Buffer.byteLength(JSON.stringify(ACCOUNT_TOOLS))).toBeLessThan(7_000); expect(ACCOUNT_INSTRUCTION.length).toBeLessThan(900); expect(isAccountTool('show_guardians')).toBe(false);
+    expect(Buffer.byteLength(JSON.stringify(ACCOUNT_TOOLS))).toBeLessThan(7_000); expect(ACCOUNT_INSTRUCTION.length).toBeLessThan(900); expect(isAccountTool('manage_guardians')).toBe(false);
   });
   it('name only operations, pages and values that the reader knows', () => {
     for (const { name, parameters } of tools) for (const [field, choices] of [['op', parameters.properties.op?.enum], ['page', parameters.properties.page?.enum]] as const) for (const choice of choices ?? []) {
