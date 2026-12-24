@@ -40,9 +40,10 @@ const summary = (row: SummaryRow): RunSummary => ({ runId: row.run_id, workflowI
 const SUMMARY_COLUMNS = `run_id, workflow_id, flow, status, provenance, owner_account, error_code, needs_observation, attention_required, has_evidence,
   log_version::text AS log_version, created_at, updated_at, updated_at::text AS updated_cursor`;
 const RUN_COLUMNS = `${SUMMARY_COLUMNS}, namespace, log_name`;
-/** BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P04): the chain has since proven that this run's unanswered wallet batch never ran (an append-only event). */
-const BATCH_NEVER_RAN = `EXISTS (SELECT 1 FROM workflow_run_events e WHERE e.tenant_id = r.tenant_id AND e.run_id = r.run_id AND e.kind = 'GROUP_AFTER_CLOSE'
-        AND e.code = 'WALLET_BATCH_NOT_EXECUTED')`;
+/** BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P04): the chain has since proven that this run's unanswered wallet batch never ran (an append-only event), and no wallet answer says otherwise. */
+const BATCH_NEVER_RAN = `(EXISTS (SELECT 1 FROM workflow_run_events e WHERE e.tenant_id = r.tenant_id AND e.run_id = r.run_id AND e.kind = 'GROUP_AFTER_CLOSE'
+        AND e.code = 'WALLET_BATCH_NOT_EXECUTED') AND NOT EXISTS (SELECT 1 FROM workflow_run_events a WHERE a.tenant_id = r.tenant_id AND a.run_id = r.run_id
+        AND a.kind = 'GROUP_ANSWER_AFTER_STOP' AND (a.detail->>'batchIdReported' = 'true' OR a.detail->>'hashes' ~ '^[1-9][0-9]*$')))`;
 /**
  * BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001 (History deletion): a card the Editor executes in one wallet confirmation is a ONE-step workflow
  * run requested by the Editor (`requester_kind = 'EDITOR_SESSION' AND step_count = 1`, possible only once the certified migration 0032 is

@@ -34,13 +34,13 @@ import type { EvmGroupCalls } from '../user-funded/evm-calls.ts';
 import type { StepFacts } from '../user-funded/evm-reconcile.ts';
 import { bridgeOf, bridgeProgressOf, observeBridgeDelivery, type BridgeDelivery } from '../user-funded/bridge-delivery.ts';
 import type { BoundResolution, GroupRecord, RunRecord, RunStepRecord, StepOutcome, WorkflowRunStore } from './pg-store.ts';
-import { ADVANCE_RETRY_MS, AFTER_CLOSE_RETRY_MS, AFTER_CLOSE_WATCH_MS, CIRCLE_OPERATION_NOT_INCLUDED, TERMINAL_RUN, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_SETTLE_MS, groupInFlight, walletBatchUnanswered, type RunState } from './state-machine.ts';
+import { ADVANCE_RETRY_MS, ADVANCE_TRANSIENT_RETRY_MS, AFTER_CLOSE_RETRY_MS, AFTER_CLOSE_WATCH_MS, CIRCLE_OPERATION_NOT_INCLUDED, TERMINAL_RUN, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_SETTLE_MS, groupInFlight, walletBatchUnanswered, type RunState } from './state-machine.ts';
 import { executionRefusal } from '../server/execution-guard.ts';
 import { plannedStrategyOf } from '../user-funded/circle-gas.ts';
 import { expireTokenGasPreparation } from './owner-step-circle.ts';
 import { missingDeliveryProof } from './received-amounts.ts';
 import { recomposeWithCatalogs } from '../platform/recompose.ts';
-import { batchAnswerLost, lostBatchAnswer } from './lost-batch-answer.ts';
+import { batchAnswerLost, LOST_ANSWER_PATIENCE_MS, lostBatchAnswer } from './lost-batch-answer.ts';
 import { stepIdentities, type StepBinding, type StepSpend } from './step-identity.ts';
 
 export type Pass = { readonly state: RunState; readonly code: string | null; readonly retryMs: number | null; readonly progressed: boolean };
@@ -212,6 +212,9 @@ export async function userFundedPass(deps: UserFundedPassDeps, run: RunRecord): 
   if (batchAnswerLost(g, now)) {
     const answer = await lostBatchAnswer(deps, run, g, run.expiresAt <= now);
     if (answer === 'RECOVERED') return { ...settled(run), progressed: true };
+    // Expired before the chain could say (a deadline not final yet, a provider that did not answer): asked again for an hour, never closed as unknown for that.
+    const since = Math.max(run.expiresAt.getTime(), g.validUntil?.getTime() ?? 0);
+    if (run.expiresAt <= now && (answer === 'OPEN' || answer === 'UNREAD') && now.getTime() < since + LOST_ANSWER_PATIENCE_MS) return settled(run, ADVANCE_TRANSIENT_RETRY_MS);
     if (run.expiresAt <= now) return block('WORKFLOW_RUN_EXPIRED', { neverRan: answer === 'NOT_EXECUTED' });
   }
   // At the run's expiry a group nobody signed yet is blocked — never one the owner's wallet may still be confirming: a wallet batch inside its

@@ -292,9 +292,11 @@ export function taskIncident(task: StoppedTask): Incident {
 const UNKNOWN_BATCH = `(r.state IN ('HALTED', 'CANCELLED')
   AND (EXISTS (SELECT 1 FROM workflow_run_steps s WHERE s.tenant_id = r.tenant_id AND s.run_id = r.run_id AND s.code = $2)
     OR EXISTS (SELECT 1 FROM workflow_run_groups g WHERE g.tenant_id = r.tenant_id AND g.run_id = r.run_id AND g.code = $2)))`;
-/** BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P04): the run has such groups, and every one has since been proven never to have run (`settleClosedBatch`). */
+/** BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P04): the run has such groups, and every one has since been proven never to have run (`settleClosedBatch`), with no wallet answer against it. */
 const BATCHES_SETTLED = `COALESCE((SELECT bool_and(EXISTS (SELECT 1 FROM workflow_run_events e WHERE e.tenant_id = g.tenant_id AND e.run_id = g.run_id AND e.kind = 'GROUP_AFTER_CLOSE'
-    AND e.detail->>'group' = g.group_index::text AND e.detail->>'finding' = 'WALLET_BATCH_NOT_EXECUTED'))
+    AND e.detail->>'group' = g.group_index::text AND e.detail->>'finding' = 'WALLET_BATCH_NOT_EXECUTED')
+    AND NOT EXISTS (SELECT 1 FROM workflow_run_events a WHERE a.tenant_id = g.tenant_id AND a.run_id = g.run_id AND a.kind = 'GROUP_ANSWER_AFTER_STOP'
+      AND a.detail->>'group' = g.group_index::text AND (a.detail->>'batchIdReported' = 'true' OR a.detail->>'hashes' ~ '^[1-9][0-9]*$')))
   FROM workflow_run_groups g WHERE g.tenant_id = r.tenant_id AND g.run_id = r.run_id AND g.code = $2), false)`;
 /** The rule for this deployment's database access: where the Admin cannot read those facts yet, a settled run simply stays listed. */
 export const unknownWalletBatchRule = async (db: Database): Promise<string> => await lateAnswersReadable(db).catch(() => false) ? `(${UNKNOWN_BATCH} AND NOT ${BATCHES_SETTLED})` : UNKNOWN_BATCH;

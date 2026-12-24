@@ -240,14 +240,15 @@ export async function reconcileWalletBatch(t: ReconciliationTransport, group: Ev
     return { status: 'MISMATCH', code: 'WALLET_BATCH_PARTIALLY_EXECUTED', gasPaid, transactions: [...hashes] };
   if (receipts.some(r => r.status !== '0x1')) return { status: 'REVERTED', code: 'SUBMISSION_REVERTED', gasPaid, transactions: [...hashes] };
   // A self-call to an account without code can succeed without executing any of the decoded native transfers.
-  if (t.batchPayment && group.calls.some(c => c.kind === 'NATIVE_TRANSFER')) {
+  // BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (security review): for every batch with native value, not only a Batch Payment (whose unreadable code also waits).
+  if (t.batchPayment ? group.calls.some(c => c.kind === 'NATIVE_TRANSFER') : evmCallsOf(group).some(c => c.value > 0n)) {
     for (const [index, tx] of txs.entries()) {
       if (tx.to?.toLowerCase() !== group.owner) continue;
       const block = receipts[index]!.blockNumber;
-      if (typeof block !== 'string' || !/^0x[0-9a-f]+$/i.test(block)) return { status: 'PENDING' };
+      if (typeof block !== 'string' || !/^0x[0-9a-f]+$/i.test(block)) { if (!t.batchPayment) continue; return { status: 'PENDING' }; }
       const code = await t.rpc('eth_getCode', [group.owner, block]).catch(() => null);
       if (code === '0x') return { status: 'MISMATCH', code: 'RECONCILIATION_CALLS_MISMATCH', gasPaid, transactions: [...hashes] };
-      if (typeof code !== 'string' || !/^0x(?:[0-9a-f]{2})+$/i.test(code)) return { status: 'PENDING' };
+      if (t.batchPayment && (typeof code !== 'string' || !/^0x(?:[0-9a-f]{2})+$/i.test(code))) return { status: 'PENDING' };
     }
   }
   const attributed = attributeLegs(group, receipts.flatMap(r => r.logs ?? []));

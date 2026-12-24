@@ -11,7 +11,7 @@ import { createTestDatabase, type TestDatabase } from '../../../../packages/clou
 import { createEvmDouble } from '../delegation/harness/evm-double.ts';
 import { BASE_MAINNET_SWAP } from '../domain/public-testnet-swap.ts';
 import { claimApproval, workflowRunStatus } from '../platform/index.ts';
-import { workflowRunCancel, workflowRunUserFundedAuthorize, workflowRunUserFundedPrepare, workflowRunUserFundedStart } from '../platform/approve.ts';
+import { workflowRunCancel, workflowRunUserFundedAuthorize, workflowRunUserFundedPrepare, workflowRunUserFundedReport, workflowRunUserFundedStart } from '../platform/approve.ts';
 import { ownedRun } from '../platform/workflow-run-approvals.ts';
 import { runAdminCommand } from '../admin/cli-commands.ts';
 import { discoverIncidents } from '../admin/support/incidents.ts';
@@ -29,7 +29,7 @@ const pay = (asset: string, recipient: string, amount: string) => ({ action: 'tr
 type Batch = { group: EvmGroupCalls; request: { id: string }; preparedAt: string };
 
 /** Two payments as ONE batch, prepared and handed to the owner's wallet, which never answers. */
-async function handedOut(db: TestDatabase['db'], asset: 'USDC' | 'ETH' = 'USDC') {
+async function handedOut(db: TestDatabase['db'], asset: 'USDC' | 'ETH' = 'USDC', preparedLate = false) {
   let clock: () => Date = () => new Date();
   const seconds = () => Math.floor(clock().getTime() / 1000), base = createEvmDouble(8453, seconds, { profile: BASE_MAINNET_SWAP });
   /** When each block was mined, and the account's own transactions: what an archive node answers and the double does not keep. */
@@ -50,14 +50,26 @@ async function handedOut(db: TestDatabase['db'], asset: 'USDC' | 'ETH' = 'USDC')
   clock = h.d.now;
   if (asset === 'ETH') base.control.disableSimulation();
   const owner = h.d.evmOwner.address.toLowerCase(), wallets = [h.evm, h.sol];
+  // An account MetaMask has already upgraded: a self-call to an address without code would execute nothing.
+  base.control.upgrade(owner);
   base.control.fundNative(owner, 10n ** 17n); base.control.fundToken(owner, USDC, 50_000_000n);
   const mine = async (blocks: number) => { base.control.mineBlocks(blocks); mined.push({ block: await head(), at: seconds() }); };
   mined.push({ block: 0, at: seconds() });
-  const approval = await h.request({ version: 2, steps: asset === 'USDC' ? [pay('USDC', A, '1.5'), pay('USDC', B, '2')] : [pay('ETH', A, '0.001'), pay('ETH', B, '0.002')] });
+  const approval = await h.request({ version: 2, steps: asset === 'USDC' ? [pay('USDC', A, '1.5'), pay('USDC', B, '2')] : [pay('ETH', A, '0.007'), pay('ETH', B, '0.004')] });
   await claimApproval(h.surface, approval.secret, wallets, true, h.d.now());
   await workflowRunUserFundedStart(h.surface, approval.approvalId, wallets, METAMASK);
+  // The owner came back minutes before the run's week ends.
+  if (preparedLate) { h.d.advance((await h.store.byId((await ownedRun(h.runs, approval.approvalId, wallets)).runId))!.expiresAt.getTime() - h.d.now().getTime() - 15 * 60_000); await mine(1); }
   const p = (await workflowRunUserFundedPrepare(h.surface, approval.approvalId, wallets, 0)).prepared as unknown as Batch;
   const runId = (await ownedRun(h.runs, approval.approvalId, wallets)).runId;
+  /** A second run of the same owner with the same payments, handed out as well. */
+  const another = async () => {
+    const approval = await h.request({ version: 2, steps: [pay('USDC', A, '1.5'), pay('USDC', B, '2')] });
+    await claimApproval(h.surface, approval.secret, wallets, true, h.d.now());
+    await workflowRunUserFundedStart(h.surface, approval.approvalId, wallets, METAMASK);
+    const p = (await workflowRunUserFundedPrepare(h.surface, approval.approvalId, wallets, 0)).prepared as unknown as Batch;
+    return { approval, p, runId: (await ownedRun(h.runs, approval.approvalId, wallets)).runId };
+  };
   const executes = async () => {
     h.d.advance(20_000); await mine(1);
     const hash = base.control.walletBatch(owner, evmCallsOf(p.group)), block = await head();
@@ -71,7 +83,7 @@ async function handedOut(db: TestDatabase['db'], asset: 'USDC' | 'ETH' = 'USDC')
     userFunded: h.runs.userFunded ?? null }, runId);
   const view = async () => (await workflowRunStatus(h.surface, approval.approvalId, wallets)).view.workflowRun!.run;
   const windows = async () => (await h.store.events(runId, 1_000)).filter(e => e.kind === 'GROUP_BATCH_WINDOW').map(e => ({ code: e.code, ...e.detail }));
-  return { h, base, owner, wallets, approval, p, runId, executes, windowCloses, expires, pass, view, windows, faults };
+  return { h, base, owner, wallets, approval, p, runId, another, executes, windowCloses, expires, pass, view, windows, faults };
 }
 const withDatabase = (run: (db: TestDatabase['db']) => Promise<void>) => async () => { const t = await createTestDatabase(); try { await run(t.db); } finally { await t.drop(); } };
 
@@ -95,6 +107,29 @@ describe('BUILD-FLOFI-EXECUTION-RECONCILIATION-003: the wallet executed the batc
     await workflowRunUserFundedAuthorize(s.h.surface, s.approval.approvalId, s.wallets, 0, { kind: 'EVM_WALLET_BATCH', batchId: s.p.request.id }).catch(() => undefined);
     await s.pass();
     expect((await s.h.store.events(s.runId, 1_000)).length).toBe(events);
+  }));
+  it('ended or expired before its deadline is final on chain, it is waited for: a lagging finality never makes a payment that ran unknown', withDatabase(async db => {
+    const s = await handedOut(db, 'USDC', true); await s.executes(); await s.windowCloses();
+    s.base.control.setSafeLag(3);
+    await expect(workflowRunCancel(s.h.surface, s.approval.approvalId, s.wallets)).rejects.toThrow('WORKFLOW_RUN_GROUP_IN_FLIGHT');
+    await s.expires(); s.base.control.setSafeLag(6);
+    expect(await s.pass()).toMatchObject({ state: 'RUNNING', retryMs: expect.any(Number) });
+    s.base.control.setSafeLag(0); await s.pass();
+    expect(await s.h.store.byId(s.runId)).toMatchObject({ state: 'COMPLETED', code: null });
+  }));
+  it('a wallet that answers under an id of its own after all is taken at its transactions, not refused as another execution', withDatabase(async db => {
+    const s = await handedOut(db), hash = await s.executes(); await s.windowCloses(); await s.pass();
+    expect(await workflowRunUserFundedAuthorize(s.h.surface, s.approval.approvalId, s.wallets, 0, { kind: 'EVM_WALLET_BATCH', batchId: 'ProviderBatch_7' })).toBeTruthy();
+    expect(await workflowRunUserFundedReport(s.h.surface, s.approval.approvalId, s.wallets, 0, [hash])).toBeTruthy();
+    await expect(workflowRunUserFundedReport(s.h.surface, s.approval.approvalId, s.wallets, 0, ['0x' + '5'.repeat(64)])).rejects.toThrow('WALLET_BATCH_ANSWER_MISMATCH');
+  }));
+  it('one transaction completes one run: neither two recoveries at once nor a later report can count it again', withDatabase(async db => {
+    const s = await handedOut(db), other = await s.another(), hash = await s.executes(), at = s.h.d.now();
+    const recover = async (runId: string, p: Batch) => s.h.store.recoverBatchAnswer(runId, 0, (await s.h.store.groups(runId))[0]!.version, { batchId: p.request.id, hash, preparedAt: p.preparedAt, at });
+    expect((await Promise.all([recover(s.runId, s.p), recover(other.runId, other.p)])).sort()).toEqual([false, true]);
+    const [free, freeRun] = (await s.h.store.groups(s.runId))[0]!.state === 'PREPARED' ? [s.approval, s.p] as const : [other.approval, other.p] as const;
+    await workflowRunUserFundedAuthorize(s.h.surface, free.approvalId, s.wallets, 0, { kind: 'EVM_WALLET_BATCH', batchId: freeRun.request.id });
+    await expect(workflowRunUserFundedReport(s.h.surface, free.approvalId, s.wallets, 0, [hash])).rejects.toThrow('EIP5792_RESPONSE_INVALID');
   }));
   it('its owner ends the workflow before the worker looked: it is reconciled, never ended as unknown', withDatabase(async db => {
     const s = await handedOut(db); await s.executes(); await s.windowCloses();
@@ -128,9 +163,23 @@ describe('BUILD-FLOFI-EXECUTION-RECONCILIATION-003: the wallet never executed it
     expect(JSON.stringify(run)).not.toContain('WALLET_BATCH_OUTCOME_UNKNOWN');
     expect(run.note ?? '').not.toContain('may have executed');
   }));
-  it('when the chain cannot be read the outcome stays unknown, exactly as before', withDatabase(async db => {
+  it('stopped after another step had completed, its owner ending the run does not turn "never ran" back into "may have executed"', withDatabase(async db => {
+    const s = await handedOut(db, 'ETH'); await s.windowCloses(); await s.expires(); await s.pass();
+    expect((await s.h.store.groups(s.runId))[0]).toMatchObject({ state: 'BLOCKED', code: 'WORKFLOW_RUN_EXPIRED' });
+    // The same rows under a run that a completed earlier group had made partial: it halts, and only a halted run can be ended.
+    await db.query('ALTER TABLE workflow_runs DISABLE TRIGGER USER');
+    await db.query(`UPDATE workflow_runs SET state = 'HALTED', completed_at = NULL, version = version + 1 WHERE run_id = $1`, [s.runId]);
+    await db.query('ALTER TABLE workflow_runs ENABLE TRIGGER USER');
+    const { run } = (await workflowRunCancel(s.h.surface, s.approval.approvalId, s.wallets)).view.workflowRun!;
+    expect(run.state).toBe('CANCELLED');
+    expect((await s.h.store.groups(s.runId))[0]).toMatchObject({ state: 'SKIPPED' });
+    expect(JSON.stringify([run, await s.h.store.groups(s.runId), await s.h.store.steps(s.runId)])).not.toContain('WALLET_BATCH_OUTCOME_UNKNOWN');
+  }));
+  it('when the chain cannot be read the run waits an hour for it, then the outcome stays unknown, exactly as before', withDatabase(async db => {
     const s = await handedOut(db); await s.windowCloses(); await s.expires();
-    s.faults.down = true; await s.pass();
+    s.faults.down = true;
+    expect(await s.pass()).toMatchObject({ state: 'RUNNING', retryMs: expect.any(Number) });
+    s.h.d.advance(3_600_000); await s.pass();
     expect(await s.h.store.byId(s.runId)).toMatchObject({ state: 'HALTED', code: 'WORKFLOW_RUN_EXPIRED' });
     expect((await s.h.store.groups(s.runId))[0]).toMatchObject({ state: 'BLOCKED', code: 'WALLET_BATCH_OUTCOME_UNKNOWN' });
     expect(await s.windows()).toEqual([]);
@@ -141,7 +190,7 @@ describe('BUILD-FLOFI-EXECUTION-RECONCILIATION-003: the wallet never executed it
 /** A run closed as "outcome unknown" while nobody could read the chain (what every run closed before this build looks like). */
 async function closedAsUnknown(db: TestDatabase['db'], asset: 'USDC' | 'ETH', executed = false) {
   const s = await handedOut(db, asset), hash = executed ? await s.executes() : null;
-  await s.windowCloses(); await s.expires();
+  await s.windowCloses(); await s.expires(); s.h.d.advance(3_600_000);
   s.faults.down = true; await s.pass(); s.faults.down = false;
   expect((await s.h.store.groups(s.runId))[0]).toMatchObject({ state: 'BLOCKED', code: 'WALLET_BATCH_OUTCOME_UNKNOWN' });
   const io = { env: {}, adminKey: () => Buffer.alloc(32), wallet: async () => '', now: s.h.d.now }, tenantId = s.h.d.tenantId;
@@ -195,6 +244,11 @@ describe('BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P07): the operator procedure
     expect(await s.listed()).toBe(false);
     expect(await s.rows()).toEqual(before);
     expect(s.base.control.sends()).toBe(0);
+    // The wallet answers after all: that evidence outweighs the settlement, whenever it arrives.
+    await expect(workflowRunUserFundedAuthorize(s.h.surface, s.approval.approvalId, s.wallets, 0, { kind: 'EVM_WALLET_BATCH', batchId: s.p.request.id })).rejects.toThrow('WALLET_BATCH_ANSWERED_AFTER_STOP');
+    expect((await s.h.store.groups(s.runId))[0]!.code).toBe('WALLET_BATCH_OUTCOME_UNKNOWN');
+    expect((await s.h.store.steps(s.runId)).map(x => x.code)).toEqual(['WALLET_BATCH_OUTCOME_UNKNOWN', 'WALLET_BATCH_OUTCOME_UNKNOWN']);
+    expect(await s.listed()).toBe(true);
   }));
   it('a batch that did run is never settled as unsent: the check names a candidate only, and the approved command refuses it', withDatabase(async db => {
     const s = await closedAsUnknown(db, 'USDC', true);

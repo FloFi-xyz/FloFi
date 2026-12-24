@@ -13,7 +13,8 @@
  *   anything done for it   an account whose code is empty or one of the pinned delegates acts for somebody else only through the EntryPoint (its
  *                          UserOperationEvent names the account) or the Delegation Manager (its RedeemedDelegation does). Any such log leaves it unproven
  *
- *   EXECUTED        exactly this batch's calldata, sent by the account to itself: the lost answer. The caller reconciles that transaction as if the wallet had
+ *   EXECUTED        exactly this batch's calldata, sent by the account to itself while it was the delegate that reads it (a self-call to an address without
+ *                   code succeeds and does nothing): the lost answer. The caller reconciles that transaction as if the wallet had
  *                   reported it (`reconcileEvmGroup` verifies it all again); a reverted one FAILS the group the same way
  *   NOT_EXECUTED    every transaction of the window is something else, and the first block past the deadline is final: the batch did not run and, atomic with
  *                   its deadline, never can. `elsewhere`: one of them made exactly one of the batch's own calls on its own (the same payment, approval or swap):
@@ -71,6 +72,11 @@ function transactionOf(raw: unknown): Tx {
   return { hash: lower(t.hash), to: typeof t.to === 'string' ? lower(t.to) : null, value: quantity(t.value), input: lower(t.input) || '0x', nonce: quantity(t.nonce), type: lower(t.type),
     authorizations: list.map(a => ({ nonce: quantity(a.nonce), address: lower(a.address) })) };
 }
+const codeAt = async (rpc: Rpc, owner: string, block: bigint): Promise<string> => { const code = await rpc('eth_getCode', [owner, hex(block)]); if (typeof code !== 'string') throw new Error(UNREADABLE); return code.toLowerCase(); };
+/** The contracts through which the account can make its own calls by a transaction to somebody else, in ways that leave no log this proof reads. */
+const ACTS_AS_ACCOUNT: ReadonlySet<string> = new Set([erc7710.DELEGATION_FRAMEWORK_V1_3.delegationManager, erc4337.ENTRY_POINT_V0_7, erc4337.ENTRY_POINT_V0_8].map(lower));
+const designator = (implementation: string) => '0xef0100' + implementation.slice(2).toLowerCase();
+const DELEGATOR = designator(erc4337.DELEGATOR_IMPLEMENTATION), SIMPLE_7702 = designator(erc4337.SIMPLE_7702_ACCOUNT_V0_8);
 /** Every transaction the account sent in (from, to], one per nonce it used there. */
 async function ownTransactions(rpc: Rpc, owner: string, from: bigint, to: bigint): Promise<readonly { readonly tx: Tx; readonly block: Block }[]> {
   const count = async (block: bigint) => quantity(await rpc('eth_getTransactionCount', [owner, hex(block)]));
@@ -89,6 +95,8 @@ async function ownTransactions(rpc: Rpc, owner: string, from: bigint, to: bigint
       for (const a of tx.authorizations) if (tx.type === '0x4' && a.nonce > tx.nonce && OBSERVABLE_CODE.has('0xef0100' + a.address.slice(2))) explained.add(a.nonce);
     }
     for (let n = nonce; n < after; n++) if (!explained.has(n)) throw new Undecidable('BATCH_WINDOW_NONCE_UNEXPLAINED');
+    // A number an authorization used: whoever's tuple named it, the account is one of the pinned delegates afterwards, or it became something else.
+    if (after - nonce > BigInt(mine.filter(tx => tx.nonce >= nonce).length) && !OBSERVABLE_CODE.has(await codeAt(rpc, owner, block.number))) throw new Undecidable('BATCH_WINDOW_ACCOUNT_CODE_UNKNOWN');
     out.push(...mine.filter(tx => tx.nonce >= nonce).map(tx => ({ tx, block })));
     nonce = after; floor = block.number;
   }
@@ -125,13 +133,13 @@ async function actedForAccount(rpc: Rpc, owner: string, from: bigint, to: Block)
 /** The blocks each preparation of the group could execute in, and what it would have looked like on chain; or why it can never be told. */
 function requestsOf(prepared: unknown): { readonly owner: string; readonly fromBlock: bigint; readonly fromBlockHash: string | null; readonly deadline: bigint;
   /** False: more preparations were handed out than are kept, so an unlisted one may have run. */ readonly complete: boolean;
-  readonly encodings: ReadonlySet<string>; readonly pieces: readonly { readonly to: string; readonly value: bigint; readonly input: string }[] } | { readonly reason: string } {
+  /** The batch's calldata, by encoding, with the account code that reads it. */ readonly encodings: ReadonlyMap<string, string>; readonly pieces: readonly { readonly to: string; readonly value: bigint; readonly input: string }[] } | { readonly reason: string } {
   const p = (prepared ?? {}) as Prepared & { readonly fromBlockHash?: unknown };
   // FloFi sends its own wallet's batch and records it first: it has no lost answer (`own-batch-observe.ts`).
   if (ownBatchOf(p)) return { reason: 'BATCH_WINDOW_OWN_BATCH' };
   const parts = [p, ...supersededWalletBatches(p).map(e => ({ ...p, group: e.group, fromBlock: e.fromBlock, sponsorship: e.sponsor ?? null, request: { ...(p.request as object), calls: evmCallsOf(e.group).map(c => ({ value: hex(c.value) })) } }))];
   let from: bigint | null = null, deadline = 0n, owner = '';
-  const encodings = new Set<string>(), pieces: { to: string; value: bigint; input: string }[] = [];
+  const encodings = new Map<string, string>(), pieces: { to: string; value: bigint; input: string }[] = [];
   for (const part of parts) {
     const facts = declineProofFacts({ ...part, superseded: [], ownerNonce: '0' }, false, true);
     if ('reason' in facts) return { reason: facts.reason };
@@ -139,7 +147,7 @@ function requestsOf(prepared: unknown): { readonly owner: string; readonly fromB
     // The batch reverts from its EARLIEST deadline on, so the group's window ends with the latest of its preparations.
     deadline = facts.deadline > deadline ? facts.deadline : deadline;
     const calls = evmCallsOf(part.group as EvmGroupCalls);
-    encodings.add(lower(erc4337.batchCallData(calls))).add(lower(erc4337.simple7702CallData(calls)));
+    encodings.set(lower(erc4337.batchCallData(calls)), DELEGATOR).set(lower(erc4337.simple7702CallData(calls)), SIMPLE_7702);
     for (const call of calls) pieces.push({ to: lower(call.target), value: call.value, input: lower(call.data) || '0x' });
   }
   const hash = lower(p.fromBlockHash);
@@ -163,9 +171,8 @@ export async function observeBatchWindow(t: ChainTransport | null, prepared: unk
     if (start.timestamp > deadline) throw new Undecidable('BATCH_WINDOW_DEADLINE_INVALID');
     const last = await firstBlock(fromBlock, final.number, async at => (await readBlock(rpc, hex(at))).timestamp > deadline);
     if (last - fromBlock > MAX_WINDOW_BLOCKS) throw new Undecidable('BATCH_WINDOW_TOO_LONG');
-    const end = await readBlock(rpc, hex(last)), code = await Promise.all([fromBlock, last].map(at => rpc('eth_getCode', [owner, hex(at)])));
-    if (code.some(c => typeof c !== 'string')) throw new Error(UNREADABLE);
-    if (code.some(c => !OBSERVABLE_CODE.has(lower(c)))) throw new Undecidable('BATCH_WINDOW_ACCOUNT_CODE_UNKNOWN');
+    const end = await readBlock(rpc, hex(last)), code = await Promise.all([fromBlock, last].map(at => codeAt(rpc, owner, at)));
+    if (code.some(c => !OBSERVABLE_CODE.has(c))) throw new Undecidable('BATCH_WINDOW_ACCOUNT_CODE_UNKNOWN');
     const sent = await ownTransactions(rpc, owner, fromBlock, last);
     const succeeded = async (hash: string, block: Block) => {
       const receipt = await rpc('eth_getTransactionReceipt', [hash]) as { transactionHash?: unknown; blockHash?: unknown; status?: unknown } | null;
@@ -174,13 +181,18 @@ export async function observeBatchWindow(t: ChainTransport | null, prepared: unk
     };
     let ran: BatchWindow | null = null, reverted: BatchWindow | null = null, unreadable = false, elsewhere: string | null = null;
     for (const { tx, block } of sent) {
-      const done = await succeeded(tx.hash, block);
-      if (tx.to === owner && encodings.has(tx.input) && tx.value === 0n) {
-        const seen = { state: 'EXECUTED' as const, transactionHash: tx.hash, reverted: !done, block: block.number.toString(), blockHash: block.hash };
+      const done = await succeeded(tx.hash, block), reader = tx.to === owner && tx.value === 0n ? encodings.get(tx.input) : undefined;
+      if (reader !== undefined && !done) reverted ??= { state: 'EXECUTED', transactionHash: tx.hash, reverted: true, block: block.number.toString(), blockHash: block.hash };
+      else if (reader !== undefined) {
+        const [before, after] = await Promise.all([block.number - 1n, block.number].map(at => codeAt(rpc, owner, at)));
+        // Nothing read the calldata: the transaction succeeded and the batch did not run.
+        if (before === '0x' && after === '0x') continue;
+        const upgraded = tx.type === '0x4' && tx.authorizations.some(a => designator(a.address) === reader);
+        if (after !== reader || before !== reader && !upgraded) { unreadable = true; continue; }
         // Two requests of one group that both ran are two executions: one of them is never presented as the whole outcome.
-        if (done && ran) throw new Undecidable('BATCH_WINDOW_EXECUTED_TWICE');
-        if (done) ran = seen; else reverted ??= seen;
-      } else if (done && tx.to === owner && tx.input !== '0x') unreadable = true;
+        if (ran) throw new Undecidable('BATCH_WINDOW_EXECUTED_TWICE');
+        ran = { state: 'EXECUTED', transactionHash: tx.hash, reverted: false, block: block.number.toString(), blockHash: block.hash };
+      } else if (done && (tx.to === owner && tx.input !== '0x' || tx.to !== null && ACTS_AS_ACCOUNT.has(tx.to))) unreadable = true;
       else if (done && pieces.some(c => c.to === tx.to && c.value === tx.value && c.input === tx.input)) elsewhere ??= tx.hash;
     }
     if (ran) return ran;
@@ -191,8 +203,9 @@ export async function observeBatchWindow(t: ChainTransport | null, prepared: unk
     const own = await within('wallet-batch-window', history);
     if ('state' in own) return own;
     if (await within('wallet-batch-window-logs', rpc => actedForAccount(rpc, owner, fromBlock, own.end))) return unproven('BATCH_WINDOW_ACCOUNT_OPERATION_FOUND', true);
-    if (!own.found && !complete) return unproven('BATCH_WINDOW_PREPARED_TOO_OFTEN', true);
-    return own.found ?? { state: 'NOT_EXECUTED', fromBlock: fromBlock.toString(), provenAtBlock: own.end.number.toString(), blockHash: own.end.hash, transactions: own.sent, elsewhere: own.elsewhere };
+    if (!complete) return unproven('BATCH_WINDOW_PREPARED_TOO_OFTEN', true);
+    // A copy that reverted is the outcome only when nothing of the batch was done on its own as well: that is told, never hidden behind a failure.
+    return own.elsewhere === null && own.found ? own.found : { state: 'NOT_EXECUTED', fromBlock: fromBlock.toString(), provenAtBlock: own.end.number.toString(), blockHash: own.end.hash, transactions: own.sent, elsewhere: own.elsewhere };
   } catch (cause) {
     return cause instanceof Undecidable ? unproven(cause.message, true) : unproven('BATCH_WINDOW_RPC_UNAVAILABLE', false);
   }

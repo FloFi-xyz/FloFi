@@ -6,6 +6,7 @@
  *   RECOVERED      the batch ran: its transaction is recorded as the wallet's own answer would have been (AUTHORIZED, then SUBMITTED, in one transaction, from
  *                  exactly the preparation that was read), and the ordinary reconciliation verifies it. Nothing is sent, asked or signed
  *   NOT_EXECUTED   it did not run and never can: the group ends as a request that expired, never as one that "may have executed"
+ *   OPEN, UNREAD   not yet: its deadline is not final on chain, or nobody answered the read. Asked again for a while (`LOST_ANSWER_PATIENCE_MS`) before a run ends on it
  *   UNKNOWN        the chain does not settle it; also when the account made one of the batch's own calls by itself in the meantime: FloFi says that the outcome is unknown and
  *                  asks its owner to look, exactly as before
  * An answer that cannot change is remembered by this process, so a closed window is read once, and written down with the run only when the run ends on it: a run
@@ -16,7 +17,9 @@ import { observeBatchWindow, type BatchWindow } from '../user-funded/batch-windo
 import type { GroupRecord, RunRecord, WorkflowRunStore } from './pg-store.ts';
 import { groupInFlight, WALLET_BATCH_ANSWER_RECOVERED, WALLET_BATCH_NOT_EXECUTED, WALLET_BATCH_OUTCOME_UNKNOWN, walletBatchUnanswered } from './state-machine.ts';
 
-export type LostAnswer = 'RECOVERED' | 'NOT_EXECUTED' | 'UNKNOWN';
+export type LostAnswer = 'RECOVERED' | 'NOT_EXECUTED' | 'UNKNOWN' | 'OPEN' | 'UNREAD';
+/** How long a run that would end on an undecided batch waits for the chain: longer than any supported network takes to finalize a block, and never for good. */
+export const LOST_ANSWER_PATIENCE_MS = 60 * 60_000;
 type Deps = { readonly store: Pick<WorkflowRunStore, 'recordBatchWindow' | 'recoverBatchAnswer'>; readonly userFunded: UserFundedDeps | null; readonly now: () => Date;
   readonly log: (event: string, fields: Readonly<Record<string, string | number | boolean | null>>) => void };
 /** How long one look may take: an owner may be waiting for the answer to "End workflow". */
@@ -49,7 +52,11 @@ export async function lostBatchAnswer(deps: Deps, run: RunRecord, g: GroupRecord
     return recovered ? 'RECOVERED' : 'UNKNOWN';
   }
   if (!known) remember(key, seen as BatchWindow);
-  if (seen.state === 'UNPROVEN') { say(seen.reason); return 'UNKNOWN'; }
+  if (seen.state === 'UNPROVEN') {
+    say(seen.reason);
+    // What this process remembers is conclusive; a fresh answer says itself whether asking again can change it.
+    return known || (seen as Extract<BatchWindow, { readonly state: 'UNPROVEN' }>).final ? 'UNKNOWN' : seen.reason === 'BATCH_WINDOW_OPEN' ? 'OPEN' : 'UNREAD';
+  }
   say(WALLET_BATCH_NOT_EXECUTED);
   // One of its calls made on its own in the meantime: whether that was meant instead of the request, or is a piece of it, is not for FloFi to say.
   const elsewhere = seen.elsewhere !== null;

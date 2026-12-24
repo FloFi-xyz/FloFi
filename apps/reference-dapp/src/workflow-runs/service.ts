@@ -35,7 +35,7 @@ import { advanceRun, type RunnerDeps } from './runner.ts';
 import { amountsAvailable, boundDeliveryRefusal } from './received-amounts.ts';
 import { preparedGroupDeliveryRefusal, preparedSpendOf, recordLandedSolanaSteps, stopRunFromCurrent } from './user-funded-pass.ts';
 import { freezeStepIdentities } from './step-identity.ts';
-import { batchAnswerLost, lostBatchAnswer } from './lost-batch-answer.ts';
+import { batchAnswerLost, LOST_ANSWER_PATIENCE_MS, lostBatchAnswer } from './lost-batch-answer.ts';
 import { CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_INCLUDED_LATE, CIRCLE_OPERATION_NOT_INCLUDED, CIRCLE_OPERATION_NUMBER_USED, CONFIRM_RUN_SECONDS, isWalletBatchFallbackCode, MAYBE_SUBMITTED, WALLET_BATCH_FALLBACK_VERIFIED, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_REFUSAL_RECORDED,
   WALLET_BATCH_SETTLE_MS, floFiSends, walletBatchUnanswered } from './state-machine.ts';
 import { isSingleEvmTransfer, planExecutionGroups, type UserFundedFacts, type WalletProfile } from './execution-groups.ts';
@@ -232,6 +232,8 @@ export async function cancelRun(deps: WorkflowRunDeps, run: RunRecord, wallets: 
       if (verified.has(g.groupIndex) || !batchAnswerLost(g, deps.now())) continue;
       const answer = await lostBatchAnswer({ ...deps, userFunded: deps.userFunded ?? null }, run, g, true);
       if (answer === 'RECOVERED') { await advanceRun(runnerDeps(deps), run.runId); return refuse('WORKFLOW_RUN_GROUP_IN_FLIGHT'); }
+      // Its deadline has passed but is not final on chain yet: for these minutes it is still in flight, as it was until the deadline.
+      if (answer === 'OPEN' && deps.now().getTime() < g.validUntil!.getTime() + WALLET_BATCH_SETTLE_MS + LOST_ANSWER_PATIENCE_MS) return refuse('WORKFLOW_RUN_GROUP_IN_FLIGHT');
       if (answer === 'NOT_EXECUTED') notExecuted.set(g.groupIndex, String(g.prepared!.preparedAt));
     }
   }
@@ -1224,7 +1226,9 @@ async function answeredAgain(deps: WorkflowRunDeps, run: RunRecord, g: GroupReco
   if (g.strategy === 'EVM_WALLET_BATCH') {
     const again = authorizeGroup(g.prepared as Prepared, answer, g.feePayer, deps.now());
     if (!again.ok) return refuse(again.code);
-    if (again.value.batchId !== g.authorization?.batchId) return batchAnswerMismatch(deps, run, g, 'BATCH_ID');
+    // BUILD-FLOFI-EXECUTION-RECONCILIATION-003: an answer FloFi found on chain is recorded under FloFi's own id, and a wallet may name its batch otherwise: its transactions are compared
+    // instead, when they are reported (`reportUserFundedBatch`).
+    if (again.value.batchId !== g.authorization?.batchId && g.authorization?.source !== 'CHAIN') return batchAnswerMismatch(deps, run, g, 'BATCH_ID');
   }
   // KAN-20 (core 4.4): a second answer for a Solana Batch Payment group that signs another message than the recorded one (Phantom's Lighthouse
   // assertions differ per prompt) is never recorded or sent, and never acknowledged as the recorded one: only the first answer counts.

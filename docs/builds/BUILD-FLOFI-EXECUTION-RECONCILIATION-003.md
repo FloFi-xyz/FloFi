@@ -25,7 +25,7 @@ here names an incident, a run or a wallet.
 | P01 reconciliation independence | A submitted step is recorded from, in order: the identity frozen at preparation, a composition with its catalogs loaded on demand, or the approved artifact itself. New executions keep every gate; an unreadable catalog makes an unsent operation wait instead of failing. |
 | P02 cross-chain settlement | The observed bridge progress is saved before anything can stop the pass; an expired run is still observed; delisting, a catalog outage, a restart or an earlier release's artifact do not matter. Destination scans narrow to 500 and 100 blocks for providers that refuse wide ranges, and keep what they covered. Nothing is sent again. |
 | P03 EVM transfers | Log reads fail over among the providers already configured; one answer always comes whole from one provider and a refusal is never an empty result. Range refusals narrow the window. Scans resume in process and keep the persisted `finalized` cursor. A spent budget is armed again after 6 hours. |
-| P04 wallet batches | `batch-window.ts` lists what the account did between the preparation and the first final block past the deadline: EXECUTED, NOT_EXECUTED or UNPROVEN. An open run records the lost answer and reconciles it, or ends as an expired request; anything else stays unknown. |
+| P04 wallet batches | `batch-window.ts` lists what the account did between the preparation and the first final block past the deadline: EXECUTED, NOT_EXECUTED or UNPROVEN. An open run records the lost answer and reconciles it, or ends as an expired request; anything else stays unknown. A run waits up to an hour for its deadline to be final on chain. One transaction completes one run. |
 | P05 worker | Progress-aware cadence, slower repetition of an unchanged answer (never a give-up), automatic re-arm, release of a flag that a later check resolved. Logs: `reconcile.settled`, `reconcile.renewed`, `reconcile.resumed`, `workflow_run.recovered`, `workflow_run.batch_window`, `workflow_run.step_recorded_from_artifact`. |
 | P06 state parity | One run is read through the owner's view, MCP and copilot status, MCP panel, Telegram, chat, Canvas, Automations and Admin in one test. Found and fixed: the chat called an unknown outcome "did not complete" and "Stopped before submission". History reads a proven batch as an expired request. Portfolio reads balances from the chain, not from runs. |
 | P07 regression and recovery | Section 4 and section 6. |
@@ -89,12 +89,28 @@ None. `settle-wallet-batches` uses `DATABASE_ADMIN_OPERATIONS_URL`, as the other
 ## 8. Residual risks
 
 - The providers configured in production were not visible to this build. If none of them answers `eth_getLogs` on Base, the transfer stays pending: said as such, never called failed.
-- A batch window needs a provider with historical state. Without one the outcome stays unknown, as before.
+- A batch window needs a provider with historical state. Without one the outcome stays unknown, as before. Its logs come from one provider that holds the same final block:
+  a provider that silently omits a log is not detected, as in the existing decline proof. A refusal or an error never counts as an empty answer.
+- A call that the wallet altered (another approval amount) and sent on its own is not recognized as a piece of the batch.
 - A batch whose owner's account runs code other than the pinned delegates, or that made more than 24 transactions in the window, is never classified.
 - A group put back to its plan after several handed-out requests keeps "unknown" when nothing is prepared on it.
 - Platform fee ledger (out of scope, fees untouched): a process without the token's catalog records a permanent `PLATFORM_FEE_WORKFLOW_UNREADABLE`.
 - Doubles and loopback only: no real wallet, signature or transaction took part.
 
-## 9. Certification and acceptance
+## 9. Specialist review
+
+One round, read-only: flofi-workflow, flofi-security and flofi-wallet-execution. Every finding below was reproduced by a failing test before it was fixed.
+
+| Severity | Finding | Fix |
+|---|---|---|
+| High | A self-call to an address without code succeeds and does nothing; the window called it executed, and a native payment would reconcile as paid | The account must be the delegate that reads the calldata, in that block. The reconciler refuses such a self-call for every batch with native value, also when the wallet reports it |
+| Medium | The account acting through the Delegation Manager or an EntryPoint itself leaves no log the proof reads | Unproven |
+| Medium | Ending a halted run turned "never ran" back into "may have executed" | The recorded proof is kept |
+| Medium | A deadline not final yet, or one failed read, closed the run as unknown for good | Bounded wait at expiry; End answers "still in flight" until the deadline is final |
+| Low | One transaction could complete two runs | Claimed under a lock per transaction, in every writer |
+| Low | A wallet answer after a settlement was hidden; an answer under the wallet's own id was refused | The answer outweighs the settlement; its transactions are compared instead of its id |
+| Low | A reverted copy hid a separate payment or an incomplete list of requests | Told as unknown |
+
+## 10. Certification and acceptance
 
 CircleCI status, the certified revision and the deployed one are on the pull request of this branch. Production acceptance is the owner's: the first two incidents settling by themselves, then section 6 if approved.

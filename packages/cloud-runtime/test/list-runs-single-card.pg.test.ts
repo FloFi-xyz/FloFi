@@ -130,6 +130,12 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: single-card attempts in 
     await fact(unanswered, 'WALLET_BATCH_NOT_EXECUTED');
     expect(await queries.getOwnerWorkflowAttempt(unanswered, owner)).toMatchObject({ status: 'HALTED', errorCode: 'WORKFLOW_RUN_EXPIRED', attentionRequired: false });
     expect(await queries.getOwnerWorkflowAttempt(found, owner)).toMatchObject({ status: 'HALTED', errorCode: 'WALLET_BATCH_OUTCOME_UNKNOWN', attentionRequired: true });
+    // A wallet answer that contradicts the proof, however late, makes it unknown again; one that says nothing was sent does not.
+    const answered = (detail: string) => t.db.query(`INSERT INTO workflow_run_events (tenant_id, run_id, kind, code, detail) VALUES ('default', $1, 'GROUP_ANSWER_AFTER_STOP', 'WALLET_BATCH_ANSWERED_AFTER_STOP', $2::jsonb)`, [unanswered, detail]);
+    await answered('{"group": 0, "batchIdReported": false, "hashes": 0, "notSent": true}');
+    expect(await queries.getOwnerWorkflowAttempt(unanswered, owner)).toMatchObject({ errorCode: 'WORKFLOW_RUN_EXPIRED', attentionRequired: false });
+    await answered('{"group": 0, "batchIdReported": true, "hashes": null, "notSent": null}');
+    expect(await queries.getOwnerWorkflowAttempt(unanswered, owner)).toMatchObject({ errorCode: 'WALLET_BATCH_OUTCOME_UNKNOWN', attentionRequired: true });
   });
 
   it('MASTER-003 P08: an operation the network left out reads with the upgrade that travels with it and what was learned after its group closed, only for its own run', async () => {
