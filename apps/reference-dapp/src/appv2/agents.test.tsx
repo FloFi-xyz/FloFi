@@ -3,7 +3,10 @@
 // request and no link, and it never offers an action FloFi does not have.
 import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { AgentsPage } from './agents';
+import { AgentsPage, readAgentsEarly } from './agents';
+import { assistantConnections, connectionsView } from '../app/connections-action';
+import { earlyOr } from '../state/early-reads';
+import { recallPage } from '../state/page-memory';
 
 vi.mock('../app/connections-action', () => ({ assistantConnections: vi.fn(() => new Promise(() => undefined)), connectionsView: vi.fn(() => new Promise(() => undefined)),
   withdrawApproval: vi.fn() }));
@@ -27,5 +30,13 @@ describe('APPV2 agents', () => {
   it('claims nothing before the connections are read, and offers no action FloFi does not have', () => {
     expect(html).toContain('Checking your assistant connection…');
     for (const absent of ['Agent connected', 'No request is waiting.', 'Withdraw request', 'Revoke', 'Review']) expect(html).not.toContain(absent);
+  });
+  it('BUILD-FLOFI-PERFORMANCE-CORE-001: hands over and keeps the answers read before it is opened, and never a failure as one', async () => {
+    const assistants = { ok: true, value: { endpoint: 'https://flofi.xyz/api/mcp', connected: ['Claude'] } }, own = vi.fn(async () => 'own');
+    vi.mocked(assistantConnections).mockResolvedValueOnce(assistants as never); vi.mocked(connectionsView).mockResolvedValueOnce({ ok: false, code: 'CONNECTIONS_UNAVAILABLE' } as never);
+    readAgentsEarly('a');
+    expect(await earlyOr('agents:assistants:a', own)).toEqual(assistants.value); expect(own).not.toHaveBeenCalled();
+    expect(await earlyOr('agents:connections:a', own)).toBe('own'); expect(own).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(recallPage('agents', 'a')).toEqual({ assistants: assistants.value, connections: null }));
   });
 });

@@ -4184,6 +4184,38 @@
     "app.server.copilot-guardian-tool": {
       "path": "apps/reference-dapp/src/server/copilot-guardian-tool.test.ts",
       "stage": "unit"
+    },
+    "app.automations.read-depth.pg": {
+      "path": "apps/reference-dapp/src/automations/read-depth.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.automations.shared-reads": {
+      "path": "apps/reference-dapp/src/automations/shared-reads.test.ts",
+      "stage": "unit"
+    },
+    "app.server.copilot-web": {
+      "path": "apps/reference-dapp/src/server/copilot-web.test.ts",
+      "stage": "unit"
+    },
+    "app.state.early-reads": {
+      "path": "apps/reference-dapp/src/state/early-reads.test.ts",
+      "stage": "unit"
+    },
+    "cloud-runtime.worker-loop": {
+      "path": "packages/cloud-runtime/test/worker-loop.test.ts",
+      "stage": "unit"
+    },
+    "app.state.dashboard-overview": {
+      "path": "apps/reference-dapp/src/state/dashboard-overview.test.ts",
+      "stage": "unit"
+    },
+    "app.server.journey-operations-report": {
+      "path": "apps/reference-dapp/src/server/journey-operations-report.test.ts",
+      "stage": "unit"
+    },
+    "app.platform.operation-meter": {
+      "path": "apps/reference-dapp/src/platform/operation-meter.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -6102,7 +6134,9 @@
         "app.automations.copy",
         "app.automations.expression.pg",
         "app.automations.expression",
-        "app.automations.notify.pg"
+        "app.automations.notify.pg",
+        "app.automations.read-depth.pg",
+        "app.automations.shared-reads"
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
@@ -6625,7 +6659,8 @@
         "cloud-runtime.certificate-0044.pg",
         "app.backend.privacy-journal-migrate.pg",
         "cloud-runtime.certificate-flight-0045.pg",
-        "cloud-runtime.certificate-0045.pg"
+        "cloud-runtime.certificate-0045.pg",
+        "cloud-runtime.worker-loop"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -8605,7 +8640,8 @@
         "app.app.api.flofi.journey.route",
         "app.domain.journey-metrics",
         "app.server.journey-telemetry",
-        "app.server.liquidity-lifecycle-telemetry"
+        "app.server.liquidity-lifecycle-telemetry",
+        "app.server.journey-operations-report"
       ],
       "gaps": [
         "Current hosted sampling is unverified: p50/p95 need real journeys in the deployment logs; the report refuses to label MOCKED or LOCAL evidence otherwise.",
@@ -8938,7 +8974,9 @@
         "apps/reference-dapp/src/platform/external-single-step.ts",
         "apps/reference-dapp/src/platform/native-signing.ts",
         "apps/reference-dapp/src/platform/bounded-reads.ts",
-        "apps/reference-dapp/src/platform/bitcoin-bridge-receipt.ts"
+        "apps/reference-dapp/src/platform/bitcoin-bridge-receipt.ts",
+        "apps/reference-dapp/src/platform/operation-meter.ts",
+        "apps/reference-dapp/src/server/route-span.ts"
       ],
       "suites": [
         "action-registry.engineering-regression",
@@ -8967,7 +9005,10 @@
         "app.developer.bitcoin-origin",
         "app.engine.bitcoin-origin-strategy",
         "app.mcp.bitcoin-origin-quote",
-        "app.mcp.bitcoin-origin-quote.pg"
+        "app.mcp.bitcoin-origin-quote.pg",
+        "app.server.copilot-web",
+        "cloud-runtime.worker-loop",
+        "app.platform.operation-meter"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -9094,7 +9135,8 @@
         "scripts/public_evidence.py",
         ".env.example",
         "scripts/ci-cloak-bundle.sh",
-        "scripts/cloak_bundle_check.py"
+        "scripts/cloak_bundle_check.py",
+        "scripts/bootstrap-cloak-circuits.py"
       ],
       "suites": [
         "scripts.test_ci_agent_evolution",
@@ -12834,7 +12876,9 @@
         "apps/reference-dapp/src/appv2/guardian-prepare.module.css",
         "apps/reference-dapp/src/appv2/guardian-prepare.tsx",
         "apps/reference-dapp/src/appv2/guardians.module.css",
-        "apps/reference-dapp/src/appv2/guardians.tsx"
+        "apps/reference-dapp/src/appv2/guardians.tsx",
+        "apps/reference-dapp/src/appv2/early-sections.ts",
+        "apps/reference-dapp/src/state/early-reads.ts"
       ],
       "suites": [
         "app.appv2.agents",
@@ -12872,7 +12916,10 @@
         "app.appv2.guardian-acts",
         "app.appv2.guardian-draft",
         "app.appv2.guardian-link",
-        "app.appv2.guardians"
+        "app.appv2.guardians",
+        "app.state.early-reads",
+        "app.e2e.quiet-loading",
+        "app.state.dashboard-overview"
       ],
       "gaps": [
         "V2 browser coverage at /app includes every customer journey: network selection, wallet isolation, Chat, Automation, Canvas authoring, swap, lending, liquidity positions, batch signing, execution history, portfolio and preferences. Tests tagged @rollback exercise only the previous shell's header, drawer, toolbar, Build 0 entry, Dashboard pages and pixel baselines; they are not V2 evidence, and neither are the /approve, /admin and /__engineering profiles. V2 has no pixel baselines, and its Portfolio page has unit suites and one browser journey, not the previous Dashboard's component harness.",

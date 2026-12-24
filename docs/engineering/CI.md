@@ -49,7 +49,11 @@ new jobs add their own contexts. `certification` stays the gate: it only runs wh
 Measured on `1e5174d7` (26m11s): `certification-static` ended the workflow alone, 9m42s after the next job. 1,132 of its 1,401 seconds were the
 two Cloak builds and their journeys, one after the other. The jobs above remove these waits without removing a command:
 
-- Each Cloak variant has its own job. The two builds share nothing, so nothing is reused between them.
+- Each Cloak variant has its own job, in parallel, with its own Next.js build. Nothing crosses the two jobs. BUILD-FLOFI-PERFORMANCE-CORE-001 removes repeated
+  work where both variants run one after the other on one machine (the GitHub Actions backup and Cloud Build): the shared packages are built once, without the variant's
+  variables (their 532 output files are byte-identical with and without them), and the circuit files are downloaded once per run into a run-scoped directory whose
+  every use checks size and SHA-256 again (`scripts/bootstrap-cloak-circuits.py`). Making the CircleCI jobs wait for a shared package build was measured and
+  refused: `certification-build` ends 164 to 204 seconds after the start, governance after 126 to 163, and building the packages takes about 25. Each phase prints its duration.
 - `next build` repeats the whole-project type check (118 of the 234 seconds of the production build, in three builds per pipeline).
   `FLOFI_CI_TYPECHECK=certification-static` skips that copy in CircleCI's builds only: `certification-static` runs `pnpm typecheck` on the same
   tsconfig and generated route types, and `certification` cannot run without it. Vercel, Railway, Cloud Build and local builds check types themselves.

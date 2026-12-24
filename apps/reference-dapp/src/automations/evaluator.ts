@@ -270,9 +270,10 @@ export async function evaluateRule(deps: EvaluatorDeps, ruleId: string): Promise
     : deps.price.id === 'off' ? null : await deps.price.observe(condition.asset, now);
   const due = rule.definition.schedule !== null && dueAt(rule.definition.schedule, (rule.scheduleCursor ?? rule.createdAt).getTime(), now.getTime()).kind === 'DUE';
   if (rule.kind === 'DAILY_WATCH' && due) {
-    for (const asset of rule.definition.watch?.assets ?? []) watch.set(asset, await deps.price.observe(asset, now));
-    // A watch's tokens are read in one batched CoinGecko request per network.
-    const tokens = rule.definition.watch?.tokens ?? [], read = tokens.length && deps.tokens ? await deps.tokens.observe(tokens, now) : null;
+    // A watch's tokens are read in one batched CoinGecko request per network, beside its feeds: neither needs the other's answer.
+    const assets = rule.definition.watch?.assets ?? [], tokens = rule.definition.watch?.tokens ?? [];
+    const [prices, read] = await Promise.all([Promise.all(assets.map(asset => deps.price.observe(asset, now))), tokens.length && deps.tokens ? deps.tokens.observe(tokens, now) : null]);
+    assets.forEach((asset, i) => watch.set(asset, prices[i]!));
     for (const token of tokens) watch.set(tokenKey(marketTokenKey(token)), read?.get(marketTokenKey(token)) ?? { ok: false, code: 'PRICE_SOURCE_OFF' });
   }
   // A Guardian reads its wallet once, all for this instant. A stored one this version cannot read is never evaluated, and never read as another rule.

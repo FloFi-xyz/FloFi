@@ -19,6 +19,7 @@ import type { GuardianChangeView, GuardiansView } from '../automations/views';
 import { keepUnread, walletKey, type GuardianWallet } from '../domain/guardian-view';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
 import { forgetPage, keepPage, recallPage } from './page-memory';
+import { earlyOr, readEarly, sessionIdentity } from './early-reads';
 import { useProductBootstrap } from './product-bootstrap';
 
 export const GUARDIANS_POLL_MS = 30_000;
@@ -32,6 +33,12 @@ export type GuardianChangeResult = { readonly ok: true; readonly value: Guardian
 type Entry = { /** The session this is about; null while the page does not know who is here yet. */ readonly identity: string | null; readonly view: GuardiansView | null;
   /** This visit read it: until then `view` is only remembered. */ readonly read: boolean; /** Why the last read has no answer. */ readonly code: string | null; readonly busy: boolean };
 const EMPTY: Entry = Object.freeze({ identity: null, view: null, read: false, code: null, busy: false });
+/** Whom this visit's first read may have been started for already (`early-reads.ts`). */
+let opening: string | null = null;
+/** The list read before a page that shows it is opened: that page's first read, and what it draws if it is opened later. */
+export function readGuardiansEarly(identity: string): void {
+  if (!readers) void readEarly(`guardians:${identity}`, () => guardiansSnapshot(new AbortController().signal)).then(view => { if (view && !readers) keepPage('guardians', identity, view); });
+}
 let entry: Entry = EMPTY, reading: AbortController | null = null, readers = 0, shown: GuardianWallet | null = null, queued: Promise<void> | null = null, stop: (() => void) | null = null;
 const listeners = new Set<() => void>();
 const publish = (next: Entry) => { entry = next; for (const listener of listeners) listener(); };
@@ -43,8 +50,9 @@ const idle = () => entry.code !== null && AUTOMATIONS_OFF.has(entry.code) || ent
 async function ask(fresh: boolean): Promise<void> {
   if (!readers || !visible() || reading && !fresh) return;
   reading?.abort();
-  const controller = reading = new AbortController(), current = () => reading === controller;
-  await guardiansSnapshot(controller.signal, shown).then(view => {
+  const controller = reading = new AbortController(), current = () => reading === controller, early = opening !== null && !shown ? `guardians:${opening}` : null;
+  opening = null;
+  await earlyOr(early, () => guardiansSnapshot(controller.signal, shown)).then(view => {
     if (!current()) return;
     reading = null;
     publish({ ...entry, view: keepUnread(entry.view, view), read: true, code: null });
@@ -142,11 +150,12 @@ export type Guardians = {
 export function useGuardians({ enabled, wallet = null }: { readonly enabled: boolean; readonly wallet?: GuardianWallet | null }): Guardians {
   const { conversationScope = null } = useProductBootstrap(), privy = useFloFiPrivy();
   // The FloFi account of this document and the one Privy sees now: null while Privy restores it.
-  const identity = privy && !privy.ready ? null : JSON.stringify([conversationScope, privy?.userId ?? null]);
+  const identity = sessionIdentity(conversationScope, privy);
   // The last visit's answer is in the first paint of this one. Browser only: no request's answer is ever kept in the server's process.
   useState(() => {
     if (!enabled || readers || typeof window === 'undefined') return null;
     const view = recallPage<GuardiansView>('guardians', identity);
+    opening = identity;
     entry = { ...EMPTY, ...view ? { identity, view } : {}, busy: entry.busy };
     return null;
   });

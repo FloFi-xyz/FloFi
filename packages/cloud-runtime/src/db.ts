@@ -6,6 +6,7 @@
  * connection poolers are supported.
  */
 import pg from 'pg';
+import { recordOperation } from './telemetry.js';
 
 export type Row = Record<string, unknown>;
 export interface Queryable {
@@ -26,8 +27,14 @@ export function createDatabase(input: { connectionString: string; maxConnections
     statement_timeout: 30_000, query_timeout: 35_000 });
   pool.on('error', () => undefined); // An idle client failure is surfaced to the next query instead of crashing.
   const run = async <R extends Row>(client: pg.Pool | pg.PoolClient, text: string, values?: readonly unknown[]) => {
-    const result = await client.query<R>(text, values as unknown[] | undefined);
-    return { rows: result.rows, rowCount: result.rowCount ?? 0 };
+    // One round trip, the wait for a pooled connection included where the pool chooses it: counted in the running span, never its text or values.
+    const started = performance.now();
+    let failed = true;
+    try {
+      const result = await client.query<R>(text, values as unknown[] | undefined);
+      failed = false;
+      return { rows: result.rows, rowCount: result.rowCount ?? 0 };
+    } finally { recordOperation('db', performance.now() - started, failed); }
   };
   function boundedQuery<R extends Row>(text: string, values: readonly unknown[] | undefined, timeoutMs: number) {
     return new Promise<{ rows: R[]; rowCount: number }>((resolve, reject) => {
@@ -57,9 +64,9 @@ export function createDatabase(input: { connectionString: string; maxConnections
         const client = await pool.connect();
         let released = false;
         try {
-          await client.query('BEGIN');
+          await run(client, 'BEGIN');
           const result = await work({ query: (text, values) => run(client, text, values) });
-          await client.query('COMMIT');
+          await run(client, 'COMMIT');
           return result;
         } catch (error) {
           await client.query('ROLLBACK').catch(() => { client.release(true); released = true; });

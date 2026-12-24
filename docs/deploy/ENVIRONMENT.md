@@ -447,6 +447,13 @@ lines (`quote.discovery_window` and the operation spans `flow.call`, `flow.previ
 BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002 and are filtered by the same label; lines written before it have no label and are
 left out unless `--accept-unlabelled-server-lines` is passed, in which case the report says so (report format v3).
 
+Since BUILD-FLOFI-PERFORMANCE-CORE-001 every span line also states what the operation waited for, when it waited for anything: `db_queries`, `db_ms`, `db_slowest_ms`,
+`rpc_requests`, `rpc_ms`, `rpc_failed`, `rpc_wait_ms` (the public RPC's own pacing), `provider_requests`, `provider_ms` and `provider_failed`. They are counts and
+milliseconds only: no statement, address, endpoint, amount or account. The report reads them for the API routes (`http.request`), the worker (`work.process`, `work.sweep`)
+(one operation inside another is a line of each, so `serverOperations` counts lines, and a wait inside both counts in both)
+and four page reads (`conversation.recents`, `conversation.read`, `portfolio.snapshot`, `copilot.turn`). There is no switch and nothing is stored: they are fields of log
+lines the service already wrote, plus one line for each of those four reads.
+
 Release order for this build: deploy the API (Railway) before the web (Vercel). A newer web against an older API still
 works (chat route discovery falls back to the old call shape), but only the newer API applies the conversational
 discovery window. No migration, schema certificate or credential change is required.

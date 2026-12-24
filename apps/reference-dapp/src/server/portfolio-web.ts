@@ -28,16 +28,19 @@ export type WebPortfolioSeams = { readonly proven?: () => Promise<readonly Walle
   readonly bitcoin?: (accessToken: string | null, address: string) => Promise<{ readonly address: string }>; readonly read?: typeof readPortfolioSnapshot; readonly admit?: MarketAdmission; readonly allowed?: () => Promise<boolean> };
 
 const text = (value: unknown, max: number): value is string => typeof value === 'string' && value.length > 0 && value.length <= max;
-const KEYS = new Set(['evm', 'solana', 'bitcoin', 'accessToken', 'settled']);
+const KEYS = new Set(['evm', 'solana', 'bitcoin', 'accessToken', 'settled', 'idle']);
 /** The browser's request, or null when it is anything else. */
 export function webPortfolioRequest(value: unknown): WebPortfolioRequest | null {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !KEYS.has(key))) return null;
-  const { evm = null, solana = null, bitcoin = null, accessToken = null, settled = false } = value as Record<string, unknown>;
-  if ([evm, solana, bitcoin].some(address => address !== null && !text(address, 100)) || accessToken !== null && !text(accessToken, 8_192) || typeof settled !== 'boolean') return null;
-  return { evm, solana, bitcoin, accessToken, settled } as WebPortfolioRequest;
+  const { evm = null, solana = null, bitcoin = null, accessToken = null, settled = false, idle = false } = value as Record<string, unknown>;
+  if ([evm, solana, bitcoin].some(address => address !== null && !text(address, 100)) || accessToken !== null && !text(accessToken, 8_192) || typeof settled !== 'boolean' || typeof idle !== 'boolean') return null;
+  return { evm, solana, bitcoin, accessToken, settled, ...idle ? { idle } : {} } as WebPortfolioRequest;
 }
 
 export async function webPortfolioSnapshot(request: WebPortfolioRequest, seams: WebPortfolioSeams = {}): Promise<WebPortfolioResult> {
+  // BUILD-FLOFI-PERFORMANCE-CORE-001: a page nobody opened yet never takes prices from the people who are looking at one. The Demo plan's minute is one bucket of
+  // about two dozen requests for the whole deployment, so there it is read when the person reaches for the page.
+  if (request.idle && process.env.COINGECKO_API_PLAN !== 'pro') return { ok: false, code: 'PORTFOLIO_IDLE_NOT_SERVED' };
   // A session store that does not answer proves nothing: its wallets are not added and a connected one is not verified.
   const [proven, account, bitcoin] = await Promise.all([(seams.proven ?? currentWalletPrincipals)().catch(() => []), (seams.account ?? (() => accountWalletPrincipals()))().catch(() => []),
     request.bitcoin === null ? null : (seams.bitcoin ?? provenBitcoinWallet)(request.accessToken ?? null, request.bitcoin).then(wallet => wallet.address, () => null)]);

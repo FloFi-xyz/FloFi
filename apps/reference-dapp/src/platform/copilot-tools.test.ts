@@ -337,3 +337,14 @@ describe('P04 · Arbitrum dynamic discovery and exact-input quotes', () => {
     } finally { registerFixtureCatalogs(); }
   });
 });
+
+describe('BUILD-FLOFI-PERFORMANCE-CORE-001: one call the model makes twice at once', () => {
+  const context = { card: null, language: 'EN' as const }, result = { name: 'market', category: 'MARKET_DATA', outcome: 'OK', output: { ok: true } };
+  it('runs once and answers both; other arguments, another language, a later round and another turn run again', async () => {
+    const run = vi.fn(async () => { await Promise.resolve(); return result; }), toolkit = copilotToolkitOf('PUBLIC_MAINNET', { market: { definitions: [{ name: 'market' }], run } } as never), turn = toolkit.forTurn!();
+    const [a, b, c, d] = await Promise.all([turn.run('market', '{"id":1}', context), turn.run('market', '{"id":1}', context), turn.run('market', '{"id":2}', context), turn.run('market', '{"id":1}', { ...context, language: 'PT' })]);
+    expect(a).toBe(b); expect([c, d]).toEqual([result, result]); expect(run).toHaveBeenCalledTimes(3);
+    await turn.run('market', '{"id":1}', context); expect(run).toHaveBeenCalledTimes(4);
+    await Promise.all([toolkit.forTurn!().run('market', '{"id":1}', context), toolkit.forTurn!().run('market', '{"id":1}', context)]); expect(run).toHaveBeenCalledTimes(6);
+  });
+});

@@ -2,14 +2,15 @@
 'use client';
 /**
  * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A07): what the Portfolio board shows of the whole snapshot (`domain/portfolio-snapshot.ts`): the figure that leads with its state
- * and what is missing beside it, its three parts, where the assets are, every wallet, tokens FloFi does not vouch for, fees to collect and loan risk.
+ * and what is missing beside it, its three parts, where the assets are, fees to collect and loan risk. Neither a list of the wallets nor one of the tokens outside FloFi's
+ * list is drawn (owner request of 2026-12-24): what is missing or partial in either is still said beside the figure that leads.
  *
  * Presentation only: no read, price or sum of its own. Each figure is the snapshot's (or an exact sum of its rows) and each sentence is the one every surface says.
  */
 import { useId, type ReactNode } from 'react';
 import { useLocale } from '../i18n/locale';
 import type { PortfolioSnapshot, SnapshotRow, SnapshotShare } from '../domain/portfolio-snapshot';
-import { liquidatable, moneyText, networkName, riskText, rowsPart, snapshotGaps, snapshotGroups, snapshotHeadline, networksOff, snapshotParts, UNPRICED_TEXT, walletFigures, walletsLeft, type Said,
+import { liquidatable, moneyText, networkName, riskText, rowsPart, snapshotGaps, snapshotGroups, snapshotHeadline, networksOff, snapshotParts, UNPRICED_TEXT, walletsLeft, type Said,
   type SnapshotLeft, type SnapshotPart } from '../domain/portfolio-snapshot-text';
 import { centsText, signedCents } from '../domain/portfolio-intelligence';
 import { formatAllocationShare, formatTokenAmount, shortAddress } from '../domain/wallet-portfolio';
@@ -88,35 +89,6 @@ export function Allocation({ snapshot, language }: { snapshot: PortfolioSnapshot
     <Shares title={tr('By asset')} shares={byAsset} nameOf={share => share.label} language={language}/>
     <Shares title={tr('By protocol')} shares={byProtocol} nameOf={share => share.key === 'WALLET' ? tr('In wallets') : share.label} language={language}/>
   </div></Panel>;
-}
-
-const FAMILY = { eip155: 'EVM', solana: 'Solana', bip122: 'Bitcoin' } as const;
-export function WalletList({ snapshot, language }: { snapshot: PortfolioSnapshot; language: Language }) {
-  const { t: tr } = useLocale();
-  return <Panel title={tr('Wallets')}><ul className={own.rows}>{walletFigures(snapshot).map(({ index, wallet, assetsUsd, debtUsd, debtComplete, complete }) => <li key={index} className={own.row}>
-    <div title={wallet.address}>{FAMILY[wallet.namespace]} · {shortAddress(wallet.address)}<small>{tr(wallet.origin === 'CONNECTED' ? 'Connected here' : 'In your account')}{!wallet.verified && <> · {tr('Not verified')}</>}</small></div>
-    <div>{money(assetsUsd, language)}{!complete && <small>{tr('Partial')}</small>}{debtUsd && <small>{debtComplete ? tr('Debt {0}', money(debtUsd, language)) : tr('{0} · partial', tr('Debt {0}', money(debtUsd, language)))}</small>}
-      {!debtUsd && !debtComplete && <span className={styles.srOnly}>{tr('A debt may be missing')}</span>}</div></li>)}</ul>
-  </Panel>;
-}
-
-function TokenRow({ row, snapshot, language }: { row: SnapshotRow; snapshot: PortfolioSnapshot; language: Language }) {
-  const { t: tr } = useLocale(), amount = amountOf(row, language), wallet = snapshot.wallets[row.wallet]!;
-  // The contract is what tells two tokens of one name apart, so it is beside the name, not behind it.
-  return <li className={own.row}><div>{row.asset.symbol}<small>{networkName(row.network)} · {row.asset.address ? shortAddress(row.asset.address) : '—'}{snapshot.wallets.length > 1 && <> · {tr('Wallet')} {shortAddress(wallet.address)}</>}</small></div>
-    <div>{amount ?? tr('Unavailable')}<small>{row.valueUsd !== null ? formatUsd(row.valueUsd, language) : tr(row.kind === 'RECEIPT' ? 'Stands for a position FloFi does not read' : UNPRICED_TEXT[row.unpriced ?? 'NO_PRICE'])}</small></div></li>;
-}
-/** Tokens outside the catalog, apart from the assets FloFi names. Nothing here is offered for a step. */
-export function UnverifiedTokens({ snapshot, language }: { snapshot: PortfolioSnapshot; language: Language }) {
-  const { t: tr } = useLocale(), { unverified, marked } = snapshotGroups(snapshot);
-  if (!unverified.length && !marked.length) return null;
-  const rows = (list: readonly SnapshotRow[]) => <ul className={own.rows}>{list.map((row, i) => <TokenRow key={`${row.wallet}:${row.asset.key}:${row.positionId ?? i}`} row={row} snapshot={snapshot} language={language}/>)}</ul>;
-  return <Panel title={tr('Tokens outside FloFi’s list')} aside={<span className={styles.pill} data-tone="attention">{tr('Not verified by FloFi')}</span>}>
-    {unverified.length > 0 && rows(unverified)}
-    {marked.length > 0 && <details className={own.hidden}><summary>{marked.length === 1 ? tr('1 token hidden: suspected spam or too little market. Not counted.')
-      : tr('{0} tokens hidden: suspected spam or too little market. Not counted.', marked.length)}</summary>{rows(marked)}</details>}
-    <div className={styles.panelFoot}><p className={styles.note}>{tr('Anyone can create a token with any name.')}</p></div>
-  </Panel>;
 }
 
 /** Fees and rewards, and the risk of what is borrowed: beside the positions, apart from every total. */

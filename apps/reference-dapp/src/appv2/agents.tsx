@@ -4,6 +4,7 @@ import { useEffect, useId, useState, type ReactNode } from 'react';
 import { useLocale } from '../i18n/locale';
 import { useFloFiPrivy } from '../accounts/privy-context';
 import { forgetPage, keepPage, recallPage } from '../state/page-memory';
+import { earlyOr, readEarly, sessionIdentity } from '../state/early-reads';
 import { useProductBootstrap } from '../state/product-bootstrap';
 import { assistantConnections, connectionsView, withdrawApproval, type AssistantConnections, type ConnectionsView } from '../app/connections-action';
 import { pageRead } from '../app/page-reads';
@@ -47,6 +48,20 @@ function Mark({ provider }: { provider: AssistantProvider }) {
       <img className={styles.blossomDark} src="/brand/providers/openai-blossom-white.svg" alt="" width={44} height={44}/></>}</span>;
 }
 type Connections = { readonly view: ConnectionsView | null; readonly code: string | null };
+type KeptAgents = { readonly assistants: AssistantConnections | null; readonly connections: Connections | null };
+/** The page's two reads. A read that failed or was refused shows and keeps nothing of the last one. */
+const readAssistants = () => pageRead('assistants', assistantConnections).then(result => result.ok ? result.value : null, () => null);
+const readConnections = () => pageRead('connections', connectionsView).then((result): Connections => result.ok ? { view: result.value, code: null } : { view: null, code: result.code }, () => ({ view: null, code: 'CONNECTIONS_UNAVAILABLE' }));
+/** A definite answer: a deployment without agent connections is one; a failed read is asked again from its loading state. */
+const definite = (connections: Connections | null) => connections?.code === null || connections?.code === 'MCP_OAUTH_NOT_ENABLED' ? connections : null;
+/** The same two reads before the page is opened (`early-reads.ts`): the page's first read, and what it draws if it is opened later. */
+export function readAgentsEarly(identity: string): void {
+  // One that failed is no answer to hand over: the page then asks for itself.
+  const answered = <T,>(value: T | null): T => { if (value === null) throw new Error('AGENTS_READ_FAILED'); return value; };
+  void Promise.all([readEarly(`agents:assistants:${identity}`, () => readAssistants().then(answered)), readEarly(`agents:connections:${identity}`, () => readConnections().then(definite).then(answered))]).then(([assistants, connections]) => {
+    if (assistants || connections) keepPage<KeptAgents>('agents', identity, { assistants, connections });
+  });
+}
 const DESCRIPTION: Readonly<Record<AssistantProvider, string>> = { Claude: 'Add the FloFi connector to Claude.', ChatGPT: 'Add the FloFi app to ChatGPT.' };
 
 /** What the shell does not serve Guardians to (a test, another surface) is the page as it was. */
@@ -56,8 +71,8 @@ export function AgentsPage({ label, guardians }: { label: string; guardians?: Gu
   const { t: tr, language } = useLocale();
   // MASTER-003 P13: a later visit of the same session draws what this page last read while both reads run again. Nothing is kept while Privy still restores.
   const { conversationScope = null } = useProductBootstrap(), privy = useFloFiPrivy();
-  const identity = privy && !privy.ready ? null : JSON.stringify([conversationScope, privy?.userId ?? null]);
-  const [remembered] = useState(() => recallPage<{ readonly assistants: AssistantConnections | null; readonly connections: Connections | null }>('agents', identity));
+  const identity = sessionIdentity(conversationScope, privy);
+  const [remembered] = useState(() => recallPage<KeptAgents>('agents', identity));
   const [assistants, setAssistants] = useState<AssistantConnections | null>(remembered?.assistants ?? null);
   const [connections, setConnections] = useState<Connections | null>(remembered?.connections ?? null);
   // As in Credentials: what is remembered only shapes the page. A request is withdrawn, and "none" is said, once this visit read them for the session the cookie holds now.
@@ -75,20 +90,20 @@ export function AgentsPage({ label, guardians }: { label: string; guardians?: Gu
   useEffect(() => {
     let mounted = true;
     if (session.reads) forgetPage('agents');
-    // A read that failed or was refused shows and keeps nothing of the last one.
-    pageRead('assistants', assistantConnections).then(result => result.ok ? result.value : null, () => null)
+    // The first read of a visit may already be on its way for this same person.
+    const early = (part: string) => session.reads || identity === null ? null : `agents:${part}:${identity}`;
+    void earlyOr(early('assistants'), readAssistants)
       .then(value => { if (mounted) { setAssistants(value); setRead(done => ({ ...done, assistants: true })); } });
-    pageRead('connections', connectionsView).then((result): Connections => result.ok ? { view: result.value, code: null } : { view: null, code: result.code }, () => ({ view: null, code: 'CONNECTIONS_UNAVAILABLE' }))
+    void earlyOr(early('connections'), readConnections)
       .then(value => { if (mounted) { setConnections(value); setRead(done => ({ ...done, connections: true })); } });
     return () => { mounted = false; };
   }, [session.reads]);
   useEffect(() => {
-    // Only what this visit read (drawing the last read again never renews its age), and a definite answer only: a deployment without agent connections is
-    // one; a failed read is asked again from its loading state.
+    // Only what this visit read (drawing the last read again never renews its age), and a definite answer only.
     const drawn = session.reads ? null : remembered, last = { assistants: drawn?.assistants ?? null, connections: drawn?.connections ?? null };
     if (assistants === last.assistants && connections === last.connections) return;
     const own = { assistants: assistants === last.assistants ? null : assistants,
-      connections: connections !== last.connections && (connections?.code === null || connections?.code === 'MCP_OAUTH_NOT_ENABLED') ? connections : null };
+      connections: connections !== last.connections ? definite(connections) : null };
     keepPage('agents', identity, own.assistants || own.connections ? own : null);
   }, [identity, assistants, connections, remembered, session.reads]);
   const endpoint = assistants?.endpoint ?? FLOFI_MCP_ENDPOINT;

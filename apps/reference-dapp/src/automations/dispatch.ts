@@ -86,24 +86,32 @@ async function syncExecution(rt: AutomationWorkRuntime, o: OccurrenceRecord) {
   return false;
 }
 
-/** Steps 1, 2, 4 and 5 (no draining): also the Railway worker's sweep (`worker.ts`), whose own loop then processes the work items. */
-export async function sweepAutomations(rt: AutomationWorkRuntime, limits: DispatchLimits = DISPATCH_LIMITS, deadline = Date.now() + limits.budgetMs) {
+/**
+ * Steps 1, 2, 4 and 5 (no draining): also the Railway worker's sweep (`worker.ts`), whose own loop then processes the work items. `prune`: whether this
+ * pass applies retention too; a caller that sweeps every minute does so less often.
+ */
+export async function sweepAutomations(rt: AutomationWorkRuntime, limits: DispatchLimits = DISPATCH_LIMITS, deadline = Date.now() + limits.budgetMs, prune = true) {
   const now = rt.now();
   const expired = await rt.store.expireLapsed(now, limits.expire);
   const enqueued = await rt.store.enqueueDue(now, limits.enqueue);
   let synced = 0, truncated = false;
-  for (const o of await rt.store.awaitingApproval(limits.approvals)) {
+  const awaiting = await rt.store.awaitingApproval(limits.approvals);
+  // All of them in one read. One that fails syncs nothing now, and the next pass asks again.
+  const applied = await rt.handoffs.appliedFor(awaiting.map(o => ({ handoffId: o.handoffId!, requester: ruleScope(o.ruleId) })), rt.now()).catch(() => new Map<string, never>());
+  for (const o of awaiting) {
     if (Date.now() >= deadline) { truncated = true; break; }
-    const h = await rt.handoffs.forRequester(o.handoffId!, ruleScope(o.ruleId), rt.now()).catch(() => null);
-    if (h?.status !== 'APPLIED') continue;
+    const h = applied.get(o.handoffId!);
+    if (!h) continue;
     if (handoffTracksSettlement(h)) {
       // Tried again at the next pass, and never in silence: what failed here once was every one of these messages.
       if (await syncExecution(rt, o).catch(() => { rt.log.warn('automation.settlement_sync_failed', { occurrence: o.occurrenceId }); return false; })) synced++;
     } else if (await rt.store.completeApproval(o.occurrenceId, h.handoffId, rt.now())) synced++;
   }
-  await rt.store.purge(rt.now()).catch(() => undefined);
-  await rt.host.db.query(`DELETE FROM mcp_rate_limits WHERE tenant_id = $1 AND (bucket LIKE 'automation:%' OR bucket LIKE 'handoff:automation:%') AND window_start < $2`,
-    [rt.host.tenantId, new Date(rt.now().getTime() - 86_400_000)]).catch(() => undefined);
+  if (prune) {
+    await rt.store.purge(rt.now()).catch(() => undefined);
+    await rt.host.db.query(`DELETE FROM mcp_rate_limits WHERE tenant_id = $1 AND (bucket LIKE 'automation:%' OR bucket LIKE 'handoff:automation:%') AND window_start < $2`,
+      [rt.host.tenantId, new Date(rt.now().getTime() - 86_400_000)]).catch(() => undefined);
+  }
   if (rt.privateSchedules && Date.now() < deadline) {
     try { await sweepPrivateSchedules(rt, now, limits.enqueue); }
     catch { rt.log.info('automation.private_sweep_failed', {}); }

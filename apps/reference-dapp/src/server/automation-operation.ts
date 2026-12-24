@@ -31,6 +31,7 @@ import { automationLogger, automationRouteLogger } from '../automations/log.ts';
 import { IDEMPOTENT_OPERATIONS, isAutomationOperation, ownerAutomationService, runAutomationOperation, type AutomationOperation } from '../automations/operations.ts';
 import { automationHost } from '../automations/runtime.ts';
 import { PreparationRefused } from '../automations/service.ts';
+import { started } from '../platform/bounded-reads.ts';
 import type { GuardianPrepareDetail } from '../automations/views.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -42,7 +43,7 @@ const ACCOUNT_OPERATIONS: ReadonlySet<string> = new Set(['overview', 'create', '
  * The FloFi account of this request's verified session (sealed HttpOnly cookie + unrevoked server record), or null: never an argument, never a
  * wallet, and never inside the embedded approval route, whose wallet authority stays isolated from the account.
  */
-async function notificationAccount(): Promise<string | null> {
+export async function notificationAccount(): Promise<string | null> {
   try {
     if ((await headers()).get('x-flofi-pathname') === EMBEDDED_APPROVAL_PATH) return null;
     const session = await currentAccountSession(await accountHost());
@@ -75,11 +76,13 @@ async function forward<T>(env: Env, transport: typeof fetch, path: string, heade
 export async function automationOperation<T>(method: AutomationOperation, args: readonly unknown[], expected: WorkflowOwner, seams: Seams = {}): Promise<FlowResult<T>> {
   try {
     if (!isAutomationOperation(method) || !expected || !workflowOwner(`${expected.namespace}:${expected.address}`)) return { ok: false, code: 'WALLET_SESSION_REQUIRED' };
+    // P06: the verified FloFi account session of this request, only for the operations that read or change the Telegram link. Read beside the proven wallets, and
+    // used only after they name the owner; it never fails (no session is null).
+    const session = ACCOUNT_OPERATIONS.has(method) ? started((seams.account ?? notificationAccount)()) : null;
     const principal = (await (seams.principals ?? historyPrincipals)()).find(p => p.namespace === expected.namespace && p.address === expected.address);
     if (!principal) return { ok: false, code: 'WALLET_SESSION_REQUIRED' };
     const owner = { namespace: principal.namespace, address: principal.address }, env = seams.env ?? process.env, kind = flowRuntimeKind(env);
-    // P06: the verified FloFi account session of this request, only for the operations that read or change the Telegram link.
-    const account = ACCOUNT_OPERATIONS.has(method) ? await (seams.account ?? notificationAccount)() : null;
+    const account = session ? await session() : null;
     if (kind === 'remote') return await forward<T>(env, seams.transport ?? fetch, `v1/automations/${method}`, { [WORKFLOW_OWNER_HEADER]: `${owner.namespace}:${owner.address}`,
       ...account ? { [NOTIFICATION_ACCOUNT_HEADER]: account } : {},
       ...IDEMPOTENT_OPERATIONS.has(method) ? { 'idempotency-key': randomUUID() } : {} }, args, 'AUTOMATION_UNAVAILABLE');

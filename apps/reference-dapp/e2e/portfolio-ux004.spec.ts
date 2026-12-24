@@ -206,7 +206,7 @@ async function openPortfolio(page: Page, accounts = [createTestWallet()]) {
 }
 const fits = (page: Page) => page.evaluate(() => { const main = document.querySelector('#workspace')!; return document.documentElement.scrollWidth <= innerWidth && main.scrollWidth <= main.clientWidth + 1; });
 
-test('V2 Portfolio: balances first, then the whole portfolio with its state, every wallet, unverified tokens, fees, risk and gaps', async ({ page, networkGuard }) => {
+test('V2 Portfolio: balances first, then the whole portfolio with its state, fees, risk and gaps, and no list of wallets or of tokens outside FloFi’s list', async ({ page, networkGuard }) => {
   let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
   const accounts = [createTestWallet()], address = accounts[0]!.address.toLowerCase();
   const view = await openPortfolio(page, accounts); view.replay.answer = async evm => { await gate; return { ok: true, snapshot: owned(fixtureSnapshot(), evm), omittedWallets: 1, bitcoin: 'NONE' }; };
@@ -215,11 +215,10 @@ test('V2 Portfolio: balances first, then the whole portfolio with its state, eve
   release();
   const lead = view.region('Net worth'); await expect(lead).toContainText('$5,662.00'); await expect(lead).toContainText('Partial'); await expect(view.region('Assets')).toContainText('Updated Dec 20, 2026');
   await expect(page.getByText('In DeFi positions · partial')).toBeVisible(); await expect(page.getByText('$1,500.00').first()).toBeVisible();
-  const wallets = view.region('Wallets'); await expect(wallets.getByRole('listitem')).toHaveCount(3); await expect(wallets).toContainText('In your account'); await expect(lead).toContainText('1 more wallet of your account is not in these figures.');
+  await expect(lead).toContainText('1 more wallet of your account is not in these figures.');
   await expect(view.region('Allocation')).toContainText('71.4%'); await expect(view.region('Loan risk')).toContainText('Health factor 2.4666. Liquidation starts below 1.'); await expect(view.region('Fees and rewards to collect')).toContainText('Not in the total');
-  // Spam is counted, closed, and opens from the keyboard; the assets table never holds it.
-  const outside = view.region('Tokens outside FloFi’s list'), spam = outside.getByText('2 tokens hidden: suspected spam or too little market. Not counted.'); await expect(outside).toContainText('Not verified by FloFi'); await expect(outside.getByText(/THIN/)).toBeHidden();
-  await spam.focus(); await page.keyboard.press('Enter'); await expect(outside.getByText(/THIN/)).toBeVisible(); await expect(outside).toContainText('Suspected spam'); await expect(view.region('Assets').getByRole('table')).not.toContainText('THIN');
+  // Owner request of 2026-12-24: neither list is on the page, and spam is nowhere on it.
+  await expect(view.region('Wallets')).toHaveCount(0); await expect(view.region('Tokens outside FloFi’s list')).toHaveCount(0); await expect(page.locator('#workspace')).not.toContainText(/THIN|Not verified by FloFi|tokens hidden/);
   // Refresh asks again for the same wallets and keeps the figures meanwhile; a refusal says so and invents nothing.
   view.replay.answer = () => ({ ok: true, snapshot: owned(partialFixture(), address), omittedWallets: 0, bitcoin: 'NONE' }); await view.region('Assets').getByRole('button', { name: 'Refresh', exact: true }).click();
   const partial = view.region('Assets found'); await expect(partial).toContainText('$162.00'); await expect(partial).toContainText('Net worth is not shown because debts could not be read: Aave V3 · Base'); await expect(partial).toContainText('Balances could not be read: Ethereum (0x2222…2222).');
@@ -233,20 +232,20 @@ test('V2 Portfolio: both themes, Portuguese and a phone hold every part without 
   for (const theme of ['light', 'dark'] as const) {
     await page.setViewportSize({ width: 1440, height: 1000 }); await chooseTheme(page, theme);
     for (const width of [1440, 900, 390, 320]) {
-      await page.setViewportSize({ width, height: 1000 }); await expect(view.region('Wallets')).toBeVisible(); expect(await fits(page), `${theme} ${width}`).toBe(true);
+      await page.setViewportSize({ width, height: 1000 }); await expect(view.region('Allocation')).toBeVisible(); expect(await fits(page), `${theme} ${width}`).toBe(true);
       if (width === 1440 || width === 390) await page.locator('#workspace').screenshot({ path: `/tmp/flofi-portfolio-snapshot-${theme}-${width}.png` });
     }
   }
   await page.setViewportSize({ width: 1440, height: 1000 }); await page.getByRole('button', { name: 'Open wallet menu' }).click(); await page.getByRole('menuitemradio', { name: 'PT' }).click(); await page.keyboard.press('Escape');
   // The unverified $12.00 token is there twice.
-  await expect(view.region('Patrimônio líquido')).toContainText('$5.674,00'); await expect(view.region('Patrimônio líquido')).toContainText('Completo'); await expect(view.region('Tokens fora da lista da FloFi')).toContainText('Não verificado pela FloFi');
+  await expect(view.region('Patrimônio líquido')).toContainText('$5.674,00'); await expect(view.region('Patrimônio líquido')).toContainText('Completo');
   await page.setViewportSize({ width: 320, height: 1000 }); expect(await fits(page)).toBe(true);
 });
 
 test('V2 Portfolio: another wallet never sees the figures of the one before it, and a portfolio that cannot be read shows the balances', async ({ page }) => {
   const accounts = [createTestWallet(), createTestWallet()], view = await openPortfolio(page, accounts); await expect(view.region('Net worth')).toContainText('$5,662.00');
   view.replay.answer = () => new Promise(() => undefined); await switchAccount(page, accounts[1]!.address);
-  await expect.poll(() => view.asked.at(-1)?.evm.toLowerCase()).toBe(accounts[1]!.address.toLowerCase()); await expect(page.locator('#workspace')).not.toContainText('$5,662.00'); await expect(view.region('Wallets')).toHaveCount(0);
+  await expect.poll(() => view.asked.at(-1)?.evm.toLowerCase()).toBe(accounts[1]!.address.toLowerCase()); await expect(page.locator('#workspace')).not.toContainText('$5,662.00'); await expect(view.region('Allocation')).toHaveCount(0);
   view.replay.answer = () => ({ ok: false, code: 'PORTFOLIO_BUSY' }); await page.reload();
   const lead = view.region('Total balance'); await expect(lead).toContainText('$100.00'); await expect(lead.getByRole('status')).toHaveAttribute('title', /The whole portfolio could not be read now\./); await expect(lead).toContainText('Partial'); await expect(page.locator('#workspace')).not.toContainText('PORTFOLIO_BUSY');
 });

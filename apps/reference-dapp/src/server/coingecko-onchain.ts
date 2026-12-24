@@ -37,6 +37,7 @@ import {
   type TrendingDuration,
 } from '../domain/onchain-market';
 import { ohlcvFrom, ohlcvRequest, topHoldersFrom, tradesFrom, type OhlcvRequest, type OhlcvSeries, type TopHolders, type TradeList } from '../domain/onchain-activity';
+import { metered } from '../platform/operation-meter';
 import { tokenPricesFrom, walletPnlFrom, type OnchainTokenPrices, type OnchainWalletPnl } from '../domain/onchain-portfolio';
 import { MARKET_ASSETS, pricesFromSimplePrice, type MarketOverview } from '../domain/market-overview';
 import { coinGeckoConfig, coinGeckoHarness, MARKET_RETRY_MS, refusalPause, type CoinGeckoConfig } from './market-overview';
@@ -206,11 +207,11 @@ export function createCoinGeckoOnchainProvider({ env, fetcher = fetch, now = Dat
   async function fetchOnce(config: CoinGeckoConfig, path: string, policy: OnchainCachePolicy, shared = sharedCache): Promise<Fetched> {
     let response: Response;
     try {
-      response = await fetcher(`${config.base}${path}`, {
+      response = await metered('provider', () => fetcher(`${config.base}${path}`, {
         headers: { accept: 'application/json', [config.header]: config.key },
         ...shared && !personal(path) ? { cache: 'force-cache' as const, next: { revalidate: policy.sharedRevalidateS } } : { cache: 'no-store' as const },
         redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
-      });
+      }));
     } catch (error) {
       return { ok: false, reason: timedOut(error) ? 'TIMEOUT' : 'NETWORK_ERROR', status: null, pause: MARKET_RETRY_MS, keyWide: false };
     }

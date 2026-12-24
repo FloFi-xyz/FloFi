@@ -20,6 +20,7 @@ import { BUILD_ENTRY } from '../domain/build-entry';
 import { SIDEBAR, dragSidebarTo, drawerLeavesEscape, setSidebarCollapsed, setSidebarWidth, useSidebarState } from './sidebar-state';
 import { closeAccount, openAccount } from './account-dialog';
 import { AgentsPage } from './agents';
+import { useEarlySections } from './early-sections';
 import { SavedPlans } from './plans';
 import { PortfolioPage } from './portfolio';
 import { closeCanvas, openCanvas, settleRepeat, usePrivateMode, useCanvasState } from './canvas-state';
@@ -99,6 +100,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
   // The rail is a wide-screen presentation; the drawer always shows the whole sidebar.
   const rail = sidebarState.collapsed && !compact;
   const active = activeItem(view.pathname);
+  const readSoon = useEarlySections(view, active);
   const conversing = view.area === 'chat' || view.area === 'editor' || view.area === 'incomplete';
   const conversations = useConversations();
   const privateMode = usePrivateMode();
@@ -423,7 +425,7 @@ export function AppV2Shell({ view }: { view: ShellView }) {
         <button type="button" className={styles.newConversation} data-active={view.area === 'chat' || undefined} title={rail ? tr('New conversation') : undefined}
           onClick={() => { newConversation(); closeDrawer(); }}><Icon stroke={1.9}>{paths.plus}</Icon>{label(tr('New conversation'))}</button>
         {NAV.map(item => <Link key={item.id} prefetch href={routePath(item.id === 'automations' && view.pendingSignatures ? '/app/automations?pending=signatures' : item.href)} className={styles.navItem} data-tour={item.id === 'automations' ? 'automations' : undefined} aria-current={active === item.id ? 'page' : undefined}
-          title={rail ? tr(item.label) : undefined} onClick={() => closeDrawer()}><Icon>{item.icon}</Icon>{label(tr(item.label))}
+          title={rail ? tr(item.label) : undefined} onPointerEnter={() => readSoon(item.id)} onFocus={() => readSoon(item.id)} onClick={() => closeDrawer()}><Icon>{item.icon}</Icon>{label(tr(item.label))}
           {item.id === 'automations' && !!view.pendingSignatures && <span className={styles.signatureCount} aria-label={tr(view.pendingSignatures === 1 ? '1 pending signature' : '{0} pending signatures', String(view.pendingSignatures))}>{view.pendingSignatures}</span>}</Link>)}
       </nav>
 

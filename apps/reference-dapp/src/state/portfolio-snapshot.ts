@@ -28,7 +28,8 @@ async function read(request: WebPortfolioRequest, fetcher: typeof fetch): Promis
 }
 export function loadPortfolioSnapshot(scope: string, request: WebPortfolioRequest, fetcher: typeof fetch = fetch): Promise<WebPortfolioResult> {
   const settlement = settlementToRead(), settled = request.settled === true || settlement !== null;
-  const key = JSON.stringify([scope, portfolioGeneration(), request.evm?.toLowerCase() ?? null, request.solana, request.bitcoin, settled]), held = inFlight.get(key);
+  // `idle` is part of it: the server may refuse to answer a page nobody opened, and that is no answer for one that is open.
+  const key = JSON.stringify([scope, portfolioGeneration(), request.evm?.toLowerCase() ?? null, request.solana, request.bitcoin, settled, request.idle === true]), held = inFlight.get(key);
   if (held) return held;
   const work = read(settled ? { ...request, settled } : request, fetcher).then(result => { if (result.ok && settlement !== null) settlementRead(settlement); return result; })
     .finally(() => { if (inFlight.get(key) === work) inFlight.delete(key); });

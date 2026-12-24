@@ -74,6 +74,11 @@ export interface HandoffStore {
   readonly create: (handoff: NewHandoff, now: Date, rules: HandoffCreateRules) => Promise<{ readonly ok: true } | { readonly ok: false; readonly code: 'HANDOFF_PENDING_LIMIT' | 'DEVELOPER_PROJECT_DISABLED' }>;
   /** One requester's handoff (never another requester's), with lazy expiry. */
   readonly forRequester: (handoffId: string, requester: RequesterScope, now: Date) => Promise<HandoffRecord | null>;
+  /**
+   * BUILD-FLOFI-PERFORMANCE-CORE-001: which of these requesters' own handoffs were APPLIED, by handoff id, in two statements instead of one locked
+   * transaction each. As `forRequester` does, a lapsed one becomes EXPIRED. APPLIED never changes again, so the answer needs no lock.
+   */
+  readonly appliedFor: (items: readonly { readonly handoffId: string; readonly requester: RequesterScope }[], now: Date) => Promise<ReadonlyMap<string, HandoffRecord>>;
   /** Read-only recovery of an applied proposal, limited to its proven claimant and this tenant. Never a claim/session capability. */
   readonly forClaimant: (handoffId: string, wallet: WalletRef) => Promise<HandoffRecord | null>;
   /**
@@ -193,6 +198,15 @@ export function createPgHandoffStore(db: Database, tenantId: string): HandoffSto
       return { ok: true } as const;
     }),
     forRequester,
+    async appliedFor(items, now) {
+      if (!items.length) return new Map();
+      const values = [tenantId, items.map(item => item.handoffId), items.map(item => item.requester.kind), items.map(item => item.requester.ref)];
+      const own = `tenant_id = $1 AND (handoff_id, requester_kind, requester_ref) IN (SELECT * FROM unnest($2::text[], $3::text[], $4::text[]))`;
+      await db.query(`UPDATE mcp_handoffs SET status = 'EXPIRED', ended_at = $5 WHERE ${own}
+        AND (status = 'PENDING' AND expires_at <= $5 OR status = 'CLAIMED' AND coalesce(claim_expires_at, $5) <= $5)`, [...values, now]);
+      const { rows } = await db.query(`SELECT * FROM mcp_handoffs WHERE ${own} AND status = 'APPLIED'`, values);
+      return new Map(rows.map(recordOf).map(h => [h.handoffId, h]));
+    },
     forClaimant: async (handoffId, wallet) => {
       const row = (await db.query(`SELECT * FROM mcp_handoffs WHERE tenant_id = $1 AND handoff_id = $2
         AND claimed_namespace = $3 AND claimed_address = $4 AND status = 'APPLIED'`, [tenantId, handoffId, wallet.namespace, wallet.address])).rows[0];

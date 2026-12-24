@@ -53,6 +53,12 @@ describe('the browser\'s own portfolio read', () => {
 
 describe('the browser side of it', () => {
   const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } });
+  it('a page that is open never joins the read of one nobody opened, which the server may refuse', async () => {
+    const fetcher = vi.fn(async (_url: unknown, init?: RequestInit) => { const idle = (JSON.parse(String(init!.body)) as { idle?: boolean }).idle;
+      return Response.json(idle ? { ok: false, code: 'PORTFOLIO_IDLE_NOT_SERVED' } : { ok: false, code: 'OWN_READ' }); }) as unknown as typeof fetch;
+    const [idle, open] = await Promise.all([loadPortfolioSnapshot('idle', { ...ask({ evm: EVM }), idle: true }, fetcher), loadPortfolioSnapshot('idle', ask({ evm: EVM }), fetcher)]);
+    expect([idle, open]).toEqual([{ ok: false, code: 'PORTFOLIO_IDLE_NOT_SERVED' }, { ok: false, code: 'OWN_READ' }]); expect(fetcher).toHaveBeenCalledTimes(2);
+  });
   it('shares one request in flight per session and never an answer between two', async () => {
     const fetcher = vi.fn(async () => json({ ...answer([{ namespace: 'eip155', address: EVM.toLowerCase(), verified: true, origin: 'CONNECTED' }]), omittedWallets: 0, bitcoin: 'NONE' })) as unknown as typeof fetch;
     const [a, b] = await Promise.all([loadPortfolioSnapshot('ana', ask({ evm: EVM }), fetcher), loadPortfolioSnapshot('ana', ask({ evm: EVM.toLowerCase() }), fetcher), loadPortfolioSnapshot('bruno', ask({ evm: EVM }), fetcher)]);
@@ -67,5 +73,15 @@ describe('the browser side of it', () => {
     expect(await loadPortfolioSnapshot('ana', ask({ evm: EVM }), (async () => json({ ok: false, code: 'PORTFOLIO_BUSY' })) as unknown as typeof fetch)).toEqual({ ok: false, code: 'PORTFOLIO_BUSY' });
     expect(await loadPortfolioSnapshot('ana', ask({ evm: EVM }), (async () => json({ ok: false, code: 'a sentence from somewhere' })) as unknown as typeof fetch)).toEqual({ ok: false, code: 'PORTFOLIO_UNAVAILABLE' });
     expect(await loadPortfolioSnapshot('ana', ask({ evm: EVM }), (async () => { throw new TypeError('offline'); }) as unknown as typeof fetch)).toEqual({ ok: false, code: 'PORTFOLIO_UNAVAILABLE' });
+  });
+});
+
+describe('a page nobody opened yet', () => {
+  it('is answered only where the market budget is the deployment\'s own, before anything is read', async () => {
+    const { read, all } = seams();
+    vi.stubEnv('COINGECKO_API_PLAN', 'demo'); expect(await webPortfolioSnapshot(ask({ evm: EVM, idle: true }), all)).toEqual({ ok: false, code: 'PORTFOLIO_IDLE_NOT_SERVED' }); expect(read).not.toHaveBeenCalled();
+    expect(await webPortfolioSnapshot(ask({ evm: EVM }), all)).toMatchObject({ ok: true });
+    vi.stubEnv('COINGECKO_API_PLAN', 'pro'); expect(await webPortfolioSnapshot(ask({ evm: EVM, idle: true }), all)).toMatchObject({ ok: true }); vi.unstubAllEnvs();
+    expect(webPortfolioRequest({ evm: EVM, idle: 'yes' })).toBeNull(); expect(webPortfolioRequest({ evm: EVM, idle: true })).toMatchObject({ idle: true }); expect(webPortfolioRequest({ evm: EVM })).not.toHaveProperty('idle');
   });
 });

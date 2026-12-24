@@ -16,6 +16,7 @@
  * refused before anything leaves the process (AUTOMATION_RPC_METHOD_FORBIDDEN). Every request is bounded (5 s, 64 KiB, no redirects).
  */
 import { readFile } from 'node:fs/promises';
+import { metered } from '../platform/operation-meter.ts';
 import { formatScaled, parseScaled, PRICE_SCALE } from './decimal.ts';
 import { OBSERVED_ASSETS } from './trigger.ts';
 
@@ -71,8 +72,8 @@ export function readOnlyRpc(url: string, fetchImpl: typeof fetch = fetch, timeou
     if (!PRICE_RPC_METHODS.has(method)) throw new Error('AUTOMATION_RPC_METHOD_FORBIDDEN');
     let response: Response;
     try {
-      response = await fetchImpl(url, { method: 'POST', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(timeoutMs),
-        headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }) });
+      response = await metered('rpc', () => fetchImpl(url, { method: 'POST', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(timeoutMs),
+        headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }) }));
     } catch (error) {
       throw new Error(error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError') ? 'PRICE_SOURCE_TIMEOUT' : 'PRICE_SOURCE_UNREACHABLE', { cause: error });
     }
@@ -157,6 +158,32 @@ export function chainlinkSource(config: ChainlinkConfig): PriceSource {
       return { ok: false, code: error instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(error.message) ? error.message : 'PRICE_SOURCE_ERROR' } as const;
     }
   } });
+}
+
+/** How long one answered observation serves the other rules of the same sweep. */
+export const SHARED_OBSERVATION_MS = 10_000;
+/**
+ * BUILD-FLOFI-PERFORMANCE-CORE-001: one observation of an asset for every rule that asks at about the same time. A sweep makes many rules due at once and
+ * a worker evaluates several together, so ten rules on ETH read the same feed ten times. A read in flight is joined; an answer is shared for
+ * SHARED_OBSERVATION_MS on the evaluations' own clock; a failure is shared with nobody who asks after it. The price is public and carries its own time,
+ * and every caller still judges its age at its own instant (`observationFresh`). Nothing of a rule, an account or a wallet is part of what is shared.
+ */
+export function sharedPriceSource(source: PriceSource, windowMs = SHARED_OBSERVATION_MS): PriceSource {
+  const held = new Map<PriceFeedAsset, { readonly at: number; readonly read: Promise<PriceResult> }>();
+  function observe(asset: PriceFeedAsset, now: Date): Promise<PriceResult> {
+    const at = now.getTime(), found = held.get(asset);
+    // An answer that aged past the maximum since it was read is not handed on: the feed may have published a newer round, so it is asked again.
+    if (found && Math.abs(at - found.at) <= windowMs) return found.at === at ? found.read : found.read.then(result => {
+      if (!result.ok || observationFresh(result.observation, now, source.maxAgeMs)) return result;
+      if (held.get(asset) === found) held.delete(asset);
+      return observe(asset, now);
+    });
+    const entry = { at, read: source.observe(asset, now) }, forget = () => { if (held.get(asset) === entry) held.delete(asset); };
+    held.set(asset, entry);
+    entry.read.then(result => { if (!result.ok) forget(); }, forget);
+    return entry.read;
+  }
+  return Object.freeze({ ...source, observe });
 }
 
 /**

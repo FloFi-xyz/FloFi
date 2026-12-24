@@ -78,16 +78,19 @@ describe('the page on the snapshot', () => {
     expect(shown).not.toMatch(/leave out|Everything|Oldest figure|private balance/);
     expect(shown).toMatch(/In wallets \$2,162\.00 In DeFi positions \$5,000\.00 Debt \$1,500\.00/); expect(shown).not.toContain('· partial');
   });
-  it('asks for the connected wallets once, and lists every wallet, the allocation, the unverified tokens, the fees and the risk apart', async () => {
+  it('asks for the connected wallets once, and lists the allocation, the fees and the risk apart, with no list of wallets or of tokens outside FloFi’s list', async () => {
     const html = await open().settle(), shown = text(html);
     expect(asked).toEqual([{ evm: FIXTURE_EVM, solana: FIXTURE_SOLANA, bitcoin: null, accessToken: null }]);
-    expect(shown).toMatch(/Wallets EVM · 0x1111…1111 Connected here \$5,112\.00 Debt \$1,500\.00 Solana · 7xKX…gAsU Connected here \$50\.00 EVM · 0x2222…2222 In your account \$2,000\.00/);
+    // Owner request of 2026-12-24: neither list is drawn, not even folded away. A priced token outside the catalog still counts, so the allocation adds up to the total.
+    expect(shown).not.toMatch(/Connected here|In your account|Wallets EVM|Tokens outside|Not verified by FloFi|0xaaaa…aaaa|tokens? hidden|Anyone can create/); expect(html).not.toContain('<details');
     expect(shown).toMatch(/Allocation By network Base 71\.4% \$5,112\.00 Ethereum 27\.9% \$2,000\.00 Solana 0\.7% \$50\.00/); expect(shown).toMatch(/By protocol Aave V3 69\.8% \$5,000\.00 In wallets 30\.2% \$2,162\.00/);
-    expect(shown).toMatch(/Tokens outside FloFi’s list Not verified by FloFi NOPE Base · 0xaaaa…aaaa · Wallet 0x1111…1111 12 \$12\.00/);
-    // Spam is counted in a closed disclosure and never in the assets table.
-    expect(html).toMatch(/<details[^>]*><summary>2 tokens hidden: suspected spam or too little market\. Not counted\.<\/summary>/); expect(html).not.toMatch(/<details[^>]* open/);
     const table = /<table[\s\S]*<\/table>/.exec(html)![0]; expect(text(table)).toBe('Asset Network Wallet Quantity Value ETH Ethereum 0x2222…2222 0.5 $2,000.00 USDC Base 0x1111…1111 100 $100.00 SOL Solana 7xKX…gAsU 0.25 $50.00');
     expect(shown).toMatch(/Fees and rewards to collect Not in the total 3\.2 USDC Orca Whirlpools · Solana · 7xKX…gAsU \$3\.20/); expect(shown).toMatch(/Loan risk Aave V3 · Base · 0x1111…1111 Health factor 2\.4666\. Liquidation starts below 1\./);
+  });
+  it('never says that nothing was found beside a net worth that counts a token outside the list', async () => {
+    const whole = fixtureSnapshot(); answer = ok({ ...whole, rows: whole.rows.filter(row => row.asset.symbol === 'NOPE') } as typeof whole); let shown = text(await open().settle());
+    expect(shown).toContain('No token of FloFi’s list was found on the networks read.'); expect(shown).not.toContain('No balances found');
+    await release(); answer = ok({ ...whole, rows: [] } as typeof whole); shown = text(await open().settle()); expect(shown).toContain('No balances found on the networks read.');
   });
   it('labels a partial figure where it is shown and names what is missing, never as zero and never as a code', async () => {
     answer = ok(partialFixture(), { omittedWallets: 2 }); const html = await open().settle(), shown = text(html);
@@ -125,16 +128,16 @@ describe('the page on the snapshot', () => {
     let shown = text(await open().settle()); expect(shown).toMatch(/90 SOL Orca Whirlpools · Solana · 7xKX…gAsU Price could not be read now \$3\.20 in all \(partial\)/); expect(shown).toMatch(/Net worth \$5,662\.00 Complete In wallets/);
     forgetPages(); language.value = 'PT'; shown = text(await open().settle()); expect(shown).toContain('$3,20 ao todo (parcial)'); expect(shown).toContain('O preço não pôde ser lido agora');
   });
-  it('marks a debt that may be missing beside its own figure, and in the wallet it concerns', async () => {
+  it('marks a debt that may be missing beside its own figure', async () => {
     answer = ok(fixtureSnapshot({ rows: fixtureInput().rows.filter(row => row.protocol !== 'Aave V3'), risk: [], protocols: fixtureInput().protocols.map(protocol => protocol.protocol === 'Kamino Lend' ? { ...protocol, status: 'PARTIAL', gap: 'LIMITED' } : protocol) }));
-    const shown = text(await open().settle()); expect(shown).toMatch(/In DeFi positions · partial \$0\.00 Debt · partial \$0\.00/); expect(shown).toMatch(/Solana · 7xKX…gAsU Connected here \$50\.00 Partial A debt may be missing EVM · 0x2222…2222 In your account \$2,000\.00 (?!Partial|A debt)/);
+    const shown = text(await open().settle()); expect(shown).toMatch(/In DeFi positions · partial \$0\.00 Debt · partial \$0\.00/);
   });
   it('says that no network is read instead of saying that everything was', async () => {
     answer = ok(fixtureSnapshot({ rows: [], risk: [], protocols: [], networks: fixtureInput().networks.map(network => ({ ...network, status: 'NOT_ENABLED', discovery: 'UNSUPPORTED', observedAt: null })) }));
     const shown = text(await open().settle()); expect(shown).toMatch(/Partial No total is shown because FloFi reads no network of these wallets right now\./);
   });
   it('draws a hostile token name as text', async () => {
-    const input = fixtureInput(), html = await (answer = ok(fixtureSnapshot({ rows: [...input.rows, fixtureRow({ symbol: '<img src=x onerror=alert(1)>', address: '0x' + 'e'.repeat(40), units: '1000000', usd: '1', catalog: false, discovery: 'INDEXER' })] })), open().settle());
+    const input = fixtureInput(), html = await (answer = ok(fixtureSnapshot({ rows: [...input.rows, fixtureRow({ symbol: '<img src=x onerror=alert(1)>', address: '0x' + 'e'.repeat(40), units: '1000000', usd: '1' })] })), open().settle());
     expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;'); expect(html).not.toContain('<img src=x');
   });
 });

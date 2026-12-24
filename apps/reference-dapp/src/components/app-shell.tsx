@@ -172,6 +172,7 @@ import { emptyPreparedWorkflow, isPristineDraft, type Workflow } from '../domain
 import { editorPersistencePath } from '../domain/editor-persistence';
 import { conversationStorage, forgetConversations } from '../domain/conversation-persistence';
 import { editorStageReasons } from '../domain/editor-stages';
+import { automationsIdentity } from '../state/early-reads';
 import { useProductBootstrap } from '../state/product-bootstrap';
 import { chatInitiated, ensureChatInitiation, forgetChatInitiation } from '../state/chat-initiation';
 import { ConversationBindingContext, HYDRATING_CONVERSATION } from '../state/conversation-binding';
@@ -239,6 +240,9 @@ export type ShellView = {
   readonly draft: string; setDraft(value: string): void; readonly walletNetwork: string | null;
   /** The addresses of the wallets connected in this page (the same two the Dashboard's wallet reads; null: none). */
   readonly wallets: { readonly evm: string | null; readonly solana: string | null };
+  /** Whom the Automations page reads for (its wallet, and `automationsIdentity`), so its first read can start before it is opened. */
+  readonly automations?: { readonly owner: WorkflowOwner | null; readonly identity: string | null };
+  /** The wallet whose execution history the Portfolio reads. */ readonly historyAccount?: string | null;
   readonly savedPlans: { readonly automationRules?: readonly Extract<Awaited<ReturnType<typeof import('../app/automation-action').createAutomation>>, { ok: true }>['value'][] | null; readonly items: readonly { readonly workflowId: string; readonly name: string | null }[] | null; readonly loading: boolean; open(workflowId: string): void;
     /** The same reopen, answering whether the plan was restored (false: its read failed and nothing changed). */
     reopen(workflowId: string): Promise<boolean>;
@@ -1502,6 +1506,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     body, page: secondaryPage, conversation, workflow: state.workflow, proposal, draft: entryDraft, setDraft: setEntryDraft,
     walletNetwork: reviewBinding.wallet.chain ? shellChainLabel(reviewBinding.wallet.chain) : null,
     wallets: { evm: connectedWallet.account, solana: solanaSession?.account.address ?? null },
+    historyAccount: reviewBinding.wallet.account,
+    automations: { owner: automationsReady ? pageOwner : null, identity: automationsIdentity(pageOwner, pageProof) },
     savedPlans: { ...automationsReady && (pageProof.accountKey || pageProof.proven) ? { automationRules: signatures.rules ?? null } : {}, items: pageLibrary.list?.items ?? null, loading: pageLibrary.loading, open: pageWorkflows.open, reopen: (id: string) => reopenWorkflow(id, pageLibrary), owner: pageOwner ?? null,
       overview: workflow => editorOverview(workflow as Workflow, context, null) },
     // Review CHAT-1: the same as the reopen above (another plan ends the previous plan's chat follow-ups; inert on /app).

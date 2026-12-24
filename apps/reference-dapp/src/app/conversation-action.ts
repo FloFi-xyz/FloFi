@@ -89,9 +89,11 @@ async function run<T>(work: (context: Context) => Promise<T>, bucket: Bucket | n
  * many conversations it keeps. Never fails: a missing piece reads as off.
  */
 export async function conversationHistoryStatus(): Promise<ConversationHistoryStatus> {
+  return statusOf(await signedIn().catch(() => null));
+}
+async function statusOf(context: Context | null): Promise<ConversationHistoryStatus> {
   const off = { enabled: false, noticeVersion: null, changedAt: null, kept: null };
-  let context: Context;
-  try { context = await signedIn(); } catch { return { available: false, erasable: false, signedIn: false, ...off }; }
+  if (!context) return { available: false, erasable: false, signedIn: false, ...off };
   try {
     const [available, erasable] = await Promise.all([context.conversations.available(), context.conversations.erasable()]);
     if (!erasable) return { available: false, erasable: false, signedIn: true, ...off };
@@ -111,13 +113,22 @@ export async function listConversations(cursor?: string | null): Promise<Result<
 }
 /**
  * V2-QA-008: what a page reads when it opens — the status above and, only when history is available, the first page of conversations — in one
- * round trip instead of two in sequence (Recents stayed empty for both). Each part keeps its own checks (session, read allowance); an
- * unavailable history reads no list.
+ * round trip instead of two in sequence (Recents stayed empty for both). BUILD-FLOFI-PERFORMANCE-CORE-001: both parts belong to one request, so its
+ * session is verified once, and the list, with its read allowance, is read beside the status. An unavailable history counts and reads no list.
  */
 export async function conversationHistoryOpening(): Promise<{ readonly status: ConversationHistoryStatus;
   readonly first: Result<{ readonly items: readonly ConversationHeader[]; readonly next: string | null }> | null }> {
-  const status = await conversationHistoryStatus();
-  return { status, first: status.available ? await listConversations() : null };
+  const context = await signedIn().catch(() => null);
+  if (!context) return { status: await statusOf(null), first: null };
+  const list = async (): Promise<Result<{ readonly items: readonly ConversationHeader[]; readonly next: string | null }> | null> => {
+    try {
+      if (!await context.conversations.available()) return null;
+      await allowed(context, 'read');
+      return { ok: true, value: await context.conversations.list(context.accountId, null) };
+    } catch (cause) { return failure(cause); }
+  };
+  const [status, first] = await Promise.all([statusOf(context), list()]);
+  return { status, first: status.available ? first : null };
 }
 export async function searchConversations(query: string): Promise<Result<readonly ConversationHeader[]>> {
   return run(context => context.conversations.search(context.accountId, query), 'read');
