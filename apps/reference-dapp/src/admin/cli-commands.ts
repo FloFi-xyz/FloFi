@@ -40,7 +40,9 @@ export const ADMIN_COMMANDS = ['grant', 'revoke', 'list', 'end-sessions', 'audit
   'privacy-journal-migrate',
   'flight-followups-migrate', 'telegram-portfolio-migrate', 'automation-edits-migrate',
   // BUILD-FLOFI-EXECUTION-RECONCILIATION-002: release attention flags whose only stopped tasks were evidence archives now archived (dry run unless --apply).
-  'release-attention'] as const;
+  'release-attention',
+  // BUILD-FLOFI-EXECUTION-RECONCILIATION-003: runs closed with a wallet batch of unknown outcome that a check has since proven never ran (dry run unless --apply).
+  'settle-wallet-batches'] as const;
 /** What the privacy commands need from the process, injected so tests never touch stdin or the environment. */
 export type AdminCommandIo = { readonly env: Readonly<Record<string, string | undefined>>; readonly adminKey: () => Buffer; readonly wallet: () => Promise<string>;
   readonly now: () => Date };
@@ -204,6 +206,12 @@ export async function runAdminCommand(command: AdminCommand, values: Readonly<Re
       const { releaseResolvedAttention } = await import('./support/attention-release.ts');
       return { release: await releaseResolvedAttention({ db, tenantId }, { limit: limitOf(flag('limit'), 100, 500), now: io.now(),
         ...flag('run') ? { runId: flag('run')! } : {},
+        ...values.apply === true ? { apply: { approvalRef: required(flag('approval-ref'), 'approval-ref'), actor: 'cli' } } : {} }) };
+    }
+    // BUILD-FLOFI-EXECUTION-RECONCILIATION-003: dry run unless --apply; then ONE approved run is queued for the worker's own proof (src/admin/support/wallet-batch-recovery.ts).
+    case 'settle-wallet-batches': {
+      const { settleWalletBatches } = await import('./support/wallet-batch-recovery.ts');
+      return { settlement: await settleWalletBatches({ db, tenantId }, { limit: limitOf(flag('limit'), 100, 500), now: io.now(), ...flag('run') ? { runId: flag('run')! } : {},
         ...values.apply === true ? { apply: { approvalRef: required(flag('approval-ref'), 'approval-ref'), actor: 'cli' } } : {} }) };
     }
     // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001: dry run unless --apply; then only missing origins, with an approval reference and an audit event.

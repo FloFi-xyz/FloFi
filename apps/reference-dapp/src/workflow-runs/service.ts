@@ -35,8 +35,9 @@ import { advanceRun, type RunnerDeps } from './runner.ts';
 import { amountsAvailable, boundDeliveryRefusal } from './received-amounts.ts';
 import { preparedGroupDeliveryRefusal, preparedSpendOf, recordLandedSolanaSteps, stopRunFromCurrent } from './user-funded-pass.ts';
 import { freezeStepIdentities } from './step-identity.ts';
+import { batchAnswerLost, lostBatchAnswer } from './lost-batch-answer.ts';
 import { CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_INCLUDED_LATE, CIRCLE_OPERATION_NOT_INCLUDED, CIRCLE_OPERATION_NUMBER_USED, CONFIRM_RUN_SECONDS, isWalletBatchFallbackCode, MAYBE_SUBMITTED, WALLET_BATCH_FALLBACK_VERIFIED, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_REFUSAL_RECORDED,
-  WALLET_BATCH_SETTLE_MS, WALLET_REQUEST_REJECTED, floFiSends, walletBatchUnanswered } from './state-machine.ts';
+  WALLET_BATCH_SETTLE_MS, floFiSends, walletBatchUnanswered } from './state-machine.ts';
 import { isSingleEvmTransfer, planExecutionGroups, type UserFundedFacts, type WalletProfile } from './execution-groups.ts';
 import { singleTransferBatch } from '../user-funded/single-transfer.ts';
 import { requirementOf, assetKey } from '../delegation/steps.ts';
@@ -223,7 +224,18 @@ export async function cancelRun(deps: WorkflowRunDeps, run: RunRecord, wallets: 
   // rejection fact), which its database purge (0033) also checks.
   const { verified, unanswered } = await verifiedDeclinesOf(deps, run, { refusals: !options.onlyIfDeclineVerified });
   if (options.onlyIfDeclineVerified && (unanswered === 0 || verified.size !== unanswered)) refuse('WORKFLOW_RUN_DECLINE_NOT_PROVEN');
-  return deps.store.cancel(run.runId, run.version, code, deps.now(), { verifiedDeclines: verified, onlyIfDeclineVerified: options.onlyIfDeclineVerified === true });
+  // BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P04): any other unanswered batch past its deadline is looked for on the chain first. One that ran is reconciled
+  // instead of ended; one that never did ends as unsent; anything else keeps its unknown outcome.
+  const notExecuted = new Map<number, string>();
+  if (!options.onlyIfDeclineVerified && run.mode === 'USER_FUNDED' && ['RUNNING', 'HALTED'].includes(run.state)) {
+    for (const g of await deps.store.groups(run.runId)) {
+      if (verified.has(g.groupIndex) || !batchAnswerLost(g, deps.now())) continue;
+      const answer = await lostBatchAnswer({ ...deps, userFunded: deps.userFunded ?? null }, run, g, true);
+      if (answer === 'RECOVERED') { await advanceRun(runnerDeps(deps), run.runId); return refuse('WORKFLOW_RUN_GROUP_IN_FLIGHT'); }
+      if (answer === 'NOT_EXECUTED') notExecuted.set(g.groupIndex, String(g.prepared!.preparedAt));
+    }
+  }
+  return deps.store.cancel(run.runId, run.version, code, deps.now(), { verifiedDeclines: verified, notExecuted, onlyIfDeclineVerified: options.onlyIfDeclineVerified === true });
 }
 /**
  * BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001 (History deletion): the owner's browser reports that the wallet rejected group `groupIndex`'s batch
@@ -1238,8 +1250,8 @@ function batchAnswerMismatch(deps: WorkflowRunDeps, run: RunRecord, g: GroupReco
  */
 // BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001 (security review): a group ended as a verified rejection (WALLET_REQUEST_REJECTED) is stopped
 // unanswered too: an answer for it is the strongest sign the proof was wrong, so it is refused, logged and kept as a fact (never dropped).
-const stoppedUnanswered = (g: GroupRecord) => (g.state === 'BLOCKED' || g.state === 'SKIPPED')
-  && (g.code === WALLET_BATCH_OUTCOME_UNKNOWN || g.code === WALLET_REQUEST_REJECTED) && walletBatchUnanswered(g);
+// BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P04): so is one the chain proved never ran, which ends with the code its run stopped with.
+const stoppedUnanswered = (g: GroupRecord) => (g.state === 'BLOCKED' || g.state === 'SKIPPED') && walletBatchUnanswered(g);
 /**
  * The owner's browser answered (a batch id, its transactions, or the wallet's "not sent") for a group stopped while its batch was unanswered:
  * never dropped silently behind the group's state. Nothing is recorded; the answer is logged (whether its batch id is the one FloFi handed out,
@@ -1256,8 +1268,9 @@ async function batchAnsweredAfterStop(deps: WorkflowRunDeps, run: RunRecord, g: 
     notSent: answer.notSent ?? null });
   // An answer that contradicts a verified rejection is kept as an append-only fact: History can then never delete the attempt (0033's closed
   // allowlist refuses any event it does not name). Recording it never changes the refusal.
-  if (g.code === WALLET_REQUEST_REJECTED || g.prepared?.kind === WALLET_BATCH_FALLBACK_VERIFIED)
-    await deps.store.recordAnswerAfterStop(run.runId, g.groupIndex, { batchIdReported: answer.batchId !== undefined, hashes: answer.hashes ?? null,
+  // BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P04): every one is kept, also for an outcome still unknown: it was only logged, and it is the evidence that
+  // Support's check and the operator procedure look for before they accept that a batch never ran.
+  await deps.store.recordAnswerAfterStop(run.runId, g.groupIndex, { batchIdReported: answer.batchId !== undefined, hashes: answer.hashes ?? null,
       notSent: answer.notSent ?? null }).catch(() => deps.log('workflow_run.answer_after_stop_unrecorded', { run: run.runId, group: g.groupIndex }));
   return refuse('WALLET_BATCH_ANSWERED_AFTER_STOP');
 }
@@ -1439,13 +1452,13 @@ const CIRCLE_LEFT_OUT: ReadonlySet<string> = new Set([CIRCLE_OPERATION_NOT_INCLU
 /**
  * Whether the run's own records PROVE nothing of it was ever sent: no step that may have reached a chain (`MAYBE_SUBMITTED`; in a user-funded run
  * a DELEGATED step only waits for its group), no group submitted, reconciled or failed, and no wallet batch ever handed to the owner's wallet (its
- * prepared artifact or batch id stays on the group: the wallet may have sent it; FloFi Wallet's own batch only FloFi sends, and records first). A user operation or Solana transactions signed but never
+ * prepared artifact or batch id stays on the group: the wallet may have sent it, unless the chain has since proven otherwise, `neverRan`; FloFi Wallet's own batch only FloFi sends, and records first). A user operation or Solana transactions signed but never
  * relayed by FloFi were not sent.
  */
 function provenNothingSent(run: RunRecord, steps: readonly RunStepRecord[], groups: readonly GroupRecord[]): boolean {
   return !steps.some(s => MAYBE_SUBMITTED.includes(s.state) && !(run.mode === 'USER_FUNDED' && s.state === 'DELEGATED'))
     && !groups.some(g => ['SUBMITTED', 'UNCERTAIN', 'RECONCILED', 'FAILED'].includes(g.state)
-      || (g.strategy === 'EVM_WALLET_BATCH' && (walletBatchUnanswered(g) || g.authorization !== null))
+      || (g.strategy === 'EVM_WALLET_BATCH' && (walletBatchUnanswered(g) && g.neverRan !== true || g.authorization !== null))
       // KAN-20 (C.4): an earlier Batch Payment request landed outside FloFi, or can never be proven not to have.
       || (g.code !== null && SOLANA_BATCH_EARLIER_REQUEST_STOPS.has(g.code)));
 }

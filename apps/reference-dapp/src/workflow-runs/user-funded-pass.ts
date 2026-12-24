@@ -11,7 +11,8 @@
  *                         Solana transactions, only once the chain proves that none of them ran (MASTER-003 P03): any that did are completed steps
  *   run expiry            a PLANNED or PREPARED group is BLOCKED — a wallet batch only once its validity passed (until then the wallet may still
  *                         confirm it before its on-chain deadline); a batch handed out and never answered HALTS the run, never FAILS it, and
- *                         its group and steps carry WALLET_BATCH_OUTCOME_UNKNOWN (it may have executed)
+ *                         its group and steps carry WALLET_BATCH_OUTCOME_UNKNOWN (it may have executed), unless the chain settled it once its window
+ *                         closed (`lost-batch-answer.ts`): the lost answer is recorded and reconciled, or it provably never ran and only expired
  *   AUTHORIZED            wallet batch: the wallet already sent it; FloFi waits for the hashes the owner's browser reports.
  *                         user operation: due when the previous group reconciled; simulated by the bundler, then relayed (owner-paid).
  *                         Solana: started only while the signed blockhash leaves the send budget (else BLOCKED, nothing sent); every
@@ -39,6 +40,7 @@ import { plannedStrategyOf } from '../user-funded/circle-gas.ts';
 import { expireTokenGasPreparation } from './owner-step-circle.ts';
 import { missingDeliveryProof } from './received-amounts.ts';
 import { recomposeWithCatalogs } from '../platform/recompose.ts';
+import { batchAnswerLost, lostBatchAnswer } from './lost-batch-answer.ts';
 import { stepIdentities, type StepBinding, type StepSpend } from './step-identity.ts';
 
 export type Pass = { readonly state: RunState; readonly code: string | null; readonly retryMs: number | null; readonly progressed: boolean };
@@ -165,13 +167,14 @@ export async function userFundedPass(deps: UserFundedPassDeps, run: RunRecord): 
   if (!g) return settled(run);
   if (ownerStep(g)) { const pass = await deps.confirmPass(run); await syncOwnerGroups(deps, run.runId); return pass; }
   const now = deps.now();
-  const block = async (refusal: string, options: { readonly halt?: boolean; readonly outcome?: Readonly<Record<string, unknown>> } = {}): Promise<Pass> => {
+  const block = async (refusal: string, options: { readonly halt?: boolean; readonly outcome?: Readonly<Record<string, unknown>>;
+    /** The chain proves that the unanswered batch never ran (`lost-batch-answer.ts`): it ends as any request nobody confirmed. */ readonly neverRan?: boolean } = {}): Promise<Pass> => {
     const code = stored(refusal);
     // A wallet batch handed to the owner's wallet and never answered may have executed (its answer lost on the way): the run HALTS (its owner
     // ends it, and is told to check the wallet's activity), never FAILED, which would say nothing irreversible happened. Its group and steps
     // carry WALLET_BATCH_OUTCOME_UNKNOWN, never the bare stop reason, so no surface words them as "not run" or the run as stopped before any
     // step completed; the run itself keeps the reason it stopped (e.g. WORKFLOW_RUN_EXPIRED).
-    const unanswered = walletBatchUnanswered(g), marked = unanswered ? WALLET_BATCH_OUTCOME_UNKNOWN : code;
+    const unanswered = walletBatchUnanswered(g) && options.neverRan !== true, marked = unanswered ? WALLET_BATCH_OUTCOME_UNKNOWN : code;
     // Only the pass whose write blocked the group moves its steps and the run, and only from exactly the group state and row version this pass
     // read: a group that moved on elsewhere meanwhile (an authorization that landed, a concurrent pass that submitted it, its transactions may be
     // on their way) is never reported blocked, and never leaves a run failed with a send in flight. Once that write won, the run stops from its
@@ -203,6 +206,13 @@ export async function userFundedPass(deps: UserFundedPassDeps, run: RunRecord): 
     if (settlement.outcome === 'LANDED' || settlement.outcome === 'UNPROVABLE')
       return block(earlierSolanaRequestCode(g.prepared, settlement.outcome), { halt: true, outcome: earlierSolanaBatchRequestOutcome(settlement) });
     // ABSENT: provably never paid — expired (or blocked at the run's expiry) exactly as any other preparation below.
+  }
+  // BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P04): a batch the wallet was given and never answered for is looked for on the chain as soon as it can no longer
+  // execute, not called unknown days later: the answer may only have been lost on the way.
+  if (batchAnswerLost(g, now)) {
+    const answer = await lostBatchAnswer(deps, run, g, run.expiresAt <= now);
+    if (answer === 'RECOVERED') return { ...settled(run), progressed: true };
+    if (run.expiresAt <= now) return block('WORKFLOW_RUN_EXPIRED', { neverRan: answer === 'NOT_EXECUTED' });
   }
   // At the run's expiry a group nobody signed yet is blocked — never one the owner's wallet may still be confirming: a wallet batch inside its
   // validity (`groupInFlight`) executes if the owner confirms before its on-chain deadline, and that answer must still be taken. It is blocked

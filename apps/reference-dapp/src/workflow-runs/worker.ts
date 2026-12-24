@@ -15,7 +15,8 @@ import { createPgDelegationStore } from '../delegation/pg-store.ts';
 import type { McpRuntime as EngineRuntime } from '../mcp/runtime.ts';
 import { createPgWorkflowRunStore, type WorkflowRunStore } from './pg-store.ts';
 import { advanceRun, type RunnerDeps } from './runner.ts';
-import { ADVANCE_TRANSIENT_RETRY_MS, ADVANCE_TRANSIENT_WINDOW_MS, WORKFLOW_RUN_ADVANCE_KIND } from './state-machine.ts';
+import { settleClosedBatches } from './lost-batch-answer.ts';
+import { ADVANCE_TRANSIENT_RETRY_MS, ADVANCE_TRANSIENT_WINDOW_MS, TERMINAL_RUN, WORKFLOW_RUN_ADVANCE_KIND } from './state-machine.ts';
 import { backoffMs } from '@defi-workflow-engine/cloud-runtime';
 import { userFundedRuntime } from '../user-funded/runtime.ts';
 import { createPgHandoffStore } from '../platform/handoff-store.ts';
@@ -74,6 +75,18 @@ export function workflowRunHandlers(deps: RunnerDeps): Record<(typeof WORKFLOW_R
     [WORKFLOW_RUN_ADVANCE_KIND]: async (item, settle) => {
       const runId = item.payload.runId;
       if (typeof runId !== 'string' || !RUN_ID.test(runId)) { await settle({ outcome: 'DEAD', reason: 'WORK_PAYLOAD_INVALID' }); return; }
+      // BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P04): an operator's approved request to read the chain for a run that closed with an unknown wallet batch.
+      if (item.payload.closedBatches === 'approved') {
+        const run = await deps.store.byId(runId);
+        const { unread } = run && ['HALTED', 'CANCELLED'].includes(run.state)
+          ? await settleClosedBatches({ store: deps.store, userFunded: deps.userFunded ?? null, now: deps.now, log: deps.log }, run, await deps.store.groups(runId)) : { unread: false };
+        // The chain could not be read: asked again for an hour, then the request ends unanswered (the outcome stays unknown and the operator may ask again).
+        if (unread && deps.now().getTime() - item.createdAt.getTime() < ADVANCE_TRANSIENT_WINDOW_MS) {
+          await settle({ outcome: 'RETRY', delayMs: Math.min(backoffMs(item.deliveries), ADVANCE_TRANSIENT_RETRY_MS), reason: 'WALLET_BATCH_WINDOW_UNREADABLE' });
+          return;
+        }
+        if (!run || TERMINAL_RUN.includes(run.state)) { await settle({ outcome: 'DONE' }); return; }
+      }
       let result: Awaited<ReturnType<typeof advanceRun>>;
       try { result = await advanceRun(deps, runId); }
       catch (error) {

@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/**
+ * BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P04): a wallet batch the owner's wallet was given and FloFi was never told about, once it can no longer execute.
+ *
+ * The chain answers in the wallet's place (`user-funded/batch-window.ts`):
+ *   RECOVERED      the batch ran: its transaction is recorded as the wallet's own answer would have been (AUTHORIZED, then SUBMITTED, in one transaction, from
+ *                  exactly the preparation that was read), and the ordinary reconciliation verifies it. Nothing is sent, asked or signed
+ *   NOT_EXECUTED   it did not run and never can: the group ends as a request that expired, never as one that "may have executed"
+ *   UNKNOWN        the chain does not settle it; also when the account made the same payment on its own in the meantime: FloFi says that the outcome is unknown and
+ *                  asks its owner to look, exactly as before
+ * An answer that cannot change is remembered by this process, so a closed window is read once, and written down with the run only when the run ends on it: a run
+ * that is still open keeps the exact history its owner's Delete recognizes (a request the wallet rejected, migration 0033).
+ */
+import type { UserFundedDeps } from '../user-funded/groups.ts';
+import { observeBatchWindow, type BatchWindow } from '../user-funded/batch-window.ts';
+import type { GroupRecord, RunRecord, WorkflowRunStore } from './pg-store.ts';
+import { groupInFlight, WALLET_BATCH_ANSWER_RECOVERED, WALLET_BATCH_NOT_EXECUTED, WALLET_BATCH_OUTCOME_UNKNOWN, walletBatchUnanswered } from './state-machine.ts';
+
+export type LostAnswer = 'RECOVERED' | 'NOT_EXECUTED' | 'UNKNOWN';
+type Deps = { readonly store: Pick<WorkflowRunStore, 'recordBatchWindow' | 'recoverBatchAnswer'>; readonly userFunded: UserFundedDeps | null; readonly now: () => Date;
+  readonly log: (event: string, fields: Readonly<Record<string, string | number | boolean | null>>) => void };
+/** How long one look may take: an owner may be waiting for the answer to "End workflow". */
+const LOOK_MS = 12_000;
+
+/** Whether this group is such a batch now: handed out, unanswered, past its validity and the settle margin. */
+export const batchAnswerLost = (g: GroupRecord, now: Date): boolean => g.state === 'PREPARED' && walletBatchUnanswered(g) && !groupInFlight(g, now)
+  && typeof (g.prepared as { preparedAt?: unknown } | null)?.preparedAt === 'string';
+
+/** Conclusive looks of this process, newest last: the closed window of one preparation never changes. */
+const looked = new Map<string, NotExecuted | { readonly state: 'UNPROVEN'; readonly reason: string }>(), LOOKED_LIMIT = 500;
+type NotExecuted = Extract<BatchWindow, { readonly state: 'NOT_EXECUTED' }>;
+const remember = (key: string, seen: BatchWindow) => {
+  if (seen.state === 'EXECUTED' || seen.state === 'UNPROVEN' && !seen.final) return;
+  looked.set(key, seen);
+  if (looked.size > LOOKED_LIMIT) looked.delete(looked.keys().next().value!);
+};
+
+/** `ending`: the run ends now if the batch never ran, so what proved it is recorded with it. */
+export async function lostBatchAnswer(deps: Deps, run: RunRecord, g: GroupRecord, ending: boolean): Promise<LostAnswer> {
+  const prepared = g.prepared as { readonly preparedAt?: unknown; readonly request?: { readonly id?: unknown } } | null, preparedAt = prepared?.preparedAt, batchId = prepared?.request?.id;
+  if (!batchAnswerLost(g, deps.now()) || typeof preparedAt !== 'string' || typeof batchId !== 'string') return 'UNKNOWN';
+  const key = `${run.runId}:${g.groupIndex}:${preparedAt}`, known = looked.get(key);
+  const seen = known ?? await observeBatchWindow(deps.userFunded?.evm(g.chain) ?? null, g.prepared, { signal: AbortSignal.timeout(LOOK_MS) });
+  const say = (code: string) => { if (!known) deps.log('workflow_run.batch_window', { run: run.runId, group: g.groupIndex, state: seen.state, code }); };
+  if (seen.state === 'EXECUTED') {
+    // A transaction another group already counts for is never counted twice: the outcome of this one then stays unknown.
+    const recovered = await deps.store.recoverBatchAnswer(run.runId, g.groupIndex, g.version, { batchId, hash: seen.transactionHash, preparedAt, at: deps.now() });
+    say(recovered ? WALLET_BATCH_ANSWER_RECOVERED : 'WALLET_BATCH_ANSWER_NOT_RECORDED');
+    return recovered ? 'RECOVERED' : 'UNKNOWN';
+  }
+  if (!known) remember(key, seen as BatchWindow);
+  if (seen.state === 'UNPROVEN') { say(seen.reason); return 'UNKNOWN'; }
+  say(WALLET_BATCH_NOT_EXECUTED);
+  // The same payment made on its own in the meantime: whether it was meant instead of the request is not for FloFi to say.
+  const elsewhere = seen.elsewhere !== null;
+  if (ending) await deps.store.recordBatchWindow(run.runId, g.groupIndex, preparedAt, WALLET_BATCH_NOT_EXECUTED, { fromBlock: seen.fromBlock, provenAtBlock: seen.provenAtBlock, blockHash: seen.blockHash,
+    transactions: seen.transactions, elsewhere });
+  return elsewhere ? 'UNKNOWN' : 'NOT_EXECUTED';
+}
+
+/**
+ * The same question about a batch whose group already closed as unknown (a run stopped or ended before this build looked at the chain). Asked only when an
+ * operator's approved request says so (`admin/support/wallet-batch-recovery.ts`), never by itself: it changes what a finished run says. The closed records
+ * stay as they are; the fact is added beside them. Returns whether the chain could not be read for one of them: only then is asking again of any use.
+ */
+export async function settleClosedBatches(deps: Omit<Deps, 'store'> & { readonly store: Pick<WorkflowRunStore, 'settleClosedBatch'> }, run: RunRecord, groups: readonly GroupRecord[]): Promise<{ readonly unread: boolean }> {
+  let unread = false;
+  for (const g of groups) {
+    const preparedAt = (g.prepared as { preparedAt?: unknown } | null)?.preparedAt;
+    if (g.code !== WALLET_BATCH_OUTCOME_UNKNOWN || !['BLOCKED', 'SKIPPED'].includes(g.state) || !walletBatchUnanswered(g) || typeof preparedAt !== 'string') continue;
+    const seen = await observeBatchWindow(deps.userFunded?.evm(g.chain) ?? null, g.prepared, { signal: AbortSignal.timeout(2 * LOOK_MS) });
+    const proven = seen.state === 'NOT_EXECUTED' && seen.elsewhere === null, code = proven ? WALLET_BATCH_NOT_EXECUTED : seen.state === 'EXECUTED' && !seen.reverted ? WALLET_BATCH_ANSWER_RECOVERED
+      : seen.state === 'UNPROVEN' ? seen.reason : seen.state === 'EXECUTED' ? 'WALLET_BATCH_REVERTED' : 'WALLET_BATCH_EFFECT_OUTSIDE_REQUEST';
+    const recorded = (proven || code === WALLET_BATCH_ANSWER_RECOVERED) && await deps.store.settleClosedBatch(run.runId, g.groupIndex, preparedAt, { code,
+      transactions: seen.state === 'EXECUTED' ? [seen.transactionHash] : [], detail: seen.state === 'NOT_EXECUTED' ? { fromBlock: seen.fromBlock, provenAtBlock: seen.provenAtBlock, blockHash: seen.blockHash,
+        accountTransactions: seen.transactions } : seen.state === 'EXECUTED' ? { provenAtBlock: seen.block, blockHash: seen.blockHash } : {} });
+    deps.log('workflow_run.closed_batch', { run: run.runId, group: g.groupIndex, code, recorded });
+    if (seen.state === 'UNPROVEN' && !seen.final) unread = true;
+  }
+  return { unread };
+}

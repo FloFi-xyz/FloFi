@@ -5,19 +5,16 @@ import { walletBatchId } from '../../user-funded/groups.ts';
 import { inspectWalletBatch, type ReportedWalletStatus, type WalletBatchFinding } from '../../user-funded/wallet-batch-investigation.ts';
 import { WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_SETTLE_MS, WALLET_REQUEST_REJECTED } from '../../workflow-runs/state-machine.ts';
 import { recordAudit } from '../store.ts';
+import { lateAnswersReadable } from './late-answers.ts';
 import { periodFingerprinter } from './privacy.ts';
 import { RECOVERY_RATE_LIMIT, RECOVERY_RATE_WINDOW_MS, RecoveryRefusal } from './recovery.ts';
 
+export { lateAnswersReadable } from './late-answers.ts';
 const AUDIT_KIND = 'SUPPORT_WALLET_BATCH_CHECK';
 const ELIGIBLE = `tenant_id = $1 AND run_id = $2 AND strategy = 'EVM_WALLET_BATCH' AND state IN ('BLOCKED','SKIPPED')
   AND code IN ($3,$4) AND owner_authorization IS NULL AND submission IS NULL AND outcome IS NULL AND valid_until IS NOT NULL`;
 const LATE_ANSWER = `tenant_id = $1 AND run_id = $2 AND kind = 'GROUP_ANSWER_AFTER_STOP'
   AND (detail->>'batchIdReported' = 'true' OR detail->>'hashes' ~ '^[1-9][0-9]*$')`;
-// Until the deployment's ACL step grants admin_web these columns, the late-answer evidence is unreadable: asked first (a denied read would abort
-// the audit transaction), and an unreadable answer never lets a proof of non-execution stand.
-export const lateAnswersReadable = async (q: Queryable) => (await q.query<{ readable: boolean }>(
-  `SELECT has_column_privilege('public.workflow_run_events', 'detail', 'SELECT')
-     AND has_column_privilege('public.workflow_run_events', 'kind', 'SELECT') AS readable`)).rows[0]?.readable === true;
 const argsFor = (tenantId: string, runId: string) => [tenantId, runId, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_REQUEST_REJECTED];
 type Host = { readonly db: Database; readonly tenantId: string };
 type Group = { version: string; chain: string; fee_payer: string; code: string; prepared: Record<string, unknown> | null; valid_until: Date };

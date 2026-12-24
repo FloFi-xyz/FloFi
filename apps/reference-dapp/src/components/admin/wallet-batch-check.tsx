@@ -17,6 +17,8 @@ const CANDIDATE: Record<NonNullable<WalletBatchFinding['candidate']>, string> = 
 };
 const DIAGNOSTIC: Record<string, string> = {
   WALLET_BATCH_OWNER_NONCE_ADVANCED: 'The owner nonce advanced. Obtain the original wallet batch status to identify which transaction belongs to this batch.',
+  WALLET_BATCH_WINDOW_PROVEN: 'Every transaction of the account inside the batch\'s validity was read: none of them is this batch, and its on-chain deadline has passed in a finalized block.',
+  WALLET_BATCH_EFFECT_OUTSIDE_REQUEST: 'This request never ran, and the account made the same payment with a separate transaction inside its validity. Whether that one was meant instead cannot be proven: ask the owner.',
   WALLET_BATCH_ORIGINAL_STATUS_NEEDED: 'Obtain the original wallet batch status. The nonce cannot establish whether a smart account or relayer sent the calls.',
   WALLET_BATCH_PREPARATION_UNBOUND: 'The saved preparation cannot be tied to one reviewed batch. Preserve the incident for investigation.',
   WALLET_BATCH_READ_RPC_UNAVAILABLE: 'The User-Funded read transport for this network is unavailable.',

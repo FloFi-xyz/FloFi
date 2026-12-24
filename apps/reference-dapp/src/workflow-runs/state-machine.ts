@@ -130,6 +130,11 @@ export function refusedPaymentEndsAt(g: { readonly state: string; readonly code:
 /** The code an ended run's wallet batch group and its steps carry when the batch's outcome cannot be known (`walletBatchUnanswered`). */
 export const WALLET_BATCH_OUTCOME_UNKNOWN = 'WALLET_BATCH_OUTCOME_UNKNOWN';
 /**
+ * BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P04): what the chain showed of an unanswered batch once its window closed (append-only events, never a group's or a
+ * step's code: a batch that never ran reads as any request that expired or was ended unsent).
+ */
+export const WALLET_BATCH_NOT_EXECUTED = 'WALLET_BATCH_NOT_EXECUTED', WALLET_BATCH_ANSWER_RECOVERED = 'WALLET_BATCH_ANSWER_RECOVERED';
+/**
  * BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001 (History deletion): the code an ended run's wallet batch group and its steps carry when the owner's
  * wallet rejected the batch AND the server proved from the chain that it was never sent (`user-funded/decline-proof.ts`): nothing was sent.
  */
