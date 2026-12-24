@@ -247,7 +247,7 @@ python3 scripts/governance_lite.py # repository safety checks
 - **Fail closed:** Unsupported combinations, mismatched identities or networks, and uncertain execution outcomes stop rather than guess.
 - **Traceable results:** Confirmation and reconciliation are distinguished, and evidence is never upgraded beyond its actual provenance.
 
-Simulation is not a guarantee of price or outcome. Open-source code and passing automated tests are not a security audit. Read the [security model](docs/SECURITY_MODEL.md), [authority matrix](docs/AUTHORITY_MATRIX.md) and [evidence levels](docs/EVIDENCE_LEVELS.md).
+Simulation is not a guarantee of price or outcome. Open-source code and passing automated tests are not a security audit. Read the [security model](docs/SECURITY_MODEL.md), [authority matrix](docs/AUTHORITY_MATRIX.md) and [evidence levels](docs/EVIDENCE_LEVELS.md). Report suspected vulnerabilities privately: [Security policy](SECURITY.md).
 
 The review itemizes network, provider and applicable FloFi fees. The repository's platform-fee policy sets 0.80% (80 bps) of eligible independently introduced funds. Where collection is activated and can be included atomically, the fee is part of the reviewed transaction; otherwise the operation does not collect it. See the [fee policy and implementation record](docs/builds/BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001.md). Code implementation alone does not establish activation.
 
@@ -304,7 +304,7 @@ Public-app captures from December 13, 2026: [Solana trending pools](docs/images/
 
 ## Contributing
 
-FloFi welcomes focused contributions to its open-source workflow infrastructure. Start from the [engineering map](docs/engineering/README.md), read the [scope guard](docs/SCOPE_GUARD.md) and follow repository instructions in [AGENTS.md](AGENTS.md).
+FloFi welcomes focused contributions to its open-source workflow infrastructure. See the full [contribution guide](CONTRIBUTING.md). Start from the [engineering map](docs/engineering/README.md), read the [scope guard](docs/SCOPE_GUARD.md) and follow repository instructions in [AGENTS.md](AGENTS.md).
 
 1. Search or open an issue for the problem you want to solve.
 2. Create a dedicated branch from the latest `main` and make a focused change.
