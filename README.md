@@ -1,78 +1,163 @@
 <p align="center">
-  <img src="apps/reference-dapp/public/brand/flofi-symbol-light.svg" width="72" alt="FloFi" />
+  <a href="https://flofi.xyz">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="apps/reference-dapp/public/brand/flofi-wordmark-dark.png" />
+      <img src="apps/reference-dapp/public/brand/flofi-wordmark-light.png" alt="FloFi" width="230" />
+    </picture>
+  </a>
 </p>
 
-<h1 align="center">FloFi</h1>
-
-<p align="center"><strong>Many ways in. One clear path.</strong><br />
-Describe a DeFi goal and execute it with your own wallet. Build DeFi workflows into your product with FloFi for Developers.</p>
+<h1 align="center">The open-source financial workflow layer</h1>
 
 <p align="center">
-  <a href="https://flofi.xyz"><strong>Open FloFi</strong></a> ·
-  <a href="https://flofi.xyz/docs">Docs</a> ·
-  <a href="https://flofi.xyz/developers">FloFi for Developers</a> ·
+  <strong>Many ways in. One clear path.</strong><br />
+  From a natural-language request to a reviewed, wallet-authorized on-chain workflow.<br />
+  One platform for people, developers and AI agents.
+</p>
+
+<p align="center">
+  <a href="https://flofi.xyz/app"><img alt="Public mainnet beta" src="https://img.shields.io/badge/product-public%20mainnet%20beta-2343D9?style=flat-square" /></a>
+  <a href="package.json"><img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5.9-3178C6?style=flat-square&logo=typescript&logoColor=white" /></a>
+  <a href="docs/engineering/CI.md"><img alt="CircleCI certification" src="https://img.shields.io/badge/CI-CircleCI-171717?style=flat-square&logo=circleci&logoColor=white" /></a>
+  <a href="LICENSE"><img alt="Multi-licensed: Apache 2.0 and AGPL 3.0 only" src="https://img.shields.io/badge/license-Apache--2.0%20%2B%20AGPL--3.0--only-68768B?style=flat-square" /></a>
+</p>
+
+<p align="center">
+  <a href="https://flofi.xyz/app"><strong>Launch FloFi</strong></a> ·
+  <a href="https://flofi.xyz/docs">Documentation</a> ·
+  <a href="https://flofi.xyz/developers">Developers</a> ·
   <a href="https://x.com/FloFi_xyz">X</a> ·
   <a href="https://discord.gg/36rEhdUa">Discord</a> ·
   <a href="https://www.linkedin.com/company/flofixyz/home/">LinkedIn</a>
 </p>
 
 <p align="center">
-  <img src="docs/builds/flofi-public-operate.png" width="860" alt="FloFi’s public Operate page with the mainnet beta notice, a disconnected wallet, and the workflow composer" />
+  <a href="#what-you-can-build">Capabilities</a> ·
+  <a href="#networks-and-operations">Networks</a> ·
+  <a href="#repository-architecture">Architecture</a> ·
+  <a href="#run-flofi-locally">Quickstart</a> ·
+  <a href="#contributing">Contributing</a>
 </p>
-
-> **FloFi is in public beta on mainnet.** Workflows use real funds. Every transaction is simulated and shown to you before your wallet asks you to sign it, but on-chain actions carry market, protocol and smart-contract risk. Start small.
 
 ---
 
-## FloFi for users
+## What is FloFi?
 
-FloFi is a non-custodial DeFi platform. Start from Operate and describe a goal in chat, such as swapping USDC to ETH on Base or bridging an asset and using it in a later step. FloFi turns your request into a workflow, simulates the supported steps and shows the financial review. You choose whether to sign with your own wallet and can follow the outcome in My Workflows. The visual Editor is optional.
+FloFi is a non-custodial platform that brings decentralized finance, market intelligence and financial workflows into one experience. Instead of navigating separate protocol interfaces, users describe what they want to accomplish, inspect a structured workflow and authorize the relevant on-chain steps from their own wallet.
 
-## FloFi for Developers
+The same workflow contracts, capability registry and execution lifecycle connect the web app, optional visual Canvas, developer integrations and connected AI clients. **AI interprets and proposes; the financial engine validates; the wallet owner authorizes.**
 
-Use FloFi as the workflow layer for a wallet, fintech, protocol, app or AI agent. Your backend defines the DeFi intent and sends the user to a hosted FloFi review. FloFi composes the workflow, works with the registered protocols, prompts the user's wallet and reconciles the outcome. Your integration can read the status and evidence the user chooses to share.
+> [!IMPORTANT]
+> The hosted application is a public mainnet beta and uses real funds. Simulation is not a guarantee of price, execution or safety. A feature in the repository may still require deployment activation or a supported wallet, asset and protocol. Check the app's discovery and review for availability.
 
-`Create Project → API Key → Build Workflow → Simulate → User Authorization → Execute → Results`
+## What you can build
 
-The account-based Developer Console is release-gated. The existing Developer API sandbox is available to integrations on configured engineering deployments. Public self-service live keys and the external mainnet API journey are pending release. The hosted FloFi app supports mainnet and records confirmed and reconciled `PUBLIC_MAINNET` executions.
+| Capability | What FloFi provides |
+| --- | --- |
+| **Agentic chat & Canvas** | Natural-language workflow composition in English and Portuguese, with an optional visual editor, saved plans and reviewed execution. |
+| **Multichain execution** | Eligible swaps, bridges, transfers, lending and liquidity operations through registered protocols. Compose supported steps into a single workflow. |
+| **Portfolio intelligence** | Wallet and position balances, asset valuation, debt, coverage and portfolio insights across supported networks. Partial or missing reads remain explicit. |
+| **DeFi intelligence** | On-chain lending market discovery, yield comparisons and research with source and freshness information; optional wider DeFiLlama coverage. |
+| **Automations** | Scheduled and price-triggered rules, nested conditions and wallet-authorized execution handoffs. |
+| **Position Guardian** | Observe loans, pools, stablecoins, yield positions, idle balances and available fees; notify the owner and prepare eligible corrective workflows. |
+| **Privacy** | Cloak integration on Solana for supported private balance and payment journeys, subject to deployment opt-in and separate authorization. |
+| **Bitcoin** | Native BTC wallet reads, UniSat-based transfers and selected cross-chain journeys, subject to runtime gates. |
+| **Developer infrastructure** | Versioned API, TypeScript SDK, hosted approval links, signed webhooks and MCP tools with scoped access. |
+
+### FloFi for users
+
+Open [FloFi](https://flofi.xyz/app) and try describing an intent:
+
+```text
+What is trending on Solana right now?
+Show my portfolio across my connected wallets.
+Swap 10 USDC to ETH on Base.
+Notify me when ETH drops below a price I choose.
+Watch my lending position and alert me if its health factor drops below my threshold.
+```
+
+Requests for financial actions produce a proposal, not an authorization. Availability depends on supported capabilities and the current deployment. The Canvas is optional: edit from chat or inspect and adjust a plan visually, then simulate, review and authorize the applicable transactions.
 
 ## How the workflow infrastructure works
 
-1. FloFi composes an intent into a versioned strategy and computes the canonical workflow hash.
-2. The shared capability registry and runtime check the requested actions, networks and protocols. Simulation previews the relevant flow.
-3. A hosted approval binds the exact strategy revision to an expiring request. The user sees networks, assets, amounts, permissions, providers and fees in a fresh review.
-4. The user's wallet authorizes the applicable transactions. Compatible steps can share a confirmation where the wallet and execution path support a batch. Other steps require separate confirmation.
-5. FloFi observes submissions, reconciles individual steps and records evidence with its actual provenance. The requester can receive results within the user's sharing choice.
+```mermaid
+flowchart TD
+    Web[Web: Chat / Canvas]
+    Tg[Telegram]
+    Mcp[MCP clients]
+    Dev[Developer API / SDK]
+    Web --> Intent[Compose intent]
+    Tg --> Intent
+    Mcp --> Intent
+    Dev --> Intent
+    Intent --> Strategy[Versioned strategy and workflow hash]
+    Strategy --> Registry[Capability registry and validation]
+    Registry --> Sim[Simulation and fresh review]
+    Sim --> Owner{Wallet authorization}
+    Owner -->|Approved| Exec[Execution through eligible protocol adapters]
+    Owner -->|Declined| Stop[Stop without submission]
+    Exec --> Observe[Observe and reconcile]
+    Observe --> Results[Receipts, workflow history and consented results]
+    classDef engine fill:#2343D9,stroke:#2343D9,color:#fff;
+    classDef boundary fill:#C9D2F8,stroke:#2343D9,color:#041B3D;
+    class Strategy,Registry,Sim,Exec,Observe engine;
+    class Owner,Results boundary;
+```
+
+1. FloFi composes a versioned strategy and computes its canonical workflow hash.
+2. The registry checks supported networks, actions and protocols; simulation previews the relevant flow.
+3. An expiring approval binds the exact strategy revision, amounts, networks, assets, permissions, providers and fees to a fresh review.
+4. The owner authorizes the applicable transaction or compatible batch in their wallet. Sequential dependent steps proceed using reconciled outputs within the reviewed limits.
+5. FloFi observes submissions, records actual evidence and reconciles each step. Integration clients receive only results the user has authorized them to read.
 
 ## Networks and operations
 
-FloFi Web resolves eligible actions and protocol paths on five mainnets. A deployment, an asset, a wallet or an unavailable provider can further limit the paths it offers. Check discovery and review for the action you plan to use.
+The following describes registered implementation paths, **not a blanket guarantee of live execution or availability**. Assets, routes, wallets, provider health and deployment policy can restrict each operation.
 
-| Network | Swap | Bridge | Transfer | Lend & borrow | Add liquidity |
-| --- | --- | --- | --- | --- | --- |
-| **Ethereum** | Uniswap v3 | ✓ | ✓ | Aave V3 registered reserves | Uniswap v3 |
-| **Base** | Uniswap v3 | ✓ | ✓ | Aave V3 registered reserves | Uniswap v3 |
-| **Arbitrum One** | Uniswap v3 | ✓ | ✓ | Aave V3 registered reserves | Uniswap v3 |
-| **Robinhood Chain** | Uniswap v3, including stock tokens | ✓ | ✓ | — | Uniswap v3 |
-| **Solana** | Jupiter | ✓ | SOL and SPL tokens | Kamino Lend and Jupiter Lend (SOL, USDC, USDT)¹ | Orca Whirlpools (SOL/USDC) |
+| Network | Swaps | Bridges and transfers | Lending | Liquidity |
+| --- | --- | --- | --- | --- |
+| <img src="apps/reference-dapp/public/brand/crypto/ethereum-network.svg" alt="" width="18" /> **Ethereum** | Uniswap v3 | Eligible routes | Aave V3 | Uniswap v3 |
+| <img src="apps/reference-dapp/public/brand/crypto/base.svg" alt="" width="18" /> **Base** | Uniswap v3 | Eligible routes | Aave V3 | Uniswap v3 |
+| <img src="apps/reference-dapp/public/brand/crypto/arbitrum.png" alt="" width="18" /> **Arbitrum One** | Uniswap v3 | Eligible routes | Aave V3 | Uniswap v3 |
+| **Robinhood Chain** | Uniswap v3, including eligible stock tokens | Eligible routes | — | Uniswap v3 |
+| <img src="apps/reference-dapp/public/brand/crypto/solana.svg" alt="" width="18" /> **Solana** | Jupiter | Eligible routes; SOL and SPL transfers | Kamino Lend and Jupiter Lend¹ | Orca (registered SOL/USDC pool) |
+| <img src="apps/reference-dapp/public/brand/crypto/bitcoin.svg" alt="" width="18" /> **Bitcoin** | — | Native BTC transfers via UniSat; selected Relay routes² | — | — |
 
-¹ **Kamino Lend and Jupiter Lend on Solana Mainnet** (Supply, Borrow, Repay and Withdraw on the same lending cards; Kamino Main Market reserves, Jupiter Lend Earn and the SOL/USDC and SOL/USDT Borrow vaults). They are implemented, tested with deterministic MOCKED fixtures and verified read-only against live Solana mainnet state. Mainnet transaction execution is **not** verified yet: it needs the wallet owner's explicit action through the reviewed flow. Each protocol is off until a deployment enables it. See [BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001](docs/builds/BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001.md).
+¹ Kamino and Jupiter Lend flows support registered SOL/USDC/USDT markets as specified in the [lending build](docs/builds/BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001.md). They require deployment activation; the build's read-only mainnet and deterministic test evidence does not establish real-money execution.
 
-**Bridges** connect any of the five networks — including EVM ↔ Solana — through FloFi's cross-chain router, which shows the provider, its fees and the guaranteed minimum you receive before you sign. Supported assets differ per network and protocol; the app offers only the combinations it can execute and explains anything it refuses.
+² Native Bitcoin uses confirmed eligible UTXOs, a verified UniSat wallet and a reviewed PSBT. The [native Bitcoin implementation](docs/builds/BUILD-BITCOIN-WALLET-003-PROGRESS.md) and [cross-chain automation integration](docs/builds/BUILD-AUTOMATION-BITCOIN-SOLANA-001.md) describe their separate gates. BTC-origin routing is not assumed to be enabled; embedded wallet PSBT signing is not implied by the UniSat path.
 
-**Multi-step workflows.** Chain eligible actions together, such as bridging and then swapping what arrived. Compatible steps can share a wallet confirmation when the wallet and network support a batch. Sequential flows present each applicable confirmation after the preceding step settles. A supported dependent step can spend what the previous step actually delivered within the reviewed limits.
+**Cross-chain routing.** FloFi resolves applicable bridges between supported networks, including EVM and Solana; it identifies the actual provider, fees and minimum receiving amount before signing. Supported combinations are discovered per asset and route. [Nora Finance BRS](docs/builds/BUILD-NORA-002.md) adds registered LayerZero V2 OFT routes from Base and Ethereum to eligible destinations, including Solana. Solana-source BRS routes are not implemented. The documented evidence is read-only quotes and simulations, not proof of completed mainnet sends.
 
-## API, SDK, MCP and integrations
+### Intelligence, automations and privacy
 
-- The **Developer API v1** provides capability discovery, strategies, read-only previews, hosted approvals, consented execution reads and signed webhooks. [API guide](https://flofi.xyz/docs/developer-api) · [OpenAPI and reference](docs/developer/API.md)
-- The **TypeScript SDK** wraps these endpoints for server-side integrations and verifies webhook signatures. Its versioned package can be built and packed from the repository. Registry publication is pending. [SDK](packages/developer-sdk/README.md) · [Webhooks](docs/developer/WEBHOOKS.md)
-- **MCP** gives OAuth-enabled clients access to FloFi workflows and approval handoffs. Claude and ChatGPT are in beta. **Telegram** has channel-specific access. Availability follows each deployment's configuration. [MCP](docs/deploy/MCP.md) · [Telegram](docs/deploy/TELEGRAM.md)
+| Area | Scope and availability |
+| --- | --- |
+| Portfolio | Reads Ethereum, Base, Arbitrum One, Robinhood Chain, Solana and Bitcoin; positions and prices have explicit coverage and freshness. [Portfolio intelligence](docs/engineering/DEFI-INTELLIGENCE.md#1-portfolio) |
+| Market research | CoinGecko-powered token discovery, exact-mint research, comparisons and supported follow-up workflow composition. [Market intelligence](#coingecko-and-solana-market-intelligence) |
+| Yields & conditions | On-chain registered lending markets and nested AND/OR/NOT, time-window and sustained conditions. The optional DeFiLlama provider is off by default. [DeFi intelligence](docs/engineering/DEFI-INTELLIGENCE.md) |
+| Position Guardian | Position monitoring, alerts and prepared workflows, including supported lending restoration and liquidity rebalancing. No autonomous wallet signing; unsupported metrics remain explicit. [Guardian documentation](docs/engineering/POSITION-GUARDIAN.md) |
+| Cloak | Built and certified as separate enabled staging and production bundle variants, with a default-disabled ordinary build. Production activation is an explicit opt-in, not implied by CI or a merge. [Privacy release record](docs/builds/BUILD-PRIVACY-012.md) |
 
-## Get started as a developer
+## FloFi for Developers
 
-Open FloFi for Developers and use the Developer Console on a deployment where project management is enabled. The existing sandbox quickstart shows how to provision a key on a local engineering deployment and run a complete server integration. Store the API key exclusively in your backend's secret manager. [FloFi for Developers](https://flofi.xyz/developers) · [Developer Console source](apps/reference-dapp/src/app/developers/console/page.tsx) · [Quickstart](docs/developer/QUICKSTART.md)
+Integrate FloFi as a financial workflow layer for a wallet, fintech, protocol, application or AI agent. A backend can compose an intent, validate its strategy and send the user to a hosted FloFi review. Wallet authority remains with the user; project API keys and MCP tools are not signing credentials.
 
-Install the [versioned SDK tarball](packages/developer-sdk/README.md) in your Node.js or Next.js project. This example uses a configured engineering deployment. Set `FLOFI_BASE_URL`, `FLOFI_API_KEY` and the test wallet's public `FLOFI_SIMULATION_SUBJECT` in your backend environment. FloFi uses the development subject only for the preview. Send `approvalUrl` to the user for wallet authorization and retain `approval.id` on the backend to fetch status.
+`Discover → Compose → Validate → Simulate → Hosted approval → Wallet authorization → Results`
+
+| Integration | Reference |
+| --- | --- |
+| Developer API v1 | [API guide](https://flofi.xyz/docs/developer-api) · [API contracts and OpenAPI](docs/developer/API.md) |
+| TypeScript SDK | [SDK package and build instructions](packages/developer-sdk/README.md) |
+| Webhooks | [Signed webhook verification](docs/developer/WEBHOOKS.md) |
+| Model Context Protocol (MCP) | [OAuth clients and approval handoffs](docs/deploy/MCP.md) |
+| Telegram | [Channel access and configuration](docs/deploy/TELEGRAM.md) |
+
+Developer API sandbox access is available on configured engineering deployments. The account-based Developer Console, external mainnet API journeys, public live keys and package-registry publication remain release-gated. MCP access for Claude and ChatGPT is in beta and follows deployment configuration.
+
+### Get started as a developer
+
+Follow the [developer quickstart](docs/developer/QUICKSTART.md) to provision a sandbox key on a configured engineering deployment and install the [versioned SDK tarball](packages/developer-sdk/README.md). Store API credentials exclusively on the backend. Set `FLOFI_BASE_URL`, `FLOFI_API_KEY` and the test wallet's public `FLOFI_SIMULATION_SUBJECT` in the server environment.
 
 ```ts
 import { FloFi } from '@defi-workflow-engine/developer-sdk';
@@ -95,43 +180,41 @@ const approval = await flofi.approvals.create({ strategy });
 // Give approval.approvalUrl to the user. Retrieve status with flofi.approvals.get(approval.id).
 ```
 
-## Security and authorization
-
-- **Non-custodial.** FloFi never stores your private keys or recovery phrase and never asks for them.
-- **Your wallet is the only authority.** AI proposals, chat messages, MCP tools and API keys cannot authorize or move funds.
-- **Review before signing.** Execution needs a fresh simulation, an explicit review of the Strategy Manifest and your wallet's signature. Material edits or expired quotes send you back to review.
-- **Fail closed.** Unsupported combinations, mismatched wallets or networks, expired artifacts and unexpected results stop the workflow instead of guessing.
-- **Evidence you can inspect.** Results are reconciled against what you approved and recorded with their real evidence level — never upgraded.
-
-Simulation is a preview, not a guarantee of price or outcome. Open-source code and automated tests are not a security audit, and FloFi does not claim one. Read the [security model](docs/SECURITY_MODEL.md) and the [authority matrix](docs/AUTHORITY_MATRIX.md).
-
-The review itemizes estimated network and provider fees and shows the applicable FloFi platform fee. FloFi’s policy sets that fee at 0.80% of eligible funds you add to a successfully completed workflow. Where it is collected, it is part of the same transaction your wallet signs (no separate payment): deducted from a swap or deposit budget, or added on top of a transfer so recipients receive their exact amounts; anything that cannot carry it atomically is not charged. Collection is implemented but not active: it requires the operator's activation, and every charge is shown in the Review before you authorize.
+The backend retains `approval.id` for status and gives `approval.approvalUrl` to the user. This example previews an eligible sandbox workflow; it does not sign or submit a transaction.
 
 ## Repository architecture
 
-| Path | Responsibility |
+```mermaid
+flowchart LR
+    UI[Next.js web / Vercel] --> API[Financial runtime / Railway API]
+    UI --> Embedded[Embedded runtime when configured]
+    API --> Engine[Contracts, registry and execution engine]
+    Embedded --> Engine
+    API --> DB[(Neon PostgreSQL)]
+    Embedded --> DB
+    Worker[Railway worker] --> DB
+    Worker --> Engine
+    Engine --> Chains[Registered protocol adapters and RPCs]
+    Worker --> Notify[Notifications and reconciliation]
+    classDef core fill:#2343D9,stroke:#2343D9,color:#fff;
+    class API,Engine,Worker core;
+```
+
+| Directory | Responsibility |
 | --- | --- |
-| `apps/reference-dapp` | FloFi Web, accounts, approvals, Developer API, MCP, protocol/runtime adapters and operational services |
-| `packages/workflow-contracts` and `packages/action-registry` | Workflow types, validation contracts and registered capabilities |
-| `packages/reference-compiler`, `reference-linter`, `reference-executor` and `reference-reconciler` | Compilation, policy checks, execution and evidence verification |
-| `packages/cloud-runtime` | PostgreSQL state, migrations, leases and runtime persistence |
-| `packages/developer-sdk` | Typed server client and webhook verification |
+| [`apps/reference-dapp`](apps/reference-dapp) | Next.js product, wallets, accounts, API, MCP, channels and protocol/runtime adapters |
+| [`packages/workflow-contracts`](packages/workflow-contracts) | Canonical workflow and strategy contracts |
+| [`packages/action-registry`](packages/action-registry) | Network, action and protocol capabilities |
+| [`packages/reference-compiler`](packages/reference-compiler) / [`reference-linter`](packages/reference-linter) | Compilation, policy validation and compatibility checks |
+| [`packages/reference-executor`](packages/reference-executor) / [`reference-reconciler`](packages/reference-reconciler) | Execution coordination and evidence verification |
+| [`packages/cloud-runtime`](packages/cloud-runtime) | Durable PostgreSQL state, migrations, leases and persistence |
+| [`packages/developer-sdk`](packages/developer-sdk) | Typed server client and webhook verification |
 
-## Documentation
+**Stack:** TypeScript · Next.js · pnpm · Turborepo · PostgreSQL / Neon · Vercel · Railway · CircleCI
 
-| | |
-| --- | --- |
-| [FloFi Docs](https://flofi.xyz/docs) | Getting started, your first workflow, networks, simulation, review, wallet authorization |
-| [Developer docs](docs/developer/README.md) | API, SDK, webhooks, OpenAPI |
-| [MCP](docs/deploy/MCP.md) · [Telegram](docs/deploy/TELEGRAM.md) · [WhatsApp](docs/deploy/WHATSAPP.md) | Connecting AI clients and channels |
-| [Product specification](docs/specs/MASTER_SPEC_V3.2.md) | Product model and intended scope |
-| [Security model](docs/SECURITY_MODEL.md) · [Authority matrix](docs/AUTHORITY_MATRIX.md) | Who can do what |
-| [Deployment guides](docs/deploy) | Operating a FloFi deployment |
-| [Engineering history](docs/builds/README-ENGINEERING-HISTORY.md) | The previous, build-oriented README |
+## Run FloFi locally
 
-### Run FloFi locally
-
-Requires **Node 24.21.0** and **pnpm 11.22.0** (pinned).
+Requires the pinned **Node.js 24.21.0** and **pnpm 11.22.0** versions.
 
 ```bash
 git clone https://github.com/FloFi-xyz/FloFi.git
@@ -141,18 +224,52 @@ pnpm build
 pnpm --filter @defi-workflow-engine/reference-dapp dev
 ```
 
-Open `http://127.0.0.1:3000` for the landing page, `/app` for [V2 Chat and the optional Canvas](docs/engineering/README.md#application-map) and `/docs` for the documentation. A plain local run lets you author workflows without a wallet, with every execution flow off: quotes, simulation, accounts, channels and execution each need their documented configuration ([environment reference](docs/deploy/ENVIRONMENT.md)). Test networks are available only on a local engineering server (`FLOFI_NETWORK_SCOPE=ENGINEERING_TESTNETS`). Some runtime settings keep their legacy `GRYLOO_*` names for compatibility.
+Open [localhost:3000](http://127.0.0.1:3000), or [`/app`](http://127.0.0.1:3000/app) for Chat and the optional Canvas. A plain local run allows workflow authoring without a connected wallet; execution flows are off until configured. Quotes, simulation, accounts, providers, channels and execution require their documented settings. Test networks are available only on local engineering deployments (`FLOFI_NETWORK_SCOPE=ENGINEERING_TESTNETS`). Some runtime settings retain `GRYLOO_*` names for compatibility.
+
+- [Engineering application map](docs/engineering/README.md#application-map)
+- [Environment requirements](docs/deploy/ENVIRONMENT.md)
+- [Cloud runtime guide](docs/deploy/CLOUD.md)
+
+### Testing and certification
 
 ```bash
-pnpm check                              # typecheck, lint, build, schema drift, unit tests (CircleCI runs them on every PR)
-python3 scripts/governance_lite.py      # repository safety checks
+pnpm check                         # typecheck, lint, build, schema drift and unit tests
+python3 scripts/governance_lite.py # repository safety checks
 ```
 
-Browser, PostgreSQL and fork suites need extra local tooling; see the [certification guide](docs/engineering/CI.md).
+[CircleCI](docs/engineering/CI.md) is the repository's certification authority. It checks each required revision through governance, supply-chain validation, static checks, application builds, unit and PostgreSQL tests, fork and browser suites, and a final certification ledger. Browser, PostgreSQL and fork suites require additional local tooling. Follow the [CI guide](docs/engineering/CI.md) for focused checks and the evidence boundary.
+
+## Security and authorization
+
+- **Non-custodial:** FloFi does not ask users for private keys or recovery phrases. Wallet providers manage their applicable signing mechanisms.
+- **Wallet authority:** Chat, AI, API keys, monitoring rules and MCP tools cannot independently authorize spending. The reviewed wallet authorization governs the exact action.
+- **Fresh review:** Material edits, expired quotes or changed conditions require the applicable review and simulation again.
+- **Fail closed:** Unsupported combinations, mismatched identities or networks, and uncertain execution outcomes stop rather than guess.
+- **Traceable results:** Confirmation and reconciliation are distinguished, and evidence is never upgraded beyond its actual provenance.
+
+Simulation is not a guarantee of price or outcome. Open-source code and passing automated tests are not a security audit. Read the [security model](docs/SECURITY_MODEL.md), [authority matrix](docs/AUTHORITY_MATRIX.md) and [evidence levels](docs/EVIDENCE_LEVELS.md). Report suspected vulnerabilities privately: [Security policy](SECURITY.md).
+
+The review itemizes network, provider and applicable FloFi fees. The repository's platform-fee policy sets 0.80% (80 bps) of eligible independently introduced funds. Where collection is activated and can be included atomically, the fee is part of the reviewed transaction; otherwise the operation does not collect it. See the [fee policy and implementation record](docs/builds/BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001.md). Code implementation alone does not establish activation.
+
+## Documentation
+
+| Start here | For |
+| --- | --- |
+| [Product docs](https://flofi.xyz/docs) | Users learning workflows, review and wallet authorization |
+| [Developer documentation](docs/developer/README.md) | API, SDK, OpenAPI and webhooks |
+| [Engineering map](docs/engineering/README.md) | Architecture, ownership, application surfaces and regression contracts |
+| [Product specification](docs/specs/MASTER_SPEC_V3.2.md) | Product model and intended scope |
+| [DeFi intelligence](docs/engineering/DEFI-INTELLIGENCE.md) · [Position Guardian](docs/engineering/POSITION-GUARDIAN.md) | Portfolio, markets, conditions and monitoring |
+| [Deployment guides](docs/deploy) | Operators managing environments, credentials and runtime policy |
+| [Engineering history](docs/builds/README-ENGINEERING-HISTORY.md) | Historical builds and implementation records |
+| [Scope and governance](docs/SCOPE_GUARD.md) | Contribution boundaries, certification and owner approval |
 
 ## CoinGecko and Solana market intelligence
 
-FloFi’s feature for the [Superteam Trading & Financial Markets track](https://superteam.fun/earn/listing/long-tail-trading-and-financial-markets-with-coingecko-data) gives traders a new way to investigate a token before building a workflow. A trader can start with a trending pool, inspect the token behind it, compare it with another mint and carry that exact identity into a swap proposal.
+FloFi's submission for the [Superteam Trading & Financial Markets track](https://superteam.fun/earn/listing/long-tail-trading-and-financial-markets-with-coingecko-data) lets traders investigate trending pools, identify the exact token behind a pool, compare mints and carry a verified token identity into a supported Jupiter swap proposal.
+
+<details>
+<summary>December 2026 delivery history</summary>
 
 ### What was built from December 1, 2026
 
@@ -164,6 +281,8 @@ FloFi already had workflow authoring, Jupiter swaps, Automations and wallet auth
 - **December 13** — [#294](https://github.com/FloFi-xyz/FloFi/pull/294) extended market intelligence to Base, Ethereum, Arbitrum One and Robinhood Chain. [#295](https://github.com/FloFi-xyz/FloFi/pull/295) shared portfolio reads across the interface.
 - **December 13** — [#299](https://github.com/FloFi-xyz/FloFi/pull/299) unified market context across the chat and the agent: "the 4th token" or "that one" resolves to the exact mint the user saw, the agent can propose a Jupiter swap only for a mint FloFi's own market tools returned, and each mint's token program is read on chain so a Token-2022 token is refused before a swap step is added, with supported next steps.
 - **December 14** — [#300](https://github.com/FloFi-xyz/FloFi/pull/300) Solana swap cards on the Canvas search the verified token catalog by exact mint, without Token-2022 mints.
+
+</details>
 
 ### How the CoinGecko API is used
 
@@ -179,20 +298,30 @@ Follow [Run FloFi locally](#run-flofi-locally) above. Before starting the dev se
 
 Open [the app](http://127.0.0.1:3000/app), check the market cards and ask “What is trending on Solana right now?”, then “Research the first token” or “Compare 1 and 2”. Check the mint, pool coverage and retrieval time. For wallet reads, Jupiter simulation or monitoring, follow the separate [environment requirements](docs/deploy/ENVIRONMENT.md). No signature is needed for public market research.
 
-### Mainnet screenshots
+### Historical market evidence
 
-Captured on the public app on December 13, 2026. Data at the times shown was provided by [CoinGecko API](https://www.coingecko.com/en/api).
-
-![Solana trending pools in FloFi chat](docs/images/solana-trending.png)
-
-![BONK and JUP compared by mint, including holder concentration and authorities](docs/images/solana-comparison.png)
+Public-app captures from December 13, 2026: [Solana trending pools](docs/images/solana-trending.png) and [token comparison by exact mint](docs/images/solana-comparison.png). The historical data shown was supplied by [CoinGecko API](https://www.coingecko.com/en/api) and is not a current quote.
 
 ## Contributing
 
-Contributions follow [GOVERNANCE-LITE](docs/SCOPE_GUARD.md): branch → change → tests → pull request → CI → maintainer review and merge. Keep wallet authority, fail-closed checks, evidence levels, dependency integrity and attribution intact, and say in your PR what you did not test. Questions and bugs: [GitHub issues](https://github.com/FloFi-xyz/FloFi/issues).
+FloFi welcomes focused contributions to its open-source workflow infrastructure. See the full [contribution guide](CONTRIBUTING.md). Start from the [engineering map](docs/engineering/README.md), read the [scope guard](docs/SCOPE_GUARD.md) and follow repository instructions in [AGENTS.md](AGENTS.md).
+
+1. Search or open an issue for the problem you want to solve.
+2. Create a dedicated branch from the latest `main` and make a focused change.
+3. Run the relevant tests and secret-scan checks described in the engineering guide.
+4. Open a pull request explaining the change, risks, tested evidence and any gaps.
+5. Wait for CircleCI certification and maintainer review. Only the repository owner merges.
+
+Preserve wallet authority, fail-closed behavior, dependency and licensing integrity, and evidence levels. Do not post private keys, credentials, wallet secrets or sensitive user data in issues or PRs. Contact the team privately before disclosing a suspected security issue.
+
+[Report a bug or propose a feature](https://github.com/FloFi-xyz/FloFi/issues) · [Join the Discord community](https://discord.gg/36rEhdUa) · [Follow FloFi on X](https://x.com/FloFi_xyz)
 
 ## License
 
 FloFi is multi-licensed. Workflow contracts, the action registry, the Developer SDK and eligible documentation are **Apache-2.0**; the reference app and the reference linter, compiler, executor and reconciler are **AGPL-3.0-only**. See [LICENSE](LICENSE), the [license map](docs/LICENSE_MAP.md), [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The FloFi name and marks are not licensed by the source licenses; see [TRADEMARKS.md](TRADEMARKS.md).
 
 FloFi was formerly named Gryloo. Historical records and some runtime identifiers keep that name ([brand ADR](docs/adr/ADR-0006-flofi-product-brand.md)).
+
+<p align="center">
+  <a href="https://flofi.xyz"><strong>flofi.xyz</strong></a> · Built for open, user-authorized financial workflows.
+</p>
