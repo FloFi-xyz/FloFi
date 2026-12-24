@@ -9,6 +9,7 @@ import { floFiWalletInfo } from '../../../flofi-wallet-action';
 import { learningStatus } from '../../../learning-action';
 import type { PageRead } from '../../../page-reads';
 import { listSavedRecipients } from '../../../recipient-action';
+import { routeSpan } from '../../../../server/route-span';
 import { solanaSessionStatus, walletSessionStatus } from '../../../wallet-session-action';
 
 /**
@@ -35,6 +36,6 @@ export async function GET(request: Request) {
   if (site !== null && site !== 'same-origin') return refuse('PAGE_READ_CROSS_ORIGIN_REFUSED', 403);
   const query = new URL(request.url).searchParams, name = query.get('read') ?? '';
   if ([...query.keys()].join() !== 'read' || !Object.hasOwn(READS, name)) return refuse('PAGE_READ_INVALID', 400);
-  try { return Response.json({ ok: true, value: await READS[name as PageRead]() }, { headers: NO_STORE }); }
+  try { return Response.json({ ok: true, value: await (name === 'conversations' ? routeSpan('conversation.recents', READS.conversations) : READS[name as PageRead]()) }, { headers: NO_STORE }); }
   catch { return refuse('PAGE_READ_UNAVAILABLE', 500); }
 }

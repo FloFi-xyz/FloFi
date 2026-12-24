@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** Jupiter swap-build HTTP client shared by the in-process server action and the cloud backend (read-only quotes/builds). */
 import type { JupiterHttp } from '@defi-workflow-engine/reference-compiler';
+import { metered } from '../platform/operation-meter.ts';
 
 const ATTEMPT_TIMEOUT_MS = 8_000;
 const RETRY_WAIT_LIMIT_MS = 1_500;
@@ -34,7 +35,7 @@ export function createJupiterHttp(buildEndpoint: string, apiKey: string | undefi
       let response: Response;
       let body: string;
       try {
-        response = await fetch(url, { cache: 'no-store', signal, headers: apiKey ? { 'x-api-key': apiKey } : {} });
+        response = await metered('provider', () => fetch(url, { cache: 'no-store', signal, headers: apiKey ? { 'x-api-key': apiKey } : {} }));
         body = await response.text();
       } catch {
         cancelled();

@@ -8,6 +8,7 @@
  * submits or changes a workflow, so a cancelled turn changes nothing.
  */
 import { webAgentTurn } from '../../../../server/copilot-web';
+import { routeSpan } from '../../../../server/route-span';
 import type { CopilotAgentResult, CopilotAgentStreamEvent } from '../../../../domain/copilot-agent';
 
 export const maxDuration = 120;
@@ -47,7 +48,7 @@ export async function POST(request: Request): Promise<Response> {
         if (!open) return;
         try { controller.enqueue(encoder.encode(JSON.stringify(line) + '\n')); } catch { open = false; }
       };
-      void webAgentTurn(payload.request, payload.options, { onEvent: send, signal, deadlineMs: TURN_DEADLINE_MS })
+      void routeSpan('copilot.turn', () => webAgentTurn(payload.request, payload.options, { onEvent: send, signal, deadlineMs: TURN_DEADLINE_MS }))
         .catch((): CopilotAgentResult => ({ ok: false, code: 'COPILOT_UNAVAILABLE' }))
         .then(result => { send({ type: 'result', result }); if (open) { open = false; try { controller.close(); } catch { /* the client left */ } } });
     },

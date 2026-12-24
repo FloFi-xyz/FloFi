@@ -63,3 +63,24 @@ it('reads and downloads many short messages in pages within the bound, every mes
   expect(pages).toBeGreaterThan(2);
   expect(downloaded).toEqual(Array.from({ length: 120 }, (_, index) => index));
 });
+
+// BUILD-FLOFI-PERFORMANCE-CORE-001: what may be read together or kept for a moment, and what may not.
+it('a check that failed is told to whoever waited for it and is asked again, never kept for everybody', async () => {
+  let down = true, asked = 0;
+  const db = { ...t.db, query: ((text: string, values?: unknown[]) => { asked++; return down ? Promise.reject(new Error('ECONNRESET')) : t.db.query(text, values); }) as typeof t.db.query };
+  const own = () => createConversationStore(db, 'default', KEY);
+  expect([await own().erasable(), await own().available()]).toEqual([false, false]); down = false;
+  expect([await own().erasable(), await own().available()]).toEqual([true, true]); const answered = asked;
+  expect([await own().erasable(), await own().available()]).toEqual([true, true]); expect(asked).toBe(answered); // an answer is kept
+});
+it('a message another device keeps between the two reads of a conversation comes with the state that speaks of it', async () => {
+  await store().setEnabled(ACCOUNT, true); const id = newConversationId(); await store().create(ACCOUNT, id, 'two devices');
+  const message = (at: number) => [{ ref: `${writer}:${900 + at}`, message: { id: at, role: 'you' as const, text: `m${at}` } }]; await store().append(ACCOUNT, id, message(0));
+  let late = true;
+  // The header's query waits for a connection while the messages are read and the other device appends.
+  const db = { ...t.db, query: (async (text: string, values?: unknown[]) => {
+    if (late && text.includes(', state_sealed FROM')) { late = false; await new Promise(resolve => setTimeout(resolve, 100)); await store().append(ACCOUNT, id, message(1)); }
+    return t.db.query(text, values); }) as typeof t.db.query };
+  const read = await createConversationStore(db, 'default', KEY).get(ACCOUNT, id);
+  expect(late).toBe(false); expect([read.messageCount, read.messages.map(entry => entry.id)]).toEqual([2, [0, 1]]);
+});

@@ -7,6 +7,7 @@
  * current one: a page says "none" only from its own visit's read. It grants nothing and settles nothing: every visit reads again, and the server checks every read and action.
  */
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
+import { dropEarly } from './early-reads';
 
 export type RememberedPage = 'agents' | 'automations' | 'guardians' | 'positions' | 'history-wait';
 const kept = new Map<RememberedPage, { readonly identity: string; readonly value: unknown; readonly at: number }>();
@@ -28,5 +29,6 @@ export function recallPage<T>(page: RememberedPage, identity: string | null, max
   const entry = kept.get(page);
   return entry && identity !== null && entry.identity === identity && Date.now() - entry.at <= maxAge ? entry.value as T : null;
 }
-export function forgetPage(page: RememberedPage): void { kept.delete(page); }
-export function forgetPages(): void { kept.clear(); }
+/** The page's answer changed: neither what it last showed nor a read started for it before this (`early-reads.ts`) is drawn. */
+export function forgetPage(page: RememberedPage): void { kept.delete(page); dropEarly(page); }
+export function forgetPages(): void { kept.clear(); dropEarly(); }

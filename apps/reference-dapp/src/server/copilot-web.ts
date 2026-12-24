@@ -19,6 +19,7 @@ import { memoryPrincipals } from './history-principals';
 import { copilotToolkit } from './copilot-toolkit';
 import { agentBudget, agentLeanStart, copilotAgentEnabled, runCopilotAgent } from './copilot-agent';
 import { COPILOT_AGENT_VERSION, type CopilotAgentResult, type CopilotAgentStreamEvent } from '../domain/copilot-agent';
+import { started } from '../platform/bounded-reads';
 import { copilotToolsEnabled, turnToolkit } from '../platform/copilot-tools';
 import { copilotMetricsEnabled, persistCopilotBilling, persistCopilotInterpretation, recordCopilotMetrics } from './copilot-metrics-store';
 import { platformStateHost } from './platform-state-host';
@@ -126,9 +127,10 @@ export async function webAgentTurn(raw: unknown, options?: unknown, stream?: { r
   const input = await inInterfaceLanguage(raw);
   if (copilotConfig(process.env).mode === 'off') return { ok: false, code: 'COPILOT_OFF' };
   if (process.env.FLOFI_COPILOT !== 'live' || !copilotAgentEnabled(process.env)) return { ok: false, code: 'COPILOT_NOT_CONFIGURED' };
-  const resolved = await live();
+  // Two independent reads before the model is asked: the settings decide whether it is, the person's own glossary only enriches it (fail-soft).
+  const learned = started(learningFor(input, options)), resolved = await live();
   if (!resolved.ok) return { ok: false, code: publicCopilotCode(resolved.code) };
-  const { provider, apiKey, settings } = resolved, learning = await learningFor(input, options);
+  const { provider, apiKey, settings } = resolved, learning = await learned();
   const records: CopilotTelemetry[] = [], sink = copilotTelemetrySink(process.env, 'live'), metrics = copilotMetricsEnabled(process.env, 'live');
   const result = await runCopilotAgent(input, {
     transport: createProviderTransport(provider, apiKey, fetch, { timeoutMs: settings.timeoutMs, maxResponseBytes: COPILOT_SERVER_LIMITS.maxResponseBytes }),
@@ -146,7 +148,11 @@ export async function webAgentTurn(raw: unknown, options?: unknown, stream?: { r
     });
     try { after(persist); } catch { await persist(); }
   }
-  const language = result.ok && result.intent && typeof result.intent === 'object' ? (result.intent as { language?: unknown }).language : null;
-  await learning?.record(result.ok ? { ok: true, intent: { language: language === 'PT' ? 'PT' : 'EN' } } as CopilotResultV2 : result);
+  if (learning) {
+    const language = result.ok && result.intent && typeof result.intent === 'object' ? (result.intent as { language?: unknown }).language : null;
+    // Content-free feedback, kept after the answer like the billing records above: the person does not wait for it (it never fails the turn).
+    const record = () => learning.record(result.ok ? { ok: true, intent: { language: language === 'PT' ? 'PT' : 'EN' } } as CopilotResultV2 : result);
+    try { after(record); } catch { await record(); }
+  }
   return result;
 }

@@ -34,6 +34,7 @@ import { createOwnerHistory, MAX_AGE_MS, MAX_DELIVERIES, savedWorkflowDeleted, t
 import { investigateNonceConflict, NONCE_CONFLICT_CODE, nonceConflictPacing, nonceConflictSubject, STABLE_ESCALATION_CODE,
   type NonceConflictPacing } from '../src/server/nonce-conflict.ts';
 import { loadNonceConflict, markNonceConflictEscalated, peerAttempts, peersByTransaction, previousScan, recordNonceConflict } from '../src/server/nonce-conflict-store.ts';
+import { mapBounded, READ_FAN_OUT } from '../src/platform/bounded-reads.ts';
 import { reconcileDelayMs } from './reconcile-pacing.ts';
 import { createPlatformFeeApi, executionRefOf } from './platform-fee-api.ts';
 
@@ -482,11 +483,19 @@ export function createBackend(options: BackendOptions) {
     }
   };
 
-  async function executedWorkflow(id: string, owner: WorkflowOwner, tenantId: string) {
-    const runs = await db.query<{ run_id: string; flow: string }>(`SELECT run_id,flow FROM execution_runs er
-      WHERE tenant_id=$1 AND owner_account=$2 AND workflow_id=$3 AND ${EXECUTED_WORKFLOW_RUN}
-      ORDER BY updated_at DESC,run_id DESC LIMIT 100`, [tenantId, owner.address, id]);
-    for (const row of runs.rows) {
+  type ExecutedRun = { readonly run_id: string; readonly flow: string };
+  /** The owner's latest executed runs (at most 100 each) of several workflows, in one read. */
+  async function executedRuns(ids: readonly string[], owner: WorkflowOwner, tenantId: string): Promise<ReadonlyMap<string, readonly ExecutedRun[]>> {
+    const runs = new Map<string, ExecutedRun[]>(ids.map(id => [id, []]));
+    if (ids.length) for (const { workflow_id: id, ...run } of (await db.query<ExecutedRun & { workflow_id: string }>(`SELECT workflow_id,run_id,flow FROM (
+        SELECT workflow_id,run_id,flow,row_number() OVER (PARTITION BY workflow_id ORDER BY updated_at DESC,run_id DESC) AS place FROM execution_runs er
+        WHERE tenant_id=$1 AND owner_account=$2 AND workflow_id=ANY($3::text[]) AND ${EXECUTED_WORKFLOW_RUN}) latest
+      WHERE place<=100 ORDER BY workflow_id,place`, [tenantId, owner.address, [...ids]])).rows) runs.get(id)?.push(run);
+    return runs;
+  }
+  const executedWorkflow = async (id: string, owner: WorkflowOwner, tenantId: string) => executedDocument(id, (await executedRuns([id], owner, tenantId)).get(id)!, owner, tenantId);
+  async function executedDocument(id: string, runs: readonly ExecutedRun[], owner: WorkflowOwner, tenantId: string) {
+    for (const row of runs) {
       if (!isFlowName(row.flow)) continue;
       try {
         const raw = await service(row.flow, tenantId, true).load(row.run_id) as { workflow?: unknown; review?: { workflow?: unknown; account?: string }; prepared?: { workflow?: unknown }; reviews?: { workflow?: unknown }[] };
@@ -504,9 +513,10 @@ export function createBackend(options: BackendOptions) {
     const store = createSavedWorkflowStore(db, tenantId, owner);
     try {
       if (method === 'list' && args.length === 0) {
-        const list = await store.list(), items = [];
-        for (const item of list.items) if (item.saved || await executedWorkflow(item.workflowId, owner, tenantId)) items.push(item);
-        return { ok: true, value: { ...list, items } };
+        const list = await store.list(), runs = await executedRuns(list.items.filter(item => !item.saved).map(item => item.workflowId), owner, tenantId);
+        // A workflow that only ran is listed when one of its records can still be opened; the records are read two at a time, in the list's order.
+        const shown = await mapBounded(list.items, READ_FAN_OUT, async item => item.saved || await executedDocument(item.workflowId, runs.get(item.workflowId)!, owner, tenantId) !== null);
+        return { ok: true, value: { ...list, items: list.items.filter((_, index) => shown[index]) } };
       }
       if (method === 'save' && args.length === 1) return { ok: true, value: await store.save(args[0]) };
       if (method === 'get' && args.length === 1 && validWorkflowId(args[0])) {

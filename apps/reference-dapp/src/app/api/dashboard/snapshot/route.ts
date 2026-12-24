@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { webPortfolioRequest, webPortfolioSnapshot } from '../../../../server/portfolio-web';
+import { routeSpan } from '../../../../server/route-span';
 
 export const dynamic = 'force-dynamic';
 /** The snapshot answers within its own 30 s budget (reads, then prices). */
@@ -15,6 +16,7 @@ export async function POST(request: Request) {
   let asked: ReturnType<typeof webPortfolioRequest> = null;
   try { const body = await request.text(); asked = body.length <= 16_384 ? webPortfolioRequest(JSON.parse(body)) : null; } catch { /* refused below */ }
   if (!asked) return refuse('PORTFOLIO_INPUT_INVALID', 400);
-  try { return Response.json(await webPortfolioSnapshot(asked), { headers }); }
+  const portfolio = asked;
+  try { return Response.json(await routeSpan('portfolio.snapshot', () => webPortfolioSnapshot(portfolio)), { headers }); }
   catch { return refuse('PORTFOLIO_UNAVAILABLE', 503); }
 }

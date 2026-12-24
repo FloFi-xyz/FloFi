@@ -445,7 +445,10 @@ export type CopilotToolResult = { readonly name: string | null; readonly categor
 /** The read-only tools of a turn: their definitions and a runner bound to the request's sanitized context. */
 export type CopilotToolkit = { readonly definitions: readonly Record<string, unknown>[];
   readonly run: (name: string, args: string, context: { readonly card: CopilotContextCard | null; readonly language: 'EN' | 'PT' }) => Promise<CopilotToolResult>;
-  /** The same tools for ONE model turn: identical route discoveries of that turn are read once (`CopilotTurn`). Each call starts a new turn. */
+  /**
+   * The same tools for ONE model turn: identical route discoveries of that turn are read once (`CopilotTurn`), and a call the model makes twice at once, with
+   * exactly the same arguments, runs once and answers both. A later round's call always runs again. Each call of `forTurn` starts a new turn.
+   */
   readonly forTurn?: () => CopilotToolkit };
 /** The toolkit as one turn uses it (`forTurn`), or the toolkit itself where it has no turn scope (a test double, tools off). */
 export const turnToolkit = <T extends CopilotToolkit | null | undefined>(toolkit: T): T | CopilotToolkit => toolkit?.forTurn?.() ?? toolkit;
@@ -457,5 +460,14 @@ export function copilotToolkitOf(scope: NetworkScope, ports: CopilotToolPorts): 
   const definitions = market ? Object.freeze([...COPILOT_TOOL_DEFINITIONS, ...market.definitions]) : COPILOT_TOOL_DEFINITIONS;
   const run = (turn?: CopilotTurn): CopilotToolkit['run'] => (name, args, context) => market && marketNames.has(name) ? market.run(name, args, { language: context.language })
     : runCopilotTool(name, args, { scope, card: context.card, ports, language: context.language, ...turn ? { turn } : {} });
-  return { definitions, run: run(), forTurn: () => ({ definitions, run: run(new Map()) }) };
+  const forTurn = (): CopilotToolkit => {
+    const once = run(new Map()), running = new Map<string, Promise<CopilotToolResult>>();
+    return { definitions, run: (name, args, context) => {
+      const key = JSON.stringify([name, args, context.language]);
+      let call = running.get(key);
+      if (!call) { call = once(name, args, context).finally(() => running.delete(key)); running.set(key, call); }
+      return call;
+    } };
+  };
+  return { definitions, run: run(), forTurn };
 }

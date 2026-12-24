@@ -5,6 +5,7 @@ import { COINGECKO_API_URL } from '../domain/market-overview';
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import { keepPage, PAGE_KEPT_MS, recallPage } from '../state/page-memory';
 import { loadPortfolioSnapshot } from '../state/portfolio-snapshot';
+import { earlyOr, readEarly } from '../state/early-reads';
 import { useProductBootstrap } from '../state/product-bootstrap';
 import { useLocale } from '../i18n/locale';
 import { useFloFiPrivy } from '../accounts/privy-context';
@@ -23,7 +24,7 @@ import { positionsWalletKey, type DefiPosition, type PositionScan, type Position
 import { lendingPositionKey } from '../domain/solana-lending-positions';
 import { positionValuation } from '../domain/liquidity-position-display';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
-import { Allocation, Headline, leadingOf, PartCard, Parts, PositionFacts, UnverifiedTokens, WalletList, type Leading, type PortfolioOverview } from './portfolio-overview';
+import { Allocation, Headline, leadingOf, PartCard, Parts, PositionFacts, type Leading, type PortfolioOverview } from './portfolio-overview';
 import { useSlow, Waiting, WaitingLine } from './waiting';
 import { guardianMetricText, guardianValueText, type GuardianMetric } from '../automations/guardian';
 import { guardedPosition } from '../domain/guardian-view';
@@ -66,6 +67,11 @@ function recallPart<K extends keyof KeptPage>(identity: string | null, part: K):
   const kept = recallPage<KeptPage>('positions', identity)?.[part];
   return kept && Date.now() - kept.at <= PAGE_KEPT_MS ? kept : null;
 }
+const portfolioIdentity = (conversationScope: string | null | undefined, user: string | null, evm: string | null, solana: string | null) =>
+  evm || solana ? JSON.stringify([conversationScope, user, evm?.toLowerCase(), solana]) : null;
+const historyWait = (evm: string | null, solana: string | null) => JSON.stringify([evm?.toLowerCase() ?? null, solana]);
+/** The history answered before the page was opened (`readHistoryEarly`): as after a visit, the balances already known do not wait for it (`historyPending`). */
+export const historyAnswered = (evm: string | null, solana: string | null) => keepPage('history-wait', historyWait(evm, solana), true);
 /** Visits of this page in this tab: a question asked before Privy says who is here is this visit's alone. */
 let visits = 0;
 type Scans = { readonly wallets: readonly PositionWallet[] | null; readonly selected: PositionWallet | null; readonly scans: readonly PositionScan[] | null; readonly loading: boolean };
@@ -93,19 +99,24 @@ function useReadScope(evm: string | null, solana: string | null) {
   const scope = evm || solana ? JSON.stringify([conversationScope, changes, evm?.toLowerCase(), solana, version.proof]) : null, key = scope && `${scope}|${version.refresh}`;
   // MASTER-003 P13: the scan of a wallet stays on screen while that same wallet is scanned again (Refresh, or the next visit to this page). Another wallet or session, a
   // wallet proof and an execution that settled (it may have changed a position: `revalidatePortfolio`) still start from nothing.
-  const identity = user !== undefined && (evm || solana) ? JSON.stringify([conversationScope, user, evm?.toLowerCase(), solana]) : null;
+  const identity = user !== undefined ? portfolioIdentity(conversationScope, user, evm, solana) : null;
   const asking = () => JSON.stringify([conversationScope, user === undefined ? visit : { user }, changes]);
-  return { scope, key, identity, asking, privy, known: user !== undefined, refresh: () => setVersion(value => ({ ...value, refresh: value.refresh + 1 })) };
+  // A read started before the page was opened is this visit's first read and no other: never a refresh's, nor one after a proof, a settled operation or another account.
+  const early = version.proof === 0 && version.refresh === 0 && changes === 0 ? identity : null;
+  return { scope, key, identity, early, asking, privy, known: user !== undefined, refresh: () => setVersion(value => ({ ...value, refresh: value.refresh + 1 })) };
 }
+/** The wallet whose positions come first: a connected one, or the only one there is. */
+const defaultWallet = (wallets: readonly PositionWallet[], evm: string | null, solana: string | null): PositionWallet | null =>
+  wallets.find(wallet => wallet.address === evm?.toLowerCase() || wallet.address === solana) ?? (wallets.length === 1 ? wallets[0]! : null);
 /** The wallets FloFi can scan and the scans of one of them: the existing reads, re-asked when a wallet proof changes or on Refresh. */
 export function usePositions(evm: string | null, solana: string | null, chosen: string | null) {
-  const { scope, key, identity, refresh } = useReadScope(evm, solana);
+  const { scope, key, identity, early, refresh } = useReadScope(evm, solana);
   const [kept] = useState(() => recallPart(identity, 'positions'));
   const [directory, setDirectory] = useState<{ readonly key: string; readonly scope: string; readonly wallets: readonly PositionWallet[] | null } | null>(kept && scope ? { key: '', scope, wallets: kept.wallets } : null);
   useEffect(() => {
     if (!scope || !key) return;
     const controller = new AbortController();
-    void readPositions<readonly PositionWallet[]>(controller.signal).then(
+    void earlyOr(early && `wallets:${early}`, () => readPositions<readonly PositionWallet[]>(controller.signal)).then(
       wallets => { if (!controller.signal.aborted) setDirectory({ key, scope, wallets }); },
       () => { if (!controller.signal.aborted) setDirectory({ key, scope, wallets: null }); });
     return () => controller.abort();
@@ -113,14 +124,13 @@ export function usePositions(evm: string | null, solana: string | null, chosen: 
   // BUILD-FLOFI-WALLET-PARITY-MASTER-002 (P09): Refresh reads the wallets again behind the ones shown, so the selector and the button do not leave under the
   // pointer. Another wallet, session or proof still discards them at once.
   const wallets = directory?.key === key ? directory.wallets : scope !== null && directory?.scope === scope ? directory.wallets ?? undefined : undefined;
-  const selected = wallets?.find(wallet => positionsWalletKey(wallet) === chosen)
-    ?? wallets?.find(wallet => wallet.address === evm?.toLowerCase() || wallet.address === solana) ?? (wallets?.length === 1 ? wallets[0]! : null) ?? null;
+  const selected = wallets?.find(wallet => positionsWalletKey(wallet) === chosen) ?? (wallets ? defaultWallet(wallets, evm, solana) : null);
   const scanKey = selected ? `${key}|${positionsWalletKey(selected)}` : null;
   const [scanned, setScanned] = useState<{ readonly key: string; readonly scope: string; readonly wallet: string; readonly scans: readonly PositionScan[] | null } | null>(kept && scope ? { key: '', scope, ...kept } : null);
   useEffect(() => {
     if (!selected || !scanKey || !scope) return;
     const controller = new AbortController(), wallet = positionsWalletKey(selected);
-    void readPositions<readonly PositionScan[]>(controller.signal, selected).then(
+    void earlyOr(early && `scan:${early}:${wallet}`, () => readPositions<readonly PositionScan[]>(controller.signal, selected)).then(
       scans => { if (!controller.signal.aborted) setScanned({ key: scanKey, scope, wallet, scans }); },
       () => { if (!controller.signal.aborted) setScanned({ key: scanKey, scope, wallet, scans: null }); });
     return () => controller.abort();
@@ -155,12 +165,43 @@ async function bitcoinWallet(privy: ReturnType<typeof useFloFiPrivy>): Promise<{
     })(), new Promise<typeof unknown>(resolve => { timer = setTimeout(() => resolve(unknown), BITCOIN_WAIT_MS); })]);
   } catch { return unknown; } finally { clearTimeout(timer); }
 }
+type Reading = { readonly evm: string | null; readonly solana: string | null; readonly bitcoin: boolean; readonly privy: ReturnType<typeof useFloFiPrivy>; readonly asking: string;
+  /** Whether anybody still waits for the answer. */ readonly wanted?: () => boolean; readonly idle?: boolean };
+/** The account's Bitcoin wallet, then the snapshot. It fails with a closed code, and no failure is an empty portfolio. */
+async function readOverview({ evm, solana, bitcoin, privy, asking, wanted = () => true, idle = false }: Reading): Promise<PortfolioOverview> {
+  const wallet = bitcoin ? await bitcoinWallet(privy) : null;
+  if (!wanted()) throw new Error('PORTFOLIO_NOT_WANTED');
+  const result = await loadPortfolioSnapshot(asking, { ...portfolioRequest({ evm, solana }, wallet), ...idle ? { idle } : {} });
+  if (!result.ok) throw new Error(result.code);
+  return { snapshot: result.snapshot, left: { omittedWallets: result.omittedWallets, bitcoinUnproven: result.bitcoin === 'NOT_PROVEN', bitcoinUnknown: Boolean(wallet?.unknown), otherBitcoin: wallet?.others ?? 0 } };
+}
+/**
+ * The page's own reads, started before it is opened (`early-reads.ts`): its first reads, and what it draws if it is opened later. `idle`: nobody asked for the page yet;
+ * the server answers that only where the market budget is not shared by everybody's reads (`portfolio-web.ts`).
+ */
+export function readPortfolioEarly({ conversationScope, ...reading }: Omit<Reading, 'asking' | 'wanted'> & { readonly conversationScope: string | null }): void {
+  const { evm, solana, privy } = reading, user = privy && !privy.ready ? undefined : privy?.userId ?? null;
+  const identity = user === undefined ? null : portfolioIdentity(conversationScope, user, evm, solana);
+  if (identity === null || user === undefined) return;
+  // Once the page is open it reads its own positions: they are not asked for a second time here.
+  const signal = new AbortController().signal, seen = visits, opened = () => visits !== seen;
+  const snapshot = readEarly(`portfolio:${identity}`, () => readOverview({ ...reading, asking: JSON.stringify([conversationScope, { user }, 0]) }))
+    .then(value => { if (value) keepPart(identity, { snapshot: { ...value, at: Date.now() } }); return value !== null; });
+  const positions = () => readEarly(`wallets:${identity}`, () => readPositions<readonly PositionWallet[]>(signal)).then(async wallets => {
+    const selected = wallets && defaultWallet(wallets, evm, solana);
+    if (!wallets || !selected || opened()) return;
+    const wallet = positionsWalletKey(selected), scans = await readEarly(`scan:${identity}:${wallet}`, () => readPositions<readonly PositionScan[]>(signal, selected));
+    if (scans) keepPart(identity, { positions: { wallets, wallet, scans, at: Date.now() } });
+  });
+  // The snapshot scans the same positions and the server holds them for half a minute, so for a page nobody opened they are asked after it, and only when it was answered.
+  if (reading.idle) void snapshot.then(answered => answered && !opened() ? positions() : undefined); else void positions();
+}
 /**
  * The person's whole portfolio: the connected wallets and every other wallet of the session, as `/api/dashboard/snapshot` reads them. Kept, dropped and read again by the
  * same rules as the positions. `bitcoin`: the account can hold Bitcoin wallets here.
  */
 export function usePortfolioSnapshot(evm: string | null, solana: string | null, bitcoin: boolean) {
-  const { scope, key, identity, asking, privy, known, refresh } = useReadScope(evm, solana);
+  const { scope, key, identity, early, asking, privy, known, refresh } = useReadScope(evm, solana);
   const [kept] = useState(() => recallPart(identity, 'snapshot'));
   // Only the restored session can name the account's own Bitcoin wallet. It is waited for, not for ever: the balances are on screen meanwhile. When it comes back after that, the
   // question was asked without it and is asked once more (`named`), behind the figures already shown.
@@ -174,13 +215,8 @@ export function usePortfolioSnapshot(evm: string | null, solana: string | null, 
     asked.current = Date.now();
     // A refresh that failed keeps the last figures of the same person, with their own time, and the page says so.
     const failed = () => setRead(last => ({ key, scope, value: last?.scope === scope ? last.value : null, failed: true }));
-    void (bitcoin ? bitcoinWallet(privy) : Promise.resolve(null)).then(async wallet => {
-      if (!current) return;
-      const result = await loadPortfolioSnapshot(asking(), portfolioRequest({ evm, solana }, wallet));
-      if (!current) return;
-      if (!result.ok) return failed();
-      setRead({ key, scope, failed: false, value: { snapshot: result.snapshot, left: { omittedWallets: result.omittedWallets, bitcoinUnproven: result.bitcoin === 'NOT_PROVEN', bitcoinUnknown: Boolean(wallet?.unknown), otherBitcoin: wallet?.others ?? 0 } } });
-    }).catch(() => { if (current) failed(); });
+    void earlyOr(early && `portfolio:${early}`, () => readOverview({ evm, solana, bitcoin, privy, asking: asking(), wanted: () => current }))
+      .then(value => { if (current) setRead({ key, scope, failed: false, value }); }, () => { if (current) failed(); });
     return () => { current = false; };
   // `privy` is read when the question is asked: only who is signed in (`scope`), or knowing it at last (`named`), asks again.
   }, [key, bitcoin, ready, named]);
@@ -331,7 +367,7 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
   const [historyWaited, setHistoryWaited] = useState(false);
   // MASTER-003 P13: a wallet whose history already answered in this visit has nothing new to push the balances down with (a listed history is drawn at once, any other
   // answer draws nothing), so coming back draws the balances already known at once. A wallet proof forgets it: the next answer may list records.
-  const identity = connected ? JSON.stringify([evm?.toLowerCase() ?? null, solana]) : null;
+  const identity = connected ? historyWait(evm, solana) : null;
   const historyPending = connected && overview.loading && !historyWaited && recallPage<true>('history-wait', identity, Infinity) !== true;
   useEffect(() => { if (identity && !overview.loading) keepPage('history-wait', identity, true); }, [identity, overview.loading]);
   useEffect(() => {
@@ -383,7 +419,8 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
         ...portfolio.pricedTotalUsd === null && holdings.length ? [tr(portfolio.priceSource ? 'No verified USD price for these assets.' : 'USD values are unavailable on this deployment.')] : []] };
   const shown = overall ? overall.snapshot.coverage.networks : null;
   const empty = shown ? shown.every(network => network.status === 'NOT_ENABLED') ? 'No network is enabled for balance reads on this deployment.' : shown.some(network => network.status === 'COMPLETE' || network.status === 'PARTIAL')
-    ? 'No balances found on the networks read.' : 'Wallet balances are unavailable right now.'
+    // Net worth counts a priced token outside the list: "no balances" beside it would not be true.
+    ? snapshotGroups(overall!.snapshot).unverified.length ? 'No token of FloFi’s list was found on the networks read.' : 'No balances found on the networks read.' : 'Wallet balances are unavailable right now.'
     : summary && !summary.read.length && !summary.unavailable.length ? 'No network is enabled for balance reads on this deployment.' : summary?.read.length ? 'No balances found on the networks read.' : 'Wallet balances are unavailable right now.';
 
   return <main id="workspace" className={styles.main} tabIndex={-1} aria-label={label}>
@@ -483,9 +520,7 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
         </section>
         {overall && <>
           <PositionFacts snapshot={overall.snapshot} language={language}/>
-          <UnverifiedTokens snapshot={overall.snapshot} language={language}/>
           <Allocation snapshot={overall.snapshot} language={language}/>
-          <WalletList snapshot={overall.snapshot} language={language}/>
         </>}
 
         {wallet.bitcoin && <div className={styles.legacy}>{wallet.bitcoin}</div>}

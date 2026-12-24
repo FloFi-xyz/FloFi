@@ -18,6 +18,7 @@
  */
 import { networkIdentity } from '../domain/network-registry.ts';
 import { onchainNetwork } from '../domain/onchain-market.ts';
+import { mapBounded, SOURCE_FAN_OUT } from '../platform/bounded-reads.ts';
 import { createCoinGeckoOnchainProvider, TOKEN_PRICE_BATCH, type CoinGeckoOnchainProvider, type OnchainRead } from '../server/coingecko-onchain.ts';
 import type { OnchainTokenPrices } from '../domain/onchain-portfolio.ts';
 import { parseScaled, priceFromNumber, TOKEN_PRICE_SCALE, truncateDecimal } from './decimal.ts';
@@ -79,17 +80,13 @@ export function coinGeckoTokenSource(provider: Pick<CoinGeckoOnchainProvider, 't
       group.set(mint, { ...token, mint });
       groups.set(chain, group);
     }
-    for (const [chain, group] of groups) {
-      const addresses = [...group.keys()];
-      for (let start = 0; start < addresses.length; start += TOKEN_PRICE_BATCH) {
-        const batch = addresses.slice(start, start + TOKEN_PRICE_BATCH);
-        const read = await provider.tokenPrices({ chain, addresses: batch }).catch(() => null);
-        for (const address of batch) {
-          const token = group.get(address)!;
-          results.set(marketTokenKey(token), resultOf(read, token, now, maxAgeMs, evidence));
-        }
-      }
-    }
+    // One request per network and batch, as many as before; those of different networks no longer wait for each other.
+    const batches = [...groups].flatMap(([chain, group]) => { const addresses = [...group.keys()];
+      return Array.from({ length: Math.ceil(addresses.length / TOKEN_PRICE_BATCH) }, (_, i) => ({ chain, group, addresses: addresses.slice(i * TOKEN_PRICE_BATCH, (i + 1) * TOKEN_PRICE_BATCH) })); });
+    await mapBounded(batches, SOURCE_FAN_OUT, async ({ chain, group, addresses }) => {
+      const read = await provider.tokenPrices({ chain, addresses }).catch(() => null);
+      for (const address of addresses) { const token = group.get(address)!; results.set(marketTokenKey(token), resultOf(read, token, now, maxAgeMs, evidence)); }
+    });
     return results;
   } });
 }

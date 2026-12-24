@@ -294,3 +294,11 @@ describe('looking and preparing', () => {
     expect([await prepareGuardian(B, request, as(A)), await prepareGuardian(A, null, as(A)), await prepareGuardian('me', request, as(A))]).toEqual([{ ok: false, code: 'WALLET_SESSION_REQUIRED' }, { ok: false, code: 'AUTOMATION_INPUT_INVALID' }, { ok: false, code: 'AUTOMATION_INPUT_INVALID' }]);
   });
 });
+
+describe('BUILD-FLOFI-PERFORMANCE-CORE-001: one answer over several wallets', () => {
+  it('checks the account session once, however many wallets are read', async () => {
+    const account = vi.fn(async () => null);
+    value(await guardiansOf(null, { ...as(A, B, S), account })); expect(asked('overview')).toHaveLength(3); expect(account).toHaveBeenCalledTimes(1);
+    value(await guardiansOf(null, { ...as(A, B, S), account })); expect(account).toHaveBeenCalledTimes(2); // asked again for the next request
+  });
+});

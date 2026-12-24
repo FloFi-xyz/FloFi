@@ -29,6 +29,7 @@ import { CLIENT_REF, CONVERSATION_ID, CONVERSATION_LIMITS, CONVERSATION_NOTICE_V
 import { storedMessage } from '../domain/conversation-persistence.ts';
 import type { ChatMessage } from '../domain/chat-message.ts';
 import { validateSavedWorkflow } from '../domain/saved-workflow.ts';
+import { started } from '../platform/bounded-reads.ts';
 import { ACCOUNT_ID } from './account-model.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -49,6 +50,8 @@ export const CONVERSATION_HISTORY_MIGRATION: MigrationIdentity | null = KNOWN_MI
 /** How long one database's availability answer is reused (per process). Release B becomes visible within this window. */
 export const CONVERSATIONS_AVAILABILITY_TTL_MS = 30_000;
 const availability = new WeakMap<Database, { readonly at: number; readonly value: Promise<boolean> }>();
+/** The same for what turning history off, counting and deleting need. Beside `availability`, not inside a store: a store is made for each request. */
+const erasability = new WeakMap<Database, { readonly at: number; readonly value: Promise<boolean> }>();
 
 /**
  * Every other secret FloFi reads (the Admin console's list, `admin/config.ts`, its own key, and the remaining provider, wallet and operator
@@ -125,13 +128,19 @@ export function createConversationStore(db: Database, tenantId: string, key: Buf
       lastActivityAt: iso(row.last_activity_at), messageCount: Number(row.message_count), stateVersion: Number(row.state_version) };
   };
 
-  /** Whether the ledger holds exactly 0042 and this connection holds every grant `privileges` names; false on any doubt or error. */
-  async function holds(privileges: string): Promise<boolean> {
+  /**
+   * Whether the ledger holds exactly 0042 and this connection holds every grant `privileges` names; false on any doubt or error. The database's answer is kept
+   * for the TTL. A check that failed answered nothing: whoever waited for it is told false, and the next request asks again.
+   */
+  function holds(kept: WeakMap<Database, { readonly at: number; readonly value: Promise<boolean> }>, privileges: string, now: number): Promise<boolean> {
+    const hit = kept.get(db);
+    if (hit && now - hit.at < CONVERSATIONS_AVAILABILITY_TTL_MS) return hit.value;
     const migration = CONVERSATION_HISTORY_MIGRATION;
-    if (!migration) return false;
-    try {
-      return (await db.query(`${LEDGER_0042} AND ${privileges}`, [migration.version, migration.name, migration.sha256])).rowCount === 1;
-    } catch { return false; }
+    if (!migration) return Promise.resolve(false);
+    const value: Promise<boolean> = Promise.resolve().then(() => db.query(`${LEDGER_0042} AND ${privileges}`, [migration.version, migration.name, migration.sha256]))
+      .then(result => result.rowCount === 1, () => { if (kept.get(db)?.value === value) kept.delete(db); return false; });
+    kept.set(db, { at: now, value });
+    return value;
   }
   const table = (name: string, privilege: string) => `has_table_privilege('public.${name}', '${privilege}')`;
   const columns = (name: string, list: readonly string[]) => list.map(column => `has_column_privilege('public.${name}', '${column}', 'UPDATE')`).join(' AND ');
@@ -143,7 +152,6 @@ export function createConversationStore(db: Database, tenantId: string, key: Buf
   /** What reading the choice, turning history off, counting and deleting use (no sealed column is read or written). */
   const ERASE = [table(SETTINGS, 'SELECT'), table(SETTINGS, 'INSERT'), columns(SETTINGS, ['history_enabled', 'notice_version', 'changed_at']),
     table(CONVERSATIONS, 'SELECT'), table(CONVERSATIONS, 'DELETE')].join(' AND ');
-  const erasability = new WeakMap<Database, { readonly at: number; readonly value: Promise<boolean> }>();
 
   const ready = async () => { if (!await store.available()) fail('CONVERSATIONS_UNAVAILABLE'); };
   const erasableReady = async () => { if (!await store.erasable()) fail('CONVERSATIONS_UNAVAILABLE'); };
@@ -180,7 +188,7 @@ export function createConversationStore(db: Database, tenantId: string, key: Buf
    * repaired. `next`: the last place read, when more follow.
    */
   async function entries(account: string, id: string, after: number): Promise<{ readonly list: { readonly message: ChatMessage; readonly at: string; readonly ref: string }[];
-    readonly next: number | null }> {
+    readonly next: number | null; /** The last place read. */ readonly through: number }> {
     const list: { message: ChatMessage; at: string; ref: string }[] = [];
     let place = after, bytes = 0;
     for (;;) {
@@ -193,31 +201,22 @@ export function createConversationStore(db: Database, tenantId: string, key: Buf
         const entry = parsed ? { message: parsed, at: iso(row.created_at), ref: row.client_ref } : null;
         // Final review (DP-6): each entry counts as it is sent (its time and reference too), so a page of many short messages stays in bound.
         const size = entry ? utf8(JSON.stringify(entry)) : 0;
-        if (list.length && bytes + size > CONVERSATION_LIMITS.pageBytes) return { list, next: place };
+        if (list.length && bytes + size > CONVERSATION_LIMITS.pageBytes) return { list, next: place, through: place };
         place = row.seq;
         if (entry) { list.push(entry); bytes += size; }
       }
-      if (rows.length < 200) return { list, next: null };
+      if (rows.length < 200) return { list, next: null, through: place };
     }
   }
 
   const store = {
     /** True only with the sealing key, the exact certified 0042 in the ledger and every grant the store uses (cached briefly per process). */
     async available(now = Date.now()): Promise<boolean> {
-      if (!key) return false;
-      const hit = availability.get(db);
-      if (hit && now - hit.at < CONVERSATIONS_AVAILABILITY_TTL_MS) return hit.value;
-      const value = holds(ALL);
-      availability.set(db, { at: now, value });
-      return value;
+      return key ? holds(availability, ALL, now) : false;
     },
     /** True with the exact 0042 and the grants to read the choice, turn history off, count and delete: no sealing key is needed for those. */
     async erasable(now = Date.now()): Promise<boolean> {
-      const hit = erasability.get(db);
-      if (hit && now - hit.at < CONVERSATIONS_AVAILABILITY_TTL_MS) return hit.value;
-      const value = holds(ERASE);
-      erasability.set(db, { at: now, value });
-      return value;
+      return holds(erasability, ERASE, now);
     },
     async settings(accountId: string): Promise<ConversationSettings> {
       const account = accountOf(accountId);
@@ -249,11 +248,11 @@ export function createConversationStore(db: Database, tenantId: string, key: Buf
     async list(accountId: string, cursor?: string | null): Promise<{ readonly items: readonly ConversationHeader[]; readonly next: string | null }> {
       const account = accountOf(accountId), after = readCursor(cursor);
       await ready();
-      const pinned = after ? [] : (await db.query<Row>(`SELECT ${HEADER} FROM ${CONVERSATIONS} WHERE tenant_id=$1 AND account_id=$2 AND pinned_at IS NOT NULL
-        ORDER BY last_activity_at DESC, conversation_id`, [tenantId, account])).rows;
-      const page = (await db.query<Row>(`SELECT ${HEADER} FROM ${CONVERSATIONS} WHERE tenant_id=$1 AND account_id=$2 AND pinned_at IS NULL
+      const [pinned, page] = await Promise.all([after ? [] : db.query<Row>(`SELECT ${HEADER} FROM ${CONVERSATIONS} WHERE tenant_id=$1 AND account_id=$2 AND pinned_at IS NOT NULL
+        ORDER BY last_activity_at DESC, conversation_id`, [tenantId, account]).then(read => read.rows),
+      db.query<Row>(`SELECT ${HEADER} FROM ${CONVERSATIONS} WHERE tenant_id=$1 AND account_id=$2 AND pinned_at IS NULL
         AND ($3::timestamptz IS NULL OR (last_activity_at, conversation_id) < ($3::timestamptz, $4::text))
-        ORDER BY last_activity_at DESC, conversation_id DESC LIMIT $5`, [tenantId, account, after?.at ?? null, after?.id ?? '', CONVERSATION_LIMITS.page + 1])).rows;
+        ORDER BY last_activity_at DESC, conversation_id DESC LIMIT $5`, [tenantId, account, after?.at ?? null, after?.id ?? '', CONVERSATION_LIMITS.page + 1]).then(read => read.rows)]);
       const more = page.length > CONVERSATION_LIMITS.page, shown = page.slice(0, CONVERSATION_LIMITS.page);
       return { items: [...pinned, ...shown].map(row => header(account, row)).filter((item): item is ConversationHeader => item !== null),
         next: more ? cursorOf(shown.at(-1)!) : null };
@@ -282,17 +281,21 @@ export function createConversationStore(db: Database, tenantId: string, key: Buf
     },
     /**
      * One conversation: its header and a page of its messages (in place order, after place `after`; the restorable state with the first page
-     * only). Continue with `next` until it is null.
+     * only). Continue with `next` until it is null. The two are read together, each by the account and the id, and nothing of a conversation without a
+     * readable header is answered; a continued page does not read the state again.
      */
     async get(accountId: string, conversationId: unknown, after: unknown = 0): Promise<ConversationRecord> {
       const account = accountOf(accountId), id = idOf(conversationId);
       const from = typeof after === 'number' && Number.isSafeInteger(after) && after >= 0 ? after : fail('CONVERSATION_INVALID');
       await ready();
-      const row = (await db.query<Row & { state_sealed: Buffer | null }>(`SELECT ${HEADER}, state_sealed FROM ${CONVERSATIONS}
+      const messages = started(entries(account, id, from));
+      const row = (await db.query<Row & { state_sealed?: Buffer | null }>(`SELECT ${HEADER}${from === 0 ? ', state_sealed' : ''} FROM ${CONVERSATIONS}
         WHERE tenant_id=$1 AND account_id=$2 AND conversation_id=$3`, [tenantId, account, id])).rows[0] ?? fail('CONVERSATION_NOT_FOUND');
       const view = header(account, row!) ?? fail('CONVERSATION_NOT_FOUND');
-      const page = await entries(account, id, from);
-      return { ...view!, messages: page.list.map(entry => entry.message), next: page.next, state: from === 0 ? readState(account, id, row!.state_sealed) : null };
+      let page = await messages();
+      // Another device kept a message between the two reads: the state read with the header may speak of it, so the messages are read again, now after the header.
+      if (page.next === null && page.through < Number(row!.message_count)) page = await entries(account, id, from);
+      return { ...view!, messages: page.list.map(entry => entry.message), next: page.next, state: from === 0 ? readState(account, id, row!.state_sealed ?? null) : null };
     },
     /**
      * Begins a conversation (the person's first message that may be kept): idempotent — the same id of the same account answers the existing
@@ -330,19 +333,25 @@ export function createConversationStore(db: Database, tenantId: string, key: Buf
         await enabled(tx, account);
         const held = (await tx.query<{ message_count: number }>(`SELECT message_count FROM ${CONVERSATIONS} WHERE tenant_id=$1 AND account_id=$2 AND conversation_id=$3
           FOR NO KEY UPDATE`, [tenantId, account, id])).rows[0] ?? fail('CONVERSATION_NOT_FOUND');
-        const known = new Set((await tx.query<{ client_ref: string }>(`SELECT client_ref FROM ${MESSAGES} WHERE tenant_id=$1 AND account_id=$2 AND conversation_id=$3
-          AND client_ref = ANY($4::text[])`, [tenantId, account, id, list.map(item => item.ref)])).rows.map(row => row.client_ref));
-        let seq = (await tx.query<{ seq: number }>(`SELECT coalesce(max(seq), 0)::int AS seq FROM ${MESSAGES} WHERE tenant_id=$1 AND account_id=$2 AND conversation_id=$3`,
-          [tenantId, account, id])).rows[0]!.seq, appended = 0;
+        const before = (await tx.query<{ seq: number; refs: string[] }>(`SELECT (SELECT coalesce(max(seq), 0)::int FROM ${MESSAGES}
+            WHERE tenant_id=$1 AND account_id=$2 AND conversation_id=$3) AS seq,
+          ARRAY(SELECT client_ref FROM ${MESSAGES} WHERE tenant_id=$1 AND account_id=$2 AND conversation_id=$3 AND client_ref = ANY($4::text[])) AS refs`,
+        [tenantId, account, id, list.map(item => item.ref)])).rows[0]!, known = new Set(before.refs);
+        const rows: { readonly seq: number; readonly ref: string; readonly content: Buffer }[] = [];
+        let seq = before.seq;
         for (const item of list) {
           if (known.has(item.ref)) continue;
           known.add(item.ref);
           const kept = keptMessage(item.message);
           if (!kept) continue;
-          seq += 1; appended += 1;
-          await tx.query(`INSERT INTO ${MESSAGES} (tenant_id, account_id, conversation_id, seq, client_ref, key_version, content_sealed, created_at) VALUES ($1,$2,$3,$4,$5,1,$6,$7)`,
-            [tenantId, account, id, seq, item.ref, sealed(JSON.stringify(kept), messageAad(account, id, seq)), now]);
+          seq += 1;
+          rows.push({ seq, ref: item.ref, content: sealed(JSON.stringify(kept), messageAad(account, id, seq)) });
         }
+        // One statement for the whole request, however many messages it holds: each is sealed under its own place, as before.
+        const appended = rows.length;
+        if (appended) await tx.query(`INSERT INTO ${MESSAGES} (tenant_id, account_id, conversation_id, seq, client_ref, key_version, content_sealed, created_at)
+          SELECT $1, $2, $3, m.seq, m.ref, 1, m.content, $7 FROM unnest($4::int[], $5::text[], $6::bytea[]) AS m (seq, ref, content) ORDER BY m.seq`,
+        [tenantId, account, id, rows.map(row => row.seq), rows.map(row => row.ref), rows.map(row => row.content), now]);
         const count = Number(held!.message_count) + appended;
         if (appended) await tx.query(`UPDATE ${CONVERSATIONS} SET message_count=$4, last_activity_at=greatest(last_activity_at, $5::timestamptz),
           updated_at=greatest(updated_at, $5::timestamptz) WHERE tenant_id=$1 AND account_id=$2 AND conversation_id=$3`, [tenantId, account, id, count, now]);

@@ -238,18 +238,27 @@ async function main(): Promise<void> {
   // instead of being dead-lettered here.
   const tenantQueue = createPostgresWorkQueue({ db, ownerId: config.workerId, tenantId: config.tenantId });
   const queue = { ...tenantQueue, claim: (limit: number) => tenantQueue.claim(limit, Object.keys(handlers)) };
+  // BUILD-FLOFI-PERFORMANCE-CORE-001: retention runs every ten minutes, not with every minute's sweep: it only deletes rows nothing reads any more.
+  const RETENTION_EVERY_MS = 10 * 60_000;
+  let prunedAt: number | null = null;
   const worker = createWorker({ queue, handlers, logger, workerId: config.workerId, concurrency: config.workerConcurrency,
     sweep: async () => {
-      // Every subsystem sweeps even when another fails. A failure of the reconciliation sweep or the automation sweep still fails `work.sweep`
-      // (as before, now after the others ran); the delegation and workflow-run sweeps log their own closed cause instead of being dropped.
-      const reconciliation = await sweep(db, { tenantId: config.tenantId }).then(() => null, (error: unknown) => ({ error }));
-      const automation = await automations?.sweep().then(() => null, (error: unknown) => ({ error })) ?? null;
-      await delegation?.sweep().catch((error: unknown) => logger.warn('delegation.sweep_failed', loadFailureFields(error)));
-      // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (completion): fee accrual (only while collection is active) and collection reconciliation.
-      await backend.platformFees.sweep().catch((error: unknown) => logger.warn('platform_fee.sweep_failed', loadFailureFields(error)));
-      await workflowRuns?.sweep().then(
-        ({ expired, rearmed }) => { if (expired || rearmed) logger.info('workflow_run.swept', { expired, rearmed }); },
-        (error: unknown) => logger.warn('workflow_run.sweep_failed', loadFailureFields(error)));
+      const startedAt = Date.now(), prune = prunedAt === null || startedAt - prunedAt >= RETENTION_EVERY_MS;
+      // Every subsystem sweeps even when another fails, and none waits for another one's (a fee reconciliation reads chains). A failure of the
+      // reconciliation sweep or the automation sweep still fails `work.sweep`; the delegation and workflow-run sweeps log their own closed cause.
+      const settled = (pass: Promise<unknown> | undefined) => pass?.then(() => null, (error: unknown) => ({ error })) ?? null;
+      const [reconciliation, automation] = await Promise.all([
+        // A pass that failed deleted nothing for certain: the next sweep prunes again.
+        settled(sweep(db, { tenantId: config.tenantId, prune }).then(() => { if (prune) prunedAt = startedAt; })),
+        settled(automations?.sweep()),
+        delegation?.sweep().catch((error: unknown) => logger.warn('delegation.sweep_failed', loadFailureFields(error))),
+        // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (completion): fee accrual (only while collection is active) and collection reconciliation.
+        // Its own once-a-minute gate counts from the start of the sweep: counted from after its first query, an exact minute could read as a little less.
+        backend.platformFees.sweep(startedAt).catch((error: unknown) => logger.warn('platform_fee.sweep_failed', loadFailureFields(error))),
+        workflowRuns?.sweep().then(
+          ({ expired, rearmed }) => { if (expired || rearmed) logger.info('workflow_run.swept', { expired, rearmed }); },
+          (error: unknown) => logger.warn('workflow_run.sweep_failed', loadFailureFields(error))),
+      ]);
       const failure = reconciliation ?? automation;
       if (failure) throw failure.error;
     } });
