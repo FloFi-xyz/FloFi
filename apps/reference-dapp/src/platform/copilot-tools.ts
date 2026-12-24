@@ -35,6 +35,7 @@ import { goalStrategy } from '../domain/intelligence/goal-strategy';
 import { COPILOT_V1_PARTS, type CopilotLiquidityAction } from '../domain/copilot-intent';
 import type { CopilotContextCard } from '../domain/intelligence/operational-state';
 import { validateStrategy } from './strategy';
+import { TOOL_CATALOGUE } from './tool-catalogue';
 import { SOLANA_LENDING_ASSETS } from '@defi-workflow-engine/action-registry';
 
 /** The fields of the platform's universal discovery result the tools read (`server/universal-router/discovery.ts` produces it). */
@@ -49,9 +50,8 @@ export const COPILOT_TOOL_NAMES = ['get_capabilities', 'resolve_asset', 'find_ro
   'plan_goal', 'explain_failure', 'compare_lending_markets'] as const;
 export type CopilotToolName = (typeof COPILOT_TOOL_NAMES)[number];
 export type ToolCategory = 'CAPABILITY' | 'ASSET' | 'ROUTE' | 'QUOTE' | 'WORKFLOW' | 'WALLET' | 'VALIDATION' | 'PLANNING' | 'EXPLANATION' | 'MARKET';
-export const TOOL_CATEGORY: Readonly<Record<CopilotToolName, ToolCategory>> = Object.freeze({ get_capabilities: 'CAPABILITY', resolve_asset: 'ASSET', find_routes: 'ROUTE',
-  get_quote: 'QUOTE', get_workflow_context: 'WORKFLOW', get_wallet_context: 'WALLET', validate_strategy: 'VALIDATION', plan_goal: 'PLANNING', explain_failure: 'EXPLANATION',
-  compare_lending_markets: 'MARKET' });
+/** The telemetry category of each tool, from its row of the catalogue (`tool-catalogue.ts`). */
+export const TOOL_CATEGORY = Object.freeze(Object.fromEntries(COPILOT_TOOL_NAMES.map(name => [name, TOOL_CATALOGUE[name].category]))) as Readonly<Record<CopilotToolName, ToolCategory>>;
 export const COPILOT_TOOL_LIMITS = Object.freeze({ maxArgumentBytes: 4_096, maxOutputBytes: 8_192, timeoutMs: 8_000, maxCandidates: 6 });
 
 /** Read-only platform ports. Absent: that tool answers with a closed `*_UNAVAILABLE` code (never a substitute). */
@@ -76,7 +76,7 @@ export type CopilotToolPorts = {
 };
 /** Read-only tools a deployment adds to the toolkit: their definitions and their runner (bounded, never throwing, closed codes). */
 export type CopilotExtraTools = { readonly definitions: readonly Record<string, unknown>[];
-  readonly run: (name: string, rawArguments: string, context: { readonly language: 'EN' | 'PT' }) => Promise<CopilotToolResult> };
+  readonly run: (name: string, rawArguments: string, context: { readonly language: 'EN' | 'PT'; /** Whose limits the read is charged to (a chat channel's). */ readonly conversationId?: string }) => Promise<CopilotToolResult> };
 type DiscoveryAnswer = Awaited<ReturnType<NonNullable<CopilotToolPorts['discover']>>>;
 /**
  * BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: the route discoveries of ONE model turn, by their exact request. `find_routes` and
@@ -145,16 +145,26 @@ export const COPILOT_TOOL_DEFINITIONS: readonly Record<string, unknown>[] = Obje
 
 class ToolInputError extends Error {}
 const bad = (): never => { throw new ToolInputError('TOOL_ARGUMENTS_INVALID'); };
-function exactArgs(raw: string, keys: readonly string[]): Record<string, unknown> {
+/**
+ * The nullable properties of each tool. A model may leave one out, which says the same as null: only a missing required value is a wrong call. The lending
+ * comparison is the exception: which collateral a borrow is ranked for changes the answer, so it is said even when it is null.
+ */
+const NULLABLE_FIELDS: Readonly<Record<string, readonly string[]>> = Object.freeze(Object.fromEntries(COPILOT_TOOL_DEFINITIONS.map(tool => {
+  const { properties } = tool.parameters as { readonly properties: Readonly<Record<string, { readonly type?: unknown; readonly anyOf?: readonly { readonly type?: unknown }[] }>> };
+  const nullable = (key: string) => [properties[key]!, ...properties[key]!.anyOf ?? []].some(({ type }) => type === 'null' || (Array.isArray(type) && type.includes('null')));
+  return [String(tool.name), tool.name === 'compare_lending_markets' ? [] : Object.keys(properties).filter(nullable)];
+})));
+function exactArgs(tool: CopilotToolName, raw: string, keys: readonly string[]): Record<string, unknown> {
   if (typeof raw !== 'string' || raw.length > COPILOT_TOOL_LIMITS.maxArgumentBytes) return bad();
   let value: unknown;
   try { value = JSON.parse(raw); } catch { return bad(); }
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) return bad();
-  const own = Object.keys(value as object);
+  const args = { ...Object.fromEntries(NULLABLE_FIELDS[tool]!.map(key => [key, null])), ...value as Record<string, unknown> }, own = Object.keys(args);
   if (own.length !== keys.length || own.some(key => !keys.includes(key))) return bad();
-  return value as Record<string, unknown>;
+  return args;
 }
-const SAFE = /^[\p{L}\p{N} .,&'@_+$€:()/-]{1,160}$/u;
+/** Plain text of a name, a symbol or an amount. Any currency sign is one: "USD₮0" and "R$" are names people and providers write. */
+const SAFE = /^[\p{L}\p{N}\p{Sc} .,&'@_+:()/-]{1,160}$/u;
 const str = (value: unknown, max = 160): string => typeof value === 'string' && value.trim().length > 0 && value.length <= max && SAFE.test(value.trim()) ? value.trim() : bad();
 const nstr = (value: unknown, max = 160): string | null => value === null ? null : str(value, max);
 const choice = <T extends string>(values: readonly T[], value: unknown): T => (values as readonly unknown[]).includes(value) ? value as T : bad();
@@ -307,7 +317,7 @@ export async function runCopilotTool(name: string, rawArguments: string, ctx: Co
   try {
     switch (known) {
       case 'get_capabilities': {
-        const args = exactArgs(rawArguments, ['network', 'action']), network = nstr(args.network, 60), action = args.action === null ? null : choice(STRATEGY_ACTIONS, args.action);
+        const args = exactArgs(known, rawArguments, ['network', 'action']), network = nstr(args.network, 60), action = args.action === null ? null : choice(STRATEGY_ACTIONS, args.action);
         if (network) {
           const scoped = scopedNetwork(network, ctx.scope);
           if (!scoped.ok) return done({ ok: false, code: scoped.code });
@@ -322,7 +332,7 @@ export async function runCopilotTool(name: string, rawArguments: string, ctx: Co
           actions: profileView(profile, action).actions.map(item => ({ action: item.action, supportedByCode: item.supportedByCode, limitations: item.limitations })) })) });
       }
       case 'resolve_asset': {
-        const args = exactArgs(rawArguments, ['network', 'reference']), scoped = scopedNetwork(str(args.network, 60), ctx.scope);
+        const args = exactArgs(known, rawArguments, ['network', 'reference']), scoped = scopedNetwork(str(args.network, 60), ctx.scope);
         if (!scoped.ok) return done({ ok: false, code: scoped.code });
         await ctx.ports.prepareCatalogs?.(scoped.name, { network: networkIdentity(scoped.key)?.copilot });
         const found = lookupAsset(scoped.key, str(args.reference));
@@ -336,7 +346,7 @@ export async function runCopilotTool(name: string, rawArguments: string, ctx: Co
         return done({ ok: false, code: `ASSET_${found.kind}`, network: scoped.name });
       }
       case 'find_routes': case 'get_quote': {
-        const args = exactArgs(rawArguments, ['sourceNetwork', 'destinationNetwork', 'inputAsset', 'outputAsset', 'amount']);
+        const args = exactArgs(known, rawArguments, ['sourceNetwork', 'destinationNetwork', 'inputAsset', 'outputAsset', 'amount']);
         const source = scopedNetwork(str(args.sourceNetwork, 60), ctx.scope), destination = scopedNetwork(str(args.destinationNetwork, 60), ctx.scope);
         if (known === 'get_quote' && source.ok && destination.ok && source.key === destination.key && networkIdentity(source.key)?.catalog)
           return done(await catalogSwapQuote(args, source.key, ctx));
@@ -364,18 +374,18 @@ export async function runCopilotTool(name: string, rawArguments: string, ctx: Co
             observedAt: view.observedAt, comparison: view.comparison, notCompared: view.notCompared });
       }
       case 'get_workflow_context': {
-        exactArgs(rawArguments, []);
+        exactArgs(known, rawArguments, []);
         if (!ctx.card) return done({ ok: false, code: 'WORKFLOW_CONTEXT_UNAVAILABLE' });
         // A05: the current revision's verified simulation facts, when the client sent them (status always; figures only while CURRENT).
         return done({ ok: true, revision: ctx.card.revision, steps: ctx.card.steps, pending: ctx.card.pending, request: ctx.card.request,
           ...ctx.card.simulation ? { simulation: ctx.card.simulation } : {} });
       }
       case 'get_wallet_context': {
-        exactArgs(rawArguments, []);
+        exactArgs(known, rawArguments, []);
         return done(ctx.card ? { ok: true, wallet: ctx.card.wallet } : { ok: false, code: 'WALLET_CONTEXT_UNAVAILABLE' });
       }
       case 'validate_strategy': {
-        const args = exactArgs(rawArguments, ['strategy']);
+        const args = exactArgs(known, rawArguments, ['strategy']);
         if (typeof args.strategy !== 'string' || args.strategy.length > 3_000) return bad();
         let strategy: unknown;
         try { strategy = JSON.parse(args.strategy); } catch { return done({ ok: false, code: 'STRATEGY_JSON_INVALID' }); }
@@ -385,19 +395,17 @@ export async function runCopilotTool(name: string, rawArguments: string, ctx: Co
           authority: COPILOT_TOOL_NOTES[ctx.language].authority } : { ok: true, valid: false, code: checked.code, issues: (checked.issues ?? []).slice(0, 8) });
       }
       case 'plan_goal': {
-        let raw: Record<string, unknown>;
-        try { raw = JSON.parse(rawArguments) as Record<string, unknown>; } catch { return bad(); }
-        const extraKeys = ['cap', 'liquidity'].filter(key => raw && typeof raw === 'object' && Object.hasOwn(raw, key));
-        const args = exactArgs(rawArguments, ['sourceNetwork', 'sourceAsset', 'amount', 'targetNetwork', 'targetAsset', 'use', 'preference', ...extraKeys]);
+        const args = exactArgs(known, rawArguments, ['sourceNetwork', 'sourceAsset', 'amount', 'targetNetwork', 'targetAsset', 'use', 'preference', 'cap', 'liquidity']);
         const network = (value: unknown) => { const text = nstr(value, 60); if (!text) return null; const scoped = scopedNetwork(text, ctx.scope); return scoped.ok ? scoped.key : text; };
         const amount = nstr(args.amount, 40);
         if (amount !== null && !AMOUNT.test(amount)) return done({ ok: false, code: 'AMOUNT_INVALID' });
-        const cap = args.cap === undefined ? null : nstr(args.cap, 40);
+        const cap = nstr(args.cap, 40);
         if (cap !== null && !AMOUNT.test(cap)) return done({ ok: false, code: 'AMOUNT_INVALID' });
         let liquidity: CopilotLiquidityAction | null = null;
-        if (args.liquidity !== undefined && args.liquidity !== null) {
+        if (args.liquidity !== null) {
           if (typeof args.liquidity !== 'string' || args.liquidity.length > 3_000) return bad();
-          const position = COPILOT_V1_PARTS.parseActionV2(JSON.parse(args.liquidity));
+          // Text that is not JSON, or not a liquidity action, is the model's to correct: never FloFi's own failure.
+          const position = ((written: string) => { try { return COPILOT_V1_PARTS.parseActionV2(JSON.parse(written)); } catch { return bad(); } })(args.liquidity);
           if (position.type !== 'LIQUIDITY') return bad();
           liquidity = position;
         }
@@ -412,7 +420,7 @@ export async function runCopilotTool(name: string, rawArguments: string, ctx: Co
           authoring: COPILOT_TOOL_NOTES[ctx.language].authoring });
       }
       case 'compare_lending_markets': {
-        const args = exactArgs(rawArguments, ['operation', 'asset', 'collateralAsset']), operation = choice(['supply', 'borrow'] as const, args.operation);
+        const args = exactArgs(known, rawArguments, ['operation', 'asset', 'collateralAsset']), operation = choice(['supply', 'borrow'] as const, args.operation);
         const asset = SOLANA_LENDING_ASSETS.find(item => item.symbol === choice(['SOL', 'USDC', 'USDT'] as const, args.asset))!;
         const collateral = args.collateralAsset === null ? null : SOLANA_LENDING_ASSETS.find(item => item.symbol === choice(['SOL', 'USDC', 'USDT'] as const, args.collateralAsset))!;
         if (collateral && operation !== 'borrow') return done({ ok: false, code: 'LENDING_COLLATERAL_ONLY_FOR_BORROW' });
@@ -424,7 +432,7 @@ export async function runCopilotTool(name: string, rawArguments: string, ctx: Co
         return done({ ok: true, operation, ...collateral ? { collateral: collateral.symbol } : {}, ...lendingView(result.value, asset) });
       }
       case 'explain_failure': {
-        const args = exactArgs(rawArguments, ['code']), code = str(args.code, 80);
+        const args = exactArgs(known, rawArguments, ['code']), code = str(args.code, 80);
         if (!KNOWN_CODE.test(code)) return done({ ok: false, code: 'CODE_INVALID' });
         const rejection = copilotRejection(code, ctx.language).message, failure = failureText(code, ctx.language);
         return done({ ok: true, code, explanation: /^COPILOT_/.test(code) ? failure : rejection });
@@ -447,21 +455,22 @@ export type CopilotToolkit = { readonly definitions: readonly Record<string, unk
   readonly run: (name: string, args: string, context: { readonly card: CopilotContextCard | null; readonly language: 'EN' | 'PT' }) => Promise<CopilotToolResult>;
   /**
    * The same tools for ONE model turn: identical route discoveries of that turn are read once (`CopilotTurn`), and a call the model makes twice at once, with
-   * exactly the same arguments, runs once and answers both. A later round's call always runs again. Each call of `forTurn` starts a new turn.
+   * exactly the same arguments, runs once and answers both. A later round's call always runs again. Each call of `forTurn` starts a new turn, of the conversation
+   * named (a chat channel's), whose limits its market reads are charged to.
    */
-  readonly forTurn?: () => CopilotToolkit };
+  readonly forTurn?: (conversationId?: string) => CopilotToolkit };
 /** The toolkit as one turn uses it (`forTurn`), or the toolkit itself where it has no turn scope (a test double, tools off). */
-export const turnToolkit = <T extends CopilotToolkit | null | undefined>(toolkit: T): T | CopilotToolkit => toolkit?.forTurn?.() ?? toolkit;
+export const turnToolkit = <T extends CopilotToolkit | null | undefined>(toolkit: T, conversationId?: string): T | CopilotToolkit => toolkit?.forTurn?.(conversationId) ?? toolkit;
 /** `FLOFI_COPILOT_TOOLS=off` is the operator's break-glass: no tools are offered and every turn is the single structured request it was before. */
 export const copilotToolsEnabled = (env: Readonly<Record<string, string | undefined>>) => env.FLOFI_COPILOT_TOOLS?.trim() !== 'off';
 /** The toolkit over `ports` in `scope`. A port that is absent makes its tools answer with a closed `*_UNAVAILABLE` code. */
 export function copilotToolkitOf(scope: NetworkScope, ports: CopilotToolPorts): CopilotToolkit {
   const market = ports.market, marketNames = new Set(market?.definitions.map(tool => String(tool.name)) ?? []);
   const definitions = market ? Object.freeze([...COPILOT_TOOL_DEFINITIONS, ...market.definitions]) : COPILOT_TOOL_DEFINITIONS;
-  const run = (turn?: CopilotTurn): CopilotToolkit['run'] => (name, args, context) => market && marketNames.has(name) ? market.run(name, args, { language: context.language })
+  const run = (turn?: CopilotTurn, conversationId?: string): CopilotToolkit['run'] => (name, args, context) => market && marketNames.has(name) ? market.run(name, args, { language: context.language, ...conversationId ? { conversationId } : {} })
     : runCopilotTool(name, args, { scope, card: context.card, ports, language: context.language, ...turn ? { turn } : {} });
-  const forTurn = (): CopilotToolkit => {
-    const once = run(new Map()), running = new Map<string, Promise<CopilotToolResult>>();
+  const forTurn = (conversationId?: string): CopilotToolkit => {
+    const once = run(new Map(), conversationId), running = new Map<string, Promise<CopilotToolResult>>();
     return { definitions, run: (name, args, context) => {
       const key = JSON.stringify([name, args, context.language]);
       let call = running.get(key);

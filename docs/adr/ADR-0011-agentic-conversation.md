@@ -132,3 +132,62 @@ current data; the evaluation's financial-accuracy metric measures whether that h
   model's or FloFi's own state's, never a reading of the user's words. A capability that was not offered is never run.
 - **Caching.** The fixed prefix is cached for an hour on Anthropic and keyed per surface on OpenAI.
 - **Addresses.** An address from an earlier message is used without asking only when it is the one address of its kind the user wrote.
+
+## Amendment: the model first, typed requests, several in a turn (BUILD-FLOFI-AI-ORCHESTRATION-001)
+
+Date: 2026-12-24. Status: proposed under the owner's BUILD-FLOFI-AI-ORCHESTRATION-001 order (review pending).
+
+**Why.** The decision above made the model the agent, but the code still read the person's words around it. On the web, FloFi's phrase readers ran before the
+agent and answered in its place (12 of 20 ordinary messages of the audit never reached the model). After it, readers looked at the same words again and
+replaced correct typed values: an open draft's network or amount won over the new one, "not all my USDC" became all of it, a written "1.5k" was refused.
+Most of the account had no tool, and one turn could do one thing.
+
+**What changed.**
+
+- **The model reads first.** With the agent on, a typed sentence goes to the model. Four things need none: a pressed option or its exact text, an exact
+  command, a bare value for FloFi's own open question, and what must not be sent (keys, recovery phrases, Telegram codes, private operations). The readers were
+  not removed. They serve replay, the agent switched off and an unavailable assistant, and once more when the provider fails, where only a read is shown.
+- **Typed requests.** A workflow change carries its own fields beside the intent (`domain/agent-typed.ts`): a share of the balance, a relative change, whose
+  wallet, the lending protocol, new plan or this one, the words that state an amount. What FloFi does itself is a `SurfaceAsk` in closed fields: the
+  portfolio, what assets could earn, Guardians, automations, the account, a guided flow. Every field is read by the server and read again where it is acted on. The
+  interpreter's schema and the replay fixtures did not change. `propose_automations`, `change_automation`, `manage_automations` and `manage_guardians` replace
+  `propose_automation`, `manage_automation` and `show_guardians`.
+- **A null is a question.** The agent's call is the request as it stands now. A field it leaves empty is asked, never filled from an older draft. This replaces
+  the merge of an open draft for agent turns.
+- **Several requests a turn.** A turn holds up to four asks and one change of the plan or journey step, in the order the model named them. FloFi
+  takes each from the state the one before it left. A step that needed one that was not done is left out, and FloFi names what it did not do ("Não fiz: uma
+  automação. Peça de novo."). The model hears `HANDED_TO_FLOFI` or a refusal it can correct, never a result.
+- **A typed value stands only where the person could have meant it.** When a typed token, network, protocol or contact is written nowhere and a known one
+  the person did write is used by nothing, FloFi asks and names both. A change moves only what was asked. An amount to spend that nobody said is asked for.
+  The check compares registry names, marks, figures and the order they are written in. It reads no verb, so it is the same in every language, and it never
+  decides what the message means.
+- **Confirmation follows the operation, not the tool's caller.** What is as easy to undo as it was to do runs at once: save a contact whose name and address the
+  person wrote, rename, choose a connected wallet, save, copy or open a plan, language and theme. Everything else on the account waits for the button of a card.
+  In a chat channel an account change is a link. Financial steps keep proposal, simulation, Review and signature. The table is in `domain/account-actions.ts` and
+  the catalogue.
+- **One catalogue.** `platform/tool-catalogue.ts` has one row for each tool a model can call on the web, Telegram, WhatsApp and MCP. MCP scopes, timeouts and
+  the telemetry categories are derived from it. A tool without a row, or a row nobody offers, fails a test. `platform/tool-outputs.ts` declares what each chat
+  tool answers a model with. What speaks of the person's account is checked in production too, and an undeclared field is not sent.
+- **Words before cards.** What the model writes beside its calls is shown before FloFi's own answers of the same turn, so the last word on screen is
+  the verified result, and a bare "yes" still answers the confirmation that is last. Words already shown beside a call FloFi took are kept when a later round
+  writes more.
+- **The page's account.** A tab keeps the account it was loaded for. What the chat reads or changes of contacts, Bitcoin wallets, Guardians and automations names
+  it, and the server refuses when another account is signed in. A page that could not read the contacts sends no message to a model.
+- **Language.** The model writes in the language of the person's message. FloFi's own cards are in English or Portuguese, and "answer in English" is a closed
+  request too (`set_reply_language`), kept for the conversation.
+- **Unknown is private.** In an agent conversation an amount of a plan is told to the model only when this tab saw the person put it there. One FloFi took from a
+  balance, and one that came with a saved plan or from another tab, is masked.
+
+**What did not change.** The grammar is the only author of a command. Addresses, registries, checksums, capabilities, bounds, limits, quotes, simulation, Review,
+authorization, execution and reconciliation are FloFi's. Slippage, the bridge provider and the lending protocol are the person's to state. Delegation,
+keys, sign-in methods and deleting the account are not tools.
+
+**What moved on purpose, for owner review.**
+
+- Requests FloFi used to answer by itself on the page now reach the provider as the person wrote them: questions about their funds and Guardians, Bitcoin and
+  Perps orders with the address or amount typed in them. FloFi's answers and the figures behind them still do not.
+- An amount is accepted when the person wrote it, when it follows from their numbers, or when the model quotes the words that state it and those words are in the
+  conversation. The reading is shown on the proposal ("mil" → 1,000 USDC).
+- A message that used to be answered at once now waits for a model, with its cost and latency.
+
+**Not known.** How well a real model fills these fields. Every test of this change scripts the model's answer. See the build record.

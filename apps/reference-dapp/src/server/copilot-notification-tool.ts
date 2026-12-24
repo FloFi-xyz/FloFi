@@ -7,7 +7,7 @@
  *
  * Read only and owner-scoped: the state comes from the Automations `overview` operation for a wallet THIS browser proved (the verified session
  * principal, never an argument the model chose) and the verified FloFi account session, exactly what the Automations page shows. It never links,
- * unlinks, sends or schedules anything; an automation is still proposed and confirmed by the person (`propose_automation`).
+ * unlinks, sends or schedules anything; an automation is still proposed and confirmed by the person (`propose_automations`).
  */
 import type { CopilotExtraTools, CopilotToolResult } from '../platform/copilot-tools.ts';
 import type { WorkflowOwner } from '../domain/saved-workflow.ts';
@@ -36,12 +36,10 @@ const HOW_TO_CONNECT = 'Open Automations in FloFi, then Notifications, and choos
 export function telegramCapabilityNote(): string {
   const telegram = SURFACE_CAPABILITIES.find(surface => surface.id === 'telegram')!;
   return `Telegram is integrated with FloFi. ${telegram.activation} A FloFi account (or a wallet) links one Telegram chat for its automations' notifications: ` +
-    'a scheduled purchase that is due, a condition that was met, a request that waits for the person\'s signature; they arrive while FloFi is closed. ' +
-    'When someone asks to be told something on Telegram, check get_notification_status when it is among your tools: linked, prepare the automation they described ' +
-    'with propose_automation (its notifications reach that chat; nothing is scheduled until they confirm); not linked, say how to link it and offer to prepare ' +
-    'the automation meanwhile; if the status cannot be read right now, say exactly that. Without that tool you cannot see their link state: never claim it, ' +
-    'and say they can check or link Telegram on the Automations page (Notifications). Delivery depends on Telegram running on this FloFi deployment. ' +
-    'Never say FloFi has no Telegram integration.';
+    'a scheduled purchase that is due, a condition that was met, a request that waits for the person\'s signature. ' +
+    'When someone asks to be told something on Telegram, prepare the automation they described with propose_automations: nothing is scheduled until they confirm. ' +
+    'Say whether a chat is linked only from get_notification_status, when it is among your tools. Without that tool you cannot see their link state: never claim it, ' +
+    'and say they can check or link Telegram on the Automations page (Notifications). Never say FloFi has no Telegram integration.';
 }
 
 export function copilotNotificationTool(deps: CopilotNotificationDeps): CopilotExtraTools {
@@ -67,11 +65,11 @@ export function copilotNotificationTool(deps: CopilotNotificationDeps): CopilotE
           note: 'Telegram notifications are not running on this FloFi deployment right now; automations still show their notifications on the Automations page.' });
         if (telegram.linked || telegram.account?.linked) return result({ ok: true, readOnly: true, telegram: 'CONNECTED', scope: telegram.linked?.scope ?? 'ACCOUNT',
           ...telegram.linked ? { linkedUntil: telegram.linked.expiresAt } : {},
-          note: 'Automation notifications for this person reach their linked Telegram chat. Prepare the automation they asked for with propose_automation; nothing is scheduled until they confirm.' });
+          note: 'Automation notifications for this person reach their linked Telegram chat. Prepare the automation they asked for with propose_automations; nothing is scheduled until they confirm.' });
         notLinked = telegram;
       }
       if (notLinked) return result({ ok: true, readOnly: true, telegram: 'NOT_CONNECTED', howToConnect: HOW_TO_CONNECT,
-        note: 'Telegram is available but not linked for this person yet. Explain how to link it; you may still prepare the automation (it notifies in FloFi until a chat is linked).' });
+        note: 'Telegram is available but not linked for this person yet. To link it, manage_settings CONNECT_TELEGRAM shows them the button; without that tool, explain how. You may still prepare the automation (it notifies in FloFi until a chat is linked).' });
       // Every read failed: a temporary failure to read the state, never "no integration".
       return result({ ok: false, code: 'NOTIFICATION_STATUS_UNAVAILABLE', readOnly: true, reasons: [...new Set(failures)].slice(0, 4),
         note: 'FloFi could not read the Telegram link state right now. Say that this check failed temporarily; Telegram notifications still exist.' });

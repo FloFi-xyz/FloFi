@@ -4,7 +4,7 @@
  * figures the web chat shows:
  *
  *   reads   the ONE yield service (`server/yield-service.ts`), asked through the chat's own closed read (`answerYieldRead`) and checked as the browser checks it (`state/copilot-yield-reads.ts`)
- *   tools   the same three read-only tools the web agent has (`server/copilot-yield-tools.ts`), whose answers are written as plain lines here
+ *   tools   the same three read-only tools the web agent has (`server/copilot-yield-tools.ts`), whose answers are written as plain lines here, beside its market and price tools (`channelPublicTools`)
  *   limits  this conversation's market reads, then every Telegram conversation's together, then the deployment's: the budgets of its other market reads (`channels/route-discovery.ts`)
  *
  * Public market data: no owner, wallet or position is known here. What a person's own assets could earn is compared in Channel Core, under the grant that reads their portfolio, and is never asked
@@ -14,6 +14,8 @@ import { answerYieldRead } from '../domain/yield-chat.ts';
 import type { YieldReadPort } from '../domain/yield-market.ts';
 import type { CopilotExtraTools } from '../platform/copilot-tools.ts';
 import { copilotToolsEnabled } from '../platform/copilot-tools.ts';
+import { combineExtraTools } from '../server/copilot-price-tool.ts';
+import { publicMarketTools } from '../server/copilot-public-tools.ts';
 import { copilotYieldTools } from '../server/copilot-yield-tools.ts';
 import { yieldService } from '../server/yield-service.ts';
 import { yieldReader } from '../state/copilot-yield-reads.ts';
@@ -22,12 +24,22 @@ import { textSafe } from './core/delivery.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 type Port = Pick<YieldReadPort, 'markets' | 'byId' | 'history'>;
-/** Whether one more market read may be made; `conversationId` is absent for a tool, whose turn is already bounded by the conversation's model allowance. */
+/** Whether one more market read may be made; `conversationId` is absent only for a tool run outside a conversation's turn. */
 export type ChannelAdmission = (conversationId?: string) => Promise<boolean>;
 
 /** The conversation's yield reads. */
 export function channelYieldReads(env: Env, admitted: ChannelAdmission, port: Port = yieldService(env)): (conversationId: string) => ChannelYieldRead {
   return conversationId => yieldReader(async read => await admitted(conversationId) ? { ok: true, value: await answerYieldRead(port, read) } : { ok: false, code: 'YIELD_REQUEST_LIMITED' });
+}
+/**
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: the public market reads of Telegram's agent, the ones the web chat's has: CoinGecko's tools and the price of a native coin (`server/copilot-public-tools.ts`), then the
+ * yield tools below, all charged to the conversation whose turn it is, through the same admission. With them the model answers a market question, and FloFi's own market reader is only what is left when the provider fails. Null where the operator
+ * turned tools off. WhatsApp has none of them.
+ */
+export function channelPublicTools(env: Env, admitted: ChannelAdmission & ((conversationId?: string, cost?: number) => Promise<boolean>)): CopilotExtraTools | null {
+  if (!copilotToolsEnabled(env)) return null;
+  const toolsOf = (conversationId?: string) => combineExtraTools(publicMarketTools(env, cost => admitted(conversationId, cost)), channelYieldTools(env, () => admitted(conversationId)));
+  return { definitions: toolsOf().definitions, run: (name, raw, context) => toolsOf(context.conversationId).run(name, raw, context) };
 }
 /** The yield tools of the channel's agent, or null where the operator turned tools off. A line the delivery guard would refuse is left out of the card, so one name never silences the answer. */
 export function channelYieldTools(env: Env, admitted: ChannelAdmission, port: Port = yieldService(env)): CopilotExtraTools | null {

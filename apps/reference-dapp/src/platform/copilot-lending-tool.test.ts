@@ -5,7 +5,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { SOLANA_LENDING_ASSETS } from '@defi-workflow-engine/action-registry';
-import { COPILOT_TOOL_DEFINITIONS, COPILOT_TOOL_NAMES, runCopilotTool, TOOL_CATEGORY, type CopilotToolContext } from './copilot-tools';
+import { COPILOT_TOOL_DEFINITIONS, COPILOT_TOOL_NAMES, runCopilotTool as run, TOOL_CATEGORY, type CopilotToolContext } from './copilot-tools';
+import { declaredAnswers } from '../server/copilot-tool-answers.test-harness';
 import { lendingReader } from '../state/copilot-lending-reads';
 import { lendingQueryKey } from '../domain/solana-lending-copilot';
 
@@ -17,6 +18,8 @@ const COMPARISON = { query: { operation: 'borrow', mint: USDC.mint, collateralMi
     eligible: true, reasons: [], aprBps: 640, apyBps: 661, rewardsAprBps: null, incentives: 'NONE', utilizationBps: 8000, availableLiquidity: '200000000000', capRemaining: null,
     collateralEligible: true, collateral: null, maxLtvBps: 7500, liquidationThresholdBps: 8000, liquidationPenaltyBps: null, borrowFactorPct: null, slot: 470_000_000,
     observedAt: '2026-11-29T12:00:00.000Z', ageSeconds: 12, provenance: 'MOCKED', notes: [], market: 'Vault1Config1111111111111111111111111111111' }] };
+
+const { declared, both } = declaredAnswers(), runCopilotTool = async (...call: Parameters<typeof run>) => declared(await run(...call));
 
 describe('compare_lending_markets', () => {
   it('is an allowlisted, strict, read-only MARKET tool within the strict-tool union budget', () => {
@@ -47,6 +50,9 @@ describe('compare_lending_markets', () => {
     expect((await runCopilotTool('compare_lending_markets', '{"operation":"supply","asset":"USDC","collateralAsset":null}', ctx())).outcome).toBe('LENDING_MARKETS_UNAVAILABLE');
     expect((await runCopilotTool('compare_lending_markets', '{"operation":"supply","asset":"USDC","collateralAsset":null}',
       ctx({ lendingMarkets: async () => ({ ok: false, code: 'SOLANA_LENDING_READ_TIMEOUT' }) }))).outcome).toBe('SOLANA_LENDING_READ_TIMEOUT');
+    // No market to rank is an answer too.
+    expect((await runCopilotTool('compare_lending_markets', '{"operation":"supply","asset":"USDC","collateralAsset":null}', ctx({ lendingMarkets: async () => ({ ok: true, value: { ...COMPARISON, candidates: [] } }) }))).output).toMatchObject({ ok: true, candidates: [] });
+    both(['compare_lending_markets']);
   });
 });
 

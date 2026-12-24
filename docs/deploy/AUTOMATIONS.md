@@ -155,7 +155,9 @@ product an older test-network proposal is never opened for review (`TEST_NETWORK
   period never resets them. Refused: another owner's id (NOT FOUND), an archived or expired rule, a price trigger (no schedule:
   `AUTOMATION_REPLACE_UNSUPPORTED`), an unchanged schedule (`AUTOMATION_SCHEDULE_UNCHANGED`), a rule waiting for a rebind (re-checked under the
   old rule's lock: `AUTOMATION_WORKFLOW_CHANGED` / `AUTOMATION_STRATEGY_STALE`), and a delegated rule (`DELEGATED_REAUTHORIZATION_REQUIRED`).
-  Saving the replacement authorizes no spending. **In the Copilot**, the new schedule is read from the owner's words deterministically, with
+  Saving the replacement authorizes no spending. **In the Copilot with the agent on**, the model names the change in closed fields
+  (`change_automation`), FloFi computes it on the saved rule and the card shows before and after (`domain/automation-changes.ts`).
+  **Without the agent**, the new schedule is read from the owner's words deterministically, with
   no model (`automations/explain.ts` `parseScheduleChange`, EN/PT): a weekday, an exact time and a daily or weekly frequency, surrounded only
   by filler words such as "muda para" or "change it to", each reading in a position where it can only mean the new schedule (a time after
   "às" / "at" / "to" / "para" or its weekday, a weekday after "para" / "on" / "toda" / "na"). It fails closed: **anything FloFi cannot read

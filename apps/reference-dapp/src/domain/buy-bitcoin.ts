@@ -224,12 +224,7 @@ export function buyBitcoinTurn(raw: string, openInput: BuyBitcoinOpen | null, no
   readonly saved?: readonly SavedBitcoinAddress[] } = {}): BuyBitcoinTurn {
   const saved = options.saved ?? [], text = fold(raw).replace(/\s+/g, ' ').trim();
   const open = openInput && nowMs - openInput.openedAt <= BUY_BITCOIN_QUESTION_TTL_MS && nowMs >= openInput.openedAt ? openInput : null;
-  const step = (draft: BuyBitcoinDraft): BuyBitcoinTurn => {
-    const next = nextBuyBitcoinStep(draft, saved);
-    if (next.kind === 'ASK') return { kind: 'ASK', open: { draft: next.draft, field: next.field, openedAt: nowMs }, text: next.text, options: next.options };
-    if (next.kind === 'REFUSED') return { kind: 'REFUSED', code: next.code, text: next.text, open: null };
-    return next;
-  };
+  const step = (draft: BuyBitcoinDraft) => stepTurn(draft, saved, nowMs);
   if (options.exactCommand) return { kind: 'NONE' };
   // A saved address picked at the open address question (its option button or its exact name) is resolved first, whatever its length or words:
   // FloFi's own option text never falls through to another reading (or to a model).
@@ -260,6 +255,23 @@ export function buyBitcoinTurn(raw: string, openInput: BuyBitcoinOpen | null, no
       : code === 'BUY_BITCOIN_AMOUNT_INVALID' ? both(c => c.amountInvalid(asset ?? '', decimals)) : buyBitcoinRefusal(code, code === 'BUY_BITCOIN_ASSET_UNSUPPORTED' ? raw.trim().toUpperCase() : asset);
     return { kind: 'REFUSED', code, text: textOf, open: RETRYABLE.has(code) ? { ...open, openedAt: nowMs } : null };
   }
+}
+/** The turn of a draft: its next question, its refusal or its command. */
+function stepTurn(draft: BuyBitcoinDraft, saved: readonly SavedBitcoinAddress[], nowMs: number): BuyBitcoinTurn {
+  const next = nextBuyBitcoinStep(draft, saved);
+  if (next.kind === 'ASK') return { kind: 'ASK', open: { draft: next.draft, field: next.field, openedAt: nowMs }, text: next.text, options: next.options };
+  return next.kind === 'REFUSED' ? { kind: 'REFUSED', code: next.code, text: next.text, open: null } : next;
+}
+/**
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: a purchase already understood (`domain/guided-flows.ts`: closed values a model typed), so no words are read here. What
+ * the person did not settle is null and asked one field at a time, as always. `refused`: why the address they gave is not taken (its question stays open).
+ */
+export function buyBitcoinTurnOf(typed: BuyBitcoinDraft, nowMs: number, options: { readonly saved?: readonly SavedBitcoinAddress[]; readonly refused?: string } = {}): BuyBitcoinTurn {
+  // An asset on one network only names it (SOL, USDG), as in the sentence reader.
+  const asset = typed.asset === null ? null : assetKey(typed.asset), only = asset && !typed.source ? buyBitcoinNetworksFor(asset) : [];
+  const draft: BuyBitcoinDraft = { ...typed, asset, source: typed.source ?? (only.length === 1 ? only[0]! : null) };
+  return options.refused ? { kind: 'REFUSED', code: options.refused, text: buyBitcoinRefusal(options.refused), open: { draft: { ...draft, recipient: null }, field: 'recipient', openedAt: nowMs } }
+    : stepTurn(draft, options.saved ?? [], nowMs);
 }
 export const savedOption = (s: SavedBitcoinAddress) => `${s.label} · ${s.address.slice(0, 8)}…${s.address.slice(-6)}`;
 

@@ -10,6 +10,7 @@ import { CopilotSession, act, intent } from './copilot-session.test-harness';
 import { setActiveNetworkScope } from './network-scope';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from './intelligence/intelligence.test-harness';
 import type { SavedRecipient } from './saved-recipients';
+import type { AgentTyped } from './agent-typed';
 import { replyLanguage as conversationReplyLanguage, restoredConversationLanguage, type ConversationLanguageState } from './conversation-language';
 import { startTurn, finishAgentTurn, emptyConversation, rebindCopilot, restorableCopilot, restoredCopilot, snapshotOf, type CopilotRequestV2, type CopilotResultV2 } from './copilot-conversation';
 
@@ -217,11 +218,11 @@ describe('web agent batch grounding', () => {
   const book = [BOOK[1]!, saved('Alrimar', CAIO, 'EVM', 'b'), BOOK[2]!];
   const request = 'envia 0.1 usdc para Alrimar e Dayane';
   const actions = (amount = '0.1', network: string | null = 'ARBITRUM') => intent.composition([base(amount, null, network), base(amount, null, network)], 'PT');
-  function turn(s: CopilotSession, text: string, answer: string | Record<string, unknown>) {
+  function turn(s: CopilotSession, text: string, answer: string | Record<string, unknown>, typed?: AgentTyped) {
     const env = { ...s.env(), agent: true }, start = startTurn(s.state, text, env);
     if (start.kind === 'LOCAL') { s.state = start.next; return { reply: start.reply, messages: [] }; }
     const result = finishAgentTurn(start.turn, { ok: true, lifecycle: null, text: typeof answer === 'string' ? answer : '',
-      intent: typeof answer === 'string' ? null : answer }, env);
+      intent: typeof answer === 'string' ? null : answer, ...typed ? { typed } : {} }, env);
     s.state = result.next;
     return { reply: result.reply, messages: start.agentRequest!.messages };
   }
@@ -291,7 +292,9 @@ describe('web agent batch grounding', () => {
     expect(update.command).toMatchObject({ type: 'SET_BATCH_PAYMENT', nodeId: card, input: { payments: expected('5') } });
     const another = session('PT', book);
     turn(another, request, 'Em qual rede?');
-    expect(turn(another, 'Envie 1 USDC na Base para Pedro', intent.action(base('1'), 'PT')).reply.command)
+    // BUILD-FLOFI-AI-ORCHESTRATION-001: the agent types whose wallet it is, by the number the contact has in the request; a name in the sentence chooses nobody.
+    const number = book.findIndex(contact => contact.label === 'Pedro') + 1; expect(number).toBeGreaterThan(0);
+    expect(turn(another, 'Envie 1 USDC na Base para Pedro', intent.action(base('1'), 'PT'), { steps: [{ recipientRef: `#${number}` }] }).reply.command)
       .toMatchObject({ type: 'ADD_RH_TRANSFER', input: { recipient: PEDRO } });
   });
   it('does not silently retarget a saved name between turns or leak it after rename', () => {

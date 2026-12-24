@@ -5,6 +5,22 @@
 The human owner authorizes repository implementation through current instructions and PR review under [GOVERNANCE-LITE](SCOPE_GUARD.md). Historical exact-path approvals below do not constrain future repository edits. Financial authorization remains separate: AI cannot authorize wallet signing, public execution or real-funds submission. Owner merge remains required.
 
 
+## BUILD-FLOFI-AI-ORCHESTRATION-001 chat agent: account changes, no financial authority
+
+"AI can propose only" is about financial execution and security-sensitive authority. An ordinary account change the person asked for may run
+through an approved tool. The catalogue (`platform/tool-catalogue.ts`) states the confirmation of each one.
+
+| Actor | May | May never |
+| --- | --- | --- |
+| Model (OpenAI or Anthropic) | answer; run public and sanitized reads; name in closed fields a plan change, an account operation, an automation, a Guardian or a guided flow | receive the result of a private read or change; write a record; author a command, calldata, quote or signature; confirm for the person |
+| FloFi where the person is | resolve the request against their own data; do at once what is as easy to undo (save a contact, rename, save or open a plan, language, theme); show a card for the rest | act for another account than the one the page was loaded for; take a typed "yes" as the button of a card |
+| Person | press the button that removes, replaces, connects, or creates or changes an automation or a Guardian | (nothing is taken from the conversation) |
+| Owner's wallet | simulate, Review and sign, as before | |
+| Telegram, WhatsApp | answer; prepare one approval link at a time; link to FloFi's pages | change a contact, wallet, plan, setting, automation or Guardian |
+| MCP client | the tools and scopes it had | |
+
+Exporting or importing a key, sign-in methods and deleting the account are pages. The chat can only open them.
+
 ## BUILD-DEVELOPER-001 Developer API key — no financial authority
 
 | Identity | Proven by | May | May never |

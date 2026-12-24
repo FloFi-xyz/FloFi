@@ -57,7 +57,8 @@ describe('CopilotAutomationManager', () => {
     show('PAUSE', 'Pausa essa automação');
     await flush();
     const tree = show('PAUSE', 'Pausa essa automação');
-    expect(textOf(tree)).toContain('Nothing changes until you confirm');
+    // Owner decision of 2026-12-23: the button says what it does, and no sentence explains the machine beside it.
+    expect(textOf(tree)).not.toMatch(/until you confirm|authorizes/);
     expect(f.change).not.toHaveBeenCalled();
     await button(tree, 'Pause')!.props.onClick!();
     await flush();

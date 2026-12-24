@@ -86,6 +86,36 @@ const TEXT: Readonly<Record<BitcoinChatIntent, Readonly<Record<BitcoinChatLangua
   },
 };
 
+/** One written address as a transfer recipient: its canonical Mainnet form, or why it is not one. */
+function recipientOf(candidate: string): string | BitcoinChatTurn {
+  if (/^(tb1|bcrt1)/i.test(candidate)) return refuse('BITCOIN_ADDRESS_NOT_MAINNET', 'That is a Bitcoin testnet address. FloFi sends native BTC on Bitcoin Mainnet only, so nothing was prepared.',
+    'Esse é um endereço de testnet do Bitcoin. A FloFi envia BTC nativo só na Bitcoin Mainnet, então nada foi preparado.');
+  return parseBitcoinAddress(candidate)?.address ?? refuse('BITCOIN_ADDRESS_INVALID', 'That Bitcoin address is not valid (check every character). Nothing was prepared.',
+    'Esse endereço Bitcoin não é válido (confira cada caractere). Nada foi preparado.');
+}
+const SEVERAL_ADDRESSES = () => refuse('BITCOIN_RECIPIENT_AMBIGUOUS', 'Your message has more than one Bitcoin address. Send to one address at a time.',
+  'A sua mensagem tem mais de um endereço Bitcoin. Envie para um endereço de cada vez.');
+const cardOf = (intent: Exclude<BitcoinChatIntent, 'SEND'>): BitcoinChatTurn => ({ kind: 'CARD', card: { intent }, text: TEXT[intent], notes: { EN: [], PT: [] } });
+/** The transfer card with what is known, and what is still to fill in it. */
+function transferCard(recipient: string | undefined, amount: BitcoinTransferAmount | undefined, problems: { readonly severalSaved?: boolean; readonly invalidAmount?: boolean }): BitcoinChatTurn {
+  const notes: Record<BitcoinChatLanguage, string[]> = { EN: [], PT: [] };
+  if (problems.severalSaved) { notes.EN.push('More than one saved recipient matches: choose one below.'); notes.PT.push('Mais de um destinatário salvo corresponde: escolha um abaixo.'); }
+  if (problems.invalidAmount) { notes.EN.push('The amount was not read: BTC has at most 8 decimal places. Enter it below.'); notes.PT.push('O valor não foi lido: o BTC tem no máximo 8 casas decimais. Informe-o abaixo.'); }
+  return { kind: 'CARD', card: { intent: 'SEND', ...recipient ? { recipient } : {}, ...amount ? { amount } : {} }, text: TEXT.SEND, notes };
+}
+/**
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: a request already understood (`domain/guided-flows.ts`: closed values a model typed), so no words are read here. An
+ * absent recipient or amount is filled in on the card, as always; `recipient` is an address the person wrote or saved, checked again here.
+ */
+export type BitcoinSendAsked = { readonly intent: BitcoinChatIntent; readonly recipient?: string; readonly amount?: BitcoinTransferAmount;
+  readonly severalAddresses?: boolean; readonly severalSaved?: boolean; readonly invalidAmount?: boolean };
+export function bitcoinSendTurnOf(asked: BitcoinSendAsked): BitcoinChatTurn {
+  if (asked.intent !== 'SEND') return cardOf(asked.intent);
+  if (asked.severalAddresses) return SEVERAL_ADDRESSES();
+  const recipient = asked.recipient === undefined ? undefined : recipientOf(asked.recipient);
+  return typeof recipient === 'object' ? recipient : transferCard(recipient, asked.amount, asked);
+}
+
 /**
  * The chat turn for a native BTC request, or null when the message is not one (it then goes to the other readers and the Copilot unchanged).
  * `recentBitcoin`: this conversation already showed a Bitcoin transfer card, so "show my transfer's confirmations" means that transfer.
@@ -97,10 +127,10 @@ export function bitcoinSendChatTurn(text: string, options: { readonly saved?: re
   if (words(folded, WRAPPED) || words(folded, BUY) || words(folded, OTHER_CONTEXT) || OTHER_ASSET_AMOUNT.test(folded)) return null;
   const sending = words(folded, SEND);
   if (words(folded, STATUS) && (native || options.recentBitcoin) && (sending || /transfer|transac|envio|pagamento|payment|my|minha|meu/.test(folded)) &&
-      !/\d/.test(folded.replace(ADDRESS_LIKE, ''))) return card('STATUS');
+      !/\d/.test(folded.replace(ADDRESS_LIKE, ''))) return cardOf('STATUS');
   if (!native) return null;
-  if (words(folded, FEE) && (sending || /quanto|how much|what/.test(folded)) && !HAS_ADDRESS.test(text)) return card('FEE');
-  if (/quanto|how much/.test(folded) && words(folded, SPENDABLE)) return card('SPENDABLE');
+  if (words(folded, FEE) && (sending || /quanto|how much|what/.test(folded)) && !HAS_ADDRESS.test(text)) return cardOf('FEE');
+  if (/quanto|how much/.test(folded) && words(folded, SPENDABLE)) return cardOf('SPENDABLE');
   if (!sending) return null;
   // BTC → another network or asset, and Lightning, are separate future builds: refused, never prepared as an ordinary Bitcoin transfer.
   if (words(folded, SWAP) || words(folded, `(?:to|para|on|na|no|em|into|for|por|via|over|pela|pelo)\\s+(?:(?:a|o|the|rede|network)\\s+)?(?:${OTHER_NETWORKS})`))
@@ -108,30 +138,19 @@ export function bitcoinSendChatTurn(text: string, options: { readonly saved?: re
       'Sending BTC to another network, swapping it or using Lightning is not available. FloFi sends native BTC only to Bitcoin Mainnet addresses, so nothing was prepared.',
       'Enviar BTC para outra rede, trocá-lo ou usar a Lightning não está disponível. A FloFi envia BTC nativo só para endereços da Bitcoin Mainnet, então nada foi preparado.');
 
-  const notes: Record<BitcoinChatLanguage, string[]> = { EN: [], PT: [] };
-  let recipient: string | undefined;
+  let recipient: string | undefined, severalSaved = false;
   for (const match of text.matchAll(ADDRESS_LIKE)) {
-    const candidate = match[1]!;
-    if (/^(tb1|bcrt1)/i.test(candidate)) return refuse('BITCOIN_ADDRESS_NOT_MAINNET', 'That is a Bitcoin testnet address. FloFi sends native BTC on Bitcoin Mainnet only, so nothing was prepared.',
-      'Esse é um endereço de testnet do Bitcoin. A FloFi envia BTC nativo só na Bitcoin Mainnet, então nada foi preparado.');
-    const parsed = parseBitcoinAddress(candidate);
-    if (!parsed) return refuse('BITCOIN_ADDRESS_INVALID', 'That Bitcoin address is not valid (check every character). Nothing was prepared.',
-      'Esse endereço Bitcoin não é válido (confira cada caractere). Nada foi preparado.');
-    if (recipient && recipient !== parsed.address) return refuse('BITCOIN_RECIPIENT_AMBIGUOUS', 'Your message has more than one Bitcoin address. Send to one address at a time.',
-      'A sua mensagem tem mais de um endereço Bitcoin. Envie para um endereço de cada vez.');
-    recipient = parsed.address;
+    const checked = recipientOf(match[1]!);
+    if (typeof checked === 'object') return checked;
+    if (recipient && recipient !== checked) return SEVERAL_ADDRESSES();
+    recipient = checked;
   }
   if (!recipient) {
     // A saved Bitcoin recipient named exactly (case- and accent-insensitive); a partial or repeated name is never guessed.
     const named = (options.saved ?? []).filter(item => item.label.trim() && words(folded, fold(item.label.trim()).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
     if (named.length === 1) recipient = named[0]!.address;
-    else if (named.length > 1) { notes.EN.push('More than one saved recipient matches: choose one below.'); notes.PT.push('Mais de um destinatário salvo corresponde: escolha um abaixo.'); }
+    else severalSaved = named.length > 1;
   }
   const { amount, invalid } = amountIn(text, folded);
-  if (invalid) { notes.EN.push('The amount was not read: BTC has at most 8 decimal places. Enter it below.'); notes.PT.push('O valor não foi lido: o BTC tem no máximo 8 casas decimais. Informe-o abaixo.'); }
-  return { kind: 'CARD', card: { intent: 'SEND', ...recipient ? { recipient } : {}, ...amount ? { amount } : {} }, text: TEXT.SEND, notes };
-
-  function card(intent: Exclude<BitcoinChatIntent, 'SEND'>): BitcoinChatTurn {
-    return { kind: 'CARD', card: { intent }, text: TEXT[intent], notes: { EN: [], PT: [] } };
-  }
+  return transferCard(recipient, amount, { severalSaved, ...invalid ? { invalidAmount: true } : {} });
 }

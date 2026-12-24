@@ -19,7 +19,8 @@ function chat(read: () => PortfolioReadResult = report, wallet: string | null = 
 }
 /** Every figure, amount, token and wallet of the fixture: none of them may be in anything a model reads. */
 const PRIVATE = /7[,.]?162|5[,.]?662|1[,.]?500|2[,.]?162|5[,.]?112|cbBTC|NOPE|0x1111|0x2222|7xKX|US\$|\$\d/;
-const agentEnv = (s: CopilotSession): CopilotEnvironment => ({ ...s.env(), agent: true });
+/** BUILD-FLOFI-AI-ORCHESTRATION-001: with the agent FloFi reads words only of an action (a button, one of its options, an exact command). `typed`: the person wrote them, so the model understands them. */
+const agentEnv = (s: CopilotSession, typed = false): CopilotEnvironment => ({ ...s.env(), agent: true, ...typed ? {} : { structured: true } });
 const local = (start: TurnStart | null) => { if (start?.kind !== 'LOCAL') throw new Error('expected FloFi\'s own answer'); return start; };
 const said = (text: string, extra: Record<string, unknown> = {}): CopilotAgentResult => ({ ok: true, text, intent: null, lifecycle: null, ...extra }) as CopilotAgentResult;
 /** One message in agent mode, up to the model: the read FloFi asked for is given, as the web chat gives it. */
@@ -42,6 +43,15 @@ describe('the sentence of the defect', () => {
     expect(reply).toMatchObject({ kind: 'ANSWER', markdown: true, topic: 'MARKET_DATA', portfolio: { thread: { root: { ask: 'TOTAL' }, last: { ask: 'TOTAL' } } } });
     expect(reply.text).toContain('Você tem US$ 7.162,00 e deve US$ 1.500,00: US$ 5.662,00 líquidos');
     expect(reply.command).toBeUndefined();
+  });
+  it('typed with the agent on, the question is the model\'s to understand: nothing is read or answered first, and its own tool gets FloFi\'s report', () => {
+    for (const text of [DEFECT, 'How much do I have?', 'cuánto tengo en mi cartera?', 'what am I worth right now']) {
+      const s = chat(), start = startTurn(s.state, text, agentEnv(s, true));
+      if (start.kind !== 'REMOTE') throw new Error(`read without the model: ${text}`);
+      const answer = said('', { portfolio: { ask: 'TOTAL' } }), asked = finishAgentTurn(start.turn, answer, agentEnv(s, true));
+      expect(asked.reply.portfolioRead, text).toBe(true);
+      expect(finishAgentTurn(start.turn, answer, { ...agentEnv(s, true), portfolioReport: s.portfolioReader!() }).reply.text, text).toMatch(/7[.,]162/);
+    }
   });
   it('with the interpreter (agent off, or replay): the same answer, and the interpreter is not asked', () => {
     const s = chat(), reply = s.say(DEFECT)!;

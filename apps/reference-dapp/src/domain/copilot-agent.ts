@@ -11,8 +11,12 @@
  *   lifecycle  a step of the existing execution journey the user asked for in conversation (simulate and review, refresh, status, undo). The
  *              surface starts the same deterministic journey its buttons start; the final confirmation and the wallet signature stay the user's.
  *
+ * BUILD-FLOFI-AI-ORCHESTRATION-001 adds a fourth: `asks`, what the round asked FloFi to do itself (show the person's own money, manage their Guardians,
+ * automations or account, start a guided flow), in closed fields. FloFi reads, shows or writes where the person is; the model receives none of it.
+ *
  * Pure and deterministic: no I/O, no clock, no secrets.
  */
+import { agentTypedOf, type AgentTyped } from './agent-typed';
 import { COPILOT_LIMITS, hasUnsafeCharacters, type CopilotThreadMessage } from './copilot-intent';
 import type { CopilotContextCard } from './intelligence/operational-state';
 
@@ -27,20 +31,40 @@ export const COPILOT_AGENT_LIMITS = Object.freeze({
   /** How many times one turn may hand an engine result back to the model (to rephrase it, or to correct its own arguments). */ maxFeedbackRounds: 2,
   maxFeedbackLength: 1_200, maxFeedbackOptions: 6,
 });
-/** The steps of the execution journey a conversation may start. Each is the journey's own entry point; none of them signs or submits. */
-export const COPILOT_AGENT_LIFECYCLE = ['REVIEW', 'REFRESH', 'ROUTE', 'STATUS', 'UNDO'] as const;
+/**
+ * The steps of the execution journey a conversation may start. Each is the journey's own entry point; none of them signs or submits.
+ * COSTS and BLOCKER are read: FloFi shows the figures of the current simulation, or says what keeps the workflow from going on.
+ */
+export const COPILOT_AGENT_LIFECYCLE = ['REVIEW', 'REFRESH', 'ROUTE', 'STATUS', 'UNDO', 'COSTS', 'BLOCKER'] as const;
 export type CopilotAgentLifecycle = (typeof COPILOT_AGENT_LIFECYCLE)[number];
+/** How many things one round may ask FloFi to do itself. At most one of a turn changes the plan (an intent) or starts a journey step. */
+export const AGENT_MAX_ASKS = 4;
+/** What a round asked FloFi to do itself, in the order the model asked. Closed fields only: never a figure, an id or an address of the person's own. */
+export type SurfaceAsk =
+  | { readonly kind: 'PORTFOLIO'; readonly asked: import('./portfolio-intent').PortfolioScopeAsk }
+  | { readonly kind: 'EARNING'; readonly asked: import('./yield-chat').YieldScope }
+  | { readonly kind: 'GUARDIANS'; readonly asked: import('./guardian-spec').GuardianCall;
+      /** The other Guardian calls of the same turn: they are answered together, from one read (`agentTurnSteps`). The server sends one ask for each. */ readonly more?: readonly import('./guardian-spec').GuardianCall[] }
+  | { readonly kind: 'AUTOMATIONS'; readonly asked: import('./automation-rules').AutomationCall | import('./automation-rules').DismissCall }
+  | { readonly kind: 'ACCOUNT'; readonly asked: import('./account-actions').AccountAsk }
+  | { readonly kind: 'GUIDED'; readonly asked: import('./guided-flows').GuidedAsk }
+  /** The language of FloFi's own messages and cards in this conversation. */ | { readonly kind: 'LANGUAGE'; readonly asked: import('./conversation-language').ReplyLanguageAsk };
+
+/** What a call that did not run was about: the kind of ask, or PLAN for a change of the plan or a step of its journey. */
+export type NotRunKind = SurfaceAsk['kind'] | 'PLAN';
 
 /** What FloFi's engine answered to the capability the model called, handed back so the model can say it naturally or correct its arguments. */
 export type CopilotAgentFeedback = {
-  /** The intent the engine resolved, exactly as the server returned it. */ readonly intent: unknown;
+  /** What the engine resolved, exactly as the server returned it: a CopilotIntentV2, or `{ kind: 'AUTOMATIONS', call }` for a proposed automation FloFi refused. */ readonly intent: unknown;
   readonly outcome: 'CLARIFICATION' | 'UNSUPPORTED' | 'FAILED';
   /** FloFi's own words for the outcome (saved names masked, addresses redacted). */ readonly text: string;
   readonly options: readonly string[];
+  /** What the same call stated beside the intent (`AgentTyped`), so the model corrects the whole request and not half of it. */ readonly typed?: AgentTyped;
   /** True on the last allowed round: the model may only phrase the outcome, never call a workflow capability again. */ readonly final: boolean;
 };
 export type CopilotAgentRequest = { readonly version: typeof COPILOT_AGENT_VERSION; readonly messages: readonly CopilotThreadMessage[];
   readonly context?: CopilotContextCard; readonly contextKey?: string; readonly replyLanguage?: 'EN' | 'PT'; readonly engine?: CopilotAgentFeedback;
+  /** The person asked for `replyLanguage`, now or earlier (`SurfaceAsk`, `LANGUAGE`): the model keeps to it too. Without it, `replyLanguage` is only the one FloFi's own messages are in. */ readonly languageAsked?: true;
   /**
    * BUILD-FLOFI-AGENTIC-PERFORMANCE-001: FloFi's conversation, before this message, held a request it was still completing (its question, or earlier
    * words of the same request). Read only to offer the workflow capabilities from the first round; it grants nothing.
@@ -61,8 +85,6 @@ export type CopilotAgentResult =
     readonly portfolio?: import('./portfolio-intent').PortfolioScopeAsk;
     /** B04: the model asked FloFi to show what the person's own assets could earn (`show_portfolio_yield`), in closed fields. As for the portfolio: FloFi reads and answers, and the model receives nothing. */
     readonly earning?: import('./yield-chat').YieldScope;
-    /** BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): the model asked FloFi to answer about the person's Guardians (`show_guardians`), in closed fields. As for the portfolio, it receives nothing. */
-    readonly guardians?: import('./guardian-chat').GuardianAsked;
     /**
      * B03: the markets a yield tool returned in this turn, as FloFi writes them for the person (`text`, from the tool's own result) and as the conversation remembers them (`context`, ids alone).
      * The model wrote none of it, and only the ids are kept where a model may read them.
@@ -75,7 +97,16 @@ export type CopilotAgentResult =
      * P02: what this turn's market tools listed, researched or compared (FloFi's own tool outputs, never the model's words), for the conversation's
      * market memory. Checked again by the browser (`marketPatchOf`).
      */
-    readonly market?: import('./market-agent-context').MarketContextPatch }
+    readonly market?: import('./market-agent-context').MarketContextPatch;
+    /** BUILD-FLOFI-AI-ORCHESTRATION-001: what the round asked FloFi to do itself, in order (at most `AGENT_MAX_ASKS`). A surface goes through them with `agentTurnSteps` (`domain/copilot-conversation.ts`). */ readonly asks?: readonly SurfaceAsk[];
+    /** How many of `asks` were asked before the plan change or journey step of the same turn; absent when there is none. */ readonly intentAt?: number;
+    /** The agent's own fields beside `intent` (a share of the balance, a contact, a relative change): the interpreter's contract does not have them. */ readonly typed?: AgentTyped;
+    /** Calls of the turn that did not run (a second change of the plan, one FloFi refused and the model left as it was), at least one for a turn that ended before the model had finished: FloFi says that the rest was not done. */ readonly notRun?: number;
+    /**
+     * What those calls were about, one entry for each FloFi can name, in the order they were asked: never more than `notRun`, and fewer when the turn ended
+     * before the model said all of it. Absent when FloFi can name none.
+     */
+    readonly notRunKinds?: readonly NotRunKind[] }
   | { readonly ok: false; readonly code: string; readonly retryAfterSeconds?: number };
 /**
  * BUILD-FLOFI-AGENTIC-PERFORMANCE-001: what a streamed agent turn shows before its result. `text` is the current provider round's answer so far,
@@ -101,9 +132,9 @@ const prose = (value: unknown, max: number): string => {
  */
 export function agentMessagesOf(input: unknown): CopilotThreadMessage[] {
   const record = input as Record<string, unknown> | null;
-  const extra = record && typeof record === 'object' ? ['context', 'contextKey', 'replyLanguage', 'engine', 'awaiting', 'market'].filter(key => Object.hasOwn(record, key)) : [];
+  const extra = record && typeof record === 'object' ? ['context', 'contextKey', 'replyLanguage', 'languageAsked', 'engine', 'awaiting', 'market'].filter(key => Object.hasOwn(record, key)) : [];
   if (!plain(input, ['version', 'messages', ...extra]) || input.version !== COPILOT_AGENT_VERSION) return refuse();
-  if (Object.hasOwn(input, 'awaiting') && input.awaiting !== true) return refuse();
+  if (Object.hasOwn(input, 'awaiting') && input.awaiting !== true || Object.hasOwn(input, 'languageAsked') && (input.languageAsked !== true || !Object.hasOwn(input, 'replyLanguage'))) return refuse();
   const messages = input.messages;
   if (!Array.isArray(messages) || messages.length < 1 || messages.length > COPILOT_AGENT_LIMITS.maxTranscriptMessages) return refuse();
   const out = messages.map((message: unknown, index) => {
@@ -120,26 +151,32 @@ export function agentMessagesOf(input: unknown): CopilotThreadMessage[] {
 export function agentFeedbackOf(input: unknown): CopilotAgentFeedback | null {
   const value = (input as { engine?: unknown } | null)?.engine;
   if (value === undefined) return null;
-  if (!plain(value, ['intent', 'outcome', 'text', 'options', 'final']) || typeof value.final !== 'boolean'
+  const typed = value && typeof value === 'object' && Object.hasOwn(value, 'typed');
+  if (!plain(value, ['intent', 'outcome', 'text', 'options', 'final', ...typed ? ['typed'] : []]) || typeof value.final !== 'boolean'
     || (value.outcome !== 'CLARIFICATION' && value.outcome !== 'UNSUPPORTED' && value.outcome !== 'FAILED')) return refuse();
   if (!Array.isArray(value.options) || value.options.length > COPILOT_AGENT_LIMITS.maxFeedbackOptions) return refuse();
   let size: number;
   try { size = JSON.stringify(value.intent).length; } catch { return refuse(); }
   if (!value.intent || typeof value.intent !== 'object' || size > 8_192) return refuse();
+  const stated = agentTypedOf(value.typed);
   return { intent: value.intent, outcome: value.outcome, text: prose(value.text, COPILOT_AGENT_LIMITS.maxFeedbackLength),
-    options: value.options.map(option => prose(option, COPILOT_LIMITS.maxOptionLength)), final: value.final };
+    options: value.options.map(option => prose(option, COPILOT_LIMITS.maxOptionLength)), ...Object.keys(stated).length ? { typed: stated } : {}, final: value.final };
 }
 export const isAgentRequestError = (cause: unknown): boolean => cause instanceof AgentRequestError;
 
 const EVM_ADDRESS = /(?<![0-9a-fA-Fx])0x[0-9a-fA-F]{40}(?![0-9a-fA-F])/g, SOLANA_ADDRESS = /(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/g;
+/** Bitcoin Mainnet: Bech32 in either case, and Base58Check, which can be shorter than a Solana key. */
+const BITCOIN_ADDRESS = /(?<![A-Za-z0-9])(?:bc1[02-9ac-hj-np-z]{11,71}|BC1[02-9AC-HJ-NP-Z]{11,71}|[13][1-9A-HJ-NP-Za-km-z]{25,34})(?![A-Za-z0-9])/g;
+/** What proves that something was sent: an EVM transaction hash or a Solana signature. */
+const TRANSACTION_ID = /(?<![A-Za-z0-9])(?:0x[0-9a-fA-F]{64}|[1-9A-HJ-NP-Za-km-z]{86,88})(?![A-Za-z0-9])/g;
 /**
- * The addresses a tool result states as values of their own (a whole string, or a token identity `address@decimals`). Free text inside a result
+ * The addresses a tool result states as values of their own (a whole string, or a token identity `address@decimals`), and the ids of a pool or of a public trade. Free text inside a result
  * (a third-party token name or description) is never a source of addresses, so an address planted there cannot reach a reply.
  */
 export function addressValuesIn(json: string): string[] {
   const out: string[] = [];
   const walk = (value: unknown, depth: number): void => {
-    if (typeof value === 'string') { const found = /^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})(?:@[0-9]{1,2})?$/.exec(value); if (found) out.push(found[1]!); return; }
+    if (typeof value === 'string') { const found = /^(0x[0-9a-fA-F]{40}|0x[0-9a-fA-F]{64}|[1-9A-HJ-NP-Za-km-z]{32,44}|[1-9A-HJ-NP-Za-km-z]{86,88})(?:@[0-9]{1,2})?$/.exec(value); if (found) out.push(found[1]!); return; }
     if (!value || typeof value !== 'object' || depth > 12) return;
     for (const item of Array.isArray(value) ? value : Object.values(value)) walk(item, depth + 1);
   };
@@ -155,14 +192,17 @@ export function withoutLinks(text: string): string {
     .replace(/(?:\b[a-z][a-z0-9+.-]*:\/\/|\bwww\.)[^\s<>"')\]]+/gi, '[link]');
 }
 /**
- * A reply never shows an address the model made up. An address in the model's text stays only when it is one the conversation or FloFi's own facts
- * already contain (the user typed it, or a tool returned it); any other is replaced, so nobody copies an invented destination. EVM addresses compare
- * case-insensitively; Solana addresses are case-sensitive.
+ * A reply never shows an address the model made up, nor a transaction. An address in the model's text stays only when it is one the conversation or FloFi's own facts
+ * already contain (the user typed it, or a tool returned it); any other is replaced, so nobody copies an invented destination. EVM and Bech32 Bitcoin
+ * addresses compare case-insensitively; Solana and Base58 Bitcoin addresses are case-sensitive. The same holds for a transaction: FloFi writes the ones there are,
+ * on its own cards, and a model that names another is making up the proof of something nobody did.
  */
 export function withoutInventedAddresses(text: string, facts: readonly string[]): string {
   const known = facts.join('\n'), lower = known.toLowerCase();
   return text.replace(EVM_ADDRESS, match => lower.includes(match.toLowerCase()) ? match : '[address]')
-    .replace(SOLANA_ADDRESS, match => known.includes(match) ? match : '[address]');
+    .replace(SOLANA_ADDRESS, match => known.includes(match) ? match : '[address]')
+    .replace(BITCOIN_ADDRESS, match => known.includes(match) || /^bc1/i.test(match) && lower.includes(match.toLowerCase()) ? match : '[address]')
+    .replace(TRANSACTION_ID, match => (match.startsWith('0x') ? lower.includes(match.toLowerCase()) : known.includes(match)) ? match : '[transaction]');
 }
 /** The model's reply as FloFi shows it: no control characters, bounded, no invented address. Empty when nothing usable was written. */
 export function agentReplyText(raw: unknown, facts: readonly string[], max: number = COPILOT_AGENT_LIMITS.maxReplyLength): { readonly text: string; readonly cut: boolean } {
@@ -174,4 +214,25 @@ export function agentReplyText(raw: unknown, facts: readonly string[], max: numb
   const cut = clean.length > max;
   const bounded = cut ? `${clean.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '').trimEnd()}…` : clean;
   return { text: withoutInventedAddresses(withoutLinks(bounded), facts), cut };
+}
+/** The blocks of a reply, a blank line apart. A fenced one is whole, blank lines and all. */
+function blocksOf(text: string): string[] {
+  const out: string[][] = [[]];
+  let fenced = false;
+  for (const line of text.split('\n')) {
+    if (/^[ \t]*```/.test(line)) fenced = !fenced;
+    if (fenced || line.trim()) out.at(-1)!.push(line); else if (out.at(-1)!.length) out.push([]);
+  }
+  return out.filter(lines => lines.length).map(lines => lines.join('\n'));
+}
+/**
+ * What the model said in one round and then in a later one, as one reply: a blank line between them, and nothing it repeats shown twice (the whole of either inside the other, or a block that is
+ * there already). Compared word for word, whatever the spaces: two ways to say the same are two texts.
+ */
+export function joinedWords(earlier: string, later: string): string {
+  const flat = (text: string) => ` ${text.replace(/\s+/g, ' ').trim()} `, first = flat(earlier), second = flat(later);
+  if (!earlier || second.includes(first)) return later || earlier;
+  if (!later || first.includes(second)) return earlier;
+  const said = new Set(blocksOf(earlier).map(flat));
+  return [earlier, ...blocksOf(later).filter(block => !said.has(flat(block)))].join('\n\n');
 }

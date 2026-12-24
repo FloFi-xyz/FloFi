@@ -9,6 +9,9 @@
  *
  * None of these actions signs, submits, claims or applies anything. "Review in FloFi" returns an approval link of the shared approval
  * model; the owner then follows /approve (wallet proof, fresh simulation, Strategy Manifest Review, own signature).
+ *
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: the ones the chat calls may name the account its page was loaded for (`scope`, `page-account.ts`): with another one signed in, nothing is read or changed. Without it each is
+ * as it always was.
  */
 import type { Side, TradedAsset } from '../automations/assets';
 import type { LinkCodeView, OccurrenceView, OpenedView, OverviewView, ReplacedView, RuleHistoryView, RuleView, SchedulePatchView } from '../automations/views';
@@ -20,6 +23,7 @@ import { prepareWorkflowCatalogs } from '../automations/binding';
 import { TEST_NETWORK_NOT_AVAILABLE, workflowTestNetworks } from '../domain/network-scope';
 import { networkScope } from '../server/network-scope';
 import { currentWalletPrincipals } from '../server/session-principal';
+import { forPageAccount } from './page-account';
 
 type Result<T> = { ok: true; value: T } | { ok: false; code: string };
 
@@ -42,21 +46,21 @@ export async function canvasAutomationSteps(workflow: unknown): Promise<Result<A
     return { ok: true, value: steps };
   } catch { return { ok: false, code: 'AUTOMATION_WORKFLOW_INVALID' }; }
 }
-export async function automationOverview(owner: WorkflowOwner): Promise<Result<OverviewView>> {
-  return automationOperation('overview', [], owner);
+export async function automationOverview(owner: WorkflowOwner, scope?: string): Promise<Result<OverviewView>> {
+  return forPageAccount(scope, () => automationOperation<OverviewView>('overview', [], owner));
 }
-export async function createAutomation(owner: WorkflowOwner, input: unknown, proposalId?: string): Promise<Result<RuleView>> {
-  return automationOperation('create', proposalId === undefined ? [input] : [input, proposalId], owner);
+export async function createAutomation(owner: WorkflowOwner, input: unknown, proposalId?: string, scope?: string): Promise<Result<RuleView>> {
+  return forPageAccount(scope, () => automationOperation<RuleView>('create', proposalId === undefined ? [input] : [input, proposalId], owner));
 }
 export async function editAutomationSchedule(owner: WorkflowOwner, ruleId: string, version: number, schedule: SchedulePatchView): Promise<Result<RuleView>> {
   return automationOperation('editSchedule', [ruleId, version, { schedule }], owner);
 }
-export async function editAutomation(owner: WorkflowOwner, ruleId: string, version: number, input: unknown, telegram: boolean): Promise<Result<RuleView>> {
-  return automationOperation('edit', [ruleId, version, input, telegram], owner);
+export async function editAutomation(owner: WorkflowOwner, ruleId: string, version: number, input: unknown, telegram: boolean, scope?: string): Promise<Result<RuleView>> {
+  return forPageAccount(scope, () => automationOperation<RuleView>('edit', [ruleId, version, input, telegram], owner));
 }
-export async function changeAutomationState(owner: WorkflowOwner, ruleId: string, version: number, action: 'PAUSE' | 'RESUME' | 'ARCHIVE'): Promise<Result<RuleView>> {
+export async function changeAutomationState(owner: WorkflowOwner, ruleId: string, version: number, action: 'PAUSE' | 'RESUME' | 'ARCHIVE', scope?: string): Promise<Result<RuleView>> {
   if (!['PAUSE', 'RESUME', 'ARCHIVE'].includes(action) || typeof ruleId !== 'string' || !Number.isSafeInteger(version)) return { ok: false, code: 'AUTOMATION_INPUT_INVALID' };
-  return automationOperation('setState', [ruleId, version, action], owner);
+  return forPageAccount(scope, () => automationOperation<RuleView>('setState', [ruleId, version, action], owner));
 }
 export async function rebindAutomation(owner: WorkflowOwner, ruleId: string, version: number): Promise<Result<RuleView>> {
   if (typeof ruleId !== 'string' || !Number.isSafeInteger(version)) return { ok: false, code: 'AUTOMATION_INPUT_INVALID' };
@@ -67,23 +71,23 @@ export async function rebindAutomation(owner: WorkflowOwner, ruleId: string, ver
  * this schedule and the same action, limits, expiry and CONFIRM_EACH_TIME mode, and the old rule archived — one transaction, compare-and-set on
  * `version`. The time zone stays the rule's. Authorizes nothing: every proposal still needs the owner's review and wallet signature.
  */
-export async function replaceAutomationSchedule(owner: WorkflowOwner, ruleId: string, version: number, schedule: SchedulePatchView): Promise<Result<ReplacedView>> {
+export async function replaceAutomationSchedule(owner: WorkflowOwner, ruleId: string, version: number, schedule: SchedulePatchView, scope?: string): Promise<Result<ReplacedView>> {
   if (typeof ruleId !== 'string' || !Number.isSafeInteger(version) || !schedule || typeof schedule !== 'object' || (schedule.frequency !== 'DAILY' && schedule.frequency !== 'WEEKLY')
     || !(schedule.weekday === null || Number.isInteger(schedule.weekday)) || typeof schedule.time !== 'string') return { ok: false, code: 'AUTOMATION_INPUT_INVALID' };
-  return automationOperation('replace', [ruleId, version, { schedule: { frequency: schedule.frequency, weekday: schedule.weekday, time: schedule.time } }], owner);
+  return forPageAccount(scope, () => automationOperation<ReplacedView>('replace', [ruleId, version, { schedule: { frequency: schedule.frequency, weekday: schedule.weekday, time: schedule.time } }], owner));
 }
-export async function automationHistory(owner: WorkflowOwner, ruleId: string): Promise<Result<RuleHistoryView>> {
+export async function automationHistory(owner: WorkflowOwner, ruleId: string, scope?: string): Promise<Result<RuleHistoryView>> {
   if (typeof ruleId !== 'string') return { ok: false, code: 'AUTOMATION_INPUT_INVALID' };
-  return automationOperation('history', [ruleId], owner);
+  return forPageAccount(scope, () => automationOperation<RuleHistoryView>('history', [ruleId], owner));
 }
 /** A fresh approval link (shared approval model) for an open occurrence; the browser then opens /approve. Authorizes nothing. */
-export async function openAutomationOccurrence(owner: WorkflowOwner, occurrenceId: string): Promise<Result<OpenedView>> {
+export async function openAutomationOccurrence(owner: WorkflowOwner, occurrenceId: string, scope?: string): Promise<Result<OpenedView>> {
   if (typeof occurrenceId !== 'string') return { ok: false, code: 'AUTOMATION_INPUT_INVALID' };
-  return automationOperation('open', [occurrenceId], owner);
+  return forPageAccount(scope, () => automationOperation<OpenedView>('open', [occurrenceId], owner));
 }
-export async function dismissAutomationOccurrence(owner: WorkflowOwner, occurrenceId: string): Promise<Result<OccurrenceView>> {
+export async function dismissAutomationOccurrence(owner: WorkflowOwner, occurrenceId: string, scope?: string): Promise<Result<OccurrenceView>> {
   if (typeof occurrenceId !== 'string') return { ok: false, code: 'AUTOMATION_INPUT_INVALID' };
-  return automationOperation('dismiss', [occurrenceId], owner);
+  return forPageAccount(scope, () => automationOperation<OccurrenceView>('dismiss', [occurrenceId], owner));
 }
 /** Buy / Sell on a watch report: FloFi's ordinary authoring command for the owner's own Build draft (Apply → Simulate → Review → sign). */
 export async function prepareWatchProposal(owner: WorkflowOwner, occurrenceId: string, request: { wallet?: string; quote?: string; recipient?: string; asset: TradedAsset; side: Side; network: string; amount: string; slippageBps: number }):
@@ -94,12 +98,12 @@ export async function prepareWatchProposal(owner: WorkflowOwner, occurrenceId: s
     slippageBps: request.slippageBps, ...request.wallet ? { wallet: request.wallet } : {}, ...request.quote ? { quote: request.quote } : {},
     ...request.recipient ? { recipient: request.recipient } : {} }], owner);
 }
-export async function createTelegramLinkCode(owner: WorkflowOwner): Promise<Result<LinkCodeView>> {
-  return automationOperation('telegramLinkCode', [], owner);
+export async function createTelegramLinkCode(owner: WorkflowOwner, scope?: string): Promise<Result<LinkCodeView>> {
+  return forPageAccount(scope, () => automationOperation<LinkCodeView>('telegramLinkCode', [], owner));
 }
-export async function setTelegramPortfolio(owner: WorkflowOwner, revision: string, enabled: boolean): Promise<Result<{ readonly enabled: boolean }>> {
-  return automationOperation('telegramPortfolio', [revision, enabled], owner);
+export async function setTelegramPortfolio(owner: WorkflowOwner, revision: string, enabled: boolean, scope?: string): Promise<Result<{ readonly enabled: boolean }>> {
+  return forPageAccount(scope, () => automationOperation<{ readonly enabled: boolean }>('telegramPortfolio', [revision, enabled], owner));
 }
-export async function unlinkTelegram(owner: WorkflowOwner): Promise<Result<{ readonly unlinked: boolean; readonly linked: boolean }>> {
-  return automationOperation('telegramUnlink', [], owner);
+export async function unlinkTelegram(owner: WorkflowOwner, scope?: string): Promise<Result<{ readonly unlinked: boolean; readonly linked: boolean }>> {
+  return forPageAccount(scope, () => automationOperation<{ readonly unlinked: boolean; readonly linked: boolean }>('telegramUnlink', [], owner));
 }

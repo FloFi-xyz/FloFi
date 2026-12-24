@@ -113,6 +113,7 @@ export function AmountShortcuts({ request, evm, solana, workflow, disabled, stil
   const relativeFigure = relativeAnswer?.amount ? shortcutFigure(relativeAnswer.units, source.decimals, symbol, lang, false) : null;
   const relativeLabel = relative && relativeFigure ? relative.kind === 'ALL' ? tr('Use all your {0} on {1}: {2}', symbol, networkName, relativeFigure)
     : relative.kind === 'FRACTION' ? tr('Use {0}/{1} of your {2} on {3}: {4}', relative.numerator, relative.denominator, symbol, networkName, relativeFigure)
+    : relative.keep !== undefined ? tr('Use all your {0} on {1} except {2}: {3}', symbol, networkName, shortcutFigure(BigInt(relative.keep), source.decimals, symbol, lang, false), relativeFigure)
     : tr('Use {0}% of your {1} on {2}: {3}', lang === 'PT' ? relative.percent.replace('.', ',') : relative.percent, symbol, networkName, relativeFigure) : null;
   const balanceFigure = read.status === 'ready' ? shortcutFigure(read.units, source.decimals, symbol, lang) : '';
   const shortfall = relativeAnswer?.shortfall === 'ZERO' ? tr('Your {0} balance on {1} is {2}, so there is nothing to use for this request. Add funds or type an amount.', symbol, networkName, balanceFigure)

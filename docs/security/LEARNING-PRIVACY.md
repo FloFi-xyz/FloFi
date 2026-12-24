@@ -84,6 +84,9 @@ isolated in every query (proven by the PostgreSQL suites).
   learned meanings, which take precedence over the glossary; a mainnet meaning never applies next to test-network wording; nothing learned supplies a
   value. Every use is a visible note on the proposal, which still needs Apply, a fresh simulation, the Strategy Manifest review and the wallet
   signature. No execution authority, approval, network support, wallet authentication, workflow creation, automation or the 0.1% fee changed.
+* The conversational agent (BUILD-FLOFI-AI-ORCHESTRATION-001) reads the person's words itself, so its request carries only what they stated (this conversation's
+  aliases and their saved meanings) and the operator's reviewed glossary. No inferred meaning (adapted or learned) is sent to it, used on its typed values or
+  created from its turns.
 * The interpreter receives at most 8 matched entries as quoted data, labelled by source; instructions, schema, `store: false` unchanged. Model
   weights are never trained; prompts are never changed by user data; the global glossary changes only by operator approval and a passing evaluation.
 * Learning failures never block a turn: every learning path is fail-soft (no context, observations dropped).

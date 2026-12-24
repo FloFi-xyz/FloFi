@@ -32,6 +32,7 @@ export type DispatchContext = {
   readonly core: ChannelCoreConfig; readonly store: ChannelStore; readonly platform: ChannelPlatform; readonly log: ChannelLogger; readonly now: () => Date;
   /** The enabled providers, by channel: their outbound adapters and their turn services (work for a disabled provider waits). */
   readonly adapters: ReadonlyMap<ChannelId, ChannelAdapter>; readonly services: ReadonlyMap<ChannelId, Pick<ChannelService, 'drain'> & Partial<Pick<ChannelService, 'portfolioTag' | 'grants'>>>;
+  /** When this sweep's process has to be done (`DeliveryContext.until`). */ readonly until?: number;
   /** Test seams for delivery. */
   readonly sleep?: (ms: number) => Promise<void>; readonly random?: () => number;
 };
@@ -50,8 +51,11 @@ export async function dispatchChannels(ctx: DispatchContext, limits: DispatchLim
     if (!open_()) { summary.truncated = true; break; }
     const service = ctx.services.get(ref.channel);
     if (!service) continue;
-    summary.stranded++;
-    summary.turns += (await service.drain(ref.conversationId).catch(() => ({ processed: 0 }))).processed;
+    // A turn that would not fit in what is left of this process is the next sweep's, a minute from now: one cut in the middle would answer nobody and hold the conversation until its lease ends.
+    const { processed, waiting = false } = await service.drain(ref.conversationId).catch((): Awaited<ReturnType<ChannelService['drain']>> => ({ processed: 0 }));
+    if (processed || !waiting) summary.stranded++;
+    summary.turns += processed;
+    if (waiting) { summary.truncated = true; break; }
   }
 
   const now = ctx.now(), due = await ctx.store.dueConversations(now, new Date(now.getTime() - STALE_SENDING_MS), limits.conversations);
@@ -66,7 +70,7 @@ export async function dispatchChannels(ctx: DispatchContext, limits: DispatchLim
     try {
       const { portfolioTag, grants } = ctx.services.get(ref.channel) ?? {};
       report = await deliverConversation({ ...portfolioTag ? { portfolioTag } : {}, ...grants ? { grants } : {}, tenantId: ctx.core.tenantId, origin: ctx.core.origin, keys: ctx.core.keys, store: ctx.store, adapter,
-        handoffs: ctx.platform.handoffs, log: ctx.log, now: ctx.now, ...ctx.sleep ? { sleep: ctx.sleep } : {}, ...ctx.random ? { random: ctx.random } : {} },
+        handoffs: ctx.platform.handoffs, log: ctx.log, now: ctx.now, ...ctx.until === undefined ? {} : { until: ctx.until }, ...ctx.sleep ? { sleep: ctx.sleep } : {}, ...ctx.random ? { random: ctx.random } : {} },
       ref.conversationId, { kinds: ['REPLY', 'APPROVAL', 'NOTIFICATION'], language: parseStateLanguage(state, ctx.core.language) });
     } catch { ctx.log.warn('channel.dispatch.delivery_failed', { channel: ref.channel, conversation: ref.conversationId }); continue; }
     summary.conversations++;

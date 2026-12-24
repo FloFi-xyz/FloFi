@@ -90,6 +90,10 @@
 li[data-truth="TRUE"] .truth { color: var(--v2-green); }
 li[data-truth="UNKNOWN"] .truth { color: var(--v2-amber); }
 .whole { margin: 0; font-weight: 500; }
+/* A line whose words come later: they are drawn over the room that was kept for them (`Room`, appv2/waiting.tsx). */
+.held { display: grid; font: 400 13px/1.5 var(--v2-font-sans); }
+.held > * { grid-area: 1 / 1; min-width: 0; }
+.read.held { font: inherit; }
 
 @media (max-width: 800px) {
   .editor :is(.field, .modifier) :is(input, select) { min-height: var(--v2-target); font-size: 16px; }

@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ComponentProps, ReactElement, SubmitEvent } from 'react';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
-import { createRouterNode } from '../domain/router-authoring';
+import { copilotCopy } from '../domain/copilot-messages';
+import { createRouterNode, ROUTER_NETWORK_OPTIONS } from '../domain/router-authoring';
 import { HookHarness } from '../test-utils/hook-harness';
 
 const fixture = vi.hoisted(() => ({
@@ -105,5 +106,12 @@ describe('existing Router form keeps the authored route', () => {
       expect(fixture.propose).not.toHaveBeenCalled();
       expect(fixture.dismiss).not.toHaveBeenCalled();
     } finally { fixture.noop = false; }
+  });
+});
+
+describe('what a route moves', () => {
+  it('is said in the language of the page, for every route of the registry', () => {
+    for (const route of Object.values(ROUTER_NETWORK_OPTIONS).filter(({ environment }) => environment === 'mainnet')) { const note = copilotCopy('PT').routeFundsNote(route);
+      expect(note).toBe(`Fundos reais: ${route.sourceLabel} e ${route.destinationLabel}. ${route.pair.source.symbol} na ${route.sourceLabel} chega como ${route.pair.destination.symbol} na ${route.destinationLabel}.`); expect(copilotCopy('EN').routeFundsNote(route)).toBe(route.funds); }
   });
 });

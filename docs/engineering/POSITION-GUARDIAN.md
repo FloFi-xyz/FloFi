@@ -18,7 +18,8 @@ It is an automation rule, not a second engine. It never signs, submits, approves
 | Alert text and the consent of a chat | `automations/copy.ts`, `automations/notify.ts`, `automations/subscriptions.ts` |
 | Prepared workflows | `server/guardian-prepare*.ts`, `domain/guardian-workflow.ts`, `domain/liquidity-rebalance.ts`, `domain/lending-restore.ts` |
 | Every wallet of a session, and changes across them | `server/guardian-operation.ts`, `app/api/guardians/route.ts`, `app/guardian-action.ts` |
-| What a person means | `domain/guardian-intent.ts`, `domain/guardian-authoring.ts`, `domain/guardian-question.ts` |
+| What a model or a connected app asks for, in closed fields | `domain/guardian-spec.ts`, `server/copilot-guardian-tool.ts` (`manage_guardians`), `mcp/guardians.ts` |
+| What a person means, where no model reads it | `domain/guardian-intent.ts`, `domain/guardian-authoring.ts`, `domain/guardian-question.ts` |
 
 **Where it is stored.** A `PRICE_TRIGGER` rule without `condition` or `expression`, with `definition.guardian`. No new table and no migration.
 A process that does not know the block finds no condition and answers `CONDITION_UNSUPPORTED`, so a deploy or a rollback evaluates nothing wrong.
@@ -154,6 +155,17 @@ its simulation, live and when it is opened again (`privateAmounts`, `domain/inte
 the person adds with "the same amount", beside an amount they changed, in the lines FloFi writes in the history and saves with an answer, and in a pressed
 step button, which is kept as a neutral choice (`optionChosen`). An amount the person writes may be said on that page; after a reload none of that
 workflow's is. A request that takes one of these amounts into a workflow of its own makes that one private too. Workflows people write are as before.
+
+**In a conversation.** With the agent on, the model reads "warn me if my Aave position gets close to liquidation" and calls `manage_guardians` with an
+operation: LIST, ATTENTION, STATUS, HISTORY, CREATE, EDIT, PAUSE, RESUME, DELETE, PREPARE or DISMISS. It says which Guardians are meant ("the second one", "my loans",
+"all but the pools") and every number, time and place the person gave. A call that is not whole goes back to it with a code and a field: what is left out
+in silence is an alert its owner believes they have. It never learns whether a Guardian exists, its name, its threshold or what a check found.
+
+FloFi finds the Guardian where the person is and answers. On the web a change is a card with its button, on Telegram a link. An EDIT changes what it
+names and keeps the rest. A number that is not in the person's messages is used and marked as a starting point to check, never dropped or replaced. For PREPARE
+such a number waits for the person, because a workflow is prepared at once: the position is read again and an ordinary workflow opens, with its own
+Simulate, Review and signature. MCP builds its drafts and changes with the same builder. Without an agent the readers of section 1 answer as before. WhatsApp has
+no Guardians.
 
 MCP and Telegram can read, and can draft or propose a change as a link its owner confirms in FloFi. Neither changes a Guardian. An edit lists every
 setting it changes as "was → new", in the answer and above the button of the form, as its link carries it: a price difference above 1% is brought down to

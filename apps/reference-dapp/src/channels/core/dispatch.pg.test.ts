@@ -95,6 +95,15 @@ describe('BUILD-CHANNELS-001 scheduled dispatch (PostgreSQL, both providers, MOC
     expect(d.calls).not.toContain('EXECUTION_PATH');
   });
 
+  it('a turn that would not fit in what is left of the sweep waits for the next one, with its lease free and no attempt counted (BUILD-FLOFI-AI-ORCHESTRATION-001)', async () => {
+    let slow = () => undefined as void; const d = await deployment(call => { if (call.method === 'sendMessage') slow(); return null; });
+    await d.telegram('/start', () => undefined); d.advance(0.001); await d.telegram('help', () => undefined); d.advance(30);
+    // Each send takes 20 of the 55 seconds a sweep has.
+    slow = () => d.advance(20); expect(await d.sweep()).toMatchObject({ stranded: 1, turns: 1, truncated: true }); expect(d.api.texts()).toEqual([expect.stringMatching(/^Hi! I set up/)]);
+    expect((await t.db.query(`SELECT e.status, e.attempts, c.lease_token FROM channel_events e JOIN channel_conversations c USING (tenant_id, conversation_id) WHERE e.tenant_id = $1 ORDER BY e.received_at`, [d.tenantId])).rows.map(row => [row.status, Number(row.attempts), row.lease_token])).toEqual([['DONE', 1, null], ['PENDING', 0, null]]);
+    expect(await d.sweep()).toMatchObject({ stranded: 1, turns: 1, truncated: false }); expect(d.api.texts().at(-1)).toMatch(/^What I can do/); expect(d.api.sent()).toHaveLength(2);
+  });
+
   it('retries a transiently failed send on schedule, after its backoff, until delivered, without another inbound message', async () => {
     let failing = true;
     const d = await deployment(call => call.method === 'sendMessage' && failing ? botError(500, 'Internal Server Error') : null);

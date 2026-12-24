@@ -4216,6 +4216,230 @@
     "app.platform.operation-meter": {
       "path": "apps/reference-dapp/src/platform/operation-meter.test.ts",
       "stage": "unit"
+    },
+    "app.app.account-action": {
+      "path": "apps/reference-dapp/src/app/account-action.test.ts",
+      "stage": "unit"
+    },
+    "app.channels.core.conversation-asks": {
+      "path": "apps/reference-dapp/src/channels/core/conversation-asks.test.ts",
+      "stage": "unit"
+    },
+    "app.channels.core.conversation-provider": {
+      "path": "apps/reference-dapp/src/channels/core/conversation-provider.test.ts",
+      "stage": "unit"
+    },
+    "app.channels.core.guided-flows": {
+      "path": "apps/reference-dapp/src/channels/core/guided-flows.test.ts",
+      "stage": "unit"
+    },
+    "app.channels.telegram.agent-turns.pg": {
+      "path": "apps/reference-dapp/src/channels/telegram/agent-turns.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.components.amount-shortcuts": {
+      "path": "apps/reference-dapp/src/components/amount-shortcuts.test.tsx",
+      "stage": "unit"
+    },
+    "app.components.copilot-account-card": {
+      "path": "apps/reference-dapp/src/components/copilot-account-card.test.tsx",
+      "stage": "unit"
+    },
+    "app.components.copilot-automation-calls": {
+      "path": "apps/reference-dapp/src/components/copilot-automation-calls.test.tsx",
+      "stage": "unit"
+    },
+    "app.components.copilot-panel-agent": {
+      "path": "apps/reference-dapp/src/components/copilot-panel-agent.test.tsx",
+      "stage": "unit"
+    },
+    "app.domain.account-actions": {
+      "path": "apps/reference-dapp/src/domain/account-actions.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.agent-asks": {
+      "path": "apps/reference-dapp/src/domain/agent-asks.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.agent-engine": {
+      "path": "apps/reference-dapp/src/domain/agent-engine.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.agent-turn-order": {
+      "path": "apps/reference-dapp/src/domain/agent-turn-order.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.agent-typed": {
+      "path": "apps/reference-dapp/src/domain/agent-typed.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.automation-changes": {
+      "path": "apps/reference-dapp/src/domain/automation-changes.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.automation-rules": {
+      "path": "apps/reference-dapp/src/domain/automation-rules.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.guardian-called": {
+      "path": "apps/reference-dapp/src/domain/guardian-called.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.guardian-channel-called": {
+      "path": "apps/reference-dapp/src/domain/guardian-channel-called.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.guardian-spec": {
+      "path": "apps/reference-dapp/src/domain/guardian-spec.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.guided-flows": {
+      "path": "apps/reference-dapp/src/domain/guided-flows.test.ts",
+      "stage": "unit"
+    },
+    "app.platform.copilot-tools-arguments": {
+      "path": "apps/reference-dapp/src/platform/copilot-tools-arguments.test.ts",
+      "stage": "unit"
+    },
+    "app.platform.tool-catalogue": {
+      "path": "apps/reference-dapp/src/platform/tool-catalogue.test.ts",
+      "stage": "unit"
+    },
+    "app.server.copilot-account-tools": {
+      "path": "apps/reference-dapp/src/server/copilot-account-tools.test.ts",
+      "stage": "unit"
+    },
+    "app.server.copilot-agent-asks": {
+      "path": "apps/reference-dapp/src/server/copilot-agent-asks.test.ts",
+      "stage": "unit"
+    },
+    "app.server.copilot-agent-tools": {
+      "path": "apps/reference-dapp/src/server/copilot-agent-tools.test.ts",
+      "stage": "unit"
+    },
+    "app.server.copilot-agent-typed": {
+      "path": "apps/reference-dapp/src/server/copilot-agent-typed.test.ts",
+      "stage": "unit"
+    },
+    "app.server.copilot-automation-tools": {
+      "path": "apps/reference-dapp/src/server/copilot-automation-tools.test.ts",
+      "stage": "unit"
+    },
+    "app.server.copilot-guided-tools": {
+      "path": "apps/reference-dapp/src/server/copilot-guided-tools.test.ts",
+      "stage": "unit"
+    },
+    "app.state.copilot-account-actions": {
+      "path": "apps/reference-dapp/src/state/copilot-account-actions.test.ts",
+      "stage": "unit"
+    },
+    "app.state.copilot-account-session": {
+      "path": "apps/reference-dapp/src/state/copilot-account-session.test.ts",
+      "stage": "unit"
+    },
+    "app.state.copilot-account": {
+      "path": "apps/reference-dapp/src/state/copilot-account.test.ts",
+      "stage": "unit"
+    },
+    "app.state.derived-amounts": {
+      "path": "apps/reference-dapp/src/state/derived-amounts.test.ts",
+      "stage": "unit"
+    },
+    "app.state.flofi-conversation-agent": {
+      "path": "apps/reference-dapp/src/state/flofi-conversation-agent.test.ts",
+      "stage": "unit"
+    },
+    "app.state.wallet-activation": {
+      "path": "apps/reference-dapp/src/state/wallet-activation.test.ts",
+      "stage": "unit"
+    },
+    "app.channels.boundaries": {
+      "path": "apps/reference-dapp/src/channels/boundaries.test.ts",
+      "stage": "unit"
+    },
+    "app.e2e.chat-agent": {
+      "path": "apps/reference-dapp/e2e/chat-agent.spec.ts",
+      "stage": "browser"
+    },
+    "app.learning.glossary": {
+      "path": "apps/reference-dapp/src/learning/glossary.test.ts",
+      "stage": "unit"
+    },
+    "app.channels.core.turn-time": {
+      "path": "apps/reference-dapp/src/channels/core/turn-time.test.ts",
+      "stage": "unit"
+    },
+    "app.components.spoken-language": {
+      "path": "apps/reference-dapp/src/components/spoken-language.test.tsx",
+      "stage": "unit"
+    },
+    "app.domain.automation-channel": {
+      "path": "apps/reference-dapp/src/domain/automation-channel.test.ts",
+      "stage": "unit"
+    },
+    "app.state.chat-language": {
+      "path": "apps/reference-dapp/src/state/chat-language.test.ts",
+      "stage": "unit"
+    },
+    "app.evaluation.semantic-corpus": {
+      "path": "apps/reference-dapp/src/evaluation/semantic-corpus.test.ts",
+      "stage": "unit"
+    },
+    "app.evaluation.semantic-local": {
+      "path": "apps/reference-dapp/src/evaluation/semantic-local.test.ts",
+      "stage": "unit"
+    },
+    "app.evaluation.semantic-refusals": {
+      "path": "apps/reference-dapp/src/evaluation/semantic-refusals.test.ts",
+      "stage": "unit"
+    },
+    "app.evaluation.semantic-telegram": {
+      "path": "apps/reference-dapp/src/evaluation/semantic-telegram.test.ts",
+      "stage": "unit"
+    },
+    "app.evaluation.semantic-web": {
+      "path": "apps/reference-dapp/src/evaluation/semantic-web.test.ts",
+      "stage": "unit"
+    },
+    "app.server.copilot-agent-eval.harness": {
+      "path": "apps/reference-dapp/src/server/copilot-agent-eval.harness.test.ts",
+      "stage": "unit"
+    },
+    "app.channels.core.dispatch.pg": {
+      "path": "apps/reference-dapp/src/channels/core/dispatch.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.channels.telegram.chat-design": {
+      "path": "apps/reference-dapp/src/channels/telegram/chat-design.test.ts",
+      "stage": "unit"
+    },
+    "app.state.saved-workflows": {
+      "path": "apps/reference-dapp/src/state/saved-workflows.test.ts",
+      "stage": "unit"
+    },
+    "app.app.page-account": {
+      "path": "apps/reference-dapp/src/app/page-account.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.written-number": {
+      "path": "apps/reference-dapp/src/domain/written-number.test.ts",
+      "stage": "unit"
+    },
+    "app.evaluation.questions": {
+      "path": "apps/reference-dapp/src/evaluation/questions.test.ts",
+      "stage": "unit"
+    },
+    "app.platform.tool-outputs-evaluation": {
+      "path": "apps/reference-dapp/src/platform/tool-outputs-evaluation.test.ts",
+      "stage": "unit"
+    },
+    "app.platform.tool-outputs": {
+      "path": "apps/reference-dapp/src/platform/tool-outputs.test.ts",
+      "stage": "unit"
+    },
+    "app.state.flofi-conversation-contacts": {
+      "path": "apps/reference-dapp/src/state/flofi-conversation-contacts.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -4607,7 +4831,56 @@
     "app.domain.guardian-conversation",
     "app.domain.guardian-link",
     "app.mcp.guardians",
-    "app.server.copilot-guardian-tool"
+    "app.server.copilot-guardian-tool",
+    "app.app.account-action",
+    "app.channels.core.conversation-asks",
+    "app.channels.core.conversation-provider",
+    "app.channels.core.guided-flows",
+    "app.components.copilot-account-card",
+    "app.components.copilot-automation-calls",
+    "app.components.copilot-panel-agent",
+    "app.domain.account-actions",
+    "app.domain.agent-asks",
+    "app.domain.agent-engine",
+    "app.domain.agent-turn-order",
+    "app.domain.agent-typed",
+    "app.domain.automation-changes",
+    "app.domain.automation-rules",
+    "app.domain.guardian-called",
+    "app.domain.guardian-channel-called",
+    "app.domain.guardian-spec",
+    "app.domain.guided-flows",
+    "app.platform.tool-catalogue",
+    "app.server.copilot-account-tools",
+    "app.server.copilot-agent-asks",
+    "app.server.copilot-agent-tools",
+    "app.server.copilot-agent-typed",
+    "app.server.copilot-automation-tools",
+    "app.server.copilot-guided-tools",
+    "app.state.copilot-account-actions",
+    "app.state.copilot-account-session",
+    "app.state.copilot-account",
+    "app.state.derived-amounts",
+    "app.state.flofi-conversation-agent",
+    "app.state.wallet-activation",
+    "app.channels.boundaries",
+    "app.learning.glossary",
+    "app.channels.core.turn-time",
+    "app.state.chat-language",
+    "app.domain.automation-channel",
+    "app.components.spoken-language",
+    "app.evaluation.semantic-corpus",
+    "app.evaluation.semantic-local",
+    "app.evaluation.semantic-refusals",
+    "app.evaluation.semantic-telegram",
+    "app.evaluation.semantic-web",
+    "app.server.copilot-agent-eval.harness",
+    "app.evaluation.questions",
+    "app.domain.written-number",
+    "app.app.page-account",
+    "app.platform.tool-outputs",
+    "app.platform.tool-outputs-evaluation",
+    "app.state.flofi-conversation-contacts"
   ],
   "modules": [
     {
@@ -4847,7 +5120,9 @@
         "apps/reference-dapp/src/components/dashboard/bitcoin-bridge-chat-card.tsx",
         "apps/reference-dapp/src/wallet/flofi-lending-transaction.ts",
         "apps/reference-dapp/src/server/managed-evm-transaction.ts",
-        "apps/reference-dapp/src/app/api/app/reads/route.ts"
+        "apps/reference-dapp/src/app/api/app/reads/route.ts",
+        "apps/reference-dapp/src/accounts/account-scope.ts",
+        "apps/reference-dapp/src/app/page-account.ts"
       ],
       "suites": [
         "app.accounts.account-csp",
@@ -4944,7 +5219,10 @@
         "app.server.managed-signing-first-use",
         "app.server.swap-one-review",
         "app.app.api.app.reads.route",
-        "app.app.page-reads"
+        "app.app.page-reads",
+        "app.app.account-action",
+        "app.state.copilot-account-session",
+        "app.app.page-account"
       ],
       "gaps": [
         "Live Privy is unverified: the suites verify real ES256 access tokens with the official @privy-io/node SDK against a local key, and the browser suite uses the MOCKED loopback Privy stand-in (e2e/privy-emulator.ts). They certify FloFi's verification, linking, isolation and signing-gate rules, not Privy itself; docs/deploy/LIVE-VERIFICATION-PRIVY.md is the owner's live check.",
@@ -5495,7 +5773,8 @@
         "app.app.api.automations.overview.route",
         "app.app.automation-reads",
         "app.app.api.automations.markets.route",
-        "app.app.api.automations.preview.route"
+        "app.app.api.automations.preview.route",
+        "app.app.page-account"
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
@@ -6392,7 +6671,12 @@
         "apps/reference-dapp/src/channels/whatsapp/webhook.ts",
         "apps/reference-dapp/src/channels/core/bitcoin-origin.ts",
         "apps/reference-dapp/src/channels/guardians.ts",
-        "apps/reference-dapp/src/domain/guardian-channel.ts"
+        "apps/reference-dapp/src/domain/guardian-channel.ts",
+        "apps/reference-dapp/src/channels/core/agent-replies.ts",
+        "apps/reference-dapp/src/channels/core/guided-flows.ts",
+        "apps/reference-dapp/src/domain/automation-channel.ts",
+        "apps/reference-dapp/src/channels/core/turn-reads.ts",
+        "apps/reference-dapp/src/channels/core/turn-time.ts"
       ],
       "suites": [
         "app.channels.core.conversation-mainnet",
@@ -6430,10 +6714,21 @@
         "app.channels.core.conversation-market-monitoring",
         "app.channels.core.conversation-guardians",
         "app.channels.guardians",
-        "app.channels.telegram.guardians.pg"
+        "app.channels.telegram.guardians.pg",
+        "app.channels.core.conversation-asks",
+        "app.channels.core.conversation-provider",
+        "app.channels.core.guided-flows",
+        "app.channels.telegram.agent-turns.pg",
+        "app.domain.guardian-channel-called",
+        "app.channels.boundaries",
+        "app.channels.core.turn-time",
+        "app.domain.automation-channel",
+        "app.channels.core.dispatch.pg",
+        "app.channels.telegram.chat-design"
       ],
       "gaps": [
-        "WhatsApp is fixture-only; Telegram provider delivery needs configured acceptance; no cross-provider live guarantee."
+        "WhatsApp is fixture-only; Telegram provider delivery needs configured acceptance; no cross-provider live guarantee.",
+        "The agent turns of Telegram and WhatsApp run with a scripted model, a scripted clock and a Bot API double; how long a turn with several requests takes with a real provider is unmeasured."
       ]
     },
     {
@@ -6721,6 +7016,7 @@
       "primary": "flofi-automations",
       "dependencies": [
         "flofi-channels",
+        "flofi-chat",
         "flofi-data-privacy",
         "flofi-frontend-ux",
         "flofi-security",
@@ -6742,7 +7038,10 @@
         "apps/reference-dapp/src/state/automation-tokens.ts",
         "apps/reference-dapp/src/components/condition-editor.module.css",
         "apps/reference-dapp/src/components/condition-editor.tsx",
-        "apps/reference-dapp/src/components/condition-report.tsx"
+        "apps/reference-dapp/src/components/condition-report.tsx",
+        "apps/reference-dapp/src/components/copilot-automation-calls.module.css",
+        "apps/reference-dapp/src/components/copilot-automation-calls.tsx",
+        "apps/reference-dapp/src/components/copilot-automation-proposal.module.css"
       ],
       "suites": [
         "app.automations.boundaries",
@@ -6761,7 +7060,8 @@
         "app.components.canvas-automation-card",
         "app.components.condition-editor.markup",
         "app.components.condition-editor",
-        "app.components.condition-report"
+        "app.components.condition-report",
+        "app.components.copilot-automation-calls"
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
@@ -6831,6 +7131,7 @@
       "primary": "flofi-chat",
       "dependencies": [
         "flofi-channels",
+        "flofi-data-privacy",
         "flofi-frontend-ux",
         "flofi-mcp",
         "flofi-security",
@@ -6849,7 +7150,10 @@
         "apps/reference-dapp/src/components/copilot-rich-text.module.css",
         "apps/reference-dapp/src/domain/copilot-actions.ts",
         "apps/reference-dapp/src/components/copilot-guardian-card.module.css",
-        "apps/reference-dapp/src/components/copilot-guardian-card.tsx"
+        "apps/reference-dapp/src/components/copilot-guardian-card.tsx",
+        "apps/reference-dapp/src/components/copilot-account-card.module.css",
+        "apps/reference-dapp/src/components/copilot-account-card.tsx",
+        "apps/reference-dapp/src/components/follow-latest.ts"
       ],
       "suites": [
         "app.components.conversation-cards",
@@ -6867,7 +7171,14 @@
         "app.components.copilot-ai-restore",
         "app.components.copilot-rich-text",
         "app.components.copilot-ai-guardians",
-        "app.components.copilot-guardian-card"
+        "app.components.copilot-guardian-card",
+        "app.components.copilot-account-card",
+        "app.components.copilot-panel-agent",
+        "app.components.copilot-ai-portfolio",
+        "app.components.copilot-ai-yields",
+        "app.components.copilot-ai-conditions",
+        "app.e2e.chat-agent",
+        "app.components.spoken-language"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity."
@@ -7596,6 +7907,7 @@
       "primary": "flofi-automations",
       "dependencies": [
         "flofi-channels",
+        "flofi-chat",
         "flofi-data-privacy",
         "flofi-security",
         "flofi-wallet-execution",
@@ -7616,7 +7928,11 @@
         "apps/reference-dapp/src/domain/condition-edit.ts",
         "apps/reference-dapp/src/domain/condition-times.ts",
         "apps/reference-dapp/src/domain/condition-words.ts",
-        "apps/reference-dapp/src/state/copilot-condition-reads.ts"
+        "apps/reference-dapp/src/state/copilot-condition-reads.ts",
+        "apps/reference-dapp/src/domain/automation-changes.ts",
+        "apps/reference-dapp/src/domain/automation-form.ts",
+        "apps/reference-dapp/src/domain/automation-rules.ts",
+        "apps/reference-dapp/src/state/copilot-automation-calls.ts"
       ],
       "suites": [
         "app.automations.boundaries",
@@ -7635,7 +7951,11 @@
         "app.domain.condition-chat",
         "app.domain.condition-edit",
         "app.domain.condition-times",
-        "app.state.copilot-condition-reads"
+        "app.state.copilot-condition-reads",
+        "app.domain.automation-changes",
+        "app.domain.automation-rules",
+        "app.server.copilot-automation-tools",
+        "app.components.copilot-automation-calls"
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
@@ -7690,8 +8010,10 @@
       "primary": "flofi-chat",
       "dependencies": [
         "flofi-admin-analytics",
+        "flofi-automations",
         "flofi-bridge",
         "flofi-channels",
+        "flofi-data-privacy",
         "flofi-frontend-ux",
         "flofi-lending",
         "flofi-mcp",
@@ -7771,7 +8093,13 @@
         "apps/reference-dapp/src/domain/guardian-question.ts",
         "apps/reference-dapp/src/domain/guardian-words.ts",
         "apps/reference-dapp/src/domain/guardian-card.ts",
-        "apps/reference-dapp/src/domain/guardian-chat.ts"
+        "apps/reference-dapp/src/domain/guardian-chat.ts",
+        "apps/reference-dapp/src/domain/account-action-text.ts",
+        "apps/reference-dapp/src/domain/account-actions.ts",
+        "apps/reference-dapp/src/domain/agent-turn-order.ts",
+        "apps/reference-dapp/src/domain/agent-typed.ts",
+        "apps/reference-dapp/src/domain/guardian-spec.ts",
+        "apps/reference-dapp/src/domain/guided-flows.ts"
       ],
       "suites": [
         "app.domain.copilot-assist",
@@ -7838,7 +8166,18 @@
         "app.domain.guardian-intent",
         "app.domain.guardian-question",
         "app.domain.guardian-card",
-        "app.domain.guardian-conversation"
+        "app.domain.guardian-conversation",
+        "app.domain.account-actions",
+        "app.domain.agent-asks",
+        "app.domain.agent-engine",
+        "app.domain.agent-turn-order",
+        "app.domain.agent-typed",
+        "app.domain.guardian-called",
+        "app.domain.guardian-spec",
+        "app.domain.guided-flows",
+        "app.components.amount-shortcuts",
+        "app.server.copilot-agent-typed",
+        "app.domain.written-number"
       ],
       "gaps": [
         "Goal plans compose certified sequence steps including funded liquidity after a conversion when the position and range are stated; Channel Core uses the public-quote discovery adapter.",
@@ -7986,6 +8325,7 @@
       "id": "domain--security",
       "primary": "flofi-security",
       "dependencies": [
+        "flofi-chat",
         "flofi-data-privacy",
         "flofi-developers",
         "flofi-mcp",
@@ -7995,7 +8335,8 @@
       "sharedFinancialCore": false,
       "sources": [
         "apps/reference-dapp/src/domain/credentials.ts",
-        "apps/reference-dapp/src/domain/wallet-inventory.ts"
+        "apps/reference-dapp/src/domain/wallet-inventory.ts",
+        "apps/reference-dapp/src/domain/bip39-english.ts"
       ],
       "suites": [
         "action-registry.engineering-regression",
@@ -8003,10 +8344,13 @@
         "app.domain.wallet-inventory",
         "app.mcp.oauth.foundation",
         "app.state.review-authorization",
-        "cloud-runtime.tenancy.pg"
+        "cloud-runtime.tenancy.pg",
+        "app.domain.agent-typed",
+        "app.domain.agent-asks"
       ],
       "gaps": [
-        "Adversarial fixtures and isolation tests are not a penetration test or proof against all attacks."
+        "Adversarial fixtures and isolation tests are not a penetration test or proof against all attacks.",
+        "The recovery-phrase and exported-key checks are shape and word-list checks: a Solana secret key in base58 whose last byte looks like the one of a signature is not told from a public transaction signature."
       ]
     },
     {
@@ -8677,7 +9021,8 @@
         "app.learning.learning.pg",
         "cloud-runtime.forward-compatibility.pg",
         "cloud-runtime.migration-manifest",
-        "cloud-runtime.tenancy.pg"
+        "cloud-runtime.tenancy.pg",
+        "app.learning.glossary"
       ],
       "gaps": [
         "Disposable PostgreSQL does not establish hosted Neon operational compatibility, retention operations or legal LGPD compliance."
@@ -8879,6 +9224,7 @@
       "id": "platform--chat",
       "primary": "flofi-chat",
       "dependencies": [
+        "flofi-automations",
         "flofi-bridge",
         "flofi-channels",
         "flofi-mcp",
@@ -8887,13 +9233,20 @@
       ],
       "sharedFinancialCore": false,
       "sources": [
-        "apps/reference-dapp/src/platform/copilot-tools.ts"
+        "apps/reference-dapp/src/platform/copilot-tools.ts",
+        "apps/reference-dapp/src/platform/tool-catalogue.ts",
+        "apps/reference-dapp/src/platform/tool-outputs.ts"
       ],
       "suites": [
         "app.platform.copilot-tools",
         "app.platform.intelligence-parity",
         "app.server.copilot-orchestration",
-        "app.platform.copilot-lending-tool"
+        "app.platform.copilot-lending-tool",
+        "app.platform.tool-catalogue",
+        "app.platform.copilot-tools-arguments",
+        "app.server.copilot-agent-tools",
+        "app.platform.tool-outputs",
+        "app.platform.tool-outputs-evaluation"
       ],
       "gaps": [
         "Route discovery is exercised through a deterministic port; live provider availability, rate limits and quote freshness are not certified by unit tests.",
@@ -10788,7 +11141,9 @@
       "id": "server--chat",
       "primary": "flofi-chat",
       "dependencies": [
+        "flofi-automations",
         "flofi-channels",
+        "flofi-data-privacy",
         "flofi-frontend-ux",
         "flofi-mcp",
         "flofi-security",
@@ -10813,7 +11168,19 @@
         "apps/reference-dapp/src/server/copilot-market-tools.ts",
         "apps/reference-dapp/src/server/copilot-price-tool.ts",
         "apps/reference-dapp/src/server/copilot-notification-tool.ts",
-        "apps/reference-dapp/src/server/copilot-guardian-tool.ts"
+        "apps/reference-dapp/src/server/copilot-guardian-tool.ts",
+        "apps/reference-dapp/src/server/copilot-account-tools.ts",
+        "apps/reference-dapp/src/server/copilot-automation-tools.ts",
+        "apps/reference-dapp/src/server/copilot-guided-tools.ts",
+        "apps/reference-dapp/src/server/copilot-public-tools.ts",
+        "apps/reference-dapp/src/evaluation/closed-result.ts",
+        "apps/reference-dapp/src/evaluation/held-out.ts",
+        "apps/reference-dapp/src/evaluation/open-defects.ts",
+        "apps/reference-dapp/src/evaluation/scenario.ts",
+        "apps/reference-dapp/src/evaluation/scenarios.ts",
+        "apps/reference-dapp/src/evaluation/score.ts",
+        "apps/reference-dapp/src/evaluation/world.ts",
+        "apps/reference-dapp/src/evaluation/wrong-calls.ts"
       ],
       "suites": [
         "app.domain.copilot-context",
@@ -10837,12 +11204,28 @@
         "app.server.copilot-notification-tool",
         "app.domain.copilot-multi-step",
         "app.server.copilot-timeout",
-        "app.server.copilot-guardian-tool"
+        "app.server.copilot-guardian-tool",
+        "app.server.copilot-account-tools",
+        "app.server.copilot-agent-asks",
+        "app.server.copilot-agent-tools",
+        "app.server.copilot-agent-typed",
+        "app.server.copilot-automation-tools",
+        "app.server.copilot-guided-tools",
+        "app.evaluation.semantic-corpus",
+        "app.evaluation.semantic-local",
+        "app.evaluation.semantic-refusals",
+        "app.evaluation.semantic-telegram",
+        "app.evaluation.semantic-web",
+        "app.server.copilot-agent-eval.harness",
+        "app.evaluation.questions",
+        "app.platform.tool-outputs",
+        "app.platform.tool-outputs-evaluation"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity.",
         "The Responses API tool loop has deterministic regression coverage and mandatory assertions in the live engineering acceptance suite; configured-model acceptance remains unverified until that suite runs with the existing authorized secret binding.",
-        "The conversational agent turn (BUILD-FLOFI-AGENTIC-INTELLIGENCE-001) has scripted plumbing coverage only; what real models understand is measured by copilot-agent-eval.live.test.ts, which needs provider keys and had not been run when this entry was written."
+        "The conversational agent turn (BUILD-FLOFI-AGENTIC-INTELLIGENCE-001) has scripted plumbing coverage only; what real models understand is measured by copilot-agent-eval.live.test.ts, which needs provider keys and had not been run when this entry was written.",
+        "BUILD-FLOFI-AI-ORCHESTRATION-001: how a real model fills the typed calls (requests in one turn, nulls, corrections, languages) is unmeasured until the owner runs copilot-agent-eval.live.test.ts with provider keys. Every other suite scripts the model."
       ]
     },
     {
@@ -11576,7 +11959,9 @@
       "id": "state--chat",
       "primary": "flofi-chat",
       "dependencies": [
+        "flofi-automations",
         "flofi-channels",
+        "flofi-data-privacy",
         "flofi-frontend-ux",
         "flofi-mcp",
         "flofi-security",
@@ -11591,7 +11976,12 @@
         "apps/reference-dapp/src/state/copilot-agent-stream.ts",
         "apps/reference-dapp/src/domain/bitcoin-send-chat.ts",
         "apps/reference-dapp/src/domain/bitcoin-bridge-chat.ts",
-        "apps/reference-dapp/src/state/copilot-guardian-reads.ts"
+        "apps/reference-dapp/src/state/copilot-guardian-reads.ts",
+        "apps/reference-dapp/src/state/copilot-account-actions.ts",
+        "apps/reference-dapp/src/state/copilot-account.ts",
+        "apps/reference-dapp/src/state/derived-amounts.ts",
+        "apps/reference-dapp/src/state/balance-picks.ts",
+        "apps/reference-dapp/src/state/chat-language.ts"
       ],
       "suites": [
         "app.domain.copilot-context",
@@ -11608,10 +11998,21 @@
         "app.server.copilot-stream",
         "app.domain.bitcoin-send-chat",
         "app.domain.bitcoin-bridge-chat",
-        "app.state.flofi-conversation-bitcoin"
+        "app.state.flofi-conversation-bitcoin",
+        "app.state.copilot-account-actions",
+        "app.state.copilot-account-session",
+        "app.state.copilot-account",
+        "app.state.derived-amounts",
+        "app.state.flofi-conversation-agent",
+        "app.domain.agent-turn-order",
+        "app.e2e.chat-agent",
+        "app.state.chat-language",
+        "app.state.saved-workflows",
+        "app.state.flofi-conversation-contacts"
       ],
       "gaps": [
-        "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity."
+        "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity.",
+        "Which amounts of a plan the person put there is known only to the browser tab they did it in (state/derived-amounts.ts); every other one is kept from the model. Real account services, wallets and a session changed in another tab are exercised with doubles."
       ]
     },
     {
@@ -11792,7 +12193,8 @@
         "apps/reference-dapp/src/state/mode-b-store.tsx",
         "apps/reference-dapp/src/state/wallet-connection.ts",
         "apps/reference-dapp/src/state/wallet-request-lifecycle.ts",
-        "apps/reference-dapp/src/state/wallet-restore.ts"
+        "apps/reference-dapp/src/state/wallet-restore.ts",
+        "apps/reference-dapp/src/state/wallet-activation.ts"
       ],
       "suites": [
         "app.state.account-wallet-autoconnect",
@@ -11805,7 +12207,8 @@
         "reference-executor.restart.fork",
         "reference-reconciler.evidence",
         "app.components.product-workspace",
-        "app.state.account-wallet-restore"
+        "app.state.account-wallet-restore",
+        "app.state.wallet-activation"
       ],
       "gaps": [
         "Injected test wallets do not certify browser extension hardware/user ceremonies or real signatures; production delegated signing is unavailable.",
@@ -13601,7 +14004,8 @@
         "app.domain.guardian-link",
         "app.automations.boundaries",
         "app.channels.telegram.guardians.pg",
-        "app.mcp.guardians"
+        "app.mcp.guardians",
+        "app.app.page-account"
       ],
       "gaps": [
         "BUILD-FLOFI-POSITION-GUARDIAN-001: Guardians as automation rules. Unit and PostgreSQL suites script the wallet, markets and prices; no live RPC, price provider, Telegram or model is called.",
@@ -13775,6 +14179,7 @@
     "app.automations.notify.pg",
     "app.server.guardian-operation.pg",
     "app.server.guardian-prepare-runs.pg",
-    "app.channels.telegram.guardians.pg"
+    "app.channels.telegram.guardians.pg",
+    "app.channels.telegram.agent-turns.pg"
   ]
 }

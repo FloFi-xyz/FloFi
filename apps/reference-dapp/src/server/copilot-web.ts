@@ -5,7 +5,6 @@
  * limit and the reply language. One agent turn (`webAgentTurn`) runs here for both, so the key handling, admission limits, billing records,
  * learning record and closed codes cannot differ between them. Callers run inside the Flight access scope (`withFlightAccess`).
  */
-import { deploymentMintPrograms } from './market-mint-programs.ts';
 import { after } from 'next/server';
 import { headers } from 'next/headers';
 import { COPILOT_SERVER_LIMITS, copilotConfig, copilotTelemetrySink, createCopilotLimiter, type CopilotLimiter, type CopilotResultV2,
@@ -24,43 +23,30 @@ import { copilotToolsEnabled, turnToolkit } from '../platform/copilot-tools';
 import { copilotMetricsEnabled, persistCopilotBilling, persistCopilotInterpretation, recordCopilotMetrics } from './copilot-metrics-store';
 import { platformStateHost } from './platform-state-host';
 import { actionLanguage } from './request-language';
-import { marketDiscoveryCost, marketResearchCost, publicRequestAllowed, WEB_COPILOT_LIMIT, WEB_MARKET_LIMIT, webMarketDeploymentLimit } from './public-request-limit';
-import { copilotMarketTools } from './copilot-market-tools';
-import { combineExtraTools, copilotPriceTool } from './copilot-price-tool';
+import { publicRequestAllowed, WEB_COPILOT_LIMIT, WEB_MARKET_LIMIT, webMarketDeploymentLimit } from './public-request-limit';
+import { combineExtraTools } from './copilot-price-tool';
+import { publicMarketTools } from './copilot-public-tools';
 import { copilotNotificationTool } from './copilot-notification-tool';
 import { copilotYieldTools } from './copilot-yield-tools';
 import { automationOperation } from './automation-operation';
 import { historyPrincipals } from './history-principals';
-import { readMarketOverview } from './market-overview';
-import { deploymentPriceSource } from '../automations/config';
-import type { PriceSource } from '../automations/price-source';
-import { deploymentMarketPort } from '../mcp/market';
 import { deploymentYieldPort } from '../mcp/yield';
 
 export const allowLiveRequest = () => publicRequestAllowed(headers, WEB_COPILOT_LIMIT, process.env, { host: () => platformStateHost(process.env) });
 /**
- * BUILD-FLOFI-COPILOT-PRESENTATION-001: the agent's CoinGecko Market Intelligence tools over the deployment's existing services, each read admitted
+ * BUILD-FLOFI-COPILOT-PRESENTATION-001: the reads the web agent has beside FloFi's own, each market read admitted
  * by the chat's own market limits (per client, then the deployment's shared budget) at the most CoinGecko requests it can make, exactly as the
  * chat's market reads (CG-009). Read only.
  */
 export function webMarketTools() {
   const deps = { host: () => platformStateHost(process.env) };
+  const admit = async (cost = 1) => await publicRequestAllowed(headers, WEB_MARKET_LIMIT, process.env, deps, cost) && await publicRequestAllowed(headers, webMarketDeploymentLimit(process.env), process.env, deps, cost);
   // BUILD-FLOFI-RELIABILITY-FIX-001 (P07): the native-coin price and conversion tool, over the price-trigger automations' verified source and
   // CoinGecko's simple price (the home market cards' cached read). Read only.
   // BUILD-FLOFI-RELIABILITY-FIX-001 (P04-A): the signed-in person's real Telegram link state (the Automations overview, owner-scoped). Read only.
   // BUILD-FLOFI-DEFI-INTELLIGENCE-001 (B03): yield markets over the one service every surface reads, under the same limits as the chat's own yield reads (`app/api/yields`). Read only.
-  const yields = copilotYieldTools({ port: deploymentYieldPort(process.env), place: 'WEB', admit: async () => await publicRequestAllowed(headers, WEB_MARKET_LIMIT, process.env, deps) && await publicRequestAllowed(headers, webMarketDeploymentLimit(process.env), process.env, deps) });
-  return combineExtraTools(copilotMarketToolsOf(deps), copilotPriceTool({ priceSource: webPriceSource, overview: readMarketOverview }), yields,
+  return combineExtraTools(publicMarketTools(process.env, admit), copilotYieldTools({ port: deploymentYieldPort(process.env), place: 'WEB', admit: () => admit() }),
     copilotNotificationTool({ principals: historyPrincipals, overview: owner => automationOperation('overview', [], owner) }));
-}
-/** One verified price source per process (its Chainlink feed checks are cached by the instance); null when off or not configured. */
-let priceSource: PriceSource | null | undefined;
-const webPriceSource = () => priceSource === undefined ? priceSource = deploymentPriceSource(process.env) : priceSource;
-function copilotMarketToolsOf(deps: { host: () => ReturnType<typeof platformStateHost> }) {
-  return copilotMarketTools({ port: deploymentMarketPort(),
-    cost: { discover: (mode, pages) => marketDiscoveryCost(process.env, mode, pages), research: () => marketResearchCost(process.env) },
-    admit: async cost => await publicRequestAllowed(headers, WEB_MARKET_LIMIT, process.env, deps, cost)
-      && await publicRequestAllowed(headers, webMarketDeploymentLimit(process.env), process.env, deps, cost), programs: deploymentMintPrograms(process.env) });
 }
 
 /** Held on globalThis so development module reloads cannot reset the per-process admission limits. */
@@ -102,7 +88,7 @@ export async function learningFor(input: unknown, options: unknown) {
     const messages = (input as { messages?: unknown }).messages;
     const { glossary, entries } = requestGlossary(session, Array.isArray(messages) ? messages.filter((m): m is { role: string; text: string } =>
       !!m && typeof m === 'object' && typeof (m as { role?: unknown }).role === 'string' && typeof (m as { text?: unknown }).text === 'string') : [], parsed.aliases,
-      parsed.adapted);
+      parsed.adapted, isAgent(input));
     const record = (result: CopilotResultV2) => service.record('WEB', [{ kind: 'INTERPRETED', outcome: result.ok ? 'OK' : result.code,
       language: result.ok ? result.intent.language : null, privateEntries: entries.filter(e => e.source !== 'GLOBAL').length,
       globalEntries: entries.filter(e => e.source === 'GLOBAL').length, knowledgeVersion: session.learning.globalVersion }], session.subject?.subjectId ?? null);
@@ -115,8 +101,9 @@ const boundedBudget = (budget: ReturnType<typeof agentBudget>, deadlineMs: numbe
 /**
  * BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: one LLM-first agent turn (`server/copilot-agent.ts`). The browser sends its bounded conversation (saved
  * recipients masked, FloFi's sanitized context card) and receives the model's reply in natural language and, when the model asked for one, the
- * typed arguments of a workflow capability or a journey step. Those are untrusted data: the browser's deterministic engine validates and resolves
- * them (`finishAgentTurn`), and the workflow changes only on the user's Apply. Live only: closed replay keeps the interpreter (`copilotInterpret`),
+ * typed arguments of a workflow capability or a journey step, and the requests FloFi does itself where the person is (`asks`: their money, Guardians,
+ * automations, account, a guided flow). Those are untrusted data: the browser's deterministic engine validates and resolves
+ * them (`finishAgentTurn`), and the workflow changes only on the user's Apply. Nothing the browser reads or does for them comes back to this server's model call. Live only: closed replay keeps the interpreter (`copilotInterpret`),
  * because a recorded answer proves nothing about a model. The same key handling, admission limits, billing records and closed codes.
  *
  * BUILD-FLOFI-AGENTIC-PERFORMANCE-001: `stream` receives the progressive display (`CopilotAgentStreamEvent`) and may cancel the turn; the result is

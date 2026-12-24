@@ -6,16 +6,20 @@
  * an actionable intent FloFi's validation stopped). Codes and counters only: never text, values, assets, networks, amounts or identities.
  * Model usage (tokens per round, tool calls) is the interpretation record's (`flofi.copilot.interpret`); no cost is computed without a price source.
  */
-import type { CopilotConversation, CopilotReply } from '../copilot-conversation';
+import type { CopilotAgentResult } from '../copilot-agent';
+import type { AgentTurnStep, CopilotConversation, CopilotReply } from '../copilot-conversation';
 
 export type CopilotSurface = 'WEB' | 'CHANNEL';
 export type TurnMetrics = { readonly event: 'flofi.copilot.turn'; readonly version: 1; readonly surface: CopilotSurface; readonly outcome: CopilotReply['kind'];
   readonly code: string | null; readonly interpreted: string | null; readonly mismatch: boolean; readonly clarifications: number; readonly repeatedQuestions: number;
   readonly corrections: number; readonly turnsInRequest: number; readonly proposalSteps: number };
-const ACTIONABLE = new Set(['ACTION', 'COMPOSITION', 'GOAL', 'EDIT', 'REPEAT', 'REMOVE', 'INSERT', 'POSITION', 'AUTOMATION']);
+const ACTIONABLE = new Set(['ACTION', 'COMPOSITION', 'GOAL', 'EDIT', 'REPEAT', 'REMOVE', 'INSERT', 'POSITION', 'AUTOMATION', /** An agent's typed rules (`SurfaceAsk`). */ 'AUTOMATIONS']);
 const OUTCOMES = new Set(['PROPOSAL', 'AUTOMATION_PROPOSAL', 'AUTOMATION_MANAGE', 'ANSWER', 'CLARIFICATION', 'UNSUPPORTED', 'FAILED', 'MEMORY']);
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
-/** `interpreted`: the model intent's kind, `LOCAL` for a turn FloFi answered itself, null when the model failed. */
+/** BUILD-FLOFI-AI-ORCHESTRATION-001: what one step of an agent turn was, for `interpreted`: one record for each step, so a message that asked for three things says three outcomes. */
+export const interpretedOf = (result: CopilotAgentResult, step: AgentTurnStep): string | null => !result.ok ? null : step.kind === 'ASK' ? step.ask.kind : step.kind === 'WORDS' ? 'TEXT'
+  : result.intent !== null ? String((result.intent as { readonly kind?: unknown }).kind ?? '') || null : result.lifecycle ? 'LIFECYCLE' : 'TEXT';
+/** `interpreted`: the model intent's kind (`interpretedOf` for an agent), `LOCAL` for a turn FloFi answered itself, null when the model failed. */
 export function turnMetrics(before: CopilotConversation, reply: CopilotReply, next: CopilotConversation, interpreted: string | null, surface: CopilotSurface): TurnMetrics {
   const ledger = next.ledger ?? before.ledger, command = reply.command;
   return { event: 'flofi.copilot.turn', version: 1, surface, outcome: reply.kind, code: reply.code && CODE.test(reply.code) ? reply.code : null,

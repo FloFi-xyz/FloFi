@@ -5,7 +5,7 @@
  * that is measured by the real-model evaluation (`copilot-agent-eval.live.test.ts`), never here.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { COPILOT_AGENT_BUDGET, agentBudget, agentToolDefinitions, buildAgentRequest, copilotAgentEnabled, copilotAgentInstructions, readAgentRound, referenceLookup,
+import { COPILOT_AGENT_BUDGET, agentBudget, agentSurfaceTools, agentToolDefinitions, buildAgentRequest, copilotAgentEnabled, copilotAgentInstructions, readAgentRound, referenceLookup,
   runCopilotAgent, schemaIssue, workflowCall, workflowInProgress, agentLeanStart } from './copilot-agent';
 import type { CopilotHttpResponse, CopilotTelemetry, CopilotTransport } from './copilot-service';
 import { COPILOT_TOOL_DEFINITIONS, copilotToolkitOf, type RouteDiscovery } from '../platform/copilot-tools';
@@ -35,7 +35,9 @@ const discovery: RouteDiscovery = { observedAt: '2026-10-30T04:00:00.000Z', stat
 const swap = { type: 'SWAP', network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH', amount: '10', slippageBps: null };
 const names = (body: Record<string, unknown>) => (body.tools as { name: string }[]).map(tool => tool.name);
 const opens = calls({ name: 'open_workflow_capabilities', args: {}, id: 'call_open' });
-const WORKFLOW_NAMES = ['propose_workflow_steps', 'change_workflow_step', 'remove_workflow_step', 'plan_workflow_for_goal', 'manage_liquidity_position', 'propose_automation', 'manage_automation'];
+const WORKFLOW_NAMES = ['propose_workflow_steps', 'change_workflow_step', 'remove_workflow_step', 'plan_workflow_for_goal', 'manage_liquidity_position', 'propose_automations', 'change_automation'];
+/** What FloFi does itself for the person on the web, from the first round (BUILD-FLOFI-AI-ORCHESTRATION-001). */
+const OWN_NAMES = ['show_portfolio_report', 'show_portfolio_yield', 'manage_guardians', 'manage_recipients', 'manage_wallets', 'manage_plans', 'manage_settings', 'show_activity', 'open_page', 'start_guided_flow', 'manage_automations', 'set_reply_language'];
 
 describe('the agent request', () => {
   it('reserves space for a credit only for successful market data reads', async () => {
@@ -50,6 +52,31 @@ describe('the agent request', () => {
         expect(result.text.includes('Source: CoinGecko')).toBe(outcome === 'OK');
       }
     }
+  });
+  describe('the source line FloFi writes itself', () => {
+    const run = async (outputs: readonly (readonly [string, string, Record<string, unknown>])[], text: string, extra: Partial<CopilotAgentRequest> = {}) => {
+      const { transport } = scripted([calls(...outputs.map(([name], index) => ({ name, args: { index } }))), say(text)]);
+      const result = await runCopilotAgent(request('x', extra), { transport, settings, toolkit: { definitions: outputs.map(([name]) => ({ name, type: 'function' })),
+        run: async (name, args) => { const [, category, output] = outputs[(JSON.parse(args) as { index: number }).index]!; return { name, category, outcome: 'OK', output }; } } });
+      return result.ok ? result.text : result.code;
+    };
+    const research = (retrievedAt: string, stale = false) => ['research_token', 'MARKET_DATA', { ok: true, retrievedAt, stale }] as const, price = (source: string, observedAt: string | null) => ['get_market_price', 'PRICE', { ok: true, priceUsd: '140', source, observedAt }] as const;
+    const AT = '2026-12-20T09:30:00.000Z', LATER = '2026-12-20T11:45:00.000Z', BONK = 'BONK is at $0.0000213.', CHAINLINK = 'Chainlink USD price feed (Base)';
+    it('carries the oldest time of the reads of the turn, and says so when one was stale', async () => {
+      expect(await run([research(LATER), research(AT)], BONK)).toBe(`${BONK}\n\nSource: CoinGecko onchain data (GeckoTerminal), retrieved 2026-12-20 09:30 UTC.`);
+      expect(await run([['compare_tokens', 'MARKET_DATA', { ok: true, tokens: [{ retrievedAt: LATER, stale: false }, { retrievedAt: AT, stale: true }] }]], BONK)).toContain("retrieved 2026-12-20 09:30 UTC; served from FloFi's cache after a failed refresh.");
+      expect(await run([research(AT, true)], BONK, { replyLanguage: 'PT' })).toBe(`${BONK}\n\nFonte: dados onchain da CoinGecko (GeckoTerminal), lidos em 2026-12-20 09:30 UTC; servidos do cache da FloFi após uma atualização que falhou.`);
+    });
+    it('is left out only when the model credited the source with that time, and never for a stale one', async () => {
+      const credited = `${BONK}\n\nSource: CoinGecko, 2026-12-20 09:30 UTC.`; expect(await run([research(AT)], credited)).toBe(credited);
+      for (const [read, text] of [[research(AT), `${BONK}\n\nSource: CoinGecko.`], [research(AT, true), credited]] as const) expect(await run([read], text)).toContain('Source: CoinGecko onchain data (GeckoTerminal), retrieved 2026-12-20 09:30 UTC');
+    });
+    it('names where a price is from and when it was observed', async () => {
+      expect(await run([price(CHAINLINK, AT)], 'SOL is at $140.')).toBe('SOL is at $140.\n\nSource: Chainlink USD price feed (Base), observed 2026-12-20 09:30 UTC.');
+      expect(await run([price(CHAINLINK, LATER), price(CHAINLINK, AT), price('CoinGecko', null)], 'SOL está a $140.', { replyLanguage: 'PT' })).toBe('SOL está a $140.\n\nFonte: feed de preço em USD da Chainlink (Base), observado em 2026-12-20 09:30 UTC.\nFonte: preço da moeda na CoinGecko, sem horário informado.');
+      const whole = 'SOL is at $140 (Chainlink, 09:30 UTC).'; expect(await run([price(CHAINLINK, AT)], whole)).toBe(whole);
+      expect(await run([['get_market_price', 'PRICE', { ok: true, priceUsd: '140', source: CHAINLINK, observedAt: AT }], research(LATER)], BONK)).toMatch(/Source: CoinGecko onchain data .* 11:45 UTC\.\nSource: Chainlink USD price feed \(Base\), observed 2026-12-20 09:30 UTC\.$/);
+    });
   });
   it('asks for natural language: no output schema, agent instructions, the conversation before the volatile notes', () => {
     const body = buildAgentRequest(settings, [{ role: 'user', text: 'oi' }, { role: 'assistant', text: 'Olá!' }, { role: 'user', text: 'o que é slippage?' }],
@@ -158,7 +185,8 @@ describe('one agent turn', () => {
     // Default (Anthropic, channels): every capability from the first round, one tool list for the whole turn.
     // BUILD-FLOFI-DEFI-INTELLIGENCE-001 (intentional): plus the content-free tool that asks FloFi to show the person's own portfolio.
     // BUILD-FLOFI-POSITION-GUARDIAN-001 (intentional): and the one that asks FloFi to answer about their Guardians, beside it on both providers.
-    expect(names(bodies[0]!)).toEqual([...COPILOT_TOOL_DEFINITIONS.map(tool => tool.name), 'show_portfolio_report', 'show_portfolio_yield', 'show_guardians', 'flofi_reference', ...WORKFLOW_NAMES, 'workflow_lifecycle']);
+    // BUILD-FLOFI-AI-ORCHESTRATION-001 (intentional): and the tools of their account, guided flows and saved automations.
+    expect(names(bodies[0]!)).toEqual([...COPILOT_TOOL_DEFINITIONS.map(tool => tool.name), ...OWN_NAMES, 'flofi_reference', ...WORKFLOW_NAMES, 'workflow_lifecycle']);
     expect(names(bodies[1]!)).toEqual(names(bodies[0]!));
     const continued = bodies[1]!.input as { type?: string; call_id?: string; output?: string }[];
     expect(continued.filter(item => item.type === 'function_call')).toHaveLength(2);
@@ -192,8 +220,9 @@ describe('one agent turn', () => {
     // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: the model decides; nothing is inferred from the user's words.
     const lean = scripted([say('Hi! How can I help?')]);
     await runCopilotAgent(request('hi'), { ...lean, settings, leanStart: true });
-    expect(names(lean.bodies[0]!)).toEqual(['flofi_reference', 'open_workflow_capabilities', 'workflow_lifecycle']);
-    expect(JSON.stringify(lean.bodies[0]!.tools).length).toBeLessThan(JSON.stringify(agentToolDefinitions({ surface: 'WEB', workflow: true })).length / 5);
+    // BUILD-FLOFI-AI-ORCHESTRATION-001 (intentional): what FloFi does for the person itself is there from the first round; only what the opener stands for is not.
+    expect(names(lean.bodies[0]!)).toEqual([...OWN_NAMES, 'flofi_reference', 'open_workflow_capabilities', 'workflow_lifecycle']);
+    expect(JSON.stringify(lean.bodies[0]!.tools).length - JSON.stringify(agentSurfaceTools('WEB')).length).toBeLessThan(JSON.stringify(agentToolDefinitions({ surface: 'WEB', workflow: true })).length / 5);
     const direct = scripted([calls({ name: 'propose_workflow_steps', args: { language: 'EN', actions: [swap] } }), say('Let me set that up.')]);
     const refused = await runCopilotAgent(request('swap 10 usdc to eth on base'), { ...direct, settings, leanStart: true });
     expect(refused).toMatchObject({ ok: true, intent: null });

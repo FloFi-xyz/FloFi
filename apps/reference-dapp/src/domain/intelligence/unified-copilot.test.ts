@@ -11,7 +11,7 @@ import { setActiveNetworkScope } from '../network-scope';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from './intelligence.test-harness';
 import { SAVED_RECIPIENT_MARKER, savedRecipientLabel, type SavedRecipient } from '../saved-recipients';
 import { FIXTURE } from '../copilot-test-fixtures';
-import { automationCreated, restorableCopilot, restoredCopilot, startTurn } from '../copilot-conversation';
+import { automationCreated, finishAgentTurn, restorableCopilot, restoredCopilot, startTurn } from '../copilot-conversation';
 
 beforeAll(registerFixtureCatalogs);
 afterAll(() => { resetNetworkCatalogs(); setActiveNetworkScope(null); });
@@ -116,10 +116,17 @@ describe('Journey B — DeFi education during authoring', () => {
     s.say('What is slippage?');
     const saved = restoredCopilot(restorableCopilot(s.state));
     expect(saved).not.toBeNull();
-    const cancelled = startTurn(saved!.state, 'I don’t want the swap anymore', { ...s.env(), agent: true });
-    if (cancelled.kind !== 'LOCAL') throw new Error('cancellation left the client');
-    expect(restorableCopilot(cancelled.next)).toBeNull();
-    expect(cancelled.next.marketOrder).toBeNull();
+    // BUILD-FLOFI-AI-ORCHESTRATION-001: typed, the cancellation is the model's to understand and FloFi's to do. The request is dropped, and what was said is not.
+    const env = { ...s.env(), agent: true }, asked = startTurn(saved!.state, 'I don’t want the swap anymore', env);
+    if (asked.kind !== 'REMOTE') throw new Error('read without the model');
+    const cancelled = finishAgentTurn(asked.turn, { ok: true, text: '', intent: intent.remove(), lifecycle: null }, env);
+    expect(cancelled.reply.command).toBeUndefined();
+    expect(cancelled.next.draft).toBeNull(); expect(cancelled.next.marketOrder ?? null).toBeNull();
+    expect(cancelled.next.transcript.length).toBeGreaterThan(0);
+    const kept = restorableCopilot(cancelled.next); expect(kept === null || restoredCopilot(kept)!.state.draft === null).toBe(true);
+    // Pressed, FloFi's own reading drops it with no model.
+    const pressed = startTurn(saved!.state, 'I don’t want the swap anymore', { ...env, structured: true });
+    expect(pressed).toMatchObject({ kind: 'LOCAL', next: { draft: null, marketOrder: null } });
   });
   it('explains slippage, then more simply, keeps the open swap, and "agora continua o swap" resumes it with every value kept', () => {
     const s = mainnet('PT');
@@ -225,7 +232,7 @@ describe('Journey D and management — automations', () => {
     const listed = s.say('Quais automações eu tenho ativas?', { version: '2', language: 'PT', kind: 'AUTOMATION_MANAGE', operation: 'LIST' })!;
     expect(listed).toMatchObject({ kind: 'AUTOMATION_MANAGE', manage: { operation: 'LIST', request: 'Quais automações eu tenho ativas?' } });
     const pause = s.say('Pausa essa automação', { version: '2', language: 'PT', kind: 'AUTOMATION_MANAGE', operation: 'PAUSE' })!;
-    expect(pause).toMatchObject({ kind: 'AUTOMATION_MANAGE', text: 'Pronto para pausar. Nada muda até você confirmar.' });
+    expect(pause).toMatchObject({ kind: 'AUTOMATION_MANAGE', text: 'Confirme abaixo para pausar.' });
     expect(pause.command).toBeUndefined();
   });
   it('Journey D: "Compra 20 USDC de ETH toda sexta às 10h", "E se o preço cair?", "Muda para segunda" — then, once created, a confirmed replacement', () => {

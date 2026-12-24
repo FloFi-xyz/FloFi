@@ -341,7 +341,9 @@ describe('operational state and the sanitized context card', () => {
     setActiveNetworkScope('ENGINEERING'); const s = new CopilotSession(['supply 1234.56 USDC to Aave on Base Sepolia']); s.workflow = { ...s.workflow, workflowId: emptyPreparedWorkflow().workflowId }; const env = () => ({ ...s.env(), agent: true });
     const first = startTurn(s.state, 'now take that out', env()); if (first.kind !== 'REMOTE') throw new Error(first.reply.text);
     const asked = finishAgentTurn(first.turn, { ok: true, text: '', intent: intent.action(act.lending('WITHDRAW', { network: 'BASE_SEPOLIA', asset: 'USDC' }), 'EN', { from: { step: null, ordinal: null }, fields: ['amount'] }), lifecycle: null } as never, env());
-    expect(asked.reply.text).toContain('1234.56'); s.state = asked.next; expect(startTurn(s.state, 'yes', env())).toMatchObject({ kind: 'LOCAL', reply: { kind: 'CLARIFICATION', text: asked.reply.text } });
+    expect(asked.reply.text).toContain('1234.56'); s.state = asked.next; expect(startTurn(s.state, 'yes', { ...env(), structured: true })).toMatchObject({ kind: 'LOCAL', reply: { kind: 'CLARIFICATION', text: asked.reply.text } });
+    // BUILD-FLOFI-AI-ORCHESTRATION-001: typed, a yes to a question with no one answer is the model's to read, and what it reads names no such amount.
+    const typed = startTurn(s.state, 'yes', env()); if (typed.kind !== 'REMOTE') throw new Error(typed.reply.text); expect(JSON.stringify([typed.request, typed.agentRequest])).not.toContain('1234');
     s.workflow = initialWorkflow(); const next = startTurn(s.state, 'yes', env()); if (next.kind !== 'LOCAL') throw new Error('REMOTE');
     expect(next.reply).toMatchObject({ kind: 'FAILED', code: 'COPILOT_CONTEXT_CHANGED' }); expect(recalledText(withRecall(next.reply, next.next))).not.toContain('1234');
   });

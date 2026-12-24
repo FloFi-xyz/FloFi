@@ -19,6 +19,8 @@ import { solanaSessionStatus, walletSessionStatus } from '../../../wallet-sessio
  * Each name is an existing read-only action without an argument, called here as it is: its own session check on this request's cookies, its own answer.
  * None writes, sets a cookie or grants access. A read that needs an argument, a token or the page's own path (the Chat's initiation reference, the wallet
  * proof of the embedded approval page) is not here. Only a same-origin fetch is answered, never cached; an unknown name or any other query is refused.
+ * The saved recipients may be asked for the account a page was loaded for (`x-flofi-conversation-scope`, the header the conversations are read with): the action compares it with the session, as it does when it is
+ * called itself, and another account's are not answered.
  */
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -36,6 +38,9 @@ export async function GET(request: Request) {
   if (site !== null && site !== 'same-origin') return refuse('PAGE_READ_CROSS_ORIGIN_REFUSED', 403);
   const query = new URL(request.url).searchParams, name = query.get('read') ?? '';
   if ([...query.keys()].join() !== 'read' || !Object.hasOwn(READS, name)) return refuse('PAGE_READ_INVALID', 400);
-  try { return Response.json({ ok: true, value: await (name === 'conversations' ? routeSpan('conversation.recents', READS.conversations) : READS[name as PageRead]()) }, { headers: NO_STORE }); }
-  catch { return refuse('PAGE_READ_UNAVAILABLE', 500); }
+  const scope = name === 'recipients' ? request.headers.get('x-flofi-conversation-scope') : null;
+  try {
+    if (scope !== null) return Response.json({ ok: true, scoped: true, value: await listSavedRecipients(scope) }, { headers: NO_STORE });
+    return Response.json({ ok: true, value: await (name === 'conversations' ? routeSpan('conversation.recents', READS.conversations) : READS[name as PageRead]()) }, { headers: NO_STORE });
+  } catch { return refuse('PAGE_READ_UNAVAILABLE', 500); }
 }

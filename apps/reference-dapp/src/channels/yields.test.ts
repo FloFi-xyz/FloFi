@@ -4,7 +4,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { FIXTURE_EVM, FIXTURE_OTHER_EVM, FIXTURE_SOLANA, fixtureSnapshot } from '../test-utils/portfolio-snapshot-fixture';
 import { yieldFixture, type YieldFixture } from '../test-utils/yield-chat-fixture';
 import { rawYieldRow, YIELD_TOKENS } from '../test-utils/yield-provider-fixture';
+import type { CopilotAgentRequest } from '../domain/copilot-agent';
 import { YIELD_RECALL } from '../domain/yield-chat-text';
+import { copilotToolkitOf } from '../platform/copilot-tools';
+import { runCopilotAgent } from '../server/copilot-agent';
 import { decideTurn, freshState, parseState, type TurnDecision, type TurnInput } from './core/conversation';
 import { textSafe } from './core/delivery';
 import { channelYieldReads, channelYieldTools } from './yields';
@@ -72,6 +75,13 @@ describe('the agent\'s yield tools in Telegram', () => {
   it('are admitted by the chat\'s market limits, write plain lines, and leave out a line the delivery guard would refuse', async () => {
     const rows = [rawYieldRow(52, { chain: 'Base', project: 'example-lend', poolMeta: 'https://evil.example', underlyingTokens: [YIELD_TOKENS.baseUsdc], apy: 9 })], tools = channelYieldTools({}, async () => true, yieldFixture({ provider: true, rows }))!, result = await tools.run('discover_yield_markets', '{"assets":["USDC"],"networks":["base"]}', { language: 'EN' } as never); expect(result.yields!.text.split('\n').every(textSafe)).toBe(true); expect(result.yields!.text).toContain('4.12% APY'); expect(result.yields!.text).not.toContain('```');
     const admitted = vi.fn(async () => false); expect((await channelYieldTools({}, admitted, yieldFixture())!.run('discover_yield_markets', '{}', { language: 'EN' } as never)).output).toEqual({ ok: false, code: 'YIELD_REQUEST_LIMITED' }); expect(admitted).toHaveBeenCalledWith();
+  });
+  it('beside a change of the plan the markets are sent too, before the approval, and "the 1st" is one of them afterwards', async () => {
+    const tools = channelYieldTools({}, async () => true, yieldFixture())!, swap = JSON.stringify({ language: 'EN', actions: [{ type: 'SWAP', network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH', amount: '10', slippageBps: null }] }), rounds = [[['discover_yield_markets', '{"assets":["USDC"],"networks":["base"]}'], ['propose_workflow_steps', swap]], 'These are the USDC markets on Base.'] as const; let round = 0;
+    const agent = (request: CopilotAgentRequest) => runCopilotAgent(request, { surface: 'TELEGRAM', settings: { model: 'm', temperature: null, maxOutputTokens: 100, reasoningEffort: null }, toolkit: copilotToolkitOf('PUBLIC_MAINNET', { market: tools }), transport: async () => { const step = rounds[round++]!; return { status: 200, body: JSON.stringify({ id: 'r', status: 'completed', model: 'm', usage: {},
+      output: typeof step === 'string' ? [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: step }] }] : step.map(([name, args], index) => ({ type: 'function_call', call_id: `c${index}`, name, arguments: args })) }) }; } });
+    const decided = await decideTurn({ content: { kind: 'TEXT', text: 'show me USDC rates on Base and swap 10 USDC to ETH on Base' }, state: { ...freshState('EN'), greeted: true }, optedOut: false, interpret: async () => ({ ok: false, code: 'COPILOT_UNAVAILABLE' }), agent, support: 's', privacy: 'p', surface: 'TELEGRAM', yields: channelYieldReads({}, async () => true, yieldFixture())('c') });
+    expect(decided.action).toBe('PROPOSE'); expect(said(decided)).toMatch(/^These are the USDC markets on Base\.[\s\S]*4\.12% APY/); expect(copilotOf(decided.state).yields).toMatchObject({ ids: ['aave-v3:base:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'] });
   });
   it('are not offered where the operator turned tools off', () => { expect(channelYieldTools({ FLOFI_COPILOT_TOOLS: 'off' }, async () => true, yieldFixture())).toBeNull(); });
 });

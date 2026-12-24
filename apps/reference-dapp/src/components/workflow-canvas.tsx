@@ -74,6 +74,7 @@ import { planCanvasDuplicate } from '../domain/editor-history';
 import { EditorNetworkChips, useEditorStepper } from './editor-chrome';
 import type { Workflow } from '../domain/initial-workflow';
 import { holdTyping, type TypingHold } from '../domain/typing-hold';
+import { takenFromPlan } from '../state/derived-amounts';
 import { canvasViewportFor, canvasViewportSignature, SIMULATION_VIEWPORT, type CanvasViewportInputs } from '../domain/mode-a';
 
 export type CrossChainRuntimeStatus = 'Completed' | 'Failed' | 'Recovery required' | 'Pending';
@@ -1325,6 +1326,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
       const tail = terminalStep(workflow), source = tail && 'node' in tail && tail.output.kind === 'asset' && !hasCanvasDraft({ amountInputs, cryptoSelections, bridgeNetworkInputs, recipientInputs }, tail.node.nodeId) ? tail : null;
       const estimate = source && source.output.kind === 'asset' ? knownLiveEstimate(workflow, source.node.nodeId) : null;
       const inherited = source && source.output.kind === 'asset' ? inheritedAmount(estimate, source.output.asset.decimals, source.output.asset.address === null) : null;
+      if (inherited) takenFromPlan({ workflow, context }, inherited);
       const id = startActionSetup(action, position, wallet.account ?? undefined, environment, inherited ?? undefined, source?.node.nodeId, solanaStart ?? undefined);
       selectNodes([id], id); setFeedback(''); setLastAdded(action); return;
     }
@@ -1437,6 +1439,7 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
     const reason = consumer.chainId === output.asset.chainId ? 'asset' : 'network';
     const producerDrafted = hasCanvasDraft({ amountInputs, cryptoSelections, bridgeNetworkInputs, recipientInputs }, source);
     const amount = producerDrafted ? null : inheritedAmount(knownLiveEstimate(connected, source), output.asset.decimals, output.asset.address === null);
+    if (amount) takenFromPlan({ workflow: connected, context }, amount);
     const propose = () => setProposedDrafts(current => new Set([...current, target]));
     const router = routerDetails(consumer), universal = universalBridgeDetails(consumer);
     if ((router || universal) && canEditCanvasAmount(consumer, context, connected)) {

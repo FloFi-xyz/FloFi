@@ -8,6 +8,7 @@ import type { CopilotAgentRequest, CopilotAgentResult } from '../../domain/copil
 import { act, intent } from '../../domain/copilot-session.test-harness';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from '../../domain/intelligence/intelligence.test-harness';
 import { setActiveNetworkScope } from '../../domain/network-scope';
+import { workflowCall } from '../../server/copilot-agent';
 import { decideTurn, freshState, parseState, type ChannelAgent, type ChannelState, type TurnDecision } from '../core/conversation.ts';
 import { statusAction } from '../core/status.ts';
 import type { InboundContent } from '../core/types.ts';
@@ -121,12 +122,16 @@ describe('Telegram network question', () => {
     expect(await ask('Em qual rede?', `enviar 10 usdc para 0x${'a1'.repeat(20)}`)).not.toContain('Solana');
   });
   it('closing an unfinished request says that a proposal already prepared is still there', async () => {
-    const c = chat('PT', { agent: [{ ok: true, text: '', intent: swap(), lifecycle: null }, { ok: true, text: '', intent: swap({ amount: '0.2' }), lifecycle: null }] });
-    await c.tap((await c.say('trocar 0.1 usdc para eth')).replies[0]!.choices[0]!.id);
-    expect(c.state.pending).toBeTruthy();
-    await c.say('trocar 0.2 usdc para eth');
-    expect(texts(await c.say('pode cancelar o pedido'))).toEqual(['Descartei o pedido pendente.\nA proposta que eu já tinha preparado não mudou. Para cancelá-la, responda CANCELAR.']);
-    expect(c.state.pending).toBeTruthy();
+    // With the agent the model names what ends (`remove_workflow_step`); without it FloFi reads the sentence.
+    const dropped = workflowCall('remove_workflow_step', JSON.stringify({ language: 'PT', target: { step: null, ordinal: null }, scope: null, all: false }), null), said = (intent: unknown): CopilotAgentResult => ({ ok: true, text: '', intent, lifecycle: null });
+    if (!dropped?.ok || dropped.terminal.kind !== 'INTENT') throw new Error(JSON.stringify(dropped));
+    for (const [c, first] of [[chat('PT', { agent: [said(swap()), said(swap({ amount: '0.2' })), said(dropped.terminal.intent)] }), 'Certo, descartei esse pedido.'], [chat('PT', { interpreted: [swap(), swap({ amount: '0.2' })] }), 'Descartei o pedido pendente.']] as const) {
+      await c.tap((await c.say('trocar 0.1 usdc para eth')).replies[0]!.choices[0]!.id);
+      expect(c.state.pending).toBeTruthy();
+      await c.say('trocar 0.2 usdc para eth');
+      expect(texts(await c.say('pode cancelar o pedido'))).toEqual([`${first}\nA proposta que eu já tinha preparado não mudou. Para cancelá-la, responda CANCELAR.`]);
+      expect(c.state.pending).toBeTruthy();
+    }
   });
 });
 

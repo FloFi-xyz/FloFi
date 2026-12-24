@@ -51,6 +51,19 @@ describe('platform guide', () => {
       expect(platformAnswer('CONNECT_WALLET', 'PT', surface).text).toMatch(/^Use Conectar carteira na FloFi e escolha sua carteira: FloFi Wallet \(a sua, quando você entra em uma conta FloFi\), Phantom \(Solana ou EVM\), MetaMask, /);
     }
   });
+  // BUILD-FLOFI-AI-ORCHESTRATION-001: the agent of the web chat has the tools; nothing else that reads this guide does.
+  it('says what can be asked in the web chat, only there and only with its assistant', () => {
+    for (const topic of ['SAVED_RECIPIENTS', 'SAVED_WALLETS', 'WORKFLOW_SAVING', 'NOTIFICATIONS', 'ACCOUNT_SETTINGS', 'AUTOMATIONS', 'HISTORY', 'CONNECT_WALLET'] as const) for (const [language, asks] of [['EN', /You can also ask here/], ['PT', /Você também pode (?:pedir|perguntar) aqui/]] as const) {
+      const page = platformAnswer(topic, language, 'WEB', false).text, chat = platformAnswer(topic, language, 'WEB').text;
+      expect(chat.startsWith(`${page} `), topic).toBe(true); expect(chat.slice(page.length)).toMatch(asks); expect(chat).not.toContain('—');
+      // The Automations page of the web app also takes a request of the chat beside it, with its assistant or without. No other surface shows or changes a saved automation.
+      const elsewhere = topic === 'AUTOMATIONS' ? page.slice(0, page.search(asks) - 1) : page;
+      for (const surface of ['TELEGRAM', 'WHATSAPP', 'MCP'] as const) expect(platformAnswer(topic, language, surface).text, `${topic} ${surface}`).toBe(elsewhere);
+    }
+    for (const language of ['EN', 'PT'] as const) { expect(platformAnswer('AUTOMATIONS', language, 'MCP').text).not.toMatch(/ask here|pedir aqui/); expect(platformAnswer('AUTOMATIONS', language, 'WEB', false).text).toMatch(/"(?:pause it|pausa essa)"/); }
+    // Keys, sign-in and the account's end stay on their pages.
+    for (const topic of ['DELETE_ACCOUNT', 'PRIVACY_SECURITY', 'AUTHORIZATIONS'] as const) expect(platformAnswer(topic, 'EN', 'WEB').text).toBe(platformAnswer(topic, 'EN', 'WEB', false).text);
+  });
   it('never applies a change outside the web app, and every answer is complete in both languages', () => {
     for (const topic of PLATFORM_TOPICS) for (const language of ['EN', 'PT'] as const) {
       const answer = platformAnswer(topic, language, 'TELEGRAM');

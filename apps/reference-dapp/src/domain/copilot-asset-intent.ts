@@ -45,18 +45,15 @@ export function withoutDestinationAmounts(text: string, sent?: string | null): s
  * `receiving`: the text describes a new action, so "to 1 USDC" names what the user wants to receive. An edit ("change the swap to 4 USDC") is never
  * read this way: there the number is the step's new amount (the model reads it; this module keeps its pre-existing reading).
  */
-export function explicitOutputAsset(text: string, receiving = false, sent?: string | null): string | null {
+export const explicitOutputAsset = (text: string, receiving = false, sent?: string | null): string | null => explicitOutputAssets(text, receiving, sent)[0] ?? null;
+/** Every token written in the receiving role, latest first: a message that asks for more than one thing has more than one. */
+export function explicitOutputAssets(text: string, receiving = false, sent?: string | null): readonly string[] {
   const clauses = [...text.matchAll(/\b(?:receiv(?:e|ing)|get(?:ting)?|recebendo|receber|receba|recebo)\s+(?:(?:as|in|em|como)\s+)?([^,;!?\n]+)/gi),
     ...text.matchAll(/(?=\b(?:para|to|por|for)\s+([^,;!?\n]+?)\s+(?:na|no|on|in)\s+)/gi)].map(match => ({ index: match.index, value: match[1]! }));
   // BUILD-FLOFI-UX-FIX-003: "bridge ETH to 1 USDC": the token after a destination amount is the destination asset.
   if (receiving) for (const found of destinationAmounts(text, sent)) clauses.push({ index: found.index, value: found.asset });
-  clauses.sort((a, b) => a.index - b.index);
-  for (const clause of clauses.reverse()) {
-    // "receive 1 USDC": the number is the destination amount; the token follows it.
-    const found = reference(clause.value.replace(LEADING_AMOUNT, ''));
-    if (found) return found;
-  }
-  return null;
+  // "receive 1 USDC": the number is the destination amount; the token follows it.
+  return clauses.sort((a, b) => a.index - b.index).reverse().flatMap(clause => reference(clause.value.replace(LEADING_AMOUNT, '')) ?? []);
 }
 export function explicitInputAsset(text: string, receiving = false, sent?: string | null): string | null {
   // BUILD-FLOFI-UX-FIX-003: "bridge ETH to 1 USD" names 1 USD as what the user wants to receive; that clause never names the asset sent.

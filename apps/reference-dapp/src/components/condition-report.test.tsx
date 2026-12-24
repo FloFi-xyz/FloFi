@@ -63,6 +63,36 @@ describe('the first thing a condition misses', () => {
     focusConditionProblem(page([other])); expect(problem.focus).toHaveBeenCalledOnce(); expect(() => focusConditionProblem({ querySelector: () => null, querySelectorAll: () => [] } as unknown as ParentNode)).not.toThrow();
   });
 });
+describe('a value that comes later moves nothing', () => {
+  const input = { version: 1, kind: 'PRICE_TRIGGER', name: 'n', timezone: TZ, expression: WHOLE, action: null, expiresAt: null } as never, ONE = { ...WHOLE, root: { op: 'IS', id: 'eth', metric: 'PRICE', comparison: 'LT', value: '3000', subject: { asset: 'ETH' } } } as Expression;
+  const show = (expression: Expression, more: object = {}) => harness.render(<ConditionPreview owner={owner} input={input} expression={expression} timezone={TZ} sources={() => ['CHAINLINK']} {...more}/>), flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
+  const items = (tree: ReturnType<typeof show>) => treeNodes(tree).filter(node => node.type === 'li').map(node => treeText(node)), rooms = (tree: ReturnType<typeof show>) => treeNodes(tree).flatMap(node => typeof node.props['data-room'] === 'string' ? [node.props['data-room'] as string] : []);
+  it('the box is whole from the start: each comparison in its words, with the room of its value, its source and the sentence about all of it, and nothing in it says a value', () => {
+    f.preview.mockReturnValue(new Promise(() => undefined)); const tree = show(ONE); expect(items(tree)).toEqual(['The ETH price is below $3,000']);
+    const [value, meta, verdict, ...more] = rooms(tree); expect(more).toEqual([]); expect(value).toBe('$3,000 Not met'); expect(meta).toMatch(/^Chainlink · .+/); expect(verdict).toMatch(/^(Already met now|One of these values)/); expect(treeText(tree)).not.toMatch(/Not met|Chainlink|Already met|whole condition/);
+    // The same number of lines as the answer has: a day and a time have no source, and a part that has to hold for a time has no sentence of its own.
+    expect(items(show(WHOLE))).toHaveLength(4); expect(rooms(show(WHOLE))).toHaveLength(7);
+  });
+  it('whatever the values are, one sentence is said in the room that was kept for it', async () => {
+    const answers = [[report({ truth: 'FALSE', leaves: [leaf('eth', 'PRICE', { value: '3100', truth: 'FALSE' })] }), 'The whole condition is not met.'], [report({ truth: 'TRUE', leaves: [leaf('eth', 'PRICE', { value: '2950' })] }), 'Already met now: FloFi tells you the next time it becomes true.'],
+      [report({ leaves: [leaf('eth', 'PRICE', { truth: 'UNKNOWN', code: 'PRICE_UNAVAILABLE' })] }), 'One of these values cannot be read now. You can still save.']] as const;
+    for (const [value, sentence] of answers) {
+      harness.unmount(); harness = new TreeHarness(); f.preview.mockReturnValue(new Promise(() => undefined)); const kept = rooms(show(ONE)).at(-1); harness.unmount(); harness = new TreeHarness();
+      f.preview.mockResolvedValue({ ok: true, value: { report: value } }); show(ONE); await flush(); const tree = show(ONE), status = treeNodes(tree).find(node => node.props.role === 'status')!; expect(treeText(status)).toBe(sentence); expect(rooms(tree)).toEqual([kept]); expect(sentence.length).toBeLessThanOrEqual(kept!.length);
+    }
+  });
+  it('a condition that is decided with one value unread says both, in the room that was kept for them', async () => {
+    const both = { ...WHOLE, root: { op: 'OR', id: 'g', nodes: [ONE.root, { op: 'IS', id: 'btc', metric: 'PRICE', comparison: 'LT', value: '90000', subject: { asset: 'BTC' } }] } } as Expression, unread = 'One of these values cannot be read now. You can still save.';
+    for (const [truth, decided, sentence] of [['TRUE', 'TRUE', `Already met now: FloFi tells you the next time it becomes true. ${unread}`], ['FALSE', 'FALSE', `The whole condition is not met. ${unread}`], ['UNKNOWN', 'FALSE', unread]] as const) {
+      harness.unmount(); harness = new TreeHarness(); f.preview.mockReturnValue(new Promise(() => undefined)); const kept = rooms(show(both)).at(-1); harness.unmount(); harness = new TreeHarness();
+      f.preview.mockResolvedValue({ ok: true, value: { report: report({ truth, leaves: [leaf('eth', 'PRICE', { value: '2900', truth: decided }), leaf('btc', 'PRICE', { truth: 'UNKNOWN', code: 'PRICE_UNAVAILABLE' })] }) } }); show(both); await flush();
+      const tree = show(both), status = treeNodes(tree).find(node => node.props.role === 'status')!; expect(treeText(status)).toBe(sentence); expect(rooms(tree)).toEqual([kept]); expect(sentence.length).toBeLessThanOrEqual(kept!.length);
+    }
+  });
+  it('asks for nothing until it is known that these can be read here', async () => {
+    f.preview.mockResolvedValue({ ok: true, value: { report: report() } }); show(ONE, { enabled: false }); await flush(); expect(f.preview).not.toHaveBeenCalled(); show(ONE); expect(f.preview).toHaveBeenCalledOnce();
+  });
+});
 describe('the values before saving', () => {
   const input = { version: 1, kind: 'PRICE_TRIGGER', name: 'n', timezone: TZ, expression: WHOLE, action: null, expiresAt: null } as never;
   const show = (expression: Expression = WHOLE) => harness.render(<ConditionPreview owner={owner} input={input} expression={expression} timezone={TZ}/>), text = () => treeText(show()), flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };

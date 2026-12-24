@@ -32,9 +32,9 @@ const turn = (text: string) => ({
   content: { kind: 'TEXT' as const, text }, state: freshState('EN'), optedOut: false, support: 'support@flofi.test', privacy: 'https://flofi.test/privacy',
   portfolio: { wallets: [wallet], tag: 'grant', port: { balances, snapshot } },
   interpret: async () => ({ ok: false as const, code: 'COPILOT_UNAVAILABLE' }),
-  agent: async () => ({ ok: true as const, text: '', lifecycle: null,
-    intent: intent.action(act.swap({ network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH' })) }),
 });
+/** What the model types of "half my USDC": the share, never an amount. */
+const half = async () => ({ ok: true as const, text: '', lifecycle: null, intent: intent.action(act.swap({ network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH' })), typed: { steps: [{ share: { kind: 'PERCENT' as const, value: '50' } }] } });
 it('keeps linked balances local to the authorized Telegram chat', async () => {
   const input = turn('my balances');
   expect((await decideTurn({ ...input, portfolio: null })).outcome).toBe('PORTFOLIO_CONSENT_REQUIRED');
@@ -45,7 +45,7 @@ it('keeps linked balances local to the authorized Telegram chat', async () => {
   expect(balances).not.toHaveBeenCalled();
 });
 it('uses a fresh exact source for a percentage proposal', async () => {
-  const out = await decideTurn(turn('Swap half my USDC for ETH on Base'));
+  const out = await decideTurn({ ...turn('Swap half my USDC for ETH on Base'), agent: half });
   expect(out).toMatchObject({ action: 'PROPOSE', state: { shareWallet: wallet, portfolioTag: 'grant' } });
   expect(JSON.stringify(out.command)).toContain('"50"');
 });
@@ -53,14 +53,18 @@ it('uses a fresh exact source for a percentage proposal', async () => {
 // BUILD-FLOFI-DEFI-INTELLIGENCE-001 (A07): the person's own funds in Telegram, by the web chat's own reading, snapshot and figures, under their grant.
 const granted = [{ namespace: 'eip155' as const, address: FIXTURE_EVM }, { namespace: 'solana' as const, address: FIXTURE_SOLANA }, { namespace: 'eip155' as const, address: FIXTURE_OTHER_EVM }];
 const PRIVATE = /7[,.]?162|5[,.]?662|1[,.]?500|2[,.]?162|5[,.]?112|cbBTC|NOPE|0x1111|0x2222|7xKX|US\$|\$\d/;
-/** A granted chat over the whole fixture. `agent` answers as the scripted model; its requests are captured. */
+const HELLO: CopilotAgentResult = { ok: true, text: 'Hello.', intent: null, lifecycle: null };
+/**
+ * A granted chat over the whole fixture. Without `agent` there is no model and FloFi's own reader answers; with it that answer is the scripted model's to each message (what the person typed is its to
+ * read), and its requests are captured.
+ */
 function chat(options: { portfolio?: TelegramPortfolio | null | undefined; agent?: CopilotAgentResult; language?: 'EN' | 'PT' } = {}) {
   const read = vi.fn(async (wallets: readonly SnapshotWallet[]) => ({ ok: true as const, snapshot: fixtureSnapshot({ wallets }) }));
   const access = 'portfolio' in options ? options.portfolio : { wallets: granted, tag: 'grant-one', port: { balances, snapshot: read } };
   const requests: CopilotAgentRequest[] = [], c = { state: freshState(options.language ?? 'EN') as ChannelState, access, read, requests, async say(text: string) {
     const out = await decideTurn({ content: { kind: 'TEXT', text }, state: parseState(JSON.stringify(c.state), 'EN'), optedOut: false, support: 'support@flofi.test', privacy: 'https://flofi.test/privacy',
       ...c.access !== undefined ? { portfolio: c.access } : {}, market: { read: vi.fn(async () => ({})) } as never, interpret: async () => ({ ok: false as const, code: 'COPILOT_UNAVAILABLE' }),
-      agent: async request => { requests.push(request); return options.agent ?? { ok: true as const, text: 'Hello.', intent: null, lifecycle: null }; } });
+      ...options.agent ? { agent: async (request: CopilotAgentRequest) => { requests.push(request); return options.agent!; } } : {} });
     c.state = out.state;
     return { out, text: out.replies.map(reply => reply.text).join('\n') };
   } };
@@ -96,10 +100,10 @@ describe('portfolio questions in Telegram', () => {
   });
   it('an order, an alert, custody and where to earn are the model\'s here too, first or after a report', async () => {
     for (const [before, question] of [[null, 'Can you wrap my ETH?'], [null, 'Does FloFi hold my funds?'], [null, 'posso perder meu dinheiro?'], [null, 'how much would my USDC make on Kamino?'], ['How much do I have?', 'now wrap 0.1 ETH'], ['Quanto eu tenho?', 'agora passa 10 USDC pra Solana'], ['Quanto eu tenho?', 'e o TVL da Aave?']] as const) {
-      const c = chat(); if (before) await c.say(before);
+      const c = chat({ agent: HELLO }); if (before) await c.say(before);
       const reads = c.read.mock.calls.length, { out } = await c.say(question);
       expect(out.outcome, question).not.toBe('PORTFOLIO_READ');
-      expect(c.requests, question).toHaveLength(1);
+      expect(c.requests, question).toHaveLength(before ? 2 : 1);
       expect(c.read, question).toHaveBeenCalledTimes(reads);
     }
   });
@@ -112,12 +116,24 @@ describe('portfolio questions in Telegram', () => {
       expect(text, question).not.toMatch(never);
     }
   });
-  it('the most ordinary refusal is replaced in sentences left to the model; a right answer is not', async () => {
-    const refusing = (text: string) => ({ agent: { ok: true, text, intent: null, lifecycle: null } as CopilotAgentResult });
-    for (const question of ['Se eu somar tudo, quanto eu tenho?', 'When I look at my wallet, how much USDC do I have?', "why can't you tell me how much I have?"]) expect((await chat(refusing("I can't see your balance.")).say(question)).out.outcome, question).toBe('PORTFOLIO_READ');
-    const kept = await chat(refusing('An approval lets a contract move tokens up to a limit. FloFi does not have access to your wallet.')).say('I would like to know how approvals work for tokens');
-    expect(kept.out.outcome).toBe('COPILOT_ANSWER');
-    expect(kept.text).toContain('An approval lets a contract');
+  it('what the model says in words is its answer, and no report stands in for it: it has a call for that one', async () => {
+    const saying = (text: string) => ({ agent: { ok: true, text, intent: null, lifecycle: null } as CopilotAgentResult });
+    for (const [question, words] of [['how many of my tokens are at risk if I lose my phone?', 'None: FloFi is non-custodial, it cannot access or move your funds.'], ['quanto do meu saldo o FloFi cobra de taxa?', 'Nada do seu saldo: a taxa sai do valor da operação.'],
+      ['I would like to know how approvals work for tokens', 'An approval lets a contract move tokens up to a limit. FloFi does not have access to your wallet.']] as const) {
+      const c = chat(saying(words)), { out, text } = await c.say(question);
+      expect([out.outcome, text], question).toEqual(['COPILOT_ANSWER', words]); expect(c.read, question).not.toHaveBeenCalled();
+    }
+  });
+  it('typed to a model that is down, a question about them is answered by the reader, after the one call', async () => {
+    for (const [question, said] of [['Quanto que eu tenho no meu portfolio?', 'Você tem US$ 7.162,00'], ['what is my net worth?', 'You have $7,162.00']] as const) {
+      const c = chat({ agent: { ok: false, code: 'COPILOT_BUSY' } }), { out, text } = await c.say(question);
+      expect(out, question).toMatchObject({ outcome: 'PORTFOLIO_READ', privateReport: true }); expect(text, question).toContain(said); expect(c.requests, question).toHaveLength(1);
+    }
+    // Nothing that is more than a look at them is guessed, and neither is a short answer to what the model asked last.
+    for (const question of ['swap half my USDC for ETH on Base', 'me avise quando meu portfolio chegar a 1000 dólares', '100 USDC', 'sim']) {
+      const c = chat({ agent: { ok: false, code: 'COPILOT_UNAVAILABLE' } }), { out } = await c.say(question);
+      expect(out, question).toMatchObject({ outcome: 'COPILOT_FAILED', command: null }); expect(c.read, question).not.toHaveBeenCalled();
+    }
   });
   it('no grant, no deployment and a grant are three different answers', async () => {
     const none = await chat({ portfolio: null }).say('How much do I have?'), off = await chat({ portfolio: undefined }).say('How much do I have?');
@@ -142,20 +158,26 @@ describe('portfolio questions in Telegram', () => {
     expect((await other.say('e na Base?')).out.outcome).not.toBe('PORTFOLIO_READ');
   });
   it('nothing of a report is in the state kept for the chat, nor in the next request to a model', async () => {
-    const c = chat();
-    for (const question of ['How much do I have?', 'What tokens do I have?', 'show my positions']) await c.say(question);
+    const own = chat();
+    for (const question of ['How much do I have?', 'What tokens do I have?', 'show my positions']) expect((await own.say(question)).text, question).toMatch(PRIVATE);
+    expect(JSON.stringify(own.state)).not.toMatch(PRIVATE);
+    // The model asks FloFi to show it, and reads that it was shown.
+    const c = chat({ agent: { ...HELLO, asks: [{ kind: 'PORTFOLIO', asked: { ask: 'TOTAL' } }], text: '' } as CopilotAgentResult });
+    for (const question of ['How much do I have?', 'What tokens do I have?', 'show my positions']) expect((await c.say(question)).text, question).toMatch(PRIVATE);
     expect(JSON.stringify(c.state)).not.toMatch(PRIVATE);
     await c.say('what is slippage?');
-    expect(c.requests).toHaveLength(1);
-    expect(JSON.stringify(c.requests[0])).toContain(PORTFOLIO_RECALL.SHOWN);
-    expect(JSON.stringify(c.requests[0])).not.toMatch(PRIVATE);
+    expect(c.requests).toHaveLength(4);
+    expect(JSON.stringify(c.requests[3])).toContain(PORTFOLIO_RECALL.SHOWN);
+    expect(JSON.stringify(c.requests)).not.toMatch(PRIVATE);
   });
-  it('the model may ask FloFi to show it, or refuse: the report goes out under the grant, never without one', async () => {
-    for (const agent of [{ ok: true, text: '', intent: null, lifecycle: null, portfolio: { ask: 'TOTAL' } }, { ok: true, text: 'I cannot show your wallet balance here.', intent: null, lifecycle: null }] as CopilotAgentResult[]) {
-      const asked = await chat({ agent }).say('Combien ai-je dans mon portefeuille ?');
-      expect(asked.out).toMatchObject({ outcome: 'PORTFOLIO_READ', privateReport: true });
-      expect(asked.text).toContain('$7,162.00');
-      expect((await chat({ agent, portfolio: null }).say('Combien ai-je dans mon portefeuille ?')).out.outcome).toBe('PORTFOLIO_CONSENT_REQUIRED');
+  it('the model may ask FloFi to show it: the report goes out under the grant, never without one, whatever language they wrote in', async () => {
+    // The older server states the one ask in its own field.
+    for (const agent of [{ ok: true, text: '', intent: null, lifecycle: null, portfolio: { ask: 'TOTAL' } }, { ok: true, text: '', intent: null, lifecycle: null, asks: [{ kind: 'PORTFOLIO', asked: { ask: 'TOTAL' } }] }] as CopilotAgentResult[]) for (const [question, total] of [['Combien ai-je dans mon portefeuille ?', '$7,162.00'], ['show me what I have', '$7,162.00'], ['me mostra quanto eu tenho', 'US$ 7.162,00']] as const) {
+      const asked = await chat({ agent }).say(question);
+      expect(asked.out, question).toMatchObject({ outcome: 'PORTFOLIO_READ', privateReport: true });
+      expect(asked.text, question).toContain(total);
+      const none = chat({ agent, portfolio: null }); expect((await none.say(question)).out.outcome).toBe('PORTFOLIO_CONSENT_REQUIRED'); expect(none.read).not.toHaveBeenCalled();
+      const off = (await chat({ agent, portfolio: undefined }).say(question)).out; expect([off.outcome, off.privateReport]).toEqual(['PORTFOLIO_NOT_HERE', undefined]);
     }
   });
   it('more wallets than one read takes are counted and make the total partial, never dropped in silence', async () => {
@@ -208,5 +230,10 @@ describe('portfolio questions in Telegram', () => {
   it('FloFi\'s open question keeps its answer', async () => {
     const c = chat(); await c.say('Swap half my USDC for ETH on Base');
     expect((await c.say('how much do I have?')).out.outcome).toBe('PORTFOLIO_READ');
+    // Which wallet's balance to use is FloFi's question: a number on its own is one of its list, and never an amount.
+    const which = chat({ agent: await half() as CopilotAgentResult }), asked = await which.say('Swap half my USDC for ETH on Base'); expect(asked.out.outcome).toBe('CHOOSE_BALANCE'); expect(asked.text).toContain('Wallet 3 · 0x2222…2222');
+    balances.mockClear(); const picked = await which.say('3'); expect(balances).toHaveBeenCalledWith(granted[2]); expect(picked.out.command).toBeNull(); expect(which.requests).toHaveLength(1);
+    // Only right after it: later the same number is the model's to read.
+    const model = { agent: await half() as CopilotAgentResult }, later = chat(model); await later.say('Swap half my USDC for ETH on Base'); model.agent = HELLO; await later.say('o que é slippage?'); balances.mockClear(); await later.say('3'); expect(balances).not.toHaveBeenCalled();
   });
 });

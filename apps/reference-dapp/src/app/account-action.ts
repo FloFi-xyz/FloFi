@@ -5,9 +5,13 @@
  * verified HttpOnly session (sealed cookie + server-side record), never from an argument. Arguments are a Privy access token (verified
  * server-side and never stored or logged), wallet ids, addresses, labels and choices: never a key, phrase or code. None of these actions
  * signs, submits or authorizes a transaction, and none creates or imports a wallet: that happens in Privy, in the person's browser.
+ *
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: where an action takes `scope`, a caller may name the account its page was loaded for (`accounts/account-scope.ts`). It is only compared with the session's, before
+ * anything is read or written, and another account is ACCOUNT_SESSION_CHANGED. Without it, the action is as it always was.
  */
 import { accountAvailability, accountCookieOptions, accountHost, clearAccountCookie, clearMoveCookie, currentAccountSession, currentMoveIntent, nextPath, setAccountCookie, setMoveCookie,
   supersede, type AccountAvailability, type AccountHost } from '../accounts/account-host';
+import { assertAccountScope } from '../accounts/account-scope';
 import { ExistingAccountFound, type MaskedMethod } from '../accounts/account-service';
 import type { IdentityKind } from '../accounts/account-model';
 import type { RetirementBlocker } from '../accounts/account-store';
@@ -59,9 +63,11 @@ async function freshWalletProof(namespace: 'eip155' | 'solana'): Promise<{ names
   const issued = Date.parse(proof.expiresAt) / 1000 - WALLET_SESSION_TTL_SECONDS;
   return Date.now() / 1000 - issued <= ACCOUNT_REAUTH_SECONDS ? { namespace, address: proof.account, issued } : fail('WALLET_PROOF_STALE');
 }
-async function signedIn(): Promise<{ host: AccountHost; session: AccountSessionToken }> {
+async function signedIn(scope?: string | null): Promise<{ host: AccountHost; session: AccountSessionToken }> {
   const h = await host(), session = await currentAccountSession(h);
-  return session ? { host: h, session } : fail('ACCOUNT_SESSION_REQUIRED');
+  if (!session) return fail('ACCOUNT_SESSION_REQUIRED');
+  if (scope !== undefined) assertAccountScope(scope, (await platformStateHost()).tenantId, session.accountId);
+  return { host: h, session };
 }
 /** Where Disconnect lands: the deployment's own sign-in page (`https://flofi.xyz/login` in production). */
 export async function loginUrl(): Promise<string> {
@@ -74,12 +80,18 @@ export async function loginUrl(): Promise<string> {
  */
 export type AccountState = { readonly availability: AccountAvailability; readonly account: AccountView | null; readonly privy: PrivyBrowserConfig | null;
   /** BUILD-FLOFI-UNIFIED-WALLET-RESOLUTION-P0-001: a signed-in session whose account could not be read (not "no account"). */
-  readonly accountUnavailable?: true };
-export async function accountState(): Promise<AccountState> {
+  readonly accountUnavailable?: true;
+  /** The caller named the account its page was loaded for (`scope`), and the session is another one: nothing of that one was read. */
+  readonly accountChanged?: true };
+export async function accountState(scope?: string | null): Promise<AccountState> {
   let h: AccountHost | null;
   try { h = await accountHost(); } catch { h = null; }
   const availability = accountAvailability(process.env, h), session = await currentAccountSession(h);
   if (!h || !session) return { availability, account: null, privy: h?.privy ?? null };
+  if (scope !== undefined) {
+    try { assertAccountScope(scope, (await platformStateHost()).tenantId, session.accountId); }
+    catch (cause) { return { availability, account: null, privy: h.privy, ...failure(cause).code === 'ACCOUNT_SESSION_CHANGED' ? { accountChanged: true as const } : { accountUnavailable: true as const } }; }
+  }
   const account = await h.service.view(session).catch(() => undefined);
   return { availability, account: account ?? null, privy: h.privy, ...account === undefined ? { accountUnavailable: true as const } : {} };
 }
@@ -323,9 +335,9 @@ async function clearBitcoinWalletCookie(): Promise<void> {
   (await cookies()).set(sessionCookieName(BITCOIN_WALLET_COOKIE, secure), '', accountCookieOptions(secure, 0));
 }
 
-export async function bitcoinWalletList(accessToken: string | null): Promise<Result<{ embedded: readonly string[]; external: string | null; externalLinked: boolean }>> {
+export async function bitcoinWalletList(accessToken: string | null, scope?: string | null): Promise<Result<{ embedded: readonly string[]; external: string | null; externalLinked: boolean }>> {
   try {
-    const { host: h, session } = await signedIn();
+    const { host: h, session } = await signedIn(scope);
     const [external, embedded] = await Promise.all([externalBitcoinWallet(h, session), accessToken ? h.service.ownedBitcoinWallets(session, accessToken) : []]);
     return { ok: true as const, value: { embedded, external: external.address, externalLinked: external.linked } };
   } catch (cause) { return failure(cause, 'BITCOIN_WALLET_UNAVAILABLE'); }
@@ -413,17 +425,17 @@ export async function linkSolanaDepositWallet(scope: string, expected: string, p
     return { ok: true, value: null };
   } catch (cause) { return failure(cause, 'ACCOUNT_WALLET_LINK_FAILED'); }
 }
-export async function renameAccountWallet(id: string, label: string): Promise<Result<null>> {
+export async function renameAccountWallet(id: string, label: string, scope?: string | null): Promise<Result<null>> {
   try {
-    const { host: h, session } = await signedIn(), wallet = parseAccountWalletId(id) ?? fail('ACCOUNT_WALLET_INVALID');
+    const { host: h, session } = await signedIn(scope), wallet = parseAccountWalletId(id) ?? fail('ACCOUNT_WALLET_INVALID');
     await h.store.renameWallet(session.accountId, wallet!.ecosystem, wallet!.address, label);
     return { ok: true, value: null };
   } catch (cause) { return failure(cause); }
 }
 /** Removes FloFi's association only. The wallet, its keys at the provider and its assets are unchanged. */
-export async function removeAccountWallet(id: string): Promise<Result<null>> {
+export async function removeAccountWallet(id: string, scope?: string | null): Promise<Result<null>> {
   try {
-    const { host: h, session } = await signedIn(), wallet = parseAccountWalletId(id) ?? fail('ACCOUNT_WALLET_INVALID');
+    const { host: h, session } = await signedIn(scope), wallet = parseAccountWalletId(id) ?? fail('ACCOUNT_WALLET_INVALID');
     await h.store.removeWallet(session.accountId, wallet!.ecosystem, wallet!.address);
     return { ok: true, value: null };
   } catch (cause) { return failure(cause); }

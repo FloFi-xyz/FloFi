@@ -5,7 +5,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { registerNetworkCatalog, resetNetworkCatalogs } from '../../domain/asset-catalogs';
-import type { CopilotAgentRequest, CopilotAgentResult } from '../../domain/copilot-agent';
+import type { CopilotAgentResult } from '../../domain/copilot-agent';
+import { intent } from '../../domain/copilot-session.test-harness';
 import { marketAskKey, type CopilotMarketFacts, type MarketDiscoveryView } from '../../domain/market-intelligence-chat';
 import { baseCatalog } from '../../server/base-mainnet.test-harness';
 import { readAutomationHandoff } from '../../domain/automation-link';
@@ -59,12 +60,13 @@ describe('a daily report on BTC and then a daily purchase, in Telegram', () => {
   const REPORT = { kind: 'DAILY_WATCH', side: null }, PURCHASE = { kind: 'SCHEDULED_DCA', side: 'BUY', amount: '1', spendAsset: 'USDC' };
   const read = (patch: object): CopilotAgentResult => ({ ok: true, text: '', lifecycle: null, intent: { version: '2', language: 'PT', kind: 'AUTOMATION', draft: { kind: 'SCHEDULED_DCA', asset: 'BTC', side: null, network: null, amount: null,
     spendAsset: null, time: '09:00', condition: null, threshold: null, percent: null, frequency: 'DAILY', weekday: null, timezone: null, ...patch } } });
+  /** With no agent FloFi's own readers read each message, and what they leave is the interpreter's (scripted here). */
   function chat() {
     let state = freshState('PT');
-    const searched: string[] = [], asked: string[] = [];
-    return { searched, asked, get state() { return state; }, say: async (text: string, ...answers: CopilotAgentResult[]) => {
-      const agent = async (request: CopilotAgentRequest): Promise<CopilotAgentResult> => { if (request.engine) asked.push(request.engine.text); const next = answers.shift(); if (next) return next; if (request.engine) return { ok: true, text: request.engine.text, intent: null, lifecycle: null }; throw new Error('unexpected model call'); };
-      const decided = await decideTurn({ content: { kind: 'TEXT', text }, state, optedOut: false, interpret: async () => { throw new Error('unexpected interpreter call'); }, agent, support: 'support@flofi.test', privacy: 'https://flofi.test/privacy', surface: 'TELEGRAM',
+    const searched: string[] = [];
+    return { searched, get state() { return state; }, say: async (text: string, ...answers: CopilotAgentResult[]) => {
+      const interpret = async () => { const next = answers.shift(); if (!next?.ok) throw new Error('unexpected model call'); return { ok: true as const, intent: (next.intent ?? intent.question('AUTOMATIONS', null, 'PT')) as never }; };
+      const decided = await decideTurn({ content: { kind: 'TEXT', text }, state, optedOut: false, interpret, support: 'support@flofi.test', privacy: 'https://flofi.test/privacy', surface: 'TELEGRAM',
         market: async (request, facts): Promise<CopilotMarketFacts> => { if (request.kind !== 'DISCOVER') return facts ?? {}; searched.push(request.ask.query!); return { ...facts, discoveries: (request.ask.chains ?? [request.ask.chain!]).map(chain => {
           const ask = Object.fromEntries(Object.entries(request.ask).filter(([name]) => name !== 'chains')) as Omit<typeof request.ask, 'chains'>;
           return { key: marketAskKey({ ...ask, chain }), view: found(chain === BASE && /^cbbtc$/i.test(request.ask.query!)) };
@@ -80,7 +82,7 @@ describe('a daily report on BTC and then a daily purchase, in Telegram', () => {
     expect(report.text).toContain('um relatório do preço de BTC, todos os dias às 09:00 (seu fuso).'); expect(report.text).not.toContain('(UTC)'); expect(form(report.link)).toMatchObject({ deviceZone: true, input: { schedule: { time: '09:00' } } });
     // "Operação" is no token, "1USDC" is an amount, and BTC and the hour are the ones just said: only the network is missing.
     const purchase = await c.say('pode preparar uma operação de compra 1USDC por dia', read(PURCHASE));
-    expect(purchase.outcome).toBe('COPILOT_CLARIFICATION'); expect(c.asked).toEqual(['Which network should this automation use? Name the test network or mainnet explicitly.']); expect(c.searched).toEqual([]);
+    expect(purchase.outcome).toBe('COPILOT_CLARIFICATION'); expect(purchase.text).toBe('Which network should this automation use? Name the test network or mainnet explicitly.'); expect(c.searched).toEqual([]);
     // The answer completes that purchase, with no model and no other question.
     const proposed = await c.say('pode ser na Base cbBTC');
     expect(proposed).toMatchObject({ outcome: 'COPILOT_AUTOMATION_PROPOSAL', command: null, link: expect.stringMatching(/^\/app\/automations#/) });

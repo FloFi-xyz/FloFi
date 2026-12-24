@@ -448,8 +448,13 @@ describe('the closed form', () => {
     expect(portfolioScopeOf({ ask: 'TOTAL', unread: { kind: 'NETWORK', name: 'my secret network' } })).toEqual({ ask: 'TOTAL' });
     // What is idle in a protocol is a position there, whoever asks for it.
     expect(portfolioIntentOf({ ask: 'AVAILABLE', protocols: ['Aave V3'] })).toEqual({ ask: 'POSITIONS', protocols: ['Aave V3'], followUp: false });
-    // Only the person's own words say that a part was left out: a model has no such field.
-    expect(portfolioIntentOf({ ask: 'TOTAL', unserved: 'PAST' })).toEqual({ ask: 'TOTAL', followUp: false });
+    // What no report does is said by the model that read it, in a closed field: the whole in place of "all but", since the part named may be the one left out.
+    expect(portfolioIntentOf({ ask: 'TOTAL', unserved: 'PAST' })).toEqual({ ask: 'TOTAL', unserved: 'PAST', followUp: false }); expect(portfolioIntentOf({ ask: 'BALANCE', assets: ['ETH'], unserved: 'CONVERTED' })).toEqual({ ask: 'BALANCE', assets: ['ETH'], unserved: 'CONVERTED', followUp: false });
+    expect(portfolioIntentOf({ ask: 'BALANCE', assets: ['STABLECOINS'], networks: ['base'], unserved: 'EXCLUDED' })).toEqual({ ask: 'OVERVIEW', unserved: 'EXCLUDED', followUp: false });
+    expect(portfolioIntentOf({ ask: 'PERFORMANCE', assets: ['SOL'], days: 30, unserved: 'EXCLUDED' })).toEqual({ ask: 'PERFORMANCE', days: 30, unserved: 'EXCLUDED', followUp: false });
+    // "Last week" is the period of a timed question, never something it cannot do; and any other word there is nothing.
+    expect(portfolioIntentOf({ ask: 'PNL', days: 7, unserved: 'PAST' })).toEqual({ ask: 'PNL', days: 7, followUp: false }); for (const bad of ['except my USDC', 'excluded', 7, ['PAST'], null]) expect(portfolioIntentOf({ ask: 'TOTAL', unserved: bad })).toEqual({ ask: 'TOTAL', followUp: false });
+    for (const scope of [{ ask: 'OVERVIEW', unserved: 'EXCLUDED' }, { ask: 'MOVERS', days: 7, unserved: 'EXCLUDED' }, { ask: 'TOTAL', unserved: 'PAST' }]) expect(portfolioScopeOf(scope)).toEqual(scope);
   });
   it('a model\'s call is held to the words: "except" and "worth in" never become the opposite part', () => {
     expect(fittedTo('How much do I have apart from my trading USDC?', { ask: 'BALANCE', assets: ['USDC'], followUp: false })).toEqual({ ask: 'OVERVIEW', unserved: 'EXCLUDED', followUp: false });
@@ -458,6 +463,8 @@ describe('the closed form', () => {
   });
   it('a stored subject is read back only whole, with its key and nothing beside it', () => {
     const subject = { thread: { root: { ask: 'TOTAL' }, last: { ask: 'BALANCE', assets: ['USDC'] } }, key: 'abc123' };
+    // Said once, with the answer it is about: the next question does not repeat it.
+    expect(portfolioSubjectOf({ ...subject, thread: { root: { ask: 'TOTAL', unserved: 'PAST' }, last: { ask: 'OVERVIEW', unserved: 'EXCLUDED' } } })?.thread).toEqual({ root: { ask: 'TOTAL' }, last: { ask: 'OVERVIEW' } });
     expect(portfolioSubjectOf({ ...subject, total: '1200', thread: { ...subject.thread, last: { ...subject.thread.last, valueUsd: '5' } } })).toEqual(subject);
     for (const bad of [null, {}, { ...subject, key: '' }, { ...subject, key: 'a b' }, { ...subject, key: 7 }, { ...subject, thread: { root: { ask: 'TOTAL' } } }, { ...subject, thread: { root: { ask: 'X' }, last: { ask: 'TOTAL' } } }]) expect(portfolioSubjectOf(bad)).toBeNull();
   });
