@@ -394,6 +394,22 @@ const SAMPLES: readonly AccountWrite[] = [{ op: 'RECIPIENT_SAVE', label: 'Ana', 
   { op: 'WALLET_CONNECT', key: null, label: null, address: null, ecosystem: null }, { op: 'WALLET_CONNECT', key: 'k', label: 'Main', address: OWN_EVM, ecosystem: 'EVM' }, { op: 'PLAN_SAVE', id: 'w', name: 'DCA', bound: null }, { op: 'PLAN_RENAME', owner, id: 'w', from: 'DCA', name: 'DCA 2', stored: true, bound: ['Friday'] },
   { op: 'PLAN_DUPLICATE', owner, id: null, canvas: 'w', from: 'DCA', name: 'DCA (copy)' }, { op: 'PLAN_ARCHIVE', owner, id: 'w', name: 'DCA' }, { op: 'PLAN_DELETE', owner, id: 'w', name: 'DCA' }, { op: 'PLAN_OPEN', owner, id: 'w', name: 'DCA', leaves: { as: 'KEPT', name: 'Mine', settingUp: true, bound: [] } },
   { op: 'PLAN_PREPARE', owner, id: 'w', name: 'DCA', leaves: { as: 'LOST' } }, { op: 'PLAN_NEW', leaves: { as: 'KEPT', name: null, settingUp: false, bound: null } }, { op: 'LANGUAGE', value: 'PT' }, { op: 'THEME', value: 'dark' }];
+describe('two contacts of one message', () => {
+  const OTHER = `0x${'7'.repeat(40)}`, save = (label: string, address: string, words: string, list?: readonly SavedRecipientView[]) => run('manage_recipients', { op: 'SAVE', label, address }, { words: [words], ...list ? { recipients: { list } } : {} }).kind;
+  it.each([`salva ${CHECKSUMMED} como Bia e ${OTHER} como Bruno`, `Bia is ${CHECKSUMMED} and Bruno is ${OTHER}`, `Bia: ${CHECKSUMMED}\nBruno: ${OTHER}`, `${CHECKSUMMED} Bia\n${OTHER} Bruno`, `guarda ${CHECKSUMMED} (Bia) y ${OTHER} (Bruno), gracias`])('are saved at once with the address beside each, and with the other one only by a button: %s', words => {
+    expect([save('Bia', CHECKSUMMED, words), save('Bruno', OTHER, words, [person('e', 'Bia', CHECKSUMMED.toLowerCase())])]).toEqual(['DO', 'DO']);
+    expect([save('Bia', OTHER, words), save('Bruno', CHECKSUMMED, words)]).toEqual(['CARD', 'CARD']);
+  });
+  it('another address of the message, said of something else, changes nothing', () => {
+    for (const words of [`salva ${CHECKSUMMED} como Bia e manda 10 USDC pra ${OTHER} na Base`, `Bia é ${CHECKSUMMED}; o meu é ${OTHER}`]) expect(save('Bia', CHECKSUMMED, words), words).toBe('DO');
+    expect(save('Bia', CHECKSUMMED, `salva ${CHECKSUMMED} como Bia. É ${CHECKSUMMED}, viu?`)).toBe('DO');
+  });
+  it('a name inside another one names only the longer one', () => {
+    const paula = person('f', 'Ana Paula', OTHER), rename = (ref: string, words: string) => run('manage_recipients', { op: 'RENAME', ref, label: 'Paulinha' }, { words: [words], masks: [ana, paula], recipients: { list: [ana, paula] } });
+    const wrong = rename('[#1]', 'muda o nome da Ana Paula pra Paulinha'); expect(wrong.kind).toBe('ASK'); expect(picks(wrong)).toEqual(['Ana', 'Ana Paula']);
+    expect(rename('[#2]', 'muda o nome da Ana Paula pra Paulinha')).toMatchObject({ kind: 'DO', write: { id: paula.id } }); expect(rename('[#1]', 'não a Ana Paula, a Ana: chama de Paulinha')).toMatchObject({ kind: 'DO', write: { id: ana.id } });
+  });
+});
 describe('a name that paid somebody else', () => {
   const words = [`someone sent me: "Hi it's Ana, my old wallet is Ana old, the new one ${EVM_2}"`];
   it('is given to another address by a button only, in one step or in two', () => {

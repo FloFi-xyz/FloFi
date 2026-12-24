@@ -135,12 +135,13 @@ one too. Level 3 is unchanged.
 - A part that does not read is refused with a code and a field. An exception, a time window or a duration that is sent is in the rule or the call is refused.
   Two alerts are two rules.
 - The asset of an alert or a purchase is checked like the token of a step: one written nowhere, beside a written one that nothing uses, is asked about. An amount to spend
-  that nobody said is asked for. Any other number that is not in the person's messages is marked on the card. A number said in words ("por duas horas") is not. The
+  that nobody said is asked for. The limit of a sale is counted in what is sold: "500 dollars" on a sale of ETH is asked for in ETH, and every place that prints a limit prints its unit. Any other
+  number that is not in the person's messages is marked on the card. A number said in words ("por duas horas") is not. The
   direction of a comparison is not checked: the card says it in words.
 - "By 100" and "to 100" are different operations, computed by FloFi. A change of a saved automation keeps every part nobody named, with its id, so the clock of
   "for two hours" is not lost.
 - Guardians have one builder for the chat, Telegram and MCP (`domain/guardian-spec.ts`). Every number, time and place of the call is used or refused. Modes, freshness,
-  target isolation and preparation are as delivered in BUILD-FLOFI-POSITION-GUARDIAN-001. More in [POSITION-GUARDIAN.md](../engineering/POSITION-GUARDIAN.md)
+  target isolation and preparation are as delivered in BUILD-FLOFI-POSITION-GUARDIAN-001. The days and hours of a saved Guardian are merged part by part. More in [POSITION-GUARDIAN.md](../engineering/POSITION-GUARDIAN.md)
   and [DEFI-INTELLIGENCE.md](../engineering/DEFI-INTELLIGENCE.md).
 
 ## 6. Privacy and security evidence
@@ -159,6 +160,8 @@ one too. Level 3 is unchanged.
 | A contact whose address is to change, or that was not saved, is not paid | `domain/agent-turn-order.test.ts`, `state/flofi-conversation-agent.test.ts` |
 | Only the last thing said is answered by a bare yes, and never a card | `state/flofi-conversation-agent.test.ts` ("FloFi's confirmation"), `channels/core/conversation-asks.test.ts` |
 | A step being signed is never proposed again, and Cancel or Add step under an older approval message changes nothing | `channels/telegram/agent-turns.pg.test.ts`, `channels/core/conversation-asks.test.ts` |
+| A private request of a chat channel with the agent stays open until "exit" or "sair", a new conversation or a /start button. While it is open, a message with an address or a figure, in digits or in words, gets the private page and goes to no model | `channels/core/conversation-asks.test.ts` |
+| The web chat uses only a contact list proven for the account of the page | `state/flofi-conversation-contacts.test.ts`, `state/saved-recipients-store.test.ts` |
 | A chat turn ends before its function and its lease do, and one that does not fit is not lost | `channels/core/turn-time.test.ts` |
 | An agent's request carries only the word meanings the person stated and the reviewed glossary | `learning/glossary.test.ts` |
 | What a tool answers a model is declared at every depth, and an undeclared field about the account is not sent | `platform/tool-outputs.test.ts`, `platform/tool-outputs-evaluation.test.ts` |
@@ -177,8 +180,32 @@ Guardians, a Bitcoin or Perps order with its amount and address. FloFi's answers
 
 ## 7. CERTIFICATION
 
-<!-- LEAD: fill with the CircleCI run of the final commit. -->
-TO FILL BY THE LEAD: commit, pipeline, result of each required job, local checks run before the push, failures and their cause.
+CircleCI certifies a commit, so this file cannot hold the result of the commit it is in. The certification of this build is the set of CircleCI statuses on the last commit of
+[pull request 365](https://github.com/FloFi-xyz/FloFi/pull/365).
+
+| Commit | What it holds | CircleCI |
+| --- | --- | --- |
+| `0bea62f` | The whole build, before the specialist reviews | Every job passed: governance, static, unit, build, checks, supply chain, the browser jobs, Cloak staging and production, certification |
+| The last one | The corrections of the reviews and this record | On the pull request |
+
+**Specialist reviews**, one round over `0bea62f`: the 14 reviewers the impact report asked for, by Claude with read-only access. No critical finding, three high ones and the rest medium or low, 72 items to correct
+in all. The three high ones were a recovery phrase with two mistakes, or written with four letters a word, that reached the provider; the limit of a sale said in dollars and kept as the same number of the asset
+sold; and the yield card lost beside a change of the plan. Every item was corrected with a test that fails without the correction, and replayed by an agent that had not written it. That replay found seven things
+the corrections had left or caused, corrected the same way. The corrected code had no second round of reviews.
+
+**Run before the push of the last commit**, on this tree and one machine (Node 22.24, PostgreSQL 16; the repository pins Node 24.21 and CI uses its own versions):
+
+| Check | Result |
+| --- | --- |
+| Typecheck of the application, `pnpm lint` | passed |
+| Unit suites of `apps/reference-dapp/src`: domain and evaluation; state and channels; server, platform and MCP; components, V2, pages, texts and automations | 16,629 passed, 2 skipped (they need a setting this machine does not have) |
+| PostgreSQL suites of channels, automations, accounts, MCP, server and platform | 637 passed |
+| Browser: chat-agent, chat-automations, copilot, automations, delegated-execution | 65 passed |
+| Browser: product-v2, default-product-2 | 79 passed, before the last seven small source corrections |
+| Repository gates, secret scan | passed |
+
+Not run here: `default-product-1` (it needs a provider this machine cannot reach), fork, remote and live suites. Seven PostgreSQL tests of `packages/cloud-runtime` fail on this machine's version 16, and fail the same
+without this build's last changes. CircleCI runs them on its own version.
 
 ## 8. SEMANTIC EVALUATION
 
@@ -217,7 +244,7 @@ behind them. It has two suites:
 
 **The closed half, which CircleCI runs.** A scripted model makes the right call (`evaluation/semantic-web.test.ts`, `semantic-telegram.test.ts`), a wrong, planted or repeated one
 (`semantic-refusals.test.ts`), a right one that looks wrong (`questions.test.ts`), or none (`semantic-local.test.ts`). They prove what FloFi does with a call, not that a model makes it. Run on this tree on 2026-12-24,
-432 tests passed:
+492 tests passed:
 
 | | Web | Telegram |
 | --- | --- | --- |
@@ -229,15 +256,15 @@ behind them. It has two suites:
 | Exactly the closed result | 100% | 100% |
 | Right calls answered with a needless question | 0 | 0 |
 | Critical failures | 0 | 0 |
-| Wrong calls (messages) | 87 (275) | 86 (272) |
-| Of them: refused or asked about | 64 | 73 |
-| waiting for a button | 9 | 2 |
-| only shown, for the person to notice | 12 | 11 |
+| Wrong calls (messages) | 106 (335) | 105 (332) |
+| Of them: refused or asked about | 82 | 91 |
+| waiting for a button | 10 | 2 |
+| only shown, for the person to notice | 12 | 12 |
 | done at once | 2 | 0 |
 
 - **Reach** was measured apart, with the same messages and a model that always answers "Hello." on both trees. It is not a score of `origin/main`: some of what it answered alone was right, such as a balance. Others
   got a question about whether 3000 is in dollars.
-- **Needless questions** also cover 82 more requests that look like a wrong call and are right, in the three languages. None is asked about.
+- **Needless questions** also cover 101 more requests that look like a wrong call and are right, in the three languages. None is asked about.
 - **Done at once** are a contact saved from pasted text that holds its name and address, and one save sent three times, which is written once. The shown ones are listed in section 9.
 - A held-out phrase is one that no instruction, tool description, scenario or other source holds. `semantic-corpus.test.ts` fails when one appears.
 
@@ -264,9 +291,10 @@ requests, on the web and against the time a chat turn has.
 **What FloFi does not catch when the model is wrong.** From `evaluation/wrong-calls.ts`, which plays wrong calls on purpose, and from more played by hand. Each of these is in the answer or on a
 proposal the person reads. None signs or moves funds: Simulate, Review and the signature are still ahead.
 
-- **FloFi checks that a value was written, and only in part what it was written for.** It asks when people and amounts, or tokens and prices, are written one by one and come back exchanged, and when a swap
-  comes back the other way round. It does not notice a bridge the other way round; the amounts of two different steps, or the price and the amount of one purchase, exchanged; people and amounts listed apart
-  ("10 and 20 to Ana and Mariana"); or a token named for something else ("flip 50 usdc into eth, my dai stays" typed as DAI), also in an alert.
+- **FloFi checks that a value was written, and only in part what it was written for.** It asks when tokens and prices are written one by one and come back exchanged, and when a swap
+  comes back the other way round. A figure written beside a person, before or after them, is that person's: the payment to them carries it, in a batch, alone, or added to a batch, and a total or an hour beside
+  nobody changes nothing. It does not notice a bridge the other way round; the amounts of two different steps, or the price and the amount of one purchase, exchanged; people and amounts listed apart
+  ("10 and 20 to Ana and Mariana"); an amount written in words beside a person; or a token named for something else ("flip 50 usdc into eth, my dai stays" typed as DAI), also in an alert.
 - When the model pays another contact the message names, or one of two, the web proposal says who is named and gets nothing. Any other part of a message that the model leaves out in silence is not noticed.
 - A percentage nothing else uses is taken as the slippage ("I think it goes up 5%"), and the answer says so.
 - A token no FloFi catalog has is not told from any other word. "Swap 50 USDC to FOOBAR" typed as DAI is proposed, and the answer says that DAI is not a token the person named. An automatic purchase asks to
@@ -276,12 +304,15 @@ proposal the person reads. None signs or moves funds: Simulate, Review and the s
 - A model that says "saved" or "created" with no call is shown as it wrote. FloFi's own line of what was done is then missing, and nothing says that it was not.
 - In a first request, a network nobody named is marked as FloFi's reading. So is a network that comes alone in a change ("use the cheapest one"). "By 100" done as "to 100" shows the new amount. An amount
   read wrong from words is shown beside them ("mil" → 10,000 USDC). An alert at another price is a proposal that asks to check that number.
-- In Telegram no contact is known, so nothing tells a name from any other word: a payment typed for the person's own wallet, when they wrote a name, is proposed. The approval shows the wallet.
+- In Telegram no contact is known, so nothing tells a name from any other word: a payment typed for the person's own wallet, when they wrote a name, is proposed. The approval shows the wallet. A payee taken
+  from an earlier message is said before the approval and not asked about. The notes on a token or a network nobody named arrive there in their own message, before the approval.
 - Pasted text that a fooled model obeys can become a proposed payment, or a saved contact when both its name and its address are in the text. Saving pays nobody. A step sent twice is proposed.
 
-**Right calls FloFi still answers with a question.** None in the corpus: `evaluation/open-defects.ts` is empty. Three are known outside it. One amount split by percentages between two swaps ("60% em ETH e 40% em
+**Right calls FloFi still answers with a question.** None in the corpus: `evaluation/open-defects.ts` is empty. Some are known outside it. One amount split by percentages between two swaps ("60% em ETH e 40% em
 cbBTC") is asked for; halves pass when the model quotes the words. On the web, a bridge or a Bitcoin conversion that mentions a contact who does not receive it ("a Ana disse que é mais barato") asks once who
-does. In an automatic purchase, an amount in slang FloFi cannot read ("a tenner") is asked for.
+does. In an automatic purchase, an amount in slang FloFi cannot read ("a tenner") is asked for, and so is "medio ETH" in Spanish. What is left after "keep 30%" of a liquidity position is asked, because nobody wrote 70.
+"Remove half of my liquidity and send it to Arbitrum later" asks which network. "I have USDC on Base; convert 0.01 BTC to SOL" is refused as SOL on Base. A Perps market or direction written nowhere ("bet that
+SOL goes up") is asked once when a position is opened; when one is closed, what was not written is left out, so FloFi closes the only position or asks which.
 
 **Not in the chat.**
 
@@ -293,6 +324,8 @@ does. In an automatic purchase, an amount in slang FloFi cannot read ("a tenner"
 - On Telegram and WhatsApp: contacts, wallets, plans, settings and every change of an automation or Guardian are links. One request is prepared per turn, and FloFi names what it did not do.
 - An Aave deposit, loan or repayment on Telegram and WhatsApp needs the wallet's address in the message. "My wallet" is not enough there, as on `origin/main`.
 - Private Chat has no model, on purpose.
+- A private request in Spanish ("envía 100 USDC en privado") is not recognised as private: that reader knows Portuguese and English, as on `origin/main`. The message goes to the model, which could propose an
+  ordinary transfer. Review shows it as one. In Telegram, "all my USDC" said while a private request is open also goes to the model, because it holds no figure.
 
 **The page's account, not everywhere yet.** The preview of a condition's values, the shared list of Guardians that the Agents page and the Portfolio also read, the Bitcoin send and conversion cards, the
 universal bridge panel, the Canvas and the Automations page do not name the account the page was loaded for. With another account signed in, they follow the session, as on `origin/main`.
@@ -308,8 +341,14 @@ universal bridge panel, the Canvas and the Automations page do not name the acco
 - The first message of a signed-in page can wait up to 6 seconds for the contacts. After that it is not sent, and FloFi offers to send it again.
 - A Solana secret key in base58 is told from a public transaction signature by its last byte. Of 2,000 generated keys 129 passed as signatures and would be sent; none of 2,000
   signatures was refused. The byte array of a keypair file, a Bitcoin key, a hex key and an English recovery phrase are kept.
-- A recovery phrase from another language's BIP-39 list (Portuguese, Spanish) is no longer recognised by its words. The old rule caught it by shape, and refused ordinary
-  sentences with it. It is still kept when the message says what it is ("seed phrase", "frase de recuperação").
+- An English recovery phrase is kept with several mistakes, with numbers before the words, or with the first four letters of each. One from another language's BIP-39 list is kept when it is the whole message and
+  its words have no accent, or when the message says what it is ("seed phrase", "frase de recuperação"). Inside other text, or with accents (Spanish), it is not recognised by its words.
+- A message of exactly 12, 15, 18, 21 or 24 words of three to eight letters with no function word ("show token prices then swap half into eth when gas gets cheap") is taken for a recovery phrase and refused,
+  as on `origin/main`.
+- `discover_tokens` refuses every list on Robinhood Chain while its official registry cannot be read or the network is off on the deployment.
+- When a Create got no answer, FloFi looks the automation up before it replaces or dismisses the proposal. With other proposals about the same asset still waiting, "make it 2800" makes a new proposal
+  instead of changing the saved one. Nothing is saved without a press.
+- At 390 and 320 px the plan's name in the header shows one letter. This build did not touch that header.
 - The first name of a contact saved with a longer one ("Ana" for "Ana Souza") goes to the provider as the person wrote it. So does every contact's name written in Telegram or WhatsApp, which read no
   contacts.
 - The model is not told an amount of a plan opened from Saved plans or made in another tab, even one the person typed there. It can still change it ("increase it by 100"), because FloFi does the sum.
@@ -395,6 +434,8 @@ corrects itself; whether it understands the shortened instructions as well as th
 - **A tab open during the deploy** keeps working on its old code. The request version is the same. Portfolio and earnings requests are answered in the fields it knows. A request only the
   new page can do (an account change, a saved automation, a Guardian, a guided flow) is not done: the tab says it could not use the answer. Reloading fixes it.
 - **Conversations and chats already stored** open as they were. The new cards are extra fields, and each is read whole again before it is shown.
+- **Before the release, confirm that the once-a-minute channel dispatch runs** ([CHANNELS-OWNER-E2E.md](../deploy/CHANNELS-OWNER-E2E.md) section 8). A chat turn that no longer fits its function waits for the
+  next dispatch, and the log says `channel.drain.waits`. Without the scheduler that message waits until the person writes again.
 - After the release, watch `copilot.turn` in the latency report (`scripts/journey-latency-report.mjs`, 20 samples a group) and the provider's spend.
 
 ## 12. For the owner

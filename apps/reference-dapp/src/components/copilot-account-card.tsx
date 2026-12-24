@@ -25,13 +25,13 @@ export type AccountChoice = (ask: AccountAsk, picked: string) => void;
 type Shared = { readonly account: CopilotAccount; readonly disabled: boolean; readonly onChoose: AccountChoice };
 const RUNS_SHOWN = 5;
 
-export function AccountCards({ records, account, disabled, onChange, onChoose }: Shared & { readonly records: readonly AccountCardRecord[]; readonly onChange: AccountCardChanged }) {
+export function AccountCards({ records, account, disabled, onChange, onChoose, scope }: Shared & { readonly records: readonly AccountCardRecord[]; readonly onChange: AccountCardChanged; /** The account the page was loaded for: with another one signed in, Telegram is neither connected nor disconnected. */ readonly scope?: string | undefined }) {
   return <>{records.map(record => { const { card, proposalId } = record, close = () => onChange(proposalId, null);
     switch (card.kind) {
       case 'LIST': return <ListCard key={proposalId} card={card} account={account} disabled={disabled} onChoose={onChoose}/>;
       case 'CONFIRM': return <ConfirmCard key={proposalId} record={record} write={card.write} account={account} disabled={disabled} onChoose={onChoose} onChange={onChange} close={close}/>;
       case 'PICK': return <PickCard key={proposalId} card={card} disabled={disabled} onChoose={onChoose}/>;
-      case 'TELEGRAM': return <TelegramCard key={proposalId} op={card.op} account={account} disabled={disabled}/>;
+      case 'TELEGRAM': return <TelegramCard key={proposalId} op={card.op} account={account} disabled={disabled} scope={scope}/>;
       case 'PAGE': return <PageCard key={proposalId} page={card.page} account={account}/>;
     } })}</>;
 }
@@ -87,6 +87,9 @@ function Rows({ card: { area, only }, account: { view }, disabled, onChoose }: S
     : (view.plans.items ?? []).filter(item => item.saved).map(item => ({ key: item.workflowId, name: item.name ?? accountText.unnamed(language), marks: [], detail: accountText.when(item.updatedAt, language), address: null, act: { label: words.open, ask: { area: 'PLANS', op: 'OPEN' } } }));
   // The number is the one a message can say ("the 2nd"): it is of what is drawn here, and FloFi counts in the same (`shownIn`, `state/copilot-account.ts`). One shown alone has none.
   const drawn = lines.filter(item => !only || only.includes(item.key));
+  // An empty list is never a box with no words: it could not be read, or there is nothing in it. While it is read, nothing is said yet.
+  const { recipients: { status }, plans: { items, loading } } = view, read = area === 'RECIPIENTS' ? status === 'READY' : area !== 'PLANS' || items !== null, waits = area === 'RECIPIENTS' ? status === 'IDLE' || status === 'LOADING' : loading;
+  if (!drawn.length) return read ? <p>{words.nothingYet}</p> : waits ? null : <p role="alert">{words.unread}</p>;
   return <ul className={styles.items}>{drawn.map(({ key, name, marks, detail, address, act }, index) => <li key={key}>
     <div className={styles.line}><span className={styles.name}>{(!only || only.length > 1) && <i>{index + 1}</i>}<b>{name}</b>{marks.map(mark => <em key={mark} className={styles.mark}>{mark}</em>)}<small>{detail}</small></span>
       {act && <button type="button" className="chat-action" data-variant="secondary" aria-label={`${act.label} ${name}`} disabled={disabled} onClick={() => onChoose(act.ask, key)}>{act.label}</button>}</div>
@@ -110,11 +113,11 @@ function Activity({ account }: { readonly account: CopilotAccount }) {
 }
 /**
  * The one Telegram connection of the app (`AccountTelegram`), drawn here: the bot opens in the click, and the server's answer is what the button then says. `op`: what was asked for. The button never
- * does the opposite: who asked to connect and is connected, or to disconnect and is not, only sees that it is so.
+ * does the opposite: who asked to connect and is connected, or to disconnect and is not, only sees that it is so. The read-only access to the portfolio is given on a page and is not offered here.
  */
-function TelegramCard({ op, account: { view: { notifications } }, disabled }: { readonly op: Extract<AccountCard, { readonly kind: 'TELEGRAM' }>['op']; readonly account: CopilotAccount; readonly disabled: boolean }) {
+function TelegramCard({ op, account: { view: { notifications } }, disabled, scope }: { readonly op: Extract<AccountCard, { readonly kind: 'TELEGRAM' }>['op']; readonly account: CopilotAccount; readonly disabled: boolean; readonly scope: string | undefined }) {
   const words = accountLabels(useAccountLanguage());
-  return <AccountTelegram owner={notifications.owner} proof={notifications.proof} restoring={notifications.restoring} render={({ state, busy, connect, disconnect, detail }) => { const on = state === 'linked' || state === 'elsewhere', offered = on ? op !== 'CONNECT_TELEGRAM' : state === 'unlinked' && op !== 'DISCONNECT_TELEGRAM';
+  return <AccountTelegram owner={notifications.owner} proof={notifications.proof} restoring={notifications.restoring} scope={scope} grant={false} render={({ state, busy, connect, disconnect, detail }) => { const on = state === 'linked' || state === 'elsewhere', offered = on ? op !== 'CONNECT_TELEGRAM' : state === 'unlinked' && op !== 'DISCONNECT_TELEGRAM';
     return <Frame title="Telegram">
       {state !== 'loading' && state !== 'verify' && <p>{state === 'unavailable' ? words.telegramNone : state === 'wallet' ? words.noWallet : on ? words.telegramOn : words.telegramOff}</p>}
       {detail && <div className={styles.detail}>{detail}</div>}

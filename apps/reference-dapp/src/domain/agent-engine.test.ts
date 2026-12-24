@@ -5,14 +5,17 @@
  * message overriding a correct call, or a balance leaving for the provider), and the same requests said another way in Portuguese, English and Spanish.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { catalogPoolOn, SOLANA_LENDING_ASSETS } from '@defi-workflow-engine/action-registry';
 import { AGENT_COPY } from './agent-typed';
 import type { CopilotAgentResult, SurfaceAsk } from './copilot-agent';
 import { readAutomationCall } from './automation-rules';
 import { readGuidedCall } from './guided-flows';
-import { askedLine, awaitingAmount, BALANCE_ANSWER, DRAFT_DISMISSED, finishAgentTurn, localReadFallback, looksSecret, noteSurfaceReply, phraseAgentOutcome, rebindCopilot, resolveWalletShare, restorableCopilot, restoredCopilot, saysRequestDropped, snapshotOf, startTurn, withRecall,
+import { askedLine, awaitingAmount, BALANCE_ANSWER, DRAFT_DISMISSED, emptyConversation, finishAgentTurn, localReadFallback, looksSecret, noteSurfaceReply, phraseAgentOutcome, rebindCopilot, resolveWalletShare, restorableCopilot, restoredCopilot, saysRequestDropped, snapshotOf, startTurn, withRecall,
   type CopilotEnvironment } from './copilot-conversation';
 import { CopilotSession, act, intent } from './copilot-session.test-harness';
-import { OTHER_ADDRESS } from './copilot-test-fixtures';
+import { OTHER_ADDRESS, TEST_WALLET } from './copilot-test-fixtures';
+import { liquidityPositionOperations, type LiquidityPositionView } from './liquidity-positions';
+import { solanaLendingMarketOption } from './solana-lending-authoring';
 import { registerFixtureCatalogs } from './intelligence/intelligence.test-harness';
 import { resetNetworkCatalogs } from './asset-catalogs';
 import { amountSource } from './amount-shortcuts';
@@ -819,5 +822,146 @@ describe('payments to addresses the person wrote', () => {
   it('in a chat that keeps no contacts, an address to save does not hold back the swap beside it', () => {
     const text = `salva ${ANA} como Ana e troca 10 USDC por ETH na Base`, chat = step(session(), text, swap({ amount: '10' }), {}); expect(chat.reply.kind, 'on the web saving is a call of its own').toBe('CLARIFICATION');
     const { reply } = call(session(), text, 'propose_workflow_steps', { actions: [swap({ amount: '10' })] }, { surface: 'TELEGRAM' }); expect(reply.command).toBeDefined(); expect(reply.notes.join('\n')).toContain(`${ANA} is in your message and not in this request.`);
+  });
+});
+
+describe('a change keeps what it does not name', () => {
+  const OWNER = '9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin', OBLIGATION = 'CtV2foUoy5uJaK5Wybz8Nf1xmC6TgDv93itdja7n9yvH', mint = SOLANA_LENDING_ASSETS.find(({ symbol }) => symbol === 'USDC')!;
+  const bridge = (fields: Record<string, unknown> = {}) => act.bridge({ sourceNetwork: 'BASE', destinationNetwork: 'ARBITRUM', asset: 'USDC', amount: '100', ...fields }), onBridge = { target: { step: 'BRIDGE', ordinal: null } };
+  const amounts = (s: CopilotSession) => { const command = s.pending?.command; return command?.type === 'ADD_SEQUENCE' ? command.steps.map(item => (item as unknown as { input: { amount: string } }).input.amount) : []; };
+  it('a step that only had the same figure as the bridge before it keeps it; one that spends what the bridge delivers follows it', () => {
+    const apart = session(); steps(apart, 'bridge 100 USDC from Base to Arbitrum and swap 100 USDT to ETH on Base', [bridge(), swap({ inputAsset: 'USDT', amount: '100' })]);
+    expect(proposed(apart)).toHaveLength(2); change(apart, 'make the bridge 50', { amount: '50' }, onBridge); expect(amounts(apart)).toEqual(['50', '100']);
+    const coins = session(); steps(coins, 'bridge 1 SOL from Solana to Base and swap 1 ETH to USDC on Base', [bridge({ sourceNetwork: 'SOLANA', destinationNetwork: 'BASE', asset: 'SOL', amount: '1' }), swap({ inputAsset: 'ETH', outputAsset: 'USDC', amount: '1' })]);
+    expect(proposed(coins)).toHaveLength(2); change(coins, 'make the bridge 2', { amount: '2' }, onBridge); expect(amounts(coins)).toEqual(['2', '1']);
+    const funded = session(), first = steps(funded, 'bridge 100 USDC from Base to Arbitrum and swap it to ETH there', [bridge(), swap({ network: 'ARBITRUM', amount: null })]); expect(proposed(funded), first.reply.text).toHaveLength(2);
+    change(funded, 'make the bridge 50', { amount: '50' }, onBridge); expect(amounts(funded)).toEqual(['50', '50']);
+  });
+  it('"repay all" stays whole when only its ceiling changes, with its market and position', () => {
+    const s = session(); s.verified = { orcaPrice: null, solanaOwner: OWNER, orcaPositions: null, remaining: [] };
+    const reserve = solanaLendingMarketOption('kamino-main-usdc', 'supply')!.market, token = { mint: mint.mint, symbol: 'USDC', decimals: mint.decimals, amount: '100000000' };
+    s.lending = { owner: OWNER, positions: { complete: true, notices: [], provenance: { 'kamino-lend': 'MOCKED', 'jupiter-lend': 'MOCKED' }, observedAt: {}, positions: [{ protocol: 'kamino-lend', marketId: null, manageable: true,
+      view: { model: 'KAMINO_OBLIGATION', obligation: OBLIGATION, exists: true, elevationGroup: 0, ltvBps: 3210, maxLtvBps: 7500, liquidationLtvBps: 8000, slot: 470_000_000, deposits: [], borrows: [{ ...token, reserve }] } }] } } as never;
+    const first = step(s, 'repay all my USDC debt on Kamino', { ...act.lending('REPAY', { protocol: 'KAMINO_LEND', network: 'SOLANA', asset: 'USDC', amount: null }), share: { kind: 'ALL', value: null } });
+    expect(first.reply.command, first.reply.text).toMatchObject({ input: { amountMode: 'FULL', position: OBLIGATION } });
+    const { reply } = change(s, 'make it at most 105', { amount: '105' });
+    expect(reply.command, reply.text).toMatchObject({ input: { amount: '105', amountMode: 'FULL', position: OBLIGATION, selection: { market: 'kamino-main-usdc' } } }); expect(reply.notes.join(' ')).toContain('Still repay all');
+  });
+  it('the market picked for a proposed deposit is not asked for again', () => {
+    const s = session(), asked = step(s, 'supply 2 SOL on Jupiter Lend', supply({ protocol: 'JUPITER_LEND', network: 'SOLANA', asset: 'SOL', amount: '2' }));
+    expect(asked.reply.kind).toBe('CLARIFICATION'); const picked = local(s, asked.reply.options[0]!, { structured: true }); expect(picked.command, picked.text).toBeDefined();
+    const market = (picked.command as unknown as { input: { selection: { market: string } } }).input.selection.market;
+    expect(change(s, 'make it 3', { amount: '3' }).reply.command).toMatchObject({ input: { amount: '3', selection: { market } } });
+  });
+  it.each([null, 'PROPOSED'])('an answer about the proposed step keeps the rest of the change it completes (scope %s)', scope => {
+    const where = scope ? { scope } : {}, s = session(); steps(s, 'swap 100 USDC to ETH on Base, then supply 50 USDC to Aave on Base', [swap({ amount: '100' }), supply({ amount: '50' })]);
+    const asked = change(s, 'do the supply on Solana and make it 40', { network: 'SOLANA', amount: '40' }, { target: { step: 'SUPPLY', ordinal: null } }); expect(asked.reply.options, asked.reply.text).toEqual(['Kamino Lend', 'Jupiter Lend']);
+    change(s, 'the Kamino one', { protocol: 'KAMINO_LEND' }, where); expect(s.pending?.command).toMatchObject({ type: 'ADD_SEQUENCE', steps: [{ input: { amount: '100' } }, { input: { amount: '40', selection: { protocol: 'kamino-lend', network: 'Solana' } } }] });
+    // The same of a value nobody had written, once they say it.
+    const one = session(); step(one, 'swap 50 USDC to ETH on Base', swap({ amount: '50' })); expect(change(one, 'make it 100', { amount: '100', network: 'ARBITRUM' }).reply.kind).toBe('CLARIFICATION');
+    expect(change(one, 'yes, Arbitrum too', { network: 'ARBITRUM' }, where).reply.command).toMatchObject({ input: { amount: '100', selection: { network: 'Arbitrum One' } } });
+  });
+  it('"cancel that" is about the proposal on screen, also when it is a removal; the step it names stays in the plan', () => {
+    for (const command of [{ type: 'REMOVE', nodeId: '' }, { type: 'REMOVE_MANY', nodeIds: [] as string[] }]) for (const scope of ['PROPOSED', null]) {
+      const s = session(['swap 2 USDC to WETH on Base slippage 50 bps', 'supply 25 USDC to Aave on Base']), nodes = workflowSteps(s.workflow, s.context).filter(item => item.kind !== 'TEMPLATE').map(item => item.nodeId);
+      s.propose({ ...command, ...'nodeId' in command ? { nodeId: nodes[0]! } : { nodeIds: nodes }, source: 'CHAT', baseRevision: s.workflow.revision } as never);
+      const { reply } = remove(s, 'cancel that', scope ? { scope } : {}); expect(reply, `${command.type} ${scope}`).toMatchObject({ kind: 'ANSWER', dismiss: true }); expect(reply.command).toBeUndefined(); expect(s.pending).toBeNull(); expect(summaries(s)).toHaveLength(2);
+    }
+    // "Remove everything" may be the plan's steps too: it is asked, as with any other proposal.
+    const s = session(['swap 2 USDC to WETH on Base slippage 50 bps', 'supply 25 USDC to Aave on Base']); s.propose({ type: 'REMOVE', nodeId: workflowSteps(s.workflow, s.context).find(item => item.kind === 'SWAP')!.nodeId, source: 'CHAT', baseRevision: s.workflow.revision } as never);
+    expect(remove(s, 'remove everything', { all: true }).reply).toMatchObject({ kind: 'CLARIFICATION', options: ['The proposal', 'The steps in the plan'] });
+    expect(remove(s, 'remove the supply too', { target: { step: 'SUPPLY', ordinal: null }, scope: 'WORKFLOW' }).reply.command).toMatchObject({ type: 'REMOVE' });
+  });
+});
+
+describe('what a call says in the place of what was written', () => {
+  const bridge = (fields: Record<string, unknown> = {}) => act.bridge({ sourceNetwork: 'ARBITRUM', destinationNetwork: 'BASE', asset: 'USDC', amount: '10', ...fields });
+  it.each(['bridge 10 USDC.e from Arbitrum to Base', 'leva 10 USDC.e da Arbitrum pra Base', 'pasa 10 USDC.e de Arbitrum a Base'])('USDC.e is no USDC, and is itself: %s', text => {
+    const { reply } = step(session(), text, bridge()); expect(reply.command, reply.text).toBeUndefined(); expect(reply.options).toEqual(expect.arrayContaining(['USDC.e', 'USDC']));
+    // Typed as it was written, all that is left to say is what arrives.
+    expect(step(session(), text, bridge({ asset: 'USDC.e' })).reply.text).toBe('Which asset do you want to receive on Base?');
+    expect(steps(session(), `${text}. swap 5 USDT to ETH on Base`, [bridge(), swap({ inputAsset: 'USDT', amount: '5' })]).reply.command).toBeUndefined();
+  });
+  it('a bridged token beside its native one is not what is received', () => {
+    const { reply } = step(session(), 'bridge 10 USDC.e from Arbitrum to USDC on Base.', bridge({ asset: 'USDC.e', outputAsset: 'USDC' })); expect(reply.command, reply.text).toBeDefined();
+    expect(step(session(), 'bridge from Arbitrum to Base 10 USDC.', bridge()).reply.command).toBeDefined();
+  });
+  it('an address on Solana that nobody wrote is asked about, and never becomes their own wallet', () => {
+    const to = (fields: Record<string, unknown>) => bridge({ sourceNetwork: 'BASE', destinationNetwork: 'SOLANA', ...fields }), RAFA = '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM';
+    const asked = step(session(), 'bridge 10 USDC from Base to Solana for my brother', to({ recipient: RAFA })); expect(asked.reply.command, asked.reply.text).toBeUndefined(); expect(asked.reply.text).toContain('could not find that recipient address');
+    const s = session(); said(s, `my brother is ${RAFA}`, 'Got it.'); expect(step(s, 'bridge 10 USDC from Base to Solana for him', to({ recipient: `${RAFA.slice(0, -1)}N` })).reply.command).toBeUndefined();
+    const known = session(); said(known, `my brother is ${RAFA}`, 'Got it.'); expect(step(known, 'bridge 10 USDC from Base to Solana for him', to({ recipient: RAFA })).reply.command).toMatchObject({ input: { recipient: RAFA } });
+    expect(step(session(), 'bridge 10 USDC from Base to Solana', to({ recipient: null })).reply.command).toBeDefined();
+    // The one the step already pays is FloFi's own: another amount does not lose it.
+    const applied = session(); step(applied, `bridge 10 USDC from Base to Solana to ${RAFA}`, to({ recipient: RAFA })); applied.apply(); applied.state = emptyConversation();
+    expect(change(applied, 'make it 20', { amount: '20' }).reply.command).toMatchObject({ input: { amount: '20', recipient: RAFA } });
+  });
+  it('Aave does not take the place of another protocol in a request of several steps, nor in silence in a later message', () => {
+    const route = act.bridge({ sourceNetwork: 'ARBITRUM', destinationNetwork: 'BASE', asset: 'USDC', amount: '50' });
+    for (const text of ['bridge 50 USDC from Arbitrum to Base and deposit it in Kamino', 'leva 50 USDC da Arbitrum pra Base e deposita na Kamino', 'pasa 50 USDC de Arbitrum a Base y deposítalos en Jupiter Lend']) {
+      expect(steps(session(), text, [route, supply({ amount: null })]).reply.command, text).toBeUndefined();
+      expect(call(session(), text, 'plan_workflow_for_goal', { goal: { source: { network: 'ARBITRUM', asset: 'USDC', amount: '50' }, target: { network: 'BASE', asset: 'USDC', use: 'SUPPLY' }, protocol: null } }).reply.command, text).toBeUndefined();
+    }
+    expect(steps(session(), 'bridge 50 USDC from Arbitrum to Base and supply it on Aave, not Kamino', [route, supply({ amount: null })]).reply.command).toBeDefined();
+    const later = session(); said(later, 'I want to deposit 100 USDC in Kamino', 'On which network?'); const { reply } = step(later, 'on Base', supply());
+    expect(reply.command, reply.text).toBeDefined(); expect(reply.notes.join(' ')).toContain('You also named Kamino Lend. This step uses Aave V3.');
+  });
+  it('a goal on Aave with the funds on Solana is asked for a network of Aave', () => {
+    const { reply } = call(session(), 'I have 100 USDC on Solana, put it to work on Aave', 'plan_workflow_for_goal', { goal: { source: { network: 'SOLANA', asset: 'USDC', amount: '100' }, target: { network: null, asset: null, use: 'SUPPLY' }, protocol: 'AAVE_V3' } });
+    expect(reply.kind).toBe('CLARIFICATION'); expect(reply.options).toContain('Base'); expect(reply.options).not.toContain('Kamino Lend');
+  });
+  it.each(['Borrow 50 USDC against my SOL', 'pega 50 USDC emprestado contra o meu SOL', 'préstame 50 USDC contra mi SOL', 'borrow 50 USDC on Solana'])('a loan with no protocol typed is asked which of Solana\'s: %s', text => {
+    const { reply } = step(session(), text, act.lending('BORROW', { protocol: null, network: null, asset: 'USDC', amount: '50' })); expect(reply.command).toBeUndefined(); expect(reply.options, reply.text).toEqual(['Kamino Lend', 'Jupiter Lend']);
+  });
+  it('a loan whose next step is on Solana is one of Solana; with nothing that says so it is asked for a network', () => {
+    const borrow = act.lending('BORROW', { protocol: null, network: null, asset: 'USDC', amount: '50' });
+    expect(steps(session(), 'borrow 50 USDC and swap 20 USDC to USDT over there on Solana', [borrow, swap({ network: 'SOLANA', outputAsset: 'USDT', amount: '20' })]).reply.options).toEqual(['Kamino Lend', 'Jupiter Lend']);
+    expect(step(session(), 'borrow 50 USDC', borrow).reply.options).toContain('Base');
+  });
+  it('both protocols of Solana written: the one typed is taken, and the proposal names the other', () => {
+    const kamino = supply({ protocol: 'KAMINO_LEND', network: 'SOLANA' }), notes = (s: CopilotSession, text: string, more: Record<string, unknown> = {}) => step(s, text, kamino, more).reply;
+    const { command, notes: said } = notes(session(), 'deposit 100 USDC on Kamino or Jupiter Lend, whichever pays more'); expect(command).toMatchObject({ input: { selection: { protocol: 'kamino-lend' } } }); expect(said.join(' ')).toContain('You also named Jupiter Lend. This step uses Kamino Lend.');
+    expect(notes(session(), 'deposita 100 USDC na Kamino ou na Jupiter Lend, a que pagar mais', { language: 'PT' }).notes.join(' ')).toContain('Você também citou Jupiter Lend. Este passo usa Kamino Lend.');
+    expect(notes(session(), 'deposit 100 USDC on Kamino').notes.join(' ')).not.toContain('You also named');
+    const moved = session(); step(moved, 'deposit 100 USDC on Kamino', kamino); const { reply } = change(moved, 'Jupiter Lend instead of Kamino', { protocol: 'JUPITER_LEND' }); expect(reply.command, reply.text).toBeDefined(); expect(reply.notes.join(' ')).not.toContain('You also named');
+    const both = steps(session(), 'deposit 100 USDC on Kamino and 50 USDC on Jupiter Lend', [kamino, supply({ protocol: 'JUPITER_LEND', network: 'SOLANA', amount: '50' })]).reply; expect(both.command, both.text).toBeDefined(); expect(both.notes.join(' ')).not.toContain('You also named');
+  });
+});
+
+describe('how much of a position, and where it is, are the person\'s own', () => {
+  const at = (chain: 'eip155:8453' | 'eip155:42161', network: string, weth: string, usdc: string): LiquidityPositionView => {
+    const [a, b] = [{ symbol: 'WETH', address: weth, decimals: 18 }, { symbol: 'USDC', address: usdc, decimals: 6 }], profile = catalogPoolOn(chain, a, b, 500), tokenOf = ({ symbol, address, decimals }: typeof a) => ({ symbol, address, decimals });
+    const view = { ref: { protocol: 'UNISWAP_V3' as const, chain, network, manager: profile.positionManager, pool: profile.pool, positionId: '123456', owner: TEST_WALLET }, token0: tokenOf(profile.token0), token1: tokenOf(profile.token1), feeTier: 500, tickLower: -200_000, tickUpper: -190_000,
+      price: { base: 'USDC', quote: 'WETH' }, lowerPrice: '0.000207', upperPrice: '0.000560', currentPrice: '0.000333', rangeState: 'IN_RANGE' as const, liquidity: '123456789', principal: ['500000000000000000', '1500000000'] as const, recordedOwed: ['0', '0'] as const, collectable: ['1000000000000000', '2500000'] as const,
+      status: 'OPEN' as const, manageable: { ok: true } as const, observedAt: '2026-12-24T00:00:00.000Z', observedAtHeight: 30_000_000 };
+    return { ...view, operations: liquidityPositionOperations(view) };
+  };
+  const BASE = at('eip155:8453', 'Base', '0x4200000000000000000000000000000000000006', '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'), ARBITRUM = at('eip155:42161', 'Arbitrum One', '0x82af49447d8a07e3bd95bd0d56f35241523fbab1', '0xaf88d065e77c8cc2239327c5edb3a432268e5831');
+  const holding = (...positions: readonly LiquidityPositionView[]) => { const s = session(); s.verified = { orcaPrice: null, solanaOwner: null, orcaPositions: null, remaining: [], liquidity: { wallets: [{ namespace: 'eip155', address: TEST_WALLET, status: 'COMPLETE' }], positions } }; return s; };
+  const less = (s: CopilotSession, text: string, args: Record<string, unknown> = {}) => call(s, text, 'manage_liquidity_position', { operation: 'DECREASE', protocol: null, network: null, percent: '50', select: null, ...args }).reply;
+  it.each(['tira um pouco da minha liquidez ETH/USDC', 'take some of my ETH/USDC liquidity out', 'quita un poco de mi liquidez ETH/USDC', 'remove 50 USDC of my liquidity', 'remove 25% of my liquidity'])('a percentage nobody wrote is asked: %s', text => {
+    const s = holding(BASE), asked = less(s, text); expect(asked.command, asked.text).toBeUndefined(); expect(asked).toMatchObject({ kind: 'CLARIFICATION', code: 'COPILOT_POSITION_PORTION' }); expect(asked.options).toContain('25%');
+    expect(local(s, '25%', { structured: true }).command).toMatchObject({ type: 'MANAGE_LIQUIDITY_POSITION', choice: { operation: 'DECREASE', partBps: 2500 } });
+  });
+  it.each(['tira metade da minha liquidez', 'take half of my liquidity out', 'quita la mitad de mi liquidez', 'remove 50% of my liquidity', 'quita el 50 por ciento de mi liquidez', 'tira cinquenta por cento da liquidez', 'liquidity: remove 50'])('one they wrote stands, in figures or in words: %s', text => {
+    const reply = less(holding(BASE), text); expect(reply.command, reply.text).toMatchObject({ type: 'MANAGE_LIQUIDITY_POSITION', choice: { operation: 'DECREASE', partBps: 5000 } });
+  });
+  it.each<[string, string, number]>([['remove a third of my liquidity', '33.33', 3333], ['tira um terço da minha liquidez', '33', 3300], ['quita dos tercios de mi liquidez', '66.67', 6667], ['tira 1/4 da liquidez', '25', 2500], ['quita tres cuartos', '75', 7500], ['meia posição pra fora', '50', 5000]])('so does a part of it: %s', (text, percent, partBps) => {
+    const reply = less(holding(BASE), text, { percent }); expect(reply.command, reply.text).toMatchObject({ choice: { operation: 'DECREASE', partBps } }); expect(less(holding(BASE), text, { percent: '40' }).command).toBeUndefined();
+  });
+  it('and none that is another one', () => { for (const [text, percent] of [['two thirds of my liquidity', '33'], ['three quarters of it', '25'], ['half a percent of my liquidity', '50'], ['meio por cento da liquidez', '50']] as const) expect(less(holding(BASE), text, { percent }).command, text).toBeUndefined(); });
+  it('one of an earlier message stands while the request writes none', () => {
+    const s = holding(BASE); said(s, 'I am thinking of taking 50% of my liquidity out', 'You can.'); expect(less(s, 'ok, do that').command).toMatchObject({ choice: { partBps: 5000 } });
+    const other = holding(BASE); said(other, 'I am thinking of taking 50% of my liquidity out', 'You can.'); expect(less(other, 'ok, but only 30%').command).toBeUndefined(); const third = holding(BASE); said(third, 'I am thinking of taking 50% of my liquidity out', 'You can.'); expect(less(third, 'ok, but only a third').command).toBeUndefined();
+  });
+  it('a network their message names and the call contradicts is asked, and its button settles it', () => {
+    for (const text of ['remove half of my Arbitrum position', 'tira metade da minha posição na Arbitrum', 'quita la mitad de mi posición en Arbitrum']) {
+      const s = holding(BASE, ARBITRUM), asked = less(s, text, { network: 'BASE' }); expect(asked.command, asked.text).toBeUndefined(); expect(asked.options).toEqual(['Arbitrum One', 'Base']);
+      expect(local(s, 'Arbitrum One', { structured: true }).command).toMatchObject({ choice: { partBps: 5000, position: { chain: 'eip155:42161' } } });
+      const kept = holding(BASE, ARBITRUM); less(kept, text, { network: 'BASE' }); expect(local(kept, 'Base', { structured: true }).command).toMatchObject({ choice: { position: { chain: 'eip155:8453' } } });
+    }
+    expect(less(holding(BASE), 'remove half of my Base Sepolia position', { network: 'BASE' })).toMatchObject({ kind: 'UNSUPPORTED', options: [], text: expect.stringContaining('Base Sepolia') });
+    expect(less(holding(BASE, ARBITRUM), 'remove half of my Arbitrum position', { network: 'ARBITRUM' }).command).toMatchObject({ choice: { position: { chain: 'eip155:42161' } } });
+    expect(less(holding(BASE), 'remove half of my ethereum/usdc position', { network: 'BASE', select: { ordinal: null, assets: ['ETH', 'USDC'] } }).command).toBeDefined();
   });
 });

@@ -18,7 +18,7 @@ import { readableRule } from '../domain/condition-draft';
 import type { PortfolioReadResult } from '../domain/copilot-conversation';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { useLocale } from '../i18n/locale';
-import { ANSWER_LOST, changeSaved, dismissOccurrence, openOccurrence, ownerKey, readAutomations, readHistory, replaceSchedule, replacesRule, saveRule, setRuleState, type OwnedAutomations, type OwnedOccurrence, type PageAccount, type Written } from '../state/copilot-automation-calls';
+import { ANSWER_LOST, changeSaved, dismissOccurrence, openOccurrence, ownerKey, readAutomations, readHistory, replaceSchedule, replacesRule, saveRule, setRuleState, type OwnedAutomations, type OwnedOccurrence, type PageAccount } from '../state/copilot-automation-calls';
 import styles from './copilot-automation-calls.module.css';
 import { WalletProof, type useWalletProof } from './wallet-proof';
 
@@ -29,21 +29,23 @@ export type CopilotAutomationCallsProps = { readonly call: SavedCall; readonly p
   readonly onReport: (report: AutomationReport) => void; readonly disabled?: boolean | undefined; readonly dismiss: () => void; /** The account the page was loaded for: with another one signed in, nothing is read or changed. */ readonly scope?: string | undefined };
 const OTHER_ACCOUNT = 'ACCOUNT_SESSION_CHANGED';
 type Loaded = { readonly key: string; readonly value: OwnedAutomations };
-const UNAVAILABLE = 'Automations are unavailable on this deployment right now.', READS: ReadonlySet<string> = new Set(['STATUS', 'EXPLAIN', 'WHY_NOT_RUN', 'HISTORY']), STATES = { PAUSE: ['Pause', 'PAUSE_ALL', 'PAUSED'], RESUME: ['Resume', 'RESUME_ALL', 'RESUMED'], ARCHIVE: ['Archive (delete)', 'ARCHIVE_ALL', 'ARCHIVED'] } as const;
+const UNAVAILABLE = 'Automations are unavailable on this deployment right now.', /** After these a write may have been done all the same: by the press whose answer was lost, or by the one before it. */ MAYBE_DONE: ReadonlySet<string> = new Set([ANSWER_LOST, 'AUTOMATION_VERSION_CONFLICT']), READS: ReadonlySet<string> = new Set(['STATUS', 'EXPLAIN', 'WHY_NOT_RUN', 'HISTORY']), STATES = { PAUSE: ['Pause', 'PAUSE_ALL', 'PAUSED'], RESUME: ['Resume', 'RESUME_ALL', 'RESUMED'], ARCHIVE: ['Archive (delete)', 'ARCHIVE_ALL', 'ARCHIVED'] } as const, STATE_AFTER = { PAUSE: 'PAUSED', RESUME: 'ACTIVE', ARCHIVE: 'ARCHIVED' } as const;
+/** What one press did. `problem`: why it did not, said on the card. `now`: what is saved, read again after a write that failed. */
+type Pressed = { readonly report: AutomationReport | null; readonly problem?: string; readonly done?: string; readonly now?: OwnedAutomations | null };
 
 export function CopilotAutomationCalls({ call, principals, said = [], memory = NO_RULES, portfolio, onReport, disabled = false, dismiss, scope }: CopilotAutomationCallsProps) {
   const { t, language: shown } = useLocale(), language = shown === 'PT' ? 'PT' as const : 'EN' as const, title = useId();
   const request = useMemo(() => JSON.stringify(call), [call]), owners = principals.map(({ owner, proof }) => `${ownerKey(owner)}|${proof?.accountKey ?? ''}|${proof?.proofRevision ?? ''}|${proof?.proven ?? ''}`).join(), key = `${request}|${owners}`;
   const [loaded, setLoaded] = useState<Loaded | null>(null), [picked, setPicked] = useState<string | null>(null), [picks, setPicks] = useState<readonly ChangePick[]>([]), [change, setChange] = useState<ChangeOutcome | null>(null), [lines, setLines] = useState<readonly string[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null), [problem, setProblem] = useState<string | null>(null), [done, setDone] = useState<string | null>(null), [gone, setGone] = useState<readonly string[]>([]);
-  const generation = useRef(0), lock = useRef(false), told = useRef<string | null>(null), report = useRef(onReport);
+  const generation = useRef(0), lock = useRef(false), told = useRef<string | null>(null), report = useRef(onReport), head = useRef<HTMLHeadingElement>(null);
   report.current = onReport;
   const data = loaded?.key === key ? loaded.value : null, target = call.op === 'REPLACE' ? null : call.target;
   const found = useMemo(() => !data ? null : call.op === 'REPLACE' ? targetRules({ place: 1, name: null, asset: null, kind: null, state: null, all: false }, 'CHANGE', data.rules, { places: [call.rule], last: null }) : call.op === 'PENDING' ? null : targetRules(target!, call.op, data.rules, memory), [data, request]);
   const choices = found?.kind === 'MANY' && !found.all ? found.rules : found?.kind === 'NONE' ? found.other : [], many = found?.kind === 'MANY' && found.all ? found.rules : null;
   const rule = found?.kind === 'ONE' ? found.rule : choices.find(item => item.rule.ruleId === picked) ?? null, ruleId = rule?.rule.ruleId ?? null;
   const page: PageAccount = scope === undefined ? [] : [scope];
-  const failed = (code: string): string => code === OTHER_ACCOUNT ? accountProblem(code, language)! : ERROR_TEXT[code] ? t(ERROR_TEXT[code]) : t('FloFi could not complete this ({0}).', code);
+  const failed = (code: string): string => code === OTHER_ACCOUNT || code === ANSWER_LOST ? accountProblem(code === ANSWER_LOST ? 'CHANGE_UNCONFIRMED' : code, language)! : ERROR_TEXT[code] ? t(ERROR_TEXT[code]) : t('FloFi could not complete this ({0}).', code);
   /** Each thing is told once, however often it is drawn. */
   const tell = (what: string, value: AutomationReport) => { if (told.current === `${key}|${what}`) return; told.current = `${key}|${what}`; report.current(value); };
   const about = (item: OwnedRule): RuleMemory => ({ places: memory.places, last: ruleRef(item) });
@@ -65,7 +67,7 @@ export function CopilotAutomationCalls({ call, principals, said = [], memory = N
     // An answer about the automation that was picked before is not one about this: saved, it would write the one over the other.
     let live = true;
     const mine = () => live, end = () => { live = false; };
-    setLines(null); setChange(null); setProblem(null);
+    setLines(null); setChange(null);
     if (!rule) return end;
     if (READS.has(call.op)) void readHistory(rule, page).then(history => {
       if (!mine()) return;
@@ -77,42 +79,57 @@ export function CopilotAutomationCalls({ call, principals, said = [], memory = N
     if (replacesRule(rule, call.changes)) { const schedule = scheduleAfter(rule.rule.schedule!, call.changes); setChange(schedule && !same(schedule, rule.rule.schedule) ? null : { kind: 'REFUSED', text: changeText(schedule ? 'SAME' : 'PAGE', language) }); return end; }
     void changeSaved(rule, call.changes, picks, { language, timezone: browserZone(), said, portfolio }).then(outcome => { if (mine()) setChange(outcome ?? { kind: 'REFUSED', text: changeText('PAGE', language) }); });
     return end;
-  }, [ruleId, picks, language]);
+  }, [ruleId, rule?.rule.version, picks, language]);
+  // The row of a proposal that was dismissed leaves with its button: the keyboard goes on from the card.
+  useEffect(() => { if (gone.length && head.current && document.activeElement === document.body) head.current.focus({ preventScroll: true }); }, [gone]);
 
   /** One press at a time, of the conversation it was pressed in; what failed says the service's own reason and keeps the card. */
-  async function press(what: string, act: () => Promise<{ readonly report: AutomationReport | null; readonly problem?: string }>): Promise<void> {
+  async function press(what: string, act: () => Promise<Pressed>): Promise<void> {
     if (lock.current || disabled) return;
     const current = generation.current;
-    lock.current = true; setBusy(what); setProblem(null);
-    const { report: said, problem: failure } = await act();
-    // The write happened whatever is on screen now, so it is told; the card itself may be another one already.
-    if (said) report.current(said);
-    if (current !== generation.current) return;
+    lock.current = true; setBusy(what); setProblem(null); setDone(null);
+    const { report: said, problem: failure, done: made = said?.text, now } = await act(), here = current === generation.current;
+    // The write happened whatever is on screen now, so it is told; the card itself may be another one already. What failed is said once, on the card while it is there.
+    if (said) report.current(failure && !here ? { ...said, text: failure } : said);
+    if (!here) return;
     lock.current = false; setBusy(null);
-    if (failure) setProblem(failure); else if (said?.text) setDone(said.text);
+    if (now) setLoaded({ key, value: now });
+    if (failure) setProblem(failure); else if (made) setDone(made);
   }
-  const failure = (result: Extract<Written<unknown>, { ok: false }>, item: OwnedRule) => { const lost = result.code === ANSWER_LOST, problem = lost ? t(UNAVAILABLE) : failed(result.code); return { report: { text: problem, recall: lost ? AUTOMATION_RECALL.UNKNOWN : AUTOMATION_RECALL.FAILED, memory: about(item) }, problem }; };
+  /**
+   * What is saved now, after a write that failed: the next press is of what is there, and a change by some more is never made twice. Null when a wallet did not answer: the card stays as it was, and the server
+   * refuses the version it shows if that write was done.
+   */
+  const again = async (): Promise<OwnedAutomations | null> => { const value = await readAutomations(principals.map(({ owner }) => owner), page); return value.unread.some(({ code }) => code !== 'WALLET_SESSION_REQUIRED') ? null : value; };
+  const answered = (now: OwnedAutomations | null, owner: WorkflowOwner): now is OwnedAutomations => now !== null && !now.unread.some(item => ownerKey(item.owner) === ownerKey(owner));
+  const failure = (code: string, item: OwnedRule, now: OwnedAutomations | null): Pressed => ({ report: { text: null, recall: code === ANSWER_LOST || !now && MAYBE_DONE.has(code) ? AUTOMATION_RECALL.UNKNOWN : AUTOMATION_RECALL.FAILED, memory: about(item) }, problem: failed(code), now });
   const setState = (op: keyof typeof STATES, items: readonly OwnedRule[]) => press(op, async () => {
     const results: { item: OwnedRule; result: Awaited<ReturnType<typeof setRuleState>> }[] = [];
     for (const item of items) results.push({ item, result: await setRuleState(item, op, page) });
-    // Of several that failed, one with no answer may have been done: it is the one that is told.
-    const saved = results.filter(({ result }) => result.ok), lost = results.find(({ result }) => !result.ok && result.code === ANSWER_LOST) ?? results.find(({ result }) => !result.ok), names = saved.map(({ item }) => item.rule.name).join(', ');
-    if (!saved.length && lost && !lost.result.ok) return failure(lost.result, lost.item);
-    const text = [changeText(STATES[op][2], language, names), ...lost && !lost.result.ok ? [changeText('PART_DONE', language, String(saved.length), String(items.length)), failed(lost.result.code)] : []].join(' ');
+    const now = results.every(({ result }) => result.ok) ? null : await again(), so = ({ owner, rule }: OwnedRule) => answered(now, owner) && (now.rules.find(item => item.rule.ruleId === rule.ruleId)?.rule.state ?? 'ARCHIVED') === STATE_AFTER[op];
+    // Of several that failed, one with no answer may have been done: it is the one that is told, unless what is saved now says that it was.
+    const each = results.map(({ item, result }) => ({ item, code: result.ok || MAYBE_DONE.has(result.code) && so(item) ? null : result.code })), saved = each.filter(({ code }) => code === null), lost = each.find(({ code }) => code === ANSWER_LOST) ?? each.find(({ code }) => code !== null), names = saved.map(({ item }) => item.rule.name).join(', ');
+    if (!saved.length && lost) return failure(lost.code!, lost.item, now);
+    const text = [changeText(STATES[op][2], language, names), ...lost ? [changeText('PART_DONE', language, String(saved.length), String(items.length)), failed(lost.code!)] : []].join(' ');
     return { report: { text, recall: AUTOMATION_RECALL[op], memory: { places: memory.places, last: saved.length === 1 ? ruleRef(saved[0]!.item) : null } } };
   });
   const save = (item: OwnedRule) => press('CHANGE', async () => {
     const schedule = call.op === 'CHANGE' && replacesRule(item, call.changes) ? scheduleAfter(item.rule.schedule!, call.changes) : null, result = schedule ? await replaceSchedule(item, schedule, page) : change?.kind === 'CHANGED' ? await saveRule(item, change.input, page) : null;
     if (!result) return { report: null };
-    if (!result.ok) return failure(result, item);
-    return { report: { text: changeText('UPDATED', language, ruleSummary(readableRule(result.value), language)), recall: AUTOMATION_RECALL.CHANGE, memory: { places: memory.places, last: ruleRef({ owner: item.owner, rule: result.value }) } } };
+    const now = result.ok ? null : await again(), sent = !schedule && change?.kind === 'CHANGED' ? change.input : null;
+    // Exactly what was sent is there now: it was saved, and only its answer was lost.
+    const there = !result.ok && sent && MAYBE_DONE.has(result.code) ? now?.rules.find(({ rule }) => { const is = rule.ruleId === item.rule.ruleId && inputOfRule(rule); return is && !ruleDifferences(is, sent, language).length; }) : undefined;
+    if (!result.ok && !there) return failure(result.code, item, now);
+    const kept = result.ok ? result.value : there!.rule;
+    return { report: { text: changeText('UPDATED', language, ruleSummary(readableRule(kept), language)), recall: AUTOMATION_RECALL.CHANGE, memory: { places: memory.places, last: ruleRef({ owner: item.owner, rule: kept }) } } };
   });
   const decide = (item: OwnedOccurrence, open: boolean) => press(`${open ? 'OPEN' : 'DISMISS'}:${item.occurrence.occurrenceId}`, async () => {
-    if (open) { const result = await openOccurrence(item, page); if (!result.ok) return { report: null, problem: failed(result.code) }; window.location.assign(result.value.approvalUrl); return { report: { text: null, recall: AUTOMATION_RECALL.OPENED } }; }
-    const result = await dismissOccurrence(item, page);
-    if (!result.ok) return { report: null, problem: failed(result.code) };
-    setGone(before => [...before, item.occurrence.occurrenceId]);
-    return { report: { text: null, recall: AUTOMATION_RECALL.DISMISSED } };
+    const { occurrenceId, ruleName } = item.occurrence;
+    if (open) { const result = await openOccurrence(item, page); if (!result.ok) return { report: null, problem: failed(result.code), now: await again() }; window.location.assign(result.value.approvalUrl); return { report: { text: null, recall: AUTOMATION_RECALL.OPENED } }; }
+    const result = await dismissOccurrence(item, page), now = result.ok ? null : await again();
+    if (!result.ok && !(result.code === ANSWER_LOST && answered(now, item.owner) && !now.pending.some(({ occurrence }) => occurrence.occurrenceId === occurrenceId))) return { report: null, problem: failed(result.code), now };
+    setGone(before => [...before, occurrenceId]);
+    return { report: { text: null, recall: AUTOMATION_RECALL.DISMISSED }, done: changeText('DISMISSED', language, ruleName) };
   });
 
   const locked = busy !== null || disabled, unread = data?.unread ?? [], waiting = (data?.pending ?? []).filter(({ occurrence }) => !gone.includes(occurrence.occurrenceId)), wallet = (owner: WorkflowOwner) => `${owner.address.slice(0, 6)}…${owner.address.slice(-4)}`, wallets = new Set(principals.map(({ owner }) => ownerKey(owner))).size > 1;
@@ -122,7 +139,7 @@ export function CopilotAutomationCalls({ call, principals, said = [], memory = N
   const line = (item: OwnedRule): ReactNode => <span>{ruleSummary(item.rule, language)}{wallets && <> <small>{wallet(item.owner)}</small></>}</span>;
   const listed = call.op === 'LIST' ? found?.kind === 'ONE' ? [found.rule] : found?.kind === 'MANY' ? found.rules : [] : [], listing = call.op === 'LIST' || call.op === 'PENDING', open = !done && !listing;
   return <section className={`automation-card copilot-automation-manager ${styles.card}`} aria-labelledby={title}>
-    <h3 id={title}>{t(call.op === 'PENDING' ? 'Waiting for you' : 'Your automations')}</h3>
+    <h3 id={title} ref={head} tabIndex={-1}>{t(call.op === 'PENDING' ? 'Waiting for you' : 'Your automations')}</h3>
     {!principals.length ? <p>{t('Connect a wallet in the wallet selector to use automations.')}</p> : !data && <WaitingLine>{t('Loading automations…')}</WaitingLine>}
     {/* Said of the page, and not of each of its wallets. */ unread.some(({ code }) => code === OTHER_ACCOUNT) ? <p className={styles.problem} role="alert">{failed(OTHER_ACCOUNT)}</p> : unread.map(({ owner, code }) => { const proof = principals.find(item => ownerKey(item.owner) === ownerKey(owner))?.proof; return code === 'WALLET_SESSION_REQUIRED' && proof ? <WalletProof key={ownerKey(owner)} namespace={owner.namespace} proof={proof} automationOwner={owner.address}/> : <p key={ownerKey(owner)} className={styles.problem} role="alert">{changeText('UNREAD', language, wallet(owner))} {ERROR_TEXT[code] ? t(ERROR_TEXT[code]) : t(UNAVAILABLE)}</p>; })}
     {data && call.op === 'LIST' && !unread.length && !listed.length && <p>{t('You have no saved automations here yet.')}</p>}
@@ -132,11 +149,11 @@ export function CopilotAutomationCalls({ call, principals, said = [], memory = N
       <div className="automation-row-actions copilot-options">{o.action && button(t('Review in FloFi'), () => void decide(item, true), { what: `OPEN:${o.occurrenceId}` })}{button(t('Dismiss'), () => void decide(item, false), { what: `DISMISS:${o.occurrenceId}`, main: false })}</div></li>; })}</ul>}
     {call.op === 'PENDING' && Boolean(data?.guardianAlerts) && <p><a href="/app/agents">{changeText('GUARDIANS', language)}</a></p>}
     {open && found?.kind === 'NONE' && !unread.length && <p>{changeText(choices.length ? 'OTHERS' : 'NONE', language)}</p>}
-    {open && choices.length > 0 && <>{found?.kind === 'MANY' && <p>{changeText('WHICH_RULE', language)}</p>}<ul className={styles.items}>{choices.map(item => <li key={item.rule.ruleId} className={styles.item}><label><input type="radio" name={title} checked={ruleId === item.rule.ruleId} disabled={locked} onChange={() => { setPicks([]); setPicked(item.rule.ruleId); }}/>{line(item)}</label></li>)}</ul></>}
+    {open && choices.length > 0 && <>{found?.kind === 'MANY' && <p>{changeText('WHICH_RULE', language)}</p>}<ul className={styles.items}>{choices.map(item => <li key={item.rule.ruleId} className={styles.item}><label><input type="radio" name={title} checked={ruleId === item.rule.ruleId} disabled={locked} onChange={() => { setProblem(null); setPicks([]); setPicked(item.rule.ruleId); }}/>{line(item)}</label></li>)}</ul></>}
     {open && many && <ul className={styles.items}>{many.map(item => <li key={item.rule.ruleId}>{line(item)}</li>)}</ul>}
     {open && rule && found?.kind === 'ONE' && <p>{line(rule)}</p>}
     {lines && <p className={styles.lines}>{lines.length ? lines.join('\n') : changeText('HISTORY_NONE', language)}</p>}
-    {open && change?.kind === 'ASK' && <><p>{change.text}</p>{change.options.length > 0 && <div className="automation-row-actions copilot-options">{change.options.map(option => button(option.label, () => setPicks(chosen => [...chosen, option.pick]), { main: false }))}</div>}</>}
+    {open && change?.kind === 'ASK' && <><p>{change.text}</p>{change.options.length > 0 && <div className="automation-row-actions copilot-options">{change.options.map(option => button(option.label, () => { setProblem(null); setPicks(chosen => [...chosen, option.pick]); }, { main: false }))}</div>}</>}
     {open && change?.kind === 'REFUSED' && <p role="alert">{change.text}</p>}
     {open && differences.length > 0 && <dl className={styles.rows}>{differences.map(({ label, from, to }) => <div key={label} className={styles.row}><dt>{label}</dt><dd><del>{from}</del><ins>{to}</ins></dd></div>)}</dl>}
     {open && change?.kind === 'CHANGED' && change.notes.map(note => <p key={note} className={styles.note}>{note}</p>)}

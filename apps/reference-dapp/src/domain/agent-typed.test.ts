@@ -89,9 +89,15 @@ describe('a recovery phrase and an ordinary sentence', () => {
   const phrase = 'abandon ability able about above absent absorb abstract absurd abuse access accident';
   it('is told by its words, with one written wrong, numbered, or inside other text', () => {
     expect(BIP39_ENGLISH).toHaveLength(2048); expect(new Set(BIP39_ENGLISH).size).toBe(2048);
-    for (const text of [phrase, `${phrase}\n`, phrase.toUpperCase(), phrase.replace('absurd', 'absrud'), `here it is: ${phrase} keep it`, phrase.split(' ').map((word, index) => `${index + 1}. ${word}`).join(' '), `${phrase} ${phrase}`])
+    for (const text of [phrase, `${phrase}\n`, phrase.toUpperCase(), phrase.replace('absurd', 'absrud'), `here it is: ${phrase} keep it`, phrase.split(' ').map((word, index) => `${index + 1}. ${word}`).join(' '), `${phrase} ${phrase}`,
+      // Two words written wrong, and the four letters that tell a word of the list from any other (public test vector).
+      'legal winer thank year wave sausage worth useful legal winner thank yelow', 'lega winn than year wave saus wort usef lega winn than yell', 'here: lega winn than year wave saus wort usef lega winn than yell',
+      'legal winer thank year wave sausage worth useful legal winner thank yelow'.split(' ').map((word, index) => `${index + 1}. ${word}`).join(' ')])
       expect(holdsRecoveryPhrase(text), text).toBe(true);
   });
   it.each(['please show the best yield for usdc and then swap half into eth', 'swap half the usdc into eth and then supply the rest into aave', 'quero trocar todo meu usdc por eth depois mandar metade para maria',
-    'show all the contacts that have received money from this wallet since june', 'muestra todo lo que tengo en base y luego cambia la mitad por eth', phrase.split(' ').slice(0, 11).join(' ')])('is not "%s"', text => expect(holdsRecoveryPhrase(text)).toBe(false));
+    'show all the contacts that have received money from this wallet since june', 'muestra todo lo que tengo en base y luego cambia la mitad por eth', phrase.split(' ').slice(0, 11).join(' '),
+    // Twelve, fifteen or eighteen words of three to eight letters, as people write them.
+    'quero mandar metade dos meus usdc para maria depois das nove horas', 'manda dez usdc para ana outro tanto para mariana depois guarda todo resto com jupiter', 'quiero cambiar todos los usdc que tengo por eth luego mandar cinco para ana',
+    'troca 10 usdc base eth, manda 5 usdc ana base, guarda resto aave base', 'muestra los mejores sitios donde dejar mis usdc desde este viernes hasta junio', 'please tell ana that she can keep the ten usdc and send maria the other half today thanks', 'send ten usdc from base with the same address that ana used last week'])('is not "%s"', text => expect(holdsRecoveryPhrase(text)).toBe(false));
 });

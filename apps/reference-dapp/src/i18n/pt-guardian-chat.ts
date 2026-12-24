@@ -5,7 +5,7 @@ export const portugueseGuardianChat: Readonly<Record<string, string>> = Object.f
   'Your Guardians are on the Agents page.': 'Seus Guardians ficam na página Agentes.', 'You have no Guardian yet.': 'Você ainda não tem nenhum Guardian.', 'No Guardian of yours matches that.': 'Nenhum Guardian seu corresponde a isso.',
   'Nothing needs your attention.': 'Nada precisa da sua atenção.', 'You have no Guardian yet, and no pool of yours is out of range.': 'Você ainda não tem nenhum Guardian, e nenhuma pool sua está fora da faixa.', 'Without a Guardian': 'Sem Guardian', 'Alerts': 'Alertas',
   'Part of your positions could not be read.': 'Parte das suas posições não pôde ser lida.', 'Part of the history could not be read. Try again in a moment.': 'Parte do histórico não pôde ser lida. Tente de novo em instantes.', 'No alert in that time.': 'Nenhum alerta nesse período.',
-  'Connect a wallet, or sign in, to use Guardians.': 'Conecte uma carteira, ou entre na sua conta, para usar Guardians.', 'Reading your Guardians…': 'Lendo seus Guardians…',
+  'Connect a wallet, or sign in, to use Guardians.': 'Conecte uma carteira, ou entre na sua conta, para usar Guardians.',
   // Cards
   'Choose one on the card.': 'Escolha uma opção no cartão.', 'Use the {0} button on the card.': 'Use o botão {0} do cartão.', 'Nothing was changed.': 'Nada foi alterado.', 'Confirm on the card.': 'Confirme no cartão.', 'Which one?': 'Qual deles?',
   'More than one matches. Mark the ones you want.': 'Mais de um corresponde. Marque os que você quer.', 'Which one? Change it on its card.': 'Qual deles? Mude no cartão dele.', 'Check the values and create it.': 'Confira os valores e crie.', 'Check the values and save it.': 'Confira os valores e salve.',

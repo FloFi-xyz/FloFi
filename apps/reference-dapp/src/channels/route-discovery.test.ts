@@ -197,7 +197,8 @@ describe('Telegram public Market Intelligence', () => {
     if (!order?.ok || order.terminal.kind !== 'INTENT') throw new Error(JSON.stringify(order));
     const c = telegram([shown, { ok: true, text: '', intent: order.terminal.intent, lifecycle: null, ...order.terminal.typed ? { typed: order.terminal.typed } : {} }]);
     expect((await c.say('qué hay de nuevo en Base?')).body).toBe('Here are two on Base.');
-    const proposed = await c.say('mete 10 USDC en el segundo'); expect([proposed.action, proposed.body]).toEqual(['PROPOSE', '']);
+    // Their words name no network: that it is the one of the list is said before the approval, whose picture has no room for it.
+    const proposed = await c.say('mete 10 USDC en el segundo'); expect([proposed.action, proposed.body]).toEqual(['PROPOSE', 'A rede é a leitura que a FloFi fez da conversa, não uma rede citada no seu último pedido. Confira antes de aplicar.']);
     // What it wrote is the exact asset FloFi gave it for the second of the list.
     expect((c.interpret.mock.calls[1]![0] as CopilotAgentRequest).market!.list[1]).toMatchObject({ position: 2, address, asset: marketStrategyAsset(token, false) });
     expect(strategyOfCommand(proposed.command!)).toMatchObject({ action: 'swap', network: 'base', inputAsset: 'USDC', outputAsset: 'WETH', amount: '10' });
@@ -241,6 +242,10 @@ describe('Telegram public Market Intelligence', () => {
     for (const name of ['discover_tokens', 'research_token', 'compare_tokens', 'get_market_price', 'discover_yield_markets']) { expect(names('TELEGRAM')).toContain(name); expect(names('WHATSAPP')).not.toContain(name); }
     const refused = await tools.run('discover_tokens', JSON.stringify({ mode: 'trending', network: 'base' }), context); expect(JSON.stringify(refused.output)).toMatch(/"ok":false|LIMIT/);
     for (const [conversation] of admitted.mock.calls) expect(conversation).toBeUndefined();
+    // A chat's reads are charged to that chat, the tools of a turn of its model included: each by the most CoinGecko requests it can make.
+    for (const [name, args] of [['discover_tokens', { mode: 'trending', network: 'base' }], ['compare_tokens', { tokens: [{ network: 'base', address: '0x' + '1'.repeat(40) }, { network: 'base', address }] }], ['discover_yield_markets', { assets: ['USDC'] }]] as const) {
+      for (const chat of ['chat-1', 'chat-2']) { admitted.mockClear(); expect((await channelRouteToolkit({}, { market: tools })!.forTurn!(chat).run(name, JSON.stringify(args), context)).output).toMatchObject({ ok: false, code: expect.stringContaining('LIMITED') }); expect(admitted.mock.calls.map(([conversation]) => conversation), name).toEqual([chat]); }
+    }
     expect(channelPublicTools({ FLOFI_COPILOT_TOOLS: 'off' }, admitted)).toBeNull();
   });
   it('charges the conversation before provider access and honors the operator switch', async () => {

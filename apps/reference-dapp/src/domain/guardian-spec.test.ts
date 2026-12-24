@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { GUARDIAN_METRICS, GUARDIAN_RECIPES, GUARDIAN_TYPES, guardianMetrics, guardianPreset, readGuardianExpression } from '../automations/guardian';
 import { guardianEdited, guardianSettled } from './guardian-authoring';
-import { GUARDIAN_CALL_OPS, guardianChangeOf, guardianSaidOf, guardianStarts, guardianUnsaid, quotes, readGuardianCall, type GuardianAsk, type GuardianCall, type GuardianSet } from './guardian-spec';
+import { GUARDIAN_CALL_OPS, guardianChangeOf, guardianCondition, guardianRecipe, guardianSaidOf, guardianStarts, guardianUnsaid, quotes, readGuardianCall, type GuardianAsk, type GuardianCall, type GuardianSet } from './guardian-spec';
 
 const call = (value: unknown): GuardianCall => { const read = readGuardianCall(value); if (!read.ok) throw new Error(JSON.stringify(read)); return read.call; };
 const no = (value: unknown): readonly [string, string] => { const read = readGuardianCall(value); if (read.ok) throw new Error(`read: ${JSON.stringify(read.call)}`); expect(read.detail, 'the model is told what to do').toMatch(/\S/); return [read.code, read.field]; };
@@ -129,6 +129,17 @@ describe('a change, from its fields', () => {
     expect(after({ prepare: { step: 'REPAY', untilMetric: 'HEALTH_FACTOR', until: '1.8' } })).toMatchObject({ value: { mode: 'PREPARE', recipe: { kind: 'REPAY', target: { value: '1.8' } } } });
     expect(after({ prepare: { step: 'REBALANCE' } })).toMatchObject({ ok: false, code: 'STEP_NOT_OF_TYPE' }); expect(after({ mode: 'PREPARE' })).toMatchObject({ ok: false, missing: [{ code: 'RECIPE' }] });
   });
+  it('hours alone keep the saved days, days alone keep the saved hours, and both are the whole of it', () => {
+    const window = (id: string, weekdays: readonly number[], from: string, to: string) => ({ op: 'DURING' as const, id, weekdays, from, to }), weekend = { op: 'NOT' as const, id: 'n1', node: window('w1', [6, 7], '00:00', '24:00') };
+    const beside = (...windows: readonly object[]) => ({ ...loan, expression: { version: 1, checkEveryMinutes: 15, root: { op: 'AND', id: 'a1', nodes: [loan.expression.root, ...windows] } } }) as unknown as typeof loan, nodes = (value: object, ...windows: readonly object[]) => { const made = after({ during: value }, beside(...windows)); return made.ok ? (made.value as unknown as { expression: { root: { nodes: unknown[] } } }).expression.root.nodes.slice(1) : made; };
+    const week = window('w1', [1, 2, 3, 4, 5], '08:00', '20:00');
+    expect(nodes({ from: '09:00', to: '18:00' }, week)).toMatchObject([{ op: 'DURING', weekdays: [1, 2, 3, 4, 5], from: '09:00', to: '18:00' }]); expect(nodes({ to: '18:00' }, week)).toMatchObject([{ weekdays: [1, 2, 3, 4, 5], from: '08:00', to: '18:00' }]); expect(nodes({ weekdays: [6] }, week)).toMatchObject([{ weekdays: [6], from: '08:00', to: '20:00' }]);
+    expect(nodes({ weekdays: [6], from: '10:00', to: '12:00' }, week)).toMatchObject([{ weekdays: [6], from: '10:00', to: '12:00' }]);
+    // Days that are left out stay out: the hours are one more part.
+    expect(nodes({ from: '09:00', to: '18:00' }, weekend)).toMatchObject([{ op: 'NOT', node: { weekdays: [6, 7] } }, { op: 'DURING', weekdays: [1, 2, 3, 4, 5, 6, 7], from: '09:00', to: '18:00' }]);
+    expect(nodes({ from: '09:00', to: '18:00' }, week, window('w2', [1], '10:00', '12:00'))).toMatchObject({ ok: false, missing: [{ code: 'TIMES' }] });
+    expect(call(call({ op: 'EDIT', which: { ref: 'SHOWN' }, set: { during: { from: '9:00'.padStart(5, '0'), to: '18:00' } } }))).toEqual({ op: 'EDIT', which: { ref: 'SHOWN' }, set: { during: { from: '09:00', to: '18:00' } } });
+  });
 });
 
 describe('the person\'s own numbers', () => {
@@ -150,5 +161,16 @@ describe('the person\'s own numbers', () => {
     const ask = first(create({ type: 'LENDING', conditions: [HF, { metric: 'LTV', comparison: 'GT', threshold: '70' }], join: 'ANY', sustainedMinutes: 30, prepare: { step: 'REPAY', until: '1.8', untilMetric: 'HEALTH_FACTOR' } })), made = said(ask);
     expect(guardianStarts(ask, { expression: made.expression!, recipe: made.recipe }, unsaid(['LTV de 70, por meia hora'], ask))).toEqual(['is:c1', 'every', 'cooldown', 'goal']);
     expect(guardianStarts({ threshold: { value: '2', unit: 'RATIO' } }, { expression: { ...made.expression!, root: { op: 'IS', id: 'c1', metric: 'HEALTH_FACTOR', comparison: 'LT', value: '2' } }, recipe: null }, ['threshold'], guardianPreset('LENDING', { aave: true }).expression)).toEqual(['is:c1']);
+  });
+});
+
+describe('the builder a connected app uses too', () => {
+  it('refuses a value that is not of the step by its name, instead of leaving it out', () => {
+    expect(guardianRecipe('YIELD', { step: 'WITHDRAW', keep: '500' }, [])).toMatchObject({ ok: false, code: 'FIELD_NOT_TAKEN', field: 'prepare.keep', stored: 'GUARDIAN_RECIPE_INVALID' }); expect(guardianRecipe('LENDING', { step: 'REPAY', untilMetric: 'HEALTH_FACTOR', until: '1.8', rangePercent: '5' }, [])).toMatchObject({ code: 'FIELD_NOT_TAKEN', field: 'prepare.rangePercent' });
+    expect(guardianRecipe('IDLE', { step: 'SUPPLY', keep: '500', said: '500' }, [])).toMatchObject({ ok: true, value: { kind: 'SUPPLY', keep: '500' } }); expect(guardianRecipe('YIELD', { step: 'WITHDRAW' }, [])).toMatchObject({ ok: true });
+  });
+  it('a starting point checked less often than it has to hold is refused for that reason', () => {
+    for (const [type, checkEveryMinutes] of [['STABLECOIN', 30], ['IDLE', 240]] as const) expect(guardianCondition(type, { checkEveryMinutes }, guardianPreset(type).expression), type).toMatchObject({ ok: false, code: 'SUSTAINED_INVALID', stored: 'CONDITION_SUSTAINED_INVALID' });
+    expect(guardianCondition('STABLECOIN', { checkEveryMinutes: 5 }, guardianPreset('STABLECOIN').expression)).toMatchObject({ ok: true, value: { checkEveryMinutes: 5 } });
   });
 });

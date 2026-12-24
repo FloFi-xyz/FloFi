@@ -73,6 +73,10 @@ describe('agent turns in Telegram (PostgreSQL)', () => {
     expect(out.texts[0]).toBe('Cancelled. The previous approval link no longer works.'); expect(out.texts[1]).toMatch(/^If the BTC price is below \$50,000\./); expect(await d.handoffs()).toEqual(['REVOKED']);
     await d.say('what did I ask first?', { ...NOTHING, text: 'A swap.' }); expect(d.requests.at(-1)!.messages[0]!.text).toBe('put 1 USDC into WETH on Base Sepolia');
   });
+  it('"cancel that" after Add step drops the steps kept, and says so; with nothing kept there is nothing to cancel', async () => {
+    const d = await deployment(), remove = { ...NOTHING, ...plan('remove_workflow_step', { target: { step: null, ordinal: null }, scope: 'PROPOSED' }) }; await d.say('put 1 USDC into WETH on Base Sepolia', { ...NOTHING, ...swap() }); await d.press('add'); expect(await d.handoffs()).toEqual(['REVOKED']);
+    expect((await d.say('cancel that', remove)).texts).toEqual(['Cancelled. The previous approval link no longer works.']); expect((await d.say('steps')).texts[0]).toBe('There are no steps yet. Tell me what you want to do.'); expect((await d.say('cancel')).texts).toEqual(['There is no pending strategy. Tell me what you want to do.']);
+  });
   it('a part the delivery guard would refuse is replaced alone, and a spent allowance still answers what FloFi reads', async () => {
     const d = await deployment({ FLOFI_CHANNEL_MODEL_BUDGET_HOURLY: '1' }), out = await d.say('warn me if ETH drops under 3000 and explain', { ...NOTHING, asks: [alert('ETH', '3000')], text: `Here it is: ${'a'.repeat(260)}` });
     expect(out.texts[1]).toMatch(/^If the ETH price is below/); expect(out.texts[0]).not.toContain('aaaa'); expect(out.texts[0]).toMatch(/could not|unavailable|try again/i);
@@ -88,7 +92,7 @@ describe('agent turns in Telegram (PostgreSQL)', () => {
   });
   it('a step that is being signed is never proposed again: not by going on from it, and not by changing or taking out one beside it', async () => {
     const one = await deployment(); await one.say('put 1 USDC into WETH on Base Sepolia', { ...NOTHING, ...swap() }); await one.signs(true);
-    expect((await one.say('then take 1 USDC to Arbitrum Sepolia', { ...NOTHING, ...bridge() })).texts[0]).toContain('its steps are not included again'); expect(await one.plans()).toEqual(['swap 1', 'bridge 1']);
+    const next = (await one.say('then take 1 USDC to Arbitrum Sepolia', { ...NOTHING, ...bridge() })).texts; expect(next).toHaveLength(2); expect(next[0]).toMatch(/^The network is FloFi's reading of the conversation/); expect(next[1]).toContain('its steps are not included again'); expect(await one.plans()).toEqual(['swap 1', 'bridge 1']);
     for (const [text, change] of [['cancel the first, keep the second', plan('remove_workflow_step', { target: { step: null, ordinal: 'FIRST' }, scope: 'PROPOSED' })], ['make the swap 2', plan('change_workflow_step', { mode: 'EDIT', target: { step: 'SWAP', ordinal: null }, changes: { amount: '2' } })]] as const) {
       const two = await deployment(); await two.say('put 1 USDC into WETH on Base Sepolia', { ...NOTHING, ...swap() }); await two.say('then take 1 USDC to Arbitrum Sepolia', { ...NOTHING, ...bridge() }); await two.signs(false); const before = await two.plans();
       expect((await two.say(text, { ...NOTHING, ...change })).texts, text).toEqual(['That workflow is already in your FloFi signing flow, so it cannot be edited here. Describe a new action to start a separate workflow.']); expect(await two.plans(), text).toEqual(before);
@@ -113,6 +117,9 @@ describe('agent turns in Telegram (PostgreSQL)', () => {
     expect(out.texts).toEqual(['Proposal dropped.\nIf the ETH price is below $3,000.\nIts link still opens the form. If you already created it, end it on the Automations page.']); expect(out.links[0]).toMatch(/\/app\/automations$/); expect((await d.post(update)).calls).toEqual([]);
     // The one left is the first now.
     expect((await d.say('and that one too', drop('1'))).texts[0]).toContain('If the BTC price is below $50,000.'); expect((await d.say('drop all of them', drop('ALL'), { ...NOTHING, text: 'There is nothing left to drop.' })).texts).toEqual(['There is nothing left to drop.']);
+  });
+  it('what FloFi read and the person did not write reaches them before the approval, picture or not', async () => {
+    const d = await deployment(), out = await d.say('swap 1 USDC to FOOBAR on Base Sepolia', { ...NOTHING, ...swap() }); expect(out.texts[0]).toBe("WETH is FloFi's reading of the conversation, not a token you named. Check it before you apply."); expect(out.texts).toHaveLength(2); expect(out.links[1]).toMatch(/\/approve#flofi_chs_/);
   });
   it('what was left out of a message is said after the picture of what was prepared', async () => {
     const d = await deployment(), out = await d.say('swap one USDC to WETH on Base Sepolia, and separately bridge five', { ...NOTHING, ...swap(), notRun: 1 }); expect(out.links[0]).toMatch(/\/approve#flofi_chs_/); expect(out.texts[1]).toBe('The rest was not done. Ask for it after this.');

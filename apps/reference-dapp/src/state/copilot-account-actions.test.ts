@@ -74,6 +74,8 @@ describe('a contact', () => {
   it('is renamed, moved to another address or removed; one already gone is gone', async () => {
     expect((await run({ op: 'RECIPIENT_RENAME', id: ana.id, from: 'Ana', address: EVM, label: 'Ana Paula' }, 'c'.repeat(26))).text).toBe('“Ana” is now “Ana Paula”.');
     expect((await run({ op: 'RECIPIENT_CHANGE_ADDRESS', id: ana.id, label: 'Ana', from: EVM, address: SOL, ecosystem: 'SOLANA', own: null }, 'd'.repeat(26))).text).toBe(`“Ana” is now ${SOL} (Solana).`); expect(ports.recipients.change).toHaveBeenCalledWith({ id: ana.id, label: 'Ana', address: SOL });
+    // Renamed on another page since the card was drawn: it is said by the name it has now.
+    vi.mocked(ports.recipients.change).mockResolvedValueOnce({ ok: true, value: person('d', 'Aninha', SOL) }); expect((await run({ op: 'RECIPIENT_CHANGE_ADDRESS', id: ana.id, label: 'Ana', from: EVM, address: SOL, ecosystem: 'SOLANA', own: null }, 'e'.repeat(26))).text).toBe(`“Aninha” is now ${SOL} (Solana).`);
     vi.mocked(ports.recipients.remove).mockResolvedValue({ ok: false, code: 'RECIPIENT_NOT_FOUND' }); expect((await run({ op: 'RECIPIENT_REMOVE', id: ana.id, label: 'Ana', address: EVM })).status).toBe('DONE');
   });
   it('whose address changed since the card was drawn is not said to be removed: the name is still saved, on another record', async () => {

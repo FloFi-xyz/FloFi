@@ -15,7 +15,8 @@ what it wants FloFi to do in closed fields. The server reads those fields, and t
 Every tool has one row in `platform/tool-catalogue.ts` with its risk, confirmation, privacy, permission and surfaces.
 
 - **What stays before the model.** Keys, recovery phrases, Telegram link codes and private operations are answered on the page or in the channel and
-  are not sent. Private Chat has no model. A 64-byte value in base58 is told from a public signature by its last byte, so some Solana secret keys
+  are not sent. In a chat channel a private request stays open until "exit" or "sair", a new conversation or a /start button, and meanwhile a message with an address or a figure is answered with
+  the private page. Private Chat has no model. A 64-byte value in base58 is told from a public signature by its last byte, so some Solana secret keys
   pass that check (the build record has the measurement).
 - **What a provider receives.** The person's own words, the model's own earlier replies, a content-free line for each thing FloFi showed or did, the
   context card and public tool results. Saved contacts leave as numbered marks. Balances, positions, saved automations, Guardians, wallet names, plan
@@ -23,7 +24,7 @@ Every tool has one row in `platform/tool-catalogue.ts` with its risk, confirmati
 - **What a tool may answer is declared**, field by field, in `platform/tool-outputs.ts`. For what speaks of the person's account the check also runs in production: an answer with an undeclared
   field is withheld, and an undeclared field of the context card is dropped. The answers of public tools are checked by tests only.
 - **Contacts nobody could read are not guessed.** With the agent on, a page that never read the account's contacts waits up to 6 seconds. Without them the message goes to no model, and the person can
-  send it again. Telegram and WhatsApp never read contacts, so a name written there reaches the model as written.
+  send it again. A list that was read for another account is not used. Telegram and WhatsApp never read contacts, so a name written there reaches the model as written.
 - **Account changes.** The browser resolves the request against the account's own data and calls the server actions its pages use. The account is the
   one of the HttpOnly session. The page also names the account it was loaded for, and the server refuses a different one (`accounts/account-scope.ts`).
   This holds for the contacts and Bitcoin wallets the chat reads and for the Guardians and automations it reads or changes (`app/page-account.ts`). The build record, section 9, lists the cards and
@@ -37,7 +38,7 @@ Every tool has one row in `platform/tool-catalogue.ts` with its risk, confirmati
   signature the model made up is taken out of its answer.
 - **A wrong value from the model.** For a workflow, an amount, slippage, contact or address the person did not give is refused, and so is a protocol other than the
   one they wrote. An amount read from words is shown beside them. A token or network that was written nowhere and stands where the person wrote another is asked
-  about, in a plan, a goal, an alert or an automatic purchase. So are people with each other's amount, where the message pairs them. The registry and the order of
+  about, in a plan, a goal, an alert or an automatic purchase. So are people with each other's amount, where the message writes a figure beside a person, and the new payee of a Batch Payment. The registry and the order of
   the figures decide that, not the sentence: most values written for something else are not told apart. A contact the message names is not paid as the person's own
   wallet, and no other contact is renamed in its place. A change moves only what was asked. An amount to spend that nobody said is asked for. The build record,
   section 9, lists what only the person can notice before Review.

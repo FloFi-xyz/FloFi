@@ -73,7 +73,8 @@ const SLIPPAGE = /(?:(\d+(?:[.,]\d+)?)\s?%\s*(?:de\s+)?(?:slippage|deslizamento)
 
 const refuse = (code: string, en: string, pt: string): Extract<BitcoinBridgeChatTurn, { kind: 'REFUSED' }> => ({ kind: 'REFUSED', code, text: { EN: en, PT: pt } });
 const outputsOf = (key: UniversalSourceNetworkKey) => BITCOIN_ORIGIN_RELAY_OUTPUTS[key];
-const networksOf = (symbol: BitcoinOriginSymbol) => UNIVERSAL_SOURCE_NETWORK_KEYS.filter(key => outputsOf(key).some(o => o.symbol === symbol));
+/** Where FloFi delivers this asset from Bitcoin; nowhere, one it does not deliver. */
+export const networksOf = (symbol: string | undefined): readonly UniversalSourceNetworkKey[] => UNIVERSAL_SOURCE_NETWORK_KEYS.filter(key => outputsOf(key).some(o => o.symbol === symbol));
 const nameOf = (key: UniversalSourceNetworkKey) => UNIVERSAL_NETWORKS[key].name;
 const list = (items: readonly string[], and: string) => items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} ${and} ${items.at(-1)}`;
 /** "Ethereum (ETH, USDC), Base (ETH, USDC), …": the verified matrix, read from the contract (never a hand-kept list). */

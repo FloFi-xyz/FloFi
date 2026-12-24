@@ -16,11 +16,12 @@ import type { Language } from '../i18n/language';
 import { networkCatalog, OFFICIAL_CATALOG_CHAINS } from './asset-catalogs';
 import { PINNED_ASSET_CATALOGS } from './asset-identity';
 import { keyShapedLabel, ecosystemOfAddress, matchSavedRecipients, recipientLabelKey, reservedRecipientLabel, savedRecipientAddress, savedRecipientLabel, SAVED_RECIPIENT_ECOSYSTEMS, SAVED_RECIPIENT_ID, SAVED_RECIPIENT_LIMITS,
-  SAVED_RECIPIENT_MARKER, type SavedRecipient, type SavedRecipientEcosystem, type SavedRecipientView } from './saved-recipients';
+  SAVED_RECIPIENT_MARKER, wholeRecipients, type SavedRecipient, type SavedRecipientEcosystem, type SavedRecipientView } from './saved-recipients';
 import { credentialLabel, LABEL_MAX } from './credentials';
 import { solanaDisplayAsset } from './solana-asset-catalog';
 import { ACCOUNT_RECALL, accountText as text } from './account-action-text';
 import type { WalletInventoryEntry } from './wallet-inventory';
+import { figureOfAnother, type WrittenPart } from './written-number';
 import { workflowOwner } from './saved-workflow';
 
 // ── What can be asked ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -330,12 +331,24 @@ const settled = <T extends object>(value: T | AccountResolution): value is Accou
  */
 const passedOn = (label: string, own: string | null, facts: AccountFacts): boolean => facts.masks.some(mask => mask.id !== own && recipientLabelKey(mask.label) === recipientLabelKey(label) && facts.recipients.list.some(({ id }) => id === mask.id));
 /**
+ * Whether the message pairs this address with another name ("save 0xA as Ana and 0xB as Bruno", with 0xB for Ana): read by the order of names and addresses alone, as payments are (`figureOfAnother`). The name
+ * of another address is not known here, so the words beside it stand for one; those before the first address do where nothing follows the last one, or where they name a contact saved a moment ago.
+ */
+function savedCrossed(label: string, address: string, facts: AccountFacts): boolean {
+  const parts = (facts.words.findLast(said => writtenAddress(address, [said])) ?? '').split(/(?<![A-Za-z0-9])([A-Za-z0-9]{26,90})(?![A-Za-z0-9])/), key = recipientLabelKey(label), holds = (text: string, name: string) => ` ${recipientLabelKey(text)} `.includes(` ${name} `);
+  const last = parts.findLastIndex((part, at) => at % 2 > 0 && ecosystemOfAddress(part)), after = /\p{L}/u.test(parts.slice(last + 1).join(''));
+  const row = parts.flatMap((part, at): readonly WrittenPart[] => { const ecosystem = at % 2 ? ecosystemOfAddress(part) : null;
+    if (ecosystem) return [{ readings: [savedRecipientAddress(ecosystem, part) ?? part], word: '' }];
+    return holds(part, key) ? [{ of: key }] : /\p{L}/u.test(part) && (at > 0 || !after || wholeRecipients(part, facts.recipients.list).length > 0) ? [{ of: `${at}` }] : []; });
+  return figureOfAnother(row, [{ of: key, value: address, word: '' }]);
+}
+/**
  * The contacts a new name may be for, when the message names one by its whole name and the call is about another ("rename Ana to Aninha", with the mark of Mariana): a new name is written at once, so it is
  * asked first. A name inside the new one ("call her Ana Paula") names nobody, and a message that names no contact ("call her Aninha") is the model's to read.
  */
 function namedInstead(target: SavedRecipientView, label: string, facts: AccountFacts): Several | null {
-  const at = facts.words.at(-1) ?? '', said = at.replaceAll(label, ' '), called = facts.recipients.list.filter(recipient => matchSavedRecipients(said, [recipient]).kind === 'ONE');
-  return !called.length || matchSavedRecipients(at, [target]).kind !== 'NONE' ? null : { some: [...called.map(({ id }) => id), target.id], how: 'PART' };
+  const at = facts.words.at(-1) ?? '', said = at.replaceAll(label, ' '), called = wholeRecipients(said, facts.recipients.list), own = matchSavedRecipients(at, [target]).kind;
+  return !called.length || own === 'CHOOSE' || own === 'ONE' && wholeRecipients(at, facts.recipients.list).some(({ id }) => id === target.id) ? null : { some: [...called.map(({ id }) => id), target.id], how: 'PART' };
 }
 function recipients(asked: Extract<AccountAsk, { readonly area: 'RECIPIENTS' }>, facts: AccountFacts, language: Language, picked: string | undefined): AccountResolution {
   const { state, list } = facts.recipients;
@@ -353,7 +366,7 @@ function recipients(asked: Extract<AccountAsk, { readonly area: 'RECIPIENTS' }>,
     const name = contactName(asked.label, null, facts, language);
     if (settled(name)) return name;
     const write: AccountWrite = { op: 'RECIPIENT_SAVE', label: name.label, ...place, own: ownAt(place.address, facts) };
-    return wrote(name.label, facts) && !passedOn(name.label, null, facts) ? { kind: 'DO', write } : confirm(write, language);
+    return wrote(name.label, facts) && !passedOn(name.label, null, facts) && !savedCrossed(name.label, place.address, facts) ? { kind: 'DO', write } : confirm(write, language);
   }
   const named = list.map(namedRecipient);
   if (asked.op === 'LIST' && !asked.ref && !picked) return list.length ? show(text.count('RECIPIENTS', list.length, null, language), { kind: 'LIST', area: 'RECIPIENTS' }) : { kind: 'REFUSED', text: text.empty('RECIPIENTS', null, language), card: null, recall: ACCOUNT_RECALL.NOTHING };

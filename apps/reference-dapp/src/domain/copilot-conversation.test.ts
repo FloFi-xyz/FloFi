@@ -168,6 +168,8 @@ describe('stale context and safety', () => {
     expect(session.state.transcript).toEqual([]);
     expect(looksSecret('table river cloud stone light paper green music water house chair bread')).toBe(true);
     expect(looksSecret('Swap 2 USDC to WETH on Base Sepolia')).toBe(false);
+    // Two words written wrong, and a backup of the first four letters: neither leaves for a model.
+    for (const words of ['legal winer thank year wave sausage worth useful legal winner thank yelow', 'lega winn than year wave saus wort usef lega winn than yell']) { const chat = new CopilotSession(); expect(chat.say(words)!.kind).toBe('UNSUPPORTED'); expect(chat.turns.at(-1)!.request).toBeNull(); expect(looksSecret(words)).toBe(true); }
   });
 });
 

@@ -8,13 +8,13 @@ import type { Locator, Page } from '@playwright/test';
 import { createTestWallet, type TestWallet } from '../../../packages/reference-reconciler/test/test-wallet';
 import { fixtureSnapshot } from '../src/test-utils/portfolio-snapshot-fixture';
 import { chooseLanguage } from './app-origin';
-import { allowEdits, assertAutomationHarness, query, setPrices } from './automation-fixtures';
+import { allowEdits, assertAutomationHarness, dispatch, query, setPrices } from './automation-fixtures';
 import { chooseTheme } from './build-entry-navigation';
 import { answered, call, card, contactsOf, expect, fits, lastAnswer, log, say, send, signedIn, test, type AgentCall, type ScriptedAgent } from './chat-agent-fixtures';
 import { readWorkflowIr } from './fixtures';
 import { installJourneyWallet, walletRequests } from './journey-fixtures';
 
-const MARINA = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU', BRUNO = '0x3333333333333333333333333333333333333333', BRUNO_NEW = '0x5555555555555555555555555555555555555555';
+const MARINA = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU', BRUNO = '0x3333333333333333333333333333333333333333', BRUNO_NEW = '0x5555555555555555555555555555555555555555', BITCOIN = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4';
 const price = (asset: string, side: 'LT' | 'GT', value: string) => ({ kind: 'CONDITION', condition: { root: 'c1', nodes: [{ id: 'c1', type: 'COMPARE', metric: 'PRICE', side, value, about: { type: 'ASSET', asset } }] } });
 const propose = (rules: readonly object[], replaces = false): AgentCall => call('propose_automations', { rules, replaces });
 const step = (action: object): AgentCall => call('propose_workflow_steps', { language: 'EN', actions: [action] });
@@ -47,6 +47,8 @@ function kept(agent: ScriptedAgent, secrets: readonly (string | RegExp)[], from 
   for (const [at, body] of agent.bodies.entries()) if (at >= from) for (const secret of secrets) expect(body, `request ${at + 1}`).not.toMatch(typeof secret === 'string' ? new RegExp(secret, 'i') : secret);
 }
 const button = (within: Locator, name: string) => within.getByRole('button', { name, exact: true });
+/** The proposals of the conversation: each is told apart by the name of its automation, which comes after. */
+const PROPOSAL = /^(Automation proposal|Proposta de automação): /;
 
 test('one sentence, three requests: each is answered in its order, with its card right under it, and nothing is signed or simulated', async ({ page, agent, networkGuard }) => {
   const { wallet, account } = await open(page);
@@ -58,7 +60,7 @@ test('one sentence, three requests: each is answered in its order, with its card
   // One was done, one waits for its button, one is on the plan.
   expect(await contactsOf(account)).toEqual([{ label: 'Marina', address: MARINA, ecosystem: 'SOLANA' }]); expect(await rules(wallet)).toEqual([]);
   expect(await steps(page)).toHaveLength(1);
-  await button(card(page, 'Automation proposal'), 'Create automation').click(); await expect(card(page, 'Automation proposal')).toContainText('Automation created');
+  await button(card(page, PROPOSAL), 'Create automation').click(); await expect(card(page, PROPOSAL)).toContainText('Automation created');
   expect(await rules(wallet)).toHaveLength(1);
   // The later turn carries a mark where the contact was, and still means her.
   agent.says('Noted.'); await say(page, 'thanks'); kept(agent, ['marina', MARINA], 1);
@@ -81,7 +83,7 @@ test('a contact the person did not name is saved by the button of its card, and 
 });
 
 test('two alerts in one message are two cards: one is changed in place, one is created, and the other stays a proposal', async ({ page, agent, networkGuard }) => {
-  const { wallet } = await open(page), proposals = card(page, 'Automation proposal');
+  const { wallet } = await open(page), proposals = card(page, PROPOSAL);
   agent.calls([propose([price('ETH', 'LT', '3000'), price('BTC', 'GT', '120000')])]);
   await say(page, 'warn me when ETH is under 3000 and also when BTC goes over 120000');
   await expect(proposals).toHaveCount(2); await expect(proposals.nth(0)).toContainText('below $3,000'); await expect(proposals.nth(1)).toContainText('above $120,000');
@@ -133,7 +135,7 @@ test('two Guardians made in one turn say which each is, and "which one" is a cho
 
 test('with another account signed in since the page was opened, its cards read and change nothing, and say why', async ({ page, agent, networkGuard }) => {
   const { wallet } = await open(page); agent.calls([propose([price('ETH', 'LT', '3000')])]); await say(page, 'warn me when ETH is under 3000');
-  const proposal = card(page, 'Automation proposal'), other = 'This browser is now signed in to another account. Reload the page.'; await expect(button(proposal, 'Create automation')).toBeEnabled();
+  const proposal = card(page, PROPOSAL), other = 'This browser is now signed in to another account. Reload the page.'; await expect(button(proposal, 'Create automation')).toBeEnabled();
   // Another tab of the same browser signs in to a second account: the session is the browser's, and this page is still the first one's.
   await signedIn(page, createTestWallet()); await button(proposal, 'Create automation').click(); await expect(proposal).toContainText(other); expect(await rules(wallet)).toEqual([]);
   agent.calls([call('manage_automations', { op: 'LIST' })]); await say(page, 'which automations do I have?'); await expect(card(page, 'Your automations')).toContainText(other); await expect(card(page, 'Your automations')).not.toContainText('no saved automations');
@@ -271,7 +273,7 @@ for (const [width, language] of [[1440, 'EN'], [390, 'PT'], [320, 'EN']] as cons
   const reads: (() => void)[] = []; await page.route('**/api/automations/preview', async route => { await new Promise<void>(resolve => { reads.push(resolve); }); await route.fallback(); });
   const seen = await watchButton(page, name), rule = { kind: 'CONDITION', condition: { root: 'g', nodes: [{ id: 'g', type: 'ALL', of: ['a', 'b'] }, { id: 'a', type: 'COMPARE', metric: 'PRICE', side: 'LT', value: '3000', about: { type: 'ASSET', asset: 'ETH' } }, { id: 'b', type: 'COMPARE', metric: 'PRICE', side: 'GT', value: '90000', about: { type: 'ASSET', asset: 'BTC' } }] } };
   agent.calls([propose([rule])]); await say(page, pt ? 'me avisa se o ETH cair de 3000 com o BTC acima de 90000' : 'tell me if ETH is under 3000 while BTC is over 90000');
-  const proposal = card(page, pt ? 'Proposta de automação' : 'Automation proposal'), create = button(proposal, name), values = proposal.getByRole('region', { name: pt ? 'Valores agora' : 'Values now', exact: true });
+  const proposal = card(page, PROPOSAL), create = button(proposal, name), values = proposal.getByRole('region', { name: pt ? 'Valores agora' : 'Values now', exact: true });
   await expect(create).toBeVisible(); await expect.poll(() => reads.length).toBe(1); await expect(create).toBeInViewport({ ratio: 1 }); await expect(values).not.toContainText('$3,400');
   await page.waitForTimeout(300); for (const go of reads) go(); await expect(values).toContainText(pt ? '$3.400' : '$3,400'); await page.waitForTimeout(300); await expect(create).toBeInViewport({ ratio: 1 });
   const frames = await seen(); expect(new Set(frames.map(frame => frame.top)).size, JSON.stringify(frames)).toBe(1); expect(frames.map(frame => frame.texts).filter(text => /Loading|Reading the values|Carregando|Lendo/.test(text))).toEqual([]);
@@ -285,7 +287,7 @@ test.describe('a card that loads its content later', () => {
   test('shows its button when it is whole, and never takes the conversation from someone who is reading above', async ({ page, agent, networkGuard }) => {
     const { wallet } = await open(page), end = () => log(page).evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop), reads: (() => void)[] = []; let hold = false;
     for (const [asset, value] of [['ETH', '3000'], ['BTC', '90000']] as const) {
-      agent.calls([propose([price(asset, 'LT', value)])]); await say(page, `tell me when ${asset} is under ${value}`); const last = card(page, 'Automation proposal').last(); await button(last, 'Create automation').click(); await expect(last).toContainText('Automation created');
+      agent.calls([propose([price(asset, 'LT', value)])]); await say(page, `tell me when ${asset} is under ${value}`); const last = card(page, PROPOSAL).last(); await button(last, 'Create automation').click(); await expect(last).toContainText('Automation created');
     }
     expect(await rules(wallet)).toHaveLength(2);
     // The list of automations is a server action of this page: held back, then answered by the page's own server.
@@ -332,6 +334,57 @@ test('when the model does not answer, a question is still answered by FloFi, a c
   await unasked(page); networkGuard.assertClean();
 });
 
+/** The texts of the wait, wherever the conversation draws them, at every frame of it. */
+async function watchWait(page: Page) {
+  await page.evaluate(() => {
+    const seen = new Set<string>(); (window as unknown as { seenWait: Set<string> }).seenWait = seen;
+    const frame = () => { for (const line of document.querySelectorAll<HTMLElement>('.chat-messages[role=log] .message[role=status]')) seen.add(line.innerText.split('\n').at(-1)!.trim()); requestAnimationFrame(frame); };
+    requestAnimationFrame(frame);
+  });
+  return () => page.evaluate(() => [...(window as unknown as { seenWait: Set<string> }).seenWait]);
+}
+test('the whole wait of a message says one thing: it does not change with what FloFi looks up, reads or prepares meanwhile', async ({ page, agent, networkGuard }) => {
+  await chooseLanguage(page.context(), 'PT'); await page.setViewportSize({ width: 390, height: 844 }); const { wallet } = await open(page), reads: (() => void)[] = []; await portfolio(page, wallet); agent.says('Oi.'); await say(page, 'oi');
+  await page.route('**/api/dashboard/snapshot', async route => { await new Promise<void>(resolve => { reads.push(resolve); }); await route.fallback(); });
+  const seen = await watchWait(page); agent.turn({ pieces: ['', ''], every: 250, calls: [call('flofi_reference', { kind: 'CONCEPT', id: 'SLIPPAGE' })] }, { pieces: ['', ''], every: 250, calls: [call('show_portfolio_report', { ask: 'TOTAL' }), swap('15')] });
+  await send(page, 'quanto eu tenho? e troca 15 USDC por ETH na Base'); await expect.poll(() => reads.length).toBeGreaterThan(0); await page.waitForTimeout(300); expect(await seen()).toEqual(['Interpretando sua mensagem…']);
+  for (const go of reads) go(); await answered(page); expect(await seen()).toEqual(['Interpretando sua mensagem…']); await expect(log(page)).toContainText('7.162,00'); expect(await steps(page)).toHaveLength(1);
+  await unasked(page); networkGuard.assertClean();
+});
+
+test('of two changes made by one message only the newest offers to be undone, and undoing it leaves the other', async ({ page, agent, networkGuard }) => {
+  await open(page); const undo = button(log(page), 'Undo this change');
+  agent.calls([swap('10'), call('start_guided_flow', { action: 'BITCOIN_BUY', asset: 'USDC', network: 'BASE', amount: '20', amountUnit: 'ASSET', recipient: BITCOIN })]); await say(page, `swap 10 USDC to ETH on Base and buy bitcoin with 20 USDC on Base to ${BITCOIN}`);
+  const [first, second] = await steps(page); expect(first!.actionType).toMatch(/swap/); expect(JSON.stringify(second)).toContain(BITCOIN); await expect(undo).toHaveCount(1);
+  await undo.click(); await expect(log(page)).toContainText('Undone.'); const left = await steps(page); expect(left).toEqual([first]); await expect(undo).toHaveCount(0);
+  await unasked(page); networkGuard.assertClean();
+});
+
+test('a Pause that failed says so once, on its card, and the next press does it, also when only its answer is lost', async ({ page, agent, networkGuard }) => {
+  const { wallet } = await open(page), saved = card(page, 'Your automations'), states = async () => (await rules(wallet)).map(rule => rule.state), unsure = 'The answer did not arrive, so it is not certain that this was done.';
+  agent.calls([propose([price('ETH', 'LT', '3000')])]); await say(page, 'warn me when ETH is under 3000'); await button(card(page, PROPOSAL), 'Create automation').click(); await expect(card(page, PROPOSAL)).toContainText('Automation created');
+  // The connection is cut twice: before the server hears the first press, and after it did what the second one asked.
+  let heard = 0; await page.route('**/app', async route => { if (!route.request().postData()?.includes('"PAUSE"')) return route.fallback(); if (heard++) await route.fetch(); return route.abort(); });
+  agent.calls([call('manage_automations', { op: 'PAUSE', target: { asset: 'ETH' } })]); await say(page, 'pause the ETH one'); const messages = await log(page).locator('.message').count();
+  await button(saved, 'Pause').click(); await expect(saved.getByRole('alert')).toContainText(unsure); expect(await states()).toEqual(['ACTIVE']); await expect(log(page).getByText(unsure)).toHaveCount(1); await expect(log(page).locator('.message')).toHaveCount(messages);
+  await button(saved, 'Pause').click(); await expect(log(page)).toContainText(/Paused: .*ETH/); await expect(saved).toHaveCount(0); expect(await states()).toEqual(['PAUSED']); await expect(log(page).getByText(unsure)).toHaveCount(0); expect(heard).toBe(2);
+  await unasked(page); networkGuard.assertClean();
+});
+
+test('by keyboard, one goes on from what the card did, and who is writing by then is left there', async ({ page, agent, networkGuard }) => {
+  const { wallet } = await open(page, [{ label: 'Bruno', address: BRUNO, ecosystem: 'EVM' }, { label: 'Marina', address: MARINA, ecosystem: 'SOLANA' }]), newest = log(page).locator('.message').last(), remove = card(page, 'Remove contact'), enter = async (control: Locator) => { await control.focus(); await page.keyboard.press('Enter'); };
+  agent.calls([call('manage_recipients', { op: 'REMOVE', ref: '[#1]' })]); await say(page, 'remove Marina'); await enter(button(remove, 'Remove')); await expect(remove).toHaveCount(0); await expect(newest).toContainText('“Marina”'); await expect(newest).toBeFocused();
+  // An alert that waits is dismissed: its row leaves, and its card stays and says so.
+  agent.calls([propose([price('ETH', 'LT', '3000')])]); await say(page, 'warn me when ETH is under 3000'); await button(card(page, PROPOSAL), 'Create automation').click(); await expect(card(page, PROPOSAL)).toContainText('Automation created');
+  const check = async () => { const [due] = await query<{ next_evaluation_at: Date }>('SELECT next_evaluation_at FROM automation_rules WHERE owner_account = $1', [wallet.address.toLowerCase()]); expect((await dispatch(new Date(new Date(due!.next_evaluation_at).getTime() + 30_000))).status).toBe(200); };
+  await check(); try { await setPrices({ ETH: '2900', BTC: '98000' }); await check(); } finally { await setPrices({ ETH: '3400', BTC: '98000' }); }
+  agent.calls([call('manage_automations', { op: 'PENDING' })]); await say(page, 'is anything waiting for me?'); const waiting = card(page, 'Waiting for you'); await enter(button(waiting, 'Dismiss')); await expect(waiting).toContainText('Dismissed: '); await expect(waiting).toContainText('Nothing is waiting for you.'); await expect(waiting.getByRole('heading', { name: 'Waiting for you' })).toBeFocused();
+  // The answer to a press arrives while the person is already writing.
+  const held: (() => void)[] = []; agent.calls([call('manage_recipients', { op: 'REMOVE', ref: '[#2]' })]); await say(page, 'and Bruno too'); await page.route('**/app', async route => { if (route.request().method() === 'POST') await new Promise<void>(resolve => { held.push(resolve); }); await route.fallback(); });
+  await enter(button(remove, 'Remove')); await expect.poll(() => held.length).toBeGreaterThan(0); await page.locator('#mock-prompt').focus(); for (const go of held) go(); await expect(remove).toHaveCount(0); await expect(newest).toContainText('“Bruno”'); await expect(page.locator('#mock-prompt')).toBeFocused();
+  await unasked(page); networkGuard.assertClean();
+});
+
 test.describe('on a phone, in Portuguese', () => {
   test.use({ touchPhone: true, savedLanguage: 'PT' });
   test('the theme is changed at once, and a contact is renamed at once and removed with a tap', async ({ page, agent, networkGuard }) => {
@@ -355,7 +408,7 @@ for (const language of ['EN', 'PT'] as const) test(`every card of the chat fits 
   await open(page, [{ label: 'Bruno', address: BRUNO, ecosystem: 'EVM' }, { label: 'Marina', address: MARINA, ecosystem: 'SOLANA' }]);
   agent.calls([call('manage_recipients', { op: 'LIST' }), call('manage_recipients', { op: 'REMOVE', ref: '[#1]' }), propose([price('ETH', 'LT', '3000'), price('BTC', 'GT', '120000')]), call('manage_guardians', { op: 'CREATE', guardians: [{ type: 'LENDING', conditions: [{ metric: 'HEALTH_FACTOR', comparison: 'LT', threshold: '1.4' }] }] })]);
   await say(page, pt ? 'mostra meus contatos, tira a Marina, me avisa se o ETH cair abaixo de 3000 ou o BTC passar de 120000, e cuida dos meus empréstimos abaixo de 1.4' : 'show my contacts, drop Marina, warn me if ETH is under 3000 or BTC over 120000, and watch my loans under 1.4');
-  await expect(card(page, pt ? 'Remover contato' : 'Remove contact')).toBeVisible(); await expect(card(page, pt ? 'Proposta de automação' : 'Automation proposal')).toHaveCount(2);
+  await expect(card(page, pt ? 'Remover contato' : 'Remove contact')).toBeVisible(); await expect(card(page, PROPOSAL)).toHaveCount(2);
   await expect(button(log(page), pt ? 'Criar automação' : 'Create automation').first()).toBeEnabled();
   await button(log(page), pt ? 'Criar automação' : 'Create automation').first().click(); await expect(log(page)).toContainText(pt ? 'Automação criada' : 'Automation created');
   agent.calls([call('manage_automations', { op: 'PAUSE', target: { asset: 'ETH' } })]); await say(page, pt ? 'pausa o alerta do ETH' : 'pause the ETH alert');

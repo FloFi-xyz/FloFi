@@ -17,6 +17,7 @@ vi.mock('next/headers', () => ({ headers: async () => new Headers({ 'x-flofi-pat
 vi.mock('../accounts/account-host', () => ({ accountAvailability: () => ({ accounts: true, managedWallets: true }), currentAccountSession: async () => { f.next.shift()?.(); return f.session && { accountId: f.session }; }, accountHost: async () => ({ privy: null, service: { view: async ({ accountId }: { accountId: string }) => ({ accountId, wallets: f.wallets[accountId] }) },
   store: { walletAddresses: async () => [], renameWallet: async (account: string, _ecosystem: string, address: string, label: string) => { f.wallets[account] = (f.wallets[account] as Wallet[]).map(item => item.address === address ? { ...item, label } : item); }, removeWallet: async (account: string, _ecosystem: string, address: string) => { f.wallets[account] = (f.wallets[account] as Wallet[]).filter(item => item.address !== address); } } }) }));
 vi.mock('../server/platform-state-host', () => ({ platformStateHost: async () => ({ db: {}, tenantId: 'default' }) })); vi.mock('../server/session-principal', () => ({ currentWalletPrincipals: async () => [], currentSolanaSession: async () => null, currentWalletSession: async () => null, requestOrigin: async () => ({ secure: true, domain: 'flofi.test' }) }));
+const telegram = vi.hoisted(() => vi.fn<(...given: unknown[]) => Promise<unknown>>(async () => ({ ok: true, value: {} }))); vi.mock('../server/automation-operation', () => ({ automationOperation: telegram, automationAvailability: vi.fn() }));
 vi.mock('../platform/fixed-window', () => ({ fixedWindow: () => ({ allow: async (bucket: string) => { f.counted.push(bucket); return true; } }) }));
 vi.mock('../accounts/recipient-store', () => ({ createRecipientStore: () => ({ available: async () => true, ecosystemAvailable: async () => true, list: async (account: string) => f.contacts[account],
   create: async (account: string, { label, address }: { label: string; address: string }) => { const there = (f.contacts[account] as Contact[]).find(item => item.address === address); if (there) return { created: false, recipient: there }; const recipient = { id: `rcp_${'c'.repeat(26)}`, label, address, ecosystem: 'EVM', createdAt: at, updatedAt: at }; f.contacts[account] = [...f.contacts[account]!, recipient]; if (f.lost) { f.lost = false; throw new Error('the connection was lost after the commit'); } return { created: true, recipient }; } }) }));
@@ -58,4 +59,12 @@ it('a save whose answer was lost is looked for, in the same account, before it i
 });
 it('signed out meanwhile, nothing is written and signing in again is what is asked', async () => {
   f.next = [() => undefined, () => undefined, () => { f.session = null; }]; expect((await say(save, words)).text).toBe('Your session ended. Sign in again to continue.'); expect(labels('acct_mine')).toEqual([]); expect(f.counted).toEqual([]);
+});
+it('the Telegram connection asked for in the chat is the one of the page\'s account: with a second one signed in, no code is made, no grant is given and no link is ended', async () => {
+  const { createTelegramLinkCode, setTelegramPortfolio, unlinkTelegram } = await import('../app/automation-action'), owner = { namespace: 'eip155' as const, address: OWN }, page = conversationScopeOf(conversationScopeKey(process.env), 'default', 'acct_mine');
+  const all = (...scope: [string?]) => Promise.all([createTelegramLinkCode(owner, ...scope), setTelegramPortfolio(owner, 'rev', true, ...scope), unlinkTelegram(owner, ...scope)]); telegram.mockClear();
+  other(); expect(await all(page)).toEqual(Array(3).fill({ ok: false, code: 'ACCOUNT_SESSION_CHANGED' })); expect(telegram).not.toHaveBeenCalled();
+  f.session = 'acct_mine'; await all(page); const asked = [['telegramLinkCode', [], owner], ['telegramPortfolio', ['rev', true], owner], ['telegramUnlink', [], owner]]; expect(telegram.mock.calls).toEqual(asked);
+  // A page that names no account is answered as it always was.
+  telegram.mockClear(); other(); await all(); expect(telegram.mock.calls).toEqual(asked);
 });

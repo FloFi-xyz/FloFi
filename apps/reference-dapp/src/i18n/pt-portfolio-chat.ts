@@ -90,7 +90,6 @@ export const portuguesePortfolioChat: Readonly<Record<string, string>> = Object.
   // The analysis of price moves (domain/portfolio-intelligence-chat.ts): one price policy, the verified feed first
   'A verified Chainlink price is used first; CoinGecko\'s fills in the rest.': 'Um preço verificado da Chainlink é usado primeiro; o da CoinGecko completa o resto.',
   'SOL, USDC and USDT are valued by this deployment\'s verified Chainlink feed; CoinGecko values the rest.': 'SOL, USDC e USDT são avaliados pelo feed verificado da Chainlink desta instalação; a CoinGecko avalia o resto.',
-  'Reading your portfolio…': 'Lendo o seu portfólio…',
   // Telegram
   'This chat shows what you hold now, not price moves or PnL: ask for those in the FloFi app.': 'Este chat mostra o que você tem agora, não variações de preço nem PnL: peça isso no app da FloFi.',
   'A token whose name is not safe to send was left out here.': 'Um token cujo nome não é seguro enviar ficou de fora aqui.',

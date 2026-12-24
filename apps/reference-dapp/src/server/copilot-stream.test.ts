@@ -143,12 +143,10 @@ describe('the browser reads the stream', () => {
     expect(await streamCopilotAgent({}, undefined, { signal: stopped.signal, onEvent: () => undefined,
       fetchImpl: async () => { throw new DOMException('aborted', 'AbortError'); } })).toEqual({ ok: false, code: 'COPILOT_CANCELLED' });
   });
-  it('names only the step really running', () => {
-    expect(streamProgressLabel(nextStreamView(null, { type: 'progress', step: 'TOOLS', tools: ['find_routes'] }))).toBe('Checking routes and quotes…');
-    expect(streamProgressLabel(nextStreamView(null, { type: 'progress', step: 'WORKFLOW' }))).toBe('Preparing the proposal…');
-    // What FloFi does itself is named by the same words, and one with none of its own is FloFi working.
-    for (const [tool, label] of [['manage_guardians', 'Reading your Guardians…'], ['show_portfolio_report', 'Reading your portfolio…'], ['propose_automations', 'Preparing the proposal…'], ['manage_recipients', 'Checking with FloFi…'], ['start_guided_flow', 'Checking with FloFi…']] as const)
-      expect(streamProgressLabel(nextStreamView(null, { type: 'progress', step: 'TOOLS', tools: [tool] })), tool).toBe(label);
+  it('waits in one line, whatever is running, and only while something is', () => {
+    expect(streamProgressLabel(nextStreamView(null, { type: 'progress', step: 'WORKFLOW' }))).toBe('Interpreting your message…');
+    for (const tool of ['find_routes', 'manage_guardians', 'show_portfolio_report', 'propose_automations', 'manage_recipients', 'start_guided_flow'])
+      expect(streamProgressLabel(nextStreamView(null, { type: 'progress', step: 'TOOLS', tools: [tool] })), tool).toBe('Interpreting your message…');
     expect(streamProgressLabel(nextStreamView(null, { type: 'text', text: 'hi' }))).toBeNull();
   });
 });

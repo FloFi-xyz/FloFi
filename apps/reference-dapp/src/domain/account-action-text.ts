@@ -168,13 +168,13 @@ export function accountConfirmView(write: AccountWrite, language: Language): Acc
 }
 
 /** What was done, in the words of the change itself, once the service answered that it was. `wallet`: whose plans, when two wallets are connected. */
-export function accountDone(write: AccountWrite, language: Language, about: { readonly wallet?: string | null; readonly already?: boolean; readonly connected?: string } = {}): string {
+export function accountDone(write: AccountWrite, language: Language, about: { readonly wallet?: string | null; readonly already?: boolean; readonly connected?: string; readonly existing?: string } = {}): string {
   const own = (label: string | null) => label ? say(language, ` It is your own wallet ${quoted(label)}.`, ` É a sua própria carteira ${quoted(label)}.`) : '', where = about.wallet ? say(language, ` in wallet ${about.wallet}`, ` na carteira ${about.wallet}`) : '';
   const rebind = (bound: readonly string[] | null) => bound?.length ? ` ${boundNote(bound, language)[0]}` : '';
   switch (write.op) {
     case 'RECIPIENT_SAVE': return about.already ? accountText.alreadySaved(write.label, language) : say(language, `Saved ${quoted(write.label)}: ${write.address} (${ECOSYSTEM[write.ecosystem]}).`, `Contato ${quoted(write.label)} salvo: ${write.address} (${ECOSYSTEM[write.ecosystem]}).`) + own(write.own);
     case 'RECIPIENT_RENAME': case 'WALLET_RENAME': return say(language, `${quoted(write.from)} is now ${quoted(write.label)}.`, `${quoted(write.from)} agora é ${quoted(write.label)}.`);
-    case 'RECIPIENT_CHANGE_ADDRESS': return say(language, `${quoted(write.label)} is now ${write.address} (${ECOSYSTEM[write.ecosystem]}).`, `${quoted(write.label)} agora é ${write.address} (${ECOSYSTEM[write.ecosystem]}).`) + own(write.own);
+    case 'RECIPIENT_CHANGE_ADDRESS': return say(language, `${quoted(about.existing ?? write.label)} is now ${write.address} (${ECOSYSTEM[write.ecosystem]}).`, `${quoted(about.existing ?? write.label)} agora é ${write.address} (${ECOSYSTEM[write.ecosystem]}).`) + own(write.own);
     case 'RECIPIENT_REMOVE': return say(language, `${quoted(write.label)} (${write.address}) is no longer in your contacts.`, `${quoted(write.label)} (${write.address}) não está mais nos seus contatos.`);
     case 'WALLET_REMOVE': return say(language, `${quoted(write.label)} (${write.address}) is no longer ${write.device ? 'on this device' : 'in FloFi'}.`, `${quoted(write.label)} (${write.address}) não está mais ${write.device ? 'neste aparelho' : 'no FloFi'}.`);
     case 'WALLET_SELECT': return say(language, `Now using ${quoted(write.label)}.`, `Agora usando ${quoted(write.label)}.`);

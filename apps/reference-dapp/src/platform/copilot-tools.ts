@@ -76,7 +76,7 @@ export type CopilotToolPorts = {
 };
 /** Read-only tools a deployment adds to the toolkit: their definitions and their runner (bounded, never throwing, closed codes). */
 export type CopilotExtraTools = { readonly definitions: readonly Record<string, unknown>[];
-  readonly run: (name: string, rawArguments: string, context: { readonly language: 'EN' | 'PT' }) => Promise<CopilotToolResult> };
+  readonly run: (name: string, rawArguments: string, context: { readonly language: 'EN' | 'PT'; /** Whose limits the read is charged to (a chat channel's). */ readonly conversationId?: string }) => Promise<CopilotToolResult> };
 type DiscoveryAnswer = Awaited<ReturnType<NonNullable<CopilotToolPorts['discover']>>>;
 /**
  * BUILD-FLOFI-PERFORMANCE-AND-ENGINEERING-OPTIMIZATION-002: the route discoveries of ONE model turn, by their exact request. `find_routes` and
@@ -455,21 +455,22 @@ export type CopilotToolkit = { readonly definitions: readonly Record<string, unk
   readonly run: (name: string, args: string, context: { readonly card: CopilotContextCard | null; readonly language: 'EN' | 'PT' }) => Promise<CopilotToolResult>;
   /**
    * The same tools for ONE model turn: identical route discoveries of that turn are read once (`CopilotTurn`), and a call the model makes twice at once, with
-   * exactly the same arguments, runs once and answers both. A later round's call always runs again. Each call of `forTurn` starts a new turn.
+   * exactly the same arguments, runs once and answers both. A later round's call always runs again. Each call of `forTurn` starts a new turn, of the conversation
+   * named (a chat channel's), whose limits its market reads are charged to.
    */
-  readonly forTurn?: () => CopilotToolkit };
+  readonly forTurn?: (conversationId?: string) => CopilotToolkit };
 /** The toolkit as one turn uses it (`forTurn`), or the toolkit itself where it has no turn scope (a test double, tools off). */
-export const turnToolkit = <T extends CopilotToolkit | null | undefined>(toolkit: T): T | CopilotToolkit => toolkit?.forTurn?.() ?? toolkit;
+export const turnToolkit = <T extends CopilotToolkit | null | undefined>(toolkit: T, conversationId?: string): T | CopilotToolkit => toolkit?.forTurn?.(conversationId) ?? toolkit;
 /** `FLOFI_COPILOT_TOOLS=off` is the operator's break-glass: no tools are offered and every turn is the single structured request it was before. */
 export const copilotToolsEnabled = (env: Readonly<Record<string, string | undefined>>) => env.FLOFI_COPILOT_TOOLS?.trim() !== 'off';
 /** The toolkit over `ports` in `scope`. A port that is absent makes its tools answer with a closed `*_UNAVAILABLE` code. */
 export function copilotToolkitOf(scope: NetworkScope, ports: CopilotToolPorts): CopilotToolkit {
   const market = ports.market, marketNames = new Set(market?.definitions.map(tool => String(tool.name)) ?? []);
   const definitions = market ? Object.freeze([...COPILOT_TOOL_DEFINITIONS, ...market.definitions]) : COPILOT_TOOL_DEFINITIONS;
-  const run = (turn?: CopilotTurn): CopilotToolkit['run'] => (name, args, context) => market && marketNames.has(name) ? market.run(name, args, { language: context.language })
+  const run = (turn?: CopilotTurn, conversationId?: string): CopilotToolkit['run'] => (name, args, context) => market && marketNames.has(name) ? market.run(name, args, { language: context.language, ...conversationId ? { conversationId } : {} })
     : runCopilotTool(name, args, { scope, card: context.card, ports, language: context.language, ...turn ? { turn } : {} });
-  const forTurn = (): CopilotToolkit => {
-    const once = run(new Map()), running = new Map<string, Promise<CopilotToolResult>>();
+  const forTurn = (conversationId?: string): CopilotToolkit => {
+    const once = run(new Map(), conversationId), running = new Map<string, Promise<CopilotToolResult>>();
     return { definitions, run: (name, args, context) => {
       const key = JSON.stringify([name, args, context.language]);
       let call = running.get(key);

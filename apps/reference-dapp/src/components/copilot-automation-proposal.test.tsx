@@ -7,6 +7,7 @@ import { keepPage, recallPage } from '../state/page-memory';
 import { TokenIdentity, TokenRouteNote } from './automation-token-picker';
 import { ConditionPreview } from './condition-report';
 import { ZoneChoice } from './zone-choice';
+import { ERROR_TEXT } from '../automations/explain';
 import { inTimeZone } from '../domain/automation-zone';
 import type { AutomationReport } from '../domain/automation-changes';
 import type { AutomationInput } from '../automations/definition';
@@ -103,14 +104,16 @@ describe('Chat automation uses the real owner-scoped management boundary', () =>
     expect(textOf(tree)).toContain('Every Monday at 09:00 (Europe/Lisbon)');
     // BUILD-FLOFI-UX-AUTOMATION-001: the owning wallet is named before Create. Owner decision of 2026-12-23: as a label with its value, and no sentence says again that nothing is authorized.
     expect(textOf(tree)).toContain('EVM wallet0xaaaa…aaaa'); expect(textOf(tree)).not.toMatch(/Ask me before|authorizes no|manifest review|signature/i);
-    for (const constraint of ['40 / month', '4 / month', 'Cooldown (minutes)60', 'Max price difference limit0.5%', 'Max price difference0.5%', '2027-01-01T00:00:00Z']) expect(textOf(tree)).toContain(constraint);
+    for (const constraint of ['40 USDC / month', '4 / month', 'Cooldown (minutes)60', 'Max price difference limit0.5%', 'Max price difference0.5%', '2027-01-01T00:00:00Z']) expect(textOf(tree)).toContain(constraint);
     await button(tree).props.onClick?.(); await flush();
     expect(f.create).toHaveBeenCalledExactlyOnceWith(wallet, input); expect(textOf(read())).toContain('Automation created'); expect(textOf(read())).not.toContain('will ask you');
   });
   it('a limit nobody set is not listed', async () => {
     const limits = { maxAmountPerExecution: '10', maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null }, plain = { ...input, limits, expiresAt: null } as AutomationInput;
     host.render(() => CopilotAutomationProposal({ input: plain, owner: wallet, dismiss: vi.fn() })); await flush(); const text = textOf(host.render(() => CopilotAutomationProposal({ input: plain, owner: wallet, dismiss: vi.fn() })));
-    const lower = textOf(host.render(() => CopilotAutomationProposal({ input: { ...plain, limits: { ...limits, maxAmountPerExecution: '9' } } as AutomationInput, owner: wallet, dismiss: vi.fn() }))); expect(lower).toContain('Max per execution9');
+    const lower = textOf(host.render(() => CopilotAutomationProposal({ input: { ...plain, limits: { ...limits, maxAmountPerExecution: '9' } } as AutomationInput, owner: wallet, dismiss: vi.fn() }))); expect(lower).toContain('Max per execution9 USDC');
+    // A cap is counted in what each trade spends: of a sale, the asset it sells.
+    const sale = textOf(host.render(() => CopilotAutomationProposal({ input: { ...plain, action: { kind: 'ROUTE', asset: 'ETH', side: 'SELL', network: 'base', amount: '0.2', slippageBps: 50 }, limits: { ...limits, maxAmountPerExecution: '0.3', maxAmountPerPeriod: { amount: '1', period: 'WEEK' } } } as AutomationInput, owner: wallet, dismiss: vi.fn() }))); expect(sale).toContain('Max per execution0.3 ETH'); expect(sale).toContain('Max amount per period1 ETH / week');
     expect(text).toContain('Recurring buy'); expect(text).toContain('Max price difference'); expect(text).not.toMatch(/Max per execution|Cooldown|Max price difference limit|per period|Expires on|—/);
   });
   it('MASTER-003 P13: an automation created in the chat drops what the Automations page remembers, also when its answer is lost', async () => {
@@ -342,7 +345,7 @@ describe('BUILD-FLOFI-AI-ORCHESTRATION-001: several proposals of one request', (
   it('shows what to look at, and says what its button did or why it did not', async () => {
     const reports: AutomationReport[] = [], render = () => host.render(() => CopilotAutomationProposal({ input, owner: wallet, dismiss: vi.fn(), proposalId: 'p1', notes: ['Check these numbers: 10 USDC.'], onReport: report => reports.push(report) })); f.overview.mockResolvedValue({ ok: true, value: { capabilities, rules: [] } });
     render(); await flush(); expect(textOf(render())).toContain('Check these numbers: 10 USDC.'); f.create.mockResolvedValueOnce({ ok: false, code: 'AUTOMATION_RULE_LIMIT' }); await button(render()).props.onClick?.(); await flush();
-    expect(reports).toEqual([{ text: 'The automation was not created. You have reached the maximum number of automations.', recall: 'Flofi could not save that. Nothing changed, and the user was told why.' }]);
+    expect(reports).toEqual([{ text: null, recall: 'Flofi could not save that. Nothing changed, and the user was told why.' }]); expect(textOf(render())).toContain('The automation was not created. You have reached the maximum number of automations.');
     await button(render()).props.onClick?.(); await flush(); expect(reports[1]).toEqual({ text: 'Automation created: Weekly ETH.', recall: 'Flofi created the automation after the user pressed the button.' }); expect(reports[1]!.recall).not.toContain('Weekly');
   });
   it('an end said in the chat is shown on the clock of the automation', () => { const until = (expiresAt: string) => textOf(host.render(() => CopilotAutomationProposal({ input: { ...input, expiresAt } as AutomationInput, owner: null, dismiss: vi.fn() }))), zone = (input as { schedule: { timezone: string } }).schedule.timezone; expect(until('2027-06-30T22:59:59Z')).toContain(`Expires on${new Intl.DateTimeFormat('en-GB', { timeZone: zone, dateStyle: 'medium', timeStyle: 'short' }).format(new Date('2027-06-30T22:59:59Z'))} (${zone})`); });
@@ -352,4 +355,25 @@ describe('BUILD-FLOFI-AI-ORCHESTRATION-001: several proposals of one request', (
     const render = () => host.render(() => CopilotAutomationProposal({ input: trade, owner: solana, dismiss: vi.fn(), ask, onAlert })); f.overview.mockResolvedValue({ ok: true, value: { capabilities: { ...capabilities, conditionMetrics: ['PRICE'], tokenPrices: { source: 'coingecko', maxAgeSeconds: 60, minCheckEveryMinutes: 5 }, tokenRoute: { network: 'solana', networkLabel: 'Solana', executable: true, reason: null, fundsClass: 'REAL_FUNDS' } } } }); render(); await flush();
     const note = nodes(render()).find(node => node.type === TokenRouteNote as unknown)!.props as unknown as { onAlert(): void }; note.onAlert(); expect(onAlert).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: null, name: 'Alert: BONK', expression: (trade as { expression: unknown }).expression })); expect(ask).not.toHaveBeenCalled();
   });
+});
+
+describe('BUILD-FLOFI-AI-ORCHESTRATION-001: one of several proposals of a conversation', () => {
+  const UNCONFIRMED = 'The answer did not arrive, so it is not certain that this was done. Try again: it will not be done twice.', named = (tree: ReactNode, label: string) => nodes(tree).find(node => node.type === 'button' && textOf(node) === label)!;
+  const chat = () => { const reports: AutomationReport[] = [], dismiss = vi.fn(), onCreated = vi.fn(); return { reports, dismiss, onCreated, show: () => host.render(() => CopilotAutomationProposal({ input, owner: wallet, dismiss, onCreated, proposalId: 'proposal-1', onReport: report => reports.push(report) })) as Element }; };
+  beforeEach(() => { f.overview.mockResolvedValue({ ok: true, value: { capabilities, rules: [] } }); });
+  it('is told apart by its name, and so is its button', async () => {
+    const { show } = chat(); show(); await flush(); const tree = show(), region = tree.props as unknown as Record<string, unknown>; expect(region['aria-label']).toBe('Automation proposal: Weekly ETH'); expect(region.id).toBeTruthy(); expect((button(tree).props as unknown as Record<string, unknown>)['aria-describedby']).toBe(region.id);
+  });
+  it('a refusal is said once, on the card and in words; the transcript keeps its line alone', async () => {
+    const { reports, show } = chat(); show(); await flush(); f.create.mockResolvedValueOnce({ ok: false, code: 'AUTOMATION_RULE_LIMIT' }); await button(show()).props.onClick?.(); await flush();
+    expect(textOf(show())).toContain(ERROR_TEXT.AUTOMATION_RULE_LIMIT); expect(textOf(show())).not.toContain('AUTOMATION_RULE_LIMIT'); expect(reports).toEqual([{ text: null, recall: 'Flofi could not save that. Nothing changed, and the user was told why.' }]);
+  });
+  it('whose Create answer was lost says that it may be saved, and is looked for before it is dismissed', async () => {
+    const lost = async () => { host.unmount(); host = new HookHarness(); f.overview.mockResolvedValue({ ok: true, value: { capabilities, rules: [] } }); f.create.mockRejectedValueOnce(new Error('network')); const card = chat(); card.show(); await flush(); await button(card.show()).props.onClick?.(); await flush(); return card; }, drop = async (card: ReturnType<typeof chat>) => { await named(card.show(), 'Dismiss proposal').props.onClick?.(); await flush(); };
+    const saved = await lost(); expect(textOf(saved.show())).toContain(UNCONFIRMED); expect(saved.reports).toEqual([{ text: null, recall: 'Flofi got no answer, so it does not know whether that was saved.' }]);
+    f.overview.mockResolvedValue({ ok: true, value: { capabilities, rules: [{ ruleId: 'rule-1', proposalId: 'proposal-1', timezone: 'Europe/Lisbon' }] } }); await drop(saved); expect(saved.dismiss).not.toHaveBeenCalled(); expect(saved.onCreated).toHaveBeenCalledExactlyOnceWith('rule-1'); expect(textOf(saved.show())).toContain('Automation created');
+    const unread = await lost(); f.overview.mockRejectedValue(new Error('network')); await drop(unread); expect(unread.dismiss).not.toHaveBeenCalled(); expect(textOf(unread.show())).toContain('That automation may already be saved: the answer did not arrive. Try again in a moment.');
+    const none = await lost(); await drop(none); expect(none.dismiss).toHaveBeenCalledOnce(); expect(none.onCreated).not.toHaveBeenCalled();
+  });
+  it('one that was never sent is dismissed at once', async () => { const { dismiss, show } = chat(); show(); await flush(); f.overview.mockClear(); await named(show(), 'Dismiss proposal').props.onClick?.(); expect(dismiss).toHaveBeenCalledOnce(); expect(f.overview).not.toHaveBeenCalled(); });
 });

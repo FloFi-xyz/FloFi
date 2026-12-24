@@ -16,10 +16,12 @@ import { registerFixtureCatalogs, resetNetworkCatalogs } from '../../domain/inte
 import { marketAskKey, type CopilotMarketFacts, type MarketDiscoveryView } from '../../domain/market-intelligence-chat';
 import { setActiveNetworkScope } from '../../domain/network-scope';
 import type { SnapshotWallet } from '../../domain/portfolio-snapshot';
+import { answerYieldRead, yieldReadKey } from '../../domain/yield-chat';
 import { workflowCall } from '../../server/copilot-agent';
 import { guidedCall } from '../../server/copilot-guided-tools';
 import { EVM_A, guardianRule, guardiansView, guardianView, NOW as AT, reading, report, target } from '../../test-utils/guardian-fixture';
 import { FIXTURE_EVM, FIXTURE_OTHER_EVM, FIXTURE_SOLANA, fixtureSnapshot } from '../../test-utils/portfolio-snapshot-fixture';
+import { yieldFixture } from '../../test-utils/yield-chat-fixture';
 import { decideTurn, freshState, MAX_STATE_BYTES, parseState, type ChannelAgent, type ChannelState, type TurnDecision } from './conversation.ts';
 import { outputSafe, pageLink } from './delivery.ts';
 import type { TelegramPortfolio } from './portfolio.ts';
@@ -44,6 +46,8 @@ const plan = (args: Raw, name = 'propose_workflow_steps'): Pick<Answer, 'intent'
 const swap = (fields: Raw = {}) => plan({ actions: [act.swap({ network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH', amount: '10', ...fields })] }), bridge = (more: Raw = {}) => plan({ actions: [act.bridge({ sourceNetwork: 'BASE', destinationNetwork: 'ARBITRUM', asset: 'USDC', amount: '5' })], ...more });
 const alert = (asset: string, side: string, value: string, more: Raw = {}) => ({ kind: 'CONDITION', condition: { root: 'c1', nodes: [{ id: 'c1', type: 'COMPARE', metric: 'PRICE', side, value, about: { type: 'ASSET', asset } }] }, ...more });
 const propose = (...rules: readonly Raw[]) => automations({ op: 'PROPOSE', rules });
+/** An alert on a name two contracts of Base have. */
+const whichWif = () => propose({ kind: 'CONDITION', condition: { root: 'c1', nodes: [{ id: 'c1', type: 'COMPARE', metric: 'PRICE', side: 'GT', value: '2', about: { type: 'ASSET', asset: 'WIF', network: 'base' } }] } });
 const says = (text: string, more: Partial<Answer> = {}): Answer => ({ ok: true, text, intent: null, lifecycle: null, ...more }), asks = (...list: readonly SurfaceAsk[]): Answer => says('', { asks: list });
 const BUSY: CopilotAgentResult = { ok: false, code: 'COPILOT_BUSY' }, BTC = 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu', ANA = '0x3333333333333333333333333333333333333333';
 
@@ -55,8 +59,8 @@ const WIF = '0x' + 'f1'.repeat(20), WIF_TOO = '0x' + 'f2'.repeat(20);
 /** A token search: two contracts called WIF on Base, and nothing by any other name. */
 const found = (query: string, chain: string) => ({ mode: 'search', outcome: 'OK', coverage: {}, counts: {}, retrievedAt: AT, rows: query.toUpperCase() !== 'WIF' || chain !== 'eip155:8453' ? [] : [WIF, WIF_TOO].map(address => ({
   token: { chain, address, symbol: 'WIF', name: 'wif.example', decimals: 18 }, pool: { address: '0x' + '12'.repeat(20), name: 'WIF / USDC', dex: 'uniswap-v3' }, liquidityUsd: 1, volume24hUsd: 1, priceChange24h: 0, fdvUsd: null, marketCapUsd: null, ageHours: 1 })) }) as unknown as MarketDiscoveryView;
-type Options = { language?: 'EN' | 'PT'; surface?: 'TELEGRAM' | 'WHATSAPP'; grant?: 'NONE' | 'NOT_HERE'; agent?: boolean; cloak?: boolean; /** The reply language they saved. */ learning?: 'EN' | 'PT' };
-function chat({ language = 'EN', surface = 'TELEGRAM', grant, agent = true, cloak = false, learning }: Options = {}) {
+type Options = { language?: 'EN' | 'PT'; surface?: 'TELEGRAM' | 'WHATSAPP'; grant?: 'NONE' | 'NOT_HERE'; agent?: boolean; cloak?: boolean; /** The public yield markets are read here (invented rates). */ yields?: boolean; /** The reply language they saved. */ learning?: 'EN' | 'PT' };
+function chat({ language = 'EN', surface = 'TELEGRAM', grant, agent = true, cloak = false, yields = false, learning }: Options = {}) {
   const requests: CopilotAgentRequest[] = [], searched: string[] = [], snapshot = vi.fn(async (wallets: readonly SnapshotWallet[]) => ({ ok: true as const, snapshot: fixtureSnapshot({ wallets }) })), view = vi.fn(async () => ({ ok: true as const, value: guardiansView([loan]) }));
   const access = { tag: 'grant-one', wallets: [{ namespace: 'eip155', address: FIXTURE_EVM }, { namespace: 'solana', address: FIXTURE_SOLANA }, { namespace: 'eip155', address: FIXTURE_OTHER_EVM }], port: { balances: vi.fn(), snapshot }, guardians: { view, histories: async () => [] } } as unknown as TelegramPortfolio;
   let state: ChannelState = { ...freshState(language), greeted: true }, clock = Date.parse(AT), script: CopilotAgentResult[] = [];
@@ -64,7 +68,7 @@ function chat({ language = 'EN', surface = 'TELEGRAM', grant, agent = true, cloa
   const turn = async (content: InboundContent, answers: readonly CopilotAgentResult[]) => {
     clock += 7_000; script = [...answers];
     const decided: TurnDecision = await decideTurn({ content, state, optedOut: false, interpret: async () => ({ ok: false, code: 'COPILOT_UNAVAILABLE' }), ...agent ? { agent: model } : {}, now: () => clock, support: 'support@flofi.test', privacy: 'https://flofi.test/privacy', surface,
-      ...cloak ? { cloakHandoff: 'https://flofi.test' } : {}, ...learning ? { learning: { memory: 'AVAILABLE' as const, owner: null, private: [], global: [], globalVersion: null, language: learning } } : {}, ...grant === 'NOT_HERE' ? {} : { portfolio: grant === 'NONE' ? null : access },
+      ...yields ? { yields: async (read, before = []) => [...before, { key: yieldReadKey(read), answer: await answerYieldRead(yieldFixture(), read) }] } : {}, ...cloak ? { cloakHandoff: 'https://flofi.test' } : {}, ...learning ? { learning: { memory: 'AVAILABLE' as const, owner: null, private: [], global: [], globalVersion: null, language: learning } } : {}, ...grant === 'NOT_HERE' ? {} : { portfolio: grant === 'NONE' ? null : access },
       market: async (read, facts): Promise<CopilotMarketFacts> => { if (read.kind !== 'DISCOVER') return facts ?? {}; searched.push(read.ask.query!); return { ...facts, discoveries: [...facts?.discoveries ?? [], ...(read.ask.chains ?? [read.ask.chain!]).map(chain => {
         const { chains: _chains, ...ask } = read.ask; void _chains; return { key: marketAskKey({ ...ask, chain }), view: found(read.ask.query!, chain) }; })] }; } });
     expect(script, 'every scripted answer was asked for').toEqual([]);
@@ -120,6 +124,32 @@ describe('several things in one message', () => {
     const other = chat({ language: 'PT' }), second = await other.say('troca 10 USDC por ETH na Base e converte vinte mil sats em USDC na Base', { ...swap(), ok: true, lifecycle: null, text: '', intentAt: 0, asks: [guided({ action: 'BITCOIN_CONVERT', asset: 'USDC', network: 'BASE', amount: '20000', amountUnit: 'SATS', amountSaid: 'vinte mil sats' })] });
     expect(second).toMatchObject({ action: 'PROPOSE', command: { type: 'ADD_CRYPTO_ACTION' } }); expect(second.after!.map(reply => reply.text)).toEqual(['Eu preparo uma coisa por vez. Peça o resto depois desta.']); expect(other.state.pending).toEqual(second.command);
   });
+  it('two questions of one turn have their own buttons: one pressed under a message answers that message, and a number answers the last question', async () => {
+    const ask = async () => { const c = chat(), out = await c.say('warn me if WIF on Base passes 2, and swap 10 USDC to ETH', { ...swap({ network: null }), ok: true, lifecycle: null, text: '', intentAt: 1, asks: [whichWif()] }); return { c, tokens: out.replies.find(reply => reply.choices[0]?.label.startsWith('WIF'))!.choices, networks: out.replies.at(-1)!.choices, ids: out.choices.map(choice => choice.id) }; };
+    const { c, tokens, networks, ids } = await ask(); expect(tokens).toHaveLength(2); expect(networks.map(choice => choice.label)).toContain('Base'); expect(new Set(ids).size).toBe(ids.length);
+    const picked = await c.tap(tokens[1]!.id); expect(picked).toMatchObject({ outcome: 'COPILOT_AUTOMATION_PROPOSAL', command: null }); expect(handoffs(picked.links)[0]).toMatchObject({ input: { expression: { root: { subject: { token: { network: 'base', mint: WIF_TOO } } } } } });
+    // The swap is still waiting for its network, and the button under that question is the one that answers it. Pressed first, it leaves the other question, whose button then does nothing else.
+    const other = await ask(); expect((await other.c.tap(other.networks.find(choice => choice.label === 'Base')!.id)).action).toBe('PROPOSE'); expect(await other.c.tap(other.tokens[1]!.id)).toMatchObject({ outcome: 'CHOICE_CLOSED', command: null });
+    const swapped = await c.tap(networks.find(choice => choice.label === 'Base')!.id); expect(swapped).toMatchObject({ action: 'PROPOSE', command: { type: 'ADD_CRYPTO_ACTION' } }); expect(c.requests).toHaveLength(1);
+    const typed = await ask(), at = typed.networks.findIndex(choice => choice.label === 'Base'), byNumber = await typed.c.say(String(at + 1)); expect(byNumber.action).toBe('PROPOSE'); expect(JSON.stringify(byNumber.command)).toContain('base'); expect(typed.c.requests).toHaveLength(1);
+  });
+  it('what FloFi read and the person did not write is said before the approval, whose picture has a short caption without it', async () => {
+    for (const [language, text, fields, said] of [['EN', 'I want to swap 50 USDC to FOOBAR on Base', { outputAsset: 'DAI', amount: '50' }, "DAI is FloFi's reading of the conversation, not a token you named. Check it before you apply."],
+      ['PT', 'quero trocar 50 USDC por ETH', { network: 'ARBITRUM', amount: '50' }, 'A rede é a leitura que a FloFi fez da conversa, não uma rede citada no seu último pedido. Confira antes de aplicar.']] as const) {
+      const out = await chat({ language }).say(text, { ...says(''), ...plan({ language, actions: [act.swap({ network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH', ...fields as Raw })] }) }); expect(out.action, text).toBe('PROPOSE'); expect(out.texts, text).toEqual([said]); expect(out.notes, text).not.toContain(said);
+    }
+    // Of two protocols they named, the one that is not used.
+    const both = await chat().say('deposit 100 USDC on Kamino or Jupiter Lend, whichever pays more', { ...says(''), ...plan({ actions: [act.lending('SUPPLY', { protocol: 'KAMINO_LEND', network: 'SOLANA', asset: 'USDC', amount: '100' })] }) }); expect([both.action, both.texts]).toEqual(['PROPOSE', ['You also named Jupiter Lend. This step uses Kamino Lend.']]);
+    // An address from an earlier message, and an amount said in words, in one message before the link.
+    const c = chat(); await c.say(`my other wallet is ${ANA}`, says('Noted.')); const sent = await c.say('send ten thousand USDC there, on Base', { ...says(''), ...plan({ actions: [act.transfer({ network: 'BASE', asset: 'USDC', amount: '10000', amountSaid: 'ten thousand', recipient: ANA })] }) });
+    expect(sent.action).toBe('PROPOSE'); expect(sent.texts).toHaveLength(1); expect(sent.texts[0]!.split('\n').sort()).toEqual(['The destination address comes from an earlier message of yours in this conversation. Check it before you apply.', '“ten thousand” → 10,000 USDC']);
+  });
+  it('what their own assets could earn leaves only under the grant while a question of FloFi\'s is open too', async () => {
+    const c = chat({ yields: true }); await c.say('swap 10 USDC to ETH', { ...says(''), ...swap({ network: null }) }); const out = await c.say('what could my tokens earn?', asks(earning()));
+    expect(out.text).toMatch(/4\.12/); expect(out).toMatchObject({ action: 'REPLY', command: null, privateReport: true }); expect((c.state.copilot as { draft: unknown }).draft).not.toBeNull();
+    // The public markets are nobody's.
+    const none = chat({ yields: true, grant: 'NONE' }), refused = await none.say('what could my tokens earn?', asks(earning())); expect(refused.outcome).toBe('PORTFOLIO_CONSENT_REQUIRED'); expect(refused.privateReport).toBeUndefined();
+  });
   it('a call the server did not run is said, once', async () => {
     const out = await chat().say('my balance and seven other things', { ...asks(portfolio()), notRun: 2 }); expect(out.text).toContain('You have $7,162.00'); expect(out.text.match(/The rest was not done\./g)).toHaveLength(1);
   });
@@ -138,6 +168,12 @@ describe('automations', () => {
     expect(handoffs(out.links)[0]).toMatchObject({ complete: true, input: { limits: { maxOccurrencesPerPeriod: null }, expiresAt: null } });
     // A number that is not in their messages is said beside it.
     expect((await c.say('troca isso por três mil e pouco', asks(automations({ op: 'PROPOSE', replaces: true, rules: [alert('ETH', 'LT', '3100')] })))).text).toContain('$3.100');
+  });
+  it('the most a sale may use is asked in what it sells when it was said in dollars, and is said with its unit when it is known', async () => {
+    const sale = (amount: string) => asks(propose(alert('ETH', 'GT', '4000', { trade: { side: 'SELL', asset: 'ETH', network: 'base', amount: '0.2', spend: 'ETH' }, limits: { amount, amountPer: 'WEEK' } })));
+    // The model is told once, keeps its call, and the person gets FloFi's own question.
+    const c = chat(), asked = await c.say('when ETH goes above 4000, sell 0.2 ETH on Base, at most 500 dollars a week', sale('500'), sale('500'), sale('500')); expect(asked.text).toContain('The limit of a sale is in ETH, what it sells. How much ETH per week, at most?'); expect(asked.links).toEqual([]);
+    const said = await c.say('0.5 ETH', sale('0.5')); expect(said.outcome).toBe('COPILOT_AUTOMATION_PROPOSAL'); expect(said.text).toContain('Set in the form: at most 0.5 ETH a week.');
   });
   it('one that no link can hold is written in the form, and that is said', async () => {
     const out = await chat().say(`buy 20 USDC of BTC every Monday at 9 to ${BTC}`, asks(automations({ op: 'PROPOSE', rules: [{ kind: 'RECURRING_TRADE', schedule: { frequency: 'WEEKLY', weekday: 'MON', time: '09:00' }, trade: { side: 'BUY', asset: 'BTC', network: 'base', amount: '20', spend: 'USDC', quote: 'USDC', recipient: BTC } }] })));
@@ -296,6 +332,26 @@ describe('an answer is to the last thing asked', () => {
   });
 });
 
+describe('a private request is completed in private', () => {
+  const PAYEE = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';
+  it('a message with an address or a figure is answered with the private page, whatever else it says, and no model reads it and nothing public is prepared', async () => {
+    for (const [language, first, texts, leave] of [['EN', 'Send 100 USDC privately', [`make it 50 USDC, to ${PAYEE}`, `to ${ANA}`, `it goes to ${BTC} please`, 'make it fifty: 50k USDC', 'only 50% of it', 'send ten USDC instead', 'swap 10 USDC to WETH on Base slippage 50 bps'], 'Type “exit” to leave private context.'],
+      ['PT', 'quero mandar 100 USDC de forma confidencial', [`muda pra 50 USDC, para ${PAYEE}`, 'na verdade 50 mil', 'manda dez USDC', 'cinquenta USDC então', 'mejor cincuenta USDC'], 'Digite “sair” para encerrar o contexto privado.']] as const) for (const text of texts) {
+      const c = chat({ language, cloak: true }); expect((await c.say(first)).outcome, text).toBe('PRIVACY_HANDOFF'); const out = await c.say(text);
+      expect(out, text).toMatchObject({ action: 'REPLY', outcome: 'PRIVACY_HANDOFF', command: null }); expect(out.text, text).toContain(leave); expect(out.links[0], text).toMatch(/^\/app\/dashboard#cloak=/); expect(c.requests, text).toHaveLength(0); expect(c.state.pending, text).toBeNull(); expect(JSON.stringify(c.history()), text).not.toMatch(/50|7xKX|0x3333|bc1q|dez|ten USDC/);
+    }
+  });
+  it('it stays open through other questions until they leave it, and then the same words are public again', async () => {
+    const c = chat({ cloak: true }); await c.say('Send 100 USDC privately'); expect((await c.say('how long does that take?', says('A minute or so.'))).text).toBe('A minute or so.');
+    expect(await c.say('put 10 USDC into ETH on Base')).toMatchObject({ outcome: 'PRIVACY_HANDOFF', command: null }); expect(c.requests).toHaveLength(1); expect((await c.say('exit')).outcome).toBe('PRIVACY_EXIT');
+    expect((await c.say('put 10 USDC into ETH on Base', { ...says(''), ...swap() })).action).toBe('PROPOSE'); expect(JSON.stringify(c.requests)).not.toContain('100 USDC');
+    // "Sair" closes the request it was told for, and never the messages. Starting over leaves it, and where private operations are off it is said the same way.
+    const pt = chat({ language: 'PT', cloak: true }); await pt.say('quero ver meu saldo privado'); await pt.say('o que é slippage?', says('Uma diferença de preço.')); expect(await pt.say('sair')).toMatchObject({ action: 'REPLY', outcome: 'PRIVACY_EXIT' }); expect((await pt.say('sair')).outcome).toBe('OPT_OUT_ASKED');
+    const over = chat({ cloak: true }); await over.say('Send 100 USDC privately'); await over.say('new'); expect((await over.say('put 10 USDC into ETH on Base', { ...says(''), ...swap() })).action).toBe('PROPOSE');
+    const off = chat({ surface: 'WHATSAPP' }); await off.say('Send 100 USDC privately'); const kept = await off.say(`50 USDC to ${ANA} then`); expect(kept).toMatchObject({ outcome: 'PRIVACY_UNAVAILABLE', command: null }); expect(kept.text).toContain('Type “exit” to leave private context.');
+  });
+});
+
 describe('when the provider does not answer', () => {
   it('FloFi reads the message once, and only a look at something is shown', async () => {
     for (const [text, outcome] of [['how much do I have?', 'PORTFOLIO_READ'], ['mostre meus Guardians', 'GUARDIANS_READ'], ['what is slippage?', 'COPILOT_ANSWER']] as const) { const c = chat(), out = await c.say(text, BUSY); expect(out, text).toMatchObject({ outcome, command: null }); expect(c.requests, text).toHaveLength(1); expect(c.history().map(entry => entry.role), text).toEqual(['user', 'assistant']); }
@@ -312,6 +368,8 @@ describe('when the provider does not answer', () => {
 describe('what no model reads, and what each chat is', () => {
   it('a connection code with other words around it is not sent, kept or used', async () => {
     const c = chat({ language: 'PT' }), out = await c.say('meu código é ABCD-EFGH-JKLM'); expect(out).toMatchObject({ action: 'REPLY', outcome: 'CODE_ALONE', text: 'Para conectar este chat, envie só o código.' }); expect(c.requests).toHaveLength(0); expect(JSON.stringify(c.state)).not.toContain('ABCD'); expect((await c.say('ABCD-EFGH-JKLM')).action).toBe('SUBSCRIBE');
+    // A phone may turn its hyphens into dashes: the code alone is still the code.
+    for (const typed of ['ABCD–EFGH–JKLM', 'abcd—efgh—jklm', 'automations ABCD‑EFGH‑JKLM', 'automações ABCD−EFGH−JKLM']) expect(await chat().say(typed), typed).toMatchObject({ action: 'SUBSCRIBE', subscribeCode: 'ABCD-EFGH-JKLM' });
   });
   it('without the grant what is theirs is not read, and the rest of the message is done', async () => {
     const c = chat({ grant: 'NONE' }), out = await c.say('my balance, my guardians, what they earn, and warn me if ETH drops under 3000', asks(portfolio(), guardians({ op: 'LIST' }), propose(alert('ETH', 'LT', '3000'))));

@@ -45,7 +45,7 @@ function route(url: string): Response {
     relationships: { top_pools: { data: [] } } } });
 }
 const { declared, both } = declaredAnswers();
-function tools(options: { readonly route?: (url: string) => Response; readonly admit?: (cost: number) => Promise<boolean>; readonly port?: CopilotMarketDeps['port']; readonly plan?: 'pro'; readonly programs?: CopilotMarketDeps['programs'] } = {}) {
+function tools(options: { readonly route?: (url: string) => Response; readonly admit?: (cost: number) => Promise<boolean>; readonly port?: CopilotMarketDeps['port']; readonly plan?: 'pro'; readonly programs?: CopilotMarketDeps['programs']; readonly registry?: CopilotMarketDeps['registry'] } = {}) {
   const fetcher = vi.fn(async (url: string) => (options.route ?? route)(url));
   const provider = createCoinGeckoOnchainProvider({ env: { COINGECKO_API_KEY: KEY, ...options.plan ? { COINGECKO_API_PLAN: options.plan } : {} }, fetcher, sleep: async () => {} });
   const discovery = createMarketDiscovery({ provider }), intelligence = createTokenIntelligence({ provider });
@@ -56,7 +56,7 @@ function tools(options: { readonly route?: (url: string) => Response; readonly a
   };
   const costs: number[] = [];
   const set = copilotMarketTools({ port, cost: { discover: (mode, pages) => marketDiscoveryCost({}, mode, pages), research: () => marketResearchCost({}) },
-    admit: async cost => { costs.push(cost); return options.admit ? options.admit(cost) : true; }, ...options.programs ? { programs: options.programs } : {} });
+    admit: async cost => { costs.push(cost); return options.admit ? options.admit(cost) : true; }, ...options.programs ? { programs: options.programs } : {}, ...options.registry ? { registry: options.registry } : {} });
   return { set, fetcher, costs, run: async (name: string, args: unknown) => declared(await set.run(name, JSON.stringify(args), { language: 'EN' })) };
 }
 
@@ -248,6 +248,25 @@ describe('BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001 (P05): the token program FloFi
     expect(compared.tokens.map(entry => entry.token.jupiterSwap)).toEqual(['SUPPORTED', 'UNSUPPORTED_TOKEN_PROGRAM']);
     const unread = (await tools().run('research_token', { network: 'solana', address: BONK })).output as { token: Record<string, unknown> };
     expect(unread.token).not.toHaveProperty('tokenProgram');
+  });
+});
+
+describe('a token listed on Robinhood Chain', () => {
+  const CHAIN = 'eip155:4663', at = (digit: string) => `0x${digit.repeat(40)}`, REAL = at('a'), COPY = at('b'), USDG = at('c'), asked = { network: 'robinhood', mode: 'screen', sort: { by: 'volumeUsd' } };
+  const token = (address: string, symbol: string) => ({ chain: CHAIN, address, name: 'Tesla', symbol, decimals: 18 }), none = { m5: null, m15: null, m30: null, h1: null, h6: null, h24: null };
+  const listing = (address: string, base: ReturnType<typeof token>) => ({ address, name: 'pool', dex: null, baseToken: base, quoteToken: token(USDG, 'USDG'), baseTokenPriceUsd: 1, quoteTokenPriceUsd: 1, liquidityUsd: 1, fdvUsd: null, marketCapUsd: null, priceChangePercentage: none, volumeUsd: none, transactions: { h24: null }, createdAt: null });
+  const discover = vi.fn(async () => ({ kind: 'OK', result: { chain: CHAIN, pools: [listing(at('1'), token(COPY, 'TSLA')), listing(at('2'), token(REAL.toUpperCase().replace('0X', '0x'), 'TSLA'))], tokens: [token(COPY, 'TSLA'), token(REAL, 'TSLA'), token(USDG, 'USDG')].map(item => ({ token: item, pools: [] })),
+    coverage: { kind: 'LOCAL_SAMPLE', comprehensive: false, appliedLocally: ['sort'], providerFiltering: 'PLAN_REQUIRED', morePages: true }, counts: { scanned: 2, matched: 2, returned: 2, excludedByCriteria: 0, excludedForUnstated: 0 }, sources: [], retrievedAt: new Date(NOW).toISOString(), stale: false, degraded: false } }) as never);
+  const port = { discover, research: async () => { throw new Error('unused'); } } satisfies CopilotMarketDeps['port'], registry = async () => ({ assets: [{ address: null }, { address: REAL }, { address: USDG }] });
+  it('says whether FloFi\'s official registry has that exact contract, whatever its symbol says', async () => {
+    const output = (await tools({ port, registry }).run('discover_tokens', asked)).output as { pools: { baseToken: object; quoteToken: object }[]; tokens: object[]; notes: string[] };
+    expect(output.pools.map(pool => [pool.baseToken, pool.quoteToken])).toEqual([[expect.objectContaining({ symbol: 'TSLA', official: false }), expect.objectContaining({ official: true })], [expect.objectContaining({ symbol: 'TSLA', official: true }), expect.objectContaining({ official: true })]]);
+    expect(output.tokens).toEqual([expect.objectContaining({ address: COPY, official: false }), expect.objectContaining({ address: REAL, official: true }), expect.objectContaining({ official: true })]); expect(output.notes.at(-1)).toContain('official');
+  });
+  it('is not listed while that registry cannot be read: nothing is charged or asked, and the code says why', async () => {
+    discover.mockClear(); const { run, costs } = tools({ port, registry: async () => { throw new Error('down'); } }); expect((await run('discover_tokens', asked)).output).toEqual({ ok: false, code: 'MARKET_STOCK_REGISTRY_UNAVAILABLE' }); expect(costs).toEqual([]); expect(discover).not.toHaveBeenCalled();
+    // Another network has no such registry, and needs none.
+    const solana = await tools({ registry: async () => { throw new Error('down'); } }).run('discover_tokens', { network: 'solana', mode: 'trending' }); expect(solana.outcome).toBe('OK'); expect(JSON.stringify(solana.output)).not.toContain('"official"');
   });
 });
 

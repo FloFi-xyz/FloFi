@@ -45,6 +45,8 @@ export type CopilotMarketDeps = {
    * token (`tokenProgram`, `jupiterSwap`). Absent: nothing is read and nothing is stated (never inferred).
    */
   readonly programs?: MintProgramReader;
+  /** Robinhood Chain's official registry (`robinhoodAuthoringCatalog`): each token listed there says whether it has its exact contract. A failed read refuses the list. Absent (tests): nothing is stated. */
+  readonly registry?: () => Promise<{ readonly assets: readonly { readonly address: string | null }[] }>;
 };
 
 /** Kept out of what a provider is sent: `minProperties` and `uniqueItems` are the least likely to be accepted, and a `pattern` says to a model only what the description says. */
@@ -123,6 +125,7 @@ function coverageNotes(mode: DiscoveryMode, coverage: { readonly kind: string; r
   return [];
 }
 const withNotes = (notes: readonly string[], extra: readonly string[] = []) => [...COPILOT_MARKET_NOTES, ...notes.filter(note => !MARKET_NOTES.includes(note)), ...extra];
+const REGISTRY_NOTE = '`official` says whether Robinhood Chain\'s official registry has that exact contract. A token whose `official` is false is not a Robinhood Stock Token, whatever its symbol or name says: never list it as one.';
 const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value), 'utf8');
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
 
@@ -218,6 +221,10 @@ export function copilotMarketTools(deps: CopilotMarketDeps): CopilotExtraTools {
         // The service's own checks first (a range or an order it would refuse costs no request budget).
         if ((args.criteria !== undefined && !discoveryCriteria(args.criteria)) || discoverySort(args.sort) === null) return { ok: false, code: 'MARKET_REQUEST_INVALID', issue: 'CRITERIA_OR_SORT' };
         const pages = args.pages ?? (args.criteria || args.sort ? 2 : 1), limit = Math.min(args.limit ?? COPILOT_MARKET_LIMITS.defaultPools, COPILOT_MARKET_LIMITS.maxPools);
+        // Read first, so nothing is charged or asked upstream when it cannot be.
+        const registry = args.network === 'robinhood' && deps.registry ? await bounded(deps.registry()).catch(() => 'TIMEOUT' as const) : null;
+        if (registry === 'TIMEOUT') return { ok: false, code: 'MARKET_STOCK_REGISTRY_UNAVAILABLE' };
+        const listed = registry && new Set(registry.assets.map(asset => asset.address?.toLowerCase())), marked = <T extends object | null>(token: T): T => listed && token && 'address' in token ? { ...token, official: listed.has(String(token.address).toLowerCase()) } : token;
         if (!await deps.admit(deps.cost.discover(args.mode, pages))) return { ok: false, code: 'MARKET_REQUEST_LIMITED' };
         const asked = { ...args.criteria ? { criteria: args.criteria } : {}, ...args.sort ? { sort: args.sort } : {}, pages, limit, ...args.query ? { query: args.query } : {} };
         const read = await bounded(deps.port.discover(args.mode, { chain, ...asked } as Parameters<MarketReadPort['discover']>[1]));
@@ -226,7 +233,7 @@ export function copilotMarketTools(deps: CopilotMarketDeps): CopilotExtraTools {
         if (read.kind === 'UNAVAILABLE') return { ok: false, code: unavailable(read.reason), provider: 'coingecko', retryAfterMs: read.retryAfterMs };
         const read0 = discoveryOutput(args.mode, read, asked as Parameters<typeof discoveryOutput>[2]);
         const out = await programsFor(read0.tokens, known => ({ ...read0, tokens: read0.tokens.map(token => annotate(token, known)) }), read0);
-        return fittedDiscovery({ ...out, notes: withNotes(out.notes, coverageNotes(args.mode, out.coverage, args.sort)) });
+        return fittedDiscovery({ ...out, pools: out.pools.map(pool => ({ ...pool, baseToken: marked(pool.baseToken), quoteToken: marked(pool.quoteToken) })), tokens: out.tokens.map(marked), notes: withNotes(out.notes, [...coverageNotes(args.mode, out.coverage, args.sort), ...listed ? [REGISTRY_NOTE] : []]) });
       }
       case 'research_token': {
         const args = argumentsOf<Ref & { historyDays?: number }>(raw, MultichainMarketSchemas.research), token = identity(args), asked = { network: args.network, address: token.address };

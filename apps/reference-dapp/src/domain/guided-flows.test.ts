@@ -63,11 +63,29 @@ describe('Jupiter Perps: the turn the sentence reader gives, from words it does 
   it('opens with what was said, in any of the three languages, and shows how a number in words was read', () => {
     const open = decidePerpsTurn('Open a SOL long with 20 USDC collateral and 2x leverage.', null);
     // None of these is read by the sentence reader.
-    expect(turn('quero apostar que a solana sobe: 20 dólares, 2 vezes', { action: 'PERPS_OPEN', market: 'SOL', side: 'LONG', collateral: '20', leverage: '2' })).toEqual({ flow: 'PERPS', readings: [], turn: open });
-    expect(turn('bet twenty bucks that Solana goes up, doubled', { action: 'PERPS_OPEN', market: 'SOL', side: 'LONG', collateral: '20', amountSaid: 'twenty bucks', leverage: '2', leverageSaid: 'doubled' }))
+    expect(turn('quero ficar comprado em solana: 20 dólares, 2 vezes', { action: 'PERPS_OPEN', market: 'SOL', side: 'LONG', collateral: '20', leverage: '2' })).toEqual({ flow: 'PERPS', readings: [], turn: open });
+    expect(turn('get me long Solana with twenty bucks, doubled', { action: 'PERPS_OPEN', market: 'SOL', side: 'LONG', collateral: '20', amountSaid: 'twenty bucks', leverage: '2', leverageSaid: 'doubled' }))
       .toEqual({ flow: 'PERPS', readings: ['“twenty bucks” → 20 USDC', '“doubled” → 2x'], turn: open });
-    expect(turn('apuesto treinta USDC a que bitcoin cae, a 5 veces', { action: 'PERPS_OPEN', market: 'BTC', side: 'SHORT', collateral: '30', amountSaid: 'treinta USDC', leverage: '5' }))
+    expect(turn('un short de bitcoin con treinta USDC, a 5 veces', { action: 'PERPS_OPEN', market: 'BTC', side: 'SHORT', collateral: '30', amountSaid: 'treinta USDC', leverage: '5' }))
       .toMatchObject({ readings: ['“treinta USDC” → 30 USDC'], turn: { kind: 'OPEN', input: { market: 'BTC', side: 'short', collateral: '30', leverage: '5', slippage: '200' } } });
+  });
+  it('asks for a direction or a market written nowhere, in the flow\'s own words, and takes what they say to that question', () => {
+    const typed = { action: 'PERPS_OPEN', market: 'SOL', side: 'LONG', collateral: '20', leverage: '2' }, side = { turn: { kind: 'ASK', open: { kind: 'OPEN', field: 'side', draft: { market: 'SOL', collateral: '20', leverage: '2' } }, text: { EN: expect.stringMatching(/^Long or Short/) } } };
+    for (const said of ['SOL 20 USDC 2x', 'quero apostar que a solana sobe: 20 dólares, 2 vezes', 'bet 20 bucks that Solana goes up, 2x', 'abre um vendido de SOL com 20 USDC e 2x', 'abre un corto de SOL con 20 USDC a 2x']) expect(turn(said, typed), said).toMatchObject(side);
+    expect(turn('open a long with 20 USDC at 2x', typed)).toMatchObject({ turn: { kind: 'ASK', open: { field: 'market', draft: { side: 'long' } } } });
+    // The words the flow's own reader takes, and those of an earlier message, are theirs.
+    for (const [said, value] of [['abre um comprado de SOL com 20 USDC e 2x', 'LONG'], ['quero estar vendida em SOL, 20 USDC, 2x', 'SHORT'], ['abre un corto de SOL con 20 USDC a 2x', 'SHORT'], ['una posición larga en SOL, 20 USDC, 2x', 'LONG']] as const) expect(turn(said, { ...typed, side: value }), said).toMatchObject({ readings: [], turn: { kind: 'OPEN', input: { side: value.toLowerCase() } } });
+    expect(turn('20 USDC, 2x then', typed, { addressText: 'I would like a SOL long\n20 USDC, 2x then' })).toMatchObject({ turn: { kind: 'OPEN' } });
+    // It is asked once: said to that question in other words it is taken, and shown; what the message contradicts is not.
+    expect(turn('SOL 20 USDC 2x\nque suba', typed, { answers: 'side' })).toMatchObject({ readings: ['“que suba” → Long'], turn: { kind: 'OPEN', input: { side: 'long' } } });
+    expect(turn('SOL 20 USDC 2x\nshort', typed, { answers: 'side' })).toMatchObject(side); expect(turn('SOL 20 USDC 2x\nque suba', typed, { answers: 'market' })).toMatchObject(side);
+    // Of the plan being changed, what it holds already needs no words; a new direction does. A close is named by them too.
+    expect(turn('add 5 usdc', { action: 'PERPS_CHANGE', market: 'SOL', side: 'LONG', changeBy: { field: 'COLLATERAL', op: 'INCREASE', value: '5' } }, { perpsPlan: plan })).toMatchObject({ turn: { kind: 'OPEN', edited: ['collateral'] } });
+    expect(turn('flip it', { action: 'PERPS_CHANGE', side: 'SHORT' }, { perpsPlan: plan })).toMatchObject({ turn: { kind: 'ASK', open: { kind: 'EDIT' } } }); expect(turn('flip it\nthe other way round', { action: 'PERPS_CHANGE', side: 'SHORT' }, { perpsPlan: plan, answers: 'EDIT' })).toMatchObject({ readings: ['“the other way round” → Short'], turn: { kind: 'OPEN', edited: ['side'] } });
+    // A close leaves out what is written nowhere, so the flow closes the only position there is, or asks which.
+    for (const [said, value, request] of [['close my position', { market: 'SOL' }, { market: null, side: null }], ['close my position', { market: 'SOL', side: 'LONG' }, { market: null, side: null }], ['fecha minha posição de SOL', { market: 'SOL', side: 'LONG' }, { market: 'SOL', side: null }], ['cierra mi corto', { market: 'BTC', side: 'SHORT' }, { market: null, side: 'short' }]] as const)
+      expect(turn(said, { action: 'PERPS_CLOSE', portion: 'ALL', ...value }), said).toMatchObject({ turn: { kind: 'CLOSE', request } });
+    expect(turn('fecha meu vendido de SOL', { action: 'PERPS_CLOSE', portion: 'ALL', market: 'SOL', side: 'LONG' })).toMatchObject({ turn: { kind: 'REFUSED' } });
   });
   it('keeps the operation when the message holds another one (engine §3.3: it asked "Which market" and lost both)', () => {
     expect(turn('open a SOL long with 20 USDC and 2x, then swap 10 USDC to ETH', { action: 'PERPS_OPEN', market: 'SOL', side: 'LONG', collateral: '20', leverage: '2' })).toMatchObject({ turn: { kind: 'OPEN', input: plan } });
@@ -324,7 +342,9 @@ describe('a typed value that is not what they wrote', () => {
     expect(turn('lucro do sol', { action: 'PERPS_POSITIONS', topic: 'PNL', market: 'ETH' })).toMatchObject({ turn: { kind: 'INFO', request: { market: null } } });
     expect(turn('troca pra eth', { action: 'PERPS_CHANGE', market: 'BTC' }, { perpsPlan: plan })).toMatchObject({ turn: { kind: 'ASK', open: { kind: 'EDIT', plan } } });
     // What they are leaving is no contradiction.
-    expect(turn('inverte, não quero mais long', { action: 'PERPS_CHANGE', side: 'SHORT' }, { perpsPlan: plan })).toMatchObject({ turn: { kind: 'OPEN', input: { side: 'short' } } });
+    expect(turn('inverte, não quero mais long, quero short', { action: 'PERPS_CHANGE', side: 'SHORT' }, { perpsPlan: plan })).toMatchObject({ turn: { kind: 'OPEN', input: { side: 'short' } } });
+    expect(turn('troca o SOL por BTC', { action: 'PERPS_CHANGE', market: 'BTC' }, { perpsPlan: plan })).toMatchObject({ turn: { kind: 'OPEN', input: { market: 'BTC' } } });
+    expect(turn('inverte, não quero mais long', { action: 'PERPS_CHANGE', side: 'SHORT' }, { perpsPlan: plan })).toMatchObject({ turn: { kind: 'ASK', open: { kind: 'EDIT', plan } } });
     const amount = { amount: '100', amountUnit: 'ASSET' };
     for (const [said, network] of [['100 USDC on Base', 'ARBITRUM'], ['100 USDC on Polygon', 'BASE'], ['100 USDC on Base Sepolia', 'BASE']] as const) expect(buy(said, { ...amount, network }), said).toMatchObject({ turn: { kind: 'ASK', open: { field: 'source', draft: { source: null } } } });
     expect(buy('100 USDC, not the ones on Base, the Arbitrum ones', { ...amount, network: 'ARBITRUM' })).toMatchObject({ turn: { open: { field: 'recipient', draft: { source: 'arbitrum-one' } } } });
@@ -332,6 +352,17 @@ describe('a typed value that is not what they wrote', () => {
     // Without an asset the conversion would deliver the network's own coin: it is asked by name.
     expect(convert('0.01 BTC to USDC on Base', { asset: 'ETH' })).toMatchObject({ kind: 'REFUSED', code: 'BITCOIN_BRIDGE_ASSET_REQUIRED', text: { PT: expect.stringMatching(/^Informe o ativo a receber/) } });
     expect(convert('0.01 BTC to USDC on Base', { network: 'ARBITRUM' })).toMatchObject({ kind: 'ASK', open: { field: 'network' } });
+    // One they wrote and the call leaves out is not said not to have been named, nor replaced by that coin.
+    for (const said of ['0.01 BTC to USDC on Base', '0,01 BTC em usdc na Base']) expect(convert(said, { asset: null }), said).toMatchObject({ kind: 'REFUSED', code: 'BITCOIN_BRIDGE_ASSET_REQUIRED' });
+    expect(convert('0.01 BTC to Base', { asset: null })).toMatchObject({ kind: 'CARD', card: { symbol: 'ETH' }, notes: { EN: [expect.stringMatching(/^You did not name the asset/)] } });
+  });
+  it('a token that lives on one network is not taken there when their request names another', () => {
+    for (const network of ['SOLANA', null]) {
+      expect(convert('0.01 BTC to SOL on Base', { asset: 'SOL', network }), String(network)).toMatchObject({ kind: 'REFUSED', code: 'BITCOIN_BRIDGE_ROUTE_UNSUPPORTED', text: { EN: expect.stringMatching(/^SOL on Base/) } }); expect(convert('0.01 BTC to SOL on Polygon', { asset: 'SOL', network }), String(network)).toMatchObject({ kind: 'REFUSED' });
+      expect(convert('0.01 BTC to SOL on Solana', { asset: 'SOL', network }), String(network)).toMatchObject({ kind: 'CARD', card: { destination: 'solana' } }); expect(convert('0.01 BTC to SOL', { asset: 'SOL', network }), String(network)).toMatchObject({ kind: 'CARD', card: { destination: 'solana' } });
+      expect(buy('buy bitcoin with 1 SOL on Base', { asset: 'SOL', network, amount: '1', amountUnit: 'ASSET' }), String(network)).toMatchObject({ turn: { kind: 'ASK', open: { field: 'source' }, options: ['Solana'] } }); expect(buy('buy bitcoin with 1 SOL on Polygon', { asset: 'SOL', network, amount: '1', amountUnit: 'ASSET' }).turn.kind, String(network)).not.toBe('READY');
+      expect(buy('buy bitcoin with 1 SOL', { asset: 'SOL', network, amount: '1', amountUnit: 'ASSET' }), String(network)).toMatchObject({ turn: { kind: 'ASK', open: { field: 'recipient', draft: { source: 'solana' } } } });
+    }
   });
 });
 

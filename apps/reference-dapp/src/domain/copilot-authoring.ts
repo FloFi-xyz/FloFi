@@ -619,8 +619,8 @@ const legacyAsset = (asset: string): Exclude<CopilotLegacyAsset, 'OTHER'> | null
 };
 const assetNamed = (text: string, asset: Exclude<CopilotAsset, 'OTHER'>) => { const key = legacyAsset(asset); return key ? ASSET_MENTIONS[key].test(text) : symbolNamed(text, asset); };
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-/** A catalog symbol written as a word (case-insensitive): "cbbtc" grounds cbBTC; "ETHx" does not ground ETH. */
-const symbolNamed = (text: string, symbol: string) => new RegExp(`(?<![A-Za-z0-9.])${escapeRegExp(symbol)}(?![A-Za-z0-9]|\\s+(?:network|rede)\\b)`, 'i').test(text);
+/** A catalog symbol written as a word (case-insensitive): "cbbtc" grounds cbBTC; "ETHx" does not ground ETH. `whole` (an agent's typed token): nor does "USDC.e" name USDC. */
+const symbolNamed = (text: string, symbol: string, whole = false) => new RegExp(`(?<![A-Za-z0-9.])${escapeRegExp(symbol)}(?![A-Za-z0-9]${whole ? '|\\.[A-Za-z0-9]' : ''}|\\s+(?:network|rede)\\b)`, 'i').test(text);
 /** The catalog's display name written in full ("Coinbase Wrapped BTC", "Tesla"); never a fragment of it. */
 const nameNamed = (text: string, asset: CanonicalAsset) => {
   const alias = catalogReserveAlias(asset);
@@ -1113,6 +1113,8 @@ function planUniversalBridge(a: CopilotBridgeAction, g: Grounding): Plan {
   const solanaRecipient = () => {
     if (a.recipient !== null && /^0x/i.test(a.recipient)) return refuse(m.universalRecipientFormat(dstName, destinationEcosystem));
     if (a.recipient !== null && g.saved?.includes(a.recipient) && isSolanaPublicKey(a.recipient)) return a.recipient;
+    // The wallet the step that is changed already pays is FloFi's own, not one to look for in the words.
+    if (a.recipient !== null && typedTurn(g) && reallyCarried(g, 'recipient') && isSolanaPublicKey(a.recipient)) return a.recipient;
     const outputIdentity = resolveUniversalAsset(dst, outputAsset).asset;
     // An agent turn's recipient the user wrote earlier in the conversation ("send it there"): theirs, and never the token's own mint.
     if (a.recipient !== null && g.addressText !== undefined && isSolanaPublicKey(a.recipient) && groundedAddress(g.addressText, a.recipient)
@@ -1121,7 +1123,10 @@ function planUniversalBridge(a: CopilotBridgeAction, g: Grounding): Plan {
     // An agent that left the destination out is asked about an address in the message it answers, never given one.
     const keys = [...new Set([...(typedTurn(g) ? g.typed?.recipientRef ? '' : g.latest ?? text : text).matchAll(/(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9@])/g)].map(match => match[0])
       .filter(isSolanaPublicKey).filter(key => outputIdentity.kind !== 'TOKEN' || key !== outputIdentity.address))];
-    return keys.length > 1 || typedTurn(g) && keys.length ? ask(['recipient'], m.universalRecipientWhich, keys) : keys[0] ?? '';
+    if (keys.length > 1 || typedTurn(g) && keys.length) return ask(['recipient'], m.universalRecipientWhich, keys);
+    // One an agent typed that nobody wrote is asked about, as on any other network: it never becomes the person's own wallet.
+    if (typedTurn(g) && a.recipient !== null) return ask(['recipient'], outputIdentity.kind === 'TOKEN' && a.recipient === outputIdentity.address ? m.addressIsAsset : m.addressNotFound('recipient'));
+    return keys[0] ?? '';
   };
   const recipient = destinationEcosystem === 'EVM' ? addressOf(a.recipient, g, 'recipient')?.toLowerCase() ?? '' : solanaRecipient();
   if (!recipient) notes.push(UNIVERSAL_NETWORKS[src].ecosystem === UNIVERSAL_NETWORKS[dst].ecosystem ? m.connectedRecipientNote : m.universalDestinationWalletNote(destinationEcosystem));
@@ -1294,17 +1299,23 @@ function solanaLendingRequest(a: CopilotLendingAction, g: Grounding): boolean {
   if (g.policy.catalog !== true) return false;
   // BUILD-FLOFI-AI-ORCHESTRATION-001: an agent types each step's protocol and network. "Aave on Base; my other funds are in Kamino" is Aave on Base, and in a
   // request of two lending steps each goes where it was typed.
-  if (typedTurn(g)) return a.protocol !== null && a.protocol !== 'AAVE_V3' || a.network === 'SOLANA' || a.protocol === null && a.network === null && g.lendingChoice?.protocol !== undefined;
+  if (typedTurn(g)) return a.protocol !== null && a.protocol !== 'AAVE_V3' || a.network === 'SOLANA' || a.protocol === null && a.network === null && (g.lendingChoice?.protocol !== undefined || onSolanaByWords(a, g));
   const written = lendingProtocolsWritten(g.text), named = namedNetworks(g);
   // Aave named and no Solana protocol: the Aave planner, unless the step itself is on Solana — or Solana is the only network the words name, where
   // FloFi says Aave V3 is not on Solana ("Bridge 10 USDC from Solana to Base and supply 10 USDC on Aave" supplies on Aave).
   if (written.aave && !written.protocols.length && a.network !== 'SOLANA' && (a.network !== null || !named.includes('SOLANA') || named.some(network => network !== 'SOLANA'))) return false;
   // The request's other steps on Solana ("borrow USDC against my SOL and swap it on Solana"), or SOL named as the collateral ("against my SOL"). A
   // bridge's funds end on its destination, so a bridge is "on Solana" only when it delivers there.
-  const peerOnSolana = (g.peers ?? []).some(peer => peer !== a && (peer.type === 'BRIDGE' ? peer.destinationNetwork : peer.network) === 'SOLANA');
   return written.protocols.length > 0 || a.network === 'SOLANA' || (a.network === null && namedNetworks(g).includes('SOLANA')) || g.lendingChoice?.protocol !== undefined
-    || (a.protocol !== null && a.protocol !== 'AAVE_V3' && (reallyCarried(g, 'protocol') || protocolSaidEarlier(g, INTENT_PROTOCOL[a.protocol] ?? null))) || (a.network === null && (peerOnSolana || SOL_COLLATERAL.test(g.text)));
+    || (a.protocol !== null && a.protocol !== 'AAVE_V3' && (reallyCarried(g, 'protocol') || protocolSaidEarlier(g, INTENT_PROTOCOL[a.protocol] ?? null))) || (a.network === null && (peerOnSolana(a, g) || SOL_COLLATERAL.test(g.text)));
 }
+const peerOnSolana = (a: CopilotLendingAction, g: Grounding): boolean => (g.peers ?? []).some(peer => peer !== a && (peer.type === 'BRIDGE' ? peer.destinationNetwork : peer.network) === 'SOLANA');
+/**
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: a lending step an agent typed with no protocol and no network, where what the person wrote is on Solana all the same: another step there, the network itself (not only as
+ * where a bridge starts), or SOL beside a loan of something else. Which of Solana's protocols is then asked, never answered with Aave.
+ */
+const onSolanaByWords = (a: CopilotLendingAction, g: Grounding): boolean => !lendingProtocolsWritten(g.text).aave && (peerOnSolana(a, g)
+  || namedNetworks(g).includes('SOLANA') && !(g.peers ?? []).some(peer => peer.type === 'BRIDGE' && peer.sourceNetwork === 'SOLANA') || a.type === 'BORROW' && a.asset?.toUpperCase() !== 'SOL' && ASSET_MENTIONS.SOL.test(g.text));
 const SOL_COLLATERAL = /(?<![\p{L}])(?:against|contra|com|using|usando)\s+(?:my\s+|meu\s+|minha\s+|o\s+)?SOL(?:\s+(?:collateral|colateral|como\s+garantia))?(?![\p{L}\p{N}])/iu;
 const lendingText = (g: Grounding, en: string, ...values: readonly string[]) => lendingCopy(g.policy.language, en, ...values);
 /** "Repay half", "withdraw everything": the two parts of a position a Solana lending step can be. Any other share is asked as an amount. */
@@ -1565,9 +1576,9 @@ function lendingMarket(protocol: SolanaLendingProtocolId, action: SolanaLendingA
 function planLending(a: CopilotLendingAction, g: Grounding, wallet: string | null): Plan {
   if (solanaLendingRequest(a, g)) return planSolanaLending(a, g);
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: words that name Kamino Lend or Jupiter Lend never become an Aave step (and nothing names Compound & co.).
-  // Of an agent's one step, only the message it answers counts, and only when Aave is not named beside them; each step of a longer request is what was typed.
-  const latestNames = lendingProtocolsWritten(g.latest ?? g.text);
-  if (typedTurn(g) ? !g.requestNetworks && latestNames.protocols.length && !latestNames.aave && !reallyCarried(g, 'protocol') : lendingProtocolsWritten(g.text).protocols.length) refuse(lendingCopy(g.policy.language, 'Kamino Lend and Jupiter Lend are on Solana only; on Ethereum, Base and Arbitrum One FloFi lends through Aave V3.'));
+  // Of an agent's steps, only the message they answer counts, only when Aave is not named beside them, and only for a protocol that no step of the request was typed with.
+  const latestNames = lendingProtocolsWritten(g.latest ?? g.text), left = latestNames.protocols.filter(protocol => !(g.peers ?? []).some(peer => 'protocol' in peer && peer.protocol && INTENT_PROTOCOL[peer.protocol] === protocol));
+  if (typedTurn(g) ? left.length && !latestNames.aave && !reallyCarried(g, 'protocol') : lendingProtocolsWritten(g.text).protocols.length) refuse(lendingCopy(g.policy.language, 'Kamino Lend and Jupiter Lend are on Solana only; on Ethereum, Base and Arbitrum One FloFi lends through Aave V3.'));
   const m = copyOf(g), notes: string[] = [], subject = LENDING_SUBJECT[a.type];
   const amountPolicy = a.type === 'REPAY' ? AAVE_V3_AMOUNT_POLICY.repay : a.type === 'WITHDRAW' ? AAVE_V3_AMOUNT_POLICY.withdraw : null;
   if (amountPolicy === 'PARTIAL_ONLY' && typedTurn(g) ? g.typed?.share?.kind === 'ALL' && a.amount === null : amountPolicy === 'PARTIAL_ONLY' && /\b(?:all|full|max(?:imum)?|entire|tudo|todos?|total|integral|máximo|maximo)\b/i.test(g.latest ?? g.text))
@@ -2156,6 +2167,8 @@ export function requestAssetLeftOut(actions: readonly CopilotAction[], text: str
   const left = written.flatMap(asset => sides.map(([, network]) => symbol(asset, network)).find(value => value !== null) ?? []).find(known => !used.some(asset => asset.toUpperCase() === known.toUpperCase()));
   return left ? { written: left, used } : null;
 }
+/** The coins that go by the name of their network. */
+export const COINS_OF: Readonly<Record<string, readonly string[]>> = { ETHEREUM: ['ETH', 'WETH'], SOLANA: ['SOL'], ARBITRUM: ['ARB'] };
 const COIN_NETWORKS: readonly CopilotNetwork[] = NETWORK_IDS.filter(id => MAINNETS.has(id) && id !== 'ROBINHOOD');
 const WORDS = /(?<![\p{L}\p{N}@._-])\p{L}[\p{L}\p{N}.]{1,23}(?![\p{L}\p{N}@_-])/gu;
 const wordsOf = (text: string): readonly string[] => [...new Set((withoutIdentifiers(text).match(WORDS) ?? []).map(word => word.replace(/\.+$/, '')))];
@@ -2180,7 +2193,7 @@ export function tokenInstead(typed: readonly TypedToken[], latest: string, said:
   for (const [at, { value, network, kept }] of typed.entries()) {
     if (!value || value === 'OTHER' || kept || exactToken(value) || fiatReference(value)) continue;
     const symbol = knownToken(value, network) ?? also(value) ?? value;
-    if (!tokenSaid(symbol, network, said, lexicon) && !symbolNamed(plan, symbol)) return { written: left, typed: symbol, at };
+    if (!tokenSaid(symbol, network, said, lexicon) && !symbolNamed(plan, symbol, true)) return { written: left, typed: symbol, at };
   }
   return null;
 }
@@ -2222,8 +2235,8 @@ export function writtenInstead(actions: readonly CopilotAction[], latest: string
   if (instead) return { kind: 'ASSET', field: sides[instead.at]![0], written: instead.written, typed: instead.typed };
   const used = new Set(sides.flatMap(([, value, network]) => value ? [(knownToken(value, network) ?? value).toUpperCase()] : [])), { plan = '' } = elsewhere;
   // The same of a network. What the readers above find as one they compare themselves; a coin with its network's name is the coin where the request uses it.
-  const coins: Readonly<Record<string, readonly string[]>> = { ETHEREUM: ['ETH', 'WETH'], SOLANA: ['SOL'], ARBITRUM: ['ARB'] }, readable = mentionedNetworks(latest);
-  const away = copilotNetworksMentioned(latest).find(network => !readable.includes(network) && !routes.some(([, value]) => value === network) && !coins[network]?.some(coin => used.has(coin)));
+  const readable = mentionedNetworks(latest);
+  const away = copilotNetworksMentioned(latest).find(network => !readable.includes(network) && !routes.some(([, value]) => value === network) && !COINS_OF[network]?.some(coin => used.has(coin)));
   if (away !== undefined) for (const [field, value] of routes) {
     if (!value || value === 'OTHER' || kept(field) || copilotNetworksMentioned(`${said}\n${plan}`).includes(value as Network)) continue;
     return { kind: 'NETWORK', field, written: COPILOT_NETWORK_LABEL[away], typed: COPILOT_NETWORK_LABEL[value as Network] };
@@ -2233,7 +2246,7 @@ export function writtenInstead(actions: readonly CopilotAction[], latest: string
 const lendingProtocolWord = (word: string): boolean => { const { aave, protocols } = lendingProtocolsWritten(word); return aave || protocols.length > 0; };
 /** Whether the person called a token anything it is known by: its symbol, its name, their own word for it, the coin it wraps when that is bitcoin, or the currency it stands for. */
 function tokenSaid(symbol: string, network: CopilotNetwork | null, said: string, lexicon: readonly LexiconEntry[]): boolean {
-  if (symbolNamed(said, symbol) || symbol === 'ETH' && (NATIVE_ETH_NAMED.test(said) || /\bethereum\b/i.test(said)) || symbol === 'SOL' && ASSET_MENTIONS.SOL.test(said) || symbol === 'USDT' && ASSET_MENTIONS.USDT.test(said)
+  if (symbolNamed(said, symbol, true) || symbol === 'ETH' && (NATIVE_ETH_NAMED.test(said) || /\bethereum\b/i.test(said)) || symbol === 'SOL' && ASSET_MENTIONS.SOL.test(said) || symbol === 'USDT' && ASSET_MENTIONS.USDT.test(said)
     || symbol === 'WETH' && /\bwrapped\b/i.test(said) || /BTC/i.test(symbol) && /\b(?:btc|bitcoin)\b/i.test(said) || lexicon.length > 0 && lexiconAssets(said, lexicon).some(match => match.asset === symbol.toUpperCase())) return true;
   if (network === null || network === 'OTHER') return false;
   const key = networkOfCopilot(network).key, found = resolveAssetReference(networkOfCopilot(network).chain, symbol);
@@ -2271,8 +2284,23 @@ function amountQuestion(outcome: CopilotOutcome, action: CopilotAction, wanted: 
   return { ...outcome, question: wanted ? `${exactInputNote(wanted, action, g)} ${question}` : question };
 }
 
-/** Where a text writes an amount in digits, each time with the word right after it. */
-const figuresOf = (text: string, amount: string) => [...withoutIdentifiers(text).matchAll(/(?<![\p{L}\d.,$€£])(\d(?:[\d.,]*\d)?)(?:[^\S\n]*(\p{L}[\p{L}\d]*))?/gu)].filter(match => amountReadings(match[1]!).includes(amount));
+/** Where a text writes an amount in digits, each time with the word right after it ("USDC.e" is one word, and the dot that ends a sentence is none of it). */
+const figuresOf = (text: string, amount: string) => [...withoutIdentifiers(text).matchAll(/(?<![\p{L}\d.,$€£])(\d(?:[\d.,]*\d)?)(?:[^\S\n]*(\p{L}[\p{L}\d]*(?:\.[\p{L}\d]+)*))?/gu)].filter(match => amountReadings(match[1]!).includes(amount));
+/** The parts of a whole people name, by how many of them make it, and "1/4". What stands before one says how many, as before "horas" ("dois terços", "dos tercios", "three quarters"). */
+const PART = /(?<![\p{L}\d./])(\d{1,2})\s?\/\s?(\d{1,2})(?![\p{L}\d./])|(?:(?<![\p{L}\d])([\p{L}\d]+)\s+)?(?<![\p{L}\d]|\bpor )(?:(half|halve|metade|meia|meio|mitad|media|medio)|(third|terco|tercio)|(quarter|quarto|cuarto))s?(?![\p{L}\d]|\s+(?:a\s+|one\s+)?(?:percent|por\s?(?:cento|ciento))\b)/gu;
+const partsWritten = (text: string): readonly number[] => [...text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().matchAll(PART)].flatMap(([, over, under, many = '', half, third]) => {
+  const of = under ? Number(under) : half ? 2 : third ? 3 : 4, count = over ? Number(over) : Number(spokenNumbers(`${many} horas`).at(-1)?.value ?? (/^\d+$/.test(many) ? many : 1));
+  return count > 0 && count < of ? [100 * count / of] : [];
+});
+/**
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: whether the person wrote the percentage a call was typed with, in figures or in words ("50%", "half", "um terço", "cincuenta por ciento", or a figure on its own): in this
+ * request, or earlier in the conversation when the request writes none. A figure that counts something else ("50 USDC") is no percentage.
+ */
+export function percentWritten(value: string, request: string, said: string): boolean {
+  // A third has no exact percentage: 33, 33.3 and 33.33 are all it.
+  const writes = (text: string) => spokenNumbers(text).some(number => number.percent && number.value === value) || partsWritten(text).some(part => Math.abs(part - Number(value)) < (Number.isInteger(part * 100) ? 1e-9 : 1)) || figuresOf(text, value).some(match => !match[2] || match[2].toLowerCase() === 'pct');
+  return writes(request) || !spokenNumbers(request).some(number => number.percent) && !partsWritten(request).length && writes(said);
+}
 /**
  * BUILD-FLOFI-AI-ORCHESTRATION-001: the token the person wrote right after the figure of a typed amount ("50 usdc", "0.1 ETH") where the step spends another one: the two sides were read the other way round, or
  * the figure is what they want to receive. It looks at a figure and the word beside it, and at no sentence. The word has to be the token the step receives, one of the fixed vocabulary, or a ticker written

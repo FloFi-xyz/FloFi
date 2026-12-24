@@ -43,7 +43,8 @@ export type GuardianQuestion = { readonly code: GuardianQuestionCode; readonly m
 export type GuardianAssumed = 'CONDITION' | 'DIRECTION' | 'HOLD' | 'MARKETS' | 'MODE' | 'RECIPE' | 'RANGE' | 'SLIPPAGE' | 'KEEP';
 /** What an edit sets without repeating the condition ("to 1.8", "for 3 hours", "check every 5 minutes"). `metrics`: the figures its words may mean; empty when they name none. */
 export type GuardianChange = { readonly amount: GuardianAmount | null; /** "From 1.5 to 1.8": the number it takes the place of. */ readonly from: GuardianAmount | null; readonly comparison: Comparison | null; readonly minutes: number | null; readonly checkEveryMinutes: number | null;
-  /** "Only on weekdays". */ readonly window: GuardianExpression['root'] | null; readonly metrics: readonly GuardianMetric[] };
+  /** "Only on weekdays". */ readonly window: GuardianExpression['root'] | null; /** Of a request in closed fields: the parts of `window` that were said. The others are the ones it has. */ readonly during?: { readonly weekdays?: readonly number[]; readonly from?: string; readonly to?: string };
+  readonly metrics: readonly GuardianMetric[] };
 export type GuardianSaid = {
   /** Null: several kinds (`guardianDrafts` reads each), or none, and then `missing` asks. */ readonly type: GuardianType | null;
   /** Null only for an edit that does not say it. */ readonly mode: GuardianMode | null; readonly scope: GuardianWhere;
@@ -667,7 +668,10 @@ export function guardianEdited(current: GuardianSettled, said: GuardianSaid, typ
     if (held > 1) return refuse('HOLD');
     core = held ? mapped(core, node => node.op === 'SUSTAINED' ? { ...node, minutes } : node) : lasting(core, minutes);
   } else if (typed && change?.minutes === 0) core = mapped(core, node => node.op === 'SUSTAINED' ? node.node : node);
-  if (change?.window) windows = [change.window];
+  // Hours alone keep the days of the one window there is, and days alone its hours. Both are the whole of it, and days that are left out stay out beside a part alone.
+  const { during } = change ?? {}, part = during && !(during.weekdays && during.from !== undefined && during.to !== undefined) ? during : null, timed = windows.filter(node => node.op === 'DURING');
+  if (change?.window && part && timed.length > 1) return refuse('TIMES');
+  if (change?.window) windows = !part ? [change.window] : timed.length ? windows.map(node => node === timed[0] ? { ...node, ...part } as Node : node) : [...windows, change.window];
   const root = numbered(group('AND', [core, ...windows])!), shortest = shortestHold(root);
   // Only another time asks for another interval: a new number leaves how often it is checked as it was.
   every = change?.checkEveryMinutes ?? said.expression?.checkEveryMinutes ?? (change?.minutes && every > shortest / 2 ? Math.min(every, intervalOf(current.type, root)) : every);

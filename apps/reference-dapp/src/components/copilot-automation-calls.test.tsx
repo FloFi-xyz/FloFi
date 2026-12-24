@@ -94,6 +94,36 @@ describe('what it reads', () => {
   it('without a wallet it says so and reads nothing', async () => { const { tree } = await show(manage('LIST'), { principals: [] }); expect(textOf(tree())).toContain('Connect a wallet'); expect(f.overview).not.toHaveBeenCalled(); });
 });
 
+const UNCONFIRMED = 'The answer did not arrive, so it is not certain that this was done. Try again: it will not be done twice.';
+describe('after a write that failed, the automations are read again', () => {
+  const later = (input: AutomationInput, more: Partial<RuleView> = {}) => rule('b', input, { version: 5, ...more }), raise = change([{ type: 'VALUE', about: { asset: 'ETH' }, op: 'INCREASE', value: '100', unit: 'USD' }], { kind: 'CONDITION' });
+  const at = (value: string) => { const moved = structuredClone(ALERT) as unknown as { expression: { root: { nodes: { value: string }[] } } }; moved.expression.root.nodes[0]!.value = value; return moved as unknown as AutomationInput; };
+  const answers = (code: string | null, now: readonly RuleView[] | null) => async () => { f.overview.mockImplementation(async () => { if (!now) throw new Error('network'); return overview(now); }); if (code) return { ok: false, code }; throw new Error('network'); };
+  it('one whose answer was lost and that was done is said to be done, and a change by some more is never made twice', async () => {
+    f.state.mockImplementationOnce(answers(null, [weekly, later(ALERT, { state: 'PAUSED' })])); const paused = await show(manage('PAUSE', { name: 'Dips' })); await paused.press('Pause'); expect(reports.at(-1)).toMatchObject({ text: 'Paused: Dips.', recall: 'Flofi paused a saved automation after the user pressed the button.' }); expect(button(paused.tree(), 'Pause')).toBeUndefined();
+    host.unmount(); host = new HookHarness(); f.state.mockImplementationOnce(answers(null, [weekly])); f.overview.mockResolvedValue(overview([weekly, dips])); const gone = await show(manage('ARCHIVE', { name: 'Dips' })); await gone.press('Archive (delete)'); expect(reports.at(-1)).toMatchObject({ text: 'Archived: Dips.' });
+    host.unmount(); host = new HookHarness(); f.overview.mockResolvedValue(overview([weekly, dips])); f.edit.mockImplementationOnce(answers(null, [weekly, later(at('3100'))])); const raised = await show(raise); await raised.press('Save changes');
+    expect(f.edit).toHaveBeenCalledOnce(); expect(reports.at(-1)!.text).toMatch(/^Saved: .*\$3,100/); expect(textOf(raised.tree())).not.toContain('$3,200'); expect(button(raised.tree(), 'Save changes')).toBeUndefined();
+  });
+  it('one that changed meanwhile is shown as it is now, and the next press is of that version', async () => {
+    f.edit.mockImplementationOnce(answers('AUTOMATION_VERSION_CONFLICT', [weekly, later(at('2500'))])).mockResolvedValue({ ok: true, value: dips }); const { tree, press } = await show(raise); await press('Save changes');
+    expect(textOf(tree())).toContain('changed in another session'); expect(textOf(tree())).toContain('$2,600'); expect(textOf(tree())).not.toContain('$3,100'); await press('Save changes'); expect(f.edit.mock.calls[1]!.slice(0, 3)).toEqual([evm, 'aut_b', 5]); expect(JSON.stringify(f.edit.mock.calls[1]![3])).toContain('"2600"');
+  });
+  it('when they cannot be read either, the card stays as it was: pressed again it is of the version that was shown', async () => {
+    f.state.mockImplementationOnce(answers(null, null)).mockResolvedValue({ ok: true, value: dips }); const { tree, press } = await show(manage('PAUSE', { name: 'Dips' })); await press('Pause'); expect(textOf(tree())).toContain(UNCONFIRMED); expect(textOf(tree())).toContain('Dips'); await press('Pause'); expect(f.state.mock.calls.map(call => call.slice(1, 3))).toEqual([['aut_b', 4], ['aut_b', 4]]);
+    // Refused then for its version, and still not read: it may be the first press that changed it, so nobody is told that nothing changed.
+    host.unmount(); host = new HookHarness(); reports = []; f.overview.mockResolvedValue(overview([weekly, dips])); f.state.mockReset().mockImplementationOnce(answers(null, null)).mockResolvedValueOnce({ ok: false, code: 'AUTOMATION_VERSION_CONFLICT' }); const twice = await show(manage('PAUSE', { name: 'Dips' })); await twice.press('Pause'); await twice.press('Pause'); expect(reports.map(report => report.recall)).toEqual(Array(2).fill('Flofi got no answer, so it does not know whether that was saved.'));
+  });
+  it('a wallet whose session ended is verified on the card', async () => {
+    f.state.mockImplementationOnce(async () => { f.overview.mockResolvedValue({ ok: false, code: 'WALLET_SESSION_REQUIRED' }); return { ok: false, code: 'WALLET_SESSION_REQUIRED' }; }); const { tree, press } = await show(manage('PAUSE', { name: 'Dips' }), { principals: [{ owner: evm, proof: { proven: null } as never }] }); await press('Pause');
+    expect(nodes(tree()).some(node => typeof node.type === 'function' && node.key === `eip155:${FIXTURE_EVM}`)).toBe(true); expect(reports.at(-1)).toMatchObject({ text: null });
+  });
+  it('one that waited and was dismissed says so; with no answer it stays until it is known', async () => {
+    f.overview.mockResolvedValue(overview([weekly], [waiting('occ_1'), waiting('occ_2', { ruleName: 'Other' })])); f.dismiss.mockResolvedValueOnce({ ok: true, value: {} }).mockRejectedValueOnce(new Error('network')).mockImplementationOnce(async () => { f.overview.mockResolvedValue(overview([weekly])); throw new Error('network'); });
+    const { tree, press } = await show(manage('PENDING')); await press('Dismiss'); expect(textOf(tree())).toContain('Dismissed: Weekly ETH.'); await press('Dismiss'); expect(textOf(tree())).toContain(UNCONFIRMED); expect(textOf(tree())).toContain('Other'); await press('Dismiss'); expect(textOf(tree())).toContain('Dismissed: Other.'); expect(button(tree(), 'Dismiss')).toBeUndefined();
+  });
+});
+
 describe('what it changes, on the button alone', () => {
   it('"raise the ETH alert by 100" shows 3,100, saves exactly that and nothing else, and says so', async () => {
     f.edit.mockResolvedValue({ ok: true, value: dips }); const { tree, press } = await show(change([{ type: 'VALUE', about: { asset: 'ETH' }, op: 'INCREASE', value: '100', unit: 'USD' }], { kind: 'CONDITION' }));
@@ -114,8 +144,8 @@ describe('what it changes, on the button alone', () => {
     expect(reports.at(-1)).toMatchObject({ text: 'Paused: Weekly ETH. 1 of 2 done. This automation changed in another session. Refresh and try again.', recall: 'Flofi paused a saved automation after the user pressed the button.', memory: { last: { ruleId: 'aut_a' } } });
   });
   it('a refusal says the service\'s own reason and keeps the card; a lost answer claims nothing', async () => {
-    f.state.mockResolvedValueOnce({ ok: false, code: 'AUTOMATION_VERSION_CONFLICT' }).mockRejectedValueOnce(new Error('network')); const { tree, press } = await show(manage('ARCHIVE', { name: 'Weekly ETH' })); await press('Archive (delete)'); expect(textOf(tree())).toContain('changed in another session'); expect(reports.at(-1)).toMatchObject({ recall: 'Flofi could not save that. Nothing changed, and the user was told why.' });
-    await press('Archive (delete)'); expect(reports.at(-1)).toMatchObject({ text: 'Automations are unavailable on this deployment right now.', recall: 'Flofi got no answer, so it does not know whether that was saved.' });
+    f.state.mockResolvedValueOnce({ ok: false, code: 'AUTOMATION_VERSION_CONFLICT' }).mockRejectedValueOnce(new Error('network')); const { tree, press } = await show(manage('ARCHIVE', { name: 'Weekly ETH' })); await press('Archive (delete)'); expect(textOf(tree())).toContain('changed in another session'); expect(reports.at(-1)).toMatchObject({ text: null, recall: 'Flofi could not save that. Nothing changed, and the user was told why.' });
+    await press('Archive (delete)'); expect(reports.at(-1)).toMatchObject({ text: null, recall: 'Flofi got no answer, so it does not know whether that was saved.' }); expect(textOf(tree())).toContain(UNCONFIRMED); expect(textOf(tree())).not.toContain('unavailable on this deployment');
   });
   it('a press made twice writes once', async () => { const answer = deferred<unknown>(); f.state.mockReturnValue(answer.promise); const { tree } = await show(manage('PAUSE', { name: 'Dips' })), press = button(tree(), 'Pause')!.props.onClick!; press(); press(); await flush(); expect(f.state).toHaveBeenCalledOnce(); expect(button(tree(), 'Pause')!.props.disabled).toBe(true); answer.resolve({ ok: true, value: dips }); await flush(); });
   it('none that fits shows the others and never picks one', async () => { const { tree, press } = await show(manage('PAUSE', { asset: 'SOL' })); expect(textOf(tree())).toContain('None of your automations fits that. These are the others:'); expect(button(tree(), 'Pause')).toBeUndefined(); expect(reports).toEqual([{ text: null, recall: 'Flofi told the user that none of their saved automations fits that request.' }]); await expect(press('Pause')).rejects.toThrow(); expect(f.state).not.toHaveBeenCalled(); });

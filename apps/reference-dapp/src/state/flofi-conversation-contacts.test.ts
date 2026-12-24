@@ -4,10 +4,11 @@
  * (`saved-recipients-store.ts`), with the server's list and the transport of the model as the only doubles. No network, wallet or model.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { answer } from '../test-utils/agent-turn';
+import { answer, steps } from '../test-utils/agent-turn';
 import { HookHarness } from '../test-utils/hook-harness';
 import { reviewFixture, reviewNow, reviewOwner } from '../test-utils/review-fixture';
 import type { Command } from '../domain/commands';
+import { act } from '../domain/copilot-session.test-harness';
 import { editorReducer, initialEditor, type EditorState } from '../domain/editor';
 import { setActiveNetworkScope } from '../domain/network-scope';
 import type { SavedRecipientView } from '../domain/saved-recipients';
@@ -123,6 +124,20 @@ describe('a page that knows them', () => {
     }
     // They are those of that account alone: the page of another one, whose contacts were never read, says nothing of them to a model.
     scope = 'B'.repeat(32); f.agent.mockClear(); send('is Ana saved?'); await done(); expect(f.agent).not.toHaveBeenCalled();
+  });
+});
+
+describe('a list the page holds of another account', () => {
+  const OTHER: SavedRecipientView = { ...ANA, id: `rcp_${'b'.repeat(26)}`, address: '0x6666666666666666666666666666666666666666' };
+  it.each([['one the server was not asked whose it is', undefined], ['one read for another account', 'B'.repeat(32)]] as const)('%s names nobody here: when their own cannot be read, or not in time, nothing leaves and nobody is paid', async (_, read) => {
+    for (const own of [async () => ({ ok: false, code: 'ACCOUNTS_UNAVAILABLE' }), after(3_000, { ok: false, code: 'ACCOUNTS_UNAVAILABLE' }), never]) {
+      invalidateSavedRecipients(); f.list.mockReset(); f.list.mockResolvedValueOnce({ ok: true, value: [OTHER] }).mockImplementation(own); await loadSavedRecipients(read === undefined ? {} : { scope: read });
+      f.agent.mockResolvedValue(answer([steps([act.transfer({ network: 'BASE', asset: 'USDC', amount: '10', recipient: null, recipientRef: '#1' } as never)])])); send('manda 10 USDC na Base pra Ana'); await done();
+      expect(JSON.stringify(editor.workflow)).not.toMatch(/0x6{40}/); expect(calls()).toBe(0); expect(said().map(message => message.text)).toEqual([UNREAD.PT]); expect(render().copilot.savedRecipients()).toEqual([]);
+    }
+  });
+  it('and their own, once it is read, is the one that is used', async () => {
+    f.list.mockResolvedValueOnce({ ok: true, value: [OTHER] }).mockResolvedValue({ ok: true, value: [ANA] }); await loadSavedRecipients(); send('is Ana saved?'); await done(); expect(f.agent).toHaveBeenCalledTimes(1); expect(left()).not.toMatch(/Ana\b/); expect(render().copilot.savedRecipients()).toEqual([ANA]);
   });
 });
 

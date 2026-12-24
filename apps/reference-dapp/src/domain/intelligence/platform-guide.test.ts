@@ -56,8 +56,11 @@ describe('platform guide', () => {
     for (const topic of ['SAVED_RECIPIENTS', 'SAVED_WALLETS', 'WORKFLOW_SAVING', 'NOTIFICATIONS', 'ACCOUNT_SETTINGS', 'AUTOMATIONS', 'HISTORY', 'CONNECT_WALLET'] as const) for (const [language, asks] of [['EN', /You can also ask here/], ['PT', /Você também pode (?:pedir|perguntar) aqui/]] as const) {
       const page = platformAnswer(topic, language, 'WEB', false).text, chat = platformAnswer(topic, language, 'WEB').text;
       expect(chat.startsWith(`${page} `), topic).toBe(true); expect(chat.slice(page.length)).toMatch(asks); expect(chat).not.toContain('—');
-      for (const surface of ['TELEGRAM', 'WHATSAPP', 'MCP'] as const) expect(platformAnswer(topic, language, surface).text, `${topic} ${surface}`).toBe(page);
+      // The Automations page of the web app also takes a request of the chat beside it, with its assistant or without. No other surface shows or changes a saved automation.
+      const elsewhere = topic === 'AUTOMATIONS' ? page.slice(0, page.search(asks) - 1) : page;
+      for (const surface of ['TELEGRAM', 'WHATSAPP', 'MCP'] as const) expect(platformAnswer(topic, language, surface).text, `${topic} ${surface}`).toBe(elsewhere);
     }
+    for (const language of ['EN', 'PT'] as const) { expect(platformAnswer('AUTOMATIONS', language, 'MCP').text).not.toMatch(/ask here|pedir aqui/); expect(platformAnswer('AUTOMATIONS', language, 'WEB', false).text).toMatch(/"(?:pause it|pausa essa)"/); }
     // Keys, sign-in and the account's end stay on their pages.
     for (const topic of ['DELETE_ACCOUNT', 'PRIVACY_SECURITY', 'AUTHORIZATIONS'] as const) expect(platformAnswer(topic, 'EN', 'WEB').text).toBe(platformAnswer(topic, 'EN', 'WEB', false).text);
   });

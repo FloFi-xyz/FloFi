@@ -55,6 +55,8 @@ import { COPILOT_SERVER_LIMITS, CopilotServiceError, PUBLIC_CODES, addUsage, bil
   type CopilotUsage } from './copilot-service.ts';
 import { agentMarketNote, agentMarketOf, marketContextFromTools, type AgentMarketView, type MarketToolCall } from '../domain/market-agent-context';
 import { COINGECKO_CREDIT } from '../domain/market-overview';
+import { sourceLine } from '../domain/market-intelligence-chat';
+import { priceSourceLines } from './copilot-price-tool.ts';
 import { compactSchema } from './schema-compact.ts';
 import { telegramCapabilityNote } from './copilot-notification-tool.ts';
 
@@ -827,6 +829,12 @@ function checkedFeedback(feedback: CopilotAgentFeedback | null): CopilotAgentFee
   if (!read?.ok) throw new Error('COPILOT_INPUT_INVALID');
   return { ...feedback, intent: { kind: 'AUTOMATIONS', call: read.call } };
 }
+/** FloFi's own source line under an answer of its market tools: the oldest time of the turn's reads, and that one was stale. The model's own credit takes its place only with that time, and never for a stale one. */
+function marketSourceLines(calls: readonly MarketToolCall[], text: string, language: 'EN' | 'PT'): readonly string[] {
+  const reads = calls.flatMap(({ output }) => [output, ...record(output) && Array.isArray(output.tokens) ? output.tokens as unknown[] : []]).filter(record), [oldest] = reads.flatMap(({ retrievedAt }) => typeof retrievedAt === 'string' ? [retrievedAt] : []).sort(), stale = reads.some(read => read.stale === true);
+  if (!stale && COINGECKO_CREDIT.test(text) && (!oldest || text.includes(oldest.slice(11, 16)))) return [];
+  return [oldest ? sourceLine(oldest, stale, language) : language === 'PT' ? 'Fonte: dados de mercado da CoinGecko.' : 'Source: CoinGecko market data.'];
+}
 /** What a call of a tool of the agent's own is about, by its name: a call that is not whole has nothing else to be known by. Null for a read. */
 const kindOf = (name: string): NotRunKind | null => name === 'workflow_lifecycle' || Object.hasOwn(WORKFLOW_SCHEMAS, name) ? 'PLAN' : isAutomationTool(name) ? 'AUTOMATIONS' : isAccountTool(name) ? 'ACCOUNT' : name === GUARDIAN_TOOL_NAME ? 'GUARDIANS'
   : name === GUIDED_TOOL_NAME ? 'GUIDED' : name === PORTFOLIO_TOOL_NAME ? 'PORTFOLIO' : name === PORTFOLIO_YIELD_TOOL_NAME ? 'EARNING' : name === LANGUAGE_TOOL_NAME ? 'LANGUAGE' : null;
@@ -836,9 +844,10 @@ const kindOf = (name: string): NotRunKind | null => name === 'workflow_lifecycle
  */
 function askedInTurn() {
   const seen = new Set<string>(), beyond = new Map<string, NotRunKind>(), asks: SurfaceAsk[] = [], plan: { terminal: Terminal | null; at: number } = { terminal: null, at: 0 };
-  // The calls that were refused: of the rounds before this one, and of this one.
-  let owed: NotRunKind[] = [], refused = new Map<string, NotRunKind>();
-  const settle = (kind: NotRunKind, any: boolean) => { const at = owed.indexOf(kind); if (at >= 0 || any) owed.splice(Math.max(at, 0), 1); };
+  // The calls that were refused: of the rounds before this one, with what the model has said since (`told`), and of this one. `answered`: a read ran.
+  type Refused = { readonly kind: NotRunKind; readonly told?: 'SAID' | 'ASKED' };
+  let owed: Refused[] = [], refused = new Map<string, NotRunKind>(), answered = false;
+  const settle = (kind: NotRunKind, any: boolean) => { const same = owed.findIndex(item => item.kind === kind), at = same >= 0 || !any ? same : owed.findIndex(item => !item.told); if (at >= 0) owed.splice(at, 1); };
   const keep = (value: unknown, kind: NotRunKind, room: boolean, take: () => void): boolean => {
     const key = JSON.stringify(value);
     if (seen.has(key)) return true;
@@ -849,8 +858,9 @@ function askedInTurn() {
   };
   return {
     asks: asks as readonly SurfaceAsk[], plan: plan as { readonly terminal: Terminal | null; readonly at: number },
-    /** A round begins. In words the model has told the person what it could not do, or asked them. */
-    round: (spoke: boolean) => { owed = spoke ? [] : [...owed, ...refused.values()]; refused = new Map(); },
+    /** A round begins, with the words the model wrote in it: they may tell the person what it could not do, or ask them. */
+    round: (words: string) => { const told = /[?？؟]\s*$/.test(words) ? 'ASKED' as const : 'SAID' as const; owed = [...owed, ...[...refused.values()].map((kind): Refused => ({ kind }))].map(item => words && item.told !== 'ASKED' ? { ...item, told } : item); refused = new Map(); },
+    answered: () => { answered = true; },
     /** Whether FloFi has it, now or from an earlier call of the turn. */
     ask: (ask: SurfaceAsk) => keep(ask, ask.kind, asks.length < AGENT_MAX_ASKS, () => { asks.push(ask); }),
     change: (terminal: Terminal) => keep(terminal, 'PLAN', plan.terminal === null, () => { plan.terminal = terminal; plan.at = asks.length; }),
@@ -859,7 +869,8 @@ function askedInTurn() {
     get any() { return asks.length > 0 || plan.terminal !== null; },
     /** What did not run, for FloFi to say. `stopped`: the turn ended before the model had finished, so there is at least one more than what had no room. */
     notRun: (stopped: boolean): { readonly notRun?: number; readonly notRunKinds?: readonly NotRunKind[] } => {
-      const left = [...owed, ...refused.values()], kinds = [...beyond.values(), ...left], count = beyond.size + Math.max(left.length, stopped ? 1 : 0);
+      // Words are about a refused call only while it is all there was to say. Beside a read they may be of its answer; beside what FloFi does itself, unless they ask something, of that.
+      const left = [...owed.filter(({ told }) => !told || answered || told === 'SAID' && (asks.length > 0 || plan.terminal !== null)).map(({ kind }) => kind), ...refused.values()], kinds = [...beyond.values(), ...left], count = beyond.size + Math.max(left.length, stopped ? 1 : 0);
       return count ? { notRun: count, ...kinds.length ? { notRunKinds: kinds } : {} } : {};
     },
   };
@@ -954,7 +965,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   let marketData = false;
   const usedTools = new Set<string>();
   // P02: this turn's market tool results, for the conversation's market memory (`marketContextFromTools`).
-  const marketCalls: MarketToolCall[] = [];
+  const marketCalls: MarketToolCall[] = [], prices: Record<string, unknown>[] = [];
   /**
    * `CUT`: the last words end in the middle. `STOPPED`: the turn ended before the model had finished (out of time, rounds or allowance, or a provider that failed): with something for FloFi to do, the
    * rest is what did not run. `BROKEN`: both. A turn that ends in silence ends with the last words there were.
@@ -963,19 +974,18 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
     const { asks, plan: { terminal, at } } = turn, text = raw || (turn.any ? partial : ''), [only] = asks, stopped = (end === 'STOPPED' || end === 'BROKEN') && turn.any, truncated = end === 'CUT' || end === 'BROKEN' || end === 'STOPPED' && !stopped;
     let reply = shownReply(text);
     // FloFi's own comparison, asked for in the same turn, is the answer to a rate the model typed.
-    if (!reply.own && reply.unsourced && (text || !reply.text) && !terminal && !yields && !asks.some(ask => ask.kind === 'EARNING')) reply = { ...reply, text: joinedWords(reply.text, yieldCode === null || yieldCode === 'OK' ? yieldUnsourcedText(language) : yieldFailedText(yieldCode, language)) };
+    if (!reply.own && reply.unsourced && (text || !reply.text) && !yields && !asks.some(ask => ask.kind === 'EARNING')) reply = { ...reply, text: joinedWords(reply.text, yieldCode === null || yieldCode === 'OK' ? yieldUnsourcedText(language) : yieldFailedText(yieldCode, language)) };
     if (!reply.text && !turn.any && !yields) return fail('COPILOT_RESPONSE_INVALID');
     report('OK', terminal ? terminal.kind === 'INTENT' ? terminal.intent.kind : 'LIFECYCLE' : 'TEXT');
-    const credit = marketData && reply.text && !COINGECKO_CREDIT.test(reply.text)
-      ? language === 'PT' ? '\n\nFonte: dados de mercado da CoinGecko.' : '\n\nSource: CoinGecko market data.' : '';
-    if (credit && reply.text.length + credit.length > replyMax) reply = shownReply(text, credit.length);
+    const lines = reply.text ? [...marketData ? marketSourceLines(marketCalls, reply.text, language) : [], ...priceSourceLines(prices, reply.text, language)] : [], credit = lines.length ? `\n\n${lines.join('\n')}` : '';
+    if (credit && reply.text.length + credit.length + (yields && surface !== 'WEB' ? yields.text.length + 2 : 0) > replyMax) reply = shownReply(text, credit.length);
     const remembered = marketCalls.length ? marketContextFromTools(marketCalls, reply.text) : null;
     return { ok: true, text: reply.text + credit, intent: terminal?.kind === 'INTENT' ? terminal.intent : null, lifecycle: terminal?.kind === 'LIFECYCLE' ? terminal.step : null,
       ...asks.length ? { asks } : {}, ...terminal ? { intentAt: at } : {}, ...terminal?.kind === 'INTENT' && terminal.typed ? { typed: terminal.typed } : {}, ...turn.notRun(stopped),
       // A tab opened before these requests were a list reads the two that existed then.
       ...only && asks.length === 1 && !terminal ? only.kind === 'PORTFOLIO' ? { portfolio: only.asked } : only.kind === 'EARNING' ? { earning: only.asked } : {} : {},
       ...truncated || reply.cut ? { truncated: true } : {}, ...context.key ? { contextKey: context.key } : {}, ...usedTools.size ? { tools: [...usedTools] } : {},
-      ...remembered ? { market: remembered } : {}, ...yields && !terminal ? { yields: { text: yields.text, context: yields.context } } : {} };
+      ...remembered ? { market: remembered } : {}, ...yields ? { yields: { text: yields.text, context: yields.context } } : {} };
   };
   try {
     const base = buildAgentRequest(deps.settings, messages, { surface, tools, glossary, replyLanguage: forced, languageAsked: (input as { languageAsked?: unknown }).languageAsked === true, card: context.card, feedback, market });
@@ -1007,7 +1017,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
       shown?.end(read.text); writing = null;
       usage = addUsage(usage, read.usage); responseModel = read.responseModel ?? responseModel;
       if (read.text) partial = read.text;
-      turn.round(Boolean(read.text));
+      turn.round(read.text);
       if (!read.calls.length) return done(read.text || (read.incomplete ? partial : ''), !read.incomplete ? 'WHOLE' : read.text ? 'CUT' : 'STOPPED');
       // A model that still calls a tool after the budget is used up is answered with the last thing it said (a partial reply), never an error.
       if (exhausted) { read.calls.forEach(turn.refuse); return done(partial, 'STOPPED'); }
@@ -1045,7 +1055,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
       const admitted = reads.slice(0, Math.max(0, Math.min(budget.maxCallsPerRound, budget.maxToolCalls - trace.calls)));
       for (const call of admitted) usedTools.add(call.name);
       // Only what is running: FloFi starts what it was handed when the turn is over.
-      if (admitted.length) deps.onEvent?.({ type: 'progress', step: 'TOOLS', tools: [...new Set(admitted.map(call => call.name))] });
+      if (admitted.length) { turn.answered(); deps.onEvent?.({ type: 'progress', step: 'TOOLS', tools: [...new Set(admitted.map(call => call.name))] }); }
       const toolsStarted = now(), readYields = new Map<string, Awaited<ReturnType<CopilotToolkit['run']>>>();
       await within(Promise.all(admitted.map(async call => {
         let output: string, marketRead = false, result: Awaited<ReturnType<CopilotToolkit['run']>> | null = null;
@@ -1062,6 +1072,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
         } else { trace.calls += 1; trace.failures += 1; output = JSON.stringify({ ok: false, code: 'TOOL_UNKNOWN' }); }
         if (trace.bytes + Buffer.byteLength(output, 'utf8') > budget.maxToolOutputBytes) output = JSON.stringify({ ok: false, code: 'TOOL_BUDGET_EXHAUSTED' });
         else if (marketRead) { marketData = true; marketCalls.push({ name: call.name, args: call.arguments, output: result!.output }); }
+        else if (result?.category === 'PRICE' && result.outcome === 'OK') prices.push(result.output);
         trace.bytes += Buffer.byteLength(output, 'utf8'); facts.push(...addressValuesIn(output));
         // Within its budget, a yield tool's answer waits for the others of the round: what is shown follows the order of the calls, not of the answers.
         if (result?.category === 'YIELD') { if (!output.includes('"TOOL_BUDGET_EXHAUSTED"')) readYields.set(call.call_id, result); yieldCode ??= 'YIELD_DATA_UNAVAILABLE'; }

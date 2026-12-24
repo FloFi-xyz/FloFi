@@ -81,6 +81,14 @@ describe('a value that comes later moves nothing', () => {
       f.preview.mockResolvedValue({ ok: true, value: { report: value } }); show(ONE); await flush(); const tree = show(ONE), status = treeNodes(tree).find(node => node.props.role === 'status')!; expect(treeText(status)).toBe(sentence); expect(rooms(tree)).toEqual([kept]); expect(sentence.length).toBeLessThanOrEqual(kept!.length);
     }
   });
+  it('a condition that is decided with one value unread says both, in the room that was kept for them', async () => {
+    const both = { ...WHOLE, root: { op: 'OR', id: 'g', nodes: [ONE.root, { op: 'IS', id: 'btc', metric: 'PRICE', comparison: 'LT', value: '90000', subject: { asset: 'BTC' } }] } } as Expression, unread = 'One of these values cannot be read now. You can still save.';
+    for (const [truth, decided, sentence] of [['TRUE', 'TRUE', `Already met now: FloFi tells you the next time it becomes true. ${unread}`], ['FALSE', 'FALSE', `The whole condition is not met. ${unread}`], ['UNKNOWN', 'FALSE', unread]] as const) {
+      harness.unmount(); harness = new TreeHarness(); f.preview.mockReturnValue(new Promise(() => undefined)); const kept = rooms(show(both)).at(-1); harness.unmount(); harness = new TreeHarness();
+      f.preview.mockResolvedValue({ ok: true, value: { report: report({ truth, leaves: [leaf('eth', 'PRICE', { value: '2900', truth: decided }), leaf('btc', 'PRICE', { truth: 'UNKNOWN', code: 'PRICE_UNAVAILABLE' })] }) } }); show(both); await flush();
+      const tree = show(both), status = treeNodes(tree).find(node => node.props.role === 'status')!; expect(treeText(status)).toBe(sentence); expect(rooms(tree)).toEqual([kept]); expect(sentence.length).toBeLessThanOrEqual(kept!.length);
+    }
+  });
   it('asks for nothing until it is known that these can be read here', async () => {
     f.preview.mockResolvedValue({ ok: true, value: { report: report() } }); show(ONE, { enabled: false }); await flush(); expect(f.preview).not.toHaveBeenCalled(); show(ONE); expect(f.preview).toHaveBeenCalledOnce();
   });

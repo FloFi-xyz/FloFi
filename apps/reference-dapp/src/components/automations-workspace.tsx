@@ -10,6 +10,7 @@ import { lazy, Suspense } from 'react';
 import { loadSavedRecipients, useSavedRecipients } from '../state/saved-recipients-store';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
+import { accountProblem } from '../domain/account-action-text';
 import { COINGECKO_API_URL } from '../domain/market-overview';
 import { cloneElement, isValidElement, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { automationHistory, automationOverview, changeAutomationState, editAutomation, createAutomation, createTelegramLinkCode, setTelegramPortfolio, dismissAutomationOccurrence,
@@ -45,7 +46,7 @@ import { DEFAULT_SLIPPAGE_BPS, bpsToPercent, percentToBps } from '../domain/slip
 export { bpsToPercent, percentToBps } from '../domain/slippage-policy';
 import { StatusTag } from './dashboard/dashboard-status';
 // The label maps and the schedule / condition / action text are shared with the Copilot, Telegram and MCP (`automations/explain.ts`).
-import { actionText, conditionText, ERROR_TEXT, KIND_LABEL, OCCURRENCE_LABEL, OUTCOME_LABEL, ruleKindLabel, scheduleText, STATE_LABEL, tokenLabel, usd, WEEKDAYS } from '../automations/explain';
+import { actionAssets, actionText, conditionText, ERROR_TEXT, KIND_LABEL, OCCURRENCE_LABEL, OUTCOME_LABEL, ruleKindLabel, scheduleText, STATE_LABEL, tokenLabel, usd, WEEKDAYS } from '../automations/explain';
 import { conditionLeaves, draftOf, draftSentence, expressionTokens, newerConditionText, newPredicate, ruleCondition, ruleConditionText, sourcesOf, startingPredicate, type DraftPredicate, type DraftPrice } from '../domain/condition-draft';
 import type { Language } from '../i18n/language';
 import { ConditionPreview, ConditionReadings, focusConditionProblem, sourceText } from './condition-report';
@@ -116,9 +117,10 @@ function useAutomationText() {
     schedule: (r: Pick<RuleView, 'schedule' | 'timezone'>) => scheduleText(r, language),
     condition: (c: NonNullable<RuleView['condition']>) => conditionText(c, language),
     action: (a: RuleView['action']) => actionText(a, language),
-    limits: (l: RuleView['limits']) => [
-      l.maxAmountPerExecution ? t('Max {0} per execution', l.maxAmountPerExecution) : null,
-      l.maxAmountPerPeriod ? t('Max {0} per {1}', l.maxAmountPerPeriod.amount, t(l.maxAmountPerPeriod.period.toLowerCase())) : null,
+    // A cap is counted in what each trade spends: of a sale, the asset it sells.
+    limits: ({ limits: l, action }: Pick<RuleView, 'limits' | 'action'>, counted = (amount: string) => action ? `${amount} ${actionAssets(action).input}` : amount) => [
+      l.maxAmountPerExecution ? t('Max {0} per execution', counted(l.maxAmountPerExecution)) : null,
+      l.maxAmountPerPeriod ? t('Max {0} per {1}', counted(l.maxAmountPerPeriod.amount), t(l.maxAmountPerPeriod.period.toLowerCase())) : null,
       l.maxOccurrencesPerPeriod ? t('At most {0} proposals per {1}', String(l.maxOccurrencesPerPeriod.count), t(l.maxOccurrencesPerPeriod.period.toLowerCase())) : null,
       l.cooldownMinutes ? t('Cooldown {0} min', String(l.cooldownMinutes)) : null,
       l.maxSlippageBps !== null ? t('Max price difference {0}', percentLabel(String(l.maxSlippageBps))) : null,
@@ -266,7 +268,7 @@ function RuleCard({ capabilities, rule, busy, run, owner, onHistory, onCanvas }:
       {rule.watch && <div><dt>{t('Assets')}</dt><dd>{watched(rule.watch)} · {t('Notify me')}</dd></div>}
       {rule.guardian && <div><dt>{t('Condition')}</dt><dd>{rule.guardian.text[language === 'PT' ? 'PT' : 'EN']} · {t('checked every {0} min', String(rule.guardian.expression.checkEveryMinutes))}</dd></div>}
       {rule.kind !== 'DAILY_WATCH' && !guarded && <div><dt>{t('Action')}</dt><dd>{rule.executionMode === 'DELEGATED_WITH_LIMITS' && !rule.action ? t('Multi-step workflow (see Automatic within limits)') : text.action(rule.action)}{rule.source && <> · {t('from saved workflow (version {0})', String(rule.source.version))}</>}</dd></div>}
-      {rule.kind !== 'DAILY_WATCH' && text.limits(rule.limits).length > 0 && <div><dt>{t('Limits')}</dt><dd>{text.limits(rule.limits).join(' · ')}</dd></div>}
+      {rule.kind !== 'DAILY_WATCH' && text.limits(rule).length > 0 && <div><dt>{t('Limits')}</dt><dd>{text.limits(rule).join(' · ')}</dd></div>}
       <div><dt>{t('Next evaluation')}</dt><dd><When iso={rule.nextEvaluationAt} zone={rule.timezone}/></dd></div>
       {rule.lastObservation && <div><dt>{t('Last observation')}</dt><dd><Observation o={rule.lastObservation}/></dd></div>}
       {rule.lastOutcome && <div><dt>{t('Last evaluation')}</dt><dd>{guarded ? outcomeText(rule.lastOutcome, language) : t(OUTCOME_LABEL[rule.lastOutcome] ?? rule.lastOutcome)}{(guarded || condition.kind !== 'NONE') && rule.lastEvaluationAt && <> · <When iso={rule.lastEvaluationAt} zone={rule.timezone}/></>}</dd></div>}
@@ -487,6 +489,8 @@ export function CreateForm({ editing, capabilities, owner, busy, run, initial, o
   const named = (control: ReactNode, label: string) => isValidElement<{ 'aria-label'?: string }>(control) && (control.type === 'input' || control.type === 'select') ? cloneElement(control, { 'aria-label': label }) : control;
   const field = (label: string, control: ReactNode, wide = false) => <label className={wide ? 'automation-field automation-field-wide' : 'automation-field'}>{label}{named(control, label)}</label>;
   const periodSelect = (value: string, onChange: (v: string) => void, label: string) => <select aria-label={t(label)} value={value} onChange={e => onChange(e.currentTarget.value)}>{['DAY', 'WEEK', 'MONTH'].map(p => <option key={p} value={p}>{t(p.toLowerCase())}</option>)}</select>;
+  /** A cap by its label, with what it is counted in: the coin a purchase spends, or the asset a sale sells. */
+  const spent = route ? d.side === 'BUY' ? route.quote : route.base : '', capped = (label: string) => spent ? `${t(label)} (${spent})` : t(label);
   const checkEverySelect = <select value={d.every} onChange={e => set('every', e.currentTarget.value)}>{Array.from(new Set(['5', '15', '30', '60', '240', '1440', d.every])).map(m => <option key={m} value={m}>{t('{0} minutes', m)}</option>)}</select>;
   const expression = checked?.ok ? checked.expression : null, hours = d.kind !== 'PRICE_TRIGGER' || Boolean(expression && nodesOf(expression.root).some(node => node.op === 'DURING'));
   return <form className="automation-form automation-guided" aria-label={t(editing ? 'Edit automation' : 'Create an automation')} onSubmit={event => void submit(event)}>
@@ -562,8 +566,8 @@ export function CreateForm({ editing, capabilities, owner, busy, run, initial, o
     <details className="automation-advanced"><summary>{t('Advanced settings')}</summary><div className="automation-grid">
       {d.kind !== 'DAILY_WATCH' && <>
         {!editing?.source && d.source === 'ROUTE' && field(t('Max price difference (%)'), <input inputMode="decimal" value={percent.slippageBps} onChange={e => setPercentField('slippageBps', e.currentTarget.value.trim())} required/>)}
-        {!notifyOnly && field(t('Max per execution'), <input inputMode="decimal" value={d.maxPerExecution} placeholder={d.amount} onChange={e => set('maxPerExecution', e.currentTarget.value.trim())}/>)}
-        {!notifyOnly && field(t('Max amount per period'), <span className="automation-pair"><input inputMode="decimal" aria-label={t('Max amount per period')} value={d.periodAmount} onChange={e => set('periodAmount', e.currentTarget.value.trim())}/>{periodSelect(d.periodAmountPeriod, v => set('periodAmountPeriod', v), 'Amount period')}</span>)}
+        {!notifyOnly && field(capped('Max per execution'), <input inputMode="decimal" value={d.maxPerExecution} placeholder={d.amount} onChange={e => set('maxPerExecution', e.currentTarget.value.trim())}/>)}
+        {!notifyOnly && field(capped('Max amount per period'), <span className="automation-pair"><input inputMode="decimal" aria-label={capped('Max amount per period')} value={d.periodAmount} onChange={e => set('periodAmount', e.currentTarget.value.trim())}/>{periodSelect(d.periodAmountPeriod, v => set('periodAmountPeriod', v), 'Amount period')}</span>)}
         {field(t('Max proposals per period'), <span className="automation-pair"><input inputMode="numeric" aria-label={t('Max proposals per period')} value={d.periodCount} onChange={e => set('periodCount', e.currentTarget.value.trim())}/>{periodSelect(d.periodCountPeriod, v => set('periodCountPeriod', v), 'Proposal period')}</span>)}
         {field(t('Cooldown (minutes)'), <input inputMode="numeric" value={d.cooldown} onChange={e => set('cooldown', e.currentTarget.value.trim())}/>)}
         {!notifyOnly && field(t('Max price difference limit (%)'), <input inputMode="decimal" value={percent.maxSlippage} onChange={e => setPercentField('maxSlippage', e.currentTarget.value.trim())}/>)}
@@ -585,8 +589,8 @@ export function CreateForm({ editing, capabilities, owner, busy, run, initial, o
       {/* Owner decision of 2026-12-23: figures and short labels only, and a limit nobody set is not listed. How it runs is the mode chosen above. */}
       <dl className="automation-facts">
         {d.kind !== 'DAILY_WATCH' && <>
-          {!notifyOnly && d.maxPerExecution && <div><dt>{t('Max per execution')}</dt><dd>{d.maxPerExecution}</dd></div>}
-          {!notifyOnly && d.periodAmount && <div><dt>{t('Max amount per period')}</dt><dd>{`${d.periodAmount} / ${t(d.periodAmountPeriod.toLowerCase())}`}</dd></div>}
+          {!notifyOnly && d.maxPerExecution && <div><dt>{t('Max per execution')}</dt><dd>{`${d.maxPerExecution} ${spent}`.trim()}</dd></div>}
+          {!notifyOnly && d.periodAmount && <div><dt>{t('Max amount per period')}</dt><dd>{`${`${d.periodAmount} ${spent}`.trim()} / ${t(d.periodAmountPeriod.toLowerCase())}`}</dd></div>}
           {d.periodCount && <div><dt>{t('Max proposals per period')}</dt><dd>{`${d.periodCount} / ${t(d.periodCountPeriod.toLowerCase())}`}</dd></div>}
           {Number(d.cooldown) > 0 && <div><dt>{t('Cooldown (minutes)')}</dt><dd>{d.cooldown}</dd></div>}
           {d.source === 'ROUTE' && <div><dt>{t('Max price difference')}</dt><dd>{percentLabel(d.slippageBps)}</dd></div>}
@@ -657,9 +661,9 @@ function openBot(tab: Window | null, view: LinkCodeView): boolean {
  * authorizes anything; every operation is the existing server action for this owner. `reload` starts a read after a change; `poll` (P11) joins one
  * already on its way, so a read slower than the interval is waited for, never thrown away and asked again.
  */
-function useTelegramLink({ overview, owner, run, reload, poll = reload }: { overview: OverviewView | null; owner: WorkflowOwner | null; run: Run;
-  reload?: (() => void) | undefined; poll?: (() => void) | undefined }) {
-  const { t } = useLocale();
+function useTelegramLink({ overview, owner, run, reload, poll = reload, scope }: { overview: OverviewView | null; owner: WorkflowOwner | null; run: Run;
+  reload?: (() => void) | undefined; poll?: (() => void) | undefined; /** The account the page was loaded for: with another one signed in, nothing is connected or ended. */ scope?: string | undefined }) {
+  const { t } = useLocale(), page = scope === undefined ? [] as const : [scope] as const;
   const linked = Boolean(overview?.telegram.linked || overview?.telegram.account?.linked);
   const account = accountHere(), self = useRef<object>({}), [, setDrawn] = useState(0);
   const open = openCodeOf(owner, account), code = open?.view ?? null;
@@ -712,7 +716,7 @@ function useTelegramLink({ overview, owner, run, reload, poll = reload }: { over
   // another FloFi account than the one signed in here) is reported, never presented as disconnected; the overview refreshes either way.
   const unlink = async () => {
     if (!owner) return { ok: false, code: 'WALLET_SESSION_REQUIRED' };
-    const result = await unlinkTelegram(owner);
+    const result = await unlinkTelegram(owner, ...page);
     if (result.ok && result.value.linked) return { ok: false, code: 'AUTOMATION_CHAT_LINK_HELD_ELSEWHERE' };
     return result;
   };
@@ -736,7 +740,7 @@ function useTelegramLink({ overview, owner, run, reload, poll = reload }: { over
     if (open && Date.now() - open.askedAt < REOPEN_MS) { if (!show(open.view, open.view.scope === 'ACCOUNT' ? ACCOUNT_CODE : ownerCode(owner), open.account, open.askedAt)) tab?.close(); return; }
     let opened = false;
     void run(async () => {
-      const result = await createTelegramLinkCode(owner);
+      const result = await createTelegramLinkCode(owner, ...page);
       // Signed in as someone else meanwhile: the code is not theirs, so it is neither shown nor opened.
       const signedIn = accountHere();
       if (result.ok && (account === null || signedIn === account)) {
@@ -750,7 +754,7 @@ function useTelegramLink({ overview, owner, run, reload, poll = reload }: { over
   const portfolio = consent && owner ? (busy: boolean) => <p>
     {t('The linked private Telegram chat can read balances, tokens and DeFi positions for all current and future wallets on this account until disconnected or revoked. Each transaction still needs your approval.')}
     {' '}<button type="button" className="workspace-action" disabled={busy}
-      onClick={() => void run(() => setTelegramPortfolio(owner, consent.revision, !consent.enabled))
+      onClick={() => void run(() => setTelegramPortfolio(owner, consent.revision, !consent.enabled, ...page))
         .then(done => { if (done) announceLink(self.current); })}>
       {t(consent.enabled ? 'Revoke portfolio access' : 'Allow read-only portfolio access')}
     </button>
@@ -795,9 +799,9 @@ export type AccountTelegramView = {
  * BUILD-FLOFI-PRODUCT-FIX-005 (P04): Telegram connected and disconnected directly from My account, with the same owner-verified overview read, the
  * same server actions and the same code handling as Automations (`useTelegramLink`); both read each other's changes (`LINK_CHANGED_EVENT`).
  */
-export function AccountTelegram({ owner: ownerProp, proof, restoring = false, render }: { owner?: WorkflowOwner | null | undefined; proof?: ReturnType<typeof useWalletProof> | undefined;
-  restoring?: boolean | undefined; render(view: AccountTelegramView): ReactNode }) {
-  const { t } = useLocale(), text = useAutomationText();
+export function AccountTelegram({ owner: ownerProp, proof, restoring = false, scope, grant = true, render }: { owner?: WorkflowOwner | null | undefined; proof?: ReturnType<typeof useWalletProof> | undefined;
+  restoring?: boolean | undefined; /** The account the page was loaded for, when its caller knows it. */ scope?: string | undefined; /** Offers the read-only portfolio access of the chat: given on a page, never in FloFi's chat. */ grant?: boolean | undefined; render(view: AccountTelegramView): ReactNode }) {
+  const { t, language } = useLocale(), text = useAutomationText();
   const owner = useStableOwner(ownerProp ?? null);
   const proofKey = `${proof?.proven ?? ''}|${proof?.accountKey ?? ''}`;
   const [read, setRead] = useState<{ key: string; available: boolean; overview: OverviewView | null; code: string | null } | null>(null);
@@ -851,18 +855,18 @@ export function AccountTelegram({ owner: ownerProp, proof, restoring = false, re
   }, [reload, reloadAsync]);
   const current = read?.key === key ? read : null;
   const overview = current?.overview ?? null;
-  const link = useTelegramLink({ overview, owner, run, reload, poll });
+  const link = useTelegramLink({ overview, owner, run, reload, poll, scope }), portfolio = grant ? link.portfolio : null;
   const state: AccountTelegramView['state'] = !current ? 'loading' : !current.available ? 'unavailable' : !owner ? restoring ? 'loading' : 'wallet'
     : current.code === 'WALLET_SESSION_REQUIRED' ? 'verify' : !overview ? 'loading' : !overview.telegram.available ? 'unavailable'
     : overview.telegram.linked ? 'linked' : overview.telegram.account?.linked && !overview.telegram.account.holdsWallet ? 'elsewhere' : 'unlinked';
   const failure = error ?? (state === 'loading' && current?.code && current.code !== 'WALLET_SESSION_REQUIRED' ? current.code : null);
-  const shown = link.portfolio || state === 'verify' && owner && proof || state === 'elsewhere' || state === 'unlinked' && link.tapToOpen || failure || notice;
+  const shown = portfolio || state === 'verify' && owner && proof || state === 'elsewhere' || state === 'unlinked' && link.tapToOpen || failure || notice;
   const detail = !shown ? null : <>
     {state === 'verify' && owner && proof && <WalletProof namespace={owner.namespace} proof={{ ...proof, proven: null }}/>}
     {state === 'elsewhere' && <p>{t('your FloFi account has a linked chat, but this wallet is not linked to your account, so its automations do not notify there. Link this wallet to your FloFi account to include it.')}</p>}
-    {link.portfolio?.(busy)}
+    {portfolio?.(busy)}
     {state === 'unlinked' && telegramLink(link, t)}
-    {failure && <p role="alert">{text.error(failure)}</p>}
+    {failure && <p role="alert">{failure === 'ACCOUNT_SESSION_CHANGED' ? accountProblem(failure, language === 'PT' ? 'PT' : 'EN') : text.error(failure)}</p>}
     {notice && <p role="status">{notice}</p>}
   </>;
   return <>{render({ state, busy, connect: link.connect, disconnect: link.disconnect, detail })}</>;

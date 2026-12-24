@@ -215,10 +215,10 @@ export function editCondition(input: PriceTrigger, message: string, ctx: Conditi
     : { value: falling && signedMetric(p.metric) && !set.startsWith('-') && (p.metric === 'PRICE_CHANGE' || p.metric === 'TVL_CHANGE' || p.metric.endsWith('DIFFERENCE')) ? `-${set}` : set } };
     return modifiers.filter(m => !(renewed && m.op === 'NOT')).reduceRight<DraftNode>((inner, m) => ({ ...m, node: inner }) as DraftNode, changed); }), next.every, next.zone);
 }
-/** What each "not" around a comparison is said of: the comparison itself (its id), or something that holds it. */
+/** What each "not" around a comparison, or around days and hours, is said of: that part itself (its id), or something that holds it. */
 export function deniedAt(node: DraftNode, id: string, around: readonly string[] = []): readonly string[] {
-  const { modifiers, core } = unwrap(node), last = modifiers.at(-1)?.op === 'NOT', denied = modifiers.filter(m => m.op === 'NOT').map((_, i, all) => core.op === 'IS' && last && i === all.length - 1 ? core.id : 'MORE');
-  return core.op === 'IS' ? core.id === id ? [...around, ...denied] : [] : core.op === 'AND' || core.op === 'OR' ? core.nodes.flatMap(child => deniedAt(child, id, [...around, ...denied])) : [];
+  const { modifiers, core } = unwrap(node), part = core.op === 'IS' || core.op === 'DURING', last = modifiers.at(-1)?.op === 'NOT', denied = modifiers.filter(m => m.op === 'NOT').map((_, i, all) => part && last && i === all.length - 1 ? core.id : 'MORE');
+  return core.op === 'IS' || core.op === 'DURING' ? core.id === id ? [...around, ...denied] : [] : core.op === 'AND' || core.op === 'OR' ? core.nodes.flatMap(child => deniedAt(child, id, [...around, ...denied])) : [];
 }
 /** One stored value moved by a step, exactly; null when the result is not a level (zero or less). */
 function stepped(value: string, by: string, up: boolean): string | null {

@@ -2,7 +2,7 @@
 /** BUILD-FLOFI-AI-ORCHESTRATION-001: what a chat says of an automation it proposed and the person takes back. A chat only ever sent a link, so nothing here may say that the link stopped working or that the automation was never created. */
 import { describe, expect, it } from 'vitest';
 import type { AutomationInput } from '../automations/definition';
-import { dismissedAutomations } from './automation-channel';
+import { automationMessages, dismissedAutomations } from './automation-channel';
 import { initialEditor } from './editor';
 import { proposeRules, readAutomationCall, type RuleContext } from './automation-rules';
 import { validateAutomationInput } from './copilot-automation';
@@ -26,5 +26,15 @@ describe('proposals dropped in a chat', () => {
   it('neither text says that it was not created or that the link is dead, however many there are, and the history\'s line stays short', () => {
     const many = Array.from({ length: 9 }, (_, at) => proposed(alert('PRICE', String(3_000 + at)))[0]!);
     for (const language of ['EN', 'PT'] as const) { const { text, recall } = dismissedAutomations(many, language); expect(`${text} ${recall}`).not.toMatch(/not created|no longer works|não foi criad|não funciona/i); expect(text.split('\n')).toHaveLength(11); expect(recall.length).toBeLessThan(1_250); expect(text).not.toContain('—'); }
+  });
+});
+
+describe('a cap a link cannot carry', () => {
+  const capped = (action: object, each: string, cap: string) => ({ version: 1, kind: 'SCHEDULED_DCA', name: 'x', schedule: { frequency: 'WEEKLY', weekday: 1, time: '09:00', timezone: 'UTC' }, action: { kind: 'ROUTE', asset: 'ETH', network: 'base', slippageBps: 100, ...action },
+    limits: { maxAmountPerExecution: each, maxAmountPerPeriod: { amount: cap, period: 'WEEK' }, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null }, expiresAt: null }) as unknown as AutomationInput;
+  it('is said with what it is counted in, of a sale and of a purchase', () => {
+    const text = (input: AutomationInput, language: 'EN' | 'PT') => automationMessages([{ input, notes: [] }], language)[0]!.text;
+    expect(text(capped({ side: 'SELL', amount: '0.2' }, '0.3', '1.5'), 'EN')).toContain('Set in the form: at most 0.3 ETH each time, at most 1.5 ETH a week.'); expect(text(capped({ side: 'SELL', amount: '0.2' }, '0.3', '1.5'), 'PT')).toContain('Defina no formulário: no máximo 0,3 ETH por vez, no máximo 1,5 ETH por semana.');
+    expect(text(capped({ side: 'BUY', amount: '10' }, '10', '40'), 'EN')).toContain('Set in the form: at most 40 USDC a week.');
   });
 });

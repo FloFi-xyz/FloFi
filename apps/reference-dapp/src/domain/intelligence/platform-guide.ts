@@ -46,7 +46,8 @@ type Entry = { readonly modes: readonly PlatformMode[]; readonly path: keyof typ
    * BUILD-FLOFI-AI-ORCHESTRATION-001: what the web chat does about it itself when its assistant is the agent, whose tools reach the same functions as the page
    * (`domain/account-actions.ts`, `domain/automation-rules.ts`). No other surface has them: a chat channel and MCP keep the page, and are never told otherwise.
    */
-  readonly here?: Readonly<Record<CopilotLanguage, string>> };
+  readonly here?: Readonly<Record<CopilotLanguage, string>>;
+  /** The same of the web app's chat beside the page, with the agent or without it. No other surface shows or changes a saved automation. */ readonly web?: Readonly<Record<CopilotLanguage, string>> };
 const ALL: readonly PlatformSurface[] = PLATFORM_SURFACES;
 /**
  * Words about the owner's liquidity positions, and the surfaces that cannot manage them in this build. Each starts a word ("help" is not "lp",
@@ -115,8 +116,9 @@ const GUIDE: Readonly<Record<PlatformTopic, Entry>> = {
     here: { EN: 'You can also ask here to list, save, rename or remove one, or to change its address.', PT: 'Você também pode pedir aqui para listar, salvar, renomear ou remover um, ou mudar o endereço dele.' } },
   AUTOMATIONS: { modes: ['EXPLAIN', 'NAVIGATE', 'READ', 'PREPARE_CHANGE', 'APPLY_CHANGE'], path: 'automations', requires: 'WALLET_PROOF', surfaces: ALL,
     keywords: [/(?:onde|where)\b.{0,30}?\b(?:automac|automation)/, /(?:configurac|settings?|config)\w*\s+(?:da|de|of|dessa|desta|the)\s+(?:automac|automation)/],
-    copy: { EN: { label: 'Automations', text: 'Your automations are on the Automations page: their state, next run, history and occurrences waiting for you, with Pause, Resume and Archive (delete). You can also ask here ("which automations do I have?", "pause it", "change it to Friday"); any change is prepared for you to confirm.' },
-      PT: { label: 'Automações', text: 'Suas automações ficam na página Automações: estado, próxima execução, histórico e ocorrências esperando por você, com Pausar, Retomar e Arquivar (excluir). Você também pode pedir aqui ("quais automações eu tenho?", "pausa essa", "muda para sexta"); toda mudança é preparada para você confirmar.' } },
+    copy: { EN: { label: 'Automations', text: 'Your automations are on the Automations page: their state, next run, history and occurrences waiting for you, with Pause, Resume and Archive (delete).' },
+      PT: { label: 'Automações', text: 'Suas automações ficam na página Automações: estado, próxima execução, histórico e ocorrências esperando por você, com Pausar, Retomar e Arquivar (excluir).' } },
+    web: { EN: 'You can also ask here ("which automations do I have?", "pause it", "change it to Friday"); any change is prepared for you to confirm.', PT: 'Você também pode pedir aqui ("quais automações eu tenho?", "pausa essa", "muda para sexta"); toda mudança é preparada para você confirmar.' },
     here: { EN: 'You can also ask here for a new one, or for what is waiting for you.', PT: 'Você também pode pedir aqui uma nova, ou o que está esperando por você.' } },
   AUTHORIZATIONS: { modes: ['EXPLAIN', 'NAVIGATE', 'APPLY_CHANGE'], path: 'credentials', requires: 'OWNER_SIGNATURE', surfaces: ALL,
     keywords: [/(?:revog|revok|cancel|remov|tirar)\w*\s+(?:a\s+|uma\s+|an?\s+|o\s+|my\s+|minha\s+)?(?:autoriza|authoriz|permiss|permission|approval|aprova|delega|delegation|allowance)/, /(?:autorizac|authoriz|delegac|delegat)\w*\s+(?:ativas|active|existentes|existing)/],
@@ -179,7 +181,7 @@ export function platformAnswer(topic: PlatformTopic, language: CopilotLanguage, 
   const link = entry.path && entry.modes.includes('NAVIGATE') ? { path: PLATFORM_PATHS[entry.path], label: copy.label } : null;
   // A surface never applies a change: on chat channels and MCP, APPLY_CHANGE is only ever a link to the owner's own screen.
   const modes = surface === 'WEB' ? entry.modes : entry.modes.filter(mode => mode !== 'APPLY_CHANGE' && mode !== 'PREPARE_CHANGE');
-  return { topic, text: chat && surface === 'WEB' && entry.here ? `${copy.text} ${entry.here[language]}` : copy.text, link, modes, requires: entry.requires };
+  return { topic, text: surface === 'WEB' ? [copy.text, entry.web?.[language], chat && entry.here?.[language]].filter(Boolean).join(' ') : copy.text, link, modes, requires: entry.requires };
 }
 /** The guide's public projection (MCP discovery): every topic with its modes, requirement, page and label. No user data. */
 export const platformGuide = (language: CopilotLanguage, surface: PlatformSurface = 'MCP') =>

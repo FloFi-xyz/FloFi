@@ -98,12 +98,12 @@ export async function prepareWatchProposal(owner: WorkflowOwner, occurrenceId: s
     slippageBps: request.slippageBps, ...request.wallet ? { wallet: request.wallet } : {}, ...request.quote ? { quote: request.quote } : {},
     ...request.recipient ? { recipient: request.recipient } : {} }], owner);
 }
-export async function createTelegramLinkCode(owner: WorkflowOwner): Promise<Result<LinkCodeView>> {
-  return automationOperation('telegramLinkCode', [], owner);
+export async function createTelegramLinkCode(owner: WorkflowOwner, scope?: string): Promise<Result<LinkCodeView>> {
+  return forPageAccount(scope, () => automationOperation<LinkCodeView>('telegramLinkCode', [], owner));
 }
-export async function setTelegramPortfolio(owner: WorkflowOwner, revision: string, enabled: boolean): Promise<Result<{ readonly enabled: boolean }>> {
-  return automationOperation('telegramPortfolio', [revision, enabled], owner);
+export async function setTelegramPortfolio(owner: WorkflowOwner, revision: string, enabled: boolean, scope?: string): Promise<Result<{ readonly enabled: boolean }>> {
+  return forPageAccount(scope, () => automationOperation<{ readonly enabled: boolean }>('telegramPortfolio', [revision, enabled], owner));
 }
-export async function unlinkTelegram(owner: WorkflowOwner): Promise<Result<{ readonly unlinked: boolean; readonly linked: boolean }>> {
-  return automationOperation('telegramUnlink', [], owner);
+export async function unlinkTelegram(owner: WorkflowOwner, scope?: string): Promise<Result<{ readonly unlinked: boolean; readonly linked: boolean }>> {
+  return forPageAccount(scope, () => automationOperation<{ readonly unlinked: boolean; readonly linked: boolean }>('telegramUnlink', [], owner));
 }

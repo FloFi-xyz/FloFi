@@ -8,10 +8,10 @@ import type { CopilotAccount } from '../state/copilot-account';
 import type { AccountOutcome } from '../state/copilot-account-actions';
 import { deferred, HookHarness } from '../test-utils/hook-harness';
 
-const f = vi.hoisted(() => ({ language: 'EN', runs: vi.fn(), section: vi.fn(), telegram: {} as Record<string, unknown> }));
+const f = vi.hoisted(() => ({ language: 'EN', runs: vi.fn(), section: vi.fn(), telegram: {} as Record<string, unknown>, given: {} as Record<string, unknown> }));
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks, useId: () => 'card' }));
 vi.mock('../i18n/locale', () => ({ useLocale: () => ({ language: f.language, t: (value: string, ...args: unknown[]) => value.replace(/\{(\d+)\}/g, (_, index) => String(args[Number(index)])) }) }));
-vi.mock('../app/dashboard-reads', () => ({ dashboardSnapshot: f.runs })); vi.mock('../appv2/account-dialog', () => ({ openAccount: f.section })); vi.mock('./automations-workspace', () => ({ AccountTelegram: ({ render }: { render: (view: unknown) => ReactNode }) => render(f.telegram) }));
+vi.mock('../app/dashboard-reads', () => ({ dashboardSnapshot: f.runs })); vi.mock('../appv2/account-dialog', () => ({ openAccount: f.section })); vi.mock('./automations-workspace', () => ({ AccountTelegram: ({ render, ...given }: { render: (view: unknown) => ReactNode }) => { f.given = given; return render(f.telegram); } }));
 const { AccountCards } = await import('./copilot-account-card');
 
 type Element = ReactElement<Record<string, unknown> & { children?: ReactNode }>;
@@ -22,7 +22,7 @@ const at = '2026-12-01T12:00:00.000Z', EVM = '0x52908400098527886e0f7030069857d2
 const person = (id: string, label: string, address: string, status: SavedRecipientView['status'] = 'EXTERNAL'): SavedRecipientView => ({ id: `rcp_${id.repeat(26)}`, label, address, ecosystem: address === SOL ? 'SOLANA' : 'EVM', createdAt: at, updatedAt: at, status });
 const wallet = (key: string, over: Partial<OwnWallet> = {}): OwnWallet => ({ key, ecosystem: 'EVM', address: EVM, label: key, provider: 'MetaMask', connected: true, shown: false, accountId: null, managed: false, savedId: null, ...over });
 let host: HookHarness, records: readonly AccountCardRecord[], said: unknown[], chosen: [AccountAsk, string][], press: ReturnType<typeof vi.fn<CopilotAccount['press']>>, read: ReturnType<typeof vi.fn>, navigate: ReturnType<typeof vi.fn>, view: CopilotAccount['view'];
-const show = () => host.render(() => drawn(<AccountCards records={records} account={{ press, read, navigate, view, answer: vi.fn() } as unknown as CopilotAccount} disabled={false} onChoose={(ask, id) => chosen.push([ask, id])}
+const show = () => host.render(() => drawn(<AccountCards records={records} account={{ press, read, navigate, view, answer: vi.fn() } as unknown as CopilotAccount} scope="page" disabled={false} onChoose={(ask, id) => chosen.push([ask, id])}
   onChange={(id, card, outcome) => { records = records.flatMap(record => record.proposalId !== id ? [record] : card ? [{ ...record, card }] : []); if (outcome) said.push(outcome); }}/>));
 const button = (label: string) => all(show()).find(node => node.type === 'button' && text(node).trim() === label)!, click = async (label: string) => { (button(label).props.onClick as () => unknown)(); for (let i = 0; i < 8; i++) await Promise.resolve(); };
 const put = (card: AccountCard) => { records = [{ proposalId: 'b'.repeat(26), key: 'k', card }]; }, done = (over: Partial<AccountOutcome> = {}): AccountOutcome => ({ status: 'DONE', text: 'Done.', recall: 'Flofi did it.', card: null, ...over });
@@ -66,6 +66,13 @@ describe('a list', () => {
     expect(all(show()).filter(node => node.type === 'li').map(node => text(node).trim().split(/\s+/).slice(0, 2).join(' '))).toEqual(['1 Bob', '2 Caio']); put({ kind: 'LIST', area: 'RECIPIENTS', only: [`rcp_${'c'.repeat(26)}`] }); expect(text(show()).trim()).toMatch(/^Bob/);
     put({ kind: 'LIST', area: 'RECIPIENTS', only: ['gone'] }); expect(all(show()).filter(node => node.type === 'li')).toHaveLength(0);
   });
+  it('with nothing to draw says so: that it could not be read, or that there is nothing; while it is read it says neither', () => {
+    const contacts = (status: string, recipients: readonly SavedRecipientView[] = []) => { view = { ...view, recipients: { status, recipients, code: null } as never }; put({ kind: 'LIST', area: 'RECIPIENTS' }); return [text(show()).trim(), all(show()).some(node => node.props.role === 'alert')]; };
+    expect(contacts('ERROR')).toEqual(['This could not be read now.', true]); expect(contacts('SIGNED_OUT')).toEqual(['This could not be read now.', true]); expect(contacts('READY')).toEqual(['Nothing here yet.', false]); expect(contacts('LOADING')).toEqual(['', false]); expect(contacts('IDLE')).toEqual(['', false]);
+    contacts('READY', [person('b', 'Ana', EVM)]); put({ kind: 'LIST', area: 'RECIPIENTS', only: ['gone'] }); expect(text(show())).toContain('Nothing here yet.');
+    const plans = (more: object) => { view = { ...view, plans: { owner, items: null, loading: false, error: null, ...more } as never }; put({ kind: 'LIST', area: 'PLANS' }); return text(show()).trim(); };
+    expect(plans({ error: 'WORKFLOWS_UNAVAILABLE' })).toBe('This could not be read now.'); expect(plans({ loading: true })).toBe(''); expect(plans({ items: [] })).toBe('Nothing here yet.'); f.language = 'PT'; expect(plans({ error: 'X' })).toBe('Isso não pôde ser lido agora.');
+  });
   it('of wallets says which is in use, and offers the others; of plans, opens one that is saved', async () => {
     put({ kind: 'LIST', area: 'WALLETS' }); expect(text(show())).toContain('In use'); await click('Use'); expect(chosen).toEqual([[{ area: 'WALLETS', op: 'SELECT' }, 'Phantom']]);
     chosen = []; put({ kind: 'LIST', area: 'PLANS' }); expect(all(show()).filter(node => node.type === 'li')).toHaveLength(1); await click('Open'); expect(chosen).toEqual([[{ area: 'PLANS', op: 'OPEN' }, 'w1']]);
@@ -87,6 +94,7 @@ describe('a choice, Telegram and a page', () => {
     f.telegram = { ...f.telegram, state: 'linked' }; expect(button('Disconnect Telegram').props['data-variant']).toBe('destructive'); await click('Disconnect Telegram'); expect(disconnect).toHaveBeenCalledOnce();
     f.telegram = { ...f.telegram, state: 'loading' }; expect(all(show()).filter(node => node.type === 'button')).toHaveLength(0); f.telegram = { ...f.telegram, state: 'unavailable' }; expect(text(show())).toContain('Not available here yet.');
   });
+  it('is Telegram\'s for the account of the page, without the grant of the portfolio, which is given on a page', () => { f.telegram = { state: 'linked', busy: false, connect: vi.fn(), disconnect: vi.fn(), detail: null }; put({ kind: 'TELEGRAM', op: 'STATUS' }); show(); expect(f.given).toMatchObject({ scope: 'page', grant: false }); });
   it('is taken once, however fast it is pressed, and can be taken again when the chat is free', () => {
     const ask: AccountAsk = { area: 'PLANS', op: 'DUPLICATE' }; put({ kind: 'PICK', ask, items: [{ id: 'w1', label: 'DCA', detail: '' }, { id: 'w2', label: 'Rent', detail: '' }] }); const [first, second] = all(show()).filter(node => node.type === 'button').map(node => node.props.onClick as () => void);
     first!(); first!(); second!(); expect(chosen).toEqual([[ask, 'w1']]);

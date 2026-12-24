@@ -24,8 +24,9 @@ vi.mock('../state/build009-wallet-store', () => ({ useBuild009Wallet: () => f.wa
 vi.mock('../state/capability-store', () => ({ useWorkflowCapability: () => ({ environment: 'TEST', result: { executionSupported: false, executionReady: false, evidenceCeiling: null, blockers: [] } }) }));
 vi.mock('../state/product-bootstrap', () => ({ useProductBootstrap: () => ({ copilotMode: f.mode }) }));
 vi.mock('../state/copilot-catalogs', () => ({ ensureCopilotCatalogs: async () => undefined }));
-vi.mock('../state/saved-recipients-store', () => ({ loadSavedRecipients: async () => undefined, saveRecipientReference: async () => ({ ok: false, code: 'RECIPIENTS_UNAVAILABLE' }),
-  savedRecipientsSnapshot: () => ({ recipients: [], status: 'READY' }), useSavedRecipients: () => undefined }));
+// The list says for which account it was read, as the store's does.
+vi.mock('../state/saved-recipients-store', () => { let scope: string | undefined; return { loadSavedRecipients: async (given: { scope?: string }) => { scope = given.scope; }, saveRecipientReference: async () => ({ ok: false, code: 'RECIPIENTS_UNAVAILABLE' }),
+  savedRecipientsSnapshot: () => ({ recipients: [], status: 'READY', scope }), useSavedRecipients: () => undefined }; });
 vi.mock('../state/jupiter-store', () => ({ useJupiter: () => ({ session: f.solana ? { chain: 'solana:mainnet', account: { address: f.solana } } : null, restoring: f.solanaRestoring, record: null, run: null, retired: false }) }));
 vi.mock('../state/solana-liquidity-store', () => ({ useSolanaLiquidity: () => ({ owner: null, record: null, run: null, retired: false }) }));
 vi.mock('../state/solana-composition-store', () => ({ useSolanaComposition: () => ({ record: null }) }));

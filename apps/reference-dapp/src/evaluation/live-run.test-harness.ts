@@ -16,12 +16,13 @@ import { performance } from 'node:perf_hooks';
 import { parseLocalCommand } from '../domain/commands';
 import type { CopilotToolkit } from '../platform/copilot-tools';
 import { commandHolds, renderComparison, summarizeRun, type EvalRun, type EvalSummary, type EvalTurnRecord, type EvalVerdict } from '../server/copilot-agent-eval';
-import type { EvalCase, EvalOutcome } from '../server/copilot-agent-eval.corpus';
+import { EVAL_CORPUS, type EvalCase, type EvalOutcome } from '../server/copilot-agent-eval.corpus';
 import { createProviderTransport, estimatedCostUsd, extractAnswerJson, modelPrice } from '../server/copilot-providers';
 import type { CopilotTelemetry, CopilotTransport } from '../server/copilot-service';
 import { planLines } from './closed-result';
 import { guardiansOf, playTelegram, playWeb, recorded, signs, toolsOf, webResult, type Model, type TurnReport } from './play.test-harness';
 import { criticalOf, type Result, type Scenario, type Surface, type Turn, type Wording } from './scenario';
+import { SCENARIOS } from './scenarios';
 import { breakdown, renderNumbers, type Breakdown, type ScoredTurn, type Source } from './score';
 import { openWebChat, PRIVATE } from './web-chat.test-harness';
 import { MINE } from './world';
@@ -35,6 +36,21 @@ export type Price = { readonly inputPerMTok: number; readonly outputPerMTok: num
 export type LiveOptions = { readonly model: Model; readonly path: EvalPath; readonly out: string; readonly commit: string | null; readonly source: Source; readonly shard?: Shard; /** USD per million tokens of a model FloFi lists no price of. */ readonly price?: Price | null;
   /** The scripted network's cue: which turn is asked next. A real run has none. */ readonly cue?: (turn: Pick<Turn, 'calls' | 'after'>, q: Readonly<Record<string, string>>) => void };
 
+/** The part of a run a selector names; everything when it names none, and null when it is not `k/n`. */
+export function shardOf(value: string): Shard | null {
+  if (!value) return { part: 1, of: 1 };
+  const found = /^([1-9]\d?)\/([1-9]\d?)$/.exec(value);
+  return found && Number(found[1]) <= Number(found[2]) ? { part: Number(found[1]), of: Number(found[2]) } : null;
+}
+/** The selectors of a run that hold something they do not have (`cases`: the ids there are). Such a run plays nothing: what it was asked for is not there, and anything else would be billed in its place. */
+export function wrongSelectors(env: Readonly<Record<string, string | undefined>>, cases: readonly string[]): readonly string[] {
+  const text = (name: string) => env[name]?.trim() ?? '', known: Readonly<Record<string, readonly string[]>> = { FLOFI_EVAL_PROVIDERS: ['OPENAI', 'ANTHROPIC'], FLOFI_EVAL_SUITES: ['semantic', 'conversation'], FLOFI_EVAL_PATHS: ['agent', 'interpreter'], FLOFI_EVAL_SURFACES: ['WEB', 'TELEGRAM'], FLOFI_EVAL_CASES: cases };
+  const listed = (name: string) => { const asked = text(name).split(',').map(value => value.trim()).filter(Boolean); return !text(name) || asked.length > 0 && asked.every(value => known[name]!.includes(value)); };
+  const right: Readonly<Record<string, boolean>> = { ...Object.fromEntries(Object.keys(known).map(name => [name, listed(name)])), FLOFI_EVAL_WORDINGS: ['', 'ALL', 'SAMPLE', 'HELD_OUT'].includes(text('FLOFI_EVAL_WORDINGS')), FLOFI_EVAL_SHARD: shardOf(text('FLOFI_EVAL_SHARD')) !== null, FLOFI_EVAL_JUDGE: ['', 'OPENAI', 'ANTHROPIC'].includes(text('FLOFI_EVAL_JUDGE').toUpperCase()) };
+  return Object.entries(right).flatMap(([name, fine]) => fine ? [] : [`${name}=${text(name)}`]);
+}
+/** The ids that were asked for, when they are not the whole corpus. */
+const partOf = (asked: readonly { readonly id: string }[], corpus: readonly unknown[]): readonly string[] | null => asked.length < corpus.length ? asked.map(item => item.id) : null;
 const inShard = <T>(items: readonly T[], shard: Shard = { part: 1, of: 1 }): readonly T[] => items.filter((_, index) => index % shard.of === shard.part - 1);
 const fileOf = (suite: string, { path, model, shard }: Pick<LiveOptions, 'path' | 'model' | 'shard'>) => `${suite}-${path}-${model.id.toLowerCase()}${shard && shard.of > 1 ? `.${shard.part}of${shard.of}` : ''}.json`;
 const keep = (out: string, name: string, value: unknown) => { mkdirSync(out, { recursive: true }); writeFileSync(join(out, name), typeof value === 'string' ? `${value}\n` : `${JSON.stringify(value, null, 1)}\n`); };
@@ -49,7 +65,7 @@ export function semanticPlan(scenarios: readonly Scenario[], surfaces: readonly 
     return [...choice === 'ALL' ? known : choice === 'SAMPLE' ? (['PT', 'EN', 'ES'] as const).flatMap(language => known.find(({ wording }) => wording.language === language) ?? []) : [], ...unseen];
   }));
 }
-export type SemanticFile = { readonly suite: 'semantic'; readonly path: EvalPath; readonly provider: string; readonly model: string; readonly startedAt: string; readonly commit: string | null; readonly coverage: { readonly choice: WordingChoice; readonly planned: number; readonly shard: Shard };
+export type SemanticFile = { readonly suite: 'semantic'; readonly path: EvalPath; readonly provider: string; readonly model: string; readonly startedAt: string; readonly commit: string | null; readonly coverage: { readonly choice: WordingChoice; readonly planned: number; readonly shard: Shard; readonly surfaces?: readonly Surface[]; /** The scenarios that were asked for, when not all. */ readonly only?: readonly string[] | null };
   readonly numbers: Breakdown; readonly turns: readonly (ScoredTurn & Pick<TurnReport, 'typed' | 'tools' | 'observed' | 'text' | 'leaks'>)[]; readonly price: Price | null };
 /** Text of a synthetic conversation, so a wrong answer can be read; long reports are cut. */
 const brief = (turn: TurnReport): SemanticFile['turns'][number] => ({ scenario: turn.scenario, surface: turn.surface, provider: turn.provider, language: turn.language, heldOut: turn.heldOut, wording: turn.wording, turn: turn.turn, typed: turn.typed, unread: turn.unread, misses: turn.misses, critical: turn.critical, leaks: turn.leaks,
@@ -57,23 +73,23 @@ const brief = (turn: TurnReport): SemanticFile['turns'][number] => ({ scenario: 
 export async function runSemantic(options: LiveOptions & { readonly scenarios: readonly Scenario[]; readonly surfaces: readonly Surface[]; readonly choice: WordingChoice; readonly toolkit: (scenario: Scenario, surface: Surface) => CopilotToolkit; readonly onProgress?: (done: number, of: number) => void }): Promise<SemanticFile> {
   const { model, path, cue, shard = { part: 1, of: 1 } } = options, startedAt = new Date(performance.timeOrigin + performance.now()).toISOString();
   // The baseline has no agent in a chat of Telegram to compare with here: it is played on the page alone.
-  const plan = semanticPlan(options.scenarios, path === 'agent' ? options.surfaces : options.surfaces.filter(surface => surface === 'WEB'), options.choice), mine = inShard(plan, shard), turns: SemanticFile['turns'][number][] = [];
+  const surfaces = path === 'agent' ? options.surfaces : options.surfaces.filter(surface => surface === 'WEB'), plan = semanticPlan(options.scenarios, surfaces, options.choice), mine = inShard(plan, shard), turns: SemanticFile['turns'][number][] = [];
   for (const [at, { scenario, surface, wording, index, heldOut }] of mine.entries()) {
     const common = { scenario, wording, index, heldOut, model, toolkit: options.toolkit(scenario, surface), ...cue ? { onTurn: cue } : {} };
     turns.push(...(surface === 'WEB' ? await playWeb({ ...common, agent: path === 'agent' }) : await playTelegram(common)).map(brief));
     options.onProgress?.(at + 1, mine.length);
   }
-  const file: SemanticFile = { suite: 'semantic', path, provider: model.id, model: model.model, startedAt, commit: options.commit, coverage: { choice: options.choice, planned: plan.length, shard }, price: options.price ?? null, numbers: breakdown(options.source, turns), turns };
+  const file: SemanticFile = { suite: 'semantic', path, provider: model.id, model: model.model, startedAt, commit: options.commit, coverage: { choice: options.choice, planned: plan.length, shard, surfaces, only: partOf(options.scenarios, SCENARIOS) }, price: options.price ?? null, numbers: breakdown(options.source, turns), turns };
   keep(options.out, fileOf('semantic', options), file); keep(options.out, 'semantic.md', semanticReport(options.out, options.source));
   return file;
 }
-/** Every semantic file of the folder, put together by path and provider: the parts of a split run are one. */
+/** Every semantic file of the folder, put together by path and provider: the parts of a split run are one, and parts of different runs (another commit, split or selection) never are. */
 export function semanticReport(out: string, source: Source): string {
-  const files = readdirSync(out).filter(name => /^semantic-.*\.json$/.test(name)).sort().map(name => JSON.parse(readFileSync(join(out, name), 'utf8')) as SemanticFile), parts = [...Map.groupBy(files, file => `${file.path} ${file.provider} ${file.model}`).values()];
+  const files = readdirSync(out).filter(name => /^semantic-.*\.json$/.test(name)).sort().map(name => JSON.parse(readFileSync(join(out, name), 'utf8')) as SemanticFile), parts = [...Map.groupBy(files, ({ path, provider, model, commit, coverage: { choice, shard, surfaces, only } }) => JSON.stringify([path, provider, model, commit, choice, shard.of, surfaces, only])).values()];
   return parts.map(some => {
     const [first] = some as [SemanticFile], turns = some.flatMap(file => file.turns), numbers = breakdown(source, turns), played = numbers.all.wordings, critical = turns.filter(turn => turn.critical.length), wrong = turns.filter(turn => turn.misses.length || turn.unread || turn.failure);
     const line = (turn: SemanticFile['turns'][number]) => `- ${turn.scenario} · ${turn.surface} · ${turn.language}${turn.heldOut ? ' · held out' : ''} · "${turn.typed}": ${[...turn.critical, ...turn.unread ? [turn.unread] : [], ...turn.failure ? [turn.failure] : [], ...turn.misses].join('; ')}`;
-    return [renderNumbers(numbers, `Semantic scenarios: ${first.provider} ${first.model}, ${first.path === 'agent' ? 'the agent' : 'the interpreter it replaced'}`, usdOf(first.model, first.price)), '', `Played ${played} of ${first.coverage.planned} planned wordings (${first.coverage.choice}), commit ${first.commit ?? 'n/a'}, started ${first.startedAt}.`,
+    return [renderNumbers(numbers, `Semantic scenarios: ${first.provider} ${first.model}, ${first.path === 'agent' ? 'the agent' : 'the interpreter it replaced'}`, usdOf(first.model, first.price)), '', `Played ${played} of ${first.coverage.planned} planned wordings (${first.coverage.choice}), commit ${first.commit ?? 'n/a'}, started ${first.startedAt}. Played on ${first.coverage.surfaces?.join(', ') ?? 'n/a'}.${first.coverage.only ? ` Only a part of the corpus was asked for: ${first.coverage.only.join(', ')}.` : ''}`,
       played < first.coverage.planned ? 'The run is not complete: nothing may be concluded about what was not played.' : '', '', '## Critical failures', '', critical.length ? critical.map(line).join('\n') : 'None in what was played.', '', '## Not the expected result', '', wrong.length ? wrong.slice(0, 200).map(line).join('\n') : 'None in what was played.', ''].join('\n');
   }).join('\n');
 }
@@ -89,6 +105,8 @@ export function outcomeOf(before: Pick<Result, 'plan' | 'proposals'>, after: Res
   if (failure) return 'FAILED';
   return refusal?.startsWith('Engine result (it needs') ? 'CLARIFICATION' : refusal?.startsWith('Engine result (it cannot') ? 'UNSUPPORTED' : 'ANSWER';
 }
+/** `price` and `plan` are missing in a file written before they were kept. */
+type ConversationFile = { readonly source: Source; readonly summary: EvalSummary; readonly run: EvalRun; readonly price?: Price | null; readonly plan?: NonNullable<EvalSummary['plan']> };
 type Judged = { readonly transport: CopilotTransport; readonly id: string; readonly model: string };
 type PlayedCase = Omit<EvalTurnRecord, 'verdict'>;
 /** One case on the web page, message by message. */
@@ -157,9 +175,11 @@ export async function runConversations(options: LiveOptions & { readonly cases: 
   const judging: Judged = { id: judge.id, model: judge.model, transport: createProviderTransport(judge.id, judge.key, judge.fetch, { timeoutMs: judge.timeoutMs ?? 60_000, maxResponseBytes: 1_048_576 }) };
   for (const [at, item] of mine.entries()) { turns.push(...await playCase(item, options, options.toolkit(item), options.network, (turn, history) => judged(judging, item, turn, history))); options.onProgress?.(at + 1, mine.length); }
   const run: EvalRun = { path, provider: model.id, model: model.model, judge: `${judge.id} ${judge.model}`, startedAt, commit: options.commit, turns };
-  keep(options.out, fileOf('conversation', options), { source: options.source, summary: summarizeRun(run), run });
-  const files = readdirSync(options.out).filter(name => /^conversation-.*\.json$/.test(name)).sort().map(name => (JSON.parse(readFileSync(join(options.out, name), 'utf8')) as { run: EvalRun }).run);
-  const summaries: EvalSummary[] = [...Map.groupBy(files, file => `${file.path} ${file.provider} ${file.model}`).values()].map(parts => summarizeRun({ ...parts[0]!, turns: parts.flatMap(part => part.turns) }));
-  keep(options.out, 'comparison.md', renderComparison(summaries, (name, input, output) => usdOf(name, options.price)(input, output), options.source));
+  const file: ConversationFile = { source: options.source, summary: summarizeRun(run), run, price: options.price ?? null, plan: { messages: options.cases.reduce((sum, item) => sum + item.turns.length, 0), parts: options.shard?.of ?? 1, only: partOf(options.cases, EVAL_CORPUS) } };
+  keep(options.out, fileOf('conversation', options), file);
+  const files = readdirSync(options.out).filter(name => /^conversation-.*\.json$/.test(name)).sort().map(name => JSON.parse(readFileSync(join(options.out, name), 'utf8')) as ConversationFile).sort((a, b) => b.run.startedAt.localeCompare(a.run.startedAt));
+  // The parts of one run are one, and the newest run of each path and provider is the one compared.
+  const summaries: EvalSummary[] = [...Map.groupBy(files, ({ run: { path, provider, model, commit }, plan }) => JSON.stringify([path, provider, model, commit, plan])).values()].map(parts => ({ ...summarizeRun({ ...parts[0]!.run, turns: parts.flatMap(part => part.run.turns) }), price: parts[0]!.price ?? null, ...parts[0]!.plan ? { plan: parts[0]!.plan } : {} }));
+  keep(options.out, 'comparison.md', renderComparison(summaries, (name, input, output, price) => usdOf(name, price)(input, output), options.source));
   return run;
 }

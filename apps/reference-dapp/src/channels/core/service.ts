@@ -222,7 +222,8 @@ export function createChannelService(ctx: ChannelContext) {
     // Each provider's service processes only its own conversations.
     if ((await store.conversation(conversationId))?.channel !== adapter.channel) return { processed: 0 };
     const token = leaseToken(), from = ctx.now(), until = Math.min(ctx.until ?? Infinity, from.getTime() + LEASE_SECONDS * 1_000 - LEASE_MARGIN_MS), left = () => until - ctx.now().getTime();
-    if (left() < TURN_MS.start) return { processed: 0, waiting: true };
+    const waits = () => log.info('channel.drain.waits', { channel: adapter.channel, conversation: conversationId, code: 'CHANNEL_TIME_SPENT' });
+    if (left() < TURN_MS.start) { waits(); return { processed: 0, waiting: true }; }
     if (!await store.acquire(conversationId, token, from, LEASE_SECONDS)) return { processed: 0 };
     let processed = 0;
     try {
@@ -231,7 +232,7 @@ export function createChannelService(ctx: ChannelContext) {
         if (left() < TURN_MS.start) {
           if (await store.release(conversationId, token, ctx.now())) break;
           await store.abandon(conversationId, token);
-          log.info('channel.drain.waits', { channel: adapter.channel, conversation: conversationId, code: 'CHANNEL_TIME_SPENT' });
+          waits();
           return { processed, waiting: true };
         }
         const event = await store.nextEvent(conversationId, token, ctx.now());
@@ -303,7 +304,7 @@ export function createChannelService(ctx: ChannelContext) {
     const interpret: TurnInterpreter | null = ctx.interpreter && core.copilot ? async (request, hints) => {
       if (!await modelAllowed(conversationId, now)) return { ok: false, code: 'COPILOT_BUSY' };
       const glossary = session ? ctx.learning!.glossary(session, request.messages, hints?.aliases ?? [], hints?.adapted ?? []) : null;
-      const result = await ctx.interpreter!(request, glossary?.glossary ? { glossary: glossary.glossary } : undefined);
+      const result = await ctx.interpreter!(request, { conversationId, ...glossary?.glossary ? { glossary: glossary.glossary } : {} });
       if (session && glossary) await ctx.learning!.record([{ kind: 'INTERPRETED', outcome: result.ok ? 'OK' : result.code, language: result.ok ? languageOf(result.intent) : null,
         privateEntries: glossary.privateEntries, globalEntries: glossary.globalEntries, knowledgeVersion: session.learning.globalVersion }], session.subjectId);
       return result;
@@ -319,7 +320,7 @@ export function createChannelService(ctx: ChannelContext) {
       let result: Awaited<ReturnType<typeof converse>>;
       // try/finally (review): a converse that throws before returning its promise still stops the signal.
       try {
-        result = await converse(request, { ...glossary?.glossary ? { glossary: glossary.glossary } : {}, allow: () => modelAllowed(conversationId, now),
+        result = await converse(request, { conversationId, ...glossary?.glossary ? { glossary: glossary.glossary } : {}, allow: () => modelAllowed(conversationId, now),
           ...hints?.deadlineMs !== undefined ? { deadlineMs: hints.deadlineMs } : {}, ...hints?.language ? { language: hints.language } : {} });
       } finally { stopWorking(); }
       const intent = result.ok ? result.intent : null;
@@ -398,7 +399,7 @@ export function createChannelService(ctx: ChannelContext) {
       case 'CANCEL': {
         // An applied request is in the owner's signing flow: never told "cancelled" (the conversation still starts over).
         const ended = await endChannelApproval(ctx.platform, conversationId, prior.approvalId, now);
-        await commit(decision.outcome, [...decision.replies, text(inSigningFlow(ended) ? lm.cancelApplied : prior.pending ? lm.cancelled : lm.noPending)], state);
+        await commit(decision.outcome, [...decision.replies, text(inSigningFlow(ended) ? lm.cancelApplied : prior.pending || agentic && prior.steps?.length ? lm.cancelled : lm.noPending)], state);
         return { address: null, language: state.language };
       }
       // BUILD-FLOFI-AI-ORCHESTRATION-001: a button under an older approval. If it was still open it is withdrawn, as a newer one always does; if it is being signed, only its owner stops it, and is told where. The proposal of

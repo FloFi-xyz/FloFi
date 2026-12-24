@@ -258,6 +258,10 @@ describe('the address of a saved name', () => {
     // The old one went and only its answer was lost: the new one stays and takes the name.
     actions.remove.mockImplementationOnce(async (id: string) => { held = held.filter(item => item.id !== id); throw Error('network'); }); expect(await change()).toMatchObject({ ok: true }); expect(held).toEqual([{ ...fresh, label: 'Maria' }]);
   });
+  it('renamed after the change was shown keeps the name it has now, also when somebody else took the one before', async () => {
+    held = [{ ...maria, label: 'Mãe' }]; expect(await change()).toMatchObject({ ok: true, value: { label: 'Mãe', address: next } }); expect(held).toEqual([{ ...fresh, label: 'Mãe' }]);
+    const taken = view('t', 'Maria', '0x' + '7'.repeat(40), 'EVM'); held = [{ ...maria, label: 'Mãe' }, taken]; expect(await change()).toMatchObject({ ok: true, value: { label: 'Mãe' } }); expect(held.map(item => item.label).sort()).toEqual(['Maria', 'Mãe']);
+  });
   it('whose name could not be given back is finished by asking again', async () => {
     actions.rename.mockResolvedValueOnce({ ok: false, code: 'RECIPIENTS_REQUEST_FAILED' }); expect(await change()).toEqual({ ok: false, code: 'RECIPIENTS_REQUEST_FAILED', existing: fresh }); expect(held).toEqual([fresh]); expect(await change()).toMatchObject({ ok: true }); expect(held).toEqual([{ ...fresh, label: 'Maria' }]);
   });

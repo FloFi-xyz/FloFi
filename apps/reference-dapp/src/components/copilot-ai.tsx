@@ -34,7 +34,7 @@ import { askedBeside, answerAgentAsk, automationReplaced, DRAFT_DISMISSED, asked
   type NamedContact, type PendingTurn, type PortfolioReadResult, type TurnStart, type AgentTurnResult, type CopilotConversation, type CopilotEnvironment, type CopilotReply, type CopilotResultV2, type CopilotVerified, type ReplyLearning } from '../domain/copilot-conversation';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult, type NotRunKind, type SurfaceAsk } from '../domain/copilot-agent';
 import type { AccountAskContext } from '../state/copilot-account';
-import { afterCorrection, needsDone, opensPlan, redirects, STARTS_ONE, stepKey, turnParts, type TurnPart } from '../domain/agent-turn-order';
+import { afterCorrection, needsDone, opensPlan, places, redirects, STARTS_ONE, stepKey, turnParts, type TurnPart } from '../domain/agent-turn-order';
 import { callNetworks, same as sameRule } from '../domain/automation-rules';
 import type { AutomationInput } from '../automations/definition';
 import { copilotCopy } from '../domain/copilot-messages';
@@ -167,6 +167,9 @@ const UNREAD_RECALL = 'Flofi could not read what it needed for that, and said so
 const CONTACTS_AGAIN_MS = 2_500, CONTACTS_FIRST_MS = 6_000;
 /** Whether the page knows who the contacts of `scope` are: a list, even one read a while ago, or the answer that there is none. A session that ended says nothing of the account the page was loaded for. */
 const contactsKnown = ({ status, recipients, none }: SavedRecipientsState, scope: string | null): boolean => status === 'READY' || status === 'UNAVAILABLE' || status === 'SIGNED_OUT' && !scope || recipients.length > 0 || none === true;
+/** The list as the page of `scope` may use it: one read for another account, or without saying for which, is nobody's here ("Ana" is not theirs), as one that was never read. */
+const contactsOf = (scope: string | null, list = savedRecipientsSnapshot()): SavedRecipientsState => !scope || list.scope === scope || list.status !== 'READY' && !list.recipients.length && !list.none ? list
+  : { status: list.status === 'READY' ? 'IDLE' : list.status, recipients: [], code: list.code };
 
 const TYPED = Object.freeze({ structured: false, balance: false });
 export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifecycle, account }: { direct?: boolean;
@@ -292,11 +295,13 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   const unanswered = useRef<{ readonly text: string; readonly asked: { readonly structured: boolean; readonly balance: boolean } } | null>(null);
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: the account's saved recipients as the store holds them right now (not the last render): any known list resolves
    * and masks names, even while a refresh failed; only a READY list may be written to (the save offer). */
+  // With the agent, only the list of the account this page was loaded for.
+  const contactsNow = useCallback((): SavedRecipientsState => contactsOf(agentic.current ? accountRef.current?.scope ?? null : null), []);
   const recipientsNow = useCallback((): Pick<CopilotEnvironment, 'recipients' | 'recipientWrites'> => {
-    const list = savedRecipientsSnapshot();
+    const list = contactsNow();
     return { ...list.recipients.length ? { recipients: list.recipients } : {}, ...list.status === 'READY' ? { recipientWrites: true } : {} };
   }, []);
-  const savedRecipientsNow = useCallback(() => savedRecipientsSnapshot().recipients, []);
+  const savedRecipientsNow = useCallback(() => contactsNow().recipients, []);
   /** The contacts this page last knew, and whose: only to keep their names from a model once the list is dropped with the session (`SESSION_OVER`). Null: it never knew any. */
   const contactsHeld = useRef<{ readonly scope: string | null; readonly recipients: readonly SavedRecipient[] } | null>(null);
   const turnBase = useRef<Workflow | null>(null);
@@ -483,7 +488,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     const held = restored.current;
     const unbound = conversation.current.draft ? conversation.current.draft.snapshot === UNBOUND_SNAPSHOT : conversation.current.batchQuestion?.snapshot === UNBOUND_SNAPSHOT;
     if (!held || !unbound) return;
-    const list = savedRecipientsSnapshot();
+    const list = contactsNow();
     const next = rebindCopilot(conversation.current, held.bound, now, { ids: held.recipientIds, recipients: list.status === 'READY' ? list.recipients : [] });
     if (next) { conversation.current = next; restored.current = null; }
   }, []);
@@ -491,7 +496,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   const restorable = useCallback((): RestorableCopilot | null => {
     // Final review (DP-7): while the account's saved names are not known (being read, or dropped to be read again), no question is kept, nor a
     // restored one saved again: one naming a saved recipient could not be recognized (`restorableCopilot`).
-    const list = savedRecipientsSnapshot();
+    const list = contactsNow();
     if (list.status === 'IDLE' || list.status === 'LOADING') return null;
     const unbound = conversation.current.draft ? conversation.current.draft.snapshot === UNBOUND_SNAPSHOT : conversation.current.batchQuestion?.snapshot === UNBOUND_SNAPSHOT;
     if (restored.current && unbound) {
@@ -650,12 +655,12 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       // Never more than a moment: a slow read leaves the turn with the list already known.
       // Those of the account this page was loaded for: with another one signed in in another tab, its "Ana" is nobody the person can mean here.
       // BUILD-FLOFI-AI-ORCHESTRATION-001: a page that never knew them waits longer, and its message goes to no model without them (`withoutContacts`). A page nobody is signed in to has none to wait for.
-      const scope = accountRef.current?.scope ?? null, list = savedRecipientsSnapshot(), knew = contactsKnown(list, scope), reads = loadSavedRecipients({ ifStale: true, scope: scope ?? undefined }).catch(() => undefined);
+      const scope = accountRef.current?.scope ?? null, list = contactsNow(), knew = contactsKnown(list, scope), reads = loadSavedRecipients({ ifStale: true, scope: scope ?? undefined }).catch(() => undefined);
       const hold = (list: SavedRecipientsState) => { if (contactsKnown(list, scope) && (list.recipients.length || contactsHeld.current?.scope !== scope)) contactsHeld.current = { scope, recipients: list.recipients }; };
       hold(list);
       if (!agentic.current || !guest.current) await Promise.race([reads, new Promise(resolve => setTimeout(resolve, agentic.current && !knew ? CONTACTS_FIRST_MS : CONTACTS_AGAIN_MS))]);
       if (ended()) return dropped;
-      const now = savedRecipientsSnapshot(), over = scope !== null && now.code !== null && SESSION_OVER.has(now.code) ? now.code : null;
+      const now = contactsNow(), over = scope !== null && now.code !== null && SESSION_OVER.has(now.code) ? now.code : null;
       hold(now);
       const held = over && contactsHeld.current?.scope === scope ? contactsHeld.current.recipients : null, withoutContacts = agentic.current && !guest.current && !contactsKnown(now, scope) && !held;
       // The names this page knew stay out of what a model reads, and stand for nobody.
@@ -664,7 +669,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       // P08: after the saved names are known, so the recipients a kept payment request named are found again (by id) and masked again.
       rebind(snapshotOf(sent));
       if (agentic.current && namedThen.current.length) {
-        const list = savedRecipientsSnapshot();
+        const list = contactsNow();
         conversation.current = withContactsNamed(conversation.current, namedThen.current, list.recipients);
         if (list.status === 'READY') namedThen.current = [];
       }
@@ -939,9 +944,12 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
             setStreamed(null);
             // Another plan is opened in the same thread, which is remembered with this message in it. After another wallet the conversation starts anew, and this message is the first of it, whatever was said before.
             const anew = did.moved && !conversation.current.transcript.length;
+            // The names it read stay out of what a model reads there too, also one it changed meanwhile.
+            if (anew && recipientMasks) conversation.current = { ...conversation.current, recipientMasks };
             if (did.recall) { conversation.current = noteSurfaceReply(conversation.current, anew || first && !did.moved ? text : '', did.recall); told = true; }
             if (!did.done) undone.push(part);
-            else if (opensPlan(part)) { const { contextKey: _read, ...rest } = pending, { workflow: opened } = snapshotOf(environmentNow()); void _read; asking = { ...rest, snapshot: { ...pending.snapshot, workflow: opened } }; }
+            // So is one with a step this turn put there itself.
+            else if (opensPlan(part) || places(part)) { const { contextKey: _read, ...rest } = pending, { workflow: opened } = snapshotOf(environmentNow()); void _read; asking = { ...rest, snapshot: { ...pending.snapshot, workflow: opened } }; }
             ran.add(id!);
             continue;
           }
@@ -1117,7 +1125,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     /** The contacts this conversation mentioned, in the order a model numbers them ("[#2]"). */
     contacts: () => conversation.current.recipientMasks ?? [],
     /** The saved contacts a message names, as they are called now: what keeps their names from a model once the conversation is opened again. */
-    contactsNamed: (text: string): readonly NamedContact[] => contactsNamed(text, savedRecipientsSnapshot().recipients),
+    contactsNamed: (text: string): readonly NamedContact[] => contactsNamed(text, contactsNow().recipients),
     /** The portfolio of the wallets on this page, for a card that needs it. */
     portfolio: () => readPortfolio(walletsWait(portfolioWallets)),
     /** Its card is under the newest message from now on, so of the ones on screen it is the last: "drop the first one" means what is seen first. */

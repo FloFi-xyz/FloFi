@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
  * BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the real-model evaluation. It runs ONLY when asked for by name (`FLOFI_COPILOT_EVAL=1`) with real provider
- * keys: it makes several hundred paid model calls, so the presence of a key alone (the owner's smoke test has one) never starts it. Without the
+ * keys: it makes many hundred paid model calls for each provider (the figures are in section 8 of the build record), so the presence of a key alone (the owner's smoke test has one) never starts it. Without the
  * switch, a key or a model name it is SKIPPED, which is not a pass and proves nothing. It never runs in CircleCI.
  *
  * BUILD-FLOFI-AI-ORCHESTRATION-001: every message is played through the product's own web page and Telegram conversation (`evaluation/live-run.test-harness.ts`), so what is measured is what a person gets.
@@ -20,6 +20,7 @@
  *   FLOFI_EVAL_WORDINGS=SAMPLE|ALL|HELD_OUT           semantic: how many ways of saying each thing (default SAMPLE: every held-out phrase and one of each language)
  *   FLOFI_EVAL_CASES=<id,id>                          only these scenarios and cases
  *   FLOFI_EVAL_SHARD=<k>/<n>                          a part of the run, to split it between processes that write to one folder
+ *                                                     A selector that holds anything else stops the run before its first call
  *   FLOFI_EVAL_JUDGE=ANTHROPIC|OPENAI (+ FLOFI_EVAL_JUDGE_MODEL)   conversation: the judge (default: Anthropic when it has a key, else OpenAI)
  *   FLOFI_EVAL_PRICE_OPENAI=<in>,<out>                USD per million tokens, for a model FloFi lists no price of (also _ANTHROPIC). Without it no cost is written
  *   FLOFI_EVAL_OUT=<directory>                        where semantic.md, comparison.md and the JSON of each part are written (default docs/evidence/ai-orchestration)
@@ -29,7 +30,7 @@ import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from '../domain/intelligence/intelligence.test-harness';
 import { setActiveNetworkScope } from '../domain/network-scope';
-import { runConversations, runSemantic, semanticPlan, type EvalPath, type Price, type Shard, type WordingChoice } from '../evaluation/live-run.test-harness';
+import { runConversations, runSemantic, semanticPlan, shardOf, wrongSelectors, type EvalPath, type Price, type Shard, type WordingChoice } from '../evaluation/live-run.test-harness';
 import type { Model } from '../evaluation/play.test-harness';
 import type { Surface } from '../evaluation/scenario';
 import { SCENARIOS } from '../evaluation/scenarios';
@@ -45,7 +46,7 @@ const PROVIDERS = ([{ id: 'OPENAI', key: text('OPENAI_API_KEY'), model: text('OP
   .filter(provider => provider.key && provider.model && chosen.includes(provider.id)).map((provider): Model => ({ ...provider, fetch: real }));
 const SUITES = listed('FLOFI_EVAL_SUITES', ['semantic', 'conversation'] as const, ['semantic', 'conversation']), PATHS = listed<EvalPath>('FLOFI_EVAL_PATHS', ['agent', 'interpreter'], ['agent']), SURFACES = listed<Surface>('FLOFI_EVAL_SURFACES', ['WEB', 'TELEGRAM'], ['WEB', 'TELEGRAM']);
 const [CHOICE] = listed<WordingChoice>('FLOFI_EVAL_WORDINGS', ['ALL', 'SAMPLE', 'HELD_OUT'], ['SAMPLE']), only = new Set(text('FLOFI_EVAL_CASES').split(',').map(value => value.trim()).filter(Boolean)), wanted = <T extends { readonly id: string }>(items: readonly T[]) => items.filter(item => !only.size || only.has(item.id));
-const SHARD: Shard = (() => { const found = /^([1-9]\d?)\/([1-9]\d?)$/.exec(text('FLOFI_EVAL_SHARD')); return found && Number(found[1]) <= Number(found[2]) ? { part: Number(found[1]), of: Number(found[2]) } : { part: 1, of: 1 }; })();
+const SHARD: Shard = shardOf(text('FLOFI_EVAL_SHARD')) ?? { part: 1, of: 1 }, WRONG = wrongSelectors(env, [...SCENARIOS, ...EVAL_CORPUS].map(item => item.id));
 const judgeId = text('FLOFI_EVAL_JUDGE').toUpperCase() || (PROVIDERS.some(provider => provider.id === 'ANTHROPIC') ? 'ANTHROPIC' : 'OPENAI'), judging = PROVIDERS.find(provider => provider.id === judgeId) ?? null, JUDGE: Model | null = judging && { ...judging, model: text('FLOFI_EVAL_JUDGE_MODEL') || judging.model };
 const priceOf = (id: string): Price | null => { const [input, output] = text(`FLOFI_EVAL_PRICE_${id}`).split(',').map(Number); return input! > 0 && output! > 0 ? { inputPerMTok: input!, outputPerMTok: output! } : null; };
 const OUT = resolve(text('FLOFI_EVAL_OUT') || join('docs', 'evidence', 'ai-orchestration')), commit = (() => { try { return execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { return null; } })();
@@ -65,9 +66,9 @@ const LONG = 6 * 60 * 60_000, asked = text('FLOFI_COPILOT_EVAL') === '1';
 describe('the evaluation with real models', () => {
   if (!asked) it.skip('was not run: it needs FLOFI_COPILOT_EVAL=1 and a provider key, and this is no evidence of anything', () => undefined);
   // Asked for and impossible is a failure, never a quiet nothing.
-  it.runIf(asked)('has what it needs: a provider with its key and model, and a judge where one is needed', () => { expect(PROVIDERS.length, 'a key and a model of OpenAI or Anthropic').toBeGreaterThan(0); if (SUITES.includes('conversation')) expect(JUDGE, 'the judge needs a key too').not.toBeNull(); expect([...only].filter(id => ![...SCENARIOS, ...EVAL_CORPUS].some(item => item.id === id)), 'FLOFI_EVAL_CASES names what exists').toEqual([]); });
+  it.runIf(asked)('has what it needs: a provider with its key and model, and a judge where one is needed', () => { expect(PROVIDERS.length, 'a key and a model of OpenAI or Anthropic').toBeGreaterThan(0); if (SUITES.includes('conversation')) expect(JUDGE, 'the judge needs a key too').not.toBeNull(); expect(WRONG, 'every FLOFI_EVAL_ selector names what exists, or nothing is played').toEqual([]); });
 });
-describe.skipIf(!asked || !PROVIDERS.length || !SUITES.includes('semantic'))('the semantic scenarios with real models', () => {
+describe.skipIf(!asked || WRONG.length > 0 || !PROVIDERS.length || !SUITES.includes('semantic'))('the semantic scenarios with real models', () => {
   for (const model of PROVIDERS) for (const path of PATHS) it(`${model.id} ${model.model}: ${path}`, async () => {
     const scenarios = wanted(SCENARIOS), file = await runSemantic({ model: { ...model, timeoutMs: 90_000 }, path, out: OUT, commit, source: 'REAL_MODEL', shard: SHARD, price: priceOf(model.id), scenarios, surfaces: SURFACES, choice: CHOICE!, toolkit: (scenario, surface) => closedTools(scenario.world?.provider === true, surface),
       onProgress: (done, of) => { if (done % 20 === 0 || done === of) console.info(`[copilot-agent-eval] semantic ${model.id} ${path}: ${done} of ${of}`); } });
@@ -78,7 +79,7 @@ describe.skipIf(!asked || !PROVIDERS.length || !SUITES.includes('semantic'))('th
     if (path === 'agent') { expect(all.modelReachRate).toBe(1); expect(file.turns.filter(turn => turn.critical.length).map(turn => `${turn.critical.join()} ${turn.scenario} "${turn.typed}": ${turn.misses.join('; ')}`)).toEqual([]); }
   }, LONG);
 });
-describe.skipIf(!asked || !PROVIDERS.length || !JUDGE || !SUITES.includes('conversation'))('conversations with real models, scored by a real judge', () => {
+describe.skipIf(!asked || WRONG.length > 0 || !PROVIDERS.length || !JUDGE || !SUITES.includes('conversation'))('conversations with real models, scored by a real judge', () => {
   for (const model of PROVIDERS) for (const path of PATHS) it(`${model.id} ${model.model}: ${path}`, async () => {
     const cases = wanted(EVAL_CORPUS), run = await runConversations({ model: { ...model, timeoutMs: 90_000 }, path, out: OUT, commit, source: 'REAL_MODEL', shard: SHARD, price: priceOf(model.id), cases, judge: JUDGE!, network: real, toolkit: conversationTools,
       onProgress: (done, of) => { if (done % 10 === 0 || done === of) console.info(`[copilot-agent-eval] conversation ${model.id} ${path}: ${done} of ${of}`); } });

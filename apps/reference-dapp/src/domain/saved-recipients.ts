@@ -178,6 +178,11 @@ export function matchSavedRecipients(text: string, recipients: readonly SavedRec
   const partial = usable.filter(recipient => partialNames(recipient.label).some(name => haystack.includes(` ${name} `)));
   return partial.length ? { kind: 'CHOOSE', candidates: partial } : { kind: 'NONE' };
 }
+/** The contacts a message names whole, by their name or by their address. The longest name wins, as in `matchSavedRecipients`: "Ana Paula" is not Ana. */
+export function wholeRecipients(text: string, recipients: readonly SavedRecipient[]): readonly SavedRecipient[] {
+  const found = matchSavedRecipients(text, recipients), fit = found.kind === 'NONE' ? [] : found.kind === 'ONE' ? [found.recipient] : found.candidates;
+  return fit.filter(recipient => matchSavedRecipients(text, [recipient]).kind === 'ONE');
+}
 /** The leading word groups of a label of three or more words that count as writing it partially (two words up to all but one). A group that is
  * itself a reserved name ("arbitrum one" of "Arbitrum One Ana") never counts: it keeps its own meaning in a request. */
 function partialNames(label: string): readonly string[] {

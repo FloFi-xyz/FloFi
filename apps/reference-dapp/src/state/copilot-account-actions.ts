@@ -97,7 +97,8 @@ async function recipient(write: Extract<AccountWrite, { readonly op: `RECIPIENT_
   if (write.op === 'RECIPIENT_CHANGE_ADDRESS') {
     // The store reads what is there before it writes, so pressing again goes on from where it stopped.
     const result = await recipients.change({ id: write.id, label: write.label, address: write.address });
-    if (result.ok) return { status: 'DONE', last: { recipient: result.value.id } };
+    // Renamed since the card was shown: it is said by the name it has now.
+    if (result.ok) return { status: 'DONE', about: { existing: result.value.label }, last: { recipient: result.value.id } };
     const { code, existing } = result, done = await refusal(code, looks(found => found.some(item => item.address === write.address && named(write.label)(item))), existing ? { existing: existing.label } : undefined, existing ? shownContact(existing.id) : undefined);
     // It stopped between its steps: the new address is there under the name it carries meanwhile, and no other message may say that nothing changed.
     return done.status === 'FAILED' && existing && code !== 'RECIPIENT_EXISTS' ? failed('RECIPIENT_HALF_CHANGED', { existing: existing.label }, SESSION_OVER.has(code) ? undefined : shownContact(existing.id)) : done;

@@ -33,7 +33,8 @@ import { BUY_BITCOIN_RELATIVE_UNAVAILABLE, buyBitcoinTurn, type BuyBitcoinDraft,
 import { parseLocalCommand, type Command } from '../../domain/commands';
 import { MAX_WORKFLOW_STEPS } from '../../engine/strategy-spec';
 import { buildCopilotFacts } from '../../domain/copilot-answers';
-import { COPILOT_AUTHORING_COMMANDS, copilotRejection } from '../../domain/copilot-authoring';
+import { withoutIdentifiers } from '../../domain/copilot-asset-intent';
+import { amountInWords, COPILOT_AUTHORING_COMMANDS, copilotRejection } from '../../domain/copilot-authoring';
 import { interpretedOf, turnMetrics, type TurnMetrics } from '../../domain/intelligence/turn-metrics';
 import { PORTFOLIO_RECALL, portfolioNotHereText } from '../../domain/portfolio-chat';
 import { askedAloud, ownFundsIntent, portfolioIntent, portfolioSubjectOf, threadAfter, type PortfolioIntent, type PortfolioSubject } from '../../domain/portfolio-intent';
@@ -66,8 +67,9 @@ import { CONCEPT_IDS, CONCEPT_LEVELS, CONCEPT_PROTOCOLS } from '../../domain/int
 import { editorReducer, initialEditor } from '../../domain/editor';
 import type { Workflow } from '../../domain/initial-workflow';
 import { describeProposal } from '../../domain/proposal';
+import { spokenNumbers } from '../../domain/written-number';
 import { composeStrategy, dappReviewContext } from '../../engine/strategy-engine';
-import { accountReply, agentCopy, askedAs, choicesFor, isModelQuestion, joinedReplies, NOTED, numberedChoices, revisesShown, storedAmounts, storedChoices } from './agent-replies.ts';
+import { accountReply, agentCopy, askedAs, choicesFor, isModelQuestion, joinedReplies, NOTED, numberedChoices, readingNote, revisesShown, storedAmounts, storedChoices } from './agent-replies.ts';
 import { bitcoinOriginChannelTurn, type BitcoinOriginTurn } from './bitcoin-origin.ts';
 import type { ChannelLanguage } from './config.ts';
 import { channelCopy } from './copy.ts';
@@ -82,7 +84,8 @@ import type { ChannelReply, InboundContent, ReplyChoice } from './types.ts';
  * data for the request (`server/copilot-glossary.ts`). Both are optional: without them the request is exactly as before.
  */
 export type ChannelInterpreter = ((request: CopilotRequestV2, options?: { readonly glossary?: string | null; readonly aliases?: readonly LexiconEntry[];
-  /** BUILD-CHAT-LEARNING-002: this conversation's adapted meanings (a hint the service re-validates). */ readonly adapted?: readonly LexiconEntry[] }) =>
+  /** BUILD-CHAT-LEARNING-002: this conversation's adapted meanings (a hint the service re-validates). */ readonly adapted?: readonly LexiconEntry[];
+  /** The conversation whose limits the market reads of the turn's tools are charged to (the service's own; it never goes to a model). */ readonly conversationId?: string }) =>
   Promise<CopilotResultV2>) & { /** The agent turn of the same deployment, when it has a live provider. */ readonly agent?: ChannelAgent };
 /**
  * BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the conversational agent turn (`server/copilot-agent.ts`): the conversation in, the model's own words and,
@@ -131,8 +134,8 @@ export type ChannelState = {
   /** BUILD-CHAT-LEARNING-002: how many Copilot requests this conversation made (an observation counts once per request). */
   readonly requests?: number;
   /**
-   * The message before this one asked for a private (Cloak) operation. Without the agent every message is about it until the person leaves; with it only a value on its own right after is ("100 USDC" there is
-   * never a public payment), and the model reads the rest.
+   * A private (Cloak) operation was asked for, and the person has not left it ("exit", a new conversation or one of /start's buttons). Without the agent every message is about it; with it only one that holds
+   * an address or a figure is ("make it 50 USDC, to 0x…" is never a public payment, and no model reads it), and the model reads the rest.
    */
   readonly privateContext?: boolean;
   /** BUILD-FLOFI-AI-ORCHESTRATION-001 (with the agent): the approval link, or the notice about it, is the last thing FloFi sent, so a bare "yes" is about signing. Absent: a pending proposal says so. */
@@ -236,12 +239,13 @@ const COMMANDS: readonly (readonly [Exclude<TurnAction, 'REPLY' | 'PROPOSE' | 'I
  * A one-time code of FloFi's inside a longer message (`LINK_CODE`, `automations/subscriptions.ts`). Written in small letters it links a chat just the same, and a phone may turn its hyphens into dashes; small letters
  * without a digit are ordinary words. The shape of a secret, never the meaning of a sentence.
  */
+const hyphens = (raw: string): string => raw.replace(/[\u2010-\u2015\u2212]/g, '-');
 const CODE_WITHIN = /(?<![A-Z0-9-])[A-HJ-NP-Z2-9]{4}(?:-[A-HJ-NP-Z2-9]{4}){2}(?![A-Z0-9-])/, holdsCode = (raw: string): boolean => {
-  const plain = raw.replace(/[\u2010-\u2015\u2212]/g, '-');
+  const plain = hyphens(raw);
   return CODE_WITHIN.test(plain) || [...plain.toUpperCase().matchAll(new RegExp(CODE_WITHIN, 'g'))].some(([code]) => /\d/.test(code));
 };
 /**
- * "Sair" leaves something, and FloFi itself told people to type it to close a private request. With the agent there is nothing it leaves, and ending the messages withdraws the live link, the memory and the automation notices, so this word asks first, with
+ * "Sair" leaves something, and FloFi itself tells people to type it to close a private request. With the agent and no such request open there is nothing it leaves, and ending the messages withdraws the live link, the memory and the automation notices, so this word asks first, with
  * the word that does it as a button.
  */
 const LEAVE = /^sair$/;
@@ -295,6 +299,8 @@ const PORTUGUESE_WITHOUT_AGENT = /\b(?:coloca|quero|faz|fazer|empresta|emprestar
 const PORTUGUESE = /\b(?:coloca|quero|faz|fazer|empresta|emprestar|troca|trocar|muda|mudar|na|para|com|de|da|em|sim|não|nao)\b/i;
 /** A value on its own: what the engine takes as one (a figure, a percentage, yes or no), or an address of any of FloFi's networks. The shape of the message, never its meaning. */
 const isValue = (raw: string): boolean => bareReply(raw) || bareAddress(raw) !== null || /^(?:bc1[0-9a-z]{6,87}|[13][1-9A-HJ-NP-Za-km-z]{25,34})$/.test(raw.trim());
+/** Whether a message writes an address or a figure anywhere in it ("50", "50k", "50%", "ten USDC", "cinquenta"; the 20 of "ERC-20" is a name). Its shape in any language, never its meaning, so some that hold no amount count too. */
+const writesTerms = (raw: string): boolean => { const plain = withoutIdentifiers(raw); return plain !== raw || /(?<![\p{L}\p{N}_-])\p{N}/u.test(plain) || amountInWords(raw, '') || spokenNumbers(plain).some(({ one }) => !one); };
 
 // ── The Copilot conversation, persisted ────────────────────────────────────────────────────────────────────────────────
 // The engine compares context snapshots by identity. Persisted drafts reference the channel's two context objects by marker and are
@@ -495,7 +501,8 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   if (named) raw = named.label;
   else if (numbered && state.walletAsked) raw = `${state.language === 'PT' ? 'carteira' : 'wallet'} ${numbered[1]!}`;
   // With the agent a command that changes something is never given by asking about it ("cancel?", "remove step 1?"): the model reads the question.
-  const asks = agentic && content.kind === 'TEXT' && /\?\s*$/.test(raw), command = COMMANDS.find(([, pattern]) => pattern.test(words(raw)));
+  // A connection code whose hyphens a phone turned into dashes is the same code (`holdsCode`).
+  const asks = agentic && content.kind === 'TEXT' && /\?\s*$/.test(raw), commanded = words(agentic ? hyphens(raw) : raw), command = COMMANDS.find(([, pattern]) => pattern.test(commanded));
   const normalized = words(raw), local = asks && command?.[0] === 'CANCEL' ? undefined : command;
   // BUILD-CHAT-LEARNING-002: where nothing can be stored (session-only adaptation), MEMORY words are ordinary text.
   const storable = !!input.learning && input.learning.memory !== 'SESSION';
@@ -528,7 +535,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   }
   // BTC-NATIVE-001 (security review): an open Buy Bitcoin question lives for exactly one turn; any other turn (CANCEL, a new request…) drops it.
   // BUILD-FLOFI-AI-ORCHESTRATION-001: so do FloFi's question about a wallet and, with the agent, what a bare "yes" and a value on its own are about.
-  const greeted: ChannelState = { ...state, greeted: true, choices: [], buyBitcoin: null, portfolio: null, ...agentic ? {} : { guardians: null }, ...state.walletAsked ? { walletAsked: false } : {}, ...agentic ? { signing: false, privateContext: false } : {} };
+  const greeted: ChannelState = { ...state, greeted: true, choices: [], buyBitcoin: null, portfolio: null, ...agentic ? {} : { guardians: null }, ...state.walletAsked ? { walletAsked: false } : {}, ...agentic ? { signing: false } : {} };
   if (startTap && startTap[1] !== 'trending') {
     // FloFi's own question, kept in the conversation so the answer is read as the answer to it.
     const env = environment(state.pending, input.learning ?? null, surface, null, agentic);
@@ -555,7 +562,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   };
   /** The conversation with no request of its own open any more: what was said stays. `edited`: the plan is another one now, so nothing is said of the steps as they were proposed. */
   const closed = (edited: boolean): unknown => { const env = environment(pending, learning, surface, null, true), convo = closeSegment(decodeCopilot(state.copilot, env, clock())); return encodeCopilot(edited ? { ...convo, referents: [] } : convo, env); };
-  if (!local && (requestsPrivacy(raw) || state.privateContext && (!agentic || isValue(raw) || AUTHORIZATION.test(normalized)))) {
+  if (!local && (requestsPrivacy(raw) || state.privateContext && (!agentic || isValue(raw) || AUTHORIZATION.test(normalized) || !stepCommand && writesTerms(raw)))) {
     // Only clearly Portuguese wording changes the language. The Copilot conversation is kept, as on the other refusal paths.
     const language = chosen ?? detectLanguage(raw) ?? (PRIVACY_PT.test(raw) ? 'PT' : state.language);
     // A chat channel never holds keys or authority: a supported request gets a link to its Cloak card in FloFi, where the owner unlocks,
@@ -565,13 +572,14 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
       : /\b(?:schedule|agendar|automation|automação)\b/i.test(raw) ? { kind: 'schedule' as const }
       : /\b(?:status|pending|pendente)\b/i.test(raw) ? { kind: 'status' as const }
       : parseCloakIntent(raw) ?? (state.privateContext ? { kind: 'balance' as const } : null) : null;
-    // With the agent the context is this answer's alone, so nobody is told a word to leave it. The model reads that something private was asked, and never what.
+    // With the agent the word that leaves it is said once the context holds a message back. The model reads that something private was asked, and never what.
+    const leaving = !agentic || state.privateContext === true;
     const next = noting({ ...greeted, language, privateContext: true }, NOTED.PRIVATE_ASKED, NOTED.PRIVATE);
     if (seed) return decision('REPLY', 'PRIVACY_HANDOFF', greet([{ text: language === 'PT'
-      ? `Operações privadas com Cloak são revisadas e autorizadas no FloFi, com a sua carteira.${agentic ? '' : ' Nada foi executado aqui. Digite “sair” para encerrar o contexto privado.'}`
-      : `Private operations with Cloak are reviewed and authorized in FloFi, with your wallet.${agentic ? '' : ' Nothing was executed here. Type “exit” to leave private context.'}`,
+      ? `Operações privadas com Cloak são revisadas e autorizadas no FloFi, com a sua carteira.${!leaving ? '' : ' Nada foi executado aqui. Digite “sair” para encerrar o contexto privado.'}`
+      : `Private operations with Cloak are reviewed and authorized in FloFi, with your wallet.${!leaving ? '' : ' Nothing was executed here. Type “exit” to leave private context.'}`,
     choices: [], link: { label: language === 'PT' ? 'Abrir no FloFi' : 'Open in FloFi', url: cloakHandoffUrl('', seed) } }]), next);
-    return decision('REPLY', 'PRIVACY_UNAVAILABLE', greet([text(privacyUnavailable(language) + (agentic ? '' : language === 'PT' ? ' Digite “sair” para encerrar o contexto privado.' : ' Type “exit” to leave private context.'))]), next);
+    return decision('REPLY', 'PRIVACY_UNAVAILABLE', greet([text(privacyUnavailable(language) + (!leaving ? '' : language === 'PT' ? ' Digite “sair” para encerrar o contexto privado.' : ' Type “exit” to leave private context.'))]), next);
   }
   if (local) {
     const [kind] = local;
@@ -583,7 +591,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     if (kind === 'OPT_OUT') return decision('OPT_OUT', 'OPTED_OUT', [text(m.optedOut)], freshState(state.language));
     // NEW/CANCEL also forgets the open question; the service revokes the live approval link.
     if (kind === 'CANCEL') return decision('CANCEL', 'CANCELLED', greet([]), { ...freshState(state.language), ...agentic ? { copilot: startedOver(state.copilot, state.language) } : {}, greeted: true, privateContext: false, lastApprovalId: state.lastApprovalId, steps: [], ...state.namedActions ? { namedActions: true } : {} });
-    if (kind === 'SUBSCRIBE') return decision('SUBSCRIBE', 'SUBSCRIBE', greet([]), greeted, { subscribeCode: local[1].exec(normalized)![1]!.toUpperCase() });
+    if (kind === 'SUBSCRIBE') return decision('SUBSCRIBE', 'SUBSCRIBE', greet([]), greeted, { subscribeCode: local[1].exec(commanded)![1]!.toUpperCase() });
     // BUILD-FLOFI-UNIVERSAL-CHANNELS-001: STATUS is read-only, so FloFi's open question keeps its choices (a later tap still answers it).
     // BTC-NATIVE-001: except a Buy Bitcoin question's choices — that question lives one turn, so its buttons go with it.
     return decision(kind, kind === 'STATUS' ? 'STATUS' : 'LINK', greet([]), kind === 'STATUS' ? { ...greeted, choices: keptChoices, ...signing ? { signing } : {} }
@@ -635,7 +643,9 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   /** FloFi's fixed copy. An exact command is English by design, so only Portuguese words say anything of its language; what an agent's turn answers follows the message's own first. */
   const grammarLanguage: ChannelLanguage = (agentic ? PORTUGUESE.test(raw) && spokenHere !== 'EN' : PORTUGUESE_WITHOUT_AGENT.test(raw)) ? 'PT' : state.language;
   let wordsLanguage = agentic ? spokenHere ?? grammarLanguage : grammarLanguage;
-  const START: At = { base: greeted, convo: conversation, first: true }, tag = askedAs(clock());
+  const START: At = { base: greeted, convo: conversation, first: true }, askedAt = clock();
+  let questions = 0;
+  const tag = (): string => askedAs(askedAt, questions++);
   /** The exchange as the conversation keeps it when FloFi answered by itself: the message, once, and `line`. */
   const exchange = ({ convo, first }: At, line: string): CopilotConversation => agentic ? noteSurfaceReply(convo.draft ? convo : closeSegment(convo), first ? raw : '', line) : recordExchange(convo, raw, line);
   const subject = portfolio ? portfolioSubjectOf(state.portfolio) : null, thread = subject && subject.key === portfolio?.tag ? subject.thread : null;
@@ -771,7 +781,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     if (bitcoin.kind === 'CANCELLED') return { convo, decision: decision('REPLY', 'BUY_BITCOIN_CANCELLED', greet([text(bitcoin.text[wordsLanguage])], at.first), inJourney) };
     if (bitcoin.kind === 'REFUSED') return { convo, decision: decision('REPLY', bitcoin.code, greet([text(bitcoin.text[wordsLanguage])], at.first),
       within({ ...inJourney, buyBitcoin: bitcoin.open, ...bitcoin.open ? { choices: state.choices } : {} })) };
-    const choices = choicesFor(bitcoin.options, 8, tag, { prefix: 'btc-' });
+    const choices = choicesFor(bitcoin.options, 8, tag(), { prefix: 'btc-' });
     // No wallet is connected in a chat: a share of the balance ("25%", "half") cannot be resolved here, so the question says so.
     const relative = bitcoin.open.field === 'amount' && bitcoin.open.draft.amount?.kind === 'RELATIVE' ? `${BUY_BITCOIN_RELATIVE_UNAVAILABLE[wordsLanguage]}\n` : '';
     return { convo, decision: decision('REPLY', `BUY_BITCOIN_ASK_${bitcoin.open.field.toUpperCase()}`, greet([{ text: [...readings, relative + bitcoin.text[wordsLanguage]].join('\n'), choices, link: null }], at.first),
@@ -867,14 +877,15 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
       // Only the wallet whose balance was read may claim what was made of it; a request of its own is not bound to it.
       if (agentic && !revises && !after && !shareWallet) at = { ...at, base: withoutShare(at.base) };
       const proposed = withCopilot({ ...at.base, language: next.language, requests, ...wallet, ...steps, ...agentic ? { signing: true, asked: [] } : {} }, next, environment(command, learning, surface, null, agentic), { pending: command });
-      // The approval message is a picture with a short caption, which holds none of the notes: how words were read as numbers (`AGENT_COPY.read`) is said before it.
-      const read = agentic ? reply.notes.filter(note => note.includes(' → ')) : [], notes = read.length ? reply.notes.filter(note => !read.includes(note)) : reply.notes;
+      // The approval message is a picture with a short caption, which holds none of the notes: what is FloFi's reading and not the person's words is said before it.
+      const toThemselves = stepCommands([command]).some(step => step.type === 'ADD_RH_TRANSFER' && step.input.recipient === 'CONNECTED_OWNER');
+      const read = agentic ? reply.notes.filter(note => readingNote(note, toThemselves)) : [], notes = read.length ? reply.notes.filter(note => !read.includes(note)) : reply.notes;
       return { convo: next, decision: decision('PROPOSE', 'PROPOSED_INTERPRETED', read.length ? greet([text(read.join('\n'))], at.first) : [], proposed, { command, aiInterpreted: true, notes, ...revises ? { revises: true as const } : {}, ...learned, metrics }) };
     }
     // BUILD-CHAT-LEARNING-001: FloFi's memory offer is answered like its questions (buttons, or the number of the choice). BUILD-FLOFI-UNIFIED-COPILOT-001:
     // an explanation's follow-ups ("Explica mais simples", "Me dá um exemplo") are offered the same way.
     const asksNetwork = telegram && reply.kind === 'ANSWER' && reply.agent && !reply.options.length ? networkOptions(reply.text, raw) : [];
-    const choices = reply.kind === 'CLARIFICATION' || reply.kind === 'MEMORY' || reply.kind === 'ANSWER' ? asksNetwork.length ? choicesFor(asksNetwork, MAX_CHOICES[surface], tag, { own: false }) : choicesFor(reply.options, MAX_CHOICES[surface], tag, { all: reply.verbatimOptions === true }) : [];
+    const choices = reply.kind === 'CLARIFICATION' || reply.kind === 'MEMORY' || reply.kind === 'ANSWER' ? asksNetwork.length ? choicesFor(asksNetwork, MAX_CHOICES[surface], tag(), { own: false }) : choicesFor(reply.options, MAX_CHOICES[surface], tag(), { all: reply.verbatimOptions === true }) : [];
     // Automations are created and changed only in the FloFi app (owner wallet proof); the chat says so and links there, never a dead-end button.
     const handoff = HANDOFF[next.language === 'PT' ? 'PT' : 'EN'];
     // C07: what FloFi understood of an automation, whole, and a link that opens the form filled in with it. It creates nothing, and holds no wallet address, asset or position of the person's.
@@ -896,7 +907,8 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     const after = withCopilot({ ...at.base, language: next.language, choices: [...choices, ...at.base.choices], requests, ...wallet, ...agentic ? { asked: open ? [...state.choices, ...state.asked ?? []].filter(choice => !isModelQuestion(choice)).slice(0, MAX_ASKED) : [] } : {} }, next, env);
     const replies = reply.automations?.length ? automationMessages(reply.automations, spoken).map(item => onPage({ ...item, text: inertText(item.text) })) : market && reply.markdown && reply.topic === 'MARKET_DATA' ? marketMessages(body, choices, page) : [{ text: body, choices, link: page }];
     return { convo: next, decision: decision('REPLY', `COPILOT_${reply.kind}`, introduced || !at.first ? replies : [text(lm.firstContact(input.support, input.privacy)), ...replies], after,
-      { ...reply.memory ? { memory: reply.memory } : {}, ...learned, metrics }) };
+      // What their own assets could earn leaves only under their grant, with a question of FloFi's still open too.
+      { ...reply.memory ? { memory: reply.memory } : {}, ...learned, metrics, ...reply.yields?.key !== undefined ? { privateReport: true } : {} }) };
   };
   const choice = portfolio && state.choosingWallet && awaitingAmount(conversation)?.relative
     ? /^(?:wallet|carteira)\s+([1-9]\d*)$/i.exec(raw.trim()) : null;

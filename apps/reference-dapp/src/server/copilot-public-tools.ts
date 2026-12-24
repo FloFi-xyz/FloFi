@@ -13,6 +13,7 @@ import { combineExtraTools, copilotPriceTool } from './copilot-price-tool.ts';
 import { deploymentMintPrograms } from './market-mint-programs.ts';
 import { readMarketOverview } from './market-overview.ts';
 import { marketDiscoveryCost, marketResearchCost } from './public-request-limit.ts';
+import { robinhoodAuthoringCatalog } from './robinhood-mainnet.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 /** One verified price source per environment object, so per process in production (its Chainlink feed checks are cached by the instance); null when off or not configured. */
@@ -21,6 +22,6 @@ const priceSourceOf = (env: Env): PriceSource | null => { if (!sources.has(env))
 
 /** `admit`: the surface's own market limits, asked for the most CoinGecko requests a read can make; false refuses the read before CoinGecko is asked. */
 export function publicMarketTools(env: Env, admit: (cost: number) => Promise<boolean>): CopilotExtraTools {
-  return combineExtraTools(copilotMarketTools({ port: deploymentMarketPort(env), admit, cost: { discover: (mode, pages) => marketDiscoveryCost(env, mode, pages), research: () => marketResearchCost(env) }, programs: deploymentMintPrograms(env) }),
+  return combineExtraTools(copilotMarketTools({ port: deploymentMarketPort(env), admit, cost: { discover: (mode, pages) => marketDiscoveryCost(env, mode, pages), research: () => marketResearchCost(env) }, programs: deploymentMintPrograms(env), registry: () => robinhoodAuthoringCatalog(null, env) }),
     copilotPriceTool({ priceSource: () => priceSourceOf(env), overview: readMarketOverview }));
 }

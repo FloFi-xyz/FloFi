@@ -11,8 +11,9 @@
  */
 import type { AutomationInput } from '../automations/definition.ts';
 import { formatWhen } from '../automations/explain.ts';
-import { durationText } from '../automations/expression.ts';
+import { durationText, inUnit } from '../automations/expression.ts';
 import type { Language } from '../i18n/language.ts';
+import { amountAsset } from './automation-changes.ts';
 import { automationHandoffPath } from './automation-link.ts';
 import { proposalRecall, RULE_LIMITS, rulesPendingOf, type AutomationCall, type RuleItem } from './automation-rules.ts';
 import { inOwnWords, timeZoneOf } from './automation-zone.ts';
@@ -42,12 +43,12 @@ const COPY: Readonly<Record<Language, Copy>> = {
 };
 /** What of an automation a link has no place for, in words, and the automation without it. */
 function unlinked(input: AutomationInput, language: Language): { readonly said: readonly string[]; readonly rest: AutomationInput } {
-  const c = COPY[language], said: string[] = [], action = 'action' in input && input.action?.kind === 'ROUTE' ? input.action : null;
+  const c = COPY[language], said: string[] = [], action = 'action' in input && input.action?.kind === 'ROUTE' ? input.action : null, counted = (value: string) => action ? inUnit('ASSET', value, amountAsset(action), language) : value;
   let rest = input;
   if ('limits' in input) {
     const { maxAmountPerExecution: each, maxAmountPerPeriod: amount, maxOccurrencesPerPeriod: times, cooldownMinutes: wait, maxSlippageBps: slippage } = input.limits;
-    if (each !== null && each !== action?.amount) said.push(c.each(each));
-    if (amount) said.push(c.amount(amount.amount, c.periods[amount.period]));
+    if (each !== null && each !== action?.amount) said.push(c.each(counted(each)));
+    if (amount) said.push(c.amount(counted(amount.amount), c.periods[amount.period]));
     if (times) said.push(c.times(times.count, c.periods[times.period]));
     if (wait) said.push(c.wait(durationText(wait, language)));
     if (slippage !== null) said.push(c.slippage(String(slippage / 100)));

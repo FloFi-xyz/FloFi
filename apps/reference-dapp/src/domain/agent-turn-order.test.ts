@@ -32,6 +32,12 @@ describe('what needs an earlier step to be done', () => {
     for (const before of [plans('OPEN', { ref: 'Monday' }), plans('NEW'), account('manage_wallets', { op: 'SELECT', ref: 'Cold' })]) { expect(needs(before, swap)).toBe(true); expect(needs(before, journey('REVIEW'))).toBe(true); expect(needs(before, guided({ action: 'BITCOIN_BUY', asset: 'USDC', network: 'BASE', amount: '10', amountUnit: 'ASSET' }))).toBe(true); expect(needs(before, portfolio())).toBe(false); expect(needs(before, guardians({ op: 'LIST' }))).toBe(false); }
     expect(needs(plans('OPEN', { ref: 'Monday' }), plans('RENAME', { label: 'Friday' }))).toBe(true); expect(needs(plans('OPEN', { ref: 'Monday' }), plans('LIST'))).toBe(false); expect(needs(plans('LIST'), swap)).toBe(false);
   });
+  it('a conversion of Bitcoin to their own wallet waits for the wallet that was not chosen; one to an address or a contact does not', () => {
+    const wallet = account('manage_wallets', { op: 'SELECT', ref: 'Cold' }), convert = (to: Record<string, unknown> = {}) => guided({ action: 'BITCOIN_CONVERT', asset: 'USDC', network: 'BASE', amount: '0.01', amountUnit: 'BTC', ...to });
+    expect(needs(wallet, convert())).toBe(true); expect(needs(wallet, convert({ recipientRef: 'SELF' }))).toBe(true); expect(needs(wallet, convert({ recipient: ADDRESS }))).toBe(false); expect(needs(wallet, convert({ recipientRef: '#1' }))).toBe(false);
+    // It puts nothing on the Canvas, so nothing that is saved from there waits for it.
+    expect(needs(convert(), plans('SAVE', { label: 'Monday' }))).toBe(false); expect(needs(plans('OPEN', { ref: 'Monday' }), convert())).toBe(false);
+  });
   it('a plan that was not built is not saved, renamed or copied; another one by its name is', () => {
     expect(needs(swap, plans('SAVE', { label: 'Monday' }))).toBe(true); expect(needs(swap, plans('DUPLICATE'))).toBe(true); expect(needs(swap, plans('RENAME', { ref: 'Old', label: 'New' }))).toBe(false); expect(needs(swap, plans('OPEN', { ref: 'Old' }))).toBe(false); expect(needs(journey('STATUS'), plans('SAVE', { label: 'Monday' }))).toBe(false);
   });
@@ -67,6 +73,10 @@ describe('what is left of a turn after the model corrected a call of it', () => 
     expect(left({ calls: [wrong, swap] }, 0, { calls: [eth] })).toEqual([['AUTOMATIONS', 'PLAN'], []]);
     // Its own reading of the plan is the one that is done.
     const [, plan] = afterCorrection(...((parts: readonly TurnPart[]) => [parts[0]!, of({ calls: [eth, swap] }), parts.slice(1), new Set<string>()] as const)(turnParts(of({ calls: [wrong, other] }), false)))!; expect(plan!.result.intent).toEqual(of({ calls: [swap] }).intent);
+  });
+  it('nor is what was put in a new plan, which the correction cannot say again', () => {
+    const parts = turnParts(of({ calls: [plans('NEW'), swap, wrong] }), true), done = new Set([stepKey(parts[0]!)!]); expect(parts[0]!.result.typed?.placement).toBe('NEW');
+    expect(afterCorrection(parts[1]!, of({ calls: [swap, eth] }), [], done, true)!.map(told)).toEqual(['AUTOMATIONS']); expect(afterCorrection(parts[1]!, of({ calls: [other, eth] }), [], done, true)!.map(told)).toEqual(['PLAN', 'AUTOMATIONS']);
   });
   it('an answer that asks for nothing but what is done corrects nothing', () => {
     const parts = turnParts(of({ calls: [swap, wrong] }), false), done = new Set([stepKey(parts[0]!)!]); expect(afterCorrection(parts[1]!, of({ calls: [swap] }), [], done)).toBeNull(); expect(afterCorrection(parts[1]!, of({ calls: [swap], notRunKinds: ['PLAN'] }), [], done)).toBeNull();

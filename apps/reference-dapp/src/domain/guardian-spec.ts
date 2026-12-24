@@ -37,7 +37,8 @@ export const GUARDIAN_STEPS: readonly GuardianRecipe['kind'][] = Object.freeze([
 export type GuardianConditionAsk = { readonly metric: GuardianMetric; readonly comparison?: Comparison; readonly threshold?: string; readonly said?: string; readonly sinceFirstCheck?: true; readonly otherNetworks?: readonly string[]; readonly minTvlUsd?: string };
 export type GuardianPrepareAsk = { readonly step: GuardianRecipe['kind']; readonly untilMetric?: 'HEALTH_FACTOR' | 'LTV'; readonly until?: string; readonly rangePercent?: string; readonly slippagePercent?: string; readonly coin?: 'USDC' | 'USDT';
   readonly keep?: string; readonly said?: string };
-export type GuardianDuring = { readonly weekdays: readonly number[]; readonly from: string; readonly to: string };
+/** What they said of the days and the hours. Of a new Guardian the rest is every day, or all day; of a saved one it is what it has. */
+export type GuardianDuring = { readonly weekdays?: readonly number[]; readonly from?: string; readonly to?: string };
 const TIMES = ['sustainedMinutes', 'checkEveryMinutes', 'cooldownMinutes'] as const;
 export type GuardianSettingsAsk = { readonly mode?: GuardianMode; readonly conditions?: readonly GuardianConditionAsk[]; readonly join?: 'ALL' | 'ANY'; /** 0: at once, without the time it would have to last. */ readonly sustainedMinutes?: number; readonly during?: GuardianDuring; readonly checkEveryMinutes?: number;
   readonly cooldownMinutes?: number; readonly tellWhenOver?: boolean; readonly telegram?: boolean; readonly name?: string; readonly prepare?: GuardianPrepareAsk; /** The person's exact words for each time. */ readonly timesSaid?: Readonly<Partial<Record<(typeof TIMES)[number], string>>> };
@@ -87,8 +88,11 @@ const CONDITION = 'GUARDIAN_CONDITION_INVALID', RECIPE = 'GUARDIAN_RECIPE_INVALI
 const ofTypes = (metric: GuardianMetric): string => GUARDIAN_TYPES.filter(type => guardianMetrics(type).includes(metric)).join(' and ');
 /** A condition in the grammar every Guardian is stored in, or the first thing that is no part of one. Without conditions it is `start`, checked as often as was asked. */
 export function guardianCondition(type: GuardianType, { conditions, join, sustainedMinutes, checkEveryMinutes }: Pick<GuardianSettingsAsk, 'conditions' | 'join' | 'sustainedMinutes' | 'checkEveryMinutes'>, start: GuardianExpression, path = ''): GuardianMade<GuardianExpression> {
+  const whole = (expression: unknown): GuardianMade<GuardianExpression> => { const read = readGuardianExpression(expression, type);
+    return read.ok ? made(read.expression) : read.code === 'CONDITION_SUSTAINED_INVALID' ? refusal('SUSTAINED_INVALID', `${path}sustainedMinutes`, 'sustainedMinutes is at least checkEveryMinutes and at most 10080.', read.code)
+      : read.code === 'CONDITION_TOO_COMPLEX' ? refusal('CONDITIONS_TOO_MANY', `${path}conditions`, `One Guardian compares at most ${GUARDIAN_LIMITS.predicates} figures.`, read.code) : refusal('CONDITION_INVALID', `${path}conditions`, 'This is no condition of a Guardian.', read.code); };
   if (!conditions) return join || sustainedMinutes !== undefined ? refusal('CONDITIONS_REQUIRED', `${path}conditions`, 'join and sustainedMinutes are of the conditions: send the conditions too, whole.', CONDITION)
-    : made({ ...start, checkEveryMinutes: checkEveryMinutes ?? start.checkEveryMinutes });
+    : whole({ ...start, checkEveryMinutes: checkEveryMinutes ?? start.checkEveryMinutes });
   if (conditions.length > 1 && !join) return refusal('JOIN_REQUIRED', `${path}join`, 'With two or more conditions, say in join whether ALL must hold or ANY one is enough. Ask the person.', CONDITION);
   const nodes: unknown[] = [];
   for (const [i, { metric, comparison, threshold, sinceFirstCheck, otherNetworks, minTvlUsd }] of conditions.entries()) {
@@ -107,18 +111,17 @@ export function guardianCondition(type: GuardianType, { conditions, join, sustai
   }
   const all = nodes.length > 1 ? { op: join === 'ANY' ? 'OR' : 'AND', id: 'a1', nodes } : nodes[0], root = sustainedMinutes === undefined ? all : { op: 'SUSTAINED', id: 's1', minutes: sustainedMinutes, node: all };
   // A clock shorter than the type's usual interval is still seen at more than one check.
-  const every = checkEveryMinutes ?? (sustainedMinutes !== undefined && sustainedMinutes < 2 * start.checkEveryMinutes ? 5 : start.checkEveryMinutes), read = readGuardianExpression({ version: 1, root, checkEveryMinutes: every }, type);
-  if (read.ok) return made(read.expression);
-  return read.code === 'CONDITION_SUSTAINED_INVALID' ? refusal('SUSTAINED_INVALID', `${path}sustainedMinutes`, 'sustainedMinutes is at least checkEveryMinutes and at most 10080.', read.code)
-    : read.code === 'CONDITION_TOO_COMPLEX' ? refusal('CONDITIONS_TOO_MANY', `${path}conditions`, `One Guardian compares at most ${GUARDIAN_LIMITS.predicates} figures.`, read.code) : refusal('CONDITION_INVALID', `${path}conditions`, 'This is no condition of a Guardian.', read.code);
+  return whole({ version: 1, root, checkEveryMinutes: checkEveryMinutes ?? (sustainedMinutes !== undefined && sustainedMinutes < 2 * start.checkEveryMinutes ? 5 : start.checkEveryMinutes) });
 }
 const REPAIRS: readonly GuardianRecipe['kind'][] = ['REPAY', 'ADD_COLLATERAL'];
 /** Basis points exactly: a third decimal of a percent is not one. */
 const bpsOf = (percent: string): number | null => { const [whole = '0', part = ''] = percent.split('.'), bps = part.length > 2 ? NaN : Number(whole) * 100 + Number(part.padEnd(2, '0')); return bps >= 1 && bps <= 300 ? bps : null; };
 /** What to prepare, within the usual price difference unless the person named another. `networks`: where a coin is converted. */
-export function guardianRecipe(type: GuardianType, { step, untilMetric, until, rangePercent, slippagePercent, coin, keep }: GuardianPrepareAsk, networks: readonly string[], path = ''): GuardianMade<GuardianRecipe> {
+export function guardianRecipe(type: GuardianType, ask: GuardianPrepareAsk, networks: readonly string[], path = ''): GuardianMade<GuardianRecipe> {
+  const { step, untilMetric, until, rangePercent, slippagePercent, coin, keep } = ask, taken = OF_STEP[step] ?? [], extra = (Object.keys(ask) as (keyof GuardianPrepareAsk)[]).find(key => key !== 'step' && key !== 'said' && ask[key] !== undefined && !taken.includes(key));
   const told = `A ${type} Guardian prepares ${GUARDIAN_RECIPES[type].join(' or ')}. REPAY and ADD_COLLATERAL need untilMetric and until (a health factor above 1); CONVERT needs coin.`, no = (code: GuardianCallCode, field: string) => refusal(code, `${path}prepare.${field}`, told, RECIPE);
   if (!GUARDIAN_RECIPES[type].includes(step)) return no('STEP_NOT_OF_TYPE', 'step');
+  if (extra) return refusal('FIELD_NOT_TAKEN', `${path}prepare.${extra}`, `${step} takes ${taken.join(', ') || 'nothing else'}: ${extra} would be lost.`, RECIPE);
   if (REPAIRS.includes(step) && (until === undefined || !untilMetric)) return no('GOAL_REQUIRED', until === undefined ? 'until' : 'untilMetric');
   if (step === 'CONVERT' && !coin) return no('COIN_REQUIRED', 'coin');
   const slippageBps = slippagePercent === undefined ? DEFAULT_SLIPPAGE_BPS : bpsOf(slippagePercent);
@@ -133,25 +136,35 @@ export function guardianMode({ mode, prepare }: Pick<GuardianSettingsAsk, 'mode'
   return prepare && mode && mode !== 'PREPARE' ? refusal('MODE_CONFLICT', `${path}mode`, 'prepare goes with mode PREPARE only.', RECIPE) : made(prepare ? 'PREPARE' : mode ?? start);
 }
 const NOBODY: GuardianSaid = { type: null, mode: null, scope: { all: false, wallets: null, protocols: [], networks: [], assets: [] }, expression: null, recipe: null, cooldownMinutes: null, recovery: null, change: null, missing: [], preset: false, assumed: [] };
-const windowNode = (during: GuardianDuring | undefined): TimeWindow | null => during ? { op: 'DURING', id: 'w1', ...during } : null;
+const windowNode = (during: GuardianDuring | undefined): TimeWindow | null => during ? { op: 'DURING', id: 'w1', weekdays: [1, 2, 3, 4, 5, 6, 7], from: '00:00', to: '24:00', ...during } : null;
 /** What FloFi filled in of a recipe, for its owner to see. */
 const assumedIn = (prepare: GuardianPrepareAsk | undefined): readonly GuardianAssumed[] => !prepare ? [] : [...prepare.step === 'REBALANCE' && prepare.rangePercent === undefined ? ['RANGE' as const] : [], ...['REBALANCE', 'CONVERT'].includes(prepare.step) && prepare.slippagePercent === undefined ? ['SLIPPAGE' as const] : [],
   ...prepare.step === 'SUPPLY' && prepare.keep === undefined ? ['KEEP' as const] : []];
 /** A time of 0 is no part of a condition. */
 const lastingOf = ({ sustainedMinutes, ...ask }: GuardianSettingsAsk): GuardianSettingsAsk => sustainedMinutes ? { ...ask, sustainedMinutes } : ask;
 const REFUSED_TIME = (path: string) => refusal('SUSTAINED_INVALID', `${path}sustainedMinutes`, 'sustainedMinutes is at least checkEveryMinutes and at most 10080.', 'CONDITION_SUSTAINED_INVALID');
+/** Why a Guardian of this place could never find anything: a protocol without positions of its kind, or with none on these networks, or a health factor that no loan there states. Null: nothing says so. */
+export function guardianNowhere({ type, protocols = [], networks = [], conditions, prepare }: Pick<GuardianAsk, 'type' | 'protocols' | 'networks' | 'conditions' | 'prepare'>, path = ''): GuardianRefusal | null {
+  const at = (field: string) => path + field, strange = protocols.find(name => !PROTOCOL_TYPES[name]?.includes(type));
+  if (strange) return refusal('PROTOCOL_NOT_OF_TYPE', at('protocols'), GUARDIAN_TARGET[type] === 'ASSET' ? `A ${type} Guardian watches assets wherever they are: leave protocols out.` : `A ${type} Guardian does not watch ${strange}.`);
+  const elsewhere = protocols.find(name => !isOn(name, networks));
+  if (elsewhere) return refusal('PROTOCOL_NOT_ON_NETWORK', at('networks'), `${elsewhere} has no positions on ${networks.map(networkName).join(' or ')}. Ask the person which one they mean.`);
+  const onlyElsewhere = withoutHealth(protocols, networks), health = conditions?.findIndex(item => item.metric === 'HEALTH_FACTOR') ?? -1;
+  if (onlyElsewhere && health >= 0) return refusal('HEALTH_FACTOR_ONLY_ON_AAVE', at(`conditions[${health}].metric`), 'Only Aave states a health factor. Elsewhere use LIQUIDATION_DISTANCE or LTV, and ask the person for that number.', CONDITION);
+  return onlyElsewhere && prepare?.untilMetric === 'HEALTH_FACTOR' ? refusal('HEALTH_FACTOR_ONLY_ON_AAVE', at('prepare.untilMetric'), 'Only Aave states a health factor. Elsewhere the goal is an LTV: ask the person for it.', RECIPE) : null;
+}
+/** A repayment that ends where the alert is still on is two numbers in each other's place. Null: it is not. */
+export function guardianShort({ conditions, prepare }: Pick<GuardianAsk, 'conditions' | 'prepare'>, path = ''): GuardianRefusal | null {
+  const short = prepare?.until !== undefined && conditions?.find(({ metric, comparison, threshold }) => metric === prepare.untilMetric && threshold !== undefined && compareDecimals(prepare.until!, threshold) === (metric === 'LTV' ? 1 : -1) && (comparison === 'LT' || comparison === 'LTE') === (metric !== 'LTV'));
+  return short ? refusal('GOAL_INVALID', `${path}prepare.until`, `The goal ${prepare!.until} is on the wrong side of the alert at ${short.threshold}. Check which number is which, or ask.`, RECIPE) : null;
+}
 /** A new Guardian as a request that is whole (`guardian-authoring.ts`), so the same cards and links are made of it as of the person's own words. */
 export function guardianSaidOf(ask: GuardianAsk, path = ''): GuardianMade<GuardianSaid> {
   const { type, protocols = [], networks = [], assets = [], during, prepare } = ask, start = guardianPreset(type, { aave: protocols.length === 1 && protocols[0] === 'Aave V3' }), at = (field: string) => path + field;
-  const strange = protocols.find(name => !PROTOCOL_TYPES[name]?.includes(type)), nowhere = networks.find(network => !(MARKET_NETWORKS as readonly string[]).includes(network)), pools = type === 'LIQUIDITY' || type === 'REWARDS';
-  if (strange) return refusal('PROTOCOL_NOT_OF_TYPE', at('protocols'), GUARDIAN_TARGET[type] === 'ASSET' ? `A ${type} Guardian watches assets wherever they are: leave protocols out.` : `A ${type} Guardian does not watch ${strange}.`);
-  if (nowhere) return refusal('NETWORK_NOT_WATCHED', at('networks'), `No Guardian watches ${nowhere}. It can watch ${MARKET_NETWORKS.join(', ')}.`);
+  const unwatched = networks.find(network => !(MARKET_NETWORKS as readonly string[]).includes(network)), pools = type === 'LIQUIDITY' || type === 'REWARDS', nowhere = guardianNowhere(ask, path), short = guardianShort(ask, path);
+  if (unwatched) return refusal('NETWORK_NOT_WATCHED', at('networks'), `No Guardian watches ${unwatched}. It can watch ${MARKET_NETWORKS.join(', ')}.`);
   if (pools && assets.length > 2) return refusal('ASSETS_TOO_MANY', at('assets'), 'A pool has two assets: send one Guardian for each pool.');
-  const elsewhere = protocols.find(name => !isOn(name, networks));
-  if (elsewhere) return refusal('PROTOCOL_NOT_ON_NETWORK', at('networks'), `${elsewhere} has no positions on ${networks.map(networkName).join(' or ')}. Ask the person which one they mean.`);
-  const onlyElsewhere = withoutHealth(protocols, networks), health = ask.conditions?.findIndex(item => item.metric === 'HEALTH_FACTOR') ?? -1;
-  if (onlyElsewhere && health >= 0) return refusal('HEALTH_FACTOR_ONLY_ON_AAVE', at(`conditions[${health}].metric`), 'Only Aave states a health factor. Elsewhere use LIQUIDATION_DISTANCE or LTV, and ask the person for that number.', CONDITION);
-  if (onlyElsewhere && prepare?.untilMetric === 'HEALTH_FACTOR') return refusal('HEALTH_FACTOR_ONLY_ON_AAVE', at('prepare.untilMetric'), 'Only Aave states a health factor. Elsewhere the goal is an LTV: ask the person for it.', RECIPE);
+  if (nowhere) return nowhere;
   if (ask.conditions?.some(item => item.metric === 'AVAILABLE_BALANCE') && assets.length !== 1) return refusal('ONE_ASSET_REQUIRED', at('assets'), 'AVAILABLE_BALANCE counts one asset: name exactly one, and send one Guardian for each.', CONDITION);
   const condition = ask.conditions ? guardianCondition(type, lastingOf(ask), start.expression, path) : ask.join ? guardianCondition(type, { join: ask.join }, start.expression, path) : made(start.expression);
   if (!condition.ok) return condition;
@@ -160,9 +173,7 @@ export function guardianSaidOf(ask: GuardianAsk, path = ''): GuardianMade<Guardi
   if (mode.value === 'PREPARE' && !prepare) return refusal('STEP_REQUIRED', at('prepare'), `Say in prepare what to prepare: ${GUARDIAN_RECIPES[type].join(' or ')}.`, RECIPE);
   const recipe = prepare ? guardianRecipe(type, prepare, networks, path) : null;
   if (recipe && !recipe.ok) return recipe;
-  // A repayment that ends where the alert is still on is two numbers in each other's place.
-  const short = prepare?.until !== undefined && ask.conditions?.find(({ metric, comparison, threshold }) => metric === prepare.untilMetric && threshold !== undefined && compareDecimals(prepare.until!, threshold) === (metric === 'LTV' ? 1 : -1) && (comparison === 'LT' || comparison === 'LTE') === (metric !== 'LTV'));
-  if (short) return refusal('GOAL_INVALID', at('prepare.until'), `The goal ${prepare!.until} is on the wrong side of the alert at ${short.threshold}. Check which number is which, or ask.`, RECIPE);
+  if (short) return short;
   // A time said without a number is of FloFi's own starting point, and days and hours are of all of it, exactly as in an edit.
   const minutes = ask.conditions ? null : ask.sustainedMinutes ?? null, every = ask.conditions ? null : ask.checkEveryMinutes ?? null, window = windowNode(during);
   const timed = minutes !== null || every !== null || window ? guardianEdited({ type, mode: 'NOTIFY', expression: condition.value, cooldownMinutes: start.cooldownMinutes, recovery: start.recovery, recipe: null },
@@ -182,7 +193,7 @@ export function guardianChangeOf(set: GuardianSet, type: GuardianType, networks:
   if (recipe && !recipe.ok) return recipe;
   const amount = (value: string): GuardianAmount => ({ value, readings: [value], unit: threshold!.unit === 'RATIO' ? null : threshold!.unit, symbol: null }), minutes = condition && set.sustainedMinutes ? null : set.sustainedMinutes ?? null, every = condition ? null : set.checkEveryMinutes ?? null, window = windowNode(during);
   return made({ ...NOBODY, mode: set.mode || prepare ? mode.value : null, expression: condition?.ok ? condition.value : null, recipe: recipe?.ok ? recipe.value : null, cooldownMinutes: set.cooldownMinutes ?? null, recovery: set.tellWhenOver ?? null, assumed: assumedIn(prepare),
-    change: threshold || minutes !== null || every !== null || window ? { amount: threshold ? amount(threshold.value) : null, from: threshold?.from === undefined ? null : amount(threshold.from), comparison: threshold?.comparison ?? null, minutes, checkEveryMinutes: every, window,
+    change: threshold || minutes !== null || every !== null || window ? { amount: threshold ? amount(threshold.value) : null, from: threshold?.from === undefined ? null : amount(threshold.from), comparison: threshold?.comparison ?? null, minutes, checkEveryMinutes: every, window, ...during ? { during } : {},
       metrics: threshold?.metric ? [threshold.metric] : [] } : null });
 }
 /** The values of a step the call names, over the ones it has already: a value that is not named is never put back to the usual one. Null: nothing of it changes. */
@@ -358,10 +369,10 @@ function conditionOf(value: unknown, path: string): GuardianConditionAsk {
 }
 function duringOf(value: unknown, path: string): GuardianDuring {
   const raw = fieldsOf(value, path, ['weekdays', 'from', 'to']), no = (field: string, detail: string) => refuse('WINDOW_INVALID', path + field, detail);
-  const weekdays = raw.weekdays === undefined ? [1, 2, 3, 4, 5, 6, 7] : [...new Set(listed(raw.weekdays, `${path}weekdays`, 7).map((day, i) => wholeOf(day, `${path}weekdays[${i}]`, 1, 7)))].sort((a, b) => a - b), from = raw.from ?? '00:00', to = raw.to ?? '24:00';
+  const weekdays = raw.weekdays === undefined ? undefined : [...new Set(listed(raw.weekdays, `${path}weekdays`, 7).map((day, i) => wholeOf(day, `${path}weekdays[${i}]`, 1, 7)))].sort((a, b) => a - b), from = raw.from ?? '00:00', to = raw.to ?? '24:00';
   if (!validTime(from)) return no('from', 'A time such as 09:00.');
   if (typeof to !== 'string' || to !== '24:00' && !validTime(to) || to === from) return no('to', 'A time such as 18:00, or 24:00, and not the same as from.');
-  return weekdays.length === 7 && from === '00:00' && to === '24:00' ? no('weekdays', 'Every day at every hour is no limit: leave during out.') : { weekdays, from, to };
+  return (weekdays?.length ?? 7) === 7 && from === '00:00' && to === '24:00' ? no('weekdays', 'Every day at every hour is no limit: leave during out.') : { ...weekdays ? { weekdays } : {}, ...raw.from === undefined ? {} : { from }, ...raw.to === undefined ? {} : { to } };
 }
 const SETTINGS = ['mode', 'conditions', 'join', 'sustainedMinutes', 'during', 'checkEveryMinutes', 'cooldownMinutes', 'tellWhenOver', 'telegram', 'name', 'prepare', 'timesSaid'] as const;
 const RANGES: Readonly<Record<(typeof TIMES)[number], readonly [number, number]>> = { sustainedMinutes: [5, EXPRESSION_LIMITS.sustainedMinutes], checkEveryMinutes: [5, 1_440], cooldownMinutes: [0, GUARDIAN_LIMITS.cooldownMinutes] };

@@ -14,8 +14,8 @@ vi.mock('./copilot-automation-proposal', () => ({ CopilotAutomationProposal: () 
 vi.mock('./copilot-automation-calls', () => ({ CopilotAutomationCalls: ({ call }: { call: { op: string } }) => `SAVED ${call.op}` }));
 vi.mock('./copilot-account-card', () => ({ AccountCards: ({ records }: { records: readonly { proposalId: string }[] }) => `ACCOUNT ${records.map(record => record.proposalId).join()}` }));
 vi.mock('./copilot-guardian-card', () => ({ GuardianCards: ({ records }: { records: readonly unknown[] }) => `GUARDIANS ${records.length}` }));
-const { CopilotPanel } = await import('./copilot-panel');
-const { CopilotAutomationProposals } = await import('./copilot-automation-proposal'), { CopilotAutomationCalls } = await import('./copilot-automation-calls'), { GuardianCards } = await import('./copilot-guardian-card');
+const { CopilotPanel, focusAfterCard } = await import('./copilot-panel');
+const { CopilotAutomationProposals } = await import('./copilot-automation-proposal'), { CopilotAutomationCalls } = await import('./copilot-automation-calls'), { GuardianCards } = await import('./copilot-guardian-card'), accountCard = await import('./copilot-account-card'), proposalCard = await import('./copilot-automation-proposal');
 
 const input = { version: 1, kind: 'PRICE_TRIGGER', name: 'Alert: ETH', timezone: 'UTC', condition: { asset: 'ETH', type: 'PRICE_BELOW', threshold: '3000' }, action: null, limits: { maxAmountPerExecution: null, maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null }, expiresAt: null };
 const messages: ChatMessage[] = [{ id: 1, role: 'you', text: 'two alerts, my contacts and remove Ana' }, { id: 2, role: 'ai', text: 'Two proposals.', options: ['Undo this change'] }, { id: 3, role: 'ai', text: 'Remove Ana?', options: ['Review workflow'] }];
@@ -46,9 +46,10 @@ describe('while it is being answered', () => {
   /** The rows of the conversation, each by what it says. */
   const rows = (more: { messages?: readonly ChatMessage[]; streamed?: unknown; reading?: boolean; anchored?: boolean }) => { const value = draw(conversation({ automationCards: [], accountCards: [], busy: true, reading: more.reading ?? false, messages: more.messages ?? asked, ...more.anchored === undefined ? {} : { anchored: more.anchored }, copilot: { mode: 'live', enabled: true, busy: true, mayInterpret: true, portfolio: vi.fn(), streamed: more.streamed ?? null } }));
     return treeNodes(value).filter(node => typeof (node as { props?: { className?: unknown } }).props?.className === 'string' && /^chat-row /.test((node as unknown as { props: { className: string } }).props.className)).map(node => treeText(node).replace(/^FLOFI COPILOT · AI|^FLOFI|^YOU/, '').trim()); };
-  it('the words are a row of their own and what is running is the row below: when they become a message, no row changes', () => {
+  it('the words are a row of their own and the wait is the row below, in one text from the question to the whole answer: when they become a message, no row changes', () => {
     const tools = { progress: 'TOOLS', tools: ['show_portfolio_report'] }; expect(rows({ reading: true })).toEqual(['what is slippage? and my balance', 'Interpreting your message…']);
-    const writing = rows({ reading: true, streamed: { text: words.text, ...tools } }); expect(writing).toEqual(['what is slippage? and my balance', 'Slippage is a price move.', 'Reading your portfolio…']); expect(rows({ messages: [...asked, words], streamed: { text: '', ...tools } })).toEqual(writing);
+    const writing = rows({ reading: true, streamed: { text: words.text, ...tools } }); expect(writing).toEqual(['what is slippage? and my balance', 'Slippage is a price move.', 'Interpreting your message…']); expect(rows({ messages: [...asked, words], streamed: { text: '', ...tools } })).toEqual(writing);
+    for (const running of [tools, { progress: 'TOOLS', tools: ['get_quote'] }, { progress: 'WORKFLOW', tools: [] }]) expect(rows({ reading: true, streamed: { text: '', ...running } })).toEqual(['what is slippage? and my balance', 'Interpreting your message…']);
     expect(rows({ reading: true, streamed: { text: words.text, progress: null, tools: [] } })).toEqual(writing.slice(0, 2));
   });
   it('a message that has been read is not said to be read again, under an answer or while a change of the plan lands', () => { expect(rows({ messages: [...asked, words] })).toHaveLength(2); expect(rows({ reading: false })).toHaveLength(1); });
@@ -73,8 +74,26 @@ describe('several cards at once', () => {
     const given = (more: Record<string, unknown>) => { draw(conversation({ automationCalls: [{ proposalId: 'd', key: 'k', call: { op: 'LIST' } }], guardianCards: [{ proposalId: 'e', key: 'k', card: {} }], accountScope: 'page', ...more })); return [CopilotAutomationProposals, CopilotAutomationCalls, GuardianCards].map(card => (tree.propsOf(card as never)[0] as unknown as { scope?: string }).scope); };
     expect(given({})).toEqual(['page', 'page', 'page']); for (const more of [{ anchored: false }, { accountScope: null }]) expect(given(more)).toEqual([undefined, undefined, undefined]);
   });
+  it('the account cards and the one proposal of an older conversation are given it too', () => {
+    const { AccountCards } = accountCard, { CopilotAutomationProposal } = proposalCard, given = (more: Record<string, unknown>) => { draw(conversation({ automationCards: [], automation: input, accountScope: 'page', ...more })); return [AccountCards, CopilotAutomationProposal].map(card => (tree.propsOf(card as never)[0] as unknown as { scope?: string }).scope); };
+    expect(given({})).toEqual(['page', 'page']); for (const more of [{ anchored: false }, { accountScope: null }]) expect(given(more)).toEqual([undefined, undefined]);
+  });
+  it('what became of a button is told with the wallet it was pressed for', () => {
+    const wallet = { namespace: 'eip155', address: `0x${'1'.repeat(40)}` }, chat = conversation(); draw(chat, { automation: { owner: wallet, kind: null, proof: null, walletFor: () => ({ owner: wallet }), principals: [] } }); const report = { text: null, recall: 'x' };
+    (tree.propsOf(CopilotAutomationProposals)[0] as unknown as { onReport(id: string, report: unknown): void }).onReport('a', report); expect(chat.automationCardChanged.report).toHaveBeenCalledExactlyOnceWith('a', report, wallet);
+  });
   it('a created one is kept with the wallet it was created in', () => {
     const wallet = { namespace: 'eip155', address: `0x${'1'.repeat(40)}` }, refreshed = vi.fn(); draw(conversation(), { automation: { owner: wallet, kind: null, proof: null, walletFor: () => ({ owner: wallet }), principals: [], onCreated: refreshed } });
     (tree.propsOf(CopilotAutomationProposals)[0] as unknown as { onCreated(id: string, rule: string): void }).onCreated('a', 'rule'); expect(created).toHaveBeenCalledWith('a', 'rule', wallet); expect(refreshed).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the keyboard, when the card it was on is gone', () => {
+  const place = (more: object = {}) => ({ isConnected: true, focus: vi.fn(), setAttribute: vi.fn(), ...more }) as unknown as HTMLElement & { focus: ReturnType<typeof vi.fn> };
+  it('goes to the newest message, and is taken from nobody who is somewhere else or whose card is still there', () => {
+    const message = place(), log = { querySelectorAll: () => [place(), message] } as unknown as HTMLElement, body = place(), document = { activeElement: body, body } as unknown as Document;
+    expect(focusAfterCard(place(), log, document)).toBe(false); expect(focusAfterCard(null, log, document)).toBe(false); expect(message.focus).not.toHaveBeenCalled();
+    expect(focusAfterCard(place({ isConnected: false }), log, { activeElement: place(), body } as unknown as Document)).toBe(true); expect(message.focus).not.toHaveBeenCalled();
+    expect(focusAfterCard(place({ isConnected: false }), log, document)).toBe(true); expect(message.setAttribute).toHaveBeenCalledWith('tabindex', '-1'); expect(message.focus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true });
   });
 });

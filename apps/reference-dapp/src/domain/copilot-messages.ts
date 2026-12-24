@@ -254,6 +254,8 @@ const EN = {
   addressFromEarlier: 'The destination address comes from an earlier message of yours in this conversation. Check it before you apply.',
   amountFromConversation: 'The amount is FloFi\'s reading of the conversation, not a number in your last request. Check it before you apply.',
   networkFromConversation: 'The network is FloFi\'s reading of the conversation, not one named in your last request. Check it before you apply.',
+  /** BUILD-FLOFI-AI-ORCHESTRATION-001: a lending protocol the person named too, that no step of the request uses. */
+  protocolBeside: (named: string, used: string) => `You also named ${named}. This step uses ${used}.`,
   tokenFromConversation: (token: string) => `${token} is FloFi's reading of the conversation, not a token you named. Check it before you apply.`,
   tokenUnsupported: (subject: string) => `That token is not supported for ${subject}.`,
   tokenNotFound: (token: string) => `Flofi could not find the token ${token} in your message. Which token do you mean?`,
@@ -530,6 +532,7 @@ const PT: CopilotCopy = {
   addressFromEarlier: 'O endereço de destino vem de uma mensagem anterior sua nesta conversa. Confira antes de aplicar.',
   amountFromConversation: 'O valor é a leitura que a FloFi fez da conversa, não um número do seu último pedido. Confira antes de aplicar.',
   networkFromConversation: 'A rede é a leitura que a FloFi fez da conversa, não uma rede citada no seu último pedido. Confira antes de aplicar.',
+  protocolBeside: (named, used) => `Você também citou ${named}. Este passo usa ${used}.`,
   tokenFromConversation: (token: string) => `${token} é a leitura que a FloFi fez da conversa, não um token que você citou. Confira antes de aplicar.`,
   get capabilities() { return capabilityText('PT'); },
   get compositionUnsupported() { return PT_COMPOSITION(); },

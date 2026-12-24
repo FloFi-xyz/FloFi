@@ -9,7 +9,7 @@
 import { formatScaled, parseScaled, truncateDecimal } from '../automations/decimal.ts';
 import { validateAutomationInput, type AutomationInput } from '../automations/definition.ts';
 import { actionText, ERROR_TEXT, formatWhen, OUTCOME_LABEL, scheduleText, tokenLabel, usd } from '../automations/explain.ts';
-import { inUnit, metricUnit, predicatesOf, type Predicate, type TimeWindow } from '../automations/expression.ts';
+import { dayName, inUnit, metricUnit, predicatesOf, type Predicate, type TimeWindow } from '../automations/expression.ts';
 import { bindingViolation } from '../automations/limits.ts';
 import type { ObservationView, OccurrenceView, RuleHistoryView, RuleView } from '../automations/views.ts';
 import type { Language } from '../i18n/language.ts';
@@ -94,7 +94,8 @@ export const CHANGE_TEXT = {
   UNREAD: { EN: 'FloFi could not read the automations of {0} now.', PT: 'O FloFi não conseguiu ler as automações de {0} agora.' }, WAITING_NONE: { EN: 'Nothing is waiting for you.', PT: 'Nada está esperando por você.' }, GUARDIANS: { EN: 'See your Guardian alerts', PT: 'Ver os alertas dos seus Guardians' },
   PAUSE_ALL: { EN: 'Pause {0} automations', PT: 'Pausar {0} automações' }, RESUME_ALL: { EN: 'Resume {0} automations', PT: 'Retomar {0} automações' }, ARCHIVE_ALL: { EN: 'Archive {0} automations', PT: 'Arquivar {0} automações' },
   PAUSED: { EN: 'Paused: {0}.', PT: 'Pausada: {0}.' }, RESUMED: { EN: 'Resumed: {0}.', PT: 'Retomada: {0}.' }, ARCHIVED: { EN: 'Archived: {0}.', PT: 'Arquivada: {0}.' }, UPDATED: { EN: 'Saved: {0}.', PT: 'Salva: {0}.' }, PART_DONE: { EN: '{0} of {1} done.', PT: '{0} de {1} feitas.' }, WAITING: { EN: 'Waiting until {0}', PT: 'Esperando até {0}' },
-  DISMISSED: { EN: 'Dismissed: {0}.', PT: 'Dispensada: {0}.' }, NOT_CREATED: { EN: 'The automation was not created. {0}', PT: 'A automação não foi criada. {0}' }, CREATED: { EN: 'Automation created: {0}.', PT: 'Automação criada: {0}.' }, HISTORY_NONE: { EN: 'Nothing was recorded yet.', PT: 'Nada foi registrado ainda.' },
+  DISMISSED: { EN: 'Dismissed: {0}.', PT: 'Dispensada: {0}.' }, NOT_CREATED: { EN: 'The automation was not created. {0}', PT: 'A automação não foi criada. {0}' }, MAYBE_SAVED: { EN: 'That automation may already be saved: the answer did not arrive. Try again in a moment.', PT: 'Essa automação pode já estar salva: a resposta não chegou. Tente de novo em instantes.' }, CREATED: { EN: 'Automation created: {0}.', PT: 'Automação criada: {0}.' }, HISTORY_NONE: { EN: 'Nothing was recorded yet.', PT: 'Nada foi registrado ainda.' },
+  DAYS_LEAVE: { EN: 'These days leave: {0}.', PT: 'Estes dias saem: {0}.' }, DAYS_BACK: { EN: 'These days leave the exception: {0}.', PT: 'Estes dias saem da exceção: {0}.' },
   AMOUNT: { EN: 'The amount: {0}', PT: 'O valor: {0}' }, CONDITION: { EN: 'The condition: {0}', PT: 'A condição: {0}' },
 } as const;
 export type ChangeTextKey = keyof typeof CHANGE_TEXT;
@@ -146,6 +147,8 @@ class Edit {
   limits: PriceTrigger['limits'] | null;
   schedule: Extract<AutomationInput, { schedule: unknown }>['schedule'] | null;
   name: string | null = null;
+  /** What a change takes away and its words did not say. */
+  readonly notes: string[] = [];
   constructor(before: AutomationInput, ctx: RuleContext, picks: readonly ChangePick[], namespace: string) {
     const expression = before.kind === 'PRICE_TRIGGER' ? expressionOfInput(before) : null;
     this.before = before; this.ctx = ctx; this.picks = picks; this.namespace = namespace; this.resolver = new RuleResolver(ctx, picks.flatMap(pick => pick.at === undefined ? [] : [pick]));
@@ -240,13 +243,17 @@ class Edit {
   }
   held(card: string): string { let text = ''; changeCard(this.condition(), card, node => { text = this.say(node); return node; }); return text; }
   time(change: Extract<RuleChange, { type: 'TIME' }>, i: number): void {
-    const root = this.condition(), denied = (id: string) => { let not = false; changeCard(root, id, node => { not = unwrap(node).modifiers.some(m => m.op === 'NOT'); return node; }); return not; };
-    const weekdays = change.weekdays.map(day => RULE_WEEKDAYS.indexOf(day) + 1).sort((a, b) => a - b), windows = windowsOf(root).filter(id => denied(id) === change.outside);
+    const root = this.condition(), nots = new Map(windowsOf(root).map(id => [id, deniedAt(root, id)])), weekdays = change.weekdays.map(day => RULE_WEEKDAYS.indexOf(day) + 1).sort((a, b) => a - b);
+    const windows = [...nots].flatMap(([id, denied]) => denied.length === (change.outside ? 1 : 0) && denied.every(not => not === id) ? [id] : []);
+    // Days inside a "not" of more than them say the opposite of what they read, and nobody can tell which was meant.
+    if (!windows.length && [...nots].some(([id, denied]) => denied.some(not => not !== id))) return this.stop('SEVERAL');
     // Days left out beside days that are kept are one more part; the same kind of part said again is that one, changed.
     if (!windows.length) { const window: TimeWindow = { op: 'DURING', id: 'w', weekdays: weekdays.length ? weekdays : [1, 2, 3, 4, 5, 6, 7], from: change.from ?? '00:00', to: change.to ?? '24:00' }; return this.joined('AND', this.fresh(change.outside ? { op: 'NOT', id: 'n', node: window } : window)); }
     const id = this.one(i, 'WHICH', windows.map(window => ({ label: this.held(window), choice: `node:${window}`, value: window })));
-    this.root = setCore<TimeWindow>(root, id, core => ({ ...core, ...weekdays.length ? { weekdays } : {}, ...change.from ? { from: change.from } : {}, ...change.to ? { to: change.to } : {} }));
+    // The days said take the place of the ones there were: the ones that leave are said, because the model that sent them never saw these.
+    this.root = setCore<TimeWindow>(root, id, core => { if (weekdays.length) this.left(core.weekdays.filter(day => !weekdays.includes(day)), change.outside); return { ...core, ...weekdays.length ? { weekdays } : {}, ...change.from ? { from: change.from } : {}, ...change.to ? { to: change.to } : {} }; });
   }
+  left(days: readonly number[], outside: boolean): void { if (days.length) this.notes.push(changeText(outside ? 'DAYS_BACK' : 'DAYS_LEAVE', this.language, days.map(day => dayName(day, this.language)).join(', '))); }
   add(change: Extract<RuleChange, { type: 'ADD' }>, i: number): void {
     const root = this.condition(), draft = conditionDraft(change.condition, this.resolver, `change.${i}`, `changes[${i}].condition`);
     if (!draft) return;
@@ -292,7 +299,7 @@ class Edit {
     if (same(input, before)) return { kind: 'REFUSED', text: changeText('SAME', this.language) };
     const over = overLimit(input, before), valid = validateAutomationInput(input, ctx.now), code = over ?? (valid.ok ? null : valid.code);
     if (code) return { kind: 'REFUSED', text: translate(this.language, ERROR_TEXT[code] ?? ERROR_TEXT.AUTOMATION_INPUT_INVALID!) };
-    return { kind: 'CHANGED', input, notes: unwritten(changes, ctx) };
+    return { kind: 'CHANGED', input, notes: [...this.notes, ...unwritten(changes, ctx)] };
   }
 }
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'] as const;
@@ -304,8 +311,8 @@ function overLimit(input: AutomationInput, before: AutomationInput): string | nu
   if (!('limits' in input) || input.action?.kind !== 'ROUTE') return null;
   return bindingViolation(input.limits, { asset: '', amount: input.action.amount }, input.action.slippageBps) ?? (capped(input) && !('limits' in before && capped(before)) ? 'LIMIT_PERIOD_AMOUNT' : null);
 }
-/** What the amount of a trade is in: the coin a purchase spends, or the asset a sale sells. */
-const amountAsset = (action: Route): string => action.side === 'BUY' ? action.asset !== 'TOKEN' && action.quote || purchaseQuote(action.network) : tradedName(action) ?? '';
+/** What the amount of a trade, and every limit of it, is in: the coin a purchase spends, or the asset a sale sells. */
+export const amountAsset = (action: Route): string => action.side === 'BUY' ? action.asset !== 'TOKEN' && action.quote || purchaseQuote(action.network) : tradedName(action) ?? '';
 /** Whether a number said in this unit is a number of that amount. Dollars are what a purchase spends, and never how much of an asset is sold. */
 function spendsIn(action: Route, unit: RuleUnit | null, spend: string | null): boolean {
   const said = spend ? amountUnit(spend) : unit === 'USD' ? 'USD' : null;
@@ -353,8 +360,10 @@ export function replaceRule(before: AutomationInput, next: AutomationInput, lang
   const refused = (text: string): ChangeOutcome => ({ kind: 'REFUSED', text }), routeOf = (input: AutomationInput) => 'action' in input && input.action?.kind === 'ROUTE' ? input.action : null, [old, trade] = [routeOf(before), routeOf(next)];
   if (before.kind !== next.kind || 'action' in before && before.action?.kind === 'SAVED_WORKFLOW') return refused(changeText('PAGE', language));
   if (next.expiresAt && Date.parse(next.expiresAt) !== Date.parse(before.expiresAt ?? '')) return refused(changeText('END', language));
+  // A name the person gives is neither the one FloFi makes for what it was nor for what it is now: only that one takes the place of a name of theirs.
+  const made = (name: string, ...rules: readonly AutomationInput[]) => rules.some(rule => (['EN', 'PT'] as const).some(own => ruleName(rule, own) === name)), name = made(before.name, before) || !made(next.name, before, next) ? next.name : before.name;
   const usualZone = timezone !== undefined && timeZoneOf(next) === timezone, build = (said: 'ZONE' | 'SLIPPAGE' | 'INTERVAL' | null): AutomationInput | null => {
-    let input = inTimeZone({ ...next, expiresAt: before.expiresAt, name: ruleName(before, language) === before.name ? next.name : before.name } as AutomationInput, said !== 'ZONE' && usualZone ? timeZoneOf(before) : timeZoneOf(next));
+    let input = inTimeZone({ ...next, expiresAt: before.expiresAt, name } as AutomationInput, said !== 'ZONE' && usualZone ? timeZoneOf(before) : timeZoneOf(next));
     const zone = timeZoneOf(input);
     if (said !== 'SLIPPAGE' && old && trade && trade.slippageBps === DEFAULT_SLIPPAGE_BPS && 'action' in input) input = { ...input, action: { ...trade, slippageBps: old.slippageBps } } as AutomationInput;
     if ('limits' in before && 'limits' in input) {
@@ -393,8 +402,8 @@ const ruleSentence = (input: AutomationInput, language: Language): string => inp
 /** The limits that are different. A first maximum that is the amount itself follows it and says nothing. */
 function limitRows(before: AutomationInput, after: AutomationInput, t: (key: string) => string): readonly RuleDifference[] {
   if (!('limits' in before) || !('limits' in after)) return [];
-  const none = t('None'), of = ({ limits: l, action }: Extract<AutomationInput, { limits: unknown }>) => ({ 'Max per execution': !l.maxAmountPerExecution || action?.kind === 'ROUTE' && action.amount === l.maxAmountPerExecution ? none : l.maxAmountPerExecution,
-    'Max amount per period': l.maxAmountPerPeriod ? `${l.maxAmountPerPeriod.amount} / ${t(l.maxAmountPerPeriod.period.toLowerCase())}` : none, 'Max proposals per period': l.maxOccurrencesPerPeriod ? `${l.maxOccurrencesPerPeriod.count} / ${t(l.maxOccurrencesPerPeriod.period.toLowerCase())}` : none,
+  const none = t('None'), counted = (action: Extract<AutomationInput, { limits: unknown }>['action']) => action?.kind === 'ROUTE' ? ` ${amountAsset(action)}` : '', of = ({ limits: l, action }: Extract<AutomationInput, { limits: unknown }>) => ({ 'Max per execution': !l.maxAmountPerExecution || action?.kind === 'ROUTE' && action.amount === l.maxAmountPerExecution ? none : `${l.maxAmountPerExecution}${counted(action)}`,
+    'Max amount per period': l.maxAmountPerPeriod ? `${l.maxAmountPerPeriod.amount}${counted(action)} / ${t(l.maxAmountPerPeriod.period.toLowerCase())}` : none, 'Max proposals per period': l.maxOccurrencesPerPeriod ? `${l.maxOccurrencesPerPeriod.count} / ${t(l.maxOccurrencesPerPeriod.period.toLowerCase())}` : none,
     'Cooldown (minutes)': l.cooldownMinutes ? String(l.cooldownMinutes) : none, 'Max price difference limit': l.maxSlippageBps === null ? none : priceDifferenceLabel(l.maxSlippageBps) }), [from, to] = [of(before), of(after)];
   return Object.entries(from).map(([label, value]) => ({ label: t(label), from: value, to: to[label as keyof typeof to] }));
 }

@@ -80,7 +80,7 @@ type Pace = { model?: number; hangs?: boolean; snapshot?: number; yields?: numbe
 function bench(kind: 'webhook' | 'dispatch', pace: Pace, answers: readonly CopilotAgentResult[]) {
   const env = telegramEnv({ FLOFI_CHANNEL_COPILOT: 'enabled' }).env, read = readChannelDeployment(env); if (!read.ok) throw new Error(JSON.stringify(read));
   const { core } = read.deployment, memory = memoryStore(), script = [...answers], requests: CopilotAgentRequest[] = [], reads = { snapshot: 0, yields: 0 }, sent: { at: number; text: string; link: string | null }[] = [], now = () => new Date();
-  const agent: ChannelAgent = async (request, options) => { requests.push(request); await sleep(pace.hangs ? 3_600_000 : Math.min(pace.model ?? Infinity, options!.deadlineMs!)); const next = script.shift(); if (!next) throw new Error('unexpected model call'); return next; };
+  const charged: (string | undefined)[] = [], agent: ChannelAgent = async (request, options) => { requests.push(request); charged.push(options?.conversationId); await sleep(pace.hangs ? 3_600_000 : Math.min(pace.model ?? Infinity, options!.deadlineMs!)); const next = script.shift(); if (!next) throw new Error('unexpected model call'); return next; };
   const interpreter: ChannelInterpreter = Object.assign(async () => ({ ok: false as const, code: 'COPILOT_UNAVAILABLE' }), { agent });
   const adapter: ChannelAdapter = { channel: 'TELEGRAM', clientId: 'telegram:1', displayName: 'Telegram', windowHours: null, outsideWindow: ['REPLY', 'APPROVAL', 'NOTIFICATION'], deliveryReports: [], confirmsUncertainSends: false, choicesFit: () => true, linkWithChoices: true,
     send: async (_to, reply) => { await sleep(pace.send ?? 300); sent.push({ at: Date.now(), text: reply.text, link: reply.link?.url ?? null }); return { ok: true, providerMessageId: `1:${sent.length}` }; } };
@@ -88,13 +88,13 @@ function bench(kind: 'webhook' | 'dispatch', pace: Pace, answers: readonly Copil
   const access = { tag: 'grant', wallets: [{ namespace: 'eip155' as const, address: FIXTURE_EVM }, { namespace: 'solana' as const, address: FIXTURE_SOLANA }, { namespace: 'eip155' as const, address: FIXTURE_OTHER_EVM }], port: { balances: async () => { throw new Error('unused'); }, snapshot: async (wallets: never) => { reads.snapshot += 1; await sleep(pace.snapshot ?? 500); return { ok: true, snapshot: fixtureSnapshot({ wallets }) }; } } };
   const platform = { origin: core.origin, scheme: channelApprovalScheme(core.keys), handoffs, allow: async () => true, policy: core.policy, workflowRuns: null,
     runtime: { ...recordingRuntime([]), preview: async () => { await sleep(pace.preview ?? 1_000); return { ok: false, code: 'PREVIEW_UNAVAILABLE' }; } } } as unknown as ChannelContext['platform'];
-  const stopped: unknown[] = [], log = { info: () => undefined, warn: (_event: string, fields?: unknown) => { stopped.push(fields); } };
+  const stopped: unknown[] = [], logged: { event: string; fields?: unknown }[] = [], log = { info: (event: string, fields?: unknown) => { logged.push({ event, fields }); }, warn: (_event: string, fields?: unknown) => { stopped.push(fields); } };
   const service = (run = kind) => createChannelService({ core, store: memory.store, platform, adapter, interpreter, log, now, until: Date.now() + CHANNEL_RUN_MS[run], ...run === 'dispatch' ? { agentTurnMs: 20_000, previewTimeoutMs: 30_000 } : {},
     subscriptions: { portfolio: async () => access, grants: async () => [] } as unknown as NonNullable<ChannelContext['subscriptions']>, catalogs: async () => { await sleep(pace.catalogs ?? 200); },
     market: () => async (read, facts) => { await sleep(pace.market ?? 500); return read.kind === 'DISCOVER' ? { ...facts, discoveries: [...facts?.discoveries ?? [], ...[read.ask.chains ?? read.ask.chain!].flat().map(chain => { const { chains: _chains, ...ask } = read.ask; void _chains; return { key: marketAskKey({ ...ask, chain }), view: NO_TOKEN }; })] } : facts ?? {}; }, yields: () => async (read, facts = []) => { reads.yields += 1; await sleep(pace.yields ?? 500); return [...facts, { key: yieldReadKey(read), code: 'YIELD_DATA_UNAVAILABLE' }]; } });
   const write = async (text: string, user = '1') => (await service().ingest([{ channel: 'TELEGRAM', eventId: `${user}:${text}:${memory.events.length}`, subject: { business: '1', user }, sendTo: { kind: 'chat', value: user }, sentAt: new Date(), content: { kind: 'TEXT', text }, allowed: true }])).conversations[0]!;
   const sweep = () => dispatchChannels({ core, store: memory.store, platform, log, now, until: Date.now() + CHANNEL_RUN_MS.dispatch, adapters: new Map([['TELEGRAM', adapter]]), services: new Map([['TELEGRAM', service('dispatch')]]) } as DispatchContext);
-  return { ...memory, stopped, service, write, sweep, requests, reads, sent, outcomes: () => memory.events.map(event => event.outcome) };
+  return { ...memory, stopped, logged, service, write, sweep, requests, charged, reads, sent, outcomes: () => memory.events.map(event => event.outcome) };
 }
 /** Every part at the longest its own bound lets it take: the snapshot 20 s, a yield read 14 s, a market search 10 s, a catalog 15 s, a preview that never comes back, a send 10 s. */
 const SLOWEST: Pace = { snapshot: 20_000, yields: 14_000, market: 10_000, catalogs: 15_000, preview: 3_600_000, send: 10_000 };
@@ -145,6 +145,14 @@ describe('the turns one process runs', () => {
     // The scheduled sweep takes them up, and each is answered once, in order.
     for (let sweeps = 0; sweeps < 4 && b.events.some(({ status }) => status === 'PENDING'); sweeps++) { const { ms: swept } = await timed(b.sweep); expect(swept).toBeLessThanOrEqual(CHANNEL_RUN_MS.dispatch); }
     expect(b.sent.map(({ text }) => text)).toEqual(['Answer 1.', 'Answer 2.', 'Answer 3.', 'Answer 4.']);
+  });
+  it('a conversation there is no time to begin is left for the next holder, and the log says that it waits', async () => {
+    const b = bench('dispatch', { model: 1_000 }, []), chat = await b.write('what is an oracle?'), from = b.service(); await vi.advanceTimersByTimeAsync(CHANNEL_RUN_MS.dispatch - TURN_MS.start + 1_000);
+    expect(await from.drain(chat)).toEqual({ processed: 0, waiting: true }); expect(b.logged.filter(({ event }) => event === 'channel.drain.waits')).toEqual([{ event: 'channel.drain.waits', fields: { channel: 'TELEGRAM', conversation: chat, code: 'CHANNEL_TIME_SPENT' } }]); expect(b.events[0]!.attempts).toBe(0);
+  });
+  it('each hands its model the conversation its market reads are charged to', async () => {
+    const answer = (): CopilotAgentResult => ({ ...NOTHING, text: 'It brings prices on chain.' }), b = bench('webhook', { model: 1_000 }, [answer(), answer()]), chats = [await b.write('what is an oracle?', '1'), await b.write('what is an oracle?', '2')];
+    for (const chat of chats) await timed(() => b.service().drain(chat)); expect(b.charged).toEqual(chats); expect(new Set(chats).size).toBe(2);
   });
   it('a sweep over many conversations ends in time, says that it left some, and the next ones finish', async () => {
     const b = bench('dispatch', { model: 12_000 }, Array.from({ length: 5 }, (): CopilotAgentResult => ({ ...NOTHING, text: 'It brings prices on chain.' }))); for (let user = 1; user <= 5; user++) await b.write('what is an oracle?', String(user));

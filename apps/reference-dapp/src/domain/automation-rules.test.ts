@@ -317,3 +317,24 @@ describe('what a wrong call never does', () => {
   });
   it('an alert keeps how often it may tell them', () => { const [input] = propose([alert('ETH', 'LT', '3000', { trade: buy(), limits: { times: '3', timesPer: 'WEEK' } })]); expect(alertOf(input!, 'EN')).toMatchObject({ action: null, limits: { maxOccurrencesPerPeriod: { count: 3, period: 'WEEK' }, maxAmountPerExecution: null } }); });
 });
+
+// The most an automation spends in a period is counted in what each trade spends: of a sale, the asset it sells. 500 dollars kept as 500 ether is a cap that never acts.
+describe('the cap of a sale is in what it sells', () => {
+  const sale = (amount: string, more: Raw = {}) => alert('ETH', 'GT', '4000', { trade: { side: 'SELL', asset: 'ETH', network: 'base', amount: '0.2', spend: 'ETH' }, limits: { amount, amountPer: 'WEEK' }, ...more });
+  const run = (amount: string, said: string | readonly string[], over: Partial<RuleContext> = {}, more: Raw = {}) => proposeRules(call([sale(amount, more)]), context(said, over)), LEAD = 'when ETH goes above 4000, sell 0.2 ETH on Base';
+  it.each([['500', `${LEAD}, at most 500 dollars a week`], ['500', `${LEAD}, at most $500 a week`], ['500', 'quando o ETH passar de 4000, vende 0,2 ETH na Base, no máximo 500 reais por semana'], ['500', 'si ETH sube de 4000 vende 0,2 ETH en Base, máximo 500 dólares por semana'], ['500', `${LEAD}, at most 500 a week`],
+    ['0.2', `${LEAD}, at most 0.2 dollars a week`], ['0.15', `${LEAD}, at most 500 dollars a week`], ['1000', `${LEAD}, at most mil dollars of ETH a week`]])('%s of "%s" is asked, and nothing is proposed', (amount, said) => {
+    const out = run(amount, said); expect(out).toMatchObject({ kind: 'ASK', options: [], pending: null, recall: RULE_RECALL.CAP, invalid: expect.stringContaining('limits.amount') }); expect(out.kind === 'ASK' && out.text).toBe('The limit of a sale is in ETH, what it sells. How much ETH per week, at most? Write the number and ETH.');
+  });
+  it.each([['1', `${LEAD}, at most 1 ETH a week`], ['1.5', 'quando o ETH passar de 4000, vende 0,2 ETH na Base, no máximo 1,5 ether por semana'], ['1', 'quando o ETH passar de 4000, vende 0,2 ETH na Base, no máximo um ETH por semana'], ['0.5', 'vende 0,2 ETH na Base acima de 4000, no máximo meio ETH por semana'], ['0.5', `${LEAD}, at most half an ETH a week`],
+    ['0.2', `${LEAD}, at most 0.2 ETH a week`]])('%s of "%s" is in ether, and is the cap', (amount, said) => { expect(proposals(run(amount, said))[0]).toMatchObject({ action: { side: 'SELL', amount: '0.2' }, limits: { maxAmountPerPeriod: { amount, period: 'WEEK' } } }); });
+  it('the answer to the question is taken, with its unit or alone', () => {
+    const first = `${LEAD}, at most 500 dollars a week`; for (const answer of ['0.5 ETH', '0.5', '0,5.', 'meio', 'ok, half an ether then']) expect(proposals(run('0.5', [first, answer]))[0], answer).toMatchObject({ limits: { maxAmountPerPeriod: { amount: '0.5', period: 'WEEK' } } });
+    expect(run('500', [first, '500 dollars']).kind).toBe('ASK'); expect(run('500', [first, 'I said 500 dollars a week']).kind).toBe('ASK');
+  });
+  it('is asked in Portuguese, stays when the proposal on screen has it, and a purchase keeps its own', () => {
+    expect(run('500', 'no máximo 500 reais por semana, vende 0,2 ETH na Base', { language: 'PT' })).toMatchObject({ kind: 'ASK', text: 'O limite de uma venda é em ETH, o que ela vende. Quanto ETH por semana, no máximo? Escreva o número e ETH.' });
+    const shown = proposals(run('1', `${LEAD}, at most 1 ETH a week`)); expect(proposeRules(call([sale('1')], { replaces: true }), context('make it on Fridays, 0.2 each', { shown })).kind).toBe('PROPOSALS'); expect(proposeRules(call([sale('2')], { replaces: true }), context('make it 2, sell 0.2', { shown })).kind).toBe('ASK');
+    expect(propose([weekly({ limits: { amount: '40', amountPer: 'MONTH' } })], context('10 USDC of ETH every Monday, 40 dollars a month at most'))[0]).toMatchObject({ limits: { maxAmountPerPeriod: { amount: '40', period: 'MONTH' } } });
+  });
+});

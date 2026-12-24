@@ -8,7 +8,7 @@ import { CopilotAutomationProposal, CopilotAutomationProposals } from './copilot
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import type { useWalletProof } from './wallet-proof';
 import { automationWalletKind } from '../domain/copilot-automation';
-import { createContext, lazy, Suspense, useContext, type FormEvent, type ReactElement, type ReactNode } from 'react';
+import { createContext, lazy, Suspense, useContext, useEffect, useRef, type FocusEvent, type FormEvent, type ReactElement, type ReactNode } from 'react';
 import type { FlofiConversation } from '../state/flofi-conversation';
 import { isZoneNote, shownMessage, type ChatMessage } from '../domain/chat-message';
 import { ConversationReviewCard, NetworkChoices, networkChoiceOptions } from './conversation-cards';
@@ -16,7 +16,7 @@ import { ASSIST_COPY } from '../domain/copilot-assist';
 import { ChatActions, CopilotMessage, copilotIntro, copilotLabel } from './copilot-ai';
 import { useFollowLatest } from './follow-latest';
 import { RichReply } from './copilot-rich-text';
-import { streamProgressLabel } from '../state/copilot-agent-stream';
+import { streamProgressLabel, WAITING_LINE } from '../state/copilot-agent-stream';
 import { CopilotAutomationManager } from './copilot-automation-manager';
 import { GuardianCards } from './copilot-guardian-card';
 import { AmountShortcuts } from './amount-shortcuts';
@@ -48,6 +48,14 @@ export function planCardPlace(messages: readonly ChatMessage[]): number | null {
   if (marked < 0) return null;
   const next = messages.findIndex((message, index) => index > marked && message.role === 'you');
   return next < 0 ? null : next;
+}
+
+/** Puts the keyboard on the newest message when the control of a card that held it is gone, unless the person is somewhere else by then. Whether there is nothing more to wait for: false while the control is still there. */
+export function focusAfterCard(held: HTMLElement | null, log: HTMLElement | null, page: Document = document): boolean {
+  if (!held || held.isConnected) return false;
+  const message = [...log?.querySelectorAll<HTMLElement>('.message') ?? []].at(-1);
+  if (message && (!page.activeElement || page.activeElement === page.body)) { message.setAttribute('tabindex', '-1'); message.focus({ preventScroll: true }); }
+  return true;
 }
 
 /**
@@ -130,20 +138,23 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
   const proposal = conversation.automationCards?.length ? conversation.automationCard?.input : conversation.automation;
   const cards: readonly { readonly at: number | null; readonly node: ReactElement }[] = [
     ...(conversation.automationCards ?? []).map(card => ({ at: place(card.proposalId), node: <CopilotAutomationProposals key={`automation:${card.proposalId}`} cards={[card]} scope={scope} walletFor={walletFor} dismiss={conversation.automationCardChanged.dismiss} ask={press()}
-      onCreated={(proposalId, ruleId) => { conversation.automationCardChanged.created(proposalId, ruleId, walletFor(automationWalletKind(card.input)).owner); automation?.onCreated?.(); }} onZone={conversation.automationCardChanged.zone} onReport={conversation.automationCardChanged.report} onAlert={conversation.automationCardChanged.alert}/> })),
+      onCreated={(proposalId, ruleId) => { conversation.automationCardChanged.created(proposalId, ruleId, walletFor(automationWalletKind(card.input)).owner); automation?.onCreated?.(); }} onZone={conversation.automationCardChanged.zone} onReport={(proposalId, report) => conversation.automationCardChanged.report(proposalId, report, walletFor(automationWalletKind(card.input)).owner)} onAlert={conversation.automationCardChanged.alert}/> })),
     ...(conversation.automationCalls ?? []).map(card => ({ at: place(card.proposalId), node: <CopilotAutomationCalls key={`automations:${card.proposalId}`} call={card.call} scope={scope} principals={principals} said={conversation.theirWords()} memory={conversation.ruleMemory} portfolio={copilot.portfolio} disabled={locked}
       onReport={report => conversation.automationCallChanged.report(card.proposalId, report)} dismiss={() => conversation.automationCallChanged.dismiss(card.proposalId)}/> })),
-    ...(account ? conversation.accountCards ?? [] : []).map(card => ({ at: place(card.proposalId), node: <AccountCards key={`account:${card.proposalId}`} records={[card]} account={account!} disabled={locked} onChange={conversation.accountCardChanged} onChoose={conversation.chooseAccount}/> })),
+    ...(account ? conversation.accountCards ?? [] : []).map(card => ({ at: place(card.proposalId), node: <AccountCards key={`account:${card.proposalId}`} records={[card]} account={account!} scope={scope} disabled={locked} onChange={conversation.accountCardChanged} onChoose={conversation.chooseAccount}/> })),
     /* BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): the Guardian cards of the last answer, each with the one button that does what it says. */
     ...conversation.guardianCards?.length ? [{ at: place(conversation.guardianCards.at(-1)?.proposalId), node: <GuardianCards key="guardian-cards" records={conversation.guardianCards} scope={scope} owner={owner} proof={proof} disabled={locked} onChange={conversation.guardianCardChanged} onChoose={conversation.chooseGuardian}/> }] : [],
   ];
   // The cards of FloFi's say what they say in the language the person asked FloFi to answer in, as its messages do. Always in the same wrapper, so a card is not mounted again when they ask.
   const shownCards = cards.map(({ at, node }) => ({ at, node: <SpokenLanguage key={node.key} language={conversation.spokenLanguage ?? null}>{node}</SpokenLanguage> }));
   /**
-   * The live line of a turn: what is really running or, while nobody has read the message yet, that it is being read. With a model reading, an answer already on screen is never followed by the line that
-   * its question is being interpreted.
+   * The live line of a turn, one for the whole wait: while something is running or nobody has read the message yet. With a model reading, an answer already on screen is followed by it only while the rest
+   * of the turn is being done.
    */
-  const running = copilot.streamed ? streamProgressLabel(copilot.streamed) : null, live = running ?? (copilot.streamed?.text || conversation.anchored && !conversation.reading ? null : "Interpreting your message…");
+  const running = copilot.streamed ? streamProgressLabel(copilot.streamed) : null, live = running ?? (copilot.streamed?.text || conversation.anchored && !conversation.reading ? null : WAITING_LINE);
+  // The button of a card that did what it says leaves with its card: the keyboard goes on from the message that came of it.
+  const held = useRef<HTMLElement | null>(null), holds = ({ target }: FocusEvent<HTMLElement>) => { held.current = target.closest('.message, .copilot-after') ? null : target; };
+  useEffect(() => { if (held.current && focusAfterCard(held.current, log.current)) held.current = null; });
   // BUILD-FLOFI-BRIDGE-LIVE-FIX-003: the FloFi Assistant — the official FloFi symbol beside the assistant's messages, a person beside the owner's.
   // The role names stay for screen readers; the avatars and bubbles carry the visual distinction.
   const row = (you: boolean, key: number | string, bubble: ReactNode) => <div key={key} className={`chat-row ${you ? 'chat-row-you' : 'chat-row-flofi'}`}>
@@ -153,7 +164,7 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
     {overview}
     {/* BUILD-FLOFI-UX-AUTOMATION-001: one flat keyed list (messages, the plan card where its turn is, the live answer, the automation cards), so the
         plan card is moved, never remounted, when its place changes: the stage it holds keeps its state (an open disclosure, a typed value). */}
-    <div ref={log} className="chat-messages" role="log" aria-live="polite" aria-label={tr("Conversation")}>{[...messages.flatMap((written, index) => {
+    <div ref={log} className="chat-messages" role="log" aria-live="polite" aria-label={tr("Conversation")} onFocus={holds}>{[...messages.flatMap((written, index) => {
       // P0 hotfix (locale contract): FloFi's deterministic messages follow the CURRENT interface language (rendered in both when written).
       const message = shownMessage(written, language === 'PT' ? 'PT' : 'EN');
       // The buttons of FloFi's latest message, and of the others that answered the same message of the person: none of them is older than another.
@@ -194,7 +205,7 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
       busy && copilot.streamed?.text && row(false, 'busy', <div className="message ai" role="status" aria-busy><small className="sr-only">{tr(copilotLabel('ai', copilot.mode))}</small><RichReply text={copilot.streamed.text} busy/></div>),
       busy && live && row(false, 'busy-line', <div className="message ai" role="status" aria-busy={copilot.streamed ? true : undefined}><small className="sr-only">{tr(copilotLabel('ai', copilot.mode))}</small><p>{conversation.spokenLanguage ? translate(conversation.spokenLanguage, live) : tr(live)}</p></div>),
       ...shownCards.flatMap(card => card.at === null ? [card.node] : []),
-      proposal && <CopilotAutomationProposal key="automation-proposal" input={proposal} owner={automation ? automation.owner : owner}
+      proposal && <CopilotAutomationProposal key="automation-proposal" input={proposal} scope={scope} owner={automation ? automation.owner : owner}
         {...(automation ? { proof: automation.proof, walletKind: automation.kind } : proof ? { proof } : {})} dismiss={conversation.dismissAutomation} ask={press()}
         proposalId={conversation.automationCard?.proposalId} createdRuleId={conversation.automationCard?.ruleId} onZone={conversation.zoneAutomation}
         onCreated={ruleId => { conversation.createdAutomation(ruleId); automation?.onCreated?.(); }}/>,

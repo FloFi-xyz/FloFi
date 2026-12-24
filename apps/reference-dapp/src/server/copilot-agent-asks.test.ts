@@ -100,6 +100,20 @@ describe('a read beside what FloFi does itself', () => {
   });
 });
 
+describe('the markets a read found', () => {
+  const markets = (place: 'WEB' | 'TELEGRAM') => copilotToolkitOf('PUBLIC_MAINNET', { market: copilotYieldTools({ port: yieldFixture(), place, admit: async () => true }) }), READ = call('discover_yield_markets', { assets: ['USDC'], networks: ['base'] }), SAID = { text: 'These are the USDC markets on Base.' };
+  it.each(['WEB', 'TELEGRAM'] as const)('%s: are shown beside a change of the plan too, as the model was told', async surface => {
+    for (const steps of [[ask(READ, propose()), SAID], [ask(READ), { ...SAID, calls: [propose()] }]]) {
+      const { result, told } = await turn(steps, { surface, toolkit: markets(surface) }); expect(JSON.stringify(told(1))).toContain('FloFi is showing these markets');
+      expect(good(result)).toMatchObject({ text: SAID.text, intent: { kind: 'ACTION' }, yields: { text: expect.stringContaining('4.12% APY') } }); expect(agentTurnSteps(result)[0]).toMatchObject({ kind: 'WORDS', result: { yields: { context: { ids: ['aave-v3:base:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'] } } } });
+    }
+  });
+  it('and beside a journey step, and a rate nobody read is said not to be shown there either', async () => {
+    const REVIEW = call('workflow_lifecycle', { step: 'REVIEW' }); expect(good((await turn([ask(READ, REVIEW), SAID], { toolkit: markets('WEB') })).result)).toMatchObject({ lifecycle: 'REVIEW', yields: { text: expect.stringContaining('4.12% APY') } });
+    for (const beside of [propose(), REVIEW]) expect(good((await turn([{ text: 'Aave pays 99% a year on USDC.', calls: [beside] }])).result).text).toBe('That rate was not read, so it is not shown.');
+  });
+});
+
 describe('a call that is not whole', () => {
   it.each([
     ['manage_guardians', { op: 'PAUSE' }, 'WHICH_REQUIRED', 'which'], ['manage_wallets', { op: 'TELEPORT' }, 'ACCOUNT_CALL_INVALID', 'op'], ['manage_automations', { op: 'PAUSE', target: { ruleId: 'aut_x' } }, 'ARGUMENTS_INVALID', 'target.ruleId'],
@@ -177,6 +191,13 @@ describe('what did not run is named', () => {
     expect(left((await turn([ask(CONTACTS, BAD, propose({ amount: 'ten' })), ask(propose())])).result)).toEqual([1, ['GUARDIANS']]);
     expect(left((await turn([ask(CONTACTS, BAD), {}])).result)).toEqual([1, ['GUARDIANS']]);
     expect(left((await turn([ask(CONTACTS, BAD), { text: 'Which one?' }])).result)).toEqual([undefined, undefined]);
+  });
+  it('beside another call, the words may be of that one alone: what FloFi refused is named all the same', async () => {
+    const GAP = { text: 'Slippage is the gap.' }, named = [1, ['GUARDIANS']];
+    expect(left((await turn([ask(BAD, REFERENCE), GAP])).result)).toEqual(named); expect(left((await turn([ask(CONTACTS, BAD), { text: 'Your contacts are below.' }])).result)).toEqual(named); expect(left((await turn([ask(BAD), { text: 'One moment.', calls: [REFERENCE] }, GAP])).result)).toEqual(named);
+    // Alone, the words are about it, and so is a question beside what FloFi does itself. One that is corrected is done, whatever was said on the way.
+    for (const text of ['Which one?', 'Tell me which one.']) expect(left((await turn([ask(BAD), { text }])).result)).toEqual([undefined, undefined]);
+    expect(left((await turn([ask(BAD, REFERENCE), { text: 'Now the Guardians.', calls: [GUARDIANS] }])).result)).toEqual([undefined, undefined]);
   });
   it('what FloFi cannot name is counted and left without a name', async () => {
     expect(left((await turn([ask(CONTACTS, REFERENCE), new CopilotServiceError('COPILOT_TIMEOUT')])).result)).toEqual([1, undefined]);

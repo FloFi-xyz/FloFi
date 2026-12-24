@@ -91,15 +91,17 @@ export function ConditionPreview({ owner, input, expression, timezone, enabled =
   }, [key, enabled]);
   const current = read?.key === key ? read : null, report = current?.value?.report ?? null, unknown = report?.leaves.filter(leaf => leaf.truth === 'UNKNOWN').length ?? 0, sustained = hasSustained(expression), slow = useSlow(enabled && !current);
   const unreadText = (count: number) => `${t(count === 1 ? 'One of these values cannot be read now.' : '{0} of these values cannot be read now.', String(count))} ${t('You can still save.')}`, metText = t('Already met now: FloFi tells you the next time it becomes true.'), notMetText = t('The whole condition is not met.');
-  // One sentence about all of it, in one place: whatever it turns out to be, the line was there. A part that has to hold for a time is judged after saving, so that condition has none.
+  // One sentence about all of it, in one place: whatever it turns out to be, the line was there. A part that has to hold for a time is judged after saving, so that condition has none. One of several values
+  // can be unread and the whole be decided all the same: both are said, in the room of both.
+  const met = report?.truth === 'TRUE', decided = met || (report?.truth === 'FALSE' || !unknown) && !sustained, longest = [metText, notMetText].reduce((a, b) => b.length > a.length ? b : a), room = conditionLeaves(expression).size > 1 ? `${longest} ${unreadText(1)}` : [unreadText(1), longest].reduce((a, b) => b.length > a.length ? b : a);
   const verdict = !current ? <span className={page.srOnly}>{t('Reading the values now…')}</span>
     : !report ? <span className={styles.problem}>{t('FloFi could not read the values now.')}{current.code ? ` ${ERROR_TEXT[current.code] ? t(ERROR_TEXT[current.code]!) : t('FloFi could not complete this ({0}).', current.code)}` : ''}</span>
-    : unknown > 0 ? <span className={styles.problem}>{unreadText(unknown)}</span> : report.truth === 'TRUE' ? <span className={styles.note}>{metText}</span> : !sustained ? <span className={styles.whole}>{notMetText}</span> : null;
+    : <span>{decided && <span className={met ? styles.note : styles.whole}>{met ? metText : notMetText}</span>}{decided && unknown > 0 && ' '}{unknown > 0 && <span className={styles.problem}>{unreadText(unknown)}</span>}</span>;
   return <section className={styles.preview} aria-label={t('Values now')}>
     <div className={styles.previewHead}><strong>{t('Values now')}</strong>
       <button type="button" className={styles.quiet} disabled={!current} onClick={() => setAttempt(n => n + 1)}>{t('Read again')}</button></div>
     {!current ? <ReadingsAwaited expression={expression} timezone={timezone} sources={sources} slow={slow}/> : report && <ConditionReadings expression={expression} report={report} timezone={timezone} whole={false}/>}
-    <div role="status" className={styles.held}>{verdict}{!sustained && (!current || report) && <Room like={[unreadText(1), metText, notMetText].reduce((longest, text) => text.length > longest.length ? text : longest)}/>}</div>
+    <div role="status" className={styles.held}>{verdict}{!sustained && (!current || report) && <Room like={room}/>}</div>
     {sustained && <p className={styles.note}>{t('The time starts counting after you save.')}</p>}
   </section>;
 }

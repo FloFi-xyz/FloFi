@@ -7,6 +7,7 @@
  */
 import type { AccountAsk } from '../../domain/account-actions.ts';
 import { copilotCopy } from '../../domain/copilot-messages.ts';
+import { lendingCopy } from '../../domain/solana-lending-copilot.ts';
 import type { ChannelLanguage } from './config.ts';
 import type { ChannelReply, ReplyChoice } from './types.ts';
 
@@ -33,12 +34,19 @@ export const accountReply = ({ area }: AccountAsk, language: ChannelLanguage): C
 
 /** Whether a proposal of the engine's is the one shown with a step changed or taken out, and not a request of its own that was still open: it says so in words only it writes. */
 export const revisesShown = (said: string): boolean => (['EN', 'PT'] as const).some(language => said.startsWith(copilotCopy(language).interpretedRevision('\n').split('\n')[0]!));
+/**
+ * Whether a proposal's note says that a value is FloFi's reading and not the person's words: a figure read from words ("mil" → 1,000 USDC), or an address, an amount, a network, a token or a lending protocol
+ * their request does not write; or that they named another protocol too. `toThemselves`: a transfer to the person's own wallet, which may be the reading of a name; for a bridge that is only the default.
+ */
+export const readingNote = (note: string, toThemselves: boolean): boolean => note.includes(' → ') || (['EN', 'PT'] as const).some(language => { const m = copilotCopy(language);
+  return note === m.addressFromEarlier || note === m.amountFromConversation || note === m.networkFromConversation || note.endsWith(m.tokenFromConversation('')) || toThemselves && note === m.connectedRecipientNote
+    || note.startsWith(m.protocolBeside('\n', '').split('\n')[0]!) || ['{0} is the protocol offered in the message before yours.', '{0} is the protocol you named earlier in this conversation.'].some(said => note.endsWith(lendingCopy(language, said, ''))); });
 
 // ── Buttons ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** The most answers a typed number can name. */
 const MAX_NUMBERED = 9;
-/** Every question's buttons have ids of their own, so one pressed under an older message is never taken for the same place in a newer question. */
-export const askedAs = (now: number): string => Math.max(0, Math.floor(now)).toString(36);
+/** Every question's buttons have ids of their own, so one pressed under an older message, or under the other question of the same turn (`nth`), is never taken for the same place in a newer question. */
+export const askedAs = (now: number, nth = 0): string => `${Math.max(0, Math.floor(now)).toString(36)}${nth ? `-${nth}` : ''}`;
 /** The answers of one question. `own`: FloFi's engine reads them; the others answer what the model asked, and it reads them. `all`: a list whose every row has to be there. */
 export const choicesFor = (options: readonly string[], most: number, tag: string, { own = true, all = false, prefix = own ? 'c' : 'm' }: { readonly own?: boolean; readonly all?: boolean; readonly prefix?: string } = {}): ReplyChoice[] =>
   options.slice(0, all ? MAX_NUMBERED : most).map((label, i) => ({ id: `${prefix}${i + 1}.${tag}`, label }));

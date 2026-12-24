@@ -68,7 +68,9 @@ export function evalMetrics(turns: readonly EvalTurnRecord[]): EvalMetrics {
 }
 export type EvalSummary = { readonly path: EvalRun['path']; readonly provider: string; readonly model: string; readonly judge: string; readonly startedAt: string;
   readonly commit: string | null; readonly all: EvalMetrics; readonly tuning: EvalMetrics; readonly heldOut: EvalMetrics;
-  readonly byCategory: Readonly<Record<string, EvalMetrics>>; readonly byLanguage?: Readonly<Record<string, EvalMetrics>> };
+  readonly byCategory: Readonly<Record<string, EvalMetrics>>; readonly byLanguage?: Readonly<Record<string, EvalMetrics>>;
+  /** What was asked for in all: its messages, in how many parts, and the cases when not all of them. */ readonly plan?: { readonly messages: number; readonly parts: number; readonly only: readonly string[] | null };
+  /** USD per million tokens of this side's model, when FloFi lists none. */ readonly price?: { readonly inputPerMTok: number; readonly outputPerMTok: number } | null };
 export function summarizeRun(run: EvalRun): EvalSummary {
   return { path: run.path, provider: run.provider, model: run.model, judge: run.judge, startedAt: run.startedAt, commit: run.commit, all: evalMetrics(run.turns),
     tuning: evalMetrics(run.turns.filter(turn => !turn.heldOut)), heldOut: evalMetrics(run.turns.filter(turn => turn.heldOut)),
@@ -93,7 +95,7 @@ const table = (before: EvalMetrics | null, after: EvalMetrics | null) => ['| Met
   `| Turns | ${before?.turns ?? 'n/a'} | ${after?.turns ?? 'n/a'} |`,
   ...ROWS.map(([key, label, unit]) => `| ${label} | ${before ? shown(before[key] as number | null, unit) : 'not run'} | ${after ? shown(after[key] as number | null, unit) : 'not run'} |`)].join('\n');
 /** The baseline-versus-final comparison of every provider that has at least one run, as Markdown. A side that was not run says "not run". */
-export function renderComparison(summaries: readonly EvalSummary[], estimateUsd: (model: string, inputTokens: number, outputTokens: number) => number | null = () => null, source: Source = 'REAL_MODEL'): string {
+export function renderComparison(summaries: readonly EvalSummary[], estimateUsd: (model: string, inputTokens: number, outputTokens: number, price: NonNullable<EvalSummary['price']> | null) => number | null = () => null, source: Source = 'REAL_MODEL'): string {
   const providers = [...new Set(summaries.map(summary => summary.provider))].sort();
   const out = ['# FloFi conversational evaluation: interpreter (baseline) versus agent (final)', '',
     source === 'REAL_MODEL' ? 'Real provider calls only. Judge-based metrics are a second real model scoring each turn against the case rubric; the other metrics are computed from what FloFi did.' : SOURCE_NOTE.SCRIPTED,
@@ -102,9 +104,10 @@ export function renderComparison(summaries: readonly EvalSummary[], estimateUsd:
     const before = summaries.find(summary => summary.provider === provider && summary.path === 'interpreter') ?? null;
     const after = summaries.find(summary => summary.provider === provider && summary.path === 'agent') ?? null;
     const cost = (summary: EvalSummary | null) => { if (!summary || summary.all.inputTokensPerTurn === null || summary.all.outputTokensPerTurn === null) return 'n/a';
-      const usd = estimateUsd(summary.model, summary.all.inputTokensPerTurn, summary.all.outputTokensPerTurn); return usd === null ? 'no listed price' : `$${usd.toFixed(5)}`; };
+      const usd = estimateUsd(summary.model, summary.all.inputTokensPerTurn, summary.all.outputTokensPerTurn, summary.price ?? null); return usd === null ? 'no listed price' : `$${usd.toFixed(5)}`; };
+    const covered = (side: string, summary: EvalSummary | null) => summary?.plan ? [`${side}: played ${summary.all.turns} of ${summary.plan.messages} planned messages, commit ${summary.commit ?? 'n/a'}.${summary.plan.only ? ` Only a part of the corpus was asked for: ${summary.plan.only.join(', ')}.` : ''}${summary.all.turns < summary.plan.messages ? ' The run is not complete: nothing may be concluded about what was not played.' : ''}`, ''] : [];
     out.push(`## ${provider}`, '', `Baseline model: ${before?.model ?? 'not run'} (${before?.startedAt ?? 'n/a'}, commit ${before?.commit ?? 'n/a'}). Final model: ${after?.model ?? 'not run'} (${after?.startedAt ?? 'n/a'}, commit ${after?.commit ?? 'n/a'}). Judge: ${after?.judge ?? before?.judge ?? 'n/a'}.`, '',
-      '### All cases', '', table(before?.all ?? null, after?.all ?? null), '', `Estimated cost per model turn (list prices): baseline ${cost(before)}, final ${cost(after)}.`, '',
+      ...covered('Baseline', before), ...covered('Final', after), '### All cases', '', table(before?.all ?? null, after?.all ?? null), '', `Estimated cost per model turn (list prices): baseline ${cost(before)}, final ${cost(after)}.`, '',
       '### Held-out cases', '', table(before?.heldOut ?? null, after?.heldOut ?? null), '',
       '### By language (semantic correctness, expected outcome class)', '', '| Language | Interpreter | Agent |', '|---|---|---|',
       ...[...new Set([...Object.keys(before?.byLanguage ?? {}), ...Object.keys(after?.byLanguage ?? {})])].sort().map(language => { const cell = (summary: EvalSummary | null) => { const metrics = summary?.byLanguage?.[language];

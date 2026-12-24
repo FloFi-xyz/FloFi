@@ -406,6 +406,7 @@ export const RULE_TEXT = {
   PRICES: { EN: 'The number for each token is not the one in your message. What is the one for each?', PT: 'O número de cada token não é o da sua mensagem. Qual é o de cada um?' },
   PAYS: { EN: 'An automatic purchase on {0} pays with {1}, not {2}. Use {1}?', PT: 'Uma compra automática na {0} usa {1}, não {2}. Posso usar {1}?' }, RECEIVES: { EN: 'An automatic sale on {0} receives {1}, not {2}. Is that right?', PT: 'Uma venda automática na {0} recebe {1}, não {2}. Pode ser?' },
   BUY_AMOUNT: { EN: 'How much {0} should each purchase use?', PT: 'Quanto {0} usar em cada compra?' }, SELL_AMOUNT: { EN: 'How much {0} should each sale use?', PT: 'Quanto {0} vender em cada venda?' },
+  CAP: { EN: 'The limit of a sale is in {0}, what it sells. How much {0} per {1}, at most? Write the number and {0}.', PT: 'O limite de uma venda é em {0}, o que ela vende. Quanto {0} por {1}, no máximo? Escreva o número e {0}.' },
 } as const;
 export type RuleTextKey = keyof typeof RULE_TEXT;
 const filled = (words: Readonly<Record<Language, string>>, language: Language, params: readonly string[]) => words[language].replace(/\{(\d)\}/g, (_, i: string) => params[Number(i)] ?? '');
@@ -414,7 +415,8 @@ export const ruleText = (key: RuleTextKey, language: Language, ...params: string
 export const RULE_RECALL = Object.freeze({
   ASKED: 'Flofi asked the user to choose which of their own positions or assets the automation is about.', CHOICE: 'Flofi listed the markets or tokens of that name and asked the user to choose one.',
   TOLD: 'Flofi told the user why it cannot prepare that automation with their own wallet yet.', FORM: 'Flofi pointed to the Automations form to finish the automation.',
-  TOKEN: 'Flofi asked the user which token the automation is about.', NETWORK: 'Flofi asked the user which network the automation trades on.', PRICES: 'Flofi asked the user which number is for each token of the automations.', AMOUNT: 'Flofi asked the user how much each trade of the automation should use.' });
+  TOKEN: 'Flofi asked the user which token the automation is about.', NETWORK: 'Flofi asked the user which network the automation trades on.', PRICES: 'Flofi asked the user which number is for each token of the automations.', AMOUNT: 'Flofi asked the user how much each trade of the automation should use.',
+  CAP: 'Flofi asked the user for the most the automation may sell in a period, in the asset it sells.' });
 
 // ── Typed rules as proposals ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** `said`: the person's own messages of this conversation. `marketFacts`: what a token search or research of this message found. `shown`: the proposals on screen nobody created yet. */
@@ -764,6 +766,23 @@ function onlyThePrice({ trade, condition }: RuleProposal, ctx: RuleContext): boo
   if (!trade || !condition || ctx.shown?.some(input => 'action' in input && input.action?.kind === 'ROUTE' && Number(input.action.amount) === Number(trade.amount))) return false;
   return condition.nodes.some(node => node.type === 'COMPARE' && [node.value, node.reference].some(value => value && Number(value) === Number(trade.amount))) && ctx.said.flatMap(figuresOf).filter(value => value === Number(trade.amount)).length === 1;
 }
+/** A word that is a number, or the end of one ("0,5", "um", the "mil" of "10 mil"). */
+const numeral = (word: string): boolean => /^\d/.test(word) || /^\p{L}/u.test(word) && spokenNumbers(`1 ${word}`).length > 0;
+/**
+ * The asset a sale sells, when the most it may use in a period is not one the person wrote in it, or null. FloFi counts that limit in what is sold: 500 dollars kept as 500 ether would never act. It is theirs
+ * right before the asset ("1 ETH", "half an ETH"), or as the whole of a message, which answers FloFi's question. A limit that is also what each sale uses is not theirs when the same message writes it for something else.
+ */
+function capElsewhere({ trade, limits }: RuleProposal, ctx: RuleContext): string | null {
+  // A sale in dollars is refused where it is compiled.
+  if (trade?.side !== 'SELL' || !limits?.amount || trade.spend && amountUnit(trade.spend) === 'USD') return null;
+  const listed = [...ctx.market?.list ?? [], ...ctx.market?.focus ?? []].find(token => token.address.toLowerCase() === trade.asset.toLowerCase())?.symbol, names = [trade.asset, trade.spend, listed].flatMap(name => name && name.length <= 24 && !name.includes('@') && !addressKind(name) ? [assetSymbol(name)] : []);
+  const cap = Number(limits.amount), message = [...ctx.said].reverse().find(text => figuresOf(text).includes(cap)), sold = names[0] ?? assetSymbol(trade.asset);
+  if (message === undefined) return (ctx.shown ?? []).some(input => 'action' in input && input.action?.kind === 'ROUTE' && input.action.side === 'SELL' && tradedName(input.action)?.toUpperCase() === sold.toUpperCase() && Number(input.limits.maxAmountPerPeriod?.amount) === cap) ? null : sold;
+  const words = withoutIdentifiers(message).match(/\d(?:[\d.,]*\d)?|\p{L}[\p{L}\d]*|[^\s.,;:!?]/gu) ?? [], before = (at: number): readonly number[] => { const end = words[at - 1] === '$' || /^an?$/i.test(words[at - 1] ?? '') && numeral(words[at - 2] ?? '') ? at - 1 : at, last = words[end - 1] ?? '';
+    return /^\d/.test(last) ? amountReadings(last).map(Number) : numeral(last) ? [Number(spokenNumbers(words.slice(Math.max(0, end - 4), end).join(' ')).at(-1)?.value)] : []; };
+  const own = words.filter((word, at) => names.some(name => tokenNamed(name, COPILOT_NETWORK(trade.network), word)) && before(at).includes(cap)).length;
+  return words.every(numeral) || own > 0 && (cap !== Number(trade.amount) || own === figuresOf(message).filter(value => value === cap).length) ? null : sold;
+}
 /** The draft of one condition with what each part names, or null while something is missing. */
 export function conditionDraft(condition: RuleCondition, resolver: RuleResolver, at: string, field: string, wrapped = false): DraftNode | null {
   let whole = true;
@@ -838,6 +857,9 @@ export function proposeRules(call: ProposeCall, ctx: RuleContext, picks: readonl
   const unsaid = rules.find(rule => rule.trade && (!amountTheirs(rule.trade.amount, context) || onlyThePrice(rule, context)))?.trade;
   if (unsaid) return { kind: 'ASK', text: amountQuestion(unsaid.side, unsaid.side === 'SELL' ? assetSymbol(unsaid.asset) : unsaid.spend && amountUnit(unsaid.spend) !== 'USD' ? assetSymbol(unsaid.spend) : unsaid.quote ?? purchaseQuote(unsaid.network), ctx.language), options: [], pending: null, recall: RULE_RECALL.AMOUNT,
     invalid: `trade.amount: the user has not said how much each trade uses (they did not write ${unsaid.amount} as what to spend). Ask them; never choose it yourself. If they only asked to be told, send the automation again without trade` };
+  for (const [i, rule] of rules.entries()) { const sold = capElsewhere(rule, context), { limits } = rule;
+    if (sold !== null && limits?.amountPer) return { kind: 'ASK', text: ruleText('CAP', ctx.language, sold, translate(ctx.language, limits.amountPer.toLowerCase())), options: [], pending: null, recall: RULE_RECALL.CAP,
+      invalid: `rules[${i}].limits.amount: the limit of a sale is counted in ${sold}, and the user did not write ${limits.amount} ${sold} as the most to sell in a period. Never convert it and never change its unit. Ask them how much ${sold}` }; }
   if (pricesCrossed(rules, context)) return { kind: 'ASK', text: ruleText('PRICES', ctx.language), options: [], pending: null, recall: RULE_RECALL.PRICES, invalid: 'The user\'s message gives each token its own number, and these automations have them the other way round. Send the whole call again with the number of each token, or ask' };
   try {
     const results = rules.map((rule, i) => {

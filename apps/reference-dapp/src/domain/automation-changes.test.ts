@@ -84,6 +84,18 @@ describe('the shape of a condition', () => {
     expect(root(after(change(ALERT, [{ type: 'TIME', weekdays: ['FRI', 'SAT', 'SUN'], outside: true }])))).toMatchObject({ nodes: [{}, {}, { op: 'NOT', id: 'n7', node: { id: 'w4', weekdays: [5, 6, 7], from: '00:00', to: '24:00' } }] }); expect((root(after(change(ALERT, [{ type: 'TIME', from: '09:00', to: '18:00' }]))) as unknown as { nodes: unknown[] }).nodes).toHaveLength(4);
     expect(root(after(change(ALERT, [{ type: 'TIME', to: '12:00', outside: true }])))).toMatchObject({ nodes: [{}, {}, { node: { weekdays: [6, 7], from: '00:00', to: '12:00' } }] });
   });
+  it('days inside a "not" of more than them are never turned round: that is changed on the page', () => {
+    const inside = trigger({ op: 'AND', id: 'g1', nodes: [is('c1', 'BTC', 'LT', '90000'), { op: 'NOT', id: 'n1', node: { op: 'OR', id: 'g2', nodes: [{ op: 'DURING', id: 'w1', weekdays: [6, 7], from: '00:00', to: '24:00' }, is('c2', 'ETH', 'GT', '5000')] } }] });
+    for (const item of [{ type: 'TIME', weekdays: ['MON', 'TUE', 'WED', 'THU', 'FRI'] }, { type: 'TIME', weekdays: ['SAT', 'SUN', 'FRI'], outside: true }]) expect(change(inside, [item])).toMatchObject({ kind: 'REFUSED', text: expect.stringContaining('Automations page') });
+    // One that stands alone beside it is still the one that changes.
+    const beside = trigger({ op: 'AND', id: 'g1', nodes: [...(root(inside) as unknown as { nodes: Expression['root'][] }).nodes, { op: 'DURING', id: 'w9', weekdays: [1], from: '00:00', to: '24:00' }] }); expect(root(after(change(beside, [{ type: 'TIME', weekdays: ['TUE'] }])))).toMatchObject({ nodes: [{}, { node: { nodes: [{ weekdays: [6, 7] }, {}] } }, { id: 'w9', weekdays: [2] }] });
+  });
+  it('the days that take the place of others say which ones leave', () => {
+    const notes = (input: AutomationInput, item: Record<string, unknown>, language: 'EN' | 'PT' = 'EN') => { const outcome = change(input, [item], context({ language })); return outcome.kind === 'CHANGED' ? outcome.notes : outcome; }, week = trigger({ op: 'AND', id: 'g', nodes: [is('c1', 'ETH', 'LT', '3000'), { op: 'DURING', id: 'w1', weekdays: [1, 2, 3, 4, 5], from: '09:00', to: '18:00' }] });
+    expect(notes(ALERT, { type: 'TIME', weekdays: ['FRI'], outside: true })).toEqual(['These days leave the exception: Sat, Sun.']); expect(notes(ALERT, { type: 'TIME', weekdays: ['FRI'], outside: true }, 'PT')).toEqual(['Estes dias saem da exceção: sáb, dom.']);
+    expect(notes(week, { type: 'TIME', weekdays: ['MON', 'SAT'] })).toEqual(['These days leave: Tue, Wed, Thu, Fri.']); expect(notes(week, { type: 'TIME', weekdays: ['MON', 'SAT'] }, 'PT')).toEqual(['Estes dias saem: ter, qua, qui, sex.']);
+    for (const item of [{ type: 'TIME', weekdays: ['FRI', 'SAT', 'SUN'], outside: true }, { type: 'TIME', to: '12:00', outside: true }]) expect(notes(ALERT, item)).toEqual([]);
+  });
   it('how long it has to hold: longer, gone, or new for the whole', () => {
     expect(root(after(change(ALERT, [{ type: 'HOLD', minutes: '120' }])))).toMatchObject({ nodes: [{ id: 's9', minutes: 120 }, {}, {}] }); expect(root(after(change(ALERT, [{ type: 'HOLD', minutes: '0' }])))).toMatchObject({ nodes: [{ op: 'IS', id: 'c5' }, {}, {}] }); expect(root(after(change(ALERT, [{ type: 'REMOVE', about: { part: 'HOLD' } }])))).toMatchObject({ nodes: [{ op: 'IS', id: 'c5' }, {}, {}] });
     expect(after(change(trigger(is('c1', 'ETH', 'LT', '3000')), [{ type: 'HOLD', minutes: '10' }]))).toMatchObject({ expression: { checkEveryMinutes: 10, root: { op: 'SUSTAINED', minutes: 10, node: { id: 'c1' } } } });
@@ -118,7 +130,7 @@ describe('schedules, trades and what cannot change', () => {
     expect(sentence(after(change(ALERT, add, context({ facts: { portfolio: { ok: true, snapshot: fixtureSnapshot() } } }))))).toContain('the health factor of your Aave V3 position on Base is below 1.5');
   });
   it('an automation said again whole: the same condition keeps its ids, another one never takes an old id, and the end and a given name stay', () => {
-    const again = { ...ALERT, name: 'Alert: ETH', expression: { version: 1, checkEveryMinutes: 15, root: { op: 'AND', id: 'g1', nodes: [{ op: 'SUSTAINED', id: 's1', minutes: 60, node: is('c1', 'ETH', 'LT', '3000') }, is('c2', 'BTC', 'LT', '90000'), { op: 'NOT', id: 'n1', node: { op: 'DURING', id: 'w1', weekdays: [6, 7], from: '00:00', to: '24:00' } }] } } } as AutomationInput;
+    const again = { ...ALERT, name: 'Alert: ETH, BTC', expression: { version: 1, checkEveryMinutes: 15, root: { op: 'AND', id: 'g1', nodes: [{ op: 'SUSTAINED', id: 's1', minutes: 60, node: is('c1', 'ETH', 'LT', '3000') }, is('c2', 'BTC', 'LT', '90000'), { op: 'NOT', id: 'n1', node: { op: 'DURING', id: 'w1', weekdays: [6, 7], from: '00:00', to: '24:00' } }] } } } as AutomationInput;
     expect(replaceRule(ALERT, again, 'EN')).toEqual({ kind: 'REFUSED', text: 'It is already like that.' }); const other = trigger({ op: 'SUSTAINED', id: 's9', minutes: 60, node: is('c5', 'SOL', 'LT', '100') }), next = replaceRule({ ...ALERT, expiresAt: '2027-01-31T00:00:00Z' } as AutomationInput, other, 'EN');
     expect(after(next)).toMatchObject({ name: 'My alert', expiresAt: '2027-01-31T00:00:00Z', expression: { root: { id: 's1', node: { id: 'c1' } } } }); expect(after(replaceRule(TRADE, { ...TRADE, condition: { ...(TRADE as { condition: object }).condition, threshold: '2800' } } as AutomationInput, 'EN'))).toMatchObject({ condition: { threshold: '2800' } }); expect(replaceRule(DCA, ALERT, 'EN').kind).toBe('REFUSED');
   });
@@ -164,9 +176,13 @@ describe('an automation said again whole keeps what was set on its page', () => 
     // The usual value alone is what they asked for; two of them are not one request.
     const usual = { ...own, action: { ...buy, slippageBps: 50 }, schedule: (DCA as { schedule: object }).schedule } as AutomationInput; expect(after(replace(usual, again({})))).toMatchObject({ action: { slippageBps: 100 } }); expect(replace(own, again({}))).toEqual({ kind: 'REFUSED', text: 'It is already like that.' });
   });
+  it('a name the person gives now is the new one; one FloFi made never takes the place of theirs', () => {
+    expect(after(replace(own, again({}, { name: 'Dip' })))).toMatchObject({ name: 'Dip', action: { amount: '10' } }); expect(after(replace(own, again({ amount: '25' }, { name: 'Dip' })))).toMatchObject({ name: 'Dip', action: { amount: '25' } }); expect(ruleDifferences(own, after(replace(own, again({}, { name: 'Dip' }))), 'EN')).toEqual([{ label: 'Name', from: 'Mine', to: 'Dip' }]);
+    expect(after(replace(own, again({ amount: '25' })))).toMatchObject({ name: 'Mine' }); expect(after(replace(own, again({ side: 'SELL', amount: '1' }, { name: 'ETH Recurring sale' })))).toMatchObject({ name: 'Mine' });
+  });
   it('another asset, side, recipient, trade or limit is never saved without being shown', () => {
     const rows = (before: AutomationInput, next: AutomationInput) => ruleDifferences(before, after(replace(before, next)), 'EN').map(({ label, from, to }) => `${label}: ${from} > ${to}`), to = 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq', bitcoin = (recipient: string) => again({ asset: 'BTC', quote: 'USDC', recipient }, { name: 'Mine' });
-    expect(rows(own, again({ asset: 'WETH' }))).toEqual(['Action: Buy ETH > Buy WETH']); expect(rows(own, again({ side: 'SELL', amount: '1' }))).toEqual(['Action: Buy ETH > Sell ETH', 'Amount: 10 USDC > 1 ETH', 'Max amount per period: 40 / month > None']);
+    expect(rows(own, again({ asset: 'WETH' }))).toEqual(['Action: Buy ETH > Buy WETH']); expect(rows(own, again({ side: 'SELL', amount: '1' }))).toEqual(['Action: Buy ETH > Sell ETH', 'Amount: 10 USDC > 1 ETH', 'Max amount per period: 40 USDC / month > None']);
     expect(rows(bitcoin(to), bitcoin('bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4'))).toEqual([`Recipient: ${to} > bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4`]); const told = trigger(is('c1', 'ETH', 'LT', '3000')); expect(rows(told, trigger(is('c1', 'ETH', 'LT', '3000'), { timezone: 'Europe/Lisbon', action: buy, limits: { ...LIMITS, maxAmountPerExecution: '10' } } as never))).toEqual(['Action: Notify me only > Buy ETH · 10 USDC · Base']);
     const report = (assets: string[]) => ({ version: 1, kind: 'DAILY_WATCH', name: 'Morning', schedule: { frequency: 'DAILY', weekday: null, time: '08:00', timezone: 'UTC' }, watch: { assets }, expiresAt: null }) as AutomationInput; expect(rows(report(['ETH']), report(['ETH', 'SOL']))).toEqual(['Asset: ETH > ETH, SOL']);
   });

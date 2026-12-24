@@ -95,6 +95,15 @@ export function convertAtPrice(reading: Pick<CopilotPriceReading, 'asset' | 'pri
 }
 
 const SOURCE_LABEL = { CHAINLINK: 'Chainlink USD price feed (Base)', COINGECKO: 'CoinGecko', FIXTURE: 'local fixture (not live data)' } as const;
+const SOURCE_PT: Readonly<Record<string, string>> = { [SOURCE_LABEL.CHAINLINK]: 'feed de preço em USD da Chainlink (Base)', [SOURCE_LABEL.COINGECKO]: 'preço da moeda na CoinGecko', [SOURCE_LABEL.FIXTURE]: 'dados locais de teste (não são reais)' };
+/** FloFi's own lines under an answer that read prices: each source with its oldest time. None for a source the answer already names with that time. `prices`: this tool's outputs. */
+export function priceSourceLines(prices: readonly Readonly<Record<string, unknown>>[], text: string, language: 'EN' | 'PT'): readonly string[] {
+  return [...Map.groupBy(prices, price => String(price.source))].flatMap(([source, read]) => {
+    const [oldest] = read.flatMap(({ observedAt }) => typeof observedAt === 'string' ? [observedAt] : []).sort(), at = oldest && `${oldest.slice(0, 16).replace('T', ' ')} UTC`;
+    if (text.includes(source.split(' ')[0]!) && (!oldest || text.includes(oldest.slice(11, 16)))) return [];
+    return [language === 'PT' ? `Fonte: ${SOURCE_PT[source] ?? source}, ${at ? `observado em ${at}` : 'sem horário informado'}.` : `Source: ${source}, ${at ? `observed ${at}` : 'with no time stated'}.`];
+  });
+}
 
 /** The read-only price tool, offered to the agent beside its other extra tools. */
 export function copilotPriceTool(deps: CopilotPriceDeps): CopilotExtraTools {

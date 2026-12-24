@@ -12,16 +12,17 @@
  *    balance, "50 mil" not 50. Otherwise the flow asks for it.
  *  - An address is taken only when the person wrote it, exactly, or saved it. Two of them are a question, never a choice made for them.
  *  - Someone they named and FloFi cannot identify is never replaced by their own wallet, and a contact is one they named.
- *  - A market, direction, token or network the request itself contradicts ("on Base", typed as Arbitrum) is asked, never taken and never replaced.
+ *  - A market, direction, token or network the request itself contradicts ("on Base", typed as Arbitrum) is asked, never taken and never replaced. So is a market
+ *    or a direction of a perpetual position that is written nowhere, once: what they say to that question is taken, and shown.
  *
  * Pure: no I/O and no clock. Nothing here reads a balance, quotes, simulates, reviews or signs.
  */
 import { bitcoinAddressRefusal, type JupiterPerpsMarketId, type JupiterPerpsSideId, type UniversalSourceNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { AGENT_SHARE_KINDS, AGENT_TYPED_LIMITS, AMOUNT_CHANGE_OPS, contactNumber, quotedIn, type AgentAmountChange, type AgentShare } from './agent-typed';
 import { parseBitcoinAmount, type BitcoinTransferAmount } from './bitcoin-amount';
-import { bitcoinBridgeTurnOf, namesUnavailableNetwork, type BitcoinBridgeAsked, type BitcoinBridgeChatTurn, type BitcoinBridgeConnected } from './bitcoin-bridge-chat';
+import { bitcoinBridgeTurnOf, namesUnavailableNetwork, networksOf, type BitcoinBridgeAsked, type BitcoinBridgeChatTurn, type BitcoinBridgeConnected } from './bitcoin-bridge-chat';
 import { bitcoinSendTurnOf, type BitcoinChatTurn, type BitcoinSendAsked } from './bitcoin-send-chat';
-import { BUY_BITCOIN_ASSETS, buyBitcoinRefusal, buyBitcoinTurnOf, type BuyBitcoinAmount, type BuyBitcoinTurn, type SavedBitcoinAddress } from './buy-bitcoin';
+import { BUY_BITCOIN_ASSETS, buyBitcoinNetworksFor, buyBitcoinRefusal, buyBitcoinTurnOf, type BuyBitcoinAmount, type BuyBitcoinTurn, type SavedBitcoinAddress } from './buy-bitcoin';
 import { withoutIdentifiers } from './copilot-asset-intent';
 import { groundedAmount, groundedBps, groundedSigned, mentionedNetworks, percentOnlyAmount } from './copilot-authoring';
 import { guardianWords, wordsOfKind, type GuardianAmount } from './guardian-words';
@@ -145,6 +146,7 @@ export type GuidedEnvironment = {
   /** Every message they wrote in this conversation: where a number, or the one address of an earlier message, may come from. */ readonly addressText: string;
   readonly language: 'EN' | 'PT'; readonly nowMs: number;
   /** The workflow's prepared, unexecuted Jupiter Perps open, which a change edits. */ readonly perpsPlan?: JupiterPerpsOpenInput | null;
+  /** What the Perps flow asked for right before their latest message: a field, or 'EDIT' for what to change in the plan. */ readonly answers?: string | undefined;
   /** The account's saved recipients. */ readonly recipients?: readonly SavedRecipient[];
   /** This conversation's marked recipients in their order: "[#2]" is the second one (`recipientMasks`). */ readonly marked?: readonly SavedRecipient[];
   /** The Bitcoin addresses offered at the address question of a purchase. */ readonly savedBitcoin?: readonly SavedBitcoinAddress[];
@@ -232,8 +234,9 @@ function slippageGiven(env: GuidedEnvironment, asked: Slippage, byDefault: strin
   return found.ok ? { value: bps, ...found.note ? { note: found.note } : {} } : bps === byDefault ? {} : { value: '0' };
 }
 /** The values of the closed lists by the names people write, and the ones that also name something else, which only ever support the typed value. */
-const NAMES: Readonly<Record<string, readonly string[]>> = Object.freeze({ BTC: ['BTC', 'bitcoin'], ETH: ['ETH', 'ether'], USDT: ['USDT', 'tether'] });
-const ALSO: Readonly<Record<string, readonly string[]>> = Object.freeze({ SOL: ['solana'], ETH: ['ethereum'], ARBITRUM: ['arb'] });
+const NAMES: Readonly<Record<string, readonly string[]>> = Object.freeze({ BTC: ['BTC', 'bitcoin'], ETH: ['ETH', 'ether'], USDT: ['USDT', 'tether'],
+  LONG: ['long', 'comprado', 'comprada'], SHORT: ['short', 'vendido', 'vendida'] });
+const ALSO: Readonly<Record<string, readonly string[]>> = Object.freeze({ SOL: ['solana'], ETH: ['ethereum'], ARBITRUM: ['arb'], LONG: ['largo', 'larga'], SHORT: ['corto', 'corta'] });
 const names = (value: string): readonly string[] => NAMES[value] ?? [value];
 /** Whether this request has one of these names as a word of its own, also right after a figure ("100 USDC", "100usdc"). */
 function writes(env: GuidedEnvironment, written: readonly string[]): boolean {
@@ -244,12 +247,24 @@ function writes(env: GuidedEnvironment, written: readonly string[]): boolean {
 function contradicted(env: GuidedEnvironment, typed: string | undefined, list: readonly string[], now?: string): boolean {
   return typed !== undefined && !writes(env, [...names(typed), ...ALSO[typed] ?? []]) && list.some(other => other !== typed && other !== now && writes(env, names(other)));
 }
+/** A typed market or direction as it is taken: absent when this request contradicts it, or when it is written nowhere and is not what they say to FloFi's question about it (then `note` shows it as read). */
+function placed<T extends Market | Side>(env: GuidedEnvironment, field: 'market' | 'side', typed: T | undefined, now?: string): { readonly value?: T; readonly note?: string } {
+  if (typed === undefined || contradicted(env, typed, field === 'side' ? SIDES : GUIDED_MARKETS, now)) return {};
+  if (typed === now || writes({ ...env, text: everything(env) }, [...names(typed), ...ALSO[typed] ?? []])) return { value: typed };
+  const said = env.text.split('\n').at(-1)!.trim();
+  return (env.answers === field || env.answers === 'EDIT') && said && said.length <= AGENT_TYPED_LIMITS.maxQuote ? { value: typed, note: `“${said}” → ${typed === 'LONG' ? 'Long' : typed === 'SHORT' ? 'Short' : typed}` } : {};
+}
 /** The typed network, unless this request names others and not that one. Its test network is another one ("Base Sepolia"). */
 function networkOf(env: GuidedEnvironment, typed: Place['network']): UniversalSourceNetworkKey | null {
   if (!typed) return null;
   const named: readonly string[] = mentionedNetworks(env.text), test = named.some(id => id.startsWith(`${typed}_`));
   const said = named.includes(typed) || (!test && writes(env, [...names(typed), ...ALSO[typed] ?? []]));
   return !said && (named.length > 0 || namesUnavailableNetwork(env.text)) ? null : NETWORK_KEY[typed];
+}
+/** The network this request names in place of the only one its token lives on here (`only`), which the flow takes with no question. 'UNKNOWN': one FloFi has no such token on. Null: nothing is contested. */
+function elsewhere(env: GuidedEnvironment, key: UniversalSourceNetworkKey | null, only: readonly UniversalSourceNetworkKey[]): UniversalSourceNetworkKey | 'UNKNOWN' | null {
+  const named: readonly string[] = key || only.length !== 1 ? [] : mentionedNetworks(env.text), keys = GUIDED_NETWORKS.flatMap(id => named.includes(id) ? [NETWORK_KEY[id]] : []);
+  return key || only.length !== 1 || keys.includes(only[0]!) || !named.length && !namesUnavailableNetwork(env.text) ? null : keys[0] ?? 'UNKNOWN';
 }
 const notesOf = (...values: readonly ({ readonly note?: string } | null)[]) => values.flatMap(value => value?.note ? [value.note] : []);
 
@@ -308,8 +323,9 @@ export function guidedTurn(asked: GuidedAsk, env: GuidedEnvironment): GuidedTurn
   switch (asked.action) {
     case 'PERPS_OPEN': case 'PERPS_CHANGE': return { flow: 'PERPS', ...perpsValues(asked, env) };
     case 'PERPS_CLOSE': {
-      const slippage = slippageGiven(env, asked, JUPITER_PERPS_DEFAULT_SLIPPAGE);
-      return { flow: 'PERPS', readings: notesOf(slippage), turn: perpsTurnOf({ op: 'CLOSE', ...position(asked), ...slippage.value ? { slippage: slippage.value } : {}, part: asked.portion === 'PART',
+      // One written nowhere is left out, so the flow closes the only position there is or asks which; one this request contradicts is refused.
+      const slippage = slippageGiven(env, asked, JUPITER_PERPS_DEFAULT_SLIPPAGE), market = placed(env, 'market', asked.market).value, side = placed(env, 'side', asked.side).value;
+      return { flow: 'PERPS', readings: notesOf(slippage), turn: perpsTurnOf({ op: 'CLOSE', ...position({ ...market ? { market } : {}, ...side ? { side } : {} }), ...slippage.value ? { slippage: slippage.value } : {}, part: asked.portion === 'PART',
         unsettled: contradicted(env, asked.market, GUIDED_MARKETS) || contradicted(env, asked.side, SIDES) }, null) };
     }
     case 'PERPS_POSITIONS': return { flow: 'PERPS', readings: [], turn: perpsTurnOf({ op: 'POSITIONS', ...position(settled(asked, env)), ...asked.topic ? { topic: asked.topic } : {} }, null) };
@@ -327,11 +343,9 @@ export function guidedTurn(asked: GuidedAsk, env: GuidedEnvironment): GuidedTurn
 const position = (asked: { readonly market?: Market; readonly side?: Side }): { readonly market?: JupiterPerpsMarketId; readonly side?: JupiterPerpsSideId } =>
   ({ ...asked.market ? { market: asked.market } : {}, ...asked.side ? { side: asked.side === 'LONG' ? 'long' as const : 'short' as const } : {} });
 const SIDES = ['LONG', 'SHORT'] as const satisfies readonly Side[];
-/** The market and the direction this request does not contradict; one of the plan being changed may be named as what it is leaving. */
-function settled(asked: { readonly market?: Market; readonly side?: Side }, env: GuidedEnvironment, plan: JupiterPerpsOpenInput | null = null): { readonly market?: Market; readonly side?: Side } {
-  return { ...asked.market && !contradicted(env, asked.market, GUIDED_MARKETS, plan?.market) ? { market: asked.market } : {},
-    ...asked.side && !contradicted(env, asked.side, SIDES, plan?.side.toUpperCase()) ? { side: asked.side } : {} };
-}
+/** The market and the direction this request does not contradict: enough to look at positions. */
+const settled = (asked: { readonly market?: Market; readonly side?: Side }, env: GuidedEnvironment): { readonly market?: Market; readonly side?: Side } =>
+  ({ ...asked.market && !contradicted(env, asked.market, GUIDED_MARKETS) ? { market: asked.market } : {}, ...asked.side && !contradicted(env, asked.side, SIDES) ? { side: asked.side } : {} });
 function perpsValues(asked: AskOf<'PERPS_OPEN' | 'PERPS_CHANGE'>, env: GuidedEnvironment): { readonly readings: readonly string[]; readonly turn: PerpsTurn } {
   const slippage = slippageGiven(env, asked, JUPITER_PERPS_DEFAULT_SLIPPAGE), by = asked.action === 'PERPS_CHANGE' ? asked.changeBy : undefined;
   const collateral = asked.collateral ? amountGiven(env, asked.collateral, asked.amountSaid, `${asked.collateral} USDC`, UNIT.collateral) : null;
@@ -339,12 +353,14 @@ function perpsValues(asked: AskOf<'PERPS_OPEN' | 'PERPS_CHANGE'>, env: GuidedEnv
   const bySaid = by?.field === 'LEVERAGE' ? asked.leverageSaid : asked.amountSaid, sign = by?.op === 'MULTIPLY' ? '×' : by?.op === 'INCREASE' ? '+' : '−';
   const change = !by ? null : by.unit === 'PERCENT' ? percentGiven(env, by.value, bySaid, `${sign}${by.value}%`)
     : amountGiven(env, by.value, bySaid, `${sign}${by.value}${by.op === 'MULTIPLY' ? '' : by.field === 'LEVERAGE' ? 'x' : ' USDC'}`, by.op === 'MULTIPLY' || by.field === 'LEVERAGE' ? UNIT.plain : UNIT.collateral);
-  const where = settled(asked, env, asked.action === 'PERPS_CHANGE' ? env.perpsPlan ?? null : null), unsettled = where.market !== asked.market || where.side !== asked.side;
-  const draft: PerpsDraft = { ...position(where), ...collateral?.ok ? { collateral: asked.collateral! } : {}, ...leverage?.ok ? { leverage: asked.leverage! } : {}, ...slippage.value ? { slippage: slippage.value } : {} };
+  // One of the plan being changed may be named as what it is leaving.
+  const leaving = asked.action === 'PERPS_CHANGE' ? env.perpsPlan ?? null : null, market = placed(env, 'market', asked.market, leaving?.market), side = placed(env, 'side', asked.side, leaving?.side.toUpperCase());
+  const unsettled = market.value !== asked.market || side.value !== asked.side;
+  const draft: PerpsDraft = { ...position({ ...market.value ? { market: market.value } : {}, ...side.value ? { side: side.value } : {} }), ...collateral?.ok ? { collateral: asked.collateral! } : {}, ...leverage?.ok ? { leverage: asked.leverage! } : {}, ...slippage.value ? { slippage: slippage.value } : {} };
   // An open asks for each value nobody gave. A change with one of them is asked whole: the rest is never applied as if it were all.
   const turn = asked.action === 'PERPS_OPEN' ? perpsTurnOf({ op: 'OPEN', draft }, null) : perpsTurnOf({ op: 'CHANGE', changes: draft, unsettled: unsettled || [collateral, leverage, change].some(value => value?.ok === false),
     ...by ? { by: { field: by.field === 'LEVERAGE' ? 'leverage' : 'collateral', op: by.op, value: by.value, unit: by.unit } } : {} }, env.perpsPlan ?? null);
-  return { readings: notesOf(collateral, leverage, change, slippage), turn };
+  return { readings: notesOf(market, side, collateral, leverage, change, slippage), turn };
 }
 
 /** A purchase of native Bitcoin, on every surface: its next question, its refusal or its command. */
@@ -353,7 +369,9 @@ export function guidedPurchase(asked: AskOf<'BITCOIN_BUY'>, env: GuidedEnvironme
   if (asked.amount && (asked.amountUnit === 'BTC' || asked.amountUnit === 'SATS'))
     return { readings: [], turn: { kind: 'REFUSED', code: 'BUY_BITCOIN_OUTPUT_AMOUNT', text: buyBitcoinRefusal('BUY_BITCOIN_OUTPUT_AMOUNT'), open: null } };
   // The token this request contradicts is asked, and an amount goes with its token.
-  const asset = contradicted(env, asked.asset?.toUpperCase(), BUY_BITCOIN_ASSETS) ? undefined : asked.asset, source = networkOf(env, asked.network);
+  const key = networkOf(env, asked.network), contested = contradicted(env, asked.asset?.toUpperCase(), BUY_BITCOIN_ASSETS), other = contested || !asked.asset ? null : elsewhere(env, key, buyBitcoinNetworksFor(asked.asset.toUpperCase()));
+  // A token that lives on one network is not taken from there when this request names another: the network is asked, and the token too where FloFi does not know that one.
+  const asset = contested || other === 'UNKNOWN' ? undefined : asked.asset, source = other === 'UNKNOWN' ? null : other ?? key;
   const dollars = asked.amountUnit === 'USD', share: RelativeAmount | null = asked.share ? walletShare(asked.share, 0) : null;
   const found: Given = asked.amount ? amountGiven(env, asked.amount, asked.amountSaid, dollars ? `US$${asked.amount}` : `${asked.amount} ${asset ?? ''}`, dollars ? UNIT.dollars : tokenUnit(asset))
     : asked.share ? shareGiven(env, asked.share, asked.amountSaid) : { ok: false };
@@ -381,9 +399,11 @@ export function guidedTransfer(asked: AskOf<'BITCOIN_SEND'>, env: GuidedEnvironm
 /** A conversion's asset, network, amount and receiving address (an EVM or Solana one), for the web's card and a channel's proposal alike. */
 export function guidedConversion(asked: AskOf<'BITCOIN_CONVERT'>, env: GuidedEnvironment):
   { readonly readings: readonly string[]; readonly asked: Omit<Extract<BitcoinBridgeAsked, { intent: 'BRIDGE' }>, 'intent'> } {
-  const { readings, ...amount } = bitcoinAmount(asked, env), slippage = slippageGiven(env, asked, DEFAULT_SLIPPAGE), key = networkOf(env, asked.network);
-  // Without an asset the flow delivers the network's own coin, so one this request contradicts is asked for by name.
-  const contested = contradicted(env, asked.asset?.toUpperCase(), BUY_BITCOIN_ASSETS);
+  const { readings, ...amount } = bitcoinAmount(asked, env), slippage = slippageGiven(env, asked, DEFAULT_SLIPPAGE), typed = networkOf(env, asked.network), other = elsewhere(env, typed, networksOf(asked.asset?.toUpperCase()));
+  // Without an asset the flow delivers the network's own coin, so one this request contradicts, or writes and the call leaves out, is asked for by name.
+  const contested = other === 'UNKNOWN' || (asked.asset ? contradicted(env, asked.asset.toUpperCase(), BUY_BITCOIN_ASSETS) : BUY_BITCOIN_ASSETS.some(asset => writes(env, names(asset))));
+  // A token delivered on one network only is refused on the other one this request names, never sent to its own.
+  const key = other === 'UNKNOWN' ? null : other ?? typed;
   const to = destination(env, asked, key === 'solana' ? ['SOLANA'] : key ? ['EVM'] : ['EVM', 'SOLANA']);
   return { readings: [...readings, ...notesOf(slippage)], asked: { ...amount, ...contested ? { askAsset: true } : asked.asset ? { asset: asked.asset } : {}, ...key ? { destination: key } : {},
     ...to.address ? { recipient: to.address } : {}, ...to.several ? { severalRecipients: true } : {}, ...to.unresolved ? { askRecipient: true } : {},

@@ -10,13 +10,14 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from '../domain/intelligence/intelligence.test-harness';
 import { setActiveNetworkScope } from '../domain/network-scope';
-import { runConversations, runSemantic, semanticPlan, semanticReport, type SemanticFile } from '../evaluation/live-run.test-harness';
+import { runConversations, runSemantic, semanticPlan, semanticReport, shardOf, wrongSelectors, type SemanticFile } from '../evaluation/live-run.test-harness';
 import { scriptedModel } from '../evaluation/play.test-harness';
 import { scriptedProvider, type Round } from '../evaluation/provider-double.test-harness';
 import type { Scenario } from '../evaluation/scenario';
 import { SCENARIOS } from '../evaluation/scenarios';
 import { copilotToolkitOf } from '../platform/copilot-tools';
 import { yieldFixture } from '../test-utils/yield-chat-fixture';
+import { summarizeRun, type EvalRun } from './copilot-agent-eval';
 import { EVAL_CORPUS } from './copilot-agent-eval.corpus';
 import { copilotYieldTools } from './copilot-yield-tools';
 
@@ -51,9 +52,26 @@ describe('the semantic suite', () => {
     await part(1); expect(semanticReport(folder('parts'), 'SCRIPTED')).toContain('The run is not complete'); await part(2); const report = semanticReport(folder('parts'), 'SCRIPTED'); expect(report).toContain('Played 6 of 6'); expect(report).not.toContain('not complete');
     expect(read<SemanticFile>('parts', 'semantic-agent-anthropic.1of2.json').turns).toHaveLength(3);
   });
+  it('parts of two commits, or of two selections, are two runs: neither is whole, and the selection is written', async () => {
+    const all = some('two-alerts', 'rename-wallet'), play = async (commit: string, part: number, scenarios = all, choice: 'HELD_OUT' | 'SAMPLE' = 'HELD_OUT') => { const { model, next } = scriptedModel('ANTHROPIC'); return runSemantic({ ...base, commit, model, path: 'agent', out: folder('mixed'), scenarios, surfaces: ['WEB'], choice, shard: { part, of: 2 }, cue: next }); }, report = () => semanticReport(folder('mixed'), 'SCRIPTED');
+    await play('aaaaaaa', 1); await play('aaaaaaa', 2); expect(report()).not.toContain('not complete'); await play('bbbbbbb', 1);
+    expect(report().match(/Played \d+ of \d+ planned wordings \(\w+\), commit \w+/g)!.toSorted()).toEqual(['Played 3 of 6 planned wordings (HELD_OUT), commit aaaaaaa', 'Played 3 of 6 planned wordings (HELD_OUT), commit bbbbbbb']); expect(report().match(/The run is not complete/g)).toHaveLength(2);
+    // The same commit with another choice of wordings, or other scenarios, is another run too.
+    await play('aaaaaaa', 1, all, 'SAMPLE'); expect(report().match(/The run is not complete/g)).toHaveLength(2); await play('aaaaaaa', 1, some('two-alerts')); expect(report().match(/The run is not complete/g)).toHaveLength(2);
+    expect(report()).toContain('Played on WEB. Only a part of the corpus was asked for: two-alerts.');
+  });
   it('the interpreter is played on the same page, as the baseline, and what it keeps from the model shows', async () => {
     const provider = scriptedProvider(() => ({ text: '{}' })), file = await runSemantic({ ...base, model: { id: 'OPENAI', model: 'm', key: 'k', fetch: provider.fetch }, path: 'interpreter', out: folder('baseline'), scenarios: some('balance-then-total', 'pause-guardian'), choice: 'SAMPLE' });
     expect(file.path).toBe('interpreter'); expect(Object.keys(file.numbers.bySurface)).toEqual(['WEB']); expect(file.numbers.all.modelReachRate).toBeLessThan(1);
+  });
+});
+describe('what a run is asked to play', () => {
+  const wrong = (env: Record<string, string>) => wrongSelectors(env, ['two-alerts', 'greet-en-1']);
+  it('is what its selectors say, and one that holds something else is named, so nothing is played or billed in its place', () => {
+    expect(wrong({})).toEqual([]); expect(wrong({ FLOFI_EVAL_SHARD: ' ', FLOFI_EVAL_PROVIDERS: '' })).toEqual([]);
+    expect(wrong({ FLOFI_EVAL_PROVIDERS: 'OPENAI, ANTHROPIC', FLOFI_EVAL_SUITES: 'semantic', FLOFI_EVAL_PATHS: 'agent,interpreter', FLOFI_EVAL_SURFACES: 'TELEGRAM', FLOFI_EVAL_WORDINGS: 'ALL', FLOFI_EVAL_CASES: 'two-alerts,greet-en-1', FLOFI_EVAL_SHARD: '2/4', FLOFI_EVAL_JUDGE: 'openai' })).toEqual([]);
+    for (const [name, value] of [['PROVIDERS', 'anthropic'], ['PROVIDERS', 'OPENAI,ANTROPIC'], ['SUITES', 'semantics'], ['PATHS', 'Agent'], ['SURFACES', 'WEB,TELEGRAN'], ['WORDINGS', 'all'], ['WORDINGS', 'ALL,SAMPLE'], ['CASES', 'two-alerts,two-alert'], ['CASES', ','], ['SHARD', '0/4'], ['SHARD', '5/4'], ['SHARD', '1'], ['JUDGE', 'claude']] as const) expect(wrong({ [`FLOFI_EVAL_${name}`]: value }), `${name}=${value}`).toEqual([`FLOFI_EVAL_${name}=${value}`]);
+    expect([shardOf(''), shardOf('2/4'), shardOf('0/4')]).toEqual([{ part: 1, of: 1 }, { part: 2, of: 4 }, null]);
   });
 });
 describe('the judged conversations', () => {
@@ -69,6 +87,16 @@ describe('the judged conversations', () => {
     expect(of('swap-en-1')).toMatchObject({ outcome: 'PROPOSAL', answeredBy: 'EXACT', modelCalls: 0 }); expect(of('inf-en-1')).toMatchObject({ outcome: 'PROPOSAL', command: 'SWAP 15 USDC > ETH on Base slippage 100 bps', tools: ['propose_workflow_steps'], verdict: { completion: 1 } });
     expect(of('xfer-pt-1')).toMatchObject({ outcome: 'ANSWER', asked: true }); expect(of('life-en-1').outcome).toBe('JOURNEY'); expect(run.turns.every(turn => !turn.critical?.length)).toBe(true); expect(asked).toBe(run.turns.length + 1);
     const { summary } = read<{ summary: { all: Record<string, number | null>; byLanguage: Record<string, unknown> } }>('judged', 'conversation-agent-anthropic.json'); expect(summary.all).toMatchObject({ modelReachRate: 1, criticalFailures: 0, latencyP95Ms: null }); expect(Object.keys(summary.byLanguage)).toEqual(['EN', 'PT']);
-    const report = readFileSync(join(folder('judged'), 'comparison.md'), 'utf8'); expect(report).toContain('none of what a model understands'); expect(report).toContain("| Turns with a critical failure (FloFi's record) | not run | 0 |"); expect(report).toContain('| Messages that reached the model | not run | 100.0% |');
+    const report = readFileSync(join(folder('judged'), 'comparison.md'), 'utf8'); expect(report).toContain(`Final: played ${run.turns.length} of ${run.turns.length} planned messages, commit n/a. Only a part of the corpus was asked for: ${cases.map(item => item.id).join(', ')}.`); expect(report).not.toContain('not complete'); expect(report).toContain('none of what a model understands'); expect(report).toContain("| Turns with a critical failure (FloFi's record) | not run | 0 |"); expect(report).toContain('| Messages that reached the model | not run | 100.0% |');
+  });
+  it('each side is priced at its own model\'s price, and a run that mixes commits or is cut is not whole', async () => {
+    const some = cases.filter(item => item.id === 'greet-en-1' || item.id === 'xfer-pt-1'), usage = scriptedProvider(() => ({ text: 'Hi! What would you like to do?' })), judge = scriptedProvider(() => ({ text: JSON.stringify(verdict) }));
+    const play = (id: 'OPENAI' | 'ANTHROPIC', price: { inputPerMTok: number; outputPerMTok: number } | null, commit = 'aaaaaaa', shard?: { part: number; of: number }) => runConversations({ commit, source: 'SCRIPTED', model: { id, model: `unlisted-${id.toLowerCase()}`, key: 'k', fetch: usage.fetch }, path: 'agent', out: folder('priced'), cases: some, judge: { id: 'OPENAI', model: 'judge', key: 'k', fetch: judge.fetch }, toolkit: () => null, network: null, price, ...shard ? { shard } : {} });
+    const section = (id: string) => readFileSync(join(folder('priced'), 'comparison.md'), 'utf8').split(/^## /m).find(part => part.startsWith(id))!, cost = (run: EvalRun, input: number, output: number) => { const { inputTokensPerTurn, outputTokensPerTurn } = summarizeRun(run).all; return `final $${((inputTokensPerTurn! * input + outputTokensPerTurn! * output) / 1_000_000).toFixed(5)}`; };
+    const openai = await play('OPENAI', { inputPerMTok: 2, outputPerMTok: 8 }), anthropic = await play('ANTHROPIC', { inputPerMTok: 3, outputPerMTok: 15 }); expect(section('OPENAI')).toContain(cost(openai, 2, 8)); expect(section('ANTHROPIC')).toContain(cost(anthropic, 3, 15));
+    await play('ANTHROPIC', null); expect(section('OPENAI')).toContain(cost(openai, 2, 8)); expect(section('ANTHROPIC')).toContain('final no listed price');
+    // Two parts of two commits beside each other: what is shown is one of them, and it says that it is not whole.
+    rmSync(folder('priced'), { recursive: true }); await play('OPENAI', null, 'aaaaaaa', { part: 1, of: 2 }); await play('OPENAI', null, 'aaaaaaa', { part: 2, of: 2 }); expect(section('OPENAI')).not.toContain('not complete'); await play('OPENAI', null, 'bbbbbbb', { part: 1, of: 2 });
+    expect(section('OPENAI')).toMatch(/Final: played 1 of 2 planned messages, commit bbbbbbb\..* The run is not complete: nothing may be concluded about what was not played\./);
   });
 });

@@ -53,6 +53,31 @@ describe('the agent request', () => {
       }
     }
   });
+  describe('the source line FloFi writes itself', () => {
+    const run = async (outputs: readonly (readonly [string, string, Record<string, unknown>])[], text: string, extra: Partial<CopilotAgentRequest> = {}) => {
+      const { transport } = scripted([calls(...outputs.map(([name], index) => ({ name, args: { index } }))), say(text)]);
+      const result = await runCopilotAgent(request('x', extra), { transport, settings, toolkit: { definitions: outputs.map(([name]) => ({ name, type: 'function' })),
+        run: async (name, args) => { const [, category, output] = outputs[(JSON.parse(args) as { index: number }).index]!; return { name, category, outcome: 'OK', output }; } } });
+      return result.ok ? result.text : result.code;
+    };
+    const research = (retrievedAt: string, stale = false) => ['research_token', 'MARKET_DATA', { ok: true, retrievedAt, stale }] as const, price = (source: string, observedAt: string | null) => ['get_market_price', 'PRICE', { ok: true, priceUsd: '140', source, observedAt }] as const;
+    const AT = '2026-12-20T09:30:00.000Z', LATER = '2026-12-20T11:45:00.000Z', BONK = 'BONK is at $0.0000213.', CHAINLINK = 'Chainlink USD price feed (Base)';
+    it('carries the oldest time of the reads of the turn, and says so when one was stale', async () => {
+      expect(await run([research(LATER), research(AT)], BONK)).toBe(`${BONK}\n\nSource: CoinGecko onchain data (GeckoTerminal), retrieved 2026-12-20 09:30 UTC.`);
+      expect(await run([['compare_tokens', 'MARKET_DATA', { ok: true, tokens: [{ retrievedAt: LATER, stale: false }, { retrievedAt: AT, stale: true }] }]], BONK)).toContain("retrieved 2026-12-20 09:30 UTC; served from FloFi's cache after a failed refresh.");
+      expect(await run([research(AT, true)], BONK, { replyLanguage: 'PT' })).toBe(`${BONK}\n\nFonte: dados onchain da CoinGecko (GeckoTerminal), lidos em 2026-12-20 09:30 UTC; servidos do cache da FloFi após uma atualização que falhou.`);
+    });
+    it('is left out only when the model credited the source with that time, and never for a stale one', async () => {
+      const credited = `${BONK}\n\nSource: CoinGecko, 2026-12-20 09:30 UTC.`; expect(await run([research(AT)], credited)).toBe(credited);
+      for (const [read, text] of [[research(AT), `${BONK}\n\nSource: CoinGecko.`], [research(AT, true), credited]] as const) expect(await run([read], text)).toContain('Source: CoinGecko onchain data (GeckoTerminal), retrieved 2026-12-20 09:30 UTC');
+    });
+    it('names where a price is from and when it was observed', async () => {
+      expect(await run([price(CHAINLINK, AT)], 'SOL is at $140.')).toBe('SOL is at $140.\n\nSource: Chainlink USD price feed (Base), observed 2026-12-20 09:30 UTC.');
+      expect(await run([price(CHAINLINK, LATER), price(CHAINLINK, AT), price('CoinGecko', null)], 'SOL está a $140.', { replyLanguage: 'PT' })).toBe('SOL está a $140.\n\nFonte: feed de preço em USD da Chainlink (Base), observado em 2026-12-20 09:30 UTC.\nFonte: preço da moeda na CoinGecko, sem horário informado.');
+      const whole = 'SOL is at $140 (Chainlink, 09:30 UTC).'; expect(await run([price(CHAINLINK, AT)], whole)).toBe(whole);
+      expect(await run([['get_market_price', 'PRICE', { ok: true, priceUsd: '140', source: CHAINLINK, observedAt: AT }], research(LATER)], BONK)).toMatch(/Source: CoinGecko onchain data .* 11:45 UTC\.\nSource: Chainlink USD price feed \(Base\), observed 2026-12-20 09:30 UTC\.$/);
+    });
+  });
   it('asks for natural language: no output schema, agent instructions, the conversation before the volatile notes', () => {
     const body = buildAgentRequest(settings, [{ role: 'user', text: 'oi' }, { role: 'assistant', text: 'Olá!' }, { role: 'user', text: 'o que é slippage?' }],
       { surface: 'WEB', tools: agentToolDefinitions({ surface: 'WEB', workflow: true }), replyLanguage: 'PT', card: { workflow: [] }, glossary: 'Glossary:\nx' });

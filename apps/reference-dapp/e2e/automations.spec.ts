@@ -84,7 +84,7 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     await card.getByText('Details and management', { exact: true }).click();
     await expect(card).toContainText('Every Monday at 09:00 (Europe/Lisbon)');
     await expect(card).toContainText('Prepare 50 USDC → WETH on Base Sepolia');
-    await expect(card).toContainText('Max 50 per execution');
+    await expect(card).toContainText('Max 50 USDC per execution');
     const rule = await ruleOf(owner.address, 'Weekly ETH');
     expect(rule.state).toBe('ACTIVE');
     expect(await occurrencesOf(rule.rule_id)).toEqual([]);

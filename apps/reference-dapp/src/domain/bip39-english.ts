@@ -83,17 +83,32 @@ warm warrior wash wasp waste water wave way wealth weapon wear weasel weather we
 width wife wild will win window wine wing wink winner winter wire wisdom wise wish witness wolf woman wonder wood wool word work world worry worth wrap wreck wrestle wrist
 write wrong yard year yellow you young youth zebra zero zone zoo`;
 export const BIP39_ENGLISH: readonly string[] = Object.freeze(WORDS.split(/\s+/));
-const KNOWN: ReadonlySet<string> = new Set(BIP39_ENGLISH);
+// Four letters tell a word of the list from every other, so a backup is often written with those alone.
+const KNOWN: ReadonlySet<string> = new Set(BIP39_ENGLISH.flatMap(word => [word, word.slice(0, 4)]));
+/**
+ * Function words that are not in the BIP-39 English word list: a window containing one is prose (FloFi's own card copy, a sentence),
+ * never a recovery phrase (none of these words is in the BIP-39 English list, checked against @scure/bip39 when written).
+ */
+const PROSE = new Set(['the', 'and', 'for', 'with', 'from', 'your', 'are', 'was', 'were', 'has', 'not', 'but', 'its', 'than', 'which', 'each', 'per',
+  'our', 'their', 'these', 'those', 'does', 'how', 'why', 'who', 'whose', 'been', 'being', 'would', 'should', 'could', 'most', 'both', 'some',
+  'para', 'com', 'que', 'uma', 'por', 'dos', 'das', 'nos', 'seu', 'sua', 'pela', 'pelo', 'mais', 'como', 'sem', 'entre', 'quando', 'sobre',
+  'isso', 'este', 'esta', 'esse', 'essa', 'ele', 'ela', 'eles', 'seus', 'suas', 'pelos', 'pelas', 'cada', 'meu', 'meus', 'minha', 'minhas', 'depois',
+  'los', 'las', 'una', 'con', 'del', 'mis', 'sus', 'pero', 'desde', 'hasta', 'donde', 'cuando', 'luego']);
+const WORDLIKE = /^[a-z]{3,8}$/;
+/** Whether words in a row may be a recovery phrase, whatever is written wrong in it: each has the shape of a word of the list, and none makes them a sentence. */
+export const phraseLike = (words: readonly string[]): boolean => words.every(word => WORDLIKE.test(word) && !PROSE.has(word));
 /** The lengths a recovery phrase can have. */
 const PHRASE_LENGTHS: ReadonlySet<number> = new Set([12, 15, 18, 21, 24]);
 /**
  * Whether a message is, or holds, a recovery phrase. A whole message of a phrase's length may hold one word that is not in the list (a phrase copied by
- * hand with one mistake still gives the wallet away); inside other text ("here it is: 1. abandon 2. ability …"), twelve words of the list in a row do.
+ * hand with one mistake still gives the wallet away), or several where nothing in it reads as a sentence (`phraseLike`) and no number stands in it but the
+ * place of each word; inside other text ("here it is: 1. abandon 2. ability …"), twelve words of the list in a row do.
  */
 export function holdsRecoveryPhrase(text: string): boolean {
   const words = text.toLowerCase().split(/[^\p{L}]+/u).filter(Boolean);
   if (words.length < 12) return false;
-  if (PHRASE_LENGTHS.has(words.length) && words.filter(word => !KNOWN.has(word)).length <= 1) return true;
+  const numbers = text.match(/(?<!\S)\d[\d.,]*(?!\S)/g)?.length ?? 0;
+  if (PHRASE_LENGTHS.has(words.length) && (words.filter(word => !KNOWN.has(word)).length <= 1 || (numbers === 0 || numbers >= words.length - 1) && phraseLike(words))) return true;
   let run = 0;
   for (const word of words) { run = KNOWN.has(word) ? run + 1 : 0; if (run >= 12) return true; }
   return false;

@@ -19,7 +19,9 @@ const guided = ({ step }: TurnPart) => step.kind === 'ASK' && step.ask.kind === 
 const plans = ({ step, result }: TurnPart): boolean => step.kind === 'PLAN' && (result.intent !== null || result.lifecycle !== null);
 const PLACED = new Set(['PERPS_OPEN', 'PERPS_CLOSE', 'PERPS_CHANGE', 'BITCOIN_BUY']);
 /** A guided flow that ends as a step on the Canvas. */
-const places = (part: TurnPart): boolean => PLACED.has(guided(part)?.action ?? '');
+export const places = (part: TurnPart): boolean => PLACED.has(guided(part)?.action ?? '');
+/** A conversion of Bitcoin nobody else is said to receive: the wallet in use then receives it, and its card is locked to that one. */
+const receives = (part: TurnPart): boolean => { const asked = guided(part); return asked?.action === 'BITCOIN_CONVERT' && !asked.recipient && (!asked.recipientRef || asked.recipientRef === 'SELF'); };
 const shown = (ref: AccountRef | undefined): boolean => ref === undefined || 'which' in ref;
 /** An operation of the plan that is open now: "save it", "rename it", "a copy of it", "simulate it". */
 const onCanvas = (part: TurnPart): boolean => { const asked = account(part); return asked?.area === 'PLANS' && (asked.op === 'SAVE' || (asked.op === 'RENAME' || asked.op === 'DUPLICATE' || asked.op === 'PREPARE') && shown(asked.ref)); };
@@ -48,7 +50,7 @@ export function needsDone(next: TurnPart, before: TurnPart, contacts: TurnContac
   // "Ana now uses 0x…, send her 10 USDC": until the address is changed, on its card, the one that is saved is not where she is paid.
   if (asked?.area === 'RECIPIENTS') return asked.op === 'CHANGE_ADDRESS' ? pays(next, whom(asked.ref ?? asked.label, contacts), contacts) : (asked.op === 'SAVE' || asked.op === 'RENAME') && Boolean(asked.label) && pays(next, whom(asked.label, contacts), contacts);
   if (asked?.area === 'PLANS') return (asked.op === 'OPEN' || asked.op === 'PREPARE' || asked.op === 'NEW') && (plans(next) || places(next) || onCanvas(next));
-  if (asked?.area === 'WALLETS') return (asked.op === 'SELECT' || asked.op === 'CONNECT') && (plans(next) || places(next));
+  if (asked?.area === 'WALLETS') return (asked.op === 'SELECT' || asked.op === 'CONNECT') && (plans(next) || places(next) || receives(next));
   return (plans(before) && before.result.intent !== null || places(before)) && onCanvas(next);
 }
 /** Whether `later`, asked for after a payment in the same message, gives the contact it pays another address: "send Ana 10 USDC, she now uses 0x…". The one saved is not the one they mean, whichever is said first. */
@@ -75,8 +77,11 @@ export function turnParts(result: Result, apart: boolean): readonly TurnPart[] {
   const placed: Result = { ...result, typed: { ...result.typed, placement: 'NEW' } };
   return rest.map(step => ({ step, result: placed }));
 }
-/** One thing a turn asked for, told apart from any other. Null for the model's own words, and for what is only said of a turn. */
-export const stepKey = ({ step, result: { intent, typed, lifecycle } }: TurnPart): string | null => step.kind === 'ASK' ? JSON.stringify(step.ask) : step.kind === 'PLAN' && (intent !== null || lifecycle !== null) ? JSON.stringify([intent, typed ?? null, lifecycle]) : null;
+/** One thing a turn asked for, told apart from any other. Null for the model's own words, and for what is only said of a turn. The plan it belongs in (`turnParts`) is no part of it: a correction cannot say "a new plan" again. */
+export const stepKey = ({ step, result: { intent, typed, lifecycle } }: TurnPart): string | null => {
+  const { placement: _placement, ...values } = typed ?? {}; void _placement;
+  return step.kind === 'ASK' ? JSON.stringify(step.ask) : step.kind === 'PLAN' && (intent !== null || lifecycle !== null) ? JSON.stringify([intent, Object.keys(values).length ? values : null, lifecycle]) : null;
+};
 type NotRun = Pick<Result, 'notRun' | 'notRunKinds'>;
 const leftBy = ({ notRun = 0, notRunKinds = [] }: NotRun) => ({ kinds: notRunKinds, more: Math.max(notRun - notRunKinds.length, 0) });
 /** Those of `some` that `others` do not have, one for one. */

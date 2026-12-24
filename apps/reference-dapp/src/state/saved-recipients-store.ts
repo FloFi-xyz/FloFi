@@ -222,7 +222,8 @@ export async function changeRecipientAddress({ id, label, address }: { readonly 
       }
     }
   }
-  const named = await renameRecipientReference(next.id, label, scope);
+  // Renamed since the change was shown: it keeps the name it has now.
+  const named = await renameRecipientReference(next.id, old?.label ?? label, scope);
   return named.ok ? named : { ok: false, code: named.code, existing: next };
 }
 
