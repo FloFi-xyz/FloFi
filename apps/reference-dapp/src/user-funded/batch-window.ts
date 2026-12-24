@@ -16,8 +16,8 @@
  *   EXECUTED        exactly this batch's calldata, sent by the account to itself: the lost answer. The caller reconciles that transaction as if the wallet had
  *                   reported it (`reconcileEvmGroup` verifies it all again); a reverted one FAILS the group the same way
  *   NOT_EXECUTED    every transaction of the window is something else, and the first block past the deadline is final: the batch did not run and, atomic with
- *                   its deadline, never can. `elsewhere`: one of them made one of the batch's own native or token transfers, on its own (the same recipient and
- *                   amount). It is told, never attributed: FloFi cannot know whether it was meant instead of the request
+ *                   its deadline, never can. `elsewhere`: one of them made exactly one of the batch's own calls on its own (the same payment, approval or swap):
+ *                   the owner did it instead, or a wallet that ignores atomicity sent the batch in pieces. It is told, never attributed
  *   UNPROVEN        anything else. `final`: reading again cannot change it (the artifact cannot be proven, or the window holds what FloFi cannot read)
  *
  * Read-only, finalized blocks only; the account's history comes from one provider, and the logs from one that holds the same final block. A missing or malformed
@@ -125,13 +125,13 @@ async function actedForAccount(rpc: Rpc, owner: string, from: bigint, to: Block)
 /** The blocks each preparation of the group could execute in, and what it would have looked like on chain; or why it can never be told. */
 function requestsOf(prepared: unknown): { readonly owner: string; readonly fromBlock: bigint; readonly fromBlockHash: string | null; readonly deadline: bigint;
   /** False: more preparations were handed out than are kept, so an unlisted one may have run. */ readonly complete: boolean;
-  readonly encodings: ReadonlySet<string>; readonly transfers: readonly { readonly to: string; readonly value: bigint; readonly input: string }[] } | { readonly reason: string } {
+  readonly encodings: ReadonlySet<string>; readonly pieces: readonly { readonly to: string; readonly value: bigint; readonly input: string }[] } | { readonly reason: string } {
   const p = (prepared ?? {}) as Prepared & { readonly fromBlockHash?: unknown };
   // FloFi sends its own wallet's batch and records it first: it has no lost answer (`own-batch-observe.ts`).
   if (ownBatchOf(p)) return { reason: 'BATCH_WINDOW_OWN_BATCH' };
   const parts = [p, ...supersededWalletBatches(p).map(e => ({ ...p, group: e.group, fromBlock: e.fromBlock, sponsorship: e.sponsor ?? null, request: { ...(p.request as object), calls: evmCallsOf(e.group).map(c => ({ value: hex(c.value) })) } }))];
   let from: bigint | null = null, deadline = 0n, owner = '';
-  const encodings = new Set<string>(), transfers: { to: string; value: bigint; input: string }[] = [];
+  const encodings = new Set<string>(), pieces: { to: string; value: bigint; input: string }[] = [];
   for (const part of parts) {
     const facts = declineProofFacts({ ...part, superseded: [], ownerNonce: '0' }, false, true);
     if ('reason' in facts) return { reason: facts.reason };
@@ -140,12 +140,10 @@ function requestsOf(prepared: unknown): { readonly owner: string; readonly fromB
     deadline = facts.deadline > deadline ? facts.deadline : deadline;
     const calls = evmCallsOf(part.group as EvmGroupCalls);
     encodings.add(lower(erc4337.batchCallData(calls))).add(lower(erc4337.simple7702CallData(calls)));
-    (part.group as EvmGroupCalls).calls.forEach((c, i) => {
-      if (c.kind === 'NATIVE_TRANSFER' || c.kind === 'ERC20_TRANSFER') transfers.push({ to: lower(calls[i]!.target), value: calls[i]!.value, input: lower(calls[i]!.data) || '0x' });
-    });
+    for (const call of calls) pieces.push({ to: lower(call.target), value: call.value, input: lower(call.data) || '0x' });
   }
   const hash = lower(p.fromBlockHash);
-  return { owner, fromBlock: from!, fromBlockHash: /^0x[0-9a-f]{64}$/.test(hash) && parts.length === 1 ? hash : null, deadline, encodings, transfers, complete: parts.length <= SUPERSEDED_WALLET_BATCH_LIMIT };
+  return { owner, fromBlock: from!, fromBlockHash: /^0x[0-9a-f]{64}$/.test(hash) && parts.length === 1 ? hash : null, deadline, encodings, pieces, complete: parts.length <= SUPERSEDED_WALLET_BATCH_LIMIT };
 }
 
 export async function observeBatchWindow(t: ChainTransport | null, prepared: unknown, context?: { readonly signal?: AbortSignal }): Promise<BatchWindow> {
@@ -153,7 +151,7 @@ export async function observeBatchWindow(t: ChainTransport | null, prepared: unk
   try { request = requestsOf(prepared); } catch { return unproven('BATCH_WINDOW_ARTIFACT_INVALID', true); }
   if ('reason' in request) return unproven(request.reason, true);
   if (!t) return unproven('BATCH_WINDOW_RPC_UNAVAILABLE', false);
-  const { owner, fromBlock, fromBlockHash, deadline, encodings, transfers, complete } = request;
+  const { owner, fromBlock, fromBlockHash, deadline, encodings, pieces, complete } = request;
   const archive = (source: Rpc): Rpc => (method, params) => source(method, params, { ...context, historicalTransaction: true });
   const within = <T,>(key: string, observe: (rpc: Rpc) => Promise<T>) => t.withReadProvider ? t.withReadProvider(key, rpc => observe(archive(rpc)), context) : observe(archive(t.rpc));
   /** What the account itself did in the window, and the window's final block. */
@@ -174,17 +172,20 @@ export async function observeBatchWindow(t: ChainTransport | null, prepared: unk
       if (lower(receipt?.transactionHash) !== hash || lower(receipt?.blockHash) !== block.hash || !['0x0', '0x1'].includes(String(receipt?.status))) throw new Error(UNREADABLE);
       return receipt!.status === '0x1';
     };
-    let found: BatchWindow | null = null, elsewhere: string | null = null;
+    let ran: BatchWindow | null = null, reverted: BatchWindow | null = null, unreadable = false, elsewhere: string | null = null;
     for (const { tx, block } of sent) {
       const done = await succeeded(tx.hash, block);
       if (tx.to === owner && encodings.has(tx.input) && tx.value === 0n) {
         const seen = { state: 'EXECUTED' as const, transactionHash: tx.hash, reverted: !done, block: block.number.toString(), blockHash: block.hash };
-        if (done) return seen;
-        found ??= seen;
-      } else if (done && tx.to === owner && tx.input !== '0x') throw new Undecidable('BATCH_WINDOW_ACCOUNT_CALL_UNKNOWN');
-      else if (done && transfers.some(c => c.to === tx.to && c.value === tx.value && c.input === tx.input)) elsewhere ??= tx.hash;
+        // Two requests of one group that both ran are two executions: one of them is never presented as the whole outcome.
+        if (done && ran) throw new Undecidable('BATCH_WINDOW_EXECUTED_TWICE');
+        if (done) ran = seen; else reverted ??= seen;
+      } else if (done && tx.to === owner && tx.input !== '0x') unreadable = true;
+      else if (done && pieces.some(c => c.to === tx.to && c.value === tx.value && c.input === tx.input)) elsewhere ??= tx.hash;
     }
-    return { found, end, sent: sent.length, elsewhere };
+    if (ran) return ran;
+    if (unreadable) throw new Undecidable('BATCH_WINDOW_ACCOUNT_CALL_UNKNOWN');
+    return { found: reverted, end, sent: sent.length, elsewhere };
   };
   try {
     const own = await within('wallet-batch-window', history);

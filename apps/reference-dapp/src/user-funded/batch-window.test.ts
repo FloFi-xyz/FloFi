@@ -126,6 +126,23 @@ describe('requests of one group prepared more than once', () => {
   });
 });
 
+describe('what a wallet may do with a request besides sending it as asked', () => {
+  const deadline = String(T0 + 5_300 * 2), swap = batch(0n, { calls: [{ kind: 'ERC20_APPROVE', token: TOKEN, spender: ROUTER, amount: '250000' },
+    { kind: 'UNISWAP_V3_EXACT_INPUT_SINGLE', router: ROUTER, tokenIn: TOKEN, tokenOut: OTHER, fee: 500, amountIn: '250000', quotedAmountOut: '100', amountOutMinimum: '99', deadline }] as never });
+  it('sent one by one by a wallet that ignores atomicity, any of its calls makes the request more than "never ran"', async () => {
+    const [approve, exactInput] = evmCallsOf(swap.group);
+    const both: Sent[] = [{ block: 5_100, nonce: 34, to: TOKEN, input: approve!.data }, { block: 5_101, nonce: 35, to: ROUTER, input: exactInput!.data }];
+    expect(await observeBatchWindow(chain(both).transport, swap)).toMatchObject({ state: 'NOT_EXECUTED', elsewhere: pad(0xaaa0) });
+    expect(await observeBatchWindow(chain([{ ...both[1]!, nonce: 34 }]).transport, swap)).toMatchObject({ state: 'NOT_EXECUTED', elsewhere: pad(0xaaa0) });
+    expect(await observeBatchWindow(chain([{ block: 5_100, nonce: 34, to: ROUTER, input: '0x12345678' }]).transport, swap)).toMatchObject({ state: 'NOT_EXECUTED', elsewhere: null });
+  });
+  it('two requests of the group that both ran are never reported as one', async () => {
+    const first = batch(3n * 10n ** 15n), again = { ...batch(3n * 10n ** 15n, { from: 5_100 }), superseded: [{ group: first.group, fromBlock: '5000' }] };
+    const twice: Sent[] = [{ block: 5_040, nonce: 34, to: OWNER, input: callData(first) }, { block: 5_140, nonce: 35, to: OWNER, input: callData(again) }];
+    expect(await observeBatchWindow(chain(twice).transport, again)).toEqual({ state: 'UNPROVEN', reason: 'BATCH_WINDOW_EXECUTED_TWICE', final: true });
+  });
+});
+
 describe('providers that keep only part of the answer', () => {
   const p = batch(3n * 10n ** 15n);
   /** `history` answers everything but logs; `logs` has no account history. Each is asked through the deployment's pool. */

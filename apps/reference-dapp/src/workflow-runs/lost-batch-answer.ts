@@ -6,7 +6,7 @@
  *   RECOVERED      the batch ran: its transaction is recorded as the wallet's own answer would have been (AUTHORIZED, then SUBMITTED, in one transaction, from
  *                  exactly the preparation that was read), and the ordinary reconciliation verifies it. Nothing is sent, asked or signed
  *   NOT_EXECUTED   it did not run and never can: the group ends as a request that expired, never as one that "may have executed"
- *   UNKNOWN        the chain does not settle it; also when the account made the same payment on its own in the meantime: FloFi says that the outcome is unknown and
+ *   UNKNOWN        the chain does not settle it; also when the account made one of the batch's own calls by itself in the meantime: FloFi says that the outcome is unknown and
  *                  asks its owner to look, exactly as before
  * An answer that cannot change is remembered by this process, so a closed window is read once, and written down with the run only when the run ends on it: a run
  * that is still open keeps the exact history its owner's Delete recognizes (a request the wallet rejected, migration 0033).
@@ -51,7 +51,7 @@ export async function lostBatchAnswer(deps: Deps, run: RunRecord, g: GroupRecord
   if (!known) remember(key, seen as BatchWindow);
   if (seen.state === 'UNPROVEN') { say(seen.reason); return 'UNKNOWN'; }
   say(WALLET_BATCH_NOT_EXECUTED);
-  // The same payment made on its own in the meantime: whether it was meant instead of the request is not for FloFi to say.
+  // One of its calls made on its own in the meantime: whether that was meant instead of the request, or is a piece of it, is not for FloFi to say.
   const elsewhere = seen.elsewhere !== null;
   if (ending) await deps.store.recordBatchWindow(run.runId, g.groupIndex, preparedAt, WALLET_BATCH_NOT_EXECUTED, { fromBlock: seen.fromBlock, provenAtBlock: seen.provenAtBlock, blockHash: seen.blockHash,
     transactions: seen.transactions, elsewhere });
