@@ -73,17 +73,18 @@ Chromium with the production build. Every read is held for 1,200 ms by the test,
 
 | Section | Before | After |
 | --- | --- | --- |
-| Agents, pressed after the app was idle | 1,261 ms, 1 empty frame | 38 ms, none |
-| Portfolio, pointer on the link for longer than the read | 1,266 ms, 2 empty frames | under 100 ms, none |
+| Agents, pressed after the app was idle | 1,261 ms, 1 empty frame | 28 to 38 ms, none |
+| Portfolio, pointer on the link for longer than the read | 1,266 ms, 2 empty frames | 33 ms, none |
 
 A person who presses faster than the read answers still waits for the rest of it. `quiet-loading.spec.ts` asserts both openings.
 
 ## 4. Owner requests
 
 **Opening.** `early-sections.ts` starts a page's own reads when the pointer or the keyboard reaches its link, and once when the app has been idle for
-two seconds (Agents and Portfolio; never with "save data"). `early-reads.ts` hands the answer to the page once, for at most 20 seconds, in memory only,
+two seconds (Agents and Portfolio; never with "save data"). `early-reads.ts` hands the answer to the page once, for at most 5 seconds, in memory only,
 under a key that names the account and wallets. A wallet proof, a settled operation, a changed rule and returning to the tab discard it. The reads are the
-ones the page already made, with the same server checks. The kept first page of a wallet's history now follows the same rules (`dashboard-overview.ts`). Automations' overview is already read for the count beside its link, and is now kept for the page.
+ones the page already made, with the same server checks. The kept first page of a wallet's history now follows the same rules (`dashboard-overview.ts`). The history is only drawn early:
+the page always reads it again, so an execution that began in between is never missing (found by `acceptance-workflows.spec.ts` in CircleCI). Automations' overview is already read for the count beside its link, and is now kept for the page.
 
 The idle Portfolio read is served only where the CoinGecko plan is `pro`. On another plan every person shares one small budget, so a page
 nobody opened must not spend it: there, the read starts at the link.

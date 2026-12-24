@@ -10,7 +10,8 @@
  */
 import { portfolioGeneration } from './portfolio-changes';
 
-export const EARLY_MS = 20_000;
+/** Older than this it is no longer the page's own read: the page draws what was remembered of it and reads again, as on any later visit. */
+export const EARLY_MS = 5_000;
 const early = new Map<string, { readonly at: number; readonly generation: number; readonly read: Promise<unknown> }>();
 /** How many times something changed what each page shows (`dropEarly`): the first part of a key names the page. */
 const changes = new Map<string, number>(), changesOf = (key: string) => (changes.get(key.slice(0, key.indexOf(':'))) ?? 0) + (changes.get('') ?? 0);

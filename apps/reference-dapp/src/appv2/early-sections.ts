@@ -31,8 +31,8 @@ export function useEarlySections(view: Pick<ShellView, 'interactive' | 'wallets'
     if (section === active || identity === null) return;
     if (section === 'agents') { readAgentsEarly(identity); readGuardiansEarly(identity); }
     // `bitcoin`: as the page is given the account's Bitcoin wallet (`ShellView.portfolio`).
-    // The history comes first on that page: what needs the person is above the balances, so they wait for it.
-    else if (section === 'portfolio') { if (historyAccount) void readHistoryEarly(identity, historyAccount).then(answered => { if (answered) historyAnswered(evm, solana); }); readPortfolioEarly({ conversationScope, privy, evm, solana, bitcoin: Boolean(accountPresence?.signedIn), idle }); }
+    // The history comes first on that page: what needs the person is above the balances, so they wait for it. Never for a page nobody reached for: the page reads it again.
+    else if (section === 'portfolio') { if (historyAccount && !idle) void readHistoryEarly(identity, historyAccount).then(answered => { if (answered) historyAnswered(evm, solana); }); readPortfolioEarly({ conversationScope, privy, evm, solana, bitcoin: Boolean(accountPresence?.signedIn), idle }); }
     else if (section === 'automations' && automations?.owner && automations.identity)
       void readEarly(`automations:${automations.identity}`, () => automationSnapshot(automations.owner, 'all', new AbortController().signal));
   };

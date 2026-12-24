@@ -17,9 +17,7 @@ import { DashboardView, type DashboardPresentation, type OpenWorkflow } from './
 import { WALLET_PROOF_CHANGED } from '../../domain/wallet-proof-events';
 import { RunDetailView } from './run-detail-view';
 import { forgetOverview, peekOverview, rememberOverview } from '../../state/dashboard-overview';
-import { dropEarly, earlyOr, readEarly, sessionIdentity } from '../../state/early-reads';
-import { useProductBootstrap } from '../../state/product-bootstrap';
-import { useFloFiPrivy } from '../../accounts/privy-context';
+import { dropEarly, readEarly } from '../../state/early-reads';
 
 const runReturnPath = () => window.location.hash === '#from-workflows' ? '/app/workflows' as const : '/app/dashboard' as const;
 
@@ -34,7 +32,10 @@ function rememberListed(account: string, runs: readonly DashboardRun[], extend: 
   const kept = extend && listedSummaries?.account === account ? [...listedSummaries.runs] : [];
   listedSummaries = { account, runs: new Map([...kept, ...runs.filter(run => sameOwner(run.ownerAccount, account)).map(run => [run.runId, run] as const)]) };
 }
-/** The first page of this wallet's history read before the page is opened (`early-reads.ts`): its one read, and what it draws at once (`dashboard-overview.ts`). Whether it answered. */
+/**
+ * The first page of this wallet's history read before the page is opened (`early-reads.ts`): only what the page draws at once (`dashboard-overview.ts`). It still reads for itself: a run
+ * can begin or end between the two, and an execution that needs the person is never missing because of a read from before it. Whether it answered.
+ */
 export function readHistoryEarly(identity: string, account: string): Promise<boolean> {
   return readEarly(`history:${identity}:${account}`, () => dashboardSnapshot(account)).then(snapshot => { if (snapshot) rememberOverview(account, snapshot); return snapshot !== null; });
 }
@@ -61,7 +62,7 @@ export function DashboardWorkspace({ workflowName, progress, recovery, wallet, h
   /** P0 hotfix (execution continuity): the whole workflow's step count for the current run (the same numbers as Execute and the Assistant). */
   workflowProgress?: { readonly completed: number; readonly total: number } | null;
 }) {
-  const sharedWallet = useBuild009Wallet(), privy = useFloFiPrivy(), { conversationScope = null } = useProductBootstrap(), identity = sessionIdentity(conversationScope, privy);
+  const sharedWallet = useBuild009Wallet();
   const [version, refresh] = useState(0);
   // A direct load cannot report where Back leads until the browser supplies the fragment.
   const [runOrigin, setRunOrigin] = useState<{ runId: string; path: ReturnType<typeof runReturnPath> } | null>(null);
@@ -120,7 +121,7 @@ export function DashboardWorkspace({ workflowName, progress, recovery, wallet, h
     if (!account || isCurrent || runId && !returnTo) return;
     let cancelled = false;
     const abort = new AbortController();
-    const request = runId ? dashboardRunDetail(account, runId, abort.signal).then(response => ({ key, response })) : earlyOr(version === 0 && identity !== null ? `history:${identity}:${account}` : null, () => dashboardSnapshot(account, null, abort.signal)).then(snapshot => ({ key, snapshot }));
+    const request = runId ? dashboardRunDetail(account, runId, abort.signal).then(response => ({ key, response })) : dashboardSnapshot(account, null, abort.signal).then(snapshot => ({ key, snapshot }));
     request.then(value => {
       if (cancelled) return;
       // A listing of this wallet replaces the summaries; any other answer (signed out, unavailable, another wallet) drops them. A record the
