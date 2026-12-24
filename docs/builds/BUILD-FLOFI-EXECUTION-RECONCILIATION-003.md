@@ -1,0 +1,100 @@
+# BUILD-FLOFI-EXECUTION-RECONCILIATION-003
+
+Corrective build over the shared execution, observation and reconciliation path. Branch `build/flofi-execution-reconciliation-003` from `main` after
+BUILD-FLOFI-AI-ORCHESTRATION-001. It continues [002](BUILD-FLOFI-EXECUTION-RECONCILIATION-002.md): no new execution engine, dependency, migration or variable.
+
+Three kinds of evidence are kept apart here: **certified implementation** (tests and CircleCI), **on-chain evidence** (public read-only calls) and **production
+acceptance** (what the owner sees after the deploy). The first two never stand for the third. Production identifiers, amounts and transactions are not in this
+public repository; the owner holds them. Fixtures use synthetic wallets, ids and amounts.
+
+## 1. Proven root causes
+
+| Incident | Root cause | How it was proven |
+|---|---|---|
+| Swap + Across bridge in one wallet batch, delivered, run stuck in ATTENTION (`WORKFLOW_RUN_STALE`) | To record what the chain had already decided, the worker composed the workflow again with ITS catalogs. It holds no official token list, so a listed token failed (`ASSET_CATALOG_UNAVAILABLE`), was read as a stale workflow, and the observed delivery was thrown away on every pass. | Reproduced with a worker in its own module graph; the stored strategy composes to its stored hash once the official list is loaded |
+| Confirmed Base transfer, never reconciled, 1,500 deliveries spent | The duplicate scan read logs from ONE provider. That provider refused every `eth_getLogs`, so no window ever completed, no cursor moved and the error never changed. Range refusals sent as HTTP 400 were dropped, so windows did not narrow. Once the budget ended nothing armed the check again. | Public Base RPC measured refusing even a one-block range; reproduced end to end with a refusing provider |
+| Two wallet batches with "outcome unknown" | FloFi waited for the wallet's answer and never read the chain, although each batch carries its own on-chain deadline and can only have run inside a closed window of blocks. | Reproduced with an executed and a never-executed batch |
+
+The same causes affected every catalog token, network and user-funded group, every EVM transfer and swap flow that scans logs, and every EIP-5792 batch: nothing
+here names an incident, a run or a wallet.
+
+## 2. Matrix
+
+| Scope | Result |
+|---|---|
+| P01 reconciliation independence | A submitted step is recorded from, in order: the identity frozen at preparation, a composition with its catalogs loaded on demand, or the approved artifact itself. New executions keep every gate; an unreadable catalog makes an unsent operation wait instead of failing. |
+| P02 cross-chain settlement | The observed bridge progress is saved before anything can stop the pass; an expired run is still observed; delisting, a catalog outage, a restart or an earlier release's artifact do not matter. Destination scans narrow to 500 and 100 blocks for providers that refuse wide ranges, and keep what they covered. Nothing is sent again. |
+| P03 EVM transfers | Log reads fail over among the providers already configured; one answer always comes whole from one provider and a refusal is never an empty result. Range refusals narrow the window. Scans resume in process and keep the persisted `finalized` cursor. A spent budget is armed again after 6 hours. |
+| P04 wallet batches | `batch-window.ts` lists what the account did between the preparation and the first final block past the deadline: EXECUTED, NOT_EXECUTED or UNPROVEN. An open run records the lost answer and reconciles it, or ends as an expired request; anything else stays unknown. |
+| P05 worker | Progress-aware cadence, slower repetition of an unchanged answer (never a give-up), automatic re-arm, release of a flag that a later check resolved. Logs: `reconcile.settled`, `reconcile.renewed`, `reconcile.resumed`, `workflow_run.recovered`, `workflow_run.batch_window`, `workflow_run.step_recorded_from_artifact`. |
+| P06 state parity | One run is read through the owner's view, MCP and copilot status, MCP panel, Telegram, chat, Canvas, Automations and Admin in one test. Found and fixed: the chat called an unknown outcome "did not complete" and "Stopped before submission". History reads a proven batch as an expired request. Portfolio reads balances from the chain, not from runs. |
+| P07 regression and recovery | Section 4 and section 6. |
+
+## 3. What did not change
+
+Fees, custody, permissions, wallet authorization, capability gates, registries, Bitcoin, Nora, Cloak and the AI orchestration. The copilot still receives no balance or
+position. No UI element was added; two Support diagnostics have text.
+
+## 4. Regression evidence
+
+Each regression was seen failing on the previous code for its own reason, then passing.
+
+| Suite | Covers |
+|---|---|
+| `workflow-runs/submitted-run-recovery.pg.test.ts` | Swap + Across, catalog absent, down or without the token, expiry, earlier artifact, restart, idempotence, narrow ranges, surfaces |
+| `backend/exhausted-transfer-recovery.pg.test.ts`, `server/log-scan-rpc.test.ts`, `server/evm-transfer-reconciliation.test.ts` | Confirmed transfer, interrupted scan, exhausted budget, flag released |
+| `workflow-runs/lost-batch-answer.pg.test.ts`, `user-funded/batch-window.test.ts` | Lost answer, never executed, unreadable chain, late answer, operator procedure, surfaces |
+| `cloud-runtime/test/dispatch.pg.test.ts`, `backend/reconcile-pacing.test.ts`, `workflow-runs/worker-transient.test.ts` | Re-arm, pacing, transient against deterministic |
+| `backend/database-privileges.pg.test.ts` | The operator command under the least-privilege logins |
+
+Locally the affected suites ran on PostgreSQL 18.6, the version CI uses. CircleCI certifies the revision.
+
+## 5. The four historical incidents
+
+| Incident | On-chain evidence (public, read-only) | Expected after the deploy | New signature |
+|---|---|---|---|
+| Swap + Across | Source confirmed; the exact prepared output was delivered on Base. The corrected code reads both and classifies the delivery as DELIVERED. | Its work item is still queued: it reconciles by itself on its next pass | No |
+| Base transfer | Confirmed on two providers in 002, with no duplicate found then | The check is armed again by itself and completes if one configured provider answers log queries | No |
+| Wallet batch, larger amount | With an approximated window: the account's only other transaction is not this batch | Closed run, unchanged by the deploy. Eligible for section 6 | No |
+| Wallet batch, smaller amount | With an approximated window: the request did not run; the account made the same payment on its own | Closed run, unchanged. FloFi cannot know whether that payment replaced the request, so it stays unknown | No |
+
+The windows of the two batches were approximated because their original artifacts were not available to this build; the Support check reads the real ones. **None
+of the four counts as resolved until production shows it.**
+
+## 6. Recovery procedure
+
+The first two incidents need no procedure. For a run that already closed with an unknown wallet batch, in this order:
+
+1. Admin, Support, the run's incident: **Run check**. Read-only and audited. It now proves non-execution from the account's own window.
+2. Dry run, the default. It runs in a READ ONLY transaction and lists each run with its last check:
+
+```bash
+node apps/reference-dapp/backend/admin-cli.ts settle-wallet-batches --tenant default
+```
+
+3. Apply, only with the owner's approval, one run at a time:
+
+```bash
+node apps/reference-dapp/backend/admin-cli.ts settle-wallet-batches --tenant default --run <run id> --apply --approval-ref <reference>
+```
+
+The command refuses a run whose check was not conclusive. It writes an audit event and queues the run; the worker then proves it **again** and adds one append-only
+event beside the closed records. The operator cannot state an outcome. Closed rows, balances and transactions never change, and a wallet answer that arrived
+after the stop outweighs the proof. `reconcile-history` and `release-attention` are unchanged.
+
+## 7. Variables and migrations
+
+None. `settle-wallet-batches` uses `DATABASE_ADMIN_OPERATIONS_URL`, as the other operator commands do, with its existing privileges.
+
+## 8. Residual risks
+
+- The providers configured in production were not visible to this build. If none of them answers `eth_getLogs` on Base, the transfer stays pending: said as such, never called failed.
+- A batch window needs a provider with historical state. Without one the outcome stays unknown, as before.
+- A batch whose owner's account runs code other than the pinned delegates, or that made more than 24 transactions in the window, is never classified.
+- A group put back to its plan after several handed-out requests keeps "unknown" when nothing is prepared on it.
+- Platform fee ledger (out of scope, fees untouched): a process without the token's catalog records a permanent `PLATFORM_FEE_WORKFLOW_UNREADABLE`.
+- Doubles and loopback only: no real wallet, signature or transaction took part.
+
+## 9. Certification and acceptance
+
+CircleCI status, the certified revision and the deployed one are on the pull request of this branch. Production acceptance is the owner's: the first two incidents settling by themselves, then section 6 if approved.

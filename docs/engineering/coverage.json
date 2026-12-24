@@ -4440,6 +4440,34 @@
     "app.state.flofi-conversation-contacts": {
       "path": "apps/reference-dapp/src/state/flofi-conversation-contacts.test.ts",
       "stage": "unit"
+    },
+    "app.backend.exhausted-transfer-recovery.pg": {
+      "path": "apps/reference-dapp/backend/exhausted-transfer-recovery.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.backend.reconcile-pacing": {
+      "path": "apps/reference-dapp/backend/reconcile-pacing.test.ts",
+      "stage": "unit"
+    },
+    "app.server.log-scan-rpc": {
+      "path": "apps/reference-dapp/src/server/log-scan-rpc.test.ts",
+      "stage": "unit"
+    },
+    "app.user-funded.batch-window": {
+      "path": "apps/reference-dapp/src/user-funded/batch-window.test.ts",
+      "stage": "unit"
+    },
+    "app.workflow-runs.lost-batch-answer.pg": {
+      "path": "apps/reference-dapp/src/workflow-runs/lost-batch-answer.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.workflow-runs.submitted-run-recovery.pg": {
+      "path": "apps/reference-dapp/src/workflow-runs/submitted-run-recovery.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.workflow-runs.worker-transient": {
+      "path": "apps/reference-dapp/src/workflow-runs/worker-transient.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -4880,7 +4908,11 @@
     "app.app.page-account",
     "app.platform.tool-outputs",
     "app.platform.tool-outputs-evaluation",
-    "app.state.flofi-conversation-contacts"
+    "app.state.flofi-conversation-contacts",
+    "app.backend.reconcile-pacing",
+    "app.server.log-scan-rpc",
+    "app.user-funded.batch-window",
+    "app.workflow-runs.worker-transient"
   ],
   "modules": [
     {
@@ -5669,7 +5701,9 @@
         "apps/reference-dapp/src/admin/support/resolution.ts",
         "apps/reference-dapp/src/admin/support/wallet-batch-investigation.ts",
         "apps/reference-dapp/src/components/admin/wallet-batch-check.tsx",
-        "apps/reference-dapp/src/admin/support/attention-release.ts"
+        "apps/reference-dapp/src/admin/support/attention-release.ts",
+        "apps/reference-dapp/src/admin/support/wallet-batch-recovery.ts",
+        "apps/reference-dapp/src/admin/support/late-answers.ts"
       ],
       "suites": [
         "app.admin.http.pg",
@@ -5683,7 +5717,9 @@
         "app.user-funded.wallet-batch-investigation",
         "app.workflow-runs.user-funded-expiry.pg",
         "app.e2e.admin-console",
-        "app.admin.support.execution-reconciliation.pg"
+        "app.admin.support.execution-reconciliation.pg",
+        "app.workflow-runs.lost-batch-answer.pg",
+        "app.backend.exhausted-transfer-recovery.pg"
       ],
       "gaps": [
         "Recovery is proven against loopback PostgreSQL, the real worker reconcile handler and a MOCKED chain; no production incident or public network was exercised.",
@@ -6600,7 +6636,9 @@
         "app.backend.uniswap-position-flow",
         "app.server.solana-lending-flow",
         "app.backend.bitcoin-transfer-cloud.pg",
-        "app.backend.bitcoin-origin-preview"
+        "app.backend.bitcoin-origin-preview",
+        "app.backend.reconcile-pacing",
+        "app.backend.exhausted-transfer-recovery.pg"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -11025,6 +11063,7 @@
         "apps/reference-dapp/src/server/bridge-build-estimate.ts",
         "apps/reference-dapp/src/server/bridge-discovery.ts",
         "apps/reference-dapp/src/server/bridge-read-rpc.ts",
+        "apps/reference-dapp/src/server/log-scan-rpc.ts",
         "apps/reference-dapp/src/server/bridge-service.ts",
         "apps/reference-dapp/src/server/build009-lifi.ts",
         "apps/reference-dapp/src/server/lifi-adapter.ts",
@@ -11111,7 +11150,8 @@
         "app.server.universal-router.layerzero-oft",
         "app.server.universal-router.layerzero-service",
         "app.server.universal-router.route-economics",
-        "app.server.bridge-read-rpc-log-range"
+        "app.server.bridge-read-rpc-log-range",
+        "app.server.log-scan-rpc"
       ],
       "gaps": [
         "Provider settlement and arbitrary public cross-domain compositions are not certified by offline route fixtures."
@@ -11551,7 +11591,9 @@
         "reference-compiler.solana-transfer",
         "workflow-contracts.native-transfer",
         "app.server.smart-account-transfer",
-        "app.server.evm-transfer-reconciliation"
+        "app.server.evm-transfer-reconciliation",
+        "app.server.log-scan-rpc",
+        "app.backend.exhausted-transfer-recovery.pg"
       ],
       "gaps": [
         "Real recipient settlement and provider availability require separate acceptance; draft contracts do not establish executable destinations."
@@ -12313,7 +12355,8 @@
         "apps/reference-dapp/src/user-funded/flofi-batch.ts",
         "apps/reference-dapp/src/user-funded/solana-step.ts",
         "apps/reference-dapp/src/user-funded/first-use.ts",
-        "apps/reference-dapp/src/user-funded/first-use-facts.ts"
+        "apps/reference-dapp/src/user-funded/first-use-facts.ts",
+        "apps/reference-dapp/src/user-funded/batch-window.ts"
       ],
       "suites": [
         "app.user-funded.groups",
@@ -12366,7 +12409,10 @@
         "app.workflow-runs.solana-step-run.pg",
         "app.user-funded.first-use",
         "app.components.first-use-flow",
-        "app.workflow-runs.first-use-run.pg"
+        "app.workflow-runs.first-use-run.pg",
+        "app.user-funded.batch-window",
+        "app.workflow-runs.lost-batch-answer.pg",
+        "app.workflow-runs.submitted-run-recovery.pg"
       ],
       "gaps": [
         "MOCKED loopback chain doubles and fakes only: no owner-signed mainnet user-funded execution recorded. The browser suite (app.e2e.editor-wallet-batch) proves the Editor sends ONE EIP-5792 wallet_sendCalls batch to a scripted wallet double on the MOCKED Base chain; real wallet behaviour (MetaMask EIP-5792 atomic batches and 7702 upgrade prompts, Phantom/Solflare multi-input solana:signTransaction prompts) and real bundlers are not exercised in CI."
@@ -12825,7 +12871,9 @@
         "apps/reference-dapp/src/workflow-runs/approval-page-origin.ts",
         "apps/reference-dapp/src/workflow-runs/action-page.ts",
         "apps/reference-dapp/src/workflow-runs/bitcoin-origin-step.ts",
-        "apps/reference-dapp/src/workflow-runs/own-batch-record.ts"
+        "apps/reference-dapp/src/workflow-runs/own-batch-record.ts",
+        "apps/reference-dapp/src/workflow-runs/step-identity.ts",
+        "apps/reference-dapp/src/workflow-runs/lost-batch-answer.ts"
       ],
       "suites": [
         "action-registry.engineering-regression",
@@ -12858,7 +12906,10 @@
         "app.server.workflow-run-surface",
         "app.workflow-runs.flofi-wallet-batch-run.pg",
         "app.workflow-runs.solana-step-run.pg",
-        "app.workflow-runs.first-use-run.pg"
+        "app.workflow-runs.first-use-run.pg",
+        "app.workflow-runs.submitted-run-recovery.pg",
+        "app.workflow-runs.lost-batch-answer.pg",
+        "app.workflow-runs.worker-transient"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -14180,6 +14231,9 @@
     "app.server.guardian-operation.pg",
     "app.server.guardian-prepare-runs.pg",
     "app.channels.telegram.guardians.pg",
-    "app.channels.telegram.agent-turns.pg"
+    "app.channels.telegram.agent-turns.pg",
+    "app.backend.exhausted-transfer-recovery.pg",
+    "app.workflow-runs.lost-batch-answer.pg",
+    "app.workflow-runs.submitted-run-recovery.pg"
   ]
 }

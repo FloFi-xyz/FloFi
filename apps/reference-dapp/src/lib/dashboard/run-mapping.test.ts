@@ -172,6 +172,8 @@ describe('single-card attempts (workflow runs) in History', () => {
     ['FAILED', { errorCode: 'WORKFLOW_RUN_EXPIRED', attentionRequired: true }, { status: 'Needs attention', message: unknown, attention: ['Review the incomplete action'] }],
     ['HALTED', { attentionRequired: true, errorCode: 'WORKFLOW_RUN_EXPIRED' }, { status: 'Needs attention', message: unknown,
       attention: ['This execution record needs attention', editor] }],
+    // BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P06): the history read lifts a stopped run's attention only once the chain proved that its wallet batch never ran.
+    ['HALTED', { errorCode: 'WORKFLOW_RUN_EXPIRED' }, { status: 'Expired', message: 'This request expired without executing.', attention: [] }],
     ['SOMETHING_NEW', {}, { status: 'Unresolved', message: unknown, attention: ['Execution status unresolved'] }],
   ])('%s %j', (status, over, expected) => {
     const view = projectDashboardRun(attempt(status, over));

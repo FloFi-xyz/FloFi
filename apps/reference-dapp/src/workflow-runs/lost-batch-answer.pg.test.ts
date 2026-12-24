@@ -20,6 +20,7 @@ import { evmCallsOf, type EvmGroupCalls } from '../user-funded/evm-calls.ts';
 import type { WalletBatchSettlement } from '../admin/support/wallet-batch-recovery.ts';
 import { workflowRunHandlers } from './worker.ts';
 import { advanceRun } from './runner.ts';
+import { surfacesOf } from './surface-parity.test-harness.ts';
 import { workflowRunHarness } from './workflow-run.test-harness.ts';
 
 const BASE = 'eip155:8453', A = '0x' + 'a1'.repeat(20), B = '0x' + 'b2'.repeat(20), USDC = BASE_MAINNET_SWAP.usdc.toLowerCase();
@@ -209,5 +210,25 @@ describe('BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P07): the operator procedure
     await s.work();
     expect((await s.h.store.groups(s.runId))[0]!.code).toBe('WALLET_BATCH_OUTCOME_UNKNOWN');
     expect(await s.listed()).toBe(true);
+  }));
+});
+
+describe('BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P06): every surface reads the same outcome of an unanswered batch', () => {
+  const NEVER_FAILED = /did not complete|not run|Stopped before submission|nothing was sent|failed/i;
+  it('unknown everywhere while it is unknown, and an expired request everywhere once it is proven', withDatabase(async db => {
+    const s = await closedAsUnknown(db, 'ETH'), unknown = await surfacesOf(db, s.h, s.approval.approvalId);
+    expect(unknown).toMatchObject({ owner: { state: 'HALTED', note: expect.stringContaining('may have executed') }, conversation: { state: 'NEEDS_ATTENTION', reason: 'BATCH_OUTCOME_UNKNOWN', final: false },
+      panel: 'ATTENTION', telegram: expect.stringContaining('may have executed'), chat: { outcome: 'UNKNOWN', text: expect.stringContaining('may have executed') }, canvas: ['attention', 'attention'],
+      incidents: [{ lifecycle: 'ACTIVE', outcome: 'Outcome unknown' }] });
+    for (const text of [unknown.owner.note!, unknown.telegram, unknown.chat.text]) expect(text).not.toMatch(NEVER_FAILED);
+    await s.work();
+    const proven = await surfacesOf(db, s.h, s.approval.approvalId);
+    expect(proven).toMatchObject({ owner: { state: 'HALTED' }, conversation: { state: 'NEEDS_ATTENTION', reason: 'HALTED_NOTHING_SENT' }, chat: { outcome: 'NOT_SENT' }, incidents: [], committed: 0 });
+    for (const text of [proven.owner.note ?? '', proven.telegram, proven.chat.text]) expect(text).not.toContain('may have executed');
+  }));
+  it('completed everywhere once the lost answer is found', withDatabase(async db => {
+    const s = await handedOut(db); await s.executes(); await s.windowCloses(); await s.pass();
+    expect(await surfacesOf(db, s.h, s.approval.approvalId)).toMatchObject({ owner: { state: 'COMPLETED', steps: ['RECONCILED', 'RECONCILED'] }, conversation: { state: 'CONFIRMED', final: true }, panel: 'COMPLETED',
+      chat: { outcome: 'COMPLETED' }, canvas: ['done', 'done'], incidents: [], committed: 0 });
   }));
 });

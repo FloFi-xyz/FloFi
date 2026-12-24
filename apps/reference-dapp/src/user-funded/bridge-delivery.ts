@@ -21,6 +21,7 @@ import { ROUTER_TOPICS as TOPIC, type RouterLog } from '@defi-workflow-engine/re
 import type { ChainTransport } from '../delegation/chains.ts';
 import { assetKey } from '../delegation/steps.ts';
 import { depositMatches, fillMatches, refundMatches } from '../server/across-route.ts';
+import { logRangeRefused } from '../server/public-testnet-rpc.ts';
 import { acrossPairOf, batchBridgeProfile, depositExpectationOf, type AcrossDepositUserCall, type AcrossRoutes } from './bridge-calls.ts';
 import type { AssetAmountFact, EvmGroupCalls } from './evm-calls.ts';
 import type { ReconciledReceipt } from './evm-reconcile.ts';
@@ -29,6 +30,11 @@ import type { ReconciledReceipt } from './evm-reconcile.ts';
 export const BRIDGE_DELIVERY_MARGIN_SECONDS = 600;
 /** Destination log-scan windows per observation, and the cursor step persisted (the Router's own bounds). */
 const SCAN_WINDOWS_PER_OBSERVATION = 5, SCAN_PERSIST_BLOCKS = 8_000n;
+/**
+ * BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P02, P03): the narrower windows asked of a provider that refuses the usual one for its size (never for an outage or a rate limit), and how many of
+ * them one observation reads. Such a pass keeps what it covered however little it is: thrown away, the next one would start again from the same block for ever.
+ */
+const NARROW_SCAN_BLOCKS = [500n, 100n] as const, NARROW_SCAN_WINDOWS = 20;
 /** Where a bridge step's delivery stands (persisted on its group's outcome while the group is open; public facts only). */
 export type BridgeDeliveryState = 'AWAITING_DESTINATION' | 'NOT_OBSERVED' | 'DELIVERED' | 'REFUNDED';
 export type BridgeProgress = {
@@ -209,10 +215,17 @@ async function observeDestination(rpc: ChainTransport['rpc'], profile: RouterPro
         changed = true;
       }
     }
-    for (let window = 0; !fill && revisit === null && window < SCAN_WINDOWS_PER_OBSERVATION && scanFrom <= latest; window++) {
-      const to = scanFrom + BigInt(profile.destinationScanBlocks) - 1n < latest ? scanFrom + BigInt(profile.destinationScanBlocks) - 1n : latest;
-      const logs = await rpc('eth_getLogs', [{ address: pair.destination.spokePool, fromBlock: tag(scanFrom), toBlock: tag(to),
+    const spans = [BigInt(profile.destinationScanBlocks), ...NARROW_SCAN_BLOCKS.filter(span => span < BigInt(profile.destinationScanBlocks))];
+    let narrowed = 0;
+    for (let window = 0; !fill && revisit === null && window < (narrowed ? NARROW_SCAN_WINDOWS : SCAN_WINDOWS_PER_OBSERVATION) && scanFrom <= latest; window++) {
+      const end = () => scanFrom + spans[narrowed]! - 1n < latest ? scanFrom + spans[narrowed]! - 1n : latest;
+      const read = (): Promise<unknown> => rpc('eth_getLogs', [{ address: pair.destination.spokePool, fromBlock: tag(scanFrom), toBlock: tag(end()),
         topics: [TOPIC.filledRelay, word(BigInt(pair.source.chainId)), word(BigInt(progress.depositId))] }]);
+      let logs: unknown;
+      for (;;) {
+        try { logs = await read(); break; } catch (cause) { if (!logRangeRefused(cause) || narrowed === spans.length - 1) throw cause; narrowed++; }
+      }
+      const to = end();
       if (!Array.isArray(logs)) throw new Error('BRIDGE_RPC_INVALID');
       for (const entry of logs) {
         const hash = String(record(entry).transactionHash ?? '').toLowerCase();
@@ -238,7 +251,7 @@ async function observeDestination(rpc: ChainTransport['rpc'], profile: RouterPro
       // The cursor only saves rescanning (logs are idempotent to re-read): it is persisted in large steps.
       const scannedTo = scanFrom - 1n;
       const covered = scannedTo >= initial && scannedTo <= latest ? await canonicalBlock(rpc, scannedTo) : null;
-      if (covered && scanFrom - BigInt(progress.scanFrom) >= SCAN_PERSIST_BLOCKS) {
+      if (covered && scanFrom - BigInt(progress.scanFrom) >= (narrowed && scanFrom <= latest ? 1n : SCAN_PERSIST_BLOCKS)) {
         progress = { ...progress, scanFrom: scanFrom.toString(), scanCheckpoint: String(covered.hash).toLowerCase() };
         changed = true;
       }

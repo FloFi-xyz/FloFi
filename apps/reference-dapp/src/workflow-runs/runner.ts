@@ -89,6 +89,8 @@ export async function advanceRun(deps: RunnerDeps, runId: string): Promise<Advan
         ...deps.runtime.prepareCatalogs ? { prepareCatalogs: deps.runtime.prepareCatalogs } : {}, confirmPass: r => confirmPass(deps, r) }, run)
       : await confirmPass(deps, run);
     last = { runId, state: result.state, code: result.code, retryMs: result.retryMs };
+    // BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P05): a run that needed attention and moved on from what the chain showed is counted, with what had held it.
+    if (run.state === 'ATTENTION' && result.state !== 'ATTENTION') deps.log('workflow_run.recovered', { run: runId, from: run.code, state: result.state });
     if (!result.progressed) return last;
   }
   return { ...last, retryMs: last.retryMs ?? ADVANCE_RETRY_MS };

@@ -69,7 +69,7 @@ const singleCardAttempts = (owner: '$2' | '$5', archived: 'false' | '$7::boolean
           AND jsonb_typeof(g.prepared->'circle'->'upgrade') = 'object') THEN '_UPGRADE' ELSE '' END
       ELSE r.code END AS error_code,
     r.state IN ('PENDING', 'RUNNING', 'ATTENTION') AS needs_observation,
-    (r.state IN ('ATTENTION', 'HALTED') OR COALESCE(s.code = 'WALLET_BATCH_OUTCOME_UNKNOWN' AND NOT ${BATCH_NEVER_RAN}, false)
+    (r.state = 'ATTENTION' OR r.state = 'HALTED' AND NOT ${BATCH_NEVER_RAN} OR COALESCE(s.code = 'WALLET_BATCH_OUTCOME_UNKNOWN' AND NOT ${BATCH_NEVER_RAN}, false)
       -- KAN-31: a run failed at its expiry reads "Expired" only when its step was provably blocked unsigned; anything else needs its owner.
       OR (r.state = 'FAILED' AND r.code = 'WORKFLOW_RUN_EXPIRED' AND s.state IS DISTINCT FROM 'BLOCKED')) AS attention_required,
     false AS has_evidence, r.version::text AS log_version, r.created_at, r.updated_at,
