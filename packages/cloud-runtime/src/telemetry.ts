@@ -79,6 +79,35 @@ export function createLogger(input: { service: string; sink?: LogSink; fields?: 
   };
 }
 
+// ── What a span waited for (BUILD-FLOFI-PERFORMANCE-CORE-001) ────────────────────────────────────────────────────────────────────────────────
+/**
+ * Counts and durations of the slow things a span did: database statements, RPC requests (and how long reads waited for their pacing turn) and provider
+ * requests. They are added to the span's own line, so a slow request says in the existing log whether it waited for PostgreSQL, a node, a provider or
+ * its own pacing. Numbers only: never a statement, a parameter, an address, a method or an endpoint. `*_ms` adds up operations that may overlap, so it
+ * can exceed `duration_ms`. A nested span's operations count in the spans around it too. A read several callers share counts in the span that started it.
+ */
+export const OPERATION_KINDS = Object.freeze(['db', 'rpc', 'rpc_wait', 'provider'] as const);
+export type OperationKind = (typeof OPERATION_KINDS)[number];
+type Tally = { count: number; ms: number; slowest: number; failed: number };
+type Meter = { readonly around: Meter | null; readonly tallies: Partial<Record<OperationKind, Tally>> };
+const meters = new AsyncLocalStorage<Meter>();
+export function recordOperation(kind: OperationKind, durationMs: number, failed = false): void {
+  if (!OPERATION_KINDS.includes(kind) || !Number.isFinite(durationMs) || durationMs < 0) return;
+  for (let meter = meters.getStore() ?? null; meter; meter = meter.around) {
+    const tally = meter.tallies[kind] ??= { count: 0, ms: 0, slowest: 0, failed: 0 };
+    tally.count++; tally.ms += durationMs; tally.slowest = Math.max(tally.slowest, durationMs);
+    if (failed) tally.failed++;
+  }
+}
+/** The application's transports report through this process-wide hook, without importing this package (and its database driver) into their bundles. */
+(globalThis as unknown as Record<symbol, typeof recordOperation>)[Symbol.for('flofi.operation-meter')] = recordOperation;
+function operationFields({ tallies: { db, rpc, rpc_wait: wait, provider } }: Meter): LogFields {
+  const ms = Math.round;
+  return { ...db ? { db_queries: db.count, db_ms: ms(db.ms), db_slowest_ms: ms(db.slowest) } : {},
+    ...rpc ? { rpc_requests: rpc.count, rpc_ms: ms(rpc.ms), rpc_failed: rpc.failed } : {}, ...wait ? { rpc_wait_ms: ms(wait.ms) } : {},
+    ...provider ? { provider_requests: provider.count, provider_ms: ms(provider.ms), provider_failed: provider.failed } : {} };
+}
+
 const hex = (bytes: number) => randomBytes(bytes).toString('hex');
 export function parseTraceparent(header: string | null | undefined): TraceContext | null {
   const match = typeof header === 'string' ? TRACEPARENT.exec(header.trim()) : null;
@@ -102,7 +131,8 @@ export async function withSpan<T>(logger: Logger, name: string, fields: LogField
   remoteParent?: TraceContext | null): Promise<T> {
   const parent = remoteParent ?? trace.getStore() ?? null;
   const context: TraceContext = { traceId: parent?.traceId ?? hex(16), spanId: hex(8), parentSpanId: parent?.spanId ?? null };
-  return trace.run(context, async () => {
+  const meter: Meter = { around: meters.getStore() ?? null, tallies: {} };
+  return trace.run(context, () => meters.run(meter, async () => {
     const started = performance.now();
     try {
       const result = await action();
@@ -110,12 +140,12 @@ export async function withSpan<T>(logger: Logger, name: string, fields: LogField
       // with its code, so latency and success metrics never count a failed quote, simulation or execution step as an `ok` operation.
       const refused = refusalCode(result);
       logger.info(name, { ...fields, outcome: refused ? 'refused' : 'ok', ...refused ? { result_code: refused } : {},
-        duration_ms: Math.round(performance.now() - started) });
+        duration_ms: Math.round(performance.now() - started), ...operationFields(meter) });
       return result;
     } catch (error) {
       const code = error instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(error.message) ? error.message : 'UNCLASSIFIED_ERROR';
-      logger.warn(name, { ...fields, outcome: 'error', error_code: code, duration_ms: Math.round(performance.now() - started) });
+      logger.warn(name, { ...fields, outcome: 'error', error_code: code, duration_ms: Math.round(performance.now() - started), ...operationFields(meter) });
       throw error;
     }
-  });
+  }));
 }

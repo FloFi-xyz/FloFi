@@ -114,7 +114,7 @@ export type PortfolioSnapshotResult = { readonly ok: true; readonly snapshot: Po
  * account holds, decides alone which are verified, and never takes that from the browser. `accessToken`: the account's own, only to prove a FloFi Bitcoin wallet.
  */
 export type WebPortfolioRequest = { readonly evm: string | null; readonly solana: string | null; readonly bitcoin: string | null; readonly accessToken?: string | null;
-  readonly settled?: boolean };
+  readonly settled?: boolean; /** Asked before the person opened the page: refused where it could spend a market budget everybody shares. */ readonly idle?: boolean };
 /** `omittedWallets`: account wallets beyond the limit of one snapshot, so a surface can say that they are not in it. `bitcoin`: NOT_PROVEN means it was left out. */
 export type WebPortfolioResult = { readonly ok: true; readonly snapshot: PortfolioSnapshot; readonly omittedWallets: number; readonly bitcoin: 'READ' | 'NOT_PROVEN' | 'NONE' }
   | { readonly ok: false; readonly code: string };

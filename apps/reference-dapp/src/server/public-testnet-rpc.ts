@@ -5,6 +5,7 @@
  */
 import { BASE_SEPOLIA, ETHEREUM_SEPOLIA_SWAP } from '../domain/public-testnet-swap.ts';
 import type { Rpc, RpcContext } from './public-testnet-service.ts';
+import { meter, metered } from '../platform/operation-meter.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 /**
@@ -334,6 +335,7 @@ export function pacedReadRpc(rpc: Rpc, options: { minIntervalMs?: number; retrie
   if (maxInFlight > 1) return concurrentPacedRpc(rpc, minIntervalMs, retries, sleep, maxInFlight);
   let queue: Promise<unknown> = Promise.resolve(), last = 0;
   return (method, params, context) => {
+    const asked = performance.now();
     const run = queue.then(async () => {
       for (let attempt = 0; ; attempt++) {
         // P0 catalog reliability: a read whose caller is gone takes no pacing slot and no retry; the next caller's read starts at once.
@@ -342,7 +344,9 @@ export function pacedReadRpc(rpc: Rpc, options: { minIntervalMs?: number; retrie
         if (wait > 0) await sleep(wait);
         if (abandoned(context)) throw new Error(READ_ABANDONED);
         last = Date.now();
-        try { return await rpc(method, params, context); }
+        // What a slow Review waited for: its turn in the pacing queue (once, before the first request) and each request itself.
+        if (attempt === 0) meter('rpc_wait', asked);
+        try { return await metered('rpc', () => rpc(method, params, context)); }
         catch (cause) {
           if (!(cause instanceof Error && cause.message === 'PUBLIC_RPC_UNAVAILABLE') || attempt >= allowedRetries(retries, context) || abandoned(context)) throw cause;
           await backoff(sleep, 500 * 2 ** attempt, context);
@@ -378,11 +382,13 @@ function concurrentPacedRpc(rpc: Rpc, minIntervalMs: number, retries: number, sl
   };
   const release = () => { active--; waiting.shift()?.(); };
   return async (method, params, context) => {
+    const asked = performance.now();
     for (let attempt = 0; ; attempt++) {
       await acquire(context);
       // Last moment: the caller may have left while this read was being admitted.
       if (abandoned(context)) { release(); throw new Error(READ_ABANDONED); }
-      try { return await rpc(method, params, context); }
+      if (attempt === 0) meter('rpc_wait', asked);
+      try { return await metered('rpc', () => rpc(method, params, context)); }
       catch (cause) {
         const unanswered = cause instanceof Error && cause.message === 'PUBLIC_RPC_UNAVAILABLE';
         // An unanswered read pauses the later starts for its backoff even when it is not retried itself (a one-attempt client, review: the

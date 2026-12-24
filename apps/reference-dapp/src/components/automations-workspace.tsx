@@ -15,6 +15,8 @@ import { cloneElement, isValidElement, useCallback, useEffect, useMemo, useRef, 
 import { automationHistory, automationOverview, changeAutomationState, editAutomation, createAutomation, createTelegramLinkCode, setTelegramPortfolio, dismissAutomationOccurrence,
   openAutomationOccurrence, prepareWatchProposal, rebindAutomation, unlinkTelegram } from '../app/automation-action';
 import { AUTOMATIONS_OFF, automationSnapshot } from '../app/automation-reads';
+import { automationsIdentity, earlyOr } from '../state/early-reads';
+import { portfolioGeneration } from '../state/portfolio-changes';
 import { forgetPage, keepPage, recallPage } from '../state/page-memory';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
 import { currentFloFiPrivy } from '../accounts/privy-context';
@@ -1009,10 +1011,15 @@ export function usePendingSignatures(ownerProp: WorkflowOwner | null, proof: Pic
     const clear = () => { pending?.abort(); pending = null; publish(null); };
     const load = () => {
       if (scope.workspace || pending || document.visibilityState !== 'visible') return;
-      const controller = new AbortController();
+      const controller = new AbortController(), generation = portfolioGeneration();
       pending = controller;
       void automationSnapshot(selected, 'overview', controller.signal).then(result => {
-        if (active && pending === controller) publish(result.overview?.ok ? result.overview.value : null);
+        if (!active || pending !== controller) return;
+        const view = result.overview?.ok ? result.overview.value : null;
+        publish(view);
+        // The page's own overview, read here every half minute: what it draws at once when it is opened, while it reads again (nothing of it is acted on before).
+        // An answer asked before this tab was left, or before a wallet proof, is not kept: `forgetPages` ran meanwhile.
+        if (view && generation === portfolioGeneration()) keepPage('automations', automationsIdentity(selected, proof), view);
       }, () => { if (active && pending === controller) publish(null); }).finally(() => { if (pending === controller) pending = null; });
     };
     const wake = () => {
@@ -1064,7 +1071,9 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
   currentScope.current = scope;
   const reader = useRef<{ scope: typeof scope; pending: { promise: Promise<void>; controller: AbortController } | null; queued: Promise<void> | null } | null>(null);
   // MASTER-003 P13: a later visit for the same account, wallet and proof draws the overview this page last read, while it is read again.
-  const identity = ownerKey ? JSON.stringify([proof?.accountKey ?? null, ownerKey, proven]) : null;
+  const identity = automationsIdentity(owner, proof);
+  const readAs = useRef(identity);
+  readAs.current = identity;
   const [remembered] = useState(() => recallPage<OverviewView>('automations', identity));
   const [enabled, setEnabled] = useState<boolean | null>(remembered ? true : null);
   const [snapshot, setSnapshot] = useState<{ scope: typeof scope; value: OverviewView; last?: true } | null>(remembered ? { scope, value: remembered, last: true } : null);
@@ -1125,8 +1134,10 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
     // MASTER-003 P13: said as on a first visit: what this visit only remembers neither stays on screen behind it nor is kept.
     const unserved = (code: string) => { setAvailabilityIssue(code); setEnabled(served => served ? null : served); setSnapshot(null); forgetPage('automations'); };
     const controller = new AbortController();
-    const promise = automationSnapshot(scope.owner, initial && (!scope.owner || enabledNow.current !== true || !asked.current) ? 'all' : 'overview',
-      controller.signal).then(value => {
+    // The first read of a visit may already be on its way for this same account, wallet and proof (`early-reads.ts`).
+    const early = initial && !asked.current && readAs.current ? `automations:${readAs.current}` : null;
+    const promise = earlyOr(early, () => automationSnapshot(scope.owner, initial && (!scope.owner || enabledNow.current !== true || !asked.current) ? 'all' : 'overview',
+      controller.signal)).then(value => {
       if (!current()) return;
       asked.current = true;
       if (value.availability) {
@@ -1275,7 +1286,7 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
     } catch {
       if (session === reader.current && currentScope.current === scope) setError('AUTOMATION_UNAVAILABLE');
       return false;
-    } finally { operationLock.current = false; setBusy(false); }
+    } finally { forgetPage('guardians'); operationLock.current = false; setBusy(false); }
   }, [ownerKey, scope, refresh, refreshDelegation]);
   // The other wallet's automations are managed with that wallet (its own owner-verified operations); afterwards its overview is read again.
   const runOther = useCallback(async (work: () => Promise<{ ok: boolean; code?: string }>, done?: Done) => {
@@ -1289,7 +1300,7 @@ export function AutomationsWorkspace({ onOverview, owner: ownerProp, proof, onPr
       if (message) setNotice(message);
       return true;
     } catch { setError('AUTOMATION_UNAVAILABLE'); return false; }
-    finally { operationLock.current = false; setBusy(false); reloadOther(); }
+    finally { forgetPage('guardians'); operationLock.current = false; setBusy(false); reloadOther(); }
   }, [reloadOther]);
   useEffect(() => {
     const created = (event: Event) => {

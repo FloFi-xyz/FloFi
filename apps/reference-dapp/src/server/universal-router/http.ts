@@ -4,6 +4,8 @@
  * route-discovery and status APIs). HTTPS only (loopback for the MOCKED harness), no redirects, no caching, size and time
  * bounds. Provider keys are optional server-side headers and never leave the server.
  */
+import { metered } from '../../platform/operation-meter.ts';
+
 /** `signal` (BUILD-FLOFI-EXECUTION-PERFORMANCE-001) is request-scoped cancellation: discovery aborts a provider it no longer waits for. */
 export type UniversalHttpOptions = { readonly signal?: AbortSignal };
 export type UniversalHttp = {
@@ -22,9 +24,9 @@ export function createUniversalHttp(fetcher: typeof fetch = fetch, timeoutMs = 2
     const unavailable = () => fail(deadline.aborted ? 'UNIVERSAL_PROVIDER_TIMEOUT' : 'UNIVERSAL_PROVIDER_UNAVAILABLE');
     let response: Response;
     try {
-      response = await fetcher(target, { method: init.method, headers: { Accept: 'application/json', 'User-Agent': 'Flofi/BUILD-CROSSCHAIN-UNIVERSAL-001', ...init.headers },
+      response = await metered('provider', () => fetcher(target, { method: init.method, headers: { Accept: 'application/json', 'User-Agent': 'Flofi/BUILD-CROSSCHAIN-UNIVERSAL-001', ...init.headers },
         ...init.body !== undefined ? { body: init.body } : {}, cache: 'no-store', redirect: 'error',
-        signal: init.signal ? AbortSignal.any([deadline, init.signal]) : deadline });
+        signal: init.signal ? AbortSignal.any([deadline, init.signal]) : deadline }));
     } catch { return unavailable(); }
     if (response.status === 429) fail('UNIVERSAL_PROVIDER_RATE_LIMITED');
     if (Number(response.headers.get('content-length') ?? '0') > LIMIT) fail('UNIVERSAL_PROVIDER_RESPONSE_TOO_LARGE');

@@ -78,8 +78,10 @@ export function createPostgresWorkQueue(input: { db: Database; ownerId: string; 
 /**
  * Defense in depth: re-creates missing reconcile/evidence items from durable run state, and prunes old rows. Work is addressed by the
  * run's FLOW (what the projectors enqueue and the handlers dispatch on), which differs from its storage namespace when flows share one.
+ * `prune` (default true): whether this pass also deletes what is past its retention. Nothing reads an expired row as current, so a caller that sweeps
+ * every minute can prune less often.
  */
-export async function sweep(db: Database, options: { completedRetentionDays?: number; tenantId?: string } = {}): Promise<{ reconcile: number; evidence: number }> {
+export async function sweep(db: Database, options: { completedRetentionDays?: number; tenantId?: string; prune?: boolean } = {}): Promise<{ reconcile: number; evidence: number }> {
   // BUILD-CLOUD-PARITY-001: a tenant-scoped deployment only re-arms and prunes its own tenant's rows.
   const tenant = [options.tenantId ?? null];
   const reconcile = await db.query(`INSERT INTO work_items (tenant_id, kind, dedupe_key, run_id, payload, state, available_at)
@@ -105,6 +107,7 @@ export async function sweep(db: Database, options: { completedRetentionDays?: nu
         AND w.dedupe_key = r.flow || ':' || r.run_id AND w.state IN ('READY', 'LEASED', 'DEAD'))
     LIMIT 500
     ON CONFLICT (tenant_id, kind, dedupe_key) WHERE state IN ('READY', 'LEASED') DO NOTHING`, tenant);
+  if (options.prune === false) return { reconcile: reconcile.rowCount, evidence: evidence.rowCount };
   const days = options.completedRetentionDays ?? 14;
   await db.query(`DELETE FROM work_items WHERE state = 'DONE' AND completed_at < now() - make_interval(days => $1) AND ($2::text IS NULL OR tenant_id = $2)`, [days, ...tenant]);
   await db.query(`DELETE FROM api_idempotency WHERE expires_at < now() AND ($1::text IS NULL OR tenant_id = $1)`, tenant);

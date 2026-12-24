@@ -28,7 +28,7 @@ import { createGuardianObserver } from './guardian-observer.ts';
 import type { AutomationLogger } from './log.ts';
 import { notifyOccurrence, type ChannelNotifier } from './notify.ts';
 import { createPgAutomationStore } from './pg-store.ts';
-import type { PriceSource } from './price-source.ts';
+import { sharedPriceSource, type PriceSource } from './price-source.ts';
 import { creationPriceCheck, marketSourcesOf, type TokenPriceSource } from './market-source.ts';
 import type { PrepareGuardian } from './service.ts';
 import type { AutomationStore } from './store.ts';
@@ -163,8 +163,11 @@ export function automationWorkRuntime(env: Env, settings: Pick<AutomationConfig,
   seams: AutomationSeams = {}, slotWaitMs: number | null = WORKER_SLOT_WAIT_MS): AutomationWorkRuntime {
   const market = marketSourcesOf(env, priceSourceOf(settings.price, seams.fetch), seams.fetch), price = seams.price ?? market.price, tokens = seams.tokens !== undefined ? seams.tokens : market.tokens;
   const { deps, sources, conditions } = readsOf(env, price, tokens, seams, slotWaitMs), commitments = seams.commitments !== undefined ? seams.commitments : deploymentCommitments(env, host);
+  // The rules that read a feed directly share one read of it (`sharedPriceSource`); expressions and Guardians share theirs in `sources`, over the source itself,
+  // so neither window adds to the other. The test fixture's file is read each time: a test rewrites it between two checks.
+  const direct = price.id === 'chainlink' && !seams.price ? sharedPriceSource(price) : price;
   return { privateSchedules: cloakHandoffOrigin(env) === settings.origin, origin: settings.origin, host, store: createPgAutomationStore(host.db, host.tenantId), handoffs: createPgHandoffStore(host.db, host.tenantId),
-    price, notifier: channelNotifier(env, host, now, seams), log, now, tokens, conditions: seams.conditions ?? conditions,
+    price: direct, notifier: channelNotifier(env, host, now, seams), log, now, tokens, conditions: seams.conditions ?? conditions,
     guardians: seams.guardians ?? createGuardianObserver({ ...deps, sources, commitments }), commitments,
     authorized: async (owner, account) => await accountOfWallet(host.db, host.tenantId, owner) === account,
     tokenCheck: seams.tokens !== undefined ? seams.tokens : seams.fetch ? market.tokens : creationPriceCheck(env) };

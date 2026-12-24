@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { readConversationRecord } from '../../../conversation-action';
 import { CONVERSATION_ID } from '../../../../domain/conversation-history';
+import { routeSpan } from '../../../../server/route-span';
 
 /**
  * BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P05, production feedback "opening a conversation from Recents takes almost a minute"): reopening a
@@ -25,6 +26,6 @@ export async function GET(request: Request) {
   const scope = request.headers.get('x-flofi-conversation-scope');
   if ([...query.keys()].some(key => key !== 'id' && key !== 'after') || !CONVERSATION_ID.test(id) || !AFTER.test(after) || (scope !== null && !SCOPE.test(scope)))
     return refuse('CONVERSATION_INVALID', 400);
-  const result = await readConversationRecord(id, Number(after), scope);
+  const result = await routeSpan('conversation.read', () => readConversationRecord(id, Number(after), scope));
   return Response.json(result, { headers: NO_STORE });
 }

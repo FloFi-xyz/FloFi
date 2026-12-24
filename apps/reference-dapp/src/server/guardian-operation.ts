@@ -19,7 +19,7 @@ import type { ConditionPreviewView, GuardianChangeView, GuardianPrepareRequest, 
 import { guardianAutomation, guardianAutomationIn, UNSAVED_GUARDIAN, walletKey, type GuardianSettings } from '../domain/guardian-view.ts';
 import { workflowOwner, type WorkflowOwner } from '../domain/saved-workflow.ts';
 import { mapBounded } from '../platform/bounded-reads.ts';
-import { automationAvailability, automationOperation } from './automation-operation.ts';
+import { automationAvailability, automationOperation, notificationAccount } from './automation-operation.ts';
 import type { FlowResult } from './cloud-api-client.ts';
 import { accountWalletPrincipals, historyPrincipals } from './history-principals.ts';
 
@@ -104,8 +104,11 @@ export async function guardiansOf(first: WorkflowOwner | null = null, seams: Gua
     return enabled ? { ok: true, value: { wallets: [], rules: [], pending: [], unread: [], ...missing, metrics: [], telegramLinked: false } } : refused(code ?? 'AUTOMATION_UNAVAILABLE');
   }
   // One list of verified wallets for the whole answer, so every part of it is about the same person at the same instant.
+  // Its account session too: one for the request, not one for each wallet.
+  let session: Promise<string | null> | undefined;
+  const account = () => session ??= (seams.account ?? notificationAccount)();
   const reads = await Promise.all(asked.map(async wallet => {
-    const read = await automationOperation<OverviewView>('overview', [], wallet, { ...seams, principals: async () => principals }).catch(() => refused('AUTOMATION_UNAVAILABLE'));
+    const read = await automationOperation<OverviewView>('overview', [], wallet, { ...seams, principals: async () => principals, account }).catch(() => refused('AUTOMATION_UNAVAILABLE'));
     return { wallet, read: read.ok && !readable(read.value) ? refused('AUTOMATION_UNAVAILABLE') : read };
   }));
   const failed = reads.flatMap(({ wallet, read }) => read.ok ? [] : [{ ...wallet, code: read.code }]), answered = reads.flatMap(({ wallet, read }) => read.ok ? [{ wallet, view: read.value }] : []);

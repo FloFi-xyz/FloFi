@@ -2,6 +2,7 @@
 import { JUPITER_LEND_PROGRAM, KAMINO_LEND_PROGRAM, KAMINO_MAIN_MARKET } from '@defi-workflow-engine/action-registry';
 import { solanaAddress, type SolanaRpc } from '@defi-workflow-engine/reference-compiler';
 import { assertExecutionEnabled } from './execution-guard.ts';
+import { metered } from '../platform/operation-meter.ts';
 
 /**
  * Read methods for simulation/reconciliation. sendTransaction is reachable only from the owner-signed submit path and, for those exact recorded bytes of
@@ -51,8 +52,8 @@ export function createSolanaRpc(endpoint: string, loopback: boolean): SolanaRpc 
       if (!loopback && !(method === 'sendTransaction' && attempt === 0)) await new Promise<void>(resolve => setTimeout(resolve, attempt === 0 ? 120 : 600 * attempt));
       // The queue and pacing can outlive an operator's pause; check at the actual network boundary.
       if (method === 'sendTransaction') assertExecutionEnabled();
-      const response = await fetch(endpoint, { method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(20_000),
-        headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+      const response = await metered('rpc', () => fetch(endpoint, { method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(20_000),
+        headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) }));
       const text = await response.text(); if (text.length > 2_097_152) throw new Error('SOLANA_RPC_RESPONSE_TOO_LARGE');
       if (response.status === 429 && method !== 'sendTransaction') { if (attempt < 2) continue; throw new Error('SOLANA_RPC_RATE_LIMITED'); }
       // Node 24 supplies each primitive's original JSON lexeme. Preserve large integer balances before JSON.parse's Number result

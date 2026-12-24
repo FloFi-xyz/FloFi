@@ -15,20 +15,13 @@ export const portuguesePortfolioPage: Readonly<Record<string, string>> = Object.
   // Allocation
   'Allocation': 'Distribuição', 'By network': 'Por rede', 'By asset': 'Por ativo', 'By protocol': 'Por protocolo', 'Others': 'Outros',
   // Wallets
-  'Connected here': 'Conectada aqui', 'In your account': 'Na sua conta', 'Not verified': 'Não verificada', 'Debt {0}': 'Dívida {0}',
   '1 more wallet of your account is not in these figures.': 'Mais 1 carteira da sua conta não está nestes valores.',
   '{0} more wallets of your account are not in these figures.': 'Mais {0} carteiras da sua conta não estão nestes valores.',
   'Your Bitcoin wallet is not in these figures: it could not be checked now.': 'A sua carteira Bitcoin não está nestes valores: não foi possível verificá-la agora.',
   'FloFi could not check now whether your account has a Bitcoin wallet. If it does, it is not in these figures.': 'A FloFi não conseguiu verificar agora se a sua conta tem uma carteira Bitcoin. Se tiver, ela não está nestes valores.',
   'Another Bitcoin wallet of your account is not in these figures.': 'Outra carteira Bitcoin da sua conta não está nestes valores.',
   '{0} other Bitcoin wallets of your account are not in these figures.': 'Outras {0} carteiras Bitcoin da sua conta não estão nestes valores.',
-  'A debt may be missing': 'Pode faltar uma dívida',
-  // Tokens outside the catalog
-  'Tokens outside FloFi’s list': 'Tokens fora da lista da FloFi', 'Not verified by FloFi': 'Não verificado pela FloFi',
-  'Anyone can create a token with any name.': 'Qualquer pessoa pode criar um token com qualquer nome.',
-  '1 token hidden: suspected spam or too little market. Not counted.': '1 token oculto: suspeita de spam ou mercado muito pequeno. Não é contado.',
-  '{0} tokens hidden: suspected spam or too little market. Not counted.': '{0} tokens ocultos: suspeita de spam ou mercado muito pequeno. Não são contados.',
-  'Stands for a position FloFi does not read': 'Representa uma posição que a FloFi não lê',
+  'No token of FloFi’s list was found on the networks read.': 'Nenhum token da lista da FloFi foi encontrado nas redes lidas.',
   // Fees, rewards and risk
   'Fees and rewards to collect': 'Taxas e recompensas a coletar', 'Not in the total': 'Fora do total', '{0} in all': '{0} ao todo',
   '{0} in all (partial)': '{0} ao todo (parcial)',

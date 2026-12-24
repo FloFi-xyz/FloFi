@@ -7,7 +7,7 @@
  *        [file.ndjson ...]   (stdin without files)
  *
  * Reads the JSON lines `createLogger` writes (`journey.timing` from /api/flofi/journey, `quote.discovery_window` from route discovery and the
- * server's own operation spans: `flow.call`, `flow.preview`, `quote.endpoint`, `mcp.tool`) and prints, per metric and per breakdown, the
+ * server's own operation spans: `SERVER_OPERATIONS`, with the database, RPC and provider work each states) and prints, per metric and per breakdown, the
  * sample count and nearest-rank p50/p95. A group below the minimum sample (at least 20; it can be raised, never lowered) prints
  * INSUFFICIENT_SAMPLE instead of a percentile. The environment label is mandatory and copied verbatim. Every line is held to it: a line written
  * by another deployment environment (`deployment_environment`; a journey line's own `deployment` label on older receivers) or without a label is
@@ -33,7 +33,10 @@ export const METRICS = Object.freeze(['intent_to_first_quote_ms', 'intent_to_bes
 const BREAKDOWNS = ['network', 'operation', 'provider', 'wallet', 'outcome'];
 const PROVIDER = /^[a-z]{2,16}$/;
 /** Server-measured operation spans (`withSpan`): the event, and the fields that name the operation. */
-export const SERVER_OPERATIONS = Object.freeze({ 'flow.call': ['flow', 'action'], 'flow.preview': ['flow', 'action'], 'quote.endpoint': [], 'mcp.tool': ['tool'] });
+export const SERVER_OPERATIONS = Object.freeze({ 'flow.call': ['flow', 'action'], 'flow.preview': ['flow', 'action'], 'quote.endpoint': [], 'mcp.tool': ['tool'],
+  'http.request': ['http_route'], 'work.process': ['work_kind'], 'work.sweep': [], 'conversation.recents': [], 'conversation.read': [], 'portfolio.snapshot': [], 'copilot.turn': [] });
+/** BUILD-FLOFI-PERFORMANCE-CORE-001: what an operation waited for (`recordOperation`), counted over the lines that state it. */
+export const SERVER_WAITS = Object.freeze(['db_queries', 'db_ms', 'rpc_requests', 'rpc_ms', 'rpc_wait_ms', 'provider_requests', 'provider_ms']);
 const LABEL = /^[A-Za-z0-9_.:-]{1,64}$/;
 const OUTCOMES = ['ok', 'refused', 'error'];
 
@@ -111,6 +114,7 @@ export function summarize(lines, { environment, minimum = MINIMUM_SAMPLE, accept
       const value = [record.event, ...names].join(' ');
       // Every outcome is a latency sample: a refusal or an error took the time it took.
       group('server_operation_ms', 'operation', value).samples.push(record.duration_ms);
+      for (const wait of SERVER_WAITS) if (typeof record[wait] === 'number') group(`server_operation_${wait}`, 'operation', value).samples.push(record[wait]);
       const counts = outcomes.get(value) ?? Object.fromEntries([...OUTCOMES, 'other'].map(outcome => [outcome, 0]));
       // `withSpan` writes ok/refused/error; the MCP gateway writes OK or its classified code, which counts as `other` (a failure).
       const outcome = String(record.outcome ?? '').toLowerCase();
@@ -132,7 +136,9 @@ export function summarize(lines, { environment, minimum = MINIMUM_SAMPLE, accept
       // Answer times are only the answers that arrived inside the window: the providers' timeouts are counted beside them, never hidden.
       ...row.metric === 'provider_answer_ms' ? { scope: 'ANSWERED_WITHIN_WINDOW', timedOut: timeouts.get(row.value) ?? 0 } : {},
       ...row.metric === 'discovery_first_executable_ms' ? { scope: 'DISCOVERIES_WITH_AN_EXECUTABLE_ROUTE', discoveries: routeDiscoveries.get(row.value) ?? 0 } : {},
-      ...row.metric === 'server_operation_ms' ? { scope: 'ALL_OUTCOMES', outcomes: outcomes.get(row.value), failureRate: failureRate(outcomes.get(row.value)) } : {} }));
+      ...row.metric === 'server_operation_ms' ? { scope: 'ALL_OUTCOMES', outcomes: outcomes.get(row.value), failureRate: failureRate(outcomes.get(row.value)) } : {},
+      // Only the operations that waited for it state it: how many there were in all is said beside them.
+      ...SERVER_WAITS.some(wait => row.metric === `server_operation_${wait}`) ? { scope: 'OPERATIONS_THAT_WAITED', operations: Object.values(outcomes.get(row.value)).reduce((a, b) => a + b, 0) } : {} }));
   for (const [provider, count] of timeouts) if (!groups.has(JSON.stringify(['provider_answer_ms', 'provider', provider, null])))
     rows.push({ metric: 'provider_answer_ms', dimension: 'provider', value: provider, count: 0, result: 'INSUFFICIENT_SAMPLE', scope: 'ANSWERED_WITHIN_WINDOW', timedOut: count });
   // Journey timings come from a signed-in session but are the client's own measurements; discovery timings are measured by the server.

@@ -17,6 +17,7 @@ import { DashboardView, type DashboardPresentation, type OpenWorkflow } from './
 import { WALLET_PROOF_CHANGED } from '../../domain/wallet-proof-events';
 import { RunDetailView } from './run-detail-view';
 import { forgetOverview, peekOverview, rememberOverview } from '../../state/dashboard-overview';
+import { dropEarly, readEarly } from '../../state/early-reads';
 
 const runReturnPath = () => window.location.hash === '#from-workflows' ? '/app/workflows' as const : '/app/dashboard' as const;
 
@@ -31,8 +32,15 @@ function rememberListed(account: string, runs: readonly DashboardRun[], extend: 
   const kept = extend && listedSummaries?.account === account ? [...listedSummaries.runs] : [];
   listedSummaries = { account, runs: new Map([...kept, ...runs.filter(run => sameOwner(run.ownerAccount, account)).map(run => [run.runId, run] as const)]) };
 }
+/**
+ * The first page of this wallet's history read before the page is opened (`early-reads.ts`): only what the page draws at once (`dashboard-overview.ts`). It still reads for itself: a run
+ * can begin or end between the two, and an execution that needs the person is never missing because of a read from before it. Whether it answered.
+ */
+export function readHistoryEarly(identity: string, account: string): Promise<boolean> {
+  return readEarly(`history:${identity}:${account}`, () => dashboardSnapshot(account)).then(snapshot => { if (snapshot) rememberOverview(account, snapshot); return snapshot !== null; });
+}
 function forgetListed(runId?: string) {
-  forgetOverview();
+  forgetOverview(); dropEarly('history');
   if (!runId || !listedSummaries) { listedSummaries = null; return; }
   const runs = new Map(listedSummaries.runs); runs.delete(runId); listedSummaries = { account: listedSummaries.account, runs };
 }

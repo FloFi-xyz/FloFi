@@ -13,7 +13,7 @@
  */
 import type { Database, Logger, WorkHandler } from '@defi-workflow-engine/cloud-runtime';
 import { readAutomationWorkerConfig } from './config.ts';
-import { sweepAutomations } from './dispatch.ts';
+import { DISPATCH_LIMITS, sweepAutomations } from './dispatch.ts';
 import { automationLogger } from './log.ts';
 import { automationHandlers, automationWorkRuntime, channelNotifierUnavailable, linkedAddressProbe, type AutomationSeams } from './runtime.ts';
 
@@ -23,6 +23,8 @@ export type AutomationWorkerParts = { readonly handlers: Readonly<Record<string,
   readonly telegramUnavailable: { readonly code: string; readonly reason: string | null } | null;
   /** P01 (BUILD-FLOFI-PRODUCT-FIX-002): counts of linked chats whose stored address this worker can / cannot open; null without a notifier. */
   readonly addressProbe: () => Promise<{ readonly checked: number; readonly unreadable: number } | null> };
+/** Retention only deletes what is weeks or months old: the worker's minute sweep applies it this often. */
+const RETENTION_EVERY_MS = 10 * 60_000;
 /** `seams` are the tests' clock, price source and Bot API double; production passes none. */
 export function automationWorkerParts(env: Env, db: Database, tenantId: string, logger: Logger,
   seams: AutomationSeams & { readonly now?: () => Date } = {}): AutomationWorkerParts | { readonly disabled: string; readonly reason: string | null } {
@@ -34,7 +36,13 @@ export function automationWorkerParts(env: Env, db: Database, tenantId: string, 
   // Telegram delivery needs the Channels configuration on this process; without it, notification items are left (unclaimed) to the
   // web deployment's dispatch instead of being recorded as undeliverable here.
   const handlers: Readonly<Record<string, WorkHandler>> = rt.notifier ? all : { 'automation.evaluate': all['automation.evaluate'] };
-  return { handlers, sweep: () => sweepAutomations(rt), telegram: rt.notifier !== null,
+  let prunedAt: number | null = null;
+  const sweep = () => {
+    const at = rt.now().getTime(), prune = prunedAt === null || Math.abs(at - prunedAt) >= RETENTION_EVERY_MS;
+    // Counted from a pass that ended: one that failed deleted nothing for certain, so the next sweep prunes again.
+    return sweepAutomations(rt, DISPATCH_LIMITS, Date.now() + DISPATCH_LIMITS.budgetMs, prune).then(result => { if (prune) prunedAt = at; return result; });
+  };
+  return { handlers, sweep, telegram: rt.notifier !== null,
     telegramUnavailable: rt.notifier ? null : channelNotifierUnavailable(env, { tenantId }) ?? { code: 'TELEGRAM_ADAPTER_UNAVAILABLE', reason: null },
     addressProbe: () => rt.notifier ? linkedAddressProbe(env, { db, tenantId }) : Promise.resolve(null) };
 }

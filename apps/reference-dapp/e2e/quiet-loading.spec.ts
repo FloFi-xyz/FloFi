@@ -84,3 +84,55 @@ test('Saved plans: nothing under the heading until the list is known, and then a
   expect(seen.filter(text => text.includes('Save an operation you repeat')).length, seen.join('\n---\n')).toBe(1);
   networkGuard.assertClean();
 });
+
+// Owner request of 2026-12-24: a section opened from the sidebar comes with its answer, not as an empty page that fills in later. Each frame drawn after the press is recorded.
+/** The page's text at every animation frame from the press on, until `done` is drawn; answers how long that took and every different text before it. */
+async function opening(page: Page, link: string, done: string) {
+  await page.evaluate(({ done }) => {
+    const state = window as unknown as { opening: { started: number; ms: number | null; drawn: string[] } }; state.opening = { started: performance.now(), ms: null, drawn: [] };
+    const frame = () => { const text = document.querySelector<HTMLElement>('main#workspace')?.innerText.replace(/\s+/g, ' ').trim() ?? ''; if (text && text !== state.opening.drawn.at(-1)) state.opening.drawn.push(text);
+      if (text.includes(done)) state.opening.ms = Math.round(performance.now() - state.opening.started); else requestAnimationFrame(frame); };
+    addEventListener('click', () => { state.opening.started = performance.now(); requestAnimationFrame(frame); }, { once: true, capture: true });
+  }, { done });
+  await page.getByRole('navigation', { name: 'Main', exact: true }).getByRole('link', { name: link, exact: true }).click();
+  const read = () => page.evaluate(() => (window as unknown as { opening: { ms: number | null; drawn: string[] } }).opening);
+  await expect.poll(async () => (await read()).ms, { timeout: 15_000 }).not.toBeNull();
+  return read() as Promise<{ ms: number; drawn: string[] }>;
+}
+async function sections(page: Page) {
+  const owner = createTestWallet(), address = owner.address.toLowerCase(), asked: { snapshots: Record<string, unknown>[]; agents: number } = { snapshots: [], agents: 0 };
+  await installJourneyWallet(page, [owner], { chain: '0x2105' });
+  await page.route('**/api/app/reads?read=*', async route => {
+    const read = new URL(route.request().url()).searchParams.get('read');
+    const value = read === 'assistants' ? { ok: true, value: { endpoint: 'https://flofi.xyz/api/mcp', connected: ['Claude'] } } : read === 'connections' ? { ok: true, value: { links: [], approvals: [] } } : null;
+    if (!value) return route.fallback();
+    asked.agents++; await held(); await route.fulfill({ json: { ok: true, value } });
+  });
+  await page.route('**/api/guardians', async route => { await held(); await route.fulfill({ json: { ok: true, value: guardiansView([guardianRule(EVM_A, 'a', guardianView('LENDING', { id: guardianId('a') }), { name: 'First loan' })]) } }); });
+  await page.route('**/api/dashboard/portfolio', route => route.fulfill({ json: { ok: false, code: 'PORTFOLIO_BUSY' } }));
+  await page.route('**/api/dashboard/positions', route => route.fulfill({ json: { ok: true, value: [] } }));
+  await page.route('**/api/dashboard/snapshot', async route => { const body = route.request().postDataJSON() as Record<string, unknown>; asked.snapshots.push(body); await held(); const snapshot = fixtureSnapshot();
+    // As the server answers a page nobody opened yet where the market budget is shared by everybody.
+    await route.fulfill({ json: body.idle ? { ok: false, code: 'PORTFOLIO_IDLE_NOT_SERVED' } : { ok: true, snapshot: { ...snapshot, wallets: snapshot.wallets.map((wallet, i) => i === 0 ? { ...wallet, address } : wallet) }, omittedWallets: 0, bitcoin: 'NONE' } }); });
+  await page.goto('/app'); await expect(page.getByRole('navigation', { name: 'Main', exact: true })).toBeVisible();
+  return asked;
+}
+
+test('Agents opens from the sidebar with its Guardians and its connected agents already there', async ({ page }) => {
+  const asked = await sections(page); await expect.poll(() => asked.agents, { timeout: 15_000 }).toBeGreaterThanOrEqual(2); await page.waitForTimeout(HELD_MS + 300);
+  const { ms, drawn } = await opening(page, 'Agents', 'Agent connected');
+  test.info().annotations.push({ type: 'opening-ms', description: `agents ${ms}` });
+  // The answers take HELD_MS: nothing of that is waited for, and no frame is the page without them.
+  expect(ms).toBeLessThan(HELD_MS / 2); expect(drawn.filter(text => text.startsWith('Agents') && !text.includes('First loan')), drawn.join('\n---\n')).toEqual([]);
+});
+
+test('Portfolio asks when the pointer reaches its link, so the wait began before the press', async ({ page }) => {
+  const asked = await sections(page), link = page.getByRole('navigation', { name: 'Main', exact: true }).getByRole('link', { name: 'Portfolio', exact: true });
+  await expect(page.getByRole('button', { name: 'Open wallet menu' })).toBeVisible(); await page.waitForTimeout(3_500); const before = asked.snapshots.filter(body => !body.idle).length; expect(before).toBe(0);
+  await link.hover(); await expect.poll(() => asked.snapshots.filter(body => !body.idle).length).toBe(1); await page.waitForTimeout(HELD_MS + 200);
+  const { ms, drawn } = await opening(page, 'Portfolio', '$5,662.00');
+  test.info().annotations.push({ type: 'opening-ms', description: `portfolio ${ms}` });
+  expect(ms).toBeLessThan(HELD_MS / 2); expect(drawn.filter(text => text.startsWith('Portfolio') && !text.includes('$5,662.00')), drawn.join('\n---\n')).toEqual([]);
+  // The page's first read is that one: it is not asked twice.
+  await page.waitForTimeout(500); expect(asked.snapshots.filter(body => !body.idle)).toHaveLength(1);
+});
