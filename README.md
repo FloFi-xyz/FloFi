@@ -78,22 +78,6 @@ Watch my lending position and alert me if its health factor drops below my thres
 
 Requests for financial actions produce a proposal, not an authorization. Availability depends on supported capabilities and the current deployment. The Canvas is optional: edit from chat or inspect and adjust a plan visually, then simulate, review and authorize the applicable transactions.
 
-### Product in action
-
-<p align="center">
-  <img src="docs/images/solana-trending.png" alt="FloFi chat researching trending Solana pools using CoinGecko on-chain market data" width="820" />
-</p>
-<p align="center"><sub>Market research in FloFi Chat — actual public-app capture, December 13, 2026. Historical market data, not a current quote.</sub></p>
-
-<details>
-<summary>Explore token comparison by exact mint</summary>
-
-![BONK and JUP comparison in FloFi Chat — holder concentration and token authorities](docs/images/solana-comparison.png)
-
-Public app capture, December 13, 2026. Market data supplied by CoinGecko. See [market intelligence](#coingecko-and-solana-market-intelligence) for scope and sources.
-
-</details>
-
 ## How the workflow infrastructure works
 
 ```mermaid
@@ -314,9 +298,9 @@ Follow [Run FloFi locally](#run-flofi-locally) above. Before starting the dev se
 
 Open [the app](http://127.0.0.1:3000/app), check the market cards and ask “What is trending on Solana right now?”, then “Research the first token” or “Compare 1 and 2”. Check the mint, pool coverage and retrieval time. For wallet reads, Jupiter simulation or monitoring, follow the separate [environment requirements](docs/deploy/ENVIRONMENT.md). No signature is needed for public market research.
 
-### Mainnet screenshots
+### Historical market evidence
 
-The [product gallery above](#product-in-action) shows the original December 13, 2026 captures. Data at the times shown was supplied by [CoinGecko API](https://www.coingecko.com/en/api).
+Public-app captures from December 13, 2026: [Solana trending pools](docs/images/solana-trending.png) and [token comparison by exact mint](docs/images/solana-comparison.png). The historical data shown was supplied by [CoinGecko API](https://www.coingecko.com/en/api) and is not a current quote.
 
 ## Contributing
 
