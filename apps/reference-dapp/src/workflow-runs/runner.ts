@@ -20,8 +20,9 @@
  * Nothing here signs, chooses a wallet or retries a submission with different bytes. Bound amounts are resolved only from reconciled facts.
  */
 import { isDestinationOnlyNetwork, type NetworkId, type StrategySpec } from '../engine/strategy-spec';
-import { composeWorkflowBound, type WorkflowComposition } from '../engine/strategy-engine';
+import { composeWorkflowBound } from '../engine/strategy-engine';
 import { recomposeWithCatalogs } from '../platform/recompose.ts';
+import { stepIdentities, type StepSpend } from './step-identity.ts';
 import { NETWORK_CHAINS } from '../engine/capability-catalog';
 import { boundStrategy, consumption } from '../engine/workflow-bindings';
 import { assetKey } from '../delegation/steps.ts';
@@ -85,7 +86,7 @@ export async function advanceRun(deps: RunnerDeps, runId: string): Promise<Advan
     if (!run) return last;
     const result = run.mode === 'DELEGATED' ? await delegatedPass(deps, run)
       : run.mode === 'USER_FUNDED' ? await userFundedPass({ store: deps.store, userFunded: deps.userFunded ?? null, now: deps.now, log: deps.log,
-        confirmPass: r => confirmPass(deps, r) }, run)
+        ...deps.runtime.prepareCatalogs ? { prepareCatalogs: deps.runtime.prepareCatalogs } : {}, confirmPass: r => confirmPass(deps, r) }, run)
       : await confirmPass(deps, run);
     last = { runId, state: result.state, code: result.code, retryMs: result.retryMs };
     if (!result.progressed) return last;
@@ -348,11 +349,10 @@ function delegatedOutcome(e: ExecutionRecord, s: DelegatedStepRecord, now: Date)
     evidence: provenance ? { environment: provenance === 'MOCKED' ? 'MOCKED' : 'PUBLIC_UNVERIFIED', outcome: s.state, bundleHash: null } : null,
     spent: amounts(s.reconciliation?.spent), received: amounts(s.reconciliation?.received), observedAt: now.toISOString() };
 }
-function resolvedStrategy(composed: WorkflowComposition, k: number, s: DelegatedStepRecord) {
-  const base = composed.steps[k]!.strategy, binding = composed.bindings.find(b => b.step === k);
-  if (!binding) return base;
-  const spent = ((s.plan?.plan as { spend?: { amount: string }[] } | undefined)?.spend ?? [])[0]?.amount;
-  return spent ? boundStrategy(base, BigInt(spent), binding.asset.decimals, binding.inputAsset) : base;
+/** What a delegated step's own plan spends: the amount and asset its record is bound with (`step-identity.ts`). */
+function delegatedSpend(s: DelegatedStepRecord): StepSpend | null {
+  const spend = ((s.plan?.plan as { spend?: { asset?: unknown; amount?: unknown }[] } | undefined)?.spend ?? [])[0];
+  return typeof spend?.amount === 'string' ? { amount: spend.amount, asset: typeof spend.asset === 'string' ? spend.asset : null } : null;
 }
 
 async function delegatedPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
@@ -360,18 +360,21 @@ async function delegatedPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
   if (!deps.delegation) return { ...settled(run, ADVANCE_RETRY_MS), code: 'DELEGATION_NOT_ENABLED' };
   const e = await deps.delegation.executionForRun(run.runId);
   if (!e) return settled(run, ADVANCE_RETRY_MS);
-  const composed = composeWorkflowBound(run.strategy, run.workflowHash);
-  if (!composed.ok) return settled(run, ADVANCE_RETRY_MS);
-  const now = deps.now(), mine = await deps.store.steps(run.runId);
+  const now = deps.now(), mine = await deps.store.steps(run.runId), delegated = await deps.delegation.steps(e.executionId);
+  // BUILD-FLOFI-EXECUTION-RECONCILIATION-003: the executor's reconciled steps are mirrored whatever this process can compose today (`step-identity.ts`).
+  const landed = delegated.filter(s => s.state === 'RECONCILED' && mine[s.stepIndex] && mine[s.stepIndex]!.state !== 'RECONCILED');
+  const identities = await stepIdentities(run, null, new Map(landed.map(s => [s.stepIndex, delegatedSpend(s)])), deps.runtime.prepareCatalogs);
   let progressed = false;
-  for (const s of await deps.delegation.steps(e.executionId)) {
+  for (const s of delegated) {
     const step = mine[s.stepIndex];
     if (!step) continue;
     const outcome = delegatedOutcome(e, s, now);
     if (s.state === 'RECONCILED' && step.state !== 'RECONCILED') {
-      const strategy = resolvedStrategy(composed, s.stepIndex, s), alone = composeWorkflowBound(strategy, undefined);
+      // 0015 keeps no RECONCILED step without what it executed: one whose record cannot say it stays as it is, observed again.
+      const identity = identities.of.get(s.stepIndex);
+      if (!identity) { deps.log('workflow_run.delegated_step_unrecorded', { run: run.runId, step: s.stepIndex }); continue; }
       progressed = await deps.store.stepTransition(run.runId, s.stepIndex, ['DELEGATED', 'UNCERTAIN'], 'RECONCILED', { outcome, code: null,
-        ...alone.ok ? { strategy, workflowHash: alone.workflowHash } : {} }) !== null || progressed;
+        strategy: identity.strategy, workflowHash: identity.workflowHash }) !== null || progressed;
     } else if (s.state === 'REVERTED' && step.state !== 'FAILED') {
       progressed = await deps.store.stepTransition(run.runId, s.stepIndex, ['DELEGATED', 'UNCERTAIN'], 'FAILED', { outcome, code: s.code ?? 'SUBMISSION_REVERTED' }) !== null || progressed;
     } else if (s.state === 'UNCERTAIN' && step.state === 'DELEGATED') {

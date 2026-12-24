@@ -127,7 +127,9 @@ export type FlowDeps = { readonly rpc: Rpc; readonly mode: 'live' | 'harness'; r
 export type FlowMode = 'live' | 'harness' | 'off';
 type Args = readonly unknown[];
 export type FlowService = { readonly call: (method: string, args: Args) => Promise<unknown>; readonly load: (runId: string) => Promise<unknown>;
-  readonly observe: (runId: string) => Promise<unknown> };
+  readonly observe: (runId: string) => Promise<unknown>;
+  /** BUILD-FLOFI-EXECUTION-RECONCILIATION-003: how far a bounded scan of this record has read (a block), when it runs over several observations. */
+  readonly progress?: (record: unknown) => number | null };
 export type FlowDefinition = {
   readonly name: FlowName; readonly busyCode: string; readonly runId: RegExp; readonly unavailableCode: string;
   readonly methods: Readonly<Record<string, { readonly mutates: boolean; readonly validate: (args: Args) => boolean }>>;
@@ -244,7 +246,7 @@ function transferFlow(name: 'robinhood-transfer' | CatalogNetworkRuntime['flows'
         status: ([i]) => s.load(i as string),
         recoverReview: ([i]) => s.recoverReview(i as string),
       };
-      return { call: (method, args) => table[method]!(args), load: runId => s.load(runId), observe: runId => s.observe(runId) };
+      return { call: (method, args) => table[method]!(args), load: runId => s.load(runId), observe: runId => s.observe(runId), progress: record => s.scanned(record as TransferRecord) };
     },
     needsObservation: transferNeedsObservation,
     projector(file, bytes): Projection | null {

@@ -11,8 +11,9 @@
  *   - the run no longer needs observation and its status is a settled one (RECONCILED, or a composition's COMPLETED / Pix's PAYMENT_SETTLED, which
  *     carry evidence): nothing about its transaction outcome is open;
  *   - its Evidence Bundle row exists in `evidence_objects` (archived);
- *   - at least one task stopped for it, and every stopped task is an `evidence.archive` (a stopped `reconcile`, or any other kind, keeps the flag:
- *     its own resolution needs its own evidence);
+ *   - at least one task stopped for it, and every stopped task is an `evidence.archive`, or (BUILD-FLOFI-EXECUTION-RECONCILIATION-003) a `reconcile` that ran
+ *     out of its observation budget and whose LATER check of the same run finished: the question it stopped on is answered by the reconciled outcome.
+ *     A `reconcile` nothing answered after it, one that stopped for any other reason, or any other kind keeps the flag;
  *   - no `evidence.archive` task is queued or running for it.
  * Nothing else changes: the run's status, error code, attempts, journal, evidence and stopped tasks stay exactly as recorded. A repair (CLI) release
  * is audited with its approval reference; the worker's automatic release is logged and reconstructable from the same durable rows. It never
@@ -31,7 +32,9 @@ const RESOLVED = `r.attention_required AND NOT r.needs_observation AND r.status 
   AND EXISTS (SELECT 1 FROM evidence_objects e WHERE e.tenant_id = r.tenant_id AND e.run_id = r.run_id)
   AND NOT EXISTS (SELECT 1 FROM execution_attempts a WHERE a.tenant_id = r.tenant_id AND a.run_id = r.run_id AND a.state = 'RECONCILIATION_REQUIRED')
   AND EXISTS (SELECT 1 FROM work_items d WHERE d.tenant_id = r.tenant_id AND d.run_id = r.run_id AND d.state = 'DEAD')
-  AND NOT EXISTS (SELECT 1 FROM work_items d WHERE d.tenant_id = r.tenant_id AND d.run_id = r.run_id AND d.state = 'DEAD' AND d.kind <> 'evidence.archive')
+  AND NOT EXISTS (SELECT 1 FROM work_items d WHERE d.tenant_id = r.tenant_id AND d.run_id = r.run_id AND d.state = 'DEAD' AND d.kind <> 'evidence.archive'
+    AND NOT (d.kind = 'reconcile' AND d.last_error = 'OBSERVATION_BUDGET_EXHAUSTED' AND EXISTS (SELECT 1 FROM work_items n WHERE n.tenant_id = d.tenant_id
+      AND n.kind = d.kind AND n.dedupe_key = d.dedupe_key AND n.id > d.id AND n.state = 'DONE')))
   AND NOT EXISTS (SELECT 1 FROM work_items o WHERE o.tenant_id = r.tenant_id AND o.run_id = r.run_id AND o.state IN ('READY', 'LEASED')
     AND o.kind = 'evidence.archive' AND o.id::text IS DISTINCT FROM $3::text)`;
 
@@ -95,6 +98,7 @@ export async function releaseResolvedAttention(host: { readonly db: Database; re
     if (done) released.push(candidate.runId); else skipped.push({ runId: candidate.runId, code: 'ATTENTION_RELEASE_NO_LONGER_ELIGIBLE' });
   }
   return { mode: input.apply ? 'APPLY' : 'DRY_RUN', candidates, released, skipped,
-    note: 'Releases only flags whose every stopped task was an evidence archive whose bundle is now archived, on runs no longer observed. '
+    note: 'Releases only flags whose every stopped task was an evidence archive, or a check that ran out of attempts and was finished by a later one, on runs no longer '
+      + 'observed whose bundle is now archived. '
       + 'Status, error code, attempts, evidence and stopped tasks are unchanged. Every applied release is audited with its approval reference.' };
 }

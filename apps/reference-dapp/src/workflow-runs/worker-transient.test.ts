@@ -6,7 +6,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { backoffMs, type WorkItem } from '@defi-workflow-engine/cloud-runtime';
-import { LONG_STALLED_AFTER_MS, LONG_STALLED_RETRY_MS, pacedRetryMs, STALLED_AFTER_MS, STALLED_RETRY_MS, stalledRetryMs, workflowRunHandlers } from './worker.ts';
+import { answered, answeredRetryMs, LONG_STALLED_AFTER_MS, LONG_STALLED_RETRY_MS, pacedRetryMs, STALLED_AFTER_MS, STALLED_RETRY_MS, stalledRetryMs, workflowRunHandlers } from './worker.ts';
 import { ADVANCE_TRANSIENT_RETRY_MS, ADVANCE_TRANSIENT_WINDOW_MS, WORKFLOW_RUN_ADVANCE_KIND } from './state-machine.ts';
 import type { RunnerDeps } from './runner.ts';
 
@@ -85,5 +85,19 @@ describe('KAN-31: waits of a run that stopped changing are paced, never dropped'
     // A group that moved a minute ago (its event) keeps the cadence even though the run row itself is two days old.
     expect(await pacedRetryMs(deps(async () => new Date(now.getTime() - 60_000)), RUN, 15_000)).toBe(15_000);
     expect(await pacedRetryMs(deps(async () => { throw new Error('DB down'); }), RUN, 15_000)).toBe(15_000);
+  });
+});
+
+describe('BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P05): an answer is not asked for again at the pace of an unanswered read', () => {
+  it('tells an answer about the run from a read nobody could make', () => {
+    for (const code of ['WORKFLOW_RUN_STALE', 'BRIDGE_DELIVERY_NOT_OBSERVED', 'RECONCILIATION_CALLS_MISMATCH']) expect(answered({ state: 'ATTENTION', code })).toBe(true);
+    for (const code of ['USER_FUNDED_RPC_UNAVAILABLE', 'SOLANA_RPC_RATE_LIMITED', 'KORA_RECOVERY_INCOMPLETE', 'RECONCILIATION_FAILED']) expect(answered({ state: 'ATTENTION', code })).toBe(false);
+    expect(answered({ state: 'RUNNING', code: 'BRIDGE_AWAITING_DELIVERY' })).toBe(false);
+  });
+  it('the first hour of the same answer takes some twenty passes, not 180, and never ends', () => {
+    let quiet = 0, passes = 0;
+    while (quiet < STALLED_AFTER_MS) { passes++; quiet += answeredRetryMs(20_000, quiet); }
+    expect(passes).toBeLessThan(30);
+    expect(answeredRetryMs(20_000, 100 * STALLED_AFTER_MS)).toBe(STALLED_RETRY_MS);
   });
 });

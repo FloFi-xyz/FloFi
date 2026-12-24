@@ -29,7 +29,7 @@ import { orcaLiquidityResponse } from '../src/server/orca-liquidity-response.ts'
 
 import { createSavedWorkflowStore, EXECUTED_WORKFLOW_RUN, validWorkflowId } from '../src/server/saved-workflow-store.ts';
 import { validateSavedWorkflow, workflowOwner, WORKFLOW_OWNER_HEADER, type WorkflowOwner } from '../src/domain/saved-workflow.ts';
-import { releaseResolvedArchiveAttention } from '../src/admin/support/attention-release.ts';
+import { ATTENTION_RELEASE_BASIS, releaseResolvedArchiveAttention } from '../src/admin/support/attention-release.ts';
 import { createOwnerHistory, MAX_AGE_MS, MAX_DELIVERIES, savedWorkflowDeleted, type HistoryDisposition, type HistoryKind } from '@defi-workflow-engine/cloud-runtime';
 import { investigateNonceConflict, NONCE_CONFLICT_CODE, nonceConflictPacing, nonceConflictSubject, STABLE_ESCALATION_CODE,
   type NonceConflictPacing } from '../src/server/nonce-conflict.ts';
@@ -719,13 +719,30 @@ export function createBackend(options: BackendOptions) {
     }
   }
 
+  /** How long nothing of a run has changed (its projection is rewritten with every journal line). A failed read only keeps the ordinary backoff. */
+  const quietFor = async (tenantId: string, runId: string): Promise<number> => {
+    try {
+      const { rows: [row] } = await db.query<{ updated_at: Date }>('SELECT updated_at FROM execution_runs WHERE tenant_id = $1 AND run_id = $2', [tenantId, runId]);
+      return row ? Math.max(0, Date.now() - row.updated_at.getTime()) : 0;
+    } catch { return 0; }
+  };
+  /**
+   * BUILD-FLOFI-EXECUTION-RECONCILIATION-002, -003: a flag only stopped checks set is released once what they were for is durable (narrow, audited by its
+   * rows: `attention-release.ts`). Advisory: a failed release fails nothing; the historical repair (`release-attention`) applies the same predicate later.
+   */
+  const releaseAttention = async (tenantId: string, runId: string, workId: string | null, log: Logger): Promise<void> => {
+    try { if (await releaseResolvedArchiveAttention(db, tenantId, runId, workId)) log.info('evidence.attention_released', { run_id: runId, basis: ATTENTION_RELEASE_BASIS }); }
+    catch { log.warn('evidence.attention_release_failed', { run_id: runId }); }
+  };
   /** Read-only observation of an attempt that may have reached the network. Never submits; never touches PREPARED. */
   const reconcile: WorkHandler = async (item, complete, log) => {
-    // All retry paths, including a disabled flow and transient failures, must leave unresolved BTC runs sweepable.
+    // All retry paths, including a disabled flow and transient failures, must leave unresolved BTC runs sweepable. So must a scan that is still moving
+    // (BUILD-FLOFI-EXECUTION-RECONCILIATION-003): work that advances never runs out of budget; the sweeper gives it a fresh item.
+    let progressed = false;
     const settle: typeof complete = decision => {
-      if (item.payload.namespace === 'bitcoin-transfer' && decision.outcome === 'RETRY' &&
+      if ((item.payload.namespace === 'bitcoin-transfer' || progressed) && decision.outcome === 'RETRY' &&
           (item.deliveries >= MAX_DELIVERIES - 1 || Date.now() + decision.delayMs - item.createdAt.getTime() >= MAX_AGE_MS)) {
-        log.info('reconcile.renewed', { flow: 'bitcoin-transfer', run_id: item.runId, delivery: item.deliveries });
+        log.info('reconcile.renewed', { flow: item.payload.namespace, run_id: item.runId, delivery: item.deliveries });
         return complete({ outcome: 'DONE' });
       }
       return complete(decision);
@@ -735,16 +752,21 @@ export function createBackend(options: BackendOptions) {
     const { flow, runId, definition } = target;
     if (flowMode(flow, env) === 'off') { await settle({ outcome: 'RETRY', delayMs: 300_000, reason: disabledCode(flow) }); return; }
     const leases = storage(flow, item.tenantId).leases, svc = service(flow, item.tenantId, true);
-    let conflict: { record: unknown; reason: string } | null = null;
+    let conflict: { record: unknown; reason: string } | null = null, reconciled = false;
     try {
       await leases.hold(runId, async () => {
         // Re-checked under the run lease: a stale item cannot act on an attempt created after it was queued.
         const record = await svc.load(runId);
-        if (!definition.needsObservation(record)) { await settle({ outcome: 'DONE' }); return; }
+        if (!definition.needsObservation(record)) { await settle({ outcome: 'DONE' }); reconciled = true; return; }
+        const read = svc.progress?.(record) ?? null, before = JSON.stringify(record);
         const next = await svc.observe(runId) as { error?: string | null; verdict?: string; phase?: string; source?: { confirmedAt?: string } | null;
           observation?: { outcome: string; reason: string }; progress?: { status?: string } | null };
-        const pending = definition.needsObservation(next);
+        const pending = definition.needsObservation(next), scanned = svc.progress?.(next) ?? null;
+        progressed = pending && scanned !== null && (read === null || scanned > read);
+        // An observation that found nothing new, of a run nothing has moved for a while, is repeated less often (`QUIET_CADENCE`).
+        const quietMs = pending && !progressed && item.deliveries > 1 && JSON.stringify(next) === before ? await quietFor(item.tenantId, runId) : 0;
         log.info('reconcile.observed', { flow, run_id: runId, reconciliation_state: next.verdict ?? null, error_code: next.error ?? null,
+          ...scanned !== null && pending ? { scanned_block: scanned, progressed } : {}, ...quietMs ? { quiet_ms: quietMs } : {},
           observation_outcome: next.observation?.outcome ?? null, observation_reason: next.observation?.reason ?? null, still_pending: pending });
         const reason = next.observation?.reason ?? next.error ?? 'OBSERVATION_PENDING';
         // P0: a nonce conflict is investigated after the run lease is released (its reads can take a while and change nothing in the run).
@@ -752,7 +774,7 @@ export function createBackend(options: BackendOptions) {
         // A run that only waits for the chains (a confirming transaction, a bridge in flight, a delivery awaiting finality) is observed at the
         // settlement cadence, so it reconciles within seconds of its evidence becoming final instead of after a backoff of up to ten minutes.
         const delayMs = reconcileDelayMs({ outcome: next.observation?.outcome, phase: next.phase, settlingSince: next.source?.confirmedAt,
-          deliveries: item.deliveries, createdAt: item.createdAt, now: Date.now(),
+          deliveries: item.deliveries, createdAt: item.createdAt, now: Date.now(), quietMs, progressed,
           // BUILD-BITCOIN-WALLET-003: a Bitcoin transfer already in a block is observed at the Bitcoin confirmation cadence until final; one not yet
           // in a block (mempool, not visible, unknown outcome; possibly for days at a low fee rate) the first day at the backoff, then hourly.
           reason: flow === 'bitcoin-transfer' && pending ? next.progress?.status === 'CONFIRMED' ? 'BITCOIN_TRANSFER_AWAITING_CONFIRMATIONS' : 'BITCOIN_TRANSFER_UNCONFIRMED'
@@ -761,7 +783,11 @@ export function createBackend(options: BackendOptions) {
         // conflicting spend is final). Before the item would be dead-lettered, it ends DONE and the sweeper re-creates a fresh reconcile item from the
         // run's durable `needs_observation`: observation continues with the browser closed. Nothing is rebroadcast; only the owner can resend.
         await settle(pending ? { outcome: 'RETRY', delayMs, reason } : { outcome: 'DONE' });
+        if (!pending) { reconciled = true; if (item.deliveries > 1) log.info('reconcile.settled', { flow, run_id: runId, reconciliation_state: next.verdict ?? null, delivery: item.deliveries,
+          age_ms: Date.now() - item.createdAt.getTime() }); }
       });
+      // The stop that flagged this run is answered by its own outcome (its evidence may already be archived; else the archive releases it).
+      if (reconciled) await releaseAttention(item.tenantId, runId, null, log);
       if (conflict) {
         const { record, reason } = conflict as { record: unknown; reason: string };
         const pacing = await investigateConflict(flow, item.tenantId, record, log);
@@ -801,10 +827,7 @@ export function createBackend(options: BackendOptions) {
     await queries(item.tenantId).recordEvidence(target.runId, { ...stored, bundleHash: evidence.bundleHash, storeId: store.id,
       environment: evidence.environment, outcome: evidence.outcome });
     log.info('evidence.archived', { flow: target.flow, run_id: target.runId, evidence_sha256: stored.sha256, byte_length: stored.byteLength });
-    // BUILD-FLOFI-EXECUTION-RECONCILIATION-002: a flag that only stopped archive tasks set is released once the bundle is archived (audited, narrow).
-    // Advisory: a failed release never fails the archive; the historical repair (`release-attention`) applies the same predicate later.
-    try { if (await releaseResolvedArchiveAttention(db, item.tenantId, target.runId, item.id)) log.info('evidence.attention_released', { run_id: target.runId, basis: 'EVIDENCE_ARCHIVED_AFTER_ARCHIVE_STOP' }); }
-    catch { log.warn('evidence.attention_release_failed', { run_id: target.runId }); }
+    await releaseAttention(item.tenantId, target.runId, item.id, log);
     await settle({ outcome: 'DONE' });
   };
 

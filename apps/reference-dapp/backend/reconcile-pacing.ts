@@ -44,14 +44,27 @@ export const BITCOIN_CONFIRMATION_CADENCE_MS = 240_000;
 export const BITCOIN_UNCONFIRMED_FAST_MS = 24 * 3600_000;
 export const BITCOIN_UNCONFIRMED_CADENCE_MS = 3600_000;
 
+/**
+ * BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P05): an observation that learned nothing new is repeated less and less. Production asked the same question 500
+ * times per work item, every ten minutes for days, three items in a row. `quietMs`: how long nothing of the run has changed, and only when this observation
+ * changed nothing either. The first change, a scan that moves on, an owner's action or an open page is prompt again. A seven-day item now makes about 200
+ * identical observations, 60 of them in its first hour; nothing is given up (`EXHAUSTED_RESUME_AFTER_MS`).
+ */
+export const QUIET_CADENCE: readonly { readonly afterMs: number; readonly everyMs: number }[] = Object.freeze([
+  { afterMs: 72 * 3600_000, everyMs: 3 * 3600_000 }, { afterMs: 24 * 3600_000, everyMs: 3600_000 }, { afterMs: 6 * 3600_000, everyMs: 30 * 60_000 }]);
+export const quietCadenceMs = (quietMs: number): number => QUIET_CADENCE.find(step => quietMs >= step.afterMs)?.everyMs ?? 0;
+
 export function reconcileDelayMs(input: { readonly outcome: string | null | undefined; readonly phase?: string | null | undefined; readonly deliveries: number;
   readonly createdAt: Date; readonly settlingSince?: string | null | undefined; readonly now: number; readonly random?: () => number;
+  /** How long the run has not changed, this observation included (0 or absent: it just did, or it is not known). */ readonly quietMs?: number;
+  /** This observation read further than the last one and has more to read (a bounded scan): it goes on at once, whatever its age. */ readonly progressed?: boolean;
   /** The observation's reason code (BTC-NATIVE-001: the Bitcoin confirmation wait has its own cadence). */ readonly reason?: string | null | undefined }): number {
   const random = input.random ?? Math.random, backoff = backoffMs(input.deliveries, random);
   const confirmed = typeof input.settlingSince === 'string' ? Date.parse(input.settlingSince) : Number.NaN;
   const since = Math.max(input.createdAt.getTime(), Number.isFinite(confirmed) ? confirmed : Number.NEGATIVE_INFINITY);
   const inWindow = input.now - since < SETTLEMENT_WINDOW_MS;
   const jitter = (ms: number) => Math.round(ms * (0.8 + 0.4 * random()));
+  if (input.progressed) return jitter(SETTLEMENT_CADENCE_MS);
   // BUILD-BITCOIN-WALLET-003: a broadcast native BTC transfer waiting for mempool acceptance or its six confirmations, at the same cadence.
   if (input.reason === 'UNIVERSAL_BITCOIN_AWAITING_CONFIRMATIONS' || input.reason === 'BITCOIN_TRANSFER_AWAITING_CONFIRMATIONS') return jitter(BITCOIN_CONFIRMATION_CADENCE_MS);
   if (input.reason === 'BITCOIN_TRANSFER_UNCONFIRMED')
@@ -63,5 +76,5 @@ export function reconcileDelayMs(input: { readonly outcome: string | null | unde
     // BUILD-V2-002: a verified transfer receipt waiting only for a duplicate check the provider did not answer is read again within a minute.
     || input.reason === 'TRANSFER_RELAY_SCAN_UNAVAILABLE'))
     return Math.min(backoff, jitter(TRANSIENT_RETRY_MS));
-  return backoff;
+  return Math.max(backoff, jitter(quietCadenceMs(input.quietMs ?? 0)));
 }

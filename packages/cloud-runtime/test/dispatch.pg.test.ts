@@ -86,6 +86,31 @@ describe('BUILD-CLOUD-001 transactional outbox and durable work queue', () => {
     await sweep(db);
     expect((await queue.claim(10)).some(i => i.runId === 'run-c')).toBe(false);
   });
+  it('BUILD-FLOFI-EXECUTION-RECONCILIATION-003: a run that may still be on a chain is looked at again after its budget ran out, at a bounded rate, still flagged', async () => {
+    const log = createPostgresLogStore({ db, tenantId: 'default', namespace: 'ns', projector: runProjector(() => true) });
+    await log.extend('run-exhausted.jsonl', bytes('submitted\n'), anyLines); await log.extend('run-escalated.jsonl', bytes('submitted\n'), anyLines);
+    const queue = createPostgresWorkQueue({ db, ownerId: 'w-exhausted' });
+    const stop = async (runId: string, reason: string) => {
+      // Whatever an earlier claim of this test still holds is claimable again.
+      await db.query(`UPDATE work_items SET available_at = now(), lease_expires_at = CASE WHEN state = 'LEASED' THEN now() - interval '1 second' END WHERE run_id = $1 AND state IN ('READY', 'LEASED')`, [runId]);
+      expect(await queue.dead((await queue.claim(100)).find(i => i.runId === runId)!, reason)).toBe(true);
+    };
+    const open = async (runId: string) => (await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM work_items WHERE run_id = $1 AND state IN ('READY', 'LEASED')`, [runId])).rows[0]!.n;
+    const aged = (hours: number) => db.query(`UPDATE work_items SET completed_at = now() - make_interval(hours => $1) WHERE run_id IN ('run-exhausted', 'run-escalated') AND state = 'DEAD'`, [hours]);
+    await stop('run-exhausted', 'OBSERVATION_BUDGET_EXHAUSTED');
+    // Any other stop was a decision (a stable conflict, a corrupt record): it stays with an operator.
+    await stop('run-escalated', 'NONCE_CONFLICT_STABLE');
+    await aged(5); await sweep(db);
+    expect([await open('run-exhausted'), await open('run-escalated')]).toEqual([0, 0]);
+    await aged(7);
+    expect(await sweep(db)).toMatchObject({ resumed: 1 });
+    expect((await sweep(db)).resumed).toBeUndefined();
+    expect([await open('run-exhausted'), await open('run-escalated')]).toEqual([1, 0]);
+    expect((await db.query(`SELECT attention_required FROM execution_runs WHERE run_id = 'run-exhausted'`)).rows[0]).toEqual({ attention_required: true });
+    // Exhausted once more: one item per pause, never a fresh budget on the next minute's sweep.
+    await stop('run-exhausted', 'OBSERVATION_BUDGET_EXHAUSTED'); await sweep(db);
+    expect(await open('run-exhausted')).toBe(0);
+  });
   it('re-arms only unproven legacy approval timeouts, retaining tenant scoping and queue deduplication', async () => {
     const projector: Projector = (name, value) => ({ ...runProjector(() => false)(name, value)!, run: {
       ...runProjector(() => false)(name, value)!.run, status: 'PREPARED', errorCode: 'UNIVERSAL_SUBMISSION_EXPIRED_NOT_EXECUTED',

@@ -33,7 +33,8 @@ import type { RunRecord, RunStepRecord, VerifiedDecline, WorkflowRunStore } from
 import { declineProofFacts, proveDeclinedBatchUnsent, sendsNativeValue } from '../user-funded/decline-proof.ts';
 import { advanceRun, type RunnerDeps } from './runner.ts';
 import { amountsAvailable, boundDeliveryRefusal } from './received-amounts.ts';
-import { preparedGroupDeliveryRefusal, recordLandedSolanaSteps, stopRunFromCurrent } from './user-funded-pass.ts';
+import { preparedGroupDeliveryRefusal, preparedSpendOf, recordLandedSolanaSteps, stopRunFromCurrent } from './user-funded-pass.ts';
+import { freezeStepIdentities } from './step-identity.ts';
 import { CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_INCLUDED_LATE, CIRCLE_OPERATION_NOT_INCLUDED, CIRCLE_OPERATION_NUMBER_USED, CONFIRM_RUN_SECONDS, isWalletBatchFallbackCode, MAYBE_SUBMITTED, WALLET_BATCH_FALLBACK_VERIFIED, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_REFUSAL_RECORDED,
   WALLET_BATCH_SETTLE_MS, WALLET_REQUEST_REJECTED, floFiSends, walletBatchUnanswered } from './state-machine.ts';
 import { isSingleEvmTransfer, planExecutionGroups, type UserFundedFacts, type WalletProfile } from './execution-groups.ts';
@@ -726,7 +727,7 @@ async function prepareUserFundedGroupOnce(deps: WorkflowRunDeps, run: RunRecord,
   if (ownNumber === 'WAITING') refuse('WALLET_BATCH_NONCE_PENDING');
   const ownAgain = ownEarlier !== null && (wallet === 'INJECTED' || ownNumber !== null);
   if (g.state === 'PREPARED' && !ownAgain && g.validUntil && g.validUntil > now) {
-    const deliveryRefusal = preparedGroupDeliveryRefusal(run, g, steps);
+    const deliveryRefusal = await preparedGroupDeliveryRefusal(run, g, steps, deps.runtime.prepareCatalogs);
     if (deliveryRefusal) return refuse(deliveryRefusal);
     // P0 universal execution: a cached wallet batch is handed out only with enough validity left to review and confirm it before its on-chain
     // deadline. With less, it is NOT prepared again while it is still valid: two devices or wallet instances share no EIP-5792 id dedupe, so a
@@ -786,7 +787,8 @@ async function prepareUserFundedGroupOnce(deps: WorkflowRunDeps, run: RunRecord,
     deps.log('workflow_run.solana_batch_earlier_request', { run: run.runId, group: groupIndex, outcome: settled.outcome });
     if (settled.outcome === 'LIVE' || settled.outcome === 'UNKNOWN') refuse(earlierSolanaRequestCode(g.prepared, settled.outcome));
     if (settled.outcome === 'LANDED' && settled.landed) {
-      const recorded = await recordLandedSolanaSteps({ store: deps.store, userFunded, now: deps.now, log: deps.log }, run, g, settled.landed);
+      const recorded = await recordLandedSolanaSteps({ store: deps.store, userFunded, now: deps.now, log: deps.log,
+        ...deps.runtime.prepareCatalogs ? { prepareCatalogs: deps.runtime.prepareCatalogs } : {} }, run, g, settled.landed);
       if (recorded === 'PENDING') refuse(earlierSolanaRequestCode(g.prepared, 'UNKNOWN'));
       if (recorded === 'CHANGED') refuse('WORKFLOW_RUN_CHANGED');
       if (recorded === 'RECORDED') { await advanceRun(runnerDeps(deps), run.runId); refuse('SOLANA_GROUP_STEPS_COMPLETED'); }
@@ -815,7 +817,10 @@ async function prepareUserFundedGroupOnce(deps: WorkflowRunDeps, run: RunRecord,
   // Only a user operation can be signed before it is due: FloFi relays it itself, when due. A wallet batch is SENT by the wallet the moment the
   // owner confirms (it would run out of order), and a Solana transaction's blockhash would expire long before its turn.
   if (!due && g.strategy !== 'EVM_USER_OPERATION') refuse('WORKFLOW_RUN_GROUP_NOT_DUE');
-  const fresh = composeWorkflowBound(run.strategy, run.workflowHash);
+  // A process that did not start this run (another instance, or this one after a deploy) holds no official catalog yet: the run's next group is composed to
+  // the same hash with the catalogs it names, and one that cannot be read now is a wait, never a stale workflow.
+  const { composed: fresh, catalogUnavailable } = await recomposeWithCatalogs(run.strategy, run.workflowHash, deps.runtime.prepareCatalogs);
+  if (catalogUnavailable) return refuse('ASSET_CATALOG_UNAVAILABLE');
   if (!fresh.ok) return refuse('WORKFLOW_RUN_STALE');
   const composed: WorkflowComposition = fresh;
   // A permanent refusal of a due group halts the run (resume or end), never leaves it waiting on a group that cannot be prepared — but only a
@@ -906,7 +911,10 @@ async function prepareUserFundedGroupOnce(deps: WorkflowRunDeps, run: RunRecord,
   // The browser that holds the batch keeps its token across preparations; a first preparation (or one stored before the rule) gets a new one.
   const preparedBatch = r.value.prepared.kind === 'EVM_WALLET_BATCH';
   const token = preparedBatch ? rewrite && handout !== undefined && HANDOUT.test(handout) ? handout : randomBytes(32).toString('base64url') : null;
-  const prepared: Prepared = { ...r.value.prepared, ...superseded.length ? { superseded } : {}, ...token ? { handoutHash: handoutHashOf(token) } : {} };
+  // BUILD-FLOFI-EXECUTION-RECONCILIATION-003: what each step will be recorded as once this artifact ran, while the workflow it was reviewed as still composes.
+  const stepIdentities = freezeStepIdentities(composed, g.stepFrom, g.stepTo, index => preparedSpendOf(r.value.prepared, index));
+  const prepared: Prepared = { ...r.value.prepared, ...superseded.length ? { superseded } : {}, ...token ? { handoutHash: handoutHashOf(token) } : {},
+    ...stepIdentities.length ? { stepIdentities } : {} };
   const patch = { prepared, validUntil: r.value.validUntil, code: null, ...r.value.prepared.kind !== g.strategy ? { strategy: r.value.prepared.kind } : {} };
   // Owner requirement: the owner steps become the group's — final review (P3): in the SAME transaction as the group's switch, so a group is never
   // a Circle operation while its steps are still owner steps. When one of them was loaded into its own flow meanwhile nothing is switched and
@@ -972,7 +980,7 @@ export async function consentUserFundedGroupUpgrade(deps: WorkflowRunDeps, run: 
   const g = (await deps.store.groups(run.runId))[groupIndex] ?? refuse('WORKFLOW_RUN_GROUP_NOT_FOUND');
   if (g.state !== 'PREPARED') refuse(`WORKFLOW_RUN_GROUP_${g.state}`);
   if (!g.validUntil || g.validUntil <= deps.now()) refuse('USER_FUNDED_PREPARED_EXPIRED');
-  const deliveryRefusal = preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId));
+  const deliveryRefusal = await preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId), deps.runtime.prepareCatalogs);
   if (deliveryRefusal) return refuse(deliveryRefusal);
   assertAnsweredPreparation(g, preparationId);
   const own = g.strategy === 'EVM_WALLET_BATCH' ? consentOwnBatchUpgrade(g.prepared as Prepared, deps.now()) : null;
@@ -1046,7 +1054,7 @@ export async function authorizeUserFundedGroupUpgrade(deps: WorkflowRunDeps, run
   if (g.state !== 'PREPARED' || !c?.upgrade) refuse(g.state !== 'PREPARED' ? `WORKFLOW_RUN_GROUP_${g.state}` : 'CIRCLE_UPGRADE_NOT_PREPARED');
   assertAnsweredPreparation(g, preparationId);
   if (!g.validUntil || g.validUntil <= deps.now()) refuse('USER_FUNDED_PREPARED_EXPIRED');
-  const deliveryRefusal = preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId));
+  const deliveryRefusal = await preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId), deps.runtime.prepareCatalogs);
   if (deliveryRefusal) return refuse(deliveryRefusal);
   const view = (prepared: Prepared, validUntil: Date): PreparedGroupView => ({ groupIndex, strategy: g.strategy, chain: g.chain, feePayer: g.feePayer,
     validUntil: validUntil.toISOString(), prepared: publicPrepared(prepared), handout: null });
@@ -1083,7 +1091,7 @@ export async function permitUserFundedGroup(deps: WorkflowRunDeps, run: RunRecor
   // The same permit can fit a later preparation byte for byte (same cap, same permit nonce): it is taken only for the one on the owner's screen.
   assertAnsweredPreparation(g, preparationId);
   if (!g.validUntil || g.validUntil <= deps.now()) refuse('USER_FUNDED_PREPARED_EXPIRED');
-  const deliveryRefusal = preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId));
+  const deliveryRefusal = await preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId), deps.runtime.prepareCatalogs);
   if (deliveryRefusal) return refuse(deliveryRefusal);
   const view = (prepared: Prepared, validUntil: Date): PreparedGroupView => ({ groupIndex, strategy: g.strategy, chain: g.chain, feePayer: g.feePayer,
     validUntil: validUntil.toISOString(), prepared: publicPrepared(prepared), handout: null });
@@ -1122,7 +1130,7 @@ export async function authorizeUserFundedGroup(deps: WorkflowRunDeps, run: RunRe
   // decides at reconciliation). Every other artifact is still unsigned or unsent here, so its validity window applies.
   if (g.strategy !== 'EVM_WALLET_BATCH' && (!g.validUntil || g.validUntil <= deps.now())) refuse('USER_FUNDED_PREPARED_EXPIRED');
   if (g.strategy === 'EVM_USER_OPERATION') {
-    const deliveryRefusal = preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId));
+    const deliveryRefusal = await preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId), deps.runtime.prepareCatalogs);
     if (deliveryRefusal) return refuse(deliveryRefusal);
   }
   // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: a signature for a frozen platform fee leg is accepted only while FloFi would still collect exactly it

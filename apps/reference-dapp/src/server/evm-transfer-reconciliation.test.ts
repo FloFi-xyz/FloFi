@@ -22,7 +22,7 @@ import { createTokenTransferNode, type SemanticWorkflow } from '@defi-workflow-e
 import { createRobinhoodTransferService, type TransferRecord } from './robinhood-transfer-service';
 import { createRobinhoodMockChain, MOCK_DELEGATOR_IMPL, type RobinhoodMockChain } from './robinhood-mainnet.test-harness';
 import { baseAsset, baseCatalog } from './base-mainnet.test-harness';
-import { RELAY_DUPLICATE_SCAN_REQUESTS, RELAY_SCAN_MIN_BLOCKS, relayedExecutions, type Rpc } from './public-testnet-service';
+import { RELAY_DUPLICATE_SCAN_REQUESTS, RELAY_SCAN_MIN_BLOCKS, relayedExecutions, relayScans, type Rpc } from './public-testnet-service';
 import { createBaseSepoliaReadRpc } from './public-testnet-rpc';
 import { reconcileDelayMs, TRANSIENT_RETRY_MS } from '../../backend/reconcile-pacing';
 
@@ -333,6 +333,44 @@ describe('BUILD-FLOFI-EXECUTION-RECONCILIATION-002 the duplicate check keeps its
     const resumed = await relayedExecutions(provider, P, call, start, none, RELAY_DUPLICATE_SCAN_REQUESTS, { resumeFrom: start + 10_001 });
     expect(resumed).toMatchObject({ complete: true, cleanThrough: start + 12_000 });
     expect(reads.filter(r => r.method === 'eth_getLogs').reduce((n, r) => n + r.span!, 0)).toBe(2_000);
+  });
+});
+
+describe('BUILD-FLOFI-EXECUTION-RECONCILIATION-003 every relay scan goes on where it stopped', () => {
+  const logReads = () => reads.filter(r => r.method === 'eth_getLogs').length;
+  it('a submission still looked for (no hash reported): its bounded discovery finishes over several observations and finds the relay past its first bound', async () => {
+    fault = rangeCapped(ALCHEMY_FREE_BASE_LOG_RANGE); finalizedDepth = 5;
+    const s = service(), w = flow(), simulated = await s.simulate(w, owner);
+    await s.review(simulated.id, simulated.review.commitment, w);
+    const { transaction } = await s.begin(simulated.id, owner, w);
+    await s.handoff(simulated.id);
+    // The wallet's answer was lost. MetaMask relays the call after more blocks than one discovery (40 requests) may read.
+    chain.mine(700); const hash = chain.relay(transaction, { relayer }); chain.mine(20);
+    let observed = await s.observe(simulated.id), passes = 1;
+    while (observed.verdict === 'PENDING' && passes < 8) { observed = await s.observe(simulated.id); passes++; }
+    expect(observed).toMatchObject({ verdict: 'RECONCILED', attempt: { transactionHash: hash } });
+    expect(passes).toBeGreaterThan(1);
+  });
+  it('the shared scan of the swaps resumes after the blocks it proved free, only up to the finalized one, and never past a redemption', async () => {
+    const P = { chainId: 8453, l1DataFee: true }, none = async () => false, scan = relayScans();
+    const call = { account: owner, tx: { to: usdc.address!, data: '0xa9059cbb', value: '0x0' } };
+    const start = Number(BigInt(String(await chain.rpc('eth_blockNumber', []))));
+    chain.mine(12_000); finalizedDepth = 1_000; reads.length = 0;
+    expect(await scan(provider, P, call, start, none, 2)).toMatchObject({ complete: false });
+    expect(await scan(provider, P, call, start, none, 2)).toMatchObject({ complete: true, cleanThrough: start + 12_000 });
+    expect(logReads()).toBe(3);
+    // Complete, yet the next one still reads what the chain had not finalized; another call of the same owner starts from its own first block.
+    reads.length = 0;
+    await scan(provider, P, call, start, none, 2);
+    expect(reads.filter(r => r.method === 'eth_getLogs').reduce((n, r) => n + r.span!, 0)).toBe(1_000);
+    reads.length = 0;
+    await scan(provider, P, { ...call, tx: { ...call.tx, value: '0x1' } }, start, none, 2);
+    expect(reads.find(r => r.method === 'eth_getLogs')!.span).toBe(5_000);
+    // Without a finalized block nothing is kept.
+    finalizedDepth = null; reads.length = 0;
+    const blind = relayScans();
+    await blind(provider, P, call, start, none, 2); await blind(provider, P, call, start, none, 2);
+    expect(logReads()).toBe(4);
   });
 });
 

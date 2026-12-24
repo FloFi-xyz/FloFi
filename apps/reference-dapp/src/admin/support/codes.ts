@@ -36,7 +36,7 @@ type Entry = Omit<CodeExplanation, 'code' | 'known'>;
 
 const EXACT: Readonly<Record<string, Entry>> = {
   OBSERVATION_BUDGET_EXHAUSTED: { label: 'Background check gave up', category: 'BACKGROUND', remedy: 'TRANSIENT', userAction: null, deployment: 'NO',
-    meaning: 'A background task retried for its whole budget (up to 7 days or 500 attempts) without reaching a final answer, and stopped.',
+    meaning: 'A background task retried for its whole budget (up to 7 days or 500 attempts) without reaching a final answer, and stopped. A transaction check of an execution that may still be on the network starts again by itself about 6 hours later.',
     likelyCause: 'The answer it waits for did not arrive in time — for example a slow network, an unreachable RPC provider, or a network disabled on the worker.' },
   WORK_KIND_UNKNOWN: { label: 'No handler for this task', category: 'BACKGROUND', remedy: 'CONFIGURATION', userAction: null, deployment: 'CONFIG',
     meaning: 'The worker that claimed the task has no handler for its kind.', likelyCause: 'The feature that produces this task is not enabled on the worker.' },

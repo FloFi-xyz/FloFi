@@ -26,11 +26,26 @@ function backoff(sleep: (ms: number) => Promise<void>, ms: number, context: RpcC
 
 const SEND_METHODS = new Set(['eth_sendTransaction', 'eth_sendRawTransaction', 'eth_sendUserOperation', 'sendTransaction', 'eth_sign', 'eth_signTransaction', 'personal_sign']);
 export const RPC_METHOD_UNAVAILABLE = 'PUBLIC_RPC_METHOD_UNAVAILABLE';
+/** HTTP answers whose body may name a refused log range or result size (never a rate limit or a server fault). */
+const LOG_REFUSAL_STATUS: ReadonlySet<number> = new Set([400, 413, 422]);
+/** JSON-RPC codes a provider uses for a block range or result size it will not answer, when its message does not say so. */
+const LOG_RANGE_CODES: readonly number[] = [-32005, -32600, -32602, -32614];
+/** The provider's own words named the range or the result size: the same window is never answered, so it is not asked again. */
+export const logRangeNamed = (cause: unknown): boolean => cause instanceof Error && (cause as { rpcRangeRefused?: unknown }).rpcRangeRefused === true;
+/** A refusal that a narrower `eth_getLogs` window may avoid: a range or result-size limit, never an outage, a rate limit or a revert. */
+export function logRangeRefused(cause: unknown): boolean {
+  if (!(cause instanceof Error)) return false;
+  const { rpcErrorCode: code, rpcReverted } = cause as { rpcErrorCode?: unknown; rpcReverted?: unknown };
+  return rpcReverted !== true && (logRangeNamed(cause) || typeof code === 'number' && LOG_RANGE_CODES.includes(code)
+    && (cause.message === 'PUBLIC_RPC_RESPONSE_INVALID' || cause.message === 'PUBLIC_RPC_UNAVAILABLE'));
+}
 function rpcResult(result: unknown, read?: { readonly method: string; readonly params: readonly unknown[]; readonly status: number;
   readonly historicalTransaction: boolean }): unknown {
   const error = result && typeof result === 'object' && 'error' in result && result.error && typeof result.error === 'object'
     ? result.error as { code?: unknown; message?: unknown } : null;
   const code = error && 'code' in error ? Number(error.code) : undefined, message = error && typeof error.message === 'string' ? error.message : '';
+  // BUILD-FLOFI-EXECUTION-RECONCILIATION-003: a log query refused for its block range or result size, whatever code the provider uses (`rpcRangeRefused`).
+  const rangeRefused = (!read || read.method === 'eth_getLogs') && /(?:block )?range (?:is )?too (?:large|wide)|(?:max(?:imum)?|limit(?:ed)?|exceed)[^.]*block range|up to an? [\d,]+ block range|block range (?:exceeds|is limited)|query returned more than|log response size exceeded/i.test(message);
   // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: an error carries the node's JSON-RPC code (`rpcErrorCode`) so a caller can tell an answer about the call
   // from no usable answer; the provider's text never leaves this client. A lagging backend (no such block yet) is missing history, an
   // explicit revert is an answer (never retried as an outage, whatever code the provider uses for it), and a rate limit reported in the body
@@ -50,8 +65,8 @@ function rpcResult(result: unknown, read?: { readonly method: string; readonly p
       || /timed out|request timeout|deadline exceeded|service unavailable|bad gateway|upstream (?:error|unavailable)|server overloaded/i.test(message))
     // BUILD-NORA-002: a log-range refusal is a capacity answer for that endpoint, also on clients that carry no read context (the bridge read pool), so
     // the pool tries its next endpoint instead of failing the delivery scan; the messages are specific to log queries.
-    || (!read || read.method === 'eth_getLogs') && /(?:block )?range (?:is )?too (?:large|wide)|(?:max(?:imum)?|limit(?:ed)?|exceed)[^.]*block range|up to an? [\d,]+ block range|block range (?:exceeds|is limited)|query returned more than|log response size exceeded/i.test(message)))
-    throw Object.assign(new Error('PUBLIC_RPC_UNAVAILABLE'), { rpcErrorCode: code });
+    || rangeRefused))
+    throw Object.assign(new Error('PUBLIC_RPC_UNAVAILABLE'), { rpcErrorCode: code, ...rangeRefused ? { rpcRangeRefused: true } : {} });
   if (error && read && (code === -32601 || code === -32004
     || /method not found|unknown method|unsupported method|(?:method|eth_\w+|trace_\w+|debug_\w+)[^.]*(?:not supported|unsupported|does not exist|not available|not enabled|not allowed)/i.test(message)
     || read.method === 'eth_getBlockByNumber' && (read.params[0] === 'safe' || read.params[0] === 'finalized')
@@ -79,13 +94,16 @@ export function createBaseSepoliaReadRpc(url: string, methods: readonly string[]
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) }).catch(() => {
           throw new Error(abandoned(context) ? READ_ABANDONED : 'PUBLIC_RPC_UNAVAILABLE');
         });
-      if (!response.ok && (!failover || response.status === 429))
+      // BUILD-FLOFI-EXECUTION-RECONCILIATION-003: some providers refuse a log range with HTTP 400 and say so only in the JSON-RPC body. Dropped with the
+      // body, that refusal read as an outage: the window was never narrowed and the scan never advanced.
+      const refusal = !response.ok && !failover && method === 'eth_getLogs' && LOG_REFUSAL_STATUS.has(response.status);
+      if (!response.ok && !refusal && (!failover || response.status === 429))
         throw Object.assign(new Error('PUBLIC_RPC_UNAVAILABLE'), { rpcErrorCode: response.status });
       const text = await response.text();
       const limit = failover?.maxResponseChars ?? 1_048_576;
       if (text.length > limit) throw new Error('PUBLIC_RPC_RESPONSE_TOO_LARGE');
       const result: unknown = JSON.parse(text);
-      if (failover && !response.ok && (!result || typeof result !== 'object' || !('error' in result))) throw new Error('PUBLIC_RPC_UNAVAILABLE');
+      if (!response.ok && (!result || typeof result !== 'object' || !('error' in result))) throw new Error('PUBLIC_RPC_UNAVAILABLE');
       return rpcResult(result, failover ? { method, params, status: response.status, historicalTransaction: context?.historicalTransaction === true } : undefined);
     } catch (cause) {
       if (cause instanceof Error && /^[A-Z_]+$/.test(cause.message)) throw cause;
@@ -348,7 +366,7 @@ export function pacedReadRpc(rpc: Rpc, options: { minIntervalMs?: number; retrie
         if (attempt === 0) meter('rpc_wait', asked);
         try { return await metered('rpc', () => rpc(method, params, context)); }
         catch (cause) {
-          if (!(cause instanceof Error && cause.message === 'PUBLIC_RPC_UNAVAILABLE') || attempt >= allowedRetries(retries, context) || abandoned(context)) throw cause;
+          if (!(cause instanceof Error && cause.message === 'PUBLIC_RPC_UNAVAILABLE') || logRangeNamed(cause) || attempt >= allowedRetries(retries, context) || abandoned(context)) throw cause;
           await backoff(sleep, 500 * 2 ** attempt, context);
         }
       }
@@ -390,7 +408,7 @@ function concurrentPacedRpc(rpc: Rpc, minIntervalMs: number, retries: number, sl
       if (attempt === 0) meter('rpc_wait', asked);
       try { return await metered('rpc', () => rpc(method, params, context)); }
       catch (cause) {
-        const unanswered = cause instanceof Error && cause.message === 'PUBLIC_RPC_UNAVAILABLE';
+        const unanswered = cause instanceof Error && cause.message === 'PUBLIC_RPC_UNAVAILABLE' && !logRangeNamed(cause);
         // An unanswered read pauses the later starts for its backoff even when it is not retried itself (a one-attempt client, review: the
         // pause was skipped with `retries: 0`, so a rate-limited endpoint kept receiving six reads at once).
         if (unanswered) pausedUntil = Math.max(pausedUntil, Date.now() + 500 * 2 ** attempt);

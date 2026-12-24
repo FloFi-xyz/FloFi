@@ -66,7 +66,8 @@ export function createPostgresWorkQueue(input: { db: Database; ownerId: string; 
         const settled = await tx.query(`UPDATE work_items SET state = 'DEAD', lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL,
           completed_at = now(), last_error = $3, updated_at = now() WHERE id = $1 AND lease_token = $2 AND state = 'LEASED' RETURNING 1`,
         [item.id, item.leaseToken, reasonText(reason)]);
-        // An exhausted run needs an operator or the owner; the sweeper must not silently re-arm it.
+        // A stopped run is shown to an operator and its owner. The sweeper re-arms only one whose observation budget ran out while it may still be on a
+        // chain, after a pause and without lowering this flag (`EXHAUSTED_RESUME_AFTER_MS`); every other stop was a decision.
         if (settled.rows.length && item.runId) await tx.query(`UPDATE execution_runs SET attention_required = true, updated_at = now()
           WHERE tenant_id = $1 AND run_id = $2`, [item.tenantId, item.runId]);
         return settled.rows.length === 1;
@@ -76,12 +77,19 @@ export function createPostgresWorkQueue(input: { db: Database; ownerId: string; 
 }
 
 /**
+ * BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P05): how long after its observation budget ran out (500 deliveries or 7 days) a run that may still be on a chain
+ * is observed again by itself. Before, only an operator's action or the owner brought it back: a transfer confirmed on chain stayed unrecorded for weeks
+ * after the condition that stopped it was gone. The same pause as a stopped workflow run's (`ADVANCE_REARM_COOLDOWN_MS`): one item per pause at most.
+ */
+export const EXHAUSTED_RESUME_AFTER_MS = 6 * 3_600_000;
+
+/**
  * Defense in depth: re-creates missing reconcile/evidence items from durable run state, and prunes old rows. Work is addressed by the
  * run's FLOW (what the projectors enqueue and the handlers dispatch on), which differs from its storage namespace when flows share one.
  * `prune` (default true): whether this pass also deletes what is past its retention. Nothing reads an expired row as current, so a caller that sweeps
  * every minute can prune less often.
  */
-export async function sweep(db: Database, options: { completedRetentionDays?: number; tenantId?: string; prune?: boolean } = {}): Promise<{ reconcile: number; evidence: number }> {
+export async function sweep(db: Database, options: { completedRetentionDays?: number; tenantId?: string; prune?: boolean } = {}): Promise<{ reconcile: number; evidence: number; resumed?: number }> {
   // BUILD-CLOUD-PARITY-001: a tenant-scoped deployment only re-arms and prunes its own tenant's rows.
   const tenant = [options.tenantId ?? null];
   const reconcile = await db.query(`INSERT INTO work_items (tenant_id, kind, dedupe_key, run_id, payload, state, available_at)
@@ -97,6 +105,20 @@ export async function sweep(db: Database, options: { completedRetentionDays?: nu
         AND w.dedupe_key = r.flow || ':' || r.run_id AND w.state IN ('READY', 'LEASED'))
     LIMIT 500
     ON CONFLICT (tenant_id, kind, dedupe_key) WHERE state IN ('READY', 'LEASED') DO NOTHING`, tenant);
+  // The newest item decides: one that ended DONE while the run is still observed (its budget was renewed, `backend/app.ts`) goes on; one that ran out of budget
+  // goes on after the pause. A run an operator must look at (a stable nonce conflict, a corrupt record) ended with its own reason and stays stopped.
+  const resumed = await db.query(`INSERT INTO work_items (tenant_id, kind, dedupe_key, run_id, payload, state, available_at)
+    SELECT r.tenant_id, 'reconcile', r.flow || ':' || r.run_id, r.run_id, jsonb_build_object('namespace', r.flow, 'runId', r.run_id), 'READY', now()
+    FROM execution_runs r
+    JOIN LATERAL (SELECT w.state, w.last_error, w.completed_at FROM work_items w WHERE w.tenant_id = r.tenant_id AND w.run_id = r.run_id
+      AND w.kind = 'reconcile' ORDER BY w.id DESC LIMIT 1) last ON true
+    WHERE r.needs_observation AND r.attention_required AND ($1::text IS NULL OR r.tenant_id = $1)
+      AND (last.state = 'DONE' OR last.state = 'DEAD' AND last.last_error = 'OBSERVATION_BUDGET_EXHAUSTED'
+        AND last.completed_at <= now() - make_interval(secs => $2::double precision / 1000))
+    LIMIT 500
+    ON CONFLICT (tenant_id, kind, dedupe_key) WHERE state IN ('READY', 'LEASED') DO NOTHING`, [...tenant, EXHAUSTED_RESUME_AFTER_MS]);
+  /** Told only when there are any: runs observed again after their budget ran out. */
+  const again = resumed.rowCount ? { resumed: resumed.rowCount } : {};
   const evidence = await db.query(`INSERT INTO work_items (tenant_id, kind, dedupe_key, run_id, payload, state, available_at)
     SELECT r.tenant_id, 'evidence.archive', r.flow || ':' || r.run_id, r.run_id,
       jsonb_build_object('namespace', r.flow, 'runId', r.run_id), 'READY', now()
@@ -107,9 +129,9 @@ export async function sweep(db: Database, options: { completedRetentionDays?: nu
         AND w.dedupe_key = r.flow || ':' || r.run_id AND w.state IN ('READY', 'LEASED', 'DEAD'))
     LIMIT 500
     ON CONFLICT (tenant_id, kind, dedupe_key) WHERE state IN ('READY', 'LEASED') DO NOTHING`, tenant);
-  if (options.prune === false) return { reconcile: reconcile.rowCount, evidence: evidence.rowCount };
+  if (options.prune === false) return { reconcile: reconcile.rowCount, evidence: evidence.rowCount, ...again };
   const days = options.completedRetentionDays ?? 14;
   await db.query(`DELETE FROM work_items WHERE state = 'DONE' AND completed_at < now() - make_interval(days => $1) AND ($2::text IS NULL OR tenant_id = $2)`, [days, ...tenant]);
   await db.query(`DELETE FROM api_idempotency WHERE expires_at < now() AND ($1::text IS NULL OR tenant_id = $1)`, tenant);
-  return { reconcile: reconcile.rowCount, evidence: evidence.rowCount };
+  return { reconcile: reconcile.rowCount, evidence: evidence.rowCount, ...again };
 }

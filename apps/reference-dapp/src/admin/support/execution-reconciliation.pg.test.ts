@@ -79,6 +79,14 @@ describe('attention released only by archived evidence after archive stops', () 
       expect((await flag(runId)).attention_required).toBe(true);
     }
   });
+  it('BUILD-FLOFI-EXECUTION-RECONCILIATION-003: a check that ran out of attempts is answered only by a later check of the same run that finished', async () => {
+    await seed({ runId: 'transfer-resumed', work: [{ kind: 'reconcile', state: 'DEAD' }, { kind: 'reconcile', state: 'DEAD' }, { kind: 'reconcile', state: 'DONE' }] });
+    await seed({ runId: 'transfer-stopped-again', work: [{ kind: 'reconcile', state: 'DONE' }, { kind: 'reconcile', state: 'DEAD' }] });
+    await seed({ runId: 'transfer-escalated', work: [{ kind: 'reconcile', state: 'DEAD' }, { kind: 'reconcile', state: 'DONE' }] });
+    await t.db.query(`UPDATE work_items SET last_error = 'NONCE_CONFLICT_STABLE' WHERE run_id = 'transfer-escalated' AND state = 'DEAD'`);
+    expect(await Promise.all(['transfer-resumed', 'transfer-stopped-again', 'transfer-escalated'].map(id => releaseResolvedArchiveAttention(t.db, 'default', id)))).toEqual([true, false, false]);
+    expect((await flag('transfer-resumed')).attention_required).toBe(false);
+  });
   it('the worker releases the same flag right after archiving (logged; its basis stays in durable rows); a second call is a no-op', async () => {
     await seed({ runId: 'jupiter-stale-2' });
     expect(await releaseResolvedArchiveAttention(t.db, 'default', 'jupiter-stale-2')).toBe(true);

@@ -49,12 +49,22 @@ export function stalledRetryMs(retryMs: number, facts: { readonly lastProgressAt
   const untilExpiry = facts.open && facts.expiresAt && facts.expiresAt > now ? facts.expiresAt.getTime() - now.getTime() + 1_000 : Number.POSITIVE_INFINITY;
   return Math.max(retryMs, Math.min(quiet >= LONG_STALLED_AFTER_MS ? LONG_STALLED_RETRY_MS : STALLED_RETRY_MS, untilExpiry));
 }
-export async function pacedRetryMs(deps: RunnerDeps, runId: string, retryMs: number): Promise<number> {
+/**
+ * BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P05): whether a pass ended on an answer rather than on a read nobody could make. A run in ATTENTION for what the
+ * chain or its own record says (a mismatch, a delivery not observed) gets the same answer from the same facts: it was asked every 20 seconds for its first
+ * hour, 180 times. A read that failed says nothing, and keeps the run's own short cadence.
+ */
+const UNANSWERED = /(?:_UNAVAILABLE|_RATE_LIMITED|_TIMEOUT|_INCOMPLETE)$|^RECONCILIATION_FAILED$/;
+export const answered = (result: { readonly state: string; readonly code: string | null }): boolean => result.state === 'ATTENTION' && result.code !== null && !UNANSWERED.test(result.code);
+/** The same answer again waits a quarter of the time nothing has changed (about 20 looks in the first hour), up to the stalled cadence. Never a give-up. */
+export const answeredRetryMs = (retryMs: number, quietMs: number): number => Math.max(retryMs, Math.min(STALLED_RETRY_MS, Math.round(quietMs / 4)));
+export async function pacedRetryMs(deps: RunnerDeps, runId: string, retryMs: number, result?: { readonly state: string; readonly code: string | null }): Promise<number> {
   try {
     const [run, lastProgressAt] = await Promise.all([deps.store.byId(runId), deps.store.lastProgressAt(runId)]);
     if (!run) return retryMs;
-    const open = run.state === 'PENDING' || run.state === 'RUNNING' || run.state === 'ATTENTION';
-    return stalledRetryMs(retryMs, { lastProgressAt: lastProgressAt ?? run.updatedAt, expiresAt: run.expiresAt, open }, deps.now());
+    const open = run.state === 'PENDING' || run.state === 'RUNNING' || run.state === 'ATTENTION', since = lastProgressAt ?? run.updatedAt, now = deps.now();
+    const own = result && answered(result) ? answeredRetryMs(retryMs, now.getTime() - since.getTime()) : retryMs;
+    return stalledRetryMs(own, { lastProgressAt: since, expiresAt: run.expiresAt, open }, now);
   } catch { return retryMs; } // pacing is advisory: a failed read keeps the pass's own cadence
 }
 
@@ -78,7 +88,7 @@ export function workflowRunHandlers(deps: RunnerDeps): Record<(typeof WORKFLOW_R
       deps.log('workflow_run.advanced', { run: runId, state: result.state, code: result.code });
       if (result.retryMs === null) { await settle({ outcome: 'DONE' }); return; }
       // `advanceRun` returns after a pass that made no progress; progress in this call appended an event, which keeps the cadence prompt.
-      const delayMs = await pacedRetryMs(deps, runId, result.retryMs);
+      const delayMs = await pacedRetryMs(deps, runId, result.retryMs, result);
       if (delayMs !== result.retryMs) deps.log('workflow_run.stalled_wait', { run: runId, code: result.code, retry_ms: delayMs });
       await settle({ outcome: 'RETRY', delayMs, reason: 'WORKFLOW_RUN_WAITING' });
     },

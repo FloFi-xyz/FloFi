@@ -8,7 +8,7 @@
  * selects the profile and its own read client; no chain falls back to another. This service never signs or sends.
  */
 import { nitroFeeWithinCeiling, nitroGasLimit, nitroMaxFeePerGas, nitroPostingGas } from './arbitrum-fees.ts';
-import { readNotAnswered } from './public-testnet-rpc.ts';
+import { logRangeRefused, readNotAnswered } from './public-testnet-rpc.ts';
 import { inOrder, started, withReadScope } from './ordered-reads.ts';
 import { createHash, randomBytes } from 'node:crypto';
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -590,18 +590,9 @@ export const RELAY_DUPLICATE_SCAN_REQUESTS = 400;
  * range or the result size). Each narrower request still counts against the request bound.
  */
 export const RELAY_SCAN_MIN_BLOCKS = 10;
-/** JSON-RPC codes a provider uses for a block range or result size it will not answer (never a rate limit: those are not retried narrower). */
-const LOG_RANGE_CODES: readonly number[] = [-32005, -32600, -32602, -32614];
 /** A read the provider did not answer usefully (outage, rate limit, refused range or method): the scan's answer is then not final, never an error. */
 function scanReadRefused(cause: unknown): boolean {
   return readNotAnswered(cause) || cause instanceof Error && ['PUBLIC_RPC_RESPONSE_INVALID', 'PUBLIC_RPC_METHOD_UNAVAILABLE', 'DELEGATION_RPC_UNAVAILABLE'].includes(cause.message);
-}
-/** A refusal that a narrower `eth_getLogs` window may avoid: a range or result-size limit, never an outage, a rate limit or a revert. */
-function logRangeRefused(cause: unknown): boolean {
-  if (!(cause instanceof Error)) return false;
-  const { rpcErrorCode: code, rpcReverted } = cause as { rpcErrorCode?: unknown; rpcReverted?: unknown };
-  return rpcReverted !== true && typeof code === 'number' && LOG_RANGE_CODES.includes(code)
-    && (cause.message === 'PUBLIC_RPC_RESPONSE_INVALID' || cause.message === 'PUBLIC_RPC_UNAVAILABLE');
 }
 /**
  * BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001: every relayed execution of an attempt's exact reviewed call by this owner since `fromBlock`. A relayed
@@ -703,6 +694,37 @@ export async function relayedExecutions(rpc: Rpc, P: { readonly chainId: number;
     verified.push(txHash);
   }
   return { verified, unclassified, waiting, complete: from > head, ...clean(from - 1) };
+}
+/** The chain's finalized block as this provider reports it, or null: a scan then keeps nothing (a reorg could still add a log). */
+export async function finalizedBlockOf(rpc: Rpc): Promise<number | null> {
+  try {
+    const block = await rpc('eth_getBlockByNumber', ['finalized', false]) as { number?: unknown } | null;
+    const n = typeof block?.number === 'string' && /^0x[0-9a-f]{1,16}$/i.test(block.number) ? Number(BigInt(block.number)) : Number.NaN;
+    return Number.isSafeInteger(n) ? n : null;
+  } catch { return null; }
+}
+/**
+ * BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P03): relay scans of one process that go on where the last one of the same call stopped. A scan is bounded per
+ * observation while the chain keeps growing (Base: some 430,000 blocks a day), so one that always starts at the prepared block never finishes once the
+ * window is larger than that bound, or once a provider answers narrow windows only. The rule is the transfer journal's own (`relayCleanScan`): only blocks
+ * read without a single redemption of this owner are skipped, never past the block the chain had finalized before the scan, and only for exactly this call.
+ * Lost on restart, which only means reading those blocks again. Never a verdict by itself.
+ */
+export function relayScans(): (rpc: Rpc, P: { readonly chainId: number; readonly l1DataFee: boolean }, attempt: Parameters<typeof relayedExecutions>[2], fromBlock: number,
+  claimedElsewhere: Parameters<typeof relayedExecutions>[4], maxRequests?: number, ownTransaction?: string) => ReturnType<typeof relayedExecutions> {
+  const read = new Map<string, number>();
+  return async (rpc, P, attempt, fromBlock, claimedElsewhere, maxRequests, ownTransaction) => {
+    const key = [P.chainId, attempt.account, attempt.tx.to, attempt.tx.data, attempt.tx.value, fromBlock, ownTransaction ?? ''].join(' '), known = read.get(key);
+    const finalized = await finalizedBlockOf(rpc);
+    const scan = await relayedExecutions(rpc, P, attempt, fromBlock, claimedElsewhere, maxRequests,
+      { ...known !== undefined ? { resumeFrom: known + 1 } : {}, ...ownTransaction ? { ownTransaction } : {} });
+    const through = finalized === null || scan.cleanThrough === undefined ? fromBlock - 1 : Math.min(scan.cleanThrough, finalized);
+    if (through >= fromBlock && through > (known ?? fromBlock - 1)) {
+      read.delete(key); read.set(key, through);
+      if (read.size > 1_000) read.delete(read.keys().next().value!);
+    }
+    return scan;
+  };
 }
 /**
  * BUILD-FLOFI-7702-TRANSFER-001: the executions a Delegation Manager `redeemDelegations(bytes[], bytes32[], bytes[])` input carries, decoded
@@ -2176,6 +2198,7 @@ function createPublicTestnetCore(rpcFor: (profile: SwapProfile) => Rpc, now: () 
     });
   }
   /** BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001: a transaction credited to any other attempt (another run's identical call) is never this one's. */
+  const relayScan = relayScans();
   const claimedElsewhere = (profile: SwapProfile, attempt: Pick<PublicAttempt, 'executionId' | 'attemptId'>) => async (txHash: string) => {
     const holder = await persistence.claims.holder(profile.chainId, txHash);
     return holder !== null && (holder.id !== attempt.executionId || holder.attemptId !== attempt.attemptId);
@@ -2205,7 +2228,7 @@ function createPublicTestnetCore(rpcFor: (profile: SwapProfile) => Rpc, now: () 
           // unused, or later used by another of its transactions): a verified relayed execution is this attempt's submission. Both a relayed
           // and a direct execution of the call, or two relayed ones, are a duplicate and are recorded as divergent.
           const scan = run.quote.ownerReview.delegation === DELEGATOR_IMPL ?
-            await relayedExecutions(rpcFor(profile), profile, attempt, sameCallFrom(run, attempt), claimedElsewhere(profile, pending)) : null;
+            await relayScan(rpcFor(profile), profile, attempt, sameCallFrom(run, attempt), claimedElsewhere(profile, pending)) : null;
           if (scan?.waiting) return run;
           // The reviewed call executed in a relayed shape FloFi does not reconcile: recorded, never adopted or ignored.
           if (scan?.unclassified.length) return save({ ...run, divergence: 'RELAYED_EXECUTION_UNSUPPORTED_SHAPE' });
@@ -2315,7 +2338,7 @@ function createPublicTestnetCore(rpcFor: (profile: SwapProfile) => Rpc, now: () 
           // execution since the run first prepared this transaction, and (for a relayed receipt) a direct one at the reviewed nonce, are looked
           // for before this receipt becomes evidence; a candidate not yet final keeps the attempt pending.
           if (review.delegation === DELEGATOR_IMPL && status === 1) {
-            const scan = await relayedExecutions(rpc, P, attempt, sameCallFrom(run, attempt), claimedElsewhere(P, attempt), RELAY_DUPLICATE_SCAN_REQUESTS);
+            const scan = await relayScan(rpc, P, attempt, sameCallFrom(run, attempt), claimedElsewhere(P, attempt), RELAY_DUPLICATE_SCAN_REQUESTS, attempt.txHash ?? undefined);
             if (scan.waiting || !scan.complete) return await save({ ...run, attempts: run.attempts.map(a => a.attemptId === attempt.attemptId ? { ...a, state: 'PENDING' } : a) });
             const direct2 = relayed ? await discoverTransferByNonce({ nonce: BigInt(attempt.tx.nonce!).toString(), transaction: { ...attempt.tx, maxFeePerGas: attempt.tx.maxFeePerGas!,
               maxPriorityFeePerGas: attempt.tx.maxPriorityFeePerGas! }, preparedAtBlock: attempt.preBlock, transactionHash: null }, rpc) : null;

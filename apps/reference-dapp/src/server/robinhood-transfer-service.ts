@@ -31,7 +31,7 @@ import { createTransferRun, discoverTransferByNonce, prepareTransferAttempt, tra
 import { buildNativeTransferEvidence, reconcileNativeTransfer, type NativeTransferEvidence, type TransferObservation,
   type TransferRelayVerifier } from '@defi-workflow-engine/reference-reconciler';
 import { transferL1FeeOracle } from '@defi-workflow-engine/action-registry';
-import { RELAY_DUPLICATE_SCAN_REQUESTS, RELAY_FRAMEWORK_LOGGERS, relayedExecutions, singleUseRelayedDelegation, transactionClaims,
+import { RELAY_DUPLICATE_SCAN_REQUESTS, RELAY_FRAMEWORK_LOGGERS, finalizedBlockOf, relayedExecutions, singleUseRelayedDelegation, transactionClaims,
   verifyOwnerSubmission } from './public-testnet-service.ts';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 
@@ -208,13 +208,7 @@ export function createRobinhoodTransferService(input: { rpc?: TransferRpc; rpcs?
       ...((kept) => kept && kept.from <= from && kept.through >= from ? { resumeFrom: kept.through + 1 } : {})(cleanScanOf(record)),
       ...ownTransaction ? { ownTransaction } : {} });
   /** The chain's finalized block, read before the scan; null when the provider does not answer it (nothing is then kept). */
-  const finalizedBlock = async (record: TransferRecord): Promise<number | null> => {
-    try {
-      const block = await rpcFor(record.review.chain)('eth_getBlockByNumber', ['finalized', false]) as { number?: unknown } | null;
-      const n = typeof block?.number === 'string' && /^0x[0-9a-f]{1,16}$/i.test(block.number) ? Number(BigInt(block.number)) : Number.NaN;
-      return Number.isSafeInteger(n) ? n : null;
-    } catch { return null; }
-  };
+  const finalizedBlock = (record: TransferRecord): Promise<number | null> => finalizedBlockOf(rpcFor(record.review.chain));
   /**
    * BUILD-FLOFI-EXECUTION-RECONCILIATION-002: keeps a scan's candidate-free prefix (production re-read 2.1 million Base blocks from the prepared
    * block on every observation of a confirmed Smart Account transfer, never completing its duplicate check). Only up to the chain's finalized
@@ -227,6 +221,9 @@ export function createRobinhoodTransferService(input: { rpc?: TransferRpc; rpcs?
     const through = Math.min(scan.cleanThrough, finalized), known = cleanScanOf(record)?.through ?? from - 1, persisted = record.relayCleanScan?.through ?? from - 1;
     if (through < from) return record;
     if (through > known) rememberCleanScan(record.id, { from, through });
+    // BUILD-FLOFI-EXECUTION-RECONCILIATION-003: an attempt whose hash is still looked for keeps its progress in this process only (the journal's prefix
+    // belongs to a submitted transaction): its bounded discovery scan goes on instead of reading the same first blocks for ever.
+    if (!record.attempt?.transactionHash) return record;
     // Each journal write appends a full record line (25–36 KB) under the run's 16 MiB journal cap: a mid-window advance is kept in this process and
     // written only every RELAY_CLEAN_SCAN_MIN_ADVANCE blocks, when the scan finishes, or when the provider refused a read.
     if (through <= persisted || scan.complete !== true && scan.unavailable !== true && through - persisted < RELAY_CLEAN_SCAN_MIN_ADVANCE) return record;
@@ -329,6 +326,8 @@ export function createRobinhoodTransferService(input: { rpc?: TransferRpc; rpcs?
   };
   return {
     load,
+    /** BUILD-FLOFI-EXECUTION-RECONCILIATION-003: the last block this run's relay scan has read so far (stored, or kept in this process), or null. */
+    scanned: (record: TransferRecord): number | null => cleanScanOf(record)?.through ?? null,
     /** Read-only: chain state and the exact transaction are simulated; nothing is signed or sent. */
     simulate: (workflowInput: unknown, account: string) => fresh(workflowInput, account),
     async review(id: string, commitment: string, workflow: SemanticWorkflow): Promise<TransferRecord> { return locked(idCheck(id), async () => {
@@ -442,7 +441,9 @@ export function createRobinhoodTransferService(input: { rpc?: TransferRpc; rpcs?
         // duplicate; a relayed execution in a shape FloFi does not reconcile (e.g. batched with a fee) is recorded, never adopted or ignored.
         // This run's own submission cannot precede its own preparation: discovery scans from there (duplicates are checked from the first
         // attempt of the call below, once a submission is known).
+        const finalized = relayCapable(record.review) ? await finalizedBlock(record) : null;
         const scan = relayCapable(record.review) ? await relayScan(record, attempt.preparedAtBlock) : null;
+        if (scan) await keepCleanScan(record, attempt.preparedAtBlock, finalized, scan);
         if (scan?.unavailable) return note(record, 'TRANSFER_RELAY_SCAN_UNAVAILABLE');
         if (scan?.waiting) return note(record, 'TRANSFER_RELAYED_EXECUTION_PENDING');
         if (scan?.unclassified.length) return diverge(record, 'TRANSFER_RELAYED_EXECUTION_UNSUPPORTED_SHAPE', undefined, scan.unclassified);
