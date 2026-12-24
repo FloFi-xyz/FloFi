@@ -24,8 +24,9 @@ vi.mock('../state/build009-wallet-store', () => ({ useBuild009Wallet: () => f.wa
 vi.mock('../state/capability-store', () => ({ useWorkflowCapability: () => ({ environment: 'TEST', result: { executionSupported: false, executionReady: false, evidenceCeiling: null, blockers: [] } }) }));
 vi.mock('../state/product-bootstrap', () => ({ useProductBootstrap: () => ({ copilotMode: f.mode }) }));
 vi.mock('../state/copilot-catalogs', () => ({ ensureCopilotCatalogs: async () => undefined }));
-vi.mock('../state/saved-recipients-store', () => ({ loadSavedRecipients: async () => undefined, saveRecipientReference: async () => ({ ok: false, code: 'RECIPIENTS_UNAVAILABLE' }),
-  savedRecipientsSnapshot: () => ({ recipients: [], status: 'READY' }), useSavedRecipients: () => undefined }));
+// The list says for which account it was read, as the store's does.
+vi.mock('../state/saved-recipients-store', () => { let scope: string | undefined; return { loadSavedRecipients: async (given: { scope?: string }) => { scope = given.scope; }, saveRecipientReference: async () => ({ ok: false, code: 'RECIPIENTS_UNAVAILABLE' }),
+  savedRecipientsSnapshot: () => ({ recipients: [], status: 'READY', scope }), useSavedRecipients: () => undefined }; });
 vi.mock('../state/jupiter-store', () => ({ useJupiter: () => ({ session: f.solana ? { chain: 'solana:mainnet', account: { address: f.solana } } : null, restoring: f.solanaRestoring, record: null, run: null, retired: false }) }));
 vi.mock('../state/solana-liquidity-store', () => ({ useSolanaLiquidity: () => ({ owner: null, record: null, run: null, retired: false }) }));
 vi.mock('../state/solana-composition-store', () => ({ useSolanaComposition: () => ({ record: null }) }));
@@ -44,6 +45,10 @@ let account: { scope: string | null; bitcoin?: typeof f.bitcoin } = { scope: nul
 const render = () => harness.render(() => useCopilotInterpreter({ direct: true, account }));
 /** One message to the chat, answered. */
 const say = async (copilot: ReturnType<typeof useCopilotInterpreter>, text: string) => { const reply = await copilot.respond(text); if (!reply) throw new Error(`no answer: ${text}`); return reply; };
+/** The same words as an action: a button of FloFi's, or exactly an option it offers. With the agent on, that is what FloFi's own readers still answer; a sentence the person typed is the model's. */
+const press = async (copilot: ReturnType<typeof useCopilotInterpreter>, text: string) => { const reply = await copilot.respond(text, undefined, undefined, { structured: true }); if (!reply) throw new Error(`no answer: ${text}`); return reply; };
+/** What the model answers when it asks FloFi to show the report: closed fields, and none of the figures. */
+const asks = (asked: object) => ({ ok: true, text: '', intent: null, lifecycle: null, asks: [{ kind: 'PORTFOLIO', asked }], tools: ['show_portfolio_report'] });
 const flush = async () => { for (let i = 0; i < 8; i++) await new Promise(resolve => setTimeout(resolve, 0)); };
 async function opened() { harness.unmount(); harness.slots = []; render(); await flush(); return render(); }
 const served = (snapshot = fixtureSnapshot()) => ({ ok: true, snapshot, omittedWallets: 0, bitcoin: 'NONE' });
@@ -66,8 +71,8 @@ describe('the sentence of the defect in the web chat', () => {
   it.each(['live', 'replay', 'unavailable', 'off'])('assistant %s: FloFi\'s own report, from one read, with no model asked', async mode => {
     f.mode = mode;
     const copilot = await opened();
-    expect(copilot.asksPortfolio(DEFECT)).toBe(true);
-    const reply = await say(copilot, DEFECT);
+    expect(copilot.asksPortfolio(DEFECT, true)).toBe(true);
+    const reply = await press(copilot, DEFECT);
     expect(reply).toMatchObject({ kind: 'ANSWER', markdown: true, recall: PORTFOLIO_RECALL.SHOWN });
     expect(reply.text).toContain('Você tem US$ 7.162,00 e deve US$ 1.500,00: US$ 5.662,00 líquidos');
     expect(f.load).toHaveBeenCalledTimes(1);
@@ -77,17 +82,26 @@ describe('the sentence of the defect in the web chat', () => {
     // Answering needs no Canvas: nothing was proposed.
     expect((f.store as { propose: ReturnType<typeof vi.fn> }).propose).not.toHaveBeenCalled();
   });
+  it('typed with the agent on, it is the model that reads it: it names the question, and FloFi still makes one read and writes the same report', async () => {
+    f.agent.mockResolvedValue(asks({ ask: 'TOTAL' }));
+    const copilot = await opened(); expect(copilot.asksPortfolio(DEFECT)).toBe(false);
+    const reply = await say(copilot, DEFECT);
+    expect(reply).toMatchObject({ kind: 'ANSWER', markdown: true, recall: PORTFOLIO_RECALL.SHOWN }); expect(reply.text).toContain('Você tem US$ 7.162,00 e deve US$ 1.500,00: US$ 5.662,00 líquidos');
+    expect(f.agent).toHaveBeenCalledTimes(1); expect(f.load).toHaveBeenCalledTimes(1);
+    f.agent.mockResolvedValue({ ok: true, text: 'Slippage is a price move.', intent: null, lifecycle: null }); await say(copilot, 'e o que é slippage?');
+    expect(sent()).toContain(PORTFOLIO_RECALL.SHOWN); expect(sent()).not.toMatch(PRIVATE);
+  });
   it('makes no read for any other message', async () => {
     const copilot = await opened();
     await copilot.respond('hi'); await copilot.respond('What is slippage?');
     expect(f.load).not.toHaveBeenCalled();
     expect(f.agent).toHaveBeenCalled();
   });
-  it('the refusal of the defect, for sentences the reading leaves to the model: one read, and never its words', async () => {
+  it('the refusal of the defect, for actions the reading leaves to the model: one read, and never its words', async () => {
     f.agent.mockResolvedValue({ ok: true, text: "I can't see your USDC balance here. Check your connected wallet on Base.", intent: null, lifecycle: null });
     for (const text of ['When I look at my wallet, how much USDC do I have?', 'Se eu somar tudo, quanto eu tenho?', "why can't you tell me how much I have?"]) {
       f.load.mockClear();
-      const reply = await say(await opened(), text);
+      const reply = await press(await opened(), text);
       expect(reply.text, text).toMatch(/7[.,]162|100 USDC/);
       expect(reply.text, text).not.toContain('Check your connected wallet');
       expect(f.load, text).toHaveBeenCalledTimes(1);
@@ -103,8 +117,12 @@ describe('the sentence of the defect in the web chat', () => {
     }
     expect(f.load).not.toHaveBeenCalled();
   });
-  it('the model asks FloFi to show it, or refuses: one read, and the report in place of its words', async () => {
-    for (const answer of [{ ok: true, text: '', intent: null, lifecycle: null, portfolio: { ask: 'TOTAL' }, tools: ['show_portfolio_report'] }, { ok: true, text: 'I cannot show your balance. Check your wallet.', intent: null, lifecycle: null }]) {
+  it('what the model answers in words to a typed sentence is its answer, shown as written: no reader of phrases decides that it was a refusal', async () => {
+    const words = 'Which wallet do you mean: the one on Base, or the Solana one?'; f.agent.mockResolvedValue({ ok: true, text: words, intent: null, lifecycle: null });
+    expect((await say(await opened(), 'How much USDC do I have?')).text).toBe(words); expect(f.load).not.toHaveBeenCalled(); expect(sent()).not.toMatch(PRIVATE);
+  });
+  it('the model asks FloFi to show it, by the older field or the newer one: one read, and the report', async () => {
+    for (const answer of [{ ok: true, text: '', intent: null, lifecycle: null, portfolio: { ask: 'TOTAL' }, tools: ['show_portfolio_report'] }, asks({ ask: 'TOTAL' })]) {
       f.load.mockClear(); f.agent.mockResolvedValue(answer);
       const reply = await say(await opened(), 'Combien ai-je dans mon portefeuille ?');
       expect(reply.text).toContain('7,162.00');
@@ -116,6 +134,7 @@ describe('the sentence of the defect in the web chat', () => {
 });
 
 describe('whose wallets', () => {
+  beforeEach(() => { f.agent.mockResolvedValue(asks({ ask: 'TOTAL' })); });
   it('waits for the wallets the page is restoring, and asks nobody to connect one that is about to be there', async () => {
     f.wallet = { account: null, chainId: null, restoring: true };
     const copilot = await opened(), asked = say(copilot, 'How much do I have?');
@@ -145,7 +164,7 @@ describe('whose wallets', () => {
     try {
       f.wallet = { account: null, chainId: null, restoring: true };
       harness.unmount(); harness.slots = []; render(); await vi.advanceTimersByTimeAsync(10);
-      const asked = say(render(), 'How much do I have on Polygon?');
+      const asked = press(render(), 'How much do I have on Polygon?');
       await vi.advanceTimersByTimeAsync(50);
       expect((await asked).text).toContain('does not read balances on Polygon');
       expect(f.load).not.toHaveBeenCalled();
@@ -192,7 +211,7 @@ describe('a conversation read back', () => {
   /** A page whose conversation was asked for the total, stored, and opened again. */
   async function reopened(change: () => void = () => undefined) {
     account = { scope: 'account-one' };
-    const reply = await say(await opened(), 'How much do I have?');
+    const reply = await press(await opened(), 'How much do I have?');
     const messages = [message(1, 'you', { text: 'How much do I have?' }), message(2, 'ai', reply)];
     f.load.mockClear(); change();
     const copilot = await opened(); copilot.clear(); copilot.recall(messages);
@@ -201,7 +220,7 @@ describe('a conversation read back', () => {
   it('keeps the subject of the last report: "e na Base?" is still about it, from a new read', async () => {
     const { copilot, messages } = await reopened();
     expect(JSON.stringify([messages[1]!.recall, messages[1]!.portfolio])).not.toMatch(PRIVATE);
-    const reply = await say(copilot, 'e na Base?');
+    const reply = await press(copilot, 'e na Base?');
     expect(reply.text).toContain('Você tem US$ 5.112,00');
     expect(f.load).toHaveBeenCalledTimes(1);
     expect(f.agent).not.toHaveBeenCalled();
@@ -216,6 +235,11 @@ describe('a conversation read back', () => {
       expect(sent()).not.toMatch(PRIVATE);
       expect(sent()).toContain(PORTFOLIO_RECALL.SHOWN);
     }
+  });
+  it('typed, the model says what "e na Base?" is about, from a history that holds no figure', async () => {
+    const { copilot } = await reopened(); f.agent.mockResolvedValue(asks({ ask: 'TOTAL', networks: ['base'] }));
+    expect((await say(copilot, 'e na Base?')).text).toContain('Você tem US$ 5.112,00'); expect(f.load).toHaveBeenCalledTimes(1);
+    expect(f.agent.mock.calls.at(-1)![0].messages).toEqual([{ role: 'user', text: 'How much do I have?' }, { role: 'assistant', text: PORTFOLIO_RECALL.SHOWN }, { role: 'user', text: 'e na Base?' }]);
   });
   it('a report stored by an earlier build, with no note, is never sent to the model: only that one was shown', async () => {
     for (const language of ['EN', 'PT'] as const) {

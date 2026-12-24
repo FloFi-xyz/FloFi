@@ -45,9 +45,11 @@ export type PortfolioScopeAsk = {
   readonly wallet?: 'CONNECTED' | 'OTHERS' | number; readonly days?: number | 'TOO_LONG'; readonly unread?: PortfolioUnread;
   /**
    * What the question also asked for and no report does, said above the answer: a part left out ("except stablecoins"), another unit ("in ETH", "em reais") or another date ("last
-   * week"). The answer is then the whole, never the opposite part or a figure of something else. Read from the person's words each time; never stored and never taken from a model.
+   * week"). The answer is then the whole, never the opposite part or a figure of something else. Read from the person's words, or said by the model that read them, each time; never stored.
    */
   readonly unserved?: 'EXCLUDED' | 'CONVERTED' | 'PAST' };
+/** Every kind of it, as a model says it (`unserved` of `show_portfolio_report`). */
+export const PORTFOLIO_UNSERVED = Object.freeze(['EXCLUDED', 'CONVERTED', 'PAST'] as const satisfies readonly NonNullable<PortfolioScopeAsk['unserved']>[]);
 export type PortfolioIntent = PortfolioScopeAsk & { /** Read from the question before it: some of its scope came from there. */ readonly followUp: boolean };
 /**
  * What a next question may refer to: `root`, the last question that stood on its own, and `last`, the one answered last. "And in stablecoins?" is asked of the root;
@@ -558,7 +560,10 @@ export function portfolioScopeOf(value: unknown): PortfolioScopeAsk | null {
   const days = value.days === 'TOO_LONG' ? 'TOO_LONG' as const : typeof value.days === 'number' && Number.isInteger(value.days) && value.days >= 1 ? value.days > PORTFOLIO_MAX_DAYS ? 'TOO_LONG' as const : value.days : undefined;
   const unread = record(value.unread) && (value.unread.kind === 'NETWORK' || value.unread.kind === 'PROTOCOL') && typeof value.unread.name === 'string' && UNREAD_NAME.test(value.unread.name)
     && [...OTHER_NETWORKS, ...OTHER_PROTOCOLS].some(([name]) => name === (value.unread as { name: string }).name) ? { kind: value.unread.kind, name: value.unread.name } as PortfolioUnread : undefined;
-  return scopeOf(value.ask as PortfolioAskKind, { networks, assets: list(assets), protocols, wallet, unread }, days);
+  const ask = value.ask as PortfolioAskKind, unserved = PORTFOLIO_UNSERVED.find(kind => kind === value.unserved), scope = scopeOf(ask, { networks, assets: list(assets), protocols, wallet, unread }, days);
+  // As from the words (`served`): the whole when a part is left out, as what is named may be that very part; and a period is what a timed question is about, not another date.
+  if (unserved === 'EXCLUDED') return TIMED.has(ask) ? { ...scopeOf(ask, {}, days), unserved } : { ask: 'OVERVIEW', unserved };
+  return unserved === undefined || unserved === 'PAST' && TIMED.has(ask) ? scope : { ...scope, unserved };
 }
 /** The report a model asked FloFi to show, from its tool's arguments. A call it filled in badly still shows the person their portfolio, never an error. */
 export const portfolioIntentOf = (value: unknown): PortfolioIntent => ({ ...portfolioScopeOf(value) ?? { ask: 'OVERVIEW' }, followUp: false });
@@ -569,7 +574,8 @@ export const portfolioIntentOf = (value: unknown): PortfolioIntent => ({ ...port
 export type PortfolioSubject = { readonly thread: PortfolioThread; readonly key: string };
 export function portfolioSubjectOf(value: unknown): PortfolioSubject | null {
   if (!record(value) || typeof value.key !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(value.key) || !record(value.thread)) return null;
-  const root = portfolioScopeOf(value.thread.root), last = portfolioScopeOf(value.thread.last);
+  const kept = (scope: PortfolioScopeAsk | null) => { if (!scope) return null; const { unserved: _said, ...rest } = scope; void _said; return rest; };
+  const root = kept(portfolioScopeOf(value.thread.root)), last = kept(portfolioScopeOf(value.thread.last));
   return root && last ? { thread: { root, last }, key: value.key } : null;
 }
 

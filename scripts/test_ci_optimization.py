@@ -631,6 +631,22 @@ class BrowserPlan(unittest.TestCase):
                                           'production regression: same MetaMask|lost second wallet response|new visit'])
         self.assertNotIn('ROLLBACK_SHELL', (ROOT / 'apps/reference-dapp/e2e/execution-continuity.spec.ts').read_text())
 
+    def test_the_agent_chat_runs_once_on_loopback_without_a_copilot_of_its_own(self):
+        # BUILD-FLOFI-AI-ORCHESTRATION-001: every other chat profile answers from committed replay recordings, so without this one nothing drives the chat with a model reading it.
+        profiles = self.plan['profiles']
+        self.assertEqual([name for name, profile in profiles.items() if 'chat-agent.spec.ts' in spec_files(profile)], ['chat-agent'])
+        agent = profiles['chat-agent']
+        self.assertEqual(agent['specs'], ['chat-agent.spec.ts'])
+        self.assertEqual(agent['settings'], {'FLOFI_E2E_NETWORK_SCOPE': 'PUBLIC_MAINNET', 'GRYLOO_BASE_MAINNET_E2E': 'MOCKED_LOOPBACK_ONLY',
+                                             'GRYLOO_CLOUD_RUNTIME_E2E': 'EMBEDDED_LOOPBACK_ONLY', 'GRYLOO_AUTOMATION_E2E': 'FIXTURE_LOOPBACK_ONLY',
+                                             'FLOFI_SWAP_READ_E2E': 'MOCKED_LOOPBACK_ONLY', 'FLOFI_WORKFLOW_RUNS': 'enabled',
+                                             'TEST_DATABASE_URL': '<TEST_DATABASE_URL>'})
+        self.assertNotIn('chat-agent', self.plan['rollback'])
+        # The model of this suite is written in the test process: neither the spec nor its fixtures name a provider, a key or a public address.
+        for file in ('chat-agent.spec.ts', 'chat-agent-fixtures.ts'):
+            text = (ROOT / 'apps/reference-dapp/e2e' / file).read_text()
+            self.assertNotRegex(text, r'API_KEY|https://', file)
+
     def test_every_rollback_test_runs_once_and_never_on_v2(self):
         e2e, profiles = ROOT / 'apps/reference-dapp/e2e', self.plan['profiles']
         tagged = {path.name: [title for _, title in TAGGED_TEST.findall(path.read_text())] for path in e2e.rglob('*.spec.ts')

@@ -24,7 +24,7 @@ export function alignStoredLanguage() {
   try { if (localStorage.getItem(LANGUAGE_KEY) !== chosen) localStorage.setItem(LANGUAGE_KEY, chosen); } catch { /* Optional mirror. */ }
 }
 const defaults = { language: 'EN' as Language, setLanguage: (_value: Language) => { void _value; }, t: <T,>(value: T, ...parameters: readonly (string | number)[]) => translate('EN', value, ...parameters) };
-const Context = createContext(defaults);
+const Context = createContext<typeof defaults & { /** The catalog lookup of the subtree (`LocaleExtension`); absent: the product's. */ readonly lookup?: Translator }>(defaults);
 /** One language per document: every provider on the page (the root layout's and a route group's) follows the person's choice at once. */
 const LANGUAGE_EVENT = 'flofi:language';
 /** Presentation preference only: no dependency on workflow, wallet, quote, authorization or execution stores. */
@@ -54,8 +54,18 @@ export const useLocale = () => useContext(Context);
  */
 export function LocaleExtension({ translateWith, children }: { translateWith: Translator; children: ReactNode }) {
   const parent = useContext(Context);
-  const value = useMemo(() => ({ ...parent, t: <T,>(input: T, ...parameters: readonly (string | number)[]) => translateWith(parent.language, input, ...parameters) }),
+  const value = useMemo(() => ({ ...parent, lookup: translateWith, t: <T,>(input: T, ...parameters: readonly (string | number)[]) => translateWith(parent.language, input, ...parameters) }),
     [parent, translateWith]);
+  return <Context.Provider value={value}>{children}</Context.Provider>;
+}
+/**
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: a subtree in the language a person asked the chat for ("answer in English"), whatever the page around it is in: the chat's own cards. Null (nothing was asked): as the page.
+ * The person's choice for the page, its cookie and its switch are not touched.
+ */
+export function SpokenLanguage({ language, children }: { language: Language | null; children: ReactNode }) {
+  const parent = useContext(Context);
+  const value = useMemo(() => language === null || language === parent.language ? parent
+    : { ...parent, language, t: <T,>(input: T, ...parameters: readonly (string | number)[]) => (parent.lookup ?? translate)(language, input, ...parameters) }, [parent, language]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 /**

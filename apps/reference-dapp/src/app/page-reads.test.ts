@@ -39,6 +39,16 @@ describe('pageRead', () => {
       await expect(pageRead('copilot', async () => { throw new Error('REFUSED'); })).rejects.toThrow('REFUSED');
     }
   });
+  it('names the account the page was loaded for, and takes no answer that was not compared with it', async () => {
+    page('/app');
+    const fetch = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => new Response(JSON.stringify({ ok: true, scoped: true, value: ['mine'] }))), action = vi.fn(async () => ['asked']);
+    vi.stubGlobal('fetch', fetch);
+    expect(await pageRead('recipients', action, 'digest')).toEqual(['mine']); expect(action).not.toHaveBeenCalled();
+    expect(fetch.mock.calls[0]).toEqual(['/api/app/reads?read=recipients', expect.objectContaining({ headers: { 'x-flofi-conversation-scope': 'digest' } })]);
+    // A server that read whichever account was signed in says nothing of it: the action is asked, which compares it.
+    vi.stubGlobal('fetch', vi.fn(async () => answer(['another account\'s'])));
+    expect(await pageRead('recipients', action, 'digest')).toEqual(['asked']);
+  });
   it('keeps the embedded approval page on its own actions: its wallet proof is a cookie of that path', async () => {
     page('/mcp/approve');
     const fetch = vi.fn(), action = vi.fn(async () => null);

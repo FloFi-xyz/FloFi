@@ -8,6 +8,48 @@ retain the name used at the time. Runtime identifiers remain compatible.
 
 Repository source changes now use owner PR review and ordinary CI under [GOVERNANCE-LITE](SCOPE_GUARD.md). Historical source digests, path authorization and build-phase procedures below describe the old model and no longer constrain future implementation. Product authorization, financial execution, recovery, reconciliation, evidence and dependency controls remain in force. The current secret check reuses the old credential families, allows documented placeholders and never prints matched values. Its basic patterns cannot detect every secret; owner review remains necessary.
 
+## BUILD-FLOFI-AI-ORCHESTRATION-001 conversational agent boundary
+
+The model is the first reader of what a person types. It holds no authority. It reads public data and a sanitized context card, answers, and names
+what it wants FloFi to do in closed fields. The server reads those fields, and the browser or the channel reads them again before it acts on them.
+Every tool has one row in `platform/tool-catalogue.ts` with its risk, confirmation, privacy, permission and surfaces.
+
+- **What stays before the model.** Keys, recovery phrases, Telegram link codes and private operations are answered on the page or in the channel and
+  are not sent. In a chat channel a private request stays open until "exit" or "sair", a new conversation or a /start button, and meanwhile a message with an address or a figure is answered with
+  the private page. Private Chat has no model. A 64-byte value in base58 is told from a public signature by its last byte, so some Solana secret keys
+  pass that check (the build record has the measurement).
+- **What a provider receives.** The person's own words, the model's own earlier replies, a content-free line for each thing FloFi showed or did, the
+  context card and public tool results. Saved contacts leave as numbered marks. Balances, positions, saved automations, Guardians, wallet names, plan
+  names and every amount FloFi took from a balance, or does not know the person wrote, do not leave. A call FloFi does itself is answered `HANDED_TO_FLOFI`, never with its result.
+- **What a tool may answer is declared**, field by field, in `platform/tool-outputs.ts`. For what speaks of the person's account the check also runs in production: an answer with an undeclared
+  field is withheld, and an undeclared field of the context card is dropped. The answers of public tools are checked by tests only.
+- **Contacts nobody could read are not guessed.** With the agent on, a page that never read the account's contacts waits up to 6 seconds. Without them the message goes to no model, and the person can
+  send it again. A list that was read for another account is not used. Telegram and WhatsApp never read contacts, so a name written there reaches the model as written.
+- **Account changes.** The browser resolves the request against the account's own data and calls the server actions its pages use. The account is the
+  one of the HttpOnly session. The page also names the account it was loaded for, and the server refuses a different one (`accounts/account-scope.ts`).
+  This holds for the contacts and Bitcoin wallets the chat reads and for the Guardians and automations it reads or changes (`app/page-account.ts`). The build record, section 9, lists the cards and
+  lists that do not name the account yet.
+  A change is undone as easily as it was made, or it waits for the button of a card. A typed "yes" is never that button.
+- **Repeats.** A change has one id. A second press joins the first. When an answer never came, the account is read before anything is written again.
+  A saved automation changes only on the version that was shown.
+- **Instructions planted in data.** Tool results, pasted text and token names are data to the model, and FloFi does not rely on the model obeying that.
+  A planted instruction can reach only what a call can: an address must be in the person's own message or saved, a name they did not write waits for a
+  card, and nothing financial runs from a call. The name of a saved contact given to another address waits for a card too, also when the same message renamed that contact first. An address, a hash or a
+  signature the model made up is taken out of its answer.
+- **A wrong value from the model.** For a workflow, an amount, slippage, contact or address the person did not give is refused, and so is a protocol other than the
+  one they wrote. An amount read from words is shown beside them. A token or network that was written nowhere and stands where the person wrote another is asked
+  about, in a plan, a goal, an alert or an automatic purchase. So are people with each other's amount, where the message writes a figure beside a person, and the new payee of a Batch Payment. The registry and the order of
+  the figures decide that, not the sentence: most values written for something else are not told apart. A contact the message names is not paid as the person's own
+  wallet, and no other contact is renamed in its place. A change moves only what was asked. An amount to spend that nobody said is asked for. The build record,
+  section 9, lists what only the person can notice before Review.
+- **Limits of an automation.** The agent may state a limit or an end date the person gave, in a proposal that only the card's button creates. It has no
+  field for the execution mode, which stays `CONFIRM_EACH_TIME`.
+- **Channels and MCP.** Telegram and WhatsApp change no account record: they answer, prepare one approval link or send a FloFi page. MCP keeps its
+  tools, scopes and handoffs.
+
+No file of `packages/`, `backend/`, `src/engine`, `src/wallet`, `src/workflow-runs`, `src/automations` or `src/server` outside `copilot-*` changed: quote, simulation,
+Review, authorization, execution and reconciliation are as they were.
+
 ## BUILD-DEVELOPER-001 developer API boundary
 
 A developer API key authenticates an **integration**, never a wallet or a person, and is no financial authority: the Developer
@@ -320,4 +362,4 @@ disposable and in-memory providers and production delegated signing is blocked. 
 deployments. Browser-held delegated requests (an enrollment awaiting its wallet signature, an open Authorization Review) bind to the shared
 wallet's PR #76 authority epoch: passive synchronization keeps them, and a genuine wallet transition discards them permanently. Persisted
 delegated authority is independent of the browser and ends only through revocation, expiry, exhausted scope or a workflow change. AI
-output (Copilot drafts) never selects the mode, the limits or the expiry. Logs carry ids, closed codes and counts only.
+output never selects the mode, or the limits or expiry of delegated authority. Logs carry ids, closed codes and counts only.

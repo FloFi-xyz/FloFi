@@ -69,7 +69,7 @@ export function channelInterpreter(env: Env, options: { readonly enabled: boolea
     const records: CopilotTelemetry[] = [], budget = agentBudget(env);
     // The turn's remaining time is this call's hard stop: its deadline leaves room for the final answer, and never exceeds the operator's.
     const deadlineMs = turn?.deadlineMs === undefined ? budget.deadlineMs : Math.max(1_000, Math.min(budget.deadlineMs, turn.deadlineMs - COPILOT_AGENT_FINAL_GRACE_MS));
-    const result = await runCopilotAgent(request, { ...deps, toolkit: toolkit ? turnToolkit(toolkit) : null, surface, budget: { ...budget, deadlineMs }, limiter: sharedLimiter(),
+    const result = await runCopilotAgent(request, { ...deps, toolkit: toolkit ? turnToolkit(toolkit, turn?.conversationId) : null, surface, budget: { ...budget, deadlineMs }, limiter: sharedLimiter(),
       ...turn?.allow ? { allowRequest: turn.allow } : {}, ...turn?.language ? { toolLanguage: turn.language } : {},
       telemetry: record => { deps.telemetry?.(record); records.push(record); } });
     for (const record of records) await options.metrics?.(record);
@@ -78,7 +78,7 @@ export function channelInterpreter(env: Env, options: { readonly enabled: boolea
   const withAgent = (interpreter: ChannelInterpreter, agent: ChannelAgent): ChannelInterpreter => copilotAgentEnabled(env) ? Object.assign(interpreter, { agent }) : interpreter;
   if (options.transport) {
     const transport = options.transport;
-    return (request, options) => interpret(request, { transport, mode: 'replay', limiter: sharedLimiter(), glossary: options?.glossary ?? null, toolkit, surface: 'CHANNEL',
+    return (request, options) => interpret(request, { transport, mode: 'replay', limiter: sharedLimiter(), glossary: options?.glossary ?? null, toolkit: turnToolkit(toolkit, options?.conversationId), surface: 'CHANNEL',
       settings: { model: 'replay', temperature: 0, maxOutputTokens: COPILOT_TUNING_DEFAULTS.maxOutputTokens, reasoningEffort: null } });
   }
   const config = copilotConfig(env), tuning = copilotTuning(env), live = options.live;
@@ -90,7 +90,7 @@ export function channelInterpreter(env: Env, options: { readonly enabled: boolea
       // BUILD-ADMIN-AI-PROVIDERS-001: the channel scope's provider, with that provider's own key; never another provider.
       const { provider, apiKey, settings } = resolved;
       return interpret(request, { transport: createProviderTransport(provider, apiKey, fetch, { timeoutMs: settings.timeoutMs, maxResponseBytes: COPILOT_SERVER_LIMITS.maxResponseBytes }),
-        mode: 'live', limiter: sharedLimiter(), telemetry: copilotTelemetrySink(env, 'live'), glossary: options?.glossary ?? null, toolkit, surface: 'CHANNEL',
+        mode: 'live', limiter: sharedLimiter(), telemetry: copilotTelemetrySink(env, 'live'), glossary: options?.glossary ?? null, toolkit: turnToolkit(toolkit, options?.conversationId), surface: 'CHANNEL',
         billing: { provider, surface: billingSurface },
         settings: { model: settings.model, temperature: settings.temperature, maxOutputTokens: settings.maxOutputTokens, reasoningEffort: settings.reasoningEffort } });
     }, async (request, options) => {
@@ -107,14 +107,14 @@ export function channelInterpreter(env: Env, options: { readonly enabled: boolea
     const transport = createOpenAITransport(config.apiKey, fetch, { timeoutMs: tuning.timeoutMs, maxResponseBytes: COPILOT_SERVER_LIMITS.maxResponseBytes });
     const settings = { model: config.model, temperature: config.temperature, maxOutputTokens: tuning.maxOutputTokens, reasoningEffort: tuning.reasoningEffort };
     return withAgent((request, options) => interpret(request, { transport, mode: 'live', limiter: sharedLimiter(), telemetry: copilotTelemetrySink(env, 'live'),
-      glossary: options?.glossary ?? null, toolkit, surface: 'CHANNEL', billing: { provider: 'OPENAI', surface: billingSurface }, settings }),
+      glossary: options?.glossary ?? null, toolkit: turnToolkit(toolkit, options?.conversationId), surface: 'CHANNEL', billing: { provider: 'OPENAI', surface: billingSurface }, settings }),
     (request, options) => converse(request, { transport, telemetry: copilotTelemetrySink(env, 'live'), glossary: options?.glossary ?? null,
       billing: { provider: 'OPENAI', surface: billingSurface }, settings }, options));
   }
   return async (request, options) => {
     try {
       const replay = parseCopilotReplay(JSON.parse(await readFile(REPLAY_FILE_V2, 'utf8')), COPILOT_REPLAY_FORMAT_V2);
-      return interpret(request, { transport: createReplayTransport(replay, 'segment'), mode: 'replay', limiter: sharedLimiter(), glossary: options?.glossary ?? null, toolkit, surface: 'CHANNEL',
+      return interpret(request, { transport: createReplayTransport(replay, 'segment'), mode: 'replay', limiter: sharedLimiter(), glossary: options?.glossary ?? null, toolkit: turnToolkit(toolkit, options?.conversationId), surface: 'CHANNEL',
         settings: { model: 'replay', temperature: 0, maxOutputTokens: COPILOT_TUNING_DEFAULTS.maxOutputTokens, reasoningEffort: null } });
     } catch { return { ok: false, code: 'COPILOT_REPLAY_INVALID' }; }
   };

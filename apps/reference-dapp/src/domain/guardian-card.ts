@@ -17,6 +17,7 @@ import { GUARDIAN_LIMITS, GUARDIAN_RECIPES, GUARDIAN_TARGET, GUARDIAN_VERSION, g
 import type { GuardianPrepareRequest } from '../automations/views.ts';
 import type { Language } from '../i18n/language.ts';
 import { translate } from '../i18n/translate.ts';
+import type { GuardianCall } from './guardian-spec.ts';
 import { scopeIn, UNSAVED_GUARDIAN, walletKey, type GuardianSettings, type GuardianWallet } from './guardian-view.ts';
 import { PEGGED_ASSETS } from './pegged-assets.ts';
 import { workflowOwner } from './saved-workflow.ts';
@@ -24,12 +25,13 @@ import { workflowOwner } from './saved-workflow.ts';
 export type GuardianChangeKind = 'PAUSE' | 'RESUME' | 'DELETE';
 /** One position of the owner's, as the server's own read of the wallet listed it. */
 export type GuardianPlace = { readonly label: string; readonly wallet: GuardianWallet; readonly scope: Extract<GuardianScope, { readonly kind: 'POSITION' }> };
-/** What pressing a choice asks for: the same request with what was open in it settled. */
-export type GuardianThen = { readonly op: 'PREPARE'; readonly owner: GuardianWallet; readonly request: GuardianPrepareRequest } | { readonly op: 'EDIT'; readonly id: string; readonly request: string };
+/** What pressing a choice asks for: the same request with what was open in it settled. CALL: of a request a model named in closed fields, which has no words to read again. */
+export type GuardianThen = { readonly op: 'PREPARE'; readonly owner: GuardianWallet; readonly request: GuardianPrepareRequest } | { readonly op: 'EDIT'; readonly id: string; readonly request: string }
+  | { readonly op: 'CALL'; /** The one Guardian it is about, when it is about one. */ readonly id?: string; readonly call: GuardianCall; /** Its numbers that the person did not say (`guardianUnsaid`). */ readonly unsaid: readonly string[] };
 export type GuardianDraftCard = { readonly kind: 'DRAFT'; readonly settings: GuardianSettings; readonly wallets: readonly GuardianWallet[]; /** The fields nobody gave a value to (`GuardianField.id`), or all of the condition. */ readonly starts: 'ALL' | readonly string[];
   /** Everything of the kind the person asked about, when `settings.scope` is one position of it, and how it is called. */ readonly whole: GuardianScope; readonly wholeName: string; readonly places: readonly GuardianPlace[];
   /** Several positions answer to the words and one Guardian cannot hold only them: nothing is created before the person chooses. */ readonly choose?: true };
-export type GuardianEditCard = { readonly kind: 'EDIT'; readonly id: string; readonly settings: GuardianSettings };
+export type GuardianEditCard = { readonly kind: 'EDIT'; readonly id: string; readonly settings: GuardianSettings; /** The new values nobody gave (`GuardianField.id`), for its owner to check. */ readonly starts?: readonly string[] };
 export type GuardianChangeCard = { readonly kind: 'CHANGE'; readonly change: GuardianChangeKind; readonly items: readonly { readonly id: string; readonly name: string; readonly detail: string | null }[]; readonly chosen: readonly string[] };
 export type GuardianPickCard = { readonly kind: 'PICK'; readonly items: readonly { readonly label: string; readonly detail: string | null; readonly then: GuardianThen }[] };
 export type GuardianCard = GuardianDraftCard | GuardianEditCard | GuardianChangeCard | GuardianPickCard;
@@ -168,6 +170,7 @@ function settingsOf(value: unknown): GuardianSettings | null {
   if (!record(value) || typeof value.name !== 'string' || !value.name.trim() || value.name.length > 80 || typeof value.timezone !== 'string' || value.timezone.length > 64 || typeof value.telegram !== 'boolean') return null;
   return checkedSettings(value as unknown as GuardianSettings);
 }
+const fieldIds = (value: unknown): value is readonly string[] => Array.isArray(value) && value.length <= 24 && value.every(id => typeof id === 'string' && /^[a-z]{2,8}(?::[A-Za-z0-9_-]{1,16})?$/.test(id));
 function cardOf(value: unknown): GuardianCard | null {
   if (!record(value)) return null;
   if (value.kind === 'CHANGE') {
@@ -177,12 +180,12 @@ function cardOf(value: unknown): GuardianCard | null {
     return Array.isArray(chosen) && chosen.every(id => listed.some(item => item.id === id)) ? { kind: 'CHANGE', change, items: listed, chosen: chosen as string[] } : null;
   }
   const settings = settingsOf(value.settings);
-  if (value.kind === 'EDIT') return settings && isGuardianRef(value.id) ? { kind: 'EDIT', id: value.id, settings } : null;
+  if (value.kind === 'EDIT') return settings && isGuardianRef(value.id) && (value.starts === undefined || fieldIds(value.starts)) ? { kind: 'EDIT', id: value.id, settings, ...value.starts === undefined ? {} : { starts: value.starts as readonly string[] } } : null;
   if (value.kind !== 'DRAFT' || !settings || value.choose !== undefined || typeof value.wholeName !== 'string' || value.wholeName.length > 120 || !Array.isArray(value.wallets) || value.wallets.length > GUARDIAN_LIMITS.wallets) return null;
   const wallets = value.wallets.map(guardianWalletOf), whole = record(value.whole) ? checkedSettings({ ...settings, scope: value.whole as GuardianScope })?.scope : null, starts = value.starts;
   // The positions listed beside it were read some time ago, so only the one it is about comes back, in the wallet it was read in.
   const { scope } = settings, wallet = wallets[0] ?? null, places: readonly GuardianPlace[] = scope.kind === 'POSITION' && wallet ? [{ label: labelIn(value.places, scope) ?? scope.protocol, wallet, scope }] : [];
-  return wallets.every((item): item is GuardianWallet => item !== null) && whole && (starts === 'ALL' || Array.isArray(starts) && starts.length <= 24 && starts.every(id => typeof id === 'string' && /^[a-z]{2,8}(?::[A-Za-z0-9_-]{1,16})?$/.test(id)))
+  return wallets.every((item): item is GuardianWallet => item !== null) && whole && (starts === 'ALL' || fieldIds(starts))
     ? { kind: 'DRAFT', settings, wallets, starts: starts as GuardianDraftCard['starts'], whole, wholeName: value.wholeName, places } : null;
 }
 const labelIn = (places: unknown, scope: GuardianScope): string | null => {

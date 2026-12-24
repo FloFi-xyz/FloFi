@@ -19,9 +19,13 @@ export function useSlow(waiting = true): boolean {
   }, [waiting]);
   return waiting && slow;
 }
-/** The words of a wait inside a box that stays: one empty line until they are drawn, so the answer that takes their place moves nothing. */
-export function Waiting({ children }: { children: ReactNode }) {
-  return useSlow() ? <>{children}</> : <><span className={page.srOnly}>{children}</span><span aria-hidden="true">{'\u00a0'}</span></>;
+/** The room of a text that is not known yet: as much as `like` takes here, at any width. It is laid out, never drawn and never read, so what comes in its place moves nothing below it. */
+export const Room = ({ like }: { readonly like: string }) => <span className={page.room} data-room={like} aria-hidden="true"/>;
+/** The words of a wait inside a box that stays: one empty line until they are drawn, or the room of `like`, so the answer that takes their place moves nothing. */
+export function Waiting({ children, like }: { children: ReactNode; like?: string | undefined }) {
+  const slow = useSlow();
+  if (like !== undefined) return <span className={page.hold}><span className={slow ? undefined : page.srOnly}>{children}</span><Room like={like}/></span>;
+  return slow ? <>{children}</> : <><span className={page.srOnly}>{children}</span><span aria-hidden="true">{'\u00a0'}</span></>;
 }
 /** The words of a wait for which the page keeps no box: nothing on screen until they are drawn as `className`. */
 export function WaitingLine({ children, className }: { children: ReactNode; className?: string | undefined }) {

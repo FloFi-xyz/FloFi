@@ -72,6 +72,12 @@ const definitions = [
   ['automations', ['e2e/automations.spec.ts'], { GRYLOO_CLOUD_RUNTIME_E2E: 'EMBEDDED_LOOPBACK_ONLY', FLOFI_SWAP_READ_E2E: 'MOCKED_LOOPBACK_ONLY', GRYLOO_AUTOMATION_E2E: 'FIXTURE_LOOPBACK_ONLY', TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
   ['canvas-automation-ux', ['canvas-automation-ux.spec.ts', 'canvas-cta.spec.ts', ...v2Only], { GRYLOO_SUPPLY_E2E: 'MOCKED_LOOPBACK_ONLY' }],
   ['chat-automations', ['copilot-automations.spec.ts'], { FLOFI_COPILOT: 'replay', GRYLOO_CLOUD_RUNTIME_E2E: 'EMBEDDED_LOOPBACK_ONLY', FLOFI_SWAP_READ_E2E: 'MOCKED_LOOPBACK_ONLY', GRYLOO_AUTOMATION_E2E: 'FIXTURE_LOOPBACK_ONLY', TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
+  // BUILD-FLOFI-AI-ORCHESTRATION-001: the chat with a model reading it. The server has no Copilot of its own here (no FLOFI_COPILOT, no key): the spec says a model answers and runs
+  // FloFi's own agent turn in the test process over rounds it wrote (e2e/chat-agent-fixtures.ts), on the public scope, the MOCKED loopback Base and a disposable database. Workflow
+  // runs are on for the per-run session secret that seals the spec's account session.
+  ['chat-agent', ['chat-agent.spec.ts'], { FLOFI_E2E_NETWORK_SCOPE: 'PUBLIC_MAINNET', GRYLOO_BASE_MAINNET_E2E: 'MOCKED_LOOPBACK_ONLY', GRYLOO_CLOUD_RUNTIME_E2E: 'EMBEDDED_LOOPBACK_ONLY',
+    GRYLOO_AUTOMATION_E2E: 'FIXTURE_LOOPBACK_ONLY', FLOFI_SWAP_READ_E2E: 'MOCKED_LOOPBACK_ONLY', FLOFI_WORKFLOW_RUNS: 'enabled',
+    TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
   // BUILD-AUTOMATION-002: "Automatic within limits" — MOCKED loopback chain doubles, virtual passkey, disposable signers under /tmp; MOCKED evidence only.
   ['delegated-execution', ['e2e/delegated-execution.spec.ts'], { FLOFI_COPILOT: 'replay', GRYLOO_CLOUD_RUNTIME_E2E: 'EMBEDDED_LOOPBACK_ONLY', FLOFI_SWAP_READ_E2E: 'MOCKED_LOOPBACK_ONLY', GRYLOO_AUTOMATION_E2E: 'FIXTURE_LOOPBACK_ONLY', GRYLOO_DELEGATION_E2E: 'MOCKED_LOOPBACK_ONLY', TEST_DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://flofi@127.0.0.1:5432/postgres' }],
   ['supply-provenance', ['release-provenance.spec.ts'], { GRYLOO_SUPPLY_E2E: 'MOCKED_LOOPBACK_ONLY' }],

@@ -13,16 +13,16 @@ import { previewCondition } from './automation-reads';
  */
 const CODE = /^[A-Z][A-Z0-9_]{2,80}$/;
 const inflight = new Map<string, Promise<GuardiansView>>();
-/** `shown`: the wallet the page is about, read first when the account has more of them than one answer covers. */
-export function guardiansSnapshot(signal?: AbortSignal, shown: WorkflowOwner | null = null): Promise<GuardiansView> {
-  const key = shown ? walletKey(shown) : '';
+/** `shown`: the wallet the page is about, read first when the account has more of them than one answer covers. `scope`: the account the page was loaded for; another one's are not answered (ACCOUNT_SESSION_CHANGED). */
+export function guardiansSnapshot(signal?: AbortSignal, shown: WorkflowOwner | null = null, scope?: string): Promise<GuardiansView> {
+  const key = `${shown ? walletKey(shown) : ''}${scope === undefined ? '' : `|${scope}`}`;
   // A caller managing a session-specific read must never join a request started under previous credentials.
   const shared = signal ? undefined : inflight.get(key);
   if (shared) return shared;
   // Bounded: a stalled read ends (the route's own budget is 60 s) instead of keeping the page waiting for ever.
   const timeout = AbortSignal.timeout(65_000);
   const request = fetch('/api/guardians', { method: 'GET', cache: 'no-store', credentials: 'same-origin', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    headers: shown ? { 'x-flofi-account': shown.address } : {} })
+    headers: { ...shown ? { 'x-flofi-account': shown.address } : {}, ...scope === undefined ? {} : { 'x-flofi-conversation-scope': scope } } })
     .then(async response => {
       const body = await response.json().catch(() => null) as Partial<Extract<GuardiansAnswer, { ok: true }>> & { code?: unknown } | null;
       if (!response.ok || body?.ok !== true || !Array.isArray(body.value?.rules)) throw new Error(typeof body?.code === 'string' && CODE.test(body.code) ? body.code : 'AUTOMATION_UNAVAILABLE');

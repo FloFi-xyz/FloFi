@@ -51,7 +51,7 @@ describe('a new Guardian', () => {
     f.create.mockResolvedValue(answer([EVM_A, ruleId('a')]));
     await press('Create');
     expect(f.create).toHaveBeenCalledWith(expect.objectContaining({ mode: 'NOTIFY', expression: expect.objectContaining({ root: expect.objectContaining({ metric: 'HEALTH_FACTOR', value: '1.8' }) }) }), [EVM_A], 'a'.repeat(26));
-    expect(said).toEqual([{ ids: [ruleId('a')], text: 'Guardian created.' }]); expect(records).toEqual([]);
+    expect(said).toEqual([{ ids: [ruleId('a')], text: 'Guardian created: Loan Guardian · Aave V3. Health factor is below 1.8.' }]); expect(records).toEqual([]);
   });
   it('waits while a value is none, and says so on the field', () => {
     put(draft());
@@ -61,12 +61,26 @@ describe('a new Guardian', () => {
   it('in two wallets, when one refuses: says which and why, keeps the values, and asks again under the same id for what is missing', async () => {
     put(draft()); f.create.mockResolvedValueOnce(answer([EVM_A, ruleId('a')], [EVM_B, null, 'AUTOMATION_RULE_LIMIT']));
     await press('Create');
-    expect(said).toEqual([{ ids: [ruleId('a')], text: 'Created in 1 of 2 wallets.' }]);
+    expect(said).toEqual([{ ids: [ruleId('a')], text: 'Loan Guardian · Aave V3: Created in 1 of 2 wallets.' }]);
     const after = text(show()); expect(after).toContain('This wallet reached its limit of automations and Guardians.'); expect(after).toMatch(/0xb2/);
     expect(inputs().every(node => node.props.disabled)).toBe(true);
     f.create.mockResolvedValueOnce(answer([EVM_A, ruleId('a')], [EVM_B, ruleId('b')]));
     await press('Try again');
-    expect(f.create.mock.calls[1]).toEqual(f.create.mock.calls[0]); expect(records).toEqual([]); expect(said.at(-1)!.text).toBe('Guardian created.');
+    expect(f.create.mock.calls[1]).toEqual(f.create.mock.calls[0]); expect(records).toEqual([]); expect(said.at(-1)!.text).toMatch(/^Guardian created: Loan Guardian · Aave V3\. /);
+  });
+  it('of two created from one message, each says which it is, in both languages', async () => {
+    const under = (value: string) => ({ version: 1, checkEveryMinutes: 15, root: { op: 'IS', id: 'c1', metric: 'HEALTH_FACTOR', comparison: 'LT', value, subject: { position: 'EACH' } } }) as never;
+    for (const [language, first, second] of [['EN', 'Guardian created: Loan Guardian · Aave V3. Health factor is below 1.4.', 'Guardian created: Loan Guardian · Aave V3. Health factor is below 1.8.'], ['PT', 'Guardian criado: Loan Guardian · Aave V3. Fator de saúde está abaixo de 1,4.', 'Guardian criado: Loan Guardian · Aave V3. Fator de saúde está abaixo de 1,8.']] as const) {
+      f.language = language; said = []; f.create.mockResolvedValue(answer([EVM_A, ruleId('a')])); records = ['a', 'b'].map((letter, at) => ({ proposalId: letter.repeat(26), key: 'k', card: draft({ wallets: [EVM_A], settings: settings({ expression: under(at ? '1.8' : '1.4') }) }) }));
+      for (const label of language === 'EN' ? ['Create', 'Create'] : ['Criar', 'Criar']) await press(label); expect(said.map(item => item.text)).toEqual([first, second]); expect(records).toEqual([]);
+    }
+  });
+  it('each change names the account of the page, when the chat gives it, and nothing else of what is sent differs', async () => {
+    const shown = (card: GuardianCard) => host.render(() => drawn(<GuardianCards records={[{ proposalId: 'a'.repeat(26), key: 'k', card }]} owner={EVM_A as never} disabled={false} scope="page" onChoose={() => undefined} onChange={() => undefined}/>)), held = guardianRule(EVM_A, 'a', guardianView('LENDING'));
+    f.create.mockResolvedValue(answer([EVM_A, ruleId('a')])); f.change.mockResolvedValue(answer([EVM_A, ruleId('a')])); f.edit.mockResolvedValue(answer([EVM_A, ruleId('a')])); holding(guardiansView([held], { wallets: [EVM_A] })); const click = async (card: GuardianCard, label: string) => { host.unmount(); host = new HookHarness(); await (all(shown(card)).find(node => node.type === 'button' && text(node).includes(label))!.props.onClick as () => unknown)(); };
+    await click(draft({ wallets: [EVM_A] }), 'Create'); expect(f.create.mock.calls[0]!.slice(1)).toEqual([[EVM_A], 'a'.repeat(26), 'page']);
+    await click({ kind: 'CHANGE', change: 'PAUSE', items: [{ id: guardianId('a'), name: 'Loan', detail: '' }], chosen: [guardianId('a')] } as never, 'Pause'); expect(f.change.mock.calls[0]!.slice(1)).toEqual(['PAUSE', 'page']);
+    await click({ kind: 'EDIT', id: guardianId('a'), settings: settings() } as never, 'Save'); expect(f.edit.mock.calls[0]!.at(-1)).toBe('page');
   });
   it('one that reads no wallet yet asks for the proof and creates nothing', () => {
     holding(guardiansView([], { wallets: [] })); put(draft({ wallets: [] }));
@@ -99,6 +113,17 @@ describe('a saved Guardian', () => {
     expect(f.edit).toHaveBeenCalledWith([{ ...EVM_A, ruleId: ruleId('a'), version: 7 }, { ...EVM_B, ruleId: ruleId('b'), version: 2 }], { ...now, expression: { ...now.expression, root: { ...now.expression.root, value: '1.8' } } });
     expect(said).toEqual([{ ids: [guardianId('a')], text: 'Saved.' }]);
   });
+  it('says every other thing saving would change: a new number that also makes it notify, prepare or write to Telegram, or a card drawn before its owner changed it elsewhere', async () => {
+    const quiet = [guardianRule(EVM_A, 'a', guardianView('LENDING', { mode: 'MONITOR' }), { version: 7, telegramEnabled: false })], now = guardianSettings({ rules: quiet })!, lower = { ...now.expression, root: { ...now.expression.root, value: '1.8' } as never };
+    holding(guardiansView(quiet)); put({ kind: 'EDIT', id: guardianId('a'), settings: { ...now, expression: lower } }); expect(text(show())).not.toMatch(/→/);
+    put({ kind: 'EDIT', id: guardianId('a'), settings: { ...now, expression: lower, mode: 'PREPARE', recipe: { kind: 'REPAY', target: { metric: 'HEALTH_FACTOR', value: '2' } }, telegram: true } as GuardianSettings });
+    expect(text(show())).toMatch(/What it does\s+Only record → Prepare a workflow/); expect(text(show())).toMatch(/Workflow\s+— → Repay the loan/); expect(text(show())).toMatch(/Also on Telegram\s+no → yes/);
+    f.language = 'PT'; expect(text(show())).toMatch(/O que ele faz\s+Só registrar → Preparar um fluxo/);
+  });
+  it('marks the new values nobody gave, and only those, until its owner types one', () => {
+    holding(guardiansView(rules)); put({ kind: 'EDIT', id: guardianId('a'), settings: guardianSettings({ rules })!, starts: ['is:c1'] });
+    expect(text(show()).match(/Starting point/g)).toHaveLength(1); type(0, '1.9'); expect(text(show())).not.toContain('Starting point');
+  });
   it('that changed in the meantime is not overwritten, and the card says why', async () => {
     holding(guardiansView(rules)); put({ kind: 'EDIT', id: guardianId('a'), settings: guardianSettings({ rules })! });
     f.edit.mockResolvedValue(answer([EVM_A, ruleId('a')], [EVM_B, null, 'AUTOMATION_VERSION_CONFLICT']));
@@ -123,6 +148,13 @@ describe('a saved Guardian', () => {
   });
 });
 
+it('the other markets a condition compares with are on the card, which its sentence does not say', () => {
+  const expression = (networks: readonly string[], minTvlUsd: string | null) => ({ version: 1 as const, checkEveryMinutes: 60, root: { op: 'IS' as const, id: 'c1', metric: 'BETTER_APY' as const, comparison: 'GTE' as const, value: '2', market: { networks, minTvlUsd } } }), all = settings().scope;
+  const yields = (networks: readonly string[], minTvlUsd: string | null, starts: GuardianDraftCard['starts'] = []) => put(draft({ starts, settings: settings({ type: 'YIELD', scope: all, expression: expression(networks, minTvlUsd) }) }));
+  yields(['base', 'solana'], '10000000', ['tvl']); expect(text(show())).toContain('Base, Solana'); expect(text(show())).toContain('$10,000,000'); expect(text(show()).match(/Starting point/g)).toHaveLength(1);
+  // The usual one needs no line of its own.
+  yields([], null); expect(text(show())).not.toMatch(/Markets|Minimum TVL/);
+});
 it('a choice is a button that hands over exactly what it says', async () => {
   const then: GuardianThen = { op: 'PREPARE', owner: EVM_A, request: { from: 'RULE', ruleId: ruleId('a'), target: '0a0b0c0d', choice: { asset: 'base:native', market: null } } };
   put({ kind: 'PICK', items: [{ label: '1,500 USDC', detail: 'Health factor after 2', then }] });

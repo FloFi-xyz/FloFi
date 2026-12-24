@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // BUILD-FLOFI-POSITION-GUARDIAN-001 (P12): the person's Guardians on Telegram. What they have is read under the grant of this chat and leaves only while it stands; a new one or a change is a link the
-// owner confirms in FloFi. No model is configured in any of these conversations but the ones that count its calls.
+// owner confirms in FloFi. No model is configured in any of these conversations but the ones that count its calls or script what it asked for.
 import { describe, expect, it, vi } from 'vitest';
 import { guardianThreadOf } from '../../domain/guardian-channel';
 import { GUARDIANS_PAGE, readGuardianLink } from '../../domain/guardian-link';
+import { readGuardianCall } from '../../domain/guardian-spec';
 import type { GuardianRule } from '../../domain/guardian-view';
 import { EVM_A, EVM_B, guardianId, guardianRule, guardiansView, guardianView, minutesAgo, NOW, poolTarget, reading, report, ruleId, SOL_A, target } from '../../test-utils/guardian-fixture';
 import { decideTurn, freshState, parseState, type ChannelState } from './conversation.ts';
@@ -32,6 +33,9 @@ function chat(options: { rules?: readonly GuardianRule[]; view?: Partial<ReturnT
   } };
   return c;
 }
+
+/** What the server returns for these calls of the model: each read by the reader it uses (`guardian-spec.ts`). */
+const asking = (...calls: readonly object[]) => ({ ok: true, text: '', intent: null, lifecycle: null, asks: calls.map(call => { const read = readGuardianCall(call); if (!read.ok) throw new Error(`${read.code} ${read.field}`); return { kind: 'GUARDIANS', asked: read.call }; }) });
 
 describe('the Guardians of a granted chat', () => {
   it('are listed with their state and what needs the person, with no model, and the answer is marked as private', async () => {
@@ -74,10 +78,15 @@ describe('the Guardians of a granted chat', () => {
     for (const forged of [{ key: 'grant-one', ids: ['x'], types: [] }, { key: 'grant-one', ids: [ruleId('b')], types: ['PNL'] }, { key: 'grant-one', ids: [ruleId('b')], focus: ruleId('z'), types: [] }, { key: 1, ids: [ruleId('b')], types: [] }, { key: 'k', ids: Array(11).fill(ruleId('b')), types: [] }, 'x', null]) expect(guardianThreadOf(forged)).toBeNull();
   });
   it('leave nothing of theirs in what is kept for the chat, nor in the next request to a model', async () => {
+    const own = chat();
+    for (const text of ['Show my Guardians', 'the first one', 'its history', 'Which positions currently require attention?']) await own.say(text);
+    expect(JSON.stringify(own.state)).not.toMatch(PRIVATE); expect(Object.keys(own.state.guardians ?? {}).sort()).toEqual(['focus', 'ids', 'key', 'types']);
+    // With the agent the same requests are its typed calls, and it reads nothing of the answers either.
     const c = chat({ model: true });
-    for (const text of ['Show my Guardians', 'the first one', 'its history', 'Which positions currently require attention?']) await c.say(text);
-    expect(c.agent).not.toHaveBeenCalled(); expect(JSON.stringify(c.state)).not.toMatch(PRIVATE); expect(Object.keys(c.state.guardians ?? {}).sort()).toEqual(['focus', 'ids', 'key', 'types']);
-    await c.say('what is slippage?'); expect(c.agent).toHaveBeenCalledTimes(1); expect(JSON.stringify(c.agent.mock.calls)).not.toMatch(PRIVATE);
+    for (const [text, call] of [['Show my Guardians', { op: 'LIST' }], ['the first one', { op: 'STATUS', which: { ref: 'PLACES', places: [1] } }], ['its history', { op: 'HISTORY', which: { ref: 'SHOWN' } }], ['Which positions currently require attention?', { op: 'ATTENTION' }]] as const) {
+      c.agent.mockResolvedValueOnce(asking(call) as never); const { outcome, text: said } = await c.say(text); expect(outcome, text).toBe('GUARDIANS_READ'); expect(said, text).toMatch(PRIVATE); }
+    expect(JSON.stringify(c.state)).not.toMatch(PRIVATE); expect(Object.keys(c.state.guardians ?? {}).sort()).toEqual(['focus', 'ids', 'key', 'types']);
+    await c.say('what is slippage?'); expect(c.agent).toHaveBeenCalledTimes(5); expect(JSON.stringify(c.agent.mock.calls)).not.toMatch(PRIVATE);
   });
   it('say what could not be read, and never call it none', async () => {
     const unread = { unread: [{ ...SOL_A, code: 'AUTOMATION_UNAVAILABLE' }] };
@@ -158,20 +167,40 @@ describe('a new Guardian and a change, as links', () => {
     const newer = guardianRule(EVM_A, 'f', null, { name: 'Newer' }); expect((await chat({ rules: [newer] }).say('Show my Guardians')).text).toBe('1. Newer · Needs a newer version of FloFi\nGuardian');
   });
   it('a model that understood the message names what is asked in closed fields, and FloFi answers under the same rules', async () => {
-    const asks = (guardians: object) => { const c = chat({ model: true }); c.agent.mockResolvedValue({ ok: true, text: '', intent: null, lifecycle: null, guardians } as never); return c; };
-    const seen = await asks({ op: 'STATUS', types: ['LENDING'] }).say('bora ver como anda a vigia do meu empréstimo por aí'); expect(seen.text).toContain('My loan'); expect([seen.outcome, seen.privateReport]).toEqual(['GUARDIANS_READ', true]);
-    // Only a number the person wrote is used: 1.3 is theirs, 9 is the model's.
-    const own = asks({ op: 'CREATE', types: ['LENDING'], protocols: ['Aave V3'], metric: 'HEALTH_FACTOR', side: 'BELOW', value: '1.3' }), made = await own.say('se liga no meu rolo da Aave, me dá um toque quando a saúde bater 1.3');
-    expect(made.opened).toMatchObject({ kind: 'DRAFT', draft: { type: 'LENDING', scope: { protocols: ['Aave V3'] }, expression: { root: { metric: 'HEALTH_FACTOR', value: '1.3' } } } });
-    const invented = await asks({ op: 'CREATE', types: ['LENDING'], metric: 'HEALTH_FACTOR', side: 'BELOW', value: '9' }).say('se liga no meu rolo aí, me dá um toque'); expect(JSON.stringify(invented.opened)).not.toContain('"9"');
-    const off = chat({ model: true, grant: 'NONE' }); off.agent.mockResolvedValue({ ok: true, text: '', intent: null, lifecycle: null, guardians: { op: 'LIST' } } as never);
+    const asks = (...calls: readonly object[]) => { const c = chat({ model: true }); c.agent.mockResolvedValue(asking(...calls) as never); return c; };
+    const seen = await asks({ op: 'STATUS', where: { types: ['LENDING'] } }).say('bora ver como anda a vigia do meu empréstimo por aí'); expect(seen.text).toContain('My loan'); expect([seen.outcome, seen.privateReport]).toEqual(['GUARDIANS_READ', true]);
+    // A number the person did not write is used and said to be one to check: 1.3 is theirs, 9 is the model's.
+    const watch = (value: string) => ({ op: 'CREATE', guardians: [{ type: 'LENDING', protocols: ['Aave V3'], conditions: [{ metric: 'HEALTH_FACTOR', comparison: 'LT', threshold: value }] }] }), check = 'Confira os números no formulário: alguns não estão nas suas mensagens.';
+    const made = await asks(watch('1.3')).say('se liga no meu rolo da Aave, me dá um toque quando a saúde bater 1.3');
+    expect(made.opened).toMatchObject({ kind: 'DRAFT', draft: { type: 'LENDING', scope: { protocols: ['Aave V3'] }, expression: { root: { metric: 'HEALTH_FACTOR', value: '1.3' } } } }); expect(made.text).not.toContain(check);
+    const invented = await asks(watch('9')).say('se liga no meu rolo na Aave aí, me dá um toque'); expect(JSON.stringify(invented.opened)).toContain('"9"'); expect(invented.text).toContain(check);
+    const off = chat({ model: true, grant: 'NONE' }); off.agent.mockResolvedValue(asking({ op: 'LIST' }) as never);
     expect((await off.say('bora ver as vigias aí')).outcome).toBe('PORTFOLIO_CONSENT_REQUIRED'); expect(off.read).not.toHaveBeenCalled();
   });
-  it('are answered before anything else reads the words, and a model is not asked; other requests stay where they were', async () => {
-    const c = chat({ model: true });
+  it('several of one message are one answer from one read: what only links together is one message, and two changes of one Guardian are one link', async () => {
+    const say = async (text: string, calls: readonly object[], options: Parameters<typeof chat>[0] = {}) => { const c = chat({ model: true, ...options }); c.agent.mockResolvedValue(asking(...calls) as never); return { c, turn: await c.say(text) }; };
+    const both = await say('list them all and tell me what needs me, and pause the loan one', [{ op: 'LIST' }, { op: 'ATTENTION' }, { op: 'PAUSE', which: { ref: 'MATCHING' }, where: { types: ['LENDING'] } }]);
+    expect(both.c.read).toHaveBeenCalledTimes(1); expect(both.turn).toMatchObject({ outcome: 'GUARDIANS_READ', privateReport: true });
+    expect(both.turn.replies.map(reply => reply.link?.url.split('#')[0])).toEqual(['/app/agents', `/app/agents?guardian=${ruleId('b')}`, '/app/agents']); expect(both.turn.replies.at(-1)!.text).toBe('To pause “My loan”, confirm in FloFi. It keeps running until then.');
+    expect(both.turn.opened).toEqual({ kind: 'CHANGE', ruleId: ruleId('b'), op: 'PAUSE' });
+    const where = { types: ['LENDING'] }, edit = await say('make the loan one 1.8 and only once a day', [{ op: 'EDIT', which: { ref: 'MATCHING' }, where, set: { threshold: { value: '1.8', unit: 'RATIO' } } }, { op: 'EDIT', which: { ref: 'MATCHING' }, where, set: { cooldownMinutes: 1440 } }]);
+    expect(edit.turn.replies).toHaveLength(1); expect(edit.turn.opened).toMatchObject({ op: 'EDIT', edit: { expression: { root: { value: '1.8' } }, cooldownMinutes: 1440 } });
+    // Without the grant what would show one asks for it, and the new one still gets its link.
+    const none = await say('mostra meus guardians e cria um pro meu empréstimo', [{ op: 'LIST' }, { op: 'CREATE', guardians: [{ type: 'LENDING' }] }], { grant: 'NONE', language: 'PT' });
+    expect(none.c.read).not.toHaveBeenCalled(); expect(none.turn.replies[0]!.text).toContain('permita a consulta ao portfólio'); expect(none.turn.opened).toMatchObject({ kind: 'DRAFT', draft: { type: 'LENDING' } }); expect(none.turn.privateReport).toBeUndefined();
+  });
+  it('are answered before anything else reads the words where no agent does; other requests stay where they were', async () => {
+    const c = chat();
     for (const text of ['Can you warn me about my health factor?', 'Quais dos meus Guardians estão ativos?', 'Pause my Aave Guardian']) expect((await c.say(text)).outcome, text).toMatch(/^GUARDIAN/);
-    expect(c.agent).not.toHaveBeenCalled();
     for (const text of ['monitor BONK on Solana', 'what is a Guardian?', 'pause my automations']) expect((await c.say(text)).outcome, text).not.toMatch(/^GUARDIAN/);
     expect((await chat({ surface: 'WHATSAPP', grant: 'NOT_HERE' }).say('Show my Guardians')).outcome).toBe('NOT_UNDERSTOOD');
+  });
+  it('with the agent the typed sentence is the model\'s, and only a look at them is answered when the provider fails', async () => {
+    const c = chat({ model: true });
+    for (const text of ['Can you warn me about my health factor?', 'Quais dos meus Guardians estão ativos?', 'Pause my Aave Guardian']) expect((await c.say(text)).text, text).toBe('A model wrote this.');
+    expect(c.agent).toHaveBeenCalledTimes(3); expect(c.read).not.toHaveBeenCalled();
+    c.agent.mockResolvedValue({ ok: false, code: 'COPILOT_BUSY' } as never);
+    expect(await c.say('Quais dos meus Guardians estão ativos?')).toMatchObject({ outcome: 'GUARDIANS_READ', privateReport: true });
+    for (const text of ['Pause my Aave Guardian', 'Can you warn me about my health factor?']) expect(await c.say(text), text).toMatchObject({ outcome: 'COPILOT_FAILED', link: null });
   });
 });

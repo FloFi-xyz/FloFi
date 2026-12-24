@@ -619,6 +619,8 @@ export function predicateText(p: Predicate, language: Language): string {
   return `${subjectText(p, language)} ${compared(p.comparison, value, language)}`;
 }
 const DAY_NAMES: Readonly<Record<Language, readonly string[]>> = { EN: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], PT: ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'] };
+/** A day of the week, 1 for Monday, as a condition's own sentence writes it. */
+export const dayName = (day: number, language: Language): string => DAY_NAMES[language][day - 1]!;
 /** 90 → "90 minutes", 120 → "2 hours", 1440 → "1 day". */
 export function durationText(minutes: number, language: Language): string {
   const [n, en, pt] = minutes % DAY_MINUTES === 0 ? [minutes / DAY_MINUTES, 'day', 'dia'] : minutes % 60 === 0 ? [minutes / 60, 'hour', 'hora'] : [minutes, 'minute', 'minuto'];

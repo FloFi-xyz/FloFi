@@ -11,7 +11,7 @@
  * Addresses are compared case-insensitively, because the canonical strategy stores them lower-cased. An address the user typed is
  * only strategy input: it becomes the handoff's intended wallet, which FloFi checks against a PROVEN wallet at claim time.
  */
-import type { Command } from '../../domain/commands';
+import { commandIsValid, type Command } from '../../domain/commands';
 import type { UniversalBridgeInput, UniversalBridgeRouting } from '../../domain/universal-bridge-authoring';
 import type { WorkflowStep } from '../../domain/workflow-steps';
 import { CATALOG_NETWORK_IDENTITIES, networkIdentity } from '../../domain/network-registry';
@@ -236,6 +236,19 @@ function sequenceWorkflow(commands: readonly Command[]): ChannelWorkflow | { rea
   const named = [...new Map(workflow.steps.map(step => intendedWalletOf(step.strategy)).filter((w): w is WalletRef => w !== null).map(w => [w.address, w])).values()];
   if (named.length > 1) return { ok: false, code: 'CHANNEL_INTENDED_WALLETS_DIFFER' };
   return channelWorkflowOf(workflow, flat, named[0] ?? null);
+}
+/** The steps of a chat's proposal as the person counts them: a sequence is its own steps, never one thing. */
+export const stepCommands = (commands: readonly Command[]): readonly Command[] =>
+  commands.flatMap(command => command.type === 'ADD_SEQUENCE' ? command.steps.map(step => ({ ...step, source: command.source, baseRevision: 0 }) as Command) : [command]);
+/**
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: the steps a chat kept and the ones that go on from them as ONE proposal, the shape of a plan asked for in one message, so FloFi's engine sees every step of it: "cancel
+ * the first" and "make the swap 20" are about that step and no other. Null when they cannot be one sequence (a Batch Payment is a step of none): they stay a list of steps, as without the agent.
+ */
+export function oneProposal(commands: readonly Command[]): Command | null {
+  const steps = stepCommands(commands);
+  if (steps.length < 2) return steps[0] ?? null;
+  const whole = { type: 'ADD_SEQUENCE', steps, source: 'CHAT', baseRevision: 0 } as Command;
+  return commandIsValid(whole) && canonicalWorkflow([whole]).ok ? whole : null;
 }
 function channelWorkflowOf(workflow: ReturnType<typeof composeWorkflowOrRefuse>, commands: readonly Command[], named: WalletRef | null): ChannelWorkflow {
   const first = workflow.steps[0]!.strategy, firstSolana = (first.action === 'bridge' ? first.sourceNetwork : first.network).startsWith('solana');

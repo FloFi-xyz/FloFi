@@ -8,7 +8,7 @@
 import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDatabase, type TestDatabase } from '../../../../../packages/cloud-runtime/test/pg-harness.ts';
-import type { ChannelInterpreter } from '../core/conversation.ts';
+import type { ChannelAgent, ChannelInterpreter } from '../core/conversation.ts';
 import { recordingRuntime } from '../core/engine.test-harness.ts';
 import { telegramUserDigest } from './config.ts';
 import { botApi, TELEGRAM_OTHER_USER, TELEGRAM_USER, telegramEnv, telegramRequest, textUpdate } from './fixtures.test-harness.ts';
@@ -27,10 +27,13 @@ function deployment(overrides: Record<string, string | undefined> = LEARNING) {
   const f = telegramEnv(overrides), api = botApi(), calls: string[] = [], host = { db: t.db, tenantId: 'default' };
   const glossaries: (string | null)[] = [];
   const interpreter: ChannelInterpreter = async (_request, options) => { glossaries.push(options?.glossary ?? null); return { ok: true, intent: UNSUPPORTED }; };
-  const post = (update: unknown) => handleTelegramWebhook(telegramRequest(update, f.webhookSecret), { env: f.env, host, runtime: recordingRuntime(calls), fetch: api.fetch,
-    interpreter, logger: null, sleep: async () => undefined });
+  const agent: ChannelAgent = async (_request, options) => { glossaries.push(options?.glossary ?? null); return { ok: true, text: 'Which token?', intent: null, lifecycle: null }; };
+  const post = (update: unknown, asked: ChannelInterpreter = interpreter) => handleTelegramWebhook(telegramRequest(update, f.webhookSecret), { env: f.env, host, runtime: recordingRuntime(calls), fetch: api.fetch,
+    interpreter: asked, logger: null, sleep: async () => undefined });
   const say = (text: string, user = TELEGRAM_USER) => post(textUpdate(text, { user }));
-  return { ...f, api, post, say, glossaries, calls };
+  /** The same message where the deployment has the agent. */
+  const tell = (text: string, user = TELEGRAM_USER) => post(textUpdate(text, { user }), Object.assign((...args: Parameters<ChannelInterpreter>) => interpreter(...args), { agent }));
+  return { ...f, api, post, say, tell, glossaries, calls };
 }
 const rows = async (sql: string) => (await t.db.query(sql)).rows;
 
@@ -111,6 +114,14 @@ describe('BUILD-CHAT-LEARNING-002 Telegram learning (PostgreSQL, Bot API double)
     await off.say('Whenever I say arb, I mean Arbitrum');
     // Only the pause switch's subject row: no meaning, no evidence.
     expect(await counts()).toEqual({ ...before2, subjects: before2.subjects + 1 });
+  });
+
+  it('the agent is told what the sender said a word means, and never a meaning FloFi inferred (BUILD-FLOFI-AI-ORCHESTRATION-001)', async () => {
+    const user = TELEGRAM_OTHER_USER; await d.say('memory on', user); await d.say('Whenever I say arb, I mean Arbitrum', user); await d.say('new', user);
+    await d.tell('bridge 10 USDC from Base to arb', user); expect(d.glossaries.at(-1)).toContain('"arb" → network ARBITRUM (the user\'s own saved meaning)');
+    // The same meaning, had FloFi only observed it.
+    await rows(`UPDATE learning_evidence SET stated = 0 WHERE term = 'arb'`); await d.say('new', user); await d.say('bridge 10 USDC from Base to arb', user); expect(d.glossaries.at(-1)).toContain('"arb"');
+    await d.say('new', user); await d.tell('bridge 10 USDC from Base to arb', user); expect(d.glossaries.at(-1)).toBeNull();
   });
 
   it('with learning off, the same words reach the interpreter exactly as before and nothing is stored', async () => {

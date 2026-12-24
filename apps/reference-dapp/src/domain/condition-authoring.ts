@@ -2,7 +2,8 @@
 /**
  * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (C04): a condition in a person's own words, read into the expression FloFi evaluates (`automations/expression.ts`), in English and Portuguese.
  *
- * No model reads it. A model may say that a message is about an automation and what it would trade (`copilot-automation.ts`); every number, unit, asset, market, network, direction,
+ * This reads where no agent does: with one, the model describes the condition in closed fields (`automation-rules.ts`) and only the resolvers below are shared (`marketFor`, `holdingFor`, ...).
+ * Here a model may say that a message is about an automation and what it would trade (`copilot-automation.ts`); every number, unit, asset, market, network, direction,
  * "and", "or" and "not" comes from here, from the words. The rule is that each word is accounted for: it became a part of the condition, it is asked about, or it is named as something
  * FloFi cannot read. While any is left there is no proposal, only one question that names all of it. Nothing is dropped, turned round, rounded or added.
  *
@@ -12,8 +13,8 @@
  * Pure: no network, wallet or model. What has to be looked up is returned (`ConditionLookup`), and the surface asks again with it.
  */
 import { AAVE_V3_MARKETS, SOLANA_LENDING_PROFILES, solanaLendingAssetOf, SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
-import { canonicalMarketId, expressionText, metricUnit, nativeAsset, type Comparison, type Expression, type Metric, type YieldSubject } from '../automations/expression.ts';
-import type { MarketToken } from '../automations/trigger.ts';
+import { canonicalMarketId, expressionText, metricUnit, nativeAsset, type Comparison, type Expression, type HoldingSubject, type Metric, type PositionSubject, type YieldSubject } from '../automations/expression.ts';
+import { MARKET_NETWORKS, type MarketToken } from '../automations/trigger.ts';
 import type { Language } from '../i18n/language.ts';
 import { translate } from '../i18n/translate.ts';
 import { resolveAssetReference } from './asset-catalogs.ts';
@@ -24,7 +25,7 @@ import { foldText, wordsOf, type Quantity, type Word } from './condition-words.t
 import { percentToBps } from './slippage-policy.ts';
 import { solanaYieldMarket } from './yield-execution.ts';
 import { aaveYieldId, solanaLendingYieldId } from './yield-market.ts';
-import type { CopilotMarketFacts, MarketContext } from './market-intelligence-chat.ts';
+import type { CopilotMarketFacts, MarketContext, MarketTokenRef } from './market-intelligence-chat.ts';
 import { networkIdentity } from './network-registry.ts';
 import type { PortfolioSnapshot } from './portfolio-snapshot.ts';
 
@@ -80,6 +81,116 @@ export function registeredMarkets(network: string): readonly MarketOption[] {
   return AAVE_V3_MARKETS.filter(market => networkIdentity(market.chain)?.key === network).flatMap(market => market.reserves.map(reserve => ({ id: aaveYieldId(network, reserve.asset), source: 'FLOFI_ONCHAIN', protocol: 'aave-v3', protocolName: 'Aave V3', network, symbol: reserve.symbol, note: null })));
 }
 
+// ── What a comparison names, from its typed parts ───────────────────────────────────────────────────────────────────────────────────────
+/**
+ * The exact market, token, holding or position a few typed parts mean, or what is missing to say it. The reader of a person's words and the typed rules of a model (`automation-rules.ts`) both
+ * resolve here, so neither can name something the other would refuse. A null parameter stands for the words the part came from.
+ */
+export type Resolved<T> = { readonly kind: 'FOUND'; readonly subject: T } | { readonly kind: 'MARKETS'; readonly read: ConditionLookup['markets'][number] } | { readonly kind: 'TOKEN'; readonly read: ConditionLookup['tokens'][number] }
+  | { readonly kind: 'PORTFOLIO' } /** Of the person's wallet, on a surface that cannot read it. */ | { readonly kind: 'CHOOSE' }
+  | { readonly kind: 'NEED'; readonly code: NeedCode; readonly params: readonly (string | null)[]; readonly choices: readonly { readonly label: string; readonly subject: T }[] };
+type Unsettled = Exclude<Resolved<never>, { readonly kind: 'FOUND' }>;
+const found = <T>(subject: T): Resolved<T> => ({ kind: 'FOUND', subject }), missing = (code: NeedCode, params: readonly (string | null)[] = []): Unsettled => ({ kind: 'NEED', code, params, choices: [] });
+type Resolving = Pick<ConditionContext, 'facts' | 'reads' | 'owners' | 'market'>;
+/** The market of an id a source gave, with the name it was listed under. */
+export function marketOfId(id: string, ctx: Pick<ConditionContext, 'facts'>): Extract<YieldSubject, { kind: 'MARKET' }> | null {
+  const exact = canonicalMarketId(id), listed = exact && ctx.facts?.markets?.flatMap(read => read.markets).find(market => market.id === exact);
+  return exact ? { kind: 'MARKET', id: exact, ...listed && listed.source === 'DEFILLAMA' ? { label: marketLabel(listed) } : {} } : null;
+}
+const isOf = (market: Pick<MarketOption, 'protocol' | 'protocolName'>, protocol: string) => protocol.split(' ').every(part => plainWords(`${market.protocolName} ${market.protocol}`).split(/\s+/).includes(part));
+/** What a market id names: one of the markets FloFi reads itself, or one a read of this conversation listed. */
+export const listedMarket = (id: string, ctx: Pick<ConditionContext, 'facts'>): MarketOption | null => [...ctx.facts?.markets?.flatMap(read => read.markets) ?? [], ...MARKET_NETWORKS.flatMap(registeredMarkets)].find(market => market.id === id) ?? null;
+/** Whether a market is the one these typed parts are about. Its brand is enough of a protocol's name ("Kamino", "Kamino Lend"); a part nobody said says nothing. */
+export const marketIs = (market: MarketOption, { asset, protocol, network }: { readonly asset: string | null; readonly protocol: string | null; readonly network: string | null }): boolean =>
+  (!asset || market.symbol.toLowerCase() === asset.toLowerCase()) && (!network || market.network === network) && (!protocol || isOf(market, protocol.split(' ')[0]!));
+/** The one network FloFi knows a protocol's markets on; null when it has several, or none FloFi reads itself. */
+export function networkOfProtocol(protocol: string): string | null {
+  const name = protocolWords(protocol), networks = MARKET_NETWORKS.filter(network => registeredMarkets(network).some(market => isOf(market, name)));
+  return networks.length === 1 ? networks[0]! : null;
+}
+/** A protocol's name as its markets are compared by it: "aave-v3" and "Aave V3" are one. */
+export const protocolWords = (protocol: string): string => plainWords(protocol).replace(/\s+/g, ' ').trim();
+/** One market by protocol, network and asset, as exactly one id of the yield service. `said`: the protocol as it was written, for a question about one FloFi does not know. */
+export function marketFor({ asset, protocol, network, said }: { readonly asset: string; readonly protocol: string; readonly network: string; readonly said: string | null }, ctx: Resolving): Resolved<Extract<YieldSubject, { kind: 'MARKET' }>> {
+  const asked = [{ network, search: '' }, { network, search: protocol }], reads = asked.map(ask => ctx.reads.markets ? ctx.facts?.markets?.find(read => read.network === network && read.search === ask.search) : ask.search ? undefined : { network, search: '', markets: registeredMarkets(network), more: true, complete: true });
+  const fits = (market: MarketOption) => market.symbol.toLowerCase() === asset.toLowerCase() && isOf(market, protocol), listed = reads[0];
+  if (!listed) return { kind: 'MARKETS', read: asked[0]! };
+  let markets = listed.markets.filter(fits), complete = listed.complete;
+  if (!markets.length && listed.more && ctx.reads.markets) { const longer = reads[1]; if (!longer) return { kind: 'MARKETS', read: asked[1]! }; markets = longer.markets.filter(fits); complete &&= longer.complete; }
+  const subject = (market: MarketOption) => ({ kind: 'MARKET' as const, id: market.id, ...market.source === 'DEFILLAMA' ? { label: marketLabel(market) } : {} });
+  if (markets.length === 1) return found(subject(markets[0]!));
+  const known = listed.markets.find(market => fits({ ...market, symbol: asset })), params = [asset, known?.protocolName ?? said, networkIdentity(network)?.name ?? network];
+  // A surface that cannot ask the yield service knows only the markets FloFi reads itself: another protocol's may well exist.
+  if (!markets.length) return missing(!ctx.reads.markets && !known ? 'MARKET_HERE' : complete ? 'MARKET_NONE' : 'MARKETS_UNREAD', params);
+  return { kind: 'NEED', code: 'MARKET', params, choices: markets.slice(0, 6).map(market => ({ label: `${market.protocolName} · ${market.symbol}${market.note ? ` · ${market.note}` : ''}`, subject: subject(market) })) };
+}
+/** An exact token by its address. An EVM address says nothing of its network; its decimals come from the official catalog, the conversation or one read. */
+export function tokenAtAddress(address: string, network: string | null, ctx: Resolving): Resolved<MarketToken> {
+  const on = address.startsWith('0x') ? network : network ?? 'solana', chain = on ? networkIdentity(on)?.chain ?? null : null;
+  if (!on || !chain) return missing('NETWORK', [null]);
+  if ((on === 'solana') === address.startsWith('0x')) return missing('TOKEN', [null]);
+  const known = [...ctx.market?.list ?? [], ...ctx.market?.focus ?? []].find(token => (token.chain ?? SOLANA_MAINNET_CHAIN) === chain && (on === 'solana' ? token.address === address : token.address.toLowerCase() === address.toLowerCase()) && typeof token.decimals === 'number');
+  const listed = resolveAssetReference(chain, address), stated = listed.kind === 'FOUND' && listed.asset.address ? { symbol: listed.asset.symbol, decimals: listed.asset.decimals } : known ? { symbol: known.symbol, decimals: known.decimals! } : null;
+  const exact = (symbol: string | null, decimals: number): Resolved<MarketToken> => { const token = automationToken(on as TokenNetwork, { address, symbol, decimals }); return token ? found(token) : missing('TOKEN', [null]); };
+  if (stated) return exact(stated.symbol, stated.decimals);
+  const read = ctx.facts?.research?.find(item => item.address === address && (item.chain ?? SOLANA_MAINNET_CHAIN) === chain), about = read?.view?.research.token ?? null;
+  if (!read && ctx.reads.tokens) return { kind: 'TOKEN', read: { address, chain } };
+  return about && typeof about.decimals === 'number' ? exact(about.symbol ?? null, about.decimals) : missing('DECIMALS', [null]);
+}
+/** A symbol names a token only where it is exact: the one the official catalog of a stated network gives it to, or the only one of that name the conversation listed (`ref`). */
+export function tokenBySymbol(symbol: string, network: string | null, ctx: Pick<ConditionContext, 'market'>): { readonly token: MarketToken } | { readonly ref: MarketTokenRef } | null {
+  const same = [...ctx.market?.list ?? [], ...ctx.market?.focus ?? []].filter(token => token.symbol?.replace(/^\$/, '').toLowerCase() === symbol.toLowerCase() && (!network || networkIdentity(token.chain ?? SOLANA_MAINNET_CHAIN)?.key === network));
+  const distinct = [...new Map(same.map(token => [`${token.chain ?? ''}:${token.address}`, token])).values()], listed = network ? resolveAssetReference(networkIdentity(network)?.chain ?? '', symbol) : null;
+  if (listed?.kind === 'FOUND' && listed.asset.address) { const token = automationToken(network as TokenNetwork, { address: listed.asset.address, symbol: listed.asset.symbol, decimals: listed.asset.decimals }); if (token) return { token }; }
+  return distinct.length === 1 ? { ref: distinct[0]! } : null;
+}
+/** The snapshot of the connected wallets, read in their owner's browser and never by a model. */
+const ownSnapshot = (ctx: Resolving): Unsettled | { readonly kind: 'FOUND'; readonly subject: PortfolioSnapshot } => !ctx.reads.portfolio ? { kind: 'CHOOSE' } : !ctx.owners.length ? missing('WALLET', [null]) : !ctx.facts?.portfolio ? { kind: 'PORTFOLIO' }
+  : ctx.facts.portfolio.ok ? { kind: 'FOUND', subject: ctx.facts.portfolio.snapshot } : missing('WALLET_UNREAD');
+/** The networks whose balances of the connected wallets were not read whole. A search for unlisted tokens that stopped early is not one: what the catalog lists was read. */
+function unreadNetworks(snapshot: PortfolioSnapshot, owners: ConditionContext['owners']): readonly string[] {
+  const mine = new Set(snapshot.wallets.flatMap((wallet, i) => owners.some(owner => owner.namespace === wallet.namespace && (owner.namespace === 'eip155' ? owner.address.toLowerCase() === wallet.address.toLowerCase() : owner.address === wallet.address)) ? [i] : []));
+  return [...new Set(snapshot.coverage.networks.filter(item => mine.has(item.wallet) && item.status !== 'COMPLETE' && item.status !== 'NOT_ENABLED').map(item => item.network))];
+}
+/** An asset of the person's own wallet. `address`: the one they picked where several have its symbol. */
+export function holdingFor({ asset, network, address = null }: { readonly asset: string; readonly network: string | null; readonly address?: string | null }, ctx: Resolving): Resolved<HoldingSubject> {
+  // A network's own coin needs no wallet to be known.
+  if (network && ctx.reads.portfolio && nativeAsset(network).symbol === asset.toUpperCase()) return found({ network, address: null, ...nativeAsset(network) });
+  const own = ownSnapshot(ctx);
+  if (own.kind !== 'FOUND') return own;
+  const snapshot = own.subject, held = ctx.owners.flatMap(owner => holdingChoices(snapshot, owner)).filter(choice => choice.subject.symbol.toLowerCase() === asset.toLowerCase() && (!network || choice.subject.network === network));
+  // Any contract can call itself USDC and be sent to a wallet: only the one the official catalog of its network lists under that symbol is taken without asking.
+  const listed = held.filter(({ subject }) => { if (subject.address === null) return true; const official = resolveAssetReference(networkIdentity(subject.network)?.chain ?? '', subject.address); return official.kind === 'FOUND' && official.asset.symbol.toLowerCase() === subject.symbol.toLowerCase(); });
+  const picked = address && held.find(({ subject }) => subject.address !== null && (subject.address.startsWith('0x') ? subject.address.toLowerCase() === address.toLowerCase() : subject.address === address));
+  if (picked) return found(picked.subject);
+  const unread = unreadNetworks(snapshot, ctx.owners).filter(name => !network || name === network), named = (name: string) => networkIdentity(name)?.name ?? name;
+  /** Where the official one may be, unread. */
+  const official = unread.filter(name => nativeAsset(name).symbol === asset.toUpperCase() || resolveAssetReference(networkIdentity(name)?.chain ?? '', asset).kind === 'FOUND');
+  if (listed.length) {
+    // A coin of a network with no balance stated is one this wallet does not hold, or one FloFi could not read there.
+    const there = listed.filter(choice => choice.balance !== null || choice.subject.address !== null || unread.includes(choice.subject.network)), shown = there.length ? there : listed;
+    const gaps = network ? [] : official.filter(name => !shown.some(choice => choice.subject.network === name));
+    if (shown.length === 1 && !gaps.length) return found(shown[0]!.subject);
+    const choices = shown.slice(0, 6).map(({ subject }) => ({ label: named(subject.network), subject }));
+    return gaps.length ? { kind: 'NEED', code: 'HOLDING_PART', params: [null, gaps.map(named).join(', ')], choices } : { kind: 'NEED', code: 'NETWORK', params: [null], choices };
+  }
+  if (held.length && !official.length) return { kind: 'NEED', code: 'HOLDING', params: [asset], choices: held.slice(0, 6).map(({ subject }) => ({ label: `${subject.symbol} (${subject.address!.slice(0, 6)}…${subject.address!.slice(-4)}) · ${named(subject.network)}`, subject })) };
+  return missing(ctx.owners.some(owner => unreadPart(snapshot, owner, 'ASSETS').networks.some(name => !network || name === network)) ? 'WALLET_UNREAD' : 'HOLDING_NONE', [asset]);
+}
+/** A position of the person's own wallet that states this metric. `protocol`: as `protocolWords` writes it. `mark`: the one they picked. */
+export function positionFor(metric: Metric, { protocol, network, assets, mark = null }: { readonly protocol: string | null; readonly network: string | null; readonly assets: readonly string[]; readonly mark?: string | null }, ctx: Resolving): Resolved<PositionSubject> {
+  const own = ownSnapshot(ctx);
+  if (own.kind !== 'FOUND') return own;
+  const snapshot = own.subject, all = ctx.owners.flatMap(owner => positionChoices(snapshot, owner)).filter(choice => positionStates(choice, metric)), wanted = protocol?.split(' ') ?? [];
+  const fits = all.filter(choice => wanted.every(part => plainWords(choice.subject.protocol).split(/\s+/).includes(part)) && (!network || choice.subject.network === network) && assets.every(symbol => choice.assets.some(held => held.toLowerCase() === symbol.toLowerCase())));
+  const one = mark ? fits.find(choice => positionMark(choice.subject) === mark) : fits.length === 1 ? fits[0]! : undefined, gaps = ctx.owners.map(owner => unreadPart(snapshot, owner, 'POSITIONS'));
+  // One position in what was read is not the only one the person has when a part was not.
+  const partly = one && !mark && !(protocol && network) && gaps.some(gap => gap.temporary && gap.networks.some(name => !network || name === network));
+  if (one && !partly) return found(one.subject);
+  if (!fits.length) return missing(gaps.some(gap => gap.networks.some(name => !network || name === network)) ? 'WALLET_UNREAD' : 'POSITION_NONE', [null]);
+  return { kind: 'NEED', code: partly ? 'POSITION_PART' : 'POSITION', params: [null], choices: fits.slice(0, 6).map(choice => ({ label: `${choice.subject.protocol} · ${networkIdentity(choice.subject.network)?.name ?? choice.subject.network} · ${choice.assets.join(', ')}`, subject: choice.subject })) };
+}
+
 // ── One reading ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 type Leaf = DraftPredicate;
 class Reader {
@@ -102,6 +213,14 @@ class Reader {
   id() { return `t${++this.ids}`; }
   need(code: NeedCode, words: readonly Word[], params: readonly string[] = [], choices?: readonly Choice[]) { const [at, end] = spanOf(words); this.needs.push({ code, at, end, params, ...choices ? { choices } : {} }); return null; }
   strange(kind: Odd['kind'], words: readonly Word[], said: readonly Word[] = words, fixed = has(words, 'NOT', 'NEITHER', 'UNLESS') || TURNS.test(foldText(this.raw(said)))) { const [at, end] = spanOf(words); if (!this.odd.some(item => item.at === at && item.end === end)) this.odd.push({ kind, at, end, said: spanOf(said), ...fixed ? { fixed } : {} }); return null; }
+  /** What typed parts resolved to, back in the words they came from. `again`: the text that stands for a choice, put after them. */
+  settled<T>(value: Resolved<T>, given: readonly Word[], again: (subject: T, code: NeedCode) => string = () => ''): T | null {
+    if (value.kind === 'FOUND') return value.subject;
+    if (value.kind === 'MARKETS') this.ask(value.read); else if (value.kind === 'TOKEN') this.tokens.push(value.read); else if (value.kind === 'PORTFOLIO') this.portfolio = true; else if (value.kind === 'CHOOSE') this.choose.push(this.quote(given));
+    if (value.kind !== 'NEED') return null;
+    const [, end] = spanOf(given), choices = value.choices.map(({ label, subject }) => ({ label, request: rewritten(this.text, [[end, end, again(subject, value.code)]]) }));
+    return this.need(value.code, given, value.params.map(param => param ?? this.quote(given)), choices.length ? choices : undefined);
+  }
   raw(words: readonly Word[]) { const [at, end] = spanOf(words); return this.text.slice(at, end).replace(/\s+/g, ' ').trim(); }
 
   // ── The shape: and, or, unless, brackets ────────────────────────────────────────────────────────────────────────────────────────────
@@ -490,30 +609,17 @@ class Reader {
       return { asset: symbol as (typeof PRICED)[number] };
     }
     if (networks.length > 1) this.strange('UNREAD', networks.slice(1));
-    const token = side ? side.k === 'ADDRESS' ? this.tokenAt(side.address, networks[0]?.network ?? null, side, given) : this.tokenCalled(side.k === 'ASSET' ? side.symbol : side.token!, networks[0]?.network ?? null, side) : this.tokenOf(this.ctx.market!.focus[0]!, given);
+    const token = side ? side.k === 'ADDRESS' ? this.tokenAt(side.address, networks[0]?.network ?? null, side) : this.tokenCalled(side.k === 'ASSET' ? side.symbol : side.token!, networks[0]?.network ?? null, side) : this.tokenOf(this.ctx.market!.focus[0]!, given);
     return { asset: 'TOKEN', token } as DraftPrice;
   }
-  tokenAt(address: string, network: string | null, word: Word, given: readonly Word[]): MarketToken | null {
-    const on = address.startsWith('0x') ? network : network ?? 'solana', chain = on ? networkIdentity(on)?.chain ?? null : null;
-    if (!on || !chain) return this.need('NETWORK', [word], [this.quote([word])]);
-    if ((on === 'solana') === address.startsWith('0x')) return this.need('TOKEN', [word], [this.quote([word])]);
-    const known = [...this.ctx.market?.list ?? [], ...this.ctx.market?.focus ?? []].find(token => (token.chain ?? SOLANA_MAINNET_CHAIN) === chain && (on === 'solana' ? token.address === address : token.address.toLowerCase() === address.toLowerCase()) && typeof token.decimals === 'number');
-    const listed = resolveAssetReference(chain, address), found = listed.kind === 'FOUND' && listed.asset.address ? { symbol: listed.asset.symbol, decimals: listed.asset.decimals } : known ? { symbol: known.symbol, decimals: known.decimals! } : null;
-    if (found) return this.token(on, address, found.symbol, found.decimals) ?? this.need('TOKEN', [word], [this.quote([word])]);
-    const read = this.ctx.facts?.research?.find(item => item.address === address && (item.chain ?? SOLANA_MAINNET_CHAIN) === chain), about = read?.view?.research.token ?? null;
-    if (!read && this.ctx.reads.tokens) { this.tokens.push({ address, chain }); return null; }
-    return about && typeof about.decimals === 'number' ? this.token(on, address, about.symbol ?? null, about.decimals) ?? this.need('TOKEN', given, [this.quote([word])]) : this.need('DECIMALS', [word], [this.quote([word])]);
-  }
-  /** A symbol names a token only where it is exact: one the conversation listed, or the one the official catalog of a stated network gives that symbol to. */
+  tokenAt(address: string, network: string | null, word: Word): MarketToken | null { return this.settled(tokenAtAddress(address, network, this.ctx), [word]); }
   tokenCalled(symbol: string, network: string | null, word: Word): MarketToken | null {
-    const same = [...this.ctx.market?.list ?? [], ...this.ctx.market?.focus ?? []].filter(token => token.symbol?.replace(/^\$/, '').toLowerCase() === symbol.toLowerCase() && (!network || networkIdentity(token.chain ?? SOLANA_MAINNET_CHAIN)?.key === network));
-    const distinct = [...new Map(same.map(token => [`${token.chain ?? ''}:${token.address}`, token])).values()], listed = network ? resolveAssetReference(networkIdentity(network)?.chain ?? '', symbol) : null;
-    if (listed?.kind === 'FOUND' && listed.asset.address) { const token = this.token(network!, listed.asset.address, listed.asset.symbol, listed.asset.decimals); if (token) return token; }
-    return distinct.length === 1 ? this.tokenOf(distinct[0]!, [word]) : this.need('TOKEN', [word], [symbol]);
+    const named = tokenBySymbol(symbol, network, this.ctx);
+    return named && 'token' in named ? named.token : named ? this.tokenOf(named.ref, [word]) : this.need('TOKEN', [word], [symbol]);
   }
   tokenOf(ref: NonNullable<ConditionContext['market']>['focus'][number], given: readonly Word[]): MarketToken | null {
     const network = networkIdentity(ref.chain ?? SOLANA_MAINNET_CHAIN)?.key ?? null;
-    return network && typeof ref.decimals === 'number' ? this.token(network, ref.address, ref.symbol, ref.decimals) ?? this.need('TOKEN', given, [ref.symbol ?? ref.address]) : network ? this.tokenAt(ref.address, network, given[0]!, given) : this.need('TOKEN', given, [ref.symbol ?? ref.address]);
+    return network && typeof ref.decimals === 'number' ? this.token(network, ref.address, ref.symbol, ref.decimals) ?? this.need('TOKEN', given, [ref.symbol ?? ref.address]) : network ? this.tokenAt(ref.address, network, given[0]!) : this.need('TOKEN', given, [ref.symbol ?? ref.address]);
   }
   token(network: string, address: string, symbol: string | null, decimals: number): MarketToken | null { return automationToken(network as TokenNetwork, { address, symbol, decimals }); }
   /** "A is 5% above B", "A is above B", "the difference between A and B is above 1%": of prices in percent, of rates in percentage points. */
@@ -584,8 +690,8 @@ class Reader {
   }
   /** One market by protocol, network and asset, as exactly one id of the yield service; or the highest rate FloFi can use for one asset. */
   marketOf(words: readonly Word[], given: readonly Word[]): YieldSubject | null {
-    const chosen = of(words, 'MARKET')[0], id = chosen && canonicalMarketId(chosen.id);
-    if (id) { const listed = this.ctx.facts?.markets?.flatMap(read => read.markets).find(market => market.id === id); return { kind: 'MARKET', id, ...listed && listed.source === 'DEFILLAMA' ? { label: marketLabel(listed) } : {} }; }
+    const chosen = of(words, 'MARKET')[0], exact = chosen && marketOfId(chosen.id, this.ctx);
+    if (exact) return exact;
     const assets = of(words, 'ASSET'), protocols = of(words, 'PROTOCOL'), networks = of(words, 'NETWORK');
     // "USDC on Solana" may be written "Solana USDC": the network's name beside the asset is the network.
     const place = !networks.length && assets.length === 2 ? assets.find(w => w.network !== null) : undefined, asset = assets.find(w => w !== place), network = networks[0]?.network ?? place?.network ?? (protocols[0] && SOLANA_ONLY.has(protocols[0].name) ? 'solana' : null);
@@ -600,60 +706,16 @@ class Reader {
     if (!protocols.length) this.need('PROTOCOL', given, [this.quote(given)]);
     if (!network) this.need('NETWORK', given, [this.quote(given)]);
     if (!asset || !protocols.length || !network) return null;
-    const { name } = protocols[0]!, asked = [{ network, search: '' }, { network, search: name }], reads = asked.map(ask => this.ctx.reads.markets ? this.ctx.facts?.markets?.find(read => read.network === network && read.search === ask.search) : ask.search ? undefined : { network, search: '', markets: registeredMarkets(network), more: true, complete: true });
-    const fits = (market: MarketOption) => market.symbol.toLowerCase() === asset.symbol.toLowerCase() && name.split(' ').every(part => plainWords(`${market.protocolName} ${market.protocol}`).split(/\s+/).includes(part));
-    const listed = reads[0];
-    if (!listed) { this.ask(asked[0]!); return null; }
-    let found = listed.markets.filter(fits), complete = listed.complete;
-    if (!found.length && listed.more && this.ctx.reads.markets) { const longer = reads[1]; if (!longer) { this.ask(asked[1]!); return null; } found = longer.markets.filter(fits); complete &&= longer.complete; }
-    if (found.length === 1) { const [market] = found as [MarketOption]; return { kind: 'MARKET', id: market.id, ...market.source === 'DEFILLAMA' ? { label: marketLabel(market) } : {} }; }
-    const where = networkIdentity(network)?.name ?? network, params = [asset.symbol, listed.markets.find(market => fits({ ...market, symbol: asset.symbol }))?.protocolName ?? this.quote(protocols), where];
-    // A surface that cannot ask the yield service knows only the markets FloFi reads itself: another protocol's may well exist.
-    if (!found.length && !this.ctx.reads.markets && !listed.markets.some(market => fits({ ...market, symbol: asset.symbol }))) return this.need('MARKET_HERE', given, params);
-    if (!found.length) return this.need(complete ? 'MARKET_NONE' : 'MARKETS_UNREAD', given, params);
-    const [, end] = spanOf(given), shown = found.slice(0, 6);
-    return this.need('MARKET', given, params, shown.map(market => ({ label: `${market.protocolName} · ${market.symbol}${market.note ? ` · ${market.note}` : ''}`, request: rewritten(this.text, [[end, end, ` [market:${market.id}]`]]) })));
+    return this.settled(marketFor({ asset: asset.symbol, protocol: protocols[0]!.name, network, said: this.quote(protocols) }, this.ctx), given, market => ` [market:${market.id}]`);
   }
   ask(read: { readonly network: string; readonly search: string }) { if (!this.markets.some(item => item.network === read.network && item.search === read.search)) this.markets.push(read); }
 
   // ── The owner's own wallet: read in their browser, never by a model ─────────────────────────────────────────────────────────────────
-  wallet(given: readonly Word[]): PortfolioSnapshot | null {
-    if (!this.ctx.reads.portfolio) { this.choose.push(this.quote(given)); return null; }
-    if (!this.ctx.owners.length) return this.need('WALLET', given, [this.quote(given)]);
-    const read = this.ctx.facts?.portfolio;
-    if (!read) { this.portfolio = true; return null; }
-    return read.ok ? read.snapshot : this.need('WALLET_UNREAD', given);
-  }
   holding(words: readonly Word[], given: readonly Word[]): DraftSubject | null {
     const assets = of(words, 'ASSET'), place = assets.length === 2 && !has(words, 'NETWORK') ? assets.find(w => w.network !== null) : undefined, asset = assets.find(w => w !== place), network = of(words, 'NETWORK')[0]?.network ?? place?.network ?? null;
     if (!asset || assets.length > (place ? 2 : 1) || of(words, 'NETWORK').length > 1 || has(words, 'ADDRESS')) return asset ? this.strange('UNREAD', given) : this.need('ASSET', given, [this.quote(given)]);
-    // A network's own coin needs no wallet to be known.
-    if (network && this.ctx.reads.portfolio && nativeAsset(network).symbol === asset.symbol.toUpperCase()) return { network, address: null, ...nativeAsset(network) };
-    const snapshot = this.wallet(given);
-    if (!snapshot) return null;
-    const held = this.ctx.owners.flatMap(owner => holdingChoices(snapshot, owner)).filter(choice => choice.subject.symbol.toLowerCase() === asset.symbol.toLowerCase() && (!network || choice.subject.network === network)), [, end] = spanOf(given), chosen = of(words, 'TOKEN')[0];
-    // Any contract can call itself USDC and be sent to a wallet: only the one the official catalog of its network lists under that symbol is taken without asking.
-    const listed = held.filter(({ subject }) => { if (subject.address === null) return true; const found = resolveAssetReference(networkIdentity(subject.network)?.chain ?? '', subject.address); return found.kind === 'FOUND' && found.asset.symbol.toLowerCase() === subject.symbol.toLowerCase(); });
-    const picked = chosen && held.find(({ subject }) => subject.address !== null && (subject.address.startsWith('0x') ? subject.address.toLowerCase() === chosen.address.toLowerCase() : subject.address === chosen.address));
-    if (picked) return picked.subject;
-    const unread = this.unreadNetworks(snapshot).filter(name => !network || name === network), named = (name: string) => networkIdentity(name)?.name ?? name;
-    /** Where the official one may be, unread. */
-    const official = unread.filter(name => nativeAsset(name).symbol === asset.symbol.toUpperCase() || resolveAssetReference(networkIdentity(name)?.chain ?? '', asset.symbol).kind === 'FOUND');
-    if (listed.length) {
-      // A coin of a network with no balance stated is one this wallet does not hold, or one FloFi could not read there.
-      const there = listed.filter(choice => choice.balance !== null || choice.subject.address !== null || unread.includes(choice.subject.network)), found = there.length ? there : listed;
-      const missing = network ? [] : official.filter(name => !found.some(choice => choice.subject.network === name));
-      if (found.length === 1 && !missing.length) return found[0]!.subject;
-      const choices = found.slice(0, 6).map(choice => ({ label: named(choice.subject.network), request: rewritten(this.text, [[end, end, ` on ${named(choice.subject.network)}`]]) }));
-      return missing.length ? this.need('HOLDING_PART', given, [this.quote(given), missing.map(named).join(', ')], choices) : this.need('NETWORK', given, [this.quote(given)], choices);
-    }
-    if (held.length && !official.length) return this.need('HOLDING', given, [asset.symbol], held.slice(0, 6).map(({ subject }) => ({ label: `${subject.symbol} (${subject.address!.slice(0, 6)}…${subject.address!.slice(-4)}) · ${named(subject.network)}`, request: rewritten(this.text, [[end, end, ` [asset:${subject.address}]`]]) })));
-    return this.need(this.ctx.owners.some(owner => unreadPart(snapshot, owner, 'ASSETS').networks.some(name => !network || name === network)) ? 'WALLET_UNREAD' : 'HOLDING_NONE', given, [asset.symbol]);
-  }
-  /** The networks whose balances of the connected wallets were not read whole. A search for unlisted tokens that stopped early is not one: what the catalog lists was read. */
-  unreadNetworks(snapshot: PortfolioSnapshot): readonly string[] {
-    const mine = new Set(snapshot.wallets.flatMap((wallet, i) => this.ctx.owners.some(owner => owner.namespace === wallet.namespace && (owner.namespace === 'eip155' ? owner.address.toLowerCase() === wallet.address.toLowerCase() : owner.address === wallet.address)) ? [i] : []));
-    return [...new Set(snapshot.coverage.networks.filter(item => mine.has(item.wallet) && item.status !== 'COMPLETE' && item.status !== 'NOT_ENABLED').map(item => item.network))];
+    return this.settled(holdingFor({ asset: asset.symbol, network, address: of(words, 'TOKEN')[0]?.address ?? null }, this.ctx), given,
+      (subject, code) => code === 'HOLDING' ? ` [asset:${subject.address}]` : ` on ${networkIdentity(subject.network)?.name ?? subject.network}`);
   }
   balance(words: readonly Word[], given: readonly Word[]): DraftNode | null {
     const number = numbersOf(words)[0], range = of(words, 'RANGE')[0], unit = number?.n.unit ?? range?.a.unit ?? null, metric: Metric = unit === 'USD' || has(words, 'WORTH') && unit !== 'ASSET' ? 'BALANCE_USD' : 'BALANCE';
@@ -674,18 +736,8 @@ class Reader {
   position(metric: Metric, words: readonly Word[], given: readonly Word[]): DraftNode | null {
     const protocols = of(words, 'PROTOCOL'), networks = of(words, 'NETWORK'), assets = of(words, 'ASSET').map(w => w.symbol.toLowerCase()), plain = words.filter(w => w.k !== 'CURRENT' && w.k !== 'WORTH');
     if (protocols.length > 1 || networks.length > 1 || has(words, 'ADDRESS', 'MARKET')) return this.strange('UNREAD', given);
-    const snapshot = this.wallet(given);
-    if (!snapshot) return this.level(metric, null, plain, given);
-    const all = this.ctx.owners.flatMap(owner => positionChoices(snapshot, owner)).filter(choice => positionStates(choice, metric)), wanted = protocols[0]?.name.split(' ') ?? [], pick = of(words, 'PICK').at(-1)?.mark;
-    const found = all.filter(choice => wanted.every(part => plainWords(choice.subject.protocol).split(/\s+/).includes(part)) && (!networks[0] || choice.subject.network === networks[0].network) && assets.every(symbol => choice.assets.some(held => held.toLowerCase() === symbol)));
-    const one = pick ? found.find(choice => positionMark(choice.subject) === pick) : found.length === 1 ? found[0]! : undefined, gaps = this.ctx.owners.map(owner => unreadPart(snapshot, owner, 'POSITIONS'));
-    // One position in what was read is not the only one the person has when a part was not.
-    const partly = one && !pick && !(protocols[0] && networks[0]) && gaps.some(gap => gap.temporary && gap.networks.some(name => !networks[0] || name === networks[0].network));
-    if (one && !partly) return this.level(metric, one.subject, plain, given);
-    if (!found.length) this.need(this.ctx.owners.some(owner => unreadPart(snapshot, owner, 'POSITIONS').networks.some(name => !networks[0] || name === networks[0].network)) ? 'WALLET_UNREAD' : 'POSITION_NONE', given, [this.quote(given)]);
-    else { const [, end] = spanOf(given);
-      this.need(partly ? 'POSITION_PART' : 'POSITION', given, [this.quote(given)], found.slice(0, 6).map(choice => ({ label: `${choice.subject.protocol} · ${networkIdentity(choice.subject.network)?.name ?? choice.subject.network} · ${choice.assets.join(', ')}`, request: rewritten(this.text, [[end, end, ` [pick:${positionMark(choice.subject)}]`]]) }))); }
-    return this.level(metric, null, plain, given);
+    const found = positionFor(metric, { protocol: protocols[0]?.name ?? null, network: networks[0]?.network ?? null, assets, mark: of(words, 'PICK').at(-1)?.mark ?? null }, this.ctx);
+    return this.level(metric, this.settled(found, given, subject => ` [pick:${positionMark(subject)}]`), plain, given);
   }
 }
 

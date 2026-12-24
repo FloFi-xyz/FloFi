@@ -95,7 +95,10 @@ describe('a channel conversation with the agent', () => {
     expect(asked.outcome).toBe('COPILOT_CLARIFICATION');
     expect(body(asked).length).toBeGreaterThan(0);
     const d = chat([{ ok: false, code: 'COPILOT_BUSY' }]);
-    expect((await d.say('tell me about lending')).outcome).toBe('COPILOT_FAILED');
+    expect((await d.say('write me a poem about lending rates')).outcome).toBe('COPILOT_FAILED');
+    // BUILD-FLOFI-AI-ORCHESTRATION-001: what FloFi has an explanation of its own for is still explained, after the one call that failed.
+    const e = chat([{ ok: false, code: 'COPILOT_BUSY' }]);
+    expect((await e.say('tell me about lending')).outcome).toBe('COPILOT_ANSWER'); expect(e.requests).toHaveLength(1);
   });
   it('still refuses secrets and exact commands never reach the model', async () => {
     const c = chat([]);

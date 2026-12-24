@@ -111,6 +111,12 @@ describe('Guided automation creation', () => {
       schedule: { ...editing.schedule, timezone: editing.timezone }, limits: editing.limits }), false);
     expect(f.create).not.toHaveBeenCalled();
   });
+  it('names what a cap is counted in: of a sale the asset it sells, of a purchase the coin it spends', async () => {
+    for (const [side, unit] of [['SELL', 'ETH'], ['BUY', 'USDC']] as const) {
+      host.unmount(); host = new HookHarness(); const initial = { name: 'Capped', side, amount: '1', maxPerExecution: '2', periodAmount: '3' }; await submit(form(initial)); expect(textOf(form(initial))).toContain(`Max per execution (${unit})`); expect(find(form(initial), e => e.props['aria-label'] === `Max amount per period (${unit})`).value).toBe('3');
+      await submit(form(initial)); expect(textOf(form(initial))).toContain(`Max per execution2 ${unit}`); expect(textOf(form(initial))).toContain(`Max amount per period3 ${unit} / week`);
+    }
+  });
   it('offers UTC and the named time zones where the hour is set and on the last look, and any other in its field', async () => {
     const zone = (tree: ReactNode) => nodes(tree).filter(e => e.type === ZoneChoice as unknown).map(e => e.props as { value: string; others?: boolean; onChange(timezone: string): void });
     expect(zone(form())).toEqual([]); await submit(form()); change(form(), 'Time zone', 'Asia/Tokyo'); expect(zone(form())).toEqual([expect.objectContaining({ value: 'Asia/Tokyo', others: false })]);
@@ -1029,6 +1035,15 @@ describe('P06: account-level Telegram in the Notifications section', () => {
       expect(surface(again)).toMatchObject({ state: 'linked', detail: null });
       expect(surface(second)).toMatchObject({ state: 'linked', detail: null });
       again.unmount(); second.unmount();
+    });
+
+    it('BUILD-FLOFI-AI-ORCHESTRATION-001: with the account of the page it connects and disconnects for that one alone, says when another is signed in, and leaves the portfolio grant to the pages', async () => {
+      const scoped = (harness: HookHarness, more: object = {}) => { let view!: View; harness.render(() => AccountTelegram({ owner, ...more, render: value => { view = value; return null; } })); return view; };
+      const ready = async (harness: HookHarness, more: object = {}) => { for (let i = 0; i < 2; i++) { scoped(harness, more); await flush(); } return scoped(harness, more); }, chat = { scope: 'page', grant: false }, one = new HookHarness();
+      vi.mocked(createTelegramLinkCode).mockResolvedValueOnce({ ok: false, code: 'ACCOUNT_SESSION_CHANGED' }); (await ready(one, chat)).connect(); await flush(); expect(createTelegramLinkCode).toHaveBeenLastCalledWith(owner, 'page'); expect(textOf(scoped(one, chat).detail)).toContain('This browser is now signed in to another account. Reload the page.');
+      one.unmount(); f.overview.mockResolvedValue({ ok: true, value: { ...overview, telegram: telegram({ linked: true, holdsWallet: true, portfolio: { enabled: false, revision: 'rev' } }) } }); const card = new HookHarness(), account = new HookHarness();
+      const inChat = await ready(card, chat); expect(inChat).toMatchObject({ state: 'linked', detail: null }); expect(textOf((await ready(account)).detail)).toContain('Allow read-only portfolio access');
+      vi.mocked(unlinkTelegram).mockResolvedValueOnce({ ok: true, value: { unlinked: true, linked: false } }); inChat.disconnect(); await flush(); expect(unlinkTelegram).toHaveBeenLastCalledWith(owner, 'page'); card.unmount(); account.unmount();
     });
 
     it('MASTER-003 P13: a link ended in My account drops what the Automations page remembers of it', async () => {

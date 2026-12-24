@@ -125,6 +125,8 @@ async function change(work: () => Promise<GuardianChangeResult>): Promise<Guardi
   publish({ ...entry, busy: true });
   let result: GuardianChangeResult;
   try { result = await work(); } catch { result = { ok: false, code: 'AUTOMATION_UNAVAILABLE' }; }
+  // The server compared the account the page was loaded for with the one signed in now.
+  if (!result.ok && result.code === 'ACCOUNT_SESSION_CHANGED') result = { ok: false, code: 'ACCOUNT_CHANGED' };
   announceGuardianChange(result.ok ? result.value : []);
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([askSoon(), new Promise<void>(resolve => { timer = setTimeout(resolve, SETTLE_MS); })]);

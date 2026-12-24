@@ -3,6 +3,7 @@ import { JUPITER_PERPS_MAINNET } from '@defi-workflow-engine/action-registry';
 import type { JupiterPerpsMarketId, JupiterPerpsSideId } from '@defi-workflow-engine/workflow-contracts';
 import { perpsUsdAmount } from './jupiter-perps-presentation';
 import { canonicalPerpsLeverage, JUPITER_PERPS_DEFAULT_SLIPPAGE, type JupiterPerpsCloseInput, type JupiterPerpsOpenInput } from './jupiter-perps-authoring';
+import { changedAmount, type AgentAmountChange } from './agent-typed';
 import { amountReadings } from './written-number';
 
 /**
@@ -305,6 +306,9 @@ const COPY = {
     'Isso é um limite, não um valor, e a FloFi nunca escolhe um dentro dele. Quanto USDC exatamente você quer como colateral?'),
   ambiguousMore: text('That could mean adding that amount or multiplying by it, so the plan was not changed. Say the new value, for example "set the leverage to 4x".',
     'Isso pode significar somar esse valor ou multiplicar por ele, então o plano não foi alterado. Diga o novo valor, por exemplo "coloque a alavancagem em 4x".'),
+  // BUILD-FLOFI-AI-ORCHESTRATION-001: a typed change with no prepared open to change (an open position's collateral or leverage is not changed here).
+  noPlan: text('There is no prepared Jupiter Perps plan to change. An open position cannot be edited here: you can open one or close one in full.',
+    'Não há um plano da Jupiter Perps preparado para mudar. Uma posição aberta não pode ser editada aqui: você pode abrir uma ou fechar uma por inteiro.'),
   contradiction: text('The direction and the value you named disagree with the plan, so it was not changed. Say the new value, for example "set the leverage to 3x".',
     'A direção e o valor que você indicou não batem com o plano, então ele não foi alterado. Diga o novo valor, por exemplo "coloque a alavancagem em 3x".'),
 };
@@ -450,6 +454,10 @@ function editPlan(input: string, plan: JupiterPerpsOpenInput, asked: string | nu
     else return { kind: 'ASK', open: { kind: 'EDIT', plan, value }, text: editWhich(value), options: editChoices(value) };
   }
   if (reading.conflict.length) return { kind: 'ASK', open: { kind: 'EDIT', plan, value: null }, text: COPY.editWhat, options: noOptions };
+  return changedPlan(plan, changes);
+}
+/** The plan with the values of `changes` in place of its own (the rest kept), or why it stays as it was. The words' edit and the typed one end here. */
+function changedPlan(plan: JupiterPerpsOpenInput, changes: PerpsDraft): PerpsTurn {
   const edited = (['market', 'side', 'collateral', 'leverage'] as const).filter(field => changes[field] !== undefined && changes[field] !== plan[field]);
   const slippage = changes.slippage !== undefined && changes.slippage !== plan.slippage;
   if (!Object.keys(changes).length) return { kind: 'ASK', open: { kind: 'EDIT', plan, value: null }, text: COPY.editWhat, options: noOptions };
@@ -507,16 +515,23 @@ function relativeEdit(input: string, plan: JupiterPerpsOpenInput): PerpsTurn {
   if (numbers.length !== 1) return { kind: 'REFUSED', text: COPY.relativeAmount, open: null };
   const delta = decimal(numbers[0]!);
   if (delta === null || /^0(\.0+)?$/.test(delta)) return { kind: 'REFUSED', text: COPY.amount, open: null };
-  const field: PerpsField = collateral ? 'collateral' : 'leverage', scale = collateral ? 6 : 2;
+  const field = collateral ? 'collateral' : 'leverage', scale = PLAN_SCALE[field];
   if ((delta.split('.')[1] ?? '').length > scale) return { kind: 'REFUSED', text: collateral ? COPY.amount : COPY.leverageInvalid, open: null };
   const units = toUnits(plan[field], scale) + (plus ? 1n : -1n) * toUnits(delta, scale);
+  return planAt(plan, field, units, reading.draft.slippage);
+}
+/** Decimal places of the plan's numbers: USDC, and a leverage of at most two decimals. */
+const PLAN_SCALE = Object.freeze({ collateral: 6, leverage: 2 } as const);
+/** The plan with one of its numbers at `units` (its new value, never a difference): a collateral above 0, or a leverage the protocol takes. */
+function planAt(plan: JupiterPerpsOpenInput, field: 'collateral' | 'leverage', units: bigint, slippage?: string): PerpsTurn {
+  const max = slippage ? { slippage } : {};
   if (field === 'collateral') {
     if (units <= 0n) return { kind: 'REFUSED', text: COPY.collateralZero, open: null };
-    return { kind: 'OPEN', input: { ...plan, collateral: fromUnits(units, scale), ...reading.draft.slippage ? { slippage: reading.draft.slippage } : {} }, edited: ['collateral'] };
+    return { kind: 'OPEN', input: { ...plan, collateral: fromUnits(units, PLAN_SCALE.collateral), ...max }, edited: ['collateral'] };
   }
   let value: string;
-  try { value = canonicalPerpsLeverage(units <= 0n ? '0' : fromUnits(units, scale)); } catch { return { kind: 'REFUSED', text: COPY.leverageInvalid, open: null }; }
-  return { kind: 'OPEN', input: { ...plan, leverage: value, ...reading.draft.slippage ? { slippage: reading.draft.slippage } : {} }, edited: ['leverage'] };
+  try { value = canonicalPerpsLeverage(units <= 0n ? '0' : fromUnits(units, PLAN_SCALE.leverage)); } catch { return { kind: 'REFUSED', text: COPY.leverageInvalid, open: null }; }
+  return { kind: 'OPEN', input: { ...plan, leverage: value, ...max }, edited: ['leverage'] };
 }
 /** Build 005: where an amount goes ("to Aave", "na Kamino"): a relative edit of the plan names only the plan's own words there. */
 const PLAN_WORD = /^(?:collateral|colateral|margin|margem|garantia|leverage|alavancagem|plan|plano|draft|rascunho|it|sol|btc|eth|long|short|perps?|position|posicao|minus|menos|negative|negativo|mais|more|less)$/;
@@ -817,6 +832,46 @@ export function resolvePerpsClose(request: PerpsCloseRequest, positions: readonl
   }
   if (matches.length === 1 && !requireSelection) return selected(matches[0]!, request.slippage);
   return again({ kind: 'CLOSE', candidates: matches, slippage: request.slippage });
+}
+/**
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: the same request already understood (`domain/guided-flows.ts`: closed values a model typed), so no words are read here.
+ * A value the person did not settle is absent and asked, as in the sentence reader; `unsettled` is a change whose value nobody gave.
+ */
+export type PerpsShift = AgentAmountChange & { readonly field: 'collateral' | 'leverage' };
+export type PerpsAsked =
+  | { readonly op: 'OPEN'; readonly draft: PerpsDraft }
+  /** `part`: they want less than the whole position closed, which FloFi does not do. */
+  | { readonly op: 'CLOSE'; readonly market?: JupiterPerpsMarketId; readonly side?: JupiterPerpsSideId; readonly slippage?: string; readonly part?: boolean;
+    /** Which position is contradicted by their own words: it is asked, never picked among the open ones. */ readonly unsettled?: boolean }
+  | { readonly op: 'POSITIONS'; readonly topic?: PerpsInfoTopic; readonly market?: JupiterPerpsMarketId; readonly side?: JupiterPerpsSideId }
+  | { readonly op: 'CHANGE'; readonly changes: PerpsDraft; readonly by?: PerpsShift; readonly unsettled?: boolean };
+/** The turn of a typed request: the reader's own questions, refusals and results. The caller reads the wallet's positions and resolves a close, as always. */
+export function perpsTurnOf(asked: PerpsAsked, plan: JupiterPerpsOpenInput | null): PerpsTurn {
+  if (asked.op === 'POSITIONS') return asked.topic ? { kind: 'INFO', request: { topic: asked.topic, market: asked.market ?? null, side: asked.side ?? null } } : { kind: 'POSITIONS' };
+  if (asked.op === 'CLOSE' && (asked.part || asked.unsettled)) return { kind: 'REFUSED', text: asked.part ? COPY.partial : COPY.closeOne, open: null };
+  const slippage = asked.op === 'CLOSE' ? asked.slippage : asked.op === 'OPEN' ? asked.draft.slippage : asked.changes.slippage;
+  // A slippage they stated outside the range is refused with it, never replaced by the default.
+  if (slippage !== undefined && !(/^[1-9][0-9]{0,3}$/.test(slippage) && Number(slippage) >= P.minimumSlippageBps && Number(slippage) <= P.maximumSlippageBps))
+    return { kind: 'REFUSED', text: COPY.slippage, open: null };
+  if (asked.op === 'CLOSE') return { kind: 'CLOSE', request: { market: asked.market ?? null, side: asked.side ?? null, slippage: slippage ?? JUPITER_PERPS_DEFAULT_SLIPPAGE } };
+  const { leverage: typed, ...stated } = asked.op === 'OPEN' ? asked.draft : asked.changes;
+  let leverage: string | undefined;
+  try { leverage = typed === undefined ? undefined : canonicalPerpsLeverage(typed); }
+  catch { return { kind: 'REFUSED', text: COPY.leverageInvalid, open: asked.op === 'OPEN' ? { kind: 'OPEN', field: 'leverage', draft: stated } : null }; }
+  const draft: PerpsDraft = { ...stated, ...leverage === undefined ? {} : { leverage } };
+  if (asked.op === 'OPEN') return advance(draft);
+  if (!plan) return { kind: 'REFUSED', text: COPY.noPlan, open: null };
+  if (asked.unsettled) return { kind: 'ASK', open: { kind: 'EDIT', plan, value: null }, text: COPY.editWhat, options: noOptions };
+  if (!asked.by) return changedPlan(plan, draft);
+  const { field, ...by } = asked.by, value = changedAmount(plan[field], by, field === 'leverage' ? 12 : PLAN_SCALE.collateral);
+  // A leverage is never cut to the two decimals it takes: one that needs more is refused.
+  if (field === 'leverage' && (value?.split('.')[1] ?? '').length > PLAN_SCALE.leverage) return { kind: 'REFUSED', text: COPY.leverageInvalid, open: null };
+  const shifted = planAt(plan, field, value === null ? 0n : toUnits(value, PLAN_SCALE[field]));
+  if (shifted.kind !== 'OPEN') return shifted;
+  // "Add 5 USDC and use 3x": the other values are set on the plan the shift gave; one the plan already holds changes nothing.
+  const set = (Object.keys(draft) as (keyof PerpsDraft)[]).some(field => draft[field] !== shifted.input[field]);
+  const both = set ? changedPlan(shifted.input, draft) : shifted;
+  return set && both.kind === 'OPEN' ? { ...both, edited: [...shifted.edited ?? [], ...both.edited ?? []] } : both;
 }
 /** The canonical English sentence of an open (what the chat echoes and the tests re-read). */
 export const perpsOpenSentence = (i: JupiterPerpsOpenInput): string =>

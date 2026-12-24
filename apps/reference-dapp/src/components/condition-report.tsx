@@ -15,7 +15,8 @@ import { durationText, EXPRESSION_VERSION, expressionText, hasSustained, METRIC_
 import type { ConditionPreviewView, ConditionReportView } from '../automations/views';
 import { conditionLeaves } from '../domain/condition-draft';
 import type { WorkflowOwner } from '../domain/saved-workflow';
-import { WaitingLine } from '../appv2/waiting';
+import page from '../appv2/page.module.css';
+import { Room, useSlow } from '../appv2/waiting';
 import { useLocale } from '../i18n/locale';
 import styles from './condition-editor.module.css';
 
@@ -63,32 +64,44 @@ export function focusConditionProblem(root: ParentNode): void {
   (problem && [...root.querySelectorAll<HTMLElement>('[data-condition-editor] [aria-describedby]')].find(field => field.getAttribute('aria-describedby') === problem.id) || problem)?.focus();
 }
 
+/** Every comparison of a condition before its values are known: its words, and the room of what comes beside them, so the values take their place and move nothing. */
+function ReadingsAwaited({ expression, timezone, sources, slow }: { readonly expression: Expression; readonly timezone: string; readonly sources: (predicate: Predicate) => readonly string[]; /** The wait is long enough to be said. */ readonly slow: boolean }) {
+  const { t, language } = useLocale(), at = new Date().toISOString();
+  return <div className={styles.report}><ul className={styles.readings}>{[...conditionLeaves(expression).values()].map((node, index) => <li key={node.id}>
+    <span className={styles.what}>{capital(node.op === 'IS' ? predicateText(node, language) : expressionText({ version: EXPRESSION_VERSION, root: node, checkEveryMinutes: 15 }, language, timezone))}</span>
+    <span className={`${styles.read} ${styles.held}`}>{slow && index === 0 && <span className={styles.truth} aria-hidden="true">{t('Reading the values now…')}</span>}<Room like={`${node.op === 'IS' ? `${readingText(node, node.value, language)} ` : ''}${t(TRUTH_TEXT.FALSE)}`}/></span>
+    {node.op === 'IS' && <span className={styles.meta}><Room like={[sourceText(sources(node), t), formatWhen(at, timezone, language)].filter(Boolean).join(' · ')}/></span>}
+  </li>)}</ul></div>;
+}
 /**
  * The current value of every comparison, read once by the engine's own `preview` when the review opens and again when asked. It saves nothing, and a value that cannot be read never
  * stops the person from saving: the server decides that when they create the automation.
  */
-export function ConditionPreview({ owner, input, expression, timezone }: { owner: WorkflowOwner; /** What is asked: the condition alone, without the action it would prepare. */ input: AutomationInput;
-  expression: Expression; timezone: string }) {
+export function ConditionPreview({ owner, input, expression, timezone, enabled = true, sources = () => [] }: { owner: WorkflowOwner; /** What is asked: the condition alone, without the action it would prepare. */ input: AutomationInput;
+  expression: Expression; timezone: string; /** False while it is not known that these values can be read here: nothing is asked yet, and the box keeps its place. */ enabled?: boolean | undefined;
+  /** Where each value is read from, for the room of its line. */ sources?: ((predicate: Predicate) => readonly string[]) | undefined }) {
   const { t } = useLocale(), [attempt, setAttempt] = useState(0), key = JSON.stringify([owner.namespace, owner.address, input, attempt]);
   const [read, setRead] = useState<{ readonly key: string; readonly value: ConditionPreviewView | null; readonly code: string | null } | null>(null);
   useEffect(() => {
+    if (!enabled) return;
     const stop = new AbortController();
     void previewCondition(owner, input, stop.signal).then(result => setRead({ key, value: result.ok ? result.value : null, code: result.ok ? null : result.code }), () => undefined);
     return () => stop.abort();
     // The input and the owner are rebuilt on every render: the read keys on what they say.
-  }, [key]);
-  const current = read?.key === key ? read : null, report = current?.value?.report ?? null, unknown = report?.leaves.filter(leaf => leaf.truth === 'UNKNOWN').length ?? 0;
+  }, [key, enabled]);
+  const current = read?.key === key ? read : null, report = current?.value?.report ?? null, unknown = report?.leaves.filter(leaf => leaf.truth === 'UNKNOWN').length ?? 0, sustained = hasSustained(expression), slow = useSlow(enabled && !current);
+  const unreadText = (count: number) => `${t(count === 1 ? 'One of these values cannot be read now.' : '{0} of these values cannot be read now.', String(count))} ${t('You can still save.')}`, metText = t('Already met now: FloFi tells you the next time it becomes true.'), notMetText = t('The whole condition is not met.');
+  // One sentence about all of it, in one place: whatever it turns out to be, the line was there. A part that has to hold for a time is judged after saving, so that condition has none. One of several values
+  // can be unread and the whole be decided all the same: both are said, in the room of both.
+  const met = report?.truth === 'TRUE', decided = met || (report?.truth === 'FALSE' || !unknown) && !sustained, longest = [metText, notMetText].reduce((a, b) => b.length > a.length ? b : a), room = conditionLeaves(expression).size > 1 ? `${longest} ${unreadText(1)}` : [unreadText(1), longest].reduce((a, b) => b.length > a.length ? b : a);
+  const verdict = !current ? <span className={page.srOnly}>{t('Reading the values now…')}</span>
+    : !report ? <span className={styles.problem}>{t('FloFi could not read the values now.')}{current.code ? ` ${ERROR_TEXT[current.code] ? t(ERROR_TEXT[current.code]!) : t('FloFi could not complete this ({0}).', current.code)}` : ''}</span>
+    : <span>{decided && <span className={met ? styles.note : styles.whole}>{met ? metText : notMetText}</span>}{decided && unknown > 0 && ' '}{unknown > 0 && <span className={styles.problem}>{unreadText(unknown)}</span>}</span>;
   return <section className={styles.preview} aria-label={t('Values now')}>
     <div className={styles.previewHead}><strong>{t('Values now')}</strong>
       <button type="button" className={styles.quiet} disabled={!current} onClick={() => setAttempt(n => n + 1)}>{t('Read again')}</button></div>
-    <div role="status">
-      {!current && <WaitingLine className={styles.note}>{t('Reading the values now…')}</WaitingLine>}
-      {current?.code && <p className={styles.problem}>{t('FloFi could not read the values now.')} {ERROR_TEXT[current.code] ? t(ERROR_TEXT[current.code]!) : t('FloFi could not complete this ({0}).', current.code)}</p>}
-      {current && !current.code && !report && <p className={styles.problem}>{t('FloFi could not read the values now.')}</p>}
-      {unknown > 0 && <p className={styles.problem}>{t(unknown === 1 ? 'One of these values cannot be read now.' : '{0} of these values cannot be read now.', String(unknown))} {t('You can still save.')}</p>}
-      {report?.truth === 'TRUE' && <p className={styles.note}>{t('Already met now: FloFi tells you the next time it becomes true.')}</p>}
-    </div>
-    {report && <ConditionReadings expression={expression} report={report} timezone={timezone} whole={report.truth !== 'TRUE' && !hasSustained(expression)}/>}
-    {hasSustained(expression) && <p className={styles.note}>{t('The time starts counting after you save.')}</p>}
+    {!current ? <ReadingsAwaited expression={expression} timezone={timezone} sources={sources} slow={slow}/> : report && <ConditionReadings expression={expression} report={report} timezone={timezone} whole={false}/>}
+    <div role="status" className={styles.held}>{verdict}{!sustained && (!current || report) && <Room like={room}/>}</div>
+    {sustained && <p className={styles.note}>{t('The time starts counting after you save.')}</p>}
   </section>;
 }

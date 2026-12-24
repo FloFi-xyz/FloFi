@@ -3,6 +3,8 @@
  * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (C04): conditions in the conversation. FloFi reads the alert itself, keeps its own question open for the next message, and edits the proposal on screen.
  * A model is only asked for the trade of a condition ("buy 10 USDC of ETH"), and never sees a holding, a position or a value FloFi read.
  *
+ * With the agent on, a condition reaches FloFi in closed fields instead (`automation-rules.ts`), and none of this reads the message.
+ *
  * Pure: a lookup is returned for the surface to make (public markets, a token, the owner's snapshot in their browser), and the same message is read again with it.
  */
 import { quoteOfNetwork } from '../automations/assets.ts';

@@ -24,6 +24,7 @@ and focus states. Ignore historical boards, screenshots and rollback snapshots.
 | --- | --- |
 | Web | `/` landing, `/login` Privy, `/app` Chat. `src/app/(product)/layout.tsx` selects `src/appv2/shell.tsx`. Use `src/appv2/tokens.css`, `src/appv2/icons.tsx`, colocated modules, `src/appv2/locale.tsx` and `src/i18n/pt-appv2.ts`. Check both themes and the sidebar drawer at ≤900px. |
 | Authoring | `src/appv2/start.tsx` and `src/appv2/editor.tsx` present the conversation and optional Canvas. Add step uses the shared `src/components/workflow-canvas.tsx`. Keep Chat, Canvas and MCP on the same workflow and review lifecycle. |
+| Assistant | `src/server/copilot-agent.ts` runs the model. `src/platform/tool-catalogue.ts` has one row for each tool, with its surfaces, confirmation and privacy, and `src/platform/tool-outputs.ts` what each chat tool answers a model. `src/domain/agent-typed.ts`, `automation-rules.ts`, `guardian-spec.ts`, `account-actions.ts` and `guided-flows.ts` read its calls. `src/state/flofi-conversation.ts` and `src/channels/core/conversation.ts` perform them. Rules: [ADR-0011](../adr/ADR-0011-agentic-conversation.md) and the [ai-orchestration skill](../../skills/engineering/ai-orchestration/SKILL.md). |
 | Accounts and activity | Sidebar wallet and Settings, `/app/dashboard` Portfolio and history, `/app/workflows` saved plans, `/app/automations` rules. `src/accounts` manages sessions. Keep consent and Cloak controls scoped to the current identity. |
 | Proposals | See `src/domain`, `src/engine`, `src/automations` and `src/channels`. Telegram and Chat can prepare proposals. Scheduling or opening one never grants wallet approval. `/approve`, `/mcp/approve` and `/connections` have their own presentation outside V2, except an automation proposal's review on `/approve`, which V2 draws. |
 | Providers | Start with the capability registry and deployment gates. Check Bitcoin separately from EVM, Nora Finance in `src/domain/nora-brs.test.ts`, Cloak in `src/privacy` and the [CoinGecko guide](../../README.md#coingecko-and-solana-market-intelligence) for market data. Observations convey no execution rights. |
@@ -229,7 +230,7 @@ recorded `NOT_SETTLED`. Respect the [policy identity](../../apps/reference-dapp/
 and the applicable Review whenever economics change.
 The specialists never activate fee collection.
 
-Offline fixtures, replay, injected wallets and disposable forks establish their
+Offline fixtures, replay, scripted model answers, injected wallets and disposable forks establish their
 stated test behavior only. They do not establish public-chain settlement, live
 model understanding, external ChatGPT/Claude acceptance, Neon production
 operations, full accessibility/LGPD compliance or arbitrary action composition.

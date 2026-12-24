@@ -514,7 +514,7 @@ export function tokenLabel(token: MarketTokenRef, language: Language): string {
   const symbol = shownInert(token.symbol, 20), name = shownInert(token.name, 40);
   return symbol && name && name.toLowerCase() !== symbol.toLowerCase() ? `${symbol} (${name})` : symbol ?? name ?? translate(language, 'unnamed token');
 }
-const sourceLine = (retrievedAt: string, stale: boolean, language: Language) => stale
+export const sourceLine = (retrievedAt: string, stale: boolean, language: Language) => stale
   ? translate(language, 'Source: CoinGecko onchain data (GeckoTerminal), retrieved {0}; served from FloFi\'s cache after a failed refresh.', timeText(retrievedAt))
   : translate(language, 'Source: CoinGecko onchain data (GeckoTerminal), retrieved {0}.', timeText(retrievedAt));
 const informational = (language: Language) => translate(language, 'Information only: not a recommendation, not an executable quote and not a safety assessment.');

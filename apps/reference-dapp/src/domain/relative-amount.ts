@@ -7,7 +7,8 @@
  * shortcut (`amount-shortcuts.ts`) answers it from a fresh, consented read of the exact asset in the wallet that would sign — the same path and
  * the same checks as the person pressing 25% · 50% · 75% · Max. Without an authoritative balance nothing is answered and the person types it.
  */
-export type RelativeAmount = { readonly kind: 'ALL' } | { readonly kind: 'PERCENT'; readonly percent: string }
+export type RelativeAmount = { readonly kind: 'ALL' } | { readonly kind: 'PERCENT'; readonly percent: string;
+    /** "Everything but 50 USDC": what stays in the wallet, in the asset's base units (`walletShare`). Absent: nothing is kept back. */ readonly keep?: string }
   | { readonly kind: 'FRACTION'; readonly numerator: string; readonly denominator: string };
 
 const fold = (text: string) => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
@@ -135,6 +136,41 @@ export function relativeBasisPoints(relative: RelativeAmount): bigint {
 export function relativeUnits(units: bigint, relative: RelativeAmount): bigint {
   if (relative.kind === 'ALL') return units;
   if (relative.kind === 'FRACTION') return units * BigInt(relative.numerator) / BigInt(relative.denominator);
-  const [whole, fraction = ''] = relative.percent.split('.');
-  return units * BigInt(whole + fraction) / (100n * 10n ** BigInt(fraction.length));
+  const [whole, fraction = ''] = relative.percent.split('.'), share = units * BigInt(whole + fraction) / (100n * 10n ** BigInt(fraction.length));
+  if (relative.keep === undefined) return share;
+  const kept = BigInt(relative.keep);
+  return share > kept ? share - kept : 0n;
+}
+
+/** A share of a wallet's balance as an agent types it (`domain/agent-typed.ts`): numbers are plain decimals, a fraction is "3/4". */
+export type TypedShare = { readonly kind: 'ALL' } | { readonly kind: 'PERCENT' | 'FRACTION' | 'ALL_EXCEPT'; readonly value: string };
+const PLAIN = /^(?:0|[1-9]\d{0,30})(?:\.\d{1,30})?$/;
+/** 100 minus a percentage, exactly; null when nothing is left. */
+function restOfHundred(percent: string): string | null {
+  const [whole, fraction = ''] = percent.split('.'), scale = 10n ** BigInt(fraction.length), left = 100n * scale - BigInt(whole + fraction);
+  if (left <= 0n) return null;
+  const digits = left.toString().padStart(fraction.length + 1, '0'), at = digits.length - fraction.length;
+  return `${digits.slice(0, at)}${fraction ? `.${digits.slice(at)}` : ''}`;
+}
+/**
+ * The typed share as FloFi computes it from a balance read, or null when it is no share at all (0%, 150%, 5/4) or keeps back an amount with more decimals than
+ * the asset has. "Everything but 25%" is 75%; "everything but 50" needs the asset's decimals, because what is kept is an amount of it. It holds no balance.
+ */
+export function walletShare(share: TypedShare, decimals: number): RelativeAmount | null {
+  if (share.kind === 'ALL') return { kind: 'ALL' };
+  const value = share.value.trim();
+  if (share.kind === 'PERCENT') return percentageOfBalance(value.replace(/\s*%$/, ''));
+  if (share.kind === 'FRACTION') {
+    const parts = /^([1-9]\d{0,8})\s*\/\s*([1-9]\d{0,8})$/.exec(value);
+    if (!parts || BigInt(parts[1]!) > BigInt(parts[2]!)) return null;
+    return BigInt(parts[1]!) === BigInt(parts[2]!) ? { kind: 'ALL' } : { kind: 'FRACTION', numerator: parts[1]!, denominator: parts[2]! };
+  }
+  if (value.endsWith('%')) {
+    const kept = value.slice(0, -1).trim(), rest = PLAIN.test(kept) ? restOfHundred(kept) : null;
+    return rest === null ? null : percentageOfBalance(rest);
+  }
+  const [whole, fraction = ''] = value.split('.');
+  if (!PLAIN.test(value) || fraction.replace(/0+$/, '').length > decimals) return null;
+  const units = BigInt(whole + fraction.slice(0, decimals).padEnd(decimals, '0'));
+  return units === 0n ? { kind: 'ALL' } : { kind: 'PERCENT', percent: '100', keep: units.toString() };
 }

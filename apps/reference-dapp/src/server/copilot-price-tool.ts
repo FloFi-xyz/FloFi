@@ -29,14 +29,13 @@ const AMOUNT = /^(0|[1-9][0-9]{0,15})(?:\.[0-9]{1,18})?$/;
 const SCALE = 18;
 
 export const COPILOT_PRICE_TOOL_DEFINITION = Object.freeze({ type: 'function', name: COPILOT_PRICE_TOOL_NAME, strict: false,
-  description: 'The current USD market price of a native coin (SOL on Solana, ETH, BTC) from FloFi\'s price sources, with the time it was observed, and the exact ' +
-    'conversion of an amount when one is given: usdAmount ("how much SOL is 2 dollars": the SOL needed, rounded up) or assetAmount ("what is 0.5 SOL worth": its ' +
-    'USD value, rounded down). Use it for any price or conversion question about these coins; never build a swap or workflow to learn a price. The result is an ' +
-    'indicative reference price, not an executable quote: a swap is quoted separately at Review and also pays fees and slippage. Read only.',
+  description: 'The USD price now of SOL (native Solana), ETH or BTC, with its source and the time it was observed, and the exact conversion of an amount when one is given: usdAmount ' +
+    '("how much SOL is 2 dollars": the SOL needed, rounded up) or assetAmount ("what is 0.5 SOL worth": its USD value, rounded down). An indicative reference price, not a ' +
+    'quote: never build a swap or workflow to learn a price. Read only.',
   parameters: { type: 'object', additionalProperties: false, required: ['asset', 'usdAmount', 'assetAmount'], properties: {
-    asset: { type: 'string', enum: [...COPILOT_PRICE_ASSETS], description: 'The coin: SOL (native Solana), ETH or BTC.' },
-    usdAmount: { type: ['string', 'null'], description: 'A USD amount to convert into the coin, digits with "." as the decimal separator; null otherwise.' },
-    assetAmount: { type: ['string', 'null'], description: 'An amount of the coin to value in USD, digits with "." as the decimal separator; null otherwise.' } } },
+    asset: { type: 'string', enum: [...COPILOT_PRICE_ASSETS] },
+    usdAmount: { type: ['string', 'null'], description: 'A USD amount to convert into the coin, digits with "." for decimals; null otherwise.' },
+    assetAmount: { type: ['string', 'null'], description: 'An amount of the coin to value in USD, digits with "." for decimals; null otherwise.' } } },
 });
 
 export type CopilotPriceReading = { readonly asset: CopilotPriceAsset; readonly priceUsd: string; readonly observedAt: string | null;
@@ -96,6 +95,15 @@ export function convertAtPrice(reading: Pick<CopilotPriceReading, 'asset' | 'pri
 }
 
 const SOURCE_LABEL = { CHAINLINK: 'Chainlink USD price feed (Base)', COINGECKO: 'CoinGecko', FIXTURE: 'local fixture (not live data)' } as const;
+const SOURCE_PT: Readonly<Record<string, string>> = { [SOURCE_LABEL.CHAINLINK]: 'feed de preço em USD da Chainlink (Base)', [SOURCE_LABEL.COINGECKO]: 'preço da moeda na CoinGecko', [SOURCE_LABEL.FIXTURE]: 'dados locais de teste (não são reais)' };
+/** FloFi's own lines under an answer that read prices: each source with its oldest time. None for a source the answer already names with that time. `prices`: this tool's outputs. */
+export function priceSourceLines(prices: readonly Readonly<Record<string, unknown>>[], text: string, language: 'EN' | 'PT'): readonly string[] {
+  return [...Map.groupBy(prices, price => String(price.source))].flatMap(([source, read]) => {
+    const [oldest] = read.flatMap(({ observedAt }) => typeof observedAt === 'string' ? [observedAt] : []).sort(), at = oldest && `${oldest.slice(0, 16).replace('T', ' ')} UTC`;
+    if (text.includes(source.split(' ')[0]!) && (!oldest || text.includes(oldest.slice(11, 16)))) return [];
+    return [language === 'PT' ? `Fonte: ${SOURCE_PT[source] ?? source}, ${at ? `observado em ${at}` : 'sem horário informado'}.` : `Source: ${source}, ${at ? `observed ${at}` : 'with no time stated'}.`];
+  });
+}
 
 /** The read-only price tool, offered to the agent beside its other extra tools. */
 export function copilotPriceTool(deps: CopilotPriceDeps): CopilotExtraTools {

@@ -119,6 +119,12 @@ Every profile's server draws V2 unless the runner lists the profile under `rollb
   pages and pixel baselines. No customer journey runs on that shell: `execution-continuity-new-visit`
   checks on V2 the Canvas and run a new browser visit gets back.
 
+`chat-agent` is the V2 journey of the chat with the agent on. The profile's server has no Copilot and no key. The spec answers the chat's assistant endpoints at the
+browser boundary and runs FloFi's own agent turn in the test process over model rounds it wrote (`e2e/chat-agent-fixtures.ts`), on the public scope, a loopback
+Base and a disposable database. It proves what the page sends, which card or proposal appears and what is stored after a press, never what a model
+understands. The other chat profiles run replay recordings or no assistant, where the previous interpreter and FloFi's readers answer, so a change to the agent's chat needs its
+case here. The real-model evaluation is owner-run and stays outside CircleCI ([command](../builds/BUILD-FLOFI-AI-ORCHESTRATION-001.md#8-semantic-evaluation)).
+
 A test tagged `{ tag: '@rollback' }` asserts something only the previous shell draws. The V2 profile
 of its spec ends with `--grep-invert @rollback` and one rollback profile with `--grep @rollback`;
 `scripts/test_ci_optimization.py` fails when a tagged test runs on V2, twice or nowhere. Never tag a

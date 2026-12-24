@@ -26,6 +26,10 @@ import { NETWORKS } from './network-registry';
  * let's…", "mudei de ideia"), an edit that also changes an amount, a slippage, an address, a range or a fee, removals, layout moves, dismissed
  * proposals, failed executions. Those produce a content-free reason code only. Nothing here ever reads or yields an amount, an address, a
  * recipient, a slippage, a balance, a signature or a decision: observations carry a validated term and one closed-vocabulary target.
+ *
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: only where FloFi reads the words itself (the interpreter, replay, no model). With the agent a typed value is the model's
+ * reading of the whole conversation, so it is no evidence of what one word means: nothing is inferred, stored or applied from it (`withAdaptation`, `lexiconOf`),
+ * and the model hears only what the person explicitly said a word means.
  */
 export type ObservationKind = 'STATED' | 'CLARIFIED' | 'CORRECTED' | 'CONFIRMED' | 'CONTRADICTED';
 export type LearningObservation = { readonly kind: ObservationKind; readonly term: string; readonly target: LexiconTarget; readonly via: 'CHAT' | 'CANVAS' }

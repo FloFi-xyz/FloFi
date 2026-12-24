@@ -323,7 +323,7 @@ describe('wallet-relative Copilot in Chat and Canvas', () => {
     const balance = { accounts: [{ ecosystem: 'evm', address: f.wallet.account }],
       networks: [{ ...source, id: source.networkId, status: 'READ', observedAt: new Date().toISOString() }],
       holdings: [{ ...source, units: '123456789', displayUnits: '123456789', displayBasis: 'RAW', unavailableCode: null }] };
-    f.agent.mockResolvedValueOnce({ ok: true, text: '', lifecycle: null, intent: intent.action(act.transfer({ network: 'ARBITRUM', asset: 'USDC', recipient: MIXED })) });
+    f.agent.mockResolvedValueOnce({ ok: true, text: '', lifecycle: null, intent: intent.action(act.transfer({ network: 'ARBITRUM', asset: 'USDC', recipient: MIXED })), typed: { steps: [{ share: { kind: 'PERCENT', value: '12.5' } }] } });
     return { copilot, balance };
   };
   it('uses the connected signer once before feedback, keeping the portfolio read out of model requests', async () => {
@@ -338,7 +338,7 @@ describe('wallet-relative Copilot in Chat and Canvas', () => {
   it('never applies a late result after the conversation ends', async () => {
     const { copilot, balance } = await setup();
     f.readBalance.mockImplementationOnce(async () => { copilot.clear(); return balance; });
-    const reply = await copilot.respond(`Send half my USDC on Arbitrum to ${MIXED}`);
+    const reply = await copilot.respond(`Send 12.5% of my USDC on Arbitrum to ${MIXED}`);
     expect(f.readBalance).toHaveBeenCalledTimes(1);
     expect(reply?.command).toBeUndefined();
   });

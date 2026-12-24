@@ -143,9 +143,10 @@ describe('the browser reads the stream', () => {
     expect(await streamCopilotAgent({}, undefined, { signal: stopped.signal, onEvent: () => undefined,
       fetchImpl: async () => { throw new DOMException('aborted', 'AbortError'); } })).toEqual({ ok: false, code: 'COPILOT_CANCELLED' });
   });
-  it('names only the step really running', () => {
-    expect(streamProgressLabel(nextStreamView(null, { type: 'progress', step: 'TOOLS', tools: ['find_routes'] }))).toBe('Checking routes and quotes…');
-    expect(streamProgressLabel(nextStreamView(null, { type: 'progress', step: 'WORKFLOW' }))).toBe('Preparing the proposal…');
+  it('waits in one line, whatever is running, and only while something is', () => {
+    expect(streamProgressLabel(nextStreamView(null, { type: 'progress', step: 'WORKFLOW' }))).toBe('Interpreting your message…');
+    for (const tool of ['find_routes', 'manage_guardians', 'show_portfolio_report', 'propose_automations', 'manage_recipients', 'start_guided_flow'])
+      expect(streamProgressLabel(nextStreamView(null, { type: 'progress', step: 'TOOLS', tools: [tool] })), tool).toBe('Interpreting your message…');
     expect(streamProgressLabel(nextStreamView(null, { type: 'text', text: 'hi' }))).toBeNull();
   });
 });

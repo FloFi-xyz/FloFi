@@ -33,6 +33,11 @@ export type ChatMessage = {
    * whose text is the person's own business: their balances, positions and debts are shown to them and to nobody else.
    */
   readonly recall?: string;
+  /**
+   * BUILD-FLOFI-AI-ORCHESTRATION-001: the saved contacts this message names, each by its id and the name it had then, so the name stays masked for a model once the conversation is opened again, whatever
+   * the contact is called by then (`withContactsNamed`). Only of an agent conversation; checked again on read.
+   */
+  readonly named?: readonly import('./copilot-conversation').NamedContact[];
   /** What this portfolio report was about, so "and on Base?" still has a subject after a reload: its scope and an opaque key of whose it was. Never a figure; checked again on read. */
   readonly portfolio?: import('./portfolio-intent').PortfolioSubject;
   /** The yield markets this message numbered, by id, so "the 2nd" still means one of them after a reload. Never a rate or a name; checked again on read. */
@@ -42,6 +47,17 @@ export type ChatMessage = {
   /** P09: the Guardian cards on screen after this message; none when the list is empty. Shown again only while the person has said nothing since. Checked again on read; its button is verified by the server. */
   readonly guardianCards?: readonly import('./guardian-card').GuardianCardRecord[];
   readonly automationCard?: { readonly proposalId: string; readonly input: import('../automations/definition').AutomationInput; readonly ruleId?: string };
+  /**
+   * BUILD-FLOFI-AI-ORCHESTRATION-001: the automations this message proposes, each with its own button, or the one it says was created (`ruleId`). Each is read whole again before it is shown, as
+   * `automationCard` is (the one card of a conversation without the agent).
+   */
+  readonly automationCards?: readonly AutomationCardRecord[];
+  /** What this message asked of the person's saved automations, in closed fields: the card reads them again and changes one only on its button. Never shown again once that was done (`closed`). */
+  readonly automationCalls?: readonly AutomationCallRecord[];
+  /** The cards about the person's own account this message put on screen. Only for the account and the wallets they were made for. */
+  readonly accountCards?: readonly import('./account-actions').AccountCardRecord[];
+  /** The cards (`proposalId`) that ended with this message: done, dismissed or replaced. A message is written once, so what became of an older card is said by a newer one. */
+  readonly closed?: readonly string[];
   /**
    * BUILD-PRIVACY-004: a Cloak operation card, pre-filled from the person's request. Live in this tab only: `historical` drops it, so
    * its amounts and counterparties are never stored or synced, and Review and execution always start fresh from the card.
@@ -96,6 +112,62 @@ export type ChatMessage = {
    */
   readonly bitcoinBridge?: import('./bitcoin-bridge-chat').BitcoinBridgeChatCard;
 };
+/** A card with the act its button does (`proposalId`) and whose it is (`portfolioKeyOf`). `owner`: the wallet an automation was created in (`<namespace>:<address>`), which a later change of it needs. */
+type CardRecord = { readonly proposalId: string; readonly key: string };
+export type AutomationCardRecord = CardRecord & { readonly input: import('../automations/definition').AutomationInput; readonly ruleId?: string; readonly owner?: string; readonly notes?: readonly string[] };
+export type AutomationCallRecord = CardRecord & { readonly call: import('./automation-changes').SavedCall };
+/** At most this many of each kind on one message, and on screen. */
+export const CHAT_CARDS_MAX = 6;
+/** At most this many contacts on one message. */
+export const CHAT_NAMED_MAX = 16;
+/** The cards of one kind that messages after `from` put on screen and none of them closed. The newest record of a card is the card as it is. */
+function openCards<T extends CardRecord>(messages: readonly ChatMessage[], of: (message: ChatMessage) => readonly T[] | undefined, from = 0): readonly T[] {
+  const closed = new Set(messages.flatMap(message => message.closed ?? [])), open = new Map<string, T>();
+  for (const message of messages.slice(from)) for (const card of of(message) ?? []) if (!closed.has(card.proposalId)) open.set(card.proposalId, card);
+  return [...open.values()].slice(-CHAT_CARDS_MAX);
+}
+type Watched = import('../automations/definition').AutomationInput;
+/** What an automation is about, and how it watches it: its assets, and the kind of each comparison. Its numbers, names and hours are none of it. */
+function aboutOf(input: Watched): { readonly assets: string; readonly watched: string } {
+  const assets = new Set<string>(), watched: string[] = [];
+  const read = (value: unknown, key = ''): void => {
+    if (Array.isArray(value)) { for (const item of value) read(item, key); return; }
+    if (!value || typeof value !== 'object') { if ((key === 'asset' || key === 'assets' || key === 'address') && typeof value === 'string') assets.add(value.toLowerCase()); return; }
+    const { comparison, metric } = value as { readonly comparison?: unknown; readonly metric?: unknown };
+    if (typeof comparison === 'string') watched.push(`${typeof metric === 'string' ? metric : ''} ${comparison}`);
+    for (const [name, item] of Object.entries(value)) read(item, name);
+  };
+  read(input);
+  return { assets: [...assets].sort().join(), watched: watched.sort().join() };
+}
+/**
+ * Which automations that were already created a corrected proposal is a change of, one for each proposal (undefined: of none, so it is a proposal again). With several, "the ETH one" is the one about ETH and
+ * never the one created last; only between alike ones is it the last. While other proposals still wait for their button, a correction is of those, unless it is about what only a created one watches.
+ */
+export function createdAgain(inputs: readonly Watched[], created: readonly AutomationCardRecord[], waiting: readonly AutomationCardRecord[]): readonly (AutomationCardRecord | undefined)[] {
+  const left = created.filter(card => card.ruleId && card.owner), open = waiting.map(card => aboutOf(card.input).assets);
+  return inputs.map((input, at) => {
+    const { assets, watched } = aboutOf(input), last = left.at(at - inputs.length);
+    if (waiting.length && open.includes(assets)) return undefined;
+    const alike = (card: AutomationCardRecord): number => { const other = aboutOf(card.input); return (other.assets === assets ? 4 : 0) + (other.watched === watched ? 2 : 0) + (card.input.kind === input.kind ? 1 : 0); };
+    const most = Math.max(...left.map(alike)), found = left.filter(card => alike(card) === most), card = last && found.includes(last) ? last : found.at(-1);
+    if (!card || waiting.length && most < 4) return undefined;
+    left.splice(left.indexOf(card), 1);
+    return card;
+  });
+}
+/** A card that acts on what is there now is shown again only while the person has said nothing since: what they said may have been about it. */
+const sinceTheirs = (messages: readonly ChatMessage[]): number => messages.findLastIndex(message => message.role === 'you') + 1;
+/** The proposals of a conversation opened again. A later message does not end one, as it does not live; its own button, `closed`, and a dismissal of all of them do. */
+export function openAutomationCards(messages: readonly ChatMessage[]): readonly AutomationCardRecord[] {
+  const from = messages.findLastIndex(message => message.role === 'system' && message.text === AUTOMATION_DISMISSED && !message.closed) + 1;
+  return openCards(messages, message => message.automationCards, from).map(card => {
+    const zone = card.ruleId ? null : messages.slice(from).findLast(message => isZoneNote(message) && zoneOf(message.text).proposalId === card.proposalId), { timezone } = zone ? zoneOf(zone.text) : { timezone: null };
+    return timezone ? { ...card, input: inTimeZone(card.input, timezone) } : card;
+  });
+}
+export const openAutomationCalls = (messages: readonly ChatMessage[]): readonly AutomationCallRecord[] => openCards(messages, message => message.automationCalls, sinceTheirs(messages));
+export const openAccountRecords = (messages: readonly ChatMessage[]): NonNullable<ChatMessage['accountCards']> => openCards(messages, message => message.accountCards, sinceTheirs(messages));
 /** P09: the Guardian cards a conversation shows when it is opened again: the ones it was left on. A later message of the person closed them, as it does live. */
 export function openGuardianCards(messages: readonly ChatMessage[]): NonNullable<ChatMessage['guardianCards']> {
   const at = messages.findLastIndex(message => message.guardianCards !== undefined || message.role === 'you');
@@ -120,7 +192,12 @@ export type Rendering = string | readonly [string, Partial<ChatContent>?];
 export const AUTOMATION_DISMISSED = 'Proposal dismissed.';
 const ZONED = 'Proposal time zone: ';
 /** The clock the person put a proposal on, on its card. The history keeps each message as it was first written, so the choice is one of its own; no surface shows it. */
-export const automationZoneNote = (timezone: string): string => `${ZONED}${timezone}`;
+export const automationZoneNote = (timezone: string, /** Which proposal, where there may be several. */ proposalId?: string): string => `${ZONED}${timezone}${proposalId ? `#${proposalId}` : ''}`;
+/** The clock a note says, and of which proposal. No name of a zone has a `#`. */
+function zoneOf(text: string): { readonly timezone: string | null; readonly proposalId: string | null } {
+  const [chosen = '', proposalId = null] = text.slice(ZONED.length).split('#');
+  return { timezone: validTimeZone(chosen) ? chosen : null, proposalId };
+}
 export const isZoneNote = (message: Pick<ChatMessage, 'role' | 'text'>): boolean => message.role === 'system' && message.text.startsWith(ZONED);
 /**
  * P07 (BUILD-FLOFI-MULTICHAIN-AUTOMATION-001): the automation card a restored conversation shows again, as the live conversation keeps it: the
@@ -132,7 +209,7 @@ export function openAutomationCard(messages: readonly ChatMessage[]): ChatMessag
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]!, card = message.automationCard;
     if (card) return timezone && !card.ruleId ? { ...card, input: inTimeZone(card.input, timezone) } : card;
-    if (isZoneNote(message)) { const chosen = message.text.slice(ZONED.length); timezone ??= validTimeZone(chosen) ? chosen : null; }
+    if (isZoneNote(message)) { const said = zoneOf(message.text); timezone ??= said.proposalId ? null : said.timezone; }
     if (message.role === 'system' && message.text === AUTOMATION_DISMISSED) return null;
   }
   return null;

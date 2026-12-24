@@ -5,7 +5,7 @@ import { SOLANA_MAINNET_CHAIN } from '@defi-workflow-engine/action-registry';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { marketReader } from '../state/copilot-market-reads';
 import { BONK, intelligence, NO_PRICE, OTHER, OTHER_USDC, OWNER, USDC, walletReader, WSOL } from '../test-utils/portfolio-fixtures';
-import type { CopilotReply, CopilotVerified } from './copilot-conversation';
+import { answerAgentAsk, startTurn, type CopilotEnvironment, type CopilotReply, type CopilotVerified } from './copilot-conversation';
 import { CopilotSession } from './copilot-session.test-harness';
 import type { CopilotMarketFacts, CopilotMarketRead } from './market-intelligence-chat';
 import { periodWritten, portfolioKey, portfolioLocalTurn, portfolioOwnerMatches, type PortfolioFact, type PortfolioView } from './portfolio-intelligence-chat';
@@ -41,6 +41,16 @@ const readOnly = (s: CopilotSession, reply: CopilotReply | null, workflow: unkno
   expect(s.pending).toBeNull();
   expect(s.workflow).toBe(workflow);
 };
+
+describe('price moves, performance and PnL an agent asked for', () => {
+  it('say in one sentence what they cannot do, and are about the whole and the period that was asked', () => {
+    const ask = (asked: object, replyLanguage: 'EN' | 'PT' = 'EN') => { const s = session(), text = 'how did it go this week, leaving stablecoins aside?', facts = { portfolio: [served(OWNER, 7)] }, env = { ...s.env(), agent: true, surface: 'WEB', portfolioReads: true, marketReads: true, replyLanguage } as CopilotEnvironment, start = startTurn(s.state, text, env);
+      if (start.kind !== 'REMOTE') throw new Error('read without the model'); const answered = answerAgentAsk(start.turn, start.turn.before, { kind: 'PORTFOLIO', asked: asked as never }, { ...env, marketFacts: facts }, { first: true, result: { ok: true, text: '', intent: null, lifecycle: null } }); if (answered.kind !== 'REPLY') throw new Error(answered.kind); return answered.reply.text; };
+    const plain = ask({ ask: 'MOVERS', days: 7 }); expect(plain.length).toBeGreaterThan(50);
+    expect(ask({ ask: 'MOVERS', days: 7, unserved: 'EXCLUDED' })).toBe(`FloFi cannot leave a part out here, so this is about everything you have.\n\n${plain}`); expect(ask({ ask: 'MOVERS', days: 7, unserved: 'CONVERTED' })).toBe(`FloFi shows values in US dollars only.\n\n${plain}`);
+    expect(ask({ ask: 'MOVERS', days: 7, unserved: 'EXCLUDED' }, 'PT')).toMatch(/^A FloFi não consegue deixar uma parte fora aqui, então isto é sobre tudo o que você tem\./);
+  });
+});
 
 describe('portfolio questions in English and Portuguese, answered from the connected wallet\'s read', () => {
   it('"Analyze my Solana portfolio": every holding by exact mint, its value, share and 24h move, concentration, PnL availability and coverage, nothing proposed', () => {

@@ -50,6 +50,7 @@ import { baseAuthoringCatalog } from '../server/base-mainnet.ts';
 import { approvalForRequester, approvalProgress, approvalStatus, batchPaymentViews, capabilityFacts, composeWorkflowOrRefuse, evidenceView, executionStatusView, findOwnedRun,
   NATIVE_SIGNING_WALLETS, nativeSigningEligible, openApprovalSession, PlatformRefusal, refuse, requestApproval, requesterScope, reviewWorkflow, simulatePreview, stepViews,
   validateStrategyReviewed, type ApprovalDeps, type ApprovalRequester, type NativeSigningWallet, type RequesterScope } from '../platform/index.ts';
+import { mcpScopeOf, TOOL_CATALOGUE, toolsOn, type ToolId, type ToolTimeout } from '../platform/tool-catalogue.ts';
 import { principalOwners, principalScopes, type McpOAuthPrincipal, type McpPrincipal } from './config.ts';
 import { portfolioDisplay, previewDisplay } from './financial-display.ts';
 import { GOAL_PREFERENCES, GOAL_USES, planGoal, type Goal } from '../domain/intelligence/goal-planner';
@@ -422,36 +423,27 @@ function schemasFor(scope: NetworkScope) {
 const SCHEMAS = { PUBLIC_MAINNET: schemasFor('PUBLIC_MAINNET'), ENGINEERING: schemasFor('ENGINEERING') } as const;
 
 /**
- * BUILD-MCP-002: the OAuth scope each tool needs. The gateway enforces it at the HTTP level (403 `insufficient_scope`); each
- * handler checks it again. A static developer credential holds `flofi.strategy` and `flofi.runs` (BUILD-MCP-001's surface).
- */
-/**
  * BUILD-MCP-002: the approval tools, registered only for an OAuth account (a static credential has no account to hand anything to).
  * `open_approval_session` and `get_execution_progress` are app-only (MCP Apps visibility `["app"]`): the in-chat panel calls them,
  * the model never sees them.
  */
 export const APPROVAL_TOOL_NAMES = Object.freeze(['request_user_approval', 'get_approval_status', 'open_approval_session', 'get_execution_progress',
   'list_approvals', 'cancel_approval', 'start_wallet_session', 'confirm_wallet_review', 'reopen_wallet_request', 'report_panel_diagnostic'] as const);
-/**
- * BUILD-FLOFI-NATIVE-CHANNEL-SIGNING-001: the panel's native wallet signing (start with Phantom/Solflare, confirm the Review) and its frame diagnostic
- * report are app-only too.
- */
-export const APP_ONLY_TOOLS: readonly ToolName[] = Object.freeze(['open_approval_session', 'get_execution_progress', 'start_wallet_session', 'confirm_wallet_review',
-  'reopen_wallet_request', 'report_panel_diagnostic']);
 /** BUILD-PRIVACY-004 C05: listed only where Cloak is offered; elsewhere the tool does not exist. */
 export const PRIVACY_TOOL_NAMES = Object.freeze(['prepare_private_operation'] as const);
 export type ToolName = (typeof MCP_TOOL_NAMES)[number] | (typeof APPROVAL_TOOL_NAMES)[number] | (typeof PRIVACY_TOOL_NAMES)[number];
-export const TOOL_SCOPES: Readonly<Record<ToolName, McpScope>> = Object.freeze({
-  get_supported_networks: 'flofi.strategy', get_supported_assets: 'flofi.strategy', get_capabilities: 'flofi.strategy', compose_strategy: 'flofi.strategy', plan_strategy: 'flofi.strategy',
-  validate_strategy: 'flofi.strategy', simulate_strategy: 'flofi.strategy', review_strategy: 'flofi.strategy', get_execution_status: 'flofi.runs', get_evidence: 'flofi.runs',
-  explain_concept: 'flofi.strategy', explain_strategy: 'flofi.strategy', get_platform_help: 'flofi.strategy', list_automation_types: 'flofi.strategy',
-  get_automation_status: 'flofi.runs', list_guardians: 'flofi.runs', get_guardian: 'flofi.runs', propose_guardian_change: 'flofi.runs', draft_guardian: 'flofi.strategy', get_account: 'flofi.runs', get_portfolio: 'flofi.runs', list_executions: 'flofi.runs',
-  discover_tokens: 'flofi.strategy', research_token: 'flofi.strategy', compare_tokens: 'flofi.strategy', analyze_portfolio: 'flofi.runs',
-  discover_solana_tokens: 'flofi.strategy', research_solana_token: 'flofi.strategy', compare_solana_tokens: 'flofi.strategy', analyze_solana_portfolio: 'flofi.runs',
-  discover_yield_markets: 'flofi.strategy', compare_yield_markets: 'flofi.strategy', get_yield_history: 'flofi.strategy', compare_portfolio_yield: 'flofi.runs',
-  request_user_approval: 'flofi.approval', get_approval_status: 'flofi.approval', open_approval_session: 'flofi.approval', get_execution_progress: 'flofi.approval',
-  list_approvals: 'flofi.approval', cancel_approval: 'flofi.approval', start_wallet_session: 'flofi.approval', confirm_wallet_review: 'flofi.approval',
-  reopen_wallet_request: 'flofi.approval', report_panel_diagnostic: 'flofi.approval', prepare_private_operation: 'flofi.strategy' });
+/** Every tool this server can register. Its facts are one row each of the catalogue (`platform/tool-catalogue.ts`); a name without a row does not compile. */
+const SERVED = Object.freeze([...MCP_TOOL_NAMES, ...APPROVAL_TOOL_NAMES, ...PRIVACY_TOOL_NAMES]) satisfies readonly ToolId[];
+/**
+ * BUILD-MCP-002: the OAuth scope each tool needs. The gateway enforces it at the HTTP level (403 `insufficient_scope`); each
+ * handler checks it again. A static developer credential holds `flofi.strategy` and `flofi.runs` (BUILD-MCP-001's surface).
+ */
+export const TOOL_SCOPES = Object.freeze(Object.fromEntries(SERVED.map(name => [name, mcpScopeOf(name)]))) as Readonly<Record<ToolName, McpScope>>;
+/**
+ * The panel's own tools (MCP Apps visibility `["app"]`): BUILD-FLOFI-NATIVE-CHANNEL-SIGNING-001's native wallet signing (start with Phantom/Solflare, confirm
+ * the Review) and its frame diagnostic report are app-only too.
+ */
+export const APP_ONLY_TOOLS: readonly ToolName[] = Object.freeze(SERVED.filter(name => toolsOn('MCP_APP').includes(name)));
 
 export type ToolEvent = { readonly tool: string; readonly outcome: string; readonly durationMs: number };
 export type ToolContext = { readonly principal: McpPrincipal; readonly runtime: McpRuntime; readonly onTool?: (event: ToolEvent) => void; readonly now?: () => number;
@@ -580,16 +572,12 @@ const DEFAULT_POLICY = readHandoffPolicy({});
  *   EFFECT_UNKNOWN   it may have written an approval request or replaced an approval link: the outcome is UNKNOWN, and it is
  *                    never repeated automatically (a duplicate approval still needs the owner's own wallet; nothing executes from MCP)
  */
-type TimeoutClass = 'READ_ONLY' | 'STATUS_READ' | 'EFFECT_UNKNOWN';
-const TIMEOUT_CLASS: Readonly<Partial<Record<ToolName, TimeoutClass>>> = Object.freeze({ get_execution_status: 'STATUS_READ', get_evidence: 'STATUS_READ',
-  get_automation_status: 'STATUS_READ', list_guardians: 'STATUS_READ', get_guardian: 'STATUS_READ', list_executions: 'STATUS_READ', list_approvals: 'STATUS_READ', cancel_approval: 'EFFECT_UNKNOWN',
-  get_approval_status: 'STATUS_READ', get_execution_progress: 'STATUS_READ', request_user_approval: 'EFFECT_UNKNOWN', open_approval_session: 'EFFECT_UNKNOWN',
-  start_wallet_session: 'EFFECT_UNKNOWN', confirm_wallet_review: 'EFFECT_UNKNOWN' });
+const TIMEOUT_CLASS = Object.freeze(Object.fromEntries(SERVED.map(name => [name, TOOL_CATALOGUE[name].timeout]))) as Readonly<Record<ToolName, ToolTimeout>>;
 const DEADLINE_CODES: ReadonlySet<string> = new Set<DeadlineCode>(['MCP_REQUEST_TIMEOUT', 'MCP_UPSTREAM_TIMEOUT', 'MCP_REQUEST_CANCELLED']);
 const TIMEOUT_CODES = new Set([...DEADLINE_CODES, 'CLOUD_API_DEADLINE_EXCEEDED', 'CLOUD_PREVIEW_TIMEOUT']);
 /** The classified answer of a tool that ran out of time (`code`: the request's or one upstream read's deadline). */
 export function timeoutResult(tool: ToolName, code: string, requestId: string | null): Output {
-  const kind = TIMEOUT_CLASS[tool] ?? 'READ_ONLY', id = requestId ? { requestId } : {};
+  const kind = TIMEOUT_CLASS[tool], id = requestId ? { requestId } : {};
   if (kind === 'EFFECT_UNKNOWN') return { ok: false, code, ...id, outcome: 'UNKNOWN', retryable: false, automaticRetry: false, authority: AUTHORITY,
     conversationState: conversationState('STATUS_UNKNOWN', 'REQUEST_TIMEOUT'),
     message: tool === 'cancel_approval'

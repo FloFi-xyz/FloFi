@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { CopilotAction, CopilotNetwork } from './copilot-intent';
-import type { CopilotIntentV2 } from './copilot-intent-v2';
+import { changesSomething, type AgentTyped } from './agent-typed';
+import { parseCopilotIntentV2, type CopilotIntentV2 } from './copilot-intent-v2';
 import { automationChoiceStated } from './copilot-automation';
 import { groundedAddress, groundedAmount, groundedBps, groundedSigned } from './copilot-authoring';
 import { copilotNetworksMentioned, networkIdentity, networkOfCopilot } from './network-registry';
@@ -111,8 +112,20 @@ export function mergeDraftIntent(before: CopilotIntentV2 | null, interpreted: Co
       : interpreted.goal.liquidity ?? before.goal.liquidity ?? null } };
   return interpreted;
 }
-/** A short reply to one typed slot; arbitrary sentences and corrections still go through the model. */
-export function answerDraftField(intent: CopilotIntentV2, expected: readonly DraftField[], text: string): CopilotIntentV2 | null {
+/**
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: the intent of an agent's call under the contract's own parser. An edit may change only what its typed fields say (another
+ * contact, "10% more"), which that parser refuses as an edit of nothing: it is checked as the same shape with no change required, and stays an edit.
+ */
+export function parseAgentIntent(value: unknown, typed: AgentTyped | undefined): CopilotIntentV2 {
+  if (!value || typeof value !== 'object' || (value as { kind?: unknown }).kind !== 'EDIT' || !changesSomething(typed)) return parseCopilotIntentV2(value);
+  const read = parseCopilotIntentV2({ ...value, kind: 'REPEAT' });
+  return read.kind === 'REPEAT' ? { ...read, kind: 'EDIT' } : read;
+}
+/**
+ * A short reply to one typed slot; arbitrary sentences and corrections still go through the model. `strict` (an agent conversation): a word answers the token
+ * question only when it is a token of that network; "why" is the person talking to the model.
+ */
+export function answerDraftField(intent: CopilotIntentV2, expected: readonly DraftField[], text: string, strict = false): CopilotIntentV2 | null {
   const networks = expected.filter(field => ['network', 'sourceNetwork', 'destinationNetwork'].includes(field));
   const assets = expected.filter(field => ['asset', 'inputAsset', 'outputAsset'].includes(field));
   const field = expected.length === 1 ? expected[0] : networks.length === 1 && networkIdentity(text) ? networks[0]
@@ -140,7 +153,7 @@ export function answerDraftField(intent: CopilotIntentV2, expected: readonly Dra
   if (value.length > 160 || !/^[\p{L}\p{N}$][\p{L}\p{N} .&'@_+*-]*$/u.test(value) ||
     /\b(?:want|quero|change|muda|troca|instead|not|não|nao|on|na|no|para|to|bridge|swap|send)\b/i.test(value)) return null;
   // A multiword token name must actually be a name in this slot's catalog. Questions and ordinary prose go to the interpreter.
-  if (/\s/.test(value)) {
+  if (strict || /\s/.test(value)) {
     if (intent.kind !== 'ACTION') return null;
     const action = intent.action, network = action.type === 'BRIDGE' ? field === 'outputAsset' ? action.destinationNetwork : action.sourceNetwork : action.network;
     if (!network || network === 'OTHER') return null;

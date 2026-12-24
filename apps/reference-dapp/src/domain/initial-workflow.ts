@@ -34,6 +34,8 @@ const PREPARED = 'workflow-prepared-';
  */
 export const emptyPreparedWorkflow = (): Workflow => emptyWorkflow(`${PREPARED}${crypto.randomUUID()}`);
 /** One without an identity (a request from outside the editor) is not one of them. */
+/** The identity of a copy that holds the figures of such a workflow: it is as private as the one it is of, wherever it is opened. */
+export const preparedCopyId = (copyId: string): string => `${PREPARED}${copyId.replace(/^workflow-(?:prepared-)?/, '')}`;
 export const isPreparedWorkflow = ({ workflowId }: { readonly workflowId?: string }): boolean => workflowId?.startsWith(PREPARED) === true;
 /** Engineering / unit-test starting graph: one non-executing mock read at `node-001`. Not the product's empty canvas. */
 export function templateWorkflow(): Workflow {

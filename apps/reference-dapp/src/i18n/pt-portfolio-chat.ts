@@ -20,6 +20,7 @@ export const portuguesePortfolioChat: Readonly<Record<string, string>> = Object.
   'You have {0} that FloFi does not verify, worth {1}{2}': 'Você tem {0} que a FloFi não verifica, que valem {1}{2}', 'You have {0} that FloFi does not verify{1}': 'Você tem {0} que a FloFi não verifica{1}',
   'You have {0} in {1} that FloFi does not verify{2}': 'Você tem {0} em {1} que a FloFi não verifica{2}', 'No {0} is counted in your portfolio{1}': 'Nenhum {0} é contado no seu portfólio{1}', 'You owe {0}.': 'Você deve {0}.',
   // What was asked for and no report does
+  'FloFi cannot leave a part out here, so this is about everything you have.': 'A FloFi não consegue deixar uma parte fora aqui, então isto é sobre tudo o que você tem.',
   'FloFi cannot leave a part out of a total, so this is everything you have, part by part.': 'A FloFi não consegue deixar uma parte fora de um total, então isto é tudo o que você tem, parte por parte.',
   'FloFi shows values in US dollars only.': 'A FloFi mostra valores somente em dólares dos EUA.', 'This is what you have now: FloFi does not show what you had on an earlier date.': 'Isto é o que você tem agora: a FloFi não mostra o que você tinha em uma data anterior.',
   'There is no wallet {0} in this answer: one wallet was read.': 'Não há carteira {0} nesta resposta: uma carteira foi lida.', 'There is no wallet {0} in this answer: {1} wallets were read.': 'Não há carteira {0} nesta resposta: {1} carteiras foram lidas.',
@@ -89,7 +90,6 @@ export const portuguesePortfolioChat: Readonly<Record<string, string>> = Object.
   // The analysis of price moves (domain/portfolio-intelligence-chat.ts): one price policy, the verified feed first
   'A verified Chainlink price is used first; CoinGecko\'s fills in the rest.': 'Um preço verificado da Chainlink é usado primeiro; o da CoinGecko completa o resto.',
   'SOL, USDC and USDT are valued by this deployment\'s verified Chainlink feed; CoinGecko values the rest.': 'SOL, USDC e USDT são avaliados pelo feed verificado da Chainlink desta instalação; a CoinGecko avalia o resto.',
-  'Reading your portfolio…': 'Lendo o seu portfólio…',
   // Telegram
   'This chat shows what you hold now, not price moves or PnL: ask for those in the FloFi app.': 'Este chat mostra o que você tem agora, não variações de preço nem PnL: peça isso no app da FloFi.',
   'A token whose name is not safe to send was left out here.': 'Um token cujo nome não é seguro enviar ficou de fora aqui.',

@@ -67,6 +67,16 @@ export function ChatStart({ view }: { view: ShellView }) {
     view.setTab('Build');
   // `snapshot` reads the current render's values; this runs once per settled attempt.
   }, [attempt]);
+  /**
+   * BUILD-FLOFI-AI-ORCHESTRATION-001: the first message is answered as it is written, like every one after it: with its first words, or the first thing it was answered with while more of it is being
+   * done, the conversation is there and shows the rest. Until then this page keeps its one line, and an answer that has begun is never the refusal that would leave the request here.
+   */
+  const answering = Boolean(attempt && !attempt.settled && (conversation.copilot.streamed?.text || conversation.anchored && conversation.messages.slice(attempt.before.messages).some(message => message.role === 'ai')));
+  useEffect(() => {
+    if (!answering) return;
+    setAttempt(null); setDraft('');
+    view.setTab('Build');
+  }, [answering]);
   useEffect(() => { if (refused) field.current?.focus(); }, [refused]);
   useEffect(() => { fitHeight(field.current); }, [draft]);
   useEffect(() => {

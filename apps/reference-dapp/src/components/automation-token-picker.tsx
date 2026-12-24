@@ -8,6 +8,7 @@
  * `TokenRouteNote` says whether FloFi can prepare this exact swap now, and offers a price alert when it cannot.
  */
 import { useId, useRef, useState } from 'react';
+import { Waiting } from '../appv2/waiting';
 import { truncateDecimal } from '../automations/decimal';
 import { usd } from '../automations/explain';
 import { addressKind, sameToken, TOKEN_NETWORKS, tokenNetwork, WATCH_MAX, type AutomationToken, type TokenNetwork } from '../domain/automation-token';
@@ -98,7 +99,7 @@ export function WatchTokens({ tokens, listed, disabled = false, onChange }: { to
 export function TokenRouteNote({ route, onAlert }: { route: TokenRouteState & { retry(): void }; onAlert?: (() => void) | undefined }) {
   const { t } = useLocale();
   if (route.status === 'idle') return null;
-  if (route.status === 'checking') return <p className={styles.note} role="status">{t('Checking a live route…')}</p>;
+  if (route.status === 'checking') return <p className={styles.note} role="status"><Waiting like={t('Route available now: about {0} {1}. Each proposal is quoted again.', '0.000000', 'USDC')}>{t('Checking a live route…')}</Waiting></p>;
   if (route.status === 'ready') return <p className={styles.note} role="status" data-route="ready">{t('Route available now: about {0} {1}. Each proposal is quoted again.', route.expected, route.symbol)}</p>;
   return <div className={styles.refusal} role="status" data-route="unavailable"><p>{t(route.text)} {t(route.temporary ? 'The route was not checked.' : 'A price alert still works.')}</p>
     <span className={styles.actions}>{route.temporary && <button type="button" className={styles.change} onClick={route.retry}>{t('Try again')}</button>}

@@ -6,6 +6,12 @@ import { changeSavedWorkflowHistory, listWorkflows, openWorkflow, saveWorkflow }
 import type { HistoryDisposition } from '@defi-workflow-engine/cloud-runtime';
 import { savedWorkflowHash, workflowOwner, type WorkflowDocument, type WorkflowList, type WorkflowOwner } from '../domain/saved-workflow';
 
+/** What became of a plan that was asked to be kept, renamed or copied: which one it is now, or the closed code of why not. */
+export type PlanOutcome = { readonly ok: true; readonly id: string; readonly name: string } | { readonly ok: false; readonly code: string };
+const refusedPlan = (code: string): PlanOutcome => ({ ok: false, code });
+/** A plan to write, or the closed code of why there is none. */
+type PlanToWrite = { readonly workflow: SemanticWorkflow; readonly name: string } | string;
+
 export function useSavedWorkflows(owner: WorkflowOwner | null) {
   const ownerKey = owner ? `${owner.namespace}:${owner.address}` : null;
   const latestOwner = useRef(ownerKey); latestOwner.current = ownerKey;
@@ -82,6 +88,40 @@ export function useSavedWorkflows(owner: WorkflowOwner | null) {
     if (latestOwner.current === ownerKey) { setVersion({ owner: ownerKey, workflowId: workflow.workflowId, value: result.value.version }); refresh(); }
     return true;
   }
+  /**
+   * One plan written for the chat, saying what became of it. The stored plan is read first, whatever this page believed, so asking again after an answer that never came writes nothing twice, and a
+   * plan that is already exactly that is left as it is: saving it again would count as a change to the automations bound to it. `make`: what to write, from what is stored now (null: nothing is).
+   */
+  async function write(id: string, make: (stored: Pick<WorkflowDocument, 'name' | 'workflow'> | null) => Promise<PlanToWrite> | PlanToWrite): Promise<PlanOutcome> {
+    if (!owner || !ownerKey) return refusedPlan('WALLET_REQUIRED');
+    if (busyRef.current) return refusedPlan('WORKFLOW_BUSY');
+    busyRef.current = true; setBusy(true);
+    try {
+      const held = await openWorkflow(owner, id);
+      if (!held.ok && held.code !== 'WORKFLOW_NOT_FOUND') return refusedPlan(held.code);
+      // A run's own record can answer without a saved plan (`version` null), as in `keep`.
+      const stored = held.ok && held.value.version !== null ? held.value : null, next = await make(stored);
+      if (typeof next === 'string') return refusedPlan(next);
+      if (stored && stored.name === next.name && savedWorkflowHash(stored.workflow) === savedWorkflowHash(next.workflow)) return { ok: true, id, name: next.name };
+      const result = await saveWorkflow(owner, next.workflow, next.name, stored?.version ?? 0);
+      if (!result.ok) return refusedPlan(result.code);
+      if (result.value.workflowId !== id) return refusedPlan('WORKFLOW_RESPONSE_INVALID');
+      if (latestOwner.current === ownerKey) { setVersion({ owner: ownerKey, workflowId: id, value: result.value.version }); refresh(); }
+      return { ok: true, id, name: result.value.name };
+    } catch { return refusedPlan('WORKFLOW_UNAVAILABLE'); }
+    finally { busyRef.current = false; setBusy(false); }
+  }
+  /** Keeps `workflow` under `name`: a new saved plan, or the person's saved version of it. */
+  const store = (workflow: SemanticWorkflow, name: string) => write(workflow.workflowId, () => ({ workflow, name }));
+  /** Another name for a saved plan. Its content stays; its version does not, so an automation bound to it waits to be bound again (`automations/binding.ts`). */
+  const rename = (id: string, name: string) => write(id, stored => stored ? { workflow: stored.workflow, name } : 'WORKFLOW_NOT_FOUND');
+  /** A copy under its own identity (`copyId`, given by the caller so that a repeat makes the same one): of a saved plan, or of the one on the Canvas. */
+  const copy = (source: string | SemanticWorkflow, name: string, copyId: string) => write(copyId, async made => {
+    if (made) return { workflow: made.workflow, name: made.name ?? name };
+    if (typeof source !== 'string') return { workflow: { ...source, workflowId: copyId }, name };
+    const held = await openWorkflow(owner!, source);
+    return !held.ok ? held.code : held.value.version === null ? 'WORKFLOW_NOT_FOUND' : { workflow: { ...held.value.workflow, workflowId: copyId }, name };
+  });
   async function open(id: string): Promise<WorkflowDocument | null> {
     if (!owner || !ownerKey || busyRef.current) return null;
     busyRef.current = true; setBusy(true); setError(null);
@@ -107,5 +147,5 @@ export function useSavedWorkflows(owner: WorkflowOwner | null) {
       return result;
     } finally { busyRef.current = false; setBusy(false); }
   }
-  return { list: loaded?.owner === ownerKey ? loaded.list : null, error: error?.owner === ownerKey ? error.code : null, loading: Boolean(ownerKey && (pendingList?.owner === ownerKey || loaded?.owner !== ownerKey && error?.owner !== ownerKey)), busy, save, keep, open, refresh, changeHistory };
+  return { list: loaded?.owner === ownerKey ? loaded.list : null, error: error?.owner === ownerKey ? error.code : null, loading: Boolean(ownerKey && (pendingList?.owner === ownerKey || loaded?.owner !== ownerKey && error?.owner !== ownerKey)), busy, save, keep, store, rename, copy, open, refresh, changeHistory };
 }

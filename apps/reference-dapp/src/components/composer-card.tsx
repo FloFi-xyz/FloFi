@@ -40,6 +40,7 @@ import { parseTokenAmount } from '../domain/jupiter-authoring';
 import type { CanvasCardParam } from '../domain/canvas-card-summary';
 import type { CardStatus } from '../domain/editor-overview';
 import type { CanvasNodeExecution } from '../domain/canvas-execution';
+import { takenFromBalance } from '../state/balance-picks';
 import { CanvasExecutionBadge } from './canvas-execution-badge';
 
 export type CanvasAmountEditor = { value: string; changed: boolean; canApply: boolean; formId?: string; onChange(value: string): void; onReview(): string | null; onApply(): void; onCancel?: () => void;
@@ -960,7 +961,7 @@ export function ComposerCard({ data: card }: { data: ComposerCardData }) {
   const assistAction = AmountAssist && !card.inspection ? ASSIST_ACTIONS[card.summary.action] ?? null : null;
   const assistFor = (network: string, token: string | undefined, tokenAddress?: string) => AmountAssist && assistAction && editor && token && token !== '—'
     ? <AmountAssist network={network} token={token} tokenAddress={tokenAddress} action={assistAction} owner={card.estimateOwner} evmOwner={card.estimateEvmOwner}
-      solanaOwner={card.estimateSolanaOwner} nodeId={card.estimateNodeId} dependent={Boolean(card.provenance || card.funding)} onPick={amount => editor.onChange(amount)}/> : undefined;
+      solanaOwner={card.estimateSolanaOwner} nodeId={card.estimateNodeId} dependent={Boolean(card.provenance || card.funding)} onPick={amount => { takenFromBalance(amount); editor.onChange(amount); }}/> : undefined;
   // P0 approved UX (board 04): no separate flow line (`USDC → ETH`): the card's own value boxes already name what goes in and what comes out.
   // BUILD-FLOFI-BUILDER-UX-002 / P0 approved UX (board 04): a card states a status only when there is something to do — a draft or a step that needs
   // attention. "Configured" is shown once, as the workflow's state in the Canvas header, never repeated on each card.

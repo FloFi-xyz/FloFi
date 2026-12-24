@@ -31,7 +31,7 @@ export function channelMarketReads(env: Env, host: ChannelHost, store: Pick<Chan
   const admitted = channelMarketAdmission(env, host, store, now);
   return conversationId => marketReader(marketReadActions(cost => admitted(conversationId, cost)));
 }
-/** One admission for every public market read a chat makes, CoinGecko's and the yield markets' alike. `conversationId` absent: a tool of the agent, whose turn the conversation's model allowance bounds. */
+/** One admission for every public market read a chat makes, CoinGecko's and the yield markets' alike. `conversationId` absent: a tool run outside a conversation's turn. */
 export function channelMarketAdmission(env: Env, host: ChannelHost, store: Pick<ChannelContext['store'], 'allow'>, now: () => Date): (conversationId?: string, cost?: number) => Promise<boolean> {
   // Telegram as a whole takes at most half of the deployment's market budget a minute, so the web chat and the automation worker keep room.
   const channelShare = Math.max(1, Math.floor(webMarketDeploymentLimit(env).perMinute / 2));

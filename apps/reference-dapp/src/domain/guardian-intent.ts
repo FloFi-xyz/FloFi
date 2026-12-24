@@ -15,6 +15,7 @@
 import type { GuardianType } from '../automations/guardian.ts';
 import type { Language } from '../i18n/language.ts';
 import { conditional as waits, guardianEditRequest, guardianRequest, namesMany, type GuardianSaid } from './guardian-authoring.ts';
+import type { GuardianPrepareAsk, GuardianSet, GuardianWhich } from './guardian-spec.ts';
 import { guardianWords, hasWord as has, saysOwn, wordsOfKind as of, type Figure, type GuardianText, type GuardianWord } from './guardian-words.ts';
 import type { PortfolioNetwork, PortfolioProtocol, PortfolioUnread } from './portfolio-intent.ts';
 
@@ -32,7 +33,11 @@ export type GuardianIntent = {
   /** A protocol or a network FloFi does not read, by FloFi's name for it. */ readonly unread?: PortfolioUnread;
   /** It is about what was shown last ("pause it", "the second one"). Without `ordinals` or `all`, that is the one in focus, or the only one. */ readonly followUp: boolean;
   /** CREATE, EDIT and PREPARE: what the words say (`guardian-authoring.ts`). Absent when they only point at a draft already on screen ("create it"). */ readonly draft?: GuardianSaid;
+  /** The same of a request a model named in closed fields (`guardian-spec.ts`): there are no words to read again, so what they would say is here. */ readonly called?: GuardianCalledIntent;
 };
+/** `said`: the new ones. `set`: an edit. `unsaid`: numbers of them that the person did not say. `heard`: the person's words for a number that only the model read, with that number. `open`: what a link holds no place for, for its owner to set in the form. `closed`: they want nothing changed. */
+export type GuardianCalledIntent = { readonly said?: readonly GuardianSaid[]; readonly set?: GuardianSet; readonly prepare?: GuardianPrepareAsk; readonly unsaid?: true; readonly heard?: readonly string[]; readonly open?: readonly ('NAME' | 'TELEGRAM' | 'WALLETS')[]; readonly except?: NonNullable<GuardianWhich['except']>;
+  readonly alertsOnly?: true; readonly closed?: true };
 
 type Words = readonly GuardianWord[];
 type Shown = NonNullable<GuardianContext['last']>;

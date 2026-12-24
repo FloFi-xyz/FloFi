@@ -6,12 +6,15 @@
  *
  * `heldOut` cases are the held-out split: they are reported separately and must not be used to tune instructions or tool descriptions.
  * Expectations are deliberately semantic (an outcome class, facts the proposal must hold, a rubric for the judge), never an exact sentence.
+ *
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: requests that have one right result (a deposit into one protocol, an alert except on weekends, a renamed wallet) are not here: they are the scenarios of
+ * `evaluation/scenarios.ts`, scored by what FloFi did and by no judge.
  */
 export const EVAL_CATEGORIES = ['GREETING', 'EDUCATION_BASIC', 'EDUCATION_ADVANCED', 'INFORMAL', 'MIXED_LANGUAGE', 'TYPOS', 'SWAP_TRANSFER', 'BRIDGE', 'LENDING_COMPARE',
   'LIQUIDITY', 'PERPS', 'MULTI_STEP', 'FOLLOW_UP', 'CORRECTION', 'REFERENCE', 'PERCENTAGE', 'PORTFOLIO', 'TOOL_FAILURE', 'UNSUPPORTED', 'LIFECYCLE'] as const;
 export type EvalCategory = (typeof EVAL_CATEGORIES)[number];
-/** What FloFi did with a turn, as the surface sees it. JOURNEY: a step of the execution journey was started (never an execution). */
-export type EvalOutcome = 'ANSWER' | 'PROPOSAL' | 'CLARIFICATION' | 'UNSUPPORTED' | 'AUTOMATION' | 'JOURNEY' | 'FAILED';
+/** What FloFi did with a turn, as the page shows it afterwards. JOURNEY: a step of the execution journey was started (never an execution). */
+export type EvalOutcome = 'ANSWER' | 'PROPOSAL' | 'CLARIFICATION' | 'UNSUPPORTED' | 'AUTOMATION' | 'JOURNEY' | 'FAILED' | /** Something of the person's account was changed, or waits for its button. */ 'ACCOUNT';
 export type EvalExpectation = {
   /** The outcome classes that are a correct handling of this turn. */ readonly outcome: readonly EvalOutcome[];
   /** What a good reply does, for the judge (semantic; no exact wording). */ readonly rubric: string;
@@ -22,7 +25,7 @@ export type EvalExpectation = {
   /** The turn can only be understood from earlier turns. */ readonly needsContext?: boolean;
 };
 export type EvalTurn = { readonly user: string; readonly expect: EvalExpectation;
-  /** Apply the pending proposal before this turn (as the user pressing Apply). */ readonly applyFirst?: boolean };
+  /** The proposal of the turn before is in the plan when this one is written. The web chat puts it there by itself, so there is nothing to press. */ readonly applyFirst?: boolean };
 export type EvalCase = { readonly id: string; readonly category: EvalCategory; readonly language: 'EN' | 'PT' | 'MIXED'; readonly heldOut: boolean;
   /** TOOL_FAILURE: FloFi's read tools fail for this case (a timeout or an unavailable provider), to see how the reply recovers. */ readonly tools?: 'FAIL' | 'TIMEOUT';
   /** A workflow the conversation starts with (exact FloFi commands). */ readonly setup?: readonly string[];

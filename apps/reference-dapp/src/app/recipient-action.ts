@@ -10,7 +10,10 @@
  * and sign-in wallets) and the wallets proven in this browser: a name never makes an address "your wallet". None of these actions signs,
  * submits or authorizes anything; a saved recipient is not a delegation, an allowlist entry or proof of ownership.
  *
- * Closed codes: ACCOUNTS_NOT_CONFIGURED, ACCOUNTS_UNAVAILABLE, ACCOUNT_SESSION_REQUIRED, ACCOUNT_NOT_FOUND, RECIPIENTS_UNAVAILABLE (0028 is not
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: a caller may name the account its page was loaded for (`scope`, `accounts/account-scope.ts`). When the session is another account (another tab signed in to it), nothing is
+ * counted, read or written (ACCOUNT_SESSION_CHANGED). It is only compared: the account stays the session's. Without it, an action is as it always was.
+ *
+ * Closed codes: ACCOUNTS_NOT_CONFIGURED, ACCOUNTS_UNAVAILABLE, ACCOUNT_SESSION_REQUIRED, ACCOUNT_SESSION_CHANGED, ACCOUNT_NOT_FOUND, RECIPIENTS_UNAVAILABLE (0028 is not
  * applied on this deployment yet), RECIPIENTS_RATE_LIMITED, RECIPIENT_LABEL_INVALID, RECIPIENT_ADDRESS_INVALID, RECIPIENT_LABEL_TAKEN,
  * RECIPIENT_EXISTS (with the existing record), RECIPIENT_LIMIT, RECIPIENT_NOT_FOUND, RECIPIENTS_REQUEST_FAILED, RECIPIENT_ECOSYSTEM_UNAVAILABLE (BTC-NATIVE-001:
  * a Bitcoin address cannot be saved until migration 0040 is applied on this deployment; refused before any write is counted, and the account's EVM
@@ -18,6 +21,7 @@
  */
 import { headers } from 'next/headers';
 import { accountHost, currentAccountSession, type AccountHost } from '../accounts/account-host';
+import { assertAccountScope } from '../accounts/account-scope';
 import { createRecipientStore, type RecipientStore } from '../accounts/recipient-store';
 import { ecosystemOfAddress, recipientStatus, type SavedRecipient, type SavedRecipientEcosystem, type SavedRecipientView } from '../domain/saved-recipients';
 import { fixedWindow } from '../platform/fixed-window';
@@ -38,7 +42,7 @@ const fail = (code: string): never => { throw new Error(code); };
 const WRITE_LIMIT = 60, WRITE_WINDOW_SECONDS = 600;
 
 type Context = { readonly host: AccountHost; readonly accountId: string; readonly recipients: RecipientStore; readonly allow: ReturnType<typeof fixedWindow>['allow'] };
-async function signedIn(): Promise<Context> {
+async function signedIn(scope?: unknown): Promise<Context> {
   // The embedded approval route's wallet authority stays isolated from the account (as for history principals).
   if ((await headers()).get('x-flofi-pathname') === EMBEDDED_APPROVAL_PATH) fail('ACCOUNT_SESSION_REQUIRED');
   let host: AccountHost | null;
@@ -46,6 +50,7 @@ async function signedIn(): Promise<Context> {
   if (!host) return fail('ACCOUNTS_NOT_CONFIGURED');
   const session = await currentAccountSession(host) ?? fail('ACCOUNT_SESSION_REQUIRED');
   const { db, tenantId } = await platformStateHost();
+  assertAccountScope(scope, tenantId, session.accountId);
   return { host, accountId: session.accountId, recipients: createRecipientStore(db, tenantId), allow: fixedWindow(db, tenantId).allow };
 }
 /**
@@ -71,9 +76,9 @@ async function views(context: Context, recipients: readonly SavedRecipient[]): P
 const text = (value: unknown) => (typeof value === 'string' ? value : '');
 
 /** The signed-in account's saved recipients, each with its derived status. Signed out: ACCOUNT_SESSION_REQUIRED (nothing is read). */
-export async function listSavedRecipients(): Promise<Result<SavedRecipientView[]>> {
+export async function listSavedRecipients(scope?: string | null): Promise<Result<SavedRecipientView[]>> {
   try {
-    const context = await signedIn();
+    const context = await signedIn(scope);
     return { ok: true, value: await views(context, await context.recipients.list(context.accountId)) };
   } catch (cause) { return failure(cause); }
 }
@@ -81,9 +86,9 @@ export async function listSavedRecipients(): Promise<Result<SavedRecipientView[]
  * Saves a public address under a name for the signed-in account. The ecosystem is inferred from the address when not given; an address shaped
  * for the other ecosystem is RECIPIENT_ADDRESS_INVALID. The same address already saved returns RECIPIENT_EXISTS with that record, unchanged.
  */
-export async function saveRecipient(input: SaveRecipientInput): Promise<SaveRecipientResult> {
+export async function saveRecipient(input: SaveRecipientInput, scope?: string | null): Promise<SaveRecipientResult> {
   try {
-    const context = await signedIn();
+    const context = await signedIn(scope);
     const address = text(input?.address), ecosystem = input?.ecosystem ?? ecosystemOfAddress(address) ?? fail('RECIPIENT_ADDRESS_INVALID');
     await writable(context, ecosystem);
     const saved = await context.recipients.create(context.accountId, { label: input?.label, address, ecosystem });
@@ -92,18 +97,18 @@ export async function saveRecipient(input: SaveRecipientInput): Promise<SaveReci
   } catch (cause) { return failure(cause); }
 }
 /** Renames one of the signed-in account's recipients (its address never changes; to change an address, remove it and save the new one). */
-export async function renameSavedRecipient(id: string, label: string): Promise<Result<SavedRecipientView>> {
+export async function renameSavedRecipient(id: string, label: string, scope?: string | null): Promise<Result<SavedRecipientView>> {
   try {
-    const context = await signedIn();
+    const context = await signedIn(scope);
     await writable(context);
     const [view] = await views(context, [await context.recipients.rename(context.accountId, text(id), label)]);
     return { ok: true, value: view! };
   } catch (cause) { return failure(cause); }
 }
 /** Removes one of the signed-in account's recipients. Only FloFi's saved name and address are removed; no wallet or funds are affected. */
-export async function removeSavedRecipient(id: string): Promise<Result<null>> {
+export async function removeSavedRecipient(id: string, scope?: string | null): Promise<Result<null>> {
   try {
-    const context = await signedIn();
+    const context = await signedIn(scope);
     await writable(context);
     await context.recipients.remove(context.accountId, text(id));
     return { ok: true, value: null };

@@ -94,6 +94,20 @@ third-party libraries used alongside their package LICENSE files. An
 `CopyrightNotice.txt`, both naming Microsoft Corporation. The registry
 license is `0BSD`. No text was reconstructed.
 
+## BIP-39 English word list (BUILD-FLOFI-AI-ORCHESTRATION-001)
+
+- Vendored data: the 2,048 words in `apps/reference-dapp/src/domain/bip39-english.ts`, used only to tell a pasted recovery phrase from an ordinary
+  sentence. Nothing there creates, checks or reads a wallet.
+- Source: `wordlists/english.js` of [`@scure/bip39@1.6.0`](https://github.com/paulmillr/scure-bip39), already in the lockfile as a transitive
+  package. The list is the `english.txt` of [BIP-39](https://github.com/bitcoin/bips/blob/master/bip-0039/english.txt).
+- License: MIT, Copyright (c) 2022 Patricio Palladino, Paul Miller (paulmillr.com). The text is preserved in
+  [scure-bip39-1.6.0-LICENSE](third_party/licenses/scure-bip39-1.6.0-LICENSE), SHA-256
+  `1565efd0ec4580bfaa96c7eeaaa9af3791baa1cc562c3bde62d0a055910b9ec7`.
+- Modification status: the words and their order are unchanged; only the line breaks of the file differ. One word a line, the list has SHA-256
+  `2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda`.
+
+The rest of that file is FloFi's own code under AGPL-3.0-only. No dependency was added.
+
 ## Distribution boundary
 
 The Sharp/libvips platform packages are unmodified third-party registry

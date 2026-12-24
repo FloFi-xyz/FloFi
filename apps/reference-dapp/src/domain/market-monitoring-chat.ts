@@ -2,7 +2,7 @@
 /**
  * CG-008: Market Monitoring in the V2 chat. A request to be told, or to have a swap prepared, when a token meets a price condition, to watch it on a
  * schedule, or to buy it on a schedule, becomes a proposal of the existing Automations domain (`AUTOMATION_PROPOSAL`, the same card and creation path
- * as every other automation). FloFi answers it itself; a model never reads or writes it.
+ * as every other automation). FloFi answers it itself where no agent does; with one, the request reaches it in closed fields (`automation-rules.ts`), which search a token by name here.
  *
  * - Identity: the token is its network and exact address (from the list, the token researched last, a pasted address, or one search by the name or
  *   symbol written). Names and symbols repeat: when a search finds more than one token, FloFi lists each with its network and address and asks.
@@ -675,10 +675,11 @@ export const marketMonitorUnsupportedText = (reason: Extract<MarketMonitorTurn, 
   : reason === 'NETWORK'
   ? translate(language, 'FloFi automates tokens on Solana, Base, Ethereum, Arbitrum One and Robinhood Chain. Name one of these networks, or paste the token\'s address.')
   : marketUnsupportedText(reason, language);
-const candidateLine = ({ position, token }: Position, language: Language) => `${position + 1}. ${label(token, language)} · ${networkIdentity(chainOf(token))?.name} · ${token.address}`;
+/** One listed token as a question names it: its place, symbol, network and whole address. */
+export const tokenLine = ({ position, token }: Position, language: Language) => `${position + 1}. ${label(token, language)} · ${networkIdentity(chainOf(token))?.name} · ${token.address}`;
 export function marketMonitorAmbiguous(turn: Extract<MarketMonitorTurn, { kind: 'AMBIGUOUS' }>, language: Language): string {
   return [translate(language, 'More than one listed token is called {0}, and FloFi never picks one by its symbol:', shownInert(turn.name, 20) ?? ''),
-    ...turn.candidates.map(candidate => candidateLine(candidate, language)),
+    ...turn.candidates.map(candidate => tokenLine(candidate, language)),
     translate(language, 'Which one should FloFi monitor? Say its position ("the 2nd") or paste its mint address.')].join('\n');
 }
 /** How many tokens one question lists. */
@@ -714,7 +715,7 @@ export function marketMonitorSearch(turn: Extract<MarketMonitorTurn, { kind: 'SE
   return { choice: { request, candidates: listed }, text: [
     exact.length > 1 ? translate(language, 'More than one token is called {0}. Names and symbols repeat, so check the network and address:', shown)
       : translate(language, exact.length ? 'FloFi found this token called {0}. Any contract can use that name, so check the network and address:' : 'FloFi found no token called exactly {0}. These are the closest:', shown),
-    ...listed.map(candidate => candidateLine(candidate, language)),
+    ...listed.map(candidate => tokenLine(candidate, language)),
     ...exact.length > SEARCH_CANDIDATES ? [translate(language, 'Only the {0} with the most liquidity are listed.', SEARCH_CANDIDATES)] : [], ...missed,
     listed.length === 1 ? translate(language, 'Is this the one? Answer "yes", or paste the address and network of another token.')
       : translate(language, 'Which one do you mean? Say its number ("the 2nd") or its network, or paste the address and network of another token.')].join('\n') };
