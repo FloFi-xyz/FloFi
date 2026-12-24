@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
-import { useLocale } from '../i18n/locale';
+import { SpokenLanguage, translate, useLocale } from '../i18n/locale';
 
 import { AccountCards } from './copilot-account-card';
 import { CopilotAutomationCalls, type AutomationPrincipal } from './copilot-automation-calls';
@@ -8,7 +8,7 @@ import { CopilotAutomationProposal, CopilotAutomationProposals } from './copilot
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import type { useWalletProof } from './wallet-proof';
 import { automationWalletKind } from '../domain/copilot-automation';
-import { createContext, lazy, Suspense, useContext, type FormEvent, type ReactNode } from 'react';
+import { createContext, lazy, Suspense, useContext, type FormEvent, type ReactElement, type ReactNode } from 'react';
 import type { FlofiConversation } from '../state/flofi-conversation';
 import { isZoneNote, shownMessage, type ChatMessage } from '../domain/chat-message';
 import { ConversationReviewCard, NetworkChoices, networkChoiceOptions } from './conversation-cards';
@@ -125,7 +125,7 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
   };
   const walletFor = automation?.walletFor ?? (() => ({ owner, proof })), principals = automation?.principals ?? (owner ? [{ owner, proof }] : []), { account } = conversation;
   const proposal = conversation.automationCards?.length ? conversation.automationCard?.input : conversation.automation;
-  const cards: readonly { readonly at: number | null; readonly node: ReactNode }[] = [
+  const cards: readonly { readonly at: number | null; readonly node: ReactElement }[] = [
     ...(conversation.automationCards ?? []).map(card => ({ at: place(card.proposalId), node: <CopilotAutomationProposals key={`automation:${card.proposalId}`} cards={[card]} walletFor={walletFor} dismiss={conversation.automationCardChanged.dismiss} ask={press()}
       onCreated={(proposalId, ruleId) => { conversation.automationCardChanged.created(proposalId, ruleId, walletFor(automationWalletKind(card.input)).owner); automation?.onCreated?.(); }} onZone={conversation.automationCardChanged.zone} onReport={conversation.automationCardChanged.report} onAlert={conversation.automationCardChanged.alert}/> })),
     ...(conversation.automationCalls ?? []).map(card => ({ at: place(card.proposalId), node: <CopilotAutomationCalls key={`automations:${card.proposalId}`} call={card.call} principals={principals} said={conversation.theirWords()} memory={conversation.ruleMemory} portfolio={copilot.portfolio} disabled={locked}
@@ -134,6 +134,13 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
     /* BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): the Guardian cards of the last answer, each with the one button that does what it says. */
     ...conversation.guardianCards?.length ? [{ at: place(conversation.guardianCards.at(-1)?.proposalId), node: <GuardianCards key="guardian-cards" records={conversation.guardianCards} owner={owner} proof={proof} disabled={locked} onChange={conversation.guardianCardChanged} onChoose={conversation.chooseGuardian}/> }] : [],
   ];
+  // The cards of FloFi's say what they say in the language the person asked FloFi to answer in, as its messages do. Always in the same wrapper, so a card is not mounted again when they ask.
+  const shownCards = cards.map(({ at, node }) => ({ at, node: <SpokenLanguage key={node.key} language={conversation.spokenLanguage ?? null}>{node}</SpokenLanguage> }));
+  /**
+   * The live line of a turn: what is really running or, while nobody has read the message yet, that it is being read. With a model reading, an answer already on screen is never followed by the line that
+   * its question is being interpreted.
+   */
+  const running = copilot.streamed ? streamProgressLabel(copilot.streamed) : null, live = running ?? (copilot.streamed?.text || conversation.anchored && !conversation.reading ? null : "Interpreting your message…");
   // BUILD-FLOFI-BRIDGE-LIVE-FIX-003: the FloFi Assistant — the official FloFi symbol beside the assistant's messages, a person beside the owner's.
   // The role names stay for screen readers; the avatars and bubbles carry the visual distinction.
   const row = (you: boolean, key: number | string, bubble: ReactNode) => <div key={key} className={`chat-row ${you ? 'chat-row-you' : 'chat-row-flofi'}`}>
@@ -152,9 +159,11 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
         option !== ASSIST_COPY.EN.resumeOption && option !== ASSIST_COPY.PT.resumeOption) : undefined;
       // P0 approved UX (board 05): answers that are all networks become a list of network buttons; any other answers stay suggestion chips.
       const networks = networkChoiceOptions(offered), options = networks ? undefined : offered;
+      // BUILD-FLOFI-AI-ORCHESTRATION-001: with a model reading, what was said in another language than the page's stays whole in it: its text, its notes and its buttons.
+      const own = conversation.anchored && message.fixedLanguage && message.language ? message.language : null, tl: typeof tr = own ? (value, ...parameters) => translate(own, value, ...parameters) : tr;
       return [...index === planAt && planCard ? [planCard] : [], row(message.role === 'you', message.id, <div className={`message ${message.role === 'flofi' ? 'system flofi' : message.role}`}>
         {(message.role === 'you' || showLabels) && <small className="sr-only">{tr(message.role === 'you' ? 'YOU' : message.role === 'flofi' || message.role === 'system' && !copilot.enabled ? 'FLOFI' : copilotLabel(message.role, copilot.mode))}</small>}
-        {message.role === 'ai' || message.role === 'flofi' ? <>
+        {message.role === 'ai' || message.role === 'flofi' ? <SpokenLanguage language={own}>
           <CopilotMessage text={message.text} steps={message.steps} notes={message.role === 'ai' || !message.review ? message.notes : undefined} options={message.review || message.question ? undefined : options} link={message.link} explorer={message.explorer} verbatim={message.verbatim} rich={message.role === 'ai' && message.rich === true} actions={live} disabled={busy} onPick={pick} onAction={suggest}/>
           {/* P1-03: the card this change is about, brought into view and focused (presentation only). */}
           {/* BUILD-BITCOIN-WALLET-003: a live native BTC transfer card (every value from the server; nothing sent before Review and signature). */}
@@ -165,23 +174,23 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
           {message.focus && !presentation?.after && <button type="button" className="quiet chat-view-in-plan" onClick={() => (showStep ?? focusCanvasStep)(message.focus!)}>{tr('View in plan')}</button>}
           {message.cloakCard && CloakChatCard && <Suspense fallback={null}><CloakChatCard seed={message.cloakCard} edit={conversation.editPrivate} language={(message.language ?? language) === 'PT' ? 'PT' : 'EN'}/></Suspense>}
           {message.review && (!reviewInPanel || presentation?.reviews) && <ConversationReviewCard review={message.review} language={message.language ?? language}/>}
-          {message.review && message.notes && message.notes.length > 0 && <ul className="copilot-notes">{message.notes.map((note, at) => <li key={at}>{tr(note)}</li>)}</ul>}
-          {message.question && <p className="conversation-question"><strong>{tr(message.question)}</strong></p>}
+          {message.review && message.notes && message.notes.length > 0 && <ul className="copilot-notes">{message.notes.map((note, at) => <li key={at}>{tl(note)}</li>)}</ul>}
+          {message.question && <p className="conversation-question"><strong>{tl(message.question)}</strong></p>}
           {(message.review || message.question) && options && options.length > 0 && <ChatActions options={options} verbatim={message.verbatim} busy={busy} onPick={pick}/>}
           {networks && <NetworkChoices options={networks} disabled={busy} onPick={pick}/>}
           {written === asker && shortcuts && <AmountShortcuts key={JSON.stringify([shortcuts.evm, shortcuts.solana, shortcuts.request])} request={shortcuts.request} evm={shortcuts.evm} solana={shortcuts.solana} workflow={shortcuts.workflow}
             disabled={busy || !interactive} stillOpen={stillOpen(shortcuts.request)} onPick={amount => send(amount, { pressed: true, balance: true, from: written.id })}/>}
-        </> : <p>{message.role === 'you' ? message.text : tr((index === 0 && copilot.enabled && copilotIntro(copilot.mode, conversation.direct)) || message.text, ...message.params ?? [])}</p>}
-      </div>), ...cards.flatMap(card => card.at === written.id ? [card.node] : [])];
+        </SpokenLanguage> : <p>{message.role === 'you' ? message.text : tl((index === 0 && copilot.enabled && copilotIntro(copilot.mode, conversation.direct)) || message.text, ...message.params ?? [])}</p>}
+      </div>), ...shownCards.flatMap(card => card.at === written.id ? [card.node] : [])];
     }),
       /* BUILD0-UX-001: no execution report card in the chat. FloFi's own short messages announce each phase (wallet request, uncertainty, the
           result and what to do next); the Execute stage and the Dashboard keep the steps, transactions and evidence. */
-      /* BUILD-FLOFI-AGENTIC-PERFORMANCE-001: the same bubble shows the answer as it is written and the step really running (display only; the
-          finished reply replaces it). Busy for assistive technology until the reply is complete. */
-      busy && row(false, 'busy', <div className="message ai" role="status" aria-busy={copilot.streamed ? true : undefined}><small className="sr-only">{tr(copilotLabel('ai', copilot.mode))}</small>
-        {copilot.streamed?.text ? <RichReply text={copilot.streamed.text} busy/> : null}
-        {!copilot.streamed?.text || streamProgressLabel(copilot.streamed) ? <p>{tr(copilot.streamed ? streamProgressLabel(copilot.streamed) ?? "Interpreting your message…" : "Interpreting your message…")}</p> : null}</div>),
-      ...cards.flatMap(card => card.at === null ? [card.node] : []),
+      /* BUILD-FLOFI-AGENTIC-PERFORMANCE-001: the same bubble shows the answer as it is written (display only; the finished reply replaces it). Busy for assistive technology until the reply is complete.
+         BUILD-FLOFI-AI-ORCHESTRATION-001: the step really running has a line of its own below it. What is written becomes a message where it is, and the rest of the turn comes after it: nothing written
+         moves, and nothing is added to it that is taken away again. */
+      busy && copilot.streamed?.text && row(false, 'busy', <div className="message ai" role="status" aria-busy><small className="sr-only">{tr(copilotLabel('ai', copilot.mode))}</small><RichReply text={copilot.streamed.text} busy/></div>),
+      busy && live && row(false, 'busy-line', <div className="message ai" role="status" aria-busy={copilot.streamed ? true : undefined}><small className="sr-only">{tr(copilotLabel('ai', copilot.mode))}</small><p>{conversation.spokenLanguage ? translate(conversation.spokenLanguage, live) : tr(live)}</p></div>),
+      ...shownCards.flatMap(card => card.at === null ? [card.node] : []),
       proposal && <CopilotAutomationProposal key="automation-proposal" input={proposal} owner={automation ? automation.owner : owner}
         {...(automation ? { proof: automation.proof, walletKind: automation.kind } : proof ? { proof } : {})} dismiss={conversation.dismissAutomation} ask={press()}
         proposalId={conversation.automationCard?.proposalId} createdRuleId={conversation.automationCard?.ruleId} onZone={conversation.zoneAutomation}

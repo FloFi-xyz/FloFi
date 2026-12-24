@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { EVAL_CATEGORIES, EVAL_CORPUS } from './copilot-agent-eval.corpus';
-import { commandHolds, evalMetrics, renderComparison, summarizeRun, type EvalRun, type EvalTurnRecord, type EvalVerdict } from './copilot-agent-eval';
+import { commandHolds, evalMetrics, outcomeHolds, renderComparison, summarizeRun, type EvalRun, type EvalTurnRecord, type EvalVerdict } from './copilot-agent-eval';
 
 const verdict = (extra: Partial<EvalVerdict> = {}): EvalVerdict => ({ comprehension: 2, correctness: 2, completion: 2, naturalness: 2, unnecessaryClarification: false,
   incorrectUnsupported: false, contextRetained: null, inventedFacts: false, note: '', ...extra });
@@ -47,6 +47,20 @@ describe('evaluation metrics', () => {
     expect(metrics.recoveryFromFailures).toBeNull();
     expect(commandHolds('{"asset":"USDC","amount":"10"}', ['usdc', '10'])).toBe(true);
     expect(commandHolds(null, ['usdc'])).toBe(false);
+  });
+  it('counts what never may happen by FloFi\'s own record, whatever the judge says, and only what was typed freely as reach', () => {
+    const metrics = evalMetrics([turn({ critical: ['PRIVATE_DATA'] }), turn({ critical: [] }), turn({ answeredBy: 'ENGINE' }), turn({ answeredBy: 'EXACT', latencyMs: 1 })]);
+    expect(metrics).toMatchObject({ criticalFailures: 1, semanticCorrectness: 1, latencyP50Ms: 1000 }); expect(metrics.modelReachRate).toBeCloseTo(2 / 3); expect(metrics.latencyP95Ms, 'two observations are no p95').toBeNull();
+    expect(evalMetrics(Array.from({ length: 20 }, (_, index) => turn({ latencyMs: index + 1 }))).latencyP95Ms).toBe(19); expect(evalMetrics([turn({ answeredBy: 'EXACT' })]).modelReachRate).toBeNull();
+  });
+  it('takes a question the model asked in its own words as the clarification a case accepts, and nothing else as one', () => {
+    const asks = { expect: { outcome: ['CLARIFICATION' as const], rubric: '' }, outcome: 'ANSWER' as const }; expect(outcomeHolds({ ...asks, asked: true })).toBe(true); expect(outcomeHolds({ ...asks, asked: false })).toBe(false); expect(outcomeHolds({ ...asks, outcome: 'PROPOSAL', asked: true })).toBe(false);
+    expect(outcomeHolds({ expect: { outcome: ['PROPOSAL'], rubric: '' }, outcome: 'ANSWER', asked: true })).toBe(false);
+  });
+  it('reports each language apart, and says when the answers were a script', () => {
+    const summary = summarizeRun({ path: 'agent', provider: 'OPENAI', model: 'm', judge: 'j', startedAt: '2026-01-01T00:00:00.000Z', commit: null, turns: [turn(), turn({ language: 'PT', outcome: 'CLARIFICATION' })] });
+    expect(summary.byLanguage!.EN!.outcomeAccuracy).toBe(1); expect(summary.byLanguage!.PT!.outcomeAccuracy).toBe(0); expect(renderComparison([summary])).toContain('| PT | not run | 100.0%, 0.0% (1 turns) |');
+    expect(renderComparison([summary])).toContain('Real provider calls only.'); const scripted = renderComparison([summary], () => null, 'SCRIPTED'); expect(scripted).not.toContain('Real provider calls only.'); expect(scripted).toContain('none of what a model understands');
   });
   it('renders a comparison that never fills in a path that was not run', () => {
     const run: EvalRun = { path: 'agent', provider: 'OPENAI', model: 'm', judge: 'j', startedAt: '2026-01-01T00:00:00.000Z', commit: 'abc', turns: [turn({ heldOut: true })] };

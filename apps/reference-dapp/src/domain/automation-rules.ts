@@ -87,13 +87,18 @@ export type RuleChange =
 export type ProposeCall = { readonly op: 'PROPOSE'; readonly rules: readonly RuleProposal[]; /** These take the place of the proposals on screen that nobody created yet. */ readonly replaces: boolean };
 export type ChangeCall = { readonly op: 'CHANGE'; readonly target: RuleTarget; readonly changes: readonly RuleChange[] };
 export type ManageCall = { readonly op: AutomationOp; readonly target: RuleTarget };
+/**
+ * Proposals nobody created yet that the person does not want any more: the ones at these places, counted from 1 in the order they are shown, or all of them. They are of the conversation, so the engine
+ * drops them (`answerAgentAsk`); one that was created is a saved automation, which only its own operations and buttons end.
+ */
+export type DismissCall = { readonly op: 'DISMISS'; readonly places: readonly number[] | 'ALL' };
 export type AutomationCall = ProposeCall | ChangeCall | ManageCall;
 export const RULE_LIMITS = Object.freeze({ rules: 3, changes: 6, nodes: 24, reports: 3, /** What the note about an engine's answer may hold (`agentFeedbackOf`). */ bytes: 7_500 });
 
 // ── Reading a call ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** `VALUE_MISSING`: the person has not said it, so the model asks. Every other code is a mistake of the call itself. `detail`: in English, for the model; it never holds anything FloFi read. */
 export type CallRefusal = { readonly ok: false; readonly code: string; readonly field: string; readonly detail: string };
-export type AutomationCallRead = { readonly ok: true; readonly call: AutomationCall } | CallRefusal;
+export type AutomationCallRead = { readonly ok: true; readonly call: AutomationCall | DismissCall } | CallRefusal;
 class Refusal extends Error {
   readonly code: string;
   readonly field: string;
@@ -310,6 +315,13 @@ function targetOf(value: unknown, field: string): RuleTarget {
   const raw = record(value, field, ['place', 'name', 'asset', 'kind', 'state', 'all']), place = whole(raw, 'place', field, 1, 99);
   return { place: place ? Number(place) : null, name: text(raw, 'name', field, 80), asset: text(raw, 'asset', field, 80), kind: one(raw, 'kind', field, RULE_KINDS), state: one(raw, 'state', field, ['ACTIVE', 'PAUSED'] as const), all: flag(raw, 'all', field) };
 }
+/** The places of a `DISMISS`: "ALL", or numbers of what is shown. As a tool's list writes them (["1"], ["ALL"]) and as the call itself holds them. */
+function placesOf(value: unknown): DismissCall['places'] {
+  const said = (Array.isArray(value) ? value : blank(value) ? [] : [value]).map(item => String(item).trim().toUpperCase());
+  if (said.length === 1 && said[0] === 'ALL') return 'ALL';
+  return said.length && said.length <= 99 && said.every(item => /^[1-9]\d?$/.test(item)) ? [...new Set(said.map(Number))].sort((a, b) => a - b)
+    : refuse('ARGUMENTS_INVALID', 'arguments.places', 'which of the proposals on screen, by their order from 1, or ALL');
+}
 /** "My automation": the one the conversation is about, or the only one there is. */
 export const ANY_RULE: RuleTarget = Object.freeze({ place: null, name: null, asset: null, kind: null, state: null, all: false });
 function aboutOf(value: unknown, field: string): RuleAbout | null {
@@ -355,11 +367,12 @@ function changeOf(value: unknown, field: string, now: number): RuleChange {
 export function readAutomationCall(value: unknown, now = Date.now()): AutomationCallRead {
   try {
     if (JSON.stringify(value)?.length > RULE_LIMITS.bytes) return refuse('ARGUMENTS_INVALID', 'arguments', 'too long: propose fewer automations at once');
-    const raw = record(value, 'arguments', ['op', 'rules', 'replaces', 'target', 'changes']), op = one(raw, 'op', 'arguments', ['PROPOSE', 'CHANGE', ...AUTOMATION_OPS] as const) ?? refuse('ARGUMENTS_INVALID', 'arguments.op', 'what to do');
+    const raw = record(value, 'arguments', ['op', 'rules', 'replaces', 'target', 'changes', 'places']), op = one(raw, 'op', 'arguments', ['PROPOSE', 'CHANGE', 'DISMISS', ...AUTOMATION_OPS] as const) ?? refuse('ARGUMENTS_INVALID', 'arguments.op', 'what to do');
     if (op === 'PROPOSE') {
       const rules = list(record(raw, 'arguments', ['op', 'rules', 'replaces'], 'not used here'), 'rules', 'arguments', RULE_LIMITS.rules).map((item, i) => ruleOf(item, `rules[${i}]`, now));
       return rules.length ? { ok: true, call: { op, rules, replaces: flag(raw, 'replaces', 'arguments') } } : refuse('ARGUMENTS_INVALID', 'arguments.rules', 'at least one automation');
     }
+    if (op === 'DISMISS') return { ok: true, call: { op, places: placesOf(record(raw, 'arguments', ['op', 'places'], 'DISMISS only takes places').places) } };
     if (op !== 'CHANGE') return { ok: true, call: { op, target: targetOf(record(raw, 'arguments', ['op', 'target'], 'not used here').target, 'target') } };
     const changes = list(record(raw, 'arguments', ['op', 'target', 'changes'], 'not used here'), 'changes', 'arguments', RULE_LIMITS.changes).map((item, i) => changeOf(item, `changes[${i}]`, now));
     return changes.length ? { ok: true, call: { op, target: targetOf(raw.target, 'target'), changes } } : refuse('VALUE_MISSING', 'arguments.changes', 'The user has not said what to change. Ask them.');
@@ -740,7 +753,7 @@ export function rulesPendingOf(value: unknown, now = Date.now()): RulesPending |
   return kept!.picks.every(pick => pick && typeof pick === 'object' && typeof pick.at === 'string' && Boolean(pick.subject) !== Boolean(pick.asset)) ? { call: read.call, picks: kept!.picks } : null;
 }
 /** The networks a call names, as the text a surface loads their official swap catalogs from (`ensureCopilotCatalogs`): without a catalog FloFi cannot tell one exact token from another. */
-export function callNetworks(call: AutomationCall): string {
+export function callNetworks(call: AutomationCall | DismissCall): string {
   const networks = new Set<string>(), add = (name: RuleNetwork | null | undefined) => { if (name) networks.add(networkIdentity(name)!.name); }, nodes = (condition: RuleCondition | null) => { for (const node of condition?.nodes ?? []) if (node.type === 'COMPARE') for (const side of [node.about, node.against]) if (side && 'network' in side) add(side.network); };
   if (call.op === 'PROPOSE') for (const rule of call.rules) { add(rule.trade?.network); rule.report.forEach(item => add(item.network)); nodes(rule.condition); }
   if (call.op === 'CHANGE') for (const change of call.changes) { if (change.type === 'NETWORK') add(change.network); if (change.type === 'ADD') nodes(change.condition); }

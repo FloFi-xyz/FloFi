@@ -14,7 +14,7 @@ describe('start_guided_flow: the definition a surface sends', () => {
       expect(tool).toMatchObject({ type: 'function', name: GUIDED_TOOL_NAME, strict: false, parameters: { type: 'object', additionalProperties: false, required: ['action'] } });
       expect(tool.name).toMatch(/^[a-z_]{1,64}$/);
       // Sent on every turn of every conversation.
-      expect(Buffer.byteLength(JSON.stringify(tool), 'utf8')).toBeLessThan(5_600);
+      expect(Buffer.byteLength(JSON.stringify(tool), 'utf8')).toBeLessThan(5_000);
     }
     expect(web.parameters.properties.action!.enum).toEqual([...GUIDED_ACTIONS]);
     expect(toolEntry(GUIDED_TOOL_NAME)).toMatchObject({ risk: 'FINANCIAL', confirmation: 'OWNER_REVIEW', returns: 'SURFACE', privacy: 'SHOWN_BY_FLOFI', surfaces: { WEB: 'TURN', TELEGRAM: 'TURN' } });

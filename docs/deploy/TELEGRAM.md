@@ -87,6 +87,13 @@ through the production adapter. It never runs in `pnpm test` or CI and touches n
 No figure of a person's money reaches the model or stays in the conversation. Of Guardians it keeps the rule ids and kinds of the last list, for the next message only and under the same grant.
 Nothing said in a chat changes a Guardian: whoever holds the phone could otherwise silence the alert of a loan. All of this works with no model configured. WhatsApp has none of these. No new variable.
 
+With the agent on (`FLOFI_COPILOT=live`, `FLOFI_CHANNEL_COPILOT` not `disabled`, `FLOFI_COPILOT_AGENT` not `off`) the model reads what the person typed first, in any language, and names what they asked in closed fields.
+FloFi then answers from the same sources, with the same grants. One message can ask for several things: they are answered in order, and at most one of them is a proposal. The agent also has the public
+market, price and yield tools of the web. Contacts, wallets, saved plans and settings stay in the web app, and the chat says so. A saved automation is answered with the link to its page. Opt-out, codes, secrets, exact commands and FloFi's
+own buttons never need the model. When the provider fails, the readers behind the table above answer once, and only for a read.
+A turn has to end before its function does. One that no longer fits waits, whole and with no attempt counted, for the next dispatch or the person's next message, and the log says
+`channel.drain.waits`. No platform limit or provider timeout was raised (`channels/core/turn-time.ts`).
+
 ## 6. Wallet and mobile limitations
 
 The URL button opens the link in Telegram's or the phone's browser, which has no injected wallet: copy it into a wallet's in-app

@@ -48,6 +48,12 @@ describe('a change', () => {
     expect(all(show()).find(node => node.props.role === 'alert')).toBeTruthy(); expect(text(show())).toContain('already saved as “Bob”'); expect(said).toEqual([]); expect(records).toHaveLength(1);
     press.mockResolvedValueOnce(done({ status: 'CANCELLED', text: '' })); await click('Try again'); expect(said).toEqual([]); expect(records).toHaveLength(1); await click('Close'); expect(records).toEqual([]); expect(said).toEqual([]);
   });
+  it('that cannot save the plan on the Canvas first offers the other way on, by what it does, and does it once', async () => {
+    const kept: AccountWrite = { op: 'PLAN_OPEN', owner, id: 'w1', name: 'Rent', leaves: { as: 'KEPT', name: null, settingUp: false, bound: [] } }, lost: AccountWrite = { ...kept, leaves: { as: 'LOST' } } as AccountWrite;
+    put({ kind: 'CONFIRM', write: kept }); press.mockResolvedValueOnce(done({ status: 'FAILED', text: 'The plan on the Canvas could not be saved, so it stays open.', card: { kind: 'CONFIRM', write: lost } })); await click('Save and open'); expect(said).toEqual([]);
+    const buttons = all(show()).filter(node => node.type === 'button').map(node => [text(node).trim(), node.props['data-variant']]); expect(buttons).toEqual([['Try again', 'primary'], ['Discard and open', 'destructive'], ['Close', 'secondary']]);
+    press.mockResolvedValueOnce(done()); await click('Discard and open'); expect(press.mock.calls.map(([record]) => record.card)).toEqual([{ kind: 'CONFIRM', write: kept }, { kind: 'CONFIRM', write: lost }]); expect(said).toHaveLength(1); expect(records).toEqual([]);
+  });
   it('that takes something away has the button of one, in both languages', () => {
     put({ kind: 'CONFIRM', write: { op: 'PLAN_DELETE', owner, id: 'w1', name: 'DCA' } }); expect(button('Delete').props['data-variant']).toBe('destructive'); f.language = 'PT'; expect(button('Excluir')).toBeTruthy(); expect(button('Fechar')).toBeTruthy();
   });

@@ -5,13 +5,17 @@
  */
 .card { display: grid; gap: var(--v2-space-3); min-width: 0; color: var(--v2-ink); font: var(--v2-text-body); text-align: left; }
 .card h3 { margin: 0; overflow-wrap: anywhere; }
-.card p { margin: 0; }
+/* The frame's older rules give its paragraphs margins and the conversation centres its buttons on one line: what is said here is said as firmly as they are. */
+.card.card p { margin: 0; }
 .card :is(button, a):focus-visible { outline: 3px solid var(--v2-link); outline-offset: 2px; }
 .rows { display: grid; gap: var(--v2-space-2); margin: 0; }
 .row { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--v2-space-1) var(--v2-space-3); min-width: 0; }
 .row dt { flex: 0 0 88px; color: var(--v2-muted); font: var(--v2-text-label); }
 .row dd { flex: 1 1 200px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .address { min-width: 0; overflow-wrap: anywhere; word-break: break-all; }
+/* The control stays beside the address, also when the address takes two lines on a phone. */
+.address > :global(.execution-receipt-copy) { display: inline-grid; grid-template-columns: minmax(0, auto) auto; justify-content: start; }
+.address > :global(.execution-receipt-copy) > :global(.execution-receipt-copy-failed) { grid-column: 1 / -1; }
 .card .note { color: var(--v2-muted); font: var(--v2-text-label); }
 .card .problem { padding: var(--v2-space-2) var(--v2-space-3); border-radius: var(--v2-radius-sm); background: var(--v2-red-soft); color: var(--v2-red); }
 .items { display: grid; gap: var(--v2-space-3); margin: 0; padding: 0; list-style: none; }
@@ -24,5 +28,5 @@
 .mark { padding: 1px 8px; border-radius: 999px; background: var(--v2-blue-soft); color: var(--v2-link); font: var(--v2-text-label); font-style: normal; }
 .detail { display: grid; gap: var(--v2-space-2); min-width: 0; }
 .pick { display: grid; gap: var(--v2-space-2); }
-.pick > button[type="button"] { display: grid; gap: 2px; width: 100%; text-align: left; font: var(--v2-text-body); overflow-wrap: anywhere; }
+.pick.pick > button[type="button"]:global(.chat-action) { display: grid; justify-content: stretch; gap: 2px; width: 100%; padding: 10px var(--v2-space-4); border-radius: var(--v2-radius-md); text-align: left; font: var(--v2-text-body); overflow-wrap: anywhere; }
 .link { display: inline-flex; align-items: center; text-decoration: none; }

@@ -60,6 +60,11 @@ describe('GET /api/app/reads', () => {
       expect((await get(query)).status, query).toBe(400);
     expect(f.calls).toEqual([]);
   });
+  it('the saved recipients are read for the account the page names, which the action compares, and no other read takes one', async () => {
+    const named = (name: string) => GET(new Request(`https://flofi.test/api/app/reads?read=${name}`, { headers: { 'sec-fetch-site': 'same-origin', 'x-flofi-conversation-scope': 'digest' } }));
+    expect(await (await named('recipients')).json()).toEqual({ ok: true, scoped: true, value: { from: 'listSavedRecipients' } }); expect(f.calls).toEqual(['listSavedRecipients(1)']);
+    f.calls = []; expect(await (await named('account')).json()).toEqual({ ok: true, value: { from: 'accountState' } }); expect(f.calls).toEqual(['accountState(0)']);
+  });
   it('a read that fails is an error with a closed code, never an empty answer', async () => {
     f.fail = true;
     const response = await get('?read=wallet-session');

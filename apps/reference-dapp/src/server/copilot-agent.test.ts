@@ -37,7 +37,7 @@ const names = (body: Record<string, unknown>) => (body.tools as { name: string }
 const opens = calls({ name: 'open_workflow_capabilities', args: {}, id: 'call_open' });
 const WORKFLOW_NAMES = ['propose_workflow_steps', 'change_workflow_step', 'remove_workflow_step', 'plan_workflow_for_goal', 'manage_liquidity_position', 'propose_automations', 'change_automation'];
 /** What FloFi does itself for the person on the web, from the first round (BUILD-FLOFI-AI-ORCHESTRATION-001). */
-const OWN_NAMES = ['show_portfolio_report', 'show_portfolio_yield', 'manage_guardians', 'manage_recipients', 'manage_wallets', 'manage_plans', 'manage_settings', 'show_activity', 'open_page', 'start_guided_flow', 'manage_automations'];
+const OWN_NAMES = ['show_portfolio_report', 'show_portfolio_yield', 'manage_guardians', 'manage_recipients', 'manage_wallets', 'manage_plans', 'manage_settings', 'show_activity', 'open_page', 'start_guided_flow', 'manage_automations', 'set_reply_language'];
 
 describe('the agent request', () => {
   it('reserves space for a credit only for successful market data reads', async () => {

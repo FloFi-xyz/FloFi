@@ -29,15 +29,14 @@ export type CopilotYieldDeps = { readonly port: Pick<YieldReadPort, 'markets' | 
 const LIST = (values: readonly string[], description: string) => ({ type: 'array', items: { type: 'string', enum: [...values] }, description });
 const MARKET_ID = 'A market id exactly as a yield tool or FloFi\'s own message in this conversation gave it.';
 export const COPILOT_YIELD_TOOL_DEFINITIONS: readonly Record<string, unknown>[] = Object.freeze([
-  { type: 'function', name: 'discover_yield_markets', strict: false, description: 'Yield markets (lending, staking, vaults, pools) with their rates now, by asset, network, protocol and kind. One call covers several networks. FloFi shows the user the list itself, under your reply, with every rate, source and time: ' +
-      'never list, repeat, compute or compare a rate in your words. Say in a sentence what was looked for and anything missing. Public data, read only.',
+  { type: 'function', name: 'discover_yield_markets', strict: false, description: 'Yield markets (lending, staking, vaults, pools) with their rates now, by asset, network, protocol and kind. One call covers several networks. FloFi shows the user the list itself. Public data, read only.',
     parameters: { type: 'object', additionalProperties: false, properties: {
       assets: { type: 'array', items: { type: 'string' }, description: 'Symbols the user named (at most 3), or "STABLECOINS". ETH and WETH are two assets.' }, networks: LIST(YIELD_NETWORKS, 'Only the networks named.'), protocols: LIST(YIELD_PROTOCOLS, 'Only the protocols named.'),
       categories: LIST(['LENDING', 'LIQUIDITY', 'STAKING', 'VAULT', 'OTHER'], 'Only the kinds named. LIQUIDITY pools are left out unless asked for.'), executable: { type: 'boolean', description: 'True only when the user wants just the markets FloFi can act on.' },
       sort: { type: 'string', enum: ['APY', 'TVL'], description: 'APY (default) or size. An order, never a recommendation.' } } } },
-  { type: 'function', name: 'compare_yield_markets', strict: false, description: 'One to four yield markets side by side, by id, with their rates now. FloFi shows the user the comparison itself: never repeat or compute a figure. Read only.',
+  { type: 'function', name: 'compare_yield_markets', strict: false, description: 'One to four yield markets side by side, by id, with their rates now. FloFi shows the user the comparison itself. Read only.',
     parameters: { type: 'object', additionalProperties: false, required: ['markets'], properties: { markets: { type: 'array', items: { type: 'string', description: MARKET_ID }, description: 'One to four ids.' } } } },
-  { type: 'function', name: 'get_yield_history', strict: false, description: 'How one market\'s rate changed, one reading a day, where FloFi has a source of past rates. FloFi draws the chart itself: never repeat a figure of it. Read only.',
+  { type: 'function', name: 'get_yield_history', strict: false, description: 'How one market\'s rate changed, one reading a day, where FloFi has a source of past rates. FloFi draws the chart itself. Read only.',
     parameters: { type: 'object', additionalProperties: false, required: ['market'], properties: { market: { type: 'string', description: MARKET_ID }, days: { type: 'integer', description: 'Days back from now, 7 to 365 (default 30).' } } } },
 ]);
 const NOTES: readonly string[] = Object.freeze(['FloFi is showing these markets to the user under your reply, with every figure, its source and its time. Do not write any rate, difference or yearly amount yourself.',

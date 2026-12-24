@@ -222,12 +222,12 @@ const bare = (value: string): string => value.replace(/^0+(?=\d)/, '').replace(/
 /** The numbers a text writes in digits, each in every reading of its separators. */
 const digitsIn = (text: string): readonly string[] => (text.match(/\d+(?:[.,]\d+)*/g) ?? []).flatMap(number => [number.replace(/,/g, ''), number.replace(/\./g, '').replace(',', '.'), number.replace(',', '.')]);
 /** Whether the person wrote this number, in any reading of its separators and in words too. */
-export function wroteNumber(text: string, value: string, language: Language): boolean {
+function wroteNumber(text: string, value: string, language: Language): boolean {
   const said = [...wordsOfKind(guardianWords(text, language).words, 'NUM').flatMap(word => word.n.value ? [word.n.value, ...word.n.readings] : word.n.readings), ...digitsIn(text)];
   return said.some(number => bare(number) === bare(value));
 }
 /** Whether they wrote this time: in minutes, or in the hours or days it is. */
-export const wroteTime = (text: string, minutes: number, language: Language): boolean => wordsOfKind(guardianWords(text, language).words, 'TIME', 'HOLD', 'EVERY', 'SPAN').some(word => word.minutes === minutes)
+const wroteTime = (text: string, minutes: number, language: Language): boolean => wordsOfKind(guardianWords(text, language).words, 'TIME', 'HOLD', 'EVERY', 'SPAN').some(word => word.minutes === minutes)
   || [1, 60, 1_440].some(unit => minutes % unit === 0 && wroteNumber(text, String(minutes / unit), language));
 /** One spelling of a text, to find a quote in it: capitals and spaces are not what a person said. */
 const flat = (text: string): string => text.normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim();

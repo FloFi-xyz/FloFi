@@ -27,10 +27,10 @@ export function channelLearning(env: Env, host: ChannelHost, channel: string, se
       sessions.set(view, session);
       return view;
     },
-    glossary(view, messages, aliases, adapted = []) {
+    glossary(view, messages, aliases, adapted = [], agent = false) {
       const session = sessions.get(view);
       if (!session) return { glossary: null, privateEntries: 0, globalEntries: 0 };
-      const { glossary, entries } = requestGlossary(session, messages, aliases, adapted);
+      const { glossary, entries } = requestGlossary(session, messages, aliases, adapted, agent);
       return { glossary, privateEntries: entries.filter(e => e.source !== 'GLOBAL').length, globalEntries: entries.filter(e => e.source === 'GLOBAL').length };
     },
     apply: (principal, action) => service.apply(principal, action, scope),
@@ -53,7 +53,7 @@ function sessionOnlyLearning(): ChannelLearning {
   const session: LearningSession = { learning: SESSION_LEARNING, principal: null, subject: null };
   return {
     session: async () => ({ learning: SESSION_LEARNING, subjectId: null, used: async () => undefined }),
-    glossary: (_view, messages, aliases, adapted = []) => ({ glossary: requestGlossary(session, messages, aliases, adapted).glossary, privateEntries: 0, globalEntries: 0 }),
+    glossary: (_view, messages, aliases, adapted = [], agent = false) => ({ glossary: requestGlossary(session, messages, aliases, adapted, agent).glossary, privateEntries: 0, globalEntries: 0 }),
     apply: async () => ({ ok: false, code: 'LEARNING_OFF' }), status: async () => ({ entries: [], paused: false }), settings: async () => ({ ok: false }),
     erase: async () => undefined, record: async () => undefined, observe: async () => undefined,
   };

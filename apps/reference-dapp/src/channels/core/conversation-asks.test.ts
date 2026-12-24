@@ -55,8 +55,8 @@ const WIF = '0x' + 'f1'.repeat(20), WIF_TOO = '0x' + 'f2'.repeat(20);
 /** A token search: two contracts called WIF on Base, and nothing by any other name. */
 const found = (query: string, chain: string) => ({ mode: 'search', outcome: 'OK', coverage: {}, counts: {}, retrievedAt: AT, rows: query.toUpperCase() !== 'WIF' || chain !== 'eip155:8453' ? [] : [WIF, WIF_TOO].map(address => ({
   token: { chain, address, symbol: 'WIF', name: 'wif.example', decimals: 18 }, pool: { address: '0x' + '12'.repeat(20), name: 'WIF / USDC', dex: 'uniswap-v3' }, liquidityUsd: 1, volume24hUsd: 1, priceChange24h: 0, fdvUsd: null, marketCapUsd: null, ageHours: 1 })) }) as unknown as MarketDiscoveryView;
-type Options = { language?: 'EN' | 'PT'; surface?: 'TELEGRAM' | 'WHATSAPP'; grant?: 'NONE' | 'NOT_HERE'; agent?: boolean; cloak?: boolean };
-function chat({ language = 'EN', surface = 'TELEGRAM', grant, agent = true, cloak = false }: Options = {}) {
+type Options = { language?: 'EN' | 'PT'; surface?: 'TELEGRAM' | 'WHATSAPP'; grant?: 'NONE' | 'NOT_HERE'; agent?: boolean; cloak?: boolean; /** The reply language they saved. */ learning?: 'EN' | 'PT' };
+function chat({ language = 'EN', surface = 'TELEGRAM', grant, agent = true, cloak = false, learning }: Options = {}) {
   const requests: CopilotAgentRequest[] = [], searched: string[] = [], snapshot = vi.fn(async (wallets: readonly SnapshotWallet[]) => ({ ok: true as const, snapshot: fixtureSnapshot({ wallets }) })), view = vi.fn(async () => ({ ok: true as const, value: guardiansView([loan]) }));
   const access = { tag: 'grant-one', wallets: [{ namespace: 'eip155', address: FIXTURE_EVM }, { namespace: 'solana', address: FIXTURE_SOLANA }, { namespace: 'eip155', address: FIXTURE_OTHER_EVM }], port: { balances: vi.fn(), snapshot }, guardians: { view, histories: async () => [] } } as unknown as TelegramPortfolio;
   let state: ChannelState = { ...freshState(language), greeted: true }, clock = Date.parse(AT), script: CopilotAgentResult[] = [];
@@ -64,7 +64,7 @@ function chat({ language = 'EN', surface = 'TELEGRAM', grant, agent = true, cloa
   const turn = async (content: InboundContent, answers: readonly CopilotAgentResult[]) => {
     clock += 7_000; script = [...answers];
     const decided: TurnDecision = await decideTurn({ content, state, optedOut: false, interpret: async () => ({ ok: false, code: 'COPILOT_UNAVAILABLE' }), ...agent ? { agent: model } : {}, now: () => clock, support: 'support@flofi.test', privacy: 'https://flofi.test/privacy', surface,
-      ...cloak ? { cloakHandoff: 'https://flofi.test' } : {}, ...grant === 'NOT_HERE' ? {} : { portfolio: grant === 'NONE' ? null : access },
+      ...cloak ? { cloakHandoff: 'https://flofi.test' } : {}, ...learning ? { learning: { memory: 'AVAILABLE' as const, owner: null, private: [], global: [], globalVersion: null, language: learning } } : {}, ...grant === 'NOT_HERE' ? {} : { portfolio: grant === 'NONE' ? null : access },
       market: async (read, facts): Promise<CopilotMarketFacts> => { if (read.kind !== 'DISCOVER') return facts ?? {}; searched.push(read.ask.query!); return { ...facts, discoveries: [...facts?.discoveries ?? [], ...(read.ask.chains ?? [read.ask.chain!]).map(chain => {
         const { chains: _chains, ...ask } = read.ask; void _chains; return { key: marketAskKey({ ...ask, chain }), view: found(read.ask.query!, chain) }; })] }; } });
     expect(script, 'every scripted answer was asked for').toEqual([]);
@@ -84,7 +84,7 @@ describe('several things in one message', () => {
     const c = chat(), out = await c.say('my balance, my guardians, and warn me if ETH drops under 3000 or BTC passes 200000. what is an oracle?',
       { ...asks(portfolio(), guardians({ op: 'LIST' }), propose(alert('ETH', 'LT', '3000'), alert('BTC', 'GT', '200000'))), text: 'An oracle brings prices on chain.' });
     expect(out).toMatchObject({ action: 'REPLY', outcome: 'PORTFOLIO_READ', privateReport: true, command: null });
-    const at = ['You have $7,162.00', 'My loan · Monitoring', 'If the ETH price is below $3,000.', 'If the BTC price is above $200,000.', 'An oracle brings prices on chain.'].map(said => out.text.indexOf(said)); expect(at.every(index => index >= 0)).toBe(true); expect(at).toEqual([...at].sort((a, b) => a - b));
+    const at = ['An oracle brings prices on chain.', 'You have $7,162.00', 'My loan · Monitoring', 'If the ETH price is below $3,000.', 'If the BTC price is above $200,000.'].map(said => out.text.indexOf(said)); expect(at.every(index => index >= 0)).toBe(true); expect(at).toEqual([...at].sort((a, b) => a - b));
     // One link for each thing that has one: each automation opens its own form, filled in.
     expect(out.links).toHaveLength(3); expect(out.links[0]).toBe('/app/agents'); expect(handoffs(out.links.slice(1))).toMatchObject([{ input: { kind: 'PRICE_TRIGGER', action: null } }, { input: { kind: 'PRICE_TRIGGER', action: null } }]);
     expect([c.snapshot.mock.calls.length, c.view.mock.calls.length]).toEqual([1, 1]);
@@ -92,15 +92,27 @@ describe('several things in one message', () => {
     expect(c.history().map(entry => entry.role)).toEqual(['user', 'assistant', 'assistant', 'assistant', 'assistant']); expect(JSON.stringify(c.state)).not.toMatch(PRIVATE);
     await c.say('ok, make the ETH one 2800', { ...asks(automations({ op: 'PROPOSE', replaces: true, rules: [alert('ETH', 'LT', '2800')] })) }); expect(JSON.stringify(c.requests)).not.toMatch(PRIVATE);
     // One content-free record for each.
-    expect([out.metrics, ...out.moreMetrics ?? []].map(record => record!.interpreted)).toEqual(['PORTFOLIO', 'GUARDIANS', 'AUTOMATIONS', 'TEXT']);
+    expect([out.metrics, ...out.moreMetrics ?? []].map(record => record!.interpreted)).toEqual(['TEXT', 'PORTFOLIO', 'GUARDIANS', 'AUTOMATIONS']);
   });
   it('the proposal is one step among them: what was asked before it is said before, and the rest after it', async () => {
     const c = chat(), out = await c.say('quanto eu tenho? troca 10 USDC por ETH na Base, avisa se o BTC passar de 200000 e me diz o que é slippage', { ...swap(), ok: true, lifecycle: null, text: 'Slippage é a diferença de preço.', intentAt: 1, asks: [portfolio(), propose(alert('BTC', 'GT', '200000'))] });
     expect(out).toMatchObject({ action: 'PROPOSE', outcome: 'PROPOSED_INTERPRETED', aiInterpreted: true, privateReport: true }); expect(out.command).toMatchObject({ type: 'ADD_CRYPTO_ACTION' });
-    expect(out.texts).toHaveLength(1); expect(out.texts[0]).toContain('Você tem US$ 7.162,00'); expect(out.after!.map(reply => reply.text.split('\n')[0])).toEqual(['Se o preço de BTC está acima de $200.000.', 'Slippage é a diferença de preço.']);
+    expect(out.texts).toHaveLength(1); expect(out.texts[0]).toMatch(/^Slippage é a diferença de preço\.\n\nVocê tem US\$ 7\.162,00/); expect(out.after!.map(reply => reply.text.split('\n')[0])).toEqual(['Se o preço de BTC está acima de $200.000.']);
     expect(c.state.pending).toEqual(out.command);
     // The link is not the last thing that was said, so a "yes" is the model's to read.
     expect((await c.say('sim', says('Abra o link para assinar.'))).text).toBe('Abra o link para assinar.');
+  });
+  it('what the model writes comes first, so the link is the last thing said and a "yes" is about it, and an answer said beside a corrected call is not said again', async () => {
+    const c = chat(), out = await c.say('swap 10 USDC to ETH on Base, and what is slippage?', { ...says('Slippage is a price gap.'), ...swap() }); expect([out.action, out.texts, out.after]).toEqual(['PROPOSE', ['Slippage is a price gap.'], undefined]);
+    expect(await c.say('yes')).toMatchObject({ outcome: 'AUTHORIZATION_REFUSED', command: null }); expect(c.requests).toHaveLength(1); expect(c.history().slice(0, 3).map(entry => entry.role)).toEqual(['user', 'assistant', 'assistant']);
+    // FloFi's question after the words is the one a network's name alone answers.
+    const asked = chat(), question = await asked.say('swap 10 USDC to ETH, and what is Base?', { ...says('Base is a rollup.'), ...swap({ network: null }) }); expect(question.texts).toEqual(['Base is a rollup.', 'Swap 10 USDC for ETH. On which network?']);
+    expect((await asked.say('Base')).action).toBe('PROPOSE'); expect(asked.requests).toHaveLength(1);
+    const wrong = propose({ kind: 'CONDITION', condition: { root: 'c1', nodes: [{ id: 'c1', type: 'COMPARE', metric: 'PRICE', side: 'GT', value: '2', about: { type: 'ASSET', asset: 'NOPE', network: 'base' } }] } });
+    const again = await chat().say('what is an oracle? and warn me when nope passes 2', { ...asks(wrong), text: 'It brings prices on chain.' }, { ...asks(propose(alert('ETH', 'GT', '2'))), text: 'An oracle brings prices on chain. I used ETH.' });
+    expect(again.texts).toHaveLength(2); expect(again.texts[0]).toBe('It brings prices on chain.'); expect(again.texts[1]).toMatch(/^If the ETH price is above \$2\./);
+    // Words only the corrected answer has are shown.
+    expect((await chat().say('warn me when nope passes 2', asks(wrong), { ...asks(propose(alert('ETH', 'GT', '2'))), text: 'I read it as ETH.' })).texts[0]).toBe('I read it as ETH.');
   });
   it('only one thing is prepared in a turn: a second is said not to be done, and changes nothing', async () => {
     const c = chat(), first = await c.say(`send 0.001 BTC to ${BTC} and swap 10 USDC to ETH on Base`, { ...swap(), ok: true, lifecycle: null, text: '', intentAt: 1, asks: [guided({ action: 'BITCOIN_SEND', amount: '0.001', amountUnit: 'BTC', recipient: BTC })] });
@@ -137,6 +149,33 @@ describe('automations', () => {
       const c = chat({ language }), out = await c.say(language === 'PT' ? 'mexe nas minhas automações' : 'do that to my automations', asks(automations({ op, target: more }))); expect(out, op).toMatchObject({ outcome: 'AUTOMATIONS_LINK', command: null }); expect([out.text, out.links], op).toEqual([said, ['/app/automations']]); expect(c.history().at(-1)!.text).toContain('Nothing changed here');
     }
     const change = await chat().say('pause the ETH one and make the BTC one 210000', asks(automations({ op: 'PAUSE', target: { asset: 'ETH' } }), automations({ op: 'CHANGE', target: { asset: 'BTC' }, changes: [{ type: 'VALUE', op: 'SET', value: '210000' }] }))); expect(change.texts).toHaveLength(1);
+  });
+  it('one that was proposed is dropped by its place: the answer names it and says what its link still does, and the ones left keep their order', async () => {
+    const open = (c: ReturnType<typeof chat>) => ((c.state.copilot as { proposals?: { input: { name: string } }[] }).proposals ?? []).map(item => JSON.stringify(item.input)), two = propose(alert('ETH', 'LT', '3000'), alert('BTC', 'GT', '200000')), drop = (...places: readonly string[]) => automations({ op: 'DISMISS', places });
+    const c = chat(); await c.say('warn me if ETH drops under 3000 or BTC passes 200000', asks(two)); expect(open(c)).toHaveLength(2);
+    const out = await c.say('drop the first one', asks(drop('1'))); expect(out).toMatchObject({ action: 'REPLY', outcome: 'COPILOT_ANSWER', command: null, links: ['/app/automations'] });
+    expect(out.texts).toEqual(['Proposal dropped.\nIf the ETH price is below $3,000.\nIts link still opens the form. If you already created it, end it on the Automations page.']); expect(open(c)).toHaveLength(1); expect(open(c)[0]).toContain('200000');
+    // The history says which one, and not that it was never created: the chat has no way to know.
+    expect(c.history().at(-1)!.text).toBe('Flofi dropped this proposed automation from the conversation, as the user asked: if the ETH price is below $3,000. Alert only. The user may have created it in the FloFi app: that is not known here.');
+    // "Make it 210000" is about the one that is left.
+    expect((await c.say('make it 210000', asks(automations({ op: 'PROPOSE', replaces: true, rules: [alert('BTC', 'GT', '210000')] })))).text).toContain('$210,000'); expect(open(c)).toHaveLength(1);
+    const pt = chat({ language: 'PT' }); await pt.say('me avisa se o ETH cair de 3000 ou o BTC passar de 200000', asks(two)); const both = await pt.say('cancela os dois alertas', asks(drop('ALL')));
+    expect(both.texts).toEqual(['Propostas descartadas:\n1. Se o preço de ETH está abaixo de $3.000.\n2. Se o preço de BTC está acima de $200.000.\nOs links delas ainda abrem o formulário. Se você já criou alguma, encerre na página Automações.']); expect(open(pt)).toEqual([]);
+    // A purchase on a schedule is named by what it does and when.
+    const weekly = chat(); await weekly.say('buy 20 USDC of ETH on Base every Monday at 9', asks(automations({ op: 'PROPOSE', rules: [{ kind: 'RECURRING_TRADE', schedule: { frequency: 'WEEKLY', weekday: 'MON', time: '09:00' }, trade: { side: 'BUY', asset: 'ETH', network: 'base', amount: '20', spend: 'USDC', quote: 'USDC' } }] })));
+    expect((await weekly.say('forget it', asks(drop('1')))).text).toMatch(/^Proposal dropped\.\nA purchase of ETH with 20 USDC on Base, every week on Monday at 09:00/);
+    // FloFi's own question about something else is still open after it, and still said to be.
+    const asking = chat(); await asking.say('warn me if ETH drops under 3000', asks(propose(alert('ETH', 'LT', '3000')))); await asking.say('swap 10 USDC to ETH', { ...says(''), ...swap({ network: null }) }); const aside = await asking.say('and drop that alert', asks(drop('1')));
+    expect(aside.text).toMatch(/^Proposal dropped\.[\s\S]*Automations page\.\n[\s\S]*network/i); expect((asking.state.copilot as { draft: unknown }).draft).not.toBeNull(); expect(asking.history().at(-1)!.text).toContain('that is not known here');
+    // The same message may ask for more, and an approval that is open is another thing altogether.
+    const mixed = chat(); await mixed.say('10 USDC to ETH on Base, and warn me if ETH drops under 3000', { ...says(''), ...swap(), intentAt: 0, asks: [propose(alert('ETH', 'LT', '3000'))] }); const pending = mixed.state.pending; const more = await mixed.say('forget the alert, how much do I have?', asks(drop('1'), portfolio()));
+    expect(more.texts[0]).toMatch(/^Proposal dropped\./); expect(more.text).toContain('You have $7,162.00'); expect(mixed.state.pending).toEqual(pending); expect(pending).not.toBeNull();
+  });
+  it('a place that is not there drops nothing: the model hears what there is, and one it cannot mean is said', async () => {
+    const c = chat(); await c.say('warn me if ETH drops under 3000', asks(propose(alert('ETH', 'LT', '3000')))); const out = await c.say('cancel the third one', asks(automations({ op: 'DISMISS', places: ['3'] })), BUSY);
+    expect(c.requests.at(-1)!.engine!.text).toContain('Nothing was dismissed'); expect(out.text).toBe('Only one automation is waiting to be created.'); expect((c.state.copilot as { proposals: unknown[] }).proposals).toHaveLength(1);
+    // One that was created is a saved automation, and its page is where it ends.
+    const saved = chat(), ended = await saved.say('cancel my ETH alert', asks(automations({ op: 'DISMISS', places: ['1'] })), asks(automations({ op: 'ARCHIVE', target: { asset: 'ETH' } }))); expect(ended).toMatchObject({ outcome: 'AUTOMATIONS_LINK', links: ['/app/automations'] });
   });
   it('which token a name means is a choice of buttons, read here and never by the model, and it lasts until something else is said', async () => {
     const ask = async () => { const c = chat({ language: 'PT' }), out = await c.say('me avisa se o WIF na Base passar de 2 dólares', asks(propose({ kind: 'CONDITION', condition: { root: 'c1', nodes: [{ id: 'c1', type: 'COMPARE', metric: 'PRICE', side: 'GT', value: '2', about: { type: 'ASSET', asset: 'WIF', network: 'base' } }] } }))); return { c, out }; };
@@ -286,10 +325,58 @@ describe('what no model reads, and what each chat is', () => {
   it('the model answers in the person\'s language and FloFi\'s own words follow the one it knows', async () => {
     const c = chat({ language: 'PT' }); expect((await c.say('how do I send BTC to Lightning?', says('You cannot, from here.'))).text).toBe('You cannot, from here.'); expect(c.state.language).toBe('EN');
     // Spanish is the model's to write; the card beside it is in one of FloFi's two.
-    const es = chat({ language: 'EN' }), out = await es.say('avisame si ETH baja de 3000', { ...asks(propose(alert('ETH', 'LT', '3000'))), text: 'Listo, revísala en el enlace.' }); expect(out.texts[0]).toMatch(/^(?:If the ETH price is below \$3,000|Se o preço de ETH está abaixo de \$3\.000)\./); expect(out.texts.at(-1)).toBe('Listo, revísala en el enlace.');
+    const es = chat({ language: 'EN' }), out = await es.say('avisame si ETH baja de 3000', { ...asks(propose(alert('ETH', 'LT', '3000'))), text: 'Listo, revísala en el enlace.' }); expect(out.texts[0]).toBe('Listo, revísala en el enlace.'); expect(out.texts.at(-1)).toMatch(/^(?:If the ETH price is below \$3,000|Se o preço de ETH está abaixo de \$3\.000)\./);
     for (const [language, text] of [['EN', 'how do I send no more than 1 BTC?'], ['PT', 'quanto eu tenho?']] as const) { const d = chat({ language: language === 'EN' ? 'PT' : 'EN' }); await d.say(text, says('.')); expect(d.state.language, text).toBe(language); }
     // With the agent "do" and "no" are not taken for Portuguese when the provider fails and FloFi answers alone. Without it the word list is what it was, and so is who it answers in Portuguese.
     expect((await chat().say('do I have no debt?', BUSY)).state.language).toBe('EN'); expect((await chat({ agent: false }).say('às 9h no meu fuso')).state.language).toBe('PT');
+  });
+});
+
+describe('the language they ask for', () => {
+  const speak = (language: 'EN' | 'PT' | 'FOLLOW'): SurfaceAsk => ({ kind: 'LANGUAGE', asked: { language } });
+  it('is the one of everything FloFi says, whatever the next messages, commands and buttons are written in, on both chats', async () => {
+    for (const surface of ['TELEGRAM', 'WHATSAPP'] as const) {
+      const c = chat({ language: 'PT', surface }), set = await c.say('me responde em inglês daqui pra frente', asks(speak('EN'))); expect([set.text, c.state.language], surface).toEqual(['From now on I’ll reply in English.', 'EN']);
+      const alerted = await c.say('me avisa se o ETH cair de 3000', asks(propose(alert('ETH', 'LT', '3000')))); expect(alerted.texts[0], surface).toMatch(/^If the ETH price is below \$3,000\./); expect(c.requests.at(-1), surface).toMatchObject({ replyLanguage: 'EN', languageAsked: true });
+      expect((await c.say('ajuda')).text, surface).toContain('What I can do'); expect((await c.say('estado')).state.language, surface).toBe('EN'); expect((await c.say('quais automações eu tenho?', asks(automations({ op: 'LIST', target: {} })))).text, surface).toBe('Your saved automations are in FloFi, on the Automations page.');
+      // It is kept when the conversation starts over, and when its provider does not answer.
+      expect((await c.say('cancelar')).state.language, surface).toBe('EN'); expect(c.history(), surface).toEqual([]); expect((await c.say('o que é isso tudo?', BUSY)).state.language, surface).toBe('EN');
+      // A later request is the one that holds, and going back to following them is one.
+      expect((await c.say('fala em português de novo', asks(speak('PT')))).text, surface).toBe('A partir de agora, respondo em português.'); expect((await c.say('show my automations please', asks(automations({ op: 'LIST', target: {} })))).text, surface).toBe('Suas automações salvas estão no FloFi, na página Automações.');
+      expect((await c.say('just answer in whatever I write in', asks(speak('FOLLOW')))).text, surface).toBe('From now on I’ll reply in the language you write in.'); expect((await c.say('quais automações eu tenho?', asks(automations({ op: 'LIST', target: {} })))).text, surface).toBe('Suas automações salvas estão no FloFi, na página Automações.');
+      expect(c.requests.at(-1)!.languageAsked, surface).toBeUndefined();
+    }
+  });
+  it('is of the rest of the same message too: the figures, the links and what the model is asked again', async () => {
+    const c = chat({ language: 'PT' }), out = await c.say('quanto eu tenho? e responde em inglês, e mostra minhas automações', asks(portfolio(), speak('EN'), automations({ op: 'LIST', target: {} })));
+    expect(out.text).toContain('You have $7,162.00'); expect(out.text).toContain('Your saved automations are in FloFi'); expect(out.text).not.toMatch(/Você tem|Suas automações/);
+    const back = await c.say('volta a seguir o idioma em que eu escrevo, e quanto eu tenho?', asks(speak('FOLLOW'), portfolio())); expect(back.text).toContain('Você tem US$ 7.162,00'); expect(c.state.language).toBe('PT');
+    const wrong = propose({ kind: 'CONDITION', condition: { root: 'c1', nodes: [{ id: 'c1', type: 'COMPARE', metric: 'PRICE', side: 'GT', value: '2', about: { type: 'ASSET', asset: 'NOPE', network: 'base' } }] } });
+    const again = chat({ language: 'PT' }); await again.say('em inglês, e me avisa quando a nope passar de 2', asks(speak('EN'), wrong), says('Which token is that?')); expect(again.requests.map(request => [request.replyLanguage, request.languageAsked])).toEqual([['PT', undefined], ['EN', true]]);
+  });
+  it('a saved one holds from the start, a conversation from before it was kept opens, and a value that is no language is none', async () => {
+    const c = chat({ language: 'PT', learning: 'EN' }); expect((await c.say('quais automações eu tenho?', asks(automations({ op: 'LIST', target: {} })))).text).toBe('Your saved automations are in FloFi, on the Automations page.');
+    await c.say('me responde no idioma em que eu escrevo', asks(speak('FOLLOW'))); expect((await c.say('quais automações eu tenho?', asks(automations({ op: 'LIST', target: {} })))).text).toBe('Suas automações salvas estão no FloFi, na página Automações.');
+    const old = chat(); await old.say('hello', says('Hi.')); const copilot = { ...(old.state.copilot as Raw) }; delete copilot.languageSet; old.state = parseState(JSON.stringify({ ...old.state, copilot }), 'EN'); expect((await old.say('quais automações eu tenho?', asks(automations({ op: 'LIST', target: {} })))).state.language).toBe('PT');
+    for (const forged of ['ES', 7, { a: 1 }]) { old.state = parseState(JSON.stringify({ ...old.state, copilot: { ...(old.state.copilot as Raw), languageSet: forged } }), 'EN'); expect((await old.say('show my automations please', asks(automations({ op: 'LIST', target: {} })))).state.language).toBe('EN'); expect((old.state.copilot as Raw).languageSet).toBeNull(); }
+  });
+});
+
+describe('a button under an approval', () => {
+  const live = `apr_${'a'.repeat(26)}`, older = `apr_${'b'.repeat(26)}`;
+  it('cancels, or adds a step to, the approval it was sent with; under another one it changes nothing', async () => {
+    for (const agent of [true, false]) {
+      const proposed = async () => { const c = chat({ agent }); await c.say('swap 10 USDC to WETH on Base slippage 50 bps'); c.state = { ...c.state, approvalId: live, lastApprovalId: live, namedActions: true }; return c; };
+      expect((await (await proposed()).tap(`act:cancel:${live}`)).action).toBe('CANCEL'); expect((await (await proposed()).tap(`act:add:${live}`)).action).toBe('ADD_STEP');
+      const c = await proposed(), before = c.state;
+      for (const [id, outcome] of [[`act:cancel:${older}`, 'CANCEL_OVER'], [`act:add:${older}`, 'ADD_STEP_OVER'], ['act:cancel', 'CANCEL_OVER'], ['act:add', 'ADD_STEP_OVER']] as const) { expect(await c.tap(id), id).toMatchObject({ action: 'OVER', outcome, command: null, texts: [] }); expect(c.state, id).toEqual(before); }
+      // What the words say is about the proposal of now, and so is a button of before they named one while no newer one did.
+      expect((await c.say('cancel')).action).toBe('CANCEL'); const early = await proposed(); const { namedActions: _named, ...bare } = early.state; void _named; early.state = bare; expect((await early.tap('act:cancel')).action).toBe('CANCEL');
+      // Once a step was kept, or the proposal cancelled, its own message is an older one too.
+      const kept = await proposed(); await kept.tap(`act:add:${live}`); kept.state = { ...kept.state, approvalId: null }; const steps = kept.state.steps; expect((await kept.tap(`act:cancel:${live}`)).action).toBe('OVER'); expect(kept.state.steps).toEqual(steps);
+      const over = await proposed(); await over.tap(`act:cancel:${live}`); expect((await over.tap(`act:cancel:${live}`)).action).toBe('OVER'); expect((await over.tap('act:add')).action).toBe('OVER');
+      expect((await c.tap(`act:execute:${live}`)).action).toBe('REPLY');
+    }
   });
 });
 

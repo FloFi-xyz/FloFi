@@ -35,6 +35,7 @@ import { channelRowId, keyedDigest, open, seal, sealContext, type ChannelKeys } 
 import type { ChannelLogger } from './log.ts';
 import { RETENTION, type ChannelStore, type OutboxKind, type OutboxRecord } from './store.ts';
 import { visualModelStrings } from '../../platform/workflow-visual.ts';
+import { TURN_MS } from './turn-time.ts';
 import type { ChannelAdapter, ChannelAddress, ChannelImage, ChannelReply, ChannelVisual, ChannelVisualRenderer, SendResult } from './types.ts';
 
 export type DeliveryContext = {
@@ -48,6 +49,11 @@ export type DeliveryContext = {
   readonly handoffs: Pick<HandoffStore, 'revokeForRequester'>; readonly log: ChannelLogger; readonly now: () => Date;
   /** BUILD-WORKFLOW-VISUAL-PRESENTATION-001: the shared workflow renderer; none = replies are sent as text only. */
   readonly visuals?: ChannelVisualRenderer | null;
+  /**
+   * BUILD-FLOFI-AI-ORCHESTRATION-001: when this process has to be done (epoch ms, by `now`). Right before it no send starts: the process may be ended in the middle of one, and what it had claimed would then
+   * count as sent. The next sweep sends the rest.
+   */
+  readonly until?: number;
   /** Test seams: the wait between inline approval retries, and the jitter source. */
   readonly sleep?: (ms: number) => Promise<void>; readonly random?: () => number;
   /**
@@ -195,7 +201,8 @@ export async function deliverConversation(ctx: DeliveryContext, conversationId: 
   const started = ctx.now();
   await ctx.store.settleStale(conversationId, new Date(started.getTime() - STALE_SENDING_MS), confirmBy(ctx, started), started);
   for (const lost of await ctx.store.expireUncertain(conversationId, started)) if (lost.kind === 'APPROVAL') await lostLink(ctx, conversationId, lost, language, started);
-  for (let round = 0; round < 3; round++) {
+  const spent = () => ctx.until !== undefined && ctx.until - ctx.now().getTime() < TURN_MS.last;
+  for (let round = 0; round < 3 && !spent(); round++) {
     const now = ctx.now(), due = await ctx.store.claimDue(conversationId, now, 8, options.kinds);
     if (!due.length) break;
     const conversation = await ctx.store.conversation(conversationId);
@@ -208,7 +215,7 @@ export async function deliverConversation(ctx: DeliveryContext, conversationId: 
     let hold = false;
     const behind = await ctx.store.waitingBehind(conversationId, options.kinds, due.map(o => o.outboxId));
     for (const o of due) {
-      if ((hold || behind.has(o.outboxId)) && !(o.kind === 'APPROVAL' && options.links?.has(o.outboxId))) {
+      if (spent() || (hold || behind.has(o.outboxId)) && !(o.kind === 'APPROVAL' && options.links?.has(o.outboxId))) {
         await ctx.store.markHeld(o.outboxId, new Date(now.getTime() + BACKOFF_SECONDS[0]! * 1000), now); continue;
       }
       const end = async (status: 'FAILED' | 'DEAD' | 'SKIPPED', code: string, sends = 0) => {

@@ -14,11 +14,11 @@ import { AGENT_SHARE_KINDS, AMOUNT_CHANGE_OPS } from '../domain/agent-typed';
 export const GUIDED_TOOL_NAME = 'start_guided_flow';
 export type GuidedToolSurface = 'WEB' | 'TELEGRAM';
 const text = (description: string, values?: readonly string[]) => ({ type: 'string', ...values ? { enum: [...values] } : {}, description });
-const SAID = 'The user\'s exact words for it, copied from their message, whenever they did not write that number in digits';
+const SAID = 'The user\'s exact words, copied from their message, whenever they did not write that number in digits';
 const PERPS_FIELDS = {
   market: text('PERPS_*: the market they named.', GUIDED_MARKETS), side: text('PERPS_*: the direction they chose. Never pick it.', ['LONG', 'SHORT']),
   collateral: text('PERPS_OPEN, PERPS_CHANGE: the USDC they put in, as digits. Not the position size.'), leverage: text('PERPS_OPEN, PERPS_CHANGE: as digits, "2.5". Never pick it.'),
-  leverageSaid: text(`${SAID} (the leverage).`), portion: text('PERPS_CLOSE, required: ALL to close the whole position, PART for anything less.', ['ALL', 'PART']),
+  leverageSaid: text('As amountSaid, for the leverage.'), portion: text('PERPS_CLOSE, required: ALL to close the whole position, PART for anything less.', ['ALL', 'PART']),
   topic: text('PERPS_POSITIONS: the one thing they asked about. Leave out to list the positions.', GUIDED_TOPICS),
   changeBy: { type: 'object', additionalProperties: false, required: ['field', 'op', 'value'], description: 'PERPS_CHANGE: a change by an amount ("add 5 USDC", "10% more", "double the leverage"), in place of the new value. FloFi computes it.',
     properties: { field: { type: 'string', enum: ['COLLATERAL', 'LEVERAGE'] }, op: { type: 'string', enum: [...AMOUNT_CHANGE_OPS] }, value: { type: 'string', description: 'Digits. Double is MULTIPLY "2".' },
@@ -36,16 +36,16 @@ const BITCOIN_FIELDS = {
   recipientName: text('A contact name you can read in their message, when it has no marker.'),
   about: text('BITCOIN_STATUS, required: TRANSFER confirmations of a transfer, CONVERSION a conversion from bitcoin, FEE the network fee now, SPENDABLE how much they can send.', GUIDED_STATUS),
 } as const;
-const SHARED_FIELDS = { amountSaid: text(`${SAID} (the amount, the collateral or the share). "All" and "half" need it.`),
-  slippage: text('PERPS_* and BITCOIN_CONVERT: whole basis points ("1%" is "100"), only when they stated it.'), slippageSaid: text(`${SAID} (the slippage).`) } as const;
+const SHARED_FIELDS = { amountSaid: text(`${SAID}, for the amount, the collateral or the share: "all" and "half" need it.`),
+  slippage: text('PERPS_* and BITCOIN_CONVERT: whole basis points ("1%" is "100"), only when they stated it.'), slippageSaid: text('As amountSaid, for the slippage.') } as const;
 const ACTION = {
   perps: 'PERPS_OPEN a long or short on Jupiter Perps (Solana). PERPS_CLOSE a position. PERPS_POSITIONS to list them or answer about one. PERPS_CHANGE a value of the open that is prepared and not sent. ',
   bitcoin: 'BITCOIN_BUY native bitcoin with a token on another network. BITCOIN_SEND it to a Bitcoin address. BITCOIN_CONVERT it to a token on another network. BITCOIN_STATUS.' };
 /** The tool of a surface: a chat channel has the Bitcoin flows only. */
 export const guidedTool = (surface: GuidedToolSurface): Readonly<Record<string, unknown>> => TOOLS[surface];
 const tool = (web: boolean): Readonly<Record<string, unknown>> => Object.freeze({ type: 'function', name: GUIDED_TOOL_NAME, strict: false,
-  description: `Start FloFi's own flow for ${web ? 'Jupiter Perps or ' : ''}native bitcoin when the user asks for it now, or answers what it asked. FloFi answers in place of your reply: it asks for what is missing, then shows the card or proposal the user reviews and signs. `
-    + 'Send only what the user settled in this conversation and leave the rest out; never fill in a value of yours. Not for a question about how it works, a price, a schedule or a condition, nor for wrapped bitcoin (WBTC, cbBTC): that is an ordinary token.',
+  description: `Start FloFi's own flow for ${web ? 'Jupiter Perps or ' : ''}native bitcoin when the user asks for it now, or answers what it asked. FloFi asks for what is missing, then shows the card or proposal the user reviews and signs. `
+    + 'Send only what the user settled in this conversation. Not for a question about how it works, a price, a schedule or a condition, nor for wrapped bitcoin (WBTC, cbBTC): that is an ordinary token.',
   parameters: { type: 'object', additionalProperties: false, required: ['action'], properties: { action: text((web ? ACTION.perps : '') + ACTION.bitcoin, web ? GUIDED_ACTIONS : GUIDED_CHANNEL_ACTIONS),
     ...web ? PERPS_FIELDS : {}, ...BITCOIN_FIELDS, ...SHARED_FIELDS } } });
 const TOOLS: Readonly<Record<GuidedToolSurface, Readonly<Record<string, unknown>>>> = Object.freeze({ WEB: tool(true), TELEGRAM: tool(false) });

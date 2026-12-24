@@ -29,14 +29,13 @@ const AMOUNT = /^(0|[1-9][0-9]{0,15})(?:\.[0-9]{1,18})?$/;
 const SCALE = 18;
 
 export const COPILOT_PRICE_TOOL_DEFINITION = Object.freeze({ type: 'function', name: COPILOT_PRICE_TOOL_NAME, strict: false,
-  description: 'The current USD market price of a native coin (SOL on Solana, ETH, BTC) from FloFi\'s price sources, with the time it was observed, and the exact ' +
-    'conversion of an amount when one is given: usdAmount ("how much SOL is 2 dollars": the SOL needed, rounded up) or assetAmount ("what is 0.5 SOL worth": its ' +
-    'USD value, rounded down). Use it for any price or conversion question about these coins; never build a swap or workflow to learn a price. The result is an ' +
-    'indicative reference price, not an executable quote: a swap is quoted separately at Review and also pays fees and slippage. Read only.',
+  description: 'The USD price now of SOL (native Solana), ETH or BTC, with its source and the time it was observed, and the exact conversion of an amount when one is given: usdAmount ' +
+    '("how much SOL is 2 dollars": the SOL needed, rounded up) or assetAmount ("what is 0.5 SOL worth": its USD value, rounded down). An indicative reference price, not a ' +
+    'quote: never build a swap or workflow to learn a price. Read only.',
   parameters: { type: 'object', additionalProperties: false, required: ['asset', 'usdAmount', 'assetAmount'], properties: {
-    asset: { type: 'string', enum: [...COPILOT_PRICE_ASSETS], description: 'The coin: SOL (native Solana), ETH or BTC.' },
-    usdAmount: { type: ['string', 'null'], description: 'A USD amount to convert into the coin, digits with "." as the decimal separator; null otherwise.' },
-    assetAmount: { type: ['string', 'null'], description: 'An amount of the coin to value in USD, digits with "." as the decimal separator; null otherwise.' } } },
+    asset: { type: 'string', enum: [...COPILOT_PRICE_ASSETS] },
+    usdAmount: { type: ['string', 'null'], description: 'A USD amount to convert into the coin, digits with "." for decimals; null otherwise.' },
+    assetAmount: { type: ['string', 'null'], description: 'An amount of the coin to value in USD, digits with "." for decimals; null otherwise.' } } },
 });
 
 export type CopilotPriceReading = { readonly asset: CopilotPriceAsset; readonly priceUsd: string; readonly observedAt: string | null;

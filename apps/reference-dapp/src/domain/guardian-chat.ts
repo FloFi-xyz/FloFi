@@ -12,7 +12,7 @@
  * What an answer needs is asked for (`READ`), and the same message is read again with it. Pure: no I/O, no clock of its own.
  */
 import { inUnit, leavesOf, networkName, say } from '../automations/expression.ts';
-import { GUARDIAN_RECIPES, GUARDIAN_TYPES, guardianMetrics, guardianMetricText, guardianMetricUnit, guardianScopeText, guardianTypeText, readGuardianRecipe, readPositionScope, targetMark, targetKey, type GuardianMetric, type GuardianRecipe, type GuardianScope,
+import { GUARDIAN_RECIPES, GUARDIAN_TYPES, guardianMetricText, guardianScopeText, guardianTypeText, readGuardianRecipe, readPositionScope, targetMark, targetKey, type GuardianRecipe, type GuardianScope,
   type GuardianType } from '../automations/guardian.ts';
 import type { GuardianPrepareDetail, GuardianPrepareRequest, GuardianRuleRef, GuardiansView, PreparedWorkflowView, RuleHistoryView } from '../automations/views.ts';
 import type { Language } from '../i18n/language.ts';
@@ -21,11 +21,11 @@ import { foldText } from './condition-words.ts';
 import { guardianDrafts, guardianEdited, guardianSettled, saysNoChange, type GuardianQuestion, type GuardianSaid } from './guardian-authoring.ts';
 import { draftWallets, GUARDIAN_CARDS_MAX, guardianFields, guardianWalletOf, isGuardianRef, samePlace, watchesPositions, type GuardianCard, type GuardianChangeKind, type GuardianDraftCard, type GuardianEditCard, type GuardianPickCard, type GuardianPlace,
   type GuardianThen } from './guardian-card.ts';
-import { guardianIntent, type GuardianIntent, type GuardianOp } from './guardian-intent.ts';
+import { guardianIntent, type GuardianIntent } from './guardian-intent.ts';
 import { recipeWords } from './guardian-link.ts';
 import { guardianLimitText } from './guardian-prepare-text.ts';
-import { guardianAnswered, guardianQuestion, METRIC_PHRASES, STEP_LABELS } from './guardian-question.ts';
-import { guardianEditedBy, guardianEditedPartly, guardianHeard, guardianLacks, guardianRecipe, guardianSaidOf, guardianStarts, guardianUnsaid, PROTOCOL_TYPES, recipeOver, typeOfStep, wroteNumber as wrote, wroteTime, type GuardianAsk, type GuardianCall, type GuardianSet, type GuardianWhereAsk, type GuardianWhich } from './guardian-spec.ts';
+import { guardianAnswered, guardianQuestion, STEP_LABELS } from './guardian-question.ts';
+import { guardianEditedBy, guardianEditedPartly, guardianHeard, guardianLacks, guardianRecipe, guardianSaidOf, guardianStarts, guardianUnsaid, PROTOCOL_TYPES, recipeOver, typeOfStep, type GuardianAsk, type GuardianCall, type GuardianSet, type GuardianWhereAsk, type GuardianWhich } from './guardian-spec.ts';
 import { alertsLabel, attentionLabel, checkLine, codeText, groupGuardians, guardianRefs, guardianSettings, guardiansOfPosition, historyLines, missingText, partialText, refusalText, scopeLine, statusLabel, targetLine, unreadText,
   valueLine, walletKey, type GuardianEntry, type GuardianSettings, type GuardianWallet, type WatchedTarget } from './guardian-view.ts';
 import { guardianWords, hasWord } from './guardian-words.ts';
@@ -518,13 +518,15 @@ function fromPosition(type: GuardianType, where: Where, recipe: GuardianRecipe, 
   if (!options.length && recipe.kind === 'REBALANCE' && given.memory?.reopen) return reopened(given.memory.reopen, given);
   return chosenOf(options, given) ?? says(translate(language, wholeOf(portfolio.value) ? 'No position of yours matches that.' : 'Your positions could not all be read, and none that was read matches that.'), GUARDIAN_RECALL.REFUSED);
 }
+/** The kind of a Guardian in a request FloFi writes to its own reader, always in English and never shown. */
+const KIND_NOUN: Readonly<Record<GuardianType, readonly [string]>> = { LENDING: ['loan'], LIQUIDITY: ['pool'], STABLECOIN: ['stablecoin'], YIELD: ['yield'], IDLE: ['idle balance'], REWARDS: ['rewards'] };
 function preparing(message: string, intent: GuardianIntent, entries: readonly GuardianEntry[], view: GuardiansView, given: GuardianGiven, only?: string): GuardianOutcome {
   const { language } = given, said = intent.draft, recipe = said?.recipe ?? null, { words } = guardianWords(message, language), ofGuardian = Boolean(only) || intent.followUp || hasWord(words, 'GUARD', 'ALERTS');
   if (said?.missing.length && !(ofGuardian && said.missing.every(item => item.code === 'RECIPE'))) return asks(message, said.missing, given, only ? { id: only } : {});
   if (ofGuardian || recipe?.kind === 'CONVERT' || recipe?.kind === 'SUPPLY')
     return fromGuardians(ofGuardian ? meant(intent, entries, given, only) : { entries: entries.filter(entry => entry.guardian?.recipe?.kind === recipe!.kind) }, recipe !== null, own => recipe && recipe.kind !== own?.kind ? recipe : null, view, given, (first, alone, memory) => {
       // A Guardian that only tells: what to prepare is still open, and the words that ask it are FloFi's own.
-      const { type } = first.guardian ?? {}, request = type && `Prepare the fix of my ${NOUNS[type][2]} Guardian`, open = request ? guardianDrafts(request, { op: 'PREPARE', types: [type] }, 'EN')[0]?.missing ?? [] : [];
+      const { type } = first.guardian ?? {}, request = type && `Prepare the fix of my ${KIND_NOUN[type][0]} Guardian`, open = request ? guardianDrafts(request, { op: 'PREPARE', types: [type] }, 'EN')[0]?.missing ?? [] : [];
       return request && open.length && alone ? asks(request, open, given, { id: first.id, memory }) : says(translate(language, 'This Guardian does not prepare a workflow.'), GUARDIAN_RECALL.REFUSED, { memory });
     });
   const type = said?.type ?? intent.types?.[0];
@@ -698,32 +700,4 @@ function prepareCalled(call: Extract<GuardianCall, { readonly op: 'PREPARE' }>, 
     return steps.length ? says(translate(language, 'What should FloFi prepare?'), GUARDIAN_RECALL.CHOICE, { memory: shownNow, cards: [{ kind: 'PICK', items: steps.map(kind => ({ label: capital(translate(language, STEP_LABELS[kind])), detail: null, then: { op: 'CALL', id: entry.id, call: { op: 'PREPARE', prepare: { step: kind } }, unsaid: [] } })) }] })
       : says(translate(language, 'This Guardian does not prepare a workflow.'), GUARDIAN_RECALL.REFUSED, { memory: shownNow });
   });
-}
-
-// ── What a model asked before its calls were typed ───────────────────────────────────────────────────────────────────────────────────────
-// BUILD-FLOFI-AI-ORCHESTRATION-001: read only by the chat channels (`guardianAskedHere`), until they take the typed call (`guardianCallHere`). The web answers `GuardianCall`s (`guardianCalls`, above).
-/** Its closed fields. `place`: in the list shown last, from 1. A number is only ever used when the person wrote it. */
-export type GuardianAsked = { readonly op: GuardianOp; readonly types?: readonly GuardianType[]; readonly networks?: readonly PortfolioNetwork[]; readonly protocols?: readonly PortfolioProtocol[]; readonly assets?: readonly string[]; readonly all?: true; readonly state?: 'ACTIVE' | 'PAUSED';
-  readonly days?: number; readonly place?: number; readonly metric?: GuardianMetric; readonly side?: 'BELOW' | 'ABOVE'; readonly value?: string; readonly minutes?: number; readonly prepare?: GuardianRecipe['kind'] };
-/** The words of FloFi's own requests, always in English and read by the same reader: they are never shown. */
-const NOUNS: Readonly<Record<GuardianType, readonly [one: string, all: string, kind: string]>> = { LENDING: ['loan', 'loans', 'loan'], LIQUIDITY: ['pool', 'pools', 'pool'], STABLECOIN: ['stablecoins', 'stablecoins', 'stablecoin'], YIELD: ['deposit', 'deposits', 'yield'],
-  IDLE: ['idle balance', 'idle balance', 'idle balance'], REWARDS: ['rewards', 'rewards', 'rewards'] };
-const STEPS: Readonly<Record<GuardianRecipe['kind'], readonly [string]>> = { REPAY: ['a repayment'], ADD_COLLATERAL: ['more collateral'], WITHDRAW: ['a withdrawal'], COLLECT: ['collecting the fees'], EXIT: ['an exit'], MIGRATE: ['a migration'], REBALANCE: ['a rebalance'], CONVERT: ['a conversion'],
-  SUPPLY: ['a deposit'] };
-/**
- * The request a model's fields stand for, in FloFi's own words and only with numbers the person wrote. It is read by the same reader as every message, so a field can never set what words could not,
- * and what is still open is asked in the same way.
- */
-export function guardianSentence(asked: GuardianAsked, text: string, language: Language): string {
-  const { op, types, protocols, networks, assets, all, metric, side, prepare } = asked, [type] = types ?? [], value = asked.value && wrote(text, asked.value, language) ? asked.value : null, minutes = asked.minutes && wroteTime(text, asked.minutes, language) ? asked.minutes : null;
-  const unit = metric ? guardianMetricUnit(metric) : null, number = value === null ? null : unit === 'USD' ? `$${value}` : unit === 'PERCENT' ? `${value}%` : unit === 'POINTS' ? `${value} percentage points` : value;
-  const where = [...protocols?.length ? [`on ${protocols.join(' and ')}`] : [], ...networks?.length ? [`on ${networks.map(networkName).join(' and ')}`] : []].join(' '), noun = type ? NOUNS[type][all ? 1 : 0] : null, coins = assets?.length ? `${assets.join(type === 'LIQUIDITY' || type === 'REWARDS' ? '/' : ' and ')} ` : '';
-  const mine = type ? `${all ? 'all my' : 'my'} ${coins}${noun}` : 'my wallet', join = (...parts: readonly (string | null)[]) => parts.filter(Boolean).join(' ');
-  if (op === 'EDIT') return join('Change my', protocols?.[0] ?? (type ? NOUNS[type][2] : null), 'Guardian', number || minutes ? 'to' : null, number, minutes ? `${number ? 'for ' : ''}${minutes} minutes` : null);
-  if (op === 'PREPARE' && prepare === 'MIGRATE') return join('Prepare moving', type === 'YIELD' ? mine : `my ${coins}deposit`, where, 'to another market');
-  if (op === 'PREPARE') return join('Prepare', prepare ? STEPS[prepare][0] : 'the fix', 'of', type ? mine : 'my Guardian', where, number && (prepare === 'REPAY' || prepare === 'ADD_COLLATERAL') ? `until ${metric === 'LTV' ? 'LTV' : 'health factor'} ${number}` : null);
-  const phrase = metric && type && guardianMetrics(type).includes(metric) ? METRIC_PHRASES[metric]?.[0] ?? null : null, held = minutes ? `for ${minutes} minutes` : null, then = prepare ? `and prepare ${STEPS[prepare][0]}` : null;
-  if (phrase && number) return join('Notify me when the', phrase, 'of', mine, where, 'is', side === 'ABOVE' || !side && !['HEALTH_FACTOR', 'LIQUIDATION_DISTANCE', 'RANGE_DISTANCE', 'MARKET_LIQUIDITY_USD'].includes(metric!) ? 'above' : 'below', number, held, then);
-  if (type === 'LIQUIDITY') return join('Notify me when', mine, where, all ? 'go out of range' : 'goes out of range', held, then);
-  return type ? join('Create a Guardian for', mine, where) : 'Create a Guardian';
 }

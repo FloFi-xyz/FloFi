@@ -455,13 +455,16 @@ export function portfolioReportText(asked: PortfolioScopeAsk, report: PortfolioR
   // "How much is in wallet 5?" of three: the wallets there are, never an empty total with nothing missing from it.
   const absent = typeof asked.wallet === 'number' && asked.wallet > count ? asked.wallet : null, scope: PortfolioScopeAsk = absent === null ? settled(asked) : { ask: 'WALLETS' }, part = portfolioPart(report.snapshot, scope);
   const context: Context = { w, scope, report, part, whole: isWhole(report, part, scope) };
-  const before = absent !== null ? [w.t(count === 1 ? 'There is no wallet {0} in this answer: one wallet was read.' : 'There is no wallet {0} in this answer: {1} wallets were read.', ...count === 1 ? [String(absent)] : [String(absent), String(count)])] : asked.unserved ? [w.t(UNSERVED[asked.unserved])] : [];
+  const before = absent !== null ? [w.t(count === 1 ? 'There is no wallet {0} in this answer: one wallet was read.' : 'There is no wallet {0} in this answer: {1} wallets were read.', ...count === 1 ? [String(absent)] : [String(absent), String(count)])] : asked.unserved ? [portfolioUnservedText(asked.unserved, language)] : [];
   const pieces = [...before.map(paragraph), ...bodyOf(context), ...lines(notesOf(context)), ...part.snapshot.mocked ? [paragraph(w.t('Test data: these balances or prices come from a test, not from the public network.'))] : []];
   return pieces.map(piece => place === 'WEB' ? piece.rich : piece.plain).filter(Boolean).join('\n\n');
 }
 /** Said first, above the whole: what the question asked for and no report does. */
 const UNSERVED = { EXCLUDED: 'FloFi cannot leave a part out of a total, so this is everything you have, part by part.', CONVERTED: 'FloFi shows values in US dollars only.',
   PAST: 'This is what you have now: FloFi does not show what you had on an earlier date.' } as const satisfies Record<NonNullable<PortfolioScopeAsk['unserved']>, string>;
+/** `timed`: above price moves, performance or PnL, which are not a list of parts. */
+export const portfolioUnservedText = (unserved: NonNullable<PortfolioScopeAsk['unserved']>, language: Language, timed = false): string =>
+  translate(language, timed && unserved === 'EXCLUDED' ? 'FloFi cannot leave a part out here, so this is about everything you have.' : UNSERVED[unserved]);
 /** The balances the answer numbered, by network and exact address, so "research the 2nd" or "sell 100 of the 3rd" mean exactly those. Empty when it numbered none. */
 export function portfolioReportList(asked: PortfolioScopeAsk, report: PortfolioReport): readonly MarketTokenRef[] {
   const scope = settled(asked);

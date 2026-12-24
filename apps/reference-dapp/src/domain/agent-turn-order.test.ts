@@ -47,7 +47,7 @@ describe('the order of a turn', () => {
     }
   });
   it('a new plan beside anything else comes last: it ends the conversation the rest is answered in', () => {
-    expect(turnParts(answer([plans('NEW'), plans('LIST')], 'Slippage is a price move.'), true).map(asked)).toEqual(['PLANS LIST', 'PLAN', 'PLANS NEW']); expect(turnParts(answer([plans('NEW')]), true).map(asked)).toEqual(['PLANS NEW']);
+    expect(turnParts(answer([plans('NEW'), plans('LIST')], 'Slippage is a price move.'), true).map(asked)).toEqual(['WORDS', 'PLANS LIST', 'PLANS NEW']); expect(turnParts(answer([plans('NEW')]), true).map(asked)).toEqual(['PLANS NEW']);
     expect(turnParts(answer([plans('SAVE', { label: 'Monday' }), swap]), true).map(asked)).toEqual(['PLANS SAVE', 'PLAN']);
   });
   it('only a plan that is opened is the one the rest is about', () => { const of = (call: AgentCall) => opensPlan(parts(call)[0]!); expect([of(plans('OPEN', { ref: 'Monday' })), of(plans('PREPARE', { ref: 'Monday' })), of(plans('LIST')), of(swap)]).toEqual([true, false, false, false]); });

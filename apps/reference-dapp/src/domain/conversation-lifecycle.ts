@@ -28,6 +28,7 @@ import { gaslessWalletRequests, isIncludedNetworkFee } from './gas-payment';
 import { semanticWorkflowFeeBasis } from '../platform-fee/semantic-basis';
 import { feeAmountText } from '../platform-fee/disclosure';
 import { detectLanguage } from './conversation-language';
+import { workflowSteps } from './workflow-steps';
 
 export type ConversationLanguage = 'EN' | 'PT';
 /** Conceptual chat states. They name what the conversation waits for; the runtimes' own state machines stay the source of truth. */
@@ -116,8 +117,10 @@ export function bindingIssue(binding: ReviewBinding, view: LifecycleView, now = 
 // ── Deterministic answers (never the model) ─────────────────────────────────────────────────────────────────────────────────────────────
 const normalize = (text: string) => text.normalize('NFC').trim().toLowerCase().replace(/[“”"'’]/g, '').replace(/[.!]+$/, '').replace(/\s*,\s*/g, ' ').replace(/\s+/g, ' ');
 const pattern = (words: readonly string[]) => new RegExp(`^(?:${words.join('|')})$`);
-const NO_WORDS = pattern(['no', 'nope', 'not now', 'not yet', 'cancel', 'stop', 'wait', 'dont', 'do not', 'no thanks', 'não', 'nao', 'agora não', 'agora nao', 'não agora', 'nao agora', 'ainda não',
-  'ainda nao', 'cancelar', 'cancela', 'parar', 'pare', 'espera', 'espere', 'não obrigado', 'nao obrigado']);
+const CALL_OFF = ['cancel', 'stop', 'cancelar', 'cancela', 'parar', 'pare'];
+const NO_WORDS = pattern(['no', 'nope', 'not now', 'not yet', 'wait', 'dont', 'do not', 'no thanks', 'não', 'nao', 'agora não', 'agora nao', 'não agora', 'nao agora', 'ainda não',
+  'ainda nao', 'espera', 'espere', 'não obrigado', 'nao obrigado', ...CALL_OFF]);
+const CALLS_OFF = pattern(CALL_OFF);
 const CONFIRM_WORKFLOW = pattern(['yes', 'yes please', 'confirm', 'i confirm', 'confirmed', 'yes confirm', 'yes i confirm', 'confirm workflow', 'confirm the workflow',
   'confirm this workflow', 'confirm my workflow', 'yes confirm the workflow', 'yes confirm this workflow', 'sim', 'confirmo', 'eu confirmo', 'sim confirmo', 'confirmar',
   'confirmado', 'sim confirmar', 'confirmar workflow', 'confirmar o workflow', 'confirmo o workflow', 'confirmar fluxo', 'confirmo o fluxo', 'sim confirmo o workflow',
@@ -170,6 +173,11 @@ const CONTINUE_REQUEST = pattern(['continue', 'continue workflow', 'continue the
 const UNDO_REQUEST = pattern(['undo', 'undo that', 'undo this change', 'undo last change', 'desfazer', 'desfaz', 'desfazer isso', 'desfazer esta alteração', 'desfazer esta alteracao',
   'desfazer última alteração', 'desfazer ultima alteracao']);
 
+/**
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: "cancel", alone. To a question of yes or no it is a no. Under "add another action or review?", asked right after a step was added, it is about that step: where a model
+ * reads, the model takes it, and FloFi never answers "fine" and keeps the step.
+ */
+export const callsOff = (text: string): boolean => CALLS_OFF.test(normalize(text));
 /** An explicit answer to FloFi's open question. Anything else — extra content, an edit, a hedge — is UNCLEAR and changes nothing. */
 export function classifyAnswer(text: string, question: PendingQuestion['kind']): Answer {
   const value = normalize(text);
@@ -529,8 +537,11 @@ export function chatChangeMarks(before: Pick<Workflow, 'nodes'>, after: Workflow
   }
   return [...marks.values()].slice(0, CHAT_STEP_MARKS);
 }
-/** The chat's confirmation of a committed change, read from the stored workflow (never from the model's words). */
-export function describeChatChange(before: Workflow, after: Workflow, context: ReviewContext, language: ConversationLanguage): string[] {
+/**
+ * The chat's confirmation of a committed change, read from the stored workflow (never from the model's words). `whole`: a model read the message, so whom an edited step pays and its slippage are said
+ * too when they are not what they were. A change nobody asked for is then in the sentence that says what was changed.
+ */
+export function describeChatChange(before: Workflow, after: Workflow, context: ReviewContext, language: ConversationLanguage, whole = false): string[] {
   const c = conversationCopy(language), lines: string[] = [];
   const detail = (workflow: Workflow, node: Workflow['nodes'][number]) => {
     const card = composerSummary(workflow, node, context), pair = card.bridgePair ?? card.detail;
@@ -542,7 +553,7 @@ export function describeChatChange(before: Workflow, after: Workflow, context: R
     const old = before.nodes.find(item => item.nodeId === node.nodeId), action = label(language, composerSummary(after, node, context).action);
     if (!old) lines.push(c.added(action, detail(after, node)));
     // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (P1-03): an edit is said as what changed, before → after ("Supply: 0,1 → 0,2 USDC").
-    else if (JSON.stringify(old) !== JSON.stringify(node)) { const change = beforeAfter(before, old, after, node, context, language);
+    else if (JSON.stringify(old) !== JSON.stringify(node)) { const change = beforeAfter(before, old, after, node, context, language, whole);
       lines.push(change ? c.edited(action, change) : c.updated(action, detail(after, node))); }
   }
   for (const node of composerActions(before)) if (!after.nodes.some(item => item.nodeId === node.nodeId)) lines.push(c.removed(label(language, composerSummary(before, node, context).action)));
@@ -556,7 +567,7 @@ const shownAmount = (value: string, language: ConversationLanguage) => /^\d/.tes
  * the same token changed. Null when nothing the card shows changed (e.g. only its slippage): the step is then said as updated.
  */
 function beforeAfter(before: Workflow, old: Workflow['nodes'][number], after: Workflow, node: Workflow['nodes'][number], context: ReviewContext,
-  language: ConversationLanguage): string | null {
+  language: ConversationLanguage, whole: boolean): string | null {
   const parts = (workflow: Workflow, item: Workflow['nodes'][number]) => {
     const card = composerSummary(workflow, item, context);
     return { amount: card.amount === 'Amount not available' ? null : card.amount, pair: card.bridgePair ?? card.detail ?? null,
@@ -571,6 +582,15 @@ function beforeAfter(before: Workflow, old: Workflow['nodes'][number], after: Wo
   for (const key of ['pair', 'chain', 'provider'] as const) {
     const from = was[key], to = now[key];
     if (from && to && from !== to) changes.push(`${label(language, from)} → ${label(language, to)}`);
+  }
+  if (whole) {
+    const unseen = (workflow: Workflow) => {
+      const detail = workflowSteps(workflow, context).find(step => step.nodeId === node.nodeId)?.detail, input = (detail && 'input' in detail ? detail.input : detail ?? {}) as { readonly recipient?: unknown; readonly beneficiary?: unknown; readonly slippage?: unknown }, paid = input.recipient ?? input.beneficiary;
+      return { paid: typeof paid === 'string' && paid && paid !== 'CONNECTED_OWNER' ? paid : null, slippage: /^\d{1,5}$/.test(String(input.slippage)) ? `${Number(input.slippage) / 100}%` : null };
+    };
+    const from = unseen(before), to = unseen(after), whose = (address: string | null) => address ? `${address.slice(0, 6)}…${address.slice(-4)}` : label(language, 'your wallet');
+    if ((from.paid ?? '').toLowerCase() !== (to.paid ?? '').toLowerCase()) changes.push(`${whose(from.paid)} → ${whose(to.paid)}`);
+    if (from.slippage && to.slippage && from.slippage !== to.slippage) changes.push(`slippage ${shownAmount(from.slippage, language)} → ${shownAmount(to.slippage, language)}`);
   }
   return changes.length ? changes.join(' · ') : null;
 }

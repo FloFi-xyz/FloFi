@@ -36,12 +36,10 @@ const HOW_TO_CONNECT = 'Open Automations in FloFi, then Notifications, and choos
 export function telegramCapabilityNote(): string {
   const telegram = SURFACE_CAPABILITIES.find(surface => surface.id === 'telegram')!;
   return `Telegram is integrated with FloFi. ${telegram.activation} A FloFi account (or a wallet) links one Telegram chat for its automations' notifications: ` +
-    'a scheduled purchase that is due, a condition that was met, a request that waits for the person\'s signature; they arrive while FloFi is closed. ' +
-    'When someone asks to be told something on Telegram, prepare the automation they described with propose_automations: its notifications reach the linked chat, and ' +
-    'nothing is scheduled until they confirm. Say whether a chat is linked only from get_notification_status, when it is among your tools, and that it could not be read when it says so. ' +
-    'Without that tool you cannot see their link state: never claim it, ' +
-    'and say they can check or link Telegram on the Automations page (Notifications). Delivery depends on Telegram running on this FloFi deployment. ' +
-    'Never say FloFi has no Telegram integration.';
+    'a scheduled purchase that is due, a condition that was met, a request that waits for the person\'s signature. ' +
+    'When someone asks to be told something on Telegram, prepare the automation they described with propose_automations: nothing is scheduled until they confirm. ' +
+    'Say whether a chat is linked only from get_notification_status, when it is among your tools. Without that tool you cannot see their link state: never claim it, ' +
+    'and say they can check or link Telegram on the Automations page (Notifications). Never say FloFi has no Telegram integration.';
 }
 
 export function copilotNotificationTool(deps: CopilotNotificationDeps): CopilotExtraTools {

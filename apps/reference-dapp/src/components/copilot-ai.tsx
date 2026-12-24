@@ -9,7 +9,7 @@ import { ProviderMark } from './brand-icon';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { copilotAgent, copilotInterpret, copilotTurnReport, copilotStatus } from '../app/copilot-action';
-import { nextStreamView, streamCopilotAgent, type CopilotStreamView } from '../state/copilot-agent-stream';
+import { nextStreamView, streamCopilotAgent, streamedNames, type CopilotStreamView } from '../state/copilot-agent-stream';
 import { interpretedOf, turnMetrics } from '../domain/intelligence/turn-metrics';
 import { pageRead } from '../app/page-reads';
 import { learningApply, learningFeedback, learningObserve, learningStatus } from '../app/learning-action';
@@ -18,8 +18,8 @@ import type { LearningStatusView } from '../learning/web-actions';
 import { LEARNING_CHANGED } from './wallet-proof';
 import type { Command } from '../domain/commands';
 import { amountSource, workflowTouches, type AwaitingAmount } from '../domain/amount-shortcuts';
-import type { Workflow } from '../domain/initial-workflow';
-import { holdsAmount, preparedAmounts, privateAmounts, type PreparedAmounts } from '../domain/intelligence/operational-state';
+import { emptyWorkflow, isPreparedWorkflow, type Workflow } from '../domain/initial-workflow';
+import { preparedAmounts, privateAmounts, type PreparedAmounts } from '../domain/intelligence/operational-state';
 import { chainStatus } from '../domain/artifact-chain';
 import { buildCopilotFacts, simulationFlowOf, type CopilotFacts, type SimulationFlow } from '../domain/copilot-answers';
 import { assistantSimulation } from '../domain/assistant-facts';
@@ -35,10 +35,14 @@ import { askedBeside, answerAgentAsk, automationReplaced, DRAFT_DISMISSED, asked
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult, type SurfaceAsk } from '../domain/copilot-agent';
 import type { AccountAskContext } from '../state/copilot-account';
 import { needsDone, opensPlan, redirects, STARTS_ONE, turnParts, type TurnPart } from '../domain/agent-turn-order';
-import { callNetworks } from '../domain/automation-rules';
+import { callNetworks, same as sameRule } from '../domain/automation-rules';
 import type { AutomationInput } from '../automations/definition';
 import { copilotCopy } from '../domain/copilot-messages';
-import { derivedAmountsOf, keepDerivedAmounts } from '../state/derived-amounts';
+import { amongAmounts, derivedAmountsOf, planChanged, privateAmountsOf } from '../state/derived-amounts';
+import { languageChosenIn } from '../state/chat-language';
+import { withoutIdentifiers } from '../domain/copilot-asset-intent';
+import { amountReadings } from '../domain/written-number';
+import type { SavedRecipient } from '../domain/saved-recipients';
 import { namesSavedRecipient, rebindCopilot, restorableCopilot, restoredCopilot, snapshotOf, UNBOUND_SNAPSHOT, type ContextSnapshot, type CopilotBinding,
   type RestorableCopilot } from '../domain/copilot-conversation';
 import { solanaLiquidityPositions, solanaLiquidityPrice } from '../app/solana-liquidity-action';
@@ -152,7 +156,7 @@ export type CopilotTurn = {
 const asksRead = (reply: CopilotReply): boolean => Boolean(reply.portfolioRead || reply.yieldRead || reply.marketRead || reply.conditionRead || reply.guardianRead || reply.lendingRead || reply.pool);
 /** One thing of a message that could not be read. The others go on. */
 const unread = (language: 'EN' | 'PT'): CopilotReply => ({ kind: 'FAILED', text: failureText('COPILOT_UPSTREAM_UNAVAILABLE', language), notes: [], options: [], recall: UNREAD_RECALL });
-const UNREAD_RECALL = 'Flofi could not read what it needed for that, and said so.', CUT_RECALL = 'Flofi said that the answer was cut short.';
+const UNREAD_RECALL = 'Flofi could not read what it needed for that, and said so.', CUT_RECALL = 'Flofi said that the answer was cut short.', STOPPED_RECALL = 'The user stopped the answer here. Anything asked for that is not said to be done was not done.';
 
 const TYPED = Object.freeze({ structured: false, balance: false });
 export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifecycle, account }: { direct?: boolean;
@@ -189,7 +193,10 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   const known = useRef<CopilotMode | 'loading'>(configured ?? 'loading'), reopened = useRef(false);
   const [busy, setBusy] = useState(false);
   // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: the streamed answer so far (display only) and how to stop the model's answer.
-  const [streamed, setStreamed] = useState<CopilotStreamView | null>(null);
+  const [streamed, setStreamedState] = useState<CopilotStreamView | null>(null);
+  /** The same, as it is now: what is written is moved into its message in the same render, and a step that ends leaves the line that was there before it. */
+  const view = useRef<CopilotStreamView | null>(null);
+  const setStreamed = useCallback((next: CopilotStreamView | null) => { view.current = next; setStreamedState(next); }, []);
   const stopper = useRef<AbortController | null>(null);
   const [stoppable, setStoppable] = useState(false);
   /** The person stopped this turn: what it has not done yet is not done (`interpret`). What it did is there, and said. */
@@ -278,6 +285,8 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     return { ...list.recipients.length ? { recipients: list.recipients } : {}, ...list.status === 'READY' ? { recipientWrites: true } : {} };
   }, []);
   const savedRecipientsNow = useCallback(() => savedRecipientsSnapshot().recipients, []);
+  /** The contacts this page last knew: only to keep their names from a model once the list is dropped with the session (ACCOUNT_SESSION_CHANGED). */
+  const contactsHeld = useRef<readonly SavedRecipient[]>([]);
   const turnBase = useRef<Workflow | null>(null);
   /** The empty workflow the last such operation was read against: a question left open about it waits for its answer there. */
   const aside = useRef<Workflow | null>(null);
@@ -285,6 +294,19 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   const prepared = useRef<PreparedAmounts | null>(null);
   /** BUILD-FLOFI-AI-ORCHESTRATION-001: what the message being answered is (`CopilotTurn`). */
   const asked = useRef<{ readonly structured: boolean; readonly balance: boolean }>(TYPED);
+  /** Whether the person wrote this figure in the conversation, or in `words`, which it does not hold yet. The digits of an address are none. */
+  const theirFigure = (words = ''): (amount: string) => boolean => amongAmounts([...conversation.current.transcript.flatMap(entry => entry.role === 'user' ? [entry.text] : []), ...conversation.current.segment, words]
+    .flatMap(text => withoutIdentifiers(text).match(/\d+(?:[.,]\d+)*/g) ?? []).flatMap(amountReadings));
+  /**
+   * The amounts of the plan on the page that no model is told: what FloFi took from a balance, and what this tab does not know the person put there (`state/derived-amounts.ts`). `beside`: of another plan
+   * than the one a message is read against, only what the person did not write themselves.
+   */
+  const planAmounts = (shown: Workflow, beside = false, words = ''): readonly string[] => {
+    const amounts = privateAmountsOf({ workflow: shown, context: latest.current.workflow.context });
+    if (!beside || !amounts.length || isPreparedWorkflow(shown)) return amounts;
+    const taken = amongAmounts(derivedAmountsOf(shown.workflowId)), theirs = theirFigure(words);
+    return amounts.filter(amount => taken(amount) || !theirs(amount));
+  };
   /** The workflow, proposal, wallet and facts a message is written against (everything but the saved recipients). */
   const contextNow = useCallback((): CopilotEnvironment => {
     // P06: a new operation beside a finished workflow is interpreted against its own empty workflow, for that turn only.
@@ -319,7 +341,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     const interfaceLanguage = interfaceLanguageRef.current, replyLanguage = replyLanguageRef.current;
     return { ...interfaceLanguage ? { interfaceLanguage } : {}, ...replyLanguage ? { replyLanguage } : {}, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, workflow: current, context: store.context, wallet: now.wallet.account, walletChainId: now.wallet.chainId, pending: store.pending, facts,
       verified, ...view?.enabled ? { learning: view.learning } : {}, surface: 'WEB', poolReads: true, lendingReads: true, marketReads: true, portfolioReads: true, yieldReads: true, conditionReads: true, guardianReads: true, preparedAmounts: prepared.current, accountKey: accountRef.current?.scope ?? null,
-      ...agentic.current ? { agent: true, structured: asked.current.structured, balanceAnswer: asked.current.balance, derivedAmounts: derivedAmountsOf(current.workflowId) } : {}, ...direct ? { canvasDrafts: true } : {} };
+      ...agentic.current ? { agent: true, structured: asked.current.structured, balanceAnswer: asked.current.balance, derivedAmounts: [...planAmounts(current), ...current === store.state.workflow ? [] : planAmounts(store.state.workflow, true)] } : {}, ...direct ? { canvasDrafts: true } : {} };
   }, []);
   const environmentNow = useCallback((): CopilotEnvironment => ({ ...contextNow(), ...recipientsNow() }), [contextNow, recipientsNow]);
   /** BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: reads the current owners' verified positions (bounded); fresh facts are reused, a stale or foreign read is dropped. */
@@ -378,14 +400,19 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     watched.current = pendingCommand && proposals.current.has(pendingCommand) ? { command: pendingCommand, revision } : null;
   }, [pendingCommand, report, environmentNow, deliver]);
   // BUILD-FLOFI-CONVERSATIONAL-001: a command the chat committed directly is an applied proposal once the stored workflow is exactly its result.
-  const committing = useRef<{ readonly command: Command; readonly expected: string } | null>(null);
+  const committing = useRef<{ readonly command: Command; readonly expected: string; /** What the person asked it with. */ readonly words: string } | null>(null);
   // BUILD-CHAT-LEARNING-002: a change of the workflow outside the chat may correct a value FloFi read on its own in a step the user applied.
   const ir = workflow.state.workflow;
   useEffect(() => { prepared.current = preparedAmounts(prepared.current, { workflow: ir, context: workflow.context }); }, [ir]);
-  // BUILD-FLOFI-AI-ORCHESTRATION-001: what FloFi took from a balance stays with the plan it went into, so a later conversation about that plan tells no model either.
+  // BUILD-FLOFI-AI-ORCHESTRATION-001: what each amount of the plan is goes with the plan, so a later conversation about it tells a model no more than this one. Recorded until this page knows that there is none.
+  const seen = useRef<Workflow | null>(null);
   useEffect(() => {
-    const { derived = [] } = conversation.current, steps = derived.length ? workflowSteps(ir, workflow.context) : [], held = derived.filter(amount => steps.some(step => holdsAmount(step.detail, [amount])));
-    if (held.length) keepDerivedAmounts(ir.workflowId, held);
+    const last = seen.current, marker = committing.current, chat = marker !== null && JSON.stringify(ir) === marker.expected;
+    seen.current = ir;
+    if (told.current && !agentic.current) return;
+    // An edit made here can be undone; a plan that was opened or restored has nothing before it.
+    const before = last?.workflowId === ir.workflowId ? chat || workflow.canUndo || workflow.canRedo ? last : null : chat && !isPreparedWorkflow(ir) ? emptyWorkflow(ir.workflowId) : null;
+    planChanged({ workflow: ir, context: workflow.context }, before, conversation.current.derived ?? [], chat ? theirFigure(marker.words) : null);
   }, [ir]);
   useEffect(() => {
     const marker = committing.current;
@@ -412,9 +439,9 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
    * BUILD-FLOFI-CONVERSATIONAL-001: the chat committed `command` (its result is `expected`). An exact-grammar command becomes a referent here
    * ("make it 2" after it); a Copilot command already is one.
    */
-  const committed = useCallback((command: Command, expected: unknown, exact: boolean) => {
+  const committed = useCallback((command: Command, expected: unknown, exact: boolean, words = '') => {
     if (exact) conversation.current = recordProposal(conversation.current, environmentNow(), command);
-    committing.current = { command, expected: JSON.stringify(expected) };
+    committing.current = { command, expected: JSON.stringify(expected), words };
   }, [environmentNow]);
   /**
    * HOTFIX-P1-CHAT-RECOVERY: which conversation a turn belongs to. `clear` starts another one; a turn that began before (its model answer, catalog
@@ -429,11 +456,12 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   /** BUILD-FLOFI-AI-ORCHESTRATION-001: the contacts the messages of a conversation opened again named, as they were called then, until the account's contacts are known (`withContactsNamed`). */
   const namedThen = useRef<readonly NamedContact[]>([]);
   /** BUILD-FLOFI-CONVERSATIONAL-001: a new owner or workflow starts a new conversation; nothing of the previous one carries over. */
-  const clear = useCallback(() => {
+  const clear = useCallback((/** The same thread goes on, so the language they asked for in it holds. */ goesOn = false) => {
+    const { languageSet } = conversation.current;
     restored.current = null; reopened.current = false; namedThen.current = [];
     generation.current += 1;
     stopper.current?.abort(); stopper.current = null; setBusy(false); setStreamed(null); setStoppable(false);
-    conversation.current = emptyConversation(); committing.current = null; watched.current = null; appliedWorkflow.current = null;
+    conversation.current = { ...emptyConversation(), ...goesOn && agentic.current && languageSet ? { languageSet } : {} }; committing.current = null; watched.current = null; appliedWorkflow.current = null;
     conversationKey.current = null; fetched.current = { owner: null, price: null, positions: null };
     positionFacts.current = null; positionEpoch.current += 1;
   }, []);
@@ -536,23 +564,29 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
   }, [refreshLearning, report, deliver]);
   /** The wallets the page has connected right now, and whether one it remembers is still being restored. */
   const portfolioWallets = useCallback(() => ({ ...positionOwners(latest.current), restoring: latest.current.wallet.restoring === true || latest.current.jupiter.restoring === true }), []);
+  /** Names what is really being read while it is. In an agent turn a read inside another one is part of it, and the line there was before comes back after it: one line is not swapped for another on the way. */
+  const inRead = useRef(false);
+  const reading = useCallback(<T,>(tool: string, work: () => Promise<T>): Promise<T> => {
+    const before = view.current, turn = generation.current, agent = agentic.current;
+    if (agent && inRead.current) return work();
+    inRead.current = true; setStreamed({ text: agent && before ? before.text : '', progress: 'TOOLS', tools: [tool] });
+    return work().finally(() => { inRead.current = false; if (!agent) setStreamed(null); else if (generation.current === turn) setStreamed(before); });
+  }, [setStreamed]);
   /** One read of the person's portfolio for the message being answered (`state/copilot-market-reads.ts`): never made for a message that does not ask about their funds. */
-  const readPortfolio = useCallback((settled: () => Promise<void>): Promise<PortfolioReadResult> => {
-    setStreamed({ text: '', progress: 'TOOLS', tools: ['show_portfolio_report'] });
-    const scope = accountRef.current?.scope ?? 'guest';
-    return portfolioReader({ wallets: portfolioWallets, load: request => loadPortfolioSnapshot(scope, request), bitcoin: accountRef.current?.scope ? accountRef.current.bitcoin : undefined,
-      settled, account: () => accountRef.current?.scope ?? null })().finally(() => setStreamed(null));
-  }, [portfolioWallets]);
+  const readPortfolio = useCallback((settled: () => Promise<void>, named = true): Promise<PortfolioReadResult> => {
+    const scope = accountRef.current?.scope ?? 'guest', read = () => portfolioReader({ wallets: portfolioWallets, load: request => loadPortfolioSnapshot(scope, request), bitcoin: accountRef.current?.scope ? accountRef.current.bitcoin : undefined,
+      settled, account: () => accountRef.current?.scope ?? null })();
+    return named ? reading('show_portfolio_report', read) : read();
+  }, [portfolioWallets, reading]);
   /**
    * BUILD-FLOFI-DEFI-INTELLIGENCE-001 (B03, B04): what FloFi asked for to answer about yields: the public markets, the person's portfolio, or both at once when their own assets are compared.
    * The two are read apart: the request for the markets is the same whatever they hold.
    */
   const readYields = useCallback(async (reply: Pick<CopilotReply, 'yieldRead' | 'portfolioRead'>, facts: YieldFacts | undefined, settled: () => Promise<void>): Promise<{ readonly yieldFacts?: YieldFacts; readonly portfolioReport?: PortfolioReadResult }> => {
-    const own = reply.portfolioRead ? readPortfolio(settled) : null;
-    if (reply.yieldRead) setStreamed({ text: '', progress: 'TOOLS', tools: [own ? 'show_portfolio_yield' : 'discover_yield_markets'] });
-    const [yieldFacts, portfolioReport] = await Promise.all([reply.yieldRead ? readYieldMarkets(reply.yieldRead, facts) : null, own]).finally(() => setStreamed(null));
+    const both = () => { const own = reply.portfolioRead ? readPortfolio(settled, !reply.yieldRead) : null; return Promise.all([reply.yieldRead ? readYieldMarkets(reply.yieldRead, facts) : null, own]); };
+    const [yieldFacts, portfolioReport] = await (reply.yieldRead ? reading(reply.portfolioRead ? 'show_portfolio_yield' : 'discover_yield_markets', both) : both());
     return { ...yieldFacts ? { yieldFacts } : {}, ...portfolioReport ? { portfolioReport } : {} };
-  }, [readPortfolio]);
+  }, [readPortfolio, reading]);
   /** Whose this page is now, by the same opaque key the conversation keeps with what it showed. */
   const whose = useCallback((): string => { const { evm, solana } = positionOwners(latest.current); return portfolioKeyOf({ wallet: evm, verified: { orcaPrice: null, orcaPositions: null, remaining: [], solanaOwner: null, lendingOwner: solana }, accountKey: accountRef.current?.scope ?? null }); }, []);
   /** BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): the reads one message about the person's Guardians needs, and the same message answered again with them, until FloFi has its answer. Null: the conversation ended. */
@@ -564,13 +598,13 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     const read = guardianReader({ guardians: () => guardiansSnapshot(new AbortController().signal, shown), history: guardianHistory, portfolio: () => readPortfolio(settled), prepare: prepareGuardian, whose });
     let start: TurnStart = first, facts: GuardianFacts = {};
     for (let reads = 0; start.kind === 'LOCAL' && start.reply.guardianRead && reads < GUARDIAN_READS_PER_TURN; reads++) {
-      setStreamed({ text: '', progress: 'TOOLS', tools: ['manage_guardians'] });
-      facts = await read(start.reply.guardianRead, facts).finally(() => setStreamed(null));
+      const { guardianRead } = start.reply, known: GuardianFacts = facts;
+      facts = await reading('manage_guardians', () => read(guardianRead, known));
       if (ended()) return null;
       start = answer(facts) ?? start;
     }
     return start;
-  }, [readPortfolio, whose]);
+  }, [readPortfolio, reading, whose]);
   const interpret = useCallback(async (text: string, { surface, apart }: CopilotTurn = {}): Promise<CopilotReply> => {
     setBusy(true);
     let turn = generation.current;
@@ -600,8 +634,13 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       const sent = contextNow();
       // The account's saved names, read again when stale (signed out or not available: none, and nothing is offered).
       // Never more than a moment: a slow read leaves the turn with the list already known.
-      await Promise.race([loadSavedRecipients({ ifStale: true }).catch(() => undefined), new Promise(resolve => setTimeout(resolve, 2500))]);
+      // Those of the account this page was loaded for: with another one signed in in another tab, its "Ana" is nobody the person can mean here.
+      const held = savedRecipientsSnapshot().recipients;
+      if (held.length) contactsHeld.current = held;
+      await Promise.race([loadSavedRecipients({ ifStale: true, scope: accountRef.current?.scope ?? undefined }).catch(() => undefined), new Promise(resolve => setTimeout(resolve, 2500))]);
       if (ended()) return dropped;
+      // The names this page knew stay out of what a model reads, and stand for nobody.
+      if (agentic.current && savedRecipientsSnapshot().code === 'ACCOUNT_SESSION_CHANGED') conversation.current = withContactsNamed(conversation.current, contactsNamed([...conversation.current.transcript.map(entry => entry.text), text].join('\n'), contactsHeld.current), contactsHeld.current);
       // BUILD-FLOFI-CONVERSATION-HISTORY-001: a restored question answered in the exact context it was asked in is bound to it (otherwise stale).
       // P08: after the saved names are known, so the recipients a kept payment request named are found again (by id) and masked again.
       rebind(snapshotOf(sent));
@@ -727,19 +766,41 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       const quiet = asked.current.structured && mentionsOwnFunds(text);
       // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: streamed through FloFi's endpoint (the answer appears as it is written, the running steps are named,
       // and the tab's server actions stay free for Simulate and Review); the server action answers only when the endpoint could not be used.
-      const ask = async (request: CopilotAgentRequest): Promise<CopilotAgentResult> => {
+      /** What the model has written of the answer being streamed. */
+      let written = '';
+      const ask = async (request: CopilotAgentRequest, silent = quiet): Promise<CopilotAgentResult> => {
         const controller = new AbortController();
-        stopper.current = controller; setStreamed(null); setStoppable(true);
+        // A call FloFi's engine sent back is still the same request being prepared, and its line stays.
+        stopper.current = controller; written = ''; setStreamed(view.current?.progress ? { ...view.current, text: '' } : null); setStoppable(true);
         try {
           const streamedResult = await streamCopilotAgent(request, options, { signal: controller.signal,
-            onEvent: event => { if (!ended() && !(quiet && event.type === 'text')) setStreamed(view => nextStreamView(view, event)); } });
+            onEvent: event => {
+              if (ended() || silent && event.type === 'text') return;
+              if (event.type === 'text') written = event.text;
+              // A contact is called by its name as it is written, as in the message it becomes.
+              setStreamed(nextStreamView(view.current, event.type === 'text' ? { type: 'text', text: streamedNames(event.text, pending.state.recipientMasks) } : event));
+            } });
           return streamedResult ?? await copilotAgent(request, options) as CopilotAgentResult;
         } catch { return { ok: false, code: 'COPILOT_UNAVAILABLE' }; }
         finally { if (stopper.current === controller) { stopper.current = null; setStoppable(false); } }
       };
       let answer: CopilotAgentResult | null = agentRequest ? await ask(agentRequest) : null;
-      // The person stopped the answer: nothing is said or done, exactly as for a conversation that ended meanwhile.
-      if (answer && !answer.ok && answer.code === 'COPILOT_CANCELLED') return dropped;
+      /** The person's message is in the history. */
+      let told = false;
+      /** The person stopped the turn: nothing more of it is said or done. The history has the message, and that what it does not show was not done, so the next one can be about it. */
+      const stopped = (): CopilotReply => {
+        if (ended()) return dropped;
+        const { recipientMasks } = pending.state, at = told ? conversation.current : { ...before, ...recipientMasks ? { recipientMasks } : {} };
+        conversation.current = noteSurfaceReply(at, told ? '' : text, STOPPED_RECALL);
+        return dropped;
+      };
+      if (answer && !answer.ok && answer.code === 'COPILOT_CANCELLED') {
+        // What was written so far is what they read: it stays as it is, and is an answer in words like any other.
+        const words = written.trim() && !ended() ? finishAgentTurn(pending, { ok: true, text: written, intent: null, lifecycle: null }, environmentNow()) : null;
+        if (words?.reply.kind !== 'ANSWER' || !words.reply.text.trim() || asksRead(words.reply)) return stopped();
+        conversation.current = words.next; told = true; stopped();
+        return show(await settle(withRecall(words.reply, words.next)));
+      }
       // The operator switched the agent off while this page was open (the break-glass): this turn and the next ones use the interpreter.
       if (answer && !answer.ok && answer.code === 'COPILOT_NOT_CONFIGURED') { agentic.current = false; setAgent(false); answer = null; }
       let result: CopilotResultV2 = { ok: false, code: 'COPILOT_UNAVAILABLE' };
@@ -808,18 +869,23 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       const ran = new Set<string>(), idOf = ({ step }: Pick<TurnPart, 'step'>) => step.kind === 'ASK' ? JSON.stringify(step.ask) : null;
       /** The last answer, not shown yet: the chat shows it itself when nothing comes after it. */
       let waiting: { readonly reply: CopilotReply; readonly part: TurnPart } | null = null;
-      /** The person's message is in the history. */
-      let told = false, rounds = 0, skipped = false;
+      let rounds = 0, skipped = false, worded = false;
       halted.current = false;
       const flush = async (): Promise<boolean> => {
         const held = waiting;
         waiting = null;
-        if (held && surface && !await surface.reply(held.reply)) undone.push(held.part);
+        if (!held || !surface) return !ended();
+        const shown = surface.reply(held.reply), words = held.part.step.kind === 'WORDS';
+        // What was written as it came is a message now, in its place: it leaves the live line in the same render. The line of what is running stays until that is on screen.
+        if (view.current?.text) setStreamed(view.current.progress ? { ...view.current, text: '' } : null);
+        if (!await shown) undone.push(held.part);
+        if (!words && !ended()) setStreamed(null);
         return !ended();
       };
       while (queue.length) {
         const part = queue.shift()!, { step, result: said } = part;
-        if (!await flush() || halted.current) return dropped;
+        if (!await flush()) return dropped;
+        if (halted.current) return stopped();
         // Something is left to stop while this is being done.
         setStoppable(queue.length > 0);
         if (undone.some(earlier => needsDone(part, earlier, contacts)) || queue.some(later => redirects(later, part, contacts))) { skipped = true; undone.push(part); continue; }
@@ -834,13 +900,17 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
           if (tried.kind === 'SURFACE') {
             if (!surface) continue;
             conversation.current = tried.next;
+            // What the account or a guided flow reads or writes takes a moment.
+            if (!view.current?.progress && (wanted.kind === 'ACCOUNT' || wanted.kind === 'GUIDED')) setStreamed({ text: '', progress: 'TOOLS', tools: [wanted.kind] });
             const { market, recipientMasks } = tried.next, did = await surface.run(wanted, { text, first, words: pending.state.transcript.flatMap(entry => entry.role === 'user' ? [entry.text] : []), masks: recipientMasks ?? [],
               tokens: [...market?.portfolio ? [] : market?.list ?? [], ...market?.focus ?? []].flatMap(({ address, symbol }) => symbol ? [{ address, symbol }] : []), cards: tried.next.guardianCards ?? [] });
             // A plan it opened started the chat's follow-ups again, in this same conversation: the rest of the message goes on in it.
             if (did.moved) { turn = generation.current; setBusy(true); }
             if (ended() || did.left) return dropped;
-            // Another plan is opened in the same thread, which is remembered with this message in it. After another wallet the conversation starts anew, and this message is the first of it.
-            if (did.recall) { conversation.current = noteSurfaceReply(conversation.current, first && (!did.moved || !conversation.current.transcript.length) ? text : '', did.recall); told = true; }
+            setStreamed(null);
+            // Another plan is opened in the same thread, which is remembered with this message in it. After another wallet the conversation starts anew, and this message is the first of it, whatever was said before.
+            const anew = did.moved && !conversation.current.transcript.length;
+            if (did.recall) { conversation.current = noteSurfaceReply(conversation.current, anew || first && !did.moved ? text : '', did.recall); told = true; }
             if (!did.done) undone.push(part);
             else if (opensPlan(part)) { const { contextKey: _read, ...rest } = pending, { workflow: opened } = snapshotOf(environmentNow()); void _read; asking = { ...rest, snapshot: { ...pending.snapshot, workflow: opened } }; }
             ran.add(id!);
@@ -867,20 +937,27 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
         // says it in its own words or corrects its arguments. FloFi's answer buttons, its open question and its state stay exactly as the engine left them.
         if (out.feedback && agentRequest && rounds < COPILOT_AGENT_LIMITS.maxFeedbackRounds) {
           rounds += 1;
-          const again = await ask({ ...agentRequest, engine: { ...out.feedback, final: rounds === COPILOT_AGENT_LIMITS.maxFeedbackRounds } });
-          if (ended() || !again.ok && again.code === 'COPILOT_CANCELLED') return dropped;
+          // Beside a corrected call the model has nothing to add to what it said already. Whether it only answers in words is known once it is whole.
+          const again = await ask({ ...agentRequest, engine: { ...out.feedback, final: rounds === COPILOT_AGENT_LIMITS.maxFeedbackRounds } }, quiet || worded);
+          if (ended()) return dropped;
+          if (!again.ok && again.code === 'COPILOT_CANCELLED') return stopped();
           if (again.ok && (again.intent !== null || again.asks?.length)) {
             // The corrected call takes this one's place, from the state this one started with. What did not run beside it is still not done.
             const corrected = step.kind === 'PLAN' && said.notRun ? { ...again, notRun: said.notRun + (again.notRun ?? 0) } : again;
-            queue.unshift(...turnParts(corrected, Boolean(surface?.keepsApart)).filter(next => !ran.has(idOf(next) ?? '')));
+            queue.unshift(...turnParts(corrected, Boolean(surface?.keepsApart)).filter(next => !ran.has(idOf(next) ?? '')).flatMap(next => !worded || next.step.kind !== 'WORDS' ? [next]
+              : next.step.result.yields ? [{ ...next, step: { ...next.step, result: { ...next.step.result, text: '' } } }] : []));
             turnBase.current = started; continue;
           }
           out = phraseAgentOutcome(out, again);
         }
         if (step.kind === 'PLAN') out = await route(out);
-        if (!out || ended() || halted.current) return dropped;
+        if (!out || ended()) return dropped;
+        if (halted.current) return stopped();
         if (id) ran.add(id);
+        if (step.kind === 'WORDS') worded = true;
         conversation.current = out.next; told = true; turnBase.current = started;
+        // Everything after it is said in the language just asked for, or in the one they write in again.
+        if (out.reply.languageSet !== undefined) replyLanguageRef.current = out.next.language === 'PT' ? 'PT' : 'EN';
         measure(out.reply, out.next, interpretedOf(said, step));
         // The step of the execution journey the user asked for in their own words: the chat starts FloFi's own journey (never the model).
         waiting = { reply: show(await settle(withRecall(out.lifecycle ? { ...out.reply, journey: out.lifecycle } : out.reply, out.next))), part };
@@ -1014,13 +1091,26 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     contactsNamed: (text: string): readonly NamedContact[] => contactsNamed(text, savedRecipientsSnapshot().recipients),
     /** The portfolio of the wallets on this page, for a card that needs it. */
     portfolio: () => readPortfolio(walletsWait(portfolioWallets)),
-    automationReplaced: (before: AutomationInput, after: AutomationInput) => { conversation.current = automationReplaced(conversation.current, before, after); },
+    /** Its card is under the newest message from now on, so of the ones on screen it is the last: "drop the first one" means what is seen first. */
+    automationReplaced: (before: AutomationInput, after: AutomationInput) => {
+      const next = automationReplaced(conversation.current, before, after), at = next.proposals?.findLastIndex(item => !item.created && sameRule(item.input, after)) ?? -1;
+      conversation.current = at < 0 ? next : { ...next, proposals: [...next.proposals!.filter((_, index) => index !== at), next.proposals![at]!] };
+    },
+    /** The proposals still on screen beside a change of an automation that was created already: a correction takes the place of the ones that wait, and that one was of none of them. They come before the newest. */
+    automationsKept: (inputs: readonly AutomationInput[]) => {
+      const { proposals = [] } = conversation.current, key = whose(), gone = inputs.filter(input => !proposals.some(item => sameRule(item.input, input)));
+      if (gone.length) conversation.current = { ...conversation.current, proposals: [...gone.map(input => ({ input, created: false, key })), ...proposals] };
+    },
     /** P09: the cards on screen as they are now, after their owner changed a value, or closed or finished one. */
     guardianCards: (cards: readonly GuardianCard[]) => { conversation.current = guardianCardsShown(conversation.current, cards); },
     guardiansSaved: (ids: readonly string[]) => { conversation.current = guardiansSaved(conversation.current, ids, whose()); },
     guardianMemory: () => conversation.current.guardians ?? null,
     /** P09: the amounts of the workflow shown that no model is told: another one that starts with one of them is private too. */
-    privateAmounts: () => agentic.current ? privateAmounts(contextNow(), conversation.current) : privateAmounts(contextNow()),
+    privateAmounts: (words = '') => {
+      if (!agentic.current) return privateAmounts(contextNow());
+      const env = contextNow();
+      return privateAmounts({ ...env, derivedAmounts: planAmounts(env.workflow as Workflow, true, words) }, conversation.current);
+    },
     /** P09: the exit of a rebalance was started here and its second half was not. */
     rebalanceOpen: () => Boolean(conversation.current.guardians?.reopen),
     marketMemory: () => {
@@ -1053,7 +1143,9 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       const guardedAt = messages.findLastIndex(message => message.guardians !== undefined), held = guardedAt < 0 ? null : guardianMemoryOf(messages[guardedAt]!.guardians), { last: _shown, ...earlier } = held ?? { ids: [], key: '' }; void _shown;
       const guardians = !held ? null : listedAfter(guardedAt) ? held.reopen ? { ids: [], key: held.key, reopen: held.reopen } : null : guardedAt === messages.length - 1 ? held : earlier;
       const proposals = openAutomationCards(messages).map(({ input, ruleId, key }) => ({ input, created: Boolean(ruleId), key }));
-      conversation.current = { ...conversation.current, transcript, portfolio, yields, guardians, guardianAsk: null, guardianCards: cards.length ? cards : null, market: patch ? applyMarketPatch(null, patch) : null, ...proposals.length ? { proposals } : {},
+      // The language asked for in this conversation, by its own line. The page keeps the same (`state/flofi-conversation.ts`).
+      const chosen = languageChosenIn(messages, interfaceLanguageRef.current ?? 'EN');
+      conversation.current = { ...conversation.current, ...chosen && chosen !== 'FOLLOW' && chosen.asked ? { languageSet: chosen.language, language: chosen.language } : {}, transcript, portfolio, yields, guardians, guardianAsk: null, guardianCards: cards.length ? cards : null, market: patch ? applyMarketPatch(null, patch) : null, ...proposals.length ? { proposals } : {},
         automation: card ? { input: card.input, created: Boolean(card.ruleId) } : null };
     },
     // BTC-NATIVE-001: the Solana owner the balance shortcuts read (the same one the Copilot's own amount question uses).

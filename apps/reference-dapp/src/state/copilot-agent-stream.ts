@@ -75,6 +75,15 @@ export function nextStreamView(view: CopilotStreamView | null, event: CopilotAge
   if (event.type === 'text') return { text: event.text, progress: null, tools: [] };
   return { text: view?.text ?? '', progress: event.step, tools: event.step === 'TOOLS' ? event.tools : [] };
 }
+/**
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: the words a model is still writing, with each contact it calls by number ("[#2]") under the name the person knows, as the message they become has it: nothing is
+ * rewritten when the answer is whole. `contacts`: the ones of the conversation, in the order they are numbered (`recipientMasks`).
+ */
+export function streamedNames(text: string, contacts: readonly { readonly id: string; readonly label: string }[] = []): string {
+  if (!contacts.length || !text.includes('[#')) return text;
+  const ids = [...new Set(contacts.map(({ id }) => id))];
+  return text.replace(/\[#(\d{1,3})\]/g, (ref, number: string) => contacts.findLast(({ id }) => id === ids[Number(number) - 1])?.label ?? ref);
+}
 /** The step as the chat names it: only what is really running (FloFi's tools by kind, or FloFi preparing a proposal). A tool with no words of its own is FloFi working. */
 export function streamProgressLabel(view: CopilotStreamView): string | null {
   if (view.progress === 'WORKFLOW') return 'Preparing the proposal…';

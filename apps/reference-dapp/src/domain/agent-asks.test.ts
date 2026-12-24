@@ -14,7 +14,7 @@ import { conditionSentence } from './condition-authoring';
 import { expressionOfInput } from './condition-edit';
 import { AGENT_MAX_ASKS, type CopilotAgentResult, type SurfaceAsk } from './copilot-agent';
 import type { AutomationInput } from './copilot-automation';
-import { agentTurnSteps, answerAgentAsk, contactsNamed, holdsLinkCode, keptFromModels, withContactsNamed, asksGuardians, asksPortfolio, asksYields, automationCreated, automationDismissed, automationZoned, emptyConversation, finishAgentTurn, localReadFallback, needsWallets, noteSurfaceReply, phraseAgentOutcome, startTurn, type AgentAskAnswer, type AgentTurnResult,
+import { agentTurnSteps, answerAgentAsk, contactsNamed, holdsLinkCode, languageAskedIn, preferredLanguage, keptFromModels, withContactsNamed, asksGuardians, asksPortfolio, asksYields, automationCreated, automationDismissed, automationZoned, emptyConversation, finishAgentTurn, localReadFallback, needsWallets, noteSurfaceReply, phraseAgentOutcome, startTurn, type AgentAskAnswer, type AgentTurnResult,
   type CopilotEnvironment, type CopilotReply, type PortfolioReadResult } from './copilot-conversation';
 import { act, CopilotSession } from './copilot-session.test-harness';
 import type { GuardianCard } from './guardian-card';
@@ -133,13 +133,14 @@ describe('the steps of a turn', () => {
     // An answer that does not say where the plan change was: the asks first.
     expect(kinds({ ...answer([steps(swap()), portfolio()]), intentAt: undefined } as never)).toEqual(['PORTFOLIO', 'PLAN']);
   });
-  it('the model\'s own words come last, and an ask alone has no plan', () => {
-    expect(kinds(answer([portfolio()]))).toEqual(['PORTFOLIO']); expect(kinds(answer([portfolio()], 'Slippage is a price gap.'))).toEqual(['PORTFOLIO', 'PLAN']); expect(kinds(answer([], 'Hello.'))).toEqual(['PLAN']); expect(kinds({ ok: false, code: 'COPILOT_BUSY' })).toEqual(['PLAN']);
+  it('the model\'s own words come first, what was not done last, and an ask alone has no plan', () => {
+    expect(kinds(answer([portfolio()]))).toEqual(['PORTFOLIO']); expect(kinds(answer([portfolio()], 'Slippage is a price gap.'))).toEqual(['WORDS', 'PORTFOLIO']); expect(kinds(answer([portfolio()], 'Slippage is a price gap.', { notRun: 1 }))).toEqual(['WORDS', 'PORTFOLIO', 'PLAN']);
+    expect(kinds(answer([portfolio(), step('REVIEW')], 'Slippage is a price gap.'))).toEqual(['WORDS', 'PORTFOLIO', 'PLAN']); expect(kinds(answer([portfolio()], '', { yields: { text: 'x', context: {} } }))).toEqual(['WORDS', 'PORTFOLIO']); expect(kinds(answer([], 'Hello.'))).toEqual(['PLAN']); expect(kinds({ ok: false, code: 'COPILOT_BUSY' })).toEqual(['PLAN']);
   });
   it('what the model answered beside a change of the plan is a step of its own', () => {
-    expect(kinds(answer([steps(swap()), portfolio()], 'Slippage is a price gap.'))).toEqual(['PLAN', 'PORTFOLIO', 'WORDS']); expect(kinds(answer([step('STATUS')], 'Here it is.'))).toEqual(['PLAN']);
-    expect(agentTurnSteps(answer([steps(swap())], 'A gap.', { truncated: true, notRun: 1 }))).toEqual([{ kind: 'PLAN' }, { kind: 'WORDS', result: { ok: true, text: 'A gap.', intent: null, lifecycle: null, truncated: true } }]);
-    expect(agentTurnSteps(answer([steps(swap()), portfolio()], 'A gap.')).map(item => interpretedOf(answer([steps(swap()), portfolio()], 'A gap.'), item))).toEqual(['ACTION', 'PORTFOLIO', 'TEXT']);
+    expect(kinds(answer([steps(swap()), portfolio()], 'Slippage is a price gap.'))).toEqual(['WORDS', 'PLAN', 'PORTFOLIO']); expect(kinds(answer([step('STATUS')], 'Here it is.'))).toEqual(['PLAN']);
+    expect(agentTurnSteps(answer([steps(swap())], 'A gap.', { truncated: true, notRun: 1 }))).toEqual([{ kind: 'WORDS', result: { ok: true, text: 'A gap.', intent: null, lifecycle: null, truncated: true, apart: { guardians: false, plans: true } } }, { kind: 'PLAN' }]);
+    expect(agentTurnSteps(answer([steps(swap()), portfolio()], 'A gap.')).map(item => interpretedOf(answer([steps(swap()), portfolio()], 'A gap.'), item))).toEqual(['TEXT', 'ACTION', 'PORTFOLIO']);
     expect([answer([step('REVIEW')]), answer([], 'Hi.'), { ok: false, code: 'COPILOT_BUSY' } as const].map(result => interpretedOf(result, { kind: 'PLAN' }))).toEqual(['LIFECYCLE', 'TEXT', null]);
     const metrics = turnMetrics(emptyConversation(), { kind: 'CLARIFICATION', text: 'x', notes: [], options: [] }, emptyConversation(), 'AUTOMATIONS', 'WEB'); expect(metrics.mismatch).toBe(true); expect(parseTurnMetrics(JSON.parse(JSON.stringify(metrics)))).toEqual(metrics);
   });
@@ -189,16 +190,32 @@ describe('several things in one message, in any language', () => {
     const chat = new Chat(); expect(chat.turn('pause my ETH alert and open settings', [automations({ op: 'PAUSE', target: { asset: 'ETH' } }), account('open_page', { page: 'AUTOMATIONS' })])).toEqual([]);
     expect(chat.surface.map(ask => ask.kind)).toEqual(['AUTOMATIONS', 'ACCOUNT']); expect(chat.history).toEqual(['user', 'assistant', 'assistant']);
   });
-  it('the words of the model come after what it asked for, and FloFi\'s open question is still open behind them', () => {
+  it('the words of the model come before what it asked for, and FloFi\'s open question is still open behind them, said once', () => {
     const chat = new Chat(); chat.turn('swap some USDC to ETH on Base', [steps(swap({ amount: null }))]); expect(chat.s.state.draft).not.toBeNull();
-    const [report, words] = chat.turn('how much do I have? and what is slippage?', [portfolio()], 'The gap between two prices.');
-    expect(report!.notes.join()).toContain('still open'); expect(words).toMatchObject({ text: 'The gap between two prices.', agent: true }); expect(chat.s.state.draft?.question).toBeTruthy();
+    const [words, report, ...rest] = chat.turn('how much do I have? and what is slippage?', [portfolio()], 'The gap between two prices.'); expect(rest).toEqual([]);
+    expect(words).toMatchObject({ text: 'The gap between two prices.', agent: true, notes: [], options: [] }); expect(report!.text).toMatch(/7[.,]162/); expect(report!.notes.join()).toContain('still open'); expect(chat.s.state.draft?.question).toBeTruthy();
+    expect(chat.history).toEqual(['user', 'assistant', 'user', 'assistant', 'assistant']); expect(lines(chat).at(-1)).toBe(PORTFOLIO_RECALL.SHOWN); expect(chat.next()).not.toMatch(PRIVATE);
     expect(chat.press('25', false)).toBeNull(); expect(chat.press('25')?.command).toMatchObject({ input: { amount: '25' } });
   });
-  it('a question answered beside a swap is not lost, and FloFi\'s own question about the swap stays open under it', () => {
-    const chat = new Chat(), [planned, words] = chat.turn('swap 10 USDC to ETH on Base. what is slippage?', [steps(swap())], 'The gap between two prices.'); expect(planned!.kind).toBe('PROPOSAL'); expect(words).toMatchObject({ kind: 'ANSWER', text: 'The gap between two prices.', agent: true, notes: [] }); expect(chat.history).toEqual(['user', 'assistant', 'assistant']);
-    const open = new Chat(), [asked, said] = open.turn('troca uns USDC por ETH na Base, e o que é slippage?', [steps(swap({ amount: null }))], 'A diferença entre dois preços.'); expect(asked!.kind).toBe('CLARIFICATION'); expect(said).toMatchObject({ text: 'A diferença entre dois preços.', notes: [], options: [] });
-    expect(open.s.state.draft?.question).toBeTruthy(); expect(open.press('25')?.command).toMatchObject({ input: { amount: '25' } });
+  it('a question answered beside a swap is not lost, and FloFi\'s own question about the swap is the last thing said, so its answer is the next message', () => {
+    const chat = new Chat(), [words, planned, ...rest] = chat.turn('swap 10 USDC to ETH on Base. what is slippage?', [steps(swap())], 'The gap between two prices.'); expect(rest).toEqual([]);
+    expect(words).toMatchObject({ kind: 'ANSWER', text: 'The gap between two prices.', agent: true, notes: [] }); expect(planned!.kind).toBe('PROPOSAL'); expect(planned!.text).not.toContain('gap'); expect(chat.history).toEqual(['user', 'assistant', 'assistant']);
+    const open = new Chat(), [said, asked] = open.turn('troca uns USDC por ETH na Base, e o que é slippage?', [steps(swap({ amount: null }))], 'A diferença entre dois preços.'); expect(said).toMatchObject({ text: 'A diferença entre dois preços.', notes: [], options: [] }); expect(asked!.kind).toBe('CLARIFICATION');
+    expect(open.s.state.draft?.question).toBeTruthy(); expect(open.press('25', false)?.command).toMatchObject({ input: { amount: '25' } });
+  });
+  it('words beside several things: said once, first, with the rest that was not done last', () => {
+    const chat = new Chat(), said = chat.turn('mostra meu saldo, cria um alerta de ETH a 3000, o que é slippage, e mais umas coisas', [portfolio(), propose([alert('ETH', 'LT', '3000')])], 'A diferença entre dois preços.', { notRun: 1 });
+    expect(said.map(reply => reply.kind)).toEqual(['ANSWER', 'ANSWER', 'AUTOMATION_PROPOSAL', 'ANSWER']); expect(said[0]!.text).toBe('A diferença entre dois preços.'); expect(said.at(-1)!.text).toBe('O resto não foi feito. Peça depois disto.'); expect(said.filter(reply => reply.text.includes('diferença'))).toHaveLength(1);
+    const step_ = new Chat(), [first, , journey, started] = step_.turn('what is slippage? show my balance and simulate it', [portfolio(), step('REVIEW')], 'A gap.'); expect(first!.text).toBe('A gap.'); expect(journey!.text).toBe(''); expect(started!.text).toBe('[REVIEW]');
+  });
+  it('a payment the words ask about waits for its answer, whatever else the message asked', () => {
+    const chat = new Chat([], [...BOOK, { ...BOOK[0]!, id: 'c', label: 'Caio', address: `0x${'4'.repeat(40)}` }]); chat.turn('enviar 5 USDC para Ana e Caio, e mostra meu saldo', [portfolio()], 'Em qual rede?'); expect(chat.s.state.batchQuestion?.words).toEqual(['enviar 5 USDC para Ana e Caio, e mostra meu saldo']);
+    chat.turn('o que é slippage?', [], 'Uma diferença de preço.'); expect(chat.s.state.batchQuestion ?? null).toBeNull();
+  });
+  it('words before a Guardian answer keep the cards the turn is about, and before anything else let them go', () => {
+    const chat = new Chat(); expect(cards(chat.turn('watch my loan', [guardians({ op: 'CREATE', guardians: [{ type: 'LENDING', conditions: [{ metric: 'HEALTH_FACTOR', comparison: 'LT', threshold: '1.5' }] }] })])[0])).not.toHaveLength(0); const held = chat.s.state.guardianCards;
+    const [about] = chat.turn('and what is a health factor? list my guardians too', [guardians({ op: 'LIST' })], 'How far a loan is from liquidation.'); expect(cards(about)).toEqual(held);
+    const other = new Chat(); other.turn('watch my loan', [guardians({ op: 'CREATE', guardians: [{ type: 'LENDING', conditions: [{ metric: 'HEALTH_FACTOR', comparison: 'LT', threshold: '1.5' }] }] })]); const [said] = other.turn('what is slippage? show my balance', [portfolio()], 'A gap.'); expect(cards(said)).toEqual([]); expect(other.s.state.guardianCards ?? []).toEqual([]);
   });
   it('an open request answered in the same message is not said to be waiting', () => {
     const chat = new Chat(); chat.turn('swap 10 USDC to ETH', [steps(swap({ network: null }))]);
@@ -264,10 +281,67 @@ describe('automations from typed rules', () => {
     const { feedback } = chat.feedback as AgentTurnResult; expect(feedback).toMatchObject({ outcome: 'CLARIFICATION', options: [], intent: { kind: 'AUTOMATIONS', call: { op: 'PROPOSE' } } }); expect(feedback!.text).toContain('ADDRESS_NOT_SAID at rules[0].trade.recipient');
     const phrased = phraseAgentOutcome(chat.feedback as AgentTurnResult, { ok: true, text: 'Which Bitcoin address should receive it?', intent: null, lifecycle: null }); expect(phrased.reply).toMatchObject({ agent: true, text: 'Which Bitcoin address should receive it?' }); expect(phrased.reply.recall).toBeUndefined(); expect(phrased.next.transcript.at(-1)!.text).toBe('Which Bitcoin address should receive it?');
   });
+  it.each([
+    ['cancel both alerts', 'ALL', [0, 1], 'Proposals dismissed.'], ['drop the first one', [1], [0], 'Proposal dismissed.'], ['fica só com o segundo', [1], [0], 'Proposta descartada.'], ['quita los dos', [1, 2], [0, 1], 'Proposals dismissed.'],
+  ] as const)('"%s": the ones nobody created are dropped at once, and only those', (text, places, gone, said) => {
+    const chat = new Chat(); if (said.startsWith('Proposta')) chat.language = 'PT'; else chat.language = 'EN';
+    chat.turn('two alerts', [propose([alert('ETH', 'LT', '3000'), alert('SOL', 'GT', '200')])]); const before = chat.open; expect(before).toHaveLength(2);
+    const [reply, ...rest] = chat.turn(text, [automations({ op: 'DISMISS', places })]); expect(rest).toEqual([]); expect(chat.surface).toEqual([]);
+    expect(reply).toMatchObject({ kind: 'ANSWER', text: said, notes: [], options: [], automationsDismissed: gone.map(at => before[at]) }); expect(chat.open).toEqual(before.filter((_, at) => !(gone as readonly number[]).includes(at)));
+    // The model reads which ones went, from the same public line they were proposed with; "make it 25" is then about the one that is left.
+    for (const at of gone) expect(chat.next()).toContain(JSON.stringify(proposalRecall(before[at]!).split('button:')[1]).slice(1, -1)); expect(lines(chat).at(-1)).toMatch(/^Flofi dismissed a proposed automation/); expect(reply!.recall!.length).toBeLessThanOrEqual(600);
+  });
+  it('a place that is not there drops nothing, a created one is not a proposal, and the model hears what there is', () => {
+    const chat = new Chat(); chat.language = 'EN'; chat.turn('two alerts', [propose([alert('ETH', 'LT', '3000'), alert('SOL', 'GT', '200')])]); const [ether, solana] = chat.open;
+    const [third] = chat.turn('cancel the third', [automations({ op: 'DISMISS', places: [3] })]); expect(third).toMatchObject({ text: 'Which one? 2 automations are waiting to be created.' }); expect(third!.automationsDismissed).toBeUndefined(); expect(chat.open).toEqual([ether, solana]);
+    expect((chat.feedback as AgentTurnResult).feedback).toMatchObject({ outcome: 'CLARIFICATION', intent: { kind: 'AUTOMATIONS', call: { op: 'DISMISS', places: [3] } }, text: expect.stringContaining('there are 2 proposals') });
+    // Once created it is a saved automation: the first that still waits is the other one.
+    chat.s.state = automationCreated(chat.s.state, ether!); chat.turn('cancel the first', [automations({ op: 'DISMISS', places: [1] })]); expect(chat.open).toEqual([]); expect(chat.s.state.proposals).toMatchObject([{ input: ether, created: true }]);
+    const [none] = chat.turn('cancel it', [automations({ op: 'DISMISS', places: 'ALL' })]); expect(none).toMatchObject({ text: 'No automation is waiting to be created.' }); expect((chat.feedback as AgentTurnResult).feedback!.text).toContain('ARCHIVE'); expect(chat.s.state.proposals).toHaveLength(1);
+  });
+  it('its places are of what was on screen when the person wrote, whatever the same message adds or drops, and of nobody else\'s wallet', () => {
+    const chat = new Chat(); chat.turn('two alerts', [propose([alert('ETH', 'LT', '3000'), alert('SOL', 'GT', '200')])]); chat.turn('a BTC one at 90000 instead of both', [propose([alert('BTC', 'LT', '90000')]), automations({ op: 'DISMISS', places: 'ALL' })]); expect(chat.open.map(sentence)).toEqual(['If the BTC price is below $90,000.']);
+    const each = new Chat(); each.turn('three alerts', [propose([alert('ETH', 'LT', '3000'), alert('SOL', 'GT', '200'), alert('BTC', 'LT', '90000')])]); each.turn('drop the first and the second', [automations({ op: 'DISMISS', places: [1] }), automations({ op: 'DISMISS', places: [2] })]); expect(each.open.map(sentence)).toEqual(['If the BTC price is below $90,000.']);
+    const other = new Chat(); other.turn('ETH under 3000', [propose([alert('ETH', 'LT', '3000')])]); other.s.wallet = '0x' + '2'.repeat(40); other.turn('cancel it', [automations({ op: 'DISMISS', places: 'ALL' })]); expect(other.s.state.proposals).toHaveLength(1);
+  });
   it('what the model\'s own tools just read is what the call may name', () => {
     const BONK = { address: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', symbol: 'BONK', name: 'Bonk', decimals: 5 }, chat = new Chat(), about = rule([{ id: 'c1', type: 'COMPARE', metric: 'PRICE', side: 'GT', value: '0.00005', about: { type: 'ASSET', asset: `${BONK.address}@5` } }], 'c1');
     const [reply] = chat.turn('watch bonk above 0.00005', [propose([about])], '', { market: { focus: [BONK] }, tools: ['research_token'] }); expect(reply!.automation).toMatchObject({ expression: { root: { subject: { token: { mint: BONK.address } } } } });
     expect(new Chat().turn('watch bonk above 0.00005', [propose([about])])[0]!.kind).toBe('CLARIFICATION');
+  });
+});
+
+describe('the language of FloFi\'s own answers, asked for in words', () => {
+  const language = (value: 'EN' | 'PT' | 'FOLLOW'): Call => ({ ask: { kind: 'LANGUAGE', asked: { language: value } } });
+  it('is of the whole message that asks for it, and of every one after it, until another is asked for', () => {
+    const chat = new Chat(); chat.language = 'PT';
+    const [set, planned] = chat.turn('troca 10 USDC por ETH na Base, e me responde em inglês daqui pra frente', [steps(swap({ network: null })), language('EN')]); expect(set).toMatchObject({ kind: 'ANSWER', text: 'From now on I’ll reply in English.', languageSet: 'EN' }); expect(planned!.text).toMatch(/network/i);
+    expect(chat.s.state).toMatchObject({ languageSet: 'EN', language: 'EN' });
+    // Every answer of the message that asks for it, and not only the plan.
+    const both = new Chat(); both.language = 'PT'; const [, shown, watched] = both.turn('mostra meu saldo, cria um alerta de ETH a 3000 e responde em inglês', [portfolio(), propose([alert('ETH', 'LT', '3000')]), language('EN')]); expect(shown!.text).toContain('You have'); expect(watched!.text).toBe('Review it before you create it.');
+    // The surface still reads Portuguese in what they write; the request says which language was asked for, so the model keeps to it as well.
+    const [report] = chat.turn('quanto eu tenho?', [portfolio()]); expect(report!.text).toContain('You have'); expect(chat.sent.at(-1)).toContain('"replyLanguage":"EN","languageAsked":true'); expect(chat.sent[0]).not.toContain('languageAsked');
+    const [back] = chat.turn('agora volta pro português', [language('PT')]); expect(back).toMatchObject({ text: 'A partir de agora, respondo em português.', languageSet: 'PT' });
+    const [follow] = chat.turn('answer in whatever I write', [language('FOLLOW')]); expect(follow).toMatchObject({ text: 'From now on I’ll reply in the language you write in.', languageSet: null }); expect(chat.s.state.languageSet).toBeNull(); expect(chat.turn('quanto eu tenho?', [portfolio()])[0]!.text).toContain('Você tem'); expect(chat.sent.at(-1)).not.toContain('languageAsked');
+  });
+  it('closes nothing: FloFi\'s open question and the cards on screen are as they were', () => {
+    const chat = new Chat(); chat.turn('swap some USDC to ETH on Base', [steps(swap({ amount: null }))]); const [set] = chat.turn('em português, por favor', [language('PT')]); expect(set!.text).toBe('A partir de agora, respondo em português.'); expect(set!.notes).toHaveLength(1); expect(chat.press('25')?.text).toMatch(/Revise|Interpretei/);
+    const watched = new Chat(); watched.turn('watch my loan', [guardians({ op: 'CREATE', guardians: [{ type: 'LENDING', conditions: [{ metric: 'HEALTH_FACTOR', comparison: 'LT', threshold: '1.5' }] }] })]); const held = watched.s.state.guardianCards; expect(held).not.toHaveLength(0); expect(cards(watched.turn('in English please', [language('EN')])[0])).toEqual(held);
+  });
+  it('is read back from the lines a conversation kept, and the language of the app asked for later is the last word', () => {
+    const chat = new Chat(); chat.turn('reply in English', [language('EN')]); expect(languageAskedIn(lines(chat))).toBe('EN'); chat.turn('em português', [language('PT')]); expect(languageAskedIn(lines(chat))).toBe('PT'); chat.turn('whatever I write in', [language('FOLLOW')]); expect(languageAskedIn(lines(chat))).toBeNull(); expect(languageAskedIn(['Hello.'])).toBeNull();
+    const app = new Chat(); app.turn('reply in English', [language('EN')]); app.turn('põe o app em português', [account('manage_settings', { op: 'LANGUAGE', value: 'PT' })]); expect(app.s.state.languageSet).toBe('PT');
+  });
+  it('without the agent the language of the turn is the surface\'s, as it was', () => {
+    const chat = new Chat(); chat.s.state = { ...chat.s.state, languageSet: 'EN' }; const env = { ...chat.env(), agent: false, replyLanguage: 'PT' } as CopilotEnvironment; expect(preferredLanguage(chat.s.state, env)).toBe('PT'); expect(preferredLanguage(chat.s.state, { ...env, agent: true })).toBe('EN');
+  });
+});
+
+describe('what a portfolio report cannot do', () => {
+  it.each([[{ ask: 'BALANCE', assets: ['USDC'], unserved: 'EXCLUDED' }, 'FloFi cannot leave a part out of a total', /ETH|SOL|cbBTC/], [{ ask: 'TOTAL', unserved: 'CONVERTED' }, 'FloFi shows values in US dollars only.', /7,162/], [{ ask: 'TOTAL', unserved: 'PAST' }, 'This is what you have now', /7,162/]] as const)('is said in one sentence above the report: %j', (asked, said, shown) => {
+    const chat = new Chat(); chat.language = 'EN'; const [report, ...rest] = chat.turn('how much is it all, except my stablecoins?', [portfolio(asked)]); expect(rest).toEqual([]); expect(report!.text.startsWith(said)).toBe(true); expect(report!.text).toMatch(shown);
+    // Said once: the next question does not carry it, and no model reads any of it.
+    expect(JSON.stringify(chat.s.state.portfolio)).not.toContain('unserved'); expect(chat.next()).not.toMatch(PRIVATE);
   });
 });
 

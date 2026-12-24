@@ -110,7 +110,7 @@ const CONFIRMATION = new RegExp('^(?:(?:yes|yep|yeah|ok|okay|sure|sim|claro|no|n
   '(?:\\s+(?:it|now|agora|this|that|isso|the workflow|this workflow|my workflow|o workflow|este workflow|o fluxo|este fluxo|workflow|fluxo|and continue|e continuar|' +
   'to my wallet|to wallet|para a carteira|the edit|a edição|the updated quote|executar|execute|continuar))*)$', 'iu');
 /** A label holding an address (or a replaced one) is never a button: a destination is the person's own words. */
-const HOLDS_ADDRESS = /0x[0-9a-fA-F]{40}|(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])|\[address\]/;
+const HOLDS_ADDRESS = /0x[0-9a-fA-F]{40}|(?<![A-Za-z0-9])(?:[1-9A-HJ-NP-Za-km-z]{32,44}|[13][1-9A-HJ-NP-Za-km-z]{25,34}|(?:bc1|BC1)[02-9AC-HJ-NP-Zac-hj-np-z]{11,71})(?![A-Za-z0-9])|\[address\]/;
 
 /** One block's JSON, checked against the closed vocabulary; null when it is not a valid block. */
 export function parseVisual(json: string): Visual | null {

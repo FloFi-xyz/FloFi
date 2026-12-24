@@ -73,7 +73,7 @@ import { ActionSettingsPopover } from './artifact-inspector';
 import { CopilotPanel } from './copilot-panel';
 import { useFlofiConversation, type FlofiConversation } from '../state/flofi-conversation';
 import { useCopilotAccount } from '../state/copilot-account';
-import { copyIdFor } from '../state/derived-amounts';
+import { copyIdFor, planOfPosition } from '../state/derived-amounts';
 import type { AccountShell } from '../state/copilot-account-actions';
 import { MobileBuildNavigation, useMobilePane } from './mobile-build-navigation';
 import { ExecutionPanel } from './execution-panel';
@@ -1047,6 +1047,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
    * MANAGE_LIQUIDITY_POSITION and staged — and open the Editor. Nothing is simulated, reviewed or signed here. A workflow with other steps is
    * never rewritten silently: the owner explicitly starts a new workflow for the position (`fresh`).
    */
+  /** What such a plan states says something of the position it is about, which is the person's own (`state/derived-amounts.ts`). */
+  const heldPosition = <T extends ReturnType<NonNullable<typeof stageLiquidityPosition>>>(staged: T): T => { if (staged.ok) planOfPosition({ workflow: staged.expected, context }); return staged; };
   const [queuedPosition, setQueuedPosition] = useState<{ readonly choice: LiquidityPositionChoice; readonly pool: LiquidityPositionPoolInput; readonly from: string } | null>(null);
   function prepareLiquidityPosition(choice: LiquidityPositionChoice, pool: LiquidityPositionPoolInput, fresh = false): string | null {
     if (!stageLiquidityPosition) return 'LIQUIDITY_POSITION_UNAVAILABLE';
@@ -1055,7 +1057,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     // other steps (a deposit, another position, a swap…) is replaced only after the owner explicitly starts a new workflow for this position.
     const refusal = positionPreparationRefusal(state.workflow, choice, editingPaused);
     if (refusal) return refusal;
-    const result = stageLiquidityPosition(choice, pool);
+    const result = heldPosition(stageLiquidityPosition(choice, pool));
     if (!result.ok) return result.error;
     setTab('Build');
     return null;
@@ -1063,7 +1065,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   useEffect(() => {
     if (!queuedPosition || state.workflow.workflowId === queuedPosition.from || !stageLiquidityPosition) return;
     setQueuedPosition(null);
-    if (stageLiquidityPosition(queuedPosition.choice, queuedPosition.pool).ok) setTab('Build');
+    if (heldPosition(stageLiquidityPosition(queuedPosition.choice, queuedPosition.pool)).ok) setTab('Build');
   }, [queuedPosition, state.workflow.workflowId]);
   /**
    * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the Dashboard's Kamino Lend / Jupiter Lend position actions, exactly as the liquidity ones: the owner's
@@ -1076,7 +1078,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     if (fresh) { setQueuedLending({ choice, from: state.workflow.workflowId }); resetForNewWorkflow(); return null; }
     const refusal = lendingPositionPreparationRefusal(state.workflow, editingPaused);
     if (refusal) return refusal;
-    const result = stageLendingPosition(choice);
+    const result = heldPosition(stageLendingPosition(choice));
     if (!result.ok) return result.error;
     setTab('Build');
     return null;
@@ -1084,7 +1086,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   useEffect(() => {
     if (!queuedLending || state.workflow.workflowId === queuedLending.from || !stageLendingPosition) return;
     setQueuedLending(null);
-    if (stageLendingPosition(queuedLending.choice).ok) setTab('Build');
+    if (heldPosition(stageLendingPosition(queuedLending.choice)).ok) setTab('Build');
   }, [queuedLending, state.workflow.workflowId]);
   /**
    * BUILD-P0-MAINNET-EXECUTION-RELIABILITY (Incident F): the sidebar's and the Dashboard's "New workflow". The same clean start as "Create new

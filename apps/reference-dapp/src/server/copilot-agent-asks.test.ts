@@ -5,6 +5,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { AGENT_MAX_ASKS, COPILOT_AGENT_VERSION, type CopilotAgentFeedback, type CopilotAgentRequest, type CopilotAgentResult, type CopilotAgentStreamEvent } from '../domain/copilot-agent';
+import { agentTurnSteps } from '../domain/copilot-conversation';
 import { copilotToolkitOf, type CopilotToolkit } from '../platform/copilot-tools';
 import { runCopilotAgent, type CopilotAgentDeps } from './copilot-agent';
 import { createProviderTransport } from './copilot-providers';
@@ -32,7 +33,7 @@ async function turn(steps: readonly Step[], deps: Partial<CopilotAgentDeps> = {}
   return { ...wire, result, records, events };
 }
 const good = (result: CopilotAgentResult) => { if (!result.ok) throw new Error(result.code); return result; };
-const HANDED = { ok: true, status: 'HANDED_TO_FLOFI' };
+const HANDED = { ok: true, status: 'HANDED_TO_FLOFI', done: false };
 const swap = { type: 'SWAP', network: 'BASE', inputAsset: 'USDC', outputAsset: 'ETH', amount: '10', slippageBps: null };
 const propose = (fields: object = {}, extra: object = {}) => call('propose_workflow_steps', { language: 'EN', actions: [{ ...swap, ...fields }], ...extra });
 const PORTFOLIO = call('show_portfolio_report', { ask: 'TOTAL' }), CONTACTS = call('manage_recipients', { op: 'LIST' }), LANGUAGE = call('manage_settings', { op: 'LANGUAGE', value: 'PT' });
@@ -112,7 +113,7 @@ describe('a call that is not whole', () => {
   });
   it('never ends a turn by itself, and a model that repeats it is stopped by the budget with what FloFi already has', async () => {
     const bad = call('manage_guardians', { op: 'PAUSE' }), { result, bodies } = await turn([ask(CONTACTS, bad), ask(bad)], { budget: { maxRounds: 3 } });
-    expect(bodies).toHaveLength(4); expect(bodies.at(-1)!.tool_choice).toBe('none'); expect(good(result)).toMatchObject({ text: '', truncated: true, asks: [{ kind: 'ACCOUNT' }] });
+    expect(bodies).toHaveLength(4); expect(bodies.at(-1)!.tool_choice).toBe('none'); expect(good(result)).toMatchObject({ text: '', notRun: 1, asks: [{ kind: 'ACCOUNT' }] }); expect(good(result)).not.toHaveProperty('truncated');
     // With nothing taken and nothing said there is no answer to give.
     expect((await turn([ask(bad)], { budget: { maxRounds: 1 } })).result.ok).toBe(false);
   });
@@ -152,11 +153,21 @@ describe('with the lean start', () => {
 });
 
 describe('a turn cut after FloFi was asked for something', () => {
-  it('keeps what was asked when the provider fails, runs out of time or the allowance ends', async () => {
+  it('keeps what was asked when the provider fails, runs out of time or the allowance ends, and counts the rest as not done', async () => {
     const first = ask(CONTACTS, REFERENCE);
-    for (const failure of [{ status: 500, body: '' }, { status: 429, body: '', retryAfter: '7' }, new CopilotServiceError('COPILOT_TIMEOUT')] as Step[]) expect(good((await turn([first, failure, failure])).result)).toMatchObject({ truncated: true, asks: [{ kind: 'ACCOUNT' }] });
+    for (const failure of [{ status: 500, body: '' }, { status: 429, body: '', retryAfter: '7' }, new CopilotServiceError('COPILOT_TIMEOUT')] as Step[]) { const { result } = await turn([first, failure, failure]); expect(good(result)).toMatchObject({ notRun: 1, asks: [{ kind: 'ACCOUNT' }] }); expect(good(result)).not.toHaveProperty('truncated'); }
+    // One sentence of FloFi's says it, after what was done, whether the model had said something or not; and a second change of the plan in the same turn is not a second one.
+    const spoken = await turn([{ text: 'Slippage is the gap.', calls: [CONTACTS, propose(), propose({ amount: '20' }), REFERENCE] }, new CopilotServiceError('COPILOT_TIMEOUT')]); expect(good(spoken.result)).toMatchObject({ text: 'Slippage is the gap.', notRun: 2 });
+    expect(agentTurnSteps(spoken.result).map(item => item.kind)).toEqual(['WORDS', 'ASK', 'PLAN']);
     let allowed = 0; const refused = await turn([first, ask(REFERENCE), ask(REFERENCE), { text: 'never' }], { allowRequest: async () => (allowed += 1) === 1 });
-    expect(refused.bodies).toHaveLength(3); expect(good(refused.result)).toMatchObject({ truncated: true, asks: [{ kind: 'ACCOUNT' }] });
+    expect(refused.bodies).toHaveLength(3); expect(good(refused.result)).toMatchObject({ notRun: 1, asks: [{ kind: 'ACCOUNT' }] });
+    // Nothing handed over: the words alone are what was cut, as before.
+    expect(good((await turn([{ text: 'A gap is', calls: [REFERENCE] }, new CopilotServiceError('COPILOT_TIMEOUT')])).result)).toMatchObject({ text: 'A gap is', truncated: true });
+  });
+  it('says that the words were cut only when they were', async () => {
+    const cut = (text: string): Step => ({ status: 200, body: JSON.stringify({ status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: text ? [{ type: 'message', content: [{ type: 'output_text', text }] }] : [] }) });
+    const words = good((await turn([ask(CONTACTS, REFERENCE), cut('Slippage is the g')])).result); expect(words).toMatchObject({ text: 'Slippage is the g', truncated: true }); expect(words).not.toHaveProperty('notRun');
+    const silent = good((await turn([ask(CONTACTS, REFERENCE), cut('')])).result); expect(silent).toMatchObject({ text: '', notRun: 1 }); expect(silent).not.toHaveProperty('truncated');
   });
   it('does nothing when the person stopped the answer or the provider refused the conversation', async () => {
     const stopped = new AbortController(), first = ask(CONTACTS, REFERENCE);
@@ -189,6 +200,34 @@ describe('FloFi\'s answer to a call, handed back to the model', () => {
     expect(told(1)).toEqual([{ ok: false, code: 'TOOL_UNKNOWN' }, { ok: false, code: 'TOOL_UNKNOWN' }]); expect(good(result)).not.toHaveProperty('asks');
     expect((await turn([{ text: 'x' }], {}, await engine({ final: true }))).bodies[0]!.tools.map(tool => tool.name)).toEqual(['flofi_reference']);
   });
+});
+
+describe('the language FloFi answers in, asked for in words', () => {
+  it.each(['WEB', 'TELEGRAM', 'WHATSAPP'] as const)('%s: is one small closed request, and never a sentence FloFi reads', async surface => {
+    for (const language of ['EN', 'PT', 'FOLLOW']) { const { result, bodies } = await turn([ask(call('set_reply_language', { language }))], { surface }, request('na real prefiro que tu me responda em inglês daqui pra frente')); expect(bodies).toHaveLength(1); expect(good(result).asks).toEqual([{ kind: 'LANGUAGE', asked: { language } }]); }
+    const { result, told } = await turn([ask(call('set_reply_language', { language: 'ES' })), { text: 'Claro.' }], { surface }); expect(told(1)[0]).toEqual({ ok: false, code: 'ARGUMENTS_INVALID', field: 'language', detail: 'one of EN, PT, FOLLOW' }); expect(good(result)).not.toHaveProperty('asks');
+  });
+  it('holds for the model\'s own words too once it was asked for, and is only FloFi\'s otherwise', async () => {
+    const note = async (extra: Partial<CopilotAgentRequest>) => (await turn([{ text: 'Ok' }], {}, request('e agora?', extra))).bodies[0]!.input.at(-1)!.content!;
+    expect(await note({ replyLanguage: 'EN', languageAsked: true })).toContain('The user asked for it: write in it too, unless a later message asks for another language.'); expect(await note({ replyLanguage: 'EN' })).not.toContain('asked for it');
+    for (const extra of [{ languageAsked: true }, { replyLanguage: 'EN', languageAsked: 'yes' }]) expect((await turn([{ text: 'Ok' }], {}, request('x', extra as never))).result).toEqual({ ok: false, code: 'COPILOT_INPUT_INVALID' });
+  });
+});
+describe('proposed automations the person does not want', () => {
+  it('are named by their places or all of them, in the call that manages automations', async () => {
+    for (const [places, read] of [[['1'], [1]], [['2', '1', '2'], [1, 2]], [['ALL'], 'ALL'], ['ALL', 'ALL'], [[1], [1]]] as const) expect(good((await turn([ask(call('manage_automations', { op: 'DISMISS', places }))])).result).asks).toEqual([{ kind: 'AUTOMATIONS', asked: { op: 'DISMISS', places: read } }]);
+    for (const args of [{ op: 'DISMISS' }, { op: 'DISMISS', places: [] }, { op: 'DISMISS', places: ['0'] }, { op: 'DISMISS', places: ['the first'] }, { op: 'DISMISS', places: ['1', 'ALL'] }]) expect((await turn([ask(call('manage_automations', args)), { text: 'Which one?' }])).told(1)[0], JSON.stringify(args)).toMatchObject({ ok: false, code: 'ARGUMENTS_INVALID', field: 'arguments.places' });
+    expect((await turn([ask(call('manage_automations', { op: 'DISMISS', places: ['1'], target: { asset: 'ETH' } })), { text: 'Which one?' }])).told(1)[0]).toMatchObject({ ok: false, field: 'arguments.target' }); expect((await turn([ask(call('manage_automations', { op: 'PAUSE', places: ['1'] })), { text: 'Which one?' }])).told(1)[0]).toMatchObject({ ok: false, field: 'arguments.places' });
+  });
+  it('one that is not there comes back to the model with the only tool that can say it again', async () => {
+    const engine = (final: boolean) => ({ intent: { kind: 'AUTOMATIONS', call: { op: 'DISMISS', places: [3] } }, outcome: 'CLARIFICATION', text: 'places: there are 2 proposals on screen that nobody created yet. Nothing was dismissed.', options: [], final }) as CopilotAgentFeedback;
+    const { result, bodies } = await turn([ask(call('manage_automations', { op: 'DISMISS', places: ['2'] }))], {}, request('cancel the last', { engine: engine(false) })); expect(good(result).asks).toEqual([{ kind: 'AUTOMATIONS', asked: { op: 'DISMISS', places: [2] } }]);
+    const names = bodies[0]!.tools.map(tool => tool.name); expect(names).toContain('manage_automations'); expect(names).not.toContain('manage_guardians'); expect((await turn([{ text: 'x' }], {}, request('x', { engine: engine(true) }))).bodies[0]!.tools.map(tool => tool.name)).toEqual(['flofi_reference']);
+  });
+});
+it('what a portfolio report cannot do is said in a closed field, never dropped', async () => {
+  const asked = async (args: object) => good((await turn([ask(call('show_portfolio_report', args))])).result).asks; expect(await asked({ ask: 'BALANCE', assets: ['STABLECOINS'], unserved: 'EXCLUDED' })).toEqual([{ kind: 'PORTFOLIO', asked: { ask: 'OVERVIEW', unserved: 'EXCLUDED' } }]);
+  expect(await asked({ ask: 'TOTAL', unserved: 'CONVERTED' })).toEqual([{ kind: 'PORTFOLIO', asked: { ask: 'TOTAL', unserved: 'CONVERTED' } }]); expect(await asked({ ask: 'TOTAL', unserved: 'in reais, please' })).toEqual([{ kind: 'PORTFOLIO', asked: { ask: 'TOTAL' } }]);
 });
 
 describe('the language of a reply', () => {

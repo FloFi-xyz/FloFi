@@ -150,6 +150,23 @@ describe('what was not done is said, and what was read from words too', () => {
   });
 });
 
+describe('the tools of the conversation itself, as the model calls them', () => {
+  it('the language of FloFi\'s own messages: kept for the next ones, and told to the model with each', async () => {
+    const c = chat({ language: 'PT' }), out = await c.say('me responde em inglês: quanto eu tenho?', { calls: [portfolio, ['set_reply_language', { language: 'EN' }]] }); expect(out.requests[0]!.tools.map(tool => tool.name)).toContain('set_reply_language');
+    expect(out.texts[0]).toMatch(/^From now on I’ll reply in English\.\n\nYou have \$/); const before = JSON.stringify(out.requests[0]!.input), next = await c.say('e agora, quanto custa a rede Base?', { text: 'Very little.' });
+    expect(next.state.language).toBe('EN'); expect(JSON.stringify(next.requests[0]!.input)).not.toBe(before); expect(next.requests[0]!.input.filter(item => item.role !== 'user').map(item => item.content).join('\n')).toMatch(/English/);
+    await c.say('volta pro idioma em que eu escrevo', { calls: [['set_reply_language', { language: 'FOLLOW' }]] }); expect((await c.say('quanto eu tenho?', { calls: [portfolio] })).texts[0]).toMatch(/^Você tem US\$/);
+    // A value that is no choice of the tool's goes back to the model, and nothing is set.
+    const wrong = chat(), refused = await wrong.say('responde en español', { calls: [['set_reply_language', { language: 'ES' }]] }, { text: 'Claro, te escribo en español.' }); expect(refused.texts).toEqual(['Claro, te escribo en español.']); expect((wrong.state.copilot as { languageSet?: unknown }).languageSet ?? null).toBeNull();
+  });
+  it('a proposed automation is dropped by its place, and a place that is not there is corrected by the model', async () => {
+    const c = chat(); await c.say('warn me if ETH drops under 3000, and if BTC passes 200000', { calls: [['open_workflow_capabilities', {}]] }, { calls: [alert('ETH', 'LT', '3000'), alert('BTC', 'GT', '200000')] });
+    const out = await c.say('forget the third one', { calls: [['manage_automations', { op: 'DISMISS', places: ['3'] }]], text: 'Done.' }, { calls: [['manage_automations', { op: 'DISMISS', places: ['2'] }]], text: 'Dropping the BTC one.' });
+    expect(out.requests).toHaveLength(2); expect(out.requests[1]!.tools.map(tool => tool.name)).toContain('manage_automations'); expect(out.texts.join('\n')).toMatch(/^Done\.\nProposal dropped\.\nIf the BTC price is above \$200,000\./); expect(out.texts.join('\n')).not.toContain('Dropping');
+    expect((c.state.copilot as { proposals: unknown[] }).proposals).toHaveLength(1);
+  });
+});
+
 describe('what reaches the provider and what comes back from it', () => {
   it('a connection code is never sent, however a phone or a person wrote it, and ordinary words are', async () => {
     for (const text of ['my code is ABCD-EFGH-JKLM', 'my code is abcd-efgh-jk23, connect me', 'ABCD–EFGH–JK23 is what it says', 'automations abcd-efgh-jk23 please']) { const c = chat(), out = await c.say(text); expect(out, text).toMatchObject({ outcome: 'CODE_ALONE' }); expect(JSON.stringify(c.state), text).not.toMatch(/abcd/i); }

@@ -133,10 +133,10 @@ function joined(scope: Scope, again: () => Promise<SavedRecipientsState>): Promi
 /** The state as a caller that named `scope` may have it: a list that was not compared with that account is no answer to it. */
 const answered = (scope: Scope): SavedRecipientsState =>
   scope === undefined || state.scope === scope || state.status !== 'READY' && !state.recipients.length ? state : { status: 'ERROR', recipients: NONE, code: 'RECIPIENTS_REQUEST_FAILED' };
-/** Asks the server for the list. A caller that names an account asks the action itself: the route of a page's opening reads (`pageRead`) takes no argument. */
+/** Asks the server for the list, over the route of a page's reads (`pageRead`). A page that was loaded signed out names no account the route could be told of, and asks the action itself. */
 function read(scope: Scope): Promise<SavedRecipientsState> {
   const started = ++generation;
-  const promise = (scope === undefined ? pageRead('recipients', listSavedRecipients) : listSavedRecipients(scope)).catch(() => ({ ok: false as const, code: 'RECIPIENTS_REQUEST_FAILED' })).then(result => {
+  const promise = (scope === undefined ? pageRead('recipients', listSavedRecipients) : scope === null ? listSavedRecipients(scope) : pageRead('recipients', () => listSavedRecipients(scope), scope)).catch(() => ({ ok: false as const, code: 'RECIPIENTS_REQUEST_FAILED' })).then(result => {
     if (started !== generation) return answered(scope);
     if (inflight?.generation === started) inflight = null;
     readAt = Date.now();

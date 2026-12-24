@@ -6,7 +6,9 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AGENT_COPY } from './agent-typed';
-import type { CopilotAgentResult } from './copilot-agent';
+import type { CopilotAgentResult, SurfaceAsk } from './copilot-agent';
+import { readAutomationCall } from './automation-rules';
+import { readGuidedCall } from './guided-flows';
 import { askedLine, awaitingAmount, BALANCE_ANSWER, DRAFT_DISMISSED, finishAgentTurn, localReadFallback, looksSecret, noteSurfaceReply, phraseAgentOutcome, rebindCopilot, resolveWalletShare, restorableCopilot, restoredCopilot, saysRequestDropped, snapshotOf, startTurn, withRecall,
   type CopilotEnvironment } from './copilot-conversation';
 import { CopilotSession, act, intent } from './copilot-session.test-harness';
@@ -489,6 +491,47 @@ describe('what the model hears back', () => {
   it('says where the person wants it, for the surface to place it', () => { expect(step(session(), 'forget the plan, just swap 5 USDC to ETH on Base instead', swap({ amount: '5' }), { placement: 'NEW' }).reply.placement).toBe('NEW'); expect(step(session(), 'swap 5 USDC to ETH on Base', swap({ amount: '5' })).reply.placement).toBeUndefined(); });
 });
 
+describe('a purchase beside another request', () => {
+  const bitcoin = (fields: Record<string, unknown>) => { const read = readGuidedCall({ action: 'BITCOIN_BUY', asset: 'USDC', network: 'BASE', amountUnit: 'ASSET', ...fields }); if (!read.ok) throw new Error(JSON.stringify(read)); return { kind: 'GUIDED' as const, asked: read.call }; };
+  /** One typed swap, with what else the model asked for in the same answer. */
+  const typed = (s: CopilotSession, text: string, fields: Record<string, unknown>, asks: readonly SurfaceAsk[] = []) => { const checked = workflowCall('propose_workflow_steps', JSON.stringify({ language: 'EN', actions: [swap(fields)] }), null); if (!checked?.ok || checked.terminal.kind !== 'INTENT') throw new Error(JSON.stringify(checked));
+    return finish(s, text, { ok: true, text: '', intent: checked.terminal.intent, lifecycle: null, ...checked.terminal.typed ? { typed: checked.terminal.typed } : {}, ...asks.length ? { asks, intentAt: asks.length } : {} }); };
+  it.each([
+    ['buy bitcoin with 20 USDC on Base and swap 10 USDC to ETH on Base', { amount: '10' }, true], ['swap 10 USDC to ETH on Base and buy bitcoin with 20 USDC on Base', { amount: '10' }, true], ['compre bitcoin com 20 USDC na Base e troque 10 USDC por ETH na Base', { amount: '10' }, true],
+    ['compra bitcoin con 20 USDC y cambia 10 USDC por ETH en Base', { amount: '10' }, true], ['buy bitcoin with 20 USDC on Base and swap 20 USDC to ETH on Base', { amount: '20' }, true], ['compre bitcoin com 20 USDC da Arbitrum e troque 10 USDC por ETH na Base', { amount: '10' }, true],
+    // The other one is not always a call of the same answer: it was counted as not run, or the person took it back.
+    ['buy bitcoin with 20 USDC on Base and swap 10 USDC to ETH on Base', { amount: '10' }, false], ['don\'t buy bitcoin with 20 USDC, swap 10 USDC to ETH on Base instead', { amount: '10' }, false], ['buy ETH with 20 USDC on Base, no wait, 10 USDC', { amount: '10' }, false],
+  ] as const)('"%s" is the swap that was typed', (text, fields, asked) => {
+    const out = typed(session(), text, fields, asked ? [bitcoin({ amount: '20' })] : []); expect(out.reply, out.reply.text).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_CRYPTO_ACTION', input: { amount: fields.amount, selection: { network: 'Base', from: 'USDC', to: 'ETH' } } } }); expect(out.reply.notes.join()).not.toContain('rest was not done');
+  });
+  it('an amount of bitcoin another call has is not an amount to receive of this step, and one nobody has still is', () => {
+    expect(typed(session(), 'buy 0.001 bitcoin and swap 10 USDC to ETH on Base', { amount: '10' }, [bitcoin({ amount: '0.001', amountUnit: 'BTC' })]).reply.kind).toBe('PROPOSAL');
+    for (const fields of [{ amount: '0.5' }, { amount: null }, { inputAsset: 'ETH', outputAsset: 'USDC', amount: '0.5' }]) expect(typed(session(), 'buy 0.5 ETH on Base with my USDC', fields).reply).toMatchObject({ kind: 'CLARIFICATION', text: expect.stringContaining('For 0.5 ETH, I can only quote a fixed input') });
+  });
+  it.each<readonly [string, Record<string, unknown>, string]>([
+    ['buy ETH with 20 USDC on Base', { amount: '20', inputAsset: 'ETH', outputAsset: 'USDC' }, 'the two sides turned round'], ['buy ETH with 20 USDC on Base and alert me at 3000 USDC', { amount: '20', inputAsset: 'ETH', outputAsset: 'USDC' }, 'the same with another figure beside it'],
+    ['buy ETH with 20 USDT on Base', { amount: '20' }, 'another token to pay with'], ['buy bitcoin with 20 USDC on Base', { amount: '20', outputAsset: 'cbBTC' }, 'a wrapped token for bitcoin'], ['buy cbBTC with 20 USDC on Base', { amount: '20' }, 'another token to receive'],
+    ['buy ETH with 20 USDC on Base', { amount: '200' }, 'a figure nobody wrote'], ['buy ETH with my USDT on Base', { amount: null, share: { kind: 'ALL', value: null } }, 'a share of another token'],
+  ])('"%s" with %j is still refused: %s', (text, fields) => { const out = typed(session(), text, fields); expect(out.reply.command, out.reply.text).toBeUndefined(); expect(out.reply.kind).toBe('CLARIFICATION'); });
+  it('an address is the one written, whatever else the message asks for', () => {
+    const token = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', out = typed(session(), `buy bitcoin with 20 USDC on Base and swap 10 USDC to ETH on Base, recipient: ${OTHER_ADDRESS}`, { amount: '10' }, [bitcoin({ amount: '20' })]); expect(out.reply.command).toBeUndefined();
+    // A contract that is of neither side is asked about; one the same answer watches is not this step's.
+    expect(typed(session(), `swap 10 USDC to ETH on Base, contract: ${OTHER_ADDRESS}`, { amount: '10' }).reply.command).toBeUndefined();
+    const watch = readAutomationCall({ op: 'PROPOSE', rules: [{ kind: 'CONDITION', condition: { root: 'c1', nodes: [{ id: 'c1', type: 'COMPARE', metric: 'PRICE', side: 'LT', value: '2', about: { type: 'ASSET', asset: OTHER_ADDRESS, network: 'base' } }] } }] }); if (!watch.ok) throw new Error(watch.detail);
+    expect(typed(session(), `alert me if the token ${OTHER_ADDRESS} on Base falls below 2 and swap 10 USDC to ETH on Base`, { amount: '10' }, [{ kind: 'AUTOMATIONS', asked: watch.call }]).reply.kind).toBe('PROPOSAL'); expect(typed(session(), `buy ETH with 10 USDC on Base, contract: ${token}`, { amount: '10' }).reply.kind).toBe('PROPOSAL');
+  });
+  it('a token of a list FloFi showed is bought by its symbol or by "it", and never in the place of another one', () => {
+    const AAA = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU', BBB = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', listed = () => { const s = session(); s.state = { ...s.state, market: { ask: null, focus: [], list: [[AAA, 'AAA', 'Alpha', 6], [BBB, 'BBB', 'Beta', 5]].map(([address, symbol, name, decimals]) => ({ address, symbol, name, decimals, program: 'SPL_TOKEN' })) } } as never; return s; };
+    const into = { network: 'SOLANA', amount: '10', outputAsset: `${AAA}@6` };
+    for (const text of ['buy AAA with 10 USDC on Solana', 'buy it with 10 USDC', 'compra esse com 10 USDC', 'buy Alpha with 10 USDC on Solana', 'swap 10 USDC to the first one on Solana']) expect(typed(listed(), text, into).reply, text).toMatchObject({ kind: 'PROPOSAL' });
+    for (const text of ['buy BBB with 10 USDC on Solana', 'buy SOL with 10 USDC on Solana', 'swap 10 USDC to BBB on Solana', 'swap 10 USDC to SOL on Solana']) expect(typed(listed(), text, into).reply.command, text).toBeUndefined();
+  });
+  it('a token another request of the message names is not the one this step receives', () => {
+    for (const text of ['swap 10 USDC to ETH on Base and supply 50 USDC to Aave on Base', 'swap 10 USDC to ETH on Base, and tell me when BTC falls to 60000 USD on Base']) expect(typed(session(), text, { amount: '10' }).reply, text).toMatchObject({ kind: 'PROPOSAL' });
+    for (const [text, fields] of [['swap 10 USDC to cbBTC on Base, not ETH', {}], ['swap 10 USDC to ETH on Base', { inputAsset: 'ETH', outputAsset: 'USDC' }], ['swap 10 USD to ETH on Base', {}]] as const) expect(typed(session(), text, { amount: '10', ...fields }).reply.command, text).toBeUndefined();
+  });
+});
+
 describe('a position is the one that was meant', () => {
   it('"exit that one" is asked of the verified positions by what was typed, never refused for its words', () => {
     const s = session(); said(s, 'what is Orca?', 'An exchange on Solana.');
@@ -695,5 +738,76 @@ describe('more of what a balance says', () => {
   });
   it('a contact whose stored name became a network is never chosen by its number', () => {
     const s = session([], [contact('b', 'Base', ANA)]); expect(step(s, 'send 10 USDC to Base', { ...send(), recipientRef: '#1' }).reply.command).toBeUndefined();
+  });
+});
+
+/** Found by playing correct and wrong calls through the web page and Telegram: what the words of a message may still say to a typed call, and what they may not. */
+describe('nothing typed stands in the place of what the person wrote, however they said it', () => {
+  const bridge = (fields: Record<string, unknown> = {}) => act.bridge({ sourceNetwork: 'BASE', destinationNetwork: 'ARBITRUM', asset: 'USDC', amount: '10', ...fields });
+  const offers = (out: { reply: { kind: string; command?: unknown; options: readonly string[]; text: string } }, options: readonly string[], label: string) => { expect(out.reply.command, label).toBeUndefined(); expect(out.reply, label).toMatchObject({ kind: 'CLARIFICATION', options }); };
+  it.each([['troca 10 usdc em eth na base'], ['10 usdc viram eth na base, pode ser?'], ['flip 10 usdc into eth on base'], ['10 usdc to eth, base'], ['quiero cambiar 10 USDC por ETH en Base'], ['cambia 10 usdc a eth en base'], ['compra ETH con 10 USDC en Base'], ['usdc → eth, 10, base']])('another token than ETH in "%s"', text => {
+    for (const outputAsset of ['USDT', 'WETH', 'cbBTC']) offers(step(session(), text, swap({ amount: '10', outputAsset })), ['ETH', outputAsset], `${text} ${outputAsset}`);
+    expect(step(session(), text, swap({ amount: '10' })).reply.command, text).toMatchObject({ input: { selection: { to: 'ETH' } } });
+  });
+  it('another token than the one sent, deposited, or received by a step of several', () => {
+    for (const text of [`envía 10 usdc a ${ANA} en base`, `${ANA} gets 10 usdc over base`]) { offers(step(session(), text, send({ asset: 'USDT', recipient: ANA })), ['USDC', 'USDT'], text); expect(step(session(), text, send({ recipient: ANA })).reply.command, text).toMatchObject({ input: { asset: 'USDC' } }); }
+    offers(step(session(), 'mete 100 usdc en aave en base', supply({ asset: 'GHO' })), ['USDC', 'GHO'], 'supply');
+    offers(steps(session(), 'swap 20 usdc to eth on base, then swap 5 usdc to link on arbitrum', [swap({ amount: '20' }), swap({ amount: '5', network: 'ARBITRUM', outputAsset: 'ARB' })]), ['LINK', 'ARB'], 'two steps');
+  });
+  it('a change of a step is held to the same, also where the token is not on its network', () => {
+    const changed = (text: string, changes: Record<string, unknown>) => { const s = session(); step(s, 'swap 50 USDC to ETH on Base please', swap({ amount: '50' })); return change(s, text, changes); };
+    for (const text of ['muda pra usdt', 'cámbialo a usdt', 'usdt instead']) { offers(changed(text, { outputAsset: 'DAI' }), ['USDT', 'DAI'], text); expect(changed(text, { outputAsset: 'USDT' }).reply.command, text).toBeDefined(); }
+    offers(changed('na real quero link', { outputAsset: 'AAVE' }), ['LINK', 'AAVE'], 'link');
+    offers(changed('que corra en arbitrum', { network: 'ETHEREUM' }), ['Arbitrum One', 'Ethereum'], 'network'); expect(changed('que corra en arbitrum', { network: 'ARBITRUM' }).reply.command).toBeDefined();
+  });
+  it('another destination of a bridge', () => {
+    for (const text of ['pasa 10 usdc de base a arbitrum porfa', 'manda 10 usdc meus da base p arbitrum, sem swap', 'quiero llevar 10 USDC de Base a Arbitrum']) { expect(step(session(), text, bridge({ destinationNetwork: 'ETHEREUM' })).reply.command, text).toBeUndefined(); expect(step(session(), text, bridge()).reply.command, text).toBeDefined(); }
+  });
+  it('a token read from another name, one only mentioned, and one that is being replaced ask nothing', () => {
+    for (const [text, fields] of [['troca 10 dólares digitais por ether na Base', {}], ['swap $10 of my stables into ethereum on Base, I also hold USDT', {}], ['swap 10 USDC to ETH on Base. By the way I also hold 300 USDT', {}], ['put 10 USDC into bitcoin, the coinbase one, on base; not WETH', { outputAsset: 'cbBTC' }], ['vende 10 tether por ETH na Base', { inputAsset: 'USDT' }]] as const)
+      expect(step(session(), text, swap({ amount: '10', ...fields })).reply.command, text).toBeDefined();
+    // An ordinary word that is also a stock's ticker ("on", "now", "run") is no token somebody asked for.
+    expect(step(session(), 'run it now: put 10 dollars on apple, robinhood chain', swap({ amount: '10', network: 'ROBINHOOD', inputAsset: 'USDG', outputAsset: 'AAPL' })).reply.text).not.toMatch(/\bNOW\b|\bRUN\b|\bON\b/);
+    const s = session(); step(s, 'swap 50 USDC to LINK on Arbitrum', swap({ amount: '50', network: 'ARBITRUM', outputAsset: 'LINK' })); expect(change(s, 'the coin of the network itself rather than link', { outputAsset: 'ARB' }).reply.command).toBeDefined();
+  });
+  it('a currency beside the amount is how much, where the token they pay with is written too', () => {
+    expect(step(session(), 'coloca 50 dólares em ETH na Base, pagando com USDC', swap({ amount: '50' })).reply.command).toMatchObject({ input: { selection: { from: 'USDC', to: 'ETH' } } });
+    expect(step(session(), 'coloca 50 dólares em ETH na Base', swap({ amount: '50' })).reply).toMatchObject({ kind: 'CLARIFICATION' });
+  });
+});
+describe('payments to addresses the person wrote', () => {
+  const pays = (text: string, ...sends: readonly (readonly [string, string])[]) => { const actions = sends.map(([amount, recipient]) => send({ amount, recipient })); return sends.length > 1 ? steps(session([], BOOK), text, actions) : step(session([], BOOK), text, actions[0]!); };
+  const A = OTHER_ADDRESS, B = `0x${'8'.repeat(40)}`;
+  it.each([[`send 10 USDC on Base to ${A} and tell me the fee`], [`send 10 USDC on Base to ${A}, and what is slippage?`], [`manda 10 USDC na Base pra ${A} e salva como Bia`], [`manda 10 USDC na Base pra ${A}, é minha amiga`], [`quero mandar 10 USDC na Base pra ${A}, mas não pra Ana`], [`envía 10 USDC en Base a ${A} y guárdalo como Bia`]])('one payment is one, whatever comes after it: "%s"', text => {
+    expect(pays(text, ['10', A]).reply.command, text).toMatchObject({ type: 'ADD_RH_TRANSFER', input: { amount: '10', recipient: expect.stringMatching(new RegExp(A, 'i')) } });
+  });
+  it.each([[`send 10 USDC to ${A} and 5 to ${B}, on Base`], [`manda 10 USDC na Base pra ${A} e 5 pra ${B}`], [`na Base: ${A} recebe 10 USDC, ${B} recebe 5 USDC`], [`envía 10 USDC a ${A} y 5 USDC a ${B} en Base`], [`10 usdc p/ ${A}, 5 usdc p/ ${B}, base`]])('two are two, in no form anybody has to know: "%s"', text => {
+    const { reply } = pays(text, ['10', A], ['5', B]); expect(reply.command, text).toMatchObject({ type: 'ADD_BATCH_PAYMENT', input: { payments: [{ amount: '10' }, { amount: '5', recipient: B }] } }); expect(reply.text).toContain(B);
+  });
+  it('the same amount for each', () => { for (const text of [`manda 10 USDC na Base pra ${A} e ${B}`, `send ${A} and ${B} 10 USDC each on Base`]) expect(pays(text, ['10', A], ['10', B]).reply.command, text).toMatchObject({ type: 'ADD_BATCH_PAYMENT', input: { payments: [{ amount: '10' }, { amount: '10' }] } }); });
+  it('are refused where the person wrote another pair, another amount, or somebody the call leaves out', () => {
+    for (const [text, sends] of [[`send 10 USDC to ${A} and 5 to ${B}, on Base`, [['5', A], ['10', B]]], [`send 10 USDC to ${A} and 5 USDC to ${B} on Base`, [['10', A]]], [`manda 10 USDC na Base pra ${A} e ${B}`, [['10', A], ['100', B]]], [`manda 10 USDC na Base pra ${A}, ${B} e ${CAIO}`, [['10', A], ['10', B]]], [`manda 10 USDC na Base pra ${A}`, [['10', A], ['10', B]]]] as const) expect(pays(text, ...sends).reply.command, text).toBeUndefined();
+  });
+  it('one address that nothing uses is said on the proposal, never left out in silence', () => { const { reply } = pays(`manda 10 USDC na Base pra ${A} e ${B}`, ['10', A]); expect(reply.command).toBeDefined(); expect(reply.notes.join('\n')).toContain(`${B} is in your message and not in this request.`); });
+  it('a later message may give another amount', () => { const s = session(); steps(s, `send 10 USDC to ${A} and 5 USDC to ${B}`, [send({ amount: '10', recipient: A, network: null }), send({ amount: '5', recipient: B, network: null })]); expect(steps(s, 'Base, and make the second 7', [send({ amount: '10', recipient: A }), send({ amount: '7', recipient: B })]).reply.command).toMatchObject({ input: { payments: [{ amount: '10' }, { amount: '7' }] } }); });
+  it('an address typed in the message that also saves it is still the person\'s own word once it has a name', () => {
+    const s = session(), text = `salva ${ANA} como Ana e manda 10 USDC na Base pra ela`, start = startTurn(s.state, text, envOf(s)); if (start.kind !== 'REMOTE') throw new Error('read without the model');
+    s.recipients = BOOK; const checked = workflowCall('propose_workflow_steps', JSON.stringify({ language: 'PT', actions: [send({ recipient: ANA })] }), null); if (!checked?.ok || checked.terminal.kind !== 'INTENT') throw new Error('call');
+    expect(finishAgentTurn(start.turn, { ok: true, text: '', intent: checked.terminal.intent, lifecycle: null, ...checked.terminal.typed ? { typed: checked.terminal.typed } : {} }, envOf(s)).reply.command).toMatchObject({ input: { recipient: ANA, amount: '10' } });
+    // Nobody typed Caio's: his being a contact does not make it theirs.
+    expect(step(session([], BOOK), 'manda 10 USDC na Base pra Caio', send({ recipient: CAIO })).reply.command).toBeUndefined();
+  });
+  it('"the same wallet" is the one the agent says, in any words: an address the person wrote, or a contact, and the proposal says which', () => {
+    const again = (s: CopilotSession, text: string) => step(s, text, send({ amount: '5' }), { reuse: { from: { step: 'TRANSFER', ordinal: 'LAST' }, fields: ['recipient'] } });
+    for (const text of ['Ahora 5 USDC más a la misma cartera, en Base', 'outro de 5 usdc na base, usa a msm carteira', 'whoever got that one gets 5 USDC on Base as well']) {
+      const typed = session(); step(typed, `send 10 USDC on Base to ${A} please`, send({ recipient: A })); typed.apply(); expect(again(typed, text).reply.command, text).toMatchObject({ input: { amount: '5', recipient: expect.stringMatching(new RegExp(A, 'i')) } });
+      const named = session([], BOOK); step(named, 'send 10 USDC on Base to Ana', { ...send(), recipientRef: '#1' }); named.apply(); const { reply } = again(named, text); expect(reply.command, text).toMatchObject({ input: { amount: '5', recipient: ANA } }); expect(reply.notes.join(' ')).toContain('“Ana”');
+    }
+    // Two were written: which of them is the person's to say.
+    const two = session(); said(two, `is ${B} a contract?`, 'It is a wallet.'); step(two, `send 10 USDC on Base to ${A} please`, send({ recipient: A })); two.apply(); expect(again(two, 'y otros 5 usdc en base para el de antes').reply.command).toBeUndefined();
+  });
+  it('in a chat that keeps no contacts, an address to save does not hold back the swap beside it', () => {
+    const text = `salva ${ANA} como Ana e troca 10 USDC por ETH na Base`, chat = step(session(), text, swap({ amount: '10' }), {}); expect(chat.reply.kind, 'on the web saving is a call of its own').toBe('CLARIFICATION');
+    const { reply } = call(session(), text, 'propose_workflow_steps', { actions: [swap({ amount: '10' })] }, { surface: 'TELEGRAM' }); expect(reply.command).toBeDefined(); expect(reply.notes.join('\n')).toContain(`${ANA} is in your message and not in this request.`);
   });
 });

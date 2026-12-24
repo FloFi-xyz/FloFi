@@ -17,7 +17,9 @@ import { bitcoinToRead } from '../domain/portfolio-request';
 import { bareReply, contactsNamed, failureText, holdsLinkCode, purchaseIssue, looksSecret, mentionsPrivacyKey, privacyUnavailable, requestsPrivacy, batchPaymentConfirmation, planBinding, type CopilotReply, type PlanBinding } from '../domain/copilot-conversation';
 import { ACCOUNT_RECALL } from '../domain/account-action-text';
 import { ACCOUNT_CARDS_MAX, keptAccountCards, type AccountAsk, type AccountCard, type AccountCardRecord } from '../domain/account-actions';
-import { proposalRecall, type AutomationCall } from '../domain/automation-rules';
+import { proposalRecall, same as sameRule, type AutomationCall } from '../domain/automation-rules';
+import { conditionText, expressionLine, scheduleText } from '../automations/explain';
+import { languageChosenIn } from './chat-language';
 import { PORTFOLIO_RECALL_MAX } from '../domain/portfolio-chat';
 import { askedRecall, AUTOMATION_RECALL, NO_RULES, type AutomationReport, type RuleMemory } from '../domain/automation-changes';
 import type { CopilotAgentLifecycle, SurfaceAsk } from '../domain/copilot-agent';
@@ -126,7 +128,7 @@ import { answerConcept, conceptQuestion } from '../domain/intelligence/concepts'
 import { holdsAmount } from '../domain/intelligence/operational-state';
 import { learningCopy } from '../domain/copilot-learning-copy';
 import { workflowSteps } from '../domain/workflow-steps';
-import { aboutNextRequest, bindingIssue, classifyAnswer, continuationReason, conversationExecution, executionQuestion, executionStatusAnswer, reviewExpired, conversationPhase, conversationReview, describeChatChange, executionContinuation, lifecycleRequest, lostSteps,
+import { aboutNextRequest, bindingIssue, callsOff, classifyAnswer, continuationReason, conversationExecution, executionQuestion, executionStatusAnswer, reviewExpired, conversationPhase, conversationReview, describeChatChange, executionContinuation, lifecycleRequest, lostSteps,
   QUOTE_MOVED, reviewBinding, reviewChanges, type ConversationLanguage, type ConversationReview, type LifecycleView, type PendingQuestion, type ReviewBinding } from '../domain/conversation-lifecycle';
 import { chatChangeDependents, chatChangedSteps, chatChangeMarks } from '../domain/conversation-lifecycle';
 import { batchChangeView, batchChatChange } from '../domain/batch-payment-chat';
@@ -372,7 +374,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   const copilot = useCopilotInterpreter({ direct, interfaceLanguage, lifecycle: bridge, account: { scope, bitcoin: async () => {
     // BUILD-FLOFI-DEFI-INTELLIGENCE-001: the Bitcoin address this account proved (UniSat's, else its own), only for a question about the person's funds. One is read; others are counted.
     const active = privyRef.current, session = active?.ready && active.authenticated ? await active.getAccessToken?.().catch(() => null) ?? null : null;
-    const listed = await bitcoinWalletList(session);
+    const listed = await bitcoinWalletList(session, knownScope.current ?? undefined);
     if (!listed.ok) return null;
     return { ...bitcoinToRead(listed.value), session };
   } } });
@@ -455,6 +457,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   const questionRef = useRef<Question | null>(null);
   /** A09: the language this conversation is written in (the person's own words, or the language they explicitly chose), per conversation. */
   const spoken = useRef<ConversationLanguageState>(null);
+  /** The language the messages of a conversation opened again are written in: what a model's conversation goes on in when nothing was asked of it. */
+  const wroteIn = useRef<(() => ConversationLanguageState) | null>(null);
   const latest = useRef({ bridge, state, context, workflow, selectedWallet }); latest.current = { bridge, state, context, workflow, selectedWallet };
   const pendingCommit = useRef<Commit | null>(null), lastCommit = useRef<{ readonly before: Workflow; readonly expected: Workflow } | null>(null);
   /** BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001: the workflow FloFi last reported a final completed result for, and whether it continues as steps. */
@@ -548,7 +552,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   };
   const append = (scope: number, ...list: Omit<ChatMessage, 'id'>[]) => {
     if (scope !== session.current) return;
-    const key = threadKey.current, added = list.map(message => ({ ...message, ...naming(message), id: ids.current++ }) as ChatMessage);
+    // BUILD-FLOFI-AI-ORCHESTRATION-001: with a model reading, what FloFi says in another language than the page's says which, so the page translates nothing of it back, its buttons included.
+    const inOwn = (message: Omit<ChatMessage, 'id'>): Pick<ChatMessage, 'language' | 'fixedLanguage'> => { const language = message.language ?? spoken.current?.language; return message.role !== 'you' && language && language !== interfaceLanguage && copilot.agentic?.() === true ? { language, fixedLanguage: true } : {}; };
+    const key = threadKey.current, added = list.map(message => ({ ...message, ...inOwn(message), ...naming(message), id: ids.current++ }) as ChatMessage);
     // A plan change still waiting for FloFi's next message of its turn: that message is written with the mark; the person's next message ends the turn.
     const pending = planDeferred.current !== null && planDeferred.current === key;
     const marked = pending ? added.findIndex(message => message.role !== 'you') : -1, ended = pending ? added.findIndex(message => message.role === 'you') : -1;
@@ -559,6 +565,15 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const final = added.at(-1);
     if (final) tail.current = { key, id: final.id, role: final.role, plan: final.plan === true };
     setThread(old => old.key === key ? { key, messages: [...old.messages, ...added] } : old);
+  };
+  /**
+   * BUILD-FLOFI-AI-ORCHESTRATION-001: what a card's own button did, said below the last answer. It answers nothing else of that turn, so what the turn left to press ("how much USDC?", "Undo this change")
+   * is still there. Anything FloFi says by itself after a turn (a Review, how a run stands) ends that, as before.
+   */
+  const appendOfCard = (message: Omit<ChatMessage, 'id'>) => {
+    const at = ids.current;
+    append(session.current, message);
+    setTurnShown(shown => shown && shown.to === at - 1 ? { ...shown, to: at } : shown);
   };
   /**
    * BUILD-FLOFI-UX-AUTOMATION-001: the plan changed (its content, its stage or its lifecycle). The turn written in this page that holds the change
@@ -658,7 +673,11 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     resume.current = null; handover.current = null; lastReview.current = null; requote.current = null; declined.current = new Set(); finished.current = null;
     // P08 (BUILD-FLOFI-PRODUCT-FIX-002): a reopened conversation keeps the language its person was writing in (or chose), never the interface's by default.
     const exact = (text: string) => { const now = latest.current; try { parseLocalCommand(text, now.state.workflow, now.context, wallet.account); return true; } catch { return false; } };
-    spoken.current = history?.length ? restoredConversationLanguage(next.filter(message => message.role === 'you').map(message => message.text), exact) : null;
+    // What they asked a model about it is in its own lines, and no reader of phrases says it again. Whether one reads this conversation can be known only later (`handle`).
+    const theirs = next.filter(message => message.role === 'you').map(message => message.text), chosen = history?.length ? languageChosenIn(next, interfaceLanguage) : null;
+    const wrote = (): ConversationLanguageState => theirs.reduce<ConversationLanguageState>((state, text) => { const language = exact(text) ? null : detectLanguage(text); return language ? { language, chosen: false } : state; }, null);
+    spoken.current = !history?.length ? null : chosen === 'FOLLOW' ? wrote() : chosen ? { language: chosen.language, chosen: true } : restoredConversationLanguage(theirs, exact);
+    wroteIn.current = history?.length && !chosen ? wrote : null;
     // Only an authoring question comes back (a missing amount, token, network or destination): never a confirmation, a Review, a run or a continuation.
     if (reopens && saved) {
       if (saved.perps) restoredPerpsQuestion.current = { ...saved, message: { ...saved.message, id: last!.id } };
@@ -855,7 +874,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       // Wallet-execution review: the chat promised to continue after reading the wallets; another wallet ends that promise, said once.
       const promised = resume.current?.until === 'WALLETS' ? resume.current : null;
       if (promised && promised.scope === session.current) say(promised.scope, promised.language, (_, c) => [c.walletsResumeDropped, { options: [c.review] }]);
-      copilot.clear(); setGuardianCards([]);
+      copilot.clear(true); setGuardianCards([]);
       watch.current = null; reviewLock.current = null; resume.current = null; handover.current = null; requote.current = null; lastReview.current = null;
     }
   }, [ownerKey]);
@@ -913,7 +932,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         return [view.text, { notes: [view.summary, ...view.lines, view.atomic, ...commit.notes.slice(commit.batch?.at ?? 0), ...after], question: view.question,
           options: [c.addRecipient, c.review, c.undo] }];
       }
-      return [commit.prepared ? `${preparedTitle(commit.prepared.view, language)}.` : commit.summary ? `${commit.summary}. ${c.positionPrepared}` : describeChatChange(commit.before, stored, context, language).join(' '),
+      return [commit.prepared ? `${preparedTitle(commit.prepared.view, language)}.` : commit.summary ? `${commit.summary}. ${c.positionPrepared}` : describeChatChange(commit.before, stored, context, language, copilot.agentic?.() === true).join(' '),
         { notes: [...commitNotes(commit, language), ...after], question: c.nextQuestion, options: commit.summary ? [c.addAnother, c.review] : [c.addAnother, c.review, c.undo] }];
     }, commit.role, about);
     if (changed.length) highlightCanvasSteps(changed);
@@ -982,7 +1001,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     resume.current = null; handover.current = null; lastReview.current = null; requote.current = null; declined.current = new Set(); finished.current = null;
   }
   /** The empty workflow a request starts apart. One that takes its amount from a workflow FloFi prepared ("the same amount") is as private as that one. */
-  const nextBase = (command: Command | null) => command && holdsAmount(command, copilot.privateAmounts?.() ?? []) ? emptyPreparedWorkflow() : turnRef.current?.base ?? emptyWorkflow(`workflow-${crypto.randomUUID()}`);
+  const nextBase = (command: Command | null) => command && holdsAmount(command, copilot.privateAmounts?.(turnRef.current?.text) ?? []) ? emptyPreparedWorkflow() : turnRef.current?.base ?? emptyWorkflow(`workflow-${crypto.randomUUID()}`);
 
   /** Whether the change is on the plan: false when it waits for the person (another workflow is in the way, a step would be lost) or was refused. */
   function commit(scope: number, command: Command, meta: CommitMeta): boolean {
@@ -1008,7 +1027,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       say(scope, meta.language, (language, c) => [error === 'NO_CHANGE' ? c.noChange : error.startsWith('LOCKED_PARAMETER') ? c.locked : / /.test(error) && !/^[A-Z_]+:/.test(error) ? error
         : copilotRejection(error.split(':')[0]!.trim(), language).message, { notes: commitNotes(meta, language) }], meta.role); return false;
     }
-    copilot.committed(command, result.expected, meta.exact);
+    copilot.committed(command, result.expected, meta.exact, turnRef.current?.text);
     if (apart) leave(); else setQuestion(null);
     const pending: Commit = { ...apart ? { apart } : {}, before: result.before, expected: result.expected, role: meta.role, language: meta.language, notes: meta.notes, reviewed: !apart && Boolean(now.bridge.authorization.key),
       summary: meta.summary, batch: meta.batch, confirmation: meta.confirmation, prepared: meta.prepared };
@@ -1060,7 +1079,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     }
     copilot.guardiansSaved?.(saved.ids);
     const memory = saved.ids.length ? copilot.guardianMemory?.() ?? null : null;
-    append(session.current, { role: 'ai', text: saved.text, recall: GUARDIAN_RECALL.SAVED, guardianCards: keptCards(next), ...memory ? { guardians: memory } : {} });
+    appendOfCard({ role: 'ai', text: saved.text, recall: GUARDIAN_RECALL.SAVED, guardianCards: keptCards(next), ...memory ? { guardians: memory } : {} });
   }
 
   // ── BUILD-FLOFI-AI-ORCHESTRATION-001: what an agent turn asks of the chat itself ─────────────────────────────────────────────────────────────
@@ -1075,21 +1094,48 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   function proposed(reply: CopilotReply): Pick<ChatMessage, 'automationCards' | 'automationCalls' | 'closed'> & { readonly saved?: true } {
     const key = mineNow(), held = agentCardsNow.current, open = held.proposals.filter(card => !card.ruleId), made = held.proposals.filter(card => card.ruleId);
     const saved = reply.automationsReplace ? createdAgain((reply.automations ?? []).map(({ input }) => input), made, open) : [], onlySaved = saved.length > 0 && saved.every(Boolean);
-    // A change of created ones alone takes the place of no proposal: what still waits for its button stays there.
-    const replaced = reply.automationsReplace && !onlySaved ? open : [];
     const items = (reply.automations ?? []).map(({ input, notes }, at) => ({ input, notes, of: saved[at], proposalId: randomBase32() }));
+    // A change of created ones alone takes the place of no proposal: what still waits for its button stays there. The same automation proposed again is that one, under the newest message, and never two of it.
+    const replaced = reply.automationsReplace && !onlySaved ? open : open.filter(card => items.some(item => !item.of && sameRule(card.input, item.input)));
     for (const { proposalId } of items) brought(proposalId);
     const cards = items.filter(item => !item.of).map(({ input, notes, proposalId }): AutomationCardRecord => ({ proposalId, key, input, ...notes.length ? { notes } : {} }));
     const calls = items.flatMap(({ input, notes, of, proposalId }): AutomationCallRecord[] => of ? [{ proposalId, key, call: { op: 'REPLACE', rule: { owner: of.owner!, ruleId: of.ruleId! }, input, ...notes.length ? { notes } : {} } }] : []);
-    const kept = replaced.length ? made : held.proposals, ended = calls.length ? older(held.calls) : [];
-    setAgentCards({ proposals: [...kept, ...cards].slice(-CHAT_CARDS_MAX), ...calls.length ? { calls: [...held.calls.filter(card => !ended.includes(card)), ...calls].slice(-CHAT_CARDS_MAX) } : {} });
-    const closed = [...idsOf(replaced), ...idsOf(ended)];
+    const all = [...held.proposals.filter(card => !replaced.includes(card)), ...cards], over = all.slice(0, -CHAT_CARDS_MAX), ended = calls.length ? older(held.calls) : [];
+    setAgentCards({ proposals: all.slice(-CHAT_CARDS_MAX), ...calls.length ? { calls: [...held.calls.filter(card => !ended.includes(card)), ...calls].slice(-CHAT_CARDS_MAX) } : {} });
+    // "The first one" is of what is on screen, so the Copilot counts the same: a card that left for want of room waits for nothing, and the ones a change of a created automation left where they were still do.
+    for (const card of over) if (!card.ruleId) copilot.automationDismissed?.(card.input);
+    changesOver(ended);
+    if (onlySaved && open.length) copilot.automationsKept?.(open.map(card => card.input));
+    const closed = [...idsOf(replaced), ...idsOf(over), ...idsOf(ended)];
     return { ...cards.length ? { automationCards: cards } : {}, ...calls.length ? { automationCalls: calls } : {}, ...closed.length ? { closed } : {}, ...calls.length && !cards.length ? { saved: true as const } : {} };
+  }
+  /** A change of a created automation whose card is gone: the automation stays as it is, and nothing waits any more. */
+  const changesOver = (cards: readonly AutomationCallRecord[]): void => { for (const { call } of cards) if (call.op === 'REPLACE') copilot.automationDismissed?.(call.input); };
+  /** What a proposal is for, as its card says it: when it acts, or its name. */
+  function proposalLine(input: AutomationInput, language: ConversationLanguage): string {
+    if (input.kind !== 'PRICE_TRIGGER') return scheduleText({ schedule: input.schedule, timezone: input.schedule.timezone }, language);
+    if (input.expression) return expressionLine({ expression: input.expression, timezone: input.timezone } as Parameters<typeof expressionLine>[0], language);
+    return input.condition && 'threshold' in input.condition ? conditionText(input.condition as Parameters<typeof conditionText>[0], language) : input.name;
+  }
+  /**
+   * The proposals the person asked to drop, by what each is: its card closes, here and when the conversation is opened again, and the answer says which it was. The others stay where they are, with their
+   * buttons. The Copilot dropped them already. One nobody created is all it can be: a created one is ended where it is saved.
+   */
+  function dropped(inputs: readonly AutomationInput[], language: ConversationLanguage): Pick<ChatMessage, 'closed' | 'notes'> & { readonly alone?: true } {
+    const left = [...agentCardsNow.current.proposals], calls = [...agentCardsNow.current.calls], closed: string[] = [];
+    for (const input of inputs) {
+      const at = left.findLastIndex(card => !card.ruleId && sameRule(card.input, input)), change = at < 0 ? calls.findLastIndex(({ call }) => call.op === 'REPLACE' && sameRule(call.input, input)) : -1;
+      if (at >= 0) closed.push(...idsOf(left.splice(at, 1))); else if (change >= 0) closed.push(...idsOf(calls.splice(change, 1)));
+    }
+    if (closed.length) setAgentCards({ proposals: left, calls });
+    // The one card of a conversation begun before a model read it.
+    const alone = automationCard && !automationCard.ruleId && inputs.some(input => sameRule(automationCard.input, input)) ? automationCard.proposalId : null;
+    return { ...closed.length || alone ? { closed: [...closed, ...alone ? [alone] : []] } : {}, notes: inputs.map(input => proposalLine(input, language)), ...alone && !closed.length ? { alone: true as const } : {} };
   }
   /** A saved automation asked about, or to change: the card reads it, and its button does what changes one. */
   function automationAsk(turn: Turn, asked: Exclude<AutomationCall, { op: 'PROPOSE' }>, language: ConversationLanguage): CopilotAskDone {
     const record: AutomationCallRecord = { proposalId: randomBase32(), key: mineNow(), call: asked }, recall = askedRecall(asked), held = agentCardsNow.current.calls, ended = older(held);
-    brought(record.proposalId);
+    brought(record.proposalId); changesOver(ended);
     setAgentCards({ calls: [...held.filter(card => !ended.includes(card)), record].slice(-CHAT_CARDS_MAX) });
     append(turn.scope, { role: 'ai', text: callText(asked.op, language), recall, automationCalls: [record], ...ended.length ? { closed: idsOf(ended) } : {} });
     return { done: true, recall };
@@ -1145,21 +1191,26 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     guidedWords.current = ended.kind === 'ASK' ? { flow, words: said } : null;
     return { done: ended.kind !== 'ASK' && ended.kind !== 'REFUSED' && ended.kind !== 'NONE', recall: guidedRecall({ flow, turn: ended }) };
   }
+  /** The language the person asked FloFi's own words and cards to be in, when a model reads the conversation. Null: nothing was asked. */
+  const askedLanguage = (): ConversationLanguage | null => copilot.agent && !wroteIn.current && spoken.current?.chosen ? spoken.current.language : null;
+  /** The language the turn is answered in, as it is now: the message can ask for another one, and the rest of it is answered in that. */
+  const inLanguage = (language: ConversationLanguage): ConversationLanguage => spoken.current?.language ?? language;
   /** What the chat does for the turn being answered: it shows each answer that others follow, and does itself what is the person's own. */
-  const surfaceOf = (turn: Turn, language: ConversationLanguage): CopilotTurnSurface => ({
+  const surfaceOf = (turn: Turn, first: ConversationLanguage): CopilotTurnSurface => ({
     keepsApart: direct && Boolean(latest.current.bridge.leaveWorkflow),
     reply: async reply => {
       if (turn.scope !== session.current) return false;
-      const done = present(turn.scope, reply, language, cardsNow.current);
+      const done = present(turn.scope, reply, inLanguage(first), cardsNow.current);
       await landed();
       return done && turn.scope === session.current;
     },
     run: async (ask: SurfaceAsk, given) => {
+      const language = inLanguage(first);
       // The Guardian cards the answer leaves behind close, as they do with any other answer.
       if (!given.cards.length && cardsNow.current.length) setGuardianCards([]);
       if (ask.kind === 'ACCOUNT') return accountAsk(turn, ask.asked, given, language);
       if (ask.kind === 'GUIDED') { const done = await guidedAsk(turn, ask.asked, given, language); await landed(); return done; }
-      return ask.kind === 'AUTOMATIONS' && ask.asked.op !== 'PROPOSE' ? automationAsk(turn, ask.asked, language) : { done: false, recall: null };
+      return ask.kind === 'AUTOMATIONS' && ask.asked.op !== 'PROPOSE' && ask.asked.op !== 'DISMISS' ? automationAsk(turn, ask.asked, language) : { done: false, recall: null };
     },
   });
   /** A card about the account that its owner closed (`said` absent) or whose button did something: what it did is a message of its own, with what comes after it. */
@@ -1173,7 +1224,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (next) { brought(id); setAgentCards({ account: [...agentCardsNow.current.account, next].slice(-ACCOUNT_CARDS_MAX) }); }
     const kept = next ? keptAccountCards([next]) : [];
     note(said.recall);
-    append(session.current, { role: 'ai', text: said.text, recall: said.recall, closed: [proposalId], ...kept.length ? { accountCards: kept } : {} });
+    appendOfCard({ role: 'ai', text: said.text, recall: said.recall, closed: [proposalId], ...kept.length ? { accountCards: kept } : {} });
   }
   /** One its owner closed does not come back when the conversation is opened again: the message that brought it no longer has it. */
   const closeCard = (proposalId: string) => setThread(old => ({ ...old, messages: old.messages.map(message => {
@@ -1212,7 +1263,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         if (receipt) { const next = { ...receipt, input }; kept = { automationCards: [next] }; setAgentCards({ proposals: agentCardsNow.current.proposals.map(card => card === receipt ? next : card) }); }
       }
     }
-    if (report.text !== null) append(session.current, { role: 'ai', text: report.text, recall: report.recall, ...settled ? { closed: [proposalId] } : {}, ...kept });
+    if (report.text !== null) appendOfCard({ role: 'ai', text: report.text, recall: report.recall, ...settled ? { closed: [proposalId] } : {}, ...kept });
   }
   function dismissCall(proposalId: string) {
     const record = agentCardsNow.current.calls.find(card => card.proposalId === proposalId);
@@ -1221,6 +1272,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (record?.call.op === 'REPLACE') copilot.automationDismissed?.(record.call.input);
     closeCard(proposalId);
   }
+  /** What a card is drawn in, and so what is said of its button: the language FloFi was asked to answer in, or the page's. */
+  const cardLanguage = (): ConversationLanguage => askedLanguage() ?? interfaceLanguage;
   const proposalOf = (proposalId: string) => agentCardsNow.current.proposals.find(card => card.proposalId === proposalId && !card.ruleId);
   const setProposal = (proposalId: string, next: AutomationCardRecord | null) => setAgentCards({ proposals: agentCardsNow.current.proposals.flatMap(card => card.proposalId !== proposalId ? [card] : next ? [next] : []) });
   function dismissProposed(proposalId: string) {
@@ -1229,7 +1282,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     setProposal(proposalId, null); copilot.automationDismissed?.(card.input);
     const recall = ofProposal(OWN_LINE.DISMISSED, card.input);
     note(recall);
-    append(session.current, { role: 'system', text: AUTOMATION_DISMISSED, recall, closed: [proposalId] });
+    appendOfCard({ role: 'system', text: translate(cardLanguage(), AUTOMATION_DISMISSED), recall, closed: [proposalId] });
   }
   function zoneProposed(proposalId: string, timezone: string) {
     const card = proposalOf(proposalId);
@@ -1237,7 +1290,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const next = { ...card, input: inTimeZone(card.input, timezone) };
     setProposal(proposalId, next); copilot.automationZoned?.(timezone, card.input); note(OWN_LINE.ZONED);
     setThread(old => ({ ...old, messages: old.messages.map(message => message.automationCards?.some(item => item.proposalId === proposalId && !item.ruleId) ? { ...message, automationCards: message.automationCards.map(item => item.proposalId === proposalId ? next : item) } : message) }));
-    append(session.current, { role: 'system', text: automationZoneNote(timezone, proposalId), recall: OWN_LINE.ZONED });
+    appendOfCard({ role: 'system', text: automationZoneNote(timezone, proposalId), recall: OWN_LINE.ZONED });
   }
   /** What the button of a proposal did. It says so before the automation is known by its id (`createdProposed`), so what was said is remembered until then. */
   const saidCreated = useRef<string | null>(null);
@@ -1246,7 +1299,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const card = proposalOf(proposalId), created = report.recall === AUTOMATION_RECALL.CREATED, recall = created && card ? ofProposal(report.recall, card.input) : report.recall;
     note(recall);
     if (created) saidCreated.current = proposalId;
-    if (report.text !== null) append(session.current, { role: 'ai', text: report.text, recall });
+    if (report.text !== null) appendOfCard({ role: 'ai', text: report.text, recall });
   }
   function createdProposed(proposalId: string, ruleId: string, owner: WorkflowOwner | null) {
     const card = proposalOf(proposalId);
@@ -1259,7 +1312,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (said) { setThread(old => { const at = old.messages.findLastIndex(message => message.recall?.startsWith(AUTOMATION_RECALL.CREATED)); return at < 0 ? old : { ...old, messages: old.messages.map((message, index) => index === at ? { ...message, automationCards: [receipt] } : message) }; }); return; }
     const recall = ofProposal(AUTOMATION_RECALL.CREATED, card.input);
     note(recall);
-    append(session.current, { role: 'ai', text: interfaceLanguage === 'PT' ? 'Automação criada.' : 'Automation created.', recall, automationCards: [receipt] });
+    appendOfCard({ role: 'ai', text: cardLanguage() === 'PT' ? 'Automação criada.' : 'Automation created.', recall, automationCards: [receipt] });
   }
   /** The alert of a purchase nothing can prepare, in its place: the same condition, and only the telling. Its button is another act, so it has its own id. */
   function alertProposed(proposalId: string, input: AutomationInput) {
@@ -1267,7 +1320,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (!card) return;
     const next: AutomationCardRecord = { proposalId: randomBase32(), key: card.key, input }, recall = proposalRecall(input);
     setProposal(proposalId, next); copilot.automationReplaced?.(card.input, input); note(recall);
-    append(session.current, { role: 'ai', text: interfaceLanguage === 'PT' ? 'Atualizado. Revise antes de criar.' : 'Updated. Review it before you create it.', recall, automationCards: [next], closed: [proposalId] });
+    appendOfCard({ role: 'ai', text: cardLanguage() === 'PT' ? 'Atualizado. Revise antes de criar.' : 'Updated. Review it before you create it.', recall, automationCards: [next], closed: [proposalId] });
   }
   /** The complete steps of a request, with a Canvas draft card for each step that still needs an amount. */
   function placeDrafts(scope: number, given: DraftedRequest): boolean {
@@ -1281,7 +1334,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         : copilotRejection(error.split(':')[0]!.trim(), shown).message, 'ai');
       return false;
     }
-    if (command) copilot.committed(command, drafted.expected, false);
+    if (command) copilot.committed(command, drafted.expected, false, turnRef.current?.text);
     if (apart) leave(); else setQuestion(null);
     append(scope, { role: 'ai', text: given.text, notes: [...apart ? [conversationCopy(language).apart[apart]] : [], ...given.notes], ...given.recall ? { recall: given.recall } : {} });
     return true;
@@ -2118,7 +2171,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         // A button that only opens or starts something says nothing: the history still has what was pressed.
         if (unkept.current && turn.scope === session.current) note(OWN_LINE.PRESSED);
         if (confirming && questionRef.current === confirming && turn.scope === session.current) askAgain(turn.scope, confirming);
-        if (ids.current - first > 1) setTurnShown({ from: first, to: ids.current - 1 });
+        if (ids.current > first) setTurnShown({ from: first, to: ids.current - 1 });
       }
     } finally {
       if (turn.scope === session.current && savedPerps.current) savedPerps.current = { ...savedPerps.current, after: text };
@@ -2137,6 +2190,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const resumed = waiting && (separate || offered('addToThis')) ? waiting : null, resumedNow = resumed !== null;
     if (resumed) { text = resumed.text; setPendingChatMessage(resumed.message); }
     held.current = null;
+    if (agent && wroteIn.current) spoken.current = wroteIn.current();
+    wroteIn.current = null;
     const shown = latest.current.state.workflow.workflowId;
     if (next.current?.after !== shown) next.current = { after: shown, workflow: emptyWorkflow(`workflow-${crypto.randomUUID()}`), asking: false };
     turnRef.current = { text, separate, base: next.current.workflow, ...agent ? { agent } : {} };
@@ -2263,7 +2318,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       // P0 hotfix (execution continuity): "continue" while this workflow executes asks where it stands (never a bare yes to "add or review").
       if (open?.open.kind === 'NEXT_STEP' && !guarding && step === 'REVIEW' && workflowExecuting(bridge)) { setQuestion(null); lifecycle(scope, 'REVIEW', language); return; }
       // A bare yes/no does not choose between "add another action" and "review": FloFi asks again, or closes its question.
-      const bare = open && !guarding && (!agent || open.open.kind === 'NEXT_STEP' && sent.underQuestion && !copilot.drafting()) ? classifyAnswer(text, 'CONFIRM_CONTINUE') : 'UNCLEAR';
+      const bare = open && !guarding && (!agent || open.open.kind === 'NEXT_STEP' && sent.underQuestion && !copilot.drafting() && !callsOff(text)) ? classifyAnswer(text, 'CONFIRM_CONTINUE') : 'UNCLEAR';
       if (open && bare !== 'UNCLEAR') {
         setQuestion(bare === 'NO' ? null : open);
         const executed = open.open.kind === 'NEXT_STEP' && Boolean(open.open.executed), continuable = Boolean(finished.current?.continuable);
@@ -2436,7 +2491,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         // The conversation (or the wallet's Copilot state) this message was written in ended while it was interpreted: nothing is said or done.
         if (turn.scope !== session.current || reply?.code === 'COPILOT_CONVERSATION_ENDED') return;
         if (agent && reply) {
-          if (reply.code !== COPILOT_TURN_SHOWN) present(turn.scope, reply, language, cardsNow.current);
+          if (reply.code !== COPILOT_TURN_SHOWN) present(turn.scope, reply, inLanguage(language), cardsNow.current);
           return;
         }
         if (!reply) { system(scope, language, guidance); return; }
@@ -2461,6 +2516,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     // BUILD-FLOFI-AI-ORCHESTRATION-001: several automations are several cards, and one the person already created is changed where it is saved.
     const { saved: changes, ...cards } = agent && reply.automations ? proposed(reply) : { saved: undefined };
     if (agent && reply.dismiss) latest.current.workflow.dismissProposal();
+    // The person said which language FloFi writes in: from here on, this turn included. Back to following them, it is the one this message is in.
+    if (agent && reply.languageSet !== undefined) spoken.current = { language: reply.languageSet ?? (copilot.language() === 'PT' ? 'PT' : 'EN'), chosen: reply.languageSet !== null };
     if (agent && reply.placement) turnRef.current = { ...turnRef.current!, placement: reply.placement };
     if (agent && reply.agent && reply.text.trim() && !reply.journey) otherwiseAsked.current = true;
     const guarded = guardianReply(reply, guardedBefore);
@@ -2494,6 +2551,11 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       return true;
     }
     // UX-02: FloFi's structured question for an amount is marked on its message (the panel may offer balance shortcuts under it).
+    if (agent && reply.automationsDismissed?.length) {
+      const { alone, ...out } = dropped(reply.automationsDismissed, copilot.language() === 'PT' ? 'PT' : 'EN');
+      append(scope, { ...alone ? { role: 'system', text: AUTOMATION_DISMISSED } : { role: 'ai', text: reply.text }, ...out, ...privateNotesOf(reply) });
+      return true;
+    }
     const awaiting = reply.kind === 'CLARIFICATION' ? copilot.awaitingAmount?.()?.request ?? null : null, before = ids.current;
     append(scope, { role: 'ai', text: changes ? callText('REPLACE', copilot.language() === 'PT' ? 'PT' : 'EN') : reply.text, notes: changes ? [] : reply.notes, options: reply.options, ...reply.link ? { link: reply.link } : {}, ...reply.verbatimOptions ? { verbatim: true } : {},
       ...reply.agent || reply.markdown ? { rich: true } : {},
@@ -2514,8 +2576,10 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if ('binding' in open.open && bindingIssue(open.open.binding, now)) return;
     const asked = shownMessages.current.findLast(message => message.role !== 'you' && message.options?.some(option => yes.includes(option)));
     if (!asked) return;
-    const before = ids.current;
-    say(scope, open.language, (language, c) => { const { question, text } = asked.variants?.[language] ?? asked; return [question ?? text, { options: questionOptions(kind, c) }]; });
+    // In the language FloFi was asked to answer in meanwhile, and so is what the answer to it brings.
+    const before = ids.current, language = spoken.current?.chosen ? spoken.current.language : open.language;
+    if (language !== open.language) setQuestion({ ...open, language });
+    say(scope, language, (language, c) => { const { question, text } = asked.variants?.[language] ?? asked; return [question ?? text, { options: questionOptions(kind, c) }]; });
     buttonOnly.current = otherwiseAsked.current ? before : null;
   }
   /** Whether the button pressed is one of FloFi's open question. `from`: the message it was on. */
@@ -2797,12 +2861,12 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       const wallets = async () => {
         const privy = privyRef.current;
         const token = privy?.ready && privy.authenticated ? await privy.getAccessToken?.().catch(() => null) : null;
-        const result = await bitcoinWalletList(token ?? null);
+        const result = await bitcoinWalletList(token ?? null, knownScope.current ?? undefined);
         return result.ok ? result.value : null;
       };
       const [verified] = await Promise.all([
         Promise.race([wallets().catch(() => null), new Promise<null>(resolve => setTimeout(() => resolve(null), 2_500))]),
-        saved.length ? null : Promise.race([loadSavedRecipients({ ifStale: true }).catch(() => undefined), new Promise(resolve => setTimeout(resolve, 2_500))]),
+        saved.length ? null : Promise.race([loadSavedRecipients({ ifStale: true, scope: knownScope.current ?? undefined }).catch(() => undefined), new Promise(resolve => setTimeout(resolve, 2_500))]),
       ]);
       if (scope !== session.current || buyBitcoin.current !== open) return true;
       if (verified?.external) connected.push({ label: 'UniSat', address: verified.external });
@@ -2880,7 +2944,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   // BUILD-FLOFI-AI-ORCHESTRATION-001: the cards of the person's own, by the message that brought each one, and only while everyone they were made for is still here.
   const here = <T extends { readonly key: string }>(cards: readonly T[]): readonly T[] => cards.filter(card => copilot.mine?.(card.key) ?? card.key === mineNow()), proposals = here(agentCards.proposals);
   const cardAt = (proposalId: string): number | null => placed.current.get(proposalId) ?? messages.findLast(message => [message.automationCards, message.automationCalls, message.accountCards, message.guardianCards].some(cards => cards?.some(card => card.proposalId === proposalId)))?.id ?? null;
-  return { messages, input, setInput, send: (text: string, options?: SendOptions) => void send(text, options), submit: send, busy: copilot.busy || sending, copilot, automation: automation ?? proposals.findLast(card => !card.ruleId)?.input ?? null, automationCard,
+  return { messages, input, setInput, send: (text: string, options?: SendOptions) => void send(text, options), submit: send, busy: copilot.busy || sending, copilot,
+    // BUILD-FLOFI-AI-ORCHESTRATION-001: the person's message is still being read: nothing of its answer is on screen, and no change of the plan is about to be confirmed. The language they asked FloFi's own words and cards to be in.
+    reading: visible().at(-1)?.role === 'you' && !pendingCommit.current, spokenLanguage: askedLanguage(), automation: automation ?? proposals.findLast(card => !card.ruleId)?.input ?? null, automationCard,
     automationCards: proposals, automationCalls: here(agentCards.calls), accountCards: here(agentCards.account), cardAt, anchored: copilot.agent === true, pressable, account: bridge.account, ruleMemory, theirWords,
     automationCardChanged: { dismiss: dismissProposed, zone: zoneProposed, created: createdProposed, report: proposalReported, alert: alertProposed }, automationCallChanged: { report: automationReported, dismiss: dismissCall },
     accountCardChanged, chooseAccount: (asked: AccountAsk, picked: string) => void chooseAccount(asked, picked),

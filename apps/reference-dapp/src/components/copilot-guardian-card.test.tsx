@@ -99,6 +99,13 @@ describe('a saved Guardian', () => {
     expect(f.edit).toHaveBeenCalledWith([{ ...EVM_A, ruleId: ruleId('a'), version: 7 }, { ...EVM_B, ruleId: ruleId('b'), version: 2 }], { ...now, expression: { ...now.expression, root: { ...now.expression.root, value: '1.8' } } });
     expect(said).toEqual([{ ids: [guardianId('a')], text: 'Saved.' }]);
   });
+  it('says every other thing saving would change: a new number that also makes it notify, prepare or write to Telegram, or a card drawn before its owner changed it elsewhere', async () => {
+    const quiet = [guardianRule(EVM_A, 'a', guardianView('LENDING', { mode: 'MONITOR' }), { version: 7, telegramEnabled: false })], now = guardianSettings({ rules: quiet })!, lower = { ...now.expression, root: { ...now.expression.root, value: '1.8' } as never };
+    holding(guardiansView(quiet)); put({ kind: 'EDIT', id: guardianId('a'), settings: { ...now, expression: lower } }); expect(text(show())).not.toMatch(/→/);
+    put({ kind: 'EDIT', id: guardianId('a'), settings: { ...now, expression: lower, mode: 'PREPARE', recipe: { kind: 'REPAY', target: { metric: 'HEALTH_FACTOR', value: '2' } }, telegram: true } as GuardianSettings });
+    expect(text(show())).toMatch(/What it does\s+Only record → Prepare a workflow/); expect(text(show())).toMatch(/Workflow\s+— → Repay the loan/); expect(text(show())).toMatch(/Also on Telegram\s+no → yes/);
+    f.language = 'PT'; expect(text(show())).toMatch(/O que ele faz\s+Só registrar → Preparar um fluxo/);
+  });
   it('marks the new values nobody gave, and only those, until its owner types one', () => {
     holding(guardiansView(rules)); put({ kind: 'EDIT', id: guardianId('a'), settings: guardianSettings({ rules })!, starts: ['is:c1'] });
     expect(text(show()).match(/Starting point/g)).toHaveLength(1); type(0, '1.9'); expect(text(show())).not.toContain('Starting point');

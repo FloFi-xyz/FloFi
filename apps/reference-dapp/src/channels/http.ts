@@ -19,6 +19,7 @@ import { channelLiveCopilot } from '../server/copilot-runtime.ts';
 import { keyedDigest } from './core/crypto.ts';
 import { channelLogger, type ChannelLogSink } from './core/log.ts';
 import { createChannelService } from './core/service.ts';
+import { CHANNEL_RUN_MS } from './core/turn-time.ts';
 import type { ChannelVisualRenderer } from './core/types.ts';
 import { channelLendingMarkets, channelLendingReads } from './lending.ts';
 import { channelPublicTools, channelYieldReads } from './yields.ts';
@@ -71,7 +72,7 @@ async function readBounded(request: Request, max: number): Promise<Uint8Array | 
 }
 
 export async function handleChannelWebhook(route: ChannelRoute, request: Request, options: ChannelWebhookOptions = {}): Promise<Response> {
-  const env = options.env ?? process.env, log = channelLogger(options.logger), now = options.now ?? (() => new Date());
+  const env = options.env ?? process.env, log = channelLogger(options.logger), now = options.now ?? (() => new Date()), until = now().getTime() + CHANNEL_RUN_MS.webhook;
   const result = readChannelDeployment(env, route);
   if (!result.ok) {
     if (result.status === 503) log.warn('channel.configuration_invalid', { route, code: result.code });
@@ -114,7 +115,7 @@ export async function handleChannelWebhook(route: ChannelRoute, request: Request
   }
   // BUILD-FLOFI-DEFI-INTELLIGENCE-001 (B03): one admission and one service for the conversation's yield reads and its agent's market, price and yield tools.
   const admitted = channelMarketAdmission(env, host, store, now), publicTools = route === 'telegram' ? channelPublicTools(env, admitted) : null;
-  const service = createChannelService({ core, store, log, now, platform, previewTimeoutMs: options.previewTimeoutMs ?? 60_000, adapter: provider.adapter,
+  const service = createChannelService({ core, store, log, now, platform, previewTimeoutMs: options.previewTimeoutMs ?? 60_000, until, adapter: provider.adapter,
     interpreter: options.interpreter !== undefined ? options.interpreter
       : channelInterpreter(env, { enabled: core.copilot, live: channelLiveCopilot(env, route === 'whatsapp' ? 'WHATSAPP' : 'TELEGRAM', host),
         billingSurface: route === 'whatsapp' ? 'WHATSAPP' : 'TELEGRAM',

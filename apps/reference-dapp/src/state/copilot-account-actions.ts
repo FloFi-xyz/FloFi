@@ -103,7 +103,12 @@ async function recipient(write: Extract<AccountWrite, { readonly op: `RECIPIENT_
     return done.status === 'FAILED' && existing && code !== 'RECIPIENT_EXISTS' ? failed('RECIPIENT_HALF_CHANGED', { existing: existing.label }, SESSION_OVER.has(code) ? undefined : shownContact(existing.id)) : done;
   }
   const result = await recipients.remove(write.id);
-  return result.ok || result.code === 'RECIPIENT_NOT_FOUND' ? DONE : refusal(result.code, looks(found => !found.some(item => item.id === write.id)));
+  if (!result.ok && result.code === 'RECIPIENT_NOT_FOUND') {
+    // A change of address keeps the name on a new record: the one this card was about is gone, and whom the person knows by that name is still saved.
+    const held = (await list())?.find(item => item.id !== write.id && named(write.label)(item));
+    return held ? failed(result.code, undefined, shownContact(held.id)) : DONE;
+  }
+  return result.ok ? DONE : refusal(result.code, looks(found => !found.some(item => item.id === write.id)));
 }
 
 async function wallet(write: Extract<AccountWrite, { readonly op: `WALLET_${string}` }>, { wallets }: AccountPorts, again: boolean): Promise<Result> {
@@ -193,7 +198,8 @@ async function plan(write: Extract<AccountWrite, { readonly op: `PLAN_${string}`
       plans.name(write.name);
       return DONE;
     }
-    case 'PLAN_DUPLICATE': return write.id === null && !plans.canvas.steps ? failed('WORKFLOW_EMPTY') : outcome(await plans.copy(write.owner, write.id, write.name, `workflow-${id}`), write.owner);
+    // A copy of what is on the Canvas is of the plan the card named, and of no other one opened since.
+    case 'PLAN_DUPLICATE': return write.id === null && plans.canvas.id !== write.canvas ? failed('CANVAS_CHANGED') : write.id === null && !plans.canvas.steps ? failed('WORKFLOW_EMPTY') : outcome(await plans.copy(write.owner, write.id, write.name, `workflow-${id}`), write.owner);
     case 'PLAN_ARCHIVE': case 'PLAN_DELETE': {
       const result = await plans.change(write.owner, write.id, write.op === 'PLAN_ARCHIVE' ? 'ARCHIVE' : 'DELETE').catch(() => null);
       return !result ? { status: 'UNKNOWN' } : result.ok ? result.disposition === 'VISIBLE' ? failed('HISTORY_READ_ONLY') : DONE : again && result.code === 'RUN_NOT_FOUND' ? DONE : failed(result.code === 'RUN_NOT_FOUND' ? 'WORKFLOW_NOT_FOUND' : result.code);
@@ -202,7 +208,8 @@ async function plan(write: Extract<AccountWrite, { readonly op: `PLAN_${string}`
       const there = write.op !== 'PLAN_NEW' && plans.canvas.id === write.id && plans.canvas.steps > 0;
       if (!there) {
         const refused = await clearCanvas(write.leaves, plans, ports.verified);
-        if (refused) return refused;
+        // It cannot be kept for a reason nothing here can mend (another wallet ran it, the service refused it): pressing again would only say so again, so the other way on is offered with what it loses.
+        if (refused) return refused.status === 'FAILED' && refused.code === 'WORKFLOW_NOT_KEPT' ? { ...refused, card: { kind: 'CONFIRM', write: { ...write, leaves: { as: 'LOST' } } } } : refused;
         // The plans are read again after a save: what the shell offers now, never what it offered before it.
         const now = ports.plans();
         if (write.op === 'PLAN_NEW') { now.startNew(); return { status: 'DONE', left: true }; }

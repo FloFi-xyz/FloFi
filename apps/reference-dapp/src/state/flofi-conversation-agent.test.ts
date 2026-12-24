@@ -13,7 +13,7 @@ import { reviewFixture, reviewNow, reviewOwner } from '../test-utils/review-fixt
 import { accountDone, ACCOUNT_RECALL, accountRecall } from '../domain/account-action-text';
 import type { AccountAsk } from '../domain/account-actions';
 import { AUTOMATION_RECALL, askedRecall } from '../domain/automation-changes';
-import type { Command } from '../domain/commands';
+import { parseLocalCommand, type Command } from '../domain/commands';
 import { act } from '../domain/copilot-session.test-harness';
 import { storedMessage } from '../domain/conversation-persistence';
 import { editorReducer, initialEditor, type EditorState } from '../domain/editor';
@@ -21,12 +21,14 @@ import { BALANCE_ANSWER } from '../domain/copilot-conversation';
 import { emptyWorkflow } from '../domain/initial-workflow';
 import { setActiveNetworkScope } from '../domain/network-scope';
 import type { SimulationSource } from '../domain/simulation-presentation';
+import { takenFromBalance } from './balance-picks';
+import { streamProgressLabel } from './copilot-agent-stream';
 import type { AccountAnswer, AccountAskContext, CopilotAccount } from './copilot-account';
 import type { ConversationBridge, FlofiConversation, SendOptions } from './flofi-conversation';
 
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
 const OWNER = '0x1111111111111111111111111111111111111111', ANA = '0x3333333333333333333333333333333333333333', MARIA = '0x5555555555555555555555555555555555555555';
-const f = vi.hoisted(() => ({ store: null as unknown as Record<string, unknown>, wallet: '0x1111111111111111111111111111111111111111' as string | null, solana: null as string | null, recipients: [] as unknown[], agent: vi.fn(), load: vi.fn(), guardians: vi.fn(), agentOn: true, balance: vi.fn() }));
+const f = vi.hoisted(() => ({ store: null as unknown as Record<string, unknown>, wallet: '0x1111111111111111111111111111111111111111' as string | null, solana: null as string | null, recipients: [] as unknown[], agent: vi.fn(), load: vi.fn(), guardians: vi.fn(), agentOn: true, balance: vi.fn(), contactsRead: vi.fn(), contactsCode: null as string | null, bitcoinRead: vi.fn() }));
 vi.mock('../wallet/flofi-wallet-channel', () => ({ usesFloFiWallet: () => false }));
 vi.mock('../accounts/privy-context', () => ({ useFloFiPrivy: () => ({ ready: true, authenticated: false, embedded: [], canSign: () => true }), floFiPrivyWalletIssue: () => 'FLOFI_WALLET_NOT_READY' }));
 vi.mock('./workflow-store', () => ({ useWorkflow: () => f.store }));
@@ -42,11 +44,11 @@ vi.mock('../app/guardian-reads', () => ({ guardiansSnapshot: f.guardians }));
 vi.mock('../app/guardian-action', () => ({ guardianHistory: async () => ({ ok: false, code: 'X' }), prepareGuardian: async () => ({ ok: false, code: 'X' }) }));
 vi.mock('../app/solana-asset-catalog-action', () => ({ loadSolanaAuthoringAssetCatalog: async () => ({ ok: false }) }));
 vi.mock('../app/universal-router-action', () => ({ universalDiscover: async () => ({ ok: false }) }));
-vi.mock('../app/account-action', () => ({ bitcoinWalletList: async () => ({ ok: false, code: 'ACCOUNT_SESSION_REQUIRED' }) }));
+vi.mock('../app/account-action', () => ({ bitcoinWalletList: async (...given: unknown[]) => { f.bitcoinRead(...given); return { ok: false, code: 'ACCOUNT_SESSION_REQUIRED' }; } }));
 vi.mock('../components/wallet-proof', () => ({ LEARNING_CHANGED: 'flofi:test-learning-changed' }));
 vi.mock('./capability-store', () => ({ useWorkflowCapability: () => ({ environment: 'TEST', result: { executionSupported: false, executionReady: false, evidenceCeiling: null, blockers: [] } }) }));
 vi.mock('./product-bootstrap', () => ({ useProductBootstrap: () => ({ copilotMode: 'live' }) }));
-vi.mock('./saved-recipients-store', () => ({ loadSavedRecipients: async () => undefined, saveRecipientReference: async () => ({ ok: false, code: 'RECIPIENTS_UNAVAILABLE' }), savedRecipientsSnapshot: () => ({ recipients: f.recipients, status: 'READY' }), useSavedRecipients: () => undefined }));
+vi.mock('./saved-recipients-store', () => ({ loadSavedRecipients: async (...given: unknown[]) => { f.contactsRead(...given); }, saveRecipientReference: async () => ({ ok: false, code: 'RECIPIENTS_UNAVAILABLE' }), savedRecipientsSnapshot: () => ({ recipients: f.recipients, status: f.contactsCode ? 'ERROR' : 'READY', code: f.contactsCode }), useSavedRecipients: () => undefined }));
 vi.mock('./jupiter-store', () => ({ useJupiter: () => ({ session: f.solana ? { chain: 'solana:mainnet', account: { address: f.solana } } : null, restoring: false, record: null, run: null, retired: false }) }));
 vi.mock('./solana-liquidity-store', () => ({ useSolanaLiquidity: () => ({ owner: null, record: null, run: null, retired: false }) }));
 vi.mock('./solana-composition-store', () => ({ useSolanaComposition: () => ({ record: null }) }));
@@ -56,9 +58,9 @@ vi.mock('./public-testnet-store', () => ({ usePublicTestnet: idle })); vi.mock('
 const { useFlofiConversation } = await import('./flofi-conversation');
 
 const fixture = reviewFixture(), context = fixture.context;
-let editor: EditorState, conversationId: string, patch: Partial<ConversationBridge>, language: 'EN' | 'PT', scope: string | null;
+let editor: EditorState, conversationId: string, patch: Partial<ConversationBridge>, language: 'EN' | 'PT', scope: string | null, /** The plan on the page has a change to undo: it was edited here, and not only opened. */ undoable = false;
 function store() {
-  f.store = { state: editor, context, pending: null, chain: { pending: false, rejected: null, record: null, retired: null }, review: null, reviewError: null, propose: vi.fn(), dismissProposal: () => undefined, undoChatCommit: () => false,
+  f.store = { state: editor, context, canUndo: undoable, canRedo: false, pending: null, chain: { pending: false, rejected: null, record: null, retired: null }, review: null, reviewError: null, propose: vi.fn(), dismissProposal: () => undefined, undoChatCommit: () => false,
     commitChatCommand: (command: Command) => { const before = editor.workflow, next = editorReducer(editor, command, context); if (next.error) return { ok: false, error: next.error }; editor = next; store(); return { ok: true, before, expected: next.workflow }; },
     startChatWorkflow: (base: EditorState['workflow'], command: Command) => { const next = editorReducer({ workflow: base, error: null }, { ...command, baseRevision: base.revision } as Command, context); if (next.error) return { ok: false, error: next.error }; editor = next; store(); return { ok: true, before: base, expected: next.workflow }; },
     createNewWorkflow: () => { editor = { ...initialEditor(), workflow: emptyWorkflow('workflow-renewed') }; store(); } };
@@ -97,6 +99,10 @@ const sent = () => JSON.stringify(f.agent.mock.calls.map(call => call[0]));
 const lastRequest = () => (f.agent.mock.calls.at(-1)![0] as { messages: { role: string; text: string }[] }).messages;
 const swap = (amount = '10', more: Record<string, unknown> = {}) => steps([act.swap({ network: 'BASE_SEPOLIA', inputAsset: 'USDC', outputAsset: 'WETH', amount, ...more })]);
 const send = (more: Record<string, unknown>) => steps([act.transfer({ network: 'BASE', asset: 'USDC', amount: '10', recipient: null, ...more } as never)]);
+/** The answer as it is written, line by line of its stream, then the whole of it. `hold`: what it waits for before the next line. */
+const writes = (lines: readonly ({ readonly text: string } | { readonly tools: readonly string[] } | { readonly step: 'WORKFLOW' })[], whole: unknown, hold: () => Promise<unknown> = () => new Promise(resolve => setTimeout(resolve, 6))) => f.agent.mockImplementationOnce(async (_request: unknown, _options: unknown, { onEvent, signal }: { onEvent(event: unknown): void; signal: AbortSignal }) => {
+  for (const line of lines) { if (signal.aborted) return { ok: false, code: 'COPILOT_CANCELLED' }; onEvent('text' in line ? { type: 'text', text: line.text } : 'tools' in line ? { type: 'progress', step: 'TOOLS', tools: line.tools } : { type: 'progress', step: 'WORKFLOW' }); await hold(); }
+  return signal.aborted ? { ok: false, code: 'COPILOT_CANCELLED' } : whole; });
 const amounts = () => editor.workflow.nodes.filter(node => !node.actionType.startsWith('mock-')).map(node => JSON.stringify(node.inputs));
 const PRIVATE = /7[,.]?162|5[,.]?662|1[.,]42|hidden|0x3{6}|0x5{6}|Ana\b|Maria\b/;
 /** What a reload hands back: each message as the account's history or this tab keeps it, read again as it is read there. */
@@ -105,9 +111,9 @@ async function reload(chat: FlofiConversation): Promise<FlofiConversation> { res
 
 beforeEach(async () => {
   setActiveNetworkScope('ENGINEERING'); vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(reviewNow); vi.stubGlobal('window', { addEventListener: () => undefined, removeEventListener: () => undefined, sessionStorage: undefined });
-  editor = initialEditor(); conversationId = 'cnv_one'; patch = {}; language = 'EN'; scope = 'A'.repeat(32); restoring = null; f.wallet = OWNER; f.solana = null; f.agentOn = true;
+  editor = initialEditor(); undoable = false; conversationId = 'cnv_one'; patch = {}; language = 'EN'; scope = 'A'.repeat(32); restoring = null; f.wallet = OWNER; f.solana = null; f.agentOn = true;
   f.recipients = [{ id: 'r-ana', label: 'Ana', address: ANA, ecosystem: 'EVM', status: 'EXTERNAL', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' }];
-  for (const mock of [f.agent, f.load, f.guardians, f.balance, controls.authorize, controls.request, simulate]) mock.mockReset();
+  f.contactsCode = null; for (const mock of [f.agent, f.load, f.guardians, f.balance, f.contactsRead, f.bitcoinRead, controls.authorize, controls.request, simulate]) mock.mockReset();
   f.agent.mockResolvedValue(answer([], 'Hello.')); f.load.mockResolvedValue({ ok: true, snapshot: fixtureSnapshot(), omittedWallets: 0, bitcoin: 'NONE' }); controls.authorize.mockReturnValue({ started: true, issue: null });
   f.guardians.mockResolvedValue(guardiansView([guardianRule(EVM_A, 'a', guardianView('LENDING', { attention: 'ALERT', report: report([target({ alerted: true, readings: [reading('HEALTH_FACTOR', '1.4242', 'TRUE')] })]) }), { name: 'My hidden loan' })], { metrics: [], pending: [] }));
   asked.length = 0; accountAnswers = () => refused('Nothing.'); harness.slots = []; store(); await settled();
@@ -137,11 +143,42 @@ describe('what a person types goes to the model; an action does not', () => {
 });
 
 describe('several things in one message', () => {
-  it('are answered in the order the model named them, each in a message of its own, and the last words of the model come after them', async () => {
+  it('are answered in the order the model named them, each in a message of its own, below what the model wrote', async () => {
     accountAnswers = () => saved('Maria', MARIA); replies([[portfolio(), account('manage_recipients', { op: 'SAVE', label: 'Maria', address: MARIA }), swap(), automations({ op: 'LIST' })], 'Slippage is a price move.']);
     const chat = await say(`how much do I have? save ${MARIA} as Maria, swap 10 USDC to WETH and show my automations. what is slippage?`), all = said(chat);
-    expect(all.map(message => message.text.split('\n')[0])).toEqual([expect.stringMatching(/^#{2,3} You have \$7,162\.00/), expect.stringContaining('Maria'), expect.stringMatching(/^Swap added to your workflow/), 'Here are your saved automations.', 'Slippage is a price move.']);
+    expect(all.map(message => message.text.split('\n')[0])).toEqual(['Slippage is a price move.', expect.stringMatching(/^#{2,3} You have \$7,162\.00/), expect.stringContaining('Maria'), expect.stringMatching(/^Swap added to your workflow/), 'Here are your saved automations.']);
     expect(f.agent, 'the address is the contact\'s: nothing is asked about the swap').toHaveBeenCalledTimes(1); expect(f.load).toHaveBeenCalledTimes(1); expect(asked).toHaveLength(1); expect(amounts()).toHaveLength(1); expect(chat.automationCalls).toHaveLength(1);
+  });
+});
+
+describe('what is written as it comes', () => {
+  /** What the conversation shows below the person's message at each moment until it is free: its messages, then what is being written, then the line of what is running. */
+  async function watch(text: string): Promise<{ readonly texts: readonly string[]; readonly line: string | null }[]> {
+    const seen: { texts: readonly string[]; line: string | null }[] = [], draw = () => { const chat = render(), at = chat.messages.findLastIndex(message => message.role === 'you'), { streamed } = chat.copilot; if (at < 0 || chat.messages[at]!.text !== text) return chat;
+      const now = { texts: [...chat.messages.slice(at + 1).map(message => message.text), ...chat.busy && streamed?.text ? [streamed.text] : []], line: !chat.busy ? null : (streamed && streamProgressLabel(streamed)) ?? (chat.reading ? 'READING' : null) };
+      if (JSON.stringify(now) !== JSON.stringify(seen.at(-1))) seen.push(now); return chat; };
+    render().send(text); for (let i = 0, quiet = 0; i < 900 && quiet < 6; i++) { await new Promise(resolve => setTimeout(resolve, 1)); store(); quiet = draw().busy ? 0 : quiet + 1; } return seen;
+  }
+  it('becomes a message where it was written: it is never on screen twice, taken away or moved, and what FloFi did comes below it', async () => {
+    f.load.mockImplementation(async () => { await new Promise(resolve => setTimeout(resolve, 15)); return { ok: true, snapshot: fixtureSnapshot(), omittedWallets: 0, bitcoin: 'NONE' }; });
+    writes([{ text: 'Slippage is' }, { text: 'Slippage is a price move.' }, { tools: ['show_portfolio_report', 'manage_automations'] }], answer([portfolio(), automations({ op: 'LIST' })], 'Slippage is a price move.')); const seen = await watch('what is slippage? and my balance and automations');
+    const first = seen.map(({ texts: [text] }) => text).filter((text): text is string => text !== undefined); expect(first[0]).toBe('Slippage is'); for (const [at, text] of first.entries()) if (at) expect(text.startsWith(first[at - 1]!)).toBe(true);
+    for (const { texts: shown } of seen) expect(shown.filter(text => text.startsWith('Slippage'))).toHaveLength(shown.length ? 1 : 0);
+    // Nothing that was on screen leaves it.
+    for (const [at, { texts: shown }] of seen.entries()) if (at) expect(shown.length).toBeGreaterThanOrEqual(seen[at - 1]!.texts.length);
+    expect(seen.at(-1)!.texts.map(text => text.split('\n')[0])).toEqual(['Slippage is a price move.', expect.stringMatching(/You have/), 'Here are your saved automations.']);
+    // One line for being read, one for what is running; never the first again under an answer.
+    expect(seen.map(({ line }) => line).filter((line, at, all) => line !== null && line !== all[at - 1])).toEqual(['READING', 'Reading your portfolio…']);
+  });
+  it('calls a contact by its name from the first word, as the message does', async () => {
+    writes([{ text: 'Is it for [#1]' }, { text: 'Is it for [#1] or for [#4]?' }], answer([], 'Is it for [#1] or for [#4]?')); const seen = await watch('is Ana saved?'); expect(seen.flatMap(({ texts: shown }) => shown).filter((text, at, all) => text !== all[at - 1])).toEqual(['Is it for Ana', 'Is it for Ana or for [#4]?']); expect(sent()).not.toMatch(/Ana\b/);
+  });
+  it('a call sent back is still being prepared, and its words are neither lost nor said again', async () => {
+    writes([{ text: 'Slippage is a price move.' }, { step: 'WORKFLOW' }], answer([steps([act.swap({ network: 'BASE_SEPOLIA', inputAsset: 'USDC', outputAsset: 'WETH', amount: null })])], 'Slippage is a price move.')); writes([{ text: 'As I said, slippage is a price move.' }, { step: 'WORKFLOW' }], answer([swap()], 'As I said, slippage is a price move.'));
+    const seen = await watch('what is slippage? and swap 10 USDC to WETH on Base Sepolia'); expect(f.agent).toHaveBeenCalledTimes(2); expect(seen.at(-1)!.texts).toEqual(['Slippage is a price move.', expect.stringMatching(/^Swap added to your workflow/)]); expect(seen.flatMap(({ texts: shown }) => shown).join(' ')).not.toContain('As I said');
+    expect(new Set(seen.map(({ line }) => line))).toEqual(new Set(['READING', 'Preparing the proposal…', null]));
+    // Only words came back: they are the answer.
+    replies([[steps([act.swap({ network: 'BASE_SEPOLIA', inputAsset: 'USDC', outputAsset: 'WETH', amount: null })])], 'Gas is a fee.'], [[], 'How much USDC?']); expect(said(await say('what is gas? and swap USDC to WETH')).map(message => message.text)).toEqual(['Gas is a fee.', 'How much USDC?']);
   });
 });
 
@@ -169,7 +206,7 @@ describe('a contact saved and then used', () => {
   it.each([['refused', ACCOUNT_RECALL.REFUSED], ['not known to be done', ACCOUNT_RECALL.UNKNOWN]])('that was %s pays nobody, says so once, and the rest of the message is still answered', async (_, recall) => {
     accountAnswers = () => refused('That name is taken.', recall); replies([[account('manage_recipients', { op: 'SAVE', label: 'Maria', address: MARIA }), send({ recipientRef: 'NAMED', recipientName: 'Maria' })], 'Slippage is a price move.']);
     const chat = await say(`save ${MARIA} as Maria and send her 10 USDC. what is slippage?`), all = said(chat).map(message => message.text);
-    expect(all.slice(0, 2)).toEqual(['That name is taken.', 'Slippage is a price move.']); expect(all).toHaveLength(3); expect(amounts()).toEqual([]); expect(asked).toHaveLength(1);
+    expect(all).toEqual(['Slippage is a price move.', 'That name is taken.', expect.stringMatching(/rest was not done/)]); expect(amounts()).toEqual([]); expect(asked).toHaveLength(1);
   });
   it.each([['first', true], ['after the payment', false]])('whose new address is in the message is not paid at the old one, said %s', async (_, first) => {
     accountAnswers = () => ({ text: 'Change the address of Ana?', recall: ACCOUNT_RECALL.CARD, card: { kind: 'CONFIRM', write: { op: 'RECIPIENT_CHANGE_ADDRESS', id: `rcp_${'a'.repeat(26)}`, label: 'Ana', from: ANA, address: MARIA, ecosystem: 'EVM', own: null } } as never });
@@ -209,7 +246,7 @@ describe('the account', () => {
     await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps'); const monday: EditorState = { workflow: { ...editor.workflow, workflowId: 'workflow-monday' }, error: null }, busy: boolean[] = [];
     const page = async () => { render().endFollowUps('workflow-monday'); editor = monday; store(); for (let i = 0; i < 5; i++) { busy.push(render().busy); render().send('and this?'); await new Promise(resolve => setTimeout(resolve, 5)); } return { text: 'Opened your plan.', recall: accountRecall({ op: 'PLAN_OPEN' }), card: null }; };
     accountAnswers = page; replies([[account('manage_plans', { op: 'OPEN', ref: 'Monday' }), plan('change_workflow_step', { mode: 'EDIT', target: { step: 'SWAP', ordinal: null }, changes: { amount: '20' } }), portfolio()], 'Gas is a fee.']); let chat = await say('open my Monday plan, make it 20 and show my balance. what is gas?');
-    expect(said(chat).map(message => message.text.split('\n')[0])).toEqual(['Opened your plan.', expect.stringContaining('10'), expect.stringMatching(/^#{2,3} You have/), 'Gas is a fee.']); expect(amounts()[0]).toContain('"amount":"20000000"'); expect(busy).toEqual([true, true, true, true, true]); expect(texts(chat).join('\n')).not.toContain('and this?');
+    expect(said(chat).map(message => message.text.split('\n')[0])).toEqual(['Gas is a fee.', 'Opened your plan.', expect.stringContaining('10'), expect.stringMatching(/^#{2,3} You have/)]); expect(amounts()[0]).toContain('"amount":"20000000"'); expect(busy).toEqual([true, true, true, true, true]); expect(texts(chat).join('\n')).not.toContain('and this?');
     // Opened by the button of a card instead: the conversation is still known.
     editor = { workflow: { ...editor.workflow, workflowId: 'workflow-friday' }, error: null }; store(); accountAnswers = () => ({ text: 'Open Monday?', recall: ACCOUNT_RECALL.CARD, card: { kind: 'CONFIRM', write: { op: 'PLAN_NEW', leaves: { as: 'LOST' } } } as never }); replies([[account('manage_plans', { op: 'OPEN', ref: 'Monday' })]]); chat = await say('open Monday again');
     render().endFollowUps('workflow-monday'); editor = monday; store(); render(); chat.accountCardChanged(chat.accountCards[0]!.proposalId, null, { text: 'Opened your plan.', recall: accountRecall({ op: 'PLAN_OPEN' }), card: null }); await settled(); f.agent.mockClear(); await say('thanks');
@@ -229,6 +266,14 @@ describe('the account', () => {
       move(); await settled(); chat.accountCardChanged(card!.proposalId, null, { text: '“Ana” was removed.', recall: accountRecall({ op: 'RECIPIENT_REMOVE' }), card: null }); guarded.guardianCardChanged(pause!.proposalId, null, { ids: [], text: 'Paused My hidden loan.' }); guarded.automationCallChanged.report('x', { text: 'Paused.', recall: AUTOMATION_RECALL.PAUSE });
       expect(texts(await settled())).toEqual([]); f.agent.mockClear(); await say('hi'); expect(lastRequest().map(entry => entry.text)).toEqual(['hi']); harness.unmount(); harness.slots = []; await settled();
     }
+  });
+  it('a message that chooses another wallet is remembered whole when the model wrote first, and the language asked for holds', async () => {
+    let owner = reviewOwner; harness.unmount(); harness.slots = []; const draw = () => harness.render(() => useFlofiConversation({ owner: { namespace: 'eip155', address: owner }, epoch: 0, bridge: bridge(), direct: true, interfaceLanguage: language, accountScope: scope, conversation: { id: conversationId } as never }));
+    const wait = async () => { let chat = draw(); for (let i = 0, quiet = 0; i < 400 && quiet < 4; i++) { await new Promise(resolve => setTimeout(resolve, 4)); store(); chat = draw(); quiet = chat.busy ? 0 : quiet + 1; } return chat; }; await wait();
+    replies([[{ ask: { kind: 'LANGUAGE', asked: { language: 'PT' } } }]]); draw().send('responda em português'); await wait();
+    accountAnswers = async () => { owner = MARIA; await new Promise(resolve => setTimeout(resolve, 20)); return { text: 'Usando ela agora.', recall: accountRecall({ op: 'WALLET_SELECT' }), card: null }; }; replies([[account('manage_wallets', { op: 'SELECT', ref: 'Cold' }), swap()], 'Gas is a fee.']);
+    draw().send('what is gas? use my Cold wallet and swap 10 USDC to WETH on Base Sepolia'); const chat = await wait(); expect(said(chat).map(message => message.text)).toEqual(['Gas is a fee.', 'Usando ela agora.', expect.stringMatching(/^Adicionado ao seu fluxo/)]); expect(amounts()).toHaveLength(1);
+    f.agent.mockClear(); draw().send('and now?'); await wait(); expect(lastRequest().slice(0, 2).map(entry => entry.text)).toEqual(['what is gas? use my Cold wallet and swap 10 USDC to WETH on Base Sepolia', accountRecall({ op: 'WALLET_SELECT' })]); expect(f.agent.mock.calls.at(-1)![0]).toMatchObject({ replyLanguage: 'PT', languageAsked: true });
   });
   it('a plan opened by the message is still not changed when the wallet changed with it', async () => {
     await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps'); const monday: EditorState = { workflow: { ...editor.workflow, workflowId: 'workflow-monday' }, error: null };
@@ -307,6 +352,82 @@ describe('automations', () => {
   });
 });
 
+describe('proposals the person drops', () => {
+  const alerts = (...rules: Parameters<typeof alert>[]) => propose(rules.map(rule => alert(...rule)));
+  const drop = (...places: string[]) => automations({ op: 'DISMISS', places });
+  it('the one named closes, the answer says which, and the other keeps its place and its button, here and when the conversation is opened again', async () => {
+    replies([[alerts(['ETH', 'LT', '3000'], ['SOL', 'GT', '200'])]]); let chat = await say('two alerts'); const [eth, sol] = chat.automationCards, at = chat.cardAt(sol!.proposalId);
+    replies([[drop('1')]]); chat = await say('tira o primeiro'); expect(chat.automationCards.map(card => card.proposalId)).toEqual([sol!.proposalId]); expect(chat.cardAt(sol!.proposalId)).toBe(at);
+    const [answered] = said(chat); expect(said(chat)).toHaveLength(1); expect([answered!.text, ...answered!.notes!].join(' ')).toMatch(/^Proposta descartada\. Se .*ETH.*\$3\.000$/); expect(answered!.closed).toEqual([eth!.proposalId]);
+    chat = await reload(chat); expect(chat.automationCards.map(card => card.proposalId)).toEqual([sol!.proposalId]); f.agent.mockClear(); await say('ok'); expect(lastRequest().map(entry => entry.text).join('\n')).toMatch(/dismissed a proposed automation[^\n]*ETH/);
+    // Its button still creates it, and "the first" is now that one.
+    chat = render(); chat.automationCardChanged.report(sol!.proposalId, { text: 'Created.', recall: AUTOMATION_RECALL.CREATED }); chat.automationCardChanged.created(sol!.proposalId, ruleId('a'), { namespace: 'eip155', address: OWNER } as never); chat = await settled(); expect(chat.automationCards).toMatchObject([{ proposalId: sol!.proposalId, ruleId: ruleId('a') }]);
+    // One that was created is no proposal: nothing is dropped, the model hears it, and it stays.
+    replies([[drop('1')]], [[], 'It was created already.']); chat = await say('drop it'); expect(chat.automationCards).toHaveLength(1); expect(said(chat).map(message => message.text)).toEqual(['It was created already.']);
+  });
+  it('"cancel both" closes both, and one proposed again is that one and never two of it', async () => {
+    replies([[alerts(['ETH', 'LT', '3000'], ['SOL', 'GT', '200'])]]); await say('two alerts'); replies([[drop('ALL')]]); let chat = await say('cancel both alerts'); expect(chat.automationCards).toEqual([]); expect(said(chat)[0]!.notes).toHaveLength(2); expect((await reload(chat)).automationCards).toEqual([]);
+    replies([[alerts(['BTC', 'GT', '120000'], ['ETH', 'LT', '3000'])]]); chat = await say('bitcoin and ether alerts'); const [btc, eth] = chat.automationCards; replies([[alerts(['BTC', 'GT', '120000'])]]); chat = await say('the bitcoin one again');
+    expect(chat.automationCards).toHaveLength(2); expect(chat.automationCards.map(card => card.proposalId)).not.toContain(btc!.proposalId); expect(said(chat)[0]!.closed).toEqual([btc!.proposalId]); expect(chat.automationCards[0]!.proposalId).toBe(eth!.proposalId);
+    replies([[drop('2')]]); chat = await say('drop the second'); expect(chat.automationCards.map(card => card.proposalId)).toEqual([eth!.proposalId]);
+  });
+  it('and the rest of the same message is done', async () => {
+    replies([[alerts(['ETH', 'LT', '3000'], ['SOL', 'GT', '200'])]]); await say('two alerts'); replies([[drop('2'), swap()], 'Done as asked.']); const chat = await say('drop the second and swap 10 USDC to WETH on Base Sepolia');
+    expect(said(chat).map(message => message.text)).toEqual(['Done as asked.', 'Proposal dismissed.', expect.stringMatching(/^Swap added to your workflow/)]); expect(JSON.stringify(chat.automationCards.map(card => card.input))).toMatch(/3000/); expect(chat.automationCards).toHaveLength(1);
+  });
+  it('the first is the one seen first: an alert that took the place of a purchase stands where its message is', async () => {
+    replies([[alerts(['ETH', 'LT', '3000'], ['SOL', 'GT', '200'])]]); let chat = await say('two alerts'); const [eth, sol] = chat.automationCards; chat.automationCardChanged.alert(eth!.proposalId, { ...eth!.input, name: 'Alert in its place' } as never); chat = await settled(); expect(chat.automationCards).toHaveLength(2);
+    replies([[drop('1')]]); chat = await say('drop the first one'); expect(chat.automationCards.map(card => card.proposalId)).not.toContain(sol!.proposalId); expect(chat.automationCards[0]!.input).toMatchObject({ name: 'Alert in its place' });
+  });
+  const values = (chat: FlofiConversation) => chat.automationCards.map(card => /"(?:threshold|value)":"(\d+)"/.exec(JSON.stringify(card.input))![1]);
+  it('a number is of the cards on screen, when more were proposed than there is room for, live and opened again', async () => {
+    let chat = render(); for (const from of [1001, 1004, 1007]) { replies([[alerts(['ETH', 'LT', String(from)], ['SOL', 'GT', String(from + 1)], ['BTC', 'GT', String(from + 2)])]]); chat = await say('three alerts'); }
+    expect(values(chat)).toEqual(['1004', '1005', '1006', '1007', '1008', '1009']); replies([[drop('1')]]); chat = await say('drop the first'); expect(values(chat)).toEqual(['1005', '1006', '1007', '1008', '1009']); expect(said(chat)[0]!.notes!.join()).toContain('1,004');
+    // One that left the screen does not come back with the conversation once there is room for it.
+    chat = await reload(chat); expect(values(chat)).toEqual(['1005', '1006', '1007', '1008', '1009']); replies([[drop('5')]]); chat = await say('and the last'); expect(values(chat)).toEqual(['1005', '1006', '1007', '1008']);
+  });
+  it('beside the change of an automation that was created, a number is still of what is on screen, and the change is dropped with its card', async () => {
+    const changing = async () => {
+      conversationId = `cnv_${Math.random()}`; harness.unmount(); harness.slots = []; await settled(); replies([[alerts(['BTC', 'GT', '1001'], ['ETH', 'LT', '1002'])]]); const chat = await say('two alerts'), eth = chat.automationCards[1]!;
+      chat.automationCardChanged.report(eth.proposalId, { text: 'Created.', recall: AUTOMATION_RECALL.CREATED }); chat.automationCardChanged.created(eth.proposalId, ruleId('a'), { namespace: 'eip155', address: OWNER } as never); await settled();
+      replies([[propose([alert('ETH', 'LT', '1003')], { replaces: true })]]); const changed = await say('make the ETH one 1003'); expect(changed.automationCalls).toMatchObject([{ call: { op: 'REPLACE' } }]); expect(values(changed)).toEqual(['1001', '1002']); };
+    await changing(); replies([[drop('1')]]); let chat = await say('drop the first'); expect(values(chat)).toEqual(['1002']); expect(chat.automationCalls).toHaveLength(1);
+    await changing(); replies([[drop('2')]]); chat = await say('drop that change'); expect(values(chat)).toEqual(['1001', '1002']); expect(chat.automationCalls).toEqual([]); expect(said(chat)[0]!.notes!.join()).toContain('1,003');
+  });
+});
+
+describe('the language FloFi answers in', () => {
+  const speak = (language: string): AgentCall => ({ ask: { kind: 'LANGUAGE', asked: { language } } } as AgentCall);
+  const spokenIn = (chat: FlofiConversation) => said(chat).map(message => message.fixedLanguage || !message.language ? message.text : message.variants![chat.spokenLanguage ?? language].text);
+  it('is the one asked for, from the rest of that message on, for its own words and its cards, whatever the page is in', async () => {
+    language = 'PT'; accountAnswers = (_, given) => refused(given.language === 'EN' ? 'Your contacts.' : 'Seus contatos.'); let chat = await say('oi, tudo bem?'); expect(chat.spokenLanguage).toBeNull();
+    replies([[portfolio(), speak('EN'), account('manage_recipients', { op: 'LIST' }), automations({ op: 'LIST' })], 'Sure, in English.']); chat = await say('responde em inglês e mostra meu saldo, contatos e automações');
+    expect(said(chat).map(message => message.text.split('\n')[0])).toEqual(['Sure, in English.', 'From now on I’ll reply in English.', expect.stringMatching(/You have \$7,162\.00/), 'Your contacts.', 'Here are your saved automations.']); expect(chat.spokenLanguage).toBe('EN');
+    // It holds however the person writes, for a change of the plan and what FloFi asks after it too, and the model is told it was asked for.
+    replies([[swap()]]); chat = await say('troca 10 USDC por WETH na Base Sepolia'); expect(spokenIn(chat)[0]).toMatch(/^Swap added to your workflow/); expect(f.agent.mock.calls.at(-1)![0]).toMatchObject({ replyLanguage: 'EN', languageAsked: true });
+    // What a button of a card did is said in it too, and nothing of it is translated back by the page.
+    replies([[propose([alert('ETH', 'LT', '3000')])]]); chat = await say('me avisa se ETH cair abaixo de 3000'); chat.automationCardChanged.dismiss(chat.automationCards[0]!.proposalId); chat = await settled(); expect(chat.messages.at(-1)).toMatchObject({ text: 'Proposal dismissed.', language: 'EN', fixedLanguage: true });
+    // Opened again it is the same.
+    chat = await reload(chat); expect(chat.spokenLanguage).toBe('EN'); replies([[automations({ op: 'LIST' })]]); expect(said(await say('minhas automações'))[0]!.text).toBe('Here are your saved automations.'); expect(f.agent.mock.calls.at(-1)![0]).toMatchObject({ replyLanguage: 'EN', languageAsked: true });
+  });
+  it('is again the one the person writes in once they say so, in that same answer', async () => {
+    replies([[speak('PT')]]); let chat = await say('responda em português'); expect(said(chat).map(message => message.text)).toEqual(['A partir de agora, respondo em português.']); replies([[automations({ op: 'LIST' })]]); expect(said(await say('what are my automations?'))[0]!.text).toBe('Estas são suas automações salvas.');
+    replies([[speak('FOLLOW'), automations({ op: 'LIST' })]]); chat = await say('just answer me in the language I write in, and show my automations'); expect(said(chat).map(message => message.text)).toEqual(['From now on I’ll reply in the language you write in.', 'Here are your saved automations.']); expect(chat.spokenLanguage).toBeNull();
+    chat = await reload(chat); expect(chat.spokenLanguage).toBeNull(); replies([[automations({ op: 'LIST' })]]); expect(said(await say('mostra minhas automações, por favor'))[0]!.text).toBe('Estas são suas automações salvas.');
+  });
+  it('is never read from a phrase: one the model did not take for a request changes nothing, live or opened again', async () => {
+    replies([[], 'Claro.']); let chat = await say('responda em português'); expect(chat.spokenLanguage).toBeNull(); chat = await reload(chat); expect(chat.spokenLanguage).toBeNull(); replies([[automations({ op: 'LIST' })]]); expect(said(await say('what are my automations?'))[0]!.text).toBe('Here are your saved automations.');
+  });
+  it('gives way to the language of the app, when that is what is asked for later', async () => {
+    replies([[speak('EN')]]); await say('answer in English'); accountAnswers = () => { language = 'PT'; return { text: 'O FloFi agora está em português.', recall: accountRecall({ op: 'LANGUAGE' }), card: null }; };
+    replies([[account('manage_settings', { op: 'LANGUAGE', value: 'PT' }), automations({ op: 'LIST' })]]); let chat = await say('put FloFi in Portuguese and show my automations'); expect(said(chat).map(message => message.text)).toEqual(['O FloFi agora está em português.', 'Estas são suas automações salvas.']); expect(chat.spokenLanguage).toBe('PT');
+    chat = await reload(chat); expect(chat.spokenLanguage).toBe('PT'); replies([[automations({ op: 'LIST' })]]); expect(said(await say('what are my automations?'))[0]!.text).toBe('Estas são suas automações salvas.');
+  });
+  it('an open confirmation is asked again in it, and its button still confirms', async () => {
+    await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps'); patch = reviewed(); await press('Review workflow'); replies([[speak('PT')]]); let chat = await say('responda em português'); const asked = chat.messages.at(-1)!; expect(asked.text).toBe('Você confirma este fluxo?'); chat = await press(asked.options![0]!, asked.id); expect(chat.messages.some(message => /^Fluxo confirmado/.test(message.text))).toBe(true);
+  });
+});
+
 describe('Guardians', () => {
   it('a pause and a new threshold are cards with their own buttons: nothing changes until one is pressed', async () => {
     replies([[guardians({ op: 'PAUSE', which: { ref: 'ALL' } })]]); let chat = await say('pausa meu guardian'); expect(chat.guardianCards).toHaveLength(1); expect(chat.guardianCards[0]!.card).toMatchObject({ kind: 'CHANGE', change: 'PAUSE', chosen: [guardianId('a')] });
@@ -344,6 +465,17 @@ describe('guided flows, costs and blockers', () => {
   });
 });
 
+describe('"add another action or review?", asked right after a step was added', () => {
+  it.each(['cancela', 'Cancelar.', 'cancel', 'stop'])('"%s" is about that step: the model takes it back, and FloFi never says "fine" and keeps it', async text => {
+    await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps'); expect(amounts()).toHaveLength(1); replies([[plan('remove_workflow_step', { target: { step: null, ordinal: null }, scope: null, all: true })]]);
+    await say(text); expect(f.agent).toHaveBeenCalledTimes(1); expect(lastRequest().at(-1)!.text).toBe(text); expect(amounts()).toEqual([]);
+  });
+  it('a plain no closes the question and keeps the step, with no model; without the agent "cancel" is a no as it was', async () => {
+    await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps'); await say('no'); expect(f.agent).not.toHaveBeenCalled(); expect(amounts()).toHaveLength(1);
+    f.agentOn = false; harness.unmount(); harness.slots = []; await settled(); await say('swap 5 USDC to WETH on Base Sepolia slippage 100 bps'); const kept = amounts(), chat = await say('cancel'); expect(f.agent).not.toHaveBeenCalled(); expect(amounts()).toEqual(kept); expect(said(chat)[0]!.text).toContain('Nothing was signed or sent');
+  });
+});
+
 describe('FloFi\'s confirmation', () => {
   /** A plan simulated and waiting for "Do you confirm this workflow?". */
   async function confirming() { await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps'); patch = reviewed(); const chat = await press('Review workflow'); const question = chat.messages.at(-1)!; expect(question.question).toBe('Do you confirm this workflow?'); return question; }
@@ -367,6 +499,67 @@ describe('FloFi\'s confirmation', () => {
     const chat = await press('Yes, I confirm', question.id); expect(chat.messages.some(message => /^Workflow confirmed/.test(message.text))).toBe(false); expect(controls.request).not.toHaveBeenCalled(); expect(controls.authorize).not.toHaveBeenCalled();
   });
   it('a plain no closes it', async () => { await confirming(); const chat = await say('não'); expect(f.agent).not.toHaveBeenCalled(); expect(chat.messages.some(message => /^Workflow confirmed/.test(message.text))).toBe(false); replies([[], 'Yes to what?']); await say('yes'); expect(f.agent).toHaveBeenCalledTimes(1); });
+});
+
+describe('what an answer left to press', () => {
+  it('stays there after the button of a card of the same answer, and leaves with the next message', async () => {
+    replies([[steps([act.swap({ network: 'BASE_SEPOLIA', inputAsset: 'USDC', outputAsset: null, amount: '10' })]), propose([alert('ETH', 'LT', '3000')])]], [[], 'Which token do you want?']); let chat = await say('swap 10 USDC on Base Sepolia, and alert me if ETH falls below 3000');
+    const question = said(chat)[0]!, [card] = chat.automationCards; expect(chat.pressable(question.id)).toBe(true); chat.automationCardChanged.report(card!.proposalId, { text: 'Created.', recall: AUTOMATION_RECALL.CREATED }); chat.automationCardChanged.created(card!.proposalId, ruleId('e'), { namespace: 'eip155', address: OWNER } as never); chat = await settled();
+    expect(texts(chat).at(-1)).toBe('Created.'); expect(chat.pressable(question.id)).toBe(true); chat = await say('thanks'); expect(chat.pressable(question.id)).toBe(false);
+  });
+  it('is over once FloFi goes on by itself', async () => {
+    await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps'); const plan = render().messages.at(-1)!; expect(render().pressable(plan.id)).toBe(true); patch = reviewed(); const chat = await press('Review workflow', plan.id); expect(chat.messages.at(-1)!.question).toBe('Do you confirm this workflow?'); expect(chat.pressable(plan.id)).toBe(false);
+  });
+});
+
+describe('what the model is told of the amounts of a plan', () => {
+  let tab: Map<string, string>;
+  /** Another browser tab, or this one: what it keeps, or nothing. */
+  const inTab = (kept: Map<string, string>) => { tab = kept; vi.stubGlobal('window', { addEventListener: () => undefined, removeEventListener: () => undefined, sessionStorage: { get length() { return tab.size; }, key: (at: number) => [...tab.keys()][at] ?? null, getItem: (key: string) => tab.get(key) ?? null, setItem: (key: string, value: string) => { tab.set(key, value); }, removeItem: (key: string) => { tab.delete(key); } } }); };
+  beforeEach(() => { inTab(new Map()); });
+  /** The plan as the last request says it. */
+  const told = async (text = 'what is slippage?') => { f.agent.mockClear(); await say(text); return JSON.stringify((f.agent.mock.calls.at(-1)![0] as { context: unknown }).context); };
+  const HIDDEN = /shown only to the user/;
+  /** What is saved as this plan, whoever made it and wherever. */
+  const saved = (id: string, amount: string): EditorState => { let next: EditorState = { workflow: emptyWorkflow(id), error: null }; for (const command of [`swap ${amount} USDC to WETH on Base Sepolia slippage 100 bps`, 'supply 7.25 USDC to Aave on Base Sepolia']) next = editorReducer(next, parseLocalCommand(command, next.workflow, context, OWNER), context); expect(next.error).toBeNull(); return next; };
+  /** Opened as the page opens one: the chat's follow-ups end first. */
+  const open = async (state: EditorState) => { render().endFollowUps(state.workflow.workflowId); editor = state; undoable = false; store(); return settled(); };
+  /** Changed on the Canvas, by hand. */
+  const onCanvas = async (command: Partial<Command>) => { editor = editorReducer(editor, { source: 'CANVAS', baseRevision: editor.workflow.revision, ...command } as Command, context); expect(editor.error).toBeNull(); undoable = true; store(); return settled(); };
+  const swapNode = () => editor.workflow.nodes.find(node => node.actionType.includes('swap'))!.nodeId;
+  it('the first plan of a page, from the first word: what the person puts in it is told, by a command, by the model or on the Canvas', async () => {
+    expect(await told()).not.toMatch(HIDDEN); await say('swap 11.5 USDC to WETH on Base Sepolia slippage 100 bps'); expect(await told()).toContain('11.5'); replies([[steps([act.swap({ network: 'BASE_SEPOLIA', inputAsset: 'USDC', outputAsset: 'WETH', amount: '12.5' })])]]); await say('and then 12.5 USDC more to WETH');
+    await onCanvas({ type: 'SET_SWAP_AMOUNT', nodeId: swapNode(), amount: '13.5' } as never); const now = await told(); expect(now).toMatch(/13\.5/); expect(now).toMatch(/12\.5/); expect(now).not.toMatch(HIDDEN);
+    // A new conversation about it, and a reload of this tab, know the same.
+    conversationId = 'cnv_two'; await settled(); expect(await told()).toContain('13.5'); await reload(render()); expect(await told()).not.toMatch(HIDDEN);
+  });
+  it('one that was opened says none, live or after a reload, and what is changed in it here is told', async () => {
+    await open(saved('workflow-saved-a', '18.993827')); expect(await told('what does this plan do?')).toMatch(HIDDEN); expect(sent()).not.toMatch(/18[.,]99|7\.25/);
+    await onCanvas({ type: 'SET_SWAP_AMOUNT', nodeId: swapNode(), amount: '15.5' } as never); const changed = await told(); expect(changed).toContain('15.5'); expect(changed).toMatch(HIDDEN); expect(changed).not.toMatch(/18[.,]99|7\.25/);
+    // Undone, it is the figure it came with.
+    const { workflow } = saved('workflow-saved-a', '18.993827'); editor = { workflow: { ...workflow, revision: editor.workflow.revision + 1 }, error: null }; store(); await settled(); expect(await told()).not.toMatch(/18[.,]99|7\.25/);
+    replies([[plan('change_workflow_step', { mode: 'EDIT', target: { step: 'SWAP', ordinal: null }, changes: { amount: '16.5' } })]]); await say('make the swap 16.5'); expect(await told()).toContain('16.5'); await reload(render()); const again = await told(); expect(again).toContain('16.5'); expect(again).not.toMatch(/18[.,]99|7\.25/);
+  });
+  it('a change of one by how much still works, FloFi does the sum, and the result is as private as what it was made from', async () => {
+    await open(saved('workflow-saved-b', '4.993827')); replies([[plan('change_workflow_step', { mode: 'EDIT', target: { step: 'SWAP', ordinal: null }, changes: { amountChange: { op: 'INCREASE', value: '10', unit: 'TOKEN' } } })]]); const chat = await say('aumenta o swap em 10');
+    expect(amounts()[0]).toContain('"amount":"14993827"'); expect(said(chat).flatMap(message => [message.text, ...message.notes ?? []]).join(' ')).toMatch(/14[.,]993827/); expect(await told()).toMatch(HIDDEN); expect(sent()).not.toMatch(/4[.,]993827/);
+    // The same of one the person wrote is told.
+    await open({ workflow: emptyWorkflow('workflow-mine-b'), error: null }); await say('swap 3.5 USDC to WETH on Base Sepolia slippage 100 bps'); replies([[plan('change_workflow_step', { mode: 'EDIT', target: { step: 'SWAP', ordinal: null }, changes: { amountChange: { op: 'INCREASE', value: '10', unit: 'TOKEN' } } })]]); await say('increase the swap by 10'); expect(await told()).toContain('13.5');
+  });
+  it('one made here is known here and nowhere else: another tab, a copy the tab forgot, or this one after signing out say none', async () => {
+    await say('swap 17.5 USDC to WETH on Base Sepolia slippage 100 bps'); expect(await told()).toContain('17.5'); const mine = editor;
+    inTab(new Map()); harness.unmount(); harness.slots = []; editor = mine; store(); await settled(); expect(await told()).toMatch(HIDDEN); expect(sent()).not.toContain('17.5');
+  });
+  it('one opened by a card, by the page itself or changed elsewhere since is judged by what this tab knows of it', async () => {
+    await say('swap 14.5 USDC to WETH on Base Sepolia slippage 100 bps'); const mine = editor, other = saved('workflow-saved-c', '6.123456'); accountAnswers = async () => { render().endFollowUps('workflow-saved-c'); editor = other; undoable = false; store(); render(); return { text: 'Opened.', recall: accountRecall({ op: 'PLAN_OPEN' }), card: null }; };
+    replies([[account('manage_plans', { op: 'OPEN', ref: 'Rent' })]]); await say('open my Rent plan'); expect(await told()).not.toContain('6.123456');
+    // Back to the one made here: the same plan. Saved again on another device, only what is new in it is not known.
+    await open(mine); expect(await told()).toContain('14.5'); await open({ workflow: { ...saved(mine.workflow.workflowId, '14.5').workflow, revision: 9 }, error: null }); const now = await told(); expect(now).toContain('14.5'); expect(now).not.toContain('7.25'); expect(now).toMatch(HIDDEN);
+  });
+  it('an amount FloFi wrote on the Canvas from the balance is as private as the same button\'s in the chat', async () => {
+    await say('swap 10.75 USDC to WETH on Base Sepolia slippage 100 bps'); takenFromBalance('19.876543'); await onCanvas({ type: 'SET_SWAP_AMOUNT', nodeId: swapNode(), amount: '19.876543' } as never); const now = await told(); expect(now).toMatch(HIDDEN); expect(sent()).not.toContain('19.876543');
+  });
+  it('without a model nothing is recorded', async () => { f.agentOn = false; harness.unmount(); harness.slots = []; await settled(); tab.clear(); await say('swap 10.25 USDC to WETH on Base Sepolia slippage 100 bps'); expect([...tab.keys()].filter(key => key.includes('derived'))).toEqual([]); });
 });
 
 describe('the assistant does not answer', () => {
@@ -394,7 +587,49 @@ describe('one message at a time', () => {
   it('nothing typed while a turn is being answered is taken, and stopping it keeps what was done and does nothing more', async () => {
     const late = deferred<AccountAnswer>(); accountAnswers = () => late.promise; replies([[portfolio(), account('manage_recipients', { op: 'LIST' }), swap()]]); render().send('my balance, my contacts and swap 10 USDC to WETH on Base Sepolia');
     for (let i = 0; i < 20; i++) { await new Promise(resolve => setTimeout(resolve, 4)); render(); } expect(texts(render()), 'the message and its first answer').toHaveLength(2); render().send('and this?'); expect(render().messages.filter(message => message.role === 'you')).toHaveLength(1);
-    expect(render().copilot.stoppable).toBe(true); render().copilot.stop(); late.resolve(refused('Your contacts.')); const chat = await settled(); expect(amounts()).toEqual([]); expect(texts(chat).at(-1), 'what the account did is said').toBe('Your contacts.'); expect(f.agent).toHaveBeenCalledTimes(1); expect(said(await say('hi')).map(message => message.text)).toEqual(['Hello.']);
+    expect(render().copilot.stoppable).toBe(true); render().copilot.stop(); late.resolve(refused('Your contacts.', ACCOUNT_RECALL.SHOWN)); const chat = await settled(); expect(amounts()).toEqual([]); expect(texts(chat).at(-1), 'what the account did is said').toBe('Your contacts.'); expect(f.agent).toHaveBeenCalledTimes(1); expect(said(await say('hi')).map(message => message.text)).toEqual(['Hello.']);
+    // The next request says what was asked for, what was done, and that the rest was stopped.
+    const heard = lastRequest().map(entry => entry.text); expect(heard[0]).toBe('my balance, my contacts and swap 10 USDC to WETH on Base Sepolia'); expect(heard).toHaveLength(5); expect(heard.slice(2)).toEqual([ACCOUNT_RECALL.SHOWN, expect.stringMatching(/^The user stopped the answer here/), 'hi']);
+  });
+  it('an answer stopped while it is written keeps what was written, asks the model for nothing more, and both are known to the next message', async () => {
+    writes([{ text: 'Slippage is a price' }, { text: 'Slippage is a price move that' }], answer([swap()], 'Slippage is a price move that grows.')); render().send('what is slippage? then swap 10 USDC to WETH on Base Sepolia'); for (let i = 0; i < 200 && render().copilot.streamed?.text !== 'Slippage is a price move that'; i++) await new Promise(resolve => setTimeout(resolve, 1));
+    render().copilot.stop(); const chat = await settled(); expect(said(chat).map(message => message.text)).toEqual(['Slippage is a price move that']); expect(chat.copilot.streamed).toBeNull(); expect(amounts()).toEqual([]);
+    await say('go on'); expect(lastRequest().map(entry => entry.text)).toEqual(['what is slippage? then swap 10 USDC to WETH on Base Sepolia', 'Slippage is a price move that', expect.stringMatching(/^The user stopped the answer here/), 'go on']);
+  });
+  it('one stopped before anything is written says nothing, and the message is still what the next one is about', async () => {
+    writes([{ tools: ['resolve_asset'] }], answer([swap()]), () => new Promise(resolve => setTimeout(resolve, 60))); render().send('swap 10 USDC to WETH on Base Sepolia for me please'); for (let i = 0; i < 100 && !render().copilot.stoppable; i++) await new Promise(resolve => setTimeout(resolve, 1)); render().copilot.stop(); const chat = await settled();
+    expect(said(chat)).toEqual([]); expect(amounts()).toEqual([]); await say('make it 20 instead'); expect(lastRequest().map(entry => [entry.role, entry.text])).toEqual([['user', 'swap 10 USDC to WETH on Base Sepolia for me please'], ['assistant', expect.stringMatching(/^The user stopped the answer here/)], ['user', 'make it 20 instead']]);
+  });
+});
+
+describe('whom a payment goes to', () => {
+  const OTHER = '0x6666666666666666666666666666666666666666', plans = () => JSON.stringify(editor.workflow).toLowerCase();
+  beforeEach(() => setActiveNetworkScope('PUBLIC_MAINNET'));
+  it('the contacts read for it are those of the account the page was loaded for, and another account\'s name pays nobody and is told to no model', async () => {
+    await say('hello'); expect(f.contactsRead).toHaveBeenLastCalledWith({ ifStale: true, scope: 'A'.repeat(32) });
+    // Another tab signed in to a second account: the store answers so and drops the list. What the person writes next still names their own contact.
+    f.recipients = []; f.contactsCode = 'ACCOUNT_SESSION_CHANGED'; replies([[send({ recipientRef: '#1' })]], [[], 'Which wallet?']); const chat = await say('send 10 USDC to Ana on Base');
+    expect(plans()).not.toContain('transfer'); expect(said(chat).map(message => message.text)).toEqual(['Which wallet?']); expect(lastRequest().at(-1)!.text).toBe('send 10 USDC to [#1] on Base');
+  });
+  it('nor is a Bitcoin address of another account offered to receive a purchase', async () => {
+    f.recipients = []; replies([[guided({ action: 'BITCOIN_BUY', asset: 'USDC', network: 'BASE', amount: '50', amountUnit: 'ASSET' })]]); await say('buy bitcoin with 50 USDC on Base');
+    expect(f.bitcoinRead).toHaveBeenCalledWith(null, 'A'.repeat(32)); for (const [given] of f.contactsRead.mock.calls) expect(given).toEqual({ ifStale: true, scope: 'A'.repeat(32) });
+  });
+  it('the contact the message names is never left out for an address written earlier about something else', async () => {
+    replies([[], 'It could be.']); await say(`is ${OTHER} a scam?`); replies([[send({ recipient: OTHER })]], [[], 'To whom?']); let chat = await say('send 10 USDC to Ana on Base'); expect(plans()).not.toContain(OTHER); expect(said(chat).map(message => message.text)).toEqual(['To whom?']);
+    // In the same message it may be the new one of that contact: it is paid, and the proposal says whom it does not pay.
+    replies([[send({ recipient: OTHER })]]); chat = await say(`send 10 USDC to ${OTHER} on Base, Ana gave it to me`); expect(plans()).toContain(OTHER); expect(said(chat).flatMap(message => message.notes ?? [])).toContain('“Ana” is in your message, and this pays another address.');
+  });
+  it('nor is the second of two contacts, when the first is paid', async () => {
+    f.recipients = [...f.recipients, { ...f.recipients[0] as object, id: 'r-maria', label: 'Maria', address: MARIA }]; replies([[], 'It could be.']); await say(`is ${OTHER} a scam?`);
+    const pay = (second: Record<string, unknown>) => steps([act.transfer({ network: 'BASE', asset: 'USDC', amount: '10', recipient: null, recipientRef: '#1' } as never), act.transfer({ network: 'BASE', asset: 'USDC', amount: '5', recipient: null, ...second } as never)]);
+    replies([[pay({ recipient: OTHER })]], [[], 'To whom?']); let chat = await say('on Base send 10 USDC to Ana and 5 USDC to Maria'); expect(plans()).not.toContain(OTHER); expect(plans()).not.toContain(ANA); expect(said(chat).map(message => message.text)).toEqual(['To whom?']);
+    replies([[pay({ recipientRef: '#2' })]]); chat = await say('on Base send 10 USDC to Ana and 5 USDC to Maria'); expect(said(chat)[0]!.text).toMatch(/^I prepared a batch payment of 15 USDC to Ana and Maria/); expect(plans()).toContain(MARIA);
+  });
+  it('a change nobody asked for is in the sentence that says what was changed', async () => {
+    replies([[], 'It could be.']); await say(`is ${OTHER} a scam?`); replies([[send({ recipientRef: '#1' })]]); await say('send 10 USDC to Ana on Base'); expect(plans()).toContain(ANA);
+    replies([[plan('change_workflow_step', { mode: 'EDIT', target: { step: null, ordinal: null }, changes: { amount: '20', recipient: OTHER } })]]); const chat = await say('make it 20');
+    expect(said(chat)[0]!.text).toBe('Send: 10 → 20 USDC · 0x3333…3333 → 0x6666…6666.');
   });
 });
 

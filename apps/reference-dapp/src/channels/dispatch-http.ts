@@ -16,6 +16,7 @@ import { channelInterpreter } from './core/interpreter.ts';
 import { channelLiveCopilot } from '../server/copilot-runtime.ts';
 import { channelLogger, type ChannelLogSink } from './core/log.ts';
 import { createChannelService } from './core/service.ts';
+import { CHANNEL_RUN_MS } from './core/turn-time.ts';
 import type { ChannelVisualRenderer } from './core/types.ts';
 import { channelLendingMarkets, channelLendingReads } from './lending.ts';
 import { channelPublicTools, channelYieldReads } from './yields.ts';
@@ -47,7 +48,7 @@ function authorized(request: Request, digest: Buffer | null): Response | null {
 }
 
 export async function handleChannelDispatch(request: Request, options: ChannelOperatorOptions = {}): Promise<Response> {
-  const env = options.env ?? process.env, log = channelLogger(options.logger), now = options.now ?? (() => new Date());
+  const env = options.env ?? process.env, log = channelLogger(options.logger), now = options.now ?? (() => new Date()), until = now().getTime() + CHANNEL_RUN_MS.dispatch;
   if (request.method !== 'GET' && request.method !== 'POST') return json(405, { ok: false, code: 'METHOD_NOT_ALLOWED' });
   const result = readChannelDeployment(env);
   if (!result.ok) return json(404, { ok: false, code: 'ROUTE_NOT_FOUND' });
@@ -75,14 +76,14 @@ export async function handleChannelDispatch(request: Request, options: ChannelOp
       const mode = env.FLOFI_COPILOT === 'live' ? 'live' : 'replay';
       if (copilotMetricsEnabled(env, mode)) await recordCopilotMetrics(() => persistCopilotTurn(host, mode, record, 'SERVER', now()));
     },
-    previewTimeoutMs: 30_000, /* a 60 s function: the agent turn and the preview must both fit */ agentTurnMs: 20_000, subscriptions: channelSubscriptions(env, host),
+    previewTimeoutMs: 30_000, /* a 60 s function: `until` shares it between the agent turn, its reads, the preview and the sends (`core/turn-time.ts`) */ agentTurnMs: 20_000, until, subscriptions: channelSubscriptions(env, host),
     lending: channelLendingReads(env, adapter.channel),
     market: adapter.channel === 'TELEGRAM' ? channelMarketReads(env, host, store, now) : null, yields: adapter.channel === 'TELEGRAM' ? channelYieldReads(env, admitted) : null,
     visuals: options.visuals !== undefined ? options.visuals : channelVisualRenderer,
     catalogs: authoringCatalogPreparer(env), learning: channelLearning(env, host, adapter.channel),
     ...options.sleep ? { sleep: options.sleep } : {}, ...options.random ? { random: options.random } : {} })]));
   try {
-    const summary = await dispatchChannels({ core, store, platform, log, now, adapters: providers.adapters, services, ...options.sleep ? { sleep: options.sleep } : {},
+    const summary = await dispatchChannels({ core, store, platform, log, now, until, adapters: providers.adapters, services, ...options.sleep ? { sleep: options.sleep } : {},
       ...options.random ? { random: options.random } : {} },
       options.limits ?? DISPATCH_LIMITS);
     return json(200, { ok: true, object: 'channel_dispatch', ...summary });

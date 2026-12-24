@@ -42,13 +42,15 @@ const Address = ({ value }: { readonly value: string }) => <span className={styl
 function ConfirmCard({ record, write, account, disabled, onChoose, onChange, close }: Shared & { readonly record: AccountCardRecord; readonly write: Extract<AccountCard, { readonly kind: 'CONFIRM' }>['write']; readonly onChange: AccountCardChanged; close(): void }) {
   const language = useAccountLanguage(), words = accountLabels(language), view = accountConfirmView(write, language), [busy, setBusy] = useState(false), [problem, setProblem] = useState<{ readonly text: string; readonly card: AccountCard | null } | null>(null);
   const pressed = useRef(false);
-  async function press() {
+  /** `instead`: the other way on, when this change cannot be made as it is. */
+  async function press(instead: AccountCard | null = null) {
     if (pressed.current) return;
     pressed.current = true; setBusy(true); setProblem(null);
-    const outcome = await account.press(record, language).finally(() => { pressed.current = false; setBusy(false); });
+    const outcome = await account.press(instead ? { ...record, card: instead } : record, language).finally(() => { pressed.current = false; setBusy(false); });
     if (outcome.status === 'DONE') onChange(record.proposalId, null, { text: outcome.text, recall: outcome.recall, card: outcome.card, ...outcome.left ? { left: true as const } : {} });
     else if (outcome.status !== 'CANCELLED') setProblem({ text: outcome.text, card: outcome.card });
   }
+  const other = problem?.card?.kind === 'CONFIRM' ? { card: problem.card, view: accountConfirmView(problem.card.write, language) } : null;
   return <Frame title={view.title}>
     {view.rows.length > 0 && <dl className={styles.rows}>{view.rows.map(({ label, value, full }, at) => <div key={at} className={styles.row}><dt>{label}</dt><dd>{full ? <Address value={value}/> : value}</dd></div>)}</dl>}
     {view.notes.map(note => <p key={note} className={styles.note}>{note}</p>)}
@@ -57,6 +59,7 @@ function ConfirmCard({ record, write, account, disabled, onChoose, onChange, clo
     {problem?.card?.kind === 'PAGE' && <PageCard page={problem.card.page} account={account}/>}
     <div className="automation-row-actions copilot-options">
       <button type="button" className="chat-action" data-variant={view.danger ? 'destructive' : 'primary'} aria-busy={busy || undefined} disabled={disabled || busy} onClick={() => void press()}>{problem ? words.again : view.button}</button>
+      {other && <button type="button" className="chat-action" data-variant={other.view.danger ? 'destructive' : 'primary'} disabled={disabled || busy} onClick={() => void press(other.card)}>{other.view.button}</button>}
       <button type="button" className="chat-action" data-variant="secondary" disabled={busy} onClick={close}>{words.close}</button></div>
   </Frame>;
 }

@@ -17,11 +17,35 @@ runtime. API and worker share PostgreSQL state. See the
 
 Preserve public mainnet scope, registry capabilities, workflow continuity,
 privacy, tenant and wallet isolation, fee gates and explicit wallet authorization.
-AI can propose only. No signing delegation, custody, transaction agents or
-real submissions. Fail closed and preserve reconciliation and recovery.
+AI can propose only: this covers financial execution and security-sensitive
+authority, not the account changes below. No signing delegation, custody,
+transaction agents or real submissions. Fail closed and preserve reconciliation
+and recovery.
 Never request, print or commit secrets. Disposable keys belong in 0600 files
 under /tmp. Never invent action or network support. A skipped test is not a
 pass. Browser and fork tests use closed replay and loopback only.
+
+## AI orchestration
+
+- The model is the primary interpreter of what a person writes. Never add a regex,
+  phrase list or keyword route for understanding. FloFi's readers serve exact
+  commands, answers to its own questions, validation and turns without a model.
+  They never override what the model understood.
+- Deterministic services resolve, validate, calculate and evaluate every financial
+  structure. A value nobody gave is asked for.
+- Tools of the [catalogue](apps/reference-dapp/src/platform/tool-catalogue.ts) may make
+  authorized non-financial account changes, with server ownership checks and the
+  confirmation in their row. Say it is done only after the service answered.
+- Financial authority does not change: proposal, simulation, Review and the owner's
+  wallet signature. Never take consent from conversation.
+- Never silently substitute a protocol, asset, network, amount, recipient or
+  operation. Ask, or say what FloFi cannot do.
+- Privacy and authorization limits are mandatory. The chat sends its model provider
+  no balance, position, saved contact or amount derived from them.
+- Evaluate every new user-facing capability for the chat: a catalogue row and its
+  tool, or a gap in the build record.
+- Test the intent, tool and resulting state, never the reply's wording. A scripted
+  model proves plumbing. Report live-model acceptance separately from CI.
 
 ## Work
 

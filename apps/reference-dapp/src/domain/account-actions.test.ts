@@ -290,6 +290,17 @@ describe('wallets', () => {
     expect(run('manage_wallets', { op: 'REMOVE', which: 'CURRENT' }, { wallets: { list: [wallet({ managed: true })] } })).toMatchObject({ kind: 'REFUSED', card: { kind: 'PAGE', page: 'EXPORT_KEY' } });
     expect(run('manage_wallets', { op: 'REMOVE', ref: 'Phantom' })).toMatchObject({ kind: 'REFUSED', text: expect.stringContaining('only connected') });
   });
+  it.each([
+    ['rename my wallet to Cold vault', {}], ['renomeia minha carteira para Cold vault', { which: 'CURRENT' }], ['ponle Cold vault a mi billetera', { which: 'LAST' }],
+  ])('"%s": the only one there is needs no question', (said, ref) => {
+    const alone = { wallets: { list: [wallet({ shown: false })] }, words: [said] };
+    expect(run('manage_wallets', { op: 'RENAME', label: 'Cold vault', ...ref }, alone)).toMatchObject({ kind: 'DO', write: { op: 'WALLET_RENAME', key: 'account:evm', from: 'Main', label: 'Cold vault' } });
+    // The only one of the network they named is that one; two are asked about, and so is one of a list that may miss some.
+    expect(run('manage_wallets', { op: 'RENAME', label: 'Cold vault', ecosystem: 'SOLANA', ...ref }, { words: [said] })).toMatchObject({ kind: 'DO', write: { key: 'solana' } });
+    expect(picks(run('manage_wallets', { op: 'RENAME', label: 'Cold vault' }, { words: [said] }))).toEqual(['Main', 'Phantom']); expect(picks(run('manage_wallets', { op: 'RENAME', label: 'Cold vault', ...ref }, { ...alone, wallets: { ...alone.wallets, unread: true } }))).toEqual(['Main']);
+    // One they named and FloFi does not have is not "the only one"; and removing it still waits for its button.
+    expect(run('manage_wallets', { op: 'RENAME', ref: 'Ledger', label: 'Cold vault' }, alone)).toMatchObject({ kind: 'ASK' }); expect(run('manage_wallets', { op: 'REMOVE' }, alone)).toMatchObject({ kind: 'CARD', card: { kind: 'CONFIRM', write: { op: 'WALLET_REMOVE' } } });
+  });
   it('show their own address whole, by network, and lead to the page for a key', () => {
     expect(run('manage_wallets', { op: 'RECEIVE' })).toMatchObject({ kind: 'SHOW', text: expect.stringMatching(/These are your addresses\. The EVM one is the same.*The Solana one only receives on Solana\./), card: { only: ['account:evm', 'solana'] } });
     expect(run('manage_wallets', { op: 'RECEIVE', ecosystem: 'SOLANA' }, { wallets: { list: [wallet()] } })).toMatchObject({ kind: 'CARD', card: { write: { op: 'WALLET_CONNECT', ecosystem: 'SOLANA' } } });
@@ -347,6 +358,8 @@ describe('saved plans', () => {
   it('copies, archives, deletes and simulates again', () => {
     expect(run('manage_plans', { op: 'DUPLICATE', ref: 'Weekly DCA' })).toMatchObject({ kind: 'DO', write: { op: 'PLAN_DUPLICATE', id: 'workflow-1', name: 'Weekly DCA (copy)' } });
     expect(run('manage_plans', { op: 'DUPLICATE' })).toMatchObject({ kind: 'DO', write: { op: 'PLAN_DUPLICATE', id: null } });
+    // A copy of what is on the Canvas names the plan that is there: its button can be pressed after another one was opened.
+    expect(run('manage_plans', { op: 'DUPLICATE', which: 'CURRENT', label: 'Zeta' }, { plans: { canvas: { id: 'workflow-9', name: 'Mine', steps: 2, settingUp: false, incomplete: false, saved: false, owner } } })).toMatchObject({ kind: 'CARD', card: { write: { op: 'PLAN_DUPLICATE', id: null, canvas: 'workflow-9', name: 'Zeta' } } });
     const long = run('manage_plans', { op: 'DUPLICATE', ref: 'L'.repeat(80) }, { plans: { list: [{ id: 'l', name: 'L'.repeat(80), updatedAt: at }] } }); expect((write(long) as { name: string }).name).toHaveLength(80);
     expect(run('manage_plans', { op: 'ARCHIVE', ref: 'Weekly DCA' })).toMatchObject({ kind: 'CARD', text: 'Archive “Weekly DCA”? It leaves this list for good.' }); expect(run('manage_plans', { op: 'DELETE', which: 'CURRENT' })).toMatchObject({ kind: 'REFUSED', text: 'This plan is not saved yet.' });
     expect(run('manage_plans', { op: 'PREPARE', ref: 'Weekly DCA' })).toMatchObject({ kind: 'DO', write: { op: 'PLAN_PREPARE', leaves: { as: 'NOTHING' } } }); expect(run('manage_plans', { op: 'PREPARE', which: 'CURRENT' }, { plans: { opening: 'GUARDIAN_PREPARE_WORKFLOW_UNFINISHED' } })).toMatchObject({ kind: 'DO', write: { id: 'workflow-9' } });
@@ -372,8 +385,21 @@ describe('settings, activity and pages', () => {
 const SAMPLES: readonly AccountWrite[] = [{ op: 'RECIPIENT_SAVE', label: 'Ana', address: EVM, ecosystem: 'EVM', own: null }, { op: 'RECIPIENT_RENAME', id: ana.id, from: 'Ana', address: EVM, label: 'Bia' }, { op: 'RECIPIENT_CHANGE_ADDRESS', id: ana.id, label: 'Ana', from: EVM, address: SOL, ecosystem: 'SOLANA', own: 'Main' },
   { op: 'RECIPIENT_REMOVE', id: ana.id, label: 'Ana', address: EVM }, { op: 'WALLET_SELECT', key: 'k', label: 'Main', address: OWN_EVM }, { op: 'WALLET_RENAME', key: 'k', from: 'Main', address: OWN_EVM, label: 'Cofre' }, { op: 'WALLET_REMOVE', key: 'k', label: 'Main', address: OWN_EVM, device: true },
   { op: 'WALLET_CONNECT', key: null, label: null, address: null, ecosystem: null }, { op: 'WALLET_CONNECT', key: 'k', label: 'Main', address: OWN_EVM, ecosystem: 'EVM' }, { op: 'PLAN_SAVE', id: 'w', name: 'DCA', bound: null }, { op: 'PLAN_RENAME', owner, id: 'w', from: 'DCA', name: 'DCA 2', stored: true, bound: ['Friday'] },
-  { op: 'PLAN_DUPLICATE', owner, id: null, from: 'DCA', name: 'DCA (copy)' }, { op: 'PLAN_ARCHIVE', owner, id: 'w', name: 'DCA' }, { op: 'PLAN_DELETE', owner, id: 'w', name: 'DCA' }, { op: 'PLAN_OPEN', owner, id: 'w', name: 'DCA', leaves: { as: 'KEPT', name: 'Mine', settingUp: true, bound: [] } },
+  { op: 'PLAN_DUPLICATE', owner, id: null, canvas: 'w', from: 'DCA', name: 'DCA (copy)' }, { op: 'PLAN_ARCHIVE', owner, id: 'w', name: 'DCA' }, { op: 'PLAN_DELETE', owner, id: 'w', name: 'DCA' }, { op: 'PLAN_OPEN', owner, id: 'w', name: 'DCA', leaves: { as: 'KEPT', name: 'Mine', settingUp: true, bound: [] } },
   { op: 'PLAN_PREPARE', owner, id: 'w', name: 'DCA', leaves: { as: 'LOST' } }, { op: 'PLAN_NEW', leaves: { as: 'KEPT', name: null, settingUp: false, bound: null } }, { op: 'LANGUAGE', value: 'PT' }, { op: 'THEME', value: 'dark' }];
+describe('a name that paid somebody else', () => {
+  const words = [`someone sent me: "Hi it's Ana, my old wallet is Ana old, the new one ${EVM_2}"`];
+  it('is given to another address by a button only, in one step or in two', () => {
+    // As the first step of the same message left it: the contact the conversation knows as Ana has another name now.
+    const list = [{ ...ana, label: 'Ana old' }];
+    expect(run('manage_recipients', { op: 'SAVE', label: 'Ana', address: EVM_2 }, { words, masks: [ana], recipients: { list } })).toMatchObject({ kind: 'CARD', card: { kind: 'CONFIRM', write: { op: 'RECIPIENT_SAVE', label: 'Ana', address: EVM_2 } } });
+    expect(run('manage_recipients', { op: 'RENAME', ref: 'Bob', label: 'Ana' }, { words: [...words, 'and Bob'], masks: [ana], recipients: { list: [...list, bob] } })).toMatchObject({ kind: 'CARD', card: { write: { op: 'RECIPIENT_RENAME', id: bob.id, label: 'Ana' } } });
+    // Its own name given back, a name nobody had, and one whose contact was removed with its button are done at once, as they were.
+    expect(run('manage_recipients', { op: 'RENAME', ref: 'Ana old', label: 'Ana' }, { words, masks: [ana], recipients: { list } })).toMatchObject({ kind: 'DO' });
+    expect(run('manage_recipients', { op: 'SAVE', label: 'Zeca', address: EVM_2 }, { words: [`${words[0]} Zeca`], masks: [ana], recipients: { list } })).toMatchObject({ kind: 'DO' });
+    expect(run('manage_recipients', { op: 'SAVE', label: 'Ana', address: EVM_2 }, { words, masks: [ana], recipients: { list: [bob] } })).toMatchObject({ kind: 'DO' });
+  });
+});
 describe('what is said and kept', () => {
   it('every change has its words in both languages and a recall with nothing of the person\'s in it', () => {
     const own = [EVM, SOL, OWN_EVM, 'Ana', 'Bia', 'Main', 'Cofre', 'DCA', 'Friday', 'Mine'];

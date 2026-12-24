@@ -50,6 +50,8 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: visual blocks', () => {
       { type: 'actions', items: [{ label: `Send 5 USDC to ${MINT}` }] },
       { type: 'actions', items: [{ label: 'Send 5 USDC to 0x1111111111111111111111111111111111111111' }] },
       { type: 'actions', items: [{ label: 'Send 5 USDC to [address]' }] },
+      { type: 'actions', items: [{ label: 'Send 0.01 BTC to bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq' }] },
+      { type: 'actions', items: [{ label: 'Send 0.01 BTC to 1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2' }] },
     ];
     for (const value of invalid) expect(parseVisual(JSON.stringify(value))).toBeNull();
     expect(parseVisual('{not json')).toBeNull();

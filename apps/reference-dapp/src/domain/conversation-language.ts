@@ -7,6 +7,8 @@
  *   detectLanguage(text)     EN or PT when the message is clearly written in it, else null
  *   languageRequest(text)    an explicit "reply in English" / "responda em português", else null
  *   replyLanguage(...)       the language FloFi answers this message in
+ *
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: with a model reading the conversation, that request is the model's to read and comes as a closed ask of its own (`readReplyLanguage`).
  */
 import { translate } from '../i18n/translate';
 
@@ -63,6 +65,15 @@ export function languageRequest(text: string): ReplyLanguage | null {
     if (match) return /^p/.test(match[1]!) ? 'PT' : 'EN';
   }
   return null;
+}
+
+/** The language of FloFi's own messages and cards in this conversation, as an agent says the person asked for it. `FOLLOW`: whichever they write in, as before any such request. */
+export const REPLY_LANGUAGE_CHOICES = ['EN', 'PT', 'FOLLOW'] as const;
+export type ReplyLanguageAsk = { readonly language: (typeof REPLY_LANGUAGE_CHOICES)[number] };
+/** The ask as a tool's arguments or a turn's result hold it, or null for anything else. */
+export function readReplyLanguage(value: unknown): ReplyLanguageAsk | null {
+  const said = value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).join() === 'language' ? (value as { readonly language?: unknown }).language : null, language = REPLY_LANGUAGE_CHOICES.find(choice => choice === said);
+  return language ? { language } : null;
 }
 
 /** The conversation's language so far: the last language the person wrote in, or the one they explicitly chose (which then holds). */

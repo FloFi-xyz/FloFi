@@ -47,7 +47,7 @@ async function deployment(env: Record<string, string> = {}) {
   const outcomes = async () => (await t.db.query<{ outcome: string }>(`SELECT outcome FROM channel_events WHERE tenant_id = $1 ORDER BY received_at, event_digest`, [tenantId])).rows.map(row => row.outcome);
   /** What each approval proposes, step by step. */
   const plans = async () => (await t.db.query<{ strategy: { steps?: { action: string; amount: string }[]; action: string; amount: string } }>('SELECT strategy FROM mcp_handoffs WHERE tenant_id = $1 ORDER BY created_at', [tenantId])).rows.map(({ strategy }) => (strategy.steps ?? [strategy]).map(step => `${step.action} ${step.amount}`).join(', '));
-  return { signs, plans, tenantId, requests, post, say: (text: string, ...answers: readonly CopilotAgentResult[]) => post(textUpdate(text), ...answers), tap: (id: string, ...answers: readonly CopilotAgentResult[]) => post(callbackUpdate(id), ...answers), handoffs, outcomes };
+  return { signs, plans, tenantId, requests, post, say: (text: string, ...answers: readonly CopilotAgentResult[]) => post(textUpdate(text), ...answers), tap: (id: string, ...answers: readonly CopilotAgentResult[]) => post(callbackUpdate(id), ...answers), /** Add step or Cancel under the approval message sent last. */ press: (action: 'add' | 'cancel') => post(callbackUpdate(api.delivered().flatMap(buttons).findLast(button => button.callback_data!.startsWith(`act:${action}:`))!.callback_data!)), handoffs, outcomes };
 }
 const buttons = (call: BotCall) => { const markup = call.params.reply_markup, keyboard = (typeof markup === 'string' ? JSON.parse(markup) : markup) as { inline_keyboard: { text: string; callback_data?: string }[][] } | undefined; return (keyboard?.inline_keyboard ?? []).flat().filter(button => button.callback_data); };
 
@@ -55,7 +55,7 @@ describe('agent turns in Telegram (PostgreSQL)', () => {
   it('one message, several answers: they leave in order around the approval link, and the same update delivered again changes nothing', async () => {
     const d = await deployment(), update = textUpdate('warn me if ETH drops under 3000, put 1 USDC into WETH on Base Sepolia, and what is slippage?');
     const out = await d.post(update, { ...NOTHING, ...swap(), text: 'Slippage is a price gap.', intentAt: 1, asks: [alert('ETH', '3000')] });
-    expect(out.texts).toHaveLength(3); expect(out.texts[0]).toMatch(/^If the ETH price is below \$3,000\./); expect(out.links[0]).toMatch(/\/app\/automations#automation=/); expect(out.links[1]).toMatch(/\/approve#flofi_chs_/); expect(out.texts[2]).toBe('Slippage is a price gap.');
+    expect(out.texts).toHaveLength(3); expect(out.texts[0]).toBe('Slippage is a price gap.'); expect(out.texts[1]).toMatch(/^If the ETH price is below \$3,000\./); expect(out.links[1]).toMatch(/\/app\/automations#automation=/); expect(out.links[2]).toMatch(/\/approve#flofi_chs_/);
     for (let again = 0; again < 2; again++) expect((await d.post(update)).calls).toEqual([]);
     expect(d.requests).toHaveLength(1); expect(await d.handoffs()).toEqual(['PENDING']);
     // The next turn reads one message and one line for each thing it did.
@@ -75,7 +75,7 @@ describe('agent turns in Telegram (PostgreSQL)', () => {
   });
   it('a part the delivery guard would refuse is replaced alone, and a spent allowance still answers what FloFi reads', async () => {
     const d = await deployment({ FLOFI_CHANNEL_MODEL_BUDGET_HOURLY: '1' }), out = await d.say('warn me if ETH drops under 3000 and explain', { ...NOTHING, asks: [alert('ETH', '3000')], text: `Here it is: ${'a'.repeat(260)}` });
-    expect(out.texts[0]).toMatch(/^If the ETH price is below/); expect(out.texts[1]).not.toContain('aaaa'); expect(out.texts[1]).toMatch(/could not|unavailable|try again/i);
+    expect(out.texts[1]).toMatch(/^If the ETH price is below/); expect(out.texts[0]).not.toContain('aaaa'); expect(out.texts[0]).toMatch(/could not|unavailable|try again/i);
     expect((await d.say('what is slippage?')).texts[0]).toMatch(/^Slippage is/); expect((await d.say('make me a plan for all of my savings')).texts[0]).toMatch(/too many requests/); expect(d.requests).toHaveLength(3);
   });
   it('a plan of several steps is one plan: STEPS lists them, a change is of the one named, and the link is of the whole', async () => {
@@ -83,8 +83,8 @@ describe('agent turns in Telegram (PostgreSQL)', () => {
     expect((await d.say('steps')).texts).toEqual(['Workflow (2 steps):\n1. Swap 1 USDC → WETH · Base Sepolia\n2. Bridge 1 USDC · Base Sepolia → Arbitrum Sepolia']);
     await d.say('make the swap 2', { ...NOTHING, ...plan('change_workflow_step', { mode: 'EDIT', target: { step: 'SWAP', ordinal: null }, changes: { amount: '2' } }) }); await d.say('cancel the first, keep the second', { ...NOTHING, ...plan('remove_workflow_step', { target: { step: null, ordinal: 'FIRST' }, scope: 'PROPOSED' }) });
     expect(await d.plans()).toEqual(['swap 1', 'swap 1, bridge 1', 'swap 2, bridge 1', 'bridge 1']); expect(await d.handoffs()).toEqual(['REVOKED', 'REVOKED', 'REVOKED', 'PENDING']);
-    await d.tap('act:add'); await d.say('swap 3 USDC to WETH on Base Sepolia slippage 50 bps'); await d.say('remove step 1'); expect((await d.plans()).slice(-2)).toEqual(['bridge 1, swap 3', 'swap 3']);
-    await d.tap('act:add'); expect((await d.say('link')).links[0]).toMatch(/\/approve#flofi_chs_/); expect((await d.plans()).at(-1)).toBe('swap 3'); expect((await d.handoffs()).filter(status => status === 'PENDING')).toHaveLength(1);
+    await d.press('add'); await d.say('swap 3 USDC to WETH on Base Sepolia slippage 50 bps'); await d.say('remove step 1'); expect((await d.plans()).slice(-2)).toEqual(['bridge 1, swap 3', 'swap 3']);
+    await d.press('add'); expect((await d.say('link')).links[0]).toMatch(/\/approve#flofi_chs_/); expect((await d.plans()).at(-1)).toBe('swap 3'); expect((await d.handoffs()).filter(status => status === 'PENDING')).toHaveLength(1);
   });
   it('a step that is being signed is never proposed again: not by going on from it, and not by changing or taking out one beside it', async () => {
     const one = await deployment(); await one.say('put 1 USDC into WETH on Base Sepolia', { ...NOTHING, ...swap() }); await one.signs(true);
@@ -100,6 +100,19 @@ describe('agent turns in Telegram (PostgreSQL)', () => {
     while (!refused && amount < 40) { amount += 1; await t.db.query(`DELETE FROM mcp_rate_limits WHERE tenant_id = $1 AND bucket LIKE 'channel:%'`, [d.tenantId]); const out = await d.say(`make the swap ${amount}`, { ...NOTHING, ...plan('change_workflow_step', { mode: 'EDIT', target: { step: 'SWAP', ordinal: null }, changes: { amount: String(amount) } }) }); refused = out.links[0] ? null : out; }
     expect(refused!.texts).toEqual(['Too many approval links in a short time — please wait and try again.']); await clear();
     expect((await d.say('yes', { ...NOTHING, text: 'There is no link yet.' })).texts).toEqual(['There is no link yet.']); await d.say('link'); expect((await d.plans()).at(-1)).toBe(`swap ${amount}, bridge 1`);
+  });
+  it('the language they asked for outlives the message, a command in another one and a cancelled proposal', async () => {
+    const d = await deployment(), language = (asked: 'EN' | 'PT' | 'FOLLOW'): CopilotAgentResult => ({ ...NOTHING, asks: [{ kind: 'LANGUAGE', asked: { language: asked } }] });
+    expect((await d.say('me responde em inglês, por favor', language('EN'))).texts).toEqual(['From now on I’ll reply in English.']); expect((await d.say('troca 1 USDC por WETH na Base Sepolia', { ...NOTHING, ...swap() })).texts[0]).toMatch(/^Swap ready/);
+    expect((await d.say('etapas')).texts[0]).toMatch(/^Workflow \(1 step\)/); expect((await d.press('cancel')).texts[0]).toMatch(/^Cancelled\./); expect((await d.say('avisa se o ETH cair de 3000', { ...NOTHING, asks: [alert('ETH', '3000')] })).texts[0]).toMatch(/^If the ETH price is below/);
+    expect(d.requests.at(-1)).toMatchObject({ replyLanguage: 'EN', languageAsked: true }); expect((await d.say('volta pro português', language('PT'))).texts).toEqual(['A partir de agora, respondo em português.']); expect((await d.say('steps')).texts[0]).toMatch(/^Ainda não há etapas/);
+  });
+  it('a proposed automation is dropped once, and what is said of it is what a chat can know', async () => {
+    const d = await deployment(), drop = (...places: string[]): CopilotAgentResult => { const read = readAutomationCall({ op: 'DISMISS', places }); if (!read.ok) throw new Error(read.detail); return { ...NOTHING, asks: [{ kind: 'AUTOMATIONS', asked: read.call }] }; };
+    await d.say('warn me if ETH drops under 3000 or BTC under 50000', { ...NOTHING, asks: [alert('ETH', '3000'), alert('BTC', '50000')] }); const update = textUpdate('forget the first one'), out = await d.post(update, drop('1'));
+    expect(out.texts).toEqual(['Proposal dropped.\nIf the ETH price is below $3,000.\nIts link still opens the form. If you already created it, end it on the Automations page.']); expect(out.links[0]).toMatch(/\/app\/automations$/); expect((await d.post(update)).calls).toEqual([]);
+    // The one left is the first now.
+    expect((await d.say('and that one too', drop('1'))).texts[0]).toContain('If the BTC price is below $50,000.'); expect((await d.say('drop all of them', drop('ALL'), { ...NOTHING, text: 'There is nothing left to drop.' })).texts).toEqual(['There is nothing left to drop.']);
   });
   it('what was left out of a message is said after the picture of what was prepared', async () => {
     const d = await deployment(), out = await d.say('swap one USDC to WETH on Base Sepolia, and separately bridge five', { ...NOTHING, ...swap(), notRun: 1 }); expect(out.links[0]).toMatch(/\/approve#flofi_chs_/); expect(out.texts[1]).toBe('The rest was not done. Ask for it after this.');

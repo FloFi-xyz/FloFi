@@ -186,7 +186,8 @@ export type AccountWrite =
   | { readonly op: 'PLAN_SAVE'; readonly id: string; readonly name: string; readonly bound: readonly string[] | null }
   /** `stored`: false for the plan on the Canvas that nobody saved: only the name shown changes. */
   | { readonly op: 'PLAN_RENAME'; readonly owner: PlanOwner | null; readonly id: string; readonly from: string; readonly name: string; readonly stored: boolean; readonly bound: readonly string[] | null }
-  | { readonly op: 'PLAN_DUPLICATE'; readonly owner: PlanOwner; /** Null: the plan on the Canvas, as it stands there. */ readonly id: string | null; readonly from: string; readonly name: string }
+  /** `canvas`: with no `id`, which plan was on the Canvas when it was asked for. Another one opened since is not the one the button names. */
+  | { readonly op: 'PLAN_DUPLICATE'; readonly owner: PlanOwner; /** Null: the plan on the Canvas, as it stands there. */ readonly id: string | null; readonly canvas?: string; readonly from: string; readonly name: string }
   | { readonly op: 'PLAN_ARCHIVE' | 'PLAN_DELETE'; readonly owner: PlanOwner; readonly id: string; readonly name: string }
   | { readonly op: 'PLAN_OPEN' | 'PLAN_PREPARE'; readonly owner: PlanOwner; readonly id: string; readonly name: string; readonly leaves: PlanLeft }
   | { readonly op: 'PLAN_NEW'; readonly leaves: PlanLeft }
@@ -323,6 +324,11 @@ function contactName(given: string | undefined, own: string | null, facts: Accou
   return taken ? ask(text.nameTaken(taken.label, language), { kind: 'LIST', area: 'RECIPIENTS', only: [taken.id] }) : { label };
 }
 const settled = <T extends object>(value: T | AccountResolution): value is AccountResolution => 'kind' in value;
+/**
+ * Whether another saved contact had this name earlier in the conversation. "Rename Ana to Ana old" and then "save 0x… as Ana" pays the name at another address, which is a change of address in two steps:
+ * like that one, it waits for its button, whoever wrote the words (a message they pasted holds a name and an address too).
+ */
+const passedOn = (label: string, own: string | null, facts: AccountFacts): boolean => facts.masks.some(mask => mask.id !== own && recipientLabelKey(mask.label) === recipientLabelKey(label) && facts.recipients.list.some(({ id }) => id === mask.id));
 function recipients(asked: Extract<AccountAsk, { readonly area: 'RECIPIENTS' }>, facts: AccountFacts, language: Language, picked: string | undefined): AccountResolution {
   const { state, list } = facts.recipients;
   if (state !== 'READY') return refuse(text.recipientsClosed(state, language), state === 'SIGNED_OUT' ? { kind: 'PAGE', page: 'CONTACTS' } : null);
@@ -339,7 +345,7 @@ function recipients(asked: Extract<AccountAsk, { readonly area: 'RECIPIENTS' }>,
     const name = contactName(asked.label, null, facts, language);
     if (settled(name)) return name;
     const write: AccountWrite = { op: 'RECIPIENT_SAVE', label: name.label, ...place, own: ownAt(place.address, facts) };
-    return wrote(name.label, facts) ? { kind: 'DO', write } : confirm(write, language);
+    return wrote(name.label, facts) && !passedOn(name.label, null, facts) ? { kind: 'DO', write } : confirm(write, language);
   }
   const named = list.map(namedRecipient);
   if (asked.op === 'LIST' && !asked.ref && !picked) return list.length ? show(text.count('RECIPIENTS', list.length, null, language), { kind: 'LIST', area: 'RECIPIENTS' }) : { kind: 'REFUSED', text: text.empty('RECIPIENTS', null, language), card: null, recall: ACCOUNT_RECALL.NOTHING };
@@ -353,7 +359,7 @@ function recipients(asked: Extract<AccountAsk, { readonly area: 'RECIPIENTS' }>,
     if (settled(name)) return about(name, target.id);
     if (name.label === target.label) return show(text.sameName(name.label, language), { kind: 'LIST', area: 'RECIPIENTS', only: [target.id] });
     const write: AccountWrite = { op: 'RECIPIENT_RENAME', id: target.id, from: target.label, address: target.address, label: name.label };
-    return wrote(name.label, facts) ? { kind: 'DO', write } : confirm(write, language);
+    return wrote(name.label, facts) && !passedOn(name.label, target.id, facts) ? { kind: 'DO', write } : confirm(write, language);
   }
   const place = addressToSave(asked.address, asked.ecosystem, facts, language);
   if (settled(place)) return about(place, target.id);
@@ -387,7 +393,9 @@ function wallets(asked: Extract<AccountAsk, { readonly area: 'WALLETS' }>, facts
   }
   if (!target) {
     // A number is of the list on screen, whatever kind of network was named beside it.
-    const found = find(ref, ref && 'place' in ref ? all.map(namedWallet) : named, facts, { current, last: facts.last?.wallet, stale: facts.last?.stale?.includes('WALLETS'), listed: facts.last?.listed?.WALLETS });
+    const meant = find(ref, ref && 'place' in ref ? all.map(namedWallet) : named, facts, { current: named.some(({ id }) => id === current) ? current : undefined, last: facts.last?.wallet, stale: facts.last?.stale?.includes('WALLETS'), listed: facts.last?.listed?.WALLETS });
+    // "My wallet", or "my Solana wallet", of the only one there is. A list that may miss some cannot say that it is the only one.
+    const found: Found = !('one' in meant) && meant.how === 'MISSING' && named.length === 1 && !facts.wallets.unread ? { one: named[0]!.id } : meant;
     if (!('one' in found)) {
       // One that is not theirs yet is what connecting is for: it is chosen in the selector.
       if (!named.length && op === 'SELECT' || op === 'CONNECT' && (!named.length || found.how === 'UNKNOWN')) return connectWallet(ecosystem, language);
@@ -482,7 +490,7 @@ function plans(asked: Extract<AccountAsk, { readonly area: 'PLANS' }>, facts: Ac
     case 'DUPLICATE': {
       const asName = label(), copy = asName === undefined ? text.copyOf(name, PLAN_NAME_MAX, language) : asName === null ? null : planName(asName);
       if (copy === null) return about(ask(asName ? text.nameInvalid(PLAN_NAME_MAX, language) : text.askName('PLANS', language)), id);
-      const write: AccountWrite = { op: 'PLAN_DUPLICATE', owner: whose, id: here ? null : id, from: name, name: copy };
+      const write: AccountWrite = { op: 'PLAN_DUPLICATE', owner: whose, id: here ? null : id, ...here ? { canvas: canvas.id } : {}, from: name, name: copy };
       return asName === undefined || wrote(copy, facts) ? { kind: 'DO', write } : confirm(write, language);
     }
     case 'RENAME': {
@@ -546,7 +554,8 @@ function writeIn(value: unknown): AccountWrite | null {
     }
     case 'PLAN_SAVE': return plan && line(value.name, PLAN_NAME_MAX) && bound !== undefined ? { op, id, name: value.name, bound } : null;
     case 'PLAN_RENAME': return plan && typeof from === 'string' && from.length <= 200 && line(value.name, PLAN_NAME_MAX) && typeof value.stored === 'boolean' && bound !== undefined && (owner || value.owner === null) ? { op, owner, id, from, name: value.name, stored: value.stored, bound } : null;
-    case 'PLAN_DUPLICATE': return (plan || id === null) && owner && line(from, 200) && line(value.name, PLAN_NAME_MAX) ? { op, owner, id: id as string | null, from, name: value.name } : null;
+    case 'PLAN_DUPLICATE': return (plan || id === null) && owner && line(from, 200) && line(value.name, PLAN_NAME_MAX) && (value.canvas === undefined || typeof value.canvas === 'string' && PLAN_ID.test(value.canvas))
+      ? { op, owner, id: id as string | null, ...value.canvas === undefined ? {} : { canvas: value.canvas as string }, from, name: value.name } : null;
     case 'PLAN_ARCHIVE': case 'PLAN_DELETE': return plan && owner && line(value.name, 200) ? { op, owner, id, name: value.name } : null;
     case 'PLAN_OPEN': case 'PLAN_PREPARE': return plan && owner && line(value.name, 200) && leaves ? { op, owner, id, name: value.name, leaves } : null;
     case 'PLAN_NEW': return leaves ? { op, leaves } : null;

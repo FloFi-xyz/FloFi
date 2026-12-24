@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { act } from '../domain/copilot-session.test-harness';
 import { COPILOT_OUTPUT_SCHEMA_V2 } from '../domain/copilot-intent-v2';
-import { agentToolDefinitions, workflowCall } from './copilot-agent';
+import { AGENT_FIELDS, AGENT_WORDING, agentToolDefinitions, workflowCall, WORKFLOW_SCHEMAS } from './copilot-agent';
 
 const call = (name: string, args: Record<string, unknown>) => workflowCall(name, JSON.stringify({ language: 'EN', ...args }), null)!;
 const read = (name: string, args: Record<string, unknown>) => { const out = call(name, args); if (!out.ok || out.terminal.kind !== 'INTENT') throw new Error(JSON.stringify(out)); return out.terminal; };
@@ -77,6 +77,39 @@ describe('the tools a model sees', () => {
     for (const field of ['share', 'amountSaid', 'recipientRef', 'recipientName', 'placement']) expect(of('propose_workflow_steps'), field).toContain(`"${field}"`);
     for (const field of ['amountChange', 'payment', 'scope', 'protocol']) expect(of('change_workflow_step'), field).toContain(`"${field}"`);
     expect(of('propose_workflow_steps')).not.toContain('"insert"'); expect(of('plan_workflow_for_goal')).toContain('KAMINO_LEND'); expect(of('plan_workflow_for_goal')).not.toContain('supply it on Aave');
+  });
+  it('ask for the fields and values the arguments are checked against, no other and none missing', () => {
+    type Node = Record<string, unknown>;
+    /** A schema without its wording: `$defs` where they are used, a choice that may be null in one form, and which fields are asked for apart. */
+    const shape = (node: unknown, defs: Node, path: string, asked: Map<string, unknown>): unknown => {
+      if (Array.isArray(node)) return node.map((item, at) => shape(item, defs, `${path}[${at}]`, asked));
+      if (!node || typeof node !== 'object') return node;
+      const { description: _description, required, $defs: _defs, ...rest } = node as Node; void _description; void _defs;
+      if (typeof rest.$ref === 'string') return shape(defs[rest.$ref.replace('#/$defs/', '')], defs, path, asked);
+      const [choice, none] = Array.isArray(rest.anyOf) ? rest.anyOf as Node[] : [];
+      if (choice?.type === 'string' && none?.type === 'null') return { type: ['string', 'null'], enum: [...choice.enum as string[], null] };
+      if (required) asked.set(path, required);
+      return Object.fromEntries(Object.entries(rest).map(([key, value]) => [key, key === 'properties' ? Object.fromEntries(Object.entries(value as Node).map(([name, child]) => [name, shape(child, defs, `${path}.${name}`, asked)])) : shape(value, defs, `${path}.${key}`, asked)]));
+    };
+    for (const [name, checked] of Object.entries(WORKFLOW_SCHEMAS)) {
+      const sent = tools.find(tool => tool.name === name)!.parameters as Node, offered = new Map<string, unknown>(), whole = new Map<string, unknown>();
+      expect(shape(sent, (sent.$defs ?? {}) as Node, name, offered), name).toEqual(shape(checked, {}, name, whole));
+      // Only a change asks for less than everything: the one or two fields that change. What is left out is read as null.
+      if (name !== 'change_workflow_step') { expect([...offered]).toEqual([...whole]); continue; }
+      expect(offered.get(name)).toEqual(['language', 'mode', 'target', 'changes']); expect(offered.has(`${name}.changes`)).toBe(false); expect(offered.get(`${name}.payment.anyOf[0]`)).toEqual(['op']);
+      expect(offered.get(`${name}.target`)).toEqual(whole.get(`${name}.target`)); expect(offered.get(`${name}.changes.share.anyOf[0]`)).toEqual(whole.get(`${name}.changes.share.anyOf[0]`));
+    }
+    expect(read('change_workflow_step', { mode: 'EDIT', target: { step: null, ordinal: null }, changes: { amount: '20' } })).toEqual(read('change_workflow_step', { mode: 'EDIT', scope: null, payment: null, target: { step: null, ordinal: null },
+      changes: { ...Object.fromEntries(Object.keys((WORKFLOW_SCHEMAS.change_workflow_step as { properties: { changes: { properties: Node } } }).properties.changes.properties).map(field => [field, field === 'deposits' ? [] : null])), amount: '20' } }));
+  });
+  it('never tell it that null fits where it does not, and name no test token', () => {
+    for (const tool of tools) { const text = JSON.stringify(tool.parameters); expect(text, tool.name).not.toContain('devUSDC'); for (const [, asset] of text.matchAll(/"asset":\{"type":"string","description":"([^"]*)"/g)) expect(asset).not.toMatch(/null/i); for (const [, amount] of text.matchAll(/"maxAmount":\{[^}]*"description":"((?:[^"\\]|\\.)*)"/g)) expect(amount).not.toMatch(/null/i); }
+  });
+  it('say in the agent\'s words only what the interpreter\'s still say: a wording that no longer applies is a failure, not a longer request', () => {
+    const texts: string[] = []; const collect = (node: unknown): void => { if (Array.isArray(node)) node.forEach(collect); else if (node && typeof node === 'object') for (const [key, value] of Object.entries(node)) if (key === 'description' && typeof value === 'string') texts.push(value); else collect(value); };
+    collect(COPILOT_OUTPUT_SCHEMA_V2);
+    for (const [from] of AGENT_WORDING) expect(texts.some(text => text.includes(from)), from).toBe(true);
+    for (const [start] of AGENT_FIELDS) expect(texts.some(text => text.startsWith(start)), start).toBe(true);
   });
   it('and the interpreter\'s schema has none of them', () => { for (const field of ['"share"', '"amountSaid"', '"recipientRef"', '"amountChange"', '"placement"']) expect(JSON.stringify(COPILOT_OUTPUT_SCHEMA_V2)).not.toContain(field); });
 });

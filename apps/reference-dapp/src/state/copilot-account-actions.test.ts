@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // BUILD-FLOFI-AI-ORCHESTRATION-001: what the chat writes to a person's account and what it says of it. Doubles only, at the client functions the account's own pages call.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ACCOUNT_RECALL, accountConfirmView } from '../domain/account-action-text';
 import type { AccountWrite, PlanLeft } from '../domain/account-actions';
 import type { SavedRecipientView } from '../domain/saved-recipients';
 import type { WalletInventoryEntry } from '../domain/wallet-inventory';
@@ -74,6 +75,10 @@ describe('a contact', () => {
     expect((await run({ op: 'RECIPIENT_RENAME', id: ana.id, from: 'Ana', address: EVM, label: 'Ana Paula' }, 'c'.repeat(26))).text).toBe('“Ana” is now “Ana Paula”.');
     expect((await run({ op: 'RECIPIENT_CHANGE_ADDRESS', id: ana.id, label: 'Ana', from: EVM, address: SOL, ecosystem: 'SOLANA', own: null }, 'd'.repeat(26))).text).toBe(`“Ana” is now ${SOL} (Solana).`); expect(ports.recipients.change).toHaveBeenCalledWith({ id: ana.id, label: 'Ana', address: SOL });
     vi.mocked(ports.recipients.remove).mockResolvedValue({ ok: false, code: 'RECIPIENT_NOT_FOUND' }); expect((await run({ op: 'RECIPIENT_REMOVE', id: ana.id, label: 'Ana', address: EVM })).status).toBe('DONE');
+  });
+  it('whose address changed since the card was drawn is not said to be removed: the name is still saved, on another record', async () => {
+    vi.mocked(ports.recipients.remove).mockResolvedValue({ ok: false, code: 'RECIPIENT_NOT_FOUND' }); vi.mocked(ports.recipients.read).mockResolvedValue(ready(person('d', 'Ana', SOL)));
+    expect(await run({ op: 'RECIPIENT_REMOVE', id: ana.id, label: 'Ana', address: EVM })).toMatchObject({ status: 'FAILED', recall: ACCOUNT_RECALL.FAILED, card: { kind: 'LIST', area: 'RECIPIENTS', only: [person('d', 'Ana').id] } });
   });
 });
 
@@ -159,6 +164,9 @@ describe('a saved plan', () => {
     plans = { ...plans, canvas: { ...plans.canvas, owner: { namespace: 'solana', address: SOL } } }; expect((await run({ op: 'PLAN_SAVE', id: 'workflow-9', name: 'DCA', bound: [] }, 'd'.repeat(26))).text).toBe('Saved as “DCA” in wallet GsWtMd…evBq.');
     // The copy's own identity comes from the act, so doing it again makes the same one.
     await run({ op: 'PLAN_DUPLICATE', owner, id: 'workflow-1', from: 'DCA', name: 'DCA (copy)' }, 'e'.repeat(26)); expect(plans.copy).toHaveBeenCalledWith(owner, 'workflow-1', 'DCA (copy)', `workflow-${'e'.repeat(26)}`);
+    // The one on the Canvas, when it is still the one the button named. Another one opened since is not copied in its place.
+    const here: AccountWrite = { op: 'PLAN_DUPLICATE', owner, id: null, canvas: 'workflow-9', from: 'Mine', name: 'Mine (copy)' }; expect((await run(here, 'f'.repeat(26))).status).toBe('DONE'); expect(plans.copy).toHaveBeenLastCalledWith(owner, null, 'Mine (copy)', `workflow-${'f'.repeat(26)}`);
+    const copies = vi.mocked(plans.copy).mock.calls.length; expect(await run({ ...here, canvas: 'workflow-8' }, 'g'.repeat(26))).toMatchObject({ status: 'FAILED', text: 'The plan on the Canvas changed. Ask again.' }); expect(plans.copy).toHaveBeenCalledTimes(copies);
     expect((await run({ op: 'PLAN_RENAME', owner, id: 'workflow-1', from: 'DCA', name: 'DCA 2', stored: true, bound: ['Friday'] }, 'f'.repeat(26))).text).toBe('“DCA” is now “DCA 2”. “Friday” runs this plan and will need to be linked again.');
   });
   it('that no wallet of this page holds is refused, and an answer that never came is not a success', async () => {
@@ -172,7 +180,8 @@ describe('a saved plan', () => {
   });
   it('takes the place of unfinished work only after that was saved', async () => {
     plans = { ...plans, opening: 'GUARDIAN_PREPARE_WORKFLOW_UNFINISHED' }; const kept = { as: 'KEPT', name: null, settingUp: false, bound: [] } as const;
-    vi.mocked(plans.keep).mockResolvedValueOnce(false); expect((await run(open(kept))).text).toBe('The plan on the Canvas could not be saved, so it stays open.'); expect(plans.open).not.toHaveBeenCalled();
+    // Whatever keeps it from being saved, there is another way on, and it says what it loses.
+    vi.mocked(plans.keep).mockResolvedValueOnce(false); const refused = await run(open(kept)); expect(refused).toMatchObject({ text: 'The plan on the Canvas could not be saved, so it stays open.', card: { kind: 'CONFIRM', write: open({ as: 'LOST' }) } }); expect(plans.open).not.toHaveBeenCalled(); expect(accountConfirmView((refused.card as { write: AccountWrite }).write, 'EN')).toMatchObject({ button: 'Discard and open', danger: true });
     expect((await run(open(kept))).text).toBe('“Weekly DCA” is on the Canvas.'); expect(order).toEqual(['keep', 'open']);
     // Nothing was open when it was asked for, and now something is: it is not lost to an old answer.
     order = []; expect((await run(open({ as: 'NOTHING' }), 'c'.repeat(26))).text).toBe('The plan on the Canvas changed. Ask again.'); expect(order).toEqual([]);

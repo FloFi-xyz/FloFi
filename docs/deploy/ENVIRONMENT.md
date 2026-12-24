@@ -174,7 +174,7 @@ configured indexer) and the confirmations. The worker's observer transport refus
 | `FLOFI_COPILOT_LIVE_SMOKE` | Owner-only local smoke test of a live model | no | — | — | — |
 | `FLOFI_COPILOT_AGENT` | BUILD-FLOFI-AGENTIC-INTELLIGENCE-001 break-glass: `off` (also `disabled`, `false`, `0`) sends live turns back to the previous interpreter. Live mode only; replay never uses the agent | no | optional | optional | agent on with `live` |
 | `FLOFI_COPILOT_AGENT_MAX_ROUNDS`, `FLOFI_COPILOT_AGENT_MAX_TOOL_CALLS`, `FLOFI_COPILOT_AGENT_MAX_CALLS_PER_ROUND`, `FLOFI_COPILOT_AGENT_MAX_TOOL_OUTPUT_BYTES`, `FLOFI_COPILOT_AGENT_DEADLINE_MS` | Agent turn budgets (bounds 1-24, 0-64, 1-16, 8192-262144, 10000-240000). A value outside its bounds is ignored. One web call can last the deadline plus 15 s, which fits the `/app` page's `maxDuration` of 300 s at every allowed value. See [CLOUD.md](CLOUD.md) | no | optional | optional | 10 / 24 / 8 / 98304 / 90000 |
-| `FLOFI_COPILOT_EVAL` | Owner-only: `1` runs the real-model conversational evaluation (`copilot-agent-eval.live.test.ts`); several hundred paid model calls. Never set in a deployment | no | — | — | — |
+| `FLOFI_COPILOT_EVAL` | Owner-only: `1` runs the real-model evaluation (`copilot-agent-eval.live.test.ts`, whose header lists the `FLOFI_EVAL_*` options); several hundred paid model calls. Never set in a deployment | no | — | — | — |
 | `FLOFI_COPILOT_RUNTIME_CONFIG` | BUILD-ADMIN-001 break-glass: `disabled` ignores the administrator's versioned Copilot settings and uses only `OPENAI_COPILOT_*` | no | optional | optional | runtime settings apply where platform state exists |
 
 BUILD-ADMIN-001: where PostgreSQL platform state exists, an administrator's versioned settings (`/admin` → AI Settings) override the

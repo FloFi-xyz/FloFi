@@ -149,7 +149,7 @@ function automationCardOf(value: unknown): AutomationCardRecord | null {
 /** What was asked of a saved automation, by the reader of the calls themselves. The one FloFi makes (`REPLACE`) names an automation this conversation created. */
 function savedCallOf(value: unknown): SavedCall | null {
   if (!record(value)) return null;
-  if (value.op !== 'REPLACE') { const read = readAutomationCall(value); return read.ok && read.call.op !== 'PROPOSE' ? read.call : null; }
+  if (value.op !== 'REPLACE') { const read = readAutomationCall(value); return read.ok && read.call.op !== 'PROPOSE' && read.call.op !== 'DISMISS' ? read.call : null; }
   const { rule, input } = value, notes = cardNotes(value.notes);
   return record(rule) && typeof rule.owner === 'string' && CARD_OWNER.test(rule.owner) && typeof rule.ruleId === 'string' && RULE_ID.test(rule.ruleId) && validateAutomationInput(input, Date.now()).ok
     ? { op: 'REPLACE', rule: { owner: rule.owner, ruleId: rule.ruleId }, input: input as AutomationCardRecord['input'], ...notes?.length ? { notes } : {} } : null;

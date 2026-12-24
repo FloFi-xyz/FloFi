@@ -63,9 +63,10 @@ export const TOOL_CATALOGUE = Object.freeze({
   compare_lending_markets: tool('MARKET', CHAT),
   flofi_reference: tool('REFERENCE', CHAT),
   // Market data, prices and yields (`server/copilot-market-tools.ts`, `copilot-price-tool.ts`, `copilot-yield-tools.ts`): one contract, the agent and MCP.
-  discover_solana_tokens: tool('MARKET_DATA', { ...WEB_TELEGRAM, ...STRATEGY }),
-  research_solana_token: tool('MARKET_DATA', { ...WEB_TELEGRAM, ...STRATEGY }),
-  compare_solana_tokens: tool('MARKET_DATA', { ...WEB_TELEGRAM, ...STRATEGY }),
+  // The three for Solana alone are MCP's older contract: the general ones take and return the same on `solana`, and the agent has only those.
+  discover_solana_tokens: tool('MARKET_DATA', STRATEGY),
+  research_solana_token: tool('MARKET_DATA', STRATEGY),
+  compare_solana_tokens: tool('MARKET_DATA', STRATEGY),
   discover_tokens: tool('MARKET_DATA', { ...WEB_TELEGRAM, ...STRATEGY }),
   research_token: tool('MARKET_DATA', { ...WEB_TELEGRAM, ...STRATEGY }),
   compare_tokens: tool('MARKET_DATA', { ...WEB_TELEGRAM, ...STRATEGY }),
@@ -88,6 +89,8 @@ export const TOOL_CATALOGUE = Object.freeze({
   propose_automations: tool('WORKFLOW', CHAT, { ...account, confirmation: 'CARD', confirmationInChat: 'LINK' }),
   change_automation: tool('WORKFLOW', CHAT, { ...account, confirmation: 'CARD', confirmationInChat: 'LINK' }),
   manage_automations: tool('WORKFLOW', CHAT, { ...account, confirmation: 'CARD', confirmationInChat: 'LINK' }),
+  // The language of FloFi's own messages in this conversation, which keeps it and nothing else: no record of the person's changes, so there is nobody to prove and nothing to confirm.
+  set_reply_language: tool('ACCOUNT', CHAT, { returns: 'SURFACE' }),
   // Workflow capabilities and guided flows: typed arguments FloFi's engine resolves, and a draft or a question as the result.
   open_workflow_capabilities: tool('CAPABILITIES', CHAT),
   propose_workflow_steps: tool('WORKFLOW', CHAT, proposal),

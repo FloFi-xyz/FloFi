@@ -43,7 +43,7 @@ import { inOwnWords, OWN_CLOCK_ZONE } from '../../domain/automation-zone';
 import { automationText, conditionPendingOf } from '../../domain/condition-chat';
 import { GUARDIAN_RECALL, guardianAnswers, guardianCallsHere, guardianThreadOf, readsGuardians, type GuardianThread } from '../../domain/guardian-channel';
 import { guardianIntent, type GuardianIntent } from '../../domain/guardian-intent';
-import { automationMessages, SAVED_AUTOMATIONS_RECALL, savedAutomationsMessage, storedAutomations, type AutomationMessage } from '../../domain/automation-channel';
+import { automationMessages, dismissedAutomations, SAVED_AUTOMATIONS_RECALL, savedAutomationsMessage, storedAutomations, type AutomationMessage } from '../../domain/automation-channel';
 import { callNetworks } from '../../domain/automation-rules';
 import { validateAutomationInput } from '../../domain/copilot-automation';
 import { bareAddress } from '../../domain/batch-payment-chat';
@@ -93,8 +93,8 @@ export type ChannelAgent = (request: CopilotAgentRequest, options?: Parameters<C
   /** The conversation's language, for FloFi's own reference texts. */ readonly language?: 'EN' | 'PT';
   /** The service's model allowance, spent per block of provider rounds (`COPILOT_AGENT_ROUNDS_PER_ALLOWANCE`). */ readonly allow?: () => Promise<boolean> }) => Promise<CopilotAgentResult>;
 /**
- * The model time one inbound message may take in all, its feedback rounds included. With the preview that follows a proposal it stays inside the
- * conversation lease and the webhook function; the dispatcher, a shorter function, passes a smaller one.
+ * The model time one inbound message may take in all, its feedback rounds included. The dispatcher, a shorter function, passes a smaller one, and the
+ * service less than either when what is left of the function or the lease would not hold it with the rest of the turn (`turn-time.ts`).
  */
 export const CHANNEL_AGENT_TURN_MS = 100_000;
 /** A feedback round (the model rephrases or corrects) is only started with at least this much of the turn's time left. */
@@ -142,6 +142,8 @@ export type ChannelState = {
   readonly asked?: readonly ReplyChoice[];
   /** BTC-NATIVE-001: a Buy Bitcoin request waiting for one field (re-validated on every use; never an authorization). */
   readonly buyBitcoin?: BuyBitcoinOpen | null;
+  /** The buttons under this conversation's approval messages name their approval (`approvalAction`). A bare Cancel or Add step pressed now is of a message sent before they did, so of an approval that is over. */
+  readonly namedActions?: true;
 };
 export const freshState = (language: ChannelLanguage): ChannelState =>
   ({ v: 1, language, copilot: null, pending: null, approvalId: null, lastApprovalId: null, choices: [], greeted: false });
@@ -153,7 +155,8 @@ const isBuyBitcoinDraft = (value: unknown): value is BuyBitcoinDraft => !!value 
 export type TurnContent = InboundContent | { readonly kind: 'SECRET'; readonly language: ChannelLanguage };
 export type TurnAction = 'REPLY' | 'PROPOSE' | 'CANCEL' | 'LINK' | 'STATUS' | 'OPT_OUT' | 'OPT_IN' | 'IGNORE' | 'SUBSCRIBE' | 'MEMORY'
   // BUILD-CHAT-E2E-001: a step kept (the next message authors the next step), the step list shown, the step list edited (re-proposed).
-  | 'ADD_STEP' | 'STEPS' | 'WORKFLOW';
+  | 'ADD_STEP' | 'STEPS' | 'WORKFLOW'
+  /** BUILD-FLOFI-AI-ORCHESTRATION-001: Cancel or Add step pressed under an approval that is not the one of now (`statusOf`; absent under a message that named none). It is said, and nothing changes. */ | 'OVER';
 export type TurnDecision = { readonly action: TurnAction; readonly command: Command | null; readonly aiInterpreted: boolean; readonly replies: readonly ChannelReply[];
   readonly notes: readonly string[]; readonly outcome: string; readonly state: ChannelState;
   /** BUILD-FLOFI-AI-ORCHESTRATION-001: what the same message asked for after the action this turn performs, sent after its messages. */ readonly after?: readonly ChannelReply[];
@@ -162,7 +165,7 @@ export type TurnDecision = { readonly action: TurnAction; readonly command: Comm
   /** BUILD-AUTOMATION-001: the one-time code of a SUBSCRIBE turn (`automations ABCD-EFGH-JKLM`), handed to the subscription hook. */
   readonly subscribeCode?: string;
   /** The reply shows what the person holds: it is sent, and sent again, only while the grant it was read under still stands (`service.ts`, `delivery.ts`). */ readonly privateReport?: true;
-  /** The approval a status button names; absent: the conversation's most recent one. */ readonly statusOf?: string;
+  /** The approval a button names; absent: the conversation's most recent one. */ readonly statusOf?: string;
   /** BUILD-CHAT-LEARNING-001: a memory action the user confirmed (performed by the service on the sender's own identity), a MEMORY command,
    *  and the learned entries / content-free signals of the reply. */
   readonly memory?: MemoryAction; readonly memoryCommand?: 'SHOW' | 'OFF' | 'ON'; readonly learning?: CopilotReply['learning'];
@@ -267,6 +270,9 @@ const STEP_COMMANDS: readonly (readonly ['ADD' | 'LIST' | 'REMOVE' | 'MOVE', Reg
 export const APPROVAL_ACTIONS: Readonly<Record<string, Readonly<Record<ChannelLanguage, string>>>> = Object.freeze({
   'act:status': { EN: 'status', PT: 'estado' }, 'act:add': { EN: 'add step', PT: 'adicionar etapa' }, 'act:steps': { EN: 'steps', PT: 'etapas' },
   'act:cancel': { EN: 'cancel', PT: 'cancelar' } });
+/** Cancel and Add step as an approval message has them: about that approval and no other. The typed words stay about the proposal of now. */
+export const approvalAction = (action: 'add' | 'cancel', approvalId: string): string => `act:${action}:${approvalId}`;
+const OWN_ACTION = /^act:(add|cancel)(?::(apr_[a-z2-7]{26}))?$/;
 /** The button of the question about "sair": the word that ends the messages. */
 const STOP_ACTION = 'act:stop', STOP: Readonly<Record<ChannelLanguage, string>> = { EN: 'stop', PT: 'parar' };
 /** A status button's id (`status.ts` statusAction): the approval it is about. */
@@ -300,10 +306,17 @@ function encodeCopilot(conversation: CopilotConversation, env: CopilotEnvironmen
     return { ...s, workflow: s.workflow === env.workflow ? BASE_MARK : STALE_MARK, pending: s.pending === null ? null : s.pending === env.pending ? PENDING_MARK : STALE_MARK };
   }));
 }
+/** What the conversation holds of the language the person asked FloFi's own messages to be in. Undefined: they never asked in it. Null: they went back to whichever they write in, or it does not read as one. */
+const languageSetIn = (copilot: unknown): ChannelLanguage | null | undefined => { const set = (copilot as { readonly languageSet?: unknown } | null)?.languageSet; return set === undefined || set === 'EN' || set === 'PT' ? set : null; };
+/** The language they asked for, with the agent: here, or as a saved preference. Null: each message says its own. */
+const askedLanguage = (copilot: unknown, learning: CopilotLearning | null): ChannelLanguage | null => { const set = languageSetIn(copilot); return set === undefined ? learning?.language ?? null : set; };
+/** A conversation that starts over keeps nothing but the language they asked for in it. */
+const startedOver = (copilot: unknown, language: ChannelLanguage): unknown => { const set = languageSetIn(copilot); return set === undefined ? null : { ...emptyConversation(), language: set ?? language, languageSet: set }; };
 function decodeCopilot(raw: unknown, env: CopilotEnvironment, now = Date.now()): CopilotConversation {
   const c = raw as Partial<CopilotConversation> | null;
   if (!c || !Array.isArray(c.transcript) || !Array.isArray(c.segment) || !Array.isArray(c.referents) || typeof c.clarifications !== 'number') return emptyConversation();
   const conversation = structuredClone(c) as unknown as CopilotConversation;
+  if (conversation.languageSet !== undefined) (conversation as { languageSet?: ChannelLanguage | null }).languageSet = languageSetIn(conversation)!;
   // BUILD-CHAT-LEARNING-001: this conversation's own aliases are re-validated (they are only ever a hint and a session meaning).
   if (conversation.aliases !== undefined) (conversation as { aliases?: readonly LexiconEntry[] }).aliases = parseLexicon(conversation.aliases, 'SESSION');
   // BUILD-FLOFI-UNIFIED-COPILOT-001: the explained concept is re-validated against the catalog; a channel never holds a save offer or saved recipients.
@@ -373,7 +386,7 @@ function withCopilot(state: ChannelState, conversation: CopilotConversation, env
     const shorter: ChannelState = { ...next, copilot: encodeCopilot({ ...conversation, transcript: conversation.transcript.slice(-kept) }, env) };
     if (fits(shorter)) return shorter;
   }
-  return { ...next, copilot: null, choices: [] };
+  return { ...next, copilot: env.agent ? startedOver(conversation, conversation.language) : null, choices: [] };
 }
 /** An approval link sent again is what the next "yes" is about: FloFi's earlier question about a token no longer takes it. */
 const withoutTokenQuestion = (copilot: unknown): unknown => copilot && typeof copilot === 'object' && 'marketMonitor' in copilot ? { ...copilot, marketMonitor: null } : copilot;
@@ -461,15 +474,19 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   if (content.kind === 'PROVIDER_OPT_OUT') return optedOut ? decision('IGNORE', 'IGNORED_OPTED_OUT', []) : decision('OPT_OUT', 'OPTED_OUT_BY_PROVIDER', [], freshState(state.language));
   if (content.kind === 'UNSUPPORTED') return optedOut ? decision('IGNORE', 'IGNORED_OPTED_OUT', []) : decision('REPLY', 'UNSUPPORTED_MESSAGE', [text(channelCopy(state.language).unsupported)]);
   const agentic = Boolean(input.agent && input.interpret), surface = input.surface ?? 'TELEGRAM';
+  // The language they asked FloFi's own messages to be in holds whatever a message, a command or a button is written in, until they ask for another.
+  const chosen = agentic ? askedLanguage(state.copilot, input.learning ?? null) : null;
+  if (chosen) state = { ...state, language: chosen };
   // BUILD-FLOFI-AI-ORCHESTRATION-001: with the agent the steps kept before the proposal are part of it, so "the first one" is the first of all of them. What cannot be one sequence stays a list.
   const listed = agentic && state.pending && state.steps?.length ? oneProposal([...state.steps, state.pending]) : null;
   if (listed) state = { ...state, steps: [], pending: listed };
   // BUILD-FLOFI-UNIVERSAL-CHANNELS-001: a one-tap action under an approval message is exactly its typed command in the conversation's language.
-  const action = content.kind !== 'CHOICE' ? null : content.id === STOP_ACTION ? STOP[state.language] : Object.hasOwn(APPROVAL_ACTIONS, content.id) ? APPROVAL_ACTIONS[content.id]![state.language] : null;
+  const underApproval = content.kind === 'CHOICE' ? OWN_ACTION.exec(content.id) : null, pressed = underApproval ? `act:${underApproval[1]!}` : content.kind === 'CHOICE' ? content.id : '';
+  const action = pressed === STOP_ACTION ? STOP[state.language] : Object.hasOwn(APPROVAL_ACTIONS, pressed) ? APPROVAL_ACTIONS[pressed]![state.language] : null;
   // A tapped choice or a bare number answers FloFi's own last question with the label FloFi offered.
   const startTap = content.kind === 'CHOICE' ? START_ACTION.exec(content.id) : null;
   // One of /start's own buttons is an explicit request for something else: it leaves a private (Cloak) context, as "exit" does.
-  if (startTap) state = { ...state, language: startTap[2] === 'pt' ? 'PT' : 'EN', privateContext: false };
+  if (startTap) state = { ...state, language: chosen ?? (startTap[2] === 'pt' ? 'PT' : 'EN'), privateContext: false };
   // FloFi's question that is still open is also answered under the message that asked it, whatever was said since.
   const offered = content.kind === 'CHOICE' ? state.choices.find(c => c.id === content.id) ?? (state.asked ?? []).find(c => c.id === content.id) : undefined;
   let raw = action ?? (startTap?.[1] === 'trending' ? TRENDING[state.language] : content.kind === 'CHOICE' ? offered?.label ?? content.label : content.text);
@@ -488,9 +505,9 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   // FloFi's connection link (P11), whose word is FloFi's own.
   const connecting = content.kind === 'TEXT' && content.telegramStart === true;
   const slash = connecting || content.kind === 'TEXT' && content.command === true;
-  if (local?.[2] && !slash) state = { ...state, language: local[2] };
-  if (stepCommand && !slash) state = { ...state, language: stepCommand[2] };
-  if (memoryCommand && !slash) state = { ...state, language: memoryCommand[2] };
+  if (local?.[2] && !slash) state = { ...state, language: chosen ?? local[2] };
+  if (stepCommand && !slash) state = { ...state, language: chosen ?? stepCommand[2] };
+  if (memoryCommand && !slash) state = { ...state, language: chosen ?? memoryCommand[2] };
   // Telegram introduces FloFi once, on /start: any other message is answered with its answer. Channels without that command greet the first exchange.
   const telegram = surface === 'TELEGRAM', introduced = telegram || state.greeted;
   const m = channelCopy(state.language), greet = (replies: readonly ChannelReply[], first = true): readonly ChannelReply[] => introduced || !first ? replies : [text(m.firstContact(input.support, input.privacy)), ...replies];
@@ -503,6 +520,11 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   if (connecting && !startingSubscription) return decision('REPLY', 'START_LINK_UNREADABLE', [text(m.subscribeFailed)], { ...state, greeted: true });
   if (optedOut && !startingSubscription) return local?.[0] === 'OPT_IN' ? decision('OPT_IN', 'OPTED_IN', [text(m.optedIn), telegram ? startReply(state.language, input.support) : text(m.help(input.support, input.privacy))], { ...freshState(state.language), greeted: true })
     : decision('IGNORE', 'IGNORED_OPTED_OUT', []);
+  // Cancel and Add step are about the approval they were sent with. Under one that is not the approval of now they would act on something else, so they change nothing and say so.
+  if (underApproval) {
+    const [, does, approval] = underApproval;
+    if (approval ? approval !== state.approvalId : state.namedActions) return decision('OVER', does === 'add' ? 'ADD_STEP_OVER' : 'CANCEL_OVER', [], state, approval ? { statusOf: approval } : {});
+  }
   // BTC-NATIVE-001 (security review): an open Buy Bitcoin question lives for exactly one turn; any other turn (CANCEL, a new request…) drops it.
   // BUILD-FLOFI-AI-ORCHESTRATION-001: so do FloFi's question about a wallet and, with the agent, what a bare "yes" and a value on its own are about.
   const greeted: ChannelState = { ...state, greeted: true, choices: [], buyBitcoin: null, portfolio: null, ...agentic ? {} : { guardians: null }, ...state.walletAsked ? { walletAsked: false } : {}, ...agentic ? { signing: false, privateContext: false } : {} };
@@ -534,7 +556,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   const closed = (edited: boolean): unknown => { const env = environment(pending, learning, surface, null, true), convo = closeSegment(decodeCopilot(state.copilot, env, clock())); return encodeCopilot(edited ? { ...convo, referents: [] } : convo, env); };
   if (!local && (requestsPrivacy(raw) || state.privateContext && (!agentic || isValue(raw) || AUTHORIZATION.test(normalized)))) {
     // Only clearly Portuguese wording changes the language. The Copilot conversation is kept, as on the other refusal paths.
-    const language = detectLanguage(raw) ?? (PRIVACY_PT.test(raw) ? 'PT' : state.language);
+    const language = chosen ?? detectLanguage(raw) ?? (PRIVACY_PT.test(raw) ? 'PT' : state.language);
     // A chat channel never holds keys or authority: a supported request gets a link to its Cloak card in FloFi, where the owner unlocks,
     // reviews and authorizes in their own wallet. Only the operation kind travels in the fragment.
     const seed = input.cloakHandoff ? /\bworkflow\b/i.test(raw) ? { kind: 'workflow' as const }
@@ -559,7 +581,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
       ? `${m.help(input.support, input.privacy)}\n${channelLearningCopy(state.language).help}` : m.help(input.support, input.privacy))]), greeted);
     if (kind === 'OPT_OUT') return decision('OPT_OUT', 'OPTED_OUT', [text(m.optedOut)], freshState(state.language));
     // NEW/CANCEL also forgets the open question; the service revokes the live approval link.
-    if (kind === 'CANCEL') return decision('CANCEL', 'CANCELLED', greet([]), { ...freshState(state.language), greeted: true, privateContext: false, lastApprovalId: state.lastApprovalId, steps: [] });
+    if (kind === 'CANCEL') return decision('CANCEL', 'CANCELLED', greet([]), { ...freshState(state.language), ...agentic ? { copilot: startedOver(state.copilot, state.language) } : {}, greeted: true, privateContext: false, lastApprovalId: state.lastApprovalId, steps: [], ...state.namedActions ? { namedActions: true } : {} });
     if (kind === 'SUBSCRIBE') return decision('SUBSCRIBE', 'SUBSCRIBE', greet([]), greeted, { subscribeCode: local[1].exec(normalized)![1]!.toUpperCase() });
     // BUILD-FLOFI-UNIVERSAL-CHANNELS-001: STATUS is read-only, so FloFi's open question keeps its choices (a later tap still answers it).
     // BTC-NATIVE-001: except a Buy Bitcoin question's choices — that question lives one turn, so its buttons go with it.
@@ -607,9 +629,11 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   const openQuestion = conversation.draft !== null || state.choices.length > 0 || (/^(?:yes|sim)$/.test(normalized) && conversation.marketMonitor?.choice?.candidates.length === 1);
   // With the agent this is the answer only while the approval link is the last thing sent: anywhere else a "yes" answers what was last said, which the model reads.
   if (!openQuestion && AUTHORIZATION.test(normalized) && (!agentic || signing)) return decision('REPLY', 'AUTHORIZATION_REFUSED', greet([text(m.authority)]), noting({ ...greeted, ...signing ? { signing } : {} }, raw, NOTED.AUTHORITY));
-  const spokenHere = detectLanguage(raw), language = spokenHere ?? portfolioRequestLanguage(raw) ?? state.language;
+  const spokenHere = chosen ?? detectLanguage(raw);
+  let language = spokenHere ?? portfolioRequestLanguage(raw) ?? state.language;
   /** FloFi's fixed copy. An exact command is English by design, so only Portuguese words say anything of its language; what an agent's turn answers follows the message's own first. */
-  const grammarLanguage: ChannelLanguage = (agentic ? PORTUGUESE.test(raw) && spokenHere !== 'EN' : PORTUGUESE_WITHOUT_AGENT.test(raw)) ? 'PT' : state.language, wordsLanguage = agentic ? spokenHere ?? grammarLanguage : grammarLanguage;
+  const grammarLanguage: ChannelLanguage = (agentic ? PORTUGUESE.test(raw) && spokenHere !== 'EN' : PORTUGUESE_WITHOUT_AGENT.test(raw)) ? 'PT' : state.language;
+  let wordsLanguage = agentic ? spokenHere ?? grammarLanguage : grammarLanguage;
   const START: At = { base: greeted, convo: conversation, first: true }, tag = askedAs(clock());
   /** The exchange as the conversation keeps it when FloFi answered by itself: the message, once, and `line`. */
   const exchange = ({ convo, first }: At, line: string): CopilotConversation => agentic ? noteSurfaceReply(convo.draft ? convo : closeSegment(convo), first ? raw : '', line) : recordExchange(convo, raw, line);
@@ -782,7 +806,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   const languageHint = agentic ? spokenHere ?? state.language : grammarLanguage;
   const before = conversation.language === languageHint ? conversation : { ...conversation, language: languageHint };
   // FloFi's cards of an agent's turn are in the language it knows of the person: the one they asked for, the message's own, else the conversation's. The model writes in the message's, whichever it is.
-  if (agentic) env = { ...env, replyLanguage: conversation.languageSet ?? learning?.language ?? languageHint };
+  if (agentic) env = { ...env, replyLanguage: languageHint };
   // As the web chat: when FloFi needs a lending read for its answer, the read is made (read-only, this turn only) and the same message is answered again.
   // One message makes at most LENDING_READS_PER_TURN reads in all (its local answer and its interpreted one share the bound).
   let lendingReads = 0;
@@ -881,11 +905,12 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   if (input.agent && start.agentRequest) {
     // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the agent answers (its own words, or a workflow capability FloFi's engine resolves). When the engine
     // stops the capability, the model hears FloFi's reason and says it naturally or corrects its arguments; the engine's state is what is kept.
-    const agent = input.agent, turn = start.turn, sent = start.agentRequest, hints = { aliases: turn.state.aliases ?? [], adapted: [] };
+    const agent = input.agent, turn = start.turn, hints = { aliases: turn.state.aliases ?? [], adapted: [] };
+    let sent = start.agentRequest;
     // One bound for the whole turn: every call gets what is left of it as its hard stop, so no number of rounds outlives the lease.
     const startedAt = clock(), leftMs = () => (input.agentTurnMs ?? CHANNEL_AGENT_TURN_MS) - (clock() - startedAt);
     const ask = async (request: CopilotAgentRequest): Promise<CopilotAgentResult> => {
-      try { return await agent(request, { ...hints, deadlineMs: Math.max(0, leftMs()), language: before.language === 'PT' ? 'PT' : 'EN' }); } catch { return { ok: false, code: 'COPILOT_UNAVAILABLE' }; } };
+      try { return await agent(request, { ...hints, deadlineMs: Math.max(0, leftMs()), language: env.replyLanguage ?? before.language }); } catch { return { ok: false, code: 'COPILOT_UNAVAILABLE' }; } };
     /**
      * BUILD-FLOFI-AI-ORCHESTRATION-001: the provider did not answer, or the allowance is spent. FloFi's own readers read the message once, in the order they had, and only a read is shown: what would
      * propose, ask or change something is the person's to send again. Null: the failure is said.
@@ -951,13 +976,23 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
         case 'GUIDED': return telegram ? guidedStep(asked.asked) : linked({ text: agentCopy(language).account, choices: [], link: { label: agentCopy(language).openPage, url: '/app' } }, 'GUIDED_FLOW_NOT_HERE', NOTED.ACCOUNT);
         case 'ACCOUNT': return linked(accountReply(asked.asked, language), 'ACCOUNT_LINK', NOTED.ACCOUNT);
         case 'AUTOMATIONS': {
-          if (asked.asked.op !== 'PROPOSE') return linked(onPage(savedAutomationsMessage(asked.asked, language)), 'AUTOMATIONS_LINK', SAVED_AUTOMATIONS_RECALL);
+          if (asked.asked.op !== 'PROPOSE' && asked.asked.op !== 'DISMISS') return linked(onPage(savedAutomationsMessage(asked.asked, language)), 'AUTOMATIONS_LINK', SAVED_AUTOMATIONS_RECALL);
           await input.catalogs?.(callNetworks(asked.asked));
           const checked = await corrected(await settled(() => engine(asked, result), RULE_READS_PER_ASK));
-          return 'again' in checked ? checked : conclude(checked.out.reply, checked.out.next, asked.kind, at);
+          if ('again' in checked) return checked;
+          const { reply, next } = checked.out;
+          if (!reply.automationsDismissed) return conclude(reply, next, asked.kind, at);
+          // No card closes here: the message with the link stays in the chat, so the answer names what was dropped and what that link still does, and the history says no more than FloFi knows.
+          const { text: named, link, recall } = dismissedAutomations(reply.automationsDismissed, next.language === 'PT' ? 'PT' : 'EN'), last = next.transcript.at(-1)!;
+          return conclude({ ...reply, text: named.split('\n').map(inertText).join('\n'), link }, { ...next, transcript: [...next.transcript.slice(0, -1), { ...last, text: recall }] }, asked.kind, at);
         }
       }
       const { reply, next } = engine(asked, result);
+      // Asked for in this same message, the language is of everything that comes after it, and of what the model is asked again.
+      if (reply.languageSet !== undefined) {
+        const { languageAsked: _earlier, ...request } = sent; void _earlier;
+        language = wordsLanguage = next.language; env = { ...env, replyLanguage: language }; sent = { ...request, replyLanguage: language, ...reply.languageSet ? { languageAsked: true as const } : {} };
+      }
       return conclude(reply, next, asked.kind, at);
     };
     /** The change of the plan, or the model's own words. */
@@ -977,9 +1012,11 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     const unfinished = (said: string): void => { const convo = exchange(at, NOTED.REST); done({ convo, decision: decision('REPLY', 'REST_NOT_DONE', [text(said)], withCopilot(at.base, convo, env)) }); };
     // A corrected answer usually says the whole message again: what was already done is not done twice, and its plan stands for the one it corrects.
     const did = new Set<string>();
-    let replanned = false;
+    let replanned = false, spoke = false;
     const perform = async (result: Answered): Promise<void> => {
       for (const step of agentTurnSteps(result)) {
+        // What the model wrote is said first, once: beside a corrected call it is the same answer again.
+        if (step.kind === 'WORDS') { if (spoke) continue; spoke = true; }
         const key = step.kind === 'ASK' ? JSON.stringify(step.ask) : null;
         if (key ? did.has(key) : replanned && step.kind === 'PLAN' && result.intent !== null) continue;
         const acted = parts.some(part => ACTS.has(part.action)), rest = () => { const convo = exchange(at, NOTED.REST); done({ convo, decision: decision('REPLY', 'ONE_AT_A_TIME', [text(agentCopy(language).one)], withCopilot({ ...at.base }, convo, env)) }); };
@@ -1005,8 +1042,6 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
       return (await conclude(reply, next, null)).decision;
     }
     await perform(answer);
-    // The provider stopped, or its allowance ran out, after FloFi had taken a part of the message: what it had not got to is said, never left out in silence.
-    if (answer.truncated && !answer.text.trim() && (answer.asks?.length || answer.intent !== null)) unfinished(restNotDone(language).text);
     return together(parts);
   }
   // Only FloFi's own yield answers get this far without an interpreter, and they never ask one.

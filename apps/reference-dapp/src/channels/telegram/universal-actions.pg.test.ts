@@ -42,7 +42,11 @@ async function deployment() {
   const ownerClaims = async (link: string) => (await claimApproval(await surface(), secretOf(link), [evm(OWNER)], true)).view.approvalId;
   const handoffs = async () => (await t.db.query(`SELECT handoff_id, status, strategy FROM mcp_handoffs WHERE tenant_id = $1 ORDER BY created_at`, [tenantId]))
     .rows as { handoff_id: string; status: string; strategy: unknown }[];
-  return { api, say: (text: string) => post(textUpdate(text)), tap: (data: string) => post(callbackUpdate(data)), ownerApplies, ownerClaims, handoffs };
+  const tap = (data: string) => post(callbackUpdate(data));
+  /** Presses Add step or Cancel under an approval message: the one sent last, or `back` approvals before it. */
+  const press = (action: 'add' | 'cancel', back = 0) => { const ids = api.delivered().flatMap(call => keyboardOf(call)?.inline_keyboard.flat().flatMap(button => button.callback_data?.startsWith(`act:${action}:`) ? [button.callback_data] : []) ?? []);
+    return tap(ids.at(-1 - back)!); };
+  return { api, say: (text: string) => post(textUpdate(text)), tap, press, ownerApplies, ownerClaims, handoffs };
 }
 type Keyboard = { inline_keyboard: { text: string; url?: string; callback_data?: string }[][] };
 const keyboardOf = (call: { params: Record<string, unknown> }) => {
@@ -58,11 +62,11 @@ describe('BUILD-FLOFI-UNIVERSAL-CHANNELS-001 Telegram approval actions (PostgreS
     const approval = [...d.api.delivered()].reverse().find(call => keyboardOf(call)?.inline_keyboard[0]?.[0]?.url)!;
     const keyboard = keyboardOf(approval)!;
     expect(keyboard.inline_keyboard[0]).toEqual([{ text: 'Review and sign', url: expect.stringMatching(/\/approve#flofi_chs_/) }]);
-    expect(keyboard.inline_keyboard.slice(1).flat().map(b => [b.text, b.callback_data])).toEqual([['Add step', 'act:add'], ['Cancel', 'act:cancel']]);
+    expect(keyboard.inline_keyboard.slice(1).flat().map(b => [b.text, b.callback_data])).toEqual([['Add step', expect.stringMatching(/^act:add:apr_[a-z2-7]{26}$/)], ['Cancel', expect.stringMatching(/^act:cancel:apr_[a-z2-7]{26}$/)]]);
     const replies = d.api.texts().length;
     await d.tap('act:status');
     expect(d.api.texts().length).toBeGreaterThan(replies);
-    await d.tap('act:cancel');
+    await d.press('cancel');
     expect(d.api.texts().at(-1)).toMatch(/^Cancelled\. The previous approval link no longer works\./);
     expect((await d.handoffs()).map(h => h.status)).toEqual(['REVOKED']);
   });
@@ -71,7 +75,7 @@ describe('BUILD-FLOFI-UNIVERSAL-CHANNELS-001 Telegram approval actions (PostgreS
     const d = await deployment();
     await d.say(SWAP);
     await d.ownerApplies(d.api.lastLink()!);
-    await d.tap('act:add');
+    await d.press('add');
     expect(d.api.texts().at(-1)).toMatch(/already in your FloFi signing flow, so it may have run\. Its steps will not be added again/);
     await d.say(BRIDGE('5'));
     const [first, second] = await d.handoffs();
@@ -93,9 +97,22 @@ describe('BUILD-FLOFI-UNIVERSAL-CHANNELS-001 Telegram approval actions (PostgreS
     expect(actions(latest.strategy)).toEqual(['"action":"swap"']);
     expect(JSON.stringify(latest.strategy)).toContain('"amount":"2"');
     await d.ownerApplies(d.api.lastLink()!);
-    await d.tap('act:cancel');
+    await d.press('cancel');
     expect(d.api.texts().at(-1)).toMatch(/already in your FloFi signing flow, so it cannot be cancelled here/);
     expect((await d.handoffs()).map(h => h.status)).toEqual(['REVOKED', 'APPLIED', 'APPLIED']);
+  });
+
+  it('Cancel and Add step under an older approval never touch the one of now: they say that it is over, or where the one being signed is stopped (BUILD-FLOFI-AI-ORCHESTRATION-001)', async () => {
+    const d = await deployment(), statuses = async () => (await d.handoffs()).map(h => h.status); await d.say(SWAP); await d.say(BRIDGE('5')); expect(await statuses()).toEqual(['REVOKED', 'PENDING']);
+    // The older message, and one from before the buttons named their approval.
+    for (const pressed of [() => d.press('cancel', 1), () => d.press('add', 1), () => d.tap('act:cancel'), () => d.tap('act:add')]) { await pressed(); expect(d.api.texts().at(-1)).toBe('That proposal is over. Nothing else changed.'); expect(await statuses()).toEqual(['REVOKED', 'PENDING']); }
+    // The proposal of now is still whole: its own button cancels it, once.
+    await d.say('steps'); expect(d.api.texts().at(-1)).toMatch(/^Workflow \(1 step\):\n1\. Bridge 5 USDC/); await d.press('cancel'); expect(d.api.texts().at(-1)).toMatch(/^Cancelled\./); expect(await statuses()).toEqual(['REVOKED', 'REVOKED']);
+    await d.press('cancel'); expect(d.api.texts().at(-1)).toBe('That proposal is over. Nothing else changed.');
+    // One that is being signed is no longer the chat's to cancel, and the newer one stays.
+    const e = await deployment(); await e.say(SWAP); await e.ownerApplies(e.api.lastLink()!); await e.say(BRIDGE('5')); const both = async () => (await e.handoffs()).map(h => h.status); expect(await both()).toEqual(['APPLIED', 'PENDING']);
+    await e.press('cancel', 1); expect(e.api.texts().at(-1)).toMatch(/already in your FloFi signing flow, so it cannot be cancelled here/); await e.press('add', 1); expect(e.api.texts().at(-1)).toMatch(/already in your FloFi signing flow, so it cannot be edited here/); expect(await both()).toEqual(['APPLIED', 'PENDING']);
+    await e.press('add'); expect(e.api.texts().at(-1)).toMatch(/^Step 1 kept/);
   });
 
   it('editing the step list of an APPLIED proposal is refused here and proposes nothing', async () => {
@@ -114,7 +131,7 @@ describe('BUILD-FLOFI-UNIVERSAL-CHANNELS-001 Telegram approval actions (PostgreS
     await d.say(BRIDGE('5'));
     await d.ownerClaims(d.api.lastLink()!);
     expect((await d.handoffs()).map(h => h.status)).toEqual(['REVOKED', 'CLAIMED']);
-    await d.tap('act:add');
+    await d.press('add');
     expect(d.api.texts().at(-1)).toMatch(/already in your FloFi signing flow, so it may have run/);
     await d.say('swap 2 USDC to WETH on Base Sepolia slippage 50 bps');
     const all = await d.handoffs();

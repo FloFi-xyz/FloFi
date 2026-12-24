@@ -14,8 +14,8 @@ import type { GuardianChangeView } from '../automations/views';
 import { draftWallets, guardianFields, recipesOffered, samePlace, symbolCounted, watchesPositions, withGuardianField, withGuardianMode, withPlace, type GuardianCard, type GuardianCardRecord, type GuardianChangeCard, type GuardianDraftCard,
   type GuardianEditCard, type GuardianField, type GuardianPickCard, type GuardianThen } from '../domain/guardian-card';
 import { guardianModeText } from '../domain/guardian-chat';
-import { guardianMarkets } from '../domain/guardian-link';
-import { changeProblems, groupGuardians, guardianRefs, refusalText, walletKey, type GuardianEntry, type GuardianSettings, type GuardianWallet } from '../domain/guardian-view';
+import { guardianChanges, guardianMarkets } from '../domain/guardian-link';
+import { changeProblems, groupGuardians, guardianRefs, guardianSettings, refusalText, walletKey, type GuardianEntry, type GuardianSettings, type GuardianWallet } from '../domain/guardian-view';
 import type { WorkflowOwner } from '../domain/saved-workflow';
 import { shortAddress } from '../domain/wallet-portfolio';
 import { useLocale } from '../i18n/locale';
@@ -116,6 +116,10 @@ const entryOf = (guardians: Guardians, id: string): GuardianEntry | null => guar
 function EditCard({ record: { proposalId }, card, guardians, disabled, onChange }: Shared & { readonly card: GuardianEditCard }) {
   const { t, language: shown } = useLocale(), language = shown === 'PT' ? 'PT' : 'EN', { settings } = card, entry = entryOf(guardians, card.id), refs = entry ? guardianRefs(entry, 'EDIT') : [];
   const [valid, setValid] = useState(true), [saving, setSaving] = useState(false), [problems, setProblems] = useState<Problems>([]), now = entry?.guardian?.text[language], next = guardianText(settings.expression, language, symbolCounted(settings), settings.timezone);
+  // The rest of what saving would change, against the Guardian as it is now: a card asked for to change a number says so when it would also make it notify, prepare or write to Telegram, and one drawn
+  // before its owner changed it elsewhere says what it would put back.
+  const saved = entry ? guardianSettings(entry) : null, changes = !saved ? [] : [...guardianChanges(saved, settings, language).filter(({ label }) => label !== t('Condition')),
+    ...saved.telegram === settings.telegram ? [] : [{ label: t('Also on Telegram'), was: t(saved.telegram ? 'yes' : 'no'), now: t(settings.telegram ? 'yes' : 'no') }]];
   async function save() {
     setSaving(true); setProblems([]);
     const result = await guardians.change(() => editGuardian(refs, settings)), done = doneOf(result);
@@ -124,7 +128,7 @@ function EditCard({ record: { proposalId }, card, guardians, disabled, onChange 
     else { setProblems(problemsOf(result, language)); if (done.length) onChange(proposalId, card, { ids: [card.id], text: t('Saved in {0} of {1} wallets.', done.length, refs.length) }); }
   }
   return <Frame title={settings.name}>
-    {now && now !== next && <dl className={styles.rows}><Row label={t('Now')}>{capital(now)}</Row></dl>}
+    {(now && now !== next || changes.length > 0) && <dl className={styles.rows}>{now && now !== next && <Row label={t('Now')}>{capital(now)}</Row>}{changes.map(({ label, was, now: then }) => <Row key={label} label={label}>{`${was} → ${then}`}</Row>)}</dl>}
     <Settings settings={settings} starts={card.starts ?? []} locked={saving} telegram={guardians.view?.telegramLinked === true} onSettings={value => onChange(proposalId, { ...card, settings: value })} onValid={setValid}/>
     {guardians.read && !refs.length && <p role="alert">{entry ? t('This Guardian cannot be edited here. Create a new one instead.') : t('This Guardian no longer exists.')}</p>}
     <ProblemList problems={problems}/>

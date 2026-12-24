@@ -77,23 +77,27 @@ describe.each(['OPENAI', 'ANTHROPIC'] as const)('manage_guardians on %s', provid
   });
 });
 
+type Field = { type?: string; enum?: string[]; required?: string[]; additionalProperties?: boolean; properties?: Record<string, Field>; items?: Field; description?: string; $ref?: string };
+/** The tool's arguments with each shape it writes once (`$defs`) in every place that uses it. */
+const whole = (): Field => { const { $defs, ...parameters } = (GUARDIAN_TOOL as { parameters: Field & { $defs: Record<string, Field> } }).parameters;
+  const at = (value: unknown): unknown => Array.isArray(value) ? value.map(at) : !value || typeof value !== 'object' ? value : '$ref' in value ? at($defs[String(value.$ref).replace('#/$defs/', '')]) : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, at(item)]));
+  return at(parameters) as Field; };
 it('the model is told to hand the message over, never to say that something was created, and its fields are closed', () => {
   for (const surface of ['WEB', 'TELEGRAM'] as const) { const told = copilotAgentInstructions(surface); expect(told).toContain('when manage_guardians is among your tools, call it at once'); expect(told).toContain('only the user\'s own confirmation creates, changes, pauses or deletes one'); }
-  type Field = { type?: string; enum?: string[]; required?: string[]; additionalProperties?: boolean; properties?: Record<string, Field>; items?: Field };
-  const parameters = (GUARDIAN_TOOL as { parameters: Field }).parameters, { which, where, guardians, set } = parameters.properties!;
+  const parameters = whole(), { which, where, guardians, set } = parameters.properties!;
   expect(parameters).toMatchObject({ required: ['op'], additionalProperties: false });
   // BUILD-FLOFI-AI-ORCHESTRATION-001: the fields hold the whole request, because no word is read again after them (`domain/guardian-spec.ts`). Their names are the ones that module reads.
   expect(Object.keys(parameters.properties!)).toEqual(['op', 'which', 'where', 'days', 'alertsOnly', 'guardians', 'set', 'type', 'prepare', 'continueRebalance']);
   expect(parameters.properties!.op!.enum).toEqual([...GUARDIAN_CALL_OPS]); expect(which).toMatchObject({ required: ['ref'], properties: { ref: { enum: [...GUARDIAN_REFS] } } }); expect(where!.properties!.types!.items!.enum).toEqual([...GUARDIAN_TYPES]);
   expect(guardians!.items!.required).toEqual(['type']); expect(guardians!.items!.properties!.conditions!.items!.properties!.metric!.enum).toEqual([...GUARDIAN_METRICS]); expect(set!.properties!.threshold!.required).toEqual(['value']);
   // Every turn of a conversation carries it.
-  expect(JSON.stringify(GUARDIAN_TOOL).length).toBeLessThan(11_500);
+  expect(JSON.stringify(GUARDIAN_TOOL).length).toBeLessThan(9_800);
 });
 it('every field the tool offers is one FloFi reads, and an answer a model fills in with it is whole', () => {
-  type Field = { type?: string; enum?: string[]; properties?: Record<string, Field>; items?: Field; description?: string };
-  const { properties } = (GUARDIAN_TOOL as { parameters: Field }).parameters, names = (field: Field | undefined) => Object.keys(field?.properties ?? {}), unknown = (path: string, value: unknown) => { const read = readGuardianCall(value); expect(read.ok ? null : read.code, `${path} is a field of the reader`).not.toBe('FIELD_UNKNOWN'); };
+  const { properties } = whole(), names = (field: Field | undefined) => Object.keys(field?.properties ?? {}), unknown = (path: string, value: unknown) => { const read = readGuardianCall(value); expect(read.ok ? null : read.code, `${path} is a field of the reader`).not.toBe('FIELD_UNKNOWN'); };
   for (const name of names(properties!.guardians!.items)) unknown(`guardians.${name}`, { op: 'CREATE', guardians: [{ type: 'LENDING', [name]: 'x' }] });
   for (const name of names(properties!.set)) unknown(`set.${name}`, { op: 'EDIT', which: { ref: 'CARD' }, set: { [name]: 'x' } });
+  for (const place of [properties!.prepare, properties!.set!.properties!.prepare, properties!.guardians!.items!.properties!.prepare]) expect(names(place)).toContain('step');
   for (const name of names(properties!.prepare)) unknown(`prepare.${name}`, { op: 'PREPARE', prepare: { step: 'REPAY', [name]: 'x' } });
   for (const name of names(properties!.which)) unknown(`which.${name}`, { op: 'PAUSE', which: { ref: 'ALL', [name]: 'x' } });
   for (const name of names(properties!.guardians!.items!.properties!.conditions!.items)) unknown(`conditions.${name}`, { op: 'CREATE', guardians: [{ type: 'LENDING', conditions: [{ metric: 'LTV', [name]: 'x' }] }] });

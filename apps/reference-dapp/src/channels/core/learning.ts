@@ -16,9 +16,9 @@ export type ChannelLearningEvent = { readonly kind: string; readonly outcome?: s
 export interface ChannelLearning {
   /** The sender's learning context for one turn (never fails: UNAVAILABLE on any problem). */
   readonly session: (principal: ChannelLearningPrincipal) => Promise<ChannelLearningSession>;
-  /** The rendered glossary data for one interpreter request, and how many of its lines are the sender's own / global. */
+  /** The rendered glossary data for one request, and how many of its lines are the sender's own / global. `agent`: the request is an agent's, which is told only what the sender said a word means and FloFi's own vocabulary, never what FloFi inferred. */
   readonly glossary: (session: ChannelLearningSession, messages: readonly { readonly role: string; readonly text: string }[], aliases: readonly LexiconEntry[],
-    adapted?: readonly LexiconEntry[]) => { readonly glossary: string | null; readonly privateEntries: number; readonly globalEntries: number };
+    adapted?: readonly LexiconEntry[], agent?: boolean) => { readonly glossary: string | null; readonly privateEntries: number; readonly globalEntries: number };
   readonly apply: (principal: ChannelLearningPrincipal, action: MemoryAction) => Promise<{ readonly ok: true } | { readonly ok: false; readonly code: string }>;
   readonly status: (principal: ChannelLearningPrincipal) => Promise<{ readonly entries: readonly { readonly term: string; readonly target: string }[]; readonly paused: boolean }>;
   readonly settings: (principal: ChannelLearningPrincipal, change: { readonly memory: boolean }) => Promise<{ readonly ok: boolean }>;

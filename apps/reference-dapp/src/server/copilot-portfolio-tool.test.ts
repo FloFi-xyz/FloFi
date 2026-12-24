@@ -78,7 +78,7 @@ describe('what the model is told', () => {
     const parameters = PORTFOLIO_TOOL.parameters as { required: string[]; additionalProperties: boolean; properties: Record<string, { enum?: string[] }> };
     expect(parameters.required).toEqual(['ask']);
     expect(parameters.additionalProperties).toBe(false);
-    expect(Object.keys(parameters.properties)).toEqual(['ask', 'networks', 'assets', 'protocols', 'wallet', 'days']);
+    expect(Object.keys(parameters.properties)).toEqual(['ask', 'networks', 'assets', 'protocols', 'wallet', 'days', 'unserved']); expect(parameters.properties.unserved!.enum).toEqual(['EXCLUDED', 'CONVERTED', 'PAST']);
     expect(parameters.properties.ask!.enum).toEqual([...PORTFOLIO_ASKS]);
   });
 });

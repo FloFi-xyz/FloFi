@@ -11,10 +11,10 @@ import { confirmationOn, mcpScopeOf, toolEntry, toolsOn, TOOL_CATALOGUE, type To
 const IDS = Object.keys(TOOL_CATALOGUE) as ToolId[], SURFACES: readonly ToolSurface[] = ['WEB', 'TELEGRAM', 'WHATSAPP', 'MCP', 'MCP_APP'];
 const sorted = (names: readonly string[]) => [...names].sort();
 /** What the agent adds to the toolkit, as decided for this build: it must have a row before a surface can offer it. */
-const AGENT = ['manage_recipients', 'manage_wallets', 'manage_plans', 'manage_settings', 'show_activity', 'open_page', 'propose_automations', 'change_automation', 'manage_automations', 'manage_guardians',
+const AGENT = ['manage_recipients', 'manage_wallets', 'manage_plans', 'manage_settings', 'show_activity', 'open_page', 'propose_automations', 'change_automation', 'manage_automations', 'set_reply_language', 'manage_guardians',
   'start_guided_flow', 'show_portfolio_report', 'show_portfolio_yield', 'get_notification_status', 'flofi_reference', 'open_workflow_capabilities', 'propose_workflow_steps', 'change_workflow_step', 'remove_workflow_step',
   'plan_workflow_for_goal', 'manage_liquidity_position', 'workflow_lifecycle'];
-const MARKET = ['discover_solana_tokens', 'research_solana_token', 'compare_solana_tokens', 'discover_tokens', 'research_token', 'compare_tokens', 'get_market_price', 'discover_yield_markets', 'compare_yield_markets', 'get_yield_history'];
+const MARKET = ['discover_tokens', 'research_token', 'compare_tokens', 'get_market_price', 'discover_yield_markets', 'compare_yield_markets', 'get_yield_history'];
 
 describe('the catalogue', () => {
   it('has a usable name, a surface and a frozen row for every tool', () => {
@@ -34,7 +34,7 @@ describe('the catalogue', () => {
     const WEB_ONLY = ['manage_recipients', 'manage_wallets', 'manage_plans', 'manage_settings', 'show_activity', 'open_page', 'get_notification_status', 'workflow_lifecycle'];
     expect(sorted(toolsOn('TELEGRAM'))).toEqual(sorted([...COPILOT_TOOL_NAMES, ...MARKET, ...AGENT].filter(name => !WEB_ONLY.includes(name))));
     expect(sorted(toolsOn('WHATSAPP'))).toEqual(sorted([...COPILOT_TOOL_NAMES, 'flofi_reference', 'open_workflow_capabilities', 'propose_workflow_steps', 'change_workflow_step', 'remove_workflow_step', 'plan_workflow_for_goal',
-      'manage_liquidity_position', 'propose_automations', 'change_automation', 'manage_automations']));
+      'manage_liquidity_position', 'propose_automations', 'change_automation', 'manage_automations', 'set_reply_language']));
     expect(sorted(toolsOn('MCP'))).toEqual(sorted([...MCP_TOOL_NAMES, ...APPROVAL_TOOL_NAMES, ...PRIVACY_TOOL_NAMES].filter(name => !APP_ONLY_TOOLS.includes(name))));
     expect(sorted(toolsOn('MCP_APP'))).toEqual(sorted(APP_ONLY_TOOLS));
     expect(sorted([...new Set(SURFACES.flatMap(surface => [...toolsOn(surface)]))])).toEqual(sorted(IDS));
@@ -51,6 +51,7 @@ describe('the catalogue', () => {
       if (entry.risk === 'READ' && surface !== 'MCP') expect(confirmation, `${id} on ${surface}`).toBe('NONE');
       if (entry.risk === 'ACCOUNT' && (surface === 'TELEGRAM' || surface === 'WHATSAPP')) expect(confirmation, `${id} on ${surface}`).toBe('LINK');
     }
+    expect(toolEntry('set_reply_language')).toMatchObject({ risk: 'READ', writes: false, confirmation: 'NONE', privacy: 'PUBLIC', returns: 'SURFACE' });
     expect(confirmationOn('manage_guardians', 'WEB')).toBe('CARD'); expect(confirmationOn('manage_guardians', 'TELEGRAM')).toBe('LINK'); expect(confirmationOn('manage_guardians', 'WHATSAPP')).toBeNull();
   });
   it('returns nothing private to a model', () => {

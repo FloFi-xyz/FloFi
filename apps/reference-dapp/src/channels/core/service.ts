@@ -48,7 +48,7 @@ import { nativeSigningEligible, PlatformRefusal, previewPlan, simulatePreview, s
 import { channelRequester, conversationScope, createChannelApproval, endChannelApproval, inSigningFlow, revokeChannelApproval, channelApprovalProgress, type ChannelPlatform } from './approval.ts';
 import { nativeStartLinks } from './native-start.ts';
 import type { ChannelCoreConfig, ChannelLanguage } from './config.ts';
-import { decideTurn, freshState, parseState, type ChannelAgent, type ChannelInterpreter, type ChannelLendingReads, type ChannelMarketRead, type ChannelState, type ChannelYieldRead, type TurnContent, type TurnDecision, type TurnInterpreter } from './conversation.ts';
+import { approvalAction, CHANNEL_AGENT_TURN_MS, decideTurn, freshState, parseState, type ChannelAgent, type ChannelInterpreter, type ChannelLendingReads, type ChannelMarketRead, type ChannelState, type ChannelYieldRead, type TurnContent, type TurnDecision, type TurnInterpreter } from './conversation.ts';
 import { learningCopy } from '../../domain/copilot-learning-copy.ts';
 import type { ChannelLearning, ChannelLearningPrincipal, ChannelLearningSession } from './learning.ts';
 import { channelLearningCopy } from './learning-copy.ts';
@@ -61,6 +61,8 @@ import { parseStateLanguage } from './state-language.ts';
 import { continuationUrl, OPEN_RUN, statusReplies } from './status.ts';
 import { RETENTION, type ChannelStore, type ConversationRecord, type NewOutbox, type PendingEvent } from './store.ts';
 import { SUBSCRIBE_LIMIT, type ChannelSubscriptions } from './subscriber.ts';
+import { timelyReads } from './turn-reads.ts';
+import { isLate, TURN_MS, turnShares, within } from './turn-time.ts';
 import { canonicalStrategy, canonicalWorkflow, oneProposal, stepCommands, type ChannelWorkflow } from './strategy.ts';
 import { logChannelTurn } from './interpreter.ts';
 import { isStrategyWorkflow } from '../../engine/strategy-spec';
@@ -71,6 +73,8 @@ export type ChannelContext = { readonly core: ChannelCoreConfig; readonly store:
   readonly interpreter: ChannelInterpreter | null; readonly log: ChannelLogger; readonly now: () => Date; readonly previewTimeoutMs?: number;
   /** BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: the model time one message's agent turn may take in all (`CHANNEL_AGENT_TURN_MS`; the dispatcher passes less). */
   readonly agentTurnMs?: number;
+  /** BUILD-FLOFI-AI-ORCHESTRATION-001: when this process has to be done with its turns and first sends (epoch ms, by `now`): its function ends soon after (`CHANNEL_RUN_MS`). Absent: the conversation's lease alone bounds them. */
+  readonly until?: number;
   /** Test seams for delivery: the wait between inline approval retries, the jitter source. */
   readonly sleep?: (ms: number) => Promise<void>; readonly random?: () => number;
   /** BUILD-AUTOMATION-001: the subscription hook (linking a chat to an owner's automation notifications); none = not offered. */
@@ -92,6 +96,8 @@ export type ChannelContext = { readonly core: ChannelCoreConfig; readonly store:
   readonly yields?: ((conversationId: string) => ChannelYieldRead) | null };
 export type ChannelLendingPort = { readonly read: ChannelLendingReads['read'] };
 export const LEASE_SECONDS = 300;
+/** A holder is done this long before its lease ends, so it never commits, or sends an approval link, as another one starts. */
+const LEASE_MARGIN_MS = 15_000;
 export const LIMITS = Object.freeze({ inbound: [20, 600] as const, model: [30, 3_600] as const, modelDaily: [100, 86_400] as const, preview: [10, 3_600] as const });
 const MAX_EVENT_ATTEMPTS = 3;
 type Payload = { readonly content: TurnContent; readonly sendTo: ChannelAddress };
@@ -113,12 +119,13 @@ export function showWorking(adapter: ChannelAdapter, to: ChannelAddress | null |
 const text = (value: string): ChannelReply => ({ text: shorten(value), choices: [], link: null });
 /**
  * BUILD-FLOFI-UNIVERSAL-CHANNELS-001: the one-tap actions under an approval message (only for providers that show buttons beside the link). Each
- * id is answered exactly like its typed command (`conversation.ts` APPROVAL_ACTIONS): add a step, cancel. Status is offered only once something was
- * signed (`status.ts`); the ids of messages sent before still answer. None authorizes.
+ * is answered exactly like its typed command (`conversation.ts` APPROVAL_ACTIONS): add a step, cancel. Status is offered only once something was
+ * signed (`status.ts`); the ids of messages sent before still answer. None authorizes. BUILD-FLOFI-AI-ORCHESTRATION-001: each names its approval, so
+ * one pressed under an older message never cancels, or adds to, the proposal of now.
  */
-function approvalActions(language: ChannelLanguage): ChannelReply['choices'] {
+function approvalActions(language: ChannelLanguage, approvalId: string): ChannelReply['choices'] {
   const a = channelCopy(language).actions;
-  return [{ id: 'act:add', label: a.add }, { id: 'act:cancel', label: a.cancel }];
+  return [{ id: approvalAction('add', approvalId), label: a.add }, { id: approvalAction('cancel', approvalId), label: a.cancel }];
 }
 const PORTUGUESE_SECRET = /chaves?\s+privad|chaves?\s+de\s+(?:visualiza[çc][ãa]o|gasto)|frases?\s+(?:semente|secreta|de\s+recupera)|palavras\s+secretas/i;
 
@@ -162,7 +169,7 @@ export function createChannelService(ctx: ChannelContext) {
     ? await ctx.subscriptions?.portfolio?.(id, ctx.now()).catch(() => null) ?? null : null;
   const portfolioTag = async (id: string) => (await portfolio(id))?.tag ?? null;
   const grants = async (id: string) => await ctx.subscriptions?.grants?.(id, ctx.now()) ?? [];
-  const delivery: DeliveryContext = { portfolioTag, grants, tenantId: tenant, origin: core.origin, keys, store, adapter, handoffs: ctx.platform.handoffs, log, now: ctx.now,
+  const delivery: DeliveryContext = { ...ctx.until === undefined ? {} : { until: ctx.until }, portfolioTag, grants, tenantId: tenant, origin: core.origin, keys, store, adapter, handoffs: ctx.platform.handoffs, log, now: ctx.now,
     ...ctx.sleep ? { sleep: ctx.sleep } : {}, ...ctx.random ? { random: ctx.random } : {}, ...ctx.visuals ? { visuals: ctx.visuals } : {}, ...nativeLinks ? { nativeLinks } : {} };
   const subjectKey = (m: InboundMessage) => `${m.channel}:${m.subject.business}:${m.subject.user}`;
   /** Choices the provider cannot show as buttons are listed as numbers (answerable by number), in the reply's language. */
@@ -210,19 +217,27 @@ export function createChannelService(ctx: ChannelContext) {
     return { conversations: [...touched], duplicates, ignored };
   }
 
-  /** Processes a conversation's pending events in order while holding its lease, delivering after each turn. */
-  async function drain(conversationId: string): Promise<{ readonly processed: number }> {
+  /** Processes a conversation's pending events in order while holding its lease, delivering after each turn. `waiting`: events are left for the next holder, as no time was left for another turn. */
+  async function drain(conversationId: string): Promise<{ readonly processed: number; readonly waiting?: true }> {
     // Each provider's service processes only its own conversations.
     if ((await store.conversation(conversationId))?.channel !== adapter.channel) return { processed: 0 };
-    const token = leaseToken();
-    if (!await store.acquire(conversationId, token, ctx.now(), LEASE_SECONDS)) return { processed: 0 };
+    const token = leaseToken(), from = ctx.now(), until = Math.min(ctx.until ?? Infinity, from.getTime() + LEASE_SECONDS * 1_000 - LEASE_MARGIN_MS), left = () => until - ctx.now().getTime();
+    if (left() < TURN_MS.start) return { processed: 0, waiting: true };
+    if (!await store.acquire(conversationId, token, from, LEASE_SECONDS)) return { processed: 0 };
     let processed = 0;
     try {
       for (;;) {
+        // The person's next message, or the scheduled dispatch, takes what does not fit any more. The event was not begun, so no attempt of it is counted.
+        if (left() < TURN_MS.start) {
+          if (await store.release(conversationId, token, ctx.now())) break;
+          await store.abandon(conversationId, token);
+          log.info('channel.drain.waits', { channel: adapter.channel, conversation: conversationId, code: 'CHANNEL_TIME_SPENT' });
+          return { processed, waiting: true };
+        }
         const event = await store.nextEvent(conversationId, token, ctx.now());
         if (!event) { if (await store.release(conversationId, token, ctx.now())) break; continue; }
         const links = new Map<string, string>();
-        const { address, language } = await turn(conversationId, token, event, links);
+        const { address, language } = await turn(conversationId, token, event, links, left);
         processed++;
         await deliverConversation(delivery, conversationId, { kinds: ['REPLY', 'APPROVAL', 'NOTIFICATION'], links, address, language });
       }
@@ -235,8 +250,8 @@ export function createChannelService(ctx: ChannelContext) {
     return { processed };
   }
 
-  /** One event: decide, perform through the platform, commit under the lease. Returns the in-memory address override (opt-out) and language. */
-  async function turn(conversationId: string, token: string, event: PendingEvent, links: Map<string, string>): Promise<{ address: ChannelAddress | null; language: ChannelLanguage }> {
+  /** One event: decide, perform through the platform, commit under the lease. Returns the in-memory address override (opt-out) and language. `left`: the time this holder still has (`turn-time.ts`). */
+  async function turn(conversationId: string, token: string, event: PendingEvent, links: Map<string, string>, left: () => number): Promise<{ address: ChannelAddress | null; language: ChannelLanguage }> {
     const now = ctx.now(), started = performance.now();
     const conversation: ConversationRecord | null = await store.conversation(conversationId);
     if (!conversation) return { address: null, language: core.language };
@@ -299,7 +314,7 @@ export function createChannelService(ctx: ChannelContext) {
     // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: while the model answers, the provider's own typing signal (refreshed before it fades), best effort.
     const sendTo = payload.sendTo;
     const converse = ctx.interpreter?.agent, agent: ChannelAgent | null = converse && core.copilot ? async (request, hints) => {
-      const glossary = session ? ctx.learning!.glossary(session, request.messages, hints?.aliases ?? [], hints?.adapted ?? []) : null;
+      const glossary = session ? ctx.learning!.glossary(session, request.messages, hints?.aliases ?? [], hints?.adapted ?? [], true) : null;
       const stopWorking = showWorking(adapter, sendTo);
       let result: Awaited<ReturnType<typeof converse>>;
       // try/finally (review): a converse that throws before returning its promise still stops the signal.
@@ -318,12 +333,18 @@ export function createChannelService(ctx: ChannelContext) {
     const spoken = hint ?? ('locale' in payload.content ? payload.content.locale : undefined);
     if (spoken && !state.greeted && state.copilot === null && state.language !== spoken) state = { ...state, language: spoken };
     const prior = state;
-    const lendingPort = ctx.lending ?? null;
-    const lending = lendingPort ? { read: lendingPort.read } : null;
-    let decision = await decideTurn({ ...access !== undefined ? { portfolio: access } : {}, content: payload.content, state, optedOut: !active, interpret, agent, ...ctx.agentTurnMs !== undefined ? { agentTurnMs: ctx.agentTurnMs } : {}, support: core.supportContact, privacy: core.privacyUrl, cloakHandoff: adapter.channel === 'TELEGRAM' ? cloakHandoffOrigin() : null,
-      catalogs: ctx.catalogs ?? null, surface: ctx.adapter.channel === 'WHATSAPP' ? 'WHATSAPP' : 'TELEGRAM', ...lending ? { lending } : {},
-      market: interpret && adapter.channel === 'TELEGRAM' ? ctx.market?.(conversationId) ?? null : null, yields: adapter.channel === 'TELEGRAM' ? ctx.yields?.(conversationId) ?? null : null,
-      ...session && session.learning.memory !== 'UNAVAILABLE' ? { learning: session.learning } : {} });
+    const { decideMs, modelMs } = turnShares(left(), ctx.agentTurnMs ?? CHANNEL_AGENT_TURN_MS), decideBy = ctx.now().getTime() + decideMs;
+    const { portfolio: granted, ...reads } = timelyReads({ portfolio: access ?? null, lending: ctx.lending ?? null, market: interpret && adapter.channel === 'TELEGRAM' ? ctx.market?.(conversationId) ?? null : null,
+      yields: adapter.channel === 'TELEGRAM' ? ctx.yields?.(conversationId) ?? null : null, catalogs: ctx.catalogs ?? null }, () => decideBy - TURN_MS.answer - ctx.now().getTime());
+    let decision: TurnDecision;
+    try {
+      decision = await within(() => decideTurn({ ...access !== undefined ? { portfolio: granted } : {}, ...reads, content: payload.content, state, optedOut: !active, interpret, agent, agentTurnMs: modelMs, now: () => ctx.now().getTime(), support: core.supportContact, privacy: core.privacyUrl, cloakHandoff: adapter.channel === 'TELEGRAM' ? cloakHandoffOrigin() : null,
+        surface: ctx.adapter.channel === 'WHATSAPP' ? 'WHATSAPP' : 'TELEGRAM', ...session && session.learning.memory !== 'UNAVAILABLE' ? { learning: session.learning } : {} }), decideMs);
+    } catch (cause) {
+      // A decision only describes what to do, so one that is late did nothing and is not waited for: the person is told, and the conversation is as it was.
+      if (!isLate(cause)) throw cause;
+      decision = { action: 'REPLY', command: null, aiInterpreted: false, notes: [], replies: [text(failureText('COPILOT_TIMEOUT', state.language))], outcome: 'TURN_LATE', state };
+    }
     // BUILD-FLOFI-AGENTIC-INTELLIGENCE-001: an agent's own words that the delivery guard would drop (a long opaque string, a credential-shaped
     // phrase) are replaced here, so the user gets FloFi's failure text instead of silence.
     // BUILD-FLOFI-AI-ORCHESTRATION-001: in an answer of several parts (`parts`) the model's words may be beside a report, a link or the proposal, so every message of it is checked.
@@ -380,6 +401,13 @@ export function createChannelService(ctx: ChannelContext) {
         await commit(decision.outcome, [...decision.replies, text(inSigningFlow(ended) ? lm.cancelApplied : prior.pending ? lm.cancelled : lm.noPending)], state);
         return { address: null, language: state.language };
       }
+      // BUILD-FLOFI-AI-ORCHESTRATION-001: a button under an older approval. If it was still open it is withdrawn, as a newer one always does; if it is being signed, only its owner stops it, and is told where. The proposal of
+      // now, its link and the conversation stay as they are.
+      case 'OVER': {
+        const ended = decision.statusOf ? await endChannelApproval(ctx.platform, conversationId, decision.statusOf, now) : null;
+        await commit(decision.outcome, [text(!inSigningFlow(ended) ? lm.proposalOver : decision.outcome === 'CANCEL_OVER' ? lm.cancelApplied : lm.workflowApplied)], state);
+        return { address: null, language: state.language };
+      }
       case 'SUBSCRIBE': {
         // BUILD-AUTOMATION-001: the code goes to the hook only; it is never stored, logged or echoed back.
         let reply = lm.subscribeUnavailable, outcome = 'SUBSCRIBE_UNAVAILABLE';
@@ -417,7 +445,7 @@ export function createChannelService(ctx: ChannelContext) {
           await commit('LINK_ALREADY_APPLIED', [...decision.replies, text(lm.linkApplied)], { ...state, steps: [], pending: null, approvalId: null });
           return { address: null, language: state.language };
         }
-        const proposed = await propose(conversationId, state, state.pending, false, [], now);
+        const proposed = await propose(conversationId, state, state.pending, false, [], now, left);
         await commit(proposed.outcome, [...decision.replies, ...proposed.replies], proposed.state, { handoffId: proposed.handoffId, approvalReply: proposed.approvalReply });
         return { address: null, language: state.language };
       }
@@ -427,7 +455,7 @@ export function createChannelService(ctx: ChannelContext) {
           await commit('WORKFLOW_ALREADY_APPLIED', [...decision.replies, text(lm.workflowApplied)], { ...state, steps: [], pending: null, approvalId: null, ...state.signing ? { signing: false } : {} });
           return { address: null, language: state.language };
         }
-        const proposed = await propose(conversationId, state, decision.command!, decision.aiInterpreted, decision.notes, now);
+        const proposed = await propose(conversationId, state, decision.command!, decision.aiInterpreted, decision.notes, now, left);
         await commit(proposed.outcome, [...decision.replies, ...proposed.replies], proposed.state, { handoffId: proposed.handoffId, approvalReply: proposed.approvalReply });
         return { address: null, language: state.language };
       }
@@ -456,7 +484,7 @@ export function createChannelService(ctx: ChannelContext) {
           await commit(decision.outcome, [...decision.replies, text(lm.stepsList([]))], { ...state, approvalId: null });
           return { address: null, language: state.language };
         }
-        const proposed = await propose(conversationId, { ...state, approvalId: prior.approvalId }, decision.command, false, [], now);
+        const proposed = await propose(conversationId, { ...state, approvalId: prior.approvalId }, decision.command, false, [], now, left);
         await commit(proposed.outcome, [...decision.replies, ...proposed.replies], proposed.state, { handoffId: proposed.handoffId, approvalReply: proposed.approvalReply });
         return { address: null, language: state.language };
       }
@@ -510,7 +538,7 @@ export function createChannelService(ctx: ChannelContext) {
    * read-only preview → the "strategy ready" reply carrying the link in memory and the canonical workflow's visual (presentation only:
    * the visual's workflow hash is the handoff's own).
    */
-  async function propose(conversationId: string, state: ChannelState, asked: Command, aiInterpreted: boolean, notes: readonly string[], now: Date) {
+  async function propose(conversationId: string, state: ChannelState, asked: Command, aiInterpreted: boolean, notes: readonly string[], now: Date, left: () => number) {
     // BUILD-CHAT-E2E-001: with kept steps, the proposal is the whole step list as ONE canonical workflow (and one approval).
     const m = channelCopy(state.language), ended = await endChannelApproval(ctx.platform, conversationId, state.approvalId, now), revoked = ended === 'REVOKED';
     // BUILD-FLOFI-UNIVERSAL-CHANNELS-001: a workflow already in the owner's signing flow may have run; its kept steps are never proposed again.
@@ -528,7 +556,7 @@ export function createChannelService(ctx: ChannelContext) {
     if (!approval.ok) return { outcome: `APPROVAL_REFUSED`, replies: [text([m.refused(approval.code), ...approval.blockers].join('\n'))],
       // The whole of what was asked stays, never only its last step; and no link was sent, so a "yes" after this is not about signing one.
       state: { ...state, ...dropped || whole ? { steps: [] } : {}, pending: command.type === 'ADD_SEQUENCE' ? command : strategy.command, approvalId: null, ...state.signing ? { signing: false } : {} }, handoffId: null, approvalReply: null };
-    const preview = core.simulation ? await previewOf(conversationId, strategy, now) : { kind: 'DISABLED' } as const;
+    const preview = core.simulation ? await previewOf(conversationId, strategy, now, left() - TURN_MS.after) : { kind: 'DISABLED' } as const;
     const specs = isStrategyWorkflow(strategy.spec) ? strategy.spec.steps : [strategy.spec];
     const networks = [...new Set(specs.flatMap(spec => spec.action === 'bridge' ? [spec.sourceNetwork, spec.destinationNetwork] : [(spec as { network: string }).network]))];
     const plan = approval.authorizationPlan;
@@ -545,16 +573,17 @@ export function createChannelService(ctx: ChannelContext) {
     const reply: ChannelReply = { text: readyText(state.language, facts), caption: readyCaption(state.language, { ...facts, actions,
       earlier: dropped ? m.earlierApplied : inSigningFlow(ended) ? m.separateProposal : null }),
     format: { title: m.ready, captionTitle: readyTitle(state.language, actions) },
-    choices: adapter.linkWithChoices ? approvalActions(state.language) : [], link: { label: approvalLinkLabel(adapter, state.language), url: approval.approvalUrl },
+    choices: adapter.linkWithChoices ? approvalActions(state.language, approval.approvalId) : [], link: { label: approvalLinkLabel(adapter, state.language), url: approval.approvalUrl },
     visual: { model: strategy.visual, language: state.language } };
     return { outcome: 'APPROVAL_CREATED', replies: [reply], handoffId: approval.approvalId, approvalReply: { reply, handoffId: approval.approvalId },
       state: { ...state, pending: command.type === 'ADD_SEQUENCE' ? command : strategy.command,
         ...whole ? { steps: [] } : kept.length ? { steps: kept } : dropped ? { steps: [] } : {}, approvalId: approval.approvalId,
-        lastApprovalId: approval.approvalId } };
+        lastApprovalId: approval.approvalId, ...adapter.linkWithChoices ? { namedActions: true as const } : {} } };
   }
 
-  /** The shared platform's read-only preview, bounded in time and per conversation. */
-  async function previewOf(conversationId: string, strategy: ChannelWorkflow, now: Date): Promise<PreviewNote> {
+  /** The shared platform's read-only preview, bounded in time and per conversation. `spare`: what the turn has left for it; without any FloFi simulates when the link is opened, as the message says. */
+  async function previewOf(conversationId: string, strategy: ChannelWorkflow, now: Date, spare: number): Promise<PreviewNote> {
+    if (spare <= 0) return { kind: 'SKIPPED' };
     const first = isStrategyWorkflow(strategy.spec) ? strategy.spec.steps[0]! : strategy.spec;
     const plan = previewPlan(first);
     if (strategy.stepCount === 1 && 'code' in plan) return { kind: 'SKIPPED' };
@@ -566,7 +595,7 @@ export function createChannelService(ctx: ChannelContext) {
     const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => {
       reject(new PlatformRefusal('SIMULATION_TIMEOUT'));
       cancellation.abort();
-    }, ctx.previewTimeoutMs ?? 60_000); });
+    }, Math.min(ctx.previewTimeoutMs ?? 60_000, spare)); });
     try {
       if (strategy.stepCount > 1) {
         const preview = await Promise.race([simulateWorkflowPreview(ctx.platform.runtime, request, options), timeout]);

@@ -8,7 +8,8 @@ import { TreeHarness, treeNodes, treeText, type TreeNode } from '../test-utils/t
 import type { ChatMessage, FlofiConversation } from '../state/flofi-conversation';
 
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks, useContext: () => ({}), useSyncExternalStore: (_: unknown, get: () => unknown) => get(), useId: () => 'id' }));
-vi.mock('../i18n/locale', () => ({ useLocale: () => ({ language: 'EN', t: (value: string, ...args: unknown[]) => value.replace(/\{(\d+)\}/g, (_, index) => String(args[Number(index)])) }), translate: (_: string, value: string) => value }));
+const spoken = vi.hoisted((): (string | null)[] => []);
+vi.mock('../i18n/locale', () => ({ useLocale: () => ({ language: 'EN', t: (value: string, ...args: unknown[]) => value.replace(/\{(\d+)\}/g, (_, index) => String(args[Number(index)])) }), translate: (_: string, value: string) => value, SpokenLanguage: ({ language, children }: { language: string | null; children: unknown }) => { spoken.push(language); return children; } }));
 vi.mock('./copilot-automation-proposal', () => ({ CopilotAutomationProposal: () => 'ONE', CopilotAutomationProposals: ({ cards }: { cards: readonly { proposalId: string }[] }) => `PROPOSAL ${cards.map(card => card.proposalId).join()}` }));
 vi.mock('./copilot-automation-calls', () => ({ CopilotAutomationCalls: ({ call }: { call: { op: string } }) => `SAVED ${call.op}` }));
 vi.mock('./copilot-account-card', () => ({ AccountCards: ({ records }: { records: readonly { proposalId: string }[] }) => `ACCOUNT ${records.map(record => record.proposalId).join()}` }));
@@ -29,7 +30,7 @@ let tree: TreeHarness;
 const draw = (chat: FlofiConversation, more: Record<string, unknown> = {}) => tree.render(CopilotPanelElement({ conversation: chat, ...more }));
 const CopilotPanelElement = (props: Record<string, unknown>) => ({ $$typeof: Symbol.for('react.transitional.element'), type: CopilotPanel, key: null, props, _store: {} }) as unknown as TreeNode;
 const button = (value: ReturnType<typeof draw>, label: string) => { const found = treeNodes(value).find(node => node.type === 'button' && treeText(node) === label); if (!found) throw new Error(`${label}: ${treeNodes(value).filter(node => node.type === 'button').map(treeText).join(' | ')}`); return found as unknown as { props: { onClick(): void; disabled?: boolean } }; };
-beforeEach(() => { tree = new TreeHarness(); send.mockReset(); created.mockReset(); vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }), addEventListener: () => undefined, removeEventListener: () => undefined }); });
+beforeEach(() => { tree = new TreeHarness(); send.mockReset(); created.mockReset(); spoken.length = 0; vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }), addEventListener: () => undefined, removeEventListener: () => undefined }); });
 afterEach(() => { tree.unmount(); vi.unstubAllGlobals(); });
 
 describe('what is sent', () => {
@@ -40,10 +41,29 @@ describe('what is sent', () => {
   it('without a model reading, only the last message keeps its buttons', () => { const shown = draw(conversation({ anchored: false, pressable: undefined })); expect(() => button(shown, 'Undo this change')).toThrow(); button(shown, 'Review workflow'); });
 });
 
+describe('while it is being answered', () => {
+  const asked: ChatMessage[] = [{ id: 1, role: 'you', text: 'what is slippage? and my balance' }], words: ChatMessage = { id: 2, role: 'ai', text: 'Slippage is a price move.', rich: true };
+  /** The rows of the conversation, each by what it says. */
+  const rows = (more: { messages?: readonly ChatMessage[]; streamed?: unknown; reading?: boolean; anchored?: boolean }) => { const value = draw(conversation({ automationCards: [], accountCards: [], busy: true, reading: more.reading ?? false, messages: more.messages ?? asked, ...more.anchored === undefined ? {} : { anchored: more.anchored }, copilot: { mode: 'live', enabled: true, busy: true, mayInterpret: true, portfolio: vi.fn(), streamed: more.streamed ?? null } }));
+    return treeNodes(value).filter(node => typeof (node as { props?: { className?: unknown } }).props?.className === 'string' && /^chat-row /.test((node as unknown as { props: { className: string } }).props.className)).map(node => treeText(node).replace(/^FLOFI COPILOT · AI|^FLOFI|^YOU/, '').trim()); };
+  it('the words are a row of their own and what is running is the row below: when they become a message, no row changes', () => {
+    const tools = { progress: 'TOOLS', tools: ['show_portfolio_report'] }; expect(rows({ reading: true })).toEqual(['what is slippage? and my balance', 'Interpreting your message…']);
+    const writing = rows({ reading: true, streamed: { text: words.text, ...tools } }); expect(writing).toEqual(['what is slippage? and my balance', 'Slippage is a price move.', 'Reading your portfolio…']); expect(rows({ messages: [...asked, words], streamed: { text: '', ...tools } })).toEqual(writing);
+    expect(rows({ reading: true, streamed: { text: words.text, progress: null, tools: [] } })).toEqual(writing.slice(0, 2));
+  });
+  it('a message that has been read is not said to be read again, under an answer or while a change of the plan lands', () => { expect(rows({ messages: [...asked, words] })).toHaveLength(2); expect(rows({ reading: false })).toHaveLength(1); });
+  it('without a model reading, the line is there until the answer is, as before', () => { expect(rows({ anchored: false })).toEqual(['what is slippage? and my balance', 'Interpreting your message…']); expect(rows({ anchored: false, messages: [...asked, words] }).at(-1)).toBe('Interpreting your message…'); });
+});
+
 describe('several cards at once', () => {
   it('each is below the message that brought it, and stays the same card when a later message comes', () => {
     const text = treeText(draw(conversation())); expect(text.indexOf('Two proposals.')).toBeLessThan(text.indexOf('PROPOSAL a')); expect(text.indexOf('PROPOSAL a')).toBeLessThan(text.indexOf('PROPOSAL b')); expect(text.indexOf('PROPOSAL b')).toBeLessThan(text.indexOf('Remove Ana?')); expect(text.indexOf('Remove Ana?')).toBeLessThan(text.indexOf('ACCOUNT c'));
     const later = treeText(draw(conversation({ messages: [...messages, { id: 4, role: 'you', text: 'thanks' }, { id: 5, role: 'ai', text: 'You are welcome.' }] }))); expect(later.indexOf('PROPOSAL b')).toBeLessThan(later.indexOf('Remove Ana?')); expect(later.indexOf('ACCOUNT c')).toBeLessThan(later.indexOf('You are welcome.')); expect(later.match(/PROPOSAL a/g)).toHaveLength(1);
+  });
+  it('are in the language FloFi was asked to answer in, and otherwise as the page', () => { draw(conversation({ spokenLanguage: 'PT' })); expect(spoken.filter(language => language === 'PT')).toHaveLength(3); spoken.length = 0; draw(conversation()); expect(spoken.filter(language => language !== null)).toEqual([]); });
+  it('a message in another language than the page\'s is whole in it, with a model reading; its buttons send it as it is', () => {
+    const english: ChatMessage = { id: 2, role: 'ai', text: 'Proposal dismissed.', options: ['Undo this change'], language: 'EN', fixedLanguage: true }, own = (more = {}) => { spoken.length = 0; draw(conversation({ automationCards: [], accountCards: [], messages: [messages[0]!, english], ...more })); return [...spoken]; };
+    expect(own()).toEqual(['EN']); expect(own({ anchored: false })).toEqual([null]); expect(own({ messages: [messages[0]!, { ...english, fixedLanguage: undefined }] })).toEqual([null]);
   });
   it('no single proposal is drawn beside them, and without anchors they come after the last message', () => {
     expect(treeText(draw(conversation({ automation: input })))).not.toContain('ONE'); const text = treeText(draw(conversation({ anchored: false }))); expect(text.indexOf('Remove Ana?')).toBeLessThan(text.indexOf('PROPOSAL a'));

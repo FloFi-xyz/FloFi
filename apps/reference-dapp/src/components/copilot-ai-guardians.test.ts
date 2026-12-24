@@ -120,26 +120,28 @@ describe('the reads', () => {
 });
 
 describe('a workflow FloFi prepared', () => {
-  const before = () => f.store, opens = (workflow: Workflow) => { f.store = { ...f.store, state: { workflow, error: null }, context: contextFor(workflow) }; };
+  const before = () => f.store, /** `edited`: a change made on this page, which the page can undo. */ opens = (workflow: Workflow, edited = false) => { f.store = { ...f.store, state: { workflow, error: null }, context: contextFor(workflow), canUndo: edited, canRedo: false }; };
   const steps = () => f.agent.mock.calls.at(-1)![0].context.steps.map((step: { summary: string }) => step.summary) as string[];
   it('says no amount to a model, live and when it is opened again; one its owner changes on this page is theirs', async () => {
     const kept = before(), base = emptyPreparedWorkflow(), { nodes } = buildWorkflow(['withdraw 1234.56 USDC from Aave on Base Sepolia', 'swap 56.78 USDC to WETH on Base Sepolia slippage 50 bps']), workflow = { ...base, revision: 1, nodes } as Workflow;
     try {
       opens(workflow); await opened(); await say('what is slippage?');
       expect(steps()).toEqual(['Withdraw USDC · Aave V3 · Base Sepolia · amount shown only to the user', 'Swap USDC → WETH · Base Sepolia · amount shown only to the user']);
-      const edited = applyCommand(workflow, { type: 'SET_SWAP_AMOUNT', nodeId: nodes[1]!.nodeId, amount: '40', source: 'CHAT', baseRevision: 1 } as never); opens(edited); render(); await flush(); await say('and what is a stablecoin?');
+      const edited = applyCommand(workflow, { type: 'SET_SWAP_AMOUNT', nodeId: nodes[1]!.nodeId, amount: '40', source: 'CHAT', baseRevision: 1 } as never); opens(edited, true); render(); await flush(); await say('and what is a stablecoin?');
       expect(steps()).toEqual(['Withdraw USDC · Aave V3 · Base Sepolia · amount shown only to the user', 'Swap 40 USDC → WETH · Base Sepolia']); expect(sent()).not.toMatch(/1234|56\.78/);
       // Opened again, whose each amount is is not known any more.
       await opened(); await say('what is slippage?'); expect(steps()[1]).toBe('Swap USDC → WETH · Base Sepolia · amount shown only to the user');
-      // The same steps in a workflow the person wrote are as they were.
-      opens({ ...workflow, workflowId: 'workflow-mine' }); await opened(); await say('what is slippage?'); expect(steps()[0]).toBe('Withdraw 1234.56 USDC · Aave V3 · Base Sepolia');
+      // So is each of a plan this tab knows nothing of: it may hold a figure of the same kind. What the person puts in a workflow of theirs on this page is as it was; a private figure in it is one still.
+      opens({ ...workflow, workflowId: 'workflow-saved' }); await opened(); await say('what is slippage?'); expect(steps()[0]).toBe('Withdraw USDC · Aave V3 · Base Sepolia · amount shown only to the user');
+      opens(emptyWorkflow('workflow-mine')); await opened(); opens({ ...workflow, workflowId: 'workflow-mine', nodes: buildWorkflow(['withdraw 12 USDC from Aave on Base Sepolia', 'supply 1234.56 USDC to Aave on Base Sepolia']).nodes } as Workflow, true); render(); await flush(); await say('what is slippage?');
+      expect(steps()).toEqual(['Withdraw 12 USDC · Aave V3 · Base Sepolia', 'Supply USDC · Aave V3 · Base Sepolia · amount shown only to the user']);
     } finally { f.store = kept; }
   });
   it('nor in a step the person adds with that amount, beside an amount they changed, in a refusal that names the step, or in a step button pressed in a conversation opened again', async () => {
     const kept = before(), withdraw = 'withdraw 1234.56 USDC from Aave on Base Sepolia', base = emptyPreparedWorkflow(), of = (words: string[], revision: number) => ({ ...base, revision, nodes: buildWorkflow(words).nodes }) as Workflow, private_ = /1234|0\.05 WETH/;
     try {
       opens(of([withdraw, FIXTURE.uniswap], 2)); await opened(); await say('what is slippage?');
-      opens(of([withdraw, FIXTURE.uniswap.replace('100 USDC', '7 USDC'), 'supply 1234.56 USDC to Aave on Base Sepolia'], 4)); render(); await flush(); await say('and what is a stablecoin?');
+      opens(of([withdraw, FIXTURE.uniswap.replace('100 USDC', '7 USDC'), 'supply 1234.56 USDC to Aave on Base Sepolia'], 4), true); render(); await flush(); await say('and what is a stablecoin?');
       expect(steps()).toEqual(['Withdraw USDC · Aave V3 · Base Sepolia · amount shown only to the user', 'Liquidity ≤ 7 USDC + WETH · Uniswap v3 · Base Sepolia · amount shown only to the user', 'Supply USDC · Aave V3 · Base Sepolia · amount shown only to the user']);
       f.agent.mockResolvedValueOnce({ ok: true, text: '', intent: intent.edit({ slippageBps: '100' }, { step: 'SUPPLY' }), lifecycle: null }); const refused = await say('change the slippage of the supply to 1%');
       expect([refused.kind, refused.text]).toEqual(['UNSUPPORTED', 'Flofi cannot change the range of step 3 (Supply 1234.56 USDC · Aave V3 · Base Sepolia).']);

@@ -25,7 +25,7 @@ const condition = (): Schema => object({ root: text('Id of the node that holds t
   id: text('Yours, e.g. c1.'),
   type: choice(RULE_NODES, 'COMPARE a figure with a number. TIME days and hours. ALL every node in `of` (and). ANY one of them (or). NOT the opposite of the one node in `of`. HOLDS the one node in `of` stays true for `minutes`.'),
   metric: choice(METRICS, 'COMPARE. PRICE in US dollars. PRICE_CHANGE in percent from `reference`; a fall is negative (falls 5%: LTE "-5"). PRICE_DIFFERENCE and APY_DIFFERENCE: `about` minus `against`. PEG_DEVIATION: percent away from $1, either way. TVL_CHANGE over `days`. IN_RANGE: LT is out of range, GTE in range.'),
-  side: choice(COMPARISONS, 'LT below, LTE at or below, GT above, GTE at or above.'), value: text(`COMPARE: the user's number. ${NUMBER}`), about: subject('COMPARE: what is measured.'), against: { type: 'object', description: 'Only for PRICE_DIFFERENCE and APY_DIFFERENCE: the other one, with the same fields as `about`.' },
+  side: choice(COMPARISONS), value: text(`COMPARE: the user's number. ${NUMBER}`), about: subject('COMPARE: what is measured.'), against: { type: 'object', description: 'Only for PRICE_DIFFERENCE and APY_DIFFERENCE: the other one, with the same fields as `about`.' },
   reference: text('PRICE_CHANGE: the US dollar price the percentage starts from. From now: read the current price with a tool and send it.'), days: text('TVL_CHANGE: 1 to 365.'),
   weekdays: list(choice(RULE_WEEKDAYS), 'TIME: empty means every day.'), from: text('TIME: HH:MM.'), to: text('TIME: HH:MM, or 24:00. Earlier than `from` ends the next day.'), of: list(text(), 'ALL, ANY, NOT, HOLDS: ids of other nodes.'), minutes: text('HOLDS: "two hours" is "120".') }, ['id', 'type'])) }, ['root', 'nodes'],
 'Up to 8 comparisons. Example, "SOL below 150 but not on weekends": root "all"; c1 COMPARE PRICE LT "150" about SOL; t1 TIME [SAT, SUN]; n1 NOT of [t1]; all ALL of [c1, n1].');
@@ -36,8 +36,8 @@ const trade = object({ side: choice(['BUY', 'SELL']), asset: text('What is bough
 const weekday = choice(RULE_WEEKDAYS, 'WEEKLY: one day. For two days propose two automations.'), frequency = choice(['DAILY', 'WEEKLY']), time = text('HH:MM, 24 hours.');
 
 export const PROPOSE_AUTOMATIONS_TOOL: Schema = Object.freeze({ type: 'function', name: AUTOMATION_TOOL_NAMES.PROPOSE, strict: false,
-  description: 'Prepare one to three automations for the user to create with a button: an alert or a trade when a CONDITION becomes true, a RECURRING_TRADE on a schedule, or a scheduled PRICE_REPORT. Say what they mean in these fields, whatever language or words they used. '
-    + 'Every part goes in: an exception, a time window, "for two hours", and/or. Two things that do not depend on each other are two rules, never one ALL. Leave out what they did not say; FloFi tells you what is missing and you ask them. Never invent a number, a network or a recipient, and if a part fits no field, '
+  description: 'Prepare one to three automations for the user to create with a button: an alert or a trade when a CONDITION becomes true, a RECURRING_TRADE on a schedule, or a scheduled PRICE_REPORT. '
+    + 'Every part goes in: an exception, a time window, "for two hours", and/or. Two things that do not depend on each other are two rules, never one ALL. Leave out what they did not say, and if a part fits no field, '
     + 'say so instead of dropping it. To change what is on screen and not created yet, send the whole automation again with `replaces` true. For their own positions at risk use the Guardian tool.',
   parameters: object({ rules: list(object({ kind: choice(RULE_KINDS), condition: condition(), trade, schedule: object({ frequency, weekday, time }, ['frequency'], 'RECURRING_TRADE and PRICE_REPORT. Days and hours of a CONDITION are a TIME node.'),
     report: list(asset, `PRICE_REPORT: 1 to ${RULE_LIMITS.reports} assets.`), timezone: text('IANA name, only if they named a place or a zone.'), checkEveryMinutes: text('CONDITION: only if they said how often to check, 5 to 1440.'), name: text('Only a name they chose.'),
@@ -57,12 +57,13 @@ export const CHANGE_AUTOMATION_TOOL: Schema = Object.freeze({ type: 'function', 
     condition: object({ root: text(), nodes: list({ type: 'object', description: 'The same nodes as propose_automations.' }) }, ['root', 'nodes'], 'ADD.'), network: network('NETWORK.'), frequency, weekday, time, timezone: text('TIMEZONE: IANA name.'), name: text('RENAME.') }, ['type']), 'One to six.') }, ['changes']) });
 
 export const MANAGE_AUTOMATIONS_TOOL: Schema = Object.freeze({ type: 'function', name: AUTOMATION_TOOL_NAMES.MANAGE, strict: false,
-  description: 'Everything else about the user\'s SAVED automations. FloFi reads them and answers in place of your reply; PAUSE, RESUME and ARCHIVE need the user\'s button.',
-  parameters: object({ op: choice(AUTOMATION_OPS, 'LIST them. STATUS or EXPLAIN one. WHY_NOT_RUN. HISTORY of one. PAUSE, RESUME, ARCHIVE (delete). PENDING: what is waiting for the user: purchases that are due, conditions that were met.'), target }, ['op']) });
+  description: 'Everything else about the user\'s SAVED automations, and dropping proposals. FloFi reads them and answers in place of your reply; PAUSE, RESUME and ARCHIVE need the user\'s button.',
+  parameters: object({ op: choice([...AUTOMATION_OPS, 'DISMISS'], 'LIST them. STATUS or EXPLAIN one. WHY_NOT_RUN. HISTORY of one. PAUSE, RESUME, ARCHIVE (delete). PENDING: what is waiting for the user: purchases that are due, conditions that were met. DISMISS: drop the proposals not created yet at `places` ("keep only the second": the others).'), target,
+    places: list(text(), 'DISMISS: their order on screen, from 1, or ["ALL"].') }, ['op']) });
 export const AUTOMATION_TOOLS: readonly Schema[] = Object.freeze([PROPOSE_AUTOMATIONS_TOOL, CHANGE_AUTOMATION_TOOL, MANAGE_AUTOMATIONS_TOOL]);
 /** What the agent is told of them, one paragraph of `# Knowledge and facts`. */
-export const AUTOMATION_INSTRUCTION = '- Automations (alerts, trades on a condition or a schedule, scheduled price reports): propose_automations prepares new ones and change_automation changes a saved one (open_workflow_capabilities adds both when they are not in your tools); manage_automations lists, explains, pauses, resumes or deletes them and shows what is waiting. '
-  + 'Send what the user means, from the whole conversation, in their fields; VALUE_MISSING is a value only the user can give: ask for it in your own words. Only the user\'s own confirmation creates, changes, pauses or deletes one. You never see their saved automations, so never state what one contains.';
+export const AUTOMATION_INSTRUCTION = '- Automations (alerts, trades on a condition or a schedule, scheduled price reports): propose_automations prepares new ones and change_automation changes a saved one (open_workflow_capabilities adds both when they are not in your tools); manage_automations lists, explains, pauses, resumes or deletes them, drops proposals and shows what is waiting. '
+  + 'Send what the user means, from the whole conversation, in their fields; a VALUE_MISSING is asked of the user. Only the user\'s own confirmation creates, changes, pauses or deletes one. You never see their saved automations, so never state what one contains.';
 
 export const isAutomationTool = (name: string): boolean => Object.values(AUTOMATION_TOOL_NAMES).some(known => known === name);
 /**

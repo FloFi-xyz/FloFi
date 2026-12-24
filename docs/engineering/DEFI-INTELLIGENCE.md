@@ -52,8 +52,12 @@ network; past that the network is partial.
 2. What it missed went to the model, which had no portfolio tool on the web. Telegram had one.
 3. The prompt told the model to say FloFi cannot show what no tool returns. It did as told, on both providers.
 
-Earlier fixes added phrases to one of the two matchers. The fix is structural: one classifier for both surfaces, a tool with no
+Earlier fixes added phrases to one of the two matchers. The fix was structural: one classifier for both surfaces, a tool with no
 figures in it that lets the model ask FloFi to show the report, and a check after the model that replaces a refusal with the report.
+
+BUILD-FLOFI-AI-ORCHESTRATION-001 finishes it. With the agent on, a typed question goes to the model, which calls `show_portfolio_report`
+or `show_portfolio_yield`, and FloFi reads and draws the report. The classifier and the check after the model serve pressed buttons, turns without an
+agent and a failed provider. The model never receives a figure on any of these paths.
 
 ## 2. Yields
 
@@ -82,10 +86,11 @@ ordinary request ("Supply USDC to Aave on Base") and goes through the same compi
 **Words.** Figures and short labels, one line for the source and its time. Results are sorted, not recommended. The highest rate is never called the best or the safest. Unusual rates sort last. A
 comparison states a gross yearly difference and says that costs are unknown unless each one was verified.
 
-**In the chat.** One reader (`domain/yield-chat.ts`) takes "where can I earn on USDC?", "compare Aave and Kamino", "what does the 2nd pay?",
-the history of a market and "where can my own assets earn?", in English and Portuguese, on the web and on Telegram, before any model is asked.
+**In the chat.** With the agent on, the model reads the question, in any language, and calls the yield tools below. Without it, or when the provider
+fails, one reader (`domain/yield-chat.ts`) takes "where can I earn on USDC?", "compare Aave and Kamino", "what does the 2nd pay?",
+the history of a market and "where can my own assets earn?", in English and Portuguese, on the web and on Telegram.
 A follow-up means the list on screen. Only market ids are kept, and every rate is read again. A deposit in a listed market becomes the
-ordinary request, checked against the protocol and network the words name: when they disagree, FloFi asks. The model has the same reads
+ordinary request, checked against the protocol and network that were asked for: when they disagree, FloFi asks. The model has the same reads
 as tools (`server/copilot-yield-tools.ts`): it receives public figures, the person sees FloFi's own card, and a rate it writes that no tool
 read is removed. For the person's own assets it can only ask FloFi to show the answer, and it never receives what the answer says.
 
@@ -115,11 +120,19 @@ Limits      = 8 comparisons, 16 nodes, 4 levels, 7 days of sustained time
 Not offered, because no source states them: volatility and reward amounts. Conditions about each position of a wallet, one by one, are
 [Position Guardians](POSITION-GUARDIAN.md).
 
-**Written in plain language.** "Notify me if ETH is below $3,000 or BTC is not above $90,000, only on weekdays" is read by FloFi's own reader
-(`domain/condition-authoring.ts`), never by the model. Every word becomes a part of the condition, is asked about, or is named as something
-FloFi cannot check. A missing number, currency, asset, market or direction is one question; nothing is filled in. The model supplies at most
-the trade, checked against the person's own words. The proposal shows the whole sentence, the values now and where they are read from, and
-Create saves exactly that expression. A message can change it ("make it 2,800", "troca o e por ou"). Telegram answers with the sentence and a
+**Written in plain language.** "Notify me if ETH is below $3,000 or BTC is not above $90,000, only on weekdays" is described by the model in closed
+fields (`propose_automations`, up to three rules a call): comparisons, times, ALL, ANY, NOT and HOLDS as a flat list of nodes, a trade, a schedule and limits.
+FloFi's compiler (`domain/automation-rules.ts`) resolves each part and builds the expression above, checked by the one validator every surface uses. It
+understands nothing: a part that is missing or does not read goes back to the model with a code and a field, and only the person can give a missing value. A
+number that is not in the person's messages is marked beside the proposal. Two alerts that do not depend on each other are two rules. A position or token that
+can be several of theirs is a choice of buttons, and the model does not see it.
+
+Without an agent, or for a read when the provider failed, FloFi's own reader (`domain/condition-authoring.ts`) takes the sentence in English and
+Portuguese as before: every word becomes a part of the condition, is asked about, or is named as something FloFi cannot check.
+
+The proposal shows the whole sentence, the values now and where they are read from, and Create saves exactly that expression. A message can change it ("make
+it 2,800", "troca o e por ou"). A saved one is changed by naming only what changes (`change_automation`): `domain/automation-changes.ts` keeps the rest and
+its ids, computes "by 100" and "to 100" apart, and a card shows before and after. Telegram answers with the sentence and a
 link that opens the Automations form filled in. The link holds no address, holding or position, is validated again when it opens, and creates
 nothing by itself. A token in it keeps its symbol only when an official list gives that symbol to its address.
 
@@ -176,5 +189,5 @@ tokens were not looked for.
 - Aave rewards are not read on chain. A rewards rate is the provider's, when it is on, and is never added to the chain's rate.
 - Where a lending flow is switched off in a deployment, net value is withheld on that network, because a debt there could not be seen.
 - Telegram and MCP know the lending markets FloFi reads on chain. For another protocol, a condition is written on the Automations page.
-- Numbers in words ("three thousand"), "up 10%" and "20% below now" are asked, not read. Spanish alerts are not read.
+- FloFi's own reader, used without an agent, asks about numbers in words ("three thousand"), "up 10%" and "20% below now", and reads no Spanish.
 - Private (Cloak) balances are shown by the Portfolio page from the person's own browser and are not in the snapshot.
