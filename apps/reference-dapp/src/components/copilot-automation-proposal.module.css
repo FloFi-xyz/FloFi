@@ -1,0 +1,7 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/*
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: the automation proposal of the chat (copilot-automation-proposal.tsx). Its look is the conversation's own (editor.module.css); here is only how it is drawn: its
+ * buttons apart from what is above them, and nothing below its rows until that is known, so no button is pushed after it was on screen.
+ */
+.card.card > :global(.automation-row-actions.copilot-options) { margin-top: 14px; }
+.card[data-reading] > :not(h3, dl, [role="status"]) { visibility: hidden; }

@@ -2,11 +2,13 @@
 'use client';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { automationOverview, createAutomation } from '../app/automation-action';
+import { useSlow, WaitingLine } from '../appv2/waiting';
 import type { AutomationInput } from '../automations/definition';
 import { networkIdentity } from '../domain/network-registry';
 import { EXECUTION_ROUTES, quoteOfNetwork } from '../automations/assets';
 import type { CapabilityView } from '../automations/views';
 import { inTimeZone, saysHours, timeZoneOf } from '../domain/automation-zone';
+import { accountProblem } from '../domain/account-action-text';
 import { AUTOMATION_RECALL, changeText, type AutomationReport } from '../domain/automation-changes';
 import { alertOf } from '../domain/automation-rules';
 import { automationCapabilityIssue, automationWalletKind } from '../domain/copilot-automation';
@@ -19,21 +21,24 @@ import { predicatesOf } from '../automations/expression';
 import { NO_LIMITS } from '../automations/limits';
 import { sameToken } from '../domain/automation-token';
 import { draftOf, expressionTokens, sourcesOf, type DraftPredicate } from '../domain/condition-draft';
+import type { Predicate } from '../automations/expression';
 import { useTokenRoute } from '../state/automation-tokens';
 import { forgetPage } from '../state/page-memory';
 import { TokenIdentity, TokenRouteNote } from './automation-token-picker';
 import { ConditionPreview, sourceText } from './condition-report';
+import styles from './copilot-automation-proposal.module.css';
 import { DELEGATION_ERROR_TEXT, DelegatedLimitsFlow, useDelegation, useDelegationEnabled, useDelegationRunner } from './delegated-automations';
 import { WalletProof, type useWalletProof } from './wallet-proof';
 import { ZoneChoice } from './zone-choice';
 
+const OTHER_ACCOUNT = 'ACCOUNT_SESSION_CHANGED';
 /**
  * A draft can call only the existing owner-scoped create operation, after an explicit click. BUILD-AUTOMATION-002: where this deployment
  * serves delegated execution, the OWNER may instead choose "Automatic within limits" for a draft that executes something. The draft itself
  * carries no mode, limit, expiry or Credential: the owner enters the limits, FloFi resolves every step's Credential, and nothing is created
  * before "Create and review authorization" or activated before the owner's passkey signs the one workflow authorization.
  */
-export function CopilotAutomationProposal({ input, owner, proof, walletKind = null, dismiss, ask, onCreated, onZone, proposalId, createdRuleId, notes = [], onReport, onAlert }: {
+export function CopilotAutomationProposal({ input, owner, proof, walletKind = null, dismiss, ask, onCreated, onZone, proposalId, createdRuleId, notes = [], onReport, onAlert, scope }: {
   input: AutomationInput; owner: WorkflowOwner | null; proof?: ReturnType<typeof useWalletProof>; dismiss(): void;
   /** Sends a message of this conversation: a token whose swap has no route can still be asked for as a price alert. */
   ask?: ((text: string) => void) | undefined;
@@ -49,10 +54,12 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
   onReport?: ((report: AutomationReport) => void) | undefined;
   /** Puts the alert of a trade that cannot be prepared in its place, as it is and with no words to read again. */
   onAlert?: ((input: AutomationInput) => void) | undefined;
+  /** The account the page was loaded for: with another one signed in, nothing is read or created. */
+  scope?: string | undefined;
   /** Puts the hours of this proposal on another clock, in the conversation that made it. */
   onZone?: ((timezone: string) => void) | undefined;
 }) {
-  const { t, language } = useLocale();
+  const { t, language } = useLocale(), words = language === 'PT' ? 'PT' as const : 'EN' as const, page = scope === undefined ? [] as const : [scope] as const;
   // The clock its hours are on is no other proposal: nothing is read again for it.
   const subject = useMemo(() => JSON.stringify(inTimeZone(input, 'UTC')), [input]);
   const [access, setAccess] = useState<{ owner: string; subject: string; capabilities: CapabilityView } | null>(null);
@@ -66,6 +73,10 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
   const created = createdRuleId || (receipt && (proposalId ? receipt.proposalId === proposalId : receipt.owner === ownerKey && receipt.subject === subject) ? receipt.ruleId : null);
   // A connected address is a selection only. The same owner-scoped server response used by manual creation grants management access.
   const capabilities = access?.owner === ownerKey && access.subject === subject ? access.capabilities : null;
+  // What this deployment reads and trades is the same for every proposal of a wallet: what the card says from it stays while the same is asked again for a proposal that changed.
+  const held = useRef<{ readonly owner: string; readonly capabilities: CapabilityView } | null>(null);
+  if (capabilities && ownerKey) held.current = { owner: ownerKey, capabilities };
+  const known = capabilities ?? (held.current?.owner === ownerKey ? held.current.capabilities : null);
   const proven = Boolean(owner && proof?.proven === owner.address);
   // The same availability the Automations workspace uses, for the proven owner only: a deployment without a delegated executor shows
   // "Automatic within limits" unavailable with its reason, never as a choice that would fail later.
@@ -76,7 +87,7 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
   useEffect(() => {
     const current = ++generation.current;
     setAccess(null); setVerification(null); setError(null); setBusy(false); setSent(false); setMode('CONFIRM'); setActivated(false);
-    if (!created && owner && ownerKey) void automationOverview(owner).then(result => {
+    if (!created && owner && ownerKey) void automationOverview(owner, ...page).then(result => {
       if (current !== generation.current) return;
       if (result.ok) {
         const existing = proposalId ? result.value.rules.find(rule => rule.proposalId === proposalId) : null;
@@ -86,41 +97,45 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
         } else setAccess({ owner: ownerKey, subject, capabilities: result.value.capabilities });
       }
       else if (result.code === 'WALLET_SESSION_REQUIRED') setVerification(ownerKey);
-      else setError('Automations are unavailable on this deployment right now.');
+      else setError(result.code === OTHER_ACCOUNT ? accountProblem(OTHER_ACCOUNT, words) : 'Automations are unavailable on this deployment right now.');
     }).catch(() => { if (current === generation.current) setError('Automations are unavailable on this deployment right now.'); });
     return () => { generation.current++; };
   }, [ownerKey, proof?.accountKey, proof?.proofRevision, proven, subject, proposalId, created]);
-  const issue = capabilities ? automationCapabilityIssue(input, capabilities) : null;
+  const issue = known ? automationCapabilityIssue(input, known) : null;
+  /** The server has not said yet whose session this is and what can be read and traded here: what is above the buttons may still change. */
+  const reading = Boolean(!created && owner && !capabilities && !error && verification !== ownerKey), slow = useSlow(reading), drawn = useRef(false);
+  // The rows of the proposal are there at once. What comes below them is drawn when it is known, and never later than a wait a person notices, so nothing pushes a button that was already on screen.
+  if (!reading || slow) drawn.current = true;
   const action = 'action' in input ? input.action : null, tokenAction = action?.kind === 'ROUTE' && action.asset === 'TOKEN' ? action : null;
   // The swap of any token is offered only with a live route now, as on the Automations page and the Canvas card; an alert needs none.
-  const live = useTokenRoute(capabilities && !created && !issue ? tokenAction : null), routed = !tokenAction || live.status === 'ready';
+  const live = useTokenRoute(known && !created && !issue ? tokenAction : null), routed = !tokenAction || live.status === 'ready';
   // A condition with several parts is shown whole, in the words FloFi evaluates, and created exactly as it is.
   const expression = input.kind === 'PRICE_TRIGGER' ? input.expression ?? null : null;
   // The chat's alert message can carry one price condition and no more: offered for an expression, it would quietly drop it.
-  const words = language === 'PT' ? 'PT' as const : 'EN' as const, alert = tokenAction && onAlert ? alertOf(input, words) : null, alertText = tokenAction && ask && !expression && !alert ? alertRequest(input, words) : null;
+  const alert = tokenAction && onAlert ? alertOf(input, words) : null, alertText = tokenAction && ask && !expression && !alert ? alertRequest(input, words) : null;
   const toAlert = alert ? () => onAlert!(alert) : alertText ? () => ask!(alertText) : undefined;
   async function confirm() {
     if (lock.current || !owner || !ownerKey || !capabilities || issue || !routed || created) return;
     lock.current = true; setBusy(true); setError(null);
-    const current = generation.current, told = (code: string) => t(ERROR_TEXT[code] ?? 'FloFi could not complete this ({0}).', code);
+    const current = generation.current, told = (code: string) => code === OTHER_ACCOUNT ? accountProblem(code, words)! : t(ERROR_TEXT[code] ?? 'FloFi could not complete this ({0}).', code);
     try {
       const confirmed = action?.kind === 'ROUTE' && action.asset === 'BTC' && action.side === 'SELL'
         ? { ...input, action: { ...action, bitcoinSource: route?.bitcoinSource } } : input;
-      const result = await (proposalId ? createAutomation(owner, confirmed, proposalId) : createAutomation(owner, confirmed));
+      const result = await (proposalId || scope !== undefined ? createAutomation(owner, confirmed, proposalId, ...page) : createAutomation(owner, confirmed));
       if (result.ok && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('flofi:automation-created', { detail: ownerKey }));
       onReport?.(result.ok ? { text: changeText('CREATED', words, input.name), recall: AUTOMATION_RECALL.CREATED } : { text: changeText('NOT_CREATED', words, told(result.code)), recall: AUTOMATION_RECALL.FAILED });
       if (current !== generation.current) return;
       if (result.ok) { setReceipt({ owner: ownerKey, subject, proposalId, ruleId: result.value.ruleId }); onCreated?.(result.value.ruleId); }
       else if (result.code === 'WALLET_SESSION_REQUIRED') { setAccess(null); setVerification(ownerKey); }
-      else setError('FloFi could not complete this ({0}).'.replace('{0}', result.code));
+      else setError(result.code === OTHER_ACCOUNT ? told(result.code) : 'FloFi could not complete this ({0}).'.replace('{0}', result.code));
     } catch { onReport?.({ text: t('Automations are unavailable on this deployment right now.'), recall: AUTOMATION_RECALL.UNKNOWN }); if (current === generation.current) { setSent(true); setError('Automations are unavailable on this deployment right now.'); } }
     // MASTER-003 P13: what the Automations page remembers is from before this one, whatever its answer.
     finally { forgetPage('automations'); lock.current = false; if (current === generation.current) setBusy(false); }
   }
   const notifyOnly = !action, saved = created && receipt?.ruleId === created && receipt.timezone ? inTimeZone(input, receipt.timezone) : input, zone = timeZoneOf(saved);
   /** The trade cannot be prepared and the condition alone could still be watched here, which the chat has no message for. */
-  const watchable = Boolean(!toAlert && expression && tokenAction && capabilities && (issue || live.status === 'unavailable')) && automationCapabilityIssue({ ...input, action: null } as AutomationInput, capabilities!) === null;
-  const route = action?.kind === 'ROUTE' ? capabilities?.routes.find(r => r.network === action.network && r.asset === action.asset && (action.asset !== 'BTC' || r.quote === action.quote && r.side === action.side)) : null;
+  const watchable = Boolean(!toAlert && expression && tokenAction && known && (issue || live.status === 'unavailable')) && automationCapabilityIssue({ ...input, action: null } as AutomationInput, known!) === null;
+  const route = action?.kind === 'ROUTE' ? known?.routes.find(r => r.network === action.network && r.asset === action.asset && (action.asset !== 'BTC' || r.quote === action.quote && r.side === action.side)) : null;
   const kind = input.kind === 'SCHEDULED_DCA' ? action?.kind === 'ROUTE' && action.side === 'SELL' ? 'Recurring sale' : 'Recurring buy' : input.kind === 'PRICE_TRIGGER' ? expression ? 'Condition trigger' : 'Price trigger' : 'Daily watch';
   // Only a draft that executes a route can run automatically; a watch or a notify-only trigger has nothing to delegate.
   const canDelegate = delegationReady && !expression && action?.kind === 'ROUTE' && action.asset !== 'TOKEN' && action.asset !== 'BTC';
@@ -131,7 +146,8 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
     : action?.kind === 'ROUTE' ? action.asset === 'TOKEN' ? tokenText(action.token) : action.asset : condition ? condition.asset === 'TOKEN' ? tokenText(condition.token) : condition.asset : '';
   const market = condition?.asset === 'TOKEN' || (input.kind === 'DAILY_WATCH' && 'tokens' in input.watch)
     || Boolean(expression && predicatesOf(expression.root).some(p => 'asset' in p.subject && p.subject.asset === 'TOKEN' || 'right' in p && 'asset' in p.right && p.right.asset === 'TOKEN'));
-  return <section className="automation-card copilot-automation-proposal" aria-label={t('Automation proposal')}>
+  const sources = (predicate: Predicate): readonly string[] => known ? sourcesOf(draftOf(predicate) as DraftPredicate, known) : [];
+  return <section className={`automation-card copilot-automation-proposal ${styles.card}`} data-reading={!drawn.current || undefined} aria-label={t('Automation proposal')}>
     <h3>{t(kind)}</h3>
     <dl className="simulation-summary-values">
       {asset && <div><dt>{t('Asset')}</dt><dd>{asset}</dd></div>}
@@ -142,11 +158,11 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
         ? t(condition.type === 'PERCENT_DROP' ? 'Price falls {0}% from ${1}' : 'Price rises {0}% from ${1}', condition.percent, condition.reference)
         : condition && <>{t(condition.type === 'PRICE_BELOW' ? 'Price falls below' : 'Price rises above')} ${condition.threshold}</>}</dd></div>
         {every !== null && <div><dt>{t('Check every')}</dt><dd>{t('{0} minutes', every)} · {zone}</dd></div>}
-        {expression && capabilities && <div><dt>{t('Read from')}</dt><dd>{sourceText([...new Set(predicatesOf(expression.root).flatMap(p => sourcesOf(draftOf(p) as DraftPredicate, capabilities)))], t)}</dd></div>}</>}
+        {expression && (known || reading) && <div><dt>{t('Read from')}</dt><dd>{sourceText([...new Set(predicatesOf(expression.root).flatMap(sources))], t) || '\u00a0'}</dd></div>}</>}
       {action?.kind === 'ROUTE' && action.asset === 'BTC' && <div><dt>Relay</dt><dd>{action.side === 'BUY' ? `${action.quote} → Bitcoin` : `UniSat ${route?.bitcoinSource ?? ''} → ${action.quote}`} · {action.recipient}</dd></div>}
       {action?.kind === 'ROUTE' && <><div><dt>{t('Action')}</dt><dd>{t(action.side === 'BUY' ? 'Buy' : 'Sell')} · {action.amount} {action.side === 'BUY' ? route?.quote ?? (action.asset === 'TOKEN' ? quoteOfNetwork(action.network)
         : action.quote ?? EXECUTION_ROUTES[action.asset].find(r => r.network === action.network)?.quote ?? 'USDC') : action.asset === 'TOKEN' ? action.token.symbol ?? t('Token') : action.asset}</dd></div>
-        <div><dt>{t('Network')}</dt><dd>{t(route?.networkLabel ?? (action.asset === 'TOKEN' ? networkIdentity(action.network)?.name : null) ?? action.network)}</dd></div>
+        <div><dt>{t('Network')}</dt><dd>{t(route?.networkLabel ?? networkIdentity(action.network)?.name ?? action.network)}</dd></div>
         <div><dt>{t('Max price difference')}</dt><dd>{priceDifferenceLabel(action.slippageBps)}</dd></div>
         {input.kind !== 'DAILY_WATCH' && input.limits.maxAmountPerExecution !== null && input.limits.maxAmountPerExecution !== action.amount && <div><dt>{t('Max per execution')}</dt><dd>{input.limits.maxAmountPerExecution}</dd></div>}</>}
       {notifyOnly && <div><dt>{t('Action')}</dt><dd>{t('Notify me only')}</dd></div>}
@@ -164,7 +180,7 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
     {/* The sentence shortens an address, and anyone can make a token with that symbol and those ends: each one is named whole before Create, as on the Automations page. */}
     {expression && expressionTokens(expression).filter(token => !sameToken(token, tokenAction?.token)).map(token => <TokenIdentity key={`${token.network}:${token.mint}`} token={token}/>)}
     {/* C04: every value now, from the engine's own reading for this owner. It saves nothing, and what it reads of their wallet stays on this card. */}
-    {expression && input.kind === 'PRICE_TRIGGER' && !created && owner && capabilities && !issue && <ConditionPreview owner={owner} expression={expression} timezone={input.timezone} input={{ version: 1, kind: 'PRICE_TRIGGER', name: input.name, timezone: input.timezone, expression, action: null, limits: NO_LIMITS, expiresAt: null }}/>}
+    {expression && input.kind === 'PRICE_TRIGGER' && !created && owner && (known ? !issue : reading) && <ConditionPreview owner={owner} expression={expression} timezone={input.timezone} enabled={known !== null} sources={sources} input={{ version: 1, kind: 'PRICE_TRIGGER', name: input.name, timezone: input.timezone, expression, action: null, limits: NO_LIMITS, expiresAt: null }}/>}
     {!created && notes.map(note => <p key={note}>{note}</p>)}
     {market && <p>{t('CoinGecko reference price, read at each check (not real-time)')}</p>}
     {(route?.fundsClass === 'REAL_FUNDS' || (action?.kind === 'ROUTE' && action.asset === 'TOKEN')) && <p role="alert">{t('REAL FUNDS')}</p>}
@@ -181,7 +197,7 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
       : walletKind === 'eip155' ? 'Connect your EVM wallet to create this automation: each execution is a swap that your EVM wallet signs.'
       : 'Connect a wallet in the wallet selector to use automations.')}</p> : verification === ownerKey && proof
       ? <WalletProof namespace={owner.namespace} proof={proof} automationOwner={owner.address}/>
-      : !capabilities && !error ? <p role="status">{t('Loading automations…')}</p> : null}
+      : reading ? <WaitingLine>{t('Loading automations…')}</WaitingLine> : null}
     {(issue ?? error) && <p role="alert">{t(issue ?? error)}</p>}
     {!created && tokenAction && (!issue ? <TokenRouteNote route={live} onAlert={toAlert}/> : toAlert && <div className="automation-row-actions copilot-options">
       <button type="button" className="chat-action" data-variant="secondary" disabled={busy} onClick={toAlert}>{t('Create a price alert instead')}</button></div>)}
@@ -203,11 +219,11 @@ const endText = (iso: string, zone: string, language: string): string => iso.end
 /** One proposal on screen. `proposalId`: its own, so creating one never answers for another (`createAutomation` is idempotent on it). */
 export type AutomationProposalCard = { readonly proposalId: string; readonly input: AutomationInput; readonly ruleId?: string | undefined; readonly notes?: readonly string[] | undefined };
 /** The proposals of one request, each with its own button and the wallet its trade needs: creating one, or failing to, leaves the others as they are. */
-export function CopilotAutomationProposals({ cards, walletFor, dismiss, ask, onCreated, onZone, onReport, onAlert }: { cards: readonly AutomationProposalCard[];
+export function CopilotAutomationProposals({ cards, walletFor, dismiss, ask, onCreated, onZone, onReport, onAlert, scope }: { cards: readonly AutomationProposalCard[];
   /** The connected wallet of a kind (null: any), and how it proves itself. */ walletFor: (kind: 'solana' | 'eip155' | null) => { readonly owner: WorkflowOwner | null; readonly proof?: ReturnType<typeof useWalletProof> | undefined };
   dismiss: (proposalId: string) => void; ask?: ((text: string) => void) | undefined; onCreated: (proposalId: string, ruleId: string) => void; onZone?: ((proposalId: string, timezone: string) => void) | undefined;
-  onReport?: ((proposalId: string, report: AutomationReport) => void) | undefined; onAlert?: ((proposalId: string, input: AutomationInput) => void) | undefined }) {
+  onReport?: ((proposalId: string, report: AutomationReport) => void) | undefined; onAlert?: ((proposalId: string, input: AutomationInput) => void) | undefined; /** The account the page was loaded for. */ scope?: string | undefined }) {
   return <>{cards.map(({ proposalId, input, ruleId, notes }) => { const kind = automationWalletKind(input), { owner, proof } = walletFor(kind);
-    return <CopilotAutomationProposal key={proposalId} input={input} owner={owner} {...proof ? { proof } : {}} walletKind={kind} proposalId={proposalId} createdRuleId={ruleId} notes={notes} ask={ask} dismiss={() => dismiss(proposalId)} onCreated={id => onCreated(proposalId, id)}
+    return <CopilotAutomationProposal key={proposalId} input={input} owner={owner} {...proof ? { proof } : {}} scope={scope} walletKind={kind} proposalId={proposalId} createdRuleId={ruleId} notes={notes} ask={ask} dismiss={() => dismiss(proposalId)} onCreated={id => onCreated(proposalId, id)}
       onZone={onZone && (timezone => onZone(proposalId, timezone))} onReport={onReport && (report => onReport(proposalId, report))} onAlert={onAlert && (alert => onAlert(proposalId, alert))}/>; })}</>;
 }

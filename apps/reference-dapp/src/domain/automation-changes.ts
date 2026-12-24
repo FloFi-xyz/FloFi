@@ -14,7 +14,7 @@ import { bindingViolation } from '../automations/limits.ts';
 import type { ObservationView, OccurrenceView, RuleHistoryView, RuleView } from '../automations/views.ts';
 import type { Language } from '../i18n/language.ts';
 import { translate } from '../i18n/translate.ts';
-import { amountUnit, ANY_RULE, assetSymbol, capped, conditionDraft, refusalOf, RULE_WEEKDAYS, ruleName, RuleResolver, same, tradedName, Unwritten, type AutomationOp, type ChangeCall, type ManageCall, type RuleAbout, type RuleChange, type RuleContext, type RulePick, type RulesOutcome, type RuleStep, type RuleTarget, type RuleUnit } from './automation-rules.ts';
+import { amountQuestion, amountTheirs, amountUnit, ANY_RULE, assetSymbol, capped, conditionDraft, refusalOf, RULE_WEEKDAYS, ruleName, RuleResolver, same, tokenAsked, tradedName, Unwritten, type AutomationOp, type ChangeCall, type ManageCall, type RuleAbout, type RuleChange, type RuleContext, type RulePick, type RulesOutcome, type RuleStep, type RuleTarget, type RuleUnit } from './automation-rules.ts';
 import { inTimeZone, timeZoneOf } from './automation-zone.ts';
 import { conditionSentence, intervalOf, numbered, protocolWords } from './condition-authoring.ts';
 import { addCards, addHold, changeCard, checkDraft, draftOf, draftSentence, idMaker, removeModifier, ruleCondition, setCore, setHold, unwrap, type DraftNode, type DraftPredicate } from './condition-draft.ts';
@@ -270,6 +270,8 @@ class Edit {
     if (!spendsIn(action, unit, spend)) return this.stop('AMOUNT_IN', amountAsset(action));
     const raw = op === 'SET' ? value : moved(action.amount, value, op === 'INCREASE', unit === 'PERCENT'), amount = raw && truncateDecimal(raw, Math.min(places, SCALE));
     if (!amount || amount === '0') return this.stop('ZERO');
+    // An amount to spend that nobody said is asked for, as in a proposal: neither the number of the change nor what it makes of the saved one.
+    if (this.ctx.said.length && !amountTheirs(value, this.ctx) && !amountTheirs(amount, this.ctx)) throw new Stop({ kind: 'REFUSED', text: amountQuestion(action.side, amountAsset(action), this.language) });
     // The most it spends at once was the amount itself: it follows it. One the person set apart stays, and is said when it is passed.
     this.action = { ...action, amount }; if (this.limits?.maxAmountPerExecution === action.amount) this.limits = { ...this.limits, maxAmountPerExecution: amount };
   }
@@ -329,6 +331,9 @@ function unwritten(changes: readonly RuleChange[], ctx: RuleContext): readonly s
  */
 export function changeRule(input: AutomationInput, changes: readonly RuleChange[], ctx: RuleContext, picks: readonly ChangePick[] = []): ChangeOutcome {
   try {
+    // A part that is added names the token the person wrote, like a proposal. What the saved automation is about may be named to say which one it is.
+    const added = changes.flatMap(change => change.type === 'ADD' ? [{ condition: change.condition, trade: null, report: [] }] : []), token = added.length ? tokenAsked(added, { ...ctx, shown: [input], beside: JSON.stringify(input) }, []) : null;
+    if (token) return { kind: 'REFUSED', text: token.text };
     const edit = new Edit(input, { ...ctx, shown: [input] }, picks, ctx.owners[0]?.namespace ?? 'eip155');
     // A part that is picked is picked for one change, so each change is applied to what the ones before it left.
     changes.forEach((change, i) => edit.apply(change, i));

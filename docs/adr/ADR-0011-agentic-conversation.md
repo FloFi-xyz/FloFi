@@ -155,16 +155,24 @@ Most of the account had no tool, and one turn could do one thing.
 - **A null is a question.** The agent's call is the request as it stands now. A field it leaves empty is asked, never filled from an older draft. This replaces
   the merge of an open draft for agent turns.
 - **Several requests a turn.** A turn holds up to four asks and one change of the plan or journey step, in the order the model named them. FloFi
-  takes each from the state the one before it left. A step that needed one that was not done is left out, and FloFi says the rest was not done. The model
-  hears `HANDED_TO_FLOFI` or a refusal it can correct, never a result.
+  takes each from the state the one before it left. A step that needed one that was not done is left out, and FloFi names what it did not do ("Não fiz: uma
+  automação. Peça de novo."). The model hears `HANDED_TO_FLOFI` or a refusal it can correct, never a result.
+- **A typed value stands only where the person could have meant it.** When a typed token, network, protocol or contact is written nowhere and a known one
+  the person did write is used by nothing, FloFi asks and names both. A change moves only what was asked. An amount to spend that nobody said is asked for.
+  The check compares registry names, marks, figures and the order they are written in. It reads no verb, so it is the same in every language, and it never
+  decides what the message means.
 - **Confirmation follows the operation, not the tool's caller.** What is as easy to undo as it was to do runs at once: save a contact whose name and address the
   person wrote, rename, choose a connected wallet, save, copy or open a plan, language and theme. Everything else on the account waits for the button of a card.
   In a chat channel an account change is a link. Financial steps keep proposal, simulation, Review and signature. The table is in `domain/account-actions.ts` and
   the catalogue.
 - **One catalogue.** `platform/tool-catalogue.ts` has one row for each tool a model can call on the web, Telegram, WhatsApp and MCP. MCP scopes, timeouts and
-  the telemetry categories are derived from it. A tool without a row, or a row nobody offers, fails a test.
+  the telemetry categories are derived from it. A tool without a row, or a row nobody offers, fails a test. `platform/tool-outputs.ts` declares what each chat
+  tool answers a model with. What speaks of the person's account is checked in production too, and an undeclared field is not sent.
 - **Words before cards.** What the model writes beside its calls is shown before FloFi's own answers of the same turn, so the last word on screen is
-  the verified result, and a bare "yes" still answers the confirmation that is last.
+  the verified result, and a bare "yes" still answers the confirmation that is last. Words already shown beside a call FloFi took are kept when a later round
+  writes more.
+- **The page's account.** A tab keeps the account it was loaded for. What the chat reads or changes of contacts, Bitcoin wallets, Guardians and automations names
+  it, and the server refuses when another account is signed in. A page that could not read the contacts sends no message to a model.
 - **Language.** The model writes in the language of the person's message. FloFi's own cards are in English or Portuguese, and "answer in English" is a closed
   request too (`set_reply_language`), kept for the conversation.
 - **Unknown is private.** In an agent conversation an amount of a plan is told to the model only when this tab saw the person put it there. One FloFi took from a

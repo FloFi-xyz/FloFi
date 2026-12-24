@@ -5,7 +5,7 @@
  * a proposal, a balance or an execution.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { COPILOT_AGENT_LIMITS, COPILOT_AGENT_VERSION, addressValuesIn, agentFeedbackOf, agentMessagesOf, agentReplyText, withoutInventedAddresses, withoutLinks, type CopilotAgentResult } from './copilot-agent';
+import { joinedWords, COPILOT_AGENT_LIMITS, COPILOT_AGENT_VERSION, addressValuesIn, agentFeedbackOf, agentMessagesOf, agentReplyText, withoutInventedAddresses, withoutLinks, type CopilotAgentResult } from './copilot-agent';
 import { finishAgentTurn, finishTurn, phraseAgentOutcome, startTurn, type CopilotEnvironment } from './copilot-conversation';
 import { workflowInProgress } from '../server/copilot-agent';
 import { CopilotSession, act, intent } from './copilot-session.test-harness';
@@ -607,4 +607,11 @@ it('reads a contract in the purchase target slot without consuming it as whitesp
   const swap = intent.action(act.swap({ network: 'ARBITRUM', inputAsset: 'USDC', outputAsset: 'WBTC', amount: '200' }));
   const answer = agentSay(session(), 'buy ' + token + ' with 200 USDC on Arbitrum', called(swap));
   expect(answer.reply.command).toMatchObject({ input: { amount: '200', selection: { from: 'USDC', to: 'WBTC' } } });
+});
+
+describe('what the model said in two rounds, as one reply', () => {
+  const CHART = '```flofi\n{"type":"bar",\n\n"items":[]}\n```';
+  it.each([['A.', 'B.', 'A.\n\nB.'], ['', 'B.', 'B.'], ['A.', '', 'A.'], ['A.', 'A.', 'A.'], ['A.  \nB.', 'A. B.', 'A. B.'], ['A. B.', 'B.', 'A. B.'], ['The token.', 'ok', 'The token.\n\nok'], ['A.\n\nB.', 'B.\n\nC.', 'A.\n\nB.\n\nC.'], ['A.\n\nB.', 'B.\n\nA.', 'A.\n\nB.'],
+    // A picture is one block, blank lines and all: drawn once, and never cut in two.
+    [`A.\n\n${CHART}`, `${CHART}\n\nB.`, `A.\n\n${CHART}\n\nB.`], ['A.', `B.\n\n${CHART}`, `A.\n\nB.\n\n${CHART}`]])('%j then %j', (earlier, later, whole) => { expect(joinedWords(earlier, later)).toBe(whole); });
 });

@@ -25,17 +25,17 @@ import { WalletProof, type useWalletProof } from './wallet-proof';
 
 /** A card its owner changed (`card`), or finished (`null`), with the Guardians its button changed and what is said of it. */
 export type GuardianCardChanged = (proposalId: string, card: GuardianCard | null, saved?: { readonly ids: readonly string[]; readonly text: string }) => void;
-type Shared = { readonly record: GuardianCardRecord; readonly guardians: Guardians; readonly disabled: boolean; readonly onChange: GuardianCardChanged };
+type Shared = { readonly record: GuardianCardRecord; readonly guardians: Guardians; readonly disabled: boolean; readonly onChange: GuardianCardChanged; /** The account of the page, for the server to compare with the one signed in. */ readonly account: readonly [scope?: string] };
 type Tr = ReturnType<typeof useLocale>['t'];
 type Problems = readonly { readonly wallet: string | null; readonly text: string }[];
 const STEP: Readonly<Record<GuardianRecipe['kind'], string>> = { REPAY: 'repay part of the debt', ADD_COLLATERAL: 'add collateral', WITHDRAW: 'withdraw the deposit', COLLECT: 'collect the fees', EXIT: 'close the position',
   MIGRATE: 'move the deposit to another market', REBALANCE: 'rebalance the position', CONVERT: 'convert the stablecoin', SUPPLY: 'supply the available balance' };
 const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
-export function GuardianCards({ records, owner, proof, disabled, onChange, onChoose }: { readonly records: readonly GuardianCardRecord[]; readonly owner: WorkflowOwner | null; readonly proof?: ReturnType<typeof useWalletProof> | undefined; readonly disabled: boolean;
-  readonly onChange: GuardianCardChanged; readonly onChoose: (then: GuardianThen) => void }) {
-  const guardians = useGuardians({ enabled: true, wallet: owner });
-  return <>{records.map(record => { const { card } = record, shared = { record, guardians, disabled, onChange };
+export function GuardianCards({ records, owner, proof, disabled, onChange, onChoose, scope }: { readonly records: readonly GuardianCardRecord[]; readonly owner: WorkflowOwner | null; readonly proof?: ReturnType<typeof useWalletProof> | undefined; readonly disabled: boolean;
+  readonly onChange: GuardianCardChanged; readonly onChoose: (then: GuardianThen) => void; /** The account the page was loaded for: with another one signed in, no button changes anything. */ readonly scope?: string | undefined }) {
+  const guardians = useGuardians({ enabled: true, wallet: owner }), account = scope === undefined ? [] as const : [scope] as const;
+  return <>{records.map(record => { const { card } = record, shared = { record, guardians, disabled, onChange, account };
     return card.kind === 'PICK' ? <PickCard key={record.proposalId} card={card} disabled={disabled} onChoose={onChoose}/> : card.kind === 'CHANGE' ? <ChangeCard key={record.proposalId} {...shared} card={card}/>
       : card.kind === 'EDIT' ? <EditCard key={record.proposalId} {...shared} card={card}/> : <DraftCard key={record.proposalId} {...shared} card={card} owner={owner} proof={proof}/>; })}</>;
 }
@@ -82,7 +82,7 @@ function Settings({ settings, starts, locked, telegram, onSettings, onValid }: {
   </>;
 }
 
-function DraftCard({ record: { proposalId }, card, guardians, disabled, onChange, owner, proof }: Shared & { readonly card: GuardianDraftCard; readonly owner: WorkflowOwner | null; readonly proof?: ReturnType<typeof useWalletProof> | undefined }) {
+function DraftCard({ record: { proposalId }, card, guardians, disabled, onChange, account, owner, proof }: Shared & { readonly card: GuardianDraftCard; readonly owner: WorkflowOwner | null; readonly proof?: ReturnType<typeof useWalletProof> | undefined }) {
   const { t, language: shown } = useLocale(), language = shown === 'PT' ? 'PT' : 'EN', { settings, places } = card, { view } = guardians;
   const [valid, setValid] = useState(true), [saving, setSaving] = useState(false), [problems, setProblems] = useState<Problems>([]), [made, setMade] = useState<readonly string[]>([]);
   const wallets: readonly GuardianWallet[] = view?.wallets.map(({ namespace, address }) => ({ namespace, address })) ?? [], offered = view ? draftWallets(card, wallets) : card.wallets;
@@ -92,9 +92,10 @@ function DraftCard({ record: { proposalId }, card, guardians, disabled, onChange
   const mark = (wallet: GuardianWallet, on: boolean) => onChange(proposalId, { ...card, wallets: offered.filter(item => walletKey(item) === walletKey(wallet) ? on : marked(item)) });
   async function create() {
     setSaving(true); setProblems([]);
-    const result = await guardians.change(() => createGuardian(settings, chosen, proposalId)), done = doneOf(result), rule = done.find(item => item.ruleId)?.ruleId;
+    const result = await guardians.change(() => createGuardian(settings, chosen, proposalId, ...account)), done = doneOf(result), rule = done.find(item => item.ruleId)?.ruleId;
     setSaving(false);
-    const saved = { ids: rule ? [rule] : [], text: done.length === chosen.length ? t('Guardian created.') : t('Created in {0} of {1} wallets.', done.length, chosen.length) };
+    // Two made from one message can have the same name: what each watches is what tells them apart.
+    const saved = { ids: rule ? [rule] : [], text: done.length === chosen.length ? `${t('Guardian created: {0}.', settings.name)} ${capital(guardianText(settings.expression, language, symbolCounted(settings), settings.timezone))}.` : `${settings.name}: ${t('Created in {0} of {1} wallets.', done.length, chosen.length)}` };
     if (done.length === chosen.length) { onChange(proposalId, null, { ...saved, text: [saved.text, ...problemsOf(result, language).map(item => item.text)].join(' ') }); return; }
     setProblems(problemsOf(result, language)); if (done.length) setMade(done.map(walletKey));
     // The same request again makes only what is missing, so the card stays as it is and nothing of it can change.
@@ -113,7 +114,7 @@ function DraftCard({ record: { proposalId }, card, guardians, disabled, onChange
 }
 
 const entryOf = (guardians: Guardians, id: string): GuardianEntry | null => guardians.view ? groupGuardians(guardians.view).find(entry => entry.id === id || entry.rules.some(rule => rule.ruleId === id)) ?? null : null;
-function EditCard({ record: { proposalId }, card, guardians, disabled, onChange }: Shared & { readonly card: GuardianEditCard }) {
+function EditCard({ record: { proposalId }, card, guardians, disabled, onChange, account }: Shared & { readonly card: GuardianEditCard }) {
   const { t, language: shown } = useLocale(), language = shown === 'PT' ? 'PT' : 'EN', { settings } = card, entry = entryOf(guardians, card.id), refs = entry ? guardianRefs(entry, 'EDIT') : [];
   const [valid, setValid] = useState(true), [saving, setSaving] = useState(false), [problems, setProblems] = useState<Problems>([]), now = entry?.guardian?.text[language], next = guardianText(settings.expression, language, symbolCounted(settings), settings.timezone);
   // The rest of what saving would change, against the Guardian as it is now: a card asked for to change a number says so when it would also make it notify, prepare or write to Telegram, and one drawn
@@ -122,7 +123,7 @@ function EditCard({ record: { proposalId }, card, guardians, disabled, onChange 
     ...saved.telegram === settings.telegram ? [] : [{ label: t('Also on Telegram'), was: t(saved.telegram ? 'yes' : 'no'), now: t(settings.telegram ? 'yes' : 'no') }]];
   async function save() {
     setSaving(true); setProblems([]);
-    const result = await guardians.change(() => editGuardian(refs, settings)), done = doneOf(result);
+    const result = await guardians.change(() => editGuardian(refs, settings, ...account)), done = doneOf(result);
     setSaving(false);
     if (done.length === refs.length) onChange(proposalId, null, { ids: [card.id], text: t('Saved.') });
     else { setProblems(problemsOf(result, language)); if (done.length) onChange(proposalId, card, { ids: [card.id], text: t('Saved in {0} of {1} wallets.', done.length, refs.length) }); }
@@ -137,13 +138,13 @@ function EditCard({ record: { proposalId }, card, guardians, disabled, onChange 
 }
 
 const VERB = { PAUSE: ['Pause', 'Paused.', 'Paused in {0} of {1}.'], RESUME: ['Resume', 'Resumed.', 'Resumed in {0} of {1}.'], DELETE: ['Delete', 'Deleted.', 'Deleted in {0} of {1}.'] } as const;
-function ChangeCard({ record: { proposalId }, card, guardians, disabled, onChange }: Shared & { readonly card: GuardianChangeCard }) {
+function ChangeCard({ record: { proposalId }, card, guardians, disabled, onChange, account }: Shared & { readonly card: GuardianChangeCard }) {
   const { t, language: shown } = useLocale(), language = shown === 'PT' ? 'PT' : 'EN', { change, items, chosen } = card, [verb, all, some] = VERB[change], [saving, setSaving] = useState(false), [problems, setProblems] = useState<Problems>([]);
   // The versions sent are the ones on screen now: a Guardian that changed in the meantime is refused by the server and not overwritten.
   const refs = chosen.flatMap(id => { const entry = entryOf(guardians, id); return entry ? guardianRefs(entry, change) : []; });
   async function apply() {
     setSaving(true); setProblems([]);
-    const result = await guardians.change(() => changeGuardian(refs, change)), done = doneOf(result), left = change === 'DELETE' ? [] : chosen;
+    const result = await guardians.change(() => changeGuardian(refs, change, ...account)), done = doneOf(result), left = change === 'DELETE' ? [] : chosen;
     setSaving(false);
     if (done.length === refs.length) onChange(proposalId, null, { ids: left, text: t(all) });
     else { setProblems(problemsOf(result, language)); if (done.length) onChange(proposalId, card, { ids: left, text: t(some, done.length, refs.length) }); }

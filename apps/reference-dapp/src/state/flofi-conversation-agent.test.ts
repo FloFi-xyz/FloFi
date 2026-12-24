@@ -206,12 +206,12 @@ describe('a contact saved and then used', () => {
   it.each([['refused', ACCOUNT_RECALL.REFUSED], ['not known to be done', ACCOUNT_RECALL.UNKNOWN]])('that was %s pays nobody, says so once, and the rest of the message is still answered', async (_, recall) => {
     accountAnswers = () => refused('That name is taken.', recall); replies([[account('manage_recipients', { op: 'SAVE', label: 'Maria', address: MARIA }), send({ recipientRef: 'NAMED', recipientName: 'Maria' })], 'Slippage is a price move.']);
     const chat = await say(`save ${MARIA} as Maria and send her 10 USDC. what is slippage?`), all = said(chat).map(message => message.text);
-    expect(all).toEqual(['Slippage is a price move.', 'That name is taken.', expect.stringMatching(/rest was not done/)]); expect(amounts()).toEqual([]); expect(asked).toHaveLength(1);
+    expect(all).toEqual(['Slippage is a price move.', 'That name is taken.', 'Not done: the change to the plan. Ask for it again.']); expect(amounts()).toEqual([]); expect(asked).toHaveLength(1);
   });
   it.each([['first', true], ['after the payment', false]])('whose new address is in the message is not paid at the old one, said %s', async (_, first) => {
     accountAnswers = () => ({ text: 'Change the address of Ana?', recall: ACCOUNT_RECALL.CARD, card: { kind: 'CONFIRM', write: { op: 'RECIPIENT_CHANGE_ADDRESS', id: `rcp_${'a'.repeat(26)}`, label: 'Ana', from: ANA, address: MARIA, ecosystem: 'EVM', own: null } } as never });
     const change = account('manage_recipients', { op: 'CHANGE_ADDRESS', ref: '[#1]', address: MARIA }), pay = send({ recipientRef: '#1' }); replies([first ? [change, pay] : [pay, change]]);
-    const chat = await say(`Ana now uses ${MARIA}, send her 10 USDC on Base`); expect(amounts()).toEqual([]); expect(said(chat).map(message => message.text)).toEqual(['Change the address of Ana?', expect.stringMatching(/rest was not done/)]);
+    const chat = await say(`Ana now uses ${MARIA}, send her 10 USDC on Base`); expect(amounts()).toEqual([]); expect(said(chat).map(message => message.text)).toEqual(['Change the address of Ana?', 'Not done: the change to the plan. Ask for it again.']);
     // Paid on its own, she is asked for as saved; an address of the message is where it says.
     replies([[change, send({ recipient: MARIA })]]); await say(`Ana now uses ${MARIA}, send 10 USDC on Base to ${MARIA}`); expect(amounts()).toEqual([expect.stringContaining(MARIA)]);
   });
@@ -574,6 +574,16 @@ describe('the assistant does not answer', () => {
     accountAnswers = () => saved('Maria', MARIA); replies([[account('manage_recipients', { op: 'SAVE', label: 'Maria', address: MARIA }), send({ recipient: null })]]); f.agent.mockResolvedValueOnce(answer([account('manage_recipients', { op: 'SAVE', label: 'Maria', address: MARIA }), send({ recipientRef: 'NAMED', recipientName: 'Maria' })]));
     await say(`save ${MARIA} as Maria and send her 10 USDC on Base`); expect(asked).toHaveLength(1); expect(amounts()).toEqual([expect.stringContaining(MARIA)]);
   });
+  it.each([['before', 0], ['after', 1]] as const)('nor does the plan named %s the one that was corrected run again', async (_where, at) => {
+    const calls = (token: string) => { const alerts = propose([alert(token, 'LT', '3000')]); return at ? [alerts, swap()] : [swap(), alerts]; };
+    replies([calls('BTC')]); f.agent.mockResolvedValueOnce(answer(calls('ETH')));
+    const chat = await say('swap 10 USDC to WETH on Base Sepolia and warn me when ETH is under 3000'); expect(f.agent).toHaveBeenCalledTimes(2); expect(amounts()).toHaveLength(1); expect(chat.automationCards).toHaveLength(1);
+    expect(said(chat)).toHaveLength(2); expect(texts(chat).join()).not.toMatch(/changed while|Not done/);
+  });
+  it('an answer that only says again what is done leaves FloFi\'s question about the other call', async () => {
+    replies([[swap(), propose([alert('BTC', 'LT', '3000')])]]); f.agent.mockResolvedValueOnce(answer([swap()]));
+    const chat = await say('swap 10 USDC to WETH on Base Sepolia and warn me when SOL is under 3000'); expect(amounts()).toHaveLength(1); expect(chat.automationCards).toEqual([]); expect(said(chat).at(-1)).toMatchObject({ text: 'Which token do you mean: SOL or BTC?', options: ['SOL', 'BTC'] }); expect(texts(chat).join()).not.toMatch(/changed while/);
+  });
 });
 
 describe('a changed conversation discards the answer', () => {
@@ -618,7 +628,7 @@ describe('whom a payment goes to', () => {
   it('the contact the message names is never left out for an address written earlier about something else', async () => {
     replies([[], 'It could be.']); await say(`is ${OTHER} a scam?`); replies([[send({ recipient: OTHER })]], [[], 'To whom?']); let chat = await say('send 10 USDC to Ana on Base'); expect(plans()).not.toContain(OTHER); expect(said(chat).map(message => message.text)).toEqual(['To whom?']);
     // In the same message it may be the new one of that contact: it is paid, and the proposal says whom it does not pay.
-    replies([[send({ recipient: OTHER })]]); chat = await say(`send 10 USDC to ${OTHER} on Base, Ana gave it to me`); expect(plans()).toContain(OTHER); expect(said(chat).flatMap(message => message.notes ?? [])).toContain('“Ana” is in your message, and this pays another address.');
+    replies([[send({ recipient: OTHER })]]); chat = await say(`send 10 USDC to ${OTHER} on Base, Ana gave it to me`); expect(plans()).toContain(OTHER); expect(said(chat).flatMap(message => message.notes ?? [])).toContain('“Ana” is in your message and gets nothing here.');
   });
   it('nor is the second of two contacts, when the first is paid', async () => {
     f.recipients = [...f.recipients, { ...f.recipients[0] as object, id: 'r-maria', label: 'Maria', address: MARIA }]; replies([[], 'It could be.']); await say(`is ${OTHER} a scam?`);
@@ -626,10 +636,10 @@ describe('whom a payment goes to', () => {
     replies([[pay({ recipient: OTHER })]], [[], 'To whom?']); let chat = await say('on Base send 10 USDC to Ana and 5 USDC to Maria'); expect(plans()).not.toContain(OTHER); expect(plans()).not.toContain(ANA); expect(said(chat).map(message => message.text)).toEqual(['To whom?']);
     replies([[pay({ recipientRef: '#2' })]]); chat = await say('on Base send 10 USDC to Ana and 5 USDC to Maria'); expect(said(chat)[0]!.text).toMatch(/^I prepared a batch payment of 15 USDC to Ana and Maria/); expect(plans()).toContain(MARIA);
   });
-  it('a change nobody asked for is in the sentence that says what was changed', async () => {
-    replies([[], 'It could be.']); await say(`is ${OTHER} a scam?`); replies([[send({ recipientRef: '#1' })]]); await say('send 10 USDC to Ana on Base'); expect(plans()).toContain(ANA);
+  it('a payee nobody asked for is not moved beside the amount that was: FloFi asks, and the payment stays as it is', async () => {
+    replies([[], 'It could be.']); await say(`is ${OTHER} a scam?`); replies([[send({ recipientRef: '#1' })]]); await say('send 10 USDC to Ana on Base'); const before = plans(); expect(before).toContain(ANA);
     replies([[plan('change_workflow_step', { mode: 'EDIT', target: { step: null, ordinal: null }, changes: { amount: '20', recipient: OTHER } })]]); const chat = await say('make it 20');
-    expect(said(chat)[0]!.text).toBe('Send: 10 → 20 USDC · 0x3333…3333 → 0x6666…6666.');
+    expect(plans()).toBe(before); expect(said(chat).map(message => message.text).join(' ')).toMatch(/Ana.*0x6{40}|0x6{40}.*Ana/);
   });
 });
 

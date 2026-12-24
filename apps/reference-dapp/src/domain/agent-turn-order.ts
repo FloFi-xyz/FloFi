@@ -6,7 +6,7 @@
  * Read from the closed fields of the calls alone, never from words. Pure.
  */
 import type { AccountRef } from './account-actions';
-import type { CopilotAgentResult } from './copilot-agent';
+import type { CopilotAgentResult, NotRunKind } from './copilot-agent';
 import { agentTurnSteps, type AgentTurnStep } from './copilot-conversation';
 import { recipientLabelKey, SAVED_RECIPIENT_MARKER, type SavedRecipient } from './saved-recipients';
 
@@ -74,4 +74,32 @@ export function turnParts(result: Result, apart: boolean): readonly TurnPart[] {
   if (!STARTS_ONE.has(String(kind))) return [...rest, ...fresh].map(step => ({ step, result }));
   const placed: Result = { ...result, typed: { ...result.typed, placement: 'NEW' } };
   return rest.map(step => ({ step, result: placed }));
+}
+/** One thing a turn asked for, told apart from any other. Null for the model's own words, and for what is only said of a turn. */
+export const stepKey = ({ step, result: { intent, typed, lifecycle } }: TurnPart): string | null => step.kind === 'ASK' ? JSON.stringify(step.ask) : step.kind === 'PLAN' && (intent !== null || lifecycle !== null) ? JSON.stringify([intent, typed ?? null, lifecycle]) : null;
+type NotRun = Pick<Result, 'notRun' | 'notRunKinds'>;
+const leftBy = ({ notRun = 0, notRunKinds = [] }: NotRun) => ({ kinds: notRunKinds, more: Math.max(notRun - notRunKinds.length, 0) });
+/** Those of `some` that `others` do not have, one for one. */
+const beyond = (some: readonly NotRunKind[], others: readonly NotRunKind[]): readonly NotRunKind[] => { const rest = [...others]; return some.filter(kind => { const at = rest.indexOf(kind); if (at >= 0) rest.splice(at, 1); return at < 0; }); };
+/** `result` with this and no other as what did not run. */
+function leaving({ notRun: _count, notRunKinds: _kinds, ...result }: Result, kinds: readonly NotRunKind[], more: number): Result {
+  void _count; void _kinds;
+  return { ...result, ...kinds.length + more ? { notRun: kinds.length + more } : {}, ...kinds.length ? { notRunKinds: kinds } : {} };
+}
+/**
+ * What is left of a turn when FloFi stopped one of its calls (`part`) and the model answered with others (`again`). That answer usually says the whole message once more, so nothing in it is a second
+ * request: what is done already (`done`, by `stepKey`) stays done, what still waits (`queue`) is done once, a plan it states stands for the one that waits, and what had no room in both is one thing left.
+ * Null: it asks for nothing but what is done, so it corrects nothing, and what FloFi said of the call it stopped is still the answer.
+ */
+export function afterCorrection(part: TurnPart, again: Result, queue: readonly TurnPart[], done: ReadonlySet<string>, apart = false): readonly TurnPart[] | null {
+  const plan = part.step.kind === 'PLAN' ? part : queue.find(({ step }) => step.kind === 'PLAN') ?? null, before = leftBy(part.result), now = leftBy(again), states = again.intent !== null || again.lifecycle !== null;
+  // The plan of the first answer waits, and this one has none: that one still says what was left, of both.
+  const waits = plan !== null && plan !== part && !states, repeated = done.has(stepKey({ step: { kind: 'PLAN' }, result: again }) ?? '');
+  // Once the first plan is done, what it left was said with it. A request that had no room in the first answer and is in this one is not left any more.
+  const had = new Set((part.result.asks ?? []).map(ask => JSON.stringify(ask))), room = (again.asks ?? []).filter(ask => !had.has(JSON.stringify(ask))).map(ask => ask.kind), earlier = beyond(before.kinds, part.step.kind === 'ASK' ? beyond(room, [part.step.ask.kind]) : room);
+  const kinds = plan ? [...earlier, ...beyond(now.kinds, earlier)] : beyond(now.kinds, before.kinds), more = plan ? Math.max(before.more, now.more) : Math.max(now.more - before.more, 0);
+  const { typed: _typed, ...unplanned } = again; void _typed;
+  const stated = leaving(repeated ? { ...unplanned, intent: null, lifecycle: null } : again, waits ? [] : kinds, waits ? 0 : more), next = turnParts(stated, apart).filter(item => !done.has(stepKey(item) ?? '')), asked = new Set(next.map(stepKey));
+  if (next.every(item => stepKey(item) === null)) return null;
+  return [...next, ...queue.flatMap(item => item === plan ? waits ? [{ ...item, result: leaving(item.result, kinds, more) }] : [] : asked.has(stepKey(item)) && stepKey(item) !== null ? [] : [item])];
 }

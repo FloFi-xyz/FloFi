@@ -243,6 +243,10 @@ describe('Convert Bitcoin', () => {
       expect(convert(said, value, { recipients: [ANA, CAIO], marked: [ANA] }), said).toMatchObject({ kind: 'ASK', open: { field: 'recipient' } });
     expect(convert(`0.01 BTC to ${EVM} or ${EVM_2}`, { recipient: EVM })).toMatchObject({ kind: 'REFUSED', code: 'BITCOIN_BRIDGE_RECIPIENT_AMBIGUOUS' });
     expect(convert('0.01 BTC to my wallet', { recipientRef: 'SELF' })).toMatchObject({ kind: 'CARD', card: { request: { recipient: EVM } } });
+    // A contact the request names is not their own wallet, whichever way the call says it; "my wallet", answered to that question, is.
+    for (const value of [{ recipientRef: 'SELF' }, {}]) expect(convert('0.01 BTC to USDC on Base for Caio', value, { recipients: [ANA, CAIO] }), JSON.stringify(value)).toMatchObject({ kind: 'ASK', open: { field: 'recipient' } });
+    expect(convert('0.01 BTC to USDC on Base for Caio\nmy own wallet', { recipientRef: 'SELF' }, { recipients: [ANA, CAIO] })).toMatchObject({ kind: 'CARD', card: { request: { recipient: EVM } } });
+    expect(convert('0.01 BTC to USDC on Base', {}, { recipients: [ANA, CAIO] })).toMatchObject({ kind: 'CARD', card: { request: { recipient: EVM } } });
   });
 });
 

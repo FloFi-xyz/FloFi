@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { combineExtraTools, convertAtPrice, copilotPriceTool, COPILOT_PRICE_TOOL_DEFINITION, readCopilotPrice, type CopilotPriceDeps } from './copilot-price-tool';
 import { pricesFromSimplePrice, type MarketOverview } from '../domain/market-overview';
 import type { PriceSource } from '../automations/price-source';
+import { declaredAnswers } from './copilot-tool-answers.test-harness';
 
 const NOW = new Date('2026-12-17T01:20:00.000Z');
 const overview = (prices: MarketOverview['prices']): MarketOverview => ({ marketCap: null, marketCapHistory: null, prices, fearGreed: null });
@@ -15,7 +16,7 @@ const coingecko = pricesFromSimplePrice({ solana: { usd: 54.85, usd_24h_change: 
 const chainlink = (priceUsd: string, observedAt = '2026-12-17T01:19:00.000Z'): PriceSource => ({ id: 'chainlink', maxAgeMs: 3_600_000, assets: ['ETH', 'BTC', 'SOL'],
   observe: async asset => ({ ok: true, observation: { asset, priceUsd, observedAt, receivedAt: NOW.toISOString(), source: 'CHAINLINK', evidence: 'PUBLIC_READ_ONLY', provenance: {} } }) });
 const deps = (over: Partial<CopilotPriceDeps> = {}): CopilotPriceDeps => ({ priceSource: () => null, overview: async () => overview(coingecko), now: () => NOW, ...over });
-const run = async (d: CopilotPriceDeps, args: Record<string, unknown>) => (await copilotPriceTool(d).run('get_market_price', JSON.stringify(args), { language: 'PT' })).output as Record<string, unknown>;
+const { declared, both } = declaredAnswers(), run = async (d: CopilotPriceDeps, args: Record<string, unknown>) => declared(await copilotPriceTool(d).run('get_market_price', JSON.stringify(args), { language: 'PT' })).output as Record<string, unknown>;
 
 describe('P07: native SOL price and conversion from FloFi\'s own sources', () => {
   it('answers the reproduction from CoinGecko with source and freshness: 2 USD → SOL, rounded up to lamports; never a workflow', async () => {
@@ -63,3 +64,4 @@ describe('P07: native SOL price and conversion from FloFi\'s own sources', () =>
     expect(JSON.stringify(COPILOT_PRICE_TOOL_DEFINITION)).toMatch(/never build a swap or workflow to learn a price/);
   });
 });
+it('every answer above was the one the tool declares, served and refused', () => { both(['get_market_price']); });

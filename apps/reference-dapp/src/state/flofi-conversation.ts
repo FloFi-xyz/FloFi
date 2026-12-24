@@ -2947,7 +2947,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   return { messages, input, setInput, send: (text: string, options?: SendOptions) => void send(text, options), submit: send, busy: copilot.busy || sending, copilot,
     // BUILD-FLOFI-AI-ORCHESTRATION-001: the person's message is still being read: nothing of its answer is on screen, and no change of the plan is about to be confirmed. The language they asked FloFi's own words and cards to be in.
     reading: visible().at(-1)?.role === 'you' && !pendingCommit.current, spokenLanguage: askedLanguage(), automation: automation ?? proposals.findLast(card => !card.ruleId)?.input ?? null, automationCard,
-    automationCards: proposals, automationCalls: here(agentCards.calls), accountCards: here(agentCards.account), cardAt, anchored: copilot.agent === true, pressable, account: bridge.account, ruleMemory, theirWords,
+    automationCards: proposals, automationCalls: here(agentCards.calls), accountCards: here(agentCards.account), cardAt, anchored: copilot.agent === true, pressable, account: bridge.account, accountScope: scope, ruleMemory, theirWords,
     automationCardChanged: { dismiss: dismissProposed, zone: zoneProposed, created: createdProposed, report: proposalReported, alert: alertProposed }, automationCallChanged: { report: automationReported, dismiss: dismissCall },
     accountCardChanged, chooseAccount: (asked: AccountAsk, picked: string) => void chooseAccount(asked, picked),
     // Keep edits local to this instance of the card. They are never appended as conversation messages.

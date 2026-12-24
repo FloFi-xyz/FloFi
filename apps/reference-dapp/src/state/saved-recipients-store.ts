@@ -42,7 +42,8 @@ import { ecosystemOfAddress, recipientLabelKey, savedRecipientAddress, SAVED_REC
 
 export type SavedRecipientsStatus = 'IDLE' | 'LOADING' | 'READY' | 'SIGNED_OUT' | 'UNAVAILABLE' | 'ERROR';
 export type SavedRecipientsState = { readonly status: SavedRecipientsStatus; readonly recipients: readonly SavedRecipientView[]; readonly code: string | null;
-  /** The account the server compared this list with, as its reader named it. Absent: it was read for whichever account was signed in. */ readonly scope?: string | null };
+  /** The account the server compared this list with, as its reader named it. Absent: it was read for whichever account was signed in. */ readonly scope?: string | null;
+  /** The account answered that it has no contact, and that list is being read again or could not be. Without it, an empty list that is not READY is one nobody read yet. */ readonly none?: true };
 export type RecipientOutcome<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly code: string; readonly existing?: SavedRecipientView };
 /** A list read longer ago than this is read again by `loadSavedRecipients({ ifStale: true })`. */
 export const SAVED_RECIPIENTS_FRESH_MS = 60_000;
@@ -73,9 +74,11 @@ function publish(next: SavedRecipientsState): SavedRecipientsState {
 }
 const closed = (code: unknown) => (typeof code === 'string' && CODE.test(code) ? code : 'RECIPIENTS_REQUEST_FAILED');
 /** The state a refusal leads to: an ended session, another account's or an unavailable feature has no recipients at all. `kept`: the list on the page, with the account it was read for. */
-const after = (code: string, kept: Pick<SavedRecipientsState, 'recipients' | 'scope'>): SavedRecipientsState =>
+const after = (code: string, kept: SavedRecipientsState): SavedRecipientsState =>
   SIGNED_OUT.has(code) ? { status: 'SIGNED_OUT', recipients: NONE, code } : UNAVAILABLE.has(code) ? { status: 'UNAVAILABLE', recipients: NONE, code }
-    : code === CHANGED ? { status: 'ERROR', recipients: NONE, code } : { status: 'ERROR', recipients: kept.recipients, code, ...proven(kept.scope) };
+    : code === CHANGED ? { status: 'ERROR', recipients: NONE, code } : { status: 'ERROR', recipients: kept.recipients, code, ...proven(kept.scope), ...answeredNone(kept) };
+/** What a list that is not READY any more still says of an account without contacts. */
+const answeredNone = ({ status, recipients, none }: SavedRecipientsState): Pick<SavedRecipientsState, 'none'> => !recipients.length && (none || status === 'READY') ? { none: true } : {};
 function refused<T>(code: string): RecipientOutcome<T> {
   if (SIGNED_OUT.has(code) || UNAVAILABLE.has(code) || code === CHANGED) { generation++; publish(after(code, IDLE)); }
   return { ok: false, code };
@@ -152,7 +155,7 @@ export function loadSavedRecipients(options: { readonly ifStale?: boolean; reado
   // Signed out or not available on this deployment: nothing to re-read until the session changes (sign-in invalidates the list). The page of an account may be signed in to it again from another tab.
   if (options.ifStale && (state.status === 'SIGNED_OUT' && !scope || state.status === 'UNAVAILABLE')) return Promise.resolve(state);
   if (options.ifStale && (scope === undefined || state.scope === scope) && state.status !== 'IDLE' && state.status !== 'ERROR' && Date.now() - readAt < SAVED_RECIPIENTS_FRESH_MS) return Promise.resolve(state);
-  publish({ ...state, status: 'LOADING', code: null });
+  publish({ ...state, status: 'LOADING', code: null, ...answeredNone(state) });
   return read(scope);
 }
 

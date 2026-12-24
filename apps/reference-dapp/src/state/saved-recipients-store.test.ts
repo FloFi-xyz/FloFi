@@ -53,6 +53,15 @@ describe('saved recipients store', () => {
     expect(await store.loadSavedRecipients()).toEqual({ status: 'ERROR', recipients: [], code: 'RECIPIENTS_REQUEST_FAILED' });
   });
 
+  it('an account without contacts is told apart from one whose contacts nobody read: while its list is read again, and when that fails', async () => {
+    actions.list.mockResolvedValueOnce({ ok: false, code: 'RECIPIENTS_REQUEST_FAILED' }); expect(await store.loadSavedRecipients()).not.toHaveProperty('none');
+    actions.list.mockResolvedValueOnce({ ok: true, value: [] }); expect(await store.loadSavedRecipients()).toEqual({ status: 'READY', recipients: [], code: null });
+    for (const answer of [{ ok: false, code: 'RECIPIENTS_REQUEST_FAILED' }, { ok: false, code: 'ACCOUNTS_UNAVAILABLE' }]) { actions.list.mockResolvedValueOnce(answer); const again = store.loadSavedRecipients(); expect(store.savedRecipientsSnapshot()).toMatchObject({ status: 'LOADING', none: true }); expect(await again).toEqual({ status: 'ERROR', recipients: [], code: answer.code, none: true }); }
+    // What was known of it ends with the session, and with a list that has someone in it.
+    actions.list.mockResolvedValueOnce({ ok: true, value: [maria] }); await store.loadSavedRecipients(); actions.list.mockResolvedValueOnce({ ok: false, code: 'RECIPIENTS_REQUEST_FAILED' }); expect(await store.loadSavedRecipients()).toEqual({ status: 'ERROR', recipients: [maria], code: 'RECIPIENTS_REQUEST_FAILED' });
+    actions.list.mockResolvedValueOnce({ ok: true, value: [] }); await store.loadSavedRecipients(); store.invalidateSavedRecipients(); expect(store.savedRecipientsSnapshot()).not.toHaveProperty('none');
+  });
+
   it('a read started before an invalidation (sign-out, another account) never lands afterwards', async () => {
     let resolve: (value: unknown) => void = () => undefined;
     actions.list.mockReturnValueOnce(new Promise(done => { resolve = done; }));

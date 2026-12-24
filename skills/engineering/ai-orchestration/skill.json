@@ -42,6 +42,9 @@
       "apps/reference-dapp/src/domain/guardian-spec*",
       "apps/reference-dapp/src/domain/guided-flows*",
       "apps/reference-dapp/src/platform/tool-catalogue*",
+      "apps/reference-dapp/src/platform/tool-outputs*",
+      "apps/reference-dapp/src/app/page-account*",
+      "apps/reference-dapp/src/evaluation/*",
       "apps/reference-dapp/src/state/copilot-account*",
       "apps/reference-dapp/src/state/copilot-automation-calls*",
       "apps/reference-dapp/src/state/derived-amounts*",
@@ -130,7 +133,7 @@
     }
   ],
   "guidance": "SKILL.md",
-  "guidanceDigest": "sha256:8e9569d6e67232eb785dd1a52871ac5c1364fd54596ccea3ab7834c2e9cf7c39",
+  "guidanceDigest": "sha256:984ca4782e7086cc92deb850eb2d52e4f30e436af678303de582d739658c1914",
   "reviewIntervalDays": 90,
   "authority": "ENGINEERING_REFERENCE_ONLY",
   "performance": []

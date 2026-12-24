@@ -4,7 +4,8 @@
  * what of its result may reach a model. A tool that is offered and has no row, or a row no surface offers, is a test failure (`tool-catalogue.test.ts`, and
  * the surfaces' own tests against `toolsOn`).
  *
- * It holds no schema, no handler and no wording: each surface keeps the definition it sends and the validator its handler runs. What repeated these facts
+ * It holds no schema, no handler and no wording: each surface keeps the definition it sends and the validator its handler runs, and what a tool of a chat
+ * answers a model with is declared beside it (`tool-outputs.ts`). What repeated these facts
  * reads them here: the MCP scopes, timeouts and app-only tools (`mcp/tools.ts`), the toolkit's telemetry categories (`platform/copilot-tools.ts`), and the
  * categories of the agent's other tools with the surfaces that offer what FloFi does for the person itself (`server/copilot-agent.ts`).
  *

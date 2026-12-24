@@ -270,8 +270,12 @@ function destination(env: GuidedEnvironment, asked: Recipient, ecosystems: reado
     const named = now ? { kind: 'NONE' as const } : matchSavedRecipients(env.text, env.recipients ?? []);
     return !written || (named.kind === 'ONE' && !sameAddress(named.recipient.address, written)) ? { unresolved: true } : from.some(token => !sameAddress(token, written)) ? { several: true } : { address: written };
   }
-  if (!asked.recipientRef || asked.recipientRef === 'SELF') return {};
   const saved = env.recipients ?? [];
+  if (!asked.recipientRef || asked.recipientRef === 'SELF') {
+    // A contact this request names is never the person's own wallet, said or left out: whose it is, is asked. "My wallet" is about the message that says it: it is how that question is answered.
+    const own = Object.values(env.connected ?? {}), said = asked.recipientRef ? env.text.split('\n').at(-1)! : env.text;
+    return saved.some(item => ecosystems.includes(item.ecosystem) && matchSavedRecipients(said, [item]).kind === 'ONE' && !own.some(address => typeof address === 'string' && sameAddress(address, item.address))) ? { unresolved: true } : {};
+  }
   if (asked.recipientRef !== 'NAMED') {
     const marked = env.marked ?? [], id = [...new Set(marked.map(recipient => recipient.id))][Number(asked.recipientRef.slice(1)) - 1], recipient = saved.find(item => item.id === id);
     if (!recipient || !ecosystems.includes(recipient.ecosystem)) return { unresolved: true };

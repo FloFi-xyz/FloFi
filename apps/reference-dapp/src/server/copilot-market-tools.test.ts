@@ -11,6 +11,7 @@ import { COPILOT_MARKET_LIMITS, COPILOT_MARKET_NOTES, COPILOT_MARKET_TOOL_DEFINI
 import { MarketSchemas, MultichainMarketSchemas } from '../mcp/market';
 import { toolsOn } from '../platform/tool-catalogue';
 import { COPILOT_TOOL_DEFINITIONS, copilotToolkitOf } from '../platform/copilot-tools';
+import { declaredAnswers } from './copilot-tool-answers.test-harness';
 import { marketDiscoveryCost, marketResearchCost } from './public-request-limit';
 
 const KEY = 'CG-copilot-market-example-key-0123456789', NOW = Date.now();
@@ -43,8 +44,9 @@ function route(url: string): Response {
     decimals: mint === BONK ? 5 : 6, price_usd: '0.0021', fdv_usd: '2100000', total_reserve_in_usd: '210000', volume_usd: { h24: '5000' }, market_cap_usd: null },
     relationships: { top_pools: { data: [] } } } });
 }
-function tools(options: { readonly admit?: (cost: number) => Promise<boolean>; readonly port?: CopilotMarketDeps['port']; readonly plan?: 'pro'; readonly programs?: CopilotMarketDeps['programs'] } = {}) {
-  const fetcher = vi.fn(async (url: string) => route(url));
+const { declared, both } = declaredAnswers();
+function tools(options: { readonly route?: (url: string) => Response; readonly admit?: (cost: number) => Promise<boolean>; readonly port?: CopilotMarketDeps['port']; readonly plan?: 'pro'; readonly programs?: CopilotMarketDeps['programs'] } = {}) {
+  const fetcher = vi.fn(async (url: string) => (options.route ?? route)(url));
   const provider = createCoinGeckoOnchainProvider({ env: { COINGECKO_API_KEY: KEY, ...options.plan ? { COINGECKO_API_PLAN: options.plan } : {} }, fetcher, sleep: async () => {} });
   const discovery = createMarketDiscovery({ provider }), intelligence = createTokenIntelligence({ provider });
   const port: CopilotMarketDeps['port'] = options.port ?? {
@@ -55,7 +57,7 @@ function tools(options: { readonly admit?: (cost: number) => Promise<boolean>; r
   const costs: number[] = [];
   const set = copilotMarketTools({ port, cost: { discover: (mode, pages) => marketDiscoveryCost({}, mode, pages), research: () => marketResearchCost({}) },
     admit: async cost => { costs.push(cost); return options.admit ? options.admit(cost) : true; }, ...options.programs ? { programs: options.programs } : {} });
-  return { set, fetcher, costs, run: async (name: string, args: unknown) => set.run(name, JSON.stringify(args), { language: 'EN' }) };
+  return { set, fetcher, costs, run: async (name: string, args: unknown) => declared(await set.run(name, JSON.stringify(args), { language: 'EN' })) };
 }
 
 describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: CoinGecko Market Intelligence as agent tools', () => {
@@ -207,7 +209,7 @@ describe('BUILD-FLOFI-COPILOT-PRESENTATION-001: CoinGecko Market Intelligence as
     const provider = createCoinGeckoOnchainProvider({ env: { COINGECKO_API_KEY: KEY }, fetcher, sleep: async () => {} }), discovery = createMarketDiscovery({ provider });
     const set = copilotMarketTools({ port: { discover: (_mode, request) => discovery.trending(request), research: async () => { throw new Error('unused'); } } satisfies CopilotMarketDeps['port'],
       cost: { discover: () => 1, research: () => 1 }, admit: async () => true });
-    const result = await set.run('discover_tokens', JSON.stringify({ network: 'solana', mode: 'trending', limit: 20 }), { language: 'EN' });
+    const result = declared(await set.run('discover_tokens', JSON.stringify({ network: 'solana', mode: 'trending', limit: 20 }), { language: 'EN' }));
     expect(result.outcome).toBe('OK');
     expect(Buffer.byteLength(JSON.stringify(result.output))).toBeLessThanOrEqual(COPILOT_MARKET_LIMITS.maxOutputBytes);
     const output = result.output as { pools: unknown[]; shown?: { pools: number; of: number }; notes: string[] };
@@ -247,4 +249,26 @@ describe('BUILD-FLOFI-MARKET-CONTEXT-TELEGRAM-001 (P05): the token program FloFi
     const unread = (await tools().run('research_token', { network: 'solana', address: BONK })).output as { token: Record<string, unknown> };
     expect(unread.token).not.toHaveProperty('tokenProgram');
   });
+});
+
+describe('BUILD-FLOFI-AI-ORCHESTRATION-001: the declared answers', () => {
+  const holder = (index: number) => ({ rank: index + 1, address: `Ho1derAddress${'abcdefghijkm'[index]}${'1'.repeat(30)}`, label: index ? null : 'Raydium Vault', amount: '1000', percentage: '3', value: '2.1' });
+  const trade = (id: string, from: string, to: string) => ({ id, type: 'trade', attributes: { block_number: 1, tx_hash: `tx${id}`, tx_from_address: holder(0).address, from_token_amount: '10', to_token_amount: '5000', price_from_in_usd: '119', price_to_in_usd: '0.0021',
+    block_timestamp: new Date(NOW - 60_000).toISOString(), kind: 'x', volume_in_usd: '12.5', from_token_address: from, to_token_address: to, is_anomalous: false, pool_address: P[0], pool_dex: 'raydium' } });
+  /** What a paid plan reads besides: the largest holders, the trades, a launchpad and the details of the score. */
+  const paid = (url: string): Response => url.includes('/top_holders') ? json({ data: { id: `solana_${WOJAK}`, type: 'top_holder', attributes: { last_updated_at: new Date(NOW).toISOString(), holders: Array.from({ length: 12 }, (_, index) => holder(index)) } } })
+    : url.includes('/trades') ? json({ data: [trade('t1', WSOL, WOJAK), trade('t2', WOJAK, WSOL)], meta: { next_cursor: 'abc' } })
+      : url.endsWith('/info') ? json({ data: { id: `solana_${WOJAK}`, type: 'token', attributes: { address: WOJAK, name: 'Wojak', symbol: 'WOJAK', gt_score: 72.75, gt_score_details: { pool: 50, transaction: 60, creation: 70, info: 80, holders: 90 }, gt_verified: false, mint_authority: 'no', freeze_authority: 'yes',
+        is_honeypot: 'unknown', holders: { count: 3, distribution_percentage: { top_10: '38.2' }, last_updated: new Date(NOW).toISOString() }, launchpad_details: { graduation_percentage: 62.5, completed: false } } } }) : route(url);
+  it('cover a complete research, one too long to send whole, a list with nothing in it and one token of two that is not known', async () => {
+    const full = (await tools({ plan: 'pro', route: paid }).run('research_token', { network: 'solana', address: WOJAK, historyDays: 7 })).output as Record<string, { recent?: unknown[]; top?: { listed: unknown[] }; launchpad?: unknown }>;
+    expect(full.trades!.recent!.length).toBe(2); expect(full.holders!.top!.listed.length).toBe(10); expect(full.security!.launchpad).not.toBeNull();
+    expect((await tools({ route: url => /trending_pools/.test(url) ? json({ data: [], included: [] }) : route(url) }).run('discover_tokens', { network: 'solana', mode: 'trending' })).output).toMatchObject({ ok: true, outcome: 'EMPTY', pools: [] });
+    const [, missing] = ((await tools().run('compare_tokens', { tokens: [SOL(WOJAK), SOL(P[1]!)] })).output as { tokens: unknown[] }).tokens; expect(missing).toEqual({ outcome: 'NOT_FOUND', token: SOL(P[1]!), code: 'MARKET_TOKEN_NOT_FOUND' });
+    expect((await tools().run('compare_tokens', { tokens: [SOL(P[0]!), SOL(P[1]!)] })).output).toMatchObject({ ok: false, code: 'MARKET_TOKEN_NOT_FOUND', tokens: [{ outcome: 'NOT_FOUND' }, { outcome: 'NOT_FOUND' }] });
+    const days = Array.from({ length: 90 }, (_, day) => [Math.floor(NOW / 1000) - (90 - day) * 86_400, 1.123456789, 1.23456789, 0.987654321, 1.1, 1234.56789]);
+    const long = (await tools({ plan: 'pro', route: url => url.includes('/ohlcv/') ? json({ data: { id: 'x', type: 'ohlcv', attributes: { ohlcv_list: days } }, meta: { base: { address: WOJAK }, quote: { address: WSOL } } }) : paid(url) }).run('research_token', { network: 'solana', address: WOJAK, historyDays: 90 })).output as { shown?: { candles: unknown } };
+    expect(long.shown?.candles).toEqual({ shown: COPILOT_MARKET_LIMITS.candles, of: 90 });
+  });
+  it('were given by the three tools in this suite, served and refused', () => { both(COPILOT_MARKET_TOOL_NAMES); });
 });

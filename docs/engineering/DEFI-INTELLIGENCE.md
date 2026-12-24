@@ -124,7 +124,8 @@ Not offered, because no source states them: volatility and reward amounts. Condi
 fields (`propose_automations`, up to three rules a call): comparisons, times, ALL, ANY, NOT and HOLDS as a flat list of nodes, a trade, a schedule and limits.
 FloFi's compiler (`domain/automation-rules.ts`) resolves each part and builds the expression above, checked by the one validator every surface uses. It
 understands nothing: a part that is missing or does not read goes back to the model with a code and a field, and only the person can give a missing value. A
-number that is not in the person's messages is marked beside the proposal. Two alerts that do not depend on each other are two rules. A position or token that
+number that is not in the person's messages is marked beside the proposal. An asset written nowhere, beside a written one that nothing uses, is asked about, and so is
+an amount to spend that nobody said. Two alerts that do not depend on each other are two rules. A position or token that
 can be several of theirs is a choice of buttons, and the model does not see it.
 
 Without an agent, or for a read when the provider failed, FloFi's own reader (`domain/condition-authoring.ts`) takes the sentence in English and

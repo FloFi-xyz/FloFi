@@ -19,6 +19,10 @@ describe('a wait', () => {
     vi.advanceTimersByTime(SLOW_MS - 1); expect(drawn(page())).toBe('\u00a0');
     vi.advanceTimersByTime(1); expect(drawn(page())).toBe(text);
   });
+  it('for an answer of a known length keeps as much room as it takes, before and after its own words are drawn, and says none of it', () => {
+    const page = () => host.render(() => renderToStaticMarkup(<p><Waiting like="Route available now: about 0.000000 USDC.">{text}</Waiting></p>)), room = '<span class="_room_', like = 'data-room="Route available now: about 0.000000 USDC." aria-hidden="true"></span>';
+    for (const shown of ['', text]) { const html = page(); expect(html).toContain(room); expect(html).toContain(like); expect(html).toContain(text); expect(drawn(html)).toBe(shown); vi.advanceTimersByTime(SLOW_MS); }
+  });
   it('without a box draws nothing until then, and is a status from the start', () => {
     const page = () => host.render(() => renderToStaticMarkup(<WaitingLine className="strip">{text}</WaitingLine>));
     expect(page()).toMatch(/^<p class="[^"]*srOnly[^"]*" role="status">Loading your saved plans…<\/p>$/);

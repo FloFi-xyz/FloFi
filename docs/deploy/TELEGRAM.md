@@ -91,8 +91,18 @@ With the agent on (`FLOFI_COPILOT=live`, `FLOFI_CHANNEL_COPILOT` not `disabled`,
 FloFi then answers from the same sources, with the same grants. One message can ask for several things: they are answered in order, and at most one of them is a proposal. The agent also has the public
 market, price and yield tools of the web. Contacts, wallets, saved plans and settings stay in the web app, and the chat says so. A saved automation is answered with the link to its page. Opt-out, codes, secrets, exact commands and FloFi's
 own buttons never need the model. When the provider fails, the readers behind the table above answer once, and only for a read.
+- **Buttons belong to the approval they were sent with.** Cancel and Add step under an older approval message never touch the newer proposal: the chat says that proposal is over. When the older one
+  is already being signed, it says where to stop or edit it.
+- **"Answer me in English"** is kept for the conversation, through CANCEL and NEW, until the state is erased after 30 idle minutes. It covers what FloFi writes, not only what the model writes.
+- **"Drop both alerts"** forgets the proposals in the chat and does not kill their links. FloFi never learns whether an automation was created from one, so the answer names what was dropped, says that the
+  link still opens the form and gives the page where a created one is ended.
+- **Contacts are not read here.** A contact's name reaches the model as the person wrote it. A payment needs the address in the message, and so does an Aave deposit, loan or repayment.
+- **What did not run is named**, in its own message after an approval link: "Não fiz: uma automação. Peça de novo."
+
 A turn has to end before its function does. One that no longer fits waits, whole and with no attempt counted, for the next dispatch or the person's next message, and the log says
-`channel.drain.waits`. No platform limit or provider timeout was raised (`channels/core/turn-time.ts`).
+`channel.drain.waits`. So the once-a-minute scheduler has to run ([CHANNELS-OWNER-E2E.md](CHANNELS-OWNER-E2E.md) §8): without it such a message waits for the person to write again. One dispatch lasts 55 s at most and
+starts a turn only with 42 s left, so a backlog clears a few messages a minute, and a message older than 15 minutes is answered as late. No platform limit or provider timeout was raised
+(`channels/core/turn-time.ts`).
 
 ## 6. Wallet and mobile limitations
 

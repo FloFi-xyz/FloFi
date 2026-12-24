@@ -202,6 +202,8 @@ export function anthropicRequestPlan(body: Record<string, unknown>): { readonly 
   for (const item of body.input as unknown[]) {
     if (!record(item)) return fail('COPILOT_REQUEST_INVALID');
     if (item.role === 'developer' && typeof item.content === 'string') { system.push({ type: 'text', text: item.content }); continue; }
+    // The words of a tool round, which the agent's loop sends again beside its calls, are already in the turn echoed above.
+    if (item.role === 'assistant' && echoed) continue;
     if ((item.role === 'user' || item.role === 'assistant') && typeof item.content === 'string') { echoed = null; push(item.role, [{ type: 'text', text: item.content }]); continue; }
     if (item.type === 'reasoning') {
       const encoded = typeof item.encrypted_content === 'string' && item.encrypted_content.startsWith(ANTHROPIC_ECHO) ? item.encrypted_content.slice(ANTHROPIC_ECHO.length) : null;

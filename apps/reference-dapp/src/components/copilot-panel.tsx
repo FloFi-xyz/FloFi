@@ -13,7 +13,8 @@ import type { FlofiConversation } from '../state/flofi-conversation';
 import { isZoneNote, shownMessage, type ChatMessage } from '../domain/chat-message';
 import { ConversationReviewCard, NetworkChoices, networkChoiceOptions } from './conversation-cards';
 import { ASSIST_COPY } from '../domain/copilot-assist';
-import { ChatActions, CopilotMessage, copilotIntro, copilotLabel, useFollowLatest } from './copilot-ai';
+import { ChatActions, CopilotMessage, copilotIntro, copilotLabel } from './copilot-ai';
+import { useFollowLatest } from './follow-latest';
 import { RichReply } from './copilot-rich-text';
 import { streamProgressLabel } from '../state/copilot-agent-stream';
 import { CopilotAutomationManager } from './copilot-automation-manager';
@@ -124,15 +125,17 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
     return at !== null && shownIds.has(at) ? at : null;
   };
   const walletFor = automation?.walletFor ?? (() => ({ owner, proof })), principals = automation?.principals ?? (owner ? [{ owner, proof }] : []), { account } = conversation;
+  // With a model reading, what a card reads or changes names the account of the page: with another one signed in, the server does none of it.
+  const scope = conversation.anchored ? conversation.accountScope ?? undefined : undefined;
   const proposal = conversation.automationCards?.length ? conversation.automationCard?.input : conversation.automation;
   const cards: readonly { readonly at: number | null; readonly node: ReactElement }[] = [
-    ...(conversation.automationCards ?? []).map(card => ({ at: place(card.proposalId), node: <CopilotAutomationProposals key={`automation:${card.proposalId}`} cards={[card]} walletFor={walletFor} dismiss={conversation.automationCardChanged.dismiss} ask={press()}
+    ...(conversation.automationCards ?? []).map(card => ({ at: place(card.proposalId), node: <CopilotAutomationProposals key={`automation:${card.proposalId}`} cards={[card]} scope={scope} walletFor={walletFor} dismiss={conversation.automationCardChanged.dismiss} ask={press()}
       onCreated={(proposalId, ruleId) => { conversation.automationCardChanged.created(proposalId, ruleId, walletFor(automationWalletKind(card.input)).owner); automation?.onCreated?.(); }} onZone={conversation.automationCardChanged.zone} onReport={conversation.automationCardChanged.report} onAlert={conversation.automationCardChanged.alert}/> })),
-    ...(conversation.automationCalls ?? []).map(card => ({ at: place(card.proposalId), node: <CopilotAutomationCalls key={`automations:${card.proposalId}`} call={card.call} principals={principals} said={conversation.theirWords()} memory={conversation.ruleMemory} portfolio={copilot.portfolio} disabled={locked}
+    ...(conversation.automationCalls ?? []).map(card => ({ at: place(card.proposalId), node: <CopilotAutomationCalls key={`automations:${card.proposalId}`} call={card.call} scope={scope} principals={principals} said={conversation.theirWords()} memory={conversation.ruleMemory} portfolio={copilot.portfolio} disabled={locked}
       onReport={report => conversation.automationCallChanged.report(card.proposalId, report)} dismiss={() => conversation.automationCallChanged.dismiss(card.proposalId)}/> })),
     ...(account ? conversation.accountCards ?? [] : []).map(card => ({ at: place(card.proposalId), node: <AccountCards key={`account:${card.proposalId}`} records={[card]} account={account!} disabled={locked} onChange={conversation.accountCardChanged} onChoose={conversation.chooseAccount}/> })),
     /* BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): the Guardian cards of the last answer, each with the one button that does what it says. */
-    ...conversation.guardianCards?.length ? [{ at: place(conversation.guardianCards.at(-1)?.proposalId), node: <GuardianCards key="guardian-cards" records={conversation.guardianCards} owner={owner} proof={proof} disabled={locked} onChange={conversation.guardianCardChanged} onChoose={conversation.chooseGuardian}/> }] : [],
+    ...conversation.guardianCards?.length ? [{ at: place(conversation.guardianCards.at(-1)?.proposalId), node: <GuardianCards key="guardian-cards" records={conversation.guardianCards} scope={scope} owner={owner} proof={proof} disabled={locked} onChange={conversation.guardianCardChanged} onChoose={conversation.chooseGuardian}/> }] : [],
   ];
   // The cards of FloFi's say what they say in the language the person asked FloFi to answer in, as its messages do. Always in the same wrapper, so a card is not mounted again when they ask.
   const shownCards = cards.map(({ at, node }) => ({ at, node: <SpokenLanguage key={node.key} language={conversation.spokenLanguage ?? null}>{node}</SpokenLanguage> }));

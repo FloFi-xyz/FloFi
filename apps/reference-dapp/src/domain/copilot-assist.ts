@@ -125,8 +125,8 @@ export const ASSIST_COPY = {
     automationProposal: 'Review this automation proposal. Nothing is created until you choose Create automation, and creating it never authorizes spending.',
     automationUpdated: 'I updated the proposal with the new schedule. Review it: nothing is created until you choose Create automation.',
     manage: { LIST: 'Here are your saved automations.', STATUS: 'Here is the state of that automation.', EXPLAIN: 'Here is what that automation does.',
-      WHY_NOT_RUN: 'Here is what FloFi recorded for that automation.', PAUSE: 'Ready to pause it. Nothing changes until you confirm.',
-      RESUME: 'Ready to resume it. Nothing changes until you confirm.', ARCHIVE: 'Ready to delete (archive) it. Nothing changes until you confirm.',
+      WHY_NOT_RUN: 'Here is what FloFi recorded for that automation.', PAUSE: 'Confirm below to pause.',
+      RESUME: 'Confirm below to resume.', ARCHIVE: 'Confirm below to delete (archive).',
       RESCHEDULE: 'Ready to change its schedule. From this chat it is replaced by a new one and the old one is archived, only after you confirm. To edit it in place, open it on the Automations page.' },
     recipientOffer: (short: string) => `Want to save ${short} in Credentials to reuse it? A saved name is only a label for a public address: it is not proof the wallet is yours and authorizes nothing.`,
     recipientSaveOption: 'Save recipient', recipientNotNowOption: 'Not now',
@@ -147,6 +147,8 @@ export const ASSIST_COPY = {
     recipientExists: (label: string) => `That address is already saved as “${label}”. Nothing was changed.`,
     recipientSaveFailed: 'FloFi could not save it right now. Nothing was changed; you can save it later in Credentials.',
     recipientEcosystemUnavailable: 'Bitcoin addresses cannot be saved on this deployment yet. Nothing was saved; your request is unchanged.',
+    /** BUILD-FLOFI-AI-ORCHESTRATION-001: with the names of the person's contacts not known, their message is not given to a model. */
+    contactsUnread: 'FloFi could not read your contacts, so nothing was sent or changed.',
   },
   PT: {
     stillOpen: (question: string) => `Seu pedido continua aberto — ${question}`,
@@ -160,8 +162,8 @@ export const ASSIST_COPY = {
     automationProposal: 'Revise esta proposta de automação. Nada é criado até você escolher Criar automação, e criar nunca autoriza gastos.',
     automationUpdated: 'Atualizei a proposta com o novo horário. Revise: nada é criado até você escolher Criar automação.',
     manage: { LIST: 'Estas são suas automações salvas.', STATUS: 'Este é o estado dessa automação.', EXPLAIN: 'Isto é o que essa automação faz.',
-      WHY_NOT_RUN: 'Isto é o que a FloFi registrou para essa automação.', PAUSE: 'Pronto para pausar. Nada muda até você confirmar.',
-      RESUME: 'Pronto para retomar. Nada muda até você confirmar.', ARCHIVE: 'Pronto para excluir (arquivar). Nada muda até você confirmar.',
+      WHY_NOT_RUN: 'Isto é o que a FloFi registrou para essa automação.', PAUSE: 'Confirme abaixo para pausar.',
+      RESUME: 'Confirme abaixo para retomar.', ARCHIVE: 'Confirme abaixo para excluir (arquivar).',
       RESCHEDULE: 'Pronto para mudar o horário. Por este chat ela é substituída por uma nova e a antiga é arquivada, só depois que você confirmar. Para editá-la sem trocar, abra-a na página Automações.' },
     recipientOffer: (short: string) => `Quer salvar ${short} em Credenciais para usar de novo? Um nome salvo é só um rótulo para um endereço público: não prova que a carteira é sua e não autoriza nada.`,
     recipientSaveOption: 'Salvar destinatário', recipientNotNowOption: 'Agora não',
@@ -181,6 +183,7 @@ export const ASSIST_COPY = {
     recipientExists: (label: string) => `Esse endereço já está salvo como “${label}”. Nada foi alterado.`,
     recipientSaveFailed: 'A FloFi não conseguiu salvar agora. Nada foi alterado; você pode salvar depois em Credenciais.',
     recipientEcosystemUnavailable: 'Endereços Bitcoin ainda não podem ser salvos nesta implantação. Nada foi salvo; seu pedido continua igual.',
+    contactsUnread: 'A FloFi não conseguiu ler seus contatos, então nada foi enviado nem alterado.',
   },
 } as const satisfies Record<CopilotLanguage, Record<string, unknown>>;
 export type AssistCopy = (typeof ASSIST_COPY)[CopilotLanguage];

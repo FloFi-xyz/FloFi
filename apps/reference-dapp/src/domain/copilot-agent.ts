@@ -50,6 +50,9 @@ export type SurfaceAsk =
   | { readonly kind: 'GUIDED'; readonly asked: import('./guided-flows').GuidedAsk }
   /** The language of FloFi's own messages and cards in this conversation. */ | { readonly kind: 'LANGUAGE'; readonly asked: import('./conversation-language').ReplyLanguageAsk };
 
+/** What a call that did not run was about: the kind of ask, or PLAN for a change of the plan or a step of its journey. */
+export type NotRunKind = SurfaceAsk['kind'] | 'PLAN';
+
 /** What FloFi's engine answered to the capability the model called, handed back so the model can say it naturally or correct its arguments. */
 export type CopilotAgentFeedback = {
   /** What the engine resolved, exactly as the server returned it: a CopilotIntentV2, or `{ kind: 'AUTOMATIONS', call }` for a proposed automation FloFi refused. */ readonly intent: unknown;
@@ -98,7 +101,12 @@ export type CopilotAgentResult =
     /** BUILD-FLOFI-AI-ORCHESTRATION-001: what the round asked FloFi to do itself, in order (at most `AGENT_MAX_ASKS`). A surface goes through them with `agentTurnSteps` (`domain/copilot-conversation.ts`). */ readonly asks?: readonly SurfaceAsk[];
     /** How many of `asks` were asked before the plan change or journey step of the same turn; absent when there is none. */ readonly intentAt?: number;
     /** The agent's own fields beside `intent` (a share of the balance, a contact, a relative change): the interpreter's contract does not have them. */ readonly typed?: AgentTyped;
-    /** Calls of the turn that did not run (a second change of the plan), and one more for a turn that ended before the model had finished: FloFi says that the rest was not done. */ readonly notRun?: number }
+    /** Calls of the turn that did not run (a second change of the plan, one FloFi refused and the model left as it was), at least one for a turn that ended before the model had finished: FloFi says that the rest was not done. */ readonly notRun?: number;
+    /**
+     * What those calls were about, one entry for each FloFi can name, in the order they were asked: never more than `notRun`, and fewer when the turn ended
+     * before the model said all of it. Absent when FloFi can name none.
+     */
+    readonly notRunKinds?: readonly NotRunKind[] }
   | { readonly ok: false; readonly code: string; readonly retryAfterSeconds?: number };
 /**
  * BUILD-FLOFI-AGENTIC-PERFORMANCE-001: what a streamed agent turn shows before its result. `text` is the current provider round's answer so far,
@@ -206,4 +214,25 @@ export function agentReplyText(raw: unknown, facts: readonly string[], max: numb
   const cut = clean.length > max;
   const bounded = cut ? `${clean.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '').trimEnd()}…` : clean;
   return { text: withoutInventedAddresses(withoutLinks(bounded), facts), cut };
+}
+/** The blocks of a reply, a blank line apart. A fenced one is whole, blank lines and all. */
+function blocksOf(text: string): string[] {
+  const out: string[][] = [[]];
+  let fenced = false;
+  for (const line of text.split('\n')) {
+    if (/^[ \t]*```/.test(line)) fenced = !fenced;
+    if (fenced || line.trim()) out.at(-1)!.push(line); else if (out.at(-1)!.length) out.push([]);
+  }
+  return out.filter(lines => lines.length).map(lines => lines.join('\n'));
+}
+/**
+ * What the model said in one round and then in a later one, as one reply: a blank line between them, and nothing it repeats shown twice (the whole of either inside the other, or a block that is
+ * there already). Compared word for word, whatever the spaces: two ways to say the same are two texts.
+ */
+export function joinedWords(earlier: string, later: string): string {
+  const flat = (text: string) => ` ${text.replace(/\s+/g, ' ').trim()} `, first = flat(earlier), second = flat(later);
+  if (!earlier || second.includes(first)) return later || earlier;
+  if (!later || first.includes(second)) return earlier;
+  const said = new Set(blocksOf(earlier).map(flat));
+  return [earlier, ...blocksOf(later).filter(block => !said.has(flat(block)))].join('\n\n');
 }

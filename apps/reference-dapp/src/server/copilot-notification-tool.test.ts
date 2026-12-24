@@ -7,10 +7,11 @@ import { describe, expect, it } from 'vitest';
 import { copilotNotificationTool, COPILOT_NOTIFICATION_TOOL_NAME, telegramCapabilityNote, type CopilotNotificationDeps } from './copilot-notification-tool';
 import { copilotAgentInstructions } from './copilot-agent';
 import { SURFACE_CAPABILITIES } from '../platform/channel-capabilities';
+import { declaredAnswers } from './copilot-tool-answers.test-harness';
 
 const OWNER = { namespace: 'solana' as const, address: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG' };
 const view = (telegram: Record<string, unknown>) => ({ ok: true as const, value: { telegram: { available: true, linked: null, account: null, ...telegram } as never } });
-const run = async (deps: Partial<CopilotNotificationDeps>) => (await copilotNotificationTool({ principals: async () => [OWNER], overview: async () => view({}), ...deps })
+const { declared, both } = declaredAnswers(), run = async (deps: Partial<CopilotNotificationDeps>) => declared(await copilotNotificationTool({ principals: async () => [OWNER], overview: async () => view({}), ...deps })
   .run(COPILOT_NOTIFICATION_TOOL_NAME, '{}', { language: 'PT' })).output;
 
 describe('P04-A: the agent knows FloFi\'s Telegram integration and the person\'s real link state', () => {
@@ -53,3 +54,4 @@ describe('P04-A: the agent knows FloFi\'s Telegram integration and the person\'s
     expect((await tool.run('telegramLinkCode', '{}', { language: 'EN' })).outcome).toBe('TOOL_NOT_ALLOWED');
   });
 });
+it('every answer above was the one the tool declares, served and refused', () => { both(['get_notification_status']); });

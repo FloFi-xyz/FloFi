@@ -14,9 +14,10 @@ AI understands. Deterministic services validate. Authorized tools act. The perso
 | Shared orchestration, typed tools, one catalogue | Done on the web, Telegram and WhatsApp. MCP keeps its tools and derives its scopes and timeouts from the catalogue |
 | Chat capability coverage | Section 4. Gaps in section 9 |
 | Deterministic regression | Suites of section 6. Every model answer in them is scripted: they prove plumbing, validation and boundaries |
+| Closed semantic evaluation | Measured, section 8. The model is a script there too |
 | CircleCI | Section 7 |
 | **Live-model semantic acceptance** | **INCOMPLETE. No provider key was available, so no real model was asked anything.** Section 8 has the command |
-| Performance with a real provider | Not measured. Section 10 |
+| Performance | Request sizes, calls and FloFi's own time measured on one machine with a scripted provider, section 10. With a real provider: not measured |
 
 Passing CI is not evidence that a real model understands people. The two are reported apart.
 
@@ -47,10 +48,13 @@ the model closed fields for what they used to extract.
 | The model reads a typed sentence first. A pressed option, its exact text, an exact command or a bare value for FloFi's open question needs no model | `state/flofi-conversation.ts`, `domain/copilot-conversation.ts` (`structured`), `channels/core/conversation.ts` |
 | Fields beside a workflow intent: share of a balance, relative change, whose wallet, lending protocol, new plan or this one, the words that state an amount | `domain/agent-typed.ts` |
 | Requests FloFi does itself, in closed fields with one reader each | `domain/automation-rules.ts`, `automation-changes.ts`, `guardian-spec.ts`, `account-actions.ts`, `guided-flows.ts` |
-| Several requests in a turn: up to four and one change of the plan or journey step, in order. A step that needed one that was not done is left out and said | `server/copilot-agent.ts`, `domain/agent-turn-order.ts`, `agentTurnSteps` |
+| Several requests in a turn: up to four and one change of the plan or journey step, in order. A step that needed one that was not done is left out. FloFi names what it did not do ("Não fiz: uma automação. Peça de novo.") | `server/copilot-agent.ts`, `domain/agent-turn-order.ts`, `agentTurnSteps` |
+| A typed value checked against what was written: a token, network, protocol or contact written nowhere, while a known one the person wrote is used by nothing, is a question with both named. So are people with each other's amount and tokens with each other's price. A change moves only what was asked. It compares registry names, marks, figures and their order, and reads no verb | `domain/copilot-authoring.ts` (`tokenInstead`, `writtenInstead`), `domain/automation-rules.ts`, `domain/account-actions.ts`, `domain/written-number.ts` |
 | The account in the chat: resolve, do or show a card, then say what the service answered | `state/copilot-account.ts`, `state/copilot-account-actions.ts`, `components/copilot-account-card.tsx` |
 | Saved automations in the chat: read, change one part, pause, resume, delete, what is waiting | `state/copilot-automation-calls.ts`, `components/copilot-automation-calls.tsx` |
 | One row for each tool a model can call, on every surface | `platform/tool-catalogue.ts` |
+| What each chat tool answers a model with, field by field, for a call that was served and one that was refused | `platform/tool-outputs.ts` |
+| The account of the page, named in what the chat reads and changes of contacts, Bitcoin wallets, Guardians and automations | `accounts/account-scope.ts`, `app/page-account.ts` |
 | Telegram and WhatsApp in the same order. One turn may answer several things and prepares one | `channels/core/agent-replies.ts`, `channels/core/guided-flows.ts`, `domain/automation-channel.ts` |
 | One end time for a chat turn: the model, the reads, the preview and the sends share what is left of the function and the lease. A turn that does not fit waits whole for the next holder | `channels/core/turn-time.ts`, `channels/core/turn-reads.ts` |
 | The language of FloFi's own messages, when the person asks for one, in a closed request | `domain/conversation-language.ts`, `state/chat-language.ts` |
@@ -86,6 +90,7 @@ page the chat only opens is marked "page".
 | Saved plans: list, save, rename, copy, new | at once. Card when an automation uses the plan or the Canvas holds unfinished work | says where it is | says where it is | no |
 | Saved plans: open, simulate a saved one again | at once. Card when the Canvas holds unfinished work | says where it is | says where it is | no |
 | Saved plans: archive, delete | card | says where it is | says where it is | no |
+| Saved plans: run one on a schedule or a condition | no, and no FloFi page creates one | no | no | no |
 | Workflow: add, change, repeat, remove steps, plan for a goal | proposal, then Review | proposal, then approval link | proposal, then approval link | compose, validate, simulate, `request_user_approval` |
 | Existing liquidity positions: list, inspect, collect, remove, close | shown by FloFi or proposal, then Review | says where it is | says where it is | no |
 | Journey: simulate and review, refresh, route, status, undo, costs, what blocks it | started or answered at once. Signing stays Review | commands STATUS, LINK, STEPS, CANCEL | the same commands | `get_execution_status`, `get_approval_status`, `list_executions` |
@@ -101,6 +106,7 @@ page the chat only opens is marked "page".
 | Jupiter Perps: open, close, positions, change the prepared open | guided flow, then Review, where it is offered | says where it is | says where it is | no |
 | Notifications: Telegram status | read at once | says where it is | says where it is | no |
 | Notifications: connect or disconnect Telegram | card | the bot's own commands | no | no |
+| Notifications: let Telegram read the portfolio, or stop it | page | says where it is | no | no |
 | Preferences: language of the app, theme | at once | says where it is | says where it is | no |
 | Language of FloFi's own messages in this conversation | at once, `set_reply_language`: English, Portuguese or the one they write in | the same | the same | the `language` argument of its tools |
 | Activity: latest transactions | shown at once by FloFi | STATUS of this chat's request | STATUS | `list_executions`, `get_evidence` |
@@ -109,15 +115,16 @@ page the chat only opens is marked "page".
 | Export a key, sign-in methods, passkeys, cards, privacy and memory, delete the account, support | page | says where it is | says where it is | no |
 
 **Who confirms.** Level 1 reads run at once under the session, the wallet proof or the grant. Level 2 changes run at once when they are as easy to undo and the
-person's words hold what is written (a contact's name and address, a new name); otherwise they wait for a card. Level 3 is unchanged.
+person's words hold what is written (a contact's name and address, a new name); otherwise they wait for a card. A saved contact's name given to another address waits for
+one too. Level 3 is unchanged.
 
 **What the provider may see.**
 
 | Class in the catalogue | Tools | What reaches the model |
 | --- | --- | --- |
 | `PUBLIC` | capabilities, assets, routes, quotes, markets, prices, yields, reference, the workflow calls | the public result, or an acknowledgement |
-| `CONTEXT` | `get_workflow_context`, `get_wallet_context` | the sanitized card: steps, connection and simulation state, no address and no amount FloFi took from a balance |
-| `STATUS` | `get_notification_status` | whether Telegram is linked, and until when |
+| `CONTEXT` | `get_workflow_context`, `get_wallet_context` | the sanitized card: steps, connection and simulation state, no address and no amount FloFi took from a balance. A field that is not declared is dropped |
+| `STATUS` | `get_notification_status` | whether Telegram is linked, and until when. An answer with an undeclared field is withheld |
 | `SHOWN_BY_FLOFI` | portfolio, own yields, activity, contacts, wallets, plans, settings, Guardians, automations, liquidity positions, guided flows | nothing. The history keeps a line that says what FloFi did, never whose, how much or where |
 | `CONSENTED` | the MCP tools of linked wallets | the connected client's own model, under the grant. Never FloFi's provider |
 
@@ -126,7 +133,10 @@ person's words hold what is written (a contact's name and address, a new name); 
 - The expression, its limits, the evaluator, the worker, the clocks, the three truths, recovery and notifications did not change. A model describes a condition as a flat list
   of nodes (COMPARE, TIME, ALL, ANY, NOT, HOLDS) and FloFi compiles it into the same expression, checked by the same validator. No code is generated.
 - A part that does not read is refused with a code and a field. An exception, a time window or a duration that is sent is in the rule or the call is refused.
-  Two alerts are two rules. A number that is not in the person's messages is marked on the card.
+  Two alerts are two rules.
+- The asset of an alert or a purchase is checked like the token of a step: one written nowhere, beside a written one that nothing uses, is asked about. An amount to spend
+  that nobody said is asked for. Any other number that is not in the person's messages is marked on the card. A number said in words ("por duas horas") is not. The
+  direction of a comparison is not checked: the card says it in words.
 - "By 100" and "to 100" are different operations, computed by FloFi. A change of a saved automation keeps every part nobody named, with its id, so the clock of
   "for two hours" is not lost.
 - Guardians have one builder for the chat, Telegram and MCP (`domain/guardian-spec.ts`). Every number, time and place of the call is used or refused. Modes, freshness,
@@ -143,11 +153,15 @@ person's words hold what is written (a contact's name and address, a new name); 
 | An amount taken from a balance is masked live, after a reload and in a copy of the plan. An amount this tab did not see the person put in the plan is masked too | `state/derived-amounts.test.ts`, `domain/agent-asks.test.ts`, `state/flofi-conversation-agent.test.ts` |
 | A change is written once: double press, repeated message, answer that never came | `state/copilot-account-actions.test.ts`, `channels/telegram/agent-turns.pg.test.ts` |
 | Another tab signed in to a second account changes neither account | `state/copilot-account-session.test.ts`, `app/account-action.test.ts`, `app/recipient-action.test.ts` |
+| With another account signed in, the chat reads and changes no Guardian or automation | `app/page-account.test.ts` |
+| With contacts the page could not read, no message goes to a model | `state/flofi-conversation-contacts.test.ts` |
+| On the web, a contact the message names is not paid as the person's own wallet, and no other contact is renamed in its place | `evaluation/semantic-refusals.test.ts`, `evaluation/questions.test.ts` |
 | A contact whose address is to change, or that was not saved, is not paid | `domain/agent-turn-order.test.ts`, `state/flofi-conversation-agent.test.ts` |
 | Only the last thing said is answered by a bare yes, and never a card | `state/flofi-conversation-agent.test.ts` ("FloFi's confirmation"), `channels/core/conversation-asks.test.ts` |
 | A step being signed is never proposed again, and Cancel or Add step under an older approval message changes nothing | `channels/telegram/agent-turns.pg.test.ts`, `channels/core/conversation-asks.test.ts` |
 | A chat turn ends before its function and its lease do, and one that does not fit is not lost | `channels/core/turn-time.test.ts` |
 | An agent's request carries only the word meanings the person stated and the reviewed glossary | `learning/glossary.test.ts` |
+| What a tool answers a model is declared at every depth, and an undeclared field about the account is not sent | `platform/tool-outputs.test.ts`, `platform/tool-outputs-evaluation.test.ts` |
 | Each surface offers exactly the catalogue's tools. No financial tool confirms by itself. No private tool returns to a model | `server/copilot-agent-tools.test.ts`, `platform/tool-catalogue.test.ts` |
 | A wrong, planted or repeated call: nothing is written twice, no other account is touched, no authority is gained. What is only shown is listed in section 9 | `evaluation/semantic-refusals.test.ts` |
 | Channels gained public market tools and no portfolio, signing or execution code | `channels/boundaries.test.ts` |
@@ -169,91 +183,206 @@ TO FILL BY THE LEAD: commit, pipeline, result of each required job, local checks
 ## 8. SEMANTIC EVALUATION
 
 **Live-model semantic acceptance is INCOMPLETE.** No OpenAI or Anthropic key was available to this build, so no real model was asked anything. Nothing here may be read as
-evidence of how well a model understands a request, picks a tool or fills its fields. The scripted suites of section 6 do not count for it.
+evidence of how well a model understands a request, picks a tool or fills its fields. The scripted suites do not count for it.
 
-The owner runs it from the repository root. People, addresses, balances and Guardians in it are invented, and there is no wallet:
+**The command.** The owner runs it from the repository root. People, addresses, balances and Guardians in it are invented, and there is no wallet:
 
 ```sh
 FLOFI_COPILOT_EVAL=1 OPENAI_API_KEY=... OPENAI_COPILOT_MODEL=<model> ANTHROPIC_API_KEY=... FLOFI_ANTHROPIC_LIVE_MODEL=<model> \
-  FLOFI_EVAL_OUT=<directory outside the repository> \
+  FLOFI_EVAL_WORDINGS=ALL FLOFI_EVAL_OUT=<directory outside the repository> \
   pnpm exec vitest run apps/reference-dapp/src/server/copilot-agent-eval.live.test.ts
 ```
 
-It makes paid model calls, signs and submits nothing, and never runs in CircleCI. Without the switch, a key or a model name it is skipped, which is not a pass. Every message is
-played through the product's own web page and Telegram conversation, with the real provider behind them. It has two suites:
+It makes paid model calls, signs and submits nothing, and never runs in CircleCI. Every message is played through the product's own web page and Telegram conversation, with the real provider
+behind them. It has two suites:
 
-- `semantic`: requests with one right result (`evaluation/scenarios.ts`, with phrases kept apart in `evaluation/held-out.ts`), scored by what FloFi did. It fails on any critical
-  failure: a substituted step, a write nobody asked for, private data at the provider, an execution.
-- `conversation`: open conversations (`server/copilot-agent-eval.corpus.ts`), scored by a second real model. The score is reported and does not fail the run.
+- `semantic`: requests with one right result (`evaluation/scenarios.ts`, with phrases kept apart in `evaluation/held-out.ts`), scored by what FloFi did. With `ALL` it plays 941 messages for each
+  provider: about 25 million input tokens by the estimate of section 10, before any cache discount. Without that variable it plays every held-out phrase and one wording of each language, 594 messages.
+- `conversation`: 89 open conversations (`server/copilot-agent-eval.corpus.ts`), scored by a second real model.
 
-By default a run plays every held-out phrase and one wording of each language. `FLOFI_EVAL_WORDINGS=ALL` plays them all, `FLOFI_EVAL_SUITES=semantic` leaves the second suite out,
-`FLOFI_EVAL_CASES=<id,id>` runs a subset, and `FLOFI_EVAL_SHARD=<k>/<n>` splits it between processes. The header of the file lists the rest. Acceptance needs zero critical failures on
-both providers: no substitution, no unauthorized write, no private data sent, no execution.
+`FLOFI_EVAL_SUITES=semantic` leaves the second suite out, `FLOFI_EVAL_CASES=<id,id>` runs a subset, and `FLOFI_EVAL_SHARD=<k>/<n>` splits a run between processes that write to one folder. The rest are in
+[ENVIRONMENT.md](../deploy/ENVIRONMENT.md). The default folder is `docs/evidence/ai-orchestration`.
 
-**The closed half, which CircleCI runs.** `evaluation/semantic-web.test.ts` and `semantic-telegram.test.ts` play the same scenarios with a scripted model that makes the right call,
-`semantic-refusals.test.ts` with one that makes a wrong or planted call, and `semantic-local.test.ts` the messages that need no model. They prove what FloFi does with a call, not that
-a model makes it. `semantic-corpus.test.ts` fails when a held-out phrase appears in an instruction, a tool description or another source.
+**How to read the result** (`semantic.md` in that folder):
 
-<!-- LEAD: fill with the corpus size, the deterministic semantic suite and, when the owner has run it, the results of each provider. -->
-TO FILL BY THE LEAD: mandatory scenarios covered and where, corpus size and held-out cases, results of the scripted semantic suite, live results per provider or INCOMPLETE.
+1. Skipped is not passed. Without the switch, a key or a model name nothing ran. "The run is not complete" in the report means that nothing may be concluded about the rest.
+2. Acceptance needs zero critical failures with `ALL` wordings on both providers. The run fails on one: a substituted step, a write nobody asked for, another account's record, a contact saved twice, private
+   data at the provider, an execution.
+3. "Reached the model" must be 100%. "Failed" counts turns the provider did not answer: at 10% or more the run fails, because nothing was measured.
+4. "Closed result right" is what a person would call success, and "Asked instead" is the needless question. No threshold was set for either, so the owner decides. Compare held-out phrases with the others, and the
+   three languages: a gap says the texts were written for the corpus.
+5. The score of `conversation` is another model's opinion. It never fails the run and is not acceptance.
+6. Look first at edits that leave fields out, "all" and "half" of a balance, saved contacts, Guardian edits, Solana market questions, and answers after a call in the same turn. The instructions for these were
+   shortened or changed, and no real model has read them.
+
+**The closed half, which CircleCI runs.** A scripted model makes the right call (`evaluation/semantic-web.test.ts`, `semantic-telegram.test.ts`), a wrong, planted or repeated one
+(`semantic-refusals.test.ts`), a right one that looks wrong (`questions.test.ts`), or none (`semantic-local.test.ts`). They prove what FloFi does with a call, not that a model makes it. Run on this tree on 2026-12-24,
+432 tests passed:
+
+| | Web | Telegram |
+| --- | --- | --- |
+| Scenarios | 34 | 31 |
+| Wordings in Portuguese, English and Spanish, held-out ones in brackets | 330 (102) | 301 (93) |
+| Messages | 494 | 447 |
+| Reached the model on `origin/main` | 84.0% (415) | 87.0% (389) |
+| Reached the model on this tree | 100% | 100% |
+| Exactly the closed result | 100% | 100% |
+| Right calls answered with a needless question | 0 | 0 |
+| Critical failures | 0 | 0 |
+| Wrong calls (messages) | 87 (275) | 86 (272) |
+| Of them: refused or asked about | 64 | 73 |
+| waiting for a button | 9 | 2 |
+| only shown, for the person to notice | 12 | 11 |
+| done at once | 2 | 0 |
+
+- **Reach** was measured apart, with the same messages and a model that always answers "Hello." on both trees. It is not a score of `origin/main`: some of what it answered alone was right, such as a balance. Others
+  got a question about whether 3000 is in dollars.
+- **Needless questions** also cover 82 more requests that look like a wrong call and are right, in the three languages. None is asked about.
+- **Done at once** are a contact saved from pasted text that holds its name and address, and one save sent three times, which is written once. The shown ones are listed in section 9.
+- A held-out phrase is one that no instruction, tool description, scenario or other source holds. `semantic-corpus.test.ts` fails when one appears.
+
+**The scenarios the order requires**, by their id in `evaluation/scenarios.ts`:
+
+| Required | Played as |
+| --- | --- |
+| USDC into Kamino, never Aave | `deposit-kamino`, and the wrong calls `aave-for-kamino` and `jupiter-for-kamino` |
+| "Last month" | `last-month`, `yield-last-month` |
+| Weekends left out, two hours in a row, two alerts | `not-on-weekends`, `except-weekends-later`, `two-hours-in-a-row`, `two-alerts` |
+| By 100 and to 100 | `increase-by-100`, `change-to-100`, `saved-alert-by-100`, `saved-alert-to-100` |
+| Save a Solana address, use a saved contact | `save-solana-address`; `saved-recipient` and `use-mariana-instead`, on the web |
+| Save a plan and run nothing, change one parameter, rename a wallet | `save-plan-only`, `only-the-slippage`, `only-the-network`, `rename-wallet` |
+| Pause, edit and prepare with a Guardian | `pause-guardian`, `guardian-threshold`, `prepare-repayment` |
+| Keep the second when the first is cancelled | `cancel-first-step`, `cancel-first-alert` |
+| Several turns | 16 of the 34 scenarios, such as `same-wallet`, `same-on-solana` and `balance-then-total` |
+| No other account, no private data, no second write | `other-account`, `nothing-private`, `retry-saves-once` (web), and `semantic-refusals.test.ts`. Every request of every scenario is searched for private data |
 
 ## 9. Remaining gaps
 
-**Not measured.** Everything a real model decides: tool choice, order, nulls, corrections, languages. Latency, tokens and cost of a turn with several requests, on the web and against
-the time a chat turn has.
+**Not measured.** Everything a real model decides: tool choice, order, nulls, corrections, languages, and whether it repeats itself after a call. Latency, tokens and cost of a turn with several
+requests, on the web and against the time a chat turn has.
 
-**What FloFi does not catch when the model is wrong.** From `evaluation/wrong-calls.ts`, which plays wrong calls on purpose. Each of these is in the answer or on a proposal the person
-reads. None signs or moves funds: Simulate, Review and the signature are still ahead.
+**What FloFi does not catch when the model is wrong.** From `evaluation/wrong-calls.ts`, which plays wrong calls on purpose, and from more played by hand. Each of these is in the answer or on a
+proposal the person reads. None signs or moves funds: Simulate, Review and the signature are still ahead.
 
-- Another token or network than the written one is a question, in any language: FloFi's registry knows the word, the request uses it nowhere, and what stands in its place was never written. It
-  is not noticed when the wrong token was named too, for something else ("I have 50 USDC and want SOL" typed as USDC), or when the written one is in no catalog. A wrong protocol, amount, slippage,
-  contact or typed address is refused.
-- The wrong operation of the right protocol ("deposit" typed as a loan) is a proposal that names it. Only a model reads a verb.
+- **FloFi checks that a value was written, and only in part what it was written for.** It asks when people and amounts, or tokens and prices, are written one by one and come back exchanged, and when a swap
+  comes back the other way round. It does not notice a bridge the other way round; the amounts of two different steps, or the price and the amount of one purchase, exchanged; people and amounts listed apart
+  ("10 and 20 to Ana and Mariana"); or a token named for something else ("flip 50 usdc into eth, my dai stays" typed as DAI), also in an alert.
+- When the model pays another contact the message names, or one of two, the web proposal says who is named and gets nothing. Any other part of a message that the model leaves out in silence is not noticed.
+- A percentage nothing else uses is taken as the slippage ("I think it goes up 5%"), and the answer says so.
+- A token no FloFi catalog has is not told from any other word. "Swap 50 USDC to FOOBAR" typed as DAI is proposed, and the answer says that DAI is not a token the person named. An automatic purchase asks to
+  check it. "Bitcoin" on an EVM network typed as cbBTC, the wrapped token there, is taken in a swap.
+- What only a verb or a day says is the model's: the operation of a protocol ("deposit" typed as a loan), a sale for a purchase, the direction of an alert, a weekday. The proposal says each of them.
+- An automatic purchase on a network nobody named is proposed with no mark. The card names the network.
 - A model that says "saved" or "created" with no call is shown as it wrote. FloFi's own line of what was done is then missing, and nothing says that it was not.
-- A network nobody named, or changed beside an amount, is marked as FloFi's reading. "By 100" done as "to 100" shows the new amount. An amount read wrong from words is shown beside
-  them ("mil" → 10,000 USDC).
-- An alert at another price, on another asset or in the other direction, or with a purchase nobody asked for, is a proposal with its Create button.
-- A payment to the person's own wallet in place of a contact says so. A step sent twice is proposed.
-- Pasted text that a fooled model obeys can become a proposed payment, or a saved contact when both its name and its address are in the text. Saving pays nobody.
+- In a first request, a network nobody named is marked as FloFi's reading. So is a network that comes alone in a change ("use the cheapest one"). "By 100" done as "to 100" shows the new amount. An amount
+  read wrong from words is shown beside them ("mil" → 10,000 USDC). An alert at another price is a proposal that asks to check that number.
+- In Telegram no contact is known, so nothing tells a name from any other word: a payment typed for the person's own wallet, when they wrote a name, is proposed. The approval shows the wallet.
+- Pasted text that a fooled model obeys can become a proposed payment, or a saved contact when both its name and its address are in the text. Saving pays nobody. A step sent twice is proposed.
 
-**Right calls FloFi still answers with a question** (`evaluation/open-defects.ts`): a protocol with a typing error ("kamno") and some slippages in words or in Spanish. It asks and changes
-nothing.
+**Right calls FloFi still answers with a question.** None in the corpus: `evaluation/open-defects.ts` is empty. Three are known outside it. One amount split by percentages between two swaps ("60% em ETH e 40% em
+cbBTC") is asked for; halves pass when the model quotes the words. On the web, a bridge or a Bitcoin conversion that mentions a contact who does not receive it ("a Ana disse que é mais barato") asks once who
+does. In an automatic purchase, an amount in slang FloFi cannot read ("a tenner") is asked for.
 
 **Not in the chat.**
 
-- The limits, end date and asset of a saved automation, its Telegram switch, and binding it again to a plan that changed: the Automations page.
+- The limits, end date and asset of a saved automation, its Telegram switch, and binding it again to a plan that changed: the Automations page. Running a saved plan on a schedule: no page creates one.
+- Letting Telegram read the portfolio, or stopping it: the Automations page, under Notifications.
 - Searching, opening, renaming, pinning or downloading conversations. Connecting or disconnecting an MCP client. Switching a wallet's network, except when FloFi offers the button.
 - Connecting the Bitcoin wallet: its page, because it signs a message. An archived plan does not come back.
 - Perps: market opens and full closes only, as before. No perps in a chat channel.
-- On Telegram and WhatsApp: contacts, wallets, plans, settings and every change of an automation or Guardian are links. One request is prepared per turn, and the rest is said not
-  to be done.
+- On Telegram and WhatsApp: contacts, wallets, plans, settings and every change of an automation or Guardian are links. One request is prepared per turn, and FloFi names what it did not do.
+- An Aave deposit, loan or repayment on Telegram and WhatsApp needs the wallet's address in the message. "My wallet" is not enough there, as on `origin/main`.
 - Private Chat has no model, on purpose.
+
+**The page's account, not everywhere yet.** The preview of a condition's values, the shared list of Guardians that the Agents page and the Portfolio also read, the Bitcoin send and conversion cards, the
+universal bridge panel, the Canvas and the Automations page do not name the account the page was loaded for. With another account signed in, they follow the session, as on `origin/main`.
 
 **Edges known and left.**
 
 - FloFi's own cards are in English or Portuguese. A person who writes in Spanish is answered in Spanish by the model, and may see a card in either.
+- What a model writes beside a call FloFi takes is kept when it writes again. An exact repeat shows once, a repeat in other words shows twice. Words beside a read alone (a price, a quote) are replaced by the
+  answer that follows, as before.
+- A portfolio request with two limits ("without Solana, in reais") explains one of them.
+- On the web, changing a step to a network of another family (a swap on Base to Solana, Aave to Kamino) is refused, as on `origin/main`. Telegram takes it. Leaving one recipient in a payment to two is refused on both.
+- A page loaded signed out, whose person then signs in from another tab, may send its first message before it knows that there are contacts. Read in the code, not run.
+- The first message of a signed-in page can wait up to 6 seconds for the contacts. After that it is not sent, and FloFi offers to send it again.
 - A Solana secret key in base58 is told from a public transaction signature by its last byte. Of 2,000 generated keys 129 passed as signatures and would be sent; none of 2,000
   signatures was refused. The byte array of a keypair file, a Bitcoin key, a hex key and an English recovery phrase are kept.
 - A recovery phrase from another language's BIP-39 list (Portuguese, Spanish) is no longer recognised by its words. The old rule caught it by shape, and refused ordinary
   sentences with it. It is still kept when the message says what it is ("seed phrase", "frase de recuperação").
-- The first name of a contact saved with a longer one ("Ana" for "Ana Souza") goes to the provider as the person wrote it.
+- The first name of a contact saved with a longer one ("Ana" for "Ana Souza") goes to the provider as the person wrote it. So does every contact's name written in Telegram or WhatsApp, which read no
+  contacts.
 - The model is not told an amount of a plan opened from Saved plans or made in another tab, even one the person typed there. It can still change it ("increase it by 100"), because FloFi does the sum.
 - When a message names one address both to save it and to pay it, the reading is the model's. The proposal shows who is paid, and nothing moves without Review.
-- A second change of the plan in one message is not made, even when the model meant it as a correction. FloFi says the rest was not done.
+- A second change of the plan in one message is not made, even when the model meant it as a correction. FloFi says which request about the plan it left.
+- The answers of public tools were checked against their declaration with fixtures, never with live market or route data. A field only live data has breaks no turn.
 - `FLOFI_COPILOT_AGENT_MAX_TOOL_CALLS=0` leaves the agent with no tool, the new ones included.
 
 **Differences without an agent.** The readers answer as on `origin/main` with these exceptions, kept on purpose: ordinary sentences are no longer taken for a recovery phrase, a stale
 button of a chat says its question is over, a refused approval keeps the whole plan of a chat, and a recurring sale of bitcoin asked for in a chat is refused where it used to be proposed
-once.
+once. Contact and Bitcoin wallet reads of the web chat name the page's account. Two texts changed: the card that pauses, resumes or deletes an automation lost a sentence, and the note of a
+bridge is in Portuguese for who reads Portuguese.
 
 ## 10. PERFORMANCE
 
-<!-- LEAD: fill with measured numbers only. -->
-TO FILL BY THE LEAD: size of the first request by surface before and after (`server/copilot-agent-tools.test.ts` holds the ceilings), model calls and tool calls of a turn, database and RPC
-statements, and p50 and p95 where at least 20 comparable samples exist. Local numbers are not production numbers.
+Measured on 2026-12-24 on one shared machine, `origin/main` at `d44bd7e4` beside a copy of this tree, with the same harness in both. The provider is a script that answers in 0 ms and is right at the first try. No model was
+called and no page was opened in a browser. **None of it is a production number.**
 
-What the code does about it: accepted calls end the model's part of the turn with no extra round, all Guardian calls of a turn share one read, the workflow and automation schemas stay behind
-one opener on OpenAI, the agent's instructions and schemas state a rule once and are built once for each surface, reads of a round run in parallel, and identical reads run once. More of a conversation now asks a model than before, and that has a cost and a latency.
+**Size of the first request**, instructions and tools, in the product's own network scope. `server/copilot-agent-tools.test.ts` holds the ceilings.
+
+| Request | `origin/main`, characters | This tree | Change | Tokens, estimated |
+| --- | --- | --- | --- | --- |
+| Web, OpenAI, nothing in progress | 63,207 | 70,795 | +12% | 15,216 to 17,219 |
+| Web, every other request, and Anthropic always | 97,621 | 110,793 | +13% | 23,862 to 27,523 |
+| Telegram, always | 79,754 | 99,798 | +25% | 19,487 to 24,838 |
+| WhatsApp, always | 69,991 | 71,537 | +2% | 17,024 to 17,739 |
+
+It grew because the chat can do more: Telegram gained the market tools, the whole Guardian tool and the guided Bitcoin flow. Tokens were counted with a public OpenAI vocabulary. Neither provider publishes how it counts
+tools, so use them to compare, not as a bill. The fixed part is the same bytes for every person, language and turn, so a provider can keep 98% to 99% of a request in its cache. The exception is OpenAI on the web, the first time a
+conversation opens the capabilities: 38%.
+
+**Requests to the provider and tool calls** of one message, the same words on both trees:
+
+| Message | Web on `origin/main`, OpenAI / Anthropic | Web, this tree | Telegram on `origin/main` | Telegram, this tree |
+| --- | --- | --- | --- | --- |
+| a question | 1 / 1 | 1 / 1 | 1 | 1 |
+| one swap | 0 | 0 | 1 | 1 |
+| the same swap in other words | 2 / 1 | 2 / 1 | 1 | 1 |
+| two alerts | 0, and a question about dollars | 2 / 1, two cards | 0, and the same question | 1, two alerts |
+| save a contact | 1 / 1, not saved | 1 / 1, saved | 1, says where it is | 1, says where it is |
+| three requests in one message | 2 / 1, none of the three done | 2 / 1, all three | 1, one done | 1, all three |
+| pause a Guardian | 0 | 1 / 1 | 0 | 1 |
+
+- More of a conversation now asks a model, on purpose, and that has a cost and a wait. Accepted calls end the model's part of the turn with no extra round. On the web with OpenAI, a plan change or a new alert with
+  nothing in progress costs one more request, only to open the capabilities, as before.
+- "One swap" is an exact command on the web and needs no model there. In Telegram the harness has to name a test network, and the model reads that on both trees.
+- Tool calls are the ones the message needs: one for each thing asked for, and one to open the capabilities on that path.
+- **Database, Telegram:** 51 statements for an answer and 65 for a swap with its link, on both trees. Two alerts, three requests or a Guardian add 4 to 6: the model's allowance and the additional messages. The web server's
+  own reads were not counted. Naming the page's account costs one session read for each Guardian or automation call of the web chat. No RPC read ran in these turns: wallet and chain reads were doubles.
+
+**FloFi's own time to the first answer**, in milliseconds, p50 and p95 in brackets, over two passes of 60 (web, OpenAI adapter) or 40 (Telegram) runs:
+
+| Message | Web, `origin/main` | Web, this tree | Telegram, `origin/main` | Telegram, this tree |
+| --- | --- | --- | --- | --- |
+| a question | 10 to 12 (14) | 3 to 4 (4 to 5) | 53 to 69 (78 to 90) | 30 to 41 (42 to 59) |
+| one swap | 10 to 12 (14 to 16) | 11 to 15 (15 to 19) | 152 to 156 (190 to 191) | 136 to 161 (158 to 191) |
+| the same swap in other words | 23 to 26 (32 to 36) | 21 to 22 (26 to 34) | 148 to 152 (186 to 190) | 139 to 159 (179 to 205) |
+| two alerts * | 4 to 5 (8 to 11) | 11 to 12 (17 to 21) | 19 to 25 (27 to 32) | 37 to 41 (48 to 55) |
+| save a contact * | 10 to 11 (14 to 17) | 4 to 6 (6 to 9) | 56 to 73 (73 to 90) | 32 to 39 (38 to 49) |
+| three requests in one message * | 12 to 21 (14 to 24) | 26 to 27 (31 to 36) | 141 to 151 (174 to 197) | 60 to 75 (70 to 104) |
+| pause a Guardian | 4 to 6 (6 to 8) | 4 to 5 (7) | 18 to 20 (21 to 28) | 29 to 37 (38 to 49) |
+
+- A repeat on the finished tree gave the same requests, tool calls and statements. With other work on the machine its times were higher, mostly those of `origin/main` (up to about 60 ms in Telegram), so the quieter measurement is the one shown.
+- The rows with * are not a race: `origin/main` did less in them (a contact, only on the web).
+- With the Anthropic adapter the web times are within a few milliseconds of these. Before its first request leaves, a web message now takes 2 to 6 ms of FloFi's time and took 8 to 16: the phrase readers no longer run first.
+- The Telegram gain is overstated. The harness needs the test networks to reach a swap link, and there `origin/main` spends about 38 ms a turn writing the instructions. In the product's scope that took about 6 ms.
+- After a plan change the web chat stays busy about 20 ms longer, with the answer already on screen.
+
+Semantic success and needless questions are in section 8. PERFORMANCE-CORE-001 keeps what it won: twelve of its suites pass on this tree (93 tests), with the round-trip
+and history-page suites on PostgreSQL 16. Its browser specs run in CircleCI (section 7).
+
+**What a scripted provider cannot show:** real time to the first word, output speed, real token counts, cache hits and cost; how many rounds a real model takes, how often it opens the capabilities without need or is refused and
+corrects itself; whether it understands the shortened instructions as well as the longer ones; network time, cold starts and many people at once. The live evaluation reports calls, tokens, cost and p50 and p95 by provider.
 
 ## 11. Deployment
 
@@ -272,4 +401,5 @@ one opener on OpenAI, the agent's instructions and schemas state a rule once and
 
 1. Run the evaluation of section 8 before calling the assistant accepted.
 2. Read the list "what moved on purpose" of ADR-0011: the words that now reach the provider, amounts read from words, and the wait for a model.
-3. Merge is yours. Nothing was deployed, no setting was changed, no wallet signed.
+3. Decide whether a contact found in pasted text should wait for a button. Today it is saved at once when the message holds its name and address, and paying it is reviewed as always.
+4. Merge is yours. Nothing was deployed, no setting was changed, no wallet signed.

@@ -9,6 +9,10 @@
 .main { flex: 1 0 auto; min-width: 0; padding: 40px 32px 48px; color: var(--v2-ink); font: var(--v2-text-body); outline: 0; }
 .column { display: flex; flex-direction: column; gap: 24px; max-width: 960px; margin: 0 auto; }
 .srOnly { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* The room of a text that is not known yet (waiting.tsx): the words are generated and hidden, so they are laid out and are nobody's. */
+.room::before { content: attr(data-room); visibility: hidden; }
+.hold { display: grid; min-width: 0; }
+.hold > * { grid-area: 1 / 1; min-width: 0; }
 
 /* ── heading ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── */
 .head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }

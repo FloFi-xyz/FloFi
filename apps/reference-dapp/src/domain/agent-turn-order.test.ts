@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // BUILD-FLOFI-AI-ORCHESTRATION-001: which step of a turn means nothing any more when an earlier one was not done, read from the calls alone.
 import { describe, expect, it } from 'vitest';
-import { account, answer, guardians, guided, journey, portfolio, steps, type AgentCall } from '../test-utils/agent-turn';
-import { needsDone, opensPlan, redirects, turnParts, type TurnPart } from './agent-turn-order';
+import { account, alert, answer, guardians, guided, journey, portfolio, propose, steps, type AgentCall } from '../test-utils/agent-turn';
+import { afterCorrection, needsDone, opensPlan, redirects, stepKey, turnParts, type TurnPart } from './agent-turn-order';
 import { agentTurnSteps } from './copilot-conversation';
 import { act } from './copilot-session.test-harness';
 
@@ -51,4 +51,38 @@ describe('the order of a turn', () => {
     expect(turnParts(answer([plans('SAVE', { label: 'Monday' }), swap]), true).map(asked)).toEqual(['PLANS SAVE', 'PLAN']);
   });
   it('only a plan that is opened is the one the rest is about', () => { const of = (call: AgentCall) => opensPlan(parts(call)[0]!); expect([of(plans('OPEN', { ref: 'Monday' })), of(plans('PREPARE', { ref: 'Monday' })), of(plans('LIST')), of(swap)]).toEqual([true, false, false, false]); });
+});
+
+describe('what is left of a turn after the model corrected a call of it', () => {
+  type Given = { readonly calls: readonly AgentCall[]; readonly notRunKinds?: readonly string[]; readonly notRun?: number };
+  const of = ({ calls, notRunKinds, notRun = notRunKinds?.length ?? 0 }: Given) => answer(calls, '', { notRun: notRun || undefined, notRunKinds }), told = ({ step, result }: TurnPart) => step.kind === 'ASK' ? step.ask.kind : step.kind === 'PLAN' && result.intent === null && !result.lifecycle ? 'SAID' : step.kind;
+  /** The parts after the one at `at` was corrected with `again`, once those before it were done, and what is said not to have run. */
+  const left = (first: Given, at: number, again: Given) => { const parts = turnParts(of(first), false), next = afterCorrection(parts[at]!, of(again), parts.slice(at + 1), new Set(parts.slice(0, at).flatMap(part => stepKey(part) ?? [])))!;
+    return [next.map(told), next.flatMap(({ step, result }) => step.kind === 'PLAN' && result.notRun ? [[result.notRun, result.notRunKinds ?? []]] : [])]; };
+  const eth = propose([alert('ETH', 'LT', '3000')]), wrong = propose([alert('BTC', 'LT', '3000')]), other = steps([act.swap({ network: 'BASE', inputAsset: 'USDC', outputAsset: 'WETH', amount: '10' })]);
+  it('nothing the correction says again is done twice, whichever of the two was stopped', () => {
+    expect(left({ calls: [wrong, swap] }, 0, { calls: [eth, swap] })).toEqual([['AUTOMATIONS', 'PLAN'], []]);
+    expect(left({ calls: [swap, wrong] }, 1, { calls: [swap, eth] })).toEqual([['AUTOMATIONS'], []]);
+    expect(left({ calls: [other, eth, portfolio()] }, 0, { calls: [swap, eth] })).toEqual([['PLAN', 'AUTOMATIONS', 'PORTFOLIO'], []]);
+    expect(left({ calls: [wrong, swap] }, 0, { calls: [eth] })).toEqual([['AUTOMATIONS', 'PLAN'], []]);
+    // Its own reading of the plan is the one that is done.
+    const [, plan] = afterCorrection(...((parts: readonly TurnPart[]) => [parts[0]!, of({ calls: [eth, swap] }), parts.slice(1), new Set<string>()] as const)(turnParts(of({ calls: [wrong, other] }), false)))!; expect(plan!.result.intent).toEqual(of({ calls: [swap] }).intent);
+  });
+  it('an answer that asks for nothing but what is done corrects nothing', () => {
+    const parts = turnParts(of({ calls: [swap, wrong] }), false), done = new Set([stepKey(parts[0]!)!]); expect(afterCorrection(parts[1]!, of({ calls: [swap] }), [], done)).toBeNull(); expect(afterCorrection(parts[1]!, of({ calls: [swap], notRunKinds: ['PLAN'] }), [], done)).toBeNull();
+    expect(afterCorrection(parts[1]!, of({ calls: [swap, eth] }), [], done)).toHaveLength(1);
+  });
+  it('and what had no room is one thing left, whether one of them says it or both', () => {
+    const PLAN = { notRunKinds: ['PLAN'] };
+    for (const again of [{ calls: [swap], ...PLAN }, { calls: [swap] }]) expect(left({ calls: [other], ...PLAN }, 0, again)).toEqual([['PLAN'], [[1, ['PLAN']]]]);
+    for (const again of [{ calls: [eth, swap], ...PLAN }, { calls: [eth] }, { calls: [eth, swap] }]) expect(left({ calls: [wrong, swap], ...PLAN }, 0, again)).toEqual([['AUTOMATIONS', 'PLAN'], [[1, ['PLAN']]]]);
+    // It was said with the plan that is done.
+    for (const again of [{ calls: [swap, eth], ...PLAN }, { calls: [eth] }]) expect(left({ calls: [swap, wrong], ...PLAN }, 1, again)).toEqual([['AUTOMATIONS'], []]);
+    expect(left({ calls: [swap, wrong] }, 1, { calls: [swap, eth], ...PLAN })).toEqual([['AUTOMATIONS', 'SAID'], [[1, ['PLAN']]]]);
+    // Two things are two, and one that has its room now is done.
+    expect(left({ calls: [other], notRunKinds: ['ACCOUNT'] }, 0, { calls: [swap], ...PLAN })).toEqual([['PLAN'], [[2, ['ACCOUNT', 'PLAN']]]]);
+    expect(left({ calls: [other], notRunKinds: ['AUTOMATIONS'] }, 0, { calls: [swap, eth] })).toEqual([['PLAN', 'AUTOMATIONS'], []]);
+    expect(left({ calls: [wrong, other], notRunKinds: ['AUTOMATIONS'] }, 0, { calls: [eth, swap] })).toEqual([['AUTOMATIONS', 'PLAN'], [[1, ['AUTOMATIONS']]]]);
+    expect(left({ calls: [other], notRun: 2, notRunKinds: ['PLAN'] }, 0, { calls: [swap], notRun: 1 })).toEqual([['PLAN'], [[2, ['PLAN']]]]);
+  });
 });

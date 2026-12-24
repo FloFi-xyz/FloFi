@@ -49,6 +49,27 @@ async function show(call: CopilotAutomationCallsProps['call'], more: Partial<Cop
   return { tree: render, press: async (label: string) => { const found = button(render(), label); if (!found) throw new Error(`${label}: ${buttons(render()).map(textOf).join(' | ')}`); found.props.onClick!(); for (let i = 0; i < 4; i++) { await flush(); render(); } }, pick: async (at: number) => { nodes(render()).filter(node => node.type === 'input')[at]!.props.onChange!(); for (let i = 0; i < 4; i++) { await flush(); render(); } } };
 }
 
+describe('whose it is, and what its buttons look like', () => {
+  const variant = (tree: ReactNode, label: string) => (button(tree, label)!.props as unknown as Record<string, unknown>)['data-variant'];
+  it('deleting one or all of them is in the tone of every other deletion; pausing is not', async () => {
+    const one = await show(manage('ARCHIVE', { name: 'Dips' })); expect(variant(one.tree(), 'Archive (delete)')).toBe('destructive'); host.unmount(); host = new HookHarness();
+    const all = await show(manage('ARCHIVE', { all: true })); const [first] = buttons(all.tree()); expect(textOf(first)).toMatch(/2/); expect((first!.props as unknown as Record<string, unknown>)['data-variant']).toBe('destructive'); host.unmount(); host = new HookHarness();
+    const pause = await show(manage('PAUSE', { name: 'Dips' })); expect(variant(pause.tree(), 'Pause')).toBe('primary');
+  });
+  it('every read and change names the account of the page, when the chat gives it', async () => {
+    f.state.mockResolvedValue({ ok: true, value: { ...dips, state: 'PAUSED' } }); f.edit.mockResolvedValue({ ok: true, value: dips }); f.dismiss.mockResolvedValue({ ok: true, value: {} }); const scope = 'page';
+    const paused = await show(manage('PAUSE', { name: 'Dips' }), { scope }); await paused.press('Pause'); expect(f.overview).toHaveBeenLastCalledWith(evm, scope); expect(f.state).toHaveBeenCalledExactlyOnceWith(evm, 'aut_b', 4, 'PAUSE', scope); host.unmount(); host = new HookHarness();
+    await show(manage('STATUS', { name: 'Dips' }), { scope }); expect(f.history).toHaveBeenLastCalledWith(evm, 'aut_b', scope); host.unmount(); host = new HookHarness();
+    const renamed = await show(change([{ type: 'RENAME', name: 'Lower dips' }], { name: 'Dips' }), { scope }); await renamed.press('Save changes'); expect(f.edit.mock.calls.at(-1)!.at(-1)).toBe(scope); host.unmount(); host = new HookHarness();
+    f.overview.mockResolvedValue(overview([weekly], [waiting('occ_1')])); const pending = await show(manage('PENDING'), { scope }); await pending.press('Dismiss'); expect(f.dismiss).toHaveBeenCalledExactlyOnceWith(evm, 'occ_1', scope);
+  });
+  it('with another account signed in it says so once, for the page and not for each wallet, and shows nothing of the other one', async () => {
+    f.overview.mockResolvedValue({ ok: false, code: 'ACCOUNT_SESSION_CHANGED' }); const { tree } = await show(manage('LIST'), { principals: [{ owner: evm }, { owner: solana }], scope: 'page' });
+    expect(textOf(tree()).match(/signed in to another account/g)).toHaveLength(1); expect(textOf(tree())).not.toMatch(/could not read the automations of|no saved automations/);
+    host.unmount(); host = new HookHarness(); f.overview.mockResolvedValue(overview([dips])); f.state.mockResolvedValue({ ok: false, code: 'ACCOUNT_SESSION_CHANGED' }); const pause = await show(manage('PAUSE', { name: 'Dips' }), { scope: 'page' }); await pause.press('Pause');
+    expect(textOf(pause.tree())).toContain('This browser is now signed in to another account. Reload the page.'); expect(textOf(pause.tree())).not.toContain('ACCOUNT_SESSION_CHANGED');
+  });
+});
 describe('what it reads', () => {
   it('lists the automations of every wallet, numbered, Guardians apart, and the numbers are what "the 2nd" means', async () => {
     const sol = rule('s', { ...DCA, name: 'Weekly SOL', action: { ...route, asset: 'SOL', network: 'solana' } } as AutomationInput, { state: 'PAUSED' }); f.overview.mockImplementation(async (owner: WorkflowOwner) => overview(owner.namespace === 'eip155' ? [weekly, dips, guardian] : [sol]));

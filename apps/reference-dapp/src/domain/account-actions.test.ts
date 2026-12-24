@@ -219,9 +219,16 @@ describe('which contact', () => {
     const words = ['renomeia a Ana para Ana Paula'];
     expect(maskSavedRecipients(words[0]!, [ana])).toBe('renomeia a [saved recipient] para [saved recipient] Paula');
     expect(run('manage_recipients', { op: 'RENAME', ref: '[saved recipient]', label: '[saved recipient] Paula' }, { masks: [ana], words })).toEqual({ kind: 'DO', write: { op: 'RECIPIENT_RENAME', id: ana.id, from: 'Ana', address: EVM, label: 'Ana Paula' } });
-    expect(run('manage_recipients', { op: 'RENAME', ref: '[#1]', label: '[#1] Paula' }, { masks, words: [...words, 'e o Bob'] })).toMatchObject({ kind: 'DO', write: { label: 'Ana Paula' } });
+    expect(run('manage_recipients', { op: 'RENAME', ref: '[#1]', label: '[#1] Paula' }, { masks, words: ['e o Bob?', ...words] })).toMatchObject({ kind: 'DO', write: { label: 'Ana Paula' } });
     // A mark of no one in particular is asked about, and is never part of a name.
     expect(run('manage_recipients', { op: 'RENAME', ref: '[#1]', label: '[saved recipient] Paula' }, { masks, words })).toMatchObject({ kind: 'ASK', text: 'What name should this contact have?' });
+  });
+  it('is asked when a new name comes with the mark of another contact than the one the message names, and neither is renamed before that', () => {
+    const over = { masks, words: ['quem é o Bob?', 'renomeia a Ana para Aninha'] }, asks = run('manage_recipients', { op: 'RENAME', ref: '[#2]', label: 'Aninha' }, over);
+    expect(asks).toMatchObject({ kind: 'ASK', card: { kind: 'PICK' } }); expect(JSON.stringify(asks)).toContain(ana.id); expect(JSON.stringify(asks)).toContain(bob.id);
+    // The one they press is the one renamed.
+    expect(run('manage_recipients', { op: 'RENAME', ref: '[#2]', label: 'Aninha' }, over, ana.id)).toMatchObject({ kind: 'DO', write: { op: 'RECIPIENT_RENAME', id: ana.id, label: 'Aninha' } });
+    for (const words of [['renomeia o Bob para Aninha'], ['quem é o Bob?', 'chama ele de Aninha'], ['not Ana, rename Bob to Aninha'], ['Bob se llama Aninha']]) expect(run('manage_recipients', { op: 'RENAME', ref: '[#2]', label: 'Aninha' }, { masks, words }), words.at(-1)).toMatchObject({ kind: 'DO', write: { id: bob.id, label: 'Aninha' } });
   });
   it('is a question with a button when only part of the name was written, even with one that fits', () => {
     // The partial name left as the same neutral mark: it is not taken for the contact.

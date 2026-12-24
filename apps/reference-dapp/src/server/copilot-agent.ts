@@ -21,8 +21,8 @@
  */
 import { NORA_BRS, NORA_BRS_OFT_ROUTES } from '@defi-workflow-engine/action-registry';
 import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
-import { AGENT_MAX_ASKS, COPILOT_AGENT_LIFECYCLE, COPILOT_AGENT_LIMITS, addressValuesIn, agentFeedbackOf, agentMessagesOf, agentReplyText, withoutInventedAddresses, withoutLinks, type CopilotAgentFeedback, type CopilotAgentLifecycle,
-  type CopilotAgentResult, type CopilotAgentStreamEvent, type SurfaceAsk } from '../domain/copilot-agent';
+import { AGENT_MAX_ASKS, COPILOT_AGENT_LIFECYCLE, COPILOT_AGENT_LIMITS, addressValuesIn, agentFeedbackOf, agentMessagesOf, agentReplyText, joinedWords, withoutInventedAddresses, withoutLinks, type CopilotAgentFeedback, type CopilotAgentLifecycle,
+  type CopilotAgentResult, type CopilotAgentStreamEvent, type NotRunKind, type SurfaceAsk } from '../domain/copilot-agent';
 import { isAccountTool, readAccountCall } from '../domain/account-actions';
 import { readAutomationCall } from '../domain/automation-rules';
 import { CopilotIntentError, type CopilotThreadMessage } from '../domain/copilot-intent';
@@ -34,13 +34,14 @@ import { CONCEPT_IDS, answerConcept, type ConceptId } from '../domain/intelligen
 import { PLATFORM_TOPICS, platformAnswer, type PlatformSurface, type PlatformTopic } from '../domain/intelligence/platform-guide';
 import { readGuardianCall } from '../domain/guardian-spec';
 import { ACCOUNT_INSTRUCTION, ACCOUNT_TOOLS } from './copilot-account-tools';
-import { AUTOMATION_INSTRUCTION, automationToolCall, CHANGE_AUTOMATION_TOOL, MANAGE_AUTOMATIONS_TOOL, PROPOSE_AUTOMATIONS_TOOL } from './copilot-automation-tools';
+import { AUTOMATION_INSTRUCTION, automationToolCall, CHANGE_AUTOMATION_TOOL, isAutomationTool, MANAGE_AUTOMATIONS_TOOL, PROPOSE_AUTOMATIONS_TOOL } from './copilot-automation-tools';
 import { GUARDIAN_INSTRUCTION, GUARDIAN_TOOL, GUARDIAN_TOOL_NAME } from './copilot-guardian-tool';
 import { guidedCall, guidedInstruction, guidedTool, GUIDED_TOOL_NAME } from './copilot-guided-tools';
 import { PORTFOLIO_ASKS, PORTFOLIO_NETWORKS, PORTFOLIO_PROTOCOLS, PORTFOLIO_UNSERVED, portfolioIntentOf, STABLECOINS } from '../domain/portfolio-intent';
 import { readReplyLanguage, REPLY_LANGUAGE_CHOICES } from '../domain/conversation-language';
 import type { CopilotToolkit } from '../platform/copilot-tools.ts';
 import { toolEntry } from '../platform/tool-catalogue.ts';
+import { answerForModel } from '../platform/tool-outputs.ts';
 import { groundedVisuals, numbersInJson, numbersInText, percentagesIn, withoutUnreadRates, withoutVisuals, yieldFigures, yieldProseGrounded, type GroundFigure } from '../domain/copilot-visuals';
 import { namesProtocol, YIELD_CARD_LIMITS, YIELD_NETWORKS, YIELD_PROTOCOLS, yieldScopeOf } from '../domain/yield-chat';
 import { joinedCards, yieldFailedText, yieldUnsourcedText, type YieldCard } from '../domain/yield-chat-text';
@@ -224,17 +225,17 @@ const agentInstructions = (surface: CopilotAgentSurface): string => `You are Flo
 
 # How to answer
 - Write in the language of the user's latest message as a whole, whichever it is (Brazilian Portuguese for Portuguese), even when FloFi's own cards are in another; or in the one they asked for, until they ask for another. Be direct and concrete; match the length of the answer to the question. Greet back when greeted. Small talk is fine.
-- Never mention tools, schemas, intents, JSON, "the engine" or any internal name. Say what FloFi can or cannot do in plain words. The user reads only your last message of a turn: put the whole answer in it.
+- Never mention tools, schemas, intents, JSON, "the engine" or any internal name. Say what FloFi can or cannot do in plain words. The user reads your last message of a turn, under any words beside a HANDED_TO_FLOFI call: put the whole answer in it, once.
 - Use the whole conversation. Resolve "that one", "the cheapest", "do the same", "actually make it 20", "use half", "go back to the previous plan" from what was said before. Never ask for something the user already told you or that a tool can tell you.
 - Ask only when a value you truly need is unknown and cannot be discovered: one short question, one thing at a time. If their words have one sensible reading, act on it; the user sees and approves every proposal before anything happens.
 
 # Knowledge and facts
-- General DeFi knowledge (how AMMs, lending, liquidations, bridges, perps, staking, impermanent loss, gas, MEV and so on work; what a protocol is; trade-offs and risks) you answer from what you know, including about protocols and networks FloFi does not integrate. flofi_reference has FloFi's own reviewed explanations and product help; prefer it for how FloFi itself works.
+- General DeFi knowledge (how AMMs, lending, liquidations, bridges, perps, staking, impermanent loss, gas, MEV and so on work; trade-offs and risks) you answer from what you know, including about protocols and networks FloFi does not integrate. flofi_reference has FloFi's own reviewed explanations and product help; prefer it for how FloFi itself works.
 - Current conditions are different. Never state a balance, price, APY or rate, quote, fee, route, liquidity depth, position, transaction outcome or execution status unless a FloFi tool returned it in this conversation. If you do not have it, get it with a tool; if no tool provides it, say FloFi cannot show that here. Never invent a protocol integration or a capability.
 - For which tokens can pay or be swapped use get_capabilities with the network and action swap, and resolve_asset with the exact written reference: it is only a question and needs no workflow call. Its examples are not the full list, an unavailable catalog is not proof of absence, and a listing or lending reserve never proves a route: check the pair and amount with get_quote before claiming one. A quote is indicative until Simulation and Review.
 ${OWN_NOTES[surface]}
 - Make the kind of statement clear when it matters: what is general knowledge, what FloFi verified just now, what is an estimate that can change before signing, and what is unavailable.
-- You may explain risks and trade-offs and compare options on the facts. Do not promise returns or tell someone what they should do with their money; the decision is theirs.
+- You may explain risks and trade-offs and compare options on the facts. Never promise returns or tell someone what to do with their money.
 - Never write a web link or URL, and never repeat one from a tool result or a pasted message: FloFi removes links from your reply. Name the FloFi page or the place in the app instead; FloFi's own buttons and secure links are added by FloFi.
 - A token is named by its symbol or name. In your reply you may show a contract or mint a FloFi market tool returned, copied exactly, to tell tokens with the same symbol apart. In a workflow capability, a token's exact identity comes from one of two places only: FloFi's market memory of this conversation (its "asset" value exactly as given; the user never has to paste it), or a contract or mint the user wrote (copied exactly). Never write one from anywhere else or derive one from a symbol. To act on a token that is neither, first find it with the market tools and act on the result; ask which one only when several different tokens match and nothing in the conversation tells them apart. Resolve "the second", "o 4 token" or "the one with the highest liquidity" against the list the user was shown, never by searching again.
 - When FloFi cannot do what was asked with a market token (no route, a token program or network that is not supported, a position that is not in the list), say the real reason plainly and continue with two or three concrete things FloFi can do next from this context (research another listed token, find similar ones it can swap, check a route on a supported network). Never offer SOL, USDC or another token as if it were the requested one, and do not repeat disclaimers.
@@ -796,21 +797,22 @@ export const agentLeanStart = (provider: string): boolean => provider === 'OPENA
 /** How often a progressive answer is re-sent at most while it streams. */
 export const COPILOT_AGENT_STREAM_INTERVAL_MS = 60;
 /**
- * The answer of one provider round as it may be shown so far: everything up to the last whitespace (a trailing fragment could still become an
- * address or a link), cleaned exactly as the final reply is.
+ * The answer as it may be shown while one provider round writes: what the turn said before, and of this round everything up to the last whitespace (a trailing
+ * fragment could still become an address or a link), cleaned exactly as the final reply is.
  */
 function streamedText(onEvent: (event: CopilotAgentStreamEvent) => void, shown: (raw: string) => string, now: () => number) {
-  let raw = '', sent = '', last = Number.NEGATIVE_INFINITY;
-  const emit = (complete: boolean) => {
-    const stable = complete ? raw : raw.slice(0, Math.max(raw.search(/\s\S*$/), 0));
-    const text = shown(stable);
+  let raw = '', sent = shown(''), last = Number.NEGATIVE_INFINITY;
+  const written = () => raw.slice(0, Math.max(raw.search(/\s\S*$/), 0));
+  const emit = (words: string) => {
+    const text = shown(words);
     if (text === sent) return;
     sent = text; last = now();
     onEvent({ type: 'text', text });
   };
   return {
-    delta(value: string) { raw += value; if (now() - last >= COPILOT_AGENT_STREAM_INTERVAL_MS) emit(false); },
-    end() { emit(true); },
+    delta(value: string) { raw += value; if (now() - last >= COPILOT_AGENT_STREAM_INTERVAL_MS) emit(written()); },
+    /** The round's words as they were read from its whole response: the result holds these. */ end(words: string) { emit(words); },
+    /** The words of a round that failed before its end: they are shown as they are, and the result holds them too. */ cut(): string { const words = written(); emit(words); return words; },
   };
 }
 /**
@@ -825,25 +827,41 @@ function checkedFeedback(feedback: CopilotAgentFeedback | null): CopilotAgentFee
   if (!read?.ok) throw new Error('COPILOT_INPUT_INVALID');
   return { ...feedback, intent: { kind: 'AUTOMATIONS', call: read.call } };
 }
+/** What a call of a tool of the agent's own is about, by its name: a call that is not whole has nothing else to be known by. Null for a read. */
+const kindOf = (name: string): NotRunKind | null => name === 'workflow_lifecycle' || Object.hasOwn(WORKFLOW_SCHEMAS, name) ? 'PLAN' : isAutomationTool(name) ? 'AUTOMATIONS' : isAccountTool(name) ? 'ACCOUNT' : name === GUARDIAN_TOOL_NAME ? 'GUARDIANS'
+  : name === GUIDED_TOOL_NAME ? 'GUIDED' : name === PORTFOLIO_TOOL_NAME ? 'PORTFOLIO' : name === PORTFOLIO_YIELD_TOOL_NAME ? 'EARNING' : name === LANGUAGE_TOOL_NAME ? 'LANGUAGE' : null;
 /**
  * What the calls of one turn asked for, across its rounds: at most one change of the plan (or journey step) and `AGENT_MAX_ASKS` other requests, each once and in
- * the order the model made them. A valid call there is no room for is counted, never dropped in silence.
+ * the order the model made them. A valid call there is no room for is counted, never dropped in silence, and so is one the model was told to correct and left as it was.
  */
 function askedInTurn() {
-  const seen = new Set<string>(), beyond = new Set<string>(), asks: SurfaceAsk[] = [], plan: { terminal: Terminal | null; at: number } = { terminal: null, at: 0 };
-  const keep = (value: unknown, room: boolean, take: () => void): boolean => {
+  const seen = new Set<string>(), beyond = new Map<string, NotRunKind>(), asks: SurfaceAsk[] = [], plan: { terminal: Terminal | null; at: number } = { terminal: null, at: 0 };
+  // The calls that were refused: of the rounds before this one, and of this one.
+  let owed: NotRunKind[] = [], refused = new Map<string, NotRunKind>();
+  const settle = (kind: NotRunKind, any: boolean) => { const at = owed.indexOf(kind); if (at >= 0 || any) owed.splice(Math.max(at, 0), 1); };
+  const keep = (value: unknown, kind: NotRunKind, room: boolean, take: () => void): boolean => {
     const key = JSON.stringify(value);
     if (seen.has(key)) return true;
-    if (!room) { beyond.add(key); return false; }
-    seen.add(key); take();
+    if (!room) { beyond.set(key, kind); return false; }
+    // One that was refused may be asked again as another kind of request.
+    seen.add(key); settle(kind, true); take();
     return true;
   };
   return {
     asks: asks as readonly SurfaceAsk[], plan: plan as { readonly terminal: Terminal | null; readonly at: number },
+    /** A round begins. In words the model has told the person what it could not do, or asked them. */
+    round: (spoke: boolean) => { owed = spoke ? [] : [...owed, ...refused.values()]; refused = new Map(); },
     /** Whether FloFi has it, now or from an earlier call of the turn. */
-    ask: (ask: SurfaceAsk) => keep(ask, asks.length < AGENT_MAX_ASKS, () => { asks.push(ask); }),
-    change: (terminal: Terminal) => keep(terminal, plan.terminal === null, () => { plan.terminal = terminal; plan.at = asks.length; }),
-    get any() { return asks.length > 0 || plan.terminal !== null; }, get notRun() { return beyond.size; },
+    ask: (ask: SurfaceAsk) => keep(ask, ask.kind, asks.length < AGENT_MAX_ASKS, () => { asks.push(ask); }),
+    change: (terminal: Terminal) => keep(terminal, 'PLAN', plan.terminal === null, () => { plan.terminal = terminal; plan.at = asks.length; }),
+    /** A call that did not run: the model was told why, or had no round left. */
+    refuse: ({ name, arguments: args }: ToolCall) => { const kind = kindOf(name), key = `${name} ${args}`; if (kind && !refused.has(key)) { settle(kind, false); refused.set(key, kind); } },
+    get any() { return asks.length > 0 || plan.terminal !== null; },
+    /** What did not run, for FloFi to say. `stopped`: the turn ended before the model had finished, so there is at least one more than what had no room. */
+    notRun: (stopped: boolean): { readonly notRun?: number; readonly notRunKinds?: readonly NotRunKind[] } => {
+      const left = [...owed, ...refused.values()], kinds = [...beyond.values(), ...left], count = beyond.size + Math.max(left.length, stopped ? 1 : 0);
+      return count ? { notRun: count, ...kinds.length ? { notRunKinds: kinds } : {} } : {};
+    },
   };
 }
 /**
@@ -911,28 +929,41 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
   const stated: GroundFigure[] = messages.flatMap(message => message.role === 'user' ? percentagesIn(message.text) : []);
   const said: readonly GroundFigure[] = messages.flatMap(message => message.role === 'user' ? [] : percentagesIn(message.text));
   const replyMax = surface === 'WEB' ? COPILOT_AGENT_LIMITS.maxReplyLength : COPILOT_AGENT_LIMITS.maxChannelReplyLength;
-  const shownReply = (raw: unknown, reserve = 0) => {
+  // `kept`: what the model said in the rounds whose requests FloFi took, as the person read it. It may be the answer to the rest of the message, so no later round takes it away: what comes next is
+  // said after it, on the way (`onEvent`) and in the result. It is shown as it was written: nothing here can tell an answer from a claim that something was done without reading the words, and dropping
+  // it would lose the answer. What holds instead is the order (`agentTurnSteps`): the words come before the requests are carried out, and FloFi's own result, or its refusal, is what the person reads
+  // last. `own`: the words of the last round alone; `unsourced`: they were written, whatever is left of them.
+  type Reply = { readonly text: string; readonly own: string; readonly cut: boolean; readonly unsourced: boolean };
+  let kept: Reply = { text: '', own: '', cut: false, unsourced: false };
+  const drawn = (raw: unknown, room: number) => {
     // A block is JSON, where an address or a link can be written with escapes ("\u0030x…") that only reading it undoes: what is drawn is checked once more as it will be read.
-    const reply = agentReplyText(raw, facts, replyMax - reserve - (yields && surface !== 'WEB' ? yields.text.length + 2 : 0)), text = surface === 'WEB' ? withoutInventedAddresses(withoutLinks(groundedVisuals(reply.text, figures)), facts) : withoutVisuals(reply.text);
-    if (yieldCode === null) return { ...reply, text: withoutUnreadRates(text, [...stated, ...said, ...figures], namesProtocol), unsourced: Boolean(text) };
-    // A rate or a yearly amount no source stated: FloFi's own card, or its word on why there is none, answers alone.
-    return { ...reply, text: yieldProseGrounded(text, stated, figures) ? text : '', unsourced: Boolean(text) };
+    const reply = agentReplyText(raw, facts, room);
+    return { text: surface === 'WEB' ? withoutInventedAddresses(withoutLinks(groundedVisuals(reply.text, figures)), facts) : withoutVisuals(reply.text), cut: reply.cut };
   };
-  // `beside`: what the model said in a round whose requests FloFi took. It may be the answer to the rest of the message, so it is not lost when a later round says nothing. It is shown as it was
-  // written: nothing here can tell an answer from a claim that something was done without reading the words, and dropping it would lose the answer. What holds instead is the order (`agentTurnSteps`):
-  // the words come before the requests are carried out, and FloFi's own result, or its refusal, is what the person reads last.
-  let response: CopilotHttpResponse | null = null, partial = '', beside = '';
+  const shownReply = (raw: string, reserve = 0): Reply => {
+    const room = replyMax - reserve - (yields && surface !== 'WEB' ? yields.text.length + 2 : 0), { text, cut } = drawn(raw, room);
+    // A rate or a yearly amount no source stated: FloFi's own card, or its word on why there is none, answers alone.
+    const own = yieldCode === null ? withoutUnreadRates(text, [...stated, ...said, ...figures], namesProtocol) : yieldProseGrounded(text, stated, figures) ? text : '', unsourced = raw ? Boolean(text) : kept.unsourced;
+    if (!kept.text) return { text: own, own, cut, unsourced };
+    const whole = drawn(joinedWords(kept.text, own), room);
+    return { text: whole.text, own, cut: cut || kept.cut || whole.cut, unsourced };
+  };
+  // `partial`: the last words of the turn that are not kept yet.
+  let response: CopilotHttpResponse | null = null, partial = '', writing: ReturnType<typeof streamedText> | null = null;
   const left = () => budget.deadlineMs + COPILOT_AGENT_FINAL_GRACE_MS - (now() - started);
   let marketData = false;
   const usedTools = new Set<string>();
   // P02: this turn's market tool results, for the conversation's market memory (`marketContextFromTools`).
   const marketCalls: MarketToolCall[] = [];
-  /** `CUT`: the last words end in the middle. `STOPPED`: the turn ended before the model had finished (out of time, rounds or allowance, or a provider that failed): with something for FloFi to do, the rest is what did not run. */
-  const done = (raw: string, end: 'WHOLE' | 'CUT' | 'STOPPED'): CopilotAgentResult => {
-    const { asks, plan: { terminal, at } } = turn, text = raw || beside, [only] = asks, stopped = end === 'STOPPED' && turn.any, notRun = turn.notRun + (stopped ? 1 : 0), truncated = end !== 'WHOLE' && !stopped;
+  /**
+   * `CUT`: the last words end in the middle. `STOPPED`: the turn ended before the model had finished (out of time, rounds or allowance, or a provider that failed): with something for FloFi to do, the
+   * rest is what did not run. `BROKEN`: both. A turn that ends in silence ends with the last words there were.
+   */
+  const done = (raw: string, end: 'WHOLE' | 'CUT' | 'STOPPED' | 'BROKEN'): CopilotAgentResult => {
+    const { asks, plan: { terminal, at } } = turn, text = raw || (turn.any ? partial : ''), [only] = asks, stopped = (end === 'STOPPED' || end === 'BROKEN') && turn.any, truncated = end === 'CUT' || end === 'BROKEN' || end === 'STOPPED' && !stopped;
     let reply = shownReply(text);
     // FloFi's own comparison, asked for in the same turn, is the answer to a rate the model typed.
-    if (!reply.text && reply.unsourced && !terminal && !yields && !asks.some(ask => ask.kind === 'EARNING')) reply = { ...reply, text: yieldCode === null || yieldCode === 'OK' ? yieldUnsourcedText(language) : yieldFailedText(yieldCode, language) };
+    if (!reply.own && reply.unsourced && (text || !reply.text) && !terminal && !yields && !asks.some(ask => ask.kind === 'EARNING')) reply = { ...reply, text: joinedWords(reply.text, yieldCode === null || yieldCode === 'OK' ? yieldUnsourcedText(language) : yieldFailedText(yieldCode, language)) };
     if (!reply.text && !turn.any && !yields) return fail('COPILOT_RESPONSE_INVALID');
     report('OK', terminal ? terminal.kind === 'INTENT' ? terminal.intent.kind : 'LIFECYCLE' : 'TEXT');
     const credit = marketData && reply.text && !COINGECKO_CREDIT.test(reply.text)
@@ -940,7 +971,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
     if (credit && reply.text.length + credit.length > replyMax) reply = shownReply(text, credit.length);
     const remembered = marketCalls.length ? marketContextFromTools(marketCalls, reply.text) : null;
     return { ok: true, text: reply.text + credit, intent: terminal?.kind === 'INTENT' ? terminal.intent : null, lifecycle: terminal?.kind === 'LIFECYCLE' ? terminal.step : null,
-      ...asks.length ? { asks } : {}, ...terminal ? { intentAt: at } : {}, ...terminal?.kind === 'INTENT' && terminal.typed ? { typed: terminal.typed } : {}, ...notRun ? { notRun } : {},
+      ...asks.length ? { asks } : {}, ...terminal ? { intentAt: at } : {}, ...terminal?.kind === 'INTENT' && terminal.typed ? { typed: terminal.typed } : {}, ...turn.notRun(stopped),
       // A tab opened before these requests were a list reads the two that existed then.
       ...only && asks.length === 1 && !terminal ? only.kind === 'PORTFOLIO' ? { portfolio: only.asked } : only.kind === 'EARNING' ? { earning: only.asked } : {} : {},
       ...truncated || reply.cut ? { truncated: true } : {}, ...context.key ? { contextKey: context.key } : {}, ...usedTools.size ? { tools: [...usedTools] } : {},
@@ -959,7 +990,7 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
       const exhausted = round >= budget.maxRounds || trace.calls >= budget.maxToolCalls || now() - started > budget.deadlineMs;
       const body = { ...base, input: exhausted ? [...items, { role: 'developer', content: EXHAUSTED_NOTE }] : items,
         ...tools.length ? { tools: [...tools], tool_choice: exhausted ? 'none' : 'auto' } : {} };
-      const shown = deps.onEvent ? streamedText(deps.onEvent, raw => shownReply(raw).text, now) : null;
+      const shown = writing = deps.onEvent ? streamedText(deps.onEvent, raw => shownReply(raw).text, now) : null;
       let streamed = false;
       const attempt = () => within(callProvider(JSON.stringify(body), shown ? delta => { streamed = true; shown.delta(delta); } : undefined), left());
       try { response = await attempt(); }
@@ -972,19 +1003,20 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
         retried = true; trace.retries += 1;
         response = await attempt();
       }
-      shown?.end();
       const read = readAgentRound(response);
+      shown?.end(read.text); writing = null;
       usage = addUsage(usage, read.usage); responseModel = read.responseModel ?? responseModel;
       if (read.text) partial = read.text;
+      turn.round(Boolean(read.text));
       if (!read.calls.length) return done(read.text || (read.incomplete ? partial : ''), !read.incomplete ? 'WHOLE' : read.text ? 'CUT' : 'STOPPED');
       // A model that still calls a tool after the budget is used up is answered with the last thing it said (a partial reply), never an error.
-      if (exhausted) return done(partial, 'STOPPED');
+      if (exhausted) { read.calls.forEach(turn.refuse); return done(partial, 'STOPPED'); }
       trace.rounds += 1;
       // What FloFi does itself is taken here, in the order of the calls, and adds up through the turn. The model's part is over when nothing is left to answer it: a
       // read it asked for, a call it has to correct, or the capabilities it opened. Until then the turn goes on, and what FloFi has is neither done nor asked twice.
       const outputs = new Map<string, string>(), taken: string[] = [];
       let opening = false, correcting = false, took = false;
-      const refuse = (call: ToolCall, output: Record<string, unknown>) => { correcting = true; trace.failures += 1; outputs.set(call.call_id, JSON.stringify(output)); };
+      const refuse = (call: ToolCall, output: Record<string, unknown>) => { correcting = true; trace.failures += 1; turn.refuse(call); outputs.set(call.call_id, JSON.stringify(output)); };
       for (const call of read.calls) {
         if (!ownNames.has(call.name) || call.name === 'flofi_reference') continue;
         trace.categories.add(toolEntry(call.name)?.category ?? 'WORKFLOW');
@@ -1000,13 +1032,14 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
         } else if (planned) refuse(call, planned.output);
         else if (asked) refuse(call, asked.output);
       }
-      if (read.text && took) beside = read.text;
+      let words: string | null = null;
+      if (read.text && took) { kept = shownReply(read.text); words = kept.own || null; partial = ''; }
       const reads = read.calls.filter(call => !outputs.has(call.call_id));
       if (!reads.length && !opening && !correcting) {
         // A capability call hands over to the engine ("Preparing the proposal…"); a journey step is started by the chat itself, with its own words.
         if (turn.plan.terminal?.kind === 'INTENT') deps.onEvent?.({ type: 'progress', step: 'WORKFLOW' });
         else if (taken.length) deps.onEvent?.({ type: 'progress', step: 'TOOLS', tools: [...new Set(taken)] });
-        return done(read.text, 'WHOLE');
+        return done(partial, 'WHOLE');
       }
       if (opening && !opened) { opened = true; tools = toolsFor(true); }
       const admitted = reads.slice(0, Math.max(0, Math.min(budget.maxCallsPerRound, budget.maxToolCalls - trace.calls)));
@@ -1022,9 +1055,10 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
           output = JSON.stringify(found);
         } else if (toolkit) {
           result = await toolkit.run(call.name, call.arguments, { card: context.card, language });
-          trace.calls += 1; if (result.category) trace.categories.add(result.category); if (result.outcome !== 'OK') trace.failures += 1;
+          const told = answerForModel(call.name, result.output);
+          trace.calls += 1; if (result.category) trace.categories.add(result.category); if (result.outcome !== 'OK' || told !== result.output) trace.failures += 1;
           marketRead = result.category === 'MARKET_DATA' && result.outcome === 'OK';
-          output = JSON.stringify(result.output);
+          output = JSON.stringify(told);
         } else { trace.calls += 1; trace.failures += 1; output = JSON.stringify({ ok: false, code: 'TOOL_UNKNOWN' }); }
         if (trace.bytes + Buffer.byteLength(output, 'utf8') > budget.maxToolOutputBytes) output = JSON.stringify({ ok: false, code: 'TOOL_BUDGET_EXHAUSTED' });
         else if (marketRead) { marketData = true; marketCalls.push({ name: call.name, args: call.arguments, output: result!.output }); }
@@ -1050,14 +1084,18 @@ export async function runCopilotAgent(input: unknown, deps: CopilotAgentDeps): P
       }
       timing.toolMs += Math.max(0, Math.round(now() - toolsStarted));
       // Every call the model made is answered, including those beyond this round's admission.
-      items = [...items, ...read.echo, ...read.calls.map(call => ({ type: 'function_call', call_id: call.call_id, name: call.name, arguments: call.arguments })),
+      // So are the words that stay on screen, which the model has no reason to write again.
+      items = [...items, ...read.echo, ...words ? [{ role: 'assistant', content: words }] : [], ...read.calls.map(call => ({ type: 'function_call', call_id: call.call_id, name: call.name, arguments: call.arguments })),
         ...read.calls.map(call => ({ type: 'function_call_output', call_id: call.call_id, output: outputs.get(call.call_id) ?? JSON.stringify({ ok: false, code: 'TOOL_CALL_LIMIT' }) }))];
     }
   } catch (cause) {
     const code = cause instanceof CopilotServiceError && /^COPILOT_[A-Z_]{2,60}$/.test(cause.message) ? cause.message : 'COPILOT_UNAVAILABLE';
     // Out of time with something already said: that partial answer, marked as cut, instead of a failure. What FloFi was already asked for is not lost to a provider that
     // failed after it either; only the person stopping the answer, or the provider refusing the conversation, ends the turn with nothing.
-    if (turn.any ? !deps.signal?.aborted && code !== 'COPILOT_CANCELLED' && code !== 'COPILOT_REFUSED' : code === 'COPILOT_TIMEOUT' && shownReply(partial).text) return done(partial, 'STOPPED');
+    if (turn.any ? !deps.signal?.aborted && code !== 'COPILOT_CANCELLED' && code !== 'COPILOT_REFUSED' : code === 'COPILOT_TIMEOUT' && shownReply(partial).text) {
+      const cut = turn.any ? writing?.cut() : '';
+      return cut ? done(cut, 'BROKEN') : done(partial, 'STOPPED');
+    }
     const retry = code === 'COPILOT_UPSTREAM_RATE_LIMITED' ? retryAfterSeconds(response?.retryAfter) : null;
     report(code);
     const shown = PUBLIC_CODES[code] ?? code;

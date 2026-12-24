@@ -9,6 +9,7 @@ import { answerYieldRead, yieldReadKey, type YieldFacts } from '../domain/yield-
 import { YIELD_RECALL } from '../domain/yield-chat-text';
 import { aaveYieldId, providerYieldId } from '../domain/yield-market';
 import { copilotToolkitOf } from '../platform/copilot-tools';
+import { declaredAnswers } from './copilot-tool-answers.test-harness';
 import { fixtureSnapshot } from '../test-utils/portfolio-snapshot-fixture';
 import { yieldFixture, type YieldFixture } from '../test-utils/yield-chat-fixture';
 import { poolId, rawYieldRow, YIELD_TOKENS } from '../test-utils/yield-provider-fixture';
@@ -17,7 +18,8 @@ import { createProviderTransport } from './copilot-providers';
 import { COPILOT_YIELD_LIMITS, COPILOT_YIELD_TOOL_DEFINITIONS, COPILOT_YIELD_TOOL_NAMES, copilotYieldTools } from './copilot-yield-tools';
 
 const USDC = aaveYieldId('base', YIELD_TOKENS.baseUsdc), KAMINO = 'solana-lending:kamino-main-usdc';
-const tools = (options: YieldFixture = {}, place: 'WEB' | 'TELEGRAM' = 'WEB', admit = async () => true) => copilotYieldTools({ port: yieldFixture(options), admit, place });
+const { declared, both } = declaredAnswers();
+const tools = (options: YieldFixture = {}, place: 'WEB' | 'TELEGRAM' = 'WEB', admit = async () => true) => { const set = copilotYieldTools({ port: yieldFixture(options), admit, place }); return { ...set, run: async (...call: Parameters<typeof set.run>) => declared(await set.run(...call)) }; };
 const call = async (name: string, args: unknown, options: YieldFixture = {}, place: 'WEB' | 'TELEGRAM' = 'WEB') => tools(options, place).run(name, typeof args === 'string' ? args : JSON.stringify(args), { language: 'EN' } as never);
 type Output = { ok: boolean; code?: string; markets: { market: string; apyPercent: string | null; flofi: string; reason?: string; nameWithheld?: boolean; noteWithheld?: boolean; asset: string | null }[]; matching: number; shown: number; broadDiscovery: boolean; missing: string[]; history: { at: string; apyPercent: string | null }[] | null; reason?: string };
 const out = (result: { output: unknown }) => result.output as Output;
@@ -196,3 +198,4 @@ describe('what the model is told', () => {
     for (const surface of ['WEB', 'TELEGRAM'] as const) { const told = copilotAgentInstructions(surface); for (const part of ['never write a rate, a difference or a yearly amount', 'Never call a market the best or the safest', 'A market can be researched even when FloFi cannot act on it', 'offer a deposit only in one marked EXECUTABLE', 'call show_portfolio_yield and write nothing about it', 'you can still research their rates with the yield tools']) expect(told, surface).toContain(part); expect(told).not.toMatch(/llama/i); }
   });
 });
+it('every answer above was the one its tool declares, served and refused', () => { both(COPILOT_YIELD_TOOL_NAMES); });

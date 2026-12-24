@@ -15,7 +15,7 @@ vi.mock('./copilot-automation-calls', () => ({ CopilotAutomationCalls: ({ call }
 vi.mock('./copilot-account-card', () => ({ AccountCards: ({ records }: { records: readonly { proposalId: string }[] }) => `ACCOUNT ${records.map(record => record.proposalId).join()}` }));
 vi.mock('./copilot-guardian-card', () => ({ GuardianCards: ({ records }: { records: readonly unknown[] }) => `GUARDIANS ${records.length}` }));
 const { CopilotPanel } = await import('./copilot-panel');
-const { CopilotAutomationProposals } = await import('./copilot-automation-proposal');
+const { CopilotAutomationProposals } = await import('./copilot-automation-proposal'), { CopilotAutomationCalls } = await import('./copilot-automation-calls'), { GuardianCards } = await import('./copilot-guardian-card');
 
 const input = { version: 1, kind: 'PRICE_TRIGGER', name: 'Alert: ETH', timezone: 'UTC', condition: { asset: 'ETH', type: 'PRICE_BELOW', threshold: '3000' }, action: null, limits: { maxAmountPerExecution: null, maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null }, expiresAt: null };
 const messages: ChatMessage[] = [{ id: 1, role: 'you', text: 'two alerts, my contacts and remove Ana' }, { id: 2, role: 'ai', text: 'Two proposals.', options: ['Undo this change'] }, { id: 3, role: 'ai', text: 'Remove Ana?', options: ['Review workflow'] }];
@@ -68,6 +68,10 @@ describe('several cards at once', () => {
   it('no single proposal is drawn beside them, and without anchors they come after the last message', () => {
     expect(treeText(draw(conversation({ automation: input })))).not.toContain('ONE'); const text = treeText(draw(conversation({ anchored: false }))); expect(text.indexOf('Remove Ana?')).toBeLessThan(text.indexOf('PROPOSAL a'));
     expect(treeText(draw(conversation({ automationCards: [], accountCards: [], automation: input })))).toContain('ONE');
+  });
+  it('each automation and Guardian card is given the account of the page, for the server to compare; none without a model reading, nor signed out', () => {
+    const given = (more: Record<string, unknown>) => { draw(conversation({ automationCalls: [{ proposalId: 'd', key: 'k', call: { op: 'LIST' } }], guardianCards: [{ proposalId: 'e', key: 'k', card: {} }], accountScope: 'page', ...more })); return [CopilotAutomationProposals, CopilotAutomationCalls, GuardianCards].map(card => (tree.propsOf(card as never)[0] as unknown as { scope?: string }).scope); };
+    expect(given({})).toEqual(['page', 'page', 'page']); for (const more of [{ anchored: false }, { accountScope: null }]) expect(given(more)).toEqual([undefined, undefined, undefined]);
   });
   it('a created one is kept with the wallet it was created in', () => {
     const wallet = { namespace: 'eip155', address: `0x${'1'.repeat(40)}` }, refreshed = vi.fn(); draw(conversation(), { automation: { owner: wallet, kind: null, proof: null, walletFor: () => ({ owner: wallet }), principals: [], onCreated: refreshed } });

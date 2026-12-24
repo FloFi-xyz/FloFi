@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { quoteDiffers, quotedIn, slipOf, type AgentShare, type AgentStep } from './agent-typed';
+import { AGENT_COPY, quoteDiffers, quotedIn, slipOf, type AgentShare, type AgentStep } from './agent-typed';
 import { jupiterPerpsCodeText } from './jupiter-perps-presentation';
 import { relativeAmountIn } from './relative-amount';
-import { amountReadings, canonicalDecimal } from './written-number';
+import { amountReadings, canonicalDecimal, spokenNumbers } from './written-number';
 import type { ReviewContext } from '@defi-workflow-engine/reference-linter';
 import { parseLocalCommand, type Command } from './commands';
 import type { Workflow } from './initial-workflow';
 import { ROUTER_DEFAULT_SLIPPAGE, ROUTER_NETWORK_OPTIONS } from './router-authoring';
 import { formatTokenAmount, isSolanaTokenReference } from './jupiter-authoring';
 import { displayTokenAmount } from './token-amount-display';
-import { DEFAULT_SLIPPAGE } from './slippage-policy';
+import { DEFAULT_SLIPPAGE, bpsToPercent } from './slippage-policy';
 import { UNISWAP_LIQUIDITY_DEFAULT_SLIPPAGE } from './uniswap-liquidity-authoring';
 import { ROBINHOOD_LIQUIDITY_DEFAULT_SLIPPAGE } from './robinhood-liquidity-authoring';
 import { SOLANA_LIQUIDITY_DEFAULT_SLIPPAGE } from './solana-liquidity-authoring';
@@ -31,6 +31,7 @@ import { solanaDisplayCatalogLoaded } from './solana-asset-catalog';
 import { withoutIdentifiers, destinationAmounts, explicitInputAsset, explicitOutputAsset, explicitOutputAssets, groundExplicitAssets, withoutDestinationAmounts, type DestinationAmount } from './copilot-asset-intent';
 import { catalogReserveAlias, resolveAssetReference } from './asset-catalogs';
 import { canonicalStablecoin } from './price-assets';
+import { correctTypos } from './copilot-assist';
 import { COPILOT_NETWORK_IDS, copilotNetworksMentioned, catalogNetworkOfChatName, networkIdentity, networkOfCopilot, type CopilotNetworkId } from './network-registry';
 import { routerNetworksOf } from './router-authoring';
 import { checkRecipient } from './recipient-address';
@@ -153,7 +154,9 @@ export type Grounding = { readonly text: string; readonly carried: ReadonlySet<C
    */
   readonly addressText?: string;
   /** BUILD-FLOFI-AI-ORCHESTRATION-001: what the agent typed for this step beside the action (its share, the words of its amount, whose wallet it pays), and the asset the step spends. */
-  /** The plan on screen, and the request or step an agent's one replaces, as text to find a token or a network in (`writtenInstead`). */ readonly plan?: string; readonly before?: string;
+  /** The plan on screen, and the request or step an agent's one replaces, as text to find a token or a network in (`writtenInstead`). */ readonly plan?: string; readonly before?: string; /** What the agent's other calls of this answer are about, as text. */ readonly beside?: string;
+  /** What was put to the person right before their newest message (the model's own words, FloFi's options): a protocol named there is one they can say yes to. */ readonly offered?: string;
+  /** The percentages the agent's answer uses for something else (a share, a change, an alert): none of them is the slippage. */ readonly percents?: ReadonlySet<string>;
   readonly typed?: AgentStep; readonly spends?: string | null; readonly spendsOn?: CopilotNetwork | null;
   /** The newest message of the person that writes an amount: "could I do 50?", answered in words, is the amount now, whatever the open request said before. */ readonly newestAmounts?: string;
   /**
@@ -370,11 +373,31 @@ function providerSaid(g: Grounding, routing: string): boolean {
 function protocolSaidEarlier(g: Grounding, reported: SolanaLendingProtocolId | null): boolean {
   if (!g.settled || reported === null) return false;
   // Named in this request: the typed one stands, also beside another the person named to rule it out or for another step.
-  if (lendingProtocolsWritten(g.text).protocols.includes(reported)) return true;
+  if (protocolsSpelled(g.text).protocols.includes(reported)) return true;
   if (!g.addressText) return false;
-  const named = lendingProtocolsWritten(g.addressText).protocols;
-  return named.length === 1 && named[0] === reported;
+  const named = protocolsSpelled(g.addressText).protocols;
+  return named.length === 1 && named[0] === reported || protocolOffered(g, reported);
 }
+/** "Kamino pays more now. Use it?", "yes": the protocol is the one of the message they answer, and theirs names no other. */
+const protocolOffered = (g: Grounding, reported: SolanaLendingProtocolId): boolean => { const own = protocolsSpelled(g.text); return !own.aave && !own.protocols.length && lendingProtocolsWritten(g.offered ?? '').protocols.includes(reported); };
+/** The names of FloFi's protocols that are long enough to be told apart with one letter wrong, one word each ("Kamino Lend" by "kamino"). */
+const PROTOCOL_NAMES: readonly string[] = [...new Set([...Object.values(SOLANA_LENDING_PROTOCOL_LABELS), 'Aave', 'Uniswap', 'Orca', ...Object.keys(PROVIDER_WORDS)].map(name => name.split(' ')[0]!.toLowerCase()))].filter(name => name.length >= 5);
+/** Whether two different words are one typing error apart: a letter left out, added, changed, or swapped with the one beside it. */
+function oneSlip(a: string, b: string): boolean {
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  if (a === b || long.length - short.length > 1) return false;
+  let at = 0;
+  while (at < short.length && short[at] === long[at]) at += 1;
+  return short.slice(at) === long.slice(at + 1) || short.length === long.length && (short.slice(at + 1) === long.slice(at + 1) || short[at] === long[at + 1] && short[at + 1] === long[at] && short.slice(at + 2) === long.slice(at + 2));
+}
+/**
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: the lending protocols a request names, also through one typing error ("kamno", "kmaino"): a word of five letters or more, one slip away from exactly one of FloFi's
+ * protocols. The agent read the name already; this only tells whether the one it typed is one the person wrote.
+ */
+export const protocolsSpelled = (text: string): ReturnType<typeof lendingProtocolsWritten> => lendingProtocolsWritten(text.replace(/\p{L}{5,}/gu, word => {
+  const own = word.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase(), near = PROTOCOL_NAMES.includes(own) ? [] : PROTOCOL_NAMES.filter(name => oneSlip(own, name));
+  return near.length === 1 ? near[0]! : word;
+}));
 /** A pinned token the user named through their own (session or saved) term, e.g. "dólar digital" for USDC. */
 const lexiconNamesAsset = (g: Grounding, value: string): boolean =>
   !!g.lexicon?.length && lexiconAssets(g.text, g.lexicon).some(match => match.asset === value.toUpperCase());
@@ -804,10 +827,24 @@ function fiatGuard(action: CopilotAction, g: Grounding): void {
     ask([missing], intelligenceCopy(g.policy.language).fiatAmbiguous(written.written, written.currency, identity.name, candidates), candidates);
   }
 }
+/**
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: whether this request writes the typed slippage as a percentage ("0,5% de deslizamiento", "half a percent") that nothing else of the agent's answer uses. A percentage
+ * the request leaves unused while its amount is open, or was computed, may be the share of it, and is asked about.
+ */
+function percentLeft(g: Grounding, bps: string): boolean {
+  if (!typedTurn(g) || !g.percents) return false;
+  const text = withoutIdentifiers(g.text), said = spokenNumbers(text).filter(number => number.percent && percentToBps(number.value) === bps).map(number => number.value);
+  return said.some(value => !g.percents!.has(value)) && !(g.peers ?? []).some(step => step.type === 'LIQUIDITY' || step.amount === null || !reallyCarried(g, 'amount') && !groundedAmount(g.text, step.amount) && !groundedAmount(userWords(g), step.amount));
+}
 function slippageOf(value: string | null, fallback: string, g: Grounding, notes: string[], maximum?: number, strict = false): string {
   const m = copyOf(g);
   if (value === null) { notes.push(m.defaultSlippageNote(fallback)); return fallback; }
-  if (!reallyCarried(g, 'slippage') && !groundedBps(userWords(g), value, strict)) return ask(['slippage'], m.slippageNotFound(value));
+  if (!reallyCarried(g, 'slippage') && !groundedBps(userWords(g), value, strict)) {
+    if (!percentLeft(g, value)) return ask(['slippage'], m.slippageNotFound(value));
+    // Read from a percentage that no word calls slippage: said, as an amount read from words is.
+    const percent = `${bpsToPercent(value)}%`;
+    notes.push(AGENT_COPY[g.policy.language].read(g.policy.language === 'PT' ? percent.replace('.', ',') : percent, 'slippage'));
+  }
   if (maximum !== undefined && Number(value) > maximum) return reject('COPILOT_SLIPPAGE_OUT_OF_RANGE', m.slippageAtMost(maximum));
   return value;
 }
@@ -991,7 +1028,7 @@ function planRoute(a: CopilotBridgeAction, g: Grounding): Plan {
   if (routing === 'auto') notes.push(m.autoRoutingNote);
   const recipient = addressOf(a.recipient, g, 'recipient');
   if (!recipient) notes.push(m.connectedRecipientNote);
-  notes.push(route.option.funds);
+  notes.push(m.routeFundsNote(route.option));
   return { sentence: `bridge ${amount} ${route.token} from ${route.option.source} to ${route.option.destination}${recipient ? ' to ' + recipient : ''} via ${routing} slippage ${slippage} bps`,
     expect: 'ADD_ROUTER_BRIDGE', notes };
 }
@@ -1338,8 +1375,8 @@ function planSolanaLending(written: CopilotLendingAction, g: Grounding): Plan {
   const reported = a.protocol ? INTENT_PROTOCOL[a.protocol] ?? null : null;
   let protocols: readonly SolanaLendingProtocolId[] = choice.protocol ? [choice.protocol] : words.protocols.length ? words.protocols
     : reported && (reallyCarried(g, 'protocol') || protocolSaidEarlier(g, reported)) && approved.includes(reported) ? [reported] : [];
-  if (!choice.protocol && !words.protocols.length && reported && !reallyCarried(g, 'protocol') && protocols.length === 1 && !lendingProtocolsWritten(g.text).protocols.includes(reported))
-    notes.push(lendingText(g, '{0} is the protocol you named earlier in this conversation.', SOLANA_LENDING_PROTOCOL_LABELS[reported]));
+  if (!choice.protocol && !words.protocols.length && reported && !reallyCarried(g, 'protocol') && protocols.length === 1 && !(agent ? protocolsSpelled(g.text) : lendingProtocolsWritten(g.text)).protocols.includes(reported))
+    notes.push(lendingText(g, agent && !protocolsSpelled(g.addressText ?? '').protocols.includes(reported) ? '{0} is the protocol offered in the message before yours.' : '{0} is the protocol you named earlier in this conversation.', SOLANA_LENDING_PROTOCOL_LABELS[reported]));
   const marketWords = lendingMarketWords(`${g.text}
 ${latest}`);
   // "Repay half of my 100 USDC loan": "half" / "all" and a written amount are two answers; FloFi asks which one is meant (never picks one).
@@ -2082,6 +2119,8 @@ function writtenAssetsKept(action: CopilotAction, g: Grounding): CopilotAction {
     // "Swap 10 USDC to ETH on Base and supply 50 USDC to Aave on Base": what the step receives is written as such, and the later one is another request's.
     if (key === 'outputAsset' && typed && outputs.some(other => sameToken(other, typed, network))) continue;
     if (!written || reallyCarried(g, field) || lexiconNamesAsset(g, written) || (typed && typed.toLowerCase() === written.toLowerCase())) continue;
+    // "I want 0.01 ETH, about 25 USDC": what is spent is the token written right after the amount that is typed, whichever figure comes first.
+    if (key !== 'outputAsset' && typed && action.amount !== null && figuresOf(text, canonicalDecimal(action.amount)).some(match => match[2] && !fiatReference(match[2]) && tokenNamed(typed, network, match[2], g.lexicon ?? []))) continue;
     // Native ETH on a lending step has its own question (Aave takes WETH, which the wallet must hold).
     if (lending && typed && /^weth$/i.test(typed) && /^(?:eth|ether)$/i.test(written)) continue;
     // "50 dólares em ETH, pagando com USDC": the currency says how much, and the token they pay with is written too.
@@ -2122,34 +2161,66 @@ const WORDS = /(?<![\p{L}\p{N}@._-])\p{L}[\p{L}\p{N}.]{1,23}(?![\p{L}\p{N}@_-])/
 const wordsOf = (text: string): readonly string[] => [...new Set((withoutIdentifiers(text).match(WORDS) ?? []).map(word => word.replace(/\.+$/, '')))];
 /** What the person wrote and a typed request has something else in the place of: a token, or a network. */
 export type WrittenInstead = { readonly kind: 'ASSET' | 'NETWORK'; readonly field: CopilotAuthoringMissing; readonly written: string; readonly typed: string };
+/** The symbol FloFi's registry has for a token on a network, or null when it has none there. */
+const knownToken = (value: string, network: CopilotNetwork | null): string | null => { const found = network && network !== 'OTHER' ? lookupAsset(networkOfCopilot(network).key, value) : null; return found?.kind === 'FOUND' ? found.identity.symbol : null; };
+/** A token by its contract, or one from FloFi's own lists: nothing to compare with a word. */
+const exactToken = (value: string): boolean => value.includes('@') || value.startsWith('0x') || value.length > 24;
+/** One typed token, and where it is. `kept`: FloFi's own, from what is being changed. */
+export type TypedToken = { readonly value: string | null | undefined; readonly network: CopilotNetwork | null; readonly kept?: boolean };
+type SaidElsewhere = { readonly lexicon?: readonly LexiconEntry[]; /** The plan on screen, as text. */ readonly plan?: string; /** What the typed one takes the place of, as text: its token may be named to say that it goes. */ readonly before?: string;
+  /** What another call of the same answer is about, as text: a token named for that one was not left out of this. */ readonly beside?: string };
 /**
- * BUILD-FLOFI-AI-ORCHESTRATION-001: nothing typed stands in the place of what the person wrote, however they said it ("flip 50 usdc into eth", "cambia 50 usdc a eth", "na real quero link"). Both have to
- * hold: the request has a token (or a network) that is written nowhere in the conversation and is not in the plan on screen, and the newest message writes one FloFi's registry knows and the request uses
- * nowhere. It reads the registry and no sentence, so it is the same in every language. A token left out in whose place nothing stands ("I also hold USDT"), and one read from another name ("dollars",
- * "bitcoin", "the second one"), ask nothing. `kept`: the fields FloFi itself carried from the step that is changed. `before`: the request or the step this one
- * takes the place of, as text: what it had may be named to say that it goes ("the coin of Coinbase rather than ether").
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: the typed token that stands in the place of one the person wrote, for a step of the plan, a goal, an alert or an automatic purchase alike. Both have to hold: a typed
+ * token is written nowhere in the conversation and is not on screen, and the newest message writes one FloFi's registry knows that nothing typed uses. `also`: names the caller knows beside the registry.
  */
-export function writtenInstead(actions: readonly CopilotAction[], latest: string, said: string,
-  { kept = () => false, lexicon = [], plan = '', before = '' }: { readonly kept?: (field: CarriedField) => boolean; readonly lexicon?: readonly LexiconEntry[]; readonly plan?: string; readonly before?: string } = {}): WrittenInstead | null {
+export function tokenInstead(typed: readonly TypedToken[], latest: string, said: string, { lexicon = [], plan = '', before = '', beside = '', lending = false, also = () => null }: SaidElsewhere & { readonly lending?: boolean; readonly also?: (word: string) => string | null } = {}): { readonly written: string; readonly typed: string; readonly at: number } | null {
+  const used = new Set(typed.flatMap(({ value, network }) => value ? [(knownToken(value, network) ?? also(value) ?? value).toUpperCase()] : []));
+  const left = tokensWritten(latest, typed.map(({ network }) => network), { lending, also }).find(symbol => !used.has(symbol.toUpperCase()) && !symbolNamed(before, symbol) && !symbolNamed(beside, symbol) && !(lending && symbol.toUpperCase() === 'ETH' && used.has('WETH')));
+  if (left === undefined) return null;
+  for (const [at, { value, network, kept }] of typed.entries()) {
+    if (!value || value === 'OTHER' || kept || exactToken(value) || fiatReference(value)) continue;
+    const symbol = knownToken(value, network) ?? also(value) ?? value;
+    if (!tokenSaid(symbol, network, said, lexicon) && !symbolNamed(plan, symbol)) return { written: left, typed: symbol, at };
+  }
+  return null;
+}
+/** The tokens a message writes, by the symbol FloFi's registry has for each: on `places` first and then on any other network, as one that is not there ("link", on Base) was written all the same. */
+function tokensWritten(text: string, places: readonly (CopilotNetwork | null)[], { lending = false, also = () => null }: { readonly lending?: boolean; readonly also?: (word: string) => string | null } = {}): readonly string[] {
+  // A stock's ticker is often a word ("on", "now", "run"): there only one written as a ticker, or a token of the fixed vocabulary, is a token.
+  const ticker = (word: string, network: CopilotNetwork | null) => network !== 'ROBINHOOD' || /^[A-Z0-9.]+$/.test(word) || Object.hasOwn(ASSET_MENTIONS, word.toUpperCase());
+  const everywhere = [...new Set([...places, ...COIN_NETWORKS])];
+  return wordsOf(text).flatMap(word => also(word) ?? (copilotNetworksMentioned(word).length || lending && lendingProtocolWord(word) ? [] : everywhere.flatMap(network => ticker(word, network) ? knownToken(word, network) ?? [] : []).slice(0, 1)));
+}
+/** Whether the words name a network, in any of the ways FloFi's registry knows it, a typing error of its name included. */
+export const networkSaid = (network: CopilotNetwork, said: string, lexicon: readonly LexiconEntry[] = []): boolean =>
+  [said, correctTypos(said).text].some(text => (copilotNetworksMentioned(text) as readonly string[]).includes(network)) || lexicon.length > 0 && (lexiconNamedNetworkIds(said, lexicon) as readonly string[]).includes(network);
+/** Whether the words name a token typed for a network, by any name it is known by. One by its contract is checked where an address is. */
+export const tokenNamed = (value: string, network: CopilotNetwork | null, said: string, lexicon: readonly LexiconEntry[] = []): boolean => exactToken(value) || tokenSaid(knownToken(value, network) ?? value, network, said, lexicon);
+/** Whether two references are one token of these networks. */
+export const oneToken = (one: string, on: CopilotNetwork | null, other: string, there: CopilotNetwork | null): boolean => (knownToken(one, on) ?? one).toUpperCase() === (knownToken(other, there) ?? other).toUpperCase();
+/**
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: a goal whose result is the very token the person holds, beside another token they wrote and the goal uses nowhere ("I have 50 USDC on Base and want SOL on Solana",
+ * typed with USDC as what they want). Null when there is none.
+ */
+export function goalTokenLeft(held: TypedToken, wanted: TypedToken, latest: string, { before = '', beside = '', lending = false }: SaidElsewhere & { readonly lending?: boolean } = {}): string | null {
+  if (!held.value || !wanted.value || exactToken(held.value) || exactToken(wanted.value) || !oneToken(held.value, held.network, wanted.value, wanted.network)) return null;
+  return tokensWritten(latest, [wanted.network, held.network], { lending }).find(symbol => !oneToken(symbol, wanted.network, wanted.value!, wanted.network) && !symbolNamed(before, symbol) && !symbolNamed(beside, symbol)) ?? null;
+}
+/**
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: nothing typed stands in the place of what the person wrote, however they said it ("flip 50 usdc into eth", "cambia 50 usdc a eth", "na real quero link"): the check of
+ * `tokenInstead` for the steps of a request, and the same of their networks. It reads the registry and no sentence, so it is the same in every language. A token left out in whose place nothing stands
+ * ("I also hold USDT"), and one read from another name ("dollars", "bitcoin", "the second one"), ask nothing. `kept`: the fields FloFi itself carried from the step that is changed. `before`: the request or
+ * the step this one takes the place of, as text: what it had may be named to say that it goes ("the coin of Coinbase rather than ether").
+ */
+export function writtenInstead(actions: readonly CopilotAction[], latest: string, said: string, { kept = () => false, ...elsewhere }: SaidElsewhere & { readonly kept?: (field: CarriedField) => boolean } = {}): WrittenInstead | null {
   type Side = readonly [field: CarriedField & CopilotAuthoringMissing, value: string | null | undefined, network: CopilotNetwork | null];
   const sides = actions.flatMap((action): Side[] => action.type === 'LIQUIDITY' ? [] : action.type === 'SWAP' ? [['inputAsset', action.inputAsset, action.network], ['outputAsset', action.outputAsset, action.network]]
     : action.type === 'BRIDGE' ? [['asset', action.asset, action.sourceNetwork], ['outputAsset', action.outputAsset, action.destinationNetwork]] : [['asset', action.asset, action.network]]);
   const routes = actions.flatMap((action): Side[] => action.type === 'BRIDGE' ? [['sourceNetwork', action.sourceNetwork, action.sourceNetwork], ['destinationNetwork', action.destinationNetwork, action.destinationNetwork]] : [['network', action.network, action.network]]);
   const lending = actions.some(action => action.type === 'SUPPLY' || action.type === 'BORROW' || action.type === 'REPAY' || action.type === 'WITHDRAW');
-  const known = (value: string, network: CopilotNetwork | null) => { const found = network && network !== 'OTHER' ? lookupAsset(networkOfCopilot(network).key, value) : null; return found?.kind === 'FOUND' ? found.identity.symbol : null; };
-  const used = new Set(sides.flatMap(([, value, network]) => value ? [(known(value, network) ?? value).toUpperCase()] : [])), exact = (value: string) => value.includes('@') || value.startsWith('0x') || value.length > 24;
-  const networkName = (word: string) => copilotNetworksMentioned(word).length > 0;
-  // A stock's ticker is often a word ("on", "now", "run"): there only one written as a ticker, or a token of the fixed vocabulary, is a token.
-  const ticker = (word: string, network: CopilotNetwork | null) => network !== 'ROBINHOOD' || /^[A-Z0-9.]+$/.test(word) || Object.hasOwn(ASSET_MENTIONS, word.toUpperCase());
-  // On the request's own networks first, then on any other: one that is not there ("link", on Base) was written all the same.
-  const places = [...new Set([...sides.map(([, , network]) => network), ...COIN_NETWORKS])];
-  const left = wordsOf(latest).filter(word => !networkName(word) && !(lending && lendingProtocolWord(word))).flatMap(word => places.flatMap(network => ticker(word, network) ? known(word, network) ?? [] : []).slice(0, 1))
-    .find(symbol => !used.has(symbol.toUpperCase()) && !symbolNamed(before, symbol) && !(lending && symbol.toUpperCase() === 'ETH' && used.has('WETH')));
-  if (left !== undefined) for (const [field, value, network] of sides) {
-    if (!value || value === 'OTHER' || kept(field) || exact(value) || fiatReference(value)) continue;
-    const symbol = known(value, network) ?? value;
-    if (!tokenSaid(symbol, network, said, lexicon) && !symbolNamed(plan, symbol)) return { kind: 'ASSET', field, written: left, typed: symbol };
-  }
+  const instead = tokenInstead(sides.map(([field, value, network]) => ({ value, network, kept: kept(field) })), latest, said, { ...elsewhere, lending });
+  if (instead) return { kind: 'ASSET', field: sides[instead.at]![0], written: instead.written, typed: instead.typed };
+  const used = new Set(sides.flatMap(([, value, network]) => value ? [(knownToken(value, network) ?? value).toUpperCase()] : [])), { plan = '' } = elsewhere;
   // The same of a network. What the readers above find as one they compare themselves; a coin with its network's name is the coin where the request uses it.
   const coins: Readonly<Record<string, readonly string[]>> = { ETHEREUM: ['ETH', 'WETH'], SOLANA: ['SOL'], ARBITRUM: ['ARB'] }, readable = mentionedNetworks(latest);
   const away = copilotNetworksMentioned(latest).find(network => !readable.includes(network) && !routes.some(([, value]) => value === network) && !coins[network]?.some(coin => used.has(coin)));
@@ -2200,6 +2271,30 @@ function amountQuestion(outcome: CopilotOutcome, action: CopilotAction, wanted: 
   return { ...outcome, question: wanted ? `${exactInputNote(wanted, action, g)} ${question}` : question };
 }
 
+/** Where a text writes an amount in digits, each time with the word right after it. */
+const figuresOf = (text: string, amount: string) => [...withoutIdentifiers(text).matchAll(/(?<![\p{L}\d.,$€£])(\d(?:[\d.,]*\d)?)(?:[^\S\n]*(\p{L}[\p{L}\d]*))?/gu)].filter(match => amountReadings(match[1]!).includes(amount));
+/**
+ * BUILD-FLOFI-AI-ORCHESTRATION-001: the token the person wrote right after the figure of a typed amount ("50 usdc", "0.1 ETH") where the step spends another one: the two sides were read the other way round, or
+ * the figure is what they want to receive. It looks at a figure and the word beside it, and at no sentence. The word has to be the token the step receives, one of the fixed vocabulary, or a ticker written
+ * as one; a figure that also stands alone, or beside what the step spends, says nothing.
+ */
+function amountOfAnother(action: CopilotAction, g: Grounding): { readonly figure: string; readonly written: string; readonly typed: string; readonly receives: boolean } | null {
+  const typed = sentAsset(action);
+  if (action.type === 'LIQUIDITY' || action.amount === null || !typed || typed === 'OTHER' || exactToken(typed) || reallyCarried(g, 'amount')) return null;
+  const network = action.type === 'BRIDGE' ? action.sourceNetwork : action.network, output = action.type === 'SWAP' || action.type === 'BRIDGE' ? action.outputAsset ?? null : null, amount = canonicalDecimal(action.amount);
+  // "On Base, pay with tether", after "swap 100 USDC to ETH": the token of a later message stands.
+  const written = g.newestAmounts ?? g.latest ?? g.text;
+  if (g.latest && g.latest !== written && tokenNamed(typed, network, g.latest, g.lexicon ?? [])) return null;
+  const beside = figuresOf(written, amount);
+  const tokens = beside.map(match => { const word = match[2] ?? '', symbol = knownToken(word, network) ?? (Object.hasOwn(ASSET_MENTIONS, word.toUpperCase()) ? word.toUpperCase() : null);
+    return symbol && !fiatReference(word) && (output && oneToken(symbol, network, output, network) || Object.hasOwn(ASSET_MENTIONS, symbol.toUpperCase()) || /^[A-Z0-9]{3,}$/.test(word)) ? { figure: match[1]!, word, symbol } : null; });
+  const [first] = tokens;
+  if (!first || tokens.includes(null) || beside.some(match => match[2] && tokenNamed(typed, network, match[2], g.lexicon ?? []))) return null;
+  // Aave takes WETH for the ETH they name: that has its own question.
+  if (action.type !== 'SWAP' && action.type !== 'BRIDGE' && action.type !== 'TRANSFER' && /^W?ETH$/i.test(typed) && /^W?ETH$/i.test(first.symbol)) return null;
+  return { figure: `${first.figure} ${first.symbol}`, written: first.symbol, typed: knownToken(typed, network) ?? typed, receives: output !== null && tokenNamed(output, network, first.word, g.lexicon ?? []) };
+}
+
 /**
  * One validated action (or the lending composition) → the canonical sentence Flofi would type, or the clarification,
  * refusal or rejection that stops it. Pure. Values come only from the grounding context.
@@ -2213,7 +2308,7 @@ export function planCopilotActions(actions: readonly CopilotAction[], compositio
     let action = g.policy.catalog && g.explicitAssets !== false ? groundExplicitAssets(actions[0]!, g.latest ?? g.text, g.lexicon, g.receiving === true) : actions[0]!;
     if (g.settled) action = writtenAssetsKept(action, g);
     // Whatever the words around it: a token or a network the person wrote is never exchanged for one they did not.
-    const instead = typedTurn(g) && g.policy.catalog === true ? writtenInstead([action], g.latest ?? g.text, userWords(g), { kept: field => reallyCarried(g, field), lexicon: g.lexicon ?? [], plan: g.plan ?? '', before: g.before ?? '' }) : null;
+    const instead = typedTurn(g) && g.policy.catalog === true ? writtenInstead([action], g.latest ?? g.text, userWords(g), { kept: field => reallyCarried(g, field), lexicon: g.lexicon ?? [], plan: g.plan ?? '', before: g.before ?? '', beside: g.beside ?? '' }) : null;
     if (instead) ask([instead.field], instead.kind === 'ASSET' ? copyOf(g).tokenNotFound(instead.typed) : copyOf(g).realFundsWhichNetwork(instead.typed), [instead.written, instead.typed]);
     fiatGuard(action, g);
     // A percentage alone never grounds a model-supplied token quantity. A subsequent exact answer can have the same digits.
@@ -2225,6 +2320,8 @@ export function planCopilotActions(actions: readonly CopilotAction[], compositio
     const wanted = receivedAmount(action, g);
     if (wanted && (action.type === 'BRIDGE' || action.type === 'SWAP') && action.amount !== null && !reallyCarried(g, 'amount') &&
       !groundedAmount(withoutDestinationAmounts(g.text, sentAsset(action)), action.amount)) action = { ...action, amount: null };
+    const other = !wanted && typedTurn(g) && g.policy.catalog === true ? amountOfAnother(action, g) : null, copy = AGENT_COPY[g.policy.language];
+    if (other) ask([action.type === 'SWAP' ? 'inputAsset' : 'asset'], other.receives ? copy.paysOrReceives(other.figure) : copy.whichToken([other.written, other.typed]), other.receives ? [] : [other.written, other.typed]);
     try {
       const plan = action.type === 'SWAP' ? planSwap(action, g) : action.type === 'BRIDGE' ? planBridge(action, g)
         : action.type === 'LIQUIDITY' ? planLiquidity(action, g) : action.type === 'TRANSFER' ? planTransfer(action, g) : planLending(action, g, wallet);

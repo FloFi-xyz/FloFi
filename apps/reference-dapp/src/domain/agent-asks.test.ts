@@ -14,7 +14,7 @@ import { conditionSentence } from './condition-authoring';
 import { expressionOfInput } from './condition-edit';
 import { AGENT_MAX_ASKS, type CopilotAgentResult, type SurfaceAsk } from './copilot-agent';
 import type { AutomationInput } from './copilot-automation';
-import { agentTurnSteps, answerAgentAsk, contactsNamed, holdsLinkCode, languageAskedIn, preferredLanguage, keptFromModels, withContactsNamed, asksGuardians, asksPortfolio, asksYields, automationCreated, automationDismissed, automationZoned, emptyConversation, finishAgentTurn, localReadFallback, needsWallets, noteSurfaceReply, phraseAgentOutcome, startTurn, type AgentAskAnswer, type AgentTurnResult,
+import { agentTurnSteps, answerAgentAsk, contactsNamed, holdsLinkCode, languageAskedIn, preferredLanguage, keptFromModels, withContactsNamed, asksGuardians, asksPortfolio, asksYields, automationCreated, automationDismissed, automationZoned, emptyConversation, finishAgentTurn, localReadFallback, needsWallets, noteSurfaceReply, phraseAgentOutcome, saysNotDone, startTurn, type AgentAskAnswer, type AgentTurnResult,
   type CopilotEnvironment, type CopilotReply, type PortfolioReadResult } from './copilot-conversation';
 import { act, CopilotSession } from './copilot-session.test-harness';
 import type { GuardianCard } from './guardian-card';
@@ -220,6 +220,17 @@ describe('several things in one message, in any language', () => {
   it('an open request answered in the same message is not said to be waiting', () => {
     const chat = new Chat(); chat.turn('swap 10 USDC to ETH', [steps(swap({ network: null }))]);
     const [report, planned] = chat.turn('Base, and show my balance', [portfolio(), steps(swap())]); expect(report!.notes).toEqual([]); expect(planned!.kind).toBe('PROPOSAL'); expect(chat.s.state.draft).toBeNull();
+  });
+  it('names what was not done when the turn says what it was, in the language of the answer, and never more than that', () => {
+    const last = (language: 'EN' | 'PT', more: Raw) => { const chat = new Chat(); chat.language = language; const [reply] = chat.turn('swap 10 USDC to ETH on Base and more', [steps(swap())], '', more); expect(reply!.kind).toBe('PROPOSAL'); return reply!.notes.at(-1)!; };
+    expect(last('PT', { notRun: 2, notRunKinds: ['PLAN', 'AUTOMATIONS'] })).toBe('Não fiz: o outro pedido sobre o plano e uma automação. Peça de novo.'); expect(last('EN', { notRun: 1, notRunKinds: ['AUTOMATIONS'] })).toBe('Not done: an automation. Ask for it again.');
+    // Fewer names than what was lost says there is more, a name FloFi does not know is not repeated, and none at all is the plain sentence.
+    const some = last('PT', { notRun: 3, notRunKinds: ['AUTOMATIONS'] }); expect(some).toBe('Não fiz: uma automação e o resto da mensagem. Peça de novo.'); expect(last('PT', { notRun: 1, notRunKinds: ['<b>x</b>'] })).toBe('O resto não foi feito. Peça depois disto.');
+    for (const language of ['EN', 'PT'] as const) for (const more of [{ notRun: 1 }, { notRun: 2, notRunKinds: ['PLAN', 'GUARDIANS'] }]) expect(saysNotDone(last(language, more))).toBe(true); expect(saysNotDone('Kept from step 1.')).toBe(false);
+  });
+  it('an open request is worded in the language of the answer, whatever language it was asked in', () => {
+    const chat = new Chat(); chat.turn('I would love some ETH for my USDC, over on Base', [steps(swap({ amount: null }))]); chat.language = 'PT'; const [reply] = chat.turn('e o que é slippage?', [], 'É a variação de preço que você aceita.');
+    const notes = reply!.notes.join('\n'); expect(notes).toMatch(/pedido continua aberto.*Quanto USDC/); expect(notes).not.toMatch(/Your request is still open|How much/);
   });
   it('says once, in the language of the answer, that the rest was not done', () => {
     const chat = new Chat(), [reply] = chat.turn('swap 10 USDC to ETH on Base and also bridge 5 to Arbitrum', [steps(swap())], '', { notRun: 1 }); expect(reply).toMatchObject({ kind: 'PROPOSAL' }); expect(reply!.notes.at(-1)).toBe('The rest was not done. Ask for it after this.');

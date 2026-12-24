@@ -10,6 +10,7 @@ import { CONTEXT_CARD_LIMITS, type CopilotContextCard } from '../domain/intellig
 import { factNumbers, groundedProse } from '../domain/intelligence/grounding';
 import type { TurnMetrics } from '../domain/intelligence/turn-metrics';
 import type { CopilotToolkit } from '../platform/copilot-tools.ts';
+import { declaredCard } from '../platform/tool-outputs.ts';
 import { openAiStreamCollector, readServerSentEvents, STREAM_BYTES_FACTOR } from './copilot-stream.ts';
 import type { CopilotProvider } from './copilot-settings.ts';
 import { compactSchema } from './schema-compact.ts';
@@ -431,7 +432,8 @@ export function requestContext(input: unknown): { readonly card: CopilotContextC
   if (!card || typeof card !== 'object' || Array.isArray(card) || card.version !== 1 || typeof text !== 'string' || text.length > CONTEXT_CARD_LIMITS.maxBytes || hasUnsafeCharacters(text) ||
     /0x[0-9a-fA-F]{40}|(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])|node-\d|eip155:|solana:/.test(text) || !Array.isArray(card.steps) || !card.request || !card.wallet)
     return fail('COPILOT_INPUT_INVALID');
-  return { card, key };
+  // What is left is checked as a model will read it, in the request's note or through a tool: the declared fields, and nothing else the page may have put beside them.
+  return { card: declaredCard(card), key };
 }
 export type CopilotModelSettings = { readonly model: string; readonly temperature: number | null; readonly maxOutputTokens: number; readonly reasoningEffort: CopilotReasoningEffort | null };
 /**

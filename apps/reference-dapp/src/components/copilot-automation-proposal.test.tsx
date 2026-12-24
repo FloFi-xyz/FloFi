@@ -67,6 +67,33 @@ describe('BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: the card names the asset trade
   });
 });
 
+describe('what the card draws, and when', () => {
+  const expression = { version: 1 as const, checkEveryMinutes: 15, root: { op: 'IS' as const, id: 'a', metric: 'PRICE' as const, comparison: 'LT' as const, value: '3000', subject: { asset: 'ETH' as const } } };
+  const alert = { version: 1, kind: 'PRICE_TRIGGER', name: 'ETH', timezone: 'Europe/Lisbon', expression, action: null, expiresAt: null, limits: { maxAmountPerExecution: null, maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null } } as AutomationInput;
+  const draw = (more: Partial<Parameters<typeof CopilotAutomationProposal>[0]> = {}) => host.render(() => CopilotAutomationProposal({ input: alert, owner: wallet, dismiss: vi.fn(), ...more })) as Element, held = (tree: Element) => (tree.props as unknown as Record<string, unknown>)['data-reading'] === true;
+  const preview = (tree: ReactNode) => nodes(tree).find(node => node.type === ConditionPreview)?.props as { enabled: boolean } | undefined, labels = (tree: ReactNode) => nodes(tree).filter(node => node.type === 'dt').map(textOf);
+  it('its rows are there at once, and what is below them only once it is known, so no button is pushed after it was on screen', async () => {
+    const answered = deferred<unknown>(), able = { ...capabilities, conditionMetrics: ['PRICE'] } as CapabilityView; f.overview.mockReturnValue(answered.promise);
+    const first = draw(), rows = labels(first); expect(held(first)).toBe(true); expect(rows).toContain('Read from'); expect(preview(first)).toMatchObject({ enabled: false });
+    answered.resolve({ ok: true, value: { capabilities: able } }); await flush(); const known = draw(); expect(held(known)).toBe(false); expect(labels(known)).toEqual(rows); expect(preview(known)).toMatchObject({ enabled: true }); expect(textOf(known)).toContain('Read fromChainlink');
+    // Changed in the chat, it is asked again: what is on screen stays there, and only the button waits.
+    const again = deferred<unknown>(); f.overview.mockReturnValue(again.promise); const changed = draw({ input: { ...alert, name: 'Other' } as AutomationInput }); expect(held(changed)).toBe(false); expect(button(changed).props.disabled).toBe(true); expect(textOf(changed)).toContain('Read fromChainlink'); expect(preview(changed)).toMatchObject({ enabled: true });
+  });
+  it('a refusal, a wallet to verify, no wallet and a created one are each drawn whole', async () => {
+    f.overview.mockResolvedValue({ ok: false, code: 'AUTOMATIONS_NOT_ENABLED' }); draw(); await flush(); expect(held(draw())).toBe(false); expect(preview(draw())).toBeUndefined();
+    host.unmount(); host = new HookHarness(); f.overview.mockResolvedValue({ ok: false, code: 'WALLET_SESSION_REQUIRED' }); draw({ proof: {} as never }); await flush(); expect(held(draw({ proof: {} as never }))).toBe(false);
+    host.unmount(); host = new HookHarness(); expect(held(draw({ owner: null }))).toBe(false); host.unmount(); host = new HookHarness(); expect(held(draw({ createdRuleId: 'rule' }))).toBe(false);
+  });
+  it('a wait a person notices draws the card as it is known, and says what it waits for', async () => {
+    vi.useFakeTimers();
+    try { f.overview.mockReturnValue(new Promise(() => undefined)); expect(held(draw())).toBe(true); vi.advanceTimersByTime(4_000); const tree = draw(); expect(held(tree)).toBe(false); expect(button(tree).props.disabled).toBe(true); expect(textOf(tree)).toContain('Loading automations…'); } finally { vi.useRealTimers(); }
+  });
+  it('it reads and creates for the account of the page, when the chat gives it, and says when another one is signed in', async () => {
+    f.overview.mockResolvedValue({ ok: true, value: { capabilities, rules: [] } }); const show = () => draw({ input, scope: 'page', proposalId: 'proposal-1' }); show(); await flush(); expect(f.overview).toHaveBeenCalledExactlyOnceWith(wallet, 'page');
+    f.create.mockResolvedValueOnce({ ok: false, code: 'ACCOUNT_SESSION_CHANGED' }); await button(show()).props.onClick?.(); await flush(); expect(f.create).toHaveBeenCalledExactlyOnceWith(wallet, input, 'proposal-1', 'page'); expect(textOf(show())).toContain('This browser is now signed in to another account. Reload the page.');
+    host.unmount(); host = new HookHarness(); f.overview.mockResolvedValue({ ok: false, code: 'ACCOUNT_SESSION_CHANGED' }); show(); await flush(); expect(textOf(show())).toContain('This browser is now signed in to another account. Reload the page.'); expect(button(show()).props.disabled).toBe(true);
+  });
+});
 describe('Chat automation uses the real owner-scoped management boundary', () => {
   it('checks the server session without prompting or signing and submits the unchanged reviewed manifest', async () => {
     expect(button(read()).props.disabled).toBe(true); await flush();

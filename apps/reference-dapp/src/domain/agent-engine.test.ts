@@ -288,8 +288,9 @@ describe('each step goes to the protocol and network it was typed for', () => {
     const s = session(), out = steps(s, 'deposit 100 USDC on Aave on Base and 50 USDC into Kamino on Solana', [supply(), kamino({ amount: '50' })]);
     expect(out.reply.kind, out.reply.text).toBe('PROPOSAL'); expect(proposed(s)).toEqual(['ADD_SUPPLY', 'ADD_CRYPTO_ACTION']);
   });
-  it('a protocol nobody wrote is asked about, a misspelled one included, and never becomes Aave', () => {
-    for (const text of ['Deposit 100 USDC into Camino', 'deposit 100 USDC on Solana']) expect(step(session(), text, kamino({ network: null })).reply, text).toMatchObject({ kind: 'CLARIFICATION', options: ['Kamino Lend', 'Jupiter Lend'] });
+  it('a protocol nobody wrote is asked about, and never becomes Aave; one typing error in its name is its name', () => {
+    for (const text of ['Deposit 100 USDC into Camino', 'deposit 100 usdc no kamno', 'supply 100 USDC to kmaino', 'pon 100 USDC en kaminno']) expect(step(session(), text, kamino({ network: null })).reply.command, text).toMatchObject({ input: { selection: { protocol: 'kamino-lend' } } });
+    for (const text of ['Deposit 100 USDC into Camno', 'deposit 100 USDC with my kin', 'deposit 100 USDC on Solana']) expect(step(session(), text, kamino({ network: null })).reply, text).toMatchObject({ kind: 'CLARIFICATION', options: ['Kamino Lend', 'Jupiter Lend'] });
     // The model hears which one is missing (a coded outcome that holds nothing private).
     expect(step(session(), 'deposit 100 USDC on Solana', kamino()).feedback?.options).toEqual(['Kamino Lend', 'Jupiter Lend']);
     expect(step(session(), 'supply 100 USDC to Kamino', supply()).reply.command).toBeUndefined();
@@ -297,7 +298,8 @@ describe('each step goes to the protocol and network it was typed for', () => {
   it('a goal says its protocol, and one on Solana without it is asked', () => {
     const goal = (text: string, protocol: string | null, network: string | null) => call(session(), text, 'plan_workflow_for_goal', { goal: { source: { network, asset: 'USDC', amount: '100' }, target: { network: null, asset: null, use: 'SUPPLY' }, protocol } }).reply;
     expect(goal('Put 100 USDC to work on Kamino', 'KAMINO_LEND', null).command).toMatchObject({ input: { selection: { protocol: 'kamino-lend' } } });
-    expect(goal('Deposit 100 USDC into kamno finance', 'KAMINO_LEND', null)).toMatchObject({ kind: 'CLARIFICATION', options: ['Kamino Lend', 'Jupiter Lend'] });
+    expect(goal('Deposit 100 USDC into kamno finance', 'KAMINO_LEND', null).command).toMatchObject({ input: { selection: { protocol: 'kamino-lend' } } });
+    expect(goal('Deposit 100 USDC into karino finance, the big one', 'JUPITER_LEND', null)).toMatchObject({ kind: 'CLARIFICATION', options: ['Kamino Lend', 'Jupiter Lend'] });
     expect(goal('put 100 USDC to work on Solana', null, 'SOLANA')).toMatchObject({ kind: 'CLARIFICATION', options: ['Kamino Lend', 'Jupiter Lend'] });
   });
   it('a provider named to rule it out chooses nothing, and "test" is no test network', () => {
@@ -805,6 +807,14 @@ describe('payments to addresses the person wrote', () => {
     }
     // Two were written: which of them is the person's to say.
     const two = session(); said(two, `is ${B} a contract?`, 'It is a wallet.'); step(two, `send 10 USDC on Base to ${A} please`, send({ recipient: A })); two.apply(); expect(again(two, 'y otros 5 usdc en base para el de antes').reply.command).toBeUndefined();
+  });
+  it('in a chat that applies nothing, the last send is the one FloFi just proposed', () => {
+    const chat = session(); step(chat, `send 10 USDC on Base to ${ANA} please`, send({ recipient: ANA })); const { reply } = step(chat, 'whoever got that one gets 5 USDC on Base as well', send({ amount: '5' }), { reuse: { from: { step: 'TRANSFER', ordinal: 'LAST' }, fields: ['recipient'] } });
+    expect(reply.command).toMatchObject({ input: { amount: '5', recipient: ANA } }); expect(step(session(), 'the same wallet gets 5 USDC on Base', send({ amount: '5' }), { reuse: { from: { step: 'TRANSFER', ordinal: 'LAST' }, fields: ['recipient'] } }).reply.command).toBeUndefined();
+  });
+  it('a bridge says what arrives in the language of the answer', () => {
+    const notes = (language: 'EN' | 'PT', destination: 'ARBITRUM' | 'SOLANA') => step(session(), 'pode levar 10 USDC da Base pra lá? bridge 10 USDC from Base to Arbitrum or Solana', act.bridge({ sourceNetwork: 'BASE', destinationNetwork: destination, asset: 'USDC', amount: '10' }), { language }).reply.notes.join('\n');
+    for (const destination of ['ARBITRUM', 'SOLANA'] as const) { expect(notes('PT', destination)).toMatch(/fundos reais/i); expect(notes('PT', destination)).not.toMatch(/Real funds|arrives as/); expect(notes('EN', destination)).toMatch(/real funds/i); }
   });
   it('in a chat that keeps no contacts, an address to save does not hold back the swap beside it', () => {
     const text = `salva ${ANA} como Ana e troca 10 USDC por ETH na Base`, chat = step(session(), text, swap({ amount: '10' }), {}); expect(chat.reply.kind, 'on the web saving is a call of its own').toBe('CLARIFICATION');

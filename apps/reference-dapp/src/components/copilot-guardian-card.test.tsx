@@ -51,7 +51,7 @@ describe('a new Guardian', () => {
     f.create.mockResolvedValue(answer([EVM_A, ruleId('a')]));
     await press('Create');
     expect(f.create).toHaveBeenCalledWith(expect.objectContaining({ mode: 'NOTIFY', expression: expect.objectContaining({ root: expect.objectContaining({ metric: 'HEALTH_FACTOR', value: '1.8' }) }) }), [EVM_A], 'a'.repeat(26));
-    expect(said).toEqual([{ ids: [ruleId('a')], text: 'Guardian created.' }]); expect(records).toEqual([]);
+    expect(said).toEqual([{ ids: [ruleId('a')], text: 'Guardian created: Loan Guardian · Aave V3. Health factor is below 1.8.' }]); expect(records).toEqual([]);
   });
   it('waits while a value is none, and says so on the field', () => {
     put(draft());
@@ -61,12 +61,26 @@ describe('a new Guardian', () => {
   it('in two wallets, when one refuses: says which and why, keeps the values, and asks again under the same id for what is missing', async () => {
     put(draft()); f.create.mockResolvedValueOnce(answer([EVM_A, ruleId('a')], [EVM_B, null, 'AUTOMATION_RULE_LIMIT']));
     await press('Create');
-    expect(said).toEqual([{ ids: [ruleId('a')], text: 'Created in 1 of 2 wallets.' }]);
+    expect(said).toEqual([{ ids: [ruleId('a')], text: 'Loan Guardian · Aave V3: Created in 1 of 2 wallets.' }]);
     const after = text(show()); expect(after).toContain('This wallet reached its limit of automations and Guardians.'); expect(after).toMatch(/0xb2/);
     expect(inputs().every(node => node.props.disabled)).toBe(true);
     f.create.mockResolvedValueOnce(answer([EVM_A, ruleId('a')], [EVM_B, ruleId('b')]));
     await press('Try again');
-    expect(f.create.mock.calls[1]).toEqual(f.create.mock.calls[0]); expect(records).toEqual([]); expect(said.at(-1)!.text).toBe('Guardian created.');
+    expect(f.create.mock.calls[1]).toEqual(f.create.mock.calls[0]); expect(records).toEqual([]); expect(said.at(-1)!.text).toMatch(/^Guardian created: Loan Guardian · Aave V3\. /);
+  });
+  it('of two created from one message, each says which it is, in both languages', async () => {
+    const under = (value: string) => ({ version: 1, checkEveryMinutes: 15, root: { op: 'IS', id: 'c1', metric: 'HEALTH_FACTOR', comparison: 'LT', value, subject: { position: 'EACH' } } }) as never;
+    for (const [language, first, second] of [['EN', 'Guardian created: Loan Guardian · Aave V3. Health factor is below 1.4.', 'Guardian created: Loan Guardian · Aave V3. Health factor is below 1.8.'], ['PT', 'Guardian criado: Loan Guardian · Aave V3. Fator de saúde está abaixo de 1,4.', 'Guardian criado: Loan Guardian · Aave V3. Fator de saúde está abaixo de 1,8.']] as const) {
+      f.language = language; said = []; f.create.mockResolvedValue(answer([EVM_A, ruleId('a')])); records = ['a', 'b'].map((letter, at) => ({ proposalId: letter.repeat(26), key: 'k', card: draft({ wallets: [EVM_A], settings: settings({ expression: under(at ? '1.8' : '1.4') }) }) }));
+      for (const label of language === 'EN' ? ['Create', 'Create'] : ['Criar', 'Criar']) await press(label); expect(said.map(item => item.text)).toEqual([first, second]); expect(records).toEqual([]);
+    }
+  });
+  it('each change names the account of the page, when the chat gives it, and nothing else of what is sent differs', async () => {
+    const shown = (card: GuardianCard) => host.render(() => drawn(<GuardianCards records={[{ proposalId: 'a'.repeat(26), key: 'k', card }]} owner={EVM_A as never} disabled={false} scope="page" onChoose={() => undefined} onChange={() => undefined}/>)), held = guardianRule(EVM_A, 'a', guardianView('LENDING'));
+    f.create.mockResolvedValue(answer([EVM_A, ruleId('a')])); f.change.mockResolvedValue(answer([EVM_A, ruleId('a')])); f.edit.mockResolvedValue(answer([EVM_A, ruleId('a')])); holding(guardiansView([held], { wallets: [EVM_A] })); const click = async (card: GuardianCard, label: string) => { host.unmount(); host = new HookHarness(); await (all(shown(card)).find(node => node.type === 'button' && text(node).includes(label))!.props.onClick as () => unknown)(); };
+    await click(draft({ wallets: [EVM_A] }), 'Create'); expect(f.create.mock.calls[0]!.slice(1)).toEqual([[EVM_A], 'a'.repeat(26), 'page']);
+    await click({ kind: 'CHANGE', change: 'PAUSE', items: [{ id: guardianId('a'), name: 'Loan', detail: '' }], chosen: [guardianId('a')] } as never, 'Pause'); expect(f.change.mock.calls[0]!.slice(1)).toEqual(['PAUSE', 'page']);
+    await click({ kind: 'EDIT', id: guardianId('a'), settings: settings() } as never, 'Save'); expect(f.edit.mock.calls[0]!.at(-1)).toBe('page');
   });
   it('one that reads no wallet yet asks for the proof and creates nothing', () => {
     holding(guardiansView([], { wallets: [] })); put(draft({ wallets: [] }));

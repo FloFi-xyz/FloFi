@@ -123,6 +123,12 @@ describe('nothing older or already done answers for something newer', () => {
     const c = chat(), out = await c.say('warn me when nope passes 2, and swap 10 USDC to ETH on Base', { calls: [bad, steps([swap()])] }, { calls: [good, steps([swap()])] }); expect(out.action).toBe('PROPOSE'); expect(out.texts).toHaveLength(1); expect(out.texts[0]).toMatch(/^If the ETH price is below/); expect(out.state.signing).toBe(true);
     const d = chat(), again = await d.say(`warn me if ETH drops under 3000 and send 5 USDC to ${ANA} on Base`, { calls: [good, steps([{ type: 'TRANSFER', network: 'BASE', asset: 'USDC', amount: '5', recipient: EVIL }])] }, { calls: [good, steps([{ type: 'TRANSFER', network: 'BASE', asset: 'USDC', amount: '5', recipient: ANA }])] });
     expect(again.command).toMatchObject({ input: { recipient: ANA } }); expect(again.links).toHaveLength(1); expect((await d.say('thanks', { text: 'Any time.' })).said).toHaveLength(4);
+    // The same when the plan came first and is done, and with a second change that had no room in either answer.
+    const e = chat(), five = steps([swap({ amount: '5' })]), sol = alert('SOL', 'LT', '100');
+    const third = await e.say('swap 10 USDC to ETH on Base, swap 5 USDC more to ETH there, and warn me when SOL is under 100', { calls: [steps([swap()]), five, alert('BTC', 'LT', '100')] }, { calls: [steps([swap()]), five, sol] });
+    expect(third.command).toMatchObject({ input: { amount: '10' } }); expect(third.links).toHaveLength(1); expect(third.texts.filter(text => /not done|one thing|one at a time/i.test(text))).toEqual(['Not done: the other request about the plan. Ask for it again.']);
+    // Asked to correct the alert, the model only says the swap again: the swap is not lost, and FloFi's question about the alert is still there.
+    const only = await chat().say('swap 10 USDC to ETH on Base and tell me when SOL is under 100', { calls: [steps([swap()]), alert('BTC', 'LT', '100')] }, { calls: [steps([swap()])] }); expect(only.command).toMatchObject({ input: { amount: '10' } }); expect(only.texts.at(-1)).toMatch(/^Which token do you mean: SOL or BTC\?/);
   });
   it('"the second" of a list of Guardians is still that one after something else was said', async () => {
     const c = chat(); await c.say('my guardians', { calls: [guardians({ op: 'LIST' })] }); await c.say('what is a health factor?', { text: 'A ratio.' });
@@ -141,7 +147,7 @@ describe('nothing older or already done answers for something newer', () => {
 describe('what was not done is said, and what was read from words too', () => {
   it('beside a proposal, whose picture holds no note', async () => {
     const c = chat({ language: 'PT' }), out = await c.say('troca vinte USDC por ETH na Base, e separado cinco USDC na Arbitrum', { calls: [steps([swap({ amount: '20', amountSaid: 'vinte USDC' })]), steps([swap({ amount: '5', amountSaid: 'cinco USDC', network: 'ARBITRUM' })])] });
-    expect(out.replies.map(reply => reply.text)).toEqual(['“vinte USDC” → 20 USDC']); expect(out.after!.map(reply => reply.text)).toEqual(['O resto não foi feito. Peça depois disto.']); expect(out.notes.join()).not.toMatch(/→|resto/); expect(out.state.signing).toBe(false);
+    expect(out.replies.map(reply => reply.text)).toEqual(['“vinte USDC” → 20 USDC']); expect(out.after!.map(reply => reply.text)).toEqual(['Não fiz: o outro pedido sobre o plano. Peça de novo.']); expect(out.notes.join()).not.toMatch(/→|Não fiz/); expect(out.state.signing).toBe(false);
   });
   it('when the provider stops after FloFi took a part of the message', async () => {
     const lookup = ['flofi_reference', { kind: 'CONCEPT', id: 'SLIPPAGE' }] as const;

@@ -104,7 +104,7 @@ test('Guardians: one is created from its card, listed, and paused only when its 
   agent.calls([call('manage_guardians', { op: 'CREATE', guardians: [{ type: 'LENDING', conditions: [{ metric: 'HEALTH_FACTOR', comparison: 'LT', threshold: '1.4' }] }] })]);
   await say(page, 'watch my loans and tell me if the health factor goes under 1.4');
   const draft = card(page, 'Loan Guardian'); await expect(draft).toContainText('Health factor is below 1.4'); expect(await state()).toEqual([]);
-  await button(draft, 'Create').click(); await expect(log(page)).toContainText('Guardian created.'); expect(await state()).toEqual(['ACTIVE']);
+  await button(draft, 'Create').click(); await expect(log(page)).toContainText('Guardian created: Loan Guardian'); expect(await state()).toEqual(['ACTIVE']);
   agent.calls([call('manage_guardians', { op: 'LIST' })]); await say(page, 'which guardians do I have?');
   expect((await lastAnswer(page)).map(part => part.text).join(' ')).toContain('Loan Guardian');
   agent.calls([call('manage_guardians', { op: 'PAUSE', which: { ref: 'SHOWN' } })]); await say(page, 'pause that one');
@@ -112,6 +112,32 @@ test('Guardians: one is created from its card, listed, and paused only when its 
   await button(pause, 'Pause').click(); await expect(log(page)).toContainText('Paused.'); expect(await state()).toEqual(['PAUSED']); await expect(pause).toHaveCount(0);
   // Neither which Guardians there are nor what they watch is told to the model.
   agent.says('All right.'); await say(page, 'ok'); kept(agent, [/loan guardian/i], 1);
+  await unasked(page); networkGuard.assertClean();
+});
+
+test('two Guardians made in one turn say which each is, and "which one" is a choice of two lines at any width', async ({ page, agent, networkGuard }) => {
+  await open(page); const loan = (threshold: string) => ({ type: 'LENDING', conditions: [{ metric: 'HEALTH_FACTOR', comparison: 'LT', threshold }] }), drafts = card(page, 'Loan Guardian');
+  agent.calls([call('manage_guardians', { op: 'CREATE', guardians: [loan('1.4'), loan('1.8')] })]); await say(page, 'watch my loans under 1.4 and under 1.8'); await expect(drafts).toHaveCount(2);
+  for (const value of ['1.4', '1.8']) { await button(drafts.first(), 'Create').click(); await expect(log(page)).toContainText(`Guardian created: Loan Guardian. Health factor is below ${value}.`); }
+  agent.calls([call('manage_guardians', { op: 'EDIT', which: { ref: 'MATCHING' }, set: { threshold: { value: '1.6', unit: 'RATIO' } } })]); await say(page, 'make it 1.6');
+  const choice = log(page).getByRole('group', { name: 'Choose', exact: true }), options = choice.getByRole('button'); await expect(options).toHaveCount(2);
+  for (const width of [320, 390, 1440]) {
+    await page.setViewportSize({ width, height: 844 }); expect(await fits(page), `${width}px`).toEqual([]);
+    for (const option of await options.all()) {
+      const drawn = await option.evaluate(element => { const [name, detail] = [...element.children] as HTMLElement[], box = element.getBoundingClientRect(), top = name!.getBoundingClientRect(), below = detail!.getBoundingClientRect(); return { inside: [top, below].every(item => item.left >= box.left && item.right <= box.right && item.top >= box.top && item.bottom <= box.bottom), below: below.top >= top.bottom - 1, sameStart: Math.abs(top.left - below.left) <= 1, radius: getComputedStyle(element).borderTopLeftRadius, words: name!.innerText }; });
+      expect(drawn, `${width}px`).toMatchObject({ inside: true, below: true, sameStart: true }); expect(Number.parseFloat(drawn.radius)).toBeLessThan(40);
+    }
+  }
+  await unasked(page); networkGuard.assertClean();
+});
+
+test('with another account signed in since the page was opened, its cards read and change nothing, and say why', async ({ page, agent, networkGuard }) => {
+  const { wallet } = await open(page); agent.calls([propose([price('ETH', 'LT', '3000')])]); await say(page, 'warn me when ETH is under 3000');
+  const proposal = card(page, 'Automation proposal'), other = 'This browser is now signed in to another account. Reload the page.'; await expect(button(proposal, 'Create automation')).toBeEnabled();
+  // Another tab of the same browser signs in to a second account: the session is the browser's, and this page is still the first one's.
+  await signedIn(page, createTestWallet()); await button(proposal, 'Create automation').click(); await expect(proposal).toContainText(other); expect(await rules(wallet)).toEqual([]);
+  agent.calls([call('manage_automations', { op: 'LIST' })]); await say(page, 'which automations do I have?'); await expect(card(page, 'Your automations')).toContainText(other); await expect(card(page, 'Your automations')).not.toContainText('no saved automations');
+  agent.calls([call('manage_guardians', { op: 'LIST' })]); await say(page, 'and my guardians?'); await expect(log(page)).toContainText('The account changed. Open the page again.');
   await unasked(page); networkGuard.assertClean();
 });
 
@@ -186,6 +212,95 @@ test('an answer grows where it is until it is whole: no word of it is taken back
   networkGuard.assertClean();
 });
 
+test('the first message, sent from the start page, is answered as it is written like every one after it', async ({ page, agent, networkGuard }) => {
+  await open(page); const field = page.locator('main#workspace[data-ready] textarea'), words = ['Slippage is ', 'the gap between ', 'the price you ', 'see and the ', 'price you get. ', 'You set the most ', 'you accept.'], whole = words.join('');
+  // Every text of the wait and of the answer, wherever it is drawn: the start page's own line, then the conversation.
+  await field.waitFor(); await page.evaluate(() => {
+    const seen: { waiting: string; text: string; asked: boolean }[] = []; (window as unknown as { seenFirst: typeof seen }).seenFirst = seen;
+    const frame = () => {
+      const rows = [...document.querySelectorAll<HTMLElement>('.chat-messages[role=log] > *')], from = rows.findLastIndex(row => row.classList.contains('chat-row-you')), message = rows[from + 1]?.querySelector<HTMLElement>('.message');
+      const next = { waiting: document.querySelector<HTMLElement>('[data-processing="true"]')?.innerText ?? '', text: (message?.innerText ?? '').replace(/^(FLOFI COPILOT · AI|FLOFI)\n/, '').trim(), asked: from >= 0 }, last = seen.at(-1);
+      if (!last || last.waiting !== next.waiting || last.text !== next.text || last.asked !== next.asked) seen.push(next);
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  });
+  agent.turn({ pieces: words, every: 250 }); await field.fill('what is slippage?'); await field.press('Enter');
+  await expect(log(page)).toContainText(whole); await answered(page);
+  const seen = await page.evaluate(() => (window as unknown as { seenFirst: { waiting: string; text: string; asked: boolean }[] }).seenFirst), written = seen.filter(frame => frame.text).map(frame => frame.text);
+  // One line of waiting, and then the answer itself as it grows: no other wait between them, and nothing of it taken back.
+  expect([...new Set(seen.map(frame => frame.waiting).filter(Boolean))]).toEqual(['Understanding your request and preparing the workflow…']); expect(written.filter(text => WAITING.test(text))).toEqual([]);
+  expect(new Set(written).size, JSON.stringify(written)).toBeGreaterThan(3); expect(written.at(-1)).toBe(whole); for (const [at, text] of written.entries()) if (at) expect(text.startsWith(written[at - 1]!), `${written[at - 1]}\n---\n${text}`).toBe(true);
+  expect(await lastAnswer(page)).toHaveLength(1); await expect(log(page).locator('.chat-row-you')).toHaveCount(1); await expect(page.locator('#mock-prompt')).toHaveValue('');
+  // Back on the start page nothing of what was sent is left in its field.
+  agent.says('Noted.'); await say(page, 'thanks'); expect(agent.requests.at(-1)!.messages.map(message => message.role)).toEqual(['user', 'assistant', 'user']);
+  networkGuard.assertClean();
+});
+
+test('a first message with something to do is on screen part by part, as it is done', async ({ page, agent, networkGuard }) => {
+  const { account } = await open(page), field = page.locator('main#workspace[data-ready] textarea'), held: (() => void)[] = [];
+  // The second thing waits: the first one is answered meanwhile, and is not kept from the person.
+  await page.route('**/api/dashboard/snapshot', async route => { await new Promise<void>(resolve => { held.push(resolve); }); await route.fulfill({ json: { ok: false, code: 'PORTFOLIO_BUSY' } }); });
+  agent.calls([call('manage_recipients', { op: 'SAVE', label: 'Marina', address: MARINA }), call('show_portfolio_report', { ask: 'TOTAL' })]);
+  await field.fill(`save ${MARINA} as Marina and tell me how much I have`); await field.press('Enter'); await expect(log(page)).toContainText('Saved “Marina”'); expect(await contactsOf(account)).toHaveLength(1); await expect.poll(() => held.length).toBeGreaterThan(0);
+  await expect(page.locator('.chat-form .chat-send')).toHaveAttribute('aria-busy', 'true'); for (const go of held) go(); await answered(page); expect(await lastAnswer(page)).toHaveLength(2);
+  networkGuard.assertClean();
+});
+
+/** Where a button is inside its card and on the page, at every frame it is drawn. */
+async function watchButton(page: Page, name: string) {
+  await page.evaluate(name => {
+    const seen: { top: number; texts: string }[] = []; (window as unknown as { seenButton: typeof seen }).seenButton = seen;
+    const frame = () => {
+      const cards = [...document.querySelectorAll<HTMLElement>('.chat-messages section.copilot-automation-proposal')], card = cards.at(-1), button = card && [...card.querySelectorAll<HTMLElement>('button')].find(item => item.textContent === name);
+      if (card && button && getComputedStyle(button).visibility === 'visible') {
+        // What a person sees: not what only a screen reader gets, nor the room of what is not there yet.
+        const walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT), parts: string[] = [];
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) { const box = node.parentElement!.getBoundingClientRect(); if (box.width > 1 && box.height > 1 && getComputedStyle(node.parentElement!).visibility === 'visible') parts.push(node.textContent!); }
+        const next = { top: Math.round(button.getBoundingClientRect().top - card.getBoundingClientRect().top), texts: parts.join(' ') }, last = seen.at(-1); if (!last || last.top !== next.top || last.texts !== next.texts) seen.push(next);
+      }
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }, name);
+  return () => page.evaluate(() => (window as unknown as { seenButton: { top: number; texts: string }[] }).seenButton);
+}
+for (const [width, language] of [[1440, 'EN'], [390, 'PT'], [320, 'EN']] as const) test(`the button of a proposal stays where it was drawn while its values are read, and is on screen when they are there (${width}px, ${language})`, async ({ page, agent, networkGuard }) => {
+  const pt = language === 'PT', name = pt ? 'Criar automação' : 'Create automation'; if (pt) await chooseLanguage(page.context(), 'PT');
+  await page.setViewportSize({ width, height: 700 }); await open(page); agent.says('One. Two. Three.\n\n'.repeat(12)); await say(page, 'hi');
+  const reads: (() => void)[] = []; await page.route('**/api/automations/preview', async route => { await new Promise<void>(resolve => { reads.push(resolve); }); await route.fallback(); });
+  const seen = await watchButton(page, name), rule = { kind: 'CONDITION', condition: { root: 'g', nodes: [{ id: 'g', type: 'ALL', of: ['a', 'b'] }, { id: 'a', type: 'COMPARE', metric: 'PRICE', side: 'LT', value: '3000', about: { type: 'ASSET', asset: 'ETH' } }, { id: 'b', type: 'COMPARE', metric: 'PRICE', side: 'GT', value: '90000', about: { type: 'ASSET', asset: 'BTC' } }] } };
+  agent.calls([propose([rule])]); await say(page, pt ? 'me avisa se o ETH cair de 3000 com o BTC acima de 90000' : 'tell me if ETH is under 3000 while BTC is over 90000');
+  const proposal = card(page, pt ? 'Proposta de automação' : 'Automation proposal'), create = button(proposal, name), values = proposal.getByRole('region', { name: pt ? 'Valores agora' : 'Values now', exact: true });
+  await expect(create).toBeVisible(); await expect.poll(() => reads.length).toBe(1); await expect(create).toBeInViewport({ ratio: 1 }); await expect(values).not.toContainText('$3,400');
+  await page.waitForTimeout(300); for (const go of reads) go(); await expect(values).toContainText(pt ? '$3.400' : '$3,400'); await page.waitForTimeout(300); await expect(create).toBeInViewport({ ratio: 1 });
+  const frames = await seen(); expect(new Set(frames.map(frame => frame.top)).size, JSON.stringify(frames)).toBe(1); expect(frames.map(frame => frame.texts).filter(text => /Loading|Reading the values|Carregando|Lendo/.test(text))).toEqual([]);
+  // The button is not against the box above it.
+  const [box, press] = [await values.boundingBox(), await create.boundingBox()]; expect(press!.y - (box!.y + box!.height)).toBeGreaterThanOrEqual(12); expect(await fits(page)).toEqual([]);
+  networkGuard.assertClean();
+});
+
+test.describe('a card that loads its content later', () => {
+  test.use({ touchPhone: true });
+  test('shows its button when it is whole, and never takes the conversation from someone who is reading above', async ({ page, agent, networkGuard }) => {
+    const { wallet } = await open(page), end = () => log(page).evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop), reads: (() => void)[] = []; let hold = false;
+    for (const [asset, value] of [['ETH', '3000'], ['BTC', '90000']] as const) {
+      agent.calls([propose([price(asset, 'LT', value)])]); await say(page, `tell me when ${asset} is under ${value}`); const last = card(page, 'Automation proposal').last(); await button(last, 'Create automation').click(); await expect(last).toContainText('Automation created');
+    }
+    expect(await rules(wallet)).toHaveLength(2);
+    // The list of automations is a server action of this page: held back, then answered by the page's own server.
+    await page.route('**/app', async route => { if (hold && route.request().method() === 'POST') await new Promise<void>(resolve => { reads.push(resolve); }); await route.fallback(); });
+    const release = () => { hold = false; for (const go of reads.splice(0)) go(); }, list = card(page, 'Your automations');
+    hold = true; agent.calls([call('manage_automations', { op: 'PAUSE', target: { all: true } })]); await say(page, 'pause all of them'); await expect(list).toBeVisible(); await expect(list).not.toContainText('ETH'); release();
+    await expect(list).toContainText('BTC'); await expect(button(list, 'Pause 2 automations')).toBeInViewport({ ratio: 1 }); await expect(button(list, 'Close')).toBeInViewport({ ratio: 1 }); expect(await end()).toBeLessThanOrEqual(24);
+    hold = true; agent.calls([call('manage_automations', { op: 'ARCHIVE', target: { asset: 'ETH' } })]); await say(page, 'and delete the ETH one'); await expect(list).toBeVisible(); await expect(list).not.toContainText('ETH');
+    await log(page).evaluate(element => { element.scrollTop = 0; }); await page.waitForTimeout(100); release(); await expect(list).toContainText('ETH'); await page.waitForTimeout(300); expect(await log(page).evaluate(element => element.scrollTop)).toBe(0);
+    // Deleting looks like every other deletion of the chat.
+    await expect(button(list, 'Archive (delete)')).toHaveAttribute('data-variant', 'destructive'); expect((await rules(wallet)).map(rule => rule.state)).toEqual(['ACTIVE', 'ACTIVE']);
+    await unasked(page); networkGuard.assertClean();
+  });
+});
+
 test('what the model wrote beside a request stays where it was written, and FloFi\'s own answer comes below it', async ({ page, agent, networkGuard }) => {
   await open(page, [{ label: 'Bruno', address: BRUNO, ecosystem: 'EVM' }]); agent.says('Hello.'); await say(page, 'hi');
   const seen = await watchAnswer(page); agent.turn({ pieces: ['A contact is ', 'a name for ', 'a public address.'], every: 90, calls: [call('manage_recipients', { op: 'LIST' })] });
@@ -193,6 +308,15 @@ test('what the model wrote beside a request stays where it was written, and FloF
   const written = (await seen()).filter(frame => frame.text !== 'Hello.' && !WAITING.test(frame.text));
   expect((await lastAnswer(page)).map(part => part.text)).toEqual(['A contact is a name for a public address.', 'You have 1 saved contact.', expect.stringMatching(/^1? ?Bruno/)]);
   for (const [at, frame] of written.entries()) if (at) expect(frame.text.startsWith(written[at - 1]!.text), `${written[at - 1]!.text}\n---\n${frame.text}`).toBe(true);
+  networkGuard.assertClean();
+});
+
+test('while the contacts cannot be read nothing goes to the model: the person is told, and one press sends the message with the name kept here', async ({ page, agent, networkGuard }) => {
+  await page.route('**/api/app/reads?read=recipients', async route => { await reading; await route.fallback(); }); let read = () => {}; const reading = new Promise<void>(resolve => { read = resolve; });
+  await open(page, [{ label: 'Marina', address: MARINA, ecosystem: 'SOLANA' }]); await send(page, 'is Marina one of my contacts?'); await answered(page);
+  expect((await lastAnswer(page)).map(part => part.text)).toEqual(['FloFi could not read your contacts, so nothing was sent or changed. Send again']); expect(agent.bodies).toEqual([]); expect(await fits(page)).toEqual([]);
+  read(); agent.says('Yes, [#1] is.'); await button(log(page), 'Send again').click(); await answered(page); expect((await lastAnswer(page)).map(part => part.text)).toEqual(['Yes, Marina is.']);
+  expect(agent.bodies).toHaveLength(1); kept(agent, ['marina', MARINA]); expect(agent.requests[0]!.messages.at(-1)!.text).toBe('is [#1] one of my contacts?');
   networkGuard.assertClean();
 });
 

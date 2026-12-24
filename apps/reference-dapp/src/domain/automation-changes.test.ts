@@ -29,6 +29,18 @@ const after = (outcome: ChangeOutcome): AutomationInput => { if (outcome.kind !=
 const sentence = (input: AutomationInput) => input.kind === 'PRICE_TRIGGER' ? conditionSentence(expressionOfInput(input), 'EN', input.timezone) : '';
 const root = (input: AutomationInput) => (input as Extract<AutomationInput, { expression: unknown }>).expression!.root;
 
+describe('what a change spends and watches was said by the person', () => {
+  const amount = (value: string, said: readonly string[], op = 'SET') => change(DCA, [{ type: 'AMOUNT', op, value }], context({ said }));
+  it('an amount to spend nobody said is asked for, and nothing is changed', () => {
+    for (const said of ['only on Fridays now', 'make it bigger', 'muda pra sexta', 'mejor los viernes']) expect(amount('500', [said]), said).toMatchObject({ kind: 'REFUSED', text: expect.stringContaining('USDC') });
+    for (const [value, said, op, becomes] of [['50', 'make it 50', 'SET', '50'], ['50', 'agora cinquenta', 'SET', '50'], ['50', 'que sean cincuenta', 'SET', '50'], ['5', 'add 5 to it', 'INCREASE', '15'], ['10', 'dobra o valor', 'INCREASE', '20']] as const) expect(after(amount(value, [said], op)), said).toMatchObject({ action: { amount: becomes } });
+  });
+  it('a part that is added is of the token they named', () => {
+    const eth = trigger(is('c1', 'ETH', 'LT', '3000')), add = (asset: string, said: string) => change(eth, [{ type: 'ADD', join: 'ANY', condition: { root: 'a', nodes: [{ id: 'a', type: 'COMPARE', metric: 'PRICE', side: 'GT', value: '200', about: { type: 'ASSET', asset } }] } }], context({ said: [said] }));
+    expect(add('SOL', 'in the ETH alert, also when SOL is over 200').kind).toBe('CHANGED'); expect(add('SOL', 'no alerta do ETH, e também a solana acima de 200').kind).toBe('CHANGED');
+    expect(add('BTC', 'also when SOL is over 200')).toMatchObject({ kind: 'REFUSED', text: expect.stringMatching(/SOL/) });
+  });
+});
 describe('one value changes and nothing else does', () => {
   it('"raise ETH by 100" and "make it 100" are different numbers, and every other part is the same, ids included', () => {
     const before = JSON.stringify(ALERT), by = after(change(ALERT, [{ type: 'VALUE', about: { asset: 'ETH' }, op: 'INCREASE', value: '100', unit: 'USD' }])), to = after(change(ALERT, [{ type: 'VALUE', about: { asset: 'ETH' }, op: 'SET', value: '100' }]));
@@ -111,7 +123,7 @@ describe('schedules, trades and what cannot change', () => {
     expect(after(next)).toMatchObject({ name: 'My alert', expiresAt: '2027-01-31T00:00:00Z', expression: { root: { id: 's1', node: { id: 'c1' } } } }); expect(after(replaceRule(TRADE, { ...TRADE, condition: { ...(TRADE as { condition: object }).condition, threshold: '2800' } } as AutomationInput, 'EN'))).toMatchObject({ condition: { threshold: '2800' } }); expect(replaceRule(DCA, ALERT, 'EN').kind).toBe('REFUSED');
   });
   it('shows only what is different, and a number that is not in the words', () => {
-    const next = change(DCA, [{ type: 'AMOUNT', value: '20' }, { type: 'SCHEDULE', weekday: 'FRI' }], context({ said: ['make it twenty and on fridays'] })); expect(next).toMatchObject({ notes: ['Check these numbers: 20.'] }); expect(ruleDifferences(DCA, after(next), 'EN')).toEqual([{ label: 'Schedule', from: 'Every Monday at 09:00 (America/Sao_Paulo)', to: 'Every Friday at 09:00 (America/Sao_Paulo)' }, { label: 'Amount', from: '10 USDC', to: '20 USDC' }]);
+    const next = change(DCA, [{ type: 'AMOUNT', value: '20' }, { type: 'SCHEDULE', weekday: 'FRI' }], context({ said: ['make it twenty and on fridays'] })); expect(next).toMatchObject({ notes: [] }); expect(ruleDifferences(DCA, after(next), 'EN')).toEqual([{ label: 'Schedule', from: 'Every Monday at 09:00 (America/Sao_Paulo)', to: 'Every Friday at 09:00 (America/Sao_Paulo)' }, { label: 'Amount', from: '10 USDC', to: '20 USDC' }]);
     expect(ruleDifferences(TRADE, { ...TRADE, timezone: 'UTC' } as AutomationInput, 'PT')).toEqual([{ label: 'Fuso horário', from: 'America/Sao_Paulo', to: 'UTC' }]); for (const recall of Object.values(AUTOMATION_RECALL)) expect(recall).not.toMatch(/\d|\$/); expect(askedRecall({ op: 'PAUSE', target: ANY_RULE })).toBe('Flofi showed the user a card to pause a saved automation. Nothing changed yet: it waits for their button.'); expect(askedRecall({ op: 'LIST', target: ANY_RULE })).toBe(AUTOMATION_RECALL.LIST);
   });
 });

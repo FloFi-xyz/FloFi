@@ -194,6 +194,10 @@ export const AGENT_COPY = {
     share: 'FloFi can use a share of your balance for one step at a time.',
     paymentWhich: 'Which payment do you mean?',
     openOrPlan: 'Do you mean the request still open, or a step in the plan?', protocol: 'protocol',
+    unasked: (typed: string, now: string) => `You did not mention ${typed}. Keep ${now}, or change to ${typed} too?`,
+    whoReceives: (people: readonly string[]) => `Who receives it: ${people.slice(0, -1).join(', ')} or ${people.at(-1)}?`, ownWallet: 'your own wallet', ownOption: 'My wallet',
+    whichToken: (tokens: readonly string[]) => `Which token do you mean: ${tokens.join(' or ')}?`,
+    paysOrReceives: (figure: string) => `You wrote ${figure}. Is that what you pay, or what you want to receive?`,
   },
   PT: {
     read: (quote: string, figure: string) => `“${quote}” → ${figure}`,
@@ -205,5 +209,9 @@ export const AGENT_COPY = {
     share: 'O FloFi usa uma parte do seu saldo em um passo de cada vez.',
     paymentWhich: 'Qual pagamento você quer dizer?',
     openOrPlan: 'Você quer dizer o pedido em aberto ou um passo do plano?', protocol: 'protocolo',
+    unasked: (typed: string, now: string) => `Você não falou em ${typed}. Mantenho ${now} ou mudo também para ${typed}?`,
+    whoReceives: (people: readonly string[]) => `Quem recebe: ${people.slice(0, -1).join(', ')} ou ${people.at(-1)}?`, ownWallet: 'a sua própria carteira', ownOption: 'Minha carteira',
+    whichToken: (tokens: readonly string[]) => `Qual token você quer dizer: ${tokens.join(' ou ')}?`,
+    paysOrReceives: (figure: string) => `Você escreveu ${figure}. É quanto você paga ou quanto quer receber?`,
   },
 } as const;

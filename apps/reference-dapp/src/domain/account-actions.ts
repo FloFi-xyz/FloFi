@@ -329,6 +329,14 @@ const settled = <T extends object>(value: T | AccountResolution): value is Accou
  * like that one, it waits for its button, whoever wrote the words (a message they pasted holds a name and an address too).
  */
 const passedOn = (label: string, own: string | null, facts: AccountFacts): boolean => facts.masks.some(mask => mask.id !== own && recipientLabelKey(mask.label) === recipientLabelKey(label) && facts.recipients.list.some(({ id }) => id === mask.id));
+/**
+ * The contacts a new name may be for, when the message names one by its whole name and the call is about another ("rename Ana to Aninha", with the mark of Mariana): a new name is written at once, so it is
+ * asked first. A name inside the new one ("call her Ana Paula") names nobody, and a message that names no contact ("call her Aninha") is the model's to read.
+ */
+function namedInstead(target: SavedRecipientView, label: string, facts: AccountFacts): Several | null {
+  const at = facts.words.at(-1) ?? '', said = at.replaceAll(label, ' '), called = facts.recipients.list.filter(recipient => matchSavedRecipients(said, [recipient]).kind === 'ONE');
+  return !called.length || matchSavedRecipients(at, [target]).kind !== 'NONE' ? null : { some: [...called.map(({ id }) => id), target.id], how: 'PART' };
+}
 function recipients(asked: Extract<AccountAsk, { readonly area: 'RECIPIENTS' }>, facts: AccountFacts, language: Language, picked: string | undefined): AccountResolution {
   const { state, list } = facts.recipients;
   if (state !== 'READY') return refuse(text.recipientsClosed(state, language), state === 'SIGNED_OUT' ? { kind: 'PAGE', page: 'CONTACTS' } : null);
@@ -358,6 +366,8 @@ function recipients(asked: Extract<AccountAsk, { readonly area: 'RECIPIENTS' }>,
     const name = contactName(asked.label, target.id, facts, language);
     if (settled(name)) return about(name, target.id);
     if (name.label === target.label) return show(text.sameName(name.label, language), { kind: 'LIST', area: 'RECIPIENTS', only: [target.id] });
+    const instead = picked ? null : namedInstead(target, name.label, facts);
+    if (instead) return which(instead, named, asked, 'RECIPIENTS', language);
     const write: AccountWrite = { op: 'RECIPIENT_RENAME', id: target.id, from: target.label, address: target.address, label: name.label };
     return wrote(name.label, facts) && !passedOn(name.label, target.id, facts) ? { kind: 'DO', write } : confirm(write, language);
   }

@@ -181,8 +181,8 @@
 .editor .conversation :global(.chat-action):hover:not(:disabled) { border-color: var(--v2-blue-light); color: var(--v2-blue-ink); }
 .editor .conversation :global(.chat-action[data-variant="primary"]) { border-color: var(--v2-blue); background: var(--v2-blue); color: var(--v2-on-blue); font-weight: 600; }
 .editor .conversation :global(.chat-action[data-variant="primary"]):hover:not(:disabled) { border-color: var(--v2-blue-ink); background: var(--v2-blue-ink); color: var(--v2-on-blue); }
-.editor .conversation :global(.chat-action[data-variant="danger"]) { color: var(--v2-red); }
-.editor .conversation :global(.chat-action[data-variant="danger"]):hover:not(:disabled) { border-color: var(--v2-red); color: var(--v2-red); }
+.editor .conversation :global(.chat-action[data-variant="destructive"]) { color: var(--v2-red); }
+.editor .conversation :global(.chat-action[data-variant="destructive"]):hover:not(:disabled) { border-color: var(--v2-red); color: var(--v2-red); }
 .editor .conversation :global(.chat-action):disabled { opacity: .55; cursor: not-allowed; }
 /* An amount shortcut names its share and the exact amount side by side: a small fixed gap keeps "25%" and "0,36 USDC" apart. */
 .editor .conversation :global(.chat-action.amount-shortcut) { gap: 6px; }

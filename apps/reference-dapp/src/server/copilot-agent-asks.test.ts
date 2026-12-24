@@ -4,11 +4,13 @@
  * refused calls, with a change of the plan among them. It shows what FloFi does with the calls it is sent; what a real model sends is measured by the real-model evaluation, never here.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { AGENT_MAX_ASKS, COPILOT_AGENT_VERSION, type CopilotAgentFeedback, type CopilotAgentRequest, type CopilotAgentResult, type CopilotAgentStreamEvent } from '../domain/copilot-agent';
+import { AGENT_MAX_ASKS, COPILOT_AGENT_LIMITS, COPILOT_AGENT_VERSION, type CopilotAgentFeedback, type CopilotAgentRequest, type CopilotAgentResult, type CopilotAgentStreamEvent } from '../domain/copilot-agent';
 import { agentTurnSteps } from '../domain/copilot-conversation';
 import { copilotToolkitOf, type CopilotToolkit } from '../platform/copilot-tools';
 import { runCopilotAgent, type CopilotAgentDeps } from './copilot-agent';
 import { createProviderTransport } from './copilot-providers';
+import { copilotYieldTools } from './copilot-yield-tools';
+import { yieldFixture } from '../test-utils/yield-chat-fixture';
 import { CopilotServiceError, type CopilotHttpResponse, type CopilotTelemetry, type CopilotTransport } from './copilot-service';
 
 type Call = { readonly name: string; readonly args: unknown };
@@ -57,9 +59,9 @@ describe('several things asked in one message', () => {
     const { result, bodies, told } = await turn([{ text: 'Slippage is the gap between quote and fill.', calls: [LANGUAGE, call('manage_wallets', { op: 'TELEPORT' })] }, ask(call('manage_wallets', { op: 'LIST' }))]);
     expect(bodies).toHaveLength(2); expect(told(1)[0]).toEqual(HANDED);
     expect(good(result)).toMatchObject({ text: 'Slippage is the gap between quote and fill.', asks: [{ asked: { area: 'PREFERENCES', op: 'LANGUAGE', value: 'PT' } }, { asked: { area: 'WALLETS', op: 'LIST' } }] });
-    // What it says last is the answer.
-    const spoken = await turn([{ text: 'Let me see.', calls: [LANGUAGE, REFERENCE] }, { text: 'Slippage is the gap.' }]);
-    expect(good(spoken.result)).toMatchObject({ text: 'Slippage is the gap.', asks: [{ kind: 'ACCOUNT' }] });
+    // What it says later follows them.
+    const spoken = await turn([{ text: 'Your language is in the settings.', calls: [LANGUAGE, REFERENCE] }, { text: 'Slippage is the gap.' }]);
+    expect(good(spoken.result)).toMatchObject({ text: 'Your language is in the settings.\n\nSlippage is the gap.', asks: [{ kind: 'ACCOUNT' }] });
   });
   it('count once when the model repeats a call, in the same round or a later one', async () => {
     const { result, told } = await turn([ask(CONTACTS, CONTACTS, REFERENCE), ask(CONTACTS, PORTFOLIO)]);
@@ -152,6 +154,36 @@ describe('with the lean start', () => {
   });
 });
 
+describe('what did not run is named', () => {
+  const left = (result: CopilotAgentResult) => { const { notRun, notRunKinds } = good(result); return [notRun, notRunKinds]; }, BAD = call('manage_guardians', { op: 'PAUSE' });
+  it('one for each call there was no room for, in the order they were asked', async () => {
+    expect(left((await turn([ask(CONTACTS, PORTFOLIO, GUARDIANS, PAUSE, FEE, LANGUAGE)])).result)).toEqual([2, ['GUIDED', 'ACCOUNT']]);
+    expect(left((await turn([ask(propose(), propose({ amount: '20' }), call('workflow_lifecycle', { step: 'REVIEW' }), CONTACTS)])).result)).toEqual([2, ['PLAN', 'PLAN']]);
+    const four = [CONTACTS, LANGUAGE, GUARDIANS, PAUSE]; for (const [extra, kind] of [[PORTFOLIO, 'PORTFOLIO'], [call('show_portfolio_yield', {}), 'EARNING'], [call('set_reply_language', { language: 'PT' }), 'LANGUAGE'], [FEE, 'GUIDED']] as const) expect(left((await turn([ask(...four, extra)])).result)).toEqual([1, [kind]]);
+    expect(left((await turn([ask(...four, propose())])).result)).toEqual([undefined, undefined]);
+  });
+  it('a call the model was told to correct, when the turn stopped before it did', async () => {
+    const failed = new CopilotServiceError('COPILOT_TIMEOUT'), calls = ask(CONTACTS, propose({ amount: 'ten' }), BAD);
+    expect(left((await turn([calls, failed, failed])).result)).toEqual([2, ['PLAN', 'GUARDIANS']]);
+    // One of them was corrected first, with a read beside it.
+    expect(left((await turn([calls, ask(propose(), REFERENCE), failed, failed])).result)).toEqual([1, ['GUARDIANS']]);
+    // Out of rounds: what it still asked for is what did not run, once however often it was asked.
+    expect(left((await turn([ask(CONTACTS, BAD), ask(BAD, BAD)], { budget: { maxRounds: 2 } })).result)).toEqual([1, ['GUARDIANS']]);
+    expect(left((await turn([ask(CONTACTS, REFERENCE), ask(PORTFOLIO, FEE)], { budget: { maxRounds: 1 } })).result)).toEqual([2, ['PORTFOLIO', 'GUIDED']]);
+  });
+  it('or when it left it as it was and said nothing of it; in words it told the person itself', async () => {
+    // Another request in its place is its correction, whatever its kind.
+    expect(left((await turn([ask(CONTACTS, BAD), ask(PAUSE, CONTACTS)])).result)).toEqual([undefined, undefined]);
+    expect(left((await turn([ask(CONTACTS, BAD, propose({ amount: 'ten' })), ask(propose())])).result)).toEqual([1, ['GUARDIANS']]);
+    expect(left((await turn([ask(CONTACTS, BAD), {}])).result)).toEqual([1, ['GUARDIANS']]);
+    expect(left((await turn([ask(CONTACTS, BAD), { text: 'Which one?' }])).result)).toEqual([undefined, undefined]);
+  });
+  it('what FloFi cannot name is counted and left without a name', async () => {
+    expect(left((await turn([ask(CONTACTS, REFERENCE), new CopilotServiceError('COPILOT_TIMEOUT')])).result)).toEqual([1, undefined]);
+    expect(left((await turn([ask(propose(), propose({ amount: '20' }), REFERENCE), new CopilotServiceError('COPILOT_TIMEOUT')])).result)).toEqual([2, ['PLAN']]);
+  });
+});
+
 describe('a turn cut after FloFi was asked for something', () => {
   it('keeps what was asked when the provider fails, runs out of time or the allowance ends, and counts the rest as not done', async () => {
     const first = ask(CONTACTS, REFERENCE);
@@ -175,6 +207,78 @@ describe('a turn cut after FloFi was asked for something', () => {
     const wire = scripted([first]), transport: CopilotTransport = async sent => { if (wire.bodies.length) { stopped.abort(); throw new CopilotServiceError('COPILOT_UPSTREAM_UNAVAILABLE'); } return wire.transport(sent); };
     expect(await runCopilotAgent(request(), { transport, settings, signal: stopped.signal })).toMatchObject({ ok: false });
     expect((await turn([first, { status: 200, body: JSON.stringify({ status: 'completed', output: [{ type: 'message', content: [{ type: 'refusal', refusal: 'no' }] }] }) }])).result).toMatchObject({ ok: false });
+  });
+});
+
+/** The same turn with each round's words streamed in pieces, as both providers send them: what the person saw on the way, and what they are left with. */
+async function shownTurn(steps: readonly Step[], deps: Partial<CopilotAgentDeps> = {}, sent?: CopilotAgentRequest) {
+  let clock = 0;
+  const wire = scripted(steps), transport: CopilotTransport = async request => {
+    const step = steps[Math.min(wire.bodies.length, steps.length - 1)]!;
+    if (!(step instanceof Error) && !('status' in step)) for (const piece of (step.text ?? '').match(/\S*\s*/g) ?? []) if (piece) request.onText?.(piece);
+    return wire.transport(request);
+  };
+  const events: CopilotAgentStreamEvent[] = [], result = await runCopilotAgent(sent ?? request(), { transport, settings, onEvent: event => events.push(event), now: () => (clock += 100), budget: { deadlineMs: 1e9 }, ...deps });
+  const texts = events.flatMap(event => event.type === 'text' ? [event.text] : []);
+  return { result, bodies: wire.bodies, events, texts, last: texts.at(-1) ?? '' };
+}
+describe('the words of a turn', () => {
+  const GAP = 'Slippage is a price move.', HOW = 'How much would you like to swap?', DONT = call('manage_wallets', { op: 'TELEPORT' });
+  it('said beside a call FloFi took stay, before what is said later, in the stream and in the result', async () => {
+    const { result, texts, last } = await shownTurn([{ text: GAP, calls: [PAUSE, DONT] }, { text: HOW }]);
+    expect(good(result).text).toBe(`${GAP}\n\n${HOW}`); expect(last).toBe(good(result).text);
+    // Once they are on screen no later word takes them away.
+    for (const text of texts.slice(texts.indexOf(GAP))) expect(text).toContain(GAP);
+  });
+  it('add up over every round, and a round that says nothing takes nothing away', async () => {
+    const { result, last } = await shownTurn([{ text: 'One.', calls: [CONTACTS, REFERENCE] }, ask(PORTFOLIO, REFERENCE), { text: 'Two.', calls: [GUARDIANS, DONT] }, { text: 'Three.', calls: [PAUSE] }]);
+    expect(good(result).text).toBe('One.\n\nTwo.\n\nThree.'); expect(last).toBe(good(result).text); expect(kinds(result)).toEqual(['ACCOUNT', 'PORTFOLIO', 'GUARDIANS', 'AUTOMATIONS']);
+  });
+  it('beside a read alone are replaced by the answer, as the model is told, and stay when there is no other', async () => {
+    const answered = await shownTurn([{ text: 'Let me see.', calls: [REFERENCE] }, { text: GAP }]); expect(good(answered.result).text).toBe(GAP); expect(answered.last).toBe(GAP);
+    const silent = await shownTurn([{ text: GAP, calls: [REFERENCE] }, ask(PAUSE)]); expect(good(silent.result)).toMatchObject({ text: GAP, asks: [{ kind: 'AUTOMATIONS' }] }); expect(silent.last).toBe(GAP);
+  });
+  it.each([
+    ['the same words again', GAP, GAP, GAP], ['the same words and more', GAP, `${GAP} ${HOW}`, `${GAP} ${HOW}`], ['a part of them', `${GAP} ${HOW}`, HOW, `${GAP} ${HOW}`], ['the same in other lines', GAP, `Slippage is\na price  move.`, 'Slippage is\na price  move.'],
+    ['one paragraph again and a new one', `${GAP}\n\nOne alert is ready for you.`, `${GAP}\n\n${HOW}`, `${GAP}\n\nOne alert is ready for you.\n\n${HOW}`],
+    ['a word that only begins like one of them', 'The token is on Base.', 'Ok', 'The token is on Base.\n\nOk'],
+  ])('said twice are shown once: %s', async (_case, first, second, whole) => {
+    const { result, last } = await shownTurn([{ text: first, calls: [PAUSE, DONT] }, { text: second }]); expect(good(result).text).toBe(whole); expect(last).toBe(whole);
+  });
+  it('the model reads what it said and keeps, so it has no reason to say it again', async () => {
+    const { bodies } = await shownTurn([{ text: GAP, calls: [PAUSE, REFERENCE] }, { text: 'Let me see.', calls: [REFERENCE] }, { text: HOW }]);
+    const said = (at: number) => bodies[at]!.input.filter(item => item.role === 'assistant').map(item => item.content); expect(said(1)).toEqual([GAP]); expect(said(2)).toEqual([GAP]);
+    // Where the API returned them: before the calls of their round.
+    const second = bodies[1]!.input; expect(second.findIndex(item => item.role === 'assistant')).toBeLessThan(second.findIndex(item => item.type === 'function_call'));
+  });
+  it.each(['OPENAI', 'ANTHROPIC'] as const)('%s is sent them once, where it wrote them', async provider => {
+    const sent: string[] = [], calls = [PAUSE, REFERENCE], fetchImpl = (async (_url: unknown, init?: { body?: unknown }) => { sent.push(String(init?.body)); const last = sent.length > 2, text = last ? HOW : `${GAP} ${sent.length}`;
+      return Response.json(provider === 'OPENAI' ? { id: 'r', status: 'completed', usage, output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }, ...last ? [] : calls.map((item, index) => ({ type: 'function_call', call_id: `c${sent.length}_${index}`, name: item.name, arguments: JSON.stringify(item.args) }))] }
+        : { id: 'm', type: 'message', role: 'assistant', model: 'm', stop_reason: last ? 'end_turn' : 'tool_use', usage, content: [{ type: 'text', text }, ...last ? [] : calls.map((item, index) => ({ type: 'tool_use', id: `c${sent.length}_${index}`, name: item.name, input: item.args }))] }); }) as typeof fetch;
+    const result = await runCopilotAgent(request(), { transport: createProviderTransport(provider, 'sk-test', fetchImpl), settings }); expect(sent).toHaveLength(3); expect(good(result).text).toBe(`${GAP} 1\n\n${GAP} 2\n\n${HOW}`);
+    for (const words of [`${GAP} 1`, `${GAP} 2`]) expect(sent[2]!.split(words)).toHaveLength(2);
+  });
+  it('fit the reply of the surface, the first ones first, and say that they were cut', async () => {
+    const long = (word: string, size: number) => Array.from({ length: Math.ceil(size / (word.length + 1)) }, () => word).join(' ');
+    for (const [surface, max] of [['WEB', COPILOT_AGENT_LIMITS.maxReplyLength], ['TELEGRAM', COPILOT_AGENT_LIMITS.maxChannelReplyLength]] as const) {
+      const first = long('alpha', max * 0.7), { result, last } = await shownTurn([{ text: first, calls: [PAUSE, REFERENCE] }, { text: long('beta', max * 0.7) }], { surface });
+      expect(good(result).text.length).toBeLessThanOrEqual(max); expect(good(result).text.startsWith(`${first}\n\nbeta`)).toBe(true); expect(good(result).truncated).toBe(true); expect(last).toBe(good(result).text);
+    }
+  });
+  it('of a provider that sent them in two parts, or failed in the middle of them, are the ones the person saw', async () => {
+    const parts: CopilotTransport = async ({ onText }) => { onText?.('One.'); onText?.('Two.'); return { status: 200, body: JSON.stringify({ status: 'completed', output: ['One.', 'Two.'].map(text => ({ type: 'message', content: [{ type: 'output_text', text }] })) }) }; };
+    const split = await shownTurn([], { transport: parts }); expect(good(split.result).text).toBe('One.\nTwo.'); expect(split.last).toBe('One.\nTwo.');
+    const wire = scripted([{ text: GAP, calls: [PAUSE, REFERENCE] }]), broken: CopilotTransport = async sent => { if (!wire.bodies.length) { sent.onText?.(GAP); return wire.transport(sent); } sent.onText?.('How much would yo'); throw new CopilotServiceError('COPILOT_UPSTREAM_UNAVAILABLE'); };
+    const { result, last } = await shownTurn([], { transport: broken }); expect(good(result)).toMatchObject({ text: `${GAP}\n\nHow much would`, truncated: true, notRun: 1 }); expect(last).toBe(good(result).text);
+  });
+  it('stay when what is said after them holds a rate no source stated: that alone is not shown, and FloFi says why', async () => {
+    const markets = (admitted: boolean) => copilotToolkitOf('PUBLIC_MAINNET', { market: copilotYieldTools({ port: yieldFixture(), place: 'WEB', admit: async () => admitted }) }), steps: readonly Step[] = [{ text: GAP, calls: [PAUSE, call('discover_yield_markets', { assets: ['USDC'] })] }, { text: 'It pays 99% a year.' }];
+    const read = await shownTurn(steps, { toolkit: markets(true) }); expect(good(read.result)).toMatchObject({ text: GAP, yields: { text: expect.any(String) } }); expect(read.last).toBe(GAP); expect(read.texts.join()).not.toContain('99%');
+    const refused = await shownTurn(steps, { toolkit: markets(false) }); expect(good(refused.result).text.startsWith(`${GAP}\n\n`)).toBe(true); expect(good(refused.result).text).not.toContain('99%'); expect(good(refused.result).text.length).toBeGreaterThan(GAP.length + 20);
+  });
+  it('are the same through the correction FloFi asks for: nothing of an earlier turn is said again by the server', async () => {
+    const intent = good((await turn([ask(propose())])).result).intent, engine = { intent, outcome: 'CLARIFICATION', text: 'How much?', options: [], final: false } as unknown as CopilotAgentFeedback;
+    const { result, last } = await shownTurn([{ text: GAP, calls: [propose({ amount: 'ten' })] }, { text: HOW }], {}, request('x', { engine })); expect(good(result).text).toBe(HOW); expect(last).toBe(HOW);
   });
 });
 

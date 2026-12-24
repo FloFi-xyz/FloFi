@@ -5,7 +5,8 @@
  * evidence only): no provider, network, wallet or model is reached.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { COPILOT_TOOL_DEFINITIONS, COPILOT_TOOL_NAMES, COPILOT_TOOL_NOTES, copilotToolkitOf, runCopilotTool, turnToolkit, type CopilotToolContext, type RouteDiscovery } from './copilot-tools';
+import { COPILOT_TOOL_DEFINITIONS, COPILOT_TOOL_NAMES, COPILOT_TOOL_NOTES, copilotToolkitOf, runCopilotTool as run, turnToolkit, type CopilotToolContext, type RouteDiscovery } from './copilot-tools';
+import { declaredAnswers } from '../server/copilot-tool-answers.test-harness';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from '../domain/intelligence/intelligence.test-harness';
 import type { CopilotContextCard } from '../domain/intelligence/operational-state';
 
@@ -21,6 +22,8 @@ const discovery = (patch: Partial<RouteDiscovery> = {}): RouteDiscovery => ({ ob
       fees: [{ label: 'Relay fee', amount: '120000', symbol: 'USDC', decimals: 6, included: true }] }], ...patch });
 const ctx = (ports: CopilotToolContext['ports'] = {}, extra: Partial<CopilotToolContext> = {}): CopilotToolContext => ({ scope: 'PUBLIC_MAINNET', card, ports, language: 'EN', ...extra });
 const ADDRESS = /0x[0-9a-fA-F]{40}|EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v/;
+/** Every answer of this suite is held against the one its tool declares. */
+const { declared, both } = declaredAnswers(), runCopilotTool = async (...call: Parameters<typeof run>) => declared(await run(...call));
 
 describe('tool definitions', () => {
   it('are strict function tools for exactly the allowlisted names; every property is required', () => {
@@ -347,4 +350,15 @@ describe('BUILD-FLOFI-PERFORMANCE-CORE-001: one call the model makes twice at on
     await turn.run('market', '{"id":1}', context); expect(run).toHaveBeenCalledTimes(4);
     await Promise.all([toolkit.forTurn!().run('market', '{"id":1}', context), toolkit.forTurn!().run('market', '{"id":1}', context)]); expect(run).toHaveBeenCalledTimes(6);
   });
+});
+
+describe('BUILD-FLOFI-AI-ORCHESTRATION-001: the declared answers', () => {
+  const goal = (fields: Record<string, unknown>) => runCopilotTool('plan_goal', JSON.stringify({ sourceNetwork: 'base', sourceAsset: 'USDC', amount: '25', targetNetwork: 'base', targetAsset: 'USDC', use: 'HOLD', preference: null, cap: null, liquidity: null, ...fields }), ctx());
+  it('cover what the tests above do not reach: a token of several, a goal already met, one FloFi cannot plan, what is missing of one', async () => {
+    expect((await goal({})).output).toMatchObject({ ok: true, kind: 'NOTHING_TO_DO' }); expect((await goal({ targetNetwork: 'mars' })).output).toMatchObject({ ok: true, kind: 'UNSUPPORTED' }); expect((await goal({ sourceAsset: null, sourceNetwork: null })).output).toMatchObject({ ok: true, kind: 'NEEDS' });
+    expect((await goal({ amount: '1,5' })).outcome).toBe('AMOUNT_INVALID'); expect((await runCopilotTool('get_workflow_context', '{}', ctx({}, { card: null }))).outcome).toBe('WORKFLOW_CONTEXT_UNAVAILABLE');
+    expect((await runCopilotTool('get_capabilities', '{"network":"base","action":"swap"}', ctx())).output).toMatchObject({ ok: true, assets: { route: 'NOT_CHECKED' } });
+    expect((await runCopilotTool('validate_strategy', JSON.stringify({ strategy: JSON.stringify({ action: 'swap', network: 'base' }) }), ctx())).output).toMatchObject({ ok: true, valid: false, issues: expect.any(Array) });
+  });
+  it('were given by every tool of the toolkit in this suite, served and refused', () => { both(COPILOT_TOOL_NAMES.filter(name => name !== 'compare_lending_markets')); });
 });

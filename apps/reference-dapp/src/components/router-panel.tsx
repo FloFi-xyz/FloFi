@@ -12,6 +12,7 @@ import type { Command } from '../domain/commands';
 import { ROUTER_MAXIMUM_SLIPPAGE_BPS, ROUTER_PHASES, type RouteChange, type RouterPhase } from '@defi-workflow-engine/workflow-contracts';
 import { createRouterNode, routerChainChoices, routerDetails, routerInputForNetworks, routerInputOf, routerNetworkOfInput, ROUTER_DEFAULT_SLIPPAGE, ROUTER_NETWORK_OPTIONS,
   ROUTER_ROUTING_LABEL, routerDisabledCode, type RouterBridgeInput, type RouterDestination, type RouterNetwork, type RouterRouting, type RouterSource } from '../domain/router-authoring';
+import { copilotCopy } from '../domain/copilot-messages';
 import { formatTokenAmount } from '../domain/jupiter-authoring';
 import { formatDisplayTokenAmount, type DisplayLanguage, type DisplayRounding } from '../domain/token-amount-display';
 import { useWorkflow } from '../state/workflow-store';
@@ -309,7 +310,7 @@ export function RouterPanel({ view }: { view: 'simulate' | 'execute' }) {
     : `Deposit into the bridge (${providerLabel(route?.routingProvider ?? '')} → Across)`;
   return <section className="panel" aria-label={tr("Cross-chain bridge")}><h2>{tr(view === 'simulate' ? 'Simulate cross-chain bridge' : 'Review cross-chain bridge')}</h2>
     {fields && <p>{tr("Bridge ")}{tr(fields.amount)}{tr(fields.token === 'USDG' ? ' USDG from ' : ' USDC from ')}{tr(l.src)}{tr(" to ")}{tr(l.dst)}{tr(" for ")}{tr(fields.recipientLabel)}{tr(", routing: ")}{tr(ROUTER_ROUTING_LABEL[fields.routing])}.</p>}
-    <p role="note">{tr(network === 'testnet' ? 'Test USDC on public testnets: Base Sepolia and Arbitrum Sepolia. No real funds.' : network === 'mainnet' ? 'Real funds: Base mainnet and Arbitrum One.' : ROUTER_NETWORK_OPTIONS[network].funds)}{tr(" Flofi never signs or sends; every transaction is your wallet's, after your Review.")}</p>
+    <p role="note">{network === 'testnet' ? tr('Test USDC on public testnets: Base Sepolia and Arbitrum Sepolia. No real funds.') : network === 'mainnet' ? tr('Real funds: Base mainnet and Arbitrum One.') : copilotCopy(lang).routeFundsNote(ROUTER_NETWORK_OPTIONS[network])}{tr(" Flofi never signs or sends; every transaction is your wallet's, after your Review.")}</p>
     {!router.available && <p role="status">{tr(message(routerDisabledCode(network)))}</p>}
     {router.retired && <p role="alert">{tr("The workflow changed. Prior authorization is invalid. Simulate the current bridge again.")}</p>}
     {router.recovered && record && <p role="status">{tr("Recovered run ")}{record.id}{tr(". Its state comes from the server; nothing is resent automatically.")}</p>}

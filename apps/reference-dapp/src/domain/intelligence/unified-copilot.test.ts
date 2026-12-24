@@ -232,7 +232,7 @@ describe('Journey D and management — automations', () => {
     const listed = s.say('Quais automações eu tenho ativas?', { version: '2', language: 'PT', kind: 'AUTOMATION_MANAGE', operation: 'LIST' })!;
     expect(listed).toMatchObject({ kind: 'AUTOMATION_MANAGE', manage: { operation: 'LIST', request: 'Quais automações eu tenho ativas?' } });
     const pause = s.say('Pausa essa automação', { version: '2', language: 'PT', kind: 'AUTOMATION_MANAGE', operation: 'PAUSE' })!;
-    expect(pause).toMatchObject({ kind: 'AUTOMATION_MANAGE', text: 'Pronto para pausar. Nada muda até você confirmar.' });
+    expect(pause).toMatchObject({ kind: 'AUTOMATION_MANAGE', text: 'Confirme abaixo para pausar.' });
     expect(pause.command).toBeUndefined();
   });
   it('Journey D: "Compra 20 USDC de ETH toda sexta às 10h", "E se o preço cair?", "Muda para segunda" — then, once created, a confirmed replacement', () => {

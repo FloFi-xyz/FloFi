@@ -71,13 +71,15 @@ beforeEach(() => {
 });
 afterEach(() => { harness.unmount(); vi.unstubAllGlobals(); });
 
+/** With a model reading, each request names the account of the page. */
+const named = (mode: string) => mode === 'live' ? ['one'] : [];
 describe.each(['live', 'replay', 'unavailable', 'off'])('assistant %s', mode => {
   beforeEach(async () => { f.mode = mode; await opened(); });
   it('FloFi answers from one read, with no model asked, and the next words are about it', async () => {
     expect(render().asksGuardians('Show my Guardians', true)).toBe('SEE'); expect(render().asksGuardians('Pause my loan Guardian', true)).toBe('CHANGE'); expect(render().asksGuardians('Swap 10 USDC to ETH', true)).toBeNull();
     const shown = await press('Mostra meus guardians');
     expect(shown).toMatchObject({ kind: 'ANSWER', markdown: true, recall: GUARDIAN_RECALL.SHOWN }); expect(shown.text).toContain('My hidden loan');
-    expect(f.guardians).toHaveBeenCalledTimes(1); expect(f.guardians).toHaveBeenCalledWith(expect.any(AbortSignal), EVM_A);
+    expect(f.guardians).toHaveBeenCalledTimes(1); expect(f.guardians).toHaveBeenCalledWith(expect.any(AbortSignal), EVM_A, ...named(mode));
     expect((await press('pausa o segundo')).guardianCards).toMatchObject([{ kind: 'CHANGE', change: 'PAUSE', chosen: [guardianId('a')] }]);
     expect((await press('sim')).text).toBe('Use o botão Pausar do cartão.');
     expect(f.agent).not.toHaveBeenCalled(); expect(f.interpret).not.toHaveBeenCalled(); expect(f.load).not.toHaveBeenCalled();
@@ -87,7 +89,7 @@ describe.each(['live', 'replay', 'unavailable', 'off'])('assistant %s', mode => 
     const pick = (await press('prepare the first one')).guardianCards![0] as GuardianPickCard;
     expect(pick).toMatchObject({ kind: 'PICK', items: [{ label: 'WETH/USDC · Uniswap V3 · Base' }, {}] }); expect(f.prepare).not.toHaveBeenCalled();
     expect(await render().chooseGuardian(pick.items[1]!.then)).toMatchObject({ guardianPrepared: prepared, recall: GUARDIAN_RECALL.PREPARED });
-    expect(f.prepare).toHaveBeenCalledTimes(1); expect(f.prepare).toHaveBeenCalledWith({ ...EVM_A }, { from: 'RULE', ruleId: ruleId('b'), target: targetMark(poolTarget({ positionId: 'eip155:8453:Uniswap V3:5005' }).key) });
+    expect(f.prepare).toHaveBeenCalledTimes(1); expect(f.prepare).toHaveBeenCalledWith({ ...EVM_A }, { from: 'RULE', ruleId: ruleId('b'), target: targetMark(poolTarget({ positionId: 'eip155:8453:Uniswap V3:5005' }).key) }, ...named(mode));
     expect(render().rebalanceOpen()).toBe(true);
   });
 });
@@ -103,11 +105,15 @@ describe('the reads', () => {
     const alerted = { ...pools, guardian: { ...pools.guardian!, report: report([poolTarget({ alerted: true, readings: [reading('IN_RANGE', '0', 'TRUE')] })]) } };
     f.guardians.mockResolvedValue(guardiansView([alerted], { metrics: [], pending: [alertOf(alerted, 'x')] })); f.prepare.mockResolvedValue({ ok: false, code: 'GUARDIAN_PREPARE_EXIT_PENDING' });
     expect(await press('Prepare a rebalance for my pool Guardian')).toMatchObject({ kind: 'UNSUPPORTED', text: 'The exit of this position is not confirmed yet. Step 2 opens when it is.' });
-    expect(f.prepare).toHaveBeenCalledWith({ ...EVM_A }, { from: 'OCCURRENCE', occurrenceId: `occ_${'x'.repeat(26)}`, target: targetMark(poolTarget().key) });
+    expect(f.prepare).toHaveBeenCalledWith({ ...EVM_A }, { from: 'OCCURRENCE', occurrenceId: `occ_${'x'.repeat(26)}`, target: targetMark(poolTarget().key) }, 'one');
   });
   it('is never one that was already on its way: each question has a read of its own', async () => {
     await opened(); await press('Show my Guardians'); account = { scope: 'two' }; render(); await press('Show my Guardians');
     const signals = f.guardians.mock.calls.map(call => call[0] as AbortSignal); expect(signals).toHaveLength(2); for (const signal of signals) expect(signal).toBeInstanceOf(AbortSignal); expect(signals[0]).not.toBe(signals[1]);
+  });
+  it('names the account of the page, and is not shown when another one is signed in; without the agent, and signed out, it is asked as it always was', async () => {
+    f.guardians.mockRejectedValue(new Error('ACCOUNT_SESSION_CHANGED')); await opened(); const refused = await press('Show my Guardians'); expect(f.guardians).toHaveBeenLastCalledWith(expect.any(AbortSignal), EVM_A, 'one'); expect(refused.text).toContain('The account changed'); expect(refused.text).not.toContain('SESSION');
+    f.mode = 'replay'; await opened(); await press('Show my Guardians'); expect(f.guardians.mock.calls.at(-1)).toHaveLength(2); f.mode = 'live'; account = { scope: null }; await opened(); await press('Show my Guardians'); expect(f.guardians.mock.calls.at(-1)).toHaveLength(2);
   });
   it('one that comes back for another wallet or account is not shown', async () => {
     for (const leave of [() => { f.wallet = { ...f.wallet, account: EVM_B.address }; }, () => { account = { scope: 'two' }; }]) {

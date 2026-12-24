@@ -18,6 +18,8 @@ export type MissingLabel = 'amount' | 'asset' | 'inputAsset' | 'outputAsset' | '
 export type Subject = 'swap' | 'bridge' | 'supply' | 'borrow' | 'repay' | 'withdraw' | 'liquidity' | 'composition' | 'request' | 'transfer';
 /** Which network question is asked; V1 used a capitalized label per action. */
 export type NetworkSubject = 'swap' | 'aave' | 'liquidity' | 'composition' | 'transfer';
+/** One route of the Router's registry, as its note names it. */
+type RouteFunds = Pick<(typeof ROUTER_NETWORK_OPTIONS)[keyof typeof ROUTER_NETWORK_OPTIONS], 'funds' | 'sourceLabel' | 'destinationLabel' | 'pair'>;
 export type CarriedLabel = 'network' | 'token' | 'amount' | 'destination' | 'recipient' | 'beneficiary' | 'slippage' | 'routing' | 'range' | 'maxima' | 'owner';
 
 // BUILD-BASE-001 (owner addendum): what the Copilot can author is generated from the shared capability truth (`authoring-capabilities.ts`),
@@ -252,6 +254,7 @@ const EN = {
   addressFromEarlier: 'The destination address comes from an earlier message of yours in this conversation. Check it before you apply.',
   amountFromConversation: 'The amount is FloFi\'s reading of the conversation, not a number in your last request. Check it before you apply.',
   networkFromConversation: 'The network is FloFi\'s reading of the conversation, not one named in your last request. Check it before you apply.',
+  tokenFromConversation: (token: string) => `${token} is FloFi's reading of the conversation, not a token you named. Check it before you apply.`,
   tokenUnsupported: (subject: string) => `That token is not supported for ${subject}.`,
   tokenNotFound: (token: string) => `Flofi could not find the token ${token} in your message. Which token do you mean?`,
   evmSwapTokens: 'Flofi swaps USDC and WETH on Base, Base Sepolia and Ethereum Sepolia.',
@@ -281,6 +284,8 @@ const EN = {
   sendRecipientNotFound: 'Flofi could not find that destination address in your message. Paste the full wallet address.',
   sendRecipientInvalid: (network: string) => `That is not a valid ${network} address. Paste the full destination wallet address.`,
   mainnetFundsNote: ROUTER_NETWORK_OPTIONS.mainnet.funds as string,
+  /** What a Router route moves, and as what it arrives. */
+  routeFundsNote: (route: RouteFunds) => route.funds,
   aaveOnly: lendingOnlyText('EN', false),
   // BUILD-BASE-001: catalog networks.
   aaveOnlyCatalog: lendingOnlyText('EN', true),
@@ -525,6 +530,7 @@ const PT: CopilotCopy = {
   addressFromEarlier: 'O endereço de destino vem de uma mensagem anterior sua nesta conversa. Confira antes de aplicar.',
   amountFromConversation: 'O valor é a leitura que a FloFi fez da conversa, não um número do seu último pedido. Confira antes de aplicar.',
   networkFromConversation: 'A rede é a leitura que a FloFi fez da conversa, não uma rede citada no seu último pedido. Confira antes de aplicar.',
+  tokenFromConversation: (token: string) => `${token} é a leitura que a FloFi fez da conversa, não um token que você citou. Confira antes de aplicar.`,
   get capabilities() { return capabilityText('PT'); },
   get compositionUnsupported() { return PT_COMPOSITION(); },
   field: { amount: 'o valor', asset: 'o token', inputAsset: 'o token de origem', outputAsset: 'o token de destino', network: 'a rede', sourceNetwork: 'a rede de origem', destinationNetwork: 'a rede de destino',
@@ -575,6 +581,7 @@ const PT: CopilotCopy = {
   sendRecipientNotFound: 'O Flofi não encontrou esse endereço de destino na sua mensagem. Cole o endereço completo da carteira.',
   sendRecipientInvalid: network => `Esse não é um endereço válido na ${network}. Cole o endereço completo da carteira de destino.`,
   mainnetFundsNote: 'Fundos reais: Base mainnet e Arbitrum One.',
+  routeFundsNote: ({ sourceLabel, destinationLabel, pair }) => `Fundos reais: ${sourceLabel} e ${destinationLabel}. ${pair.source.symbol} na ${sourceLabel} chega como ${pair.destination.symbol} na ${destinationLabel}.`,
   aaveOnly: lendingOnlyText('PT', false),
   aaveOnlyCatalog: lendingOnlyText('PT', true),
   partialLendingOnly: (action: 'repay' | 'withdraw') => `O Flofi suporta apenas valores parciais para ${action}. A operação total ou máxima não está disponível; informe um valor parcial.`,

@@ -47,10 +47,11 @@ import { automationMessages, dismissedAutomations, SAVED_AUTOMATIONS_RECALL, sav
 import { callNetworks } from '../../domain/automation-rules';
 import { validateAutomationInput } from '../../domain/copilot-automation';
 import { bareAddress } from '../../domain/batch-payment-chat';
+import { afterCorrection, stepKey, type TurnPart } from '../../domain/agent-turn-order';
 import { guidedRecall, type GuidedAsk } from '../../domain/guided-flows';
 import { grantedReport, portfolioAnswer, shareBalance, type TelegramPortfolio } from './portfolio.ts';
 import { yieldContextOf, YIELD_READS_PER_TURN, type YieldFacts, type YieldRead } from '../../domain/yield-chat';
-import { agentTurnSteps, answerAgentAsk, awaitingAmount, awaitingSwapNetwork, bareReply, bounded, resolveWalletShare, restNotDone, PRIVACY_PT, privacyUnavailable, requestsPrivacy, closeSegment, emptyConversation, failureText, finishAgentTurn, finishTurn, localReadFallback, noteSurfaceReply, phraseAgentOutcome, recordProposal, saysRequestDropped, shareAnswerIn, startTurn, type AgentTurnResult, type AgentTurnStep, type CopilotConversation, type CopilotEnvironment,
+import { agentTurnSteps, answerAgentAsk, awaitingAmount, awaitingSwapNetwork, bareReply, bounded, resolveWalletShare, PRIVACY_PT, privacyUnavailable, requestsPrivacy, closeSegment, emptyConversation, failureText, finishAgentTurn, finishTurn, localReadFallback, noteSurfaceReply, phraseAgentOutcome, recordProposal, saysNotDone, saysRequestDropped, shareAnswerIn, startTurn, type AgentTurnResult, type AgentTurnStep, type CopilotConversation, type CopilotEnvironment,
   aboutCondition, yieldTurn, type CopilotLearning, type CopilotReply, type CopilotRequestV2, type CopilotResultV2, type MemoryAction } from '../../domain/copilot-conversation';
 import { parseLexicon, type LexiconEntry } from '../../domain/copilot-lexicon';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult, type SurfaceAsk } from '../../domain/copilot-agent';
@@ -929,16 +930,20 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     };
     const parts: TurnDecision[] = [];
     let at: At = { base: greeted, convo: turn.before, first: true }, rounds = 0;
+    /** The step of the message that is being done, the ones that wait, and what is done already: a corrected answer usually says the whole message again (`afterCorrection`). */
+    let doing: TurnPart | null = null;
+    const queue: TurnPart[] = [], did = new Set<string>();
     const done = ({ decision: part, convo }: Step): void => { parts.push(part); at = { base: part.state, convo, first: false }; };
     /** What FloFi showed or linked by itself: one content-free record, as for its engine's answers. */
     const counted = (step: Step, kind: string): Step => step.decision.metrics ? step : { ...step, decision: { ...step.decision, metrics: turnMetrics(conversation, { kind: 'ANSWER', text: '', notes: [], options: [] }, step.convo, kind, 'CHANNEL') } };
     const linked = (reply: ChannelReply, outcome: string, line: string): Step => { const convo = exchange(at, line); return { convo, decision: decision('REPLY', outcome, greet([reply], at.first), withCopilot(at.base, { ...convo, language }, env)) }; };
     /** The model may correct a call FloFi's engine stopped, within the turn's rounds and time. Null: it may not, or it has nothing better, and `out` stands in FloFi's words or its own. */
-    const corrected = async (out: AgentTurnResult): Promise<{ readonly again: Answered } | { readonly out: AgentTurnResult }> => {
+    const corrected = async (out: AgentTurnResult): Promise<{ readonly again: readonly TurnPart[] } | { readonly out: AgentTurnResult }> => {
       if (!out.feedback || telegram && awaitingSwapNetwork(out.next) || portfolio && awaitingAmount(out.next)?.relative || rounds >= COPILOT_AGENT_LIMITS.maxFeedbackRounds || leftMs() < CHANNEL_AGENT_FEEDBACK_MIN_MS) return { out };
       rounds += 1;
       const again = await ask({ ...sent, engine: { ...out.feedback, final: rounds === COPILOT_AGENT_LIMITS.maxFeedbackRounds } });
-      return again.ok && (again.intent !== null || again.asks?.length) ? { again } : { out: phraseAgentOutcome(out, again) };
+      const next = doing && again.ok && (again.intent !== null || again.asks?.length) ? afterCorrection(doing, again, queue, did) : null;
+      return next ? { again: next } : { out: phraseAgentOutcome(out, again) };
     };
     /** The bounded reads of an answer to the model's call: what it needs is read and the same call answered again. */
     const settled = async <T extends { readonly reply: CopilotReply }>(answer: () => T, reads: number): Promise<T> => {
@@ -963,7 +968,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
       }
     };
     /** One thing the model asked for. A list: the model corrected the call, and these are done in its place. */
-    const askStep = async (asked: SurfaceAsk, result: Answered): Promise<Step | { readonly again: Answered }> => {
+    const askStep = async (asked: SurfaceAsk, result: Answered): Promise<Step | { readonly again: readonly TurnPart[] }> => {
       switch (asked.kind) {
         // A chat without the person's portfolio, Guardians or Bitcoin flows says where they are, in the engine's words.
         case 'PORTFOLIO': if (telegram) return readPortfolio({ ...asked.asked, followUp: false }, at); break;
@@ -996,13 +1001,13 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
       return conclude(reply, next, asked.kind, at);
     };
     /** The change of the plan, or the model's own words. */
-    const planStep = async (step: Exclude<AgentTurnStep, { kind: 'ASK' }>, result: Answered): Promise<Step | { readonly again: Answered }> => {
+    const planStep = async (step: Exclude<AgentTurnStep, { kind: 'ASK' }>, result: Answered): Promise<Step | { readonly again: readonly TurnPart[] }> => {
       const given = step.kind === 'WORDS' ? step.result : result, kind = interpretedOf(given, step);
       // Steps that cannot be one proposal (`oneProposal`) are a list whose last one alone the engine sees: "cancel the first" would be about that one. They are named by their number, as STEPS shows them.
       if (at.base.steps?.length && (at.base.pending || !pending) && (kind === 'EDIT' || kind === 'REMOVE' && !given.typed?.all)) return linked(text(agentCopy(language).byNumber), 'STEPS_BY_NUMBER', NOTED.BY_NUMBER);
       if (given.intent !== null) await input.catalogs?.([...conversation.segment, raw].join('\n'), given.intent);
       const checked = await corrected(await settled(() => finishAgentTurn(turn, given, env, at.first ? undefined : at.convo), MARKET_READS_PER_TURN));
-      if ('again' in checked) return { again: { ...checked.again, ...result.notRun ? { notRun: result.notRun } : {} } };
+      if ('again' in checked) return checked;
       const { reply, next, lifecycle } = checked.out;
       // No chat is offered the steps of the web's journey. One that comes anyway shows the approval as it is, or says where it is done.
       if (lifecycle === 'STATUS') return { convo: next, decision: decision('STATUS', 'STATUS', greet([], at.first), withCopilot(at.base, next, env)) };
@@ -1010,25 +1015,24 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
     };
     /** What of the message is not done, said in a message of its own. */
     const unfinished = (said: string): void => { const convo = exchange(at, NOTED.REST); done({ convo, decision: decision('REPLY', 'REST_NOT_DONE', [text(said)], withCopilot(at.base, convo, env)) }); };
-    // A corrected answer usually says the whole message again: what was already done is not done twice, and its plan stands for the one it corrects.
-    const did = new Set<string>();
-    let replanned = false, spoke = false;
-    const perform = async (result: Answered): Promise<void> => {
-      for (const step of agentTurnSteps(result)) {
+    let spoke = false;
+    const perform = async (first: Answered): Promise<void> => {
+      queue.push(...agentTurnSteps(first).map(step => ({ step, result: first })));
+      while (queue.length) {
+        const part = queue.shift()!, { step, result } = part, key = stepKey(part);
+        doing = part;
         // What the model wrote is said first, once: beside a corrected call it is the same answer again.
         if (step.kind === 'WORDS') { if (spoke) continue; spoke = true; }
-        const key = step.kind === 'ASK' ? JSON.stringify(step.ask) : null;
-        if (key ? did.has(key) : replanned && step.kind === 'PLAN' && result.intent !== null) continue;
         const acted = parts.some(part => ACTS.has(part.action)), rest = () => { const convo = exchange(at, NOTED.REST); done({ convo, decision: decision('REPLY', 'ONE_AT_A_TIME', [text(agentCopy(language).one)], withCopilot({ ...at.base }, convo, env)) }); };
         // The plan the model read is not the one shown any more: the second change is asked for again, after the first.
         if (acted && (step.kind === 'PLAN' && result.intent !== null)) { rest(); continue; }
         const from = at, took = step.kind === 'ASK' ? await askStep(step.ask, result) : await planStep(step, result);
-        if ('again' in took) { await perform(took.again); replanned ||= took.again.intent !== null; }
+        if ('again' in took) queue.splice(0, queue.length, ...took.again);
         else if (acted && ACTS.has(took.decision.action)) { at = from; rest(); }
         else {
           if (key) did.add(key);
           // What the message asked for and is not done has its own message after a proposal, whose picture shows none of its notes.
-          const { notes } = took.decision, left = took.decision.action === 'PROPOSE' && notes.find(note => note === restNotDone('EN').text || note === restNotDone('PT').text);
+          const { notes } = took.decision, left = took.decision.action === 'PROPOSE' && notes.find(saysNotDone);
           done(step.kind === 'ASK' ? counted(took, step.ask.kind) : left ? { ...took, decision: { ...took.decision, notes: notes.filter(note => note !== left) } } : took);
           if (left) unfinished(left);
         }
