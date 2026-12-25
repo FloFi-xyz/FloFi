@@ -4563,6 +4563,54 @@
     "app.app.supply-action": {
       "path": "apps/reference-dapp/src/app/supply-action.test.ts",
       "stage": "unit"
+    },
+    "app.automations.calendar.pg": {
+      "path": "apps/reference-dapp/src/automations/calendar.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.automations.plan.pg": {
+      "path": "apps/reference-dapp/src/automations/plan.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.automations.plan": {
+      "path": "apps/reference-dapp/src/automations/plan.test.ts",
+      "stage": "unit"
+    },
+    "app.components.schedule-fields": {
+      "path": "apps/reference-dapp/src/components/schedule-fields.test.tsx",
+      "stage": "unit"
+    },
+    "app.domain.schedule-fields": {
+      "path": "apps/reference-dapp/src/domain/schedule-fields.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.price-series": {
+      "path": "apps/reference-dapp/src/domain/price-series.test.ts",
+      "stage": "unit"
+    },
+    "app.server.raydium-positions": {
+      "path": "apps/reference-dapp/src/server/raydium-positions.test.ts",
+      "stage": "unit"
+    },
+    "app.server.position-openings.pg": {
+      "path": "apps/reference-dapp/src/server/position-openings.pg.test.ts",
+      "stage": "postgres"
+    },
+    "app.server.price-history": {
+      "path": "apps/reference-dapp/src/server/price-history.test.ts",
+      "stage": "unit"
+    },
+    "app.server.pool-volume": {
+      "path": "apps/reference-dapp/src/server/pool-volume.test.ts",
+      "stage": "unit"
+    },
+    "app.server.aave-rewards": {
+      "path": "apps/reference-dapp/src/server/aave-rewards.test.ts",
+      "stage": "unit"
+    },
+    "app.workflow-runs.remote-facts": {
+      "path": "apps/reference-dapp/src/workflow-runs/remote-facts.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -5026,7 +5074,16 @@
     "app.appv2.private-usd",
     "app.automations.supply",
     "app.domain.automation-deposit",
-    "app.app.supply-action"
+    "app.app.supply-action",
+    "app.automations.plan",
+    "app.components.schedule-fields",
+    "app.domain.schedule-fields",
+    "app.domain.price-series",
+    "app.server.raydium-positions",
+    "app.server.price-history",
+    "app.server.pool-volume",
+    "app.server.aave-rewards",
+    "app.workflow-runs.remote-facts"
   ],
   "modules": [
     {
@@ -6560,7 +6617,9 @@
         "apps/reference-dapp/src/automations/market-source.ts",
         "apps/reference-dapp/src/automations/condition-observer.ts",
         "apps/reference-dapp/src/automations/expression.ts",
-        "apps/reference-dapp/src/automations/supply.ts"
+        "apps/reference-dapp/src/automations/supply.ts",
+        "apps/reference-dapp/src/automations/plan.ts",
+        "apps/reference-dapp/src/automations/workflow-plan.ts"
       ],
       "suites": [
         "app.automations.boundaries",
@@ -6591,10 +6650,14 @@
         "app.automations.read-depth.pg",
         "app.automations.shared-reads",
         "app.automations.supply",
-        "app.automations.supply.pg"
+        "app.automations.supply.pg",
+        "app.automations.calendar.pg",
+        "app.automations.plan.pg",
+        "app.automations.plan"
       ],
       "gaps": [
-        "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
+        "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified.",
+        "BUILD-FLOFI-AUTOMATION-COMPLETE-001: a repeated operation or workflow is proved from scripted runs on PostgreSQL. No live RPC, wallet, bridge or model is used, and no occurrence is signed on mainnet."
       ]
     },
     {
@@ -7223,7 +7286,12 @@
         "apps/reference-dapp/src/components/condition-report.tsx",
         "apps/reference-dapp/src/components/copilot-automation-calls.module.css",
         "apps/reference-dapp/src/components/copilot-automation-calls.tsx",
-        "apps/reference-dapp/src/components/copilot-automation-proposal.module.css"
+        "apps/reference-dapp/src/components/copilot-automation-proposal.module.css",
+        "apps/reference-dapp/src/components/automation-plan.tsx",
+        "apps/reference-dapp/src/components/schedule-fields.tsx",
+        "apps/reference-dapp/src/components/schedule-fields.module.css",
+        "apps/reference-dapp/src/state/automation-card-store.ts",
+        "apps/reference-dapp/src/state/copilot-plan.ts"
       ],
       "suites": [
         "app.automations.boundaries",
@@ -7243,7 +7311,8 @@
         "app.components.condition-editor.markup",
         "app.components.condition-editor",
         "app.components.condition-report",
-        "app.components.copilot-automation-calls"
+        "app.components.copilot-automation-calls",
+        "app.components.schedule-fields"
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
@@ -8115,7 +8184,9 @@
         "apps/reference-dapp/src/domain/automation-changes.ts",
         "apps/reference-dapp/src/domain/automation-form.ts",
         "apps/reference-dapp/src/domain/automation-rules.ts",
-        "apps/reference-dapp/src/state/copilot-automation-calls.ts"
+        "apps/reference-dapp/src/state/copilot-automation-calls.ts",
+        "apps/reference-dapp/src/domain/schedule-fields.ts",
+        "apps/reference-dapp/src/domain/price-series.ts"
       ],
       "suites": [
         "app.automations.boundaries",
@@ -8139,7 +8210,9 @@
         "app.domain.automation-rules",
         "app.server.copilot-automation-tools",
         "app.components.copilot-automation-calls",
-        "app.domain.automation-deposit"
+        "app.domain.automation-deposit",
+        "app.domain.schedule-fields",
+        "app.domain.price-series"
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
@@ -9133,7 +9206,8 @@
         "apps/reference-dapp/src/i18n/pt-guardian-view.ts",
         "apps/reference-dapp/src/i18n/pt-guardian-channel.ts",
         "apps/reference-dapp/src/i18n/pt-guardian-chat.ts",
-        "apps/reference-dapp/src/i18n/pt-guardian-page.ts"
+        "apps/reference-dapp/src/i18n/pt-guardian-page.ts",
+        "apps/reference-dapp/src/i18n/pt-automation-complete.ts"
       ],
       "suites": [
         "app.e2e.canvas-keyboard",
@@ -11523,7 +11597,9 @@
         "apps/reference-dapp/src/server/defi-positions-solana.ts",
         "apps/reference-dapp/src/server/uniswap-position-service.ts",
         "apps/reference-dapp/src/server/uniswap-network-fee.ts",
-        "apps/reference-dapp/src/server/orca-mainnet-harness.ts"
+        "apps/reference-dapp/src/server/orca-mainnet-harness.ts",
+        "apps/reference-dapp/src/server/raydium-positions.ts",
+        "apps/reference-dapp/src/server/position-openings.ts"
       ],
       "suites": [
         "app.server.copilot-pool-integration",
@@ -11550,7 +11626,9 @@
         "app.server.defi-positions-cache",
         "app.e2e.chat-liquidity-positions",
         "app.e2e.orca-position-management",
-        "app.backend.solana-cloud.pg"
+        "app.backend.solana-cloud.pg",
+        "app.server.raydium-positions",
+        "app.server.position-openings.pg"
       ],
       "gaps": [
         "Liquidity conversion sequences now have canonical token-specific bindings and owner-wallet runtime support; current-state per-step previews do not establish a full post-prefix mainnet simulation.",
@@ -13032,7 +13110,9 @@
         "apps/reference-dapp/src/workflow-runs/bitcoin-origin-step.ts",
         "apps/reference-dapp/src/workflow-runs/own-batch-record.ts",
         "apps/reference-dapp/src/workflow-runs/step-identity.ts",
-        "apps/reference-dapp/src/workflow-runs/lost-batch-answer.ts"
+        "apps/reference-dapp/src/workflow-runs/lost-batch-answer.ts",
+        "apps/reference-dapp/src/workflow-runs/automation-gate.ts",
+        "apps/reference-dapp/src/workflow-runs/remote-facts.ts"
       ],
       "suites": [
         "action-registry.engineering-regression",
@@ -13068,7 +13148,9 @@
         "app.workflow-runs.first-use-run.pg",
         "app.workflow-runs.submitted-run-recovery.pg",
         "app.workflow-runs.lost-batch-answer.pg",
-        "app.workflow-runs.worker-transient"
+        "app.workflow-runs.worker-transient",
+        "app.workflow-runs.remote-facts",
+        "app.automations.plan.pg"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -13610,7 +13692,9 @@
         "apps/reference-dapp/src/i18n/pt-market-monitoring-chat.ts",
         "apps/reference-dapp/src/domain/market-agent-context.ts",
         "apps/reference-dapp/src/domain/market-token-program.ts",
-        "apps/reference-dapp/src/server/market-mint-programs.ts"
+        "apps/reference-dapp/src/server/market-mint-programs.ts",
+        "apps/reference-dapp/src/server/price-history.ts",
+        "apps/reference-dapp/src/server/pool-volume.ts"
       ],
       "suites": [
         "app.server.market-overview",
@@ -13633,7 +13717,9 @@
         "app.mcp.market-approval.pg",
         "app.channels.route-discovery",
         "app.domain.market-agent-context",
-        "app.server.market-mint-programs"
+        "app.server.market-mint-programs",
+        "app.server.price-history",
+        "app.server.pool-volume"
       ],
       "gaps": [
         "Informational CoinGecko market data (V2 home cards and the token selector preview): unit suites use recorded response shapes; live reads with the configured Pro key were verified only on loopback (2026-12-07), no CI job calls the provider, and Staging needs COINGECKO_API_PLAN=pro. Nothing in quotes, simulation or execution reads it.",
@@ -14192,7 +14278,8 @@
         "apps/reference-dapp/src/domain/guardian-view.ts",
         "apps/reference-dapp/src/server/guardian-operation.ts",
         "apps/reference-dapp/src/state/guardians.ts",
-        "apps/reference-dapp/src/domain/guardian-link.ts"
+        "apps/reference-dapp/src/domain/guardian-link.ts",
+        "apps/reference-dapp/src/server/aave-rewards.ts"
       ],
       "suites": [
         "app.app.api.guardians.route",
@@ -14216,11 +14303,16 @@
         "app.automations.boundaries",
         "app.channels.telegram.guardians.pg",
         "app.mcp.guardians",
-        "app.app.page-account"
+        "app.app.page-account",
+        "app.server.aave-rewards",
+        "app.server.raydium-positions",
+        "app.server.pool-volume",
+        "app.server.position-openings.pg"
       ],
       "gaps": [
         "BUILD-FLOFI-POSITION-GUARDIAN-001: Guardians as automation rules. Unit and PostgreSQL suites script the wallet, markets and prices; no live RPC, price provider, Telegram or model is called.",
-        "Orca fees are the recorded ones only, so a fee Guardian on Orca can alert and cannot prove that the fees are back to zero. A rule follows at most ten targets."
+        "Orca fees are the recorded ones only, so a fee Guardian on Orca can alert and cannot prove that the fees are back to zero. A rule follows at most ten targets.",
+        "BUILD-FLOFI-AUTOMATION-COMPLETE-001: Raydium accounts, CoinGecko history and volume, Chainlink EUR/USD and BRL/USD and Aave reward contracts are scripted in every suite. Kamino and Jupiter Lend rewards are not read, and FloFi prepares no claim."
       ]
     },
     {
@@ -14397,6 +14489,9 @@
     "app.workflow-runs.submitted-run-recovery.pg",
     "cloud-runtime.certificate-0049.pg",
     "app.automations.supply.pg",
-    "app.server.automation-deposit-binding.pg"
+    "app.server.automation-deposit-binding.pg",
+    "app.automations.calendar.pg",
+    "app.automations.plan.pg",
+    "app.server.position-openings.pg"
   ]
 }

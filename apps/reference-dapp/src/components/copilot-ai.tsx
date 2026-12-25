@@ -904,7 +904,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       const ran = new Set<string>();
       /** The last answer, not shown yet: the chat shows it itself when nothing comes after it. */
       let waiting: { readonly reply: CopilotReply; readonly part: TurnPart } | null = null;
-      let rounds = 0, skipped = false, worded = false;
+      let rounds = 0, skipped = false, worded = false, wrote = false;
       /** What each step that was left out asked for, so FloFi says which. */
       const leftOut: NotRunKind[] = [];
       halted.current = false;
@@ -933,7 +933,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
           // Without its network's official catalog FloFi cannot tell one exact token from another.
           if (wanted.kind === 'AUTOMATIONS') await ensureCopilotCatalogs(callNetworks(wanted.asked));
           // What a repeated plan does is read from the plan itself, as it is now: nothing of it is taken from the model's call.
-          const plan = wanted.kind === 'AUTOMATIONS' && repeatsPlan(wanted.asked) ? await planNow(environmentNow().workflow, spoken()) : null, withPlan = (env: CopilotEnvironment): CopilotEnvironment => plan ? { ...env, plan } : env;
+          const plan = wanted.kind === 'AUTOMATIONS' && repeatsPlan(wanted.asked) ? await planNow(environmentNow().workflow, spoken(), { unfinished: latest.current.workflow.authoringIncomplete || Boolean(latest.current.workflow.pending), written: wrote }) : null, withPlan = (env: CopilotEnvironment): CopilotEnvironment => plan ? { ...env, plan } : env;
           if (ended()) return dropped;
           const tried = answerAgentAsk(pending, state, wanted, withPlan(withFacts(environmentNow())), { first, result: said });
           if (tried.kind === 'SURFACE') {
@@ -952,7 +952,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
             // The names it read stay out of what a model reads there too, also one it changed meanwhile.
             if (anew && recipientMasks) conversation.current = { ...conversation.current, recipientMasks };
             if (did.recall) { conversation.current = noteSurfaceReply(conversation.current, anew || first && !did.moved ? text : '', did.recall); told = true; }
-            if (!did.done) undone.push(part);
+            if (!did.done) undone.push(part); else if (opensPlan(part) || places(part)) wrote = true;
             // So is one with a step this turn put there itself.
             else if (opensPlan(part) || places(part)) { const { contextKey: _read, ...rest } = pending, { workflow: opened } = snapshotOf(environmentNow()); void _read; asking = { ...rest, snapshot: { ...pending.snapshot, workflow: opened } }; }
             ran.add(id!);
@@ -996,6 +996,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
         if (!out || ended()) return dropped;
         if (halted.current) return stopped();
         if (id) ran.add(id);
+        if (step.kind === 'PLAN' && said.intent !== null) wrote = true;
         if (step.kind === 'WORDS') worded = true;
         conversation.current = out.next; told = true; turnBase.current = started;
         // Everything after it is said in the language just asked for, or in the one they write in again.

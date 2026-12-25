@@ -37,7 +37,7 @@ import { preparedGroupDeliveryRefusal, preparedSpendOf, recordLandedSolanaSteps,
 import { freezeStepIdentities } from './step-identity.ts';
 import { batchAnswerLost, LOST_ANSWER_PATIENCE_MS, lostBatchAnswer } from './lost-batch-answer.ts';
 import { CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_INCLUDED_LATE, CIRCLE_OPERATION_NOT_INCLUDED, CIRCLE_OPERATION_NUMBER_USED, CONFIRM_RUN_SECONDS, EARLIER_REQUEST_STOPS, isWalletBatchFallbackCode, MAYBE_SUBMITTED, WALLET_BATCH_FALLBACK_VERIFIED, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_REFUSAL_RECORDED,
-  WALLET_BATCH_SETTLE_MS, floFiSends, walletBatchUnanswered } from './state-machine.ts';
+  WALLET_BATCH_PARTIALLY_EXECUTED, WALLET_BATCH_SETTLE_MS, floFiSends, walletBatchUnanswered } from './state-machine.ts';
 import { isSingleEvmTransfer, planExecutionGroups, type UserFundedFacts, type WalletProfile } from './execution-groups.ts';
 import { singleTransferBatch } from '../user-funded/single-transfer.ts';
 import { requirementOf, assetKey } from '../delegation/steps.ts';
@@ -1456,8 +1456,6 @@ export type RunGroupView = ReturnType<typeof paymentSummaries> & { readonly inde
    */
   readonly upgradesAddress?: true };
 
-/** The code a wallet batch group and its steps carry when the wallet split it and only part of it succeeded (`user-funded/evm-reconcile.ts`). */
-const WALLET_BATCH_PARTIALLY_EXECUTED = 'WALLET_BATCH_PARTIALLY_EXECUTED';
 /** MASTER-003 (P08): the codes of a group whose Circle-paid operation the network left out of its time window. */
 const CIRCLE_LEFT_OUT: ReadonlySet<string> = new Set([CIRCLE_OPERATION_NOT_INCLUDED, CIRCLE_OPERATION_INCLUDED_LATE, CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_NUMBER_USED]);
 /**

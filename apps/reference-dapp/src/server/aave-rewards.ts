@@ -3,7 +3,8 @@
  * BUILD-FLOFI-AUTOMATION-COMPLETE-001 (P05): the rewards one wallet can claim on an Aave V3 market now, from the market's own rewards contract. Read-only `eth_call`s and nothing else: FloFi prepares no claim.
  *
  *   the contract   is the one the market's pinned aToken names (`getIncentivesController`), so no address of it is written here and no other contract can answer in its place
- *   the amount     is that contract's own answer for this owner over the aTokens and debt tokens of the reserves they use (`getAllUserRewards`), accrued to the block it was asked at
+ *   the amount     is that contract's own answer for this owner over the aToken and the debt token of every reserve of the market (`getAllUserRewards`), accrued to the block it was asked at: what a deposit
+ *                  earned stays due after it was withdrawn, so the reserves in use now would leave some of it out
  *   what is left   out: rewards a partner pays outside the protocol (Merkl, points) are in no contract of Aave's, and none is claimed to be there
  *
  * A figure that could not be read is a closed code, never zero. Zero is said only when the contract said so.
@@ -16,8 +17,8 @@ import { portfolioGate } from './wallet-portfolio.ts';
 export type AaveReward = { readonly address: string; readonly units: string; readonly decimals: number;
   /** The asset it is worth one for one: an aToken of this market stands for its own reserve. Null: it is itself. */ readonly underlying: string | null };
 export type AaveRewards = { readonly ok: true; readonly rewards: readonly AaveReward[]; readonly observedAt: string } | { readonly ok: false; readonly code: string };
-/** `network`: a registry key. `assets`: the reserves the wallet supplies or owes, by their underlying address. Never throws. */
-export type AaveRewardReader = (network: string, owner: string, assets: readonly string[], now: Date) => Promise<AaveRewards>;
+/** `network`: a registry key. Never throws. */
+export type AaveRewardReader = (network: string, owner: string, now: Date) => Promise<AaveRewards>;
 /** `null`: this deployment does not read that network now. */
 export type RewardRpc = (network: string) => Promise<((method: string, params: readonly unknown[]) => Promise<unknown>) | null>;
 
@@ -45,12 +46,9 @@ export function decodeUserRewards(hex: unknown): readonly { readonly address: st
 
 export function aaveRewardReader(open: RewardRpc): AaveRewardReader {
   const controllers = new Map<string, string>();
-  return async (network, owner, assets, now) => {
+  return async (network, owner, now) => {
     const chain = networkIdentity(network)?.chain, market = AAVE_V3_MARKETS.find(item => item.chain === chain);
     if (!market || !ADDRESS.test(owner)) return { ok: false, code: 'AAVE_REWARDS_UNSUPPORTED' };
-    const used = market.reserves.filter(reserve => assets.includes(reserve.asset.toLowerCase()));
-    // Nothing is supplied or owed: there is nothing a reward could have come from that this reads.
-    if (!used.length) return { ok: true, rewards: [], observedAt: now.toISOString() };
     try {
       const rpc = await open(network);
       if (!rpc) return { ok: false, code: 'AAVE_REWARDS_NOT_ENABLED' };
@@ -62,7 +60,7 @@ export function aaveRewardReader(open: RewardRpc): AaveRewardReader {
         if (/^0x0+$/.test(controller)) return { ok: false, code: 'AAVE_REWARDS_UNSUPPORTED' };
         controllers.set(network, controller);
       }
-      const tokens = [...new Set(used.flatMap(reserve => [reserve.aToken.toLowerCase(), reserve.variableDebtToken.toLowerCase()]))];
+      const tokens = [...new Set(market.reserves.flatMap(reserve => [reserve.aToken.toLowerCase(), reserve.variableDebtToken.toLowerCase()]))];
       const answer = decodeUserRewards(await call(controller, SELECTOR.rewards + word(64) + word(owner) + word(tokens.length) + tokens.map(word).join('')));
       const due = answer.filter(reward => reward.units > 0n), rewards = await Promise.all(due.map(async ({ address, units }): Promise<AaveReward> => {
         const reserve = market.reserves.find(item => item.aToken.toLowerCase() === address || item.asset.toLowerCase() === address);

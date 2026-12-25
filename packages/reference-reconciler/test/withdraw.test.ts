@@ -11,8 +11,9 @@ async function wrapped(){
 }
 it('reconciles the existing pinned wrapped-wallet model with unchanged owner nonce and sponsored gas',async()=>{
   const f=await wrapped();await f.s.report(f.r.id,'WITHDRAW',{kind:'HASH',hash:f.hash});const result=await createSupplyService(f.input).observe(f.r.id);expect(result.error).toBeNull();expect(result.verdict).toBe('RECONCILED');expect(result.evidence?.publicExecution).toMatchObject({walletDelta:'100000',ownerAuthorization:{kind:'METAMASK_EIP7702',owner,ownerNonceBefore:'0',ownerNonceAfter:'0'}});expect(f.m.transactions).toHaveLength(1);
-  // Completed wrapped withdrawal may reuse a nonce, but cannot replay this economic intent.
-  const again=await f.s.simulate(f.w,owner);await f.s.review(again.id,again.review.commitment,f.w);await expect(f.s.begin(again.id,owner,f.w)).rejects.toThrow('EXISTING_INTENT_OBSERVE_ONLY');
+  // Completed wrapped withdrawal may reuse a nonce, but cannot replay this economic intent: an identical one is a new intent only for the wallet's proven owner, in a Review of its own
+  // (BUILD-FLOFI-AUTOMATION-COMPLETE-001, as a deposit since KAN-114), and nobody proved anything here.
+  const again=await f.s.simulate(f.w,owner);await f.s.review(again.id,again.review.commitment,f.w);await expect(f.s.begin(again.id,owner,f.w)).rejects.toThrow('SUPPLY_REPEAT_NEEDS_WALLET_PROOF');
 });
 it.each(['asset','amount','recipient','pool','calldata','signature','event amount','event recipient','event asset','collateral transfer amount','collateral event index','interest checkpoint','extra movement','review recipient','review amount','review chain','state collateral','missing network fee'])('fails closed on wrapped %s',async kind=>{
   const f=await wrapped();

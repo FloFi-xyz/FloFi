@@ -144,11 +144,13 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   NO_LENDING_MARKET: 'FloFi has no lending market for this asset, so there is nothing to compare.',
   // Schedule change by replacement (`service.ts` replace).
   AUTOMATION_SCHEDULE_UNCHANGED: 'This automation already runs on that schedule.', AUTOMATION_REUSE_UNSUPPORTED: 'Only an automation that ended can be used again as a new one.', AUTOMATION_EXPIRES_BEFORE_FIRST_RUN: 'It would end before its first run. Choose a later end date.',
+  AUTOMATION_TIMES_TOO_CLOSE: 'Leave at least 30 minutes between two times, so each proposal can be signed.',
   AUTOMATION_REPLACE_UNSUPPORTED: 'FloFi cannot change the schedule of this automation. Create a new one instead.' };
 
 /** Why a plan cannot be repeated, with the very step it is about when one is. */
 export function planErrorText(code: string, step: number | undefined, strategy: StrategyInput | null, language: Language): string {
-  const text = translate(language, ERROR_TEXT[code] ?? ERROR_TEXT.AUTOMATION_PLAN_STEP_UNSUPPORTED!), at = step === undefined || !strategy ? undefined : stepsOf(strategy)[step];
+  // What could not be read now is no limit of the operation: it is said as what it is.
+  const text = translate(language, ERROR_TEXT[code] ?? (/UNAVAILABLE|TIMEOUT|RATE_LIMITED/.test(code) ? 'FloFi could not check this operation now. Try again.' : ERROR_TEXT.AUTOMATION_PLAN_STEP_UNSUPPORTED!)), at = step === undefined || !strategy ? undefined : stepsOf(strategy)[step];
   return step === undefined ? text : `${language === 'PT' ? 'Etapa' : 'Step'} ${step + 1}${at ? ` (${stepText(at, language)})` : ''}: ${text}`;
 }
 /** Why one comparison of a condition has no value now (`condition-observer.ts`), for the rule's own page. */

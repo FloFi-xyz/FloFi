@@ -27,7 +27,7 @@ import { solanaYieldMarket } from './yield-execution.ts';
 import { aaveYieldId, solanaLendingYieldId } from './yield-market.ts';
 import type { CopilotMarketFacts, MarketContext, MarketTokenRef } from './market-intelligence-chat.ts';
 import { networkIdentity } from './network-registry.ts';
-import { issuerAsset } from './price-assets.ts';
+import { onSeveralNetworks } from './price-assets.ts';
 import type { PortfolioSnapshot } from './portfolio-snapshot.ts';
 
 export { conditionLanguage } from './condition-words.ts';
@@ -188,7 +188,7 @@ export function totalFor(asset: string, ctx: Pick<Resolving, 'owners'>): Holding
   for (const network of ['ethereum', 'base']) {
     if (nativeAsset(network).symbol === symbol) return { network, address: null, ...nativeAsset(network) };
     const listed = resolveAssetReference(networkIdentity(network)!.chain, symbol);
-    if (listed.kind === 'FOUND' && listed.asset.address && issuerAsset(network, listed.asset.address)) return { network, address: listed.asset.address.toLowerCase(), symbol: listed.asset.symbol, decimals: listed.asset.decimals };
+    if (listed.kind === 'FOUND' && listed.asset.address && onSeveralNetworks(network, listed.asset.address)) return { network, address: listed.asset.address.toLowerCase(), symbol: listed.asset.symbol, decimals: listed.asset.decimals };
   }
   return null;
 }

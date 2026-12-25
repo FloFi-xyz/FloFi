@@ -256,7 +256,7 @@ function positionDrafts(wallet: number, scan: PositionScan, network: string, cat
     return verified(position) && position.assets.length === 2 && price && /^[0-9]+(?:\.[0-9]+)?$/.test(price) ? { pool: { side, base, price } } : {};
   };
   // Whoever compares a position with its pool, or with what went into it, needs the pool itself and the position's liquidity, exactly.
-  const poolOf = ({ liquidity: view, pool }: DefiPosition, side: number): { readonly pool?: NonNullable<SnapshotRowInput['pool']> } => !view?.currentPrice || side !== 0 && side !== 1 ? {} : { pool: { address: view.ref.pool, side, liquidity: view.liquidity, base,
+  const poolOf = ({ liquidity: view, pool }: DefiPosition, side: number): { readonly pool?: NonNullable<SnapshotRowInput['pool']> } => !view?.ref || !view.currentPrice || side !== 0 && side !== 1 ? {} : { pool: { address: view.ref.pool, side, liquidity: view.liquidity, base,
     price: view.currentPrice, fee: pool?.lpFeeBps === undefined ? null : { tier: view.feeTier, lpBps: pool.lpFeeBps } } };
   const draft = (position: DefiPosition, positionId: string, asset: PositionAsset, kind: SnapshotRowInput['kind'], units: string | null, apyPercent: string | null, apyRewardedPercent: string | null = null): Draft => {
     const listed = catalog?.get(solana ? asset.address : asset.address.toLowerCase()) ?? null;

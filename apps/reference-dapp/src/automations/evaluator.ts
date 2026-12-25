@@ -86,11 +86,11 @@ async function attentionOf(rule: RuleRecord, reads: EvaluationReads): Promise<At
 /** Limits for one more occurrence of `rule` at `now`; null when they hold. */
 export async function limitViolation(rule: RuleRecord, reads: EvaluationReads, now: Date, except?: string): Promise<string | null> {
   const limits = rule.definition.limits, periods = limitPeriods(limits), tz = rule.timezone;
-  const usage = await reads.usage({ amount: periods.amount ? new Date(periodStart(periods.amount, now.getTime(), tz)) : null,
-    count: periods.count ? new Date(periodStart(periods.count, now.getTime(), tz)) : null }, except);
   // A delegated rule's several steps have limits of their own (`delegation/policy.ts`), counted there.
-  const bound = rule.binding?.strategy ?? null, strategy = rule.executionMode === 'DELEGATED_WITH_LIMITS' ? singleStrategy(bound) : bound;
-  return occurrenceViolation(limits, bindingSpend(strategy), strategy ? planSlippage(strategy) : null, usage, now.getTime());
+  const bound = rule.binding?.strategy ?? null, strategy = rule.executionMode === 'DELEGATED_WITH_LIMITS' ? singleStrategy(bound) : bound, spend = bindingSpend(strategy);
+  const usage = await reads.usage({ amount: periods.amount ? new Date(periodStart(periods.amount, now.getTime(), tz)) : null,
+    count: periods.count ? new Date(periodStart(periods.count, now.getTime(), tz)) : null }, except, spend?.asset);
+  return occurrenceViolation(limits, spend, strategy ? planSlippage(strategy) : null, usage, now.getTime());
 }
 
 function occurrenceOf(deps: EvaluatorDeps, rule: RuleRecord, kind: NewOccurrence['kind'], triggerKey: string, dueAtMs: number, expiresAtMs: number,

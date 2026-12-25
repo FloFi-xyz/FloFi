@@ -319,13 +319,16 @@ function pool(id: number, input: { readonly range?: Partial<NonNullable<Snapshot
 
 describe('what an Aave account can claim', () => {
   const OP = '0x' + '4'.repeat(40), due = (...rewards: readonly object[]) => async () => ({ ok: true as const, rewards: rewards as never, observedAt: SCANNED });
+  let usdcPrice = '1';
   const tokens = { id: 'fixture', maxAgeMs: 600_000, observe: async (asked: readonly { readonly mint: string }[]) => new Map(asked.map(token => [`base:${token.mint}`, token.mint === USDC || token.mint === WETH
-    ? { ok: true, observation: { priceUsd: token.mint === USDC ? '1' : '3000', observedAt: SCANNED, source: 'COINGECKO', evidence: 'PUBLIC_READ_ONLY' } } : { ok: false, code: 'PRICE_NOT_STATED' }])) } as never;
-  const claim = async (rewards: Parameters<typeof createGuardianObserver>[0]['rewards'], rows: readonly SnapshotRow[] = loan) => { const own: ConditionObserverDeps = { price: OFF_SOURCE, tokens, portfolio: reads(snapshotOf(rows, evmScans, { risk: [loanRisk] })) }, sources = createReadSources(own);
+    ? { ok: true, observation: { priceUsd: token.mint === USDC ? usdcPrice : '3000', observedAt: SCANNED, source: 'COINGECKO', evidence: 'PUBLIC_READ_ONLY' } } : { ok: false, code: 'PRICE_NOT_STATED' }])) } as never;
+  const claim = async (rewards: Parameters<typeof createGuardianObserver>[0]['rewards'], rows: readonly SnapshotRow[] = loan, usdc = '1') => { usdcPrice = usdc; const own: ConditionObserverDeps = { price: OFF_SOURCE, tokens, portfolio: reads(snapshotOf(rows, evmScans, { risk: [loanRisk] })) }, sources = createReadSources(own);
     return told(await createGuardianObserver({ ...own, sources, ...rewards ? { rewards } : {} }).observe({ owner: OWNER_A, guardian: guardian('LENDING', WALLET, is('CLAIMABLE_USD', 'GT', '10')), now: NOW }))[AAVE]?.[0]; };
   it('is every reward at its own price, an aToken at its reserve\'s, and nothing when the contract says so', async () => {
     const asked: unknown[] = [], read = due({ address: '0x' + 'a'.repeat(40), units: '12500000', decimals: 6, underlying: USDC }, { address: WETH, units: '1000000000000000', decimals: 18, underlying: null });
-    expect(await claim(async (...input) => { asked.push(input.slice(0, 3)); return read(); })).toBe('15.5'); expect(asked).toEqual([['base', OWNER_A.address, [USDC, WETH].sort()]]);
+    expect(await claim(async (...input) => { asked.push(input.slice(0, 2)); return read(); })).toBe('15.5'); expect(asked).toEqual([['base', OWNER_A.address]]);
+    // Every digit of an 18-decimal amount and of its price counts, and none makes it unreadable.
+    expect(await claim(due({ address: '0x' + 'a'.repeat(40), units: '1234567890123456789', decimals: 18, underlying: USDC }), loan, '0.312345678901234')).toBe('0.38');
     expect(await claim(due())).toBe('0');
   });
   it('is unknown when one of them has no price or the contract did not answer, never the part that is known', async () => {

@@ -35,6 +35,11 @@ export function issuerAsset(network: string, address: string | null): string | n
   return CANONICAL_STABLECOINS.get(`${chain}:${key}`)?.asset ?? (displayPriceAsset({ chainId: chain, decimals: 18, address: key }) === 'ETH' ? 'WETH' : null);
 }
 
+/** Whether the same issuer's asset is one FloFi holds the address of on more than one EVM network: only then does a total across them mean more than one balance. */
+export function onSeveralNetworks(network: string, address: string | null): boolean {
+  const asset = network === 'solana' ? null : issuerAsset(network, address);
+  return asset === 'ETH' || asset === 'WETH' || asset !== null && [...CANONICAL_STABLECOINS].filter(([key, known]) => key.startsWith('eip155:') && known.asset === asset).length > 1;
+}
 export function knownPriceDecimals(chain: string, address: string): number | undefined {
   if (chain === JUPITER_SOLANA_MAINNET.chain && address === SOLANA_MAINNET_TOKENS.SOL.mint) return 9;
   if (WRAPPED_ETH[chain]?.toLowerCase() === address.toLowerCase()) return 18;

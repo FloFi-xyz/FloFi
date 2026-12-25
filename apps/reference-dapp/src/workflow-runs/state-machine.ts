@@ -84,6 +84,8 @@ export const WORKFLOW_RUN_ADVANCE_KIND = 'workflow-run.advance';
  * item plus this pause, instead of a fresh 500-delivery budget on the next one-minute sweep.
  */
 export const ADVANCE_REARM_COOLDOWN_MS = 6 * 3_600_000;
+/** Part of a batch ran and the rest did not: what happened is known, and its owner settles it. */
+export const WALLET_BATCH_PARTIALLY_EXECUTED = 'WALLET_BATCH_PARTIALLY_EXECUTED';
 /**
  * BUILD-FLOFI-EXECUTION-RECONCILIATION-002: an AWAITING_OWNER step of a confirm-each-step run past its expiry whose own flow never recorded a run
  * for it (nothing was prepared, so no wallet request exists) is blocked after this margin past the expiry. A step with any flow run stays observed.

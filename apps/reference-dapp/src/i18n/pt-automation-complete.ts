@@ -41,6 +41,8 @@ export const portugueseAutomationComplete: Readonly<Record<string, string>> = Ob
   'The price history has a gap': 'O histórico de preços tem uma lacuna', 'The last daily price is too old': 'O último preço diário está velho demais', 'There is no price history': 'Não há histórico de preços', 'The price history could not be read': 'O histórico de preços não pôde ser lido',
   'The price did not move, so this cannot be worked out': 'O preço não se moveu, então isto não pode ser calculado',
   'Private balances (Cloak) are not read by automations.': 'Saldos privados (Cloak) não são lidos pelas automações.',
+  'FloFi could not check this operation now. Try again.': 'O FloFi não conseguiu verificar esta operação agora. Tente de novo.',
+  'Leave at least 30 minutes between two times, so each proposal can be signed.': 'Deixe pelo menos 30 minutos entre dois horários, para dar tempo de assinar cada proposta.',
   // Position Guardian
   'FloFi does not read the rewards of this protocol': 'O FloFi não lê as recompensas deste protocolo', 'The rewards of this account could not be read': 'As recompensas desta conta não puderam ser lidas',
   'FloFi does not read this network here': 'O FloFi não lê esta rede aqui', 'This market states no rewards': 'Este mercado não informa recompensas',

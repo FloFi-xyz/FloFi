@@ -207,6 +207,22 @@ describe('a batch payment, which its owner signs as one request', () => {
     await recorded(`UPDATE workflow_run_steps SET state = 'UNCERTAIN', flow = 'evm-batch', strategy = '{}', workflow_hash = '0x' || repeat('a', 64), code = 'STEP_OUTCOME_PENDING' WHERE step_index = 0`);
     expect(await refusal(first.prepare())).toBe('USER_FUNDED_NOT_ENABLED');
   });
+  it('put in front of a wallet that never answered, it holds the next one of the same operation; one known to have run in part does not', async () => {
+    const { s } = await due(), first = await s.group(); await first.start();
+    s.h.set('2026-12-05T09:00:30Z'); await s.dispatch(); const next = (await s.h.service().overview(OWNER_A)).pending.find(o => o.state === 'PENDING_OWNER')!, open = () => refusal(s.h.service().open(OWNER_A, next.occurrenceId));
+    const state = (sql: string) => recorded(`UPDATE workflow_run_groups SET ${sql}`);
+    await state(`state = 'PREPARED', prepared = '{"kind":"EVM_WALLET_BATCH"}', owner_authorization = NULL`); expect(await open()).toBe('AUTOMATION_PREVIOUS_UNSETTLED');
+    await state(`prepared = '{"kind":"SOLANA_SIGN_ALL"}', strategy = 'SOLANA_SIGN_ALL'`); expect(await open()).toBe('AUTOMATION_PREVIOUS_UNSETTLED');
+    // FloFi Wallet's own is sent by FloFi alone, which records it first: while it is prepared nothing left.
+    await state(`prepared = '{"kind":"EVM_WALLET_BATCH","self":{"x":1}}', strategy = 'EVM_WALLET_BATCH'`); expect(await open()).toBe('NO_REFUSAL');
+    await state(`state = 'UNCERTAIN', submission = '{}', code = 'STEP_OUTCOME_PENDING'`); expect(await open()).toBe('AUTOMATION_PREVIOUS_UNSETTLED'); await state(`code = 'WALLET_BATCH_PARTIALLY_EXECUTED'`); expect(await open()).toBe('NO_REFUSAL');
+  });
+  it('started and never signed, it is over an hour after its own time, not at the end of its run', async () => {
+    const { s } = await due(), first = await s.group(); await first.start(); await s.observe(); expect((await s.occurrences())[0]).toMatchObject({ state: 'APPROVAL_CREATED' });
+    const closes = new Date((await t.db.query<{ expires_at: string }>('SELECT expires_at FROM automation_occurrences')).rows[0]!.expires_at).getTime();
+    s.h.set(new Date(closes + 30 * 60_000).toISOString()); await s.observe(); await s.dispatch(); expect((await s.occurrences())[0]).toMatchObject({ state: 'APPROVAL_CREATED' });
+    s.h.set(new Date(closes + 61 * 60_000).toISOString()); await s.observe(); await s.dispatch(); expect((await s.occurrences())[0]).toMatchObject({ state: 'DISMISSED', outcome: 'EXECUTION_EXPIRED' });
+  });
   it('without an answer from the wallet it may have been paid: counted, and never offered again', async () => {
     const { s } = await due(), first = await s.group(); await first.start();
     await recorded(`UPDATE workflow_run_groups SET state = 'SKIPPED', code = '${WALLET_BATCH_OUTCOME_UNKNOWN}'`, `UPDATE workflow_run_steps SET state = 'SKIPPED', code = '${WALLET_BATCH_OUTCOME_UNKNOWN}'`, `UPDATE workflow_runs SET state = 'CANCELLED', code = 'OWNER_CANCELLED'`);

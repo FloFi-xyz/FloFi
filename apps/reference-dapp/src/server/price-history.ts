@@ -21,7 +21,7 @@ export type PriceHistory = { readonly ok: true; readonly closes: readonly DailyC
 /** Null when this deployment has no provider of prices. */
 export type PriceHistoryPort = { readonly daily: (subject: PriceSubject) => Promise<PriceHistory> };
 const COINS: Readonly<Record<string, string>> = Object.freeze({ ETH: 'ethereum', BTC: 'bitcoin', SOL: 'solana', USDC: 'usd-coin', USDT: 'tether' });
-const ENTRIES = 200, TIMEOUT_MS = 6_000, MAX_BYTES = 262_144, /** After midnight UTC, until a close is published. */ PUBLISHED_MS = 20 * 60_000, UNLISTED_MS = 3_600_000;
+const ENTRIES = 200, TIMEOUT_MS = 6_000, MAX_BYTES = 262_144, /** After midnight UTC, until a close is published. */ PUBLISHED_MS = 20 * 60_000, UNLISTED_MS = 3_600_000, /** Requests under way at once, and over how long the assets' next reads are spread: the key's budget is every price rule's. */ AT_ONCE = 4, SPREAD_MS = 40 * 60_000;
 
 /** The closes of a `market_chart` answer: exactly the points at midnight UTC. Null when it is not one, or states two prices for one day. */
 export function dailyCloses(body: unknown): readonly DailyClose[] | null {
@@ -42,7 +42,13 @@ export function createPriceHistory({ env, fetcher = fetch, now = Date.now }: { r
   const config = coinGeckoConfig(env), mocked = coinGeckoHarness(env);
   if (!config) return null;
   const held = new Map<string, { readonly read: Promise<PriceHistory>; until: number }>();
-  let pausedUntil = 0;
+  let pausedUntil = 0, running = 0; const waiting: (() => void)[] = [];
+  /** One request in its turn. The last close is a day old at most either way, so when in the hour it is read again changes no figure. */
+  async function inTurn<T>(work: () => Promise<T>): Promise<T> {
+    if (running >= AT_ONCE) await new Promise<void>(resolve => { waiting.push(resolve); }); else running += 1;
+    try { return await work(); } finally { const next = waiting.shift(); if (next) next(); else running -= 1; }
+  }
+  const spread = (key: string): number => [...key].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) % SPREAD_MS, 7);
   const pathOf = (subject: PriceSubject): string | null => {
     const query = `market_chart?vs_currency=usd&days=${SERIES_DAYS.max + 2}&interval=daily`;
     if (subject.asset !== 'TOKEN') return COINS[subject.asset] ? `/coins/${COINS[subject.asset]}/${query}` : null;
@@ -73,7 +79,7 @@ export function createPriceHistory({ env, fetcher = fetch, now = Date.now }: { r
       if (found && found.until > now()) return found.read;
       if (!path) return Promise.resolve({ ok: false, code: 'PRICE_NOT_STATED' });
       if (pausedUntil > now()) return Promise.resolve({ ok: false, code: 'HISTORY_UNAVAILABLE' });
-      const entry: { read: Promise<PriceHistory>; until: number } = { until: Number.POSITIVE_INFINITY, read: ask(path).then(({ history, keepMs }) => { entry.until = now() + keepMs; return history; }) };
+      const entry: { read: Promise<PriceHistory>; until: number } = { until: Number.POSITIVE_INFINITY, read: inTurn(() => pausedUntil > now() ? Promise.resolve({ history: { ok: false as const, code: 'HISTORY_UNAVAILABLE' }, keepMs: MARKET_RETRY_MS }) : ask(path)).then(({ history, keepMs }) => { entry.until = now() + keepMs + (history.ok ? spread(key) : 0); return history; }) };
       held.delete(key); held.set(key, entry);
       while (held.size > ENTRIES) held.delete(held.keys().next().value!);
       return entry.read;

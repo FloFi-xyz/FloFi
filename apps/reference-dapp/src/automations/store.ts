@@ -69,7 +69,7 @@ export type EvaluationReads = {
    * The rule's counted occurrences in the current periods of its limits (`since` per period), excluding `except` — over the rule's lineage: the
    * rule and every rule it replaced (a schedule change keeps the same limits, so moving a schedule never resets a period or a cooldown).
    */
-  readonly usage: (periodStarts: { readonly amount: Date | null; readonly count: Date | null }, except?: string) => Promise<Usage>;
+  readonly usage: (periodStarts: { readonly amount: Date | null; readonly count: Date | null }, except?: string, /** What the rule spends now: what it, or the one it took the place of, spent in another asset is under no cap in this one. */ asset?: string) => Promise<Usage>;
   /** The owner's saved workflow the binding came from: its current hash and version, or null when gone. */
   readonly source: (owner: Owner, source: WorkflowSource) => Promise<{ readonly workflowHash: string; readonly version: number } | null>;
 };
@@ -119,10 +119,13 @@ export interface AutomationStore {
   readonly getOccurrence: (owner: Owner, occurrenceId: string, now: Date) => Promise<OccurrenceRecord | null>;
   /**
    * When the latest occurrence its owner took up was due, over the rule's lineage: completed, or with an approval that was used. Null when there is none. One that was only proposed,
-   * dismissed, or opened and never used was not taken up.
+   * dismissed, opened and never used, or used with nothing paid in the end (never signed, reverted, cancelled) was not taken up.
    */
   readonly lastTaken: (owner: Owner, ruleId: string) => Promise<Date | null>;
-  /** Whether another occurrence of the same operation, of any of the owner's automations, was sent and has no final result yet. */
+  /**
+   * Whether another occurrence of the same operation, of any of the owner's automations, may have moved something and has no final result yet: sent, or put in front of a wallet that never answered
+   * (`walletBatchUnanswered`). A batch that is known to have run in part has one, and holds nothing back.
+   */
   readonly unsettled: (owner: Owner, workflowHash: string, except: string) => Promise<boolean>;
   /** Inside `createRule`'s transaction (`within`): records in both histories that `created` started from the owner's ended rule `ruleId`, which stays ended. The lineage `usage` follows it. */
   readonly linkReused: (tx: Queryable, owner: Owner, ruleId: string, created: RuleRecord, now: Date) => Promise<void>;

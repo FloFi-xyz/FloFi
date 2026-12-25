@@ -619,12 +619,16 @@ export function createAutomationService(deps: ServiceDeps) {
   const continueFrom = (schedule: Schedule, cursor: number) => ({ nextEvaluationAt: new Date(nextSlotAfter(schedule, cursor).at), scheduleCursor: new Date(cursor) });
   /**
    * Where the schedule of a rule that follows `previous` continues: after the period its owner already took up under it (`continueAfter`). A schedule that did not change goes on from where it
-   * was: what an earlier change skipped stays skipped.
+   * was: what an earlier change skipped stays skipped, and a run that is due and not proposed yet is still due.
    */
   async function continued(owner: Owner, previous: RuleRecord, schedule: Schedule, now: Date, expiresAt: Date | null): Promise<{ readonly nextEvaluationAt: Date; readonly scheduleCursor: Date }> {
-    const old = previous.definition.schedule, same = old !== null && old.timezone === schedule.timezone && sameSchedule(old, schedule), handled = Math.max(now.getTime(), previous.scheduleCursor?.getTime() ?? 0);
-    if (same && previous.state !== 'ARCHIVED' && previous.state !== 'EXPIRED') return continueFrom(schedule, handled);
-    const cursor = Math.max(same ? handled : 0, continueAfter(old, schedule, (await store.lastTaken(owner, previous.ruleId))?.getTime() ?? null, now.getTime()));
+    const old = previous.definition.schedule, active = previous.state === 'ACTIVE', same = old !== null && old.timezone === schedule.timezone && sameSchedule(old, schedule), handled = Math.max(active ? 0 : now.getTime(), previous.scheduleCursor?.getTime() ?? now.getTime());
+    if (same && previous.state !== 'ARCHIVED' && previous.state !== 'EXPIRED') { const next = continueFrom(schedule, handled); return next.nextEvaluationAt > now ? next : { ...next, nextEvaluationAt: now }; }
+    const taken = await store.lastTaken(owner, previous.ruleId);
+    // A run made before the rule was last changed (or before this one took another's place) was made under a schedule nobody knows here: it counts in the new one's own period, so passing through
+    // another frequency never pays the same month twice.
+    const since = Math.max(previous.createdAt.getTime(), (await store.lastEdits(owner, previous.ruleId)).get(previous.ruleId)?.getTime() ?? 0), under = old !== null && taken !== null && taken.getTime() >= since ? old : null;
+    const cursor = Math.max(same ? handled : 0, continueAfter(under, schedule, taken?.getTime() ?? null, now.getTime()));
     // Moved past its own end: its owner chooses another day or another end, and nothing is saved.
     if (endsBeforeFirstRun(schedule, expiresAt, cursor)) refuse('AUTOMATION_EXPIRES_BEFORE_FIRST_RUN');
     return continueFrom(schedule, cursor);

@@ -23,7 +23,7 @@ import type { StrategyInput } from '../engine/strategy-spec';
 import { useLocale } from '../i18n/locale';
 import type { Workflow } from '../domain/initial-workflow';
 import type { WorkflowOwner } from '../domain/saved-workflow';
-import { automationCardScope, readAutomationCard, useAutomationCard, writeAutomationCard } from './automation-card-store';
+import { automationCardScope, readAutomationCard, settleAutomationCard, useAutomationCard, writeAutomationCard } from './automation-card-store';
 import { useTokenRoute, type TokenRouteState } from './automation-tokens';
 import { forgetPage } from './page-memory';
 
@@ -239,7 +239,7 @@ export function useCanvasAutomationController({ session, checking = false, dispa
       void run(async () => {
         // The card's own key makes this idempotent: a repeated submission is answered with the rule already created, never a second one.
         const result = await createAutomation(owner, checked.input, cardProposalId(live));
-        if (result.ok) writeAutomationCard(workflowId, { ...live, ruleId: result.value.ruleId, owner: ownerKey });
+        if (result.ok) settleAutomationCard(workflowId, { ...live, ruleId: result.value.ruleId, owner: ownerKey });
         return result;
       }, 'Automation created');
       return;
@@ -250,12 +250,12 @@ export function useCanvasAutomationController({ session, checking = false, dispa
       void run(async () => {
         if (rule.telegramEnabled !== undefined) {
           const result = await editAutomationSchedule(owner, rule.ruleId, live.editVersion ?? rule.version, patch);
-          if (result.ok) { const saved = { ...live }; delete saved.editVersion; writeAutomationCard(workflowId, saved); }
+          if (result.ok) { const saved = { ...live }; delete saved.editVersion; settleAutomationCard(workflowId, saved); }
           return result;
         }
         // The engine's own schedule change: the rule is replaced in one transaction (same action, limits and mode; the old one archived).
         const result = await replaceAutomationSchedule(owner, rule.ruleId, rule.version, patch);
-        if (result.ok) writeAutomationCard(workflowId, { ...live, ruleId: result.value.created.ruleId });
+        if (result.ok) settleAutomationCard(workflowId, { ...live, ruleId: result.value.created.ruleId });
         return result;
       }, 'Schedule updated.');
       return;
@@ -266,7 +266,7 @@ export function useCanvasAutomationController({ session, checking = false, dispa
       void run(async () => {
         // Everything the rule is besides its condition is submitted as it is saved, at the version this card was opened on.
         const result = await editAutomation(owner, rule.ruleId, rule.version, condition.input, rule.telegramEnabled ?? true);
-        if (result.ok) { const { expression: _saved, ...rest } = live; void _saved; writeAutomationCard(workflowId, { ...rest, every: String(result.value.expression?.checkEveryMinutes ?? result.value.condition?.checkEveryMinutes ?? live.every) }); }
+        if (result.ok) { const { expression: _saved, ...rest } = live; void _saved; settleAutomationCard(workflowId, { ...rest, every: String(result.value.expression?.checkEveryMinutes ?? result.value.condition?.checkEveryMinutes ?? live.every) }); }
         return result;
       }, 'Condition updated.');
       return;

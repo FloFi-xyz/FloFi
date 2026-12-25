@@ -11,6 +11,7 @@ import { createTelegramLinkCode, unlinkTelegram } from '../app/automation-action
 import { AutomationTokenPicker, TokenIdentity, TokenRouteNote, WatchTokens } from './automation-token-picker';
 import { ConditionPreview, ConditionReadings } from './condition-report';
 import { validateAutomationInput, type AutomationInput } from '../automations/definition';
+import { draftOfReuse } from '../domain/automation-form';
 import { METRICS, type Expression } from '../automations/expression';
 import { draftOf, type DraftNode } from '../domain/condition-draft';
 import { automationHandoffPath, readAutomationHandoff } from '../domain/automation-link';
@@ -21,7 +22,7 @@ import { WalletProof } from './wallet-proof';
 import { ZoneChoice } from './zone-choice';
 import { forgetPages, keepPage, recallPage } from '../state/page-memory';
 import type { CapabilityView, OverviewView } from '../automations/views';
-const f = vi.hoisted(() => ({ overview: vi.fn(), edit: vi.fn(), create: vi.fn(), history: vi.fn(), enabled: true, availability: null as null | { enabled: boolean; code: string | null } | Error,
+const f = vi.hoisted(() => ({ overview: vi.fn(), edit: vi.fn(), reuse: vi.fn(), create: vi.fn(), history: vi.fn(), enabled: true, availability: null as null | { enabled: boolean; code: string | null } | Error,
   reads: [] as string[], signals: [] as (AbortSignal | undefined)[],
   asked: [] as unknown[], privy: null as null | { ready: boolean; userId: string | null }, live: { status: 'checking' } as { status: string; text?: string; temporary?: boolean; expected?: string; symbol?: string } }));
 // The live quote of a token's swap (`state/automation-tokens.ts`, tested there): here only its answer matters.
@@ -39,7 +40,7 @@ vi.mock('../app/automation-reads', () => ({ AUTOMATIONS_OFF: new Set(['AUTOMATIO
     const availability = scope !== 'overview' ? f.availability ?? { enabled: f.enabled, code: f.enabled ? null : 'AUTOMATIONS_NOT_ENABLED' } : null;
     return { availability, overview: o && scope !== 'availability' ? await f.overview(o) : null };
   } }));
-vi.mock('../app/automation-action', () => ({ editAutomation: f.edit, createAutomation: f.create, automationHistory: f.history, automationOverview: (o: unknown) => f.overview(o),
+vi.mock('../app/automation-action', () => ({ editAutomation: f.edit, createAutomation: f.create, reuseAutomation: f.reuse, automationHistory: f.history, automationOverview: (o: unknown) => f.overview(o),
   changeAutomationState: vi.fn(), createTelegramLinkCode: vi.fn(), dismissAutomationOccurrence: vi.fn(), openAutomationOccurrence: vi.fn(), prepareWatchProposal: vi.fn(), rebindAutomation: vi.fn(), unlinkTelegram: vi.fn() }));
 vi.mock('../accounts/privy-context', () => ({ currentFloFiPrivy: () => f.privy }));
 vi.mock('../app/workflow-action', () => ({ listWorkflows: async () => ({ ok: true, value: { items: [] } }) }));
@@ -170,6 +171,19 @@ describe('Guided automation creation', () => {
     await submit(form()); expect(textOf(form())).toContain('Every Monday at 09:00 (Asia/Tokyo)'); expect(zone(form())).toEqual([expect.objectContaining({ value: 'Asia/Tokyo' })]);
     zone(form())[0]!.onChange('UTC'); expect(textOf(form())).toContain('Every Monday at 09:00 (UTC)'); await submit(form());
     expect(f.create).toHaveBeenCalledExactlyOnceWith(owner, expect.objectContaining({ schedule: { frequency: 'WEEKLY', weekday: 1, time: '09:00', timezone: 'UTC' } }));
+  });
+  // BUILD-FLOFI-AUTOMATION-COMPLETE-001 (P01): an ended rule is the start of a new one, reviewed like any creation; the ended one is only named.
+  it('uses an archived rule again as a new one, with every step to review and one key for one creation', async () => {
+    const ended: OverviewView['rules'][number] = { name: 'Weekly ETH', ruleId: 'old', kind: 'SCHEDULED_DCA', state: 'ARCHIVED', executionMode: 'CONFIRM_EACH_TIME', version: 9, timezone: 'Europe/Lisbon', telegramEnabled: true, schedule: { frequency: 'WEEKLY', time: '10:15', weekday: 3 },
+      editRoute: { asset: 'ETH', network: 'base', kind: 'ROUTE', side: 'BUY', amount: '12', slippageBps: 75 }, limits: { maxAmountPerExecution: '15', maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 45, maxSlippageBps: null },
+      action: null, authorizationId: null, condition: null, watch: null, source: null, nextEvaluationAt: null, lastEvaluationAt: null, lastOutcome: null, lastObservation: null, armed: null, attention: null, expiresAt: '2020-01-01T00:00:00.000Z', createdAt: '', pending: 0 };
+    f.reuse.mockResolvedValueOnce({ ok: false, code: 'AUTOMATION_UNAVAILABLE' }).mockResolvedValue({ ok: true, value: { ...ended, ruleId: 'new', state: 'ACTIVE' } });
+    const again = () => host.render(() => CreateForm({ owner, capabilities, reusing: ended, initial: draftOfReuse(ended, Date.now()), busy: false, run: async task => (await task()).ok }));
+    await submit(again()); await submit(again()); expect(f.reuse).not.toHaveBeenCalled(); expect(textOf(again())).toContain('Every Wednesday at 10:15 (Europe/Lisbon)');
+    await submit(again()); await submit(again());
+    // Its old last day is over: it is not one of the new rule. A second click after a lost answer is the same creation.
+    expect(f.reuse).toHaveBeenCalledTimes(2); const [first, second] = f.reuse.mock.calls; expect(first).toEqual([owner, 'old', expect.objectContaining({ name: 'Weekly ETH', action: ended.editRoute, limits: ended.limits, expiresAt: null }), expect.stringMatching(/^reuse\./)]); expect(second![3]).toBe(first![3]);
+    expect(f.create).not.toHaveBeenCalled(); expect(f.edit).not.toHaveBeenCalled();
   });
   it('rejects invalid amounts using the domain validator, preserving entered data', async () => { await submit(form({ name: 'Bad amount', amount: '-1' })); await submit(form()); expect(textOf(form())).toContain('Check the fields and try again.'); expect(f.create).not.toHaveBeenCalled(); });
   it('creates a notify-only price trigger without claiming execution', async () => {

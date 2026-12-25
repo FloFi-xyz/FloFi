@@ -37,7 +37,7 @@ export type ScheduleShape = {
 };
 export type Schedule = ScheduleShape & { readonly timezone: string };
 /** At most how many times a day, and days of the month, a CUSTOM schedule names. */
-export const MAX_TIMES = 6, MAX_MONTH_DAYS = 12;
+export const MAX_TIMES = 6, MAX_MONTH_DAYS = 12, /** Minutes between two times of one day. */ MIN_BETWEEN_RUNS = 30;
 export type Slot = { readonly at: number; readonly key: string };
 export type LocalDate = { readonly year: number; readonly month: number; readonly day: number };
 
@@ -150,6 +150,9 @@ export function assertSchedule(schedule: Schedule): void {
       && (weekdays === undefined) !== (monthDays === undefined)
       && (Array.isArray(weekdays) ? ascending(weekdays, weekdayOf, 7) : Array.isArray(monthDays) && ascending(monthDays, whole(1, 31), MAX_MONTH_DAYS)));
   if (!valid) throw new Error('AUTOMATION_SCHEDULE_INVALID');
+  // A proposal waits only until the next run: two that nearly touch leave the first one no time to be reviewed and signed. The last time of a day is beside the first of the next.
+  const minutes = (times ?? []).map(value => Number(value.slice(0, 2)) * 60 + Number(value.slice(3)));
+  if (minutes.length > 1 && minutes.some((at, i) => (i ? at - minutes[i - 1]! : at + 1_440 - minutes.at(-1)!) < MIN_BETWEEN_RUNS)) throw new Error('AUTOMATION_TIMES_TOO_CLOSE');
 }
 /**
  * One meaning has one stored form: lists are ordered and each value is kept once, and a CUSTOM schedule that is only every day, one weekday or one day of the
@@ -176,7 +179,10 @@ export function nextSlotAfter(schedule: Schedule, after: number): Slot {
   const now = zonedParts(after, schedule.timezone), first = dateOf(schedule.from), start = first && dayNumber(first) > dayNumber(now) ? first : now;
   for (let d = -1; d <= SEARCH_DAYS; d++) {
     const slot = slotsOn(schedule, addDays(start, d)).find(({ at }) => at > after);
-    if (slot) return slot;
+    if (!slot) continue;
+    // Where the clocks change across midnight, a late time of one date comes after an early one of the next.
+    const beside = slotsOn(schedule, addDays(start, d + 1)).find(({ at }) => at > after);
+    return beside && beside.at < slot.at ? beside : slot;
   }
   throw new Error('AUTOMATION_SCHEDULE_INVALID');
 }
@@ -186,7 +192,9 @@ export function latestSlotAtOrBefore(schedule: Schedule, at: number): Slot | nul
   const today = zonedParts(at, schedule.timezone);
   for (let d = 1; d >= -SEARCH_DAYS; d--) {
     const slot = slotsOn(schedule, addDays(today, d)).findLast(slot => slot.at <= at);
-    if (slot) return slot;
+    if (!slot) continue;
+    const beside = slotsOn(schedule, addDays(today, d - 1)).findLast(slot => slot.at <= at);
+    return beside && beside.at > slot.at ? beside : slot;
   }
   return null;
 }
@@ -258,11 +266,14 @@ const periodOf = ({ frequency, times }: ScheduleShape): Period | null => frequen
 /**
  * Where a changed, replaced or reused schedule continues when its owner already took up a run of it at `taken`: the period that run stood for is over for the new schedule too, so moving
  * a monthly payment from the 5th to the 10th on the 6th pays next in the following month. The shorter period of the two decides. Returns the cursor (every slot up to it is handled).
+ *
+ * `previous`: the schedule that run was made under, which also says in whose clock its day and month are. Null: another one since then, so the run is counted in the new schedule's own period.
+ * Every two weeks stands for the week of its run alone: its first date is one its owner chose, and is kept.
  */
-export function continueAfter(previous: ScheduleShape | null, schedule: Schedule, taken: number | null, now: number): number {
-  const periods = [previous ?? schedule, schedule].map(periodOf);
+export function continueAfter(previous: Schedule | null, schedule: Schedule, taken: number | null, now: number): number {
+  const periods = [previous ?? schedule, schedule].map(periodOf), zone = (previous ?? schedule).timezone;
   if (taken === null || taken > now || periods.includes(null)) return now;
-  const period = (periods as Period[]).sort((a, b) => COVERS[a] - COVERS[b])[0]!, start = zonedParts(periodStart(period, taken, schedule.timezone), schedule.timezone);
+  const period = (periods as Period[]).sort((a, b) => COVERS[a] - COVERS[b])[0]!, start = zonedParts(periodStart(period, taken, zone), zone);
   const end = period === 'MONTH' ? { year: start.year + Math.floor(start.month / 12), month: start.month % 12 + 1, day: 1 } : addDays(start, COVERS[period]);
   return Math.max(now, localToInstant(end, 0, 0, schedule.timezone) - 1);
 }

@@ -177,10 +177,10 @@ export function poolRate(fee: { readonly tier: number; readonly lpBps: number },
  * move of the pool is measured. Fees are outside it. Null: the figures do not say. `price`: units of the other token for one of token `base`.
  */
 export function impermanentLoss(now: readonly [string, string], opened: readonly [string, string], decimals: readonly [number, number], base: 0 | 1, price: string): string | null {
-  const other = base === 0 ? 1 : 0, worth = (amounts: readonly [string, string]) => plus(times(formatScaled(BigInt(amounts[base]), decimals[base]), price), formatScaled(BigInt(amounts[other]), decimals[other]));
-  const [held, kept] = [worth(now), worth(opened)], less = held === null ? null : subtractDecimals(kept, held);
+  const other = base === 0 ? 1 : 0, worth = (amounts: readonly [string, string]) => summed([[scaledOf(formatScaled(BigInt(amounts[base]), decimals[base])), scaledOf(price)], [{ units: BigInt(amounts[other]), scale: decimals[other] }, ONE]]);
+  const [held, kept] = aligned(worth(now), worth(opened));
   // A price in eight digits can put the two a hair apart when nothing moved.
-  return less === null || kept === null ? null : less.startsWith('-') ? '0' : percentOf(less, kept);
+  return kept <= 0n ? null : held >= kept ? '0' : canonicalDecimal(formatScaled((kept - held) * 10n ** 10n / kept, 8));
 }
 /**
  * How far the pool's price is from the nearest edge of the range, in percent of that price: 0 at an edge or past it. Prices carry eight significant digits, and the percent is cut so that
@@ -191,11 +191,18 @@ export function rangeDistance({ lower, upper, current, full }: PositionRange): s
   const [below, above] = [percentOf(subtractDecimals(current, lower), current), percentOf(subtractDecimals(upper, current), current)];
   return below === null || above === null ? null : below.startsWith('-') || above.startsWith('-') ? '0' : compareDecimals(below, above) === 1 ? above : below;
 }
-/** a × b, exactly. */
-function times(a: string, b: string): string {
-  const [x, y] = [a, b].map(value => { const [whole = '0', fraction = ''] = value.split('.'); return { units: BigInt(`${whole}${fraction}`), scale: fraction.length }; });
-  return formatScaled(x!.units * y!.units, x!.scale + y!.scale);
+/** Amounts and prices as whole numbers of a power of ten: a token of 18 decimals at a price of 15 has more digits than a decimal here may be written with, and none of them is dropped before the end. */
+type Scaled = { readonly units: bigint; readonly scale: number };
+const ONE: Scaled = { units: 1n, scale: 0 };
+const scaledOf = (value: string): Scaled => { const [whole = '0', fraction = ''] = value.split('.'); return { units: BigInt(`${whole}${fraction}`), scale: fraction.length }; };
+/** a₁ × b₁ + a₂ × b₂ + …, exactly. */
+function summed(products: readonly (readonly [Scaled, Scaled])[]): Scaled {
+  const scale = Math.max(0, ...products.map(([a, b]) => a.scale + b.scale));
+  return { scale, units: products.reduce((sum, [a, b]) => sum + a.units * b.units * 10n ** BigInt(scale - a.scale - b.scale), 0n) };
 }
+const aligned = (a: Scaled, b: Scaled): readonly [bigint, bigint] => { const scale = Math.max(a.scale, b.scale); return [a.units * 10n ** BigInt(scale - a.scale), b.units * 10n ** BigInt(scale - b.scale)]; };
+/** a × b, exactly. */
+function times(a: string, b: string): string { const { units, scale } = summed([[scaledOf(a), scaledOf(b)]]); return formatScaled(units, scale); }
 const plus = (a: string | null, b: string) => a === null ? null : subtractDecimals(a, b.startsWith('-') ? b.slice(1) : `-${b}`);
 /** What a deposit earns: with the rewards its protocol pays into the deposit itself, where it does. */
 const earned = (row: SnapshotRow) => canonicalDecimal(row.apyRewardedPercent ?? row.apyPercent);
@@ -293,21 +300,22 @@ function readingOf(leaf: GuardianPredicate, position: Position, { mocked, rates,
 const BUSY: ReadonlySet<string> = new Set(['PORTFOLIO_BUSY', 'POSITION_SCAN_BUSY']);
 const unread = (code: string): GuardianObserved => ({ scan: 'UNAVAILABLE', code: failed(code).code, targets: [], ...BUSY.has(code) ? { busy: true as const } : {} });
 /** What an Aave account can claim, in dollars: every reward at its own price, or nothing is said. An aToken paid as a reward is worth its reserve, one for one. */
-async function claimable({ subject: { network }, rows }: Position, owner: string, rewards: AaveRewardReader, sources: ReadSources, now: Date, mocked: boolean): Promise<Reading> {
-  const assets = [...new Set(rows.flatMap(row => row.asset.address === null ? [] : [row.asset.address.toLowerCase()]))].sort(), market = MARKET_NETWORKS.find(item => item === network);
-  const read = await sources.once<AaveRewards>(now, `rewards:${network}:${owner}:${assets.join()}`, () => bounded<AaveRewards>(() => rewards(network, owner, assets, now), () => ({ ok: false, code: 'AAVE_REWARDS_UNAVAILABLE' })), value => value.ok);
+async function claimable({ subject: { network } }: Position, owner: string, rewards: AaveRewardReader, sources: ReadSources, now: Date, mocked: boolean): Promise<Reading> {
+  const market = MARKET_NETWORKS.find(item => item === network);
+  const read = await sources.once<AaveRewards>(now, `rewards:${network}:${owner}`, () => bounded<AaveRewards>(() => rewards(network, owner, now), () => ({ ok: false, code: 'AAVE_REWARDS_UNAVAILABLE' })), value => value.ok);
   if (!read.ok) return failed(read.code);
   if (!read.rewards.length) return reading('0', read.observedAt, 'AAVE_REWARDS', mocked);
   if (!market) return failed('AAVE_REWARDS_UNSUPPORTED');
   const priced = read.rewards.map(({ address, underlying, units, decimals }) => ({ units, decimals, subject: { asset: 'TOKEN' as const, token: { network: market, mint: underlying ?? address, decimals, symbol: null } } }));
   const prices = await sources.prices(priced.map(item => item.subject), now);
-  let cents: string | null = '0', oldest = read.observedAt; const from = new Set<string>(['AAVE_REWARDS']); let doubled = mocked;
+  const due: (readonly [Scaled, Scaled])[] = []; let oldest = read.observedAt; const from = new Set<string>(['AAVE_REWARDS']); let doubled = mocked;
   for (const { units, decimals, subject } of priced) {
     const price = prices.get(priceSubjectKey(subject)) ?? failed('READING_MISSING');
     if (!price.ok) return price;
-    cents = plus(cents, times(formatScaled(BigInt(units), decimals), price.usd)); oldest = older(oldest, price.observedAt); from.add(price.source); doubled ||= price.mocked;
+    due.push([{ units: BigInt(units), scale: decimals }, scaledOf(price.usd)]); oldest = older(oldest, price.observedAt); from.add(price.source); doubled ||= price.mocked;
   }
-  return reading(cents === null ? null : truncateDecimal(cents, 2), oldest, joined(...from), doubled);
+  const { units, scale } = summed(due);
+  return reading(truncateDecimal(formatScaled(units, scale), 2), oldest, joined(...from), doubled);
 }
 /** A token as its pool names it: a snapshot can write the native coin of Solana for its wrapped mint. */
 const poolToken = ({ network, asset: { address } }: SnapshotRow): string => address === null ? network === 'solana' ? SOLANA_MAINNET_TOKENS.SOL.mint : '' : address.startsWith('0x') ? address.toLowerCase() : address;
@@ -319,10 +327,12 @@ async function positionGuardian({ owner, guardian, now, known }: Input, sources:
   const positions = worth?.size ? followed(listed, guardian, metrics, worth) : first;
   const deposits = metrics.has('MARKET_LIQUIDITY_USD') ? positions.flatMap(({ position }) => left(kinds(position.rows, 'SUPPLIED'))) : [];
   const markets = [...new Set(deposits.flatMap(row => marketOfPosition(row) ?? []))];
-  const pools = metrics.has('POOL_APY') && volumes ? [...new Map(positions.flatMap(({ position }) => { const sides = poolRows(position.rows); return sides?.[0].pool.fee ? [[poolKey(sides[0]), sides[0]] as const] : []; }))].slice(0, MAX_POOLS) : [];
+  // A position somebody else sent, or one with no value, is followed by nobody: its pool takes no place among the ones that are read.
+  const pools = metrics.has('POOL_APY') && volumes ? [...new Map(positions.filter(({ position, aside, unvalued }) => !aside && !unvalued || known?.has(targetMark(position.subject.key))).flatMap(({ position }) => { const sides = poolRows(position.rows); return sides?.[0].pool.fee ? [[poolKey(sides[0]), sides[0]] as const] : []; }))].slice(0, MAX_POOLS) : [];
   const [rates, traded, opened] = await Promise.all([markets.length ? sources.rates(markets.map(id => ({ kind: 'MARKET', id })), now) : new Map<string, Rate>(),
     Promise.all(pools.map(async ([key, row]) => [key, await sources.once<PoolVolume>(now, `volume:${key}`, () => bounded<PoolVolume>(() => volumes!(networkIdentity(row.network)?.chain ?? '', row.pool.address), () => ({ ok: false, code: 'POOL_VOLUME_UNAVAILABLE' })), value => value.ok)] as const)),
-    metrics.has('IMPERMANENT_LOSS') && openings ? sources.once<PositionOpenings>(now, `openings:${owner.namespace}:${owner.address}`, () => bounded<PositionOpenings>(() => openings(owner), () => ({ ok: false, code: 'OPENINGS_UNAVAILABLE' })), value => value.ok) : null]);
+    // One tenant's own records, so never through the memo every rule of the process shares.
+    metrics.has('IMPERMANENT_LOSS') && openings ? bounded<PositionOpenings>(() => openings(owner), () => ({ ok: false, code: 'OPENINGS_UNAVAILABLE' })) : null]);
   const accounts = metrics.has('CLAIMABLE_USD') && rewards ? positions.map(({ position }) => position).filter(({ subject, liquidated }) => subject.protocol === 'Aave V3' && !liquidated) : [];
   const claims = new Map(await Promise.all(accounts.map(async position => [position.subject.key, await claimable(position, owner.address, rewards!, sources, now, snapshot.mocked)] as const)));
   const figures: Figures = { mocked: snapshot.mocked, rates, volumes: new Map(traded), openings: opened, claims };

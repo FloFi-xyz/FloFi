@@ -96,6 +96,21 @@ describe('P04: moving, pausing or starting again never repeats a period its owne
     expect((await h.service().overview(OWNER_A)).pending).toEqual([]);
   });
 
+  it('passing through another frequency pays the same month no second time', async () => {
+    const h = automationHarness(t.db, { start: new Date('2027-01-02T12:00:00Z') }), rule = await h.service().create(OWNER_A, buy({ frequency: 'MONTHLY', time: '09:00', monthDays: [5] }));
+    await dispatch(h, '2027-01-05T12:00:10Z'); await take(h, rule.ruleId);
+    h.set('2027-01-06T12:30:00Z'); const daily = await h.service().edit(OWNER_A, rule.ruleId, 1, buy({ frequency: 'DAILY', time: '09:00' }), true);
+    expect(daily.nextEvaluationAt).toBe('2027-01-07T12:00:00.000Z');
+    h.set('2027-01-06T12:35:00Z'); expect(await h.service().edit(OWNER_A, rule.ruleId, daily.version, buy({ frequency: 'MONTHLY', time: '09:00', monthDays: [10] }), true)).toMatchObject({ nextEvaluationAt: '2027-02-10T12:00:00.000Z' });
+  });
+
+  it('an edit of the amount while a run is due and not proposed yet leaves it due', async () => {
+    const h = automationHarness(t.db, { start: new Date('2027-01-02T12:00:00Z') }), at = (amount: string) => buy({ frequency: 'MONTHLY', time: '09:00', monthDays: [5] }, { action: { ...weeklyDca().action, amount }, limits: { ...weeklyDca().limits, maxAmountPerExecution: null } });
+    const rule = await h.service().create(OWNER_A, at('50')); h.set('2027-01-05T12:05:00Z');
+    expect(await h.service().edit(OWNER_A, rule.ruleId, 1, at('60'), true)).toMatchObject({ nextEvaluationAt: '2027-01-05T12:05:00.000Z' });
+    await dispatch(h, '2027-01-05T12:05:10Z'); expect(await keys(rule.ruleId)).toEqual(['slot:2027-01-05T09:00']);
+  });
+
   it('a pause and a resume after a period was taken up wait for the next one on every calendar', async () => {
     const h = automationHarness(t.db, { start: new Date('2027-01-02T12:00:00Z') }), rule = await h.service().create(OWNER_A, buy({ frequency: 'MONTHLY', time: '09:00', monthDays: [5] }));
     await dispatch(h, '2027-01-05T12:00:10Z'); await take(h, rule.ruleId);
@@ -181,6 +196,16 @@ describe('P01 (KAN-111): an archived automation is used again as a new one', () 
     expect(await keys(again.ruleId)).toEqual([]); expect((await outcomes(again.ruleId)).at(-1)).toBe('LIMIT_BLOCKED');
     await dispatch(h, '2027-02-05T21:00:10Z');
     expect(await keys(again.ruleId)).toEqual(['slot:2027-02-05T18:00']);
+  });
+
+  it('a limit in another asset starts from what was spent in that asset', async () => {
+    const h = automationHarness(t.db, { start: new Date('2027-01-02T12:00:00Z') }), capped = (amount: string) => ({ maxAmountPerExecution: null, maxAmountPerPeriod: { amount, period: 'MONTH' }, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: 100 });
+    const rule = await h.service().create(OWNER_A, buy({ frequency: 'WEEKLY', weekday: 5, time: '09:00' }, { limits: capped('60') }));
+    await dispatch(h, '2027-01-08T12:00:10Z'); await take(h, rule.ruleId); await h.service().setState(OWNER_A, rule.ruleId, 1, 'ARCHIVE');
+    const sale = await h.service().reuse(OWNER_A, rule.ruleId, buy({ frequency: 'WEEKLY', weekday: 5, time: '09:00' }, { action: { ...weeklyDca().action, side: 'SELL', amount: '0.01' }, limits: capped('0.015') }));
+    await dispatch(h, '2027-01-15T12:00:10Z'); expect(await keys(sale.ruleId)).toEqual(['slot:2027-01-15T09:00']); await take(h, sale.ruleId);
+    // Its own amounts still count: a second one would pass the limit.
+    await dispatch(h, '2027-01-22T12:00:10Z'); expect((await outcomes(sale.ruleId)).at(-1)).toBe('LIMIT_BLOCKED');
   });
 
   it('refuses a rule that is still alive, of another wallet, of another kind, or that is not there', async () => {

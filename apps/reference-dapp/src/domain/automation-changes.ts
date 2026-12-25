@@ -91,7 +91,7 @@ export const CHANGE_TEXT = {
   WHICH_VALUE: { EN: 'Which value do you mean?', PT: 'Qual valor você quer?' }, WHICH_DAY: { EN: 'On which day?', PT: 'Em qual dia?' }, JOIN: { EN: 'Should all of these be true (and), or is any one of them enough (or)?', PT: 'Todas precisam ser verdade (e), ou qualquer uma já basta (ou)?' },
   NO_PART: { EN: 'Nothing in this automation fits that change. It is: {0}', PT: 'Nada nesta automação corresponde a essa mudança. Ela é: {0}' }, ONLY_ONE: { EN: 'That is its only condition. Archive the automation instead, or say what the condition should be.', PT: 'Essa é a única condição. Arquive a automação, ou diga qual deve ser a condição.' },
   NO_TRADE: { EN: 'This automation only notifies you: it has no amount, network or price difference to change.', PT: 'Esta automação só avisa você: ela não tem valor, rede nem diferença de preço para mudar.' }, NO_SCHEDULE: { EN: 'This automation follows a condition, not a schedule.', PT: 'Esta automação segue uma condição, não um horário.' },
-  NO_CONDITION: { EN: 'This automation follows a schedule, not a condition.', PT: 'Esta automação segue um horário, não uma condição.' }, WHOLE: { EN: 'This automation repeats a whole operation. Only its amount and its schedule change here. For the rest, change the plan and create the automation again.', PT: 'Esta automação repete uma operação inteira. Aqui só mudam o valor e o horário. Para o resto, mude o plano e crie a automação de novo.' },
+  NO_CONDITION: { EN: 'This automation follows a schedule, not a condition.', PT: 'Esta automação segue um horário, não uma condição.' }, WHOLE: { EN: 'This automation repeats a whole operation. Here you can change its schedule, and its amount when it is a single one. For the rest, change the plan and create the automation again.', PT: 'Esta automação repete uma operação inteira. Aqui só mudam o valor e o horário. Para o resto, mude o plano e crie a automação de novo.' },
   PLAN: { EN: 'This automation runs a saved plan. Change the amount or the network in the plan.', PT: 'Esta automação usa um plano salvo. Mude o valor ou a rede no plano.' },
   TOKEN_NETWORK: { EN: 'This token is only on its own network. Create another automation for the other one.', PT: 'Este token existe só na rede dele. Crie outra automação para a outra rede.' }, SEVERAL: { EN: 'This condition joins its parts in more than one way. Change it on the Automations page.', PT: 'Esta condição junta as partes de mais de um jeito. Mude na página Automações.' },
   SAME: { EN: 'It is already like that.', PT: 'Já está assim.' }, PAGE: { EN: 'This automation cannot be changed here. Open it on the Automations page.', PT: 'Esta automação não pode ser mudada aqui. Abra na página Automações.' }, ZERO: { EN: 'The amount has to stay above zero.', PT: 'O valor precisa ficar acima de zero.' },
@@ -354,7 +354,7 @@ function unwritten(changes: readonly RuleChange[], ctx: RuleContext): readonly s
     case 'SLIPPAGE': numbers.bps(change.value); break;
     case 'HOLD': case 'INTERVAL': numbers.minutes(change.minutes); break;
     case 'TIME': numbers.time(change.from); numbers.time(change.to === '24:00' ? null : change.to); break;
-    case 'SCHEDULE': for (const time of change.times ?? [change.time]) numbers.time(time); break;
+    case 'SCHEDULE': for (const time of change.times ?? [change.time]) numbers.time(time); for (const day of change.monthDays ?? []) numbers.number(String(day), String(day)); break;
     case 'ADD': numbers.nodes(change.condition.nodes); break;
     default: break;
   }

@@ -11,7 +11,7 @@ import { aaveReserveProfile, solanaLendingMarketById } from '@defi-workflow-engi
 import { isSolanaPublicKey } from '@defi-workflow-engine/workflow-contracts';
 import { networkIdentity } from '../domain/network-registry.ts';
 import { onchainTokenIdentity } from '../domain/onchain-market.ts';
-import { issuerAsset } from '../domain/price-assets.ts';
+import { onSeveralNetworks } from '../domain/price-assets.ts';
 import { SERIES_DAYS, type SeriesMetric } from '../domain/price-series.ts';
 import type { Language } from '../i18n/language.ts';
 import { canonicalDecimal, compareDecimals, fractionDigits, PERCENT_THRESHOLD_SCALE, PRICE_SCALE, TOKEN_PRICE_SCALE } from './decimal.ts';
@@ -297,7 +297,7 @@ function predicateOf(value: unknown): Predicate {
     case 'TOTAL_BALANCE': case 'TOTAL_BALANCE_USD': {
       const subject = holdingSubject(raw.subject);
       // One that is a single network's own, or in a wallet of one network, has no total: its balance is the figure.
-      return subject.network === 'solana' || issuerAsset(subject.network, subject.address) === null ? fail('CONDITION_ASSET_ONE_NETWORK') : { ...base, metric, subject, value: at(metric === 'TOTAL_BALANCE' ? Math.min(subject.decimals, 18) : 2) };
+      return !onSeveralNetworks(subject.network, subject.address) ? fail('CONDITION_ASSET_ONE_NETWORK') : { ...base, metric, subject, value: at(metric === 'TOTAL_BALANCE' ? Math.min(subject.decimals, 18) : 2) };
     }
     case 'BALANCE_USD': case 'ASSET_ALLOCATION': return { ...base, metric, subject: holdingSubject(raw.subject), value: at() };
     case 'NETWORK_ALLOCATION': return { ...base, metric, subject: { network: conditionNetwork(closed(raw.subject, ['network']).network) }, value: at() };

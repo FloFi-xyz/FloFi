@@ -992,6 +992,8 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
       }
     };
     /** One thing the model asked for. A list: the model corrected the call, and these are done in its place. */
+    /** What became of the plan this same message wrote. */
+    let wrote: 'DONE' | 'NOT_DONE' | null = null;
     const askStep = async (asked: SurfaceAsk, result: Answered): Promise<Step | { readonly again: readonly TurnPart[] }> => {
       switch (asked.kind) {
         // A chat without the person's portfolio, Guardians or Bitcoin flows says where they are, in the engine's words.
@@ -1008,7 +1010,8 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
           if (asked.asked.op !== 'PROPOSE' && asked.asked.op !== 'DISMISS') return linked(onPage(savedAutomationsMessage(asked.asked, language)), 'AUTOMATIONS_LINK', SAVED_AUTOMATIONS_RECALL);
           await input.catalogs?.(callNetworks(asked.asked));
           // The plan of this chat is its open proposal, with the steps kept before it: what a RECURRING_PLAN repeats, composed as its approval would be.
-          const plan = repeatsPlan(asked.asked) ? { plan: planHere([...at.base.steps ?? [], ...at.base.pending ? [at.base.pending] : []], language) } : {};
+          // What this message asked for and FloFi did not prepare is not on it: the proposal from before is never repeated in its place.
+          const plan = repeatsPlan(asked.asked) ? { plan: wrote === 'NOT_DONE' ? { ok: false as const, text: null, open: true as const } : { ...planHere([...at.base.steps ?? [], ...at.base.pending ? [at.base.pending] : []], language), ...wrote === 'DONE' ? { written: true as const } : {} } } : {};
           const checked = await corrected(await settled(() => engine(asked, result, plan), RULE_READS_PER_ASK));
           if ('again' in checked) return checked;
           const { reply, next } = checked.out;
@@ -1057,6 +1060,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
         else if (acted && ACTS.has(took.decision.action)) { at = from; rest(); }
         else {
           if (key) did.add(key);
+          if (step.kind === 'PLAN' && result.intent !== null) wrote = took.decision.action === 'PROPOSE' ? 'DONE' : 'NOT_DONE';
           // What the message asked for and is not done has its own message after a proposal, whose picture shows none of its notes.
           const { notes } = took.decision, left = took.decision.action === 'PROPOSE' && notes.find(saysNotDone);
           done(step.kind === 'ASK' ? counted(took, step.ask.kind) : left ? { ...took, decision: { ...took.decision, notes: notes.filter(note => note !== left) } } : took);

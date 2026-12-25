@@ -22,6 +22,11 @@ export function writeAutomationCard(workflowId: string, card: AutomationCard | n
   try { if (card) window.localStorage.setItem(automationCardKey(workflowId), JSON.stringify(card)); else window.localStorage.removeItem(automationCardKey(workflowId)); } catch { /* storage is optional */ }
   for (const listener of listeners) listener();
 }
+/** What a request that was already on its way did to a card, kept where that card is now: the Canvas may be another conversation's by then (`leaveEmptyCanvas`). A card that is nowhere any more is not put back. */
+export function settleAutomationCard(workflowId: string, card: AutomationCard): void {
+  const at = stored(workflowId)?.key === card.key ? workflowId : [...cards].find(([, kept]) => kept?.key === card.key)?.[0];
+  if (at !== undefined) writeAutomationCard(at, card);
+}
 export const readAutomationCard = (workflowId: string): AutomationCard | null => typeof window === 'undefined' ? null : stored(workflowId);
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 export function useAutomationCard(workflowId: string): AutomationCard | null {

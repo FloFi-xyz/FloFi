@@ -73,10 +73,14 @@ describe('a plan an automation repeats', () => {
   });
   it('changes the amount of one operation and nothing else', () => {
     expect(operationOf(transfer)).toMatchObject({ asset: 'USDC', amount: '25' }); expect(operationOf(batch)).toBeNull(); expect(operationOf(workflow([swap, transfer]))).toBeNull();
+    // "Everything" is no number: another one beside it would change nothing of what is withdrawn.
+    expect(operationOf({ ...solanaLending('withdraw', 'kamino', 'x', 'USDC') as object, mode: 'FULL' } as never)).toBeNull();
     expect(withAmount(transfer, '30')).toEqual({ ...transfer, amount: '30' });
   });
   it('says itself in both languages, with every payee whole in its details and none in a text a model reads', () => {
-    expect(planText(transfer, 'PT')).toBe('Enviar 25 USDC na Base para 0xb2b2…b2b2'); expect(planText(transfer, 'EN', true)).toBe('Send 25 USDC on Base');
+    expect(planText(transfer, 'PT')).toBe('Enviar 25 USDC na Base para 0xb2b2…b2b2'); expect(planText(transfer, 'EN', true)).toBe('Send USDC on Base');
+    // An amount may have come from a Max button or a saved plan, and nothing here knows which: a model reads none.
+    for (const plan of [transfer, batch, bridge, aave('withdraw'), aave('repay'), aave('supply'), aave('borrow'), workflow([swap, transfer])]) for (const language of ['EN', 'PT'] as const) expect(planText(plan, language, true).replace(/^\d+\. | · \d+\. |V3|\d+ (?:recipients|destinatários)/g, '')).not.toMatch(/\d/);
     expect(planText(batch, 'EN')).toBe('Pay 2 recipients on Base: 12.5 USDC in all'); expect(planText(bridge, 'PT')).toBe('Levar 40 USDC da Base para a Arbitrum One');
     expect(planText(aave('withdraw'), 'PT')).toBe('Sacar 7 USDC do Aave V3 na Base'); expect(planText(solanaLending('borrow', 'jupiter-lend', 'x', 'USDC'), 'EN')).toBe('Borrow 3 USDC from Jupiter Lend on Solana');
     expect(planText(workflow([swap, transfer]), 'EN')).toBe('1. Swap 5 USDC for WETH on Base · 2. Send 25 USDC on Base to 0xb2b2…b2b2');

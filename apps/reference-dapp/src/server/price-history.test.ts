@@ -23,8 +23,13 @@ describe('the daily closes of an asset', () => {
     await history.daily(TOKEN); clock.at += 11 * 3_600_000; await history.daily(ETH);
     expect(fetcher.mock.calls.map(([url]) => new URL(url).pathname.replace('/api/v3', ''))).toEqual(['/coins/ethereum/market_chart', `/coins/base/contract/${TOKEN.token.mint}/market_chart`]);
     expect(fetcher.mock.calls[0]![0]).toContain('interval=daily'); expect(fetcher.mock.calls[0]![0]).not.toContain('not-a-real-key');
-    // The next day's close can be there: asked again.
-    clock.at = (TODAY + 1) * DAY_MS + 21 * 60_000; await history.daily(ETH); expect(fetcher).toHaveBeenCalledTimes(3);
+    // The next day's close can be there: asked again within the hour, each asset at a minute of its own.
+    clock.at = (TODAY + 1) * DAY_MS + 61 * 60_000; await history.daily(ETH); expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+  it('are asked a few at a time, however many rules want them at once', async () => {
+    let running = 0, most = 0; const fetcher = vi.fn(async () => { most = Math.max(most, ++running); await new Promise(resolve => setTimeout(resolve, 2)); running -= 1; return Response.json(chart()); });
+    const history = createPriceHistory({ env, fetcher, now: () => NOON })!, tokens = Array.from({ length: 11 }, (_, i) => ({ asset: 'TOKEN' as const, token: { ...TOKEN.token, mint: '0x' + String(i).padStart(40, '0') } }));
+    expect((await Promise.all(tokens.map(token => history.daily(token)))).every(read => read.ok)).toBe(true); expect([most, fetcher.mock.calls.length]).toEqual([4, 11]);
   });
   it('have a closed reason when there are none, and a refusal pauses every one of them', async () => {
     expect(await port(() => new Response('', { status: 404 })).history.daily(TOKEN)).toEqual({ ok: false, code: 'PRICE_NOT_STATED' });

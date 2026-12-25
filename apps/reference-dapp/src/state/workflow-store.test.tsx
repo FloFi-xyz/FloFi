@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** P0 hotfix (execution continuity): the Editor's sequence keeps its identity, its Canvas and its final result across reloads and completion. */
-import { automationCardScope, closeSavedAutomation, EMPTY_CANVAS_SCOPE, readAutomationCard, resetAutomationCards, writeAutomationCard } from './automation-card-store';
+import { automationCardScope, closeSavedAutomation, EMPTY_CANVAS_SCOPE, readAutomationCard, resetAutomationCards, settleAutomationCard, writeAutomationCard } from './automation-card-store';
 import { newAutomationCard } from '../domain/canvas-automation';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -103,6 +103,10 @@ describe('P0 hotfix (execution continuity): WorkflowProvider', () => {
     // It stays with the workflow it was left on: the conversation of that one has it again when it is reopened.
     store.adoptDraftIdentity('workflow-server-random-1'); render(true);
     expect(readAutomationCard(automationCardScope(store.state.workflow))).toMatchObject({ ruleId: 'aut_saved' });
+    // An answer that arrives after the conversation changed goes to the card where it is now, never onto the new Canvas; a card that was removed is not put back.
+    writeAutomationCard(EMPTY_CANVAS_SCOPE, { ...card, ruleId: null, owner: null }); store.createNewWorkflow(); render(true); settleAutomationCard(EMPTY_CANVAS_SCOPE, card);
+    expect(readAutomationCard(EMPTY_CANVAS_SCOPE)).toBeNull(); expect(readAutomationCard('workflow-server-random-1')).toMatchObject({ ruleId: 'aut_saved' });
+    writeAutomationCard('workflow-server-random-1', null); settleAutomationCard(EMPTY_CANVAS_SCOPE, card); expect(readAutomationCard(EMPTY_CANVAS_SCOPE)).toBeNull(); writeAutomationCard(EMPTY_CANVAS_SCOPE, card);
     // And a new visit does not open on an automation of an earlier one; what was only being written is kept.
     closeSavedAutomation(); expect(readAutomationCard(EMPTY_CANVAS_SCOPE)).toBeNull();
     writeAutomationCard(EMPTY_CANVAS_SCOPE, { ...card, ruleId: null, owner: null });

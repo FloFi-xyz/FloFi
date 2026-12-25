@@ -86,7 +86,8 @@ export function movedOf(strategy: StrategyInput): Spend | null {
 /** The one operation of a plan whose amount is a single number of a single asset, or null: what "make it 25" can be said of. */
 export function operationOf(strategy: StrategyInput): (Spend & { readonly step: StrategySpec }) | null {
   const steps = stepsOf(strategy), [step] = steps, moved = steps.length === 1 && step ? amountOf(step) : null;
-  return moved && 'amount' in step! ? { ...moved, step: step! } : null;
+  // A withdrawal of everything takes everything, whatever number is written beside it.
+  return moved && 'amount' in step! && !(step.action === 'withdraw' && 'mode' in step && step.mode === 'FULL') ? { ...moved, step: step! } : null;
 }
 /** The same operation with another amount; the server composes it again, and refuses one the asset does not divide into. */
 export const withAmount = (step: StrategySpec, amount: string): StrategySpec => ({ ...step, amount } as StrategySpec);
@@ -103,23 +104,23 @@ export const placeOf = (network: string): string => networkIdentity(network)?.na
 const short = (address: string): string => address.length > 14 ? `${address.slice(0, 6)}…${address.slice(-4)}` : address;
 /** An asset by its symbol; one named by its mint or contract alone is shortened, and its whole address is in `planDetails`. */
 const named = (asset: string): string => { const [mint] = asset.split('@'); return /^(?:0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$/.test(mint ?? '') ? short(mint!) : asset; };
-/** One step in a sentence. `masked`: for a text a model may read, which holds no address of a payment, and no amount of a step that takes a whole position or debt: that one is the size of it. */
+/** One step in a sentence. `masked`: for a text a model may read, which holds no address of a payment and no amount: one of them may have come from a balance (a Max button, a whole position), and nothing here knows which. */
 export function stepText(step: StrategySpec, language: Language, masked = false): string {
-  const pt = language === 'PT', at = placeOf(sourceOf(step)), lender = lenderOf(step), whole = 'mode' in step && step.mode === 'FULL';
+  const pt = language === 'PT', at = placeOf(sourceOf(step)), lender = lenderOf(step), whole = 'mode' in step && step.mode === 'FULL', sum = (amount: string, asset: string) => masked ? asset : `${amount} ${asset}`;
   switch (step.action) {
-    case 'swap': return pt ? `Trocar ${step.amount} ${named(step.inputAsset)} por ${named(step.outputAsset)} na ${at}` : `Swap ${step.amount} ${named(step.inputAsset)} for ${named(step.outputAsset)} on ${at}`;
+    case 'swap': return pt ? `Trocar ${sum(step.amount, named(step.inputAsset))} por ${named(step.outputAsset)} na ${at}` : `Swap ${sum(step.amount, named(step.inputAsset))} for ${named(step.outputAsset)} on ${at}`;
     case 'bridge': { const got = step.outputAsset && step.outputAsset !== step.asset ? named(step.outputAsset) : null, to = placeOf(step.destinationNetwork);
-      return pt ? `Levar ${step.amount} ${named(step.asset)} da ${at} para a ${to}${got ? ` e receber ${got}` : ''}` : `Bridge ${step.amount} ${named(step.asset)} from ${at} to ${to}${got ? `, receiving ${got}` : ''}`; }
-    case 'supply': return pt ? `Depositar ${step.amount} ${step.asset} no ${lender} na ${at}` : `Deposit ${step.amount} ${step.asset} in ${lender} on ${at}`;
-    case 'borrow': return pt ? `Tomar ${step.amount} ${step.asset} emprestado no ${lender} na ${at}` : `Borrow ${step.amount} ${step.asset} from ${lender} on ${at}`;
+      return pt ? `Levar ${sum(step.amount, named(step.asset))} da ${at} para a ${to}${got ? ` e receber ${got}` : ''}` : `Bridge ${sum(step.amount, named(step.asset))} from ${at} to ${to}${got ? `, receiving ${got}` : ''}`; }
+    case 'supply': return pt ? `Depositar ${sum(step.amount, step.asset)} no ${lender} na ${at}` : `Deposit ${sum(step.amount, step.asset)} in ${lender} on ${at}`;
+    case 'borrow': return pt ? `Tomar ${sum(step.amount, step.asset)} emprestado no ${lender} na ${at}` : `Borrow ${sum(step.amount, step.asset)} from ${lender} on ${at}`;
     case 'repay': if (whole && masked) return pt ? `Pagar toda a dívida em ${step.asset} no ${lender} na ${at}` : `Repay the whole ${step.asset} debt to ${lender} on ${at}`;
-      return pt ? `Pagar ${whole ? 'toda a dívida, até ' : ''}${step.amount} ${step.asset} no ${lender} na ${at}` : `Repay ${whole ? 'the whole debt, up to ' : ''}${step.amount} ${step.asset} to ${lender} on ${at}`;
+      return pt ? `Pagar ${whole ? 'toda a dívida, até ' : ''}${sum(step.amount, step.asset)} no ${lender} na ${at}` : `Repay ${whole ? 'the whole debt, up to ' : ''}${sum(step.amount, step.asset)} to ${lender} on ${at}`;
     case 'withdraw': if (whole && masked) return pt ? `Sacar toda a posição em ${step.asset} do ${lender} na ${at}` : `Withdraw the whole ${step.asset} position from ${lender} on ${at}`;
-      return pt ? `Sacar ${whole ? 'toda a posição, cerca de ' : ''}${step.amount} ${step.asset} do ${lender} na ${at}` : `Withdraw ${whole ? 'the whole position, about ' : ''}${step.amount} ${step.asset} from ${lender} on ${at}`;
-    case 'add_liquidity': { const parts = Object.entries(step.maxAmounts).map(([asset, amount]) => `${amount} ${named(asset)}`).join(pt ? ' e ' : ' and ');
-      return pt ? `Adicionar liquidez na ${at}: até ${parts}` : `Add liquidity on ${at}: up to ${parts}`; }
-    case 'transfer': return pt ? `Enviar ${step.amount} ${named(step.asset)} na ${at}${masked ? '' : ` para ${short(step.recipient ?? '')}`}` : `Send ${step.amount} ${named(step.asset)} on ${at}${masked ? '' : ` to ${short(step.recipient ?? '')}`}`;
-    case 'batch_payment': { const total = amountOf(step)?.amount ?? ''; return pt ? `Pagar ${step.recipients.length} destinatários na ${at}: ${total} ${named(step.asset)} no total` : `Pay ${step.recipients.length} recipients on ${at}: ${total} ${named(step.asset)} in all`; }
+      return pt ? `Sacar ${whole ? 'toda a posição, cerca de ' : ''}${sum(step.amount, step.asset)} do ${lender} na ${at}` : `Withdraw ${whole ? 'the whole position, about ' : ''}${sum(step.amount, step.asset)} from ${lender} on ${at}`;
+    case 'add_liquidity': { const parts = Object.entries(step.maxAmounts).map(([asset, amount]) => sum(amount, named(asset))).join(pt ? ' e ' : ' and ');
+      return pt ? `Adicionar liquidez na ${at}: ${masked ? '' : 'até '}${parts}` : `Add liquidity on ${at}: ${masked ? '' : 'up to '}${parts}`; }
+    case 'transfer': return pt ? `Enviar ${sum(step.amount, named(step.asset))} na ${at}${masked ? '' : ` para ${short(step.recipient ?? '')}`}` : `Send ${sum(step.amount, named(step.asset))} on ${at}${masked ? '' : ` to ${short(step.recipient ?? '')}`}`;
+    case 'batch_payment': { const total = masked ? '' : `: ${amountOf(step)?.amount ?? ''} ${named(step.asset)} ${pt ? 'no total' : 'in all'}`, paid = masked ? pt ? ` em ${named(step.asset)}` : ` in ${named(step.asset)}` : ''; return pt ? `Pagar ${step.recipients.length} destinatários${paid} na ${at}${total}` : `Pay ${step.recipients.length} recipients${paid} on ${at}${total}`; }
     case 'lending_composition': return step.action;
   }
 }

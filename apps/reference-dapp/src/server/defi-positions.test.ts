@@ -330,7 +330,9 @@ describe('Orca direct standalone position discovery', () => {
   });
   it('BUILD-FLOFI-POSITION-GUARDIAN-001: carries its range in USDC per SOL and what the pool\'s vaults hold, which it can do without', async () => {
     const position = (await scan(orcaFixture())).positions[0]!, { liquidity, pool } = position;
-    expect(pool).toEqual({ range: { lower: liquidity!.lowerPrice, upper: liquidity!.upperPrice, current: liquidity!.currentPrice, base: 'SOL', quote: 'USDC', full: false }, reserves: ['1500000000000', '200000000000'] });
+    expect(pool).toEqual({ range: { lower: liquidity!.lowerPrice, upper: liquidity!.upperPrice, current: liquidity!.currentPrice, base: 'SOL', quote: 'USDC', full: false }, reserves: ['1500000000000', '200000000000'],
+      // Of each fee the protocol keeps 3%, and the rest goes to the liquidity.
+      lpFeeBps: 9_700 });
     for (const vaults of ['missing', 'of another token'] as const) expect(await scan(orcaFixture({ vaults })), vaults).toMatchObject({ status: 'COMPLETE', positions: [{ id: MINT, pool: { reserves: null } }] });
   });
   it('BUILD-FLOFI-DEFI-INTELLIGENCE-001: a position in a Whirlpool this scan does not value makes it PARTIAL, never complete without it', async () => {

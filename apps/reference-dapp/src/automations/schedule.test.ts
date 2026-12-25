@@ -167,6 +167,19 @@ describe('BUILD-FLOFI-AUTOMATION-COMPLETE-001 calendars', () => {
     expect(firstDateOn(5, '09:00', zone, t('2026-12-25T12:00:00Z'))).toBe('2027-01-01');
   });
 
+  it('leaves each proposal time to be signed: two times of a day are half an hour apart, also across midnight', () => {
+    const days = { weekdays: [1, 2, 3, 4, 5, 6, 7] };
+    for (const times of [['09:00', '09:01'], ['09:00', '09:29'], ['00:10', '12:00', '23:50']]) expect(() => nextSlotAfter({ ...custom({ ...days, times }), time: times[0]! }, 0), times.join()).toThrow('AUTOMATION_TIMES_TOO_CLOSE');
+    for (const times of [['09:00', '09:30'], ['00:10', '23:40']]) expect(nextSlotAfter({ ...custom({ ...days, times }), time: times[0]! }, 0).at).toBeGreaterThan(0);
+  });
+  it('keeps every run in the order it happens where the clocks change across midnight', () => {
+    // Nuuk, 28 to 29 March 2026: 23:30 of Saturday does not exist and runs one gap later, after 00:15 of Sunday.
+    const nuuk: Schedule = { ...custom({ weekdays: [1, 2, 3, 4, 5, 6, 7], times: ['00:15', '23:30'] }), time: '00:15', timezone: validTimeZone('America/Nuuk') ? 'America/Nuuk' : 'America/Godthab' }, from = t('2026-03-28T12:00:00Z'), seen: Slot[] = [];
+    for (let at = from; seen.length < 4; at = seen.at(-1)!.at) seen.push(nextSlotAfter(nuuk, at));
+    expect(seen.map(slot => slot.at)).toEqual([...seen.map(slot => slot.at)].sort((a, b) => a - b)); expect(new Set(seen.map(slot => slot.key)).size).toBe(4);
+    for (const slot of seen) expect(latestSlotAtOrBefore(nuuk, slot.at)).toEqual(slot);
+    expect(dueAt(nuuk, from, seen[1]!.at)).toMatchObject({ kind: 'DUE', slot: seen[1], missed: 1 });
+  });
   it('never runs a second time in the period an owner already took up', () => {
     const next = (previous: Schedule, schedule: Schedule, taken: string | null, now: string) => dueAt(schedule, continueAfter(previous, schedule, taken === null ? null : t(taken), t(now)), t(now)).next.key;
     // Rent paid on the 5th and moved to the 10th on the 6th: next month, not four days later.
@@ -181,6 +194,12 @@ describe('BUILD-FLOFI-AUTOMATION-COMPLETE-001 calendars', () => {
     expect(next(monthly(5), weekly(5, '09:00', zone), '2027-01-05T12:00:00Z', '2027-01-06T13:00:00Z')).toBe('2027-01-15T09:00');
     // Several runs a day repeat nothing: the next one is the next one.
     expect(next(custom({ weekdays: [1, 2, 3, 4, 5, 6, 7], times: ['09:00', '12:00'] }), custom({ weekdays: [1, 2, 3, 4, 5, 6, 7], times: ['09:00', '15:00'] }), '2027-01-06T12:00:00Z', '2027-01-06T13:00:00Z')).toBe('2027-01-06T15:00');
+    // The day and the month of a run are the ones on the clock it was made by, whatever clock the schedule has now.
+    const lisbon = (day: number, time = '09:00'): Schedule => ({ ...monthly(day), time, timezone: 'Europe/Lisbon' });
+    expect(next({ ...monthly(31), time: '22:00' }, { ...lisbon(31), time: '22:00' }, '2027-02-01T01:00:00Z', '2027-02-02T12:00:00Z')).toBe('2027-02-28T22:00');
+    expect(next(lisbon(1, '01:00'), monthly(10), '2027-02-01T01:00:00Z', '2027-02-02T12:00:00Z')).toBe('2027-03-10T09:00');
+    // Made under a schedule that is gone: it counts in the new one's own period.
+    expect(dueAt(monthly(10), continueAfter(null, monthly(10), t('2027-01-05T12:00:00Z'), t('2027-01-06T12:00:00Z')), t('2027-01-06T12:00:00Z')).next.key).toBe('2027-02-10T09:00');
     // The cursor ahead of now is itself handled: at the skipped time nothing is due.
     const cursor = continueAfter(monthly(5), monthly(10), t('2027-01-05T12:00:00Z'), t('2027-01-06T12:00:00Z'));
     expect(dueAt(monthly(10), cursor, t('2027-01-10T12:00:00Z'))).toMatchObject({ kind: 'NOT_DUE', next: { key: '2027-02-10T09:00' } });

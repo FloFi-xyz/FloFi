@@ -14,6 +14,7 @@ import { formatScaled, parseScaled, AMOUNT_SCALE } from './decimal.ts';
 import type { TriggerState } from './trigger.ts';
 import { parseGuardian } from './guardian.ts';
 import { accountLinksAvailable, HELD_WALLETS } from './subscriptions.ts';
+import { WALLET_BATCH_PARTIALLY_EXECUTED } from '../workflow-runs/state-machine.ts';
 import { OPEN_OCCURRENCE, type AutomationStore, type EvaluationReads, type EvaluationRecord, type OccurrenceRecord, type Owner, type RuleRecord } from './store.ts';
 
 const date = (value: unknown) => value instanceof Date ? value : new Date(String(value));
@@ -102,14 +103,14 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
   [tenantId, rule.ruleId, rule.owner.namespace, rule.owner.address, MAX_LINEAGE_RULES])).rows[0]!.ids;
   const reads = (tx: Queryable, rule: RuleRecord): EvaluationReads => ({
     // A schedule change keeps the same limits: usage counts the occurrences of the rule's whole lineage, not only its own.
-    async usage(starts, except) {
+    async usage(starts, except, asset) {
       const rules = await lineage(tx, rule);
       const counted = (await tx.query<{ n: number; total: string; assets: string[] | null }>(`SELECT
           count(*) FILTER (WHERE $3::timestamptz IS NOT NULL AND due_at >= $3)::int AS n,
-          coalesce(sum(${SPENT_AMOUNT}) FILTER (WHERE $4::timestamptz IS NOT NULL AND due_at >= $4), 0)::text AS total,
-          array_agg(DISTINCT ${SPENT_ASSET}) FILTER (WHERE $4::timestamptz IS NOT NULL AND due_at >= $4 AND ${SPENT_ASSET} IS NOT NULL) AS assets
+          coalesce(sum(${SPENT_AMOUNT}) FILTER (WHERE $4::timestamptz IS NOT NULL AND due_at >= $4 AND ($6::text IS NULL OR ${SPENT_ASSET} = $6)), 0)::text AS total,
+          array_agg(DISTINCT ${SPENT_ASSET}) FILTER (WHERE $4::timestamptz IS NOT NULL AND due_at >= $4 AND ${SPENT_ASSET} IS NOT NULL AND ($6::text IS NULL OR ${SPENT_ASSET} = $6)) AS assets
         FROM automation_occurrences WHERE tenant_id = $1 AND rule_id = ANY($2::text[]) AND ${COUNTED} AND occurrence_id <> $5`,
-      [tenantId, rules, starts.count, starts.amount, except ?? ''])).rows[0]!;
+      [tenantId, rules, starts.count, starts.amount, except ?? '', asset ?? null])).rows[0]!;
       const last = (await tx.query<{ at: Date | null }>(`SELECT max(due_at) AS at FROM automation_occurrences WHERE tenant_id = $1 AND rule_id = ANY($2::text[])
         AND occurrence_id <> $3`, [tenantId, rules, except ?? ''])).rows[0]!.at;
       const assets = counted.assets ?? [];
@@ -307,15 +308,17 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
     async lastTaken(owner, ruleId) {
       const at = (await db.query<{ at: Date | string | null }>(`SELECT max(o.due_at) AS at FROM automation_occurrences o LEFT JOIN mcp_handoffs h ON h.tenant_id = o.tenant_id AND h.handoff_id = o.handoff_id
           WHERE o.tenant_id = $1 AND o.owner_namespace = $2 AND o.owner_account = $3 AND o.rule_id = ANY($4::text[]) AND o.kind <> 'WATCH'
-          AND (o.state IN ('COMPLETED', 'DELEGATED') OR h.status = 'APPLIED')`, [tenantId, owner.namespace, owner.address, await lineage(db, { ruleId, owner })])).rows[0]?.at;
+          AND (o.state IN ('COMPLETED', 'DELEGATED') OR h.status = 'APPLIED' AND o.state <> 'DISMISSED')`, [tenantId, owner.namespace, owner.address, await lineage(db, { ruleId, owner })])).rows[0]?.at;
       return at ? date(at) : null;
     },
     async unsettled(owner, workflowHash, except) {
       return (await db.query(`SELECT 1 FROM automation_occurrences o JOIN workflow_runs w ON w.tenant_id = o.tenant_id AND w.handoff_id = o.handoff_id AND w.requester_kind = 'AUTOMATION_RULE'
           WHERE o.tenant_id = $1 AND o.owner_namespace = $2 AND o.owner_account = $3 AND o.workflow_hash = $4 AND o.occurrence_id <> $5 AND o.state = 'APPROVAL_CREATED'
-          AND (EXISTS (SELECT 1 FROM workflow_run_steps s WHERE s.tenant_id = w.tenant_id AND s.run_id = w.run_id AND s.state = 'UNCERTAIN')
-            OR EXISTS (SELECT 1 FROM workflow_run_groups g WHERE g.tenant_id = w.tenant_id AND g.run_id = w.run_id AND g.state IN ('AUTHORIZED', 'SUBMITTED', 'UNCERTAIN'))) LIMIT 1`,
-      [tenantId, owner.namespace, owner.address, workflowHash, except])).rows.length > 0;
+          AND (EXISTS (SELECT 1 FROM workflow_run_steps s WHERE s.tenant_id = w.tenant_id AND s.run_id = w.run_id AND s.state = 'UNCERTAIN' AND s.code IS DISTINCT FROM $6)
+            OR EXISTS (SELECT 1 FROM workflow_run_groups g WHERE g.tenant_id = w.tenant_id AND g.run_id = w.run_id AND g.code IS DISTINCT FROM $6 AND (g.state IN ('AUTHORIZED', 'SUBMITTED', 'UNCERTAIN')
+              OR g.state = 'PREPARED' AND (g.prepared->>'kind' = 'SOLANA_SIGN_ALL' OR g.strategy = 'EVM_WALLET_BATCH' AND g.owner_authorization IS NULL
+                AND (g.prepared->'self' IS NULL OR g.prepared->'self' = 'null'::jsonb OR jsonb_typeof(g.prepared->'superseded') = 'array' AND g.prepared->'superseded' <> '[]'::jsonb))))) LIMIT 1`,
+      [tenantId, owner.namespace, owner.address, workflowHash, except, WALLET_BATCH_PARTIALLY_EXECUTED])).rows.length > 0;
     },
     async linkReused(tx, owner, ruleId, created, now) {
       const rule = await ownerRule(tx, owner, ruleId, true) ?? refuse('AUTOMATION_NOT_FOUND');
