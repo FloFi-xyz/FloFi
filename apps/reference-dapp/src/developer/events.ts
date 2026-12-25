@@ -14,8 +14,7 @@
  * Payloads carry ids, states and evidence facts only: never a wallet, a secret, calldata or a transaction.
  */
 import { approvalWorkflowResults, sharedRunsRead, TERMINAL, type ApprovalRunReader, type EngineRuntime, type HandoffRecord, type HandoffStore, type RunProgress } from '../platform/index.ts';
-import { mayHavePaid } from '../domain/bitcoin-transfer-status.ts';
-import { isBitcoinApproval } from '../platform/approvals.ts';
+import { isBitcoinApproval, mayHavePaid } from '../platform/approvals.ts';
 import { developerRequesterRef, type ApprovalBinding, type DeveloperEventType, type DeveloperStore, type NewEvent } from './store.ts';
 
 /** An APPLIED approval keeps being watched for runs this long; after that (or once it ended) it is settled. */

@@ -87,6 +87,11 @@ it('a tool answer loses a key written after a line break, or broken over lines, 
       for (const key of [wif, secret]) for (let at = 0; at + 12 <= key.length; at++) expect(body.includes(key.slice(at, at + 12))).toBe(false);
     }
 });
+it('what is not a request FloFi builds is not sent when it holds a key, and is left alone when it does not', () => {
+  const { secret } = MISTAKEN[0]!;
+  for (const body of [secret, `{"input":"${secret}"}`, `{"messages":["${secret.slice(0, 40)}\\n${secret.slice(40)}"]}`, `[1,"${secret}"]`]) expect(withoutKeysForProvider(body), body.slice(0, 12)).toBeNull();
+  for (const body of ['', 'not json', '{"input":"hi"}', '{"instructions":"a","input":[{"role":"user","content":"hi"}]}']) expect(withoutKeysForProvider(body)).toBe(body);
+});
 it('a tool answer loses the key, and the provider’s own reasoning is echoed as it came', async () => {
   const { secret } = MISTAKEN[0]!; let body = '';
   const fetchImpl = (async (_url: unknown, init?: RequestInit) => { body = String(init?.body); return new Response('{}', { status: 200 }); }) as typeof fetch;

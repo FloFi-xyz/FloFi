@@ -40,6 +40,8 @@ import { walletDeepLinks } from './wallet-links.ts';
 import { APPROVAL_SECRET_FORMAT } from './approval-link-format.ts';
 import { trustedFlofiUrl } from './navigation.ts';
 import { mayHavePaid } from '../domain/bitcoin-transfer-status.ts';
+/** Whether a run that was not executed had its recipients paid by another transaction, for the surfaces that read runs through this module. */
+export { mayHavePaid };
 import { landedAttempts, type AttemptFacts } from '../domain/landed-attempts.ts';
 import { reviewedWorkflows } from '../workflow-runs/approval-page-origin.ts';
 import { belongsToApproval, sharedWorkflowReceiptFees } from './approval-workflow-results.ts';

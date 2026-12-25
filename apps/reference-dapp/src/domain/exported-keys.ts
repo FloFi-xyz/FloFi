@@ -72,11 +72,13 @@ export const withoutExportedKeys = (text: string): string => provenKeys(text).re
  */
 export function withoutKeysForProvider(body: string): string | null {
   // Line breaks are written `\\n` in JSON: read as spaces here, so a key broken over lines is seen.
-  if (!holdsExportedKey(body) && !holdsExportedKey(body.replace(/\\+[nrt]/g, ' '))) return body;
-  let request: unknown;
-  try { request = JSON.parse(body); } catch { return null; }
+  const holds = (text: string): boolean => holdsExportedKey(text) || holdsExportedKey(text.replace(/\\+[nrt]/g, ' '));
+  let request: unknown = null;
+  try { request = JSON.parse(body); } catch { /* not a request: read as the text it is, below */ }
   const input = request && typeof request === 'object' ? (request as { input?: unknown }).input : null;
-  if (!Array.isArray(input)) return null;
+  if (!Array.isArray(input)) return holds(body) ? null : body;
+  // All that a person, a tool or a stored transcript said is in `input`. The instructions and the tools are FloFi's own fixed text, most of every request.
+  if (!holds(JSON.stringify(input))) return body;
   // A tool answer is JSON inside a string, where a line break is written `\\n` too and joins the key's first piece: what is still seen once those are
   // read as spaces cannot be cut out piece by piece, so the whole string goes.
   const cleanText = (text: string): string => { const kept = withoutExportedKeys(text); return holdsExportedKey(kept.replace(/\\+[nrt]/g, ' ')) ? WITHHELD_KEY : kept; };

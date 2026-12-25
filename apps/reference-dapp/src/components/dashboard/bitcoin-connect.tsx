@@ -52,8 +52,8 @@ export function BitcoinConnectButtons({ disabled, onConnect }: { disabled: boole
 /** The wallet a card signs with: the account's proven address while its wallet still holds it, or what is missing. */
 export type BitcoinOwner = { readonly kind: 'LOADING' } | { readonly kind: 'READY'; readonly owner: string; readonly wallet: BitcoinConnectorId }
   | { readonly kind: 'CONNECT'; readonly embeddedOnly: boolean } | { readonly kind: 'UNAVAILABLE'; readonly message: string };
-export async function findBitcoinOwner(accessToken: string | null): Promise<BitcoinOwner> {
-  const result = await bitcoinWalletList(accessToken);
+export async function findBitcoinOwner(session: string | null): Promise<BitcoinOwner> {
+  const result = await bitcoinWalletList(session);
   if (!result.ok) return { kind: 'UNAVAILABLE', message: walletError(new Error(result.code)) };
   const { external, externalWallet, embedded } = result.value;
   return external && await holdsAddress(externalWallet, external) ? { kind: 'READY', owner: external, wallet: bitcoinConnector(externalWallet).id }

@@ -76,6 +76,7 @@ Gap: it does not edit a Bitcoin step already on the Canvas; the person edits the
 - Addresses, lists of them and hashes stay as they are. FloFi names a transaction to a model by its structured context, never by a raw signature.
 - Evidence (`domain/exported-keys.test.ts`): 2,000 generated keys recognised, including the class that failed; for that class, no 12-character piece of a key is in the request
   either provider receives. Fixtures are generated in the test and hold nothing.
+- The last check, before a provider, reads what the conversation and the tools said. FloFi's own fixed instructions and tool list, most of each request, are not read again.
 - Limit: a key whose halves are sent in two separate messages, or joined by whole words, is not recognised.
 
 **P10.** `/api/channels/dispatch` existed with its bearer, lease and idempotency, and nothing called it in production. One path was added: a Vercel cron, once a minute. The
@@ -90,6 +91,8 @@ Railway worker does not sweep the channels, and a test keeps it so. Evidence:
 
 ## 5. Limits, said as they are
 
+- **The chat's Bitcoin tool was reworded, not tested on a live model.** Several payments and a fee had to fit the size its requests already allow, so its descriptions are
+  shorter, with the same rules. What each field accepts is checked by code as before.
 - **MCP does not report a Bitcoin balance.** Its consent names wallets one by one and has no Bitcoin one. Widening it is a consent change of its own.
 - **No profit or loss for Bitcoin.** FloFi has no verified cost basis, and the page says so.
 - **Spendable, reserved and protected** appear on the web only, and only when they were read in time. A part that was not read is left out, never shown as zero.
@@ -128,6 +131,8 @@ fixed, and each fix has a regression unless section 5 says it is left as it was.
 - A payment that another transaction had made was reported as cancelled, with a new request as the next step.
 - A changed Review could still be authorized on the server for ten minutes.
 - After a declined fee raise, a card for one payment could open its form again while that payment was on its way.
+- A partner was told a payment failed when the owner's wallet had made it with another fee.
+- After a lost answer, a bridge card offered a second deposit while the first was on its way.
 - A key broken into halves, or by characters nobody sees, still reached the provider; and two Bitcoin addresses on two lines were taken for a key.
 - With a sweep every minute, one could take a message its webhook had just recorded and give it a fifth of the time.
 

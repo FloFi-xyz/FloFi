@@ -58,7 +58,7 @@ type Recipient = { /** An address as the person wrote it. */ readonly recipient?
 /** BUILD-BITCOIN-WALLET-005 (P04): one payment of a batch. */
 type Payment = Omit<BitcoinAmount, 'share'> & Recipient;
 /** P05: the network fee they asked for: a level by its meaning, or a rate as they wrote it. */
-type Fee = { readonly feeLevel?: BitcoinFeeLevel; readonly feeRate?: string };
+type Fee = { readonly fee?: string };
 type Place = { readonly asset?: string; readonly network?: (typeof GUIDED_NETWORKS)[number] };
 /** One call, checked: only the fields its action has, each absent when the person did not settle it. It holds nothing FloFi knows about them. */
 export type GuidedAsk =
@@ -80,12 +80,13 @@ const PERPS_VALUES = ['market', 'side', 'collateral', 'leverage', 'slippage', 'a
   RECIPIENT = ['recipient', 'recipientRef', 'recipientName'], PLACE = ['asset', 'network'];
 const FIELDS: Readonly<Record<GuidedAction, readonly string[]>> = Object.freeze({
   PERPS_OPEN: PERPS_VALUES, PERPS_CLOSE: ['portion', 'market', 'side', 'slippage', 'slippageSaid'], PERPS_POSITIONS: ['topic', 'market', 'side'], PERPS_CHANGE: [...PERPS_VALUES, 'changeBy'],
-  BITCOIN_BUY: [...PLACE, ...AMOUNT, ...RECIPIENT], BITCOIN_SEND: [...AMOUNT, ...RECIPIENT, 'payments', 'feeLevel', 'feeRate'], BITCOIN_CONVERT: [...PLACE, ...AMOUNT, ...RECIPIENT, 'slippage', 'slippageSaid'], BITCOIN_STATUS: ['about'] });
+  BITCOIN_BUY: [...PLACE, ...AMOUNT, ...RECIPIENT], BITCOIN_SEND: [...AMOUNT, ...RECIPIENT, 'payments', 'fee'], BITCOIN_CONVERT: [...PLACE, ...AMOUNT, ...RECIPIENT, 'slippage', 'slippageSaid'], BITCOIN_STATUS: ['about'] });
 /** The field an action cannot go without: a part of a position is never closed as the whole, and a status is of one thing. */
 const REQUIRED: Readonly<Partial<Record<GuidedAction, string>>> = Object.freeze({ PERPS_CLOSE: 'portion', BITCOIN_STATUS: 'about' });
 const oneOf = (values: readonly string[]) => (value: string) => values.includes(value) ? value : null;
 /** Plain digits with "." as the separator, above zero: the shape of a number, never a reading of one. */
 const number = (value: string) => /^(?:0|[1-9][0-9]{0,17})(?:\.[0-9]{1,18})?$/.test(value) && /[1-9]/.test(value) ? canonicalDecimal(value) : null;
+const levelOf = (value: string): BitcoinFeeLevel | null => BITCOIN_FEE_LEVELS.find(level => level === value) ?? null;
 const words = (value: string) => value.length <= AGENT_TYPED_LIMITS.maxQuote ? value : null;
 /** The shape of each text field: its accepted form, or null. Whether an address is one, and whose, is the flow's check. */
 const TEXT: Readonly<Record<string, (value: string) => string | null>> = Object.freeze({
@@ -93,7 +94,7 @@ const TEXT: Readonly<Record<string, (value: string) => string | null>> = Object.
   about: oneOf(GUIDED_STATUS), collateral: number, leverage: number, amount: number, slippage: (value: string) => /^[1-9][0-9]{0,3}$/.test(value) ? value : null,
   asset: (value: string) => /^[\p{L}\p{N}\p{Sc}.]{2,12}$/u.test(value) ? value : null,
   recipient: (value: string) => /^[A-Za-z0-9]{14,100}$/.test(value) ? value : null, recipientRef: (value: string) => contactNumber(value) ?? oneOf(['SELF', 'NAMED'])(value),
-  feeLevel: oneOf(BITCOIN_FEE_LEVELS), feeRate: (value: string) => parseBitcoinFeeRate(value) === null ? null : number(value),
+  fee: (value: string) => levelOf(value) ?? (parseBitcoinFeeRate(value) === null ? null : number(value)),
   recipientName: words, amountSaid: words, leverageSaid: words, slippageSaid: words });
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 /** The fields that are not text: how a value changes, a share of a balance, and the payments of a batch. */
@@ -125,7 +126,6 @@ export function readGuidedCall(value: unknown, actions: readonly GuidedAction[] 
   // Bitcoin is sent and converted in bitcoin: dollars, or another token, are never turned into it for the person.
   if (read.amount && action !== 'BITCOIN_BUY' && read.amountUnit !== 'BTC' && read.amountUnit !== 'SATS') return no('GUIDED_FIELD_INVALID', 'amountUnit');
   if (read.payments && [...AMOUNT, ...RECIPIENT].some(field => read[field])) return no('GUIDED_FIELDS_CONFLICT', 'payments');
-  if (read.feeLevel && read.feeRate) return no('GUIDED_FIELDS_CONFLICT', 'feeRate');
   if (read.recipient && read.recipientRef) return no('GUIDED_FIELDS_CONFLICT', 'recipientRef');
   if (read.recipientName && (read.recipient || (read.recipientRef && read.recipientRef !== 'NAMED'))) return no('GUIDED_FIELDS_CONFLICT', 'recipientName');
   const by = read.changeBy as GuidedChange | undefined;
@@ -419,9 +419,9 @@ const bitcoinFigures = (text: string): readonly BitcoinFigure[] => [...withoutId
   ({ value: value!, unit: money || other ? 'OTHER' : rate ? 'RATE' : btc ? 'BTC' : sats ? 'SATS' : null }));
 /** P05: the fee they asked for. A rate that is not written as one ("a fee of 500 sats", "at most $5") is not taken: the card opens with the standard one and says so. */
 function feeAsked(asked: Fee, env: GuidedEnvironment): { readonly fee?: BitcoinFeeChoice; readonly feeUnread?: true } {
-  if (asked.feeLevel) return { fee: { kind: 'LEVEL', level: asked.feeLevel } };
-  if (!asked.feeRate) return {};
-  const rate = parseBitcoinFeeRate(asked.feeRate);
+  if (!asked.fee) return {};
+  const level = levelOf(asked.fee), rate = parseBitcoinFeeRate(asked.fee);
+  if (level) return { fee: { kind: 'LEVEL', level } };
   return rate !== null && bitcoinFigures(everything(env)).some(({ value, unit }) => (unit === 'RATE' || unit === null) && parseBitcoinFeeRate(value) === rate) ? { fee: { kind: 'CUSTOM', satPerVbyte: rate } } : { feeUnread: true };
 }
 /** Where a request first names someone: their address as written, or a contact's name as a word of its own. -1: not in this request. */

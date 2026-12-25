@@ -107,11 +107,11 @@ describe('the agent', () => {
   });
   it('takes a fee rate, a head count, a numbered list and the total beside the payments, and never one of them for an amount', () => {
     const payments = [line('0.001', 'BTC', { recipient: A }), line('0.002', 'BTC', { recipient: B })], both2 = both('100000', '200000');
-    expect(turn(`pay 0.001 BTC to ${A} and 0.002 BTC to ${B} at 12 sat/vB`, { payments, feeRate: '12' }).card).toMatchObject({ payments: both2, fee: { kind: 'CUSTOM', satPerVbyte: 12 } });
+    expect(turn(`pay 0.001 BTC to ${A} and 0.002 BTC to ${B} at 12 sat/vB`, { payments, fee: '12' }).card).toMatchObject({ payments: both2, fee: { kind: 'CUSTOM', satPerVbyte: 12 } });
     for (const said of [`pay these 2 people: 0.001 BTC to ${A}, 0.002 BTC to ${B}`, `1. 0.001 BTC to ${A}\n2. 0.002 BTC to ${B}`, `0.003 BTC in all: 0.001 BTC to ${A} and 0.002 BTC to ${B}`]) expect(turn(said, { payments }).card, said).toMatchObject({ payments: both2 });
   });
   it('takes a fee only where it is written as a rate, and says when it was not', () => {
-    const one = (said: string, feeRate: string) => guidedTurn(ask({ amount: '0.001', amountUnit: 'BTC', recipient: A, feeRate }), env(said)).turn as { card?: { fee?: unknown }; notes?: { EN: string[] } };
+    const one = (said: string, fee: string) => guidedTurn(ask({ amount: '0.001', amountUnit: 'BTC', recipient: A, fee }), env(said)).turn as { card?: { fee?: unknown }; notes?: { EN: string[] } };
     for (const said of [`send 0.001 BTC to ${A} at 12 sat/vB`, `send 0.001 BTC to ${A} with a fee of 12`, `envie 0,001 BTC para ${A}, 12 sats por vbyte`]) expect(one(said, '12').card, said).toMatchObject({ fee: { kind: 'CUSTOM', satPerVbyte: 12 } });
     for (const [said, rate] of [[`send 0.001 BTC to ${A} with a fee of 500 sats`, '500'], [`send 0.001 BTC to ${A}, a max fee of $5`, '5'], [`send 0.001 BTC to ${A} at twenty sat/vB`, '20']] as const) {
       const got = one(said, rate); expect(got.card, said).toBeDefined(); expect(got.card!.fee).toBeUndefined(); expect(got.notes!.EN).toHaveLength(1);
@@ -125,12 +125,12 @@ describe('the agent', () => {
   });
   it('opens the card with the fee they asked for, and with no rate they did not write', () => {
     const one = { amount: '0.001', amountUnit: 'BTC', recipient: A }, fee = (said: string, value: object) => turn(`send 0.001 BTC to ${A} ${said}`, { ...one, ...value }).card!.fee;
-    expect(fee('as fast as possible', { feeLevel: 'PRIORITY' })).toEqual({ kind: 'LEVEL', level: 'PRIORITY' }); expect(fee('at 12 sat/vB', { feeRate: '12' })).toEqual({ kind: 'CUSTOM', satPerVbyte: 12 }); expect(fee('', { feeRate: '12' })).toBeUndefined();
-    expect(readGuidedCall({ action: 'BITCOIN_SEND', feeRate: '0.2' })).toMatchObject({ code: 'GUIDED_FIELD_INVALID' }); expect(readGuidedCall({ action: 'BITCOIN_SEND', feeRate: '2', feeLevel: 'ECONOMY' })).toMatchObject({ code: 'GUIDED_FIELDS_CONFLICT' });
+    expect(fee('as fast as possible', { fee: 'PRIORITY' })).toEqual({ kind: 'LEVEL', level: 'PRIORITY' }); expect(fee('at 12 sat/vB', { fee: '12' })).toEqual({ kind: 'CUSTOM', satPerVbyte: 12 }); expect(fee('', { fee: '12' })).toBeUndefined();
+    expect(readGuidedCall({ action: 'BITCOIN_SEND', fee: '0.2' })).toMatchObject({ code: 'GUIDED_FIELD_INVALID' }); for (const fee of ['CHEAPEST', '2 ECONOMY', '5 USD']) expect(readGuidedCall({ action: 'BITCOIN_SEND', fee }), fee).toMatchObject({ code: 'GUIDED_FIELD_INVALID' });
     const raise = readGuidedCall({ action: 'BITCOIN_STATUS', about: 'RAISE_FEE' }); expect(raise.ok && guidedTurn(raise.call, env('it is stuck'))).toMatchObject({ flow: 'BITCOIN_SEND', turn: { card: { intent: 'STATUS', raiseFee: true } } });
   });
   it('a channel proposes the same batch as one exact command, and leaves the fee to the Review', () => {
-    const got = guidedChannelTurn(ask({ payments: [line('0.0004', 'BTC', { recipient: A }), line('60000', 'SATS', { recipient: B })], feeLevel: 'ECONOMY' }), env(`0.0004 BTC to ${A} and 60000 sats to ${B}, cheap`));
+    const got = guidedChannelTurn(ask({ payments: [line('0.0004', 'BTC', { recipient: A }), line('60000', 'SATS', { recipient: B })], fee: 'ECONOMY' }), env(`0.0004 BTC to ${A} and 60000 sats to ${B}, cheap`));
     expect(got).toMatchObject({ kind: 'SEND', readings: ['You choose the network fee in FloFi, in the Review.'] }); if (got.kind !== 'SEND') throw new Error(got.kind);
     expect(command(got.sentence)).toMatchObject({ type: 'ADD_BATCH_PAYMENT', input: input([A, '0.0004'], [B, '0.0006']) });
   });
