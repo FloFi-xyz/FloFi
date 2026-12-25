@@ -20,7 +20,7 @@
  * through relays that do not use its nonce, so when the block's balance changes are not exactly this transfer's the proof is the transaction and
  * receipt (`reconciliationScope: 'TRANSACTION'`). A standard account (EOA) is reconciled exactly as before.
  */
-import { EIP7702_DELEGATE_NAMES, erc7710, rpcRecord, rpcHash, supplyHex, supplyHash, supplyArtifactHash, nativeTransferProfile,
+import { EIP7702_DELEGATE_NAMES, erc7710, nativeRecipientRefusal, rpcRecord, rpcHash, supplyHex, supplyHash, supplyArtifactHash, nativeTransferProfile,
   type NativeTransferReview, type TransferRpc } from '@defi-workflow-engine/reference-compiler';
 import { transferL1FeeOracle } from '@defi-workflow-engine/action-registry';
 import { hashJournalBytes, type EvidenceBundle, type ExecutionJournal } from '@defi-workflow-engine/workflow-contracts';
@@ -143,11 +143,14 @@ export async function reconcileNativeTransfer(review: NativeTransferReview, atte
     }
     if (!token) {
       const recipientCode = review.state.recipientCodeHash === undefined ? '0x' : await rpc('eth_getCode', [review.recipient, supplyHex(blockNumber - 1)]);
-      if (review.state.recipientCodeHash !== undefined && supplyHash(recipientCode) !== review.state.recipientCodeHash)
+      // Other code than the reviewed one, and code that may do something with the ETH. A wallet that went back to plain, or moved to another reviewed delegate, while the payment was on its way still
+      // received it: the exact transaction, its status, its empty logs and the owner's exact debit decide, as for any wallet (P07: read as a divergence, the person was asked to pay again).
+      if (review.state.recipientCodeHash !== undefined && supplyHash(recipientCode) !== review.state.recipientCodeHash && nativeRecipientRefusal(recipientCode) !== null)
         throw new Error('TRANSFER_RECIPIENT_CODE_MISMATCH');
       // A reviewed value-only call can run the recipient's receive/fallback code. The owner debit is still exact below.
       // A Smart Account's self-transfer runs its reviewed delegate's receive(), which logs nothing.
-      if ((review.state.recipientCodeHash === undefined || recipientCode === '0x' || review.recipient === owner) && logs.length) throw new Error('TRANSFER_LOGS_MISMATCH');
+      // The same for a recipient that is one (P07, BUILD-FLOFI-PRODUCT-FIX-010): only a contract may log.
+      if ((review.state.recipientCodeHash === undefined || nativeRecipientRefusal(recipientCode) === null || review.recipient === owner) && logs.length) throw new Error('TRANSFER_LOGS_MISMATCH');
     }
     if (token) {
       const records = logs.map(rpcRecord);

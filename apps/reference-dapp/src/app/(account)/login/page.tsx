@@ -20,14 +20,15 @@ export default async function LoginPage({ searchParams }: { searchParams: Search
   const error = one(params.error), code = error && /^[A-Z][A-Z0-9_]{2,80}$/.test(error) ? error : null;
   // BUILD-FLOFI-IDENTITY-RECOVERY-UX-001: a step-up (`reauth=1`) or the second half of a duplicate-account move (`move=1`, with this browser's own
   // sealed move intent) asks for a sign-in even with a valid session.
-  // The move mode comes from the URL: a Google return to `/login?move=1` is a cross-site navigation that never carries the SameSite=Strict intent
+  // The move mode comes from the URL, or from this tab after a Google return: that is a cross-site navigation, which never carries the SameSite=Strict intent
   // cookie, while the sign-in itself (a same-site server action) does, and the server checks the intent there (`privySignIn`).
   // A private step-up never falls through to ordinary sign-up if the initiating session expired.
   const reauth = one(params.reauth) === '1' && (state.account !== null || one(params.privateAccess) === '1');
   const moveAsked = one(params.move) === '1';
-  // A returning, still-valid session goes straight on, unless the page shows an error.
-  if (state.account && !code && !reauth && !moveAsked) redirect(returnTo);
   const returningFromOAuth = params.privy_oauth_code !== undefined || params.privy_oauth_state !== undefined;
+  // A returning, still-valid session goes straight on, unless the page shows an error. A return from Google is this tab's to place: a step-up, a move or a link of
+  // Sign-in methods left with an account open, and only the tab kept which (BUILD-FLOFI-PRODUCT-FIX-010, `accounts/oauth-return.ts`); with none, the page goes on itself.
+  if (state.account && !code && !reauth && !moveAsked && !returningFromOAuth) redirect(returnTo);
   const mode = reauth ? 'reauth' : moveAsked ? 'move' : null;
   // The approved Login design is the presentation of this page (owner authorization of 2026-12-05): the same sign-in screen — its state, its
   // actions, this page and its policy are unchanged — drawn by `SignInV2`.

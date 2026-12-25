@@ -399,6 +399,10 @@ Privy is FloFi's authentication and embedded-wallet provider (Google, email code
 private-key import; signing). Accounts also need `DATABASE_URL` (migrations 0018 and 0019). Without the two Privy variables, `/login` says
 sign-in is not configured and nothing is simulated.
 
+Privy matches the return address of a Google or Apple sign-in whole, its query included. FloFi always returns to `<origin>/login` (`src/accounts/oauth-return.ts`),
+so each origin that serves sign-in needs exactly that address in the Privy dashboard's allowed OAuth redirect URLs; production has `https://flofi.xyz/login`. Any other
+is refused before Google opens, with "Redirect URL is not allowed" (`PRIVY_RETURN_ADDRESS_REFUSED`).
+
 | Variable | Purpose | Secret | Preview | Prod | Default |
 | --- | --- | --- | --- | --- | --- |
 | `NEXT_PUBLIC_PRIVY_APP_ID` | the Privy app id (public: FloFi's server hands it to the browser at runtime). Use a separate Privy app for previews | no | for account previews | **yes** | — (no sign-in) |

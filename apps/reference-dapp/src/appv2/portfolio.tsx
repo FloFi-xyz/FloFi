@@ -23,6 +23,7 @@ import { formatScaled } from '../automations/decimal';
 import { positionsWalletKey, type DefiPosition, type PositionScan, type PositionWallet } from '../domain/defi-positions';
 import { lendingPositionKey } from '../domain/solana-lending-positions';
 import { positionValuation } from '../domain/liquidity-position-display';
+import { networkIdentity } from '../domain/network-registry';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
 import { Allocation, Headline, leadingOf, PartCard, Parts, PositionFacts, type Leading, type PortfolioOverview } from './portfolio-overview';
 import { useSlow, Waiting, WaitingLine } from './waiting';
@@ -236,6 +237,16 @@ export function positionScanState(scans: readonly Pick<PositionScan, 'status'>[]
   return asked.some(scan => scan.status === 'COMPLETE' || scan.status === 'PARTIAL') ? 'incomplete' : 'unread';
 }
 
+/** BUILD-FLOFI-PRODUCT-FIX-010 (P05): what the scan drawn on this page did not read whole, by name ("Aave V3 · Base"). */
+export const unreadScans = (scans: readonly PositionScan[] | null): readonly string[] =>
+  (scans ?? []).filter(scan => scan.status !== 'COMPLETE' && scan.status !== 'UNSUPPORTED').map(scan => `${scan.protocol} · ${networkIdentity(scan.chain)?.name ?? scan.network}`);
+/**
+ * The total and the positions under it are two reads, made at different times: one said "Complete" above another that said some scans could not be completed. The page gives one answer, the
+ * more careful one, with its reason. A figure that is already partial, or not there yet, keeps its own words.
+ */
+export const withScanGaps = (leading: Leading, unread: readonly string[], tr: ReturnType<typeof useLocale>['t']): Leading =>
+  leading.state !== 'complete' || !unread.length ? leading : { ...leading, state: 'partial', notes: [tr('Could not be read now: {0}.', unread.join(', '))] };
+
 /**
  * One card: a plain position, or a lending position's rows together (as the existing list groups them). An Aave account on a network is one position: every deposit of it backs every debt, it has
  * one health factor and one Guardian watches it, so its rows are one card.
@@ -402,7 +413,7 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
   const inPositions = heldPriced ? sumUsd(held) : null;
   // Only positions the wallet holds are drawn. A protocol or network that could not be read gets no card of its own: one line says the scan is
   // incomplete (so "nothing found" is never read as "nothing held"), and a protocol that is not scanned for this wallet is not mentioned.
-  const scanState = positionScanState(positions.scans ?? []);
+  const scanState = positionScanState(positions.scans ?? []), unread = positions.loading ? [] : unreadScans(positions.scans);
   const lines = useMemo((): AssetLine[] => overall ? snapshotLines(overall, language) : holdings.map(holding => ({ key: holdingKey(holding), symbol: holding.symbol, name: holding.name, network: holding.network,
     address: addressOf(holding), amount: holding.displayUnits === null ? null : formatTokenAmount(holding.displayUnits, holding.decimals, language), code: holding.unavailableCode, valueUsd: holding.valueUsd, why: null, price: holding.price })),
   [overall, summary, language]);
@@ -413,7 +424,7 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
   const refreshing = balances.loading || whole.loading, refreshAll = () => { balances.refresh(); whole.refresh(); };
   // The figures come in once. Only when the whole portfolio takes long do the connected wallets' balances lead meanwhile, and the state beside the figure says that they are not everything.
   const reading = !overall && !whole.failed && (whole.loading || balances.loading), slow = useSlow(reading), waiting = reading && !slow;
-  const leading: Leading = waiting ? { label: tr('Net worth'), usd: null, state: 'waiting', notes: [] } : overall ? { ...leadingOf(overall, tr), ...whole.failed ? { failed: tr('Refresh failed. Try again.') } : {} }
+  const leading: Leading = waiting ? { label: tr('Net worth'), usd: null, state: 'waiting', notes: [] } : overall ? { ...withScanGaps(leadingOf(overall, tr), unread, tr), ...whole.failed ? { failed: tr('Refresh failed. Try again.') } : {} }
     : { label: tr(portfolio && partialValuation(portfolio) ? 'Partial balance' : 'Total balance'), usd: portfolio?.pricedTotalUsd ?? null, state: whole.loading || !portfolio && balances.loading ? 'reading' : portfolio ? 'partial' : 'unavailable',
       notes: !portfolio ? [] : [...whole.failed ? [tr('The whole portfolio could not be read now. These are the balances of the connected wallets.')] : [tr('Connected wallets only. Positions and your other wallets are still being read.')],
         ...portfolio.pricedTotalUsd === null && holdings.length ? [tr(portfolio.priceSource ? 'No verified USD price for these assets.' : 'USD values are unavailable on this deployment.')] : []] };
@@ -441,7 +452,7 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
 
         <Headline leading={leading} language={language}/>
         <div className={styles.stats}>
-          {overall ? <Parts {...overall} language={language}/> : <>
+          {overall ? <Parts {...overall} language={language} scanned={!unread.length}/> : <>
             <PartCard label={tr('In wallets')} part={{ usd: portfolio?.pricedTotalUsd ?? null, complete: !portfolio || !partialValuation(portfolio) }} language={language} busy={balances.loading} waiting={waiting}/>
             <PartCard label={tr('In DeFi positions')} part={{ usd: inPositions, complete: inPositions === null || heldPriced === held.length && scanState === 'complete' && (positions.wallets?.length ?? 0) < 2 }} language={language} busy={positions.loading || whole.loading} waiting={waiting}
               note={positions.scans && held.length > 0 ? <p className={styles.statNote}>{heldPriced === held.length ? tr('Verified prices only') : tr('{0} of {1} holdings priced', heldPriced, held.length)}
@@ -515,7 +526,7 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
                 watching={{ guardians, opener, owner: positions.selected!, now: watchedAt }}/>)}</ul>
                 : <p className={styles.state} role="status">{tr(scanState === 'unread' ? 'DeFi positions are temporarily unavailable.'
                   : scanState === 'incomplete' ? 'No positions found. Some scans could not be completed.' : 'No positions found in this scan.')}</p>}
-              {groups.length > 0 && scanState !== 'complete' && <p className={styles.note} role="status">{tr('Some scans could not be completed.')}</p>}
+              {groups.length > 0 && scanState !== 'complete' && <p className={styles.note} role="status">{tr('Some scans could not be completed.')}{unread.length > 0 && <> {tr('Could not be read now: {0}.', unread.join(', '))}</>}</p>}
             </>}
         </section>
         {overall && <>

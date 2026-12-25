@@ -22,7 +22,7 @@ import { conversationCopy } from '../domain/conversation-copy';
  * projection. The workflow store, wallet, Copilot transport and execution controls are test doubles: nothing is simulated, signed or sent.
  */
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
-const f = vi.hoisted(() => ({ solanaOwner: null as string | null, store: null as unknown as Record<string, unknown>, propose: [] as unknown[], respond: null as null | ((text: string) => Promise<unknown>),
+const f = vi.hoisted(() => ({ committed: vi.fn(), keepAmount: vi.fn(), solanaOwner: null as string | null, store: null as unknown as Record<string, unknown>, propose: [] as unknown[], respond: null as null | ((text: string) => Promise<unknown>),
   guardian: {} as Record<string, unknown>, floFi: false, canSign: true, clears: 0, drafting: false, recipients: [] as unknown[], portfolio: null as null | ((text: string) => Promise<unknown>) }));
 // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: the person's FloFi wallet (Privy) readiness, as the Canvas Authorize reads it.
 vi.mock('../wallet/flofi-wallet-channel', () => ({ usesFloFiWallet: () => f.floFi }));
@@ -36,7 +36,7 @@ vi.mock('../app/universal-router-action', () => ({ universalDiscover: discovery 
 vi.mock('../app/solana-asset-catalog-action', () => ({ loadSolanaAuthoringAssetCatalog: async () => ({ ok: false }) }));
 vi.mock('../components/copilot-ai', () => ({ copilotHelp: () => null,
   useCopilotInterpreter: () => ({ mode: f.respond ? 'replay' : 'off', enabled: Boolean(f.respond), busy: false, mayInterpret: Boolean(f.respond), reset: () => undefined, clear: () => { f.clears += 1; },
-    committed: () => undefined, language: () => 'EN', drafting: () => f.drafting, respond: (text: string, language?: unknown, base?: unknown) => f.portfolio ? f.portfolio(text) : (f.respond as unknown as (...args: unknown[]) => Promise<unknown>)(text, language, base),
+    committed: (...args: unknown[]) => f.committed(...args), keepAmount: (amount: string) => f.keepAmount(amount), language: () => 'EN', drafting: () => f.drafting, respond: (text: string, language?: unknown, base?: unknown) => f.portfolio ? f.portfolio(text) : (f.respond as unknown as (...args: unknown[]) => Promise<unknown>)(text, language, base),
     asksPortfolio: (text: string) => Boolean(f.portfolio) && /portfolio|do I have|positions earned/i.test(text), savedRecipients: () => f.recipients, solanaOwner: () => f.solanaOwner, ...f.guardian }) }));
 const { useFlofiConversation, localPrivateRequest } = await import('./flofi-conversation');
 
@@ -424,6 +424,82 @@ const SEQUENCE_STEPS = [
 const completedRun = { started: true, restored: false, local: false, matchesWorkflow: true, completed: 1, active: null, label: 'Execution confirmed', state: 'complete' as const,
   message: 'All workflow actions are confirmed in the current execution record.', runKey: 'pub-1', fingerprint: 'done', busy: false,
   steps: [{ id: 'swap', number: 1, action: 'Swap', operations: [{ id: 'swap', title: 'Swap', label: 'Confirmed', state: 'confirmed', hash: `0x${'a'.repeat(64)}`, explorer: null, chain: 'eip155:84532', approval: false }] }] };
+describe('BUILD-FLOFI-PRODUCT-FIX-010 (P12): a workflow simulated as a whole is simulated and reviewed from the chat', () => {
+  type Whole = NonNullable<ConversationBridge['wholeReview']>;
+  const start = vi.fn(), open = vi.fn();
+  /** The shell's whole-workflow path: the public runtime's own simulation is not this workflow's, so it stays blocked for it. */
+  const whole = (patch: Partial<Whole> | null = {}) => { lifecycle(reviewedPatch); bridge = { ...bridge, wholeReview: patch && { state: 'NONE', start, open, ...patch } }; return render(); };
+  /** What the person says while the whole-workflow path is this workflow's. */
+  const ask = async (text: string, patch: Partial<Whole> = {}) => { whole(patch).send(text); await flush(); store(); return whole(patch); };
+  beforeEach(async () => { start.mockReset(); open.mockReset(); await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps'); });
+
+  it.each(['Review workflow', 'simulate', 'simular', 'revisar fluxo'])('"%s" starts the same simulation as the Canvas\'s button, never a refusal that sends the person to it', async text => {
+    const chat = await ask(text);
+    expect(start).toHaveBeenCalledTimes(1); expect(simulate).not.toHaveBeenCalled(); expect(open).not.toHaveBeenCalled();
+    expect(last(chat).text).toMatch(/^(?:Simulating your workflow|Simulando o seu fluxo)/);
+    expect(chat.messages.some(message => /can’t start the review|Ainda não consigo iniciar/.test(message.text))).toBe(false);
+  });
+  it('says once that the simulation is ready, and then opens the authorization the person reads; nothing is authorized by the chat', async () => {
+    let settle = () => undefined as void; start.mockImplementation(() => new Promise<void>(resolve => { settle = resolve; }));
+    await ask('Review workflow'); whole({ state: 'RUNNING' }); await flush();
+    const waiting = whole({ state: 'RUNNING' }).messages.length;
+    settle(); await flush(); whole({ state: 'READY' }); const chat = whole({ state: 'READY' });
+    expect(chat.messages).toHaveLength(waiting + 1);
+    expect(last(chat)).toMatchObject({ text: expect.stringMatching(/^The simulation is ready\. Nothing was signed or sent\./), options: ['Review workflow'] });
+    const opened = await ask('Review workflow', { state: 'READY' });
+    expect(open).toHaveBeenCalledTimes(1); expect(start).toHaveBeenCalledTimes(1);
+    expect(last(opened).text).toMatch(/Execute workflow/); expect(controls.authorize).not.toHaveBeenCalled(); expect(controls.request).not.toHaveBeenCalled();
+  });
+  it('a refused simulation says the reason the Simulate panel shows, in the language of the conversation', async () => {
+    const reason = (language: 'EN' | 'PT') => language === 'PT' ? 'Este destino é um contrato.' : 'This destination is a contract.';
+    await ask('quero revisar o meu fluxo agora'); await ask('simular', { reason }); const chat = whole({ state: 'REFUSED', reason });
+    expect(last(chat).text).toContain('Este destino é um contrato.'); expect(last(chat).text).not.toContain('This destination');
+    expect(last(chat).options).toEqual(['Revisar fluxo']);
+  });
+  it('a simulation already running is said, never started twice', async () => {
+    const chat = await ask('simulate', { state: 'RUNNING' });
+    expect(start).not.toHaveBeenCalled(); expect(last(chat).text).toMatch(/still working/);
+  });
+  it('when the whole-workflow path cannot run this card, the review goes on with the card\'s own simulation', async () => {
+    await ask('Review workflow'); await flush(); whole(null); await new Promise(resolve => setTimeout(resolve, 80)); whole(null); await flush();
+    expect(simulate).toHaveBeenCalledTimes(1);
+    reviewedPatch = reviewed(); const chat = whole(null);
+    expect(last(chat).question).toBe('Do you confirm this workflow?');
+  });
+  it('an edit after the ask ends it: the answer to the earlier workflow is never said about the new one', async () => {
+    await ask('Review workflow'); await flush(); const before = whole({ state: 'RUNNING' }).messages.length;
+    editor = { ...editor, workflow: { ...editor.workflow, revision: editor.workflow.revision + 1 } }; store();
+    expect(whole({ state: 'READY' }).messages).toHaveLength(before);
+  });
+  it('where that simulation cannot start here, the reason is said and nothing starts', async () => {
+    lifecycle(); whole({ start: null }); bridge = { ...bridge, simulationBlocked: 'Its provider is not available here.' };
+    render().send('Review workflow'); await flush(); store(); const chat = render();
+    expect(start).not.toHaveBeenCalled(); expect(last(chat).text).toMatch(/Its provider is not available here/);
+  });
+});
+
+describe('BUILD-FLOFI-PRODUCT-FIX-010 (P08): a workflow whose last step the chat removed', () => {
+  const remove = async (nodeId: string) => { f.respond = async () => ({ kind: 'PROPOSAL', text: 'x', notes: [], options: [], sentence: 'remove step', command: { type: 'REMOVE', source: 'CHAT', baseRevision: editor.workflow.revision, nodeId } }); return say('take that step out, please'); };
+  it('is said cancelled, with nothing signed or sent, and offers another request or the undo: never a review of nothing', async () => {
+    await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps');
+    let chat = await remove(editor.workflow.nodes.at(-1)!.nodeId);
+    expect(last(chat)).toMatchObject({ text: 'Workflow cancelled. Nothing was signed or sent.', options: ['Start another request', 'Undo this change'] });
+    expect(last(chat).question).toBeUndefined(); expect(last(chat).variants?.PT).toMatchObject({ text: 'Fluxo cancelado. Nada foi assinado nem enviado.', options: ['Começar outro pedido', 'Desfazer esta alteração'] });
+    f.respond = null; chat = await say('Start another request'); expect(last(chat).text).toMatch(/^Describe the next action/);
+  });
+  it('never says that nothing was signed of a plan that ran, or may have: what the page knew of it before the step left counts, not what is left after', async () => {
+    const swept = async (before: Partial<ConversationBridge>) => { reviewedPatch = {}; lifecycle({}); await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps'); reviewedPatch = before; lifecycle(before);
+      const nodeId = editor.workflow.nodes.at(-1)!.nodeId; f.respond = async () => ({ kind: 'PROPOSAL', text: 'x', notes: [], options: [], sentence: 'remove step', command: { type: 'REMOVE', source: 'CHAT', baseRevision: editor.workflow.revision, nodeId } });
+      render().send('take that step out'); await flush(); f.respond = null; reviewedPatch = {}; store(); lifecycle({}); return last(render()).text; };
+    for (const before of [{ executedActions: { executed: 1, carried: 0 } }, { standing: 'ENDED' as const }, { mayHaveRun: true }]) expect(await swept(before), JSON.stringify(before)).toBe('Workflow cancelled. It has no steps left.');
+    expect(await swept({})).toBe('Workflow cancelled. Nothing was signed or sent.');
+  });
+  it('with a step left, the change is said as before', async () => {
+    await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps'); await say('swap 2 USDC to WETH on Base Sepolia slippage 100 bps');
+    expect(last(await remove(editor.workflow.nodes.at(-1)!.nodeId)).text).toBe('Swap removed from your workflow. The other steps are unchanged.');
+  });
+});
+
 describe('BUILD-FLOFI-CHAT-E2E-FIX-002 chat-first review and sequences', () => {
   it('names an unapplied Canvas amount, applies it only on an explicit answer, then runs the real simulation without a tab switch', async () => {
     await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps');
@@ -2298,4 +2374,20 @@ describe('BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): the person\'s Guardians in th
     expect(controls.authorize).not.toHaveBeenCalled(); expect(controls.request).not.toHaveBeenCalled();
   });
   it('is answered with no assistant at all', async () => { f.portfolio = async () => reply({ text: '1. **My loan**', markdown: true }); expect(last(await say('Show my Guardians')).text).toBe('1. **My loan**'); });
+});
+
+describe('BUILD-FLOFI-PRODUCT-FIX-010 (P10): the button that repeats the last swap', () => {
+  it('is the exact same request in either language, committed as any swap: nothing is simulated or signed by it', async () => {
+    f.committed.mockClear(); f.keepAmount.mockClear();
+    render().send('Trocar 10,5 USDC por WETH na Base de novo', { pressed: true }); await flush(); store(); lifecycle(reviewedPatch); const chat = render();
+    // What was swapped is the person's private activity: the amount is kept from the models, and what they are said to have asked is that they pressed it.
+    expect(f.keepAmount).toHaveBeenCalledWith('10.5'); expect(f.committed.mock.calls.at(-1)?.[3]).toBe('[chose to do the last swap again]');
+    expect(last(chat).text).toMatch(/10[.,]5 USDC/); expect(editor.workflow.nodes.filter(node => node.actionType === 'asset.swap.exact-input')).toHaveLength(1);
+    expect(simulate).not.toHaveBeenCalled(); expect(controls.authorize).not.toHaveBeenCalled();
+  });
+  it('one the page cannot prepare now is said by FloFi itself: the sentence it stands for reaches no model', async () => {
+    const respond = vi.fn(async () => ({ kind: 'ANSWER' as const, text: 'model', notes: [], options: [] })); f.respond = respond as never;
+    render().send('Swap 10.5 NOTATOKEN to WETH on Base again', { pressed: true }); await flush(); store(); const chat = render(); f.respond = null;
+    expect(last(chat).text).toMatch(/could not prepare that swap again now/); expect(respond).not.toHaveBeenCalled(); expect(editor.workflow.nodes).toHaveLength(0);
+  });
 });

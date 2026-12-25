@@ -196,6 +196,10 @@
 }
 .editor .conversation :global(.conversation-network-choice):hover:not(:disabled) { border-color: var(--v2-blue-light); color: var(--v2-blue-ink); }
 .editor .conversation :global(.conversation-network-wallet) { margin-left: auto; font: 400 12px/1 var(--v2-font-mono); color: var(--v2-muted); }
+.editor .conversation :global(.conversation-network-choice:has(.conversation-network-balance)) { padding-block: 8px; }
+.editor .conversation :global(.conversation-network-balance) { margin-left: auto; font: 400 12px/1 var(--v2-font-mono); color: var(--v2-ink); }
+.editor .conversation :global(.conversation-network-balance + .conversation-network-wallet) { margin-left: 0; }
+.editor .conversation :global(.conversation-network-funds) { margin: 0; font: 400 14px/1.5 var(--v2-font-sans); color: var(--v2-muted); }
 
 /* The Review the conversation presents (the existing card, every value its own): the board's plan card. */
 .editor .conversation :global(.conversation-review) {

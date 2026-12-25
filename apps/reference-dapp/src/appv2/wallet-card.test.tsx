@@ -17,7 +17,7 @@ vi.mock('../i18n/locale', async original => {
 });
 vi.mock('./portfolio-store', async original => ({ ...await original<typeof import('./portfolio-store')>(), useDisplayedPortfolio: () => ({ portfolio: null, loading: false }) }));
 vi.mock('./settings', () => ({ SettingsDialog: () => null }));
-const { WalletCard } = await import('./wallet-card');
+const { WalletCard, walletWorth } = await import('./wallet-card');
 
 type Props = Record<string, unknown>;
 const elements = (node: ReactNode): ReactElement<Props>[] => Array.isArray(node) ? node.flatMap(elements) : isValidElement<Props>(node) ? [node, ...elements(node.props.children as ReactNode)] : [];
@@ -71,5 +71,16 @@ describe('the V2 wallet card when only signing in again brings the wallet back',
       host.unmount();
     }
     host = new HookHarness();
+  });
+});
+
+describe('BUILD-FLOFI-PRODUCT-FIX-010 (P05): what the card says the wallet is worth', () => {
+  const network = (id: string, status: 'READ' | 'UNAVAILABLE' = 'READ') => ({ id, chain: `chain:${id}`, ecosystem: 'evm', status, tokens: 'ALL', uncheckedTokens: 0 });
+  const held = (networkId: string, valueUsd: string | null) => ({ networkId, chain: `chain:${networkId}`, address: null, native: true, symbol: 'ETH', decimals: 18, units: '1', displayUnits: '1', valueUsd, unavailableCode: null });
+  const worth = (networks: unknown[], holdings: unknown[] = []) => walletWorth({ networks, holdings, unlisted: 0 } as never, 'evm', 'PT', (text, ...values) => ({ Partial: 'Parcial', 'Partial {0}': `Parcial ${values[0]}` })[text] ?? text);
+  it('zero only when everything was read and there is nothing; partial when a network was not; a dash for a balance without a price', () => {
+    expect(worth([network('base'), network('ethereum')])).toBe('$0,00'); expect(worth([network('base'), network('ethereum', 'UNAVAILABLE')])).toBe('Parcial');
+    expect(worth([network('base')], [held('base', '3.40')])).toBe('$3,40'); expect(worth([network('base'), network('ethereum', 'UNAVAILABLE')], [held('base', '3.40')])).toBe('Parcial $3,40');
+    expect(worth([network('base')], [held('base', null)])).toBe('—'); expect(walletWorth(null, 'evm', 'PT', text => text)).toBe('—'); expect(worth([])).toBe('—');
   });
 });

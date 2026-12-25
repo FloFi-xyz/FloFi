@@ -6,6 +6,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { CopilotPanel, CopilotPresentationContext, planCardPlace } from './copilot-panel';
 import { EditorOverviewPanel } from './editor-overview-panel';
 import { NetworkChoices, networkChoiceOptions, orderNetworkChoices } from './conversation-cards';
+const kept = vi.hoisted(() => ({ portfolio: null as unknown }));
+vi.mock('../appv2/portfolio-store', async original => ({ ...await original<typeof import('../appv2/portfolio-store')>(), useKeptPortfolio: () => ({ evm: null, solana: null, at: 0, loading: false, failed: false, refresh: () => undefined, ...kept }) }));
 import type { EditorOverview, EditorStep } from '../domain/editor-overview';
 import { FLOFI_WELCOME, FLOFI_WELCOME_COMMANDS } from '../domain/assistant-welcome';
 import { LocaleProvider, translate } from '../i18n/locale';
@@ -159,6 +161,14 @@ describe('P0 approved UX: the FloFi panel (board 04) and choosing the network in
     expect(networkChoiceOptions(['Base (8453)', 'Arbitrum One'])).toEqual(['Base (8453)', 'Arbitrum One']);
   });
 
+  it('BUILD-FLOFI-PRODUCT-FIX-010 (P11): says that the wallet holds none of the token to spend, or what it holds on each network, and nothing before the wallet was read', () => {
+    const draw = (read: unknown, language: 'EN' | 'PT' = 'PT') => { kept.portfolio = read; return renderToStaticMarkup(createElement(LocaleProvider, { initialLanguage: language, children: createElement(NetworkChoices, { options: ['Base', 'Arbitrum One'], walletChain: 'eip155:8453', spends: 'ETH', onPick: vi.fn() }) })); };
+    const networks = [['base', 'eip155:8453'], ['arbitrum-one', 'eip155:42161']].map(([id, chain]) => ({ id, chain, status: 'READ', ecosystem: 'evm', tokens: 'ALL' }));
+    expect(draw({ networks, holdings: [] })).toContain('Você não tem ETH em nenhuma destas redes.');
+    const held = draw({ networks, holdings: [{ networkId: 'base', chain: 'eip155:8453', address: null, native: true, symbol: 'ETH', decimals: 18, units: '900000000000000', displayUnits: '900000000000000', displayBasis: 'RAW', unavailableCode: null, valueUsd: null }] });
+    expect(held).toContain('0,0009 ETH'); expect(held).not.toContain('Você não tem'); expect(held.match(/conversation-network-balance/g)).toHaveLength(1);
+    expect(draw(null)).not.toMatch(/Você não tem|conversation-network-balance/); kept.portfolio = null;
+  });
   it('lists the connected wallet’s network first, tagged "Your wallet", without selecting it', () => {
     const options = ['Arbitrum One', 'Ethereum', 'Base', 'Robinhood Chain'];
     expect(orderNetworkChoices(options, 'eip155:8453')).toEqual({ options: ['Base', 'Arbitrum One', 'Ethereum', 'Robinhood Chain'], wallet: 'Base' });
@@ -265,6 +275,10 @@ describe('P1-03: "View in plan" on a chat change', () => {
     const { focus: _focus, ...plain } = change; void _focus;
     expect(page('EN', [plain])).not.toContain('View in plan');
   });
+  it('BUILD-FLOFI-PRODUCT-FIX-010: is in the language of its message when the person writes in another one than the page\'s', () => {
+    const change: ChatMessage = { id: 1, role: 'flofi', language: 'PT', fixedLanguage: true, text: 'Swap: 10 → 5 USDC.', focus: 'node-002' };
+    expect(page('EN', [change])).toContain('>Ver no plano</button>');
+  });
   it('MASTER-003 P10: a confirmation shows the mark of each step it names before its words, which stay readable as they are; any other message has none', () => {
     const change: ChatMessage = { id: 1, role: 'flofi', language: 'EN', text: 'Swap: 10 → 5 USDC.' }, steps = [{ action: 'Swap', provider: 'Uniswap V3' }, { action: 'Bridge', provider: 'Universal Router' }];
     const html = page('EN', [{ ...change, steps }]);
@@ -296,6 +310,11 @@ describe('MASTER-003 P11: the pending request\'s answers line up with the compos
     const base = conversation(true, [{ id: 1, role: 'ai', text: 'Slippage is a limit.' }]);
     return renderToStaticMarkup(createElement(CopilotPanel, { interactive, conversation: { ...base, busy, copilot: { ...base.copilot, pendingAside: () => true } } as typeof base }));
   };
+  it('BUILD-FLOFI-PRODUCT-FIX-010: is in the language of the conversation, not of the page, when the person writes in another one', () => {
+    const base = conversation(true, [{ id: 1, role: 'you', text: 'troca 1.000 USDC por ETH' }, { id: 2, role: 'ai', language: 'PT', fixedLanguage: true, text: 'Em qual rede?' }]);
+    const html = renderToStaticMarkup(createElement(CopilotPanel, { conversation: { ...base, copilot: { ...base.copilot, pendingAside: () => true } } as typeof base }));
+    expect(html).toMatch(/>Continuar meu pedido</); expect(html).toMatch(/>Descartar pedido</); expect(html).not.toMatch(/Continue my request|Discard request/);
+  });
   it('is one group, right above the composer, with both answers once: the way on first, the discard as a plain choice', () => {
     const html = pending();
     expect(html).toMatch(/<\/div><div class="copilot-pending"><div class="copilot-options" role="group"[^>]*>(?:<button[^>]*>[^<]*<\/button>){2}<\/div><\/div><form class="chat-form">/);

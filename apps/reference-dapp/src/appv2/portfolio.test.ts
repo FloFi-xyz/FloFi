@@ -4,7 +4,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { cloakSourceRevision, positionScanState } from './portfolio';
+import { cloakSourceRevision, positionScanState, unreadScans, withScanGaps } from './portfolio';
+import { translate } from '../i18n/locale';
 import { cloakReadsAllowed, PrivateHoldings, privatePricedSubtotal, privateTotalUsd, privateValueUsd } from './private-balance';
 import { cloakBuildRevision } from '../privacy/build-gate';
 
@@ -24,6 +25,19 @@ describe('APPV2 portfolio position scans', () => {
   });
   it('is unread when no protocol could be read at all', () => {
     expect(positionScanState(scans('UNAVAILABLE', 'NETWORK_UNAVAILABLE', 'UNSUPPORTED'))).toBe('unread');
+  });
+});
+
+describe('BUILD-FLOFI-PRODUCT-FIX-010 (P05): one page, one answer to whether everything was read', () => {
+  const scan = (protocol: string, chain: string, status: 'COMPLETE' | 'PARTIAL' | 'UNAVAILABLE' | 'UNSUPPORTED') => ({ protocol, chain, network: 'x', status }) as never;
+  const tr = (text: string, ...values: (string | number)[]) => translate('PT', text, ...values), whole = { label: 'Net worth', usd: '10.00', state: 'complete' as const, notes: [] };
+  const failed = unreadScans([scan('Aave V3', 'eip155:8453', 'UNAVAILABLE'), scan('Uniswap v3', 'eip155:8453', 'PARTIAL'), scan('Aave V3', 'eip155:42161', 'COMPLETE'), scan('Orca', 'eip155:1', 'UNSUPPORTED')]);
+  it('names what the scan under the total could not read, and nothing else', () => { expect(failed).toEqual(['Aave V3 · Base', 'Uniswap v3 · Base']); expect(unreadScans(null)).toEqual([]); });
+  it('a total is not called complete beside a scan that is not: it is partial, with the reason', () => {
+    expect(withScanGaps(whole, failed, tr as never)).toEqual({ ...whole, state: 'partial', notes: ['Não foi possível ler agora: Aave V3 · Base, Uniswap v3 · Base.'] });
+    expect(withScanGaps(whole, [], tr as never)).toBe(whole);
+    // One that already says what is missing, or shows no figure yet, keeps its own words.
+    for (const state of ['partial', 'waiting', 'reading', 'unavailable'] as const) { const leading = { ...whole, state, notes: ['why'] }; expect(withScanGaps(leading, failed, tr as never)).toBe(leading); }
   });
 });
 

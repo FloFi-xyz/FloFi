@@ -155,7 +155,9 @@ const REFRESH_REQUEST = pattern(['simulate again', 'simulate it again', 'retry s
 const ANOTHER_ROUTE = pattern(['try another route', 'try a different route', 'another route', 'different route', 'find another route', 'use another route',
   'tentar outra rota', 'outra rota', 'buscar outra rota', 'usar outra rota']);
 const NEXT_ADD = pattern(['add another action', 'add another', 'add action', 'add more', 'another action', 'adicionar outra ação', 'adicionar outra acao',
-  'adicionar ação', 'adicionar acao', 'outra ação', 'outra acao', 'adicionar mais']);
+  'adicionar ação', 'adicionar acao', 'outra ação', 'outra acao', 'adicionar mais',
+  // P08 (BUILD-FLOFI-PRODUCT-FIX-010): the button of a cancelled workflow.
+  'start another request', 'começar outro pedido', 'comecar outro pedido']);
 const EXECUTE_REQUEST = pattern(['execute', 'execute workflow', 'execute my workflow', 'execute the workflow', 'execute this workflow', 'run my workflow', 'run the workflow',
   'executar', 'executar workflow', 'executar meu workflow', 'executar o workflow', 'executar fluxo', 'executar meu fluxo', 'executar o fluxo', 'executar este fluxo',
   'executar este workflow']);

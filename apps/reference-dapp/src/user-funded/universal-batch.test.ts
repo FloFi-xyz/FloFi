@@ -7,6 +7,7 @@
  *
  * MOCKED loopback chain double (Arbitrum One identities, a modelled Aave V3 Pool); nothing reaches a network and nothing is signed.
  */
+import { VERIFIED_EIP7702_DELEGATES } from '@defi-workflow-engine/reference-compiler';
 import { describe, expect, it, vi } from 'vitest';
 import { catalogAsset, createAssetCatalog, erc20AssetId } from '@defi-workflow-engine/action-registry';
 import { registerNetworkCatalog, resetNetworkCatalogs } from '../domain/asset-catalogs';
@@ -472,9 +473,9 @@ describe('P0 universal execution: a batch of transfers only still expires on cha
     }
   });
 
-  it('P2: a batched native transfer pays the owner or a recipient without code only — a contract or an EIP-7702 delegation is refused on every chain', async () => {
-    const CONTRACT = '0x6666666666666666666666666666666666666666', DELEGATED = '0x7777777777777777777777777777777777777777';
-    const code: Record<string, string> = { [A]: '0x', [CONTRACT]: '0x6080604052', [DELEGATED]: '0xef0100' + '8'.repeat(40) };
+  it('P2: a batched native transfer pays the owner or a wallet only (no code, or a smart account FloFi reviewed) — a contract or any other EIP-7702 delegation is refused on every chain', async () => {
+    const CONTRACT = '0x6666666666666666666666666666666666666666', DELEGATED = '0x7777777777777777777777777777777777777777', SMART = '0x8888888888888888888888888888888888888888';
+    const code: Record<string, string> = { [A]: '0x', [CONTRACT]: '0x6080604052', [DELEGATED]: '0xef0100' + '8'.repeat(40), [SMART]: '0xef0100' + VERIFIED_EIP7702_DELEGATES[0]!.slice(2) };
     const reads: string[] = [];
     const reading = (chain: string, answer: (address: string) => unknown): ChainTransport => ({ chain, provenance: 'MOCKED', rpc: async (method, params) => {
       if (method !== 'eth_getCode' || params[1] !== 'latest') throw new Error(`UNEXPECTED_${method}`);
@@ -497,7 +498,12 @@ describe('P0 universal execution: a batch of transfers only still expires on cha
       expect(reads).toEqual([A]);
       // Contract code or an EIP-7702 delegation designator: refused at that step (the owner-signed flow then applies its own rules).
       expect(await build(chain, [CONTRACT], reading(chain, a => code[a]))).toEqual({ ok: false, stepIndex: 0, code: 'USER_FUNDED_TRANSFER_RECIPIENT_NOT_EOA' });
-      expect(await build(chain, [A, DELEGATED], reading(chain, a => code[a]))).toEqual({ ok: false, stepIndex: 1, code: 'USER_FUNDED_TRANSFER_RECIPIENT_NOT_EOA' });
+      // BUILD-FLOFI-PRODUCT-FIX-010 (P07): each with its own reason, so the person learns which of the two it is.
+      expect(await build(chain, [A, DELEGATED], reading(chain, a => code[a]))).toEqual({ ok: false, stepIndex: 1, code: 'USER_FUNDED_TRANSFER_RECIPIENT_DELEGATION_UNVERIFIED' });
+      // P07 (BUILD-FLOFI-PRODUCT-FIX-010): a wallet upgraded to a reviewed smart account is paid like any wallet.
+      const smart = await build(chain, [SMART], reading(chain, a => code[a]));
+      if (!smart.ok) throw new Error(`${chain}:${smart.code}`);
+      expect(smart.value.calls).toEqual([{ kind: 'NATIVE_TRANSFER', to: SMART, amount: '1000000000000000' }]);
       // The owner itself needs no read (no transport at all).
       const self = await build(chain, [OWNER], null);
       if (!self.ok) throw new Error(`${chain}:${self.code}`);

@@ -36,7 +36,7 @@
  * (`engine/workflow-bindings.ts` `consumption`) applies to that guarantee: a share of it, or a fixed amount it must cover before signing.
  */
 import { uniswapV3PoolAddress } from '@defi-workflow-engine/action-registry';
-import { encodeSwap, erc7710 } from '@defi-workflow-engine/reference-compiler';
+import { encodeSwap, erc7710, nativeRecipientRefusal as recipientRefusal } from '@defi-workflow-engine/reference-compiler';
 import { resolveNetworkAsset } from '../domain/asset-catalogs';
 import { ARBITRUM_MAINNET_SWAP, BASE_MAINNET_SWAP, ETHEREUM_MAINNET_SWAP, ROBINHOOD_MAINNET_SWAP } from '../domain/public-testnet-swap.ts';
 import { stepCapability } from '../delegation/capabilities.ts';
@@ -375,18 +375,20 @@ export async function buildEvmGroupCalls(requirement: WorkflowRequirement, from:
     return null;
   };
   // P2 review fix: a batched native value transfer pays an EOA (or the owner) only, read once per build — the owner-signed native transfer's
-  // rule (`simulateNativeTransfer`): ANY code at the recipient (a contract, or an EIP-7702 delegation designator `0xef0100…`, whose delegate's
-  // code would run) is refused, on every chain (USER_FUNDED_TRANSFER_RECIPIENT_NOT_EOA). The step then runs through the owner-signed flow, which
+  // rule (`simulateNativeTransfer`): code at the recipient (a contract, or an EIP-7702 delegation designator `0xef0100…`, whose delegate's
+  // code would run) is refused, on every chain and each with its own reason (USER_FUNDED_TRANSFER_RECIPIENT_NOT_EOA, _DELEGATION_UNVERIFIED), except a delegate FloFi reviewed (P07, BUILD-FLOFI-PRODUCT-FIX-010): it
+  // accepts ETH, logs nothing and runs nothing else, so that wallet is paid like any other. A refused step then runs through the owner-signed flow, which
   // applies its profile's rules (a refusal, or the recipient's code hash bound into its review). A read that fails refuses as transient.
-  const eoa = new Map<string, boolean>();
+  const refused = new Map<string, string | null>();
   const nativeRecipientRefusal = async (t: ChainTransport, recipient: string): Promise<string | null> => {
-    if (!eoa.has(recipient)) {
+    if (!refused.has(recipient)) {
       let code: unknown;
       try { code = await t.rpc('eth_getCode', [recipient, 'latest']); } catch { return 'USER_FUNDED_RPC_UNAVAILABLE'; }
       if (typeof code !== 'string' || !/^0x[0-9a-fA-F]*$/.test(code)) return 'USER_FUNDED_RPC_UNAVAILABLE';
-      eoa.set(recipient, code === '0x');
+      const refusal = recipientRefusal(code);
+      refused.set(recipient, refusal && `USER_FUNDED_TRANSFER_RECIPIENT_${refusal}`);
     }
-    return eoa.get(recipient) ? null : 'USER_FUNDED_TRANSFER_RECIPIENT_NOT_EOA';
+    return refused.get(recipient) ?? null;
   };
   for (const step of steps) {
     const refuse = (code: string) => ({ ok: false as const, stepIndex: step.index, code });

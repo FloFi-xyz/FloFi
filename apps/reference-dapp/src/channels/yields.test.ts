@@ -34,8 +34,8 @@ describe('yield markets in a Telegram chat', () => {
     expect(said(await chat.say('melhores APYs de USDC na Base'))).toContain('4,12% APY');
   });
   it('follows its own list across messages, and prepares an ordinary proposal from it', async () => {
-    const chat = telegram({ provider: true }); await chat.say('where can I earn on USDC?'); expect(said(await chat.say('show me the history of the 5th'))).toMatch(/Rate of USDC · Aave V3 · Base over the last 30 days/); const refused = await chat.say('deposit 100 USDC in the 1st'); expect(refused).toMatchObject({ action: 'REPLY' }); expect(said(refused)).toContain('research only');
-    const decided = await chat.say('deposit 100 USDC in the 3rd'); expect(decided).toMatchObject({ action: 'PROPOSE', command: { type: 'ADD_CRYPTO_ACTION', input: { amount: '100', selection: { protocol: 'jupiter-lend', market: 'jupiter-lend-earn-usdc' } } } });
+    const chat = telegram({ provider: true }); await chat.say('where can I earn on USDC?'); expect(said(await chat.say('show me the history of the 3rd'))).toMatch(/Rate of USDC · Aave V3 · Base over the last 30 days/); const refused = await chat.say('deposit 100 USDC in the 6th'); expect(refused).toMatchObject({ action: 'REPLY' }); expect(said(refused)).toContain('research only');
+    const decided = await chat.say('deposit 100 USDC in the 1st'); expect(decided).toMatchObject({ action: 'PROPOSE', command: { type: 'ADD_CRYPTO_ACTION', input: { amount: '100', selection: { protocol: 'jupiter-lend', market: 'jupiter-lend-earn-usdc' } } } });
   });
   it('a place and a protocol that do not agree propose nothing there either', async () => {
     const chat = telegram(); await chat.say('where can I earn on USDC?'); for (const order of ['deposit 100 USDC in the 2nd Aave one', 'put 100 USDC in the first on Arbitrum']) { const decided = await chat.say(order); expect(decided.command, order).toBeNull(); expect(said(decided), order).toContain('Nothing was proposed'); }

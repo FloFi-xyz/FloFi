@@ -38,6 +38,10 @@ describe('discover_yield_markets', () => {
     expect(markets[0]).toMatchObject({ market: USDC, asset: 'USDC', protocol: 'Aave V3', network: 'base', kind: 'LENDING', apyPercent: '4.1234', source: 'FLOFI_ONCHAIN', flofi: 'EXECUTABLE' });
     expect(result.yields!.context).toEqual({ ids: [USDC], ask: 'DISCOVER', scope: { assets: ['USDC'], networks: ['base'] } }); expect(result.yields!.text).toContain('4.12% APY');
   });
+  it('BUILD-FLOFI-PRODUCT-FIX-010 (P06): the model reads the markets in the order the person sees them numbered, so "the first" is one market for both', async () => {
+    for (const place of ['WEB', 'TELEGRAM'] as const) { const result = await call('discover_yield_markets', { assets: ['USDC'] }, { provider: true }, place), { markets } = out(result), kinds = markets.map(market => market.flofi);
+      expect(markets.map(market => market.market)).toEqual(result.yields!.context.ids.slice(0, markets.length)); expect(kinds.indexOf('EXECUTABLE'), place).toBe(0); expect(kinds).toContain('RESEARCH_ONLY'); }
+  });
   it('names the provider in neither place while it is off, and credits it on the card while it is on', async () => {
     const off = await call('discover_yield_markets', { assets: ['USDC'] }), on = await call('discover_yield_markets', { assets: ['USDC'] }, { provider: true });
     expect(JSON.stringify(off)).not.toMatch(/llama/i); expect(out(off).broadDiscovery).toBe(false); expect(on.yields!.text).toContain('Source: DefiLlama'); expect(out(on).broadDiscovery).toBe(true);

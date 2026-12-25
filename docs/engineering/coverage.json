@@ -4468,6 +4468,30 @@
     "app.workflow-runs.worker-transient": {
       "path": "apps/reference-dapp/src/workflow-runs/worker-transient.test.ts",
       "stage": "unit"
+    },
+    "app.accounts.oauth-return": {
+      "path": "apps/reference-dapp/src/accounts/oauth-return.test.ts",
+      "stage": "unit"
+    },
+    "app.accounts.wallet-frame": {
+      "path": "apps/reference-dapp/src/accounts/wallet-frame.test.ts",
+      "stage": "unit"
+    },
+    "app.components.account.sign-in-return": {
+      "path": "apps/reference-dapp/src/components/account/sign-in-return.test.ts",
+      "stage": "unit"
+    },
+    "app.state.last-swap": {
+      "path": "apps/reference-dapp/src/state/last-swap.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.network-funds": {
+      "path": "apps/reference-dapp/src/domain/network-funds.test.ts",
+      "stage": "unit"
+    },
+    "app.components.copilot-panel": {
+      "path": "apps/reference-dapp/src/components/copilot-panel.test.tsx",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -4912,7 +4936,13 @@
     "app.backend.reconcile-pacing",
     "app.server.log-scan-rpc",
     "app.user-funded.batch-window",
-    "app.workflow-runs.worker-transient"
+    "app.workflow-runs.worker-transient",
+    "app.accounts.oauth-return",
+    "app.accounts.wallet-frame",
+    "app.components.account.sign-in-return",
+    "app.state.last-swap",
+    "app.domain.network-funds",
+    "app.components.copilot-panel"
   ],
   "modules": [
     {
@@ -5154,7 +5184,10 @@
         "apps/reference-dapp/src/server/managed-evm-transaction.ts",
         "apps/reference-dapp/src/app/api/app/reads/route.ts",
         "apps/reference-dapp/src/accounts/account-scope.ts",
-        "apps/reference-dapp/src/app/page-account.ts"
+        "apps/reference-dapp/src/app/page-account.ts",
+        "apps/reference-dapp/src/accounts/oauth-return.ts",
+        "apps/reference-dapp/src/accounts/wallet-frame.ts",
+        "apps/reference-dapp/src/components/account/move-target.ts"
       ],
       "suites": [
         "app.accounts.account-csp",
@@ -5254,7 +5287,10 @@
         "app.app.page-reads",
         "app.app.account-action",
         "app.state.copilot-account-session",
-        "app.app.page-account"
+        "app.app.page-account",
+        "app.accounts.oauth-return",
+        "app.accounts.wallet-frame",
+        "app.components.account.sign-in-return"
       ],
       "gaps": [
         "Live Privy is unverified: the suites verify real ES256 access tokens with the official @privy-io/node SDK against a local key, and the browser suite uses the MOCKED loopback Privy stand-in (e2e/privy-emulator.ts). They certify FloFi's verification, linking, isolation and signing-gate rules, not Privy itself; docs/deploy/LIVE-VERIFICATION-PRIVY.md is the owner's live check.",
@@ -7216,7 +7252,8 @@
         "app.components.copilot-ai-yields",
         "app.components.copilot-ai-conditions",
         "app.e2e.chat-agent",
-        "app.components.spoken-language"
+        "app.components.spoken-language",
+        "app.components.copilot-panel"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity."
@@ -8137,7 +8174,9 @@
         "apps/reference-dapp/src/domain/agent-turn-order.ts",
         "apps/reference-dapp/src/domain/agent-typed.ts",
         "apps/reference-dapp/src/domain/guardian-spec.ts",
-        "apps/reference-dapp/src/domain/guided-flows.ts"
+        "apps/reference-dapp/src/domain/guided-flows.ts",
+        "apps/reference-dapp/src/domain/last-swap.ts",
+        "apps/reference-dapp/src/domain/network-funds.ts"
       ],
       "suites": [
         "app.domain.copilot-assist",
@@ -8215,7 +8254,9 @@
         "app.domain.guided-flows",
         "app.components.amount-shortcuts",
         "app.server.copilot-agent-typed",
-        "app.domain.written-number"
+        "app.domain.written-number",
+        "app.domain.network-funds",
+        "app.state.last-swap"
       ],
       "gaps": [
         "Goal plans compose certified sequence steps including funded liquidity after a conversion when the position and range are stated; Channel Core uses the public-quote discovery adapter.",
@@ -12023,7 +12064,8 @@
         "apps/reference-dapp/src/state/copilot-account.ts",
         "apps/reference-dapp/src/state/derived-amounts.ts",
         "apps/reference-dapp/src/state/balance-picks.ts",
-        "apps/reference-dapp/src/state/chat-language.ts"
+        "apps/reference-dapp/src/state/chat-language.ts",
+        "apps/reference-dapp/src/state/last-swap.ts"
       ],
       "suites": [
         "app.domain.copilot-context",
@@ -12050,7 +12092,8 @@
         "app.e2e.chat-agent",
         "app.state.chat-language",
         "app.state.saved-workflows",
-        "app.state.flofi-conversation-contacts"
+        "app.state.flofi-conversation-contacts",
+        "app.state.last-swap"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity.",

@@ -62,6 +62,7 @@ export const portuguesePrivy: Readonly<Record<string, string>> = {
   'Sign-in is misconfigured on this deployment. Nothing was signed in.': 'O login está mal configurado nesta implantação. Nada foi conectado.',
   'The wallet provider sent an answer FloFi could not read. Nothing changed.': 'O provedor de carteiras enviou uma resposta que o FloFi não conseguiu ler. Nada mudou.',
   'Sign-in did not complete. Try again.': 'O login não foi concluído. Tente de novo.',
+  'Google sign-in is not available at this address now. Sign in with your email code. Trying again will not help.': 'O login com Google não está disponível neste endereço agora. Entre com o código por e-mail. Tentar de novo não vai resolver.',
   'Google sign-in does not work inside an app’s built-in browser, such as a wallet app’s browser, or where this site cannot store data. Open this page in Safari or Chrome with site data allowed to use Google, or choose email or your wallet here. Nothing changed.':
     'O login com Google não funciona dentro do navegador interno de um app, como o navegador de um app de carteira, nem onde este site não pode guardar dados. Abra esta página no Safari ou no Chrome com os dados do site permitidos para usar o Google, ou escolha e-mail ou sua carteira aqui. Nada mudou.',
   'Sign-in was interrupted. Choose your method again when it’s ready.':

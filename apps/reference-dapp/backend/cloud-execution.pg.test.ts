@@ -246,6 +246,13 @@ describe('BUILD-CLOUD-001 Robinhood transfer on durable cloud state', () => {
     await expect(get(record.id, { [WALLET_PRINCIPAL_HEADER]: '0x' + '9'.repeat(40) }, 'history')).rejects.toMatchObject({ status: 404 });
   });
 
+  it('BUILD-FLOFI-PRODUCT-FIX-010 (P10): the last swap is asked for by the runs route, answered to its own wallet alone, and is not a list', async () => {
+    const d = await deployment(), route = d.backend.routes.find(r => r.name === 'runs')!, ask = (headers: Record<string, string>) => route.handler({ method: 'GET', path: '/v1/runs', query: new URLSearchParams({ view: 'last-swap' }), headers, body: null, requestId: 'x' }, route.pattern.exec('/v1/runs')!);
+    expect((await ask({ [WALLET_PRINCIPAL_HEADER]: owner })).body).toEqual({ ok: true, value: { lastSwap: null } });
+    // Without a wallet there is nobody whose swap it could be: an operator read learns nothing.
+    expect((await ask({})).body).toEqual({ ok: true, value: { lastSwap: null } });
+  });
+
   it('tenants cannot read or act on each other\'s runs', async () => {
     const a = await deployment(), b = await deployment({ chain: a.chain, tenantId: 'tenant-b' }), record = await reviewedTransfer(a);
     expect(await b.rh('status', record.id)).toEqual({ ok: false, code: 'TRANSFER_SERVICE_UNAVAILABLE' });

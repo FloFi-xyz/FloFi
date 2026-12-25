@@ -635,6 +635,11 @@ export function createBackend(options: BackendOptions) {
     { method: 'GET', name: 'runs', pattern: /^\/v1\/runs$/, handler: wrap(async request => {
       const limit = integerParam(request.query.get('limit')), flow = request.query.get('flow');
       if (flow !== null && !isFlowName(flow)) throw new HttpError(400, 'FLOW_INVALID');
+      // P10 (BUILD-FLOFI-PRODUCT-FIX-010): the last swap of one wallet's workflow runs, for that wallet alone. An operator read has no owner, so it has none.
+      if (request.query.get('view') === 'last-swap') {
+        const owner = indexPrincipal(request);
+        return { status: 200, body: { ok: true, value: { lastSwap: owner ? await queries(options.tenantId).lastWorkflowSwap(owner) : null } } };
+      }
       // A wallet session sees only its own runs.
       // Flow-scoped readers also drive composition reconciliation; archiving only hides the main history, never those operational reads.
       // V2-QA-016: the Dashboard's Execution History asks for execution activity only (`history=submitted`); every other reader is unchanged.

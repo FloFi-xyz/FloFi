@@ -18,6 +18,7 @@ import { lendingDetails, lendingNodeInput } from './lending-authoring';
 import { createAuthoredTransfer, transferDetails } from './robinhood-transfer-authoring';
 import { singleAmountProposalTarget } from './composer-presentation';
 import { createCryptoActionNode, cryptoInputOf, cryptoProfile, canSelectCryptoAssets, defaultPoolRange, type CryptoSelection, type CryptoSelections, type CryptoActionInput, type FollowOnSelection } from './crypto-action-picker';
+import { robinhoodFullRange, ROBINHOOD_LIQUIDITY_DEFAULT_FEE } from './robinhood-liquidity-authoring';
 import { checkRecipient } from './recipient-address';
 import { checkDestinationAddress } from './destination-wallet';
 import { UNIVERSAL_NETWORKS, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
@@ -138,10 +139,10 @@ const optionalText = (value: unknown) => value === undefined || value === '' || 
 /**
  * The draft a chat-planned step leaves on the Canvas, or null when a card cannot hold it exactly (a pool, a legacy route, a stated slippage,
  * provider, position or another recipient of a bridge): FloFi then asks instead of dropping what the person said. `amount` is the person's own
- * amount, or '0' (the card's "no amount yet"): never a number FloFi chose.
+ * amount, or '0' (the card's "no amount yet"): never a number FloFi chose. `second`: the same for a pool's other token.
  */
-export function setupDraftOfCommand(command: Command, amount: string): CanvasSetupDraft | null {
-  if (!DRAFT_AMOUNT.test(amount)) return null;
+export function setupDraftOfCommand(command: Command, amount: string, second = '0'): CanvasSetupDraft | null {
+  if (!DRAFT_AMOUNT.test(amount) || !DRAFT_AMOUNT.test(second)) return null;
   if (command.type === 'ADD_UNIVERSAL_BRIDGE') {
     const input = command.input;
     if (input.recipient !== '' || input.routing !== 'BEST' || input.slippage !== DEFAULT_SLIPPAGE) return null;
@@ -178,16 +179,38 @@ export function setupDraftOfCommand(command: Command, amount: string): CanvasSet
   }
   if (command.type !== 'ADD_CRYPTO_ACTION') return null;
   const { selection, beneficiary, recipient, slippage } = command.input, action = selection.action;
-  if (action === 'pool' || command.input.amountMode !== undefined || command.input.position !== undefined || command.input.secondAmount !== undefined) return null;
+  // BUILD-FLOFI-PRODUCT-FIX-010 (P09): a pool of two tokens on a network of the token catalogs, as the toolbox's own pool card holds it: both amounts, the fee tier and the range.
+  if (action === 'pool') {
+    const chain = networkIdentity(selection.network)?.catalog ? networkIdentity(selection.network)!.chain : null, { fee, lower, upper, rangeUnit } = command.input;
+    if (!chain || !selection.to || command.input.position !== undefined || (rangeUnit ?? 'TICK') !== 'TICK' || (lower === undefined) !== (upper === undefined)) return null;
+    const full = robinhoodFullRange(fee ?? ROBINHOOD_LIQUIDITY_DEFAULT_FEE, chain);
+    return validSetupDraft({ action, amount: '0', cryptoSelection: selection, ...fee === undefined ? {} : { fee },
+      input: { ...POOL_CARD, maxUsdc: amount, maxWeth: second, lower: lower ?? String(full.tickLower), upper: upper ?? String(full.tickUpper), slippage } });
+  }
+  if (command.input.amountMode !== undefined || command.input.position !== undefined || command.input.secondAmount !== undefined) return null;
   if (slippage !== (action === 'swap' ? String(SWAP_DEFAULT_SLIPPAGE_BPS) : DEFAULT_SLIPPAGE)) return null;
   const kept = { amount, cryptoSelection: selection, ...(beneficiary ? { cryptoBeneficiary: beneficiary } : {}), ...(recipient !== undefined ? { cryptoRecipient: recipient } : {}) };
   return action === 'supply' || action === 'borrow' || action === 'repay' ? { ...kept, action, beneficiary: beneficiary ?? '' } : { ...kept, action };
+}
+/** What the toolbox's own pool card starts with: its selection names the network, so the form's fixed pair is never read. */
+const POOL_CARD = { network: 'Base Sepolia', rangeUnit: 'TICK' } as const;
+const POOL_FEES: readonly unknown[] = [100, 500, 3000, 10000], TICK = /^-?(?:0|[1-9][0-9]{0,5})$/;
+/** A pool draft (`validSetupDraft`): the selection the catalogs know, both amounts, a range in whole ticks and a standard fee tier. */
+function validPoolDraft(v: Record<string, unknown>): CanvasSetupDraft | null {
+  const s = v.cryptoSelection as Record<string, unknown> | undefined, i = v.input as Record<string, unknown> | undefined;
+  if (!s || typeof s !== 'object' || s.action !== 'pool' || !draftText(s.network) || !draftText(s.from) || !draftText(s.to) || !i || typeof i !== 'object' || v.fee !== undefined && !POOL_FEES.includes(v.fee)) return null;
+  const amount = (value: unknown): value is string => typeof value === 'string' && DRAFT_AMOUNT.test(value), tick = (value: unknown): value is string => typeof value === 'string' && TICK.test(value);
+  if (!amount(i.maxUsdc) || !amount(i.maxWeth) || i.rangeUnit !== 'TICK' || !tick(i.lower) || !tick(i.upper) || Number(i.lower) >= Number(i.upper) || typeof i.slippage !== 'string' || !/^[1-9][0-9]{0,3}$/.test(i.slippage)) return null;
+  const selection = { action: 'pool', network: s.network, from: s.from, to: s.to } as CryptoSelection;
+  if (!networkIdentity(s.network)?.catalog || !cryptoProfile(selection)) return null;
+  return { action: 'pool', amount: '0', cryptoSelection: selection, ...v.fee === undefined ? {} : { fee: v.fee as number }, input: { ...POOL_CARD, maxUsdc: i.maxUsdc, maxWeth: i.maxWeth, lower: i.lower, upper: i.upper, slippage: i.slippage } };
 }
 /** A draft read back from this browser's storage, or null: only the fields a card holds, each bounded; nothing here is authority for anything. */
 export function validSetupDraft(value: unknown): CanvasSetupDraft | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const v = value as Record<string, unknown>;
   if (typeof v.amount !== 'string' || !DRAFT_AMOUNT.test(v.amount) || !optionalText(v.cryptoBeneficiary) && v.cryptoBeneficiary !== '' || !(v.cryptoRecipient === undefined || v.cryptoRecipient === '' || draftText(v.cryptoRecipient))) return null;
+  if (v.action === 'pool') return validPoolDraft(v);
   const kept = { amount: v.amount, ...(typeof v.cryptoBeneficiary === 'string' && v.cryptoBeneficiary ? { cryptoBeneficiary: v.cryptoBeneficiary } : {}),
     ...(typeof v.cryptoRecipient === 'string' ? { cryptoRecipient: v.cryptoRecipient } : {}) };
   if (v.action === 'bridge') {
@@ -215,6 +238,8 @@ export function validSetupDraft(value: unknown): CanvasSetupDraft | null {
  * drops the plan's other cards. Null when the card holds something storage does not keep.
  */
 export function storableSetupDraft(card: CanvasSetupDraft): CanvasSetupDraft | null {
+  const typed = (value: string) => DRAFT_AMOUNT.test(value) ? value : '0';
+  if (card.action === 'pool') return validSetupDraft({ ...card, input: { ...card.input, maxUsdc: typed(card.input.maxUsdc), maxWeth: typed(card.input.maxWeth) } });
   const kept = { ...card, amount: DRAFT_AMOUNT.test(card.amount) ? card.amount : '0' };
   // A recipient still being typed or pasted with stray characters is not kept; the card is (one dropped card would reorder the plan).
   return validSetupDraft(kept) ?? (card.cryptoRecipient !== undefined ? validSetupDraft({ ...kept, cryptoRecipient: '' }) : null);

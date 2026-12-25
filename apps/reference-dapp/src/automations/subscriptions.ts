@@ -341,6 +341,10 @@ export async function telegramPortfolioAccess(db: Queryable, tenant: string, key
   const { grant, wallets } = await grantedWallets(db, tenant, conversation, now);
   return wallets.length ? { wallets, tag: grantTag(keys, [tenant, conversation, grant, wallets]) } : null;
 }
+/** BUILD-FLOFI-PRODUCT-FIX-010 (P13): whether this chat is connected to an account that has not allowed its portfolio here (never asked, or withdrawn). It says nothing of whose account it is. */
+export async function telegramAwaitsConsent(db: Queryable, tenant: string, conversation: string, now: Date): Promise<boolean> {
+  return (await portfolioAvailable(db) ?? false) && ((await db.query(`SELECT 1 ${GRANT_LINK} AND t.conversation_id=$2 AND g.granted_at IS NULL`, [tenant, conversation, now])).rowCount ?? 0) > 0;
+}
 /**
  * BUILD-FLOFI-POSITION-GUARDIAN-001: the same answer without a key, for the process that delivers notifications and must never hold one: an opaque mark for each wallet whose figures the chat
  * may read now (for `owner` alone when it is given). A mark names nothing, belongs to one chat, one grant and one wallet, and is kept only inside a sealed message, so it needs no secret:

@@ -113,6 +113,19 @@ export function createRunQueries(db: Database, tenantId: string) {
       const { rows: [row] } = await db.query<SummaryRow>(`${singleCardAttempts('$2', 'false')} AND r.run_id = $3`, [tenantId, owner, runId]);
       return row ? summary(row) : null;
     },
+    /**
+     * BUILD-FLOFI-PRODUCT-FIX-010 (P10): the last swap this owner completed inside a workflow run, alone or among other steps, whoever proposed the run: the time and the swap itself (its node of that
+     * step's own approved IR, and nothing else of the run). A run paid with one confirmation has no execution record, so the history cannot say what it swapped.
+     */
+    async lastWorkflowSwap(owner: string): Promise<{ readonly at: string; readonly node: unknown } | null> {
+      const { rows: [row] } = await db.query<{ updated_at: Date; node: unknown }>(`SELECT s.updated_at, n.node
+        FROM workflow_runs r JOIN workflow_run_steps s ON s.tenant_id = r.tenant_id AND s.run_id = r.run_id
+          CROSS JOIN LATERAL (SELECT node FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.strategy->'nodes') = 'array' THEN s.strategy->'nodes' ELSE '[]'::jsonb END) node
+            WHERE node->>'actionType' = 'asset.swap.exact-input' AND split_part(node->>'chainId', ':', 1) = CASE WHEN $2 LIKE '0x%' THEN 'eip155' ELSE 'solana' END LIMIT 1) n
+        WHERE r.tenant_id = $1 AND r.owner_account = $2 AND s.state = 'RECONCILED'
+        ORDER BY s.updated_at DESC, s.run_id DESC, s.step_index DESC LIMIT 1`, [tenantId, owner]);
+      return row ? { at: row.updated_at.toISOString(), node: row.node } : null;
+    },
     async getRun(runId: string): Promise<(RunSummary & { namespace: string; logName: string; attempts: unknown[] }) | null> {
       const { rows } = await db.query<RunRow>(`SELECT ${RUN_COLUMNS} FROM execution_runs WHERE tenant_id = $1 AND run_id = $2`, [tenantId, runId]);
       const row = rows[0];

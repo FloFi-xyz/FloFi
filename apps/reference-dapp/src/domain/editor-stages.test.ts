@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { editorStageReasons } from './editor-stages';
+import { editorStageReasons, stageOnceEmptied } from './editor-stages';
 
 const none = { actionable: false, reviewed: false, lifecycleBeyondSimulation: false, executionEvidence: false };
 // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (Caio, section 03): future stages stay unavailable until their own validation; execution evidence keeps Execute open.
@@ -16,5 +16,14 @@ describe('Editor stage eligibility', () => {
   });
   it('fails open for any execution evidence, even on a workflow with no action left (a recovered or restored run)', () => {
     expect(editorStageReasons({ ...none, executionEvidence: true })).toEqual({ Simulate: null, Execute: null });
+  });
+});
+describe('BUILD-FLOFI-PRODUCT-FIX-010 (P08): the stage follows the workflow', () => {
+  it('goes back to Create once the last step left while its simulation or Review was shown', () => {
+    expect(stageOnceEmptied('Simulate', { emptied: true, ran: false })).toBe('Build'); expect(stageOnceEmptied('Execute', { emptied: true, ran: false })).toBe('Build');
+  });
+  it('stays where it is with a step left, on any other page, and wherever something of this workflow ran: a recovery is never hidden', () => {
+    expect(stageOnceEmptied('Simulate', { emptied: false, ran: false })).toBeNull(); expect(stageOnceEmptied('Execute', { emptied: true, ran: true })).toBeNull();
+    for (const tab of ['Build', 'Chat', 'Dashboard']) expect(stageOnceEmptied(tab, { emptied: true, ran: false })).toBeNull();
   });
 });

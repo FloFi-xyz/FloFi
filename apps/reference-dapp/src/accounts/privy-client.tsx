@@ -30,6 +30,8 @@ import { createExportSession, createLoginChannel, FloFiAccountsContext as Accoun
   type PrivyEmbedded, type PrivyEvmTransaction, type PrivyExternalWallet, type PrivyLinkResult, type PrivyLoginEvent, type PrivyReview } from './privy-context';
 export { currentFloFiPrivy, FloFiPrivyContext, privyErrorCode, useAccountsOffered, useFloFiPrivy, type FloFiPrivy, type PrivyEmbedded, type PrivyEvmTransaction,
   type PrivyLoginEvent, type PrivyReview } from './privy-context';
+import { createWalletFrame } from './wallet-frame';
+import { clearLinkMarker, LINK_PAGE, linkReturnAddress, oauthReturnUrl, readLinkMarker, writeLinkMarker } from './oauth-return';
 import { safeWalletIcon, safeWalletName, type WalletEcosystem } from '../wallet/wallet-registry';
 import { rememberPrivySolanaWallet } from '../wallet/wallet-hint';
 
@@ -45,8 +47,10 @@ const chains = PRIVY_EVM_CHAINS.map(chain => ({ id: chain.id, name: chain.name, 
   rpcUrls: { default: { http: [chain.rpc] } } }) as unknown as Chain);
 
 /** Privy's configuration for FloFi. Exported for its unit test: these choices are security properties, not styling. */
-export function floFiPrivyConfig(config: Pick<PrivyBrowserConfig, 'apple'>): PrivyClientConfig {
+export function floFiPrivyConfig(config: Pick<PrivyBrowserConfig, 'apple'>, origin?: string): PrivyClientConfig {
   return {
+    // BUILD-FLOFI-PRODUCT-FIX-010 (P01): the registered return address, never this page's own (Privy refuses any other, its query included).
+    ...origin ? { customOAuthRedirectUrl: oauthReturnUrl(origin) } : {},
     loginMethods: config.apple ? ['google', 'apple', 'email', 'wallet'] : ['google', 'email', 'wallet'],
     appearance: { theme: 'dark', accentColor: '#2343D9', logo: '/brand/flofi-wordmark-dark.png', landingHeader: 'Sign in to FloFi',
       // BUILD-FLOFI-POST-257-HOTFIX-001 (P0-1): no `walletChainType` here. Privy derives it from the app's own dashboard settings
@@ -112,17 +116,10 @@ export function privyOwnSolanaWallets<T extends { readonly standardWallet?: unkn
 /**
  * BUILD-FLOFI-IDENTITY-RECOVERY-UX-001: Privy finishes ANY headless OAuth return through one shared step that links when a Privy session exists
  * and signs in (or signs up) otherwise. So exactly one completer is mounted per document: the login one on `/login` only, the link one on the
- * Sign-in methods page only — and the link one only for the Privy user FloFi checked before the redirect (`LINK_MARKER`, set by
+ * Sign-in methods page only — and the link one only for the Privy user FloFi checked before the redirect (`oauth-return.ts`, set by
  * `linkWithOAuth`). Any other return is stripped from the address, the Privy session ended, and nothing is linked or signed in.
  */
-export const LINK_PAGE = '/account/sign-in-methods';
-const LINK_MARKER = 'flofi.privy-link';
 const OAUTH_RETURN = /[?&]privy_oauth_(?:code|state)=/;
-function readLinkMarker(): string | null {
-  try { const value = JSON.parse(sessionStorage.getItem(LINK_MARKER) ?? 'null') as { did?: unknown } | null; return typeof value?.did === 'string' ? value.did : null; }
-  catch { return null; }
-}
-function clearLinkMarker() { try { sessionStorage.removeItem(LINK_MARKER); } catch { /* nothing to clear */ } }
 function stripOAuthReturn() {
   const url = new URL(window.location.href);
   for (const key of [...url.searchParams.keys()]) if (key.startsWith('privy_oauth_')) url.searchParams.delete(key);
@@ -188,6 +185,7 @@ function PrivyBridge({ children, page }: { children: ReactNode; page: string }) 
   // The link completer runs only on the Sign-in methods page, signed in at Privy, and (for a return) as the Privy user FloFi checked.
   const linkPage = page === LINK_PAGE, returning = typeof window !== 'undefined' && OAUTH_RETURN.test(window.location.search);
   const expected = linkPage && returning ? readLinkMarker() : null;
+  const linkReturning = !linkPage && returning && linkReturnAddress(window.location.search, readLinkMarker() !== null) !== null;
   const linkAllowed = linkPage && privy.ready && privy.authenticated && (!returning || (expected !== null && privy.user?.id === expected));
   useEffect(() => {
     if (!linkPage || !returning || !privy.ready || linkAllowed) return;
@@ -214,6 +212,10 @@ function PrivyBridge({ children, page }: { children: ReactNode; page: string }) 
   // Privy's own wallet readiness (issue #149): the EVM embedded wallet's frame and the Solana wallet objects load after `usePrivy().ready`.
   const { wallets: connectedEvm, ready: evmWalletsReady } = useEvmWallets();
   const { wallets: connectedSolana, ready: solanaReady } = useSolanaWallets();
+  // BUILD-FLOFI-PRODUCT-FIX-010 (P04): a wallet is created by the function of the latest render, once Privy's frame is up (`wallet-frame.ts`), and not by the one kept from the sign-in.
+  const creators = { evm: async () => (await createEvm()).address, solana: async () => (await createSolana()).wallet.address };
+  const frameRef = useRef<ReturnType<typeof createWalletFrame<string>> | null>(null), frame = frameRef.current ??= createWalletFrame(creators);
+  useEffect(() => { frame.rendered(creators, evmWalletsReady); });
   const [evmDisplay, setEvmDisplay] = useState<ReadonlyMap<object, Pick<PrivyExternalWallet, 'chainId' | 'connectionRef'>>>(new Map());
   useEffect(() => {
     if (!evmWalletsReady || !privy.authenticated || !/^\/app(?:\/|$)/.test(page)) return;
@@ -282,7 +284,7 @@ function PrivyBridge({ children, page }: { children: ReactNode; page: string }) 
       loginWithOAuth: provider => wrap(() => (loginStart.current ?? fail('PRIVY_UNAVAILABLE'))({ provider }), 'PRIVY_SIGN_IN_FAILED'),
       linkWithOAuth: provider => wrap(async () => {
         const start = linkStart.current ?? fail('PRIVY_UNAVAILABLE'), did = privy.user?.id ?? fail('PRIVY_SESSION_REQUIRED');
-        try { sessionStorage.setItem(LINK_MARKER, JSON.stringify({ did })); } catch { fail('PRIVY_UNAVAILABLE'); }
+        writeLinkMarker(did);
         await start!({ provider });
       }, 'ACCOUNT_LINK_FAILED'),
       sendLinkEmailCode: address => wrap(() => (linkEmail.current ?? fail('PRIVY_UNAVAILABLE'))!.sendCode({ email: address }), 'PRIVY_EMAIL_CODE_FAILED'),
@@ -301,13 +303,13 @@ function PrivyBridge({ children, page }: { children: ReactNode; page: string }) 
         const pending = creations.current.get(key);
         if (pending) return pending;
         const creation = (async () => {
-          const wallet = ecosystem === 'evm' ? await createEvm() : (await createSolana()).wallet;
+          const address = await frame.create(ecosystem, () => activeUser.current === id);
           // Refresh the SDK view concurrently with server verification. Neither proves
           // ownership to FloFi until the server reads the account directly from Privy.
           refreshing.current = refreshing.current.then(async () => {
             if (activeUser.current === id) await refreshUser();
           }).catch(() => undefined);
-          return { address: ecosystem === 'evm' ? wallet.address.toLowerCase() : wallet.address };
+          return { address: ecosystem === 'evm' ? address.toLowerCase() : address };
         })();
         creations.current.set(key, creation);
         try { return await creation; }
@@ -355,11 +357,12 @@ function PrivyBridge({ children, page }: { children: ReactNode; page: string }) 
         'FLOFI_WALLET_SIGNATURE_UNKNOWN'),
       logout: () => logout().catch(() => undefined),
     };
-  }, [privy, refreshUser, email, login, logout, createEvm, createExtended, exportExtended, createSolana, importEvm, importSolana, exportEvm, exportSolana, signEvm, signEvmText, signEvmTyped, signEvm7702, signSolana,
+  }, [privy, refreshUser, email, login, logout, frame, createExtended, exportExtended, importEvm, importSolana, exportEvm, exportSolana, signEvm, signEvmText, signEvmTyped, signEvm7702, signSolana,
     signSolanaText, connectedEvm, connectedSolana, solanaWallet, solanaWallets, solanaReady, evmWalletsReady, evmDisplay]);
   return <Context.Provider value={value}><Registrar/>
     {/* Privy's login completer can link an OAuth return to the active user. Wait for the session check before mounting it. */}
-    {page === '/login' && privy.ready && (!returning || !privy.authenticated) && <LoginOAuthCompleter callbacks={callbacks} start={loginStart}/>}
+    {/* A link's return only passes through here (`linkReturnAddress`): it is completed in Sign-in methods, never as a sign-in. */}
+    {page === '/login' && privy.ready && (!returning || !privy.authenticated && !linkReturning) && <LoginOAuthCompleter callbacks={callbacks} start={loginStart}/>}
     {linkAllowed && <LinkCompleter start={linkStart} email={linkEmail} emit={result => links.current.emit(result)}/>}
     {children}</Context.Provider>;
 }
@@ -479,7 +482,7 @@ export function FloFiPrivyProvider({ config, accounts = false, children }: { con
   // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: keyed on the configuration's content, not its object identity. A server action that sets a cookie
   // re-renders the layout with an equal but new `config` object; Privy must not receive new settings (and possibly re-initialise) for it.
   const configKey = config ? JSON.stringify(config) : null;
-  const settings = useMemo(() => configKey ? floFiPrivyConfig(JSON.parse(configKey) as PrivyBrowserConfig) : null, [configKey]);
+  const settings = useMemo(() => configKey ? floFiPrivyConfig(JSON.parse(configKey) as PrivyBrowserConfig, typeof window === 'undefined' ? undefined : window.location.origin) : null, [configKey]);
   const pathname = usePathname();
   // getServerSnapshot is this page's path (the proxy just served its policy). If the server path still evaluates the
   // client snapshot, Navigation Timing is empty and would leave Privy unmounted in the SSR HTML ("not configured").

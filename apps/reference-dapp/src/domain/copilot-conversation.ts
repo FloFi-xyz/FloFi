@@ -40,6 +40,7 @@ import { applyRangeAnswer, readRangeAnswer, type RangeHold } from './copilot-ran
 import type { PoolPriceRead, PoolRef } from './pool-range';
 import { canonicalSymbol } from './asset-catalogs';
 import { catalogNetworkOfChatName, NETWORKS, networkIdentity, networkOfCopilot } from './network-registry';
+import { swapButtonRequest } from './last-swap';
 import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
 import { defaultUniversalOutput, resolveUniversalAsset } from './universal-bridge-authoring';
 import { ROUTER_NETWORK_OPTIONS, routerNetworkOfInput } from './router-authoring';
@@ -879,14 +880,16 @@ const POSITION_OPTION_CHOSEN = '[chose one of the positions FloFi listed]';
 const RULE_OPTION_CHOSEN = '[chose one of the options FloFi listed]';
 const STEP_BUTTON = /^(?:(?:Step|Passo|Etapa) (\d{1,3})|The pending proposal|A proposta pendente) · (\p{L}+)/u, POSITION_BUTTON = /^(?:Uniswap v3|Orca) · [^·]+ · \S+\/\S+ [\d.]+% · /u;
 /** A loan or a deposit to repay or withdraw from (`holdingOption`): it says what the person owes or has there. */
+/** The button that repeats the last swap (P10, BUILD-FLOFI-PRODUCT-FIX-010): it says what the person swapped, which is their private activity. */
+const LAST_SWAP_CHOSEN = '[chose to do the last swap again]';
 const HOLDING_BUTTON = /^[\d.,]+ \S{1,16} (?:(?:owed|supplied) on|(?:devidos|depositados) em) .+ \([^()]+\)$/u;
 /**
- * What is kept of a pressed button that names a step or a position, live and when the conversation is opened again, or null for any other words. The label says what the step pays or the position holds, for
+ * What is kept of a pressed button that names a step, a position or the last swap, live and when the conversation is opened again, or null for any other words. The label says what the step pays or the position holds, for
  * the person who presses it; a model reads which step it was and its kind.
  */
 export function optionChosen(label: string): string | null {
   const step = STEP_BUTTON.exec(label);
-  return step ? `[chose ${step[1] ? `step ${step[1]}` : 'the pending proposal'}: ${step[2]}]` : POSITION_BUTTON.test(label) || HOLDING_BUTTON.test(label) ? POSITION_OPTION_CHOSEN : null;
+  return step ? `[chose ${step[1] ? `step ${step[1]}` : 'the pending proposal'}: ${step[2]}]` : POSITION_BUTTON.test(label) || HOLDING_BUTTON.test(label) ? POSITION_OPTION_CHOSEN : swapButtonRequest(label) ? LAST_SWAP_CHOSEN : null;
 }
 /** The person's message as the history keeps it. */
 const userEntry = (text: string): TranscriptEntry => ({ role: 'user', text: optionChosen(text) ?? text });
@@ -1828,6 +1831,13 @@ export function awaitingAmount(state: CopilotConversation): AwaitingAmount | nul
   return { field: 'amount', action: spent.kind, asset: spent.asset, network: spent.network as CopilotNetworkId, question: draft.question,
     ...action.type === 'SWAP' && action.outputAsset && action.outputAsset !== 'OTHER' && settled('outputAsset', action.outputAsset) ? { canBridge: true as const } : {},
     ...draft.relative ? { relative: draft.relative } : {} };
+}
+/** BUILD-FLOFI-PRODUCT-FIX-010 (P11): the token FloFi's open question is about to spend, while that question is only on which network. Null for any other question, and for one of several steps. */
+export function awaitingNetwork(state: CopilotConversation): { readonly asset: string } | null {
+  const draft = state.draft, expected = draft?.expected ?? [];
+  if (!draft?.question || draft.intent.kind !== 'ACTION' || expected.length !== 1 || expected[0] !== 'network' && expected[0] !== 'sourceNetwork' || draft.extras?.planned || draft.extras?.target) return null;
+  const { action } = draft.intent, asset = action.type === 'SWAP' ? action.inputAsset : action.type === 'BRIDGE' || action.type === 'TRANSFER' || action.type === 'SUPPLY' ? action.asset : null;
+  return asset && asset !== 'OTHER' ? { asset } : null;
 }
 /** Complete only the engine's grounded wallet amount slot. Never add a fictitious user turn, or give balance data
  * to the model for clarification. The resulting exact-input proposal takes the normal simulation and review path. */
@@ -4234,6 +4244,9 @@ function resolveIntentCore(intent: CopilotIntentV2, state: CopilotConversation, 
       if (!env.agent && intent.kind === 'ACTION' && intent.action.type === 'WITHDRAW' && liquidityRemovalNamed(segmentText(state)) && !tokenAmountWithdrawal(intent.action, segmentText(state)))
         return resolvePosition(positionIntentOf(intent, segmentText(state)), state, env, extras);
       let actions = intent.kind === 'ACTION' ? [intent.action] : intent.actions;
+      // P09 (BUILD-FLOFI-PRODUCT-FIX-010): '0' is "none yet" only on a card. Where no card holds the pool (Solana, a surface without a Canvas), an amount left open is one still to ask for.
+      if (intent.draft && !(env.agent && env.canvasDrafts && actions.every(draftableAction)))
+        actions = actions.map(action => action.type === 'LIQUIDITY' ? { ...action, deposits: action.deposits.filter(deposit => Number(deposit.maxAmount) > 0) } : action);
       // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (R09–R12): sends the person wrote with saved names ("20 USDC para Caio e 30 USDC para Dayane",
       // "10 USDC para Caio e Pedro") are ONE Batch Payment, each recipient resolved here from the person's own words (the model never saw them).
       // BUILD-FLOFI-AI-ORCHESTRATION-001: sends whose people the agent typed are paid as typed, each named on the proposal; the words pair nothing for them.
@@ -4248,7 +4261,7 @@ function resolveIntentCore(intent: CopilotIntentV2, state: CopilotConversation, 
       }
       // BUILD-FLOFI-PRODUCT-FIX-004 (P04): "just build it, I will set the values": a step with no amount yet becomes a Canvas draft card, never a question.
       if (env.agent && env.canvasDrafts && (intent.kind === 'ACTION' || intent.kind === 'COMPOSITION') && intent.draft && activeNetworkScope() === 'PUBLIC_MAINNET' && !extras.target
-        && actions.every(draftableAction) && actions.some(action => 'amount' in action && action.amount === null))
+        && actions.every(draftableAction) && actions.some(amountOpen))
         return authorSequence(intent, null, actions, state, env, [], extras);
       // Mainnet combinations share the canonical sequence runtime. Historical engineering compositions keep their atomic runtime.
       // BUILD-FLOFI-BETA-CRITICAL-RECOVERY-001: in the public (mainnet-only) product a request that names no network yet ("troque 1 USDC por ETH e
@@ -5126,16 +5139,24 @@ function batchShaped(actions: readonly CopilotAction[], named: ReturnType<typeof
 }
 /** The amount the planner is given while it resolves a drafted step's asset, network and protocol. It is discarded with the plan: never shown, stored or proposed. */
 const DRAFT_PROBE_AMOUNT = '1';
+/** The same for a pool's two amounts: two of them always differ, also from an amount the person gave. */
+const DRAFT_PROBES: readonly string[] = ['1', '2', '3'];
 /** A step a Canvas card holds exactly: one amount, and no choice (slippage, provider, another recipient) the card would not keep. */
-const draftableAction = (action: CopilotAction): boolean => action.type !== 'LIQUIDITY' && !('slippageBps' in action && action.slippageBps !== null)
+const draftableAction = (action: CopilotAction): boolean => (action.type !== 'LIQUIDITY' || draftablePool(action)) && !('slippageBps' in action && action.slippageBps !== null)
   && !(action.type === 'BRIDGE' && (action.routing !== null || action.recipient !== null)) && !(action.type === 'TRANSFER' && action.recipient === null);
+/** BUILD-FLOFI-PRODUCT-FIX-010 (P09): a new pool of two named tokens on a network of the token catalogs: the pool card holds its pair, both amounts, the fee tier and the range. */
+const draftablePool = (action: Extract<CopilotAction, { type: 'LIQUIDITY' }>): boolean => action.deposits.length === 2 && (action.protocol === null || action.protocol === 'UNISWAP_V3') && !action.funding
+  && action.network !== null && action.network !== 'OTHER' && networkOfCopilot(action.network).environment === 'MAINNET' && networkOfCopilot(action.network).catalog;
+/** Whether a step still waits for an amount: none stated, or a pool deposit left for the person to set ('0' in a request to draft). */
+const amountOpen = (action: CopilotAction): boolean => action.type === 'LIQUIDITY' ? action.deposits.some(deposit => Number(deposit.maxAmount) === 0) : action.amount === null;
 /** The actions as the product names them in each language (the Canvas's own labels). */
-const DRAFT_ACTION = { EN: { bridge: 'Bridge', swap: 'Swap', supply: 'Supply', borrow: 'Borrow', repay: 'Repay', withdraw: 'Withdraw', transfer: 'Send' },
-  PT: { bridge: 'Transferir entre redes', swap: 'Trocar', supply: 'Depositar', borrow: 'Pedir emprestado', repay: 'Reembolsar', withdraw: 'Sacar', transfer: 'Enviar' } } as const;
+const DRAFT_ACTION = { EN: { bridge: 'Bridge', swap: 'Swap', supply: 'Supply', borrow: 'Borrow', repay: 'Repay', withdraw: 'Withdraw', transfer: 'Send', pool: 'Add liquidity', and: 'and' },
+  PT: { bridge: 'Transferir entre redes', swap: 'Trocar', supply: 'Depositar', borrow: 'Pedir emprestado', repay: 'Reembolsar', withdraw: 'Sacar', transfer: 'Enviar', pool: 'Adicionar liquidez', and: 'e' } } as const;
 const draftCard = (card: CanvasSetupDraft, language: 'EN' | 'PT'): string => {
   const names: Readonly<Record<string, string>> = DRAFT_ACTION[language];
   if (card.action === 'bridge') { const networks = card.networks!; return `${names.bridge} ${bridgePairLabel(networks)} · ${networks.source} → ${networks.destination}`; }
   const selection = card.cryptoSelection!;
+  if (card.action === 'pool') return `${names.pool} ${selection.from} ${names.and} ${selection.to} · ${selection.network}`;
   return `${names[selection.action] ?? selection.action} ${selection.to ? `${selection.from} → ${selection.to}` : selection.from} · ${selection.network}`;
 };
 const DRAFT_COPY = {
@@ -5229,13 +5250,34 @@ function authorSequence(intent: CopilotIntentV2, plan: Extract<GoalPlan, { kind:
       ...outcome.kind === 'CLARIFICATION' && outcome.lendingChoices ? { lendingStep: index } : {}, ...extras.market ? { market: extras.market } : {} });
     const stepGrounding: Grounding = { ...grounding, carried: agent ? new TrustedFields(carried) : new Set(carried), ...agent ? { settled: new Set(carried), typed: stepTyped(extras, index) } : {}, ...requestNetworks ? { requestNetworks } : {}, ...home ? { assetNetwork: home } : {}, ...choice ? { lendingChoice: choice } : {}, ...lendingSteps.length ? { lendingSteps } : {} };
     // P04: a cap copied from a step whose own amount is not known is not an amount.
-    const own: string | null = requested.type === 'LIQUIDITY' ? null : binding?.copiedCap && !probed ? (action as { amount: string | null }).amount : requested.amount;
+    const own: string | null = requested.type === 'LIQUIDITY' ? amountOpen(requested) ? null : '' : binding?.copiedCap && !probed ? (action as { amount: string | null }).amount : requested.amount;
     if (drafting && (drafts.length > 0 || own === null)) {
       // The step's asset, network and protocol are resolved by the same planner as any step. An amount stays on the card only when it passes the
       // planner's own grounding (the person wrote it); a number the model typed without their words is dropped and the card's amount is left to set.
       // `DRAFT_PROBE_AMOUNT` only lets the planner resolve the rest and never leaves this block: the card's amount is theirs or "none yet".
       // A card's network stays the owner's to change (P04-B): the agent's reading of it is kept on the card unless the person's words contradict the request.
       const cardGrounding: Grounding = { ...stepGrounding, draftCard: true };
+      // P09 (BUILD-FLOFI-PRODUCT-FIX-010): a pool has two amounts. Each is read on its own by the planner's grounding, beside a probe for the other; the two probes differ, so each of the
+      // command's amounts is known for the deposit it came from whatever order the pool puts its tokens in.
+      if (action.type === 'LIQUIDITY') {
+        const { deposits } = action, read = (mine: readonly number[]) => {
+          const values = deposits.map((deposit, at) => mine.includes(at) ? deposit.maxAmount : null), taken = values.map(value => value === null ? null : canonicalDecimal(value)), probes = DRAFT_PROBES.filter(probe => !taken.includes(probe)), figures = values.map(value => value ?? probes.shift()!);
+          const open = deposits.flatMap((deposit, at) => mine.includes(at) ? [] : [`deposit:${deposit.asset}` as CarriedField]);
+          return { figures, planned: planCopilotActions([{ ...action, deposits: deposits.map((deposit, at) => ({ ...deposit, maxAmount: figures[at]! })) }], false,
+            { ...cardGrounding, carried: agent ? new TrustedFields([...carried, ...open]) : new Set<CarriedField>([...carried, ...open]), ...agent ? { settled: new Set<CarriedField>([...carried, ...open]) } : {} }, env.wallet) };
+        };
+        const mine = [0, 1].filter(at => Number(deposits[at]!.maxAmount) > 0 && read([at]).planned.kind === 'PLAN'), { figures, planned } = read(mine);
+        if (planned.kind !== 'PLAN') return stopped(planned, intent, state, env, m, kept(planned));
+        const outcome = proposalFromPlan(planned.plan, { workflow, context: env.context, wallet: env.wallet }, language);
+        if (outcome.kind !== 'PROPOSAL') return stopped(outcome, intent, state, env, m, kept(outcome));
+        const first = outcome.command.type === 'ADD_CRYPTO_ACTION' && Number(outcome.command.input.amount) === Number(figures[1]) ? 1 : 0, amountAt = (at: number) => mine.includes(at) ? canonicalDecimal(deposits[at]!.maxAmount) : '0';
+        const card = setupDraftOfCommand(outcome.command, amountAt(first), amountAt(1 - first)), pair = card?.cryptoSelection;
+        if (!card || !pair) return refused(state, m, DRAFT_COPY[language].notACard(index + 1));
+        const said = [[amountAt(first), pair.from], [amountAt(1 - first), pair.to]].filter(([amount]) => amount !== '0').map(([amount, symbol]) => `${amount} ${symbol}`).join(` ${DRAFT_ACTION[language].and} `);
+        drafts.push(card); draftLines.push(DRAFT_COPY[language].line(steps.length + drafts.length, card, said || null, null));
+        previous = outcome.command; probed = mine.length < 2;
+        continue;
+      }
       const probe = () => planCopilotActions([{ ...action, amount: DRAFT_PROBE_AMOUNT } as CopilotAction], false, { ...cardGrounding, carried: agent ? new TrustedFields([...carried, 'amount']) : new Set<CarriedField>([...carried, 'amount']), ...agent ? { settled: new Set<CarriedField>([...carried, 'amount']) } : {} }, env.wallet);
       const stated: ReturnType<typeof planCopilotActions> | null = own === null ? null : planCopilotActions([{ ...action, amount: own } as CopilotAction], false, cardGrounding, env.wallet);
       const amount: string | null = stated?.kind === 'PLAN' ? own : null;
@@ -5278,7 +5320,7 @@ function authorSequence(intent: CopilotIntentV2, plan: Extract<GoalPlan, { kind:
       : steps.length > 1 ? authorSequence({ version: intent.version, language, kind: 'COMPOSITION', actions: sequenceActions.slice(0, steps.length) }, null, sequenceActions.slice(0, steps.length),
         state, env, notesIn, extras, null, false, requestNetworks) : null;
     if (head && head.reply.kind !== 'PROPOSAL') return head.reply.kind === 'CLARIFICATION' ? refused(state, m, head.reply.text) : head;
-    const copy = DRAFT_COPY[language], open = drafts.filter(card => card.amount === '0').length;
+    const copy = DRAFT_COPY[language], open = drafts.flatMap(card => card.action === 'pool' ? [card.input.maxUsdc, card.input.maxWeth] : [card.amount]).filter(amount => amount === '0').length;
     const text = [copy.intro(steps.length + drafts.length), ...sentences.map((sentence, index) => c.goalStep(index + 1, sentence)), ...draftLines, copy.fill(open), copy.blocked].join(' ');
     // The conversation's own record names the drafted steps too, so a later turn knows the cards exist.
     if (head) return { next: { ...head.next, transcript: bounded([...head.next.transcript, { role: 'assistant', text: COPILOT_TRANSCRIPT.proposed + draftLines.join(' ') }]) },

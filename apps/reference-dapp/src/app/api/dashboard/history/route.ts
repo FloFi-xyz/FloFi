@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { loadDashboardRunDetail, loadDashboardSnapshot } from '../../../../lib/dashboard/data-service';
+import { loadDashboardRunDetail, loadDashboardSnapshot, loadLastWorkflowSwap } from '../../../../lib/dashboard/data-service';
 import { ownerHistoryOperation } from '../../../../server/owner-history';
 
 /**
  * BUILD-FLOFI-EXECUTION-UX-RELIABILITY-001 (PERF-01): the Dashboard's history reads — one page of the owner's execution history (`view=list`,
- * optional `cursor`), one owned execution record (`view=detail`) and its history disposition (`view=disposition`) — as a GET Route Handler.
+ * optional `cursor`), one owned execution record (`view=detail`), its history disposition (`view=disposition`) and the last swap of the owner's
+ * workflow runs (`view=last-swap`) — as a GET Route Handler.
  * They were Server Actions, which Next.js dispatches ONE AT A TIME per client: opening a record waited behind every action already in flight on
  * the page — the ~60 availability checks every page load sends, a slow swap preview, a bridge observation — and showed "Loading execution…" for
  * the sum of them. A route handler is fetched directly, in parallel with them.
@@ -29,11 +30,11 @@ export async function GET(request: Request) {
   const query = new URL(request.url).searchParams;
   const account = request.headers.get('x-flofi-account') ?? '', runId = query.get('runId') ?? '', view = query.get('view') ?? 'detail';
   const cursor = query.get('cursor');
-  const valid = view === 'list' ? !runId && (cursor === null || /^[A-Za-z0-9_-]{1,400}$/.test(cursor))
+  const valid = view === 'last-swap' ? !runId && cursor === null : view === 'list' ? !runId && (cursor === null || /^[A-Za-z0-9_-]{1,400}$/.test(cursor))
     : (view === 'detail' || view === 'disposition') && Boolean(runId) && runId.length <= 200 && cursor === null;
   if (!ACCOUNT.test(account) || query.has('account') || !valid) return refuse('DASHBOARD_REQUEST_INVALID', 400);
   try {
-    const value: unknown = await (view === 'list' ? loadDashboardSnapshot(account, cursor)
+    const value: unknown = await (view === 'last-swap' ? loadLastWorkflowSwap(account) : view === 'list' ? loadDashboardSnapshot(account, cursor)
       : view === 'disposition' ? ownerHistoryOperation(account, 'disposition', runId.startsWith('wfr_') ? 'WORKFLOW_RUN' : 'EXECUTION_RUN', runId)
       : loadDashboardRunDetail(account, runId));
     return Response.json({ ok: true, value }, { headers: NO_STORE });

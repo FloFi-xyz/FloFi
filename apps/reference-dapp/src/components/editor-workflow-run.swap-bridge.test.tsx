@@ -19,7 +19,7 @@ vi.mock('../app/approve-action', () => {
 });
 vi.mock('./user-funded-browser', () => ({ evmWalletKind: () => 'INJECTED', batchHandout: () => undefined, batchSponsorshipOf: () => null, keepBatchHandout: () => undefined, sendWalletBatch: vi.fn(), signSolanaGroup: vi.fn(), signUserOperation: vi.fn(), walletBatchHashes: vi.fn(), walletProfile: vi.fn() }));
 vi.mock('./wallet-proof', () => ({ useWalletProof: () => ({ proveEvm: vi.fn() }) }));
-const { EditorWorkflowRunPanel, EXECUTION_REASON, EXECUTION_REFUSAL } = await import('./editor-workflow-run');
+const { EditorWorkflowRunPanel, EXECUTION_REASON, EXECUTION_REFUSAL, wholeReviewStatus } = await import('./editor-workflow-run');
 const { LocaleProvider, translate } = await import('../i18n/locale');
 const { runStepPhase, runProgress, awaitedDelivery, presentedDeliveryState } = await import('../workflow-runs/run-step-phase');
 import type { EditorWorkflowRunState } from './editor-workflow-run';
@@ -150,6 +150,12 @@ describe('P0 hotfix E1: the Editor panel for Swap → Bridge', () => {
       'SIMULATION_BRIDGE_DEPOSIT_MISMATCH', 'ROUTER_DEPOSITS_PAUSED', 'ROUTER_FILLS_PAUSED', 'ROUTER_UNEXPECTED_CONTRACT', 'ACROSS_CALLDATA_MISMATCH']) {
       expect(EXECUTION_REFUSAL[code], code).toEqual(expect.any(String));
       expect(translate('PT', EXECUTION_REFUSAL[code]!), code).not.toBe(EXECUTION_REFUSAL[code]);
+    }
+  });
+  it('BUILD-FLOFI-PRODUCT-FIX-010 (P07): a payment of ETH the batch cannot make says why and in which step, in either language, never a code', () => {
+    for (const [code, why] of [['USER_FUNDED_TRANSFER_RECIPIENT_NOT_EOA', 'contrato'], ['USER_FUNDED_TRANSFER_RECIPIENT_DELEGATION_UNVERIFIED', 'smart account']] as const) for (const step of [1, null]) {
+      const { state, reason } = wholeReviewStatus({ phase: 'review', review: { refusal: { code, step } }, error: null } as never); expect(state).toBe('REFUSED');
+      expect(reason!('PT'), code).toContain(why); expect(reason!('PT')).toContain('Nada foi enviado'); expect(reason!('PT')).not.toMatch(/USER_FUNDED/); if (step !== null) expect(reason!('PT')).toContain('etapa 2');
     }
   });
 });

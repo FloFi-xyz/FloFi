@@ -104,7 +104,7 @@ export function copilotYieldTools({ port, admit, place }: CopilotYieldDeps): Cop
   async function run(name: CopilotYieldToolName, raw: string, language: 'EN' | 'PT'): Promise<CopilotToolResult> {
     if (name === 'discover_yield_markets') {
       const scope = scopeOfCall(argumentsOf(raw, ['assets', 'networks', 'protocols', 'categories', 'executable', 'sort'])), answer = await read(marketsRead(scope, COPILOT_YIELD_LIMITS.listed));
-      const shown = card(rows => yieldListText(scope, answer, language, place, { rows, bare: true }), place === 'WEB' ? COPILOT_YIELD_LIMITS.listed : 5), listed = answer.markets.markets.filter(market => shown.ids.includes(market.id)), context: YieldContext = { ids: shown.ids, ask: 'DISCOVER', scope };
+      const shown = card(rows => yieldListText(scope, answer, language, place, { rows, bare: true }), place === 'WEB' ? COPILOT_YIELD_LIMITS.listed : 5), listed = shown.ids.flatMap(id => answer.markets.markets.find(market => market.id === id) ?? []), context: YieldContext = { ids: shown.ids, ask: 'DISCOVER', scope };
       return done(name, fitted({ ok: true, readOnly: true, order: scope.sort ?? 'APY', shown: shown.ids.length, matching: answer.markets.total, markets: listed.map(marketView), ...coverage(answer), notes: NOTES }), { text: shown.text, context, numbered: true });
     }
     if (name === 'compare_yield_markets') {

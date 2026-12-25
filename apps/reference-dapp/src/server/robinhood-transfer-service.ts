@@ -386,7 +386,7 @@ export function createRobinhoodTransferService(input: { rpc?: TransferRpc; rpcs?
       const state = await stateOf(record.review, record.review.account);
       // The reserved nonce must still be the one the wallet assigns next (the owner's other pending transactions come before it).
       if (transferNextNonce(state) !== record.attempt.nonce) throw new Error('TRANSFER_NONCE_CHANGED');
-      if (record.review.state.recipientCodeHash !== undefined) assertNativeTransferReview(record.review, record.review.workflow, record.review.account, state, now());
+      if (record.review.state.recipientCodeHash !== undefined || state.recipientCodeHash !== undefined) assertNativeTransferReview(record.review, record.review.workflow, record.review.account, state, now());
       // BUILD-FLOFI-7702-TRANSFER-001: the owner account is still the reviewed one (no new delegation, the same reviewed delegate) at the wallet request.
       assertTransferOwnerAccount(record.review, state);
       await assertFreshGas(record.review, state.block);

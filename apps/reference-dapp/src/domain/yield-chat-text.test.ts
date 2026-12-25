@@ -26,6 +26,19 @@ describe('a list of markets', () => {
     expect(text).not.toMatch(/Research only|Closed now|Lending ·|recommendation/);
     const solana = await list({ assets: ['USDC'], networks: ['solana'] }); expect(solana).toContain('base 3.04% \\+ rewards 2.08%'); expect(solana).not.toContain('rewards that can end');
   });
+  it('BUILD-FLOFI-PRODUCT-FIX-010 (P06): what FloFi can prepare comes first, what is only to research after it, each under its own words and in the same order of rate; the numbers go on', async () => {
+    const answer = await answerYieldRead(yieldFixture({ provider: true }), marketsRead({ assets: ['USDC'] }, 20)), written = yieldListText({ assets: ['USDC'] }, answer, 'PT', 'WEB'), { text, ids } = written;
+    const kinds = ids.map(id => answer.markets.markets.find(market => market.id === id)!.execution.kind), first = kinds.indexOf('RESEARCH_ONLY'); expect(first).toBeGreaterThan(0); expect(kinds.slice(first)).not.toContain('EXECUTABLE');
+    const rates = (kind: string) => ids.map(id => answer.markets.markets.find(market => market.id === id)!).filter(market => market.execution.kind === kind).map(market => market.id); const found = (kind: string) => answer.markets.markets.filter(market => market.execution.kind === kind && ids.includes(market.id)).map(market => market.id);
+    for (const kind of ['EXECUTABLE', 'RESEARCH_ONLY']) expect(rates(kind)).toEqual(found(kind));
+    expect(text.indexOf('A FloFi prepara o depósito:')).toBeLessThan(text.indexOf('1. **')); expect(text.indexOf('Só para pesquisa:')).toBeGreaterThan(text.indexOf(`${first}. **`)); expect(text.indexOf('Só para pesquisa:')).toBeLessThan(text.indexOf(`${first + 1}. **`));
+    // With one kind only there is nothing to tell apart.
+    expect(await list(USDC_BASE, {}, 'PT')).not.toMatch(/A FloFi prepara o depósito:|Só para pesquisa:\n/);
+  });
+  it('BUILD-FLOFI-PRODUCT-FIX-010 (P06): the button of a pool is in the language of the conversation, like every other one', async () => {
+    const pools = (language: YieldLanguage) => list({ networks: ['base'], categories: ['LIQUIDITY'] }, { provider: true, rows: [ROWS.uniswapBase] }, language);
+    expect(await pools('EN')).toMatch(/"label":"Add liquidity \S+ and \S+ on Base fee 0\.05%"/); const pt = await pools('PT'); expect(pt).toMatch(/"label":"Adicionar liquidez \S+ e \S+ na rede Base, taxa 0,05%"/); expect(pt).not.toContain('Add liquidity');
+  });
   it('says what the order is and never which is best or safest, in either language', async () => {
     for (const options of [{}, { provider: true }] as const) for (const language of ['EN', 'PT'] as const) { const text = await list({ assets: ['USDC'] }, options, language); expect(text).toContain(language === 'EN' ? 'Highest APY first. Higher is not safer.' : 'Do maior APY para o menor. APY alto não é sinônimo de segurança.');
       expect(text.replace('Higher is not safer.', '')).not.toMatch(/\b(?:best|safest|safer?|melhor|mais segur[oa]|segur[oa])\b/i); expect(text).not.toMatch(/—|–/); }

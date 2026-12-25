@@ -80,11 +80,12 @@ function namesOf(markets: readonly YieldMarket[]): ReadonlyMap<string, string> {
   return new Map(noted.map(({ market, name }) => [market.id, count(name) > 1 && market.providerId ? `${name} #${market.providerId.slice(-4)}` : name]));
 }
 const noteOf = (market: YieldMarket) => { const note = shownInert(market.note, 40); return note ? ` (${note})` : ''; };
-/** The button that prepares a deposit: the sentence FloFi's own grammar reads, or its Portuguese form (`depositRequested`). A pool takes two amounts, so it keeps the grammar's own words. */
+/** The button that prepares a deposit: the sentence FloFi's own grammar reads, or its Portuguese form (`depositRequested`). A pool's button names the pair, and FloFi asks for its two amounts. */
 export function yieldActionLabel(execution: YieldExecution, language: YieldLanguage): string | null {
   if (execution.kind !== 'EXECUTABLE') return null;
-  const match = language === 'PT' ? /^Supply (\S+) to (.+?) on (.+)$/.exec(execution.request) : null;
-  return match ? `Depositar ${match[1]} na ${match[2]} na rede ${match[3]}` : execution.request;
+  if (language !== 'PT') return execution.request;
+  const match = /^Supply (\S+) to (.+?) on (.+)$/.exec(execution.request), pool = match ? null : /^Add liquidity (\S+) and (\S+) on (.+?)(?: fee ([0-9.]+)%)?$/.exec(execution.request);
+  return match ? `Depositar ${match[1]} na ${match[2]} na rede ${match[3]}` : pool ? `Adicionar liquidez ${pool[1]} e ${pool[2]} na rede ${pool[3]}${pool[4] ? `, taxa ${pool[4].replace('.', ',')}%` : ''}` : execution.request;
 }
 type Action = { readonly label: string; readonly kind: 'compare' | 'research' | 'workflow' };
 /** Quick actions, on the web only: Telegram numbers its buttons, and a number there means a market of the list. */
@@ -123,11 +124,14 @@ function hintText(w: Writer, shown: readonly YieldMarket[]): string {
 }
 /** `bare`: the list alone, for the card under a model's words, which already said what was asked. */
 export function yieldListText(scope: YieldScope, answer: YieldAnswer, language: YieldLanguage, place: YieldPlace, options: { readonly rows?: number; readonly which?: true; readonly bare?: true } = {}): YieldText {
-  const w = writer(language, place), { markets: found, sources, total } = answer.markets, shown = found.slice(0, options.rows ?? YIELD_ROWS[place]), assets = assetsText(w, scope), on = providerOn(sources), names = namesOf(shown);
+  const w = writer(language, place), { markets: found, sources, total } = answer.markets, rows = found.slice(0, options.rows ?? YIELD_ROWS[place]), assets = assetsText(w, scope), on = providerOn(sources);
+  // BUILD-FLOFI-PRODUCT-FIX-010 (P06): of the markets shown, the ones FloFi prepares a deposit in come first and the ones only to research after them, each kind still in the order asked for.
+  const ready = rows.filter(market => market.execution.kind === 'EXECUTABLE'), research = rows.filter(market => market.execution.kind !== 'EXECUTABLE'), shown = [...ready, ...research], names = namesOf(shown), apart = ready.length > 0 && research.length > 0;
   if (!shown.length) return { text: written(w, nothingFound(w, scope, sources)), ids: [] };
   const best = scope.sort === 'TVL', order = w.t(best ? 'Largest first. Larger is not safer.' : 'Highest APY first. Higher is not safer.'), unusual = !best && shown.some(market => market.outlier) ? ` ${w.t('Unusual rates come last.')}` : '';
   const executable = shown.filter(market => market.execution.kind === 'EXECUTABLE'), about = place === 'WEB' || shown.length < 2 ? null : hintText(w, shown);
-  const pieces: Piece[] = [title(options.which ? w.t('Which of these markets?') : assets ? w.t('Where {0} can earn{1}', assets, scopeText(w, scope)) : w.t('Yield markets{0}', scopeText(w, scope))), ...testPieces(w, shown), ...takenPieces(w, scope, shown), paragraph(order + unusual), ...joined(shown.map((market, index) => itemOf(w, market, names.get(market.id)!, index + 1))),
+  const pieces: Piece[] = [title(options.which ? w.t('Which of these markets?') : assets ? w.t('Where {0} can earn{1}', assets, scopeText(w, scope)) : w.t('Yield markets{0}', scopeText(w, scope))), ...testPieces(w, shown), ...takenPieces(w, scope, shown), paragraph(order + unusual), ...apart ? [paragraph(w.t('FloFi prepares the deposit:'))] : [], ...joined((apart ? ready : shown).map((market, index) => itemOf(w, market, names.get(market.id)!, index + 1))),
+    ...apart ? [paragraph(w.t('Only to research:')), ...joined(research.map((market, index) => itemOf(w, market, names.get(market.id)!, ready.length + index + 1)))] : [],
     ...total > shown.length ? [paragraph(w.t('Showing {0} of {1}', String(shown.length), String(total)))] : [], ...on ? [paragraph(w.t(!scope.categories?.length && !scope.protocols?.length ? 'Not listed: pools and markets under {0}' : 'Not listed: markets under {0}', sizeText(w, YIELD_FLOOR_USD)))] : [], ...sourcePieces(w, shown, sources), ...about && !options.bare ? [paragraph(about)] : [],
     ...options.bare ? [] : actions([...executable.slice(0, 2).flatMap(market => { const label = yieldActionLabel(market.execution, language); return label ? [{ label, kind: 'workflow' as const }] : []; }), ...shown.length > 1 ? [{ label: w.t('Compare the first two'), kind: 'compare' as const }] : []])];
   return { text: written(w, pieces), ids: shown.map(market => market.id), numbered: true };

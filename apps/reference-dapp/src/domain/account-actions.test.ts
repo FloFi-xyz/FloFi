@@ -44,6 +44,7 @@ describe('the fields a model sends', () => {
     // The address of the one to remove says which one it is.
     expect(asked('manage_recipients', { op: 'REMOVE', address: EVM })).toEqual({ area: 'RECIPIENTS', op: 'REMOVE', ref: { name: EVM } });
     expect(asked('show_activity', null)).toEqual({ area: 'ACTIVITY', op: 'LIST' });
+    expect(asked('show_activity', { repeat: 'SWAP' })).toEqual({ area: 'ACTIVITY', op: 'REPEAT' }); expect(accountAskOf({ area: 'ACTIVITY', op: 'REPEAT' })).toEqual({ area: 'ACTIVITY', op: 'REPEAT' }); expect(readAccountCall('show_activity', { repeat: 'BORROW' })).toMatchObject({ ok: false, field: 'repeat' });
   });
   it('are read again where they are acted on, and nothing else comes through', () => {
     const every: AccountAsk[] = [...RECIPIENT_OPS.map(op => asked('manage_recipients', { op, ref: '#3', label: 'Bia', ...op === 'SAVE' ? { address: EVM, ecosystem: 'EVM' } : {} })), ...WALLET_OPS.map(op => asked('manage_wallets', { op, which: 'CURRENT' })), ...PLAN_OPS.map(op => asked('manage_plans', { op, place: 2 })),
@@ -385,6 +386,9 @@ describe('settings, activity and pages', () => {
   it('leaves Telegram to its own buttons, and what must not be done here to its page', () => {
     for (const op of ['TELEGRAM_STATUS', 'CONNECT_TELEGRAM', 'DISCONNECT_TELEGRAM']) expect(run('manage_settings', { op })).toMatchObject({ card: { kind: 'TELEGRAM' } });
     expect(run('open_page', { page: 'EXPORT_KEY' })).toMatchObject({ kind: 'SHOW', text: 'A key is only shown on the export screen. Never paste one here.', card: { kind: 'PAGE', page: 'EXPORT_KEY' }, recall: ACCOUNT_RECALL.PAGE });
+    const made = { kind: 'MADE' as const, swap: { network: 'Base', from: 'USDC', to: 'ETH', amount: '10.5' }, at: null };
+    expect(resolveAccountAsk({ area: 'ACTIVITY', op: 'REPEAT' }, { ...facts(), lastSwap: made }, 'PT')).toEqual({ kind: 'ASK', card: null, options: ['Trocar 10,5 USDC por ETH na Base de novo'], recall: expect.stringContaining('private'),
+      text: expect.stringContaining('10,5 USDC por ETH na Base. Quer montar o mesmo de novo?') });
     expect(run('show_activity', {})).toMatchObject({ kind: 'SHOW', card: { kind: 'LIST', area: 'ACTIVITY' } }); expect(run('show_activity', {}, { plans: { owner: null } })).toMatchObject({ kind: 'CARD' });
   });
 });

@@ -58,6 +58,10 @@ export type ConversationCopy = {
   /** BUILD-FLOFI-EXECUTION-PERFORMANCE-001: the chat has no Authorize control, so its not-ready wallet message points to Review workflow. */
   readonly walletNotReady: string; readonly walletNotReadyToContinue: string;
   readonly quoteMoved: (reason: string) => string; readonly quoteChanges: (changes: string) => string; readonly quoteUnchanged: string;
+  /** A workflow simulated as a whole: its simulation is valid; its authorization stage was opened. */
+  readonly wholeReady: string; readonly wholeOpened: string;
+  /** The last step left the workflow: nothing of it is left. `cancelledClean`: and nothing of it ever ran. */
+  readonly cancelled: string; readonly cancelledClean: string; readonly startAnother: string;
   readonly confirmUpdated: string; readonly anotherRoute: string; readonly refreshing: string;
   /**
    * BUILD-FLOFI-E2E-RELIABILITY-001: the continuation of a run whose earlier wallet request already landed (e.g. the swap after its confirmed
@@ -204,6 +208,9 @@ const en: ConversationCopy = {
   confirmUpdated: 'Do you confirm the updated workflow?',
   anotherRoute: 'FloFi asks the provider policy configured on this action again (the Bridge card\'s routing). To force a single provider, change the routing on the card; FloFi never switches providers by itself.',
   refreshing: 'Getting a fresh quote and simulation. Nothing is signed or sent.',
+  cancelled: 'Workflow cancelled. It has no steps left.', cancelledClean: 'Workflow cancelled. Nothing was signed or sent.', startAnother: 'Start another request',
+  wholeReady: 'The simulation is ready. Nothing was signed or sent. Check the result, then choose Review workflow to open the authorization.',
+  wholeOpened: 'The review is open. Check the amounts, the network and the fees, then choose Execute workflow: your wallet is asked only after that.',
   continueAfter: (done, next, approval) => `${done} is confirmed on-chain.${approval ? ' An approval only allows the spend; it is not the action itself.' : ''} ${next} has not been sent yet and needs its own confirmation in your wallet. Continue to your wallet?`,
   continuationRequote: reason => `Your earlier confirmed request stays in place, and nothing new was sent.${reason ? ` ${reason}` : ' The reviewed quote is no longer valid.'} I am getting a fresh quote for the next request now; you confirm it before your wallet is asked.`,
   earlierRequestStays: 'Your earlier confirmed request stays in place.',
@@ -350,6 +357,9 @@ const pt: ConversationCopy = {
   confirmUpdated: 'Você confirma o fluxo atualizado?',
   anotherRoute: 'A FloFi consulta de novo a política de provedores configurada nesta ação (o roteamento do card de Bridge). Para forçar um único provedor, altere o roteamento no card; a FloFi nunca troca de provedor sozinha.',
   refreshing: 'Buscando uma nova cotação e simulação. Nada é assinado nem enviado.',
+  cancelled: 'Fluxo cancelado. Não sobrou nenhum passo nele.', cancelledClean: 'Fluxo cancelado. Nada foi assinado nem enviado.', startAnother: 'Começar outro pedido',
+  wholeReady: 'A simulação está pronta. Nada foi assinado nem enviado. Confira o resultado e escolha Revisar fluxo para abrir a autorização.',
+  wholeOpened: 'A revisão está aberta. Confira os valores, a rede e as taxas e escolha Executar fluxo: a sua carteira só é chamada depois disso.',
   continueAfter: (done, next, approval) => `${done}: confirmado na rede.${approval ? ' Uma aprovação apenas autoriza o gasto; não é a ação em si.' : ''} ${next}: ainda não enviado, precisa da sua própria confirmação na carteira. Continuar para a carteira?`,
   continuationRequote: reason => `O seu pedido anterior já confirmado continua válido, e nada novo foi enviado.${reason ? ` ${reason}` : ' A cotação revisada já não é válida.'} Estou buscando uma nova cotação para o próximo pedido; você a confirma antes de a carteira ser chamada.`,
   earlierRequestStays: 'O seu pedido anterior já confirmado continua válido.',
