@@ -7,7 +7,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { AccountState } from '../app/account-action';
 import { FloFiPrivyContext, type FloFiPrivy } from '../accounts/privy-client';
 import { LocaleProvider } from '../i18n/locale';
-import { SignInV2 } from './login';
+import { LoginView, SignInV2 } from './login';
+import { AppV2Locale } from './locale';
+import type { SignInView } from '../components/account/sign-in';
 
 vi.mock('../app/account-action', () => ({ privySignIn: vi.fn() }));
 
@@ -55,6 +57,27 @@ describe('APPV2 sign-in', () => {
   it('keeps the step-up and move modes of the existing screen', () => {
     expect(render(state({ accounts: true, google: true }), true, 'reauth')).toContain('data-sign-in-mode="reauth"');
     expect(render(state({ accounts: true, google: true }), true, 'move')).toContain('Sign in to the account that keeps everything');
+  });
+  // BUILD-FLOFI-PRODUCT-FIX-010 (P02, P03): the page that asks for the account that keeps everything.
+  const joining = (kinds: readonly string[] | null, language: 'EN' | 'PT' = 'PT', error: string | null = null) => renderToStaticMarkup(<LocaleProvider initialLanguage={language}><AppV2Locale><LoginView view={{
+    availability: { ...none, accounts: true, google: true, email: true, wallet: true, managedWallets: true }, configured: true, prepared: true, busy: null, error, notice: '', mode: 'move', existing: null, returnTo: '/app',
+    emailOpen: false, email: '', code: '', sent: null, accountKinds: kinds, unavailable: () => false } as unknown as SignInView}/></AppV2Locale></LocaleProvider>);
+  it('joining accounts names how the other account signs in, offers that alone first, and never speaks of creating a wallet', () => {
+    const html = joining(['google']);
+    expect(html).toContain('Essa conta usa Google para entrar.'); expect(html).toMatch(/>Google<\/button>/);
+    expect(html).not.toContain('Criar carteira com email ou Google'); expect(html).not.toContain('A carteira é sua');
+    for (const other of ['Carteira do navegador', '>E-mail<']) expect(html).not.toContain(other);
+    expect(html).toContain('Usar outro método de login');
+    // An account that signs in with a wallet: that row, and no other.
+    const wallet = joining(['eip155']); expect(wallet).toContain('Carteira do navegador'); expect(wallet).not.toMatch(/>Google<\/button>/);
+    // Unknown methods: every one, still named as a sign-in.
+    const unknown = joining(null, 'EN'); expect(unknown).toContain('Sign in with email or Google'); expect(unknown).toContain('Browser wallet'); expect(unknown).toContain('Use the sign-in for the account you want to keep.');
+  });
+  it('joining accounts says how long there is and always offers the way out, also after a sign-in that opens no account', () => {
+    for (const html of [joining(['google']), joining(null, 'PT', 'ACCOUNT_MOVE_TARGET_UNKNOWN')]) {
+      expect(html).toContain('Você tem 15 minutos para concluir.'); expect(html).toMatch(/<button[^>]*>Cancelar e entrar normalmente<\/button>/);
+    }
+    expect(joining(null, 'PT', 'ACCOUNT_MOVE_TARGET_UNKNOWN')).toContain('cancele a junção');
   });
   it('names the language control by the language shown, its PT · EN marks unchanged (FRONTEND-UX-14)', () => {
     for (const language of ['EN', 'PT'] as const) {

@@ -11,12 +11,14 @@
  */
 import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from 'react';
 import { useLocale } from '../../i18n/locale';
-import { privyMoveToExisting, privySignIn, type AccountState } from '../../app/account-action';
+import { cancelAccountMove, privyMoveToExisting, privySignIn, type AccountState } from '../../app/account-action';
 import { useFloFiPrivy } from '../../accounts/privy-client';
+import { clearLinkMarker, keepSignIn, linkReturnAddress, readLinkMarker, takeSignIn, type KeptSignIn } from '../../accounts/oauth-return';
 import { rememberSignIn } from '../../wallet/sign-in-wallet';
 import { invalidateSavedRecipients } from '../../state/saved-recipients-store';
 import { AccountIcon } from './account-icons';
 import { accountMessage } from './account-messages';
+import { forgetMoveTarget, keepMoveTarget, readMoveTarget } from './move-target';
 import { currentSignInPage, signInCallFailure, SIGN_IN_PAGE_OUTDATED } from './sign-in-failure';
 import { AccountShell, accountStyles as styles } from './account-shell';
 
@@ -60,8 +62,10 @@ export type SignInView = {
   google(): void; apple(): void; wallet(): void; toggleEmail(): void;
   setEmail(value: string): void; setCode(value: string): void; sendCode(event?: { preventDefault(): void }): void; verify(event: { preventDefault(): void }): void; anotherEmail(): void;
   addToExisting(): void; anotherMethod(): void; separateAccount(): void;
+  /** While joining accounts: how the account that keeps everything signs in (kinds of method), when FloFi knows; and the way out of joining. */
+  readonly accountKinds: readonly string[] | null; leaveMove(): void;
 };
-export function SignInScreen({ state, initialError, returnTo, returningFromOAuth = false, mode = null, render }: { state: AccountState; initialError: string | null; returnTo: string;
+export function SignInScreen({ state, initialError, returnTo: openedTo, returningFromOAuth = false, mode: openedMode = null, render }: { state: AccountState; initialError: string | null; returnTo: string;
   /** APPV2: an optional presentation (see SignInView). Absent, the screen renders exactly as before. */
   render?: ((view: SignInView) => ReactNode) | undefined;
   returningFromOAuth?: boolean;
@@ -79,12 +83,31 @@ export function SignInScreen({ state, initialError, returnTo, returningFromOAuth
   const [existing, setExisting] = useState<readonly string[] | null>(null);
   /** Set when the person started a sign-in on this page; a Privy session without it is never used. */
   const started = useRef(false), finishing = useRef(false), returning = useRef(false);
+  /**
+   * BUILD-FLOFI-PRODUCT-FIX-010 (P01): Google returns to the bare `/login` (the one address Privy accepts), so this page's address and the server say nothing of the sign-in that left. This
+   * tab kept it (`oauth-return.ts`), and it is this page's from here on. `leaving`: this document only passes the return on to another page.
+   */
+  const kept = useRef<KeptSignIn | null>(null), leaving = useRef(false);
+  const mode = kept.current ? kept.current.mode : openedMode, returnTo = kept.current ? kept.current.returnTo : openedTo;
+  const [accountKinds, setAccountKinds] = useState<readonly string[] | null>(null);
   const [mounted, setMounted] = useState(false);
   const ready = privy?.ready === true, authenticated = privy?.authenticated === true;
   const prepared = mounted && ready && !authenticated;
   useEffect(() => {
-    if (oauthReturn()) { started.current = true; returning.current = true; setBusy('finish'); }
+    const leave = (to: string) => { leaving.current = true; setBusy('finish'); window.location.replace(to); };
+    if (oauthReturn()) {
+      const link = linkReturnAddress(window.location.search, readLinkMarker() !== null);
+      if (link) { leave(link); return; }
+      const back = takeSignIn(window.sessionStorage, window.location.search);
+      // An account is open here and this tab left for no sign-in: an old address, never a new sign-in.
+      if (!back && state.account) { leave(openedTo); return; }
+      // What this return was for can no longer be told (`LOST`): it ends here, with its reason, and is never completed as an ordinary sign-in.
+      if (back === 'LOST') { stripOAuthReturn(); setBusy(null); setError(SIGN_IN_INTERRUPTED); setMounted(true); return; }
+      if (back) { kept.current = back; window.history.replaceState(window.history.state, '', `/login${back.search}`); }
+      started.current = true; returning.current = true; setBusy('finish');
+    }
     else if (returningFromOAuth) setBusy(null);
+    if ((kept.current ? kept.current.mode : openedMode) === 'move') setAccountKinds(readMoveTarget(window.sessionStorage));
     setMounted(true);
   }, []);
   const available = state.availability, configured = privy !== null;
@@ -123,6 +146,7 @@ export function SignInScreen({ state, initialError, returnTo, returningFromOAuth
     // BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001: the verified sign-in re-allows silent restore of the wallet just used (no prompt, no authority).
     const privateAccess = mode === 'reauth' && new URLSearchParams(location.search).get('privateAccess') === '1';
     if (result.ok) {
+      if (mode === 'move') forgetMoveTarget(window.sessionStorage);
       rememberSignIn(result.value.method); invalidateSavedRecipients();
       if (privateAccess) {
         // OAuth uses its own redirect context. The original document independently rechecks its account and wallet.
@@ -153,6 +177,7 @@ export function SignInScreen({ state, initialError, returnTo, returningFromOAuth
     // turned into a FloFi sign-in, even when the URL looks like an OAuth return: it is ended instead — and on a return from Google, the person is
     // told so (Privy cannot finish that return as a sign-in while another session was open), never left waiting.
     const offLogin = privy.onLogin(event => {
+      if (leaving.current) return;
       if (!event.wasAlreadyAuthenticated) {
         // Privy finished the return: it is done (never ended later by the return's timer), and a reload never retries it.
         if (returning.current) { returning.current = false; stripOAuthReturn(); }
@@ -164,6 +189,7 @@ export function SignInScreen({ state, initialError, returnTo, returningFromOAuth
       if (privy.authenticated) { started.current = false; setBusy(null); }
     });
     const offError = privy.onLoginError(failure => {
+      if (leaving.current) return;
       interrupt(failure);
     });
     return () => { offLogin(); offError(); };
@@ -201,9 +227,20 @@ export function SignInScreen({ state, initialError, returnTo, returningFromOAuth
     const result = token ? await privyMoveToExisting(token).catch((cause: unknown) => ({ ok: false as const, code: signInCallFailure(cause) }))
       : { ok: false as const, code: 'PRIVY_SESSION_REQUIRED' };
     await privy.logout();
-    if (result.ok) { window.location.assign(result.value.next); return; }
+    if (result.ok) { keepMoveTarget(window.sessionStorage, existing ?? []); window.location.assign(result.value.next); return; }
     finishing.current = false; started.current = false; setBusy(null); setExisting(null); setError(result.code);
   }
+  /** P03: joining accounts is left: this browser's move ends (nothing was changed by it), and an ordinary sign-in, which may open a new account, takes its place. */
+  async function leaveMove() {
+    if (finishing.current) return;
+    finishing.current = true; setBusy('finish'); setError(null);
+    await cancelAccountMove().catch(() => undefined);
+    forgetMoveTarget(window.sessionStorage);
+    if (privy?.authenticated) await privy.logout().catch(() => undefined);
+    window.location.replace(`/login?returnTo=${encodeURIComponent(returnTo)}`);
+  }
+  /** Google and Apple leave this page and come back to its bare address: what it is doing is kept first, and a link left unfinished in this tab no longer waits for a return. */
+  const leaveFor = (provider: 'google' | 'apple') => begin(provider, () => { keepSignIn(window.sessionStorage, { search: window.location.search, mode, returnTo }); clearLinkMarker(); return privy!.loginWithOAuth(provider); });
   async function begin(method: Method, run: () => Promise<void> | void) {
     if (!prepared || busy !== null) return;
     setError(null); setNotice(''); started.current = true; setBusy(method);
@@ -247,7 +284,7 @@ export function SignInScreen({ state, initialError, returnTo, returningFromOAuth
   if (privateComplete) return <p role="status">{language === 'PT' ? 'Conta confirmada. Volte à aba original.' : 'Account confirmed. Return to the original tab.'}</p>;
   if (render) return <>{render({ availability: available, configured, prepared, busy, error, notice, mode, existing, returnTo,
     emailOpen: open === 'email', email, code, sent, unavailable,
-    google: () => void begin('google', () => privy!.loginWithOAuth('google')), apple: () => void begin('apple', () => privy!.loginWithOAuth('apple')),
+    google: () => void leaveFor('google'), apple: () => void leaveFor('apple'), accountKinds, leaveMove: () => void leaveMove(),
     wallet: () => void begin('wallet', () => privy!.loginWithWallet()), toggleEmail: () => { setError(null); setOpen(open === 'email' ? null : 'email'); },
     setEmail, setCode: value => setCode(value.replace(/\D/g, '').slice(0, 6)), sendCode: event => void sendCode(event), verify: event => void verify(event),
     anotherEmail: () => { setSent(null); setCode(''); }, addToExisting: () => void addToExisting(),
@@ -273,8 +310,8 @@ export function SignInScreen({ state, initialError, returnTo, returningFromOAuth
       </div></div>}
     {busy === 'finish' ? <p className={styles.status} role="status" data-signing-in="true">{t('Signing you in…')}</p> : existing ? null : <>
       <div className={styles.methods} role="group" aria-label={t('Sign-in methods')}>
-        {methodButton('google', 'Google', 'google', () => void begin('google', () => privy!.loginWithOAuth('google')))}
-        {available.apple && methodButton('apple', 'Apple', 'apple', () => void begin('apple', () => privy!.loginWithOAuth('apple')))}
+        {methodButton('google', 'Google', 'google', () => void leaveFor('google'))}
+        {available.apple && methodButton('apple', 'Apple', 'apple', () => void leaveFor('apple'))}
         {methodButton('email', 'Email', 'email', () => { setError(null); setOpen(open === 'email' ? null : 'email'); })}
         {methodButton('wallet', 'Web3 Wallet', 'wallet', () => void begin('wallet', () => privy!.loginWithWallet()))}
       </div>

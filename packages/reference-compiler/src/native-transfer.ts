@@ -28,7 +28,7 @@ export { ROBINHOOD_TESTNET_TRANSFER, ETHEREUM_SEPOLIA_TRANSFER, ROBINHOOD_MAINNE
 import { readTransferNode, supplyAddress, hashSupplyValue, TRANSFER_ACTION, type SemanticWorkflow, type ArtifactSet, type TransferFields,
   type SimulationBundle, type AuthorizationPolicy, type StrategyManifest, type ExecutionPlan } from '@defi-workflow-engine/workflow-contracts';
 import { rpcRecord, rpcHex, rpcUint, rpcHash, supplyHex, supplyHash, supplyArtifactHash } from './supply.js';
-import { ownerAccountCode } from './account-code.js';
+import { nativeRecipientRefusal, ownerAccountCode } from './account-code.js';
 
 export type TransferRpc = (method: string, params: readonly unknown[]) => Promise<unknown>;
 /** The exact request a wallet receives. The wallet assigns the nonce; it must equal the reviewed nonce. The priority fee is 0 except on OP Stack and Ethereum mainnet. */
@@ -93,8 +93,13 @@ export async function readTransferState(rpc: TransferRpc, profile: NativeTransfe
       tokenFacts.scheduledEffectiveAt = Number(BigInt(await call('0x97a4064f')));
     }
   }
-  const recipientFacts = !token && recipient && transferAllowsContractRecipients(profile)
-    ? { recipientCodeHash: supplyHash(rpcHexOrEmpty(await rpc('eth_getCode', [supplyAddress(recipient), tag]))) } : {};
+  // The code at the address that receives ETH is bound into the Review: always where a contract may receive it, and elsewhere once there is any (P07, BUILD-FLOFI-PRODUCT-FIX-010:
+  // a reviewed smart account). An address without code keeps the Review it always had there, and one that gains code after it no longer matches.
+  const recipientFacts: Pick<TransferState, 'recipientCodeHash'> = {};
+  if (!token && recipient && (transferAllowsContractRecipients(profile) || supplyAddress(recipient) !== account)) {
+    const recipientCode = rpcHexOrEmpty(await rpc('eth_getCode', [supplyAddress(recipient), tag]));
+    if (transferAllowsContractRecipients(profile) || recipientCode !== '0x') recipientFacts.recipientCodeHash = supplyHash(recipientCode);
+  }
   if (rpcHash(rpcRecord(await rpc('eth_getBlockByNumber', [tag, false])).hash) !== blockHash) throw new Error('TRANSFER_REORG');
   const baseFee = block.baseFeePerGas === undefined ? 0n : rpcUint(block.baseFeePerGas);
   return { block: number, blockHash, blockTimestamp: timestamp, account, balance: rpcUint(balance).toString(), nonce: rpcUint(nonce).toString(),
@@ -189,8 +194,10 @@ export async function simulateNativeTransfer(workflow: SemanticWorkflow, account
       recipientBalanceBefore: recipientBalance.toString(), multiplierWad: state.multiplierWad ?? null, scheduledMultiplierWad: state.scheduledMultiplierWad ?? null,
       scheduledEffectiveAt: state.scheduledEffectiveAt ?? null };
   } else if (recipient !== account && !transferAllowsContractRecipients(profile)) {
-    // A native value transfer to a contract would run its code (and possibly emit logs); only an EOA recipient is reconcilable.
-    if (rpcHexOrEmpty(await rpc('eth_getCode', [recipient, tag])) !== '0x') throw new Error('TRANSFER_RECIPIENT_NOT_EOA');
+    // A native value transfer to a contract would run its code (and possibly emit logs); only a wallet is reconcilable: an address without code, or a smart account whose
+    // delegate FloFi reviewed (its code hash is bound above).
+    const refusal = nativeRecipientRefusal(rpcHexOrEmpty(await rpc('eth_getCode', [recipient, tag])));
+    if (refusal) throw new Error(`TRANSFER_RECIPIENT_${refusal}`);
   }
   const value = token ? 0n : BigInt(read.fields.amount), balance = BigInt(state.balance);
   if (balance <= value && !token) throw new Error(insufficient);

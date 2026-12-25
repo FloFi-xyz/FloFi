@@ -80,7 +80,7 @@ import { ExecutionPanel } from './execution-panel';
 import { ModeBPanel } from './mode-b-panel';
 import { ExecuteWorkspace, executeActionPlacement } from './execute-workspace';
 import { EditorRunAction } from './editor-run-action';
-import { EditorWorkflowRunPanel, EditorWorkflowRunPrimaryAction, EditorWorkflowSimulateAction, batchPaymentRunBlocked, executedRunOwner, solanaBatchWorkflow, useEditorWorkflowRun } from './editor-workflow-run';
+import { EditorWorkflowRunPanel, EditorWorkflowRunPrimaryAction, EditorWorkflowSimulateAction, batchPaymentRunBlocked, executedRunOwner, solanaBatchWorkflow, useEditorWorkflowRun, wholeReviewStatus } from './editor-workflow-run';
 // Client-safe (FE-BATCH-02/03): never `editor/workflow-strategy`, which reaches server-only modules (`app-shell-client-safety.test.tsx`).
 import { canvasRunOrder, loneCardRunVerdict } from '../domain/batch-run-record';
 import { batchPaymentDraftTotal } from '../domain/batch-payment-authoring';
@@ -174,7 +174,7 @@ import { EditorStepper } from './editor-stepper';
 import { emptyPreparedWorkflow, isPristineDraft, type Workflow } from '../domain/initial-workflow';
 import { editorPersistencePath } from '../domain/editor-persistence';
 import { conversationStorage, forgetConversations } from '../domain/conversation-persistence';
-import { editorStageReasons } from '../domain/editor-stages';
+import { editorStageReasons, stageOnceEmptied } from '../domain/editor-stages';
 import { automationsIdentity } from '../state/early-reads';
 import { useProductBootstrap } from '../state/product-bootstrap';
 import { chatInitiated, ensureChatInitiation, forgetChatInitiation } from '../state/chat-initiation';
@@ -1258,6 +1258,12 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // While a stored run is still being checked nothing is known yet: Repeat waits for the answer (nothing can be simulated meanwhile).
   const repeatStarted = Boolean(currentExecution(executionProgress)) || executionStart.started || Boolean(sequenceRestore && sequenceRestore.status !== 'CHECKING')
     || Boolean(sequence && (sequence.completed.length > 0 || sequence.finished)) || Boolean(workflowRunHere.run || workflowRunHere.started) || executedActions.executed > 0;
+  // BUILD-FLOFI-PRODUCT-FIX-010 (P08): the stage follows the workflow. Its last step removed while Simulate or Execute was shown leaves nothing to simulate or review: back to Create.
+  const hadSteps = useRef(actionable);
+  useEffect(() => {
+    const emptied = hadSteps.current && !actionable; hadSteps.current = actionable;
+    if (stageOnceEmptied(tab, { emptied, ran: repeatStarted || Boolean(sequenceRestore) || workflowStarted || editingPaused }) === 'Build') setSection('Build');
+  }, [actionable]);
   // P0 approved UX (board 07): the blocker the chat explains on "explain / why? / não entendi" — the same projection the blocker panel shows.
   const blockerView = (() => {
     // The whole-workflow Review's own native-fee shortfall (prepared before any run exists): its numbers, for the same owner.
@@ -1396,6 +1402,11 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (KAN-25 §8.1): the Review the chat itself starts runs with the Chat's server-issued initiation
   // reference presented (`state/chat-initiation.ts`), so its run is recorded as Web Chat; the Editor's own controls never present it.
   const chatSimulate = () => chatInitiated(() => simulateAgain());
+  // BUILD-FLOFI-PRODUCT-FIX-010 (P12): the whole-workflow path has its own simulation, the one "Simulate workflow" runs. The chat starts that same one, in the same
+  // stage, instead of naming the button that does; what holds the button holds the chat, with its reason.
+  const wholeHeld = !groupedPrimary || workflowRunHere.started ? null : authoringIncomplete ? heldReason : checkingSimulation || !workflowRunHere.canReview ? 'Checking whether simulation is available on this network…' : null;
+  const wholeReview = !groupedPrimary || workflowRunHere.started ? null : { ...wholeReviewStatus(workflowRunHere), open: () => setTab('Execute'),
+    start: walletIssue || batchRunBlocked || wholeHeld ? null : () => { setTab('Simulate'); return chatInitiated(() => workflowRunHere.startReview()); } };
   const account = useCopilotAccount({ scope: conversationScope, conversation: conversationBinding?.id ?? String(workflowEpoch), shell: accountShell });
   const conversation = useFlofiConversation({ owner, epoch: workflowEpoch, direct: chatSurface, conversation: chatSurface ? conversationBinding : null, selectedWallet: conversationBinding ? chosenWallet : null,
     interfaceLanguage: language === 'PT' ? 'PT' : 'EN',
@@ -1415,13 +1426,13 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
       destinationLoading,
       destinationWalletAction: destinationActions ? { ...destinationActions.connect, retry: destinationActions.retry } : null,
       pendingEdits, resolveEdit, runtimeChecking, walletNetwork: reviewBinding.wallet.chain ? shellChainLabel(reviewBinding.wallet.chain) : null, networkError: walletConnection.error, networkErrorNotice: walletConnection.notice,
-      simulationBlocked: walletIssue ?? batchRunBlocked ?? (groupedPrimary ? workflowRunHere.started ? 'This workflow runs as one workflow run: follow it in Execute.'
-        : 'This workflow runs as one workflow run: choose Simulate workflow, then Continue to authorization and Execute workflow.'
+      wholeReview,
+      simulationBlocked: walletIssue ?? batchRunBlocked ?? (groupedPrimary ? workflowRunHere.started ? 'This workflow runs as one workflow run: follow it in Execute.' : wholeHeld
         : simulationDisabled || !actionable || lifecycleState.invalidWorkflow ? conversationDestinationIssue
           ?? simulationReason ?? 'Simulation is not available for this workflow.' : null),
       // P0 hotfix (locale contract): the same reason in either language, so the chat's message follows the interface language.
-      simulationBlockedIn: shown => walletIssueIn(shown) ?? (batchRunBlocked ? translate(shown, batchRunBlocked) : null) ?? (groupedPrimary ? translate(shown, workflowRunHere.started ? 'This workflow runs as one workflow run: follow it in Execute.'
-        : 'This workflow runs as one workflow run: choose Simulate workflow, then Continue to authorization and Execute workflow.')
+      simulationBlockedIn: shown => walletIssueIn(shown) ?? (batchRunBlocked ? translate(shown, batchRunBlocked) : null) ?? (groupedPrimary
+        ? workflowRunHere.started ? translate(shown, 'This workflow runs as one workflow run: follow it in Execute.') : wholeHeld && translate(shown, wholeHeld)
         : simulationDisabled || !actionable || lifecycleState.invalidWorkflow ? destinationIssueIn(shown, 'approve-embedded')
           ?? simulationReasonIn(shown) ?? translate(shown, 'Simulation is not available for this workflow.') : null),
       connectWallet: () => void walletConnection.connect(), account, startNewWorkflow, standing, ...conversationBinding ? { keepWorkflow, leaveWorkflow } : {}, perps: solanaPerps, executedActions, continuable: Boolean(sequence?.finished) || actionDone || groupedSingleDone || soleRestore?.status === 'COMPLETED', blocker: blockerView, editingPaused,
@@ -1461,7 +1472,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // Conversation), both mounted. A stage change shows its Plan; a reply that arrives while the Plan is shown marks the Conversation tab.
   const mobile = useMobilePane(tab, conversation.messages.reduce((count, message) => message.role === 'you' ? count : count + 1, 0));
   // "Show step" (the Assistant's plan overview) brings the card into view: the Plan pane is shown first, synchronously, so the Canvas can focus it.
-  const showStep = (nodeId: string) => { if (mobile.pane !== 'plan') flushSync(() => mobile.show('plan')); selectAction(nodeId); focusCanvasStep(nodeId); };
+  // BUILD-FLOFI-PRODUCT-FIX-010: only Create draws the cards a step is brought into view on, so from Simulate or Execute it is shown first ("View in plan" did nothing there).
+  const showStep = (nodeId: string) => { if (mobile.pane !== 'plan' || tab !== 'Build') flushSync(() => { if (mobile.pane !== 'plan') mobile.show('plan'); if (tab !== 'Build') setTab('Build'); }); selectAction(nodeId); focusCanvasStep(nodeId); };
   // BUILD-FLOFI-UX-EDITOR-FINOPS-001 (C2): the Review's validity ends at a known time; the Editor re-renders then, so Execute, its footer and the
   // Assistant say "expired" at once (the panels keep their own timers too). Never a request: only this render.
   const reviewUntil = groupedPrimary ? workflowRunHere.review?.validUntil ? Date.parse(workflowRunHere.review.validUntil) : null : lifecycleControls.view.expiresAt;

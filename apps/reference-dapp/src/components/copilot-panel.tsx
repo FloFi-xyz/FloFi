@@ -94,7 +94,6 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
   const presentation = useContext(CopilotPresentationContext);
   const log = useFollowLatest(copilot.enabled || conversation.direct, messages.length, busy);
   const last = messages.at(-1);
-  const resume = ASSIST_COPY[language === 'PT' ? 'PT' : 'EN'].resumeOption;
   // A plan opened without a marked turn (e.g. a saved workflow) predates the new conversation.
   // Leave it above the first request instead of attaching it to each new answer.
   const unmarked = Boolean(presentation?.after) && !messages.some(message => message.plan);
@@ -123,6 +122,8 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
     send(text);
   }
   const showLabels = copilot.enabled || conversation.direct;
+  // BUILD-FLOFI-PRODUCT-FIX-010: the open request's two answers are read with FloFi's last message, so they are in its language: the person's, when they write in another one than the page's.
+  const said = messages.findLast(message => message.role !== 'you'), pendingIn = said?.fixedLanguage && said.language ? said.language : language === 'PT' ? 'PT' : 'EN';
   /**
    * BUILD-FLOFI-AI-ORCHESTRATION-001: the cards of the conversation, each with the one button that does what it says. With a model reading, several can be open at once and each stays right below the
    * message that brought it (`at`), so a later answer is never pushed under them; otherwise they come after the last message, as before. Each is one element of the flat list below with a key of its
@@ -185,7 +186,7 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
           {/* BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P01): a Bitcoin-origin conversion completed in the chat (Relay's quote, Review, UniSat signature, status). */}
           {written.bitcoinBridge && <BitcoinBridgeChatCard {...written.bitcoinBridge.intent === 'BRIDGE' ? { request: written.bitcoinBridge.request } : { trackLatest: true }}/>}
           {/* MASTER-003 P12: only where the conversation holds no plan card (beside the Canvas, or without a presentation): that card has its own way to the Canvas. */}
-          {message.focus && !presentation?.after && <button type="button" className="quiet chat-view-in-plan" onClick={() => (showStep ?? focusCanvasStep)(message.focus!)}>{tr('View in plan')}</button>}
+          {message.focus && !presentation?.after && <button type="button" className="quiet chat-view-in-plan" onClick={() => (showStep ?? focusCanvasStep)(message.focus!)}>{message.fixedLanguage && message.language ? translate(message.language, 'View in plan') : tr('View in plan')}</button>}
           {message.cloakCard && CloakChatCard && <Suspense fallback={null}><CloakChatCard seed={message.cloakCard} edit={conversation.editPrivate} language={(message.language ?? language) === 'PT' ? 'PT' : 'EN'}/></Suspense>}
           {message.review && (!reviewInPanel || presentation?.reviews) && <ConversationReviewCard review={message.review} language={message.language ?? language}/>}
           {message.review && message.notes && message.notes.length > 0 && <ul className="copilot-notes">{message.notes.map((note, at) => <li key={at}>{tl(note)}</li>)}</ul>}
@@ -215,7 +216,7 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
       ...planAt === null && planCard ? [planCard] : []]}
     </div>
     {/* MASTER-003 P11: between the messages and the composer, on the composer's own measure (`.copilot-pending`). */}
-    {!busy && copilot.pendingAside?.() && <div className="copilot-pending"><ChatActions options={[resume, language === 'PT' ? 'Descartar pedido' : 'Discard request']} busy={!interactive} onPick={press()}/></div>}
+    {!busy && copilot.pendingAside?.() && <div className="copilot-pending"><ChatActions options={[ASSIST_COPY[pendingIn].resumeOption, pendingIn === 'PT' ? 'Descartar pedido' : 'Discard request']} busy={!interactive} onPick={press()}/></div>}
     {stageNote && <div className="chat-row chat-row-flofi copilot-stage-note" role="note"><FloFiAvatar/><div className="message system flofi"><p>{tr(stageNote)}</p></div></div>}
     {/* P0 approved UX (board 04): the label stays for assistive technology (visually hidden); Send is an icon inside the field, neutral until
         there is text, and shows a spinner while FloFi is answering. Submitting is unchanged. */}

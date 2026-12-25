@@ -48,6 +48,7 @@ import { CopyValue } from './copy-value';
 import { TechnicalBody, TechnicalGroup } from './technical-body';
 import { WALLET_BATCH_OUTCOME_UNKNOWN, canEndWorkflow, haltedAs, refusedInWallet, refusedPaymentEndsAt, walletBatchRefusalCode } from '../workflow-runs/state-machine';
 import { useLocale } from '../i18n/locale';
+import { translate } from '../i18n/translate';
 import { revalidatePortfolio } from '../appv2/portfolio-store';
 import { batchHandout, batchSponsorshipOf, evmWalletKind, isCirclePaid, keepBatchHandout, sendOwnBatch, sendWalletBatch, signCirclePaidGroup, signSolanaGroup, signUserOperation,
   walletBatchHashes, walletProfile } from './user-funded-browser';
@@ -1193,6 +1194,24 @@ export const STEP_REFUSAL: Readonly<Record<string, string>> = {
   SIMULATION_REVERTED: 'FloFi simulated the whole batch and step {0} would fail on chain now. Check its amount, balance and allowance; nothing was sent.',
   SWAP_MINIMUM_NOT_MET: 'The swap in step {0} would deliver less than its signed minimum now. Review again for a fresh quote.',
 };
+/** The panel's sentence for a Review's refusal: the step's number only when the Review names the step, otherwise the code's own placeholder-free words. */
+const refusalNotice = (refusal: NonNullable<EditorExecutionReview['refusal']>): readonly [string, string] => {
+  const step = refusal.step !== null ? STEP_REFUSAL[refusal.code] : undefined;
+  return step ? [step, String(refusal.step! + 1)] : [EXECUTION_REFUSAL[refusal.code] ?? (refusal.code.startsWith('SOLANA_BATCH_PAYMENT_') ? SOLANA_BATCH_FALLBACK
+    : 'FloFi cannot prepare this workflow now ({0}). Nothing was sent.'), refusal.code];
+};
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-010 (P12): where this workflow's simulation as a whole stands, as the chat says it: the same Review, and the same words for a
+ * refusal or an error, that the Simulate stage shows. A Review that ran out is none: it is simulated again.
+ */
+export function wholeReviewStatus(state: Pick<EditorWorkflowRunState, 'phase' | 'review' | 'error'>, now = Date.now()): { readonly state: 'NONE' | 'RUNNING' | 'READY' | 'REFUSED'; readonly reason?: (language: 'EN' | 'PT') => string } {
+  const { review, error } = state;
+  if (state.phase === 'reviewing') return { state: 'RUNNING' };
+  const said = (notice: readonly [string, string]) => (language: 'EN' | 'PT') => translate(language, ...notice);
+  if (error) return { state: 'REFUSED', reason: said([workflowRunErrorText(error), error]) };
+  if (review?.refusal) return { state: 'REFUSED', reason: said(refusalNotice(review.refusal)) };
+  return { state: review && !(review.validUntil && Date.parse(review.validUntil) <= now) ? 'READY' : 'NONE' };
+}
 const fmtTime = (iso: string, language: string) => new Date(iso).toLocaleTimeString(language === 'PT' ? 'pt-BR' : 'en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 /**
  * A native fee in wei as ETH by the shared rule of these fee sentences (`feeAmountText`): six significant digits rounded up, so an estimate or a
@@ -1343,11 +1362,7 @@ export function EditorWorkflowRunPanel({ state, actionsOutside = false, stage = 
   if (!state.visible) return null;
   const expired = Boolean(review?.validUntil && Date.parse(review.validUntil) <= now);
   const busy = ['reviewing', 'authorizing', 'proving', 'wallet', 'confirming'].includes(phase);
-  // A step number only when the Review names the step (never step 1 by default); otherwise the code's own placeholder-free words.
-  const stepRefusal = review?.refusal && review.refusal.step !== null ? STEP_REFUSAL[review.refusal.code] : undefined;
-  const refusal = !review?.refusal ? null : stepRefusal ? tr(stepRefusal, String(review.refusal.step! + 1))
-    : tr(EXECUTION_REFUSAL[review.refusal.code] ?? (review.refusal.code.startsWith('SOLANA_BATCH_PAYMENT_') ? SOLANA_BATCH_FALLBACK
-      : 'FloFi cannot prepare this workflow now ({0}). Nothing was sent.'), review.refusal.code);
+  const refusal = review?.refusal ? tr(...refusalNotice(review.refusal)) : null;
   const runStep = (index: number) => run?.steps.find(s => s.index === index) ?? null;
   const plannedOf = (index: number) => run?.groups.flatMap(g => g.planned?.steps ?? []).find(s => s.index === index) ?? null;
   const currentGroup = run?.groups.find(g => g.steps[0] <= run.currentStep && run.currentStep <= g.steps[1]) ?? null;

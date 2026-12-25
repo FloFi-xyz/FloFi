@@ -29,7 +29,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   ACCOUNT_MOVE_IN_PROGRESS: 'This sign-in is being moved to another FloFi account. Try again in a few minutes.',
   ACCOUNT_MOVE_EXPIRED: 'Moving this sign-in took too long, so nothing changed. Start again from the account you want to close.',
   ACCOUNT_MOVE_USED: 'That move was already completed.',
-  ACCOUNT_MOVE_TARGET_UNKNOWN: 'That sign-in does not open a FloFi account yet. Sign in with a method of the account that keeps everything.',
+  ACCOUNT_MOVE_TARGET_UNKNOWN: 'That sign-in does not open a FloFi account yet. Sign in with a method of the account that keeps everything, or cancel joining to start a new account with it.',
   ACCOUNT_MOVE_SAME_ACCOUNT: 'You signed in to the account you are closing. Sign in to the other FloFi account, the one that keeps everything.',
   ACCOUNT_MOVE_INVALID: 'FloFi could not confirm this move, so nothing changed. Start again.',
   ACCOUNT_MOVE_PRIVY_HELD: 'That sign-in also belongs to another FloFi account, so FloFi did not close anything.',

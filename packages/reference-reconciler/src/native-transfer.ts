@@ -20,7 +20,7 @@
  * through relays that do not use its nonce, so when the block's balance changes are not exactly this transfer's the proof is the transaction and
  * receipt (`reconciliationScope: 'TRANSACTION'`). A standard account (EOA) is reconciled exactly as before.
  */
-import { EIP7702_DELEGATE_NAMES, erc7710, rpcRecord, rpcHash, supplyHex, supplyHash, supplyArtifactHash, nativeTransferProfile,
+import { EIP7702_DELEGATE_NAMES, erc7710, nativeRecipientRefusal, rpcRecord, rpcHash, supplyHex, supplyHash, supplyArtifactHash, nativeTransferProfile,
   type NativeTransferReview, type TransferRpc } from '@defi-workflow-engine/reference-compiler';
 import { transferL1FeeOracle } from '@defi-workflow-engine/action-registry';
 import { hashJournalBytes, type EvidenceBundle, type ExecutionJournal } from '@defi-workflow-engine/workflow-contracts';
@@ -147,7 +147,8 @@ export async function reconcileNativeTransfer(review: NativeTransferReview, atte
         throw new Error('TRANSFER_RECIPIENT_CODE_MISMATCH');
       // A reviewed value-only call can run the recipient's receive/fallback code. The owner debit is still exact below.
       // A Smart Account's self-transfer runs its reviewed delegate's receive(), which logs nothing.
-      if ((review.state.recipientCodeHash === undefined || recipientCode === '0x' || review.recipient === owner) && logs.length) throw new Error('TRANSFER_LOGS_MISMATCH');
+      // The same for a recipient that is one (P07, BUILD-FLOFI-PRODUCT-FIX-010): only a contract may log.
+      if ((review.state.recipientCodeHash === undefined || nativeRecipientRefusal(recipientCode) === null || review.recipient === owner) && logs.length) throw new Error('TRANSFER_LOGS_MISMATCH');
     }
     if (token) {
       const records = logs.map(rpcRecord);

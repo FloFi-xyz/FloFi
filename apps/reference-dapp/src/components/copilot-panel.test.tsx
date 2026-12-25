@@ -265,6 +265,10 @@ describe('P1-03: "View in plan" on a chat change', () => {
     const { focus: _focus, ...plain } = change; void _focus;
     expect(page('EN', [plain])).not.toContain('View in plan');
   });
+  it('BUILD-FLOFI-PRODUCT-FIX-010: is in the language of its message when the person writes in another one than the page\'s', () => {
+    const change: ChatMessage = { id: 1, role: 'flofi', language: 'PT', fixedLanguage: true, text: 'Swap: 10 → 5 USDC.', focus: 'node-002' };
+    expect(page('EN', [change])).toContain('>Ver no plano</button>');
+  });
   it('MASTER-003 P10: a confirmation shows the mark of each step it names before its words, which stay readable as they are; any other message has none', () => {
     const change: ChatMessage = { id: 1, role: 'flofi', language: 'EN', text: 'Swap: 10 → 5 USDC.' }, steps = [{ action: 'Swap', provider: 'Uniswap V3' }, { action: 'Bridge', provider: 'Universal Router' }];
     const html = page('EN', [{ ...change, steps }]);
@@ -296,6 +300,11 @@ describe('MASTER-003 P11: the pending request\'s answers line up with the compos
     const base = conversation(true, [{ id: 1, role: 'ai', text: 'Slippage is a limit.' }]);
     return renderToStaticMarkup(createElement(CopilotPanel, { interactive, conversation: { ...base, busy, copilot: { ...base.copilot, pendingAside: () => true } } as typeof base }));
   };
+  it('BUILD-FLOFI-PRODUCT-FIX-010: is in the language of the conversation, not of the page, when the person writes in another one', () => {
+    const base = conversation(true, [{ id: 1, role: 'you', text: 'troca 1.000 USDC por ETH' }, { id: 2, role: 'ai', language: 'PT', fixedLanguage: true, text: 'Em qual rede?' }]);
+    const html = renderToStaticMarkup(createElement(CopilotPanel, { conversation: { ...base, copilot: { ...base.copilot, pendingAside: () => true } } as typeof base }));
+    expect(html).toMatch(/>Continuar meu pedido</); expect(html).toMatch(/>Descartar pedido</); expect(html).not.toMatch(/Continue my request|Discard request/);
+  });
   it('is one group, right above the composer, with both answers once: the way on first, the discard as a plain choice', () => {
     const html = pending();
     expect(html).toMatch(/<\/div><div class="copilot-pending"><div class="copilot-options" role="group"[^>]*>(?:<button[^>]*>[^<]*<\/button>){2}<\/div><\/div><form class="chat-form">/);

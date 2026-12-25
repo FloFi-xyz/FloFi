@@ -185,6 +185,8 @@ export const portugueseAppV2: Readonly<Record<string, string>> = {
   'View execution history': 'Ver histórico de execuções',
   // Sign-in
   'Create a wallet with email or Google': 'Criar carteira com email ou Google',
+  'Sign in with email or Google': 'Entrar com email ou Google', 'The account you want to keep': 'A conta que você quer manter', 'The account you are using': 'A conta que você está usando',
+  'You have 15 minutes to finish. Nothing changes until you confirm it.': 'Você tem 15 minutos para concluir. Nada muda até você confirmar.', 'Cancel and sign in normally': 'Cancelar e entrar normalmente',
   'The wallet is yours. Ready in seconds.': 'A carteira é sua. Fica pronta em segundos.',
   'or use your wallet': 'ou use a sua carteira',
   'Browser wallet': 'Carteira do navegador',

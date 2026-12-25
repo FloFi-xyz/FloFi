@@ -30,6 +30,9 @@ export const portugueseExecutionUx: Readonly<Record<string, string>> = {
     'Transferência reconciliada de forma independente. Enviado {0}; o destinatário recebeu {1}; taxa {2}.',
   // Readable simulation errors.
   'Connect the wallet that will sign this workflow, then simulate again.': 'Conecte a carteira que vai assinar este fluxo e simule novamente.',
+  'This address is a contract, not a wallet. FloFi sends ETH only to wallets on this network. Use another address.': 'Este endereço é um contrato, não uma carteira. A FloFi só envia ETH para carteiras nesta rede. Use outro endereço.',
+  'This address is a smart account (EIP-7702) whose code FloFi has not reviewed, so ETH is not sent to it. Use another address.': 'Este endereço é uma smart account (EIP-7702) cujo código a FloFi não revisou, então o ETH não é enviado para ele. Use outro endereço.',
+  'The destination address changed after this review. Nothing was sent. Simulate again.': 'O endereço de destino mudou depois desta revisão. Nada foi enviado. Simule de novo.',
   'Check the destination address. It must be a valid wallet address on this network, not a token or program account.':
     'Verifique o endereço de destino. Tem de ser um endereço de carteira válido nesta rede, não uma conta de token nem de programa.',
   'This token uses a token feature FloFi cannot verify safely. Nothing was simulated or sent.':

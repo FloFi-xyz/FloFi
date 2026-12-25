@@ -85,8 +85,8 @@ export const portugueseIdentityRecovery: Readonly<Record<string, string>> = {
   'Moving this sign-in took too long, so nothing changed. Start again from the account you want to close.':
     'Levar este login demorou demais, então nada mudou. Comece de novo pela conta que você quer fechar.',
   'That move was already completed.': 'Essa mudança já foi concluída.',
-  'That sign-in does not open a FloFi account yet. Sign in with a method of the account that keeps everything.':
-    'Esse login ainda não abre uma conta FloFi. Entre com um método da conta que fica com tudo.',
+  'That sign-in does not open a FloFi account yet. Sign in with a method of the account that keeps everything, or cancel joining to start a new account with it.':
+    'Esse login ainda não abre uma conta FloFi. Entre com um método da conta que fica com tudo ou cancele a junção para criar uma conta nova com ele.',
   'You signed in to the account you are closing. Sign in to the other FloFi account, the one that keeps everything.':
     'Você entrou na conta que está fechando. Entre na outra conta FloFi, a que fica com tudo.',
   'FloFi could not confirm this move, so nothing changed. Start again.': 'A FloFi não conseguiu confirmar esta mudança, então nada mudou. Comece de novo.',

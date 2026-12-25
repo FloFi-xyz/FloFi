@@ -175,6 +175,13 @@ export type ConversationBridge = LifecycleView & {
   readonly simulate: () => void | Promise<void>; readonly simulationBlocked: string | null;
   /** P0 hotfix (locale contract): the same reason rendered in a given language, so FloFi's message follows the interface language. */
   readonly simulationBlockedIn?: ((language: ConversationLanguage) => string | null) | undefined;
+  /**
+   * BUILD-FLOFI-PRODUCT-FIX-010 (P12): set while this workflow is simulated and authorized as a whole (one run for every step, or one card run as a run).
+   * The chat then starts the same read-only simulation as the Canvas's "Simulate workflow" (`start`; null: it cannot start now, `simulationBlocked` says
+   * why), says its result, and `open` shows the authorization stage. It never authorizes: that is the owner's own click there.
+   */
+  readonly wholeReview?: { readonly state: 'NONE' | 'RUNNING' | 'READY' | 'REFUSED'; readonly reason?: ((language: ConversationLanguage) => string) | undefined;
+    readonly start: (() => void | Promise<void>) | null; readonly open: () => void } | null | undefined;
   readonly controls: ExecutionControls;
   readonly networkAction?: { readonly label: string; readonly labelIn?: (language: ConversationLanguage) => string; readonly network?: string; readonly disabled: boolean; request(): void } | undefined;
   readonly connectWallet: () => void; readonly startNewWorkflow?: (() => void) | undefined;
@@ -475,6 +482,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   const turnRef = useRef<{ readonly text: string; readonly separate: boolean; readonly base: Workflow; /** A model read this message, so nothing here does. */ readonly agent?: boolean;
     /** Where the person wants it, as the model read it (`CopilotReply.placement`). */ readonly placement?: 'NEW' | 'CONTINUE' | undefined } | null>(null);
   const reviewLock = useRef<{ scope: number; key: string | null; sawBusy: boolean; settled: boolean; language: ConversationLanguage; continuation?: boolean } | null>(null);
+  /** P12: the whole-workflow simulation the chat started, until its end is said. `handed`: that path turned out not to run this workflow. */
+  const wholeWatch = useRef<{ readonly scope: number; readonly language: ConversationLanguage; readonly key: string; settled: boolean; handed: boolean } | null>(null);
   /**
    * The execution the chat follows. `start` (BUILD-FLOFI-CHAT-E2E-FIX-002) exists only while the chat's own wallet request is starting: the runtime
    * error it saw then, and whether the authorize/request controls became active, so a start that ends without any execution record is reported.
@@ -672,7 +681,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     pendingBudget.current = null; lock.current = false; setSending(false); setPendingChatMessage(null);
     copilot.clear();
     if (history?.length) copilot.recall?.(next, guarded.map(record => record.card));
-    pendingCommit.current = null; lastCommit.current = null; reviewLock.current = null; watch.current = null; restored.current = null;
+    pendingCommit.current = null; lastCommit.current = null; reviewLock.current = null; wholeWatch.current = null; watch.current = null; restored.current = null;
     resume.current = null; handover.current = null; lastReview.current = null; requote.current = null; declined.current = new Set(); finished.current = null;
     // P08 (BUILD-FLOFI-PRODUCT-FIX-002): a reopened conversation keeps the language its person was writing in (or chose), never the interface's by default.
     const exact = (text: string) => { const now = latest.current; try { parseLocalCommand(text, now.state.workflow, now.context, wallet.account); return true; } catch { return false; } };
@@ -727,7 +736,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     copilot.clear();
     // With a model reading, the thread that stays is still what was said: it is remembered as when the conversation is opened again, whatever opened the plan (a message, a card, Saved plans).
     if (copilot.agentic?.() === true) copilot.recall?.(shownMessages.current);
-    pendingCommit.current = null; lastCommit.current = null; reviewLock.current = null; watch.current = null; restored.current = null;
+    pendingCommit.current = null; lastCommit.current = null; reviewLock.current = null; wholeWatch.current = null; watch.current = null; restored.current = null;
     resume.current = null; handover.current = null; lastReview.current = null; requote.current = null; declined.current = new Set(); finished.current = null;
   }
   /**
@@ -878,14 +887,14 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       const promised = resume.current?.until === 'WALLETS' ? resume.current : null;
       if (promised && promised.scope === session.current) say(promised.scope, promised.language, (_, c) => [c.walletsResumeDropped, { options: [c.review] }]);
       copilot.clear(true); setGuardianCards([]);
-      watch.current = null; reviewLock.current = null; resume.current = null; handover.current = null; requote.current = null; lastReview.current = null;
+      watch.current = null; reviewLock.current = null; wholeWatch.current = null; resume.current = null; handover.current = null; requote.current = null; lastReview.current = null;
     }
   }, [ownerKey]);
   useEffect(() => {
     // Approval surfaces: a reopened workflow keeps the conversation, but no open question of the previous workflow.
     // BUILD-FLOFI-E2E-RELIABILITY-001: the previous workflow's follow-up (and its permission to re-quote by itself) does not carry over either.
     if (lastWorkflow.current !== workflowId) { lastWorkflow.current = workflowId; if (direct || pendingCommit.current?.prepared) return; setQuestion(null); pendingCommit.current = null; lastCommit.current = null;
-      watch.current = null; reviewLock.current = null; requote.current = null; resume.current = null; handover.current = null; finished.current = null; }
+      watch.current = null; reviewLock.current = null; wholeWatch.current = null; requote.current = null; resume.current = null; handover.current = null; finished.current = null; }
   }, [workflowId]);
 
   // A committed chat change is confirmed from the stored workflow once it lands; a refused or superseded commit says so.
@@ -931,6 +940,13 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       const confirmation = commit.confirmation;
       say(scope, commit.language, (language, c) => [confirmation[language], { notes: [...apart(c), ...commitNotes(commit, language)], options: [c.review, c.undo] }], commit.role, about);
       if (changed.length) highlightCanvasSteps(changed);
+      setQuestion({ open: { kind: 'NEXT_STEP', workflowId: stored.workflowId, revision: stored.revision }, language: commit.language });
+      return;
+    }
+    // P08 (BUILD-FLOFI-PRODUCT-FIX-010): its last step left. There is no other step to speak of and nothing to review: the plan is cancelled, and said so.
+    if (actionable(commit.before) && !actionable(stored)) {
+      const view = latest.current.bridge, clean = !view.standing && !currentExecution(view.progress) && !executed?.executed && !view.workflowRun?.run;
+      say(scope, commit.language, (language, c) => [clean ? c.cancelledClean : c.cancelled, { notes: [...apart(c), ...commitNotes(commit, language)], options: [c.startAnother, c.undo] }], commit.role, about);
       setQuestion({ open: { kind: 'NEXT_STEP', workflowId: stored.workflowId, revision: stored.revision }, language: commit.language });
       return;
     }
@@ -1012,7 +1028,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     // An unfinished one was kept before it is left (`handle`); the plan of one that ran to its end is kept beside its record when it can be.
     if (latest.current.bridge.standing !== 'OPEN') void latest.current.bridge.keepWorkflow?.();
     latest.current.bridge.leaveWorkflow?.();
-    setQuestion(null); extending.current = null; held.current = null; next.current = null; lastCommit.current = null; reviewLock.current = null; watch.current = null; restored.current = null;
+    setQuestion(null); extending.current = null; held.current = null; next.current = null; lastCommit.current = null; reviewLock.current = null; wholeWatch.current = null; watch.current = null; restored.current = null;
     resume.current = null; handover.current = null; lastReview.current = null; requote.current = null; declined.current = new Set(); finished.current = null;
   }
   /** The empty workflow a request starts apart. One that takes its amount from a workflow FloFi prepared ("the same amount") is as private as that one. */
@@ -1463,6 +1479,23 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       return [c.inProgress(where || translate(language, 'Execution in progress'), next), canCheck ? { options: [c.checkStatus] } : {}];
     });
   }
+  /** P12: the workflow a whole-workflow simulation was asked for: an edit, another workflow or another wallet ends that ask. */
+  const wholeKey = (view: ConversationBridge) => JSON.stringify([view.workflow.workflowId, view.workflow.revision, view.wallet.account ?? null]);
+  /**
+   * P12: the whole-workflow simulation, asked for in the chat (`ConversationBridge.wholeReview`). A valid one is opened where the owner authorizes it; a
+   * running one is said; otherwise it starts, and `wholeWatch` says how it ended. False: it cannot start now, and the blocked reason answers.
+   */
+  function startWholeReview(scope: number, language: ConversationLanguage, view: ConversationBridge, whole: NonNullable<ConversationBridge['wholeReview']>, fresh: boolean): boolean {
+    if (whole.state === 'RUNNING') { say(scope, language, (_, c) => c.busy); return true; }
+    if (whole.state === 'READY' && !fresh) { wholeWatch.current = null; whole.open(); say(scope, language, (_, c) => c.wholeOpened); return true; }
+    const start = whole.start;
+    if (!start) return false;
+    const next = { scope, language, key: wholeKey(view), settled: false, handed: false };
+    wholeWatch.current = next;
+    say(scope, language, (_, c) => fresh ? c.refreshing : c.reviewStarting);
+    void Promise.resolve().then(start).catch(() => undefined).finally(() => { if (wholeWatch.current === next) { next.settled = true; setTick(n => n + 1); } });
+    return true;
+  }
   /**
    * `auto`: FloFi continues this review by itself (a resume after a network switch, an edit, a runtime's answer or the destination's wallets
    * being read; `network` for the last). Such a review never starts a simulation that may ask the wallet to sign in: it is offered instead.
@@ -1489,6 +1522,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     const sequence = view.sequence;
     if (sequence?.finished) { offerNextSteps(scope, language, language => [completedSequenceText(language, sequence), []], true); return; }
     if (sequence?.awaitingDelivery) { say(scope, language, (_, c) => [c.awaitingDelivery(sequence.current), view.controls.canCheck ? { options: [c.checkStatus] } : {}]); return; }
+    if (view.wholeReview && startWholeReview(scope, language, view, view.wholeReview, fresh)) return;
     // The current Review is still approvable (also a fresh Review for the rest of a started run): present it as the Canvas does — unless the owner
     // asked for a fresh quote before anything was requested (BUILD-FLOFI-BRIDGE-LIVE-FIX-003), which re-simulates and retires the unused Review.
     // BUILD-FLOFI-E2E-RELIABILITY-001: a run that already has a confirmed request continues with a Review of its next request only.
@@ -1553,6 +1587,26 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     else if (!announced) say(scope, language, (language, c) => c.continuationRefreshing(translate(language, nextRequest!.next)));
     void Promise.resolve().then(view.simulate).catch(() => undefined).finally(() => { if (reviewLock.current === next) { next.settled = true; setTick(n => n + 1); } });
   }
+  // P12: how the whole-workflow simulation the chat started ended, said once: ready (its Review button opens the authorization), refused with the reason the
+  // Simulate stage shows, or not possible for this workflow, which then goes on with its own step's simulation (the shell may have started it already).
+  useEffect(() => {
+    const asked = wholeWatch.current, view = latest.current.bridge, whole = view.wholeReview;
+    if (!asked?.settled) return;
+    if (asked.scope !== session.current || asked.key !== wholeKey(view)) { wholeWatch.current = null; return; }
+    if (whole?.state === 'RUNNING' || whole?.state === 'NONE') return;
+    if (!whole) {
+      // The shell's own fallback starts in this same commit: its answer is awaited before anything else is started.
+      if (!asked.handed) { asked.handed = true; setTimeout(() => setTick(n => n + 1), 50); return; }
+      wholeWatch.current = null;
+      if (view.source.state.busy) { reviewLock.current = { scope: asked.scope, key: view.authorization.key, sawBusy: true, settled: false, language: asked.language, continuation: false }; return; }
+      startReview(asked.scope, asked.language, false, false, {});
+      return;
+    }
+    wholeWatch.current = null;
+    const reason = whole.reason;
+    if (whole.state === 'READY') say(asked.scope, asked.language, (_, c) => [c.wholeReady, { options: [c.review] }]);
+    else if (whole.state === 'REFUSED' && reason) say(asked.scope, asked.language, (language, c) => [c.reviewFailed(reason(language)), { options: [c.review] }]);
+  });
   useEffect(() => {
     const current = reviewLock.current;
     if (!current) return;

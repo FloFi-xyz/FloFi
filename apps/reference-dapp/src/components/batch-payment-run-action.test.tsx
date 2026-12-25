@@ -18,7 +18,7 @@ vi.mock('../app/approve-action', () => {
 });
 vi.mock('./user-funded-browser', () => ({ evmWalletKind: () => 'INJECTED', batchHandout: () => undefined, batchSponsorshipOf: () => null, keepBatchHandout: () => undefined, sendWalletBatch: vi.fn(), signSolanaGroup: vi.fn(), signUserOperation: vi.fn(), walletBatchHashes: vi.fn(), walletProfile: vi.fn() }));
 vi.mock('./wallet-proof', () => ({ useWalletProof: () => ({ proveEvm: vi.fn() }) }));
-const { BATCH_RUN_BLOCKED, EditorWorkflowSimulateAction, batchPaymentRunBlocked } = await import('./editor-workflow-run');
+const { BATCH_RUN_BLOCKED, EditorWorkflowSimulateAction, batchPaymentRunBlocked, wholeReviewStatus } = await import('./editor-workflow-run');
 const { LocaleProvider } = await import('../i18n/locale');
 const { portuguese } = await import('../i18n/pt');
 import type { EditorWorkflowRunState } from './editor-workflow-run';
@@ -77,5 +77,22 @@ describe('FE-BATCH-04: a lone Batch Payment keeps its whole-workflow action, clo
     expect(closed).toContain('<p role="status">Sign in to your FloFi account to simulate and run this Batch Payment.</p>');
     const pt = renderToStaticMarkup(<LocaleProvider initialLanguage="PT"><EditorWorkflowSimulateAction state={state({ stepByStep: true })} disabled reason={BATCH_RUN_BLOCKED.ATOMIC_ONLY}/></LocaleProvider>);
     expect(pt).toContain(portuguese[BATCH_RUN_BLOCKED.ATOMIC_ONLY]!);
+  });
+});
+
+describe('BUILD-FLOFI-PRODUCT-FIX-010 (P12): what the chat says about a whole-workflow simulation is what the Simulate stage shows', () => {
+  const NOW = Date.parse('2026-12-24T18:00:00.000Z'), review = (patch: Partial<EditorExecutionReview> = {}) => ({ mode: 'ONE_WALLET_CONFIRMATION', refusal: null,
+    validUntil: '2026-12-24T18:01:00.000Z', ...patch }) as unknown as EditorExecutionReview;
+  const status = (patch: Partial<EditorWorkflowRunState>, now = NOW) => wholeReviewStatus(state(patch), now);
+  it('none, running, ready while the Review is valid, and none again once it ran out', () => {
+    expect(status({}).state).toBe('NONE'); expect(status({ phase: 'reviewing', review: review() }).state).toBe('RUNNING');
+    expect(status({ phase: 'reviewed', review: review(), grouped: true })).toEqual({ state: 'READY' });
+    expect(status({ phase: 'reviewed', review: review(), grouped: true }, NOW + 60_000).state).toBe('NONE');
+  });
+  it('a refusal and an error in the panel\'s own words, in either language, naming the step only when the Review does', () => {
+    const refused = status({ phase: 'reviewed', review: review({ refusal: { code: 'SIMULATION_REVERTED', step: 1 } } as Partial<EditorExecutionReview>) });
+    expect(refused.state).toBe('REFUSED'); expect(refused.reason!('EN')).toContain('step 2 would fail'); expect(refused.reason!('PT')).not.toContain('would fail'); expect(refused.reason!('PT')).toContain('2');
+    const failed = status({ error: 'EVM_WALLET_REQUIRED' });
+    expect(failed.state).toBe('REFUSED'); expect(failed.reason!('PT')).not.toBe(failed.reason!('EN')); expect(failed.reason!('EN')).not.toContain('{0}');
   });
 });

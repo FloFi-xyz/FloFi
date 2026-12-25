@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createNativeTransferNode, createTokenTransferNode, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { VERIFIED_EIP7702_DELEGATES } from '@defi-workflow-engine/reference-compiler';
 import type { AssetCatalog, CanonicalAsset } from '@defi-workflow-engine/action-registry';
 import { createRobinhoodTransferService } from './robinhood-transfer-service';
 import { asset, createRobinhoodMockChain, OFFICIAL_REGISTRY_TEXT, officialCatalog, type RobinhoodMockChain } from './robinhood-mainnet.test-harness';
@@ -96,6 +97,36 @@ describe('Robinhood Chain mainnet transfers', () => {
     await expect(service().simulate(flow(createNativeTransferNode('node-002', { chain: 'eip155:4663', amount: '1', recipient: contract })), owner)).rejects.toThrow('TRANSFER_RECIPIENT_NOT_EOA');
     chain.state.native.set(owner, 1n);
     await expect(service().simulate(tokenTransfer(usdg, '1'), owner)).rejects.toThrow('TRANSFER_INSUFFICIENT_ETH');
+  });
+  describe('BUILD-FLOFI-PRODUCT-FIX-010 (P07): ETH to a wallet that is a smart account', () => {
+    const eth = () => flow(createNativeTransferNode('node-002', { chain: 'eip155:4663', amount: '1000000000000000', recipient: friend }));
+    const delegateTo = (address: string) => { chain.state.codeOverride.set(friend, '0xef0100' + address.slice(2)); };
+    it.each(VERIFIED_EIP7702_DELEGATES)('goes to an address whose delegate FloFi reviewed (%s), its code bound into the Review and proven at inclusion', async delegate => {
+      const plain = await service().simulate(eth(), owner); expect(plain.review.state).not.toHaveProperty('recipientCodeHash');
+      delegateTo(delegate); const { simulated, record } = await execute(service(), eth());
+      expect(simulated.review.state.recipientCodeHash).toMatch(/^sha256:|^0x/); expect(simulated.review.commitment).not.toBe(plain.review.commitment);
+      expect(record).toMatchObject({ verdict: 'RECONCILED', error: null }); expect(chain.state.native.get(friend)).toBe(1_000_000_000_000_000n);
+    });
+    it('is still refused for any other delegate, whose code could act on the ETH, and for a contract, each with its own reason', async () => {
+      delegateTo('0x' + '9'.repeat(40)); await expect(service().simulate(eth(), owner)).rejects.toThrow('TRANSFER_RECIPIENT_DELEGATION_UNVERIFIED');
+      for (const code of ['0x6080604052', '0xef0100' + '0'.repeat(40), '0xef0100' + VERIFIED_EIP7702_DELEGATES[0]!.slice(2) + '00']) {
+        chain.state.codeOverride.set(friend, code); await expect(service().simulate(eth(), owner), code).rejects.toThrow('TRANSFER_RECIPIENT_NOT_EOA');
+      }
+    });
+    it('needs a new Review when the address changed since: before the attempt, and again before the wallet is asked', async () => {
+      const s = service(), workflow = eth(), start = async () => { const run = await s.simulate(workflow, owner); await s.review(run.id, run.review.commitment, workflow); return run.id; };
+      // A plain address that became a smart account, and a reviewed smart account that changed its delegate.
+      let id = await start(); delegateTo('0x' + '9'.repeat(40)); await expect(s.begin(id, owner, workflow)).rejects.toThrow('TRANSFER_RECIPIENT_CODE_CHANGED_REVIEW_REQUIRED'); expect((await s.load(id)).attempt).toBeNull();
+      delegateTo(VERIFIED_EIP7702_DELEGATES[0]!); id = await start(); delegateTo('0x' + '9'.repeat(40)); await expect(s.begin(id, owner, workflow)).rejects.toThrow('TRANSFER_RECIPIENT_CODE_CHANGED_REVIEW_REQUIRED');
+      chain.state.codeOverride.delete(friend); id = await start(); await s.begin(id, owner, workflow); delegateTo('0x' + '9'.repeat(40));
+      await expect(s.handoff(id)).rejects.toThrow('TRANSFER_RECIPIENT_CODE_CHANGED_REVIEW_REQUIRED'); expect((await s.load(id)).attempt?.state).toBe('PREPARED');
+    });
+    it('never reconciles when the address was another smart account by the time the ETH arrived', async () => {
+      delegateTo(VERIFIED_EIP7702_DELEGATES[0]!); const s = service(), workflow = eth(), run = await s.simulate(workflow, owner); await s.review(run.id, run.review.commitment, workflow);
+      const { transaction } = await s.begin(run.id, owner, workflow); await s.handoff(run.id); delegateTo('0x' + '9'.repeat(40));
+      await s.report(run.id, { kind: 'HASH', hash: chain.apply(transaction) }); chain.mine(2); const record = await s.observe(run.id);
+      expect(record.verdict).not.toBe('RECONCILED'); expect(record.observations.at(-1)!.reason).toBe('TRANSFER_RECIPIENT_CODE_MISMATCH');
+    });
   });
   it('refuses begin without the real-funds opt-in, before any nonce is reserved or attempt prepared', async () => {
     const s = service({ executionEnabled: false }), workflow = tokenTransfer(usdg, '1000000');
