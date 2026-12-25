@@ -63,7 +63,9 @@ test('Portuguese conversation: network question, a correction of the committed s
   await revision(page, 2);
   await ask(page, 'Remove o primeiro passo.');
   await expect(copilotSays(page)).toContainText('Interpretado como remover o passo 1');
-  await expect(copilotSays(page)).toContainText('Removido do seu fluxo: Depositar.');
+  // It was the only step (BUILD-FLOFI-PRODUCT-FIX-010, P08): the workflow is cancelled, with the way to start again and to undo.
+  await expect(copilotSays(page)).toContainText('Fluxo cancelado. Nada foi assinado nem enviado.');
+  await expect(copilotSays(page).getByRole('button', { name: 'Desfazer esta alteração' })).toBeVisible();
   await revision(page, 3);
   await expect(node(page, 'node-002')).toHaveCount(0);
   expect(await supplySendCount(page)).toBe(0);
