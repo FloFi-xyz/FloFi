@@ -17,6 +17,7 @@ import { localCatalogNetworkMode } from '../server/catalog-networks';
 import { createManagedWalletEvm, type ManagedEvmBroadcast, type ManagedEvmExpected, type ManagedEvmFees, type ManagedWalletEvm } from '../server/managed-wallet-evm';
 import { resolveManagedSigning, type CircleSigningRun, type ManagedSigningDeps, type ManagedSigningRequest, type ManagedSigningResult } from '../server/managed-signing';
 import { platformStateHost } from '../server/platform-state-host';
+import { strategyCatalogPreparer } from '../server/authoring-catalogs';
 import { createPgWorkflowRunStore } from '../workflow-runs/pg-store';
 import { externalStepWorkflow, externalWalletRequestRefusal, loadedOwnerStepDeliveryRefusal } from '../workflow-runs/external-step';
 import { preparedGroupDeliveryRefusal } from '../workflow-runs/user-funded-pass';
@@ -114,7 +115,7 @@ async function loadGroupRun(runId: string) {
 async function loadCircleSigningRun(runId: string, strategy: 'EVM_USER_OPERATION' | 'EVM_WALLET_BATCH' = 'EVM_USER_OPERATION'): Promise<CircleSigningRun> {
   const { store, loaded: { run, groups } } = await loadGroupRun(runId);
   const group = groups.find(g => g.state === 'PREPARED' && g.strategy === strategy && g.stepFrom <= run.currentStep && run.currentStep <= g.stepTo);
-  const refusal = group ? preparedGroupDeliveryRefusal(run, group, await store.steps(runId)) : null;
+  const refusal = group ? await preparedGroupDeliveryRefusal(run, group, await store.steps(runId), strategyCatalogPreparer(process.env)) : null;
   if (refusal) throw new Error(refusal);
   return { run, groups };
 }

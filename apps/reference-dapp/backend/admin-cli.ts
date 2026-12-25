@@ -40,6 +40,9 @@
  *   release-attention [--run ID] [--limit 100] [--apply --approval-ref REF]
  *                                                                         dry run by default; --apply releases attention flags set only by stopped
  *                                                                         evidence archives whose bundle is now archived (audited; nothing else changes)
+ *   settle-wallet-batches [--limit 100] [--run ID [--apply --approval-ref REF]]
+ *                                                                         dry run by default; --apply queues ONE run, whose last Support check proved that its
+ *                                                                         wallet batch never ran, for the worker's own proof (audited; no record is changed)
  *
  * BUILD-FLOFI-RECONCILIATION-PRIVACY-UX-001 — privacy procedures (docs/deploy/ADMIN.md#privacy-and-retention). Nothing is deleted without an
  * approval reference; a wallet is read from standard input (`--wallet-stdin`), never from an argument.
@@ -113,10 +116,10 @@ async function main(): Promise<void> {
     }
     await assertSchemaCompatible(db, SHIPPED_MIGRATIONS);
     // A dry run of a repair command reads one READ ONLY snapshot: it cannot write even by mistake.
-    const readOnlyReconciliation = (command === 'reconcile-history' || command === 'release-attention') && !values.apply;
+    const repair = command === 'reconcile-history' || command === 'release-attention' || command === 'settle-wallet-batches', readOnlyReconciliation = repair && !values.apply;
     const run = (database: typeof db) => runAdminCommand(command as AdminCommand, values, database, tenantId,
       { env: process.env, adminKey, wallet: readWallet, now: () => new Date() });
-    if (command !== 'reconcile-history' && command !== 'release-attention') await ensureTenant(db, tenantId);
+    if (!repair) await ensureTenant(db, tenantId);
     const out = readOnlyReconciliation ? await readOnlySnapshot(db, run) : await run(db);
     process.stdout.write(JSON.stringify({ tenantId, ...out }, null, 2) + '\n');
   } finally { await db.close(); }

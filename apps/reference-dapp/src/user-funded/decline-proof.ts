@@ -50,7 +50,7 @@ const PROVABLE_CALLS: ReadonlySet<string> = new Set(['ERC20_APPROVE', 'UNISWAP_V
  * The account code whose every way of sending value this proof can observe: none (a plain EOA), MetaMask's pinned EIP-7702 delegator, or (MASTER-002 P01)
  * the pinned Simple7702Account, which runs calls only for the account itself (its own transaction number moves) or its EntryPoint (its event is scanned).
  */
-const OBSERVABLE_CODE: ReadonlySet<string> = new Set(['0x', '0xef0100' + erc4337.DELEGATOR_IMPLEMENTATION.slice(2).toLowerCase(),
+export const OBSERVABLE_CODE: ReadonlySet<string> = new Set(['0x', '0xef0100' + erc4337.DELEGATOR_IMPLEMENTATION.slice(2).toLowerCase(),
   '0xef0100' + erc4337.SIMPLE_7702_ACCOUNT_V0_8.slice(2).toLowerCase()]);
 /** What a preparation that sends native value records of the owner's account at its own block (`groups.ts`). */
 export type OwnerNative = { readonly balance: string; readonly code: string };
@@ -78,8 +78,11 @@ export function sendsNativeValue(prepared: unknown): boolean {
   return Array.isArray(calls) && calls.some(c => { try { return BigInt(String(c.value ?? '0x0')) !== 0n; } catch { return true; } });
 }
 
-/** The facts of a prepared wallet batch this proof needs, or the reason it can never be proven. */
-export function declineProofFacts(prepared: unknown, anchored = false): { readonly owner: string; readonly fromBlock: bigint; readonly fromBlockHash: string | null;
+/**
+ * The facts of a prepared wallet batch this proof needs, or the reason it can never be proven. `enumerated`: the caller lists the account's own transactions
+ * (`batch-window.ts`), so a batch that sends native value needs no recorded balance.
+ */
+export function declineProofFacts(prepared: unknown, anchored = false, enumerated = false): { readonly owner: string; readonly fromBlock: bigint; readonly fromBlockHash: string | null;
   readonly ownerNonce: bigint; readonly deadline: bigint; /** Only for a batch that sends native value. */ readonly native: { readonly balance: bigint; readonly code: string } | null }
   | { readonly reason: string } {
   const p = (prepared ?? {}) as PreparedBatch;
@@ -100,7 +103,7 @@ export function declineProofFacts(prepared: unknown, anchored = false): { readon
   if (!Array.isArray(calls) || calls.length === 0) return { reason: 'DECLINE_PROOF_NOT_A_WALLET_BATCH' };
   // Native value moves without any log: a batch that sends any is proven only against the owner's native balance and account code its preparation
   // recorded (an older preparation, or a read that failed then, recorded neither: never proven).
-  const sendsNative = sendsNativeValue(p);
+  const sendsNative = !enumerated && sendsNativeValue(p);
   const recorded = p.ownerNative as Partial<Record<keyof OwnerNative, unknown>> | null | undefined;
   if (sendsNative && (typeof recorded?.balance !== 'string' || !DECIMAL.test(recorded.balance) || typeof recorded.code !== 'string' || !OBSERVABLE_CODE.has(recorded.code)))
     return { reason: 'DECLINE_PROOF_NATIVE_VALUE' };

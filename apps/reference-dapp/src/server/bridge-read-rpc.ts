@@ -12,18 +12,28 @@ const USER_FUNDED_READ_LIMIT = 6;
 const USER_FUNDED_PREFERRED_MS = 60_000;
 const USER_FUNDED_READ_BUDGET_MS = 24_000;
 
+const httpsUrl = (value: string): string => {
+  let url: URL; try { url = new URL(value); } catch { throw Error('ROUTER_RPC_CONFIGURATION_INVALID'); }
+  if (url.protocol !== 'https:' || url.username || url.password || url.hash) throw Error('ROUTER_RPC_CONFIGURATION_INVALID');
+  return url.href;
+};
+/** The read endpoints a deployment configures for a chain besides its primary, as written: its fallback list, then the keyed provider. */
+const configuredFallbacks = (chainId: number, env: Env): readonly string[] => [
+  ...env[`GRYLOO_${names[chainId]}_FALLBACK_RPC_URLS`]?.split(',').map(s => s.trim()).filter(Boolean) ?? [],
+  ...env.GRYLOO_ALCHEMY_API_KEY && alchemy[chainId] ? [`https://${alchemy[chainId]}.g.alchemy.com/v2/${encodeURIComponent(env.GRYLOO_ALCHEMY_API_KEY)}`] : []];
 export function bridgeRpcUrls(chainId: number, primary: string, env: Env, userFunded = false): readonly string[] {
-  const extra = env[`GRYLOO_${names[chainId]}_FALLBACK_RPC_URLS`]?.split(',').map(s => s.trim()).filter(Boolean) ?? [];
-  const keyed = env.GRYLOO_ALCHEMY_API_KEY && alchemy[chainId]
-    ? [`https://${alchemy[chainId]}.g.alchemy.com/v2/${encodeURIComponent(env.GRYLOO_ALCHEMY_API_KEY)}`] : [];
-  const resolved = [primary, ...extra, ...keyed].map(value => {
-    let url: URL; try { url = new URL(value); } catch { throw Error('ROUTER_RPC_CONFIGURATION_INVALID'); }
-    if (url.protocol !== 'https:' || url.username || url.password || url.hash) throw Error('ROUTER_RPC_CONFIGURATION_INVALID');
-    return url.href;
-  });
-  const urls = [...new Set(resolved)];
+  const urls = [...new Set([primary, ...configuredFallbacks(chainId, env)].map(httpsUrl))];
   if (urls.length > (userFunded ? USER_FUNDED_READ_LIMIT : BRIDGE_READ_LIMIT)) throw Error('ROUTER_RPC_CONFIGURATION_INVALID');
   return urls;
+}
+/**
+ * BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P03): every other endpoint of the chain this deployment configures, for reads that any provider of the chain may
+ * answer (`log-scan-rpc.ts`): the bridges' fallbacks and keyed provider, then the user-funded and delegated runs' own. A malformed one is left out.
+ */
+export function otherReadUrls(chainId: number, primary: string, env: Env): readonly string[] {
+  const valid = (value: string | undefined) => { try { return value ? [httpsUrl(value)] : []; } catch { return []; } };
+  return [...new Set([...configuredFallbacks(chainId, env), env[`FLOFI_USER_FUNDED_RPC_${chainId}`], env[`FLOFI_DELEGATION_RPC_${chainId}`]].flatMap(valid))]
+    .filter(url => !valid(primary).includes(url)).slice(0, USER_FUNDED_READ_LIMIT);
 }
 
 const TRACE_METHODS = new Set(['trace_transaction', 'debug_traceTransaction']);

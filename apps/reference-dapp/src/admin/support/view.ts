@@ -225,7 +225,7 @@ export async function incidentDetail(env: Env, host: Host, now: Date, id: string
     if (!r) return { type: 'not-found' };
     const row = { runId: r.run_id, state: r.state, code: r.code, mode: r.mode, requesterKind: r.requester_kind, currentStep: r.current_step, stepCount: r.step_count,
       updatedAt: r.updated_at, createdAt: r.created_at.toISOString() };
-    // BUILD-FLOFI-EXECUTION-RECONCILIATION-002: the same rule as discovery (`UNKNOWN_WALLET_BATCH_RUN`), so the list and this page agree.
+    // BUILD-FLOFI-EXECUTION-RECONCILIATION-002: the same rule as discovery (`unknownWalletBatchRule`), so the list and this page agree.
     const unknownBatch = r.state !== 'ATTENTION' && await unknownWalletBatchRun(db, tenantId, key);
     return { type: 'workflow-run', row, incident: r.state === 'ATTENTION' ? await investigated(workflowRunIncident(row))
       : unknownBatch ? await investigated(workflowRunIncident({ ...row, code: WALLET_BATCH_OUTCOME_UNKNOWN })) : null,

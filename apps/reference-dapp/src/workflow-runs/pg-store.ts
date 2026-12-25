@@ -14,7 +14,7 @@
 import { CERTIFIED_FORWARD_MIGRATIONS, SHIPPED_MIGRATIONS, type Database, type Queryable, type Row } from '@defi-workflow-engine/cloud-runtime';
 import type { StrategyInput, StrategySpec } from '../engine/strategy-spec';
 import type { ApprovalRequesterKind, RequesterScope, WalletRef } from '../platform/handoff-store.ts';
-import { ADVANCE_REARM_COOLDOWN_MS, CIRCLE_OPERATION_NOT_INCLUDED, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_REQUEST_REJECTED, WORKFLOW_RUN_ADVANCE_KIND, canEndWorkflow, groupInFlight, walletBatchUnanswered, type RunMode,
+import { ADVANCE_REARM_COOLDOWN_MS, CIRCLE_OPERATION_NOT_INCLUDED, WALLET_BATCH_ANSWER_RECOVERED, WALLET_BATCH_NOT_EXECUTED, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_REQUEST_REJECTED, WORKFLOW_RUN_ADVANCE_KIND, canEndWorkflow, groupInFlight, walletBatchUnanswered, type RunMode,
   type RunState, type StepState } from './state-machine.ts';
 import type { ExecutionGroup, GroupStrategy, SigningTime } from './execution-groups.ts';
 import { plannedGroupCode } from './owner-step-circle.ts';
@@ -56,7 +56,8 @@ export type GroupRecord = {
   readonly stepFrom: number; readonly stepTo: number; readonly strategy: GroupStrategy; readonly signing: SigningTime; readonly awaitsDelivery: number | null;
   readonly state: GroupState; readonly prepared: Readonly<Record<string, unknown>> | null; readonly authorization: Readonly<Record<string, unknown>> | null;
   readonly submission: Readonly<Record<string, unknown>> | null; readonly outcome: Readonly<Record<string, unknown>> | null; readonly code: string | null;
-  readonly validUntil: Date | null; readonly version: number; readonly updatedAt: Date };
+  readonly validUntil: Date | null; readonly version: number; readonly updatedAt: Date;
+  /** Read only: a closed wallet batch the chain has since proven never ran (`settleClosedBatch`). */ readonly neverRan?: true };
 export type GroupPatch = { readonly strategy?: GroupStrategy; readonly signing?: SigningTime; readonly prepared?: Readonly<Record<string, unknown>> | null;
   readonly authorization?: Readonly<Record<string, unknown>> | null; readonly submission?: Readonly<Record<string, unknown>>; readonly outcome?: Readonly<Record<string, unknown>>;
   readonly code?: string | null; readonly validUntil?: Date | null };
@@ -106,6 +107,16 @@ const stepOf = (r: Row): RunStepRecord => ({ runId: String(r.run_id), stepIndex:
 
 /** The append-only fact of a closed group (`recordAfterClose`). */
 const AFTER_CLOSE_EVENT = 'GROUP_AFTER_CLOSE';
+/** The append-only fact of an unanswered wallet batch's closed window (`recordBatchWindow`). */
+const BATCH_WINDOW_EVENT = 'GROUP_BATCH_WINDOW';
+/** Whether a paymaster was offered for this batch, or for an earlier request of the same group. An offer only: the wallet may still have paid itself. */
+export function sponsoredBatch(prepared: unknown): boolean {
+  const p = prepared as { readonly sponsorship?: unknown; readonly superseded?: unknown } | null;
+  return Boolean(p?.sponsorship) || Array.isArray(p?.superseded) && p.superseded.some(e => (e as { sponsor?: unknown } | null)?.sponsor);
+}
+/** A wallet's answer after the stop that says the batch was taken or sent (never its "not sent"): it outweighs a proof that the batch never ran, whenever it arrives. */
+const answeredAfterStop = (e: { readonly kind?: unknown; readonly detail?: unknown }) => { const d = e.detail as { batchIdReported?: unknown; hashes?: unknown } | null;
+  return e.kind === 'GROUP_ANSWER_AFTER_STOP' && (d?.batchIdReported === true || Number(d?.hashes ?? 0) > 0); };
 export function createPgWorkflowRunStore(db: Database, tenantId: string) {
   const event = (tx: Queryable, runId: string, stepIndex: number | null, kind: string, code: string | null = null, detail: Readonly<Record<string, unknown>> | null = null) =>
     tx.query(`INSERT INTO workflow_run_events (tenant_id, run_id, step_index, kind, code, detail) VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
@@ -164,9 +175,41 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
   };
 
   /** The facts `recordAfterClose` kept about a run's closed groups; nothing is read unless one of `records` closed that way. */
-  const afterClose = async (runId: string, records: readonly { readonly code: string | null }[]) => records.some(x => x.code === CIRCLE_OPERATION_NOT_INCLUDED)
-    ? (await db.query(`SELECT code, detail FROM workflow_run_events WHERE tenant_id = $1 AND run_id = $2 AND kind = $3 ORDER BY event_id`, [tenantId, runId, AFTER_CLOSE_EVENT])).rows
-      .map(r => ({ ...r.detail as { group: number; chain: string; steps: readonly [number, number] }, ...r.detail as Omit<AfterClose, 'code'>, code: String(r.code) })) : [];
+  const afterClose = async (runId: string, records: readonly { readonly code: string | null }[]) => {
+    if (!records.some(x => x.code === CIRCLE_OPERATION_NOT_INCLUDED || x.code === WALLET_BATCH_OUTCOME_UNKNOWN)) return [];
+    const { rows } = await db.query(`SELECT kind, code, detail FROM workflow_run_events WHERE tenant_id = $1 AND run_id = $2 AND kind = ANY($3::text[]) ORDER BY event_id`,
+      [tenantId, runId, [AFTER_CLOSE_EVENT, 'GROUP_ANSWER_AFTER_STOP']]);
+    const answered = new Set(rows.filter(answeredAfterStop).map(r => (r.detail as { group?: unknown }).group));
+    return rows.filter(r => r.kind === AFTER_CLOSE_EVENT && !(r.code === WALLET_BATCH_NOT_EXECUTED && answered.has((r.detail as { group?: unknown }).group)))
+      .map(r => ({ ...r.detail as { group: number; chain: string; steps: readonly [number, number]; closedAs?: string }, ...r.detail as Omit<AfterClose, 'code'>, code: String(r.code) }));
+  };
+  /**
+   * BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (security review): whether these transactions may count for this group: no other batch of the SAME owner on the same network, in any run, counts one
+   * of them. A batch its owner pays has one sender, so nobody else's group can own its transaction: what another person reported, before the chain said whose it is, is never a claim on
+   * it. A sponsored batch is an operation inside a bundle that may hold others: its operation identifies it at reconciliation, not the transaction. Under a lock per transaction, so that
+   * of two groups claiming one at the same time only one gets it.
+   */
+  const claimTransactions = async (tx: Queryable, runId: string, groupIndex: number, hashes: readonly string[]): Promise<boolean> => {
+    const { rows: [own] } = await tx.query<{ chain: string; fee_payer: string; prepared: { sponsorship?: unknown; superseded?: unknown } | null }>(
+      'SELECT chain, fee_payer, prepared FROM workflow_run_groups WHERE tenant_id = $1 AND run_id = $2 AND group_index = $3', [tenantId, runId, groupIndex]);
+    if (!own) return false;
+    if (sponsoredBatch(own.prepared)) return true;
+    for (const hash of [...hashes].sort()) await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify(['flofi.wallet-batch-transaction', tenantId, own.chain, own.fee_payer, hash])]);
+    return (await tx.query(`SELECT 1 FROM workflow_run_groups WHERE tenant_id = $1 AND chain = $5 AND fee_payer = $6 AND submission->'hashes' ?| $2::text[] AND (run_id, group_index) <> ($3, $4) LIMIT 1`,
+      [tenantId, [...hashes], runId, groupIndex, own.chain, own.fee_payer])).rows.length === 0;
+  };
+  /**
+   * BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P04): a closed batch whose outcome was unknown, read with what the chain has shown since (`settleClosedBatch`):
+   * one that never ran carries the code its run closed with; one that did keeps "unknown" (FloFi never recorded its steps) and names its transaction.
+   */
+  const provenAtStop = async (tx: Queryable, runId: string, groupIndex: number, preparedAt: string): Promise<boolean> => {
+    const { rows } = await tx.query(`SELECT kind, code, detail FROM workflow_run_events WHERE tenant_id = $1 AND run_id = $2 AND kind = ANY($3::text[]) AND detail->>'group' = $4`,
+      [tenantId, runId, [BATCH_WINDOW_EVENT, 'GROUP_ANSWER_AFTER_STOP'], String(groupIndex)]);
+    return !rows.some(answeredAfterStop) && rows.some(r => { const d = r.detail as { preparedAt?: unknown; elsewhere?: unknown } | null;
+      return r.kind === BATCH_WINDOW_EVENT && r.code === WALLET_BATCH_NOT_EXECUTED && d?.preparedAt === preparedAt && d.elsewhere === false; });
+  };
+  const settledBatch = (code: string | null, found: { readonly code: string; readonly closedAs?: string } | false | undefined) => code === WALLET_BATCH_OUTCOME_UNKNOWN && found
+    && found.code === WALLET_BATCH_NOT_EXECUTED && typeof found.closedAs === 'string' ? found.closedAs : null;
 
   return {
     tenantId,
@@ -231,7 +274,9 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
       const steps = (await db.query('SELECT * FROM workflow_run_steps WHERE tenant_id = $1 AND run_id = $2 ORDER BY step_index', [tenantId, runId])).rows.map(stepOf);
       const later = await afterClose(runId, steps);
       return steps.map(s => {
-        const e = s.code === CIRCLE_OPERATION_NOT_INCLUDED && later.find(x => x.steps[0] <= s.stepIndex && s.stepIndex <= x.steps[1]);
+        const about = later.find(x => x.steps[0] <= s.stepIndex && s.stepIndex <= x.steps[1]), closedAs = settledBatch(s.code, about);
+        if (closedAs) return { ...s, code: closedAs };
+        const e = s.code === CIRCLE_OPERATION_NOT_INCLUDED && about;
         return e ? { ...s, code: e.code, outcome: s.outcome && { ...s.outcome, transactions: e.transactions.map(hash => ({ chain: e.chain, hash })), ...e.gasPaid ? { gasPaid: { ...e.gasPaid, group: e.group } } : {} } } : s;
       });
     },
@@ -314,12 +359,15 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
     }),
     /**
      * BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001 (security review): a wallet answer (a batch id, transactions or "not sent") arrived for a group
-     * that ended as a verified rejection. Kept as an append-only fact under the run's lock (any state): the attempt is then never deletable.
+     * that ended unanswered (as a verified rejection, unknown, or proven never run). Kept once as an append-only fact under the run's lock (any state).
      */
     recordAnswerAfterStop: (runId: string, groupIndex: number, detail: { readonly batchIdReported: boolean; readonly hashes: number | null; readonly notSent: boolean | null }) =>
       db.transaction(async tx => {
         if (!await lockRun(tx, runId)) refuse('WORKFLOW_RUN_NOT_FOUND');
-        await event(tx, runId, null, 'GROUP_ANSWER_AFTER_STOP', 'WALLET_BATCH_ANSWERED_AFTER_STOP', { group: groupIndex, ...detail });
+        // The same report again (a page asked to retry) adds nothing.
+        const kept = { group: groupIndex, ...detail }, known = (await tx.query(`SELECT 1 FROM workflow_run_events WHERE tenant_id = $1 AND run_id = $2 AND kind = 'GROUP_ANSWER_AFTER_STOP'
+          AND detail = $3::jsonb LIMIT 1`, [tenantId, runId, JSON.stringify(kept)])).rows.length > 0;
+        if (!known) await event(tx, runId, null, 'GROUP_ANSWER_AFTER_STOP', 'WALLET_BATCH_ANSWERED_AFTER_STOP', kept);
       }),
     /**
      * MASTER-003 (P08): what a finalized block shows of a Circle-paid operation after its group closed as not included (`user-funded/groups.ts`
@@ -334,6 +382,64 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
         [tenantId, runId, AFTER_CLOSE_EVENT, String(groupIndex)])).rows.length > 0;
       if (!known) await event(tx, runId, null, AFTER_CLOSE_EVENT, seen.code, { group: groupIndex, chain: g.chain, steps: [g.stepFrom, g.stepTo], transactions: seen.transactions, gasPaid: seen.gasPaid });
     }),
+    /**
+     * BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P04): what the chain showed of one unanswered wallet batch (`user-funded/batch-window.ts`), once for each
+     * preparation: the append-only evidence of a run that ends because the batch never ran. Written only when it does.
+     */
+    recordBatchWindow: (runId: string, groupIndex: number, preparedAt: string, code: string, detail: Readonly<Record<string, unknown>>) => db.transaction(async tx => {
+      if (!await lockRun(tx, runId)) refuse('WORKFLOW_RUN_NOT_FOUND');
+      const known = (await tx.query(`SELECT 1 FROM workflow_run_events WHERE tenant_id = $1 AND run_id = $2 AND kind = $3 AND detail->>'group' = $4 AND detail->>'preparedAt' = $5 LIMIT 1`,
+        [tenantId, runId, BATCH_WINDOW_EVENT, String(groupIndex), preparedAt])).rows.length > 0;
+      if (!known) await event(tx, runId, null, BATCH_WINDOW_EVENT, code, { ...detail, group: groupIndex, preparedAt });
+    }),
+    /**
+     * The answer the wallet never gave, found on chain: the group is AUTHORIZED and SUBMITTED with that transaction in one transaction, only from exactly the
+     * row that was read, only while the run is open, and only if no other group of this tenant counts the transaction. Whether it did.
+     */
+    recoverBatchAnswer: async (runId: string, groupIndex: number, version: number, answer: { readonly batchId: string; readonly hash: string; readonly preparedAt: string; readonly at: Date }): Promise<boolean> =>
+      db.transaction(async tx => {
+        // The lookup after the transaction's lock must see what another claim committed, whatever the session's default.
+        await tx.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+        const run = await lockRun(tx, runId);
+        if (!run || !['RUNNING', 'ATTENTION'].includes(run.state) || !await claimTransactions(tx, runId, groupIndex, [answer.hash])) return false;
+        const at = answer.at.toISOString(), kind = 'EVM_WALLET_BATCH';
+        const authorized = await groupUpdate(tx, runId, groupIndex, ['PREPARED'], 'AUTHORIZED', { authorization: { kind, batchId: answer.batchId, at, source: 'CHAIN' }, code: null }, 'GROUP_STATE', version);
+        if (!authorized) return false;
+        await groupUpdate(tx, runId, groupIndex, ['AUTHORIZED'], 'SUBMITTED', { submission: { kind, batchId: answer.batchId, hashes: [answer.hash], submittedAt: at, source: 'CHAIN' } }, 'GROUP_STATE',
+          authorized.version);
+        await event(tx, runId, null, BATCH_WINDOW_EVENT, WALLET_BATCH_ANSWER_RECOVERED, { group: groupIndex, preparedAt: answer.preparedAt, hashes: [answer.hash] });
+        return true;
+      }),
+    /**
+     * Whether a batch that was offered sponsorship and paid by its owner after all may count these transactions: `claimTransactions` let its report through because an operation would have
+     * identified it. Then one transaction still belongs to one batch of the owner: the one already reconciled from it, else the one reported first.
+     */
+    countsForThisBatch: async (runId: string, groupIndex: number, hashes: readonly string[]): Promise<boolean> =>
+      (await db.query(`SELECT 1 FROM workflow_run_groups g JOIN workflow_run_groups o ON o.tenant_id = g.tenant_id AND o.chain = g.chain AND o.fee_payer = g.fee_payer
+          AND (o.run_id, o.group_index) <> (g.run_id, g.group_index) AND o.submission->'hashes' ?| $4::text[]
+        WHERE g.tenant_id = $1 AND g.run_id = $2 AND g.group_index = $3
+          AND (o.state = 'RECONCILED' OR (o.submission->>'submittedAt', o.run_id, o.group_index) < (g.submission->>'submittedAt', g.run_id, g.group_index)) LIMIT 1`,
+      [tenantId, runId, groupIndex, [...hashes]])).rows.length === 0,
+    /**
+     * What the chain showed of an unanswered batch AFTER its group closed as unknown. Kept once as an append-only fact beside the closed group, as a Circle-paid
+     * operation's is (`recordAfterClose`): the group, its steps and the run never change. Refused (false) when the wallet answered after the stop: that answer
+     * is evidence of its own, and an operator has to look at both.
+     */
+    settleClosedBatch: (runId: string, groupIndex: number, preparedAt: string, seen: { readonly code: string; readonly transactions: readonly string[]; readonly detail: Readonly<Record<string, unknown>> }): Promise<boolean> =>
+      db.transaction(async tx => {
+        const run = await lockRun(tx, runId);
+        const row = run && (await tx.query('SELECT * FROM workflow_run_groups WHERE tenant_id = $1 AND run_id = $2 AND group_index = $3', [tenantId, runId, groupIndex])).rows[0], g = row ? groupOf(row) : null;
+        if (!run || !g || !['HALTED', 'CANCELLED'].includes(run.state) || !['BLOCKED', 'SKIPPED'].includes(g.state) || g.code !== WALLET_BATCH_OUTCOME_UNKNOWN || g.authorization || g.submission
+          || (g.prepared as { preparedAt?: unknown } | null)?.preparedAt !== preparedAt) return false;
+        const events = (await tx.query(`SELECT kind, detail FROM workflow_run_events WHERE tenant_id = $1 AND run_id = $2 AND kind = ANY($3::text[]) AND detail->>'group' = $4`,
+          [tenantId, runId, [AFTER_CLOSE_EVENT, 'GROUP_ANSWER_AFTER_STOP'], String(groupIndex)])).rows;
+        if (events.some(e => e.kind === AFTER_CLOSE_EVENT)) return false;
+        if (seen.code === WALLET_BATCH_NOT_EXECUTED && events.some(answeredAfterStop)) return false;
+        if (seen.transactions.length && !await claimTransactions(tx, runId, groupIndex, seen.transactions)) return false;
+        await event(tx, runId, null, AFTER_CLOSE_EVENT, seen.code, { ...seen.detail, group: groupIndex, chain: g.chain, steps: [g.stepFrom, g.stepTo], transactions: seen.transactions, gasPaid: null,
+          finding: seen.code, closedAs: run.code ?? 'WORKFLOW_RUN_EXPIRED' });
+        return true;
+      }),
     /** Cancellation and skipping are atomic under the same run lock used by step loading and delegated activation. */
     cancel: (runId: string, version: number, code: string, now: Date = new Date(), options: {
       /**
@@ -343,6 +449,11 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
        * is cancelled exactly as before.
        */
       readonly verifiedDeclines?: ReadonlyMap<number, VerifiedDecline>;
+      /**
+       * BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P04): groups whose unanswered batch the chain proves never ran, by the preparation it was proven for: ended as
+       * any other unsent request, never with an unknown outcome.
+       */
+      readonly notExecuted?: ReadonlyMap<number, string>;
       /** End the run only if every unanswered wallet batch is one of `verifiedDeclines` here, under the lock; otherwise refuse and change nothing. */
       readonly onlyIfDeclineVerified?: boolean } = {}) => db.transaction(async tx => {
       const run = await lockRun(tx, runId) ?? refuse('WORKFLOW_RUN_NOT_FOUND');
@@ -374,7 +485,10 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
           const prepared = (g.prepared ?? {}) as { readonly request?: { readonly id?: unknown }; readonly preparedAt?: unknown };
           const declined = Boolean(verified && g.state === 'PREPARED' && walletBatchUnanswered(g) && prepared.request?.id === verified.requestId
             && prepared.preparedAt === verified.preparedAt);
-          const skipped = declined ? WALLET_REQUEST_REJECTED : walletBatchUnanswered(g) ? WALLET_BATCH_OUTCOME_UNKNOWN : code;
+          // Proven now, or when the run stopped (`recordBatchWindow`): ending the run later never turns "never ran" back into "may have executed".
+          const neverRan = typeof prepared.preparedAt === 'string' && (options.notExecuted?.get(g.groupIndex) === prepared.preparedAt
+            || g.state === 'BLOCKED' && walletBatchUnanswered(g) && await provenAtStop(tx, runId, g.groupIndex, prepared.preparedAt));
+          const skipped = declined ? WALLET_REQUEST_REJECTED : walletBatchUnanswered(g) && !neverRan ? WALLET_BATCH_OUTCOME_UNKNOWN : code;
           if (skipped !== code) for (let i = g.stepFrom; i <= g.stepTo; i++) outcomeOf.set(i, skipped);
           if (declined) await event(tx, runId, null, 'GROUP_DECLINE_VERIFIED', WALLET_REQUEST_REJECTED, { group: g.groupIndex, requestId: verified!.requestId,
             preparedAt: verified!.preparedAt, ownerNonce: verified!.ownerNonce, fromBlock: verified!.fromBlock, toBlock: verified!.toBlock });
@@ -473,7 +587,10 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
       const groups = (await db.query('SELECT * FROM workflow_run_groups WHERE tenant_id = $1 AND run_id = $2 ORDER BY group_index', [tenantId, runId])).rows.map(groupOf);
       const later = await afterClose(runId, groups);
       return groups.map(g => {
-        const e = g.code === CIRCLE_OPERATION_NOT_INCLUDED && later.find(x => x.group === g.groupIndex);
+        const about = later.find(x => x.group === g.groupIndex), closedAs = settledBatch(g.code, about);
+        if (closedAs) return { ...g, code: closedAs, neverRan: true as const };
+        if (g.code === WALLET_BATCH_OUTCOME_UNKNOWN && about?.transactions.length) return { ...g, outcome: { ...g.outcome, transactions: about.transactions } };
+        const e = g.code === CIRCLE_OPERATION_NOT_INCLUDED && about;
         // Included after all, its operation is no longer one that never was: its transaction and fee are listed instead.
         return e ? { ...g, code: e.code, outcome: { ...g.outcome, ...e.transactions.length ? { transactions: e.transactions, gasPaid: e.gasPaid, notExecuted: [] } : {} } } : g;
       });
@@ -488,6 +605,10 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
       return db.transaction(async tx => {
         const run = await lockRun(tx, runId);
         if (!run || run.state === 'CANCELLED') return null;
+        // The transactions a wallet reports for its batch: one counted for another run can never complete this one too.
+        const sent = patch.submission as { readonly kind?: unknown; readonly hashes?: unknown } | undefined;
+        if (to === 'SUBMITTED' && sent?.kind === 'EVM_WALLET_BATCH' && Array.isArray(sent.hashes) && sent.hashes.length && !await claimTransactions(tx, runId, groupIndex, sent.hashes.map(String)))
+          refuse('EIP5792_RESPONSE_INVALID');
         return groupUpdate(tx, runId, groupIndex, from, to, patch, kind, expectVersion);
       });
     },

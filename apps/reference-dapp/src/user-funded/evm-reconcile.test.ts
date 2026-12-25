@@ -26,6 +26,16 @@ const atomic = erc4337.batchCallData(calls);
 const withMode = (callData: string, mode: string) => callData.slice(0, 10) + mode + callData.slice(10 + 64);
 const TRY_MODE = '01' + '01' + '00'.repeat(30);
 
+describe('BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (security review): any batch that sends native value', () => {
+  const hash = '0x' + '77'.repeat(32), receipt = { transactionHash: hash, status: '0x1', from: OWNER, to: OWNER, blockNumber: '0x10', logs: [], gasUsed: '0x5208', effectiveGasPrice: '0x1' };
+  const read = (code: string | null) => guarded(CHAIN, 'read', 'MOCKED', async method => method === 'eth_getTransactionReceipt' ? receipt : method === 'eth_getCode' ? code
+    : { hash, from: OWNER, to: OWNER, input: atomic, value: '0x0' });
+  it('is not paid by a successful self-call to an address without code, whatever the workflow; a code nobody could read decides nothing new', async () => {
+    expect(await reconcileWalletBatch(read('0x'), group, [hash], '1')).toMatchObject({ status: 'MISMATCH', code: 'RECONCILIATION_CALLS_MISMATCH' });
+    for (const code of ['0xef0100' + ROUTER.slice(2), null]) expect(await reconcileWalletBatch(read(code), group, [hash], '1')).toMatchObject({ status: 'RECONCILED' });
+  });
+});
+
 describe('Batch Payment receipt validation on mocked Arbitrum One', () => {
   const arb = { ...group, chain: 'eip155:42161', chainId: 42161,
     steps: group.steps.map(s => ({ ...s, spend: { ...s.spend, asset: 'eip155:42161/native:ETH' } })) };

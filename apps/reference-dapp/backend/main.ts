@@ -249,7 +249,10 @@ async function main(): Promise<void> {
       const settled = (pass: Promise<unknown> | undefined) => pass?.then(() => null, (error: unknown) => ({ error })) ?? null;
       const [reconciliation, automation] = await Promise.all([
         // A pass that failed deleted nothing for certain: the next sweep prunes again.
-        settled(sweep(db, { tenantId: config.tenantId, prune }).then(() => { if (prune) prunedAt = startedAt; })),
+        settled(sweep(db, { tenantId: config.tenantId, prune }).then(({ resumed }) => {
+          if (prune) prunedAt = startedAt;
+          if (resumed) logger.info('reconcile.resumed', { resumed });
+        })),
         settled(automations?.sweep()),
         delegation?.sweep().catch((error: unknown) => logger.warn('delegation.sweep_failed', loadFailureFields(error))),
         // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001 (completion): fee accrual (only while collection is active) and collection reconciliation.

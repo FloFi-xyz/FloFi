@@ -80,3 +80,25 @@ describe('reconcile pacing (execution reconciliation regression)', () => {
     expect(Math.ceil(BITCOIN_UNCONFIRMED_FAST_MS / (600_000 * 0.8)) + 20 + Math.ceil(6 * 24 * 3_600_000 / (BITCOIN_UNCONFIRMED_CADENCE_MS * 0.8))).toBeLessThan(500);
   });
 });
+
+describe('BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P05) the same question is asked less and less, and work that moves goes on at once', () => {
+  const HOUR = 3600_000;
+  const wait = (quietMs: number, more: Partial<Parameters<typeof reconcileDelayMs>[0]> = {}) => reconcileDelayMs({ outcome: undefined, reason: 'TRANSFER_RELAY_SCAN_UNAVAILABLE', deliveries: 40,
+    createdAt, now: at(quietMs), quietMs, random: mid, ...more });
+  it('an unchanged run: ten minutes for its first hours, then half an hour, an hour and three hours', () => {
+    expect([2, 7, 30, 100].map(hours => wait(hours * HOUR))).toEqual([600_000, 1_800_000, HOUR, 3 * HOUR]);
+  });
+  it('seven days of the same answer take some 200 observations (60 in the first hour), not the 500 of the whole budget in under four days', () => {
+    let t = 0, deliveries = 0;
+    while (t < 7 * 24 * HOUR) { deliveries++; t += reconcileDelayMs({ outcome: undefined, reason: 'TRANSFER_RELAY_SCAN_UNAVAILABLE', deliveries, createdAt, now: at(t), quietMs: t, random: mid }); }
+    expect(deliveries).toBeLessThan(220);
+  });
+  it('a scan that read further goes on within seconds, however old its run and its item are', () => {
+    expect(wait(100 * HOUR, { quietMs: 0, progressed: true })).toBe(SETTLEMENT_CADENCE_MS);
+  });
+  it('a change is prompt again, and a bridge settling inside its window is never slowed', () => {
+    expect(wait(100 * HOUR, { quietMs: 0 })).toBe(600_000);
+    expect(reconcileDelayMs({ outcome: 'CONFIRMED', deliveries: 40, createdAt, now: at(20 * 60_000), quietMs: 20 * 60_000, random: mid })).toBe(SETTLEMENT_CADENCE_MS);
+    expect(reconcileDelayMs({ outcome: undefined, reason: 'BITCOIN_TRANSFER_AWAITING_CONFIRMATIONS', deliveries: 40, createdAt, now: at(30 * HOUR), quietMs: 30 * HOUR, random: mid })).toBe(BITCOIN_CONFIRMATION_CADENCE_MS);
+  });
+});

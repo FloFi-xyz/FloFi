@@ -40,6 +40,10 @@ const summary = (row: SummaryRow): RunSummary => ({ runId: row.run_id, workflowI
 const SUMMARY_COLUMNS = `run_id, workflow_id, flow, status, provenance, owner_account, error_code, needs_observation, attention_required, has_evidence,
   log_version::text AS log_version, created_at, updated_at, updated_at::text AS updated_cursor`;
 const RUN_COLUMNS = `${SUMMARY_COLUMNS}, namespace, log_name`;
+/** BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P04): the chain has since proven that this run's unanswered wallet batch never ran (an append-only event), and no wallet answer says otherwise. */
+const BATCH_NEVER_RAN = `(EXISTS (SELECT 1 FROM workflow_run_events e WHERE e.tenant_id = r.tenant_id AND e.run_id = r.run_id AND e.kind = 'GROUP_AFTER_CLOSE'
+        AND e.code = 'WALLET_BATCH_NOT_EXECUTED') AND NOT EXISTS (SELECT 1 FROM workflow_run_events a WHERE a.tenant_id = r.tenant_id AND a.run_id = r.run_id
+        AND a.kind = 'GROUP_ANSWER_AFTER_STOP' AND (a.detail->>'batchIdReported' = 'true' OR a.detail->>'hashes' ~ '^[1-9][0-9]*$')))`;
 /**
  * BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001 (History deletion): a card the Editor executes in one wallet confirmation is a ONE-step workflow
  * run requested by the Editor (`requester_kind = 'EDITOR_SESSION' AND step_count = 1`, possible only once the certified migration 0032 is
@@ -57,7 +61,7 @@ const RUN_COLUMNS = `${SUMMARY_COLUMNS}, namespace, log_name`;
 const singleCardAttempts = (owner: '$2' | '$5', archived: 'false' | '$7::boolean') => `SELECT r.run_id, ''::text AS workflow_id,
     CASE WHEN h.plan->'steps'->1 IS NULL AND (h.plan->'steps'->0->>'flow') ~ '^[a-z][a-z0-9-]{1,63}$' THEN h.plan->'steps'->0->>'flow' ELSE 'workflow-run' END AS flow,
     r.state AS status, 'WORKFLOW_RUN'::text AS provenance, r.owner_account,
-    CASE WHEN s.code = 'WALLET_BATCH_OUTCOME_UNKNOWN' THEN s.code
+    CASE WHEN s.code = 'WALLET_BATCH_OUTCOME_UNKNOWN' AND NOT ${BATCH_NEVER_RAN} THEN s.code
       -- MASTER-003 (P08): an operation the network left out of its time window reads with what the chain showed after its group closed (an append-only
       -- event), and says when it also upgrades the owner's address.
       WHEN r.code = 'CIRCLE_OPERATION_NOT_INCLUDED' THEN (SELECT COALESCE(max(e.code), r.code) FROM workflow_run_events e
@@ -66,7 +70,7 @@ const singleCardAttempts = (owner: '$2' | '$5', archived: 'false' | '$7::boolean
           AND jsonb_typeof(g.prepared->'circle'->'upgrade') = 'object') THEN '_UPGRADE' ELSE '' END
       ELSE r.code END AS error_code,
     r.state IN ('PENDING', 'RUNNING', 'ATTENTION') AS needs_observation,
-    (r.state IN ('ATTENTION', 'HALTED') OR COALESCE(s.code = 'WALLET_BATCH_OUTCOME_UNKNOWN', false)
+    (r.state = 'ATTENTION' OR r.state = 'HALTED' AND NOT ${BATCH_NEVER_RAN} OR COALESCE(s.code = 'WALLET_BATCH_OUTCOME_UNKNOWN' AND NOT ${BATCH_NEVER_RAN}, false)
       -- KAN-31: a run failed at its expiry reads "Expired" only when its step was provably blocked unsigned; anything else needs its owner.
       OR (r.state = 'FAILED' AND r.code = 'WORKFLOW_RUN_EXPIRED' AND s.state IS DISTINCT FROM 'BLOCKED')) AS attention_required,
     false AS has_evidence, r.version::text AS log_version, r.created_at, r.updated_at,

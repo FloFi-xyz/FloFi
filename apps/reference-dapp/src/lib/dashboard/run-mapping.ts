@@ -141,11 +141,12 @@ function projectWorkflowRunAttempt(run: DashboardRun, title: string, current: bo
     : run.status === 'COMPLETED'
     ? said(issue ? 'Completed with attention' : 'Completed', 'The run records a reconciled outcome.', issue ? ['A recorded issue needs review'] : [])
     : run.status === 'PENDING' || run.status === 'RUNNING' ? said('In progress', 'The recorded execution is still awaiting its final outcome.', [open])
+    // BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P06): a run stopped over a wallet batch that the chain has since proven never ran (no attention left on it).
+    : (run.status === 'HALTED' || run.status === 'FAILED') && run.errorCode === 'WORKFLOW_RUN_EXPIRED' && !run.attentionRequired ? said('Expired', 'This request expired without executing.')
     : run.status === 'ATTENTION' || run.status === 'HALTED' ? said('Needs attention', unknown, ['This execution record needs attention', open])
     : run.status === 'EXPIRED' ? said('Expired', 'The run has no recorded execution start.')
     // A cancellation whose wallet batch went unanswered carries WALLET_BATCH_OUTCOME_UNKNOWN (Unresolved above); otherwise nothing more is sent.
     : run.status === 'CANCELLED' ? said('Canceled', 'This run was cancelled. FloFi sends nothing more for it.')
-    : run.status === 'FAILED' && run.errorCode === 'WORKFLOW_RUN_EXPIRED' && !run.attentionRequired ? said('Expired', 'This request expired without executing.')
     : run.status === 'FAILED' && run.errorCode === 'BRIDGE_REFUNDED' && !run.attentionRequired ? said('Refunded', REFUND_RECORDED_MESSAGE)
     // MASTER-003 (P08): the network left its Circle-paid operation out: it did not run, and its words say what became, or may become, of its network fee.
     : leftOut ? said('Failed', leftOut)
