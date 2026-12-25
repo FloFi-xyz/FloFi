@@ -4,6 +4,9 @@ Branch `build/bitcoin-wallet-005`, from `origin/main` `288d674e` ([BUILD-FLOFI-P
 owner's request and nothing else. No new dependency, service, bridge provider or network. Fees, custody, permissions and every signing confirmation are as they were. Paths
 are relative to `apps/reference-dapp/src`.
 
+Pull request: [FloFi-xyz/FloFi#368](https://github.com/FloFi-xyz/FloFi/pull/368). CircleCI `governance` and `certification` on its last commit certify this build; that commit
+is the certified HEAD, and no local result here stands in for it.
+
 ## 1. Status
 
 | | Item | State | Where |
