@@ -952,9 +952,9 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
             // The names it read stay out of what a model reads there too, also one it changed meanwhile.
             if (anew && recipientMasks) conversation.current = { ...conversation.current, recipientMasks };
             if (did.recall) { conversation.current = noteSurfaceReply(conversation.current, anew || first && !did.moved ? text : '', did.recall); told = true; }
-            if (!did.done) undone.push(part); else if (opensPlan(part) || places(part)) wrote = true;
+            if (!did.done) undone.push(part);
             // So is one with a step this turn put there itself.
-            else if (opensPlan(part) || places(part)) { const { contextKey: _read, ...rest } = pending, { workflow: opened } = snapshotOf(environmentNow()); void _read; asking = { ...rest, snapshot: { ...pending.snapshot, workflow: opened } }; }
+            else if (opensPlan(part) || places(part)) { wrote = true; const { contextKey: _read, ...rest } = pending, { workflow: opened } = snapshotOf(environmentNow()); void _read; asking = { ...rest, snapshot: { ...pending.snapshot, workflow: opened } }; }
             ran.add(id!);
             continue;
           }

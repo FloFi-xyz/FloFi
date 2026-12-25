@@ -136,7 +136,7 @@ product an older test-network proposal is never opened for review (`TEST_NETWORK
 
 - **Schedules** use IANA zones and follow daylight saving (a missing local time runs one gap later; a repeated one runs once, the first
   time). One slot per local date and time.
-- **Calendars**: every day, every week, every two weeks from a first date, every month on one day, or chosen weekdays or days of the month with up to several times a day. A month without the day (30, 31, 29 in
+- **Calendars**: every day, every week, every two weeks from a first date, every month on one day, or chosen weekdays or days of the month with up to six times a day, at least 30 minutes apart. A month without the day (30, 31, 29 in
   February) runs on its last day, once, and the page, the chat and the Canvas say so beside the schedule. The next date is computed in the rule's own zone and shown with it.
 - **Missed runs (`LATEST_WITHIN_GRACE`)**: after downtime only the latest due slot can propose, and only within 6 hours of its time;
   earlier ones are recorded as missed. Ten missed weeks never become ten purchases.

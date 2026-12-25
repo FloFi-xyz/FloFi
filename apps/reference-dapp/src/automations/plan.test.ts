@@ -20,7 +20,7 @@ const liquidity = { version: 1, action: 'add_liquidity', network: 'base', maxAmo
 const aave = (action: 'supply' | 'borrow' | 'repay' | 'withdraw') => ({ version: 1, action, network: 'base', asset: 'USDC', amount: '7', ...action === 'withdraw' ? {} : { beneficiary: OWNER } }) as StrategySpec;
 const solanaLending = (action: string, protocol: string, market: string, asset: string) => ({ version: 1, action, network: 'solana', protocol, market, asset, amount: '3', ...['repay', 'withdraw'].includes(action) ? { mode: 'EXACT' } : {}, position: 'DEFAULT' }) as StrategySpec;
 const swap = { version: 1, action: 'swap', network: 'base', inputAsset: 'USDC', outputAsset: 'WETH', amount: '5', slippageBps: 50 } as StrategySpec;
-const workflow = (steps: readonly StrategySpec[], bindings?: readonly object[]) => ({ version: 2, steps: steps.map(({ version: _version, ...step }) => step), ...bindings ? { bindings } : {} }) as unknown as StrategyInput;
+const workflow = (steps: readonly StrategySpec[], bindings?: readonly object[]) => ({ version: 2, steps: steps.map(({ version: _version, ...step }) => { void _version; return step; }), ...bindings ? { bindings } : {} }) as unknown as StrategyInput;
 const LIMITS = { maxAmountPerExecution: null, maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null };
 const NOW = Date.parse('2027-01-04T12:00:00Z');
 const rule = (strategy: unknown, limits: object = {}) => ({ version: 1, kind: 'SCHEDULED_DCA', name: 'Rent', schedule: { frequency: 'MONTHLY', weekday: null, monthDays: [5], time: '09:00', timezone: 'America/Sao_Paulo' }, action: { kind: 'PLAN', strategy }, limits: { ...LIMITS, ...limits }, expiresAt: null });
@@ -44,7 +44,7 @@ describe('a plan an automation repeats', () => {
   it('names the step that cannot repeat, and never drops it', () => {
     const btc = { version: 1, action: 'transfer', network: 'bitcoin', asset: 'BTC', amount: '0.001', recipient: 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq' } as StrategySpec;
     expect(readPlan(btc)).toEqual({ ok: false, code: 'AUTOMATION_PLAN_BITCOIN_PAYMENT', step: 0 });
-    const { recipient: _recipient, ...unnamed } = transfer as unknown as Record<string, unknown>;
+    const { recipient: _recipient, ...unnamed } = transfer as unknown as Record<string, unknown>; void _recipient;
     expect(readPlan(unnamed)).toEqual({ ok: false, code: 'AUTOMATION_PLAN_RECIPIENT_REQUIRED', step: 0 });
     const mixed = workflow([swap, btc]);
     expect(readPlan(mixed)).toEqual({ ok: false, code: 'AUTOMATION_PLAN_BITCOIN_PAYMENT', step: 1 });

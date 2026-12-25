@@ -232,7 +232,7 @@ describe('a batch payment, which its owner signs as one request', () => {
 });
 
 describe('a workflow repeated whole', () => {
-  const plan = { version: 2, steps: [swap, transfer({ amount: '10' })].map(({ version: _version, ...step }) => step) };
+  const plan = { version: 2, steps: [swap, transfer({ amount: '10' })].map(({ version: _version, ...step }) => { void _version; return step; }) };
   it('goes on step by step, in order, and is over only with its last one', async () => {
     const s = setup();
     await s.h.service().create(OWNER_A, monthly(plan));
@@ -265,7 +265,7 @@ describe('a workflow repeated whole', () => {
 describe('before anything is saved', () => {
   it('names the step that stops a plan, and saves nothing of it', async () => {
     const s = setup({ networks: ['base'] }), refused = async (strategy: unknown, owner = OWNER_A) => { try { await s.h.service().create(owner, monthly(strategy)); return null; } catch (e) { return [(e as Error).message, (e as { detail?: { step?: number } }).detail?.step ?? null]; } };
-    const steps = (...list: readonly StrategySpec[]) => ({ version: 2, steps: list.map(({ version: _version, ...step }) => step) });
+    const steps = (...list: readonly StrategySpec[]) => ({ version: 2, steps: list.map(({ version: _version, ...step }) => { void _version; return step; }) });
     expect(await refused(steps(transfer(), transfer({ network: 'arbitrum-one' })))).toEqual(['MAINNET_HANDOFF_DISABLED_BY_POLICY', 1]);
     expect(await refused(transfer({ network: 'solana', recipient: SOLANA_OWNER.address }))).toEqual(['AUTOMATION_WALLET_NAMESPACE_MISMATCH', null]);
     expect(await refused({ version: 1, action: 'borrow', network: 'base', asset: 'USDC', amount: '5', beneficiary: OWNER_B.address })).toEqual(['AUTOMATION_PLAN_BENEFICIARY', null]);

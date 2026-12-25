@@ -161,7 +161,7 @@ export function assertSchedule(schedule: Schedule): void {
 export function canonicalSchedule<T extends ScheduleShape>(schedule: T): T {
   if (schedule.frequency !== 'CUSTOM' || !Array.isArray(schedule.times)) return schedule;
   const order = <V extends number | string>(values: readonly V[]): V[] => [...new Set(values)].sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
-  const { from: _from, monthDays, weekdays, times: said, ...rest } = schedule, times = order(said as readonly string[]), time = times[0] ?? schedule.time;
+  const { from: _from, monthDays, weekdays, times: said, ...rest } = schedule, times = order(said as readonly string[]), time = times[0] ?? schedule.time; void _from;
   const days = Array.isArray(weekdays) ? order(weekdays as readonly number[]) : null, dates = Array.isArray(monthDays) ? order(monthDays as readonly number[]) : null;
   if (times.length === 1 && !dates && days?.length === 7) return { ...rest, frequency: 'DAILY', weekday: null, time } as unknown as T;
   if (times.length === 1 && !dates && days?.length === 1) return { ...rest, frequency: 'WEEKLY', weekday: days[0]!, time } as unknown as T;

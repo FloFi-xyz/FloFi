@@ -41,6 +41,8 @@ import { unsupportedSwapMint } from '../state/automation-tokens';
 import { WATCH_MAX, TOKEN_NETWORKS, automationToken, sameToken, tokenNetwork, tokenSwapAsset, routeOfToken, type AutomationToken } from '../domain/automation-token';
 
 /** The editor of a condition with several parts is loaded when one is written. */
+/** The card's own short names, as it always had them. */
+const CARD_FREQUENCY: Readonly<Partial<Record<Frequency, string>>> = { DAILY: 'Daily', WEEKLY: 'Weekly' };
 const ConditionEditor = lazy(() => import('./condition-editor').then(module => ({ default: module.ConditionEditor })));
 const CONDITIONS = Object.keys(CARD_CONDITION_LABEL) as CardCondition[];
 /** BUILD-FLOFI-PRODUCT-FIX-008 (P03): a condition as its direction and its unit; the words are the option's name and tooltip. */
@@ -77,7 +79,7 @@ function ScheduleInputs({ card, edit, disabled, zoneLocked }: { card: Automation
   const calendar = card.calendar ?? EMPTY_CALENDAR;
   return <><div className="batch-payment-selects automation-card-grid">
     <Choices label={tr('Frequency')} value={card.frequency} disabled={disabled} onChange={value => edit(withFrequency(card, value as Frequency, card.timezone, Date.now()))}
-      options={FREQUENCIES.map(value => ({ value, label: tr(FREQUENCY_LABEL[value]) }))}/>
+      options={FREQUENCIES.map(value => ({ value, label: tr(CARD_FREQUENCY[value] ?? FREQUENCY_LABEL[value]) }))}/>
     {card.frequency === 'BIWEEKLY' && <div className="composer-recipient"><span className="automation-card-label" aria-hidden="true">{tr('First date')}</span><span className="automation-card-date"><FirstDateInput value={calendar.from} timezone={card.timezone} disabled={disabled} onChange={from => edit({ calendar: { ...calendar, from } })}/></span></div>}
     {card.frequency === 'MONTHLY' && <Choices label={tr('Day of the month')} value={calendar.monthDay} disabled={disabled} onChange={monthDay => edit({ calendar: { ...calendar, monthDay } })} options={plainOptions(MONTH_DAYS)}/>}
     {card.frequency === 'WEEKLY' && <Choices label={tr('Day')} value={card.weekday} disabled={disabled} onChange={weekday => edit({ weekday })}

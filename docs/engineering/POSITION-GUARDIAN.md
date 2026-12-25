@@ -65,7 +65,7 @@ converted into each other.
 - **Impermanent loss.** What the position holds against having kept the tokens that opened it, both at the pool's price of the moment, fees apart. The tokens that opened it are the exact amounts of the FloFi run that did. A
   position opened elsewhere, or whose liquidity changed since, has no benchmark and says so.
 - **Raydium.** Concentrated liquidity positions are read from the chain by the wallet's NFTs, with range, value and recorded fees. FloFi prepares nothing for them. A position locked in another program is not found.
-- **Aave rewards.** What the market's own rewards contract says can be claimed now, each reward at its own price. FloFi prepares no claim. Rewards paid outside the protocol are not in it.
+- **Aave rewards.** What the market's own rewards contract says can be claimed now over every reserve of the market, also of a deposit that was withdrawn, each reward at its own price. FloFi prepares no claim. Rewards paid outside the protocol are not in it.
 - **Euro and real coins.** EURC, EURS and BRS are compared with one euro or one real: the market price of the exact address against Chainlink's EUR/USD or BRL/USD on Base. The rate may be six hours old while the currency
   market is open, and as old as the weekend while it is closed.
 - **Peg.** USD coins by exact network and address. USDC and USDT are read from Chainlink; away from the peg the market price of the exact address

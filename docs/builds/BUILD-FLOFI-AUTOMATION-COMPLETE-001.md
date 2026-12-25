@@ -34,11 +34,30 @@ condition engine, the portfolio snapshot, the Guardian and its recipes.
 A repeated operation is stored by value: market, asset, amount, network, recipient and wallet. Each occurrence is one approval and one workflow run of its own.
 
 - The approval is consumed in the same transaction that starts the first wallet request, also when several steps are signed at once. It cannot be used twice.
-- A payment nobody can confirm keeps its occurrence open. A later one of the same operation waits for it (`AUTOMATION_PREVIOUS_UNSETTLED`). A person's word that nothing was sent never releases it.
+- A payment nobody can confirm, or a wallet request that was never answered, keeps its occurrence open. A later one of the same operation waits for it (`AUTOMATION_PREVIOUS_UNSETTLED`). A person's word that nothing
+  was sent never releases it. A batch known to have run in part holds nothing back and still counts.
 - Never signed, it ends one hour after its own time and counts against no limit. One that already moved something goes on to its end. Steps that ran are not offered again.
 - What cannot be repeated is refused before the rule is saved, with the step it is about. It never becomes a single operation.
-- Dates: a month without the chosen day runs on its last day, once. A time the clocks skip runs one gap later. One that happens twice runs the first time. The page, chat and Canvas say so.
+- Dates: a month without the chosen day runs on its last day, once. A time the clocks skip runs one gap later. One that happens twice runs the first time. The page, chat and Canvas say so. Two times of one day are
+  at least 30 minutes apart.
+- After an edit, a replacement or a reuse, the period already paid is not paid again, on the clock and under the schedule it was paid with.
 - An amount "a month" for a rule that runs more often is asked: each time, or in total.
+
+## 2.1 Open reviewer findings: do not merge before the high ones are fixed
+
+The last round (flofi-wallet-execution, flofi-frontend-ux, flofi-mcp) was read, not yet confirmed one by one and **not fixed**. Where it contradicts a line of this report, the finding stands.
+
+| Severity | Finding | Where |
+|---|---|---|
+| High | One approval can pay twice when a Solana owner step is open in two browsers and both prompts are signed: `begin` accepts any run of the step and `submit` is not gated | `workflow-runs/external-step.ts` |
+| High | A decline recorded while the wallet prompt was being observed leaves the step UNCERTAIN: the occurrence never ends and later ones of the operation are refused | `workflow-runs/runner.ts`, `observe.ts` |
+| High | `get_automation_status` and the History say "No run of it is recorded yet" for a repeated operation that was sent or confirmed | `automations/explain.ts`, `components/automations-workspace.tsx` |
+| High | The Telegram notice of a due plan says "This automation only notifies you" | `automations/copy.ts` |
+| High | A started "every two weeks" rule cannot be edited in the form without changing its first date | `components/schedule-fields.tsx` |
+| Medium | A quick decline keeps the first step open; the nonce takeover never runs for a loan, withdrawal or repayment; a later group signed upfront opens the gate | `workflow-runs/`, `server/supply-service.ts` |
+| Medium | In Telegram a plan with a condition on the person's wallet becomes an alert, without saying so | `domain/automation-rules.ts` |
+| Medium | A Guardian accepts figures and steps its protocol never has (Raydium with PREPARE, claims outside Aave) | `domain/guardian-spec.ts` |
+| Medium | Form and Canvas: "Next" can name a run that will not happen; a hidden condition blocks Create; typed values are lost during the workflow check or on reload; limits stay from another workflow | `components/`, `domain/canvas-automation.ts` |
 
 ## 3. Surfaces
 
@@ -63,8 +82,11 @@ No OAuth scope, grant or wallet access was widened. The model receives no balanc
 - **Private balance (Cloak)** is unavailable to conditions. It exists only in the person's unlocked browser, and the scheduler is a server. The editor says so.
 - **Native Bitcoin payments** and lending compositions are not repeated. A deposit or loan for another wallet is refused.
 - **Guardians** are not used again from an ended one. They are created with their own form.
+- An edit withdraws the proposal that is waiting. The next one comes at the next run, which with a monthly rule is the next month, as on main.
+- A single wallet request that was opened and abandoned stays open, and counts against the limits, until its owner opens it and FloFi checks it. Workers do not read a request that was prepared and never sent.
 - An Aave operation that landed differently from its review keeps blocking an identical later one until a person settles it, as in PR 369. A repayment at or above the remaining debt is proposed and
   refused at Simulate.
+- While the currency market is closed, a euro or real coin is compared with Friday's rate, and the reading is dated so.
 - Lending due checks read the reserve and the wallet's allowance limits. Position, balance and risk are checked again by the simulation of each occurrence.
 
 ## 5. Configuration
