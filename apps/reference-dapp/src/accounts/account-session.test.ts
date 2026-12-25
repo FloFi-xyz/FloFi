@@ -12,9 +12,9 @@ const key = '02' + 'c'.repeat(64);
 it('binds a Bitcoin ownership proof to its account, browser session, host and expiry', () => {
   const domain = 'flofi.xyz', address = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4';
   const { challenge, message } = newBitcoinWalletChallenge(env, session, domain, address, now);
-  const cookie = sealBitcoinWalletSession(env, session, domain, address);
+  const wallet = { address, wallet: 'XVERSE' as const, publicKey: null }, cookie = sealBitcoinWalletSession(env, session, domain, wallet);
   expect(readBitcoinWalletChallenge(env, session, domain, challenge, now)).toMatchObject({ address, message, proof: expect.stringMatching(/^[a-f0-9]{64}$/) });
-  expect(readBitcoinWalletSession(env, session, domain, cookie, now)).toBe(address);
+  expect(readBitcoinWalletSession(env, session, domain, cookie, now)).toEqual(wallet);
   expect(readBitcoinWalletSession(env, session, domain, challenge, now)).toBeNull();
   expect(readBitcoinWalletChallenge(env, session, domain, cookie, now)).toBeNull();
   for (const [principal, host] of [[{ ...session, sessionId: 'c'.repeat(32) }, domain],

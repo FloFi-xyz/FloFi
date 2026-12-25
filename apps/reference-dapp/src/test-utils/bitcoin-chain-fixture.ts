@@ -5,10 +5,23 @@
  * the headers carry no real proof of work, so the reader runs in the loopback harness's MOCKED proof-of-work mode.
  */
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { parseBitcoinHeader, parseBitcoinTransaction } from '@defi-workflow-engine/reference-compiler';
-import { encodeSegwitAddress, parseBitcoinAddress } from '@defi-workflow-engine/workflow-contracts';
+import { createRequire } from 'node:module';
+import { bitcoinTaggedHash, parseBitcoinHeader, parseBitcoinTransaction, taprootOutputKey } from '@defi-workflow-engine/reference-compiler';
+import { encodeSegwitAddress, parseBitcoinAddress, sha256d } from '@defi-workflow-engine/workflow-contracts';
 import { createBitcoinReader } from '../server/universal-router/bitcoin-chain';
-import { bitcoinTransferBytes, bitcoinUint64, bitcoinVarBytes, type BitcoinTransferPlan } from '../server/bitcoin-wallet/transfer-plan';
+import { bitcoinOwnerScript, type BitcoinOwnerKind } from '../server/bitcoin-wallet/owner-script';
+import { bitcoinScriptSig, bitcoinTransferBytes, bitcoinUint64, bitcoinVarBytes, type BitcoinTransferPlan } from '../server/bitcoin-wallet/transfer-plan';
+
+/** Schnorr signing exists only in tests: the product package that verifies it exports no signer. */
+const { schnorr } = createRequire(new URL('../../../../packages/reference-compiler/package.json', import.meta.url))('@noble/curves/secp256k1.js') as {
+  schnorr: { sign(message: Uint8Array, key: Uint8Array, aux?: Uint8Array): Uint8Array } };
+const BASE58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+function nestedAddress(scriptHash: Buffer): string {
+  const payload = Buffer.concat([Buffer.of(5), scriptHash]), bytes = Buffer.concat([payload, Buffer.from(sha256d(payload)).subarray(0, 4)]);
+  let value = BigInt(`0x${bytes.toString('hex')}`), text = '';
+  while (value > 0n) { text = BASE58[Number(value % 58n)]! + text; value /= 58n; }
+  return text;
+}
 
 const CURVE_ORDER = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
 const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest();
@@ -22,38 +35,62 @@ function derInteger(bytes: Buffer): Buffer {
   return Buffer.concat([Buffer.of(2, positive.length), positive]);
 }
 
-/** A fixture P2WPKH key: signs a plan exactly as a wallet would (BIP143, SIGHASH_ALL, low S), as raw, PSBT and finalized PSBT. */
-export function fixtureBitcoinSigner() {
+type SignedPlan = Pick<BitcoinTransferPlan, 'inputs' | 'outputs'> & Partial<Pick<BitcoinTransferPlan, 'replaceable'>>;
+/**
+ * A fixture key behind a P2WPKH, P2SH-P2WPKH or P2TR address: signs a plan exactly as a wallet would (BIP143 with SIGHASH_ALL and low S, or a BIP341
+ * key path), as raw, PSBT and finalized PSBT.
+ */
+export function fixtureBitcoinSigner(kind: BitcoinOwnerKind = 'P2WPKH') {
   const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'secp256k1' });
-  const { x, y } = publicKey.export({ format: 'jwk' });
-  const pubkey = Buffer.concat([Buffer.of(2 + (Buffer.from(y!, 'base64url').at(-1)! & 1)), Buffer.from(x!, 'base64url')]);
+  const { x, y } = publicKey.export({ format: 'jwk' }), odd = (Buffer.from(y!, 'base64url').at(-1)! & 1) === 1;
+  const pubkey = Buffer.concat([Buffer.of(odd ? 3 : 2), Buffer.from(x!, 'base64url')]), internalKey = pubkey.subarray(1);
   const keyHash = createHash('ripemd160').update(hash(pubkey)).digest();
-  const owner = encodeSegwitAddress(0, keyHash);
-  const scriptPubKey = parseBitcoinAddress(owner)!.scriptPubKey;
+  const owner = kind === 'P2WPKH' ? encodeSegwitAddress(0, keyHash) : kind === 'P2TR' ? encodeSegwitAddress(1, taprootOutputKey(internalKey)!)
+    : nestedAddress(createHash('ripemd160').update(hash(Buffer.concat([Buffer.of(0, 20), keyHash]))).digest());
+  const scriptPubKey = parseBitcoinAddress(owner)!.scriptPubKey, script = bitcoinOwnerScript(owner, pubkey.toString('hex'))!, scriptSig = bitcoinScriptSig(script);
+  const secret = BigInt(`0x${Buffer.from(privateKey.export({ format: 'jwk' }).d!, 'base64url').toString('hex')}`);
 
-  function signPlan(plan: Pick<BitcoinTransferPlan, 'inputs' | 'outputs'>, hashType = 1) {
-    const tx = bitcoinTransferBytes(plan.inputs, plan.outputs);
-    const scriptCode = Buffer.from(`1976a914${keyHash.toString('hex')}88ac`, 'hex');
+  function ecdsa(first: Buffer, hashType: number): Buffer {
+    const compact = sign('sha256', first, { key: privateKey, dsaEncoding: 'ieee-p1363' });
+    const s = BigInt(`0x${compact.subarray(32).toString('hex')}`);
+    const lowS = s > CURVE_ORDER / 2n ? CURVE_ORDER - s : s;
+    const encoded = Buffer.concat([derInteger(compact.subarray(0, 32)), derInteger(Buffer.from(lowS.toString(16).padStart(64, '0'), 'hex'))]);
+    return Buffer.concat([Buffer.of(0x30, encoded.length), encoded, Buffer.of(hashType)]);
+  }
+  function keyPath(message: Uint8Array): Buffer {
+    const tweak = BigInt(`0x${Buffer.from(bitcoinTaggedHash('TapTweak', internalKey)).toString('hex')}`), tweaked = ((odd ? CURVE_ORDER - secret : secret) + tweak) % CURVE_ORDER;
+    return Buffer.from(schnorr.sign(message, Buffer.from(tweaked.toString(16).padStart(64, '0'), 'hex'), Buffer.alloc(32)));
+  }
+  /** `hashType`: 1 as a wallet signs an ECDSA input; for Taproot 0 (the default, 64 bytes) unless another one is asked for. */
+  function signPlan(plan: SignedPlan, hashType = kind === 'P2TR' ? 0 : 1) {
+    const tx = bitcoinTransferBytes(plan.inputs, plan.outputs, { replaceable: plan.replaceable, scriptSig });
+    const scriptCode = Buffer.from(`1976a914${keyHash.toString('hex')}88ac`, 'hex'), sequences = Buffer.concat(plan.inputs.map(() => tx.sequence));
     const signatures = plan.inputs.map((input, i) => {
-      const preimage = Buffer.concat([tx.version, doubleHash(Buffer.concat(tx.outpoints)),
-        doubleHash(Buffer.concat(plan.inputs.map(() => tx.sequence))), tx.outpoints[i]!, scriptCode,
-        bitcoinUint64(BigInt(input.valueSats)), tx.sequence, doubleHash(tx.serializedOutputs), tx.locktime, Buffer.of(hashType, 0, 0, 0)]);
-      const compact = sign('sha256', hash(preimage), { key: privateKey, dsaEncoding: 'ieee-p1363' });
-      const s = BigInt(`0x${compact.subarray(32).toString('hex')}`);
-      const lowS = s > CURVE_ORDER / 2n ? CURVE_ORDER - s : s;
-      const encoded = Buffer.concat([derInteger(compact.subarray(0, 32)), derInteger(Buffer.from(lowS.toString(16).padStart(64, '0'), 'hex'))]);
-      return Buffer.concat([Buffer.of(0x30, encoded.length), encoded, Buffer.of(hashType)]);
+      if (kind === 'P2TR') {
+        const at = Buffer.alloc(4); at.writeUInt32LE(i);
+        const message = bitcoinTaggedHash('TapSighash', Buffer.of(0, hashType), tx.version, tx.locktime, hash(Buffer.concat(tx.outpoints)), hash(Buffer.concat(plan.inputs.map(item => bitcoinUint64(BigInt(item.valueSats))))),
+          hash(Buffer.concat(plan.inputs.map(item => bitcoinVarBytes(Buffer.from(item.scriptPubKey, 'hex'))))), hash(sequences), hash(tx.serializedOutputs), Buffer.of(0), at);
+        return Buffer.concat([keyPath(message), ...hashType ? [Buffer.of(hashType)] : []]);
+      }
+      return ecdsa(hash(Buffer.concat([tx.version, doubleHash(Buffer.concat(tx.outpoints)), doubleHash(sequences), tx.outpoints[i]!, scriptCode,
+        bitcoinUint64(BigInt(input.valueSats)), tx.sequence, doubleHash(tx.serializedOutputs), tx.locktime, Buffer.of(hashType, 0, 0, 0)])), hashType);
     });
-    const witnesses = signatures.map(signature => Buffer.concat([Buffer.of(2), bitcoinVarBytes(signature), bitcoinVarBytes(pubkey)]));
+    const witnesses = signatures.map(signature => Buffer.concat([Buffer.of(kind === 'P2TR' ? 1 : 2), bitcoinVarBytes(signature), ...kind === 'P2TR' ? [] : [bitcoinVarBytes(pubkey)]]));
     const raw = Buffer.concat([tx.version, Buffer.of(0, 1), tx.body, ...witnesses, tx.locktime]);
     const global = Buffer.concat([Buffer.from('70736274ff0100', 'hex'), bitcoinVarBytes(tx.unsigned), Buffer.of(0)]);
-    const inputs = signatures.map(signature => Buffer.concat([Buffer.of(34, 2), pubkey, bitcoinVarBytes(signature), Buffer.of(0)]));
+    const inputs = signatures.map(signature => Buffer.concat([...kind === 'P2TR' ? [Buffer.of(1, 0x13)] : [Buffer.of(34, 2), pubkey], bitcoinVarBytes(signature), Buffer.of(0)]));
     const psbt = Buffer.concat([global, ...inputs, Buffer.alloc(plan.outputs.length)]);
-    const finalizedInputs = witnesses.map(witness => Buffer.concat([Buffer.of(1, 8), bitcoinVarBytes(witness), Buffer.of(0)]));
+    const finalizedInputs = witnesses.map(witness => Buffer.concat([...scriptSig.length ? [Buffer.of(1, 7), bitcoinVarBytes(scriptSig)] : [], Buffer.of(1, 8), bitcoinVarBytes(witness), Buffer.of(0)]));
     const finalizedPsbt = Buffer.concat([global, ...finalizedInputs, Buffer.alloc(plan.outputs.length)]);
     return { raw: raw.toString('hex'), psbt: psbt.toString('base64'), finalizedPsbt: finalizedPsbt.toString('hex') };
   }
-  return { owner, scriptPubKey, signPlan };
+  /** The compact signed message a wallet returns for a proof (its recovery header is not checked by FloFi). */
+  function signMessage(message: string): string {
+    const text = Buffer.from(message, 'utf8'), size = text.length < 253 ? Buffer.of(text.length) : Buffer.of(253, text.length & 255, text.length >> 8);
+    const compact = sign('sha256', hash(Buffer.concat([Buffer.from('\x18Bitcoin Signed Message:\n'), size, text])), { key: privateKey, dsaEncoding: 'ieee-p1363' });
+    return Buffer.concat([Buffer.of(31), compact]).toString('base64');
+  }
+  return { owner, scriptPubKey, publicKey: pubkey.toString('hex'), signPlan, signMessage };
 }
 
 export const FIXTURE_TIP_HEIGHT = 900_000;

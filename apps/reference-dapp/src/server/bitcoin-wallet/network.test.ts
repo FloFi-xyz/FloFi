@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
 import { fixtureBitcoinSigner, fixtureBlock, fixtureConflict, fixtureEsplora, fixtureFunding, FIXTURE_TIP_HEIGHT } from '../../test-utils/bitcoin-chain-fixture';
-import { bitcoinFeeRate, createEsploraBroadcaster, observeBitcoinTransfer } from './network';
+import { bitcoinFeeRates, createEsploraBroadcaster, observeBitcoinTransfer } from './network';
 import { planBitcoinTransfer } from './transfer-plan';
 
 const RECIPIENT = 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu';
@@ -18,13 +18,15 @@ function signedTransfer() {
 describe('Bitcoin network operations of a native transfer', () => {
   it('takes the most conservative live fee rate across indexers, rounded up, and refuses absent or absurd estimates', async () => {
     const { chain } = signedTransfer();
-    expect(await bitcoinFeeRate(chain.reader)).toBe(7);
-    expect(await bitcoinFeeRate(chain.reader, 2)).toBe(13);
-    await expect(bitcoinFeeRate(chain.reader, 1)).rejects.toThrow('BITCOIN_FEE_ESTIMATE_UNAVAILABLE');
+    // Primary {1: 12.4, 3: 5.2, 6: 3.1}, secondary {2: 6.6, 6: 2}: the fastest level takes the secondary's fastest estimate where it has none for one block.
+    expect(await bitcoinFeeRates(chain.reader)).toEqual({ ECONOMY: 4, STANDARD: 7, PRIORITY: 13 });
     chain.secondary['/fee-estimates'] = { 6: 2 };
-    await expect(bitcoinFeeRate(chain.reader)).rejects.toThrow('BITCOIN_FEE_ESTIMATE_UNAVAILABLE');
+    await expect(bitcoinFeeRates(chain.reader)).rejects.toThrow('BITCOIN_FEE_ESTIMATE_UNAVAILABLE');
     chain.set({ '/fee-estimates': { 1: 50_000 } });
-    await expect(bitcoinFeeRate(chain.reader)).rejects.toThrow('BITCOIN_FEE_ESTIMATE_UNAVAILABLE');
+    await expect(bitcoinFeeRates(chain.reader)).rejects.toThrow('BITCOIN_FEE_ESTIMATE_UNAVAILABLE');
+    // An estimate that asks more to wait longer never makes the slower level the dearer one, and no level goes under the relay floor.
+    chain.set({ '/fee-estimates': { 1: 0.4, 3: 0.3, 24: 6 } });
+    expect(await bitcoinFeeRates(chain.reader)).toEqual({ ECONOMY: 6, STANDARD: 6, PRIORITY: 6 });
   });
 
   it('broadcasts the exact bytes to every indexer and classifies answers without ever inventing success', async () => {

@@ -299,7 +299,7 @@ describe('native Bitcoin transfer coordinator', () => {
     it('reports the maximum depositable amount net of the marker output', async () => {
       const { signer, service } = setup();
       const plain = await service.spendable(signer.owner, RELAY_BITCOIN_DEPOSITORY);
-      const marked = await service.spendable(signer.owner, RELAY_BITCOIN_DEPOSITORY, relayBitcoinOrderMemo(ORDER));
+      const marked = await service.spendable(signer.owner, RELAY_BITCOIN_DEPOSITORY, { memo: relayBitcoinOrderMemo(ORDER) });
       expect(BigInt(marked.maxSendableSats!)).toBeLessThan(BigInt(plain.maxSendableSats!));
       const run = await service.simulate(ACCOUNT, deposit(signer.owner, marked.maxSendableSats!, binding('2026-12-16T12:05:00Z')));
       expect(run.review).toMatchObject({ amountSats: marked.maxSendableSats, changeSats: '0', remainingSpendableSats: '0' });

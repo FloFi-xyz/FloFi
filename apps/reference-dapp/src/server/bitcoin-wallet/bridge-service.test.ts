@@ -86,7 +86,7 @@ describe('BUILD-BITCOIN-CROSSCHAIN-004 Bitcoin-origin coordinator', () => {
 
   it('resolves half and maximum against the verified spendable balance net of the deposit fee and marker', async () => {
     const s = setup();
-    const spendable = await s.transfers.spendable(s.signer.owner, RELAY_BITCOIN_DEPOSITORY, relayBitcoinOrderMemo('0x' + '0'.repeat(64)));
+    const spendable = await s.transfers.spendable(s.signer.owner, RELAY_BITCOIN_DEPOSITORY, { memo: relayBitcoinOrderMemo('0x' + '0'.repeat(64)) });
     await s.service.simulate(ACCOUNT, s.request({ amount: { kind: 'PERCENT', percent: 50 } })).catch(() => null);
     expect(s.asked.at(-1)).toMatchObject({ amount: '100000' });
     await s.service.simulate(ACCOUNT, s.request({ amount: { kind: 'PERCENT', percent: 100 } })).catch(() => null);

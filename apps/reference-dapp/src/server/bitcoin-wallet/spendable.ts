@@ -2,6 +2,7 @@
 import { bitcoinHeaderProofOfWork, BITCOIN_TXID, parseBitcoinHeader, parseBitcoinTransaction, verifyBitcoinMerkleBranch } from '@defi-workflow-engine/reference-compiler';
 import { BITCOIN_MAXIMUM_SATOSHIS, parseBitcoinAddress } from '@defi-workflow-engine/workflow-contracts';
 import { bitcoinTip, type BitcoinReader } from '../universal-router/bitcoin-chain.ts';
+import { isBitcoinOwnerAddress } from './owner-script.ts';
 import type { BitcoinTransferUtxo } from './transfer-plan.ts';
 
 const MAX_LISTED_OUTPUTS = 500;
@@ -99,14 +100,14 @@ async function verifyFundingTransaction(reader: BitcoinReader, outputs: readonly
 }
 
 /**
- * Returns confirmed, recognized plain-BTC outpoints for a previously proven Native SegWit payment address.
+ * Returns confirmed, recognized plain-BTC outpoints for a previously proven payment address (`owner-script.ts`).
  * The caller must enforce owner/session scope, atomically reserve selected outpoints, and repeat these
  * checks before wallet handoff and again before broadcasting. A read cannot prevent a competing spend.
  */
 export async function readSpendableBitcoinOutputs(reader: BitcoinReader, ownerAddress: unknown,
   classify: ClassifyBitcoinUtxos): Promise<readonly BitcoinTransferUtxo[]> {
   const owner = parseBitcoinAddress(ownerAddress);
-  if (owner?.type !== 'P2WPKH') return fail('BITCOIN_WALLET_ADDRESS_UNSUPPORTED');
+  if (!owner || !isBitcoinOwnerAddress(owner.address)) return fail('BITCOIN_WALLET_ADDRESS_UNSUPPORTED');
   if (reader.indexers.length < 2 || reader.indexers.length > 4 || new Set(reader.indexers.map(indexer => indexer.name)).size !== reader.indexers.length ||
       !Number.isSafeInteger(reader.finalConfirmations) || reader.finalConfirmations < 1 || reader.finalConfirmations > 100)
     return fail('BITCOIN_WALLET_UTXO_READER_INVALID');

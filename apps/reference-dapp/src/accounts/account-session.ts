@@ -15,6 +15,7 @@ import { createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } from '
 import { walletSessionKey } from '../server/wallet-session.ts';
 import { ACCOUNT_ID, canonicalAddress, type SessionMethod } from './account-model.ts';
 import { parseBitcoinAddress } from '@defi-workflow-engine/workflow-contracts';
+import { bitcoinOwnerScript, isBitcoinOwnerAddress } from '../server/bitcoin-wallet/owner-script';
 
 type Env = Readonly<Record<string, string | undefined>>;
 export const ACCOUNT_SESSION_COOKIE = 'flofi_account_session';
@@ -100,21 +101,27 @@ export function readBitcoinWalletChallenge(env: Env, session: AccountSessionToke
   const key = keyOrNull(env), value = key && unseal('bc1', token, key, now, domain);
   if (!value || value.a !== session.accountId || value.s !== session.sessionId || typeof value.n !== 'string' || !B64URL.test(value.n)) return null;
   const address = parseBitcoinAddress(value.w);
-  if (address?.type !== 'P2WPKH') return null;
+  if (!address || !isBitcoinOwnerAddress(address.address)) return null;
   const expiresAt = Number(value.e);
   return { address: address.address, message: bitcoinWalletMessage(domain, address.address, value.n, expiresAt), expiresAt: new Date(expiresAt * 1000),
     proof: createHash('sha256').update(`flofi/verify-bitcoin-wallet/${value.n}`).digest('hex') };
 }
 
-export function sealBitcoinWalletSession(env: Env, session: AccountSessionToken, domain: string, address: string): string {
-  return seal('bw1', { a: session.accountId, s: session.sessionId, d: domain, e: session.expiresAt, w: address }, accountKey(env));
+/** BUILD-BITCOIN-WALLET-005 (P01): an address proven in this browser, the wallet that proved it, and the key a `3…` or `bc1p…` address needs to be spent from. */
+export type BitcoinWalletSession = { readonly address: string; readonly wallet: BitcoinConnectorId; readonly publicKey: string | null };
+export type BitcoinConnectorId = 'UNISAT' | 'XVERSE' | 'LEATHER';
+export const BITCOIN_CONNECTORS: readonly BitcoinConnectorId[] = ['UNISAT', 'XVERSE', 'LEATHER'];
+
+export function sealBitcoinWalletSession(env: Env, session: AccountSessionToken, domain: string, wallet: BitcoinWalletSession): string {
+  return seal('bw1', { a: session.accountId, s: session.sessionId, d: domain, e: session.expiresAt, w: wallet.address, k: wallet.wallet, p: wallet.publicKey }, accountKey(env));
 }
 
-export function readBitcoinWalletSession(env: Env, session: AccountSessionToken, domain: string, token: unknown, now: Date): string | null {
+export function readBitcoinWalletSession(env: Env, session: AccountSessionToken, domain: string, token: unknown, now: Date): BitcoinWalletSession | null {
   const key = keyOrNull(env), value = key && unseal('bw1', token, key, now, domain);
   if (!value || value.a !== session.accountId || value.s !== session.sessionId) return null;
-  const address = parseBitcoinAddress(value.w);
-  return address?.type === 'P2WPKH' ? address.address : null;
+  // A proof sealed before BUILD-BITCOIN-WALLET-005 names no wallet and no key: it is UniSat's, for a Native SegWit address.
+  const wallet = value.k === undefined ? 'UNISAT' : BITCOIN_CONNECTORS.find(name => name === value.k), owner = bitcoinOwnerScript(value.w, value.p ?? undefined);
+  return wallet && owner ? { address: owner.address, wallet, publicKey: owner.publicKey } : null;
 }
 
 export function sealAccountSession(env: Env, session: AccountSessionToken, domain: string, now: Date): string {
