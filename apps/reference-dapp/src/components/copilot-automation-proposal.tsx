@@ -173,7 +173,7 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
         : condition && <>{t(condition.type === 'PRICE_BELOW' ? 'Price falls below' : 'Price rises above')} ${condition.threshold}</>}</dd></div>
         {every !== null && <div><dt>{t('Check every')}</dt><dd>{t('{0} minutes', every)} · {zone}</dd></div>}
         {expression && (known || reading) && <div><dt>{t('Read from')}</dt><dd>{sourceText([...new Set(predicatesOf(expression.root).flatMap(sources))], t) || '\u00a0'}</dd></div>}</>}
-      {action?.kind === 'ROUTE' && action.asset === 'BTC' && <div><dt>Relay</dt><dd>{action.side === 'BUY' ? `${action.quote} → Bitcoin` : `UniSat ${route?.bitcoinSource ?? ''} → ${action.quote}`} · {action.recipient}</dd></div>}
+      {action?.kind === 'ROUTE' && action.asset === 'BTC' && <div><dt>Relay</dt><dd>{action.side === 'BUY' ? `${action.quote} → Bitcoin` : `Bitcoin ${route?.bitcoinSource ?? ''} → ${action.quote}`} · {action.recipient}</dd></div>}
       {action?.kind === 'ROUTE' && <><div><dt>{t('Action')}</dt><dd>{t(action.side === 'BUY' ? 'Buy' : 'Sell')} · {action.amount} {action.side === 'BUY' ? route?.quote ?? (action.asset === 'TOKEN' ? quoteOfNetwork(action.network)
         : action.quote ?? EXECUTION_ROUTES[action.asset].find(r => r.network === action.network)?.quote ?? 'USDC') : action.asset === 'TOKEN' ? action.token.symbol ?? t('Token') : action.asset}</dd></div>
         <div><dt>{t('Network')}</dt><dd>{t(route?.networkLabel ?? networkIdentity(action.network)?.name ?? action.network)}</dd></div>
@@ -206,7 +206,7 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
     {/* Owner decision of 2026-12-23: figures and short labels only. Only the mode that spends without asking again says what it does. */}
     {!notifyOnly && mode === 'DELEGATED' && canDelegate && <p>{t('Execution: Automatic within limits — FloFi executes each occurrence without asking you again, inside the limits you sign once.')} {t('Set every limit and the expiry yourself: the assistant never chooses them.')}</p>}
     {created ? null : !owner ? <p>{t(notifyOnly ? 'Connect a wallet in the wallet selector to use automations.'
-      : action?.kind === 'ROUTE' && action.asset === 'BTC' ? 'Connect the wallet for the stablecoin network. BTC sales also require your verified UniSat wallet.'
+      : action?.kind === 'ROUTE' && action.asset === 'BTC' ? 'Connect the wallet for the stablecoin network. BTC sales also require your verified Bitcoin wallet.'
       : walletKind === 'solana' ? 'Connect your Solana wallet to create this automation: each execution is a Solana swap that your Solana wallet signs.'
       : walletKind === 'eip155' ? 'Connect your EVM wallet to create this automation: each execution is a swap that your EVM wallet signs.'
       : 'Connect a wallet in the wallet selector to use automations.')}</p> : verification === ownerKey && proof

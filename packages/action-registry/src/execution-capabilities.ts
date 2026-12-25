@@ -187,7 +187,7 @@ for (const chain of ['eip155:4663', 'eip155:8453', 'eip155:42161', 'eip155:1'] a
 for (const chain of ['solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', 'eip155:8453', 'eip155:42161', 'eip155:1', 'eip155:4663'])
   add('asset.bridge', 'flofi.router.universal', chain, 'MAINNET', fork, null, 'DIRECT_TRANSACTION', ['INJECTED_WALLET', 'QUOTE_PROVIDER', 'REVIEWED_ARTIFACTS'], ['A']);
 // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: the universal bridge funded in native BTC through Relay only (`isBitcoinOriginBridgeNode`), run on the
-// native BTC transfer flow (`btcx-` runs): FloFi's own deposit PSBT signed only by the owner's proven UniSat wallet, broadcast once, settlement verified
+// native BTC transfer flow (`btcx-` runs): FloFi's own deposit PSBT signed only by the owner's proven Bitcoin wallet, broadcast once, settlement verified
 // on the destination chain. Gated by GRYLOO_BITCOIN_ORIGIN_BRIDGE and the native BTC execution opt-in; none is demonstrated, so no ceiling is claimed.
 add('asset.bridge', 'flofi.router.universal', BITCOIN_MAINNET, 'MAINNET', fork, null, 'DIRECT_TRANSACTION', ['INJECTED_WALLET', 'QUOTE_PROVIDER', 'REVIEWED_ARTIFACTS'], ['A']);
 export const executionCapabilityRegistry: readonly ExecutionCapabilityProfile[] = Object.freeze(rows);

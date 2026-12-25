@@ -106,7 +106,7 @@ async function reverse(t: TestDatabase): Promise<string | null> {
 describe('V2-UX-TRANSFERS-002: certificate for 0043 transfer_messages (v28 build, PostgreSQL)', { timeout: 120_000 }, () => {
   it('certifies the exact bytes after 0029–0042 for the v28 build; one CREATE TABLE and two CREATE INDEX, nothing else', async () => {
     expect(CERTIFICATE.base).toEqual(V28[27]);
-    expect(CERTIFICATE.migrations.map(m => m.version)).toEqual([29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48]);
+    expect(CERTIFICATE.migrations.map(m => m.version)).toEqual([29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49]);
     expect(CERTIFICATE.migrations[14]).toEqual({ version: 43, name: 'transfer_messages', sha256: SHA_0043 });
     expect(CERTIFICATE.assessment).toBe('docs/deploy/SCHEMA-COMPATIBILITY.md#39-certificate-0046-convergence');
     expect(forwardMigrationSqlUrl(CERTIFICATE.migrations[14]!).pathname).toMatch(/\/packages\/cloud-runtime\/optional-migrations\/0043_transfer_messages\.sql$/);

@@ -200,11 +200,13 @@ journey, performed by you, is a real E2E: the build's own evidence is MOCKED/loo
 - `STOP` in Telegram (or block the bot) ends the conversation: its state and chat id are erased and the live link withdrawn.
 - `$CLI telegram-delete-webhook` and unset `FLOFI_TELEGRAM` to switch the channel off. Revoke the token with BotFather
   (`/revoke`) if it was ever exposed.
-- Production: a scheduler must call `/api/channels/dispatch` (retries, stranded turns, status without an open page). With Vercel
-  Cron (Production only; per-minute schedules need a plan that allows them) add to `apps/reference-dapp/vercel.json`
-  `"crons": [{ "path": "/api/channels/dispatch", "schedule": "* * * * *" }]`, set `CRON_SECRET` to the token in
-  `~/.flofi-cron-secret` and `FLOFI_CHANNEL_DISPATCH_TOKEN_SHA256` to its digest. Any other scheduler works with
-  `Authorization: Bearer <token>` (GET or POST).
+- Production: `/api/channels/dispatch` runs once a minute (retries, stranded turns, status without an open page). The schedule is the Vercel
+  cron in `apps/reference-dapp/vercel.json` (BUILD-BITCOIN-WALLET-005); it is the only one, Vercel runs it on Production only, and a plan
+  without per-minute crons refuses the deployment. It works once the owner has set, on Vercel Production, `CRON_SECRET` (the token in
+  `~/.flofi-cron-secret`: Vercel sends it as `Authorization: Bearer`) and `FLOFI_CHANNEL_DISPATCH_TOKEN_SHA256` (its SHA-256, from step 2),
+  then redeployed. Until then the call is refused (`404` without the digest, `401` with another token) and changes nothing.
+- To check it: Vercel, the project, Cron Jobs, shows the last run and its status (`200`). The answer holds counts only: `stranded` turns resumed,
+  `turns` run, `sent` messages. Do not add a second scheduler: sweeps that overlap send nothing twice, but they cost twice.
 
 ## 9. WhatsApp: what would be needed
 

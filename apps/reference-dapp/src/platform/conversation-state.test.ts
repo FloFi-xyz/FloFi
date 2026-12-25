@@ -261,8 +261,8 @@ describe('BUILD-FLOFI-UNIVERSAL-CHANNELS-001 conversational lifecycle', () => {
     expect(userFacingError('BATCH_PAYMENT_EARLIER_REQUEST_UNPROVEN').EN).toMatch(/^FloFi cannot yet prove from the chain that the earlier request of this Batch Payment never executed/);
     expect(userFacingError('BATCH_PAYMENT_EARLIER_REQUEST_UNPROVABLE').EN).toMatch(/\(for example, an ETH batch\)/);
     expect(userFacingError('BATCH_PAYMENT_NETWORK_UNSUPPORTED')).toEqual({ EN: 'Batch Payments are available for native ETH and catalog tokens on Base, Arbitrum One, Ethereum and ' +
-      'Robinhood Chain (never Stock Tokens), and for SOL, USDC, USDT and BRS on Solana.', PT: 'Pagamentos em lote estão disponíveis para ETH nativo e tokens do catálogo na Base, ' +
-      'Arbitrum One, Ethereum e Robinhood Chain (nunca Stock Tokens), e para SOL, USDC, USDT e BRS na Solana.' });
+      'Robinhood Chain (never Stock Tokens), for SOL, USDC, USDT and BRS on Solana, and for native BTC on Bitcoin.', PT: 'Pagamentos em lote estão disponíveis para ETH nativo e tokens do catálogo na Base, ' +
+      'Arbitrum One, Ethereum e Robinhood Chain (nunca Stock Tokens), para SOL, USDC, USDT e BRS na Solana, e para BTC nativo no Bitcoin.' });
   });
 
   it('final and completed are consistent for every state', () => {

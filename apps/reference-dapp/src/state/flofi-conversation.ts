@@ -89,7 +89,7 @@ import { canonicalContent } from '../domain/step-content';
 import { jupiterPerpsInfoAnswer, jupiterPerpsPositionsAnswer, jupiterPerpsRefusal, type PerpsPositionEvidence } from '../domain/jupiter-perps-presentation';
 import { isJupiterPerpsNode } from '@defi-workflow-engine/workflow-contracts';
 import type { JupiterPerpsStore } from './jupiter-perps-context';
-import { savedOption, BUY_BITCOIN_QUESTION_TTL_MS, buyBitcoinCopilotNetwork, buyBitcoinTurn as decideBuyBitcoin, type BuyBitcoinOpen, type BuyBitcoinTurn } from '../domain/buy-bitcoin';
+import { connectedBitcoinLabel, savedOption, BUY_BITCOIN_QUESTION_TTL_MS, buyBitcoinCopilotNetwork, buyBitcoinTurn as decideBuyBitcoin, type BuyBitcoinOpen, type BuyBitcoinTurn } from '../domain/buy-bitcoin';
 import { bitcoinSendChatTurn, type BitcoinChatTurn } from '../domain/bitcoin-send-chat';
 import { bitcoinBridgeChatTurn, type BitcoinBridgeChatTurn, type BitcoinBridgeOpen } from '../domain/bitcoin-bridge-chat';
 import type { AwaitingAmount } from '../domain/amount-shortcuts';
@@ -2986,8 +2986,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         saved.length ? null : Promise.race([loadSavedRecipients({ ifStale: true, scope: knownScope.current ?? undefined }).catch(() => undefined), new Promise(resolve => setTimeout(resolve, 2_500))]),
       ]);
       if (scope !== session.current || buyBitcoin.current !== open) return true;
-      if (verified?.external) connected.push({ label: 'UniSat', address: verified.external });
-      // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P03): FloFi cannot spend from its own Bitcoin wallet yet, unless UniSat proved the same address (an exported key).
+      if (verified?.external) connected.push({ label: connectedBitcoinLabel(verified.externalWallet), address: verified.external });
+      // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P03): FloFi cannot spend from its own Bitcoin wallet yet, unless a connected wallet proved the same address (an exported key).
       for (const address of verified?.embedded ?? []) connected.push({ label: 'FloFi Wallet', address, receiveOnly: address !== verified?.external });
       if (picked && (!connected.some(item => item.address === picked.address && item.label === picked.label) ||
           !open || Date.now() - open.open.openedAt > BUY_BITCOIN_QUESTION_TTL_MS)) {

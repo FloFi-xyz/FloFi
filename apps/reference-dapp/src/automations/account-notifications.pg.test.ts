@@ -88,6 +88,12 @@ describe('P06 account-level Telegram notifications (schema 44)', () => {
     await expect(grant(original.revision, true)).rejects.toThrow('AUTOMATION_INPUT_INVALID');
     expect(await access()).toBeNull();
     await grant((await view()).revision, true);
+    // BUILD-BITCOIN-WALLET-005 (P07): the Bitcoin wallet the account linked is one of its wallets; the grant names a new answer when it changes and none when it is unlinked.
+    const before = (await access())!; expect(before).not.toHaveProperty('bitcoin');
+    await t.db.query(`INSERT INTO flofi_bitcoin_wallet_links (tenant_id, account_id, address, linked_at) VALUES ('default', $1, 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', now())`, [ACCOUNT]);
+    const linked = (await access())!; expect(linked).toMatchObject({ wallets: [OWNER_A], bitcoin: 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4' }); expect(linked.tag).not.toBe(before.tag);
+    await grant((await view()).revision, false); expect(await access()).toBeNull(); await grant((await view()).revision, true);
+    await t.db.query('DELETE FROM flofi_bitcoin_wallet_links'); expect(await access()).not.toHaveProperty('bitcoin');
     await d.say('STOP');
     expect(await access()).toBeNull(); expect(await awaits()).toBe(false);
     expect((await t.db.query('SELECT 1 FROM telegram_portfolio_grants')).rows).toEqual([]);

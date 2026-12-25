@@ -44,7 +44,11 @@
       "buy bitcoin",
       "utxo",
       "send bitcoin",
-      "unisat"
+      "unisat",
+      "xverse",
+      "leather",
+      "rbf",
+      "cpfp"
     ]
   },
   "capabilities": [],
@@ -87,7 +91,7 @@
     }
   ],
   "guidance": "SKILL.md",
-  "guidanceDigest": "sha256:c0362222ea6135b7bd150821193f0892b165a58d011a042435f63480ce637fde",
+  "guidanceDigest": "sha256:6a463b6865eb88ed38fd7d153e4b097433bb197a94b013a668811c2b9a4a8c84",
   "reviewIntervalDays": 90,
   "authority": "ENGINEERING_REFERENCE_ONLY",
   "performance": []

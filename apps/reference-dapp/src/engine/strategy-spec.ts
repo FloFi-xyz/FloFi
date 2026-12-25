@@ -90,7 +90,7 @@ const BridgeOutputAsset = bridgeAsset('Asset received on destinationNetwork when
  * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: `bitcoin` as a bridge SOURCE is a Bitcoin-origin conversion: native BTC from the owner's own proven UniSat
  * wallet (signed in FloFi, never by an agent) through Relay only, to an asset of the verified route matrix (`BITCOIN_ORIGIN_RELAY_OUTPUTS`).
  */
-const BITCOIN_ORIGIN_SOURCE_TEXT = 'bitcoin = Bitcoin Mainnet as the source: native BTC (asset "BTC") from the owner\'s own UniSat wallet, signed in FloFi, through Relay only, ' +
+const BITCOIN_ORIGIN_SOURCE_TEXT = 'bitcoin = Bitcoin Mainnet as the source: native BTC (asset "BTC") from the owner\'s own Bitcoin wallet, signed in FloFi, through Relay only, ' +
   'to ETH or USDC on ethereum and base, ETH, USDC or USDT on arbitrum-one, SOL, USDC or USDT on solana, ETH or USDG on robinhood. Omit recipient to deliver to the ' +
   'owner\'s connected wallet of the destination network.';
 const Bridge = Type.Object({

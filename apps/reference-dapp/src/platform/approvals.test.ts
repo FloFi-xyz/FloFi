@@ -143,3 +143,20 @@ describe('BUILD-FLOFI-E2E-RELIABILITY-001 shared runs window (automations and de
     expect(await approvalRunIds(handoff, full.runtime)).toMatchObject({ complete: false });
   });
 });
+
+describe('BUILD-BITCOIN-WALLET-005 (P06): a Bitcoin payment whose network fee was raised', () => {
+  const first = 'btc-' + 'a'.repeat(32), raised = 'btc-' + 'b'.repeat(32), proof = { bundleHash: 'sha256:' + 'a'.repeat(64), bundle: { environment: 'PUBLIC_MAINNET', outcome: 'RECONCILED' } };
+  const row = (runId: string, patch: Partial<CloudRun>, evidenced = false) => ({ run: { ...run, runId, flow: 'bitcoin-transfer', hasEvidence: evidenced, ...patch }, owner: 'bc1qowner', evidence: evidenced ? proof : null, bridge: null });
+  const read = (rows: Record<string, ReturnType<typeof row> | null>) => sharedRunsRead({ ...handoff, plan: { flow: 'bitcoin-transfer', steps: [] }, runIds: [first, raised] } as unknown as HandoffRecord, setup().runtime,
+    { sharedBitcoinRun: async (_: string, id: string) => rows[id] ?? null } as unknown as HandoffStore);
+  it('is one payment once a version is confirmed; until then every version is listed, and one nobody paid stays a failure', async () => {
+    const lost = row(first, { status: 'NOT_EXECUTED', errorCode: 'BITCOIN_TRANSFER_PAID_BY_OTHER_VERSION' });
+    expect(await read({ [first]: lost, [raised]: row(raised, {}, true) })).toMatchObject({ complete: true, runs: [{ executionId: raised, reconciled: true }] });
+    // The replaced version is hidden only by a confirmed one with its evidence.
+    expect((await read({ [first]: lost, [raised]: row(raised, { status: 'PENDING' }) }))!.runs.map(r => r.executionId)).toEqual([first, raised]);
+    expect((await read({ [first]: lost, [raised]: row(raised, {}) }))!.runs.map(r => [r.executionId, r.reconciled])).toEqual([[first, false], [raised, false]]);
+    // Not executed for another reason is a failure of its own, and a version that cannot be read leaves the list incomplete.
+    expect((await read({ [first]: row(first, { status: 'NOT_EXECUTED', errorCode: 'BITCOIN_TRANSFER_CONFLICTED_NOT_EXECUTED' }), [raised]: row(raised, {}, true) }))!.runs).toHaveLength(2);
+    expect(await read({ [first]: null, [raised]: row(raised, {}, true) })).toMatchObject({ complete: false, runs: [{ executionId: raised }] });
+  });
+});

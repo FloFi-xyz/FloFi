@@ -34,6 +34,25 @@ describe('the browser\'s own portfolio read', () => {
     expect(await webPortfolioSnapshot(ask({ bitcoin: BTC, accessToken: 't' }), yes.all)).toMatchObject({ ok: true, bitcoin: 'READ' });
     expect(yes.read.mock.calls[0]![0].wallets).toEqual([{ namespace: 'bip122', address: BTC, verified: true, origin: 'CONNECTED' }]);
   });
+  it('BUILD-BITCOIN-WALLET-005 (P07): reads every proven Bitcoin wallet, with what of each its owner can spend, and never guesses that part', async () => {
+    const SECOND = 'bc1qsecond', holdings = (confirmedSats: string, wallet: number) => ({ wallet, confirmedSats, pendingSats: '0', spendableSats: null, reservedSats: null, protectedSats: null, observedAt: '2026-12-20T12:00:00.000Z', code: 'BITCOIN_SPENDABLE_NOT_READ' });
+    const read = vi.fn(async (input: { readonly wallets: readonly SnapshotWallet[] }) => { const found = answer(input.wallets); return { ...found, snapshot: { ...found.snapshot, bitcoin: input.wallets.flatMap((wallet, i) => wallet.namespace === 'bip122' ? [holdings('1000', i)] : []) } as PortfolioSnapshot }; });
+    const run = async (spendable: WebPortfolioSeams['spendable'], over: Partial<WebPortfolioRequest> = {}, proven: readonly string[] = [BTC, SECOND]) => {
+      const result = await webPortfolioSnapshot(ask({ evm: EVM, bitcoin: BTC, moreBitcoin: [SECOND], ...over }), seams({ read: read as never, ...spendable ? { spendable } : {}, bitcoin: async (_, address) => { if (!proven.includes(address)) throw new Error('BITCOIN_WALLET_PROOF_REQUIRED'); return { address }; } }).all);
+      return result.ok ? result : null; };
+    const usable = vi.fn(async ({ address }: { address: string }) => address === BTC ? { spendableSats: '600', reservedSats: '100' } : { code: 'BITCOIN_WALLET_SIGNING_UNAVAILABLE' });
+    const whole = await run(usable); expect(whole).toMatchObject({ bitcoin: 'READ', omittedWallets: 0 });
+    expect(whole!.snapshot.bitcoin).toEqual([{ ...holdings('1000', 1), spendableSats: '600', reservedSats: '100', protectedSats: '300', code: null }, { ...holdings('1000', 2), code: 'BITCOIN_WALLET_SIGNING_UNAVAILABLE' }]);
+    // More than the confirmed balance: the chain moved between the reads. One that fails, or a page nobody opened: not read. One address not proven: said, and the other is still read.
+    expect((await run(async () => ({ spendableSats: '1001', reservedSats: '0' })))!.snapshot.bitcoin![0]).toMatchObject({ spendableSats: null, protectedSats: null, code: 'BITCOIN_TRANSFER_INPUTS_CHANGED_SIMULATE_AGAIN' });
+    expect((await run(async () => { throw new Error('down'); }))!.snapshot.bitcoin![0]).toMatchObject({ spendableSats: null, code: 'BITCOIN_SPENDABLE_NOT_READ' });
+    vi.stubEnv('COINGECKO_API_PLAN', 'pro'); usable.mockClear(); try { expect((await run(usable, { idle: true }))!.snapshot.bitcoin![0]!.spendableSats).toBeNull(); expect(usable).not.toHaveBeenCalled(); } finally { vi.unstubAllEnvs(); }
+    const partly = await run(usable, {}, [BTC]); expect(partly).toMatchObject({ bitcoin: 'NOT_PROVEN' }); expect(partly!.snapshot.bitcoin).toHaveLength(1);
+    // A slow read never holds the snapshot: it is answered without that part.
+    vi.useFakeTimers(); try { const slow = run(() => new Promise(() => undefined)); await vi.advanceTimersByTimeAsync(2_600); expect((await slow)!.snapshot.bitcoin![0]!.spendableSats).toBeNull(); } finally { vi.useRealTimers(); }
+    for (const moreBitcoin of [[SECOND, 'bc1qthird', 'bc1qfourth'], [1], 'bc1q', ['']]) expect(webPortfolioRequest({ evm: null, solana: null, bitcoin: BTC, moreBitcoin })).toBeNull();
+    expect(webPortfolioRequest({ evm: EVM, solana: null, bitcoin: null, moreBitcoin: [SECOND] })).toBeNull();
+  });
   it('counts the account wallets one snapshot cannot hold, and never drops a connected one for them', async () => {
     const many = Array.from({ length: SNAPSHOT_MAX_WALLETS + 2 }, (_, i) => ({ namespace: 'eip155' as const, address: '0x' + String(i + 1).padStart(40, '0') }));
     const { read, all } = seams({ account: async () => many });

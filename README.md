@@ -61,7 +61,7 @@ The same workflow contracts, capability registry and execution lifecycle connect
 | **Automations** | Scheduled and price-triggered rules, nested conditions and wallet-authorized execution handoffs. |
 | **Position Guardian** | Observe loans, pools, stablecoins, yield positions, idle balances and available fees; notify the owner and prepare eligible corrective workflows. |
 | **Privacy** | Cloak integration on Solana for supported private balance and payment journeys, subject to deployment opt-in and separate authorization. |
-| **Bitcoin** | Native BTC wallet reads, UniSat-based transfers and selected cross-chain journeys, subject to runtime gates. |
+| **Bitcoin** | Native BTC wallet reads, transfers signed in UniSat, Xverse or Leather, and selected cross-chain journeys, subject to runtime gates. |
 | **Developer infrastructure** | Versioned API, TypeScript SDK, hosted approval links, signed webhooks and MCP tools with scoped access. |
 
 ### FloFi for users
@@ -121,11 +121,11 @@ The following describes registered implementation paths, **not a blanket guarant
 | <img src="apps/reference-dapp/public/brand/crypto/arbitrum.png" alt="" width="18" /> **Arbitrum One** | Uniswap v3 | Eligible routes | Aave V3 | Uniswap v3 |
 | **Robinhood Chain** | Uniswap v3, including eligible stock tokens | Eligible routes | — | Uniswap v3 |
 | <img src="apps/reference-dapp/public/brand/crypto/solana.svg" alt="" width="18" /> **Solana** | Jupiter | Eligible routes; SOL and SPL transfers | Kamino Lend and Jupiter Lend¹ | Orca (registered SOL/USDC pool) |
-| <img src="apps/reference-dapp/public/brand/crypto/bitcoin.svg" alt="" width="18" /> **Bitcoin** | — | Native BTC transfers via UniSat; selected Relay routes² | — | — |
+| <img src="apps/reference-dapp/public/brand/crypto/bitcoin.svg" alt="" width="18" /> **Bitcoin** | — | Native BTC transfers via UniSat, Xverse or Leather; selected Relay routes² | — | — |
 
 ¹ Kamino and Jupiter Lend flows support registered SOL/USDC/USDT markets as specified in the [lending build](docs/builds/BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001.md). They require deployment activation; the build's read-only mainnet and deterministic test evidence does not establish real-money execution.
 
-² Native Bitcoin uses confirmed eligible UTXOs, a verified UniSat wallet and a reviewed PSBT. The [native Bitcoin implementation](docs/builds/BUILD-BITCOIN-WALLET-003-PROGRESS.md) and [cross-chain automation integration](docs/builds/BUILD-AUTOMATION-BITCOIN-SOLANA-001.md) describe their separate gates. BTC-origin routing is not assumed to be enabled; embedded wallet PSBT signing is not implied by the UniSat path.
+² Native Bitcoin uses confirmed eligible UTXOs, a verified UniSat, Xverse or Leather wallet and a reviewed PSBT. The [native Bitcoin implementation](docs/builds/BUILD-BITCOIN-WALLET-003-PROGRESS.md) and [cross-chain automation integration](docs/builds/BUILD-AUTOMATION-BITCOIN-SOLANA-001.md) describe their separate gates. BTC-origin routing is not assumed to be enabled; embedded wallet PSBT signing is not implied by the UniSat path.
 
 **Cross-chain routing.** FloFi resolves applicable bridges between supported networks, including EVM and Solana; it identifies the actual provider, fees and minimum receiving amount before signing. Supported combinations are discovered per asset and route. [Nora Finance BRS](docs/builds/BUILD-NORA-002.md) adds registered LayerZero V2 OFT routes from Base and Ethereum to eligible destinations, including Solana. Solana-source BRS routes are not implemented. The documented evidence is read-only quotes and simulations, not proof of completed mainnet sends.
 

@@ -173,7 +173,7 @@ export function projectBitcoinOriginQuote(value: unknown, expected: BitcoinOrigi
       || (record.provenance !== 'PUBLIC_MAINNET' && record.provenance !== 'MOCKED') || route.provider !== 'relay' || route.inputAmount !== expected.amountSats) return fail();
   return { kind: 'BITCOIN_ORIGIN_ROUTE', provenance: String(record.provenance), observedAt: typeof quote.quotedAt === 'string' ? quote.quotedAt : String(record.createdAt),
     expiresAt: String(review.expiresAt),
-    facts: { sourceWallet: 'UNISAT', recipient: String(review.recipient), refundTo: 'OWNER_BITCOIN_WALLET', destination: pick(destination, ['chainId', 'key', 'name']),
+    facts: { sourceWallet: 'LINKED_BITCOIN_WALLET', recipient: String(review.recipient), refundTo: 'OWNER_BITCOIN_WALLET', destination: pick(destination, ['chainId', 'key', 'name']),
       quote: { provider: 'relay', inputAmount: expected.amountSats, inputToken: pick(route.inputToken, ['chainId', 'kind', 'address', 'decimals', 'symbol']),
         outputToken: pick(review.output, ['chainId', 'kind', 'address', 'decimals', 'symbol']), ...pick(review, ['expectedOutput', 'minimumOutput', 'slippageBps',
           'estimatedDurationSeconds']), ...pick(quote, ['quotedAt', 'expiresAt']) },

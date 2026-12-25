@@ -87,7 +87,9 @@ it.each([true, false])('converges without replacing historical rows (Flight firs
   expect(await assertSchemaCompatible(db)).toMatchObject({ version: 47 });
   expect(await run('automation-edits-migrate')).toEqual({ applied: [48] });
   expect(await run('automation-edits-migrate')).toEqual({ applied: [] });
-  expect(await assertSchemaCompatible(db)).toMatchObject({ version: 48 });
+  expect(await run('bitcoin-wallet-link-types-migrate')).toEqual({ applied: [49] });
+  expect(await run('bitcoin-wallet-link-types-migrate')).toEqual({ applied: [] });
+  expect(await assertSchemaCompatible(db)).toMatchObject({ version: 49 });
   expect(await run(privacy)).toEqual({ applied: [] });
   expect(await run(flight)).toEqual({ applied: [] });
   expect((await db.query('SELECT message FROM flight_followups')).rows).toEqual(flightFirst ? [{ message: 'preserved' }] : []);

@@ -39,6 +39,7 @@ export { walletDeepLinks } from './wallet-links.ts';
 import { walletDeepLinks } from './wallet-links.ts';
 import { APPROVAL_SECRET_FORMAT } from './approval-link-format.ts';
 import { trustedFlofiUrl } from './navigation.ts';
+import { isPaidByAnotherTransaction } from '../domain/bitcoin-transfer-status.ts';
 import { landedAttempts, type AttemptFacts } from '../domain/landed-attempts.ts';
 import { reviewedWorkflows } from '../workflow-runs/approval-page-origin.ts';
 import { belongsToApproval, sharedWorkflowReceiptFees } from './approval-workflow-results.ts';
@@ -379,9 +380,13 @@ export async function sharedRunsRead(h: HandoffRecord, runtime: EngineRuntime, h
     // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a bound Bitcoin-origin conversion's own deposit run is part of it (its receipt says the deposit), never a
     // run that is missing from this list.
     const deposits = new Set(rows.flatMap(row => row?.bridge ? [bitcoinBridgeDepositRun(row.bridge)].filter((id): id is string => id !== null) : []));
-    const expected = h.runIds.filter(id => !deposits.has(id)).length;
+    // BUILD-BITCOIN-WALLET-005 (P06): a transfer whose fee was raised is one payment with two versions, both bound here. Once one of them is confirmed, the
+    // version it replaced is that same payment, never a failed one beside it. Until then every version is listed as it is.
+    const paid = rows.some(row => row && !row.bridge && row.evidence && row.run.status === 'RECONCILED');
+    const replaced = new Set(rows.flatMap((row, index) => paid && row && !row.bridge && isPaidByAnotherTransaction(row.run.errorCode) ? [h.runIds[index]!] : []));
+    const expected = h.runIds.filter(id => !deposits.has(id) && !replaced.has(id)).length;
     const runs = rows.flatMap((row, index): RunProgress[] => {
-      if (!row || deposits.has(h.runIds[index]!)) return [];
+      if (!row || deposits.has(h.runIds[index]!) || replaced.has(h.runIds[index]!)) return [];
       const { run, evidence } = row, bridge = row.bridge ? bitcoinBridgeReceipt(row.bridge) : null;
       // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin conversion ends refunded only with its verified refund (evidence REFUNDED, the refund recorded).
       const refundVerified = bridge !== null && !run.needsObservation && run.status === 'REFUNDED' && evidence?.bundle.outcome === 'REFUNDED' && bridge.refund !== null;

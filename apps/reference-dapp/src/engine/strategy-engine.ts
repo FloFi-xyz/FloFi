@@ -185,7 +185,7 @@ function normalizeBitcoinOrigin(spec: BridgeSpec, slippage: number, notes: strin
   if (!same(resolveUniversalAsset(destination, outputAsset).asset)) throw new Error('BITCOIN_BRIDGE_ROUTE_UNSUPPORTED');
   const network = UNIVERSAL_NETWORKS[destination], evm = network.ecosystem === 'EVM';
   if (spec.recipient !== undefined && (evm ? !/^0x[0-9a-fA-F]{40}$/.test(spec.recipient) : !isSolanaPublicKey(spec.recipient))) throw new Error('UNIVERSAL_RECIPIENT_INVALID');
-  notes.push('Native BTC leaves your own Bitcoin wallet (UniSat): you review the live Relay quote and sign the deposit in FloFi; no agent, chat or channel can sign it.');
+  notes.push('Native BTC leaves your own Bitcoin wallet (UniSat, Xverse or Leather): you review the live Relay quote and sign the deposit in FloFi; no agent, chat or channel can sign it.');
   if (spec.routing !== 'relay') notes.push('Routing Relay applied: Relay is the only provider whose native BTC deposit FloFi builds and verifies itself.');
   if (spec.outputAsset === undefined) notes.push(`No destination asset given: ${verified.symbol} on ${network.name} is proposed and shown at Review.`);
   notes.push(spec.recipient === undefined ? `No recipient given: the ${evm ? 'EVM' : 'Solana'} wallet you connect in the FloFi app receives the ${verified.symbol} (bound at Review).`

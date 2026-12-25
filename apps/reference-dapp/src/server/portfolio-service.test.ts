@@ -462,6 +462,8 @@ describe('authorization, isolation and coverage', () => {
     const value = await snapshot([wallet(true)], { prices: feeds({ BTC: '90000' }) }, { bitcoin });
     expect(value.rows).toEqual([expect.objectContaining({ network: 'bitcoin', kind: 'LIQUID', units: '150000000', valueUsd: '135000.00', price: { usd: '90000', source: 'CHAINLINK', observedAt: PRICED_AT }, asset: expect.objectContaining({ group: 'BTC', decimals: 8 }) })]);
     expect(value.totals).toMatchObject({ grossUsd: '135000.00', netUsd: '135000.00', complete: true });
+    // BUILD-BITCOIN-WALLET-005 (P07): the mempool's part is stated beside it, in no figure; what can be spent is not read here.
+    expect(value.bitcoin).toEqual([{ wallet: 0, confirmedSats: '150000000', pendingSats: '5', spendableSats: null, reservedSats: null, protectedSats: null, observedAt: expect.any(String), code: 'BITCOIN_SPENDABLE_NOT_READ' }]);
     get.mockClear();
     const unproven = await snapshot([wallet(false)], { prices: feeds({ BTC: '90000' }) }, { bitcoin });
     expect(get).not.toHaveBeenCalled();

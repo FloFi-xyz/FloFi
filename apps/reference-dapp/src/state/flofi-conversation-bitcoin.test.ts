@@ -14,7 +14,7 @@ import { setActiveNetworkScope } from '../domain/network-scope';
 import type { ConversationBridge } from './flofi-conversation';
 
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
-const f = vi.hoisted(() => ({ store: null as unknown, wallets: { embedded: [] as string[], external: null as string | null, externalLinked: false } }));
+const f = vi.hoisted(() => ({ store: null as unknown, wallets: { embedded: [] as string[], external: null as string | null, externalLinked: false, externalWallet: null as string | null } }));
 vi.mock('../wallet/flofi-wallet-channel', () => ({ usesFloFiWallet: () => true }));
 vi.mock('../accounts/privy-context', () => ({ useFloFiPrivy: () => ({ ready: true, authenticated: true, embedded: [], canSign: () => true, getAccessToken: async () => 'token' }),
   floFiPrivyWalletIssue: () => 'FLOFI_WALLET_NOT_READY' }));
@@ -29,7 +29,7 @@ vi.mock('../components/copilot-ai', () => ({ copilotHelp: () => null, useCopilot
 const { useFlofiConversation } = await import('./flofi-conversation');
 
 const EMBEDDED = 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu', UNISAT = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4';
-const EN = 'FloFi cannot send or bridge from this Bitcoin wallet yet: to spend, export its key or use UniSat.';
+const EN = 'FloFi cannot send or bridge from this Bitcoin wallet yet: to spend, export its key or connect UniSat, Xverse or Leather.';
 const fixture = reviewFixture(), context = fixture.context, harness = new HookHarness();
 let editor: EditorState, bridge: ConversationBridge;
 /** The editor and its lifecycle as the page's stores would hand them over now. */
@@ -62,7 +62,7 @@ beforeEach(() => {
 afterEach(() => { harness.unmount(); vi.useRealTimers(); setActiveNetworkScope(null); });
 
 it('choosing the FloFi Wallet says it cannot be spent from; the UniSat wallet beside it says nothing', async () => {
-  f.wallets = { embedded: [EMBEDDED], external: UNISAT, externalLinked: true };
+  f.wallets = { embedded: [EMBEDDED], external: UNISAT, externalLinked: true, externalWallet: 'UNISAT' };
   const asked = await say('Buy Bitcoin with 50 USDC on Base');
   expect(asked.text).toBe('Which Bitcoin address should receive the BTC?');
   expect(asked.options).toEqual(['UniSat · bc1qw508…v8f3t4', 'FloFi Wallet · bc1qcr8t…306fyu']);
@@ -73,10 +73,14 @@ it('choosing the FloFi Wallet says it cannot be spent from; the UniSat wallet be
   expect(added.notes!.slice(0, 2)).toEqual([`BTC will be sent to the Bitcoin address ${EMBEDDED}. Check it: a Bitcoin payment cannot be reversed.`, EN]);
   await say('Buy Bitcoin with 50 USDC on Base');
   expect((await say('UniSat · bc1qw508…v8f3t4')).notes).not.toContain(EN);
+  // BUILD-BITCOIN-WALLET-005: the wallet that proved it is named, and one linked from another browser is never called by another wallet's name.
+  for (const [externalWallet, name] of [['XVERSE', 'Xverse'], ['LEATHER', 'Leather'], [null, 'Bitcoin']] as const) {
+    f.wallets = { ...f.wallets, externalWallet }; expect((await say('Buy Bitcoin with 50 USDC on Base')).options![0]).toBe(`${name} · bc1qw508…v8f3t4`);
+  }
 });
 
 it('says nothing when UniSat proved the same address: its key was exported there, and UniSat can spend it', async () => {
-  f.wallets = { embedded: [EMBEDDED], external: EMBEDDED, externalLinked: true };
+  f.wallets = { embedded: [EMBEDDED], external: EMBEDDED, externalLinked: true, externalWallet: 'UNISAT' };
   await say('Buy Bitcoin with 50 USDC on Base');
   const added = await say('FloFi Wallet · bc1qcr8t…306fyu');
   expect(editor.workflow.nodes).toHaveLength(1);

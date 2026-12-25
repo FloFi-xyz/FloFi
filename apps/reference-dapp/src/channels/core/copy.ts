@@ -108,10 +108,10 @@ function observationLine(run: RunLine, language: ChannelLanguage): string | null
  * order. "Completed" only reconciled; "refunded" only with the refund verified on the Bitcoin network.
  */
 const BITCOIN_BRIDGE_PHASE: Readonly<Record<string, Readonly<Record<ChannelLanguage, string>>>> = {
-  REVIEW_READY: { EN: 'Quote ready in FloFi: review it and sign the Bitcoin deposit in your UniSat wallet. Nothing was sent yet.',
-    PT: 'Cotação pronta na FloFi: revise e assine o depósito de Bitcoin na sua carteira UniSat. Nada foi enviado ainda.' },
-  AUTHORIZED: { EN: 'Review accepted in FloFi; waiting for your signature in UniSat. Nothing was sent yet.', PT: 'Revisão aceita na FloFi; aguardando sua assinatura na UniSat. Nada foi enviado ainda.' },
-  AWAITING_SIGNATURE: { EN: 'Waiting for your signature in UniSat. Nothing was sent yet.', PT: 'Aguardando sua assinatura na UniSat. Nada foi enviado ainda.' },
+  REVIEW_READY: { EN: 'Quote ready in FloFi: review it and sign the Bitcoin deposit in your Bitcoin wallet. Nothing was sent yet.',
+    PT: 'Cotação pronta na FloFi: revise e assine o depósito de Bitcoin na sua carteira Bitcoin. Nada foi enviado ainda.' },
+  AUTHORIZED: { EN: 'Review accepted in FloFi; waiting for your signature in your Bitcoin wallet. Nothing was sent yet.', PT: 'Revisão aceita na FloFi; aguardando sua assinatura na carteira Bitcoin. Nada foi enviado ainda.' },
+  AWAITING_SIGNATURE: { EN: 'Waiting for your signature in your Bitcoin wallet. Nothing was sent yet.', PT: 'Aguardando sua assinatura na carteira Bitcoin. Nada foi enviado ainda.' },
   SUBMITTED: { EN: 'Bitcoin deposit sent; waiting for the Bitcoin network to see it.', PT: 'Depósito de Bitcoin enviado; aguardando a rede Bitcoin vê-lo.' },
   SOURCE_OBSERVED: { EN: 'Bitcoin deposit seen on the network, waiting for a block.', PT: 'Depósito de Bitcoin visto na rede, aguardando um bloco.' },
   CONFIRMATIONS_PENDING: { EN: 'Bitcoin deposit confirming (final after 6 confirmations).', PT: 'Depósito de Bitcoin em confirmação (definitivo após 6 confirmações).' },

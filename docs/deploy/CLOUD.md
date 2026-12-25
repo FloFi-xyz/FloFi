@@ -212,9 +212,9 @@ project and a sandbox key with the operator CLI using `--preview-branch <branch>
 state (conversations, event records, the outbox, a content-free audit trail; digests and short-lived ciphertext only) lives in this
 deployment's PostgreSQL (migration `0009_channel_conversations`, tenant-scoped); channel approvals are rows of the shared approval
 handoff table (`0006`). The remote runtime (`API_BASE_URL`) fails closed (`CHANNEL_STORE_UNAVAILABLE`). Turns run after the webhook's
-`200` (`after()`); retries, stranded turns, status notifications and retention run on `/api/channels/dispatch`, which an
-owner-configured scheduler calls with a bearer (Vercel Cron on Production — it does not run for Previews — or any other
-scheduler; on a Preview the `/approve` page's ping and a manual call cover status). `/api/channels/health` (same bearer) reports
+`200` (`after()`); retries, stranded turns, status notifications and retention run on `/api/channels/dispatch`, which the Vercel cron in
+`apps/reference-dapp/vercel.json` calls every minute on Production with `CRON_SECRET` as its bearer (owner-set, together with its digest
+`FLOFI_CHANNEL_DISPATCH_TOKEN_SHA256`; Vercel Cron does not run for Previews: on a Preview the `/approve` page's ping and a manual call cover status). `/api/channels/health` (same bearer) reports
 readiness. Telegram is the live provider; WhatsApp stays fixture-only and never hosted until written policy clearance is recorded
 in code. Setup and the owner's real end-to-end test: [CHANNELS-OWNER-E2E.md](CHANNELS-OWNER-E2E.md); variables:
 [ENVIRONMENT.md §5e](ENVIRONMENT.md); guides: [TELEGRAM.md](TELEGRAM.md), [WHATSAPP.md](WHATSAPP.md).

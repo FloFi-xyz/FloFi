@@ -4492,6 +4492,42 @@
     "app.components.copilot-panel": {
       "path": "apps/reference-dapp/src/components/copilot-panel.test.tsx",
       "stage": "unit"
+    },
+    "app.app.bitcoin-transfer-handoff": {
+      "path": "apps/reference-dapp/src/app/bitcoin-transfer-handoff.test.ts",
+      "stage": "unit"
+    },
+    "app.channels.dispatch-schedule": {
+      "path": "apps/reference-dapp/src/channels/dispatch-schedule.test.ts",
+      "stage": "unit"
+    },
+    "app.components.dashboard.bitcoin-connect": {
+      "path": "apps/reference-dapp/src/components/dashboard/bitcoin-connect.test.tsx",
+      "stage": "unit"
+    },
+    "app.components.dashboard.bitcoin-send": {
+      "path": "apps/reference-dapp/src/components/dashboard/bitcoin-send.test.tsx",
+      "stage": "unit"
+    },
+    "app.domain.bitcoin-batch-payment": {
+      "path": "apps/reference-dapp/src/domain/bitcoin-batch-payment.test.ts",
+      "stage": "unit"
+    },
+    "app.domain.exported-keys": {
+      "path": "apps/reference-dapp/src/domain/exported-keys.test.ts",
+      "stage": "unit"
+    },
+    "app.server.bitcoin-wallet.transfer-recovery": {
+      "path": "apps/reference-dapp/src/server/bitcoin-wallet/transfer-recovery.test.ts",
+      "stage": "unit"
+    },
+    "workflow-contracts.bitcoin-batch-payment": {
+      "path": "packages/workflow-contracts/test/bitcoin-batch-payment.test.ts",
+      "stage": "unit"
+    },
+    "cloud-runtime.certificate-0049.pg": {
+      "path": "packages/cloud-runtime/test/certificate-0049.pg.test.ts",
+      "stage": "postgres"
     }
   },
   "requiredUnitSuites": [
@@ -4942,7 +4978,15 @@
     "app.components.account.sign-in-return",
     "app.state.last-swap",
     "app.domain.network-funds",
-    "app.components.copilot-panel"
+    "app.components.copilot-panel",
+    "app.app.bitcoin-transfer-handoff",
+    "app.channels.dispatch-schedule",
+    "app.components.dashboard.bitcoin-connect",
+    "app.components.dashboard.bitcoin-send",
+    "app.domain.bitcoin-batch-payment",
+    "app.domain.exported-keys",
+    "app.server.bitcoin-wallet.transfer-recovery",
+    "workflow-contracts.bitcoin-batch-payment"
   ],
   "modules": [
     {
@@ -5187,7 +5231,14 @@
         "apps/reference-dapp/src/app/page-account.ts",
         "apps/reference-dapp/src/accounts/oauth-return.ts",
         "apps/reference-dapp/src/accounts/wallet-frame.ts",
-        "apps/reference-dapp/src/components/account/move-target.ts"
+        "apps/reference-dapp/src/components/account/move-target.ts",
+        "apps/reference-dapp/src/components/dashboard/bitcoin-connect.tsx",
+        "apps/reference-dapp/src/components/dashboard/bitcoin-connectors.ts",
+        "apps/reference-dapp/src/components/dashboard/bitcoin-fee-help.tsx",
+        "apps/reference-dapp/src/components/dashboard/bitcoin-fee-picker.tsx",
+        "apps/reference-dapp/src/domain/bitcoin-fee.ts",
+        "apps/reference-dapp/src/server/bitcoin-wallet/owner-script.ts",
+        "apps/reference-dapp/src/server/bitcoin-wallet/sighash.ts"
       ],
       "suites": [
         "app.accounts.account-csp",
@@ -5290,13 +5341,19 @@
         "app.app.page-account",
         "app.accounts.oauth-return",
         "app.accounts.wallet-frame",
-        "app.components.account.sign-in-return"
+        "app.components.account.sign-in-return",
+        "app.app.bitcoin-transfer-handoff",
+        "app.components.dashboard.bitcoin-connect",
+        "app.components.dashboard.bitcoin-send",
+        "app.domain.bitcoin-batch-payment",
+        "app.server.bitcoin-wallet.transfer-recovery"
       ],
       "gaps": [
         "Live Privy is unverified: the suites verify real ES256 access tokens with the official @privy-io/node SDK against a local key, and the browser suite uses the MOCKED loopback Privy stand-in (e2e/privy-emulator.ts). They certify FloFi's verification, linking, isolation and signing-gate rules, not Privy itself; docs/deploy/LIVE-VERIFICATION-PRIVY.md is the owner's live check.",
         "Native Bitcoin transfers (BUILD-BITCOIN-WALLET-003) are proven offline: synthetic signed PSBTs, in-memory Esplora and UniSat stand-ins, and the file execution store. The UniSat classifier response schema is taken from its published documentation and was not probed with a key; live UniSat extension signing, Privy Bitcoin provisioning/export and any Mainnet broadcast are unverified. The FloFi (Privy) embedded Bitcoin wallet has no spending path: its wallets are TEE (unified-stack) wallets, react-auth exposes only raw-hash signing for them and the js-sdk-core PSBT provider refuses TEE wallets. Bitcoin transfer runs are bound to the FloFi account inside their run logs (projection owner_account stays null); privacy ACCESS/ERASURE find them by Bitcoin address from those logs and retain the records. Canvas, MCP, the Developer API and Telegram author the canonical node and hand execution to the same coordinator card; the PostgreSQL suites for these paths run in CI only. The chat card is not kept in conversation history (the run and its receipt are).",
         "Privy's embedded wallet trusts the whole product origin. All product-origin HTML, including public, admin and error pages, carries a nonce script policy; the signer additionally mounts only in a document loaded with its route's policy class. This mitigates injected script but is not a cryptographic restriction on trusted page code or browser extensions. Live Privy and owner device acceptance remain separate.",
-        "Legacy FloFi Wallet (Turnkey) is export-only; its unlock and export remain covered by the wallet-app and wallet-relay suites with the in-process provider stand-in. Current hosted reliance is unverified."
+        "Legacy FloFi Wallet (Turnkey) is export-only; its unlock and export remain covered by the wallet-app and wallet-relay suites with the in-process provider stand-in. Current hosted reliance is unverified.",
+        "Bitcoin wallets, batches, fee choice and recovery (BUILD-BITCOIN-WALLET-005) are proven offline: disposable keys sign real PSBTs for P2WPKH, P2SH-P2WPKH and Taproot key-path inputs through stand-ins of the UniSat, Xverse and Leather provider APIs and in-memory Esplora indexers. The live extensions, a Ledger behind Xverse, public relay of a replacement or child transaction and any Mainnet broadcast are unverified."
       ]
     },
     {
@@ -6798,11 +6855,13 @@
         "app.channels.core.turn-time",
         "app.domain.automation-channel",
         "app.channels.core.dispatch.pg",
-        "app.channels.telegram.chat-design"
+        "app.channels.telegram.chat-design",
+        "app.channels.dispatch-schedule"
       ],
       "gaps": [
         "WhatsApp is fixture-only; Telegram provider delivery needs configured acceptance; no cross-provider live guarantee.",
-        "The agent turns of Telegram and WhatsApp run with a scripted model, a scripted clock and a Bot API double; how long a turn with several requests takes with a real provider is unmeasured."
+        "The agent turns of Telegram and WhatsApp run with a scripted model, a scripted clock and a Bot API double; how long a turn with several requests takes with a real provider is unmeasured.",
+        "The Vercel cron that calls /api/channels/dispatch every minute (BUILD-BITCOIN-WALLET-005) runs in Production only, with CRON_SECRET set by the owner; the suites prove the endpoint, its bearer and the declared schedule, not the hosted scheduler."
       ]
     },
     {
@@ -6890,7 +6949,8 @@
         "packages/cloud-runtime/optional-migrations/0045_privacy_journal.sql",
         "packages/cloud-runtime/optional-migrations/0045_flight_followups.sql",
         "packages/cloud-runtime/optional-migrations/0047_telegram_portfolio_grants.sql",
-        "packages/cloud-runtime/optional-migrations/0048_automation_edits.sql"
+        "packages/cloud-runtime/optional-migrations/0048_automation_edits.sql",
+        "packages/cloud-runtime/optional-migrations/0049_bitcoin_wallet_link_types.sql"
       ],
       "suites": [
         "app.learning.automatic",
@@ -6933,7 +6993,8 @@
         "app.backend.privacy-journal-migrate.pg",
         "cloud-runtime.certificate-flight-0045.pg",
         "cloud-runtime.certificate-0045.pg",
-        "app.backend.account-notifications-migrate.pg"
+        "app.backend.account-notifications-migrate.pg",
+        "cloud-runtime.certificate-0049.pg"
       ],
       "gaps": [
         "Disposable PostgreSQL does not establish hosted Neon operational compatibility, retention operations or legal LGPD compliance."
@@ -8176,7 +8237,8 @@
         "apps/reference-dapp/src/domain/guardian-spec.ts",
         "apps/reference-dapp/src/domain/guided-flows.ts",
         "apps/reference-dapp/src/domain/last-swap.ts",
-        "apps/reference-dapp/src/domain/network-funds.ts"
+        "apps/reference-dapp/src/domain/network-funds.ts",
+        "apps/reference-dapp/src/domain/exported-keys.ts"
       ],
       "suites": [
         "app.domain.copilot-assist",
@@ -8256,7 +8318,8 @@
         "app.server.copilot-agent-typed",
         "app.domain.written-number",
         "app.domain.network-funds",
-        "app.state.last-swap"
+        "app.state.last-swap",
+        "app.domain.exported-keys"
       ],
       "gaps": [
         "Goal plans compose certified sequence steps including funded liquidity after a conversion when the position and range are stated; Channel Core uses the public-quote discovery adapter.",
@@ -10244,7 +10307,8 @@
         "packages/reference-compiler/src/solana-composition.ts",
         "packages/reference-compiler/src/universal-artifacts.ts",
         "packages/reference-compiler/src/universal-relay.ts",
-        "packages/reference-compiler/src/bitcoin-settlement.ts"
+        "packages/reference-compiler/src/bitcoin-settlement.ts",
+        "packages/reference-compiler/src/bitcoin-taproot.ts"
       ],
       "suites": [
         "action-registry.engineering-regression",
@@ -10256,7 +10320,8 @@
         "reference-linter.composition",
         "reference-reconciler.evidence",
         "workflow-contracts.revision-state",
-        "reference-compiler.bitcoin-settlement"
+        "reference-compiler.bitcoin-settlement",
+        "app.server.bitcoin-wallet.transfer-recovery"
       ],
       "gaps": [
         "Mapped suites are representative boundary tests, not exhaustive path or public execution coverage.",
@@ -12787,7 +12852,9 @@
         "reference-compiler.solana-batch-payment",
         "reference-reconciler.solana-batch-payment",
         "workflow-contracts.bitcoin-transfer",
-        "app.server.bitcoin-wallet.transfer-service"
+        "app.server.bitcoin-wallet.transfer-service",
+        "workflow-contracts.bitcoin-batch-payment",
+        "app.domain.bitcoin-batch-payment"
       ],
       "gaps": [
         "Real recipient settlement and provider availability require separate acceptance; draft contracts do not establish executable destinations."
@@ -13964,7 +14031,8 @@
         "apps/reference-dapp/src/state/portfolio-changes.ts",
         "apps/reference-dapp/src/state/portfolio-snapshot.ts",
         "apps/reference-dapp/src/domain/native-reserve.ts",
-        "apps/reference-dapp/src/domain/pegged-assets.ts"
+        "apps/reference-dapp/src/domain/pegged-assets.ts",
+        "apps/reference-dapp/src/domain/bitcoin-holdings.ts"
       ],
       "suites": [
         "app.e2e.quiet-loading",
@@ -14277,6 +14345,7 @@
     "app.channels.telegram.agent-turns.pg",
     "app.backend.exhausted-transfer-recovery.pg",
     "app.workflow-runs.lost-batch-answer.pg",
-    "app.workflow-runs.submitted-run-recovery.pg"
+    "app.workflow-runs.submitted-run-recovery.pg",
+    "cloud-runtime.certificate-0049.pg"
   ]
 }
