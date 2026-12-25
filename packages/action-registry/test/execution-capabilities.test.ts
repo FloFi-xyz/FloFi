@@ -166,10 +166,12 @@ describe('BUILD-BITCOIN-WALLET-003 native BTC transfer capability', () => {
     const { BITCOIN_MAINNET, UNIVERSAL_NETWORKS, UNIVERSAL_SOURCE_NETWORK_KEYS, UNIVERSAL_DIRECTED_PAIRS } = await import('@defi-workflow-engine/workflow-contracts');
     const rows = executionCapabilityRegistry.filter(row => row.chainId === BITCOIN_MAINNET);
     // The native BTC transfer, and (BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION) the Relay-only Bitcoin-origin universal bridge.
-    expect(rows.map(row => [row.actionType, row.adapterId])).toEqual([['asset.transfer', 'bitcoin.p2wpkh-transfer'], ['asset.bridge', 'flofi.router.universal']]);
+    // BUILD-BITCOIN-WALLET-005 (P04): and the native BTC Batch Payment of the same flow.
+    expect(rows.map(row => [row.actionType, row.adapterId])).toEqual([['asset.transfer', 'bitcoin.p2wpkh-transfer'], ['asset.transfer.batch', 'bitcoin.batch-payment'],
+      ['asset.bridge', 'flofi.router.universal']]);
     expect(rows[0]).toMatchObject({ actionType: 'asset.transfer', adapterId: 'bitcoin.p2wpkh-transfer', environment: 'MAINNET', evidenceMaturity: null,
       authorizationModes: ['A'] });
-    expect(rows[1]).toMatchObject({ environment: 'MAINNET', evidenceMaturity: null, authorizationModes: ['A'] });
+    for (const row of rows.slice(1)) expect(row).toMatchObject({ environment: 'MAINNET', evidenceMaturity: null, authorizationModes: ['A'] });
     // BUILD-BITCOIN-CROSSCHAIN-004: Bitcoin funds Relay-only bridges coordinated with the native BTC transfer engine, never an account-wallet route.
     expect(UNIVERSAL_NETWORKS.bitcoin.source).toBe(true);
     expect(UNIVERSAL_SOURCE_NETWORK_KEYS).not.toContain('bitcoin');

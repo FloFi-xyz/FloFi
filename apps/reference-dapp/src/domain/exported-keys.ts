@@ -43,12 +43,15 @@ export const withoutExportedKeys = (text: string): string => text.replace(new Re
  */
 export function withoutKeysForProvider(body: string): string | null {
   // Line breaks are written `\\n` in JSON: read as spaces here, so a key broken over lines is seen.
-  if (!holdsExportedKey(body) && !holdsExportedKey(body.replace(/\\[nrt]/g, ' '))) return body;
+  if (!holdsExportedKey(body) && !holdsExportedKey(body.replace(/\\+[nrt]/g, ' '))) return body;
   let request: unknown;
   try { request = JSON.parse(body); } catch { return null; }
   const input = request && typeof request === 'object' ? (request as { input?: unknown }).input : null;
   if (!Array.isArray(input)) return null;
-  const clean = (value: unknown): unknown => typeof value === 'string' ? withoutExportedKeys(value) : Array.isArray(value) ? value.map(clean)
+  // A tool answer is JSON inside a string, where a line break is written `\\n` too and joins the key's first piece: what is still seen once those are
+  // read as spaces cannot be cut out piece by piece, so the whole string goes.
+  const cleanText = (text: string): string => { const kept = withoutExportedKeys(text); return holdsExportedKey(kept.replace(/\\+[nrt]/g, ' ')) ? WITHHELD_KEY : kept; };
+  const clean = (value: unknown): unknown => typeof value === 'string' ? cleanText(value) : Array.isArray(value) ? value.map(clean)
     : value && typeof value === 'object' ? (value as { type?: unknown }).type === 'reasoning' ? value
       : Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, clean(inner)])) : value;
   return JSON.stringify({ ...request as object, input: input.map(clean) });

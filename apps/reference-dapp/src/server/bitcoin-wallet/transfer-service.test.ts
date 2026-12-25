@@ -214,6 +214,8 @@ describe('native Bitcoin transfer coordinator', () => {
     // Then dropped, and a different transaction spends the same input; final only at depth.
     const input = run.review.plan.inputs[0]!;
     delete chain.primary[`/tx/${txid}/status`]; delete chain.secondary[`/tx/${txid}/status`];
+    // A dropped transaction's bytes are gone too (its status still answers `confirmed: false`, as real Esplora does).
+    chain.set({ [`/tx/${txid}/hex`]: undefined });
     chain.set(fixtureConflict(input, FIXTURE_TIP_HEIGHT - 4).routes);
     expect(await service.observe(run.id)).toMatchObject({ verdict: 'PENDING', error: 'BITCOIN_TRANSFER_CONFLICT_PENDING', progress: { status: 'CONFLICTED', confirmations: 5 } });
     chain.tip(FIXTURE_TIP_HEIGHT + 1, 'ef'.repeat(32));

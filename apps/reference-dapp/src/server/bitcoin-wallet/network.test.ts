@@ -51,7 +51,10 @@ describe('Bitcoin network operations of a native transfer', () => {
   it('observes mempool acceptance, verified block inclusion with depth, and refuses a block the indexers disagree on', async () => {
     const { chain, plan, raw } = signedTransfer();
     expect(await observeBitcoinTransfer(chain.reader, plan.txid, plan.inputs)).toEqual({ status: 'NOT_FOUND', tipHeight: FIXTURE_TIP_HEIGHT });
+    // Esplora says `confirmed: false` of a transaction it never saw too: it is in a mempool once an indexer serves its bytes.
     chain.secondary[`/tx/${plan.txid}/status`] = { confirmed: false };
+    expect((await observeBitcoinTransfer(chain.reader, plan.txid, plan.inputs)).status).toBe('NOT_FOUND');
+    chain.secondary[`/tx/${plan.txid}/hex`] = raw;
     expect((await observeBitcoinTransfer(chain.reader, plan.txid, plan.inputs)).status).toBe('MEMPOOL');
     const block = fixtureBlock(raw, FIXTURE_TIP_HEIGHT - 2);
     chain.set(block.routes);

@@ -15,7 +15,7 @@ import { validateArtifact } from '@defi-workflow-engine/workflow-contracts/schem
 import type { FlowName } from '../../backend/flows.ts';
 import { catalogNetworkOfChain } from '../server/catalog-networks.ts';
 import { networkIdentity } from '../domain/network-registry.ts';
-import { isBitcoinOriginBridge, type StrategySpec } from '../engine/strategy-spec';
+import { isBitcoinOriginBridge, isBitcoinPayment, type StrategySpec } from '../engine/strategy-spec';
 import { isUniversalBridgeSpec } from '../engine/strategy-engine';
 import { UNIVERSAL_NETWORKS, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 
@@ -92,7 +92,7 @@ export function strategyFlow(spec: StrategySpec): FlowName | null {
   if ('flow' in plan) return plan.flow;
   // UTXOs, change and fees are simulated only in the proven user's Bitcoin wallet flow (BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin
   // conversion too: its `btcx-` run is a method of that flow).
-  if (spec.action === 'transfer' && spec.network === 'bitcoin' || isBitcoinOriginBridge(spec)) return 'bitcoin-transfer';
+  if (isBitcoinPayment(spec) || isBitcoinOriginBridge(spec)) return 'bitcoin-transfer';
   return spec.action === 'add_liquidity' ? spec.network === 'solana' ? 'orca-liquidity-mainnet' : 'orca-liquidity' : spec.action === 'transfer'
     ? spec.network === 'ethereum-sepolia' || spec.network === 'robinhood-testnet' ? 'robinhood-transfer'
       : catalogNetworkOfChain(networkIdentity(spec.network)?.chain)?.flows.transfer ?? null : null;

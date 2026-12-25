@@ -49,7 +49,7 @@ export function supportedNetworks(scope: NetworkScope): readonly NetworkInfo[] {
   return [...networksOf(scope).map<NetworkInfo>(id => ({ id, name: NETWORKS[id].label, chainId: NETWORK_CHAINS[id], class: NETWORKS[id].class,
     funds: NETWORKS[id].class === 'MAINNET' ? 'REAL_FUNDS' : 'TEST_FUNDS', actions: actionsOn(id).filter(action => scope === 'ENGINEERING' || PUBLIC_STRATEGY_ACTIONS.includes(action)) })),
     // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: Bitcoin is also a bridge source (a Bitcoin-origin conversion), besides a native BTC transfer.
-    { id: 'bitcoin', name: 'Bitcoin', chainId: BITCOIN_MAINNET, class: 'MAINNET', funds: 'REAL_FUNDS', actions: ['transfer', 'bridge'] }];
+    { id: 'bitcoin', name: 'Bitcoin', chainId: BITCOIN_MAINNET, class: 'MAINNET', funds: 'REAL_FUNDS', actions: ['transfer', 'batch_payment', 'bridge'] }];
 }
 
 /** A null address is the chain's native currency, never an ERC-20 identity. */
@@ -134,7 +134,7 @@ export function supportedAssets(scope: NetworkScope, network?: DestinationNetwor
   }
   const assets: AssetInfo[] = [...merged.values()].map(a => ({ ...a, actions: [...a.actions].sort(), sources: [...a.sources].sort() })).sort((a, b) => NETWORK_IDS.indexOf(a.network) - NETWORK_IDS.indexOf(b.network) || a.symbol.localeCompare(b.symbol));
   if (!network || network === 'bitcoin') assets.push({ network: 'bitcoin', chainId: BITCOIN_MAINNET, symbol: 'BTC', address: null,
-    decimals: 8, actions: ['bridge', 'transfer'], sources: ['bitcoin-transfer'] });
+    decimals: 8, actions: ['batch_payment', 'bridge', 'transfer'], sources: ['bitcoin-transfer'] });
   return assets;
 }
 

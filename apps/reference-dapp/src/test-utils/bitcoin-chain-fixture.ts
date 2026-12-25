@@ -141,8 +141,10 @@ export function fixtureConflict(input: BitcoinTransferPlan['inputs'][number], he
 }
 
 /**
- * Two in-memory Esplora indexers. Routes are plain objects (mutable by a test); a missing route is HTTP 404. POST /tx is recorded and answered by
- * `broadcastReply` (default: the txid of the posted bytes).
+ * Two in-memory Esplora indexers. Routes are plain objects (mutable by a test); a missing route is HTTP 404, except the two that real Esplora answers
+ * for a transaction it has never seen: `{"confirmed":false}` and `{"spent":false}`. POST /tx is recorded and answered by `broadcastReply` (default: the
+ * txid of the posted bytes); an indexer whose status route names a posted transaction as unconfirmed also serves its
+ * bytes (unless a test sets that route to `undefined`).
  */
 export function fixtureEsplora(address: string, fundings: readonly ReturnType<typeof fixtureFunding>[], options: { finalConfirmations?: number } = {}) {
   const base: Record<string, unknown> = {
@@ -158,7 +160,12 @@ export function fixtureEsplora(address: string, fundings: readonly ReturnType<ty
     const [routes, path] = text.startsWith(FIXTURE_PRIMARY) ? [primary, text.slice(FIXTURE_PRIMARY.length)] : [secondary, text.slice(FIXTURE_SECONDARY.length)];
     if (init?.method === 'POST' && path === '/tx') { posted.push(String(init.body)); return broadcastReply(String(init.body)); }
     const value = routes[path];
-    if (value === undefined) return new Response(null, { status: 404 });
+    if (value === undefined) {
+      const [, id, part] = /^\/tx\/([0-9a-f]{64})\/(status|hex|outspend)/.exec(path) ?? [];
+      const held = part === 'hex' && !(path in routes) && (routes[`/tx/${id}/status`] as { confirmed?: unknown } | undefined)?.confirmed === false ? posted.find(raw => parseBitcoinTransaction(raw).txid === id) : undefined;
+      if (held) return new Response(held);
+      return part === 'status' ? Response.json({ confirmed: false }) : part === 'outspend' && !path.endsWith('s') ? Response.json({ spent: false }) : new Response(null, { status: 404 });
+    }
     return typeof value === 'string' ? new Response(value) : Response.json(value);
   };
   const reader = createBitcoinReader([FIXTURE_PRIMARY, FIXTURE_SECONDARY], { proofOfWork: 'MOCKED', finalConfirmations: options.finalConfirmations ?? 6,

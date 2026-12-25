@@ -31,6 +31,9 @@ export const isDestinationOnlyNetwork = (id: unknown): id is (typeof DESTINATION
  */
 export const BITCOIN_ORIGIN_SOURCE_IDS = ['bitcoin'] as const;
 export type BridgeSourceNetworkId = NetworkId | (typeof BITCOIN_ORIGIN_SOURCE_IDS)[number];
+/** BUILD-BITCOIN-WALLET-005 (P04): whether a strategy is a payment on Bitcoin Mainnet itself: one native BTC transfer, or one batch of them. */
+export const isBitcoinPayment = (spec: { readonly action: string; readonly network?: unknown }): boolean =>
+  (spec.action === 'transfer' || spec.action === 'batch_payment') && spec.network === 'bitcoin';
 /** Whether a bridge strategy is funded in native BTC from the owner's Bitcoin wallet (its source is Bitcoin Mainnet). */
 export const isBitcoinOriginBridge = (spec: { readonly action: string; readonly sourceNetwork?: unknown }): boolean => spec.action === 'bridge' && spec.sourceNetwork === 'bitcoin';
 /**
@@ -227,7 +230,7 @@ const BatchPaymentLine = Type.Object({
 }, strict);
 const BatchPayment = Type.Object({
   version: Type.Optional(Version), action: Type.Literal('batch_payment'),
-  network: enumOf(BATCH_PAYMENT_NETWORK_IDS, 'The EVM mainnet of this same-network batch (real funds). For Solana, use network "solana".'),
+  network: enumOf(BATCH_PAYMENT_NETWORK_IDS, 'The EVM mainnet of this same-network batch (real funds). For Solana, use network "solana"; for native BTC, network "bitcoin".'),
   asset: Type.Union([Type.Literal('ETH'), CatalogSymbol], { description: 'Native ETH, or a symbol or whole name of the network\'s validated official catalog ' +
     '(Stock Tokens are not paid in batches). Every recipient receives this one asset.' }),
   recipients: Type.Array(BatchPaymentLine, { minItems: 2, maxItems: 8, description: BATCH_PAYMENT_RECIPIENTS_DESCRIPTION }),
@@ -248,7 +251,21 @@ const SolanaBatchPayment = Type.Object({
   asset: enumOf(SOLANA_BATCH_PAYMENT_ASSET_IDS, 'SOL, or USDC, USDT or BRS (SPL Token; BRS is Nora\'s Brazilian real stablecoin). Every recipient receives this one asset; no other Solana token is paid in a batch.'),
   recipients: Type.Array(SolanaBatchPaymentLine, { minItems: 2, maxItems: 8, description: BATCH_PAYMENT_RECIPIENTS_DESCRIPTION }),
 }, strict);
-const BatchPayments = Type.Union([BatchPayment, SolanaBatchPayment], { description: 'One Batch Payment: one source wallet, one network, one asset, 2 to 8 recipients, ' +
+/**
+ * BUILD-BITCOIN-WALLET-005 (P04): a native BTC Batch Payment on Bitcoin Mainnet: ONE transaction of the owner's own Bitcoin wallet with one output per
+ * recipient. It is one standalone operation (never a step of a longer workflow), so its recipients are not legs.
+ */
+const BitcoinBatchPaymentLine = Type.Object({
+  recipient: BitcoinAddress,
+  amount: Decimal('This recipient\'s exact amount in BTC, as a decimal string with at most 8 decimals (10,000 satoshis is "0.0001"; the same amount for each recipient only when the person asked for equal amounts).'),
+}, strict);
+const BitcoinBatchPayment = Type.Object({
+  version: Type.Optional(Version), action: Type.Literal('batch_payment'),
+  network: Type.Literal('bitcoin', { description: 'Bitcoin Mainnet (real funds). A Bitcoin batch is a standalone operation: it is never combined with other steps.' }),
+  asset: Type.Literal('BTC', { description: 'Native BTC, the one asset of a Bitcoin batch (never WBTC, cbBTC or another token).' }),
+  recipients: Type.Array(BitcoinBatchPaymentLine, { minItems: 2, maxItems: 8, description: BATCH_PAYMENT_RECIPIENTS_DESCRIPTION }),
+}, strict);
+const BatchPayments = Type.Union([BatchPayment, SolanaBatchPayment, BitcoinBatchPayment], { description: 'One Batch Payment: one source wallet, one network, one asset, 2 to 8 recipients, ' +
   'executed only as one atomic authorization of the owner\'s own wallet.' });
 // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: each lending action is the unchanged Aave member or the Solana lending member (as Batch Payment is).
 const lendingBranch = <E extends TSchema, S extends TSchema>(evm: E, solana: S) => Type.Union([evm, solana], { description: SOLANA_LENDING_BRANCH_TEXT });
@@ -439,10 +456,11 @@ const inputUnion = compileSchema<StrategyInput>(StrategyInputSchema);
 const branches = Object.fromEntries(Object.entries(BRANCHES).map(([action, schema]) => [action, compileSchema<StrategySpec>(schema)])) as
   Readonly<Record<StrategyAction, ReturnType<typeof compileSchema<StrategySpec>>>>;
 /**
- * KAN-20: a Batch Payment is reported against the one member its network names (Solana, else the EVM one), never against both: the union would add the
+ * KAN-20: a Batch Payment is reported against the one member its network names (Solana, Bitcoin, else the EVM one), never against both: the union would add the
  * other member's errors and its `anyOf`, so an EVM batch keeps exactly its own issues and a Solana batch gets only the Solana member's.
  */
-const batchPaymentMembers = { evm: compileSchema<StrategySpec>(BatchPayment), solana: compileSchema<StrategySpec>(SolanaBatchPayment) } as const;
+const batchPaymentMembers = { evm: compileSchema<StrategySpec>(BatchPayment), solana: compileSchema<StrategySpec>(SolanaBatchPayment),
+  bitcoin: compileSchema<StrategySpec>(BitcoinBatchPayment) } as const;
 /**
  * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: likewise a lending action is reported against the Solana lending member on `solana` — or when it names a
  * `protocol` and no network, or a network that is not an Aave one (a protocol is only a Solana lending field) — else against the Aave one.
@@ -456,7 +474,7 @@ export function strategySpecIssues(value: unknown): readonly SchemaIssue[] {
   if (union.check(value)) return [];
   const action = value && typeof value === 'object' && !Array.isArray(value) ? (value as { action?: unknown }).action : undefined;
   if (typeof action !== 'string' || !Object.hasOwn(branches, action)) return [{ path: '/action', rule: 'enum' }];
-  if (action === 'batch_payment') return batchPaymentMembers[(value as { network?: unknown }).network === 'solana' ? 'solana' : 'evm'].issues(value);
+  if (action === 'batch_payment') { const { network } = value as { network?: unknown }; return batchPaymentMembers[network === 'solana' || network === 'bitcoin' ? network : 'evm'].issues(value); }
   if (action === 'supply' || action === 'borrow' || action === 'repay' || action === 'withdraw') {
     const { network } = value as { network?: unknown }, protocol = Object.hasOwn(value as object, 'protocol');
     const aave = memberNetworks(AAVE_MEMBERS[action] as SchemaMember).includes(network);

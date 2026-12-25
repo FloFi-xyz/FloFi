@@ -14,7 +14,7 @@
  *
  * Documentation, unit tests, mocked browser tests and deployments never raise a row above IMPLEMENTED_UNCERTIFIED.
  */
-import { isBitcoinOriginBridge, type StrategySpec } from './strategy-spec';
+import { isBitcoinOriginBridge, isBitcoinPayment, type StrategySpec } from './strategy-spec';
 import { codeCapabilities } from './capability-catalog';
 import { composeStrategy } from './strategy-engine';
 import { STRATEGY_EXAMPLES } from './strategy-examples';
@@ -121,7 +121,8 @@ export function certificationMatrix(ledger: Ledger, verification: LiveVerificati
     // shared workflow run (the Editor's whole-workflow Review and /approve).
     // BitcoinSend handles this one-card flow directly after a fresh wallet proof and review.
     // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: so does a Bitcoin-origin conversion (the Bridge from Bitcoin panel, its `btcx-` run on the same flow).
-    const nativeBitcoin = strategy.action === 'transfer' && network === 'bitcoin' || isBitcoinOriginBridge(strategy);
+    // BUILD-BITCOIN-WALLET-005 (P04): and a native BTC Batch Payment (one transaction, on the same card and flow).
+    const nativeBitcoin = isBitcoinPayment(strategy) || isBitcoinOriginBridge(strategy);
     const webRuntime = nativeBitcoin ? 'bitcoin-transfer' : strategy.action === 'batch_payment' ? 'per group' : selectOwnerRuntime(composed.workflow as Workflow, PRODUCTION_ROUTING).kind;
     // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Solana lending row is gated by its own protocol's rollout.
     const protocol = 'protocol' in strategy && typeof strategy.protocol === 'string' ? strategy.protocol : undefined;
@@ -135,7 +136,7 @@ export function certificationMatrix(ledger: Ledger, verification: LiveVerificati
       : status === 'LIVE_CERTIFIED' ? `Owner-signed public execution re-verified read-only at ${verification.checkedAt.slice(0, 10)} (historical; not re-run on this release).`
       : real ? 'Implemented; no owner-signed mainnet execution has ever been recorded.' : 'Implemented; no owner-signed public execution recorded for this exact path.';
     return { id, action: strategy.action, network, destinationNetwork: destination, funds: capability.funds, protocols: capability.adapters,
-      flow: strategy.action === 'batch_payment' ? 'workflow-run' : strategyFlow(strategy),
+      flow: strategy.action === 'batch_payment' && !nativeBitcoin ? 'workflow-run' : strategyFlow(strategy),
       webRuntime, ownerWalletExecutionImplemented: implemented,
       channels: { canvas: webRuntime !== null, approve: webRuntime !== null, copilot: agents, mcp: agents, telegram: agents, whatsapp: 'POLICY_BLOCKED', developerApi: (!real || nativeBitcoin) && agents },
       agentRollout: agents ? null : pendingAgentCapability(strategy.action, network, protocol), registryEvidence: capability.demonstratedEvidence, liveEvidence, status, reason };

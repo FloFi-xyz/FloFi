@@ -102,7 +102,9 @@ export type BitcoinTransferObservation =
   | { readonly status: 'CONFIRMED'; readonly tipHeight: number; readonly blockHeight: number; readonly blockHash: string; readonly blockTime: number;
       readonly confirmations: number; readonly final: boolean; readonly contentHash: string }
   /** Another transaction spends one of this transaction's inputs; `final` when that spend is buried at the deployment's depth. */
-  | { readonly status: 'CONFLICTED'; readonly tipHeight: number; readonly conflictingTxid: string; readonly confirmations: number; readonly final: boolean };
+  | { readonly status: 'CONFLICTED'; readonly tipHeight: number; readonly conflictingTxid: string; readonly confirmations: number; readonly final: boolean;
+      /** What an included spender pays, from its own verified bytes: whether it made this very payment (a wallet can raise a fee by itself). */
+      readonly outputs?: readonly { readonly scriptPubKey: string; readonly valueSats: string }[] };
 
 type Input = { readonly txid: string; readonly vout: number };
 
@@ -180,7 +182,9 @@ export async function observeBitcoinTransfer(reader: BitcoinReader, txid: string
       at: blockHeight })).digest('hex');
     return { status: 'CONFIRMED', tipHeight, blockHeight, blockHash, blockTime: header.time, confirmations, final: confirmations >= reader.finalConfirmations, contentHash };
   }
-  if (statuses.some(status => status?.confirmed === false)) return { status: 'MEMPOOL', tipHeight };
+  // Esplora answers `{"confirmed":false}` for a transaction it has never seen, exactly as for one in its mempool (checked on mempool.space and
+  // blockstream.info on 2026-12-25): only an indexer that serves its bytes holds it.
+  if (statuses.some(status => status?.confirmed === false) && await bitcoinMempoolBytes(reader, txid) !== null) return { status: 'MEMPOOL', tipHeight };
   // Unknown to every indexer: a spend of any input by another transaction proves this one can no longer land once that spend is final.
   for (const input of inputs) {
     const spends = await Promise.all(reader.indexers.map(async indexer =>
@@ -198,7 +202,8 @@ export async function observeBitcoinTransfer(reader: BitcoinReader, txid: string
     const inclusion = await verifiedInclusion(reader, conflictingTxid, status.block_height, status.block_hash);
     if (!spentOutpoints(inclusion.rawHex).includes(`${input.txid}:${input.vout}`)) fail('UNIVERSAL_RPC_BITCOIN_INVALID');
     const confirmations = Math.max(0, tipHeight - inclusion.blockHeight + 1);
-    return { status: 'CONFLICTED', tipHeight, conflictingTxid, confirmations, final: confirmations >= reader.finalConfirmations };
+    return { status: 'CONFLICTED', tipHeight, conflictingTxid, confirmations, final: confirmations >= reader.finalConfirmations,
+      outputs: parseBitcoinTransaction(inclusion.rawHex).outputs.map(output => ({ scriptPubKey: output.script, valueSats: output.value.toString() })) };
   }
   return { status: 'NOT_FOUND', tipHeight };
 }
@@ -219,7 +224,7 @@ export async function bitcoinOutputsSpent(reader: BitcoinReader, txid: string, o
   if (!known.length) return fail('UNIVERSAL_RPC_BITCOIN_UNAVAILABLE');
   return Array.from({ length: outputs }, (_, index) => known.some(answer => answer[index]));
 }
-/** The exact bytes of an unconfirmed transaction as an indexer holds them, or null when none does. */
+/** The exact bytes of a transaction as an indexer holds them, in its mempool or a block, or null when none does. */
 export async function bitcoinMempoolBytes(reader: BitcoinReader, txid: string): Promise<string | null> {
   for (const indexer of reader.indexers) {
     const raw = (await indexer.get(`/tx/${txid}/hex`))?.trim().toLowerCase();

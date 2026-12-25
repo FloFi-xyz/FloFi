@@ -180,6 +180,27 @@ describe('a higher fee for a pending transfer (RBF)', () => {
     s.chain.set({ '/blocks/tip/height': tip }); s.mine(first);
     expect(await s.service.submit(bump.id, ACCOUNT, signed)).toMatchObject({ attempt: { state: 'CANCELLED', rawHex: null }, error: 'BITCOIN_FEE_BUMP_CONFIRMED' }); expect(s.chain.posted).toHaveLength(posted);
   });
+  it('recognises the payment when the owner’s wallet raised the fee by itself, and only when every recipient got their amount', async () => {
+    for (const [paid, error] of [['30000', 'BITCOIN_TRANSFER_PAID_BY_OTHER_TRANSACTION'], ['29999', 'BITCOIN_TRANSFER_CONFLICTED_NOT_EXECUTED']] as const) {
+      const s = setup(), first = await s.pending(), [payment, change] = first.review.plan.outputs, height = FIXTURE_TIP_HEIGHT - 6;
+      const { raw } = s.signer.signPlan({ ...first.review.plan, outputs: [{ ...payment!, valueSats: paid }, { ...change!, valueSats: String(BigInt(change!.valueSats) - 900n) }] }), block = fixtureBlock(raw, height);
+      s.forget(first); s.chain.set({ ...block.routes, ...Object.fromEntries(first.review.plan.inputs.map(input => [`/tx/${input.txid}/outspend/${input.vout}`, { spent: true, txid: block.txid, status: { confirmed: true, block_height: height, block_hash: block.blockHash } }])) });
+      expect(await s.service.observe(first.id)).toMatchObject({ verdict: 'NOT_EXECUTED', error });
+    }
+  });
+  it('knows the reviewed replacement when a wallet published it by itself, with and without its signature reaching FloFi', async () => {
+    const publish = async () => {
+      const s = setup(), first = await s.pending(), bump = await s.service.bump(ACCOUNT, { id: first.id, kind: 'RBF', fee: rate(20), wallet: 'UNISAT' }), signed = s.signer.signPlan(bump.review.plan);
+      await s.service.review(bump.id, ACCOUNT, bump.review.commitment); await s.service.begin(bump.id, ACCOUNT, s.signer.owner);
+      const out = { ...bump, attempt: { rawHex: signed.raw } } as BitcoinTransferRecord; s.forget(first); s.mempool(out);
+      return { s, first, bump, signed, out };
+    };
+    const told = await publish();
+    expect(await told.s.service.submit(told.bump.id, ACCOUNT, told.signed.psbt)).toMatchObject({ attempt: { state: 'PENDING', txid: told.bump.review.plan.txid } });
+    const untold = await publish(); await untold.s.service.walletFailure(untold.bump.id, ACCOUNT, 'BITCOIN_WALLET_SIGNING_FAILED');
+    untold.s.mine(untold.out, FIXTURE_TIP_HEIGHT - 5);
+    expect(await untold.s.service.observe(untold.first.id)).toMatchObject({ verdict: 'NOT_EXECUTED', error: 'BITCOIN_TRANSFER_PAID_BY_OTHER_VERSION', progress: { conflictingRunId: untold.bump.id } });
+  });
   it('never touches a Relay deposit', async () => {
     const s = setup(), orderId = '0x' + 'ab'.repeat(32);
     const deposit = await s.send(await s.service.simulate(ACCOUNT, { ...s.base, recipient: RELAY_BITCOIN_DEPOSITORY, amount: { kind: 'SATS', sats: '30000' },
@@ -204,10 +225,25 @@ describe('a child that pays for its parent (CPFP)', () => {
     s.mine(parent, FIXTURE_TIP_HEIGHT - 6); s.mine(child, FIXTURE_TIP_HEIGHT - 5);
     for (const id of [parent.id, child.id]) expect((await s.service.observe(id)).verdict).toBe('RECONCILED');
   });
+  it('gives its place to a replacement of the parent when no indexer took it, and never while one holds it', async () => {
+    const s = setup(), parent = await s.pending(), replace = () => s.service.bump(ACCOUNT, { id: parent.id, kind: 'RBF', fee: rate(30), wallet: 'UNISAT' });
+    const child = await s.send(await s.service.bump(ACCOUNT, { id: parent.id, kind: 'CPFP', fee: rate(15), wallet: 'UNISAT' }));
+    s.mempool(child); await expect(replace()).rejects.toThrow('BITCOIN_FEE_BUMP_IN_PROGRESS');
+    // Both were dropped: the parent's own inputs are unspent again.
+    s.forget(child); s.forget(parent); s.chain.set(Object.fromEntries(parent.review.plan.inputs.map(input => [`/tx/${input.txid}/outspend/${input.vout}`, { spent: false }])));
+    const replaced = await s.send(await replace()); expect(replaced.attempt).toMatchObject({ state: 'PENDING' });
+    s.mempool(replaced); s.mine(replaced, FIXTURE_TIP_HEIGHT - 5);
+    expect(await s.service.observe(parent.id)).toMatchObject({ verdict: 'NOT_EXECUTED', error: 'BITCOIN_TRANSFER_PAID_BY_OTHER_VERSION' });
+    expect(await s.service.observe(child.id)).toMatchObject({ verdict: 'NOT_EXECUTED', error: 'BITCOIN_FEE_BUMP_PARENT_NOT_EXECUTED' });
+  });
+  it('refuses a child whose own rate a node would take for a mistake', async () => {
+    const s = setup(['100000000'], 'P2WPKH'), parent = await s.pending();
+    await expect(s.service.bump(ACCOUNT, { id: parent.id, kind: 'CPFP', fee: rate(9_000), wallet: 'UNISAT' })).rejects.toThrow('BITCOIN_FEE_BUMP_RATE_TOO_HIGH');
+  });
   it('refuses a parent whose bytes are not the ones the owner signed, or whose change is already spent', async () => {
     const s = setup(), parent = await s.pending(), of = () => s.service.bump(ACCOUNT, { id: parent.id, kind: 'CPFP', fee: rate(15), wallet: 'UNISAT' }), { txid } = parent.review.plan;
     s.mempool(parent, [1]); await expect(of()).rejects.toThrow('BITCOIN_FEE_BUMP_HAS_DESCENDANTS');
-    s.mempool(parent); delete s.chain.primary[`/tx/${txid}/hex`]; delete s.chain.secondary[`/tx/${txid}/hex`]; await expect(of()).rejects.toThrow('BITCOIN_FEE_BUMP_NOT_IN_MEMPOOL');
+    s.mempool(parent); s.chain.set({ [`/tx/${txid}/hex`]: undefined }); await expect(of()).rejects.toThrow('BITCOIN_FEE_BUMP_NOT_IN_MEMPOOL');
   });
   it('ends with its parent: a child of a transfer that provably never landed never landed either', async () => {
     const s = setup(), parent = await s.pending(), child = await s.send(await s.service.bump(ACCOUNT, { id: parent.id, kind: 'CPFP', fee: rate(15), wallet: 'UNISAT' }));

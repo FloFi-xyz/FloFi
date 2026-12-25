@@ -4,8 +4,9 @@
  * native BTC only, an exact amount written in BTC, to an explicit Bitcoin Mainnet address. Wrapped or synthetic bitcoin is never BTC here, the source
  * is never declared (the owner's proven wallet at execution) and nothing routes BTC to another network.
  */
-import { createBitcoinTransferNode, isBitcoinTransferNode, parseBitcoinAddress, readBitcoinTransferNode, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
-import { formatBtc, parseBitcoinAmount } from './bitcoin-amount';
+import { createBitcoinTransferNode, isBitcoinBatchPaymentNode, isBitcoinTransferNode, parseBitcoinAddress, readBitcoinBatchPaymentNode, readBitcoinTransferNode,
+  type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { formatBtc, parseBitcoinAmount, type BitcoinTransferAmount } from './bitcoin-amount';
 
 export const BITCOIN_TRANSFER_NETWORK = 'Bitcoin' as const;
 export type BitcoinTransferDetails = { readonly network: typeof BITCOIN_TRANSFER_NETWORK; readonly asset: 'BTC'; readonly amount: string; readonly amountSats: string;
@@ -29,4 +30,19 @@ export function bitcoinTransferDetails(node: SemanticWorkflow['nodes'][number]):
     const fields = readBitcoinTransferNode(node);
     return { network: BITCOIN_TRANSFER_NETWORK, asset: 'BTC', amount: formatBtc(fields.amountSats), amountSats: fields.amountSats, recipient: fields.recipient };
   } catch { return null; }
+}
+
+/** BUILD-BITCOIN-WALLET-005 (P04): one payment of a native BTC transaction, in exact satoshis. */
+export type BitcoinPaymentLine = { readonly recipient: string; readonly amountSats: string };
+/** What a locked native BTC step asks the transfer card for: `recipient` is the first payment and `amount` the total; `payments` names each of a batch. */
+export type BitcoinSendRequest = { readonly recipient: string; readonly amount: BitcoinTransferAmount; readonly payments?: readonly BitcoinPaymentLine[] };
+export const bitcoinSendRequest = (payments: readonly BitcoinPaymentLine[]): BitcoinSendRequest => ({ recipient: payments[0]!.recipient,
+  amount: { kind: 'SATS', sats: payments.reduce((sum, p) => sum + BigInt(p.amountSats), 0n).toString() }, ...payments.length > 1 ? { payments } : {} });
+/** Every payment of a native BTC step (one for Send, two to eight for Batch Payment), in its order; null for any other step. */
+export function bitcoinPaymentsOf(node: SemanticWorkflow['nodes'][number]): readonly BitcoinPaymentLine[] | null {
+  if (isBitcoinBatchPaymentNode(node)) {
+    try { return readBitcoinBatchPaymentNode(node).payments.map(p => ({ recipient: p.recipient, amountSats: p.amount })); } catch { return null; }
+  }
+  const single = bitcoinTransferDetails(node);
+  return single ? [{ recipient: single.recipient, amountSats: single.amountSats }] : null;
 }

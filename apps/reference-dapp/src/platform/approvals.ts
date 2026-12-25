@@ -108,13 +108,14 @@ export const planNamespaces = (plan: Pick<ExecutionPlan, 'networks'>): readonly 
 /**
  * BUILD-BITCOIN-WALLET-003: a native Bitcoin transfer plan uses the dedicated wallet service, never a sequence or a delegated authorization.
  * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: so does a single Bitcoin-origin conversion (a bridge from Bitcoin to an account network, its `btcx-` run on
- * the same flow, signed only by the owner's own proven UniSat wallet in FloFi).
+ * the same flow, signed only by the owner's own proven Bitcoin wallet in FloFi), and a native BTC Batch Payment (BUILD-BITCOIN-WALLET-005: one
+ * transaction, never a sequence of transfers).
  */
 export function isBitcoinApproval(plan: ExecutionPlan): boolean {
   const step = plan.steps[0];
   return plan.kind === 'SINGLE_FLOW' && plan.flow === 'bitcoin-transfer' && plan.fundsClass === 'REAL_FUNDS' &&
     plan.steps.length === 1 && step?.network === 'bitcoin' && step.flow === plan.flow
-    && (step.action === 'transfer' && (step.destinationNetwork ?? null) === null
+    && ((step.action === 'transfer' || step.action === 'batch_payment') && (step.destinationNetwork ?? null) === null
       || step.action === 'bridge' && typeof step.destinationNetwork === 'string' && step.destinationNetwork !== 'bitcoin');
 }
 const stepView = (s: PlanStep) => ({ index: s.index, action: s.action, network: s.network, destinationNetwork: s.destinationNetwork, kind: s.kind, protocol: s.protocol,

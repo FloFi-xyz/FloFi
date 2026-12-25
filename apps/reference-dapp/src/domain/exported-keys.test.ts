@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { base58Encode } from '@defi-workflow-engine/reference-compiler';
-import { holdsExportedKey, withoutExportedKeys, WITHHELD_KEY } from './exported-keys';
+import { holdsExportedKey, withoutExportedKeys, WITHHELD_KEY, withoutKeysForProvider } from './exported-keys';
 import { looksSecret } from './copilot-conversation';
 import { createProviderTransport } from '../server/copilot-providers';
 import { buildCopilotRequest } from '../server/copilot-service';
@@ -60,6 +60,15 @@ describe.each(['OPENAI', 'ANTHROPIC'] as const)('the request %s receives', provi
     const said = `pay ${KEYS[0]!.address}\n${KEYS[1]!.address}`;
     expect(await sent([{ role: 'user', content: said }])).toContain(JSON.stringify(said));
   });
+});
+it('a tool answer loses a key written after a line break, or broken over lines, whatever wrote the break', () => {
+  const { secret } = MISTAKEN[0]!, wif = '5Kb8kLf9zgWQnogidDA76MzPL6TsZZY36hWXMssSzNydYXYB9KF';
+  for (const note of [`key:\n${wif}`, `key:\r\n${secret}`, `${secret.slice(0, 50)}\n${secret.slice(50)}`, `a\t${secret.slice(0, 30)}\n${secret.slice(30, 60)}\n${secret.slice(60)}`])
+    for (const output of [JSON.stringify({ note }), JSON.stringify({ inner: JSON.stringify({ note }) })]) {
+      const body = withoutKeysForProvider(JSON.stringify({ input: [{ role: 'user', content: 'hi' }, { type: 'function_call_output', call_id: 'c', output }] }))!;
+      expect(body).toContain(WITHHELD_KEY);
+      for (const key of [wif, secret]) for (let at = 0; at + 12 <= key.length; at++) expect(body.includes(key.slice(at, at + 12))).toBe(false);
+    }
 });
 it('a tool answer loses the key, and the provider’s own reasoning is echoed as it came', async () => {
   const { secret } = MISTAKEN[0]!; let body = '';

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { BATCH_PAYMENT_ACTION, readBatchPaymentNode, readSolanaBatchPaymentNode, type BatchPaymentFields, type SemanticWorkflow,
-  type SolanaBatchPaymentFields } from '@defi-workflow-engine/workflow-contracts';
+import { BATCH_PAYMENT_ACTION, readBatchPaymentNode, readBitcoinBatchPaymentNode, readSolanaBatchPaymentNode, type BatchPaymentFields, type BitcoinBatchPaymentFields,
+  type SemanticWorkflow, type SolanaBatchPaymentFields } from '@defi-workflow-engine/workflow-contracts';
 import { NATIVE_TRANSFER_PROFILES, SOLANA_BATCH_PAYMENT, solanaBatchPaymentAsset, solanaTransferProfile, transferAllowsRecipients, transferAllowsTokens,
   transferEnvironment } from '@defi-workflow-engine/action-registry';
 import { validateCatalogAssetIdentity } from './catalog-swap.js';
-/** One isolated Batch Payment node (templates may coexist, nothing may connect), the same rule for both families. */
+/** One isolated Batch Payment node (templates may coexist, nothing may connect), the same rule for every family. */
 function isolatedBatchPayment(workflow: SemanticWorkflow): SemanticWorkflow['nodes'][number] {
   const nodes = workflow.nodes.filter(n => n.actionType === BATCH_PAYMENT_ACTION);
   if (nodes.length !== 1 || workflow.nodes.some(n => n.actionType !== BATCH_PAYMENT_ACTION && !n.actionType.startsWith('mock-')) ||
@@ -49,4 +49,12 @@ export function validateSolanaBatchPaymentWorkflow(workflow: SemanticWorkflow): 
   if (!known) throw new Error('BATCH_PAYMENT_ASSET_UNSUPPORTED');
   if (known.decimals !== fields.asset.decimals || known.program !== fields.asset.program) throw new Error('BATCH_PAYMENT_ASSET_IDENTITY_INVALID');
   return fields;
+}
+
+/**
+ * BUILD-BITCOIN-WALLET-005 (P04): one isolated native BTC Batch Payment on Bitcoin Mainnet. The paying wallet, its spendable outpoints, the fee and the
+ * exact transaction (one output per payment) are decided and verified by the `bitcoin-transfer` flow at Simulate and Review.
+ */
+export function validateBitcoinBatchPaymentWorkflow(workflow: SemanticWorkflow): BitcoinBatchPaymentFields {
+  return readBitcoinBatchPaymentNode(isolatedBatchPayment(workflow));
 }
