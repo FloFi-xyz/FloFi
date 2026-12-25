@@ -95,9 +95,10 @@ test('Swap → Swap funded by the first: each step simulated, confirmed, signed 
   await expect(review.locator('[data-sequence-state]')).toHaveCount(2);
   await expect(review.locator('[data-sequence-state="CURRENT"]')).toContainText('1. Swap');
   await expect(review.locator('[data-sequence-state="NEXT"]')).toContainText('Funded by step 1: spends the smaller of 0.001 WETH and what step 1 actually delivers');
-  // V2 UX cleanup 001: the card has no Technical details (its exact figures, cost summary and exclusions); the current step's short figures stay.
+  // KAN-127c: compact figures stay visible; Technical details stay collapsed until opened.
   await expect(review.locator('[data-sequence-state="CURRENT"]')).toContainText('Minimum'); await expect(review).toContainText('Network fee');
-  await expect(review).not.toContainText('Technical details');
+  await expect(review.locator('details.conversation-review-technical')).toHaveCount(1);
+  await expect(review.locator('details.conversation-review-technical')).not.toHaveAttribute('open');
   await expect(review).toContainText('This workflow runs as 2 separate wallet transactions');
   await expectEditorSection(page, 'Build');
   // The Canvas action names the step it serves: a step's result never reads as the whole workflow's.

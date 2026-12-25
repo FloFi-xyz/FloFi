@@ -37,8 +37,7 @@ const review = (patch: Partial<ConversationReview> = {}): ConversationReview => 
   sequence: null, totals: { additional: ['0.000001234567891234 ETH'], ceilings: ['0.000004000000000001 ETH'], excludes: [] },
   flofiFee: { value: 'Not charged', note: 'FloFi\'s 0.1% fee per completed workflow is not collected on-chain, and this route records no fee obligation yet.', recorded: false },
   ...patch });
-// V2 UX cleanup 001: the card has no collapsed disclosure left; everything it renders is visible.
-const visible = (html: string) => html;
+const visible = (html: string) => html.replace(/<details\b[\s\S]*?<\/details>/gi, '');
 
 describe('BUILD-FLOFI-MAINNET-EXEC-002 compact chat Review', () => {
   it('shortens a minimum and a receipt down, what is sent or paid up, and keeps other text unchanged', () => {
@@ -61,11 +60,11 @@ describe('BUILD-FLOFI-MAINNET-EXEC-002 compact chat Review', () => {
     expect(top).toContain('Funds go to an address other than the signing wallet');
     for (const moved of ['Destination delivery is quoted', 'FloFi fee', 'Quote expiry', 'Route fee total', 'Max slippage', 'Estimates from this simulation', 'Fee ceiling'])
       expect(top, moved).not.toContain(moved);
-    // V2 UX cleanup 001 (intentional change): no "Technical details" section and no expand control; the exact figures stay in the Review's records
-    // (the full values are still each short figure's title).
-    expect(html).not.toContain('Technical details');
-    expect(html).not.toContain('<details');
-    for (const gone of ['Expected receipt', 'Total additional payable costs', 'Quote expiry', 'Estimates from this simulation']) expect(html, gone).not.toContain(gone);
+    expect(visible(html)).not.toContain('Technical details');
+    expect(html).toContain('<details');
+    expect(html).toContain('Technical details');
+    expect(html).toContain('Quote expiry');
+    for (const gone of ['Expected receipt', 'Total additional payable costs', 'Estimates from this simulation']) expect(html, gone).not.toContain(gone);
   });
   it('a bridge shows its destination in full (review round 2: a shortened address invites look-alike mistakes)', () => {
     const solana = '8xYk2PvDDaGkR9ZnAwzXeVGkXzW1sTdQfWw3mVdKk2P1';
@@ -131,7 +130,8 @@ describe('BUILD-FLOFI-MAINNET-EXEC-002 compact chat Review', () => {
     const html = renderToStaticMarkup(createElement(ConversationReviewCard, { review: review(), language: 'PT' }));
     for (const label of ['<dt>Envia</dt>', '<dt>Recebe</dt>', '<dt>Mínimo</dt>', '<dt>Taxa de rede</dt>', '<dt>Permissão</dt>', 'no máximo'])
       expect(html, label).toContain(label);
-    expect(html).not.toContain('Detalhes técnicos');
+    expect(visible(html)).not.toContain('Detalhes técnicos');
+    expect(html).toContain('Detalhes técnicos');
     expect(html).toContain('aria-label="Revisão do fluxo"');
   });
   it('a sequence keeps one item per action with its state and funding; only the current step has figures', () => {
@@ -143,7 +143,7 @@ describe('BUILD-FLOFI-MAINNET-EXEC-002 compact chat Review', () => {
     expect(html.match(/data-sequence-state=/g)).toHaveLength(2);
     expect(html).toContain('Funded by step 1: spends the smaller of 0.001 WETH and what step 1 actually delivers');
     expect(html).toContain('This workflow runs as 2 separate wallet transactions');
-    expect(html.match(/conversation-review-compact"/g)).toHaveLength(1);
+    expect(visible(html).match(/conversation-review-compact"/g)).toHaveLength(1);
   });
   it('keeps every warning that is not an evidence caveat visible, info included; evidence caveats are not on the card', () => {
     const html = renderToStaticMarkup(createElement(ConversationReviewCard, { review: review({ warnings: [
@@ -183,7 +183,10 @@ describe('BUILD-FLOFI-MAINNET-EXEC-002 compact chat Review', () => {
     expect(top).toContain('<dt>Funded by</dt><dd>100% of the swap’s reconciled output</dd>');
     expect(top).toContain('<dt>Bound amount</dt><dd>0.001 WETH</dd>');
     expect(top).toContain(`<dt>Token mint</dt><dd><code>${mint}</code></dd>`);
-    for (const moved of ['Route pools', 'Tick range']) expect(html, moved).not.toContain(moved);
+    for (const moved of ['Route pools', 'Tick range']) {
+      expect(visible(html), moved).not.toContain(moved);
+      expect(html, moved).toContain(moved);
+    }
     const pt = visible(renderToStaticMarkup(createElement(ConversationReviewCard, { review: review({ steps: [step({ details })] }), language: 'PT' })));
     for (const label of ['<dt>Fator de saúde após</dt>', '<dt>Estado da etapa</dt><dd>Já concluída</dd>', '<dt>Financiada por</dt><dd>100% do resultado reconciliado do swap</dd>',
       '<dt>Valor vinculado</dt>', '<dt>Mint do token</dt>']) expect(pt, label).toContain(label);
@@ -204,9 +207,8 @@ describe('BUILD-FLOFI-MAINNET-EXEC-002 compact chat Review', () => {
       { label: 'Maximum network fee', value: 'about 4 gwei per unit', treatment: 'CEILING' as const }];
     expect(compactNetworkFee(fees)).toEqual({ estimate: '0.000001 ETH', maximum: null, unreadable: true });
     const html = renderToStaticMarkup(createElement(ConversationReviewCard, { review: review({ fees }), language: 'EN' }));
-    // V2 UX cleanup 001 (intentional change): no pointer to Technical details; the lines as the simulation gave them.
     expect(visible(html)).toContain('<dt>Network fee</dt><dd>≈ 0.000001 ETH · at most about 4 gwei per unit</dd>');
-    expect(html).not.toContain('Technical details');
+    expect(visible(html)).not.toContain('Technical details');
     const pt = visible(renderToStaticMarkup(createElement(ConversationReviewCard, { review: review({ fees }), language: 'PT' })));
     expect(pt).toContain('no máximo about 4 gwei per unit');
     expect(pt).not.toContain('detalhes técnicos');

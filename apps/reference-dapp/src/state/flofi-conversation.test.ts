@@ -729,7 +729,7 @@ describe('BUILD-FLOFI-CHAT-E2E-FIX-002 a wallet request that cannot start', () =
     controls.authorizing = false;
     reviewedPatch = { ...reviewedPatch, source: { ...reviewedPatch.source!, state: { ...reviewedPatch.source!.state, error: 'INSUFFICIENT_INPUT' } } as SimulationSource };
     lifecycle(reviewedPatch); render(); await flush(); chat = render();
-    expect(last(chat).text).toBe('The wallet request could not start, and nothing was sent. Your available balance is too low for this workflow.');
+    expect(last(chat).text).toBe('The wallet request could not start, and nothing was sent. Your available balance is too low for this workflow. Reduce the amount to what this wallet holds, or add funds, then simulate again.');
     expect(last(chat).options).toEqual(['Review workflow']);
   });
 });
@@ -2097,6 +2097,32 @@ describe('BUILD-FLOFI-PRODUCT-FIX-008 (P06): one conversation, several independe
   beforeEach(() => { leaveWorkflow.mockClear(); keepWorkflow.mockReset().mockResolvedValue(true); conversationId = 'conversation-1'; });
   afterEach(() => { conversationId = null; f.drafting = false; setPendingChatMessage(null); });
 
+  it('KAN-127a: an independent request after a completed operation whose standing is still null starts its own workflow', async () => {
+    await say(FIRST);
+    const before = editor.workflow;
+    stands(null, { executedActions: { executed: 1, carried: 0 } }); leaveWorkflow.mockClear();
+    const chat = await say(SECOND);
+    expect(leaveWorkflow).toHaveBeenCalledTimes(1);
+    expect(editor.workflow.workflowId).not.toBe(before.workflowId);
+    expect(editor.workflow.nodes).toHaveLength(1);
+    expect(last(chat).notes).toContain('This is a new workflow. The previous one stays in Execution history, and its plan in Saved plans if this wallet is verified.');
+  });
+  it('KAN-127b: a wrong-network wallet is offered in chat even when the previous simulation expired', async () => {
+    await say(FIRST);
+    const request = vi.fn();
+    const progress = { started: true, restored: false, local: false, matchesWorkflow: true, completed: 0, label: 'Execution needs attention', message: '',
+      state: 'attention', runKey: 'expired-1', fingerprint: '', busy: false, detached: false, planUnavailable: false,
+      steps: [{ id: 's1', number: 1, action: 'Swap', input: '10 USDC', pair: null, network: 'Base Sepolia', provider: 'Uniswap', tokens: [], state: 'failed', label: '',
+        operations: [{ nodeId: 'n1', title: 'swap', label: 'failed', hash: null, chain: 'eip155:84532', explorer: null, fee: null, approval: false, intent: false,
+          wallet: true, id: 'swap', state: 'failed', reason: 'QUOTE_EXPIRED' }] }], active: null };
+    reviewedPatch = { networkAction: { label: 'Switch to Base Sepolia', network: 'Base Sepolia', disabled: false, request }, walletNetwork: 'Arbitrum One',
+      progress: progress as unknown as ConversationBridge['progress'] }; lifecycle(reviewedPatch);
+    const chat = await say('Review workflow');
+    expect(simulate).not.toHaveBeenCalled();
+    expect(last(chat).text).toBe('Your wallet is on Arbitrum One, but this step runs on Base Sepolia. Switch your wallet to Base Sepolia; I will continue the review once it is done.');
+    expect(last(chat).text).not.toMatch(/Simulation expired|nothing was sent/i);
+    expect(last(chat).options).toEqual(['Switch to Base Sepolia']);
+  });
   it('after a completed workflow each new operation starts its own: new identity, one step, nothing carried, and the conversation goes on', async () => {
     await say(FIRST);
     const ids = [editor.workflow.workflowId];

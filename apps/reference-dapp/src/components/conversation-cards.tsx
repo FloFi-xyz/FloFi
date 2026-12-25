@@ -106,14 +106,14 @@ const namesSymbol = (value: string, symbol: string) => ` ${value.replace(/\s+/g,
  * projection's own (no quote, price, fee or result is computed here); a value the simulation does not provide is labelled as not provided.
  * BUILD-FLOFI-MAINNET-EXEC-002 (owner request: "the Review in the chat is too long"): the visible part is one short block per step — network and
  * provider, Sends, Receives ≈, Minimum, Network fee, Destination (in full), material step details — plus the costs paid on top, FloFi's recorded
- * fee, token permissions and every warning that is not an evidence caveat. V2 UX cleanup 001: the card has no Technical details; the exact
- * figures stay in the Review's records. Nothing material is dropped: amounts are shortened in the safe direction, their full values in the title.
+ * fee, token permissions and every warning that is not an evidence caveat. KAN-127c: non-material details, expiry and evidence caveats stay
+ * under Technical details, collapsed by default. Nothing material is dropped: amounts are shortened in the safe direction, their full values in the title.
  */
 export function ConversationReviewCard({ review, language }: { review: ConversationReview; language: ConversationLanguage }) {
   const t = (value: string, ...parameters: (string | number)[]) => translate(language, value, ...parameters);
   const sequence = review.sequence, simulated = review.steps[0];
   const fee = compactNetworkFee(review.fees), unknownNetwork = review.unknown.some(name => NETWORK_FEE.test(name));
-  // Review round 2: an unreadable network-fee amount is never dropped from a sum. V2 UX cleanup 001 (no Technical details in the public UI): the
+  // Review round 2: an unreadable network-fee amount is never dropped from a sum. When the sum cannot be read, the
   // row then states each network-fee line exactly as the simulation gave it, so nothing paid is understated.
   const exactFees = () => review.fees.filter(line => NETWORK_FEE.test(line.label) && (line.treatment === 'ADDITIONAL' || line.treatment === 'CEILING' || isIncludedNetworkFee(line)))
     .map(line => line.treatment === 'CEILING' ? t('at most {0}', line.value) : isIncludedNetworkFee(line) ? t('{0}, included in the swap', line.value) : t('≈ {0}', line.value))
@@ -157,6 +157,11 @@ export function ConversationReviewCard({ review, language }: { review: Conversat
       <strong>{step.number}. {[t(step.action), networks, provider && provider !== '—' ? t(provider) : null].filter(Boolean).join(' · ')}</strong></div>;
   // Review round 2: an evidence-limit caveat (`technical`) is not on the card; every other warning, of any severity, stays visible.
   const visibleWarnings = review.warnings.filter(warning => warning.technical !== true);
+  const technicalDetails = review.steps.flatMap(step => step.details.filter(line => !materialDetail(line)));
+  const technicalWarnings = review.warnings.filter(warning => warning.technical === true);
+  const includedFees = review.fees.filter(line => line.treatment === 'INCLUDED' || line.treatment === 'COMPONENT');
+  const expiry = review.expiresAt != null ? new Date(review.expiresAt).toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' UTC') : null;
+  const hasTechnical = Boolean(technicalDetails.length || technicalWarnings.length || review.limits.length || includedFees.length || expiry);
   const feePercent = language === 'PT' ? PLATFORM_FEE_PERCENT_LABEL_PT : PLATFORM_FEE_PERCENT_LABEL;
   return <section className="conversation-review" aria-label={t('Workflow review')}>
     {/* BUILD-FLOFI-CHAT-E2E-FIX-002: a sequence lists every canonical action in order; only the current step is simulated now. */}
@@ -187,5 +192,17 @@ export function ConversationReviewCard({ review, language }: { review: Conversat
     {(visibleWarnings.length > 0 || sequence) && <ul className="conversation-review-warnings" aria-label={t('Risks and warnings')}>
       {sequence && <li data-severity="attention">{t('This workflow runs as {0} separate wallet transactions, one step at a time. If a later step fails or you stop, the earlier steps stay executed and their assets stay in your wallet.', sequence.total)}</li>}
       {visibleWarnings.map((warning, index) => <li key={index} data-severity={warning.severity}>{t(warning.message)}</li>)}</ul>}
+    {hasTechnical && <details className="conversation-review-technical">
+      <summary>{t('Technical details')}</summary>
+      <dl className="conversation-review-compact">
+        {expiry && <div><dt>{t('Quote expiry')}</dt><dd>{expiry}</dd></div>}
+        {review.limits.map(line => <div key={`${line.label}:${line.value}`}><dt>{t(line.label)}</dt><dd>{t(line.value)}</dd></div>)}
+        {includedFees.map(line => <div key={`${line.label}:${line.value}`}><dt>{t(line.label)}</dt>
+          <dd>{line.value}{line.note ? ` · ${t(line.note)}` : ''}</dd></div>)}
+        {technicalDetails.map(line => <div key={`${line.label}:${line.value}`}><dt>{t(line.label)}</dt>
+          <dd title={line.amount ? line.value : undefined}>{line.amount ? shortAmount(line.value, line.amount === 'down' ? 'down' : 'up') : t(line.value)}</dd></div>)}
+      </dl>
+      {technicalWarnings.length > 0 && <ul>{technicalWarnings.map((warning, index) => <li key={index}>{t(warning.message)}</li>)}</ul>}
+    </details>}
   </section>;
 }

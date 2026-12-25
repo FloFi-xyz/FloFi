@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LIVE_QUOTE_DEBOUNCE_MS, BUILD_ESTIMATE_TIMEOUT_MS, buildEstimateFailureMessage, buildEstimateFailureReference, requestBuildEstimate, type BuildEstimateResult } from './build-estimate';
+import { LIVE_QUOTE_DEBOUNCE_MS, BUILD_ESTIMATE_TIMEOUT_MS, buildEstimateFailureMessage, buildEstimateFailureReference, quoteOnlyEstimateMessage, requestBuildEstimate, type BuildEstimate, type BuildEstimateResult } from './build-estimate';
+import type { DiscoveryResult } from '../server/universal-router/discovery';
 import { deferred } from '../test-utils/hook-harness';
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -62,5 +63,27 @@ describe('BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001 quote failures are explained (
     expect(buildEstimateFailureReference('ESTIMATE_UNAVAILABLE')).toBe('ESTIMATE_UNAVAILABLE');
     expect(buildEstimateFailureReference('SOMETHING_NEW')).toBe('SOMETHING_NEW');
     expect(buildEstimateFailureReference('not a code')).toBeNull(); expect(buildEstimateFailureReference(undefined)).toBeNull();
+  });
+});
+
+describe('KAN-129 quote-only estimate copy', () => {
+  const token = (symbol: string, chain: string, address: string | null = null): DiscoveryResult['inputToken'] =>
+    ({ chainId: chain, kind: address ? 'TOKEN' : 'NATIVE', address, decimals: 6, symbol });
+  const quoteOnly = (sourceChain: string, symbol: string, reason: string | null = 'TRANSACTION_BUILDER_NOT_VERIFIED'): NonNullable<BuildEstimate['bridge']> => ({
+    selected: 0, execution: 'QUOTE_ONLY',
+    discovery: { format: 'flofi.universal-discovery.v1', sourceChain, destinationChain: 'eip155:42161',
+      inputToken: token(symbol, sourceChain, symbol === 'SOL' ? null : 'mint'), outputToken: token('USDT', 'eip155:42161', '0x1'),
+      amount: '1000000', observedAt: '2026-12-25T00:00:00.000Z', quoteSubjects: 'PUBLIC_QUOTE_SUBJECT', recommended: 0, status: 'LIVE_QUOTE',
+      candidates: [{ provider: 'lifi', bridge: 'lifi', status: 'LIVE_QUOTE', executableBy: null, expectedOutput: '990000', minimumOutput: '980000',
+        estimatedDurationSeconds: 30, fees: [], reason, quoteId: null }] },
+  });
+  it('keeps the existing quote-only sentence when the origin is already executable', () => {
+    expect(quoteOnlyEstimateMessage(quoteOnly('eip155:8453', 'USDC'))).toBe('Estimate only: FloFi cannot execute this route yet.');
+  });
+  it('names the real Solana origins when USDG is quoted but not executable', () => {
+    const text = quoteOnlyEstimateMessage(quoteOnly('solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', 'USDG'));
+    expect(text).toContain('Estimate only: FloFi cannot execute this route yet.');
+    expect(text).toContain('Executable Solana origin bridges in FloFi are USDC, USDT or SOL, not USDG.');
+    expect(quoteOnlyEstimateMessage(quoteOnly('solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', 'USDG'), 'PT')).toContain('não USDG');
   });
 });

@@ -8,7 +8,7 @@ import { canContinueExecution } from './execution-presentation';
 import { projectReview } from './review-presentation';
 import { projectCanvasAction, renewsAfterApproval } from './canvas-lifecycle';
 import { projectExecutionLifecycle, type ExecutionLifecycleSource } from './execution-lifecycle';
-import { currentExecution, isFinalExecutionResult, nothingSubmitted, projectExecutionResult, refreshableAfterNothingSent } from './execution-result';
+import { currentExecution, isFinalExecutionResult, nothingSubmitted, projectExecutionResult, refreshableAfterNothingSent, unsentRefreshable } from './execution-result';
 import { reviewFixture, reviewNow, reviewExpiry } from '../test-utils/review-fixture';
 import type { SimulationSource } from './simulation-presentation';
 import type { ExecutionControlsState } from '../state/execution-controls';
@@ -157,12 +157,39 @@ describe('shared Canvas lifecycle across runtime projections', () => {
       }
     }
   });
+  it('KAN-109: a public swap that failed before a hash (insufficient gas) offers Simulate again, never a dead status', () => {
+    const f = bridgeRun('public', [{ id: 'swap', state: 'failed', reason: 'INSUFFICIENT_GAS_FUNDS' }]);
+    expect(nothingSubmitted(f.progress)).toBe(false);
+    expect(unsentRefreshable(f.progress)).toBe(true);
+    expect(projectCanvasAction(f, controls)).toEqual({ kind: 'simulate', label: 'Simulate again', disabled: false });
+    const approvalThenGas = bridgeRun('public', [{ id: 'approval', state: 'confirmed', approval: true, hash: hash('a') },
+      { id: 'swap', state: 'failed', reason: 'INSUFFICIENT_GAS_FUNDS' }]);
+    expect(unsentRefreshable(approvalThenGas.progress)).toBe(true);
+    expect(projectCanvasAction(approvalThenGas, controls)).toEqual({ kind: 'simulate', label: 'Simulate again', disabled: false });
+  });
+  it('KAN-109: an unknown or observed submission is never Simulate again', () => {
+    for (const reason of ['SUBMISSION_UNKNOWN', 'SUBMISSION_RESULT_UNKNOWN', 'OBSERVE_EXISTING', 'DEPOSIT_MAY_EXIST', 'RELAYED_EXECUTION_PENDING']) {
+      const failed = bridgeRun('public', [{ id: 'swap', state: 'failed', reason }]);
+      expect(unsentRefreshable(failed.progress), reason).toBe(false);
+      expect(projectCanvasAction(failed, controls).kind, reason).not.toBe('simulate');
+      const unsent = bridgeRun('public', [{ id: 'swap', state: 'not-submitted', reason }]);
+      expect(unsentRefreshable(unsent.progress), reason).toBe(false);
+    }
+  });
+  it('KAN-109: an EVM transfer or Aave supply that sent nothing is simulated again', () => {
+    for (const kind of ['transfer', 'supply'] as const) {
+      const f = bridgeRun('public', [{ id: kind, state: 'failed', reason: 'INSUFFICIENT_GAS_FUNDS' }]);
+      f.source = { ...f.source, kind } as unknown as SimulationSource;
+      expect(projectCanvasAction(f, controls)).toEqual({ kind: 'simulate', label: 'Simulate again', disabled: false });
+    }
+  });
   it('a submitted run that failed or confirmed is not "nothing submitted": its own workflow shows the result, never a retry', () => {
     const reverted = publicRun([{ step: 'approval', state: 'CONFIRMED', txHash: hash('a') }, { step: 'swap', state: 'REVERTED', txHash: hash('b') }]);
     expect(isFinalExecutionResult(reverted.progress)).toBe(true); expect(nothingSubmitted(reverted.progress)).toBe(false);
     expect(projectCanvasAction(reverted, controls, reviewNow)).toMatchObject({ kind: 'status', disabled: true });
     const declinedAfterApproval = publicRun([{ step: 'approval', state: 'CONFIRMED', txHash: hash('a') }, { step: 'swap', state: 'REJECTED', txHash: null }]);
     expect(nothingSubmitted(declinedAfterApproval.progress)).toBe(false);
+    expect(unsentRefreshable(declinedAfterApproval.progress)).toBe(false);
     expect(projectCanvasAction(declinedAfterApproval, controls, reviewNow)).toMatchObject({ kind: 'status', disabled: true });
   });
   it('an unknown or pending submission stays attached to every workflow: recovery only, never a new simulation', () => {

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { projectReview } from './review-presentation';
-import { currentExecution, isFinalExecutionResult, nothingSubmitted, refreshableAfterNothingSent } from './execution-result';
+import { currentExecution, isFinalExecutionResult, nothingSubmitted, refreshableAfterNothingSent, unsentRefreshable } from './execution-result';
 import type { ExecutionControlsState } from '../state/execution-controls';
 import type { ExecutionLifecycle } from './execution-lifecycle';
 import type { PublicRun } from '../server/public-testnet-service';
 import { isUniswapPositionRecord } from './simulation-presentation';
 import { reviewContinuesToSwap } from './public-testnet-swap';
 
-const FRESH_SIMULATION_AFTER_NOTHING_SENT: readonly string[] = ['public', 'solana-swap', 'solana-pool', 'solana-composition', 'solana-transfer', 'solana-lending', 'solana-perps'];
+const FRESH_SIMULATION_AFTER_NOTHING_SENT: readonly string[] = ['public', 'transfer', 'supply', 'solana-swap', 'solana-pool', 'solana-composition', 'solana-transfer', 'solana-lending', 'solana-perps'];
 /**
  * BUILD-P0-MAINNET-EXECUTION-RELIABILITY: bridges whose shell simulation re-quotes in place after a landed approval (`refreshBridgeAfterApproval`).
  * BUILD-FLOFI-LIQUIDITY-EXECUTION-UX-FIX-001 (EXEC-01): Uniswap liquidity refreshes the same run in place the same way (`uniswapRefreshInPlace`).
@@ -72,7 +72,7 @@ export function projectCanvasAction(props: ExecutionControlsState, controls: {
     // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: a Uniswap position request declined in the wallet sent nothing either (`refreshableRun`).
     if (refreshableRun(props.source, progress))
       return { kind: 'simulate', label: REFRESH_AND_REVIEW_LABEL, disabled: Boolean(props.invalidWorkflow || props.source.state.busy) };
-    if (FRESH_SIMULATION_AFTER_NOTHING_SENT.includes(props.source.kind) && nothingSubmitted(progress)) return { kind: 'simulate', label: 'Simulate again', disabled: Boolean(props.invalidWorkflow || props.source.state.busy) };
+    if (FRESH_SIMULATION_AFTER_NOTHING_SENT.includes(props.source.kind) && unsentRefreshable(progress)) return { kind: 'simulate', label: 'Simulate again', disabled: Boolean(props.invalidWorkflow || props.source.state.busy) };
     // A confirmed prefix can need a fresh quote/Review before its still-unattempted suffix.
     // Never offer simulation as a retry for an unresolved submitted operation.
     const unresolved = progress.steps.some(step => step.operations.some(operation => !['waiting', 'confirmed', 'cancelled'].includes(operation.state)));

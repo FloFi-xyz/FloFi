@@ -11,6 +11,8 @@ export const portugueseMarketExecution: Readonly<Record<string, string>> = Objec
     'Não foi possível verificar o ativo exato e as casas decimais nesta rede. Nenhuma troca foi preparada.',
   'How much should the swap spend? Please specify the quantity in token units. FloFi needs an exact input amount.':
     'Quanto deseja gastar na troca? Indique a quantidade em unidades do token. A FloFi precisa do valor de entrada exato.',
+  'FloFi quotes how much the swap spends, not an exact amount to receive. Exact-output quotes are not supported on this route. Say how much of the token you spend (for example how much WBTC), then review the quoted output. Nothing was prepared.':
+    'A FloFi cota quanto a troca gasta, não um valor exato a receber. Cotações de saída exata não são suportadas nesta rota. Diga quanto do token você gasta (por exemplo quanto WBTC) e revise a saída cotada. Nada foi preparado.',
   'FloFi cannot verify that symbol for this token in the swap catalog. Refer to the token by its position in the list, and name the amount and the asset you spend with a catalog symbol. Nothing was prepared.':
     'A FloFi não consegue verificar esse símbolo para este token no catálogo de trocas. Indique o token pela posição na lista e informe o valor e o ativo que você gasta com um símbolo do catálogo. Nada foi preparado.',
   'The swap catalog for this network does not name this contract by a unique symbol, so FloFi cannot prepare that swap. Nothing was prepared.':

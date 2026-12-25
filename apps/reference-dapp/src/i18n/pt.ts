@@ -330,6 +330,8 @@ export const portuguese: Readonly<Record<string, string>> = {
   'The previous run needs attention before continuing.': 'A execução anterior requer atenção antes de continuar.',
   'Add funds for the network fee, then simulate again.': 'Adicione fundos para a taxa de rede e simule novamente.',
   'Your available balance is too low for this workflow.': 'O saldo disponível é insuficiente para este fluxo.',
+  'Your available balance is too low for this workflow. Reduce the amount to what this wallet holds, or add funds, then simulate again.':
+    'O saldo disponível é insuficiente para este fluxo. Reduza o valor para o que esta carteira tem, ou adicione fundos, e simule de novo.',
   'This action would leave the lending position below its required safety limit.': 'Esta ação deixaria a posição de empréstimo abaixo do limite de segurança exigido.',
   'This result has expired. Refresh the simulation before continuing.': 'Este resultado expirou. Atualize a simulação antes de continuar.',
   'Simulation is currently unavailable. Try again before continuing.': 'A simulação está indisponível. Tente novamente antes de continuar.',
