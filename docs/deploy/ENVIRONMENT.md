@@ -139,7 +139,7 @@ then a Bitcoin save answers `RECIPIENT_ECOSYSTEM_UNAVAILABLE` and EVM/Solana rec
 
 **Bitcoin wallet in the Dashboard and Credentials (BUILD-BITCOIN-WALLET-002).** No new variable is involved. The receive address, QR code,
 confirmed and pending balance and history of a proven Native SegWit address are read from the same `GRYLOO_BITCOIN_ESPLORA_URLS` indexers by the
-web server (display only, never settlement or spending proof). An external wallet is proven with a signed message (UniSat) and stays bound to the
+web server (display only, never settlement or spending proof). An external wallet is proven with a signed message (UniSat, Xverse or Leather) and stays bound to the
 browser session that proved it. Embedded Bitcoin wallets use the existing Privy configuration. A durable account link becomes available only after
 the owner applies the certified migration 0041 (`bitcoin-wallet-links-migrate`, exact schema 40); see
 [RELEASE-BITCOIN-WALLET-LINKS-0041.md](./RELEASE-BITCOIN-WALLET-LINKS-0041.md).
@@ -151,7 +151,7 @@ worker (the flow runtime) and on the web for local/embedded runtimes:
 | Variable | Meaning | Default | Secret |
 | --- | --- | --- | --- |
 | `GRYLOO_BITCOIN_TRANSFER` | `live` enables the read-only spendable read, Estimate (Prepare + Validate) and Review. Anything else: `BITCOIN_TRANSFER_NOT_ENABLED`. | off | no |
-| `GRYLOO_BITCOIN_TRANSFER_OWNER_EXECUTION` | `MAINNET_OWNER_APPROVED` additionally enables execution (outpoint reservation, the UniSat PSBT handoff, the verified broadcast) for **every** signed-in user, each from their own proven wallet and signature ("owner" is the wallet owner who signs, as in the other `*_OWNER_EXECUTION` switches). It is operator activation of the capability, tied to no account; the operator's owner-signed acceptance transfer is a separate step that grants nothing. Without it Begin/Submit answer `BITCOIN_TRANSFER_MAINNET_EXECUTION_NOT_ENABLED`. The deployment's execution pause still applies. | off | no |
+| `GRYLOO_BITCOIN_TRANSFER_OWNER_EXECUTION` | `MAINNET_OWNER_APPROVED` additionally enables execution (outpoint reservation, the PSBT handoff to UniSat, Xverse or Leather, the verified broadcast) for **every** signed-in user, each from their own proven wallet and signature ("owner" is the wallet owner who signs, as in the other `*_OWNER_EXECUTION` switches). It is operator activation of the capability, tied to no account; the operator's owner-signed acceptance transfer is a separate step that grants nothing. Without it Begin/Submit answer `BITCOIN_TRANSFER_MAINNET_EXECUTION_NOT_ENABLED`. The deployment's execution pause still applies. | off | no |
 | `GRYLOO_BITCOIN_ORIGIN_BRIDGE` | BUILD-BITCOIN-CROSSCHAIN-004 activation switch, on the flow runtime (API and worker) and the web. `enabled` turns on bridges FROM native BTC through Relay (`bridge*` methods of the `bitcoin-transfer` flow, `btcx-` runs, the Bridge from Bitcoin panel) to the verified matrix only. Purpose: it adds a provider leg (quote, order, settlement) to native BTC sending, so the operator enables it separately. Owner execution of the deposit still needs `GRYLOO_BITCOIN_TRANSFER=live` and `GRYLOO_BITCOIN_TRANSFER_OWNER_EXECUTION=MAINNET_OWNER_APPROVED` and the UniSat classifier key; Relay quotes use `RELAY_API_KEY` when set. Anything else: `BITCOIN_ORIGIN_BRIDGE_NOT_ENABLED`. | off | no |
 | `GRYLOO_BITCOIN_UNISAT_API_KEY` | UniSat Open API key (sent only as a server-side `Authorization: Bearer` header) for the asset-bearing outpoint classifier. Without it nothing is spendable (`BITCOIN_UTXO_CLASSIFIER_NOT_CONFIGURED`): an unclassified output is never treated as plain BTC. | — | **yes** |
 | `GRYLOO_BITCOIN_UNISAT_API_URL` | Override of the UniSat Open API base (HTTPS). | `https://open-api.unisat.io` | no |
@@ -340,7 +340,8 @@ the closed code) / `automation.api_disabled` (load failure) on the API, `automat
 a disabled or failed load leaves every other route and the reconciliation running.
 
 **Telegram automation notifications (BUILD-FLOFI-RELIABILITY-FIX-001, P04-B).** In the standard topology the Railway worker is the only
-automation processor: no scheduler calls `/api/automations/dispatch` or `/api/channels/dispatch`. The worker delivers `automation.notify` items
+automation processor: no scheduler calls `/api/automations/dispatch`, and the per-minute cron on
+`/api/channels/dispatch` (`vercel.json`, needs `CRON_SECRET`) sweeps conversations, never automations. The worker delivers `automation.notify` items
 only when its own environment carries the Telegram channel configuration of §5e (`FLOFI_TELEGRAM=enabled`, `TELEGRAM_BOT_TOKEN`,
 `TELEGRAM_WEBHOOK_SECRET`, `FLOFI_CHANNEL_SECRET`, the support contact, privacy URL and handoff policy, the same values and tenant as the web
 deployment); without it the items stay unclaimed and no notification reaches Telegram. Such a worker now logs

@@ -13,7 +13,8 @@ import type { CrossChainLiquidityInput } from './cross-chain-liquidity';
 import { liquidityDetails, parseTick } from '@defi-workflow-engine/reference-linter';
 
 import { createAuthoredTransfer, transferDetails, type RobinhoodTransferInput, isSolanaTransferNetwork } from './robinhood-transfer-authoring';
-import { BATCH_PAYMENT_NETWORKS, BATCH_PAYMENT_SOLANA_NETWORK, createAuthoredBatchPayment, SOLANA_BATCH_PAYMENT_ASSETS, type BatchPaymentInput } from './batch-payment-authoring';
+import { BATCH_PAYMENT_BITCOIN_NETWORK, BATCH_PAYMENT_NETWORKS, BATCH_PAYMENT_SOLANA_NETWORK, createAuthoredBatchPayment, SOLANA_BATCH_PAYMENT_ASSETS, type BatchPaymentInput } from './batch-payment-authoring';
+import { formatBtc, parseBitcoinAmount } from './bitcoin-amount';
 import { parseSolanaTransferChat } from './solana-transfer-authoring';
 import { createAuthoredSupply, supplyDetails, createAuthoredBorrow, borrowDetails, createAuthoredRepay, repayDetails, createAuthoredWithdraw, withdrawDetails, lendingProfileFor, LENDING_NETWORKS, type WithdrawInput, type SupplyInput } from './supply-authoring';
 import { createSolanaSwapNode, parseSolanaSwapChat, solanaSwapDetails, solanaSwapLabels, type SolanaSwapInput } from './jupiter-authoring';
@@ -55,6 +56,9 @@ const assetReference = '([^\\x00-\\x1f\\x7f]{1,160}?)';
  */
 const SOLANA_PAY_CLAUSE = String.raw`([0-9]+(?:\.[0-9]+)?)\s+(SOL|USDC|USDT|BRS)\s+(?:to|para)\s+([1-9A-Za-z]{32,44})`;
 const SOLANA_PAY_LIST = new RegExp(String.raw`^(?:batch\s+)?(?:pay|send|transfer|pague|pagar|envie|enviar|transfira|transferir)\s+(${SOLANA_PAY_CLAUSE}(?:\s*(?:,\s*(?:and\s+|e\s+)?|\s+and\s+|\s+e\s+)${SOLANA_PAY_CLAUSE})+)(?:\s+(?:on|na|em)\s+Solana)?\s*[.!]?$`, 'i');
+/** BUILD-BITCOIN-WALLET-005 (P04): a native BTC pay list, each amount in BTC or whole satoshis. */
+const BITCOIN_PAY_CLAUSE = String.raw`([0-9]+(?:\.[0-9]+)?)\s+(BTC|sats?|satoshis?)\s+(?:to|para)\s+([1-9A-Za-z][0-9A-Za-z]{24,89})`;
+const BITCOIN_PAY_LIST = new RegExp(String.raw`^(?:batch\s+)?(?:pay|send|transfer|pague|pagar|envie|enviar|transfira|transferir)\s+(${BITCOIN_PAY_CLAUSE}(?:\s*(?:,\s*(?:and\s+|e\s+)?|\s+and\s+|\s+e\s+)${BITCOIN_PAY_CLAUSE})+)(?:\s+(?:on|na|em|no)\s+Bitcoin)?\s*[.!]?$`, 'i');
 /** Where a request continues with another step ("…, then bridge", "… and then …", "… e depois …"). */
 const SEQUENCED = /[,;]|\b(?:and|then|after|afterwards|next|e|depois|ent[aã]o)\b/i;
 /**
@@ -285,6 +289,19 @@ export function parseLocalCommand(text: string, workflow: Workflow, context: Rev
     createAuthoredBatchPayment('node-preview', fields);
     return { type: 'ADD_BATCH_PAYMENT', input: fields, source: 'CHAT', baseRevision: workflow.revision };
   }
+  // BUILD-BITCOIN-WALLET-005 (P04): "pay 0.001 BTC to bc1… and 20000 sats to 3…" (optional "on Bitcoin"): ONE native BTC Batch Payment, each address and
+  // amount exactly as written, in order. An address FloFi cannot verify, or named twice, is refused by the authoring, never corrected or merged.
+  const bitcoinPay = BITCOIN_PAY_LIST.exec(input);
+  if (bitcoinPay) {
+    const lines = [...bitcoinPay[1]!.matchAll(new RegExp(BITCOIN_PAY_CLAUSE, 'gi'))];
+    const fields: BatchPaymentInput = { network: BATCH_PAYMENT_BITCOIN_NETWORK, asset: 'BTC', payments: lines.map(line => {
+      const sats = /^s/i.test(line[2]!) ? parseBitcoinAmount(line[1]!, 'SATS') : null;
+      if (/^s/i.test(line[2]!) && !sats) throw new Error('BATCH_PAYMENT_AMOUNT_INVALID');
+      return { recipient: line[3]!, amount: sats ? formatBtc(sats) : line[1]! };
+    }) };
+    createAuthoredBatchPayment('node-preview', fields);
+    return { type: 'ADD_BATCH_PAYMENT', input: fields, source: 'CHAT', baseRevision: workflow.revision };
+  }
   // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: "pay 25 USDC to 0x… and 50 USDC to 0x… on Base" (also "batch pay …", commas between payments): ONE Batch
   // Payment, every recipient and amount exactly as written, in order; one asset for all of them. A recipient written twice is refused, never merged.
   const batchPay = new RegExp(`^(?:batch )?pay (.+) on (${CATALOG_CHAT_NETWORKS})$`, 'i').exec(input);
@@ -322,6 +339,9 @@ export function parseLocalCommand(text: string, workflow: Workflow, context: Rev
         // Only SOL, USDC, USDT and BRS of the verified registry (never a mint, a Token-2022 or another token): a closed refusal, never an interpretation.
         if (lines.some(line => !SOLANA_BATCH_PAYMENT_ASSETS.includes(line![1]!.trim().toUpperCase()))) throw new Error('BATCH_PAYMENT_ASSET_UNSUPPORTED');
       }
+      // A Bitcoin list the grammar above did not take: another asset, or a recipient that is not an address.
+      else if (payNetwork.name === BATCH_PAYMENT_BITCOIN_NETWORK)
+        throw new Error(lines.every(line => /^(?:btc|bitcoins?|sats?|satoshis?)$/i.test(line![1]!.trim())) ? 'BATCH_PAYMENT_BITCOIN_RECIPIENT_INVALID' : 'BATCH_PAYMENT_ASSET_UNSUPPORTED');
       // A recipient that names no full address at all. One that holds an address with more words ("0x… on Base") is not this grammar: it is read as
       // before (the interpretation must still pair every payment exactly as written).
       else if (lines.some(line => !/0x[0-9a-fA-F]{40}/.test(line![2]!))) throw new Error('BATCH_PAYMENT_RECIPIENT_INVALID');

@@ -176,9 +176,9 @@ test('KAN-20: Solana in the Batch Payment card: SOL / USDC / USDT, base58 recipi
   await addCanvasStep(page, 'batch');
   const form = cards(page).last().getByRole('form', { name: 'Batch Payment recipients' });
   const network = form.getByRole('combobox', { name: 'Network' }), asset = form.getByRole('combobox', { name: 'Asset' });
-  // Solana is the last network, after the EVM networks; a new card still starts on Base / USDC.
+  // Solana comes after the EVM networks and Bitcoin after it (BUILD-BITCOIN-WALLET-005); a new card still starts on Base / USDC.
   await expect(network).toHaveValue('Base');
-  await expect(network.locator('option').last()).toHaveText('Solana');
+  expect((await network.locator('option').allTextContents()).slice(-2)).toEqual(['Solana', 'Bitcoin']);
   await network.selectOption('Solana');
   // USDC is offered on Solana too (same symbol, 6 decimals): kept. The choices are exactly the verified Solana assets.
   await expect(asset).toHaveValue('USDC');
@@ -239,5 +239,35 @@ test('KAN-20: Solana in the Batch Payment card: SOL / USDC / USDT, base58 recipi
   await expect(ptForm.getByRole('textbox', { name: 'Endereço do destinatário 1' })).toHaveAttribute('placeholder', 'Endereço Solana');
   await ptForm.getByRole('textbox', { name: 'Endereço do destinatário 1' }).fill(A);
   await expect(ptForm.getByRole('alert')).toHaveText('Informe um endereço válido.');
+  networkGuard.assertClean();
+});
+
+/** BUILD-BITCOIN-WALLET-005 (P04): Bitcoin in the SAME card. BTC is its one asset, an address is kept as typed, an amount too small is named, and Apply authors ONE canonical node with no legs. */
+const BTC_A = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', BTC_B = '1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2';
+test('Bitcoin in the Batch Payment card: only BTC, addresses exactly as typed, the exact total, ONE canonical step', async ({ page, networkGuard }) => {
+  await page.setViewportSize({ width: 1536, height: 1080 });
+  await open(page);
+  await addCanvasStep(page, 'batch');
+  const form = cards(page).last().getByRole('form', { name: 'Batch Payment recipients' });
+  await form.getByRole('combobox', { name: 'Network' }).selectOption('Bitcoin');
+  await expect(form.getByRole('combobox', { name: 'Asset' }).locator('option')).toHaveText(['BTC']);
+  await expect(form.getByRole('textbox', { name: 'Recipient 1 address' })).toHaveAttribute('placeholder', 'Bitcoin address (bc1…, 1… or 3…)');
+  await form.getByRole('textbox', { name: 'Recipient 1 address' }).fill(BTC_A);
+  await form.getByRole('textbox', { name: 'Recipient 1 amount (BTC)' }).fill('0.0001');
+  await form.getByRole('textbox', { name: 'Recipient 2 address' }).fill(BTC_B);
+  await form.getByRole('textbox', { name: 'Recipient 2 amount (BTC)' }).fill('0.00000100');
+  await expect(form.getByRole('alert')).toHaveText('An amount is too small for the Bitcoin network to carry. Send a larger amount.');
+  await expect(form.getByRole('button', { name: 'Apply batch payment', exact: true })).toBeDisabled();
+  await form.getByRole('textbox', { name: 'Recipient 2 amount (BTC)' }).fill('0.0002');
+  await expect(form.getByRole('alert')).toHaveCount(0);
+  await expect(form.locator('.batch-payment-summary')).toHaveText('2 recipients · Total: 0.0003 BTC');
+  await form.getByRole('button', { name: 'Apply batch payment', exact: true }).click();
+  await expect(cards(page)).toHaveCount(1);
+  const [node] = await financial(page);
+  expect(node!.actionType).toBe('asset.transfer.batch');
+  expect(node!.adapterConstraints.adapters.map(adapter => adapter.id)).toEqual(['bitcoin.batch-payment']);
+  expect(node!.inputs.filter(input => input.kind === 'ACCOUNT').map(input => (input.value as { address: string }).address)).toEqual([BTC_A, BTC_B]);
+  expect(node!.inputs.filter(input => input.kind === 'QUANTITY').map(input => (input.value as { amount: string }).amount)).toEqual(['10000', '20000']);
+  await assertPassiveWallet(page);
   networkGuard.assertClean();
 });

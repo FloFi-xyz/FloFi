@@ -19,6 +19,7 @@ import { centsText, perMilleShares, signedCents, valueCents } from './portfolio-
 import { shortAddress } from './wallet-portfolio.ts';
 import { networkIdentity } from './network-registry.ts';
 import type { PositionRange } from './pool-range.ts';
+import type { BitcoinHoldings } from './bitcoin-holdings.ts';
 
 export type SnapshotWallet = { readonly namespace: 'eip155' | 'solana' | 'bip122'; readonly address: string;
   /** Whether the caller proved the wallet (or linked it to the account): positions are read only for such wallets. */ readonly verified: boolean;
@@ -101,6 +102,7 @@ export type PortfolioSnapshot = {
     readonly byWallet: readonly SnapshotShare[] };
   readonly risk: readonly SnapshotRisk[];
   /** Absent: none was found. */ readonly liquidated?: readonly SnapshotLiquidated[];
+  /** BUILD-BITCOIN-WALLET-005: each Bitcoin wallet that was read, its mempool and what of it can be spent. Its confirmed balance is the row's; nothing here is in a total. */ readonly bitcoin?: readonly BitcoinHoldings[];
   /** POSITIONS: only the positions were asked for. Absent: everything was. */ readonly parts?: 'POSITIONS';
   readonly coverage: { readonly networks: readonly SnapshotNetworkCoverage[]; readonly protocols: readonly SnapshotProtocolCoverage[];
     /** Rows that should count and have no value (with their reason). Rows marked SUSPECTED_SPAM or LOW_LIQUIDITY are the second count, not this one. */
@@ -114,6 +116,7 @@ export type PortfolioSnapshotResult = { readonly ok: true; readonly snapshot: Po
  * account holds, decides alone which are verified, and never takes that from the browser. `accessToken`: the account's own, only to prove a FloFi Bitcoin wallet.
  */
 export type WebPortfolioRequest = { readonly evm: string | null; readonly solana: string | null; readonly bitcoin: string | null; readonly accessToken?: string | null;
+  /** BUILD-BITCOIN-WALLET-005 (P07): the account's other Bitcoin addresses, each proven as `bitcoin` is. */ readonly moreBitcoin?: readonly string[];
   readonly settled?: boolean; /** Asked before the person opened the page: refused where it could spend a market budget everybody shares. */ readonly idle?: boolean };
 /** `omittedWallets`: account wallets beyond the limit of one snapshot, so a surface can say that they are not in it. `bitcoin`: NOT_PROVEN means it was left out. */
 export type WebPortfolioResult = { readonly ok: true; readonly snapshot: PortfolioSnapshot; readonly omittedWallets: number; readonly bitcoin: 'READ' | 'NOT_PROVEN' | 'NONE' }
@@ -130,7 +133,7 @@ export type SnapshotRowInput = Omit<SnapshotRow, 'valueUsd'>;
 export type SnapshotProtocolRead = Omit<SnapshotProtocolCoverage, 'debtUnknown' | 'notServed'> & { readonly lending: boolean; readonly gap: 'NONE' | 'LIMITED' | 'MISSING' };
 export type SnapshotInput = { readonly observedAt: string; readonly wallets: readonly SnapshotWallet[]; readonly rows: readonly SnapshotRowInput[];
   readonly networks: readonly SnapshotNetworkCoverage[]; readonly protocols: readonly SnapshotProtocolRead[]; readonly risk: readonly SnapshotRisk[]; readonly mocked: boolean;
-  readonly liquidated?: readonly SnapshotLiquidated[]; readonly parts?: 'POSITIONS' };
+  readonly liquidated?: readonly SnapshotLiquidated[]; readonly bitcoin?: readonly BitcoinHoldings[]; readonly parts?: 'POSITIONS' };
 
 /** Reserves (over all its pools, as the price source states them) below which a token outside the catalog is not counted: its price is whoever last traded it. */
 export const DISCOVERY_LIQUIDITY_FLOOR_USD = 10_000;
@@ -224,7 +227,7 @@ export function buildPortfolioSnapshot(input: SnapshotInput): PortfolioSnapshot 
       byProtocol: shares(known, row => row.protocol === null ? { key: 'WALLET', label: 'Wallet' } : { key: row.protocol, label: row.protocol }),
       byWallet: shares(known, row => { const { namespace, address } = input.wallets[row.wallet]!; return { key: `${namespace}:${address}`, label: shortAddress(address) }; }),
     },
-    risk: input.risk, ...input.liquidated?.length ? { liquidated: input.liquidated } : {}, ...input.parts ? { parts: input.parts } : {},
+    risk: input.risk, ...input.liquidated?.length ? { liquidated: input.liquidated } : {}, ...input.bitcoin?.length ? { bitcoin: input.bitcoin } : {}, ...input.parts ? { parts: input.parts } : {},
     coverage: { networks: input.networks,
       protocols: input.protocols.map(protocol => { const { wallet: index, network, protocol: name, status, observedAt } = protocol;
         return { wallet: index, network, protocol: name, status, observedAt, ...debtUnknown(protocol) ? { debtUnknown: true } : {}, ...notServed(protocol) ? { notServed: true } : {}, ...protocol.accounted ? { accounted: true } : {}, ...protocol.otherPools ? { otherPools: true } : {} }; }),

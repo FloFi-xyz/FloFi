@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { AGENT_COPY, agentTypedOf, BALANCE_ANSWER, changedAmount, contactNumber, type AgentChange, type AgentStep, type AgentTyped } from './agent-typed';
 import { holdsRecoveryPhrase } from './bip39-english';
+import { typesExportedKey, withoutExportedKeys } from './exported-keys';
 import { relativeAnswerIn, relativeAmountIn, walletShare, type RelativeAmount } from './relative-amount';
 import { figureOfAnother, spokenNumbers, type WrittenPart } from './written-number';
 import { parseCloakIntent } from './cloak-intent';
@@ -94,7 +95,7 @@ import { BATCH_PAYMENT_MAX_RECIPIENTS, BATCH_PAYMENT_MIN_RECIPIENTS, BATCH_PAYME
 import type { RobinhoodTransferInput } from './robinhood-transfer-authoring';
 import { displayTokenAmount } from './token-amount-display';
 import { amountReading, applyBatchEdit, applyPaymentChange, bareAddress, BATCH_CHAT_COPY, batchChangeView, batchDistribution, eachPayment, exactShare, batchPaymentLines, batchViewOf, cleanPhrase, exactBatchNetwork, namedBatchWritten, readBatchEdit,
-  resolveBatchRecipient, writtenRecipient, type BatchAnswers, type BatchAsk, type BatchEdit, type BatchRefusal, type NamedPayment, type PaymentChange } from './batch-payment-chat';
+  batchEcosystem, resolveBatchRecipient, writtenRecipient, type BatchAnswers, type BatchAsk, type BatchEdit, type BatchRefusal, type NamedPayment, type PaymentChange } from './batch-payment-chat';
 import { authoringAssetSymbol, resolveNetworkAsset } from './asset-catalogs';
 import { lendingProfileOfReserve } from './supply-authoring';
 import { contextCard, contextKey, derivedAmounts, holdsAmount, operationalState, privateAmounts, withoutFigures, type CopilotContextCard, type PreparedAmounts } from './intelligence/operational-state';
@@ -793,13 +794,8 @@ const SECRET_WORDS = /\b(?:private[\s_-]*keys?|secret[\s_-]*keys?|seed[\s_-]*phr
 const HEX_SECRET = /(?<![0-9a-fA-F])(?:0x)?[0-9a-fA-F]{64}(?![0-9a-fA-F])/;
 // BUILD-FLOFI-AI-ORCHESTRATION-001: a recovery phrase is told by its words (the BIP-39 list), not by twelve short words in a row: "swap half the usdc into eth
 // and then supply the rest into aave" was refused as one, on every surface.
-export const looksSecret = (text: string): boolean => mentionsPrivacyKey(text) || SECRET_WORDS.test(text) || HEX_SECRET.test(text) || holdsRecoveryPhrase(text);
-// BUILD-FLOFI-AI-ORCHESTRATION-001: the other shapes a wallet exports a key in. With an agent everything a person types goes to a model, so a message that holds one stays here as well.
-const BASE58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz', OF_BASE58 = '[1-9A-HJ-NP-Za-km-z]', alone = (shape: string): string => `(?<!${OF_BASE58})(?:${shape})(?!${OF_BASE58})`;
-/** A Bitcoin key in its wallet-import form, and the bytes of a Solana keypair file. */
-const EXPORTED_KEY = new RegExp(`${alone(`[59]${OF_BASE58}{50}|[KLc]${OF_BASE58}{51}`)}|\\[\\s*(?:\\d{1,3}\\s*,\\s*){31,}\\d{1,3}\\s*\\]`), SIXTY_FOUR_BYTES = new RegExp(alone(`${OF_BASE58}{85,88}`), 'g');
-/** 64 bytes in base58 are a Solana secret key or the signature of a transaction, which anyone may read. The scalar that ends a signature is below the order of the curve, so its last byte is at most 0x10; the last byte of nearly every key is not. */
-const holdsExportedKey = (text: string): boolean => EXPORTED_KEY.test(text) || [...text.matchAll(SIXTY_FOUR_BYTES)].some(([run]) => [...run].reduce((rest, digit) => (rest * 58 + BASE58.indexOf(digit)) % 256, 0) > 0x10);
+// BUILD-BITCOIN-WALLET-005 (P09): and a key in the other shapes a wallet exports it in (`exported-keys.ts`), with an agent and without one: either way a model would read it.
+export const looksSecret = (text: string): boolean => mentionsPrivacyKey(text) || SECRET_WORDS.test(text) || HEX_SECRET.test(text) || holdsRecoveryPhrase(text) || typesExportedKey(text);
 const LINK_CODE_WITHIN = /(?<![A-Z0-9-])[A-HJ-NP-Z2-9]{4}(?:-[A-HJ-NP-Z2-9]{4}){2}(?![A-Z0-9-])/;
 /**
  * A one-time code that links Telegram, alone or in a sentence (`LINK_CODE`, `automations/subscriptions.ts`): whoever sends it to the bot gets the person's notifications. Small letters link just the same, and a
@@ -810,7 +806,7 @@ export function holdsLinkCode(text: string): boolean {
   return LINK_CODE_WITHIN.test(plain) || [...plain.toUpperCase().matchAll(new RegExp(LINK_CODE_WITHIN, 'g'))].some(([code]) => /\d/.test(code));
 }
 /** What no model may read of what a person typed: a key or a recovery phrase in any shape, and a code that links their Telegram. */
-export const keptFromModels = (text: string): boolean => looksSecret(text) || holdsExportedKey(text) || holdsLinkCode(text);
+export const keptFromModels = (text: string): boolean => looksSecret(text) || holdsLinkCode(text);
 // Carrying a value from an earlier step needs the user's own reuse wording; repeating a whole proposal needs a repeat cue.
 const REUSE_CUE = /\b(?:same|again|also|too|as before|like before|mesm[oa]s?|igual|iguais|de novo|novamente|tamb[ée]m|outra vez|como antes)\b/i;
 const REPEAT_CUE = /\b(?:same|again|repeat|once more|as before|like before|mesm[oa]s?|igual|de novo|novamente|repet\w*|outra vez|como antes)\b/i;
@@ -855,7 +851,7 @@ const carriedZone = (state: CopilotConversation, env: CopilotEnvironment): strin
  */
 const redact = (text: string, max: number = COPILOT_LIMITS.maxAssistantMessageLength) =>
   // A contact's number ("[#1]") is FloFi's own mask, not a position.
-  text.replace(/0x[0-9a-fA-F]{40}/g, '[address]').replace(/(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/g, '[address]').split(/(\[#\d{1,3}\])/).map((part, at) => at % 2 ? part : redactPositionIds(part)).join('').slice(0, max)
+  withoutExportedKeys(text).replace(/0x[0-9a-fA-F]{40}/g, '[address]').replace(/(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])/g, '[address]').split(/(\[#\d{1,3}\])/).map((part, at) => at % 2 ? part : redactPositionIds(part)).join('').slice(0, max)
     // A cut never leaves half a character (a lone surrogate is refused by providers and chat channels).
     .replace(/[\uD800-\uDBFF]$/, '');
 /**
@@ -2939,7 +2935,7 @@ function readTurn(current: CopilotConversation, raw: string, env: CopilotEnviron
   if (!text || text.length > COPILOT_LIMITS.maxUserMessageLength || hasUnsafeCharacters(text))
     return { kind: 'LOCAL', reply: reply('FAILED', failureText('COPILOT_INPUT_INVALID', language)), next: state };
   // No model runs for a secret, so its language comes from the conversation or from the Portuguese wording that matched.
-  if (looksSecret(text) || env.agent && holdsExportedKey(text)) return { kind: 'LOCAL', reply: reply('UNSUPPORTED', /chaves?\s+privad|frases?\s+(?:semente|secreta|de\s+recupera)|palavras\s+secretas/i.test(text)
+  if (looksSecret(text)) return { kind: 'LOCAL', reply: reply('UNSUPPORTED', /chaves?\s+privad|frases?\s+(?:semente|secreta|de\s+recupera)|palavras\s+secretas/i.test(text)
     ? copilotCopy('PT').secret : m.secret), next: state };
   // Like the secret refusal above, this reply creates nothing and discards nothing: open questions and drafts stay as they were.
   if (requestsPrivacy(text)) return { kind: 'LOCAL', reply: reply('UNSUPPORTED', privacyUnavailable(messageLanguage(text) ?? language)), next: state };
@@ -4508,8 +4504,7 @@ function paymentChanged(intent: Extract<CopilotIntentV2, { kind: 'EDIT' }>, chan
     if (known === 'STALE') return failed(closeSegment(state), m, ASSIST_COPY[language].recipientStale);
     if (known === null) return question(state, m, c.askAddress(change.recipientName ?? '?'), [], null, [], { code: BATCH_ADDRESS_CODE });
     if ('several' in known) return namedChoice(state, m, intent, env, { typed: { change } }, known.several, item => ({ typed: { change: { ...change, recipientId: item.id } } }));
-    const solana = target.input.network === BATCH_PAYMENT_SOLANA_NETWORK;
-    if (known.ecosystem !== (solana ? 'SOLANA' : 'EVM')) return refused(state, m, batchRefusal({ code: 'WRONG_ECOSYSTEM', label: known.label, ecosystem: known.ecosystem }, language, target.input.network));
+    if (known.ecosystem !== batchEcosystem(target.input.network)) return refused(state, m, batchRefusal({ code: 'WRONG_ECOSYSTEM', label: known.label, ecosystem: known.ecosystem }, language, target.input.network));
     recipient = known.address;
   } else if (intent.changes.recipient) {
     if (!groundedAddress(conversationWords(state, env), intent.changes.recipient)) return question(state, m, c.askAddress('?'), [], null, [], { code: BATCH_ADDRESS_CODE });

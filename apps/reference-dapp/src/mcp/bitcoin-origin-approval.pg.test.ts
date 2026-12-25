@@ -76,7 +76,7 @@ describe('BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION MCP: a Bitcoin-origin conversi
     const simulated = await call('simulate_strategy', { strategy, workflowHash, expectedStepCount: 1 });
     expect(simulated.isError).toBe(true);
     expect(simulated.structuredContent).toMatchObject({ ok: false, code: 'SIMULATION_REQUIRES_OWNER_BROWSER', simulatedIn: 'OWNER_BITCOIN_WALLET_IN_FLOFI', previewable: false });
-    expect(JSON.stringify(simulated.structuredContent)).toMatch(/quoted and simulated only for the owner's own Bitcoin wallet \(UniSat\), in FloFi/);
+    expect(JSON.stringify(simulated.structuredContent)).toMatch(/quoted and simulated only for the owner's own Bitcoin wallet, in FloFi/);
 
     const approval = await call('request_user_approval', { strategy, workflowHash, expectedStepCount: 1 });
     expect(approval.isError ?? false).toBe(false);

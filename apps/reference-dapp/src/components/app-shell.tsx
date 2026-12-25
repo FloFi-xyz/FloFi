@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 import { BitcoinChatCard } from './dashboard/bitcoin-chat-card';
-import { bitcoinTransferDetails } from '../domain/bitcoin-transfer-authoring';
+import { bitcoinPaymentsOf, bitcoinSendRequest } from '../domain/bitcoin-transfer-authoring';
 import { BitcoinBridgeChatCard } from './dashboard/bitcoin-bridge-chat-card';
 import { bitcoinOriginBridgeDetails, bitcoinOriginLockedRequest } from '../domain/bitcoin-bridge-authoring';
 import { currentSelectedWallet, selectorWalletOwner, subscribeSelectedWallet } from '../wallet/wallet-hint';
@@ -671,7 +671,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   // an executed first step, so the owner can keep building it: an action added afterwards is its own next step, never a repeat of this one.
   const soleAction = !sequence ? sequenceOrder(state.workflow) : [];
   const bitcoinTransfer = soleAction.length === 1 && !state.workflow.resourceEdges.length
-    ? bitcoinTransferDetails(soleAction[0] as Parameters<typeof bitcoinTransferDetails>[0]) : null;
+    // BUILD-BITCOIN-WALLET-005 (P04): a lone native BTC Batch Payment is the same card with several payments.
+    ? bitcoinPaymentsOf(soleAction[0] as Parameters<typeof bitcoinPaymentsOf>[0]) : null;
   // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P02): a lone Bitcoin-origin bridge (a universal bridge node funded in native BTC through Relay) runs on the
   // Bridge from Bitcoin panel with its request locked, as a lone native BTC Send runs on its card. Its connected destination wallet is the same one
   // the universal bridge resolves (session, then account, then Credentials; a typed address on the card is explicit).
@@ -882,7 +883,8 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
     && !compositionWorkflow(state.workflow) && !sendWithMessage;
   // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (WS02): ONE Batch Payment card has no per-card flow: it always runs as the shared workflow run of its
   // payments (one atomic group), exactly like a multi-step sequence.
-  const batchPaymentRun = !sequence && soleAction.length === 1 && isBatchPaymentNode(soleAction[0]!);
+  // BUILD-BITCOIN-WALLET-005 (P04): except in Bitcoin, where it is one transaction on the native BTC card.
+  const batchPaymentRun = !sequence && soleAction.length === 1 && isBatchPaymentNode(soleAction[0]!) && !bitcoinTransfer;
   const workflowRunHere = useEditorWorkflowRun({ conversationId: conversationBinding?.id, workflow: state.workflow, evmAccount: connectedWallet.account,
     // KAN-20: a Solana Batch Payment is reviewed and signed with the Solana wallet connected on Solana mainnet (Phantom or Solflare), as reported.
     solanaAccount: solanaSession?.chain === 'solana:mainnet' ? solanaSession.account.address : null, solanaWallet: solanaSession?.wallet.name ?? null, single: singleCardRun,
@@ -1772,7 +1774,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
         <button type="button" className="simulation-back" onClick={() => setTab('Build')}>{tr('Back to the Canvas')}</button>
         <BitcoinChatCard key={JSON.stringify([state.workflow.workflowId, state.workflow.revision])} locked
           onContinue={tab === 'Simulate' ? () => setTab('Execute') : undefined}
-          request={{ intent: 'SEND', recipient: bitcoin.recipient, amount: { kind: 'SATS', sats: bitcoin.amountSats } }}/>
+          request={{ intent: 'SEND', ...bitcoinSendRequest(bitcoin) }}/>
       </section> : tab === 'Execute' ? <ExecuteWorkspace detailsOnly={chatFirst} controls={lifecycleControls} groupedRun={groupedPrimary} reviewBlock={reviewBlock} canvasExecution={canvasExecution}
         primaryAction={groupedPrimary ? <button type="button" className="simulation-back" onClick={() => setTab('Build')}>{tr('Back to the Canvas')}</button> : executeAction}
         actionInFooter={chatFirst && !groupedPrimary && placement === 'footer'} review={executeReview}

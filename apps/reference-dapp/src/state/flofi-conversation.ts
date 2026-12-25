@@ -89,7 +89,7 @@ import { canonicalContent } from '../domain/step-content';
 import { jupiterPerpsInfoAnswer, jupiterPerpsPositionsAnswer, jupiterPerpsRefusal, type PerpsPositionEvidence } from '../domain/jupiter-perps-presentation';
 import { isJupiterPerpsNode } from '@defi-workflow-engine/workflow-contracts';
 import type { JupiterPerpsStore } from './jupiter-perps-context';
-import { savedOption, BUY_BITCOIN_QUESTION_TTL_MS, buyBitcoinCopilotNetwork, buyBitcoinTurn as decideBuyBitcoin, type BuyBitcoinOpen, type BuyBitcoinTurn } from '../domain/buy-bitcoin';
+import { connectedBitcoinLabel, savedOption, BUY_BITCOIN_QUESTION_TTL_MS, buyBitcoinCopilotNetwork, buyBitcoinTurn as decideBuyBitcoin, type BuyBitcoinOpen, type BuyBitcoinTurn } from '../domain/buy-bitcoin';
 import { bitcoinSendChatTurn, type BitcoinChatTurn } from '../domain/bitcoin-send-chat';
 import { bitcoinBridgeChatTurn, type BitcoinBridgeChatTurn, type BitcoinBridgeOpen } from '../domain/bitcoin-bridge-chat';
 import type { AwaitingAmount } from '../domain/amount-shortcuts';
@@ -2310,10 +2310,12 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     // "0.01" after "how much?": the answer belongs where the question was asked, whatever its words.
     const answers = next.current.asking && (copilot.drafting() || copilot.holdsRequest?.() || Boolean(perpsQuestion.current));
     // An exact command (the deterministic grammar, English by design) is no evidence of the person's language: the conversation keeps its own.
-    const exactCommand = (() => {
+    const exact = (() => {
       const now = latest.current;
-      try { parseLocalCommand(text, now.state.workflow, now.context, wallet.account); return true; } catch { return false; }
-    })();
+      try { parseLocalCommand(text, now.state.workflow, now.context, wallet.account); return null; } catch (cause) { return cause instanceof Error ? cause.message : 'COMMAND_UNREADABLE'; }
+    })(), exactCommand = exact === null;
+    // BUILD-BITCOIN-WALLET-005 (P04): a list of payments the grammar read and refused says why, below; no reader of one transfer takes a part of it.
+    const refusedList = exact !== null && /^BATCH_PAYMENT_[A-Z_]+$/.test(exact);
     // BUILD-FLOFI-AI-ORCHESTRATION-001: with a model reading the conversation, what the person types is its to understand, and no reader of phrases below runs before it. An action needs none: a button,
     // exactly an option FloFi offers now, an exact command, or a bare value for the question a guided flow of FloFi's just asked (`answering`).
     const structured = Boolean(sent.pressed || sent.offered || exactCommand || resumedNow), answering = sent.underSlot && (bareReply(text) || ecosystemOfAddress(text) !== null), reads = !agent || structured || answering;
@@ -2516,8 +2518,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     }
     // An open Copilot draft keeps its own clarification (its answer may name Bitcoin); a new Bitcoin request is read once nothing is being drafted.
     // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (P01): a Bitcoin-origin conversion (BTC → another network or asset) is read before a native send.
-    if (reads && !exactCommand && !copilot.drafting() && bitcoinBridgeTurn(scope, text, language)) return;
-    if (reads && !exactCommand && !copilot.drafting() && bitcoinSendTurn(scope, text, language)) return;
+    if (reads && !exactCommand && !refusedList && !copilot.drafting() && bitcoinBridgeTurn(scope, text, language)) return;
+    if (reads && !exactCommand && !refusedList && !copilot.drafting() && bitcoinSendTurn(scope, text, language)) return;
     if (reads && await buyBitcoinTurn(scope, text, language, now, exactCommand)) return;
     if (scope !== session.current) return;
     // UX-001: a one-word answer completes the pending exact Send with that destination; anything else starts a new request.
@@ -2986,8 +2988,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
         saved.length ? null : Promise.race([loadSavedRecipients({ ifStale: true, scope: knownScope.current ?? undefined }).catch(() => undefined), new Promise(resolve => setTimeout(resolve, 2_500))]),
       ]);
       if (scope !== session.current || buyBitcoin.current !== open) return true;
-      if (verified?.external) connected.push({ label: 'UniSat', address: verified.external });
-      // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P03): FloFi cannot spend from its own Bitcoin wallet yet, unless UniSat proved the same address (an exported key).
+      if (verified?.external) connected.push({ label: connectedBitcoinLabel(verified.externalWallet), address: verified.external });
+      // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P03): FloFi cannot spend from its own Bitcoin wallet yet, unless a connected wallet proved the same address (an exported key).
       for (const address of verified?.embedded ?? []) connected.push({ label: 'FloFi Wallet', address, receiveOnly: address !== verified?.external });
       if (picked && (!connected.some(item => item.address === picked.address && item.label === picked.label) ||
           !open || Date.now() - open.open.openedAt > BUY_BITCOIN_QUESTION_TTL_MS)) {

@@ -42,6 +42,16 @@ describe('chat review C2: a `pay` refusal in a channel', () => {
     });
   }
 
+  it('BUILD-BITCOIN-WALLET-005: an exact Bitcoin pay list is proposed by the grammar alone, every address whole in its message, and a refused one says why', async () => {
+    const A = 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu', B = '1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2';
+    const { decided, calls } = await turn(`pay 0.001 BTC to ${A} and 0.002 BTC to ${B} on Bitcoin`, { ...freshState('EN'), greeted: true });
+    expect(calls).toBe(0); expect(decided).toMatchObject({ action: 'PROPOSE', outcome: 'PROPOSED_EXACT', command: { type: 'ADD_BATCH_PAYMENT', input: { network: 'Bitcoin', asset: 'BTC', payments: [{ recipient: A, amount: '0.001' }, { recipient: B, amount: '0.002' }] } } });
+    const { readyLine } = await import('./service.ts'), { canonicalWorkflow } = await import('./strategy.ts'), proposal = canonicalWorkflow([decided.command!]); if (!proposal.ok) throw new Error(proposal.code);
+    for (const language of ['EN', 'PT'] as const) for (const payment of [`0.001 BTC → ${A}`, `0.002 BTC → ${B}`]) expect(readyLine(proposal.steps[0]!, language).split('\n')).toContain(payment);
+    // Eight of the longest addresses fit the caption of the picture.
+    expect(8 * `99.99999999 BTC → bc1p${'q'.repeat(58)}\n`.length).toBeLessThan(800);
+    expect((await turn(`pay 0.001 BTC to ${A} and 0.002 BTC to ${A} on Bitcoin`, { ...freshState('EN'), greeted: true })).decided).toMatchObject({ action: 'REPLY', outcome: 'BATCH_PAYMENT_DUPLICATE_RECIPIENT' });
+  });
   it('KAN-20: an exact Solana pay list is PROPOSED_EXACT from the grammar alone (the interpreter is never called), recipients verbatim', async () => {
     for (const language of ['EN', 'PT'] as const) {
       const text = language === 'EN' ? `Send 0.01 SOL to ${SOL_A} and 0.02 SOL to ${SOL_B}` : `envie 0.01 SOL para ${SOL_A} e 0.02 SOL para ${SOL_B} na Solana`;

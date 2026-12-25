@@ -10,15 +10,17 @@
  *   - `resolveBatchRecipient`: a written recipient → an address, only through an explicit address or the exact saved-name rules of
  *     `saved-recipients.ts`. Several matches (or part of a name) are a question, no match asks for a valid address, and a saved address of another
  *     ecosystem than the payment's network is refused. Nothing here invents an address; the conversation masks every saved name and address before
- *     anything is sent to a model, so resolution happens here, locally. BTC-NATIVE-001: a saved Bitcoin address is never a Batch Payment
- *     recipient (EVM and Solana networks only), even when the network was only guessed: it is refused (WRONG_ECOSYSTEM) and never offered.
+ *     anything is sent to a model, so resolution happens here, locally. BTC-NATIVE-001: a saved Bitcoin address is never a recipient of an EVM or Solana
+ *     Batch Payment, even when the network was only guessed: it is refused (WRONG_ECOSYSTEM) and never offered. It is one of a Bitcoin batch
+ *     (BUILD-BITCOIN-WALLET-005), whose recipients are Bitcoin addresses only.
  *   - `batchChangeView`: what the chat says about a created or edited Batch Payment: each recipient (by saved name when it is one), the recipient
  *     count, the exact total, the token and the network, in English and Portuguese.
  *
  * Amounts stay exact decimal strings (the authoring turns them into integer base units); a written amount with several readings ("1.000") is asked
  * about, never chosen. Every edited payment list is re-authored by `createAuthoredBatchPayment` (the card's own validation) before it is proposed.
  */
-import { BATCH_PAYMENT_SOLANA_NETWORK, batchPaymentChain, batchPaymentDetails, createAuthoredBatchPayment, type BatchPaymentDetails,
+import { parseBitcoinAddress } from '@defi-workflow-engine/workflow-contracts';
+import { BATCH_PAYMENT_BITCOIN_NETWORK, BATCH_PAYMENT_SOLANA_NETWORK, batchPaymentChain, batchPaymentDetails, createAuthoredBatchPayment, type BatchPaymentDetails,
   type BatchPaymentInput } from './batch-payment-authoring';
 import { authoringAssetSymbol } from './asset-catalogs';
 import { amountReadings, canonicalDecimal, mentionedNetworks, SELF_RECIPIENT } from './copilot-authoring';
@@ -140,8 +142,8 @@ export type BatchRefusal = { readonly code: 'NOT_FOUND'; readonly phrase: string
   | { readonly code: 'SELF' } | { readonly code: 'STALE' } | { readonly code: 'AUTHORING'; readonly error: string };
 export type RecipientResolution = { readonly kind: 'RESOLVED'; readonly address: string; readonly label: string | null }
   | { readonly kind: 'ASK'; readonly ask: BatchAsk } | { readonly kind: 'REFUSE'; readonly reason: BatchRefusal };
-/** The ecosystem a Batch Payment network pays (Solana or EVM). */
-export const batchEcosystem = (network: string): SavedRecipientEcosystem => network === BATCH_PAYMENT_SOLANA_NETWORK ? 'SOLANA' : 'EVM';
+/** The ecosystem a Batch Payment network pays (Solana, Bitcoin or EVM). */
+export const batchEcosystem = (network: string): SavedRecipientEcosystem => network === BATCH_PAYMENT_SOLANA_NETWORK ? 'SOLANA' : network === BATCH_PAYMENT_BITCOIN_NETWORK ? 'BITCOIN' : 'EVM';
 /** The saved recipient whose canonical address is exactly this address (display only: an address is never derived from a name), or null. */
 export function savedRecipientOf(address: string, recipients: readonly SavedRecipient[]): SavedRecipient | null {
   const ecosystem = ecosystemOfAddress(address), canonical = ecosystem ? savedRecipientAddress(ecosystem, address) : null;
@@ -154,7 +156,7 @@ export function savedRecipientOf(address: string, recipients: readonly SavedReci
  */
 export function resolveBatchRecipient(phrase: string, recipients: readonly SavedRecipient[], answers: BatchAnswers, ecosystem: SavedRecipientEcosystem | null): RecipientResolution {
   const key = phraseKey(phrase), written = writtenRecipient(phrase, recipients);
-  const saved = (recipient: SavedRecipient): RecipientResolution => recipient.ecosystem === 'BITCOIN' || (ecosystem && recipient.ecosystem !== ecosystem)
+  const saved = (recipient: SavedRecipient): RecipientResolution => recipient.ecosystem === 'BITCOIN' && ecosystem !== 'BITCOIN' || (ecosystem && recipient.ecosystem !== ecosystem)
     ? { kind: 'REFUSE', reason: { code: 'WRONG_ECOSYSTEM', label: recipient.label, ecosystem: recipient.ecosystem } }
     : { kind: 'RESOLVED', address: recipient.address, label: recipient.label };
   const typed = (address: string): RecipientResolution => { const known = savedRecipientOf(address, recipients);
@@ -163,13 +165,15 @@ export function resolveBatchRecipient(phrase: string, recipients: readonly Saved
   if (picked) { const recipient = recipients.find(item => item.id === picked); return recipient ? saved(recipient) : { kind: 'REFUSE', reason: { code: 'STALE' } }; }
   const given = answers.addresses?.[key];
   if (given) return typed(given);
+  const bitcoin = ecosystem === 'BITCOIN' ? parseBitcoinAddress(cleanPhrase(phrase)) : null;
+  if (bitcoin) return typed(bitcoin.address);
   if (written.kind === 'ADDRESS') return typed(written.address);
   if (written.kind === 'SELF') return { kind: 'REFUSE', reason: { code: 'SELF' } };
   const mention = matchSavedRecipients(phrase, recipients);
   if (mention.kind === 'ONE') return saved(mention.recipient);
   if (mention.kind === 'CHOOSE') {
     // Several names (or part of one) are always a question, never a guess; only recipients the payment's network can pay are offered (never Bitcoin).
-    const fit = mention.candidates.filter(recipient => recipient.ecosystem !== 'BITCOIN' && (!ecosystem || recipient.ecosystem === ecosystem));
+    const fit = mention.candidates.filter(recipient => ecosystem ? recipient.ecosystem === ecosystem : recipient.ecosystem !== 'BITCOIN');
     return fit.length ? { kind: 'ASK', ask: { kind: 'CHOOSE', key, phrase: cleanPhrase(phrase), candidates: fit } } : saved(mention.candidates[0]!);
   }
   return { kind: 'ASK', ask: { kind: 'ADDRESS', key, phrase: cleanPhrase(phrase) } };
@@ -248,11 +252,12 @@ export function readBatchEdit(raw: string, recipients: readonly SavedRecipient[]
   }
   return null;
 }
-/** Two recipients are the same key: a 0x address in any case, a base58 Solana key exactly. */
-const sameRecipient = (network: string, a: string, b: string) => network === BATCH_PAYMENT_SOLANA_NETWORK ? a === b : a.toLowerCase() === b.toLowerCase();
+/** Two recipients are the same key: a 0x address in any case, a base58 Solana key and a canonical Bitcoin address exactly. */
+const sameRecipient = (network: string, a: string, b: string) => network === BATCH_PAYMENT_SOLANA_NETWORK || network === BATCH_PAYMENT_BITCOIN_NETWORK ? a === b : a.toLowerCase() === b.toLowerCase();
 /** The written asset is the payment's own (as the network's catalog spells it); unknown spellings are compared as written. */
 function sameAsset(network: string, written: string, asset: string): boolean {
   const chain = batchPaymentChain(network);
+  if (network === BATCH_PAYMENT_BITCOIN_NETWORK) return /^(?:btc|bitcoins?)$/i.test(written);
   let symbol = written;
   try { if (chain && network !== BATCH_PAYMENT_SOLANA_NETWORK) symbol = authoringAssetSymbol(chain, written); } catch { /* compared as written */ }
   return symbol.toUpperCase() === asset.toUpperCase();

@@ -173,8 +173,8 @@ describe('BTC-NATIVE-001 Bitcoin Address Book in the web chat (saved Bitcoin add
   });
   // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P03): `receiveOnly` is the FloFi embedded Bitcoin wallet, whose spending has no safe signature yet.
   it('choosing a wallet FloFi cannot spend from adds one note after its address, in both languages; the question and every other choice stay as they were', () => {
-    const EN = 'FloFi cannot send or bridge from this Bitcoin wallet yet: to spend, export its key or use UniSat.';
-    const PT = 'A FloFi ainda não consegue enviar nem fazer bridge a partir desta carteira Bitcoin: para gastar, exporte a chave ou use a UniSat.';
+    const EN = 'FloFi cannot send or bridge from this Bitcoin wallet yet: to spend, export its key or connect UniSat, Xverse or Leather.';
+    const PT = 'A FloFi ainda não consegue enviar nem fazer bridge a partir desta carteira Bitcoin: para gastar, exporte a chave ou conecte a UniSat, a Xverse ou a Leather.';
     const connected = [{ label: 'UniSat', address: LEGACY }, { label: 'FloFi Wallet', address: ADDRESS, receiveOnly: true }];
     const asked = buyBitcoinTurn('Buy Bitcoin with 50 USDC on Base', null, T, { saved: connected });
     expect(asked).toMatchObject({ kind: 'ASK', options: connected.map(savedOption), text: { EN: 'Which Bitcoin address should receive the BTC?', PT: 'Qual endereço Bitcoin deve receber o BTC?' } });

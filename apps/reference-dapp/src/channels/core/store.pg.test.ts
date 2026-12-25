@@ -223,6 +223,16 @@ describe('BUILD-CHANNELS-001 channel store (PostgreSQL, migration 0009)', () => 
     expect(row).toEqual({ status: 'DEAD', error_code: 'PROVIDER_UNAVAILABLE', body_ciphertext: null });
   });
 
+  it('BUILD-BITCOIN-WALLET-005 (P10): a sweep leaves a message that has just arrived to its webhook, and an approval to the turn that is writing it', async () => {
+    const s = store(), c = await conversation(), token = leaseToken(), later = new Date(NOW.getTime() + 11_000), has = (refs: readonly { conversationId: string }[]) => refs.some(r => r.conversationId === c.conversationId);
+    await s.recordEvents([event(c.conversationId, randomBytes(6).toString('hex'))], NOW);
+    expect(has(await s.strandedConversations(NOW, 500, new Date(NOW.getTime() - 10_000)))).toBe(false); expect(has(await s.strandedConversations(later, 500, new Date(later.getTime() - 10_000)))).toBe(true);
+    await s.acquire(c.conversationId, token, NOW, 300);
+    await s.enqueue(c.conversationId, [outbox(`reply:${c.conversationId}:r`), { ...outbox(`approval:${c.conversationId}`), kind: 'APPROVAL' as const, sequence: 1 }], NOW);
+    expect((await s.claimDue(c.conversationId, NOW, 8, ALL, true)).map(o => o.kind)).toEqual(['REPLY']); expect((await s.claimDue(c.conversationId, NOW, 8, ALL)).map(o => o.kind)).toEqual(['APPROVAL']);
+    // Once that turn let go, an approval nobody can deliver any more is the sweep's to withdraw.
+    const d = await conversation(); await s.enqueue(d.conversationId, [{ ...outbox(`approval:${d.conversationId}`), kind: 'APPROVAL' as const }], NOW); expect((await s.claimDue(d.conversationId, NOW, 8, ALL, true)).map(o => o.kind)).toEqual(['APPROVAL']);
+  });
   it('finds the scheduled sweep\'s work: stranded turns, due or unconfirmed sends without a live lease, and approvals to follow', async () => {
     const s = store(), c = await conversation(), d = await conversation(), token = leaseToken();
     const has = (refs: readonly { conversationId: string }[], id: string) => refs.some(r => r.conversationId === id);

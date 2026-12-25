@@ -72,6 +72,10 @@ const SETTLEMENT: Readonly<Record<string, Settlement>> = {
   'asset.transfer|bitcoin.p2wpkh-transfer': { proof: 'The exact verified signed transaction (txid of the reviewed plan) in a block every Esplora indexer names, with header proof of work and a Merkle branch; a conflicting spend counts only when every indexer agrees and its own bytes and inclusion verify',
     finality: '6 Bitcoin confirmations below the lowest indexer tip',
     suites: [S + 'bitcoin-wallet/transfer-service.test.ts', S + 'bitcoin-wallet/network.test.ts', 'apps/reference-dapp/backend/bitcoin-transfer-cloud.pg.test.ts'] },
+  // BUILD-BITCOIN-WALLET-005 (P04/P06): a batch is one transaction, and one whose fee was raised settles by whichever verified version pays every reviewed output.
+  'asset.transfer.batch|bitcoin.batch-payment': { proof: 'One exact verified signed transaction that pays every reviewed recipient its exact satoshis, in a block every Esplora indexer names, with header proof of work and a Merkle branch; a replaced version is closed as paid by the other version, never as a second or a failed payment',
+    finality: '6 Bitcoin confirmations below the lowest indexer tip',
+    suites: [S + 'bitcoin-wallet/transfer-service.test.ts', S + 'bitcoin-wallet/transfer-recovery.test.ts', 'apps/reference-dapp/src/app/bitcoin-transfer-handoff.test.ts', 'packages/workflow-contracts/test/bitcoin-batch-payment.test.ts'] },
   'asset.liquidity.concentrated|orca.whirlpools-mainnet-liquidity': { proof: 'Finalized transaction and the position account; COLLECT (BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001): the fee checkpoint and collect_fees_v2 vault outflows to the owner with liquidity and principal unchanged and the position authority re-verified',
     finality: 'Finalized commitment',
     suites: [S + 'orca-mainnet-liquidity-service.test.ts', 'packages/reference-reconciler/test/orca-mainnet-liquidity.test.ts', 'packages/reference-compiler/test/orca-mainnet-liquidity.test.ts'] },

@@ -9,7 +9,7 @@ import { validateBridgeWorkflow } from './bridge.js';
 import { validateRouterBridgeWorkflow } from './crosschain-router.js';
 import { validateBridgeSwapWorkflow } from './bridge-swap.js';
 import { validateCrossChainLiquidityWorkflow } from './cross-chain-liquidity.js';
-import { BRIDGE_ACTION, isBitcoinTransferNode, isBatchPaymentNode, isRouterBridgeNode, isSolanaBatchPaymentNode, isSolanaTransferNode, isUniversalBridgeNode, validateUniversalBridgeWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { BRIDGE_ACTION, isBitcoinTransferNode, isBatchPaymentNode, isBitcoinBatchPaymentNode, isRouterBridgeNode, isSolanaBatchPaymentNode, isSolanaTransferNode, isUniversalBridgeNode, validateUniversalBridgeWorkflow } from '@defi-workflow-engine/workflow-contracts';
 
 import { isLendingComposition } from '@defi-workflow-engine/workflow-contracts';
 import { validateLendingComposition } from './lending-composition.js';
@@ -19,7 +19,7 @@ import { validateSolanaLendingWorkflow } from './solana-lending.js';
 import { isJupiterPerpsNode, isPerpAction } from '@defi-workflow-engine/workflow-contracts';
 import { validateJupiterPerpsWorkflow } from './jupiter-perps.js';
 import { validateNativeTransferWorkflow } from './native-transfer.js';
-import { validateBatchPaymentWorkflow, validateSolanaBatchPaymentWorkflow } from './batch-payment.js';
+import { validateBatchPaymentWorkflow, validateBitcoinBatchPaymentWorkflow, validateSolanaBatchPaymentWorkflow } from './batch-payment.js';
 import { validateSolanaTransferWorkflow } from './solana-transfer.js';
 import { validateBitcoinTransferWorkflow } from './bitcoin-transfer.js';
 import { isSolanaSwapNode, validateSolanaSwapWorkflow } from './solana-swap.js';
@@ -135,7 +135,9 @@ export function validateAuthoringWorkflow(input: unknown, context: ReviewContext
   // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: the Batch Payment declaration (several recipients, one asset, one EVM mainnet).
   // KAN-20: the Solana adapter of the same operation (one atomic owner-signed transaction on mainnet-beta) has its own validator.
   if (workflow.nodes.some(isBatchPaymentNode)) {
-    if (workflow.nodes.some(isSolanaBatchPaymentNode)) validateSolanaBatchPaymentWorkflow(workflow); else validateBatchPaymentWorkflow(workflow);
+    // BUILD-BITCOIN-WALLET-005 (P04): so does the Bitcoin adapter (one owner-signed transaction with an output per payment).
+    if (workflow.nodes.some(isBitcoinBatchPaymentNode)) validateBitcoinBatchPaymentWorkflow(workflow);
+    else if (workflow.nodes.some(isSolanaBatchPaymentNode)) validateSolanaBatchPaymentWorkflow(workflow); else validateBatchPaymentWorkflow(workflow);
     return workflow;
   }
   // BUILD-RH-002: the canonical swap over a network's official asset catalog (Robinhood Chain Stock Tokens, USDG, WETH).

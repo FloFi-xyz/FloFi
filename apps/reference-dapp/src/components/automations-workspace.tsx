@@ -138,10 +138,10 @@ function BitcoinRecipient({ route, value, change }: { route: RouteCapability; va
   const { t } = useLocale(), saved = useSavedRecipients(), buy = route.side === 'BUY';
   useEffect(() => { if (buy) void loadSavedRecipients({ ifStale: true }); }, [buy]);
   return <label>{buy ? t('Bitcoin Mainnet recipient') : t('Recipient on {0}', route.networkLabel)}
-    {!buy && <span>UniSat · {route.bitcoinSource}</span>}
+    {!buy && <span>Bitcoin · {route.bitcoinSource}</span>}
     {buy && <select value="" onChange={e => change(e.currentTarget.value)}>
       <option value="">{t('Choose a saved address or enter one')}</option>
-      {route.bitcoinSource && <option value={route.bitcoinSource}>UniSat · {route.bitcoinSource}</option>}
+      {route.bitcoinSource && <option value={route.bitcoinSource}>Bitcoin · {route.bitcoinSource}</option>}
       {saved.recipients.filter(r => r.ecosystem === 'BITCOIN').map(r => <option key={r.address} value={r.address}>{r.label} · {r.address}</option>)}
     </select>}
     <input required value={value} autoComplete="off" onChange={e => change(e.currentTarget.value.trim())}/>
@@ -577,7 +577,7 @@ export function CreateForm({ editing, capabilities, owner, busy, run, initial, o
     {step >= 2 && <div className="automation-review-summary"><strong>{d.name}</strong>{/* While a condition is written its editor already says it whole. */ !(several && step === 2) && <p>{summary}</p>}
       {/* A link from a chat opens here: the clock its hours are on is chosen without going back. */}
       {step === 3 && !editing && hours && <ZoneChoice value={d.timezone} disabled={busy} onChange={timezone => set('timezone', timezone)}/>}
-      {d.asset === 'BTC' && d.source === 'ROUTE' && d.kind !== 'DAILY_WATCH' && <p>{d.side === 'BUY' ? 'Bitcoin' : `UniSat ${effectiveRoute?.bitcoinSource} → ${d.quote}`} · {d.recipient}</p>}
+      {d.asset === 'BTC' && d.source === 'ROUTE' && d.kind !== 'DAILY_WATCH' && <p>{d.side === 'BUY' ? 'Bitcoin' : `Bitcoin ${effectiveRoute?.bitcoinSource} → ${d.quote}`} · {d.recipient}</p>}
       <p>{d.kind === 'DAILY_WATCH' ? `${t('Assets')}: ${[...d.watch, ...d.tokens.map(tokenLabel)].join(', ')} · ${t('Notify me only')}` : d.source === 'NONE' ? t('Notify me only') : t('Prepare {0} {1} → {2} on {3}', d.amount, d.side === 'BUY' ? route?.quote ?? '' : route?.base ?? '', d.side === 'BUY' ? route?.base ?? '' : route?.quote ?? '', t(route?.networkLabel ?? d.network))}</p>
       {/* P04: the last look before Create names each exact token: a symbol alone cannot tell two tokens apart. */}
       {(d.kind === 'DAILY_WATCH' ? d.tokens : [...d.asset === 'TOKEN' && d.token && !assetless ? [d.token] : [], ...(expression ? expressionTokens(expression) : []).filter(token => assetless || d.asset !== 'TOKEN' || !sameToken(token, d.token))]).map(token => <TokenIdentity key={`${token.network}:${token.mint}`} token={token}/>)}

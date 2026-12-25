@@ -103,7 +103,7 @@ const GUARDIANS: Readonly<Record<Language, Readonly<Record<string, string>>>> = 
 export function automationTypes(language: Language) {
   return {
     mainnetRoutes: { requiresWalletApproval: true, availability: 'CHECK_IN_FLOFI', solana: { provider: 'Jupiter', pair: ['USDC', 'SOL'] },
-      bitcoin: { provider: 'Relay', asset: 'BTC', recipientRequired: true, saleWallet: 'UniSat',
+      bitcoin: { provider: 'Relay', asset: 'BTC', recipientRequired: true, saleWallet: 'UniSat, Xverse or Leather',
         stablecoins: EXECUTION_ROUTES.BTC.map(({ network, quote }) => ({ network, asset: quote })) } },
     marketMonitoring: { priceSource: { ...MARKET_SOURCE, referencePrice: true, realTime: false, maxAgeSeconds: 300 }, ...MARKET_MONITORING[language] },
     conditionExpressions: CONDITION_EXPRESSIONS[language], guardians: { ...GUARDIANS[language], types: GUARDIAN_TYPES.map(type => ({ type, label: guardianTypeText(type, language) })) },

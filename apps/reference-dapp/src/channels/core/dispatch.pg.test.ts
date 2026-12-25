@@ -95,6 +95,12 @@ describe('BUILD-CHANNELS-001 scheduled dispatch (PostgreSQL, both providers, MOC
     expect(d.calls).not.toContain('EXECUTION_PATH');
   });
 
+  it('BUILD-BITCOIN-WALLET-005 (P10): a sweep never takes a message its webhook has only just recorded, and answers it once when nobody did', async () => {
+    const d = await deployment();
+    expect((await d.telegram('/start', () => undefined)).status).toBe(200);
+    d.advance(5); expect(await d.sweep()).toMatchObject({ stranded: 0, turns: 0 }); expect(d.api.sent()).toHaveLength(0);
+    d.advance(60); expect(await d.sweep()).toMatchObject({ stranded: 1, turns: 1 }); expect(await d.sweep()).toMatchObject({ stranded: 0, turns: 0, sent: 0 }); expect(d.api.sent()).toHaveLength(1);
+  });
   it('a turn that would not fit in what is left of the sweep waits for the next one, with its lease free and no attempt counted (BUILD-FLOFI-AI-ORCHESTRATION-001)', async () => {
     let slow = () => undefined as void; const d = await deployment(call => { if (call.method === 'sendMessage') slow(); return null; });
     await d.telegram('/start', () => undefined); d.advance(0.001); await d.telegram('help', () => undefined); d.advance(30);
@@ -225,8 +231,9 @@ describe('BUILD-CHANNELS-001 scheduled dispatch (PostgreSQL, both providers, MOC
     await d.telegram('/start', () => undefined);
     const store = createPgChannelStore(t.db, d.tenantId);
     const [conversation] = (await t.db.query(`SELECT conversation_id FROM channel_conversations WHERE tenant_id = $1 AND channel = 'TELEGRAM'`, [d.tenantId])).rows;
-    await d.sweep();
-    const sentBefore = d.api.sent().length;
+    // Past the few seconds in which a new message is still its webhook's (BUILD-BITCOIN-WALLET-005).
+    d.advance(30); await d.sweep();
+    const sentBefore = d.api.sent().length; expect(sentBefore).toBeGreaterThan(0);
     await t.db.query(`INSERT INTO channel_outbox (tenant_id, outbox_id, conversation_id, dedupe_key, kind, body_ciphertext, status, attempts, created_at, updated_at)
       VALUES ($6, $1, $2, $3, 'REPLY', $4, 'SENDING', 0, $5, $5)`, [`cho_${'c'.repeat(26)}`, conversation!.conversation_id, `reply:crash:${randomBytes(4).toString('hex')}`,
       randomBytes(64), d.now(), d.tenantId]);

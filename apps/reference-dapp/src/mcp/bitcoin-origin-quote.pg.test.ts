@@ -91,7 +91,7 @@ describe('BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION MCP Bitcoin-origin quote subje
     const carol = await person(null), seen: Seen[] = [];
     const refused = await (await consumer(carol, seen))();
     expect(refused.output).toMatchObject({ ok: false, code: 'SIMULATION_REQUIRES_OWNER_BROWSER', simulatedIn: 'OWNER_BITCOIN_WALLET_IN_FLOFI', previewable: false });
-    expect(JSON.stringify(refused.output)).toMatch(/Connect UniSat/);
+    expect(JSON.stringify(refused.output)).toMatch(/connect UniSat, Xverse or Leather/);
     const dave = await person('bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq');
     const call = await consumer(dave, seen);
     await t.db.query('DELETE FROM flofi_bitcoin_wallet_links WHERE account_id=$1', [dave.accountId]);

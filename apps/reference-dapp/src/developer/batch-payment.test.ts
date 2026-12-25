@@ -74,8 +74,10 @@ describe('BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 review DEV-BP-2: repor
     const ctx = context();
     const rows = (await listCapabilities(ctx, { action: 'batch_payment' })).data;
     // KAN-20: Solana is a Batch Payment network too; the production rule refuses its row exactly as every EVM row.
-    expect(rows.map(r => r.network).sort()).toEqual(['arbitrum-one', 'base', 'ethereum', 'robinhood', 'solana']);
-    for (const row of rows) expect(row.operations.approve, row.network).toEqual({ available: false, reason: 'BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE' });
+    // BUILD-BITCOIN-WALLET-005: a native BTC batch is one ordinary Bitcoin transaction, so its row is what the single Bitcoin transfer's is.
+    expect(rows.map(r => r.network).sort()).toEqual(['arbitrum-one', 'base', 'bitcoin', 'ethereum', 'robinhood', 'solana']);
+    const [sendBitcoin] = (await listCapabilities(ctx, { action: 'transfer', network: 'bitcoin' })).data; expect(rows.find(r => r.network === 'bitcoin')!.operations).toEqual(sendBitcoin!.operations);
+    for (const row of rows.filter(r => r.network !== 'bitcoin')) expect(row.operations.approve, row.network).toEqual({ available: false, reason: 'BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE' });
     // A single transfer on the same live deployment is still reported approvable (the rule applies to Batch Payments only).
     const transfer = await createStrategy(ctx, { strategy: TRANSFER });
     expect(transfer.availability).toMatchObject({ approvable: true, reason: null });

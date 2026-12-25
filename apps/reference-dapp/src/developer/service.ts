@@ -9,7 +9,7 @@
  * run reads (as the wallet that claimed and shared the approval).
  */
 import { composeWorkflowBound, type WorkflowComposition } from '../engine/strategy-engine';
-import { isBitcoinOriginBridge } from '../engine/strategy-spec';
+import { isBitcoinOriginBridge, isBitcoinPayment } from '../engine/strategy-spec';
 import { strategyTestNetworks, approvalWorkflowResults, batchPaymentGates, capabilityFacts, composeWorkflowOrRefuse, developerReturnTarget, ENGINE_VERSION, evaluateWorkflowGates, evidenceView as ownerEvidence, findOwnedRun, isBitcoinApproval, bitcoinBridgeReceipt, openApprovalSession, PlatformRefusal,
   prepareApprovalRequest, sharedRuns, simulatePreview, simulateWorkflowPreview, TERMINAL, typedId, type ApprovalDeps, type EngineRuntime, type HandoffPolicy, type HandoffStore,
   type ApprovalRunReader, type HandoffRecord, type RequesterScope, type WindowLimit } from '../platform/index.ts';
@@ -45,7 +45,8 @@ async function strategyGates(ctx: DeveloperContext, workflow: WorkflowCompositio
   const live = ctx.scope.environment === 'production';
   const only = workflow.steps.length === 1 ? workflow.steps[0]?.strategy : undefined;
   // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a single Bitcoin-origin conversion is a Bitcoin approval too (the owner's own UniSat wallet, its `btcx-` run).
-  const bitcoin = only?.action === 'transfer' && only.network === 'bitcoin' || only !== undefined && isBitcoinOriginBridge(only);
+  // BUILD-BITCOIN-WALLET-005 (P04): and so is a native BTC Batch Payment (one transaction, one step).
+  const bitcoin = only !== undefined && (isBitcoinPayment(only) || isBitcoinOriginBridge(only));
   const gates = await evaluateWorkflowGates(workflow, ctx.runtime, policyOf(ctx), { run: live && !bitcoin });
   const reason = !live ? null : gates.enabledByDeployment.mockedHarness ? 'MAINNET_RUNTIME_REQUIRED' : gates.supportedByCode.modes?.confirmEachStep;
   return reason ? { ...gates, handoff: { allowed: false, reason } } : batchPaymentGates(workflow, gates, ctx.runtime, { ownerStepsOnly: live });

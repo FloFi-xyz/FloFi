@@ -95,3 +95,27 @@ it('behaves as schema 40 while the runtime lacks the 0041 grants (after activati
     });
   }
 });
+
+it('BUILD-BITCOIN-WALLET-005: links a Taproot or Nested SegWit address with the account only on the exact schema 49; before it the proof is spent and nothing is stored', async () => {
+  const t = await createTestDatabase({ migrated: false });
+  try {
+    const chain = [...await loadMigrations(), ...await Promise.all(certificate.migrations.map(async identity => ({ ...identity, sql: await readFile(forwardMigrationSqlUrl(identity), 'utf8') })))];
+    await migrate(t.db, chain.slice(0, 48));
+    await t.db.query("INSERT INTO tenants (tenant_id) VALUES ('default') ON CONFLICT DO NOTHING");
+    const store = createAccountStore(t.db, 'default'), account = await store.signIn({ kind: 'google', subject: 'link-types', label: null });
+    const taproot = 'bc1p2zffkaxp5py4fdutfdsrt6t6tcrc5ks09rkfd428hlhf4n5q8tqqwv7ahk', nested = '37TWZfPEzpM3eUNqHHL2YKhiQxEpPLiat6', now = new Date();
+    const proof = (n: number, wallet: string) => ({ proof: n.toString(16).padStart(64, '0'), address: wallet, expiresAt: new Date(now.getTime() + 300_000) });
+    expect([await store.bitcoinWalletLinkable(address), await store.bitcoinWalletLinkable(taproot), await store.bitcoinWalletLinkable(nested)]).toEqual([true, false, false]);
+    await store.linkBitcoinWallet(account, proof(1, taproot), now);
+    expect(await store.bitcoinWalletLink(account.accountId)).toEqual({ address: null });
+    // Nor is the wallet it replaces left linked: Telegram and automations would go on reading the old one.
+    await store.linkBitcoinWallet(account, proof(5, address), now); expect(await store.bitcoinWalletLink(account.accountId)).toEqual({ address });
+    await store.linkBitcoinWallet(account, proof(6, nested), now); expect(await store.bitcoinWalletLink(account.accountId)).toEqual({ address: null });
+    await migrate(t.db, chain.slice(0, 49));
+    for (const [n, wallet] of [[2, taproot], [3, nested], [4, address]] as const) {
+      expect(await store.bitcoinWalletLinkable(wallet)).toBe(true);
+      await store.linkBitcoinWallet(account, proof(n, wallet), now);
+      expect(await store.bitcoinWalletLink(account.accountId)).toEqual({ address: wallet });
+    }
+  } finally { await t.drop(); }
+});

@@ -71,14 +71,23 @@ describe('BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 Batch Payment over MCP
       .toMatchObject({ ok: true, batchPayments: [{ recipients: 2, total: '3' }] });
     expect((await client.callTool('compose_strategy', { strategy: { ...SOLANA_BATCH, recipients: [{ recipient: SOL_A, amount: '1' }, { recipient: SOL_A, amount: '2' }] } })).output)
       .toMatchObject({ ok: false, code: 'BATCH_PAYMENT_DUPLICATE_RECIPIENT' });
-    expect(MCP_INSTRUCTIONS).toMatch(/or solana for SOL, USDC or USDT\) are ONE batch_payment step/);
+    expect(MCP_INSTRUCTIONS).toMatch(/solana for SOL, USDC or USDT; or bitcoin for BTC\) are ONE batch_payment step/);
     expect(MCP_INSTRUCTIONS).not.toMatch(/Solana batch payments are not available/);
   });
 
+  it('BUILD-BITCOIN-WALLET-005: composes ONE Bitcoin batch, names its recipients and total although it has no legs, and says whose the fee is', async () => {
+    const client = session({ env, token: alice.token }), recipients = [{ recipient: 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu', amount: '0.001' }, { recipient: '1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2', amount: '0.002' }];
+    const composed = (await client.callTool('compose_strategy', { strategy: { action: 'batch_payment', network: 'bitcoin', asset: 'BTC', recipients }, expectedStepCount: 1 })).output;
+    expect(composed).toMatchObject({ ok: true, stepCount: 1, strategy: { action: 'batch_payment', network: 'bitcoin', recipients }, batchPayments: [{ network: 'bitcoin', asset: 'BTC', recipients: 2, total: '0.003' }], executionPlan: { kind: 'SINGLE_FLOW' } });
+    const given = { strategy: composed.strategy, workflowHash: composed.workflowHash };
+    expect((await client.callTool('review_strategy', given)).output).toMatchObject({ ok: true, batchPayments: [{ recipients: 2, total: '0.003' }] });
+    expect((composed.notes as string[]).join(' ')).toMatch(/sat\/vB/); expect(MCP_INSTRUCTIONS).toMatch(/A strategy never sets a Bitcoin fee/);
+    expect((await client.callTool('compose_strategy', { strategy: { version: 2, steps: [{ action: 'batch_payment', network: 'bitcoin', asset: 'BTC', recipients }, { action: 'transfer', network: 'base', asset: 'USDC', amount: '1' }] }, expectedStepCount: 2 })).output).toMatchObject({ ok: false });
+  });
   it('discovery: batch_payment on Base, Arbitrum One, Ethereum, Robinhood Chain and (KAN-20) Solana; the strategy cannot be previewed without the owner wallet', async () => {
     const client = session({ env, token: alice.token });
     const networks = (await client.callTool('get_supported_networks', {})).output.networks as { id: string; actions: string[] }[];
-    expect(networks.filter(n => n.actions.includes('batch_payment')).map(n => n.id).sort()).toEqual(['arbitrum-one', 'base', 'ethereum', 'robinhood', 'solana']);
+    expect(networks.filter(n => n.actions.includes('batch_payment')).map(n => n.id).sort()).toEqual(['arbitrum-one', 'base', 'bitcoin', 'ethereum', 'robinhood', 'solana']);
     const assets = (await client.callTool('get_supported_assets', { network: 'base' })).output.assets as { symbol: string; actions: string[] }[];
     expect(assets.find(a => a.symbol === 'USDC')!.actions).toContain('batch_payment');
     // KAN-20: on Solana exactly SOL, USDC and USDT are paid in batches (the verified transfer registry); BUILD-NORA-001 adds BRS to that registry.
@@ -278,8 +287,8 @@ describe('BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 Batch Payment over MCP
     const reserved = await client.callTool('compose_strategy', { strategy: { ...BATCH, recipients: [{ recipient: '0x' + '0'.repeat(38) + '02', amount: '1' }, { recipient: B, amount: '2' }] } });
     expect(reserved.output).toMatchObject({ ok: false, code: 'BATCH_PAYMENT_RECIPIENT_INVALID' });
     const capabilities = (await client.callTool('get_capabilities', { action: 'batch_payment' })).output.capabilities as { example: { recipients: { recipient: string }[] } }[];
-    // KAN-20: the four EVM mainnets and Solana; every example pays ordinary wallets (base58 keys never match a 0x precompile).
-    expect(capabilities.length).toBe(5);
+    // KAN-20: the four EVM mainnets and Solana, then Bitcoin (BUILD-BITCOIN-WALLET-005); every example pays ordinary wallets (base58 keys never match a 0x precompile).
+    expect(capabilities.length).toBe(6);
     for (const row of capabilities) for (const line of row.example.recipients) expect(line.recipient).not.toMatch(/^0x0{38}/);
   });
 });

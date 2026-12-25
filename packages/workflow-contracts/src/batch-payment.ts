@@ -18,6 +18,8 @@
 import { canonicalJson } from './canonical.js';
 import type { SemanticWorkflow } from './semantic-workflow.js';
 import { SOLANA_TOKEN_PROGRAMS, type SolanaTokenProgram } from './solana-transfer.js';
+import { BITCOIN_CORE_DUST_SATOSHIS, parseBitcoinAddress } from './bitcoin-address.js';
+import { BITCOIN_MAINNET } from './universal-router-networks.js';
 
 export const BATCH_PAYMENT_ACTION = 'asset.transfer.batch';
 /** The semantic adapter: an atomic batch of `evm.native-transfer` / `evm.token-transfer` legs. */
@@ -137,8 +139,9 @@ export type SolanaBatchPaymentAsset =
   | { readonly kind: 'NATIVE' }
   | { readonly kind: 'SPL_TOKEN'; readonly mint: string; readonly decimals: number; readonly program: SolanaTokenProgram };
 export type SolanaBatchPaymentFields = { readonly chain: string; readonly asset: SolanaBatchPaymentAsset; readonly payments: readonly BatchPaymentLine[] };
-/** Either family, tagged, for the few readers that serve both (linter dispatch, engine authoring, MCP views). */
-export type BatchPaymentManifest = ({ readonly family: 'EVM' } & BatchPaymentFields) | ({ readonly family: 'SOLANA' } & SolanaBatchPaymentFields);
+/** One family's manifest, tagged, for the few readers that serve them all (linter dispatch, engine authoring, MCP views). */
+export type BatchPaymentManifest = ({ readonly family: 'EVM' } & BatchPaymentFields) | ({ readonly family: 'SOLANA' } & SolanaBatchPaymentFields)
+  | ({ readonly family: 'BITCOIN' } & BitcoinBatchPaymentFields);
 
 const SOLANA_CHAIN = /^solana:[1-9A-HJ-NP-Za-km-z]{32}$/, BASE58_KEY = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/, SOLANA_UNITS = /^[1-9][0-9]{0,19}$/, U64 = 1n << 64n;
 const WRAPPED_SOL_MINTS: readonly string[] = Object.freeze(['So11111111111111111111111111111111111111112', '9pan9bMn5HatX4EJdBwg9VgCa7Uz5HL8N1m5D3NdXejP']);
@@ -245,8 +248,71 @@ export function readSolanaBatchPaymentNode(node: Node): SolanaBatchPaymentFields
   if (canonicalJson(ordered(node)) !== canonicalJson(ordered(createSolanaBatchPaymentNode(node.nodeId, fields)))) fail('BATCH_PAYMENT_DECLARATION_INVALID');
   return fields;
 }
+
+/*
+ * BUILD-BITCOIN-WALLET-005 (P04): the same Batch Payment operation in native BTC on Bitcoin Mainnet. A third parallel family: the EVM and Solana types,
+ * readers and node bytes above are unchanged. ONE semantic node pays 2..8 explicit Bitcoin addresses, each its own exact number of satoshis, executed as
+ * ONE owner-signed transaction with one output per payment (the `bitcoin-transfer` flow, whose Review binds this order). The paying wallet, its coins and
+ * the network fee are decided there, never declared here. Recipients are canonical addresses; an amount under the dust limit of its own script is refused.
+ */
+/** The semantic adapter of a Bitcoin batch: ONE owner-signed transaction with an output per payment. */
+export const BATCH_PAYMENT_BITCOIN_ADAPTER = 'bitcoin.batch-payment';
+export type BitcoinBatchPaymentFields = { readonly chain: string; readonly asset: { readonly kind: 'NATIVE' }; readonly payments: readonly BatchPaymentLine[] };
+const MAX_SATS = 21_000_000n * 100_000_000n;
+/** The exact total in satoshis, within Bitcoin's supply. */
+export function bitcoinBatchPaymentTotal(payments: readonly BatchPaymentLine[]): bigint {
+  const total = batchPaymentTotal(payments);
+  if (total > MAX_SATS) fail('BATCH_PAYMENT_BITCOIN_TOTAL_OUT_OF_RANGE');
+  return total;
+}
+export function validateBitcoinBatchPaymentFields(fields: BitcoinBatchPaymentFields): void {
+  if (!fields || fields.chain !== BITCOIN_MAINNET || fields.asset?.kind !== 'NATIVE') fail('BATCH_PAYMENT_FIELDS_INVALID');
+  if (!Array.isArray(fields.payments) || fields.payments.length < BATCH_PAYMENT_MIN_RECIPIENTS) fail('BATCH_PAYMENT_TOO_FEW_RECIPIENTS');
+  if (fields.payments.length > BATCH_PAYMENT_MAX_RECIPIENTS) fail('BATCH_PAYMENT_TOO_MANY_RECIPIENTS');
+  const seen = new Set<string>();
+  for (const p of fields.payments) {
+    const recipient = parseBitcoinAddress(p?.recipient);
+    if (!recipient || recipient.address !== p.recipient) return fail('BATCH_PAYMENT_BITCOIN_RECIPIENT_INVALID');
+    // Compared in canonical form: Bech32 has one spelling (lower case), and two Base58 spellings that differ in case are two addresses.
+    if (seen.has(recipient.address)) fail('BATCH_PAYMENT_DUPLICATE_RECIPIENT');
+    seen.add(recipient.address);
+    if (typeof p.amount !== 'string' || !UNITS.test(p.amount)) fail('BATCH_PAYMENT_AMOUNT_INVALID');
+    if (BigInt(p.amount) < BigInt(BITCOIN_CORE_DUST_SATOSHIS[recipient.type])) fail('BATCH_PAYMENT_BITCOIN_AMOUNT_DUST');
+  }
+  bitcoinBatchPaymentTotal(fields.payments);
+}
+/** The canonical node of a Bitcoin Batch Payment (closed declaration; the order of `payments` is part of it). */
+export function createBitcoinBatchPaymentNode(nodeId: string, payments: readonly BatchPaymentLine[]): Node {
+  validateBitcoinBatchPaymentFields({ chain: BITCOIN_MAINNET, asset: { kind: 'NATIVE' }, payments });
+  const asset = { chainId: BITCOIN_MAINNET, nativeId: 'BTC', decimals: 8 };
+  return { nodeId, actionType: BATCH_PAYMENT_ACTION, actionSchemaVersion: '1.0.0', chainId: BITCOIN_MAINNET, requiredCapabilities: [BATCH_PAYMENT_BITCOIN_ADAPTER],
+    adapterConstraints: { adapters: [{ id: BATCH_PAYMENT_BITCOIN_ADAPTER, version: '1.0.0' }], protocols: ['native'] },
+    inputs: payments.flatMap((p, i) => [
+      { name: batchPaymentRecipientInput(i), kind: 'ACCOUNT' as const, value: { chainId: BITCOIN_MAINNET, address: p.recipient } },
+      { name: batchPaymentAmountInput(i), kind: 'QUANTITY' as const, value: { asset, amount: p.amount } }]),
+    expectedOutputs: [], dependencies: [], userConstraints: [{ kind: 'MAXIMUM_INPUT', quantity: { asset, amount: bitcoinBatchPaymentTotal(payments).toString() } }],
+    failurePolicy: 'ABORT', requiredAuthorizationClass: 'MODE_A', lockedParameters: [], editableBounds: [] };
+}
+/** A Batch Payment whose one adapter is the Bitcoin batch adapter. */
+export const isBitcoinBatchPaymentNode = (node: { readonly actionType: string; readonly adapterConstraints: { readonly adapters: readonly { readonly id: string }[] } }) =>
+  node.actionType === BATCH_PAYMENT_ACTION && node.adapterConstraints.adapters.length === 1 && node.adapterConstraints.adapters[0]!.id === BATCH_PAYMENT_BITCOIN_ADAPTER;
+/** The manifest of a Bitcoin Batch Payment node. Closed declaration: any other chain, asset, port, lock, dependency or constraint is refused. */
+export function readBitcoinBatchPaymentNode(node: Node): BitcoinBatchPaymentFields {
+  if (!isBitcoinBatchPaymentNode(node) || node.chainId !== BITCOIN_MAINNET) fail('BATCH_PAYMENT_DECLARATION_INVALID');
+  const payments: BatchPaymentLine[] = [];
+  for (let i = 0; i < BATCH_PAYMENT_MAX_RECIPIENTS; i++) {
+    const recipient = node.inputs.find(p => p.name === batchPaymentRecipientInput(i)), amount = node.inputs.find(p => p.name === batchPaymentAmountInput(i));
+    if (!recipient && !amount) break;
+    if (recipient?.kind !== 'ACCOUNT' || amount?.kind !== 'QUANTITY') return fail('BATCH_PAYMENT_PORTS_INVALID');
+    payments.push({ recipient: recipient.value.address, amount: amount.value.amount });
+  }
+  // The canonical node holds BTC with 8 decimals on this chain and nothing else, so equality is the whole check.
+  if (canonicalJson(ordered(node)) !== canonicalJson(ordered(createBitcoinBatchPaymentNode(node.nodeId, payments)))) fail('BATCH_PAYMENT_DECLARATION_INVALID');
+  return { chain: BITCOIN_MAINNET, asset: { kind: 'NATIVE' }, payments };
+}
 /** Either family's manifest, tagged. A Solana adapter or a Solana chain reads as Solana; everything else is the unchanged EVM reader. */
 export function readAnyBatchPaymentNode(node: Node): BatchPaymentManifest {
+  if (isBitcoinBatchPaymentNode(node) || node.chainId === BITCOIN_MAINNET) return { family: 'BITCOIN', ...readBitcoinBatchPaymentNode(node) };
   if (isSolanaBatchPaymentNode(node) || node.chainId.startsWith('solana:')) return { family: 'SOLANA', ...readSolanaBatchPaymentNode(node) };
   return { family: 'EVM', ...readBatchPaymentNode(node) };
 }

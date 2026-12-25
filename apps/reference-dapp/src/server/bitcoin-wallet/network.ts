@@ -2,7 +2,7 @@
 /**
  * BUILD-BITCOIN-WALLET-003 (P03/P05): Bitcoin Mainnet network operations of a native BTC transfer, over the same public Esplora indexers as the
  * read-only observation (`universal-router/bitcoin-chain.ts`):
- *  - live fee rates (`/fee-estimates`), the most conservative rate of every configured indexer for the confirmation target;
+ *  - live fee rates (`/fee-estimates`), the most conservative rate of every configured indexer for each level's confirmation target;
  *  - the broadcast of one verified, owner-signed transaction (`POST /tx`) — the only write FloFi ever makes to Bitcoin, called by the
  *    transfer coordinator alone and never by a worker;
  *  - the observation of that exact transaction: mempool acceptance, its block (best-chain agreement of every indexer, header proof of work,
@@ -11,13 +11,10 @@
  */
 import { createHash } from 'node:crypto';
 import { bitcoinHeaderProofOfWork, BITCOIN_TXID, parseBitcoinHeader, parseBitcoinTransaction, verifyBitcoinMerkleBranch } from '@defi-workflow-engine/reference-compiler';
+import { BITCOIN_FEE_TARGETS, MAX_BITCOIN_FEE_RATE, type BitcoinFeeRates } from '../../domain/bitcoin-fee.ts';
 import { bitcoinTip, createEsploraIndexer, type BitcoinReader } from '../universal-router/bitcoin-chain.ts';
 
 const fail = (code: string): never => { throw new Error(code); };
-/** Bitcoin Core's own `-maxfeerate` default is 0.1 BTC/kvB (10,000 sat/vB): a rate above it is a broken estimate, never a price. */
-const MAX_SANE_FEE_RATE = 10_000;
-export const BITCOIN_FEE_TARGET_BLOCKS = 3;
-
 function json(text: string | null, code: string): unknown {
   if (text === null) return fail(code);
   try { return JSON.parse(text) as unknown; } catch { return fail(code); }
@@ -27,20 +24,24 @@ function record(value: unknown, code: string): Record<string, unknown> {
 }
 
 /**
- * The fee rate (whole sat/vB, rounded up) every configured indexer expects to confirm within `targetBlocks`: the highest of their estimates, so a
- * transaction that cannot be replaced (no RBF in this build) is not priced by the most optimistic source. An indexer without an estimate for that
- * target answers with its nearest faster target.
+ * The live fee rates (whole sat/vB, rounded up) at which every configured indexer expects a confirmation within each level's blocks
+ * (`BITCOIN_FEE_TARGETS`): the highest of their estimates, so no level is priced by the most optimistic source. An indexer without an estimate for a
+ * target answers with its nearest faster one, and for the fastest level with the fastest it has. A slower level never costs more than a faster one.
  */
-export async function bitcoinFeeRate(reader: Pick<BitcoinReader, 'indexers'>, targetBlocks = BITCOIN_FEE_TARGET_BLOCKS): Promise<number> {
-  if (!Number.isSafeInteger(targetBlocks) || targetBlocks < 1 || targetBlocks > 144) fail('BITCOIN_FEE_TARGET_INVALID');
-  const rates = await Promise.all(reader.indexers.map(async indexer => {
+export async function bitcoinFeeRates(reader: Pick<BitcoinReader, 'indexers'>): Promise<BitcoinFeeRates> {
+  const listed = await Promise.all(reader.indexers.map(async indexer => {
     const estimates = record(json(await indexer.get('/fee-estimates'), 'BITCOIN_FEE_ESTIMATE_UNAVAILABLE'), 'BITCOIN_FEE_ESTIMATE_UNAVAILABLE');
-    const targets = Object.keys(estimates).map(Number).filter(target => Number.isSafeInteger(target) && target >= 1 && target <= targetBlocks).sort((a, b) => b - a);
-    const value = targets.length ? estimates[String(targets[0])] : undefined;
-    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0 || value > MAX_SANE_FEE_RATE) return fail('BITCOIN_FEE_ESTIMATE_UNAVAILABLE');
-    return Math.max(1, Math.ceil(value));
+    const targets = Object.keys(estimates).map(Number).filter(target => Number.isSafeInteger(target) && target >= 1).sort((a, b) => b - a);
+    return (within: number): number => {
+      const target = targets.find(blocks => blocks <= within) ?? (within === BITCOIN_FEE_TARGETS.PRIORITY ? targets.at(-1) : undefined), value = estimates[String(target)];
+      // A rate above Bitcoin Core's own fee guard is a broken estimate, never a price.
+      if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0 || value > MAX_BITCOIN_FEE_RATE) return fail('BITCOIN_FEE_ESTIMATE_UNAVAILABLE');
+      return Math.max(1, Math.ceil(value));
+    };
   }));
-  return Math.max(...rates);
+  const rate = (within: number) => Math.max(...listed.map(of => of(within)));
+  const ECONOMY = rate(BITCOIN_FEE_TARGETS.ECONOMY), STANDARD = Math.max(ECONOMY, rate(BITCOIN_FEE_TARGETS.STANDARD));
+  return { ECONOMY, STANDARD, PRIORITY: Math.max(STANDARD, rate(BITCOIN_FEE_TARGETS.PRIORITY)) };
 }
 
 export type BitcoinBroadcastOutcome =
@@ -101,7 +102,9 @@ export type BitcoinTransferObservation =
   | { readonly status: 'CONFIRMED'; readonly tipHeight: number; readonly blockHeight: number; readonly blockHash: string; readonly blockTime: number;
       readonly confirmations: number; readonly final: boolean; readonly contentHash: string }
   /** Another transaction spends one of this transaction's inputs; `final` when that spend is buried at the deployment's depth. */
-  | { readonly status: 'CONFLICTED'; readonly tipHeight: number; readonly conflictingTxid: string; readonly confirmations: number; readonly final: boolean };
+  | { readonly status: 'CONFLICTED'; readonly tipHeight: number; readonly conflictingTxid: string; readonly confirmations: number; readonly final: boolean;
+      /** What an included spender pays, from its own verified bytes: whether it made this very payment (a wallet can raise a fee by itself). */
+      readonly outputs?: readonly { readonly scriptPubKey: string; readonly valueSats: string }[] };
 
 type Input = { readonly txid: string; readonly vout: number };
 
@@ -179,7 +182,9 @@ export async function observeBitcoinTransfer(reader: BitcoinReader, txid: string
       at: blockHeight })).digest('hex');
     return { status: 'CONFIRMED', tipHeight, blockHeight, blockHash, blockTime: header.time, confirmations, final: confirmations >= reader.finalConfirmations, contentHash };
   }
-  if (statuses.some(status => status?.confirmed === false)) return { status: 'MEMPOOL', tipHeight };
+  // Esplora answers `{"confirmed":false}` for a transaction it has never seen, exactly as for one in its mempool (checked on mempool.space and
+  // blockstream.info on 2026-12-25): only an indexer that serves its bytes holds it.
+  if (statuses.some(status => status?.confirmed === false) && await bitcoinMempoolBytes(reader, txid) !== null) return { status: 'MEMPOOL', tipHeight };
   // Unknown to every indexer: a spend of any input by another transaction proves this one can no longer land once that spend is final.
   for (const input of inputs) {
     const spends = await Promise.all(reader.indexers.map(async indexer =>
@@ -197,7 +202,33 @@ export async function observeBitcoinTransfer(reader: BitcoinReader, txid: string
     const inclusion = await verifiedInclusion(reader, conflictingTxid, status.block_height, status.block_hash);
     if (!spentOutpoints(inclusion.rawHex).includes(`${input.txid}:${input.vout}`)) fail('UNIVERSAL_RPC_BITCOIN_INVALID');
     const confirmations = Math.max(0, tipHeight - inclusion.blockHeight + 1);
-    return { status: 'CONFLICTED', tipHeight, conflictingTxid, confirmations, final: confirmations >= reader.finalConfirmations };
+    return { status: 'CONFLICTED', tipHeight, conflictingTxid, confirmations, final: confirmations >= reader.finalConfirmations,
+      outputs: parseBitcoinTransaction(inclusion.rawHex).outputs.map(output => ({ scriptPubKey: output.script, valueSats: output.value.toString() })) };
   }
   return { status: 'NOT_FOUND', tipHeight };
+}
+
+/**
+ * BUILD-BITCOIN-WALLET-005 (P06): whether any output of an unconfirmed transaction is already spent, asked of every indexer that has it. The answer
+ * must come from at least one that does: a transaction no indexer shows is no evidence about what spends it.
+ */
+export async function bitcoinOutputsSpent(reader: BitcoinReader, txid: string, outputs: number): Promise<readonly boolean[]> {
+  const answers = await Promise.all(reader.indexers.map(async indexer => {
+    const text = await indexer.get(`/tx/${txid}/outspends`);
+    if (text === null) return null;
+    const rows = json(text, 'UNIVERSAL_RPC_BITCOIN_INVALID');
+    if (!Array.isArray(rows) || rows.length !== outputs || rows.some(row => typeof (row as { spent?: unknown } | null)?.spent !== 'boolean')) return fail('UNIVERSAL_RPC_BITCOIN_INVALID');
+    return rows.map(row => (row as { spent: boolean }).spent);
+  }));
+  const known = answers.filter(answer => answer !== null);
+  if (!known.length) return fail('UNIVERSAL_RPC_BITCOIN_UNAVAILABLE');
+  return Array.from({ length: outputs }, (_, index) => known.some(answer => answer[index]));
+}
+/** The exact bytes of a transaction as an indexer holds them, in its mempool or a block, or null when none does. */
+export async function bitcoinMempoolBytes(reader: BitcoinReader, txid: string): Promise<string | null> {
+  for (const indexer of reader.indexers) {
+    const raw = (await indexer.get(`/tx/${txid}/hex`))?.trim().toLowerCase();
+    if (raw && parseBitcoinTransaction(raw).txid === txid) return raw;
+  }
+  return null;
 }

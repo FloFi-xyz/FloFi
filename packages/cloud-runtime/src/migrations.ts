@@ -110,6 +110,8 @@ export const CERTIFIED_FORWARD_MIGRATIONS: readonly ForwardCompatibilityCertific
     // owner unambiguously; nothing pre-existing changes shape. Applied by an operator command on exact schema 43; never by default.
     // BUILD-PRIVACY-008 (P03/P07): 0045 adds one new table (an account's Cloak operation journal: browser-minted HMAC names and browser-sealed
     // ciphertext only, removed with its account); nothing pre-existing changes. Applied by an operator command on exact schema 44; never by default.
+    // BUILD-BITCOIN-WALLET-005: 0049 widens only 0041's address CHECK, so an account can durably link the Nested SegWit (3…) or Taproot (bc1p…) address
+    // its wallet signs from; every address 0041 accepted stays valid and no row changes. Applied by an operator command on exact schema 48; never by default.
     base: { version: 28, name: 'saved_recipients', sha256: 'ee73e909b6747c47c0bca877c8621d55229348177f0e7c6d68e47000a8fca64f' },
     migrations: [{ version: 29, name: 'finops_ledger', sha256: '9c04f837b7409622b6b485a21facafb25ce1d579ea2bd492ae859e71795c8de7' },
       { version: 30, name: 'finops_sync', sha256: '63b3c6ca82f69787fcb1d5527b7e3fe28b93b01cc8f5af0df85cc8efd597508b' },
@@ -130,7 +132,8 @@ export const CERTIFIED_FORWARD_MIGRATIONS: readonly ForwardCompatibilityCertific
       { version: 45, name: 'privacy_journal', sha256: 'af881d90a1b57c34c9087eddb9fe220916323b1d8fc9e5f0b79899e871f7821a' },
       { version: 46, name: 'flight_followups', sha256: 'f3546f1736f729e26caa173ff51d76b94945103bc15dc3d1d358e582d288d539' },
       { version: 47, name: 'telegram_portfolio_grants', sha256: '401854c14573dd546aac69e62774e3b6da31aa50f2945f973d39478563640ef9' },
-      { version: 48, name: 'automation_edits', sha256: '623424b2ffd49a3b04010c9ed9fda64f771b2d10309dab73fcd93a5c318dd877' }],
+      { version: 48, name: 'automation_edits', sha256: '623424b2ffd49a3b04010c9ed9fda64f771b2d10309dab73fcd93a5c318dd877' },
+      { version: 49, name: 'bitcoin_wallet_link_types', sha256: 'bf9a6d6c4d7caf1b16e7a62292e99dba22398cb4c64391c5f521c4bb1d96e25b' }],
     assessment: 'docs/deploy/SCHEMA-COMPATIBILITY.md#39-certificate-0046-convergence',
   },
   {

@@ -10,7 +10,7 @@
  * exactly as any other proposal. An exact amount only: a percentage, half or MAX depends on the owner's own Bitcoin wallet, which is read only in FloFi,
  * so it is refused here with the way to do it. An explicit recipient is kept as written (validated for the destination network); without one, the
  * owner's connected wallet of the destination network receives it, bound in FloFi. Nothing here signs anything: the deposit is signed only in the
- * owner's own UniSat wallet, in FloFi, after its Review.
+ * owner's own Bitcoin wallet, in FloFi, after its Review.
  *
  * BUILD-FLOFI-AI-ORCHESTRATION-001: a conversion is proposed only when it is the whole message ("… every Monday", "… and then lend it", "… to Ana" say more
  * than FloFi would do), and `bitcoinOriginTurnOf` answers the same request already understood by the agent (closed values, no words read).
@@ -153,8 +153,8 @@ function conversion(sats: string, networks: readonly UniversalSourceNetworkKey[]
   return { kind: 'READY', spec: { version: 1, action: 'bridge', sourceNetwork: 'bitcoin', destinationNetwork: destination, asset: 'BTC', outputAsset: output.symbol, amount,
     routing: 'relay', ...recipient !== undefined ? { recipient } : {} },
   notes: {
-    EN: [`${amount} BTC from your own Bitcoin wallet (UniSat) → ${output.symbol} on ${network.name}, through Relay. You review the live quote and sign the deposit in FloFi; nothing is signed here.`,
+    EN: [`${amount} BTC from your own Bitcoin wallet (UniSat, Xverse or Leather) → ${output.symbol} on ${network.name}, through Relay. You review the live quote and sign the deposit in FloFi; nothing is signed here.`,
       recipient !== undefined ? `Recipient on ${network.name}: ${recipient}.` : `Your ${wallet} wallet connected in FloFi receives the ${output.symbol}.`],
-    PT: [`${amount} BTC da sua própria carteira Bitcoin (UniSat) → ${output.symbol} na ${network.name}, pela Relay. Você revisa a cotação ao vivo e assina o depósito na FloFi; nada é assinado aqui.`,
+    PT: [`${amount} BTC da sua própria carteira Bitcoin (UniSat, Xverse ou Leather) → ${output.symbol} na ${network.name}, pela Relay. Você revisa a cotação ao vivo e assina o depósito na FloFi; nada é assinado aqui.`,
       recipient !== undefined ? `Destinatário na ${network.name}: ${recipient}.` : `A sua carteira ${wallet} conectada na FloFi recebe o ${output.symbol}.`] } };
 }

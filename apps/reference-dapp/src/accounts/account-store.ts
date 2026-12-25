@@ -9,6 +9,7 @@
  */
 import { CERTIFIED_FORWARD_MIGRATIONS, isUniqueViolation, type Database, type Queryable } from '@defi-workflow-engine/cloud-runtime';
 import { parseBitcoinAddress } from '@defi-workflow-engine/workflow-contracts';
+import { isBitcoinOwnerAddress } from '../server/bitcoin-wallet/owner-script.ts';
 import { accountWalletId, ACCOUNT_ID, canonicalAddress, exportOf, isManagedProvider, LEGACY_MANAGED_PROVIDER, MANAGED_PROVIDER, MANAGED_PROVIDER_NAME, PRIVY_USER_ID,
   readAccountWallet, validProvider, writableWalletLabel,
   walletLabel, type AccountIdentity, type AccountWallet, type IdentityKind, type ManagedLogin, type Onboarding, type SessionMethod, type WalletExport,
@@ -115,6 +116,20 @@ async function bitcoinWalletLinksActive(q: Queryable): Promise<boolean> {
     [migration.version, migration.name, migration.sha256])).rowCount === 1;
 }
 
+const BITCOIN_WALLET_LINK_TYPES_MIGRATION = CERTIFIED_FORWARD_MIGRATIONS.flatMap(c => c.migrations).find(m => m.version === 49 && m.name === 'bitcoin_wallet_link_types');
+/** BUILD-BITCOIN-WALLET-005: 0041's CHECK holds Native SegWit addresses only; the exact certified 0049 also holds `3…` and `bc1p…`. */
+async function bitcoinAddressLinkable(q: Queryable, address: string): Promise<boolean> {
+  if (parseBitcoinAddress(address)?.type === 'P2WPKH') return true;
+  const migration = BITCOIN_WALLET_LINK_TYPES_MIGRATION;
+  return !!migration && (await q.query('SELECT 1 FROM schema_migrations WHERE version=$1 AND name=$2 AND sha256=$3', [migration.version, migration.name, migration.sha256])).rowCount === 1;
+}
+
+/** The Bitcoin address an account durably linked (`address: null`: none), or null where this deployment keeps no links. */
+export async function bitcoinWalletLinkOf(db: Queryable, tenantId: string, accountId: string): Promise<{ readonly address: string | null } | null> {
+  if (!await bitcoinWalletLinksActive(db)) return null;
+  const { rows } = await db.query<{ address: string }>('SELECT address FROM flofi_bitcoin_wallet_links WHERE tenant_id=$1 AND account_id=$2', [tenantId, accountId]);
+  return { address: rows[0]?.address ?? null };
+}
 export function createAccountStore(db: Database, tenantId: string) {
   async function sessionRow(tx: Queryable, accountId: string, method: SessionMethod, now: Date, verifiedAt?: number | null): Promise<AccountSessionToken> {
     const issued = Math.floor(now.getTime() / 1000), sessionId = newSessionId(), expiresAt = issued + ACCOUNT_SESSION_TTL_SECONDS;
@@ -277,14 +292,12 @@ export function createAccountStore(db: Database, tenantId: string) {
         [tenantId, digest, expiresAt > now ? expiresAt : new Date(now.getTime() + 60_000)])).rowCount === 1;
     },
     /** A null result means this deployment still uses display-only browser proofs (schema 40 or earlier). */
-    async bitcoinWalletLink(accountId: string): Promise<{ readonly address: string | null } | null> {
-      if (!await bitcoinWalletLinksActive(db)) return null;
-      const { rows } = await db.query<{ address: string }>('SELECT address FROM flofi_bitcoin_wallet_links WHERE tenant_id=$1 AND account_id=$2', [tenantId, accountId]);
-      return { address: rows[0]?.address ?? null };
-    },
+    bitcoinWalletLink: (accountId: string): Promise<{ readonly address: string | null } | null> => bitcoinWalletLinkOf(db, tenantId, accountId),
+    /** Whether this deployment can hold a durable link of this address. One it cannot hold is proven per browser session, as every one was before schema 41. */
+    bitcoinWalletLinkable: (address: string): Promise<boolean> => bitcoinAddressLinkable(db, address),
     /** The caller verifies the exact challenge signature before recording its single use and durable association. */
     async linkBitcoinWallet(session: AccountSessionToken, proof: { readonly address: string; readonly proof: string; readonly expiresAt: Date }, now: Date): Promise<void> {
-      if (parseBitcoinAddress(proof.address)?.type !== 'P2WPKH' || !/^[0-9a-f]{64}$/.test(proof.proof) || proof.expiresAt <= now) fail('BITCOIN_WALLET_PROOF_INVALID');
+      if (!isBitcoinOwnerAddress(proof.address) || !/^[0-9a-f]{64}$/.test(proof.proof) || proof.expiresAt <= now) fail('BITCOIN_WALLET_PROOF_INVALID');
       try {
         await db.transaction(async tx => {
           const args = [tenantId, session.accountId];
@@ -295,7 +308,10 @@ export function createAccountStore(db: Database, tenantId: string) {
           const used = await tx.query('INSERT INTO flofi_account_used_proofs (tenant_id, digest, expires_at) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING',
             [tenantId, proof.proof, proof.expiresAt]);
           if (used.rowCount !== 1) fail('BITCOIN_WALLET_PROOF_USED');
-          if (await bitcoinWalletLinksActive(tx)) await tx.query(`INSERT INTO flofi_bitcoin_wallet_links (tenant_id, account_id, address, linked_at)
+          if (!await bitcoinWalletLinksActive(tx)) return;
+          // An address this schema cannot keep still replaces the account's wallet: the earlier one is never left linked behind it.
+          if (!await bitcoinAddressLinkable(tx, proof.address)) await tx.query('DELETE FROM flofi_bitcoin_wallet_links WHERE tenant_id=$1 AND account_id=$2', args);
+          else await tx.query(`INSERT INTO flofi_bitcoin_wallet_links (tenant_id, account_id, address, linked_at)
             VALUES ($1,$2,$3,$4) ON CONFLICT (tenant_id, account_id) DO UPDATE SET address=EXCLUDED.address, linked_at=EXCLUDED.linked_at
             WHERE flofi_bitcoin_wallet_links.address <> EXCLUDED.address`, [...args, proof.address, now]);
         });

@@ -7,8 +7,8 @@ describe('BUILD-MCP-001 discovery derived from registries', () => {
   it('lists networks with registry chain ids and honest fund classes', () => {
     const networks = Object.fromEntries(supportedNetworks('ENGINEERING').map(n => [n.id, n]));
     // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION (intentional pin update): Bitcoin is also a bridge source (a Bitcoin-origin conversion, Relay only).
-    expect(networks['bitcoin']).toMatchObject({ class: 'MAINNET', funds: 'REAL_FUNDS', actions: ['transfer', 'bridge'] });
-    expect(supportedAssets('PUBLIC_MAINNET', 'bitcoin')).toMatchObject([{ symbol: 'BTC', address: null, decimals: 8, actions: ['bridge', 'transfer'] }]);
+    expect(networks['bitcoin']).toMatchObject({ class: 'MAINNET', funds: 'REAL_FUNDS', actions: ['transfer', 'batch_payment', 'bridge'] });
+    expect(supportedAssets('PUBLIC_MAINNET', 'bitcoin')).toMatchObject([{ symbol: 'BTC', address: null, decimals: 8, actions: ['batch_payment', 'bridge', 'transfer'] }]);
     expect(networks['base-sepolia']).toMatchObject({ chainId: 'eip155:84532', class: 'TESTNET', funds: 'TEST_FUNDS' });
     expect(networks['arbitrum-sepolia']).toMatchObject({ chainId: CROSSCHAIN_ROUTER_BASE_SEPOLIA_ARBITRUM_SEPOLIA.destination.chain, actions: ['bridge'] });
     expect(networks['base']).toMatchObject({ chainId: 'eip155:8453', class: 'MAINNET', funds: 'REAL_FUNDS' });

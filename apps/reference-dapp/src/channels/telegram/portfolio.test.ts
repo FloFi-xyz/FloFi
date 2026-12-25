@@ -9,7 +9,7 @@ import { FIXTURE_AT, FIXTURE_EVM, FIXTURE_OTHER_EVM, FIXTURE_SOLANA, fixtureInpu
 import type { CopilotAgentRequest, CopilotAgentResult } from '../../domain/copilot-agent';
 import { PORTFOLIO_RECALL } from '../../domain/portfolio-chat';
 import { decideTurn, freshState, parseState, type ChannelState } from '../core/conversation.ts';
-import type { TelegramPortfolio } from '../core/portfolio.ts';
+import { grantedReport, portfolioAnswer, type TelegramPortfolio } from '../core/portfolio.ts';
 
 beforeAll(() => { registerFixtureCatalogs(); setActiveNetworkScope('PUBLIC_MAINNET'); });
 afterAll(() => { resetNetworkCatalogs(); setActiveNetworkScope(null); });
@@ -244,4 +244,20 @@ describe('portfolio questions in Telegram', () => {
     // Only right after it: later the same number is the model's to read.
     const model = { agent: await half() as CopilotAgentResult }, later = chat(model); await later.say('Swap half my USDC for ETH on Base'); model.agent = HELLO; await later.say('o que é slippage?'); balances.mockClear(); await later.say('3'); expect(balances).not.toHaveBeenCalled();
   });
+});
+it('BUILD-BITCOIN-WALLET-005 (P07): reads the Bitcoin wallet linked to the account under the same grant, beside the others and within one snapshot\'s limit', async () => {
+  const BTC = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', read = vi.fn(async (wallets: readonly SnapshotWallet[]) => ({ ok: true as const, snapshot: fixtureSnapshot({ wallets, rows: [
+    fixtureRow({ wallet: wallets.length - 1, network: 'bitcoin', symbol: 'BTC', decimals: 8, units: '1000000', usd: '100000', group: 'BTC' })], risk: [], protocols: [], networks: [{ wallet: wallets.length - 1, network: 'bitcoin', status: 'COMPLETE', discovery: 'COMPLETE', observedAt: FIXTURE_AT, code: null }] }) }));
+  const many = Array.from({ length: 7 }, (_, i) => ({ namespace: 'eip155' as const, address: '0x' + String(i + 1).repeat(40) }));
+  const access: TelegramPortfolio = { wallets: many, bitcoin: BTC, tag: 'grant-btc', port: { balances, snapshot: read } };
+  expect((await grantedReport(access, undefined)) as object).toMatchObject({ ok: true, report: { omittedWallets: 2, bitcoin: 'READ' } });
+  expect(read.mock.calls[0]![0]).toHaveLength(6); expect(read.mock.calls[0]![0].at(-1)).toEqual({ namespace: 'bip122', address: BTC, verified: true, origin: 'ACCOUNT' });
+  expect(await portfolioAnswer({ ...access, wallets: [] }, { kind: 'PORTFOLIO', ask: 'BALANCE', assets: ['BTC'] } as never, 'EN')).toContain('0.01 BTC');
+  // Bitcoin alone needs no other wallet, and counts none as missing.
+  read.mockClear(); expect(await grantedReport(access, ['bitcoin'])).toMatchObject({ report: { omittedWallets: 0, bitcoin: 'READ' } }); expect(read.mock.calls[0]![0]).toHaveLength(1);
+  // A question about another network never sends the address, and a chat whose account linked none says so.
+  read.mockClear(); await grantedReport({ ...access, wallets: many.slice(0, 1) }, ['base']); expect(read.mock.calls[0]![0].map(wallet => wallet.namespace)).toEqual(['eip155']);
+  // Nor does its answer say that there is no Bitcoin wallet.
+  expect(await grantedReport({ ...access, wallets: many.slice(0, 1) }, ['base'])).toMatchObject({ report: { bitcoin: 'READ' } });
+  const { bitcoin: _none, ...without } = access; void _none; expect(await grantedReport({ ...without, wallets: many.slice(0, 1) }, undefined)).toMatchObject({ report: { bitcoin: 'NONE' } });
 });

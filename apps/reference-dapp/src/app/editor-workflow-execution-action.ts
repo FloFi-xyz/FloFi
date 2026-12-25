@@ -15,7 +15,7 @@
  * Every refusal is a closed code. A run that was started but could not reach its wallet request is ended (nothing was signed or sent).
  */
 import { cookies, headers } from 'next/headers';
-import { BATCH_PAYMENT_ACTION } from '@defi-workflow-engine/workflow-contracts';
+import { BATCH_PAYMENT_ACTION, BITCOIN_MAINNET } from '@defi-workflow-engine/workflow-contracts';
 import { accountHost, currentAccountSession } from '../accounts/account-host';
 import { readEditorRunConfig, startEditorRun, withdrawUnstartedHandoff, type EditorRunStarted } from '../editor/approval';
 import { createPgHandoffStore } from '../platform/index';
@@ -61,7 +61,9 @@ const financialNodes = (workflow: unknown): readonly { readonly actionType: stri
  * BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: ONE Batch Payment card is not a single-card run: its run is its 2..8 payments (one atomic group), so it
  * takes the ordinary workflow run whatever the deployment answers about one-step runs. Only a hint for the path (re-validated by `editorWorkflowStrategy`).
  */
-const loneBatchPayment = (workflow: unknown): boolean => { const nodes = financialNodes(workflow); return nodes.length === 1 && nodes[0]!.actionType === BATCH_PAYMENT_ACTION; };
+const loneBatchPayment = (workflow: unknown): boolean => { const nodes = financialNodes(workflow); return nodes.length === 1 && nodes[0]!.actionType === BATCH_PAYMENT_ACTION
+  // BUILD-BITCOIN-WALLET-005 (P04): a Bitcoin batch is one transaction of the native BTC card, never a workflow run.
+  && nodes[0]!.chainId !== BITCOIN_MAINNET; };
 /** ONE financial card (the single-card path: the shell then offers its own flow, or this run). */
 const singleCard = (workflow: unknown): boolean => financialNodes(workflow).length === 1 && !loneBatchPayment(workflow);
 /** The single-card run's scope: ONE EVM card (the user-funded EVM execution groups; a Solana card already signs once through its own flow). */

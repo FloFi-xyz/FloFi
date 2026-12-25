@@ -6,8 +6,8 @@ export const portugueseAutomations: Readonly<Record<string, string>> = {
   'Bitcoin Mainnet recipient': 'Destinatário na rede principal Bitcoin',
   'Choose a saved address or enter one': 'Escolha um endereço salvo ou digite um',
   'Bitcoin automation requires an enabled Relay route, a stablecoin and a recipient.': 'A automação de Bitcoin requer uma rota Relay ativa, uma stablecoin e um destinatário.',
-  'Link and verify your UniSat wallet to sell BTC.': 'Vincule e verifique a sua carteira UniSat para vender BTC.',
-  'Connect the wallet for the stablecoin network. BTC sales also require your verified UniSat wallet.': 'Conecte a carteira da rede da stablecoin. A venda de BTC também exige a sua carteira UniSat verificada.',
+  'Link and verify your Bitcoin wallet to sell BTC.': 'Vincule e verifique a sua carteira Bitcoin para vender BTC.',
+  'Connect the wallet for the stablecoin network. BTC sales also require your verified Bitcoin wallet.': 'Conecte a carteira da rede da stablecoin. A venda de BTC também exige a sua carteira Bitcoin verificada.',
   // Workspace
   'Edit': 'Editar', 'Automations': 'Automações', 'Open Automations': 'Abrir Automações', 'Loading automations…': 'Carregando as automações…',
   'FloFi evaluates the schedules and price conditions you set, and asks you before every execution. Nothing runs or signs on its own: each proposal goes through a fresh simulation, your Strategy Manifest review and your own wallet signature.':

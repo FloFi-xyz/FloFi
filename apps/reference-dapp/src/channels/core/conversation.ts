@@ -756,7 +756,9 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   const origin = readers ? bitcoinOriginChannelTurn(raw) : null;
   if (origin) return convert(origin, START).decision;
   // A channel link must bind one exact amount and recipient. Never infer them from an unanchored chat-card prefill.
-  const send = readers ? bitcoinSendChatTurn(raw) : null;
+  // BUILD-BITCOIN-WALLET-005 (P04): an exact list of payments, or one the grammar refuses with its reason, is the grammar's below, not one transfer with two addresses.
+  const payList = (() => { try { return parseLocalCommand(raw, BASE, CONTEXT, null).type === 'ADD_BATCH_PAYMENT'; } catch (cause) { return cause instanceof Error && /^BATCH_PAYMENT_[A-Z_]+$/.test(cause.message); } })();
+  const send = readers && !payList ? bitcoinSendChatTurn(raw) : null;
   if (send?.kind === 'REFUSED') return decision('REPLY', send.code, greet([text(send.text[wordsLanguage])]), greeted);
   if (send?.kind === 'CARD' && send.card.intent === 'SEND') {
     const { amount, recipient } = send.card;

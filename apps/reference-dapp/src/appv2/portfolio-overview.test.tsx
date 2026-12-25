@@ -119,9 +119,23 @@ describe('the page on the snapshot', () => {
   it('a wallet that is not in the figures is said beside the figure, whichever wallet it is, and never beside "Complete"', async () => {
     const leftOut = (shown: string) => /Net worth \$5,662\.00 Partial (.*?) In wallets/.exec(shown)?.[1];
     answer = ok(fixtureSnapshot(), { omittedWallets: 1 }); let shown = text(await open().settle()); expect(shown).toMatch(/Net worth \$5,662\.00 Partial/); expect(leftOut(shown)).toBe('1 more wallet of your account is not in these figures.');
-    f.bitcoin.mockResolvedValue({ ok: true, value: { embedded: ['bc1qembedded'], external: 'bc1qexternal', externalLinked: true } }); answer = ok(fixtureSnapshot(), { bitcoin: 'READ' }); forgetPages();
+    f.bitcoin.mockResolvedValue({ ok: true, value: { embedded: ['bc1qembedded', 'bc1qsecond', 'bc1qthird'], external: 'bc1qexternal', externalLinked: true } }); answer = ok(fixtureSnapshot(), { bitcoin: 'READ' }); forgetPages();
     shown = text(await open({ bitcoin: true }).settle()); expect(shown).toMatch(/In wallets · partial .* In DeFi positions · partial .* Debt · partial/);
     expect(leftOut(shown)).toBe('Another Bitcoin wallet of your account is not in these figures.');
+  });
+  it('BUILD-BITCOIN-WALLET-005 (P07): draws what is confirmed, waiting, spendable, reserved and protected of each Bitcoin wallet apart from the total, and never a part that was not read', async () => {
+    const BTC = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', EMBEDDED = 'bc1q8h8s4zd9y0lkrx334aqnj4ykqs220ss735a3gh', input = fixtureInput();
+    const row = (wallet: number, units: string) => fixtureRow({ wallet, network: 'bitcoin', symbol: 'BTC', decimals: 8, units, usd: '100000', group: 'BTC' });
+    const holdings = { observedAt: input.observedAt, pendingSats: '0', reservedSats: null, spendableSats: null, protectedSats: null };
+    const all = fixtureSnapshot({ wallets: [...input.wallets, ...[BTC, EMBEDDED].map(address => ({ namespace: 'bip122' as const, address, verified: true, origin: 'CONNECTED' as const }))], rows: [...input.rows, row(3, '1000000'), row(4, '500000')], bitcoin: [
+      { ...holdings, wallet: 3, confirmedSats: '1000000', pendingSats: '-20000', spendableSats: '700000', reservedSats: '100000', protectedSats: '200000', code: null },
+      { ...holdings, wallet: 4, confirmedSats: '500000', code: 'BITCOIN_WALLET_SIGNING_UNAVAILABLE' }] });
+    answer = ok(all, { bitcoin: 'READ' }); let shown = text(await open().settle());
+    expect(shown).toContain('Native bitcoin 0.015 BTC'); expect(shown).toMatch(/Waiting to confirm: −0\.0002 BTC, not in the total Spendable now: 0\.007 BTC Reserved by transfers in progress: 0\.001 BTC Protected or in use: [^:]*: 0\.002 BTC 0\.01 BTC \$1,000\.00/);
+    expect(shown).toMatch(/This wallet only receives for now 0\.005 BTC \$500\.00/); expect(shown.match(/Spendable now/g)).toHaveLength(1); expect(shown).toContain('FloFi does not know what this bitcoin cost');
+    // The total counts the confirmed balance once: the fixture's and these two.
+    expect(all.totals.netUsd).toBe('7162.00'); forgetPages(); language.value = 'PT'; shown = text(await open().settle());
+    for (const said of ['Bitcoin nativo', 'Disponível agora: 0,007 BTC', 'Reservado por transferências em andamento', 'fora do total', 'Por enquanto, esta carteira só recebe', 'Não mostramos lucro ou prejuízo']) expect(shown).toContain(said);
   });
   it('a fee without a price makes the sum of the fees partial and is named, while the net worth it is not part of stays complete', async () => {
     answer = ok(fixtureSnapshot({ rows: [...fixtureInput().rows, fixtureRow({ wallet: 1, network: 'solana', symbol: 'SOL', decimals: 9, units: '90000000000', group: 'SOL', kind: 'COLLECTABLE_FEE', protocol: 'Orca Whirlpools', positionId: 'orca:1', discovery: 'POSITION', unpriced: 'PRICES_UNAVAILABLE' })] }));
@@ -193,9 +207,11 @@ describe('whose figures may be drawn', () => {
     keepPage('positions', identity, { snapshot: { snapshot: fixtureSnapshot(), left: {}, at: Date.now() - PAGE_KEPT_MS - 1 } }); answer = never; expect(net(visit().first)).toBeNull();
   });
   it('names the account’s own Bitcoin wallet, says when it could not be checked, and never waits for it for ever', async () => {
-    f.bitcoin.mockResolvedValue({ ok: true, value: { embedded: ['bc1qembedded'], external: 'bc1qexternal', externalLinked: true } }); answer = ok(fixtureSnapshot(), { bitcoin: 'READ' });
+    f.bitcoin.mockResolvedValue({ ok: true, value: { embedded: ['bc1qembedded', 'bc1qsecond', 'bc1qthird'], external: 'bc1qexternal', externalLinked: true } }); answer = ok(fixtureSnapshot(), { bitcoin: 'READ' });
     expect((await visit(FIXTURE_EVM, 'scope-a', true).settle()).value?.left).toEqual({ omittedWallets: 0, bitcoinUnproven: false, bitcoinUnknown: false, otherBitcoin: 1 }); expect(f.bitcoin).toHaveBeenCalledWith('token-of-a');
-    expect(asked.at(-1)).toMatchObject({ bitcoin: 'bc1qexternal', accessToken: 'token-of-a' });
+    // BUILD-BITCOIN-WALLET-005 (P07): every Bitcoin wallet of the account is read, up to one snapshot's share; only what is beyond it is left out and said.
+    expect(asked.at(-1)).toMatchObject({ bitcoin: 'bc1qexternal', moreBitcoin: ['bc1qembedded', 'bc1qsecond'], accessToken: 'token-of-a' });
+    forgetPages(); f.bitcoin.mockResolvedValue({ ok: true, value: { embedded: ['bc1qembedded'], external: 'bc1qexternal', externalLinked: true } }); expect((await visit(FIXTURE_EVM, 'scope-a', true).settle()).value?.left.otherBitcoin).toBe(0);
     // The wallet is known and could not be proved, or nobody could say whether there is one: two different sentences.
     forgetPages(); answer = ok(fixtureSnapshot(), { bitcoin: 'NOT_PROVEN' }); expect((await visit(FIXTURE_EVM, 'scope-a', true).settle()).value?.left).toMatchObject({ bitcoinUnproven: true, bitcoinUnknown: false });
     forgetPages(); f.bitcoin.mockResolvedValue({ ok: false, code: 'BITCOIN_WALLET_UNAVAILABLE' }); answer = ok(fixtureSnapshot()); expect((await visit(FIXTURE_EVM, 'scope-a', true).settle()).value?.left).toMatchObject({ bitcoinUnproven: false, bitcoinUnknown: true });

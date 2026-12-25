@@ -65,7 +65,7 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   AUTOMATION_STORE_UNAVAILABLE: 'Automations are unavailable on this deployment right now.', AUTOMATION_SCHEMA_NOT_INSTALLED: 'Automations are unavailable on this deployment right now.',
   AUTOMATION_VERSION_CONFLICT: 'This automation changed in another session. Refresh and try again.', AUTOMATION_RULE_LIMIT: 'You have reached the maximum number of automations.',
   BTC_EXECUTION_ROUTE_UNAVAILABLE: 'Bitcoin automation requires an enabled Relay route, a stablecoin and a recipient.',
-  BITCOIN_WALLET_PROOF_REQUIRED: 'Link and verify your UniSat wallet to sell BTC.',
+  BITCOIN_WALLET_PROOF_REQUIRED: 'Link and verify your Bitcoin wallet to sell BTC.',
   AUTOMATION_TOKEN_ROUTE_UNAVAILABLE: 'FloFi cannot prepare a swap of this token on its network right now: its official swap catalog does not list it or cannot be read. Alerts still work.',
   AUTOMATION_TOKEN_SALE_UNAVAILABLE: 'FloFi cannot prepare a sale of this token from an automation yet.',
   AUTOMATION_ACTION_UNSUPPORTED: 'FloFi cannot automate this action. A recurring purchase only buys a token.',

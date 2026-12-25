@@ -60,11 +60,11 @@ describe('Bitcoin-origin conversions proposed in a channel', () => {
     const turn = await chat('EN')('convert 0.01 BTC to USDC on Base');
     const proposal = canonicalWorkflow([turn.command!]);
     if (!proposal.ok) throw new Error(proposal.code);
-    expect(readyLine(proposal.steps[0]!, 'EN')).toBe('Convert 0.01 BTC (Bitcoin) → USDC on Base · signed in your own UniSat wallet, in FloFi');
-    expect(readyLine(proposal.steps[0]!, 'PT')).toBe('Converter 0.01 BTC (Bitcoin) → USDC na Base · assinatura na sua carteira UniSat, na FloFi');
+    expect(readyLine(proposal.steps[0]!, 'EN')).toBe('Convert 0.01 BTC (Bitcoin) → USDC on Base · signed in your own Bitcoin wallet, in FloFi');
+    expect(readyLine(proposal.steps[0]!, 'PT')).toBe('Converter 0.01 BTC (Bitcoin) → USDC na Base · assinatura na sua carteira Bitcoin, na FloFi');
     const solana = canonicalWorkflow([(await chat('EN')(`swap 0.002 BTC for SOL to ${SOLANA}`)).command!]);
     if (!solana.ok) throw new Error(solana.code);
-    expect(readyLine(solana.steps[0]!, 'EN')).toBe(`Convert 0.002 BTC (Bitcoin) → SOL on Solana · recipient ${SOLANA} · signed in your own UniSat wallet, in FloFi`);
+    expect(readyLine(solana.steps[0]!, 'EN')).toBe(`Convert 0.002 BTC (Bitcoin) → SOL on Solana · recipient ${SOLANA} · signed in your own Bitcoin wallet, in FloFi`);
   });
 
   it.each([
