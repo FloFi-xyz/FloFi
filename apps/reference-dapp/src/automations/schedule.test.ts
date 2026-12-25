@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
 import { canonicalSchedule, continueAfter, dueAt, firstDateOn, latestSlotAtOrBefore, localToInstant, nextPriceCheck, nextSlotAfter, periodStart, sameSchedule, scheduleNotes, startsSoon, validTimeZone, zonedParts,
-  type Schedule } from './schedule.ts';
+  type Schedule, type Slot } from './schedule.ts';
 
 const iso = (at: number) => new Date(at).toISOString();
 const t = (value: string) => Date.parse(value);
