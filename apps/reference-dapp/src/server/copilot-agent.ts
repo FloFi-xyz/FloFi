@@ -311,8 +311,8 @@ export const AGENT_FIELDS: readonly (readonly [string, string])[] = Object.freez
 function forAgent(schema: unknown): unknown {
   if (Array.isArray(schema)) return schema.map(forAgent);
   if (!record(schema)) return schema;
-  // The one token and amount of a call that cannot be null: a deposit that is not settled is left out of its list.
-  if (record(schema.properties) && Object.hasOwn(schema.properties, 'maxAmount')) return { ...schema, properties: { asset: { type: 'string', description: 'The token, as the user named it.' }, maxAmount: { type: 'string', description: 'Digits with "." for decimals: the most of it to use.' } } };
+  // A pool's token stays while its amount is not settled (P09, BUILD-FLOFI-PRODUCT-FIX-010): `settledDeposits` says what that means for the call.
+  if (record(schema.properties) && Object.hasOwn(schema.properties, 'maxAmount')) return { ...schema, properties: { asset: { type: 'string', description: 'The token, as the user named it.' }, maxAmount: { type: ['string', 'null'], description: 'Digits with "." for decimals: the most of it to use.' } } };
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(schema)) {
     if (key === 'description' && typeof value === 'string') out[key] = AGENT_FIELDS.find(([start]) => value.startsWith(start))?.[1] ?? said(value);
@@ -353,7 +353,7 @@ export const WORKFLOW_SCHEMAS: Readonly<Record<string, Schema>> = Object.freeze(
     actions: { type: 'array', description: 'Every step the user asked for, in their order, one to eight. Payments to different recipients, each a TRANSFER with its own recipient and amount, become one Batch Payment.', items: AGENT_ACTION },
     reuse: { ...property('ACTION', 'reuse'), description: 'For one step that takes values from an existing step you cannot see in full ("send it to the same address"): which step and which fields. Null otherwise.' },
     draft: { type: ['boolean', 'null'], description: 'True only when the user asks FloFi to build the workflow or Canvas now and set the missing values themselves ' +
-      '("just build it, I will fill in the amounts", "monta o fluxo que eu coloco os valores"): send every step, each unknown amount null, instead of asking. Null otherwise.' },
+      '("just build it, I will fill in the amounts", "monta o fluxo que eu coloco os valores"): send every step, each unknown amount null, instead of asking; never offered for a pool on Solana. Null otherwise.' },
     placement: PLACEMENT,
   })) as Schema,
   change_workflow_step: forAgent(object({
@@ -579,6 +579,13 @@ function withoutTyped(value: unknown, extra: readonly string[] = []): { readonly
   const whose = named !== undefined && (stated ? contactNumber(named) !== stated && named !== stated : typeof address === 'string' && address.trim() !== '' && !masked) ? 'give one of recipient, recipientRef, never two different ones' : null;
   return { plain, typed, whose };
 }
+/**
+ * P09 (BUILD-FLOFI-PRODUCT-FIX-010): a pool deposit whose amount is not settled. In a request to draft it is "none yet" on the pool's card ('0'), for the user to set there; in any other it is
+ * left out, and FloFi asks for it.
+ */
+function settledDeposits(step: unknown, draft = false): void {
+  if (record(step) && Array.isArray(step.deposits)) step.deposits = step.deposits.flatMap((deposit: unknown) => !record(deposit) || deposit.maxAmount !== null ? [deposit] : draft ? [{ ...deposit, maxAmount: '0' }] : []);
+}
 /** One amount, stated one way. */
 const twice = (path: string, ways: Readonly<Record<string, unknown>>): string | null => { const given = Object.keys(ways).filter(key => ways[key] !== null && ways[key] !== undefined);
   return given.length > 1 ? `${path}: give one of ${given.join(', ')}, never two` : null; };
@@ -611,12 +618,14 @@ export function workflowCall(name: string, raw: string, forced: 'EN' | 'PT' | nu
       if (both) return invalid(both);
       stated = { steps: steps.map(step => step.typed), placement: args.placement };
       const draft = args.draft === true ? { draft: true } : {};
+      for (const action of actions) settledDeposits(action, args.draft === true);
       intent = actions.length === 1 ? { ...head, kind: 'ACTION', action: actions[0], reuse: args.reuse, ...draft } : { ...head, kind: 'COMPOSITION', actions, ...draft };
       break;
     }
     case 'change_workflow_step': {
       const { plain, typed, whose } = withoutTyped(args.changes, ['amountChange', 'protocol']), both = twice('arguments.changes', { amount: plain.amount, share: typed.share, amountChange: typed.amountChange }) ?? (whose && `arguments.changes: ${whose}`);
       if (both) return invalid(both);
+      settledDeposits(plain);
       stated = { change: { ...typed, payment: args.payment }, scope: args.scope };
       intent = { ...head, kind: args.mode, target: args.target, changes: plain }; break;
     }
@@ -624,6 +633,7 @@ export function workflowCall(name: string, raw: string, forced: 'EN' | 'PT' | nu
     case 'plan_workflow_for_goal': {
       const { plain, typed, whose } = withoutTyped(args.goal, ['protocol']), both = twice('arguments.goal', { 'source.amount': (plain.source as { amount?: unknown }).amount, share: typed.share }) ?? (whose && `arguments.goal: ${whose}`);
       if (both) return invalid(both);
+      settledDeposits(plain.liquidity);
       stated = { goal: typed, placement: args.placement };
       intent = { ...head, kind: 'GOAL', goal: plain, answer: null }; break;
     }

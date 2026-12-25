@@ -361,3 +361,56 @@ describe('P04 review: the drafted cards on the Canvas', () => {
     expect(storableSetupDraft(emptied)).toMatchObject({ action: 'bridge', amount: '0', networks: { source: 'Solana', destination: 'Base' } });
   });
 });
+
+describe('BUILD-FLOFI-PRODUCT-FIX-010 (P09): a pool with no amounts yet is a draft card too', () => {
+  const ASK = 'quero abrir uma pool de ETH com USDC na Base', LATER = 'monte agora e eu preencho depois';
+  /** The reading of an agent that knows the pair and no amount: '0' is a card's "no amount yet", never a number of the person's. */
+  const pool = (fields: Record<string, unknown> = {}, draft = true) => ({ ...intent.action(act.liquidity({ network: 'BASE', deposits: [{ asset: 'ETH', maxAmount: '0' }, { asset: 'USDC', maxAmount: '0' }], feeTier: null, ...fields }), 'PT'), ...draft ? { draft: true } : {} });
+  const drafted = (text = `${ASK}. ${LATER}`, fields: Record<string, unknown> = {}) => agentSay(session(), text, pool(fields));
+  const card = { action: 'pool', amount: '0', cryptoSelection: { action: 'pool', network: 'Base', from: 'WETH', to: 'USDC' }, fee: 3000, input: expect.objectContaining({ maxUsdc: '0', maxWeth: '0', rangeUnit: 'TICK' }) };
+  it('puts the pair on the Canvas with both amounts to set, keeps Simulate closed until then, and invents no amount', () => {
+    const s = session(); agentSay(s, ASK, { ...pool({}, false) }); const reply = agentSay(s, LATER, pool());
+    expect(reply.kind).toBe('ANSWER'); expect(reply.command).toBeUndefined(); expect(reply.drafts).toEqual([card]);
+    expect(reply.text).toContain('Rascunho no Canvas, 1 passo'); expect(reply.text).toContain('WETH e USDC · Base'); expect(reply.text).toContain('Defina os 2 valores que faltam');
+    expect(reply.text).toContain('simulação fica indisponível'); expect(reply.text).not.toMatch(/\b1 (?:USDC|WETH|ETH)\b/);
+  });
+  it('the card is one the Canvas applies once both amounts are typed, and is one step', () => {
+    const context = session().env().context, [setup] = drafted().drafts!;
+    let history = editorHistoryReducer({ ...initialEditorHistory(), editor: { workflow: session().env().workflow, error: null } }, { type: 'CHAT_DRAFT', setups: [setup!], context });
+    const shown = history.actionSetup!, id = shown.id; expect(canvasAuthoringIncomplete(shown, history.amountInputs)).toBe(true);
+    if (shown.action !== 'pool') throw new Error('pool card');
+    history = editorHistoryReducer(history, { type: 'EDIT_POOL_SETUP', id, input: { ...shown.input, maxUsdc: '0.01', maxWeth: '30' } });
+    const command = canvasAmountCommand(history.editor, history.actionSetup, history.amountInputs, id, context, {}, {}, {});
+    expect(command).toMatchObject({ type: 'ADD_CRYPTO_ACTION', input: { selection: { action: 'pool', network: 'Base', from: 'WETH', to: 'USDC' }, amount: '0.01', secondAmount: '30' } });
+    history = editorHistoryReducer(history, { type: 'COMMAND', command, context, authoringId: id, authoringAmount: actionReviewValue(history.actionSetup, id, undefined)! });
+    expect(history.editor.error).toBeNull(); expect(history.actionSetup).toBeNull(); expect(history.editor.workflow.nodes.filter(node => !node.actionType.startsWith('mock-'))).toHaveLength(1);
+  });
+  it('the amounts told in the chat later take that card: never a second pool beside it', () => {
+    const s = session(), context = s.env().context, setups = drafted().drafts!;
+    const history = editorHistoryReducer({ ...initialEditorHistory(), editor: { workflow: s.env().workflow, error: null } }, { type: 'CHAT_DRAFT', setups, context });
+    const command = agentSay(s, 'abre uma pool na Base com 0.01 ETH e 30 USDC', pool({ deposits: [{ asset: 'ETH', maxAmount: '0.01' }, { asset: 'USDC', maxAmount: '30' }] }, false)).command!;
+    expect(chatStepOutOfOrder(history, command)).toBe(false);
+    const next = editorHistoryReducer(history, { type: 'COMMAND', command, context }); expect(next.actionSetup).toBeNull(); expect(next.editor.workflow.nodes.filter(node => !node.actionType.startsWith('mock-'))).toHaveLength(1);
+  });
+  it('keeps what the person did say: one amount, the fee tier and the range', () => {
+    const reply = drafted('abre uma pool com 30 USDC e ETH na Base, taxa 0.05%, faixa completa. o ETH eu preencho depois', { deposits: [{ asset: 'ETH', maxAmount: '0' }, { asset: 'USDC', maxAmount: '30' }], feeTier: '0.05', rangeUnit: 'FULL' });
+    expect(reply.drafts).toEqual([{ ...card, fee: 500, input: expect.objectContaining({ maxUsdc: '0', maxWeth: '30' }) }]);
+    expect(reply.text).toContain('Defina o valor que falta'); expect(reply.text).toContain('30 USDC');
+  });
+  it('drops an amount the person never wrote, and asks instead of drafting without a pair or without the request to draft', () => {
+    expect(drafted(undefined, { deposits: [{ asset: 'ETH', maxAmount: '0' }, { asset: 'USDC', maxAmount: '20' }] }).drafts).toEqual([card]);
+    for (const reply of [drafted(undefined, { deposits: [] }), agentSay(session(), ASK, pool({}, false))]) { expect(reply.drafts).toBeUndefined(); expect(reply.command).toBeUndefined(); expect(reply.kind).toBe('CLARIFICATION'); }
+  });
+  it('where no card can hold the pool yet (Solana, a channel without a Canvas), an open amount is asked for, never taken as zero', () => {
+    for (const reply of [agentSay(session(), 'abre uma pool SOL USDC na Solana, preencho depois', pool({ network: 'SOLANA', deposits: [{ asset: 'SOL', maxAmount: '0' }, { asset: 'USDC', maxAmount: '0' }] })), agentSay(session(), `${ASK}. ${LATER}`, pool(), false)]) {
+      expect(reply.kind).toBe('CLARIFICATION'); expect(reply.drafts).toBeUndefined(); expect(reply.command).toBeUndefined(); }
+  });
+  it('survives a reload like the other cards, and a stored card of an unknown pool or with a broken range is not restored', () => {
+    const [setup] = drafted().drafts!; expect(storableSetupDraft(setup!)).toEqual(setup); expect(validSetupDraft(JSON.parse(JSON.stringify(setup)))).toEqual(setup);
+    const stored = JSON.parse(JSON.stringify(setup)) as { input: Record<string, unknown>; cryptoSelection: Record<string, unknown> };
+    for (const bad of [{ ...stored, input: { ...stored.input, lower: 'x' } }, { ...stored, input: { ...stored.input, maxUsdc: '-1' } }, { ...stored, cryptoSelection: { ...stored.cryptoSelection, network: 'Nowhere' } }, { ...stored, fee: 7 }, { ...stored, input: undefined }])
+      expect(validSetupDraft(bad)).toBeNull();
+    // An amount still being typed is kept as "none yet".
+    expect(storableSetupDraft({ ...setup!, input: { ...(setup as { input: object }).input, maxUsdc: '1.' } } as CanvasSetupDraft)).toEqual(setup);
+  });
+});
