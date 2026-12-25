@@ -14,7 +14,7 @@ import { BITCOIN_ORIGIN_RELAY_OUTPUTS, UNIVERSAL_NETWORKS, UNIVERSAL_SOURCE_NETW
 import { bitcoinBridgeBegin, bitcoinBridgeInfo, bitcoinBridgeList, bitcoinBridgeObserve, bitcoinBridgeReview, bitcoinBridgeSimulate, bitcoinBridgeStatus,
   bitcoinBridgeSubmit, bitcoinBridgeWalletFailure, bitcoinTransferInvalidate, bitcoinTransferSpendable } from '../../app/bitcoin-transfer-action';
 import { formatBtc, parseBitcoinAmount, type BitcoinTransferAmount } from '../../domain/bitcoin-amount';
-import { BITCOIN_BRIDGE_STATUS_LABELS, bitcoinBridgeLinks, bitcoinBridgeObserving } from '../../domain/bitcoin-bridge-status';
+import { approvalBridge, BITCOIN_BRIDGE_STATUS_LABELS, bitcoinBridgeLinks, bitcoinBridgeObserving } from '../../domain/bitcoin-bridge-status';
 import type { BitcoinOriginLockedRequest } from '../../domain/bitcoin-bridge-authoring';
 import { useLocale } from '../../i18n/locale';
 import type { BitcoinBridgeRecord } from '../../server/bitcoin-wallet/bridge-service';
@@ -39,6 +39,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   BITCOIN_BRIDGE_QUOTE_EXPIRED: 'The quote expired. Get a new quote.',
   RELAY_INSUFFICIENT_FUNDS: 'Relay found no spendable bitcoin at this address.',
   RELAY_TRANSACTION_MISMATCH: 'Relay’s answer did not match the order. Nothing was signed.',
+  BITCOIN_TRANSFER_APPROVAL_ALREADY_USED: 'This approval already has a transaction, sent or waiting for a signature. Check it before paying again.',
   BITCOIN_TRANSFER_INSUFFICIENT_SPENDABLE: 'Not enough spendable bitcoin for this amount and its network fee.',
   BITCOIN_TRANSFER_NO_SPENDABLE_BITCOIN: 'No spendable bitcoin at this address.',
   // `{0}` is the wallet's name.
@@ -96,7 +97,13 @@ export function BitcoinBridge({ owner, wallet = 'UNISAT', currentPrivyToken, def
     return () => { active = false; };
   }, [enabled, owner, trackLatest, locked === undefined]);
   const [listed, setListed] = useState(false);
-  const loadHistory = useCallback(async () => { const result = await bitcoinBridgeList().catch(() => null); if (result?.ok) setHistory(result.value); setListed(true); }, []);
+  const loadHistory = useCallback(async () => { const result = await bitcoinBridgeList().catch(() => null); if (result?.ok) {
+      setHistory(result.value);
+      // An approval is one deposit: opened again, it shows the one it has.
+      const own = handoffId ? approvalBridge(result.value, handoffId) : null;
+      if (own) setRecord(own);
+    }
+    setListed(true); }, [handoffId]);
   useEffect(() => { void bitcoinBridgeInfo().then(info => { setEnabled(info.ok && info.value.enabled); if (info.ok && info.value.enabled) void loadHistory(); }).catch(() => setEnabled(false)); }, [loadHistory]);
   useEffect(() => { if (trackLatest) setRecord(current => current ?? history[0] ?? null); }, [trackLatest, history]);
   const settled = useRef<string | null>(null);
@@ -112,7 +119,7 @@ export function BitcoinBridge({ owner, wallet = 'UNISAT', currentPrivyToken, def
   async function act(work: () => Promise<void>) {
     if (pending.current) return;
     pending.current = true; setBusy(true); setNotice(null);
-    try { await work(); } catch (cause) { setNotice(message(cause)); }
+    try { await work(); } catch (cause) { setNotice(message(cause)); if (handoffId && cause instanceof Error && cause.message === 'BITCOIN_TRANSFER_APPROVAL_ALREADY_USED') void loadHistory(); }
     finally { pending.current = false; setBusy(false); }
   }
   function requested(): BitcoinTransferAmount {
@@ -194,7 +201,7 @@ export function BitcoinBridge({ owner, wallet = 'UNISAT', currentPrivyToken, def
     </div>
     <label>{t('Recipient on {0}', network.name)}<input value={recipient} disabled={busy} spellCheck={false} onChange={event => { setRecipient(event.target.value); drop(); }}/></label></>}
     <div className={styles.bitcoinSend}><BitcoinFeePicker rates={rates} choice={fee} disabled={busy || placed} onChoice={choice => { setFee(choice); drop(); }}/></div>
-    <div className={styles.controls}><button type="button" className="ux-button ux-button-small" disabled={busy || placed || !fee || (!locked && (!recipient.trim() || (share === null && !typed.trim())))}
+    <div className={styles.controls}><button type="button" className="ux-button ux-button-small" disabled={busy || placed || Boolean(handoffId) && !listed || !fee || (!locked && (!recipient.trim() || (share === null && !typed.trim())))}
       onClick={() => void quote()}>{t('Get quote')}</button></div></>}
     {review && output && <dl className={styles.identity} aria-label={t('Bridge review')}>
       <div><dt>{t('You send')}</dt><dd>{btc(review.amountSats)}</dd></div>

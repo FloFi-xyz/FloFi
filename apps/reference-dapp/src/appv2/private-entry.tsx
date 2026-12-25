@@ -107,7 +107,7 @@ export default function PrivateEntry({ canvas, header }: { canvas?: boolean; hea
 
 /** What the private Chat answered: fixed words only, read on this device. Kept in memory with the draft and dropped when the account locks. */
 export type PrivateReply = { readonly kind: 'balance' } | { readonly kind: 'unknown' } | { readonly kind: 'secret' } | { readonly kind: 'question'; readonly question: PrivateQuestion }
-  | { readonly kind: 'draft'; readonly step: number; readonly label: string; readonly added: boolean; readonly recipient: boolean };
+  | { readonly kind: 'draft'; readonly step: number; readonly label: string; readonly added: boolean; readonly recipient: boolean; /** The amount was said in dollars. */ readonly quantity: boolean };
 export type PrivateMessage = { readonly id: number; readonly you?: string; readonly withheld?: boolean; readonly reply?: PrivateReply };
 
 const QUESTIONS: Record<PrivateQuestion, readonly [string, string]> = {
@@ -124,7 +124,7 @@ function replyText(reply: PrivateReply, pt: boolean): string {
   if (reply.kind === 'secret') return pt ? 'Isso parece uma chave ou frase de recuperação. Não foi guardado nem usado. Nunca compartilhe isso.'
     : 'That looks like a key or recovery phrase. It was not kept or used. Never share it.';
   const step = pt ? `Etapa ${reply.step} ${reply.added ? 'adicionada' : 'atualizada'}: ${reply.label}.` : `Step ${reply.step} ${reply.added ? 'added' : 'updated'}: ${reply.label}.`;
-  return step + (reply.recipient ? pt ? ' Informe o destinatário no cartão.' : ' Enter the recipient on the card.' : '') +
+  return step + (reply.quantity ? pt ? ' Informe a quantidade do ativo no cartão.' : ' Enter the amount of the asset on the card.' : '') + (reply.recipient ? pt ? ' Informe o destinatário no cartão.' : ' Enter the recipient on the card.' : '') +
     (pt ? ' Nada é enviado sem a sua revisão e assinatura.' : ' Nothing is sent without your review and signature.');
 }
 

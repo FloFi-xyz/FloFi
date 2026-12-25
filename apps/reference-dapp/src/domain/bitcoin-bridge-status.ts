@@ -5,7 +5,7 @@
  */
 import { UNIVERSAL_NETWORKS, universalNetworkOfChain } from '@defi-workflow-engine/workflow-contracts';
 import type { BitcoinBridgeRecord, BitcoinBridgeStatus } from '../server/bitcoin-wallet/bridge-service';
-import { BITCOIN_EXPLORER_TX } from './bitcoin-transfer-status';
+import { BITCOIN_EXPLORER_TX, mayHavePaid } from './bitcoin-transfer-status';
 
 export const BITCOIN_BRIDGE_STATUS_LABELS: Readonly<Record<BitcoinBridgeStatus, string>> = Object.freeze({
   REVIEW_READY: 'Ready for your review', AUTHORIZED: 'Approved, opening your wallet', AWAITING_SIGNATURE: 'Waiting for your signature in your Bitcoin wallet',
@@ -28,4 +28,9 @@ export function bitcoinBridgeLinks(record: BitcoinBridgeRecord): readonly Bitcoi
 }
 /** Whether the owner's page keeps reading this run (the worker reconciles it either way). */
 export const bitcoinBridgeObserving = (record: BitcoinBridgeRecord) => record.verdict === 'PENDING' && record.submittedAt !== null;
+/** BUILD-FLOFI-FINANCIAL-RELIABILITY-001 (P01): the deposit an approval already has, settled or not (a refunded one too), or null when none left and none waits in the wallet. The server refuses another. */
+export const approvalBridge = (records: readonly BitcoinBridgeRecord[], handoffId: string): BitcoinBridgeRecord | null => {
+  const own = records.filter(record => record.review.handoffId === handoffId);
+  return own.find(record => record.submittedAt !== null && (record.verdict !== 'NOT_EXECUTED' || mayHavePaid(record.error))) ?? own.find(record => record.status === 'AWAITING_SIGNATURE') ?? null;
+};
 export const BITCOIN_ORIGIN_DESTINATION_NAMES = Object.freeze(Object.fromEntries(Object.values(UNIVERSAL_NETWORKS).map(n => [n.chain, n.name])));

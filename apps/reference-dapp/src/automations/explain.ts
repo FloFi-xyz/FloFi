@@ -33,8 +33,10 @@ export const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday',
 export const STATE_LABEL: Readonly<Record<string, string>> = { ACTIVE: 'Active', PAUSED: 'Paused', EXPIRED: 'Expired', ARCHIVED: 'Archived' };
 // P0 approved UX (board 12): plain names for the three routines.
 export const KIND_LABEL: Readonly<Record<Kind, string>> = { SCHEDULED_DCA: 'Recurring buy', PRICE_TRIGGER: 'Price trigger', DAILY_WATCH: 'Daily watch' };
+/** KAN-114: a schedule that deposits in Aave V3 buys nothing. */
+export const RECURRING_DEPOSIT = 'Recurring deposit';
 /** The name of a rule's kind: a price trigger that carries a condition expression is not only about a price, and one that carries a Guardian is that Guardian. */
-export const ruleKindLabel = (rule: Pick<RuleView, 'kind' | 'expression' | 'guardian'>): string => rule.guardian !== undefined ? rule.guardian ? GUARDIAN_TYPE_WORDS[rule.guardian.type][0] : 'Guardian'
+export const ruleKindLabel = (rule: Pick<RuleView, 'kind' | 'expression' | 'guardian'> & Partial<Pick<RuleView, 'action'>>): string => rule.action?.protocol ? RECURRING_DEPOSIT : rule.guardian !== undefined ? rule.guardian ? GUARDIAN_TYPE_WORDS[rule.guardian.type][0] : 'Guardian'
   : rule.expression !== undefined ? 'Condition trigger' : KIND_LABEL[rule.kind];
 /** What a Guardian does when its condition holds. It never executes anything: a workflow it prepares is a draft its owner reviews and signs. */
 const GUARDIAN_MODE_LABEL: Readonly<Record<GuardianMode, string>> = { MONITOR: 'Record only', NOTIFY: 'Notify me', PREPARE: 'Notify me and prepare a workflow' };
@@ -53,6 +55,11 @@ export const OUTCOME_LABEL: Readonly<Record<string, string>> = {
   PRICE_NOT_STATED: 'No market price for this asset — ignored', PRICE_ASSET_UNSUPPORTED: 'No price source for this asset right now — FloFi will try again',
   OCCURRENCE_EXPIRED: 'Expired', AUTOMATION_REBOUND_WITHDRAWN: 'Withdrawn by a rebind',
   ASSET_CATALOG_UNAVAILABLE: 'Token swap catalog unavailable — FloFi will try again',
+  // KAN-114: a due deposit whose reserve takes none now, or could not be read (`supply.ts`).
+  RESERVE_FROZEN: 'Aave froze new deposits of this asset — no proposal', RESERVE_PAUSED: 'Aave paused this asset — no proposal', RESERVE_INACTIVE: 'Aave turned this asset off — no proposal',
+  SUPPLY_CAP_REACHED: 'Aave reached its deposit limit for this asset — no proposal', SUPPLY_CAP_EXCEEDED: 'Above what Aave still accepts of this asset — no proposal', RESERVE_NETWORK_OFF: 'FloFi does not use Aave on this network now — no proposal',
+  MISSED_RESERVE_NOT_READ: 'Missed: Aave could not be read', MISSED_RESERVE_NETWORK_OFF: 'Missed: FloFi does not use Aave on this network now', NOT_LISTED_ON_CHAIN: 'Aave no longer lists this asset — no proposal',
+  RESERVE_IDENTITY_MISMATCH: 'This Aave asset could not be confirmed — no proposal', RESERVE_UNAVAILABLE: 'Aave takes no deposit of this asset now — no proposal', RESERVE_NOT_READ: 'Aave could not be read — FloFi will try again',
   AUTOMATION_EDITED: 'Edited',
   // BUILD-FLOFI-DEFI-INTELLIGENCE-001: an expression whose truth is not known changes nothing, whatever it was before.
   CONDITION_UNKNOWN: 'A value could not be read. Nothing changed', CONDITION_UNSUPPORTED: 'This condition needs a newer version of FloFi. It is not checked',
@@ -69,6 +76,11 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   AUTOMATION_TOKEN_ROUTE_UNAVAILABLE: 'FloFi cannot prepare a swap of this token on its network right now: its official swap catalog does not list it or cannot be read. Alerts still work.',
   AUTOMATION_TOKEN_SALE_UNAVAILABLE: 'FloFi cannot prepare a sale of this token from an automation yet.',
   AUTOMATION_ACTION_UNSUPPORTED: 'FloFi cannot automate this action. A recurring purchase only buys a token.',
+  AUTOMATION_SUPPLY_ASSET_UNSUPPORTED: 'FloFi cannot repeat a deposit of this asset in Aave on this network. Choose another asset.', SUPPLY_AMOUNT_INVALID: 'This amount has more decimal places than the asset. Use fewer.',
+  RESERVE_FROZEN: 'Aave froze new deposits of this asset. Choose another one or try again later.', RESERVE_PAUSED: 'Aave paused this asset. Choose another one or try again later.', RESERVE_INACTIVE: 'Aave turned this asset off. Choose another one.',
+  SUPPLY_CAP_EXCEEDED: 'This amount is above what Aave still accepts of this asset. Use a smaller one or try again later.',
+  SUPPLY_CAP_REACHED: 'Aave reached its deposit limit for this asset. Choose another one or try again later.', NOT_LISTED_ON_CHAIN: 'Aave no longer lists this asset. Choose another one.',
+  RESERVE_IDENTITY_MISMATCH: 'FloFi could not confirm this asset in Aave. Choose another one.', RESERVE_UNAVAILABLE: 'Aave takes no deposit of this asset now. Choose another one or try again later.',
   AUTOMATION_TOKEN_INVALID: 'Check the token address and its network.',
   AUTOMATION_ROUTE_NETWORK_UNSUPPORTED: 'A token is swapped only on its own network. Choose that network for the action.',
   OWNER_EXECUTION_NOT_IMPLEMENTED: 'FloFi cannot execute this action with your wallet yet.', MAINNET_HANDOFF_DISABLED_BY_POLICY: 'Real-funds automations are disabled on this deployment.',
@@ -121,7 +133,7 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
 const READING_TEXT: Readonly<Record<string, string>> = { PRICE_STALE: 'The price is too old', PRICE_NOT_STATED: 'There is no market price', YIELD_STALE: 'The market figures are too old', YIELD_NOT_STATED: 'The source does not state this value',
   YIELD_MARKET_NOT_FOUND: 'The market was not found', YIELD_HISTORY_GAP: 'The market history has a gap', YIELD_HISTORY_UNAVAILABLE: 'There is no market history', PORTFOLIO_PARTIAL: 'Part of your wallet could not be read, so the total is not known',
   PORTFOLIO_TOTAL_WITHHELD: 'Part of your wallet could not be read, so the total is not known', PORTFOLIO_WALLET_UNVERIFIED: 'Positions are read only for a verified wallet', PORTFOLIO_EMPTY: 'The wallet has no priced assets',
-  PORTFOLIO_NETWORK_NOT_ENABLED: 'This network is not read here', HOLDING_NOT_FOUND: 'The asset was not found in your wallet, and FloFi cannot confirm that the balance is zero', NO_PRICE: 'There is no market price',
+  PORTFOLIO_NETWORK_NOT_ENABLED: 'This network is not read here', HOLDING_NOT_FOUND: 'The asset was not found in your wallet, and FloFi cannot confirm that the balance is zero', NO_PRICE: 'No verified price',
   LOW_LIQUIDITY: 'The market is too small for a reliable price', SUSPECTED_SPAM: 'This token looks like spam and has no price', POSITION_NOT_FOUND: 'This position was not found in your wallet',
   POSITION_AMBIGUOUS: 'More than one position or deposit matches this, so FloFi cannot tell which one you mean', POSITION_RISK_NOT_STATED: 'The protocol does not state this value for this position', POSITION_NO_DEBT: 'The position has no debt',
   HOLDING_IS_POSITION: 'This token stands for a lending position. Compare the value of the position instead', [WALLET_NOT_READ]: 'Your wallet could not be read', POSITION_FEES_NOT_READ: 'The fees of this position were not read',
@@ -192,7 +204,9 @@ export function observedLines(expression: Expression, report: ConditionReportVie
     return [`${capital(subjectText(predicate, language))}: ${value}`];
   });
 }
-export const actionText = (a: RuleView['action'], language: Language): string => a
+/** "Deposit 100 USDC in Aave V3 on Base": the one sentence of a recurring deposit, for every surface. */
+export const depositText = (amount: string, asset: string, network: string, language: Language): string => translate(language, 'Deposit {0} {1} in Aave V3 on {2}', amount, asset, network);
+export const actionText = (a: RuleView['action'], language: Language): string => a?.protocol ? depositText(a.amount, a.inputAsset, a.networkLabel, language) : a
   ? translate(language, 'Prepare {0} {1} → {2} on {3}', a.amount, actionAssets(a).input, actionAssets(a).output, translate(language, a.networkLabel)) : translate(language, 'Notify me only');
 
 /** One FloFi-authored line: kind and name, then what it prepares, when, its state and its execution mode. */
@@ -220,8 +234,19 @@ const MANAGEMENT = new Set(['AUTOMATION_CREATED', 'AUTOMATION_PAUSED', 'AUTOMATI
   'AUTOMATION_REPLACED', 'AUTOMATION_REPLACEMENT', 'AUTOMATION_EDITED', 'APPROVAL_REQUESTED', 'APPROVAL_APPLIED', 'OWNER_DISMISSED', 'OWNER_PREPARED_BUY', 'OWNER_PREPARED_SELL', 'GUARDIAN_PREPARED']);
 /** Evaluations that produced something for the owner. */
 const PRODUCED = new Set(['TRIGGERED', 'WATCH_REPORTED', 'CONDITION_MET']);
+/** KAN-114: why a due deposit proposed nothing, as the end of a sentence. */
+const RESERVE_REASON: Readonly<Record<string, readonly [string, string]>> = {
+  RESERVE_FROZEN: ['Aave froze new deposits of this asset', 'a Aave congelou novos depósitos deste ativo'], RESERVE_PAUSED: ['Aave paused this asset', 'a Aave pausou este ativo'],
+  RESERVE_INACTIVE: ['Aave turned this asset off', 'a Aave desativou este ativo'], SUPPLY_CAP_REACHED: ['Aave reached its deposit limit for this asset', 'a Aave atingiu o limite de depósitos deste ativo'],
+  SUPPLY_CAP_EXCEEDED: ['this deposit is above what Aave still accepts of this asset', 'este depósito passa do que a Aave ainda aceita deste ativo'],
+  NOT_LISTED_ON_CHAIN: ['Aave no longer lists this asset', 'a Aave não lista mais este ativo'], RESERVE_IDENTITY_MISMATCH: ['FloFi could not confirm this asset in Aave', 'o FloFi não conseguiu confirmar este ativo na Aave'],
+  RESERVE_UNAVAILABLE: ['Aave takes no deposit of this asset now', 'a Aave não recebe depósitos deste ativo agora'] };
+/** The same where Aave closed nothing: it could not be read, or this deployment does not use it there. A slot that ran out of time that way was not missed by FloFi's absence. */
+const RESERVE_OFF = ['FloFi does not use Aave on this network now, so it proposed no deposit.', 'o FloFi não usa a Aave nesta rede agora, então não propôs o depósito.'] as const;
+const RESERVE_UNREAD: Readonly<Record<string, readonly [string, string]>> = { RESERVE_NOT_READ: ['Aave could not be read, so FloFi proposed nothing yet and tries again.', 'a Aave não pôde ser lida, então o FloFi ainda não propôs nada e tenta de novo.'],
+  MISSED_RESERVE_NOT_READ: ['Aave could not be read in time, so FloFi proposed no deposit.', 'a Aave não pôde ser lida a tempo, então o FloFi não propôs o depósito.'], RESERVE_NETWORK_OFF: RESERVE_OFF, MISSED_RESERVE_NETWORK_OFF: RESERVE_OFF };
 /** Evaluations that explain a missing proposal. */
-const blocking = (outcome: string) => outcome === 'MISSED' || outcome === 'LIMIT_BLOCKED' || outcome === 'WORKFLOW_CHANGED' || outcome === 'STRATEGY_STALE'
+const blocking = (outcome: string) => outcome in RESERVE_REASON || outcome in RESERVE_UNREAD || outcome === 'MISSED' || outcome === 'LIMIT_BLOCKED' || outcome === 'WORKFLOW_CHANGED' || outcome === 'STRATEGY_STALE'
   || outcome === 'COOLDOWN' || outcome === 'ASSET_CATALOG_UNAVAILABLE' || outcome === 'CONDITION_UNKNOWN' || outcome === 'CONDITION_UNSUPPORTED' || PRICE_FAILURE.test(outcome);
 /** `limits.ts` occurrenceViolation codes, as a reason. */
 const LIMIT_REASON: Readonly<Record<string, readonly [string, string]>> = {
@@ -305,6 +330,9 @@ function outcomeSentence(language: Language, outcome: string, detail: Readonly<R
     // A token rule's swap needs its network's official catalog; without it the crossing is not used (evaluator.ts).
     case 'ASSET_CATALOG_UNAVAILABLE': return say(language, 'the token\'s official swap catalog could not be loaded, so nothing changed.', 'o catálogo oficial de trocas do token não pôde ser carregado, então nada mudou.');
   }
+  const reserve = RESERVE_REASON[outcome], unread = RESERVE_UNREAD[outcome];
+  if (reserve) return say(language, `${reserve[0]}, so FloFi proposed no deposit.`, `${reserve[1]}, então o FloFi não propôs o depósito.`);
+  if (unread) return say(language, ...unread);
   if (PRICE_FAILURE.test(outcome)) return say(language, `FloFi had no usable fresh price (${labelOf(language, OUTCOME_LABEL, outcome)}), so nothing changed.`,
     `o FloFi não tinha um preço recente utilizável (${labelOf(language, OUTCOME_LABEL, outcome)}), então nada mudou.`);
   return pt ? `resultado registrado: ${labelOf(language, OUTCOME_LABEL, outcome)}.` : `recorded outcome: ${labelOf(language, OUTCOME_LABEL, outcome)}.`;
@@ -519,8 +547,8 @@ export const AUTOMATION_FAQ: Readonly<Record<AutomationFaqTopic, { readonly EN: 
   // a DCA at its next slot, at most 24 h; a price trigger after 6 h), and an expired proposal that was never opened is not counted against the
   // limits (`limits.ts` header; `pg-store.ts` COUNTED requires a handoff for EXPIRED).
   INSUFFICIENT_BALANCE: {
-    EN: 'FloFi does not check your balance when you create an automation, when it evaluates it or when you open a proposal, so the proposal is still created when it is due. Nothing is sent: when you review it, FloFi runs a fresh simulation with your wallet, and an insufficient balance blocks it there. If you do nothing, the proposal expires (a recurring buy within 24 hours, a price trigger after 6 hours). An expired proposal you never opened does not count against your limits.',
-    PT: 'O FloFi não verifica o seu saldo quando você cria uma automação, quando ele a avalia ou quando você abre uma proposta, então a proposta é criada mesmo assim no horário. Nada é enviado: quando você a revisa, o FloFi faz uma nova simulação com a sua carteira, e o saldo insuficiente a bloqueia ali. Se você não fizer nada, a proposta expira (uma compra recorrente em até 24 horas, um gatilho de preço após 6 horas). Uma proposta expirada que você nunca abriu não conta para os seus limites.' },
+    EN: 'FloFi does not check your balance when you create an automation, when it evaluates it or when you open a proposal, so the proposal is still created when it is due. Nothing is sent: when you review it, FloFi runs a fresh simulation with your wallet, and an insufficient balance blocks it there. If you do nothing, the proposal expires (a recurring buy or deposit within 24 hours, a price trigger after 6 hours). An expired proposal you never opened does not count against your limits.',
+    PT: 'O FloFi não verifica o seu saldo quando você cria uma automação, quando ele a avalia ou quando você abre uma proposta, então a proposta é criada mesmo assim no horário. Nada é enviado: quando você a revisa, o FloFi faz uma nova simulação com a sua carteira, e o saldo insuficiente a bloqueia ali. Se você não fizer nada, a proposta expira (uma compra ou um depósito recorrente em até 24 horas, um gatilho de preço após 6 horas). Uma proposta expirada que você nunca abriu não conta para os seus limites.' },
   // A SCHEDULED_DCA evaluates on its slot only (`evaluator.ts` scheduled: no price read); the swap carries its slippage bound (`definition.ts`
   // RouteAction.slippageBps, checked against limits.maxSlippageBps). Price conditions are PRICE_TRIGGER rules. Pausing stops new occurrences.
   PRICE_DROP: {

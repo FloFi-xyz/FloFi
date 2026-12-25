@@ -498,6 +498,8 @@ export function automationWalletKind(input: AutomationInput | null | undefined):
   const action = input && 'action' in input ? input.action : null;
   // An alert about what a wallet holds belongs to that wallet: a Solana position is not read by an EVM one.
   if (action === null && input?.kind === 'PRICE_TRIGGER' && input.expression) { const wallet = walletOf(input.expression); return wallet === 'BOTH' ? null : wallet; }
+  // Aave V3 is on EVM networks only.
+  if (action?.kind === 'SUPPLY') return 'eip155';
   if (action?.kind !== 'ROUTE') return null;
   return action.network.startsWith('solana') ? 'solana' : 'eip155';
 }
@@ -520,6 +522,10 @@ export function automationCapabilityIssue(input: AutomationInput, capabilities: 
   // BUILD-FLOFI-UX-AUTOMATION-001: a route this deployment does not hand off says why, from the server's own closed reason (real funds off by
   // policy, a wallet of the other kind, a flow not enabled), instead of one sentence for every cause.
   const blocked = (reason: string | null | undefined) => reason && Object.hasOwn(ERROR_TEXT, reason) && ERROR_TEXT[reason] || 'This action is not enabled on this deployment.';
+  if (action?.kind === 'SUPPLY') {
+    const market = capabilities.supplies?.find(item => item.network === action.network);
+    return !market?.executable ? blocked(market?.reason) : market.assets.includes(action.asset) ? null : ERROR_TEXT.AUTOMATION_SUPPLY_ASSET_UNSUPPORTED!;
+  }
   if (action?.kind === 'ROUTE' && action.asset === 'TOKEN') {
     const route = tokenRouteOf(capabilities, action.network);
     if (!route?.executable) return blocked(route?.reason);

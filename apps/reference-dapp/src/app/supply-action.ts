@@ -50,7 +50,14 @@ export async function supplySimulate(workflow:SemanticWorkflow,account:string){
 export async function supplyReview(id:string,commitment:string,workflow:SemanticWorkflow){
   return run('review',[id,commitment,workflow],service=>service.review(id,commitment,workflow));
 }
-export async function supplyBegin(id:string,account:string,workflow:SemanticWorkflow){
+export async function supplyBegin(id:string,account:string,workflow:SemanticWorkflow,automationId?:string|null){
+  // KAN-114: the deposit of a recurring approval is bound to it before anything is prepared for the wallet, and a second one is refused.
+  if(workflow.nodes.some(node=>node.actionType==='supply')){
+    const {bindAutomationDeposit,provesWallet}=await import('../server/automation-operation');
+    if(automationId){const bound=await bindAutomationDeposit(automationId,id,account);if(!bound.ok)return bound;}
+    // Repeating a deposit is the proven owner's alone. An API of an earlier release does not know this call: a repeated deposit is then refused, as it was, and any other goes on.
+    if(automationId||await provesWallet(account))await run('proveOwner',[id,account],service=>service.proveOwner(id,account));
+  }
   return run('begin',[id,account,workflow],service=>service.begin(id,account,workflow));
 }
 export async function supplyReport(id:string,step:'APPROVAL'|'SUPPLY'|'BORROW'|'REPAY'|'WITHDRAW',result:{kind:'HASH';hash:string}|{kind:'UNKNOWN'|'REJECTED';code?:string}){

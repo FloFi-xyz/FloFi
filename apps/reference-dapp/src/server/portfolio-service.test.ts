@@ -9,6 +9,7 @@ import { BITCOIN_MAINNET } from '@defi-workflow-engine/workflow-contracts';
 import type { PositionAsset, PositionScan, PositionWallet } from '../domain/defi-positions';
 import type { LendingPositionView } from '../domain/solana-lending-positions';
 import type { SnapshotWallet } from '../domain/portfolio-snapshot';
+import { rowsTotal, snapshotGroups } from '../domain/portfolio-snapshot-text';
 import { BASE_USDC, CHAIN_NOW, catalogAssetOf, ETHEREUM_USDC, EVM_OTHER, EVM_WALLET, feeds, mintAt, PRICED_AT, SOLANA_USDC, SOLANA_WALLET, tokenAt, wordOf, worldSeams, type FakeWorld } from '../test-utils/portfolio-chain-fixtures';
 import { createAdmissionLimiter } from './admission-limiter';
 import { createCoinGeckoOnchainProvider } from './coingecko-onchain';
@@ -29,16 +30,17 @@ const DAI = tokenAt(0xd1), CBBTC = tokenAt(0xd2), FOUND = tokenAt(0xe1), THIN = 
 const evm = (address = EVM_WALLET, input: Partial<SnapshotWallet> = {}): SnapshotWallet => ({ namespace: 'eip155', address, verified: true, origin: 'CONNECTED', ...input });
 const solana = (input: Partial<SnapshotWallet> = {}): SnapshotWallet => ({ namespace: 'solana', address: SOLANA_WALLET, verified: true, origin: 'ACCOUNT', ...input });
 
-type Quote = string | { readonly price: string; readonly reserve: string | null };
-/** CoinGecko over mocked HTTP: every asked address has the price written here (reserves of $5M unless stated), or none. */
-function market(prices: Readonly<Record<string, Quote>>, options: { readonly native?: number | null; readonly status?: number } = {}) {
+type Quote = string | { readonly price: string; readonly reserve: string | null; /** Null: CoinGecko did not verify the token. */ readonly cap?: string | null };
+/** CoinGecko over mocked HTTP: every asked address has the price written here (reserves of $5M and a verified market cap unless stated), or none. */
+function market(prices: Readonly<Record<string, Quote>>, options: { readonly native?: number | null; readonly status?: number; readonly noCaps?: boolean } = {}) {
   const urls: string[] = [];
   const fetcher = async (url: string) => {
     urls.push(url);
     if (options.status) return Response.json({}, { status: options.status });
     const asked = /\/token_price\/([^?]+)/.exec(url)?.[1]?.split(',') ?? [], known = asked.filter(address => prices[address]);
     const of = (value: (quote: Quote) => unknown) => Object.fromEntries(known.map(address => [address, value(prices[address]!)]));
-    return Response.json({ data: { attributes: { token_prices: of(quote => typeof quote === 'string' ? quote : quote.price), total_reserve_in_usd: of(quote => typeof quote === 'string' ? '5000000' : quote.reserve) } } });
+    return Response.json({ data: { attributes: { token_prices: of(quote => typeof quote === 'string' ? quote : quote.price), total_reserve_in_usd: of(quote => typeof quote === 'string' ? '5000000' : quote.reserve),
+      ...options.noCaps ? {} : { market_cap_usd: of(quote => typeof quote === 'string' || quote.cap === undefined ? '90000000' : quote.cap) } } } });
   };
   const now = () => CHAIN_NOW.getTime();
   const native = vi.fn(async () => options.native === null || options.native === undefined ? { kind: 'UNAVAILABLE' as const }
@@ -113,6 +115,21 @@ describe('one pricing pass over wallets, discovered tokens and positions', () =>
     expect(costs).toEqual([1, 1]);
     const limited = await snapshot([evm()], world, { prices: market({ [DAI]: '1', [FOUND]: '2' }).prices, discovery }, (() => { let calls = 0; return async () => ++calls === 1; })());
     expect(brief(limited).map(row => row[3])).toEqual(['COINGECKO', ...Array(4).fill('PRICES_UNAVAILABLE')]);
+  });
+
+  // BUILD-FLOFI-FINANCIAL-RELIABILITY-001 (P04). KNOWN before it: these airdrops were in the total, thousands of dollars that nobody could be paid, and in no list of the page.
+  it('adds nothing for an airdrop whose price and reserves its deployer wrote, whatever it is called, and keeps a verified token outside the list', async () => {
+    const world: FakeWorld = { prices: feeds({ ETH: '3000', USDC: '1' }), catalogs: { base: [catalogAssetOf('base', 'USDC', BASE_USDC, 6, 'STABLECOIN')] }, evm: { base: { native: 10n ** 15n, balances: { [BASE_USDC]: 4_790_000n, [FOUND]: 5_000n, [FAKE]: 2_500_000n, [LURE]: 900n },
+      tokens: { [FOUND]: { decimals: 3, symbol: 'FOUND', name: 'Found Token' }, [FAKE]: { decimals: 3, symbol: 'NICE', name: 'Nice Coin' }, [LURE]: { decimals: 0, symbol: 'USDC', name: 'USD Coin' } } } } };
+    const cg = market({ [FOUND]: '2', [FAKE]: { price: '1.45', reserve: '61000000', cap: null }, [LURE]: { price: '1', reserve: '250000', cap: null } });
+    const value = await snapshot([evm()], world, { prices: cg.prices, discovery: { indexer: async () => ({ tokenBalances: [FOUND, FAKE, LURE].map(contractAddress => ({ contractAddress, tokenBalance: '0x1' })) }) } });
+    expect(brief(value)).toEqual([['LIQUID', 'ETH', '3.00', 'CHAINLINK'], ['LIQUID', 'USDC', '4.79', 'CHAINLINK'], ['LIQUID', 'FOUND', '10.00', 'COINGECKO'], ['LIQUID', 'NICE', null, 'NO_PRICE'], ['LIQUID', 'USDC', null, 'NO_PRICE']]);
+    // What a deployer wrote is said to be unknown, never zero and never money: the figure is partial.
+    expect(value.totals).toMatchObject({ walletUsd: '17.79', grossUsd: '17.79', complete: false }); expect(value.coverage).toMatchObject({ unpricedCount: 2, suspectedSpamCount: 0 });
+    // An answer without the field says nothing about which token is verified: it is a price that was not read whole, never a token that lost its value. FloFi's own list asks nothing of it.
+    const unread = await snapshot([evm()], world, { prices: market({ [FOUND]: '2', [FAKE]: '1' }, { noCaps: true }).prices, discovery: { indexer: async () => ({ tokenBalances: [FOUND, FAKE].map(contractAddress => ({ contractAddress, tokenBalance: '0x1' })) }) } });
+    expect(brief(unread).slice(2)).toEqual([['LIQUID', 'FOUND', null, 'PRICES_UNAVAILABLE'], ['LIQUID', 'NICE', null, 'PRICES_UNAVAILABLE']]);
+    expect(rowsTotal(snapshotGroups(value).assets)).toBe(value.totals.walletUsd); expect(snapshotGroups(value).assets.map(row => row.asset.key)).toEqual([`base:${FOUND}`, `base:${BASE_USDC}`, 'base:native']);
   });
 
   it('lists a vault share as money in no total, whatever its own market looks like, and asks about its price only when its text looks like a lure', async () => {

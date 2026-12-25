@@ -10,6 +10,8 @@ describe('the automation tools of the agent', () => {
     expect(AUTOMATION_TOOLS.map(tool => tool.name)).toEqual(['propose_automations', 'change_automation', 'manage_automations']); expect(JSON.stringify(AUTOMATION_TOOLS).length).toBeLessThan(13_800);
     for (const tool of AUTOMATION_TOOLS) { expect(tool).toMatchObject({ type: 'function', strict: false }); expect(String(tool.name)).toMatch(/^[a-z_]{1,64}$/);
       for (const schema of every(tool.parameters as Schema)) { expect(schema.anyOf ?? schema.$ref).toBeUndefined(); expect(['object', 'array', 'string', 'boolean']).toContain(schema.type); if (schema.properties) { expect(schema.additionalProperties).toBe(false); for (const key of schema.required ?? []) expect(Object.hasOwn(schema.properties, key)).toBe(true); } } }
+    // KAN-114: one set of fields for a trade and a deposit, and each says so.
+    const { trade } = (AUTOMATION_TOOLS[0]!.parameters as Schema).properties!.rules!.items!.properties!; expect((trade!.properties!.asset as { description?: string }).description).toMatch(/^Bought, sold or deposited: symbol or address\./);
     expect(isAutomationTool('propose_automations')).toBe(true); expect(isAutomationTool('propose_automation')).toBe(false); expect(AUTOMATION_INSTRUCTION).not.toMatch(/\n/);
   });
   it('a call is read as one closed request, with everything it left out as "not said"', () => {

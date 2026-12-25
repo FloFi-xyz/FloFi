@@ -41,7 +41,7 @@ export function ownerAutomationService(env: Env, config: AutomationConfig, host:
   seams: AutomationSeams = {}): AutomationService {
   const rt = automationRuntime(env, config, host, log, now, seams), channels = readChannelDeployment(env);
   return createAutomationService({ config, db: host.db, store: rt.store, handoffs: rt.handoffs, allow: rt.allow, runtime: rt.engine,
-    price: rt.price, tokens: rt.tokens, conditions: rt.conditions ?? null, guardians: rt.guardians ?? null, log, now, newId: newAutomationId,
+    price: rt.price, tokens: rt.tokens, conditions: rt.conditions ?? null, guardians: rt.guardians ?? null, reserves: rt.reserves ?? null, log, now, newId: newAutomationId,
     // BUILD-FLOFI-POSITION-GUARDIAN-001: what reads a position and writes a workflow for it is loaded only when an owner asks for one, and never where rules are evaluated. It asks this
     // process's own engine for what is enabled, and this database for what the owner already sent and what their open work still needs.
     prepareGuardian: seams.prepareGuardian ?? (async input => { const { prepareGuardianWorkflow, runHistory } = await import('../server/guardian-prepare.ts');

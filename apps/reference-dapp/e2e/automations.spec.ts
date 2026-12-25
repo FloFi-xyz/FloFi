@@ -177,6 +177,12 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
     await expect(f).toContainText('Bitcoin automation requires an enabled Relay route, a stablecoin and a recipient.');
     await expect(f.getByRole('button', { name: 'Continue', exact: true })).toBeDisabled();
     await expect(f.getByRole('button', { name: 'Create automation', exact: true })).toHaveCount(0);
+    // KAN-114: the same routine deposits in Aave V3. Nothing is chosen for the person, and a market this deployment does not hand over is named as such, never replaced by a trade or a test network.
+    await f.getByLabel('Prepare', { exact: true }).selectOption('SUPPLY');
+    await expect(f).toContainText('Recurring deposit');
+    await expect(f.getByLabel('Network', { exact: true }).locator('option')).toHaveText(['Choose a network', 'Ethereum — not available here', 'Base — not available here', 'Arbitrum One — not available here']);
+    await expect(f.getByLabel('Side', { exact: true })).toHaveCount(0);
+    await expect(f.getByRole('button', { name: 'Continue', exact: true })).toBeDisabled();
     await workspace.getByRole('button', { name: 'Close', exact: true }).click();
     await workspace.getByRole('button', { name: /Price trigger/ }).click();
     await f.getByRole('textbox', { name: 'Name', exact: true }).fill('ETH dip');

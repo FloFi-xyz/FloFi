@@ -15,7 +15,7 @@ import { usePrivateOperationRunning } from '../privacy/activity';
 import { cloakAccountFor, refreshCloak, useCloak } from '../privacy/holder';
 import type { CanvasExecution, CanvasExecutionVisual } from '../domain/canvas-execution';
 import { samePrefix, type PrivateCanvasProjection, prefixSettled, publicPrefix, type PublicPrefix, privateActions, privateSteps, privateWorkflow, type PrivateAction, type PrivateStep } from '../domain/cloak-workflow';
-import { privateShareTurn, type CloakSeed, type SharePending } from '../domain/cloak-intent';
+import { privateShareTurn, saysMoney, type CloakSeed, type SharePending } from '../domain/cloak-intent';
 import { BatchComposer, CloakFailure, HIDDEN_REVIEW, OperationComposer, useCloakEligibility, type ReviewControl } from '../appv2/private-balance';
 import styles from '../appv2/page.module.css';
 import entry from '../appv2/private-entry.module.css';
@@ -265,7 +265,9 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
     setSelected(index);
     const first = updates[0]!;
     return { kind: 'draft', step: index + 1, label: label(first.action), added: append || !prior,
-      recipient: (first.fields.kind === 'transfer' || first.fields.kind === 'withdraw' && !first.fields.ownWallet) && !first.fields.recipient };
+      recipient: (first.fields.kind === 'transfer' || first.fields.kind === 'withdraw' && !first.fields.ownWallet) && !first.fields.recipient,
+      // Money was said that is no quantity of the asset, or that could not be read: no amount is kept, and the person is told so.
+      quantity: !first.fields.amount && !/\s/.test(first.fields.lines?.split('\n')[0] ?? '') && saysMoney(text) };
   }
   function send(text: string) {
     // A key or recovery phrase is never read as a request nor shown back: the log keeps only that something was withheld.
@@ -382,7 +384,8 @@ export function PrivateSteps({ seed, language, wallet, editable = false, prefix 
         onFocusCapture={() => setSelected(i)} onPointerDownCapture={() => setSelected(i)}>
         {mutable && (!required || i > 0) && <button type="button" className={styles.link} aria-label={`${pt ? 'Excluir etapa' : 'Delete step'} ${i + 1}: ${label(action)}`} onClick={() => removeSelected(i)}>{pt ? 'Excluir' : 'Delete'}</button>}
         <strong>{i+1} · {label(action)} {i < cursor && '✓'}</strong>
-        {fields.kind === 'deposit' && <p>{depositQuestion(fields, language)}</p>}
+        {/* An amount said in dollars is asked about on the card itself, once. */}
+        {fields.kind === 'deposit' && !(fields.usd && !fields.amount) && <p>{depositQuestion(fields, language)}</p>}
         {i >= cursor && editor}
       </section>;
       const host = hosts[i];

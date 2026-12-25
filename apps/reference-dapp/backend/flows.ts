@@ -290,6 +290,8 @@ function supplyFlow(name: 'aave-supply' | 'base-aave' | 'arbitrum-aave' | 'ether
     simulate: { mutates: true, validate: shape(workflow, account) },
     review: { mutates: true, validate: shape(id(SUPPLY_ID), commitment, workflow) },
     begin: { mutates: true, validate: shape(id(SUPPLY_ID), account, workflow) },
+    // KAN-114: said by the web server after its session proved the run's wallet, never by a browser.
+    proveOwner: { mutates: true, validate: shape(id(SUPPLY_ID), account) },
     report: { mutates: true, validate: shape(id(SUPPLY_ID), step, result) },
     observe: { mutates: true, validate: shape(id(SUPPLY_ID)) },
     status: { mutates: false, validate: shape(id(SUPPLY_ID)) },
@@ -311,6 +313,7 @@ function supplyFlow(name: 'aave-supply' | 'base-aave' | 'arbitrum-aave' | 'ether
       simulate: ([w, a]) => s.simulate(w, a as string),
       review: ([i, c, w]) => s.review(i as string, c as string, w as SemanticWorkflow),
       begin: ([i, a, w]) => s.begin(i as string, a as string, w as SemanticWorkflow),
+      proveOwner: ([i, a]) => s.proveOwner(i as string, a as string),
       report: ([i, st, r]) => s.report(i as string, st as Parameters<typeof s.report>[1], r as Parameters<typeof s.report>[2]),
       observe: ([i]) => s.observe(i as string),
       status: ([i]) => s.load(i as string),

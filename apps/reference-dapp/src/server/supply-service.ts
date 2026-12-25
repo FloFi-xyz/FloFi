@@ -13,8 +13,32 @@ import { readBorrowNode, readRepayNode, readSupplyNode, readWithdrawNode, type S
 export type SupplyWalletDiagnostic = { invoked:boolean; rejectionCode?:number; transaction:Record<string,string>|null; calls:{method:string;submission?:boolean;params:unknown[];result?:unknown;error?:unknown}[]; error:unknown; code:string };
 export type SupplyAbsence = { outcome:'NOT_FOUND'; block:number; latestNonce:string; pendingNonce:string; allowance:string; observedAt:string };
 export type SupplyRecord = SupplyRun & { observations: SupplyObservation[]; evidence: ReturnType<typeof buildSupplyEvidence> | null; error: string | null;
-  absence?:SupplyAbsence; recoveryOf?:string; submissionError?:string; walletDiagnostic?:SupplyWalletDiagnostic; notSubmitted?:boolean; walletManagedNonce?:true; approvalProof?:{hash:string;observation:SupplyObservation}; priorApproval?:{runId:string;hash:string} };
+  absence?:SupplyAbsence; recoveryOf?:string; submissionError?:string; walletDiagnostic?:SupplyWalletDiagnostic; notSubmitted?:boolean; walletManagedNonce?:true; /** KAN-114: the request that began this run proved the owner's wallet. */ ownerProven?:true; approvalProof?:{hash:string;observation:SupplyObservation}; priorApproval?:{runId:string;hash:string} };
 export type SupplyBegin = { record:SupplyRecord; step:SupplyAttempt['step']; transaction:SupplyAttempt['transaction'] & {nonce:string;gas:string;gasPrice:string} };
+/**
+ * KAN-114: what is proven of one request, for whoever asks whether the same one may be made again. COMPLETE: it was made, exactly once. OVER: it can never land (mined and reverted as the owner's own
+ * transaction, which used its nonce, where a relayed one can be sent again; or never handed to the wallet). REFUSED: the wallet's own answer says that it sent nothing, or the page that held the
+ * request says that it never asked. OPEN: anything else. `notSubmitted` alone proves nothing: another page of the same run can say it while the wallet's request is still open.
+ */
+export function supplyAttemptStanding(run:Pick<SupplyRecord,'review'|'approvalProof'|'notSubmitted'|'walletDiagnostic'>,attempt:SupplyAttempt,now:number):'COMPLETE'|'OVER'|'REFUSED'|'OPEN'{
+  const from=attempt.receipt?.from;
+  if(attempt.reconciled||run.approvalProof!==undefined&&run.approvalProof.hash===attempt.transactionHash)return'COMPLETE';
+  if(attempt.state==='REVERTED')return typeof from==='string'&&from.toLowerCase()===run.review.account?'OVER':'OPEN';
+  if(attempt.transactionHash)return'OPEN';
+  if(attempt.state==='CANCELLED'||attempt.state==='PREPARED'&&now>=Date.parse(run.review.expiresAt))return'OVER';
+  const said=run.walletDiagnostic;
+  return attempt.state==='NOT_FOUND'&&run.notSubmitted===true&&said&&(said.rejectionCode!==undefined||!said.invoked&&said.transaction!==null)?'REFUSED':'OPEN';
+}
+/** How long a refused deposit is still looked for. The wallet said that it sent nothing; a landing after all matters to whoever tries again right away, and by then a day of Reviews has shown it. */
+const REFUSED_LOOKED_FOR_MS=86_400_000;
+/**
+ * Whether the owner's position in the reserve leaves no room for a deposit that was refused to have landed after all: it would have added at least its amount at today's index, on any network and at
+ * any nonce. Both positions are the ones each Review read, so nothing is searched for on the chain, where a search that ends would prove nothing.
+ */
+function positionWithout(refused:SupplyReview,next:SupplyReview):boolean{
+  const grown=BigInt(next.state.scaledPosition)-BigInt(refused.state.scaledPosition);
+  return grown===0n||grown<BigInt(refused.amount)*10n**27n/BigInt(next.state.index)-1n;
+}
 const idCheck=(id:string)=>{if(!SUPPLY_RUN_ID.test(id))throw new Error('SUPPLY_ID_INVALID');return id;};
 // Only the historical null-blockHash parser failure may be re-observed from a terminal verdict.
 function repayApprovalBlockHashFailure(record:SupplyRecord,observation=record.observations.at(-1)):boolean {
@@ -66,6 +90,7 @@ export function createSupplyService(input:{rpc:SupplyRpc;rpcs?:Readonly<Partial<
   const readLatestNonce=(review:SupplyReview,account:string)=>readSupplyLatestNonce(rpcOf(review),profileOf(review),account);
   // Owner nonces are per chain. Base Sepolia keeps its original lease names; any other chain is qualified by its CAIP-2 id.
   const nonceLease=(review:SupplyReview,nonce:string)=>review.chain===AAVE_V3_BASE_SEPOLIA.chain?`${review.account}-${nonce}`:`${review.chain.replace(':','-')}-${review.account}-${nonce}`;
+  const economicKey=(transaction:SupplyAttempt['transaction'])=>'economic-'+supplyHash(transaction).slice(2);
   const text=async(name:string)=>{const bytes=await log.read(name);return bytes===null?null:utf8(bytes);};
   const validate=(bytes:Uint8Array)=>{
     const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
@@ -102,6 +127,29 @@ export function createSupplyService(input:{rpc:SupplyRpc;rpcs?:Readonly<Partial<
   };
   // Cross-process exclusive section: the original PID lock directory locally, a fenced lease in shared storage.
   const locked=<T,>(key:string,action:()=>Promise<T>):Promise<T>=>leases.hold(key,action);
+  const economicEntry=async(transaction:SupplyAttempt['transaction']):Promise<string|null>=>{const held=await text(economicKey(transaction)+'.intent');
+    return held===null?null:(JSON.parse(held.trimEnd().split('\n').at(-1)!) as {id:string}).id;};
+  /** A request that was prepared and never handed to the wallet: the hand-off refuses it from now on. */
+  const neverHandedOff=async(record:SupplyRecord,attempt:SupplyAttempt):Promise<SupplyRecord>=>{
+    const diagnostic:SupplyWalletDiagnostic={invoked:false,transaction:null,calls:[],error:{message:'Restart before durable wallet handoff'},code:'SUPPLY_WALLET_NOT_SUBMITTED'};
+    const next={...record,...supplyTransition(record,attempt,'CANCELLED'),authorization:null,notSubmitted:true,walletDiagnostic:diagnostic,error:diagnostic.code};await save(next);return next;
+  };
+  /**
+   * KAN-114: a deposit made again later is byte for byte the one before it (its transaction has no nonce here), so it finds that one's reservation. A new run follows it only when the transaction
+   * that holds it is proven complete or over (`supplyAttemptStanding`), and one the wallet refused is not in the owner's position either; one that may still land keeps it. A refused token approval
+   * needs no such look: made twice, it sets the same allowance. It may cancel an abandoned run under that run's lease, so it is asked before any other is taken, and answers only for the run it names.
+   */
+  async function followedHolder(review:SupplyReview,transaction:SupplyAttempt['transaction'],id:string,recoveryOf?:string):Promise<{readonly id:string;readonly over:boolean}|null>{
+    const last=await economicEntry(transaction);if(last===null||last===id||last===recoveryOf)return null;
+    const hash=supplyHash(transaction),find=(run:SupplyRecord)=>run.attempts.find(a=>supplyHash(a.transaction)===hash);
+    let run=last.startsWith(idPrefix+'-')?await load(last):null,attempt=run?find(run):undefined;
+    if(run&&attempt?.state==='PREPARED'&&Date.now()>=Date.parse(run.review.expiresAt)){
+      run=await locked(last,async()=>{const now=await load(last),open=find(now);return open?.state==='PREPARED'?neverHandedOff(now,open):now;});attempt=find(run);
+    }
+    if(!run||!attempt)return{id:last,over:false};
+    const standing=supplyAttemptStanding(run,attempt,Date.now());
+    return{id:last,over:standing==='COMPLETE'||standing==='OVER'||standing==='REFUSED'&&(attempt.step==='APPROVAL'||Date.now()>Date.parse(run.review.expiresAt)+REFUSED_LOOKED_FOR_MS||positionWithout(run.review,review))};
+  }
   async function verifyPriorApproval(record:SupplyRecord):Promise<SupplyObservation>{
     const link=record.priorApproval;if(!link)throw new Error('SUPPLY_APPROVAL_PROOF_MISSING');
     const source=await load(link.runId),attempt=source.attempts[0];
@@ -206,6 +254,8 @@ export function createSupplyService(input:{rpc:SupplyRpc;rpcs?:Readonly<Partial<
       if(Date.now()>=Date.parse(record.review.expiresAt)-SUPPLY_REVIEW_HANDOFF_MARGIN_MS)throw new Error('SUPPLY_AUTHORIZATION_STALE');
       const updated={...record,authorization:commitment};await save(updated);return updated;
     });},
+    /** Called by the server alone, with the wallet this request's session proved (`supplyBegin`, app/supply-action.ts): it says nothing of a run of another wallet. */
+    async proveOwner(id:string,proven:string):Promise<SupplyRecord>{return locked(idCheck(id),async()=>{const record=await load(id);if(proven.toLowerCase()!==record.review.account)throw new Error('SUPPLY_WRONG_ACCOUNT');if(record.ownerProven)return record;const next={...record,ownerProven:true as const};await save(next);return next;});},
     async invalidate(id:string):Promise<SupplyRecord>{return locked(idCheck(id),async()=>{const record=await load(id);const next={...record,authorization:null,error:'SUPPLY_SEMANTIC_EDIT_REQUIRES_REVIEW'};await save(next);return next;});},
     async begin(id:string,account:string,workflow:SemanticWorkflow):Promise<SupplyBegin>{return locked(idCheck(id),async()=>{
       // BUILD-BASE-001: real-funds execution needs the deployment's explicit owner-execution opt-in (the owner's wallet still signs and sends).
@@ -219,16 +269,27 @@ export function createSupplyService(input:{rpc:SupplyRpc;rpcs?:Readonly<Partial<
       const index=approvalConfirmed?review.transactions.length-1:0;
       const gas=review.gasLimits[index]!;
       await feePreflight(review,index,state);
+      const supplies=!review.borrow&&!review.repay&&!review.withdraw,followed=supplies?await followedHolder(review,review.transactions[index]!,id,record.recoveryOf):null;
       // BUILD-FLOFI-LIQUIDITY-EXECUTION-UX-FIX-001 (EXEC-01 audit): the reads above take seconds on a public network. The Review must still cover
       // this request's hand-off (SUPPLY_REVIEW_HANDOFF_MARGIN_MS) before its nonce is durably reserved: a request prepared under a Review that then
       // expired was refused at the hand-off and left that nonce leased, so a new simulation could not continue (SUPPLY_NONCE_ALREADY_RESERVED).
       if(Date.now()>=Date.parse(review.expiresAt)-SUPPLY_REVIEW_HANDOFF_MARGIN_MS)throw new Error('SUPPLY_AUTHORIZATION_STALE');
       const prepared={...prepareSupplyAttempt(record,state.block,state.nonce,false),observations:record.observations,evidence:record.evidence,error:null};
       const attempt=prepared.attempts.at(-1)!;
+      let source=record.recoveryOf;
+      const reserve=async()=>{
       // Permanent nonce lease across runs/processes. Uncertainty never releases economic intent.
       const leaseKey=nonceLease(review,attempt.nonce),lease=leaseKey+'.intent';
       await locked(leaseKey,async()=>{
         const entry={id,step:attempt.step,transaction:attempt.transaction};
+        // Asked before a nonce is written: a refusal that came after it left the wallet unable to begin anything else on this network.
+        async function checkSupplyIntent(){
+          const last=supplies?await economicEntry(attempt.transaction):null;if(last===null||last===id||last===record.recoveryOf)return;
+          if(followed?.id!==last||!followed.over)throw new Error('ECONOMIC_EXISTING_INTENT_OBSERVE_ONLY');
+          // Anyone can name an owner's address here, and a run that takes the place and is never signed would hold it for good: only the wallet's proven owner takes it.
+          if(!record.ownerProven)throw new Error('SUPPLY_REPEAT_NEEDS_WALLET_PROOF');
+          source=last;
+        }
         async function reserveBorrowIntent(){if(review.borrow||review.withdraw){
           // Workflow IDs/revisions and the provider nonce cannot create a new economic
           // identity for the same owner, chain, Pool and exact Borrow calldata.
@@ -284,7 +345,7 @@ export function createSupplyService(input:{rpc:SupplyRpc;rpcs?:Readonly<Partial<
               source.verdict!=='PENDING'||!fromLast&&source.attempts.length!==1||original?.reconciled||original?.transactionHash||
               original?.nonce!==attempt.nonce||JSON.stringify(last.transaction)!==JSON.stringify(attempt.transaction)||
               JSON.stringify(source.review.workflow)!==JSON.stringify(review.workflow)||JSON.stringify(fromLast?source.review.transactions.at(-1):source.review.transactions)!==JSON.stringify(fromLast?review.transactions.at(-1):review.transactions))throw new Error('SUPPLY_NONCE_ALREADY_RESERVED');
-          await reserveBorrowIntent();await reserveRepayIntent();
+          await checkSupplyIntent();await reserveBorrowIntent();await reserveRepayIntent();
           // Append ownership of the SAME nonce; never delete its durable economic identity.
           await log.extend(lease,new TextEncoder().encode(prior+(prior.endsWith('\n')?'':'\n')+JSON.stringify(entry)+'\n'),bytes=>{
             const history=new TextDecoder('utf-8',{fatal:true}).decode(bytes).trimEnd().split('\n').map(line=>JSON.parse(line) as typeof entry);
@@ -294,12 +355,14 @@ export function createSupplyService(input:{rpc:SupplyRpc;rpcs?:Readonly<Partial<
           // A continued run takes over its source's nonce with its FIRST request only. Once its own approval confirmed, its next request has the wallet's
           // next nonce, which nobody reserved: without this, declining an approval once ended the Supply (or Repay) that a later approval paid for.
           if(record.recoveryOf&&!approvalConfirmed&&!(review.repay&&record.priorApproval))throw new Error('SUPPLY_NONCE_ALREADY_RESERVED');
-          await reserveBorrowIntent();await reserveRepayIntent();
+          await checkSupplyIntent();await reserveBorrowIntent();await reserveRepayIntent();
           if(!await log.create(lease,new TextEncoder().encode(JSON.stringify(entry)+'\n')))throw new Error('SUPPLY_NONCE_ALREADY_RESERVED');
         }
       });
-      await reserveEconomicIntentIn(log, attempt.transaction, id, record.recoveryOf);
+      await reserveEconomicIntentIn(log, attempt.transaction, id, source);
       await save(prepared); // Must complete BEFORE any uncertain wallet submission.
+      };
+      await locked(economicKey(attempt.transaction),reserve);
       return {record:prepared,step:attempt.step,transaction:{...attempt.transaction,nonce:supplyHex(attempt.nonce),gas:supplyHex(gas),gasPrice:supplyHex(review.gasPrice)}};
     });},
     async handoff(id:string,step:'APPROVAL'|'SUPPLY'|'BORROW'|'REPAY'|'WITHDRAW',walletManagedNonce=false):Promise<SupplyRecord>{return locked(idCheck(id),async()=>{
@@ -366,8 +429,7 @@ export function createSupplyService(input:{rpc:SupplyRpc;rpcs?:Readonly<Partial<
       const attempt=record.attempts.find(a=>!a.reconciled);
       if(!attempt||record.verdict!=='PENDING')return record;
       if(attempt.state==='PREPARED'){
-        const diagnostic:SupplyWalletDiagnostic={invoked:false,transaction:null,calls:[],error:{message:'Restart before durable wallet handoff'},code:'SUPPLY_WALLET_NOT_SUBMITTED'};
-        record={...record,...supplyTransition(record,attempt,'CANCELLED'),authorization:null,notSubmitted:true,walletDiagnostic:diagnostic,error:diagnostic.code};await save(record);return record;
+        return neverHandedOff(record,attempt);
       }
       if(!record.review.withdraw&&!record.walletDiagnostic&&!attempt.transactionHash&&attempt.state==='SUBMISSION_RESULT_UNKNOWN'&&
           ['SUPPLY_WALLET_OR_AUTHORIZATION_CHANGED','SUPPLY_RPC_ERROR_BEFORE_WALLET_SUBMISSION'].includes(record.submissionError??'')){

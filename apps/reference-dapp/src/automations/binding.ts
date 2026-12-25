@@ -15,6 +15,9 @@
  *
  * A saved workflow can be bound when it is exactly one EVM swap FloFi's engine reproduces node for node (`strategyOfSavedWorkflow`);
  * anything else is `AUTOMATION_WORKFLOW_NOT_REPRESENTABLE` and nothing nearby is substituted.
+ *
+ * KAN-114: beside a swap and a native Bitcoin route, exactly one more action binds: a deposit in an Aave V3 mainnet market (`supply.ts`). Borrow, repay, withdraw, Solana lending and a saved
+ * workflow with a deposit stay refused.
  */
 import { catalogAsset, ROBINHOOD_BASE_ASSETS, tokenListNetwork, type AssetCatalog } from '@defi-workflow-engine/action-registry';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
@@ -35,6 +38,7 @@ import { prepareNetworkCatalogs, type CatalogNetworkId } from '../platform/catal
 import { CATALOG_NETWORKS } from '../server/catalog-networks.ts';
 import type { MarketToken } from './trigger.ts';
 import { EXECUTION_ROUTES } from './assets.ts';
+import { supplyOf } from './supply.ts';
 
 /** An API instance or worker can start with only the pinned catalog. Prepare the same verified official
  * catalog used at authoring before binding or reproducing an exact token swap. Never load for an alert or watch. */
@@ -105,7 +109,7 @@ export type Binding = { readonly strategy: StrategyInput; readonly workflowHash:
 export const singleStrategy = (strategy: StrategyInput | null): StrategySpec | null => strategy && !isStrategyWorkflow(strategy) ? strategy : null;
 type Refused = { readonly ok: false; readonly code: string };
 
-/** The canonical form and hash of an automatable action (one swap step), or a closed refusal. */
+/** The canonical form and hash of an automatable action (one swap, Bitcoin bridge or Aave deposit), or a closed refusal. */
 export function bindStrategy(input: unknown, source: WorkflowSource | null = null): { readonly ok: true; readonly binding: Binding } | Refused {
   const composed = composeWorkflowBound(input, undefined);
   if (!composed.ok) return { ok: false, code: composed.code };
@@ -113,7 +117,7 @@ export function bindStrategy(input: unknown, source: WorkflowSource | null = nul
   if (networkScope() !== 'ENGINEERING' && strategyTestNetworks(composed).length) return { ok: false, code: TEST_NETWORK_NOT_AVAILABLE };
   if (composed.steps.length !== 1) return { ok: false, code: 'AUTOMATION_ACTION_UNSUPPORTED' };
   const step = composed.steps[0]!;
-  if (step.strategy.action !== 'swap' && !bitcoinRoute(step.strategy)) return { ok: false, code: 'AUTOMATION_ACTION_UNSUPPORTED' };
+  if (step.strategy.action !== 'swap' && !bitcoinRoute(step.strategy) && !supplyOf(step.strategy)) return { ok: false, code: 'AUTOMATION_ACTION_UNSUPPORTED' };
   return { ok: true, binding: { strategy: step.strategy, workflowHash: step.workflowHash, engineVersion: ENGINE_VERSION, source } };
 }
 /** The binding still reproduces with the current engine (same hash), or STRATEGY_STALE. Only a delegated rule may bind several steps. */

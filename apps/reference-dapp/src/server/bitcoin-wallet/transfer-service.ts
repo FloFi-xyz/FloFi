@@ -106,7 +106,8 @@ export type BitcoinTransferReview = {
   readonly commitment: string;
 };
 export type BitcoinBridgeBinding = { readonly provider: 'relay'; readonly orderId: string; readonly memo: string; readonly routeCommitment: string;
-  readonly quoteExpiresAt: string; readonly bridgeRunId: string };
+  readonly quoteExpiresAt: string; readonly bridgeRunId: string;
+  /** BUILD-FLOFI-FINANCIAL-RELIABILITY-001 (P01): the approval this deposit pays. The run stays the bridge's: only `handoffId` makes a transfer an approval's own. */ readonly approvalId?: string };
 export type BitcoinTransferAttempt = {
   readonly state: BitcoinAttemptState;
   readonly preparedAt: string;
@@ -173,11 +174,18 @@ function paysAll(review: BitcoinTransferReview, outputs: readonly { readonly scr
     return at >= 0 && left.splice(at, 1).length === 1;
   });
 }
-/** Whether it pays anyone this Review pays, any amount: a payment was made, only not the reviewed one, so nothing may say that no bitcoin left. Not asked of a child (it pays the owner) or of a Relay deposit. */
-const paysAny = (review: BitcoinTransferReview, outputs: readonly { readonly scriptPubKey: string }[]): boolean => review.recovery?.kind !== 'CPFP' && !review.bridge &&
-  (review.payments ?? [{ recipient: review.recipient }]).some(({ recipient }) => { const script = parseBitcoinAddress(recipient)?.scriptPubKey; return outputs.some(output => output.scriptPubKey === script); });
+/**
+ * Whether it pays anyone this Review pays, any amount: a payment was made, only not the reviewed one, so nothing may say that no bitcoin left. Not asked of a child (it pays the owner). A Relay deposit
+ * pays the address every order pays, so it is known by its own order's marker: a wallet that replaced it for a higher fee funded the same order with less.
+ */
+const paysAny = (review: BitcoinTransferReview, outputs: readonly { readonly scriptPubKey: string }[]): boolean => review.recovery?.kind !== 'CPFP' && (review.bridge
+  ? review.plan.outputs.some(own => own.scriptPubKey.startsWith('6a') && outputs.some(output => output.scriptPubKey === own.scriptPubKey))
+  : (review.payments ?? [{ recipient: review.recipient }]).some(({ recipient }) => { const script = parseBitcoinAddress(recipient)?.scriptPubKey; return outputs.some(output => output.scriptPubKey === script); }));
 /** The one run that may help this one (`claim`): a second replacement or child is refused while it may still land. */
 const successorName = (id: string) => `${id}.btc-successor`;
+const APPROVAL_ID = /^apr_[a-z2-7]{26}$/;
+/** The approval a run pays, by itself or as the deposit of a bridge. */
+const approvalOf = (review: Pick<BitcoinTransferReview, 'handoffId' | 'bridge'>): string | undefined => review.handoffId ?? review.bridge?.approvalId;
 /** The one run that pays an approval: the same approval is never paid by two transactions (`claim`). */
 const approvalName = (handoffId: string) => `${handoffId}.btc-approval`;
 /** Bitcoin Core's incremental relay fee: a replacement pays for its own size on top of everything it replaces. */
@@ -209,8 +217,9 @@ export function bitcoinBridgeBinding(value: BitcoinBridgeBinding, recipient: str
   if (!value || value.provider !== 'relay' || recipient !== RELAY_BITCOIN_DEPOSITORY || typeof value.orderId !== 'string' || !/^0x[0-9a-f]{64}$/.test(value.orderId)
       || value.memo !== relayBitcoinOrderMemo(value.orderId) || typeof value.routeCommitment !== 'string' || !/^0x[0-9a-f]{64}$/.test(value.routeCommitment)
       || typeof value.quoteExpiresAt !== 'string' || !Number.isFinite(Date.parse(value.quoteExpiresAt)) || typeof value.bridgeRunId !== 'string'
-      || !/^btcx-[a-f0-9]{32}$/.test(value.bridgeRunId)) return invalid();
-  return { provider: 'relay', orderId: value.orderId, memo: value.memo, routeCommitment: value.routeCommitment, quoteExpiresAt: value.quoteExpiresAt, bridgeRunId: value.bridgeRunId };
+      || !/^btcx-[a-f0-9]{32}$/.test(value.bridgeRunId) || value.approvalId !== undefined && !APPROVAL_ID.test(value.approvalId)) return invalid();
+  return { provider: 'relay', orderId: value.orderId, memo: value.memo, routeCommitment: value.routeCommitment, quoteExpiresAt: value.quoteExpiresAt, bridgeRunId: value.bridgeRunId,
+    ...value.approvalId !== undefined ? { approvalId: value.approvalId } : {} };
 }
 /** Structural checks of every stored line; history must only ever be extended, never rewritten. */
 export function validateBitcoinTransferRecord(record: BitcoinTransferRecord, provenance?: BitcoinTransferProvenance): void {
@@ -459,12 +468,18 @@ export function createBitcoinTransferService(input: BitcoinTransferServiceInput)
     const run = await load(holder);
     return holderReleased(run, now()) || await yields(run) ? null : holder;
   }
-  /** The run that already pays an approval. One signed before approvals had a place (an earlier release) is found among the account's own runs. */
+  /** A run of the account's index. Null only when there is none by that name: one that cannot be read is never taken for one that paid nothing. */
+  const indexed = async (id: string): Promise<BitcoinTransferRecord | null> => await log.read(path(id)) ? load(id) : null;
+  /**
+   * The run that already pays an approval. One signed before approvals had a place (an earlier release, or a replica still on it beside this one) is found among the account's own runs,
+   * also when the place was taken since by a run that let go of it.
+   */
   async function approvalHolder(handoffId: string, account: string, self: string | null): Promise<string | null> {
-    if (await log.read(approvalName(handoffId))) { const holder = await holderOf(approvalName(handoffId), paidNobody); return holder === self ? null : holder; }
+    const holder = await holderOf(approvalName(handoffId), paidNobody);
+    if (holder) return holder === self ? null : holder;
     for (const id of (await indexRuns(account)).slice(-100).reverse()) {
-      const run = id === self ? null : await load(id).catch(() => null);
-      if (run?.review.handoffId === handoffId && !run.review.recovery && !holderReleased(run, now()) && !await paidNobody(run)) return id;
+      const run = id === self ? null : await indexed(id);
+      if (run && approvalOf(run.review) === handoffId && !run.review.recovery && !holderReleased(run, now()) && !await paidNobody(run)) return id;
     }
     return null;
   }
@@ -562,6 +577,14 @@ export function createBitcoinTransferService(input: BitcoinTransferServiceInput)
       return { owner: source.address, tip: set.tip, spendableSats: set.spendableSats.toString(), reservedSats: set.reservedSats.toString(), outputs: set.outputs.length,
         feeRateSatPerVbyte: feeRate, feeRates, maxSendableSats, maxFeeSats, finalConfirmations: reader.finalConfirmations };
     },
+    /** Whether an approval has its transaction: one that may pay, is on its way or did. A bridge asks before it asks for a quote. */
+    async approvalUsed(handoffId: string, account: string): Promise<boolean> { return await approvalHolder(handoffId, accountCheck(account), null) !== null; },
+    /** The bridges whose deposit an earlier release began without saying which approval it pays, and that may still pay or did. Quotes nobody signed are not among them. */
+    async unnamedDeposits(account: string): Promise<readonly string[]> {
+      const runs = await Promise.all((await indexRuns(accountCheck(account))).slice(-100).map(indexed));
+      const held = await Promise.all(runs.map(async run => run?.review.bridge && !approvalOf(run.review) && !holderReleased(run, now()) && !await paidNobody(run) ? run.review.bridge.bridgeRunId : null));
+      return held.filter(id => id !== null);
+    },
     /** Prepare + Validate (read-only on the chain): a new run holding the exact unsigned transaction and its Review. Nothing is reserved yet. */
     async simulate(account: string, request: { readonly owner: unknown; readonly recipient: unknown; readonly amount: unknown; readonly wallet: unknown; readonly handoffId?: string;
       /** The key the owner proved: needed by a `3…` or `bc1p…` source. */ readonly publicKey?: string;
@@ -570,8 +593,9 @@ export function createBitcoinTransferService(input: BitcoinTransferServiceInput)
       /** BUILD-BITCOIN-CROSSCHAIN-004: the cross-chain order this transfer deposits for (recipient = its depository; the plan carries its marker). */
       readonly bridge?: BitcoinBridgeBinding }): Promise<BitcoinTransferRecord> {
       accountCheck(account);
-      if (request.handoffId !== undefined && !/^apr_[a-z2-7]{26}$/.test(request.handoffId)) fail('HANDOFF_NOT_FOUND');
-      if (request.handoffId !== undefined && await approvalHolder(request.handoffId, account, null)) fail(`${X}_APPROVAL_ALREADY_USED`);
+      if (request.handoffId !== undefined && !APPROVAL_ID.test(request.handoffId)) fail('HANDOFF_NOT_FOUND');
+      const approval = approvalOf(request);
+      if (approval !== undefined && await approvalHolder(approval, account, null)) fail(`${X}_APPROVAL_ALREADY_USED`);
       // For the FloFi (Privy) embedded Bitcoin wallet the provider signs only an opaque 32-byte hash: it neither decodes the transaction nor shows its
       // recipient, amount and fee, and its PSBT method refuses TEE wallets, which these are (checked with @privy-io/react-auth 3.54.0 and js-sdk-core
       // 0.83.0 on 2026-12-22). Spending from it would be blind signing, so it stays unavailable rather than being simulated as if it could execute.
@@ -670,14 +694,15 @@ export function createBitcoinTransferService(input: BitcoinTransferServiceInput)
      * Authorize: fresh verification of every reviewed input (still unspent, still classified plain BTC at a new corroborated tip), the exclusive
      * outpoint reservations, then a durable PREPARED attempt — all before the wallet is asked to sign.
      */
-    async begin(id: string, account: string, owner: string): Promise<BitcoinTransferBegin> { return locked(idCheck(id), async () => {
+    async begin(id: string, account: string, owner: string, /** The approval a bridge's deposit pays, when the deposit does not say it itself. */ approvalId?: string): Promise<BitcoinTransferBegin> { return locked(idCheck(id), async () => {
       if (!input.executionEnabled) fail(input.provenance === 'PUBLIC_MAINNET' ? `${X}_MAINNET_EXECUTION_NOT_ENABLED` : `${X}_EXECUTION_NOT_ENABLED`);
       const record = await owned(id, account);
       if (record.authorization !== record.review.commitment) fail(`${X}_REVIEW_REQUIRED`);
       if (record.attempt) fail(`${X}_EXISTING_ATTEMPT_OBSERVE_ONLY`);
       if (parseBitcoinAddress(owner)?.address !== record.review.owner) fail(`${X}_WALLET_CHANGED`);
       if (now() >= Date.parse(record.review.expiresAt)) fail(`${X}_REVIEW_EXPIRED`);
-      const recovery = record.review.recovery;
+      if (approvalId !== undefined && !APPROVAL_ID.test(approvalId)) fail('HANDOFF_NOT_FOUND');
+      const recovery = record.review.recovery, approval = approvalOf(record.review) ?? approvalId;
       if (recovery) await recheckRecovery(record);
       else {
         const fresh = await spendableSet(record.review.owner, id);
@@ -690,8 +715,8 @@ export function createBitcoinTransferService(input: BitcoinTransferServiceInput)
       try {
         if (recovery) await claim(successorName(recovery.of), id, 'BITCOIN_FEE_BUMP_IN_PROGRESS', recovery.kind === 'RBF' ? refusedChild : undefined);
         // An approval is one payment. A second transaction for it, from other coins or another tab, is refused here, before any wallet is asked.
-        else if (record.review.handoffId && await approvalHolder(record.review.handoffId, account, id)) fail(`${X}_APPROVAL_ALREADY_USED`);
-        else if (record.review.handoffId) await claim(approvalName(record.review.handoffId), id, `${X}_APPROVAL_ALREADY_USED`, paidNobody);
+        else if (approval && await approvalHolder(approval, account, id)) fail(`${X}_APPROVAL_ALREADY_USED`);
+        else if (approval) await claim(approvalName(approval), id, `${X}_APPROVAL_ALREADY_USED`, paidNobody);
         if (recovery?.kind !== 'RBF') for (const utxo of inputs) await claimOutpoint(utxo, id);
       }
       catch (cause) {

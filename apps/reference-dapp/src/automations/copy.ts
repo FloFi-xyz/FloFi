@@ -11,11 +11,12 @@ import type { StrategySpec } from '../engine/strategy-spec';
 import type { OccurrenceRecord, RuleRecord } from './store.ts';
 import { isPercentCondition } from './trigger.ts';
 import { evidenceOf, conditionReport, expressionText, leavesOf, networkName, parseExpression, say } from './expression.ts';
-import { formatWhen, observedLines, swapAssetLabel, tokenLabel, usd as explainUsd } from './explain.ts';
+import { depositText, formatWhen, observedLines, swapAssetLabel, tokenLabel, usd as explainUsd } from './explain.ts';
 import { guardianMetricText, guardianPredicateText, guardianText, guardianTypeText, guardianValueText, parseGuardian, type Guardian, type GuardianRecipe, type GuardianSubject,
   type GuardianTargetView } from './guardian.ts';
 import { guardianReport } from './guardian-evaluator.ts';
 import { translate } from '../i18n/translate.ts';
+import { supplyOf } from './supply.ts';
 
 export type Language = 'EN' | 'PT';
 type Observed = { readonly asset?: string; readonly priceUsd?: string; readonly source?: string; readonly evidence?: string; readonly previousPriceUsd?: string | null;
@@ -37,6 +38,7 @@ const change = (now: string, before: string | null | undefined, pt: boolean) => 
   return ` (${pct >= 0 ? '+' : '−'}${inLanguage(Math.abs(pct).toFixed(2), pt)}%)`;
 };
 type Traded = { readonly mint: string; readonly symbol: string | null } | null;
+const deposit = (s: StrategySpec | null, pt: boolean) => { const supply = supplyOf(s); return supply && `${depositText(inLanguage(supply.amount, pt), supply.asset, NETWORKS[supply.network].label, pt ? 'PT' : 'EN')} ${pt ? '(FUNDOS REAIS)' : '(REAL FUNDS)'}`; };
 const action = (s: StrategySpec | null, pt: boolean, token: Traded) => s?.action === 'bridge'
   ? `${inLanguage(s.amount, pt)} ${s.asset} (${s.sourceNetwork}) → ${s.outputAsset} (${s.destinationNetwork}) ${pt ? '(FUNDOS REAIS)' : '(REAL FUNDS)'}` : !s || s.action !== 'swap' ? null
   : `${inLanguage(s.amount, pt)} ${swapAssetLabel(s.inputAsset, token, false)} → ${swapAssetLabel(s.outputAsset, token, false)} ${pt ? 'na' : 'on'} ${NETWORKS[s.network].label}${NETWORKS[s.network].class === 'MAINNET' ? (pt ? ' (FUNDOS REAIS)' : ' (REAL FUNDS)') : ''}`;
@@ -87,7 +89,7 @@ function conditionLines(language: Language, rule: RuleRecord, occurrence: Occurr
 export function notificationReply(language: Language, rule: RuleRecord, occurrence: OccurrenceRecord): { readonly text: string;
   readonly format: { readonly title: string; readonly mono?: readonly string[] } } {
   if (isGuardian(rule)) { const { text, format } = guardianNotice(language, rule, occurrence); return { text, format }; }
-  const pt = language === 'PT', name = shorten(rule.name), strategy = singleStrategy(occurrence.strategy), act = action(strategy, pt, rule.definition.condition?.asset === 'TOKEN' ? rule.definition.condition.token : rule.definition.token ?? null);
+  const pt = language === 'PT', name = shorten(rule.name), strategy = singleStrategy(occurrence.strategy), supplied = deposit(strategy, pt), act = supplied ?? action(strategy, pt, rule.definition.condition?.asset === 'TOKEN' ? rule.definition.condition.token : rule.definition.token ?? null);
   const footer = pt ? 'Nada está autorizado: abra o FloFi, rode uma nova simulação, revise o Strategy Manifest e assine com a sua própria carteira.'
     : 'Nothing is authorized: open FloFi, run a fresh simulation, review the Strategy Manifest and sign with your own wallet.';
   if (occurrence.kind === 'WATCH') {
@@ -98,7 +100,7 @@ export function notificationReply(language: Language, rule: RuleRecord, occurren
   }
   const title = pt ? `Automação do FloFi “${name}”` : `FloFi automation “${name}”`, lines = [title];
   // What the message ends with: the wallet, what is asked of its owner, and that nothing is authorized. It always fits.
-  const ending = [walletLine(rule, strategy, pt), act ? (pt ? `Preparar ${act}?` : `Prepare ${act}?`) : (pt ? 'Esta automação só avisa você.' : 'This automation only notifies you.'), ...act ? [footer] : []];
+  const ending = [walletLine(rule, strategy, pt), supplied ? `${supplied}?` : act ? (pt ? `Preparar ${act}?` : `Prepare ${act}?`) : (pt ? 'Esta automação só avisa você.' : 'This automation only notifies you.'), ...act ? [footer] : []];
   if (occurrence.kind === 'PRICE' && rule.definition.expression !== undefined) {
     lines[0] += pt ? ': a sua condição foi atingida.' : ': your condition is met.';
     lines.push(...conditionLines(language, rule, occurrence, NOTIFICATION_MAX - [lines[0]!, ...ending].join('\n').length - 1));

@@ -12,6 +12,7 @@
  * approval link, reads a balance or signs anything. Those are the owner's, in the FloFi app.
  */
 import { EXECUTION_ROUTES } from '../automations/assets.ts';
+import { SUPPLY_NETWORKS, SUPPLY_PROTOCOL } from '../automations/supply.ts';
 import { AUTOMATION_KINDS, EXECUTION_MODE, type AutomationKind } from '../automations/definition.ts';
 import { AUTOMATION_FAQ_TOPICS, automationFaq, explainRuleStatusForModel, expressionLine, KIND_LABEL, observedLines, OUTCOME_LABEL, ruleKindLabel, ruleSummary, STATE_LABEL, watchesWallet, type Language } from '../automations/explain.ts';
 import { predicatesOf, publicReport } from '../automations/expression.ts';
@@ -56,7 +57,7 @@ export function deploymentAutomationReader(env: Env, budget?: RequestBudget): Au
 
 // ── list_automation_types (static) ─────────────────────────────────────────────────────────────────────────────────────────────────────
 /** The Automations workspace's own description of each kind (catalog keys; Portuguese in the central catalog). */
-const KIND_DESCRIPTION: Readonly<Record<AutomationKind, string>> = Object.freeze({ SCHEDULED_DCA: 'Prepares a buy of a fixed amount every week or every day.',
+const KIND_DESCRIPTION: Readonly<Record<AutomationKind, string>> = Object.freeze({ SCHEDULED_DCA: 'Prepares a buy, or a deposit in Aave V3, of a fixed amount every week or every day.',
   PRICE_TRIGGER: 'Prepares a buy or a sell, or only tells you, when a price or several conditions you choose are met.', DAILY_WATCH: 'Tells you regularly how the assets you choose are doing.' });
 export const AUTOMATION_MANAGEMENT: Readonly<Record<Language, string>> = Object.freeze({
   EN: 'Creating, activating, pausing, resuming, archiving or changing an automation is done only by its owner in the FloFi app (Automations page), with the owner\'s own confirmation. A condition, whether one price or several parts joined by AND, OR and NOT, can be read here and is written in FloFi: in its chat or on its Automations page. This MCP server cannot create, change, pause, resume, archive or approve automations, and it never moves funds or signs.',
@@ -105,9 +106,11 @@ export function automationTypes(language: Language) {
     mainnetRoutes: { requiresWalletApproval: true, availability: 'CHECK_IN_FLOFI', solana: { provider: 'Jupiter', pair: ['USDC', 'SOL'] },
       bitcoin: { provider: 'Relay', asset: 'BTC', recipientRequired: true, saleWallet: 'UniSat, Xverse or Leather',
         stablecoins: EXECUTION_ROUTES.BTC.map(({ network, quote }) => ({ network, asset: quote })) } },
+    // KAN-114: only a schedule repeats a deposit, in the registry's own markets. Which reserves are open is live: they are chosen in FloFi.
+    recurringDeposits: { protocol: SUPPLY_PROTOCOL, networks: SUPPLY_NETWORKS, availability: 'CHECK_IN_FLOFI', requiresWalletApproval: true },
     marketMonitoring: { priceSource: { ...MARKET_SOURCE, referencePrice: true, realTime: false, maxAgeSeconds: 300 }, ...MARKET_MONITORING[language] },
     conditionExpressions: CONDITION_EXPRESSIONS[language], guardians: { ...GUARDIANS[language], types: GUARDIAN_TYPES.map(type => ({ type, label: guardianTypeText(type, language) })) },
-    kinds: AUTOMATION_KINDS.map(kind => ({ kind, label: translate(language, KIND_LABEL[kind]), description: translate(language, KIND_DESCRIPTION[kind]) })),
+    kinds: AUTOMATION_KINDS.map(kind => ({ kind, label: translate(language, kind === 'SCHEDULED_DCA' ? 'Recurring buy or deposit' : KIND_LABEL[kind]), description: translate(language, KIND_DESCRIPTION[kind]) })),
     executionMode: { mode: EXECUTION_MODE, label: translate(language, 'Ask me before every execution'), description: automationFaq('AUTHORIZATION', language) },
     delegatedExecution: { available: false as const, reason: 'EXECUTOR_FUNDED_GAS_RETIRED' as const, description: automationFaq('DELEGATION_STATUS', language) },
     faq: AUTOMATION_FAQ_TOPICS.map(topic => ({ topic, answer: automationFaq(topic, language) })),

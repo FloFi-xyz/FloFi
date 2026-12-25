@@ -146,6 +146,26 @@ describe('Bitcoin-origin chat and Canvas card', () => {
       expect(actions.bitcoinBridgeStatus).toHaveBeenCalled(); expect(button(host.render(panel), 'Get quote')!.props.disabled).toBe(true); expect(button(host.render(panel), 'Approve and sign in UniSat')).toBeUndefined();
     }
   });
+  it('BUILD-FLOFI-FINANCIAL-RELIABILITY-001 (P01): an approval that already has its deposit opens on it, and offers no quote, settled or not', async () => {
+    const HANDOFF = 'apr_' + 'a'.repeat(26), panel = () => BitcoinBridge({ owner: OWNER, currentPrivyToken: async () => 'token', request, handoffId: HANDOFF });
+    const own = (status: BitcoinBridgeRecord['status'], extra: Partial<BitcoinBridgeRecord> = {}) => { const run = record(status, extra); return { ...run, id: `btcx-${status}`, review: { ...run.review, handoffId: HANDOFF } } as BitcoinBridgeRecord; };
+    const sent = { submittedAt: '2026-12-25T12:00:00Z' } as Partial<BitcoinBridgeRecord>;
+    const open = async (list: readonly BitcoinBridgeRecord[]) => { actions.bitcoinBridgeList.mockResolvedValue({ ok: true, value: list }); host.unmount(); host = new HookHarness(); host.render(panel); await settle(); return host.render(panel); };
+    for (const [run, label] of [[own('SUBMITTED', sent), 'Bitcoin deposit sent'], [own('AWAITING_SIGNATURE'), 'Waiting for your signature in your Bitcoin wallet'], [own('COMPLETED', { ...sent, verdict: 'RECONCILED' }), 'Completed and reconciled'],
+      [own('REFUNDED', { ...sent, verdict: 'REFUNDED' }), 'Refunded and verified']] as const) {
+      const tree = await open([record('SUBMITTED', sent), own('NOT_EXECUTED', { verdict: 'NOT_EXECUTED' }), run]);
+      expect(textOf(tree)).toContain(label); expect(button(tree, 'Get quote')!.props.disabled).toBe(true);
+    }
+    // A deposit of nobody's approval, or one that never left the wallet, is not this approval's.
+    const free = await open([record('SUBMITTED', sent), own('NOT_EXECUTED', { verdict: 'NOT_EXECUTED' })]);
+    expect(button(free, 'Get quote')!.props.disabled).toBe(false);
+    // Paid from another tab meanwhile: the refusal says so, and the card then follows that deposit.
+    actions.bitcoinBridgeSimulate.mockResolvedValue({ ok: false, code: 'BITCOIN_TRANSFER_APPROVAL_ALREADY_USED' }); actions.bitcoinBridgeList.mockResolvedValue({ ok: true, value: [own('SUBMITTED', sent)] });
+    (button(free, 'Get quote')!.props.onClick as () => void)(); await settle();
+    const used = host.render(panel);
+    expect(textOf(used)).toContain('This approval already has a transaction, sent or waiting for a signature. Check it before paying again.'); expect(textOf(used)).toContain('Bitcoin deposit sent');
+    expect(button(used, 'Get quote')!.props.disabled).toBe(true);
+  });
   it('on the Canvas Simulate stage the Review continues to authorization instead of signing', async () => {
     const onContinue = vi.fn(), token = async () => null;
     actions.bitcoinBridgeSimulate.mockResolvedValue({ ok: true, value: record() });

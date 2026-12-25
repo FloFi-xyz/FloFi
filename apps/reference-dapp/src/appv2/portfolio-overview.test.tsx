@@ -78,17 +78,20 @@ describe('the page on the snapshot', () => {
     expect(shown).not.toMatch(/leave out|Everything|Oldest figure|private balance/);
     expect(shown).toMatch(/In wallets \$2,162\.00 In DeFi positions \$5,000\.00 Debt \$1,500\.00/); expect(shown).not.toContain('· partial');
   });
-  it('asks for the connected wallets once, and lists the allocation, the fees and the risk apart, with no list of wallets or of tokens outside FloFi’s list', async () => {
+  it('asks for the connected wallets once, and lists the allocation, the fees and the risk apart, with no list of wallets and no list apart of tokens outside FloFi’s list', async () => {
     const html = await open().settle(), shown = text(html);
     expect(asked).toEqual([{ evm: FIXTURE_EVM, solana: FIXTURE_SOLANA, bitcoin: null, accessToken: null }]);
-    // Owner request of 2026-12-24: neither list is drawn, not even folded away. A priced token outside the catalog still counts, so the allocation adds up to the total.
+    // Owner request of 2026-12-24: neither list is drawn, not even folded away. A token outside the catalog that a total counts is a row of the one table (BUILD-FLOFI-FINANCIAL-RELIABILITY-001, P04).
     expect(shown).not.toMatch(/Connected here|In your account|Wallets EVM|Tokens outside|Not verified by FloFi|0xaaaa…aaaa|tokens? hidden|Anyone can create/); expect(html).not.toContain('<details');
     expect(shown).toMatch(/Allocation By network Base 71\.4% \$5,112\.00 Ethereum 27\.9% \$2,000\.00 Solana 0\.7% \$50\.00/); expect(shown).toMatch(/By protocol Aave V3 69\.8% \$5,000\.00 In wallets 30\.2% \$2,162\.00/);
-    const table = /<table[\s\S]*<\/table>/.exec(html)![0]; expect(text(table)).toBe('Asset Network Wallet Quantity Value ETH Ethereum 0x2222…2222 0.5 $2,000.00 USDC Base 0x1111…1111 100 $100.00 SOL Solana 7xKX…gAsU 0.25 $50.00');
+    const table = /<table[\s\S]*<\/table>/.exec(html)![0]; expect(text(table)).toBe('Asset Network Wallet Quantity Value ETH Ethereum 0x2222…2222 0.5 $2,000.00 USDC Base 0x1111…1111 100 $100.00 SOL Solana 7xKX…gAsU 0.25 $50.00 NOPE Base 0x1111…1111 12 $12.00');
+    expect(shown).toMatch(/In wallets \$2,162\.00/);
     expect(shown).toMatch(/Fees and rewards to collect Not in the total 3\.2 USDC Orca Whirlpools · Solana · 7xKX…gAsU \$3\.20/); expect(shown).toMatch(/Loan risk Aave V3 · Base · 0x1111…1111 Health factor 2\.4666\. Liquidation starts below 1\./);
   });
   it('never says that nothing was found beside a net worth that counts a token outside the list', async () => {
-    const whole = fixtureSnapshot(); answer = ok({ ...whole, rows: whole.rows.filter(row => row.asset.symbol === 'NOPE') } as typeof whole); let shown = text(await open().settle());
+    const whole = fixtureSnapshot(), outside = whole.rows.filter(row => row.asset.symbol === 'NOPE'); answer = ok({ ...whole, rows: outside } as typeof whole); let shown = text(await open().settle());
+    expect(shown).toMatch(/NOPE Base 0x1111…1111 12 \$12\.00/); expect(shown).not.toMatch(/No token of|No balances found/);
+    await release(); answer = ok({ ...whole, rows: outside.map(row => ({ ...row, price: null, valueUsd: null, unpriced: 'NO_PRICE' as const })) } as typeof whole); shown = text(await open().settle()); expect(shown).not.toContain('NOPE Base');
     expect(shown).toContain('No token of FloFi’s list was found on the networks read.'); expect(shown).not.toContain('No balances found');
     await release(); answer = ok({ ...whole, rows: [] } as typeof whole); shown = text(await open().settle()); expect(shown).toContain('No balances found on the networks read.');
   });

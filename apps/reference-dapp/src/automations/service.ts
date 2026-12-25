@@ -31,6 +31,9 @@
  * reads or that the protocol does not state, a recipe FloFi has no way to prepare there. A Guardian changes through a Guardian's own edit only (GUARDIAN_EDIT_REQUIRED), and is bound
  * to the FloFi account that holds the wallet as it is saved. `guardianPrepare` asks the condition again for one target and has a workflow built from what is read now: a draft for
  * the ordinary Simulate, Review and signature. Its alert stays open, and history keeps that it was prepared, without a figure.
+ *
+ * KAN-114, recurring Aave deposits (`supply.ts`). The wallet credited is the rule's owner, bound here from the verified owner and never from input. `create`, `rebind`, `open` and
+ * an `edit` of the deposit itself ask whether the reserve takes it now (a new name, hour or notification moves no other deposit): one proved closed refuses with its own code, and one that could not be read does not (its due slot asks again, and Simulate reads the chain).
  */
 import { started } from '../platform/bounded-reads.ts';
 import { requestHash, type Database } from '@defi-workflow-engine/cloud-runtime';
@@ -63,9 +66,10 @@ import { nextSlotAfter, type Schedule } from './schedule.ts';
 import { MAX_RULES_PER_OWNER, OPEN_OCCURRENCE, type AutomationStore, type EvaluationRecord, type OccurrenceRecord, type Owner, type RuleRecord } from './store.ts';
 import { setTelegramConsent, telegramConsent, ACCOUNT_ID, accountBucket, accountLinksAvailable, accountOfWallet, accountTargetOf, createAccountLinkCode, createLinkCode, ownerBucket, targetsOf, unlinkAccount, unlinkHolderAccount,
   priceCheckBucket, unlinkOwner } from './subscriptions.ts';
+import { SUPPLY_NETWORKS, supplyOf, supplyReserves, supplyStrategy, type ReserveReader } from './supply.ts';
 import { conditionScale, conditionThreshold, INITIAL_TRIGGER_STATE, OBSERVED_ASSETS, type MarketToken, type ObservedAsset } from './trigger.ts';
 import { onceEachRun, recordedRunFacts } from './run-facts.ts';
-import type { ActionView, CapabilityView, ConditionPreviewView, ConditionReportView, GuardianPrepareDetail, GuardianPrepareRequest, HistoryEntryView, LinkCodeView, ObservationView, OccurrenceView, OpenedView, OverviewView, PreparedWorkflowView,
+import type { ActionView, CapabilityView, SupplyCapability, ConditionPreviewView, ConditionReportView, GuardianPrepareDetail, GuardianPrepareRequest, HistoryEntryView, LinkCodeView, ObservationView, OccurrenceView, OpenedView, OverviewView, PreparedWorkflowView,
   ReplacedView, RuleHistoryView, RuleView, RouteCapability, SchedulePatchView } from './views.ts';
 
 export type ServiceDeps = {
@@ -77,6 +81,7 @@ export type ServiceDeps = {
   /** The readings of condition expressions (absent or null: no expression can be saved or opened here). */ readonly conditions?: ConditionObserver | null;
   /** What a Guardian watches, in its owner's own wallet (absent or null: no Guardian can be saved here). */ readonly guardians?: GuardianObserver | null;
   /** Builds the workflow of a Guardian's recipe from the wallet as it is now (`server/guardian-prepare.ts`). Absent: nothing can be prepared here. */ readonly prepareGuardian?: PrepareGuardian;
+  /** Whether an Aave reserve takes a deposit now (`supply.ts`). Absent: not read here, which refuses nothing. */ readonly reserves?: ReserveReader | null;
   /** Whether a channel that can carry automation notifications (Telegram) is enabled on this deployment. */
   readonly telegramAvailable: boolean;
   /**
@@ -117,6 +122,10 @@ function actionView(strategy: StrategySpec | null, token: MarketToken | null = n
       networkLabel: buy ? `${name} → Bitcoin` : `Bitcoin → ${name}`, inputAsset: buy ? route.quote : 'BTC', outputAsset: buy ? 'BTC' : route.quote,
       amount: strategy.amount, slippageBps: strategy.slippageBps ?? null, side: route.side, fundsClass: 'REAL_FUNDS' };
   }
+  const supply = supplyOf(strategy);
+  // What a deposit gives back is a claim on the same asset, so it is one asset on both sides and no side of the market.
+  if (supply) return { protocol: 'AAVE_V3', network: supply.network, networkLabel: NETWORKS[supply.network].label, inputAsset: supply.asset, outputAsset: supply.asset, amount: supply.amount, slippageBps: null, side: null,
+    fundsClass: 'REAL_FUNDS' };
   if (!strategy || strategy.action !== 'swap') return null;
   return { network: strategy.network, networkLabel: NETWORKS[strategy.network].label, inputAsset: strategy.inputAsset, outputAsset: strategy.outputAsset,
     amount: strategy.amount, slippageBps: strategy.slippageBps ?? null, side: sideOf(strategy), fundsClass: NETWORKS[strategy.network].class === 'MAINNET' ? 'REAL_FUNDS' : 'TEST_FUNDS',
@@ -165,14 +174,15 @@ function guardianView(rule: RuleRecord, seen?: GuardianReportView | null): Pick<
 }
 export function ruleView(rule: RuleRecord, pending = 0, first?: ExpressionEvidence | null, seen?: GuardianReportView | null): RuleView {
   const d = rule.definition, c = d.condition;
-  let editRoute;
+  let editRoute, editSupply;
   if (rule.telegramEnabled !== undefined && rule.binding && rule.executionMode === 'CONFIRM_EACH_TIME') {
     try {
       const route = actionRequestOf({ ...rule.binding, source: null }, actionToken(d));
       if (route.kind === 'ROUTE') editRoute = route;
+      if (route.kind === 'SUPPLY') editSupply = route;
     } catch { /* Older bindings remain readable. */ }
   }
-  return { ...editRoute ? { editRoute } : {}, ...rule.telegramEnabled !== undefined ? { telegramEnabled: rule.telegramEnabled } : {}, ...rule.proposal ? { proposalId: rule.proposal.id } : {}, ruleId: rule.ruleId, name: rule.name, kind: rule.kind, state: rule.state, executionMode: rule.executionMode, authorizationId: rule.authorizationId,
+  return { ...editRoute ? { editRoute } : {}, ...editSupply ? { editSupply } : {}, ...rule.telegramEnabled !== undefined ? { telegramEnabled: rule.telegramEnabled } : {}, ...rule.proposal ? { proposalId: rule.proposal.id } : {}, ruleId: rule.ruleId, name: rule.name, kind: rule.kind, state: rule.state, executionMode: rule.executionMode, authorizationId: rule.authorizationId,
     version: rule.version, timezone: rule.timezone,
     schedule: d.schedule ? { frequency: d.schedule.frequency, weekday: d.schedule.weekday, time: d.schedule.time } : null,
     condition: conditionView(c), ...expressionView(rule, first), ...guardianView(rule, seen),
@@ -246,7 +256,8 @@ function tradesToken(strategy: StrategySpec, token: MarketToken): boolean {
  */
 function actionRequestOf(binding: Binding, token: MarketToken | null): ActionRequest {
   if (binding.source) return { kind: 'SAVED_WORKFLOW', workflowId: binding.source.workflowId };
-  const strategy = singleStrategy(binding.strategy), asset = strategy && tradedAssetOf(strategy), side = strategy && sideOf(strategy);
+  const strategy = singleStrategy(binding.strategy), asset = strategy && tradedAssetOf(strategy), side = strategy && sideOf(strategy), supply = supplyOf(strategy);
+  if (supply) return { kind: 'SUPPLY', protocol: 'AAVE_V3', network: supply.network, asset: supply.asset, amount: supply.amount };
   if (strategy?.action === 'bridge' && bitcoinRoute(strategy) && typeof strategy.slippageBps === 'number')
     return { kind: 'ROUTE', asset: 'BTC', ...bitcoinRoute(strategy)!, amount: strategy.amount, slippageBps: strategy.slippageBps };
   // A recurring buy of an exact token names that token again, never the symbol or listed asset its swap resolves to.
@@ -280,8 +291,14 @@ export function createAutomationService(deps: ServiceDeps) {
     const gates = await evaluateWorkflowGates(workflow, deps.runtime, config.policy);
     return { allowed: gates.handoff.allowed, reason: gates.handoff.reason };
   }
-  /** The bound action of a request: a route, or a saved single-swap workflow of this owner (recorded by id, hash and version). */
+  /** The bound action of a request: a route, a deposit credited to this owner, or a saved single-swap workflow of theirs (recorded by id, hash and version). */
   async function bind(owner: Owner, action: ActionRequest): Promise<Binding> {
+    if (action.kind === 'SUPPLY') {
+      // Aave V3 is on EVM networks only, and what is bound credits the rule's owner: another kind of wallet can neither sign it nor hold it.
+      if (owner.namespace !== 'eip155') refuse('AUTOMATION_WALLET_NAMESPACE_MISMATCH');
+      const bound = bindStrategy(supplyStrategy(action, owner.address));
+      return bound.ok ? bound.binding : refuse(bound.code);
+    }
     if (action.kind === 'ROUTE') {
       const route = routeStrategy(action);
       if (!route.ok) refuse(route.code);
@@ -400,6 +417,14 @@ export function createAutomationService(deps: ServiceDeps) {
     if (!gates.allowed) refuse(gates.reason ?? 'AUTOMATION_ACTION_NOT_ENABLED');
   }
 
+  /** Refuses a deposit in a reserve that provably takes none now. One that could not be read is not refused: a failed read says nothing about it. */
+  async function reserveOpen(strategy: StrategySpec | null) {
+    const supply = supplyOf(strategy);
+    if (!supply || !deps.reserves) return;
+    const now = await deps.reserves(supply).catch(() => null);
+    if (now?.state === 'CLOSED') refuse(now.code);
+  }
+
   /** The wallet namespace that must claim a strategy's approval (Solana networks need a Solana wallet). */
   const namespaceOf = (strategy: StrategySpec): Owner['namespace'] => (strategy.action === 'swap' ? strategy.network.startsWith('solana') : bitcoinRoute(strategy)?.network === 'solana') ? 'solana' : 'eip155';
   /** P06: the signed-in account's notification link and whether it holds this wallet (null without an account session or before 0044). */
@@ -461,11 +486,18 @@ export function createAutomationService(deps: ServiceDeps) {
     // CG-008: Solana tokens by exact mint, observed through CoinGecko; a swap of one goes through the Solana mainnet Jupiter route and its gates.
     const solana = routes.find(route => route.asset === 'SOL' && route.network === 'solana');
     const accountHeld = Boolean(account && await held.links() && await held.holder() === account);
+    // KAN-114: the Aave markets a recurring deposit can use, each with the reserves of the registry and whether this deployment hands one to its owner.
+    const supplies = await Promise.all(SUPPLY_NETWORKS.map(async (network): Promise<SupplyCapability> => {
+      const assets = supplyReserves(network).map(reserve => reserve.symbol);
+      const gates = owner.namespace !== 'eip155' ? { allowed: false, reason: 'AUTOMATION_WALLET_NAMESPACE_MISMATCH' }
+        : await gatesOf(supplyStrategy({ kind: 'SUPPLY', protocol: 'AAVE_V3', network, asset: assets[0]!, amount: '1' }, owner.address));
+      return { protocol: 'AAVE_V3', network, networkLabel: NETWORKS[network].label, assets, executable: gates.allowed, reason: gates.reason };
+    }));
     return { accountHeld, priceSource: deps.price.id, priceEvidence: deps.price.id === 'chainlink' ? 'PUBLIC_READ_ONLY' : deps.price.id === 'fixture' ? 'MOCKED' : null,
       // A stablecoin feed configured for the Dashboard portfolio is never an automation trigger asset.
       observable: deps.price.assets.filter((asset): asset is ObservedAsset => (OBSERVED_ASSETS as readonly string[]).includes(asset)), routes, unavailable,
       ...deps.conditions ? { conditionMetrics: [...deps.conditions.metrics()] } : {}, ...deps.guardians ? { guardianMetrics: [...deps.guardians.metrics()] } : {},
-      ...deps.price.reference?.length ? { referencePrices: deps.price.reference as readonly ObservedAsset[] } : {},
+      ...deps.price.reference?.length ? { referencePrices: deps.price.reference as readonly ObservedAsset[] } : {}, supplies,
       tokenPrices: deps.tokens ? { source: deps.tokens.id, maxAgeSeconds: Math.round(deps.tokens.maxAgeMs / 1000), minCheckEveryMinutes: 5 } : null,
       tokenRoute: solana ? { network: 'solana', networkLabel: solana.networkLabel, executable: solana.executable, reason: solana.reason, fundsClass: solana.fundsClass } : null };
   }
@@ -519,7 +551,7 @@ export function createAutomationService(deps: ServiceDeps) {
     return map;
   }
 
-  async function prepareRule(owner: Owner, input: unknown, account: string | null, purpose: 'CREATE' | 'EDIT' | 'PREVIEW', edited: Parameters<typeof firstWatch>[5] = null) {
+  async function prepareRule(owner: Owner, input: unknown, account: string | null, purpose: 'CREATE' | 'EDIT' | 'PREVIEW', edited: Parameters<typeof firstWatch>[5] = null, /** The bound action an edit starts from. */ kept: string | null = null) {
     const now = deps.now(), validated = validateAutomationInput(input, now.getTime());
     if (!validated.ok) refuse(validated.code);
     let v: ValidatedInput = validated.ok ? validated.value : refuse('AUTOMATION_INPUT_INVALID');
@@ -540,6 +572,7 @@ export function createAutomationService(deps: ServiceDeps) {
     if (v.expression && v.definition.condition && single && !(v.definition.condition.asset === 'TOKEN' ? tradesToken(single, v.definition.condition.token) : observedAssetOf(single) === v.definition.condition.asset))
       v = { ...v, definition: { ...v.definition, condition: null, expression: v.expression } };
     if (binding) await bindingAllowed({ definition: v.definition }, binding);
+    if (binding?.workflowHash !== kept) await reserveOpen(single);
     const condition = v.definition.condition;
     if (condition && binding && condition.asset !== 'TOKEN' && observedAssetOf(single!) !== condition.asset) refuse('AUTOMATION_ACTION_ASSET_MISMATCH');
     for (const asset of condition ? condition.asset === 'TOKEN' ? [] : [condition.asset] : v.definition.watch?.assets ?? [])
@@ -571,7 +604,7 @@ export function createAutomationService(deps: ServiceDeps) {
         refuse('AUTOMATION_REPLACE_UNSUPPORTED');
       // One saved by a newer version is not overwritten by what this one understands of it.
       const edited = guarding ? { guardian: parseGuardian(current.definition.guardian) ?? refuse('CONDITION_UNSUPPORTED'), timezone: current.timezone } : null;
-      const { now, v, bitcoinSource, binding, nextEvaluationAt, schedule, first, seen } = await prepareRule(owner, input, account, 'EDIT', edited);
+      const { now, v, bitcoinSource, binding, nextEvaluationAt, schedule, first, seen } = await prepareRule(owner, input, account, 'EDIT', edited, current.binding?.workflowHash ?? null);
       if (v.kind !== current.kind || v.expiresAt?.getTime() !== current.expiresAt?.getTime() ||
           canonical(binding?.source) !== canonical(current.binding?.source)) refuse('AUTOMATION_REPLACE_UNSUPPORTED');
       const definition = bitcoinSource ? { ...v.definition, bitcoinSource, bitcoinAccount: account! } : v.definition;
@@ -660,6 +693,7 @@ export function createAutomationService(deps: ServiceDeps) {
       const binding = rule.binding!.source ? await bind(owner, { kind: 'SAVED_WORKFLOW', workflowId: rule.binding!.source.workflowId })
         : (() => { const b = bindStrategy(rule.binding!.strategy); return b.ok ? b.binding : refuse(b.code); })();
       await bindingAllowed(rule, binding);
+      await reserveOpen(singleStrategy(binding.strategy));
       const updated = await store.rebind(owner, ruleId, expectedVersion, binding, now);
       for (const o of await store.listOccurrences(owner, { ruleId, limit: 50 }, now))
         if (o.handoffId) await deps.handoffs.revokeForRequester(o.handoffId, ruleScope(ruleId), now).catch(() => null);
@@ -697,6 +731,7 @@ export function createAutomationService(deps: ServiceDeps) {
           const route = routeStrategy(v.action), rebuilt = route.ok ? bindStrategy(route.strategy) : null;
           if (!rebuilt?.ok || rebuilt.binding.workflowHash !== binding.workflowHash) refuse('STRATEGY_STALE');
         }
+        if (v.action?.kind === 'SUPPLY' && (await bind(owner, v.action)).workflowHash !== binding.workflowHash) refuse('STRATEGY_STALE');
         if (binding.source) {
           const saved = await savedWorkflows(owner).get(binding.source.workflowId);
           if (sourceDrift(binding.source, saved ? { workflowHash: savedWorkflowHash(saved.workflow), version: saved.version } : null)) refuse('AUTOMATION_WORKFLOW_CHANGED');
@@ -750,6 +785,9 @@ export function createAutomationService(deps: ServiceDeps) {
       // An expression is asked again now. After the withdrawal: a condition that no longer holds leaves no earlier link that still would.
       const unmet = await conditionRefusal(rule, now);
       if (unmet) { deps.log.info('automation.open_refused', { rule: rule.ruleId, occurrence: occurrenceId, code: unmet }); refuse(unmet); }
+      // Nor does a deposit go on to a reserve that closed since it was proposed, or that nobody asked about: a worker of the release before recurring deposits records one without its amount.
+      if (supplyOf(singleStrategy(o.strategy)) && !o.spend) refuse('STRATEGY_STALE');
+      await reserveOpen(singleStrategy(o.strategy));
       const approval = await requestApproval({ origin: config.origin, scheme, handoffs: deps.handoffs, allow: deps.allow, runtime: deps.runtime, policy: config.policy,
         rules: AUTOMATION_HANDOFF_RULES, now }, automationRequester(rule, o), o.strategy, o.workflowHash!);
       if (!approval.ok) refuse(approval.code);

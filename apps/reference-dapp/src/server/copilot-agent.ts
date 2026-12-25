@@ -415,7 +415,7 @@ const ON_DEMAND_NAMES: readonly string[] = Object.freeze(ON_DEMAND_TOOLS.map(too
 export const OPEN_WORKFLOW_TOOL_NAME = 'open_workflow_capabilities';
 const OPEN_WORKFLOW_TOOL = { type: 'function', name: OPEN_WORKFLOW_TOOL_NAME, strict: false,
   description: 'Adds these capabilities to your tools for the rest of this turn: propose, change or remove workflow steps (swap, send, bridge, lending, adding liquidity), plan steps for a goal, manage ' +
-    'existing liquidity positions, and create or change alerts, scheduled price reports and scheduled or conditional purchases and sales. Call it when the user wants one of these done and they ' +
+    'existing liquidity positions, and create or change alerts, scheduled price reports, scheduled Aave deposits and scheduled or conditional purchases and sales. Call it when the user wants one of these done and they ' +
     'are not in your tools yet. It shows the user nothing.',
   parameters: object({}) };
 /**

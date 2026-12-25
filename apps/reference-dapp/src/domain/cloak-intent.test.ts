@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { ownPublicDestination, parseCloakIntent, privateAgentQuestion, privateFollowUp, privateShareTurn, type SharePending } from './cloak-intent';
+import { ownPublicDestination, parseCloakIntent, privateAgentQuestion, privateFollowUp, privateShareTurn, saysMoney, withAsset, type SharePending } from './cloak-intent';
 import { requestsPrivacy } from './copilot-conversation';
 
 describe('BUILD-PRIVACY-004 local Cloak intent', () => {
@@ -367,5 +367,96 @@ describe('BUILD-FLOFI-PRODUCT-EVOLUTION-001 P07 withdrawals to the own public wa
     expect(parseCloakIntent('pagar 5 USDC de forma privada para a carteira do João')).not.toMatchObject({ ownWallet: true });
     expect(ownPublicDestination('send it to my wallet')).toBe(true);
     expect(ownPublicDestination("send it to my friend's wallet")).toBe(false);
+  });
+});
+
+/** KAN-108 (BUILD-FLOFI-FINANCIAL-RELIABILITY-001, P02). KNOWN before it: "send $5 of SOL privately" was a draft of 5 SOL, "use US$ 5" on a SOL deposit made it 5 SOL, and "5 USD" was dropped without a word. */
+describe('an amount said in dollars', () => {
+  const PAYEE = 'cloak_' + '5'.repeat(44), OTHER = 'cloak_' + '6'.repeat(44), WALLET = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';
+  it.each([
+    // Of an asset that is not a dollar coin it is a value: the quantity is asked for, and none is on the draft.
+    [`send $5 of SOL privately to ${PAYEE}`, { kind: 'transfer', asset: 'SOL', usd: '5', recipient: PAYEE }], [`send $5 SOL privately to ${PAYEE}`, { kind: 'transfer', asset: 'SOL', usd: '5', recipient: PAYEE }],
+    [`envie 5 dólares em SOL de forma privada para ${PAYEE}`, { kind: 'transfer', asset: 'SOL', usd: '5', recipient: PAYEE }], ['deposit 5 dollars worth of SOL to my private balance', { kind: 'deposit', asset: 'SOL', usd: '5' }],
+    ['deposite US$ 7,50 em BRS no meu saldo privado', { kind: 'deposit', asset: 'BRS', usd: '7.50' }], ['sacar 5 dólares de SOL do saldo privado', { kind: 'withdraw', asset: 'SOL', usd: '5' }],
+    ['swap 5 USD of SOL to USDC privately', { kind: 'swap', output: 'USDC', usd: '5' }], ['troque US$5 de SOL por USDT com Cloak', { kind: 'swap', output: 'USDT', usd: '5' }],
+    // No asset was named, so USD is no coin: which one is asked for too.
+    [`send 5 USD privately to ${PAYEE}`, { kind: 'transfer', usd: '5', recipient: PAYEE }], ['deposit 5 USD to my private balance', { kind: 'deposit', usd: '5' }], ['deposite US$ 5 no meu saldo privado', { kind: 'deposit', usd: '5' }],
+    ['deposit 5usd to my private balance', { kind: 'deposit', usd: '5' }], ['withdraw 5 USD from my private balance to my wallet', { kind: 'withdraw', usd: '5', ownWallet: true }], ['sacar U$5 do meu saldo privado', { kind: 'withdraw', usd: '5' }],
+    // Dollars of a dollar coin the person named are that many of it, as in a purchase of bitcoin.
+    ['deposit $5 in USDC to my private balance', { kind: 'deposit', asset: 'USDC', amount: '5', usd: '5' }], ['deposite 5 dólares em USDT no meu saldo privado', { kind: 'deposit', asset: 'USDT', amount: '5', usd: '5' }],
+    [`withdraw $5 of USDC from my private balance to ${WALLET}`, { kind: 'withdraw', asset: 'USDC', amount: '5', usd: '5', recipient: WALLET }], [`send US$ 5 USDC privately to ${PAYEE}`, { kind: 'transfer', asset: 'USDC', amount: '5', usd: '5', recipient: PAYEE }],
+    ['deposit $5SOL to my private balance', { kind: 'deposit', asset: 'SOL', usd: '5' }], ['deposit $5 of my SOL to my private balance', { kind: 'deposit', asset: 'SOL', usd: '5' }],
+  ])('%s', (text, expected) => {
+    expect(parseCloakIntent(text)).toEqual(expected); expect(requestsPrivacy(text)).toBe(true);
+    // Never a share of the balance, whatever else the message says.
+    expect(privateShareTurn(text, undefined)).toBeUndefined();
+  });
+  it('reads every way the sign is written, and takes no other quantity for money', () => {
+    for (const said of ['USD$5', 'USD $5', '$ 5', 'US $5', 'U$S 5', 'USD: 5', 'usd5', '5$', '5 US$', '5 bucks', '5 (USD)', '5 in dollars', '$5 USD', '$US 5'])
+      expect(parseCloakIntent(`deposit ${said} of SOL to my private balance`), said).toEqual({ kind: 'deposit', asset: 'SOL', usd: '5' });
+    for (const [said, asset, amount] of [['5 USDC', 'USDC', '5'], ['USDT 5', 'USDT', '5'], ['0.5 SOL', 'SOL', '0.5'], ['5 BRS', 'BRS', '5']] as const) { expect(saysMoney(said)).toBe(false); expect(parseCloakIntent(`deposit ${said} to my private balance`)).toEqual({ kind: 'deposit', asset, amount }); }
+    // An address may begin like a currency and a figure.
+    const address = 'EUR7' + WALLET.slice(4); expect(parseCloakIntent(`withdraw 5 USDC from my private balance to ${address}`)).toEqual({ kind: 'withdraw', asset: 'USDC', amount: '5', recipient: address });
+  });
+  it('gives no quantity when two amounts, a share or a list leave open whose the dollars are, and the request stays private', () => {
+    for (const text of ['deposit 5 USD and then 10 USD to my private balance', 'deposit 3 SOL, about 400 USD, to my private balance', 'deposit 1,000 USD to my private balance'])
+      { const seed = parseCloakIntent(text); expect(seed, text).toMatchObject({ kind: 'deposit' }); expect(seed, text).not.toHaveProperty('amount'); expect(requestsPrivacy(text), text).toBe(true); }
+    expect(parseCloakIntent('withdraw half of my SOL, 5 USD, from my private balance')).toEqual({ kind: 'withdraw', asset: 'SOL' });
+    const each = parseCloakIntent(`pay 5 USD each privately to ${PAYEE} and ${OTHER}`); expect(each).toEqual({ kind: 'batch', lines: `${PAYEE}\n${OTHER}` });
+    const chain = parseCloakIntent('deposit 5 USD of SOL to my private balance then swap SOL to USDC'); expect(chain?.amount ?? null).toBeNull(); expect(chain?.next?.amount ?? null).toBeNull();
+    // Reais are not dollars, and no quantity of the asset either.
+    for (const text of ['envie R$ 5 de SOL de forma privada', 'envie 5 reais de SOL de forma privada', 'deposit €5 of SOL to my private balance']) expect(parseCloakIntent(text)?.amount ?? null, text).toBeNull();
+    for (const said of ['R$ 5', 'R $ 5', 'BRL 500', '500 BRL', 'EUR 5', 'C$5', '$5 CAD', '¥500', '500 reais', '£5', '5 pounds', 'HKD 500', 'SGD 5', '$5 HKD', '50 MZN']) for (const asset of ['SOL', 'USDC'])
+      expect(parseCloakIntent(`deposite ${said} em ${asset} no meu saldo privado`), said).toEqual({ kind: 'deposit', asset });
+  });
+  it('takes no part of a figure for the whole of it: thousands, scales, ranges and signs are asked for again', () => {
+    for (const said of ['US$ 5 mil', '$5k', '$5 million', '5 mil dólares', '5k USD', 'US$ 5.000', '$1,000', '1.000,50 dólares', '1 500 dólares', 'US$ 1 500', '5-10 USD', '$5-10', '$5 to $10', '5 a 10 dólares', '-5 USD', '$1e3', '$.50', '2 mil e 500 dólares', 'mil e 500 dólares', '2k 500 USD', '5 dólares e 50 centavos', '5 dollars and 50 cents', '5 dólares e meio', '$5 and a half'])
+      for (const asset of ['SOL', 'USDC']) { const seed = parseCloakIntent(`deposite ${said} em ${asset} no meu saldo privado`); expect([seed?.amount, seed?.usd], `${said} ${asset}`).toEqual([undefined, undefined]); }
+    // Beside an address that starts or ends in digits the figure is whole.
+    expect(parseCloakIntent(`withdraw 5 USD from my private balance to ${WALLET}`)).toEqual({ kind: 'withdraw', usd: '5', recipient: WALLET });
+    expect(parseCloakIntent(`send privately to ${PAYEE} $5 of SOL`)).toEqual({ kind: 'transfer', asset: 'SOL', usd: '5', recipient: PAYEE });
+  });
+  it('remembers that a quantity was said in dollars, so another asset never inherits it', () => {
+    const usdc = parseCloakIntent('deposit $5 in USDC to my private balance')!, named = privateFollowUp('USDC', { kind: 'deposit', usd: '5' })!;
+    for (const prior of [usdc, named]) for (const text of ['actually SOL', 'pode ser SOL', 'na verdade BRS', 'use SOL']) {
+      const next = privateFollowUp(text, prior)!; expect(next, text).toMatchObject({ kind: 'deposit', usd: '5' }); expect(next, text).not.toHaveProperty('amount');
+      expect(privateFollowUp('USDC', next), text).toEqual({ kind: 'deposit', asset: 'USDC', amount: '5', usd: '5' });
+    }
+    // A quantity of its own is carried as before, and ends what was said in dollars.
+    const own = privateFollowUp('actually 5 USDC', usdc)!; expect(own).toEqual({ kind: 'deposit', asset: 'USDC', amount: '5' }); expect(privateFollowUp('actually SOL', own)).toEqual({ kind: 'deposit', asset: 'SOL', amount: '5' });
+    expect(privateFollowUp('tudo', { kind: 'withdraw', asset: 'USDC', amount: '5', usd: '5' })).toEqual({ kind: 'withdraw', asset: 'USDC', amount: 'max' });
+    // A draft an earlier release changed keeps the dollars beside a newer quantity: the quantity stands.
+    expect(privateFollowUp('repeat', { kind: 'withdraw', asset: 'USDC', amount: '7', usd: '5' })).toEqual({ kind: 'withdraw', asset: 'USDC', amount: '7' });
+    expect(withAsset({ kind: 'deposit', asset: 'USDC', amount: '7', usd: '5' }, 'USDT')).toEqual({ kind: 'deposit', asset: 'USDT', amount: '7' });
+    expect(withAsset(usdc, 'SOL')).toEqual({ kind: 'deposit', asset: 'SOL', usd: '5' }); expect(withAsset(own, 'SOL')).toEqual({ kind: 'deposit', asset: 'SOL', amount: '5' });
+  });
+  it('changes nothing in a list of payments, and keeps no old amount beside a value it could not read', () => {
+    expect(privateFollowUp('actually $5', { kind: 'batch', asset: 'USDC', lines: `${PAYEE} 20\n${OTHER} 30` })).toBeNull();
+    for (const text of ['actually $1,000', 'use BRL 500', 'na verdade EUR 50', 'mude para 5 mil dólares']) expect(privateFollowUp(text, { kind: 'deposit', asset: 'SOL', amount: '1' }), text).toEqual({ kind: 'deposit', asset: 'SOL' });
+  });
+  it('reads a long message at once', () => {
+    const started = performance.now(), sol = { kind: 'deposit', asset: 'SOL', amount: '1' } as const;
+    for (const text of ['it,'.repeat(300) + ' x $5', 'corrijcorrij'.repeat(80) + ' $5', '1.'.repeat(4_000) + ' USD', '$5 '.repeat(2_500), '9'.repeat(8_000) + ' USD', 'US '.repeat(2_500) + '$5']) { privateFollowUp(text, sol); parseCloakIntent('deposit to my private balance ' + text); }
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+  it('corrects a draft to a value in dollars, never to that quantity of its asset and never leaving the old one', () => {
+    const sol = { kind: 'deposit', asset: 'SOL', amount: '1' } as const, usdc = { kind: 'withdraw', asset: 'USDC', amount: '2', recipient: WALLET } as const;
+    for (const text of ['5 USD', '$5', 'make it 5 USD', 'actually $5', 'mude para 5 USD', 'na verdade 5 dólares', 'use US$ 5', 'agora 5 dólares, por favor', '5 dólares em SOL']) {
+      expect(privateFollowUp(text, sol), text).toEqual({ kind: 'deposit', asset: 'SOL', usd: '5' });
+      if (!/SOL/.test(text)) expect(privateFollowUp(text, usdc), text).toEqual({ kind: 'withdraw', asset: 'USDC', amount: '5', usd: '5', recipient: WALLET });
+    }
+    expect(privateFollowUp('use 5 USD of USDC', sol)).toEqual({ kind: 'deposit', asset: 'USDC', amount: '5', usd: '5' }); expect(privateFollowUp('5 USD', { kind: 'balance' })).toBeNull();
+    // Another operation is a request of its own, and its dollars stay with it.
+    expect(privateFollowUp('agora quero sacar 5 USD', sol)).toBeUndefined();
+  });
+  it('waits for the quantity through the next answers, and lets go of the dollars once it is said', () => {
+    const open = { kind: 'deposit', usd: '5' } as const;
+    expect(privateFollowUp('SOL', open)).toEqual({ kind: 'deposit', asset: 'SOL', usd: '5' }); expect(privateFollowUp('USDC', open)).toEqual({ kind: 'deposit', asset: 'USDC', amount: '5', usd: '5' });
+    expect(privateFollowUp('0.03 SOL', { ...open, asset: 'SOL' })).toEqual({ kind: 'deposit', asset: 'SOL', amount: '0.03' }); expect(privateFollowUp('actually 7', { ...open, asset: 'SOL' })).toEqual({ kind: 'deposit', asset: 'SOL', amount: '7' });
+    // Only the person's own word is the whole balance.
+    expect(privateShareTurn('use 100%', { ...open, asset: 'SOL' })).toEqual({ seed: { kind: 'deposit', asset: 'SOL', amount: '100%' }, correction: true });
+  });
+  it('tells a model which fields are missing and nothing of the value', () => {
+    const asked = privateAgentQuestion({ kind: 'deposit', usd: '5' }, 'EN'); expect(asked?.missing).toEqual(['ASSET', 'AMOUNT']); expect(JSON.stringify(asked)).not.toMatch(/5|usd|dollar/i);
   });
 });
