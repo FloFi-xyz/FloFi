@@ -26,6 +26,12 @@ export function scheduleOfFields({ frequency, weekday, time, calendar: c = EMPTY
     case 'CUSTOM': return canonicalSchedule({ frequency, weekday: null, time, times: [time, ...c.times], ...c.by === 'WEEK' ? { weekdays: c.weekdays } : { monthDays: c.monthDays } });
   }
 }
+/** What is still to be chosen before these fields are a schedule, as the code of its message. Null: nothing of the calendar. */
+export function calendarIssue({ frequency, calendar: c = EMPTY_CALENDAR }: Pick<ScheduleFields, 'frequency' | 'calendar'>): 'AUTOMATION_DAYS_REQUIRED' | 'AUTOMATION_FIRST_DATE_REQUIRED' | 'AUTOMATION_TIME_REQUIRED' | null {
+  if (frequency === 'BIWEEKLY') return dateOf(c.from) ? null : 'AUTOMATION_FIRST_DATE_REQUIRED';
+  if (frequency !== 'CUSTOM') return null;
+  return !(c.by === 'WEEK' ? c.weekdays : c.monthDays).length ? 'AUTOMATION_DAYS_REQUIRED' : c.times.every(validTime) ? null : 'AUTOMATION_TIME_REQUIRED';
+}
 /** A saved schedule as its fields. */
 export function fieldsOfSchedule(s: ScheduleShape): { readonly frequency: Frequency; readonly weekday: string; readonly time: string; readonly calendar: Calendar } {
   return { frequency: s.frequency, weekday: String(s.weekday ?? 1), time: s.time, calendar: { ...EMPTY_CALENDAR, ...s.from !== undefined ? { from: s.from } : {},
@@ -49,7 +55,7 @@ export function readCalendar(value: unknown): Calendar | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const c = value as Record<string, unknown>, days = (list: unknown, max: number, most: number) => Array.isArray(list) && list.length <= most && new Set(list).size === list.length && list.every(day => Number.isInteger(day) && day >= 1 && day <= max);
   return typeof c.from === 'string' && (c.from === '' || dateOf(c.from)) && typeof c.monthDay === 'string' && /^([1-9]|[12][0-9]|3[01])$/.test(c.monthDay) && (c.by === 'WEEK' || c.by === 'MONTH')
-    && days(c.weekdays, 7, 7) && days(c.monthDays, 31, MAX_MONTH_DAYS) && Array.isArray(c.times) && c.times.length < MAX_TIMES && c.times.every(validTime)
+    && days(c.weekdays, 7, 7) && days(c.monthDays, 31, MAX_MONTH_DAYS) && Array.isArray(c.times) && c.times.length < MAX_TIMES && c.times.every(time => time === '' || validTime(time))
     ? { from: c.from, monthDay: c.monthDay, by: c.by, weekdays: c.weekdays as number[], monthDays: c.monthDays as number[], times: c.times as string[] } : null;
 }
 export const isFrequency = (value: unknown): value is Frequency => (FREQUENCIES as readonly unknown[]).includes(value);

@@ -29,8 +29,8 @@ import { automationRunLabel, pendingSignatures } from './automation-run-status';
 import { WalletProof, type useWalletProof } from './wallet-proof';
 import { ZoneChoice } from './zone-choice';
 import { ChosenDays, FirstDateInput, MonthDaySelect, ScheduleOutlook } from './schedule-fields';
-import { fieldsOfSchedule, FREQUENCY_LABEL, scheduleOfFields, withFrequency } from '../domain/schedule-fields';
-import { FREQUENCIES } from '../automations/schedule';
+import { calendarIssue, fieldsOfSchedule, FREQUENCY_LABEL, scheduleOfFields, withFrequency } from '../domain/schedule-fields';
+import { FREQUENCIES, validTimeZone } from '../automations/schedule';
 import { nodesOf } from '../automations/expression';
 import type { ReviewView } from '../delegation/views';
 import { AuthorizationReview, DelegatedAuthorizations, DelegatedCreate, DELEGATION_ERROR_TEXT, useDelegation } from './delegated-automations';
@@ -39,7 +39,7 @@ import { bindingViolation, NO_LIMITS } from '../automations/limits';
 import { endsBeforeFirstRun, movedBy, planBy, validateAutomationInput, type AutomationInput } from '../automations/definition';
 import { automationCapabilityIssue } from '../domain/copilot-automation';
 import { readAutomationHandoff, type AutomationHandoff } from '../domain/automation-link';
-import { movedOf, operationOf, planSlippage } from '../automations/plan';
+import { movedOf, named as assetName, operationOf, planSlippage } from '../automations/plan';
 import { PlanChoice, PlanSummary } from './automation-plan';
 import { browserZone, conditionCheck, deposits, draftOfPlan, draftOfRoute, draftOfReuse, draftOfRule, draftOfSupply, editableRule, editedInput, initialDraft, inputOf, plannedOf, planOwner, plans, planSpend, reusableRule, type AutomationForm as Draft, type Traded } from '../domain/automation-form';
 export { draftOfRoute, draftOfRule } from '../domain/automation-form';
@@ -51,7 +51,7 @@ import { DEFAULT_SLIPPAGE_BPS, bpsToPercent, percentToBps } from '../domain/slip
 export { bpsToPercent, percentToBps } from '../domain/slippage-policy';
 import { StatusTag } from './dashboard/dashboard-status';
 // The label maps and the schedule / condition / action text are shared with the Copilot, Telegram and MCP (`automations/explain.ts`).
-import { actionAssets, actionText, calendarDate, conditionText, depositText, ERROR_TEXT, KIND_LABEL, nextCheckText, OCCURRENCE_LABEL, OUTCOME_LABEL, planErrorText, RECURRING_DEPOSIT, RECURRING_PLAN, ruleKindLabel, scheduleText, STATE_LABEL, tokenLabel, usd, WEEKDAYS } from '../automations/explain';
+import { actionAssets, actionText, calendarDate, conditionText, depositText, ERROR_TEXT, KIND_LABEL, nextCheckText, OCCURRENCE_LABEL, OUTCOME_LABEL, workflowRunText, planErrorText, RECURRING_DEPOSIT, RECURRING_PLAN, ruleKindLabel, scheduleText, STATE_LABEL, tokenLabel, usd, WEEKDAYS } from '../automations/explain';
 import { conditionLeaves, draftOf, draftSentence, expressionTokens, newerConditionText, newPredicate, ruleCondition, ruleConditionText, sourcesOf, startingPredicate, type DraftPredicate, type DraftPrice } from '../domain/condition-draft';
 import type { Language } from '../i18n/language';
 import { ConditionPreview, ConditionReadings, focusConditionProblem, sourceText } from './condition-report';
@@ -312,7 +312,8 @@ export function HistoryPanel({ history, onClose }: { history: RuleHistoryView; o
     {history.occurrences.length ? <ul className="automation-history-list">{history.occurrences.map(o => <li key={o.occurrenceId}>
       <When iso={o.dueAt} zone={zone}/> · {t(OCCURRENCE_LABEL[o.state] ?? o.state)}{o.outcome && OUTCOME_LABEL[o.outcome] && o.outcome !== 'APPROVAL_APPLIED' ? <> · {t(OUTCOME_LABEL[o.outcome])}</> : null}
       {o.approval?.status === 'APPLIED' && o.approval.runsComplete === false && <> · {t('Run status could not be read now — not evidence that nothing was sent')}</>}
-      {o.approval?.status === 'APPLIED' && o.approval.runsComplete !== false && o.approval.runs.length === 0 && <> · {t(o.approval.runsTruncated
+      {o.approval?.workflow && <> · {workflowRunText(o.approval.workflow, language)}</>}
+      {o.approval?.status === 'APPLIED' && !o.approval.workflow && o.approval.runsComplete !== false && o.approval.runs.length === 0 && <> · {t(o.approval.runsTruncated
         ? 'No run of this proposal among this wallet\'s recent runs — older runs were not checked' : 'No run of this exact proposal recorded yet')}</>}
       {o.approval?.runs.map(r => <span key={r.executionId}> · {t(automationRunLabel(r))}
         {r.evidenceEnvironment && <> ({t('evidence')}: {r.evidenceEnvironment})</>} · <a href={`/app/dashboard/runs/${encodeURIComponent(r.executionId)}`}>{t('Open run')}</a></span>)}
@@ -383,6 +384,8 @@ export function CreateForm({ editing, reusing, capabilities, owner, busy, run, i
   const heading = useRef<HTMLHeadingElement | null>(null), reuseKey = useRef('');
   if (reusing && !reuseKey.current) reuseKey.current = `reuse.${crypto.randomUUID()}`;
   const move = (next: number) => { setStep(next); onStepChange?.(next); setIssue(null); requestAnimationFrame(() => heading.current?.focus()); };
+  /** The form as it is when an answer comes back, not as it was when it was asked for. */
+  const nowDraft = useRef(d); nowDraft.current = d;
   const update = (patch: Partial<Draft>) => { const next = { ...d, ...patch }; setD(next); onDraftChange?.(next); setIssue(null); setPlanIssue(null); };
   /** Another asset to deposit: what was typed of the one before, its amount and its caps, is not a number of this one. */
   const depositOf = (supplyAsset: string) => ({ supplyAsset, amount: '', maxPerExecution: '', periodAmount: '' });
@@ -475,10 +478,12 @@ export function CreateForm({ editing, reusing, capabilities, owner, busy, run, i
       requestAnimationFrame(() => focusConditionProblem(document));
       return;
     }
+    const incomplete = d.kind === 'PRICE_TRIGGER' ? null : calendarIssue(d);
+    if (incomplete) { setIssue(incomplete); return; }
     let input: AutomationInput;
     try {
       input = editing ? editedInput(d, editing) : inputOf(d);
-    } catch { setIssue('AUTOMATION_EXPIRY_INVALID'); return; }
+    } catch { setIssue(validTimeZone(d.timezone) ? 'AUTOMATION_EXPIRY_INVALID' : 'AUTOMATION_ZONE_INVALID'); return; }
     const valid = validateAutomationInput(input, Date.now());
     if (!valid.ok) { setIssue(valid.code); return; }
     if (!editing && endsBeforeFirstRun(valid.value.definition.schedule, valid.value.expiresAt, Date.now())) { setIssue('AUTOMATION_EXPIRES_BEFORE_FIRST_RUN'); return; }
@@ -519,7 +524,7 @@ export function CreateForm({ editing, reusing, capabilities, owner, busy, run, i
   const field = (label: string, control: ReactNode, wide = false) => <label className={wide ? 'automation-field automation-field-wide' : 'automation-field'}>{label}{named(control, label)}</label>;
   const periodSelect = (value: string, onChange: (v: string) => void, label: string) => <select aria-label={t(label)} value={value} onChange={e => onChange(e.currentTarget.value)}>{['DAY', 'WEEK', 'MONTH'].map(p => <option key={p} value={p}>{t(p.toLowerCase())}</option>)}</select>;
   /** A cap by its label, with what it is counted in: the coin a purchase spends, the asset a sale sells, or the one a deposit puts in. */
-  const spent = repeating ? planSpend(d)?.asset ?? '' : supplying ? d.supplyAsset : route ? d.side === 'BUY' ? route.quote : route.base : '', capped = (label: string) => spent ? `${t(label)} (${spent})` : t(label);
+  const spent = repeating ? assetName(planSpend(d)?.asset ?? '') : supplying ? d.supplyAsset : route ? d.side === 'BUY' ? route.quote : route.base : '', capped = (label: string) => spent ? `${t(label)} (${spent})` : t(label);
   const checkEverySelect = <select value={d.every} onChange={e => set('every', e.currentTarget.value)}>{Array.from(new Set(['5', '15', '30', '60', '240', '1440', d.every])).map(m => <option key={m} value={m}>{t('{0} minutes', m)}</option>)}</select>;
   const expression = checked?.ok ? checked.expression : null, hours = d.kind !== 'PRICE_TRIGGER' || Boolean(expression && nodesOf(expression.root).some(node => node.op === 'DURING'));
   return <form className="automation-form automation-guided" aria-label={t(editing ? 'Edit automation' : reusing ? 'New automation from an ended one' : 'Create an automation')} onSubmit={event => void submit(event)}>
@@ -541,9 +546,11 @@ export function CreateForm({ editing, reusing, capabilities, owner, busy, run, i
           {field(t('Prepare'), <select value={d.source} onChange={e => set('source', e.currentTarget.value as Draft['source'])}><option value="ROUTE">{t('A buy or a sell')}</option>{d.kind === 'SCHEDULED_DCA' && (markets.length > 0 || supplying) && <option value="SUPPLY">{t('A deposit in Aave')}</option>}{(capabilities.plans || repeating) && <option value="PLAN">{t('A saved workflow')}</option>}{d.kind === 'PRICE_TRIGGER' && <option value="NONE">{t('Nothing — notify me only')}</option>}</select>)}
 
           {repeating && <>
-            {(!editing && !reusing || !d.plan) && <PlanChoice owner={owner} plan={d.plan} name={d.name} disabled={busy} onChange={(plan, name) => update({ ...plan ? draftOfPlan(plan) : { plan: null, amount: '' }, name })}/>}
-            {(editing || reusing) && d.plan && <div className="automation-field-wide"><PlanSummary plan={d.plan}/></div>}
-            {d.plan && operationOf(d.plan) && field(t('Amount ({0})', operationOf(d.plan)!.asset), <input inputMode="decimal" value={d.amount} onChange={e => set('amount', e.currentTarget.value.trim())} required/>)}
+            {(!editing && !reusing || !d.plan) && <PlanChoice owner={owner} plan={d.plan} shown={plannedOf(d)} disabled={busy} onChange={(plan, workflow) => { const at = nowDraft.current; if (!plans(at)) return;
+              // A limit is a number of what the plan before it moved.
+              const next = { ...at, maxPerExecution: '', periodAmount: '', ...plan ? draftOfPlan(plan) : { plan: null, amount: '' }, name: at.name || workflow }; nowDraft.current = next; setD(next); onDraftChange?.(next); setIssue(null); setPlanIssue(null); }}/>}
+            {(editing || reusing) && d.plan && <div className="automation-field-wide"><PlanSummary plan={plannedOf(d) ?? d.plan}/></div>}
+            {d.plan && operationOf(d.plan) && field(t('Amount ({0})', assetName(operationOf(d.plan)!.asset)), <input inputMode="decimal" value={d.amount} onChange={e => set('amount', e.currentTarget.value.trim())} required/>)}
           </>}
           {supplying && <>
             {field(t('Network'), <select required value={d.network} onChange={e => { const network = e.currentTarget.value; update({ network, ...markets.find(item => item.network === network)?.assets.includes(d.supplyAsset) ? {} : depositOf('') }); }}><option disabled value="">{t('Choose a network')}</option>
@@ -621,7 +628,7 @@ export function CreateForm({ editing, reusing, capabilities, owner, busy, run, i
       {field(t('Expires on'), <input type="date" disabled={Boolean(editing)} value={d.expires} onChange={e => set('expires', e.currentTarget.value)}/>)}
     </div></details></>}
     {step >= 2 && <div className="automation-review-summary"><strong>{d.name}</strong>{/* While a condition is written its editor already says it whole. */ !(several && step === 2) && <p>{summary}</p>}
-      {d.kind !== 'PRICE_TRIGGER' && <ScheduleOutlook fields={d} timezone={d.timezone}/>}
+      {d.kind !== 'PRICE_TRIGGER' && <ScheduleOutlook fields={d} timezone={d.timezone} next={!editing && !reusing}/>}
       {/* A link from a chat opens here: the clock its hours are on is chosen without going back. */}
       {step === 3 && !editing && hours && <ZoneChoice value={d.timezone} disabled={busy} onChange={timezone => set('timezone', timezone)}/>}
       {d.asset === 'BTC' && d.source === 'ROUTE' && d.kind !== 'DAILY_WATCH' && <p>{d.side === 'BUY' ? 'Bitcoin' : `Bitcoin ${effectiveRoute?.bitcoinSource} → ${d.quote}`} · {d.recipient}</p>}

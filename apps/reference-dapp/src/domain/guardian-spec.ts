@@ -67,7 +67,7 @@ export type GuardianCall = ({ readonly op: 'LIST' | 'ATTENTION' | 'STATUS' } & A
 export type GuardianCallCode = 'CALL_INVALID' | 'OP_INVALID' | 'FIELD_UNKNOWN' | 'FIELD_NOT_TAKEN' | 'FIELD_INVALID' | 'VALUE_NOT_LISTED' | 'NUMBER_INVALID' | 'NUMBER_OUT_OF_RANGE' | 'NUMBER_MISMATCH' | 'NAME_INVALID' | 'WINDOW_INVALID'
   | 'WHICH_REQUIRED' | 'PLACES_REQUIRED' | 'GUARDIANS_REQUIRED' | 'GUARDIANS_TOO_MANY' | 'TYPE_REQUIRED' | 'NETWORK_NOT_WATCHED' | 'PROTOCOL_NOT_OF_TYPE' | 'PROTOCOL_NOT_ON_NETWORK' | 'ASSET_INVALID' | 'ASSETS_TOO_MANY' | 'ONE_ASSET_REQUIRED'
   | 'CONDITIONS_REQUIRED' | 'CONDITIONS_TOO_MANY' | 'CONDITION_INVALID' | 'CONDITION_TWICE' | 'JOIN_REQUIRED' | 'METRIC_NOT_OF_TYPE' | 'COMPARISON_REQUIRED' | 'THRESHOLD_REQUIRED' | 'THRESHOLD_NOT_TAKEN' | 'THRESHOLD_INVALID' | 'UNIT_REQUIRED'
-  | 'UNIT_NOT_OF_METRIC' | 'CHANGE_NOT_MEASURED' | 'CHANGE_SIGN' | 'MARKETS_NOT_TAKEN' | 'HEALTH_FACTOR_ONLY_ON_AAVE' | 'SUSTAINED_INVALID'
+  | 'UNIT_NOT_OF_METRIC' | 'CHANGE_NOT_MEASURED' | 'CHANGE_SIGN' | 'MARKETS_NOT_TAKEN' | 'HEALTH_FACTOR_ONLY_ON_AAVE' | 'NOT_READ_THERE' | 'SUSTAINED_INVALID'
   | 'MODE_CONFLICT' | 'STEP_REQUIRED' | 'STEP_NOT_OF_TYPE' | 'GOAL_REQUIRED' | 'GOAL_INVALID' | 'COIN_REQUIRED' | 'COIN_NOT_THERE' | 'RANGE_INVALID' | 'SLIPPAGE_INVALID' | 'KEEP_INVALID';
 /** `stored`: the code the reader of a stored Guardian gives for the same, which a connected app is answered with. */
 export type GuardianRefusal = { readonly ok: false; readonly code: GuardianCallCode; readonly field: string; readonly detail: string; readonly stored: string };
@@ -151,6 +151,10 @@ export function guardianNowhere({ type, protocols = [], networks = [], condition
   if (elsewhere) return refusal('PROTOCOL_NOT_ON_NETWORK', at('networks'), `${elsewhere} has no positions on ${networks.map(networkName).join(' or ')}. Ask the person which one they mean.`);
   const onlyElsewhere = withoutHealth(protocols, networks), health = conditions?.findIndex(item => item.metric === 'HEALTH_FACTOR') ?? -1;
   if (onlyElsewhere && health >= 0) return refusal('HEALTH_FACTOR_ONLY_ON_AAVE', at(`conditions[${health}].metric`), 'Only Aave states a health factor. Elsewhere use LIQUIDATION_DISTANCE or LTV, and ask the person for that number.', CONDITION);
+  const asks = (metric: GuardianMetric) => conditions?.findIndex(item => item.metric === metric) ?? -1, claims = asks('CLAIMABLE_USD'), loss = asks('IMPERMANENT_LOSS'), readOnly = protocols.length > 0 && protocols.every(name => name === 'Raydium CLMM');
+  if (onlyElsewhere && claims >= 0) return refusal('NOT_READ_THERE', at(`conditions[${claims}].metric`), 'FloFi reads the rewards to claim of Aave only. Tell the person, and offer another figure.', CONDITION);
+  if (readOnly && loss >= 0) return refusal('NOT_READ_THERE', at(`conditions[${loss}].metric`), 'Impermanent loss needs a position opened in FloFi, which opens none on Raydium. Tell the person, and offer another figure.', CONDITION);
+  if (readOnly && prepare) return refusal('NOT_READ_THERE', at('prepare'), 'FloFi only reads Raydium positions: it prepares nothing for them. Offer an alert.', RECIPE);
   return onlyElsewhere && prepare?.untilMetric === 'HEALTH_FACTOR' ? refusal('HEALTH_FACTOR_ONLY_ON_AAVE', at('prepare.untilMetric'), 'Only Aave states a health factor. Elsewhere the goal is an LTV: ask the person for it.', RECIPE) : null;
 }
 /** A repayment that ends where the alert is still on is two numbers in each other's place. Null: it is not. */

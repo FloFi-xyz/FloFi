@@ -253,7 +253,7 @@ export function signingGate(store: Pick<AccountStore, 'consumeProof'>, wallets: 
         const session = await (request.ecosystem === 'solana' ? currentSolanaSession() : currentWalletSession()), proven = session?.account === resolved.value.owner ? session.account : null;
         const host = await platformStateHost(process.env);
         const code = await externalWalletRequestRefusal(host.db, { tenantId: host.tenantId, workflowId: workflow.workflowId,
-          flow: backendFlowOf(context.flow), executionId: context.runId, principal: proven, live: config.enabled && config.live, record }) ?? (proven ? null : 'WALLET_SESSION_REQUIRED');
+          flow: backendFlowOf(context.flow), executionId: context.runId, principal: proven, live: config.enabled && config.live, record, sends: true }) ?? (proven ? null : 'WALLET_SESSION_REQUIRED');
         if (code) return { ok: false, code };
       }
       const deliveryRefusal = await managedOwnerDeliveryRefusal(context, resolved.value.owner, record);

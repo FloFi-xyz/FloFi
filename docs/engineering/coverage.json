@@ -4611,6 +4611,10 @@
     "app.workflow-runs.remote-facts": {
       "path": "apps/reference-dapp/src/workflow-runs/remote-facts.test.ts",
       "stage": "unit"
+    },
+    "app.components.automation-plan": {
+      "path": "apps/reference-dapp/src/components/automation-plan.test.tsx",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -5083,7 +5087,8 @@
     "app.server.price-history",
     "app.server.pool-volume",
     "app.server.aave-rewards",
-    "app.workflow-runs.remote-facts"
+    "app.workflow-runs.remote-facts",
+    "app.components.automation-plan"
   ],
   "modules": [
     {
@@ -7312,7 +7317,8 @@
         "app.components.condition-editor",
         "app.components.condition-report",
         "app.components.copilot-automation-calls",
-        "app.components.schedule-fields"
+        "app.components.schedule-fields",
+        "app.components.automation-plan"
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."

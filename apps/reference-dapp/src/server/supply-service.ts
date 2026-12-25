@@ -327,6 +327,16 @@ export function createSupplyService(input:{rpc:SupplyRpc;rpcs?:Readonly<Partial<
         const prior=await text(lease);
         if(prior!==null){
           const entries=prior.trimEnd().split('\n').map(line=>JSON.parse(line) as typeof entry),last=entries.at(-1)!;
+          // BUILD-FLOFI-AUTOMATION-COMPLETE-001: the same request, made again by the proven owner after one that its wallet never sent, takes over the nonce that one left behind: two transactions of one
+          // number can never both land. Without this, a declined occurrence held every later one until the wallet sent something else.
+          if(!record.recoveryOf&&followed?.over&&followed.unsent&&last.id===followed.id&&record.ownerProven&&last.step===entry.step&&JSON.stringify(last.transaction)===JSON.stringify(entry.transaction)){
+            await checkSupplyIntent();await reserveBorrowIntent();await reserveRepayIntent();
+            await log.extend(lease,new TextEncoder().encode(prior+(prior.endsWith('\n')?'':'\n')+JSON.stringify(entry)+'\n'),bytes=>{
+              const history=new TextDecoder('utf-8',{fatal:true}).decode(bytes).trimEnd().split('\n').map(line=>JSON.parse(line) as typeof entry);
+              if(history.some(item=>!SUPPLY_RUN_ID.test(item.id))||new Set(history.map(item=>item.id)).size!==history.length)throw new Error('SUPPLY_STORE_CORRUPT');
+            });
+            return;
+          }
           // A completed EIP-7702 call can leave the owner nonce unchanged. Reuse it only
           // after independently proving the prior economic intent completed exactly once.
           if((review.borrow||review.repay||review.withdraw)&&(!record.recoveryOf||review.repay&&last.step==='APPROVAL'&&record.priorApproval?.runId===last.id)){
@@ -343,16 +353,6 @@ export function createSupplyService(input:{rpc:SupplyRpc;rpcs?:Readonly<Partial<
               const unchanged=JSON.stringify(history)===JSON.stringify(entries);
               const extended=history.length===entries.length+1&&JSON.stringify(history.slice(0,-1))===JSON.stringify(entries)&&JSON.stringify(history.at(-1))===JSON.stringify(entry);
               if(!unchanged&&!extended)throw new Error('SUPPLY_STORE_CORRUPT');
-            });
-            return;
-          }
-          // BUILD-FLOFI-AUTOMATION-COMPLETE-001: the same request, made again by the proven owner after one that its wallet never sent, takes over the nonce that one left behind: two transactions of one
-          // number can never both land. Without this, a declined occurrence held every later one until the wallet sent something else.
-          if(!record.recoveryOf&&followed?.over&&followed.unsent&&last.id===followed.id&&record.ownerProven&&last.step===entry.step&&JSON.stringify(last.transaction)===JSON.stringify(entry.transaction)){
-            await checkSupplyIntent();await reserveBorrowIntent();await reserveRepayIntent();
-            await log.extend(lease,new TextEncoder().encode(prior+(prior.endsWith('\n')?'':'\n')+JSON.stringify(entry)+'\n'),bytes=>{
-              const history=new TextDecoder('utf-8',{fatal:true}).decode(bytes).trimEnd().split('\n').map(line=>JSON.parse(line) as typeof entry);
-              if(history.some(item=>!SUPPLY_RUN_ID.test(item.id))||new Set(history.map(item=>item.id)).size!==history.length)throw new Error('SUPPLY_STORE_CORRUPT');
             });
             return;
           }

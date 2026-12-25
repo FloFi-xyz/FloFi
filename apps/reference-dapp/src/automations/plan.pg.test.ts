@@ -177,6 +177,40 @@ describe('a proposal its owner did not finish', () => {
   });
 });
 
+describe('a prompt its owner closed', () => {
+  const opened = async () => {
+    const s = setup(); await s.h.service().create(OWNER_A, monthly(transfer())); s.h.set('2026-11-05T09:00:30Z'); await s.dispatch();
+    const { claimed } = await s.open(), run = s.flows.ownerExecutes(TRANSFER, OWNER_A.address, claimed.workflow, 'PENDING'), says = (state: string, extras: object, needsObservation: boolean) => Object.assign(run, { status: state, needsObservation, attempts: [{ step: 'TRANSFER', state, transactionHash: null }], recordExtras: extras });
+    const step = async () => (await t.db.query<{ state: string }>('SELECT state FROM workflow_run_steps')).rows[0]!.state;
+    return { s, claimed, says, step };
+  };
+  it('binds the step to nothing: another request can be made and is the one that counts', async () => {
+    const { s, claimed, says, step } = await opened();
+    says('SUBMITTING', {}, true); await s.observe(); expect(await step()).toBe('AWAITING_OWNER');
+    // Unanswered, the next occurrence of the same payment would wait for it. The runs of the flow are the database's own here.
+    says('NOT_FOUND', { notSubmitted: true, walletDiagnostic: { rejectionCode: 4001 } }, false); await s.observe(); expect(await step()).toBe('AWAITING_OWNER');
+    s.flows.ownerExecutes(TRANSFER, OWNER_A.address, claimed.workflow, 'RECONCILED'); await s.observe(); await s.dispatch();
+    expect((await s.occurrences())[0]).toMatchObject({ state: 'COMPLETED', outcome: 'EXECUTION_RECONCILED' });
+  });
+  it('holds the next one of the same payment while nobody knows what the wallet did with it', async () => {
+    const { s, claimed } = await opened(), id = 'btx-' + '3'.repeat(32), flow = (await t.db.query<{ flow: string }>('SELECT flow FROM workflow_run_steps')).rows[0]!.flow;
+    await t.db.query(`INSERT INTO execution_logs (tenant_id, namespace, name, kind, version, segment_count, byte_length, content_sha256) VALUES ('default', 'x', $1, 'RUN', 1, 1, 1, repeat('0', 64)) ON CONFLICT DO NOTHING`, [id]); await t.db.query(`INSERT INTO workflows (tenant_id, workflow_id) VALUES ('default', $1) ON CONFLICT DO NOTHING`, [claimed.workflowId]);
+    await t.db.query(`INSERT INTO execution_runs (tenant_id, run_id, flow, namespace, log_name, workflow_id, provenance, status, needs_observation, attention_required, has_evidence, log_version, created_at, updated_at, owner_account)
+      VALUES ('default', $1, $2, 'x', $1, $3, 'MOCKED', 'SUBMISSION_RESULT_UNKNOWN', true, false, false, 1, now(), now(), $4)`, [id, flow, claimed.workflowId, OWNER_A.address]);
+    s.h.set('2026-12-05T09:00:30Z'); await s.dispatch(); const next = (await s.h.service().overview(OWNER_A)).pending.find(o => o.state === 'PENDING_OWNER')!;
+    expect(await refusal(s.h.service().open(OWNER_A, next.occurrenceId))).toBe('AUTOMATION_PREVIOUS_UNSETTLED'); await t.db.query('UPDATE execution_runs SET needs_observation = false'); expect(await refusal(s.h.service().open(OWNER_A, next.occurrenceId))).toBe('NO_REFUSAL');
+  });
+  it('is over an hour after its own time and counts against nothing, also when it was only prepared; without the refusal of the wallet it stays open', async () => {
+    for (const [state, extras, ends] of [['NOT_FOUND', { notSubmitted: true, walletDiagnostic: { rejectionCode: 4001 } }, true], ['PREPARED', {}, true], ['NOT_FOUND', { notSubmitted: true, walletDiagnostic: { invoked: false } }, false], ['SUBMISSION_RESULT_UNKNOWN', {}, false]] as const) {
+      await t.db.query('TRUNCATE automation_notifications, automation_evaluations, automation_occurrences, automation_rules, work_items, mcp_handoffs, workflow_runs CASCADE');
+      const { s, says } = await opened(); says(state, extras, state === 'SUBMISSION_RESULT_UNKNOWN'); await s.observe();
+      const closes = new Date((await t.db.query<{ expires_at: string }>('SELECT expires_at FROM automation_occurrences')).rows[0]!.expires_at).getTime();
+      s.h.set(new Date(closes + 61 * 60_000).toISOString()); await s.observe(); await s.dispatch();
+      expect((await s.occurrences())[0], `${state} ${JSON.stringify(extras)}`).toMatchObject(ends ? { state: 'DISMISSED', outcome: 'EXECUTION_EXPIRED' } : { state: 'APPROVAL_CREATED' });
+    }
+  });
+});
+
 describe('a batch payment, which its owner signs as one request', () => {
   const batch = { version: 1, action: 'batch_payment', network: 'base', asset: 'USDC', recipients: [{ recipient: PAYEE, amount: '10' }, { recipient: '0x' + 'e5'.repeat(20), amount: '15' }] } as unknown as StrategySpec;
   const due = async () => { const s = setup({ groups: true }), rule = await s.h.service().create(OWNER_A, monthly(batch)); s.h.set('2026-11-05T09:00:30Z'); await s.dispatch(); return { s, rule }; };
@@ -310,6 +344,43 @@ describe('its first wallet request', () => {
     await t.db.query(`UPDATE automation_rules SET state = 'ACTIVE' WHERE rule_id = $1`, [rule.ruleId]);
     await t.db.query(`UPDATE automation_occurrences SET state = 'DISMISSED', outcome = 'AUTOMATION_ARCHIVED', decided_at = now()`);
     expect(await ask()).toBe('AUTOMATION_OCCURRENCE_NOT_OPEN');
+    // What the wallet signed in its last moment is not sent either.
+    expect(await ask({ sends: true })).toBe('AUTOMATION_OCCURRENCE_NOT_OPEN');
+  });
+  /** The same payment open in two browsers, each with a run of its own. `begin` prepares a request and `send` lets it reach the chain. */
+  async function twoBrowsers() {
+    const s = setup(), now = new Date(), time = new Date(now.getTime() - 600_000).toISOString().slice(11, 16);
+    s.h.set(new Date(now.getTime() - 3_600_000)); await s.h.service().create(OWNER_A, monthly(transfer(), { schedule: { frequency: 'DAILY', weekday: null, time, timezone: 'UTC' } }));
+    s.h.set(now); await s.dispatch();
+    const { claimed } = await s.open(), flow = (await t.db.query<{ flow: string }>('SELECT flow FROM workflow_run_steps')).rows[0]!.flow, refused = new Set<string>();
+    await t.db.query(`INSERT INTO workflows (tenant_id, workflow_id) VALUES ('default', $1) ON CONFLICT DO NOTHING`, [claimed.workflowId]);
+    const browser = async (n: number) => {
+      const id = 'btx-' + String(n).repeat(32);
+      await t.db.query(`INSERT INTO execution_logs (tenant_id, namespace, name, kind, version, segment_count, byte_length, content_sha256) VALUES ('default', 'x', $1, 'RUN', 1, 1, 1, repeat('0', 64)) ON CONFLICT DO NOTHING`, [id]);
+      await t.db.query(`INSERT INTO execution_runs (tenant_id, run_id, flow, namespace, log_name, workflow_id, provenance, status, needs_observation, attention_required, has_evidence, log_version, created_at, updated_at, owner_account)
+        VALUES ('default', $1, $2, 'x', $1, $3, 'MOCKED', 'SIMULATED', false, false, false, 1, now(), now(), $4)`, [id, flow, claimed.workflowId, OWNER_A.address]);
+      const ask = (sends: boolean) => externalWalletRequestRefusal(t.db, { tenantId: 'default', workflowId: claimed.workflowId!, flow, executionId: id, principal: OWNER_A.address, live: false, record: { review: { workflow: claimed.workflow } }, sends, refused: async other => refused.has(other) });
+      return { id, begin: () => ask(false), send: () => ask(true), decline: () => refused.add(id),
+        attempt: (state: string, step = 'TRANSFER') => t.db.query(`INSERT INTO execution_attempts (tenant_id, attempt_id, run_id, step, state, reconciled) VALUES ('default', $1 || '.' || $3, $1, $3, $2, false) ON CONFLICT (tenant_id, attempt_id) DO UPDATE SET state = $2`, [id, state, step]) };
+    };
+    return { desk: await browser(1), phone: await browser(2) };
+  }
+  it('one approval open in two browsers reaches the chain once: the request belongs to the one that asked last, and neither can send for the other', async () => {
+    const { desk, phone } = await twoBrowsers();
+    expect(await desk.begin()).toBeNull(); await desk.attempt('PREPARED'); expect(await phone.begin()).toBeNull(); await phone.attempt('PREPARED');
+    // Both wallets signed. Only the last one that asked is let through.
+    expect(await desk.send()).toBe('AUTOMATION_OPEN_ELSEWHERE'); expect(await phone.send()).toBeNull();
+    // Let through and not written yet, sent, and landed: the other one stays out all the way, and the same one can go on.
+    expect(await desk.begin()).toBe('AUTOMATION_OPEN_ELSEWHERE'); for (const state of ['SUBMITTING', 'PENDING', 'CONFIRMED']) { await phone.attempt(state); expect(await desk.begin(), state).toBe('AUTOMATION_OPEN_ELSEWHERE'); expect(await desk.send(), state).toBe('AUTOMATION_OPEN_ELSEWHERE'); }
+    expect(await phone.send()).toBeNull();
+  });
+  it('asked at the same moment, one of them is let through', async () => {
+    const { desk, phone } = await twoBrowsers(); await desk.begin(); await desk.attempt('PREPARED'); await phone.begin(); await phone.attempt('PREPARED');
+    const answers = await Promise.all([desk.send(), phone.send(), desk.send(), phone.send()]); expect(new Set([answers[0], answers[2]])).not.toEqual(new Set([null])); expect([desk, phone].filter((_, i) => answers[i] === null)).toHaveLength(1);
+  });
+  it('passes to another browser once the wallet refused, never on the word of a page that a prompt is not open; an approval of the token holds nothing', async () => {
+    const { desk, phone } = await twoBrowsers(); await desk.begin(); await desk.send(); await desk.attempt('CONFIRMED', 'APPROVAL'); await desk.attempt('NOT_FOUND');
+    expect(await phone.begin()).toBe('AUTOMATION_OPEN_ELSEWHERE'); desk.decline(); expect(await phone.begin()).toBeNull(); expect(await phone.send()).toBeNull(); expect(await desk.send()).toBe('AUTOMATION_OPEN_ELSEWHERE');
   });
 });
 

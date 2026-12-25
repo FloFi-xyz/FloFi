@@ -38,7 +38,7 @@ import { networkIdentity } from './network-registry.ts';
 import { tokenNetwork, type TokenNetwork } from './automation-token.ts';
 import type { Workflow } from './initial-workflow';
 import { canonicalSchedule, sameSchedule, scheduleShape, type Frequency } from '../automations/schedule.ts';
-import { fieldsOfSchedule, isFrequency, readCalendar, scheduleOfFields, type Calendar } from './schedule-fields.ts';
+import { calendarIssue, fieldsOfSchedule, isFrequency, readCalendar, scheduleOfFields, type Calendar } from './schedule-fields.ts';
 
 /** The card's node id on the Canvas (never a workflow node: the workflow, its hash and its Review are unchanged by it). */
 export const AUTOMATION_CARD_ID = 'flofi-automation-card';
@@ -186,8 +186,9 @@ export function automationLinkIssue(card: AutomationCard, workflow: Workflow, no
   const found = operationAt(workflow, nodeId, routes, plans), plan = plans?.get(nodeId);
   if (found?.plan) return card.kind === 'SCHEDULED_DCA' && card.purchase ? CARD_ISSUE.PURCHASE_MISMATCH : null;
   if (!found && plan && !plan.ok) return planErrorText(plan.code, plan.step ?? undefined, plan.strategy ?? null, language);
-  if (connected(workflow, nodeId)) return CARD_ISSUE.OPERATION_LINKED;
+  // Until the server read the Canvas nothing is known of a workflow with several steps either.
   if (!routes) return routesRefusal(refusal) ?? CARD_ISSUE.ROUTES_LOADING;
+  if (connected(workflow, nodeId)) return CARD_ISSUE.OPERATION_LINKED;
   const route = routes.get(nodeId);
   if (!route) return CARD_ISSUE.OPERATION_UNSUPPORTED;
   if (card.kind === 'SCHEDULED_DCA' && card.purchase && !matchesPurchase(route, card.purchase)) return CARD_ISSUE.PURCHASE_MISMATCH;
@@ -247,10 +248,13 @@ export function checkAutomationCard(card: AutomationCard, workflow: Workflow, ro
   const listed = route?.asset === 'TOKEN' ? null : route, token = route?.asset === 'TOKEN' ? route.token : null;
   const capability = listed ? capabilities?.routes.find(r => r.asset === listed.asset && r.network === listed.network && (listed.asset !== 'BTC' || r.quote === listed.quote && r.side === listed.side)) : undefined;
   let input: AutomationInput;
-  if (card.expression) {
+  // What was written for a condition stays on the card while another type is looked at, and says nothing of that one.
+  if (card.kind === 'PRICE_TRIGGER' && card.expression) {
     const checked = checkDraft(card.expression, Number(card.every), card.timezone, now);
     if (!checked.ok) return { ok: false, issue: [...checked.issues.values()][0]?.text ?? checked.message };
   }
+  const missing = card.kind === 'PRICE_TRIGGER' ? null : calendarIssue(card);
+  if (missing) return issue(missing);
   try { input = automationCardInput(card, route, route?.asset === 'BTC' && route.side === 'SELL' ? capability?.bitcoinSource : undefined, plan, now); } catch { return issue('AUTOMATION_INPUT_INVALID'); }
   const valid = validateAutomationInput(input, now);
   if (!valid.ok) return issue(valid.code);
@@ -295,6 +299,7 @@ export function cardOfRule(rule: RuleView, owner: string, key: string, position:
 /** The schedule change a bound card asks for (the engine's replacement), or null while the card shows the rule's own schedule. */
 export function cardSchedulePatch(card: AutomationCard, rule: RuleView): SchedulePatchView | null {
   if (!rule.schedule || rule.expression !== undefined || rule.executionMode !== 'CONFIRM_EACH_TIME' || (rule.state !== 'ACTIVE' && rule.state !== 'PAUSED') || rule.attention) return null;
+  if (calendarIssue(card)) return null;
   const next = scheduleShape(canonicalSchedule(scheduleOfFields(card)));
   return sameSchedule(next, rule.schedule) ? null : next;
 }

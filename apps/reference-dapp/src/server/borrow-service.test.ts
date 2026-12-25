@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {describe,it,expect} from 'vitest';
+import {describe,it,expect,vi} from 'vitest';
 import {mkdtemp} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -22,6 +22,19 @@ describe('Borrow uses durable shared execution and recovery',()=>{
     expect(observed.evidence?.bundle.reconciliation.debt[0]!.amount).toBe('10000');
     expect(observed.evidence?.publicExecution).toMatchObject({rateMode:2,walletDelta:'10000',debtDelta:'10000',postHealthFactor:'860000000000000000000'});
     await expect(s.begin(begin.record.id,SUPPLY_OWNER,workflow())).rejects.toThrow();
+  });
+  // BUILD-FLOFI-AUTOMATION-COMPLETE-001: next month's loan is this one byte for byte. One that was prepared and never left its page keeps neither it nor the wallet's number.
+  it('the same loan asked again after one that was never sent takes its place and its nonce, for the wallet\'s proven owner alone',async()=>{
+    const {m,service:s}=await setup();
+    try{
+      vi.useFakeTimers({toFake:['Date'],now:Date.now()});const first=await prepare(s);const again=async(proven:boolean)=>{const r=await s.simulate(workflow(),SUPPLY_OWNER);await s.review(r.id,r.review.commitment,workflow());if(proven)await s.proveOwner(r.id,SUPPLY_OWNER);return s.begin(r.id,SUPPLY_OWNER,workflow());};
+      // Its Review can still begin it: it holds the loan.
+      await expect(again(true)).rejects.toThrow('SUPPLY_NONCE_ALREADY_RESERVED');
+      vi.setSystemTime(Date.parse(first.record.review.expiresAt)+1_000);await expect(again(false)).rejects.toThrow('SUPPLY_NONCE_ALREADY_RESERVED');
+      const second=await again(true);expect(second.record.attempts[0]).toMatchObject({step:'BORROW',state:'PREPARED',nonce:first.record.attempts[0]!.nonce});
+      await expect(s.handoff(first.record.id,'BORROW',true)).rejects.toThrow();await s.handoff(second.record.id,'BORROW',true);
+      const hash=await m.rpc('MOCK_submit',[second.transaction]) as string;await s.report(second.record.id,'BORROW',{kind:'HASH',hash});expect((await s.observe(second.record.id)).verdict).toBe('RECONCILED');expect(m.transactions).toHaveLength(1);
+    }finally{vi.useRealTimers();}
   });
   it('recovers uncertain submission by observing the existing transaction, never a second Borrow',async()=>{
     const {m,input,service:s}=await setup(),b=await prepare(s);await s.handoff(b.record.id,'BORROW',true);

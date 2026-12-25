@@ -114,6 +114,10 @@ describe('Automation card: an existing automation is shown as it is', () => {
     // A token by its network and address is a subject of the card like any other: only its own fields decide what it shows.
     expect(canvasUnsupported(rule({ kind: 'DAILY_WATCH', action: null as unknown as RuleView['action'], watch: { assets: [], tokens: [BONK] } }))).toBeNull();
   });
+  it('a condition written for a trigger stops nothing of another type, and what is not chosen yet is named', () => {
+    const base = { ...cardOfRule(rule(), owner, 'abcdef0123456789'), ruleId: null, owner: null, name: 'Watch', kind: 'DAILY_WATCH' as const, watch: ['ETH' as const], expression: { op: 'IS', id: 'c1', metric: 'PRICE', comparison: 'LT', value: '', subject: null } as never }, check = (patch: object) => checkAutomationCard({ ...base, ...patch }, flow([node('swap')]), routes([['swap', route]]), capabilities, NOW);
+    expect(check({})).toMatchObject({ ok: true }); expect(check({ kind: 'PRICE_TRIGGER' }).ok).toBe(false); expect(check({ frequency: 'CUSTOM' })).toEqual({ ok: false, issue: 'Choose at least one day.' }); expect(check({ frequency: 'BIWEEKLY' })).toEqual({ ok: false, issue: 'Choose the first date.' });
+  });
   it('asks only for the schedule change the engine supports, and for none on a rule it cannot change', () => {
     const shown = cardOfRule(rule(), owner, 'abcdef0123456789');
     expect(cardSchedulePatch(shown, rule())).toBeNull();

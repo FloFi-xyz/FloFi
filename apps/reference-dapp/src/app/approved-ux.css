@@ -233,6 +233,7 @@
 .automation-card-grid .composer-recipient{margin:0}
 /* BUILD-FLOFI-PRODUCT-FIX-008: one control height for every field of the card (the V2 settings' own), its token pills drawn as the other cards' are. */
 .automation-card-grid{align-items:end;gap:8px 6px}
+.automation-card-date{display:block}.automation-card-date input{width:100%;min-width:0;color-scheme:inherit}
 .automation-card-label{color:var(--muted);font-size:11px;font-weight:600}
 .automation-card-fields .composer-recipient-input{height:36px;padding:0 12px;border-color:var(--v2-line,var(--line));border-radius:999px;background:var(--v2-paper,var(--paper));font-size:13px;font-weight:500}
 .automation-card-fields .composer-recipient-input:hover:not(:focus):not(:disabled){border-color:var(--v2-blue-light,var(--accent-border))}

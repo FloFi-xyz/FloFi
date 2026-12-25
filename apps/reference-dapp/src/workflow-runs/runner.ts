@@ -224,7 +224,7 @@ async function confirmPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
         const pinnedExecutionId = pinned && step.outcome?.kind === 'OWNER_RUN' ? step.outcome.executionId : null;
         verdict = await observeOwnerStep(deps.runtime, { flow: step.flow!, wallet, workflowHash: step.workflowHash!, claimedAt: step.claimedAt!,
           chain: NETWORK_CHAINS[network], now, ownerWallets: run.wallets,
-          ...(pinnedExecutionId ? { pinnedExecutionId } : {}) });
+          ...(pinnedExecutionId ? { pinnedExecutionId } : {}), ...run.requester.kind === 'AUTOMATION_RULE' ? { gated: true } : {} });
       }
       if ((verdict.verdict === 'OPEN' || verdict.verdict === 'UNAVAILABLE') && step.code === OWNER_EXECUTION_CLAIMED)
         return afterAttention(deps, run, OWNER_EXECUTION_CLAIMED);

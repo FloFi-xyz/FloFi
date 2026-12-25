@@ -138,6 +138,16 @@ describe('explainRuleStatus (recorded facts only)', () => {
       .toMatch(/^Latest recorded evaluation: .*observed ETH \$3,120\.50/);
     expect(explainRuleStatus(priceRule({ lastEvaluationAt: '2026-11-09T09:00:00.000Z', lastObservation: latest }), history, [], 'EN').lines[1]).toMatch(/^Latest recorded evaluation: /);
   });
+  // BUILD-FLOFI-AUTOMATION-COMPLETE-001: a repeated operation has one workflow run and no run of a flow beside it.
+  it('says how far a repeated operation went, never that nothing is recorded of one that was sent', () => {
+    const run = (state: string, steps: readonly string[], code: string | null = null, patch: Partial<OccurrenceView> = {}, language: 'EN' | 'PT' = 'EN') => explainRuleStatus(rule(), [], [occurrence({ state: 'APPROVAL_CREATED', ...patch,
+      approval: { status: 'APPLIED', runs: [], runsComplete: true, workflow: { state, current: 0, code, steps: steps.map(step => ({ state: step, transactionHash: null })) } } })], language).text;
+    for (const [text, said] of [[run('COMPLETED', ['RECONCILED'], null, { state: 'COMPLETED', outcome: 'EXECUTION_RECONCILED' }), 'It was confirmed on the network.'], [run('COMPLETED', ['RECONCILED', 'RECONCILED'], null, {}, 'PT'), 'As 2 etapas foram confirmadas na rede.'], [run('RUNNING', ['RECONCILED', 'AWAITING_OWNER']), '1 of 2 steps confirmed so far.'],
+      [run('RUNNING', ['AWAITING_OWNER']), 'That does not mean that nothing was sent.'], [run('ATTENTION', ['UNCERTAIN'], null, {}, 'PT'), 'Não repita.'], [run('CANCELLED', ['SKIPPED'], 'WALLET_BATCH_OUTCOME_UNKNOWN'), 'is not known yet'], [run('HALTED', ['RECONCILED', 'FAILED']), 'It ended with 1 of 2 steps confirmed.']] as const) {
+      expect(text).toContain(said); expect(text).not.toMatch(/No run of it is recorded|Nenhuma execução dela foi registrada/); }
+    const over = run('FAILED', ['BLOCKED'], 'WORKFLOW_RUN_EXPIRED', { state: 'DISMISSED', outcome: 'EXECUTION_EXPIRED' }); expect(over).toContain('It ended without being sent.'); expect(over).toContain('is over: '); expect(over).not.toContain('You dismissed');
+    expect(explainRuleStatus(rule(), [], [occurrence({ state: 'DISMISSED', outcome: 'DISMISSED' })], 'EN').text).toContain('You dismissed the proposal');
+  });
   it('reports attention, notification failures and recorded run error codes as recorded', () => {
     const r = explainRuleStatus(rule({ attention: 'WORKFLOW_CHANGED' }), [entry('2026-11-09T09:00:00.000Z', 'WORKFLOW_CHANGED')], [occurrence({ state: 'COMPLETED',
       notifications: [{ channel: 'TELEGRAM', status: 'FAILED', code: 'CHANNEL_SEND_FAILED' }],

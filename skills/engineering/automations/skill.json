@@ -38,7 +38,12 @@
       "apps/reference-dapp/src/app/guardian-*",
       "apps/reference-dapp/src/app/api/guardians/*",
       "apps/reference-dapp/src/channels/guardians*",
-      "apps/reference-dapp/src/appv2/guardian*"
+      "apps/reference-dapp/src/appv2/guardian*",
+      "apps/reference-dapp/src/components/schedule-fields*",
+      "apps/reference-dapp/src/domain/schedule-fields*",
+      "apps/reference-dapp/src/domain/price-series*",
+      "apps/reference-dapp/src/state/copilot-plan*",
+      "apps/reference-dapp/src/server/aave-rewards*"
     ],
     "keywords": [
       "automation",

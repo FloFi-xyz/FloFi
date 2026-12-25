@@ -215,8 +215,10 @@ export async function userFundedPass(deps: UserFundedPassDeps, run: RunRecord): 
     const answer = await lostBatchAnswer(deps, run, g, over);
     if (answer === 'RECOVERED') return { ...settled(run), progressed: true };
     // Expired before the chain could say (a deadline not final yet, a provider that did not answer): asked again for an hour, never closed as unknown for that.
-    const since = Math.max(lapsed ? 0 : run.expiresAt.getTime(), g.validUntil?.getTime() ?? 0);
-    if (over && (answer === 'OPEN' || answer === 'UNREAD') && now.getTime() < since + LOST_ANSWER_PATIENCE_MS) return settled(run, ADVANCE_TRANSIENT_RETRY_MS);
+    // One that ends with its occurrence is waited for as long from that moment.
+    const patient = lapsed ? !await deps.store.automationFirstStepClosed(run, new Date(now.getTime() - LOST_ANSWER_PATIENCE_MS))
+      : now.getTime() < Math.max(run.expiresAt.getTime(), g.validUntil?.getTime() ?? 0) + LOST_ANSWER_PATIENCE_MS;
+    if (over && (answer === 'OPEN' || answer === 'UNREAD') && patient) return settled(run, ADVANCE_TRANSIENT_RETRY_MS);
     if (over) return block('WORKFLOW_RUN_EXPIRED', { neverRan: answer === 'NOT_EXECUTED' });
   }
   // At the run's expiry a group nobody signed yet is blocked — never one the owner's wallet may still be confirming: a wallet batch inside its

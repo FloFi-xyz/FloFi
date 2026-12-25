@@ -315,6 +315,7 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
       return (await db.query(`SELECT 1 FROM automation_occurrences o JOIN workflow_runs w ON w.tenant_id = o.tenant_id AND w.handoff_id = o.handoff_id AND w.requester_kind = 'AUTOMATION_RULE'
           WHERE o.tenant_id = $1 AND o.owner_namespace = $2 AND o.owner_account = $3 AND o.workflow_hash = $4 AND o.occurrence_id <> $5 AND o.state = 'APPROVAL_CREATED'
           AND (EXISTS (SELECT 1 FROM workflow_run_steps s WHERE s.tenant_id = w.tenant_id AND s.run_id = w.run_id AND s.state = 'UNCERTAIN' AND s.code IS DISTINCT FROM $6)
+            OR EXISTS (SELECT 1 FROM execution_runs e WHERE e.tenant_id = w.tenant_id AND e.workflow_id IN (SELECT w.run_id || '-step-' || n FROM generate_series(0, 7) AS n) AND e.needs_observation)
             OR EXISTS (SELECT 1 FROM workflow_run_groups g WHERE g.tenant_id = w.tenant_id AND g.run_id = w.run_id AND g.code IS DISTINCT FROM $6 AND (g.state IN ('AUTHORIZED', 'SUBMITTED', 'UNCERTAIN')
               OR g.state = 'PREPARED' AND (g.prepared->>'kind' = 'SOLANA_SIGN_ALL' OR g.strategy = 'EVM_WALLET_BATCH' AND g.owner_authorization IS NULL
                 AND (g.prepared->'self' IS NULL OR g.prepared->'self' = 'null'::jsonb OR jsonb_typeof(g.prepared->'superseded') = 'array' AND g.prepared->'superseded' <> '[]'::jsonb))))) LIMIT 1`,

@@ -103,10 +103,11 @@ export const lenderOf = (step: StrategySpec): string | null => step.action === '
 export const placeOf = (network: string): string => networkIdentity(network)?.name ?? network;
 const short = (address: string): string => address.length > 14 ? `${address.slice(0, 6)}…${address.slice(-4)}` : address;
 /** An asset by its symbol; one named by its mint or contract alone is shortened, and its whole address is in `planDetails`. */
-const named = (asset: string): string => { const [mint] = asset.split('@'); return /^(?:0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$/.test(mint ?? '') ? short(mint!) : asset; };
-/** One step in a sentence. `masked`: for a text a model may read, which holds no address of a payment and no amount: one of them may have come from a balance (a Max button, a whole position), and nothing here knows which. */
-export function stepText(step: StrategySpec, language: Language, masked = false): string {
-  const pt = language === 'PT', at = placeOf(sourceOf(step)), lender = lenderOf(step), whole = 'mode' in step && step.mode === 'FULL', sum = (amount: string, asset: string) => masked ? asset : `${amount} ${asset}`;
+export const named = (asset: string): string => { const [mint] = asset.split('@'); return /^(?:0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$/.test(mint ?? '') ? short(mint!) : asset; };
+/** One step in a sentence. `masked`: for a text a model may read, which holds no address of a payment and no amount: one of them may have come from a balance (a Max button, a whole position), and nothing here knows which.
+ * `'PAYEE'`: for a message of the person's own chat, without the address alone. */
+export function stepText(step: StrategySpec, language: Language, hidden: boolean | 'PAYEE' = false): string {
+  const masked = hidden === true, pt = language === 'PT', at = placeOf(sourceOf(step)), lender = lenderOf(step), whole = 'mode' in step && step.mode === 'FULL', sum = (amount: string, asset: string) => masked ? asset : `${amount} ${asset}`;
   switch (step.action) {
     case 'swap': return pt ? `Trocar ${sum(step.amount, named(step.inputAsset))} por ${named(step.outputAsset)} na ${at}` : `Swap ${sum(step.amount, named(step.inputAsset))} for ${named(step.outputAsset)} on ${at}`;
     case 'bridge': { const got = step.outputAsset && step.outputAsset !== step.asset ? named(step.outputAsset) : null, to = placeOf(step.destinationNetwork);
@@ -119,13 +120,13 @@ export function stepText(step: StrategySpec, language: Language, masked = false)
       return pt ? `Sacar ${whole ? 'toda a posição, cerca de ' : ''}${sum(step.amount, step.asset)} do ${lender} na ${at}` : `Withdraw ${whole ? 'the whole position, about ' : ''}${sum(step.amount, step.asset)} from ${lender} on ${at}`;
     case 'add_liquidity': { const parts = Object.entries(step.maxAmounts).map(([asset, amount]) => sum(amount, named(asset))).join(pt ? ' e ' : ' and ');
       return pt ? `Adicionar liquidez na ${at}: ${masked ? '' : 'até '}${parts}` : `Add liquidity on ${at}: ${masked ? '' : 'up to '}${parts}`; }
-    case 'transfer': return pt ? `Enviar ${sum(step.amount, named(step.asset))} na ${at}${masked ? '' : ` para ${short(step.recipient ?? '')}`}` : `Send ${sum(step.amount, named(step.asset))} on ${at}${masked ? '' : ` to ${short(step.recipient ?? '')}`}`;
+    case 'transfer': return pt ? `Enviar ${sum(step.amount, named(step.asset))} na ${at}${hidden ? '' : ` para ${short(step.recipient ?? '')}`}` : `Send ${sum(step.amount, named(step.asset))} on ${at}${hidden ? '' : ` to ${short(step.recipient ?? '')}`}`;
     case 'batch_payment': { const total = masked ? '' : `: ${amountOf(step)?.amount ?? ''} ${named(step.asset)} ${pt ? 'no total' : 'in all'}`, paid = masked ? pt ? ` em ${named(step.asset)}` : ` in ${named(step.asset)}` : ''; return pt ? `Pagar ${step.recipients.length} destinatários${paid} na ${at}${total}` : `Pay ${step.recipients.length} recipients${paid} on ${at}${total}`; }
     case 'lending_composition': return step.action;
   }
 }
 /** The whole plan: one sentence, or its steps in order. */
-export const planText = (strategy: StrategyInput, language: Language, masked = false): string => { const steps = stepsOf(strategy); return steps.length === 1 ? stepText(steps[0]!, language, masked) : steps.map((step, i) => `${i + 1}. ${stepText(step, language, masked)}`).join(' · '); };
+export const planText = (strategy: StrategyInput, language: Language, masked: boolean | 'PAYEE' = false): string => { const steps = stepsOf(strategy); return steps.length === 1 ? stepText(steps[0]!, language, masked) : steps.map((step, i) => `${i + 1}. ${stepText(step, language, masked)}`).join(' · '); };
 /** A plan in two or three words, for the name of its rule. */
 export function planName(strategy: StrategyInput, language: Language): string {
   const steps = stepsOf(strategy), [step] = steps, pt = language === 'PT';

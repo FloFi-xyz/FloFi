@@ -15,7 +15,8 @@ const refuse = (code: string): never => { throw new Error(code); };
 async function factsOf(db: Queryable, tenantId: string, run: RunRecord, now: Date, lock: boolean): Promise<Facts | null> {
   const { rows: [facts] } = await db.query<Facts>(`SELECT h.status, coalesce(h.claim_expires_at > $6, false) AS claim_open, (o.state = 'APPROVAL_CREATED' AND o.expires_at > $6) AS open, a.state AS rule,
       (EXISTS (SELECT 1 FROM workflow_run_steps s WHERE s.tenant_id = h.tenant_id AND s.run_id = $2 AND s.state IN ('RECONCILED', 'UNCERTAIN'))
-        OR EXISTS (SELECT 1 FROM workflow_run_groups g WHERE g.tenant_id = h.tenant_id AND g.run_id = $2 AND g.state IN ('AUTHORIZED', 'SUBMITTED', 'UNCERTAIN', 'RECONCILED'))) AS started
+        OR EXISTS (SELECT 1 FROM workflow_run_groups g WHERE g.tenant_id = h.tenant_id AND g.run_id = $2 AND (g.state IN ('SUBMITTED', 'UNCERTAIN', 'RECONCILED')
+          OR g.state = 'AUTHORIZED' AND g.strategy = 'EVM_WALLET_BATCH'))) AS started
     FROM mcp_handoffs h
     JOIN automation_occurrences o ON o.tenant_id = h.tenant_id AND o.handoff_id = h.handoff_id AND o.occurrence_id = h.requester_context->>'occurrenceId' AND o.workflow_hash = h.workflow_hash
     LEFT JOIN automation_rules a ON a.tenant_id = o.tenant_id AND a.rule_id = o.rule_id

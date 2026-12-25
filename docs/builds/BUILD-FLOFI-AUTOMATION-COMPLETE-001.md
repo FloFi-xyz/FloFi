@@ -34,6 +34,9 @@ condition engine, the portfolio snapshot, the Guardian and its recipes.
 A repeated operation is stored by value: market, asset, amount, network, recipient and wallet. Each occurrence is one approval and one workflow run of its own.
 
 - The approval is consumed in the same transaction that starts the first wallet request, also when several steps are signed at once. It cannot be used twice.
+- A step has one wallet request at a time. Opened in two browsers, the request belongs to the one that asked last, and only that one is let through to the chain, under a lock. It passes to another only while nothing
+  of the first can land: never let through, cancelled, or refused by the wallet itself (`AUTOMATION_OPEN_ELSEWHERE`). What a wallet signed is not sent once the occurrence closed.
+- A prompt the owner closes binds the step to nothing: they can ask again, or it ends an hour after its own time.
 - A payment nobody can confirm, or a wallet request that was never answered, keeps its occurrence open. A later one of the same operation waits for it (`AUTOMATION_PREVIOUS_UNSETTLED`). A person's word that nothing
   was sent never releases it. A batch known to have run in part holds nothing back and still counts.
 - Never signed, it ends one hour after its own time and counts against no limit. One that already moved something goes on to its end. Steps that ran are not offered again.
@@ -42,22 +45,6 @@ A repeated operation is stored by value: market, asset, amount, network, recipie
   at least 30 minutes apart.
 - After an edit, a replacement or a reuse, the period already paid is not paid again, on the clock and under the schedule it was paid with.
 - An amount "a month" for a rule that runs more often is asked: each time, or in total.
-
-## 2.1 Open reviewer findings: do not merge before the high ones are fixed
-
-The last round (flofi-wallet-execution, flofi-frontend-ux, flofi-mcp) was read, not yet confirmed one by one and **not fixed**. Where it contradicts a line of this report, the finding stands.
-
-| Severity | Finding | Where |
-|---|---|---|
-| High | One approval can pay twice when a Solana owner step is open in two browsers and both prompts are signed: `begin` accepts any run of the step and `submit` is not gated | `workflow-runs/external-step.ts` |
-| High | A decline recorded while the wallet prompt was being observed leaves the step UNCERTAIN: the occurrence never ends and later ones of the operation are refused | `workflow-runs/runner.ts`, `observe.ts` |
-| High | `get_automation_status` and the History say "No run of it is recorded yet" for a repeated operation that was sent or confirmed | `automations/explain.ts`, `components/automations-workspace.tsx` |
-| High | The Telegram notice of a due plan says "This automation only notifies you" | `automations/copy.ts` |
-| High | A started "every two weeks" rule cannot be edited in the form without changing its first date | `components/schedule-fields.tsx` |
-| Medium | A quick decline keeps the first step open; the nonce takeover never runs for a loan, withdrawal or repayment; a later group signed upfront opens the gate | `workflow-runs/`, `server/supply-service.ts` |
-| Medium | In Telegram a plan with a condition on the person's wallet becomes an alert, without saying so | `domain/automation-rules.ts` |
-| Medium | A Guardian accepts figures and steps its protocol never has (Raydium with PREPARE, claims outside Aave) | `domain/guardian-spec.ts` |
-| Medium | Form and Canvas: "Next" can name a run that will not happen; a hidden condition blocks Create; typed values are lost during the workflow check or on reload; limits stay from another workflow | `components/`, `domain/canvas-automation.ts` |
 
 ## 3. Surfaces
 
@@ -83,7 +70,7 @@ No OAuth scope, grant or wallet access was widened. The model receives no balanc
 - **Native Bitcoin payments** and lending compositions are not repeated. A deposit or loan for another wallet is refused.
 - **Guardians** are not used again from an ended one. They are created with their own form.
 - An edit withdraws the proposal that is waiting. The next one comes at the next run, which with a monthly rule is the next month, as on main.
-- A single wallet request that was opened and abandoned stays open, and counts against the limits, until its owner opens it and FloFi checks it. Workers do not read a request that was prepared and never sent.
+- A wallet request with no answer, and no refusal recorded from the wallet, stays open and counts against the limits until the network settles it.
 - An Aave operation that landed differently from its review keeps blocking an identical later one until a person settles it, as in PR 369. A repayment at or above the remaining debt is proposed and
   refused at Simulate.
 - While the currency market is closed, a euro or real coin is compared with Friday's rate, and the reading is dated so.
@@ -97,7 +84,8 @@ migrations 0032 and 0033 for a repeated single operation, `COINGECKO_API_KEY` fo
 ## 6. Evidence
 
 - Reviewers, read only: flofi-workflow, flofi-security and flofi-lending first, then flofi-automations, flofi-protocol-integrations and flofi-chat, then flofi-wallet-execution, flofi-frontend-ux and flofi-mcp.
-  The one critical finding, a grouped run that did not consume its approval, is fixed and covered by `automations/plan.pg.test.ts`.
+  Every finding was fixed or is a limit of section 4. The ones about money (a grouped run that did not consume its approval, two browsers on one approval, a decline that blocked later payments) are covered by
+  `automations/plan.pg.test.ts` and `server/borrow-service.test.ts`. Marked must-review and not run on their own: admin-analytics, channels, infrastructure-ci, liquidity.
 - Unit and PostgreSQL suites script the wallet, networks, prices and models. No real transaction, wallet, key or paid model was used. Chainlink descriptions and decimals and the Aave rewards interface were read once
   from public mainnet RPCs on 2026-12-25.
 - Not verified: a live occurrence signed on mainnet, a live model choosing the new fields, live CoinGecko history.

@@ -184,6 +184,8 @@ product an older test-network proposal is never opened for review (`TEST_NETWORK
 - **An occurrence that was started** (its approval was consumed: a step loaded for the wallet, or several signed at once) ends as its workflow run does. An outcome nobody knows keeps it open, counted against the
   limits, and a later occurrence of the same operation waits for it (`AUTOMATION_PREVIOUS_UNSETTLED`). Its first wallet request is refused once the occurrence closed or the rule is not active; one that already moved
   something goes on to its end. Never signed, it ends an hour after its own time and counts against nothing. Archiving a rule does not close an occurrence whose payment may be onchain.
+- **One wallet request at a time.** The same approval open in two browsers reaches the chain once: `workflow_run_events` keeps which run asked last and which one was let through (`STEP_REQUEST_CLAIMED`,
+  `STEP_REQUEST_ISSUED`), and the other one is refused `AUTOMATION_OPEN_ELSEWHERE`.
 - **Use again**: an archived or expired rule can start a new one from its settings. The owner reviews every field, the new rule has an id of its own, the old one is never reactivated, and what both did in a period
   counts together.
 - **Workflow edits** never change an automation: a saved workflow it came from is recorded by id, hash and version; an edit marks the

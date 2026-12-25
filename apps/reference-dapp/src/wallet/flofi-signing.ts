@@ -321,7 +321,7 @@ export const PRE_SIGNATURE_CODES: ReadonlySet<string> = new Set([
   // A live developer step's approval re-check (workflow-runs/external-step.ts) refuses before the attempt is claimed or signed.
   'LIVE_MODE_DISABLED', 'HANDOFF_WORKFLOW_MISMATCH', 'DEVELOPER_PROJECT_DISABLED', 'WORKFLOW_RUN_EXPIRED', 'WORKFLOW_RUN_NO_STEP',
   // So does an automation's step, whose occurrence closed or whose rule is no longer active.
-  'AUTOMATION_OCCURRENCE_NOT_OPEN', 'AUTOMATION_PAUSED', 'AUTOMATION_NOT_ACTIVE',
+  'AUTOMATION_OCCURRENCE_NOT_OPEN', 'AUTOMATION_PAUSED', 'AUTOMATION_NOT_ACTIVE', 'AUTOMATION_OPEN_ELSEWHERE',
 ]);
 /**
  * P05: the FloFi code a store shows when FloFi Wallet itself refused its request (EIP-1193 4100 or 4200) before anything was signed, or null: the

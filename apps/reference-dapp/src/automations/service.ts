@@ -422,6 +422,8 @@ export function createAutomationService(deps: ServiceDeps) {
     if (!offered || leaves.some(p => !offered.has(p.metric))) refuse('CONDITION_METRIC_UNAVAILABLE');
     if ((scope.kind === 'POSITION' ? [scope.network] : [...scope.networks, ...scope.assets.map(networkOf)]).some(network => (network === 'solana') !== solana)) refuse('CONDITION_WALLET_NETWORK_MISMATCH');
     if (leaves.some(p => p.metric === 'HEALTH_FACTOR') && !reachable(['Aave V3'], sent, solana).length) refuse('POSITION_RISK_NOT_STATED');
+    // Claims are read from Aave alone, and what a position lost only from one that FloFi opened: anywhere else the figure would be unknown for ever.
+    if (leaves.some(p => p.metric === 'CLAIMABLE_USD') && !reachable(['Aave V3'], sent, solana).length || leaves.some(p => p.metric === 'IMPERMANENT_LOSS') && !reachable(POOLS, sent, solana).length) refuse('POSITION_RISK_NOT_STATED');
     if (recipe && !preparable(recipe, sent, solana)) refuse('GUARDIAN_RECIPE_UNSUPPORTED');
     if (!windowsReachable(expression, v.timezone, now.getTime(), walletOffset(owner))) refuse('CONDITION_WINDOW_NEVER_CHECKED');
     if (current && questionOf(guardian, v.timezone) === questionOf(current, edited!.timezone)) return { guardian, seen: null };

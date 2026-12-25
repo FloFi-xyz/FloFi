@@ -55,12 +55,16 @@ describe('repeating the plan on screen', () => {
   });
   it('a proposal that is changed keeps what it repeats, and says so, unless this message changed the plan too', () => {
     const shown = propose([monthly()], with_(PAY)), other = { ...PAY as object, amount: '20' }, again = (plan: RuleContext['plan'], rules = [monthly({ schedule: { frequency: 'MONTHLY', monthDays: ['10'], time: '09:00' } })]) => proposeRules(call(rules, { replaces: true }), context('make it the 10th at 9', { shown, plan }));
-    const kept = again({ ok: true, strategy: other as never }); expect(proposals(kept)[0]).toMatchObject({ action: { strategy: PAY }, schedule: { monthDays: [10] } }); expect(kept.kind === 'PROPOSALS' && kept.items[0]!.notes).toContain('It repeats what this proposal already had, not the plan on the Canvas now.');
+    const kept = again({ ok: true, strategy: other as never }); expect(proposals(kept)[0]).toMatchObject({ action: { strategy: PAY }, schedule: { monthDays: [10] } }); expect(kept.kind === 'PROPOSALS' && kept.items[0]!.notes).toContain('It repeats what this proposal already had, not the plan as it is now.');
     expect(proposals(again({ ok: true, strategy: other as never, written: true }))[0]).toMatchObject({ action: { strategy: other } });
     // The plan it just wrote cannot repeat: that is said, and the older one is never shown as "updated".
     expect(again({ ok: false, text: 'Step 1: no.', written: true })).toMatchObject({ kind: 'ASK', text: 'Step 1: no.' }); expect(proposals(again({ ok: false, text: null }))[0]).toMatchObject({ action: { strategy: PAY } });
   });
   it('is one a call: two of them would each make every payment', () => { expect(refused([monthly(), monthly({ schedule: { frequency: 'WEEKLY', weekday: 'FRI', time: '10:00' } })], with_(PAY))).toMatchObject({ code: 'PLAN_TWICE' }); });
+  it('with a condition on a wallet this chat cannot read, it says where to set it up: never an alert in its place', () => {
+    const outcome = proposeRules(call([{ kind: 'RECURRING_PLAN', condition: { root: 'c1', nodes: [{ id: 'c1', type: 'COMPARE', metric: 'TOTAL_BALANCE', side: 'LT', value: '1', about: { type: 'MY_ASSET', asset: 'ETH' } }] } }]), { ...with_(PAY), owners: [], reads: { markets: false, portfolio: false, tokens: false } });
+    expect(outcome).toMatchObject({ kind: 'FORM', path: '/app/automations', text: expect.stringContaining('Nothing was created') });
+  });
   it('gives a model no amount of it: one may be a balance', () => { expect(proposalRecall(propose([monthly()], with_(PAY))[0]!)).toBe('Flofi showed this proposal, which waits for the user\'s button: every month on day 5 at 09:00. Repeat a plan: Send USDC on Base.'); });
   it('takes no trade, deposit or amount beside the plan: the plan says them', () => {
     for (const more of [{ trade: buy() }, { deposit: { protocol: 'Aave', network: 'base', asset: 'USDC', amount: '10' } }]) expect(refused([monthly(more)], with_(PAY))).toHaveProperty('code');

@@ -6,7 +6,7 @@
 export const portugueseAutomationComplete: Readonly<Record<string, string>> = Object.freeze({
   // Calendars
   'Every two weeks': 'A cada duas semanas', 'Every month': 'Todo mês', 'Chosen days and times': 'Dias e horários à escolha', 'First date': 'Primeira data', 'Day of the month': 'Dia do mês',
-  'Of the week': 'Da semana', 'Of the month': 'Do mês', 'Weekdays': 'Dias da semana', 'Days of the month': 'Dias do mês', 'Write days from 1 to 31, for example 1, 15.': 'Escreva dias de 1 a 31, por exemplo 1, 15.',
+  'Of the week': 'Da semana', 'Of the month': 'Do mês', 'Weekdays': 'Dias da semana', 'Days of the month': 'Dias do mês',
   'Other times of the day': 'Outros horários do dia', 'Extra time {0}': 'Horário extra {0}', 'Add a time': 'Adicionar horário', 'Next: {0}': 'Próxima: {0}',
   // An operation or a workflow, repeated
   'Recurring operation': 'Operação recorrente',
@@ -43,6 +43,10 @@ export const portugueseAutomationComplete: Readonly<Record<string, string>> = Ob
   'Private balances (Cloak) are not read by automations.': 'Saldos privados (Cloak) não são lidos pelas automações.',
   'FloFi could not check this operation now. Try again.': 'O FloFi não conseguiu verificar esta operação agora. Tente de novo.',
   'Leave at least 30 minutes between two times, so each proposal can be signed.': 'Deixe pelo menos 30 minutos entre dois horários, para dar tempo de assinar cada proposta.',
+  'This payment was opened in another window or device. Finish it there. If you closed it, simulate again here.': 'Este pagamento foi aberto em outra janela ou aparelho. Conclua por lá. Se você fechou, simule de novo aqui.',
+  'Choose at least one day.': 'Escolha pelo menos um dia.', 'Choose the first date.': 'Escolha a primeira data.', 'Fill in every time, or remove the empty one.': 'Preencha todos os horários ou remova o vazio.', 'Choose a time zone from the list.': 'Escolha um fuso horário da lista.',
+  'Write up to 12 days from 1 to 31, for example 1, 15.': 'Escreva até 12 dias, de 1 a 31, por exemplo 1, 15.',
+  'Your saved workflows could not be loaded.': 'Seus fluxos salvos não puderam ser carregados.',
   // Position Guardian
   'FloFi does not read the rewards of this protocol': 'O FloFi não lê as recompensas deste protocolo', 'The rewards of this account could not be read': 'As recompensas desta conta não puderam ser lidas',
   'FloFi does not read this network here': 'O FloFi não lê esta rede aqui', 'This market states no rewards': 'Este mercado não informa recompensas',

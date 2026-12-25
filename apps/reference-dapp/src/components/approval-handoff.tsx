@@ -59,6 +59,8 @@ const STATUS_TEXT: Record<string, string> = {
   REVOKED: 'Withdrawn', STALE: 'No longer reproducible',
 };
 /** Claim refusals the owner can act on, in plain words; any other code is shown as is. */
+/** Refusals about the proposal or its rule: another wallet changes nothing of them. */
+const NOT_THE_WALLET: ReadonlySet<string> = new Set(['AUTOMATION_OCCURRENCE_NOT_OPEN', 'AUTOMATION_PAUSED', 'AUTOMATION_NOT_ACTIVE', 'AUTOMATION_OPEN_ELSEWHERE', 'AUTOMATION_APPROVAL_WITHDRAWN', 'AUTOMATION_APPROVAL_LAPSED']);
 const CLAIM_TEXT: Record<string, string> = {
   CHANNEL_INTENDED_WALLET_MISMATCH: 'This proposal was prepared for another wallet. Connect the wallet it names to load it.',
   HANDOFF_ALREADY_CLAIMED: 'Another wallet already opened this proposal. Ask for a new proposal.',
@@ -121,7 +123,7 @@ const CLAIM_TEXT: Record<string, string> = {
   // still be in the wallet (never "nothing was sent"). The Editor's words.
   // BUILD-FLOFI-AUTOMATION-COMPLETE-001: an automation's approval whose occurrence, link or rule ended meanwhile.
   AUTOMATION_OCCURRENCE_NOT_OPEN: 'The time for this proposal has passed. The next one comes on its date.', AUTOMATION_PAUSED: 'Resume the automation first.',
-  AUTOMATION_NOT_ACTIVE: 'This automation is not active, so nothing was started.', AUTOMATION_APPROVAL_WITHDRAWN: 'This link was replaced or withdrawn. Open the proposal again in Automations.',
+  AUTOMATION_NOT_ACTIVE: 'This automation is not active, so nothing was started.', AUTOMATION_OPEN_ELSEWHERE: 'This payment was opened in another window or device. Finish it there. If you closed it, simulate again here.', AUTOMATION_APPROVAL_WITHDRAWN: 'This link was replaced or withdrawn. Open the proposal again in Automations.',
   AUTOMATION_APPROVAL_LAPSED: 'This link expired. Open the proposal again in Automations.',
   WORKFLOW_RUN_EXPIRED: 'This workflow\'s time window has ended, or ends too soon for a new wallet request, so FloFi does not prepare another one for it. If a request is still open in your wallet, check your wallet\'s activity; you can end the workflow once no request of it can still execute.',
   // ADR-0010: a network fee paid from the owner's USDC through Circle — refusals before anything is relayed (the Editor's words).
@@ -572,7 +574,7 @@ export function ApprovalHandoff({ onAutomationId, onAutomationChange, slot = nul
   </section>, slot);
   const fullLink = secret && SECRET.test(secret) ? `${window.location.origin}/approve#${secret}` : null;
   const links = fullLink ? walletDeepLinks(fullLink, window.location.origin) : null;
-  const wrongWallet = Boolean(proven && error && CLAIM_TEXT[error] && !claimed);
+  const wrongWallet = Boolean(proven && error && CLAIM_TEXT[error] && !NOT_THE_WALLET.has(error) && !claimed);
   const bitcoin = loaded && ownerPresent && view.steps.length === 1 && view.steps[0]?.network === 'bitcoin' &&
     savedWorkflowHash(state.workflow as SemanticWorkflow) === view.workflowHash
     ? (state.workflow as SemanticWorkflow).nodes.map(bitcoinPaymentsOf).find(Boolean) : null;

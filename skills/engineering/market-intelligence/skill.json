@@ -35,7 +35,9 @@
       "apps/reference-dapp/src/i18n/pt-market-*",
       "apps/reference-dapp/src/i18n/pt-portfolio-intelligence*",
       "apps/reference-dapp/src/appv2/market-*",
-      "packages/reference-compiler/test/jupiter-unlisted-mints.test.ts"
+      "packages/reference-compiler/test/jupiter-unlisted-mints.test.ts",
+      "apps/reference-dapp/src/server/price-history*",
+      "apps/reference-dapp/src/server/pool-volume*"
     ],
     "keywords": [
       "coingecko",

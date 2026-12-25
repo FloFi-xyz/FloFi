@@ -144,6 +144,7 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   NO_LENDING_MARKET: 'FloFi has no lending market for this asset, so there is nothing to compare.',
   // Schedule change by replacement (`service.ts` replace).
   AUTOMATION_SCHEDULE_UNCHANGED: 'This automation already runs on that schedule.', AUTOMATION_REUSE_UNSUPPORTED: 'Only an automation that ended can be used again as a new one.', AUTOMATION_EXPIRES_BEFORE_FIRST_RUN: 'It would end before its first run. Choose a later end date.',
+  AUTOMATION_DAYS_REQUIRED: 'Choose at least one day.', AUTOMATION_FIRST_DATE_REQUIRED: 'Choose the first date.', AUTOMATION_TIME_REQUIRED: 'Fill in every time, or remove the empty one.', AUTOMATION_ZONE_INVALID: 'Choose a time zone from the list.',
   AUTOMATION_TIMES_TOO_CLOSE: 'Leave at least 30 minutes between two times, so each proposal can be signed.',
   AUTOMATION_REPLACE_UNSUPPORTED: 'FloFi cannot change the schedule of this automation. Create a new one instead.' };
 
@@ -219,7 +220,7 @@ export function scheduleText(rule: Pick<RuleView, 'schedule' | 'timezone'>, lang
     case 'MONTHLY': return say(language, `Every month on day ${dates} at ${s.time} (${zone})`, `Todo mês, dia ${dates}, às ${s.time} (${zone})`);
     case 'CUSTOM': return s.weekdays ? s.weekdays.length === 7 ? say(language, `Every day at ${times} (${zone})`, `Todos os dias às ${times} (${zone})`)
       : say(language, `Every ${listed(s.weekdays.map(day), language)} at ${times} (${zone})`, `Todas as semanas, ${listed(s.weekdays.map(day), language)}, às ${times} (${zone})`)
-      : say(language, `Every month on days ${dates} at ${times} (${zone})`, `Todo mês, dias ${dates}, às ${times} (${zone})`);
+      : say(language, `Every month on ${s.monthDays?.length === 1 ? 'day' : 'days'} ${dates} at ${times} (${zone})`, `Todo mês, ${s.monthDays?.length === 1 ? 'dia' : 'dias'} ${dates}, às ${times} (${zone})`);
   }
 }
 /** The next check of a rule on its own clock, or in a word why there is none: it is never only a dash. */
@@ -458,6 +459,14 @@ function evaluationLines(rule: RuleView, history: readonly HistoryEntryView[] | 
   return lines;
 }
 
+/** How far the one workflow run of a repeated operation went, from its own records. What is not known is never said as nothing sent. */
+export function workflowRunText({ state, code, steps }: NonNullable<NonNullable<OccurrenceView['approval']>['workflow']>, language: Language): string {
+  const total = steps.length, done = steps.filter(step => step.state === 'RECONCILED').length, of = say(language, `${done} of ${total} steps`, `${done} de ${total} etapas`);
+  if (state === 'COMPLETED') return total === 1 ? say(language, 'It was confirmed on the network.', 'Foi confirmada na rede.') : say(language, `All ${total} steps were confirmed on the network.`, `As ${total} etapas foram confirmadas na rede.`);
+  if (state === 'ATTENTION' || steps.some(step => step.state === 'UNCERTAIN') || code?.includes('OUTCOME_UNKNOWN')) return say(language, 'The result of a step is not known yet. Do not repeat it.', 'O resultado de uma etapa ainda não é conhecido. Não repita.');
+  if (state === 'PENDING' || state === 'RUNNING') return done ? say(language, `${of} confirmed so far.`, `${of} confirmadas até agora.`) : say(language, 'No step is confirmed yet. That does not mean that nothing was sent.', 'Nenhuma etapa foi confirmada ainda. Isso não significa que nada foi enviado.');
+  return done ? say(language, `It ended with ${of} confirmed.`, `Terminou com ${of} confirmadas.`) : code === 'WORKFLOW_RUN_EXPIRED' ? say(language, 'It ended without being sent.', 'Terminou sem ser enviada.') : say(language, 'It ended without a confirmed step.', 'Terminou sem nenhuma etapa confirmada.');
+}
 function occurrenceLines(o: OccurrenceView, timezone: string, language: Language): string[] {
   const due = formatWhen(o.dueAt, timezone, language), lines: string[] = [];
   switch (o.state) {
@@ -466,7 +475,9 @@ function occurrenceLines(o: OccurrenceView, timezone: string, language: Language
     case 'APPROVAL_CREATED': lines.push(say(language, `The proposal from ${due} is open for your review until ${formatWhen(o.expiresAt, timezone, language)}.`,
       `A proposta de ${due} está aberta para a sua revisão até ${formatWhen(o.expiresAt, timezone, language)}.`)); break;
     case 'COMPLETED': lines.push(say(language, `The proposal from ${due} was loaded into your workflow.`, `A proposta de ${due} foi carregada no seu fluxo.`)); break;
-    case 'DISMISSED': lines.push(say(language, `You dismissed the proposal from ${due}.`, `Você recusou a proposta de ${due}.`)); break;
+    // One that ended with its run says how: nobody dismissed it.
+    case 'DISMISSED': lines.push(o.outcome?.startsWith('EXECUTION_') && OUTCOME_LABEL[o.outcome] ? say(language, `The proposal from ${due} is over: ${translate('EN', OUTCOME_LABEL[o.outcome]!)}.`, `A proposta de ${due} terminou: ${translate('PT', OUTCOME_LABEL[o.outcome]!)}.`)
+      : say(language, `You dismissed the proposal from ${due}.`, `Você recusou a proposta de ${due}.`)); break;
     case 'DELEGATED': lines.push(say(language, `The occurrence from ${due} was handed to the automatic executor, which is retired on this deployment (EXECUTOR_FUNDED_GAS_RETIRED).`,
       `A ocorrência de ${due} foi entregue ao executor automático, que foi desativado neste ambiente (EXECUTOR_FUNDED_GAS_RETIRED).`)); break;
     case 'EXPIRED': {
@@ -493,6 +504,7 @@ function occurrenceLines(o: OccurrenceView, timezone: string, language: Language
       `Uma execução registrada dela terminou com ${run.errorCode} (${run.status}).`));
     if (approval.status === 'APPLIED' && !approval.runsComplete) lines.push(say(language, 'Its run status could not be read now — that is not evidence that nothing was sent.',
       'O estado das execuções dela não pôde ser lido agora — isso não é evidência de que nada foi enviado.'));
+    else if (approval.workflow) lines.push(workflowRunText(approval.workflow, language));
     else if (approval.status === 'APPLIED' && !approval.runs.length) lines.push(approval.runsTruncated
       ? say(language, 'No run of it is among this wallet’s recent runs; older runs were not checked.', 'Nenhuma execução dela está entre as execuções recentes desta carteira; as mais antigas não foram verificadas.')
       : say(language, 'No run of it is recorded yet.', 'Nenhuma execução dela foi registrada ainda.'));

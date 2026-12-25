@@ -482,7 +482,8 @@ export const RULE_TEXT = {
   PAYS: { EN: 'An automatic purchase on {0} pays with {1}, not {2}. Use {1}?', PT: 'Uma compra automática na {0} usa {1}, não {2}. Posso usar {1}?' }, RECEIVES: { EN: 'An automatic sale on {0} receives {1}, not {2}. Is that right?', PT: 'Uma venda automática na {0} recebe {1}, não {2}. Pode ser?' },
   BUY_AMOUNT: { EN: 'How much {0} should each purchase use?', PT: 'Quanto {0} usar em cada compra?' }, SELL_AMOUNT: { EN: 'How much {0} should each sale use?', PT: 'Quanto {0} vender em cada venda?' }, OPERATION_AMOUNT: { EN: 'How much {0} should each run use?', PT: 'Quanto {0} usar em cada vez?' }, DEPOSIT_AMOUNT: { EN: 'How much {0} should each deposit use?', PT: 'Quanto {0} depositar a cada vez?' },
   DEPOSIT_NETWORK: { EN: 'Deposit {0} on which network: {1}?', PT: 'Depositar {0} em qual rede: {1}?' }, DEPOSIT_CAP: { EN: 'The limit of a deposit is in {0}, what it deposits. How much {0} per {1}, at most? Write the number and {0}.', PT: 'O limite de um depósito é em {0}, o que ele deposita. Quanto {0} por {1}, no máximo? Escreva o número e {0}.' },
-  PLAN_KEPT: { EN: 'It repeats what this proposal already had, not the plan on the Canvas now.', PT: 'Ela repete o que esta proposta já tinha, não o plano que está no Canvas agora.' },
+  PLAN_KEPT: { EN: 'It repeats what this proposal already had, not the plan as it is now.', PT: 'Ela repete o que esta proposta já tinha, não o plano como está agora.' },
+  PLAN_OWN: { EN: 'Repeating this operation on a condition about your own wallet is set up in FloFi, on the Automations page. Nothing was created.', PT: 'Repetir esta operação com uma condição sobre a sua carteira é configurado no FloFi, na página Automações. Nada foi criado.' },
   PLAN_OPEN: { EN: 'Finish this operation first. Then FloFi can repeat it.', PT: 'Termine primeiro esta operação. Depois o FloFi pode repeti-la.' },
   CAP: { EN: 'The limit of a sale is in {0}, what it sells. How much {0} per {1}, at most? Write the number and {0}.', PT: 'O limite de uma venda é em {0}, o que ela vende. Quanto {0} por {1}, no máximo? Escreva o número e {0}.' },
 } as const;
@@ -967,6 +968,8 @@ function compiled(rule: RuleProposal, index: number, resolver: RuleResolver, zon
   const draft = conditionDraft(condition!, resolver, at, `${field}.condition`, rule.trade !== null && assetSymbol(rule.trade.asset).toUpperCase() === 'WETH');
   const checkEveryMinutes = Number(rule.checkEveryMinutes ?? 0) || intervalOf({ every: null, root: draftOf(condition!, standIn) });
   if (resolver.choose.length > chosen && !(rule.trade && !action)) {
+    // No link carries a plan: one that only opened the condition would be an alert in the place of what was asked.
+    if (plan) return { form: { path: '/app/automations', text: ruleText('PLAN_OWN', language) } };
     const unfinished = draftOf(condition!, (node, side) => privateMetric(node.metric) && node[side]!.type !== 'MY_NETWORK' && node[side]!.type !== 'MY_WALLET' ? null : resolver.subject(node[side]!, node.metric, `${at}.${node.id}.${side}`, field));
     const name = rule.name ?? (action ? `${tradedName(action)} ${translate(language, 'Condition trigger')}` : translate(language, 'Alert with a condition'));
     return { form: { path: automationHandoffPath({ name, timezone, checkEveryMinutes, root: numbered(flat(unfinished)), action }) ?? '/app/automations', text: [ruleText('FORM', language, [...new Set(resolver.choose.slice(chosen))].join(', ')), ...rule.limits ? [ruleText('FORM_LIMITS', language)] : []].join(' ') } };
