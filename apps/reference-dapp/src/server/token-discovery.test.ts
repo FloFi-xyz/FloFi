@@ -26,7 +26,7 @@ describe('EVM discovery', () => {
     const { read, networks, of } = await discover({ log, catalogs: { base: [catalogAssetOf('base', 'DAI', DAI, 18)] }, evm: { base: { native: 1n, balances: { [DAI]: 5n, [NEW]: 2_500n, [OTHER]: 0n, [aave.aToken]: 9n },
       tokens: { [NEW]: { decimals: 3, symbol: 'NEW', name: 'New Token' }, [OTHER]: { decimals: 3, symbol: 'GONE' } } }, robinhood: {} } }, { indexer });
     expect(of('base')).toEqual({ networkId: 'base', status: 'COMPLETE', code: null, observedAt: CHAIN_NOW.toISOString(), tokens: [{ networkId: 'base', chain: 'eip155:8453', address: NEW, symbol: 'NEW', name: 'New Token',
-      decimals: 3, units: '2500', displayUnits: '2500', displayBasis: 'RAW', unavailableCode: null, kind: 'LIQUID', suspicious: false, source: 'INDEXER' }] });
+      decimals: 3, units: '2500', displayUnits: '2500', displayBasis: 'RAW', unavailableCode: null, kind: 'LIQUID', suspicious: false, lures: false, source: 'INDEXER' }] });
     expect(indexer.mock.calls.map(([network, owner, pageKey]) => [network, owner, pageKey])).toEqual([['base', EVM_WALLET, null]]);
     // The wallet snapshot itself did not change: a discovered token is in no picker, percentage or count of it.
     expect(read.holdings.map(holding => holding.address)).toEqual([null, DAI]);

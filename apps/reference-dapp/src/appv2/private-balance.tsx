@@ -17,7 +17,7 @@ import { admitCloak, cloakAccountFor, executeCloak, executeCloakBatch, forgetClo
 import type { ExecutionStage, AmountRange, BatchItem, BatchPlan, OperationIntent, OperationPlan, PrivacyAsset, SwapOutput } from '../privacy/operations';
 import type { OperationRecord, OperationState } from '../privacy/journal';
 import { formatTokenAmount, parseTokenAmount } from '../domain/jupiter-authoring';
-import { readCloakHandoff, type CloakHandoff, type CloakSeed } from '../domain/cloak-intent';
+import { readCloakHandoff, withAsset, type CloakHandoff, type CloakSeed } from '../domain/cloak-intent';
 import { exactTokenAmount, shortAddress } from '../domain/wallet-portfolio';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
 import styles from './page.module.css';
@@ -524,7 +524,8 @@ export const KIND_LABEL: Record<OperationIntent['kind'], [string, string]> = {
   deposit: ['Deposit into private balance', 'Depositar no saldo privado'], transfer: ['Send privately', 'Enviar de forma privada'],
   withdraw: ['Withdraw to a public address', 'Sacar para um endereço público'], swap: ['Swap private SOL', 'Trocar SOL privado'],
 };
-export type ComposerSeed = Partial<{ kind: OperationIntent['kind']; asset: PrivacyAsset; amount: string; recipient: string; output: SwapOutput; slippage: string; minimum: string; scheduled: boolean; frequency: NonNullable<CloakSeed['frequency']>; ownWallet: boolean }>;
+export type ComposerSeed = Partial<{ kind: OperationIntent['kind']; asset: PrivacyAsset; amount: string; recipient: string; output: SwapOutput; slippage: string; minimum: string; scheduled: boolean; frequency: NonNullable<CloakSeed['frequency']>; ownWallet: boolean;
+  /** What the person said in dollars (`CloakSeed.usd`): the card asks for the quantity and prepares nothing from it. */ usd: string }>;
 
 /** Composer for one operation. Chat passes a parsed intent as `initial`; nothing is prepared until the person asks for Review. */
 export function fundedFirst(amounts?: Balance['amounts']) {
@@ -532,8 +533,8 @@ export function fundedFirst(amounts?: Balance['amounts']) {
 }
 
 // Only display balances from the corresponding source. Opening or searching this selector makes no network request.
-function AssetChoice({ language, value, source, onChange }: {
-  language: Language; value: PrivacyAsset; source: 'public' | 'private' | 'output'; onChange: (asset: PrivacyAsset) => void;
+function AssetChoice({ language, value, source, unchosen = false, onChange }: {
+  language: Language; value: PrivacyAsset; /** Nobody chose one yet: none is shown as if they had. */ unchosen?: boolean; source: 'public' | 'private' | 'output'; onChange: (asset: PrivacyAsset) => void;
 }) {
   const id = useId(), dialog = useRef<HTMLDialogElement>(null), [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null);
@@ -584,7 +585,7 @@ function AssetChoice({ language, value, source, onChange }: {
         if (!host) dialog.current?.showModal();
         setOpen(true);
       }}>
-      {source === 'output' && title + ' '}{value}{rows.has(value) && ' · ' + rows.get(value)} ▾
+      {unchosen ? title : <>{source === 'output' && title + ' '}{value}{rows.has(value) && ' · ' + rows.get(value)}</>} ▾
     </button>
     {node ? open && createPortal(<div ref={panel} role="dialog" id={id} aria-label={title} className={picker.privatePicker}>{content}</div>, node)
       : <dialog className={picker.localDialog} id={id} aria-label={title} ref={dialog} onClose={() => setOpen(false)}>{content}</dialog>}
@@ -706,7 +707,11 @@ export function OperationComposer({ language, wallet, fixedKind, initial, before
   const { address, scan, status } = useCloak();
   const running = usePrivateOperationRunning();
   const [plan, setPlan] = useState<OperationPlan | null>(null), [error, setError] = useState<string | null>(null), [preparing, setPreparing] = useState(false);
-  const fields = { kind, asset, amount, recipient, output, slippage };
+  // KAN-108: dollars are a value. Until the person says how much of the asset, the amount stays empty, and so Review stays closed. They are kept until a quantity is typed: beside a dollar coin
+  // the amount is the same figure, and with another asset it is not. The coin this card shows before one is chosen was not named by anyone.
+  const [dollars, setDollars] = useState(initial?.usd), [named, setNamed] = useState(initial?.asset !== undefined), unnamed = !named && initial?.usd !== undefined && kind !== 'swap';
+  const usd = amount.trim() && !unnamed ? undefined : dollars ?? (unnamed ? initial?.usd : undefined);
+  const fields = { kind, ...unnamed ? {} : { asset }, amount, recipient, output, slippage, ...dollars ? { usd: dollars } : {} };
   const effectiveAsset: PrivacyAsset = kind === 'swap' ? 'SOL' : asset;
   const { current: available, invalidate } = useAvailable({ wallet, scan: status === 'ready' && wallet === address ? scan : null, kind, asset: effectiveAsset });
   const ready = available && 'range' in available ? available : null;
@@ -721,11 +726,16 @@ export function OperationComposer({ language, wallet, fixedKind, initial, before
   const depositWallet = useDepositWallet(kind === 'deposit' && !initial?.scheduled && (status === 'ready' || status === 'refreshing') && address === wallet, wallet);
   const walletBlocked = kind === 'deposit' && depositWallet.status !== 'LINKED';
   function changeAmount(next: string) {
-    setAmount(next); setPlan(null); setError(null);
-    onChangeSeed?.({ ...fields, amount: next });
+    setAmount(next); setPlan(null); setError(null); setDollars(undefined);
+    onChangeSeed?.({ kind, ...unnamed ? {} : { asset }, amount: next, recipient, output, slippage });
+  }
+  function changeAsset(next: PrivacyAsset) {
+    const seed = withAsset({ ...fields }, next);
+    setAsset(next); setNamed(true); setPlan(null); setError(null); setAmount(seed.amount ?? '');
+    onChangeSeed?.(seed);
   }
   async function prepare() {
-    if (blocked || running || authorizing || status !== 'ready' || !scan || !ready || !displayed.trim() || initial?.scheduled || walletBlocked) return;
+    if (blocked || running || authorizing || status !== 'ready' || !scan || !ready || !displayed.trim() || initial?.scheduled || walletBlocked || unnamed) return;
     setError(null); setPlan(null);
     // Basis points: "1" would be 0.01%, and "0.5" or "1%" is not a number of them. Asked for plainly instead of failing as an amount.
     if (kind === 'swap' && !/^(?:[1-9]\d{0,2}|1000)$/.test(slippage.trim())) { setError('CLOAK_SLIPPAGE_INVALID'); return; }
@@ -764,7 +774,7 @@ export function OperationComposer({ language, wallet, fixedKind, initial, before
   // A Review that is gone (closed, or withdrawn by an edit once its step was released) no longer holds the card: the next Review can start.
   // A live run is still held by `running`, by the journal's claim and by the workflow step, never by this flag alone.
   useEffect(() => { if (!plan) setAuthorizing(false); }, [plan]);
-  const reviewDisabled = !!blocked || !!plan || preparing || running || authorizing || status !== 'ready' || !ready || validity !== 'ready' || walletBlocked;
+  const reviewDisabled = !!blocked || !!plan || preparing || running || authorizing || status !== 'ready' || !ready || validity !== 'ready' || walletBlocked || unnamed;
   useReviewIn(reviewIn, initial?.scheduled ? null : { form: formId, batch: false, disabled: reviewDisabled, busy: preparing });
   return <div className={styles.panelBody}>
     <form id={formId} className={styles.privateFields} aria-labelledby={id} onSubmit={event => { event.preventDefault(); void prepare(); }}>
@@ -776,16 +786,19 @@ export function OperationComposer({ language, wallet, fixedKind, initial, before
             setKind(next); setRecipient(next === 'withdraw' ? wallet : ''); setAmount(''); setError(null); setPlan(null); }}>
             {(Object.keys(KIND_LABEL) as OperationIntent['kind'][]).filter(value => !initial?.scheduled || value !== 'deposit').map(value => <option key={value} value={value}>{KIND_LABEL[value][pt ? 1 : 0]}</option>)}
           </select></label>}
-        {kind !== 'swap' ? <AssetChoice language={language} value={asset} source={kind === 'deposit' ? 'public' : 'private'}
-          onChange={next => { setAsset(next); setPlan(null); setError(null); onChangeSeed?.({ ...fields, asset: next }); }}/>
+        {kind !== 'swap' ? <AssetChoice language={language} value={asset} unchosen={unnamed} source={kind === 'deposit' ? 'public' : 'private'}
+          onChange={changeAsset}/>
           : <AssetChoice language={language} value={output} source="output" onChange={next => {
             if (next === 'USDC' || next === 'USDT') { setOutput(next); setPlan(null); onChangeSeed?.({ ...fields, output: next }); }
           }}/>}
         <label><span className={styles.srOnly}>{pt ? 'Valor' : 'Amount'}</span>
           <input className={styles.select} inputMode="decimal" autoComplete="off" value={displayed} placeholder={kind === 'withdraw' ? pt ? 'Valor ou tudo' : 'Amount or max' : pt ? 'Valor' : 'Amount'}
             aria-describedby={id + '-available'} aria-invalid={validity === 'insufficient' || validity === 'below-minimum' || validity === 'invalid' || undefined}
-            onChange={event => changeAmount(event.target.value)}/> {effectiveAsset}</label>
+            onChange={event => changeAmount(event.target.value)}/>{unnamed ? null : ` ${effectiveAsset}`}</label>
       </div>
+      {usd && <p className={styles.note} role="status" data-private-usd="">{named || kind === 'swap'
+        ? pt ? `Você disse US$ ${usd.replace('.', ',')}. Informe a quantidade em ${effectiveAsset}.` : `You said US$${usd}. Enter the amount in ${effectiveAsset}.`
+        : pt ? `Você disse US$ ${usd.replace('.', ',')}. Escolha o ativo e informe a quantidade.` : `You said US$${usd}. Choose the asset and enter its amount.`}</p>}
       {/* P07: Cloak's swap sells private SOL for public USDC or USDT only (SDK 0.2.26: the swap pool is wSOL-locked; no reverse or BRS swap).
           SOL itself reaches the public wallet by a withdrawal, a separate operation the person chooses. */}
       {kind === 'swap' && <p className={styles.note} data-private-swap-scope="">{pt

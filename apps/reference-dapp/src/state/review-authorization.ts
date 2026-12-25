@@ -33,6 +33,7 @@ import { walletChainRef } from '../wallet/evm-networks';
 import { ownerBoundSwapReview, quoteDecimals, swapProfile } from '../domain/public-testnet-swap';
 import { solanaWalletChainRef } from '../wallet/environment';
 import { solanaProviderIdentity } from '../wallet/solana-wallet';
+import { lendingView } from '../domain/supply-authoring';
 
 /**
  * BUILD-FLOFI-WALLET-UX-EXECUTION-FIX-001 (P0-10): whether a not-yet-accepted Review may follow the wallet identity it sees now instead of
@@ -86,7 +87,7 @@ export function useReviewAuthorization(kind: SimulationSource['kind'], operation
     case 'supply': {
       const r = supply.record, q = r?.review; if (!r || !q) break;
       attach(r.id, q.manifest, q.policy, r.authorization === q.commitment, supply.review, !supply.busy && !supply.retired && !r.attempts.length && r.verdict === 'PENDING', q);
-      authorization.tokens.push({ address: q.asset, chain: q.chain, symbol: 'USDC', decimals: 6 });
+      const reserve = lendingView(q.chain, q.asset); authorization.tokens.push({ address: q.asset, chain: q.chain, symbol: reserve.asset, decimals: reserve.decimals });
       calls(q.transactions, q.chain, 'Aave V3 Pool'); break;
     }
     case 'lending': {

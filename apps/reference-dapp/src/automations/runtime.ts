@@ -32,6 +32,7 @@ import { sharedPriceSource, type PriceSource } from './price-source.ts';
 import { creationPriceCheck, marketSourcesOf, type TokenPriceSource } from './market-source.ts';
 import type { PrepareGuardian } from './service.ts';
 import type { AutomationStore } from './store.ts';
+import { reserveReader, type ReserveReader } from './supply.ts';
 import type { YieldMarketsResult, YieldReadPort } from '../domain/yield-market.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -56,6 +57,7 @@ export type AutomationSeams = { readonly runtime?: EngineRuntime; readonly price
   readonly tokens?: TokenPriceSource | null;
   /** BUILD-FLOFI-DEFI-INTELLIGENCE-001: the tests' yield port and wallet snapshot reader (default: this deployment's own, loaded on first use), or null for none. */
   readonly yields?: YieldReadPort | null; readonly portfolio?: PortfolioReader | null; /** All readings at once, instead of the sources above. */ readonly conditions?: ConditionObserver;
+  /** KAN-114: whether an Aave reserve takes a deposit now, instead of the yield port above. */ readonly reserves?: ReserveReader | null;
   /** BUILD-FLOFI-POSITION-GUARDIAN-001: the tests' own readings of Guardians, what a wallet's open work needs, and what builds a workflow (default: this deployment's own). */
   readonly guardians?: GuardianObserver; readonly commitments?: CommitmentReader | null; readonly prepareGuardian?: PrepareGuardian };
 /**
@@ -114,6 +116,7 @@ export type AutomationWorkRuntime = { readonly privateSchedules?: boolean; reado
   readonly tokenCheck?: TokenPriceSource | null;
   /** The readings of condition expressions: these prices, the yield port and the rule owner’s own wallet. */ readonly conditions?: ConditionObserver;
   /** What Guardians watch, through the same reads. */ readonly guardians?: GuardianObserver;
+  /** Whether an Aave reserve takes a deposit now, through the same yield port (null: nothing here can read it). */ readonly reserves?: ReserveReader | null;
   /** What a wallet's own open work still needs of its balances (null: nothing here can read it). */ readonly commitments?: CommitmentReader | null;
   /** Whether a FloFi account still holds a wallet, by the one rule of ownership (`subscriptions.ts`). It throws when the database does not answer: that is no answer about the wallet. */ readonly authorized?: EvaluatorDeps['authorized'] };
 /** The web deployment's runtime: the work runtime plus what the owner's operations need (configuration, abuse limiter, engine gates). */
@@ -168,7 +171,7 @@ export function automationWorkRuntime(env: Env, settings: Pick<AutomationConfig,
   const direct = price.id === 'chainlink' && !seams.price ? sharedPriceSource(price) : price;
   return { privateSchedules: cloakHandoffOrigin(env) === settings.origin, origin: settings.origin, host, store: createPgAutomationStore(host.db, host.tenantId), handoffs: createPgHandoffStore(host.db, host.tenantId),
     price: direct, notifier: channelNotifier(env, host, now, seams), log, now, tokens, conditions: seams.conditions ?? conditions,
-    guardians: seams.guardians ?? createGuardianObserver({ ...deps, sources, commitments }), commitments,
+    guardians: seams.guardians ?? createGuardianObserver({ ...deps, sources, commitments }), commitments, reserves: seams.reserves !== undefined ? seams.reserves : deps.yields ? reserveReader(deps.yields) : null,
     authorized: async (owner, account) => await accountOfWallet(host.db, host.tenantId, owner) === account,
     tokenCheck: seams.tokens !== undefined ? seams.tokens : seams.fetch ? market.tokens : creationPriceCheck(env) };
 }
@@ -186,7 +189,7 @@ export const NOTIFY_BLOCKED_RETRY_MS = 300_000;
 /** The work handlers of automations (the same in the scheduler endpoint's drain and in the Railway worker). */
 export function automationHandlers(rt: AutomationWorkRuntime): Record<(typeof AUTOMATION_WORK_KINDS)[number], WorkHandler> {
   const evaluator: EvaluatorDeps = { store: rt.store, price: rt.price, log: rt.log, now: rt.now, newId: newAutomationId, tokens: rt.tokens, conditions: rt.conditions ?? null,
-    guardians: rt.guardians ?? null, ...rt.authorized ? { authorized: rt.authorized } : {} };
+    guardians: rt.guardians ?? null, reserves: rt.reserves ?? null, ...rt.authorized ? { authorized: rt.authorized } : {} };
   return {
     'automation.evaluate': async (item, settle) => {
       const ruleId = item.payload.ruleId;

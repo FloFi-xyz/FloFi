@@ -37,6 +37,7 @@ export type DiscoveredToken = {
   readonly displayUnits: string | null; readonly displayBasis: PortfolioDisplayBasis; readonly unavailableCode: string | null;
   /** RECEIPT: the token stands for a position (or a debt) in some protocol: never an amount of money of its own. */ readonly kind: 'LIQUID' | 'RECEIPT';
   /** Its text reads like a link or a claim, copies the symbol of a known asset, or the contract is not a proper token. */ readonly suspicious: boolean;
+  /** Its text reads like a link or a claim. */ readonly lures: boolean;
   readonly source: 'ONCHAIN_ACCOUNTS' | 'INDEXER';
 };
 export type NetworkDiscovery = { readonly networkId: PortfolioNetworkId; readonly status: 'COMPLETE' | 'PARTIAL' | 'NOT_CONFIGURED' | 'UNSUPPORTED' | 'UNAVAILABLE';
@@ -137,8 +138,9 @@ const WELL_KNOWN = new Set(['ETH', 'WETH', 'STETH', 'WSTETH', 'BTC', 'WBTC', 'CB
  * Whether a token outside the catalog states text that lures or copies: a link or a claim in its symbol or name, or the symbol of a known asset at another
  * address. Only a mark: `domain/portfolio-snapshot.ts` decides with the price and the liquidity whether it is suspected spam.
  */
+const luringText = (symbol: string | null, name: string | null): boolean => [symbol, name].some(text => text !== null && (LINK.test(text) || LURE.test(text)));
 export function suspiciousToken(symbol: string | null, name: string | null, catalogSymbols: ReadonlySet<string>): boolean {
-  if ([symbol, name].some(text => text !== null && (LINK.test(text) || LURE.test(text)))) return true;
+  if (luringText(symbol, name)) return true;
   const own = symbol === null ? '' : folded(symbol);
   return own !== '' && (WELL_KNOWN.has(own) || catalogSymbols.has(own));
 }
@@ -299,7 +301,7 @@ async function discoverEvm(network: PortfolioNetwork, id: IndexedNetwork, owner:
       isAddressWord(results[8]!) || isAddressWord(results[9]!);
     tokens.push({ networkId: network.id, chain: network.chain, address, symbol: symbol ?? shortAddress(address), name, decimals: proper ? Number(decimals) : 0, units: balance.toString(),
       displayUnits: proper ? balance.toString() : null, displayBasis: 'RAW', unavailableCode: proper ? null : 'TOKEN_DECIMALS_UNREADABLE', kind: receipt ? 'RECEIPT' : 'LIQUID',
-      suspicious: apart.has(address) || !proper || suspiciousToken(tokenText(symbolText, 80), name, symbols), source: 'INDEXER' });
+      suspicious: apart.has(address) || !proper || suspiciousToken(tokenText(symbolText, 80), name, symbols), lures: luringText(tokenText(symbolText, 80), name), source: 'INDEXER' });
   }
   return done(tokens, unread ? 'DISCOVERY_TOKEN_UNCHECKED' : limited);
 }
@@ -365,7 +367,7 @@ async function discoverSolana(read: WalletPortfolio, network: PortfolioNetwork, 
       : { ok: true as const, units: item.amount, basis: 'RAW' as const };
     return { networkId: 'solana', chain: network.chain, address: item.mint, symbol: symbol ?? shortAddress(item.mint), name, decimals: decoded.decimals, units: item.amount.toString(), ...item.frozenUnits !== undefined ? { frozenUnits: item.frozenUnits } : {},
       ...display.ok ? { displayUnits: display.units.toString(), displayBasis: display.basis, unavailableCode: null } : { displayUnits: null, displayBasis: 'RAW' as const, unavailableCode: display.code },
-      kind: 'LIQUID', suspicious: suspiciousToken(tokenText(text?.symbol, 80), name, symbols), source: 'ONCHAIN_ACCOUNTS' };
+      kind: 'LIQUID', suspicious: suspiciousToken(tokenText(text?.symbol, 80), name, symbols), lures: luringText(tokenText(text?.symbol, 80), name), source: 'ONCHAIN_ACCOUNTS' };
   });
   return done(tokens, unread ? 'DISCOVERY_TOKEN_UNCHECKED' : gap);
 }

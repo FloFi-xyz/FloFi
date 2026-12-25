@@ -34,7 +34,10 @@ describe('the leading figure', () => {
     expect(why({ protocols: [], networks: base.networks.map(network => ({ ...network, status: 'NOT_ENABLED', discovery: 'UNSUPPORTED' })) })).toBe('No total is shown because FloFi reads no network of these wallets right now.');
     expect(why({ rows: [fixtureRow({ symbol: 'X', address: '0x' + 'e'.repeat(40), units: null })] })).toBe('No total is shown because balances could not be read: X · Base.');
     // Dust has a price: then the asset without one is named, not everything.
-    expect(why({ rows: [fixtureRow({ symbol: 'DUST', address: '0x' + 'd'.repeat(40), units: '1', usd: '1' }), fixtureRow({ symbol: 'X', address: '0x' + 'e'.repeat(40), units: '1' })] })).toBe('No total is shown because these assets have no price: X · Base.');
+    expect(why({ rows: [fixtureRow({ symbol: 'DUST', address: '0x' + 'd'.repeat(40), units: '1', usd: '1' }), fixtureRow({ symbol: 'X', address: '0x' + 'e'.repeat(40), units: '1' })] })).toBe('No total is shown because these assets have no verified price: X · Base.');
+    // Tokens strangers sent never make a sentence as long as their number, and never hide the asset of FloFi's list that has no price.
+    const sent = Array.from({ length: 30 }, (_, i) => fixtureRow({ symbol: `T${i}`, address: '0x' + (i + 16).toString(16).repeat(20), units: '1', catalog: false }));
+    expect(why({ rows: [fixtureRow({ symbol: 'DUST', address: '0x' + 'd'.repeat(40), units: '1', usd: '1' }), ...sent, fixtureRow({ symbol: 'X', address: '0x' + 'e'.repeat(40), units: '1' })] })).toBe('No total is shown because these assets have no verified price: X · Base, T0 · Base, T1 · Base, ….');
   });
   it('a debt is not certain while a lending protocol was searched only in part, in the total and in the wallet it concerns', () => {
     const base = fixtureInput(), limited = (name: string) => fixtureSnapshot({ protocols: base.protocols.map(protocol => protocol.protocol === name ? { ...protocol, status: 'PARTIAL', gap: 'LIMITED' } : protocol) }), snapshot = limited('Kamino Lend');
@@ -57,7 +60,7 @@ describe('the leading figure', () => {
     const unpriced = fixtureSnapshot({ rows: base.rows.map(row => row.kind === 'DEBT' ? { ...row, price: null } : row) });
     expect(words([netWithheld(unpriced)])[0]).toBe('Net worth is not shown because a debt has no price: USDC · Base.');
     const nothing = fixtureSnapshot({ rows: [fixtureRow({ symbol: 'X', address: '0x' + 'e'.repeat(40), units: '1' })] });
-    expect(snapshotHeadline(nothing)).toMatchObject({ kind: 'NONE', usd: null, complete: false }); expect(words([netWithheld(nothing)])[0]).toBe('No total is shown because nothing that was read has a price.');
+    expect(snapshotHeadline(nothing)).toMatchObject({ kind: 'NONE', usd: null, complete: false }); expect(words([netWithheld(nothing)])[0]).toBe('No total is shown because nothing that was read has a verified price.');
   });
 });
 
@@ -107,6 +110,18 @@ describe('the parts', () => {
     // A fee without a price makes the sum of the others partial, wherever the sum is shown.
     expect(rowsPart(groups.collectable)).toEqual({ usd: '3.20', complete: true }); expect(rowsPart([...groups.collectable, { ...groups.collectable[0]!, valueUsd: null, unpriced: 'PRICES_UNAVAILABLE' }])).toEqual({ usd: '3.20', complete: false });
     expect(snapshotGroups(partialFixture()).unpriced.map(row => row.asset.symbol)).toEqual(['WEIRD']);
+  });
+  // BUILD-FLOFI-FINANCIAL-RELIABILITY-001 (P04). KNOWN before it: the table left out a counted token that is not on FloFi's list, so its values did not add up to the figure above it.
+  it('lists in the assets table every balance a total counts, so its values add up to what is in wallets, and nothing that no total counts', () => {
+    for (const snapshot of [fixtureSnapshot(), partialFixture()]) {
+      const { assets } = snapshotGroups(snapshot);
+      expect(rowsTotal(assets)).toBe(snapshot.totals.walletUsd);
+      expect(assets.filter(row => !row.catalog && row.valueUsd === null)).toEqual([]); expect(assets.some(row => ['SUSPECTED_SPAM', 'LOW_LIQUIDITY'].includes(row.unpriced ?? ''))).toBe(false);
+    }
+    expect(snapshotGroups(fixtureSnapshot()).assets.map(row => [row.asset.symbol, row.catalog])).toEqual([['ETH', true], ['USDC', true], ['SOL', true], ['NOPE', false]]);
+    // One without a verified price is in no total and in no table: it only makes the figure partial.
+    const unverified = fixtureSnapshot({ rows: [...fixtureInput().rows, fixtureRow({ symbol: 'ODD', address: '0x' + '9'.repeat(40), units: '5', catalog: false, unpriced: 'NO_PRICE' })] });
+    expect(snapshotGroups(unverified).assets.map(row => row.asset.symbol)).not.toContain('ODD'); expect(unverified.totals).toMatchObject({ walletUsd: fixtureSnapshot().totals.walletUsd, complete: false });
   });
   it('states a loan’s risk in the protocol’s own terms, and calls it past its limit only when it is', () => {
     const risk = { wallet: 0, network: 'base', protocol: 'Aave V3', positionId: null, healthFactor: '2.4666', ltvBps: 3000, liquidationLtvBps: 7400 } as const, ratio = { ...risk, healthFactor: null };

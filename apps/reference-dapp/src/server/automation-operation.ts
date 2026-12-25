@@ -136,6 +136,61 @@ export async function remoteApproval<T>(method: 'view' | 'claim' | 'apply' | 'sh
   return result.value;
 }
 
+const BOUND_RUNS = 16;
+type Db = Pick<import('@defi-workflow-engine/cloud-runtime').Database, 'query' | 'transaction'>;
+/** A run of this owner whose reviewed workflow is exactly the approval's, with its latest record; null when there is none by that name. */
+async function reviewedRun(tx: Pick<Db, 'query'>, tenantId: string, runId: string, owner: string, flow: string | null | undefined, since: Date | null) {
+  const row = (await tx.query<{ record: string }>(`SELECT split_part(convert_from(s.bytes,'UTF8'), E'\\n', 1) AS record
+    FROM execution_runs r JOIN LATERAL (SELECT bytes FROM execution_log_segments WHERE tenant_id=r.tenant_id AND namespace=r.namespace
+      AND name=r.log_name ORDER BY seq DESC LIMIT 1) s ON true
+    WHERE r.tenant_id=$1 AND r.run_id=$2 AND r.owner_account=$3 AND r.flow=$4 AND r.created_at >= $5 FOR UPDATE OF r`, [tenantId, runId, owner, flow, since])).rows[0];
+  return row ? JSON.parse(row.record) as unknown : null;
+}
+/**
+ * KAN-114: binds a reviewed Aave deposit to the approval of its occurrence, BEFORE its wallet is asked for anything. One approval is one deposit: another run is bound only while no deposit of
+ * the runs before it was made or may still land. The execution service still verifies the Review, the wallet and the workflow at Begin.
+ */
+export async function bindDepositRun(db: Db, tenantId: string, principal: { readonly namespace: 'eip155' | 'solana' | 'bip122'; readonly address: string }, approvalId: string, runId: string, now = Date.now()): Promise<void> {
+  const [{ bindsItsRuns }, { createPgHandoffStore }, { reviewedWorkflows }, { hashArtifactBytes }, { supplyAttemptStanding }] = await Promise.all([import('../platform/approvals.ts'), import('../platform/handoff-store.ts'), import('../workflow-runs/approval-page-origin.ts'),
+    import('@defi-workflow-engine/workflow-contracts'), import('./supply-service.ts')]);
+  const h = await createPgHandoffStore(db as never, tenantId).forClaimant(approvalId, principal as never);
+  if (!h || !bindsItsRuns(h)) throw new Error('HANDOFF_WORKFLOW_MISMATCH');
+  await db.transaction(async tx => {
+    const held = (await tx.query<{ run_ids: string[] | null }>(`SELECT run_ids FROM mcp_handoffs WHERE tenant_id=$1 AND handoff_id=$2 AND status='APPLIED' FOR UPDATE`, [tenantId, approvalId])).rows[0];
+    const bound = held?.run_ids ?? [];
+    if (!held) throw new Error('AUTOMATION_OCCURRENCE_CHANGED');
+    if (bound.includes(runId)) return;
+    // An applied approval never expires by itself. A deposit is begun only while its slot is open and its rule is active; one that was begun can still finish.
+    const slot = (await tx.query<{ expires_at: Date; state: string }>(`SELECT o.expires_at, r.state FROM automation_occurrences o JOIN automation_rules r ON r.tenant_id=o.tenant_id AND r.rule_id=o.rule_id
+      WHERE o.tenant_id=$1 AND o.occurrence_id=$2 AND o.rule_id=$3 AND o.handoff_id=$4`, [tenantId, String(h.requesterContext.occurrenceId), h.requesterRef, approvalId])).rows[0];
+    if (!slot || slot.expires_at.getTime() <= now) throw new Error('AUTOMATION_OCCURRENCE_NOT_OPEN');
+    if (slot.state !== 'ACTIVE') throw new Error(`AUTOMATION_${slot.state}`);
+    const record = await reviewedRun(tx, tenantId, runId, principal.address, h.plan.flow, h.claimedAt);
+    if (!record || !reviewedWorkflows(record).some(w => hashArtifactBytes('semantic-workflow', new TextEncoder().encode(JSON.stringify(w))) === h.workflowHash)) throw new Error('HANDOFF_WORKFLOW_MISMATCH');
+    for (const id of bound) {
+      const run = await reviewedRun(tx, tenantId, id, principal.address, h.plan.flow, h.claimedAt) as import('./supply-service.ts').SupplyRecord | null;
+      const standings = run ? run.attempts.flatMap(attempt => attempt.step === 'SUPPLY' ? [supplyAttemptStanding(run, attempt, now)] : []) : ['OPEN'];
+      if (standings.includes('COMPLETE')) throw new Error('AUTOMATION_DEPOSIT_ALREADY_MADE');
+      if (standings.includes('OPEN')) throw new Error('AUTOMATION_DEPOSIT_NOT_FINAL');
+    }
+    const result = await tx.query(`UPDATE mcp_handoffs SET run_ids=run_ids || $3::text WHERE tenant_id=$1 AND handoff_id=$2 AND status='APPLIED' AND cardinality(run_ids) < $4
+      AND NOT EXISTS (SELECT 1 FROM mcp_handoffs WHERE tenant_id=$1 AND handoff_id<>$2 AND requester_kind='AUTOMATION_RULE' AND $3=ANY(run_ids))`, [tenantId, approvalId, runId, BOUND_RUNS]);
+    if (result.rowCount !== 1) throw new Error('AUTOMATION_OCCURRENCE_CHANGED');
+  });
+}
+/** Whether this request's session proved this EVM wallet. */
+export const provesWallet = async (address: string): Promise<boolean> => (await currentWalletPrincipals().catch(() => [])).some(w => w.namespace === 'eip155' && w.address === address.toLowerCase());
+/** The same for the wallet this request proved. */
+export async function bindAutomationDeposit(approvalId: string, runId: string, address: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly code: string }> {
+  try {
+    const principal = (await currentWalletPrincipals()).find(w => w.namespace === 'eip155' && w.address === address.toLowerCase());
+    if (!principal) return { ok: false, code: 'WALLET_SESSION_REQUIRED' };
+    const { platformStateHost } = await import('./platform-state-host.ts'), { db, tenantId } = await platformStateHost();
+    await bindDepositRun(db, tenantId, principal, approvalId, runId);
+    return { ok: true };
+  } catch (cause) { return { ok: false, code: failure(cause).code }; }
+}
+
 /** Only the proven claimant can associate a reviewed run with an applied occurrence. The
  * execution service still verifies the commitment, freshness, wallet and workflow at Begin.
  * Serialize on the durable run so identical recurring proposals cannot share a receipt. */

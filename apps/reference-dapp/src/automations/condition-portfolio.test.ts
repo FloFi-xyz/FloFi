@@ -22,12 +22,12 @@ import { INITIAL_TRIGGER_STATE } from './trigger.ts';
 
 const BASE = 'eip155:8453', MIN = 60_000, owner = { namespace: 'eip155', address: EVM_WALLET } as const;
 const noPrices: PriceSource = { id: 'off', maxAgeMs: 1, assets: [], observe: async () => ({ ok: false, code: 'PRICE_SOURCE_OFF' }) };
-type Quote = string | { readonly price: string; readonly reserve: string };
+type Quote = string | { readonly price: string; readonly reserve: string; /** Null: CoinGecko did not verify the token. */ readonly cap?: string | null };
 /** CoinGecko's own client on a scripted answer: an address that is not here has no price. */
 function market(prices: Readonly<Record<string, Quote>>) {
   const fetcher = (async (url: string) => {
-    const asked = (/\/token_price\/([^?]+)/.exec(String(url))?.[1]?.split(',') ?? []).filter(address => prices[address]), of = (pick: (quote: Quote) => string) => Object.fromEntries(asked.map(address => [address, pick(prices[address]!)]));
-    return Response.json({ data: { attributes: { token_prices: of(q => typeof q === 'string' ? q : q.price), total_reserve_in_usd: of(q => typeof q === 'string' ? '5000000' : q.reserve) } } });
+    const asked = (/\/token_price\/([^?]+)/.exec(String(url))?.[1]?.split(',') ?? []).filter(address => prices[address]), of = (pick: (quote: Quote) => string | null) => Object.fromEntries(asked.map(address => [address, pick(prices[address]!)]));
+    return Response.json({ data: { attributes: { token_prices: of(q => typeof q === 'string' ? q : q.price), total_reserve_in_usd: of(q => typeof q === 'string' ? '5000000' : q.reserve), market_cap_usd: of(q => typeof q === 'string' || q.cap === undefined ? '90000000' : q.cap) } } });
   }) as typeof fetch, now = () => CHAIN_NOW.getTime();
   return createPortfolioIntelligence({ provider: createCoinGeckoOnchainProvider({ env: { COINGECKO_API_KEY: 'fixture-key' }, fetcher, now, sleep: async () => {} }), native: async () => ({ kind: 'UNAVAILABLE' }) as never, now });
 }
@@ -72,6 +72,11 @@ describe('a source of the wallet that fails', () => {
   it('an indexer outage never makes a proposal: the money it did not list is unknown, not gone', async () => {
     expect([await totals(found), await totals(down)]).toEqual([['10000.00', '0.00', '10000.00', '20'], ['PORTFOLIO_PARTIAL', '0.00', 'PORTFOLIO_PARTIAL', 'PORTFOLIO_PARTIAL']]);
     expect(await watch({ op: 'IS', id: 'a', metric: 'IDLE_USD', subject: OWNER, comparison: 'LT', value: '5000' }, [found, found, down, down, found])).toEqual({ outcomes: ['ARMED', 'CONDITION_NOT_MET', 'CONDITION_UNKNOWN', 'CONDITION_UNKNOWN', 'CONDITION_NOT_MET'], proposals: 0 });
+  });
+  // BUILD-FLOFI-FINANCIAL-RELIABILITY-001 (P04): anybody can send a token with a price and reserves they wrote. It neither adds to what a rule reads nor stops the rule from reading the rest.
+  it('a token nobody verified is no money of a rule, whatever price and reserves its deployer gave it, and freezes none', async () => {
+    const planted = wallet(world, { prices: market({ [FOUND]: { price: '2', reserve: '61000000', cap: null } }), discovery: { indexer: async () => ({ tokenBalances: [{ contractAddress: FOUND, tokenBalance: '0x1' }] }) } });
+    expect(await totals(planted)).toEqual(await totals(wallet({ balances: { [BASE_USDC]: 2_000_000_000n } }))); expect((await totals(planted))[0]).toBe('2000.00');
   });
   it('a listed asset the price source answers without a price leaves the total unknown', async () => {
     const DAI = tokenAt(0xd1), held: World = { balances: { [BASE_USDC]: 2_000_000_000n, [DAI]: 8_000n * 10n ** 18n }, listed: [['DAI', DAI, 18]] };

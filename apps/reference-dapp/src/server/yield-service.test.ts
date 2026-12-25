@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createConditionObserver } from '../automations/condition-observer';
 import type { Predicate } from '../automations/expression';
 import { poolId, rawYieldList, rawYieldPoint, rawYieldRow, YIELD_ROWS, YIELD_TOKENS } from '../test-utils/yield-provider-fixture';
+import { reserveReader } from '../automations/supply';
 import { registerNetworkCatalog, resetNetworkCatalogs } from '../domain/asset-catalogs';
 import { aaveYieldId, parseProviderChart, parseProviderRows, providerYieldId, solanaLendingYieldId, type ProviderYieldRow, type YieldPoint } from '../domain/yield-market';
 import type { AaveMarketReservesResult } from './aave-market-reads';
@@ -358,4 +359,16 @@ describe('the deployment\'s own service', () => {
       console.log(JSON.stringify([result.total, result.sources.map(source => [source.source, source.status])]));`], { cwd: APP, timeout: 60_000, env: { PATH: process.env.PATH ?? '', NODE_ENV: 'production' } });
     expect(JSON.parse(stdout.trim())).toEqual([0, [['FLOFI_ONCHAIN', 'DISABLED'], ['DEFILLAMA', 'DISABLED']]]);
   }, 60_000);
+});
+describe('KAN-114: the reserve of a recurring deposit', () => {
+  it('is open, closed with its live reason, or not read, by the same shared read of the market every other surface uses', async () => {
+    const { service, aave } = setup({ aave: byChain({ 'eip155:8453': baseRead(reserveOf('eip155:8453', 'USDC'), reserveOf('eip155:8453', 'WETH', { supply: { available: false, reason: 'SUPPLY_CAP_REACHED' } }), reserveOf('eip155:8453', 'EURC', { complete: false }), reserveOf('eip155:8453', 'AAVE', { supplyCap: '100', supplied: '99500000000000000000' })) }) });
+    const read = reserveReader(service), of = (asset: string, network: 'base' | 'ethereum' = 'base', amount = '1') => read({ network, asset, amount });
+    expect(await of('USDC')).toEqual({ state: 'OPEN' }); expect(await of('WETH')).toEqual({ state: 'CLOSED', code: 'SUPPLY_CAP_REACHED' }); expect(await of('cbBTC')).toEqual({ state: 'CLOSED', code: 'RESERVE_FROZEN' });
+    // Under a cap of 100 AAVE with 99.5 in, half of one still fits and no more. The same read says it.
+    expect(await of('AAVE', 'base', '0.5')).toEqual({ state: 'OPEN' }); expect(await of('AAVE', 'base', '0.500000000000000001')).toEqual({ state: 'CLOSED', code: 'SUPPLY_CAP_EXCEEDED' });
+    // A read that failed for this reserve says nothing of it, and a market this process does not serve is off: neither is closed by Aave.
+    expect(await of('EURC')).toEqual({ state: 'UNREAD' }); expect(await of('USDC', 'ethereum')).toEqual({ state: 'OFF' });
+    expect(aave.mock.calls.filter(([chain]) => chain === 'eip155:8453')).toHaveLength(1);
+  });
 });

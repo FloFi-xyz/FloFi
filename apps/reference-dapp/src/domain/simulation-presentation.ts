@@ -42,6 +42,7 @@ import { basisPointsLabel, bridgeIncludedCost, HIGH_BRIDGE_COST_BASIS_POINTS } f
 import { shellChainLabel } from './product-shell';
 import { networkIdentity } from './network-registry';
 import { stockTradingRefusal } from './catalog-swap-authoring';
+import { lendingView } from './supply-authoring';
 
 /** The reviewed rate of the route input, for Review disclosure (obligation; not collected here). */
 const flofiFeeUnits = (inputAmount: string, rateBps: FloFiFeeRateBps): string => flofiFeeAmount(inputAmount, rateBps);
@@ -278,6 +279,12 @@ export function simulationError(error: string, kind?: SimulationSource['kind']):
   }
   const refusal = kind === 'public' ? stockTradingRefusal(error) : null;
   if (refusal) return refusal;
+  // KAN-114: a deposit that repeats another one, or that an automation proposed.
+  if (error === 'AUTOMATION_DEPOSIT_ALREADY_MADE') return 'This approval already has its deposit. The next one comes on its date.';
+  if (error === 'AUTOMATION_DEPOSIT_NOT_FINAL' || error === 'ECONOMIC_EXISTING_INTENT_OBSERVE_ONLY') return 'An identical earlier request has no final result yet. Check it before making another one.';
+  if (error === 'SUPPLY_REPEAT_NEEDS_WALLET_PROOF') return 'Verify this wallet in FloFi to repeat a deposit you already made.';
+  if (error === 'AUTOMATION_OCCURRENCE_NOT_OPEN') return 'The time for this deposit has passed. The next one comes on its date.';
+  if (/^AUTOMATION_(?:PAUSED|ARCHIVED|EXPIRED)$/.test(error)) return 'This automation is no longer active, so the deposit was not started.';
   // V2-QA-005: the operator's execution pause (FLOFI_EXECUTION_PAUSED; an invalid value pauses too) refuses the wallet request after a successful
   // simulation and Review. It is said as such — never "Simulation failed" for a run the server recorded as reviewed and authorized.
   if (/^EXECUTION_PAUSE(?:D|_CONFIGURATION_INVALID)$/.test(error)) return EXECUTION_PAUSED_MESSAGE;
@@ -638,7 +645,7 @@ export function projectSimulation(workflow: Workflow, context: ReviewContext, so
       const r = source.state.record; if (!r) break;
       const q = r.review;
       if (!guard(same(q.workflow), r.provenance, iso(q.expiresAt), r.error)) break;
-      const s = step(), amount = simulationAmount(q.amount, 6, 'USDC');
+      const reserve = lendingView(q.chain, q.asset), s = step(), amount = simulationAmount(q.amount, reserve.decimals, reserve.asset);
       result(s, amount, amount ? `${s?.action ?? 'Supply'} ${amount}` : null, 'Aave V3');
       if (s) s.resultLabel = 'Expected action';
       for (const budget of q.manifest.gasBudgets) if ('nativeId' in budget.asset && budget.asset.nativeId === 'ETH') fee('Maximum network fee', budget.maximumAmount, budget.asset.decimals, 'ETH', undefined, 'CEILING');

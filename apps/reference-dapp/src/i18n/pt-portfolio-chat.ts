@@ -5,7 +5,7 @@
  */
 import { portuguesePortfolioPage } from './pt-portfolio-page';
 
-const SHARED: ReadonlySet<string> = new Set(['No price found', 'Price could not be read now', 'Balance could not be read', 'This token changes its own balances, so no value is calculated',
+const SHARED: ReadonlySet<string> = new Set(['No verified price', 'Price could not be read now', 'Balance could not be read', 'This token changes its own balances, so no value is calculated',
   'Too little market to trust its price', 'Suspected spam', 'Complete', 'Partial', 'Net worth']);
 const said = Object.fromEntries(Object.entries(portuguesePortfolioPage).filter(([key]) => SHARED.has(key) || / .*\.$/.test(key)));
 export const portuguesePortfolioChat: Readonly<Record<string, string>> = Object.freeze({

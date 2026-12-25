@@ -143,6 +143,7 @@ function aboutOf(input: Watched): { readonly assets: string; readonly watched: s
 /**
  * Which automations that were already created a corrected proposal is a change of, one for each proposal (undefined: of none, so it is a proposal again). With several, "the ETH one" is the one about ETH and
  * never the one created last; only between alike ones is it the last. While other proposals still wait for their button, a correction is of those, unless it is about what only a created one watches.
+ * A deposit is never a change of a trade, nor a trade of a deposit (KAN-114).
  */
 export function createdAgain(inputs: readonly Watched[], created: readonly AutomationCardRecord[], waiting: readonly AutomationCardRecord[]): readonly (AutomationCardRecord | undefined)[] {
   const left = created.filter(card => card.ruleId && card.owner), open = waiting.map(card => aboutOf(card.input).assets);
@@ -150,7 +151,8 @@ export function createdAgain(inputs: readonly Watched[], created: readonly Autom
     const { assets, watched } = aboutOf(input), last = left.at(at - inputs.length);
     if (waiting.length && open.includes(assets)) return undefined;
     const alike = (card: AutomationCardRecord): number => { const other = aboutOf(card.input); return (other.assets === assets ? 4 : 0) + (other.watched === watched ? 2 : 0) + (card.input.kind === input.kind ? 1 : 0); };
-    const most = Math.max(...left.map(alike)), found = left.filter(card => alike(card) === most), card = last && found.includes(last) ? last : found.at(-1);
+    const act = (own: Watched) => 'action' in own ? own.action?.kind : undefined, crossed = (card: AutomationCardRecord) => [act(card.input), act(input)].includes('SUPPLY') && act(card.input) !== act(input), fits = left.filter(card => !crossed(card));
+    const most = Math.max(...fits.map(alike)), found = fits.filter(card => alike(card) === most), card = last && found.includes(last) ? last : found.at(-1);
     if (!card || waiting.length && most < 4) return undefined;
     left.splice(left.indexOf(card), 1);
     return card;

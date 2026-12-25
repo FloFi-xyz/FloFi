@@ -93,6 +93,53 @@ describe('Guided automation creation', () => {
     expect(textOf(tree)).toContain('Review and authorize'); expect(textOf(tree)).toContain('Every Monday at 09:00 (Europe/Lisbon)'); expect(textOf(tree)).toContain('Max price difference1%'); expect(textOf(tree)).not.toContain('bps'); expect(textOf(tree)).not.toMatch(/Ask me before|Limits bound|on-chain|manifest review|Not set|Cooldown|Max per execution|Max amount per period|Max proposals per period|Max price difference limit/i);
     await submit(tree); expect(f.create).toHaveBeenCalledExactlyOnceWith(owner, expect.objectContaining({ kind: 'SCHEDULED_DCA', action: { kind: 'ROUTE', asset: 'ETH', side: 'BUY', network: 'base', amount: '10', slippageBps: 100 }, limits: expect.objectContaining({ maxAmountPerExecution: '10', cooldownMinutes: 0 }), schedule: { frequency: 'WEEKLY', weekday: 1, time: '09:00', timezone: 'Europe/Lisbon' } }));
   });
+  describe('KAN-114: a recurring deposit in Aave V3', () => {
+    const market = (network: string, networkLabel: string, assets: readonly string[], executable = true) => ({ protocol: 'AAVE_V3' as const, network, networkLabel, assets, executable, reason: executable ? null : 'MAINNET_HANDOFF_DISABLED_BY_POLICY' });
+    const able: CapabilityView = { ...capabilities, supplies: [market('ethereum', 'Ethereum', ['USDC', 'WETH'], false), market('base', 'Base', ['USDC', 'WETH', 'EURC']), market('arbitrum-one', 'Arbitrum One', ['USDC', 'ARB'])] };
+    const draw = (initial: Parameters<typeof form>[0] = { name: 'Friday deposit' }) => form(initial, able), next = (tree: ReactNode) => find(tree, e => e.type === 'button' && e.props.type === 'submit').disabled, options = (tree: ReactNode, label: string) => nodes(find(tree, e => e.props['aria-label'] === label).children).filter(e => e.type === 'option').map(textOf);
+    it('asks for the network, the asset and the amount, chooses none of them, and creates exactly what was chosen', async () => {
+      change(draw(), 'Prepare', 'SUPPLY'); let tree = draw(); expect(textOf(tree)).toContain('Recurring deposit'); expect(nodes(tree).some(e => e.props['aria-label'] === 'Side')).toBe(false); expect(next(tree)).toBe(true);
+      expect(find(tree, e => e.props['aria-label'] === 'Network').value).toBe(''); expect(options(tree, 'Network')).toEqual(['Choose a network', 'Ethereum — not available here', 'Base', 'Arbitrum One']); expect(options(tree, 'Asset')).toEqual(['Choose an asset']);
+      change(tree, 'Network', 'base'); tree = draw(); expect(options(tree, 'Asset')).toEqual(['Choose an asset', 'USDC', 'WETH', 'EURC']); expect(next(tree)).toBe(true);
+      change(tree, 'Asset', 'USDC'); change(draw(), 'Amount (USDC)', '100'); expect(next(draw())).toBe(false); await submit(draw());
+      change(draw(), 'Day', '5'); change(draw(), 'Time', '14:30'); change(draw(), 'Time zone', 'UTC'); expect(textOf(draw())).not.toContain('Max price difference'); expect(textOf(draw())).toContain('Max per execution (USDC)');
+      await submit(draw()); expect(textOf(draw())).toContain('Deposit 100 USDC in Aave V3 on Base'); expect(textOf(draw())).toContain('Every Friday at 14:30 (UTC)'); expect(textOf(draw())).not.toMatch(/→|Max price difference|buy|sell/i); expect(f.create).not.toHaveBeenCalled();
+      await submit(draw()); expect(f.create).toHaveBeenCalledExactlyOnceWith(owner, { version: 1, kind: 'SCHEDULED_DCA', name: 'Friday deposit', schedule: { frequency: 'WEEKLY', weekday: 5, time: '14:30', timezone: 'UTC' }, action: { kind: 'SUPPLY', protocol: 'AAVE_V3', network: 'base', asset: 'USDC', amount: '100' },
+        limits: { maxAmountPerExecution: '100', maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null }, expiresAt: null });
+    });
+    it('another asset never keeps the amount of the one before, a network without the asset asks for it again, and a trade never lends a deposit its network', () => {
+      const chosen = { name: 'x', source: 'SUPPLY' as const, network: 'base', supplyAsset: 'EURC', amount: '100', maxPerExecution: '100' };
+      change(draw(chosen), 'Asset', 'WETH'); expect(find(draw(chosen), e => e.props['aria-label'] === 'Amount (WETH)').value).toBe('');
+      host.unmount(); host = new HookHarness(); change(draw(chosen), 'Network', 'arbitrum-one'); expect(find(draw(chosen), e => e.props['aria-label'] === 'Asset').value).toBe(''); expect(next(draw(chosen))).toBe(true);
+      host.unmount(); host = new HookHarness(); change(draw({ name: 'x', amount: '10' }), 'Prepare', 'SUPPLY'); expect(find(draw(), e => e.props['aria-label'] === 'Network').value).toBe(''); change(draw(), 'Prepare', 'ROUTE'); expect(textOf(draw())).toContain('Side');
+    });
+    it('is not offered where the server names no market, and one it does not hand over says why', () => {
+      expect(textOf(form())).not.toContain('A deposit in Aave');
+      host.unmount(); host = new HookHarness(); const tree = draw({ name: 'x', source: 'SUPPLY', network: 'ethereum', supplyAsset: 'USDC', amount: '1' }); expect(textOf(tree)).toContain('Real-funds automations are disabled on this deployment.'); expect(next(tree)).toBe(true);
+    });
+    it('says why it cannot be created at every step, for no market at all, and for a market without the asset', () => {
+      const off = 'Real-funds automations are disabled on this deployment.', reasons = (tree: ReactNode) => nodes(tree).filter(e => e.type === 'p' && e.props.role === 'status').map(textOf), chosen = { name: 'x', source: 'SUPPLY' as const, network: 'ethereum', supplyAsset: 'USDC', amount: '100' };
+      const at = (initialStep: number, initial: NonNullable<Parameters<typeof form>[0]>, caps = able) => { host.unmount(); host = new HookHarness(); return host.render(() => CreateForm({ owner, capabilities: caps, busy: false, run: async task => (await task()).ok, initial, initialStep })); };
+      for (const step of [1, 2, 3]) { const tree = at(step, chosen); expect(reasons(tree), String(step)).toEqual([off]); expect(next(tree)).toBe(true); expect(reasons(at(step, { ...chosen, network: 'base' })), String(step)).toEqual([]); }
+      // Nothing to choose: the server's reason is there before anything is.
+      const closed = { ...able, supplies: able.supplies!.map(item => ({ ...item, executable: false, reason: 'MAINNET_HANDOFF_DISABLED_BY_POLICY' })) }, open = { name: 'x', source: 'SUPPLY' as const };
+      expect(reasons(at(1, open, closed))).toEqual([off]); expect(reasons(at(1, open))).toEqual([]);
+      for (const step of [1, 3]) { const tree = at(step, { ...chosen, network: 'arbitrum-one', supplyAsset: 'EURC' }); expect(reasons(tree), String(step)).toEqual(['FloFi cannot repeat a deposit of this asset in Aave on this network. Choose another asset.']); expect(next(tree)).toBe(true); }
+    });
+    it('takes no amount before its asset is chosen, so a typed number never disappears', () => {
+      const amount = (tree: ReactNode, label: string) => find(tree, e => e.props['aria-label'] === label).disabled; change(draw(), 'Prepare', 'SUPPLY'); expect(amount(draw(), 'Amount')).toBe(true);
+      change(draw(), 'Network', 'base'); expect(amount(draw(), 'Amount')).toBe(true); change(draw(), 'Asset', 'USDC'); expect(amount(draw(), 'Amount (USDC)')).toBe(false);
+    });
+    it('a link from a chat and a saved rule open it filled in; the edit keeps what was not changed', async () => {
+      const input: AutomationInput = { version: 1, kind: 'SCHEDULED_DCA', name: 'Friday deposit', schedule: { frequency: 'WEEKLY', weekday: 5, time: '14:30', timezone: 'UTC' }, action: { kind: 'SUPPLY', protocol: 'AAVE_V3', network: 'base', asset: 'USDC', amount: '100' }, limits: { maxAmountPerExecution: '100', maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null }, expiresAt: null };
+      const handed = draftOfHandoff(readAutomationHandoff(automationHandoffPath({ input })!.slice('/app/automations'.length))!); expect(handed).toMatchObject({ source: 'SUPPLY', network: 'base', supplyAsset: 'USDC', amount: '100', weekday: '5', time: '14:30', timezone: 'UTC' });
+      const editing = { ...overview.rules[0]!, ruleId: 'saved', name: input.name, kind: 'SCHEDULED_DCA', state: 'ACTIVE', executionMode: 'CONFIRM_EACH_TIME', version: 3, timezone: 'UTC', telegramEnabled: true, schedule: { frequency: 'WEEKLY', weekday: 5, time: '14:30' }, editSupply: input.action, limits: input.limits,
+        action: { protocol: 'AAVE_V3', network: 'base', networkLabel: 'Base', inputAsset: 'USDC', outputAsset: 'USDC', amount: '100', slippageBps: null, side: null, fundsClass: 'REAL_FUNDS' }, authorizationId: null, condition: null, watch: null, source: null, nextEvaluationAt: null, lastEvaluationAt: null, lastOutcome: null, lastObservation: null, armed: null, attention: null, expiresAt: null, createdAt: '', pending: 0 } as OverviewView['rules'][number];
+      f.edit.mockResolvedValue({ ok: true, value: editing }); const editor = () => host.render(() => CreateForm({ owner, capabilities: able, editing, initial: draftOfRule(editing), busy: false, run: async task => (await task()).ok }));
+      await submit(editor()); change(editor(), 'Time', '15:00'); await submit(editor()); await submit(editor());
+      expect(f.edit).toHaveBeenCalledExactlyOnceWith(owner, 'saved', 3, { ...input, schedule: { ...input.schedule, time: '15:00' } }, true); expect(f.create).not.toHaveBeenCalled();
+    });
+  });
   it('reviews a paused rule with saved fields and sends an edit with its original version', async () => {
     const editing: OverviewView['rules'][number] = {
       name: 'Weekly ETH', ruleId: 'original', kind: 'SCHEDULED_DCA', state: 'PAUSED', executionMode: 'CONFIRM_EACH_TIME',

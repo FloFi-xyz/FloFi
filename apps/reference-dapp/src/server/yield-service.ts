@@ -57,6 +57,8 @@ const usdOf = (units: string | null, decimals: number, price: string | null): st
 };
 /** Aave's oracle price is an integer with 8 decimals; 0 means the oracle did not answer. */
 const oraclePrice = (value: string): string | null => UNITS.test(value) && value !== '0' ? `${value.padStart(9, '0').slice(0, -8)}.${value.padStart(9, '0').slice(-8)}` : null;
+/** What a reserve still takes under its cap, which Aave states in whole units of the asset and compares with all that is supplied (`supply.ts` SUPPLY_CAP_EXCEEDED). Nothing where it has none. */
+const roomOf = ({ supplyCap, supplied, decimals }: AaveReserveStatus): Pick<YieldMarket, 'depositRoom'> => { if (!UNITS.test(supplyCap) || !UNITS.test(supplied) || supplyCap === '0') return {}; const room = BigInt(supplyCap) * 10n ** BigInt(decimals) - BigInt(supplied); return { depositRoom: (room > 0n ? room : 0n).toString() }; };
 /** The market's figures of one registered Aave reserve; null when its read was incomplete, because its zeros are then unknown and not values. */
 function aaveMarket(catalog: AaveMarketCatalog, reserve: AaveReserveStatus, network: string): YieldMarket | null {
   if (reserve.complete === false) return null;
@@ -70,7 +72,7 @@ function aaveMarket(catalog: AaveMarketCatalog, reserve: AaveReserveStatus, netw
     tokens: [yieldTokenOf(network, reserve.asset)], address: profile.pool, category: 'LENDING', note: null, apy, apyBase: apy, apyReward: null,
     borrowApy: proved && reserve.borrowingEnabled ? decimalFromNumber(reserve.borrowApyPercent) : null, apyMean30d: null, tvlUsd, tvlBasis: tvlUsd === null ? null : 'SUPPLIED',
     // A paused reserve lets nobody take anything out, whatever it holds.
-    availableUsd: !proved ? null : reserve.paused || !reserve.active ? '0.00' : usdOf(reserve.availableLiquidity, reserve.decimals, oraclePrice(reserve.price)),
+    ...proved ? roomOf(reserve) : {}, availableUsd: !proved ? null : reserve.paused || !reserve.active ? '0.00' : usdOf(reserve.availableLiquidity, reserve.decimals, oraclePrice(reserve.price)),
     stablecoin: STABLE_LABELS.has(profile.symbol) ? true : null, outlier: unusualApy(apy, null), observedAt: catalog.observedAt, retrievedAt: catalog.observedAt, execution, ilRisk: false,
     ...catalog.provenance === 'MOCKED' ? { mocked: true } : {} };
 }

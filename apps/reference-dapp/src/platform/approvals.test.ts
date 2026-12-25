@@ -132,6 +132,14 @@ describe('BUILD-FLOFI-E2E-RELIABILITY-001 shared runs window (automations and de
     expect(unbound.store.bindRuns).not.toHaveBeenCalled();
   });
 
+  it('KAN-114: the runs of a recurring deposit are the ones bound to its approval: the same deposit of another week is never taken for this one', async () => {
+    const own = { ...run, createdAt: at(1), updatedAt: at(1) }, weekly = { ...handoff, requesterKind: 'AUTOMATION_RULE' as const, requesterContext: {}, strategy: { version: 1, action: 'supply' } };
+    const later = windowed([own], own); expect(await sharedRunsRead(weekly, later.runtime, later.store)).toMatchObject({ runs: [], complete: true }); expect(later.store.bindRuns).not.toHaveBeenCalled();
+    const bound = windowed([own], own); expect((await sharedRunsRead({ ...weekly, runIds: [own.runId] }, bound.runtime, bound.store))?.runs.map(r => r.executionId)).toEqual([own.runId]);
+    // A swap's approval keeps finding its runs as before.
+    const swap = windowed([own], own); expect((await sharedRunsRead({ ...weekly, strategy: { version: 1, action: 'swap' } }, swap.runtime, swap.store))?.runs.map(r => r.executionId)).toEqual([own.runId]);
+  });
+
   it('BUILD-FLOFI-NATIVE-CHANNEL-SIGNING-001: approvalRunIds finds the claimant\'s run of the exact workflow whether or not status is shared, binds nothing, and fails closed', async () => {
     const own = { ...run, createdAt: at(1), updatedAt: at(1) }, unrelated = other(2);
     const { runtime, store } = windowed([unrelated, own], own);

@@ -9,7 +9,9 @@ export type CloakSeed = { readonly kind: 'deposit' | 'transfer' | 'withdraw' | '
   /** BUILD-PRIVACY-005: a private batch, one "<cloak_ address> <amount>" per line. */
   readonly lines?: string; readonly slippage?: string; readonly minimum?: string; readonly next?: CloakSeed; readonly scheduled?: boolean; readonly frequency?: 'DAILY' | 'WEEKLY' | 'MONTHLY';
   /** BUILD-FLOFI-PRODUCT-EVOLUTION-001 (P07): a withdrawal the person sent "to my public wallet/balance": the card proposes the connected wallet, shown in Review. */
-  readonly ownWallet?: true };
+  readonly ownWallet?: true;
+  /** KAN-108: what the person said in dollars. A value, never a quantity: `amount` stands beside it only for a dollar coin they named, where it is the same figure (`settled`). */
+  readonly usd?: string };
 
 const AMOUNT = String.raw`([0-9]+(?:[.,][0-9]+)?|max|all|tudo)`, ASSET = String.raw`(SOL|USDC|USDT|BRS)`;
 const CLOAK_ADDRESS = /\bcloak_[1-9A-HJ-NP-Za-km-z]{40,120}\b/, SOLANA_ADDRESS = /(?:^|\s)([1-9A-HJ-NP-Za-km-z]{32,44})(?=\s|[.!?]?$)/;
@@ -54,6 +56,61 @@ function recurrence(text: string): CloakSeed['frequency'] {
 /** P07: the message sends funds to the person's own public wallet or balance (a withdrawal when it starts from the private balance). */
 export const ownPublicDestination = (text: string) => OWN_PUBLIC.test(text.normalize('NFKC'));
 
+// ── Amounts said in dollars (KAN-108) ───────────────────────────────────────────────────────────────────────────────────────
+const FIGURE = String.raw`(?:[0-9]+(?:[.,][0-9]+)*|[.,][0-9]+)`, END = String.raw`(?![\p{L}\p{N}])`;
+const SCALE = String.raw`(?:k|mm?|mi|mil|milh(?:[õo]es|[ãa]o)|bi|bn|bilh(?:[õo]es|[ãa]o)|hundred|thousand|million|billion|grand)`;
+/** Currency codes, without the ones that are words of a request ("try", "all", "top"). */
+const CODES = 'BRL|EUR|GBP|CAD|AUD|NZD|JPY|CHF|CNY|MXN|ARS|CLP|COP|UYU|PYG|PEN|BOB|INR|SGD|HKD|TWD|KRW|THB|IDR|MYR|PHP|VND|SEK|NOK|DKK|PLN|CZK|HUF|RON|ILS|AED|SAR|ZAR|NGN|RUB|UAH|AOA|MZN|CVE';
+const MONEY_WORD = String.raw`(?:USD|(?:US )?dollars?|d[óo]lar(?:es)?(?: american[oa]s?)?|bucks?|${CODES}|rea(?:l|is)|euros?|pounds?|libras?|yen|ienes?|pesos?|fran(?:cs?|cos?))${END}`;
+/** "$", "US$", "U$S", "USD$", "R$", "C$", "€", "USD 5", "BRL 5": the money before its figure. */
+const SIGN = String.raw`(?:\b(?:USD|US|U|R) ?\$|\b[A-Z]{1,3}\$|\$)(?: ?(?:USD?|S)${END})?|(?!\$)\p{Sc}|(?![1-9A-HJ-NP-Za-km-z]{32})\b(?:USD|${CODES})(?=[ :]{0,2}[0-9.,])`;
+const UNIT = String.raw`(?:(?:USD|US|U|R)? ?\$|[A-Z]{1,3}\$)(?:USD?${END})?|(?!\$)\p{Sc}|${MONEY_WORD}`;
+const OF_ASSET = String.raw`(?<of>(?: worth)?(?: (?:of|de|em|in) (?=(?:(?:my|meu|meus) )?(?:SOL|USDC|USDT|BRS)\b))?)`;
+/** Every amount of money a text says, before or after its sign: "$5", "US$ 5", "USD 5", "5 USD", "5 dólares", and "R$ 5", "5 euros", "5 mil dólares" too. "5 USDC" is a quantity, not money. */
+const MONEY = new RegExp(String.raw`(?:(?<sign>${SIGN})[ :]{0,2}(?<first>${FIGURE})(?: ?(?<again>${MONEY_WORD}))?` +
+  String.raw`|(?<![\p{L}\p{N}_.,])(?<last>${FIGURE})(?<scale> ?${SCALE}${END})? ?(?:\(|in |em )?(?<unit>${UNIT}))${OF_ASSET}`, 'giu');
+const DOLLAR = /^(?:(?:USD?|U)?\$(?:USD?|S)?|USD|(?:US)?DOLLARS?|D[ÓO]LAR(?:ES)?(?:AMERICAN[OA]S?)?|BUCKS?)$/;
+const isDollar = (said: string) => DOLLAR.test(said.replace(/ /g, '').toUpperCase());
+/** What shows that the figure is only a part of what was said: a range, a sign, a number split by a space, or a scale ("5-10", "1 500", "5k", "2 mil e 500", "5 dólares e 50 centavos"). */
+const CUT_BEFORE = new RegExp(String.raw`(?:^| )(?:[0-9][0-9.,]* ?(?:[-–—~/]|a|to|ou|or|e|and|até)?|[0-9.,]*${SCALE}(?: (?:e|and))?) ?$|[-+–—~<>≈] ?$`, 'iu');
+const CUT_AFTER = new RegExp(String.raw`^(?:(?!(?:SOL|USDC|USDT|BRS)${END})[\p{L}\p{N}]| ?(?:[-–—~/]|a|to|ou|or|até) ?(?:US?\$|\$)?[0-9][0-9.,]*${END}| ?${SCALE}${END}| (?:(?:e|and) )?[0-9][0-9.,]*${END}| (?:e|and) (?:mei[oa]|(?:a )?half)${END})`, 'iu');
+/** The text without the money in it, and each value in dollars; null when it says none. A value is '' when it is not in dollars or cannot be read whole: money was said, and no figure may be taken for it. */
+function moneyIn(text: string): { readonly rest: string; readonly values: readonly string[] } | null {
+  const plain = text.normalize('NFKC').replace(/\s+/g, ' '), values: string[] = [];
+  let rest = '', at = 0;
+  for (const found of plain.matchAll(MONEY)) {
+    const { sign, first, again, last, scale, unit, of } = found.groups!, end = found.index + found[0].length, figure = (first ?? last)!;
+    // "1,000" and "1.000" read differently in English and Portuguese: asked, as in a purchase of bitcoin.
+    const whole = /^[0-9]+(?:[.,][0-9]+)?$/.test(figure) && !/^[1-9][0-9]{0,2}[.,][0-9]{3}$/.test(figure) && !scale
+      && !CUT_BEFORE.test(plain.slice(Math.max(0, found.index - 160), found.index)) && (of!.endsWith(' ') || !CUT_AFTER.test(plain.slice(end, end + 80)));
+    values.push(whole && isDollar((sign ?? unit)!) && (!again || isDollar(again)) ? figure.replace(',', '.') : '');
+    rest += plain.slice(at, found.index) + ' '; at = end;
+  }
+  return values.length ? { rest: (rest + plain.slice(at)).replace(/ +/g, ' ').trim(), values } : null;
+}
+/** Whether a text says an amount of money, readable or not. */
+export const saysMoney = (text: string): boolean => moneyIn(text) !== null;
+/** FloFi registers these two as dollar coins (`domain/pegged-assets.ts`): dollars of one the person named are that many of it, the rule a purchase of bitcoin already has. Never a coin they did not name. */
+const isDollarCoin = (seed: CloakSeed) => seed.kind !== 'swap' && (seed.asset === 'USDC' || seed.asset === 'USDT');
+/** A draft whose amount was said in dollars: of a dollar coin it is that many, of any other asset (or of none yet) it is a value and no quantity. Asked again each time the asset changes. */
+function settled(seed: CloakSeed): CloakSeed {
+  const { usd, amount, ...rest } = seed;
+  // Another figure beside it was said later, in a draft an earlier release changed without knowing the dollars: that one stands.
+  if (usd !== undefined && amount && amount !== usd) return { ...rest, amount };
+  return usd === undefined ? seed : isDollarCoin(rest) ? { ...rest, amount: usd, usd } : { ...rest, usd };
+}
+/** The draft with another asset chosen on its card. */
+export const withAsset = (seed: CloakSeed, asset: NonNullable<CloakSeed['asset']>): CloakSeed => settled({ ...seed, asset });
+/** The draft once a quantity or a share was said: the dollars said before it mean nothing any more. */
+export function withoutDollars(seed: CloakSeed): CloakSeed { const { usd, ...rest } = seed; void usd; return rest; }
+/** The draft with the one value it was given in dollars. Two values, one beside a quantity, or one that could not be read whole leave open what was meant: no amount is kept. */
+function valuedIn(seed: CloakSeed, values: readonly string[]): CloakSeed {
+  const { amount, usd, next, ...rest } = seed;
+  void usd;
+  if (next) { const { amount: later, ...after } = next; void later; return { ...rest, next: after }; }
+  return !values[0] || values.length > 1 || seed.kind === 'batch' || amount ? rest : settled({ ...rest, usd: values[0] });
+}
+
 export function parseCloakIntent(text: string): CloakSeed | null {
   const seed = localIntent(text), frequency = recurrence(text);
   if (!seed || !SCHEDULING.test(text)) return seed;
@@ -62,6 +119,12 @@ export function parseCloakIntent(text: string): CloakSeed | null {
 }
 
 function localIntent(text: string): CloakSeed | null {
+  const money = moneyIn(text);
+  if (!money) return writtenIntent(text);
+  const seed = writtenIntent(money.rest);
+  return seed && seed.kind !== 'balance' ? valuedIn(seed, money.values) : seed;
+}
+function writtenIntent(text: string): CloakSeed | null {
   if (ambiguousAmount.test(text)) return null;
   const t = normalizeRequest(text).replace(/^use cloak to (?=swap\b)/i, 'Cloak ');
   if (!t || t.length > 8000 || GROUPED.test(t)) return null;
@@ -166,8 +229,20 @@ export function readCloakHandoff(fragment: string): CloakHandoff | null {
   } catch { return null; }
 }
 
+/** The words around a new amount that change nothing else: "make it", "na verdade", "mude o valor para". */
+const ONLY_CHANGES = /^[\s,.!]*(?:(?:please|por favor|correction|corrigindo|quer dizer|melhor|agora|now|pode ser|can be|então|entao|then|ok|okay|na verdade|actually|instead|em vez disso|change|make|set|use|usar|mude|mudar|muda|alter[ae]?|troque|corrij\w*|it|that|this|to|para|for|with|com|just|only|só|apenas|the|o|valor|amount|isso)(?:[\s,.!]+|$))*$/i;
 export function privateFollowUp(raw: string, prior: CloakSeed | undefined): CloakSeed | null | undefined {
   if (!prior) return undefined;
+  const money = moneyIn(raw);
+  if (!money) { const follow = writtenFollowUp(raw, prior); return follow && settled(follow); }
+  // Whose dollars they are is not guessed in a list of payments: nothing of it changes.
+  if (prior.kind === 'batch') return null;
+  // The amount that stood goes with the correction, also when the new one cannot be read.
+  const { amount, usd, ...open } = prior, follow = ONLY_CHANGES.test(money.rest) ? open : writtenFollowUp(money.rest, open);
+  void amount; void usd;
+  return !follow ? follow : follow.kind === 'balance' ? null : valuedIn(follow, money.values);
+}
+function writtenFollowUp(raw: string, prior: CloakSeed): CloakSeed | null | undefined {
   if (ambiguousAmount.test(raw)) return null;
   const t = normalizeRequest(raw);
   if ((t.match(/cloak_/gi) ?? []).length !== (t.match(new RegExp(CLOAK_ADDRESS.source, 'g')) ?? []).length) return null;
@@ -178,7 +253,7 @@ export function privateFollowUp(raw: string, prior: CloakSeed | undefined): Cloa
     return { ...prior, output: /USDT/i.test(t) ? 'USDT' : 'USDC' };
   }
   if (prior.kind === 'withdraw' && /^(?:all|everything|tudo|half|metade)(?: of it| disso)?[.!]?$/i.test(t))
-    return { ...prior, amount: /half|metade/i.test(t) ? 'half' : 'max' };
+    return { ...withoutDollars(prior), amount: /half|metade/i.test(t) ? 'half' : 'max' };
   if (/^(?:repeat|same payment|faça o mesmo pagamento privado|repita)(?: da última vez)?[.!]?$/i.test(t)) return prior;
   // A scheduling follow-up is the whole message ("schedule this", "every week", "semanal"). A recurrence word inside another request
   // ("buy 10 USDC of SOL every week") is not about this draft.
@@ -222,7 +297,7 @@ export function privateFollowUp(raw: string, prior: CloakSeed | undefined): Cloa
   if (prior.kind === 'balance' || (prior.kind === 'swap' && asset && asset !== 'SOL') || (recipient && prior.kind !== 'transfer')) return null;
   // "Change to 10 USDC and make it weekly": both parts apply, or neither.
   if (frequency && (prior.kind === 'deposit' || prior.next)) return null;
-  return { ...prior, ...amount ? { amount } : {}, ...asset ? { asset } : {}, ...recipient ? { recipient } : {}, ...frequency ? { scheduled: true, frequency } : {} };
+  return { ...amount ? withoutDollars(prior) : prior, ...amount ? { amount } : {}, ...asset ? { asset } : {}, ...recipient ? { recipient } : {}, ...frequency ? { scheduled: true, frequency } : {} };
 }
 
 /** Only fixed vocabulary can leave this boundary. Never include a transcript, wallet, value, address, asset or free-form field. */
@@ -294,6 +369,10 @@ function namedKinds(t: string) {
 const assetsIn = (t: string) => new Set((t.match(/\b(?:SOL|USDC|USDT|BRS)\b/gi) ?? []).map(symbol => symbol.toUpperCase() as NonNullable<SharePending['asset']>));
 
 export function privateShareTurn(raw: string, prior: CloakSeed | undefined, pending: SharePending | null = null): ShareTurn | null | undefined {
+  const turn = shareTurn(raw, prior, pending);
+  return turn && 'seed' in turn ? { ...turn, seed: withoutDollars(turn.seed) } : turn;
+}
+function shareTurn(raw: string, prior: CloakSeed | undefined, pending: SharePending | null): ShareTurn | null | undefined {
   const t = raw.normalize('NFKC').trim().replace(/\s+/g, ' ');
   if (!t || t.length > 600) return undefined;
   const share = shareOf(t), kinds = namedKinds(t);

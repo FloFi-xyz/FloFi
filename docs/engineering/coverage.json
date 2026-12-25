@@ -4532,6 +4532,37 @@
     "app.domain.bitcoin-fee": {
       "path": "apps/reference-dapp/src/domain/bitcoin-fee.test.ts",
       "stage": "unit"
+    },
+    "app.appv2.private-usd": {
+      "path": "apps/reference-dapp/src/appv2/private-usd.test.tsx",
+      "stage": "unit"
+    },
+    "app.automations.supply": {
+      "path": "apps/reference-dapp/src/automations/supply.test.ts",
+      "stage": "unit"
+    },
+    "app.automations.supply.pg": {
+      "path": "apps/reference-dapp/src/automations/supply.pg.test.ts",
+      "stage": "postgres",
+      "reviewers": [
+        "flofi-lending"
+      ]
+    },
+    "app.domain.automation-deposit": {
+      "path": "apps/reference-dapp/src/domain/automation-deposit.test.ts",
+      "stage": "unit"
+    },
+    "app.server.automation-deposit-binding.pg": {
+      "path": "apps/reference-dapp/src/server/automation-deposit-binding.pg.test.ts",
+      "stage": "postgres",
+      "reviewers": [
+        "flofi-lending",
+        "flofi-wallet-execution"
+      ]
+    },
+    "app.app.supply-action": {
+      "path": "apps/reference-dapp/src/app/supply-action.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -4991,7 +5022,11 @@
     "app.domain.exported-keys",
     "app.server.bitcoin-wallet.transfer-recovery",
     "workflow-contracts.bitcoin-batch-payment",
-    "app.domain.bitcoin-fee"
+    "app.domain.bitcoin-fee",
+    "app.appv2.private-usd",
+    "app.automations.supply",
+    "app.domain.automation-deposit",
+    "app.app.supply-action"
   ],
   "modules": [
     {
@@ -5058,7 +5093,8 @@
         "app.privacy.deposit-wallet-link.pg",
         "app.privacy.metamask-wallet-standard",
         "app.domain.cloak-access-chat",
-        "app.privacy.flofi-wallet-standard"
+        "app.privacy.flofi-wallet-standard",
+        "app.appv2.private-usd"
       ],
       "gaps": [
         "Unit suites use isolated doubles: no wallet prompt, proof, relay submission or Mainnet settlement is exercised; owner financial acceptance is separate.",
@@ -6164,7 +6200,8 @@
         "app.server.solana-lending-service",
         "app.server.solana-lending-flow",
         "app.server.solana-lending-reads",
-        "app.e2e.solana-lending-cards"
+        "app.e2e.solana-lending-cards",
+        "app.app.supply-action"
       ],
       "gaps": [
         "Live Aave positions and real-wallet state transitions require separate acceptance on supported networks.",
@@ -6483,7 +6520,8 @@
         "flofi-wallet-execution",
         "flofi-workflow",
         "flofi-protocol-integrations",
-        "flofi-swap"
+        "flofi-swap",
+        "flofi-lending"
       ],
       "sharedFinancialCore": false,
       "sources": [
@@ -6521,7 +6559,8 @@
         "apps/reference-dapp/src/automations/worker.ts",
         "apps/reference-dapp/src/automations/market-source.ts",
         "apps/reference-dapp/src/automations/condition-observer.ts",
-        "apps/reference-dapp/src/automations/expression.ts"
+        "apps/reference-dapp/src/automations/expression.ts",
+        "apps/reference-dapp/src/automations/supply.ts"
       ],
       "suites": [
         "app.automations.boundaries",
@@ -6550,7 +6589,9 @@
         "app.automations.expression",
         "app.automations.notify.pg",
         "app.automations.read-depth.pg",
-        "app.automations.shared-reads"
+        "app.automations.shared-reads",
+        "app.automations.supply",
+        "app.automations.supply.pg"
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
@@ -8097,7 +8138,8 @@
         "app.domain.automation-changes",
         "app.domain.automation-rules",
         "app.server.copilot-automation-tools",
-        "app.components.copilot-automation-calls"
+        "app.components.copilot-automation-calls",
+        "app.domain.automation-deposit"
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
@@ -11151,7 +11193,8 @@
         "app.automations.remote.pg",
         "app.automations.schedule",
         "app.automations.scheduler.pg",
-        "app.backend.automation-production.pg"
+        "app.backend.automation-production.pg",
+        "app.server.automation-deposit-binding.pg"
       ],
       "gaps": [
         "CONFIRM_EACH_TIME proposals are supported; production delegated signing and live DCA execution are not certified."
@@ -14352,6 +14395,8 @@
     "app.backend.exhausted-transfer-recovery.pg",
     "app.workflow-runs.lost-batch-answer.pg",
     "app.workflow-runs.submitted-run-recovery.pg",
-    "cloud-runtime.certificate-0049.pg"
+    "cloud-runtime.certificate-0049.pg",
+    "app.automations.supply.pg",
+    "app.server.automation-deposit-binding.pg"
   ]
 }

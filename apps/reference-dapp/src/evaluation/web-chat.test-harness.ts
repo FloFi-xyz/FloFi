@@ -23,13 +23,13 @@ import type { EditorState } from '../domain/editor';
 import type { GuardianRule, GuardianWallet } from '../domain/guardian-view';
 import type { SavedRecipientEcosystem } from '../domain/saved-recipients';
 import type { ProviderId } from './provider-double.test-harness';
-import { ANA, CARLA, MARIANA, MINE, OWN_EVM, THEIRS } from './world';
+import { ANA, CARLA, DEVICE_ZONE, MARIANA, MINE, OWN_EVM, THEIRS } from './world';
 
 export type StoredContact = { readonly id: string; readonly label: string; readonly address: string; readonly ecosystem: SavedRecipientEcosystem; readonly createdAt: string; readonly updatedAt: string };
 export type StoredWallet = { readonly id: string; readonly ecosystem: 'evm' | 'solana'; readonly address: string; readonly origin: 'external'; readonly provider: string; readonly providerName: string; readonly export: 'none'; readonly label: string; readonly addedAt: string };
 export type StoredPlan = { readonly workflowId: string; readonly name: string; readonly workflow: EditorState['workflow'] };
 export const NOW = '2026-12-20T12:00:00.000Z', AT = '2026-12-01T12:00:00.000Z';
-const OWN_SOLANA = FIXTURE_SOLANA;
+const OWN_SOLANA = FIXTURE_SOLANA, deviceOptions = Intl.DateTimeFormat.prototype.resolvedOptions;
 
 const f = vi.hoisted(() => ({
   store: null as unknown, language: 'EN' as 'EN' | 'PT', evm: null as string | null, solana: null as string | null, agent: true, selected: null as string | null,
@@ -138,6 +138,7 @@ export async function openWebChat(options: WebOptions) {
   const { provider, toolkit = null, env = {} } = options;
   // The invented balances, rates and Guardians were read at one moment, and the page is always at it: nothing is stale in one run and fresh in the next. Timers and `performance` are the real ones.
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(Date.parse(NOW));
+  const zone = vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockImplementation(function (this: Intl.DateTimeFormat) { return { ...deviceOptions.call(this), timeZone: DEVICE_ZONE }; });
   const stored = new Map<string, string>(), storage = { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => { stored.set(key, value); }, removeItem: (key: string) => { stored.delete(key); }, get length() { return stored.size; }, key: (at: number) => [...stored.keys()][at] ?? null };
   vi.stubGlobal('window', { addEventListener: () => undefined, removeEventListener: () => undefined, sessionStorage: storage, localStorage: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined } });
   vi.stubEnv('FLOFI_SESSION_SECRET', 'evaluation-'.repeat(4));
@@ -221,5 +222,5 @@ export async function openWebChat(options: WebOptions) {
     get chat() { return chat; }, get workflow() { return editor.workflow; }, get context() { return context(); }, get plans() { return plans; }, get writes(): readonly string[] { return f.writes; }, get reads(): readonly string[] { return f.reads; }, get pages(): readonly string[] { return f.pages; },
     contacts: (of = MINE) => (f.contacts[of] ?? []) as readonly StoredContact[], wallets: (of = MINE) => (f.wallets[of] ?? []) as readonly StoredWallet[],
     /** Everything only a person may start: a simulation, a wallet connection, an authorization, a signature request. */ authority, prepared, refused, results,
-    close() { chatHost.unmount(); accountHost.unmount(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); } };
+    close() { chatHost.unmount(); accountHost.unmount(); vi.useRealTimers(); zone.mockRestore(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); } };
 }

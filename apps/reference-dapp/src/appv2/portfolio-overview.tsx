@@ -51,9 +51,11 @@ const REASONS_SHOWN = 3;
 export function leadingOf({ snapshot, left }: PortfolioOverview, tr: ReturnType<typeof useLocale>['t']): Leading {
   const { kind, usd, complete, why } = snapshotHeadline(snapshot, left), said = (sentence: Said) => tr(sentence.text, ...sentence.values);
   // What withholds the net worth comes first, and is not said again as a gap.
-  const reasons = complete ? [] : [...why ? [why] : [], ...walletsLeft(left), ...[...snapshotGaps(snapshot), ...networksOff(snapshot)].filter(gap => gap.values.join() !== why?.values.join())];
+  // A balance without a verified price is in no row of the table when it is not on FloFi's list: this is where the page says that there is one.
+  const unpriced = snapshot.coverage.unpricedCount > 0 && !why ? [{ text: 'Some balances have no verified price and are not in this figure.', values: [] }] : [];
+  const reasons = complete ? [] : [...why ? [why] : [], ...unpriced, ...walletsLeft(left), ...[...snapshotGaps(snapshot), ...networksOff(snapshot)].filter(gap => gap.values.join() !== why?.values.join())];
   return { label: tr(kind === 'NET' ? 'Net worth' : 'Assets found'), usd, state: complete ? 'complete' : 'partial',
-    notes: complete ? [] : reasons.length ? [...reasons.slice(0, REASONS_SHOWN).map(said), ...reasons.length > REASONS_SHOWN ? [tr('and {0} more', reasons.length - REASONS_SHOWN)] : []] : [tr('Some balances have no price and are not in this figure.')] };
+    notes: complete ? [] : reasons.length ? [...reasons.slice(0, REASONS_SHOWN).map(said), ...reasons.length > REASONS_SHOWN ? [tr('and {0} more', reasons.length - REASONS_SHOWN)] : []] : [tr('Some balances have no verified price and are not in this figure.')] };
 }
 
 /** One part of the total. Its state is in its label, where the figure is. */

@@ -30,6 +30,10 @@
  * the wallet: if not, nothing is read, and the rule is paused (GUARDIAN_WALLET_REVOKED). A database that cannot answer is a retry, never a revocation. One alert is
  * one occurrence that lists the targets that crossed in this check, without any action; MONITOR only records it. A read this process had no room for is asked again
  * in a minute, a few times, and says nothing. An older process finds neither a condition nor an expression in such a rule: CONDITION_UNSUPPORTED, and nothing changes.
+ *
+ * KAN-114: a due Aave deposit asks once in phase 1 whether its reserve takes a deposit now (`deps.reserves`). Proved closed, the slot is used without a proposal, and history says why in the
+ * reader's own code. Not read (RESERVE_NOT_READ), or on a network this deployment does not read Aave on (RESERVE_NETWORK_OFF), the slot stays due and is tried again like a catalog that could not be
+ * read, until it leaves the grace window. It is then missed for that reason (MISSED_RESERVE_…), not because FloFi was unavailable (MISSED). The wallet's balance is not read here: Simulate refuses an amount it does not have.
  */
 import { routeStrategyLabel } from './labels.ts';
 import { spendOf } from './assets.ts';
@@ -38,10 +42,11 @@ import { limitPeriods, occurrenceViolation } from './limits.ts';
 import type { AutomationLogger } from './log.ts';
 import { observationFresh, type PriceObservation, type PriceResult, type PriceSource } from './price-source.ts';
 import { tokenObservationFresh, type TokenObservation, type TokenPriceResult, type TokenPriceSource } from './market-source.ts';
-import { dueAt, latestSlotAtOrBefore, nextPriceCheck, periodStart, type Schedule } from './schedule.ts';
+import { dueAt, latestSlotAtOrBefore, nextPriceCheck, nextSlotAfter, periodStart, type Schedule } from './schedule.ts';
 import { GUARDIAN_TARGET, parseGuardian, type Guardian, type GuardianObserved, type GuardianObserver, type GuardianTargetView } from './guardian.ts';
 import { ALERT_MS, BUSY_RETRY_MS, encodeGuardianReport, followedMarks, guardianReport, postponedGuard, stepGuardian, walletOffset } from './guardian-evaluator.ts';
 import { evaluateExpression, expressionEvidence, hasSustained, parseExpression, predicatesOf, sustainedBefore, sustainedClocks, sustainedFresh, sustainedUnproven, sustainState, type ConditionObserver, type Expression, type Predicate, type Reading } from './expression.ts';
+import { RESERVE_NETWORK_OFF, RESERVE_NOT_READ, supplyOf, type ReserveReader, type ReserveState } from './supply.ts';
 import type { Attention, AutomationStore, EvaluationCommit, EvaluationReads, EvaluationResult, NewEvaluation, NewOccurrence, Owner, RuleRecord } from './store.ts';
 import { marketTokenKey, stepMet, stepTrigger, validTriggerState, INITIAL_TRIGGER_STATE, type TriggerState } from './trigger.ts';
 
@@ -51,6 +56,7 @@ export type EvaluatorDeps = { readonly store: AutomationStore; readonly price: P
   readonly tokens?: TokenPriceSource | null;
   /** The readings of condition expressions (absent or null: every comparison is unknown, CONDITION_SOURCE_OFF). */
   readonly conditions?: ConditionObserver | null;
+  /** Whether an Aave reserve takes a deposit now (absent or null: never read, so a due deposit is not proposed). */ readonly reserves?: ReserveReader | null;
   /** What Guardians watch, in the rule's own wallet (absent or null: nothing can be read, CONDITION_SOURCE_OFF). */ readonly guardians?: GuardianObserver | null;
   /** Whether a FloFi account still holds a wallet. It throws when that cannot be read. Absent: a Guardian made in an account is not read at all. */ readonly authorized?: (owner: Owner, account: string) => Promise<boolean> };
 type Observed = PriceResult | TokenPriceResult;
@@ -94,18 +100,21 @@ function occurrenceOf(deps: EvaluatorDeps, rule: RuleRecord, kind: NewOccurrence
 }
 
 /** Scheduled DCA and daily watch: the missed-run policy, then (when due) one proposal or report for the latest slot. */
-async function scheduled(deps: EvaluatorDeps, rule: RuleRecord, reads: EvaluationReads, now: Date, watch: ReadonlyMap<string, Observed>, catalog = true): Promise<EvaluationCommit> {
+async function scheduled(deps: EvaluatorDeps, rule: RuleRecord, reads: EvaluationReads, now: Date, watch: ReadonlyMap<string, Observed>, catalog = true, reserve: ReserveState | null = null): Promise<EvaluationCommit> {
   const schedule = rule.definition.schedule as Schedule, since = (rule.scheduleCursor ?? rule.createdAt).getTime();
   const decision = dueAt(schedule, since, now.getTime());
   if (decision.kind === 'NOT_DUE') return { nextEvaluationAt: new Date(decision.next.at), lastOutcome: 'NOT_DUE', evaluations: [] };
   // The slot stays due (the cursor does not move) until the catalog is read or the slot leaves the grace window (MISSED).
-  if (decision.kind === 'DUE' && !catalog) return { nextEvaluationAt: new Date(nextPriceCheck(now.getTime(), CATALOG_RETRY_MINUTES)), lastOutcome: 'ASSET_CATALOG_UNAVAILABLE',
-    evaluations: rule.lastOutcome === 'ASSET_CATALOG_UNAVAILABLE' ? [] : [{ at: now, outcome: 'ASSET_CATALOG_UNAVAILABLE', triggerKey: null, occurrenceId: null, observation: null, detail: null }] };
-  const evaluations: NewEvaluation[] = [], missed = decision.missed;
-  if (missed > 0) evaluations.push({ at: now, outcome: 'MISSED', triggerKey: null, occurrenceId: null, observation: null, detail: { count: missed, policy: 'LATEST_WITHIN_GRACE' } });
+  const later = (outcome: string): EvaluationCommit => ({ nextEvaluationAt: new Date(nextPriceCheck(now.getTime(), CATALOG_RETRY_MINUTES)), lastOutcome: outcome,
+    evaluations: rule.lastOutcome === outcome ? [] : [{ at: now, outcome, triggerKey: null, occurrenceId: null, observation: null, detail: null }] });
+  if (decision.kind === 'DUE' && !catalog) return later('ASSET_CATALOG_UNAVAILABLE');
+  // One slot that FloFi was there for and could not use was not missed by its absence. An outcome older than that slot says nothing of it.
+  const evaluations: NewEvaluation[] = [], missed = decision.missed, unused = rule.lastOutcome === RESERVE_NOT_READ || rule.lastOutcome === RESERVE_NETWORK_OFF;
+  const gone = unused && missed === 1 && rule.lastEvaluationAt && rule.lastEvaluationAt.getTime() >= nextSlotAfter(schedule, since).at ? `MISSED_${rule.lastOutcome}` : 'MISSED';
+  if (missed > 0) evaluations.push({ at: now, outcome: gone, triggerKey: null, occurrenceId: null, observation: null, detail: { count: missed, policy: 'LATEST_WITHIN_GRACE' } });
   if (decision.kind === 'MISSED') {
     // Every slot up to now is handled: none of them will ever be proposed.
-    return { nextEvaluationAt: new Date(decision.next.at), scheduleCursor: new Date(latestSlotAtOrBefore(schedule, now.getTime())!.at), lastOutcome: 'MISSED', evaluations };
+    return { nextEvaluationAt: new Date(decision.next.at), scheduleCursor: new Date(latestSlotAtOrBefore(schedule, now.getTime())!.at), lastOutcome: gone, evaluations };
   }
   const slot = decision.slot, next = new Date(decision.next.at), cursor = new Date(slot.at), expires = Math.min(decision.next.at, slot.at + OCCURRENCE_TTL.scheduleMaxMs);
   if (rule.kind === 'DAILY_WATCH') {
@@ -140,6 +149,12 @@ async function scheduled(deps: EvaluatorDeps, rule: RuleRecord, reads: Evaluatio
   if (violation) {
     evaluations.push({ at: now, outcome: 'LIMIT_BLOCKED', triggerKey, occurrenceId: null, observation: null, detail: { code: violation } });
     return { nextEvaluationAt: next, scheduleCursor: cursor, lastOutcome: 'LIMIT_BLOCKED', evaluations };
+  }
+  // Asked last: a slot that a changed binding or a limit already ends needs no answer about the reserve.
+  if (reserve?.state === 'UNREAD' || reserve?.state === 'OFF') return later(reserve.state === 'OFF' ? RESERVE_NETWORK_OFF : RESERVE_NOT_READ);
+  if (reserve?.state === 'CLOSED') {
+    evaluations.push({ at: now, outcome: reserve.code, triggerKey, occurrenceId: null, observation: null, detail: null });
+    return { nextEvaluationAt: next, scheduleCursor: cursor, lastOutcome: reserve.code, evaluations };
   }
   const occurrence = occurrenceOf(deps, rule, 'SCHEDULE', triggerKey, slot.at, expires, null);
   evaluations.push({ at: now, outcome: 'TRIGGERED', triggerKey, occurrenceId: occurrence.occurrenceId, observation: null, detail: { action: routeStrategyLabel(singleStrategy(occurrence.strategy)) } });
@@ -286,10 +301,13 @@ export async function evaluateRule(deps: EvaluatorDeps, ruleId: string): Promise
   if (price?.ok && rule.binding && condition?.asset === 'TOKEN' && !await prepareTokenCatalog(condition.token))
     price = { ok: false, code: 'ASSET_CATALOG_UNAVAILABLE' };
   const catalog = rule.kind !== 'SCHEDULED_DCA' || !due || await prepareBoundCatalog(rule.binding?.strategy ?? null);
+  // The rule's version is checked again under the lock, so what was read is about the deposit it still has.
+  const supply = due && rule.kind === 'SCHEDULED_DCA' ? supplyOf(singleStrategy(rule.binding?.strategy ?? null)) : null;
+  const reserve: ReserveState | null = supply && (await deps.reserves?.(supply).catch(() => null) ?? { state: 'UNREAD' });
   // Phase 2: the locked decision and its atomic commit.
   const result = await deps.store.evaluate(ruleId, now, async (locked, reads) => locked.kind === 'PRICE_TRIGGER' ? locked.definition.guardian !== undefined ? guarded(deps, locked, now, watching)
     : locked.definition.condition ? priced(deps, locked, reads, now, price) : expressed(deps, locked, reads, now, conditions)
-    : scheduled(deps, locked, reads, now, watch, catalog), rule.version);
+    : scheduled(deps, locked, reads, now, watch, catalog, reserve), rule.version);
   const duration_ms = Math.round(performance.now() - started);
   if (result.kind === 'SKIPPED') { deps.log.info('automation.evaluated', { rule: ruleId, outcome: `SKIPPED_${result.reason}`, duration_ms }); return result; }
   const guard = watching ? result.rule.triggerState.guard : undefined, guardedRule = rule.definition.guardian !== undefined, { lastOutcome } = result.rule;

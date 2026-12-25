@@ -31,6 +31,7 @@ export type YieldMarket = {
   /** What `tvlUsd` measures for this source: a lending TVL from DefiLlama is the liquidity still available, not all deposits. */ readonly tvlBasis: 'SUPPLIED' | 'AVAILABLE_LIQUIDITY' | 'POOL' | null;
   /** What can be withdrawn or borrowed from a lending market now, in USD: the asset the market itself holds, at its oracle's price. Null: the source states none; absent: it was not read. */
   readonly availableUsd?: string | null;
+  /** What an Aave reserve still takes under its supply cap, in base units of the asset. Absent: no cap, or a source that states none. */ readonly depositRoom?: string;
   readonly stablecoin: boolean | null; readonly outlier: boolean;
   /** When the source says the figures were true. Null when it does not say: then only `retrievedAt` may be shown, as "retrieved at". */ readonly observedAt: string | null;
   readonly retrievedAt: string;

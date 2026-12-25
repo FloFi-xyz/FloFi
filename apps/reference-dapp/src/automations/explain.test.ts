@@ -181,6 +181,7 @@ describe('AUTOMATION_FAQ', () => {
     expect(balance).toMatch(/fresh simulation/);
     expect(balance).toMatch(/24 hours.*6 hours/);
     expect(balance).toMatch(/never opened does not count against your limits/);
+    expect(balance).toContain('a recurring buy or deposit within 24 hours'); expect(automationFaq('INSUFFICIENT_BALANCE', 'PT')).toContain('uma compra ou um depósito recorrente em até 24 horas');
     expect(automationFaq('PRICE_DROP', 'EN')).toMatch(/whatever the price.*slippage.*price-trigger.*pause/s);
     expect(automationFaq('AUTHORIZATION', 'EN')).toMatch(/authorizes no spending.*own wallet/s);
     expect(automationFaq('DELEGATION_STATUS', 'EN')).toMatch(/EXECUTOR_FUNDED_GAS_RETIRED.*revoked/s);
@@ -480,6 +481,8 @@ describe('BUILD-FLOFI-DEFI-INTELLIGENCE-001: an expression rule in words', () =>
   });
   it('every label, refusal and reason has its Portuguese, without a dash that reads as machine text', () => {
     const codes = ['PRICE_STALE', 'PRICE_SOURCE_TIMEOUT', 'YIELD_STALE', 'YIELD_SOURCE_ERROR', 'PORTFOLIO_BUSY', 'PORTFOLIO_PARTIAL', 'POSITION_NOT_FOUND', 'POSITIONS_UNAVAILABLE', 'BALANCE_UNAVAILABLE', 'HOLDING_NOT_FOUND', 'HOLDING_IS_POSITION', 'POSITION_NO_DEBT', 'POSITION_RISK_NOT_STATED', 'WALLET_NOT_READ', 'READING_FAILED', 'CONDITION_SOURCE_OFF'];
+    // As the Portfolio says it of the same row.
+    expect([readingProblem('NO_PRICE', 'EN'), readingProblem('NO_PRICE', 'PT'), readingProblem('PRICE_NOT_STATED', 'EN')]).toEqual(['No verified price', 'Sem preço verificado', 'There is no market price']);
     for (const code of codes) { expect(readingProblem(code, 'PT'), code).not.toBe(readingProblem(code, 'EN')); expect(readingProblem(code, 'EN'), code).not.toContain('_'); }
     for (const label of [...Object.values(METRIC_LABEL), ruleKindLabel(conditional())]) expect(Object.hasOwn(portuguese, label), label).toBe(true);
     for (const text of Object.entries(ERROR_TEXT).filter(([code]) => /^(?:CONDITION|YIELD|HOLDING)_/.test(code)).map(([, value]) => value)) for (const value of [text, portuguese[text]!]) expect(value).not.toContain('—');

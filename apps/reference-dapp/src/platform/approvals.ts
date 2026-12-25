@@ -390,6 +390,8 @@ function bitcoinRunsLeftOut(ids: readonly string[], rows: readonly (Awaited<Retu
 }
 /** Unbound candidates examined per read: the oldest after the claim (an approval's own run usually starts right after it is applied) and the newest. */
 const CANDIDATES_OLDEST = 4, CANDIDATES_NEWEST = 4, BOUND_READS = 16, LISTING_PAGE = 25;
+/** KAN-114: a recurring deposit has the same owner, workflow and transaction every week: its approval's runs are the ones bound to it before the wallet was asked (server/automation-operation.ts). */
+export const bindsItsRuns = (h: Pick<HandoffRecord, 'requesterKind' | 'strategy'>): boolean => h.requesterKind === 'AUTOMATION_RULE' && (h.strategy as { readonly action?: unknown } | null)?.action === 'supply';
 export async function sharedRunsRead(h: HandoffRecord, runtime: EngineRuntime, handoffs: HandoffStore): Promise<SharedRunsRead | null> {
   if (h.status !== 'APPLIED' || !h.shareStatus || !h.claimed || !h.claimedAt || !h.plan.flow) return null;
   if (h.plan.flow === 'bitcoin-transfer') {
@@ -420,7 +422,7 @@ export async function sharedRunsRead(h: HandoffRecord, runtime: EngineRuntime, h
   const afterClaim = listed.value.filter(r => Date.parse(r.updatedAt) >= h.claimedAt!.getTime() - 1_000), bound = h.runIds.slice(-BOUND_READS);
   // A repeated automation can have the same owner and workflow every week. Never infer which
   // occurrence a run belongs to by scanning the owner's activity.
-  const unbound = h.requesterKind === 'AUTOMATION_RULE' && h.requesterContext.tracksSettlement === true ? [] : afterClaim.filter(r => !h.runIds.includes(r.runId)).map(r => r.runId);
+  const unbound = h.requesterKind === 'AUTOMATION_RULE' && (h.requesterContext.tracksSettlement === true || bindsItsRuns(h)) ? [] : afterClaim.filter(r => !h.runIds.includes(r.runId)).map(r => r.runId);
   const window = unbound.length <= CANDIDATES_OLDEST + CANDIDATES_NEWEST ? unbound
     : [...unbound.slice(0, CANDIDATES_NEWEST), ...unbound.slice(-CANDIDATES_OLDEST)];
   const truncated = h.runIds.length > BOUND_READS || unbound.length > window.length

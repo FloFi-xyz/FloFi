@@ -174,6 +174,17 @@ export function createBitcoinBridgeService(input: BitcoinBridgeServiceInput) {
   const withStatus = (record: BitcoinBridgeRecord, deposit: BitcoinTransferRecord | null): BitcoinBridgeRecord =>
     ({ ...record, status: statusOf(record, deposit) });
 
+  /**
+   * BUILD-FLOFI-FINANCIAL-RELIABILITY-001 (P01): an approval is one deposit, whatever became of its order. The transfer engine holds the approval's place from before the wallet is asked, for
+   * every tab, account and replica; a deposit an earlier release began never said which approval it pays, so it is found among the account's own. A proven refund does not give the
+   * place back: converting again is a new request, with its own Review and signature.
+   */
+  async function assertApprovalFree(handoffId: string, account: string, self: string | null): Promise<void> {
+    const used = () => fail('BITCOIN_TRANSFER_APPROVAL_ALREADY_USED');
+    if (self === null && await transfers.approvalUsed(handoffId, account)) used();
+    for (const id of await transfers.unnamedDeposits(account)) if (id !== self && (await load(id)).review.handoffId === handoffId) used();
+  }
+
   /** The amount in sats: exact, a share of the verified spendable balance, or the maximum after the deposit's fee and marker. */
   async function amountOf(owner: string, amount: BitcoinTransferAmount, source: Pick<BitcoinBridgeRequest, 'publicKey' | 'fee'>): Promise<string> {
     if (amount.kind === 'SATS') return amount.sats;
@@ -211,6 +222,7 @@ export function createBitcoinBridgeService(input: BitcoinBridgeServiceInput) {
       const slippageBps = request.slippageBps ?? D.defaultSlippageBps;
       if (!Number.isInteger(slippageBps) || slippageBps < 1 || slippageBps > D.maximumSlippageBps) fail('UNIVERSAL_SLIPPAGE_INVALID');
       if (request.handoffId !== undefined && !/^apr_[a-z2-7]{26}$/.test(request.handoffId)) fail('HANDOFF_NOT_FOUND');
+      if (request.handoffId !== undefined) await assertApprovalFree(request.handoffId, account, null);
       const source = { ...request.publicKey ? { publicKey: request.publicKey } : {}, ...request.fee ? { fee: request.fee } : {} };
       const owner = (await transfers.spendable(request.owner, undefined, source)).owner;
       const amountSats = await amountOf(owner, request.amount as BitcoinTransferAmount, source);
@@ -225,7 +237,8 @@ export function createBitcoinBridgeService(input: BitcoinBridgeServiceInput) {
       const routeCommitment = universalRouteCommitment(route);
       const id = 'btcx-' + randomBytes(16).toString('hex');
       const transfer = await transfers.simulate(account, { owner, recipient: RELAY_BITCOIN_DEPOSITORY, amount: { kind: 'SATS', sats: amountSats }, wallet: request.wallet ?? 'UNISAT', ...source,
-        bridge: { provider: 'relay', orderId: route.order.orderId, memo: deposit.memo, routeCommitment, quoteExpiresAt: route.quote.expiresAt, bridgeRunId: id } });
+        bridge: { provider: 'relay', orderId: route.order.orderId, memo: deposit.memo, routeCommitment, quoteExpiresAt: route.quote.expiresAt, bridgeRunId: id,
+          ...request.handoffId ? { approvalId: request.handoffId } : {} } });
       const t = transfer.review, at = now();
       const body: Omit<BitcoinBridgeReview, 'commitment'> = { format: 'flofi.bitcoin-bridge-review.v1', ...request.handoffId ? { handoffId: request.handoffId } : {},
         owner, network: BITCOIN_MAINNET, destination: { chainId: network!.chain, key: network!.key, name: network!.name }, recipient, refundTo: owner,
@@ -255,7 +268,8 @@ export function createBitcoinBridgeService(input: BitcoinBridgeServiceInput) {
       const record = await owned(id, account);
       if (record.authorization !== record.review.commitment) fail('BITCOIN_BRIDGE_REVIEW_REQUIRED');
       if (now() >= Date.parse(record.review.expiresAt)) fail('BITCOIN_BRIDGE_QUOTE_EXPIRED');
-      const begun = await transfers.begin(record.review.deposit.transferId, account, owner);
+      if (record.review.handoffId) await assertApprovalFree(record.review.handoffId, account, id);
+      const begun = await transfers.begin(record.review.deposit.transferId, account, owner, record.review.handoffId);
       return { ...begun, record: await save(withStatus({ ...record, error: null }, begun.record)) };
     }); },
     async walletFailure(id: string, account: string, code: string): Promise<BitcoinBridgeRecord> { return locked(id, async () => {

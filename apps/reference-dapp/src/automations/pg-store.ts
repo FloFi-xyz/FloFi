@@ -61,6 +61,9 @@ const lapsed = (o: OccurrenceRecord, now: Date): OccurrenceRecord => OPEN_OCCURR
 const UNSUPPORTED_RETRY_MINUTES = 5;
 const OPEN = `state IN ('PENDING_OWNER', 'APPROVAL_CREATED')`;
 /** Occurrences a limit counts: open, taken up, or opened by the owner before they expired (their approval may still have been used). */
+/** What an occurrence spends. KAN-114: a worker of the release before recurring deposits writes one without its amount, and the row keeps it that way, so a limit reads it from the deposit itself. */
+const SPENT = (column: 'spend_amount' | 'spend_asset', field: string) => `coalesce(${column}, CASE WHEN strategy->>'action' = 'supply' THEN (strategy->>'${field}')${column === 'spend_amount' ? '::numeric' : ''} END)`;
+const SPENT_AMOUNT = SPENT('spend_amount', 'amount'), SPENT_ASSET = SPENT('spend_asset', 'asset');
 const COUNTED = `(state IN ('PENDING_OWNER', 'APPROVAL_CREATED', 'COMPLETED', 'DELEGATED') OR (state = 'EXPIRED' AND handoff_id IS NOT NULL))`;
 const NOTIFY_KIND = 'automation.notify', EVALUATE_KIND = 'automation.evaluate';
 /** BUILD-AUTOMATION-002: the delegated executor's work kind (`delegation/executor.ts`); queued with a delegated occurrence, atomically. */
@@ -95,8 +98,8 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
       const rules = await lineage(tx, rule);
       const counted = (await tx.query<{ n: number; total: string; assets: string[] | null }>(`SELECT
           count(*) FILTER (WHERE $3::timestamptz IS NOT NULL AND due_at >= $3)::int AS n,
-          coalesce(sum(spend_amount) FILTER (WHERE $4::timestamptz IS NOT NULL AND due_at >= $4), 0)::text AS total,
-          array_agg(DISTINCT spend_asset) FILTER (WHERE $4::timestamptz IS NOT NULL AND due_at >= $4 AND spend_asset IS NOT NULL) AS assets
+          coalesce(sum(${SPENT_AMOUNT}) FILTER (WHERE $4::timestamptz IS NOT NULL AND due_at >= $4), 0)::text AS total,
+          array_agg(DISTINCT ${SPENT_ASSET}) FILTER (WHERE $4::timestamptz IS NOT NULL AND due_at >= $4 AND ${SPENT_ASSET} IS NOT NULL) AS assets
         FROM automation_occurrences WHERE tenant_id = $1 AND rule_id = ANY($2::text[]) AND ${COUNTED} AND occurrence_id <> $5`,
       [tenantId, rules, starts.count, starts.amount, except ?? ''])).rows[0]!;
       const last = (await tx.query<{ at: Date | null }>(`SELECT max(due_at) AS at FROM automation_occurrences WHERE tenant_id = $1 AND rule_id = ANY($2::text[])
