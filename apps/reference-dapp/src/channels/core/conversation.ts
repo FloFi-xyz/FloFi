@@ -44,7 +44,7 @@ import { inOwnWords, OWN_CLOCK_ZONE } from '../../domain/automation-zone';
 import { automationText, conditionPendingOf } from '../../domain/condition-chat';
 import { GUARDIAN_RECALL, guardianAnswers, guardianCallsHere, guardianThreadOf, readsGuardians, type GuardianThread } from '../../domain/guardian-channel';
 import { guardianIntent, type GuardianIntent } from '../../domain/guardian-intent';
-import { automationMessages, dismissedAutomations, SAVED_AUTOMATIONS_RECALL, savedAutomationsMessage, storedAutomations, type AutomationMessage } from '../../domain/automation-channel';
+import { automationMessages, dismissedAutomations, planRefusalText, SAVED_AUTOMATIONS_RECALL, savedAutomationsMessage, storedAutomations, type AutomationMessage } from '../../domain/automation-channel';
 import { callNetworks, repeatsPlan } from '../../domain/automation-rules';
 import { validateAutomationInput } from '../../domain/copilot-automation';
 import { bareAddress } from '../../domain/batch-payment-chat';
@@ -76,7 +76,6 @@ import { channelCopy } from './copy.ts';
 import { guidedChannelTurn } from './guided-flows.ts';
 import { channelLearningCopy } from './learning-copy.ts';
 import { canonicalWorkflow, oneProposal, stepCommands, strategyOfCommand } from './strategy.ts';
-import { planErrorText } from '../../automations/explain.ts';
 import type { RulePlan } from '../../domain/automation-rules.ts';
 import type { ChannelReply, InboundContent, ReplyChoice } from './types.ts';
 
@@ -362,7 +361,7 @@ function decodeCopilot(raw: unknown, env: CopilotEnvironment, now = Date.now()):
 function planHere(commands: readonly Command[], language: ChannelLanguage): RulePlan {
   if (!commands.length) return { ok: false, text: null };
   const composed = canonicalWorkflow(commands);
-  return composed.ok ? { ok: true, strategy: composed.spec } : { ok: false, text: planErrorText(composed.code, undefined, null, language === 'PT' ? 'PT' : 'EN') };
+  return composed.ok ? { ok: true, strategy: composed.spec } : { ok: false, text: planRefusalText(composed.code, language === 'PT' ? 'PT' : 'EN') };
 }
 function environment(pending: Command | null, learning: CopilotLearning | null = null, surface: 'TELEGRAM' | 'WHATSAPP' = 'TELEGRAM', lending: TurnLending | null = null,
   agent = false): CopilotEnvironment {

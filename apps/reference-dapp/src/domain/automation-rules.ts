@@ -14,7 +14,7 @@
  */
 import { endsBeforeFirstRun, movedBy, planBy, validateAutomationInput, type ActionRequest, type AutomationInput } from '../automations/definition.ts';
 import { depositText, ERROR_TEXT } from '../automations/explain.ts';
-import { COMPARISONS, durationText, inUnit, METRICS, metricUnit, predicatesOf, expressionText, privateMetric, type Comparison, type Expression, type Metric } from '../automations/expression.ts';
+import { COMPARISONS, comparesTwo, daysOf, durationText, inUnit, METRICS, metricUnit, predicatesOf, expressionText, privateMetric, type Comparison, type Expression, type Metric } from '../automations/expression.ts';
 import { canonicalDecimal, compareDecimals } from '../automations/decimal.ts';
 import { canonicalSchedule, endOfDay, firstDateOn, FREQUENCIES, isoWeekday, dateOf, MAX_MONTH_DAYS, MAX_TIMES, validTime, type Frequency, type ScheduleShape } from '../automations/schedule.ts';
 import { MARKET_NETWORKS, type MarketToken } from '../automations/trigger.ts';
@@ -27,7 +27,7 @@ import { translate } from '../i18n/translate.ts';
 import { officialCatalogLoaded } from './asset-catalogs.ts';
 import { addressKind, automationToken, CATALOG_UNREAD, TOKEN_NETWORKS, tokenNetwork, tokenSaleIssue, tokenSwapAsset, type TokenNetwork } from './automation-token.ts';
 import { hoursRead } from './automation-zone.ts';
-import { holdingFor, intervalOf, listedMarket, marketFor, marketIs, marketOfId, networkOfProtocol, numbered, positionFor, protocolWords, tokenAtAddress, tokenBySymbol, type ConditionContext, type ConditionLookup, type NeedCode, type Resolved } from './condition-authoring.ts';
+import { holdingFor, totalFor, intervalOf, listedMarket, marketFor, marketIs, marketOfId, networkOfProtocol, numbered, positionFor, protocolWords, tokenAtAddress, tokenBySymbol, type ConditionContext, type ConditionLookup, type NeedCode, type Resolved } from './condition-authoring.ts';
 import { checkDraft, searchableAsset, subjectKind, type DraftNode, type DraftPredicate, type DraftSubject, type SubjectKind } from './condition-draft.ts';
 import { flat } from './condition-edit.ts';
 import { automationHandoffPath } from './automation-link.ts';
@@ -202,7 +202,7 @@ function subjectOf(value: unknown, field: string, metric: Metric): RuleSubject {
 const NODE_KEYS = ['id', 'type', 'metric', 'side', 'value', 'about', 'against', 'reference', 'days', 'weekdays', 'from', 'to', 'of', 'minutes'];
 const NODE_FIELDS: Readonly<Record<RuleNode['type'], readonly string[]>> = { COMPARE: ['metric', 'side', 'value', 'about', 'against', 'reference', 'days'], TIME: ['weekdays', 'from', 'to'], ALL: ['of'], ANY: ['of'], NOT: ['of'], HOLDS: ['of', 'minutes'] };
 /** Signed from where they start: a fall is a negative number. A side that points the other way is a comparison that is true almost always. */
-const SIGNED: ReadonlySet<Metric> = new Set(['PRICE_CHANGE', 'TVL_CHANGE']);
+const SIGNED: ReadonlySet<Metric> = new Set(['PRICE_CHANGE', 'TVL_CHANGE', 'PRICE_RETURN']);
 function nodeOf(value: unknown, field: string): RuleNode {
   const raw = record(value, field, NODE_KEYS), id = text(raw, 'id', field, 16) ?? refuse('ARGUMENTS_INVALID', `${field}.id`, 'every node needs an id'), type = one(raw, 'type', field, RULE_NODES) ?? refuse('ARGUMENTS_INVALID', `${field}.type`, `one of ${RULE_NODES.join(', ')}`);
   if (!/^[A-Za-z][A-Za-z0-9_-]{0,15}$/.test(id)) return refuse('ARGUMENTS_INVALID', `${field}.id`, 'a letter and then letters or digits, for example c1');
@@ -210,14 +210,14 @@ function nodeOf(value: unknown, field: string): RuleNode {
   if (type === 'COMPARE') {
     const metric = one(raw, 'metric', field, METRICS) ?? refuse('ARGUMENTS_INVALID', `${field}.metric`, 'the figure that is compared'), state = metric === 'IN_RANGE', side = one(raw, 'side', field, COMPARISONS) ?? absent(`${field}.side`, 'whether it is above or below the number');
     // A state has one number, fixed by what it is: nobody has to say it.
-    const said = decimal(raw, 'value', field), number = said ?? (state ? '1' : absent(`${field}.value`, 'the number to compare with')), about = subjectOf(raw.about, `${field}.about`, metric), two = metric === 'PRICE_DIFFERENCE' || metric === 'APY_DIFFERENCE';
+    const said = decimal(raw, 'value', field), number = said ?? (state ? '1' : absent(`${field}.value`, 'the number to compare with')), about = subjectOf(raw.about, `${field}.about`, metric), two = comparesTwo(metric), over = daysOf(metric);
     if (SIGNED.has(metric) && compareDecimals(number, '0') === (side.startsWith('LT') ? 1 : -1)) return refuse('VALUE_INVALID', `${field}.value`, 'a fall is negative with side LTE ("falls 5%" is LTE "-5"); a rise is positive with side GTE');
     if (!two && !blank(raw.against)) return refuse('ARGUMENTS_INVALID', `${field}.against`, `not used for ${metric}`);
-    const reference = positive(raw, 'reference', field), days = whole(raw, 'days', field, 1, 365);
+    const reference = positive(raw, 'reference', field), days = whole(raw, 'days', field, over?.min ?? 1, over?.max ?? 365);
     if (metric !== 'PRICE_CHANGE' && reference) return refuse('ARGUMENTS_INVALID', `${field}.reference`, `not used for ${metric}`);
-    if (metric !== 'TVL_CHANGE' && days) return refuse('ARGUMENTS_INVALID', `${field}.days`, `not used for ${metric}`);
+    if (!over && days) return refuse('ARGUMENTS_INVALID', `${field}.days`, `not used for ${metric}`);
     if (metric === 'PRICE_CHANGE' && !reference) return refuse('VALUE_MISSING', `${field}.reference`, 'The US dollar price the percentage is measured from is missing. Ask the user; when they mean from now, read the current price with a tool and send that number');
-    if (metric === 'TVL_CHANGE' && !days) return absent(`${field}.days`, 'over how many days the change is measured');
+    if (over && !days) return absent(`${field}.days`, 'over how many days it is measured');
     return { id, type, metric, side, value: number, about, against: two ? subjectOf(raw.against, `${field}.against`, metric) : null, reference, days };
   }
   if (type === 'TIME') {
@@ -636,7 +636,8 @@ export class RuleResolver {
       case 'MARKET': if (subject.id) return this.marketById(subject, at, field, what);
         return this.settled(marketFor({ asset: assetSymbol(subject.asset!), protocol: protocolWords(subject.protocol!), network: subject.network!, said: subject.protocol }, ctx), at, field, what);
       case 'BEST_MARKET': return searchableAsset(assetSymbol(subject.asset)) ? { kind: 'BEST_EXECUTABLE', asset: assetSymbol(subject.asset), networks: [...subject.networks].sort(), except: null } : refuse('VALUE_INVALID', `${field}.asset`, 'an asset symbol');
-      case 'MY_ASSET': return this.settled(holdingFor({ asset: assetSymbol(subject.asset), network: subject.network }, ctx), at, field, what);
+      case 'MY_ASSET': if (metric === 'TOTAL_BALANCE' || metric === 'TOTAL_BALANCE_USD') { const total = totalFor(assetSymbol(subject.asset), ctx); return total ?? refuse('VALUE_INVALID', `${field}.metric`, 'a total across networks is of ETH, WETH, USDC or USDT in an EVM wallet. For anything else use BALANCE'); }
+        return this.settled(holdingFor({ asset: assetSymbol(subject.asset), network: subject.network }, ctx), at, field, what);
       case 'MY_POSITION': return this.settled(positionFor(metric, { protocol: subject.protocol && protocolWords(subject.protocol), network: subject.network, assets: subject.assets.map(assetSymbol) }, ctx), at, field, what);
       case 'MY_NETWORK': return { network: subject.network };
       case 'MY_WALLET': return { wallet: 'OWNER' };

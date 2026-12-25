@@ -23,11 +23,13 @@
 import { AAVE_V3_MARKETS, JUPITER_LEND_MAINNET, solanaLendingMarketById } from '@defi-workflow-engine/action-registry';
 import { networkIdentity } from '../domain/network-registry.ts';
 import { exactCatalogSymbol } from '../domain/asset-catalogs.ts';
-import { displayPriceAsset } from '../domain/price-assets.ts';
+import { displayPriceAsset, issuerAsset } from '../domain/price-assets.ts';
+import { seriesFigure, type SeriesMetric } from '../domain/price-series.ts';
+import type { PriceHistory, PriceHistoryPort } from '../server/price-history.ts';
 import { markedRow, type PortfolioSnapshot, type PortfolioSnapshotResult, type SnapshotNetworkCoverage, type SnapshotProtocolCoverage, type SnapshotRisk, type SnapshotRow } from '../domain/portfolio-snapshot.ts';
 import type { YieldHistoryResult, YieldMarket, YieldMarketsResult, YieldReadPort } from '../domain/yield-market.ts';
 import { compareDecimals, formatScaled, percentOf, subtractDecimals } from './decimal.ts';
-import { holdingKey, METRICS, priceSubjectKey, yieldSubjectKey, type ConditionObserver, type HoldingSubject, type Metric, type PositionSubject, type Predicate, type PriceSubject, type Reading,
+import { holdingKey, METRICS, priceSubjectKey, seriesMetric, yieldSubjectKey, type ConditionObserver, type HoldingSubject, type Metric, type PositionSubject, type Predicate, type PriceSubject, type Reading,
   type YieldSubject } from './expression.ts';
 import { tokenObservationFresh, type TokenPriceSource } from './market-source.ts';
 import { feedMaxAgeMs, type PriceSource } from './price-source.ts';
@@ -43,6 +45,7 @@ export type PortfolioReader = (wallet: { readonly namespace: 'eip155' | 'solana'
 export type ConditionObserverDeps = { readonly price: PriceSource; readonly tokens: TokenPriceSource | null; readonly yields?: YieldReadPort | null;
   /** Whether the yield port has a provider with history (DefiLlama enabled): without it a TVL change cannot be read, and the metric is unavailable. */ readonly yieldHistory?: boolean;
   readonly portfolio?: PortfolioReader | null;
+  /** The daily closes of an asset (`server/price-history.ts`). Null: this deployment has no provider of them, and no metric that needs them. */ readonly history?: PriceHistoryPort | null;
   /** How long a snapshot may wait for a read slot here. A worker has more time than a person who is looking at a page. */ readonly slotWaitMs?: number;
   /** The clock of the short memo; default: each evaluation's own instant. */ readonly now?: () => Date };
 
@@ -96,7 +99,8 @@ export type Rate = { readonly ok: true; readonly market: YieldMarket; readonly o
 type Yields = YieldMarketsResult | Failed;
 const PRICE_METRICS: readonly Metric[] = ['PRICE', 'PRICE_CHANGE', 'PRICE_DIFFERENCE'];
 const YIELD_METRICS: readonly Metric[] = ['APY', 'APY_BASE', 'APY_REWARD', 'APY_DIFFERENCE', 'TVL'];
-const WALLET_METRICS: readonly Metric[] = ['BALANCE', 'BALANCE_USD', 'ASSET_ALLOCATION', 'NETWORK_ALLOCATION', 'IDLE_USD', 'DEFI_USD', 'DEBT_USD', 'NET_USD', 'HEALTH_FACTOR', 'LTV', 'LIQUIDATION_DISTANCE',
+const SERIES_METRICS: readonly Metric[] = ['PRICE_RETURN', 'VOLATILITY', 'EWMA_VOLATILITY', 'BETA'];
+const WALLET_METRICS: readonly Metric[] = ['BALANCE', 'BALANCE_USD', 'TOTAL_BALANCE', 'TOTAL_BALANCE_USD', 'ASSET_ALLOCATION', 'NETWORK_ALLOCATION', 'IDLE_USD', 'DEFI_USD', 'DEBT_USD', 'NET_USD', 'HEALTH_FACTOR', 'LTV', 'LIQUIDATION_DISTANCE',
   'POSITION_APY', 'POSITION_USD', 'COLLECTABLE_FEES_USD', 'IN_RANGE'];
 
 // ── One wallet's snapshot as condition figures ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -170,6 +174,26 @@ export function atLeast(p: Pick<Predicate, 'comparison' | 'value'>, figure: Read
   const order = compareDecimals(figure.value, p.value), reached = order === 1 || order === 0 && (p.comparison === 'GTE' || p.comparison === 'LT');
   return order !== null && reached ? figure : failed(code);
 }
+/**
+ * The same issuer's asset on every network this wallet was read on, each balance once: a row is one asset on one network, and only what the wallet itself holds counts (a deposit, a pool share and a
+ * receipt are other rows). A network that was not read whole may hold more, so there is no figure then. Networks this deployment does not serve are outside, as in the wallet's own totals.
+ */
+function totalReading(p: Extract<Predicate, { metric: 'TOTAL_BALANCE' | 'TOTAL_BALANCE_USD' }>, { rows, coverage, observedAt, mocked }: PortfolioSnapshot): Reading {
+  const asset = issuerAsset(p.subject.network, p.subject.address), served = coverage.networks.filter(item => item.status !== 'NOT_ENABLED' && networkIdentity(item.network)?.chain.startsWith('eip155:'));
+  if (asset === null || !served.length) return failed('HOLDING_NOT_FOUND');
+  if (served.some(item => item.status !== 'COMPLETE')) return failed('PORTFOLIO_PARTIAL');
+  const held = rows.filter(row => HELD.has(row.kind) && issuerAsset(row.network, row.asset.address) === asset), at = older(...served.map(item => item.observedAt ?? observedAt));
+  if (p.metric === 'TOTAL_BALANCE_USD') { const worth = valueOf(held); return worth.ok ? reading(worth.usd, at, PORTFOLIO_SOURCE, mocked) : worth; }
+  let total = 0n;
+  for (const { units, displayUnits, asset: { decimals } } of held) {
+    const own = displayUnits === undefined ? units : displayUnits;
+    if (own === null || !/^[0-9]{1,78}$/.test(own) || decimals === null || decimals > TOTAL_SCALE) return failed('BALANCE_UNAVAILABLE');
+    total += BigInt(own) * 10n ** BigInt(TOTAL_SCALE - decimals);
+  }
+  return reading(formatScaled(total, TOTAL_SCALE), at, PORTFOLIO_SOURCE, mocked);
+}
+/** Units of any network's decimals are added at this many. */
+const TOTAL_SCALE = 36;
 function walletReading(p: Predicate, snapshot: PortfolioSnapshot): Reading {
   const { rows, coverage, totals } = snapshot, networkOf = (network: string) => coverage.networks.find(item => item.network === network);
   const at = (network?: string) => (network ? networkOf(network)?.observedAt : null) ?? snapshot.oldestObservedAt ?? snapshot.observedAt;
@@ -249,6 +273,7 @@ function walletReading(p: Predicate, snapshot: PortfolioSnapshot): Reading {
       const held = holding(p.subject, HELD), worth = held.ok ? valueOf(held.rows) : held;
       return worth.ok ? value(worth.usd, p.subject.network) : worth;
     }
+    case 'TOTAL_BALANCE': case 'TOTAL_BALANCE_USD': return totalReading(p, snapshot);
     case 'ASSET_ALLOCATION': { const held = holding(p.subject, ASSETS); return held.ok ? share(held.rows, p.subject.network) : held; }
     // Unpriced rows stay out of both sides, as in the Portfolio's own shares.
     case 'NETWORK_ALLOCATION': return share(rows.filter(row => ASSETS.has(row.kind) && row.network === p.subject.network && row.valueUsd !== null), p.subject.network);
@@ -303,10 +328,11 @@ export function absent(id: string, result: YieldMarketsResult): Failed {
 
 // ── The reads every rule and Guardian of one process share ────────────────────────────────────────────────────────────────────────────────
 /** One memo per process: a price, a market or one wallet's snapshot is asked once for every rule and every Guardian that needs it at about the same time. None of these rejects. */
+export type CurrencySubject = { readonly asset: 'EUR' | 'BRL' };
 export type ReadSources = {
   /** The wallet of `owner` and no other: an answer about anything else is not used. */
   readonly snapshot: (owner: { readonly namespace: string; readonly address: string }, now: Date, parts?: SnapshotParts) => Promise<{ readonly ok: true; readonly snapshot: PortfolioSnapshot } | Failed>;
-  /** By `priceSubjectKey`. */ readonly prices: (subjects: readonly PriceSubject[], now: Date) => Promise<ReadonlyMap<string, Price>>;
+  /** By `priceSubjectKey`; a currency by its code (`price-source.ts` CURRENCY_FEEDS), which no condition can name. */ readonly prices: (subjects: readonly (PriceSubject | CurrencySubject)[], now: Date) => Promise<ReadonlyMap<string, Price>>;
   /** By `yieldSubjectKey`. */ readonly rates: (subjects: readonly YieldSubject[], now: Date) => Promise<ReadonlyMap<string, Rate>>;
   readonly yields: YieldReadPort | null;
   /** `read` once per key for a short time, also while it is in flight; `read` must not reject (`bounded`). `ok`: whether the answer is worth keeping for the longer time. */
@@ -317,7 +343,7 @@ export function createReadSources(deps: ConditionObserverDeps): ReadSources {
 
   // ── Prices ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   /** Every price the rule needs, tokens in one batch. The bound on age is the source's own (a stablecoin feed's is its heartbeat). */
-  async function prices(subjects: readonly PriceSubject[], now: Date): Promise<ReadonlyMap<string, Price>> {
+  async function prices(subjects: readonly (PriceSubject | CurrencySubject)[], now: Date): Promise<ReadonlyMap<string, Price>> {
     const wanted = new Map(subjects.map(subject => [priceSubjectKey(subject), subject])), asking = new Map<string, Promise<Price>>();
     const tokens: MarketToken[] = [], asked = (code: string): Failed => failed(`PRICE_${code}`);
     let batch: ReturnType<TokenPriceSource['observe']> | null = null;
@@ -351,7 +377,7 @@ export function createReadSources(deps: ConditionObserverDeps): ReadSources {
     for (const [key, price] of asking) {
       const value = await price, { asset } = wanted.get(key)!;
       // Judged at this evaluation's instant, not when it was first read.
-      const current = value.ok && tokenObservationFresh(value, now, asset === 'TOKEN' ? deps.tokens?.maxAgeMs ?? 0 : feedMaxAgeMs(asset, deps.price.maxAgeMs));
+      const current = value.ok && tokenObservationFresh(value, now, asset === 'TOKEN' ? deps.tokens?.maxAgeMs ?? 0 : feedMaxAgeMs(asset, deps.price.maxAgeMs, now));
       read.set(key, !value.ok || current ? value : failed('PRICE_STALE'));
     }
     return read;
@@ -458,7 +484,7 @@ function enrichedReading(market: YieldMarket, figure: string | null, provider: s
 /** `sources`: the reads this observer shares with the Guardians of the same process. Its own when a caller has nothing to share. */
 export function createConditionObserver(deps: ConditionObserverDeps, sources: ReadSources = createReadSources(deps)): ConditionObserver {
   const available = new Set<Metric>([...deps.price.assets.length || deps.tokens ? PRICE_METRICS : [], ...deps.price.assets.includes('USDC') || deps.price.assets.includes('USDT') ? ['PEG_DEVIATION' as const] : [],
-    ...deps.yields ? YIELD_METRICS : [], ...deps.yields && deps.yieldHistory ? ['TVL_CHANGE' as const] : [], ...deps.portfolio ? WALLET_METRICS : []]);
+    ...deps.yields ? YIELD_METRICS : [], ...deps.yields && deps.yieldHistory ? ['TVL_CHANGE' as const] : [], ...deps.history ? SERIES_METRICS : [], ...deps.portfolio ? WALLET_METRICS : []]);
   const metrics: ReadonlySet<Metric> = new Set(METRICS.filter(metric => available.has(metric)));
   /** The signed percent change of a market's TVL over `days`: from the daily point closest to `days` before the newest one (never more than HISTORY_SLACK_MS from it). */
   async function tvlChange(id: string, days: number, now: Date): Promise<Reading> {
@@ -477,6 +503,18 @@ export function createConditionObserver(deps: ConditionObserverDeps, sources: Re
     return reading(change === null ? null : percentOf(change, first.tvlUsd), last.at, result.source, false);
   }
 
+  /** A figure of the daily closes of one asset, or of two on the same days. Each asset's closes are one shared read, whatever windows are asked of them. */
+  async function fromCloses(p: Extract<Predicate, { metric: SeriesMetric }>, now: Date): Promise<Reading> {
+    const { history } = deps;
+    if (!history) return failed('HISTORY_UNAVAILABLE');
+    const sides = await Promise.all([p.subject, ...p.metric === 'BETA' ? [p.right] : []].map(subject =>
+      sources.once<PriceHistory>(now, `closes:${priceSubjectKey(subject)}`, () => bounded<PriceHistory>(() => history.daily(subject), () => ({ ok: false, code: 'HISTORY_UNAVAILABLE' })), value => value.ok)));
+    const missing = sides.find(side => !side.ok);
+    if (missing && !missing.ok) return failed(missing.code);
+    const [own, other] = sides as readonly Extract<PriceHistory, { ok: true }>[], figure = seriesFigure(p.metric, p.days, now.getTime(), own!.closes, other?.closes ?? null);
+    return figure.ok ? reading(figure.value, new Date(figure.day * DAY_MS).toISOString(), own!.source, own!.mocked || Boolean(other?.mocked)) : failed(figure.code);
+  }
+
   return Object.freeze({
     metrics: () => metrics,
     async observe({ owner, predicates, now }: Parameters<ConditionObserver['observe']>[0]) {
@@ -486,7 +524,8 @@ export function createConditionObserver(deps: ConditionObserverDeps, sources: Re
         try {
           if (!metrics.has(p.metric)) return [p.id, failed('CONDITION_METRIC_UNAVAILABLE')];
           // Whatever the wallet holds, or whether it was read at all: this comparison cannot be made.
-          if ((p.metric === 'BALANCE' || p.metric === 'BALANCE_USD' || p.metric === 'ASSET_ALLOCATION') && POSITION_TOKENS.has(holdingKey(p.subject))) return [p.id, failed('HOLDING_IS_POSITION')];
+          if ((p.metric === 'BALANCE' || p.metric === 'BALANCE_USD' || p.metric === 'TOTAL_BALANCE' || p.metric === 'TOTAL_BALANCE_USD' || p.metric === 'ASSET_ALLOCATION') && POSITION_TOKENS.has(holdingKey(p.subject))) return [p.id, failed('HOLDING_IS_POSITION')];
+          if (seriesMetric(p.metric)) return [p.id, await fromCloses(p as Extract<Predicate, { metric: SeriesMetric }>, now)];
           if (p.metric === 'TVL_CHANGE') return [p.id, await tvlChange(p.subject.id, p.days, now)];
           if (priceSubjects(p).length) return [p.id, priceReading(p, prices)];
           if (yieldSubjects(p).length) return [p.id, yieldReading(p, rates)];

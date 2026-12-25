@@ -103,7 +103,7 @@ export const placeOf = (network: string): string => networkIdentity(network)?.na
 const short = (address: string): string => address.length > 14 ? `${address.slice(0, 6)}…${address.slice(-4)}` : address;
 /** An asset by its symbol; one named by its mint or contract alone is shortened, and its whole address is in `planDetails`. */
 const named = (asset: string): string => { const [mint] = asset.split('@'); return /^(?:0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$/.test(mint ?? '') ? short(mint!) : asset; };
-/** One step in a sentence. Never a private figure: only what its owner wrote. `masked`: for a text a model may read, which holds no address of a payment. */
+/** One step in a sentence. `masked`: for a text a model may read, which holds no address of a payment, and no amount of a step that takes a whole position or debt: that one is the size of it. */
 export function stepText(step: StrategySpec, language: Language, masked = false): string {
   const pt = language === 'PT', at = placeOf(sourceOf(step)), lender = lenderOf(step), whole = 'mode' in step && step.mode === 'FULL';
   switch (step.action) {
@@ -112,8 +112,10 @@ export function stepText(step: StrategySpec, language: Language, masked = false)
       return pt ? `Levar ${step.amount} ${named(step.asset)} da ${at} para a ${to}${got ? ` e receber ${got}` : ''}` : `Bridge ${step.amount} ${named(step.asset)} from ${at} to ${to}${got ? `, receiving ${got}` : ''}`; }
     case 'supply': return pt ? `Depositar ${step.amount} ${step.asset} no ${lender} na ${at}` : `Deposit ${step.amount} ${step.asset} in ${lender} on ${at}`;
     case 'borrow': return pt ? `Tomar ${step.amount} ${step.asset} emprestado no ${lender} na ${at}` : `Borrow ${step.amount} ${step.asset} from ${lender} on ${at}`;
-    case 'repay': return pt ? `Pagar ${whole ? 'toda a dívida, até ' : ''}${step.amount} ${step.asset} no ${lender} na ${at}` : `Repay ${whole ? 'the whole debt, up to ' : ''}${step.amount} ${step.asset} to ${lender} on ${at}`;
-    case 'withdraw': return pt ? `Sacar ${whole ? 'toda a posição, cerca de ' : ''}${step.amount} ${step.asset} do ${lender} na ${at}` : `Withdraw ${whole ? 'the whole position, about ' : ''}${step.amount} ${step.asset} from ${lender} on ${at}`;
+    case 'repay': if (whole && masked) return pt ? `Pagar toda a dívida em ${step.asset} no ${lender} na ${at}` : `Repay the whole ${step.asset} debt to ${lender} on ${at}`;
+      return pt ? `Pagar ${whole ? 'toda a dívida, até ' : ''}${step.amount} ${step.asset} no ${lender} na ${at}` : `Repay ${whole ? 'the whole debt, up to ' : ''}${step.amount} ${step.asset} to ${lender} on ${at}`;
+    case 'withdraw': if (whole && masked) return pt ? `Sacar toda a posição em ${step.asset} do ${lender} na ${at}` : `Withdraw the whole ${step.asset} position from ${lender} on ${at}`;
+      return pt ? `Sacar ${whole ? 'toda a posição, cerca de ' : ''}${step.amount} ${step.asset} do ${lender} na ${at}` : `Withdraw ${whole ? 'the whole position, about ' : ''}${step.amount} ${step.asset} from ${lender} on ${at}`;
     case 'add_liquidity': { const parts = Object.entries(step.maxAmounts).map(([asset, amount]) => `${amount} ${named(asset)}`).join(pt ? ' e ' : ' and ');
       return pt ? `Adicionar liquidez na ${at}: até ${parts}` : `Add liquidity on ${at}: up to ${parts}`; }
     case 'transfer': return pt ? `Enviar ${step.amount} ${named(step.asset)} na ${at}${masked ? '' : ` para ${short(step.recipient ?? '')}`}` : `Send ${step.amount} ${named(step.asset)} on ${at}${masked ? '' : ` to ${short(step.recipient ?? '')}`}`;

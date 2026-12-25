@@ -119,6 +119,10 @@ const CLAIM_TEXT: Record<string, string> = {
   WALLET_BATCH_ANSWERED_AFTER_STOP: 'Your wallet reported a batch for a step FloFi had already stopped: it may have executed. Check your wallet\'s activity; FloFi could not record it.',
   // The run's window has passed, or ends before a new wallet request could expire: nothing new is prepared, but a request prepared earlier may
   // still be in the wallet (never "nothing was sent"). The Editor's words.
+  // BUILD-FLOFI-AUTOMATION-COMPLETE-001: an automation's approval whose occurrence, link or rule ended meanwhile.
+  AUTOMATION_OCCURRENCE_NOT_OPEN: 'The time for this proposal has passed. The next one comes on its date.', AUTOMATION_PAUSED: 'Resume the automation first.',
+  AUTOMATION_NOT_ACTIVE: 'This automation is not active, so nothing was started.', AUTOMATION_APPROVAL_WITHDRAWN: 'This link was replaced or withdrawn. Open the proposal again in Automations.',
+  AUTOMATION_APPROVAL_LAPSED: 'This link expired. Open the proposal again in Automations.',
   WORKFLOW_RUN_EXPIRED: 'This workflow\'s time window has ended, or ends too soon for a new wallet request, so FloFi does not prepare another one for it. If a request is still open in your wallet, check your wallet\'s activity; you can end the workflow once no request of it can still execute.',
   // ADR-0010: a network fee paid from the owner's USDC through Circle — refusals before anything is relayed (the Editor's words).
   ...CIRCLE_REFUSAL,

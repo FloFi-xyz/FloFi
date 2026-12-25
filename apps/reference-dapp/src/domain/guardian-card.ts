@@ -19,7 +19,7 @@ import type { Language } from '../i18n/language.ts';
 import { translate } from '../i18n/translate.ts';
 import type { GuardianCall } from './guardian-spec.ts';
 import { scopeIn, UNSAVED_GUARDIAN, walletKey, type GuardianSettings, type GuardianWallet } from './guardian-view.ts';
-import { PEGGED_ASSETS } from './pegged-assets.ts';
+import { PEGS } from './pegged-assets.ts';
 import { workflowOwner } from './saved-workflow.ts';
 
 export type GuardianChangeKind = 'PAUSE' | 'RESUME' | 'DELETE';
@@ -75,7 +75,7 @@ function recipeFields(recipe: GuardianRecipe | null, symbol: string, language: L
 const decimalOf = (bps: number): string => String(bps / 100);
 /** The symbol of the one coin a Guardian counts, when all it looks at is that coin: "500 USDC". Empty for anything else. */
 export function symbolCounted({ scope }: Pick<GuardianSettings, 'scope'>): string {
-  const symbols = scope.kind === 'WALLET' ? [...new Set(scope.assets.map(key => PEGGED_ASSETS.get(key)?.symbol ?? ''))] : [];
+  const symbols = scope.kind === 'WALLET' ? [...new Set(scope.assets.map(key => PEGS.get(key)?.symbol ?? ''))] : [];
   return symbols.length === 1 ? symbols[0]! : '';
 }
 /** Every value a card lets its owner change, in the order the condition reads. */

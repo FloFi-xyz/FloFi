@@ -32,8 +32,8 @@ export const GUARDIAN_TARGET: Readonly<Record<GuardianType, GuardianTarget>> = O
 export const GUARDIAN_LIMITS = Object.freeze({ targets: 10, wallets: 6, predicates: 4, cooldownMinutes: 44_640 });
 
 // ── What a Guardian compares ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
-export type GuardianMetric = 'HEALTH_FACTOR' | 'LTV' | 'LIQUIDATION_DISTANCE' | 'COLLATERAL_USD' | 'DEBT_USD' | 'BORROW_APY' | 'SUPPLY_APY' | 'MARKET_LIQUIDITY_USD'
-  | 'IN_RANGE' | 'RANGE_DISTANCE' | 'POSITION_USD' | 'POOL_TVL_USD' | 'FEES_USD' | 'PEG_DEVIATION' | 'EXPOSURE_USD'
+export type GuardianMetric = 'HEALTH_FACTOR' | 'LTV' | 'LIQUIDATION_DISTANCE' | 'COLLATERAL_USD' | 'DEBT_USD' | 'BORROW_APY' | 'SUPPLY_APY' | 'CLAIMABLE_USD' | 'MARKET_LIQUIDITY_USD'
+  | 'IN_RANGE' | 'RANGE_DISTANCE' | 'POSITION_USD' | 'POOL_APY' | 'IMPERMANENT_LOSS' | 'POOL_TVL_USD' | 'FEES_USD' | 'PEG_DEVIATION' | 'EXPOSURE_USD'
   | 'MARKET_APY' | 'MARKET_APY_BASE' | 'MARKET_APY_REWARD' | 'MARKET_TVL_USD' | 'BETTER_APY' | 'AVAILABLE_BALANCE' | 'AVAILABLE_USD' | 'BEST_APY';
 /** `change`: the comparison may be on how far the figure moved since the Guardian first read it, in percentage points (a rate) or in percent of what it was (an amount). */
 type GuardianMetricRule = MetricRule & { readonly types: readonly GuardianType[]; readonly change?: 'POINTS' | 'PERCENT'; /** Compares with other markets, so it takes `market`. */ readonly markets?: true };
@@ -47,9 +47,13 @@ const RULES: Readonly<Record<GuardianMetric, GuardianMetricRule>> = Object.freez
   COLLATERAL_USD: usd(['LENDING'], true), DEBT_USD: usd(['LENDING'], true),
   /** The highest rate among the debts of the position. */ BORROW_APY: rate(['LENDING']),
   /** The rate of the deposits, weighted by their value. */ SUPPLY_APY: rate(['LENDING']),
+  /** Rewards the protocol's own contract says can be claimed now. Aave alone states them. */ CLAIMABLE_USD: usd(['LENDING']),
   /** What can still be borrowed or withdrawn from the position's market: the lowest among the markets of its deposits. */ MARKET_LIQUIDITY_USD: usd(['LENDING', 'YIELD'], true),
   /** 1 in range, 0 out of range. */ IN_RANGE: { unit: 'STATE', private: true, digits: 0, max: '1', types: ['LIQUIDITY'] },
   /** How far the pool price is from the nearest bound, in percent of the pool price; 0 when it is outside. */ RANGE_DISTANCE: { unit: 'PERCENT', private: true, digits: percent, floor: '0', max: '100000', types: ['LIQUIDITY'] },
+  /** What the pool's liquidity earned in fees in the last 24 hours, a year of it, over what the pool holds. Of the pool: a position earns more while it is in range and narrower, and nothing out of it. */
+  POOL_APY: { unit: 'PERCENT', private: true, digits: percent, floor: '0', max: RATE, types: ['LIQUIDITY'] },
+  /** How much less the position's tokens are worth than the ones that opened it would be now, at the pool's own price. Fees are not in it. */ IMPERMANENT_LOSS: { unit: 'PERCENT', private: true, digits: percent, floor: '0', ceiling: '100', max: '100', types: ['LIQUIDITY'] },
   POSITION_USD: usd(['LIQUIDITY'], true), POOL_TVL_USD: usd(['LIQUIDITY'], true), FEES_USD: usd(['LIQUIDITY', 'REWARDS']),
   PEG_DEVIATION: { unit: 'PERCENT', private: false, digits: percent, above: '0', max: '1000', types: ['STABLECOIN'] },
   /** The coin in the wallet, supplied and in pools, now. */ EXPOSURE_USD: usd(['STABLECOIN']),
@@ -242,9 +246,9 @@ export type GuardianInput = Omit<Guardian, 'version' | 'account'>;
 // ── Words ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 type Words = readonly [en: string, pt: string];
 const METRIC_WORDS: Readonly<Record<GuardianMetric, Words>> = Object.freeze({ HEALTH_FACTOR: ['health factor', 'fator de saúde'], LTV: ['loan-to-value', 'LTV'], LIQUIDATION_DISTANCE: ['distance to liquidation', 'distância até a liquidação'],
-  COLLATERAL_USD: ['collateral', 'garantia'], DEBT_USD: ['debt', 'dívida'], BORROW_APY: ['borrow rate', 'taxa do empréstimo'], SUPPLY_APY: ['supply APY', 'APY do depósito'],
+  COLLATERAL_USD: ['collateral', 'garantia'], DEBT_USD: ['debt', 'dívida'], BORROW_APY: ['borrow rate', 'taxa do empréstimo'], SUPPLY_APY: ['supply APY', 'APY do depósito'], CLAIMABLE_USD: ['rewards to claim', 'recompensas a resgatar'],
   MARKET_LIQUIDITY_USD: ['available liquidity', 'liquidez disponível'], IN_RANGE: ['price range', 'faixa de preço'], RANGE_DISTANCE: ['distance to the range edge', 'distância até a borda da faixa'], POSITION_USD: ['position value', 'valor da posição'],
-  POOL_TVL_USD: ['pool TVL', 'TVL da pool'], FEES_USD: ['fees to collect', 'taxas a coletar'], PEG_DEVIATION: ['distance from its peg', 'distância da paridade'], EXPOSURE_USD: ['amount held', 'quantia que você tem'],
+  POOL_APY: ['pool fee rate', 'taxa de rendimento da pool'], IMPERMANENT_LOSS: ['impermanent loss', 'perda impermanente'], POOL_TVL_USD: ['pool TVL', 'TVL da pool'], FEES_USD: ['fees to collect', 'taxas a coletar'], PEG_DEVIATION: ['distance from its peg', 'distância da paridade'], EXPOSURE_USD: ['amount held', 'quantia que você tem'],
   MARKET_APY: ['APY', 'APY'], MARKET_APY_BASE: ['APY without rewards', 'APY sem recompensas'], MARKET_APY_REWARD: ['rewards APY', 'APY de recompensas'], MARKET_TVL_USD: ['market TVL', 'TVL do mercado'],
   BETTER_APY: ['extra APY elsewhere', 'APY a mais em outro mercado'], AVAILABLE_BALANCE: ['available balance', 'saldo disponível'], AVAILABLE_USD: ['available balance', 'saldo disponível'], BEST_APY: ['highest APY available', 'maior APY disponível'] });
 export const guardianMetricText = (metric: GuardianMetric, language: Language): string => METRIC_WORDS[metric][language === 'PT' ? 1 : 0];

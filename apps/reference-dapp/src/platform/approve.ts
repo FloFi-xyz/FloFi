@@ -147,6 +147,8 @@ export async function resumeApproval(surface: ApprovalSurface, approvalId: unkno
   if (h.plan.kind === 'SEQUENTIAL') {
     if (!surface.profiles[h.requesterKind] && !surface.runProfile) return refuse('HANDOFF_NOT_FOUND');
     const { profile, runs } = await operatedAs(surface, h.requesterKind, 'HANDOFF_NOT_FOUND');
+    // Where a run is only recorded, only the deployment that operates it can go on with it.
+    if (runs.recordOnly) return refuse('WORKFLOW_RUNS_NOT_ENABLED');
     const run = await ownedRun(runs, h.handoffId, wallets);
     await assertLiveRunAuthority(h, profile, wallets, run.expiresAt, runs.now());
     return continueSequential(runs, run, wallets, approvalView(h, null, await viewerOf(profile, wallets)));

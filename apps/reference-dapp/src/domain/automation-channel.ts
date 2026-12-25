@@ -10,7 +10,7 @@
  * What a chat's store gives back of them is read again before the engine uses it: a value this version cannot read is forgotten, never half kept. Pure: no I/O.
  */
 import { movedBy, planBy, type AutomationInput } from '../automations/definition.ts';
-import { formatWhen } from '../automations/explain.ts';
+import { formatWhen, planErrorText } from '../automations/explain.ts';
 import { durationText, inUnit } from '../automations/expression.ts';
 import { movedOf } from '../automations/plan.ts';
 import type { Language } from '../i18n/language.ts';
@@ -62,6 +62,8 @@ function unlinked(input: AutomationInput, language: Language): { readonly said: 
   return { said, rest };
 }
 /** Each proposed automation: FloFi's sentence for it, its notes, and its own link. */
+/** Why what a chat holds cannot be repeated, in its language. */
+export const planRefusalText = (code: string, language: Language): string => planErrorText(code, undefined, null, language);
 export const automationMessages = (items: readonly Pick<RuleItem, 'input' | 'notes'>[], language: Language): readonly AutomationMessage[] => items.map(({ input, notes }) => {
   const c = COPY[language], { said, rest } = unlinked(input, language), path = automationHandoffPath({ input: rest });
   const text = [automationText(input, language), ...notes, ...said.length ? [`${c.set}: ${said.join(', ')}.`] : [], path ? c.review : planBy(input) ? c.plan : c.write].join('\n');

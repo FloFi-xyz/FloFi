@@ -146,7 +146,7 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: a run of ONE step exists
     const untouched = new Proxy({}, { get: () => () => { throw new Error('STORE_TOUCHED'); } });
     const deps = { store: untouched, now: () => new Date(), newId: () => 'wfr_' + 'a'.repeat(26) } as unknown as Parameters<typeof ensureForClaim>[0];
     const wallets = [{ namespace: 'eip155' as const, address: OWNER }];
-    for (const requesterKind of ['DEVELOPER_PROJECT', 'AUTOMATION_RULE'] as const) {
+    for (const requesterKind of ['DEVELOPER_PROJECT'] as const) {
       const handoff = { handoffId: 'apr_' + 'a'.repeat(26), requesterKind, requesterRef: 'ref', plan, workflowHash: composed.workflowHash, claimed: null } as unknown as HandoffRecord;
       await expect(ensureForClaim(deps, handoff, composed, wallets), requesterKind).rejects.toThrow('WORKFLOW_RUN_NOT_SEQUENTIAL');
     }
@@ -154,6 +154,10 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: a run of ONE step exists
     // nothing is created).
     const schemaless = { ...deps, store: new Proxy({ singleStepRuns: async () => false }, { get: (target, key) => key === 'singleStepRuns' ? target.singleStepRuns
       : () => { throw new Error('STORE_TOUCHED'); } }) } as unknown as Parameters<typeof ensureForClaim>[0];
+    // BUILD-FLOFI-AUTOMATION-COMPLETE-001: an owner's automation repeats one operation as a run of one step, as their own Canvas does: the schema gate is what is left to answer.
+    const repeated = { handoffId: 'apr_' + 'a'.repeat(26), requesterKind: 'AUTOMATION_RULE', requesterRef: 'aut_ref', plan, workflowHash: composed.workflowHash, claimed: null } as unknown as HandoffRecord;
+    await expect(ensureForClaim(schemaless, repeated, composed, wallets)).rejects.toThrow('WORKFLOW_RUN_SINGLE_STEP_NOT_ENABLED');
+    await expect(ensureForClaim(schemaless, { ...repeated, workflowHash: '0x' + '0'.repeat(64) } as unknown as HandoffRecord, composed, wallets)).rejects.toThrow('WORKFLOW_RUN_NOT_SEQUENTIAL');
     for (const requesterKind of ['MCP_ACCOUNT', 'CHANNEL_CONVERSATION'] as const) {
       const handoff = { handoffId: 'apr_' + 'a'.repeat(26), requesterKind, requesterRef: 'ref', plan, workflowHash: composed.workflowHash, claimed: null } as unknown as HandoffRecord;
       await expect(ensureForClaim(schemaless, handoff, composed, wallets), requesterKind).rejects.toThrow('WORKFLOW_RUN_SINGLE_STEP_NOT_ENABLED');

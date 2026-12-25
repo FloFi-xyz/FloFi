@@ -140,8 +140,9 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
     await tx.query(`INSERT INTO automation_evaluations (tenant_id, rule_id, at, outcome) VALUES ($1, $2, $3, 'AUTOMATION_EXPIRED')`, [tenantId, rule.ruleId, now]);
     return ruleOf(row);
   };
+  // One whose run has begun is not ended with its rule: a transaction of it may be onchain, and only its run knows. Nothing new is asked of a wallet for it (`workflow-runs/automation-gate.ts`).
   const endOpen = (tx: Queryable, ruleId: string, outcome: string, now: Date) => tx.query(`UPDATE automation_occurrences SET state = 'EXPIRED', decided_at = $3, outcome = $4
-    WHERE tenant_id = $1 AND rule_id = $2 AND ${OPEN}`, [tenantId, ruleId, now, outcome]);
+    WHERE tenant_id = $1 AND rule_id = $2 AND ${OPEN} AND NOT ${RUNNING}`, [tenantId, ruleId, now, outcome]);
   /**
    * A chat notification item, only for an owner with a live linked chat: the in-app proposal needs none, and an item nobody can deliver is never left in the queue.
    * BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): with 0044, the chat linked by the FloFi account that verifiably holds the owner's wallet now counts too
@@ -309,6 +310,13 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
           AND (o.state IN ('COMPLETED', 'DELEGATED') OR h.status = 'APPLIED')`, [tenantId, owner.namespace, owner.address, await lineage(db, { ruleId, owner })])).rows[0]?.at;
       return at ? date(at) : null;
     },
+    async unsettled(owner, workflowHash, except) {
+      return (await db.query(`SELECT 1 FROM automation_occurrences o JOIN workflow_runs w ON w.tenant_id = o.tenant_id AND w.handoff_id = o.handoff_id AND w.requester_kind = 'AUTOMATION_RULE'
+          WHERE o.tenant_id = $1 AND o.owner_namespace = $2 AND o.owner_account = $3 AND o.workflow_hash = $4 AND o.occurrence_id <> $5 AND o.state = 'APPROVAL_CREATED'
+          AND (EXISTS (SELECT 1 FROM workflow_run_steps s WHERE s.tenant_id = w.tenant_id AND s.run_id = w.run_id AND s.state = 'UNCERTAIN')
+            OR EXISTS (SELECT 1 FROM workflow_run_groups g WHERE g.tenant_id = w.tenant_id AND g.run_id = w.run_id AND g.state IN ('AUTHORIZED', 'SUBMITTED', 'UNCERTAIN'))) LIMIT 1`,
+      [tenantId, owner.namespace, owner.address, workflowHash, except])).rows.length > 0;
+    },
     async linkReused(tx, owner, ruleId, created, now) {
       const rule = await ownerRule(tx, owner, ruleId, true) ?? refuse('AUTOMATION_NOT_FOUND');
       if (rule.state !== 'ARCHIVED' && rule.state !== 'EXPIRED' || rule.kind !== created.kind) refuse('AUTOMATION_REUSE_UNSUPPORTED');
@@ -460,9 +468,11 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
         INSERT INTO automation_evaluations (tenant_id, rule_id, at, outcome) SELECT $1, rule_id, $2, 'AUTOMATION_EXPIRED' FROM ended`, [tenantId, now, limit])).rowCount;
       return { occurrences, rules };
     },
-    async awaitingApproval(limit) {
-      return (await db.query(`SELECT * FROM automation_occurrences WHERE tenant_id = $1 AND state = 'APPROVAL_CREATED' ORDER BY updated_at, occurrence_id LIMIT $2`,
-        [tenantId, limit])).rows.map(occurrenceOf);
+    async awaitingApproval(limit, pass) {
+      // Those that were applied first, in another order at every pass: more of them than one pass reads never keep the same ones waiting.
+      return (await db.query(`SELECT * FROM automation_occurrences WHERE tenant_id = $1 AND state = 'APPROVAL_CREATED'
+        ORDER BY EXISTS (SELECT 1 FROM mcp_handoffs h WHERE h.tenant_id = automation_occurrences.tenant_id AND h.handoff_id = automation_occurrences.handoff_id AND h.status = 'APPLIED') DESC,
+          md5(occurrence_id || $3::text) LIMIT $2`, [tenantId, limit, String(pass)])).rows.map(occurrenceOf);
     },
     completeApproval: (occurrenceId, handoffId, now, outcome, state) => db.transaction(async tx => {
       const row = (await tx.query(`UPDATE automation_occurrences SET state = $6, decided_at = $4, outcome = $5

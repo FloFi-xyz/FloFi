@@ -283,8 +283,8 @@ export function simulationError(error: string, kind?: SimulationSource['kind']):
   if (error === 'AUTOMATION_DEPOSIT_ALREADY_MADE') return 'This approval already has its deposit. The next one comes on its date.';
   if (error === 'AUTOMATION_DEPOSIT_NOT_FINAL' || error === 'ECONOMIC_EXISTING_INTENT_OBSERVE_ONLY') return 'An identical earlier request has no final result yet. Check it before making another one.';
   if (error === 'SUPPLY_REPEAT_NEEDS_WALLET_PROOF') return 'Verify this wallet in FloFi to repeat a deposit you already made.';
-  if (error === 'AUTOMATION_OCCURRENCE_NOT_OPEN') return 'The time for this deposit has passed. The next one comes on its date.';
-  if (/^AUTOMATION_(?:PAUSED|ARCHIVED|EXPIRED)$/.test(error)) return 'This automation is no longer active, so the deposit was not started.';
+  if (error === 'AUTOMATION_OCCURRENCE_NOT_OPEN') return 'The time for this proposal has passed. The next one comes on its date.';
+  if (/^AUTOMATION_(?:PAUSED|ARCHIVED|EXPIRED|NOT_ACTIVE)$/.test(error)) return 'This automation is not active, so nothing was started.';
   // V2-QA-005: the operator's execution pause (FLOFI_EXECUTION_PAUSED; an invalid value pauses too) refuses the wallet request after a successful
   // simulation and Review. It is said as such — never "Simulation failed" for a run the server recorded as reviewed and authorized.
   if (/^EXECUTION_PAUSE(?:D|_CONFIGURATION_INVALID)$/.test(error)) return EXECUTION_PAUSED_MESSAGE;

@@ -36,7 +36,7 @@ import { amountsAvailable, boundDeliveryRefusal } from './received-amounts.ts';
 import { preparedGroupDeliveryRefusal, preparedSpendOf, recordLandedSolanaSteps, stopRunFromCurrent } from './user-funded-pass.ts';
 import { freezeStepIdentities } from './step-identity.ts';
 import { batchAnswerLost, LOST_ANSWER_PATIENCE_MS, lostBatchAnswer } from './lost-batch-answer.ts';
-import { CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_INCLUDED_LATE, CIRCLE_OPERATION_NOT_INCLUDED, CIRCLE_OPERATION_NUMBER_USED, CONFIRM_RUN_SECONDS, isWalletBatchFallbackCode, MAYBE_SUBMITTED, WALLET_BATCH_FALLBACK_VERIFIED, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_REFUSAL_RECORDED,
+import { CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_INCLUDED_LATE, CIRCLE_OPERATION_NOT_INCLUDED, CIRCLE_OPERATION_NUMBER_USED, CONFIRM_RUN_SECONDS, EARLIER_REQUEST_STOPS, isWalletBatchFallbackCode, MAYBE_SUBMITTED, WALLET_BATCH_FALLBACK_VERIFIED, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_REFUSAL_RECORDED,
   WALLET_BATCH_SETTLE_MS, floFiSends, walletBatchUnanswered } from './state-machine.ts';
 import { isSingleEvmTransfer, planExecutionGroups, type UserFundedFacts, type WalletProfile } from './execution-groups.ts';
 import { singleTransferBatch } from '../user-funded/single-transfer.ts';
@@ -299,9 +299,8 @@ const groupAt = (groups: readonly GroupRecord[], step: number) => groups.find(x 
  * KAN-20 (C.4): the codes a Solana Batch Payment group is BLOCKED with when an earlier, unsigned-by-FloFi request of it landed on chain, or can never be
  * proven not to have: the group is never prepared again, the run is HALTED and never resumed, and it is never "nothing sent".
  */
-const SOLANA_BATCH_EARLIER_REQUEST_STOPS: ReadonlySet<string> = new Set(['BATCH_PAYMENT_EARLIER_REQUEST_LANDED', 'BATCH_PAYMENT_EARLIER_REQUEST_UNPROVABLE',
-  // MASTER-002 (P04): the same two for a step FloFi Wallet signs as its own group. MASTER-003 (P03): and for a group another wallet signs.
-  'SOLANA_STEP_EARLIER_REQUEST_LANDED', 'SOLANA_STEP_EARLIER_REQUEST_UNPROVABLE', 'SOLANA_GROUP_EARLIER_REQUEST_LANDED', 'SOLANA_GROUP_EARLIER_REQUEST_UNPROVABLE']);
+// MASTER-002 (P04): the same two for a step FloFi Wallet signs as its own group. MASTER-003 (P03): and for a group another wallet signs.
+const SOLANA_BATCH_EARLIER_REQUEST_STOPS: ReadonlySet<string> = new Set(EARLIER_REQUEST_STOPS);
 const isOwnerStepGroup = (g: GroupRecord | undefined) => g?.strategy === 'EVM_OWNER_STEP' || g?.strategy === 'SOLANA_OWNER_STEP';
 /**
  * Why Resume would be refused for this run now, or null when the server accepts it: the ONE rule `resumeRun` enforces and `runView` shows as
@@ -701,6 +700,9 @@ async function prepareUserFundedGroupOnce(deps: WorkflowRunDeps, run: RunRecord,
   reviewedPlatformFee = false): Promise<PreparedGroupView> {
   assertRunWallets(run, wallets);
   if (run.mode !== 'USER_FUNDED' || !['RUNNING', 'ATTENTION'].includes(run.state)) refuse(`WORKFLOW_RUN_${run.mode !== 'USER_FUNDED' ? 'NOT_USER_FUNDED' : run.state}`);
+  // BUILD-FLOFI-AUTOMATION-COMPLETE-001: an automation that was paused, ended or withdrawn asks the wallet for nothing more (`automation-gate.ts`).
+  const closed = await deps.store.automationRequestRefusal(run, deps.now());
+  if (closed) refuse(closed);
   const userFunded = deps.userFunded ?? refuse('USER_FUNDED_NOT_ENABLED');
   // Final review (P1): an operator pause stops EVERY hand-out to the owner's wallet — a batch prepared before the pause too, which the wallet
   // would send the moment the owner confirms. Answers for batches already handed out are still taken (groups.ts `authorizeGroup`).
@@ -1145,6 +1147,9 @@ export async function authorizeUserFundedGroup(deps: WorkflowRunDeps, run: RunRe
   // A wallet batch's answer arrives AFTER the wallet sent it: refusing a late one would only lose track of a batch already on chain (the chain
   // decides at reconciliation). Every other artifact is still unsigned or unsent here, so its validity window applies.
   if (g.strategy !== 'EVM_WALLET_BATCH' && (!g.validUntil || g.validUntil <= deps.now())) refuse('USER_FUNDED_PREPARED_EXPIRED');
+  // BUILD-FLOFI-AUTOMATION-COMPLETE-001: nor is one sent for an automation that was paused, ended or withdrawn after it was prepared.
+  const closed = g.strategy === 'EVM_WALLET_BATCH' ? null : await deps.store.automationRequestRefusal(run, deps.now());
+  if (closed) refuse(closed);
   if (g.strategy === 'EVM_USER_OPERATION') {
     const deliveryRefusal = await preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId), deps.runtime.prepareCatalogs);
     if (deliveryRefusal) return refuse(deliveryRefusal);

@@ -13,6 +13,7 @@ It is an automation rule, not a second engine. It never signs, submits, approves
 | Model, closed reader, metrics, presets, words | `automations/guardian.ts` |
 | Readings of loans, pools and fees | `automations/guardian-observer.ts` |
 | Readings of stablecoins, deposits and idle balances | `automations/guardian-assets.ts`, `automations/commitments.ts`, `domain/pegged-assets.ts` |
+| Raydium positions, pool volume, what opened a position, Aave rewards | `server/raydium-positions.ts`, `server/pool-volume.ts`, `server/position-openings.ts`, `server/aave-rewards.ts` |
 | One check: state per target, alerts, recovery, next check | `automations/guardian-evaluator.ts` |
 | Save, edit, prepare, views | `automations/service.ts` |
 | Alert text and the consent of a chat | `automations/copy.ts`, `automations/notify.ts`, `automations/subscriptions.ts` |
@@ -47,8 +48,8 @@ compares or shows.
 
 | Type | Figures |
 | --- | --- |
-| LENDING | health factor (Aave only), loan-to-value, distance to liquidation, collateral, debt, borrow rate, supply APY, liquidity of the market |
-| LIQUIDITY | in range, distance to the range edge, position value, pool TVL, fees to collect |
+| LENDING | health factor (Aave only), loan-to-value, distance to liquidation, collateral, debt, borrow rate, supply APY, liquidity of the market, rewards to claim (Aave only) |
+| LIQUIDITY | in range, distance to the range edge, position value, pool TVL, pool fee rate, impermanent loss, fees to collect |
 | STABLECOIN | distance from the peg, amount held (wallet, supplied and in pools) |
 | YIELD | APY, without rewards, rewards, market TVL, market liquidity, extra APY of another market |
 | IDLE | balance available after the gas reserve and what open workflows need, highest APY available |
@@ -59,6 +60,14 @@ converted into each other.
 
 - **Each protocol keeps its own risk figure.** Only Aave states a health factor. Distance to liquidation, `(limit − LTV) / limit`, is the one that
   means the same everywhere.
+- **Pool fee rate.** The last 24 hours of CoinGecko's volume for that exact pool address, times the pool's own fee and the part of it that goes to the liquidity, for a year, over what the pool holds. It is simple, measured and of the
+  whole pool: not a forecast and not the position's own rate. A pool whose fee changes by itself has none.
+- **Impermanent loss.** What the position holds against having kept the tokens that opened it, both at the pool's price of the moment, fees apart. The tokens that opened it are the exact amounts of the FloFi run that did. A
+  position opened elsewhere, or whose liquidity changed since, has no benchmark and says so.
+- **Raydium.** Concentrated liquidity positions are read from the chain by the wallet's NFTs, with range, value and recorded fees. FloFi prepares nothing for them. A position locked in another program is not found.
+- **Aave rewards.** What the market's own rewards contract says can be claimed now, each reward at its own price. FloFi prepares no claim. Rewards paid outside the protocol are not in it.
+- **Euro and real coins.** EURC, EURS and BRS are compared with one euro or one real: the market price of the exact address against Chainlink's EUR/USD or BRL/USD on Base. The rate may be six hours old while the currency
+  market is open, and as old as the weekend while it is closed.
 - **Peg.** USD coins by exact network and address. USDC and USDT are read from Chainlink; away from the peg the market price of the exact address
   is asked too, and two sources that disagree give no answer. Other coins need a market with at least $1M of reserves.
 - **Another market** is one FloFi can use now, for the same issuer's asset. On one EVM network Aave is the only lender, so an EVM deposit has an
@@ -70,8 +79,8 @@ converted into each other.
 - **Available balance.** Open work counts what a withdrawal or a loan will bring only for its exact amount. What a swap or a bridge will bring counts only
   for the step that is bound to it.
 
-Not read, and not offered: Raydium, Orca pools other than the registered SOL/USDC, yield of a pool, impermanent loss, Aave and Kamino reward
-claims, euro and real pegs, a sum across networks. Orca fees are the recorded ones and can be higher.
+Not read, and not offered: Orca pools other than the registered SOL/USDC, a pool rate of the position alone, Kamino and Jupiter Lend rewards (their reward accounts have no verified reader here), and any claim of a
+reward. Orca and Raydium fees are the recorded ones and can be higher. A balance added over the wallet's networks is a condition of the Automations page (`TOTAL_BALANCE`), not of a Guardian.
 
 ## 3. A check
 

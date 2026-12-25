@@ -12,6 +12,7 @@ import { recordableSpend, sideOf, spendOf, tradedAssetOf } from './assets.ts';
 import { bindStrategy, strategyOfSavedWorkflow, verifyBinding } from './binding.ts';
 import { notificationReply } from './copy.ts';
 import { validateAutomationInput } from './definition.ts';
+import { runsAsWorkflow } from './plan.ts';
 import { explainRuleStatus, OUTCOME_LABEL, ruleKindLabel, ruleSummary } from './explain.ts';
 import { routeStrategyLabel } from './labels.ts';
 import type { OccurrenceRecord, RuleRecord } from './store.ts';
@@ -37,16 +38,20 @@ describe('what can be repeated', () => {
     for (const more of [{ condition: { type: 'PRICE_BELOW', asset: 'ETH', threshold: '3000', checkEveryMinutes: 15 } }, { expression: { version: 1, checkEveryMinutes: 15, root } }, { guardian: {} }]) expect(validateAutomationInput({ ...base, ...more }, NOW)).toEqual({ ok: false, code: 'AUTOMATION_INPUT_INVALID' });
     expect(validateAutomationInput({ version: 1, kind: 'DAILY_WATCH', name: 'x', schedule: INPUT.schedule, watch: { assets: ['ETH'] }, action: ACTION, expiresAt: null }, NOW).ok).toBe(false);
   });
-  it('binds by value as the engine\'s own deposit, and no other lending action or market does', () => {
+  it('binds by value as the engine\'s own deposit; every other lending action and market is a plan of its own', () => {
     const bound = bindStrategy(SPEC); if (!bound.ok) throw new Error(bound.code);
     expect(bound.binding.strategy).toEqual(SPEC); expect(verifyBinding(bound.binding).ok).toBe(true); expect(supplyOf(SPEC)).toEqual(SPEC);
     expect(spendOf(SPEC)).toEqual({ asset: 'USDC', amount: '100' }); expect(sideOf(SPEC)).toBeNull(); expect(tradedAssetOf(SPEC)).toBeNull();
-    for (const action of ['borrow', 'repay']) expect(bindStrategy({ ...SPEC, action })).toEqual({ ok: false, code: 'AUTOMATION_ACTION_UNSUPPORTED' });
-    expect(bindStrategy({ version: 1, action: 'withdraw', network: 'base', asset: 'USDC', amount: '100' })).toEqual({ ok: false, code: 'AUTOMATION_ACTION_UNSUPPORTED' });
-    expect(bindStrategy({ version: 1, action: 'supply', network: 'solana', protocol: 'kamino', asset: 'USDC', amount: '100' })).toEqual({ ok: false, code: 'AUTOMATION_ACTION_UNSUPPORTED' });
+    // BUILD-FLOFI-AUTOMATION-COMPLETE-001: they repeat through a workflow run, and never take the deposit's own flow.
+    for (const strategy of [{ ...SPEC, action: 'borrow' }, { ...SPEC, action: 'repay' }, { version: 1, action: 'withdraw', network: 'base', asset: 'USDC', amount: '100' }]) {
+      const other = bindStrategy(strategy); if (!other.ok) throw new Error(other.code);
+      expect(other.binding.strategy).toEqual(strategy); expect(runsAsWorkflow(other.binding.strategy)).toBe(true); expect(supplyOf(other.binding.strategy as never)).toBeNull();
+    }
+    const kamino = bindStrategy({ version: 1, action: 'supply', network: 'solana', protocol: 'kamino', asset: 'USDC', amount: '100' });
+    expect(kamino.ok && runsAsWorkflow(kamino.binding.strategy)).toBe(true);
     // Also where test networks run: this feature has none.
     expect(bindStrategy({ ...SPEC, network: 'base-sepolia' })).toEqual({ ok: false, code: 'AUTOMATION_ACTION_UNSUPPORTED' });
-    expect(bindStrategy({ version: 2, steps: [SPEC, SPEC] }).ok).toBe(false); expect(bindStrategy({ ...SPEC, beneficiary: undefined }).ok).toBe(false);
+    expect(bindStrategy({ version: 2, steps: [SPEC, SPEC] }).ok).toBe(true); expect(bindStrategy({ ...SPEC, beneficiary: undefined }).ok).toBe(false);
   });
   it('a saved workflow with a deposit is still refused', () => {
     const composed = composeStrategy(SPEC); if (!composed.ok) throw new Error(composed.code);

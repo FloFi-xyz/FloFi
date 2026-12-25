@@ -13,7 +13,7 @@
  */
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import { movedBy, validateAutomationInput, type AutomationInput } from '../automations/definition.ts';
-import { METRICS, type ConditionNode, type Metric } from '../automations/expression.ts';
+import { daysOf, METRICS, type ConditionNode, type Metric } from '../automations/expression.ts';
 import { validTimeZone } from '../automations/schedule.ts';
 import type { MarketToken } from '../automations/trigger.ts';
 import { resolveAssetReference } from './asset-catalogs.ts';
@@ -124,7 +124,7 @@ function nodeOf(value: unknown, every: number, timezone: string, budget: { left:
   // Whose wallet it is has no place in a link: a holding or a position in one is refused, not opened.
   if (PRIVATE.has(subjectKind(p.metric))) return p.subject === null && p.right === null ? p : null;
   // What is there has to be right on its own: a missing number is read as any number would be, and nothing else is let through.
-  if (wellFormed({ ...p, value: p.value || '1', reference: p.metric === 'PRICE_CHANGE' ? p.reference || '1' : p.reference, days: p.metric === 'TVL_CHANGE' ? p.days || '1' : p.days }, every, timezone)) return p;
+  if (wellFormed({ ...p, value: p.value || '1', reference: p.metric === 'PRICE_CHANGE' ? p.reference || '1' : p.reference, days: daysOf(p.metric) ? p.days || String(daysOf(p.metric)!.min) : p.days }, every, timezone)) return p;
   return p.subject === null && p.right === null ? p : null;
 }
 /** The automation of a link, or null for anything that is not exactly one FloFi writes. */

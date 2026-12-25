@@ -229,13 +229,23 @@ export async function uniswapPositions(rpc: Rpc, profile: UniswapCatalogLiquidit
     });
     const liquidity = management ? uniswapView(profile, owner, management, position, poolReads[i] ?? null, slots.get(poolReads[i] ?? ''), decimals, amounts,
       collectable[i] ?? null, Number(BigInt(at)), now) : null;
-    const pool = liquidity && { range: positionRange(liquidity, sqrtPriceOf(slots.get(liquidity.ref.pool))), reserves: reserves.get(liquidity.ref.pool) ?? null };
+    const pool = liquidity && { range: positionRange(liquidity, sqrtPriceOf(slots.get(liquidity.ref.pool))), reserves: reserves.get(liquidity.ref.pool) ?? null, ...lpFeeOf(slots.get(liquidity.ref.pool)) };
     return { id: position.id.toString(), type: 'LIQUIDITY', assets, ...liquidity && pool ? { liquidity, pool } : {} };
   });
   await canonical();
   return { status: incomplete ? 'PARTIAL' : 'COMPLETE', positions: entries, observedAt: now.toISOString(), ...incomplete && counted ? { accounted: true } : {} };
 }
 
+/**
+ * The part of the fee that goes to the liquidity, from the pool's own `feeProtocol` (slot0's sixth word: four bits for each token, 0 for none, else one part in that many). The two sides are set
+ * alike by governance; where they are not, no one figure is true of the pool.
+ */
+function lpFeeOf(slot0: string | null | undefined): { readonly lpFeeBps?: number } {
+  try {
+    const word = BigInt(`0x${rpcHex(slot0).slice(2 + 5 * 64, 2 + 6 * 64)}`), [first, second] = [Number(word & 15n), Number(word >> 4n)];
+    return first !== second || first !== 0 && (first < 4 || first > 10) ? {} : { lpFeeBps: first === 0 ? 10_000 : 10_000 - Math.ceil(10_000 / first) };
+  } catch { return {}; }
+}
 /** The pool's Q96 square-root price from its slot0, or null when that was not read. */
 function sqrtPriceOf(slot0: string | null | undefined): bigint | null {
   try { const sqrt = BigInt(`0x${rpcHex(slot0).slice(2, 66)}`); return sqrt > 0n ? sqrt : null; } catch { return null; }

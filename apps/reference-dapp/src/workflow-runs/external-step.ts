@@ -86,6 +86,7 @@ export async function loadedOwnerStepDeliveryRefusal(db: Database, input: {
 export async function externalWalletRequestRefusal(db: Database, input: {
   readonly tenantId: string; readonly workflowId: string; readonly flow: string; readonly executionId: string;
   readonly principal: string | null; readonly live: boolean; readonly record: unknown;
+  /** The wallet the request names, for a review bound to one only at its first request. */ readonly claimant?: string | null;
 }): Promise<string | null> {
   const match = EXTERNAL_WORKFLOW.exec(input.workflowId);
   if (!match) return null;
@@ -132,7 +133,7 @@ async function automationStepRefusal(db: Database, input: Parameters<typeof exte
     SELECT s.state, r.expires_at <= clock_timestamp() AS expired, r.wallets,
       ($6::text IS NULL OR r.wallets->>(CASE WHEN left($6::text, 2) = '0x' THEN 'eip155' ELSE 'solana' END) = $6)
         AND EXISTS (SELECT 1 FROM execution_runs e WHERE e.tenant_id = r.tenant_id AND e.run_id = $7 AND e.flow = s.flow
-          AND (e.owner_account IS NULL OR e.owner_account IN (r.wallets->>'eip155', r.wallets->>'solana'))) AS owned,
+          AND coalesce(e.owner_account, $8) IN (r.wallets->>'eip155', r.wallets->>'solana')) AS owned,
       (r.mode IN ('CONFIRM_EACH_STEP', 'USER_FUNDED') AND r.state IN ('RUNNING', 'ATTENTION') AND r.current_step = s.step_index
         AND (s.state = 'AWAITING_OWNER' OR (s.state = 'UNCERTAIN' AND s.outcome->>'kind' = 'OWNER_RUN' AND s.outcome->>'executionId' = $7))) AS signable,
       EXISTS (SELECT 1 FROM workflow_run_steps p WHERE p.tenant_id = r.tenant_id AND p.run_id = r.run_id AND p.state IN ('RECONCILED', 'UNCERTAIN')) AS started,
@@ -146,7 +147,7 @@ async function automationStepRefusal(db: Database, input: Parameters<typeof exte
       AND r.requester_kind = 'AUTOMATION_RULE' AND r.requester_ref = o.rule_id AND o.workflow_hash = r.workflow_hash AND h.workflow_hash = r.workflow_hash
       AND h.requester_kind = r.requester_kind AND h.requester_ref = r.requester_ref
       AND h.claimed_namespace = r.owner_namespace AND h.claimed_address = r.owner_account AND h.status = 'APPLIED'`,
-  [input.tenantId, runId, stepIndex, input.flow, stepHash(workflow), principal, input.executionId]);
+  [input.tenantId, runId, stepIndex, input.flow, stepHash(workflow), principal, input.executionId, principal ?? normalizePrincipal(input.claimant ?? null)]);
   if (!step || !step.owned) return 'HANDOFF_WORKFLOW_MISMATCH';
   if (step.expired && step.state === 'AWAITING_OWNER') return 'WORKFLOW_RUN_EXPIRED';
   if (!step.signable) return 'WORKFLOW_RUN_NO_STEP';

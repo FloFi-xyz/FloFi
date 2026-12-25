@@ -446,7 +446,7 @@ describe('authorization, isolation and coverage', () => {
       const depositor = await real([solana()], world);
       expect(brief(depositor)).toEqual([['LIQUID', 'SOL', '150.00', 'CHAINLINK']]);
       expect(depositor.totals).toEqual({ walletUsd: '150.00', defiUsd: null, grossUsd: '150.00', debtUsd: null, netUsd: null, complete: false });
-      expect(coverage(depositor)).toEqual([['solana', 'Orca Whirlpools', 'UNSUPPORTED', false], ['solana', 'Kamino Lend', 'UNSUPPORTED', true], ['solana', 'Jupiter Lend', 'UNSUPPORTED', true]]);
+      expect(coverage(depositor)).toEqual([['solana', 'Orca Whirlpools', 'UNSUPPORTED', false], ['solana', 'Raydium CLMM', 'UNSUPPORTED', false], ['solana', 'Kamino Lend', 'UNSUPPORTED', true], ['solana', 'Jupiter Lend', 'UNSUPPORTED', true]]);
     });
   });
 

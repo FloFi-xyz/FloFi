@@ -27,9 +27,9 @@ const subject = (description: string): Schema => object({
 const condition = (): Schema => object({ root: text('Id of the node that holds the whole condition.'), nodes: list(object({
   id: text('Yours, e.g. c1.'),
   type: choice(RULE_NODES, 'COMPARE a figure with a number. TIME days and hours. ALL every node in `of` (and). ANY one of them (or). NOT the opposite of the one node in `of`. HOLDS the one node in `of` stays true for `minutes`.'),
-  metric: choice(METRICS, 'COMPARE. PRICE in US dollars. PRICE_CHANGE in percent from `reference`; a fall is negative (falls 5%: LTE "-5"). PRICE_DIFFERENCE and APY_DIFFERENCE: `about` minus `against`. PEG_DEVIATION: percent away from $1, either way. TVL_CHANGE over `days`. IN_RANGE: LT is out of range, GTE in range.'),
-  side: choice(COMPARISONS), value: text(`COMPARE: the user's number. ${NUMBER}`), about: subject('COMPARE: what is measured.'), against: { type: 'object', description: 'Only for PRICE_DIFFERENCE and APY_DIFFERENCE: the other one, with the same fields as `about`.' },
-  reference: text('PRICE_CHANGE: the US dollar price it starts from. From now: read the current price with a tool.'), days: text('TVL_CHANGE: 1 to 365.'),
+  metric: choice(METRICS, 'COMPARE. PRICE in US dollars. PRICE_CHANGE in percent from `reference`; a fall is negative (falls 5%: LTE "-5"). PRICE_DIFFERENCE and APY_DIFFERENCE: `about` minus `against`. PEG_DEVIATION: percent away from $1, either way. TVL_CHANGE over `days`. PRICE_RETURN, VOLATILITY, EWMA_VOLATILITY (percent a year), BETA (`against`): closes over `days`. TOTAL_BALANCE: MY_ASSET on all networks. IN_RANGE: LT is out of range, GTE in range.'),
+  side: choice(COMPARISONS), value: text(`COMPARE: the user's number. ${NUMBER}`), about: subject('COMPARE: what is measured.'), against: { type: 'object', description: 'PRICE_DIFFERENCE, APY_DIFFERENCE, BETA: the other one, like `about`.' },
+  reference: text('PRICE_CHANGE: the US dollar price it starts from. From now: read the current price with a tool.'), days: text('TVL_CHANGE: 1 to 365. Price history: 7 to 90, BETA from 14. Unsaid: ask.'),
   weekdays: list(choice(RULE_WEEKDAYS), 'TIME: empty means every day.'), from: text('TIME: HH:MM.'), to: text('TIME: HH:MM, or 24:00. Earlier than `from` ends the next day.'), of: list(text(), 'ALL, ANY, NOT, HOLDS: ids of other nodes.'), minutes: text('HOLDS: "two hours" is "120".') }, ['id', 'type'])) }, ['root', 'nodes'],
 'Up to 8 comparisons. Example, "SOL below 150 but not on weekends": root "all"; c1 COMPARE PRICE LT "150" about SOL; t1 TIME [SAT, SUN]; n1 NOT of [t1]; all ALL of [c1, n1].');
 const asset = object({ asset: text('Symbol or address.'), network: network('For a token other than ETH, BTC and SOL.') }, ['asset']);
@@ -49,7 +49,7 @@ export const PROPOSE_AUTOMATIONS_TOOL: Schema = Object.freeze({ type: 'function'
     limits: object({ amount: text('Most to spend per period.'), amountPer: choice(RULE_PERIODS), times: text('Most times per period.'), timesPer: choice(RULE_PERIODS), cooldownMinutes: text(), until: text('Last day, YYYY-MM-DD.') }, [], 'Only limits they stated.') }, ['kind'])),
   replaces: { type: 'boolean', description: 'These take the place of all the proposals on screen: send again each one that should stay.' } }, ['rules']) });
 
-const about = (description: string): Schema => object({ part: choice(['COMPARISON', 'TIME', 'HOLD']), metric: choice(METRICS), asset: text(), protocol: text(), network: network() }, [], description);
+const about = (description: string): Schema => object({ part: choice(['COMPARISON', 'TIME', 'HOLD']), metric: text('A metric of propose_automations.'), asset: text(), protocol: text(), network: network() }, [], description);
 const target = object({ place: text('Its number in the list FloFi showed last, from 1.'), name: text('As they called it.'), asset: text(), kind: choice(RULE_KINDS), state: choice(['ACTIVE', 'PAUSED']), all: { type: 'boolean', description: 'They said all or every.' } }, [],
   'Only what the user said of it; leave out for "it" or "my automation". FloFi finds it or asks.');
 export const CHANGE_AUTOMATION_TOOL: Schema = Object.freeze({ type: 'function', name: AUTOMATION_TOOL_NAMES.CHANGE, strict: false,

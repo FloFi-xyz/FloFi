@@ -129,6 +129,9 @@ export function refusedPaymentEndsAt(g: { readonly state: string; readonly code:
 }
 /** The code an ended run's wallet batch group and its steps carry when the batch's outcome cannot be known (`walletBatchUnanswered`). */
 export const WALLET_BATCH_OUTCOME_UNKNOWN = 'WALLET_BATCH_OUTCOME_UNKNOWN';
+/** The codes of a Solana group stopped because an earlier request of it landed, or can never be proven not to have (`service.ts`). */
+export const EARLIER_REQUEST_STOPS: readonly string[] = Object.freeze(['BATCH_PAYMENT_EARLIER_REQUEST_LANDED', 'BATCH_PAYMENT_EARLIER_REQUEST_UNPROVABLE',
+  'SOLANA_STEP_EARLIER_REQUEST_LANDED', 'SOLANA_STEP_EARLIER_REQUEST_UNPROVABLE', 'SOLANA_GROUP_EARLIER_REQUEST_LANDED', 'SOLANA_GROUP_EARLIER_REQUEST_UNPROVABLE']);
 /**
  * BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P04): what the chain showed of an unanswered batch once its window closed (append-only events, never a group's or a
  * step's code: a batch that never ran reads as any request that expired or was ended unsent).

@@ -51,6 +51,7 @@ const swapFlow = (chain: string): FlowName => chain === ORCA.chain ? 'jupiter-sw
 type PositionRead = { readonly view: LiquidityPositionView | null; readonly proved: boolean; readonly observedAt: string; readonly positionId: string };
 async function readPosition({ reads, target, chain, now }: Preparation): Promise<PositionRead> {
   const { protocol, positionId } = target, prefix = `${chain}:${protocol}:`;
+  if (protocol === 'Raydium CLMM') return refuse('GUARDIAN_PREPARE_POSITION_READ_ONLY');
   if (protocol !== 'Uniswap V3' && protocol !== 'Orca Whirlpools' || !positionId?.startsWith(prefix)) return refuse('GUARDIAN_PREPARE_TARGET_INVALID');
   const scan = await reads.scan(protocol, chain), id = positionId.slice(prefix.length), found = scan.positions.find(item => item.type === 'LIQUIDITY' && item.id === id);
   // Listed without the facts an operation needs: it is there, and it was not read.

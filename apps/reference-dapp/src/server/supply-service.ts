@@ -142,7 +142,7 @@ export function createSupplyService(input:{rpc:SupplyRpc;rpcs?:Readonly<Partial<
    * BUILD-FLOFI-AUTOMATION-COMPLETE-001: a loan, a withdrawal and a repayment made again later are held the same way, by their own name too (`intent`: the `borrow-`, `withdraw-` or `repay-` record). They follow
    * the same proof and nothing less; one the wallet refused is followed only once a day of Reviews has shown that it never landed, because no position says it. `last`: the run a record names.
    */
-  async function followedHolder(review:SupplyReview,transaction:SupplyAttempt['transaction'],id:string,recoveryOf?:string,intent?:string):Promise<{readonly id:string;readonly over:boolean}|null>{
+  async function followedHolder(review:SupplyReview,transaction:SupplyAttempt['transaction'],id:string,recoveryOf?:string,intent?:string):Promise<{readonly id:string;readonly over:boolean;/** Its request never left the wallet, so its nonce is still free. */readonly unsent?:true}|null>{
     const held=intent===undefined?null:await text(intent),last=intent===undefined?await economicEntry(transaction):held===null?null:(JSON.parse(held.trimEnd().split('\n').at(-1)!) as {id:string}).id;if(last===null||last===id||last===recoveryOf)return null;
     const hash=supplyHash(transaction),find=(run:SupplyRecord)=>run.attempts.find(a=>supplyHash(a.transaction)===hash);
     let run=last.startsWith(idPrefix+'-')?await load(last):null,attempt=run?find(run):undefined;
@@ -153,7 +153,7 @@ export function createSupplyService(input:{rpc:SupplyRpc;rpcs?:Readonly<Partial<
     if(run&&!attempt&&intent!==undefined)return{id:last,over:Date.now()>=Date.parse(run.review.expiresAt)&&!run.attempts.some(a=>a.transactionHash===null&&!['CANCELLED','NOT_FOUND'].includes(a.state)&&a.step!=='APPROVAL')};
     if(!run||!attempt)return{id:last,over:false};
     const standing=supplyAttemptStanding(run,attempt,Date.now());
-    return{id:last,over:standing==='COMPLETE'||standing==='OVER'||standing==='REFUSED'&&(attempt.step==='APPROVAL'||Date.now()>Date.parse(run.review.expiresAt)+REFUSED_LOOKED_FOR_MS||!review.borrow&&!review.repay&&!review.withdraw&&positionWithout(run.review,review))};
+    return{id:last,...!attempt.transactionHash&&(standing==='OVER'||standing==='REFUSED')?{unsent:true as const}:{},over:standing==='COMPLETE'||standing==='OVER'||standing==='REFUSED'&&(attempt.step==='APPROVAL'||Date.now()>Date.parse(run.review.expiresAt)+REFUSED_LOOKED_FOR_MS||!review.borrow&&!review.repay&&!review.withdraw&&positionWithout(run.review,review))};
   }
   async function verifyPriorApproval(record:SupplyRecord):Promise<SupplyObservation>{
     const link=record.priorApproval;if(!link)throw new Error('SUPPLY_APPROVAL_PROOF_MISSING');
@@ -337,12 +337,22 @@ export function createSupplyService(input:{rpc:SupplyRpc;rpcs?:Readonly<Partial<
             if(proof.verdict!=='RECONCILED'||proof.walletEnvelope?.owner!==review.account||proof.walletEnvelope.ownerNonceAfter!==attempt.nonce)throw new Error('SUPPLY_NONCE_ALREADY_RESERVED');
             // That proof read the network: the Review must still cover the hand-off before anything is reserved (EXEC-01 audit).
             if(Date.now()>=Date.parse(review.expiresAt)-SUPPLY_REVIEW_HANDOFF_MARGIN_MS)throw new Error('SUPPLY_AUTHORIZATION_STALE');
-            await reserveBorrowIntent();await reserveRepayIntent();
+            await checkSupplyIntent();await reserveBorrowIntent();await reserveRepayIntent();
             await log.extend(lease,new TextEncoder().encode(prior+JSON.stringify(entry)+'\n'),bytes=>{
               const history=new TextDecoder('utf-8',{fatal:true}).decode(bytes).trimEnd().split('\n').map(line=>JSON.parse(line) as typeof entry);
               const unchanged=JSON.stringify(history)===JSON.stringify(entries);
               const extended=history.length===entries.length+1&&JSON.stringify(history.slice(0,-1))===JSON.stringify(entries)&&JSON.stringify(history.at(-1))===JSON.stringify(entry);
               if(!unchanged&&!extended)throw new Error('SUPPLY_STORE_CORRUPT');
+            });
+            return;
+          }
+          // BUILD-FLOFI-AUTOMATION-COMPLETE-001: the same request, made again by the proven owner after one that its wallet never sent, takes over the nonce that one left behind: two transactions of one
+          // number can never both land. Without this, a declined occurrence held every later one until the wallet sent something else.
+          if(!record.recoveryOf&&followed?.over&&followed.unsent&&last.id===followed.id&&record.ownerProven&&last.step===entry.step&&JSON.stringify(last.transaction)===JSON.stringify(entry.transaction)){
+            await checkSupplyIntent();await reserveBorrowIntent();await reserveRepayIntent();
+            await log.extend(lease,new TextEncoder().encode(prior+(prior.endsWith('\n')?'':'\n')+JSON.stringify(entry)+'\n'),bytes=>{
+              const history=new TextDecoder('utf-8',{fatal:true}).decode(bytes).trimEnd().split('\n').map(line=>JSON.parse(line) as typeof entry);
+              if(history.some(item=>!SUPPLY_RUN_ID.test(item.id))||new Set(history.map(item=>item.id)).size!==history.length)throw new Error('SUPPLY_STORE_CORRUPT');
             });
             return;
           }

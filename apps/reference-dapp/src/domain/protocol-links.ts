@@ -7,6 +7,7 @@
  *             packages/chains/src/chainMetadata/chainMetadata.ts: ethereum, base, arbitrum). Another chain: the positions list.
  *   Aave      app.aave.com/dashboard?marketName=<market>      (aave/interface ROUTES.dashboard and the `marketName` query read by its store)
  *   Orca      www.orca.so/portfolio                            (Orca's documented portfolio of the connected wallet's positions)
+ *   Raydium   raydium.io/portfolio/                           (Raydium's portfolio of the connected wallet's positions)
  *   Kamino    kamino.com                                       (Kamino's portfolio of the connected wallet's positions)
  *   Jupiter   jup.ag/lend/earn, jup.ag/lend/borrow             (Jupiter Lend Earn and Borrow)
  * A link carries only public identifiers (a chain slug, a position NFT id, a market name); never an owner address, session or internal id.
@@ -14,8 +15,8 @@
 import type { LiquidityPositionView } from './liquidity-positions';
 import type { LendingPositionView } from './solana-lending-positions';
 
-export type ProtocolLink = { readonly protocol: 'Uniswap' | 'Aave' | 'Orca' | 'Kamino' | 'Jupiter Lend'; readonly url: string };
-export const PROTOCOL_LINK_HOSTS: readonly string[] = Object.freeze(['app.uniswap.org', 'app.aave.com', 'www.orca.so', 'kamino.com', 'jup.ag']);
+export type ProtocolLink = { readonly protocol: 'Uniswap' | 'Aave' | 'Orca' | 'Raydium' | 'Kamino' | 'Jupiter Lend'; readonly url: string };
+export const PROTOCOL_LINK_HOSTS: readonly string[] = Object.freeze(['app.uniswap.org', 'app.aave.com', 'www.orca.so', 'raydium.io', 'kamino.com', 'jup.ag']);
 const UNISWAP_CHAINS: Readonly<Record<string, string>> = { 'eip155:1': 'ethereum', 'eip155:8453': 'base', 'eip155:42161': 'arbitrum' };
 const AAVE_MARKETS: Readonly<Record<string, string>> = { 'eip155:1': 'proto_mainnet_v3', 'eip155:8453': 'proto_base_v3', 'eip155:42161': 'proto_arbitrum_v3' };
 
@@ -30,6 +31,7 @@ function allowed(link: ProtocolLink): ProtocolLink | null {
 export function liquidityPositionLink(view: Pick<LiquidityPositionView, 'ref'>): ProtocolLink | null {
   const { ref } = view;
   if (ref.protocol === 'ORCA') return allowed({ protocol: 'Orca', url: 'https://www.orca.so/portfolio' });
+  if (ref.protocol === 'RAYDIUM') return allowed({ protocol: 'Raydium', url: 'https://raydium.io/portfolio/' });
   if (ref.protocol !== 'UNISWAP_V3' || !/^[1-9][0-9]{0,77}$/.test(ref.positionId)) return null;
   const chain = UNISWAP_CHAINS[ref.chain];
   return allowed({ protocol: 'Uniswap', url: chain ? `https://app.uniswap.org/positions/v3/${chain}/${ref.positionId}` : 'https://app.uniswap.org/positions' });

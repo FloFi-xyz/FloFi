@@ -255,6 +255,9 @@ function positionDrafts(wallet: number, scan: PositionScan, network: string, cat
     const price = position.liquidity?.currentPrice;
     return verified(position) && position.assets.length === 2 && price && /^[0-9]+(?:\.[0-9]+)?$/.test(price) ? { pool: { side, base, price } } : {};
   };
+  // Whoever compares a position with its pool, or with what went into it, needs the pool itself and the position's liquidity, exactly.
+  const poolOf = ({ liquidity: view, pool }: DefiPosition, side: number): { readonly pool?: NonNullable<SnapshotRowInput['pool']> } => !view?.currentPrice || side !== 0 && side !== 1 ? {} : { pool: { address: view.ref.pool, side, liquidity: view.liquidity, base,
+    price: view.currentPrice, fee: pool?.lpFeeBps === undefined ? null : { tier: view.feeTier, lpBps: pool.lpFeeBps } } };
   const draft = (position: DefiPosition, positionId: string, asset: PositionAsset, kind: SnapshotRowInput['kind'], units: string | null, apyPercent: string | null, apyRewardedPercent: string | null = null): Draft => {
     const listed = catalog?.get(solana ? asset.address : asset.address.toLowerCase()) ?? null;
     return { chain: scan.chain, mocked, suspicious: false, price: null, unpriced: null, ...position.type === 'LIQUIDITY' ? poolSide(position, position.assets.indexOf(asset)) : {},
@@ -265,7 +268,7 @@ function positionDrafts(wallet: number, scan: PositionScan, network: string, cat
       row: { wallet, network, kind, protocol: scan.protocol, positionId, asset: assetOf(network, scan.chain, { ...asset, symbol: listed?.symbol ?? asset.symbol, name: listed?.name ?? null, logo: listed?.logo ?? null }),
         units, discovery: 'POSITION', catalog: listed !== null, apyPercent, ...apyRewardedPercent !== null ? { apyRewardedPercent } : {},
         ...kind === 'LIQUIDITY' && position.liquidity ? { rangeState: position.liquidity.rangeState } : {}, ...kind === 'LIQUIDITY' && position.pool ? { range: position.pool.range, poolTvlUsd: null } : {},
-        ...kind === 'LIQUIDITY' && verified(position) ? { poolVerified: true } : {},
+        ...kind === 'LIQUIDITY' && verified(position) ? { poolVerified: true } : {}, ...kind === 'LIQUIDITY' ? poolOf(position, position.assets.indexOf(asset)) : {},
         ...kind === 'SUPPLIED' && (position.collateralEnabled === false || position.collateralEnabled === null) ? { collateral: position.collateralEnabled } : {} } };
   };
   return scan.positions.flatMap(position => {

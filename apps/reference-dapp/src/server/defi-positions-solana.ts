@@ -11,6 +11,8 @@ import type { ValuePositionAsset } from './defi-positions-evm.ts';
 
 export const ORCA_POSITION_LIMIT = 40;
 const TOKEN_ACCOUNT_LIMIT = 400;
+/** The NFTs a wallet holds one of, which is what a pool position is proven by. One list serves every Solana pool protocol FloFi reads. */
+export type PositionCertificates = { readonly candidates: readonly Stake[]; readonly partial: boolean; readonly slot: number; readonly chain: string; readonly network: string };
 type Stake = { readonly tokenAccount: string; readonly mint: string; readonly program: string };
 const programIds = [PROFILE.programs.token, PROFILE.programs.token2022] as const;
 const invalid = () => new Error('POSITION_SOLANA_RPC_INVALID');
@@ -47,20 +49,23 @@ function poolReserves(vaults: readonly (ReturnType<typeof decodeRpcAccount> | un
     return [a!, b!];
   } catch { return null; }
 }
-/** Standalone position certificates in this wallet on the registered pool. Bundled NFTs are outside this scan's scope. */
-export async function orcaPositions(rpc: SolanaRpc, owner: string, now: Date, value: ValuePositionAsset):
-  Promise<Pick<PositionScan, 'status' | 'positions' | 'observedAt' | 'otherPools'>> {
+export async function positionCertificates(rpc: SolanaRpc, owner: string): Promise<PositionCertificates> {
   await verifySolanaCluster(rpc, PROFILE.genesisHash);
   const listed = await Promise.allSettled(programIds.map(program => tokenCandidates(rpc, owner, program)));
   const results = listed.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
   if (!results.length) throw invalid();
-  const candidates = results.flatMap(result => result.candidates);
-  let partial = results.length !== programIds.length || results.some(result => result.partial) || candidates.length > ORCA_POSITION_LIMIT;
+  return { candidates: results.flatMap(result => result.candidates), partial: results.length !== programIds.length || results.some(result => result.partial),
+    slot: Math.max(...results.map(result => result.slot)), chain: PROFILE.chain, network: PROFILE.network };
+}
+/** Standalone position certificates in this wallet on the registered pool. Bundled NFTs are outside this scan's scope. */
+export async function orcaPositions(rpc: SolanaRpc, owner: string, now: Date, value: ValuePositionAsset, certificates?: PositionCertificates):
+  Promise<Pick<PositionScan, 'status' | 'positions' | 'observedAt' | 'otherPools'>> {
+  const { candidates, slot: minimumSlot, ...listed } = certificates ?? await positionCertificates(rpc, owner);
+  let partial = listed.partial || candidates.length > ORCA_POSITION_LIMIT;
   if (!candidates.length) return { status: partial ? 'PARTIAL' : 'COMPLETE', positions: [], observedAt: now.toISOString() };
   // Scan bounded candidates, verify each certificate again at the same slot as its position and the pool.
   const selected = candidates.slice(0, ORCA_POSITION_LIMIT);
   const keys = [PROFILE.pool.address, ...selected.flatMap(candidate => [candidate.tokenAccount, orcaPositionAddress(candidate.mint)]), PROFILE.pool.tokenVaultA, PROFILE.pool.tokenVaultB];
-  const minimumSlot = Math.max(...results.map(result => result.slot));
   const snapshot = await readSolanaAccounts((method, params) => rpc(method, [params[0], { ...params[1] as object, minContextSlot: minimumSlot }]), keys);
   if (snapshot.slot < minimumSlot) throw invalid();
   const account = snapshot.accounts[0];
@@ -117,7 +122,7 @@ export async function orcaPositions(rpc: SolanaRpc, owner: string, now: Date, va
         operations: liquidityPositionOperations({ manageable, liquidity: liquidity.toString(), recordedOwed, collectable: null }),
         observedAt: now.toISOString(), observedAtHeight: snapshot.slot };
       positions.set(position.positionMint, {
-        id: position.positionMint, type: 'LIQUIDITY', liquidity: view, pool: { range: positionRange(view, null), reserves },
+        id: position.positionMint, type: 'LIQUIDITY', liquidity: view, pool: { range: positionRange(view, null), reserves, ...pool.protocolFeeRate >= 0 && pool.protocolFeeRate <= 10_000 ? { lpFeeBps: 10_000 - pool.protocolFeeRate } : {} },
         assets: [{ token: PROFILE.token0, units: amounts.amount0, owed: position.feeOwedA }, { token: PROFILE.token1, units: amounts.amount1, owed: position.feeOwedB }]
           .map(({ token, units, owed }) => value({ address: token.mint, decimals: token.decimals, symbol: token.symbol, units: units.toString(),
             ...owed !== '0' && { recordedOwedUnits: owed } })),

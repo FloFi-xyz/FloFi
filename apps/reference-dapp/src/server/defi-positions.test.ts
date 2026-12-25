@@ -402,7 +402,8 @@ describe('Orca positions on the MOCKED mainnet loopback harness', () => {
     const scans = await readWalletPositions({ namespace: 'solana', address: owner });
     // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (intentional change of this pin): the Kamino Lend and Jupiter Lend scans follow Orca; their flows are
     // off here, so they read nothing (the loopback Orca harness stays the only address contacted).
-    expect(scans).toMatchObject([{ protocol: 'Orca Whirlpools', network: 'Solana', provenance: 'MOCKED', status: 'COMPLETE' },
+    // BUILD-FLOFI-AUTOMATION-COMPLETE-001: Raydium is read after Orca, from the same endpoint and the same list of NFTs.
+    expect(scans).toMatchObject([{ protocol: 'Orca Whirlpools', network: 'Solana', provenance: 'MOCKED', status: 'COMPLETE' }, { protocol: 'Raydium CLMM', provenance: 'MOCKED', status: 'COMPLETE', positions: [] },
       { protocol: 'Kamino Lend', status: 'NETWORK_UNAVAILABLE', positions: [] }, { protocol: 'Jupiter Lend', status: 'NETWORK_UNAVAILABLE', positions: [] }]);
     expect(scans[0]!.positions.map(position => position.id).sort()).toEqual([managed, delegated].sort());
     // Test data is never valued with a price feed.

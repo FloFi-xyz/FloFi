@@ -106,6 +106,7 @@ describe('BUILD-AUTOMATION-001 strategy and saved-workflow binding', () => {
     expect(bound.ok && verifyBinding(bound.binding)).toEqual({ ok: true });
     expect(bound.ok && verifyBinding({ ...bound.binding, workflowHash: '0x' + '0'.repeat(64) })).toEqual({ ok: false, code: 'STRATEGY_STALE' });
     expect(bindStrategy({ action: 'withdraw', network: 'base-sepolia', asset: 'USDC', amount: '1' })).toEqual({ ok: false, code: 'AUTOMATION_ACTION_UNSUPPORTED' });
+    expect(bindStrategy({ version: 2, steps: [{ action: 'swap', network: 'base-sepolia', inputAsset: 'USDC', outputAsset: 'WETH', amount: '50' }, { action: 'withdraw', network: 'base-sepolia', asset: 'USDC', amount: '1' }] })).toEqual({ ok: false, code: 'AUTOMATION_ACTION_UNSUPPORTED' });
     expect(bindStrategy({ action: 'swap', network: 'base-sepolia', inputAsset: 'WBTC', outputAsset: 'USDC', amount: '1' })).toEqual({ ok: false, code: 'SWAP_ASSET_PAIR_UNSUPPORTED' });
   });
 

@@ -417,6 +417,7 @@ const unmanageable: Readonly<Record<string, string>> = {
   POOL_NOT_VERIFIED: 'FloFi cannot verify this pool, so it cannot prepare actions for this position.',
   LEGACY_POSITION_TOKEN: 'This position token type is not managed by FloFi.',
   DELEGATED_POSITION_TOKEN: 'This position token is delegated, so FloFi does not manage it.',
+  READ_ONLY_PROTOCOL: 'FloFi reads this protocol but prepares no action for it.',
   REWARDS_UNSUPPORTED: 'This pool emits rewards FloFi does not model yet, so it cannot prepare actions for this position.',
 };
 

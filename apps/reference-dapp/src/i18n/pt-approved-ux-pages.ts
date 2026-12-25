@@ -41,7 +41,7 @@ export const portugueseApprovedUxPages: Readonly<Record<string, string>> = {
   // Automations (board 12).
   'Routines that prepare proposals. You review and sign each one.': 'Rotinas que preparam propostas. Você revisa e assina cada uma.',
   'Recurring buy': 'Compra recorrente', 'Price trigger': 'Gatilho de preço', 'Daily watch': 'Vigiar diariamente',
-  'Prepares a buy, or a deposit in Aave V3, of a fixed amount every week or every day.': 'Prepara uma compra, ou um depósito na Aave V3, de valor fixo toda semana ou todo dia.',
+  'Prepares a buy, a deposit in Aave V3, or an operation or workflow you already make in FloFi, on the days you choose.': 'Prepara uma compra, um depósito na Aave V3, ou uma operação ou um fluxo que você já faz no FloFi, nos dias que você escolher.',
   'Prepares a buy or a sell when the price reaches the value you chose.': 'Prepara uma compra ou venda quando o preço chega no valor que você escolheu.',
   'Tells you regularly how the assets you choose are doing.': 'Avisa regularmente como estão os ativos que você escolher.',
   'Prefer to describe?': 'Prefere descrever?', 'Create with chat': 'Criar pelo chat',

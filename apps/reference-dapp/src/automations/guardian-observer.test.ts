@@ -9,7 +9,7 @@ import { evaluateExpression, type Reading } from './expression.ts';
 import { balance } from './expression.test-harness.ts';
 import { targetKey, targetMark, type Guardian, type GuardianExpression, type GuardianMetric, type GuardianObserved, type GuardianPredicate, type GuardianType } from './guardian.ts';
 import { followedMarks, stepGuardian } from './guardian-evaluator.ts';
-import { createGuardianObserver, rangeDistance } from './guardian-observer.ts';
+import { createGuardianObserver, impermanentLoss, poolRate, rangeDistance } from './guardian-observer.ts';
 import type { TokenPriceSource } from './market-source.ts';
 import { OFF_SOURCE, type PriceSource } from './price-source.ts';
 import { INITIAL_TRIGGER_STATE, marketTokenKey } from './trigger.ts';
@@ -316,6 +316,57 @@ function pool(id: number, input: { readonly range?: Partial<NonNullable<Snapshot
   return [row({ ...own, ...facts, ...eth, units: units[0], ...worth(values[0]) }), row({ ...own, ...facts, units: units[1], ...worth(values[1]) }),
     ...fees.map((valueUsd, i) => row({ ...own, kind: 'COLLECTABLE_FEE', ...i ? {} : eth, units: valueUsd === '0.00' ? '0' : '7', ...worth(valueUsd), ...recorded ? { recorded } : {} }))];
 }
+
+describe('what an Aave account can claim', () => {
+  const OP = '0x' + '4'.repeat(40), due = (...rewards: readonly object[]) => async () => ({ ok: true as const, rewards: rewards as never, observedAt: SCANNED });
+  const tokens = { id: 'fixture', maxAgeMs: 600_000, observe: async (asked: readonly { readonly mint: string }[]) => new Map(asked.map(token => [`base:${token.mint}`, token.mint === USDC || token.mint === WETH
+    ? { ok: true, observation: { priceUsd: token.mint === USDC ? '1' : '3000', observedAt: SCANNED, source: 'COINGECKO', evidence: 'PUBLIC_READ_ONLY' } } : { ok: false, code: 'PRICE_NOT_STATED' }])) } as never;
+  const claim = async (rewards: Parameters<typeof createGuardianObserver>[0]['rewards'], rows: readonly SnapshotRow[] = loan) => { const own: ConditionObserverDeps = { price: OFF_SOURCE, tokens, portfolio: reads(snapshotOf(rows, evmScans, { risk: [loanRisk] })) }, sources = createReadSources(own);
+    return told(await createGuardianObserver({ ...own, sources, ...rewards ? { rewards } : {} }).observe({ owner: OWNER_A, guardian: guardian('LENDING', WALLET, is('CLAIMABLE_USD', 'GT', '10')), now: NOW }))[AAVE]?.[0]; };
+  it('is every reward at its own price, an aToken at its reserve\'s, and nothing when the contract says so', async () => {
+    const asked: unknown[] = [], read = due({ address: '0x' + 'a'.repeat(40), units: '12500000', decimals: 6, underlying: USDC }, { address: WETH, units: '1000000000000000', decimals: 18, underlying: null });
+    expect(await claim(async (...input) => { asked.push(input.slice(0, 3)); return read(); })).toBe('15.5'); expect(asked).toEqual([['base', OWNER_A.address, [USDC, WETH].sort()]]);
+    expect(await claim(due())).toBe('0');
+  });
+  it('is unknown when one of them has no price or the contract did not answer, never the part that is known', async () => {
+    expect(await claim(due({ address: WETH, units: '1000000000000000', decimals: 18, underlying: null }, { address: OP, units: '1', decimals: 18, underlying: null }))).toBe('PRICE_NOT_STATED');
+    expect(await claim(async () => ({ ok: false, code: 'AAVE_REWARDS_UNAVAILABLE' }))).toBe('AAVE_REWARDS_UNAVAILABLE'); expect(await claim(async () => { throw new Error('down'); })).toBe('AAVE_REWARDS_UNAVAILABLE');
+    // Another protocol's rewards are not read, and that is said of it.
+    expect(told(await see(snapshotOf([solana(KAMINO, 'Kamino Lend', { valueUsd: '10.00' })], solanaScans, {}, SOL), guardian('LENDING', WALLET, is('CLAIMABLE_USD', 'GT', '10')), {}, SOL))).toEqual({ [KAMINO]: ['REWARDS_NOT_READ'] });
+  });
+});
+
+describe('what a pool pays, and what its price move cost a position', () => {
+  const POOL = '0x' + '9'.repeat(40), CHAIN = 'eip155:8453';
+  // 1 WETH and 3,000 USDC of liquidity 77, in a 0.05% pool where a quarter of the fee is not the liquidity's.
+  const position = (weth: string, usdc: string, price: string, patch: { readonly fee?: null; readonly liquidity?: string } = {}) => pool(7, { units: [weth, usdc] }).map((item, i) => item.kind !== 'LIQUIDITY' ? item
+    : { ...item, asset: { ...item.asset, decimals: i ? 6 : 18 }, pool: { address: POOL, side: (i ? 1 : 0) as 0 | 1, liquidity: patch.liquidity ?? '77', base: 0 as const, price, fee: patch.fee === null ? null : { tier: 500, lpBps: 7_500 } } });
+  const volume = { ok: true, volumeUsd: 4_000_000, observedAt: SCANNED, source: 'COINGECKO', mocked: false } as const, opened = { liquidity: '77', amounts: ['1000000000000000000', '3000000000'] as const, tokens: [WETH, USDC] as const, openedAt: null };
+  const seeWith = (rows: SnapshotRow[], leaf: GuardianPredicate, deps: Partial<Parameters<typeof createGuardianObserver>[0]>) => { const own: ConditionObserverDeps = { price: OFF_SOURCE, tokens: null, portfolio: reads(snapshotOf(rows, evmScans)) }, sources = createReadSources(own);
+    return createGuardianObserver({ ...own, sources, ...deps }).observe({ owner: OWNER_A, guardian: guardian('LIQUIDITY', WALLET, leaf), now: NOW }).then(seen => told(seen)[NFT(7)]?.[0]); };
+  it('the fee rate is the pool\'s last day over what it holds, for a year, and only what goes to the liquidity', async () => {
+    const asked: string[] = [], volumes = async (chain: string, address: string) => { asked.push(`${chain} ${address}`); return volume; }, rate = is('POOL_APY', 'LT', '5');
+    // $4,000,000 × 0.05% × 75% × 365 ÷ $8,000,000.
+    expect(await seeWith(position('1', '1', '3000'), rate, { volumes })).toBe('6.8438'); expect(asked).toEqual([`${CHAIN} ${POOL}`]);
+    expect(await seeWith(position('1', '1', '3000', { fee: null }), rate, { volumes })).toBe('POOL_FEE_NOT_FIXED');
+    expect(await seeWith(position('1', '1', '3000'), rate, { volumes: async () => ({ ok: false, code: 'POOL_VOLUME_NOT_STATED' }) })).toBe('POOL_VOLUME_NOT_STATED');
+    expect(await seeWith(position('1', '1', '3000').map(item => ({ ...item, poolTvlUsd: null })), rate, { volumes })).toBe('POOL_TVL_NOT_READ');
+    // A deployment without the source offers no such figure, and never works one out from something else.
+    expect(await seeWith(position('1', '1', '3000'), rate, {})).toBe('POOL_VOLUME_UNAVAILABLE'); const bare = observerOf({ portfolio: reads(snapshotOf([], evmScans)) }).guardians.metrics(); expect([bare.has('POOL_APY'), bare.has('IMPERMANENT_LOSS')]).toEqual([false, false]);
+    expect([poolRate({ tier: 500, lpBps: 10_000 }, 0, '10'), poolRate({ tier: 500, lpBps: 10_000 }, 1, '0')]).toEqual(['0', null]);
+  });
+  it('the loss is against having kept what opened it, at the pool\'s price alone, and is nothing when the price is where it was', async () => {
+    const openings = async () => ({ ok: true as const, byPosition: new Map([[NFT(7), opened]]) }), loss = is('IMPERMANENT_LOSS', 'GT', '1');
+    // The price went from 3,000 to 12,000: a full-range position holds half the ETH and twice the USDC, 20% less than keeping both.
+    expect(await seeWith(position('500000000000000000', '6000000000', '12000'), loss, { openings })).toBe('20');
+    expect(await seeWith(position('1000000000000000000', '3000000000', '3000'), loss, { openings })).toBe('0');
+    // The same pool, read the other way round.
+    expect(impermanentLoss(['6000000000', '500000000000000000'], ['3000000000', '1000000000000000000'], [6, 18], 1, '12000')).toBe('20');
+    expect(await seeWith(position('1', '1', '3000', { liquidity: '78' }), loss, { openings })).toBe('OPENING_CHANGED');
+    expect(await seeWith(position('1', '1', '3000'), loss, { openings: async () => ({ ok: true, byPosition: new Map() }) })).toBe('OPENING_NOT_RECORDED');
+    expect(await seeWith(position('1', '1', '3000'), loss, { openings: async () => { throw new Error('down'); } })).toBe('OPENINGS_UNAVAILABLE');
+  });
+});
 
 describe('pools', () => {
   const figures = [is('IN_RANGE', 'LT', '1'), is('RANGE_DISTANCE', 'LT', '5'), is('POSITION_USD'), is('POOL_TVL_USD')], pools = (...rows: SnapshotRow[][]) => snapshotOf(rows.flat(), evmScans);

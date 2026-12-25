@@ -79,6 +79,8 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   ...Object.fromEntries(PLAN_REFUSALS.map(code => [code, planRefusalText({ code, step: null }, null, 'EN')])),
   AUTOMATION_PLAN_AMOUNT_LIMIT: 'This plan moves more than one asset, so an amount limit cannot count it. Limit how many times it runs instead.',
   AUTOMATION_PLAN_BENEFICIARY: 'This deposit or loan is for another wallet. An automation can only use the wallet that creates it.',
+  AUTOMATION_PREVIOUS_UNSETTLED: 'The previous one was sent and has no final result yet. Wait for it, then review this one.',
+  AUTOMATION_APPROVAL_APPLIED: 'You already started this one. Continue it where you left off.',
   WORKFLOW_RUNS_NOT_ENABLED: 'FloFi cannot repeat this operation on this deployment.', WORKFLOW_RUN_SINGLE_STEP_NOT_ENABLED: 'FloFi cannot repeat this operation on this deployment.',
   EDITOR_WORKFLOW_TOO_LONG: 'An automation repeats at most 8 operations. Split this workflow into two.', EDITOR_WORKFLOW_NOT_SEQUENCE: 'Connect the operations in one sequence first.', EDITOR_WORKFLOW_EMPTY: 'There is no operation here to repeat yet.',
   BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE: 'This batch payment cannot be sent as one transaction on this network, so FloFi cannot repeat it.', REVIEW_BLOCKED: 'FloFi cannot review this operation. Check its values.',
@@ -121,6 +123,7 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   CONDITION_UNSUPPORTED: 'This condition was saved by a newer version of FloFi and cannot be checked here.', CONDITION_VERSION_UNSUPPORTED: 'This condition was made for another version of FloFi.',
   CONDITION_METRIC_UNAVAILABLE: 'FloFi cannot read one of these values here. Remove it from the condition.', CONDITION_METRIC_UNKNOWN: 'FloFi cannot check one of these values. Remove it from the condition.',
   CONDITION_THRESHOLD_INVALID: 'Check the numbers of the condition. One is out of range, has too many decimals, or makes a comparison that is always or never true.',
+  CONDITION_DAYS_INVALID: 'Check the number of days: 7 to 90, or 14 to 90 for a beta.', CONDITION_ASSET_ONE_NETWORK: 'This asset is on one network only. Compare its wallet balance instead.',
   CONDITION_SUBJECT_INVALID: 'Check what the condition compares. FloFi cannot identify one of the assets, markets or positions.',
   CONDITION_TOO_COMPLEX: 'This condition is too long. Use at most 8 comparisons, in at most 4 levels.', CONDITION_WINDOW_INVALID: 'Check the days and times of the condition.',
   CONDITION_WINDOW_NEVER_CHECKED: 'No check falls inside the times of this condition, so it would never be met. Check it more often, or choose a longer time.',
@@ -150,7 +153,8 @@ export function planErrorText(code: string, step: number | undefined, strategy: 
 }
 /** Why one comparison of a condition has no value now (`condition-observer.ts`), for the rule's own page. */
 const READING_TEXT: Readonly<Record<string, string>> = { PRICE_STALE: 'The price is too old', PRICE_NOT_STATED: 'There is no market price', YIELD_STALE: 'The market figures are too old', YIELD_NOT_STATED: 'The source does not state this value',
-  YIELD_MARKET_NOT_FOUND: 'The market was not found', YIELD_HISTORY_GAP: 'The market history has a gap', YIELD_HISTORY_UNAVAILABLE: 'There is no market history', PORTFOLIO_PARTIAL: 'Part of your wallet could not be read, so the total is not known',
+  YIELD_MARKET_NOT_FOUND: 'The market was not found', YIELD_HISTORY_GAP: 'The market history has a gap', HISTORY_GAP: 'The price history has a gap', HISTORY_STALE: 'The last daily price is too old', HISTORY_MISSING: 'There is no price history', HISTORY_UNAVAILABLE: 'The price history could not be read',
+  HISTORY_FLAT: 'The price did not move, so this cannot be worked out', YIELD_HISTORY_UNAVAILABLE: 'There is no market history', PORTFOLIO_PARTIAL: 'Part of your wallet could not be read, so the total is not known',
   PORTFOLIO_TOTAL_WITHHELD: 'Part of your wallet could not be read, so the total is not known', PORTFOLIO_WALLET_UNVERIFIED: 'Positions are read only for a verified wallet', PORTFOLIO_EMPTY: 'The wallet has no priced assets',
   PORTFOLIO_NETWORK_NOT_ENABLED: 'This network is not read here', HOLDING_NOT_FOUND: 'The asset was not found in your wallet, and FloFi cannot confirm that the balance is zero', NO_PRICE: 'No verified price',
   LOW_LIQUIDITY: 'The market is too small for a reliable price', SUSPECTED_SPAM: 'This token looks like spam and has no price', POSITION_NOT_FOUND: 'This position was not found in your wallet',

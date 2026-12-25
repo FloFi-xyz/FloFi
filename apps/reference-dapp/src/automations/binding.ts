@@ -129,6 +129,8 @@ export function bindStrategy(input: unknown, source: WorkflowSource | null = nul
   // BUILD-FLOFI-MAINNET-PRODUCT-001: the public product automates mainnet actions only.
   if (networkScope() !== 'ENGINEERING' && strategyTestNetworks(composed).length) return { ok: false, code: TEST_NETWORK_NOT_AVAILABLE };
   const step = composed.steps[0]!;
+  // Only a swap has ever been repeated on a test network, by a local engineering server.
+  if ((composed.steps.length !== 1 || step.strategy.action !== 'swap') && strategyTestNetworks(composed).length) return { ok: false, code: 'AUTOMATION_ACTION_UNSUPPORTED' };
   if (composed.steps.length !== 1 || step.strategy.action !== 'swap' && !bitcoinRoute(step.strategy) && !supplyOf(step.strategy)) {
     const plan = readPlan(composed.strategy);
     return plan.ok ? { ok: true, binding: { strategy: composed.strategy, workflowHash: composed.workflowHash, engineVersion: ENGINE_VERSION, source } } : { ok: false, code: plan.code };

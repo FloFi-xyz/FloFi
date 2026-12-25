@@ -223,7 +223,7 @@ function alertView(o: OccurrenceRecord, rule: RuleRecord | undefined): Pick<Occu
 }
 // ── What a Guardian can be asked ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** The protocols of a portfolio snapshot whose positions each kind of recipe can act on. */
-const LENDERS: readonly string[] = ['Aave V3', 'Kamino Lend', 'Jupiter Lend'], POOLS: readonly string[] = ['Uniswap V3', 'Orca Whirlpools'], ON_SOLANA: ReadonlySet<string> = new Set(['Kamino Lend', 'Jupiter Lend', 'Orca Whirlpools']);
+const LENDERS: readonly string[] = ['Aave V3', 'Kamino Lend', 'Jupiter Lend'], POOLS: readonly string[] = ['Uniswap V3', 'Orca Whirlpools'], ON_SOLANA: ReadonlySet<string> = new Set(['Kamino Lend', 'Jupiter Lend', 'Orca Whirlpools', 'Raydium CLMM']);
 const networkOf = (key: string) => key.slice(0, key.indexOf(':'));
 /** The protocols a scope can find anything on, among `served`: the ones its owner named, on the kind of network the wallet lives on. */
 const reachable = (served: readonly string[], { scope }: Pick<Guardian, 'scope'>, solana: boolean) => served.filter(protocol => ON_SOLANA.has(protocol) === solana
@@ -352,9 +352,9 @@ export function createAutomationService(deps: ServiceDeps) {
   function own(owner: Owner, bound: ReturnType<typeof bindStrategy>): Binding {
     if (!bound.ok) return refuse(bound.code);
     const { binding } = bound;
-    if (!runsAsWorkflow(binding.strategy)) return binding;
-    if (planNamespacesOf(binding.strategy)[0] !== owner.namespace) refuse('AUTOMATION_WALLET_NAMESPACE_MISMATCH');
+    // Whatever flow carries it out: a saved workflow or a plan can name another wallet, and what is said of an automation never shows one.
     if (stepsOf(binding.strategy).some(step => 'beneficiary' in step && (owner.namespace !== 'eip155' || step.beneficiary.toLowerCase() !== owner.address.toLowerCase()))) refuse('AUTOMATION_PLAN_BENEFICIARY');
+    if (runsAsWorkflow(binding.strategy) && planNamespacesOf(binding.strategy)[0] !== owner.namespace) refuse('AUTOMATION_WALLET_NAMESPACE_MISMATCH');
     return binding;
   }
   /**
@@ -374,7 +374,7 @@ export function createAutomationService(deps: ServiceDeps) {
     }
   }
   /** The networks a wallet comparison names: a rule reads its owner's wallet only, so they must be networks that wallet lives on. */
-  const walletNetwork = (p: Predicate): string | null => p.metric === 'BALANCE' || p.metric === 'BALANCE_USD' || p.metric === 'ASSET_ALLOCATION' || p.metric === 'NETWORK_ALLOCATION' || p.metric === 'HEALTH_FACTOR'
+  const walletNetwork = (p: Predicate): string | null => p.metric === 'BALANCE' || p.metric === 'BALANCE_USD' || p.metric === 'TOTAL_BALANCE' || p.metric === 'TOTAL_BALANCE_USD' || p.metric === 'ASSET_ALLOCATION' || p.metric === 'NETWORK_ALLOCATION' || p.metric === 'HEALTH_FACTOR'
     || p.metric === 'LTV' || p.metric === 'LIQUIDATION_DISTANCE' || p.metric === 'POSITION_APY' || p.metric === 'POSITION_USD' || p.metric === 'COLLECTABLE_FEES_USD' || p.metric === 'IN_RANGE' ? p.subject.network : null;
   /**
    * Whether this deployment can read an expression at all, then its first reading: what every comparison is worth now. A comparison no source will ever answer
@@ -868,6 +868,8 @@ export function createAutomationService(deps: ServiceDeps) {
         if (sourceDrift(rule.binding!.source, saved ? { workflowHash: savedWorkflowHash(saved.workflow), version: saved.version } : null)) refuse('AUTOMATION_WORKFLOW_CHANGED');
       }
       if (rule.definition.bitcoinSource && (account !== rule.definition.bitcoinAccount || await linkedBitcoin(owner, account) !== rule.definition.bitcoinSource)) refuse('BITCOIN_WALLET_PROOF_REQUIRED');
+      // The same operation was sent for an earlier date and nobody knows yet how it ended: this one waits for that answer. It is not refused for good.
+      if (runsAsWorkflow(o.strategy) && await store.unsettled(owner, o.workflowHash!, o.occurrenceId)) refuse('AUTOMATION_PREVIOUS_UNSETTLED');
       // The previous handoff is withdrawn FIRST, so it can never be used alongside the new one (one occurrence, at most one proposal).
       await withdraw(o, now);
       // An expression is asked again now. After the withdrawal: a condition that no longer holds leaves no earlier link that still would.

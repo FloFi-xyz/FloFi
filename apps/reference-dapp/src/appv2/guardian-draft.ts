@@ -18,7 +18,7 @@ import type { DefiPosition, PositionScan } from '../domain/defi-positions';
 import { walletNetworks } from '../domain/condition-draft';
 import { guardedPosition, guardianSettings, targetLine, walletKey, type GuardianEntry, type GuardianSettings, type GuardianWallet } from '../domain/guardian-view';
 import { networkIdentity } from '../domain/network-registry';
-import { PEGGED_ASSETS } from '../domain/pegged-assets';
+import { PEGGED_ASSETS, PEGS } from '../domain/pegged-assets';
 import type { PortfolioSnapshot, SnapshotRow } from '../domain/portfolio-snapshot';
 import { DEFAULT_SLIPPAGE_BPS } from '../domain/slippage-policy';
 import type { Language } from '../i18n/language';
@@ -64,11 +64,11 @@ const MAX_ASSETS = 12;
 /** The assets a Guardian of this kind can be narrowed to: what these wallets hold, the largest first, and the two coins every network's peg is followed by. */
 export function assetOptions(type: GuardianType, snapshot: PortfolioSnapshot | null, owners: readonly GuardianWallet[], chosen: readonly string[]): readonly AssetOption[] {
   const label = (symbol: string, network: string) => targetLine({ label: symbol, protocol: null, network }), found = new Map<string, string>(), networks: readonly string[] = owners.flatMap(owner => walletNetworks(owner.namespace));
-  const rows = owners.flatMap(owner => ownRows(snapshot, owner)).filter(row => type === 'STABLECOIN' ? PEGGED_ASSETS.has(row.asset.key) : type === 'YIELD' ? row.kind === 'SUPPLIED' : row.kind === 'LIQUID' && row.catalog);
+  const rows = owners.flatMap(owner => ownRows(snapshot, owner)).filter(row => type === 'STABLECOIN' ? PEGS.has(row.asset.key) : type === 'YIELD' ? row.kind === 'SUPPLIED' : row.kind === 'LIQUID' && row.catalog);
   for (const row of [...rows].sort((a, b) => compareDecimals(b.valueUsd ?? '0', a.valueUsd ?? '0') ?? 0)) if (found.size < MAX_ASSETS) found.set(row.asset.key, label(row.asset.symbol, row.network));
   if (type === 'STABLECOIN') for (const coin of PEGGED_ASSETS.values()) if (coin.feed && networks.includes(coin.network)) found.set(coin.key, label(coin.symbol, coin.network));
   // One that was chosen before and is not held now stays, by what its key still says.
-  for (const key of chosen) if (!found.has(key)) { const coin = PEGGED_ASSETS.get(key), network = key.slice(0, key.indexOf(':')), address = key.slice(network.length + 1); found.set(key, label(coin?.symbol ?? (address === 'native' ? networkIdentity(network)?.name ?? network : `${address.slice(0, 6)}…${address.slice(-4)}`), network)); }
+  for (const key of chosen) if (!found.has(key)) { const coin = PEGS.get(key), network = key.slice(0, key.indexOf(':')), address = key.slice(network.length + 1); found.set(key, label(coin?.symbol ?? (address === 'native' ? networkIdentity(network)?.name ?? network : `${address.slice(0, 6)}…${address.slice(-4)}`), network)); }
   return [...found].map(([key, text]) => ({ key, label: text }));
 }
 
@@ -92,7 +92,7 @@ export const INTERVALS = [5, 15, 30, 60, 240, 1_440] as const;
 export const COOLDOWNS = [60, 180, 360, 720, 1_440, 4_320, 10_080] as const;
 /** Which way each figure is worth being told about, where a preset does not say it. */
 const DIRECTION: Readonly<Record<GuardianMetric, DraftComparison>> = { HEALTH_FACTOR: 'LT', LTV: 'GT', LIQUIDATION_DISTANCE: 'LT', COLLATERAL_USD: 'FALL', DEBT_USD: 'RISE', BORROW_APY: 'RISE', SUPPLY_APY: 'LT', MARKET_LIQUIDITY_USD: 'LT', IN_RANGE: 'LT',
-  RANGE_DISTANCE: 'LT', POSITION_USD: 'FALL', POOL_TVL_USD: 'FALL', FEES_USD: 'GT', PEG_DEVIATION: 'GT', EXPOSURE_USD: 'GT', MARKET_APY: 'LT', MARKET_APY_BASE: 'LT', MARKET_APY_REWARD: 'LT', MARKET_TVL_USD: 'FALL', BETTER_APY: 'GTE',
+  CLAIMABLE_USD: 'GT', RANGE_DISTANCE: 'LT', POOL_APY: 'LT', IMPERMANENT_LOSS: 'GT', POSITION_USD: 'FALL', POOL_TVL_USD: 'FALL', FEES_USD: 'GT', PEG_DEVIATION: 'GT', EXPOSURE_USD: 'GT', MARKET_APY: 'LT', MARKET_APY_BASE: 'LT', MARKET_APY_REWARD: 'LT', MARKET_TVL_USD: 'FALL', BETTER_APY: 'GTE',
   AVAILABLE_BALANCE: 'GT', AVAILABLE_USD: 'GT', BEST_APY: 'GT' };
 const LEVELS: readonly DraftComparison[] = ['LT', 'LTE', 'GT', 'GTE'];
 const HERE = { networks: [], minTvl: '' } as const;

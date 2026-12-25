@@ -111,13 +111,21 @@ Limits      = 8 comparisons, 16 nodes, 4 levels, 7 days of sustained time
 
 | Family | Metrics |
 | --- | --- |
-| Market | price, change from a reference, difference between two assets, distance from $1 |
+| Market | price, change from a reference, difference between two assets, distance of a coin from its currency (dollar, euro, real) |
+| Price history | change, volatility, EWMA volatility and beta over a stated number of days, from daily closes |
 | Yield | APY, base APY, rewards APY, APY difference, TVL. TVL change only with a provider that has history |
-| Portfolio | balance, its value, share of an asset or network, value outside positions, value in DeFi, debt, net value |
+| Portfolio | balance, its value, the same asset added over the wallet's networks, share of an asset or network, value outside positions, value in DeFi, debt, net value |
 | Position | health factor, loan-to-value, distance to liquidation, APY, value, fees to collect, in its price range |
 | Time | a daily window in the rule's time zone |
 
-Not offered, because no source states them: volatility and reward amounts. Conditions about each position of a wallet, one by one, are
+**Price history** (`domain/price-series.ts`, `server/price-history.ts`) reads CoinGecko's daily closes, taken at 00:00 UTC, one request per asset and day. The window is stated by the person, 7 to 90 days (beta from 14), and is
+never chosen for them. Returns are logarithmic, only between two consecutive days, and two assets are compared on the same days. Volatility is the sample deviation times √365. EWMA weighs each return by 0.94 per day of
+age, normalized. More than one day in ten missing, a newest close older than two days, or a price that did not move is unknown, never a figure. None of them is a forecast.
+
+**Added over networks** (`TOTAL_BALANCE`, `TOTAL_BALANCE_USD`) is one asset of one issuer, by the exact address of each network, from one snapshot. Each row counts once. A network that could not be read makes it unknown.
+Bridged or wrapped versions are other assets.
+
+Not offered, because no source states them to a server: the private balance in Cloak, which lives in the person's unlocked browser. Conditions about each position of a wallet, one by one, are
 [Position Guardians](POSITION-GUARDIAN.md).
 
 **Written in plain language.** "Notify me if ETH is below $3,000 or BTC is not above $90,000, only on weekdays" is described by the model in closed

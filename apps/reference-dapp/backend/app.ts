@@ -193,14 +193,15 @@ export function createBackend(options: BackendOptions) {
       'SELECT workflow_id, owner_account, created_at FROM execution_runs WHERE tenant_id = $1 AND run_id = $2 AND flow = $3', [tenantId, id, flow]);
     if (!run) return null;
     const load = () => snapshot ? Promise.resolve(snapshot) : service(flow, tenantId).load(id);
+    // The wallet a request names, for a review that is bound to one only at its first request.
+    const claimed = issues && method !== 'handoff' && typeof args[1] === 'string' ? normalizePrincipal(args[1].toLowerCase()) : null;
     if (issues && isExternalStepWorkflow(run.workflow_id)) {
       if (principal && ((run.owner_account && run.owner_account !== principal) || (method !== 'handoff' && normalizePrincipal(args[1]) !== principal)))
         return 'RUN_OWNER_MISMATCH';
-      const refusal = await externalWalletRequestRefusal(db, { tenantId, flow, executionId: id, workflowId: run.workflow_id, principal, live, record: await load() });
+      const refusal = await externalWalletRequestRefusal(db, { tenantId, flow, executionId: id, workflowId: run.workflow_id, principal, claimant: method === 'handoff' ? null : claimed ?? normalizePrincipal(args[1]), live, record: await load() });
       if (refusal) return refusal;
     }
     // Some catalog reviews bind their wallet on the first begin. Apply the guard before that begin can return a request.
-    const claimed = issues && method !== 'handoff' && typeof args[1] === 'string' ? normalizePrincipal(args[1].toLowerCase()) : null;
     const owner = run.owner_account ?? claimed;
     if (!owner || !owner.startsWith('0x') && flow !== 'crosschain-universal') return null;
     installSourceResolution();

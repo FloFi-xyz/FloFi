@@ -14,7 +14,9 @@ import { createTestDatabase, type TestDatabase } from '../../../../packages/clou
 import { FLOWS, type FlowName } from '../../backend/flows.ts';
 import { strategyFlow } from '../mcp/simulation.ts';
 import { applyApproval, claimApproval, PlatformRefusal, workflowRunCancel, workflowRunContinue, type WalletRef } from '../platform/index.ts';
-import { workflowRunClaimed } from '../platform/approve.ts';
+import { workflowRunClaimed, workflowRunUserFundedPrepare, workflowRunUserFundedStart } from '../platform/approve.ts';
+import type { UserFundedFacts } from '../workflow-runs/execution-groups.ts';
+import { WALLET_BATCH_OUTCOME_UNKNOWN } from '../workflow-runs/state-machine.ts';
 import { externalWalletRequestRefusal } from '../workflow-runs/external-step.ts';
 import { ownerFlowRuntime } from '../workflow-runs/workflow-run.test-harness.ts';
 import { advanceRun } from '../workflow-runs/runner.ts';
@@ -53,14 +55,18 @@ const monthly = (strategy: unknown, patch: object = {}) => ({ version: 1, kind: 
 const ENABLED = Object.keys(FLOWS) as readonly FlowName[];
 const TRANSFER = strategyFlow(transfer())!, SWAP = strategyFlow(swap)!;
 
-function setup(options: { readonly sequences?: boolean; readonly networks?: readonly string[] } = {}) {
+/** Wallets that can sign several operations at once, on a deployment that offers it. */
+const GROUPS: UserFundedFacts = { enabled: true, code: null, chains: ['eip155:8453'], bundlerChains: [], solanaNonceAccounts: false }, ATOMIC = { eip155: { wallet: 'INJECTED', atomic: { 'eip155:8453': 'supported' }, typedData: true } };
+
+function setup(options: { readonly sequences?: boolean; readonly networks?: readonly string[]; readonly groups?: boolean } = {}) {
   let clock = () => new Date();
-  const flows = ownerFlowRuntime(ENABLED, { enabled: options.sequences ?? true, delegation: null }, () => clock());
+  const flows = ownerFlowRuntime(ENABLED, { enabled: options.sequences ?? true, delegation: null, ...options.groups ? { userFunded: GROUPS } : {} }, () => clock());
   const h = automationHarness(t.db, { mainnetNetworks: options.networks ?? ['base', 'arbitrum-one', 'solana'], runtime: flows.runtime });
   clock = h.now;
   const dispatch = () => dispatchAutomations(h.rt(), createPostgresWorkQueue({ db: t.db, ownerId: 'w', tenantId: 'default' }), silent, 'w');
   const observe = async () => { for (const { run_id } of (await t.db.query<{ run_id: string }>('SELECT run_id FROM workflow_runs')).rows) await advanceRun({ ...h.runs!, policyFor: () => null }, run_id); };
   const wallets = [wallet(OWNER_A)];
+  const surface = () => ({ ...h.surface(), workflowRuns: { ...h.runs!, ...options.groups ? { userFundedFacts: GROUPS } : {} } });
   /** The waiting proposal, opened, claimed and put in the owner's flow. */
   const open = async (at = 0) => {
     const pending = (await h.service().overview(OWNER_A)).pending[at]!, opened = await h.service().open(OWNER_A, pending.occurrenceId), secret = secretOf(opened.approvalUrl);
@@ -69,7 +75,12 @@ function setup(options: { readonly sequences?: boolean; readonly networks?: read
     return { occurrenceId: pending.occurrenceId, secret, claimed, approvalId: claimed.view.approvalId };
   };
   const occurrences = () => t.db.query<{ trigger_key: string; state: string; outcome: string | null; spend_amount: string | null }>('SELECT trigger_key, state, outcome, spend_amount::float8::text AS spend_amount FROM automation_occurrences ORDER BY due_at').then(r => r.rows);
-  return { h, flows, dispatch, observe, open, occurrences, wallets };
+  /** The waiting proposal, claimed, and what its owner signs asked for in groups. */
+  const group = async () => {
+    const pending = (await h.service().overview(OWNER_A)).pending[0]!, claimed = await claimApproval(surface(), secretOf((await h.service().open(OWNER_A, pending.occurrenceId)).approvalUrl), wallets, false, h.now());
+    return { occurrenceId: pending.occurrenceId, approvalId: claimed.view.approvalId, start: () => workflowRunUserFundedStart(surface(), claimed.view.approvalId, wallets, ATOMIC), prepare: () => workflowRunUserFundedPrepare(surface(), claimed.view.approvalId, wallets, 0) };
+  };
+  return { h, flows, dispatch, observe, open, group, occurrences, wallets };
 }
 
 describe('a payment repeated every month', () => {
@@ -127,7 +138,80 @@ describe('a payment repeated every month', () => {
     // A request the wallet may have received is not ended by a click: only by its own time, with no run of the flow behind it.
     expect(await refusal(workflowRunCancel(s.h.surface(), approvalId, s.wallets))).toBe('WORKFLOW_RUN_STEP_IN_FLIGHT');
     s.h.set('2026-11-20T09:00:30Z'); await s.observe(); await s.dispatch();
-    expect((await s.occurrences()).map(o => [o.trigger_key, o.state, o.outcome])).toEqual([['slot:2026-11-05T09:00', 'DISMISSED', 'EXECUTION_FAILED'], ['slot:2026-11-20T09:00', 'PENDING_OWNER', null]]);
+    expect((await s.occurrences()).map(o => [o.trigger_key, o.state, o.outcome])).toEqual([['slot:2026-11-05T09:00', 'DISMISSED', 'EXECUTION_EXPIRED'], ['slot:2026-11-20T09:00', 'PENDING_OWNER', null]]);
+  });
+});
+
+describe('a proposal its owner did not finish', () => {
+  it('only simulated, it ends with its own hour and a margin, and not while a request may be out', async () => {
+    const s = setup();
+    await s.h.service().create(OWNER_A, monthly(transfer()));
+    s.h.set('2026-11-05T09:00:30Z'); await s.dispatch();
+    const { claimed } = await s.open(); s.flows.ownerExecutes(TRANSFER, OWNER_A.address, claimed.workflow, 'REFUSED_BEFORE_SUBMISSION');
+    const { expires_at: over } = (await t.db.query<{ expires_at: Date }>('SELECT expires_at FROM automation_occurrences')).rows[0]!;
+    s.h.set(new Date(over.getTime() + 60_000)); await s.observe(); await s.dispatch();
+    expect((await s.occurrences())[0]).toMatchObject({ state: 'APPROVAL_CREATED' });
+    s.h.set(new Date(over.getTime() + 3_660_000)); await s.observe(); await s.dispatch();
+    expect((await s.occurrences())[0]).toMatchObject({ state: 'DISMISSED', outcome: 'EXECUTION_EXPIRED' });
+  });
+  it('sent and still unknown, the next one of the same operation waits for it, and an archived rule does not call it expired', async () => {
+    const s = setup(), rule = await s.h.service().create(OWNER_A, monthly(transfer()));
+    s.h.set('2026-11-05T09:00:30Z'); await s.dispatch();
+    const { claimed } = await s.open(), sent = s.flows.ownerExecutes(TRANSFER, OWNER_A.address, claimed.workflow, 'PENDING');
+    await s.observe(); s.h.set('2026-12-05T09:00:30Z'); await s.dispatch();
+    const next = (await s.h.service().overview(OWNER_A)).pending.find(o => o.state === 'PENDING_OWNER')!;
+    expect(await refusal(s.h.service().open(OWNER_A, next.occurrenceId))).toBe('AUTOMATION_PREVIOUS_UNSETTLED');
+    await s.h.service().setState(OWNER_A, rule.ruleId, (await s.h.service().overview(OWNER_A)).rules[0]!.version, 'ARCHIVE');
+    expect((await s.occurrences()).map(o => [o.state, o.outcome])).toEqual([['APPROVAL_CREATED', null], ['EXPIRED', 'AUTOMATION_ARCHIVED']]);
+    s.flows.reconcile(sent); await s.observe(); await s.dispatch();
+    expect((await s.occurrences())[0]).toMatchObject({ state: 'COMPLETED', outcome: 'EXECUTION_RECONCILED' });
+  });
+  it('the waiting ones are read in another order at every pass, so that many never keep one from being read', async () => {
+    const s = setup();
+    for (const amount of ['1', '2', '3', '4']) await s.h.service().create(OWNER_A, monthly(transfer({ amount }), { name: amount }));
+    s.h.set('2026-11-05T09:00:30Z'); await s.dispatch();
+    for (const o of (await s.h.service().overview(OWNER_A)).pending) await s.h.service().open(OWNER_A, o.occurrenceId);
+    const seen = new Set<string>();
+    for (let pass = 0; pass < 40; pass++) seen.add((await s.h.store.awaitingApproval(1, pass))[0]!.occurrenceId);
+    expect(seen.size).toBe(4);
+  });
+});
+
+describe('a batch payment, which its owner signs as one request', () => {
+  const batch = { version: 1, action: 'batch_payment', network: 'base', asset: 'USDC', recipients: [{ recipient: PAYEE, amount: '10' }, { recipient: '0x' + 'e5'.repeat(20), amount: '15' }] } as unknown as StrategySpec;
+  const due = async () => { const s = setup({ groups: true }), rule = await s.h.service().create(OWNER_A, monthly(batch)); s.h.set('2026-11-05T09:00:30Z'); await s.dispatch(); return { s, rule }; };
+  /** What the reconciler of a wallet's request records (`workflow-runs/user-funded-pass.ts`), without its chain. */
+  const recorded = (...updates: readonly string[]) => t.db.transaction(async tx => { await tx.query('SET LOCAL session_replication_role = replica'); for (const sql of updates) await tx.query(sql); });
+  it('is taken up once: the same payment is never opened again, and it ends as its run does', async () => {
+    const { s } = await due(), first = await s.group();
+    expect((await s.occurrences())[0]).toMatchObject({ spend_amount: '25' });
+    expect((await first.start()).view.workflowRun!.run).toMatchObject({ state: 'RUNNING', mode: 'USER_FUNDED', groups: [{ strategy: 'EVM_WALLET_BATCH' }] });
+    expect((await t.db.query('SELECT status FROM mcp_handoffs')).rows).toEqual([{ status: 'APPLIED' }]);
+    expect(await refusal(s.h.service().open(OWNER_A, first.occurrenceId))).toBe('AUTOMATION_APPROVAL_APPLIED');
+    expect((await t.db.query('SELECT count(*)::int AS n FROM workflow_runs')).rows[0]!.n).toBe(1);
+    await recorded(`UPDATE workflow_run_steps SET state = 'RECONCILED', flow = 'evm-batch', strategy = '{}', workflow_hash = '0x' || repeat('a', 64), outcome = '{}'`, `UPDATE workflow_runs SET state = 'COMPLETED', completed_at = now()`); await s.dispatch();
+    expect((await s.occurrences())[0]).toMatchObject({ state: 'COMPLETED', outcome: 'EXECUTION_RECONCILED' });
+  });
+  it('opened again elsewhere, the earlier page starts nothing', async () => {
+    const { s } = await due(), first = await s.group(), second = await s.group();
+    expect(await refusal(first.start())).toBe('HANDOFF_NOT_FOUND');
+    expect((await second.start()).view.workflowRun!.run).toMatchObject({ mode: 'USER_FUNDED' });
+  });
+  it('is asked of the wallet only while its occurrence is open and its rule active', async () => {
+    const { s, rule } = await due(), first = await s.group(); await first.start();
+    const paused = await s.h.service().setState(OWNER_A, rule.ruleId, (await s.h.service().overview(OWNER_A)).rules[0]!.version, 'PAUSE');
+    expect(await refusal(first.prepare())).toBe('AUTOMATION_PAUSED');
+    await s.h.service().setState(OWNER_A, rule.ruleId, paused.version, 'ARCHIVE');
+    expect(await refusal(first.prepare())).toBe('AUTOMATION_NOT_ACTIVE');
+    // One that was already answered goes on to its end.
+    await recorded(`UPDATE workflow_run_steps SET state = 'UNCERTAIN', flow = 'evm-batch', strategy = '{}', workflow_hash = '0x' || repeat('a', 64), code = 'STEP_OUTCOME_PENDING' WHERE step_index = 0`);
+    expect(await refusal(first.prepare())).toBe('USER_FUNDED_NOT_ENABLED');
+  });
+  it('without an answer from the wallet it may have been paid: counted, and never offered again', async () => {
+    const { s } = await due(), first = await s.group(); await first.start();
+    await recorded(`UPDATE workflow_run_groups SET state = 'SKIPPED', code = '${WALLET_BATCH_OUTCOME_UNKNOWN}'`, `UPDATE workflow_run_steps SET state = 'SKIPPED', code = '${WALLET_BATCH_OUTCOME_UNKNOWN}'`, `UPDATE workflow_runs SET state = 'CANCELLED', code = 'OWNER_CANCELLED'`);
+    await s.dispatch();
+    expect((await s.occurrences())[0]).toMatchObject({ state: 'COMPLETED', outcome: 'EXECUTION_PARTIAL' });
   });
 });
 
@@ -169,6 +253,8 @@ describe('before anything is saved', () => {
     expect(await refused(steps(transfer(), transfer({ network: 'arbitrum-one' })))).toEqual(['MAINNET_HANDOFF_DISABLED_BY_POLICY', 1]);
     expect(await refused(transfer({ network: 'solana', recipient: SOLANA_OWNER.address }))).toEqual(['AUTOMATION_WALLET_NAMESPACE_MISMATCH', null]);
     expect(await refused({ version: 1, action: 'borrow', network: 'base', asset: 'USDC', amount: '5', beneficiary: OWNER_B.address })).toEqual(['AUTOMATION_PLAN_BENEFICIARY', null]);
+    // One deposit keeps its own flow, and is no less its owner's alone.
+    expect(await refused({ version: 1, action: 'supply', network: 'base', asset: 'USDC', amount: '5', beneficiary: OWNER_B.address })).toEqual(['AUTOMATION_PLAN_BENEFICIARY', null]);
     expect((await t.db.query('SELECT 1 FROM automation_rules')).rowCount).toBe(0);
     expect(await refusal(setup({ sequences: false }).h.service().create(OWNER_A, monthly(transfer())))).toBe('WORKFLOW_RUNS_NOT_ENABLED');
   });

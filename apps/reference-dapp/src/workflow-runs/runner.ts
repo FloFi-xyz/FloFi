@@ -235,8 +235,11 @@ async function confirmPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
         // for weeks. Past its run's expiry (plus a margin), a step whose own flow recorded NO run for it was never prepared, so no wallet request for
         // it exists: it is blocked like an unsigned READY step. Any recorded flow run (prepared, refused, failed before sending) keeps it observed.
         // BUILD-FLOFI-PRODUCT-FIX-006 (P02): the same for an owner step of a user-funded run, which is how one transfer runs now.
-        if ((run.mode === 'CONFIRM_EACH_STEP' || run.mode === 'USER_FUNDED') && step.state === 'AWAITING_OWNER' && verdict.runs === 0 && !verdict.truncated
-            && now.getTime() >= run.expiresAt.getTime() + OWNER_STEP_EXPIRY_GRACE_MS) return expireUnpreparedOwnerStep(deps, run, steps, k);
+        // BUILD-FLOFI-AUTOMATION-COMPLETE-001: a step with an identity of its own is asked of a wallet only through a gate that refuses past the expiry, so one that was only
+        // simulated ends too. The first step of an automation ends with its occurrence: nothing can be asked for it any more.
+        const unsent = verdict.runs === 0 || pinned && verdict.asked === 0, past = now.getTime() >= run.expiresAt.getTime() + OWNER_STEP_EXPIRY_GRACE_MS;
+        if ((run.mode === 'CONFIRM_EACH_STEP' || run.mode === 'USER_FUNDED') && step.state === 'AWAITING_OWNER' && unsent && !verdict.truncated
+            && (past || pinned && k === 0 && await deps.store.automationFirstStepClosed(run, now))) return expireUnpreparedOwnerStep(deps, run, steps, k);
         return settled(run, OPEN_RECHECK_MS);
       }
       if (verdict.verdict === 'UNCERTAIN') {

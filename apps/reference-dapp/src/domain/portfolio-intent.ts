@@ -33,7 +33,7 @@ export const PORTFOLIO_NETWORKS = Object.freeze(['ethereum', 'base', 'arbitrum-o
 export type PortfolioNetwork = (typeof PORTFOLIO_NETWORKS)[number];
 export const PORTFOLIO_EVM_NETWORKS: readonly PortfolioNetwork[] = Object.freeze(['ethereum', 'base', 'arbitrum-one', 'robinhood']);
 /** The protocols a snapshot reads, by the names it writes. */
-export const PORTFOLIO_PROTOCOLS = Object.freeze(['Aave V3', 'Uniswap V3', 'Orca Whirlpools', 'Kamino Lend', 'Jupiter Lend'] as const);
+export const PORTFOLIO_PROTOCOLS = Object.freeze(['Aave V3', 'Uniswap V3', 'Orca Whirlpools', 'Raydium CLMM', 'Kamino Lend', 'Jupiter Lend'] as const);
 export type PortfolioProtocol = (typeof PORTFOLIO_PROTOCOLS)[number];
 /** The one asset filter that is a class and not a symbol. 'BTC' also covers the wrapped forms FloFi's list knows (each row says which it is). */
 export const STABLECOINS = 'STABLECOINS';
@@ -232,8 +232,8 @@ const COIN_OF = (names: string) => new RegExp(`(?<![a-z0-9])(?:how much|how many
 const OTHER_NETWORKS: readonly (readonly [string, RegExp])[] = [['Optimism', w('optimism|op mainnet')], ['Polygon', w('polygon|matic')], ['BNB Chain', w('bsc|bnb chain|bnb|binance smart chain')], ['Avalanche', w('avalanche|avax')],
   ['Sui', w('sui')], ['Tron', w('tron')], ['zkSync', w('zksync')], ['Aptos', w('aptos')], ['Cardano', w('cardano')], ['Monad', w('monad')], ['Berachain', w('berachain')], ['HyperEVM', w('hyperevm')],
   ...(['Linea', 'Scroll', 'Blast', 'Mantle', 'Near', 'TON', 'Celo', 'Gnosis'] as const).map(name => [name, w(`${IN} ${name.toLowerCase()}`)] as const), ['Sepolia', w('sepolia')], ['Solana Devnet', w('devnet')], ['Testnet', w('testnets?')]];
-const PROTOCOL_WORDS: Readonly<Record<PortfolioProtocol, RegExp>> = { 'Aave V3': w('aave'), 'Uniswap V3': w('uniswap|uni v3'), 'Orca Whirlpools': w('orca|whirlpools?'), 'Kamino Lend': w('kamino|klend'), 'Jupiter Lend': w('jupiter lend') };
-const OTHER_PROTOCOLS: readonly (readonly [string, RegExp])[] = (['Morpho', 'Compound', 'Lido', 'Marginfi', 'Raydium', 'Meteora', 'Pendle', 'GMX', 'Curve', 'Balancer', 'Aerodrome', 'Euler', 'Hyperliquid', 'Drift', 'Marinade', 'Jito',
+const PROTOCOL_WORDS: Readonly<Record<PortfolioProtocol, RegExp>> = { 'Aave V3': w('aave'), 'Uniswap V3': w('uniswap|uni v3'), 'Orca Whirlpools': w('orca|whirlpools?'), 'Raydium CLMM': w('raydium'), 'Kamino Lend': w('kamino|klend'), 'Jupiter Lend': w('jupiter lend') };
+const OTHER_PROTOCOLS: readonly (readonly [string, RegExp])[] = (['Morpho', 'Compound', 'Lido', 'Marginfi', 'Meteora', 'Pendle', 'GMX', 'Curve', 'Balancer', 'Aerodrome', 'Euler', 'Hyperliquid', 'Drift', 'Marinade', 'Jito',
   'Ethena', 'PancakeSwap', 'SushiSwap', 'Rocket Pool'] as const).map(name => [name, w(`${IN} (?:the |a |o )?${name.toLowerCase()}|${name.toLowerCase()} (?:positions?|pools?|deposits?|vaults?|lps?)|(?:posicao|posicoes|positions?|pools?) ${name.toLowerCase()}`)] as const);
 const STABLE = w('stablecoins|moedas? estave(?:l|is)|estaveis|monedas? estables?');
 /** Symbols read whatever their case. Any other is read only as a ticker is written ("TSLA", "$PEPE"). */

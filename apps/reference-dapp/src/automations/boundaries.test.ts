@@ -72,8 +72,11 @@ describe('BUILD-AUTOMATION-001 authority boundary', () => {
       .filter(f => f.startsWith('src/server/'));
     // BUILD-FLOFI-DEFI-INTELLIGENCE-001: the readings of condition expressions, both loaded only when a rule needs them: the wallet snapshot of the rule's own
     // owner and the yield markets. Read-only composers: everything they reach is in `reached` above, so it is held to the same no-key checks.
-    expect([...new Set(servers)].sort()).toEqual(['src/server/catalog-networks.ts', 'src/server/coingecko-onchain.ts', 'src/server/deployment.ts',
-      'src/server/flow-runtime.ts', 'src/server/network-scope.ts', 'src/server/portfolio-service.ts', 'src/server/yield-provider-config.ts', 'src/server/yield-service.ts']);
+    // BUILD-FLOFI-AUTOMATION-COMPLETE-001: four more read-only readings under the same checks: daily closes and pool volume (CoinGecko), what an Aave market's own contract says can be claimed, and
+    // what this deployment's records say opened a position.
+    expect([...new Set(servers)].sort()).toEqual(['src/server/aave-rewards.ts', 'src/server/catalog-networks.ts', 'src/server/coingecko-onchain.ts', 'src/server/deployment.ts',
+      'src/server/flow-runtime.ts', 'src/server/market-overview.ts', 'src/server/network-scope.ts', 'src/server/pool-volume.ts', 'src/server/portfolio-service.ts', 'src/server/position-openings.ts', 'src/server/price-history.ts',
+      'src/server/yield-provider-config.ts', 'src/server/yield-service.ts']);
     expect(own.filter(file => importsOf(join(app, file)).some(path => /portfolio-service|yield-service/.test(path)))).toEqual(['src/automations/runtime.ts']);
     // Reproducing a token swap on a cold worker requires its official asset catalog. The binding
     // can use the gated read-only loader only, never the registry's RPC or swap runtime.

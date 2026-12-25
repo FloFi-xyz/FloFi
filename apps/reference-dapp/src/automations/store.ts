@@ -122,6 +122,8 @@ export interface AutomationStore {
    * dismissed, or opened and never used was not taken up.
    */
   readonly lastTaken: (owner: Owner, ruleId: string) => Promise<Date | null>;
+  /** Whether another occurrence of the same operation, of any of the owner's automations, was sent and has no final result yet. */
+  readonly unsettled: (owner: Owner, workflowHash: string, except: string) => Promise<boolean>;
   /** Inside `createRule`'s transaction (`within`): records in both histories that `created` started from the owner's ended rule `ruleId`, which stays ended. The lineage `usage` follows it. */
   readonly linkReused: (tx: Queryable, owner: Owner, ruleId: string, created: RuleRecord, now: Date) => Promise<void>;
   /** `outcomes`: only the records of these, counted by themselves. */
@@ -151,8 +153,8 @@ export interface AutomationStore {
   readonly evaluate: (ruleId: string, now: Date, decide: (rule: RuleRecord, reads: EvaluationReads) => Promise<EvaluationCommit>, observedVersion?: number) => Promise<EvaluationResult>;
   /** Open occurrences past their expiry become EXPIRED; rules past their `expires_at` become EXPIRED. Returns the counts. */
   readonly expireLapsed: (now: Date, limit: number) => Promise<{ readonly occurrences: number; readonly rules: number }>;
-  /** APPROVAL_CREATED occurrences (oldest update first) whose handoff state the scheduler should look at. */
-  readonly awaitingApproval: (limit: number) => Promise<readonly OccurrenceRecord[]>;
+  /** APPROVAL_CREATED occurrences whose handoff state the scheduler should look at: the applied ones first, in an order that changes with `pass`. */
+  readonly awaitingApproval: (limit: number, pass: number) => Promise<readonly OccurrenceRecord[]>;
   /**
    * APPROVAL_CREATED → COMPLETED once its handoff was applied in the owner's workflow, or once its execution ended. `state`: DISMISSED for one that ended with nothing done, which then counts
    * against no limit. One that did a part of it (EXECUTION_PARTIAL) is completed: what it moved stays counted.

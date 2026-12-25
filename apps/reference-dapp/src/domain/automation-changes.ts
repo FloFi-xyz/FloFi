@@ -131,8 +131,8 @@ const saidOf = (about: RuleAbout): readonly Word[] => [...about.metric ? [word({
   ...about.protocol ? [word({ k: 'PROTOCOL', name: protocolWords(about.protocol), token: null })] : [], ...about.network ? [word({ k: 'NETWORK', network: about.network })] : []];
 const fitsUnit = (unit: RuleUnit | null, op: RuleStep, wants: ReturnType<typeof metricUnit>): boolean => wants !== 'STATE' && (unit === null || unit === wants || unit === 'POINTS' && wants === 'PERCENT' || unit === 'PERCENT' && (op !== 'SET' || wants === 'POINTS'));
 /** Signed from where they start, so a fall is below zero and a rise above it: a number and its side always say the same of these. */
-const SIGNED: ReadonlySet<Predicate['metric']> = new Set(['PRICE_CHANGE', 'TVL_CHANGE']);
-const CHANGING: ReadonlySet<Predicate['metric']> = new Set(['PRICE_CHANGE', 'TVL_CHANGE', 'PRICE_DIFFERENCE', 'APY_DIFFERENCE']);
+const SIGNED: ReadonlySet<Predicate['metric']> = new Set(['PRICE_CHANGE', 'TVL_CHANGE', 'PRICE_RETURN']);
+const CHANGING: ReadonlySet<Predicate['metric']> = new Set(['PRICE_CHANGE', 'TVL_CHANGE', 'PRICE_RETURN', 'PRICE_DIFFERENCE', 'APY_DIFFERENCE']);
 
 /** The ids new parts get beside the ones there are. */
 function freshIds(node: DraftNode, root: DraftNode | null): DraftNode {

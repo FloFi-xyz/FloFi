@@ -15,7 +15,7 @@
 import { AAVE_V3_MARKETS, SOLANA_LENDING_PROFILES } from '@defi-workflow-engine/action-registry';
 import { cloneElement, useId, useRef, useState, type ReactElement } from 'react';
 import { WEEKDAYS } from '../automations/explain';
-import { EXPRESSION_LIMITS, marketName, METRIC_LABEL, METRICS, metricUnit, readingText, subjectText, type Comparison, type HoldingSubject, type Metric, type PositionSubject, type Predicate,
+import { daysOf, EXPRESSION_LIMITS, marketName, METRIC_LABEL, METRICS, metricUnit, readingText, subjectText, type Comparison, type HoldingSubject, type Metric, type PositionSubject, type Predicate,
   type PriceSubject, type TimeWindow, type YieldSubject } from '../automations/expression';
 import { tokenLabel } from '../automations/trigger';
 import type { CapabilityView } from '../automations/views';
@@ -39,6 +39,9 @@ const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const COMPARISON_LABEL: Readonly<Record<Comparison, string>> = { LT: 'Below', LTE: 'At or below', GT: 'Above', GTE: 'At or above' };
 /** What a signed number means where it is not obvious. */
 const SIGN_HINT: Readonly<Partial<Record<Metric, string>>> = { PRICE_CHANGE: 'A minus sign means a fall: “at or below -5” is a fall of at least 5%.', TVL_CHANGE: 'A minus sign means a fall: “at or below -5” is a fall of at least 5%.',
+  PRICE_RETURN: 'A minus sign means a fall: “at or below -5” is a fall of at least 5%.', VOLATILITY: 'From the closes of each day at 00:00 UTC. It describes days that are over, not what comes next.',
+  EWMA_VOLATILITY: 'From the closes of each day at 00:00 UTC. It describes days that are over, not what comes next.', BETA: '1 moves as the other one does, 2 twice as much, below 0 the opposite way. It describes days that are over.',
+  TOTAL_BALANCE: 'The same issuer’s token on every network of this wallet, outside positions. Each balance counts once.', TOTAL_BALANCE_USD: 'The same issuer’s token on every network of this wallet, outside positions. Each balance counts once.',
   PRICE_DIFFERENCE: 'A minus sign means that the first one is lower.', APY_DIFFERENCE: 'A minus sign means that the first one is lower.' };
 const networkLabel = (key: string) => networkIdentity(key)?.name ?? key;
 /** The networks FloFi can deposit on: where "the highest APY FloFi can use" is looked for. */
@@ -163,6 +166,7 @@ export function HoldingField({ editing, value, onChange }: Edits & { value: Hold
     {other && <option value={other}>{t('Another token')}</option>}</select></Field>
   {byAddress && <div className={styles.wide}><AutomationTokenPicker value={null} disabled={editing.disabled} initialNetwork={editing.owner.namespace === 'solana' ? 'solana' : 'base'} onChange={accept}/>
     {refused && <p className={styles.problem} role="alert">{t('This wallet does not use that network. Choose a token of a network it uses.')}</p>}</div>}
+  {editing.owner.namespace === 'solana' && <p className={`${styles.wide} ${styles.note}`}>{t('Private balances (Cloak) are not read by automations.')}</p>}
   <WalletNote editing={editing} of="ASSETS"/></>;
 }
 export function PositionField({ editing, metric, value, onChange }: Edits & { metric: Metric; value: PositionSubject | null; onChange(value: PositionSubject): void }) {
@@ -184,7 +188,7 @@ function PredicateFields({ editing, p, name }: Edits & { p: DraftPredicate; name
   const set = (patch: Partial<DraftPredicate>) => editing.edit(setCore<DraftPredicate>(editing.root, p.id, core => ({ ...core, ...patch })));
   /** Only the field the problem is about is marked; one about what is compared is said by its own text (`Problem`). */
   const marks = (field: DraftIssue['field']) => issue?.field === field ? { 'aria-invalid': true as const, 'aria-describedby': `${editing.uid}-${p.id}` } : {}, typed = (value: string) => value.replace('−', '-').trim();
-  const symbol = p.metric === 'BALANCE' && p.subject && 'symbol' in p.subject ? p.subject.symbol : '';
+  const symbol = (p.metric === 'BALANCE' || p.metric === 'TOTAL_BALANCE') && p.subject && 'symbol' in p.subject ? p.subject.symbol : '';
   const threshold = unit === 'USD' ? t('Threshold (USD)') : unit === 'PERCENT' ? t('Threshold (%)') : unit === 'POINTS' ? t('Threshold (percentage points)') : symbol ? t('Threshold ({0})', symbol) : t('Threshold');
   const subject = (value: DraftSubject | null) => set({ subject: value }), sources = sourceText(sourcesOf(p, capabilities), t), hint = SIGN_HINT[p.metric];
   return <div className={styles.fields}>
@@ -192,7 +196,7 @@ function PredicateFields({ editing, p, name }: Edits & { p: DraftPredicate; name
       {METRIC_GROUPS.map(group => { const metrics = group.metrics.filter(metric => METRICS.includes(metric) && (offered.includes(metric) || metric === p.metric));
         return metrics.length > 0 && <optgroup key={group.label} label={t(group.label)}>{metrics.map(metric => <option key={metric} value={metric}>{t(METRIC_LABEL[metric])}{offered.includes(metric) ? '' : ` (${t('not read here')})`}</option>)}</optgroup>; })}</select></Field>
     {kind === 'PRICE' && <PriceField editing={editing} label={t('Asset')} value={p.subject as DraftPrice | null} onChange={subject}/>}
-    {p.metric === 'PRICE_DIFFERENCE' && <PriceField editing={editing} label={t('Compared with')} value={p.right as DraftPrice | null} onChange={right => set({ right })}/>}
+    {(p.metric === 'PRICE_DIFFERENCE' || p.metric === 'BETA') && <PriceField editing={editing} label={t('Compared with')} value={p.right as DraftPrice | null} onChange={right => set({ right })}/>}
     {kind === 'PEG' && <Field label={t('Asset')}><select value={(p.subject as PriceSubject | null)?.asset ?? 'USDC'} disabled={disabled} onChange={event => subject({ asset: event.currentTarget.value as 'USDC' | 'USDT' })}><option value="USDC">USDC</option><option value="USDT">USDT</option></select></Field>}
     {(kind === 'YIELD' || kind === 'MARKET') && <YieldField editing={editing} label={t(p.metric === 'APY_DIFFERENCE' ? 'First market' : 'Market')} search={kind === 'YIELD'} value={p.subject as YieldSubject | null} other={p.right as YieldSubject | null} onChange={subject}/>}
     {p.metric === 'APY_DIFFERENCE' && <YieldField editing={editing} label={t('Second market')} search value={p.right as YieldSubject | null} other={p.subject as YieldSubject | null} onChange={right => set({ right })}/>}
@@ -202,7 +206,7 @@ function PredicateFields({ editing, p, name }: Edits & { p: DraftPredicate; name
       <option value="" disabled>{t('Choose a network')}</option>{foreignSubject(p.subject, editing.owner.namespace) && <option value={(p.subject as { network: string }).network}>{t(networkLabel((p.subject as { network: string }).network))}{foreignMark(editing, p.subject, t)}</option>}
       {walletNetworks(editing.owner.namespace).map(network => <option key={network} value={network}>{t(networkLabel(network))}</option>)}</select></Field>}
     {p.metric === 'PRICE_CHANGE' && <Field label={t('Reference price (USD)')}><input inputMode="decimal" autoComplete="off" value={p.reference} maxLength={32} disabled={disabled} {...marks('reference')} onChange={event => set({ reference: typed(event.currentTarget.value) })}/></Field>}
-    {p.metric === 'TVL_CHANGE' && <Field label={t('Over how many days')}><input inputMode="numeric" autoComplete="off" value={p.days} maxLength={3} disabled={disabled} {...marks('days')} onChange={event => set({ days: typed(event.currentTarget.value) })}/></Field>}
+    {daysOf(p.metric) && <Field label={t('Over how many days')}><input inputMode="numeric" autoComplete="off" value={p.days} maxLength={3} disabled={disabled} {...marks('days')} onChange={event => set({ days: typed(event.currentTarget.value) })}/></Field>}
     {p.metric === 'IN_RANGE' ? <Field label={t('Is')}><select value={p.comparison} disabled={disabled} onChange={event => set({ comparison: event.currentTarget.value as Comparison })}><option value="LT">{t('Out of its price range')}</option><option value="GTE">{t('In its price range')}</option></select></Field>
       : <><Field label={t('Comparison')}><select value={p.comparison} disabled={disabled} onChange={event => set({ comparison: event.currentTarget.value as Comparison })}>{(['LT', 'LTE', 'GT', 'GTE'] as const).map(item => <option key={item} value={item}>{t(COMPARISON_LABEL[item])}</option>)}</select></Field>
         {/* A phone's decimal keyboard has no minus sign, so a number that can be negative is typed on the full one. */}

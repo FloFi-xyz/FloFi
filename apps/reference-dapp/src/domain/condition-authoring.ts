@@ -27,6 +27,7 @@ import { solanaYieldMarket } from './yield-execution.ts';
 import { aaveYieldId, solanaLendingYieldId } from './yield-market.ts';
 import type { CopilotMarketFacts, MarketContext, MarketTokenRef } from './market-intelligence-chat.ts';
 import { networkIdentity } from './network-registry.ts';
+import { issuerAsset } from './price-assets.ts';
 import type { PortfolioSnapshot } from './portfolio-snapshot.ts';
 
 export { conditionLanguage } from './condition-words.ts';
@@ -176,6 +177,20 @@ export function holdingFor({ asset, network, address = null }: { readonly asset:
   }
   if (held.length && !official.length) return { kind: 'NEED', code: 'HOLDING', params: [asset], choices: held.slice(0, 6).map(({ subject }) => ({ label: `${subject.symbol} (${subject.address!.slice(0, 6)}…${subject.address!.slice(-4)}) · ${named(subject.network)}`, subject })) };
   return missing(ctx.owners.some(owner => unreadPart(snapshot, owner, 'ASSETS').networks.some(name => !network || name === network)) ? 'WALLET_UNREAD' : 'HOLDING_NONE', [asset]);
+}
+/**
+ * The asset a total across networks is about, by its symbol alone: one of the few FloFi holds the same issuer's of on several networks. Which network it is named on changes nothing of the total, so
+ * nobody is asked. Null: it is on one network, or a wallet of one network asks.
+ */
+export function totalFor(asset: string, ctx: Pick<Resolving, 'owners'>): HoldingSubject | null {
+  const symbol = asset.toUpperCase();
+  if (!ctx.owners.some(owner => owner.namespace === 'eip155')) return null;
+  for (const network of ['ethereum', 'base']) {
+    if (nativeAsset(network).symbol === symbol) return { network, address: null, ...nativeAsset(network) };
+    const listed = resolveAssetReference(networkIdentity(network)!.chain, symbol);
+    if (listed.kind === 'FOUND' && listed.asset.address && issuerAsset(network, listed.asset.address)) return { network, address: listed.asset.address.toLowerCase(), symbol: listed.asset.symbol, decimals: listed.asset.decimals };
+  }
+  return null;
 }
 /** A position of the person's own wallet that states this metric. `protocol`: as `protocolWords` writes it. `mark`: the one they picked. */
 export function positionFor(metric: Metric, { protocol, network, assets, mark = null }: { readonly protocol: string | null; readonly network: string | null; readonly assets: readonly string[]; readonly mark?: string | null }, ctx: Resolving): Resolved<PositionSubject> {

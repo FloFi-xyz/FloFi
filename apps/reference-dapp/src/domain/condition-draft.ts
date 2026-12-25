@@ -10,7 +10,7 @@
  */
 import { canonicalDecimal, compareDecimals, formatScaled, truncateDecimal } from '../automations/decimal.ts';
 import { ERROR_TEXT, expressionLine } from '../automations/explain.ts';
-import { EXPRESSION_LIMITS, EXPRESSION_VERSION, expressionText, METRICS, metricUnit, nativeAsset, nodesOf, parseExpression, predicatesOf, predicateText, readExpression, windowsReachable, type Comparison, type ConditionNode, type Expression,
+import { comparesTwo, daysOf, seriesMetric, EXPRESSION_LIMITS, EXPRESSION_VERSION, expressionText, METRICS, metricUnit, nativeAsset, nodesOf, parseExpression, predicatesOf, predicateText, readExpression, windowsReachable, type Comparison, type ConditionNode, type Expression,
   type HoldingSubject, type Metric, type PositionSubject, type Predicate, type PriceSubject, type TimeWindow, type YieldSubject } from '../automations/expression.ts';
 import { MARKET_NETWORKS, OBSERVED_ASSETS, type MarketToken } from '../automations/trigger.ts';
 import type { CapabilityView, RuleView } from '../automations/views.ts';
@@ -48,18 +48,19 @@ export type DraftModifier = { readonly op: 'NOT'; readonly id: string } | { read
 
 // ── What a metric compares ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
 export type SubjectKind = 'PRICE' | 'PEG' | 'YIELD' | 'MARKET' | 'HOLDING' | 'NETWORK' | 'WALLET' | 'POSITION';
-const SUBJECTS: Readonly<Record<Metric, SubjectKind>> = Object.freeze({ PRICE: 'PRICE', PRICE_CHANGE: 'PRICE', PRICE_DIFFERENCE: 'PRICE', PEG_DEVIATION: 'PEG', APY: 'YIELD', APY_BASE: 'YIELD', APY_REWARD: 'YIELD',
+const SUBJECTS: Readonly<Record<Metric, SubjectKind>> = Object.freeze({ PRICE: 'PRICE', PRICE_CHANGE: 'PRICE', PRICE_DIFFERENCE: 'PRICE', PRICE_RETURN: 'PRICE', VOLATILITY: 'PRICE', EWMA_VOLATILITY: 'PRICE', BETA: 'PRICE', TOTAL_BALANCE: 'HOLDING', TOTAL_BALANCE_USD: 'HOLDING', PEG_DEVIATION: 'PEG', APY: 'YIELD', APY_BASE: 'YIELD', APY_REWARD: 'YIELD',
   APY_DIFFERENCE: 'YIELD', TVL: 'MARKET', TVL_CHANGE: 'MARKET', BALANCE: 'HOLDING', BALANCE_USD: 'HOLDING', ASSET_ALLOCATION: 'HOLDING', NETWORK_ALLOCATION: 'NETWORK', IDLE_USD: 'WALLET', DEFI_USD: 'WALLET',
   DEBT_USD: 'WALLET', NET_USD: 'WALLET', HEALTH_FACTOR: 'POSITION', LTV: 'POSITION', LIQUIDATION_DISTANCE: 'POSITION', POSITION_APY: 'POSITION', POSITION_USD: 'POSITION', COLLECTABLE_FEES_USD: 'POSITION', IN_RANGE: 'POSITION' });
 export const subjectKind = (metric: Metric): SubjectKind => SUBJECTS[metric];
 /** The metrics a person chooses from, in the order they are listed (labels are catalog keys). */
 export const METRIC_GROUPS: readonly { readonly label: string; readonly metrics: readonly Metric[] }[] = Object.freeze([
   { label: 'Prices', metrics: ['PRICE', 'PRICE_CHANGE', 'PRICE_DIFFERENCE', 'PEG_DEVIATION'] },
+  { label: 'Price history', metrics: ['PRICE_RETURN', 'VOLATILITY', 'EWMA_VOLATILITY', 'BETA'] },
   { label: 'Yield markets', metrics: ['APY', 'APY_BASE', 'APY_REWARD', 'APY_DIFFERENCE', 'TVL', 'TVL_CHANGE'] },
-  { label: 'Your wallet', metrics: ['BALANCE', 'BALANCE_USD', 'ASSET_ALLOCATION', 'NETWORK_ALLOCATION', 'IDLE_USD', 'DEFI_USD', 'DEBT_USD', 'NET_USD'] },
+  { label: 'Your wallet', metrics: ['BALANCE', 'BALANCE_USD', 'TOTAL_BALANCE', 'TOTAL_BALANCE_USD', 'ASSET_ALLOCATION', 'NETWORK_ALLOCATION', 'IDLE_USD', 'DEFI_USD', 'DEBT_USD', 'NET_USD'] },
   { label: 'Your positions', metrics: ['HEALTH_FACTOR', 'LTV', 'LIQUIDATION_DISTANCE', 'POSITION_APY', 'POSITION_USD', 'COLLECTABLE_FEES_USD', 'IN_RANGE'] }]);
 /** Whether the number of a metric can be negative (a fall, a lower rate, a debt larger than the assets). */
-export const signedMetric = (metric: Metric): boolean => ['PRICE_CHANGE', 'PRICE_DIFFERENCE', 'APY', 'APY_BASE', 'APY_REWARD', 'APY_DIFFERENCE', 'TVL_CHANGE', 'NET_USD', 'LIQUIDATION_DISTANCE', 'POSITION_APY'].includes(metric);
+export const signedMetric = (metric: Metric): boolean => ['PRICE_CHANGE', 'PRICE_DIFFERENCE', 'PRICE_RETURN', 'BETA', 'APY', 'APY_BASE', 'APY_REWARD', 'APY_DIFFERENCE', 'TVL_CHANGE', 'NET_USD', 'LIQUIDATION_DISTANCE', 'POSITION_APY'].includes(metric);
 /** The networks a wallet of this kind lives on, among the ones a condition may name. */
 export const walletNetworks = (namespace: string): readonly TokenNetwork[] => MARKET_NETWORKS.filter(network => (network === 'solana') === (namespace === 'solana'));
 
@@ -67,7 +68,7 @@ const startingSubject = (kind: SubjectKind): DraftSubject | null => kind === 'PR
 const isPeg = (subject: DraftSubject | null) => Boolean(subject && 'asset' in subject && (subject.asset === 'USDC' || subject.asset === 'USDT'));
 /** A new comparison: the price of an asset, with its number still to be written. */
 export const newPredicate = (id: string, metric: Metric = 'PRICE', subject: DraftSubject | null = startingSubject(subjectKind(metric))): DraftPredicate =>
-  ({ op: 'IS', id, metric, comparison: 'LT', value: metric === 'IN_RANGE' ? '1' : '', subject, right: metric === 'PRICE_DIFFERENCE' ? { asset: 'BTC' } : null, reference: '', days: '7' });
+  ({ op: 'IS', id, metric, comparison: 'LT', value: metric === 'IN_RANGE' ? '1' : '', subject, right: metric === 'PRICE_DIFFERENCE' || metric === 'BETA' ? { asset: 'BTC' } : null, reference: '', days: seriesMetric(metric) ? '30' : '7' });
 /** The first comparison a person is given: a price where this deployment reads one, else the first metric it does read. */
 export function startingPredicate(id: string, capabilities: Pick<CapabilityView, 'observable' | 'conditionMetrics' | 'tokenPrices'>): DraftPredicate {
   const offered = capabilities.conditionMetrics ?? [], assets = priceChoices(capabilities), asset = assets.includes('ETH') ? 'ETH' : assets[0];
@@ -80,7 +81,7 @@ export function withMetric(p: DraftPredicate, metric: Metric): DraftPredicate {
   const from = subjectKind(p.metric), to = subjectKind(metric), fresh = newPredicate(p.id, metric);
   const kept = from === to || from === 'PEG' && to === 'PRICE' || from === 'PRICE' && to === 'PEG' && isPeg(p.subject) || from === 'MARKET' && to === 'YIELD'
     || from === 'YIELD' && to === 'MARKET' && Boolean(p.subject && 'kind' in p.subject && p.subject.kind === 'MARKET');
-  return { ...fresh, subject: kept ? p.subject : fresh.subject, comparison: metric === 'IN_RANGE' || p.metric === 'IN_RANGE' ? fresh.comparison : p.comparison, reference: p.reference, days: p.days,
+  return { ...fresh, subject: kept ? p.subject : fresh.subject, comparison: metric === 'IN_RANGE' || p.metric === 'IN_RANGE' ? fresh.comparison : p.comparison, reference: p.reference, days: daysOf(p.metric) && daysOf(metric) ? p.days : fresh.days,
     ...metricUnit(metric) === metricUnit(p.metric) && metric !== 'IN_RANGE' ? { value: p.value } : {} };
 }
 
@@ -164,8 +165,8 @@ function raw(node: DraftNode): unknown {
   if (node.op === 'SUSTAINED') return { op: 'SUSTAINED', id: node.id, minutes: /^[0-9]{1,5}$/.test(node.minutes) ? Number(node.minutes) : null, node: raw(node.node) };
   if (node.op === 'DURING') return { ...node, weekdays: [...node.weekdays] };
   const { op, id, metric, comparison, value, subject } = node;
-  return { op, id, metric, comparison, value, subject, ...metric === 'PRICE_CHANGE' ? { reference: node.reference } : {}, ...metric === 'PRICE_DIFFERENCE' || metric === 'APY_DIFFERENCE' ? { right: node.right } : {},
-    ...metric === 'TVL_CHANGE' ? { days: /^[0-9]{1,3}$/.test(node.days) ? Number(node.days) : null } : {} };
+  return { op, id, metric, comparison, value, subject, ...metric === 'PRICE_CHANGE' ? { reference: node.reference } : {}, ...comparesTwo(metric) ? { right: node.right } : {},
+    ...daysOf(metric) ? { days: /^[0-9]{1,3}$/.test(node.days) ? Number(node.days) : null } : {} };
 }
 
 // ── What is missing, and the sentence ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -187,12 +188,12 @@ const NUMBER_FORM = 'Write the number with a point for decimals and nothing betw
 export type DraftIssue = { readonly text: string; readonly field: 'subject' | 'reference' | 'days' | 'value' | 'minutes' | 'part' };
 /** What a comparison still needs; null when it can be evaluated. */
 function predicateIssue(p: DraftPredicate, checkEveryMinutes: number): DraftIssue | null {
-  const kind = subjectKind(p.metric), sides = [p.subject, ...p.metric === 'PRICE_DIFFERENCE' || p.metric === 'APY_DIFFERENCE' ? [p.right] : []];
+  const kind = subjectKind(p.metric), sides = [p.subject, ...comparesTwo(p.metric) ? [p.right] : []], limits = daysOf(p.metric);
   if (kind === 'PRICE' && sides.some(side => side && 'asset' in side && side.asset === 'TOKEN' && !(side as { token?: unknown }).token)) return { text: 'Choose the token.', field: 'subject' };
   if ((kind === 'YIELD' || kind === 'MARKET') && sides.some(side => !side || 'kind' in side && (side.kind === 'MARKET' ? !side.id : !side.asset))) return { text: 'Choose the market.', field: 'subject' };
   if (!p.subject || 'network' in p.subject && !p.subject.network) return { text: kind === 'POSITION' ? 'Choose the position.' : kind === 'NETWORK' ? 'Choose the network.' : 'Choose the asset.', field: 'subject' };
   if (p.metric === 'PRICE_CHANGE' && compareDecimals(p.reference, '0') !== 1) return { text: canonicalDecimal(p.reference) === null && p.reference ? NUMBER_FORM : 'Enter the reference price.', field: 'reference' };
-  if (p.metric === 'TVL_CHANGE' && !(/^[0-9]{1,3}$/.test(p.days) && Number(p.days) >= 1 && Number(p.days) <= 365)) return { text: 'Enter a number of days from 1 to 365.', field: 'days' };
+  if (limits && !(/^[0-9]{1,3}$/.test(p.days) && Number(p.days) >= limits.min && Number(p.days) <= limits.max)) return { text: limits.min === 1 ? 'Enter a number of days from 1 to 365.' : limits.min === 7 ? 'Enter a number of days from 7 to 90.' : 'Enter a number of days from 14 to 90.', field: 'days' };
   if (!p.value) return { text: 'Enter a number.', field: 'value' };
   if (canonicalDecimal(p.value) === null) return { text: NUMBER_FORM, field: 'value' };
   const found = read(raw(p), checkEveryMinutes);
@@ -252,10 +253,11 @@ export function draftSentence(root: DraftNode, checkEveryMinutes: number, langua
 // ── Where a comparison is read from ──────────────────────────────────────────────────────────────────────────────────────────────────────
 /** The sources a comparison will be read from on this deployment, as the closed codes a reading carries (`ConditionLeafView.source`). */
 export function sourcesOf(p: DraftPredicate, capabilities: Pick<CapabilityView, 'priceSource' | 'referencePrices' | 'tokenPrices'>): readonly string[] {
-  const kind = subjectKind(p.metric), sides = [p.subject, ...p.metric === 'PRICE_DIFFERENCE' || p.metric === 'APY_DIFFERENCE' ? [p.right] : []];
+  const kind = subjectKind(p.metric), sides = [p.subject, ...comparesTwo(p.metric) ? [p.right] : []];
   const of = (side: DraftSubject | null): string => {
     if (kind === 'YIELD' || kind === 'MARKET') return p.metric === 'TVL_CHANGE' || side && 'kind' in side && side.kind === 'MARKET' && side.id.startsWith('defillama:') ? 'DEFILLAMA' : 'FLOFI_ONCHAIN';
     if (kind !== 'PRICE' && kind !== 'PEG') return 'FLOFI_PORTFOLIO';
+    if (seriesMetric(p.metric)) return 'COINGECKO';
     const asset = side && 'asset' in side ? side.asset : null;
     if (asset === 'TOKEN') return capabilities.tokenPrices?.source === 'fixture' ? 'FIXTURE' : 'COINGECKO';
     return capabilities.priceSource === 'fixture' ? 'FIXTURE' : (capabilities.referencePrices ?? []).some(reference => reference === asset) ? 'COINGECKO' : 'CHAINLINK';
@@ -270,7 +272,7 @@ export function expressionTokens(expression: Expression): readonly MarketToken[]
   const tokens = new Map<string, MarketToken>(), add = (token: MarketToken) => tokens.set(`${token.network}:${token.mint}`, token);
   for (const p of predicatesOf(expression.root)) {
     for (const side of [p.subject, 'right' in p ? p.right : null]) if (side && 'asset' in side && side.asset === 'TOKEN' && 'token' in side) add(side.token);
-    if ((p.metric === 'BALANCE' || p.metric === 'BALANCE_USD' || p.metric === 'ASSET_ALLOCATION') && p.subject.address) add({ network: p.subject.network as MarketToken['network'], mint: p.subject.address, decimals: p.subject.decimals, symbol: p.subject.symbol });
+    if ((p.metric === 'BALANCE' || p.metric === 'BALANCE_USD' || p.metric === 'TOTAL_BALANCE' || p.metric === 'TOTAL_BALANCE_USD' || p.metric === 'ASSET_ALLOCATION') && p.subject.address) add({ network: p.subject.network as MarketToken['network'], mint: p.subject.address, decimals: p.subject.decimals, symbol: p.subject.symbol });
   }
   return [...tokens.values()];
 }

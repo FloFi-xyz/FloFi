@@ -225,11 +225,14 @@ const position = { protocol: 'Aave V3', network: 'base', positionId: null } as c
 const EVERY: readonly Predicate[] = [
   price('p', 'ETH', 'LT', '3000'), { op: 'IS', id: 'p', metric: 'PRICE_CHANGE', subject: { asset: 'ETH' }, reference: '3000', comparison: 'LTE', value: '-5' },
   { op: 'IS', id: 'p', metric: 'PRICE_DIFFERENCE', subject: { asset: 'TOKEN', token: WIF }, right: { asset: 'SOL' }, comparison: 'GTE', value: '2' },
+  { op: 'IS', id: 'p', metric: 'PRICE_RETURN', subject: { asset: 'ETH' }, days: 30, comparison: 'LTE', value: '-20' }, { op: 'IS', id: 'p', metric: 'VOLATILITY', subject: { asset: 'ETH' }, days: 30, comparison: 'GT', value: '80' },
+  { op: 'IS', id: 'p', metric: 'EWMA_VOLATILITY', subject: { asset: 'TOKEN', token: WIF }, days: 7, comparison: 'GT', value: '80' }, { op: 'IS', id: 'p', metric: 'BETA', subject: { asset: 'SOL' }, right: { asset: 'BTC' }, days: 90, comparison: 'GT', value: '-1.5' },
   { op: 'IS', id: 'p', metric: 'PEG_DEVIATION', subject: { asset: 'USDC' }, comparison: 'GT', value: '0.5' }, apy('p', 'LT', '4'),
   { op: 'IS', id: 'p', metric: 'APY_BASE', subject: market, comparison: 'GTE', value: '4' }, { op: 'IS', id: 'p', metric: 'APY_REWARD', subject: market, comparison: 'GT', value: '1' },
   { op: 'IS', id: 'p', metric: 'APY_DIFFERENCE', subject: best, right: market, comparison: 'GTE', value: '1' }, { op: 'IS', id: 'p', metric: 'TVL', subject: market, comparison: 'LT', value: '1000000' },
   { op: 'IS', id: 'p', metric: 'TVL_CHANGE', subject: market, days: 7, comparison: 'LTE', value: '-20' }, balance('p', 'GT', '1000'),
-  { op: 'IS', id: 'p', metric: 'BALANCE_USD', subject: usdc, comparison: 'GT', value: '1000' }, { op: 'IS', id: 'p', metric: 'ASSET_ALLOCATION', subject: usdc, comparison: 'GT', value: '60' },
+  { op: 'IS', id: 'p', metric: 'BALANCE_USD', subject: usdc, comparison: 'GT', value: '1000' }, { op: 'IS', id: 'p', metric: 'TOTAL_BALANCE', subject: usdc, comparison: 'LT', value: '500.25' },
+  { op: 'IS', id: 'p', metric: 'TOTAL_BALANCE_USD', subject: usdc, comparison: 'GT', value: '1000' }, { op: 'IS', id: 'p', metric: 'ASSET_ALLOCATION', subject: usdc, comparison: 'GT', value: '60' },
   { op: 'IS', id: 'p', metric: 'NETWORK_ALLOCATION', subject: { network: 'base' }, comparison: 'GT', value: '60' }, { op: 'IS', id: 'p', metric: 'IDLE_USD', subject: wallet, comparison: 'GT', value: '500' },
   { op: 'IS', id: 'p', metric: 'DEFI_USD', subject: wallet, comparison: 'LT', value: '500' }, { op: 'IS', id: 'p', metric: 'DEBT_USD', subject: wallet, comparison: 'GT', value: '0' },
   { op: 'IS', id: 'p', metric: 'NET_USD', subject: wallet, comparison: 'LT', value: '-10' }, { op: 'IS', id: 'p', metric: 'HEALTH_FACTOR', subject: position, comparison: 'LT', value: '1.5' },
@@ -258,7 +261,7 @@ describe('reading an expression', () => {
       [expression(all('r', leaf('a'))), 'AUTOMATION_CONDITION_INVALID'], [expression(all('r')), 'AUTOMATION_CONDITION_INVALID'], [expression(all('r', leaf('a'), leaf('a'))), 'AUTOMATION_CONDITION_INVALID'],
       [expression(all('a', leaf('a'), leaf('b'))), 'AUTOMATION_CONDITION_INVALID'], [expression(leaf('')), 'AUTOMATION_CONDITION_INVALID'], [expression(leaf('__proto__')), 'AUTOMATION_CONDITION_INVALID'],
       [expression(leaf('a'.repeat(17))), 'AUTOMATION_CONDITION_INVALID'], [expression({ ...leaf('a'), note: 1 } as never), 'AUTOMATION_CONDITION_INVALID'],
-      [expression({ ...leaf('a'), comparison: 'EQ' } as never), 'AUTOMATION_CONDITION_INVALID'], [expression({ ...leaf('a'), metric: 'VOLATILITY' } as never), 'CONDITION_METRIC_UNKNOWN'],
+      [expression({ ...leaf('a'), comparison: 'EQ' } as never), 'AUTOMATION_CONDITION_INVALID'], [expression({ ...leaf('a'), metric: 'SHARPE' } as never), 'CONDITION_METRIC_UNKNOWN'],
       [expression({ ...leaf('a'), metric: 'toString' } as never), 'CONDITION_METRIC_UNKNOWN'], [expression({ ...leaf('a'), value: 3000 } as never), 'CONDITION_THRESHOLD_INVALID'],
       [expression({ ...not('n', leaf('a')), nodes: [] } as never), 'AUTOMATION_CONDITION_INVALID'], [expression({ op: 'NOT', id: 'n' } as never), 'AUTOMATION_CONDITION_INVALID'],
       // A time window alone is a schedule.
@@ -398,7 +401,7 @@ describe('evidence', () => {
     expect(of({ ok: true, value: '<b>1</b>', observedAt: 'x', source: 'evil source', evidence: 'MOCKED' })).toMatchObject({ code: 'READING_INVALID', value: null, source: null, observedAt: null, truth: 'UNKNOWN' });
   });
   it('knows which metrics are the owner\'s own money', () => {
-    expect(METRICS.filter(metric => !privateMetric(metric))).toEqual(['PRICE', 'PRICE_CHANGE', 'PRICE_DIFFERENCE', 'PEG_DEVIATION', 'APY', 'APY_BASE', 'APY_REWARD', 'APY_DIFFERENCE', 'TVL', 'TVL_CHANGE']);
+    expect(METRICS.filter(metric => !privateMetric(metric))).toEqual(['PRICE', 'PRICE_CHANGE', 'PRICE_DIFFERENCE', 'PRICE_RETURN', 'VOLATILITY', 'EWMA_VOLATILITY', 'BETA', 'PEG_DEVIATION', 'APY', 'APY_BASE', 'APY_REWARD', 'APY_DIFFERENCE', 'TVL', 'TVL_CHANGE']);
   });
 });
 
@@ -469,19 +472,23 @@ describe('the words of a condition', () => {
   it('says each metric in both languages', () => {
     const say = (language: 'EN' | 'PT') => EVERY.map(p => expressionText(expression(p), language));
     expect(say('EN')).toEqual([
-      'the ETH price is below $3,000', 'the ETH price is at least 5% below $3,000', 'the WIF (EKpQ…zcjm) price is at least 2% above the SOL price', 'USDC is more than 0.5% away from $1', 'the APY of Aave V3 USDC on Base is below 4%',
+      'the ETH price is below $3,000', 'the ETH price is at least 5% below $3,000', 'the WIF (EKpQ…zcjm) price is at least 2% above the SOL price', 'the change of the ETH price over 30 days is at or below −20%',
+      'the volatility of ETH over 30 days, per year, is above 80%', 'the volatility of WIF (EKpQ…zcjm) over 7 days with recent days counting more (EWMA), per year, is above 80%', 'the beta of SOL against BTC over 90 days is above −1.5', 'USDC is more than 0.5% away from $1', 'the APY of Aave V3 USDC on Base is below 4%',
       'the APY without rewards of Aave V3 USDC on Base is at or above 4%', 'the rewards APY of Aave V3 USDC on Base is above 1%',
       'the APY of the highest-APY USDC market FloFi can use on Base/Arbitrum One (other than Aave V3 USDC on Base) is at least 1 percentage point above the APY of Aave V3 USDC on Base', 'the TVL of Aave V3 USDC on Base is below $1,000,000',
       'the change of the TVL of Aave V3 USDC on Base over 7 days is at or below −20%', 'your wallet balance of USDC (0x83…2913) on Base is above 1,000 USDC', 'the value of your wallet balance of USDC (0x83…2913) on Base is above $1,000',
+      'your balance of USDC across your wallet’s networks is below 500.25 USDC', 'the value of your USDC across your wallet’s networks is above $1,000',
       'the share of USDC (0x83…2913) on Base in your priced assets is above 60%', 'the share of Base in your priced assets is above 60%', 'the value in your wallet outside positions is above $500', 'the value in your DeFi positions is below $500',
       'your total debt is above $0', 'your net value is below −$10', 'the health factor of your Aave V3 position on Base is below 1.5', 'the loan-to-value of your Aave V3 position on Base is above 70%',
       'the distance to liquidation of your Aave V3 position on Base is below 10%', 'the APY of your Aave V3 position on Base is below 2%', 'the value of your Aave V3 position on Base is above $100',
       'the value of the fees to collect from your Uniswap V3 position 812345 on Base is at or above $25', 'your Uniswap V3 position 812345 on Base is out of its price range']);
     expect(say('PT')).toEqual([
-      'o preço de ETH está abaixo de $3.000', 'o preço de ETH está pelo menos 5% abaixo de $3.000', 'o preço de WIF (EKpQ…zcjm) está pelo menos 2% acima do preço de SOL', 'USDC está a mais de 0,5% de $1', 'o APY de Aave V3 USDC na Base está abaixo de 4%',
+      'o preço de ETH está abaixo de $3.000', 'o preço de ETH está pelo menos 5% abaixo de $3.000', 'o preço de WIF (EKpQ…zcjm) está pelo menos 2% acima do preço de SOL', 'a variação do preço de ETH em 30 dias está igual ou abaixo de −20%',
+      'a volatilidade de ETH em 30 dias, ao ano, está acima de 80%', 'a volatilidade de WIF (EKpQ…zcjm) em 7 dias com peso maior nos dias recentes (EWMA), ao ano, está acima de 80%', 'o beta de SOL em relação a BTC em 90 dias está acima de −1,5', 'USDC está a mais de 0,5% de $1', 'o APY de Aave V3 USDC na Base está abaixo de 4%',
       'o APY sem recompensas de Aave V3 USDC na Base está igual ou acima de 4%', 'o APY de recompensas de Aave V3 USDC na Base está acima de 1%',
       'o APY do mercado de USDC com o maior APY que o FloFi pode usar na Base/Arbitrum One (fora Aave V3 USDC na Base) está pelo menos 1 ponto percentual acima do APY de Aave V3 USDC na Base', 'o TVL de Aave V3 USDC na Base está abaixo de $1.000.000',
       'a variação do TVL de Aave V3 USDC na Base em 7 dias está igual ou abaixo de −20%', 'seu saldo na carteira de USDC (0x83…2913) na Base está acima de 1.000 USDC', 'o valor do seu saldo na carteira de USDC (0x83…2913) na Base está acima de $1.000',
+      'seu saldo de USDC somado nas redes da sua carteira está abaixo de 500,25 USDC', 'o valor do seu USDC somado nas redes da sua carteira está acima de $1.000',
       'a parte de USDC (0x83…2913) na Base nos seus ativos com preço está acima de 60%', 'a parte da Base nos seus ativos com preço está acima de 60%', 'o valor na sua carteira fora de posições está acima de $500', 'o valor nas suas posições DeFi está abaixo de $500',
       'sua dívida total está acima de $0', 'seu valor líquido está abaixo de −$10', 'o fator de saúde da sua posição em Aave V3 na Base está abaixo de 1,5', 'o LTV da sua posição em Aave V3 na Base está acima de 70%',
       'a distância até a liquidação da sua posição em Aave V3 na Base está abaixo de 10%', 'o APY da sua posição em Aave V3 na Base está abaixo de 2%', 'o valor da sua posição em Aave V3 na Base está acima de $100',

@@ -17,7 +17,7 @@ import type { PortfolioSnapshot, SnapshotRow } from './portfolio-snapshot.ts';
 import { networkIdentity } from './network-registry.ts';
 import { centsText, signedCents } from './portfolio-intelligence.ts';
 import { PLATFORM_FEE_BPS } from '../platform-fee/policy.ts';
-import { CANONICAL_STABLECOINS, displayPriceAsset } from './price-assets.ts';
+import { issuerAsset } from './price-assets.ts';
 import { aaveYieldId, APY_DIGITS, compareDecimals, cutDecimal, decimalAtLeast, decimalUnits, decimalPerMille, solanaLendingYieldId, subtractDecimals, yieldAssetKey, type YieldMarket } from './yield-market.ts';
 
 /** Same network before others, usual rates before unusual ones, then the higher rate. An order for reading, not a ranking of quality. */
@@ -67,13 +67,7 @@ const GROWING: ReadonlySet<string> = new Set(['wstETH', 'cbETH', 'rETH', 'weETH'
 const EARNS_BY_ITSELF: ReadonlySet<string> = new Set(AAVE_V3_MARKETS.flatMap(market => { const network = networkIdentity(market.chain)?.key; return network ? market.reserves.filter(({ symbol }) => GROWING.has(symbol) || symbol.startsWith('PT-')).map(({ asset }) => `${network}:${yieldAssetKey(network, asset)}`) : []; }));
 
 /** The issuer's asset behind an address, for the few identities FloFi holds on several networks; null for any other, which is then compared on its own network only. */
-export function crossNetworkAsset(network: string, address: string | null): string | null {
-  const chain = networkIdentity(network)?.chain;
-  if (!chain) return null;
-  const key = yieldAssetKey(network, address);
-  if (key === 'native') return chain.startsWith('eip155:') ? 'ETH' : null;
-  return CANONICAL_STABLECOINS.get(`${chain}:${key}`)?.asset ?? (displayPriceAsset({ chainId: chain, decimals: 18, address: key }) === 'ETH' ? 'WETH' : null);
-}
+export const crossNetworkAsset = issuerAsset;
 /** "Aave V3" and "aave-v3" name one protocol: positions carry the first, markets the second. */
 export const protocolKey = (protocol: string): string => protocol.trim().toLowerCase().replace(/[\s_]+/g, '-');
 /** The kind and id that end a lending position's key (`lendingPositionKey`: `<chain>:<protocol>:<kind>:<id>`). */
