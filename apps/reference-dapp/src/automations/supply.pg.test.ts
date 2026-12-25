@@ -316,7 +316,7 @@ describe('KAN-114 editing one in place (migration 0048)', () => {
     let during: (() => Promise<unknown>) | null = null; const read: ReserveReader = async () => { const work = during; during = null; await work?.(); return { state: 'OPEN' }; };
     const h = automationHarness(t.db, { mainnetNetworks: MAINNETS, reserves: read }), rule = await h.service().create(OWNER_A, deposit()), half = { maxAmountPerExecution: '50', maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null };
     h.set(FRIDAY); during = () => h.service().edit(OWNER_A, rule.ruleId, rule.version, deposit({ limits: half }, { amount: '50' }), true); await dispatch(h); await dispatch(h);
-    expect(await occurrences(rule.ruleId)).toEqual([]); h.set('2026-10-16T14:30:20Z'); await dispatch(h);
-    expect(await occurrences(rule.ruleId)).toMatchObject([{ trigger_key: 'slot:2026-10-16T14:30', strategy: { ...SPEC, amount: '50' } }]);
+    // The in-flight evaluation of 100 is discarded (EDITED). The slot is still due, so the next pass proposes 50 from a fresh reserve read.
+    expect(await occurrences(rule.ruleId)).toMatchObject([{ trigger_key: 'slot:2026-10-09T14:30', strategy: { ...SPEC, amount: '50' } }]);
   });
 });

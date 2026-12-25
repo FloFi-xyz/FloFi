@@ -188,7 +188,7 @@ export async function userFundedPass(deps: UserFundedPassDeps, run: RunRecord): 
     return moved ? settled(moved) : { ...settled(run), progressed: true };
   };
   // BUILD-FLOFI-AUTOMATION-COMPLETE-001: the first request of an automation is over with its occurrence: no wallet can be asked for it any more, so it ends like one whose run expired, with the same proofs.
-  const lapsed = run.requester.kind === 'AUTOMATION_RULE' && run.expiresAt > now && g.groupIndex === 0 && (g.state === 'PLANNED' || g.state === 'PREPARED') && await deps.store.automationFirstStepClosed(run, now), over = lapsed || run.expiresAt <= now;
+  const lapsed = run.requester?.kind === 'AUTOMATION_RULE' && run.expiresAt > now && g.groupIndex === 0 && (g.state === 'PLANNED' || g.state === 'PREPARED') && await deps.store.automationFirstStepClosed(run, now), over = lapsed || run.expiresAt <= now;
   // KAN-20 (C.4, H1 + H3): an unsigned Solana Batch Payment preparation past its validity (or at the run's expiry) may still land: its owner's wallet
   // may have signed it and broadcast it outside FloFi. Until the chain decides, it stays PREPARED (never offered again: its answer is refused after
   // `validUntil`) and the run is never failed or planned again; once its blockhash provably expired, the owner's history decides. A copy that landed,
