@@ -103,7 +103,7 @@ None. `settle-wallet-batches` uses `DATABASE_ADMIN_OPERATIONS_URL`, as the other
 
 ## 9. Specialist review
 
-Read-only: flofi-workflow, flofi-security and flofi-wallet-execution, with a follow-up on their findings; then flofi-bridge, flofi-transfer-payments and flofi-admin-analytics.
+Read-only: flofi-workflow, flofi-security and flofi-wallet-execution, with a follow-up on their findings; then flofi-bridge, flofi-transfer-payments and flofi-admin-analytics, with a follow-up on theirs.
 Every behaviour below was reproduced by a failing test before it was fixed; texts were only corrected.
 
 | Severity | Finding | Fix |
@@ -115,8 +115,8 @@ Every behaviour below was reproduced by a failing test before it was fixed; text
 | Low | One transaction could complete two runs | Claimed under a lock per transaction, in every writer |
 | Low | A wallet answer after a settlement was hidden; an answer under the wallet's own id was refused | The answer outweighs the settlement; its transactions are compared instead of its id |
 | Low | A reverted copy hid a separate payment or an incomplete list of requests | Told as unknown |
-| Medium | Follow-up: the claim on a transaction covered every person of the deployment, so a hash that somebody else reported first, or a bundle shared by sponsored batches, blocked its real owner | Only batches of the same owner on the same network; a sponsored one is identified by its operation |
-| Medium | Bridge, transfers: a log query refused with HTTP 400 in unknown words no longer reached the next provider of the bridge pool | It is that endpoint's refusal again; only what it says about the range is taken from it |
+| Medium | Follow-up: the claim on a transaction covered every person of the deployment, so a hash that somebody else reported first, or a bundle shared by sponsored batches, blocked its real owner | Only batches of the same owner on the same network; a sponsored one is identified by its operation, or, when the owner paid after all, counted once at reconciliation |
+| Medium | Bridge, transfers: a log query refused with HTTP 400 in unknown words no longer reached the next provider of the bridge pool | It is that endpoint's refusal again, whatever its words or code; only what it says about the range is taken from it |
 | Low | A read that failed late in a narrow bridge scan lost what the pass had covered | Kept |
 | Low | Progress of a later discovery kept a recovery run's duplicate check from advancing | Progress counts from its own first block |
 | Low | Admin: the audited basis of a release was always "archive"; a found transaction was neither named nor checked against other executions; three texts were outdated | Corrected |

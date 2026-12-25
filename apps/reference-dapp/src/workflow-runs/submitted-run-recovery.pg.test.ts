@@ -24,6 +24,8 @@ import { ownedRun } from '../platform/workflow-run-approvals.ts';
 import { ACROSS_DOUBLE_SPOKE_CODE, acrossDouble } from '../delegation/harness/across-double.ts';
 import { createEvmDouble } from '../delegation/harness/evm-double.ts';
 import type { AcrossDepositUserCall } from '../user-funded/bridge-calls.ts';
+import { bridgeProgressOf, observeBridgeDelivery } from '../user-funded/bridge-delivery.ts';
+import type { ChainTransport } from '../delegation/chains.ts';
 import { evmCallsOf, type EvmGroupCalls } from '../user-funded/evm-calls.ts';
 import { WORKFLOW_RUN_ADVANCE_KIND } from './state-machine.ts';
 import { surfacesOf } from './surface-parity.test-harness.ts';
@@ -230,6 +232,16 @@ describe('BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (bridge review): a provider o
     s.faults.range = 100; s.faults.burst = 6;
     for (let pass = 0; pass < 8 && (await s.h.store.byId(s.runId))!.state !== 'COMPLETED'; pass++) { s.h.d.advance(3_600_000); await worker(s, 'DOWN'); }
     await expectCompleted(s, fillHash);
+  }));
+});
+
+describe('BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (security review): a provider that answers a log query with nothing at all', () => {
+  it('did not answer it: the next one is asked, and the delivery is found', withDatabase(async db => {
+    const s = await sent(db), fillHash = s.fill(), prior = bridgeProgressOf((await s.h.store.groups(s.runId))[0]!.outcome);
+    const empty: typeof s.base.rpc = async (method, params) => method === 'eth_getLogs' ? null : s.base.rpc(method, params);
+    const within: NonNullable<ChainTransport['withReadProvider']> = async (_key, observe) => { try { return await observe(empty); } catch { return observe(s.base.rpc); } };
+    const evm = (chain: string): ChainTransport => chain === BASE ? { chain, provenance: 'MOCKED', rpc: empty, withReadProvider: within } : { chain, provenance: 'MOCKED', rpc: s.arb.rpc };
+    expect(await observeBridgeDelivery({ evm }, s.p.group, [], prior)).toMatchObject({ status: 'DELIVERED', transaction: { chain: BASE, hash: fillHash } });
   }));
 });
 

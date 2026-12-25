@@ -33,7 +33,7 @@ import { advanceSolanaSubmission, checkUserOperation, circleAfterClose, earlierS
 import type { EvmGroupCalls } from '../user-funded/evm-calls.ts';
 import type { StepFacts } from '../user-funded/evm-reconcile.ts';
 import { bridgeOf, bridgeProgressOf, observeBridgeDelivery, type BridgeDelivery } from '../user-funded/bridge-delivery.ts';
-import type { BoundResolution, GroupRecord, RunRecord, RunStepRecord, StepOutcome, WorkflowRunStore } from './pg-store.ts';
+import { sponsoredBatch, type BoundResolution, type GroupRecord, type RunRecord, type RunStepRecord, type StepOutcome, type WorkflowRunStore } from './pg-store.ts';
 import { ADVANCE_RETRY_MS, ADVANCE_TRANSIENT_RETRY_MS, AFTER_CLOSE_RETRY_MS, AFTER_CLOSE_WATCH_MS, CIRCLE_OPERATION_NOT_INCLUDED, TERMINAL_RUN, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_SETTLE_MS, groupInFlight, walletBatchUnanswered, type RunState } from './state-machine.ts';
 import { executionRefusal } from '../server/execution-guard.ts';
 import { plannedStrategyOf } from '../user-funded/circle-gas.ts';
@@ -372,6 +372,9 @@ async function submittedGroup(deps: UserFundedPassDeps, run: RunRecord, g: Group
   // Final review (P1): the chain did not revert what was reported, yet it does not match what the owner signed — funds may have moved. Never
   // FAILED (nothing irreversible happened): the group and its steps are UNCERTAIN and the run needs ATTENTION, observed again, never resent.
   if (r.status === 'UNMATCHED') return attention(deps, run, g, stored(r.code));
+  // BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (security review): a batch offered sponsorship that its owner paid for has no operation to tell it by, so its transaction must not be another batch's.
+  if (r.status === 'RECONCILED' && g.strategy === 'EVM_WALLET_BATCH' && g.state !== 'RECONCILED' && sponsoredBatch(prepared) && r.gasPaid?.sponsored !== true
+    && !await deps.store.countsForThisBatch(run.runId, g.groupIndex, r.transactions)) return attention(deps, run, g, 'RECONCILIATION_TRANSACTION_ALREADY_COUNTED');
   // P0 hotfix (E1): a batch that carried a bridge: its source side reconciled above; the bridge step needs its verified destination delivery.
   const sentGroup = r.status === 'RECONCILED' ? r.group ?? (prepared as { group?: EvmGroupCalls }).group ?? null : null;
   const bridge = sentGroup ? bridgeOf(sentGroup) : null;

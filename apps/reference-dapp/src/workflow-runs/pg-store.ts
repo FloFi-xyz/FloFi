@@ -109,6 +109,11 @@ const stepOf = (r: Row): RunStepRecord => ({ runId: String(r.run_id), stepIndex:
 const AFTER_CLOSE_EVENT = 'GROUP_AFTER_CLOSE';
 /** The append-only fact of an unanswered wallet batch's closed window (`recordBatchWindow`). */
 const BATCH_WINDOW_EVENT = 'GROUP_BATCH_WINDOW';
+/** Whether a paymaster was offered for this batch, or for an earlier request of the same group. An offer only: the wallet may still have paid itself. */
+export function sponsoredBatch(prepared: unknown): boolean {
+  const p = prepared as { readonly sponsorship?: unknown; readonly superseded?: unknown } | null;
+  return Boolean(p?.sponsorship) || Array.isArray(p?.superseded) && p.superseded.some(e => (e as { sponsor?: unknown } | null)?.sponsor);
+}
 /** A wallet's answer after the stop that says the batch was taken or sent (never its "not sent"): it outweighs a proof that the batch never ran, whenever it arrives. */
 const answeredAfterStop = (e: { readonly kind?: unknown; readonly detail?: unknown }) => { const d = e.detail as { batchIdReported?: unknown; hashes?: unknown } | null;
   return e.kind === 'GROUP_ANSWER_AFTER_STOP' && (d?.batchIdReported === true || Number(d?.hashes ?? 0) > 0); };
@@ -188,8 +193,7 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
     const { rows: [own] } = await tx.query<{ chain: string; fee_payer: string; prepared: { sponsorship?: unknown; superseded?: unknown } | null }>(
       'SELECT chain, fee_payer, prepared FROM workflow_run_groups WHERE tenant_id = $1 AND run_id = $2 AND group_index = $3', [tenantId, runId, groupIndex]);
     if (!own) return false;
-    const earlier = own.prepared?.superseded;
-    if (own.prepared?.sponsorship || Array.isArray(earlier) && earlier.some(e => (e as { sponsor?: unknown } | null)?.sponsor)) return true;
+    if (sponsoredBatch(own.prepared)) return true;
     for (const hash of [...hashes].sort()) await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify(['flofi.wallet-batch-transaction', tenantId, own.chain, own.fee_payer, hash])]);
     return (await tx.query(`SELECT 1 FROM workflow_run_groups WHERE tenant_id = $1 AND chain = $5 AND fee_payer = $6 AND submission->'hashes' ?| $2::text[] AND (run_id, group_index) <> ($3, $4) LIMIT 1`,
       [tenantId, [...hashes], runId, groupIndex, own.chain, own.fee_payer])).rows.length === 0;
@@ -406,6 +410,16 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
         await event(tx, runId, null, BATCH_WINDOW_EVENT, WALLET_BATCH_ANSWER_RECOVERED, { group: groupIndex, preparedAt: answer.preparedAt, hashes: [answer.hash] });
         return true;
       }),
+    /**
+     * Whether a batch that was offered sponsorship and paid by its owner after all may count these transactions: `claimTransactions` let its report through because an operation would have
+     * identified it. Then one transaction still belongs to one batch of the owner: the one already reconciled from it, else the one reported first.
+     */
+    countsForThisBatch: async (runId: string, groupIndex: number, hashes: readonly string[]): Promise<boolean> =>
+      (await db.query(`SELECT 1 FROM workflow_run_groups g JOIN workflow_run_groups o ON o.tenant_id = g.tenant_id AND o.chain = g.chain AND o.fee_payer = g.fee_payer
+          AND (o.run_id, o.group_index) <> (g.run_id, g.group_index) AND o.submission->'hashes' ?| $4::text[]
+        WHERE g.tenant_id = $1 AND g.run_id = $2 AND g.group_index = $3
+          AND (o.state = 'RECONCILED' OR (o.submission->>'submittedAt', o.run_id, o.group_index) < (g.submission->>'submittedAt', g.run_id, g.group_index)) LIMIT 1`,
+      [tenantId, runId, groupIndex, [...hashes]])).rows.length === 0,
     /**
      * What the chain showed of an unanswered batch AFTER its group closed as unknown. Kept once as an append-only fact beside the closed group, as a Circle-paid
      * operation's is (`recordAfterClose`): the group, its steps and the run never change. Refused (false) when the wallet answered after the stop: that answer

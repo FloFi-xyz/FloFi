@@ -222,16 +222,16 @@ async function observeDestination(rpc: ChainTransport['rpc'], profile: RouterPro
       const end = () => scanFrom + spans[narrowed]! - 1n < latest ? scanFrom + spans[narrowed]! - 1n : latest;
       const read = (): Promise<unknown> => rpc('eth_getLogs', [{ address: pair.destination.spokePool, fromBlock: tag(scanFrom), toBlock: tag(end()),
         topics: [TOPIC.filledRelay, word(BigInt(pair.source.chainId)), word(BigInt(progress.depositId))] }]);
-      let logs: unknown;
+      let logs: unknown, stopped = false;
       for (;;) {
         try { logs = await read(); break; } catch (cause) {
           if (logRangeRefused(cause) && narrowed < spans.length - 1) { narrowed++; continue; }
           // A provider of narrow ranges that stops answering midway keeps what it did answer: read again from the start, it would stop at the same block for ever.
           if (!narrowed || scanFrom === covering) throw cause;
-          logs = null; break;
+          stopped = true; break;
         }
       }
-      if (logs === null) break;
+      if (stopped) break;
       const to = end();
       if (!Array.isArray(logs)) throw new Error('BRIDGE_RPC_INVALID');
       for (const entry of logs) {

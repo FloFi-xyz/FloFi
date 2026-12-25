@@ -157,6 +157,21 @@ describe('BUILD-FLOFI-EXECUTION-RECONCILIATION-003: the wallet executed the batc
       expect(await s.h.store.groupTransition(runId, 0, ['AUTHORIZED'], 'SUBMITTED', { submission: { kind: 'EVM_WALLET_BATCH', batchId: p.request.id, hashes: [hash], submittedAt: s.h.d.now().toISOString() } })).toMatchObject({ state: 'SUBMITTED' });
     }
   }));
+  it('offered sponsorship but paid by the owner, one transaction still completes one run', withDatabase(async db => {
+    const s = await handedOut(db), other = await s.another(), hash = await s.executes();
+    // FloFi's paymaster was offered and sponsored nothing: the wallet paid by itself.
+    Object.assign(s.h.runs.userFunded!, { sponsorship: { operations: async () => [], settle: async () => undefined } });
+    await db.query('ALTER TABLE workflow_run_groups DISABLE TRIGGER USER');
+    await db.query(`UPDATE workflow_run_groups SET prepared = prepared || '{"sponsorship":{"grantId":"grant-synthetic","paymaster":"0x${'d4'.repeat(20)}"}}'::jsonb WHERE run_id = ANY($1::text[])`, [[s.runId, other.runId]]);
+    await db.query('ALTER TABLE workflow_run_groups ENABLE TRIGGER USER');
+    for (const { approval, p } of [s, other]) {
+      await workflowRunUserFundedAuthorize(s.h.surface, approval.approvalId, s.wallets, 0, { kind: 'EVM_WALLET_BATCH', batchId: p.request.id });
+      await workflowRunUserFundedReport(s.h.surface, approval.approvalId, s.wallets, 0, [hash]);
+    }
+    expect(await s.h.store.byId(s.runId)).toMatchObject({ state: 'COMPLETED' });
+    expect(await s.h.store.byId(other.runId)).toMatchObject({ state: 'ATTENTION', code: 'RECONCILIATION_TRANSACTION_ALREADY_COUNTED' });
+    expect((await s.h.store.steps(other.runId)).map(x => x.state)).not.toContain('RECONCILED');
+  }));
   it('its owner ends the workflow before the worker looked: it is reconciled, never ended as unknown', withDatabase(async db => {
     const s = await handedOut(db); await s.executes(); await s.windowCloses();
     await expect(workflowRunCancel(s.h.surface, s.approval.approvalId, s.wallets)).rejects.toThrow('WORKFLOW_RUN_GROUP_IN_FLIGHT');
