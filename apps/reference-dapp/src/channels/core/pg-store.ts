@@ -138,12 +138,13 @@ export function createPgChannelStore(db: Database, tenantId: string): ChannelSto
       await db.query(`UPDATE channel_conversations SET lease_token = NULL, lease_until = NULL WHERE tenant_id = $1 AND conversation_id = $2 AND lease_token = $3`,
         [tenantId, conversationId, token]);
     },
-    async claimDue(conversationId, now, limit, kinds) {
+    async claimDue(conversationId, now, limit, kinds, outsideTurn = false) {
       const rows = (await db.query(`UPDATE channel_outbox SET status = 'SENDING', updated_at = $3 WHERE (tenant_id, outbox_id) IN (
           SELECT tenant_id, outbox_id FROM channel_outbox WHERE tenant_id = $1 AND conversation_id = $2 AND kind = ANY($5::text[])
             AND status = 'PENDING' AND next_attempt_at <= $3
+            AND NOT ($6::boolean AND kind = 'APPROVAL' AND EXISTS (SELECT 1 FROM channel_conversations c WHERE c.tenant_id = $1 AND c.conversation_id = $2 AND c.lease_until > $3))
           ORDER BY created_at, sequence FOR UPDATE SKIP LOCKED LIMIT $4)
-        RETURNING *`, [tenantId, conversationId, now, limit, [...kinds]])).rows;
+        RETURNING *`, [tenantId, conversationId, now, limit, [...kinds], outsideTurn])).rows;
       return rows.map(outboxOf).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.sequence - b.sequence);
     },
     async waitingBehind(conversationId, kinds, claimed) {
@@ -246,10 +247,10 @@ export function createPgChannelStore(db: Database, tenantId: string): ChannelSto
           [tenantId, ago(86_400_000)]);
       });
     },
-    async strandedConversations(now, limit) {
+    async strandedConversations(now, limit, receivedBefore = now) {
       return (await db.query(`SELECT c.conversation_id, c.channel FROM channel_conversations c WHERE c.tenant_id = $1 AND (c.lease_until IS NULL OR c.lease_until <= $2)
-        AND EXISTS (SELECT 1 FROM channel_events e WHERE e.tenant_id = c.tenant_id AND e.conversation_id = c.conversation_id AND e.status = 'PENDING')
-        ORDER BY c.last_activity_at LIMIT $3`, [tenantId, now, limit])).rows.map(refOf);
+        AND EXISTS (SELECT 1 FROM channel_events e WHERE e.tenant_id = c.tenant_id AND e.conversation_id = c.conversation_id AND e.status = 'PENDING' AND e.received_at <= $4)
+        ORDER BY c.last_activity_at LIMIT $3`, [tenantId, now, limit, receivedBefore])).rows.map(refOf);
     },
     async dueConversations(now, staleBefore, limit) {
       // A conversation whose turn holds the lease is left alone: that turn delivers its own messages (an approval link lives only there).

@@ -129,16 +129,19 @@ function transferCard(recipient: string | undefined, amount: BitcoinTransferAmou
 export type BitcoinSendAsked = { readonly intent: BitcoinChatIntent; readonly recipient?: string; readonly amount?: BitcoinTransferAmount;
   readonly severalAddresses?: boolean; readonly severalSaved?: boolean; readonly invalidAmount?: boolean;
   /** BUILD-BITCOIN-WALLET-005: every payment of a batch, or that not all of them could be told from the person's own words. */
-  readonly payments?: readonly BitcoinPaymentLine[]; readonly paymentsUnclear?: boolean; readonly fee?: BitcoinFeeChoice; readonly raiseFee?: boolean };
+  readonly payments?: readonly BitcoinPaymentLine[]; readonly paymentsUnclear?: boolean; readonly fee?: BitcoinFeeChoice; /** They named a fee that is not a rate. */ readonly feeUnread?: boolean; readonly raiseFee?: boolean };
 export function bitcoinSendTurnOf(asked: BitcoinSendAsked): BitcoinChatTurn {
   if (asked.intent !== 'SEND') { const turn = cardOf(asked.intent); return asked.raiseFee && turn.kind === 'CARD' ? { ...turn, card: { ...turn.card, raiseFee: true } } : turn; }
   if (asked.paymentsUnclear) return refuse('BITCOIN_BATCH_UNCLEAR', 'I could not match every amount to its address. Write each amount with its address, for example: 0.001 BTC to <address> and 0.002 BTC to <address>.',
     'Não consegui ligar cada valor ao seu endereço. Escreva cada valor com o seu endereço, por exemplo: 0,001 BTC para <endereço> e 0,002 BTC para <endereço>.');
-  if (asked.payments) return batchCard(asked.payments, asked.fee);
+  if (asked.payments) return withFeeNote(batchCard(asked.payments, asked.fee), asked.feeUnread);
   if (asked.severalAddresses) return SEVERAL_ADDRESSES();
   const recipient = asked.recipient === undefined ? undefined : recipientOf(asked.recipient);
-  return typeof recipient === 'object' ? recipient : transferCard(recipient, asked.amount, asked, asked.fee);
+  return withFeeNote(typeof recipient === 'object' ? recipient : transferCard(recipient, asked.amount, asked, asked.fee), asked.feeUnread);
 }
+/** The card opens with the standard fee, and says that the one they named was not taken. */
+const withFeeNote = (turn: BitcoinChatTurn, unread: boolean | undefined): BitcoinChatTurn => unread && turn.kind === 'CARD' ? { ...turn, notes: {
+  EN: [...turn.notes.EN, 'The fee was not read as a rate in sat/vB: choose it below.'], PT: [...turn.notes.PT, 'A taxa não foi lida como um valor em sat/vB: escolha abaixo.'] } } : turn;
 
 /**
  * The chat turn for a native BTC request, or null when the message is not one (it then goes to the other readers and the Copilot unchanged).

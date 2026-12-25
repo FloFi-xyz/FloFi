@@ -45,7 +45,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   BITCOIN_WALLET_REJECTED: 'You declined in {0}. Nothing was sent.',
   // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P04): refusals the generic sentence hid.
   BITCOIN_WALLET_SIGNING_UNAVAILABLE: 'Bridging from the FloFi embedded Bitcoin wallet is not available yet. Connect UniSat, Xverse or Leather to bridge from Bitcoin.',
-  BITCOIN_TRANSFER_FEE_RATE_INVALID: 'Enter a rate from 1 to 10,000 sat/vB, with at most 3 decimal places.',
+  BITCOIN_TRANSFER_FEE_RATE_INVALID: 'Enter a rate from 1 to 10,000 sat/vB, with at most 2 decimal places.',
   BITCOIN_WALLET_SIGNING_FAILED: '{0} did not return a signed transaction. Nothing was sent.',
   BITCOIN_WALLET_PROOF_REQUIRED: 'Reconnect your Bitcoin wallet to use this address.',
   EXECUTION_PAUSED: 'New transactions are paused on FloFi right now. Nothing was sent.',
@@ -164,6 +164,8 @@ export function BitcoinBridge({ owner, wallet = 'UNISAT', currentPrivyToken, def
   const relayFees = review ? review.providerFees.filter(f => f.included && f.decimals === 8).reduce((sum, f) => sum + BigInt(f.amount), 0n) : 0n;
   // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a status question shows the latest run alone (no new quote form); a locked request shows its own run only.
   const statusOnly = trackLatest && !locked;
+  // A locked card is one order: once its deposit is out, nothing here may take its status away or quote it again.
+  const placed = Boolean(locked && record && (record.submittedAt || bitcoinBridgeObserving(record)));
   return <section aria-busy={busy} aria-labelledby={`${form}-title`}>
     <h3 id={`${form}-title`}>{t('Bridge from Bitcoin')}</h3>
     <p className={styles.note}>{t('Native BTC only, through Relay. You sign one Bitcoin transaction in {0}; delivery is verified on the destination network.', walletName)}</p>
@@ -182,14 +184,14 @@ export function BitcoinBridge({ owner, wallet = 'UNISAT', currentPrivyToken, def
     <div className={styles.controls}>
       <label>{t('Amount')}<input inputMode="decimal" value={share !== null ? '' : typed} disabled={busy} placeholder={share !== null ? t('{0}% of spendable', share) : ''}
         onChange={event => { setShare(null); setTyped(event.target.value); drop(); }}/></label>
-      <select aria-label={t('Amount unit')} value={unit} disabled={busy} onChange={event => setUnit(event.target.value as 'BTC' | 'SATS')}>
+      <select aria-label={t('Amount unit')} value={unit} disabled={busy} onChange={event => { setUnit(event.target.value as 'BTC' | 'SATS'); drop(); }}>
         <option value="BTC">BTC</option><option value="SATS">sats</option></select>
       <button type="button" className="ux-button ux-button-small" disabled={busy} aria-pressed={share === 50} onClick={() => { setShare(50); drop(); }}>{t('Half')}</button>
       <button type="button" className="ux-button ux-button-small" disabled={busy} aria-pressed={share === 100} onClick={() => { setShare(100); drop(); }}>{t('Max')}</button>
     </div>
     <label>{t('Recipient on {0}', network.name)}<input value={recipient} disabled={busy} spellCheck={false} onChange={event => { setRecipient(event.target.value); drop(); }}/></label></>}
-    <div className={styles.bitcoinSend}><BitcoinFeePicker rates={rates} choice={fee} disabled={busy} onChoice={choice => { setFee(choice); drop(); }}/></div>
-    <div className={styles.controls}><button type="button" className="ux-button ux-button-small" disabled={busy || !fee || (!locked && (!recipient.trim() || (share === null && !typed.trim())))}
+    <div className={styles.bitcoinSend}><BitcoinFeePicker rates={rates} choice={fee} disabled={busy || placed} onChoice={choice => { setFee(choice); drop(); }}/></div>
+    <div className={styles.controls}><button type="button" className="ux-button ux-button-small" disabled={busy || placed || !fee || (!locked && (!recipient.trim() || (share === null && !typed.trim())))}
       onClick={() => void quote()}>{t('Get quote')}</button></div></>}
     {review && output && <dl className={styles.identity} aria-label={t('Bridge review')}>
       <div><dt>{t('You send')}</dt><dd>{btc(review.amountSats)}</dd></div>

@@ -10,7 +10,7 @@ export type BitcoinHoldings = {
   readonly confirmedSats: string; /** The mempool's net effect on the wallet, signed. */ readonly pendingSats: string;
   /** Verified plain bitcoin no transfer holds. Null: not read here, `code` says why. */ readonly spendableSats: string | null;
   /** Verified plain bitcoin held by the account's own transfers in progress. */ readonly reservedSats: string | null;
-  /** The rest of the confirmed balance: coins that carry inscriptions, Runes or another asset, or that FloFi could not tell are plain bitcoin, or that wait. FloFi never spends them. */
+  /** The rest of the confirmed balance: coins that carry inscriptions, Runes or another asset, or that FloFi could not tell are plain bitcoin, or that a transaction is already spending. FloFi never spends them. */
   readonly protectedSats: string | null;
   readonly observedAt: string; readonly code: string | null };
 

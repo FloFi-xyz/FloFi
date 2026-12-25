@@ -425,13 +425,17 @@ function bodyOf(context: Context): Piece[] {
 }
 /** BUILD-BITCOIN-WALLET-005 (P07): asked about bitcoin, or about what can be used: what the mempool would change and what of the native balance can be spent, over every wallet that was read. */
 function bitcoinLines({ w, scope, report }: Context): Piece[] {
-  const list = typeof scope.wallet === 'number' ? (report.snapshot.bitcoin ?? []).filter(item => item.wallet === (scope.wallet as number) - 1) : report.snapshot.bitcoin ?? [];
-  if (!list.length || !(scope.assets?.includes('BTC') || scope.networks?.includes('bitcoin') || scope.ask === 'AVAILABLE' && !scope.assets && !scope.networks)) return [];
+  const chosen = (index: number) => scope.wallet === undefined || (typeof scope.wallet === 'number' ? index + 1 === scope.wallet : report.snapshot.wallets[index]?.origin === (scope.wallet === 'OTHERS' ? 'ACCOUNT' : 'CONNECTED'));
+  const held = (report.snapshot.bitcoin ?? []).filter(item => chosen(item.wallet)), elsewhere = Boolean(scope.protocols?.length || scope.networks?.length && !scope.networks.includes('bitcoin'));
+  if (!held.length || elsewhere || !(scope.assets?.includes('BTC') || scope.networks?.includes('bitcoin') || scope.ask === 'AVAILABLE' && !scope.assets)) return [];
+  // FloFi's own Bitcoin wallet only receives, so it has no part to spend; a wallet that could not be read leaves the parts unknown, and that is said where they are read at all.
+  const list = held.filter(item => item.code !== 'BITCOIN_WALLET_SIGNING_UNAVAILABLE'), unread = w.place === 'WEB' && list.some(item => item.spendableSats === null);
   const amount = (sats: bigint) => `${sats < 0n ? '−' : ''}${formatTokenAmount((sats < 0n ? -sats : sats).toString(), 8, w.language)} BTC`, of = (part: Parameters<typeof holdingsTotal>[1]) => holdingsTotal(list, part);
-  const pending = of('pendingSats')!, spendable = of('spendableSats'), reserved = of('reservedSats'), kept = of('protectedSats');
+  const pending = holdingsTotal(held, 'pendingSats')!, spendable = of('spendableSats'), reserved = of('reservedSats'), kept = of('protectedSats');
   return lines([...pending === 0n ? [] : [w.t('Native bitcoin waiting to confirm: {0}. It is not in these figures yet.', amount(pending))],
-    ...spendable === null ? [] : [w.t('Native bitcoin you can spend now: {0}.', amount(spendable))], ...reserved ? [w.t('Reserved by your transfers in progress: {0}.', amount(reserved))] : [],
-    ...kept ? [w.t('Protected, because it carries another asset or is not verified yet: {0}.', amount(kept))] : []]);
+    ...unread ? [w.t('What you can spend of your native bitcoin could not be read now.')] : [],
+    ...spendable === null || !list.length ? [] : [w.t('Native bitcoin you can spend now: {0}.', amount(spendable))], ...reserved ? [w.t('Reserved by your transfers in progress: {0}.', amount(reserved))] : [],
+    ...kept ? [w.t('Protected or in use, because it is being spent, carries another asset or is not verified yet: {0}.', amount(kept))] : []]);
 }
 /** The gaps a person cannot act on, whose names one line holds. */
 const UNREAD: ReadonlySet<string> = new Set([SNAPSHOT_TEXT.networks, SNAPSHOT_TEXT.networksPartly, SNAPSHOT_TEXT.tokensPartly, SNAPSHOT_TEXT.protocols, SNAPSHOT_TEXT.protocolsPartly, SNAPSHOT_TEXT.protocolsOff, SNAPSHOT_TEXT.receipts, SNAPSHOT_TEXT.networksOff]);

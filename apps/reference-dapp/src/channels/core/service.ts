@@ -38,6 +38,8 @@ export function readyLine(step: WorkflowStep, language: ChannelLanguage): string
     return pt ? `Converter ${d.input.amount} BTC (Bitcoin) → ${symbol} na ${network.name}${to} · assinatura na sua carteira Bitcoin, na FloFi`
       : `Convert ${d.input.amount} BTC (Bitcoin) → ${symbol} on ${network.name}${to} · signed in your own Bitcoin wallet, in FloFi`;
   }
+  // BUILD-BITCOIN-WALLET-005 (P04): each payment of a batch in its own line, whole: the picture shortens the addresses.
+  if (d.type === 'BATCH_PAYMENT' && d.input.network === 'Bitcoin') return [line, ...d.input.payments.map(payment => `${payment.amount} BTC → ${payment.recipient}`)].join('\n');
   if (d.type === 'TRANSFER' && d.input.network === 'Bitcoin')
     return `${line} · ${language === 'PT' ? 'endereço Bitcoin' : 'Bitcoin address'} ${d.input.recipient}`;
   return d.type === 'UNIVERSAL_BRIDGE' && UNIVERSAL_NETWORKS[d.input.destination].ecosystem === 'BITCOIN' && d.input.recipient

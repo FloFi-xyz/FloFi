@@ -49,14 +49,16 @@ export async function portfolioAnswer(access: TelegramPortfolio, intent: Portfol
 }
 /** One read of the wallets the grant holds, for whichever answer needs it: the portfolio itself, or what its assets could earn (`domain/yield-chat-text.ts`). */
 export async function grantedReport(access: TelegramPortfolio, networks: readonly string[] | undefined): Promise<PortfolioReadResult> {
-  const bitcoin = access.bitcoin && (!networks?.length || networks.includes('bitcoin')) ? [{ namespace: 'bip122' as const, address: access.bitcoin }] : [], { wallets: others, omitted } = readable(access.wallets, networks ?? [], MAX_WALLETS - bitcoin.length);
+  const bitcoin = access.bitcoin && (!networks?.length || networks.includes('bitcoin')) ? [{ namespace: 'bip122' as const, address: access.bitcoin }] : [];
+  // A question about Bitcoin alone needs no other wallet, and none is missing from its answer.
+  const { wallets: others, omitted } = bitcoin.length && networks?.length && networks.every(network => network === 'bitcoin') ? { wallets: [], omitted: 0 } : readable(access.wallets, networks ?? [], MAX_WALLETS - bitcoin.length);
   const wallets = [...others, ...bitcoin], result = await access.port.snapshot?.(wallets.map(({ namespace, address }): SnapshotWallet => ({ namespace, address, verified: true, origin: 'ACCOUNT' })))
     .catch(() => null) ?? null;
   if (!result?.ok) return { ok: false, code: result?.code ?? 'PORTFOLIO_UNAVAILABLE' };
   // Test data, or an answer about any wallet that was not asked for, is never shown as this person's.
   const asked = new Set(wallets.map(walletKey));
   if (result.snapshot.mocked || result.snapshot.wallets.length !== asked.size || !result.snapshot.wallets.every(wallet => asked.has(walletKey(wallet)))) return { ok: false, code: 'PORTFOLIO_INVALID_RESPONSE' };
-  return { ok: true, report: { snapshot: result.snapshot, omittedWallets: omitted, bitcoin: bitcoin.length ? 'READ' : 'NONE' } };
+  return { ok: true, report: { snapshot: result.snapshot, omittedWallets: omitted, bitcoin: access.bitcoin ? 'READ' : 'NONE' } };
 }
 const walletKey = (wallet: { readonly namespace: string; readonly address: string }) => `${wallet.namespace}:${wallet.namespace === 'eip155' ? wallet.address.toLowerCase() : wallet.address}`;
 

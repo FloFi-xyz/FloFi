@@ -34,30 +34,36 @@ const brokenKey = (run: string): boolean => {
  * Every key written in pieces, however short and whatever short thing stands between them (spaces, line breaks, quotes, "+", characters nobody sees). A Solana key proves
  * itself: its last 32 bytes are the public key of its first 32. So nothing else is ever taken for one, and lists of addresses stay. Only a run a random key could be is computed.
  */
-const PIECE = /[A-Za-z0-9]+/g, MAX_GAP = 8, KEY_LENGTH = { min: 84, max: 88 }, ALL_BASE58 = new RegExp(`^${DIGIT}+$`);
+const PIECE = /[A-Za-z0-9]+/g, MAX_GAP = 8, /** Ordinary text costs almost none; one made to cost many is withheld from there on. */ MAX_PROOFS = 400, KEY_LENGTH = { min: 84, max: 88 }, ALL_BASE58 = new RegExp(`^${DIGIT}+$`);
 function provenKeys(text: string): readonly { readonly start: number; readonly end: number }[] {
   if (text.length < KEY_LENGTH.min) return [];
   const pieces = [...text.matchAll(PIECE)].map(match => ({ run: match[0], start: match.index, end: match.index + match[0].length, base58: match[0].length <= KEY_LENGTH.max && ALL_BASE58.test(match[0]) }));
-  const found: { start: number; end: number }[] = [];
+  const found: { start: number; end: number }[] = []; let proofs = 0;
   for (let i = 0; i < pieces.length; i++) {
     for (let joined = '', j = i; j < pieces.length; j++) {
       const piece = pieces[j]!;
       if (!piece.base58 || j > i && piece.start - pieces[j - 1]!.end > MAX_GAP) break;
       joined += piece.run;
       if (joined.length > KEY_LENGTH.max) break;
-      if (joined.length >= KEY_LENGTH.min && /[1-9]/.test(joined) && (joined.match(/[A-Z]/g)?.length ?? 0) >= 8 && isSolanaSecretKey(joined)) { found.push({ start: pieces[i]!.start, end: piece.end }); i = j; break; }
+      if (joined.length >= KEY_LENGTH.min && /[1-9]/.test(joined) && (joined.match(/[A-Z]/g)?.length ?? 0) >= 8) {
+        if (++proofs > MAX_PROOFS) return [...found, { start: pieces[i]!.start, end: text.length }];
+        if (!isSolanaSecretKey(joined)) continue;
+         found.push({ start: pieces[i]!.start, end: piece.end }); i = j; break; }
     }
   }
   return found;
 }
 
+/** A Bech32 address is read whole, by its checksum: a piece of it between a "0" and an "l" may have the shape of a key. */
+const SCAN = `(?<![A-Za-z0-9])[bB][cC]1[02-9ac-hj-np-zAC-HJ-NP-Z]{8,87}(?![A-Za-z0-9])|${EXPORTED}`;
+const isKey = (match: string): boolean => !/^bc1/i.test(match) || parseBitcoinAddress(match) === null && new RegExp(EXPORTED).test(match);
 /** Whether a text holds a private key in one of these shapes, or something that cannot be told from one. */
-export const holdsExportedKey = (text: string): boolean => new RegExp(EXPORTED).test(text) || [...text.matchAll(BROKEN_RUN)].some(([run]) => brokenKey(run)) || provenKeys(text).length > 0;
+export const holdsExportedKey = (text: string): boolean => [...text.matchAll(new RegExp(SCAN, 'g'))].some(([match]) => isKey(match)) || [...text.matchAll(BROKEN_RUN)].some(([run]) => brokenKey(run)) || provenKeys(text).length > 0;
 
 export const WITHHELD_KEY = '[withheld]';
 /** The same text without any of them. */
 export const withoutExportedKeys = (text: string): string => provenKeys(text).reduceRight((kept, { start, end }) => kept.slice(0, start) + WITHHELD_KEY + kept.slice(end), text)
-  .replace(new RegExp(EXPORTED, 'g'), WITHHELD_KEY).replace(BROKEN_RUN, run => brokenKey(run) ? WITHHELD_KEY : run);
+  .replace(new RegExp(SCAN, 'g'), match => isKey(match) ? WITHHELD_KEY : match).replace(BROKEN_RUN, run => brokenKey(run) ? WITHHELD_KEY : run);
 
 /**
  * The last check before a model provider, shared by both adapters: a request whose conversation or tool answers still hold such a key leaves without

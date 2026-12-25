@@ -12,7 +12,7 @@
  * any change to what is sent or to the fee ends the Review it had (also on the server); a pending transfer can be given a higher fee, as a new Review.
  */
 import { revalidatePortfolio, watchPortfolio } from '../../appv2/portfolio-store';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { bitcoinTransferBegin, bitcoinTransferInvalidate, bitcoinTransferList, bitcoinTransferObserve, bitcoinTransferRebroadcast, bitcoinTransferReview, bitcoinTransferSimulate,
   bitcoinTransferSpendable, bitcoinTransferStatus, bitcoinTransferSubmit, bitcoinTransferWalletFailure, bitcoinUsdPrice } from '../../app/bitcoin-transfer-action';
 import { listSavedRecipients } from '../../app/recipient-action';
@@ -23,7 +23,7 @@ import { BITCOIN_EXPLORER_TX, bitcoinTransferPhaseLabel, bitcoinTransferView } f
 import { useLocale } from '../../i18n/locale';
 import type { BitcoinSpendable, BitcoinTransferRecord } from '../../server/bitcoin-wallet/transfer-service';
 import { bitcoinConnector, signWith, walletCode, type BitcoinConnectorId } from './bitcoin-connectors';
-import { BitcoinFeeHelp, FEE_HELP_REFUSALS } from './bitcoin-fee-help';
+import { BitcoinFeeHelp, FEE_HELP_REFUSALS, StepHeading } from './bitcoin-fee-help';
 import { BITCOIN_FEE_LABELS, BitcoinFeePicker } from './bitcoin-fee-picker';
 import styles from './portfolio-widget.module.css';
 
@@ -55,7 +55,6 @@ const MESSAGES: Readonly<Record<string, string>> = {
   BITCOIN_TRANSFER_APPROVAL_ALREADY_USED: 'This approval already has a transaction, sent or waiting for a signature. Check it before paying again.',
   BITCOIN_WALLET_SIGNING_UNAVAILABLE: 'Sending from the FloFi embedded Bitcoin wallet is not available yet. Export it, or connect UniSat, Xverse or Leather to send.',
   BITCOIN_WALLET_ADDRESS_UNSUPPORTED: 'Sending is available from a Native SegWit (bc1q), Nested SegWit (3…) or Taproot (bc1p) address.',
-  BITCOIN_WALLET_PROOF_REQUIRED: 'Reconnect your Bitcoin wallet to use this address.',
   BITCOIN_ADDRESS_INVALID: 'Enter a valid Bitcoin Mainnet address (bc1…, 1… or 3…). Testnet addresses are not accepted.',
   BITCOIN_TRANSFER_RECIPIENT_IS_SOURCE: 'The recipient is this same wallet. Choose another address.',
   BITCOIN_TRANSFER_AMOUNT_INVALID: 'Enter an amount above zero with at most 8 decimal places.',
@@ -70,8 +69,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   BITCOIN_TRANSFER_OUTPOINT_RESERVED: 'Some of these coins are reserved by another transfer in progress. Estimate again.',
   BITCOIN_TRANSFER_WALLET_CHANGED: 'The selected wallet changed since the estimate. Estimate again.',
   BITCOIN_TRANSFER_TRANSACTION_CHANGED: 'The signed transaction does not match your Review. Nothing was sent.',
-  BITCOIN_TRANSFER_BUSY: 'This transfer is being updated in another tab. Try again in a moment.',
-  BITCOIN_TRANSFER_FEE_RATE_INVALID: 'Enter a rate from 1 to 10,000 sat/vB, with at most 3 decimal places.',
+  BITCOIN_TRANSFER_FEE_RATE_INVALID: 'Enter a rate from 1 to 10,000 sat/vB, with at most 2 decimal places.',
   BITCOIN_TRANSFER_RECIPIENT_REPEATED: 'An address appears more than once in this batch. Pay each recipient once.',
   ...FEE_HELP_REFUSALS,
   EXECUTION_PAUSED: 'New transactions are paused on FloFi right now. Nothing was sent.',
@@ -107,6 +105,9 @@ export function BitcoinSend({ locked = false, onContinue, handoffId, owner, wall
   const [formOpen, setFormOpen] = useState(showForm);
   const [price, setPrice] = useState<number | null>(null);
   useEffect(() => { void bitcoinUsdPrice().then(result => { if (result.ok) setPrice(result.value.usd); }).catch(() => undefined); }, []);
+  /** An approval is looked up before anything can be estimated for it: it may already have its transaction. */
+  const [lookup, setLookup] = useState<'READING' | 'FAILED' | 'DONE'>(handoffId ? 'READING' : 'DONE');
+  /** The last step was opened by a press here, so the next one takes the focus. */ const [stepped, setStepped] = useState(false);
   const pending = useRef(false);
   const token = useRef(currentPrivyToken);
   useEffect(() => { token.current = currentPrivyToken; }, [currentPrivyToken]);
@@ -141,11 +142,12 @@ export function BitcoinSend({ locked = false, onContinue, handoffId, owner, wall
   const loadHistory = useCallback(async () => {
     if (locked && !handoffId) return;
     const result = await bitcoinTransferList().catch(() => null);
-    if (!result?.ok) return;
+    if (!result?.ok) { if (locked) setLookup('FAILED'); return; }
     if (locked) {
       // An approval is one payment: opened again, it shows the transaction it already has instead of a form that could make another.
       const paid = approvalTransfer(result.value.filter(item => item.review.handoffId === handoffId));
-      if (paid) { setRecord(current => current ?? paid); void refreshOne(paid.id); }
+      if (paid) { setRecord(current => current && !['REVIEW', 'CANCELLED'].includes(bitcoinTransferView(current, 6).phase) ? current : paid); void refreshOne(paid.id); }
+      setLookup('DONE');
       return;
     }
     const mine = result.value.filter(item => item.review.owner === owner);
@@ -154,13 +156,14 @@ export function BitcoinSend({ locked = false, onContinue, handoffId, owner, wall
     for (const item of mine.filter(entry => bitcoinTransferView(entry, 6).observing).slice(0, 3)) void refreshOne(item.id);
     if (trackLatest) setRecord(current => current ?? mine.find(item => bitcoinTransferView(item, 6).observing) ?? null);
   }, [owner, trackLatest, refreshOne, locked, handoffId]);
+  // Its own effect: the balance is read again for each fee, and nothing else is.
+  useEffect(() => { void loadSpendable(); }, [loadSpendable]);
   useEffect(() => {
-    void loadSpendable();
     void loadHistory();
     void listSavedRecipients().then(result => {
       if (result.ok) setSaved(result.value.filter(item => item.ecosystem === 'BITCOIN').map(({ id, label, address }) => ({ id, label, address })));
     }).catch(() => undefined);
-  }, [loadSpendable, loadHistory]);
+  }, [loadHistory]);
 
   const finalDepth = spendable?.finalConfirmations ?? 6;
   const view = record ? bitcoinTransferView(record, finalDepth) : null;
@@ -183,7 +186,7 @@ export function BitcoinSend({ locked = false, onContinue, handoffId, owner, wall
     pending.current = true;
     setBusy(true);
     setNotice(null);
-    try { await work(); } catch (cause) { setNotice(message(cause)); }
+    try { await work(); } catch (cause) { setNotice(message(cause)); if (handoffId && cause instanceof Error && cause.message === 'BITCOIN_TRANSFER_APPROVAL_ALREADY_USED') void loadHistory(); }
     finally { pending.current = false; setBusy(false); }
   }
 
@@ -236,7 +239,12 @@ export function BitcoinSend({ locked = false, onContinue, handoffId, owner, wall
   const review = record?.review, recovery = review?.recovery;
   const expired = review ? Date.now() >= Date.parse(review.expiresAt) : false;
   const windowOf = (blocks: number | null) => { const { text, values } = bitcoinFeeWindow(blocks); return t(text, ...values); };
-  const editing = !raising && !recovery && (!record || view?.phase === 'REVIEW' || view?.phase === 'CANCELLED');
+  /** From a version with a higher fee back to the transfer it was for, as the server has it now. */
+  const backTo = (id: string) => {
+    setStepped(true); setRecord(history.find(item => item.id === id) ?? null);
+    void bitcoinTransferStatus(id).then(current => { if (current.ok) setRecord(current.value); }).catch(() => undefined);
+  };
+  const editing = lookup === 'DONE' && !raising && !recovery && (!record || view?.phase === 'REVIEW' || view?.phase === 'CANCELLED');
   return <section aria-busy={busy} aria-labelledby={`${form}-title`}>
     <h3 id={`${form}-title`}>{t(payments ? 'Batch Payment in Bitcoin' : 'Send Bitcoin')}</h3>
     {spendable ? <dl className={styles.identity}>
@@ -247,10 +255,14 @@ export function BitcoinSend({ locked = false, onContinue, handoffId, owner, wall
     </dl> : !notice && <p className={styles.note} role="status">{t('Reading spendable bitcoin…')}</p>}
     <p className={styles.note}>{t('Only plain bitcoin is spendable: coins carrying inscriptions, Runes or other assets are never selected.')}</p>
     {price !== null && <p className={styles.note}>{t('US dollar values use CoinGecko’s native Bitcoin price and are for reference only.')}</p>}
+    {lookup === 'READING' && !record && <p className={styles.note} role="status">{t('Checking whether this approval already has a transaction…')}</p>}
+    {lookup === 'FAILED' && !record && <div className={styles.controls}><p className={styles.note} role="alert">{t('FloFi could not check whether this approval already has a transaction.')}</p>
+      <button type="button" className="ux-button ux-button-small" onClick={() => { setLookup('READING'); void loadHistory(); }}>{t('Try again')}</button></div>}
     {!formOpen ? <div className={styles.controls}><button type="button" className="ux-button ux-button-small" onClick={() => setFormOpen(true)}>
       {t('Send Bitcoin')}</button></div>
     : editing ? <form className={styles.bitcoinSend} onSubmit={event => { event.preventDefault(); void estimate(); }}>
-      {payments ? <Payments payments={payments} price={price}/> : <>
+      {/* The Review below lists them again, as they will be signed: once is enough. */}
+      {payments ? view?.phase !== 'REVIEW' && <Payments payments={payments} price={price}/> : <>
       <label htmlFor={`${form}-recipient`}>{t('Recipient Bitcoin address')}</label>
       <input id={`${form}-recipient`} readOnly={locked || busy} value={recipient} spellCheck={false} autoComplete="off" placeholder={t('Bitcoin address (bc1…, 1… or 3…)')}
         onChange={event => { setRecipient(event.currentTarget.value); drop(); }}/>
@@ -277,7 +289,7 @@ export function BitcoinSend({ locked = false, onContinue, handoffId, owner, wall
         {t('Estimate transfer')}</button></div>
     </form> : null}
     {review && view?.phase === 'REVIEW' && !raising && <div className={styles.bitcoinReview} role="group" aria-label={t('Review Bitcoin transfer')}>
-      <h3>{t(recovery ? 'Review the higher fee' : 'Review')}</h3>
+      <StepHeading key={record!.id} focus={Boolean(recovery)}>{t(recovery ? 'Review the higher fee' : 'Review')}</StepHeading>
       {review.payments && <Payments payments={review.payments} price={price}/>}
       <dl className={styles.identity}>
         <div><dt>{t('Network')}</dt><dd>{t('Bitcoin')}</dd></div>
@@ -301,20 +313,22 @@ export function BitcoinSend({ locked = false, onContinue, handoffId, owner, wall
       <p className={styles.note}>{recovery ? t(recovery.kind === 'RBF' ? 'It pays the same people the same amounts. Only one of the two versions can be paid.' : 'The people you paid are not affected: this only spends your own change.')
         : t('A Bitcoin payment cannot be reversed: check the address. Complete after {0} Bitcoin confirmations.', finalDepth)}</p>
       <p className={styles.note}>{t('The confirmation time is an estimate from the network’s current fees, not a promise.')}</p>
-      {expired ? <p className={styles.note} role="alert">{t('This Review expired. Estimate again for a current fee.')}</p> : null}
+      {expired ? <p className={styles.note} role="alert">{t(recovery ? 'This Review expired. Go back and raise the fee again.' : 'This Review expired. Estimate again for a current fee.')}</p> : null}
       <div className={styles.controls}>
         {onContinue && !recovery ? <button type="button" className="ux-button" disabled={busy || expired} onClick={onContinue}>{t('Continue to authorization')}</button>
           : <button type="button" className="ux-button" disabled={busy || expired} onClick={() => void sign(record!)}>{t('Sign in {0} and send', walletName)}</button>}
-        <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={() => { const helped = recovery && history.find(item => item.id === recovery.of); drop(); if (helped) setRecord(helped); }}>
+        <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={() => { drop(); if (recovery) backTo(recovery.of); }}>
           {t(locked || recovery ? 'Cancel' : 'Change recipient or amount')}</button>
       </div>
     </div>}
-    {raising ? <BitcoinFeeHelp key={raising.id} record={raising} currentPrivyToken={() => token.current()} onClose={() => { setRecord(raising); setRaising(null); }}
+    {raising ? <BitcoinFeeHelp key={raising.id} record={raising} focus={stepped} currentPrivyToken={() => token.current()} onClose={() => { setStepped(true); setRaising(null); }}
       onReview={next => { setHistory(current => current.some(item => item.id === raising.id) ? current : [raising, ...current]); setRaising(null); setRecord(next); }}/>
     : record && view && view.phase !== 'REVIEW' && <BitcoinTransferProgressView record={record} finalDepth={finalDepth} busy={busy}
-      onRaiseFee={() => { setNotice(null); setRaising(record); }}
+      focus={stepped} walletName={walletName} onRaiseFee={() => { setNotice(null); setStepped(true); setRaising(record); }}
+      onCancel={() => void act(async () => setRecord(valueOf(await bitcoinTransferWalletFailure(record.id, 'BITCOIN_WALLET_REJECTED'))))}
       onRebroadcast={() => void act(async () => setRecord(valueOf(await bitcoinTransferRebroadcast(record.id))))}
-      onDone={locked && !['CANCELLED', 'NOT_EXECUTED'].includes(view.phase) ? undefined : () => { setRecord(null); if (!locked) { setTyped(''); setShare(null); } void loadSpendable(); }}/>}
+      {...recovery && ['CANCELLED', 'NOT_EXECUTED'].includes(view.phase) ? { doneLabel: 'Back to the transfer' } : {}}
+      onDone={recovery && ['CANCELLED', 'NOT_EXECUTED'].includes(view.phase) ? () => { setNotice(null); backTo(recovery.of); } : locked && !['CANCELLED', 'NOT_EXECUTED'].includes(view.phase) ? undefined : () => { setRecord(null); if (!locked) { setTyped(''); setShare(null); } void loadSpendable(); }}/>}
     {notice && <p className={styles.note} role="alert">{t(notice, walletName)}</p>}
     {busy && <p className={styles.note} role="status">{t('Waiting for your Bitcoin wallet…')}</p>}
     {!locked && history.length > 0 && <section>
@@ -352,14 +366,29 @@ function Payments({ payments, price }: { payments: readonly BitcoinPaymentLine[]
     <strong>{btc(payment.amountSats)}{usdOf(payment.amountSats, price)}</strong></li>)}</ol>;
 }
 
-export function BitcoinTransferProgressView({ record, finalDepth, busy, onRebroadcast, onRaiseFee, onDone }: { record: BitcoinTransferRecord; finalDepth: number; busy: boolean;
-  onRebroadcast(): void; /** P06: opens the ways to raise the fee of a transfer that waits in the mempool. */ onRaiseFee?: (() => void) | undefined; /** Absent: this card is one payment, already made or on its way. */ onDone?: (() => void) | undefined }) {
+/** What an approval already has, for a browser whose Bitcoin wallet is closed, on another account or not installed: the transaction is the account's, not the wallet's. */
+export function BitcoinApprovalTransfer({ handoffId, children }: { handoffId: string; /** What is offered when it has none. */ children: ReactNode }) {
+  const { t } = useLocale(), [found, setFound] = useState<BitcoinTransferRecord | null | undefined>(undefined);
+  useEffect(() => {
+    let active = true;
+    void bitcoinTransferList().then(result => { if (active) setFound(result.ok ? approvalTransfer(result.value.filter(item => item.review.handoffId === handoffId)) : null); }, () => { if (active) setFound(null); });
+    return () => { active = false; };
+  }, [handoffId]);
+  if (found === undefined) return <p className={styles.note} role="status">{t('Checking whether this approval already has a transaction…')}</p>;
+  return found ? <BitcoinTransferProgressView record={found} finalDepth={6} busy={false}/> : <>{children}</>;
+}
+export function BitcoinTransferProgressView({ record, finalDepth, busy, focus = false, walletName = '', doneLabel, onRebroadcast, onRaiseFee, onCancel, onDone }: { record: BitcoinTransferRecord; finalDepth: number; busy: boolean;
+  /** It took the place of the step the owner left. */ focus?: boolean; walletName?: string; doneLabel?: string;
+  onRebroadcast?: (() => void) | undefined; /** Gives up a request the wallet never answered (the page was closed while it was open). */ onCancel?: (() => void) | undefined; /** P06: opens the ways to raise the fee of a transfer that waits in the mempool. */ onRaiseFee?: (() => void) | undefined; /** Absent: this card is one payment, already made or on its way. */ onDone?: (() => void) | undefined }) {
   const { t } = useLocale();
   const view = bitcoinTransferView(record, finalDepth), label = bitcoinTransferPhaseLabel(view), review = record.review;
   const terminal = ['COMPLETE', 'NOT_EXECUTED', 'PAID_BY_OTHER_VERSION', 'PAID_DIFFERENTLY', 'CANCELLED'].includes(view.phase);
+  // What the wallet answered is already said beside the card; why the server ended it is said here.
+  const why = view.phase === 'CANCELLED' && view.error && !view.error.startsWith('BITCOIN_WALLET_') ? MESSAGES[view.error] : undefined;
   return <div className={styles.bitcoinReview} aria-live="polite">
-    <h3>{t(view.phase === 'COMPLETE' ? 'Bitcoin transfer complete' : 'Bitcoin transfer')}</h3>
+    <StepHeading focus={focus}>{t(view.phase === 'COMPLETE' ? 'Bitcoin transfer complete' : 'Bitcoin transfer')}</StepHeading>
     <p className={styles.note} role="status">{t(label.text, ...label.values)}</p>
+    {why && <p className={styles.note}>{t(why, walletName)}</p>}
     {view.phase === 'CONFIRMING' && <progress max={finalDepth} value={Math.min(view.confirmations, finalDepth)} aria-label={t('Bitcoin confirmations')}/>}
     {view.reorganized && !terminal && <p className={styles.note}>{t('The block holding this transaction changed. FloFi keeps following the chain.')}</p>}
     {review.payments && <Payments payments={review.payments} price={null}/>}
@@ -374,10 +403,11 @@ export function BitcoinTransferProgressView({ record, finalDepth, busy, onRebroa
     {view.observing && <p className={styles.note}>{t('You can close FloFi: the transfer keeps being tracked and its receipt stays in your history.')}</p>}
     <div className={styles.controls}>
       {onRaiseFee && view.mayRaiseFee && <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={onRaiseFee}>{t('Raise the fee')}</button>}
-      {view.canRebroadcast && <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={onRebroadcast}>
+      {onCancel && view.phase === 'AWAITING_SIGNATURE' && !busy && <button type="button" className="ux-button ux-button-small" onClick={onCancel}>{t('Cancel this request')}</button>}
+      {onRebroadcast && view.canRebroadcast && <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={onRebroadcast}>
         {t('Send the same signed transaction again')}</button>}
       {onDone && (terminal || view.observing) && <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={onDone}>
-        {t(terminal ? 'New transfer' : 'Hide')}</button>}
+        {t(doneLabel ?? (terminal ? 'New transfer' : 'Hide'))}</button>}
     </div>
   </div>;
 }

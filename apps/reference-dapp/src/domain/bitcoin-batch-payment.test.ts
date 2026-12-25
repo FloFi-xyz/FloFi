@@ -95,7 +95,27 @@ describe('the agent', () => {
     expect(turn(repeated, { payments: three('0.001', '0.001', '0.002') }).card).toMatchObject({ amount: { kind: 'SATS', sats: '400000' } });
     expect(turn(repeated, { payments: three('0.001', '0.002', '0.002') })).toMatchObject({ kind: 'REFUSED', code: 'BITCOIN_BATCH_UNCLEAR' });
     expect(turn(`0.001 BTC each to ${A} and ${B}, 0.002 BTC to ${C}`, { payments: three('0.001', '0.002', '0.002') })).toMatchObject({ kind: 'REFUSED', code: 'BITCOIN_BATCH_UNCLEAR' });
+    // Nobody who was named is left out: an address, a contact, or one of three with the same amount.
+    expect(turn(`0.001 BTC each to ${A}, ${B} and ${C}`, { payments: three('0.001', '0.001', '0.001').slice(0, 2) })).toMatchObject({ kind: 'REFUSED', code: 'BITCOIN_BATCH_UNCLEAR' });
+    const people = { recipients: [saved('a', 'Ana', A), saved('b', 'Bia', B), saved('p', 'Ana Paula', C)] }, byName = (a: string, b: string) => [line(a, 'BTC', { recipientName: 'Ana Paula' }), line(b, 'BTC', { recipientName: 'Bia' })];
+    expect(turn('0.001 BTC to Ana Paula and 0.002 BTC to Bia', { payments: byName('0.001', '0.002') }, people).card).toMatchObject({ payments: [{ recipient: C, amountSats: '100000' }, { recipient: B, amountSats: '200000' }] });
+    expect(turn('0.001 BTC to Ana Paula and 0.002 BTC to Bia', { payments: byName('0.002', '0.001') }, people)).toMatchObject({ kind: 'REFUSED' });
+    // Satoshis spelled out, and a message too long for the other reader, are checked all the same.
+    expect(turn(`20000 satoshis to ${A} and 30000 satoshis to ${B}`, { payments: [line('30000', 'SATS', { recipient: A }), line('20000', 'SATS', { recipient: B })] })).toMatchObject({ kind: 'REFUSED' });
+    expect(turn(`${'please, when you can, '.repeat(25)}0.001 BTC to ${A} and 0.002 BTC to ${B}`, { payments: [line('0.002', 'BTC', { recipient: A }), line('0.001', 'BTC', { recipient: B })] })).toMatchObject({ kind: 'REFUSED' });
     expect(turn(`0.0004 BTC each to ${A} and ${A}`, { payments: [line('0.0004', 'BTC', { recipient: A }), line('0.0004', 'BTC', { recipient: A })] })).toMatchObject({ kind: 'REFUSED', code: 'BATCH_PAYMENT_DUPLICATE_RECIPIENT' });
+  });
+  it('takes a fee rate, a head count, a numbered list and the total beside the payments, and never one of them for an amount', () => {
+    const payments = [line('0.001', 'BTC', { recipient: A }), line('0.002', 'BTC', { recipient: B })], both2 = both('100000', '200000');
+    expect(turn(`pay 0.001 BTC to ${A} and 0.002 BTC to ${B} at 12 sat/vB`, { payments, feeRate: '12' }).card).toMatchObject({ payments: both2, fee: { kind: 'CUSTOM', satPerVbyte: 12 } });
+    for (const said of [`pay these 2 people: 0.001 BTC to ${A}, 0.002 BTC to ${B}`, `1. 0.001 BTC to ${A}\n2. 0.002 BTC to ${B}`, `0.003 BTC in all: 0.001 BTC to ${A} and 0.002 BTC to ${B}`]) expect(turn(said, { payments }).card, said).toMatchObject({ payments: both2 });
+  });
+  it('takes a fee only where it is written as a rate, and says when it was not', () => {
+    const one = (said: string, feeRate: string) => guidedTurn(ask({ amount: '0.001', amountUnit: 'BTC', recipient: A, feeRate }), env(said)).turn as { card?: { fee?: unknown }; notes?: { EN: string[] } };
+    for (const said of [`send 0.001 BTC to ${A} at 12 sat/vB`, `send 0.001 BTC to ${A} with a fee of 12`, `envie 0,001 BTC para ${A}, 12 sats por vbyte`]) expect(one(said, '12').card, said).toMatchObject({ fee: { kind: 'CUSTOM', satPerVbyte: 12 } });
+    for (const [said, rate] of [[`send 0.001 BTC to ${A} with a fee of 500 sats`, '500'], [`send 0.001 BTC to ${A}, a max fee of $5`, '5'], [`send 0.001 BTC to ${A} at twenty sat/vB`, '20']] as const) {
+      const got = one(said, rate); expect(got.card, said).toBeDefined(); expect(got.card!.fee).toBeUndefined(); expect(got.notes!.EN).toHaveLength(1);
+    }
   });
   it('a list is closed fields, and never beside a single amount or recipient', () => {
     const two = [line('1', 'BTC', { recipient: A }), line('1', 'BTC', { recipient: B })], code = (value: object) => { const read = readGuidedCall({ action: 'BITCOIN_SEND', ...value }); return read.ok ? 'OK' : `${read.code} ${read.field}`; };

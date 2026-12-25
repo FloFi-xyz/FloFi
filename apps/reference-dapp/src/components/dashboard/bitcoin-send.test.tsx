@@ -37,8 +37,8 @@ function expand(node: ReactNode, at: string, seen: Set<string>): ReactNode {
   const id = `${at}/${type.name}:${key}`, host = hosts.get(id) ?? new HookHarness(); hosts.set(id, host); seen.add(id);
   return expand(host.render(() => (type as (given: unknown) => ReactNode)(props)), id, seen);
 }
-let props: Record<string, unknown>;
-const card = () => createElement(BitcoinSend, { owner: OWNER, wallet: 'LEATHER', currentPrivyToken: async () => 'token', ...props } as Parameters<typeof BitcoinSend>[0]);
+let props: Record<string, unknown>, view: (() => ReactElement) | null = null;
+const card = () => view ? view() : createElement(BitcoinSend, { owner: OWNER, wallet: 'LEATHER', currentPrivyToken: async () => 'token', ...props } as Parameters<typeof BitcoinSend>[0]);
 function draw(): Element { for (;;) { const seen = new Set<string>(), tree = expand(card(), 'card', seen) as Element;
   for (const [id, host] of hosts) if (!seen.has(id)) { host.unmount(); hosts.delete(id); }
   if (![...hosts.values()].some(host => host.dirty)) return tree; } }
@@ -55,7 +55,7 @@ const mount = async (given: Record<string, unknown> = {}) => { props = given; aw
 beforeEach(() => {
   for (const mock of Object.values(f)) mock.mockReset();
   f.bitcoinTransferSpendable!.mockImplementation(async (_token, _owner, _recipient, fee) => ({ ok: true, value: { spendableSats: '200000', reservedSats: '0', maxSendableSats: fee ? '197000' : '199000', feeRateSatPerVbyte: 5, feeRates: RATES, finalConfirmations: 6 } }));
-  f.bitcoinTransferList!.mockResolvedValue({ ok: true, value: [] }); f.bitcoinTransferInvalidate!.mockResolvedValue({ ok: true, value: null }); f.bitcoinTransferObserve!.mockResolvedValue({ ok: false, code: 'X' });
+  f.bitcoinTransferList!.mockResolvedValue({ ok: true, value: [] }); f.bitcoinTransferInvalidate!.mockResolvedValue({ ok: true, value: null }); f.bitcoinTransferObserve!.mockResolvedValue({ ok: false, code: 'X' }); f.bitcoinTransferStatus!.mockResolvedValue({ ok: false, code: 'X' });
   f.bitcoinTransferSimulate!.mockImplementation(async (_token, request) => ({ ok: true, value: run('btctx-new', request.payments ? { payments: request.payments } : {}) }));
 });
 afterEach(() => { for (const host of hosts.values()) host.unmount(); hosts = new Map(); vi.unstubAllGlobals(); });
@@ -97,6 +97,25 @@ describe('an approval is one payment', () => {
     await mount(locked);
     expect(shown()).toContain('bbbbbbbbbb'); expect(button('Raise the fee')).toBeDefined(); for (const label of ['Estimate transfer', 'New transfer', 'Hide']) expect(button(label), label).toBeUndefined();
   });
+  it('offers nothing to pay until it knows, says when it could not find out, and looks again', async () => {
+    let answer!: (value: unknown) => void; f.bitcoinTransferList!.mockImplementation(() => new Promise(resolve => { answer = resolve; }));
+    await mount(locked); expect(button('Estimate transfer')).toBeUndefined(); expect(shown()).toContain('Checking whether this approval already has a transaction');
+    answer({ ok: false, code: 'X' }); await settle(); expect(button('Estimate transfer')).toBeUndefined(); expect(shown()).toContain('could not check');
+    f.bitcoinTransferList!.mockResolvedValue({ ok: true, value: [] }); await click('Try again'); expect(button('Estimate transfer')).toBeDefined();
+    // Paid meanwhile in another tab: the refusal brings its transaction.
+    f.bitcoinTransferSimulate!.mockResolvedValue({ ok: false, code: 'BITCOIN_TRANSFER_APPROVAL_ALREADY_USED' }); f.bitcoinTransferList!.mockResolvedValue({ ok: true, value: [run('btctx-own', { handoffId: HANDOFF }, { attempt: { state: 'PENDING', txid: 'b'.repeat(64) }, progress: { status: 'MEMPOOL', confirmations: 0 } })] });
+    await submit(); expect(shown()).toContain('bbbbbbbbbb'); expect(button('Estimate transfer')).toBeUndefined();
+  });
+  it('left while the wallet was open, it can be given up here instead of waiting for the Review to expire', async () => {
+    const waiting = run('btctx-own', { handoffId: HANDOFF }, { attempt: { state: 'PREPARED', txid: null } });
+    f.bitcoinTransferList!.mockResolvedValue({ ok: true, value: [waiting] }); f.bitcoinTransferWalletFailure!.mockResolvedValue({ ok: true, value: { ...waiting, attempt: { state: 'CANCELLED', txid: null } } });
+    await mount(locked); await click('Cancel this request'); expect(f.bitcoinTransferWalletFailure).toHaveBeenCalledWith('btctx-own', 'BITCOIN_WALLET_REJECTED'); expect(button('Estimate transfer')).toBeDefined();
+  });
+  it('is shown to a browser with no wallet connected, in place of an invitation to pay', async () => {
+    const { BitcoinApprovalTransfer } = await import('./bitcoin-send');
+    const seen = async (list: unknown[]) => { f.bitcoinTransferList!.mockResolvedValue({ ok: true, value: list }); hosts.forEach(host => host.unmount()); hosts = new Map(); view = () => createElement(BitcoinApprovalTransfer, { handoffId: HANDOFF, children: 'connect' }); await settle(); const text = shown(); view = null; return text; };
+    expect(await seen([run('btctx-own', { handoffId: HANDOFF }, { attempt: { state: 'PENDING', txid: 'b'.repeat(64) }, progress: { status: 'MEMPOOL', confirmations: 0 } })])).toMatch(/bbbbbbbbbb.*/); expect(await seen([PENDING])).toBe('connect');
+  });
   it('one nobody signed, or that provably paid nobody, opens on the form', async () => {
     f.bitcoinTransferList!.mockResolvedValue({ ok: true, value: [run('btctx-no', { handoffId: HANDOFF }, { attempt: { state: 'CANCELLED', txid: null } }), run('btctx-lost', { handoffId: HANDOFF }, { verdict: 'NOT_EXECUTED', error: 'BITCOIN_TRANSFER_CONFLICTED_NOT_EXECUTED', attempt: { state: 'EXPIRED', txid: 'c'.repeat(64) } }), PENDING] });
     await mount(locked); expect(button('Estimate transfer')).toBeDefined();
@@ -126,6 +145,20 @@ describe('a transfer that waits in the mempool', () => {
     for (const text of ['Fee it pays now0.00001 BTC', 'Additional fee0.00003 BTC', 'Total leaving your wallet0.00104 BTC']) expect(shown()).toContain(text);
     expect(shown()).not.toContain('Estimated spendable balance after'); expect(wallet.signWith).not.toHaveBeenCalled(); expect(button('Sign in Leather and send')).toBeDefined();
     await click('Cancel'); expect(f.bitcoinTransferInvalidate).toHaveBeenCalledWith('btctx-bump'); expect(button('Raise the fee')).toBeDefined();
+  });
+  it('declined, it goes back to the payment that is still on its way: a card for one payment never opens its form again', async () => {
+    options({ eligible: true, minimumFeeRate: 6 }, { eligible: false, code: 'BITCOIN_FEE_BUMP_NO_CHANGE' });
+    const bump = run('btctx-bump', { recovery }), HANDOFF = 'apr_' + 'a'.repeat(26), own = { ...PENDING, review: { ...PENDING.review, handoffId: HANDOFF } }; f.bitcoinTransferList!.mockResolvedValue({ ok: true, value: [own] });
+    f.bitcoinTransferBump!.mockResolvedValue({ ok: true, value: bump }); f.bitcoinTransferReview!.mockResolvedValue({ ok: true, value: bump }); f.bitcoinTransferBegin!.mockResolvedValue({ ok: true, value: { record: { ...bump, attempt: { state: 'PREPARED', txid: null } }, psbtHex: '', toSignInputs: [] } });
+    wallet.signWith.mockRejectedValue(new Error('BITCOIN_WALLET_REJECTED')); f.bitcoinTransferWalletFailure!.mockResolvedValue({ ok: true, value: { ...bump, attempt: { state: 'CANCELLED', txid: null }, error: 'BITCOIN_WALLET_REJECTED' } });
+    await mount({ locked: true, handoffId: HANDOFF, prefill: { recipient: R, amount: { kind: 'SATS', sats: '100000' } } }); await click('Raise the fee'); await submit(); await click('Sign in Leather and send');
+    expect(shown()).toContain('You declined the signature in Leather'); for (const label of ['New transfer', 'Estimate transfer']) expect(button(label), label).toBeUndefined();
+    await click('Back to the transfer'); expect(shown()).toContain('waiting for the first block'); expect(button('Raise the fee')).toBeDefined(); expect(button('Estimate transfer')).toBeUndefined();
+  });
+  it('opens with a rate that helps when not even Priority does, and never blames the network for something else', async () => {
+    options({ eligible: true, minimumFeeRate: 13 }, { eligible: false, code: 'BITCOIN_FEE_BUMP_NO_CHANGE' }); f.bitcoinTransferBump!.mockResolvedValue({ ok: false, code: 'BITCOIN_WALLET_PROOF_REQUIRED' });
+    await mount({ trackLatest: true, showForm: false }); await click('Raise the fee'); expect(button('Review the new fee')!.props.disabled).toBe(false); await submit();
+    expect(f.bitcoinTransferBump).toHaveBeenCalledWith('token', { id: PENDING.id, kind: 'RBF', fee: { kind: 'CUSTOM', satPerVbyte: 13 } }); expect(shown()).toContain('Reconnect your Bitcoin wallet'); expect(shown()).not.toContain('temporarily unavailable');
   });
   it('says why it cannot be helped, and never offers it for a bridge deposit', async () => {
     options({ eligible: false, code: 'BITCOIN_FEE_BUMP_NO_CHANGE' }, { eligible: false, code: 'BITCOIN_FEE_BUMP_NO_CHANGE' });

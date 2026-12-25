@@ -23,7 +23,8 @@ import type { ChannelAdapter, ChannelId } from './types.ts';
 
 /** `adapters`: the deployment's enabled providers, by channel; a conversation is notified only through its own channel's adapter. */
 export type NotifyContext = { readonly core: ChannelCoreConfig; readonly store: ChannelStore; readonly platform: ChannelPlatform;
-  readonly adapters: ReadonlyMap<ChannelId, ChannelAdapter>; readonly log: ChannelLogger; readonly now: () => Date };
+  readonly adapters: ReadonlyMap<ChannelId, ChannelAdapter>; readonly log: ChannelLogger; readonly now: () => Date;
+  /** When the process that sends must have finished: a notice that would not fit is left for the next one, never cut in the middle. */ readonly until?: number };
 
 /** Sends what is newly due for one channel handoff. `done` once nothing more can follow (the pinging page may stop). */
 export async function notifyChannelHandoff(ctx: NotifyContext, handoff: HandoffRecord): Promise<{ readonly notified: number; readonly done: boolean }> {
@@ -38,7 +39,7 @@ export async function notifyChannelHandoff(ctx: NotifyContext, handoff: HandoffR
   const native = nativeSigningEligible(handoff) && ctx.platform.nativeSigned ? await ctx.platform.nativeSigned(handoff.handoffId).catch(() => false) : false;
   const { due, done } = plannedNotifications(language, handoff, progress, ctx.platform.origin, new Date(), native);
   const deliveryCtx = { tenantId: ctx.core.tenantId, origin: ctx.core.origin, keys: ctx.core.keys, store: ctx.store, adapter,
-    handoffs: ctx.platform.handoffs, log: ctx.log, now: ctx.now };
+    handoffs: ctx.platform.handoffs, log: ctx.log, now: ctx.now, ...ctx.until === undefined ? {} : { until: ctx.until } };
   const rows = due.map((n, sequence) => { const outboxId = newOutboxId();
     return { outboxId, dedupeKey: n.key, kind: 'NOTIFICATION' as const, sequence, bodySealed: sealReply(deliveryCtx, outboxId, { text: n.text, link: null,
       choices: n.status && adapter.linkWithChoices ? [{ id: statusAction(handoff.handoffId), label: channelCopy(language).actions.status }] : [] }),

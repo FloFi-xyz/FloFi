@@ -97,10 +97,14 @@ describe('a part of it', () => {
     for (const scope of [{ ask: 'BALANCE', assets: ['BTC'] }, { ask: 'TOTAL', networks: ['bitcoin'] }, { ask: 'AVAILABLE' }] as PortfolioScopeAsk[]) for (const say of [web, telegram]) {
       const text = say(scope, read()), pt = say(scope, read(), 'PT');
       expect(text).toContain('Native bitcoin waiting to confirm: 0.0002 BTC. It is not in these figures yet.'); expect(text).toContain('Native bitcoin you can spend now: 0.007 BTC.');
-      expect(text).toContain('Reserved by your transfers in progress: 0.001 BTC.'); expect(text).toMatch(/Protected, .*: 0\.002 BTC\./); expect(pt).toContain('Bitcoin nativo que você pode gastar agora: 0,007 BTC.');
+      expect(text).toContain('Reserved by your transfers in progress: 0.001 BTC.'); expect(text).toMatch(/Protected or in use, .*: 0\.002 BTC\./); expect(pt).toContain('Bitcoin nativo que você pode gastar agora: 0,007 BTC.');
     }
     expect(web({ ask: 'TOTAL' }, read())).not.toContain('Native bitcoin'); expect(web({ ask: 'BALANCE', assets: ['USDC'] }, read())).not.toContain('Native bitcoin');
-    const unread = web({ ask: 'BALANCE', assets: ['BTC'] }, read({ pendingSats: '0', spendableSats: null, reservedSats: null, protectedSats: null, code: 'BITCOIN_SPENDABLE_NOT_READ' })); expect(unread).not.toMatch(/can spend now|Reserved by|Protected,|waiting to confirm/);
+    // Another network, a protocol or the other wallets are other questions.
+    for (const scope of [{ ask: 'BALANCE', assets: ['BTC'], networks: ['base'] }, { ask: 'BALANCE', assets: ['BTC'], wallet: 'OTHERS' }] as PortfolioScopeAsk[]) expect(web(scope, read())).not.toContain('Native bitcoin');
+    const missing = { pendingSats: '0', spendableSats: null, reservedSats: null, protectedSats: null, code: 'BITCOIN_SPENDABLE_NOT_READ' };
+    expect(web({ ask: 'BALANCE', assets: ['BTC'] }, read(missing))).toContain('could not be read now'); expect(telegram({ ask: 'BALANCE', assets: ['BTC'] }, read(missing))).not.toContain('could not be read now'); expect(web({ ask: 'BALANCE', assets: ['BTC'] }, read({ ...missing, code: 'BITCOIN_WALLET_SIGNING_UNAVAILABLE' }))).not.toContain('could not be read now');
+    const unread = web({ ask: 'BALANCE', assets: ['BTC'] }, read(missing)); expect(unread).not.toMatch(/can spend now|Reserved by|Protected|waiting to confirm/);
   });
   it('a token that only borrows a known symbol is never added to it, and is said', () => {
     const base = fixtureInput(), report = reportOf(fixtureSnapshot({ rows: [...base.rows, fixtureRow({ symbol: 'USDC', address: '0x' + 'e'.repeat(40), units: '900000000000', usd: '1', catalog: false, discovery: 'INDEXER' })] }));

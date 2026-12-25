@@ -131,7 +131,7 @@ describe('the page on the snapshot', () => {
       { ...holdings, wallet: 3, confirmedSats: '1000000', pendingSats: '-20000', spendableSats: '700000', reservedSats: '100000', protectedSats: '200000', code: null },
       { ...holdings, wallet: 4, confirmedSats: '500000', code: 'BITCOIN_WALLET_SIGNING_UNAVAILABLE' }] });
     answer = ok(all, { bitcoin: 'READ' }); let shown = text(await open().settle());
-    expect(shown).toContain('Native bitcoin 0.015 BTC'); expect(shown).toMatch(/Waiting to confirm: −0\.0002 BTC, not in the total Spendable now: 0\.007 BTC Reserved by transfers in progress: 0\.001 BTC Protected: [^:]*: 0\.002 BTC 0\.01 BTC \$1,000\.00/);
+    expect(shown).toContain('Native bitcoin 0.015 BTC'); expect(shown).toMatch(/Waiting to confirm: −0\.0002 BTC, not in the total Spendable now: 0\.007 BTC Reserved by transfers in progress: 0\.001 BTC Protected or in use: [^:]*: 0\.002 BTC 0\.01 BTC \$1,000\.00/);
     expect(shown).toMatch(/This wallet only receives for now 0\.005 BTC \$500\.00/); expect(shown.match(/Spendable now/g)).toHaveLength(1); expect(shown).toContain('FloFi does not know what this bitcoin cost');
     // The total counts the confirmed balance once: the fixture's and these two.
     expect(all.totals.netUsd).toBe('7162.00'); forgetPages(); language.value = 'PT'; shown = text(await open().settle());

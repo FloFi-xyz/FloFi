@@ -253,7 +253,11 @@ it('BUILD-BITCOIN-WALLET-005 (P07): reads the Bitcoin wallet linked to the accou
   expect((await grantedReport(access, undefined)) as object).toMatchObject({ ok: true, report: { omittedWallets: 2, bitcoin: 'READ' } });
   expect(read.mock.calls[0]![0]).toHaveLength(6); expect(read.mock.calls[0]![0].at(-1)).toEqual({ namespace: 'bip122', address: BTC, verified: true, origin: 'ACCOUNT' });
   expect(await portfolioAnswer({ ...access, wallets: [] }, { kind: 'PORTFOLIO', ask: 'BALANCE', assets: ['BTC'] } as never, 'EN')).toContain('0.01 BTC');
+  // Bitcoin alone needs no other wallet, and counts none as missing.
+  read.mockClear(); expect(await grantedReport(access, ['bitcoin'])).toMatchObject({ report: { omittedWallets: 0, bitcoin: 'READ' } }); expect(read.mock.calls[0]![0]).toHaveLength(1);
   // A question about another network never sends the address, and a chat whose account linked none says so.
   read.mockClear(); await grantedReport({ ...access, wallets: many.slice(0, 1) }, ['base']); expect(read.mock.calls[0]![0].map(wallet => wallet.namespace)).toEqual(['eip155']);
+  // Nor does its answer say that there is no Bitcoin wallet.
+  expect(await grantedReport({ ...access, wallets: many.slice(0, 1) }, ['base'])).toMatchObject({ report: { bitcoin: 'READ' } });
   const { bitcoin: _none, ...without } = access; void _none; expect(await grantedReport({ ...without, wallets: many.slice(0, 1) }, undefined)).toMatchObject({ report: { bitcoin: 'NONE' } });
 });

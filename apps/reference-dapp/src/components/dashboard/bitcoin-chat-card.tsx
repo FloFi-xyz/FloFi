@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useFloFiPrivy } from '../../accounts/privy-context';
 import type { BitcoinChatCard as BitcoinChatCardRequest } from '../../domain/bitcoin-send-chat';
 import { useLocale } from '../../i18n/locale';
-import { BitcoinSend } from './bitcoin-send';
+import { BitcoinApprovalTransfer, BitcoinSend } from './bitcoin-send';
 import { BitcoinConnect, findBitcoinOwner, walletError, type BitcoinOwner } from './bitcoin-connect';
 import styles from './portfolio-widget.module.css';
 
@@ -33,9 +33,12 @@ export function BitcoinChatCard({ request, locked = false, onContinue, handoffId
 
   if (state.kind === 'LOADING') return <p className={styles.note} role="status">{t('Reading your Bitcoin wallet…')}</p>;
   if (state.kind === 'UNAVAILABLE') return <p className={styles.note} role="alert">{t(state.message)}</p>;
-  if (state.kind === 'CONNECT') return <BitcoinConnect onReady={setState} text={state.embeddedOnly
-    ? 'Sending from the FloFi embedded Bitcoin wallet is not available yet. Export it, or connect UniSat, Xverse or Leather to send.'
-    : 'Connect UniSat, Xverse or Leather on Bitcoin Mainnet to send bitcoin.'}/>;
+  if (state.kind === 'CONNECT') {
+    const connect = <BitcoinConnect onReady={setState} text={state.embeddedOnly
+      ? 'Sending from the FloFi embedded Bitcoin wallet is not available yet. Export it, or connect UniSat, Xverse or Leather to send.'
+      : 'Connect UniSat, Xverse or Leather on Bitcoin Mainnet to send bitcoin.'}/>;
+    return handoffId ? <BitcoinApprovalTransfer handoffId={handoffId}>{connect}</BitcoinApprovalTransfer> : connect;
+  }
   return <div className="bitcoin-chat-card">
     <BitcoinSend onContinue={onContinue} locked={locked || handoffId !== undefined} handoffId={handoffId} key={JSON.stringify([state.owner, handoffId, request])} owner={state.owner} wallet={state.wallet} currentPrivyToken={token} showForm={request.intent !== 'STATUS'} trackLatest={request.intent === 'STATUS'} raiseLatest={request.raiseFee === true}
       prefill={request.intent === 'SEND' ? { recipient: request.recipient, amount: request.amount, payments: request.payments, fee: request.fee } : undefined}/>

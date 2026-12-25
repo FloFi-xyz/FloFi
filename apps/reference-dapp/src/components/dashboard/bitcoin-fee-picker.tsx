@@ -40,6 +40,6 @@ export function BitcoinFeePicker({ rates, choice, onChoice, disabled = false, mi
     {custom && <div className={styles.controls}>
       <input inputMode="decimal" autoComplete="off" value={typed} placeholder={String(minimum ?? 1)} aria-label={t('Custom fee rate (sat/vB)')} aria-invalid={invalid || undefined}
         aria-describedby={invalid ? `${id}-invalid` : undefined} onChange={event => type(event.currentTarget.value)}/><span className={styles.note}>sat/vB</span></div>}
-    {invalid && <p id={`${id}-invalid`} className={styles.note} role="alert">{low ? t('Enter at least {0} sat/vB.', minimum!) : t('Enter a rate from 1 to 10,000 sat/vB, with at most 3 decimal places.')}</p>}
+    {invalid && <p id={`${id}-invalid`} className={styles.note} role="alert">{low ? t('Enter at least {0} sat/vB.', minimum!) : t('Enter a rate from 1 to 10,000 sat/vB, with at most 2 decimal places.')}</p>}
   </fieldset>;
 }

@@ -412,37 +412,57 @@ function bitcoinAmount(asked: BitcoinAmount, env: GuidedEnvironment): { readonly
   const amount: BitcoinTransferAmount | null = sats ? { kind: 'SATS', sats } : Number.isInteger(percent) ? { kind: 'PERCENT', percent } : null;
   return amount ? { amount, readings: notesOf(found) } : { invalidAmount: true, readings: [] };
 }
-/** P05: the fee they asked for. A rate that is not theirs is left out: the card opens with the standard one, which they can change there. */
-function feeAsked(asked: Fee, env: GuidedEnvironment): BitcoinFeeChoice | null {
-  if (asked.feeLevel) return { kind: 'LEVEL', level: asked.feeLevel };
-  const rate = asked.feeRate ? parseBitcoinFeeRate(asked.feeRate) : null;
-  return rate !== null && groundedAmount(everything(env), asked.feeRate!) ? { kind: 'CUSTOM', satPerVbyte: rate } : null;
+/** A figure as it is written, with the Bitcoin unit beside it: what a typed payment or fee rate is checked against. `null`: no unit, `OTHER`: money or a share. */
+type BitcoinFigure = { readonly value: string; readonly unit: 'BTC' | 'SATS' | 'RATE' | 'OTHER' | null };
+const BITCOIN_FIGURE = /(us\$|r\$|[$€£])?\s*(?<![\p{L}\p{N}.,])(\d+(?:[.,]\d+)*)\s*(?:((?:sats?|satoshis?|s)?\s*(?:\/|per|por)\s*v?b(?:yte)?s?)|(btc|bitcoins?)|(sats?|satoshis?)|(%|usd\w?|brl|eur|d[oó]lar\w*|reais|euros?))?(?![\p{L}\p{N}])/giu;
+const bitcoinFigures = (text: string): readonly BitcoinFigure[] => [...withoutIdentifiers(text).matchAll(BITCOIN_FIGURE)].map(([, money, value, rate, btc, sats, other]) =>
+  ({ value: value!, unit: money || other ? 'OTHER' : rate ? 'RATE' : btc ? 'BTC' : sats ? 'SATS' : null }));
+/** P05: the fee they asked for. A rate that is not written as one ("a fee of 500 sats", "at most $5") is not taken: the card opens with the standard one and says so. */
+function feeAsked(asked: Fee, env: GuidedEnvironment): { readonly fee?: BitcoinFeeChoice; readonly feeUnread?: true } {
+  if (asked.feeLevel) return { fee: { kind: 'LEVEL', level: asked.feeLevel } };
+  if (!asked.feeRate) return {};
+  const rate = parseBitcoinFeeRate(asked.feeRate);
+  return rate !== null && bitcoinFigures(everything(env)).some(({ value, unit }) => (unit === 'RATE' || unit === null) && parseBitcoinFeeRate(value) === rate) ? { fee: { kind: 'CUSTOM', satPerVbyte: rate } } : { feeUnread: true };
+}
+/** Where a request first names someone: their address as written, or a contact's name as a word of its own. -1: not in this request. */
+function placeOf(text: string, address: string, label: string | undefined): number {
+  const at = text.indexOf(address), words = label ? recipientLabelKey(label).split(' ') : [];
+  if (at >= 0 || !words.length) return at;
+  const said = [...text.matchAll(/[\p{L}\p{M}\p{N}]+/gu)].map(match => ({ key: recipientLabelKey(match[0]), at: match.index }));
+  return said.find((_, index) => words.every((word, offset) => said[index + offset]?.key === word))?.at ?? -1;
 }
 /**
- * P04: the payments of a batch, each amount and each address theirs, or null. When every address and amount is written in digits, the amounts must follow
- * the addresses in the order they were written ("0.001 to A and 0.002 to B", "A and B get 0.001 and 0.002", "0.001 each to A and B"): an amount given to
- * another person's address is never prepared. Otherwise the numbers read from words are shown, and the card lists each payment before anything is signed.
+ * P04: the payments of a batch, each amount and each address theirs, or null. Everyone this request names is paid or it is asked: nobody is left out in silence. When the amounts
+ * are written in digits they must follow the people in the order both were written ("0.001 to A and 0.002 to B", "A and B get 0.001 and 0.002", "0.001 each to A and B"), so an
+ * amount given to another person is never prepared. Numbers read from words are shown, and the card lists each payment before anything is signed.
  */
 function guidedPayments(payments: readonly Payment[], env: GuidedEnvironment): { readonly payments: readonly BitcoinPaymentLine[]; readonly readings: readonly string[] } | null {
-  const lines: BitcoinPaymentLine[] = [], readings: string[] = [], places: number[] = [], text = env.text, words = withoutIdentifiers(text);
+  const lines: BitcoinPaymentLine[] = [], readings: string[] = [], text = env.text, contacts = (env.recipients ?? []).filter(item => item.ecosystem === 'BITCOIN');
+  let spoken = false;
   for (const payment of payments) {
     const read = bitcoinAmount(payment, env), typed = payment.recipient;
     // Several addresses are what a batch has, so each only has to stand in their words; a contact is told as in one transfer.
     const address = typed ? tokens(everything(env)).find(token => sameAddress(token, typed)) : destination(env, payment, ['BITCOIN']).address;
     if (read.amount?.kind !== 'SATS' || !address) return null;
-    lines.push({ recipient: address, amountSats: read.amount.sats }); readings.push(...read.readings); places.push(typed ? text.indexOf(address) : -1);
+    lines.push({ recipient: address, amountSats: read.amount.sats }); readings.push(...read.readings); spoken ||= read.readings.length > 0;
   }
-  const written = figuresOf(words, env.language).flatMap(figure => { const unit = UNIT.sats(figure) && figure.unit !== null ? 'SATS' as const : UNIT.btc(figure) ? 'BTC' as const : null, sats = unit && figure.value ? parseBitcoinAmount(figure.value, unit) : null; return sats ? [sats] : []; });
-  if (places.every(place => place >= 0) && lines.every(line => written.includes(line.amountSats))) {
-    const inOrder = lines.map((line, index) => ({ line, place: places[index]! })).sort((a, b) => a.place - b.place).map(({ line }) => line.amountSats);
-    // Written once for each payment, or one amount for all of them. Anything between ("0.001 each to A and B, 0.002 to C") does not say which goes with whom.
-    if (written.length === lines.length ? inOrder.join() !== written.join() : new Set([...written, ...inOrder]).size !== 1) return null;
-  }
-  return { payments: lines, readings };
+  const paid = (address: string) => lines.some(line => sameAddress(line.recipient, address)), labelOf = (address: string) => contacts.find(item => sameAddress(item.address, address))?.label;
+  if (tokens(text).some(token => ecosystemOfAddress(token) === 'BITCOIN' && !paid(token))) return null;
+  // A contact who is named and not paid, unless the name is only part of one who is ("Ana" of "Ana Paula").
+  if (contacts.some(item => !paid(item.address) && placeOf(text, item.address, item.label) >= 0 && !lines.some(line => { const label = labelOf(line.recipient); return label !== undefined && ` ${recipientLabelKey(label)} `.includes(` ${recipientLabelKey(item.label)} `); }))) return null;
+  // A figure with no unit is an amount only where none has one: the others count people, or number a list.
+  const figures = bitcoinFigures(text), units = figures.some(({ unit }) => unit === 'BTC' || unit === 'SATS');
+  const written = figures.flatMap(({ value, unit }) => { const sats = unit === 'BTC' || unit === 'SATS' ? parseBitcoinAmount(value, unit) : unit === null && !units ? parseBitcoinAmount(value, 'BTC') : null; return sats ? [sats] : []; });
+  const placed = lines.map(line => ({ line, place: placeOf(text, line.recipient, labelOf(line.recipient)) }));
+  if (!written.length || spoken || placed.some(({ place }) => place < 0)) return { payments: lines, readings };
+  const inOrder = placed.sort((a, b) => a.place - b.place).map(({ line }) => line.amountSats), total = lines.reduce((sum, line) => sum + BigInt(line.amountSats), 0n).toString();
+  // One amount for all of them, one for each, or one for each and their total. Anything else does not say which goes with whom.
+  const each = written.length === lines.length + 1 && written.includes(total) ? written.filter((_, index) => index !== written.indexOf(total)) : written;
+  return (each.length === lines.length ? inOrder.join() === each.join() : new Set([...written, ...inOrder]).size === 1) ? { payments: lines, readings } : null;
 }
 /** A native transfer's recipient and amount, or every payment of a batch, for the web's card and a channel's proposal alike. */
 export function guidedTransfer(asked: AskOf<'BITCOIN_SEND'>, env: GuidedEnvironment): { readonly readings: readonly string[]; readonly asked: Omit<BitcoinSendAsked, 'intent'> } {
-  const fee = feeAsked(asked, env), withFee = fee ? { fee } : {};
+  const withFee = feeAsked(asked, env);
   if (asked.payments) { const batch = guidedPayments(asked.payments, env); return batch ? { readings: batch.readings, asked: { payments: batch.payments, ...withFee } } : { readings: [], asked: { paymentsUnclear: true } }; }
   const { readings, ...amount } = bitcoinAmount(asked, env), to = destination(env, asked, ['BITCOIN']);
   return { readings, asked: { ...amount, ...withFee, ...to.address ? { recipient: to.address } : {}, ...to.several ? { severalAddresses: true } : {}, ...to.severalSaved ? { severalSaved: true } : {} } };

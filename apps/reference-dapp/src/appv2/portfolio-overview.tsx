@@ -109,7 +109,7 @@ export function PositionFacts({ snapshot, language }: { snapshot: PortfolioSnaps
   </div>;
 }
 
-const HOLDING_PARTS = [['spendableSats', 'Spendable now'], ['reservedSats', 'Reserved by transfers in progress'], ['protectedSats', 'Protected: carries another asset, or not verified yet']] as const;
+const HOLDING_PARTS = [['spendableSats', 'Spendable now'], ['reservedSats', 'Reserved by transfers in progress'], ['protectedSats', 'Protected or in use: being spent, carrying another asset, or not verified yet']] as const;
 /**
  * BUILD-BITCOIN-WALLET-005 (P07): the account's native bitcoin, wallet by wallet: the confirmed balance the figures above count, what the mempool would change, and what of
  * it can be used. A part that was not read is left out, never drawn as zero. Nothing says what the bitcoin cost, so no profit or loss is drawn either.
