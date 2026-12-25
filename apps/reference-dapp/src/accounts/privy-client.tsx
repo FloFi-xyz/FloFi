@@ -30,6 +30,7 @@ import { createExportSession, createLoginChannel, FloFiAccountsContext as Accoun
   type PrivyEmbedded, type PrivyEvmTransaction, type PrivyExternalWallet, type PrivyLinkResult, type PrivyLoginEvent, type PrivyReview } from './privy-context';
 export { currentFloFiPrivy, FloFiPrivyContext, privyErrorCode, useAccountsOffered, useFloFiPrivy, type FloFiPrivy, type PrivyEmbedded, type PrivyEvmTransaction,
   type PrivyLoginEvent, type PrivyReview } from './privy-context';
+import { createWalletFrame } from './wallet-frame';
 import { clearLinkMarker, LINK_PAGE, linkReturnAddress, oauthReturnUrl, readLinkMarker, writeLinkMarker } from './oauth-return';
 import { safeWalletIcon, safeWalletName, type WalletEcosystem } from '../wallet/wallet-registry';
 import { rememberPrivySolanaWallet } from '../wallet/wallet-hint';
@@ -211,6 +212,10 @@ function PrivyBridge({ children, page }: { children: ReactNode; page: string }) 
   // Privy's own wallet readiness (issue #149): the EVM embedded wallet's frame and the Solana wallet objects load after `usePrivy().ready`.
   const { wallets: connectedEvm, ready: evmWalletsReady } = useEvmWallets();
   const { wallets: connectedSolana, ready: solanaReady } = useSolanaWallets();
+  // BUILD-FLOFI-PRODUCT-FIX-010 (P04): a wallet is created by the function of the latest render, once Privy's frame is up (`wallet-frame.ts`), and not by the one kept from the sign-in.
+  const creators = { evm: async () => (await createEvm()).address, solana: async () => (await createSolana()).wallet.address };
+  const frameRef = useRef<ReturnType<typeof createWalletFrame<string>> | null>(null), frame = frameRef.current ??= createWalletFrame(creators);
+  useEffect(() => { frame.rendered(creators, evmWalletsReady); });
   const [evmDisplay, setEvmDisplay] = useState<ReadonlyMap<object, Pick<PrivyExternalWallet, 'chainId' | 'connectionRef'>>>(new Map());
   useEffect(() => {
     if (!evmWalletsReady || !privy.authenticated || !/^\/app(?:\/|$)/.test(page)) return;
@@ -298,13 +303,13 @@ function PrivyBridge({ children, page }: { children: ReactNode; page: string }) 
         const pending = creations.current.get(key);
         if (pending) return pending;
         const creation = (async () => {
-          const wallet = ecosystem === 'evm' ? await createEvm() : (await createSolana()).wallet;
+          const address = await frame.create(ecosystem, () => activeUser.current === id);
           // Refresh the SDK view concurrently with server verification. Neither proves
           // ownership to FloFi until the server reads the account directly from Privy.
           refreshing.current = refreshing.current.then(async () => {
             if (activeUser.current === id) await refreshUser();
           }).catch(() => undefined);
-          return { address: ecosystem === 'evm' ? wallet.address.toLowerCase() : wallet.address };
+          return { address: ecosystem === 'evm' ? address.toLowerCase() : address };
         })();
         creations.current.set(key, creation);
         try { return await creation; }
@@ -352,7 +357,7 @@ function PrivyBridge({ children, page }: { children: ReactNode; page: string }) 
         'FLOFI_WALLET_SIGNATURE_UNKNOWN'),
       logout: () => logout().catch(() => undefined),
     };
-  }, [privy, refreshUser, email, login, logout, createEvm, createExtended, exportExtended, createSolana, importEvm, importSolana, exportEvm, exportSolana, signEvm, signEvmText, signEvmTyped, signEvm7702, signSolana,
+  }, [privy, refreshUser, email, login, logout, frame, createExtended, exportExtended, importEvm, importSolana, exportEvm, exportSolana, signEvm, signEvmText, signEvmTyped, signEvm7702, signSolana,
     signSolanaText, connectedEvm, connectedSolana, solanaWallet, solanaWallets, solanaReady, evmWalletsReady, evmDisplay]);
   return <Context.Provider value={value}><Registrar/>
     {/* Privy's login completer can link an OAuth return to the active user. Wait for the session check before mounting it. */}

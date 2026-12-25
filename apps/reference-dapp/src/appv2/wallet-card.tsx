@@ -7,7 +7,8 @@ import type { TopBarWalletView } from '../components/top-bar';
 import { HeaderSettings, type HeaderSettingsView } from '../components/header-settings';
 import { Icon, paths } from './icons';
 import { ecosystemValue, formatUsd, samePortfolioWallet, useDisplayedPortfolio } from './portfolio-store';
-import { partialValuation } from '../domain/wallet-portfolio';
+import { partialValuation, type WalletPortfolio } from '../domain/wallet-portfolio';
+import { moneyText } from '../domain/portfolio-snapshot-text';
 import { SettingsDialog } from './settings';
 import { closeAccount, openAccount, returnFromAccount, useAccountSection } from './account-dialog';
 import type { ShellView } from '../components/app-shell';
@@ -27,6 +28,18 @@ const focusOther = (button: HTMLButtonElement) => {
   [...button.parentElement?.querySelectorAll<HTMLButtonElement>('button') ?? []].find(other => other !== button)?.focus();
 };
 const shortAddress = (address: string) => address.length > 13 ? `${address.slice(0, 6)}…${address.slice(-4)}` : address;
+
+/**
+ * What the card says the wallet is worth: the verified value, "Partial" beside or instead of it while a network was not read, and zero only for a wallet read whole that holds nothing
+ * (BUILD-FLOFI-PRODUCT-FIX-010, P05). The dash is left for balances nobody prices, and for a read that did not come.
+ */
+export function walletWorth(portfolio: WalletPortfolio | null, ecosystem: 'evm' | 'solana', language: 'EN' | 'PT', tr: (text: string, ...values: string[]) => string): string {
+  const value = portfolio && ecosystemValue(portfolio, ecosystem), partial = portfolio !== null && partialValuation(portfolio, ecosystem);
+  if (value) return partial ? tr('Partial {0}', formatUsd(value, language)) : formatUsd(value, language);
+  const networks = portfolio?.networks.filter(network => network.ecosystem === ecosystem) ?? [];
+  if (networks.some(network => network.status === 'UNAVAILABLE')) return tr('Partial');
+  return networks.length && !partial && networks.every(network => network.status === 'READ') && !portfolio!.holdings.some(holding => networks.some(network => network.id === holding.networkId)) ? moneyText('0.00', language).replace('US$ ', '$') : '—';
+}
 
 export function WalletCard({ wallet, wallets, rail, attention, page, closeDrawer }: {
   wallet: TopBarWalletView;
@@ -57,13 +70,10 @@ function Card({ wallet, wallets, settings, rail, attention, page, closeDrawer }:
   const menuId = useId();
   const active = wallet.active;
   // The wallet's verified value: the Portfolio page's own read, shared (one request for both; see portfolio-store.ts). Shown only for the
-  // wallet that read is about; while it is being read there is no figure, and when it has none the card says so. Never a zero by default.
+  // wallet that read is about; while it is being read there is no figure, and when it has none the card says so. Never a zero by default (`walletWorth`).
   const balances = useDisplayedPortfolio(wallets.evm, wallets.solana, active);
-  const value = active && balances.portfolio && samePortfolioWallet(balances.portfolio, active.ecosystem, active.address)
-    ? ecosystemValue(balances.portfolio, active.ecosystem) : null;
-  const partial = active && balances.portfolio && partialValuation(balances.portfolio, active.ecosystem);
-  const amount = value ? formatUsd(value, language === 'PT' ? 'PT' : 'EN') : null;
-  const worth = !active ? null : amount ? partial ? tr('Partial {0}', amount) : amount : balances.loading ? null : '—';
+  const own = active && balances.portfolio && samePortfolioWallet(balances.portfolio, active.ecosystem, active.address) ? balances.portfolio : null, value = active && own ? ecosystemValue(own, active.ecosystem) : null;
+  const worth = !active ? null : balances.loading && !value ? null : walletWorth(own, active.ecosystem, language === 'PT' ? 'PT' : 'EN', tr);
   useEffect(() => () => { if (copyTimer.current) clearTimeout(copyTimer.current); }, []);
   useEffect(() => { setCopy('idle'); }, [active?.address]);
 

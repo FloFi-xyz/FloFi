@@ -135,6 +135,14 @@ describe('portfolio questions in Telegram', () => {
       expect(out, question).toMatchObject({ outcome: 'COPILOT_FAILED', command: null }); expect(c.read, question).not.toHaveBeenCalled();
     }
   });
+  it('BUILD-FLOFI-PRODUCT-FIX-010 (P13): a chat that is already connected is not told to connect again, only what is missing and where, with its page one tap away', async () => {
+    const asks = (question: string, more = {}) => decideTurn({ ...turn(question), portfolio: null, ...more });
+    const linked = (await asks('my balances', { telegramLinked: true })).replies.at(-1)!, other = (await asks('my balances')).replies.at(-1)!;
+    expect(linked.text).toBe('Telegram is already connected. To see your balances here, allow read-only access to your portfolio in Automations → Notifications.'); expect(linked.link).toEqual({ label: 'Open in FloFi', url: '/app/automations' });
+    expect(other.text).toContain('connect Telegram and allow read-only access'); expect(other.text).toContain('Automations → Notifications'); expect(other.link).toEqual(linked.link);
+    const portuguese = (await asks('meus saldos', { telegramLinked: true, state: freshState('PT') })).replies.at(-1)!;
+    expect(portuguese.text).toBe('O Telegram já está conectado. Para ver seus saldos aqui, permita a consulta ao portfólio em Automações → Notificações.'); expect(portuguese.text).not.toContain('Minha conta');
+  });
   it('no grant, no deployment and a grant are three different answers', async () => {
     const none = await chat({ portfolio: null }).say('How much do I have?'), off = await chat({ portfolio: undefined }).say('How much do I have?');
     expect(none.out.outcome).toBe('PORTFOLIO_CONSENT_REQUIRED');

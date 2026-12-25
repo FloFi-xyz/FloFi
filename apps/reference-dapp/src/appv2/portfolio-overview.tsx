@@ -64,9 +64,9 @@ export function PartCard({ label, part, language, busy = false, waiting = false,
     {!waiting && (note ?? (part.usd === null && !busy ? <span className={styles.srOnly}>{tr('Not known')}</span> : null))}
   </div>;
 }
-export function Parts({ snapshot, left, language }: PortfolioOverview & { language: Language }) {
+export function Parts({ snapshot, left, language, scanned = true }: PortfolioOverview & { language: Language; /** False: the positions drawn on the page were not read whole. */ scanned?: boolean }) {
   const { t: tr } = useLocale(), parts = snapshotParts(snapshot, left);
-  return <><PartCard label={tr('In wallets')} part={parts.wallet} language={language}/><PartCard label={tr('In DeFi positions')} part={parts.defi} language={language}/>
+  return <><PartCard label={tr('In wallets')} part={parts.wallet} language={language}/><PartCard label={tr('In DeFi positions')} part={scanned ? parts.defi : { ...parts.defi, complete: false }} language={language}/>
     <PartCard label={tr('Debt')} part={parts.debt} language={language}/></>;
 }
 

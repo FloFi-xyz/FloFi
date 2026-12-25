@@ -293,6 +293,8 @@ export function createChannelService(ctx: ChannelContext) {
       await commit('RATE_LIMITED', notice ? [text(m.busy)] : [], undefined); return { address: null, language: state.language };
     }
     const access = active && adapter.channel === 'TELEGRAM' && ctx.subscriptions?.portfolio ? await portfolio(conversationId) : undefined;
+    // P13 (BUILD-FLOFI-PRODUCT-FIX-010): read only where the portfolio was not allowed; an answer that did not come is the general one.
+    const telegramLinked = access === null && await ctx.subscriptions?.awaitsConsent?.(conversationId, now).catch(() => false) === true;
     if (state.portfolioTag && state.portfolioTag !== access?.tag) {
       await revokeChannelApproval(ctx.platform, conversationId, state.approvalId, now).catch(() => false);
       state = freshState(state.language);
@@ -339,7 +341,7 @@ export function createChannelService(ctx: ChannelContext) {
       yields: adapter.channel === 'TELEGRAM' ? ctx.yields?.(conversationId) ?? null : null, catalogs: ctx.catalogs ?? null }, () => decideBy - TURN_MS.answer - ctx.now().getTime());
     let decision: TurnDecision;
     try {
-      decision = await within(() => decideTurn({ ...access !== undefined ? { portfolio: granted } : {}, ...reads, content: payload.content, state, optedOut: !active, interpret, agent, agentTurnMs: modelMs, now: () => ctx.now().getTime(), support: core.supportContact, privacy: core.privacyUrl, cloakHandoff: adapter.channel === 'TELEGRAM' ? cloakHandoffOrigin() : null,
+      decision = await within(() => decideTurn({ ...access !== undefined ? { portfolio: granted } : {}, ...telegramLinked ? { telegramLinked } : {}, ...reads, content: payload.content, state, optedOut: !active, interpret, agent, agentTurnMs: modelMs, now: () => ctx.now().getTime(), support: core.supportContact, privacy: core.privacyUrl, cloakHandoff: adapter.channel === 'TELEGRAM' ? cloakHandoffOrigin() : null,
         surface: ctx.adapter.channel === 'WHATSAPP' ? 'WHATSAPP' : 'TELEGRAM', ...session && session.learning.memory !== 'UNAVAILABLE' ? { learning: session.learning } : {} }), decideMs);
     } catch (cause) {
       // A decision only describes what to do, so one that is late did nothing and is not waited for: the person is told, and the conversation is as it was.
