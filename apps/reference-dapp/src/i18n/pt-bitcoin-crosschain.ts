@@ -2,8 +2,8 @@
 /** BUILD-BITCOIN-CROSSCHAIN-004: bridges from native BTC (Bitcoin wallet panel, Review, status and history). */
 export const portugueseBitcoinCrosschain: Readonly<Record<string, string>> = {
   'Bridge from Bitcoin': 'Bridge a partir do Bitcoin',
-  'Native BTC only, through Relay. You sign one Bitcoin transaction in UniSat; delivery is verified on the destination network.':
-    'Somente BTC nativo, via Relay. Você assina uma transação Bitcoin na UniSat; a entrega é verificada na rede de destino.',
+  'Native BTC only, through Relay. You sign one Bitcoin transaction in {0}; delivery is verified on the destination network.':
+    'Somente BTC nativo, via Relay. Você assina uma transação Bitcoin na {0}; a entrega é verificada na rede de destino.',
   'Receive': 'Receber',
   '{0}% of spendable': '{0}% do saldo disponível',
   'Amount unit': 'Unidade do valor',
@@ -20,7 +20,7 @@ export const portugueseBitcoinCrosschain: Readonly<Record<string, string>> = {
   'Refund address': 'Endereço de reembolso',
   'Relay’s settlement estimate': 'Estimativa de liquidação da Relay',
   '{0} s after the deposit is seen': '{0} s depois que o depósito for visto',
-  'Approve and sign in UniSat': 'Aprovar e assinar na UniSat',
+  'Approve and sign in {0}': 'Aprovar e assinar na {0}',
   'The quote expired. Get a new quote.': 'A cotação expirou. Obtenha uma nova cotação.',
   'Delivery is taking longer than expected. FloFi keeps checking; nothing is retried automatically.':
     'A entrega está demorando mais que o esperado. A FloFi continua verificando; nada é repetido automaticamente.',
@@ -33,15 +33,14 @@ export const portugueseBitcoinCrosschain: Readonly<Record<string, string>> = {
   'Relay’s answer did not match the order. Nothing was signed.': 'A resposta da Relay não corresponde à ordem. Nada foi assinado.',
   'Not enough spendable bitcoin for this amount and its network fee.': 'Bitcoin disponível insuficiente para este valor e a taxa da rede.',
   'No spendable bitcoin at this address.': 'Não há bitcoin disponível neste endereço.',
-  'You declined in UniSat. Nothing was sent.': 'Você recusou na UniSat. Nada foi enviado.',
-  'Open UniSat to sign.': 'Abra a UniSat para assinar.',
-  'UniSat is not on Bitcoin Mainnet. Nothing was signed.': 'A UniSat não está na Bitcoin Mainnet. Nada foi assinado.',
-  'UniSat switched to another address. Nothing was signed.': 'A UniSat mudou para outro endereço. Nada foi assinado.',
+  'You declined in {0}. Nothing was sent.': 'Você recusou na {0}. Nada foi enviado.',
+  'Open {0} to sign.': 'Abra a {0} para assinar.',
+  '{0} is not on Bitcoin Mainnet. Nothing was signed.': 'A {0} não está na Bitcoin Mainnet. Nada foi assinado.',
+  '{0} switched to another address. Nothing was signed.': 'A {0} mudou para outro endereço. Nada foi assinado.',
   'Enter a valid address on the destination network.': 'Informe um endereço válido na rede de destino.',
   'The bridge could not continue. Nothing new was signed.': 'O bridge não pôde continuar. Nada novo foi assinado.',
   'Ready for your review': 'Pronto para sua revisão',
   'Approved, opening your wallet': 'Aprovado, abrindo sua carteira',
-  'Waiting for your signature in UniSat': 'Aguardando sua assinatura na UniSat',
   'Bitcoin deposit sent': 'Depósito em Bitcoin enviado',
   'Bitcoin deposit seen, waiting for a block': 'Depósito em Bitcoin visto, aguardando um bloco',
   'Bitcoin deposit confirming': 'Depósito em Bitcoin confirmando',

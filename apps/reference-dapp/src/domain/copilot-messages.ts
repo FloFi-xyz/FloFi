@@ -38,9 +38,9 @@ const PT_COMPOSITION = () => activeNetworkScope() === 'PUBLIC_MAINNET' ? 'O FloF
  * `rejection` entry, each language's sentence is chosen by `copilotCopy(language)`, not looked up in the product catalog.
  */
 const BATCH_PAYMENT_AVAILABILITY_EN = 'Batch Payments are available for native ETH and catalog tokens on Base, Arbitrum One, Ethereum and Robinhood Chain '
-  + '(never Stock Tokens), and for SOL, USDC, USDT and BRS on Solana.';
+  + '(never Stock Tokens), for SOL, USDC, USDT and BRS on Solana, and for native BTC on Bitcoin.';
 const BATCH_PAYMENT_AVAILABILITY_PT = 'Pagamentos em lote estão disponíveis para ETH nativo e tokens do catálogo na Base, Arbitrum One, Ethereum e Robinhood Chain '
-  + '(nunca Stock Tokens), e para SOL, USDC, USDT e BRS na Solana.';
+  + '(nunca Stock Tokens), para SOL, USDC, USDT e BRS na Solana, e para BTC nativo no Bitcoin.';
 const BATCH_PAYMENT_REJECTION_EN = {
   BATCH_PAYMENT_DUPLICATE_RECIPIENT: 'A recipient appears more than once. A Batch Payment pays each recipient once, and FloFi never merges or drops a payment: '
     + 'give that recipient one amount.',
@@ -63,6 +63,10 @@ const BATCH_PAYMENT_REJECTION_EN = {
   BATCH_PAYMENT_SOLANA_RECIPIENT_RESERVED: 'A recipient is a Solana program, system account or token mint, which cannot receive a payment. Use the recipient\'s wallet address.',
   BATCH_PAYMENT_RECIPIENT_IS_SENDER: 'A recipient is the Solana wallet you are paying from. Remove it: a Batch Payment never pays your own wallet.',
   BATCH_PAYMENT_TOTAL_OUT_OF_RANGE: 'The amounts of this Batch Payment are larger than Solana can carry.',
+  // BUILD-BITCOIN-WALLET-005 (P04): the Bitcoin-only authoring refusals.
+  BATCH_PAYMENT_BITCOIN_RECIPIENT_INVALID: 'A recipient is not a Bitcoin Mainnet address FloFi can pay (bc1…, 1… or 3…). FloFi never corrects an address. Copy it again from its source.',
+  BATCH_PAYMENT_BITCOIN_AMOUNT_DUST: 'A payment is too small for the Bitcoin network to carry (its dust limit). Send that recipient a larger amount.',
+  BATCH_PAYMENT_BITCOIN_TOTAL_OUT_OF_RANGE: 'The amounts of this Batch Payment add up to more bitcoin than exists.',
 };
 const BATCH_PAYMENT_REJECTION_PT: typeof BATCH_PAYMENT_REJECTION_EN = {
   BATCH_PAYMENT_DUPLICATE_RECIPIENT: 'Um destinatário aparece mais de uma vez. Um Pagamento em lote paga cada destinatário uma vez, e o FloFi nunca junta nem descarta '
@@ -89,6 +93,9 @@ const BATCH_PAYMENT_REJECTION_PT: typeof BATCH_PAYMENT_REJECTION_EN = {
     + 'endereço da carteira do destinatário.',
   BATCH_PAYMENT_RECIPIENT_IS_SENDER: 'Um destinatário é a carteira Solana da qual você está pagando. Remova-o: um pagamento em lote nunca paga a sua própria carteira.',
   BATCH_PAYMENT_TOTAL_OUT_OF_RANGE: 'Os valores deste pagamento em lote são maiores do que a Solana comporta.',
+  BATCH_PAYMENT_BITCOIN_RECIPIENT_INVALID: 'Um destinatário não é um endereço da Bitcoin Mainnet que o FloFi possa pagar (bc1…, 1… ou 3…). O FloFi nunca corrige um endereço. Copie-o de novo da origem.',
+  BATCH_PAYMENT_BITCOIN_AMOUNT_DUST: 'Um pagamento é pequeno demais para a rede Bitcoin transportar (o limite de poeira). Envie um valor maior a esse destinatário.',
+  BATCH_PAYMENT_BITCOIN_TOTAL_OUT_OF_RANGE: 'Os valores deste Pagamento em lote somam mais bitcoin do que existe.',
 };
 
 /**

@@ -25,7 +25,7 @@ import { lendingPositionKey } from '../domain/solana-lending-positions';
 import { positionValuation } from '../domain/liquidity-position-display';
 import { networkIdentity } from '../domain/network-registry';
 import { WALLET_PROOF_CHANGED } from '../domain/wallet-proof-events';
-import { Allocation, Headline, leadingOf, PartCard, Parts, PositionFacts, type Leading, type PortfolioOverview } from './portfolio-overview';
+import { Allocation, BitcoinFacts, Headline, leadingOf, PartCard, Parts, PositionFacts, type Leading, type PortfolioOverview } from './portfolio-overview';
 import { useSlow, Waiting, WaitingLine } from './waiting';
 import { guardianMetricText, guardianValueText, type GuardianMetric } from '../automations/guardian';
 import { guardedPosition } from '../domain/guardian-view';
@@ -154,9 +154,9 @@ const SNAPSHOT_AGAIN_MS = 5 * 60_000, BITCOIN_WAIT_MS = 3_000;
  * The account's Bitcoin wallet, as FloFi's server lists the ones this account proved: the browser names no other. It is waited for briefly, so a slow list delays the
  * snapshot by that much at most: the figures are then partial, and say so.
  */
-async function bitcoinWallet(privy: ReturnType<typeof useFloFiPrivy>): Promise<{ readonly address: string | null; readonly session: string | null; readonly others: number; readonly unknown: boolean }> {
+async function bitcoinWallet(privy: ReturnType<typeof useFloFiPrivy>): Promise<{ readonly address: string | null; readonly more: readonly string[]; readonly session: string | null; readonly others: number; readonly unknown: boolean }> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const unknown = { address: null, session: null, others: 0, unknown: true };
+  const unknown = { address: null, more: [], session: null, others: 0, unknown: true };
   try {
     return await Promise.race([(async () => {
       if (privy && !privy.ready) return unknown;
@@ -532,6 +532,7 @@ export function PortfolioPage({ overview, wallet, label }: { overview: Dashboard
         {overall && <>
           <PositionFacts snapshot={overall.snapshot} language={language}/>
           <Allocation snapshot={overall.snapshot} language={language}/>
+          <BitcoinFacts snapshot={overall.snapshot} language={language}/>
         </>}
 
         {wallet.bitcoin && <div className={styles.legacy}>{wallet.bitcoin}</div>}

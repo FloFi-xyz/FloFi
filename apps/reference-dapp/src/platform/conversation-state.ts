@@ -420,6 +420,16 @@ const FAMILIES: readonly (readonly [RegExp, Plain])[] = [
     PT: 'Um destinatário é a carteira Solana da qual você está pagando. Remova-o: um pagamento em lote nunca paga a sua própria carteira. Nada foi assinado nem enviado.' }],
   [/^BATCH_PAYMENT_TOTAL_OUT_OF_RANGE$/, { EN: 'The amounts of this Batch Payment are larger than Solana can carry. Nothing was signed or sent.',
     PT: 'Os valores deste pagamento em lote são maiores do que a Solana comporta. Nada foi assinado nem enviado.' }],
+  // BUILD-BITCOIN-WALLET-005 (P04): the native BTC authoring refusals, before the generic families.
+  [/^BATCH_PAYMENT_BITCOIN_RECIPIENT_INVALID$/, { EN: 'A recipient is not a Bitcoin Mainnet address FloFi can pay (bc1…, 1… or 3…). FloFi never corrects an address. Copy it again from its source.',
+    PT: 'Um destinatário não é um endereço da Bitcoin Mainnet que o FloFi possa pagar (bc1…, 1… ou 3…). O FloFi nunca corrige um endereço. Copie-o de novo da origem.' }],
+  [/^BATCH_PAYMENT_BITCOIN_AMOUNT_DUST$/, { EN: 'A payment is too small for the Bitcoin network to carry (its dust limit). Nothing was signed or sent. Send that recipient a larger amount.',
+    PT: 'Um pagamento é pequeno demais para a rede Bitcoin transportar (o limite de poeira). Nada foi assinado nem enviado. Envie um valor maior a esse destinatário.' }],
+  [/^BATCH_PAYMENT_BITCOIN_TOTAL_OUT_OF_RANGE$/, { EN: 'The amounts of this Batch Payment add up to more bitcoin than exists. Nothing was signed or sent.',
+    PT: 'Os valores deste pagamento em lote somam mais bitcoin do que existe. Nada foi assinado nem enviado.' }],
+  // P06: this transaction did not land, and its recipients were paid by another version of it: never words that ask for another payment.
+  [/^BITCOIN_TRANSFER_PAID_BY_OTHER_(?:VERSION|TRANSACTION)$/, { EN: 'The recipients were already paid by another version of this Bitcoin transfer, with a different network fee. Do not pay again.',
+    PT: 'Os destinatários já foram pagos por outra versão desta transferência de Bitcoin, com outra taxa de rede. Não pague de novo.' }],
   [/^SOLANA_BATCH_PAYMENT_(?:TRANSACTION_TOO_LARGE|TOO_MANY_ACCOUNTS|INSTRUCTION_TRACE_TOO_LONG|COMPUTE_LIMIT_EXCEEDED)$/, { EN: 'This Batch Payment does not fit in one ' +
       'Solana transaction, so FloFi does not split it. Nothing was signed or sent. Pay fewer recipients.',
     PT: 'Este Pagamento em lote não cabe em uma única transação Solana, então o FloFi não o divide. Nada foi assinado nem enviado. Pague menos destinatários.' }],

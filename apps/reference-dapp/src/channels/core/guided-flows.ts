@@ -30,6 +30,9 @@ export const GUIDED_CHANNEL_COPY = Object.freeze({
     PT: 'Informe um valor exato e um endereço Bitcoin Mainnet. Exemplo: envie 0,001 BTC para <endereço>.' },
   perps: { EN: 'Jupiter Perps is in the FloFi web app: ask for the same in its chat.', PT: 'A Jupiter Perps está no app web da FloFi: peça o mesmo no chat de lá.' },
   fee: { EN: 'The FloFi app shows the live Bitcoin network fee: ask for the same in its chat.', PT: 'O app da FloFi mostra a taxa atual da rede Bitcoin: peça o mesmo no chat de lá.' },
+  feeInApp: { EN: 'You choose the network fee in FloFi, in the Review.', PT: 'Você escolhe a taxa de rede na FloFi, na Revisão.' },
+  raise: { EN: 'To raise the fee of a Bitcoin transfer that is waiting, open it in the FloFi app: the new version needs your Review and signature.',
+    PT: 'Para aumentar a taxa de uma transferência de Bitcoin que está aguardando, abra-a no app da FloFi: a nova versão precisa da sua Revisão e assinatura.' },
   status: { EN: 'For a request made in this chat, send “status”. The rest of your bitcoin is in the FloFi app.',
     PT: 'Para um pedido feito neste chat, envie “status”. O resto do seu bitcoin está no app da FloFi.' },
 } satisfies Readonly<Record<string, Text>>);
@@ -46,11 +49,15 @@ export function guidedChannelTurn(asked: GuidedAsk, env: GuidedEnvironment): Gui
     case 'BITCOIN_SEND': {
       const send = guidedTransfer(asked, env), turn = bitcoinSendTurnOf({ intent: 'SEND', ...send.asked });
       if (turn.kind === 'REFUSED') return reply(turn.code, turn.text);
-      const { amount, recipient } = turn.card;
-      return amount?.kind === 'SATS' && recipient ? { readings: send.readings, kind: 'SEND', sentence: `send ${formatBtc(amount.sats)} BTC on Bitcoin to ${recipient}` }
+      const { amount, recipient, payments, fee } = turn.card;
+      // BUILD-BITCOIN-WALLET-005: the network fee is chosen in FloFi, at the Review; said when they asked for one here.
+      const readings = fee ? [...send.readings, GUIDED_CHANNEL_COPY.feeInApp[env.language]] : send.readings;
+      // P04: a batch, as the shared grammar's sentence too.
+      if (payments) return { readings, kind: 'SEND', sentence: `pay ${payments.map(p => `${formatBtc(p.amountSats)} BTC to ${p.recipient}`).join(', ')} on Bitcoin` };
+      return amount?.kind === 'SATS' && recipient ? { readings, kind: 'SEND', sentence: `send ${formatBtc(amount.sats)} BTC on Bitcoin to ${recipient}` }
         : reply('BITCOIN_TRANSFER_EXACT_REQUIRED', GUIDED_CHANNEL_COPY.exactTransfer);
     }
-    case 'BITCOIN_STATUS': return asked.about === 'FEE' ? reply('BITCOIN_FEE_IN_APP', GUIDED_CHANNEL_COPY.fee) : reply('BITCOIN_STATUS_IN_APP', GUIDED_CHANNEL_COPY.status);
+    case 'BITCOIN_STATUS': return asked.about === 'FEE' ? reply('BITCOIN_FEE_IN_APP', GUIDED_CHANNEL_COPY.fee) : asked.about === 'RAISE_FEE' ? reply('BITCOIN_RAISE_FEE_IN_APP', GUIDED_CHANNEL_COPY.raise) : reply('BITCOIN_STATUS_IN_APP', GUIDED_CHANNEL_COPY.status);
     default: return reply('GUIDED_FLOW_NOT_HERE', GUIDED_CHANNEL_COPY.perps);
   }
 }

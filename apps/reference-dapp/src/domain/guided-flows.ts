@@ -17,9 +17,11 @@
  *
  * Pure: no I/O and no clock. Nothing here reads a balance, quotes, simulates, reviews or signs.
  */
-import { bitcoinAddressRefusal, type JupiterPerpsMarketId, type JupiterPerpsSideId, type UniversalSourceNetworkKey } from '@defi-workflow-engine/workflow-contracts';
+import { BATCH_PAYMENT_MAX_RECIPIENTS, BATCH_PAYMENT_MIN_RECIPIENTS, bitcoinAddressRefusal, type JupiterPerpsMarketId, type JupiterPerpsSideId, type UniversalSourceNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { AGENT_SHARE_KINDS, AGENT_TYPED_LIMITS, AMOUNT_CHANGE_OPS, contactNumber, quotedIn, type AgentAmountChange, type AgentShare } from './agent-typed';
 import { parseBitcoinAmount, type BitcoinTransferAmount } from './bitcoin-amount';
+import { BITCOIN_FEE_LEVELS, parseBitcoinFeeRate, type BitcoinFeeChoice, type BitcoinFeeLevel } from './bitcoin-fee';
+import type { BitcoinPaymentLine } from './bitcoin-transfer-authoring';
 import { bitcoinBridgeTurnOf, namesUnavailableNetwork, networksOf, type BitcoinBridgeAsked, type BitcoinBridgeChatTurn, type BitcoinBridgeConnected } from './bitcoin-bridge-chat';
 import { bitcoinSendTurnOf, type BitcoinChatTurn, type BitcoinSendAsked } from './bitcoin-send-chat';
 import { BUY_BITCOIN_ASSETS, buyBitcoinNetworksFor, buyBitcoinRefusal, buyBitcoinTurnOf, type BuyBitcoinAmount, type BuyBitcoinTurn, type SavedBitcoinAddress } from './buy-bitcoin';
@@ -41,7 +43,7 @@ export const GUIDED_MARKETS = ['SOL', 'BTC', 'ETH'] as const satisfies readonly 
 export const GUIDED_TOPICS = ['LIQUIDATED', 'LIQUIDATION_PRICE', 'NEAR_LIQUIDATION', 'PNL', 'OPEN_STATUS', 'COLLATERAL', 'LEVERAGE', 'ENTRY'] as const satisfies readonly PerpsInfoTopic[];
 export const GUIDED_NETWORKS = ['BASE', 'ARBITRUM', 'ETHEREUM', 'SOLANA', 'ROBINHOOD'] as const;
 export const GUIDED_AMOUNT_UNITS = ['ASSET', 'USD', 'BTC', 'SATS'] as const;
-export const GUIDED_STATUS = ['TRANSFER', 'CONVERSION', 'FEE', 'SPENDABLE'] as const;
+export const GUIDED_STATUS = ['TRANSFER', 'CONVERSION', 'FEE', 'SPENDABLE', /** BUILD-BITCOIN-WALLET-005 (P06): a higher fee for the transfer that is waiting. */ 'RAISE_FEE'] as const;
 const NETWORK_KEY: Readonly<Record<(typeof GUIDED_NETWORKS)[number], UniversalSourceNetworkKey>> = Object.freeze({ BASE: 'base', ARBITRUM: 'arbitrum-one', ETHEREUM: 'ethereum',
   SOLANA: 'solana', ROBINHOOD: 'robinhood' });
 
@@ -53,6 +55,10 @@ type Slippage = { /** Whole basis points. */ readonly slippage?: string; readonl
 type PerpsValues = Slippage & { readonly market?: Market; readonly side?: Side; readonly collateral?: string; readonly leverage?: string; readonly amountSaid?: string; readonly leverageSaid?: string };
 type BitcoinAmount = { readonly amount?: string; readonly amountUnit?: (typeof GUIDED_AMOUNT_UNITS)[number]; /** A part of their balance in place of an amount. */ readonly share?: AgentShare; readonly amountSaid?: string };
 type Recipient = { /** An address as the person wrote it. */ readonly recipient?: string; /** SELF, NAMED or the marker "#2". */ readonly recipientRef?: string; readonly recipientName?: string };
+/** BUILD-BITCOIN-WALLET-005 (P04): one payment of a batch. */
+type Payment = Omit<BitcoinAmount, 'share'> & Recipient;
+/** P05: the network fee they asked for: a level by its meaning, or a rate as they wrote it. */
+type Fee = { readonly feeLevel?: BitcoinFeeLevel; readonly feeRate?: string };
 type Place = { readonly asset?: string; readonly network?: (typeof GUIDED_NETWORKS)[number] };
 /** One call, checked: only the fields its action has, each absent when the person did not settle it. It holds nothing FloFi knows about them. */
 export type GuidedAsk =
@@ -61,7 +67,7 @@ export type GuidedAsk =
   | { readonly action: 'PERPS_POSITIONS'; readonly topic?: PerpsInfoTopic; readonly market?: Market; readonly side?: Side }
   | ({ readonly action: 'PERPS_CHANGE'; readonly changeBy?: GuidedChange } & PerpsValues)
   | ({ readonly action: 'BITCOIN_BUY' } & Place & BitcoinAmount & Recipient)
-  | ({ readonly action: 'BITCOIN_SEND' } & BitcoinAmount & Recipient)
+  | ({ readonly action: 'BITCOIN_SEND'; readonly payments?: readonly Payment[] } & BitcoinAmount & Recipient & Fee)
   | ({ readonly action: 'BITCOIN_CONVERT' } & Place & BitcoinAmount & Recipient & Slippage)
   | { readonly action: 'BITCOIN_STATUS'; readonly about: (typeof GUIDED_STATUS)[number] };
 type AskOf<A extends GuidedAction> = Extract<GuidedAsk, { action: A }>;
@@ -74,7 +80,7 @@ const PERPS_VALUES = ['market', 'side', 'collateral', 'leverage', 'slippage', 'a
   RECIPIENT = ['recipient', 'recipientRef', 'recipientName'], PLACE = ['asset', 'network'];
 const FIELDS: Readonly<Record<GuidedAction, readonly string[]>> = Object.freeze({
   PERPS_OPEN: PERPS_VALUES, PERPS_CLOSE: ['portion', 'market', 'side', 'slippage', 'slippageSaid'], PERPS_POSITIONS: ['topic', 'market', 'side'], PERPS_CHANGE: [...PERPS_VALUES, 'changeBy'],
-  BITCOIN_BUY: [...PLACE, ...AMOUNT, ...RECIPIENT], BITCOIN_SEND: [...AMOUNT, ...RECIPIENT], BITCOIN_CONVERT: [...PLACE, ...AMOUNT, ...RECIPIENT, 'slippage', 'slippageSaid'], BITCOIN_STATUS: ['about'] });
+  BITCOIN_BUY: [...PLACE, ...AMOUNT, ...RECIPIENT], BITCOIN_SEND: [...AMOUNT, ...RECIPIENT, 'payments', 'feeLevel', 'feeRate'], BITCOIN_CONVERT: [...PLACE, ...AMOUNT, ...RECIPIENT, 'slippage', 'slippageSaid'], BITCOIN_STATUS: ['about'] });
 /** The field an action cannot go without: a part of a position is never closed as the whole, and a status is of one thing. */
 const REQUIRED: Readonly<Partial<Record<GuidedAction, string>>> = Object.freeze({ PERPS_CLOSE: 'portion', BITCOIN_STATUS: 'about' });
 const oneOf = (values: readonly string[]) => (value: string) => values.includes(value) ? value : null;
@@ -87,10 +93,11 @@ const TEXT: Readonly<Record<string, (value: string) => string | null>> = Object.
   about: oneOf(GUIDED_STATUS), collateral: number, leverage: number, amount: number, slippage: (value: string) => /^[1-9][0-9]{0,3}$/.test(value) ? value : null,
   asset: (value: string) => /^[\p{L}\p{N}\p{Sc}.]{2,12}$/u.test(value) ? value : null,
   recipient: (value: string) => /^[A-Za-z0-9]{14,100}$/.test(value) ? value : null, recipientRef: (value: string) => contactNumber(value) ?? oneOf(['SELF', 'NAMED'])(value),
+  feeLevel: oneOf(BITCOIN_FEE_LEVELS), feeRate: (value: string) => parseBitcoinFeeRate(value) === null ? null : number(value),
   recipientName: words, amountSaid: words, leverageSaid: words, slippageSaid: words });
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
-/** The two fields that are objects: how a value changes, and a share of a balance. */
-const OBJECT: Readonly<Record<string, (value: unknown) => unknown>> = Object.freeze({ changeBy: changeOf, share: shareOf });
+/** The fields that are not text: how a value changes, a share of a balance, and the payments of a batch. */
+const OBJECT: Readonly<Record<string, (value: unknown) => unknown>> = Object.freeze({ changeBy: changeOf, share: shareOf, payments: paymentsOf });
 /**
  * One call of the tool, or the code and the field that stop it, so the model corrects itself. An empty or null field is an absent one. A field the action
  * does not have is refused, never dropped: "close 10 USDC of it" must not become a close. Reading a call again gives the same call.
@@ -117,6 +124,8 @@ export function readGuidedCall(value: unknown, actions: readonly GuidedAction[] 
   if (read.amount && !read.amountUnit) return no('GUIDED_FIELD_REQUIRED', 'amountUnit');
   // Bitcoin is sent and converted in bitcoin: dollars, or another token, are never turned into it for the person.
   if (read.amount && action !== 'BITCOIN_BUY' && read.amountUnit !== 'BTC' && read.amountUnit !== 'SATS') return no('GUIDED_FIELD_INVALID', 'amountUnit');
+  if (read.payments && [...AMOUNT, ...RECIPIENT].some(field => read[field])) return no('GUIDED_FIELDS_CONFLICT', 'payments');
+  if (read.feeLevel && read.feeRate) return no('GUIDED_FIELDS_CONFLICT', 'feeRate');
   if (read.recipient && read.recipientRef) return no('GUIDED_FIELDS_CONFLICT', 'recipientRef');
   if (read.recipientName && (read.recipient || (read.recipientRef && read.recipientRef !== 'NAMED'))) return no('GUIDED_FIELDS_CONFLICT', 'recipientName');
   const by = read.changeBy as GuidedChange | undefined;
@@ -131,6 +140,18 @@ function changeOf(value: unknown): GuidedChange | null {
   if ((field !== 'COLLATERAL' && field !== 'LEVERAGE') || !op || (unit !== 'TOKEN' && unit !== 'PERCENT') || !amount) return null;
   // Six decimals are more than either number has; "three times 20%" is not one change.
   return (amount.split('.')[1] ?? '').length > 6 || (op === 'MULTIPLY' && unit === 'PERCENT') ? null : { field, op, value: amount, unit };
+}
+/** The payments of a batch: each its own amount in bitcoin and who receives it, read as those of one transfer are. A payment that lacks either is not sent: the person is asked for it. */
+function paymentsOf(value: unknown): readonly Payment[] | null {
+  if (!Array.isArray(value) || value.length < BATCH_PAYMENT_MIN_RECIPIENTS || value.length > BATCH_PAYMENT_MAX_RECIPIENTS) return null;
+  const payments = value.map((line): Payment | null => {
+    if (!isRecord(line) || Object.keys(line).some(key => !['amount', 'amountUnit', 'amountSaid', ...RECIPIENT].includes(key))) return null;
+    const read = readGuidedCall({ ...line, action: 'BITCOIN_SEND' }, ['BITCOIN_SEND']);
+    if (!read.ok || read.call.action !== 'BITCOIN_SEND' || !read.call.amount || !(read.call.recipient || read.call.recipientRef)) return null;
+    const { action: _action, ...payment } = read.call;
+    return payment;
+  });
+  return payments.every(payment => payment !== null) ? payments : null;
 }
 /** A share FloFi can compute from a balance it reads itself; null for nothing, for more than all of it, and for an amount kept back ("all but 5 USDC"), which is asked. */
 function shareOf(value: unknown): AgentShare | null {
@@ -336,7 +357,7 @@ export function guidedTurn(asked: GuidedAsk, env: GuidedEnvironment): GuidedTurn
       return { flow: 'BITCOIN_CONVERT', readings: convert.readings, turn: bitcoinBridgeTurnOf({ intent: 'BRIDGE', ...convert.asked }, env.connected ?? {}) };
     }
     case 'BITCOIN_STATUS': return asked.about === 'CONVERSION' ? { flow: 'BITCOIN_CONVERT', readings: [], turn: bitcoinBridgeTurnOf({ intent: 'STATUS' }) }
-      : { flow: 'BITCOIN_SEND', readings: [], turn: bitcoinSendTurnOf({ intent: asked.about === 'TRANSFER' ? 'STATUS' : asked.about }) };
+      : { flow: 'BITCOIN_SEND', readings: [], turn: bitcoinSendTurnOf(asked.about === 'RAISE_FEE' ? { intent: 'STATUS', raiseFee: true } : { intent: asked.about === 'TRANSFER' ? 'STATUS' : asked.about }) };
   }
 }
 
@@ -391,10 +412,39 @@ function bitcoinAmount(asked: BitcoinAmount, env: GuidedEnvironment): { readonly
   const amount: BitcoinTransferAmount | null = sats ? { kind: 'SATS', sats } : Number.isInteger(percent) ? { kind: 'PERCENT', percent } : null;
   return amount ? { amount, readings: notesOf(found) } : { invalidAmount: true, readings: [] };
 }
-/** A native transfer's recipient and amount, for the web's card and a channel's proposal alike. */
+/** P05: the fee they asked for. A rate that is not theirs is left out: the card opens with the standard one, which they can change there. */
+function feeAsked(asked: Fee, env: GuidedEnvironment): BitcoinFeeChoice | null {
+  if (asked.feeLevel) return { kind: 'LEVEL', level: asked.feeLevel };
+  const rate = asked.feeRate ? parseBitcoinFeeRate(asked.feeRate) : null;
+  return rate !== null && groundedAmount(everything(env), asked.feeRate!) ? { kind: 'CUSTOM', satPerVbyte: rate } : null;
+}
+/**
+ * P04: the payments of a batch, each amount and each address theirs, or null. When every address and amount is written in digits, the amounts must follow
+ * the addresses in the order they were written ("0.001 to A and 0.002 to B", "A and B get 0.001 and 0.002", "0.001 each to A and B"): an amount given to
+ * another person's address is never prepared. Otherwise the numbers read from words are shown, and the card lists each payment before anything is signed.
+ */
+function guidedPayments(payments: readonly Payment[], env: GuidedEnvironment): { readonly payments: readonly BitcoinPaymentLine[]; readonly readings: readonly string[] } | null {
+  const lines: BitcoinPaymentLine[] = [], readings: string[] = [], places: number[] = [], text = env.text, words = withoutIdentifiers(text);
+  for (const payment of payments) {
+    const read = bitcoinAmount(payment, env), typed = payment.recipient;
+    // Several addresses are what a batch has, so each only has to stand in their words; a contact is told as in one transfer.
+    const address = typed ? tokens(everything(env)).find(token => sameAddress(token, typed)) : destination(env, payment, ['BITCOIN']).address;
+    if (read.amount?.kind !== 'SATS' || !address) return null;
+    lines.push({ recipient: address, amountSats: read.amount.sats }); readings.push(...read.readings); places.push(typed ? text.indexOf(address) : -1);
+  }
+  const written = figuresOf(words, env.language).flatMap(figure => { const unit = UNIT.sats(figure) && figure.unit !== null ? 'SATS' as const : UNIT.btc(figure) ? 'BTC' as const : null, sats = unit && figure.value ? parseBitcoinAmount(figure.value, unit) : null; return sats ? [sats] : []; });
+  if (places.every(place => place >= 0) && lines.every(line => written.includes(line.amountSats))) {
+    const once = (list: readonly string[]) => list.filter((item, index) => item !== list[index - 1]).join(), inOrder = lines.map((line, index) => ({ line, place: places[index]! })).sort((a, b) => a.place - b.place).map(({ line }) => line.amountSats);
+    if (once(inOrder) !== once(written)) return null;
+  }
+  return { payments: lines, readings };
+}
+/** A native transfer's recipient and amount, or every payment of a batch, for the web's card and a channel's proposal alike. */
 export function guidedTransfer(asked: AskOf<'BITCOIN_SEND'>, env: GuidedEnvironment): { readonly readings: readonly string[]; readonly asked: Omit<BitcoinSendAsked, 'intent'> } {
+  const fee = feeAsked(asked, env), withFee = fee ? { fee } : {};
+  if (asked.payments) { const batch = guidedPayments(asked.payments, env); return batch ? { readings: batch.readings, asked: { payments: batch.payments, ...withFee } } : { readings: [], asked: { paymentsUnclear: true } }; }
   const { readings, ...amount } = bitcoinAmount(asked, env), to = destination(env, asked, ['BITCOIN']);
-  return { readings, asked: { ...amount, ...to.address ? { recipient: to.address } : {}, ...to.several ? { severalAddresses: true } : {}, ...to.severalSaved ? { severalSaved: true } : {} } };
+  return { readings, asked: { ...amount, ...withFee, ...to.address ? { recipient: to.address } : {}, ...to.several ? { severalAddresses: true } : {}, ...to.severalSaved ? { severalSaved: true } : {} } };
 }
 /** A conversion's asset, network, amount and receiving address (an EVM or Solana one), for the web's card and a channel's proposal alike. */
 export function guidedConversion(asked: AskOf<'BITCOIN_CONVERT'>, env: GuidedEnvironment):

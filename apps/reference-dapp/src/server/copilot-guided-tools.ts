@@ -7,6 +7,8 @@
  *
  * Neither strict nor part of the read-only toolkit, as every tool of the agent outside it.
  */
+import { BITCOIN_FEE_LEVELS } from '../domain/bitcoin-fee';
+import { BATCH_PAYMENT_MAX_RECIPIENTS, BATCH_PAYMENT_MIN_RECIPIENTS } from '@defi-workflow-engine/workflow-contracts';
 import { GUIDED_ACTIONS, GUIDED_AMOUNT_UNITS, GUIDED_CHANNEL_ACTIONS, GUIDED_MARKETS, GUIDED_NETWORKS, GUIDED_STATUS, GUIDED_TOPICS, readGuidedCall, type GuidedAsk,
   type GuidedCallCode } from '../domain/guided-flows';
 import { AGENT_SHARE_KINDS, AMOUNT_CHANGE_OPS } from '../domain/agent-typed';
@@ -34,13 +36,18 @@ const BITCOIN_FIELDS = {
   recipient: text('An address exactly as the user typed it. Never complete, correct or invent one.'),
   recipientRef: text('In place of recipient: "SELF" for their own wallet, "#2" for the contact marked [#2], "NAMED" for the one marked [saved recipient].'),
   recipientName: text('A contact name you can read in their message, when it has no marker.'),
-  about: text('BITCOIN_STATUS, required: TRANSFER confirmations of a transfer, CONVERSION a conversion from bitcoin, FEE the network fee now, SPENDABLE how much they can send.', GUIDED_STATUS),
+  payments: { type: 'array', minItems: BATCH_PAYMENT_MIN_RECIPIENTS, maxItems: BATCH_PAYMENT_MAX_RECIPIENTS, description: 'BITCOIN_SEND to several people in one transaction, in place of amount and recipient: one entry per person, in their order. Never merge, drop or split one.',
+    items: { type: 'object', additionalProperties: false, required: ['amount', 'amountUnit'], properties: { amount: { type: 'string' }, amountUnit: { type: 'string', enum: ['BTC', 'SATS'] }, amountSaid: { type: 'string' },
+      recipient: { type: 'string' }, recipientRef: { type: 'string' }, recipientName: { type: 'string' } } } },
+  feeLevel: text('BITCOIN_SEND: the network fee they asked for: ECONOMY cheapest and slowest, STANDARD, PRIORITY fastest. Only when they said so.', BITCOIN_FEE_LEVELS),
+  feeRate: text('BITCOIN_SEND: a fee rate in sat/vB they wrote, as digits, in place of feeLevel.'),
+  about: text('BITCOIN_STATUS, required: TRANSFER confirmations of a transfer, CONVERSION a conversion from bitcoin, FEE the network fee now, SPENDABLE how much they can send, RAISE_FEE to speed up or raise the fee of a transfer that is waiting.', GUIDED_STATUS),
 } as const;
 const SHARED_FIELDS = { amountSaid: text(`${SAID}, for the amount, the collateral or the share: "all" and "half" need it.`),
   slippage: text('PERPS_* and BITCOIN_CONVERT: whole basis points ("1%" is "100"), only when they stated it.'), slippageSaid: text('As amountSaid, for the slippage.') } as const;
 const ACTION = {
   perps: 'PERPS_OPEN a long or short on Jupiter Perps (Solana). PERPS_CLOSE a position. PERPS_POSITIONS to list them or answer about one. PERPS_CHANGE a value of the open that is prepared and not sent. ',
-  bitcoin: 'BITCOIN_BUY native bitcoin with a token on another network. BITCOIN_SEND it to a Bitcoin address. BITCOIN_CONVERT it to a token on another network. BITCOIN_STATUS.' };
+  bitcoin: 'BITCOIN_BUY native bitcoin with a token on another network. BITCOIN_SEND it to one Bitcoin address, or to several at once. BITCOIN_CONVERT it to a token on another network. BITCOIN_STATUS.' };
 /** The tool of a surface: a chat channel has the Bitcoin flows only. */
 export const guidedTool = (surface: GuidedToolSurface): Readonly<Record<string, unknown>> => TOOLS[surface];
 const tool = (web: boolean): Readonly<Record<string, unknown>> => Object.freeze({ type: 'function', name: GUIDED_TOOL_NAME, strict: false,

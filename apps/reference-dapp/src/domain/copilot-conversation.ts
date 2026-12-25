@@ -95,7 +95,7 @@ import { BATCH_PAYMENT_MAX_RECIPIENTS, BATCH_PAYMENT_MIN_RECIPIENTS, BATCH_PAYME
 import type { RobinhoodTransferInput } from './robinhood-transfer-authoring';
 import { displayTokenAmount } from './token-amount-display';
 import { amountReading, applyBatchEdit, applyPaymentChange, bareAddress, BATCH_CHAT_COPY, batchChangeView, batchDistribution, eachPayment, exactShare, batchPaymentLines, batchViewOf, cleanPhrase, exactBatchNetwork, namedBatchWritten, readBatchEdit,
-  resolveBatchRecipient, writtenRecipient, type BatchAnswers, type BatchAsk, type BatchEdit, type BatchRefusal, type NamedPayment, type PaymentChange } from './batch-payment-chat';
+  batchEcosystem, resolveBatchRecipient, writtenRecipient, type BatchAnswers, type BatchAsk, type BatchEdit, type BatchRefusal, type NamedPayment, type PaymentChange } from './batch-payment-chat';
 import { authoringAssetSymbol, resolveNetworkAsset } from './asset-catalogs';
 import { lendingProfileOfReserve } from './supply-authoring';
 import { contextCard, contextKey, derivedAmounts, holdsAmount, operationalState, privateAmounts, withoutFigures, type CopilotContextCard, type PreparedAmounts } from './intelligence/operational-state';
@@ -4504,8 +4504,7 @@ function paymentChanged(intent: Extract<CopilotIntentV2, { kind: 'EDIT' }>, chan
     if (known === 'STALE') return failed(closeSegment(state), m, ASSIST_COPY[language].recipientStale);
     if (known === null) return question(state, m, c.askAddress(change.recipientName ?? '?'), [], null, [], { code: BATCH_ADDRESS_CODE });
     if ('several' in known) return namedChoice(state, m, intent, env, { typed: { change } }, known.several, item => ({ typed: { change: { ...change, recipientId: item.id } } }));
-    const solana = target.input.network === BATCH_PAYMENT_SOLANA_NETWORK;
-    if (known.ecosystem !== (solana ? 'SOLANA' : 'EVM')) return refused(state, m, batchRefusal({ code: 'WRONG_ECOSYSTEM', label: known.label, ecosystem: known.ecosystem }, language, target.input.network));
+    if (known.ecosystem !== batchEcosystem(target.input.network)) return refused(state, m, batchRefusal({ code: 'WRONG_ECOSYSTEM', label: known.label, ecosystem: known.ecosystem }, language, target.input.network));
     recipient = known.address;
   } else if (intent.changes.recipient) {
     if (!groundedAddress(conversationWords(state, env), intent.changes.recipient)) return question(state, m, c.askAddress('?'), [], null, [], { code: BATCH_ADDRESS_CODE });

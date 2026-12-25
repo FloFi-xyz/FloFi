@@ -127,7 +127,7 @@ export function BatchPaymentFields({ batch }: { batch: BatchPaymentCardData }) {
       {tr('{0} recipients', batch.rows.length)}{tr(' · ')}{batch.check.total !== null ? tr('Total: {0} {1}', batch.check.total, batch.asset)
         : !batch.asset ? tr('Total: choose an asset') : tr('Total: enter every amount')}
     </p>
-    <p className="composer-quote-note">{tr('All payments run together, or none of them run.')}</p>
+    <p className="composer-quote-note">{tr(batch.network === 'Bitcoin' ? 'All payments go in one Bitcoin transaction, or none of them is sent.' : 'All payments run together, or none of them run.')}</p>
     {problem && <span id={problemId} className="composer-amount-error" role="alert">{tr(problem)}</span>}
     {batch.changed && <div className="composer-amount-actions">
       <button type="submit" className="composer-amount-apply" disabled={!batch.check.valid}>{tr(batch.applyLabel)}</button>

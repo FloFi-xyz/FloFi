@@ -7,7 +7,7 @@
  *   "Mostre as confirmações da minha transferência" (after a Bitcoin transfer in this conversation)
  *
  * The answer is a live Bitcoin transfer card in the chat (`components/dashboard/bitcoin-chat-card.tsx`): it reads the spendable balance and the
- * live fee from the server, estimates the exact transaction, shows the Review and asks UniSat to sign — the same server lifecycle as the wallet
+ * live fee from the server, estimates the exact transaction, shows the Review and asks the owner's wallet to sign — the same server lifecycle as the wallet
  * panel. This reader only pre-fills what the owner wrote (an address, an exact amount, a share); it never invents a balance, a fee, an address or
  * a status, and nothing is sent before the owner's Review and signature.
  *
@@ -15,11 +15,18 @@
  * cross-chain routes or swaps (BTC → another network or asset) and Lightning are refused, not prepared.
  */
 import { parseBitcoinAddress } from '@defi-workflow-engine/workflow-contracts';
-import { parseBitcoinAmount, type BitcoinTransferAmount } from './bitcoin-amount';
+import { formatBtc, parseBitcoinAmount, type BitcoinTransferAmount } from './bitcoin-amount';
+import type { BitcoinFeeChoice } from './bitcoin-fee';
+import { createAuthoredBatchPayment } from './batch-payment-authoring';
+import { bitcoinSendRequest, type BitcoinPaymentLine } from './bitcoin-transfer-authoring';
+import { copilotRejection } from './copilot-authoring';
 
 export type BitcoinChatLanguage = 'EN' | 'PT';
 export type BitcoinChatIntent = 'SEND' | 'FEE' | 'SPENDABLE' | 'STATUS';
-export type BitcoinChatCard = { readonly intent: BitcoinChatIntent; readonly recipient?: string; readonly amount?: BitcoinTransferAmount };
+export type BitcoinChatCard = { readonly intent: BitcoinChatIntent; readonly recipient?: string; readonly amount?: BitcoinTransferAmount;
+  /** BUILD-BITCOIN-WALLET-005: every payment of a batch (`recipient` is the first, `amount` the total), and the network fee the owner asked for. */
+  readonly payments?: readonly BitcoinPaymentLine[]; readonly fee?: BitcoinFeeChoice;
+  /** STATUS: opens the ways to raise the fee of the transfer that is waiting. */ readonly raiseFee?: true };
 export type BitcoinChatTurn =
   | { readonly kind: 'CARD'; readonly card: BitcoinChatCard; readonly text: Readonly<Record<BitcoinChatLanguage, string>>;
       readonly notes: Readonly<Record<BitcoinChatLanguage, readonly string[]>> }
@@ -67,10 +74,14 @@ function amountIn(text: string, folded: string): { amount?: BitcoinTransferAmoun
 /** BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: the same amount reading (BTC, sats, a percentage, half, all/max) for the chat's Bitcoin-origin conversions. */
 export const bitcoinChatAmount = (text: string): { amount?: BitcoinTransferAmount; invalid?: true } => amountIn(text, fold(text));
 
-const TEXT: Readonly<Record<BitcoinChatIntent, Readonly<Record<BitcoinChatLanguage, string>>>> = {
+const TEXT: Readonly<Record<BitcoinChatIntent | 'BATCH', Readonly<Record<BitcoinChatLanguage, string>>>> = {
+  BATCH: {
+    EN: 'Here is your Bitcoin batch: one transaction pays everyone, or no one. Check each address and amount, then Estimate: FloFi reads your spendable bitcoin and the live network fee, shows the exact Review, and you sign in your Bitcoin wallet. Nothing is sent before you sign.',
+    PT: 'Aqui está o seu lote em Bitcoin: uma única transação paga todos, ou ninguém. Confira cada endereço e valor e toque em Estimar: a FloFi lê o seu bitcoin disponível e a taxa atual da rede, mostra a Revisão exata e você assina na sua carteira Bitcoin. Nada é enviado antes da sua assinatura.',
+  },
   SEND: {
-    EN: 'Here is your Bitcoin transfer. Check the recipient and amount, then Estimate: FloFi reads your spendable bitcoin and the live Bitcoin network fee, shows the exact Review, and you sign in UniSat. Nothing is sent before you sign.',
-    PT: 'Aqui está a sua transferência de Bitcoin. Confira o destinatário e o valor e toque em Estimar: a FloFi lê o seu bitcoin disponível e a taxa atual da rede Bitcoin, mostra a Revisão exata e você assina na UniSat. Nada é enviado antes da sua assinatura.',
+    EN: 'Here is your Bitcoin transfer. Check the recipient and amount, then Estimate: FloFi reads your spendable bitcoin and the live Bitcoin network fee, shows the exact Review, and you sign in your Bitcoin wallet. Nothing is sent before you sign.',
+    PT: 'Aqui está a sua transferência de Bitcoin. Confira o destinatário e o valor e toque em Estimar: a FloFi lê o seu bitcoin disponível e a taxa atual da rede Bitcoin, mostra a Revisão exata e você assina na sua carteira Bitcoin. Nada é enviado antes da sua assinatura.',
   },
   FEE: {
     EN: 'The current Bitcoin network fee rate, read from the network now, is below. The exact fee of a transfer depends on the coins it spends and is shown in its Review before you sign. FloFi charges no fee on Bitcoin transfers.',
@@ -93,27 +104,40 @@ function recipientOf(candidate: string): string | BitcoinChatTurn {
   return parseBitcoinAddress(candidate)?.address ?? refuse('BITCOIN_ADDRESS_INVALID', 'That Bitcoin address is not valid (check every character). Nothing was prepared.',
     'Esse endereço Bitcoin não é válido (confira cada caractere). Nada foi preparado.');
 }
-const SEVERAL_ADDRESSES = () => refuse('BITCOIN_RECIPIENT_AMBIGUOUS', 'Your message has more than one Bitcoin address. Send to one address at a time.',
-  'A sua mensagem tem mais de um endereço Bitcoin. Envie para um endereço de cada vez.');
+// BUILD-BITCOIN-WALLET-005 (P04): several people are paid in one transaction when each amount is written with its address.
+const SEVERAL_ADDRESSES = () => refuse('BITCOIN_RECIPIENT_AMBIGUOUS', 'Your message has more than one Bitcoin address. To pay them together, write each amount with its address: pay 0.001 BTC to <address> and 0.002 BTC to <address>.',
+  'A sua mensagem tem mais de um endereço Bitcoin. Para pagar todos juntos, escreva cada valor com o seu endereço: pague 0.001 BTC para <endereço> e 0.002 BTC para <endereço>.');
+/** P04: every payment of one transaction, checked by the Batch Payment's own authoring (each address, exact satoshis, dust, nobody twice, eight at most). */
+function batchCard(payments: readonly BitcoinPaymentLine[], fee: BitcoinFeeChoice | undefined): BitcoinChatTurn {
+  try { createAuthoredBatchPayment('bitcoin-chat-batch', { network: 'Bitcoin', asset: 'BTC', payments: payments.map(p => ({ recipient: p.recipient, amount: formatBtc(p.amountSats) })) }); }
+  catch (cause) { const code = cause instanceof Error ? cause.message : 'BATCH_PAYMENT_FIELDS_INVALID'; return refuse(code, copilotRejection(code, 'EN').message, copilotRejection(code, 'PT').message); }
+  return { kind: 'CARD', card: { intent: 'SEND', ...bitcoinSendRequest(payments), ...fee ? { fee } : {} }, text: TEXT.BATCH, notes: { EN: [], PT: [] } };
+}
 const cardOf = (intent: Exclude<BitcoinChatIntent, 'SEND'>): BitcoinChatTurn => ({ kind: 'CARD', card: { intent }, text: TEXT[intent], notes: { EN: [], PT: [] } });
 /** The transfer card with what is known, and what is still to fill in it. */
-function transferCard(recipient: string | undefined, amount: BitcoinTransferAmount | undefined, problems: { readonly severalSaved?: boolean; readonly invalidAmount?: boolean }): BitcoinChatTurn {
+function transferCard(recipient: string | undefined, amount: BitcoinTransferAmount | undefined, problems: { readonly severalSaved?: boolean; readonly invalidAmount?: boolean },
+  fee?: BitcoinFeeChoice): BitcoinChatTurn {
   const notes: Record<BitcoinChatLanguage, string[]> = { EN: [], PT: [] };
   if (problems.severalSaved) { notes.EN.push('More than one saved recipient matches: choose one below.'); notes.PT.push('Mais de um destinatário salvo corresponde: escolha um abaixo.'); }
   if (problems.invalidAmount) { notes.EN.push('The amount was not read: BTC has at most 8 decimal places. Enter it below.'); notes.PT.push('O valor não foi lido: o BTC tem no máximo 8 casas decimais. Informe-o abaixo.'); }
-  return { kind: 'CARD', card: { intent: 'SEND', ...recipient ? { recipient } : {}, ...amount ? { amount } : {} }, text: TEXT.SEND, notes };
+  return { kind: 'CARD', card: { intent: 'SEND', ...recipient ? { recipient } : {}, ...amount ? { amount } : {}, ...fee ? { fee } : {} }, text: TEXT.SEND, notes };
 }
 /**
  * BUILD-FLOFI-AI-ORCHESTRATION-001: a request already understood (`domain/guided-flows.ts`: closed values a model typed), so no words are read here. An
  * absent recipient or amount is filled in on the card, as always; `recipient` is an address the person wrote or saved, checked again here.
  */
 export type BitcoinSendAsked = { readonly intent: BitcoinChatIntent; readonly recipient?: string; readonly amount?: BitcoinTransferAmount;
-  readonly severalAddresses?: boolean; readonly severalSaved?: boolean; readonly invalidAmount?: boolean };
+  readonly severalAddresses?: boolean; readonly severalSaved?: boolean; readonly invalidAmount?: boolean;
+  /** BUILD-BITCOIN-WALLET-005: every payment of a batch, or that not all of them could be told from the person's own words. */
+  readonly payments?: readonly BitcoinPaymentLine[]; readonly paymentsUnclear?: boolean; readonly fee?: BitcoinFeeChoice; readonly raiseFee?: boolean };
 export function bitcoinSendTurnOf(asked: BitcoinSendAsked): BitcoinChatTurn {
-  if (asked.intent !== 'SEND') return cardOf(asked.intent);
+  if (asked.intent !== 'SEND') { const turn = cardOf(asked.intent); return asked.raiseFee && turn.kind === 'CARD' ? { ...turn, card: { ...turn.card, raiseFee: true } } : turn; }
+  if (asked.paymentsUnclear) return refuse('BITCOIN_BATCH_UNCLEAR', 'I could not match every amount to its address. Write each amount with its address, for example: 0.001 BTC to <address> and 0.002 BTC to <address>.',
+    'Não consegui ligar cada valor ao seu endereço. Escreva cada valor com o seu endereço, por exemplo: 0,001 BTC para <endereço> e 0,002 BTC para <endereço>.');
+  if (asked.payments) return batchCard(asked.payments, asked.fee);
   if (asked.severalAddresses) return SEVERAL_ADDRESSES();
   const recipient = asked.recipient === undefined ? undefined : recipientOf(asked.recipient);
-  return typeof recipient === 'object' ? recipient : transferCard(recipient, asked.amount, asked);
+  return typeof recipient === 'object' ? recipient : transferCard(recipient, asked.amount, asked, asked.fee);
 }
 
 /**

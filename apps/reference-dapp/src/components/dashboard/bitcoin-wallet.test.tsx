@@ -38,8 +38,8 @@ const { BitcoinWallet } = await import('./bitcoin-wallet');
 const { privyErrorCode } = await import('../../accounts/privy-context');
 
 const A = 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu', B = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4';
-const NOTICE = 'This wallet receives bitcoin. FloFi cannot send or bridge from it yet: to spend, export its key or use UniSat.';
-const AVISO = 'Esta carteira recebe bitcoin. A FloFi ainda não consegue enviar nem fazer bridge a partir dela: para gastar, exporte a chave ou use a UniSat.';
+const NOTICE = 'This wallet receives bitcoin. FloFi cannot send or bridge from it yet: to spend, export its key, or connect UniSat, Xverse or Leather.';
+const AVISO = 'Esta carteira recebe bitcoin. A FloFi ainda não consegue enviar nem fazer bridge a partir dela: para gastar, exporte a chave, ou conecte a UniSat, a Xverse ou a Leather.';
 const REQUESTED = 'Your Bitcoin wallet was requested. Refresh to check when it is ready.', WAITING = 'Waiting for your Bitcoin wallet…';
 
 type Element = ReactElement<{ children?: ReactNode; disabled?: boolean; id?: string; 'aria-describedby'?: string; onClick?(): void }>;

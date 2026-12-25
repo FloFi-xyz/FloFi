@@ -33,7 +33,7 @@ import { AUTOMATION_CARD_ID, useCanvasAutomation } from '../state/canvas-automat
 import { AutomationCardNode } from './canvas-automation-card';
 import { AutomationShortcut } from '../appv2/automation-shortcut';
 import { CANVAS_ACTIONS, canvasAddCommand, type CanvasAction } from '../domain/canvas-authoring';
-import { BATCH_PAYMENT_MAX_RECIPIENTS, BATCH_PAYMENT_MIN_RECIPIENTS, BATCH_PAYMENT_NETWORKS, BATCH_PAYMENT_SOLANA_NETWORK, batchPaymentAssetChoices, batchPaymentChain,
+import { BATCH_PAYMENT_MAX_RECIPIENTS, BATCH_PAYMENT_MIN_RECIPIENTS, BATCH_PAYMENT_BITCOIN_NETWORK, BATCH_PAYMENT_NETWORKS, BATCH_PAYMENT_SOLANA_NETWORK, batchPaymentAssetChoices, batchPaymentChain,
   batchPaymentNetworkChange, batchDraftWithSavedAsset, checkBatchPaymentDraft, defaultBatchPaymentDraft, savedBatchPayment, type BatchPaymentInput } from '../domain/batch-payment-authoring';
 import type { BatchPaymentCardData } from './batch-payment-fields';
 import { activeNetworkScope, isTestNetwork, mainnetCounterpart, testNetworkTemplate, workflowTestNetworks } from '../domain/network-scope';
@@ -570,11 +570,12 @@ function BuildCanvas({ environment, selectedId, select, openSettings, settingsId
   /** The Batch Payment card's data: its draft (or the saved step), the network's asset choices, the exact total and Apply/Cancel. */
   function batchCardData(id: string, draft: BatchPaymentInput, nodeId: string | null, fresh = false): BatchPaymentCardData {
     // KAN-20: a Solana row takes base58 recipients exactly as typed; the connected mainnet Solana wallet (when one is) is never a recipient.
-    const solanaRow = draft.network === BATCH_PAYMENT_SOLANA_NETWORK;
+    // BUILD-BITCOIN-WALLET-005 (P04): so does a Bitcoin row (a Base58 address is case-sensitive); the paying wallet is chosen when it is reviewed.
+    const solanaRow = draft.network === BATCH_PAYMENT_SOLANA_NETWORK, bitcoinRow = draft.network === BATCH_PAYMENT_BITCOIN_NETWORK;
     const solanaOwner = solanaRow && solanaWallets?.session?.chain === 'solana:mainnet' ? solanaWallets.session.account.address : null;
     return { network: draft.network, asset: draft.asset, networks: BATCH_PAYMENT_NETWORKS, assets: batchPaymentAssetChoices(draft.network, draft.asset),
       rows: draft.payments, minRecipients: BATCH_PAYMENT_MIN_RECIPIENTS, maxRecipients: BATCH_PAYMENT_MAX_RECIPIENTS,
-      recipientPlaceholder: solanaRow ? 'Solana address' : undefined, recipientCaseSensitive: solanaRow || undefined,
+      recipientPlaceholder: solanaRow ? 'Solana address' : bitcoinRow ? 'Bitcoin address (bc1…, 1… or 3…)' : undefined, recipientCaseSensitive: solanaRow || bitcoinRow || undefined,
       check: checkBatchPaymentDraft(draft, { solanaOwner }), changed: nodeId === null || batchDrafts[id] !== undefined, saved: nodeId !== null, fresh,
       applyLabel: nodeId ? 'Apply changes' : 'Apply batch payment',
       onNetwork: network => editBatchDraft?.(id, d => batchPaymentNetworkChange(d, network as BatchPaymentInput['network'])),

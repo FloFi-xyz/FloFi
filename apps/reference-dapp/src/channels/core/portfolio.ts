@@ -13,6 +13,7 @@ import type { PortfolioReadPort, PositionWallet } from '../../domain/defi-positi
 export type TelegramPortfolio = {
   readonly tag: string;
   readonly wallets: readonly PositionWallet[];
+  /** BUILD-BITCOIN-WALLET-005: the Bitcoin address the account linked, under the same grant: its balance only, never a position or an amount to spend. */ readonly bitcoin?: string;
   readonly port: PortfolioReadPort;
   /** BUILD-FLOFI-POSITION-GUARDIAN-001: the Guardians of these same wallets, under this same grant. Absent: this deployment does not read them here. */
   readonly guardians?: GuardianChannelReads;
@@ -27,9 +28,9 @@ function belongs(snapshot: WalletPortfolio, wallet: PositionWallet) {
 const MAX_WALLETS = 6;
 const EVM: ReadonlySet<string> = new Set(PORTFOLIO_EVM_NETWORKS);
 /** The granted wallets one read takes, in the grant's order, and how many are left out. Only when they would not all fit does a question about one network leave the other kind out. */
-function readable(granted: readonly PositionWallet[], networks: readonly string[]): { readonly wallets: readonly PositionWallet[]; readonly omitted: number } {
+function readable(granted: readonly PositionWallet[], networks: readonly string[], room = MAX_WALLETS): { readonly wallets: readonly PositionWallet[]; readonly omitted: number } {
   const kinds = new Set(networks.flatMap(network => EVM.has(network) ? ['eip155'] : network === 'solana' ? ['solana'] : []));
-  const wanted = granted.length <= MAX_WALLETS || !kinds.size ? granted : granted.filter(wallet => kinds.has(wallet.namespace)), wallets = wanted.slice(0, MAX_WALLETS);
+  const wanted = granted.length <= room || !kinds.size ? granted : granted.filter(wallet => kinds.has(wallet.namespace)), wallets = wanted.slice(0, room);
   return { wallets, omitted: wanted.length - wallets.length };
 }
 /**
@@ -48,13 +49,14 @@ export async function portfolioAnswer(access: TelegramPortfolio, intent: Portfol
 }
 /** One read of the wallets the grant holds, for whichever answer needs it: the portfolio itself, or what its assets could earn (`domain/yield-chat-text.ts`). */
 export async function grantedReport(access: TelegramPortfolio, networks: readonly string[] | undefined): Promise<PortfolioReadResult> {
-  const { wallets, omitted } = readable(access.wallets, networks ?? []), result = await access.port.snapshot?.(wallets.map(({ namespace, address }): SnapshotWallet => ({ namespace, address, verified: true, origin: 'ACCOUNT' })))
+  const bitcoin = access.bitcoin && (!networks?.length || networks.includes('bitcoin')) ? [{ namespace: 'bip122' as const, address: access.bitcoin }] : [], { wallets: others, omitted } = readable(access.wallets, networks ?? [], MAX_WALLETS - bitcoin.length);
+  const wallets = [...others, ...bitcoin], result = await access.port.snapshot?.(wallets.map(({ namespace, address }): SnapshotWallet => ({ namespace, address, verified: true, origin: 'ACCOUNT' })))
     .catch(() => null) ?? null;
   if (!result?.ok) return { ok: false, code: result?.code ?? 'PORTFOLIO_UNAVAILABLE' };
   // Test data, or an answer about any wallet that was not asked for, is never shown as this person's.
   const asked = new Set(wallets.map(walletKey));
   if (result.snapshot.mocked || result.snapshot.wallets.length !== asked.size || !result.snapshot.wallets.every(wallet => asked.has(walletKey(wallet)))) return { ok: false, code: 'PORTFOLIO_INVALID_RESPONSE' };
-  return { ok: true, report: { snapshot: result.snapshot, omittedWallets: omitted, bitcoin: 'NONE' } };
+  return { ok: true, report: { snapshot: result.snapshot, omittedWallets: omitted, bitcoin: bitcoin.length ? 'READ' : 'NONE' } };
 }
 const walletKey = (wallet: { readonly namespace: string; readonly address: string }) => `${wallet.namespace}:${wallet.namespace === 'eip155' ? wallet.address.toLowerCase() : wallet.address}`;
 

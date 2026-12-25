@@ -93,7 +93,7 @@ const XVERSE: BitcoinConnector = {
   prove: async (account, message) => text((await call(xverse(), 'signMessage', { address: account.address, message, protocol: 'ECDSA' })).signature),
   async ready(owner) {
     // Answers without a window for a connected account, and refuses for one that is not. It takes no parameters (Sats Connect's published schema).
-    const current = await call(xverse(), 'wallet_getAccount', null).then(paymentAccount, (cause: unknown) => {
+    const current = await call(xverse(), 'wallet_getAccount', null).then(paymentAccount).catch((cause: unknown) => {
       const code = cause instanceof Error ? cause.message : '';
       return fail(code === 'BITCOIN_CONNECTOR_NETWORK' ? 'BITCOIN_WALLET_NETWORK_CHANGED' : code === 'BITCOIN_CONNECTOR_MISSING' ? code : 'BITCOIN_WALLET_ACCOUNT_CHANGED');
     });
