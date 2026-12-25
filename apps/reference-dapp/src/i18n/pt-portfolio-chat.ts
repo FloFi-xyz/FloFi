@@ -76,7 +76,7 @@ export const portuguesePortfolioChat: Readonly<Record<string, string>> = Object.
   'Protected or in use, because it is being spent, carries another asset or is not verified yet: {0}.':
     'Protegido ou em uso, porque está sendo gasto, carrega outro ativo ou ainda não foi verificado: {0}.',
   'What you can spend of your native bitcoin could not be read now.': 'Não foi possível ler agora quanto do seu bitcoin nativo pode ser gasto.',
-  'Native bitcoin': 'Bitcoin nativo', 'Spendable now': 'Disponível agora', 
+  'Native bitcoin': 'Bitcoin nativo', 'Spendable now': 'Disponível agora',
   'Protected or in use: being spent, carrying another asset, or not verified yet': 'Protegido ou em uso: sendo gasto, com outro ativo, ou ainda não verificado',
   'Waiting to confirm: {0}, not in the total': 'Aguardando confirmação: {0}, fora do total', 'This wallet only receives for now': 'Por enquanto, esta carteira só recebe',
   'No profit or loss is shown: FloFi does not know what this bitcoin cost.': 'Não mostramos lucro ou prejuízo: a FloFi não sabe quanto este bitcoin custou.',
