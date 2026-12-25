@@ -41,6 +41,8 @@ export type DashboardRunDetail = {
   run: DashboardRun; attempts: DashboardAttempt[]; evidence: DashboardEvidence[];
   record: unknown; evidenceUnavailable: boolean; recordUnavailable: boolean;
 };
+/** P10 (BUILD-FLOFI-PRODUCT-FIX-010): the last swap the wallet completed inside a workflow run, as that step's own node; null when there is none. */
+export type DashboardLastSwap = { readonly connection: DashboardSnapshot['connection']; readonly account: string | null; readonly swap: { readonly at: string; readonly node: unknown } | null };
 export type DashboardDetailResponse = { connection: DashboardConnection | 'NOT_FOUND'; account: string | null; detail: DashboardRunDetail | null };
 export type DashboardStatus = 'Completed' | 'Completed with attention' | 'In progress' | 'Needs attention' | 'Partially completed' | 'Failed' | 'Unresolved' | 'Transaction not submitted' | 'Not started' | 'Canceled' | 'Expired' | 'Refunded';
 export type DashboardRunView = {

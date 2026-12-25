@@ -6,6 +6,8 @@
 export const portugueseUxGuidelines: Readonly<Record<string, string>> = {
   // UX-05: the Simulate panel's next action (navigation to Execute only)
   'Continue to authorization': 'Continuar para autorização',
+  // P11 (BUILD-FLOFI-PRODUCT-FIX-010): beside "which network?"
+  'Your wallet holds no {0} on these networks. Buy or bring {0} first, or swap another token.': 'Você não tem {0} em nenhuma destas redes. Compre ou traga {0} antes, ou troque outro token.',
   // UX-03: the valid Review
   'Review ready · valid until {0}': 'Revisão pronta · válida até {0}', 'Check your operation': 'Confira sua operação', 'What your wallet will ask': 'O que sua carteira vai pedir',
   'At today\'s prices; your wallet sets the final fee.': 'Nos preços de agora; sua carteira define a taxa final.',
@@ -16,5 +18,4 @@ export const portugueseUxGuidelines: Readonly<Record<string, string>> = {
   '{0}, show the full address {1}': '{0}, mostrar o endereço completo {1}', 'Full address': 'Endereço completo',
   'Paid by your wallet · at today\'s prices': 'Paga pela sua carteira · nos preços de agora', 'At today\'s prices': 'Nos preços de agora',
   // UX-05: the chat's hand-off names the panel's next action
-  'This workflow runs as one workflow run: choose Simulate workflow, then Continue to authorization and Execute workflow.': 'Este fluxo roda como uma única execução: escolha Simular fluxo, depois Continuar para autorização e Executar fluxo.',
 };

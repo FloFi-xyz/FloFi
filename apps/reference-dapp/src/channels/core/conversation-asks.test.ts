@@ -373,7 +373,7 @@ describe('what no model reads, and what each chat is', () => {
   });
   it('without the grant what is theirs is not read, and the rest of the message is done', async () => {
     const c = chat({ grant: 'NONE' }), out = await c.say('my balance, my guardians, what they earn, and warn me if ETH drops under 3000', asks(portfolio(), guardians({ op: 'LIST' }), propose(alert('ETH', 'LT', '3000'))));
-    expect(out.outcome).toBe('PORTFOLIO_CONSENT_REQUIRED'); expect(out.privateReport).toBeUndefined(); expect(out.text.match(/allow read-only access/g)).toHaveLength(1); expect(handoffs(out.links)[0]).toMatchObject({ complete: true }); expect([c.snapshot.mock.calls.length, c.view.mock.calls.length]).toEqual([0, 0]);
+    expect(out.outcome).toBe('PORTFOLIO_CONSENT_REQUIRED'); expect(out.privateReport).toBeUndefined(); expect(out.text.match(/allow read-only access/g)).toHaveLength(1); expect(out.links[0]).toBe('/app/automations'); expect(handoffs(out.links.slice(-1))[0]).toMatchObject({ complete: true }); expect([c.snapshot.mock.calls.length, c.view.mock.calls.length]).toEqual([0, 0]);
   });
   it('WhatsApp proposes and links automations, and reads nothing of the person\'s whatever a call says', async () => {
     const c = chat({ surface: 'WHATSAPP' }), out = await c.say('all of it', asks(portfolio(), earning(), guardians({ op: 'LIST' }), propose(alert('ETH', 'LT', '3000'))));

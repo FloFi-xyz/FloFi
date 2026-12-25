@@ -351,7 +351,7 @@ export function normalizeStrategy(spec: StrategySpec): { readonly strategy: Stra
       notes.push(`Batch Payment of ${recipients.length} recipients: it runs only as one atomic authorization of your own wallet (every payment settles, or none does); ` +
         'a wallet or deployment that cannot do that refuses it instead of splitting it into separate transfers.',
         'Network fees are paid by your own wallet on top of the total; if your balance cannot cover every payment and the fees, the whole batch is refused before anything is sent.');
-      if (/^eth$/i.test(spec.asset)) notes.push('ETH is paid only to plain wallet addresses (not contracts or smart accounts); such a recipient is refused before anything is sent.');
+      if (/^eth$/i.test(spec.asset)) notes.push('ETH is paid to wallets, smart accounts FloFi has reviewed included, and never to contracts; any other recipient is refused before anything is sent.');
       return { notes, strategy: { version: 1, action: 'batch_payment', network: spec.network, asset: symbol(spec.network, spec.asset), recipients } };
     }
     case 'lending_composition': return { notes, strategy: { version: 1, action: 'lending_composition', network: 'base-sepolia', asset: 'USDC', supplyAmount: spec.supplyAmount,

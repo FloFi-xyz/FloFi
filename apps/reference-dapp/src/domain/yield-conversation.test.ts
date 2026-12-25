@@ -32,8 +32,8 @@ describe('FloFi answers itself, with no model asked', () => {
   });
   it('inspects, compares and shows history in turn, each from one read', async () => {
     const { s, say } = chat({ provider: true }); expect((await say('where can I earn on USDC?'))!.text).toContain('Source: DefiLlama');
-    expect((await say('tell me about the 5th'))!.text).toContain('"title":"USDC · Aave V3 · Base"'); expect((await say('compare 3 and 5'))!.text).toContain('"type":"comparison"');
-    const history = (await say('show me the history of the 5th'))!.text; expect(history).toContain('"type":"line"'); expect(history).toContain('Some days have no reading'); expect(history).toContain('Source: DefiLlama ·'); expect(s.yieldRequests).toHaveLength(4);
+    expect((await say('tell me about the 3rd'))!.text).toContain('"title":"USDC · Aave V3 · Base"'); expect((await say('compare 3 and 5'))!.text).toContain('"type":"comparison"');
+    const history = (await say('show me the history of the 3rd'))!.text; expect(history).toContain('"type":"line"'); expect(history).toContain('Some days have no reading'); expect(history).toContain('Source: DefiLlama ·'); expect(s.yieldRequests).toHaveLength(4);
   });
   it('with no source of history says so plainly, names no provider, and still gives the rate now', async () => {
     const { say } = chat(), text = (await say('how did the USDC APY on Aave Base change in 30 days?'))!.text; expect(text).toMatch(/history|past rates/i); expect(text).not.toContain('"type":"line"'); expect(text).not.toMatch(/llama/i); expect(text).toContain('"label":"APY now","value":4.1234');
@@ -59,7 +59,7 @@ describe('a market becomes an ordinary proposal, or none', () => {
     const asked = (await say('Supply USDC to Aave on Base'))!; expect(asked.kind).toBe('CLARIFICATION'); expect(asked.text).toMatch(/how much|amount/i); expect(await say('25')).toMatchObject({ kind: 'PROPOSAL', command: { type: 'ADD_SUPPLY', input: { network: 'Base', asset: 'USDC', amount: '25' } } });
   });
   it('research only is never proposed, by place or by name, and says why', async () => {
-    const { s, say } = chat({ provider: true }); await say('where can I earn on USDC on Solana?'); const first = (await say('deposit 100 USDC in the first'))!; expect(first.kind).toBe('ANSWER'); expect(first.text).toContain('research only'); expect(s.pending).toBeNull(); expect(first.command).toBeUndefined();
+    const { s, say } = chat({ provider: true }); await say('where can I earn on USDC on Solana?'); /* P06 (BUILD-FLOFI-PRODUCT-FIX-010): what is only to research is listed after what FloFi prepares. */ const first = (await say('deposit 100 USDC in the third'))!; expect(first.kind).toBe('ANSWER'); expect(first.text).toContain('research only'); expect(s.pending).toBeNull(); expect(first.command).toBeUndefined();
     const named = (await say('deposit 100 USDC in Morpho'))!; expect(named.command).toBeUndefined(); expect(named.text).toMatch(/Morpho/); expect(s.pending).toBeNull();
   });
   it('a market that closed since the list was shown is not proposed: it is read again', async () => {

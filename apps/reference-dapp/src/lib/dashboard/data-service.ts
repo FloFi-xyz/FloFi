@@ -11,7 +11,7 @@ import { accountBitcoinBridgeReads, bitcoinBridgeEvidence, bitcoinBridgeHistory,
 import { attemptDependentStatus } from '../../domain/landed-attempts';
 import { settledWithEvidence } from '../../domain/canonical-execution-status';
 import { orcaLiquidityResponse } from '../../server/orca-liquidity-response';
-import type { DashboardDetailResponse, DashboardRun, DashboardSnapshot } from './types';
+import type { DashboardDetailResponse, DashboardRun, DashboardLastSwap, DashboardSnapshot } from './types';
 
 async function connection(expectedAccount: string): Promise<{ connection: DashboardSnapshot['connection']; account: string | null; base: URL | null }> {
   const evm = /^0x[0-9a-f]{40}$/i.test(expectedAccount);
@@ -112,6 +112,20 @@ export async function loadDashboardSnapshot(expectedAccount: string, cursor: str
     const [read, bitcoin] = await Promise.all([withAttempts(scope.base, scope.account, runs, options.attemptBudgetMs), bitcoinRead]);
     const listed = [...read, ...bitcoin.filter(run => !runs.some(other => other.runId === run.runId))];
     return { ...empty, runs: bitcoin.length ? listed.sort((a, b) => recency(b) - recency(a)) : listed, hasMore: Boolean(optionalText(value.next)), next: optionalText(value.next) };
+  } catch { return { ...empty, connection: 'UNAVAILABLE' }; }
+}
+
+/** P10 (BUILD-FLOFI-PRODUCT-FIX-010): the last swap of this wallet's workflow runs, by the same proven owner as the history. An answer of another shape (an API that does not know the question) is no answer. */
+export async function loadLastWorkflowSwap(expectedAccount: string): Promise<DashboardLastSwap> {
+  const scope = await connection(expectedAccount), empty: DashboardLastSwap = { connection: scope.connection, account: scope.account, swap: null };
+  if (!scope.base || !scope.account) return empty;
+  try {
+    const value = await cloudGet(scope.base, 'v1/runs?view=last-swap', scope.account);
+    if (!object(value) || !('lastSwap' in value)) throw new Error('CLOUD_API_UNAVAILABLE');
+    const { lastSwap } = value;
+    if (lastSwap === null) return empty;
+    if (!object(lastSwap) || typeof lastSwap.at !== 'string' || !object(lastSwap.node)) throw new Error('CLOUD_API_UNAVAILABLE');
+    return { ...empty, swap: { at: lastSwap.at, node: lastSwap.node } };
   } catch { return { ...empty, connection: 'UNAVAILABLE' }; }
 }
 

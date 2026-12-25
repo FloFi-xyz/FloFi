@@ -405,7 +405,11 @@ export function simulationError(error: string, kind?: SimulationSource['kind']):
   const destination = destinationWalletMessage(error);
   if (destination) return destination;
   if (/WALLET_SELECTION_REQUIRED|_WALLET_REQUIRED$|WALLET_NOT_CONNECTED|OWNER_REQUIRED|WALLET_PROOF_REQUIRED/i.test(error)) return 'Connect the wallet that will sign this workflow, then simulate again.';
-  if (/RECIPIENT_(?:REQUIRED|INVALID|NOT_EOA|NOT_WALLET|IS_TOKEN_ACCOUNT|IS_PROGRAM|OFF_CURVE|IS_SENDER|UNSUPPORTED)/i.test(error)) return 'Check the destination address. It must be a valid wallet address on this network, not a token or program account.';
+  // P07 (BUILD-FLOFI-PRODUCT-FIX-010): a valid address that ETH is not sent to says why, never "check the address".
+  if (/RECIPIENT_NOT_EOA/i.test(error)) return 'This address is a contract, not a wallet. FloFi sends ETH only to wallets on this network. Use another address.';
+  if (/RECIPIENT_DELEGATION_UNVERIFIED/i.test(error)) return 'This address is a smart account (EIP-7702) whose code FloFi has not reviewed, so ETH is not sent to it. Use another address.';
+  if (/RECIPIENT_CODE_CHANGED/i.test(error)) return 'The destination address changed after this review. Nothing was sent. Simulate again.';
+  if (/RECIPIENT_(?:REQUIRED|INVALID|NOT_WALLET|IS_TOKEN_ACCOUNT|IS_PROGRAM|OFF_CURVE|IS_SENDER|UNSUPPORTED)/i.test(error)) return 'Check the destination address. It must be a valid wallet address on this network, not a token or program account.';
   if (/EXTENSION/i.test(error)) return 'This token uses a token feature FloFi cannot verify safely. Nothing was simulated or sent.';
   if (/MINT_(?:MISMATCH|NOT_FOUND|INVALID)|DECIMALS_MISMATCH|TOKEN_(?:METADATA|IDENTITY|PROGRAM)_MISMATCH|ASSET_IDENTITY|TOKEN_ACCOUNT_(?:MISMATCH|FROZEN)/i.test(error)) return 'The token details do not match what is on the network. Check the token on the Canvas and simulate again.';
   if (/AMOUNT_(?:TOO_SMALL|OUT_OF_RANGE|INVALID|BELOW_RENT)|BELOW_RENT_EXEMPT/i.test(error)) return 'Check the amount. It is outside what this network or token accepts.';

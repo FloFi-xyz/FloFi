@@ -299,3 +299,26 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: single-card attempts in 
     expect(multi).toMatch(/^wfr_/);
   });
 });
+
+describe('BUILD-FLOFI-PRODUCT-FIX-010 (P10): the last swap completed inside a workflow run (PostgreSQL)', { timeout: 120_000 }, () => {
+  const node = (amount: string, chainId = 'eip155:8453') => ({ nodeId: 'n1', actionType: 'asset.swap.exact-input', chainId, parameters: { amount } }), transfer = { nodeId: 'n2', actionType: 'asset.transfer', chainId: 'eip155:8453' };
+  /** A step the engine reconciled: its own approved IR and when that ended. */
+  const settled = async (db: Database, runId: string, index: number, nodes: readonly unknown[], at: string, state = 'RECONCILED') => {
+    await db.query('ALTER TABLE workflow_run_steps DISABLE TRIGGER USER');
+    await db.query(`UPDATE workflow_run_steps SET state = $3, strategy = $4::jsonb, workflow_hash = $5, outcome = '{}', updated_at = $6::timestamptz WHERE run_id = $1 AND step_index = $2`, [runId, index, state, JSON.stringify({ nodes }), HASH, at]);
+    await db.query('ALTER TABLE workflow_run_steps ENABLE TRIGGER USER');
+  };
+  it('is the newest one of that wallet, alone or among other steps, whoever proposed the run; it answers with that card and nothing else', async () => {
+    const t = await schema(32), queries = createRunQueries(t.db, 'default'), last = (who = owner) => queries.lastWorkflowSwap(who);
+    expect(await last()).toBeNull();
+    await settled(t.db, await workflowRun(t.db), 0, [node('1')], '2026-12-01T10:00:00Z'); expect(await last()).toEqual({ at: '2026-12-01T10:00:00.000Z', node: node('1') });
+    // A step of a longer run, proposed in another place.
+    const grouped = await workflowRun(t.db, { steps: 3, requester: 'MCP_ACCOUNT' }); await settled(t.db, grouped, 0, [node('2')], '2026-12-02T10:00:00Z'); await settled(t.db, grouped, 1, [transfer], '2026-12-02T11:00:00Z');
+    expect(await last()).toEqual({ at: '2026-12-02T10:00:00.000Z', node: node('2') });
+    // One that did not complete, another wallet's, another tenant's, and one on the other kind of network in a run of both.
+    await settled(t.db, grouped, 2, [node('3')], '2026-12-03T10:00:00Z', 'FAILED'); await settled(t.db, await workflowRun(t.db, { account: stranger }), 0, [node('4')], '2026-12-04T10:00:00Z');
+    await settled(t.db, await workflowRun(t.db, { tenant: 'tenant-b' }), 0, [node('5')], '2026-12-05T10:00:00Z'); await settled(t.db, await workflowRun(t.db), 0, [node('6', 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp')], '2026-12-06T10:00:00Z');
+    expect(await last()).toEqual({ at: '2026-12-02T10:00:00.000Z', node: node('2') }); expect((await last(stranger))?.node).toEqual(node('4'));
+    await settled(t.db, await workflowRun(t.db, { namespace: 'solana', account: solanaOwner }), 0, [node('7', 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp')], '2026-12-07T10:00:00Z'); expect((await last(solanaOwner))?.node).toMatchObject({ parameters: { amount: '7' } });
+  });
+});

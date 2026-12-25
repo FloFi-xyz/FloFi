@@ -23,7 +23,7 @@ import { automationLogger } from './log.ts';
 import { automationRuntime, newAutomationId } from './runtime.ts';
 import { createPgAutomationStore } from './pg-store.ts';
 import { createAutomationService } from './service.ts';
-import { accountLinksAvailable, targetsOf, telegramPortfolioAccess } from './subscriptions.ts';
+import { accountLinksAvailable, targetsOf, telegramAwaitsConsent, telegramPortfolioAccess } from './subscriptions.ts';
 
 const ACCOUNT = 'acct_' + '1'.repeat(32);
 const silent = createLogger({ service: 'test', sink: () => undefined });
@@ -76,17 +76,20 @@ describe('P06 account-level Telegram notifications (schema 44)', () => {
     const view = async () => (await d.service.overview(OWNER_A, ACCOUNT)).telegram.account!.portfolio!;
     const grant = (revision: string, enabled: boolean) => d.service.telegramPortfolio(OWNER_A, ACCOUNT, revision, enabled);
     expect(await access()).toBeNull();
+    // BUILD-FLOFI-PRODUCT-FIX-010 (P13): connected and not allowed is a state of its own, for this chat alone.
+    const awaits = (conversation = chat, at = new Date()) => telegramAwaitsConsent(t.db, 'default', conversation, at);
+    expect([await awaits(), await awaits('another-chat'), await awaits(chat, new Date('2099-01-01T00:00:00Z'))]).toEqual([true, false, false]);
     const original = await view();
     expect(original.enabled).toBe(false);
     await expect(d.service.telegramPortfolio(OWNER_A, null, original.revision, true)).rejects.toThrow('ACCOUNT_SESSION_REQUIRED');
     await grant(original.revision, true);
-    expect((await access())?.wallets).toEqual([OWNER_A]);
-    await grant((await view()).revision, false);
+    expect((await access())?.wallets).toEqual([OWNER_A]); expect(await awaits()).toBe(false);
+    await grant((await view()).revision, false); expect(await awaits()).toBe(true);
     await expect(grant(original.revision, true)).rejects.toThrow('AUTOMATION_INPUT_INVALID');
     expect(await access()).toBeNull();
     await grant((await view()).revision, true);
     await d.say('STOP');
-    expect(await access()).toBeNull();
+    expect(await access()).toBeNull(); expect(await awaits()).toBe(false);
     expect((await t.db.query('SELECT 1 FROM telegram_portfolio_grants')).rows).toEqual([]);
   });
 

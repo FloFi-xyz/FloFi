@@ -182,6 +182,7 @@ export type TurnInput = { readonly content: TurnContent; readonly state: Channel
    */
   /** Undefined: this deployment's Telegram reads no portfolio. Null: it does, and this account did not allow it. Otherwise the granted wallets and their reader. The three are never confused. */
   readonly portfolio?: TelegramPortfolio | null;
+  /** With `portfolio` null: this chat is already connected to an account, so only the permission is missing. */ readonly telegramLinked?: boolean;
   readonly agent?: ChannelAgent | null;
   /** The model time this turn may take in all; default `CHANNEL_AGENT_TURN_MS`. */ readonly agentTurnMs?: number;
   /** BTC-NATIVE-001: the clock an open Buy Bitcoin question lapses by (tests); default the system clock. */ readonly now?: () => number;
@@ -653,9 +654,11 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
   const withoutPortfolio = (at: At = START): Step => {
     const convo = agentic ? exchange(at, PORTFOLIO_RECALL.WALLET) : at.convo, base = agentic ? withCopilot(at.base, convo, env) : at.base;
     if (portfolio === undefined) return { convo, decision: decision('REPLY', 'PORTFOLIO_NOT_HERE', greet([{ text: portfolioNotHereText(language), choices: [], link: { label: language === 'PT' ? 'Painel' : 'Dashboard', url: '/app/dashboard' } }], at.first), { ...base, language, choices: kept(at) }) };
-    return { convo, decision: decision('REPLY', 'PORTFOLIO_CONSENT_REQUIRED', greet([text(language === 'PT'
-      ? 'Em Minha conta → Notificações, conecte o Telegram e permita a consulta ao portfólio da sua conta FloFi.'
-      : 'In My account → Notifications, connect Telegram and allow read-only access to your FloFi account portfolio.')], at.first), base) };
+    return { convo, decision: decision('REPLY', 'PORTFOLIO_CONSENT_REQUIRED', greet([{ text: input.telegramLinked ? language === 'PT'
+      ? 'O Telegram já está conectado. Para ver seus saldos aqui, permita a consulta ao portfólio em Automações → Notificações.'
+      : 'Telegram is already connected. To see your balances here, allow read-only access to your portfolio in Automations → Notifications.'
+      : language === 'PT' ? 'Em Automações → Notificações, conecte o Telegram e permita a consulta ao portfólio da sua conta FloFi.'
+        : 'In Automations → Notifications, connect Telegram and allow read-only access to your FloFi account portfolio.', choices: [], link: { label: agentCopy(language).openPage, url: '/app/automations' } }], at.first), base) };
   };
   /** The buttons of FloFi's open question stay under an answer about something else, and the ones an earlier part of this turn offered too. */
   const kept = (at: At): readonly ReplyChoice[] => [...at.base.choices, ...keptChoices.filter(choice => !at.base.choices.includes(choice))];

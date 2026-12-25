@@ -184,7 +184,13 @@
 .conversation-network-icon{display:grid;place-items:center;flex:none;width:20px;height:20px;border-radius:50%;overflow:hidden}
 .conversation-network-icon :is(svg,img){width:20px;height:20px}
 .conversation-network-name{flex:1;min-width:0;overflow-wrap:anywhere}
+/* A long balance goes under the name on a narrow screen; the name never gives its width up to it. */
+.conversation-network-choice:has(.conversation-network-balance){flex-wrap:wrap;row-gap:4px;padding-block:8px}
+.conversation-network-choice:has(.conversation-network-balance) .conversation-network-name{flex-basis:7em}
+.conversation-network-balance{flex:none;margin-left:auto;color:var(--muted);font-size:13px;white-space:nowrap}
+.conversation-network-funds{margin:0;color:var(--muted);font-size:14px;line-height:1.5}
 .conversation-network-wallet{flex:none;margin-left:auto;padding:3px 8px;border-radius:999px;background:var(--surface);color:var(--accent);font-size:12px;font-weight:600;white-space:nowrap}
+.conversation-network-balance+.conversation-network-wallet{margin-left:0}
 
 /* ── FloFi's suggested answers (`ChatActions`, variant from `chatActionVariant`): FloFi's next step (Review workflow, Add another action,
    Yes, I confirm…) in the primary blue with white text (7.3:1 in both themes); a choice keeps the neutral chip; an undo, discard or delete keeps

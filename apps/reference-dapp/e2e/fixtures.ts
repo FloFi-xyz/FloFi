@@ -238,7 +238,7 @@ export async function assertNoFinancialCanvasAction(page: Page): Promise<void> {
 /** BUILD-FLOFI-CONVERSATIONAL-001: FloFi's confirmation that the chat committed a change to the workflow (English or Portuguese). */
 // BUILD-FLOFI-PRODUCT-RELIABILITY-REVENUE-001: an edit is confirmed as what changed, before → after ("Supply: 0.1 → 0.2 USDC.", P1-03); a Batch
 // Payment as the payment it prepared or updated (R09–R12).
-export const CHAT_COMMITTED = /added to your workflow|updated: |removed from your workflow|Prepared for simulation\. Nothing is removed|Adicionado ao seu fluxo|Etapa atualizada|Removido do seu fluxo|Preparado para a simulação|\p{L}: [^\s:]+ → [^\s:]+|I prepared a batch payment|Batch payment updated|Preparei um pagamento em lote|Pagamento em lote atualizado/u;
+export const CHAT_COMMITTED = /added to your workflow|updated: |removed from your workflow|Prepared for simulation\. Nothing is removed|Adicionado ao seu fluxo|Etapa atualizada|Removido do seu fluxo|Workflow cancelled\.|Fluxo cancelado\.|Preparado para a simulação|\p{L}: [^\s:]+ → [^\s:]+|I prepared a batch payment|Batch payment updated|Preparei um pagamento em lote|Pagamento em lote atualizado/u;
 /**
  * BUILD-FLOFI-CONVERSATIONAL-001: a valid chat request is committed to the canonical workflow at once — no proposal to accept — and FloFi confirms
  * in the chat what the stored workflow now holds. Waits for that one new confirmation.

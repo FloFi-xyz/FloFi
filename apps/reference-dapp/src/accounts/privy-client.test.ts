@@ -118,6 +118,8 @@ describe('Privy errors and wallets', () => {
     const text = 'It looks like you\'re using an in-app browser.  To log in, please try again using an external browser.';
     expect(privyErrorCode(new Error(text), 'PRIVY_SIGN_IN_FAILED')).toBe('PRIVY_OAUTH_EMBEDDED_BROWSER');
     expect(privyErrorCode(new Error(text), 'ACCOUNT_LINK_FAILED')).toBe('PRIVY_OAUTH_EMBEDDED_BROWSER');
+    // BUILD-FLOFI-PRODUCT-FIX-010 (P01): what every Google sign-in met from any address but the bare /login, said until then as "Try again."
+    expect(privyErrorCode(new Error('Redirect URL is not allowed'), 'PRIVY_SIGN_IN_FAILED')).toBe('PRIVY_RETURN_ADDRESS_REFUSED');
     // Every other outcome keeps its own code (a cancelled window, an open session, an unknown failure).
     expect(privyErrorCode(new Error('User exited the modal before submitting'), 'PRIVY_SIGN_IN_FAILED')).toBe('PRIVY_USER_CANCELLED');
     expect(privyErrorCode(new Error('User already authenticated'), 'PRIVY_SIGN_IN_FAILED')).toBe('PRIVY_SIGN_IN_INTERRUPTED');

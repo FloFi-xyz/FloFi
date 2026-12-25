@@ -183,6 +183,10 @@ describe('simulation financial presentation', () => {
     expect(simulationError('BORROW_UNSAFE_HEALTH_FACTOR')).toContain('safety limit');
     expect(simulationError('UNISWAP_LIQUIDITY_SIMULATION_FAILED')).toBe('The network rejected this transaction in simulation, so nothing was sent. Check the amounts and your balances, then simulate again.');
     // BUILD-FLOFI-E2E-RELIABILITY-001: the swap engine's own refusals are named (they reached the 2026-11-01 owner as the generic fallback).
+    // P07 (BUILD-FLOFI-PRODUCT-FIX-010): a valid address that ETH is not sent to is told why, in both languages; an address that is not one still says to check it.
+    for (const [code, why, pt] of [['TRANSFER_RECIPIENT_NOT_EOA', 'is a contract, not a wallet', 'é um contrato'], ['TRANSFER_RECIPIENT_DELEGATION_UNVERIFIED', 'smart account (EIP-7702)', 'smart account (EIP-7702) cujo código'], ['TRANSFER_RECIPIENT_CODE_CHANGED_REVIEW_REQUIRED', 'changed after this review', 'mudou depois desta revisão']] as const) {
+      expect(simulationError(code), code).toContain(why); expect(translate('PT', simulationError(code)), code).toContain(pt); }
+    expect(simulationError('TRANSFER_RECIPIENT_INVALID')).toContain('Check the destination address');
     const generic = simulationError('NOT_A_KNOWN_CODE');
     expect(generic).toMatch(/could not complete this simulation/);
     for (const code of ['QUOTE_CHANGED_REVIEW_REQUIRED', 'OWNER_STATE_CHANGED_REVIEW_REQUIRED', 'QUOTE_EXPIRED_REVIEW_REQUIRED', 'SUBMISSION_RESULT_UNKNOWN', 'RELAYED_EXECUTION_PENDING',

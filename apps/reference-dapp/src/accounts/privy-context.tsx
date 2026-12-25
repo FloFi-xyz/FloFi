@@ -169,6 +169,8 @@ const PRIVY_CODES: readonly [RegExp, string][] = [
   // storage: "It looks like you're using an in-app browser.  To log in, please try again using an external browser." It reached the person as
   // the generic "Sign-in did not complete. Try again.", and every retry failed the same way. It now says what to do instead (nothing is bypassed).
   [/in-app browser|external browser/i, 'PRIVY_OAUTH_EMBEDDED_BROWSER'],
+  // BUILD-FLOFI-PRODUCT-FIX-010 (P01): the return address is not one of the app's allowed ones, matched whole. No retry changes it (docs/deploy/ENVIRONMENT.md §5j).
+  [/redirect url is not allowed/i, 'PRIVY_RETURN_ADDRESS_REFUSED'],
   // Authentication UX & Login Regression Fix (P0): Privy's real SDK refuses a login while a session is already open ("Attempted to log in, but
   // user is already logged in", "User already authenticated") and an OAuth completion it no longer tracks ("no OAuth flow is in progress").
   // These used to reach the person as the generic "Sign-in did not complete"; the sign-in page now ends that session and says so.

@@ -147,9 +147,10 @@ export const COPILOT_EVAL_CASES: readonly EvalCase[] = [
     { user: 'Supply USDC to Aave', model: intent.action(sup(null)), expect: Q({ contains: ['still needs the amount'] }) },
     { user: '10', expect: Q({ local: true, options: ['Base Sepolia', 'Base', 'Arbitrum One', 'Ethereum'] }) },
     { user: 'Base Sepolia', expect: P('ADD_SUPPLY', { local: true, sentence: 'supply 10 USDC to Aave on Base Sepolia' }) }] },
+  // BUILD-FLOFI-PRODUCT-FIX-010 (P11): Solana has no ETH and no WETH in FloFi's list, so a swap to either does not offer it (C03, L03).
   { id: 'C03', category: 'clarification', language: 'EN', turns: [
     { user: 'Swap 5 USDC to WETH', model: intent.action(act.swap({ inputAsset: 'USDC', outputAsset: 'WETH', amount: '5' })),
-      expect: Q({ contains: ['still needs the network'], options: ['Base', 'Base Sepolia', 'Arbitrum One', 'Ethereum', 'Ethereum Sepolia', 'Solana', 'Solana Devnet', 'Robinhood Chain'] }) },
+      expect: Q({ contains: ['still needs the network'], options: ['Base', 'Base Sepolia', 'Arbitrum One', 'Ethereum', 'Ethereum Sepolia', 'Solana Devnet', 'Robinhood Chain'] }) },
     { user: 'Base Sepolia', expect: P('ADD_TESTNET_SWAP', { local: true }) }] },
   { id: 'C04', category: 'clarification', language: 'EN', turns: [
     { user: 'Swap USDC to WETH on Base Sepolia', model: intent.action(act.swap({ network: 'BASE_SEPOLIA', inputAsset: 'USDC', outputAsset: 'WETH' })), expect: Q() },
@@ -447,7 +448,7 @@ export const COPILOT_EVAL_CASES: readonly EvalCase[] = [
   { id: 'L02', category: 'language', language: 'PT', turns: [{ user: 'Troca 5 USDC por ETH na Base Sepolia', model: intent.action(swapTestnet('5'), 'PT'),
     expect: U(['Swaps, wraps e unwraps de ETH nativo funcionam na Base', 'nunca o troca no lugar de ETH']) }] },
   { id: 'L03', category: 'language', language: 'MIXED', turns: [{ user: 'Swap 5 USDC pra ETH', model: intent.action(act.swap({ inputAsset: 'USDC', outputAsset: 'ETH', amount: '5' }), 'PT'),
-    expect: Q({ contains: ['o Flofi ainda precisa saber: a rede'], options: ['Base', 'Base Sepolia', 'Arbitrum One', 'Ethereum', 'Ethereum Sepolia', 'Solana', 'Solana Devnet', 'Robinhood Chain'] }) }] },
+    expect: Q({ contains: ['o Flofi ainda precisa saber: a rede'], options: ['Base', 'Base Sepolia', 'Arbitrum One', 'Ethereum', 'Ethereum Sepolia', 'Solana Devnet', 'Robinhood Chain'] }) }] },
   { id: 'L04', category: 'language', language: 'MIXED', setup: [FIXTURE.supply], turns: [{ user: 'Muda o amount para 3', model: intent.edit({ amount: '3' }, {}, 'PT'),
     expect: P('SET_SUPPLY', { input: { amount: '3' } }) }] },
   { id: 'L05', category: 'language', language: 'MIXED', turns: [

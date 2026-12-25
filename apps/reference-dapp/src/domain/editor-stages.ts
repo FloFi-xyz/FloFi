@@ -24,3 +24,11 @@ export function editorStageReasons(signals: EditorStageSignals): EditorStageReas
     Execute: execute ? null : 'Simulate the workflow first',
   };
 }
+
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-010 (P08): Simulate and Execute are about a workflow. `emptied`: its last step just left (removed in the chat or on the Canvas, or an undo). There is
+ * then nothing to simulate or review, so the Editor goes back to Create, where the next step is added. `ran`: something of this workflow ran, may have run or must be
+ * recovered: its stage stays, whatever the plan says. Null: the stage shown stays.
+ */
+export const stageOnceEmptied = (tab: string, workflow: { readonly emptied: boolean; readonly ran: boolean }): 'Build' | null =>
+  (tab === 'Simulate' || tab === 'Execute') && workflow.emptied && !workflow.ran ? 'Build' : null;

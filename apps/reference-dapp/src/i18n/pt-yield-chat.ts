@@ -23,6 +23,7 @@ export const portugueseYieldChat: Readonly<Record<string, string>> = Object.free
   'These markets take WETH, not ETH.': 'Estes mercados aceitam WETH, não ETH.', 'These markets take wrapped Bitcoin, not native BTC.': 'Estes mercados aceitam Bitcoin embrulhado, não BTC nativo.',
   'Go on with "tell me about the 2nd" or "deposit 10 {0} in the {1}".': 'Continue com "fale do segundo" ou "deposite 10 {0} no {1}".',
   'Go on with "tell me about the 2nd" or "compare the first two".': 'Continue com "fale do segundo" ou "compare os dois primeiros".', 'Largest first. Larger is not safer.': 'Do maior para o menor. Tamanho não é sinônimo de segurança.',
+  'FloFi prepares the deposit:': 'A FloFi prepara o depósito:', 'Only to research:': 'Só para pesquisa:',
   'Highest APY first. Higher is not safer.': 'Do maior APY para o menor. APY alto não é sinônimo de segurança.', 'Unusual rates come last.': 'Taxas fora do comum ficam por último.', 'Showing {0} of {1}': 'Mostrando {0} de {1}',
   'Not listed: pools and markets under {0}': 'Fora da lista: pools e mercados com menos de {0}', 'Not listed: markets under {0}': 'Fora da lista: mercados com menos de {0}',
   'No yield market is available here now.': 'Nenhum mercado de rendimento está disponível aqui agora.',

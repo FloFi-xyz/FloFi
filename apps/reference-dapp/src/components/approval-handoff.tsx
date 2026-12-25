@@ -73,6 +73,8 @@ const CLAIM_TEXT: Record<string, string> = {
   WORKFLOW_RUN_GROUP_IN_FLIGHT: 'A group of this workflow may still be executing from your wallet. Wait until it is reconciled, then try again.',
   WORKFLOW_RUN_GROUP_SIGNED: 'Something you already signed for this step is never replaced: end this workflow and start a new one.',
   WORKFLOW_RUN_GROUP_NOT_DUE: 'This group can be authorized only when it becomes due, after the previous group reconciled.',
+  USER_FUNDED_TRANSFER_RECIPIENT_NOT_EOA: 'A payment of ETH in this workflow goes to a contract, not a wallet, so it cannot run in one confirmation. Nothing was sent. Use another address for it.',
+  USER_FUNDED_TRANSFER_RECIPIENT_DELEGATION_UNVERIFIED: 'A payment of ETH in this workflow goes to a smart account (EIP-7702) whose code FloFi has not reviewed, so it cannot run in one confirmation. Nothing was sent. Use another address for it.',
   USER_FUNDED_PREPARED_EXPIRED: 'This preparation expired. Authorize again to get fresh quotes.',
   EVM_SMART_ACCOUNT_REQUIRED: 'This group needs your address to already be a smart account on this network.',
   WALLET_WRONG_NETWORK: 'Switch your wallet to the network of this group, then try again.',

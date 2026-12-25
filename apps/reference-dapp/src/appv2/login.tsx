@@ -30,16 +30,19 @@ export function SignInV2(props: Omit<ComponentProps<typeof SignInScreen>, 'rende
   return <AppV2Locale><SignInScreen {...props} render={view => <LoginView view={view}/>}/></AppV2Locale>;
 }
 
-function LoginView({ view }: { view: SignInView }) {
+export function LoginView({ view }: { view: SignInView }) {
   const { t: tr, language, setLanguage } = useLocale();
   const dark = useSyncExternalStore(subscribeTheme, readTheme, lightTheme) === 'dark';
-  const [managedOpen, setManagedOpen] = useState(false);
+  const [managedChosen, setManagedOpen] = useState<boolean | null>(null), [everyMethod, setEveryMethod] = useState(false);
   const titleId = useId(), managedId = useId(), emailId = useId(), codeId = useId(), statusId = useId();
   const { availability, busy, prepared, existing } = view;
   const idle = prepared && busy === null;
-  const managed = (['google', 'apple', 'email'] as const).filter(method => (method !== 'apple' || availability.apple) && !view.unavailable(method));
-  const walletOff = view.unavailable('wallet');
-  const open = managedOpen || view.emailOpen;
+  // BUILD-FLOFI-PRODUCT-FIX-010 (P02): this page also signs in to an account that already exists (a step-up, or the account that keeps everything when two are joined). It then never speaks of
+  // creating a wallet, its methods are open at once, and while joining only the ones that account signs in with are offered, when FloFi knows them (every method stays one press away).
+  const joining = view.mode === 'move', known = joining && !everyMethod && view.accountKinds?.length ? view.accountKinds : null;
+  const managed = (['google', 'apple', 'email'] as const).filter(method => (method !== 'apple' || availability.apple) && !view.unavailable(method) && (!known || known.includes(method)));
+  const walletOff = view.unavailable('wallet'), walletShown = !known || known.includes('eip155') || known.includes('solana');
+  const managedOpen = managedChosen ?? view.mode !== null, open = managedOpen || view.emailOpen, managedShown = !known || managed.length > 0;
   const status = view.notice || (view.configured && !prepared && busy === null ? tr('Getting sign-in ready…') : '');
 
   return <div data-appv2="" className={styles.root}>
@@ -65,7 +68,9 @@ function LoginView({ view }: { view: SignInView }) {
         {view.mode === 'reauth' && <div className={styles.note} role="status" data-sign-in-mode="reauth"><strong>{tr('Confirm it’s you')}</strong>
           <p>{tr('Sign in again with any method of this account.')}</p></div>}
         {view.mode === 'move' && <div className={styles.note} role="status" data-sign-in-mode="move"><strong>{tr('Sign in to the account that keeps everything')}</strong>
-          <p>{tr('Use the sign-in for the account you want to keep.')}</p></div>}
+          <p>{view.accountKinds?.length ? tr('That account signs in with {0}.', view.accountKinds.map(kind => tr(METHOD_KIND_LABEL[kind] ?? kind)).join(', ')) : tr('Use the sign-in for the account you want to keep.')}</p>
+          <p>{tr('You have 15 minutes to finish. Nothing changes until you confirm it.')}</p>
+          <button type="button" className={styles.text} disabled={busy !== null} onClick={view.leaveMove}>{tr('Cancel and sign in normally')}</button></div>}
 
         {existing && <div className={styles.note} role="alert" data-existing-account="true"><strong>{tr('This email already belongs to a FloFi account.')}</strong>
           <p>{tr('That account signs in with {0}.', existing.map(kind => tr(METHOD_KIND_LABEL[kind] ?? kind)).join(', '))}</p>
@@ -76,11 +81,11 @@ function LoginView({ view }: { view: SignInView }) {
           </div></div>}
 
         {busy === 'finish' ? <p className={styles.status} role="status" data-signing-in="true">{tr('Signing you in…')}</p> : existing ? null : <>
-          <button type="button" className={styles.managed} aria-expanded={open} aria-controls={managedId} disabled={!managed.length || !idle}
+          {managedShown && <><button type="button" className={styles.managed} aria-expanded={open} aria-controls={managedId} disabled={!managed.length || !idle}
             aria-describedby={managed.length && !prepared ? statusId : undefined} onClick={() => { if (view.emailOpen) view.toggleEmail(); setManagedOpen(!open); }}>
             <img src={`/brand/flofi-droplet-wave${dark ? '-dark' : ''}.svg`} alt="" width={40} height={40}/>
-            <span className={styles.rowText}><span className={styles.rowTitle}>{tr('Create a wallet with email or Google')}</span>
-              <span className={styles.rowHint}>{tr(managed.length ? 'The wallet is yours. Ready in seconds.' : 'Not available yet')}</span></span>
+            <span className={styles.rowText}><span className={styles.rowTitle}>{tr(view.mode ? 'Sign in with email or Google' : 'Create a wallet with email or Google')}</span>
+              <span className={styles.rowHint}>{tr(!managed.length ? 'Not available yet' : joining ? 'The account you want to keep' : view.mode ? 'The account you are using' : 'The wallet is yours. Ready in seconds.')}</span></span>
             <Icon size={16} stroke={2}>{paths.chevron}</Icon>
           </button>
           <div id={managedId} className={styles.methods} hidden={!open}>
@@ -104,16 +109,17 @@ function LoginView({ view }: { view: SignInView }) {
                   <button type="button" className={styles.text} disabled={busy !== null} onClick={view.anotherEmail}>{tr('Use another email')}</button></div>
               </form>)}
             </>}
-          </div>
+          </div></>}
 
-          <div className={styles.divider}><span/>{tr('or use your wallet')}<span/></div>
+          {managedShown && walletShown && <div className={styles.divider}><span/>{tr('or use your wallet')}<span/></div>}
 
           {/* The wallet provider's own chooser: the wallets installed here and Coinbase Wallet; the two named are examples. */}
-          <button type="button" className={styles.wallet} disabled={walletOff || !idle} aria-describedby={!walletOff && !prepared ? statusId : undefined} onClick={view.wallet}>
+          {walletShown && <button type="button" className={styles.wallet} disabled={walletOff || !idle} aria-describedby={!walletOff && !prepared ? statusId : undefined} onClick={view.wallet}>
             <span className={styles.tile} aria-hidden="true"><Icon>{paths.wallet}</Icon></span>
             <span className={styles.walletName}>{tr('Browser wallet')}</span>
             <span className={styles.walletHint}>{walletOff ? tr('Not available yet') : busy === 'wallet' ? tr('Opening…') : 'MetaMask, Rabby…'}</span>
-          </button>
+          </button>}
+          {known && <button type="button" className={styles.text} disabled={!idle} onClick={() => setEveryMethod(true)}>{tr('Use another sign-in method')}</button>}
         </>}
 
         {!availability.accounts && <div className={styles.note} role="status"><strong>{tr("Accounts aren't available on this deployment yet.")}</strong>

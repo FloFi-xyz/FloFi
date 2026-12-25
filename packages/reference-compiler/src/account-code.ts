@@ -35,6 +35,15 @@ export const EIP7702_DELEGATE_NAMES: Readonly<Record<string, { readonly account:
 });
 export const VERIFIED_EIP7702_DELEGATES: readonly string[] = Object.freeze(Object.keys(EIP7702_DELEGATE_NAMES));
 
+/**
+ * BUILD-FLOFI-PRODUCT-FIX-010 (P07): why a plain ETH transfer may not go to an address with this code, or null when it may. A reviewed delegate's `receive()` accepts ETH, logs nothing and
+ * runs nothing else (see above), so a wallet upgraded to one is paid like any wallet. Any other delegate could act on the ETH, and a contract is not a wallet: both are refused.
+ */
+export function nativeRecipientRefusal(code: unknown): 'NOT_EOA' | 'DELEGATION_UNVERIFIED' | null {
+  const found = ownerAccountCode(code);
+  return found.kind === 'EOA' ? null : found.kind === 'CONTRACT' ? 'NOT_EOA' : found.verified ? null : 'DELEGATION_UNVERIFIED';
+}
+
 const DESIGNATOR = /^0xef0100([0-9a-f]{40})$/;
 
 /** Classifies `eth_getCode` of an owner account. Anything that is not empty code or an exact designator is a contract (fails closed). */

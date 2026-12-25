@@ -25,7 +25,8 @@ export const ACCOUNT_TOOLS: readonly Readonly<Record<string, unknown>>[] = Objec
     op: oneOf(PLAN_OPS, 'PREPARE: open a saved plan and simulate it. NEW: an empty plan.'), ref: text('Which plan: its name as the user wrote it.'), place: PLACE, which: which('the plan open now'), label: text('SAVE, RENAME, DUPLICATE: the name as the user wrote it. Leave it out when they gave none.') }),
   tool('manage_settings', 'Settings of the app: the Telegram connection for alerts, the language of the app and its theme.', {
     op: oneOf(SETTING_OPS), value: oneOf(SETTING_VALUES, 'LANGUAGE: EN or PT, the only two. THEME: LIGHT or DARK.') }),
-  tool('show_activity', 'What the user has run in FloFi: their latest transactions and how each ended.', {}, []),
+  tool('show_activity', 'What the user has run in FloFi: their latest transactions and how each ended.', {
+    repeat: oneOf(['SWAP'], '"Repeat my last swap": FloFi finds and offers it.') }, []),
   tool('open_page', 'Shows a button to a page of FloFi, for what is not done from the chat: exporting a key, sign-in methods, deleting the account, cards, passkeys, privacy, support. Also when the user asks where something is or to open a page.', {
     page: oneOf(ACCOUNT_PAGES) }, ['page']),
 ]);

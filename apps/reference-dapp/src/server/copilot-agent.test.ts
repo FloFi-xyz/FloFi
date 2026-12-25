@@ -142,6 +142,13 @@ describe('workflow capability arguments', () => {
     expect(intent({ language: 'EN', actions: [steps[0]], draft: true })).toMatchObject({ kind: 'ACTION', draft: true });
     for (const draft of [false, null, undefined]) expect('draft' in intent({ language: 'EN', actions: steps, ...draft === undefined ? {} : { draft } })!).toBe(false);
   });
+  it('BUILD-FLOFI-PRODUCT-FIX-010 (P09): a pool keeps its pair while its amounts are not known: none yet on a draft card, still to ask for in any other request', () => {
+    const pool = { type: 'LIQUIDITY', network: 'BASE', deposits: [{ asset: 'ETH', maxAmount: null }, { asset: 'USDC', maxAmount: '30' }] };
+    const deposits = (draft?: boolean) => { const call = workflowCall('propose_workflow_steps', JSON.stringify({ language: 'PT', actions: [pool], ...draft === undefined ? {} : { draft } }), null);
+      return call?.ok && call.terminal?.kind === 'INTENT' ? (call.terminal.intent as unknown as { action: { deposits: unknown } }).action.deposits : call; };
+    expect(deposits(true)).toEqual([{ asset: 'ETH', maxAmount: '0' }, { asset: 'USDC', maxAmount: '30' }]);
+    expect(deposits()).toEqual([{ asset: 'USDC', maxAmount: '30' }]);
+  });
   it('reports arguments it cannot use back to the model with a reason, and never an execution step', () => {
     expect(workflowCall('propose_workflow_steps', '{not json', null)).toMatchObject({ ok: false, output: { code: 'ARGUMENTS_INVALID' } });
     expect(workflowCall('propose_workflow_steps', JSON.stringify({ language: 'EN', actions: [] }), null)).toMatchObject({ ok: false, output: { detail: expect.stringContaining('at least one step') } });

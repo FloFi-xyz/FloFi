@@ -928,6 +928,12 @@ const impliesDevnet = (g: Grounding, assets: readonly (CopilotAsset | null)[]) =
   assets.some(asset => asset !== null && legacyAsset(asset) === 'DEVUSDC') && ASSET_MENTIONS.DEVUSDC.test(g.text);
 function devnetByAsset(g: Grounding, notes: string[]): Network { notes.push(copyOf(g).devUsdcNetworkNote); return 'SOLANA_DEVNET'; }
 
+/** Whether a swap on this network can name the token. Not known (its catalog did not load, several tokens share the name) is not a no: the network stays offered. */
+function swapsOn(network: Network, asset: string): boolean {
+  if (network === 'SOLANA') return isSolanaTokenReference(asset) || Object.values(SOLANA_MAINNET_TOKENS).some(token => token.symbol === (legacyAsset(asset) ?? asset.toUpperCase()));
+  const { key, catalog } = networkOfCopilot(network);
+  return !catalog || lookupAsset(key, asset).kind !== 'UNKNOWN';
+}
 function planSwap(a: CopilotSwapAction, g: Grounding): Plan {
   const m = copyOf(g), notes: string[] = [];
   const supported = actionNetworks('swap', g);
@@ -937,7 +943,9 @@ function planSwap(a: CopilotSwapAction, g: Grounding): Plan {
   const missing: CopilotAuthoringMissing[] = [...(a.amount === null ? ['amount' as const] : []), ...(a.inputAsset === null ? [g.policy.catalog ? 'inputAsset' as const : 'asset' as const] : []), ...(a.outputAsset === null ? [g.policy.catalog ? 'outputAsset' as const : 'asset' as const] : []),
     ...(a.network === null && !devnetImplied && (typedTurn(g) || !supported.some(n => named.includes(n)) && !named.includes('ETHEREUM')) ? ['network' as const] : [])];
   deferRelativeAmount(missing, g);
-  if (missing.length) ask(missing, stillNeeds(m, missing, 'swap'), missing.length === 1 && missing[0] === 'network' ? labels(supported) : []);
+  // P11 (BUILD-FLOFI-PRODUCT-FIX-010): only the networks where both tokens exist are offered: Solana was a button for a swap to ETH, beside a text that said it has none.
+  const both = supported.filter(network => [a.inputAsset, a.outputAsset].every(asset => asset === null || asset === 'OTHER' || swapsOn(network, asset)));
+  if (missing.length) ask(missing, stillNeeds(m, missing, 'swap'), missing.length === 1 && missing[0] === 'network' ? labels(both.length ? both : supported) : []);
   const network = devnetImplied ? devnetByAsset(g, notes) : resolveNetwork(a.network, supported, g, 'swap', notes);
   // BUILD-FLOFI-CHAT-E2E-FIX-002 / BUILD-FLOFI-BRIDGE-LIVE-FIX-003: ETH and WETH are different assets. On a catalog network native ETH is its own
   // asset (a native swap, or a WETH9 wrap/unwrap against WETH); elsewhere (test networks: USDC ⇄ WETH only) it is refused, never authored as WETH.

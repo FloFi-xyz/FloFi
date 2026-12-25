@@ -18,6 +18,7 @@ import { cancelAccountMove, completeAccountMove, linkReadiness, signInMethodsSta
 import { useFloFiPrivy } from '../../accounts/privy-client';
 import { AccountShell, accountStyles as styles } from './account-shell';
 import { accountMessage } from './account-messages';
+import { forgetMoveTarget } from './move-target';
 import { METHOD_KIND_LABEL } from './sign-in';
 
 const REAUTH = '/login?reauth=1&returnTo=%2Faccount%2Fsign-in-methods';
@@ -101,6 +102,8 @@ export function SignInMethodsScreen({ initial }: { initial: SignInMethodsState }
   }
   async function startMove() {
     setBusy('move'); setError(null);
+    // What an earlier join knew of its account says nothing of this one.
+    forgetMoveTarget(window.sessionStorage);
     const result = await startAccountMove().catch(() => ({ ok: false as const, code: 'ACCOUNT_MOVE_FAILED' }));
     if (!result.ok) { setBusy(null); setError(result.code); return; }
     // The duplicate's session has ended; its Privy session ends too, so the next sign-in proves the other account.
@@ -117,7 +120,7 @@ export function SignInMethodsScreen({ initial }: { initial: SignInMethodsState }
     // The confirmation the person pressed is gone: focus the result so it is read out.
     document.getElementById('move-done')?.focus();
   }
-  async function cancelMove() { await cancelAccountMove(); await reload(); }
+  async function cancelMove() { forgetMoveTarget(window.sessionStorage); await cancelAccountMove(); await reload(); }
 
   const canLink = state.signedIn && state.privy && state.fresh && Boolean(privy?.linkWithOAuth);
   const move = state.move;
