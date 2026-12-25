@@ -26,20 +26,21 @@ const TRACEPARENT = /^00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$/;
 const trace = new AsyncLocalStorage<TraceContext>();
 
 /** Removes credentials from strings: URL userinfo/query strings, bearer tokens and long hex blobs (signatures). */
-export function redactValue(value: FieldValue): FieldValue {
+export function redactValue(value: FieldValue, limit = 500): FieldValue {
   if (typeof value !== 'string') return value;
   const cleaned = value
     .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1[REDACTED]@')
     .replace(/(https?:\/\/[^\s?#]+)\?[^\s#]*/gi, '$1?[REDACTED]')
     .replace(/\bBearer\s+\S+/gi, 'Bearer [REDACTED]')
     .replace(/0x[0-9a-fA-F]{129,}/g, '0x[REDACTED]');
-  return cleaned.length > 500 ? cleaned.slice(0, 500) + '…' : cleaned;
+  return cleaned.length > limit ? cleaned.slice(0, limit) + '…' : cleaned;
 }
 export function redactFields(fields: LogFields): Record<string, FieldValue> {
   const result: Record<string, FieldValue> = {};
   for (const [key, value] of Object.entries(fields)) {
     if (value === undefined) continue;
-    result[key] = SENSITIVE_KEY.test(key) ? '[REDACTED]' : redactValue(value);
+    // A process that starts names every migration of its certificate, and the list grows with the releases: cut short, it would hide the newest ones.
+    result[key] = SENSITIVE_KEY.test(key) ? '[REDACTED]' : redactValue(value, key === 'forward_migrations' ? 4000 : undefined);
   }
   return result;
 }

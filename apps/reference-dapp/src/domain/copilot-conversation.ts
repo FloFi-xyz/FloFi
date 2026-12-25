@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { AGENT_COPY, agentTypedOf, BALANCE_ANSWER, changedAmount, contactNumber, type AgentChange, type AgentStep, type AgentTyped } from './agent-typed';
 import { holdsRecoveryPhrase } from './bip39-english';
-import { holdsExportedKey, withoutExportedKeys } from './exported-keys';
+import { typesExportedKey, withoutExportedKeys } from './exported-keys';
 import { relativeAnswerIn, relativeAmountIn, walletShare, type RelativeAmount } from './relative-amount';
 import { figureOfAnother, spokenNumbers, type WrittenPart } from './written-number';
 import { parseCloakIntent } from './cloak-intent';
@@ -795,7 +795,7 @@ const HEX_SECRET = /(?<![0-9a-fA-F])(?:0x)?[0-9a-fA-F]{64}(?![0-9a-fA-F])/;
 // BUILD-FLOFI-AI-ORCHESTRATION-001: a recovery phrase is told by its words (the BIP-39 list), not by twelve short words in a row: "swap half the usdc into eth
 // and then supply the rest into aave" was refused as one, on every surface.
 // BUILD-BITCOIN-WALLET-005 (P09): and a key in the other shapes a wallet exports it in (`exported-keys.ts`), with an agent and without one: either way a model would read it.
-export const looksSecret = (text: string): boolean => mentionsPrivacyKey(text) || SECRET_WORDS.test(text) || HEX_SECRET.test(text) || holdsRecoveryPhrase(text) || holdsExportedKey(text);
+export const looksSecret = (text: string): boolean => mentionsPrivacyKey(text) || SECRET_WORDS.test(text) || HEX_SECRET.test(text) || holdsRecoveryPhrase(text) || typesExportedKey(text);
 const LINK_CODE_WITHIN = /(?<![A-Z0-9-])[A-HJ-NP-Z2-9]{4}(?:-[A-HJ-NP-Z2-9]{4}){2}(?![A-Z0-9-])/;
 /**
  * A one-time code that links Telegram, alone or in a sentence (`LINK_CODE`, `automations/subscriptions.ts`): whoever sends it to the bot gets the person's notifications. Small letters link just the same, and a

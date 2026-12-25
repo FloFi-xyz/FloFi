@@ -76,7 +76,8 @@ Gap: it does not edit a Bitcoin step already on the Canvas; the person edits the
 - Every unbroken run that long is withheld, on the agent and non-agent paths, in both provider adapters, in history and in Telegram's store.
 - A key written in pieces is recognised by its own proof: its second half is the public key of its first. This covers halves, small groups and invisible separators. A text
   made to need hundreds of such proofs is withheld from there on.
-- Addresses, lists of them and hashes stay as they are. FloFi names a transaction to a model by its structured context, never by a raw signature.
+- Addresses, lists of them and hashes stay as they are. A private Cloak address (`cloak_…`, 69 bytes) is still taken by the chat, which reads it on the page; before a provider
+  it is withheld like any long run. FloFi names a transaction to a model by its structured context, never by a raw signature.
 - Evidence (`domain/exported-keys.test.ts`): 2,000 generated keys recognised, including the class that failed; for that class, no 12-character piece of a key is in the request
   either provider receives. Fixtures are generated in the test and hold nothing.
 - The last check, before a provider, reads what the conversation and the tools said. FloFi's own fixed instructions and tool list, most of each request, are not read again.

@@ -60,6 +60,14 @@ const isKey = (match: string): boolean => !/^bc1/i.test(match) || parseBitcoinAd
 /** Whether a text holds a private key in one of these shapes, or something that cannot be told from one. */
 export const holdsExportedKey = (text: string): boolean => [...text.matchAll(new RegExp(SCAN, 'g'))].some(([match]) => isKey(match)) || [...text.matchAll(BROKEN_RUN)].some(([run]) => brokenKey(run)) || provenKeys(text).length > 0;
 
+/**
+ * The same for what a person types: a private receiving address of Cloak (`cloak_` and 69 bytes in base58) is for others to pay to, and is no key. 64 bytes never take
+ * more than 88 characters, so a longer run after that prefix is not one; a key written after it still is. Only the chat's own reading asks this: before a provider the
+ * address is withheld like any other long run, for it is private.
+ */
+const CLOAK_ADDRESS = new RegExp(`(?<![A-Za-z0-9])cloak_${DIGIT}{90,120}(?![A-Za-z0-9])`, 'g');
+export const typesExportedKey = (text: string): boolean => holdsExportedKey(text.replace(CLOAK_ADDRESS, 'cloak_'));
+
 export const WITHHELD_KEY = '[withheld]';
 /** The same text without any of them. */
 export const withoutExportedKeys = (text: string): string => provenKeys(text).reduceRight((kept, { start, end }) => kept.slice(0, start) + WITHHELD_KEY + kept.slice(end), text)
