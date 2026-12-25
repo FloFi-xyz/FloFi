@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {describe,it,expect,vi} from 'vitest';
-import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,readdir,readFile,writeFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createSupplyNode,type SemanticWorkflow} from '@defi-workflow-engine/workflow-contracts';
@@ -224,6 +224,82 @@ describe('Supply service lifecycle',()=>{
    model.state.allowance=5000000n;await expect(service.recoverReview(run.id)).rejects.toThrow('STATE_CHANGED');expect(model.transactions).toHaveLength(0);
  }));
 
+ describe('KAN-114: the same deposit made again, as a weekly one is',()=>{
+   type Service=ReturnType<typeof createSupplyService>;
+   const reviewed=async(service:Service,proven=true)=>{const run=await service.simulate(workflow,SUPPLY_OWNER);await service.review(run.id,run.review.commitment,workflow);if(proven)await service.proveOwner(run.id,SUPPLY_OWNER);return run.id;};
+   it('is only the proven owner\'s to repeat: whoever merely names the address cannot take its place and hold it',async()=>fixture(async({model,dir,service})=>{
+     const first=await reviewed(service,false);await sent(model,service,first,'APPROVAL');expect((await sent(model,service,first,'SUPPLY')).verdict).toBe('RECONCILED');
+     const before=await leases(dir),stranger=await reviewed(service,false);await expect(service.proveOwner(stranger,'0x'+'9'.repeat(40))).rejects.toThrow('SUPPLY_WRONG_ACCOUNT');await expect(service.begin(stranger,SUPPLY_OWNER,workflow)).rejects.toThrow('SUPPLY_REPEAT_NEEDS_WALLET_PROOF');expect(await leases(dir)).toEqual(before);
+     const owner=await reviewed(service);await sent(model,service,owner,'APPROVAL');expect((await sent(model,service,owner,'SUPPLY')).verdict).toBe('RECONCILED');
+   }));
+   const sent=async(model:ReturnType<typeof supplyModel>,service:Service,id:string,step:'APPROVAL'|'SUPPLY')=>{
+     const begin=await service.begin(id,SUPPLY_OWNER,workflow);expect(begin.step).toBe(step);await service.handoff(id,step);
+     await service.report(id,step,{kind:'HASH',hash:await model.rpc('MOCK_submit',[begin.transaction]) as string});return service.observe(id);
+   };
+   const leases=async(dir:string)=>(await readdir(dir)).filter(name=>name.endsWith('.intent')&&!name.startsWith('economic-')).sort();
+   it('is a new deposit once the one before it is proven complete, with its own Review, approval and signature, week after week',async()=>fixture(async({model,service})=>{
+     for(const week of [1,2,3]){const id=await reviewed(service);await sent(model,service,id,'APPROVAL');expect((await sent(model,service,id,'SUPPLY')).verdict).toBe('RECONCILED');expect(model.transactions).toHaveLength(week*2);}
+   }));
+   it('is refused while the one before it may still land, whatever nonce the wallet has reached, and leaves no nonce behind',async()=>fixture(async({model,dir,service})=>{
+     model.state.allowance=10000000n;const first=await reviewed(service),begin=await service.begin(first,SUPPLY_OWNER,workflow);await service.handoff(first,'SUPPLY');await service.report(first,'SUPPLY',{kind:'UNKNOWN'});
+     model.state.nonce=1;const second=await reviewed(service),before=await leases(dir);
+     await expect(service.begin(second,SUPPLY_OWNER,workflow)).rejects.toThrow('ECONOMIC_EXISTING_INTENT_OBSERVE_ONLY');expect(await leases(dir)).toEqual(before);expect((await service.load(second)).attempts).toHaveLength(0);
+     expect(model.transactions).toHaveLength(0);expect(begin.step).toBe('SUPPLY');
+   }));
+   it('follows one the wallet declined, or one the network reverted, since neither can land any more',async()=>{
+     await fixture(async({model,service})=>{
+       model.state.allowance=10000000n;const first=await reviewed(service),begin=await service.begin(first,SUPPLY_OWNER,workflow);await service.handoff(first,'SUPPLY');await declined(service,first,begin.transaction);
+       model.state.nonce=1;expect((await sent(model,service,await reviewed(service),'SUPPLY')).verdict).toBe('RECONCILED');expect(model.transactions).toHaveLength(1);
+     });
+     // The page that held the request says that it never asked the wallet: its session changed first.
+     await fixture(async({model,service})=>{
+       model.state.allowance=10000000n;const first=await reviewed(service),begin=await service.begin(first,SUPPLY_OWNER,workflow);await service.handoff(first,'SUPPLY');
+       await service.walletFailure(first,{invoked:false,transaction:begin.transaction as never,calls:[],error:null,code:'SUPPLY_WRONG_CHAIN'});
+       model.state.nonce=1;expect((await sent(model,service,await reviewed(service),'SUPPLY')).verdict).toBe('RECONCILED');expect(model.transactions).toHaveLength(1);
+     });
+     await fixture(async({model,service})=>{
+       model.state.allowance=10000000n;const first=await reviewed(service);model.state.revert=true;expect((await sent(model,service,first,'SUPPLY')).attempts[0]?.state).toBe('REVERTED');
+       model.state.revert=false;expect((await sent(model,service,await reviewed(service),'SUPPLY')).verdict).toBe('RECONCILED');
+     });
+   });
+   it('is refused when only another page said that the wallet never got the request, or when a refused one landed after all',async()=>{
+     // A second page of the same run reports its own refused begin while the wallet still shows the first page's request.
+     await fixture(async({model,service})=>{
+       model.state.allowance=10000000n;const first=await reviewed(service),begin=await service.begin(first,SUPPLY_OWNER,workflow);await service.handoff(first,'SUPPLY');
+       expect((await service.walletFailure(first,{invoked:false,transaction:null,calls:[],error:null,code:'SUPPLY_EXISTING_ATTEMPT_OBSERVE_ONLY'})).notSubmitted).toBe(true);
+       model.state.nonce=1;await expect(service.begin(await reviewed(service),SUPPLY_OWNER,workflow)).rejects.toThrow('ECONOMIC_EXISTING_INTENT_OBSERVE_ONLY');
+       model.state.nonce=0;await model.rpc('MOCK_submit',[begin.transaction]);model.state.allowance=10000000n;
+       await expect(service.begin(await reviewed(service),SUPPLY_OWNER,workflow)).rejects.toThrow('ECONOMIC_EXISTING_INTENT_OBSERVE_ONLY');expect(model.transactions).toHaveLength(1);
+     });
+     await fixture(async({model,service})=>{
+       model.state.allowance=10000000n;const first=await reviewed(service),begin=await service.begin(first,SUPPLY_OWNER,workflow);await service.handoff(first,'SUPPLY');await declined(service,first,begin.transaction);
+       await model.rpc('MOCK_submit',[begin.transaction]);model.state.allowance=10000000n;
+       await expect(service.begin(await reviewed(service),SUPPLY_OWNER,workflow)).rejects.toThrow('ECONOMIC_EXISTING_INTENT_OBSERVE_ONLY');expect(model.transactions).toHaveLength(1);
+       // A position that grew says nothing for good of what the wallet refused: a later week is a deposit of its own.
+       const later=Date.parse((await service.load(first)).review.expiresAt)+86_400_001;vi.useFakeTimers({now:later,toFake:['Date']});
+       try{expect((await service.begin(await reviewed(service),SUPPLY_OWNER,workflow)).step).toBe('SUPPLY');}finally{vi.useRealTimers();}
+     });
+   });
+   it('follows one that was prepared and never handed to the wallet, only once its Review ended',async()=>fixture(async({model,service})=>{
+     model.state.allowance=10000000n;const first=await reviewed(service);await service.begin(first,SUPPLY_OWNER,workflow);model.state.nonce=1;
+     await expect(service.begin(await reviewed(service),SUPPLY_OWNER,workflow)).rejects.toThrow('ECONOMIC_EXISTING_INTENT_OBSERVE_ONLY');
+     const later=Date.parse((await service.load(first)).review.expiresAt)+1_000;vi.useFakeTimers({now:later,toFake:['Date']});
+     try{expect((await sent(model,service,await reviewed(service),'SUPPLY')).verdict).toBe('RECONCILED');}finally{vi.useRealTimers();}
+     expect((await service.load(first)).attempts[0]?.state).toBe('CANCELLED');await expect(service.handoff(first,'SUPPLY')).rejects.toThrow();expect(model.transactions).toHaveLength(1);
+   }));
+   it('continues a declined request of a later week, although an earlier week holds the same transaction',async()=>fixture(async({model,service})=>{
+     const first=await reviewed(service);await sent(model,service,first,'APPROVAL');await sent(model,service,first,'SUPPLY');
+     const second=await reviewed(service),begin=await service.begin(second,SUPPLY_OWNER,workflow);await service.handoff(second,'APPROVAL');await declined(service,second,begin.transaction);
+     const again=await service.recoverReview(second);await service.review(again.id,again.review.commitment,workflow);await service.proveOwner(again.id,SUPPLY_OWNER);
+     await sent(model,service,again.id,'APPROVAL');expect((await sent(model,service,again.id,'SUPPLY')).verdict).toBe('RECONCILED');expect(model.transactions).toHaveLength(4);
+   }));
+   it('is one deposit when two pages begin it at the same time',async()=>fixture(async({model,service})=>{
+     const first=await reviewed(service);await sent(model,service,first,'APPROVAL');await sent(model,service,first,'SUPPLY');model.state.allowance=10000000n;
+     const pair=[await reviewed(service),await reviewed(service)],begun=await Promise.allSettled(pair.map(id=>service.begin(id,SUPPLY_OWNER,workflow)));expect(begun.filter(one=>one.status==='fulfilled')).toHaveLength(1);
+     // Asked again, the other one is refused for the deposit that is being signed.
+     await expect(service.begin(pair[begun.findIndex(one=>one.status==='rejected')]!,SUPPLY_OWNER,workflow)).rejects.toThrow(/ECONOMIC_EXISTING_INTENT_OBSERVE_ONLY|NONCE_ALREADY_RESERVED/);
+   }));
+ });
  it('bounds public read throttling retries without releasing a wallet request',async()=>{
    const dir=await mkdtemp(join(tmpdir(),'build012a-rpc-')),priorJournal=process.env.GRYLOO_SUPPLY_JOURNAL,priorHarness=process.env.GRYLOO_SUPPLY_HARNESS;
    const methods:string[]=[];process.env.GRYLOO_SUPPLY_JOURNAL=dir;delete process.env.GRYLOO_SUPPLY_HARNESS;

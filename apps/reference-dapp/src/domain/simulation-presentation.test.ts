@@ -174,6 +174,12 @@ describe('simulation financial presentation', () => {
     const result = project(snapshot('supply', { record: { provenance: 'PUBLIC_TESTNET', verdict: 'PENDING', error: null, review: { workflow: swap, expiresAt: expiry, amount: '100000000', approvalRequired: false, manifest: { gasBudgets: [] } } } }));
     expect(result.fees).toEqual([]); expect(result.steps[0]?.details).toEqual([]); expect(result.steps[0]?.priceImpact).toBeNull();
   });
+  it('KAN-114: says the reserve that is deposited, in its own decimals, and never USDC for another one', () => {
+    const deposit = (asset: string, amount: string) => project(snapshot('supply', { record: { provenance: 'PUBLIC_MAINNET', verdict: 'PENDING', error: null,
+      review: { workflow: swap, expiresAt: expiry, chain: 'eip155:8453', asset, amount, approvalRequired: true, manifest: { gasBudgets: [] } } } })).steps[0]?.result;
+    expect(deposit('0x4200000000000000000000000000000000000006', '500000000000000000')).toContain('0.5 WETH');
+    expect(deposit('0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', '100000000')).toContain('100 USDC');
+  });
   it('translates real errors to product warnings and preserves blockers without leaking raw responses', () => {
     for (const error of ['SUPPLY_INSUFFICIENT_USDC', 'BORROW_UNSAFE_HEALTH_FACTOR', 'ROUTER_NO_ROUTE', 'JUPITER_TRANSACTION_EXPIRED', 'Error: rpc invalid at review.state.foo\nstack:0xdeadbeef']) {
       const result = project(snapshot('unavailable', { error }));

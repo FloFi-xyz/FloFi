@@ -49,7 +49,9 @@ const reasonOf = (read: Exclude<OnchainRead<unknown>, { kind: 'OK' }>): string =
 
 /** CoinGecko's reference price of one exact asset. `freshAt`: when it was true, or null when it is too old to value a balance with. */
 export type ReferenceQuote = { readonly priceUsd: string; readonly change24h: number | null; readonly freshAt: string | null;
-  /** The token's reserves over all its pools, in USD, as CoinGecko states them (null: not stated, or the native coin). */ readonly reserveUsd: number | null };
+  /** The token's reserves over all its pools, in USD, as CoinGecko states them (null: not stated, or the native coin). */ readonly reserveUsd: number | null;
+  /** The token's market cap, which CoinGecko states only for a token it verified (null: not verified, or the native coin). */ readonly marketCapUsd: number | null;
+  /** The answer stated no market cap at all, for any token: whether this one is verified was not read. */ readonly capUnread?: true };
 type Held = { readonly quote: ReferenceQuote | null; readonly retrievedAt: string; readonly until: number };
 type Market = { readonly found: Map<string, ReferenceQuote>; readonly failed: Map<string, string>; retrievedAt: string | null; stale: boolean; unavailable: string | null };
 /**
@@ -96,7 +98,7 @@ export function createPortfolioIntelligence({ wallet = input => readWalletPortfo
       if (read.kind === 'OK') {
         const age = now() - Date.parse(read.retrievedAt), maxAge = ONCHAIN_CACHE_POLICIES.token_price.maxStaleMs;
         const freshAt = !read.stale && age >= 0 && age <= maxAge ? read.retrievedAt : null;
-        for (const { address, priceUsd, change24h, totalReserveUsd } of read.data.prices) market.found.set(address, { priceUsd, change24h, freshAt, reserveUsd: totalReserveUsd });
+        for (const { address, priceUsd, change24h, totalReserveUsd, marketCapUsd } of read.data.prices) market.found.set(address, { priceUsd, change24h, freshAt, reserveUsd: totalReserveUsd, marketCapUsd, ...read.data.capsUnread ? { capUnread: true as const } : {} });
         if (freshAt) for (const mint of batches[i]!) hold(chain, mint, market.found.get(mint) ?? null, freshAt, maxAge);
         dated(read.retrievedAt);
         market.stale ||= read.stale || !freshAt;
@@ -113,7 +115,7 @@ export function createPortfolioIntelligence({ wallet = input => readWalletPortfo
       if (coin?.kind === 'FOUND' && priceUsd) {
         const at = coin.asset.updatedAt ?? null, age = at ? now() - Date.parse(at) : NaN;
         if (at) dated(at);
-        const freshAt = age >= 0 && age <= NATIVE_PRICE_MAX_AGE_MS ? at : null, quote = { priceUsd, change24h: coin.asset.change24h, freshAt, reserveUsd: null };
+        const freshAt = age >= 0 && age <= NATIVE_PRICE_MAX_AGE_MS ? at : null, quote = { priceUsd, change24h: coin.asset.change24h, freshAt, reserveUsd: null, marketCapUsd: null };
         market.found.set('native', quote);
         if (freshAt) hold(chain, 'native', quote, freshAt, NATIVE_PRICE_MAX_AGE_MS); else market.stale = true;
       } else {

@@ -37,6 +37,7 @@ export type OnchainTokenPrices = {
   readonly prices: readonly OnchainTokenPrice[];
   /** Entries left out: for an address that was not asked, or not a positive price. */
   readonly omitted: number;
+  /** The answer has no market cap field, so nothing says which of these tokens CoinGecko verified. Absent: it has. */ readonly capsUnread?: true;
 };
 const valueOf = (map: Record<string, unknown> | null, address: string) => map && Object.hasOwn(map, address) ? map[address] : undefined;
 /** `token_price` for these exact addresses, or null (not that shape). */
@@ -56,7 +57,7 @@ export function tokenPricesFrom(body: unknown, network: OnchainNetwork, asked: r
       volume24hUsd: usd(valueOf(maps.volume, key)), totalReserveUsd: usd(valueOf(maps.reserve, key)),
       lastTradeAt: seconds !== null && Number.isSafeInteger(seconds) && seconds > 0 ? new Date(seconds * 1000).toISOString() : null });
   }
-  return { prices: found, omitted };
+  return { prices: found, omitted, ...found.length && !maps.cap ? { capsUnread: true as const } : {} };
 }
 
 export type OnchainWalletTokenPnl = {

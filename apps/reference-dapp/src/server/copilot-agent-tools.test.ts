@@ -73,6 +73,8 @@ describe('what every request carries', () => {
     setActiveNetworkScope('PUBLIC_MAINNET');
     const lean = await first(surface, { lean: true }), opened = await first(surface, { lean: false });
     expect(lean.size.instructions).toBeLessThan(CEILING[surface].instructions); expect(lean.size.tools).toBeLessThan(CEILING[surface].lean); expect(opened.size.tools).toBeLessThan(CEILING[surface].opened);
+    // A turn that starts lean still knows that a scheduled deposit is one of them.
+    expect(String((lean.tools.find(tool => tool.name === 'open_workflow_capabilities') as unknown as { description: string }).description)).toContain('scheduled Aave deposits');
     // One prefix for every turn of a surface, so a provider can keep it.
     expect(opened.instructions).toBe(lean.instructions);
   });

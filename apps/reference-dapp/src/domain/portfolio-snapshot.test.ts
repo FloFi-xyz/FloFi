@@ -175,7 +175,7 @@ describe('portfolio snapshot allocation', () => {
 });
 
 describe('a token outside the catalog', () => {
-  const token = { suspicious: false, priced: true, units: '1000000', decimals: 6, priceUsd: '2', reserveUsd: 50_000 };
+  const token = { suspicious: false, priced: true, units: '1000000', decimals: 6, priceUsd: '2', reserveUsd: 50_000, marketCapUsd: 90_000_000 };
   it('counts with a price and liquidity behind it, and is marked otherwise', () => {
     expect(discoveredTokenMark(token)).toBeNull();
     expect(discoveredTokenMark({ ...token, reserveUsd: 9_999 })).toBe('LOW_LIQUIDITY');
@@ -186,6 +186,22 @@ describe('a token outside the catalog', () => {
     expect(discoveredTokenMark({ ...token, suspicious: true })).toBeNull();
     expect(discoveredTokenMark({ ...token, suspicious: true, priced: false, priceUsd: null })).toBe('SUSPECTED_SPAM');
     expect(discoveredTokenMark({ ...token, priced: false, priceUsd: null })).toBeNull();
+  });
+  // BUILD-FLOFI-FINANCIAL-RELIABILITY-001 (P04). KNOWN before it: whoever deploys a token sets its price and puts it in a pool on one side alone, which CoinGecko adds up as reserves of the token at that price.
+  it('is worth nothing in a total by a price and reserves its own deployer can make: CoinGecko must have verified its market cap', () => {
+    for (const marketCapUsd of [null, 0, Number.NaN]) {
+      expect(discoveredTokenMark({ ...token, reserveUsd: 80_000_000, marketCapUsd })).toBe('NO_PRICE');
+      // A known symbol alone may be a real coin nobody verified yet: it is not called spam, and the total beside it is partial. A link or a claim is spam.
+      expect(discoveredTokenMark({ ...token, suspicious: true, reserveUsd: 80_000_000, marketCapUsd })).toBe('NO_PRICE');
+      expect(discoveredTokenMark({ ...token, suspicious: true, lures: true, reserveUsd: 80_000_000, marketCapUsd })).toBe('SUSPECTED_SPAM');
+      // FloFi's own registry vouches for a dollar coin by its address; its market still has to be there.
+      expect(discoveredTokenMark({ ...token, suspicious: true, registered: true, marketCapUsd })).toBeNull(); expect(discoveredTokenMark({ ...token, registered: true, reserveUsd: 9_999, marketCapUsd })).toBe('LOW_LIQUIDITY');
+      expect(discoveredTokenMark({ ...token, reserveUsd: 9_999, marketCapUsd })).toBe('LOW_LIQUIDITY');
+    }
+    // No balance is worth more than the whole token, however deep a pool of the token alone looks.
+    expect(discoveredTokenMark({ ...token, units: '1000000000000', reserveUsd: 80_000_000, marketCapUsd: 500 })).toBe('LOW_LIQUIDITY');
+    // A bridged coin shares its symbol with the listed one and is no copy: its own address is verified.
+    expect(discoveredTokenMark({ ...token, suspicious: true })).toBeNull();
   });
   it('never judges a receipt by its own market: a thin pool of a vault share says nothing about the deposit', () => {
     const receipt = { ...token, receipt: true };

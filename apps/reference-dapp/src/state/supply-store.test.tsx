@@ -24,7 +24,7 @@ const f = vi.hoisted(() => ({
   workflow: null as unknown, service: null as unknown, provider: null as unknown, owner: '', chain: '',
   /** Delays the shared observation schedule asked for (the real loop runs; only its waiting is skipped). */
   sleeps: [] as number[],
-  calls: { begin: 0, handoff: 0, report: [] as string[], observe: 0, failure: 0 },
+  calls: { begin: 0, handoff: 0, report: [] as string[], observe: 0, failure: 0 }, approvals: [] as (string | null)[],
   /** Runs after every real observation (the test model mines a block per observation). */
   afterObserve: null as (() => void) | null,
   /** A scripted answer for the next observation instead of the service's. */
@@ -50,7 +50,7 @@ vi.mock('../app/supply-action', () => {
     supplyReview: (id: string, commitment: string, workflow: SemanticWorkflow) => wrap(() => svc().review(id, commitment, workflow)),
     supplyInvalidate: (id: string) => wrap(() => svc().invalidate(id)),
     supplyRecoverReview: (id: string) => wrap(() => svc().recoverReview(id)),
-    supplyBegin: (id: string, account: string, workflow: SemanticWorkflow) => { f.calls.begin++; return wrap(() => svc().begin(id, account, workflow)); },
+    supplyBegin: (id: string, account: string, workflow: SemanticWorkflow, approval?: string) => { f.calls.begin++; f.approvals.push(approval ?? null); return wrap(() => svc().begin(id, account, workflow)); },
     supplyHandoff: (id: string, step: Step, walletManagedNonce?: boolean) => { f.calls.handoff++; return wrap(() => svc().handoff(id, step, walletManagedNonce)); },
     supplyReport: (id: string, step: Step, result: Parameters<SupplyService['report']>[2]) => { f.calls.report.push(result.kind); return wrap(() => svc().report(id, step, result)); },
     supplyWalletFailure: (id: string, diagnostic: Parameters<SupplyService['walletFailure']>[1]) => { f.calls.failure++; return wrap(() => svc().walletFailure(id, diagnostic)); },
@@ -82,7 +82,9 @@ function Probe() {
   if (shown.at(-1) !== entry) shown.push(entry);
   return null;
 }
-const read = () => host.render(() => renderToStaticMarkup(<SupplyProvider><Probe/></SupplyProvider>));
+/** The approval of a recurring deposit the page opened, as `/approve` gives it. */
+let approval: string | null = null;
+const read = () => host.render(() => renderToStaticMarkup(<SupplyProvider automationId={approval}><Probe/></SupplyProvider>));
 async function settle(rounds = 20) { for (let i = 0; i < rounds; i++) { await new Promise(resolve => setTimeout(resolve, 0)); read(); } }
 /** Runs one store action, rendering on every turn until it finished (so each record the store presented is seen), then settles. */
 async function act(action: () => Promise<void>) {
@@ -96,7 +98,7 @@ const sends = () => requests.filter(method => method === 'eth_sendTransaction').
 const mineOnObserve = () => { f.afterObserve = () => { model.state.block += 1; }; };
 
 beforeEach(async () => {
-  host = new HookHarness(); requests.length = 0; shown.length = 0; wallet.awaiting = false;
+  host = new HookHarness(); approval = null; f.approvals = []; requests.length = 0; shown.length = 0; wallet.awaiting = false;
   f.sleeps = []; f.calls = { begin: 0, handoff: 0, report: [], observe: 0, failure: 0 }; f.afterObserve = null; f.nextObserve = [];
   f.owner = SUPPLY_OWNER; f.chain = p.chainHex;
   model = supplyModel();
@@ -317,5 +319,29 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: the follow stops on ever
     expect(supplyFollowSettled(record([{ state: 'SUBMISSION_RESULT_UNKNOWN', transactionHash: null }], { notSubmitted: true }), 'SUPPLY')).toBe(true);
     expect(supplyFollowSettled(record([]))).toBe(true);
     expect(supplyFollowable(record([{ state: 'REVERTED' }], { verdict: 'DIVERGENT' }))).toBe(false);
+  });
+
+  describe('KAN-114: the page of a recurring deposit, whose workflow is the same every week', () => {
+    const reopen = async (id: string | null) => { host.unmount(); host = new HookHarness(); approval = id; await settle(); };
+    const deposited = async () => { model.state.allowance = 10_000_000n; mineOnObserve(); await authorized(); await act(() => store.execute()); await until(() => store.record?.verdict === 'RECONCILED'); expect(store.record?.verdict).toBe('RECONCILED'); return store.record!.id; };
+    it('never shows another week\'s deposit as its own, and shows its own again when it is reopened', async () => {
+      approval = 'apr_first'; const first = await deposited(); expect(f.approvals).toEqual(['apr_first']);
+      await reopen('apr_second'); expect(store.record).toBeNull();
+      await reopen('apr_first'); expect(store.record).toMatchObject({ id: first, verdict: 'RECONCILED' });
+      // The approval's id can arrive after the page restored what this browser remembers.
+      await reopen(null); expect(store.record?.id).toBe(first); approval = 'apr_second'; await settle(); expect(store.record).toBeNull();
+    });
+    it('a run made for an approval keeps it wherever it is carried on from, and a deposit made by hand has none', async () => {
+      approval = 'apr_first'; await authorized(); const id = store.record!.id;
+      await reopen(null); expect(store.record?.id).toBe(id); model.state.allowance = 0n; mineOnObserve(); await act(() => store.execute()); expect(f.approvals).toEqual(['apr_first']);
+      // Its Review ended before it was authorized: the next one is of the same approval.
+      values.clear(); await reopen('apr_third'); await authorized(); const ended = store.record!.id; await reopen(null); expect(store.record?.id).toBe(ended); await act(() => store.simulate()); expect(store.record?.id).not.toBe(ended);
+      await act(() => store.review()); await act(() => store.execute()); expect(f.approvals.at(-1)).toBe('apr_third');
+      values.clear(); await reopen(null); await authorized(); await act(() => store.execute()); expect(f.approvals.at(-1)).toBeNull();
+    });
+  });
+  it('shows the request another page of this run prepared, and never says that its wallet was not asked', async () => {
+    model.state.allowance = 10_000_000n; await authorized(); const id = store.record!.id, service = f.service as SupplyService, begun = await service.begin(id, SUPPLY_OWNER, f.workflow as SemanticWorkflow); await service.handoff(id, begun.step);
+    await act(() => store.execute()); expect(f.calls.failure).toBe(0); expect(store.record?.attempts.at(-1)?.state).toBe('SUBMITTING'); expect(sends()).toBe(0); expect((await service.load(id)).notSubmitted).toBeUndefined();
   });
 });

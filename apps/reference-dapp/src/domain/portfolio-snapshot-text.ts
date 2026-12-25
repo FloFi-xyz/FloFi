@@ -16,8 +16,8 @@ const said = (text: string, ...values: string[]): Said => ({ text, values });
 
 /** Every sentence this module can return, for the catalog's test: `{0}` is a list of names unless the sentence says otherwise. */
 export const SNAPSHOT_TEXT = Object.freeze({
-  nothingPriced: 'No total is shown because nothing that was read has a price.',
-  assetsUnpriced: 'No total is shown because these assets have no price: {0}.',
+  nothingPriced: 'No total is shown because nothing that was read has a verified price.',
+  assetsUnpriced: 'No total is shown because these assets have no verified price: {0}.',
   balancesUnread: 'No total is shown because balances could not be read: {0}.',
   tokensUnread: 'No total is shown because tokens outside FloFi’s list could not all be checked: {0}.',
   positionsUnread: 'No total is shown because DeFi positions could not all be read: {0}.',
@@ -48,7 +48,7 @@ export const SNAPSHOT_TEXT = Object.freeze({
 });
 /** Why an asset has no value, as a person reads it beside the asset. */
 export const UNPRICED_TEXT = Object.freeze({
-  NO_PRICE: 'No price found', PRICES_UNAVAILABLE: 'Price could not be read now', BALANCE_UNAVAILABLE: 'Balance could not be read',
+  NO_PRICE: 'No verified price', PRICES_UNAVAILABLE: 'Price could not be read now', BALANCE_UNAVAILABLE: 'Balance could not be read',
   DISPLAY_BASIS_UNSUPPORTED: 'This token changes its own balances, so no value is calculated', LOW_LIQUIDITY: 'Too little market to trust its price', SUSPECTED_SPAM: 'Suspected spam',
 } as const satisfies Record<SnapshotUnpriced, string>);
 
@@ -74,6 +74,11 @@ export type SnapshotHeadline = {
   readonly usd: string | null; readonly complete: boolean; readonly why: Said | null };
 
 const list = (names: readonly string[]) => [...new Set(names)].join(', ');
+/** The first of a list that can be as long as the tokens strangers sent, the ones of FloFi's list before the others. */
+const FEW = 3, few = (rows: readonly SnapshotRow[], named: (rows: readonly SnapshotRow[]) => readonly string[]) => {
+  const names = [...new Set(named(rows.toSorted((a, b) => Number(b.catalog) - Number(a.catalog))))];
+  return names.slice(0, FEW).join(', ') + (names.length > FEW ? ', …' : '');
+};
 const placeOf = (protocol: Pick<SnapshotProtocolCoverage, 'protocol' | 'network'>) => `${protocol.protocol} · ${networkName(protocol.network)}`;
 const walletName = (wallet: SnapshotWallet) => shortAddress(wallet.address);
 /** `name` alone when every wallet of that kind is concerned, else with the ones that are. */
@@ -105,7 +110,7 @@ export function netWithheld(snapshot: PortfolioSnapshot): Said {
   // Nothing has a value. A price is blamed only when an asset whose balance was read has none; otherwise something was not read, and it is named.
   const { networks, protocols } = snapshot.coverage, assets = snapshot.rows.filter(row => countedAs(row) === 'WALLET' || countedAs(row) === 'DEFI'), unstated = assets.filter(row => row.unpriced === 'BALANCE_UNAVAILABLE');
   const unpriced = assets.filter(row => row.valueUsd === null && row.unpriced !== 'BALANCE_UNAVAILABLE');
-  if (unpriced.length) return unpriced.length === assets.length ? said(SNAPSHOT_TEXT.nothingPriced) : said(SNAPSHOT_TEXT.assetsUnpriced, list(named(unpriced)));
+  if (unpriced.length) return unpriced.length === assets.length ? said(SNAPSHOT_TEXT.nothingPriced) : said(SNAPSHOT_TEXT.assetsUnpriced, few(unpriced, named));
   const balances = [...concerned(snapshot, networks.filter(network => network.status === 'UNAVAILABLE' || network.status === 'PARTIAL'), networks, networkOf), ...named(unstated)];
   if (balances.length) return said(SNAPSHOT_TEXT.balancesUnread, list(balances));
   const tokens = networks.filter(discoveryGap), scans = protocols.filter(protocol => !protocolRead(protocol));
@@ -178,6 +183,7 @@ export function walletFigures(snapshot: PortfolioSnapshot): readonly WalletFigur
 }
 
 export type SnapshotGroups = {
+  /** What a table of the wallets' assets draws: the listed ones, and every other balance a total counts. Its values add up to `totals.walletUsd`. Being here makes no token executable. */ readonly assets: readonly SnapshotRow[];
   /** Balances of assets FloFi's own list names. */ readonly listed: readonly SnapshotRow[];
   /** Tokens outside it: read on chain, never vouched for, never executable by being here. */ readonly unverified: readonly SnapshotRow[];
   /** Suspected spam and tokens with too little market: listed, never counted. */ readonly marked: readonly SnapshotRow[];
@@ -186,7 +192,7 @@ export type SnapshotGroups = {
 /** The rows by how a surface must show them, largest value first. A position's own rows are the position cards' to draw. */
 export function snapshotGroups(snapshot: PortfolioSnapshot): SnapshotGroups {
   const rows = [...snapshot.rows].sort(byValue), wallet = (row: SnapshotRow) => row.kind === 'LIQUID' || row.kind === 'RECEIPT';
-  return { listed: rows.filter(row => wallet(row) && row.catalog && !markedRow(row)), unverified: rows.filter(row => wallet(row) && !row.catalog && !markedRow(row)), marked: rows.filter(markedRow),
+  return { assets: rows.filter(row => wallet(row) && !markedRow(row) && (row.catalog || countedAs(row) === 'WALLET' && (signedCents(row.valueUsd) ?? 0n) > 0n)), listed: rows.filter(row => wallet(row) && row.catalog && !markedRow(row)), unverified: rows.filter(row => wallet(row) && !row.catalog && !markedRow(row)), marked: rows.filter(markedRow),
     collectable: rows.filter(row => (row.kind === 'COLLECTABLE_FEE' || row.kind === 'REWARD') && !markedRow(row) && !(row.units !== null && /^0+$/.test(row.units))), unpriced: rows.filter(row => countedAs(row) !== null && row.valueUsd === null) };
 }
 /** The exact sum of the values stated in `rows`, or null when none has one. */

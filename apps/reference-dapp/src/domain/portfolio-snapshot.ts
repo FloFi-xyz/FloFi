@@ -138,18 +138,26 @@ export type SnapshotInput = { readonly observedAt: string; readonly wallets: rea
 /** Reserves (over all its pools, as the price source states them) below which a token outside the catalog is not counted: its price is whoever last traded it. */
 export const DISCOVERY_LIQUIDITY_FLOOR_USD = 10_000;
 /**
- * Whether a token outside FloFi's catalog may count, once priced: null (it may), or the mark that keeps it listed and out of every total.
- *   SUSPECTED_SPAM  no price, and text that lures or copies a known asset
+ * Whether a token outside FloFi's catalog may count, once priced: null (it may), or why it counts in no total.
+ *   SUSPECTED_SPAM  no price at all and text that lures or copies a known asset, or a price nobody verified and text that lures
  *   LOW_LIQUIDITY   a price backed by less than the floor, by an unstated amount, or by less than the balance it would value (nobody could pay it out)
+ *   NO_PRICE        a price nobody verified. Whoever deploys a token sets its first price, and a pool may hold that token alone: its reserves are then the token itself at that price, so they
+ *                   prove nothing. CoinGecko states the market cap of the exact address only once it verified the token (null otherwise), and that no deployer can write. A real coin without one
+ *                   looks the same, so the figure beside it is partial: it is never called spam for its symbol alone. A dollar coin FloFi registers by its address needs no such word.
  * `receipt`: a RECEIPT counts in no total whatever its market is, and a vault share is redeemed, not sold: a thin pool of it says nothing about the deposit.
  */
-export function discoveredTokenMark(token: { readonly suspicious: boolean; readonly priced: boolean; readonly units: string | null; readonly decimals: number;
-  readonly priceUsd: string | null; readonly reserveUsd: number | null; readonly receipt?: boolean }): 'SUSPECTED_SPAM' | 'LOW_LIQUIDITY' | null {
-  if (!token.priced || token.priceUsd === null) return token.suspicious ? 'SUSPECTED_SPAM' : null;
+export function discoveredTokenMark(token: { readonly suspicious: boolean; /** Its text is a link or a claim, not only a known symbol. */ readonly lures?: boolean; readonly priced: boolean; readonly units: string | null; readonly decimals: number;
+  readonly priceUsd: string | null; readonly reserveUsd: number | null; /** As CoinGecko verified it for this address, or null. */ readonly marketCapUsd: number | null;
+  /** FloFi's own registry names this exact address. */ readonly registered?: boolean; readonly receipt?: boolean }): 'SUSPECTED_SPAM' | 'LOW_LIQUIDITY' | 'NO_PRICE' | null {
+  if (!token.priced || token.priceUsd === null) return token.suspicious && !token.registered ? 'SUSPECTED_SPAM' : null;
   if (token.receipt) return null;
+  const cap = token.marketCapUsd !== null && Number.isFinite(token.marketCapUsd) && token.marketCapUsd > 0 ? token.marketCapUsd : null, verified = cap !== null || token.registered === true;
+  if (token.lures && !verified) return 'SUSPECTED_SPAM';
   const reserve = token.reserveUsd, cents = token.units === null ? 0n : valueCents(token.units, token.decimals, token.priceUsd);
   if (reserve === null || !Number.isFinite(reserve) || reserve < DISCOVERY_LIQUIDITY_FLOOR_USD) return 'LOW_LIQUIDITY';
-  return cents === null || cents > BigInt(Math.floor(reserve)) * 100n ? 'LOW_LIQUIDITY' : null;
+  // Nor can one balance be worth more than the whole token.
+  if (cents === null || cents > BigInt(Math.floor(cap === null ? reserve : Math.min(reserve, cap))) * 100n) return 'LOW_LIQUIDITY';
+  return verified ? null : 'NO_PRICE';
 }
 
 const MARKED: ReadonlySet<SnapshotUnpriced | null> = new Set(['SUSPECTED_SPAM', 'LOW_LIQUIDITY']);

@@ -9,7 +9,8 @@ export type TradedAssetView = 'ETH' | 'WETH' | 'BTC' | 'SOL';
 export type ActionView = { readonly destinationNetwork?: string; readonly recipient?: string; readonly network: string; readonly networkLabel: string; readonly inputAsset: string; readonly outputAsset: string; readonly amount: string;
   readonly slippageBps: number | null; readonly side: 'BUY' | 'SELL' | null; readonly fundsClass: 'TEST_FUNDS' | 'REAL_FUNDS';
   /** The exact token the swap trades, when the owner chose one by network and address (its symbol is display only). */
-  readonly token?: MarketTokenView } | null;
+  readonly token?: MarketTokenView;
+  /** KAN-114: a deposit in this protocol and no trade. `inputAsset` is what it deposits, and there is no side and no price difference. */ readonly protocol?: 'AAVE_V3' } | null;
 /** CG-008: a token by exact network and address (display symbol only). */
 export type MarketTokenView = import('./trigger').MarketToken;
 export type ObservationView = { readonly asset: string; readonly priceUsd: string; readonly observedAt: string; readonly source: string; readonly evidence: string;
@@ -38,6 +39,7 @@ export type RuleView = {
   /** Absent until the versioned edit migration has been applied. */
   readonly telegramEnabled?: boolean;
   readonly editRoute?: Extract<import('./definition').ActionRequest, { kind: 'ROUTE' }>;
+  /** The deposit an edit starts from, in the place of `editRoute`. */ readonly editSupply?: Extract<import('./definition').ActionRequest, { kind: 'SUPPLY' }>;
   readonly proposalId?: string;
   readonly ruleId: string; readonly name: string; readonly kind: 'SCHEDULED_DCA' | 'PRICE_TRIGGER' | 'DAILY_WATCH'; readonly state: 'ACTIVE' | 'PAUSED' | 'EXPIRED' | 'ARCHIVED';
   readonly executionMode: 'CONFIRM_EACH_TIME' | 'DELEGATED_WITH_LIMITS'; readonly authorizationId: string | null; readonly version: number; readonly timezone: string;
@@ -85,10 +87,13 @@ export type HistoryEntryView = { readonly at: string; readonly outcome: string; 
   /** The targets a Guardian's entry is about. */ readonly targets?: readonly import('./guardian').GuardianTargetView[] };
 export type RouteCapability = { readonly side?: 'BUY' | 'SELL'; readonly bitcoinSource?: string; readonly asset: TradedAssetView; readonly network: string; readonly networkLabel: string; readonly quote: string; readonly base: string;
   readonly executable: boolean; readonly reason: string | null; readonly fundsClass: 'TEST_FUNDS' | 'REAL_FUNDS' };
+/** KAN-114: an Aave V3 market a recurring deposit can use, and the labels of its reserves. Whether one takes a deposit now is read when a rule is created and when it is due. */
+export type SupplyCapability = { readonly protocol: 'AAVE_V3'; readonly network: string; readonly networkLabel: string; readonly assets: readonly string[]; readonly executable: boolean; readonly reason: string | null };
 export type CapabilityView = {
   readonly accountHeld?: boolean;
   readonly priceSource: 'off' | 'chainlink' | 'fixture'; readonly priceEvidence: 'PUBLIC_READ_ONLY' | 'MOCKED' | null; readonly observable: readonly ObservedAssetView[];
   readonly routes: readonly RouteCapability[]; readonly unavailable: readonly { readonly asset: TradedAssetView; readonly code: string }[];
+  /** Absent: this deployment does not repeat deposits. */ readonly supplies?: readonly SupplyCapability[];
   /** The metrics a condition expression can use on this deployment; every other one is refused at creation (CONDITION_METRIC_UNAVAILABLE). */
   readonly conditionMetrics?: readonly import('./expression').Metric[];
   /** What a Guardian can read on this deployment. Absent: this deployment does not serve Guardians. */ readonly guardianMetrics?: readonly import('./guardian').GuardianMetric[];

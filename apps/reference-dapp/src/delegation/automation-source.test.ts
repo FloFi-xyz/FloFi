@@ -55,6 +55,13 @@ describe('one authoring model: the canonical AutomationInput compiles to the del
       expect(delegatedSourceFromAutomation(route, terms, NOW), network).toEqual({ ok: false, code: 'DELEGATION_NOT_APPLICABLE' });
     }
   });
+  it('never delegates a recurring deposit in Aave V3 (KAN-114): its owner confirms every one', () => {
+    const deposit: AutomationInput = { ...dca, action: { kind: 'SUPPLY', protocol: 'AAVE_V3', network: 'base', asset: 'USDC', amount: '50' } };
+    expect(delegatedSourceFromAutomation(deposit, terms, NOW)).toEqual({ ok: false, code: 'DELEGATION_NOT_APPLICABLE' }); expect(delegatedInputOf({ version: 1, source: 'AUTOMATION_INPUT', automation: deposit, terms }, NOW)).toEqual({ ok: false, code: 'DELEGATION_NOT_APPLICABLE' });
+    // Nor by way of the Canvas: a deposit is no step of a delegated automation.
+    const composed = composeWorkflowBound({ version: 1, action: 'supply', network: 'base', asset: 'USDC', amount: '50', beneficiary: `0x${'a1'.repeat(20)}` }, undefined); if (!composed.ok) throw new Error(composed.code);
+    expect(delegatedSourceFromWorkflow(composed.steps[0]!.workflow, 'x', workspaceForm.trigger, terms)).toEqual({ ok: false, code: 'AUTOMATION_WORKFLOW_NOT_REPRESENTABLE' });
+  });
   it('represents Ethereum confirmation-mode actions without enabling mainnet delegation', () => {
     const ethereum: AutomationInput = { ...dca, action: { kind: 'ROUTE', asset: 'ETH', side: 'BUY', network: 'ethereum', amount: '10', slippageBps: 50 } };
     const source = delegatedSourceFromAutomation(ethereum, terms, NOW);

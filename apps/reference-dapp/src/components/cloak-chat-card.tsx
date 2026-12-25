@@ -138,7 +138,7 @@ export function CloakChatCard({ seed, language, transferOnly, edit }: { seed: Cl
       : draft.kind === 'batch' ? <BatchComposer language={language} expanded initialEqual={draft.amount ?? ''} scheduleOnly={!!draft.scheduled} frequency={draft.frequency}
         initialAsset={draft.asset ?? 'USDC'} initialLines={draft.lines ?? ''} onChangeSeed={change}/>
       : draft.kind !== 'balance' && cloak.address && <OperationComposer language={language} wallet={cloak.address} fixedKind={!!transferOnly} onChangeSeed={change}
-        initial={{ kind: draft.kind, scheduled: !!draft.scheduled, ...draft.frequency ? { frequency: draft.frequency } : {}, ...draft.asset ? { asset: draft.asset } : {}, ...draft.amount ? { amount: draft.amount } : {},
+        initial={{ kind: draft.kind, scheduled: !!draft.scheduled, ...draft.frequency ? { frequency: draft.frequency } : {}, ...draft.asset ? { asset: draft.asset } : {}, ...draft.amount ? { amount: draft.amount } : {}, ...draft.usd ? { usd: draft.usd } : {},
           ...draft.recipient ? { recipient: draft.recipient } : draft.kind === 'withdraw' ? { recipient: '', ...draft.ownWallet ? { ownWallet: true } : {} } : {}, ...draft.output ? { output: draft.output } : {}, ...draft.slippage ? { slippage: draft.slippage } : {} }}/>}
   </div>;
 }

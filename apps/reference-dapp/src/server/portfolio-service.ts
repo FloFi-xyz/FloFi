@@ -207,7 +207,7 @@ async function readPositions(wallets: readonly SnapshotWallet[], seams: Portfoli
 // ── Rows ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** A row before pricing. `trusted`: FloFi's catalog, registry or a protocol FloFi reads vouches for the asset, so no liquidity floor applies. */
 type Draft = { readonly row: Omit<SnapshotRowInput, 'price' | 'unpriced'>; readonly chain: string; readonly price: SnapshotRowInput['price']; readonly unpriced: SnapshotUnpriced | null;
-  readonly trusted: boolean; readonly suspicious: boolean; readonly mocked: boolean; readonly oracle: { readonly usd: string; readonly observedAt: string } | null;
+  readonly trusted: boolean; readonly suspicious: boolean; readonly lures?: boolean; readonly mocked: boolean; readonly oracle: { readonly usd: string; readonly observedAt: string } | null;
   /** What the pool of a position holds of one of its tokens: priced with the rows to value the pool (`withPoolValues`), and never a row of the wallet. */ readonly reserve?: true;
   /** A verified pool's own price, for this side of a position in it: `price` of the other token for one of the token at `base`. */ readonly pool?: PoolSide };
 type PoolSide = { readonly side: number; readonly base: number; readonly price: string };
@@ -234,7 +234,7 @@ function balanceDrafts(wallet: number, read: WalletPortfolio): Draft[] {
   });
 }
 function discoveryDrafts(wallet: number, networks: readonly NetworkDiscovery[], mocked: boolean): Draft[] {
-  return networks.flatMap(network => network.tokens.map((token): Draft => ({ chain: token.chain, trusted: false, suspicious: token.suspicious, mocked, oracle: null, price: null,
+  return networks.flatMap(network => network.tokens.map((token): Draft => ({ chain: token.chain, trusted: false, suspicious: token.suspicious, lures: token.lures, mocked, oracle: null, price: null,
     unpriced: token.displayUnits === null ? token.suspicious ? 'SUSPECTED_SPAM' : 'BALANCE_UNAVAILABLE' : token.displayBasis !== 'RAW' ? 'DISPLAY_BASIS_UNSUPPORTED' : null,
     row: { wallet, network: token.networkId, kind: token.kind, protocol: null, positionId: null, asset: assetOf(token.networkId, token.chain, { ...token, logo: null }), units: token.units,
       ...token.displayUnits !== token.units ? { displayUnits: token.displayUnits } : {}, ...token.frozenUnits !== undefined ? { frozenUnits: token.frozenUnits } : {}, discovery: token.source, catalog: false, apyPercent: null } })));
@@ -360,11 +360,13 @@ async function price(drafts: readonly Draft[], env: Env, seams: PortfolioSnapsho
     const verified = fromFeed(draft);
     if (verified) return { ...draft.row, price: verified, unpriced: null };
     const answer = draft.mocked || draft.chain === BITCOIN_MAINNET ? { unvalued: 'NO_PRICE' as const } : (draft.trusted ? known : others)({ chain: draft.chain, address: draft.row.asset.address });
-    const quote = 'quote' in answer ? answer.quote : null, unknown = 'unvalued' in answer && answer.unvalued === 'PRICES_UNAVAILABLE';
+    // An answer that states no market cap for any token did not say that this one is not verified: for a token nobody else vouches for, that price was not read whole.
+    const registered = peggedAsset(draft.row.network, draft.row.asset.address) !== null, quoted = 'quote' in answer ? answer.quote : null, unread = quoted?.capUnread === true && !draft.trusted && !registered && !receipt(draft);
+    const quote = unread ? null : quoted, unknown = unread || 'unvalued' in answer && answer.unvalued === 'PRICES_UNAVAILABLE';
     // A price that could not be asked says nothing about the token: it is then unpriced for that reason, never called spam for it.
     if (!draft.trusted && !unknown) {
       const mark = discoveredTokenMark({ suspicious: draft.suspicious, priced: quote !== null, units: draft.row.units, decimals: draft.row.asset.decimals,
-        priceUsd: quote?.priceUsd ?? null, reserveUsd: quote?.reserveUsd ?? null, receipt: receipt(draft) });
+        priceUsd: quote?.priceUsd ?? null, reserveUsd: quote?.reserveUsd ?? null, marketCapUsd: quote?.marketCapUsd ?? null, registered, lures: draft.lures ?? false, receipt: receipt(draft) });
       if (mark) return { ...draft.row, price: null, unpriced: mark };
     }
     if (quote && !receipt(draft)) return { ...draft.row, price: { usd: quote.priceUsd, source: 'COINGECKO', observedAt: quote.freshAt! }, unpriced: null };

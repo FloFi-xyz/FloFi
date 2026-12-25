@@ -346,9 +346,11 @@ const PrivateBalancePanel = process.env.FLOFI_CLOAK_REVISION
 /** One line of the assets table: a balance of the snapshot, or of the connected wallets' read until there is one. */
 type AssetLine = { readonly key: string; readonly symbol: string; readonly name: string | null; readonly network: string; readonly address: string | null; readonly amount: string | null; readonly code: string | null;
   readonly valueUsd: string | null; readonly why: string | null; readonly price: { readonly source: SnapshotPriceSource; readonly observedAt: string } | null };
-const snapshotLines = ({ snapshot }: PortfolioOverview, language: Language): AssetLine[] => snapshotGroups(snapshot).listed.map((row: SnapshotRow, i) => {
+const snapshotLines = ({ snapshot }: PortfolioOverview, language: Language): AssetLine[] => snapshotGroups(snapshot).assets.map((row: SnapshotRow, i, all) => {
   const units = row.displayUnits === undefined ? row.units : row.displayUnits;
-  return { key: `${row.wallet}:${row.asset.key}:${i}`, symbol: row.asset.symbol, name: row.asset.name, network: networkName(row.network), address: snapshot.wallets[row.wallet]!.address,
+  // Two tokens of one network can share a symbol: the one outside FloFi's list then says which contract it is.
+  const twin = !row.catalog && row.asset.address !== null && all.some(({ network, asset }) => network === row.network && asset.symbol === row.asset.symbol && asset.key !== row.asset.key);
+  return { key: `${row.wallet}:${row.asset.key}:${i}`, symbol: twin ? `${row.asset.symbol} (${shortAddress(row.asset.address!)})` : row.asset.symbol, name: row.catalog ? row.asset.name : [row.asset.name, row.asset.address].filter(Boolean).join(' · '), network: networkName(row.network), address: snapshot.wallets[row.wallet]!.address,
     amount: units === null ? null : formatTokenAmount(units, row.asset.decimals, language), code: units === null ? row.unpriced : null, valueUsd: row.valueUsd, why: row.valueUsd === null ? UNPRICED_TEXT[row.unpriced ?? 'NO_PRICE'] : null,
     price: row.price };
 });

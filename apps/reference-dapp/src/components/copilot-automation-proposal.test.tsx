@@ -68,6 +68,23 @@ describe('BUILD-FLOFI-PRODUCTION-CORRECTIONS-001: the card names the asset trade
   });
 });
 
+describe('KAN-114: the card of a recurring deposit in Aave V3', () => {
+  const deposit = { ...input, name: 'USDC recurring deposit', schedule: { frequency: 'WEEKLY', weekday: 5, time: '14:30', timezone: 'UTC' }, action: { kind: 'SUPPLY', protocol: 'AAVE_V3', network: 'base', asset: 'USDC', amount: '100' },
+    limits: { maxAmountPerExecution: '100', maxAmountPerPeriod: { amount: '300', period: 'MONTH' }, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null }, expiresAt: null } as AutomationInput;
+  const markets = (executable: boolean) => ({ ok: true, value: { capabilities: { ...capabilities, supplies: [{ protocol: 'AAVE_V3', network: 'base', networkLabel: 'Base', assets: ['USDC', 'WETH'], executable, reason: executable ? null : 'MAINNET_HANDOFF_DISABLED_BY_POLICY' }] } } });
+  const draw = (owner: WorkflowOwner | null = wallet) => host.render(() => CopilotAutomationProposal({ input: deposit, owner, walletKind: 'eip155', dismiss: vi.fn() }));
+  it('says a deposit, its protocol, network, amount and hour, and creates exactly that', async () => {
+    f.overview.mockResolvedValue(markets(true)); draw(); await flush(); const tree = draw(), text = textOf(tree);
+    for (const said of ['Recurring deposit', 'AssetUSDC', 'ActionDeposit 100 USDC', 'ProtocolAave V3', 'NetworkBase', 'Every Friday at 14:30 (UTC)', '300 USDC / month', 'REAL FUNDS']) expect(text).toContain(said);
+    expect(text).not.toMatch(/buy|sell|purchase|price difference|Notify me/i); expect(nodes(tree).filter(node => node.type === 'input')).toEqual([]);
+    await button(tree).props.onClick?.(); await flush(); expect(f.create).toHaveBeenCalledExactlyOnceWith(wallet, deposit);
+  });
+  it('cannot be created where this deployment does not hand one to its owner, and says why; without a wallet it asks for the EVM one', async () => {
+    f.overview.mockResolvedValue(markets(false)); draw(); await flush(); const tree = draw(); expect(button(tree).props.disabled).toBe(true); expect(textOf(tree)).toContain('Real-funds automations are disabled on this deployment.');
+    host.unmount(); host = new HookHarness(); expect(textOf(draw(null))).toContain('Connect your EVM wallet to create this automation: it makes and signs each deposit.');
+  });
+});
+
 describe('what the card draws, and when', () => {
   const expression = { version: 1 as const, checkEveryMinutes: 15, root: { op: 'IS' as const, id: 'a', metric: 'PRICE' as const, comparison: 'LT' as const, value: '3000', subject: { asset: 'ETH' as const } } };
   const alert = { version: 1, kind: 'PRICE_TRIGGER', name: 'ETH', timezone: 'Europe/Lisbon', expression, action: null, expiresAt: null, limits: { maxAmountPerExecution: null, maxAmountPerPeriod: null, maxOccurrencesPerPeriod: null, cooldownMinutes: 0, maxSlippageBps: null } } as AutomationInput;

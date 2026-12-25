@@ -126,6 +126,10 @@ export function automationText(input: AutomationInput, language: Language): stri
   const t = (key: string, ...params: string[]) => translate(language, key, ...params), lines: string[] = [], action = 'action' in input && input.action?.kind === 'ROUTE' ? input.action : null;
   const asset = action ? action.asset === 'TOKEN' ? action.token.symbol ?? `${action.token.mint.slice(0, 6)}…${action.token.mint.slice(-4)}` : action.asset : '', spend = action ? action.side === 'BUY' ? action.asset !== 'TOKEN' && action.quote || (quoteOfNetwork(action.network) ?? 'USDC') : asset : '';
   const where = action ? networkIdentity(action.network)?.name ?? action.network : '', own = (text: string) => inOwnWords(text, language);
+  if (input.kind === 'SCHEDULED_DCA' && input.action.kind === 'SUPPLY') {
+    const { schedule, action: { amount, asset: deposited, network } } = input, daily = schedule.frequency === 'DAILY', when = [...daily ? [] : [t(WEEKDAY[(schedule.weekday ?? 1) - 1]!)], schedule.time, schedule.timezone];
+    return own(t(daily ? 'FloFi understood: a deposit of {0} {1} in Aave V3 on {2}, every day at {3} ({4}).' : 'FloFi understood: a deposit of {0} {1} in Aave V3 on {2}, every week on {3} at {4} ({5}).', amount, deposited, networkIdentity(network)?.name ?? network, ...when));
+  }
   if (input.kind === 'PRICE_TRIGGER') {
     const expression = expressionOfInput(input);
     lines.push(own(conditionSentence(expression, language, input.timezone)), t('Checked every {0} minutes.', String(expression.checkEveryMinutes)), !action ? t('When it becomes true, FloFi notifies you.')

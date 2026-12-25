@@ -38,7 +38,7 @@ vi.mock('../components/copilot-ai', () => ({ copilotHelp: () => null,
   useCopilotInterpreter: () => ({ mode: f.respond ? 'replay' : 'off', enabled: Boolean(f.respond), busy: false, mayInterpret: Boolean(f.respond), reset: () => undefined, clear: () => { f.clears += 1; },
     committed: (...args: unknown[]) => f.committed(...args), keepAmount: (amount: string) => f.keepAmount(amount), language: () => 'EN', drafting: () => f.drafting, respond: (text: string, language?: unknown, base?: unknown) => f.portfolio ? f.portfolio(text) : (f.respond as unknown as (...args: unknown[]) => Promise<unknown>)(text, language, base),
     asksPortfolio: (text: string) => Boolean(f.portfolio) && /portfolio|do I have|positions earned/i.test(text), savedRecipients: () => f.recipients, solanaOwner: () => f.solanaOwner, ...f.guardian }) }));
-const { useFlofiConversation, localPrivateRequest } = await import('./flofi-conversation');
+const { useFlofiConversation, localPrivateRequest, depositQuestion } = await import('./flofi-conversation');
 
 const fixture = reviewFixture(), context = fixture.context;
 let editor: EditorState, past: EditorState[];
@@ -2043,6 +2043,16 @@ describe('authenticated private workspace', () => {
     expect(localPrivateRequest('Withdraw 5 USDC to Alice')?.recipient).toBe('');
     expect(localPrivateRequest('swap 123 ETH to BTC on Base', deposit!)).toBeNull();
     expect(localPrivateRequest('Withdraw 120% SOL')).toBeNull();
+  });
+  it('keeps an amount said in dollars as a value: it asks for the quantity as for any deposit without one, and repeats no figure of it (KAN-108)', () => {
+    const open = localPrivateRequest('Deposit 5 USD'); expect(open).toEqual({ kind: 'deposit', usd: '5' }); expect(localPrivateRequest('Depositar 5 USD')).toEqual(open);
+    expect(depositQuestion(open!, 'EN')).toBe(depositQuestion({ kind: 'deposit' }, 'EN'));
+    const sol = localPrivateRequest('SOL', open!); expect(sol).toEqual({ kind: 'deposit', asset: 'SOL', usd: '5' });
+    expect(depositQuestion(sol!, 'PT')).toBe('Qual quantidade você deseja depositar no saldo privado? Informe no cartão ou aqui.');
+    expect(localPrivateRequest('0.03 SOL', sol!)).toEqual({ kind: 'deposit', asset: 'SOL', amount: '0.03' }); expect(depositQuestion({ kind: 'deposit', asset: 'SOL', amount: '0.03' }, 'EN')).toBeNull();
+    // Named, a dollar coin is that many of it; and a correction to dollars never keeps the quantity that stood before.
+    expect(localPrivateRequest('USDC', open!)).toEqual({ kind: 'deposit', asset: 'USDC', amount: '5', usd: '5' }); expect(localPrivateRequest('na verdade 5 USD', { kind: 'deposit', asset: 'SOL', amount: '1' })).toEqual({ kind: 'deposit', asset: 'SOL', usd: '5' });
+    expect(localPrivateRequest('Sacar 5 USD')).toEqual({ kind: 'withdraw', usd: '5', recipient: '' }); expect(localPrivateRequest('Withdraw $5 of SOL')).toEqual({ kind: 'withdraw', asset: 'SOL', usd: '5', recipient: '' });
   });
   // BUILD-FLOFI-SOLANA-PRIVACY-001 (P02): BRS, read locally like SOL, USDC and USDT; never a swap output and never a public operation.
   it('reads BRS requests in Portuguese and English locally', () => {

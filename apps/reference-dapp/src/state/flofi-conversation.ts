@@ -10,7 +10,7 @@ export type { ConversationIdentity, RestoredThread } from './conversation-bindin
 import type { AutomationInput } from '../automations/definition';
 import { inTimeZone } from '../domain/automation-zone';
 import { copilotCopy } from '../domain/copilot-messages';
-import { ownPublicDestination, parseCloakIntent, privateFollowUp, type CloakSeed } from '../domain/cloak-intent';
+import { ownPublicDestination, parseCloakIntent, privateFollowUp, withoutDollars, type CloakSeed } from '../domain/cloak-intent';
 import { privateOperationRunning } from '../privacy/activity';
 import { aboutLiquidity, askedAloud } from '../domain/portfolio-intent';
 import { bitcoinToRead } from '../domain/portfolio-request';
@@ -33,7 +33,7 @@ const PRIVATE_OPERATION_VERB = /\b(?:deposit\w*|withdraw\w*|swap\w*|send|pay|tra
 function privateTurn(text: string, prior: CloakSeed | undefined, privacy: boolean): CloakSeed | null | undefined {
   if (mentionsPrivacyKey(text) || looksSecret(text)) return null;
   if (/^(?:withdraw|sacar|saque|retirar)\s+50\s*%(?:\s+(?:of |de )?(?:SOL|USDC|USDT|BRS))?[.!]?$/i.test(text))
-    return { ...prior?.kind === 'withdraw' ? prior : {}, ...parseCloakIntent(text.replace(/50\s*%/, 'half') + ' using Cloak'), kind: 'withdraw', amount: 'half' };
+    return { ...prior?.kind === 'withdraw' ? withoutDollars(prior) : {}, ...parseCloakIntent(text.replace(/50\s*%/, 'half') + ' using Cloak'), kind: 'withdraw', amount: 'half' };
   if (/^(?:how much (?:SOL|USDC|USDT|BRS) do I have|quanto (?:SOL|USDC|USDT|BRS) (?:eu )?tenho)[?.!]?$/i.test(text)) return { kind: 'balance' } as const;
   return (!privacy || /^(?:repeat|faça o mesmo|schedule this|agend\w* (?:este|esse)|cloak_|change|alter|mude|use |actually|na verdade|send it to cloak_|envie para cloak_)/i.test(text))
       // BUILD-FLOFI-CLOAK-ACCESS-CHAT-001 (P05): inside private mode a new operation may be asked for in ordinary words ("agora quero retirar",

@@ -9,7 +9,7 @@ export const portuguesePortfolioPage: Readonly<Record<string, string>> = Object.
   'Complete': 'Completo', 'Partial': 'Parcial', 'Reading…': 'Lendo…', '{0} · partial': '{0} · parcial',
   'Connected wallets only. Positions and your other wallets are still being read.': 'Só as carteiras conectadas. As posições e as suas outras carteiras ainda estão sendo lidas.',
   'The whole portfolio could not be read now. These are the balances of the connected wallets.': 'Não foi possível ler o portfólio inteiro agora. Estes são os saldos das carteiras conectadas.',
-  'Some balances have no price and are not in this figure.': 'Alguns saldos estão sem preço e não entram neste valor.',
+  'Some balances have no verified price and are not in this figure.': 'Alguns saldos estão sem preço verificado e não entram neste valor.',
   'Refresh failed. Try again.': 'Não foi possível atualizar. Tente de novo.',
   'Not known': 'Não se sabe',
   // Allocation
@@ -28,12 +28,12 @@ export const portuguesePortfolioPage: Readonly<Record<string, string>> = Object.
   'Loan risk': 'Risco dos empréstimos', 'Past its limit': 'Além do limite',
   'and {0} more': 'e mais {0}',
   // Why an asset has no value
-  'No price found': 'Nenhum preço encontrado', 'Price could not be read now': 'O preço não pôde ser lido agora', 'Balance could not be read': 'O saldo não pôde ser lido',
+  'No verified price': 'Sem preço verificado', 'Price could not be read now': 'O preço não pôde ser lido agora', 'Balance could not be read': 'O saldo não pôde ser lido',
   'This token changes its own balances, so no value is calculated': 'Este token altera os próprios saldos, por isso nenhum valor é calculado',
   'Too little market to trust its price': 'Mercado pequeno demais para confiar no preço', 'Suspected spam': 'Suspeita de spam',
   // Sentences of a snapshot (domain/portfolio-snapshot-text.ts)
-  'No total is shown because nothing that was read has a price.': 'Nenhum total é mostrado porque nada do que foi lido tem preço.',
-  'No total is shown because these assets have no price: {0}.': 'Nenhum total é mostrado porque estes ativos não têm preço: {0}.',
+  'No total is shown because nothing that was read has a verified price.': 'Nenhum total é mostrado porque nada do que foi lido tem preço verificado.',
+  'No total is shown because these assets have no verified price: {0}.': 'Nenhum total é mostrado porque estes ativos não têm preço verificado: {0}.',
   'No total is shown because balances could not be read: {0}.': 'Nenhum total é mostrado porque há saldos que não puderam ser lidos: {0}.',
   'No total is shown because tokens outside FloFi’s list could not all be checked: {0}.': 'Nenhum total é mostrado porque nem todos os tokens fora da lista da FloFi puderam ser verificados: {0}.',
   'No total is shown because DeFi positions could not all be read: {0}.': 'Nenhum total é mostrado porque nem todas as posições DeFi puderam ser lidas: {0}.',

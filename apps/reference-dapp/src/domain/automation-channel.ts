@@ -9,7 +9,7 @@
  *
  * What a chat's store gives back of them is read again before the engine uses it: a value this version cannot read is forgotten, never half kept. Pure: no I/O.
  */
-import type { AutomationInput } from '../automations/definition.ts';
+import { movedBy, type AutomationInput } from '../automations/definition.ts';
 import { formatWhen } from '../automations/explain.ts';
 import { durationText, inUnit } from '../automations/expression.ts';
 import type { Language } from '../i18n/language.ts';
@@ -43,7 +43,7 @@ const COPY: Readonly<Record<Language, Copy>> = {
 };
 /** What of an automation a link has no place for, in words, and the automation without it. */
 function unlinked(input: AutomationInput, language: Language): { readonly said: readonly string[]; readonly rest: AutomationInput } {
-  const c = COPY[language], said: string[] = [], action = 'action' in input && input.action?.kind === 'ROUTE' ? input.action : null, counted = (value: string) => action ? inUnit('ASSET', value, amountAsset(action), language) : value;
+  const c = COPY[language], said: string[] = [], action = movedBy(input), counted = (value: string) => action ? inUnit('ASSET', value, amountAsset(action), language) : value;
   let rest = input;
   if ('limits' in input) {
     const { maxAmountPerExecution: each, maxAmountPerPeriod: amount, maxOccurrencesPerPeriod: times, cooldownMinutes: wait, maxSlippageBps: slippage } = input.limits;

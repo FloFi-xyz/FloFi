@@ -3,9 +3,10 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { automationOverview, createAutomation } from '../app/automation-action';
 import { useSlow, WaitingLine } from '../appv2/waiting';
-import type { AutomationInput } from '../automations/definition';
+import { movedBy, type AutomationInput } from '../automations/definition';
 import { networkIdentity } from '../domain/network-registry';
 import { EXECUTION_ROUTES, quoteOfNetwork } from '../automations/assets';
+import { SUPPLY_PROTOCOL } from '../automations/supply';
 import type { CapabilityView } from '../automations/views';
 import { inTimeZone, saysHours, timeZoneOf } from '../domain/automation-zone';
 import { accountProblem } from '../domain/account-action-text';
@@ -16,7 +17,7 @@ import type { WorkflowOwner } from '../domain/saved-workflow';
 import { useLocale } from '../i18n/locale';
 import { priceDifferenceLabel } from '../domain/slippage-policy';
 import { alertRequest } from '../domain/market-monitoring-chat';
-import { ERROR_TEXT, expressionLine } from '../automations/explain';
+import { ERROR_TEXT, expressionLine, RECURRING_DEPOSIT } from '../automations/explain';
 import { predicatesOf } from '../automations/expression';
 import { NO_LIMITS } from '../automations/limits';
 import { sameToken } from '../domain/automation-token';
@@ -150,14 +151,15 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
   /** The trade cannot be prepared and the condition alone could still be watched here, which the chat has no message for. */
   const watchable = Boolean(!toAlert && expression && tokenAction && known && (issue || live.status === 'unavailable')) && automationCapabilityIssue({ ...input, action: null } as AutomationInput, known!) === null;
   const route = action?.kind === 'ROUTE' ? known?.routes.find(r => r.network === action.network && r.asset === action.asset && (action.asset !== 'BTC' || r.quote === action.quote && r.side === action.side)) : null;
-  const kind = input.kind === 'SCHEDULED_DCA' ? action?.kind === 'ROUTE' && action.side === 'SELL' ? 'Recurring sale' : 'Recurring buy' : input.kind === 'PRICE_TRIGGER' ? expression ? 'Condition trigger' : 'Price trigger' : 'Daily watch';
+  const deposit = action?.kind === 'SUPPLY' ? action : null, moved = movedBy(input);
+  const kind = deposit ? RECURRING_DEPOSIT : input.kind === 'SCHEDULED_DCA' ? action?.kind === 'ROUTE' && action.side === 'SELL' ? 'Recurring sale' : 'Recurring buy' : input.kind === 'PRICE_TRIGGER' ? expression ? 'Condition trigger' : 'Price trigger' : 'Daily watch';
   // Only a draft that executes a route can run automatically; a watch or a notify-only trigger has nothing to delegate.
   const canDelegate = delegationReady && !expression && action?.kind === 'ROUTE' && action.asset !== 'TOKEN' && action.asset !== 'BTC';
   const condition = input.kind === 'PRICE_TRIGGER' ? input.condition ?? null : null, every = condition?.checkEveryMinutes ?? expression?.checkEveryMinutes ?? null;
   // CG-008: a Solana token by exact mint reads as its display symbol and its full mint (never by symbol alone).
   const tokenText = (token: { readonly network: string; readonly mint: string; readonly symbol: string | null }) => `${token.symbol ?? t('Token')} · ${token.mint} · ${networkIdentity(token.network)?.name ?? token.network}`;
   const asset = input.kind === 'DAILY_WATCH' ? [...input.watch.assets, ...'tokens' in input.watch ? input.watch.tokens.map(tokenText) : []].join(', ')
-    : action?.kind === 'ROUTE' ? action.asset === 'TOKEN' ? tokenText(action.token) : action.asset : condition ? condition.asset === 'TOKEN' ? tokenText(condition.token) : condition.asset : '';
+    : action?.kind === 'ROUTE' ? action.asset === 'TOKEN' ? tokenText(action.token) : action.asset : deposit ? deposit.asset : condition ? condition.asset === 'TOKEN' ? tokenText(condition.token) : condition.asset : '';
   const market = condition?.asset === 'TOKEN' || (input.kind === 'DAILY_WATCH' && 'tokens' in input.watch)
     || Boolean(expression && predicatesOf(expression.root).some(p => 'asset' in p.subject && p.subject.asset === 'TOKEN' || 'right' in p && 'asset' in p.right && p.right.asset === 'TOKEN'));
   const sources = (predicate: Predicate): readonly string[] => known ? sourcesOf(draftOf(predicate) as DraftPredicate, known) : [];
@@ -179,9 +181,12 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
         <div><dt>{t('Network')}</dt><dd>{t(route?.networkLabel ?? networkIdentity(action.network)?.name ?? action.network)}</dd></div>
         <div><dt>{t('Max price difference')}</dt><dd>{priceDifferenceLabel(action.slippageBps)}</dd></div>
         {input.kind !== 'DAILY_WATCH' && input.limits.maxAmountPerExecution !== null && input.limits.maxAmountPerExecution !== action.amount && <div><dt>{t('Max per execution')}</dt><dd>{input.limits.maxAmountPerExecution} {amountAsset(action)}</dd></div>}</>}
+      {deposit && <><div><dt>{t('Action')}</dt><dd>{t('Deposit {0}', `${deposit.amount} ${deposit.asset}`)}</dd></div>
+        <div><dt>{t('Protocol')}</dt><dd>{SUPPLY_PROTOCOL}</dd></div>
+        <div><dt>{t('Network')}</dt><dd>{t(networkIdentity(deposit.network)?.name ?? deposit.network)}</dd></div></>}
       {notifyOnly && <div><dt>{t('Action')}</dt><dd>{t('Notify me only')}</dd></div>}
       {input.kind !== 'DAILY_WATCH' && <>
-        {input.limits.maxAmountPerPeriod && <div><dt>{t('Max amount per period')}</dt><dd>{input.limits.maxAmountPerPeriod.amount}{action?.kind === 'ROUTE' && ` ${amountAsset(action)}`} / {t(input.limits.maxAmountPerPeriod.period.toLowerCase())}</dd></div>}
+        {input.limits.maxAmountPerPeriod && <div><dt>{t('Max amount per period')}</dt><dd>{input.limits.maxAmountPerPeriod.amount}{moved && ` ${amountAsset(moved)}`} / {t(input.limits.maxAmountPerPeriod.period.toLowerCase())}</dd></div>}
         {input.limits.maxOccurrencesPerPeriod && <div><dt>{t('Max proposals per period')}</dt><dd>{input.limits.maxOccurrencesPerPeriod.count} / {t(input.limits.maxOccurrencesPerPeriod.period.toLowerCase())}</dd></div>}
         {input.limits.cooldownMinutes > 0 && <div><dt>{t('Cooldown (minutes)')}</dt><dd>{input.limits.cooldownMinutes}</dd></div>}
         {!notifyOnly && input.limits.maxSlippageBps !== null && <div><dt>{t('Max price difference limit')}</dt><dd>{priceDifferenceLabel(input.limits.maxSlippageBps)}</dd></div>}
@@ -197,7 +202,7 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
     {expression && input.kind === 'PRICE_TRIGGER' && !created && owner && (known ? !issue : reading) && <ConditionPreview owner={owner} expression={expression} timezone={input.timezone} enabled={known !== null} sources={sources} input={{ version: 1, kind: 'PRICE_TRIGGER', name: input.name, timezone: input.timezone, expression, action: null, limits: NO_LIMITS, expiresAt: null }}/>}
     {!created && notes.map(note => <p key={note}>{note}</p>)}
     {market && <p>{t('CoinGecko reference price, read at each check (not real-time)')}</p>}
-    {(route?.fundsClass === 'REAL_FUNDS' || (action?.kind === 'ROUTE' && action.asset === 'TOKEN')) && <p role="alert">{t('REAL FUNDS')}</p>}
+    {(route?.fundsClass === 'REAL_FUNDS' || deposit || (action?.kind === 'ROUTE' && action.asset === 'TOKEN')) && <p role="alert">{t('REAL FUNDS')}</p>}
     {canDelegate && !created && !activated && <div className="delegation-mode" role="radiogroup" aria-label={t('Execution')}>
       <label><input type="radio" name={modeGroup} checked={mode === 'CONFIRM'} disabled={delegated.busy} onChange={() => setMode('CONFIRM')}/> {t('Ask every time')}</label>
       <label><input type="radio" name={modeGroup} checked={mode === 'DELEGATED'} disabled={delegated.busy || Boolean(delegationBlocked)} onChange={() => setMode('DELEGATED')}/> {t('Automatic within limits')}</label>
@@ -207,6 +212,7 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
     {!notifyOnly && mode === 'DELEGATED' && canDelegate && <p>{t('Execution: Automatic within limits — FloFi executes each occurrence without asking you again, inside the limits you sign once.')} {t('Set every limit and the expiry yourself: the assistant never chooses them.')}</p>}
     {created ? null : !owner ? <p>{t(notifyOnly ? 'Connect a wallet in the wallet selector to use automations.'
       : action?.kind === 'ROUTE' && action.asset === 'BTC' ? 'Connect the wallet for the stablecoin network. BTC sales also require your verified Bitcoin wallet.'
+      : deposit ? 'Connect your EVM wallet to create this automation: it makes and signs each deposit.'
       : walletKind === 'solana' ? 'Connect your Solana wallet to create this automation: each execution is a Solana swap that your Solana wallet signs.'
       : walletKind === 'eip155' ? 'Connect your EVM wallet to create this automation: each execution is a swap that your EVM wallet signs.'
       : 'Connect a wallet in the wallet selector to use automations.')}</p> : verification === ownerKey && proof

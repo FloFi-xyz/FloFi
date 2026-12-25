@@ -38,6 +38,7 @@ import type { useUniversalRouter } from '../state/universal-router-store';
 import { gaslessLifecycleState } from './gas-payment';
 import { plannedSwapRequests, quoteDecimals } from './public-testnet-swap';
 import { transferDetails } from './robinhood-transfer-authoring';
+import { lendingView } from './supply-authoring';
 
 /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend / Jupiter Lend transaction is titled by its operation. */
 const LENDING_TITLES: Readonly<Record<'supply' | 'borrow' | 'repay' | 'withdraw', string>> = { supply: 'Supply', borrow: 'Borrow', repay: 'Repay', withdraw: 'Withdraw' };
@@ -200,7 +201,7 @@ export function projectExecutionLifecycle(currentWorkflow: Workflow, context: Re
       select(r.review.workflow, r.id, r.provenance, source.state.recovered);
       const nodeId = actionId(r.review.withdraw ? 'withdraw' : r.review.repay ? 'repay' : r.review.borrow ? 'borrow' : 'supply');
       const latest = (step: string) => r.attempts.filter(a => a.step === step).at(-1);
-      if (r.review.approvalRequired || latest('APPROVAL')) { const a = latest('APPROVAL'); add('approval', nodeId, 'Approve USDC', r.review.chain, a?.state ?? null, a?.transactionHash ?? null, Boolean(a?.reconciled || r.approvalProof), true); }
+      if (r.review.approvalRequired || latest('APPROVAL')) { const a = latest('APPROVAL'); add('approval', nodeId, `Approve ${lendingView(r.review.chain, r.review.asset).asset}`, r.review.chain, a?.state ?? null, a?.transactionHash ?? null, Boolean(a?.reconciled || r.approvalProof), true); }
       const step = r.review.withdraw ? 'WITHDRAW' : r.review.repay ? 'REPAY' : r.review.borrow ? 'BORROW' : 'SUPPLY', a = latest(step);
       add(step, nodeId, step.charAt(0) + step.slice(1).toLowerCase(), r.review.chain, a?.state ?? null, a?.transactionHash ?? null, Boolean(a?.reconciled));
       if (r.notSubmitted) for (const op of operations) if (op.state !== 'confirmed' && op.state !== 'waiting') { op.state = 'not-submitted'; op.label = labels['not-submitted']; }

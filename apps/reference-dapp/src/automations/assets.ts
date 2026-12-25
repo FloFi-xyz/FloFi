@@ -22,6 +22,8 @@
  * CG-008: a token named by its exact network and address (`asset: 'TOKEN'`). On Solana it trades through CG-005's native Jupiter swap: BUY spends USDC
  * for `mint@decimals`, SELL spends `mint@decimals` for USDC. On an EVM network it trades against that network's stablecoin only when the official
  * catalog lists exactly that contract and decimals. Its identity is verified on chain at Simulate, before the owner signs; nothing here is a quote.
+ *
+ * KAN-114: a recurring deposit in Aave V3 is no route and has no side; it spends exactly the asset it deposits (`supply.ts`).
  */
 import { BITCOIN_ORIGIN_RELAY_OUTPUTS, UNIVERSAL_SOURCE_NETWORK_KEYS, isUniversalAccountSource } from '@defi-workflow-engine/workflow-contracts';
 import { exactCatalogSymbol } from '../domain/asset-catalogs.ts';
@@ -104,7 +106,7 @@ export function routeStrategy(action: RouteAction): { readonly ok: true; readonl
   return { ok: true, strategy: { version: 1, action: 'swap', network: route.network, inputAsset, outputAsset, amount: action.amount, slippageBps: action.slippageBps } };
 }
 
-/** What an automation's action spends per execution: the input asset and exact amount of its swap; other actions are not automatable yet. */
+/** The native Bitcoin route a bridge is, or null for any other action. */
 export function bitcoinRoute(s: StrategySpec) {
   if (s.action !== 'bridge' || s.routing !== 'relay' || !s.recipient) return null;
   const buy = s.destinationNetwork === 'bitcoin' && s.outputAsset === 'BTC';
@@ -115,8 +117,10 @@ export function bitcoinRoute(s: StrategySpec) {
   const route = EXECUTION_ROUTES.BTC.find(r => r.network === network && r.quote === token?.symbol);
   return route && isUniversalAccountSource(route.network) ? { network: route.network, quote: route.quote, recipient: s.recipient, side: buy ? 'BUY' as const : 'SELL' as const } : null;
 }
+/** What an automation's action spends per execution: the asset and exact amount of its swap, Bitcoin bridge or Aave deposit; other actions are not automatable. */
 export function spendOf(strategy: StrategySpec): { readonly asset: string; readonly amount: string } | null {
   if (strategy.action === 'bridge' && bitcoinRoute(strategy)) return { asset: strategy.asset === 'BTC' ? 'BTC' : bitcoinRoute(strategy)!.quote, amount: strategy.amount };
+  if (strategy.action === 'supply' && strategy.network !== 'solana') return { asset: strategy.asset, amount: strategy.amount };
   return strategy.action === 'swap' ? { asset: strategy.inputAsset, amount: strategy.amount } : null;
 }
 /** The spent asset a proposal can record (the store's own rule, migration 0010): a plain letter symbol. A token bound by its mint is not one. */

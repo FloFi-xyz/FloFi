@@ -4,7 +4,7 @@
  * schema admits no additional property anywhere; semantic checks (zone, weekday, threshold, limits, expiry) follow. Nothing here can
  * express an execution mode other than `CONFIRM_EACH_TIME`: there is no field for it.
  *
- *   SCHEDULED_DCA   a DAILY or WEEKLY schedule and a bound action (a swap route, or a saved single-swap workflow)
+ *   SCHEDULED_DCA   a DAILY or WEEKLY schedule and a bound action (a swap route, a saved single-swap workflow, or a deposit in Aave V3)
  *   PRICE_TRIGGER   a deterministic price condition checked every N minutes, and a bound action — or none ("notify me only")
  *   DAILY_WATCH     a schedule and 1–3 observed assets; FloFi reports what it observed and the owner decides (Buy / Sell / Ignore)
  *
@@ -23,6 +23,9 @@
  * owner's positions or assets one by one. It has no action and no limits of its own here (its cooldown is per target), and it is stored in `definition.guardian`
  * with `condition` null and no `expression`: a reader that does not know it finds nothing to evaluate, never another rule. What an owner sends leaves out the two
  * fields the service fills in: the version, and the account that held the wallet.
+ *
+ * KAN-114 (additive; every stored definition stays valid): a SCHEDULED_DCA may deposit in Aave V3 (`supply.ts`) instead of trading. Only a schedule can: the schema of every other rule has no such
+ * action. Nothing here names who is credited, because that is always the rule's owner, and it has no slippage, so a slippage limit is refused.
  */
 import { Type, type Static } from '@sinclair/typebox';
 import { compileSchema } from '../engine/strategy-spec';
@@ -33,6 +36,8 @@ import { canonicalMarketToken, readExpression, windowsReachable, type Expression
 import { GUARDIAN_VERSION, readGuardian, type Guardian, type GuardianInput } from './guardian.ts';
 import { conditionThreshold, isObservedAsset, MARKET_NETWORKS, marketTokenKey, OBSERVED_ASSETS, type MarketToken, type PriceCondition } from './trigger.ts';
 import { observedOf, TRADED_ASSETS } from './assets.ts';
+import { SUPPLY_NETWORKS, supplyReserve } from './supply.ts';
+import { parseLendingAmount } from '../domain/supply-authoring.ts';
 
 export const AUTOMATION_KINDS = ['SCHEDULED_DCA', 'PRICE_TRIGGER', 'DAILY_WATCH'] as const;
 export type AutomationKind = (typeof AUTOMATION_KINDS)[number];
@@ -72,6 +77,9 @@ const TokenRouteAction = Type.Object({ kind: Type.Literal('ROUTE'), asset: Type.
   network: literalUnion(MARKET_NETWORKS), amount: Decimal, slippageBps: Type.Integer({ minimum: 0, maximum: 10_000 }) }, strict);
 const SavedAction = Type.Object({ kind: Type.Literal('SAVED_WORKFLOW'), workflowId: Type.String({ pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$' }) }, strict);
 const ActionInput = Type.Union([RouteAction, TokenRouteAction, SavedAction]);
+/** KAN-114: a deposit in an Aave V3 market of the registry, by network and reserve label. */
+const SupplyInput = Type.Object({ kind: Type.Literal('SUPPLY'), protocol: Type.Literal('AAVE_V3'), network: literalUnion(SUPPLY_NETWORKS), asset: Type.String({ minLength: 1, maxLength: 64 }), amount: Decimal }, strict);
+const ScheduledAction = Type.Union([RouteAction, TokenRouteAction, SavedAction, SupplyInput]);
 const CheckEvery = Type.Integer({ minimum: 5, maximum: 1440 });
 const Condition = Type.Union([
   Type.Object({ type: literalUnion(['PRICE_BELOW', 'PRICE_ABOVE'] as const), asset: Asset, threshold: Price, checkEveryMinutes: CheckEvery }, strict),
@@ -86,7 +94,7 @@ const Watch = Type.Union([Type.Object({ assets: Type.Array(Asset, { minItems: 1,
 const Name = Type.String({ minLength: 1, maxLength: 80 });
 const Expiry = Type.Union([Type.String({ maxLength: 40, pattern: '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,3})?)?Z$' }), Type.Null()]);
 export const AutomationInputSchema = Type.Union([
-  Type.Object({ version: Type.Literal(1), kind: Type.Literal('SCHEDULED_DCA'), name: Name, schedule: ScheduleInput, action: ActionInput, limits: LimitsInput, expiresAt: Expiry }, strict),
+  Type.Object({ version: Type.Literal(1), kind: Type.Literal('SCHEDULED_DCA'), name: Name, schedule: ScheduleInput, action: ScheduledAction, limits: LimitsInput, expiresAt: Expiry }, strict),
   Type.Object({ version: Type.Literal(1), kind: Type.Literal('PRICE_TRIGGER'), name: Name, timezone: Type.String({ minLength: 1, maxLength: 64 }), condition: Condition,
     action: Type.Union([ActionInput, Type.Null()]), limits: LimitsInput, expiresAt: Expiry }, strict),
   // The expression is closed by its own walk (`readExpression`): the same one that reads a stored row.
@@ -104,7 +112,9 @@ export type AutomationInput = Exclude<Parsed, { kind: 'PRICE_TRIGGER' }> | (Extr
   | (Extract<Parsed, { expression: unknown }> & { condition?: undefined });
 /** What an owner sends to create or change a Guardian. A type of its own: the forms, links and chats of ordinary automations never hold one. */
 export type GuardianAutomationInput = Extract<Parsed, { guardian: unknown }> & { condition?: undefined; expression?: undefined };
-export type ActionRequest = Static<typeof ActionInput>;
+export type ActionRequest = Static<typeof ScheduledAction>;
+/** What an automation moves by itself: its trade, or its deposit. Null for an alert, a report and a saved workflow, which holds its own amounts. */
+export const movedBy = (input: AutomationInput): Exclude<ActionRequest, { kind: 'SAVED_WORKFLOW' }> | null => 'action' in input && input.action && input.action.kind !== 'SAVED_WORKFLOW' ? input.action : null;
 const schema = compileSchema<AutomationInput | GuardianAutomationInput>(AutomationInputSchema);
 
 /** The normalized definition stored with a rule (`automation_rules.definition`). */
@@ -183,7 +193,14 @@ export function validateAutomationInput(input: unknown, now: number): { readonly
       maxOccurrencesPerPeriod: input.limits.maxOccurrencesPerPeriod && { ...input.limits.maxOccurrencesPerPeriod }, cooldownMinutes: input.limits.cooldownMinutes,
       maxSlippageBps: input.limits.maxSlippageBps };
     assertLimits(limits);
-    if (input.action?.kind === 'ROUTE' && parseScaled(input.action.amount, AMOUNT_SCALE)! <= 0n) return { ok: false, code: 'AUTOMATION_AMOUNT_INVALID' };
+    if ((input.action?.kind === 'ROUTE' || input.action?.kind === 'SUPPLY') && parseScaled(input.action.amount, AMOUNT_SCALE)! <= 0n) return { ok: false, code: 'AUTOMATION_AMOUNT_INVALID' };
+    if (input.action?.kind === 'SUPPLY') {
+      const reserve = supplyReserve(input.action.network, input.action.asset);
+      if (!reserve) return { ok: false, code: 'AUTOMATION_SUPPLY_ASSET_UNSUPPORTED' };
+      if (limits.maxSlippageBps !== null) return { ok: false, code: 'AUTOMATION_LIMITS_INVALID' };
+      // More decimals than the asset has: refused here with the engine's own code, before anything is composed.
+      parseLendingAmount(input.action.amount, reserve.decimals);
+    }
     const action: ActionRequest | null = input.action?.kind === 'ROUTE' && input.action.asset === 'TOKEN' ? { ...input.action, token: tokenOf(input.action.token) } : input.action;
     if (input.kind === 'SCHEDULED_DCA') {
       const token = action?.kind === 'ROUTE' && action.asset === 'TOKEN' ? action.token : null;

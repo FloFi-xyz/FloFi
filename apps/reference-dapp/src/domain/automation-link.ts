@@ -12,7 +12,7 @@
  * says that a link filled it in, never who wrote it.
  */
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
-import { validateAutomationInput, type AutomationInput } from '../automations/definition.ts';
+import { movedBy, validateAutomationInput, type AutomationInput } from '../automations/definition.ts';
 import { METRICS, type ConditionNode, type Metric } from '../automations/expression.ts';
 import { validTimeZone } from '../automations/schedule.ts';
 import type { MarketToken } from '../automations/trigger.ts';
@@ -77,8 +77,8 @@ function pathOf(value: { readonly input: AutomationInput } | Unfinished, deviceZ
   // A wider slippage limit than the usual one is set in the form, by the person who sees it.
   const within = <T extends HandoffAction | null>(action: T): T => action && action.slippageBps > DEFAULT_SLIPPAGE_BPS ? { ...action, slippageBps: DEFAULT_SLIPPAGE_BPS } : action;
   if ('input' in value) {
-    const { input } = value, action = 'action' in input && input.action?.kind === 'ROUTE' ? input.action : null;
-    if ('action' in input && input.action && !action) return null;
+    const { input } = value, moved = movedBy(input), action = moved?.kind === 'ROUTE' ? moved : null;
+    if ('action' in input && input.action && !moved) return null;
     const own = action && action.asset !== 'TOKEN' && (action.recipient !== undefined || action.bitcoinSource !== undefined);
     // Bitcoin on a schedule needs its address before it is anything the form can check: it is written there.
     if (own && input.kind !== 'PRICE_TRIGGER') return null;
@@ -147,9 +147,10 @@ function handoffOf(value: unknown): AutomationHandoff | null {
     if (closed(value, ['v', 'input'])) {
       const given = value.input as AutomationInput;
       if (value.v !== 1 || !validateAutomationInput(given, Date.now()).ok) return null;
-      const action = 'action' in given ? given.action : null, input = action?.kind === 'ROUTE' ? { ...given, action: plainAction(action) } as AutomationInput : given;
-      if (action && action.kind !== 'ROUTE' || !usual(action) || !plainText(input.name) || input.expiresAt !== null) return null;
-      if ('limits' in input && !(input.limits.maxAmountPerExecution === (action?.amount ?? null) && input.limits.maxAmountPerPeriod === null && input.limits.maxOccurrencesPerPeriod === null && input.limits.cooldownMinutes === 0 && input.limits.maxSlippageBps === null)) return null;
+      // A deposit names a reserve of the registry and nothing else (`validateAutomationInput`), so it has no symbol or limit of its own to check here.
+      const moved = movedBy(given), action = moved?.kind === 'ROUTE' ? moved : null, input = action ? { ...given, action: plainAction(action) } as AutomationInput : given;
+      if ('action' in given && given.action && !moved || !usual(action) || !plainText(input.name) || input.expiresAt !== null) return null;
+      if ('limits' in input && !(input.limits.maxAmountPerExecution === (moved?.amount ?? null) && input.limits.maxAmountPerPeriod === null && input.limits.maxOccurrencesPerPeriod === null && input.limits.cooldownMinutes === 0 && input.limits.maxSlippageBps === null)) return null;
       if (input.kind === 'DAILY_WATCH') return !('tokens' in input.watch) ? { input, complete: true } : input.watch.tokens.every(honest) ? { input: { ...input, watch: { ...input.watch, tokens: input.watch.tokens.map(byAddress) } } as AutomationInput, complete: true } : null;
       if (input.kind !== 'PRICE_TRIGGER') return { input, complete: true };
       if (!input.expression) return input.condition.asset !== 'TOKEN' ? { input, complete: true } : honest(input.condition.token) ? { input: { ...input, condition: { ...input.condition, token: byAddress(input.condition.token) } }, complete: true } : null;
