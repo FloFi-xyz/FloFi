@@ -3,6 +3,7 @@ import { createAdmissionLimiter, type AdmissionLimits } from './admission-limite
 import { COPILOT_LIMITS, COPILOT_OUTPUT_SCHEMA, CopilotIntentError, hasUnsafeCharacters, parseCopilotOutput, type CopilotIntentV1,
   type CopilotThreadMessage } from '../domain/copilot-intent';
 import { COPILOT_OUTPUT_SCHEMA_V2, COPILOT_TRANSCRIPT, COPILOT_V2_LIMITS, parseCopilotOutputV2, type CopilotIntentV2 } from '../domain/copilot-intent-v2';
+import { withoutKeysForProvider } from '../domain/exported-keys';
 import type { CopilotMode } from '../domain/copilot-mode';
 import { copilotNetworkRule, copilotSupportsSection, copilotTransferScope } from './copilot-capabilities';
 import { networkScope } from './network-scope.ts';
@@ -186,8 +187,8 @@ export function transportFailure(cause: unknown, signal?: AbortSignal): string {
 /** The live transport: one fixed HTTPS endpoint, no redirects, a hard timeout and a byte cap. Errors carry codes only. */
 export function createOpenAITransport(apiKey: string, fetchImpl: typeof fetch = fetch,
   limits: { readonly timeoutMs: number; readonly maxResponseBytes: number } = COPILOT_SERVER_LIMITS): CopilotTransport {
-  return async ({ body, onText, signal }) => {
-    const bound = progressSignal(limits.timeoutMs, signal);
+  return async ({ body: written, onText, signal }) => {
+    const body = withoutKeysForProvider(written) ?? fail('COPILOT_REQUEST_INVALID'), bound = progressSignal(limits.timeoutMs, signal);
     try {
       const streamed = onText ? JSON.stringify({ ...JSON.parse(body) as Record<string, unknown>, stream: true }) : body;
       const response = await fetchImpl(OPENAI_RESPONSES_URL, { method: 'POST', body: streamed, cache: 'no-store', redirect: 'error', signal: bound.signal,
