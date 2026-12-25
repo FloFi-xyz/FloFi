@@ -50,3 +50,15 @@ describe('the notification of a long condition', () => {
     expect(lines[1]).toBe('Condition: the ETH price is below $3,000 and the BTC price is below $60,000');
   });
 });
+
+// BUILD-FLOFI-AUTOMATION-COMPLETE-001 (P03): a repeated operation waits for a signature, and its notice says so.
+describe('the notice of a repeated operation', () => {
+  const PAYEE = '0x' + 'd4'.repeat(20), pay = { version: 1, action: 'transfer', network: 'base', asset: 'USDC', amount: '25', recipient: PAYEE }, bridge = { version: 1, action: 'bridge', sourceNetwork: 'base', destinationNetwork: 'arbitrum-one', asset: 'USDC', amount: '40', slippageBps: 50 };
+  const notice = (strategy: unknown, language: 'EN' | 'PT' = 'EN') => notificationReply(language, { name: 'Rent', timezone: 'UTC', owner: OWNER, definition: { condition: null } } as unknown as RuleRecord, { kind: 'SCHEDULE', observation: null, strategy } as unknown as OccurrenceRecord).text;
+  it('says the operation, that it is to be signed and that nothing is authorized, and leaves out where it goes', () => {
+    expect(notice(pay)).toMatch(/is due\.\nWallet: EVM 0xa1a1…a1a1\nFor you to review and sign: Send 25 USDC on Base \(REAL FUNDS\)\nNothing is authorized/); expect(notice(pay, 'PT')).toContain('Para você revisar e assinar: Enviar 25 USDC na Base (FUNDOS REAIS)');
+    expect(notice(bridge)).toContain('Bridge 40 USDC from Base to Arbitrum One'); expect(notice({ version: 2, steps: [{ ...pay, version: undefined }, { ...bridge, version: undefined }].map(step => JSON.parse(JSON.stringify(step))) })).toContain('1. Send 25 USDC on Base · 2. Bridge 40 USDC');
+    for (const text of [notice(pay), notice(pay, 'PT'), notice(bridge)]) expect(text).not.toMatch(/only notifies|só avisa|undefined|d4d4/);
+    expect(notice(null)).toContain('This automation only notifies you.');
+  });
+});

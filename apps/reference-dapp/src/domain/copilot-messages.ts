@@ -104,7 +104,7 @@ const BATCH_PAYMENT_REJECTION_PT: typeof BATCH_PAYMENT_REJECTION_EN = {
  * Review. Nothing is removed or collected until the owner reviews, confirms and signs in their own wallet. The same copy in every scope (the
  * engineering scope keeps its own Solana Devnet copy above for its Devnet path).
  */
-export type PositionRefusal = 'POOL_NOT_VERIFIED' | 'LEGACY_POSITION_TOKEN' | 'DELEGATED_POSITION_TOKEN' | 'REWARDS_UNSUPPORTED' | 'NOTHING_TO_COLLECT' | 'NO_LIQUIDITY'
+export type PositionRefusal = 'POOL_NOT_VERIFIED' | 'LEGACY_POSITION_TOKEN' | 'DELEGATED_POSITION_TOKEN' | 'REWARDS_UNSUPPORTED' | 'READ_ONLY_PROTOCOL' | 'NOTHING_TO_COLLECT' | 'NO_LIQUIDITY'
   | 'OPERATION_UNAVAILABLE';
 const LIFECYCLE_EN = {
   walletRequired: (family: 'eip155' | 'solana' | null): string => family === 'solana' ? 'Connect your Solana wallet so FloFi can read its Orca positions. Nothing changed.'
@@ -138,7 +138,7 @@ const LIFECYCLE_EN = {
   reason: { POOL_NOT_VERIFIED: 'its pool is not one FloFi can verify (a token outside the network’s official catalog, or a non-standard pool)',
     LEGACY_POSITION_TOKEN: 'it is held as an older Orca position token that FloFi’s verified engine does not manage',
     DELEGATED_POSITION_TOKEN: 'its Orca position token has a delegate, which FloFi does not manage',
-    REWARDS_UNSUPPORTED: 'it has Orca rewards owed, which FloFi does not collect', NOTHING_TO_COLLECT: 'it has no liquidity and nothing owed to collect',
+    REWARDS_UNSUPPORTED: 'it has Orca rewards owed, which FloFi does not collect', READ_ONLY_PROTOCOL: 'FloFi reads this protocol but prepares no action for it', NOTHING_TO_COLLECT: 'it has no liquidity and nothing owed to collect',
     NO_LIQUIDITY: 'it has no liquidity left to remove', OPERATION_UNAVAILABLE: 'this operation is not available for it now' } as Readonly<Record<PositionRefusal, string>>,
   otherSteps: 'This workflow has other steps. A position is managed from a workflow that holds only its position step: remove or finish the other steps first, or start a new workflow. Nothing changed.',
   collect: (position: string) => `Collect the fees and owed tokens of your ${position}. Its liquidity stays in the position.`,
@@ -199,7 +199,7 @@ const LIFECYCLE_PT: LifecycleCopy = {
   reason: { POOL_NOT_VERIFIED: 'o pool dela não é um que o FloFi consiga verificar (um token fora do catálogo oficial da rede, ou um pool fora do padrão)',
     LEGACY_POSITION_TOKEN: 'ela está em um token de posição antigo da Orca que o motor verificado do FloFi não gerencia',
     DELEGATED_POSITION_TOKEN: 'o token de posição da Orca dela tem um delegado, o que o FloFi não gerencia',
-    REWARDS_UNSUPPORTED: 'ela tem recompensas da Orca devidas, que o FloFi não coleta', NOTHING_TO_COLLECT: 'ela não tem liquidez nem nada devido para coletar',
+    REWARDS_UNSUPPORTED: 'ela tem recompensas da Orca devidas, que o FloFi não coleta', READ_ONLY_PROTOCOL: 'o FloFi lê este protocolo, mas não prepara nenhuma ação para ele', NOTHING_TO_COLLECT: 'ela não tem liquidez nem nada devido para coletar',
     NO_LIQUIDITY: 'ela não tem mais liquidez para remover', OPERATION_UNAVAILABLE: 'esta operação não está disponível para ela agora' },
   otherSteps: 'Este fluxo tem outros passos. Uma posição é gerenciada a partir de um fluxo que contém só o passo dela: remova ou conclua os outros passos primeiro, ou comece um novo fluxo. Nada mudou.',
   collect: position => `Coletar as taxas e os tokens devidos da sua ${position}. A liquidez continua na posição.`,

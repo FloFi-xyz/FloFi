@@ -72,8 +72,11 @@ describe('BUILD-AUTOMATION-001 authority boundary', () => {
       .filter(f => f.startsWith('src/server/'));
     // BUILD-FLOFI-DEFI-INTELLIGENCE-001: the readings of condition expressions, both loaded only when a rule needs them: the wallet snapshot of the rule's own
     // owner and the yield markets. Read-only composers: everything they reach is in `reached` above, so it is held to the same no-key checks.
-    expect([...new Set(servers)].sort()).toEqual(['src/server/catalog-networks.ts', 'src/server/coingecko-onchain.ts', 'src/server/deployment.ts',
-      'src/server/flow-runtime.ts', 'src/server/network-scope.ts', 'src/server/portfolio-service.ts', 'src/server/yield-provider-config.ts', 'src/server/yield-service.ts']);
+    // BUILD-FLOFI-AUTOMATION-COMPLETE-001: four more read-only readings under the same checks: daily closes and pool volume (CoinGecko), what an Aave market's own contract says can be claimed, and
+    // what this deployment's records say opened a position.
+    expect([...new Set(servers)].sort()).toEqual(['src/server/aave-rewards.ts', 'src/server/catalog-networks.ts', 'src/server/coingecko-onchain.ts', 'src/server/deployment.ts',
+      'src/server/flow-runtime.ts', 'src/server/market-overview.ts', 'src/server/network-scope.ts', 'src/server/pool-volume.ts', 'src/server/portfolio-service.ts', 'src/server/position-openings.ts', 'src/server/price-history.ts',
+      'src/server/yield-provider-config.ts', 'src/server/yield-service.ts']);
     expect(own.filter(file => importsOf(join(app, file)).some(path => /portfolio-service|yield-service/.test(path)))).toEqual(['src/automations/runtime.ts']);
     // Reproducing a token swap on a cold worker requires its official asset catalog. The binding
     // can use the gated read-only loader only, never the registry's RPC or swap runtime.
@@ -117,7 +120,7 @@ describe('BUILD-AUTOMATION-001 authority boundary', () => {
     // a condition once and stores nothing. CRUD only). BUILD-FLOFI-POSITION-GUARDIAN-001: `guardianPrepare` reads the owner's position and answers with a draft for the owner's own editor; it
     // approves, runs and stores nothing of it.
     expect(code('src/automations/api.ts').match(/pattern: \/\^.*?\$\//g)).toEqual(['pattern: /^\\/v1\\/automations\\/([A-Za-z]{1,40})$/', 'pattern: /^\\/v1\\/approvals\\/(view|claim|apply|share|resume)$/']);
-    expect(code('src/automations/operations.ts')).toMatch(/AUTOMATION_OPERATIONS = Object\.freeze\(\['overview', 'create', 'setState', 'rebind', 'history', 'open', 'dismiss', 'prepareWatch', 'telegramLinkCode',\s+'telegramUnlink', 'telegramPortfolio', 'replace', 'edit', 'editSchedule', 'preview', 'guardianPrepare'\]/);
+    expect(code('src/automations/operations.ts')).toMatch(/AUTOMATION_OPERATIONS = Object\.freeze\(\['overview', 'create', 'setState', 'rebind', 'history', 'open', 'dismiss', 'prepareWatch', 'telegramLinkCode',\s+'telegramUnlink', 'telegramPortfolio', 'replace', 'edit', 'editSchedule', 'preview', 'guardianPrepare', 'reuse'\]/);
     // What writes that draft is the only server module the operations load, and only when an owner asks for one. No check of a rule can reach it: neither the scheduler nor the worker.
     expect(importsOf(join(app, 'src/automations/operations.ts')).filter(specifier => specifier.startsWith('../server/'))).toEqual(['../server/guardian-prepare.ts']);
     expect(code('src/automations/operations.ts')).toMatch(/await import\('\.\.\/server\/guardian-prepare\.ts'\)/);

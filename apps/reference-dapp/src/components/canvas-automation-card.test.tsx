@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-/** BUILD-FLOFI-DEFI-INTELLIGENCE-001 (C05): the Canvas's Automation card of a rule whose condition it has no fields for, drawn by React itself. */
+/** BUILD-FLOFI-DEFI-INTELLIGENCE-001 (C05), BUILD-FLOFI-AUTOMATION-COMPLETE-001 (P06): the Canvas's Automation card of a rule with several conditions, drawn by React itself. */
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { NodeProps } from '@xyflow/react';
 import { describe, expect, it, vi } from 'vitest';
@@ -21,13 +21,14 @@ const html = (saved: RuleView) => renderToStaticMarkup(<CanvasAutomationContext.
   <AutomationCardNode {...{ data: {} } as unknown as NodeProps}/></CanvasAutomationContext.Provider>);
 
 describe('the Automation card of a condition with several parts', () => {
-  it('says the whole condition, says where to change it with a link, and offers no field of its own', () => {
+  it('says the whole condition and offers to change it, with no field until then', () => {
     const shown = html(rule({ expression }));
     expect(shown).toContain('If the ETH price is below $3,000 and (the BTC price is above $90,000 at every check for 1 hour) · checked every 15 min'); expect(shown).toContain('Condition trigger');
-    expect(shown).toContain('This automation has a condition the Canvas has no fields for. Change it in Automations.'); expect(shown).toContain('href="/app/automations"'); expect(shown).not.toMatch(/<input|<select|Price falls below/); expect(shown).toContain('Pause');
+    expect(shown).not.toContain('has no fields for'); expect(shown).toContain('Edit the condition'); expect(shown).not.toMatch(/<input|<select|Price falls below/); expect(shown).toContain('Pause');
   });
   it('a condition from a newer FloFi is said to be so; a rule of one price condition keeps the card it had', () => {
-    expect(html(rule({ expression: null }))).toContain('This condition needs a newer version of FloFi. It is not checked');
+    const newer = html(rule({ expression: null })); expect(newer).toContain('This condition needs a newer version of FloFi. It is not checked'); expect(newer).not.toContain('Edit the condition');
+    expect(newer).toContain('This automation has a condition the Canvas has no fields for. Change it in Automations.'); expect(newer).toContain('href="/app/automations"');
     const plain = html(rule({ condition: { type: 'PRICE_BELOW', asset: 'ETH', threshold: '3000', reference: null, percent: null, effectiveThreshold: '3000', checkEveryMinutes: 15 } }));
     expect(plain).toContain('If ETH falls below $3,000 · checked every 15 min'); expect(plain).toContain('Price trigger'); expect(plain).not.toContain('has no fields for');
   });

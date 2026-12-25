@@ -36,8 +36,8 @@ import { amountsAvailable, boundDeliveryRefusal } from './received-amounts.ts';
 import { preparedGroupDeliveryRefusal, preparedSpendOf, recordLandedSolanaSteps, stopRunFromCurrent } from './user-funded-pass.ts';
 import { freezeStepIdentities } from './step-identity.ts';
 import { batchAnswerLost, LOST_ANSWER_PATIENCE_MS, lostBatchAnswer } from './lost-batch-answer.ts';
-import { CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_INCLUDED_LATE, CIRCLE_OPERATION_NOT_INCLUDED, CIRCLE_OPERATION_NUMBER_USED, CONFIRM_RUN_SECONDS, isWalletBatchFallbackCode, MAYBE_SUBMITTED, WALLET_BATCH_FALLBACK_VERIFIED, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_REFUSAL_RECORDED,
-  WALLET_BATCH_SETTLE_MS, floFiSends, walletBatchUnanswered } from './state-machine.ts';
+import { CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_INCLUDED_LATE, CIRCLE_OPERATION_NOT_INCLUDED, CIRCLE_OPERATION_NUMBER_USED, CONFIRM_RUN_SECONDS, EARLIER_REQUEST_STOPS, isWalletBatchFallbackCode, MAYBE_SUBMITTED, WALLET_BATCH_FALLBACK_VERIFIED, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_REFUSAL_RECORDED,
+  WALLET_BATCH_PARTIALLY_EXECUTED, WALLET_BATCH_SETTLE_MS, floFiSends, walletBatchUnanswered } from './state-machine.ts';
 import { isSingleEvmTransfer, planExecutionGroups, type UserFundedFacts, type WalletProfile } from './execution-groups.ts';
 import { singleTransferBatch } from '../user-funded/single-transfer.ts';
 import { requirementOf, assetKey } from '../delegation/steps.ts';
@@ -59,7 +59,7 @@ import { assertReviewedMechanism, GAS_ABSTRACTION_CODES, selectGasMechanism } fr
 import type { GroupRecord, GroupState } from './pg-store.ts';
 import type { ReviewedGas } from './execution-groups.ts';
 import { bridgeProgressOf, type BridgeDeliveryState } from '../user-funded/bridge-delivery.ts';
-import { executionStep, isLiveDeveloperRun } from './external-step.ts';
+import { executionStep, hasOwnStepIdentity, isLiveDeveloperRun } from './external-step.ts';
 import { presentedDeliveryState } from './run-step-phase.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -105,7 +105,8 @@ export async function ensureForClaim(deps: WorkflowRunDeps, h: HandoffRecord, wo
   const currentPlan = workflowPlan(workflow, { run: true });
   const externalOneStep = externalOneStepPlan(h.requesterKind, h.plan, best) && externalOneStepPlan(h.requesterKind, currentPlan, best) &&
     h.plan.steps[0]?.flow === currentPlan.steps[0]?.flow;
-  const minimumSteps = h.requesterKind === 'EDITOR_SESSION' || externalLive || externalOneStep ? 1 : 2;
+  // BUILD-FLOFI-AUTOMATION-COMPLETE-001: an automation's occurrence is a run whatever its length (`automationRun`): its own server wrote the plan.
+  const minimumSteps = h.requesterKind === 'EDITOR_SESSION' || h.requesterKind === 'AUTOMATION_RULE' || externalLive || externalOneStep ? 1 : 2;
   if (h.plan.kind !== 'SEQUENTIAL' || workflow.steps.length < minimumSteps || h.plan.steps.length !== workflow.steps.length
     || workflow.workflowHash !== h.workflowHash) refuse('WORKFLOW_RUN_NOT_SEQUENTIAL');
   // A database without migration 0032 refuses the row by its CHECK: refused here with a closed code first (e.g. a one-step handoff issued before an
@@ -140,7 +141,8 @@ export async function ownerAuthorizationPlan(deps: WorkflowRunDeps, run: RunReco
   const gates = await evaluateWorkflowGates(workflow, deps.runtime, deps.policyFor(run.requester.kind), { run: true });
   const liveDeveloper = isLiveDeveloperRun(run);
   if (liveDeveloper && gates.enabledByDeployment.mockedHarness) return refuse('MAINNET_RUNTIME_REQUIRED');
-  const delegation = liveDeveloper ? null : deps.delegationFacts;
+  // BUILD-FLOFI-AUTOMATION-COMPLETE-001: every occurrence of an automation is confirmed by its owner in their own wallet: its run never offers the delegated authorization.
+  const delegation = liveDeveloper || run.requester.kind === 'AUTOMATION_RULE' ? null : deps.delegationFacts;
   const userFunded = liveDeveloper ? undefined : deps.userFundedFacts;
   const grants = delegation && deps.grantsOf ? await deps.grantsOf(run.owner) : null;
   return authorizationPlan(workflow, gates, delegation, grants ? { grants, now: deps.now().getTime() } : undefined,
@@ -169,7 +171,7 @@ export async function currentStep(deps: WorkflowRunDeps, run: RunRecord, wallets
   if (run.mode !== 'CONFIRM_EACH_STEP' && run.mode !== 'USER_FUNDED') return null;
   await advanceRun(runnerDeps(deps), run.runId);
   const fresh = (await deps.store.byId(run.runId))!;
-  if (isLiveDeveloperRun(fresh) && fresh.expiresAt <= deps.now()) return null;
+  if (hasOwnStepIdentity(fresh) && fresh.expiresAt <= deps.now()) return null;
   if (fresh.state !== 'RUNNING' && fresh.state !== 'ATTENTION') return null;
   const steps = await deps.store.steps(run.runId);
   let step = steps[fresh.currentStep];
@@ -297,9 +299,8 @@ const groupAt = (groups: readonly GroupRecord[], step: number) => groups.find(x 
  * KAN-20 (C.4): the codes a Solana Batch Payment group is BLOCKED with when an earlier, unsigned-by-FloFi request of it landed on chain, or can never be
  * proven not to have: the group is never prepared again, the run is HALTED and never resumed, and it is never "nothing sent".
  */
-const SOLANA_BATCH_EARLIER_REQUEST_STOPS: ReadonlySet<string> = new Set(['BATCH_PAYMENT_EARLIER_REQUEST_LANDED', 'BATCH_PAYMENT_EARLIER_REQUEST_UNPROVABLE',
-  // MASTER-002 (P04): the same two for a step FloFi Wallet signs as its own group. MASTER-003 (P03): and for a group another wallet signs.
-  'SOLANA_STEP_EARLIER_REQUEST_LANDED', 'SOLANA_STEP_EARLIER_REQUEST_UNPROVABLE', 'SOLANA_GROUP_EARLIER_REQUEST_LANDED', 'SOLANA_GROUP_EARLIER_REQUEST_UNPROVABLE']);
+// MASTER-002 (P04): the same two for a step FloFi Wallet signs as its own group. MASTER-003 (P03): and for a group another wallet signs.
+const SOLANA_BATCH_EARLIER_REQUEST_STOPS: ReadonlySet<string> = new Set(EARLIER_REQUEST_STOPS);
 const isOwnerStepGroup = (g: GroupRecord | undefined) => g?.strategy === 'EVM_OWNER_STEP' || g?.strategy === 'SOLANA_OWNER_STEP';
 /**
  * Why Resume would be refused for this run now, or null when the server accepts it: the ONE rule `resumeRun` enforces and `runView` shows as
@@ -699,6 +700,9 @@ async function prepareUserFundedGroupOnce(deps: WorkflowRunDeps, run: RunRecord,
   reviewedPlatformFee = false): Promise<PreparedGroupView> {
   assertRunWallets(run, wallets);
   if (run.mode !== 'USER_FUNDED' || !['RUNNING', 'ATTENTION'].includes(run.state)) refuse(`WORKFLOW_RUN_${run.mode !== 'USER_FUNDED' ? 'NOT_USER_FUNDED' : run.state}`);
+  // BUILD-FLOFI-AUTOMATION-COMPLETE-001: an automation that was paused, ended or withdrawn asks the wallet for nothing more (`automation-gate.ts`).
+  const closed = await deps.store.automationRequestRefusal(run, deps.now());
+  if (closed) refuse(closed);
   const userFunded = deps.userFunded ?? refuse('USER_FUNDED_NOT_ENABLED');
   // Final review (P1): an operator pause stops EVERY hand-out to the owner's wallet — a batch prepared before the pause too, which the wallet
   // would send the moment the owner confirms. Answers for batches already handed out are still taken (groups.ts `authorizeGroup`).
@@ -1143,6 +1147,9 @@ export async function authorizeUserFundedGroup(deps: WorkflowRunDeps, run: RunRe
   // A wallet batch's answer arrives AFTER the wallet sent it: refusing a late one would only lose track of a batch already on chain (the chain
   // decides at reconciliation). Every other artifact is still unsigned or unsent here, so its validity window applies.
   if (g.strategy !== 'EVM_WALLET_BATCH' && (!g.validUntil || g.validUntil <= deps.now())) refuse('USER_FUNDED_PREPARED_EXPIRED');
+  // BUILD-FLOFI-AUTOMATION-COMPLETE-001: nor is one sent for an automation that was paused, ended or withdrawn after it was prepared.
+  const closed = g.strategy === 'EVM_WALLET_BATCH' ? null : await deps.store.automationRequestRefusal(run, deps.now());
+  if (closed) refuse(closed);
   if (g.strategy === 'EVM_USER_OPERATION') {
     const deliveryRefusal = await preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId), deps.runtime.prepareCatalogs);
     if (deliveryRefusal) return refuse(deliveryRefusal);
@@ -1449,8 +1456,6 @@ export type RunGroupView = ReturnType<typeof paymentSummaries> & { readonly inde
    */
   readonly upgradesAddress?: true };
 
-/** The code a wallet batch group and its steps carry when the wallet split it and only part of it succeeded (`user-funded/evm-reconcile.ts`). */
-const WALLET_BATCH_PARTIALLY_EXECUTED = 'WALLET_BATCH_PARTIALLY_EXECUTED';
 /** MASTER-003 (P08): the codes of a group whose Circle-paid operation the network left out of its time window. */
 const CIRCLE_LEFT_OUT: ReadonlySet<string> = new Set([CIRCLE_OPERATION_NOT_INCLUDED, CIRCLE_OPERATION_INCLUDED_LATE, CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_NUMBER_USED]);
 /**

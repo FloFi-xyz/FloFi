@@ -36,11 +36,11 @@ export function compactDecimal(value: string, language: Language, digits = 6): s
 /** Uniswap v3 tick bounds and the tick spacing of each standard fee tier (hundredths of a basis point). */
 const UNISWAP_MAX_TICK = 887_272;
 const UNISWAP_SPACING: Readonly<Record<number, number>> = { 100: 1, 500: 10, 3_000: 60, 10_000: 200 };
-/** Orca Whirlpools tick bounds; full-range positions sit at the spacing-aligned edge (at most the full-range pools' spacing away). */
+/** Orca Whirlpools tick bounds, and Raydium's, which are the same; full-range positions sit at the spacing-aligned edge (at most the full-range pools' spacing away). */
 const ORCA_MAX_TICK = 443_636, ORCA_FULL_RANGE_MARGIN = 32_768;
 /** Whether the position's range is the whole usable range of its pool (so its bounds are effectively zero and infinity). */
 export function fullRange(view: Pick<LiquidityPositionView, 'ref' | 'feeTier' | 'tickLower' | 'tickUpper'>): boolean {
-  if (view.ref.protocol === 'ORCA') return view.tickLower <= -ORCA_MAX_TICK + ORCA_FULL_RANGE_MARGIN && view.tickUpper >= ORCA_MAX_TICK - ORCA_FULL_RANGE_MARGIN;
+  if (view.ref.protocol === 'ORCA' || view.ref.protocol === 'RAYDIUM') return view.tickLower <= -ORCA_MAX_TICK + ORCA_FULL_RANGE_MARGIN && view.tickUpper >= ORCA_MAX_TICK - ORCA_FULL_RANGE_MARGIN;
   const spacing = UNISWAP_SPACING[view.feeTier];
   if (!spacing) return false;
   const min = Math.ceil(-UNISWAP_MAX_TICK / spacing) * spacing, max = Math.floor(UNISWAP_MAX_TICK / spacing) * spacing;

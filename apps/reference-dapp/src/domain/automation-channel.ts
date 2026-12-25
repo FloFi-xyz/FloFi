@@ -9,9 +9,10 @@
  *
  * What a chat's store gives back of them is read again before the engine uses it: a value this version cannot read is forgotten, never half kept. Pure: no I/O.
  */
-import { movedBy, type AutomationInput } from '../automations/definition.ts';
-import { formatWhen } from '../automations/explain.ts';
+import { movedBy, planBy, type AutomationInput } from '../automations/definition.ts';
+import { formatWhen, planErrorText } from '../automations/explain.ts';
 import { durationText, inUnit } from '../automations/expression.ts';
+import { movedOf } from '../automations/plan.ts';
 import type { Language } from '../i18n/language.ts';
 import { amountAsset } from './automation-changes.ts';
 import { automationHandoffPath } from './automation-link.ts';
@@ -23,31 +24,31 @@ import type { CopilotConversation } from './copilot-conversation.ts';
 
 export type AutomationMessage = { readonly text: string; readonly link: { readonly label: string; readonly path: string } };
 const PAGE = '/app/automations';
-type Copy = { readonly review: string; readonly write: string; readonly set: string; readonly open: string; readonly automations: string; readonly amount: (amount: string, period: string) => string; readonly times: (count: number, period: string) => string;
+type Copy = { readonly review: string; readonly write: string; /** A plan: where it goes is an address, which no link carries. */ readonly plan: string; readonly set: string; readonly open: string; readonly automations: string; readonly amount: (amount: string, period: string) => string; readonly times: (count: number, period: string) => string;
   readonly each: (amount: string) => string; readonly wait: (time: string) => string; readonly slippage: (percent: string) => string; readonly until: (when: string) => string; readonly periods: Readonly<Record<'DAY' | 'WEEK' | 'MONTH', string>>;
-  readonly see: string; readonly waiting: string; readonly change: string; readonly dropped: (sentences: readonly string[]) => string };
+  readonly see: string; readonly waiting: string; readonly change: string; readonly dropped: (sentences: readonly string[], /** Whether a link of theirs opens the form: a repeated operation has none. */ linked: boolean) => string };
 const listed = (sentences: readonly string[]): string => sentences.map((sentence, at) => `${at + 1}. ${sentence}`).join('\n');
 const COPY: Readonly<Record<Language, Copy>> = {
-  EN: { review: 'Review and create it in FloFi.', write: 'Create it in FloFi: a link cannot carry this one, so write it in the form.', set: 'Set in the form', open: 'Open in Automations', automations: 'Automations',
+  EN: { review: 'Review and create it in FloFi.', write: 'Create it in FloFi: a link cannot carry this one, so write it in the form.', plan: 'Create it in FloFi: open this operation there, save it as a workflow and choose it in Automations.', set: 'Set in the form', open: 'Open in Automations', automations: 'Automations',
     amount: (amount, period) => `at most ${amount} ${period}`, times: (count, period) => `at most ${count} ${count === 1 ? 'time' : 'times'} ${period}`, each: amount => `at most ${amount} each time`,
     wait: time => `${time} between one and the next`, slippage: percent => `a price difference of at most ${percent}%`, until: when => `until ${when}`, periods: { DAY: 'a day', WEEK: 'a week', MONTH: 'a month' },
     see: 'Your saved automations are in FloFi, on the Automations page.', waiting: 'What is waiting for you is in FloFi, on the Automations page.', change: 'A saved automation is changed in FloFi, on the Automations page. It stays as it is until then.',
-    dropped: ([first, ...more]) => more.length ? `Proposals dropped:\n${listed([first!, ...more])}\nTheir links still open the form. If you already created one, end it on the Automations page.`
-      : `Proposal dropped.\n${first!}\nIts link still opens the form. If you already created it, end it on the Automations page.` },
-  PT: { review: 'Revise e crie no FloFi.', write: 'Crie no FloFi: um link não leva esta, então escreva no formulário.', set: 'Defina no formulário', open: 'Abrir em Automações', automations: 'Automações',
+    dropped: ([first, ...more], linked) => more.length ? `Proposals dropped:\n${listed([first!, ...more])}\n${linked ? 'Their links still open the form. ' : ''}If you already created one, end it on the Automations page.`
+      : `Proposal dropped.\n${first!}\n${linked ? 'Its link still opens the form. ' : ''}If you already created it, end it on the Automations page.` },
+  PT: { review: 'Revise e crie no FloFi.', write: 'Crie no FloFi: um link não leva esta, então escreva no formulário.', plan: 'Crie no FloFi: abra esta operação lá, salve como fluxo e escolha em Automações.', set: 'Defina no formulário', open: 'Abrir em Automações', automations: 'Automações',
     amount: (amount, period) => `no máximo ${amount} ${period}`, times: (count, period) => `no máximo ${count} ${count === 1 ? 'vez' : 'vezes'} ${period}`, each: amount => `no máximo ${amount} por vez`,
     wait: time => `${time} entre uma e outra`, slippage: percent => `diferença de preço de no máximo ${percent.replace('.', ',')}%`, until: when => `até ${when}`, periods: { DAY: 'por dia', WEEK: 'por semana', MONTH: 'por mês' },
     see: 'Suas automações salvas estão no FloFi, na página Automações.', waiting: 'O que espera por você está no FloFi, na página Automações.', change: 'Uma automação salva é alterada no FloFi, na página Automações. Ela fica como está até lá.',
-    dropped: ([first, ...more]) => more.length ? `Propostas descartadas:\n${listed([first!, ...more])}\nOs links delas ainda abrem o formulário. Se você já criou alguma, encerre na página Automações.`
-      : `Proposta descartada.\n${first!}\nO link dela ainda abre o formulário. Se você já criou a automação, encerre na página Automações.` },
+    dropped: ([first, ...more], linked) => more.length ? `Propostas descartadas:\n${listed([first!, ...more])}\n${linked ? 'Os links delas ainda abrem o formulário. ' : ''}Se você já criou alguma, encerre na página Automações.`
+      : `Proposta descartada.\n${first!}\n${linked ? 'O link dela ainda abre o formulário. ' : ''}Se você já criou a automação, encerre na página Automações.` },
 };
 /** What of an automation a link has no place for, in words, and the automation without it. */
 function unlinked(input: AutomationInput, language: Language): { readonly said: readonly string[]; readonly rest: AutomationInput } {
-  const c = COPY[language], said: string[] = [], action = movedBy(input), counted = (value: string) => action ? inUnit('ASSET', value, amountAsset(action), language) : value;
+  const c = COPY[language], said: string[] = [], action = movedBy(input), plan = planBy(input), moved = plan && movedOf(plan.strategy), counted = (value: string) => moved ? inUnit('ASSET', value, moved.asset, language) : action ? inUnit('ASSET', value, amountAsset(action), language) : value;
   let rest = input;
   if ('limits' in input) {
     const { maxAmountPerExecution: each, maxAmountPerPeriod: amount, maxOccurrencesPerPeriod: times, cooldownMinutes: wait, maxSlippageBps: slippage } = input.limits;
-    if (each !== null && each !== action?.amount) said.push(c.each(counted(each)));
+    if (each !== null && each !== (action ?? moved)?.amount) said.push(c.each(counted(each)));
     if (amount) said.push(c.amount(counted(amount.amount), c.periods[amount.period]));
     if (times) said.push(c.times(times.count, c.periods[times.period]));
     if (wait) said.push(c.wait(durationText(wait, language)));
@@ -61,9 +62,11 @@ function unlinked(input: AutomationInput, language: Language): { readonly said: 
   return { said, rest };
 }
 /** Each proposed automation: FloFi's sentence for it, its notes, and its own link. */
+/** Why what a chat holds cannot be repeated, in its language. */
+export const planRefusalText = (code: string, language: Language): string => planErrorText(code, undefined, null, language);
 export const automationMessages = (items: readonly Pick<RuleItem, 'input' | 'notes'>[], language: Language): readonly AutomationMessage[] => items.map(({ input, notes }) => {
   const c = COPY[language], { said, rest } = unlinked(input, language), path = automationHandoffPath({ input: rest });
-  const text = [automationText(input, language), ...notes, ...said.length ? [`${c.set}: ${said.join(', ')}.`] : [], path ? c.review : c.write].join('\n');
+  const text = [automationText(input, language), ...notes, ...said.length ? [`${c.set}: ${said.join(', ')}.`] : [], path ? c.review : planBy(input) ? c.plan : c.write].join('\n');
   return { text: inOwnWords(text, language), link: { label: path ? c.open : c.automations, path: path ?? PAGE } };
 });
 /** A request about saved automations: where they are seen and changed. */
@@ -82,7 +85,7 @@ function shortly(input: AutomationInput, language: Language): string {
 /** Proposals dropped as the person asked, each by its own line, and `recall`, what the history a model reads keeps of it. */
 export function dismissedAutomations(inputs: readonly AutomationInput[], language: Language): AutomationMessage & { readonly recall: string } {
   const c = COPY[language], several = inputs.length > 1, lines = inputs.map(input => proposalRecall(input));
-  return { text: inOwnWords(c.dropped(inputs.map(input => shortly(input, language))), language), link: { label: c.automations, path: PAGE },
+  return { text: inOwnWords(c.dropped(inputs.map(input => shortly(input, language)), inputs.every(input => planBy(input) === null)), language), link: { label: c.automations, path: PAGE },
     recall: `Flofi dropped ${several ? 'these proposed automations' : 'this proposed automation'} from the conversation, as the user asked:${lines.map(line => line.slice(line.indexOf(':') + 1)).join('').slice(0, MAX_RECALL).replace(/[\uD800-\uDBFF]$/, '')} `
       + `The user may have created ${several ? 'them' : 'it'} in the FloFi app: that is not known here.` };
 }

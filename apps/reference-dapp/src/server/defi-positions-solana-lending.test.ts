@@ -279,7 +279,7 @@ describe('Dashboard lending scans (Kamino Lend, Jupiter Lend)', () => {
     jupiter.fundWallet(owner, SOL);
     jupiter.fundToken(owner, EARN_USDC.fTokenMint, 1_000_000n);
     const scans = await readWalletPositions({ namespace: 'solana', address: owner });
-    expect(scans.map(s => [s.protocol, s.status, s.provenance])).toEqual([['Orca Whirlpools', 'NETWORK_UNAVAILABLE', null], ['Kamino Lend', 'COMPLETE', 'MOCKED'],
+    expect(scans.map(s => [s.protocol, s.status, s.provenance])).toEqual([['Orca Whirlpools', 'NETWORK_UNAVAILABLE', null], ['Raydium CLMM', 'NETWORK_UNAVAILABLE', null], ['Kamino Lend', 'COMPLETE', 'MOCKED'],
       ['Jupiter Lend', 'COMPLETE', 'MOCKED']]);
     expect(scans.flatMap(s => s.positions).flatMap(p => p.assets).every(a => a.valuation === null)).toBe(true);
     expect([...urls].every(url => url.startsWith('http://127.0.0.1:8552/'))).toBe(true);

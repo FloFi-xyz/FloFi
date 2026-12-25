@@ -131,8 +131,11 @@ describe('what cannot be one Guardian', () => {
     expect(codes(only('Notify me if my health factor is below 1.5 or my LTV is above 70% or my collateral is below $5,000 or my borrow rate is above 8% or my available liquidity is below $1 million'))).toContain('TOO_MANY');
     expect(codes(only('Notify me if my health factor is below 1.5 and my LTV is above 70% or my collateral is below $5,000'))).toEqual(['GROUPING']); expect(codes(only('Notify me if my health factor is below 1.5, my LTV is above 70%'))).toEqual(['GROUPING']);
   });
-  it('a figure FloFi does not have is said, never replaced by another', () => {
-    for (const [text, thing] of [['Notify me if the APY of my pool falls below 10%', 'POOL_YIELD'], ['Notify me if my impermanent loss goes above 5%', 'IMPERMANENT_LOSS'], ['Notify me if my EURC loses its peg', 'OTHER_CURRENCY']] as const) expect(only(text).missing, text).toMatchObject([{ code: 'NOT_OFFERED', thing }]);
+  it('what a pool pays, what it lost and a coin of another currency are figures of their own, never another one in their place', () => {
+    for (const [text, type, metric] of [['Notify me if the APY of my pool falls below 10%', 'LIQUIDITY', 'POOL_APY'], ['Notify me if my impermanent loss goes above 5%', 'LIQUIDITY', 'IMPERMANENT_LOSS'], ['Notify me if my EURC loses its peg', 'STABLECOIN', 'PEG_DEVIATION']] as const) {
+      const said = only(text); expect(said.missing, text).toEqual([]); expect(said.type, text).toBe(type); expect(JSON.stringify(said.expression), text).toContain(`"metric":"${metric}"`); }
+    // A euro coin is not compared with a dollar: its price in dollars is another alert.
+    expect(JSON.stringify(drafts('Notify me if my EURC falls below $0.99').map(said => said.expression))).not.toContain('PEG_DEVIATION');
   });
   it('an amount in a step is asked about, as no recipe holds one', () => {
     for (const text of ['Prepare a repayment of 500 USDC when my health factor falls below 1.5', 'Prepare a withdrawal of 50% when my health factor falls below 1.2', 'Prepare a deposit of 500 USDC when I have more than 500 USDC available']) expect(codes(only(text)), text).toContain('AMOUNT');

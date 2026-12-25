@@ -11,6 +11,8 @@ import { aaveReserveProfile, solanaLendingMarketById } from '@defi-workflow-engi
 import { isSolanaPublicKey } from '@defi-workflow-engine/workflow-contracts';
 import { networkIdentity } from '../domain/network-registry.ts';
 import { onchainTokenIdentity } from '../domain/onchain-market.ts';
+import { onSeveralNetworks } from '../domain/price-assets.ts';
+import { SERIES_DAYS, type SeriesMetric } from '../domain/price-series.ts';
 import type { Language } from '../i18n/language.ts';
 import { canonicalDecimal, compareDecimals, fractionDigits, PERCENT_THRESHOLD_SCALE, PRICE_SCALE, TOKEN_PRICE_SCALE } from './decimal.ts';
 import { addDays, isoWeekday, localToInstant, validTime, zonedParts } from './schedule.ts';
@@ -33,6 +35,8 @@ export type Predicate = { readonly op: 'IS'; readonly id: string; readonly compa
   /** USD. */ | { readonly metric: 'PRICE'; readonly subject: PriceSubject }
   /** Signed percent from `reference` (USD). */ | { readonly metric: 'PRICE_CHANGE'; readonly subject: PriceSubject; readonly reference: string }
   /** Percent of `right`'s price: (left − right) / right. */ | { readonly metric: 'PRICE_DIFFERENCE'; readonly subject: PriceSubject; readonly right: PriceSubject }
+  /** From daily closes over `days` (`domain/price-series.ts`). PRICE_RETURN: signed percent. The volatilities: percent a year. */ | { readonly metric: 'PRICE_RETURN' | 'VOLATILITY' | 'EWMA_VOLATILITY'; readonly subject: PriceSubject; readonly days: number }
+  /** How many times `right`'s move the asset moves. */ | { readonly metric: 'BETA'; readonly subject: PriceSubject; readonly right: PriceSubject; readonly days: number }
   /** Absolute percent away from 1 USD. */ | { readonly metric: 'PEG_DEVIATION'; readonly subject: { readonly asset: 'USDC' | 'USDT' } }
   /** Percent APY. */ | { readonly metric: 'APY' | 'APY_BASE' | 'APY_REWARD'; readonly subject: YieldSubject }
   /** Percentage points: left − right. */ | { readonly metric: 'APY_DIFFERENCE'; readonly subject: YieldSubject; readonly right: YieldSubject }
@@ -40,6 +44,7 @@ export type Predicate = { readonly op: 'IS'; readonly id: string; readonly compa
   /** Signed percent over `days`. */ | { readonly metric: 'TVL_CHANGE'; readonly subject: MarketSubject; readonly days: number }
   /** Whole units of the asset, in the wallet and not in a position. */ | { readonly metric: 'BALANCE'; readonly subject: HoldingSubject }
   /** USD. */ | { readonly metric: 'BALANCE_USD'; readonly subject: HoldingSubject }
+  /** The same issuer's asset on every network of the wallet, each balance once: whole units, or USD. */ | { readonly metric: 'TOTAL_BALANCE' | 'TOTAL_BALANCE_USD'; readonly subject: HoldingSubject }
   /** Percent of the wallet's priced gross assets. */ | { readonly metric: 'ASSET_ALLOCATION'; readonly subject: HoldingSubject }
   | { readonly metric: 'NETWORK_ALLOCATION'; readonly subject: { readonly network: string } }
   /** USD. */ | { readonly metric: 'IDLE_USD' | 'DEFI_USD' | 'DEBT_USD' | 'NET_USD'; readonly subject: { readonly wallet: 'OWNER' } }
@@ -101,6 +106,10 @@ const RULES: Readonly<Record<Metric, MetricRule>> = Object.freeze({
   PRICE: { unit: 'USD', private: false, digits: PRICE_SCALE, above: '0', max: '1000000000000' },
   PRICE_CHANGE: { unit: 'PERCENT', private: false, digits: percent, above: '-100', max: RATE_MAX },
   PRICE_DIFFERENCE: { unit: 'PERCENT', private: false, digits: percent, above: '-100', max: '1000000000000' },
+  PRICE_RETURN: { unit: 'PERCENT', private: false, digits: percent, above: '-100', max: RATE_MAX },
+  VOLATILITY: { unit: 'PERCENT', private: false, digits: percent, floor: '0', max: RATE_MAX },
+  EWMA_VOLATILITY: { unit: 'PERCENT', private: false, digits: percent, floor: '0', max: RATE_MAX },
+  BETA: { unit: 'RATIO', private: false, digits: percent, above: '-1000', max: '1000' },
   PEG_DEVIATION: { unit: 'PERCENT', private: false, digits: percent, above: '0', max: '1000' },
   APY: { unit: 'PERCENT', private: false, digits: percent, floor: '-100', max: RATE_MAX },
   APY_BASE: { unit: 'PERCENT', private: false, digits: percent, floor: '-100', max: RATE_MAX },
@@ -110,6 +119,8 @@ const RULES: Readonly<Record<Metric, MetricRule>> = Object.freeze({
   TVL_CHANGE: { unit: 'PERCENT', private: false, digits: percent, above: '-100', max: RATE_MAX },
   BALANCE: { unit: 'ASSET', private: true, digits: 18, floor: '0', max: '1000000000000000000000000' },
   BALANCE_USD: { unit: 'USD', private: true, digits: 2, floor: '0', max: USD_MAX },
+  TOTAL_BALANCE: { unit: 'ASSET', private: true, digits: 18, floor: '0', max: '1000000000000000000000000' },
+  TOTAL_BALANCE_USD: { unit: 'USD', private: true, digits: 2, floor: '0', max: USD_MAX },
   ASSET_ALLOCATION: { unit: 'PERCENT', private: true, digits: percent, floor: '0', ceiling: '100', max: '100' },
   NETWORK_ALLOCATION: { unit: 'PERCENT', private: true, digits: percent, floor: '0', ceiling: '100', max: '100' },
   IDLE_USD: { unit: 'USD', private: true, digits: 2, floor: '0', max: USD_MAX },
@@ -130,7 +141,8 @@ export const metricUnit = (metric: Metric): MetricUnit => RULES[metric].unit;
 export const privateMetric = (metric: Metric): boolean => RULES[metric].private;
 /** Short names for pickers and tables (catalog keys, `i18n/pt-automation-conditions.ts`). */
 export const METRIC_LABEL: Readonly<Record<Metric, string>> = Object.freeze({ PRICE: 'Asset price', PRICE_CHANGE: 'Price change from a reference', PRICE_DIFFERENCE: 'Price difference between two assets',
-  PEG_DEVIATION: 'Distance from $1', APY: 'Market APY', APY_BASE: 'Base APY, without rewards', APY_REWARD: 'Rewards APY', APY_DIFFERENCE: 'APY difference between two markets', TVL: 'Market TVL',
+  PRICE_RETURN: 'Price change over days', VOLATILITY: 'Volatility over days', EWMA_VOLATILITY: 'Volatility over days, recent days count more (EWMA)', BETA: 'Beta against another asset',
+  TOTAL_BALANCE: 'Balance across networks', TOTAL_BALANCE_USD: 'Value of a balance across networks', PEG_DEVIATION: 'Distance from $1', APY: 'Market APY', APY_BASE: 'Base APY, without rewards', APY_REWARD: 'Rewards APY', APY_DIFFERENCE: 'APY difference between two markets', TVL: 'Market TVL',
   TVL_CHANGE: 'TVL change', BALANCE: 'Wallet balance', BALANCE_USD: 'Value of a wallet balance', ASSET_ALLOCATION: 'Share of an asset', NETWORK_ALLOCATION: 'Share of a network',
   IDLE_USD: 'Value outside positions', DEFI_USD: 'Value in DeFi positions', DEBT_USD: 'Total debt', NET_USD: 'Net value', HEALTH_FACTOR: 'Position health factor', LTV: 'Loan-to-value',
   LIQUIDATION_DISTANCE: 'Distance to liquidation', POSITION_APY: 'Position APY', POSITION_USD: 'Position value', COLLECTABLE_FEES_USD: 'Fees to collect', IN_RANGE: 'Position in its price range' });
@@ -171,7 +183,7 @@ function priceSubject(value: unknown): PriceSubject {
   const canonical = canonicalMarketToken({ network: token.network as MarketToken['network'], mint: token.mint as string, decimals: decimalsOf(token.decimals), symbol: token.symbol as string | null });
   return { asset: 'TOKEN', token: canonical ?? fail('AUTOMATION_TOKEN_INVALID') };
 }
-export const priceSubjectKey = (subject: PriceSubject): string => subject.asset === 'TOKEN' ? marketTokenKey(subject.token) : subject.asset;
+export const priceSubjectKey = (subject: PriceSubject | { readonly asset: 'EUR' | 'BRL' }): string => subject.asset === 'TOKEN' ? marketTokenKey(subject.token) : subject.asset;
 /**
  * The canonical form of a yield market id (`domain/yield-market.ts`), or null: `aave-v3:<network>:<asset address, lowercase>` for a reserve FloFi registers,
  * `solana-lending:<registered market id>`, `defillama:<pool uuid, lowercase>`. A market nobody can ever read is refused here, not at every check.
@@ -238,20 +250,34 @@ export function thresholdOf(rule: MetricRule, comparison: Comparison, raw: unkno
   if (floor < 0 || (floor === 0 && (comparison === 'LT' || comparison === 'GTE')) || ceiling > 0 || (ceiling === 0 && (comparison === 'GT' || comparison === 'LTE'))) return refuse();
   return value;
 }
-const EXTRA: Readonly<Partial<Record<Metric, string>>> = { PRICE_CHANGE: 'reference', PRICE_DIFFERENCE: 'right', APY_DIFFERENCE: 'right', TVL_CHANGE: 'days' };
+const EXTRA: Readonly<Partial<Record<Metric, readonly ('reference' | 'right' | 'days')[]>>> = { PRICE_CHANGE: ['reference'], PRICE_DIFFERENCE: ['right'], APY_DIFFERENCE: ['right'], TVL_CHANGE: ['days'],
+  PRICE_RETURN: ['days'], VOLATILITY: ['days'], EWMA_VOLATILITY: ['days'], BETA: ['right', 'days'] };
+/** Whether a metric is about two things: what is compared, and what it is compared with (`right`). */
+export const comparesTwo = (metric: Metric): boolean => EXTRA[metric]?.includes('right') === true;
+/** The days a metric is measured over, at least and at most, or null for one that is of a moment. */
+export const daysOf = (metric: Metric): { readonly min: number; readonly max: number } | null => !EXTRA[metric]?.includes('days') ? null : metric === 'TVL_CHANGE' ? { min: 1, max: 365 }
+  : { min: metric === 'BETA' ? SERIES_DAYS.beta : SERIES_DAYS.min, max: SERIES_DAYS.max };
+/** Whether a figure comes from daily closes. */
+export const seriesMetric = (metric: Metric): metric is SeriesMetric => metric === 'PRICE_RETURN' || metric === 'VOLATILITY' || metric === 'EWMA_VOLATILITY' || metric === 'BETA';
 const priceDigits = (subject: PriceSubject) => subject.asset === 'TOKEN' ? TOKEN_PRICE_SCALE : PRICE_SCALE;
 function predicateOf(value: unknown): Predicate {
   const metric = (value as Raw).metric as Metric;
   if (typeof metric !== 'string' || !Object.hasOwn(RULES, metric)) return fail('CONDITION_METRIC_UNKNOWN');
-  const extra = EXTRA[metric], raw = closed(value, ['op', 'id', 'metric', 'comparison', 'value', 'subject', ...extra ? [extra] : []]);
+  const extra = EXTRA[metric], raw = closed(value, ['op', 'id', 'metric', 'comparison', 'value', 'subject', ...extra ?? []]);
   const comparison = COMPARISONS.includes(raw.comparison as Comparison) ? raw.comparison as Comparison : invalid();
   const base = { op: 'IS' as const, id: raw.id as string, comparison }, at = (digits = RULES[metric].digits) => thresholdOf(RULES[metric], comparison, raw.value, digits);
+  const overDays = (): number => { const limits = daysOf(metric)!, { days } = raw; return Number.isInteger(days) && (days as number) >= limits.min && (days as number) <= limits.max ? days as number : fail('CONDITION_DAYS_INVALID'); };
   switch (metric) {
     case 'PRICE': { const subject = priceSubject(raw.subject); return { ...base, metric, subject, value: at(priceDigits(subject)) }; }
     case 'PRICE_CHANGE': { const subject = priceSubject(raw.subject); return { ...base, metric, subject, reference: positive(raw.reference, priceDigits(subject)), value: at() }; }
     case 'PRICE_DIFFERENCE': {
       const subject = priceSubject(raw.subject), right = priceSubject(raw.right);
       return priceSubjectKey(subject) === priceSubjectKey(right) ? fail('CONDITION_SUBJECT_INVALID') : { ...base, metric, subject, right, value: at() };
+    }
+    case 'PRICE_RETURN': case 'VOLATILITY': case 'EWMA_VOLATILITY': return { ...base, metric, subject: priceSubject(raw.subject), days: overDays(), value: at() };
+    case 'BETA': {
+      const subject = priceSubject(raw.subject), right = priceSubject(raw.right);
+      return priceSubjectKey(subject) === priceSubjectKey(right) ? fail('CONDITION_SUBJECT_INVALID') : { ...base, metric, subject, right, days: overDays(), value: at() };
     }
     case 'PEG_DEVIATION': {
       const { asset } = closed(raw.subject, ['asset']);
@@ -268,6 +294,11 @@ function predicateOf(value: unknown): Predicate {
       return Number.isInteger(days) && (days as number) >= 1 && (days as number) <= 365 ? { ...base, metric, subject: marketSubject(raw.subject), days: days as number, value: at() } : invalid();
     }
     case 'BALANCE': { const subject = holdingSubject(raw.subject); return { ...base, metric, subject, value: at(Math.min(subject.decimals, 18)) }; }
+    case 'TOTAL_BALANCE': case 'TOTAL_BALANCE_USD': {
+      const subject = holdingSubject(raw.subject);
+      // One that is a single network's own, or in a wallet of one network, has no total: its balance is the figure.
+      return !onSeveralNetworks(subject.network, subject.address) ? fail('CONDITION_ASSET_ONE_NETWORK') : { ...base, metric, subject, value: at(metric === 'TOTAL_BALANCE' ? Math.min(subject.decimals, 18) : 2) };
+    }
     case 'BALANCE_USD': case 'ASSET_ALLOCATION': return { ...base, metric, subject: holdingSubject(raw.subject), value: at() };
     case 'NETWORK_ALLOCATION': return { ...base, metric, subject: { network: conditionNetwork(closed(raw.subject, ['network']).network) }, value: at() };
     case 'IDLE_USD': case 'DEFI_USD': case 'DEBT_USD': case 'NET_USD':
@@ -528,7 +559,7 @@ export function readable(value: string): string {
 }
 /** What was read for a predicate, in its unit ("$2,950.12", "4.21%", "1.5 USDC"). A private one (`privateMetric`) is for its owner's own screen only. */
 export const readingText = (predicate: Predicate, value: string, language: Language): string =>
-  unitText(predicate.metric, metricUnit(predicate.metric) === 'ASSET' ? value : readable(value), predicate.metric === 'BALANCE' ? predicate.subject.symbol : '', language);
+  unitText(predicate.metric, metricUnit(predicate.metric) === 'ASSET' ? value : readable(value), predicate.metric === 'BALANCE' || predicate.metric === 'TOTAL_BALANCE' ? predicate.subject.symbol : '', language);
 export const networkName = (key: string) => networkIdentity(key)?.name ?? key;
 const priceName = (subject: PriceSubject) => subject.asset === 'TOKEN' ? tokenLabel(subject.token) : subject.asset;
 const short = (text: string) => text.length > 14 ? `${text.slice(0, 6)}…${text.slice(-4)}` : text;
@@ -570,6 +601,10 @@ export function subjectText(p: Predicate, language: Language): string {
     case 'PRICE': return say(language, `the ${priceName(p.subject)} price`, `o preço de ${priceName(p.subject)}`);
     case 'PRICE_CHANGE': return say(language, `the change of the ${priceName(p.subject)} price from ${dollars(p.reference, language)}`, `a variação do preço de ${priceName(p.subject)} desde ${dollars(p.reference, language)}`);
     case 'PRICE_DIFFERENCE': return say(language, `the difference of the ${priceName(p.subject)} price from the ${priceName(p.right)} price`, `a diferença do preço de ${priceName(p.subject)} para o preço de ${priceName(p.right)}`);
+    case 'PRICE_RETURN': return say(language, `the change of the ${priceName(p.subject)} price over ${p.days} days`, `a variação do preço de ${priceName(p.subject)} em ${p.days} dias`);
+    case 'VOLATILITY': return say(language, `the volatility of ${priceName(p.subject)} over ${p.days} days, per year,`, `a volatilidade de ${priceName(p.subject)} em ${p.days} dias, ao ano,`);
+    case 'EWMA_VOLATILITY': return say(language, `the volatility of ${priceName(p.subject)} over ${p.days} days with recent days counting more (EWMA), per year,`, `a volatilidade de ${priceName(p.subject)} em ${p.days} dias com peso maior nos dias recentes (EWMA), ao ano,`);
+    case 'BETA': return say(language, `the beta of ${priceName(p.subject)} against ${priceName(p.right)} over ${p.days} days`, `o beta de ${priceName(p.subject)} em relação a ${priceName(p.right)} em ${p.days} dias`);
     case 'PEG_DEVIATION': return say(language, `the distance of ${p.subject.asset} from $1`, `a distância de ${p.subject.asset} até $1`);
     case 'APY': return its('the APY', 'o APY', of(yieldName(p.subject, language), language));
     case 'APY_BASE': return its('the APY without rewards', 'o APY sem recompensas', of(yieldName(p.subject, language), language));
@@ -583,6 +618,8 @@ export function subjectText(p: Predicate, language: Language): string {
       `a variação do TVL de ${marketName(p.subject, language)} em ${p.days} ${p.days === 1 ? 'dia' : 'dias'}`);
     case 'BALANCE': return say(language, `your wallet balance of ${holdingName(p.subject, language)}`, `seu saldo na carteira de ${holdingName(p.subject, language)}`);
     case 'BALANCE_USD': return say(language, `the value of your wallet balance of ${holdingName(p.subject, language)}`, `o valor do seu saldo na carteira de ${holdingName(p.subject, language)}`);
+    case 'TOTAL_BALANCE': return say(language, `your balance of ${p.subject.symbol} across your wallet’s networks`, `seu saldo de ${p.subject.symbol} somado nas redes da sua carteira`);
+    case 'TOTAL_BALANCE_USD': return say(language, `the value of your ${p.subject.symbol} across your wallet’s networks`, `o valor do seu ${p.subject.symbol} somado nas redes da sua carteira`);
     case 'ASSET_ALLOCATION': return say(language, `the share of ${holdingName(p.subject, language)} in your priced assets`, `a parte de ${holdingName(p.subject, language)} nos seus ativos com preço`);
     case 'NETWORK_ALLOCATION': return say(language, `the share of ${networkName(p.subject.network)} in your priced assets`, `a parte da ${networkName(p.subject.network)} nos seus ativos com preço`);
     case 'IDLE_USD': return say(language, 'the value in your wallet outside positions', 'o valor na sua carteira fora de posições');
@@ -600,7 +637,7 @@ export function subjectText(p: Predicate, language: Language): string {
 }
 /** One comparison as a clause without "if": "the ETH price is below $3,000". */
 export function predicateText(p: Predicate, language: Language): string {
-  const value = unitText(p.metric, p.value, p.metric === 'BALANCE' ? p.subject.symbol : '', language);
+  const value = unitText(p.metric, p.value, p.metric === 'BALANCE' || p.metric === 'TOTAL_BALANCE' ? p.subject.symbol : '', language);
   switch (p.metric) {
     case 'PEG_DEVIATION': {
       const [en, pt] = { LT: ['less than', 'a menos de'], LTE: ['at most', 'a no máximo'], GT: ['more than', 'a mais de'], GTE: ['at least', 'a pelo menos'] }[p.comparison] as [string, string];

@@ -21,13 +21,11 @@ export type GuardianAsk = { readonly question: GuardianQuestion; readonly text: 
 /** One sentence for each thing that can be open. {0}: what the person wrote, or the figure it is about. */
 const ASKED: Readonly<Record<GuardianQuestionCode, string>> = Object.freeze({
   TYPE: 'What should FloFi watch?', VALUE: 'Which number for {0}?', LEVEL: 'Which number for {0}?', POINTS: 'Is {0} in percentage points?', PERCENT: 'Do you mean {0}?', USD: 'How much is that in US dollars?',
-  READING: 'Which number is {0}?', DIRECTION: 'Above or below {0}?', RATE: 'The loan rate or the deposit rate?', PEG: 'FloFi watches the distance from $1, up or down. More than {0}?',
+  READING: 'Which number is {0}?', DIRECTION: 'Above or below {0}?', RATE: 'The loan rate or the deposit rate?', PEG: 'FloFi watches the distance from the peg, up or down. More than {0}?',
   HOLD: 'Is “{0}” about all of it, or only the last part?', TIME: 'For how long, from 5 minutes to 7 days?', WINDOW: 'FloFi measures the change from its first check. Go on that way?', TIMES: 'Which days and hours?',
   GROUPING: 'Write it again with only “and”, or only “or”.', TOO_MANY: 'One Guardian compares at most {0} figures. Which ones should it keep?', ONE_KIND: 'One Guardian watches one kind of position. Ask for one at a time.',
   RECIPE: 'What should FloFi prepare?', AMOUNT: 'FloFi works out the amount when you open the alert. Go on without {0}?', TARGET: 'Until which health factor or LTV?', CONVERT_TO: 'Convert into which coin?',
   NOT_STATED: 'Only Aave states a health factor. What should FloFi watch instead?', WIDTH: 'Is {0} on each side of the price, or in total?', SLIPPAGE: 'Which max price difference, from 0.01% to 3%?', WHICH: 'Which number should change?', NOT_OFFERED: 'FloFi does not have that figure.' });
-const REFUSED: Readonly<Record<NonNullable<GuardianQuestion['thing']>, string>> = Object.freeze({
-  IMPERMANENT_LOSS: 'FloFi does not measure impermanent loss.', POOL_YIELD: 'FloFi does not measure the yield of a pool.', OTHER_CURRENCY: 'FloFi only watches coins pegged to the US dollar.' });
 /** What stops a request comes before what only completes it, and what it watches before what it prepares. */
 const ORDER: readonly GuardianQuestionCode[] = ['NOT_OFFERED', 'ONE_KIND', 'TOO_MANY', 'TYPE', 'GROUPING', 'NOT_STATED', 'RATE', 'READING', 'USD', 'PERCENT', 'POINTS', 'LEVEL', 'VALUE', 'DIRECTION', 'PEG', 'WINDOW', 'TIME', 'TIMES', 'HOLD',
   'WHICH', 'RECIPE', 'AMOUNT', 'CONVERT_TO', 'TARGET', 'WIDTH', 'SLIPPAGE'];
@@ -44,7 +42,7 @@ const STEP_WORDS: Readonly<Record<GuardianRecipe['kind'], Said>> = { REPAY: ['a 
 /** How a request names each figure, so the reader finds that one and no other. Absent: no word tells it from the others beside it. */
 export const METRIC_PHRASES: Readonly<Partial<Record<GuardianMetric, Said>>> = { HEALTH_FACTOR: ['health factor', 'fator de saúde'], LTV: ['LTV', 'LTV'], LIQUIDATION_DISTANCE: ['distance to liquidation', 'distância até a liquidação'],
   COLLATERAL_USD: ['collateral', 'garantia'], DEBT_USD: ['debt', 'dívida'], BORROW_APY: ['borrow rate', 'taxa do empréstimo'], SUPPLY_APY: ['deposit rate', 'taxa do depósito'],
-  MARKET_LIQUIDITY_USD: ['available liquidity', 'liquidez disponível'], RANGE_DISTANCE: ['range edge', 'borda da faixa'], POSITION_USD: ['position value', 'valor da posição'], POOL_TVL_USD: ['TVL', 'TVL'],
+  IMPERMANENT_LOSS: ['impermanent loss', 'perda impermanente'], MARKET_LIQUIDITY_USD: ['available liquidity', 'liquidez disponível'], RANGE_DISTANCE: ['range edge', 'borda da faixa'], POSITION_USD: ['position value', 'valor da posição'], POOL_TVL_USD: ['TVL', 'TVL'],
   FEES_USD: ['fees to collect', 'taxas a coletar'], PEG_DEVIATION: ['peg', 'paridade'], EXPOSURE_USD: ['exposure', 'exposição'], MARKET_APY_BASE: ['base APY', 'APY base'], MARKET_APY_REWARD: ['rewards APY', 'APY de recompensas'],
   MARKET_TVL_USD: ['TVL', 'TVL'], AVAILABLE_BALANCE: ['idle balance', 'saldo parado'], AVAILABLE_USD: ['idle balance', 'saldo parado'], BEST_APY: ['APY', 'APY'] };
 /** The coins FloFi can convert into: the issuers' own (`price-assets.ts`). */
@@ -150,7 +148,7 @@ export function guardianQuestion(message: string, missing: readonly GuardianQues
   const quote = place.number ? message.slice(place.number.at, place.number.end) : '', counted = (unit: GuardianAmount['unit']) => amount?.value ? shown(amount.value, unit, amount.symbol, language) : quote;
   const text = (): string => {
     switch (code) {
-      case 'NOT_OFFERED': return t(question.thing ? REFUSED[question.thing] : ASKED.NOT_OFFERED);
+      case 'NOT_OFFERED': return t(ASKED.NOT_OFFERED);
       case 'VALUE': case 'LEVEL': return metric ? t(ASKED[code], guardianMetricText(metric, language)) : t('Which number?');
       case 'POINTS': case 'PERCENT': case 'PEG': return t(ASKED[code], counted('PERCENT'));
       case 'READING': return t(ASKED.READING, quote);

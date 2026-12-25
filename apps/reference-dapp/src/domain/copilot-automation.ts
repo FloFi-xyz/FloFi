@@ -522,6 +522,8 @@ export function automationCapabilityIssue(input: AutomationInput, capabilities: 
   // BUILD-FLOFI-UX-AUTOMATION-001: a route this deployment does not hand off says why, from the server's own closed reason (real funds off by
   // policy, a wallet of the other kind, a flow not enabled), instead of one sentence for every cause.
   const blocked = (reason: string | null | undefined) => reason && Object.hasOwn(ERROR_TEXT, reason) && ERROR_TEXT[reason] || 'This action is not enabled on this deployment.';
+  // An operation or a workflow repeated whole: the server names the step it cannot hand over; here only whether it repeats them at all.
+  if (action?.kind === 'PLAN') return capabilities.plans?.executable ? null : blocked(capabilities.plans?.reason ?? 'WORKFLOW_RUNS_NOT_ENABLED');
   if (action?.kind === 'SUPPLY') {
     const market = capabilities.supplies?.find(item => item.network === action.network);
     return !market?.executable ? blocked(market?.reason) : market.assets.includes(action.asset) ? null : ERROR_TEXT.AUTOMATION_SUPPLY_ASSET_UNSUPPORTED!;

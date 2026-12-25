@@ -248,13 +248,12 @@ export function signingGate(store: Pick<AccountStore, 'consumeProof'>, wallets: 
         // Loaded only for an external step: Next's request APIs are absent where this module is imported outside a request.
         const [{ readDeveloperConfig }, { currentSolanaSession, currentWalletSession }] = await Promise.all([
           import('../developer/config.ts'), import('../server/session-principal.ts')]);
+        // A partner's step needs live mode; an automation's needs its own open occurrence instead. Both need the wallet's own session.
         const config = readDeveloperConfig(process.env);
-        if (!config.enabled || !config.live) return { ok: false, code: 'LIVE_MODE_DISABLED' };
-        const session = await (request.ecosystem === 'solana' ? currentSolanaSession() : currentWalletSession());
-        if (session?.account !== resolved.value.owner) return { ok: false, code: 'WALLET_SESSION_REQUIRED' };
+        const session = await (request.ecosystem === 'solana' ? currentSolanaSession() : currentWalletSession()), proven = session?.account === resolved.value.owner ? session.account : null;
         const host = await platformStateHost(process.env);
         const code = await externalWalletRequestRefusal(host.db, { tenantId: host.tenantId, workflowId: workflow.workflowId,
-          flow: backendFlowOf(context.flow), executionId: context.runId, principal: session.account, live: true, record });
+          flow: backendFlowOf(context.flow), executionId: context.runId, principal: proven, live: config.enabled && config.live, record, sends: true }) ?? (proven ? null : 'WALLET_SESSION_REQUIRED');
         if (code) return { ok: false, code };
       }
       const deliveryRefusal = await managedOwnerDeliveryRefusal(context, resolved.value.owner, record);

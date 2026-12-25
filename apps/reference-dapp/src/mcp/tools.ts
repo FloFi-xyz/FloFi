@@ -397,7 +397,7 @@ function schemasFor(scope: NetworkScope) {
     journalLimit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })) }, strict),
   evidence: Type.Object({ executionId: ExecutionId }, strict),
   // BUILD-FLOFI-UNIVERSAL-CHANNELS-001: account reads. No input names a wallet: they read the account's own linked wallets only.
-  portfolio: Type.Object({ positions: Type.Optional(Type.Boolean({ description: 'Also read protocol positions (Aave, Uniswap, Orca, and on Solana Kamino Lend and Jupiter Lend). Default true.' })) }, strict),
+  portfolio: Type.Object({ positions: Type.Optional(Type.Boolean({ description: 'Also read protocol positions (Aave, Uniswap, Orca, Raydium, and on Solana Kamino Lend and Jupiter Lend). Default true.' })) }, strict),
   // BUILD-FLOFI-INTELLIGENCE-001: an outcome in the user's own terms; FloFi plans the steps from its registries. Assets are symbols or whole names.
   plan: Type.Object({ goal: Type.Object({
     sourceNetwork: Type.Optional(NetworkFilter), sourceAsset: Type.Optional(Type.String({ minLength: 1, maxLength: 80, pattern: '^[A-Za-z0-9][A-Za-z0-9 .&\'-]*$',
@@ -1087,7 +1087,7 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
   });
 
   // ── Automations: read-only. Managing an automation (create, pause, resume, archive, change) is the owner's, in the FloFi app ───────────────
-  register('list_automation_types', 'Automation types', 'The kinds of FloFi automation (SCHEDULED_DCA recurring buy or Aave V3 deposit, PRICE_TRIGGER, DAILY_WATCH) in FloFi\'s ' +
+  register('list_automation_types', 'Automation types', 'The kinds of FloFi automation (SCHEDULED_DCA a recurring buy, Aave V3 deposit or repeated operation or workflow, PRICE_TRIGGER, DAILY_WATCH) in FloFi\'s ' +
     'words, how each occurrence is authorized (CONFIRM_EACH_TIME: the owner confirms every execution in their own wallet), that delegated execution is ' +
     'retired, and FloFi\'s answers to common questions. Static and read-only: creating, activating or changing an automation is done by the owner in the ' +
     'FloFi app; MCP cannot create, pause, resume, archive or approve one. A condition can be read here and is written in FloFi.', Schemas.language, pure,
@@ -1168,7 +1168,7 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
   register('get_portfolio', 'Portfolio and positions', 'Read-only portfolio of the account\'s linked wallets on the mainnets this deployment enables. `summary` is the total over ' +
     'all of them (net worth, assets in wallets and in DeFi, debt, allocation by network, asset and protocol, lending risk, fees to collect, tokens outside FloFi\'s list and what ' +
     'could not be read), computed by the same service as the FloFi app, and `display` says it in EN and PT. `wallets` holds each wallet\'s balances (validated token catalogs) and, ' +
-    'unless positions is false, its Aave, Uniswap, Orca, Kamino Lend and Jupiter Lend positions (lending risk in each protocol\'s own terms, never an Aave health factor for ' +
+    'unless positions is false, its Aave, Uniswap, Orca, Raydium, Kamino Lend and Jupiter Lend positions (lending risk in each protocol\'s own terms, never an Aave health factor for ' +
     'Solana). USD comes from FloFi\'s verified price feed first, and from CoinGecko\'s price of the exact contract or mint where no feed serves the asset (priceSource says ' +
     'which); an asset with neither has no value, never an estimate. In `summary`, a token outside FloFi\'s list counts only when CoinGecko also states its market cap or FloFi ' +
     'registers it as a dollar coin: otherwise it has no value there, even where a price is quoted, and its reason or `notCounted` says so. Only linked wallets can be read (get_account); what could not be read is reported so, never as zero. ' +

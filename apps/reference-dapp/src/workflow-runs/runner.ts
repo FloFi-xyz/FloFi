@@ -31,7 +31,7 @@ import { selectPendingBridge } from '../platform/preview.ts';
 import { PlatformRefusal } from '../platform/refusal.ts';
 import { BEST_BRIDGE_ENGINE_VERSION, evaluateGates, handoffFindings, type HandoffPolicy } from '../mcp/execution.ts';
 import type { McpRuntime as EngineRuntime } from '../mcp/runtime.ts';
-import { executionStep, isLiveDeveloperRun } from './external-step.ts';
+import { executionStep, hasOwnStepIdentity, isLiveDeveloperRun } from './external-step.ts';
 import { observeOwnerStep, type StepVerdict } from './observe.ts';
 import { amountsAvailable } from './received-amounts.ts';
 import { BITCOIN_ORIGIN_FLOW, bitcoinOriginExpectation, bitcoinOriginNamespace, isBitcoinOriginStrategy, observeBitcoinOriginStep,
@@ -212,7 +212,7 @@ async function confirmPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
       if (run.expiresAt <= now) return stopBefore(deps, run, steps, k, 'WORKFLOW_RUN_EXPIRED');
       return settled(run, READY_RECHECK_MS);
     case 'AWAITING_OWNER': case 'UNCERTAIN': {
-      const liveDeveloper = isLiveDeveloperRun(run);
+      const pinned = hasOwnStepIdentity(run);
       let verdict: StepVerdict;
       if (isBitcoinOriginStrategy(step.strategy)) {
         // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: observed by its bound btcx run through the account-scoped Bitcoin flow (never by wallet).
@@ -221,10 +221,10 @@ async function confirmPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
       } else {
         const network = networkOf(step.strategy!), wallet = run.wallets[namespaceOf(network)];
         if (!wallet) return { ...settled(run, ADVANCE_RETRY_MS), code: 'WORKFLOW_RUN_WALLET_MISSING' };
-        const pinnedExecutionId = liveDeveloper && step.outcome?.kind === 'OWNER_RUN' ? step.outcome.executionId : null;
+        const pinnedExecutionId = pinned && step.outcome?.kind === 'OWNER_RUN' ? step.outcome.executionId : null;
         verdict = await observeOwnerStep(deps.runtime, { flow: step.flow!, wallet, workflowHash: step.workflowHash!, claimedAt: step.claimedAt!,
           chain: NETWORK_CHAINS[network], now, ownerWallets: run.wallets,
-          ...(pinnedExecutionId ? { pinnedExecutionId } : {}) });
+          ...(pinnedExecutionId ? { pinnedExecutionId } : {}), ...run.requester.kind === 'AUTOMATION_RULE' ? { gated: true } : {} });
       }
       if ((verdict.verdict === 'OPEN' || verdict.verdict === 'UNAVAILABLE') && step.code === OWNER_EXECUTION_CLAIMED)
         return afterAttention(deps, run, OWNER_EXECUTION_CLAIMED);
@@ -235,12 +235,15 @@ async function confirmPass(deps: RunnerDeps, run: RunRecord): Promise<Pass> {
         // for weeks. Past its run's expiry (plus a margin), a step whose own flow recorded NO run for it was never prepared, so no wallet request for
         // it exists: it is blocked like an unsigned READY step. Any recorded flow run (prepared, refused, failed before sending) keeps it observed.
         // BUILD-FLOFI-PRODUCT-FIX-006 (P02): the same for an owner step of a user-funded run, which is how one transfer runs now.
-        if ((run.mode === 'CONFIRM_EACH_STEP' || run.mode === 'USER_FUNDED') && step.state === 'AWAITING_OWNER' && verdict.runs === 0 && !verdict.truncated
-            && now.getTime() >= run.expiresAt.getTime() + OWNER_STEP_EXPIRY_GRACE_MS) return expireUnpreparedOwnerStep(deps, run, steps, k);
+        // BUILD-FLOFI-AUTOMATION-COMPLETE-001: a step with an identity of its own is asked of a wallet only through a gate that refuses past the expiry, so one that was only
+        // simulated ends too. The first step of an automation ends with its occurrence: nothing can be asked for it any more.
+        const unsent = verdict.runs === 0 || pinned && verdict.asked === 0, past = now.getTime() >= run.expiresAt.getTime() + OWNER_STEP_EXPIRY_GRACE_MS;
+        if ((run.mode === 'CONFIRM_EACH_STEP' || run.mode === 'USER_FUNDED') && step.state === 'AWAITING_OWNER' && unsent && !verdict.truncated
+            && (past || pinned && k === 0 && await deps.store.automationFirstStepClosed(run, now))) return expireUnpreparedOwnerStep(deps, run, steps, k);
         return settled(run, OPEN_RECHECK_MS);
       }
       if (verdict.verdict === 'UNCERTAIN') {
-        if (liveDeveloper) {
+        if (pinned) {
           const result = await deps.store.settleOwnerStep(run.runId, k, 'UNCERTAIN', verdict.outcome, verdict.code);
           if (result === 'MOVED') return { ...settled(run), progressed: true };
           return afterAttention(deps, run, result === 'CLAIMED' ? OWNER_EXECUTION_CLAIMED : verdict.code);

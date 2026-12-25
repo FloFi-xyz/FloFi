@@ -7,15 +7,17 @@
  * A change keeps everything nobody named: the ids of the parts of a condition stay, because the clocks of "for 2 hours" are kept by them (`automations/expression.ts`). Pure: no I/O.
  */
 import { formatScaled, parseScaled, truncateDecimal } from '../automations/decimal.ts';
-import { movedBy, validateAutomationInput, type ActionRequest, type AutomationInput } from '../automations/definition.ts';
+import { movedBy, planBy, validateAutomationInput, type ActionRequest, type AutomationInput } from '../automations/definition.ts';
 import { actionText, ERROR_TEXT, formatWhen, OUTCOME_LABEL, scheduleText, tokenLabel, usd } from '../automations/explain.ts';
 import { dayName, inUnit, metricUnit, predicatesOf, type Predicate, type TimeWindow } from '../automations/expression.ts';
 import { bindingViolation } from '../automations/limits.ts';
+import { movedOf, operationOf, planSlippage, planText, withAmount } from '../automations/plan.ts';
+import type { StrategySpec } from '../engine/strategy-spec';
 import { isSupplyNetwork, SUPPLY_PROTOCOL, supplyReserve } from '../automations/supply.ts';
 import type { ObservationView, OccurrenceView, RuleHistoryView, RuleView } from '../automations/views.ts';
 import type { Language } from '../i18n/language.ts';
 import { translate } from '../i18n/translate.ts';
-import { amountQuestion, amountTheirs, amountUnit, ANY_RULE, assetSymbol, capped, conditionDraft, refusalOf, RULE_WEEKDAYS, ruleName, RuleResolver, same, tokenAsked, tradedName, Unwritten, type AutomationOp, type ChangeCall, type ManageCall, type RuleAbout, type RuleChange, type RuleContext, type RulePick, type RulesOutcome, type RuleStep, type RuleTarget, type RuleUnit } from './automation-rules.ts';
+import { amountQuestion, amountTheirs, amountUnit, ANY_RULE, assetSymbol, capped, conditionDraft, refusalOf, RULE_WEEKDAYS, ruleName, RuleResolver, same, scheduleShapeOf, tokenAsked, tradedName, Unwritten, type AutomationOp, type ChangeCall, type ManageCall, type RuleAbout, type RuleChange, type RuleContext, type RulePick, type RulesOutcome, type RuleStep, type RuleTarget, type RuleUnit } from './automation-rules.ts';
 import { inTimeZone, timeZoneOf } from './automation-zone.ts';
 import { conditionSentence, intervalOf, numbered, protocolWords } from './condition-authoring.ts';
 import { addCards, addHold, changeCard, checkDraft, draftOf, draftSentence, idMaker, removeModifier, ruleCondition, setCore, setHold, unwrap, type DraftNode, type DraftPredicate } from './condition-draft.ts';
@@ -55,9 +57,9 @@ function isAbout({ action, condition, expression, watch }: RuleView, asset: stri
   return [action && (action.side === 'SELL' ? action.inputAsset : action.outputAsset), condition?.asset, ...watch?.assets ?? [], ...tokens].some(name => name?.toLowerCase() === asset)
     || own?.kind === 'READABLE' && predicatesOf(own.expression.root).some(p => names(p, [word({ k: 'ASSET', symbol: asset, network: null, placed: false })]));
 }
-const KIND_OF = { CONDITION: 'PRICE_TRIGGER', RECURRING_TRADE: 'SCHEDULED_DCA', RECURRING_DEPOSIT: 'SCHEDULED_DCA', PRICE_REPORT: 'DAILY_WATCH' } as const satisfies Record<NonNullable<RuleTarget['kind']>, RuleView['kind']>;
+const KIND_OF = { CONDITION: 'PRICE_TRIGGER', RECURRING_TRADE: 'SCHEDULED_DCA', RECURRING_DEPOSIT: 'SCHEDULED_DCA', RECURRING_PLAN: 'SCHEDULED_DCA', PRICE_REPORT: 'DAILY_WATCH' } as const satisfies Record<NonNullable<RuleTarget['kind']>, RuleView['kind']>;
 /** Whether a rule is of the kind the person named: a recurring deposit is no purchase, and a purchase is no deposit. */
-const isKind = ({ kind, action }: RuleView, named: NonNullable<RuleTarget['kind']>): boolean => kind === KIND_OF[named] && Boolean(action?.protocol) === (named === 'RECURRING_DEPOSIT');
+const isKind = ({ kind, action }: RuleView, named: NonNullable<RuleTarget['kind']>): boolean => kind === KIND_OF[named] && Boolean(action?.protocol) === (named === 'RECURRING_DEPOSIT') && (kind !== 'SCHEDULED_DCA' || Boolean(action?.plan) === (named === 'RECURRING_PLAN'));
 /** What can be done to several automations with one press. */
 const EVERY: ReadonlySet<string> = new Set(['LIST', 'PAUSE', 'RESUME', 'ARCHIVE']);
 export type Targeted = { readonly kind: 'ONE'; readonly rule: OwnedRule } /** `all`: the operation is about every one of them; otherwise the person picks one. */ | { readonly kind: 'MANY'; readonly rules: readonly OwnedRule[]; readonly all: boolean }
@@ -89,7 +91,8 @@ export const CHANGE_TEXT = {
   WHICH_VALUE: { EN: 'Which value do you mean?', PT: 'Qual valor você quer?' }, WHICH_DAY: { EN: 'On which day?', PT: 'Em qual dia?' }, JOIN: { EN: 'Should all of these be true (and), or is any one of them enough (or)?', PT: 'Todas precisam ser verdade (e), ou qualquer uma já basta (ou)?' },
   NO_PART: { EN: 'Nothing in this automation fits that change. It is: {0}', PT: 'Nada nesta automação corresponde a essa mudança. Ela é: {0}' }, ONLY_ONE: { EN: 'That is its only condition. Archive the automation instead, or say what the condition should be.', PT: 'Essa é a única condição. Arquive a automação, ou diga qual deve ser a condição.' },
   NO_TRADE: { EN: 'This automation only notifies you: it has no amount, network or price difference to change.', PT: 'Esta automação só avisa você: ela não tem valor, rede nem diferença de preço para mudar.' }, NO_SCHEDULE: { EN: 'This automation follows a condition, not a schedule.', PT: 'Esta automação segue uma condição, não um horário.' },
-  NO_CONDITION: { EN: 'This automation follows a schedule, not a condition.', PT: 'Esta automação segue um horário, não uma condição.' }, PLAN: { EN: 'This automation runs a saved plan. Change the amount or the network in the plan.', PT: 'Esta automação usa um plano salvo. Mude o valor ou a rede no plano.' },
+  NO_CONDITION: { EN: 'This automation follows a schedule, not a condition.', PT: 'Esta automação segue um horário, não uma condição.' }, WHOLE: { EN: 'This automation repeats a whole operation. Here you can change its schedule, and its amount when it is a single one. For the rest, change the plan and create the automation again.', PT: 'Esta automação repete uma operação inteira. Aqui só mudam o valor e o horário. Para o resto, mude o plano e crie a automação de novo.' },
+  PLAN: { EN: 'This automation runs a saved plan. Change the amount or the network in the plan.', PT: 'Esta automação usa um plano salvo. Mude o valor ou a rede no plano.' },
   TOKEN_NETWORK: { EN: 'This token is only on its own network. Create another automation for the other one.', PT: 'Este token existe só na rede dele. Crie outra automação para a outra rede.' }, SEVERAL: { EN: 'This condition joins its parts in more than one way. Change it on the Automations page.', PT: 'Esta condição junta as partes de mais de um jeito. Mude na página Automações.' },
   SAME: { EN: 'It is already like that.', PT: 'Já está assim.' }, PAGE: { EN: 'This automation cannot be changed here. Open it on the Automations page.', PT: 'Esta automação não pode ser mudada aqui. Abra na página Automações.' }, ZERO: { EN: 'The amount has to stay above zero.', PT: 'O valor precisa ficar acima de zero.' },
   AMOUNT_IN: { EN: 'The amount of this automation is in {0}. Say how much {0}.', PT: 'O valor desta automação é em {0}. Diga quanto em {0}.' }, END: { EN: 'The end date of a saved automation cannot change. Create another one.', PT: 'A data final de uma automação salva não pode mudar. Crie outra.' },
@@ -99,6 +102,7 @@ export const CHANGE_TEXT = {
   PAUSED: { EN: 'Paused: {0}.', PT: 'Pausada: {0}.' }, RESUMED: { EN: 'Resumed: {0}.', PT: 'Retomada: {0}.' }, ARCHIVED: { EN: 'Archived: {0}.', PT: 'Arquivada: {0}.' }, UPDATED: { EN: 'Saved: {0}.', PT: 'Salva: {0}.' }, PART_DONE: { EN: '{0} of {1} done.', PT: '{0} de {1} feitas.' }, WAITING: { EN: 'Waiting until {0}', PT: 'Esperando até {0}' },
   DISMISSED: { EN: 'Dismissed: {0}.', PT: 'Dispensada: {0}.' }, NOT_CREATED: { EN: 'The automation was not created. {0}', PT: 'A automação não foi criada. {0}' }, MAYBE_SAVED: { EN: 'That automation may already be saved: the answer did not arrive. Try again in a moment.', PT: 'Essa automação pode já estar salva: a resposta não chegou. Tente de novo em instantes.' }, CREATED: { EN: 'Automation created: {0}.', PT: 'Automação criada: {0}.' }, HISTORY_NONE: { EN: 'Nothing was recorded yet.', PT: 'Nada foi registrado ainda.' },
   DAYS_LEAVE: { EN: 'These days leave: {0}.', PT: 'Estes dias saem: {0}.' }, DAYS_BACK: { EN: 'These days leave the exception: {0}.', PT: 'Estes dias saem da exceção: {0}.' },
+  WHICH_MONTH_DAY: { EN: 'On which day of the month? Say it and I show the change.', PT: 'Em que dia do mês? Diga e eu mostro a mudança.' },
   AMOUNT: { EN: 'The amount: {0}', PT: 'O valor: {0}' }, CONDITION: { EN: 'The condition: {0}', PT: 'A condição: {0}' },
 } as const;
 export type ChangeTextKey = keyof typeof CHANGE_TEXT;
@@ -127,8 +131,8 @@ const saidOf = (about: RuleAbout): readonly Word[] => [...about.metric ? [word({
   ...about.protocol ? [word({ k: 'PROTOCOL', name: protocolWords(about.protocol), token: null })] : [], ...about.network ? [word({ k: 'NETWORK', network: about.network })] : []];
 const fitsUnit = (unit: RuleUnit | null, op: RuleStep, wants: ReturnType<typeof metricUnit>): boolean => wants !== 'STATE' && (unit === null || unit === wants || unit === 'POINTS' && wants === 'PERCENT' || unit === 'PERCENT' && (op !== 'SET' || wants === 'POINTS'));
 /** Signed from where they start, so a fall is below zero and a rise above it: a number and its side always say the same of these. */
-const SIGNED: ReadonlySet<Predicate['metric']> = new Set(['PRICE_CHANGE', 'TVL_CHANGE']);
-const CHANGING: ReadonlySet<Predicate['metric']> = new Set(['PRICE_CHANGE', 'TVL_CHANGE', 'PRICE_DIFFERENCE', 'APY_DIFFERENCE']);
+const SIGNED: ReadonlySet<Predicate['metric']> = new Set(['PRICE_CHANGE', 'TVL_CHANGE', 'PRICE_RETURN']);
+const CHANGING: ReadonlySet<Predicate['metric']> = new Set(['PRICE_CHANGE', 'TVL_CHANGE', 'PRICE_RETURN', 'PRICE_DIFFERENCE', 'APY_DIFFERENCE']);
 
 /** The ids new parts get beside the ones there are. */
 function freshIds(node: DraftNode, root: DraftNode | null): DraftNode {
@@ -138,8 +142,16 @@ function freshIds(node: DraftNode, root: DraftNode | null): DraftNode {
 }
 type Route = Extract<ActionRequest, { kind: 'ROUTE' }>;
 /** What an automation moves by itself: a trade, or a deposit in Aave V3 (KAN-114). */
-type Moved = Route | Extract<ActionRequest, { kind: 'SUPPLY' }>;
-const sideOf = (action: Moved): 'BUY' | 'SELL' | 'DEPOSIT' => action.kind === 'SUPPLY' ? 'DEPOSIT' : action.side;
+type Moved = Route | Extract<ActionRequest, { kind: 'SUPPLY' }> | Operation;
+/** The one operation a plan repeats, when a single number of a single asset says how much of it: that number can change, and nothing else of it here. */
+type Operation = { readonly kind: 'OPERATION'; readonly asset: string; readonly amount: string; readonly network: string; readonly step: StrategySpec };
+const movedAs = (action: ActionRequest | null): Moved | null => {
+  if (!action || action.kind === 'SAVED_WORKFLOW') return null;
+  if (action.kind !== 'PLAN') return action;
+  const own = operationOf(action.strategy);
+  return own && { kind: 'OPERATION', ...own, network: own.step.action === 'bridge' ? own.step.sourceNetwork : own.step.network };
+};
+const sideOf = (action: Moved): 'BUY' | 'SELL' | 'DEPOSIT' | 'OPERATION' => action.kind === 'SUPPLY' ? 'DEPOSIT' : action.kind === 'OPERATION' ? 'OPERATION' : action.side;
 class Edit {
   readonly before: AutomationInput;
   readonly ctx: RuleContext;
@@ -173,8 +185,8 @@ class Edit {
   sentence(): string { return this.root ? this.say(this.root) : ruleSentence(this.before, this.language); }
   say(node: DraftNode): string { return draftSentence(node, this.every, this.language, this.zone).text; }
   condition(): DraftNode { return this.root ?? this.stop('NO_CONDITION'); }
-  moved(): Moved { return this.action && this.action.kind !== 'SAVED_WORKFLOW' ? this.action : this.stop(this.action ? 'PLAN' : 'NO_TRADE'); }
-  /** A deposit has no price difference. */ route(): Route { const action = this.moved(); return action.kind === 'ROUTE' ? action : this.stop('NO_PART', this.sentence()); }
+  moved(): Moved { return movedAs(this.action) ?? this.stop(!this.action ? 'NO_TRADE' : this.action.kind === 'PLAN' ? 'WHOLE' : 'PLAN'); }
+  /** A deposit has no price difference. */ route(): Route { const action = this.moved(); return action.kind === 'ROUTE' ? action : this.stop(action.kind === 'OPERATION' ? 'WHOLE' : 'NO_PART', this.sentence()); }
   comparisons(about: RuleAbout | null): readonly DraftPredicate[] {
     const root = this.condition(), check = checkDraft(root, this.every, this.zone, this.ctx.now), saved = check.ok ? predicatesOf(check.expression.root) : [], leaves = leavesOf(root);
     return about ? leaves.filter(leaf => { const p = saved.find(({ id }) => id === leaf.id); return p && names(p, saidOf(about)); }) : leaves;
@@ -207,22 +219,25 @@ class Edit {
       case 'AMOUNT': return this.amount(change);
       case 'SLIPPAGE': this.action = { ...this.route(), slippageBps: Number(change.value) }; return;
       case 'NETWORK': { const action = this.moved();
+        if (action.kind === 'OPERATION') return this.stop('WHOLE');
         if (action.kind === 'SUPPLY') { const { network } = change;
           if (!isSupplyNetwork(network) || !supplyReserve(network, action.asset)) throw new Stop({ kind: 'REFUSED', text: translate(this.language, ERROR_TEXT.AUTOMATION_SUPPLY_ASSET_UNSUPPORTED!) });
           this.action = { ...action, network }; return; }
         if (action.asset === 'TOKEN') return this.stop('TOKEN_NETWORK'); if (action.asset === 'BTC') return this.stop('PAGE');
         const next = { ...action, network: change.network } as Exclude<Route, { asset: 'TOKEN' }>, issue = routeIssue(next as Parameters<typeof routeIssue>[0]) ?? ((change.network === 'solana') === (this.namespace === 'solana') ? null : ERROR_TEXT.AUTOMATION_WALLET_NAMESPACE_MISMATCH!);
         if (issue) throw new Stop({ kind: 'REFUSED', text: translate(this.language, issue) }); this.action = next; return; }
-      case 'SCHEDULE': { const schedule = this.schedule ?? this.stop('NO_SCHEDULE'), frequency = change.frequency ?? schedule.frequency, time = change.time ?? schedule.time;
-        const weekday = frequency === 'DAILY' ? null : change.weekday ? RULE_WEEKDAYS.indexOf(change.weekday) + 1 : schedule.weekday ?? this.one(i, 'WHICH_DAY', WEEKDAYS.map((day, at) => ({ label: translate(this.language, day), choice: `day:${at + 1}`, value: at + 1 })));
-        this.schedule = { ...schedule, frequency, weekday, time }; return; }
+      case 'SCHEDULE': { const schedule = this.schedule ?? this.stop('NO_SCHEDULE'), of = (said: typeof change) => scheduleShapeOf(said, schedule, this.zone, this.ctx.now);
+        let shape = of(change);
+        if (shape === 'WEEKDAY') shape = of({ ...change, weekday: this.one(i, 'WHICH_DAY', WEEKDAYS.map((day, at) => ({ label: translate(this.language, day), choice: `day:${at + 1}`, value: RULE_WEEKDAYS[at]! }))) });
+        if (typeof shape === 'string') return this.stop('WHICH_MONTH_DAY');
+        this.schedule = { ...shape, timezone: schedule.timezone } as typeof schedule; return; }
       case 'INTERVAL': this.condition(); this.every = Number(change.minutes); return;
       case 'TIMEZONE': this.zone = change.timezone; return;
       case 'RENAME': this.name = change.name; return;
     }
   }
   value(change: Extract<RuleChange, { type: 'VALUE' }>, i: number): void {
-    const { op, unit } = change, route = !change.about && change.value !== null && !change.side && this.action && this.action.kind !== 'SAVED_WORKFLOW' ? this.action : null, amounts = route && unit !== 'POINTS' && (unit !== 'PERCENT' || op !== 'SET') && spendsIn(route, unit, change.spend) ? [route] : [];
+    const { op, unit } = change, route = !change.about && change.value !== null && !change.side ? movedAs(this.action) : null, amounts = route && unit !== 'POINTS' && (unit !== 'PERCENT' || op !== 'SET') && spendsIn(route, unit, change.spend) ? [route] : [];
     // "Raise the value by 100" of a purchase that follows a price can be either number, and only the person knows which.
     const leaves = this.root ? this.comparisons(change.about).filter(({ metric }) => change.value === null ? true : fitsUnit(unit, op, metricUnit(metric))) : [];
     const target = this.one<DraftPredicate | 'AMOUNT'>(i, 'WHICH', [...this.listed(leaves).map(option => ({ ...option, label: amounts.length ? changeText('CONDITION', this.language, option.label) : option.label })),
@@ -282,7 +297,7 @@ class Edit {
     this.root = next;
   }
   amount({ op, value, unit, spend }: Extract<RuleChange, { type: 'AMOUNT' }>): void {
-    const action = this.moved(), places = action.kind === 'SUPPLY' ? supplyReserve(action.network, action.asset)?.decimals ?? 0 : action.side === 'BUY' ? 6 : action.asset === 'TOKEN' ? action.token.decimals : action.asset === 'BTC' ? 8 : action.asset === 'SOL' ? 9 : 18;
+    const action = this.moved(), places = action.kind === 'OPERATION' ? op === 'SET' ? SCALE : 6 : action.kind === 'SUPPLY' ? supplyReserve(action.network, action.asset)?.decimals ?? 0 : action.side === 'BUY' ? 6 : action.asset === 'TOKEN' ? action.token.decimals : action.asset === 'BTC' ? 8 : action.asset === 'SOL' ? 9 : 18;
     if (op === 'SET' && unit === 'PERCENT' || unit === 'POINTS') return this.stop('NO_PART', this.sentence());
     // "100 dollars more" of a sale of 1 ETH is not 101 ETH, and "0.1 ETH more" of a purchase is not 10 cents.
     if (!spendsIn(action, unit, spend)) return this.stop('AMOUNT_IN', amountAsset(action));
@@ -291,7 +306,7 @@ class Edit {
     // An amount to spend that nobody said is asked for, as in a proposal: neither the number of the change nor what it makes of the saved one.
     if (this.ctx.said.length && !amountTheirs(value, this.ctx) && !amountTheirs(amount, this.ctx)) throw new Stop({ kind: 'REFUSED', text: amountQuestion(sideOf(action), amountAsset(action), this.language) });
     // The most it spends at once was the amount itself: it follows it. One the person set apart stays, and is said when it is passed.
-    this.action = { ...action, amount }; if (this.limits?.maxAmountPerExecution === action.amount) this.limits = { ...this.limits, maxAmountPerExecution: amount };
+    this.action = action.kind === 'OPERATION' ? { kind: 'PLAN', strategy: withAmount(action.step, amount) } : { ...action, amount }; if (this.limits?.maxAmountPerExecution === action.amount) this.limits = { ...this.limits, maxAmountPerExecution: amount };
   }
   done(changes: readonly RuleChange[]): ChangeOutcome {
     const { before, ctx } = this, read = this.resolver.read(), asked = this.resolver.asked;
@@ -319,12 +334,13 @@ const leavesOf = (node: DraftNode): readonly DraftPredicate[] => node.op === 'IS
 const fitting = (value: string, ok: (value: string) => boolean): string => { const sign = value.startsWith('-') ? '-' : '', size = value.replace('-', ''); return [SCALE, 8, 4, 2, 0].map(places => `${sign}${truncateDecimal(size, places) ?? size}`).find(ok) ?? value; };
 /** The limit of the automation that what it would trade now passes. One it was already above when it was saved is not this change's to refuse. */
 function overLimit(input: AutomationInput, before: AutomationInput): string | null {
-  const action = movedBy(input);
+  const action = movedBy(input), plan = planBy(input);
+  if ('limits' in input && plan) return bindingViolation(input.limits, movedOf(plan.strategy), planSlippage(plan.strategy)) ?? (capped(input) && !('limits' in before && capped(before)) ? 'LIMIT_PERIOD_AMOUNT' : null);
   if (!('limits' in input) || !action) return null;
   return bindingViolation(input.limits, { asset: '', amount: action.amount }, action.kind === 'ROUTE' ? action.slippageBps : null) ?? (capped(input) && !('limits' in before && capped(before)) ? 'LIMIT_PERIOD_AMOUNT' : null);
 }
 /** What the amount of a trade, and every limit of it, is in: the coin a purchase spends, or the asset a sale sells. Of a deposit, the asset deposited. */
-export const amountAsset = (action: Moved): string => action.kind === 'SUPPLY' ? action.asset : action.side === 'BUY' ? action.asset !== 'TOKEN' && action.quote || purchaseQuote(action.network) : tradedName(action) ?? '';
+export const amountAsset = (action: Moved): string => action.kind === 'SUPPLY' || action.kind === 'OPERATION' ? action.asset : action.side === 'BUY' ? action.asset !== 'TOKEN' && action.quote || purchaseQuote(action.network) : tradedName(action) ?? '';
 /** Whether a number said in this unit is a number of that amount. Dollars are what a purchase spends, and never how much of an asset is sold. */
 function spendsIn(action: Moved, unit: RuleUnit | null, spend: string | null): boolean {
   const said = spend ? amountUnit(spend) : unit === 'USD' ? 'USD' : null;
@@ -338,7 +354,7 @@ function unwritten(changes: readonly RuleChange[], ctx: RuleContext): readonly s
     case 'SLIPPAGE': numbers.bps(change.value); break;
     case 'HOLD': case 'INTERVAL': numbers.minutes(change.minutes); break;
     case 'TIME': numbers.time(change.from); numbers.time(change.to === '24:00' ? null : change.to); break;
-    case 'SCHEDULE': numbers.time(change.time); break;
+    case 'SCHEDULE': for (const time of change.times ?? [change.time]) numbers.time(time); for (const day of change.monthDays ?? []) numbers.number(String(day), String(day)); break;
     case 'ADD': numbers.nodes(change.condition.nodes); break;
     default: break;
   }
@@ -371,6 +387,8 @@ export function changeRule(input: AutomationInput, changes: readonly RuleChange[
 export function replaceRule(before: AutomationInput, next: AutomationInput, language: Language, { timezone, now = Date.now() }: { /** The clock of a proposal nobody named one for. */ readonly timezone?: string | undefined; readonly now?: number | undefined } = {}): ChangeOutcome {
   const refused = (text: string): ChangeOutcome => ({ kind: 'REFUSED', text }), [old, trade] = [movedBy(before), movedBy(next)];
   // KAN-114: a deposit is not a trade with another asset. One never becomes the other by being said again.
+  // A repeated plan is changed as itself, or by creating it again: it never becomes a trade, and no limit of one is kept for the other.
+  if (planBy(before) || planBy(next)) return refused(changeText('WHOLE', language));
   if (before.kind !== next.kind || 'action' in before && before.action?.kind === 'SAVED_WORKFLOW' || old && trade && old.kind !== trade.kind) return refused(changeText('PAGE', language));
   if (next.expiresAt && Date.parse(next.expiresAt) !== Date.parse(before.expiresAt ?? '')) return refused(changeText('END', language));
   // A name the person gives is neither the one FloFi makes for what it was nor for what it is now: only that one takes the place of a name of theirs.
@@ -403,19 +421,21 @@ export function replaceRule(before: AutomationInput, next: AutomationInput, lang
 /** A new day or time alone: what a rule saved before it could be edited in place still takes, as a replacement. */
 export const onlySchedule = (changes: readonly RuleChange[]): boolean => changes.every(change => change.type === 'SCHEDULE');
 /** The schedule after the changes, for a rule that is replaced instead of edited. Null when a day is missing. */
-export function scheduleAfter(current: NonNullable<RuleView['schedule']>, changes: readonly RuleChange[]): NonNullable<RuleView['schedule']> | null {
-  let next = { ...current };
-  for (const change of changes) if (change.type === 'SCHEDULE') { const frequency = change.frequency ?? next.frequency; next = { frequency, time: change.time ?? next.time, weekday: frequency === 'DAILY' ? null : change.weekday ? RULE_WEEKDAYS.indexOf(change.weekday) + 1 : next.weekday }; }
-  return next.frequency === 'WEEKLY' && next.weekday === null ? null : next;
+export function scheduleAfter(current: NonNullable<RuleView['schedule']>, changes: readonly RuleChange[], timezone: string, now = Date.now()): NonNullable<RuleView['schedule']> | null {
+  let next: NonNullable<RuleView['schedule']> = { ...current };
+  for (const change of changes) if (change.type === 'SCHEDULE') { const shape = scheduleShapeOf(change, next, timezone, now); if (typeof shape === 'string') return null; next = shape; }
+  return next;
 }
 
 // ── Before and after ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const amountText = (action: Moved, language: Language): string => inUnit('ASSET', action.amount, amountAsset(action), language);
 const ruleSentence = (input: AutomationInput, language: Language): string => input.kind === 'PRICE_TRIGGER' ? conditionSentence(expressionOfInput(input), language, input.timezone) : scheduleText({ schedule: input.schedule, timezone: input.schedule.timezone }, language);
+/** What an automation moves each time, where one amount says it. */
+const once = (action: ActionRequest | null): { readonly asset: string; readonly amount: string } | null => { if (action?.kind === 'PLAN') return movedOf(action.strategy); const own = movedAs(action); return own && { asset: amountAsset(own), amount: own.amount }; };
 /** The limits that are different. A first maximum that is the amount itself follows it and says nothing. */
 function limitRows(before: AutomationInput, after: AutomationInput, t: (key: string) => string): readonly RuleDifference[] {
   if (!('limits' in before) || !('limits' in after)) return [];
-  const none = t('None'), counted = (action: Extract<AutomationInput, { limits: unknown }>['action']) => action && action.kind !== 'SAVED_WORKFLOW' ? ` ${amountAsset(action)}` : '', of = ({ limits: l, action }: Extract<AutomationInput, { limits: unknown }>) => ({ 'Max per execution': !l.maxAmountPerExecution || action && action.kind !== 'SAVED_WORKFLOW' && action.amount === l.maxAmountPerExecution ? none : `${l.maxAmountPerExecution}${counted(action)}`,
+  const none = t('None'), counted = (action: Extract<AutomationInput, { limits: unknown }>['action']) => { const own = once(action); return own ? ` ${own.asset}` : ''; }, of = ({ limits: l, action }: Extract<AutomationInput, { limits: unknown }>) => ({ 'Max per execution': !l.maxAmountPerExecution || once(action)?.amount === l.maxAmountPerExecution ? none : `${l.maxAmountPerExecution}${counted(action)}`,
     'Max amount per period': l.maxAmountPerPeriod ? `${l.maxAmountPerPeriod.amount}${counted(action)} / ${t(l.maxAmountPerPeriod.period.toLowerCase())}` : none, 'Max proposals per period': l.maxOccurrencesPerPeriod ? `${l.maxOccurrencesPerPeriod.count} / ${t(l.maxOccurrencesPerPeriod.period.toLowerCase())}` : none,
     'Cooldown (minutes)': l.cooldownMinutes ? String(l.cooldownMinutes) : none, 'Max price difference limit': l.maxSlippageBps === null ? none : priceDifferenceLabel(l.maxSlippageBps) }), [from, to] = [of(before), of(after)];
   return Object.entries(from).map(([label, value]) => ({ label: t(label), from: value, to: to[label as keyof typeof to] }));
@@ -425,7 +445,7 @@ export type RuleDifference = { readonly label: string; readonly from: string; re
 export function ruleDifferences(before: AutomationInput, after: AutomationInput, language: Language): readonly RuleDifference[] {
   const t = (key: string, ...params: string[]) => translate(language, key, ...params), [old, next] = [movedBy(before), movedBy(after)];
   // What it trades is named whole: the symbol of a token is anyone's to use, and a trade beside an alert is more than another number.
-  const does = (input: AutomationInput) => { const own = movedBy(input); return input.kind === 'DAILY_WATCH' ? [...input.watch.assets, ...'tokens' in input.watch ? input.watch.tokens.map(tokenLabel) : []].join(', ') : !own ? t(input.action ? 'Saved workflow' : 'Notify me only') : `${own.kind === 'SUPPLY' ? `${t('Deposit {0}', own.asset)} · ${SUPPLY_PROTOCOL}` : `${t(own.side === 'BUY' ? 'Buy' : 'Sell')} ${own.asset === 'TOKEN' ? tokenLabel(own.token) : own.asset}`}${old && next ? '' : ` · ${amountText(own, language)} · ${networkIdentity(own.network)?.name ?? own.network}`}`; };
+  const does = (input: AutomationInput) => { const own = movedBy(input); return input.kind === 'DAILY_WATCH' ? [...input.watch.assets, ...'tokens' in input.watch ? input.watch.tokens.map(tokenLabel) : []].join(', ') : !own ? input.action?.kind === 'PLAN' ? planText(input.action.strategy, language) : t(input.action ? 'Saved workflow' : 'Notify me only') : `${own.kind === 'SUPPLY' ? `${t('Deposit {0}', own.asset)} · ${SUPPLY_PROTOCOL}` : `${t(own.side === 'BUY' ? 'Buy' : 'Sell')} ${own.asset === 'TOKEN' ? tokenLabel(own.token) : own.asset}`}${old && next ? '' : ` · ${amountText(own, language)} · ${networkIdentity(own.network)?.name ?? own.network}`}`; };
   const payee = (action: Moved) => action.kind === 'ROUTE' && action.asset !== 'TOKEN' && action.recipient || '', difference = (action: Moved) => action.kind === 'ROUTE' ? priceDifferenceLabel(action.slippageBps) : '';
   const every = (input: AutomationInput) => input.kind === 'PRICE_TRIGGER' ? t('{0} minutes', String(expressionOfInput(input).checkEveryMinutes)) : '', rows: RuleDifference[] = [
     { label: t('Name'), from: before.name, to: after.name }, { label: t(before.kind === 'PRICE_TRIGGER' ? 'Condition' : 'Schedule'), from: ruleSentence(before, language), to: ruleSentence(after, language) },

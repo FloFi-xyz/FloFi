@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { ARBITRUM_BASE_ASSETS, BASE_BASE_ASSETS, ETHEREUM_BASE_ASSETS, JUPITER_SOLANA_MAINNET, SOLANA_MAINNET_TOKENS,
   UNISWAP_V3_ARBITRUM, UNISWAP_V3_BASE, UNISWAP_V3_ETHEREUM, UNISWAP_V3_ROBINHOOD } from '@defi-workflow-engine/action-registry';
+import { networkIdentity } from './network-registry.ts';
 
 export const DISPLAY_PRICE_ASSETS = ['ETH', 'SOL', 'USDC', 'USDT'] as const;
 export type DisplayPriceAsset = (typeof DISPLAY_PRICE_ASSETS)[number];
@@ -25,6 +26,20 @@ const WRAPPED_ETH: Readonly<Record<string, string>> = {
   'eip155:42161': UNISWAP_V3_ARBITRUM.weth, 'eip155:4663': UNISWAP_V3_ROBINHOOD.weth,
 };
 
+/** The issuer's asset behind an address, for the few identities FloFi holds on several networks (ether, its wrapped form, USDC and USDT); null for any other, which is then its own network's alone. */
+export function issuerAsset(network: string, address: string | null): string | null {
+  const chain = networkIdentity(network)?.chain;
+  if (!chain) return null;
+  if (address === null) return chain.startsWith('eip155:') ? 'ETH' : null;
+  const key = address.startsWith('0x') ? address.toLowerCase() : address;
+  return CANONICAL_STABLECOINS.get(`${chain}:${key}`)?.asset ?? (displayPriceAsset({ chainId: chain, decimals: 18, address: key }) === 'ETH' ? 'WETH' : null);
+}
+
+/** Whether the same issuer's asset is one FloFi holds the address of on more than one EVM network: only then does a total across them mean more than one balance. */
+export function onSeveralNetworks(network: string, address: string | null): boolean {
+  const asset = network === 'solana' ? null : issuerAsset(network, address);
+  return asset === 'ETH' || asset === 'WETH' || asset !== null && [...CANONICAL_STABLECOINS].filter(([key, known]) => key.startsWith('eip155:') && known.asset === asset).length > 1;
+}
 export function knownPriceDecimals(chain: string, address: string): number | undefined {
   if (chain === JUPITER_SOLANA_MAINNET.chain && address === SOLANA_MAINNET_TOKENS.SOL.mint) return 9;
   if (WRAPPED_ETH[chain]?.toLowerCase() === address.toLowerCase()) return 18;

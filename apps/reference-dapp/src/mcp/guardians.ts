@@ -23,7 +23,7 @@ import { changedLine, guardianChanges, guardianLinkPath, guardianLinkScope, guar
 import { guardianCondition, guardianEditedBy, guardianMode, guardianNowhere, guardianRecipe, guardianShort, type GuardianMade, type GuardianRefusal } from '../domain/guardian-spec.ts';
 import { groupGuardians, guardianRefs, guardianSettings, outcomeText, scopeLine, statusLabel, typeLabel, type GuardianEntry } from '../domain/guardian-view.ts';
 import { networkIdentity } from '../domain/network-registry.ts';
-import { PEGGED_ASSETS } from '../domain/pegged-assets.ts';
+import { PEGS } from '../domain/pegged-assets.ts';
 import { PORTFOLIO_PROTOCOLS, type PortfolioNetwork, type PortfolioProtocol } from '../domain/portfolio-intent.ts';
 import { shortAddress } from '../domain/wallet-portfolio.ts';
 import type { Language } from '../i18n/language.ts';
@@ -65,7 +65,7 @@ export const GuardianSchemas = {
   draft: Type.Object({
     type: literals(GUARDIAN_TYPES, `What it watches. ${GUARDIAN_TYPES.map(type => `${type}: ${GUARDIAN_TYPE_WORDS[type][0]}`).join('. ')}.`),
     networks: Type.Optional(Type.Array(literals(MARKET_NETWORKS, 'A network id.'), { maxItems: 5, uniqueItems: true, description: 'Only on these networks. Default: all.' })),
-    protocols: Type.Optional(Type.Array(literals(PORTFOLIO_PROTOCOLS, 'A protocol FloFi reads positions of.'), { maxItems: 5, uniqueItems: true, description: 'Only positions of these protocols. Default: all.' })),
+    protocols: Type.Optional(Type.Array(literals(PORTFOLIO_PROTOCOLS, 'A protocol FloFi reads positions of.'), { maxItems: PORTFOLIO_PROTOCOLS.length, uniqueItems: true, description: 'Only positions of these protocols. Default: all.' })),
     assets: Type.Optional(Type.Array(Type.String({ pattern: '^[A-Za-z0-9.]{1,20}$', description: 'A symbol, such as USDC.' }), { maxItems: 5, uniqueItems: true, description: 'Only these assets. One that FloFi\'s list does not name is left for the owner to choose in the form.' })),
     ...SETTINGS, language: Language }, strict),
   change: Type.Object({ guardianId: GuardianId, change: literals(['EDIT', 'PAUSE', 'RESUME', 'DELETE'] as const, 'EDIT takes the settings to change, at least one; the others stay as they are. PAUSE, RESUME and DELETE take none.'), ...SETTINGS, language: Language }, strict),
@@ -104,7 +104,7 @@ async function guardiansOf(port: AutomationReadPort, owners: readonly McpWalletO
 /** An asset of a scope by its symbol, or null when FloFi's lists do not name it. Never its address. */
 function assetName(key: string): string | null {
   const [network, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)], chain = networkIdentity(network)?.chain ?? '';
-  const found = id === 'native' ? null : resolveAssetReference(chain, id), symbol = id === 'native' ? nativeAsset(network).symbol : PEGGED_ASSETS.get(key)?.symbol ?? (found?.kind === 'FOUND' ? found.asset.symbol : null);
+  const found = id === 'native' ? null : resolveAssetReference(chain, id), symbol = id === 'native' ? nativeAsset(network).symbol : PEGS.get(key)?.symbol ?? (found?.kind === 'FOUND' ? found.asset.symbol : null);
   return symbol && `${symbol} (${networkName(network)})`;
 }
 /** Where it looks, as its owner chose it. Of one position it says only that it is one: its protocol and network are part of what the wallet holds. */

@@ -19,13 +19,14 @@ import type { FlowName } from '../../backend/flows.ts';
 import type { Workflow } from '../domain/initial-workflow';
 import { semanticWorkflowHash } from '../engine/strategy-engine';
 import type { McpRuntime as EngineRuntime } from '../mcp/runtime.ts';
+import { isApprovalAttempt, refusedByWallet } from './external-step.ts';
 import type { OwnerStepOutcome, StepOutcome } from './pg-store.ts';
 import { amountsFromOwnerRecord } from './received-amounts.ts';
 
 export type StepVerdict = { readonly verdict: 'RECONCILED'; readonly outcomes: readonly OwnerStepOutcome[] }
   | { readonly verdict: 'UNCERTAIN'; readonly outcome: OwnerStepOutcome; readonly code: string }
   | { readonly verdict: 'FAILED'; readonly outcome: OwnerStepOutcome; readonly code: string }
-  | { readonly verdict: 'OPEN'; readonly lastError: string | null; readonly runs: number;
+  | { readonly verdict: 'OPEN'; readonly lastError: string | null; readonly runs: number; /** Wallet requests of those runs that could still send something. Absent: not counted. */ readonly asked?: number;
       /** BUILD-FLOFI-EXECUTION-RECONCILIATION-002: more candidate runs existed than were read (MAX_CANDIDATES): `runs: 0` then proves nothing. */
       readonly truncated?: boolean }
   | { readonly verdict: 'UNAVAILABLE'; readonly code: string };
@@ -82,9 +83,16 @@ function bridgeSettlement(flow: FlowName, value: unknown, sourceChain: string): 
   return null;
 }
 
+/** The states of a wallet request that sent nothing and never can. */
+const UNSENT_ATTEMPT: ReadonlySet<string> = new Set(['CANCELLED', 'REJECTED', 'EXPIRED']);
 /** Observes one owner-signed step. `chain` is the step's CAIP-2 chain (for the public transaction facts). */
 export async function observeOwnerStep(runtime: EngineRuntime, input: { readonly flow: string; readonly wallet: string; readonly workflowHash: string;
   readonly claimedAt: Date; readonly chain: string; readonly now: Date; readonly pinnedExecutionId?: string;
+  /**
+   * BUILD-FLOFI-AUTOMATION-COMPLETE-001: every request of this step, and everything FloFi sends for it, passes one gate that lets one run through at a time (`external-step.ts`). A prompt that is only open
+   * then binds the step to nothing: the owner who closes it can ask again. And what was prepared and never let through can no longer be sent.
+   */
+  readonly gated?: boolean;
   /** BUILD-FLOFI-UNIVERSAL-WORKFLOW-002: the run's own wallets by namespace — a bridge delivery to any other recipient funds no later step. */
   readonly ownerWallets?: Readonly<Partial<Record<'eip155' | 'solana', string>>> }): Promise<StepVerdict> {
   if (!runtime.runs || !runtime.record) return { verdict: 'UNAVAILABLE', code: 'WORKFLOW_RUN_OBSERVATION_UNAVAILABLE' };
@@ -99,7 +107,7 @@ export async function observeOwnerStep(runtime: EngineRuntime, input: { readonly
     truncated = recent.length > MAX_CANDIDATES;
     candidates = recent.slice(0, MAX_CANDIDATES);
   }
-  type Seen = { refunded: boolean; runId: string; createdAt: number; status: string; provenance: string; errorCode: string | null; needsObservation: boolean; submitted: readonly string[];
+  type Seen = { /** Requests a wallet may still answer: neither cancelled, refused nor expired. */ asked: number; /** Whether a payment of it left: only an approval, or a prompt without an answer, is none. */ left: boolean; refunded: boolean; runId: string; createdAt: number; status: string; provenance: string; errorCode: string | null; needsObservation: boolean; submitted: readonly string[];
     refusedBeforeSend: string | null;
     evidence: { environment: string; outcome: string; bundleHash: string } | null; settlement: Transaction | null; spent: StepOutcome['spent']; received: StepOutcome['received'] };
   const seen: Seen[] = [];
@@ -122,7 +130,9 @@ export async function observeOwnerStep(runtime: EngineRuntime, input: { readonly
     const ownerOfDestination = amounts.recipientChain && input.ownerWallets ? input.ownerWallets[amounts.recipientChain.startsWith('solana:') ? 'solana' : 'eip155'] : undefined;
     const foreign = amounts.recipient !== undefined && ownerOfDestination !== undefined
       && (amounts.recipientChain?.startsWith('solana:') ? amounts.recipient !== ownerOfDestination : amounts.recipient.toLowerCase() !== ownerOfDestination.toLowerCase());
-    seen.push({ refunded: verdict === 'REFUNDED' || run.value.status === 'REFUNDED', runId: run.value.runId, createdAt: Date.parse(run.value.createdAt),
+    const attempts = (Array.isArray(run.value.attempts) ? run.value.attempts : []).map(attempt => object(attempt) ?? {}), payments = attempts.filter(attempt => !isApprovalAttempt(attempt.step)), refusal = refusedByWallet(record.value);
+    seen.push({ left: hashes(payments).length > 0,
+      asked: (input.gated ? payments : attempts).filter(({ state }) => !UNSENT_ATTEMPT.has(String(state)) && !(state === 'NOT_FOUND' && refusal) && !(input.gated && state === 'PREPARED')).length, refunded: verdict === 'REFUNDED' || run.value.status === 'REFUNDED', runId: run.value.runId, createdAt: Date.parse(run.value.createdAt),
       status: run.value.status, provenance: run.value.provenance, errorCode: run.value.errorCode,
       needsObservation: run.value.needsObservation, submitted: hashes(Array.isArray(run.value.attempts) ? run.value.attempts : []), evidence,
       refusedBeforeSend: input.pinnedExecutionId && (flow === 'crosschain-router' || flow.startsWith('crosschain-router-')) ? refusedRouterCode(record.value) : null,
@@ -143,7 +153,7 @@ export async function observeOwnerStep(runtime: EngineRuntime, input: { readonly
   const reconciled = seen.filter(s => !s.refunded && !s.needsObservation && s.errorCode === null && s.evidence?.outcome === 'RECONCILED' && Boolean(s.evidence.bundleHash && s.evidence.environment)
     && completionStatus(s.status));
   if (reconciled.length) return { verdict: 'RECONCILED', outcomes: reconciled.map(s => outcomeOf(s, s.settlement)) };
-  const pending = seen.find(s => s.needsObservation);
+  const pending = seen.find(s => s.needsObservation && (!input.gated || s.left));
   if (pending) return { verdict: 'UNCERTAIN', outcome: pendingOutcome(pending), code: pending.errorCode && CODE.test(pending.errorCode) ? pending.errorCode : 'STEP_OUTCOME_PENDING' };
   // A reported completion without readable evidence still represents a potentially executed action. Never reopen its signing proposal.
   const unproven = seen.find(s => completionStatus(s.status));
@@ -160,5 +170,5 @@ export async function observeOwnerStep(runtime: EngineRuntime, input: { readonly
   const failed = seen.find(s => s.errorCode !== null && s.submitted.length > 0);
   if (failed) return { verdict: 'FAILED', outcome: outcomeOf(failed), code: failed.errorCode! };
   const last = seen.at(-1);
-  return { verdict: 'OPEN', lastError: last?.errorCode ?? null, runs: seen.length, ...truncated ? { truncated } : {} };
+  return { verdict: 'OPEN', lastError: last?.errorCode ?? null, runs: seen.length, asked: seen.reduce((sum, s) => sum + s.asked, 0), ...truncated ? { truncated } : {} };
 }

@@ -106,6 +106,8 @@ export function approvalNamespace(plan: ExecutionPlan, kind: HandoffRecord['requ
   return kind === 'AUTOMATION_RULE' && plan.steps.length === 1 && plan.steps[0]!.network === 'bitcoin' && plan.steps[0]!.destinationNetwork === 'solana'
     ? 'solana' : planNamespace(plan);
 }
+/** Every kind of wallet an approval asks its owner to prove: an automation's single flow is its owner's one wallet; a run needs one for each network of its steps. */
+export const approvalNamespaces = (plan: ExecutionPlan, kind: HandoffRecord['requesterKind']): readonly WalletRef['namespace'][] => kind === 'AUTOMATION_RULE' && plan.kind !== 'SEQUENTIAL' ? [approvalNamespace(plan, kind)] : planNamespaces(plan);
 export const planNamespaces = (plan: Pick<ExecutionPlan, 'networks'>): readonly WalletRef['namespace'][] =>
   [...new Set(plan.networks.map(n => n.startsWith('solana') ? 'solana' as const : 'eip155' as const))].sort();
 /**
@@ -151,15 +153,21 @@ function requesterValid(requester: ApprovalRequester): boolean {
  * handed off as such a run, where the server decides it can be (`external-single-step.ts`: grouped EVM flow, user-funded groups on that chain, the
  * certified one-step schema, every run gate). It is a request, never a requirement: whenever any condition fails the proposal keeps its
  * SINGLE_FLOW plan exactly as before, and no caller can force a run with it.
+ *
+ * BUILD-FLOFI-AUTOMATION-COMPLETE-001: `automationRun` hands an automation's occurrence off as a workflow run, also of ONE step: one approval is one run, and
+ * the run is what keeps two occurrences of the same operation apart and signs nothing twice. Only an `AUTOMATION_RULE` may ask for it, on a deployment whose
+ * database accepts one-step runs; it is a requirement (without it nothing is handed off), never a preference.
  */
 export async function prepareApprovalRequest(deps: ApprovalDeps, requester: ApprovalRequester, strategy: unknown, workflowHash: string,
-  options: { readonly singleStepRun?: boolean; readonly ownerStepsOnly?: boolean; readonly externalOneStep?: boolean } = {}) {
+  options: { readonly singleStepRun?: boolean; readonly ownerStepsOnly?: boolean; readonly externalOneStep?: boolean; readonly automationRun?: boolean } = {}) {
   // A surface may only mint links for the requester kinds its scheme serves, for a requester the store can persist.
   if (!deps.scheme.kinds.includes(requester.kind) || !requesterValid(requester)) return { ok: false, code: 'APPROVAL_REQUESTER_INVALID' } satisfies Failure;
   const externalLive = requester.kind === 'DEVELOPER_PROJECT' && requester.ref.endsWith('.production') && options.ownerStepsOnly;
   if (options.singleStepRun && requester.kind !== 'EDITOR_SESSION' && !externalLive) return { ok: false, code: 'APPROVAL_REQUESTER_INVALID' } satisfies Failure;
+  if (options.automationRun && requester.kind !== 'AUTOMATION_RULE') return { ok: false, code: 'APPROVAL_REQUESTER_INVALID' } satisfies Failure;
   const workflow = (await recomposeWithCatalogs(strategy, workflowHash, deps.runtime.prepareCatalogs)).composed;
   if (!workflow.ok) return { ok: false, code: workflow.code, extra: { issues: workflow.issues } } satisfies Failure;
+  if (options.automationRun && workflow.steps.length === 1 && !await deps.singleStepRuns?.().catch(() => false)) return { ok: false, code: 'WORKFLOW_RUN_SINGLE_STEP_NOT_ENABLED' } satisfies Failure;
   // A one-step run is only ever a run of exactly one step (a longer workflow is a sequence anyway).
   if (options.singleStepRun && workflow.steps.length !== 1) return { ok: false, code: 'EDITOR_WORKFLOW_NOT_SEQUENCE' } satisfies Failure;
   if (externalLive && workflow.fundsClass !== 'REAL_FUNDS') return { ok: false, code: 'TEST_FUNDS_HANDOFF_DISABLED_BY_POLICY' } satisfies Failure;
@@ -169,7 +177,7 @@ export async function prepareApprovalRequest(deps: ApprovalDeps, requester: Appr
     networks: [...new Set(test.map(t => t.network))], mainnets: [...new Set(test.map(t => t.mainnet).filter((m): m is string => m !== null))] } } satisfies Failure;
   // After the cheap refusals (flofi-security review): only a proposal that can be handed off pays for the one-step reads.
   const oneStepRun = !options.singleStepRun && options.externalOneStep === true ? await externalOneStepRun(deps, requester, workflow) : null;
-  const sequence = workflow.steps.length > 1 || options.singleStepRun === true || oneStepRun !== null;
+  const sequence = workflow.steps.length > 1 || options.singleStepRun === true || options.automationRun === true || oneStepRun !== null;
   // A sequence is handed off only when it is SEQUENTIAL and every step's facts allow it (BUILD-CHAT-E2E-001); every step's facts are reported.
   const gates = oneStepRun ?? await evaluateWorkflowGates(workflow, deps.runtime, deps.policy, { run: sequence });
   if (options.ownerStepsOnly && (gates.enabledByDeployment.mockedHarness || gates.supportedByCode.modes?.confirmEachStep))
@@ -183,8 +191,7 @@ export async function prepareApprovalRequest(deps: ApprovalDeps, requester: Appr
   // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: a Batch Payment is handed off only where it can run as ONE atomic authorization of the owner's own
   // wallet on this deployment (user-funded groups for its chain, every leg batchable). The owner's real wallet is checked again at /approve.
   if (workflow.batches?.length) {
-    const facts = options.ownerStepsOnly ? null : (await deps.runtime.sequences?.().catch(() => null))?.userFunded ?? null;
-    const atomic = authorizationPlan(workflow, gates, null, undefined, facts ? { facts } : undefined).userFunded;
+    const atomic = await atomicBatch(workflow, gates, deps.runtime, options.ownerStepsOnly === true);
     if (!atomic.available) return { ok: false, code: 'BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE', extra: { reason: atomic.reason ?? 'USER_FUNDED_UNAVAILABLE',
       executionPlan: gates.plan.kind, steps: gates.plan.steps.map(stepView) } } satisfies Failure;
   }
@@ -209,7 +216,7 @@ export async function prepareApprovalRequest(deps: ApprovalDeps, requester: Appr
   return { ok: true as const, draft, rules, value: { approvalId: handoffId, approvalUrl: approvalUrl(deps.origin, secret), workflowHash: stored.workflowHash,
     expiresAt: expiresAt.toISOString(), status: 'PENDING', networkEnvironment: gates.plan.networkEnvironment, fundsClass: gates.plan.fundsClass,
     executionPlan: gates.plan.kind, steps: gates.plan.steps.map(stepView), authority: AUTHORITY_NONE, requires: [...APPROVAL_REQUIRES],
-    walletNamespace: approvalNamespace(gates.plan, requester.kind), walletNamespaces: requester.kind === 'AUTOMATION_RULE' ? [approvalNamespace(gates.plan, requester.kind)] : planNamespaces(gates.plan), gates: gateView(gates),
+    walletNamespace: approvalNamespace(gates.plan, requester.kind), walletNamespaces: approvalNamespaces(gates.plan, requester.kind), gates: gateView(gates),
     summary: workflow.steps.length > 1 ? workflow.steps.map((c, i) => `${i + 1}. ${c.summary}`).join('\n') : composition.summary,
     // BUILD-CHAT-E2E-001: before anything executes, how many authorizations each mode needs (the owner's own grants decide the rest in FloFi).
     // BUILD-FLOFI-UNIVERSAL-WORKFLOW-002: the same user-funded plan /approve offers (wallet capabilities assumed until the owner's browser reports them).
@@ -234,6 +241,12 @@ async function externalOneStepRun(deps: ApprovalDeps, requester: ApprovalRequest
   return gates?.handoff.allowed && gates.plan.kind === 'SEQUENTIAL' ? gates : null;
 }
 
+/** Whether a Batch Payment can run as one atomic authorization of the owner's own wallet on this deployment (`prepareApprovalRequest`). */
+async function atomicBatch(workflow: WorkflowComposition, gates: Gates & { readonly plan: ExecutionPlan }, runtime: EngineRuntime, ownerStepsOnly = false) {
+  const facts = ownerStepsOnly ? null : (await runtime.sequences?.().catch(() => null))?.userFunded ?? null;
+  return authorizationPlan(workflow, gates, null, undefined, facts ? { facts } : undefined).userFunded;
+}
+export const atomicBatchAvailable = async (workflow: WorkflowComposition, gates: Gates & { readonly plan: ExecutionPlan }, runtime: EngineRuntime): Promise<boolean> => (await atomicBatch(workflow, gates, runtime)).available;
 export async function requestApproval(...args: Parameters<typeof prepareApprovalRequest>) {
   const prepared = await prepareApprovalRequest(...args);
   if (!prepared.ok) return prepared;
@@ -312,7 +325,7 @@ export function approvalView(h: HandoffRecord, verified: Verified | null, viewer
     ...(developerProjectId ? { developerProjectId } : {}), ...(returnTarget ? { returnTarget } : {}),
     expiresAt: h.expiresAt.toISOString(),
     networkEnvironment: h.networkEnvironment, fundsClass: h.fundsClass, workflowHash: h.workflowHash, executionPlan: h.plan.kind, steps: h.plan.steps.map(stepView),
-    walletNamespace: approvalNamespace(h.plan, h.requesterKind), walletNamespaces: h.requesterKind === 'AUTOMATION_RULE' ? [approvalNamespace(h.plan, h.requesterKind)] : planNamespaces(h.plan),
+    walletNamespace: approvalNamespace(h.plan, h.requesterKind), walletNamespaces: approvalNamespaces(h.plan, h.requesterKind),
     // BUILD-CHAT-E2E-001: a sequence is summarized step by step (its first step alone would understate it).
     summary: verified?.ok ? verified.workflow.steps.length > 1 ? verified.workflow.steps.map((c, i) => `${i + 1}. ${c.summary}`).join('\n') : verified.composition.summary : null,
     explanation: verified?.ok ? verified.workflow.steps.length > 1 ? verified.workflow.steps.flatMap((c, i) => c.explanation.map(line => `${i + 1}. ${line}`))

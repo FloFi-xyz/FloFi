@@ -11,3 +11,8 @@ export const APPROVAL_PRINCIPALS_HEADER = 'x-flofi-wallet-principals';
  * session; the browser never reaches the API. It grants notification linking only, never wallet or transaction authority.
  */
 export const NOTIFICATION_ACCOUNT_HEADER = 'x-flofi-notification-account';
+/**
+ * BUILD-FLOFI-AUTOMATION-COMPLETE-001: what the web server can run for the owner's wallets (`workflow-runs/facts.ts`), as JSON. A recurring operation is handed off by this API and executed as a
+ * workflow run on the web server, so the API plans it with the facts of the server that will operate it, never with its own. Server-to-server like the others; absent or unreadable: no runs.
+ */
+export const SEQUENCES_HEADER = 'x-flofi-sequences';

@@ -15,6 +15,9 @@
  *                                  gates. The proven wallets travel in `x-flofi-wallet-principals`, set by the BFF from the HttpOnly
  *                                  session cookies.
  *
+ * BUILD-FLOFI-AUTOMATION-COMPLETE-001: a recurring operation is claimed and applied here, where its rule and its link live, and its workflow run is only RECORDED here (`recordOnly`): the web
+ * server, whose own facts come in `x-flofi-sequences`, starts it, plans the owner's wallet groups and loads each step. `availability` also answers the handoff policy those steps are gated with.
+ *
  * CRUD, state changes and no-authority approval links only: nothing here signs, submits, runs or previews a flow (the engine runtime is
  * used for its read-only gates and the owner's own run status). Evaluation is the worker's (`worker.ts`), never a request's.
  * `guardianPrepare` reads the owner's own position and answers with a draft of a workflow; it is as repeatable as a read, so it takes no idempotency key.
@@ -25,7 +28,10 @@ import { workflowOwner, WORKFLOW_OWNER_HEADER } from '../domain/saved-workflow.t
 import { applyApproval, assembleApprovalSurface, claimApproval, createPgHandoffStore, embeddedEngineRuntime, resumeApproval, shareApproval, viewApproval,
   type WalletRef } from '../platform/index.ts';
 import { ownerRunReaders } from '../server/flow-runtime.ts';
-import { APPROVAL_PRINCIPALS_HEADER, NOTIFICATION_ACCOUNT_HEADER } from './api-headers.ts';
+import { typedId } from '../platform/ids.ts';
+import { createPgWorkflowRunStore } from '../workflow-runs/pg-store.ts';
+import { readSequencesHeader } from '../workflow-runs/remote-facts.ts';
+import { APPROVAL_PRINCIPALS_HEADER, NOTIFICATION_ACCOUNT_HEADER, SEQUENCES_HEADER } from './api-headers.ts';
 import { ACCOUNT_ID } from './subscriptions.ts';
 import { automationApprovalContributor } from './approval.ts';
 import { prepareHandoffCatalogs } from './binding.ts';
@@ -70,7 +76,9 @@ export type AutomationApiDeps = { readonly db: Database; readonly tenantId: stri
 export function automationApiRoutes(env: Env, deps: AutomationApiDeps): Route[] {
   const config = readAutomationConfig(env), now = deps.now ?? (() => new Date()), log = automationLogger(deps.logger);
   // `/approve` recomposes a proposal another replica opened: the official catalogs it names are loaded first (automations/binding.ts).
-  const engine = { ...embeddedEngineRuntime({ backend: deps.backend, ...ownerRunReaders(createRunQueries(deps.db, deps.tenantId)) }), prepareCatalogs: prepareHandoffCatalogs };
+  const base = { ...embeddedEngineRuntime({ backend: deps.backend, ...ownerRunReaders(createRunQueries(deps.db, deps.tenantId)) }), prepareCatalogs: prepareHandoffCatalogs };
+  /** This API's engine, with what the calling web server can run. */
+  const engineFor = (request: HttpRequest) => { const facts = readSequencesHeader(request.headers[SEQUENCES_HEADER]); return { ...base, sequences: async () => facts }; };
   const host = async () => {
     if (!config.enabled) throw new Error(config.code);
     const resolved = await automationHost(env, config, { db: deps.db, tenantId: deps.tenantId });
@@ -84,7 +92,7 @@ export function automationApiRoutes(env: Env, deps: AutomationApiDeps): Route[] 
       const method = match[1]!;
       if (method === 'availability') {
         argsOf(request);
-        return { status: 200, body: { ok: true, value: config.enabled ? { enabled: true, code: null } : { enabled: false, code: config.code } } };
+        return { status: 200, body: { ok: true, value: config.enabled ? { enabled: true, code: null, policy: config.policy } : { enabled: false, code: config.code } } };
       }
       if (!isAutomationOperation(method)) throw new HttpError(404, 'AUTOMATION_OPERATION_UNKNOWN');
       const owner = workflowOwner(request.headers[WORKFLOW_OWNER_HEADER]);
@@ -97,7 +105,7 @@ export function automationApiRoutes(env: Env, deps: AutomationApiDeps): Route[] 
       const run = async () => {
         try {
           const { config: enabled, host: resolved } = await host();
-          return { ok: true as const, value: await runAutomationOperation(ownerAutomationService(env, enabled, resolved, log, now, { runtime: engine }), owner, method, args, account) };
+          return { ok: true as const, value: await runAutomationOperation(ownerAutomationService(env, enabled, resolved, log, now, { runtime: engineFor(request) }), owner, method, args, account) };
         } catch (error) { return closed(error, 'AUTOMATION_UNAVAILABLE'); }
       };
       if (!IDEMPOTENT_OPERATIONS.has(method)) return { status: 200, body: await run() };
@@ -121,7 +129,10 @@ export function automationApiRoutes(env: Env, deps: AutomationApiDeps): Route[] 
         const { config: enabled, host: resolved } = await host();
         // The automation claim policy decides expiry on the same clock as view, claim, apply and share below.
         const contributor = automationApprovalContributor(env, enabled, now)!;
-        const surface = assembleApprovalSurface([contributor(resolved, () => undefined)], createPgHandoffStore(resolved.db, resolved.tenantId), engine);
+        const engine = engineFor(request), facts = await engine.sequences();
+        const runs = facts.enabled ? { store: createPgWorkflowRunStore(resolved.db, resolved.tenantId), runtime: engine, delegation: null, delegationFacts: null, now, log: () => undefined, newId: typedId, recordOnly: true as const,
+          policyFor: () => enabled.policy, ...facts.userFunded ? { userFundedFacts: facts.userFunded } : {} } : null;
+        const surface = assembleApprovalSurface([contributor(resolved, () => undefined)], createPgHandoffStore(resolved.db, resolved.tenantId), engine, runs);
         if (method === 'view' && args.length === 1) return { status: 200, body: { ok: true, value: await viewApproval(surface, secret, wallets, now()) } };
         if (method === 'claim' && args.length === 2) return { status: 200, body: { ok: true, value: await claimApproval(surface, secret, wallets, args[1] === true, now()) } };
         if (method === 'apply' && args.length === 2) return { status: 200, body: { ok: true, value: await applyApproval(surface, secret, wallets, args[1], now()) } };

@@ -7,6 +7,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { WorkflowOwner } from '../domain/saved-workflow';
+import { SEQUENCES_HEADER } from '../automations/api-headers';
 import { automationAvailability, automationOperation, remoteApproval, remoteAutomationApproval } from './automation-operation';
 import { historyPrincipals } from './history-principals';
 import { currentWalletPrincipals } from './session-principal';
@@ -56,7 +57,9 @@ describe('BUILD-AUTOMATION-001 Automations BFF on the remote runtime', () => {
     await automationOperation('create', [{ name: 'x' }], owner, { principals: async () => [owner], env: REMOTE, transport });
     const [[overviewUrl, overview], [createUrl, create]] = transport.mock.calls as unknown as [[URL, RequestInit], [URL, RequestInit]];
     expect([overviewUrl.href, createUrl.href]).toEqual(['https://api.flofi.example/v1/automations/overview', 'https://api.flofi.example/v1/automations/create']);
-    expect(overview.headers).toEqual({ 'content-type': 'application/json', authorization: 'Bearer api-token', 'x-flofi-workflow-owner': `${owner.namespace}:${owner.address}` });
+    expect(overview.headers).toEqual({ 'content-type': 'application/json', authorization: 'Bearer api-token', 'x-flofi-workflow-owner': `${owner.namespace}:${owner.address}`,
+      // What this deployment's workflow runs can do, so the API judges a repeated plan as this process would. Facts of the deployment only: nothing of the owner.
+      [SEQUENCES_HEADER]: expect.stringMatching(/^\{"enabled":(?:true|false),"userFunded":/) });
     expect(create.headers).toMatchObject({ 'x-flofi-workflow-owner': `${owner.namespace}:${owner.address}`, 'idempotency-key': expect.any(String) });
     expect(JSON.parse(String(create.body))).toEqual({ args: [{ name: 'x' }] });
   });

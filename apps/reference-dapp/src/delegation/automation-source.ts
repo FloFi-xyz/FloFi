@@ -46,10 +46,13 @@ export function delegatedSourceFromAutomation(automation: unknown, terms: Delega
   if (action.asset === 'BTC' || action.asset === 'TOKEN' || condition?.asset === 'TOKEN') return { ok: false, code: 'DELEGATION_NOT_APPLICABLE' };
   if (action.slippageBps > DELEGATED_MAX_STEP_SLIPPAGE_BPS) return { ok: false, code: 'DELEGATED_STEP_SLIPPAGE_TOO_HIGH' };
   const { asset, side, network, amount, slippageBps } = action;
+  // Delegated execution covers the schedules it always did; another calendar is confirmed by its owner each time.
+  const daily = input.kind === 'SCHEDULED_DCA' ? input.schedule : null;
+  if (daily && daily.frequency !== 'DAILY' && daily.frequency !== 'WEEKLY') return { ok: false, code: 'DELEGATION_NOT_APPLICABLE' };
   if (!delegatedNetwork(network)) return { ok: false, code: 'DELEGATION_NOT_APPLICABLE' };
   const value: DelegatedAutomationInput = {
     version: 1, name: input.name,
-    trigger: input.kind === 'SCHEDULED_DCA' ? { kind: 'SCHEDULE', schedule: { ...input.schedule } }
+    trigger: input.kind === 'SCHEDULED_DCA' ? { kind: 'SCHEDULE', schedule: { frequency: input.schedule.frequency as 'DAILY' | 'WEEKLY', weekday: input.schedule.weekday, time: input.schedule.time, timezone: input.schedule.timezone } }
       : { kind: 'PRICE', timezone: input.timezone, condition: { ...condition! } as Extract<DelegatedAutomationInput['trigger'], { kind: 'PRICE' }>['condition'] },
     steps: [{ asset, side, network, amount, slippageBps }],
     limits: terms.limits, expiresAt: terms.expiresAt,

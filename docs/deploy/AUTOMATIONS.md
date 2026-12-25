@@ -91,6 +91,7 @@ closed).
 | Recurring buy | Every Monday 09:00 Europe/Lisbon | a bound swap (USDC → ETH on Base, USDC → any token with a route, …) proposed each time, or from a saved single-swap workflow |
 | Price trigger | If ETH falls below $3,000 / BTC falls 5 % from $100,000 / any token by its exact address | a bound swap of the observed asset, or "notify me only" |
 | Several conditions | If ETH is below $3,000 AND the Aave USDC rate on Base stays above 5 % for 2 hours, or NOT (health factor below 1.5) | a bound swap, or "notify me only" |
+| Repeated operation or workflow | Every 5th of the month: 25 USDC to a payee; every two weeks: supply on Kamino, then swap | the whole plan, one step at a time, each signed by the owner. On a schedule or on a condition |
 | Daily watch | Every day 09:00, check BTC / ETH / SOL or other tokens (3 in all) | a report only; Ignore, or Buy / Sell of a listed asset (below) |
 
 **Daily watch Buy / Sell is the owner's own new trade, not automation execution.** A watch has no action and no limits. Buy / Sell
@@ -99,6 +100,13 @@ it in Build — and closes the report (*You started your own buy/sell in Build*)
 approval is created, and automation limits do not apply to it; the owner applies it, simulates, reviews and signs it like any other
 workflow. Likewise, after the owner adds an automation proposal to their workflow, any edit they make there is their own workflow:
 automation limits bound what FloFi proposes, not what the owner later chooses to sign.
+
+**A repeated operation or workflow** (BUILD-FLOFI-AUTOMATION-COMPLETE-001) is a plan FloFi already makes by hand: transfer, batch payment, bridge, swap, supply, withdraw, borrow and repay on Aave V3,
+Kamino Lend and Jupiter Lend, adding liquidity, or up to eight of these in one sequence. It is written with the ordinary cards or in the chat, bound by value, and repeated whole with the same market, asset,
+amount, network and recipient. Each occurrence is one approval and one workflow run, with its own identity: two alike months are never taken for one another. A step that ran is never offered again.
+Refused before anything is saved, with the step it is about: a native Bitcoin payment, a transfer without a recipient, a deposit or loan for another wallet, a lending composition, and an operation this
+deployment does not run. Removing liquidity and collecting fees need the position as it is then, so they stay with the Position Guardian. It needs what approvals of several steps already need:
+`FLOFI_WORKFLOW_RUNS=enabled`, the network in `FLOFI_AUTOMATION_HANDOFF_MAINNET_NETWORKS` and, for a plan of one step, migrations 0032 and 0033 (`WORKFLOW_RUN_SINGLE_STEP_NOT_ENABLED` without them).
 
 **Any token.** Besides ETH, BTC and SOL (Chainlink), a rule may name any token with CoinGecko market data on Solana, Base, Ethereum,
 Arbitrum One or Robinhood Chain, found by name, symbol, contract address or mint on the Automations page, in the chat and in the Canvas
@@ -127,7 +135,9 @@ product an older test-network proposal is never opened for review (`TEST_NETWORK
 ## 4. Semantics the owner can rely on
 
 - **Schedules** use IANA zones and follow daylight saving (a missing local time runs one gap later; a repeated one runs once, the first
-  time). One slot per local date.
+  time). One slot per local date and time.
+- **Calendars**: every day, every week, every two weeks from a first date, every month on one day, or chosen weekdays or days of the month with up to six times a day, at least 30 minutes apart. A month without the day (30, 31, 29 in
+  February) runs on its last day, once, and the page, the chat and the Canvas say so beside the schedule. The next date is computed in the rule's own zone and shown with it.
 - **Missed runs (`LATEST_WITHIN_GRACE`)**: after downtime only the latest due slot can propose, and only within 6 hours of its time;
   earlier ones are recorded as missed. Ten missed weeks never become ten purchases.
 - **Price triggers** fire once on the crossing into the condition; staying in it never proposes again; the rule re-arms when the
@@ -171,6 +181,13 @@ product an older test-network proposal is never opened for review (`TEST_NETWORK
   confirmation.
 - **One occurrence, one proposal.** Opening a proposal again withdraws the previous approval first; once the owner has added it to their
   workflow it is completed and cannot be proposed or dismissed again (`AUTOMATION_OCCURRENCE_COMPLETED`).
+- **An occurrence that was started** (its approval was consumed: a step loaded for the wallet, or several signed at once) ends as its workflow run does. An outcome nobody knows keeps it open, counted against the
+  limits, and a later occurrence of the same operation waits for it (`AUTOMATION_PREVIOUS_UNSETTLED`). Its first wallet request is refused once the occurrence closed or the rule is not active; one that already moved
+  something goes on to its end. Never signed, it ends an hour after its own time and counts against nothing. Archiving a rule does not close an occurrence whose payment may be onchain.
+- **One wallet request at a time.** The same approval open in two browsers reaches the chain once: `workflow_run_events` keeps which run asked last and which one was let through (`STEP_REQUEST_CLAIMED`,
+  `STEP_REQUEST_ISSUED`), and the other one is refused `AUTOMATION_OPEN_ELSEWHERE`.
+- **Use again**: an archived or expired rule can start a new one from its settings. The owner reviews every field, the new rule has an id of its own, the old one is never reactivated, and what both did in a period
+  counts together.
 - **Workflow edits** never change an automation: a saved workflow it came from is recorded by id, hash and version; an edit marks the
   automation "rebind required" and nothing is proposed until the owner rebinds (re-checked against the limits).
 - **Expiry**: a DCA proposal waits until the next slot (≤ 24 h), a price proposal 6 h, a watch report until the next slot.

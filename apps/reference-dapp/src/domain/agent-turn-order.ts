@@ -25,6 +25,8 @@ const receives = (part: TurnPart): boolean => { const asked = guided(part); retu
 const shown = (ref: AccountRef | undefined): boolean => ref === undefined || 'which' in ref;
 /** An operation of the plan that is open now: "save it", "rename it", "a copy of it", "simulate it". */
 const onCanvas = (part: TurnPart): boolean => { const asked = account(part); return asked?.area === 'PLANS' && (asked.op === 'SAVE' || (asked.op === 'RENAME' || asked.op === 'DUPLICATE' || asked.op === 'PREPARE') && shown(asked.ref)); };
+/** An automation that repeats the plan as it is when it is asked for. */
+const repeats = ({ step }: TurnPart): boolean => step.kind === 'ASK' && step.ask.kind === 'AUTOMATIONS' && step.ask.asked.op === 'PROPOSE' && step.ask.asked.rules.some(rule => rule.kind === 'RECURRING_PLAN');
 /** The contacts a conversation mentioned, in the order a model numbers them (`recipientMasks`). */
 export type TurnContacts = readonly Pick<SavedRecipient, 'id' | 'label'>[];
 /** Said in a way that may mean any of them: "the last one", "the second", a mark with no number. */
@@ -49,9 +51,9 @@ export function needsDone(next: TurnPart, before: TurnPart, contacts: TurnContac
   const asked = account(before);
   // "Ana now uses 0x…, send her 10 USDC": until the address is changed, on its card, the one that is saved is not where she is paid.
   if (asked?.area === 'RECIPIENTS') return asked.op === 'CHANGE_ADDRESS' ? pays(next, whom(asked.ref ?? asked.label, contacts), contacts) : (asked.op === 'SAVE' || asked.op === 'RENAME') && Boolean(asked.label) && pays(next, whom(asked.label, contacts), contacts);
-  if (asked?.area === 'PLANS') return (asked.op === 'OPEN' || asked.op === 'PREPARE' || asked.op === 'NEW') && (plans(next) || places(next) || onCanvas(next));
+  if (asked?.area === 'PLANS') return (asked.op === 'OPEN' || asked.op === 'PREPARE' || asked.op === 'NEW') && (plans(next) || places(next) || onCanvas(next) || repeats(next));
   if (asked?.area === 'WALLETS') return (asked.op === 'SELECT' || asked.op === 'CONNECT') && (plans(next) || places(next) || receives(next));
-  return (plans(before) && before.result.intent !== null || places(before)) && onCanvas(next);
+  return (plans(before) && before.result.intent !== null || places(before)) && (onCanvas(next) || repeats(next));
 }
 /** Whether `later`, asked for after a payment in the same message, gives the contact it pays another address: "send Ana 10 USDC, she now uses 0x…". The one saved is not the one they mean, whichever is said first. */
 export function redirects(later: TurnPart, payment: TurnPart, contacts: TurnContacts): boolean {

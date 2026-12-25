@@ -30,7 +30,7 @@ import { alertsLabel, attentionLabel, checkLine, codeText, groupGuardians, guard
   valueLine, walletKey, type GuardianEntry, type GuardianSettings, type GuardianWallet, type WatchedTarget } from './guardian-view.ts';
 import { guardianWords, hasWord } from './guardian-words.ts';
 import { markdownText, shownInert } from './market-intelligence-chat.ts';
-import { PEGGED_ASSETS } from './pegged-assets.ts';
+import { PEGS } from './pegged-assets.ts';
 import { portfolioUnreadText } from './portfolio-chat.ts';
 import type { PortfolioNetwork, PortfolioProtocol } from './portfolio-intent.ts';
 import type { PortfolioSnapshot, SnapshotRow } from './portfolio-snapshot.ts';
@@ -186,7 +186,7 @@ function filtered(entries: readonly GuardianEntry[], { types, protocols, network
     entry => entry.guardian && !entry.targets.length ? Object.keys(PROTOCOL_TYPES).filter(name => PROTOCOL_TYPES[name]!.includes(entry.guardian!.type)) : []);
   const on = naming(at, networks, entry => scopesOf(entry).flatMap(scope => scope.kind === 'POSITION' ? [scope.network] : [...scope.networks, ...scope.assets.map(key => key.slice(0, key.indexOf(':')))]), entry => entry.targets.map(target => target.network));
   const wanted = assets?.map(symbol => symbol.toUpperCase()), of = (entry: GuardianEntry) => entry.targets.map(target => [...symbolsIn(target.label), ...target.symbol ? [target.symbol.toUpperCase()] : []]);
-  const coins = (entry: GuardianEntry) => scopesOf(entry).flatMap(scope => scope.kind === 'WALLET' ? scope.assets.flatMap(key => PEGGED_ASSETS.get(key)?.symbol.toUpperCase() ?? []) : []);
+  const coins = (entry: GuardianEntry) => scopesOf(entry).flatMap(scope => scope.kind === 'WALLET' ? scope.assets.flatMap(key => PEGS.get(key)?.symbol.toUpperCase() ?? []) : []);
   // Two symbols are the two sides of one pool.
   const about = !wanted?.length ? on : on.filter(entry => of(entry).some(names => wanted.length === 2 ? wanted.every(name => names.includes(name)) : wanted.some(name => names.includes(name))) || wanted.some(name => coins(entry).includes(name) || symbolsIn(entry.name).includes(name)));
   return about.filter(entry => !state || entry.state === state || entry.state === 'MIXED');
@@ -200,7 +200,7 @@ export function setApart(entry: GuardianEntry, { types, protocols, networks, ass
   if (state && entry.state !== state && entry.state !== 'MIXED') return false;
   if (!guardian) return true;
   const pair = types?.some(type => type === 'LIQUIDITY' || type === 'REWARDS') && assets?.length === 2, wanted = assets?.map(symbol => symbol.toUpperCase()), names = targets.map(target => [...symbolsIn(target.label), ...target.symbol ? [target.symbol.toUpperCase()] : []]);
-  const own = [...symbolsIn(entry.name), ...scopes.flatMap(scope => scope.kind === 'WALLET' ? scope.assets.flatMap(key => PEGGED_ASSETS.get(key)?.symbol.toUpperCase() ?? []) : [])];
+  const own = [...symbolsIn(entry.name), ...scopes.flatMap(scope => scope.kind === 'WALLET' ? scope.assets.flatMap(key => PEGS.get(key)?.symbol.toUpperCase() ?? []) : [])];
   return any(types, [guardian.type]) && any(protocols, [...scopes.flatMap(scope => scope.kind === 'POSITION' ? [scope.protocol] : scope.protocols), ...targets.flatMap(target => target.protocol ?? []), ...targets.length || scopes.some(scope => scope.kind === 'POSITION' || scope.protocols.length) ? [] : Object.keys(PROTOCOL_TYPES).filter(name => PROTOCOL_TYPES[name]!.includes(guardian.type))])
     && any(networks, [...scopes.flatMap(scope => scope.kind === 'POSITION' ? [scope.network] : [...scope.networks, ...scope.assets.map(key => key.slice(0, key.indexOf(':')))]), ...targets.map(target => target.network)]) && (!wanted?.length || [own, ...names].some(list => pair ? wanted.every(name => list.includes(name)) : wanted.some(name => list.includes(name))));
 }
@@ -389,7 +389,7 @@ function placesFor(type: GuardianType, { protocols, networks, assets }: Pick<Gua
 /** The exact assets a symbol names for this person: what their own wallets hold under it and FloFi lists, and the coins FloFi knows the peg of. Anybody can name a token USDC, so one FloFi does not list is none of them. */
 function assetKeys(symbols: readonly string[], networks: readonly string[], snapshot: PortfolioSnapshot | null): readonly string[] {
   const wanted = symbols.map(symbol => symbol.toUpperCase()), on = (network: string) => !networks.length || networks.includes(network);
-  const held = (snapshot?.rows ?? []).filter(row => row.catalog && on(row.network) && wanted.includes(row.asset.symbol.toUpperCase())).map(row => row.asset.key), pegged = [...PEGGED_ASSETS.values()].filter(coin => coin.feed && on(coin.network) && wanted.includes(coin.symbol.toUpperCase())).map(coin => coin.key);
+  const held = (snapshot?.rows ?? []).filter(row => row.catalog && on(row.network) && wanted.includes(row.asset.symbol.toUpperCase())).map(row => row.asset.key), pegged = [...PEGS.values()].filter(coin => (coin.feed || coin.currency) && on(coin.network) && wanted.includes(coin.symbol.toUpperCase())).map(coin => coin.key);
   return [...new Set([...held, ...pegged])].filter(key => on(key.slice(0, key.indexOf(':')))).slice(0, 12);
 }
 /** The wallets a new Guardian starts in: all of them when the person said all, else the ones on the page that have what it is about. Each stays a mark its owner can take away. */
@@ -627,7 +627,7 @@ type OpenCard = GuardianDraftCard | GuardianEditCard;
 const openCards = (cards: readonly GuardianCard[]): readonly OpenCard[] => cards.filter((card): card is OpenCard => card.kind === 'DRAFT' || card.kind === 'EDIT');
 /** Whether a card can be of what a call says it is about. One without a place is of every one. */
 function isOf({ settings: { type, scope } }: OpenCard, { types, networks, protocols, assets }: GuardianWhereAsk): boolean {
-  const any = (said: readonly string[] | undefined, own: readonly string[]) => !said?.length || !own.length || said.some(name => own.includes(name)), keys = scope.kind === 'WALLET' ? scope.assets : [], coins = keys.map(key => PEGGED_ASSETS.get(key)?.symbol.toUpperCase());
+  const any = (said: readonly string[] | undefined, own: readonly string[]) => !said?.length || !own.length || said.some(name => own.includes(name)), keys = scope.kind === 'WALLET' ? scope.assets : [], coins = keys.map(key => PEGS.get(key)?.symbol.toUpperCase());
   return (!types?.length || types.includes(type)) && any(protocols, scope.kind === 'POSITION' ? [scope.protocol] : scope.protocols.length ? scope.protocols : Object.keys(PROTOCOL_TYPES).filter(name => PROTOCOL_TYPES[name]!.includes(type))) && any(networks, scope.kind === 'POSITION' ? [scope.network] : [...scope.networks, ...keys.map(key => key.slice(0, key.indexOf(':')))])
     && any(assets?.map(symbol => symbol.toUpperCase()), coins.every((coin): coin is string => coin !== undefined) ? coins : []);
 }

@@ -18,6 +18,7 @@ import { ADVANCE_REARM_COOLDOWN_MS, CIRCLE_OPERATION_NOT_INCLUDED, WALLET_BATCH_
   type RunState, type StepState } from './state-machine.ts';
 import type { ExecutionGroup, GroupStrategy, SigningTime } from './execution-groups.ts';
 import { plannedGroupCode } from './owner-step-circle.ts';
+import { automationFirstStepClosed, automationRequestRefusal, takeUpAutomation } from './automation-gate.ts';
 import type { AfterClose } from '../user-funded/groups.ts';
 import type { TokenFeePaid } from '../user-funded/gas-payer.ts';
 import { revenueOriginsActive, type ExecutionOrigin } from './execution-origins.ts';
@@ -550,6 +551,7 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
      * PENDING without a mode and unexpired; any unsigned delegated authorization of it is revoked; the run becomes RUNNING in mode
      * USER_FUNDED; its execution groups are inserted PLANNED (the database checks each group's fee payer is the run's own wallet, S1); the
      * steps of every group FloFi executes outside the step's own flow become DELEGATED (observed by the run), the others stay PENDING.
+     * BUILD-FLOFI-AUTOMATION-COMPLETE-001: an automation's approval is consumed here too, so its occurrence can never be opened a second time beside a group.
      */
     startUserFunded: (runId: string, groups: readonly ExecutionGroup[], now: Date) => db.transaction(async tx => {
       const run = await lockRun(tx, runId) ?? refuse('WORKFLOW_RUN_NOT_FOUND');
@@ -558,6 +560,7 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
       if (run.expiresAt <= now) refuse('WORKFLOW_RUN_EXPIRED');
       if (!groups.length || groups[0]!.stepFrom !== 0 || groups.at(-1)!.stepTo !== run.stepCount - 1
         || groups.some((g, i) => g.index !== i || (i > 0 && g.stepFrom !== groups[i - 1]!.stepTo + 1))) refuse('WORKFLOW_GROUPS_INVALID');
+      await takeUpAutomation(tx, tenantId, run, now);
       const pending = (await tx.query(`SELECT authorization_id FROM delegated_authorizations WHERE tenant_id = $1 AND workflow_run_id = $2 AND state <> 'REVOKED' FOR UPDATE`,
         [tenantId, runId])).rows.map(r => String(r.authorization_id));
       for (const authorizationId of pending) {
@@ -583,6 +586,9 @@ export function createPgWorkflowRunStore(db: Database, tenantId: string) {
       await enqueue(tx, runId);
       return runOf(row);
     }),
+    /** BUILD-FLOFI-AUTOMATION-COMPLETE-001 (`automation-gate.ts`): null for every run that is not an automation's. */
+    automationRequestRefusal: (run: RunRecord, now: Date) => automationRequestRefusal(db, tenantId, run, now),
+    automationFirstStepClosed: (run: RunRecord, now: Date) => automationFirstStepClosed(db, tenantId, run, now),
     async groups(runId: string): Promise<readonly GroupRecord[]> {
       const groups = (await db.query('SELECT * FROM workflow_run_groups WHERE tenant_id = $1 AND run_id = $2 ORDER BY group_index', [tenantId, runId])).rows.map(groupOf);
       const later = await afterClose(runId, groups);

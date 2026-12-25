@@ -59,6 +59,8 @@ const STATUS_TEXT: Record<string, string> = {
   REVOKED: 'Withdrawn', STALE: 'No longer reproducible',
 };
 /** Claim refusals the owner can act on, in plain words; any other code is shown as is. */
+/** Refusals about the proposal or its rule: another wallet changes nothing of them. */
+const NOT_THE_WALLET: ReadonlySet<string> = new Set(['AUTOMATION_OCCURRENCE_NOT_OPEN', 'AUTOMATION_PAUSED', 'AUTOMATION_NOT_ACTIVE', 'AUTOMATION_OPEN_ELSEWHERE', 'AUTOMATION_APPROVAL_WITHDRAWN', 'AUTOMATION_APPROVAL_LAPSED']);
 const CLAIM_TEXT: Record<string, string> = {
   CHANNEL_INTENDED_WALLET_MISMATCH: 'This proposal was prepared for another wallet. Connect the wallet it names to load it.',
   HANDOFF_ALREADY_CLAIMED: 'Another wallet already opened this proposal. Ask for a new proposal.',
@@ -119,6 +121,10 @@ const CLAIM_TEXT: Record<string, string> = {
   WALLET_BATCH_ANSWERED_AFTER_STOP: 'Your wallet reported a batch for a step FloFi had already stopped: it may have executed. Check your wallet\'s activity; FloFi could not record it.',
   // The run's window has passed, or ends before a new wallet request could expire: nothing new is prepared, but a request prepared earlier may
   // still be in the wallet (never "nothing was sent"). The Editor's words.
+  // BUILD-FLOFI-AUTOMATION-COMPLETE-001: an automation's approval whose occurrence, link or rule ended meanwhile.
+  AUTOMATION_OCCURRENCE_NOT_OPEN: 'The time for this proposal has passed. The next one comes on its date.', AUTOMATION_PAUSED: 'Resume the automation first.',
+  AUTOMATION_NOT_ACTIVE: 'This automation is not active, so nothing was started.', AUTOMATION_OPEN_ELSEWHERE: 'This payment was opened in another window or device. Finish it there. If you closed it, simulate again here.', AUTOMATION_APPROVAL_WITHDRAWN: 'This link was replaced or withdrawn. Open the proposal again in Automations.',
+  AUTOMATION_APPROVAL_LAPSED: 'This link expired. Open the proposal again in Automations.',
   WORKFLOW_RUN_EXPIRED: 'This workflow\'s time window has ended, or ends too soon for a new wallet request, so FloFi does not prepare another one for it. If a request is still open in your wallet, check your wallet\'s activity; you can end the workflow once no request of it can still execute.',
   // ADR-0010: a network fee paid from the owner's USDC through Circle — refusals before anything is relayed (the Editor's words).
   ...CIRCLE_REFUSAL,
@@ -202,7 +208,9 @@ export function ApprovalHandoff({ onAutomationId, onAutomationChange, slot = nul
   // A Bitcoin deposit uses the locked UniSat approval card with its handoff id. The
   // generic automation Chat shell has no PSBT signing surface.
   const bitcoinSale = view?.steps.length === 1 && view.steps[0]?.network === 'bitcoin' && view.steps[0]?.action === 'bridge';
-  const internal = view?.requesterKind === 'AUTOMATION_RULE' && !bitcoinSale;
+  // BUILD-FLOFI-AUTOMATION-COMPLETE-001: a repeated operation or workflow is a workflow run, step by step, as any other approval of several steps.
+  const automationRun = view?.requesterKind === 'AUTOMATION_RULE' && view.executionPlan === 'SEQUENTIAL';
+  const internal = view?.requesterKind === 'AUTOMATION_RULE' && !bitcoinSale && !automationRun;
   const automationChat = internal && Boolean(onAutomationChange);
   const exact = useMemo(() => {
     if (!automationChat || !claimed) return false;
@@ -333,7 +341,7 @@ export function ApprovalHandoff({ onAutomationId, onAutomationChange, slot = nul
     if (current !== generation.current) return;
     if (automationChat && !result.view.automationOwner) throw new Error('APPROVAL_UNAVAILABLE');
     // BUILD-CHAT-E2E-001: a multi-step workflow's step is signed by the run's wallet of that step's own namespace.
-    setView(result.view); setClaimed(true); setClaimedBy(result.view.requesterKind === 'AUTOMATION_RULE' ? result.view.automationOwner ?? null : result.view.workflowRun?.stepWallet ?? claimant);
+    setView(result.view); setClaimed(true); setClaimedBy(result.view.requesterKind === 'AUTOMATION_RULE' && result.view.executionPlan !== 'SEQUENTIAL' ? result.view.automationOwner ?? null : result.view.workflowRun?.stepWallet ?? claimant);
     const address = result.view.workflowRun?.stepDestinationWallet;
     setClaimedDestination(address && result.workflow ? { workflowId: result.workflow.workflowId, address } : null);
     // Reuse the existing validated workflow restoration path, which invalidates prior Review authority even if the hash is unchanged.
@@ -409,7 +417,7 @@ export function ApprovalHandoff({ onAutomationId, onAutomationChange, slot = nul
   // P09: one plain link beside whichever action asks for a wallet, until the proposal is loaded. It carries no part of this page's own link: the tab keeps that.
   const signIn = signInOffered && !loaded && <a className="secondary" href="/login?returnTo=%2Fapprove">{tr('Sign in to use your FloFi wallet')}</a>;
   const loadedFor = loaded ? claimedBy : null;
-  const automationId = loaded && view.requesterKind === 'AUTOMATION_RULE' ? view.approvalId : null;
+  const automationId = loaded && view.requesterKind === 'AUTOMATION_RULE' && !automationRun ? view.approvalId : null;
   useEffect(() => { onAutomationId?.(automationId); return () => onAutomationId?.(null); }, [automationId, onAutomationId]);
   const blocked = available && !loaded;
   useEffect(() => {
@@ -566,7 +574,7 @@ export function ApprovalHandoff({ onAutomationId, onAutomationChange, slot = nul
   </section>, slot);
   const fullLink = secret && SECRET.test(secret) ? `${window.location.origin}/approve#${secret}` : null;
   const links = fullLink ? walletDeepLinks(fullLink, window.location.origin) : null;
-  const wrongWallet = Boolean(proven && error && CLAIM_TEXT[error] && !claimed);
+  const wrongWallet = Boolean(proven && error && CLAIM_TEXT[error] && !NOT_THE_WALLET.has(error) && !claimed);
   const bitcoin = loaded && ownerPresent && view.steps.length === 1 && view.steps[0]?.network === 'bitcoin' &&
     savedWorkflowHash(state.workflow as SemanticWorkflow) === view.workflowHash
     ? (state.workflow as SemanticWorkflow).nodes.map(bitcoinPaymentsOf).find(Boolean) : null;
@@ -636,6 +644,7 @@ export function ApprovalHandoff({ onAutomationId, onAutomationChange, slot = nul
       {view.developerProjectId && <p className="muted">{tr('Developer project ID')} <code>{view.developerProjectId}</code></p>}
       <p className="muted approval-ai">{view.requesterKind === 'DEVELOPER_PROJECT'
         ? tr("Created by {0}, a third-party app registered with FloFi, not by FloFi. It is not financial advice; you decide, and only your wallet can sign.", view.clientName)
+        : automationRun ? tr('Prepared by your FloFi automation. Simulate and review before executing.')
         : fromEditor ? tr('Started by you from the FloFi Editor. It is not financial advice; you decide, and only your wallet can sign.')
         : tr("Proposed with an AI assistant from your conversation. It is not financial advice; you decide, and only your wallet can sign.")}</p>
       {(view.summary || view.explanation.length > 0) && <details><summary>{tr('Technical explanation')}</summary>

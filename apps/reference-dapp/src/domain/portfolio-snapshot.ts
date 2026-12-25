@@ -63,6 +63,10 @@ export type SnapshotRow = {
   readonly rangeState?: 'IN_RANGE' | 'BELOW_RANGE' | 'ABOVE_RANGE' | null;
   /** LIQUIDITY only: the position's price range and the pool's price, in the direction a person reads them (`rangeState` is in the pool's own ticks). Absent: it was not read. */ readonly range?: PositionRange;
   /** LIQUIDITY only: both tokens the pool holds, uncollected fees included, at the prices of this snapshot. Null: an amount or a price of it was not read. Absent: not asked. */ readonly poolTvlUsd?: string | null;
+  /**
+   * LIQUIDITY only: which pool it is, which of its two tokens this row is, the position's liquidity, and the pool's price as `price` units of the other token for one of token `base`.
+   * `fee`: hundredths of a basis point, and the part of it that goes to the liquidity, in basis points; null: not read, or not fixed. Absent: the position's pool was not read.
+   */ readonly pool?: { readonly address: string; readonly side: 0 | 1; readonly liquidity: string; readonly base: 0 | 1; readonly price: string; readonly fee: { readonly tier: number; readonly lpBps: number } | null };
   /** LIQUIDITY only: FloFi verified the pool of the position. Anyone can send a position in a pool they made. Absent: it did not. */ readonly poolVerified?: true;
   /** A side of a position in a verified pool whose token has no price here: what it is worth at the pool's own price, and never more than the pool holds of the other token. It only tells what is
    *  small from what is not: it is no price and is in no total, because anyone can move a pool. */ readonly poolValueUsd?: string;

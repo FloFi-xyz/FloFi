@@ -4,7 +4,7 @@
  * schema admits no additional property anywhere; semantic checks (zone, weekday, threshold, limits, expiry) follow. Nothing here can
  * express an execution mode other than `CONFIRM_EACH_TIME`: there is no field for it.
  *
- *   SCHEDULED_DCA   a DAILY or WEEKLY schedule and a bound action (a swap route, a saved single-swap workflow, or a deposit in Aave V3)
+ *   SCHEDULED_DCA   a schedule (`schedule.ts`: daily, weekly, every two weeks, monthly, or chosen days and times) and a bound action (a swap route, a saved single-swap workflow, or a deposit in Aave V3)
  *   PRICE_TRIGGER   a deterministic price condition checked every N minutes, and a bound action — or none ("notify me only")
  *   DAILY_WATCH     a schedule and 1–3 observed assets; FloFi reports what it observed and the owner decides (Buy / Sell / Ignore)
  *
@@ -26,17 +26,24 @@
  *
  * KAN-114 (additive; every stored definition stays valid): a SCHEDULED_DCA may deposit in Aave V3 (`supply.ts`) instead of trading. Only a schedule can: the schema of every other rule has no such
  * action. Nothing here names who is credited, because that is always the rule's owner, and it has no slippage, so a slippage limit is refused.
+ *
+ * BUILD-FLOFI-AUTOMATION-COMPLETE-001 (additive; every stored definition stays valid): a schedule or a price trigger may repeat an operation FloFi already prepares by hand, or a workflow of
+ * several (`plan.ts`): lending on Aave V3, Kamino Lend and Jupiter Lend, transfers, Batch Payments, bridges and liquidity. The input carries the engine's own strategy, checked by the engine's
+ * own schema; a step a rule cannot repeat refuses the whole. An amount limit needs one amount to count, so a plan that moves several assets has none.
  */
 import { Type, type Static } from '@sinclair/typebox';
 import { compileSchema } from '../engine/strategy-spec';
 import { AMOUNT_SCALE, parseScaled } from './decimal.ts';
 import { assertLimits, NO_LIMITS, type Limits } from './limits.ts';
-import { assertSchedule, validTimeZone, type Schedule } from './schedule.ts';
+import { assertSchedule, canonicalSchedule, FREQUENCIES, MAX_MONTH_DAYS, MAX_TIMES, nextSlotAfter, startsSoon, validTimeZone, type Schedule } from './schedule.ts';
 import { canonicalMarketToken, readExpression, windowsReachable, type Expression } from './expression.ts';
 import { GUARDIAN_VERSION, readGuardian, type Guardian, type GuardianInput } from './guardian.ts';
 import { conditionThreshold, isObservedAsset, MARKET_NETWORKS, marketTokenKey, OBSERVED_ASSETS, type MarketToken, type PriceCondition } from './trigger.ts';
 import { observedOf, TRADED_ASSETS } from './assets.ts';
 import { SUPPLY_NETWORKS, supplyReserve } from './supply.ts';
+import { movedOf, readPlan, type PlanAction } from './plan.ts';
+import { recordableSpend } from './assets.ts';
+import type { StrategyInput } from '../engine/strategy-spec';
 import { parseLendingAmount } from '../domain/supply-authoring.ts';
 
 export const AUTOMATION_KINDS = ['SCHEDULED_DCA', 'PRICE_TRIGGER', 'DAILY_WATCH'] as const;
@@ -50,8 +57,12 @@ const Price = Type.String({ pattern: '^(0|[1-9][0-9]{0,11})(\\.[0-9]{1,8})?$', m
 const Percent = Type.String({ pattern: '^(0|[1-9][0-9]{0,3})(\\.[0-9]{1,2})?$', maxLength: 8 });
 const Period = literalUnion(['DAY', 'WEEK', 'MONTH'] as const);
 const Asset = literalUnion(OBSERVED_ASSETS);
-const ScheduleInput = Type.Object({ frequency: literalUnion(['DAILY', 'WEEKLY'] as const), weekday: Type.Union([Type.Integer({ minimum: 1, maximum: 7 }), Type.Null()]),
-  time: Type.String({ pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }), timezone: Type.String({ minLength: 1, maxLength: 64 }) }, strict);
+const Weekday = Type.Integer({ minimum: 1, maximum: 7 }), TimeOfDay = Type.String({ pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' });
+/** Which optional part belongs to which frequency is `assertSchedule`'s to say, once and for every reader. */
+const ScheduleInput = Type.Object({ frequency: literalUnion(FREQUENCIES), weekday: Type.Union([Weekday, Type.Null()]),
+  time: TimeOfDay, timezone: Type.String({ minLength: 1, maxLength: 64 }), from: Type.Optional(Type.String({ pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' })),
+  monthDays: Type.Optional(Type.Array(Type.Integer({ minimum: 1, maximum: 31 }), { minItems: 1, maxItems: MAX_MONTH_DAYS })), weekdays: Type.Optional(Type.Array(Weekday, { minItems: 1, maxItems: 7 })),
+  times: Type.Optional(Type.Array(TimeOfDay, { minItems: 1, maxItems: MAX_TIMES })) }, strict);
 const LimitsInput = Type.Object({
   maxAmountPerExecution: Type.Union([Decimal, Type.Null()]),
   maxAmountPerPeriod: Type.Union([Type.Object({ amount: Decimal, period: Period }, strict), Type.Null()]),
@@ -76,10 +87,12 @@ const TokenPrice = Type.String({ pattern: '^(0|[1-9][0-9]{0,11})(\\.[0-9]{1,18})
 const TokenRouteAction = Type.Object({ kind: Type.Literal('ROUTE'), asset: Type.Literal('TOKEN'), token: TokenRef, side: literalUnion(['BUY', 'SELL'] as const),
   network: literalUnion(MARKET_NETWORKS), amount: Decimal, slippageBps: Type.Integer({ minimum: 0, maximum: 10_000 }) }, strict);
 const SavedAction = Type.Object({ kind: Type.Literal('SAVED_WORKFLOW'), workflowId: Type.String({ pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$' }) }, strict);
-const ActionInput = Type.Union([RouteAction, TokenRouteAction, SavedAction]);
+/** A strategy of the engine, closed by the engine's own schema and by what a rule can repeat (`readPlan`). */
+const PlanInput = Type.Object({ kind: Type.Literal('PLAN'), strategy: Type.Unsafe<StrategyInput>({ type: 'object' }) }, strict);
+const ActionInput = Type.Union([RouteAction, TokenRouteAction, SavedAction, PlanInput]);
 /** KAN-114: a deposit in an Aave V3 market of the registry, by network and reserve label. */
 const SupplyInput = Type.Object({ kind: Type.Literal('SUPPLY'), protocol: Type.Literal('AAVE_V3'), network: literalUnion(SUPPLY_NETWORKS), asset: Type.String({ minLength: 1, maxLength: 64 }), amount: Decimal }, strict);
-const ScheduledAction = Type.Union([RouteAction, TokenRouteAction, SavedAction, SupplyInput]);
+const ScheduledAction = Type.Union([RouteAction, TokenRouteAction, SavedAction, SupplyInput, PlanInput]);
 const CheckEvery = Type.Integer({ minimum: 5, maximum: 1440 });
 const Condition = Type.Union([
   Type.Object({ type: literalUnion(['PRICE_BELOW', 'PRICE_ABOVE'] as const), asset: Asset, threshold: Price, checkEveryMinutes: CheckEvery }, strict),
@@ -113,8 +126,10 @@ export type AutomationInput = Exclude<Parsed, { kind: 'PRICE_TRIGGER' }> | (Extr
 /** What an owner sends to create or change a Guardian. A type of its own: the forms, links and chats of ordinary automations never hold one. */
 export type GuardianAutomationInput = Extract<Parsed, { guardian: unknown }> & { condition?: undefined; expression?: undefined };
 export type ActionRequest = Static<typeof ScheduledAction>;
-/** What an automation moves by itself: its trade, or its deposit. Null for an alert, a report and a saved workflow, which holds its own amounts. */
-export const movedBy = (input: AutomationInput): Exclude<ActionRequest, { kind: 'SAVED_WORKFLOW' }> | null => 'action' in input && input.action && input.action.kind !== 'SAVED_WORKFLOW' ? input.action : null;
+/** What an automation moves by itself: its trade, or its deposit. Null for an alert, a report, a saved workflow, which holds its own amounts, and a plan (`planBy`). */
+export const movedBy = (input: AutomationInput): Exclude<ActionRequest, { kind: 'SAVED_WORKFLOW' } | { kind: 'PLAN' }> | null => 'action' in input && input.action && input.action.kind !== 'SAVED_WORKFLOW' && input.action.kind !== 'PLAN' ? input.action : null;
+/** The operation or workflow an automation repeats whole, or null. */
+export const planBy = (input: AutomationInput): PlanAction | null => 'action' in input && input.action?.kind === 'PLAN' ? input.action : null;
 const schema = compileSchema<AutomationInput | GuardianAutomationInput>(AutomationInputSchema);
 
 /** The normalized definition stored with a rule (`automation_rules.definition`). */
@@ -168,6 +183,15 @@ export function conditionOfExpression(expression: Expression): StoredCondition |
   try { return condition && conditionThreshold(condition) > 0n ? condition : null; } catch { return null; }
 }
 
+/** The schedule an owner sent, in its one stored form, or a refusal. */
+function scheduleOf(sent: Schedule, now: number): Schedule {
+  const schedule = canonicalSchedule({ ...sent });
+  assertSchedule(schedule);
+  if (!startsSoon(schedule, now)) throw new Error('AUTOMATION_SCHEDULE_INVALID');
+  return schedule;
+}
+/** Whether an automation ends before it ever runs on this schedule: saved like that, it would show a next check that never comes. */
+export const endsBeforeFirstRun = (schedule: Schedule | null, expiresAt: Date | null, now: number): boolean => schedule !== null && expiresAt !== null && nextSlotAfter(schedule, now).at >= expiresAt.getTime();
 /** The validated, normalized input, or a closed code (`AUTOMATION_INPUT_INVALID` for the schema, a specific code otherwise). */
 export function validateAutomationInput(input: unknown, now: number): { readonly ok: true; readonly value: ValidatedInput } | { readonly ok: false; readonly code: string } {
   if (!schema.check(input)) return { ok: false, code: 'AUTOMATION_INPUT_INVALID' };
@@ -180,8 +204,7 @@ export function validateAutomationInput(input: unknown, now: number): { readonly
       expiresAt = new Date(at);
     }
     if (input.kind === 'DAILY_WATCH') {
-      const schedule = { ...input.schedule };
-      assertSchedule(schedule);
+      const schedule = scheduleOf(input.schedule, now);
       const tokens = 'tokens' in input.watch ? input.watch.tokens.map(tokenOf) : null;
       if (tokens && (input.watch.assets.length + tokens.length > 3 || new Set(tokens.map(marketTokenKey)).size !== tokens.length))
         return { ok: false, code: 'AUTOMATION_WATCH_INVALID' };
@@ -201,6 +224,13 @@ export function validateAutomationInput(input: unknown, now: number): { readonly
       // More decimals than the asset has: refused here with the engine's own code, before anything is composed.
       parseLendingAmount(input.action.amount, reserve.decimals);
     }
+    if (input.action?.kind === 'PLAN') {
+      const plan = readPlan(input.action.strategy);
+      if (!plan.ok) return { ok: false, code: plan.code };
+      const moved = movedOf(plan.strategy);
+      if ((limits.maxAmountPerExecution !== null || limits.maxAmountPerPeriod !== null) && !(moved && recordableSpend(moved.asset))) return { ok: false, code: 'AUTOMATION_PLAN_AMOUNT_LIMIT' };
+      if (moved && parseScaled(moved.amount, AMOUNT_SCALE)! <= 0n) return { ok: false, code: 'AUTOMATION_AMOUNT_INVALID' };
+    }
     const action: ActionRequest | null = input.action?.kind === 'ROUTE' && input.action.asset === 'TOKEN' ? { ...input.action, token: tokenOf(input.action.token) } : input.action;
     if (input.kind === 'SCHEDULED_DCA') {
       const token = action?.kind === 'ROUTE' && action.asset === 'TOKEN' ? action.token : null;
@@ -209,8 +239,7 @@ export function validateAutomationInput(input: unknown, now: number): { readonly
         if (action.side !== 'BUY') return { ok: false, code: 'AUTOMATION_ACTION_UNSUPPORTED' };
         if (action.network !== token.network) return { ok: false, code: 'AUTOMATION_ROUTE_NETWORK_UNSUPPORTED' };
       }
-      const schedule = { ...input.schedule };
-      assertSchedule(schedule);
+      const schedule = scheduleOf(input.schedule, now);
       return { ok: true, value: { kind: input.kind, name, timezone: schedule.timezone, action, expiresAt,
         definition: { schedule, condition: null, watch: null, ...token ? { token } : {}, limits } } };
     }
