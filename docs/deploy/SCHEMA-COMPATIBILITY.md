@@ -1727,3 +1727,17 @@ Existing rules keep Telegram delivery enabled subject to the existing
 link and delivery checks. The edit action requires the new column and
 versioned transition guard. No new grants are required. Keep the ledger
 intact and roll back only to builds accepting 48.
+
+### Bitcoin wallet link types (0049)
+
+Both histories accept optional 0049 after 0048. Upgrade all readers,
+including web, API and workers, to builds accepting 49 first. Back up
+and run `bitcoin-wallet-link-types-migrate` with the migration role on
+schema 48. It replaces one CHECK of `flofi_bitcoin_wallet_links`: the
+address may also be Nested SegWit (`3...`) or Taproot (`bc1p...`). Every
+stored address stays valid, no row changes and no grant is required.
+Without it those two types are proven for the browser session and not
+kept with the account, and connecting one removes the account's earlier
+link. A wallet of those types proven before 0049 is applied is asked
+for its signed message once more afterwards. Keep the ledger intact and roll back only to
+builds accepting 49.

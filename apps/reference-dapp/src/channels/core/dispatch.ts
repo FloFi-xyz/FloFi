@@ -37,6 +37,8 @@ export type DispatchContext = {
   readonly sleep?: (ms: number) => Promise<void>; readonly random?: () => number;
 };
 export type DispatchLimits = { readonly conversations: number; readonly handoffs: number; readonly budgetMs: number };
+/** BUILD-BITCOIN-WALLET-005 (P10): with a sweep every minute, a message that has just arrived is still its own webhook's, which has five minutes for it where a sweep has one. */
+const STRANDED_AFTER_MS = 10_000;
 export const DISPATCH_LIMITS: DispatchLimits = Object.freeze({ conversations: 25, handoffs: 25, budgetMs: 45_000 });
 export type DispatchSummary = { readonly stranded: number; readonly turns: number; readonly conversations: number; readonly sent: number;
   readonly retrying: number; readonly uncertain: number; readonly failed: number; readonly skipped: number; readonly handoffs: number;
@@ -46,7 +48,7 @@ export async function dispatchChannels(ctx: DispatchContext, limits: DispatchLim
   const deadline = ctx.now().getTime() + limits.budgetMs, open_ = () => ctx.now().getTime() < deadline;
   const summary = { stranded: 0, turns: 0, conversations: 0, sent: 0, retrying: 0, uncertain: 0, failed: 0, skipped: 0, handoffs: 0, notified: 0, settled: 0,
     purged: false, truncated: false };
-  const stranded = await ctx.store.strandedConversations(ctx.now(), limits.conversations);
+  const stranded = await ctx.store.strandedConversations(ctx.now(), limits.conversations, new Date(ctx.now().getTime() - STRANDED_AFTER_MS));
   for (const ref of stranded) {
     if (!open_()) { summary.truncated = true; break; }
     const service = ctx.services.get(ref.channel);
@@ -86,7 +88,7 @@ export async function dispatchChannels(ctx: DispatchContext, limits: DispatchLim
       const handoff = await ctx.platform.handoffs.forRequester(w.handoffId, conversationScope(w.conversationId), ctx.now());
       if (!handoff) { await ctx.store.settleHandoff(w.handoffId); summary.settled++; continue; }
       const { notified, done } = await notifyChannelHandoff({ core: ctx.core, store: ctx.store, platform: ctx.platform, adapters: ctx.adapters, log: ctx.log,
-        now: ctx.now }, handoff);
+        now: ctx.now, ...ctx.until === undefined ? {} : { until: ctx.until } }, handoff);
       summary.notified += notified;
       if (done) { await ctx.store.settleHandoff(w.handoffId); summary.settled++; }
     } catch { ctx.log.warn('channel.dispatch.status_failed', { channel: w.channel, conversation: w.conversationId }); }

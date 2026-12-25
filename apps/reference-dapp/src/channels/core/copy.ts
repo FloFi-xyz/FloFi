@@ -9,6 +9,7 @@ import { userFacingError } from '../../platform/conversation-state.ts';
 import type { ChannelLanguage } from './config.ts';
 import { LANDED_LABELS_PT, landedKind, type LandedKind } from '../../domain/landed-attempts.ts';
 import { formatDisplayTokenAmount } from '../../domain/token-amount-display.ts';
+import { isPaidByAnotherTransaction, mayHavePaid } from '../../domain/bitcoin-transfer-status.ts';
 import type { BitcoinBridgeReceipt } from '../../platform/bitcoin-bridge-receipt.ts';
 import type { VisualAction } from '../../platform/workflow-visual.ts';
 import { NETWORKS } from '../../domain/network-registry.ts';
@@ -92,6 +93,10 @@ export function runObservationCode(run: Pick<RunLine, 'errorCode' | 'terminal'>)
   return !run.terminal && code && Object.hasOwn(RUN_OBSERVATION, code) ? code as RunObservationCode : null;
 }
 function observationLine(run: RunLine, language: ChannelLanguage): string | null {
+  if (isPaidByAnotherTransaction(run.errorCode)) return language === 'EN' ? 'The recipients were already paid, by another version of this Bitcoin transaction. Do not pay again.'
+    : 'Os destinatários já foram pagos, por outra versão desta transação de Bitcoin. Não pague de novo.';
+  if (mayHavePaid(run.errorCode)) return language === 'EN' ? 'Another transaction spent the same bitcoin and paid a recipient a different amount. Check it in FloFi before paying again.'
+    : 'Outra transação gastou os mesmos bitcoins e pagou a um destinatário um valor diferente. Confira na FloFi antes de pagar de novo.';
   if (run.status === 'REFUNDED') {
     if (!run.terminal) return RUN_OBSERVATION.UNIVERSAL_REFUND_NOT_OBSERVED[language];
     if (!run.refundVerified) return language === 'EN' ? 'The provider reported a refund that FloFi has not verified on chain. Check the operation in FloFi.'
@@ -108,10 +113,10 @@ function observationLine(run: RunLine, language: ChannelLanguage): string | null
  * order. "Completed" only reconciled; "refunded" only with the refund verified on the Bitcoin network.
  */
 const BITCOIN_BRIDGE_PHASE: Readonly<Record<string, Readonly<Record<ChannelLanguage, string>>>> = {
-  REVIEW_READY: { EN: 'Quote ready in FloFi: review it and sign the Bitcoin deposit in your UniSat wallet. Nothing was sent yet.',
-    PT: 'Cotação pronta na FloFi: revise e assine o depósito de Bitcoin na sua carteira UniSat. Nada foi enviado ainda.' },
-  AUTHORIZED: { EN: 'Review accepted in FloFi; waiting for your signature in UniSat. Nothing was sent yet.', PT: 'Revisão aceita na FloFi; aguardando sua assinatura na UniSat. Nada foi enviado ainda.' },
-  AWAITING_SIGNATURE: { EN: 'Waiting for your signature in UniSat. Nothing was sent yet.', PT: 'Aguardando sua assinatura na UniSat. Nada foi enviado ainda.' },
+  REVIEW_READY: { EN: 'Quote ready in FloFi: review it and sign the Bitcoin deposit in your Bitcoin wallet. Nothing was sent yet.',
+    PT: 'Cotação pronta na FloFi: revise e assine o depósito de Bitcoin na sua carteira Bitcoin. Nada foi enviado ainda.' },
+  AUTHORIZED: { EN: 'Review accepted in FloFi; waiting for your signature in your Bitcoin wallet. Nothing was sent yet.', PT: 'Revisão aceita na FloFi; aguardando sua assinatura na carteira Bitcoin. Nada foi enviado ainda.' },
+  AWAITING_SIGNATURE: { EN: 'Waiting for your signature in your Bitcoin wallet. Nothing was sent yet.', PT: 'Aguardando sua assinatura na carteira Bitcoin. Nada foi enviado ainda.' },
   SUBMITTED: { EN: 'Bitcoin deposit sent; waiting for the Bitcoin network to see it.', PT: 'Depósito de Bitcoin enviado; aguardando a rede Bitcoin vê-lo.' },
   SOURCE_OBSERVED: { EN: 'Bitcoin deposit seen on the network, waiting for a block.', PT: 'Depósito de Bitcoin visto na rede, aguardando um bloco.' },
   CONFIRMATIONS_PENDING: { EN: 'Bitcoin deposit confirming (final after 6 confirmations).', PT: 'Depósito de Bitcoin em confirmação (definitivo após 6 confirmações).' },

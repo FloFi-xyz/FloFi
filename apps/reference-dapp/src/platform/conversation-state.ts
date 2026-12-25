@@ -26,6 +26,7 @@
  * `final` means nothing changes without a new action by the person. Only CONFIRMED is ever reported as completion.
  */
 import { canonicalRunLifecycle, WORKFLOW_REVIEW_CODE, type CanonicalExecutionStatus, type CanonicalLifecycle } from '../domain/canonical-execution-status.ts';
+import { isPaidByAnotherTransaction, mayHavePaid } from '../domain/bitcoin-transfer-status.ts';
 import { bridgeObservationPhase } from '../domain/execution-phase.ts';
 import { BATCH_PAYMENT_MAX_RECIPIENTS, BATCH_PAYMENT_MIN_RECIPIENTS } from '@defi-workflow-engine/workflow-contracts';
 import { MAX_WORKFLOW_STEPS } from '../engine/strategy-spec';
@@ -202,7 +203,9 @@ export function approvalState(approval: ApprovalFacts): ConversationState {
   // Every run bound to the approval counts (an earlier reconciled run is never hidden by a later declined one). Anything not settled decides
   // first, then any confirmed run, then any partial one; "cancelled" only when every run was declined.
   const states = [...runs].sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')).map(runState);
-  return states.find(s => s.state === 'NEEDS_ATTENTION' || s.state === 'STATUS_UNKNOWN') ?? states.find(s => !s.final)
+  // BUILD-BITCOIN-WALLET-005 (P06): the version that lost says nothing final while the one that takes its place is still confirming.
+  const versions = runs.some(run => run.errorCode === 'BITCOIN_TRANSFER_PAID_BY_OTHER_VERSION'), confirming = versions ? states.find(s => s.state === 'PENDING_CONFIRMATION' || s.state === 'SUBMITTED') : undefined;
+  return confirming ?? states.find(s => s.state === 'NEEDS_ATTENTION' || s.state === 'STATUS_UNKNOWN') ?? states.find(s => !s.final)
     ?? states.find(s => s.state === 'CONFIRMED') ?? states.find(s => s.state === 'PARTIALLY_EXECUTED') ?? states[0]!;
 }
 /**
@@ -211,6 +214,8 @@ export function approvalState(approval: ApprovalFacts): ConversationState {
  * final outcome that FloFi still observes (`terminal` false) is not final yet.
  */
 function runState(run: ApprovalRunFacts): ConversationState {
+  // BUILD-BITCOIN-WALLET-005 (P06): not executed because another transaction already paid its recipients (all of them, or another amount). Never "cancelled, ask again".
+  if (mayHavePaid(run.errorCode)) return conversationState('NEEDS_ATTENTION', isPaidByAnotherTransaction(run.errorCode) ? 'PAID_BY_OTHER_TRANSACTION' : 'RECIPIENT_PAID_DIFFERENTLY', { final: true, nextStep: 'NONE' });
   if (run.status === 'REFUNDED' && !run.refundVerified && run.lifecycle?.status !== 'REFUNDED') return run.observing
     ? conversationState('PENDING_CONFIRMATION', 'UNIVERSAL_REFUND_NOT_OBSERVED')
     : conversationState('NEEDS_ATTENTION', 'REFUND_VERIFICATION_PENDING', { nextStep: 'WAIT_AND_CHECK_STATUS' });
@@ -338,9 +343,9 @@ const FAMILIES: readonly (readonly [RegExp, Plain])[] = [
     PT: 'A etapa anterior entregou menos do que o valor fixo que a próxima etapa gasta, então essa etapa parou antes de qualquer assinatura: o FloFi nunca reduz um valor ' +
       'fixo nem o completa com o saldo da sua carteira. Revise o fluxo de novo com um valor que caiba.' }],
   [/^BATCH_PAYMENT_(?:NETWORK|ASSET|TOKEN|RECIPIENT)_UNSUPPORTED$/, { EN: 'Batch Payments are available for native ETH and catalog tokens on Base, Arbitrum One, ' +
-      'Ethereum and Robinhood Chain (never Stock Tokens), and for SOL, USDC, USDT and BRS on Solana.',
-    PT: 'Pagamentos em lote estão disponíveis para ETH nativo e tokens do catálogo na Base, Arbitrum One, Ethereum e Robinhood Chain (nunca Stock Tokens), e para SOL, ' +
-      'USDC, USDT e BRS na Solana.' }],
+      'Ethereum and Robinhood Chain (never Stock Tokens), for SOL, USDC, USDT and BRS on Solana, and for native BTC on Bitcoin.',
+    PT: 'Pagamentos em lote estão disponíveis para ETH nativo e tokens do catálogo na Base, Arbitrum One, Ethereum e Robinhood Chain (nunca Stock Tokens), para SOL, ' +
+      'USDC, USDT e BRS na Solana, e para BTC nativo no Bitcoin.' }],
   [/^BATCH_PAYMENT_AMOUNT_ABOVE_MAXIMUM$/, { EN: 'An ETH amount in this Batch Payment is above the per-payment maximum FloFi sends on this network. Nothing was signed or sent. '
       + 'Lower the amount or split the payment.',
     PT: 'Um valor em ETH neste Pagamento em lote está acima do máximo por pagamento que o FloFi envia nesta rede. Nada foi assinado nem enviado. Diminua o valor ou '
@@ -420,6 +425,20 @@ const FAMILIES: readonly (readonly [RegExp, Plain])[] = [
     PT: 'Um destinatário é a carteira Solana da qual você está pagando. Remova-o: um pagamento em lote nunca paga a sua própria carteira. Nada foi assinado nem enviado.' }],
   [/^BATCH_PAYMENT_TOTAL_OUT_OF_RANGE$/, { EN: 'The amounts of this Batch Payment are larger than Solana can carry. Nothing was signed or sent.',
     PT: 'Os valores deste pagamento em lote são maiores do que a Solana comporta. Nada foi assinado nem enviado.' }],
+  // BUILD-BITCOIN-WALLET-005 (P04): the native BTC authoring refusals, before the generic families.
+  [/^BATCH_PAYMENT_BITCOIN_RECIPIENT_INVALID$/, { EN: 'A recipient is not a Bitcoin Mainnet address FloFi can pay (bc1…, 1… or 3…). FloFi never corrects an address. Copy it again from its source.',
+    PT: 'Um destinatário não é um endereço da Bitcoin Mainnet que o FloFi possa pagar (bc1…, 1… ou 3…). O FloFi nunca corrige um endereço. Copie-o de novo da origem.' }],
+  [/^BATCH_PAYMENT_BITCOIN_AMOUNT_DUST$/, { EN: 'A payment is too small for the Bitcoin network to carry (its dust limit). Nothing was signed or sent. Send that recipient a larger amount.',
+    PT: 'Um pagamento é pequeno demais para a rede Bitcoin transportar (o limite de poeira). Nada foi assinado nem enviado. Envie um valor maior a esse destinatário.' }],
+  [/^BATCH_PAYMENT_BITCOIN_TOTAL_OUT_OF_RANGE$/, { EN: 'The amounts of this Batch Payment add up to more bitcoin than exists. Nothing was signed or sent.',
+    PT: 'Os valores deste pagamento em lote somam mais bitcoin do que existe. Nada foi assinado nem enviado.' }],
+  // P06: this transaction did not land, and its recipients were paid by another version of it: never words that ask for another payment.
+  [/^BITCOIN_TRANSFER_PAID_BY_OTHER_(?:VERSION|TRANSACTION)$/, { EN: 'The recipients were already paid by another version of this Bitcoin transfer, with a different network fee. Do not pay again.',
+    PT: 'Os destinatários já foram pagos por outra versão desta transferência de Bitcoin, com outra taxa de rede. Não pague de novo.' }],
+  [/^BITCOIN_TRANSFER_RECIPIENT_PAID_DIFFERENTLY$/, { EN: 'Another transaction spent the same bitcoin and paid a recipient of this transfer a different amount. Check that transaction before paying again.',
+    PT: 'Outra transação gastou os mesmos bitcoins e pagou a um destinatário desta transferência um valor diferente. Confira essa transação antes de pagar de novo.' }],
+  [/^BITCOIN_TRANSFER_APPROVAL_ALREADY_USED$/, { EN: 'This approval already has a transaction, sent or waiting for a signature. Check it before paying again; a new payment needs a new request.',
+    PT: 'Esta aprovação já tem uma transação, enviada ou aguardando assinatura. Confira antes de pagar de novo; um novo pagamento precisa de um novo pedido.' }],
   [/^SOLANA_BATCH_PAYMENT_(?:TRANSACTION_TOO_LARGE|TOO_MANY_ACCOUNTS|INSTRUCTION_TRACE_TOO_LONG|COMPUTE_LIMIT_EXCEEDED)$/, { EN: 'This Batch Payment does not fit in one ' +
       'Solana transaction, so FloFi does not split it. Nothing was signed or sent. Pay fewer recipients.',
     PT: 'Este Pagamento em lote não cabe em uma única transação Solana, então o FloFi não o divide. Nada foi assinado nem enviado. Pague menos destinatários.' }],

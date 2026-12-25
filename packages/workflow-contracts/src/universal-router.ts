@@ -129,7 +129,7 @@ export function readUniversalBridgeNode(node: Node): UniversalBridgeFields {
 /** The one isolated universal bridge node of a workflow, or throws. */
 /**
  * BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a universal bridge node funded in native BTC (Relay only) is a Bitcoin-origin bridge. It runs on the native
- * BTC transfer flow (`bitcoin-transfer`, `btcx-` runs: the owner's proven UniSat wallet signs FloFi's deposit PSBT), never on the account-wallet
+ * BTC transfer flow (`bitcoin-transfer`, `btcx-` runs: the owner's proven Bitcoin wallet signs FloFi's deposit PSBT), never on the account-wallet
  * universal router. `recipient` is an explicit destination address or `CONNECTED_DESTINATION_WALLET` (bound to the owner's connected EVM or Solana
  * wallet by the surface that runs it).
  */

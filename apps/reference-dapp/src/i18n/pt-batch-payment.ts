@@ -45,5 +45,10 @@ export const portugueseBatchPayment: Readonly<Record<string, string>> = {
   'A recipient is the Solana wallet you are paying from. Remove it: a Batch Payment never pays your own wallet.':
     'Um destinatário é a carteira Solana da qual você está pagando. Remova-o: um pagamento em lote nunca paga a sua própria carteira.',
   'The amounts of this Batch Payment are larger than Solana can carry.': 'Os valores deste pagamento em lote são maiores do que a Solana comporta.',
-  'Batch Payment is available on Base, Arbitrum One, Ethereum, Robinhood Chain and Solana.': 'O pagamento em lote está disponível na Base, Arbitrum One, Ethereum, Robinhood Chain e Solana.',
+  'Batch Payment is available on Base, Arbitrum One, Ethereum, Robinhood Chain, Solana and Bitcoin.': 'O pagamento em lote está disponível na Base, Arbitrum One, Ethereum, Robinhood Chain, Solana e Bitcoin.',
+  // BUILD-BITCOIN-WALLET-005 (P04): Bitcoin in the same card.
+  'Enter a valid Bitcoin address (bc1…, 1… or 3…).': 'Informe um endereço Bitcoin válido (bc1…, 1… ou 3…).',
+  'An amount is too small for the Bitcoin network to carry. Send a larger amount.': 'Um valor é pequeno demais para a rede Bitcoin transportar. Envie um valor maior.',
+  'The amounts of this Batch Payment add up to more bitcoin than exists.': 'Os valores deste pagamento em lote somam mais bitcoin do que existe.',
+  'All payments go in one Bitcoin transaction, or none of them is sent.': 'Todos os pagamentos vão em uma única transação Bitcoin, ou nenhum é enviado.',
 };

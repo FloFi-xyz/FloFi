@@ -8,7 +8,7 @@ import type { BitcoinBridgeRecord, BitcoinBridgeStatus } from '../server/bitcoin
 import { BITCOIN_EXPLORER_TX } from './bitcoin-transfer-status';
 
 export const BITCOIN_BRIDGE_STATUS_LABELS: Readonly<Record<BitcoinBridgeStatus, string>> = Object.freeze({
-  REVIEW_READY: 'Ready for your review', AUTHORIZED: 'Approved, opening your wallet', AWAITING_SIGNATURE: 'Waiting for your signature in UniSat',
+  REVIEW_READY: 'Ready for your review', AUTHORIZED: 'Approved, opening your wallet', AWAITING_SIGNATURE: 'Waiting for your signature in your Bitcoin wallet',
   SUBMITTED: 'Bitcoin deposit sent', SOURCE_OBSERVED: 'Bitcoin deposit seen, waiting for a block', CONFIRMATIONS_PENDING: 'Bitcoin deposit confirming',
   SOURCE_VERIFIED: 'Bitcoin deposit verified', PROVIDER_PROCESSING: 'Relay is processing the order', DESTINATION_OBSERVED: 'Delivery seen on the destination',
   DESTINATION_VERIFIED: 'Delivery verified, waiting for Bitcoin finality', COMPLETED: 'Completed and reconciled', REFUND_EXPECTED: 'Relay reported a failure, refund expected',

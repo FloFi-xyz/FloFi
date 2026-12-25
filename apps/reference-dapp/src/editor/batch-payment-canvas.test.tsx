@@ -238,9 +238,8 @@ describe('KAN-20 Solana in the Batch Payment card', () => {
   const SOL_STRATEGY = { action: 'batch_payment', network: 'solana', asset: 'SOL', recipients: SOL_INPUT.payments.map(p => ({ recipient: p.recipient, amount: p.amount })) };
   const solanaDraft = (payments: BatchPaymentInput['payments'], asset = 'SOL') => ({ network: 'Solana', asset, payments }) as BatchPaymentInput;
 
-  it('Solana is the last network, after the EVM networks in their unchanged order; it pays exactly SOL, USDC and USDT', () => {
-    expect(BATCH_PAYMENT_NETWORKS.at(-1)).toBe('Solana');
-    expect(BATCH_PAYMENT_NETWORKS.slice(0, -1)).toEqual(BATCH_PAYMENT_EVM_NETWORKS);
+  it('Solana follows the EVM networks in their unchanged order, then Bitcoin (BUILD-BITCOIN-WALLET-005); it pays exactly SOL, USDC and USDT', () => {
+    expect(BATCH_PAYMENT_NETWORKS).toEqual([...BATCH_PAYMENT_EVM_NETWORKS, 'Solana', 'Bitcoin']);
     expect([...BATCH_PAYMENT_EVM_NETWORKS].sort()).toEqual(['Arbitrum One', 'Base', 'Ethereum', 'Robinhood Chain']);
     expect(batchPaymentAssetOptions('Solana')).toEqual(['SOL', 'USDC', 'USDT', 'BRS']);
     // Never an asset Solana does not pay (no catalog loads for it), whatever the draft held.

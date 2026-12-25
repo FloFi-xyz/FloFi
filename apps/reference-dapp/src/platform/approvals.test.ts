@@ -5,7 +5,10 @@ import { STRATEGY_EXAMPLES } from '../engine/strategy-examples';
 import type { CloudRun } from '../server/flow-runtime';
 import type { EvidenceRecord, McpRuntime, Result } from '../mcp/runtime';
 import type { HandoffRecord, HandoffStore } from './handoff-store';
+import { canonicalRunLifecycle } from '../domain/canonical-execution-status';
 import { approvalProgress, approvalRunIds, sharedRuns, sharedRunsRead } from './approvals';
+import { approvalState } from './conversation-state';
+import { deriveEvents } from '../developer/events';
 
 const composition = composeWorkflow(STRATEGY_EXAMPLES.find(e => e.id === 'transfer-ethereum-sepolia')!.strategy);
 if (!composition.ok) throw new Error(composition.code);
@@ -141,5 +144,47 @@ describe('BUILD-FLOFI-E2E-RELIABILITY-001 shared runs window (automations and de
     // A full listing page whose runs are all after the claim may hide more: never complete.
     const full = windowed(Array.from({ length: 25 }, (_, i) => other(i + 1)), own);
     expect(await approvalRunIds(handoff, full.runtime)).toMatchObject({ complete: false });
+  });
+});
+
+describe('BUILD-BITCOIN-WALLET-005 (P06): a Bitcoin payment whose network fee was raised', () => {
+  const first = 'btc-' + 'a'.repeat(32), raised = 'btc-' + 'b'.repeat(32), proof = { bundleHash: 'sha256:' + 'a'.repeat(64), bundle: { environment: 'PUBLIC_MAINNET', outcome: 'RECONCILED' } };
+  const row = (runId: string, patch: Partial<CloudRun>, evidenced = false, recoveryOf: string | null = null) => ({ ...recoveryOf ? { recoveryOf } : {}, run: { ...run, runId, flow: 'bitcoin-transfer', hasEvidence: evidenced, ...patch }, owner: 'bc1qowner', evidence: evidenced ? proof : null, bridge: null });
+  const read = (rows: Record<string, ReturnType<typeof row> | null>) => sharedRunsRead({ ...handoff, plan: { flow: 'bitcoin-transfer', steps: [] }, runIds: [first, raised] } as unknown as HandoffRecord, setup().runtime,
+    { sharedBitcoinRun: async (_: string, id: string) => rows[id] ?? null } as unknown as HandoffStore);
+  it('is one payment once a version is confirmed; until then every version is listed, and one nobody paid stays a failure', async () => {
+    const lost = row(first, { status: 'NOT_EXECUTED', errorCode: 'BITCOIN_TRANSFER_PAID_BY_OTHER_VERSION' });
+    expect(await read({ [first]: lost, [raised]: row(raised, {}, true, first) })).toMatchObject({ complete: true, runs: [{ executionId: raised, reconciled: true }] });
+    // The replaced version is hidden only by a confirmed one with its evidence.
+    expect((await read({ [first]: lost, [raised]: row(raised, { status: 'PENDING' }, false, first) }))!.runs.map(r => r.executionId)).toEqual([first, raised]);
+    expect((await read({ [first]: lost, [raised]: row(raised, {}, false, first) }))!.runs.map(r => [r.executionId, r.reconciled])).toEqual([[first, false], [raised, false]]);
+    // The version that was replaced may be the raised one, still waiting for a wallet that never answered: the same inputs are spent, so it can never be sent.
+    expect(await read({ [first]: row(first, {}, true), [raised]: row(raised, { status: 'PREPARED' }, false, first) })).toMatchObject({ complete: true, runs: [{ executionId: first, reconciled: true }] });
+    // A payment by a transaction FloFi does not know, beside another payment of the same approval, is two payments: both are listed.
+    const elsewhere = row(first, { status: 'NOT_EXECUTED', errorCode: 'BITCOIN_TRANSFER_PAID_BY_OTHER_TRANSACTION' });
+    expect((await read({ [first]: elsewhere, [raised]: row(raised, {}, true) }))!.runs.map(r => r.executionId)).toEqual([first, raised]);
+    // Not executed for another reason is a failure of its own, and a version that cannot be read leaves the list incomplete.
+    expect((await read({ [first]: row(first, { status: 'NOT_EXECUTED', errorCode: 'BITCOIN_TRANSFER_CONFLICTED_NOT_EXECUTED' }), [raised]: row(raised, {}, true) }))!.runs).toHaveLength(2);
+    expect(await read({ [first]: null, [raised]: row(raised, {}, true) })).toMatchObject({ complete: false, runs: [{ executionId: raised }] });
+  });
+  it('an estimate nobody signed says nothing beside the run that was sent, and is all there is until one is', async () => {
+    const estimate = row(first, { status: 'SIMULATED' });
+    for (const status of ['SUBMITTING', 'PENDING', 'RECONCILED']) expect(await read({ [first]: estimate, [raised]: row(raised, { status }, status === 'RECONCILED') })).toMatchObject({ complete: true, runs: [{ executionId: raised }] });
+    for (const status of ['AUTHORIZED', 'PREPARED', 'CANCELLED']) expect((await read({ [first]: estimate, [raised]: row(raised, { status }) }))!.runs).toHaveLength(2);
+  });
+  it('is confirmed for whoever asked, and never "cancelled, ask again" once its recipients were paid', async () => {
+    const state = async (rows: Record<string, ReturnType<typeof row> | null>) => { const shared = (await read(rows))!; return approvalState({ status: 'APPLIED', runsVisible: true, runsComplete: shared.complete, runs: shared.runs }); };
+    expect(await state({ [first]: row(first, { status: 'SIMULATED' }), [raised]: row(raised, {}, true) })).toMatchObject({ state: 'CONFIRMED' });
+    for (const code of ['VERSION', 'TRANSACTION']) for (const other of ['CANCELLED', 'SIMULATED'])
+      expect(await state({ [first]: row(first, { status: 'NOT_EXECUTED', errorCode: `BITCOIN_TRANSFER_PAID_BY_OTHER_${code}` }), [raised]: row(raised, { status: other }, false, first) }), `${code} ${other}`)
+        .toMatchObject({ state: 'NEEDS_ATTENTION', reason: 'PAID_BY_OTHER_TRANSACTION', final: true, nextStep: 'NONE' });
+    // While the version that takes its place is still confirming, nothing is final.
+    expect(await state({ [first]: row(first, { status: 'NOT_EXECUTED', errorCode: 'BITCOIN_TRANSFER_PAID_BY_OTHER_VERSION' }), [raised]: row(raised, { status: 'PENDING', needsObservation: true }, false, first) })).toMatchObject({ state: 'SUBMITTED', final: false });
+    expect(canonicalRunLifecycle({ status: 'NOT_EXECUTED', errorCode: 'BITCOIN_TRANSFER_PAID_BY_OTHER_TRANSACTION' })).toMatchObject({ status: 'INTERVENTION_REQUIRED', final: true, completed: false });
+    // A partner is never told that such a payment failed; one that nobody made still is.
+    const eventsOf = async (errorCode: string) => deriveEvents({ strategyId: 'str_1' } as never, handoff, (await read({ [first]: row(first, { status: 'NOT_EXECUTED', errorCode }), [raised]: row(raised, { status: 'PENDING', needsObservation: true }, false, first) }))!.runs).map(event => event.type);
+    for (const code of ['PAID_BY_OTHER_VERSION', 'PAID_BY_OTHER_TRANSACTION', 'RECIPIENT_PAID_DIFFERENTLY']) expect(await eventsOf(`BITCOIN_TRANSFER_${code}`), code).not.toContain('execution.failed');
+    expect(await eventsOf('BITCOIN_TRANSFER_CONFLICTED_NOT_EXECUTED')).toContain('execution.failed');
+    expect(canonicalRunLifecycle({ status: 'NOT_EXECUTED', errorCode: 'BITCOIN_TRANSFER_CONFLICTED_NOT_EXECUTED' }).status).toBe('REJECTED');
   });
 });

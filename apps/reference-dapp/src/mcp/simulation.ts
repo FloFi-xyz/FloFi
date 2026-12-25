@@ -15,7 +15,7 @@ import { validateArtifact } from '@defi-workflow-engine/workflow-contracts/schem
 import type { FlowName } from '../../backend/flows.ts';
 import { catalogNetworkOfChain } from '../server/catalog-networks.ts';
 import { networkIdentity } from '../domain/network-registry.ts';
-import { isBitcoinOriginBridge, type StrategySpec } from '../engine/strategy-spec';
+import { isBitcoinOriginBridge, isBitcoinPayment, type StrategySpec } from '../engine/strategy-spec';
 import { isUniversalBridgeSpec } from '../engine/strategy-engine';
 import { UNIVERSAL_NETWORKS, type UniversalNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 
@@ -92,7 +92,7 @@ export function strategyFlow(spec: StrategySpec): FlowName | null {
   if ('flow' in plan) return plan.flow;
   // UTXOs, change and fees are simulated only in the proven user's Bitcoin wallet flow (BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin
   // conversion too: its `btcx-` run is a method of that flow).
-  if (spec.action === 'transfer' && spec.network === 'bitcoin' || isBitcoinOriginBridge(spec)) return 'bitcoin-transfer';
+  if (isBitcoinPayment(spec) || isBitcoinOriginBridge(spec)) return 'bitcoin-transfer';
   return spec.action === 'add_liquidity' ? spec.network === 'solana' ? 'orca-liquidity-mainnet' : 'orca-liquidity' : spec.action === 'transfer'
     ? spec.network === 'ethereum-sepolia' || spec.network === 'robinhood-testnet' ? 'robinhood-transfer'
       : catalogNetworkOfChain(networkIdentity(spec.network)?.chain)?.flows.transfer ?? null : null;
@@ -173,7 +173,7 @@ export function projectBitcoinOriginQuote(value: unknown, expected: BitcoinOrigi
       || (record.provenance !== 'PUBLIC_MAINNET' && record.provenance !== 'MOCKED') || route.provider !== 'relay' || route.inputAmount !== expected.amountSats) return fail();
   return { kind: 'BITCOIN_ORIGIN_ROUTE', provenance: String(record.provenance), observedAt: typeof quote.quotedAt === 'string' ? quote.quotedAt : String(record.createdAt),
     expiresAt: String(review.expiresAt),
-    facts: { sourceWallet: 'UNISAT', recipient: String(review.recipient), refundTo: 'OWNER_BITCOIN_WALLET', destination: pick(destination, ['chainId', 'key', 'name']),
+    facts: { sourceWallet: 'LINKED_BITCOIN_WALLET', recipient: String(review.recipient), refundTo: 'OWNER_BITCOIN_WALLET', destination: pick(destination, ['chainId', 'key', 'name']),
       quote: { provider: 'relay', inputAmount: expected.amountSats, inputToken: pick(route.inputToken, ['chainId', 'kind', 'address', 'decimals', 'symbol']),
         outputToken: pick(review.output, ['chainId', 'kind', 'address', 'decimals', 'symbol']), ...pick(review, ['expectedOutput', 'minimumOutput', 'slippageBps',
           'estimatedDurationSeconds']), ...pick(quote, ['quotedAt', 'expiresAt']) },

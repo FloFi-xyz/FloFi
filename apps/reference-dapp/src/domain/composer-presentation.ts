@@ -65,6 +65,8 @@ const providerLabels: Record<string, string> = {
   'evm.native-transfer': 'Wallet send', 'evm.token-transfer': 'Token transfer', 'evm.batch-payment': 'Wallet batch',
   // KAN-20: the Solana Batch Payment is the same card: one wallet, one atomic transaction.
   'solana.batch-payment': 'Wallet batch',
+  // BUILD-BITCOIN-WALLET-005 (P04): and the Bitcoin one: one wallet, one transaction with an output per payment.
+  'bitcoin.batch-payment': 'Wallet batch',
   // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: the two Solana lending adapters (never "Jupiter" alone: that is the swap aggregator).
   'kamino.klend': 'Kamino Lend', 'kamino-lend': 'Kamino Lend', 'jupiter.lend': 'Jupiter Lend', 'jupiter-lend': 'Jupiter Lend',
 };

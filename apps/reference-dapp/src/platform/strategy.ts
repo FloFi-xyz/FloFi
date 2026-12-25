@@ -51,7 +51,10 @@ export function composeSingleStep(strategy: unknown, workflowHash: string | unde
  * BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: the Batch Payments of a composed workflow, as every surface reports them: the strategy step, the legs it
  * executes as (inclusive), its recipient count and exact total (decimal, from the batch node's own integer total), and its only execution mode.
  */
-export const batchPaymentViews = (w: Pick<WorkflowComposition, 'batches'>) => (w.batches ?? []).map(b => {
+export const batchPaymentViews = (w: Pick<WorkflowComposition, 'batches' | 'steps'>) => [...w.batches ?? [],
+  // BUILD-BITCOIN-WALLET-005 (P04): a Bitcoin batch is one transaction, so it is the workflow's one step and that step is its whole range.
+  ...w.steps.flatMap((composition, step) => composition.strategy.action === 'batch_payment' ? [{ step, from: step, to: step, composition, network: composition.strategy.network,
+    asset: composition.strategy.asset, recipients: composition.strategy.recipients.length }] : [])].map(b => {
   const node = b.composition.workflow.nodes.find(n => n.actionType === 'asset.transfer.batch');
   return { step: b.step, legs: [b.from, b.to] as const, network: b.network, asset: b.asset, recipients: b.recipients,
     total: node ? batchPaymentDetails(node as Parameters<typeof batchPaymentDetails>[0])?.total ?? null : null, execution: 'ATOMIC_ONLY' as const };

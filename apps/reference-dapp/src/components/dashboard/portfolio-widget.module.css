@@ -84,6 +84,13 @@
 .bitcoinSend input, .bitcoinSend select { height: 40px; min-width: 0; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); }
 .bitcoinSend input { flex: 1 1 200px; }
 .bitcoinReview progress { width: 100%; }
+/* BUILD-BITCOIN-WALLET-005: the network fee choice (and the way to raise one), one option per line. */
+.bitcoinFees { display: grid; gap: 6px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.bitcoinFees legend { padding: 0 0 6px; font-size: 13px; font-weight: 500; }
+.bitcoinFees label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 32px; font-weight: 400; }
+.bitcoinSend .bitcoinFees input[type='radio'] { flex: none; width: 16px; height: 16px; margin: 0; padding: 0; accent-color: var(--blue); }
+.bitcoinFees strong { font-weight: 500; }
+@media (pointer: coarse) { .bitcoinFees label { min-height: 44px; } }
 .tableWrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
 .table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 1.5; }
 .table th, .table td { padding: 9px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; white-space: nowrap; }

@@ -2478,7 +2478,7 @@
                     "type": "string"
                   },
                   "sourceNetwork": {
-                    "description": "Source mainnet. All 20 directed pairs are representable; provider eligibility is discovered separately. bitcoin = Bitcoin Mainnet as the source: native BTC (asset \"BTC\") from the owner's own UniSat wallet, signed in FloFi, through Relay only, to ETH or USDC on ethereum and base, ETH, USDC or USDT on arbitrum-one, SOL, USDC or USDT on solana, ETH or USDG on robinhood. Omit recipient to deliver to the owner's connected wallet of the destination network.",
+                    "description": "Source mainnet. All 20 directed pairs are representable; provider eligibility is discovered separately. bitcoin = Bitcoin Mainnet as the source: native BTC (asset \"BTC\") from the owner's own Bitcoin wallet, signed in FloFi, through Relay only, to ETH or USDC on ethereum and base, ETH, USDC or USDT on arbitrum-one, SOL, USDC or USDT on solana, ETH or USDG on robinhood. Omit recipient to deliver to the owner's connected wallet of the destination network.",
                     "anyOf": [
                       {
                         "const": "base",
@@ -3819,7 +3819,7 @@
                         "type": "string"
                       },
                       "network": {
-                        "description": "The EVM mainnet of this same-network batch (real funds). For Solana, use network \"solana\".",
+                        "description": "The EVM mainnet of this same-network batch (real funds). For Solana, use network \"solana\"; for native BTC, network \"bitcoin\".",
                         "anyOf": [
                           {
                             "const": "robinhood",
@@ -3960,6 +3960,66 @@
                         }
                       }
                     }
+                  },
+                  {
+                    "additionalProperties": false,
+                    "type": "object",
+                    "required": [
+                      "action",
+                      "network",
+                      "asset",
+                      "recipients"
+                    ],
+                    "properties": {
+                      "version": {
+                        "description": "Strategy contract version. Omit or 1.",
+                        "const": 1,
+                        "type": "number"
+                      },
+                      "action": {
+                        "const": "batch_payment",
+                        "type": "string"
+                      },
+                      "network": {
+                        "description": "Bitcoin Mainnet (real funds). A Bitcoin batch is a standalone operation: it is never combined with other steps.",
+                        "const": "bitcoin",
+                        "type": "string"
+                      },
+                      "asset": {
+                        "description": "Native BTC, the one asset of a Bitcoin batch (never WBTC, cbBTC or another token).",
+                        "const": "BTC",
+                        "type": "string"
+                      },
+                      "recipients": {
+                        "minItems": 2,
+                        "maxItems": 8,
+                        "description": "Ordered payments, each one recipient and its amount. Two to eight; each recipient counts as one step of the workflow's 8-step budget. One recipient is a transfer. Never drop, merge, reorder or shorten a recipient the person asked for: more than eight is refused; the person decides which to remove.",
+                        "type": "array",
+                        "items": {
+                          "additionalProperties": false,
+                          "type": "object",
+                          "required": [
+                            "recipient",
+                            "amount"
+                          ],
+                          "properties": {
+                            "recipient": {
+                              "pattern": "^(?:bc1[02-9ac-hj-np-z]{11,71}|BC1[02-9AC-HJ-NP-Z]{11,71}|[13][1-9A-HJ-NP-Za-km-z]{24,34})$",
+                              "minLength": 26,
+                              "maxLength": 74,
+                              "description": "Bitcoin Mainnet recipient address, exactly as the user wrote it.",
+                              "type": "string"
+                            },
+                            "amount": {
+                              "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
+                              "maxLength": 48,
+                              "description": "This recipient's exact amount in BTC, as a decimal string with at most 8 decimals (10,000 satoshis is \"0.0001\"; the same amount for each recipient only when the person asked for equal amounts).",
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
                   }
                 ]
               },
@@ -4004,7 +4064,7 @@
                               "type": "string"
                             },
                             "sourceNetwork": {
-                              "description": "Source mainnet. All 20 directed pairs are representable; provider eligibility is discovered separately. bitcoin = Bitcoin Mainnet as the source: native BTC (asset \"BTC\") from the owner's own UniSat wallet, signed in FloFi, through Relay only, to ETH or USDC on ethereum and base, ETH, USDC or USDT on arbitrum-one, SOL, USDC or USDT on solana, ETH or USDG on robinhood. Omit recipient to deliver to the owner's connected wallet of the destination network.",
+                              "description": "Source mainnet. All 20 directed pairs are representable; provider eligibility is discovered separately. bitcoin = Bitcoin Mainnet as the source: native BTC (asset \"BTC\") from the owner's own Bitcoin wallet, signed in FloFi, through Relay only, to ETH or USDC on ethereum and base, ETH, USDC or USDT on arbitrum-one, SOL, USDC or USDT on solana, ETH or USDG on robinhood. Omit recipient to deliver to the owner's connected wallet of the destination network.",
                               "anyOf": [
                                 {
                                   "const": "base",
@@ -5345,7 +5405,7 @@
                                   "type": "string"
                                 },
                                 "network": {
-                                  "description": "The EVM mainnet of this same-network batch (real funds). For Solana, use network \"solana\".",
+                                  "description": "The EVM mainnet of this same-network batch (real funds). For Solana, use network \"solana\"; for native BTC, network \"bitcoin\".",
                                   "anyOf": [
                                     {
                                       "const": "robinhood",
@@ -5480,6 +5540,66 @@
                                         "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
                                         "maxLength": 48,
                                         "description": "This recipient's exact amount, as a decimal string, at most 9 decimals for SOL and 6 for USDC, USDT or BRS (the same amount for each recipient only when the person asked for equal amounts).",
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            {
+                              "additionalProperties": false,
+                              "type": "object",
+                              "required": [
+                                "action",
+                                "network",
+                                "asset",
+                                "recipients"
+                              ],
+                              "properties": {
+                                "version": {
+                                  "description": "Strategy contract version. Omit or 1.",
+                                  "const": 1,
+                                  "type": "number"
+                                },
+                                "action": {
+                                  "const": "batch_payment",
+                                  "type": "string"
+                                },
+                                "network": {
+                                  "description": "Bitcoin Mainnet (real funds). A Bitcoin batch is a standalone operation: it is never combined with other steps.",
+                                  "const": "bitcoin",
+                                  "type": "string"
+                                },
+                                "asset": {
+                                  "description": "Native BTC, the one asset of a Bitcoin batch (never WBTC, cbBTC or another token).",
+                                  "const": "BTC",
+                                  "type": "string"
+                                },
+                                "recipients": {
+                                  "minItems": 2,
+                                  "maxItems": 8,
+                                  "description": "Ordered payments, each one recipient and its amount. Two to eight; each recipient counts as one step of the workflow's 8-step budget. One recipient is a transfer. Never drop, merge, reorder or shorten a recipient the person asked for: more than eight is refused; the person decides which to remove.",
+                                  "type": "array",
+                                  "items": {
+                                    "additionalProperties": false,
+                                    "type": "object",
+                                    "required": [
+                                      "recipient",
+                                      "amount"
+                                    ],
+                                    "properties": {
+                                      "recipient": {
+                                        "pattern": "^(?:bc1[02-9ac-hj-np-z]{11,71}|BC1[02-9AC-HJ-NP-Z]{11,71}|[13][1-9A-HJ-NP-Za-km-z]{24,34})$",
+                                        "minLength": 26,
+                                        "maxLength": 74,
+                                        "description": "Bitcoin Mainnet recipient address, exactly as the user wrote it.",
+                                        "type": "string"
+                                      },
+                                      "amount": {
+                                        "pattern": "^(0|[1-9][0-9]{0,29})(\\.[0-9]{1,18})?$",
+                                        "maxLength": 48,
+                                        "description": "This recipient's exact amount in BTC, as a decimal string with at most 8 decimals (10,000 satoshis is \"0.0001\"; the same amount for each recipient only when the person asked for equal amounts).",
                                         "type": "string"
                                       }
                                     }

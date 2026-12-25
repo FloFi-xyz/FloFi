@@ -38,7 +38,7 @@ export function createEsploraIndexer(base: string, fetcher: typeof fetch = fetch
   const loopback = root.hostname === '127.0.0.1' || root.hostname === 'localhost';
   return Object.freeze({ name: loopback ? `${root.host}${root.pathname.replace(/\/+$/, '')}` : root.hostname, get: async (path: string) => {
     // Address reads preserve Base58 case. Only the history endpoint accepts a transaction cursor.
-    const addressRead = /^\/address\/[a-zA-Z0-9]{1,90}(?:\/txs(?:\/chain\/[a-f0-9]{64}|\?after_txid=[a-f0-9]{64})?)?$/;
+    const addressRead = /^\/address\/[a-zA-Z0-9]{1,90}(?:\/utxo|\/txs(?:\/chain\/[a-f0-9]{64}|\?after_txid=[a-f0-9]{64})?)?$/;
     if (!/^\/[a-z0-9/-]{1,120}$/.test(path) && !addressRead.test(path)) fail('UNIVERSAL_BITCOIN_PATH_INVALID');
     let response: Response;
     try {

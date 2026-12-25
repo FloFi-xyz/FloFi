@@ -127,6 +127,7 @@ describe('BUILD-MCP-001 deterministic engine facade', () => {
       'batch-payment-arbitrum': 'pay 5 USDC to 0x1234567890abcdef1234567890abcdef12345678, 10 USDC to 0xabcdef0123456789abcdef0123456789abcdef01 on Arbitrum One',
       'batch-payment-ethereum': 'batch pay 5 USDC to 0x1234567890abcdef1234567890abcdef12345678 and 10 USDC to 0xabcdef0123456789abcdef0123456789abcdef01 on Ethereum',
       // KAN-20: the Solana Batch Payment example, recipients exactly as written (base58 is case-sensitive).
+      'batch-payment-bitcoin': 'pay 0.001 BTC to bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq and 200000 sats to bc1qcg3j7eq9qdj7ymd8wcw35jeasdjk63sud6lyk8 on Bitcoin',
       'batch-payment-solana': 'pay 1 USDC to CtV2foUoy5uJaK5Wybz8Nf1xmC6TgDv93itdja7n9yvH and 2 USDC to 92yJ8DJi8fbWhAjeK39QZWR1skhE39MzE4etRiWMzntw on Solana',
       // BTC-NATIVE-001: Buy Bitcoin (native BTC to an explicit Bitcoin address) is the same universal grammar.
       ...Object.fromEntries(([['base', 'Base', 'USDC', '50'], ['arbitrum-one', 'Arbitrum One', 'USDC', '50'], ['ethereum', 'Ethereum', 'USDC', '50'],

@@ -18,7 +18,7 @@
  * (`singleStep`, BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001).
  */
 import { lintWorkflow } from '@defi-workflow-engine/reference-linter';
-import { isBatchPaymentNode, parseArtifactBytes, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { isBatchPaymentNode, isBitcoinBatchPaymentNode, parseArtifactBytes, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 import { nodeSemantics } from '../automations/binding.ts';
 import { strategyOfCommand } from '../channels/core/strategy.ts';
 import type { Command } from '../domain/commands';
@@ -92,8 +92,9 @@ export function editorWorkflowStrategy(input: unknown, options: { readonly singl
   // A workflow one of FloFi's composition runtimes executes as a whole keeps that path; it is not a sequence of independent steps.
   if (compositionWorkflow(workflow)) return { ok: false, code: 'EDITOR_WORKFLOW_COMPOSITION' };
   // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: a lone Batch Payment card is one operation whose run is its 2..8 payments (one atomic group), so it
-  // takes the shared workflow run without the single-card opt-in.
-  const loneBatch = ordered.length === 1 && isBatchPaymentNode(ordered[0]!);
+  // takes the shared workflow run without the single-card opt-in. BUILD-BITCOIN-WALLET-005 (P04): a Bitcoin one is a single transaction of the native BTC
+  // card, never a workflow run.
+  const loneBatch = ordered.length === 1 && isBatchPaymentNode(ordered[0]!) && !isBitcoinBatchPaymentNode(ordered[0]!);
   const single = ordered.length === 1 && (options.singleStep === true || loneBatch);
   if (ordered.length < EDITOR_RUN_MIN_STEPS && !single) return { ok: false, code: 'EDITOR_WORKFLOW_SINGLE_STEP' };
   if (ordered.length > EDITOR_RUN_MAX_STEPS) return { ok: false, code: 'EDITOR_WORKFLOW_TOO_LONG' };

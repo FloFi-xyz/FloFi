@@ -73,7 +73,8 @@ export interface ChannelStore {
    * `attempts` counts provider send calls only. A claim is not an attempt: the outcome of a claimed message records the calls actually
    * made for it (`sends`), so a message held behind another, or ended before any send, consumes none.
    */
-  readonly claimDue: (conversationId: string, now: Date, limit: number, kinds: readonly OutboxKind[]) => Promise<readonly OutboxRecord[]>;
+  /** `outsideTurn`: the caller holds no approval link, so an approval is left to the turn that is writing it while that turn holds the conversation. */
+  readonly claimDue: (conversationId: string, now: Date, limit: number, kinds: readonly OutboxKind[], outsideTurn?: boolean) => Promise<readonly OutboxRecord[]>;
   /**
    * The claimed messages that must still wait: an earlier message of the conversation (among `kinds`) is unsent and not in this claim —
    * PENDING and not yet due (retrying, or itself held), or being sent by another sweep. Message order survives a head that backs off
@@ -113,7 +114,8 @@ export interface ChannelStore {
 
   // ── The scheduled dispatch (`dispatch.ts`) ──────────────────────────────────────────────────────────────────────────────────
   /** Conversations with a pending event and no live lease (a turn that never ran or crashed): their next holder processes them. */
-  readonly strandedConversations: (now: Date, limit: number) => Promise<readonly ConversationRef[]>;
+  /** `receivedBefore`: only a message that has waited since then is stranded; a newer one is still its own webhook's to answer. */
+  readonly strandedConversations: (now: Date, limit: number, receivedBefore?: Date) => Promise<readonly ConversationRef[]>;
   /** Conversations with outbound work (a due message, a stale send, an UNCERTAIN message past its confirmation time) and no live lease. */
   readonly dueConversations: (now: Date, staleBefore: Date, limit: number) => Promise<readonly ConversationRef[]>;
   /** Approvals created by turns since `since` and not yet settled, newest first, for status notifications. */

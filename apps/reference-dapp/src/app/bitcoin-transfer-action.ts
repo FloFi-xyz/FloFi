@@ -6,8 +6,8 @@ import type { ClaimedProposal } from '../platform/index';
 import { approvalSurface } from '../server/approval-surface';
 import { currentWalletPrincipals } from '../server/session-principal';
 import { resumeApproval } from '../platform/approve';
-import { validateBitcoinTransferWorkflow } from '@defi-workflow-engine/reference-linter';
-import { isBitcoinOriginBridgeNode, readBitcoinOriginBridge, type BitcoinOriginBridgeFields, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
+import { validateBitcoinBatchPaymentWorkflow, validateBitcoinTransferWorkflow } from '@defi-workflow-engine/reference-linter';
+import { isBitcoinBatchPaymentNode, isBitcoinOriginBridgeNode, readBitcoinOriginBridge, type BitcoinOriginBridgeFields, type SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
 /**
  * BUILD-BITCOIN-WALLET-003: native BTC transfers from a proven Bitcoin wallet (`bitcoin-transfer`). Every action derives the FloFi account from the
  * verified HttpOnly session and proves the source address belongs to it (the UniSat proof cookie, or a Privy wallet of this account) before any
@@ -20,12 +20,14 @@ import { isBitcoinOriginBridgeNode, readBitcoinOriginBridge, type BitcoinOriginB
 import { UNIVERSAL_ROUTER_DEPLOYMENT } from '@defi-workflow-engine/action-registry';
 import { createFileExecutionStorage } from '@defi-workflow-engine/reference-executor';
 import { provenBitcoinWallet, signedInAccount } from '../server/bitcoin-wallet/ownership';
-import { createBitcoinTransferService, type BitcoinSpendable, type BitcoinTransferBegin, type BitcoinTransferRecord,
+import { createBitcoinTransferService, type BitcoinFeeOptions, type BitcoinSpendable, type BitcoinTransferBegin, type BitcoinTransferRecord,
   type BitcoinTransferService } from '../server/bitcoin-wallet/transfer-service';
 import { bitcoinClassifierFrom } from '../server/bitcoin-wallet/classifier';
 import { createEsploraBroadcaster } from '../server/bitcoin-wallet/network';
 import { bitcoinIndexerUrls, createBitcoinReader } from '../server/universal-router/bitcoin-chain';
 import type { BitcoinTransferAmount } from '../domain/bitcoin-amount';
+import { isBitcoinFeeChoice, type BitcoinFeeChoice } from '../domain/bitcoin-fee';
+import type { BitcoinPayment } from '../server/bitcoin-wallet/transfer-plan';
 import { cloudFlow } from './cloud-flow';
 import { createBitcoinBridgeService, type BitcoinBridgeBegin, type BitcoinBridgeRecord, type BitcoinBridgeRequest,
   type BitcoinBridgeService } from '../server/bitcoin-wallet/bridge-service';
@@ -92,31 +94,38 @@ export async function bitcoinTransferInfo(): Promise<Result<BitcoinTransferInfo>
   return guarded(() => run('info', [], async service => service.info()), 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
 }
 /** Read-only: the proven wallet's verified spendable (plain, unreserved) balance, the live fee rate and the maximum sendable amount. */
-export async function bitcoinTransferSpendable(accessToken: string | null, owner: string, recipient?: string): Promise<Result<BitcoinSpendable>> {
+export async function bitcoinTransferSpendable(accessToken: string | null, owner: string, recipient?: string, fee?: BitcoinFeeChoice): Promise<Result<BitcoinSpendable>> {
   return guarded(async () => {
-    const proven = await provenBitcoinWallet(accessToken, owner);
-    const args = recipient ? [proven.accountId, proven.address, recipient] : [proven.accountId, proven.address];
-    return run('spendable', args, service => service.spendable(proven.address, recipient));
+    const proven = await provenBitcoinWallet(accessToken, owner), options = { ...proven.publicKey ? { publicKey: proven.publicKey } : {}, ...fee ? { fee } : {} };
+    // Nothing optional is sent when nothing optional is asked, so a flow runtime one release behind still answers.
+    const args = Object.keys(options).length ? [proven.accountId, proven.address, recipient ?? null, options] : recipient ? [proven.accountId, proven.address, recipient] : [proven.accountId, proven.address];
+    return run('spendable', args, service => service.spendable(proven.address, recipient, options));
   }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
 }
+/** Every payment of a handed-off native BTC step, in its order: one for Send, two to eight for Batch Payment (BUILD-BITCOIN-WALLET-005). */
+const handoffPayments = (workflow: SemanticWorkflow): readonly BitcoinPayment[] => workflow.nodes.some(isBitcoinBatchPaymentNode)
+  ? validateBitcoinBatchPaymentWorkflow(workflow).payments.map(p => ({ recipient: p.recipient, amountSats: p.amount })) : [validateBitcoinTransferWorkflow(workflow)];
+/** Whether a run pays exactly what the handoff names: every recipient, every amount, nobody else, in the same order. */
+const paysExactly = (exact: readonly BitcoinPayment[], payments: readonly BitcoinPayment[]) => exact.length === payments.length
+  && exact.every((payment, index) => payment.recipient === payments[index]?.recipient && payment.amountSats === payments[index]?.amountSats);
 /** Prepare + Validate: a new run with the exact unsigned transaction and its Review. Nothing is reserved or signed. */
 export async function bitcoinTransferSimulate(accessToken: string | null, request: { readonly owner: string; readonly recipient: string;
-  readonly amount: BitcoinTransferAmount }, handoffId?: string): Promise<Result<BitcoinTransferRecord>> {
+  readonly amount: BitcoinTransferAmount; readonly payments?: readonly BitcoinPayment[]; readonly fee?: BitcoinFeeChoice }, handoffId?: string): Promise<Result<BitcoinTransferRecord>> {
   return guarded(async () => {
     const proven = await provenBitcoinWallet(accessToken, request?.owner);
-    const body = { ...handoffId ? { handoffId } : {}, owner: proven.address, recipient: request.recipient, amount: request.amount, wallet: proven.wallet };
+    if (request.fee !== undefined && !isBitcoinFeeChoice(request.fee)) throw new Error('BITCOIN_TRANSFER_FEE_RATE_INVALID');
+    const body = { ...handoffId ? { handoffId } : {}, owner: proven.address, recipient: request.recipient, amount: request.amount, wallet: proven.wallet,
+      ...proven.publicKey ? { publicKey: proven.publicKey } : {}, ...request.payments ? { payments: request.payments } : {}, ...request.fee ? { fee: request.fee } : {} };
     const simulate = () => run('simulate', [proven.accountId, body], service => service.simulate(proven.accountId, body));
     if (handoffId === undefined) return simulate();
     // The existing proposal claimant identifies the browser session. Only the independently proven Bitcoin wallet can sign.
     const jar = await cookies(), surface = await approvalSurface(process.env, name => jar.get(name)?.value);
     const proposal = await resumeApproval(surface, handoffId, await currentWalletPrincipals());
     if (!proposal.workflow || proposal.view.workflowRun) throw new Error('HANDOFF_WORKFLOW_MISMATCH');
-    const exact = validateBitcoinTransferWorkflow(proposal.workflow as SemanticWorkflow);
-    if (body.amount.kind !== 'SATS' || body.amount.sats !== exact.amountSats || body.recipient !== exact.recipient)
+    // The service refuses a list whose first recipient or total is not `recipient` and `amount`, so comparing the payments compares everything sent.
+    if (body.amount.kind !== 'SATS' || !paysExactly(handoffPayments(proposal.workflow as SemanticWorkflow), body.payments ?? [{ recipient: body.recipient, amountSats: body.amount.sats }]))
       throw new Error('HANDOFF_WORKFLOW_MISMATCH');
-    const result = await simulate();
-    if (result.ok) await surface.handoffs.bindRuns(handoffId, [result.value.id]);
-    return result;
+    return simulate();
   }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
 }
 export async function bitcoinTransferReview(id: string, commitment: string): Promise<Result<BitcoinTransferRecord>> {
@@ -134,16 +143,47 @@ export async function bitcoinTransferBegin(accessToken: string | null, id: strin
     const current = await run('status', [id, proven.accountId], service => service.status(id, proven.accountId));
     if (!current.ok) return current;
     const review = current.value.review;
-    if (review.handoffId) {
+    if (review.handoffId && review.recovery) {
+      // P06: it pays exactly what the run it helps pays, which was compared with the approval when that run was signed. Its status is shared once it is handed to the
+      // wallet, never when that is refused; an approval that can hold no more runs never stops the owner from helping their own payment.
+      const begun = await run<BitcoinTransferBegin>('begin', [id, proven.accountId, proven.address], service => service.begin(id, proven.accountId, proven.address));
+      if (begun.ok) await (async () => {
+        const jar = await cookies(), surface = await approvalSurface(process.env, name => jar.get(name)?.value);
+        await surface.handoffs.bindRuns(review.handoffId!, [id]);
+      })().catch(() => undefined);
+      return begun;
+    } else if (review.handoffId) {
       const jar = await cookies(), surface = await approvalSurface(process.env, name => jar.get(name)?.value);
       const wallets = await currentWalletPrincipals();
       const proposal = await resumeApproval(surface, review.handoffId, wallets);
-      const exact = proposal.workflow && validateBitcoinTransferWorkflow(proposal.workflow as SemanticWorkflow);
-      if (!exact || exact.amountSats !== review.amountSats || exact.recipient !== review.recipient ||
-          !(await Promise.all(wallets.map(w => surface.handoffs.forClaimant(review.handoffId!, w)))).some(h => h?.runIds.includes(id)))
+      if (!proposal.workflow || !paysExactly(handoffPayments(proposal.workflow as SemanticWorkflow), review.payments ?? [{ recipient: review.recipient, amountSats: review.amountSats }]))
+        throw new Error('HANDOFF_WORKFLOW_MISMATCH');
+      // BUILD-BITCOIN-WALLET-005: the approval's run is the one its owner signs, not every estimate they looked at (each fee is one).
+      await surface.handoffs.bindRuns(review.handoffId, [id]);
+      if (!(await Promise.all(wallets.map(w => surface.handoffs.forClaimant(review.handoffId!, w)))).some(h => h?.runIds.includes(id)))
         throw new Error('HANDOFF_WORKFLOW_MISMATCH');
     }
     return run('begin', [id, proven.accountId, proven.address], service => service.begin(id, proven.accountId, proven.address));
+  }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
+}
+/** BUILD-BITCOIN-WALLET-005 (P06), read-only: whether one of the account's pending transfers can be helped now, and from which fee rate. */
+export async function bitcoinTransferFeeOptions(id: string): Promise<Result<BitcoinFeeOptions>> {
+  return guarded(async () => { const a = await account(); return run('feeOptions', [id, a], service => service.feeOptions(id, a)); }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
+}
+/**
+ * P06: Prepare + Validate of a run that helps a pending transfer (a replacement with a higher fee, or a child that pays for it). It needs the same proven
+ * wallet, and then its own Review, signature and single broadcast, exactly as a new transfer does. A replacement belongs to the approval of what it
+ * replaces (bound when it is signed), so a shared status follows whichever version confirms.
+ */
+export async function bitcoinTransferBump(accessToken: string | null, request: { readonly id: string; readonly kind: 'RBF' | 'CPFP'; readonly fee: BitcoinFeeChoice }): Promise<Result<BitcoinTransferRecord>> {
+  return guarded(async () => {
+    const a = await account(), current = await run('status', [request?.id, a], service => service.status(request.id, a));
+    if (!current.ok) return current;
+    const proven = await provenBitcoinWallet(accessToken, current.value.review.owner);
+    if (proven.wallet === 'FLOFI_EMBEDDED') throw new Error('BITCOIN_WALLET_SIGNING_UNAVAILABLE');
+    if (!isBitcoinFeeChoice(request.fee) || !['RBF', 'CPFP'].includes(request.kind)) throw new Error('BITCOIN_TRANSFER_FEE_RATE_INVALID');
+    const body = { id: request.id, kind: request.kind, fee: request.fee, wallet: proven.wallet };
+    return run('bump', [proven.accountId, body], service => service.bump(proven.accountId, body));
   }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
 }
 export async function bitcoinTransferWalletFailure(id: string, code: string): Promise<Result<BitcoinTransferRecord>> {
@@ -202,6 +242,8 @@ export async function bitcoinBridgeInfo(): Promise<Result<BitcoinBridgeInfo>> {
  * one Bitcoin-origin bridge node. The run must match it exactly (destination, asset, amount, slippage; an explicit recipient, or the connected
  * destination wallet the owner chose), and is then bound to the handoff (shared status and receipts).
  */
+/** Of the 16 runs an approval holds, what quotes may fill: each takes two places, and the signed one needs two. */
+const MAX_BOUND_QUOTES = 10;
 async function handoffBridge(handoffId: string, bitcoinSource: string, bitcoinAccount: string) {
   const jar = await cookies(), surface = await approvalSurface(process.env, name => jar.get(name)?.value);
   const wallets = await currentWalletPrincipals();
@@ -226,7 +268,7 @@ async function handoffBridge(handoffId: string, bitcoinSource: string, bitcoinAc
     connected = run.wallets[namespace] ?? null;
     if (!connected) throw new Error(namespace === 'solana' ? 'SOLANA_WALLET_PROOF_REQUIRED' : 'EVM_WALLET_PROOF_REQUIRED');
   }
-  return { surface, wallets, exact, connected, automation: claim.requesterKind === 'AUTOMATION_RULE' };
+  return { surface, wallets, exact, connected, automation: claim.requesterKind === 'AUTOMATION_RULE', held: claim.runIds?.length ?? 0 };
 }
 function matchesHandoff(exact: BitcoinOriginBridgeFields, body: { destinationChain: string; outputAsset: BitcoinBridgeRequest['outputAsset']; amount: unknown;
   recipient: string; slippageBps?: number | undefined }, connected: string | null = null): boolean {
@@ -239,17 +281,21 @@ function matchesHandoff(exact: BitcoinOriginBridgeFields, body: { destinationCha
     && (body.slippageBps ?? exact.slippageBps) === exact.slippageBps
     && (toConnected ? connected !== null && sameAddress(body.recipient, connected) : sameAddress(exact.recipient, body.recipient));
 }
-export async function bitcoinBridgeSimulate(accessToken: string | null, request: Omit<BitcoinBridgeRequest, 'handoffId'>, handoffId?: string): Promise<Result<BitcoinBridgeRecord>> {
+export async function bitcoinBridgeSimulate(accessToken: string | null, request: Omit<BitcoinBridgeRequest, 'handoffId' | 'wallet' | 'publicKey'>, handoffId?: string): Promise<Result<BitcoinBridgeRecord>> {
   return guarded(async () => {
     const proven = await provenBitcoinWallet(accessToken, request?.owner);
-    if (proven.wallet !== 'UNISAT') throw new Error('BITCOIN_WALLET_SIGNING_UNAVAILABLE');
+    if (proven.wallet === 'FLOFI_EMBEDDED') throw new Error('BITCOIN_WALLET_SIGNING_UNAVAILABLE');
+    if (request.fee !== undefined && !isBitcoinFeeChoice(request.fee)) throw new Error('BITCOIN_TRANSFER_FEE_RATE_INVALID');
     const bound = handoffId === undefined ? null : await handoffBridge(handoffId, proven.address, proven.accountId);
     const body: BitcoinBridgeRequest = { owner: proven.address, destinationChain: request.destinationChain, outputAsset: request.outputAsset, amount: request.amount,
       recipient: request.recipient, ...request.slippageBps !== undefined ? { slippageBps: request.slippageBps } : bound ? { slippageBps: bound.exact.slippageBps } : {},
+      // UniSat's is what a flow runtime one release behind assumes, so it is named only when it is another wallet.
+      ...proven.wallet !== 'UNISAT' ? { wallet: proven.wallet } : {}, ...proven.publicKey ? { publicKey: proven.publicKey } : {}, ...request.fee ? { fee: request.fee } : {},
       ...handoffId !== undefined ? { handoffId } : {} };
     if (bound && !matchesHandoff(bound.exact, body, bound.connected)) throw new Error('HANDOFF_WORKFLOW_MISMATCH');
     const result = await runBridge('bridgeSimulate', [proven.accountId, body], service => service.simulate(proven.accountId, body));
-    if (result.ok && bound && !bound.automation && handoffId) await bound.surface.handoffs.bindRuns(handoffId, [result.value.id, result.value.review.deposit.transferId]);
+    // Whoever asked sees that a quote is ready. An approval holds a limited number of runs, and quotes never take the place of the one its owner signs.
+    if (result.ok && bound && !bound.automation && handoffId && bound.held <= MAX_BOUND_QUOTES) await bound.surface.handoffs.bindRuns(handoffId, [result.value.id, result.value.review.deposit.transferId]);
     return result;
   }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
 }
@@ -267,16 +313,14 @@ export async function bitcoinBridgeBegin(accessToken: string | null, id: string,
     if (review.handoffId) {
       // The handoff must still be this owner's and still name exactly this run (as a native BTC transfer's Authorize re-checks it).
       const { surface, wallets, exact, connected, automation } = await handoffBridge(review.handoffId, proven.address, proven.accountId);
-      // Reserve exactly one reviewed run before UniSat can receive a PSBT. Expired simulations
+      // Reserve exactly one reviewed run before the wallet can receive a PSBT. Expired simulations
       // without a wallet request do not consume the occurrence.
-      if (automation) {
-        if (current.value.authorization !== review.commitment || Date.now() >= Date.parse(review.expiresAt)) throw new Error('BITCOIN_BRIDGE_REVIEW_REQUIRED');
-        await surface.handoffs.bindRuns(review.handoffId, [id, review.deposit.transferId]);
-      }
-      const bound = (await Promise.all(wallets.map(w => surface.handoffs.forClaimant(review.handoffId!, w)))).some(h => h?.runIds.includes(id));
-      if (!bound || !matchesHandoff(exact, { destinationChain: review.destination.chainId, outputAsset: review.output.kind === 'NATIVE' ? { kind: 'NATIVE' }
+      if (automation && (current.value.authorization !== review.commitment || Date.now() >= Date.parse(review.expiresAt))) throw new Error('BITCOIN_BRIDGE_REVIEW_REQUIRED');
+      if (!matchesHandoff(exact, { destinationChain: review.destination.chainId, outputAsset: review.output.kind === 'NATIVE' ? { kind: 'NATIVE' }
         : { kind: 'TOKEN', address: review.output.address! }, amount: { kind: 'SATS', sats: review.amountSats }, recipient: review.recipient, slippageBps: review.slippageBps }, connected))
         throw new Error('HANDOFF_WORKFLOW_MISMATCH');
+      await surface.handoffs.bindRuns(review.handoffId, [id, review.deposit.transferId]);
+      if (!(await Promise.all(wallets.map(w => surface.handoffs.forClaimant(review.handoffId!, w)))).some(h => h?.runIds.includes(id))) throw new Error('HANDOFF_WORKFLOW_MISMATCH');
     }
     return runBridge('bridgeBegin', [id, proven.accountId, proven.address], service => service.begin(id, proven.accountId, proven.address));
   }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');

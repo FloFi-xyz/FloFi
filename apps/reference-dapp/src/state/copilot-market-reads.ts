@@ -74,7 +74,7 @@ export function marketReader(actions: MarketReadActions, timeoutMs = MARKET_READ
 /** The wallets connected on the page now, and whether one it remembers is still coming back. */
 export type PortfolioWallets = { readonly evm: string | null; readonly solana: string | null; readonly restoring: boolean };
 /** The Bitcoin address the account proved, with what proves it, and how many others it has. */
-export type PortfolioBitcoin = { readonly address: string | null; readonly session: string | null; readonly others: number };
+export type PortfolioBitcoin = { readonly address: string | null; /** Its other addresses that are read too. */ readonly more?: readonly string[]; readonly session: string | null; readonly others: number };
 /** The longest a question waits for the wallets the page is restoring: a little over the app's own bound for them (`WALLET_RESTORE_TIMEOUT_MS`), after which it shows none either. */
 export const WALLETS_WAIT_MS = 3_000;
 const WAIT_STEP_MS = 100, BITCOIN_WAIT_MS = 2_500;

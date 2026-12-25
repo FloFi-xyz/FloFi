@@ -12,6 +12,7 @@
  */
 import { createHash, createHmac, randomInt } from 'node:crypto';
 import { CERTIFIED_FORWARD_MIGRATIONS, SHIPPED_MIGRATIONS, type Database, type MigrationIdentity, type Queryable } from '@defi-workflow-engine/cloud-runtime';
+import { bitcoinWalletLinkOf } from '../accounts/account-store.ts';
 import type { AutomationKeys } from './config.ts';
 import type { Owner } from './store.ts';
 
@@ -338,8 +339,18 @@ async function grantedWallets(db: Queryable, tenant: string, conversation: strin
 /** No wallet or account can be named by a message. Re-check the link, grant
  * and current exclusive ownership again at delivery, including on retries. */
 export async function telegramPortfolioAccess(db: Queryable, tenant: string, keys: AutomationKeys, conversation: string, now: Date) {
-  const { grant, wallets } = await grantedWallets(db, tenant, conversation, now);
-  return wallets.length ? { wallets, tag: grantTag(keys, [tenant, conversation, grant, wallets]) } : null;
+  const { grant, wallets } = await grantedWallets(db, tenant, conversation, now), bitcoin = await grantedBitcoin(db, tenant, conversation, now), held = bitcoin && (!grant || bitcoin.grant === grant) ? bitcoin : null;
+  return wallets.length || held ? { wallets, ...held ? { bitcoin: held.address } : {}, tag: grantTag(keys, [tenant, conversation, grant || held!.grant, wallets, ...held ? [held.address] : []]) } : null;
+}
+/**
+ * BUILD-BITCOIN-WALLET-005 (P07): the Bitcoin wallet the same grant covers. The grant is of every current and future wallet of the account, and this one is the address the
+ * account proved and linked (0041). It ends with the link, the grant or the chat, as the others do. Null where links are not kept.
+ */
+async function grantedBitcoin(db: Queryable, tenant: string, conversation: string, now: Date): Promise<{ readonly grant: string; readonly address: string } | null> {
+  if (!await portfolioAvailable(db)) return null;
+  const row = (await db.query<{ grant_id: string; account_id: string }>(`SELECT g.grant_id, t.account_id ${GRANT_LINK} AND t.conversation_id=$2 AND g.granted_at<=$3`, [tenant, conversation, now])).rows[0];
+  const address = row ? (await bitcoinWalletLinkOf(db, tenant, row.account_id))?.address : null;
+  return row && address ? { grant: row.grant_id, address } : null;
 }
 /** BUILD-FLOFI-PRODUCT-FIX-010 (P13): whether this chat is connected to an account that has not allowed its portfolio here (never asked, or withdrawn). It says nothing of whose account it is. */
 export async function telegramAwaitsConsent(db: Queryable, tenant: string, conversation: string, now: Date): Promise<boolean> {

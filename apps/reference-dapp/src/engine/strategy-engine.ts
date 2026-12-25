@@ -29,7 +29,7 @@ import { networkIdentity } from '../domain/network-registry';
 import { authoringAssetSymbol, exactCatalogSymbol } from '../domain/asset-catalogs';
 import { createCryptoActionNode, type CryptoActionInput } from '../domain/crypto-action-picker';
 import { createAuthoredTransfer, type RobinhoodTransferInput } from '../domain/robinhood-transfer-authoring';
-import { BATCH_PAYMENT_SOLANA_NETWORK, batchRecipientValid, createAuthoredBatchPayment, type BatchPaymentInput } from '../domain/batch-payment-authoring';
+import { BATCH_PAYMENT_BITCOIN_NETWORK, BATCH_PAYMENT_SOLANA_NETWORK, batchRecipientValid, createAuthoredBatchPayment, type BatchPaymentInput } from '../domain/batch-payment-authoring';
 import { RECIPIENT_FORMATS } from '../domain/recipient-address';
 import { solanaTransferProfileFor } from '../domain/solana-transfer-authoring';
 import { SOLANA_MAINNET_TOKENS, solanaTransferAsset } from '@defi-workflow-engine/action-registry';
@@ -42,7 +42,7 @@ import { createSwapNode, type Direction } from '../domain/swap-authoring';
 import { DEFAULT_SLIPPAGE_BPS, defaultSlippageWithin, formatSlippage } from '../domain/slippage-policy';
 import { createUniswapLiquidityNode, uniswapLiquidityProfileFor, type UniswapLiquidityNetwork } from '../domain/uniswap-liquidity-authoring';
 import { workflowSteps, type WorkflowStep } from '../domain/workflow-steps';
-import { isBitcoinOriginBridge, isDestinationOnlyNetwork, type DestinationNetworkId, isStrategyInput, isStrategySpec, isStrategyWorkflow, MAX_WORKFLOW_STEPS, strategyInputIssues, strategySpecIssues, NETWORK_IDS, type NetworkId, type SchemaIssue, type StrategyInput,
+import { isBitcoinOriginBridge, isBitcoinPayment, isDestinationOnlyNetwork, type DestinationNetworkId, isStrategyInput, isStrategySpec, isStrategyWorkflow, MAX_WORKFLOW_STEPS, strategyInputIssues, strategySpecIssues, NETWORK_IDS, type NetworkId, type SchemaIssue, type StrategyInput,
   type SolanaLendingStrategyProtocol, type StrategySpec } from './strategy-spec';
 import { canonicalBindings, validateBindings, type WorkflowBinding, type WorkflowBindingInput } from './workflow-bindings';
 
@@ -185,7 +185,7 @@ function normalizeBitcoinOrigin(spec: BridgeSpec, slippage: number, notes: strin
   if (!same(resolveUniversalAsset(destination, outputAsset).asset)) throw new Error('BITCOIN_BRIDGE_ROUTE_UNSUPPORTED');
   const network = UNIVERSAL_NETWORKS[destination], evm = network.ecosystem === 'EVM';
   if (spec.recipient !== undefined && (evm ? !/^0x[0-9a-fA-F]{40}$/.test(spec.recipient) : !isSolanaPublicKey(spec.recipient))) throw new Error('UNIVERSAL_RECIPIENT_INVALID');
-  notes.push('Native BTC leaves your own Bitcoin wallet (UniSat): you review the live Relay quote and sign the deposit in FloFi; no agent, chat or channel can sign it.');
+  notes.push('Native BTC leaves your own Bitcoin wallet (UniSat, Xverse or Leather): you review the live Relay quote and sign the deposit in FloFi; no agent, chat or channel can sign it.');
   if (spec.routing !== 'relay') notes.push('Routing Relay applied: Relay is the only provider whose native BTC deposit FloFi builds and verifies itself.');
   if (spec.outputAsset === undefined) notes.push(`No destination asset given: ${verified.symbol} on ${network.name} is proposed and shown at Review.`);
   notes.push(spec.recipient === undefined ? `No recipient given: the ${evm ? 'EVM' : 'Solana'} wallet you connect in the FloFi app receives the ${verified.symbol} (bound at Review).`
@@ -316,7 +316,7 @@ export function normalizeStrategy(spec: StrategySpec): { readonly strategy: Stra
         if (spec.recipient === undefined) throw new Error('BITCOIN_TRANSFER_RECIPIENT_REQUIRED');
         const recipient = parseBitcoinAddress(spec.recipient);
         if (!recipient) throw new Error('BITCOIN_ADDRESS_INVALID');
-        notes.push('Native BTC on Bitcoin Mainnet: the owner signs in their own Bitcoin wallet; the network fee is estimated live at Simulate.');
+        notes.push('Native BTC on Bitcoin Mainnet: the owner signs in their own Bitcoin wallet; the network fee is estimated live at Simulate, and the owner chooses the fee rate (Economy, Standard, Priority or their own sat/vB) in FloFi, never in a strategy.');
         return { notes, strategy: { version: 1, action: 'transfer', network: 'bitcoin', asset: 'BTC', amount: spec.amount, recipient: recipient.address } };
       }
       if (spec.decimals !== undefined || spec.tokenProgram !== undefined) throw new Error('TRANSFER_PROFILE_UNSUPPORTED');
@@ -341,6 +341,18 @@ export function normalizeStrategy(spec: StrategySpec): { readonly strategy: Stra
             : `Network fees, and a deposit for each recipient who does not hold ${spec.asset} yet, are paid in SOL by your own wallet on top of the total; if your ` +
             'SOL cannot cover them, the whole batch is refused before anything is sent.');
         return { notes, strategy: { version: 1, action: 'batch_payment', network: 'solana', asset: spec.asset, recipients } };
+      }
+      // BUILD-BITCOIN-WALLET-005 (P04): native BTC to explicit Bitcoin Mainnet addresses, each in its canonical form (checksum and type verified here).
+      if (spec.network === 'bitcoin') {
+        const recipients = spec.recipients.map(line => {
+          const recipient = parseBitcoinAddress(line.recipient);
+          if (!recipient) throw new Error('BATCH_PAYMENT_BITCOIN_RECIPIENT_INVALID');
+          return { recipient: recipient.address, amount: line.amount };
+        });
+        if (new Set(recipients.map(line => line.recipient)).size !== recipients.length) throw new Error('BATCH_PAYMENT_DUPLICATE_RECIPIENT');
+        notes.push(`Batch Payment of ${recipients.length} recipients in native BTC: ONE Bitcoin transaction with one output per recipient, signed by the owner in their own ` +
+          'Bitcoin wallet (every payment is sent, or none is).', 'The network fee is estimated live at Simulate and paid in BTC on top of the total: the owner chooses the fee rate (Economy, Standard, Priority or their own sat/vB) in FloFi, never in a strategy.');
+        return { notes, strategy: { version: 1, action: 'batch_payment', network: 'bitcoin', asset: 'BTC', recipients } };
       }
       // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: recipients lower-cased, in the person's order; a recipient named twice is refused (never merged).
       const recipients = spec.recipients.map(line => {
@@ -455,7 +467,7 @@ function build(spec: StrategySpec, context: ReviewContext): Built {
       return { command: { ...base, type: 'AUTHOR_LENDING', input }, check: () => createAuthoredLending('lending-preview', 1, input) };
     }
     case 'batch_payment': {
-      const network = spec.network === 'solana' ? BATCH_PAYMENT_SOLANA_NETWORK : catalogNetworkName(spec.network) ?? refuse('BATCH_PAYMENT_NETWORK_UNSUPPORTED');
+      const network = spec.network === 'solana' ? BATCH_PAYMENT_SOLANA_NETWORK : spec.network === 'bitcoin' ? BATCH_PAYMENT_BITCOIN_NETWORK : catalogNetworkName(spec.network) ?? refuse('BATCH_PAYMENT_NETWORK_UNSUPPORTED');
       const input: BatchPaymentInput = { network: network as BatchPaymentInput['network'], asset: spec.asset,
         payments: spec.recipients.map(line => ({ recipient: line.recipient, amount: line.amount })) };
       return { command: { ...base, type: 'ADD_BATCH_PAYMENT', input }, check: () => createAuthoredBatchPayment('node-preview', input) };
@@ -574,7 +586,7 @@ export function composeWorkflow(input: unknown): WorkflowComposition | ComposeFa
   // A bound workflow is a general sequence: its step indexes are what its bindings name, so it is never collapsed.
   const specs = isStrategyWorkflow(input) ? rawBindings.length ? input.steps.map(step => ({ ...step, version: 1 }) as StrategySpec)
     : collapseLending(input.steps.map(step => ({ ...step, version: 1 }) as StrategySpec)) : [input];
-  if (specs.length > 1 && specs.some(s => s.action === 'transfer' && s.network === 'bitcoin'))
+  if (specs.length > 1 && specs.some(isBitcoinPayment))
     return { ok: false, code: 'BITCOIN_TRANSFER_ISOLATED_ONLY', issues: [] };
   // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin conversion is funded by the owner's own Bitcoin wallet, so it can only START a workflow; the
   // steps after it run on its destination network and may spend what it actually delivered there (a binding: never its estimate).
@@ -588,7 +600,8 @@ export function composeWorkflow(input: unknown): WorkflowComposition | ComposeFa
     const composed = composeStrategy(spec);
     if (!composed.ok) return { ...composed, issues: located(index, composed.issues) };
     semantic.push(composed);
-    if (composed.strategy.action !== 'batch_payment') { steps.push(composed); continue; }
+    // BUILD-BITCOIN-WALLET-005 (P04): a Bitcoin batch is ONE transaction of the native BTC flow, so it is one step with no legs.
+    if (composed.strategy.action !== 'batch_payment' || composed.strategy.network === 'bitcoin') { steps.push(composed); continue; }
     // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: a Batch Payment executes as its ordered legs, each exactly the transfer of that recipient and amount
     // (the network's own verified transfer declaration); the batch's own composition stays its semantic identity.
     const batch = composed.strategy, from = steps.length;

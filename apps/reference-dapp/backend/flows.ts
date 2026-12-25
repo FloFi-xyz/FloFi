@@ -64,7 +64,7 @@ import { createPaymentFlowService, PAYMENT_RUN_ID, paymentNeedsObservation, type
 import { paymentMode, paymentRuntime } from '../src/server/payment-runtime.ts';
 import { MAX_LOG_BYTES } from '@defi-workflow-engine/cloud-runtime';
 import { createManagedWalletEvm, type ManagedEvmExpected } from '../src/server/managed-wallet-evm.ts';
-import { BITCOIN_TRANSFER_ID, bitcoinTransferNeedsObservation, createBitcoinTransferService, type BitcoinTransferRecord } from '../src/server/bitcoin-wallet/transfer-service.ts';
+import { BITCOIN_SIGNING_WALLETS, BITCOIN_TRANSFER_ID, bitcoinTransferNeedsObservation, createBitcoinTransferService, type BitcoinTransferRecord } from '../src/server/bitcoin-wallet/transfer-service.ts';
 import { BITCOIN_BRIDGE_ID, bitcoinBridgeNeedsObservation, createBitcoinBridgeService, type BitcoinBridgeRecord, type BitcoinBridgeService } from '../src/server/bitcoin-wallet/bridge-service.ts';
 import { bitcoinOriginBridgeEnabled } from '../src/server/bitcoin-wallet/availability.ts';
 import { mockedUniversalDeployment } from '../src/server/universal-router/mock-deployment.ts';
@@ -72,8 +72,9 @@ import { bitcoinClassifierFrom } from '../src/server/bitcoin-wallet/classifier.t
 import { createEsploraBroadcaster, type BitcoinBroadcastOutcome } from '../src/server/bitcoin-wallet/network.ts';
 import { bitcoinIndexerUrls, createBitcoinReader } from '../src/server/universal-router/bitcoin-chain.ts';
 import { isBitcoinTransferAmount } from '../src/domain/bitcoin-amount.ts';
+import { isBitcoinFeeChoice } from '../src/domain/bitcoin-fee.ts';
 import { UNIVERSAL_ROUTER_DEPLOYMENT } from '@defi-workflow-engine/action-registry';
-import { parseBitcoinAddress } from '@defi-workflow-engine/workflow-contracts';
+import { BATCH_PAYMENT_MAX_RECIPIENTS, BATCH_PAYMENT_MIN_RECIPIENTS, parseBitcoinAddress } from '@defi-workflow-engine/workflow-contracts';
 
 export type FlowName = `crosschain-router-${EthereumRouterNetwork}` | 'robinhood-transfer' | 'aave-supply' | 'base-sepolia-swap' | 'solana-devnet-swap' | 'orca-liquidity' | 'jupiter-swap' | 'uniswap-liquidity' | 'crosschain-router'
   /** BUILD-SOLANA-MAINNET-001: Orca Whirlpools liquidity on Solana mainnet-beta (real funds), the same service as `orca-liquidity` on its own storage. */
@@ -722,7 +723,7 @@ const solanaLendingFlow = (name: 'kamino-lending' | 'jupiter-lend', profile: Sol
  */
 const JUPITER_PERPS_ID = /^jperp-[a-f0-9]{32}$/;
 /**
- * BUILD-BITCOIN-WALLET-003: native BTC transfers on Bitcoin Mainnet (`btctx-` runs). Every run is bound to the FloFi account that created it (the BFF
+ * BUILD-BITCOIN-WALLET-003: native BTC transfers on Bitcoin Mainnet (`btctx-` runs), to one or several recipients. Every run is bound to the FloFi account that created it (the BFF
  * passes the verified session's account; the API re-checks it against the request's Flight identity). The only write to Bitcoin — the broadcast of
  * the owner's verified signed bytes — travels through this flow's transport as `bitcoin_sendRawTransaction`, which the observer (worker) transport
  * refuses unconditionally. `GRYLOO_BITCOIN_TRANSFER=live` enables the read-only spendable read, Simulate and Review; owner execution additionally needs
@@ -731,9 +732,19 @@ const JUPITER_PERPS_ID = /^jperp-[a-f0-9]{32}$/;
 const BITCOIN_HARNESS = 'http://127.0.0.1:8552';
 const bitcoinAccount = (value: unknown) => typeof value === 'string' && /^acct_[0-9a-f]{32}$/.test(value);
 const bitcoinAddress = (value: unknown) => typeof value === 'string' && value.length <= 90 && parseBitcoinAddress(value) !== null;
-const bitcoinRequest = (value: unknown) => isObject(value) && Object.keys(value).every(k => ['owner', 'recipient', 'amount', 'wallet', 'handoffId'].includes(k)) &&
+/** BUILD-BITCOIN-WALLET-005: the wallets that sign a PSBT; the key behind a `3…` or `bc1p…` source; the owner's network fee; the payments of a batch. */
+const bitcoinWallet = (value: unknown) => (BITCOIN_SIGNING_WALLETS as readonly unknown[]).includes(value);
+const bitcoinPublicKey = (value: unknown) => value === undefined || typeof value === 'string' && /^(?:0[23])?[0-9a-f]{64}$/.test(value);
+const bitcoinFee = (value: unknown) => value === undefined || isBitcoinFeeChoice(value);
+const bitcoinPaymentList = (value: unknown) => value === undefined || Array.isArray(value) && value.length >= BATCH_PAYMENT_MIN_RECIPIENTS && value.length <= BATCH_PAYMENT_MAX_RECIPIENTS &&
+  value.every(payment => isObject(payment) && Object.keys(payment).length === 2 && bitcoinAddress(payment.recipient) && isBitcoinTransferAmount({ kind: 'SATS', sats: payment.amountSats }));
+const bitcoinReadOptions = (value: unknown) => isObject(value) && Object.keys(value).every(k => k === 'publicKey' || k === 'fee') && bitcoinPublicKey(value.publicKey) && bitcoinFee(value.fee);
+const bitcoinBump = (value: unknown) => isObject(value) && Object.keys(value).length === 4 && typeof value.id === 'string' && BITCOIN_TRANSFER_ID.test(value.id) &&
+  (value.kind === 'RBF' || value.kind === 'CPFP') && isBitcoinFeeChoice(value.fee) && bitcoinWallet(value.wallet);
+const bitcoinRequest = (value: unknown) => isObject(value) && Object.keys(value).every(k => ['owner', 'recipient', 'amount', 'wallet', 'handoffId', 'publicKey', 'payments', 'fee'].includes(k)) &&
+  bitcoinPublicKey(value.publicKey) && bitcoinFee(value.fee) && bitcoinPaymentList(value.payments) &&
   (value.handoffId === undefined || typeof value.handoffId === 'string' && /^apr_[a-z2-7]{26}$/.test(value.handoffId)) &&
-  bitcoinAddress(value.owner) && bitcoinAddress(value.recipient) && isBitcoinTransferAmount(value.amount) && (value.wallet === 'UNISAT' || value.wallet === 'FLOFI_EMBEDDED');
+  bitcoinAddress(value.owner) && bitcoinAddress(value.recipient) && isBitcoinTransferAmount(value.amount) && (bitcoinWallet(value.wallet) || value.wallet === 'FLOFI_EMBEDDED');
 const bitcoinCode = (value: unknown) => typeof value === 'string' && /^BITCOIN_[A-Z0-9_]{2,70}$/.test(value);
 const bitcoinSigned = (value: unknown) => typeof value === 'string' && value.length > 0 && value.length <= 800_000;
 const hex64 = (value: unknown) => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
@@ -742,7 +753,8 @@ const bitcoinRunId = id(BITCOIN_TRANSFER_ID);
 const bitcoinBridgeRunId = id(BITCOIN_BRIDGE_ID);
 const BITCOIN_FLOW_RUN_ID = /^(btctx|btcx)-[a-f0-9]{32}$/;
 const bitcoinBridgeRequest = (value: unknown) => isObject(value)
-  && Object.keys(value).every(k => ['owner', 'destinationChain', 'outputAsset', 'amount', 'recipient', 'slippageBps', 'handoffId'].includes(k))
+  && Object.keys(value).every(k => ['owner', 'destinationChain', 'outputAsset', 'amount', 'recipient', 'slippageBps', 'handoffId', 'wallet', 'publicKey', 'fee'].includes(k))
+  && (value.wallet === undefined || bitcoinWallet(value.wallet)) && bitcoinPublicKey(value.publicKey) && bitcoinFee(value.fee)
   && bitcoinAddress(value.owner) && typeof value.destinationChain === 'string' && value.destinationChain.length <= 64
   && isObject(value.outputAsset) && Object.keys(value.outputAsset).every(k => k === 'kind' || k === 'address')
   && (value.outputAsset.kind === 'NATIVE' || value.outputAsset.kind === 'TOKEN' && typeof value.outputAsset.address === 'string' && value.outputAsset.address.length <= 64)
@@ -751,14 +763,17 @@ const bitcoinBridgeRequest = (value: unknown) => isObject(value)
 const bitcoinTransferUrls = (mode: 'live' | 'harness', env: Readonly<Record<string, string | undefined>>) =>
   mode === 'harness' ? [`${BITCOIN_HARNESS}/bitcoin`, `${BITCOIN_HARNESS}/bitcoin-secondary`] : bitcoinIndexerUrls(env.GRYLOO_BITCOIN_ESPLORA_URLS);
 /** Which argument of each method carries the FloFi account (the API checks it against the Flight identity). */
-export const BITCOIN_TRANSFER_ACCOUNT_ARGUMENT: Readonly<Record<string, number>> = Object.freeze({ spendable: 0, simulate: 0, list: 0, review: 1, invalidate: 1,
+export const BITCOIN_TRANSFER_ACCOUNT_ARGUMENT: Readonly<Record<string, number>> = Object.freeze({ spendable: 0, simulate: 0, bump: 0, list: 0, feeOptions: 1, review: 1, invalidate: 1,
   begin: 1, walletFailure: 1, submit: 1, rebroadcast: 1, observe: 1, status: 1,
   bridgeSimulate: 0, bridgeList: 0, bridgeReview: 1, bridgeBegin: 1, bridgeWalletFailure: 1, bridgeSubmit: 1, bridgeObserve: 1, bridgeStatus: 1 });
 const bitcoinTransfer: FlowDefinition = {
   name: 'bitcoin-transfer', busyCode: 'BITCOIN_TRANSFER_BUSY', runId: BITCOIN_FLOW_RUN_ID, unavailableCode: 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE',
   methods: {
     info: { mutates: false, validate: shape() },
-    spendable: { mutates: false, validate: optionalShape(2, bitcoinAccount, bitcoinAddress, bitcoinAddress) },
+    spendable: { mutates: false, validate: optionalShape(2, bitcoinAccount, bitcoinAddress, value => value === null || bitcoinAddress(value), bitcoinReadOptions) },
+    // BUILD-BITCOIN-WALLET-005 (P06): whether a pending transfer can be helped, and the run that would help it.
+    feeOptions: { mutates: false, validate: shape(bitcoinRunId, bitcoinAccount) },
+    bump: { mutates: true, validate: shape(bitcoinAccount, bitcoinBump) },
     list: { mutates: false, validate: shape(bitcoinAccount) },
     simulate: { mutates: true, validate: shape(bitcoinAccount, bitcoinRequest) },
     review: { mutates: true, validate: shape(bitcoinRunId, bitcoinAccount, hex64) },
@@ -802,7 +817,9 @@ const bitcoinTransfer: FlowDefinition = {
       // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: whether this deployment runs Bitcoin-origin conversions (GRYLOO_BITCOIN_ORIGIN_BRIDGE), so a handoff
       // that cannot run here is refused when it is requested, not after the owner opened it.
       info: async () => ({ ...await s.info(), bitcoinOriginBridge: bridge !== null }),
-      spendable: ([, o, r]) => s.spendable(o as string, r as string | undefined),
+      spendable: ([, o, r, x]) => s.spendable(o as string, (r as string | null | undefined) ?? undefined, x as Parameters<typeof s.spendable>[2]),
+      feeOptions: ([i, a]) => s.feeOptions(i as string, a as string),
+      bump: ([a, r]) => s.bump(a as string, r as Parameters<typeof s.bump>[1]),
       list: ([a]) => s.list(a as string),
       simulate: ([a, r]) => s.simulate(a as string, r as Parameters<typeof s.simulate>[1]),
       review: ([i, a, c]) => s.review(i as string, a as string, c as string),

@@ -22,6 +22,7 @@ import { PORTFOLIO_EVM_NETWORKS, STABLECOINS, type PortfolioAskKind, type Portfo
 import { buildPortfolioSnapshot, countedAs, markedRow, type PortfolioSnapshot, type SnapshotProtocolCoverage, type SnapshotProtocolRead, type SnapshotRow, type WebPortfolioResult } from './portfolio-snapshot.ts';
 import { moneyText, networkName, riskText, rowsPart, rowsTotal, SNAPSHOT_TEXT, snapshotGaps, snapshotGroups, networksOff, snapshotParts, UNPRICED_TEXT, walletFigures, type Said } from './portfolio-snapshot-text.ts';
 import { ratePercent } from './yield-text.ts';
+import { holdingsTotal } from './bitcoin-holdings.ts';
 import { formatAllocationShare, formatTokenAmount, shortAddress } from './wallet-portfolio.ts';
 
 type Language = 'EN' | 'PT';
@@ -422,6 +423,20 @@ function bodyOf(context: Context): Piece[] {
     default: return [title(haveText(context)), totalCard(context), ...wallets.length > 1 ? walletTable(context, snapshot, wallets) : [], ...networkBars(w, snapshot)];
   }
 }
+/** BUILD-BITCOIN-WALLET-005 (P07): asked about bitcoin, or about what can be used: what the mempool would change and what of the native balance can be spent, over every wallet that was read. */
+function bitcoinLines({ w, scope, report }: Context): Piece[] {
+  const chosen = (index: number) => scope.wallet === undefined || (typeof scope.wallet === 'number' ? index + 1 === scope.wallet : report.snapshot.wallets[index]?.origin === (scope.wallet === 'OTHERS' ? 'ACCOUNT' : 'CONNECTED'));
+  const held = (report.snapshot.bitcoin ?? []).filter(item => chosen(item.wallet)), elsewhere = Boolean(scope.protocols?.length || scope.networks?.length && !scope.networks.includes('bitcoin'));
+  if (!held.length || elsewhere || !(scope.assets?.includes('BTC') || scope.networks?.includes('bitcoin') || scope.ask === 'AVAILABLE' && !scope.assets)) return [];
+  // FloFi's own Bitcoin wallet only receives, so it has no part to spend; a wallet that could not be read leaves the parts unknown, and that is said where they are read at all.
+  const list = held.filter(item => item.code !== 'BITCOIN_WALLET_SIGNING_UNAVAILABLE'), unread = w.place === 'WEB' && list.some(item => item.spendableSats === null);
+  const amount = (sats: bigint) => `${sats < 0n ? '−' : ''}${formatTokenAmount((sats < 0n ? -sats : sats).toString(), 8, w.language)} BTC`, of = (part: Parameters<typeof holdingsTotal>[1]) => holdingsTotal(list, part);
+  const pending = holdingsTotal(held, 'pendingSats')!, spendable = of('spendableSats'), reserved = of('reservedSats'), kept = of('protectedSats');
+  return lines([...pending === 0n ? [] : [w.t('Native bitcoin waiting to confirm: {0}. It is not in these figures yet.', amount(pending))],
+    ...unread ? [w.t('What you can spend of your native bitcoin could not be read now.')] : [],
+    ...spendable === null || !list.length ? [] : [w.t('Native bitcoin you can spend now: {0}.', amount(spendable))], ...reserved ? [w.t('Reserved by your transfers in progress: {0}.', amount(reserved))] : [],
+    ...kept ? [w.t('Protected or in use, because it is being spent, carries another asset or is not verified yet: {0}.', amount(kept))] : []]);
+}
 /** The gaps a person cannot act on, whose names one line holds. */
 const UNREAD: ReadonlySet<string> = new Set([SNAPSHOT_TEXT.networks, SNAPSHOT_TEXT.networksPartly, SNAPSHOT_TEXT.tokensPartly, SNAPSHOT_TEXT.protocols, SNAPSHOT_TEXT.protocolsPartly, SNAPSHOT_TEXT.protocolsOff, SNAPSHOT_TEXT.receipts, SNAPSHOT_TEXT.networksOff]);
 /** What is missing from the figures, in as few words as name it, or what the person can do about it. A whole answer carries no note at all (owner request of 2026-12-23). */
@@ -430,10 +445,10 @@ function notesOf({ w, scope, report, part }: Context): string[] {
   const gaps = [...snapshotGaps(snapshot), ...defi ? [] : networksOff(snapshot)], unread = [...new Set(gaps.filter(gap => UNREAD.has(gap.text)).flatMap(gap => String(gap.values[0] ?? '').split(', ')))].filter(Boolean);
   if (unread.length) out.push(w.t('Could not be read now: {0}.', unread.join(', ')));
   for (const gap of gaps) if (gap.text === SNAPSHOT_TEXT.unverified) out.push(w.t('Verify or link this wallet to see its DeFi positions: {0}.', String(gap.values[0])));
-  for (const network of unheld(report.snapshot, scope)) out.push(network === 'bitcoin' && w.place === 'TELEGRAM' ? w.t('Bitcoin wallets are not read in this chat.') : network === 'bitcoin' && report.bitcoin === 'NOT_PROVEN' ? w.t('Your Bitcoin wallet could not be checked now.')
+  for (const network of unheld(report.snapshot, scope)) out.push(network === 'bitcoin' && report.bitcoin === 'NOT_PROVEN' ? w.t('Your Bitcoin wallet could not be checked now.')
     : w.t('No wallet for {0} is connected or in your account.', networkName(network)));
   if (!scope.networks?.includes('bitcoin') && bitcoin && report.bitcoin === 'NOT_PROVEN') out.push(w.t('Your Bitcoin wallet could not be checked now.'));
-  if (scope.assets?.includes('BTC') && report.bitcoin === 'NONE' && !report.snapshot.wallets.some(wallet => wallet.namespace === 'bip122')) out.push(w.t(w.place === 'TELEGRAM' ? 'Bitcoin wallets are not read in this chat.' : 'No Bitcoin wallet is connected or in your account.'));
+  if (scope.assets?.includes('BTC') && report.bitcoin === 'NONE' && !report.snapshot.wallets.some(wallet => wallet.namespace === 'bip122')) out.push(w.t('No Bitcoin wallet is connected or in your account.'));
   if (scope.ask !== 'UNPRICED' && snapshot.coverage.unpricedCount) out.push(w.t('Balances without a price: {0}. Ask "show what has no price".', String(snapshot.coverage.unpricedCount)));
   if (report.omittedWallets) out.push(w.t('Wallets of your account not in this answer: {0}.', String(report.omittedWallets)));
   if (scope.ask === 'POSITIONS') out.push(w.place === 'WEB' ? w.t('For Jupiter Perps, ask "show my open perpetual positions".') : w.t('Jupiter Perps positions are not part of this.'));
@@ -456,7 +471,7 @@ export function portfolioReportText(asked: PortfolioScopeAsk, report: PortfolioR
   const absent = typeof asked.wallet === 'number' && asked.wallet > count ? asked.wallet : null, scope: PortfolioScopeAsk = absent === null ? settled(asked) : { ask: 'WALLETS' }, part = portfolioPart(report.snapshot, scope);
   const context: Context = { w, scope, report, part, whole: isWhole(report, part, scope) };
   const before = absent !== null ? [w.t(count === 1 ? 'There is no wallet {0} in this answer: one wallet was read.' : 'There is no wallet {0} in this answer: {1} wallets were read.', ...count === 1 ? [String(absent)] : [String(absent), String(count)])] : asked.unserved ? [portfolioUnservedText(asked.unserved, language)] : [];
-  const pieces = [...before.map(paragraph), ...bodyOf(context), ...lines(notesOf(context)), ...part.snapshot.mocked ? [paragraph(w.t('Test data: these balances or prices come from a test, not from the public network.'))] : []];
+  const pieces = [...before.map(paragraph), ...bodyOf(context), ...bitcoinLines(context), ...lines(notesOf(context)), ...part.snapshot.mocked ? [paragraph(w.t('Test data: these balances or prices come from a test, not from the public network.'))] : []];
   return pieces.map(piece => place === 'WEB' ? piece.rich : piece.plain).filter(Boolean).join('\n\n');
 }
 /** Said first, above the whole: what the question asked for and no report does. */

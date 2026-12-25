@@ -100,7 +100,7 @@ describe('BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION simulate_strategy: a genuine B
     expect(result.output).toMatchObject({ ok: true, flow: 'bitcoin-transfer', kind: 'BITCOIN_ORIGIN_ROUTE', provenance: 'MOCKED', simulationSubject: c.signer.owner,
       subjectSource: 'ACCOUNT_LINKED_BITCOIN_WALLET', subjectRole: 'SIMULATION_SUBJECT_ONLY_NOT_AN_OWNER_OR_AUTHORIZATION', preview: true, persisted: false, authorizable: false,
       evidenceLevel: 'MOCKED_SIMULATION_PREVIEW', canonicalArtifacts: null, expiresAt: raw.review.expiresAt,
-      facts: { sourceWallet: 'UNISAT', recipient: RECIPIENT, refundTo: 'OWNER_BITCOIN_WALLET', destination: { chainId: BASE, key: 'base' },
+      facts: { sourceWallet: 'LINKED_BITCOIN_WALLET', recipient: RECIPIENT, refundTo: 'OWNER_BITCOIN_WALLET', destination: { chainId: BASE, key: 'base' },
         quote: { provider: 'relay', inputAmount: '100000', inputToken: { chainId: BITCOIN_MAINNET, kind: 'NATIVE', decimals: 8, symbol: 'BTC' },
           outputToken: { chainId: BASE, address: USDC, decimals: 6, symbol: 'USDC' }, expectedOutput: c.route.expectedOutput, minimumOutput: c.route.minimumOutput,
           slippageBps: 100, estimatedDurationSeconds: c.route.quote.estimatedDurationSeconds, expiresAt: c.route.quote.expiresAt },
@@ -131,7 +131,7 @@ describe('BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION simulate_strategy: a genuine B
       const refused = await quote(ctx);
       expect(refused.isError).toBe(true);
       expect(refused.output).toMatchObject({ ok: false, code: 'SIMULATION_REQUIRES_OWNER_BROWSER', simulatedIn: 'OWNER_BITCOIN_WALLET_IN_FLOFI', previewable: false });
-      expect(JSON.stringify(refused.output.notes)).toMatch(/Connect UniSat/);
+      expect(JSON.stringify(refused.output.notes)).toMatch(/connect UniSat, Xverse or Leather/);
     }
     // A static (operator) credential is not a FloFi account: no wallet link is ever read for it.
     const token = credential(), staticClient = session({ env: gatewayEnv([{ principal: 'operator', token, wallets: [RECIPIENT] }]), token, runtime: runtime(c, calls) });

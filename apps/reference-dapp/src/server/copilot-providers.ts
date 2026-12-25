@@ -21,6 +21,7 @@
  * invoices exist only in the provider's console.
  */
 import { createHash } from 'node:crypto';
+import { withoutKeysForProvider } from '../domain/exported-keys.ts';
 import { COPILOT_SERVER_LIMITS, CopilotServiceError, copilotConfig, createOpenAITransport, progressSignal, readCapped, transportFailure, type CopilotHttpResponse,
   type CopilotTransport } from './copilot-service.ts';
 import { anthropicStreamCollector, readServerSentEvents, STREAM_BYTES_FACTOR } from './copilot-stream.ts';
@@ -362,7 +363,7 @@ export function createAnthropicTransport(apiKey: string, fetchImpl: typeof fetch
   limits: { readonly timeoutMs: number; readonly maxResponseBytes: number } = COPILOT_SERVER_LIMITS): CopilotTransport {
   return async ({ body, onText, signal }) => {
     let parsed: unknown;
-    try { parsed = JSON.parse(body); } catch { return fail('COPILOT_REQUEST_INVALID'); }
+    try { parsed = JSON.parse(withoutKeysForProvider(body) ?? ''); } catch { return fail('COPILOT_REQUEST_INVALID'); }
     if (!record(parsed)) return fail('COPILOT_REQUEST_INVALID');
     const plan = anthropicRequestPlan(parsed);
     // BUILD-FLOFI-AGENTIC-PERFORMANCE-001: only a natural-language turn streams; a structured answer is read whole, as before.

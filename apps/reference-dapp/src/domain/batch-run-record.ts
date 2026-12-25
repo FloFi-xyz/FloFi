@@ -15,7 +15,7 @@
  * The server proves more with the same reading (`singleCardRunRecord`: the run's canonical hash is exactly this card's). Pure: it reads records and
  * never signs, submits, retries or reconciles anything.
  */
-import { isBatchPaymentNode } from '@defi-workflow-engine/workflow-contracts';
+import { isBatchPaymentNode, isBitcoinBatchPaymentNode } from '@defi-workflow-engine/workflow-contracts';
 import { batchPaymentDetails } from './batch-payment-authoring';
 import type { Workflow } from './initial-workflow';
 import { sequenceOrder } from './workflow-sequence';
@@ -28,7 +28,8 @@ export type RunRecordSteps = { readonly state: string; readonly stepCount: numbe
 
 /** How many workflow-run steps a Canvas card is (see the module comment). */
 export function cardRunLegs(node: CardNode): number {
-  if (!isBatchPaymentNode(node)) return 1;
+  // BUILD-BITCOIN-WALLET-005 (P04): a Bitcoin batch is one transaction, so one step.
+  if (!isBatchPaymentNode(node) || isBitcoinBatchPaymentNode(node as Parameters<typeof isBitcoinBatchPaymentNode>[0])) return 1;
   return batchPaymentDetails(node as unknown as Parameters<typeof batchPaymentDetails>[0])?.fields.payments.length ?? 0;
 }
 

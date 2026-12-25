@@ -12,6 +12,7 @@ import { useLocale } from '../i18n/locale';
 import type { PortfolioSnapshot, SnapshotRow, SnapshotShare } from '../domain/portfolio-snapshot';
 import { liquidatable, moneyText, networkName, riskText, rowsPart, snapshotGaps, snapshotGroups, snapshotHeadline, networksOff, snapshotParts, UNPRICED_TEXT, walletsLeft, type Said,
   type SnapshotLeft, type SnapshotPart } from '../domain/portfolio-snapshot-text';
+import { holdingsTotal, type BitcoinHoldings } from '../domain/bitcoin-holdings';
 import { centsText, signedCents } from '../domain/portfolio-intelligence';
 import { formatAllocationShare, formatTokenAmount, shortAddress } from '../domain/wallet-portfolio';
 import { formatUsd } from './portfolio-store';
@@ -106,4 +107,25 @@ export function PositionFacts({ snapshot, language }: { snapshot: PortfolioSnaps
         <div>{row.valueUsd !== null ? formatUsd(row.valueUsd, language) : <small>{tr(UNPRICED_TEXT[row.unpriced ?? 'NO_PRICE'])}</small>}</div></li>)}</ul>
       {total.usd !== null && collectable.length > 1 && <div className={styles.panelFoot}><p className={styles.note}>{tr(total.complete ? '{0} in all' : '{0} in all (partial)', money(total.usd, language))}</p></div>}</Panel>}
   </div>;
+}
+
+const HOLDING_PARTS = [['spendableSats', 'Spendable now'], ['reservedSats', 'Reserved by transfers in progress'], ['protectedSats', 'Protected or in use: being spent, carrying another asset, or not verified yet']] as const;
+/**
+ * BUILD-BITCOIN-WALLET-005 (P07): the account's native bitcoin, wallet by wallet: the confirmed balance the figures above count, what the mempool would change, and what of
+ * it can be used. A part that was not read is left out, never drawn as zero. Nothing says what the bitcoin cost, so no profit or loss is drawn either.
+ */
+export function BitcoinFacts({ snapshot, language }: { snapshot: PortfolioSnapshot; language: Language }) {
+  const { t: tr } = useLocale(), list = snapshot.bitcoin ?? [];
+  if (!list.length) return null;
+  const amount = (sats: bigint | string) => { const value = BigInt(sats); return `${value < 0n ? '−' : ''}${formatTokenAmount((value < 0n ? -value : value).toString(), 8, language)} BTC`; };
+  const valueOf = (item: BitcoinHoldings) => snapshot.rows.find(row => row.wallet === item.wallet && row.network === 'bitcoin')?.valueUsd ?? null, total = holdingsTotal(list, 'confirmedSats')!;
+  return <Panel title={tr('Native bitcoin')} aside={list.length > 1 ? <span className={styles.pill}>{amount(total)}</span> : undefined}>
+    <ul className={own.rows}>{list.map(item => <li key={item.wallet} className={own.row}>
+      <div>{shortAddress(snapshot.wallets[item.wallet]!.address)}
+        {item.pendingSats !== '0' && <small>{tr('Waiting to confirm: {0}, not in the total', amount(item.pendingSats))}</small>}
+        {HOLDING_PARTS.map(([part, label]) => item[part] !== null && (part === 'spendableSats' || item[part] !== '0') && <small key={part}>{tr(label)}: {amount(item[part])}</small>)}
+        {item.code === 'BITCOIN_WALLET_SIGNING_UNAVAILABLE' && <small>{tr('This wallet only receives for now')}</small>}</div>
+      <div>{amount(item.confirmedSats)}{valueOf(item) !== null && <small>{formatUsd(valueOf(item)!, language)}</small>}</div></li>)}</ul>
+    <div className={styles.panelFoot}><p className={styles.note}>{tr('No profit or loss is shown: FloFi does not know what this bitcoin cost.')}</p></div>
+  </Panel>;
 }

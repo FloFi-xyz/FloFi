@@ -21,6 +21,7 @@
  * `final` means nothing changes without a new owner action (a declined run may still be authorized again by its owner).
  * Origin confirmation is never settlement, and a hash or a provider's "success" is never completion.
  */
+import { mayHavePaid } from './bitcoin-transfer-status';
 import { bridgeObservationPhase } from './execution-phase';
 import { isApprovalStep } from './landed-attempts';
 
@@ -116,6 +117,8 @@ export function canonicalRunLifecycle(run: RunSummaryFacts): CanonicalLifecycle 
   const status = run.status, confirmed = earlierConfirmed(run), attempt = latestAttempt(run), actionBefore = actionConfirmedBeforeLatest(run);
   if (settledWithEvidence(run) && !observing)
     return of(run.attentionRequired === true || settledIssueCode(run.errorCode) ? 'RECONCILED_WITH_ATTENTION' : 'RECONCILED');
+  // BUILD-BITCOIN-WALLET-005: this transaction was not executed because another one already paid its recipients. Never a decline a new request can follow.
+  if (DECLINED.has(status) && mayHavePaid(typeof run.errorCode === 'string' ? run.errorCode : null)) return { ...of('INTERVENTION_REQUIRED'), final: !observing };
   // The latest request was declined, cancelled, expired or never submitted. With an earlier step confirmed, the run is partially completed.
   if (DECLINED.has(status) && !observing) return of(confirmed ? 'PARTIALLY_COMPLETED' : 'REJECTED');
   // A transaction landed but did not reconcile as reviewed (e.g. a lending borrow over its fee budget): never a final failure or partial result.

@@ -203,7 +203,7 @@ export async function deliverConversation(ctx: DeliveryContext, conversationId: 
   for (const lost of await ctx.store.expireUncertain(conversationId, started)) if (lost.kind === 'APPROVAL') await lostLink(ctx, conversationId, lost, language, started);
   const spent = () => ctx.until !== undefined && ctx.until - ctx.now().getTime() < TURN_MS.last;
   for (let round = 0; round < 3 && !spent(); round++) {
-    const now = ctx.now(), due = await ctx.store.claimDue(conversationId, now, 8, options.kinds);
+    const now = ctx.now(), due = await ctx.store.claimDue(conversationId, now, 8, options.kinds, !options.links);
     if (!due.length) break;
     const conversation = await ctx.store.conversation(conversationId);
     const stored = options.address ? null : conversationAddress(ctx, conversationId, conversation?.addressSealed);

@@ -144,6 +144,21 @@ describe('bitcoin-transfer flow on durable cloud state (MOCKED loopback harness)
     expect(((await worker.service('bitcoin-transfer', 'default', true).load(first.id)) as BitcoinTransferRecord).verdict).toBe('RECONCILED');
   });
 
+  it('BUILD-BITCOIN-WALLET-005: one approval is paid by one transaction, whichever backend instance and coins it would use', async () => {
+    const { signer, chain } = chainBehindFetch(), handoffId = 'apr_' + 'c'.repeat(26);
+    const backend = (holderId: string) => createBackend({ db: t.open(4), env: ENV, logger: quiet, tenantId: 'default', holderId, evidenceStore: null, busyRetries: 3 });
+    const replicas = [backend('web-c'), backend('web-d')], call = (api: ReturnType<typeof backend>, method: string, ...args: unknown[]) => api.callFlow('bitcoin-transfer', method, args, 'default', null);
+    const account = 'acct_' + 'c'.repeat(32), request = { owner: signer.owner, recipient: RECIPIENT, amount: { kind: 'SATS', sats: '5000' }, wallet: 'UNISAT', handoffId };
+    const runs = await Promise.all(replicas.map(async api => { const run = ok<BitcoinTransferRecord>(await call(api, 'simulate', account, request)); ok(await call(api, 'review', run.id, account, run.review.commitment)); return run; }));
+    const begun = await Promise.all(replicas.map((api, index) => call(api, 'begin', runs[index]!.id, account, signer.owner)));
+    expect(begun.filter(result => result.ok)).toHaveLength(1);
+    const winner = begun.findIndex(result => result.ok), signed = signer.signPlan(runs[winner]!.review.plan).finalizedPsbt;
+    ok(await call(replicas[1 - winner]!, 'submit', runs[winner]!.id, account, signed));
+    // Coins are left for a second payment; the approval is not.
+    expect(BigInt(ok<BitcoinSpendable>(await call(replicas[0]!, 'spendable', account, signer.owner)).spendableSats)).toBeGreaterThan(6_000n);
+    for (const api of replicas) expect(await call(api, 'simulate', account, request)).toMatchObject({ ok: false, code: 'BITCOIN_TRANSFER_APPROVAL_ALREADY_USED' });
+    expect(new Set(chain.posted).size).toBe(1);
+  });
   it('is off until the deployment enables it, and owner execution needs its own opt-in', async () => {
     expect(flowMode('bitcoin-transfer', {})).toBe('off');
     const off = createBackend({ db: t.open(2), env: {}, logger: quiet, tenantId: 'default', holderId: 'web-off', evidenceStore: null });

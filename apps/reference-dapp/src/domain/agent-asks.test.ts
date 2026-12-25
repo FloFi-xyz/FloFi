@@ -483,12 +483,12 @@ describe('what no model reads of a message', () => {
   /** 64 bytes in base58, the last of them `last`: what a Solana wallet exports as its key, and what a transaction's signature looks like. */
   const sixtyFour = (last: number) => { const digits = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'; let value = BigInt(`0x${'7f'.repeat(63)}${last.toString(16).padStart(2, '0')}`), text = ''; while (value > 0n) { text = digits[Number(value % 58n)]! + text; value /= 58n; } return text; };
   it('a key in any shape a wallet exports it in stays here, and what anyone may read does not', () => {
-    for (const secret of ['5Kb8kLf9zgWQnogidDA76MzPL6TsZZY36hWXMssSzNydYXYB9KF', `L${'1'.repeat(51)}`, `my key: ${sixtyFour(0xa3)}`, `[${Array.from({ length: 64 }, () => 12).join(', ')}]`]) {
+    for (const secret of ['5Kb8kLf9zgWQnogidDA76MzPL6TsZZY36hWXMssSzNydYXYB9KF', `L${'1'.repeat(51)}`, `my key: ${sixtyFour(0xa3)}`, `what happened to ${sixtyFour(0x0f)}?`, sixtyFour(0), `[${Array.from({ length: 64 }, () => 12).join(', ')}]`]) {
       expect(startTurn(emptyConversation(), secret, PUBLIC)).toMatchObject({ kind: 'LOCAL', reply: { kind: 'UNSUPPORTED' }, next: { transcript: [] } }); expect(keptFromModels(secret)).toBe(true); expect(noteSurfaceReply(emptyConversation(), secret, 'Flofi answered.').transcript).toEqual([]);
-      // Without an agent the message is read as it always was.
-      expect(startTurn(emptyConversation(), secret, { ...PUBLIC, agent: false }).kind).toBe('REMOTE');
+      // BUILD-BITCOIN-WALLET-005 (P09): nor without an agent, where the interpreter would read it.
+      expect(startTurn(emptyConversation(), secret, { ...PUBLIC, agent: false })).toMatchObject({ kind: 'LOCAL', reply: { kind: 'UNSUPPORTED' }, next: { transcript: [] } });
     }
-    for (const open of [`what happened to ${sixtyFour(0x0f)}?`, '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM', `0x${'5'.repeat(40)}`, 'swap 10 USDC to ETH on Base', '[1, 2, 3]']) expect(keptFromModels(open)).toBe(false);
+    for (const open of ['9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM', `0x${'5'.repeat(40)}`, 'swap 10 USDC to ETH on Base', '[1, 2, 3]']) expect(keptFromModels(open)).toBe(false);
   });
   it('a Telegram code is one however a phone writes it, and words with hyphens are words', () => {
     for (const code of ['ABCD-EFGH-JK23', 'abcd-efgh-jk23', 'code ABCD\u2011EFGH\u2011JK23.', 'ABCD-EFGH-JKLM']) expect(holdsLinkCode(code)).toBe(true); for (const words of ['this-that-them', 'ABCD-EFGH', '2026-12-24', 'eip155-8453-base', '0x5555-5555']) expect(holdsLinkCode(words)).toBe(false);

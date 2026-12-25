@@ -4,69 +4,24 @@
 import { watchPortfolio } from '../../appv2/portfolio-store';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useFloFiPrivy, type FloFiPrivy } from '../../accounts/privy-context';
-import { beginBitcoinWalletConnection, bitcoinReceivingAddress, bitcoinReceivingQr, bitcoinWalletList, bitcoinWalletSnapshot,
-  disconnectBitcoinWallet, finishBitcoinWalletConnection } from '../../app/account-action';
+import { bitcoinReceivingAddress, bitcoinReceivingQr, bitcoinWalletList, bitcoinWalletSnapshot, disconnectBitcoinWallet } from '../../app/account-action';
 import { useLocale } from '../../i18n/locale';
 import type { BitcoinWalletSnapshot } from '../../server/bitcoin-wallet/read';
 import { NetworkBrandIcon } from '../brand-icon';
 import { BitcoinSend, usdOf } from './bitcoin-send';
 import { BitcoinBridge } from './bitcoin-bridge';
+import { BitcoinConnectButtons, connectExternal, walletError } from './bitcoin-connect';
+import { bitcoinConnector, holdsAddress, type BitcoinConnectorId } from './bitcoin-connectors';
 import { bitcoinUsdPrice } from '../../app/bitcoin-transfer-action';
 import styles from './portfolio-widget.module.css';
 
-type Wallets = { embedded: readonly string[]; external: string | null; externalLinked: boolean };
-type UniSat = {
-  getChain(): Promise<{ enum?: string }>;
-  requestAccounts(): Promise<string[]>;
-  getAccounts(): Promise<string[]>;
-  getPublicKey(): Promise<string>;
-  signMessage(message: string, type: 'ecdsa'): Promise<string>;
-  on?(event: 'accountsChanged' | 'networkChanged' | 'chainChanged', listener: () => void): void;
-  removeListener?(event: 'accountsChanged' | 'networkChanged' | 'chainChanged', listener: () => void): void;
-};
+type Wallets = { embedded: readonly string[]; external: string | null; externalLinked: boolean; /** The wallet that proved `external`. */ externalWallet?: string | null };
 
 const code = (value: string): never => { throw new Error(value); };
-export const uniSat = () => (window as Window & { unisat?: UniSat }).unisat;
 const ownershipLost = (code: string) => ['BITCOIN_WALLET_PROOF_REQUIRED', 'ACCOUNT_SESSION_REQUIRED', 'PRIVY_ACCOUNT_MISMATCH', 'PRIVY_ACCOUNT_NOT_LINKED'].includes(code);
 function valueOf<T>(result: { ok: true; value: T } | { ok: false; code: string }): T {
   return result.ok ? result.value : code(result.code);
 }
-
-export async function matchesUniSat(wallet: UniSat | undefined, address: string): Promise<boolean> {
-  if (!wallet || typeof wallet.getChain !== 'function' || typeof wallet.getAccounts !== 'function') return false;
-  const [accounts, chain] = await Promise.all([wallet.getAccounts(), wallet.getChain()]);
-  return accounts[0] === address && chain.enum === 'BITCOIN_MAINNET';
-}
-
-export async function connectExternal(): Promise<string> {
-  const wallet = uniSat();
-  if (!wallet || typeof wallet.getChain !== 'function') return code('BITCOIN_CONNECTOR_MISSING');
-  const [address] = await wallet.requestAccounts();
-  if ((await wallet.getChain()).enum !== 'BITCOIN_MAINNET') return code('BITCOIN_CONNECTOR_NETWORK');
-  const { challenge, message } = valueOf(await beginBitcoinWalletConnection(address));
-  const publicKey = await wallet.getPublicKey();
-  const signature = await wallet.signMessage(message, 'ecdsa');
-  if (!address || !await matchesUniSat(wallet, address)) return code('BITCOIN_CONNECTOR_CHANGED');
-  return valueOf(await finishBitcoinWalletConnection(challenge, publicKey, signature));
-}
-
-export const walletError = (error: unknown) => {
-  switch (error instanceof Error ? error.message : '') {
-    case 'BITCOIN_CONNECTOR_MISSING': return 'Open FloFi in a browser with the UniSat extension.';
-    case 'BITCOIN_CONNECTOR_NETWORK': return 'Switch UniSat to Bitcoin Mainnet and try again.';
-    case 'BITCOIN_CONNECTOR_CHANGED': return 'The selected UniSat account or network changed. Connect again.';
-    case 'BITCOIN_WALLET_ADDRESS_UNSUPPORTED': return 'Choose a Native SegWit (bc1q) payment address in UniSat.';
-    case 'BITCOIN_WALLET_PROVISIONING': return 'Your Bitcoin wallet was requested. Refresh to check when it is ready.';
-    case 'BITCOIN_WALLET_PROOF_REQUIRED': return 'Reconnect your Bitcoin wallet to use this address.';
-    case 'BITCOIN_WALLET_ALREADY_LINKED': return 'This Bitcoin address is already linked to another FloFi account.';
-    case 'PRIVY_ACCOUNT_MISMATCH': case 'PRIVY_ACCOUNT_NOT_LINKED': return 'Sign in to the FloFi account that owns this wallet.';
-    case 'ACCOUNT_SESSION_REQUIRED': return 'Sign in to manage your Bitcoin wallets.';
-    case 'ACCOUNT_REAUTHENTICATION_REQUIRED': return 'For your security, confirm it’s you by signing in again.';
-    // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P03): the person closed Privy's window during creation or export; nothing failed.
-    case 'PRIVY_USER_CANCELLED': return 'You closed the window before it finished. Nothing changed.';
-    default: return 'The Bitcoin wallet request could not finish. Try again.';
-  }
-};
 
 /** How long the panel waits for Privy to create the wallet (as for an EVM or Solana wallet). */
 const CREATE_TIMEOUT_MS = 60_000;
@@ -117,6 +72,7 @@ function BitcoinWalletControls({ privy, open }: { privy: FloFiPrivy | null; open
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [connected, setConnected] = useState<string | null>(null);
+  /** The wallet the last request was about: its name completes a refusal. */ const [asked, setAsked] = useState<BitcoinConnectorId | null>(null);
   const pending = useRef(false);
   const privyRef = useRef(privy);
   useEffect(() => { privyRef.current = privy; }, [privy]);
@@ -137,27 +93,22 @@ function BitcoinWalletControls({ privy, open }: { privy: FloFiPrivy | null; open
     return () => { active = false; };
   }, [open]);
 
-  const external = wallets?.external;
+  const external = wallets?.external, wallet = bitcoinConnector(wallets?.externalWallet);
   useEffect(() => {
     setConnected(null);
     if (!open || !external) return;
-    const wallet = uniSat();
-    const events = ['accountsChanged', 'networkChanged', 'chainChanged'] as const;
     let revision = 0;
     const check = () => {
       const current = ++revision;
       setConnected(null);
-      void matchesUniSat(wallet, external).catch(() => false).then(matches => {
+      void holdsAddress(wallet.id, external).then(matches => {
         if (current === revision && matches) setConnected(external);
       });
     };
-    for (const event of events) wallet?.on?.(event, check);
+    const stop = wallet.watch(check);
     check();
-    return () => {
-      revision++;
-      for (const event of events) wallet?.removeListener?.(event, check);
-    };
-  }, [open, external]);
+    return () => { revision++; stop(); };
+  }, [open, external, wallet]);
 
   async function act(work: () => Promise<void>) {
     if (pending.current) return;
@@ -175,7 +126,7 @@ function BitcoinWalletControls({ privy, open }: { privy: FloFiPrivy | null; open
   // The wallet was asked for and is not listed yet: said for as long as that is why Create is not offered.
   const notice = error ?? (created && !busy && wallets?.embedded.length === 0 ? walletError(new Error('BITCOIN_WALLET_PROVISIONING')) : null);
   // BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P03): the same sentence before the wallet is created and before its address is shown for funding.
-  const receiveOnly = t('This wallet receives bitcoin. FloFi cannot send or bridge from it yet: to spend, export its key or use UniSat.');
+  const receiveOnly = t('This wallet receives bitcoin. FloFi cannot send or bridge from it yet: to spend, export its key, or connect UniSat, Xverse or Leather.');
   return open && <>
       {offered && <p id={receiveOnlyId} className={styles.note}>{receiveOnly}</p>}
       <div className={styles.controls}>
@@ -192,28 +143,27 @@ function BitcoinWalletControls({ privy, open }: { privy: FloFiPrivy | null; open
         {wallets?.externalLinked ? <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={() => void act(async () => {
           valueOf(await disconnectBitcoinWallet());
           setWallets(previous => previous && { ...previous, external: null, externalLinked: false });
-        })}>{t('Disconnect UniSat')}</button> : null}
-        {(!external || connected !== external) && <button type="button" className="ux-button ux-button-small" disabled={busy || !wallets}
-          onClick={() => void act(async () => {
-            const external = await connectExternal();
-            setWallets(previous => previous && { ...previous, external, externalLinked: true });
-            setConnected(external);
-            setSelected(external);
-          })}>{t('Connect UniSat')}</button>}
+        })}>{t('Disconnect {0}', wallet.name)}</button> : null}
+        {(!external || connected !== external) && <BitcoinConnectButtons disabled={busy || !wallets} onConnect={id => { setAsked(id); void act(async () => {
+          const external = await connectExternal(id);
+          setWallets(previous => previous && { ...previous, external, externalLinked: true, externalWallet: id });
+          setConnected(external);
+          setSelected(external);
+        }); }}/>}
         <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={() => void act(async () => {
           setWallets(await loadWallets());
           setRefresh(current => current + 1);
         })}>{t('Refresh')}</button>
       </div>
-      {notice && <p className={styles.note} role="alert">{t(notice)}</p>}
+      {notice && <p className={styles.note} role="alert">{t(notice, bitcoinConnector(asked ?? wallet.id).name)}</p>}
       {busy && <p className={styles.note} role="status">{t('Waiting for your Bitcoin wallet…')}</p>}
       {addresses.length > 1 && <label>{t('Bitcoin address')} <select value={address} onChange={event => setSelected(event.currentTarget.value)}>
         {addresses.map(item => <option key={item} value={item}>{item.slice(0, 9)}…{item.slice(-6)}</option>)}
       </select></label>}
       {address && <BitcoinWalletAddress key={`${address}:${refresh}`} address={address} currentPrivyToken={currentPrivyToken}
-        canSend={connected === address} receiveOnly={connected !== address && wallets?.embedded.includes(address) ? receiveOnly : null}
+        wallet={wallet.id} canSend={connected === address} receiveOnly={connected !== address && wallets?.embedded.includes(address) ? receiveOnly : null}
         checkConnection={!wallets?.embedded.includes(address) ? async () => {
-          if (!await matchesUniSat(uniSat(), address)) return code('BITCOIN_CONNECTOR_CHANGED');
+          if (!await holdsAddress(wallet.id, address)) return code('BITCOIN_CONNECTOR_CHANGED');
         } : undefined}
         exportWallet={wallets?.embedded.includes(address) && privy?.exportBitcoinWallet ? async () => {
           const token = await currentPrivyToken();
@@ -223,14 +173,14 @@ function BitcoinWalletControls({ privy, open }: { privy: FloFiPrivy | null; open
   </>;
 }
 
-function BitcoinWalletAddress({ address, currentPrivyToken, exportWallet, checkConnection, canSend, receiveOnly }: { address: string;
+function BitcoinWalletAddress({ address, wallet, currentPrivyToken, exportWallet, checkConnection, canSend, receiveOnly }: { address: string; /** The connected wallet, which signs for `address` when `canSend`. */ wallet: BitcoinConnectorId;
   currentPrivyToken(): Promise<string | null>; exportWallet?: (() => Promise<void>) | undefined; checkConnection?: (() => Promise<void>) | undefined;
   /**
-   * BUILD-BITCOIN-WALLET-003: only a connected, proven UniSat address can sign a transfer (the embedded wallet has no safe signing path).
-   * BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P03): also when the same address is embedded, its key exported into UniSat (the server then proves it as UniSat's).
+   * BUILD-BITCOIN-WALLET-003: only a connected, proven external address can sign a transfer (the embedded wallet has no safe signing path).
+   * BUILD-FLOFI-WALLET-PARITY-MASTER-001 (P03): also when the same address is embedded, its key exported into such a wallet (the server then proves it as that wallet's).
    */
   canSend: boolean;
-  /** What an embedded address that UniSat does not hold cannot do, said before the address. */ receiveOnly: string | null }) {
+  /** What an embedded address that no connected wallet holds cannot do, said before the address. */ receiveOnly: string | null }) {
   const { t } = useLocale();
   const [snapshot, setSnapshot] = useState<BitcoinWalletSnapshot | null>(null);
   const [qr, setQr] = useState<string | null>(null);
@@ -331,8 +281,8 @@ function BitcoinWalletAddress({ address, currentPrivyToken, exportWallet, checkC
       </div>
       {qr && <img className={styles.bitcoinQr} src={qr} width={176} height={176} alt={t('QR code for the Bitcoin receiving address')}/>}
     </section>
-    {canSend && <BitcoinBridge owner={address} currentPrivyToken={currentPrivyToken}/>}
-    {canSend && <BitcoinSend owner={address} currentPrivyToken={currentPrivyToken}/>}
+    {canSend && <BitcoinBridge owner={address} wallet={wallet} currentPrivyToken={currentPrivyToken}/>}
+    {canSend && <BitcoinSend owner={address} wallet={wallet} currentPrivyToken={currentPrivyToken}/>}
     <section aria-busy={busy}>
       <div className={styles.head}><h3>{t('Bitcoin balance and history')}</h3>
         <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={() => void action(() => read())}>{t('Refresh balances')}</button></div>
@@ -349,7 +299,7 @@ function BitcoinWalletAddress({ address, currentPrivyToken, exportWallet, checkC
         {snapshot.nextCursor && <button type="button" className="ux-button ux-button-small" disabled={busy}
           onClick={() => void action(() => read(snapshot.nextCursor!))}>{t('Load more history')}</button>}
       </> : !notice && <p className={styles.note} role="status">{t('Reading wallet balances…')}</p>}
-      {notice && <p className={styles.note} role="status">{t(notice)}</p>}
+      {notice && <p className={styles.note} role="status">{t(notice, bitcoinConnector(wallet).name)}</p>}
     </section>
   </div>;
 }

@@ -16,7 +16,7 @@ import { ExistingAccountFound, type MaskedMethod } from '../accounts/account-ser
 import type { IdentityKind } from '../accounts/account-model';
 import type { RetirementBlocker } from '../accounts/account-store';
 import { platformStateHost } from '../server/platform-state-host';
-import { BITCOIN_WALLET_COOKIE, freshlyAuthenticated, newBitcoinWalletChallenge, readBitcoinWalletChallenge, safeReturnPath, sealBitcoinWalletSession, type AccountSessionToken } from '../accounts/account-session';
+import { BITCOIN_CONNECTORS, BITCOIN_WALLET_COOKIE, freshlyAuthenticated, newBitcoinWalletChallenge, readBitcoinWalletChallenge, safeReturnPath, sealBitcoinWalletSession, type AccountSessionToken } from '../accounts/account-session';
 import { externalBitcoinWallet, provenBitcoinWallet } from '../server/bitcoin-wallet/ownership';
 import { parseAccountWalletId, type AccountView, type AccountWallet } from '../accounts/account-model';
 import { privyBotProtection } from '../accounts/privy-hosts';
@@ -28,7 +28,8 @@ import { cookies } from 'next/headers';
 import { parseBitcoinAddress } from '@defi-workflow-engine/workflow-contracts';
 import { sessionCookieName } from '../server/session-cookie';
 import { readBitcoinWallet, type BitcoinWalletSnapshot } from '../server/bitcoin-wallet/read';
-import { verifyBitcoinWalletMessage } from '../server/bitcoin-wallet/proof';
+import { provenBitcoinOwner } from '../server/bitcoin-wallet/proof';
+import { bitcoinOwnerScript, isBitcoinOwnerAddress } from '../server/bitcoin-wallet/owner-script';
 import { bitcoinIndexerUrls, createEsploraIndexer } from '../server/universal-router/bitcoin-chain';
 import { WALLET_SESSION_TTL_SECONDS } from '../server/wallet-session';
 import { ACCOUNT_REAUTH_SECONDS } from '../accounts/account-session';
@@ -301,21 +302,26 @@ export async function syncPrivyWallets(accessToken: string, expectedAccount?: st
 export async function beginBitcoinWalletConnection(address: unknown): Promise<Result<{ challenge: string; message: string }>> {
   try {
     const wallet = parseBitcoinAddress(address);
-    if (wallet?.type !== 'P2WPKH') return failure(new Error('BITCOIN_WALLET_ADDRESS_UNSUPPORTED'));
+    if (!wallet || !isBitcoinOwnerAddress(wallet.address)) return failure(new Error('BITCOIN_WALLET_ADDRESS_UNSUPPORTED'));
     const { session } = await signedIn(), { domain } = await requestOrigin();
     return { ok: true as const, value: newBitcoinWalletChallenge(process.env, session, domain, wallet.address, new Date()) };
   } catch (cause) { return failure(cause, 'BITCOIN_WALLET_CONNECTION_FAILED'); }
 }
 
-export async function finishBitcoinWalletConnection(token: unknown, publicKey: unknown, signature: unknown): Promise<Result<string>> {
+/** `wallet`: which connector proved it. It decides only which wallet FloFi asks to sign later; ownership is the signature's. */
+export async function finishBitcoinWalletConnection(token: unknown, publicKey: unknown, signature: unknown, wallet: unknown = 'UNISAT'): Promise<Result<string>> {
   try {
     const { host: h, session } = await signedIn(), { secure, domain } = await requestOrigin(), now = new Date();
     const proof = readBitcoinWalletChallenge(process.env, session, domain, token, now);
-    if (!proof || !verifyBitcoinWalletMessage(proof.address, publicKey, proof.message, signature)) return failure(new Error('BITCOIN_WALLET_PROOF_INVALID'));
+    const connector = BITCOIN_CONNECTORS.find(name => name === wallet);
+    // A `3…` or `bc1p…` address whose key does not rebuild it is a script FloFi cannot check (multisig, a script tree): said as what it is, not as a bad signature.
+    if (proof && !bitcoinOwnerScript(proof.address, publicKey)) return failure(new Error('BITCOIN_WALLET_ADDRESS_UNSUPPORTED'));
+    const owner = proof && provenBitcoinOwner(proof.address, publicKey, proof.message, signature);
+    if (!proof || !owner || !connector) return failure(new Error('BITCOIN_WALLET_PROOF_INVALID'));
     // A durable account link (schema 41) outlives this session, so it needs a recent sign-in, as linking an EVM or Solana wallet does.
     if (await h.store.bitcoinWalletLink(session.accountId) !== null && !freshlyAuthenticated(session, now)) return failure(new Error('ACCOUNT_REAUTHENTICATION_REQUIRED'));
     await h.store.linkBitcoinWallet(session, proof, now);
-    (await cookies()).set(sessionCookieName(BITCOIN_WALLET_COOKIE, secure), sealBitcoinWalletSession(process.env, session, domain, proof.address),
+    (await cookies()).set(sessionCookieName(BITCOIN_WALLET_COOKIE, secure), sealBitcoinWalletSession(process.env, session, domain, { address: owner.address, wallet: connector, publicKey: owner.publicKey }),
       accountCookieOptions(secure, Math.max(0, session.expiresAt - Math.floor(now.getTime() / 1000))));
     return { ok: true as const, value: proof.address };
   } catch (cause) { return failure(cause, 'BITCOIN_WALLET_CONNECTION_FAILED'); }
@@ -335,11 +341,12 @@ async function clearBitcoinWalletCookie(): Promise<void> {
   (await cookies()).set(sessionCookieName(BITCOIN_WALLET_COOKIE, secure), '', accountCookieOptions(secure, 0));
 }
 
-export async function bitcoinWalletList(accessToken: string | null, scope?: string | null): Promise<Result<{ embedded: readonly string[]; external: string | null; externalLinked: boolean }>> {
+export async function bitcoinWalletList(accessToken: string | null, scope?: string | null): Promise<Result<{ embedded: readonly string[]; external: string | null; externalLinked: boolean;
+  /** The wallet that proved `external`. */ externalWallet?: string | null }>> {
   try {
     const { host: h, session } = await signedIn(scope);
     const [external, embedded] = await Promise.all([externalBitcoinWallet(h, session), accessToken ? h.service.ownedBitcoinWallets(session, accessToken) : []]);
-    return { ok: true as const, value: { embedded, external: external.address, externalLinked: external.linked } };
+    return { ok: true as const, value: { embedded, external: external.address, externalLinked: external.linked, externalWallet: external.wallet } };
   } catch (cause) { return failure(cause, 'BITCOIN_WALLET_UNAVAILABLE'); }
 }
 

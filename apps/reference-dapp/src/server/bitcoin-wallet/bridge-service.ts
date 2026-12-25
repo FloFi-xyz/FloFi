@@ -29,7 +29,8 @@ import { feeObligationFor, type FeeObligation } from '../universal-router/fee-ob
 import { retainSettlementHint, settlementHashes } from '../universal-router/service.ts';
 import type { ProviderStatusHint, UniversalProviderAdapter } from '../universal-router/relay-provider.ts';
 import * as sol from '../universal-router/solana-chain.ts';
-import type { BitcoinTransferRecord, BitcoinTransferService } from './transfer-service.ts';
+import type { BitcoinFeeChoice } from '../../domain/bitcoin-fee.ts';
+import type { BitcoinSigningWallet, BitcoinTransferRecord, BitcoinTransferService } from './transfer-service.ts';
 
 export const BITCOIN_BRIDGE_ID = /^btcx-[a-f0-9]{32}$/;
 const ACCOUNT = /^acct_[a-f0-9]{32}$/;
@@ -47,7 +48,9 @@ export type BitcoinBridgeStatus = 'REVIEW_READY' | 'AUTHORIZED' | 'AWAITING_SIGN
   | 'REFUND_AWAITING_VERIFICATION' | 'REFUNDED' | 'FAILED' | 'NOT_EXECUTED' | 'DIVERGENT' | 'UNKNOWN';
 export type BitcoinBridgeVerdict = 'PENDING' | 'RECONCILED' | 'REFUNDED' | 'NOT_EXECUTED' | 'DIVERGENT';
 export type BitcoinBridgeRequest = { readonly owner: string; readonly destinationChain: string; readonly outputAsset: { readonly kind: 'NATIVE' | 'TOKEN'; readonly address?: string | null };
-  readonly amount: BitcoinTransferAmount; readonly recipient: string; readonly slippageBps?: number; readonly handoffId?: string };
+  readonly amount: BitcoinTransferAmount; readonly recipient: string; readonly slippageBps?: number; readonly handoffId?: string;
+  /** BUILD-BITCOIN-WALLET-005: the wallet that will sign, the key a `3…` or `bc1p…` source needs, and the owner's network fee for the deposit. */
+  readonly wallet?: BitcoinSigningWallet; readonly publicKey?: string; readonly fee?: BitcoinFeeChoice };
 export type BitcoinBridgeReview = {
   readonly format: 'flofi.bitcoin-bridge-review.v1'; readonly handoffId?: string; readonly owner: string; readonly network: typeof BITCOIN_MAINNET;
   readonly destination: { readonly chainId: string; readonly key: string; readonly name: string }; readonly recipient: string; readonly refundTo: string;
@@ -172,9 +175,9 @@ export function createBitcoinBridgeService(input: BitcoinBridgeServiceInput) {
     ({ ...record, status: statusOf(record, deposit) });
 
   /** The amount in sats: exact, a share of the verified spendable balance, or the maximum after the deposit's fee and marker. */
-  async function amountOf(owner: string, amount: BitcoinTransferAmount): Promise<string> {
+  async function amountOf(owner: string, amount: BitcoinTransferAmount, source: Pick<BitcoinBridgeRequest, 'publicKey' | 'fee'>): Promise<string> {
     if (amount.kind === 'SATS') return amount.sats;
-    const spendable = await transfers.spendable(owner, RELAY_BITCOIN_DEPOSITORY, SIZING_MEMO);
+    const spendable = await transfers.spendable(owner, RELAY_BITCOIN_DEPOSITORY, { ...source, memo: SIZING_MEMO });
     const max = spendable.maxSendableSats ?? fail('BITCOIN_TRANSFER_NO_SPENDABLE_BITCOIN');
     if (amount.percent === 100) return max;
     const share = percentOfSats(spendable.spendableSats, amount.percent);
@@ -208,8 +211,9 @@ export function createBitcoinBridgeService(input: BitcoinBridgeServiceInput) {
       const slippageBps = request.slippageBps ?? D.defaultSlippageBps;
       if (!Number.isInteger(slippageBps) || slippageBps < 1 || slippageBps > D.maximumSlippageBps) fail('UNIVERSAL_SLIPPAGE_INVALID');
       if (request.handoffId !== undefined && !/^apr_[a-z2-7]{26}$/.test(request.handoffId)) fail('HANDOFF_NOT_FOUND');
-      const owner = (await transfers.spendable(request.owner)).owner;
-      const amountSats = await amountOf(owner, request.amount as BitcoinTransferAmount);
+      const source = { ...request.publicKey ? { publicKey: request.publicKey } : {}, ...request.fee ? { fee: request.fee } : {} };
+      const owner = (await transfers.spendable(request.owner, undefined, source)).owner;
+      const amountSats = await amountOf(owner, request.amount as BitcoinTransferAmount, source);
       if (!/^[1-9][0-9]{0,15}$/.test(amountSats)) fail('BITCOIN_TRANSFER_AMOUNT_INVALID');
       const bitcoin = UNIVERSAL_NETWORKS.bitcoin;
       const outputToken: UniversalToken = { chainId: network!.chain, kind: output.kind, address: output.address, decimals: output.decimals, symbol: output.symbol };
@@ -220,7 +224,7 @@ export function createBitcoinBridgeService(input: BitcoinBridgeServiceInput) {
       const deposit = route.source.ecosystem === 'BITCOIN' ? route.source.deposit : fail('RELAY_TRANSACTION_MISMATCH');
       const routeCommitment = universalRouteCommitment(route);
       const id = 'btcx-' + randomBytes(16).toString('hex');
-      const transfer = await transfers.simulate(account, { owner, recipient: RELAY_BITCOIN_DEPOSITORY, amount: { kind: 'SATS', sats: amountSats }, wallet: 'UNISAT',
+      const transfer = await transfers.simulate(account, { owner, recipient: RELAY_BITCOIN_DEPOSITORY, amount: { kind: 'SATS', sats: amountSats }, wallet: request.wallet ?? 'UNISAT', ...source,
         bridge: { provider: 'relay', orderId: route.order.orderId, memo: deposit.memo, routeCommitment, quoteExpiresAt: route.quote.expiresAt, bridgeRunId: id } });
       const t = transfer.review, at = now();
       const body: Omit<BitcoinBridgeReview, 'commitment'> = { format: 'flofi.bitcoin-bridge-review.v1', ...request.handoffId ? { handoffId: request.handoffId } : {},
@@ -283,7 +287,8 @@ export function createBitcoinBridgeService(input: BitcoinBridgeServiceInput) {
     if (!record.submittedAt && attempt?.rawHex) record = { ...record, submittedAt: iso(now()) };
     // Nothing reached the network: the order was never funded.
     if (!record.submittedAt) {
-      const ended = attempt?.state === 'CANCELLED' || (!attempt && now() >= Date.parse(record.review.expiresAt));
+      // Cancelled in the wallet, expired, or withdrawn because the owner changed something: this quote can never be signed.
+      const ended = attempt?.state === 'CANCELLED' || (!attempt && (deposit.error === 'BITCOIN_TRANSFER_REVIEW_WITHDRAWN' || now() >= Date.parse(record.review.expiresAt)));
       return save(withStatus(ended ? { ...record, verdict: 'NOT_EXECUTED', authorization: null, error: deposit.error ?? 'BITCOIN_BRIDGE_QUOTE_EXPIRED',
         feeObligation: feeObligationFor(record.review.route, 'FAILED') } : record, deposit));
     }

@@ -116,7 +116,7 @@ async function mapLimit<T, R>(items: readonly T[], limit: number, work: (item: T
 }
 
 // ── Bitcoin (one proven address's confirmed balance) ───────────────────────────────────────────────────────────────────────────────
-type BitcoinBalance = { /** Confirmed satoshis only: what is still in the mempool is not a balance. */ readonly sats: string; readonly observedAt: string };
+type BitcoinBalance = { /** Confirmed satoshis only: what is still in the mempool is not a balance. */ readonly sats: string; /** The mempool's net effect, signed: stated apart. */ readonly pending: string; readonly observedAt: string };
 const bitcoinBalances = new Map<string, { readonly value: Promise<BitcoinBalance>; until: number }>();
 /**
  * The existing display reader's confirmed balance, kept 30 s: it also lists transactions, which a portfolio does not need to download every time. `settled`: an
@@ -128,7 +128,8 @@ function bitcoinBalance(address: string, env: Env, seams: PortfolioSnapshotSeams
     let reader = seams.bitcoin;
     if (!reader) { const { bitcoinIndexerUrls, createEsploraIndexer } = await import('./universal-router/bitcoin-chain.ts');
       reader = { indexers: bitcoinIndexerUrls(env.GRYLOO_BITCOIN_ESPLORA_URLS).map(url => createEsploraIndexer(url)) }; }
-    return { sats: (await readBitcoinWallet(reader, address)).confirmedSats, observedAt: now().toISOString() };
+    const { confirmedSats, pendingDeltaSats } = await readBitcoinWallet(reader, address);
+    return { sats: confirmedSats, pending: pendingDeltaSats, observedAt: now().toISOString() };
   };
   if (seams.bitcoin || env !== process.env) return read();
   if (settled) bitcoinBalances.delete(address);
@@ -493,7 +494,9 @@ export async function readPortfolioSnapshot({ wallets: input, env = process.env,
     return [...balances ? [...balanceDrafts(index, balances), ...discoveryDrafts(index, read.discovery, balances.networks.some(network => network.provenance === 'MOCKED'))] : [],
       ...(read.positions ?? []).flatMap(scan => positionDrafts(index, scan, networkIdentity(scan.chain)!.key, catalogs))];
   });
+  const bitcoin = alone ? [] : reads.flatMap((read, wallet) => read.bitcoin ? [{ wallet, confirmedSats: read.bitcoin.sats, pendingSats: read.bitcoin.pending, spendableSats: null, reservedSats: null, protectedSats: null,
+    observedAt: read.bitcoin.observedAt, code: 'BITCOIN_SPENDABLE_NOT_READ' }] : []);
   const rows = withPoolValues(drafts, await price(drafts, env, seams, alone ? NO_MARKET : admit, now, step));
-  return { ok: true, snapshot: buildPortfolioSnapshot({ observedAt: now().toISOString(), wallets, rows, networks, protocols, risk, liquidated, ...parts === 'POSITIONS' ? { parts } : {},
+  return { ok: true, snapshot: buildPortfolioSnapshot({ observedAt: now().toISOString(), wallets, rows, networks, protocols, risk, liquidated, bitcoin, ...parts === 'POSITIONS' ? { parts } : {},
     mocked: drafts.some(draft => draft.mocked) || rows.some(row => row.price?.source === 'FIXTURE') || reads.some(read => read.balances?.mocked) }) };
 }
