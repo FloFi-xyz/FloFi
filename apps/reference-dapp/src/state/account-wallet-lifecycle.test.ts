@@ -78,10 +78,32 @@ describe('initializeAccountWallets', () => {
     expect(await initializeAccountWallets(w.deps)).toEqual({ status: 'ready', code: null, provisioned: ['solana'] });
   });
   it('a provisioning failure is reported with its code, while the ecosystem that succeeded stays ready and registered', async () => {
-    const w = world({ create: async ecosystem => { if (ecosystem === 'solana') throw new Error('PRIVY_WALLET_CREATE_FAILED'); w.held.push({ ecosystem, address: EVM, imported: false }); return { address: EVM }; } });
-    expect(await initializeAccountWallets(w.deps)).toEqual({ status: 'failed', code: 'PRIVY_WALLET_CREATE_FAILED', provisioned: ['evm'] });
-    expect(w.saved).toEqual([{ ecosystem: 'evm', address: EVM }]);
-    expect(w.refresh).toHaveBeenCalled();
+    vi.useFakeTimers();
+    try {
+      const w = world({ create: async ecosystem => { if (ecosystem === 'solana') throw new Error('PRIVY_WALLET_CREATE_FAILED'); w.held.push({ ecosystem, address: EVM, imported: false }); return { address: EVM }; } });
+      const run = initializeAccountWallets(w.deps);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await run).toEqual({ status: 'failed', code: 'PRIVY_WALLET_CREATE_FAILED', provisioned: ['evm'] });
+      expect(w.saved).toEqual([{ ecosystem: 'evm', address: EVM }]);
+      expect(w.refresh).toHaveBeenCalled();
+      expect(w.createWallet.mock.calls.filter(call => call[0] === 'solana')).toHaveLength(3);
+    } finally { vi.useRealTimers(); }
+  });
+  it('KAN-128: a transient create failure is retried and does not create a second wallet', async () => {
+    vi.useFakeTimers();
+    try {
+      let evmAttempts = 0;
+      const w = world({ create: async ecosystem => {
+        if (ecosystem === 'evm' && evmAttempts++ === 0) throw new Error('PRIVY_WALLET_CREATE_FAILED');
+        const address = ecosystem === 'evm' ? EVM : SOL;
+        w.held.push({ ecosystem, address, imported: false });
+        return { address };
+      } });
+      const run = initializeAccountWallets(w.deps);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await run).toEqual({ status: 'ready', code: null, provisioned: ['evm', 'solana'] });
+      expect(w.createWallet.mock.calls.map(call => call[0])).toEqual(['evm', 'evm', 'solana']);
+    } finally { vi.useRealTimers(); }
   });
   it('no FloFi session is signed-out, not a failure', async () => {
     const w = world();

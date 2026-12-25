@@ -364,7 +364,8 @@ export function simulationError(error: string, kind?: SimulationSource['kind']):
   // into "WETH". FloFi never wraps ETH, swaps or bridges on the owner's behalf to cover it.
   if (error === 'UNISWAP_INSUFFICIENT_WETH') return LIQUIDITY_WETH_SHORTFALL_MESSAGE;
   if (/INSUFFICIENT.*(ETH|SOL|NATIVE|GAS)|INSUFFICIENT_GAS/i.test(error)) return 'Add funds for the network fee, then simulate again.';
-  if (/INSUFFICIENT|BALANCE_TOO_LOW|exceeds.*balance/i.test(error)) return 'Your available balance is too low for this workflow.';
+  if (/INSUFFICIENT|BALANCE_TOO_LOW|exceeds.*balance/i.test(error))
+    return 'Your available balance is too low for this workflow. Reduce the amount to what this wallet holds, or add funds, then simulate again.';
   if (/HEALTH_FACTOR|UNSAFE_HEALTH|UNSAFE_POSITION/i.test(error)) return 'This action would leave the lending position below its required safety limit.';
   // P0 hotfix (execution continuity): the approval is confirmed but its allowance read-back is not in yet; the swap's fresh Review waits for it.
   if (error === 'APPROVAL_NOT_RECONCILED') return 'The approval is confirmed. FloFi is still reading its allowance on the network before preparing the swap. Nothing new was sent; try again in a moment.';

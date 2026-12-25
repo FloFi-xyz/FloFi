@@ -7,6 +7,9 @@ import { parseTokenAmount } from './jupiter-authoring';
 import { cryptoSelectionOf } from './crypto-action-picker';
 import { stockTradingRefusal } from './catalog-swap-authoring';
 import { certifiedRouterRoute, routerDetails } from './router-authoring';
+import { bridgeFailureMessage } from './bridge-failure';
+import { translate } from '../i18n/translate';
+import type { Language } from '../i18n/language';
 
 /** Presentation data only. Deliberately excludes Review, calldata, execution IDs and financial authority. */
 export type BuildEstimate = { readonly workflowHash: string; readonly nodeId: string; readonly chain: string;
@@ -91,8 +94,21 @@ export function buildEstimateFailureMessage(code: string): string {
   if (/DEPENDENCY_UNRESOLVED/.test(code)) return 'This step uses the output of an earlier step, so its quote is calculated when you simulate the workflow.';
   if (/TEST_NETWORK_NOT_AVAILABLE/.test(code)) return 'Test networks are not available in FloFi. Choose a mainnet for this swap.';
   if (/ESTIMATE_UNSUPPORTED|ESTIMATE_INVALID/.test(code)) return 'A live estimate is not available for this action on this network. Simulate to get the provider quote.';
-  if (/INSUFFICIENT_INPUT|INSUFFICIENT_BALANCE/.test(code)) return 'The wallet balance is lower than this amount. Reduce the amount or add funds.';
+  if (/INSUFFICIENT_INPUT|INSUFFICIENT_BALANCE/.test(code)) return 'The wallet balance is lower than this amount. Reduce the amount to the available balance, or add funds.';
   return 'Quote unavailable: the provider returned no usable quote for this swap and amount. Try again, or simulate to see the provider’s full answer.';
+}
+/** KAN-129: a live quote FloFi cannot execute, with the discovery reason and the real executable Solana origins when that is why. */
+export function quoteOnlyEstimateMessage(bridge: NonNullable<BuildEstimate['bridge']>, language: Language = 'EN'): string {
+  const selected = bridge.discovery.candidates[bridge.selected];
+  const why = selected?.reason ? bridgeFailureMessage(selected.reason) : null;
+  const symbol = bridge.discovery.inputToken.symbol;
+  const solanaOrigin = bridge.discovery.sourceChain.startsWith('solana:');
+  const notExecutableOrigin = solanaOrigin && !['USDC', 'USDT', 'SOL'].includes(symbol);
+  return [
+    translate(language, 'Estimate only: FloFi cannot execute this route yet.'),
+    why ? translate(language, why) : null,
+    notExecutableOrigin ? translate(language, 'Executable Solana origin bridges in FloFi are USDC, USDT or SOL, not {0}.', symbol) : null,
+  ].filter(Boolean).join(' ');
 }
 /** The technical reference shown next to a generic quote failure (support can trace it); null when the message already names the cause. */
 export function buildEstimateFailureReference(code: string | undefined): string | null {

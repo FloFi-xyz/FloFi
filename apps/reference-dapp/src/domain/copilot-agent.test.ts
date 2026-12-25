@@ -6,7 +6,8 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { joinedWords, COPILOT_AGENT_LIMITS, COPILOT_AGENT_VERSION, addressValuesIn, agentFeedbackOf, agentMessagesOf, agentReplyText, withoutInventedAddresses, withoutLinks, type CopilotAgentResult } from './copilot-agent';
-import { finishAgentTurn, finishTurn, phraseAgentOutcome, startTurn, type CopilotEnvironment } from './copilot-conversation';
+import { finishAgentTurn, finishTurn, phraseAgentOutcome, purchaseIssue, startTurn, type CopilotEnvironment } from './copilot-conversation';
+import { purchaseSlots } from './copilot-asset-intent';
 import { workflowInProgress } from '../server/copilot-agent';
 import { CopilotSession, act, intent } from './copilot-session.test-harness';
 import { OTHER_ADDRESS } from './copilot-test-fixtures';
@@ -496,6 +497,14 @@ describe('explicit purchase constraints under a conflicting interpretation', () 
     expect(s.workflow).toBe(before);
     // BUILD-FLOFI-AI-ORCHESTRATION-001: the model hears that its call does not match the request, so it can correct it instead of asking the person again.
     expect(out.feedback).toMatchObject({ outcome: 'CLARIFICATION', intent: { action: { inputAsset: 'USDC', amount: '200' } } });
+  });
+  it('KAN-127f: buy exactly 1 USDC using WBTC is an output amount, never spent as 1 WBTC', () => {
+    expect(purchaseSlots('buy exactly 1 USDC using WBTC')).toMatchObject({ desired: '1', output: 'USDC', spend: null });
+    expect(purchaseSlots('comprar exatamente 1 USDC usando WBTC')).toMatchObject({ desired: '1', output: 'USDC', spend: null });
+    const text = purchaseIssue('buy exactly 1 USDC using WBTC', 'EN', { wallet: OTHER_ADDRESS });
+    expect(text).toMatch(/For 1 USDC, I can only quote a fixed input/);
+    expect(text).toMatch(/Which token and how much would you like to spend/);
+    expect(purchaseIssue('comprar exatamente 1 USDC usando WBTC', 'PT', { wallet: OTHER_ADDRESS })).toMatch(/só posso cotar uma entrada fixa/);
   });
   it.each(['buy 0.5 ETH for USDC', 'comprar 0,5 ETH por USDC', 'buy 0.5 ETH on Base', 'Ok, quero comprar 0,5 ETH na rede da Base'])('%s does not spend the desired output', text => {
     const out = agentSay(session(), text, called(purchase({ amount: '0.5', network: 'BASE' })));

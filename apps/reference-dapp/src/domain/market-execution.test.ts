@@ -238,6 +238,12 @@ describe('native Solana swaps (Jupiter) of discovered tokens, by exact mint', ()
     expect(jupiter(listed().say('Sell 1000 of the second token for USDC'))).toMatchObject({ from: `${BONK}@5`, to: 'USDC', amount: '1000' });
     expect(jupiter(listed().say('Swap 1000 of the second token into the third token'))).toMatchObject({ from: `${BONK}@5`, to: `${WIF}@6`, amount: '1000' });
     expect(jupiter(listed().say('Buy the third token with 1000 of the second token'))).toMatchObject({ from: `${BONK}@5`, to: `${WIF}@6`, amount: '1000' });
+    // KAN-127f: an amount of the token received ("buy 1000 WIF using BONK") is exact-out; FloFi's swap path is exact-in.
+    const exactOut = listed(), reply = exactOut.say('Buy 1000 WIF using BONK')!;
+    expect(marketExecutionRead('Buy 1000 WIF using BONK', exactOut.state.market!)).toMatchObject({ kind: 'UNSUPPORTED', reason: 'EXACT_OUT' });
+    expect(marketExecutionRead('comprar exatamente 1000 WIF usando BONK', exactOut.state.market!)).toMatchObject({ kind: 'UNSUPPORTED', reason: 'EXACT_OUT' });
+    noProposal(exactOut, reply);
+    expect(reply.text).toMatch(/how much of the token you spend/);
     expect(jupiter(listed().say('Swap 1000 BONK for WIF'))).toMatchObject({ from: `${BONK}@5`, to: `${WIF}@6`, amount: '1000' });
     expect(jupiter(listed().say('Swap 250 WIF for BONK'))).toMatchObject({ from: `${WIF}@6`, to: `${BONK}@5`, amount: '250' });
     expect(jupiter(listed().say('Troque 1000 do segundo token pelo terceiro token'))).toMatchObject({ from: `${BONK}@5`, to: `${WIF}@6`, amount: '1000' });

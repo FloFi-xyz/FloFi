@@ -128,7 +128,7 @@ describe('PR #254 follow-up: Swap → Bridge → Pool (production report) simula
     // Less USDC on Ethereum than the bound deposit (the bridged USDC is not there): the balance reason.
     const noUsdc = await refusal({ usdc: 0n });
     expect(noUsdc).toBe('UNISWAP_INSUFFICIENT_USDC');
-    expect(simulationError(noUsdc!)).toBe('Your available balance is too low for this workflow.');
+    expect(simulationError(noUsdc!)).toBe('Your available balance is too low for this workflow. Reduce the amount to what this wallet holds, or add funds, then simulate again.');
     for (const code of [noWeth, noGas, noUsdc]) expect(simulationError(code!)).not.toBe(generic);
   });
 });

@@ -20,7 +20,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { SOLANA_MAINNET_TOKENS } from '@defi-workflow-engine/action-registry';
 import { useLocale } from '../i18n/locale';
 import type { CardAmountAssistProps } from '../components/composer-card';
-import { amountBalance, amountShortcuts, amountSource, shortcutFigure, workflowTouches, type AmountShortcutKey } from '../domain/amount-shortcuts';
+import { amountBalance, amountShortcuts, amountSource, feeOnTopFor, shortcutFigure, workflowTouches, type AmountShortcutKey } from '../domain/amount-shortcuts';
 import { networkCatalogsVersion, subscribeNetworkCatalogs } from '../domain/asset-catalogs';
 import { networkIdentity } from '../domain/network-registry';
 import { operationWalletAddress } from '../domain/wallet-inventory';
@@ -51,7 +51,7 @@ const sameAddress = (a: string | null | undefined, b: string | null | undefined,
 export const assistAsset = (token: string, tokenAddress: string | undefined): string =>
   tokenAddress === SOLANA_MAINNET_TOKENS.SOL.mint ? SOLANA_MAINNET_TOKENS.SOL.symbol : tokenAddress ?? token;
 
-export function AmountAssist({ network, token, tokenAddress, owner, evmOwner, solanaOwner, nodeId, dependent, onPick }: CardAmountAssistProps) {
+export function AmountAssist({ network, token, tokenAddress, action, owner, evmOwner, solanaOwner, nodeId, dependent, onPick }: CardAmountAssistProps) {
   const { t: tr, language } = useLocale();
   const lang = language === 'PT' ? 'PT' : 'EN';
   const { state } = useWorkflow();
@@ -71,7 +71,8 @@ export function AmountAssist({ network, token, tokenAddress, owner, evmOwner, so
   const follows = !source || dependent || workflowTouches(others, source);
   const balance = source && ours && !follows && !kept.failed && kept.portfolio ? amountBalance(kept.portfolio, source) : null;
   const ready = balance?.kind === 'READY' ? balance : null;
-  const shortcuts = ready && source ? amountShortcuts(ready.units, source) : [];
+  const feeOnTop = feeOnTopFor({ action });
+  const shortcuts = ready && source ? amountShortcuts(ready.units, source, { feeOnTop }) : [];
   // A pick waiting for a fresh read of the same wallets: written only if its figure is still the same.
   const scope = JSON.stringify([nodeId, signer, source?.chain, source?.address, source?.decimals]);
   const [pending, setPending] = useState<{ readonly scope: string; readonly key: AmountShortcutKey; readonly amount: string; readonly since: number } | null>(null);
@@ -81,12 +82,12 @@ export function AmountAssist({ network, token, tokenAddress, owner, evmOwner, so
     if (pending.scope !== scope || !ours || follows) { setPending(null); return; }
     if (kept.loading) return;
     if (kept.at > pending.since && ready && source) {
-      const now = amountShortcuts(ready.units, source).find(item => item.key === pending.key);
+      const now = amountShortcuts(ready.units, source, { feeOnTop }).find(item => item.key === pending.key);
       const again = now ? amountText(now.units, source.decimals) : null;
       if (again === pending.amount) pick.current(again);
     }
     if (kept.at > pending.since || kept.failed) setPending(null);
-  }, [pending, scope, ours, follows, kept.loading, kept.at, kept.failed, ready, source]);
+  }, [pending, scope, ours, follows, kept.loading, kept.at, kept.failed, ready, source, feeOnTop]);
   if (!source || !ready) return null;
   const figure = (units: bigint, short = true) => shortcutFigure(units, source.decimals, source.symbol, lang, short);
   const networkName = identity?.name ?? network;

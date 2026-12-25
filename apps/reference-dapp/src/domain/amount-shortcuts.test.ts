@@ -5,7 +5,7 @@
  * Scripted model answers and fixture catalogs only: no network, no wallet, no quote, no execution.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { amountBalance, amountShortcuts, amountSource, shortcutAnswer, shortcutFigure, workflowTouches, type AmountSource } from './amount-shortcuts';
+import { amountBalance, amountShortcuts, amountSource, insufficientSpendCopy, shortcutAnswer, shortcutFigure, workflowTouches, type AmountSource } from './amount-shortcuts';
 import { awaitingAmount, finishAgentTurn, resolveWalletShare, startTurn } from './copilot-conversation';
 import { CopilotSession, act, intent } from './copilot-session.test-harness';
 import { registerFixtureCatalogs, resetNetworkCatalogs } from './intelligence/intelligence.test-harness';
@@ -40,6 +40,18 @@ describe('amount shortcuts: exact integer math, rounded down', () => {
     expect(keys(amountShortcuts(100_000_001n, USDC_BASE))).toEqual({ 25: '25', 50: '50', 75: '75', MAX: '100.000001' });
     expect(keys(amountShortcuts(3n, USDC_BASE))).toEqual({ 25: null, 50: '0.000001', 75: '0.000002', MAX: '0.000003' });
     expect(keys(amountShortcuts(0n, USDC_BASE))).toEqual({ 25: null, 50: null, 75: null, MAX: null });
+  });
+  it('KAN-127e: Max of a transfer whose FloFi fee is on top leaves room for that fee', () => {
+    expect(keys(amountShortcuts(990_000n, USDC_BASE, { feeOnTop: true })).MAX).toBe('0.982143');
+    expect(keys(amountShortcuts(990_000n, USDC_BASE)).MAX).toBe('0.99');
+    const max = amountShortcuts(990_000n, USDC_BASE, { feeOnTop: true }).find(item => item.key === 'MAX')!;
+    expect(max.units + max.units * 80n / 10_000n).toBeLessThanOrEqual(990_000n);
+  });
+  it('KAN-127d: names requested, available and the shortfall, and never auto-adjusts', () => {
+    expect(insufficientSpendCopy(100_000n, 82_746n, USDC_BASE)).toBe(
+      'Requested 0.1 USDC. Available 0.082746 USDC. Short by 0.017254 USDC. Reduce the amount to 0.082746 USDC or add funds, then simulate again. Nothing was sent.');
+    expect(insufficientSpendCopy(100_000n, 82_746n, USDC_BASE, 'PT')).toContain('Pedido: 0,1 USDC');
+    expect(insufficientSpendCopy(100_000n, 82_746n, USDC_BASE, 'PT')).toContain('Disponível: 0,082746 USDC');
   });
   it('keeps at most six decimals in a percentage of an 18-decimal asset', () => {
     const weth = { ...ETH_BASE, native: false, symbol: 'WETH', address: '0x4200000000000000000000000000000000000006' };

@@ -102,7 +102,8 @@ export function purchaseSlots(raw: string) {
   const buy = /\b(?:comprar|compre|compra|adquirir|buy|buying|purchase)\s+/i.exec(clean);
   if (!buy) return null;
   // Trailing whitespace on the masked text may include the target contract itself.
-  const clause = raw.slice(buy.index + buy[0].trimEnd().length).trimStart();
+  const clause = raw.slice(buy.index + buy[0].trimEnd().length).trimStart()
+    .replace(/^(?:exactly|exatamente|about|around|approximately|roughly|cerca\s+de|aproximadamente|uns|umas)\s+/i, '');
   const target = /^(?:(\d+(?:[.,]\d+)?)\s+(?:de\s+)?)?([\p{L}\p{N}][\p{L}\p{N}_.@-]*)/iu.exec(clause);
   if (!target) return null;
   // A fiat budget ("100 dólares", "100 reais", "$100") is not a token slot.

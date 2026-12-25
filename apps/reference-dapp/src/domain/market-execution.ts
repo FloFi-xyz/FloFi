@@ -44,7 +44,7 @@ export type MarketOrderMemory = MarketOrder & { readonly tokens: readonly Market
 export type MarketExecutionRead =
   | { readonly kind: 'ORDER'; readonly order: MarketOrder; readonly tokens: readonly MarketTokenRef[]; readonly kept: readonly ('amount' | 'asset' | 'network')[] }
   | { readonly kind: 'AMBIGUOUS'; readonly candidates: readonly MarketTokenRef[] }
-  | { readonly kind: 'UNSUPPORTED'; readonly reason: 'NO_LIST' | 'POSITION' | 'NO_FOCUS' | 'TOO_MANY' | 'NETWORK_CONFLICT' | 'CATALOG' | 'UNLISTED' | 'DECIMALS' | 'UNITS' | 'LABEL' | 'SYMBOL' };
+  | { readonly kind: 'UNSUPPORTED'; readonly reason: 'NO_LIST' | 'POSITION' | 'NO_FOCUS' | 'TOO_MANY' | 'NETWORK_CONFLICT' | 'CATALOG' | 'UNLISTED' | 'DECIMALS' | 'UNITS' | 'EXACT_OUT' | 'LABEL' | 'SYMBOL' };
 /** The most listed market tokens one buy/sell request may name (an explicit refusal past it, never a silent drop; separate from `COPILOT_LIMITS.maxActions`). */
 export const MARKET_ORDER_TOKENS = 3;
 
@@ -382,6 +382,12 @@ export function marketExecutionRead(text: string, context: MarketContext | null,
   // An EVM token's CoinGecko label the catalog does not confirm, written with an amount, is neither the token's own unit nor a funding asset: ask.
   if (tokens.some(token => unverifiedLabelWritten(plain, token))) return { kind: 'UNSUPPORTED', reason: 'LABEL' };
   const written = amountAndAsset(plain, tokens, direction === 'BUY' ? 'BUY' : 'SELL');
+  // KAN-127f: "buy exactly 1 USDC using WBTC" names an output amount. FloFi's swap path is exact-in; Jupiter ExactOut is unsupported.
+  if (direction === 'PAIR' && BUY.test(text) && PAY_WITH.test(text) && written.amount) {
+    const received = verifiedSymbol(tokens[1]!);
+    if (received && new RegExp(String.raw`(?<![\p{L}\p{N}.,$#])\d+(?:[.,]\d+)*\s*${received.replace(/[.]/g, '\\.')}(?![\p{L}\p{N}])`, 'iu').test(plain))
+      return { kind: 'UNSUPPORTED', reason: 'EXACT_OUT' };
+  }
   // A swap between two tokens spends an amount of the first token: a dollar figure is not one, so it is asked for, never converted.
   if (direction === 'PAIR' && USD_AMOUNT.test(text)) written.amount = null;
   const kept: ('amount' | 'asset' | 'network')[] = [];
@@ -415,6 +421,7 @@ const REASONS: Readonly<Record<Extract<MarketExecutionRead, { kind: 'UNSUPPORTED
   UNLISTED: 'This contract is outside the swap catalog for this network. FloFi cannot prepare that swap.',
   DECIMALS: 'The exact asset and decimals could not be verified for this network. No swap was prepared.',
   UNITS: 'How much should the swap spend? Please specify the quantity in token units. FloFi needs an exact input amount.',
+  EXACT_OUT: 'FloFi quotes how much the swap spends, not an exact amount to receive. Exact-output quotes are not supported on this route. Say how much of the token you spend (for example how much WBTC), then review the quoted output. Nothing was prepared.',
   LABEL: 'FloFi cannot verify that symbol for this token in the swap catalog. Refer to the token by its position in the list, and name the amount and the asset you spend with a catalog symbol. Nothing was prepared.',
   SYMBOL: 'The swap catalog for this network does not name this contract by a unique symbol, so FloFi cannot prepare that swap. Nothing was prepared.',
   NO_LIST: 'There is no token list in this conversation to refer to yet. Ask for trending or new Solana tokens first, or paste the mint address. Nothing was prepared.',

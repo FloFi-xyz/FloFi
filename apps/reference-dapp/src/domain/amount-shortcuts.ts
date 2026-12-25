@@ -133,8 +133,12 @@ export function shortcutAnswer(units: bigint, decimals: number): string | null {
   return text.length <= MAX_ANSWER_LENGTH ? text : null;
 }
 
-/** 25%, 50%, 75% and Max of a balance, rounded down; Max of a native coin keeps the network's fee reserve (none without a reserve). */
-export function amountShortcuts(units: bigint, source: Pick<AmountSource, 'decimals' | 'native' | 'chain'>): AmountShortcut[] {
+/**
+ * 25%, 50%, 75% and Max of a balance, rounded down; Max of a native coin keeps the network's fee reserve (none without a reserve).
+ * KAN-127e: Max of a transfer whose FloFi fee is on top leaves room for that fee, same as relative "all".
+ */
+export function amountShortcuts(units: bigint, source: Pick<AmountSource, 'decimals' | 'native' | 'chain'>,
+  options: { readonly feeOnTop?: boolean } = {}): AmountShortcut[] {
   const step = source.decimals > SHORTCUT_DECIMALS ? 10n ** BigInt(source.decimals - SHORTCUT_DECIMALS) : 1n;
   const floor = (value: bigint) => value - value % step;
   const reserve = source.native ? NATIVE_FEE_RESERVE[source.chain] ?? null : 0n;
@@ -144,8 +148,9 @@ export function amountShortcuts(units: bigint, source: Pick<AmountSource, 'decim
     const value = floor(units * percent / 100n);
     return shortcut(key, spendable === null || value <= spendable ? value : floor(spendable));
   });
-  // Max: the whole token balance (exact), or the native coin above its reserve (rounded down like a percentage).
-  out.push(spendable === null ? { key: 'MAX', units: 0n, amount: null } : shortcut('MAX', source.native ? floor(spendable) : spendable));
+  const maxRaw = spendable === null ? null : source.native ? floor(spendable) : spendable;
+  const maxUnits = maxRaw === null ? null : options.feeOnTop ? feeOnTopCapacity(maxRaw) : maxRaw;
+  out.push(maxUnits === null ? { key: 'MAX', units: 0n, amount: null } : shortcut('MAX', maxUnits));
   return out;
 }
 
@@ -159,6 +164,17 @@ function feeOnTopCapacity(balance: bigint): bigint {
 /** P02 review: a transfer carries the FloFi fee on top of the exact amount (`PLATFORM_FEE_TREATMENT`), on Solana and in EVM wallet batches alike. */
 export const feeOnTopFor = (request: Pick<AwaitingAmount, 'action'>) =>
   PLATFORM_FEE_TREATMENT[request.action === 'TRANSFER' ? 'transfer' : request.action === 'SWAP' ? 'swap' : request.action === 'BRIDGE' ? 'bridge' : 'supply'] === 'ON_TOP';
+/**
+ * KAN-127d: available, requested and the difference, never an auto-adjust. The block itself stays (0.1 with 0.082746 available is refused).
+ */
+export function insufficientSpendCopy(requested: bigint, available: bigint, source: Pick<AmountSource, 'decimals' | 'symbol'>, language: 'EN' | 'PT' = 'EN'): string {
+  const req = shortcutFigure(requested, source.decimals, source.symbol, language, false);
+  const avail = shortcutFigure(available, source.decimals, source.symbol, language, false);
+  const short = shortcutFigure(requested > available ? requested - available : 0n, source.decimals, source.symbol, language, false);
+  return language === 'PT'
+    ? `Pedido: ${req}. Disponível: ${avail}. Faltam ${short}. Reduza para ${avail} ou adicione fundos e simule de novo. Nada foi enviado.`
+    : `Requested ${req}. Available ${avail}. Short by ${short}. Reduce the amount to ${avail} or add funds, then simulate again. Nothing was sent.`;
+}
 /** Why a relative request writes no amount (frontend-ux review M2: never "nothing to use" when the person holds funds). */
 export type RelativeShortfall = 'ZERO' | 'RESERVE' | 'FEE' | 'NO_RESERVE' | 'UNREPRESENTABLE';
 /**

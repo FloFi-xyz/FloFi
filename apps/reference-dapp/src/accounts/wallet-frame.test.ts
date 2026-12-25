@@ -42,4 +42,12 @@ describe('creating the wallets of a new account', () => {
     const sdk = privy(), frame = createWalletFrame(sdk.render()); let live = true; const work = frame.create('evm', () => live).catch(cause => (cause as Error).message);
     live = false; sdk.load(); frame.rendered(sdk.render(), true); expect(await settled(work, 400)).toBe('PRIVY_SESSION_REQUIRED');
   });
+  it('KAN-128: EVM ready does not release a Solana create; each ecosystem waits for its own frame', async () => {
+    const sdk = privy(), frame = createWalletFrame(sdk.render());
+    const solana = frame.create('solana');
+    frame.rendered(sdk.render(), { evm: true, solana: false });
+    expect(await settled(solana, 1_000)).toBe('PENDING');
+    sdk.load(); frame.rendered(sdk.render(), { evm: true, solana: true });
+    expect(await settled(solana, 400)).toBe('solana'); expect(sdk.windows()).toBe(0);
+  });
 });

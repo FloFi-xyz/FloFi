@@ -79,10 +79,11 @@ export function AmountShortcuts({ request, evm, solana, workflow, disabled, stil
   const relative = request.relative ?? null;
   const relativeAnswer = source && relative && read.status === 'ready' ? relativeShortcut(read.units, source, relative, { feeOnTop: feeOnTopFor(request) }) : null;
   if (!source || follows) return null;
-  const shortcuts: readonly AmountShortcut[] = read.status === 'ready' ? amountShortcuts(read.units, source) : [];
+  const feeOnTop = feeOnTopFor(request);
+  const shortcuts: readonly AmountShortcut[] = read.status === 'ready' ? amountShortcuts(read.units, source, { feeOnTop }) : [];
   /** The amount one choice writes from a read (a shortcut key, or the share the person named). */
   const amountOf = (key: AmountShortcutKey | 'RELATIVE', units: bigint): string | null => !source ? null : key === 'RELATIVE'
-    ? relative ? relativeShortcut(units, source, relative, { feeOnTop: feeOnTopFor(request) }).amount : null : amountShortcuts(units, source).find(item => item.key === key)?.amount ?? null;
+    ? relative ? relativeShortcut(units, source, relative, { feeOnTop }).amount : null : amountShortcuts(units, source, { feeOnTop }).find(item => item.key === key)?.amount ?? null;
   async function pick(key: AmountShortcutKey | 'RELATIVE') {
     if (!source || read.status !== 'ready' || working) return;
     const shown = amountOf(key, read.units);
