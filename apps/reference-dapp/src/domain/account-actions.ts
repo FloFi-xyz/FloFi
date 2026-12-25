@@ -535,7 +535,6 @@ function lastSwap(facts: AccountFacts, language: Language): AccountResolution {
   const last = facts.lastSwap ?? { kind: 'UNREAD' }, { owner, several } = facts.plans, wallet = several && owner ? short(owner.address) : null, activity: AccountCard = { kind: 'PAGE', page: 'ACTIVITY' };
   switch (last.kind) {
     case 'MADE': return { kind: 'ASK', text: text.lastSwap(last.swap, last.at, wallet, language), card: null, recall: ACCOUNT_RECALL.REPEAT, options: [swapButton(last.swap, language)] };
-    case 'PLAN': return plans({ area: 'PLANS', op: 'PREPARE' }, facts, language, last.planId);
     case 'NONE': return { kind: 'REFUSED', text: text.noSwap(wallet, language), card: null, recall: ACCOUNT_RECALL.NOTHING };
     case 'UNREADABLE': return refuse(text.swapUnreadable(last.at, language), activity);
     case 'UNREAD': return refuse(text.swapUnread(language), activity);

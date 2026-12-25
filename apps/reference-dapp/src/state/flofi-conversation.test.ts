@@ -22,7 +22,7 @@ import { conversationCopy } from '../domain/conversation-copy';
  * projection. The workflow store, wallet, Copilot transport and execution controls are test doubles: nothing is simulated, signed or sent.
  */
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks }));
-const f = vi.hoisted(() => ({ solanaOwner: null as string | null, store: null as unknown as Record<string, unknown>, propose: [] as unknown[], respond: null as null | ((text: string) => Promise<unknown>),
+const f = vi.hoisted(() => ({ committed: vi.fn(), keepAmount: vi.fn(), solanaOwner: null as string | null, store: null as unknown as Record<string, unknown>, propose: [] as unknown[], respond: null as null | ((text: string) => Promise<unknown>),
   guardian: {} as Record<string, unknown>, floFi: false, canSign: true, clears: 0, drafting: false, recipients: [] as unknown[], portfolio: null as null | ((text: string) => Promise<unknown>) }));
 // BUILD-FLOFI-EXECUTION-PERFORMANCE-001: the person's FloFi wallet (Privy) readiness, as the Canvas Authorize reads it.
 vi.mock('../wallet/flofi-wallet-channel', () => ({ usesFloFiWallet: () => f.floFi }));
@@ -36,7 +36,7 @@ vi.mock('../app/universal-router-action', () => ({ universalDiscover: discovery 
 vi.mock('../app/solana-asset-catalog-action', () => ({ loadSolanaAuthoringAssetCatalog: async () => ({ ok: false }) }));
 vi.mock('../components/copilot-ai', () => ({ copilotHelp: () => null,
   useCopilotInterpreter: () => ({ mode: f.respond ? 'replay' : 'off', enabled: Boolean(f.respond), busy: false, mayInterpret: Boolean(f.respond), reset: () => undefined, clear: () => { f.clears += 1; },
-    committed: () => undefined, language: () => 'EN', drafting: () => f.drafting, respond: (text: string, language?: unknown, base?: unknown) => f.portfolio ? f.portfolio(text) : (f.respond as unknown as (...args: unknown[]) => Promise<unknown>)(text, language, base),
+    committed: (...args: unknown[]) => f.committed(...args), keepAmount: (amount: string) => f.keepAmount(amount), language: () => 'EN', drafting: () => f.drafting, respond: (text: string, language?: unknown, base?: unknown) => f.portfolio ? f.portfolio(text) : (f.respond as unknown as (...args: unknown[]) => Promise<unknown>)(text, language, base),
     asksPortfolio: (text: string) => Boolean(f.portfolio) && /portfolio|do I have|positions earned/i.test(text), savedRecipients: () => f.recipients, solanaOwner: () => f.solanaOwner, ...f.guardian }) }));
 const { useFlofiConversation, localPrivateRequest } = await import('./flofi-conversation');
 
@@ -486,6 +486,13 @@ describe('BUILD-FLOFI-PRODUCT-FIX-010 (P08): a workflow whose last step the chat
     expect(last(chat)).toMatchObject({ text: 'Workflow cancelled. Nothing was signed or sent.', options: ['Start another request', 'Undo this change'] });
     expect(last(chat).question).toBeUndefined(); expect(last(chat).variants?.PT).toMatchObject({ text: 'Fluxo cancelado. Nada foi assinado nem enviado.', options: ['Começar outro pedido', 'Desfazer esta alteração'] });
     f.respond = null; chat = await say('Start another request'); expect(last(chat).text).toMatch(/^Describe the next action/);
+  });
+  it('never says that nothing was signed of a plan that ran, or may have: what the page knew of it before the step left counts, not what is left after', async () => {
+    const swept = async (before: Partial<ConversationBridge>) => { reviewedPatch = {}; lifecycle({}); await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps'); reviewedPatch = before; lifecycle(before);
+      const nodeId = editor.workflow.nodes.at(-1)!.nodeId; f.respond = async () => ({ kind: 'PROPOSAL', text: 'x', notes: [], options: [], sentence: 'remove step', command: { type: 'REMOVE', source: 'CHAT', baseRevision: editor.workflow.revision, nodeId } });
+      render().send('take that step out'); await flush(); f.respond = null; reviewedPatch = {}; store(); lifecycle({}); return last(render()).text; };
+    for (const before of [{ executedActions: { executed: 1, carried: 0 } }, { standing: 'ENDED' as const }, { mayHaveRun: true }]) expect(await swept(before), JSON.stringify(before)).toBe('Workflow cancelled. It has no steps left.');
+    expect(await swept({})).toBe('Workflow cancelled. Nothing was signed or sent.');
   });
   it('with a step left, the change is said as before', async () => {
     await say('swap 10 USDC to WETH on Base Sepolia slippage 100 bps'); await say('swap 2 USDC to WETH on Base Sepolia slippage 100 bps');
@@ -2371,8 +2378,16 @@ describe('BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): the person\'s Guardians in th
 
 describe('BUILD-FLOFI-PRODUCT-FIX-010 (P10): the button that repeats the last swap', () => {
   it('is the exact same request in either language, committed as any swap: nothing is simulated or signed by it', async () => {
+    f.committed.mockClear(); f.keepAmount.mockClear();
     render().send('Trocar 10,5 USDC por WETH na Base de novo', { pressed: true }); await flush(); store(); lifecycle(reviewedPatch); const chat = render();
+    // What was swapped is the person's private activity: the amount is kept from the models, and what they are said to have asked is that they pressed it.
+    expect(f.keepAmount).toHaveBeenCalledWith('10.5'); expect(f.committed.mock.calls.at(-1)?.[3]).toBe('[chose to do the last swap again]');
     expect(last(chat).text).toMatch(/10[.,]5 USDC/); expect(editor.workflow.nodes.filter(node => node.actionType === 'asset.swap.exact-input')).toHaveLength(1);
     expect(simulate).not.toHaveBeenCalled(); expect(controls.authorize).not.toHaveBeenCalled();
+  });
+  it('one the page cannot prepare now is said by FloFi itself: the sentence it stands for reaches no model', async () => {
+    const respond = vi.fn(async () => ({ kind: 'ANSWER' as const, text: 'model', notes: [], options: [] })); f.respond = respond as never;
+    render().send('Swap 10.5 NOTATOKEN to WETH on Base again', { pressed: true }); await flush(); store(); const chat = render(); f.respond = null;
+    expect(last(chat).text).toMatch(/could not prepare that swap again now/); expect(respond).not.toHaveBeenCalled(); expect(editor.workflow.nodes).toHaveLength(0);
   });
 });

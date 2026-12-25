@@ -4,9 +4,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const detail = vi.fn(async (account: string, runId: string) => ({ connection: 'CONNECTED', account, detail: { runId } }));
 const list = vi.fn(async (account: string, cursor: string | null) => ({ connection: 'CONNECTED', account, runs: [], hasMore: false, cursor }));
-const history = vi.fn(async () => ({ ok: true, disposition: 'VISIBLE' }));
+const history = vi.fn(async () => ({ ok: true, disposition: 'VISIBLE' })), swapped = vi.fn(async (account: string) => ({ connection: 'CONNECTED', account, swap: null }));
 vi.mock('../../../../lib/dashboard/data-service', () => ({ loadDashboardRunDetail: (account: string, runId: string) => detail(account, runId),
-  loadDashboardSnapshot: (account: string, cursor: string | null) => list(account, cursor) }));
+  loadDashboardSnapshot: (account: string, cursor: string | null) => list(account, cursor), loadLastWorkflowSwap: (account: string) => swapped(account) }));
 vi.mock('../../../../server/owner-history', () => ({ ownerHistoryOperation: (...args: unknown[]) => history(...args as []) }));
 const { GET } = await import('./route');
 const owner = '0x' + 'a'.repeat(40);
@@ -24,6 +24,10 @@ describe('GET /api/dashboard/history', () => {
     expect(response.status).toBe(200); expect(response.headers.get('cache-control')).toBe('no-store');
     expect(await response.json()).toEqual({ ok: true, value: { connection: 'CONNECTED', account: owner, detail: { runId: 'xroute-' + 'c'.repeat(32) } } });
     expect(detail).toHaveBeenCalledWith(owner, 'xroute-' + 'c'.repeat(32)); expect(history).not.toHaveBeenCalled();
+  });
+  it('BUILD-FLOFI-PRODUCT-FIX-010 (P10): reads the last swap of the wallet in the header, and takes no run or cursor with it', async () => {
+    const response = await get({ account: owner, view: 'last-swap' }); expect(response.headers.get('cache-control')).toBe('no-store'); expect(await response.json()).toEqual({ ok: true, value: { connection: 'CONNECTED', account: owner, swap: null } }); expect(swapped).toHaveBeenCalledExactlyOnceWith(owner);
+    for (const more of [{ runId: 'x' }, { cursor: 'c' }]) expect((await get({ account: owner, view: 'last-swap', ...more })).status).toBe(400); expect(swapped).toHaveBeenCalledOnce();
   });
   it('reads the history disposition with the run kind the action used', async () => {
     await get({ account: owner, runId: 'wfr_123', view: 'disposition' });

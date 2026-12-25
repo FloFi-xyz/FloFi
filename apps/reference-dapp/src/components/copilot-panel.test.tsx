@@ -163,9 +163,9 @@ describe('P0 approved UX: the FloFi panel (board 04) and choosing the network in
 
   it('BUILD-FLOFI-PRODUCT-FIX-010 (P11): says that the wallet holds none of the token to spend, or what it holds on each network, and nothing before the wallet was read', () => {
     const draw = (read: unknown, language: 'EN' | 'PT' = 'PT') => { kept.portfolio = read; return renderToStaticMarkup(createElement(LocaleProvider, { initialLanguage: language, children: createElement(NetworkChoices, { options: ['Base', 'Arbitrum One'], walletChain: 'eip155:8453', spends: 'ETH', onPick: vi.fn() }) })); };
-    const networks = [['base', 'eip155:8453'], ['arbitrum-one', 'eip155:42161']].map(([id, chain]) => ({ id, chain, status: 'READ', ecosystem: 'evm' }));
+    const networks = [['base', 'eip155:8453'], ['arbitrum-one', 'eip155:42161']].map(([id, chain]) => ({ id, chain, status: 'READ', ecosystem: 'evm', tokens: 'ALL' }));
     expect(draw({ networks, holdings: [] })).toContain('Você não tem ETH em nenhuma destas redes.');
-    const held = draw({ networks, holdings: [{ networkId: 'base', chain: 'eip155:8453', address: null, native: true, symbol: 'ETH', decimals: 18, displayUnits: '900000000000000', unavailableCode: null, valueUsd: null }] });
+    const held = draw({ networks, holdings: [{ networkId: 'base', chain: 'eip155:8453', address: null, native: true, symbol: 'ETH', decimals: 18, units: '900000000000000', displayUnits: '900000000000000', displayBasis: 'RAW', unavailableCode: null, valueUsd: null }] });
     expect(held).toContain('0,0009 ETH'); expect(held).not.toContain('Você não tem'); expect(held.match(/conversation-network-balance/g)).toHaveLength(1);
     expect(draw(null)).not.toMatch(/Você não tem|conversation-network-balance/); kept.portfolio = null;
   });

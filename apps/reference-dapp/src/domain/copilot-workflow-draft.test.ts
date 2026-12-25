@@ -397,6 +397,13 @@ describe('BUILD-FLOFI-PRODUCT-FIX-010 (P09): a pool with no amounts yet is a dra
     expect(reply.drafts).toEqual([{ ...card, fee: 500, input: expect.objectContaining({ maxUsdc: '0', maxWeth: '30' }) }]);
     expect(reply.text).toContain('Defina o valor que falta'); expect(reply.text).toContain('30 USDC');
   });
+  it('an amount equal to the figure that stands for an open one, however it is written, stays on its own token', () => {
+    const held = (text: string, deposits: unknown) => { const [setup] = drafted(text, { deposits }).drafts!; if (setup?.action !== 'pool') throw new Error('pool card'); return { [setup.cryptoSelection!.from]: setup.input.maxUsdc, [setup.cryptoSelection!.to!]: setup.input.maxWeth }; };
+    for (const written of ['1', '1.0', '2', '2.00']) {
+      expect(held(`abre uma pool com ${written} USDC e ETH na Base, o ETH eu preencho depois`, [{ asset: 'USDC', maxAmount: written }, { asset: 'ETH', maxAmount: '0' }]), `${written} USDC`).toEqual({ USDC: written[0], WETH: '0' });
+      expect(held(`abre uma pool com ${written} ETH e USDC na Base, o USDC eu preencho depois`, [{ asset: 'USDC', maxAmount: '0' }, { asset: 'ETH', maxAmount: written }]), `${written} ETH`).toEqual({ USDC: '0', WETH: written[0] });
+    }
+  });
   it('drops an amount the person never wrote, and asks instead of drafting without a pair or without the request to draft', () => {
     expect(drafted(undefined, { deposits: [{ asset: 'ETH', maxAmount: '0' }, { asset: 'USDC', maxAmount: '20' }] }).drafts).toEqual([card]);
     for (const reply of [drafted(undefined, { deposits: [] }), agentSay(session(), ASK, pool({}, false))]) { expect(reply.drafts).toBeUndefined(); expect(reply.command).toBeUndefined(); expect(reply.kind).toBe('CLARIFICATION'); }

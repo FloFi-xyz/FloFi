@@ -4481,8 +4481,8 @@
       "path": "apps/reference-dapp/src/components/account/sign-in-return.test.ts",
       "stage": "unit"
     },
-    "app.domain.last-swap": {
-      "path": "apps/reference-dapp/src/domain/last-swap.test.ts",
+    "app.state.last-swap": {
+      "path": "apps/reference-dapp/src/state/last-swap.test.ts",
       "stage": "unit"
     },
     "app.domain.network-funds": {
@@ -4940,7 +4940,7 @@
     "app.accounts.oauth-return",
     "app.accounts.wallet-frame",
     "app.components.account.sign-in-return",
-    "app.domain.last-swap",
+    "app.state.last-swap",
     "app.domain.network-funds",
     "app.components.copilot-panel"
   ],
@@ -8255,8 +8255,8 @@
         "app.components.amount-shortcuts",
         "app.server.copilot-agent-typed",
         "app.domain.written-number",
-        "app.domain.last-swap",
-        "app.domain.network-funds"
+        "app.domain.network-funds",
+        "app.state.last-swap"
       ],
       "gaps": [
         "Goal plans compose certified sequence steps including funded liquidity after a conversion when the position and range are stated; Channel Core uses the public-quote discovery adapter.",
@@ -12064,7 +12064,8 @@
         "apps/reference-dapp/src/state/copilot-account.ts",
         "apps/reference-dapp/src/state/derived-amounts.ts",
         "apps/reference-dapp/src/state/balance-picks.ts",
-        "apps/reference-dapp/src/state/chat-language.ts"
+        "apps/reference-dapp/src/state/chat-language.ts",
+        "apps/reference-dapp/src/state/last-swap.ts"
       ],
       "suites": [
         "app.domain.copilot-context",
@@ -12091,7 +12092,8 @@
         "app.e2e.chat-agent",
         "app.state.chat-language",
         "app.state.saved-workflows",
-        "app.state.flofi-conversation-contacts"
+        "app.state.flofi-conversation-contacts",
+        "app.state.last-swap"
       ],
       "gaps": [
         "Scripted/model fixtures cannot certify live-model interpretation or every conversational ambiguity.",

@@ -4,6 +4,7 @@
  * accounts, and leaving that mode. The server action is a double: what it decides is proven by its own suites.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { hookMocks, HookHarness } from '../../test-utils/hook-harness';
 import type { AccountState } from '../../app/account-action';
 import type { SignInView } from './sign-in';
@@ -12,14 +13,14 @@ vi.mock('react', async original => {
   const { hookMocks: hooks } = await import('../../test-utils/hook-harness');
   return { ...await original<typeof import('react')>(), ...hooks, useId: () => 'id', useEffectEvent: <T extends (...args: never[]) => unknown>(run: T) => { const latest = hooks.useRef(run); latest.current = run; return ((...args: never[]) => latest.current(...args)) as T; } };
 });
-const f = vi.hoisted(() => ({ privy: null as unknown as Record<string, unknown>, signIn: vi.fn(), move: vi.fn(), cancel: vi.fn() }));
+const f = vi.hoisted(() => ({ privy: null as unknown as Record<string, unknown>, signIn: vi.fn(), move: vi.fn(), cancel: vi.fn(), start: vi.fn(), methods: vi.fn() }));
 vi.mock('../../i18n/locale', () => ({ useLocale: () => ({ t: (value: string) => value, language: 'EN' }) }));
 vi.mock('../../accounts/privy-client', () => ({ useFloFiPrivy: () => f.privy }));
-vi.mock('../../app/account-action', () => ({ privySignIn: f.signIn, privyMoveToExisting: f.move, cancelAccountMove: f.cancel }));
+vi.mock('../../app/account-action', () => ({ privySignIn: f.signIn, privyMoveToExisting: f.move, cancelAccountMove: f.cancel, startAccountMove: f.start, signInMethodsState: f.methods, completeAccountMove: vi.fn(), linkReadiness: vi.fn(), syncSignInMethods: vi.fn() }));
 vi.mock('../../wallet/sign-in-wallet', () => ({ rememberSignIn: vi.fn() }));
 vi.mock('../../state/saved-recipients-store', () => ({ invalidateSavedRecipients: vi.fn() }));
 vi.mock('./account-shell', () => ({ AccountShell: () => null, accountStyles: {} }));
-const { SignInScreen } = await import('./sign-in');
+const { SignInScreen } = await import('./sign-in'), { SignInMethodsScreen } = await import('./sign-in-methods');
 void hookMocks;
 
 const ORIGIN = 'https://flofi.example', ANSWER = 'privy_oauth_code=c0de&privy_oauth_state=st4te';
@@ -85,5 +86,20 @@ describe('joining accounts (P02, P03)', () => {
     await found(); visits = []; open('/login?move=1', { mode: 'move' }); f.privy.authenticated = true; draw().leaveMove(); await settle();
     expect(f.cancel).toHaveBeenCalledTimes(1); expect(f.privy.logout).toHaveBeenCalled(); expect(visits).toEqual(['/login?returnTo=%2Fapp']);
     expect(open('/login?move=1', { mode: 'move' }).accountKinds).toBeNull();
+  });
+});
+
+describe('what an earlier join knew of its account (P02)', () => {
+  type Node = ReactElement<{ readonly children?: ReactNode; readonly onClick?: () => void; readonly 'data-start-move'?: string }>;
+  const nodes = (node: ReactNode): Node[] => Array.isArray(node) ? node.flatMap(nodes) : isValidElement(node) ? [node as Node, ...nodes((node as Node).props.children)] : [];
+  const page = async (move: unknown, wanted: (node: Node) => boolean) => {
+    open('/account/sign-in-methods'); held.set('flofi.move-target', JSON.stringify({ kinds: ['google'], at: Date.now() }));
+    f.methods.mockResolvedValue({}); f.start.mockResolvedValue({ ok: true, value: { next: '/login?move=1' } });
+    const initial = { signedIn: true, methods: [{ kind: 'google', hint: 'a…@flofi.test' }], fresh: true, privy: true, retirement: [], move, emailLink: true } as never;
+    nodes(new HookHarness().render(() => SignInMethodsScreen({ initial })) as ReactNode).find(wanted)!.props.onClick!(); for (let i = 0; i < 8; i++) await Promise.resolve();
+  };
+  it('is forgotten when that join is cancelled in Sign-in methods, and when another one starts there: the next one is of another account', async () => {
+    await page({ methods: [], mine: true }, node => node.type === 'button' && node.props.children === 'Cancel'); expect(f.cancel).toHaveBeenCalledOnce(); expect(held.has('flofi.move-target')).toBe(false);
+    await page(null, node => node.props['data-start-move'] === 'true'); expect(f.start).toHaveBeenCalledOnce(); expect(held.has('flofi.move-target')).toBe(false);
   });
 });

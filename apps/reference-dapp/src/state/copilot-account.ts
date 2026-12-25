@@ -11,11 +11,12 @@ import { readTheme, selectTheme } from '../accounts/account-theme';
 import { useFloFiPrivy } from '../accounts/privy-context';
 import { accountState, bitcoinWalletList, removeAccountWallet, renameAccountWallet, type AccountState } from '../app/account-action';
 import { AUTOMATIONS_OFF, automationSnapshot } from '../app/automation-reads';
-import { dashboardRunDetail, dashboardSnapshot } from '../app/dashboard-reads';
+import { dashboardRunDetail, dashboardSnapshot, lastWorkflowSwap } from '../app/dashboard-reads';
 import { openWorkflow } from '../app/workflow-action';
 import { accountAbout, ownWallets, planOwnerKey, resolveAccountAsk, type AccountAsk, type AccountCard, type AccountCardRecord, type AccountFacts, type AccountResolution, type AccountWrite, type OwnWallet, type PlanOwner } from '../domain/account-actions';
 import { ACCOUNT_RECALL, accountProblem } from '../domain/account-action-text';
-import { readLastSwap, type LastSwap } from '../domain/last-swap';
+import type { LastSwap } from '../domain/last-swap';
+import { readLastSwap } from './last-swap';
 import { bitcoinToRead } from '../domain/portfolio-request';
 import { ecosystemOfAddress } from '../domain/saved-recipients';
 import { canonicalWalletAddress, walletInventory, type ActiveWallet, type WalletInventoryEntry } from '../domain/wallet-inventory';
@@ -49,7 +50,7 @@ export type CopilotAccount = {
 
 /** What each kind of ask reads, and nothing it does not need. */
 export type AccountReaders = { recipients(): Promise<SavedRecipientsState>; wallets(bitcoin: boolean): Promise<AccountFacts['wallets']>; plans(): Promise<PlanShell>; bound(owner: PlanOwner): Promise<AccountFacts['plans']['bound']>; several(): boolean;
-  /** The last swap of a wallet, read from its activity. */ lastSwap(owner: PlanOwner, plans: ReadonlySet<string>): Promise<LastSwap>;
+  /** The last swap of a wallet, read from its activity. */ lastSwap(owner: PlanOwner): Promise<LastSwap>;
   readonly language: Language; theme(): 'light' | 'dark' };
 const NO_CONTACTS: SavedRecipientsState = { status: 'IDLE', recipients: [], code: null };
 const NO_CANVAS: AccountFacts['plans']['canvas'] = { id: '', name: null, steps: 0, settingUp: false, incomplete: false, saved: false, owner: null };
@@ -65,7 +66,7 @@ export async function accountFacts(ask: AccountAsk, { words, masks, tokens }: Pi
     const owners = [...new Map([owner, canvas.owner].flatMap(item => item ? [[planOwnerKey(item), item] as const] : [])).values()], read = await Promise.all(owners.map(item => readers.bound(item)));
     bound = read.some(item => item === null) ? null : Object.assign({}, ...read) as AccountFacts['plans']['bound'];
   }
-  const swapped = area === 'ACTIVITY' && ask.op === 'REPEAT' && owner ? await readers.lastSwap(owner, new Set((shell?.items ?? []).filter(item => item.saved).map(item => item.workflowId))) : null;
+  const swapped = area === 'ACTIVITY' && ask.op === 'REPEAT' && owner ? await readers.lastSwap(owner) : null;
   const { status, recipients = [] } = contacts ?? {};
   return { words, masks, ...swapped ? { lastSwap: swapped } : {}, ...tokens ? { tokens } : {}, ...last ? { last } : {}, language: readers.language, theme: readers.theme(),
     recipients: { state: status === 'READY' || status === 'SIGNED_OUT' || status === 'UNAVAILABLE' ? status : 'UNREAD', list: status === 'READY' ? recipients : [] },
@@ -170,7 +171,7 @@ export function useCopilotAccount({ scope: verified, conversation = '', shell }:
     /** `over`: told when an answer says that the browser is signed in to another account. */
     const readersFor = (mine: string | null, over: () => void): AccountReaders => ({ recipients: async () => { const read = await loadSavedRecipients({ ifStale: true, scope: mine }); if (read.code === 'ACCOUNT_SESSION_CHANGED') over(); return read; }, bound: owner => boundPlans(owner), language: latest.current.language, theme: readTheme,
       several: () => Boolean(latest.current.evm.account && latest.current.solana.session),
-      lastSwap: (owner, plans) => readLastSwap(owner.address, plans, { snapshot: (address, cursor) => dashboardSnapshot(address, cursor, AbortSignal.timeout(ACTIVITY_WAIT_MS)), detail: (address, runId) => dashboardRunDetail(address, runId, AbortSignal.timeout(ACTIVITY_WAIT_MS)) }),
+      lastSwap: owner => readLastSwap(owner.address, { snapshot: (address, cursor) => dashboardSnapshot(address, cursor, AbortSignal.timeout(ACTIVITY_WAIT_MS)), detail: (address, runId) => dashboardRunDetail(address, runId, AbortSignal.timeout(ACTIVITY_WAIT_MS)), workflowSwap: address => lastWorkflowSwap(address, AbortSignal.timeout(ACTIVITY_WAIT_MS)) }),
       wallets: async withBitcoin => {
         await until(() => !latest.current.evm.restoring && !latest.current.solana.restoring);
         const read = mine ? await readAccount(withBitcoin, mine) : null, account = typeof read === 'string' ? null : read, known = account ?? accountHeld();

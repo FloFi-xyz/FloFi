@@ -436,7 +436,7 @@ export const PERMANENT_DUE_REFUSALS: ReadonlySet<string> = new Set(['WORKFLOW_BI
   // that rule existed meets it only here, and it never changes on retry; the step's own owner-signed flow reviews and sends it.
   'USER_FUNDED_TRANSFER_ASSET_UNSUPPORTED', 'USER_FUNDED_SWAP_ASSET_UNSUPPORTED',
   // A native transfer to an address with code: the owner-signed transfer flow applies its own contract-recipient rule to it.
-  'USER_FUNDED_TRANSFER_RECIPIENT_NOT_EOA',
+  'USER_FUNDED_TRANSFER_RECIPIENT_NOT_EOA', 'USER_FUNDED_TRANSFER_RECIPIENT_DELEGATION_UNVERIFIED',
   // What the chain's own contracts say (a token's code or decimals, a fee-on-transfer token) or the registry lacks (a router for the expiry guard).
   'TOKEN_METADATA_MISMATCH', 'CONTRACT_CODE_MISSING', 'SIMULATION_SWAP_OUTPUT_SHORT', 'USER_FUNDED_DEADLINE_UNAVAILABLE',
   // A batched Repay no longer below the owner's current variable debt (repaid elsewhere meanwhile): the signed amount is fixed and the debt only

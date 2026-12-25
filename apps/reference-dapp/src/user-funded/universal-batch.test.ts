@@ -498,7 +498,8 @@ describe('P0 universal execution: a batch of transfers only still expires on cha
       expect(reads).toEqual([A]);
       // Contract code or an EIP-7702 delegation designator: refused at that step (the owner-signed flow then applies its own rules).
       expect(await build(chain, [CONTRACT], reading(chain, a => code[a]))).toEqual({ ok: false, stepIndex: 0, code: 'USER_FUNDED_TRANSFER_RECIPIENT_NOT_EOA' });
-      expect(await build(chain, [A, DELEGATED], reading(chain, a => code[a]))).toEqual({ ok: false, stepIndex: 1, code: 'USER_FUNDED_TRANSFER_RECIPIENT_NOT_EOA' });
+      // BUILD-FLOFI-PRODUCT-FIX-010 (P07): each with its own reason, so the person learns which of the two it is.
+      expect(await build(chain, [A, DELEGATED], reading(chain, a => code[a]))).toEqual({ ok: false, stepIndex: 1, code: 'USER_FUNDED_TRANSFER_RECIPIENT_DELEGATION_UNVERIFIED' });
       // P07 (BUILD-FLOFI-PRODUCT-FIX-010): a wallet upgraded to a reviewed smart account is paid like any wallet.
       const smart = await build(chain, [SMART], reading(chain, a => code[a]));
       if (!smart.ok) throw new Error(`${chain}:${smart.code}`);

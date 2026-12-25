@@ -119,6 +119,8 @@ export const accountText = {
   swapUnreadable: (at: string | null, language: Language) => { const when = at ? accountText.when(at, language) : '';
     return say(language, `Your last swap${when ? `, ${when},` : ''} is in your activity, but its tokens and amount cannot be read here. Tell me them and the network, and I prepare it again.`,
       `Seu último swap${when ? `, de ${when},` : ''} está na sua atividade, mas os tokens e o valor dele não podem ser lidos aqui. Me diga quais foram e a rede, e eu monto de novo.`); },
+  swapNotAgain: (language: Language) => say(language, 'FloFi could not prepare that swap again now. Nothing changed. Try again in a moment, or tell me the network, the two tokens and the amount.',
+    'Não consegui montar esse swap de novo agora. Nada mudou. Tente em instantes ou me diga a rede, os dois tokens e o valor.'),
   swapUnread: (language: Language) => say(language, 'Your activity could not be read now, so I do not know which swap was the last one. Nothing changed. Try again, or tell me the network, the two tokens and the amount.',
     'Não consegui ler a sua atividade agora, então não sei qual foi o último swap. Nada mudou. Tente de novo ou me diga a rede, os dois tokens e o valor.'),
   page: (page: AccountPage, language: Language) => PAGE_NOTE[page] ? say(language, ...PAGE_NOTE[page]!) : say(language, `Open ${PAGES[page][0]} here.`, `Abra ${PAGES[page][1]} aqui.`),

@@ -196,8 +196,10 @@ export async function simulateNativeTransfer(workflow: SemanticWorkflow, account
   } else if (recipient !== account && !transferAllowsContractRecipients(profile)) {
     // A native value transfer to a contract would run its code (and possibly emit logs); only a wallet is reconcilable: an address without code, or a smart account whose
     // delegate FloFi reviewed (its code hash is bound above).
-    const refusal = nativeRecipientRefusal(rpcHexOrEmpty(await rpc('eth_getCode', [recipient, tag])));
+    const recipientCode = rpcHexOrEmpty(await rpc('eth_getCode', [recipient, tag])), refusal = nativeRecipientRefusal(recipientCode);
     if (refusal) throw new Error(`TRANSFER_RECIPIENT_${refusal}`);
+    // The code approved here is the code bound above, or this is no Review: a pool of providers can answer one block two ways.
+    if (state.recipientCodeHash !== (recipientCode === '0x' ? undefined : supplyHash(recipientCode))) throw new Error('TRANSFER_RECIPIENT_CODE_CHANGED_REVIEW_REQUIRED');
   }
   const value = token ? 0n : BigInt(read.fields.amount), balance = BigInt(state.balance);
   if (balance <= value && !token) throw new Error(insufficient);

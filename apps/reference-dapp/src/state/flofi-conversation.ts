@@ -14,8 +14,8 @@ import { ownPublicDestination, parseCloakIntent, privateFollowUp, type CloakSeed
 import { privateOperationRunning } from '../privacy/activity';
 import { aboutLiquidity, askedAloud } from '../domain/portfolio-intent';
 import { bitcoinToRead } from '../domain/portfolio-request';
-import { bareReply, contactsNamed, failureText, holdsLinkCode, purchaseIssue, looksSecret, mentionsPrivacyKey, privacyUnavailable, requestsPrivacy, restNotDone, batchPaymentConfirmation, planBinding, type CopilotReply, type PlanBinding } from '../domain/copilot-conversation';
-import { ACCOUNT_RECALL } from '../domain/account-action-text';
+import { bareReply, contactsNamed, failureText, holdsLinkCode, purchaseIssue, looksSecret, mentionsPrivacyKey, optionChosen, privacyUnavailable, requestsPrivacy, restNotDone, batchPaymentConfirmation, planBinding, type CopilotReply, type PlanBinding } from '../domain/copilot-conversation';
+import { ACCOUNT_RECALL, accountText } from '../domain/account-action-text';
 import { swapButtonRequest } from '../domain/last-swap';
 import { ACCOUNT_CARDS_MAX, keptAccountCards, type AccountAsk, type AccountCard, type AccountCardRecord } from '../domain/account-actions';
 import { proposalRecall, same as sameRule, type AutomationCall } from '../domain/automation-rules';
@@ -224,6 +224,7 @@ export type ConversationBridge = LifecycleView & {
   readonly runtimeChecking?: boolean | undefined;
   /** BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001: executed actions of this workflow still in it, and how many the runtime skips as completed steps. */
   readonly executedActions?: { readonly executed: number; readonly carried: number } | undefined;
+  /** Any sign of this workflow's own that part of it ran, or may have (a step whose result is not known, one still being checked). */ readonly mayHaveRun?: boolean | undefined;
   /**
    * Whether this completed workflow can continue as further steps (a finished sequence, or one action whose runtime runs steps): an added action
    * is then its own next step. Otherwise (a composition, a runtime that runs the workflow as a whole) any change is reviewed as a whole again.
@@ -277,7 +278,7 @@ export type PendingEdit = { readonly nodeId: string; readonly step: number; read
 type Apart = 'ENDED' | 'SETTLING' | 'OPEN';
 type Question = { readonly open: PendingQuestion; readonly language: ConversationLanguage };
 type Workflow = LifecycleView['workflow'];
-type Commit = { readonly before: Workflow; readonly expected: Workflow; readonly role: 'flofi' | 'ai'; readonly language: ConversationLanguage; readonly notes: readonly string[]; readonly reviewed: boolean;
+type Commit = { /** Whether any of it had run, or may have, when the change was made: once its steps are gone the page no longer holds that evidence. */ readonly ran?: boolean; readonly before: Workflow; readonly expected: Workflow; readonly role: 'flofi' | 'ai'; readonly language: ConversationLanguage; readonly notes: readonly string[]; readonly reviewed: boolean;
   /** What a position operation does (it may leave the IR as it is): said instead of the step diff. */ readonly summary?: string | undefined;
   /** P06: the change started its own workflow beside one with this standing. */ readonly apart?: Apart | undefined;
   /** The Batch Payment the commit adds (its lines are written in each language the message is shown in). */ readonly batch?: CommitBatch | undefined;
@@ -480,7 +481,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   const next = useRef<{ readonly after: string; readonly workflow: Workflow; asking: boolean } | null>(null);
   // "Add another action" continues the workflow until that one ends again: what is asked for after it ended is a new operation.
   useEffect(() => { if (bridge.standing === 'ENDED') extending.current = null; }, [bridge.standing]);
-  const turnRef = useRef<{ readonly text: string; readonly separate: boolean; readonly base: Workflow; /** A model read this message, so nothing here does. */ readonly agent?: boolean;
+  const turnRef = useRef<{ readonly text: string; /** What is kept of it in place of its words, when they say something private. */ readonly words?: string; readonly separate: boolean; readonly base: Workflow; /** A model read this message, so nothing here does. */ readonly agent?: boolean;
     /** Where the person wants it, as the model read it (`CopilotReply.placement`). */ readonly placement?: 'NEW' | 'CONTINUE' | undefined } | null>(null);
   const reviewLock = useRef<{ scope: number; key: string | null; sawBusy: boolean; settled: boolean; language: ConversationLanguage; continuation?: boolean } | null>(null);
   /** P12: the whole-workflow simulation the chat started, until its end is said. `handed`: that path turned out not to run this workflow. */
@@ -946,7 +947,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     }
     // P08 (BUILD-FLOFI-PRODUCT-FIX-010): its last step left. There is no other step to speak of and nothing to review: the plan is cancelled, and said so.
     if (actionable(commit.before) && !actionable(stored)) {
-      const view = latest.current.bridge, clean = !view.standing && !currentExecution(view.progress) && !executed?.executed && !view.workflowRun?.run;
+      const clean = !commit.ran && !executed?.executed;
       say(scope, commit.language, (language, c) => [clean ? c.cancelledClean : c.cancelled, { notes: [...apart(c), ...commitNotes(commit, language)], options: [c.startAnother, c.undo] }], commit.role, about);
       setQuestion({ open: { kind: 'NEXT_STEP', workflowId: stored.workflowId, revision: stored.revision }, language: commit.language });
       return;
@@ -1059,9 +1060,10 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       say(scope, meta.language, (language, c) => [error === 'NO_CHANGE' ? c.noChange : error.startsWith('LOCKED_PARAMETER') ? c.locked : / /.test(error) && !/^[A-Z_]+:/.test(error) ? error
         : copilotRejection(error.split(':')[0]!.trim(), language).message, { notes: commitNotes(meta, language) }], meta.role); return false;
     }
-    copilot.committed(command, result.expected, meta.exact, turnRef.current?.text);
+    copilot.committed(command, result.expected, meta.exact, turnRef.current?.words ?? turnRef.current?.text);
     if (apart) leave(); else setQuestion(null);
-    const pending: Commit = { ...apart ? { apart } : {}, before: result.before, expected: result.expected, role: meta.role, language: meta.language, notes: meta.notes, reviewed: !apart && Boolean(now.bridge.authorization.key),
+    const view = now.bridge, ran = Boolean(view.standing || view.mayHaveRun || currentExecution(view.progress) || view.executedActions?.executed || view.workflowRun?.run);
+    const pending: Commit = { ...apart ? { apart } : {}, ran, before: result.before, expected: result.expected, role: meta.role, language: meta.language, notes: meta.notes, reviewed: !apart && Boolean(now.bridge.authorization.key),
       summary: meta.summary, batch: meta.batch, confirmation: meta.confirmation, prepared: meta.prepared };
     if (meta.prepared) exitWorkflow.current = meta.prepared.memory?.reopen ? result.expected.workflowId : null;
     // A position operation on the step the workflow already holds leaves the IR as it is: it only prepares the operation for Simulate.
@@ -2290,8 +2292,9 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   async function handle(turn: Turn, text: string, sent: Sent = TYPED) {
     const { scope } = turn, agent = copilot.agentReady ? await copilot.agentReady() : false;
     if (scope !== session.current) return;
-    // P10 (BUILD-FLOFI-PRODUCT-FIX-010): the button that repeats the last swap stands for that exact request, in either language.
-    if (sent.pressed || sent.offered) text = swapButtonRequest(text) ?? text;
+    // P10 (BUILD-FLOFI-PRODUCT-FIX-010): the button that repeats the last swap stands for that exact request, in either language. What was swapped is private: a model is told that it was pressed.
+    const repeated = sent.pressed || sent.offered ? swapButtonRequest(text) : null, pressed = repeated && optionChosen(text);
+    if (repeated) { text = repeated.sentence; copilot.keepAmount?.(repeated.amount); }
     // P06: the choice offered beside an unfinished workflow answers for the request that was held with it.
     const waiting = held.current?.workflowId === latest.current.state.workflow.workflowId ? held.current : null, offered = (key: 'startSeparate' | 'addToThis') => text === conversationCopy('EN')[key] || text === conversationCopy('PT')[key];
     const separate = Boolean(waiting && offered('startSeparate'));
@@ -2303,7 +2306,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     wroteIn.current = null;
     const shown = latest.current.state.workflow.workflowId;
     if (next.current?.after !== shown) next.current = { after: shown, workflow: emptyWorkflow(`workflow-${crypto.randomUUID()}`), asking: false };
-    turnRef.current = { text, separate, base: next.current.workflow, ...agent ? { agent } : {} };
+    turnRef.current = { text, ...pressed ? { words: pressed } : {}, separate, base: next.current.workflow, ...agent ? { agent } : {} };
     // "0.01" after "how much?": the answer belongs where the question was asked, whatever its words.
     const answers = next.current.asking && (copilot.drafting() || copilot.holdsRequest?.() || Boolean(perpsQuestion.current));
     // An exact command (the deterministic grammar, English by design) is no evidence of the person's language: the conversation keeps its own.
@@ -2572,6 +2575,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
       // A catalog message with its values (never an English sentence with the request spliced in).
       append(scope, { role: 'system', text: 'Proposal: {0}. Review against revision {1} before applying.', params: [request, String(command.baseRevision)] });
     } catch (cause) {
+      // P10: the sentence that button stands for names a private swap. FloFi says itself that it could not be prepared; no model reads it.
+      if (repeated) { dismissProposal(); say(scope, language, shown => accountText.swapNotAgain(shown)); return; }
       // BUILD-FLOFI-CHAT-E2E-FIX-002: a native-ETH swap where none exists is refused with its exact reason, deterministically (ETH is never authored
       // as WETH). BUILD-FLOFI-BRIDGE-LIVE-FIX-003: a wrap without its network, or a swap without its amount, is asked for — never guessed.
       // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (chat review M2): a `pay` request FloFi read and refused (a repeated recipient, an invalid,

@@ -312,7 +312,7 @@ function forAgent(schema: unknown): unknown {
   if (Array.isArray(schema)) return schema.map(forAgent);
   if (!record(schema)) return schema;
   // A pool's token stays while its amount is not settled (P09, BUILD-FLOFI-PRODUCT-FIX-010): `settledDeposits` says what that means for the call.
-  if (record(schema.properties) && Object.hasOwn(schema.properties, 'maxAmount')) return { ...schema, properties: { asset: { type: 'string', description: 'The token, as the user named it.' }, maxAmount: { type: ['string', 'null'], description: 'Digits with "." for decimals: the most of it to use.' } } };
+  if (record(schema.properties) && Object.hasOwn(schema.properties, 'maxAmount')) return { ...schema, properties: { asset: { type: 'string', description: 'The token, as the user named it.' }, maxAmount: { type: ['string', 'null'], description: 'Digits with "." for decimals: the most to use.' } } };
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(schema)) {
     if (key === 'description' && typeof value === 'string') out[key] = AGENT_FIELDS.find(([start]) => value.startsWith(start))?.[1] ?? said(value);
@@ -353,7 +353,7 @@ export const WORKFLOW_SCHEMAS: Readonly<Record<string, Schema>> = Object.freeze(
     actions: { type: 'array', description: 'Every step the user asked for, in their order, one to eight. Payments to different recipients, each a TRANSFER with its own recipient and amount, become one Batch Payment.', items: AGENT_ACTION },
     reuse: { ...property('ACTION', 'reuse'), description: 'For one step that takes values from an existing step you cannot see in full ("send it to the same address"): which step and which fields. Null otherwise.' },
     draft: { type: ['boolean', 'null'], description: 'True only when the user asks FloFi to build the workflow or Canvas now and set the missing values themselves ' +
-      '("just build it, I will fill in the amounts", "monta o fluxo que eu coloco os valores"): send every step, each unknown amount null, instead of asking; never offered for a pool on Solana. Null otherwise.' },
+      '("just build it, I will fill in the amounts", "monta o fluxo que eu coloco os valores"): send every step, unknown amounts null, instead of asking; not for Solana pools. Null otherwise.' },
     placement: PLACEMENT,
   })) as Schema,
   change_workflow_step: forAgent(object({

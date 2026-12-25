@@ -95,11 +95,12 @@ describe('Telegram /start', () => {
 
 describe('Telegram network question', () => {
   const swap = (fields: Record<string, unknown> = {}) => intent.action(act.swap({ inputAsset: 'USDC', outputAsset: 'ETH', amount: '0.1', ...fields }), 'PT');
-  it('restates the swap in one line with every network as a button (no Solana for ETH), and a tap proposes on that network', async () => {
+  it('restates the swap in one line with every network that has both tokens as a button (no Solana for ETH, no Robinhood Chain for USDC), and a tap proposes on that network', async () => {
     // The model is called once: FloFi's own question is not sent back to be reworded.
     const c = chat('PT', { agent: [{ ok: true, text: '', intent: swap(), lifecycle: null }] }), asked = await c.say('trocar 0.1 usdc para eth');
     expect(texts(asked)).toEqual(['Trocar 0,1 USDC por ETH. Em qual rede?']);
-    expect(labels(asked)).toEqual(['Base', 'Arbitrum One', 'Ethereum', 'Robinhood Chain']);
+    // BUILD-FLOFI-PRODUCT-FIX-010 (P11): a tap on a network without one of the tokens was refused afterwards.
+    expect(labels(asked)).toEqual(['Base', 'Arbitrum One', 'Ethereum']);
     expect(choicesFitKeyboard(asked.replies[0]!.choices)).toBe(true);
     expect(c.requests).toHaveLength(1);
     const chosen = await c.tap(asked.replies[0]!.choices[0]!.id);

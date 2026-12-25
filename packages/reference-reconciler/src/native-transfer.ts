@@ -143,7 +143,9 @@ export async function reconcileNativeTransfer(review: NativeTransferReview, atte
     }
     if (!token) {
       const recipientCode = review.state.recipientCodeHash === undefined ? '0x' : await rpc('eth_getCode', [review.recipient, supplyHex(blockNumber - 1)]);
-      if (review.state.recipientCodeHash !== undefined && supplyHash(recipientCode) !== review.state.recipientCodeHash)
+      // Other code than the reviewed one, and code that may do something with the ETH. A wallet that went back to plain, or moved to another reviewed delegate, while the payment was on its way still
+      // received it: the exact transaction, its status, its empty logs and the owner's exact debit decide, as for any wallet (P07: read as a divergence, the person was asked to pay again).
+      if (review.state.recipientCodeHash !== undefined && supplyHash(recipientCode) !== review.state.recipientCodeHash && nativeRecipientRefusal(recipientCode) !== null)
         throw new Error('TRANSFER_RECIPIENT_CODE_MISMATCH');
       // A reviewed value-only call can run the recipient's receive/fallback code. The owner debit is still exact below.
       // A Smart Account's self-transfer runs its reviewed delegate's receive(), which logs nothing.

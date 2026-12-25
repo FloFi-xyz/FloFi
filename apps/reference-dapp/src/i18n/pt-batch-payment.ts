@@ -28,7 +28,7 @@ export const portugueseBatchPayment: Readonly<Record<string, string>> = {
   'An ETH amount is above the per-payment maximum FloFi sends on this network. Lower it or split the payment.':
     'Um valor em ETH está acima do máximo por pagamento que a FloFi envia nesta rede. Diminua o valor ou divida o pagamento.',
   'An amount has more decimal places than this asset allows.': 'Um valor tem mais casas decimais do que este ativo permite.',
-  'ETH is paid only to plain wallet addresses (not contracts or smart accounts).': 'ETH é pago apenas para endereços de carteira comuns (não contratos nem contas inteligentes).',
+  'ETH is paid to wallets, smart accounts FloFi has reviewed included, and never to contracts.': 'ETH é pago para carteiras, inclusive contas inteligentes que a FloFi revisou, e nunca para contratos.',
   // Review fixes (FE-BATCH-04/07/10/11): the asset a network change cleared, the total without an asset, and why the card's run action is closed.
   'Choose an asset': 'Escolha um ativo',
   'Recipient {0} amount': 'Valor do destinatário {0}',

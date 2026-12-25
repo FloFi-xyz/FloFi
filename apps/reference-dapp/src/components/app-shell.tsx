@@ -1259,11 +1259,13 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
   const repeatStarted = Boolean(currentExecution(executionProgress)) || executionStart.started || Boolean(sequenceRestore && sequenceRestore.status !== 'CHECKING')
     || Boolean(sequence && (sequence.completed.length > 0 || sequence.finished)) || Boolean(workflowRunHere.run || workflowRunHere.started) || executedActions.executed > 0;
   // BUILD-FLOFI-PRODUCT-FIX-010 (P08): the stage follows the workflow. Its last step removed while Simulate or Execute was shown leaves nothing to simulate or review: back to Create.
-  const hadSteps = useRef(actionable);
+  // What says that it ran belongs to its steps and leaves with them, so what was known while it had them is what counts.
+  const mayHaveRun = repeatStarted || Boolean(sequenceRestore), hadSteps = useRef({ actionable, ran: false });
   useEffect(() => {
-    const emptied = hadSteps.current && !actionable; hadSteps.current = actionable;
-    if (stageOnceEmptied(tab, { emptied, ran: repeatStarted || Boolean(sequenceRestore) || workflowStarted || editingPaused }) === 'Build') setSection('Build');
-  }, [actionable]);
+    const { current: had } = hadSteps, ranNow = mayHaveRun || workflowStarted || editingPaused;
+    hadSteps.current = { actionable, ran: ranNow };
+    if (stageOnceEmptied(tab, { emptied: had.actionable && !actionable, ran: had.ran || ranNow }) === 'Build') setSection('Build');
+  });
   // P0 approved UX (board 07): the blocker the chat explains on "explain / why? / não entendi" — the same projection the blocker panel shows.
   const blockerView = (() => {
     // The whole-workflow Review's own native-fee shortfall (prepared before any run exists): its numbers, for the same owner.
@@ -1435,7 +1437,7 @@ function AppShellContent({ engineering = false, pathname, navigate, approvalSlot
         ? workflowRunHere.started ? translate(shown, 'This workflow runs as one workflow run: follow it in Execute.') : wholeHeld && translate(shown, wholeHeld)
         : simulationDisabled || !actionable || lifecycleState.invalidWorkflow ? destinationIssueIn(shown, 'approve-embedded')
           ?? simulationReasonIn(shown) ?? translate(shown, 'Simulation is not available for this workflow.') : null),
-      connectWallet: () => void walletConnection.connect(), account, startNewWorkflow, standing, ...conversationBinding ? { keepWorkflow, leaveWorkflow } : {}, perps: solanaPerps, executedActions, continuable: Boolean(sequence?.finished) || actionDone || groupedSingleDone || soleRestore?.status === 'COMPLETED', blocker: blockerView, editingPaused,
+      connectWallet: () => void walletConnection.connect(), account, startNewWorkflow, standing, ...conversationBinding ? { keepWorkflow, leaveWorkflow } : {}, perps: solanaPerps, executedActions, mayHaveRun, continuable: Boolean(sequence?.finished) || actionDone || groupedSingleDone || soleRestore?.status === 'COMPLETED', blocker: blockerView, editingPaused,
       workflowProgress,
       // BUILD-FLOFI-V2-CHAT-EXECUTION-UX-004: this workflow's own whole-workflow run, so the chat confirms its outcome once from the run's record.
       workflowRun: { run: ownWorkflowRun, phase: workflowRunHere.phase, error: workflowRunHere.error, owner: workflowRunHere.review?.owner ?? ownWorkflowRun?.groups[0]?.feePayer ?? null } } });

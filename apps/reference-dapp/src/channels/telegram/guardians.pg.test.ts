@@ -86,7 +86,7 @@ const outbox = async () => (await t.db.query<{ status: string; code: string | nu
 describe('Guardians in a Telegram chat', () => {
   it('each chat reads the ones of its own account, in its own language, and only once that account allowed it', async () => {
     const d = deployment(); await create(TELEGRAM_USER, 'Alice loan'); await d.join(TELEGRAM_USER); await d.join(TELEGRAM_OTHER_USER);
-    expect((await d.say('Show my Guardians')).text).toContain('allow read-only access to your FloFi account portfolio'); expect(d.api.texts().join()).not.toMatch(/Alice loan|1\.21/);
+    expect((await d.say('Show my Guardians')).text).toContain('Telegram is already connected. To see your balances here, allow read-only access to your portfolio'); expect(d.api.texts().join()).not.toMatch(/Alice loan|1\.21/);
     await d.consent(true); await d.consent(true, TELEGRAM_OTHER_USER);
     expect((await d.say('Show my Guardians')).text).toBe('1. Alice loan · Monitoring\nLoan Guardian · All positions'); expect((await d.say('Which of my Guardians need attention?')).text).toBe('Your Guardians were not checked yet.');
     await work();

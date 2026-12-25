@@ -10,7 +10,7 @@ import { AGENT_COPY } from './agent-typed';
 import type { CopilotAgentResult, SurfaceAsk } from './copilot-agent';
 import { readAutomationCall } from './automation-rules';
 import { readGuidedCall } from './guided-flows';
-import { askedLine, awaitingAmount, awaitingNetwork, BALANCE_ANSWER, DRAFT_DISMISSED, emptyConversation, finishAgentTurn, localReadFallback, looksSecret, noteSurfaceReply, phraseAgentOutcome, rebindCopilot, resolveWalletShare, restorableCopilot, restoredCopilot, saysRequestDropped, snapshotOf, startTurn, withRecall,
+import { askedLine, awaitingAmount, awaitingNetwork, BALANCE_ANSWER, DRAFT_DISMISSED, emptyConversation, finishAgentTurn, keptInstead, localReadFallback, looksSecret, noteSurfaceReply, phraseAgentOutcome, rebindCopilot, resolveWalletShare, restorableCopilot, restoredCopilot, saysRequestDropped, snapshotOf, startTurn, withRecall,
   type CopilotEnvironment } from './copilot-conversation';
 import { CopilotSession, act, intent } from './copilot-session.test-harness';
 import { OTHER_ADDRESS, TEST_WALLET } from './copilot-test-fixtures';
@@ -204,6 +204,10 @@ describe('a null is not settled: FloFi asks, and an older request fills nothing'
     expect(reply.kind).toBe('CLARIFICATION'); expect(reply.options).toContain('Base'); expect(reply.options).not.toContain('Solana'); expect(awaitingNetwork(s.state)).toEqual({ asset: 'USDC' });
     expect(step(session(), 'swap 10 USDC to USDT', swap({ network: null, amount: '10', outputAsset: 'USDT' })).reply.options).toContain('Solana');
     step(s, 'na Base', swap({ network: 'BASE', amount: '1000' })); expect(awaitingNetwork(s.state)).toBeNull();
+  });
+  it('BUILD-FLOFI-PRODUCT-FIX-010 (P10): the button that repeats the last swap is kept as a choice, with nothing of what was swapped, in either language', () => {
+    for (const label of ['Swap 10.5 USDC to ETH on Base again', 'Trocar 10,5 USDC por ETH na Base de novo']) { expect(keptInstead(emptyConversation(), label, false)).toBe('[chose to do the last swap again]'); expect(JSON.stringify(noteSurfaceReply(emptyConversation(), label, 'Done.').transcript)).not.toMatch(/10[.,]5|USDC/); }
+    expect(keptInstead(emptyConversation(), 'Swap 10.5 USDC to ETH on Base', false)).toBeNull();
   });
   it('dropping the open request keeps the conversation, and touches no step of the plan', () => {
     const s = session(['swap 2 USDC to WETH on Base slippage 50 bps']);

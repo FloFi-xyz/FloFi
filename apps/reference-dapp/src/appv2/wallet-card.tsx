@@ -74,6 +74,7 @@ function Card({ wallet, wallets, settings, rail, attention, page, closeDrawer }:
   const balances = useDisplayedPortfolio(wallets.evm, wallets.solana, active);
   const own = active && balances.portfolio && samePortfolioWallet(balances.portfolio, active.ecosystem, active.address) ? balances.portfolio : null, value = active && own ? ecosystemValue(own, active.ecosystem) : null;
   const worth = !active ? null : balances.loading && !value ? null : walletWorth(own, active.ecosystem, language === 'PT' ? 'PT' : 'EN', tr);
+  const worthHint = value ? tr('Verified prices only') : worth === '—' || worth === tr('Partial') ? tr('Valuation unavailable') : undefined;
   useEffect(() => () => { if (copyTimer.current) clearTimeout(copyTimer.current); }, []);
   useEffect(() => { setCopy('idle'); }, [active?.address]);
 
@@ -149,7 +150,7 @@ function Card({ wallet, wallets, settings, rail, attention, page, closeDrawer }:
             ? <span className={styles.identity} title={`${active.providerName ? `${active.providerName} · ` : ''}${active.address}${active.network ? ` · ${tr(active.network)}` : ''}`}>
               <span className={styles.address}><span aria-hidden="true">{shortAddress(active.address)}</span><span className={styles.srOnly}>{active.address}</span></span>
               {(active.network || worth) && <span className={styles.facts}>{active.network && <span>{tr(active.network)}</span>}
-                {worth && <span title={value ? tr('Verified prices only') : tr('Valuation unavailable')}>{worth}</span>}</span>}
+                {worth && <span title={worthHint}>{worth}</span>}</span>}
             </span>
             /* No wallet: the card itself is the way to connect one (the existing Connect); while one is restored or set up, it says so. */
             : wallet.state === 'disconnected'
@@ -171,7 +172,7 @@ function Card({ wallet, wallets, settings, rail, attention, page, closeDrawer }:
         {active ? <><span className={styles.address}>{shortAddress(active.address)}</span>{active.network && <span className={styles.network}>{tr(active.network)}</span>}</>
           : <span className={styles.status}>{tr(statusText)}</span>}
       </div>}
-      {rail && active && worth && <div className={styles.menuWallet}><span className={styles.network} title={value ? tr('Verified prices only') : tr('Valuation unavailable')}>{worth}</span></div>}
+      {rail && active && worth && <div className={styles.menuWallet}><span className={styles.network} title={worthHint}>{worth}</span></div>}
       {/* Without a wallet the way to connect one is here too (and the way to try again when its setup failed); never a separate button under the card. */}
       {!active && canRetry && <button type="button" role="menuitem" className={styles.item} onClick={choose(wallet.retry, true)}>{tr(wallet.failureCode === 'PRIVY_ACCOUNT_MISMATCH' || wallet.failureCode === 'FLOFI_WALLET_SIGN_IN_REQUIRED' ? 'Sign in again' : 'Try again')}</button>}
       {!active && canConnect && (rail || wallet.state === 'failed') && <button type="button" role="menuitem" className={styles.item} disabled={wallet.connectBusy} onClick={choose(wallet.connect)}>{tr('Connect Wallet')}</button>}

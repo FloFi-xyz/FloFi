@@ -22,9 +22,9 @@ let clock = T0, catalog: AssetCatalog, chain: RobinhoodMockChain, usdg: Canonica
 const flow = (node: SemanticWorkflow['nodes'][number]): SemanticWorkflow => ({ schemaVersion: '1.0.0', workflowId: 'workflow-local', revision: 1, nodes: [node], resourceEdges: [] });
 const tokenTransfer = (token: CanonicalAsset, amount: string, recipient: string = friend) => flow(createTokenTransferNode('node-002', { chain: 'eip155:4663', amount, recipient,
   token: { address: token.address!, decimals: token.decimals, officialId: token.stock?.officialId ?? null } }));
-function service(options: { executionEnabled?: boolean; catalogFor?: () => Promise<AssetCatalog> } = {}) {
+function service(options: { executionEnabled?: boolean; catalogFor?: () => Promise<AssetCatalog>; rpc?: typeof chain.rpc } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'flofi-rh-transfer-')); dirs.push(dir);
-  return createRobinhoodTransferService({ rpcs: { 'eip155:4663': chain.rpc }, journalDir: dir, provenance: 'MOCKED', idPrefix: 'rht', now: () => clock,
+  return createRobinhoodTransferService({ rpcs: { 'eip155:4663': options.rpc ?? chain.rpc }, journalDir: dir, provenance: 'MOCKED', idPrefix: 'rht', now: () => clock,
     catalogFor: options.catalogFor ?? (async () => catalog), executionEnabled: options.executionEnabled ?? true });
 }
 beforeEach(() => {
@@ -120,6 +120,18 @@ describe('Robinhood Chain mainnet transfers', () => {
       delegateTo(VERIFIED_EIP7702_DELEGATES[0]!); id = await start(); delegateTo('0x' + '9'.repeat(40)); await expect(s.begin(id, owner, workflow)).rejects.toThrow('TRANSFER_RECIPIENT_CODE_CHANGED_REVIEW_REQUIRED');
       chain.state.codeOverride.delete(friend); id = await start(); await s.begin(id, owner, workflow); delegateTo('0x' + '9'.repeat(40));
       await expect(s.handoff(id)).rejects.toThrow('TRANSFER_RECIPIENT_CODE_CHANGED_REVIEW_REQUIRED'); expect((await s.load(id)).attempt?.state).toBe('PREPARED');
+    });
+    it('reconciles when the wallet that receives it went back to plain, or to another reviewed delegate, while the payment was on its way: the money arrived, and is not asked for again', async () => {
+      for (const after of [null, ...VERIFIED_EIP7702_DELEGATES.slice(1, 2)]) {
+        delegateTo(VERIFIED_EIP7702_DELEGATES[0]!); const s = service(), workflow = eth(), run = await s.simulate(workflow, owner); await s.review(run.id, run.review.commitment, workflow);
+        const { transaction } = await s.begin(run.id, owner, workflow); await s.handoff(run.id); if (after) delegateTo(after); else chain.state.codeOverride.delete(friend);
+        await s.report(run.id, { kind: 'HASH', hash: chain.apply(transaction) }); chain.mine(2); expect(await s.observe(run.id), String(after)).toMatchObject({ verdict: 'RECONCILED', error: null });
+      }
+    });
+    it('is not reviewed on two answers that disagree about the address', async () => {
+      // One provider of a pool answers with an unreviewed delegate, the next with no code, for the same block: the Review would bind the first and approve the second.
+      let asked = 0; const rpc = chain.rpc; const uneven: typeof rpc = async (method, params) => method === 'eth_getCode' && String((params as unknown[])[0]).toLowerCase() === friend ? asked++ ? '0x' : '0xef0100' + '9'.repeat(40) : rpc(method, params);
+      await expect(service({ rpc: uneven }).simulate(eth(), owner)).rejects.toThrow('TRANSFER_RECIPIENT_CODE_CHANGED_REVIEW_REQUIRED'); expect(asked).toBe(2);
     });
     it('never reconciles when the address was another smart account by the time the ETH arrived', async () => {
       delegateTo(VERIFIED_EIP7702_DELEGATES[0]!); const s = service(), workflow = eth(), run = await s.simulate(workflow, owner); await s.review(run.id, run.review.commitment, workflow);

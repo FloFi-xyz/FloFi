@@ -40,6 +40,7 @@ import { applyRangeAnswer, readRangeAnswer, type RangeHold } from './copilot-ran
 import type { PoolPriceRead, PoolRef } from './pool-range';
 import { canonicalSymbol } from './asset-catalogs';
 import { catalogNetworkOfChatName, NETWORKS, networkIdentity, networkOfCopilot } from './network-registry';
+import { swapButtonRequest } from './last-swap';
 import { UNIVERSAL_NETWORKS } from '@defi-workflow-engine/workflow-contracts';
 import { defaultUniversalOutput, resolveUniversalAsset } from './universal-bridge-authoring';
 import { ROUTER_NETWORK_OPTIONS, routerNetworkOfInput } from './router-authoring';
@@ -879,14 +880,16 @@ const POSITION_OPTION_CHOSEN = '[chose one of the positions FloFi listed]';
 const RULE_OPTION_CHOSEN = '[chose one of the options FloFi listed]';
 const STEP_BUTTON = /^(?:(?:Step|Passo|Etapa) (\d{1,3})|The pending proposal|A proposta pendente) · (\p{L}+)/u, POSITION_BUTTON = /^(?:Uniswap v3|Orca) · [^·]+ · \S+\/\S+ [\d.]+% · /u;
 /** A loan or a deposit to repay or withdraw from (`holdingOption`): it says what the person owes or has there. */
+/** The button that repeats the last swap (P10, BUILD-FLOFI-PRODUCT-FIX-010): it says what the person swapped, which is their private activity. */
+const LAST_SWAP_CHOSEN = '[chose to do the last swap again]';
 const HOLDING_BUTTON = /^[\d.,]+ \S{1,16} (?:(?:owed|supplied) on|(?:devidos|depositados) em) .+ \([^()]+\)$/u;
 /**
- * What is kept of a pressed button that names a step or a position, live and when the conversation is opened again, or null for any other words. The label says what the step pays or the position holds, for
+ * What is kept of a pressed button that names a step, a position or the last swap, live and when the conversation is opened again, or null for any other words. The label says what the step pays or the position holds, for
  * the person who presses it; a model reads which step it was and its kind.
  */
 export function optionChosen(label: string): string | null {
   const step = STEP_BUTTON.exec(label);
-  return step ? `[chose ${step[1] ? `step ${step[1]}` : 'the pending proposal'}: ${step[2]}]` : POSITION_BUTTON.test(label) || HOLDING_BUTTON.test(label) ? POSITION_OPTION_CHOSEN : null;
+  return step ? `[chose ${step[1] ? `step ${step[1]}` : 'the pending proposal'}: ${step[2]}]` : POSITION_BUTTON.test(label) || HOLDING_BUTTON.test(label) ? POSITION_OPTION_CHOSEN : swapButtonRequest(label) ? LAST_SWAP_CHOSEN : null;
 }
 /** The person's message as the history keeps it. */
 const userEntry = (text: string): TranscriptEntry => ({ role: 'user', text: optionChosen(text) ?? text });
@@ -5258,7 +5261,7 @@ function authorSequence(intent: CopilotIntentV2, plan: Extract<GoalPlan, { kind:
       // command's amounts is known for the deposit it came from whatever order the pool puts its tokens in.
       if (action.type === 'LIQUIDITY') {
         const { deposits } = action, read = (mine: readonly number[]) => {
-          const values = deposits.map((deposit, at) => mine.includes(at) ? deposit.maxAmount : null), probes = DRAFT_PROBES.filter(probe => !values.includes(probe)), figures = values.map(value => value ?? probes.shift()!);
+          const values = deposits.map((deposit, at) => mine.includes(at) ? deposit.maxAmount : null), taken = values.map(value => value === null ? null : canonicalDecimal(value)), probes = DRAFT_PROBES.filter(probe => !taken.includes(probe)), figures = values.map(value => value ?? probes.shift()!);
           const open = deposits.flatMap((deposit, at) => mine.includes(at) ? [] : [`deposit:${deposit.asset}` as CarriedField]);
           return { figures, planned: planCopilotActions([{ ...action, deposits: deposits.map((deposit, at) => ({ ...deposit, maxAmount: figures[at]! })) }], false,
             { ...cardGrounding, carried: agent ? new TrustedFields([...carried, ...open]) : new Set<CarriedField>([...carried, ...open]), ...agent ? { settled: new Set<CarriedField>([...carried, ...open]) } : {} }, env.wallet) };

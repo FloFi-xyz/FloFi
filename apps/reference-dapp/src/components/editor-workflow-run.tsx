@@ -1104,6 +1104,9 @@ const SOLANA_BATCH_RUN_REFUSAL: Readonly<Record<string, string>> = {
  */
 export const EXECUTION_REFUSAL: Readonly<Record<string, string>> = {
   BORROW_UNSAFE_HEALTH_FACTOR: 'This Borrow would leave your Aave health factor below 2.0 after the batch. Lower the Borrow amount or supply more collateral.',
+  // BUILD-FLOFI-PRODUCT-FIX-010 (P07)
+  USER_FUNDED_TRANSFER_RECIPIENT_NOT_EOA: 'A payment of ETH in this workflow goes to a contract, not a wallet, so it cannot run in one confirmation. Nothing was sent. Use another address for it.',
+  USER_FUNDED_TRANSFER_RECIPIENT_DELEGATION_UNVERIFIED: 'A payment of ETH in this workflow goes to a smart account (EIP-7702) whose code FloFi has not reviewed, so it cannot run in one confirmation. Nothing was sent. Use another address for it.',
   SIMULATION_REVERTED: 'FloFi simulated the whole batch and one of its calls would fail on chain now, so your wallet was not asked. Check the amounts, balances and allowances, then try again.',
   SWAP_MINIMUM_NOT_MET: 'A swap in this batch would deliver less than its signed minimum now, so your wallet was not asked. Try again for a fresh quote.',
   USER_FUNDED_SIMULATION_UNAVAILABLE: 'This network’s RPC cannot simulate the whole batch, so FloFi does not offer it in one confirmation. Each step is confirmed on its own instead.',
@@ -1193,6 +1196,8 @@ export const workflowRunErrorText = (error: string) => EXECUTION_REFUSAL[error] 
 export const STEP_REFUSAL: Readonly<Record<string, string>> = {
   SIMULATION_REVERTED: 'FloFi simulated the whole batch and step {0} would fail on chain now. Check its amount, balance and allowance; nothing was sent.',
   SWAP_MINIMUM_NOT_MET: 'The swap in step {0} would deliver less than its signed minimum now. Review again for a fresh quote.',
+  USER_FUNDED_TRANSFER_RECIPIENT_NOT_EOA: 'The payment of ETH in step {0} goes to a contract, not a wallet, so this workflow cannot run in one confirmation. Nothing was sent. Use another address for it.',
+  USER_FUNDED_TRANSFER_RECIPIENT_DELEGATION_UNVERIFIED: 'The payment of ETH in step {0} goes to a smart account (EIP-7702) whose code FloFi has not reviewed, so this workflow cannot run in one confirmation. Nothing was sent. Use another address for it.',
 };
 /** The panel's sentence for a Review's refusal: the step's number only when the Review names the step, otherwise the code's own placeholder-free words. */
 const refusalNotice = (refusal: NonNullable<EditorExecutionReview['refusal']>): readonly [string, string] => {
