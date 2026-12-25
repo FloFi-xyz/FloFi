@@ -57,7 +57,7 @@ export function deploymentAutomationReader(env: Env, budget?: RequestBudget): Au
 
 // ── list_automation_types (static) ─────────────────────────────────────────────────────────────────────────────────────────────────────
 /** The Automations workspace's own description of each kind (catalog keys; Portuguese in the central catalog). */
-const KIND_DESCRIPTION: Readonly<Record<AutomationKind, string>> = Object.freeze({ SCHEDULED_DCA: 'Prepares a buy, or a deposit in Aave V3, of a fixed amount every week or every day.',
+const KIND_DESCRIPTION: Readonly<Record<AutomationKind, string>> = Object.freeze({ SCHEDULED_DCA: 'Prepares a buy, a deposit in Aave V3, or an operation or workflow you already make in FloFi, on the days you choose.',
   PRICE_TRIGGER: 'Prepares a buy or a sell, or only tells you, when a price or several conditions you choose are met.', DAILY_WATCH: 'Tells you regularly how the assets you choose are doing.' });
 export const AUTOMATION_MANAGEMENT: Readonly<Record<Language, string>> = Object.freeze({
   EN: 'Creating, activating, pausing, resuming, archiving or changing an automation is done only by its owner in the FloFi app (Automations page), with the owner\'s own confirmation. A condition, whether one price or several parts joined by AND, OR and NOT, can be read here and is written in FloFi: in its chat or on its Automations page. This MCP server cannot create, change, pause, resume, archive or approve automations, and it never moves funds or signs.',
@@ -66,13 +66,13 @@ export const AUTOMATION_MANAGEMENT: Readonly<Record<Language, string>> = Object.
 /** CG-008: how a token by network and exact address is monitored (static, FloFi's own copy). */
 export const MARKET_MONITORING: Readonly<Record<Language, Readonly<Record<string, string>>>> = Object.freeze({
   EN: { subjects: 'Mainnet tokens by network and exact ERC-20 contract, or Solana tokens by exact mint, as discover_tokens, research_token, compare_tokens and analyze_portfolio return them.',
-    conditions: 'A price above or below a value you choose, or a rise or a drop of a percentage from a reference price you choose; a daily or weekly watch; or a purchase of a fixed amount every day or every week.',
+    conditions: 'A price above or below a value you choose, or a rise or a drop of a percentage from a reference price you choose; a watch, or a purchase of a fixed amount, every day, every week, every two weeks, every month or on days and times you choose.',
     frequency: 'Checked at the interval you choose (every 5 to 1440 minutes; a watch or a recurring purchase at its scheduled time): periodic reads, not real-time streaming.',
     freshness: 'CoinGecko onchain reference price (GeckoTerminal), used only when at most 5 minutes old; a stale, failed or rate-limited read changes nothing. A recurring purchase is prepared at its time without a price check.',
     action: 'Notify only, or prepare a supported catalog swap or Jupiter swap of that exact token that you then review and sign; a market condition never authorizes or sends anything.',
     creation: 'Created in the FloFi app or its web chat by the owner; this MCP server reads their status only.' },
   PT: { subjects: 'Tokens pela rede e contrato ERC-20 exato ou tokens da Solana pelo mint exato, como discover_tokens, research_token, compare_tokens e analyze_portfolio os retornam.',
-    conditions: 'Um preço acima ou abaixo de um valor que você escolhe, ou uma alta ou queda de uma porcentagem a partir de um preço de referência que você escolhe; uma ronda diária ou semanal; ou uma compra de um valor fixo todo dia ou toda semana.',
+    conditions: 'Um preço acima ou abaixo de um valor que você escolhe, ou uma alta ou queda de uma porcentagem a partir de um preço de referência que você escolhe; uma ronda, ou uma compra de valor fixo, todo dia, toda semana, a cada duas semanas, todo mês ou em dias e horários que você escolhe.',
     frequency: 'Verificado no intervalo que você escolhe (a cada 5 a 1440 minutos; uma ronda ou uma compra recorrente no horário agendado): leituras periódicas, não um fluxo em tempo real.',
     freshness: 'Preço de referência onchain da CoinGecko (GeckoTerminal), usado só com no máximo 5 minutos; uma leitura desatualizada, com falha ou limitada não muda nada. Uma compra recorrente é preparada no horário dela, sem checar o preço.',
     action: 'Só avisar, ou preparar uma troca pelo catálogo compatível ou na Jupiter desse token exato que você revisa e assina; uma condição de mercado nunca autoriza nem envia nada.',
@@ -81,12 +81,12 @@ export const MARKET_MONITORING: Readonly<Record<Language, Readonly<Record<string
 /** BUILD-FLOFI-DEFI-INTELLIGENCE-001: what one condition can combine (static, FloFi's own copy). */
 export const CONDITION_EXPRESSIONS: Readonly<Record<Language, Readonly<Record<string, string>>>> = Object.freeze({
   EN: { combine: 'Up to 8 comparisons joined with AND, OR and NOT, a daily time window, and a comparison that must hold at every check for a time you choose.',
-    values: 'Asset and token prices, price changes and differences, a stablecoin\'s distance from $1, market APY and TVL, and the owner\'s own balances, positions and debt.',
+    values: 'Asset and token prices, price changes and differences, a stablecoin\'s distance from $1, market APY and TVL, how a price moved over a stated number of days (change, volatility, EWMA volatility, beta), and the owner\'s own balances, on one network or added over all of them, positions and debt. Private balances are not read.',
     unknown: 'A value that is missing, failed or too old is unknown. An unknown condition changes nothing and proposes nothing.',
     authorization: 'When the owner opens a proposal FloFi reads the condition again and refuses if it is no longer met or cannot be read. The owner reviews and signs every time.',
     privacy: 'Values read in the owner\'s wallet, whether a condition on them is met and the proposals it made are shown only in the FloFi app, never here.' },
   PT: { combine: 'Até 8 comparações unidas com E, OU e NÃO, uma janela de horário diária e uma comparação que precisa valer em todas as verificações por um tempo que você escolhe.',
-    values: 'Preços de ativos e tokens, variações e diferenças de preço, a distância de uma stablecoin até $1, APY e TVL de mercados, e os saldos, posições e dívidas do próprio dono.',
+    values: 'Preços de ativos e tokens, variações e diferenças de preço, a distância de uma stablecoin até $1, APY e TVL de mercados, como um preço se moveu em um número de dias informado (variação, volatilidade, volatilidade EWMA, beta), e os saldos do próprio dono, em uma rede ou somados em todas, posições e dívidas. Saldos privados não são lidos.',
     unknown: 'Um valor ausente, com falha ou antigo demais é desconhecido. Uma condição desconhecida não muda nada e não propõe nada.',
     authorization: 'Quando o dono abre uma proposta, o FloFi lê a condição de novo e recusa se ela não vale mais ou não pode ser lida. O dono revisa e assina todas as vezes.',
     privacy: 'Valores lidos na carteira do dono, se uma condição sobre eles é atendida e as propostas que ela criou aparecem só no app da FloFi, nunca aqui.' },
@@ -108,6 +108,8 @@ export function automationTypes(language: Language) {
         stablecoins: EXECUTION_ROUTES.BTC.map(({ network, quote }) => ({ network, asset: quote })) } },
     // KAN-114: only a schedule repeats a deposit, in the registry's own markets. Which reserves are open is live: they are chosen in FloFi.
     recurringDeposits: { protocol: SUPPLY_PROTOCOL, networks: SUPPLY_NETWORKS, availability: 'CHECK_IN_FLOFI', requiresWalletApproval: true },
+    // BUILD-FLOFI-AUTOMATION-COMPLETE-001: what an owner makes by hand is repeated whole, a step at a time, each one signed by them. What it holds, and its recipients, are shown only in FloFi.
+    repeatedOperations: { actions: ['transfer', 'batch_payment', 'bridge', 'swap', 'supply', 'withdraw', 'borrow', 'repay', 'add_liquidity'], maxSteps: 8, schedules: ['DAILY', 'WEEKLY', 'BIWEEKLY', 'MONTHLY', 'CUSTOM'], alsoOnCondition: true, availability: 'CHECK_IN_FLOFI', requiresWalletApproval: true },
     marketMonitoring: { priceSource: { ...MARKET_SOURCE, referencePrice: true, realTime: false, maxAgeSeconds: 300 }, ...MARKET_MONITORING[language] },
     conditionExpressions: CONDITION_EXPRESSIONS[language], guardians: { ...GUARDIANS[language], types: GUARDIAN_TYPES.map(type => ({ type, label: guardianTypeText(type, language) })) },
     kinds: AUTOMATION_KINDS.map(kind => ({ kind, label: translate(language, kind === 'SCHEDULED_DCA' ? 'Recurring buy or deposit' : KIND_LABEL[kind]), description: translate(language, KIND_DESCRIPTION[kind]) })),
@@ -142,7 +144,7 @@ function ruleStatus(owner: McpWalletOwner, read: RuleView, history: RuleHistoryV
   return { ruleId: rule.ruleId, name: rule.guardian === undefined ? rule.name : typeLabel({ guardian: rule.guardian }, language), kind: rule.kind, kindLabel: translate(language, ruleKindLabel(rule)), state: rule.state,
     stateLabel: label(language, STATE_LABEL, rule.state), executionMode: rule.executionMode, owner: { namespace: owner.namespace, address: owner.address },
     ...rule.guardian ? { guardianId: rule.guardian.id } : {},
-    summary: ruleSummary(rule, language), nextEvaluationAt: rule.nextEvaluationAt, lastEvaluationAt: rule.lastEvaluationAt,
+    summary: ruleSummary(rule, language, { masked: true }), nextEvaluationAt: rule.nextEvaluationAt, lastEvaluationAt: rule.lastEvaluationAt,
     lastOutcome: withheld ? null : rule.lastOutcome, lastOutcomeLabel: withheld ? translate(language, 'Shown only in the FloFi app') : label(language, OUTCOME_LABEL, rule.lastOutcome),
     attention: rule.attention, pendingProposals: withheld ? null : rule.pending, expiresAt: rule.expiresAt,
     ...marketOf(rule), ...conditionOf(rule, language),
@@ -165,7 +167,7 @@ function conditionOf(rule: RuleView, language: Language) {
  * where its price comes from and how often it is read. Display symbols are the owner's stored labels, never instructions.
  */
 function marketOf(rule: RuleView) {
-  const watched = rule.expression ? predicatesOf(rule.expression.root).flatMap(p => (p.metric === 'PRICE' || p.metric === 'PRICE_CHANGE' ? [p.subject] : p.metric === 'PRICE_DIFFERENCE' ? [p.subject, p.right] : [])
+  const watched = rule.expression ? predicatesOf(rule.expression.root).flatMap(p => (p.metric === 'PRICE_DIFFERENCE' || p.metric === 'BETA' ? [p.subject, p.right] : p.metric === 'PRICE' || p.metric === 'PRICE_CHANGE' || p.metric === 'PRICE_RETURN' || p.metric === 'VOLATILITY' || p.metric === 'EWMA_VOLATILITY' ? [p.subject] : [])
     .flatMap(subject => subject.asset === 'TOKEN' ? [subject.token] : [])) : [];
   const tokens = [...rule.condition?.token ? [rule.condition.token] : [], ...rule.watch?.tokens ?? [], ...watched];
   // A Solana token by its mint; an EVM token by its contract `address` only (`mint` is Solana's). The stored label is display text, bounded.

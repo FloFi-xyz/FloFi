@@ -15,8 +15,13 @@
  */
 import type { Side, TradedAsset } from '../automations/assets';
 import type { LinkCodeView, OccurrenceView, OpenedView, OverviewView, ReplacedView, RuleHistoryView, RuleView, SchedulePatchView } from '../automations/views';
+import { assertSchedule, canonicalSchedule, scheduleShape } from '../automations/schedule';
+import type { WorkflowPlan } from '../automations/workflow-plan';
+import type { Workflow } from '../domain/initial-workflow';
 import type { Command } from '../domain/commands';
-import type { WorkflowOwner } from '../domain/saved-workflow';
+import type { WorkflowDocument, WorkflowOwner } from '../domain/saved-workflow';
+import type { StrategyInput } from '../engine/strategy-spec';
+import { workflowOperation } from '../server/workflow-persistence';
 import { automationAvailability, automationOperation } from '../server/automation-operation';
 import { automationSteps, type AutomationSteps } from '../automations/automation-steps';
 import { prepareWorkflowCatalogs } from '../automations/binding';
@@ -25,7 +30,7 @@ import { networkScope } from '../server/network-scope';
 import { currentWalletPrincipals } from '../server/session-principal';
 import { forPageAccount } from './page-account';
 
-type Result<T> = { ok: true; value: T } | { ok: false; code: string };
+type Result<T> = { ok: true; value: T } | { ok: false; code: string; /** Of a refused plan: which of its steps, from 0. */ detail?: { readonly step?: number } };
 
 /** Whether this deployment runs automations at all (no owner needed: it reveals nothing about anyone). */
 export async function automationsAvailability(): Promise<{ readonly enabled: boolean; readonly code: string | null }> {
@@ -36,14 +41,36 @@ export async function automationsAvailability(): Promise<{ readonly enabled: boo
  * refusal). Read-only (no state, no authority); it still requires a wallet this browser proved, so it is not an anonymous endpoint. A swap of a token
  * is read against its network's official catalog, loaded first; when that cannot be read, FloFi says so instead of calling the swap unsupported.
  */
-export async function canvasAutomationSteps(workflow: unknown): Promise<Result<AutomationSteps>> {
+export async function canvasAutomationSteps(workflow: unknown): Promise<Result<AutomationSteps & { /** What an automation linked to each card would repeat whole. */ readonly plans?: Readonly<Record<string, WorkflowPlan>> }>> {
   try {
     if (!(await currentWalletPrincipals()).length) return { ok: false, code: 'WALLET_SESSION_REQUIRED' };
     const prepared = await prepareWorkflowCatalogs(workflow), steps = automationSteps(workflow);
     if (!prepared && steps.steps.some(s => !s.route && s.actionType === 'asset.swap.exact-input')) return { ok: false, code: 'ASSET_CATALOG_UNAVAILABLE' };
     // BUILD-FLOFI-MAINNET-PRODUCT-001: a legacy test-network Canvas workflow is refused, never prefilled onto a mainnet route.
     if (networkScope() !== 'ENGINEERING' && workflowTestNetworks({ nodes: steps.steps }).length) return { ok: false, code: TEST_NETWORK_NOT_AVAILABLE };
-    return { ok: true, value: steps };
+    const { plansOfWorkflow } = await import('../automations/workflow-plan'), plans = await plansOfWorkflow(workflow as Workflow).catch(() => ({}));
+    return { ok: true, value: { ...steps, plans } };
+  } catch { return { ok: false, code: 'AUTOMATION_WORKFLOW_INVALID' }; }
+}
+/**
+ * BUILD-FLOFI-AUTOMATION-COMPLETE-001: a saved workflow of this wallet as the plan an automation would repeat, or the exact step that cannot. Read-only, for the owner's own workflows alone; the
+ * server composes and checks the plan again when the automation is created.
+ */
+export async function savedWorkflowPlan(owner: WorkflowOwner, workflowId: string): Promise<{ readonly ok: true; readonly value: { readonly strategy: StrategyInput } } | { readonly ok: false; readonly code: string; readonly step?: number; readonly plan?: StrategyInput }> {
+  if (typeof workflowId !== 'string') return { ok: false, code: 'AUTOMATION_INPUT_INVALID' };
+  const found = await workflowOperation<WorkflowDocument>('get', [workflowId], owner);
+  return found.ok ? planOf(found.value.workflow) : { ok: false, code: found.code };
+}
+/** The same of the workflow on the Canvas, for a wallet this browser proved. */
+export async function canvasPlan(workflow: unknown): ReturnType<typeof savedWorkflowPlan> {
+  if (!(await currentWalletPrincipals()).length) return { ok: false, code: 'WALLET_SESSION_REQUIRED' };
+  return planOf(workflow);
+}
+async function planOf(workflow: unknown): ReturnType<typeof savedWorkflowPlan> {
+  try {
+    const { planOfWorkflow } = await import('../automations/workflow-plan'), plan = await planOfWorkflow(workflow);
+    if (!plan.ok) return { ok: false, code: plan.code, ...plan.step === null ? {} : { step: plan.step }, ...plan.strategy ? { plan: plan.strategy } : {} };
+    return { ok: true, value: { strategy: plan.strategy } };
   } catch { return { ok: false, code: 'AUTOMATION_WORKFLOW_INVALID' }; }
 }
 export async function automationOverview(owner: WorkflowOwner, scope?: string): Promise<Result<OverviewView>> {
@@ -51,6 +78,11 @@ export async function automationOverview(owner: WorkflowOwner, scope?: string): 
 }
 export async function createAutomation(owner: WorkflowOwner, input: unknown, proposalId?: string, scope?: string): Promise<Result<RuleView>> {
   return forPageAccount(scope, () => automationOperation<RuleView>('create', proposalId === undefined ? [input] : [input, proposalId], owner));
+}
+/** A new automation from one that ended (archived or expired), as its owner reviewed it again. The ended one stays ended, with its history. */
+export async function reuseAutomation(owner: WorkflowOwner, ruleId: string, input: unknown, proposalId?: string, scope?: string): Promise<Result<RuleView>> {
+  if (typeof ruleId !== 'string') return { ok: false, code: 'AUTOMATION_INPUT_INVALID' };
+  return forPageAccount(scope, () => automationOperation<RuleView>('reuse', proposalId === undefined ? [ruleId, input] : [ruleId, input, proposalId], owner));
 }
 export async function editAutomationSchedule(owner: WorkflowOwner, ruleId: string, version: number, schedule: SchedulePatchView): Promise<Result<RuleView>> {
   return automationOperation('editSchedule', [ruleId, version, { schedule }], owner);
@@ -72,9 +104,10 @@ export async function rebindAutomation(owner: WorkflowOwner, ruleId: string, ver
  * `version`. The time zone stays the rule's. Authorizes nothing: every proposal still needs the owner's review and wallet signature.
  */
 export async function replaceAutomationSchedule(owner: WorkflowOwner, ruleId: string, version: number, schedule: SchedulePatchView, scope?: string): Promise<Result<ReplacedView>> {
-  if (typeof ruleId !== 'string' || !Number.isSafeInteger(version) || !schedule || typeof schedule !== 'object' || (schedule.frequency !== 'DAILY' && schedule.frequency !== 'WEEKLY')
-    || !(schedule.weekday === null || Number.isInteger(schedule.weekday)) || typeof schedule.time !== 'string') return { ok: false, code: 'AUTOMATION_INPUT_INVALID' };
-  return forPageAccount(scope, () => automationOperation<ReplacedView>('replace', [ruleId, version, { schedule: { frequency: schedule.frequency, weekday: schedule.weekday, time: schedule.time } }], owner));
+  if (typeof ruleId !== 'string' || !Number.isSafeInteger(version) || !schedule || typeof schedule !== 'object') return { ok: false, code: 'AUTOMATION_INPUT_INVALID' };
+  // Its zone is not a part of it, and nothing else travels. The same rule as where it is applied (`operations.ts`).
+  try { assertSchedule({ ...canonicalSchedule(scheduleShape(schedule)), timezone: 'UTC' }); } catch { return { ok: false, code: 'AUTOMATION_INPUT_INVALID' }; }
+  return forPageAccount(scope, () => automationOperation<ReplacedView>('replace', [ruleId, version, { schedule: scheduleShape(schedule) }], owner));
 }
 export async function automationHistory(owner: WorkflowOwner, ruleId: string, scope?: string): Promise<Result<RuleHistoryView>> {
   if (typeof ruleId !== 'string') return { ok: false, code: 'AUTOMATION_INPUT_INVALID' };

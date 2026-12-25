@@ -15,7 +15,7 @@ import { deploymentEnvironment } from './deployment.ts';
 export const LIQUIDITY_OUTCOMES = ['POSITIONS_DISCOVERED', 'INSPECTION_UNAVAILABLE', 'COLLECTION_PREPARED', 'WITHDRAWAL_PREPARED', 'EXIT_PREPARED',
   'SIMULATION_REJECTED', 'WALLET_HANDOFF_FAILED', 'PARTIAL_COMPLETION', 'RECONCILED', 'RECONCILIATION_REQUIRED'] as const;
 export type LiquidityOutcome = (typeof LIQUIDITY_OUTCOMES)[number];
-const PROTOCOLS = ['UNISWAP_V3', 'ORCA'] as const;
+const PROTOCOLS = ['UNISWAP_V3', 'ORCA', 'RAYDIUM'] as const;
 const NETWORKS = ['Base', 'Arbitrum One', 'Ethereum', 'Robinhood Chain', 'Solana'] as const;
 const OPERATIONS = ['COLLECT', 'DECREASE', 'EXIT', 'CLOSE'] as const;
 export type LiquidityOutcomeEvent = { readonly outcome: LiquidityOutcome; readonly protocol: (typeof PROTOCOLS)[number]; readonly network: string;

@@ -3,7 +3,7 @@
  * BUILD-FLOFI-POSITION-GUARDIAN-001 (P04, P05, P06): what one check of a Stablecoin, Yield or Idle balance Guardian reads, coin by coin or deposit by deposit. Read-only: it
  * proposes, prepares and moves nothing, and it asks no model.
  *
- *   STABLECOIN  the distance from one dollar of every pegged coin (`domain/pegged-assets.ts`) the wallet has in it, supplied or in pools, or of the coins its owner named. Named
+ *   STABLECOIN  the distance from its peg (one dollar, one euro or one real) of every pegged coin (`domain/pegged-assets.ts`) the wallet has in it, supplied or in pools, or of the coins its owner named. Named
  *               coins need no wallet at all. At least one whole coin: less is dust, counted in coins because a value in dollars would drop out exactly while the coin falls.
  *   YIELD       each deposit in a market FloFi reads (Aave V3, Kamino Lend, Jupiter Lend Earn): that market's figures, and the highest rate FloFi could use for the same asset
  *               elsewhere. Read by market id, from the market itself: the wallet only says which deposits there are.
@@ -21,12 +21,12 @@
  * of the exact address is asked too, if enough money stands behind it to be an opinion, and when the two answer the comparison differently nobody is told (PEG_SOURCES_DISAGREE). A
  * second source that does not answer does not disagree. Every other coin has only that market price, and then the money behind it is required. Known limits of the feed: it is of the
  * issuer's coin on Base, so a coin that trades below its peg on another network alone is not seen; and it moves on 0.3% or once a day, so a smaller slip, or a market that falls
- * while the feed is silent, is not either.
+ * while the feed is silent, is not either. A euro or a real coin is its own market price against its currency's rate (Chainlink): its price in dollars alone says nothing of its peg.
  */
 import { AAVE_V3_MARKETS, SOLANA_LENDING_PROFILES, solanaLendingAssetOf } from '@defi-workflow-engine/action-registry';
 import { nativeReserveOf } from '../domain/native-reserve.ts';
 import { networkIdentity } from '../domain/network-registry.ts';
-import { PEGGED_ASSETS, type PeggedAsset } from '../domain/pegged-assets.ts';
+import { PEGS, type PeggedAsset } from '../domain/pegged-assets.ts';
 import { centsText, valueCents } from '../domain/portfolio-intelligence.ts';
 import { DISCOVERY_LIQUIDITY_FLOOR_USD, type PortfolioSnapshot, type SnapshotRow } from '../domain/portfolio-snapshot.ts';
 import { crossNetworkAsset, marketOfPosition, protocolKey } from '../domain/yield-comparison.ts';
@@ -112,8 +112,8 @@ const protocolParts = (snapshot: PortfolioSnapshot, now: Date, named: boolean, w
  * valued at all. In a plain pool that holds this much, a trade of about $1,250 moves the price by half a percent. Below it a price tells where one trade went, not where the coin is.
  */
 export const PEG_RESERVE_FLOOR_USD = DISCOVERY_LIQUIDITY_FLOOR_USD * 100;
-/** How far a price is from one dollar, in percent; exact enough that comparing it with a threshold answers like the exact ratio (`percentOf`). */
-const awayFromPeg = (usd: string): string | null => { const away = subtractDecimals(usd, ONE_DOLLAR); return away === null ? null : percentOf(away.replace('-', ''), ONE_DOLLAR); };
+/** How far a price is from what one unit of its currency costs, in percent; exact enough that comparing it with a threshold answers like the exact ratio (`percentOf`). */
+const awayFromPeg = (usd: string, peg = ONE_DOLLAR): string | null => { const away = subtractDecimals(usd, peg); return away === null ? null : percentOf(away.replace('-', ''), peg); };
 /** Whether a distance is on the far side of the owner's threshold, whichever way the comparison is written: "more than 0.5%" and "less than 0.5%" ask about the same line. */
 const offPeg = (leaf: GuardianPredicate, value: string): boolean => { const order = compareDecimals(value, leaf.value); return leaf.comparison === 'GT' || leaf.comparison === 'LTE' ? order === 1 : order !== null && order >= 0; };
 const tokenOf = (coin: PeggedAsset): MarketToken => ({ network: coin.network as MarketToken['network'], mint: coin.address, decimals: coin.decimals, symbol: coin.symbol });
@@ -134,12 +134,16 @@ async function pegs(coins: readonly PeggedAsset[], leaves: readonly GuardianPred
       return [coin.key, result.ok && !tokenObservationFresh(result.observation, now, tokens.maxAgeMs) ? { ok: false, code: 'PRICE_STALE' } : result];
     })));
   }
-  const feeds = await sources.prices([...new Set(coins.filter(fed).map(coin => coin.feed!))].map(asset => ({ asset })), now), alone = await market(coins.filter(coin => !fed(coin)));
+  const feeds = await sources.prices([...new Set([...coins.filter(fed).map(coin => coin.feed!), ...coins.flatMap(coin => coin.currency ?? [])])].map(asset => ({ asset })), now), alone = await market(coins.filter(coin => !fed(coin)));
   const feedOf = (coin: PeggedAsset) => feeds.get(coin.feed!) ?? failed('READING_MISSING'), distance = (coin: PeggedAsset) => { const price = feedOf(coin); return price.ok ? awayFromPeg(price.usd) : null; };
   const opinions = await market(coins.filter(coin => { const value = fed(coin) ? distance(coin) : null; return tokens !== null && value !== null && leaves.some(leaf => offPeg(leaf, value)); }));
   const backing = (o: TokenObservation): string | null => o.reserveUsd === undefined || !Number.isFinite(o.reserveUsd) ? 'PEG_RESERVES_NOT_STATED' : o.reserveUsd < PEG_RESERVE_FLOOR_USD ? 'PEG_MARKET_TOO_THIN' : null;
   const ofMarket = (coin: PeggedAsset): Reading => {
     const result = alone.get(coin.key) ?? { ok: false as const, code: 'READING_MISSING' }, thin = result.ok ? backing(result.observation) : null;
+    if (result.ok && !thin && coin.currency) {
+      const rate = feeds.get(coin.currency) ?? failed('READING_MISSING'), { observation } = result;
+      return !rate.ok ? failed('PEG_REFERENCE_UNAVAILABLE') : reading(awayFromPeg(observation.priceUsd, rate.usd), older(rate.observedAt, observation.observedAt), joined(rate.source, observation.source), rate.mocked || observation.evidence === 'MOCKED');
+    }
     return !result.ok ? failed(result.code) : thin ? failed(thin) : reading(awayFromPeg(result.observation.priceUsd), result.observation.observedAt, result.observation.source, result.observation.evidence === 'MOCKED');
   };
   const ofFeed = (coin: PeggedAsset, leaf: GuardianPredicate): Reading => {
@@ -167,22 +171,22 @@ function exposure(snapshot: PortfolioSnapshot, coin: PeggedAsset, now: Date): Re
 function heldPegs(snapshot: PortfolioSnapshot, networks: readonly string[], now: Date): Pick<GuardianObserved, 'scan' | 'code'> & { readonly coins: readonly PeggedAsset[] } {
   const units = new Map<string, bigint | null>();
   // A registered coin is itself wherever it was found: a thin local market or a missing price takes nothing away from its being held.
-  for (const row of snapshot.rows) if (HELD.has(row.kind) && within(networks, row.network) && PEGGED_ASSETS.has(row.asset.key)) {
+  for (const row of snapshot.rows) if (HELD.has(row.kind) && within(networks, row.network) && PEGS.has(row.asset.key)) {
     const held = units.get(row.asset.key), more = row.units !== null && UNITS.test(row.units) ? BigInt(row.units) : null;
     units.set(row.asset.key, held === null || more === null ? null : (held ?? 0n) + more);
   }
-  const coins = [...units].flatMap(([key, total]) => { const coin = PEGGED_ASSETS.get(key)!; return total === null || total >= 10n ** BigInt(coin.decimals) ? [coin] : []; });
+  const coins = [...units].flatMap(([key, total]) => { const coin = PEGS.get(key)!; return total === null || total >= 10n ** BigInt(coin.decimals) ? [coin] : []; });
   // A search for other tokens that failed may have missed a coin only it finds. One this deployment never makes is its stated limit, as in the snapshot's own totals: nothing was missed.
-  const listed = new Set(units.keys()), whole = networkParts(snapshot, networks, item => item.status === 'COMPLETE' && (!networkGap(item) || [...PEGGED_ASSETS.values()].every(coin => coin.network !== item.network || listed.has(coin.key) || provedAbsent(coin, item.discovery))));
+  const listed = new Set(units.keys()), whole = networkParts(snapshot, networks, item => item.status === 'COMPLETE' && (!networkGap(item) || [...PEGS.values()].every(coin => coin.network !== item.network || listed.has(coin.key) || provedAbsent(coin, item.discovery))));
   return { ...scanned([...whole, ...protocolParts(snapshot, now, false, scan => within(networks, scan.network))]), coins };
 }
 async function stablecoins({ owner, now }: Input, scope: WalletScope, leaves: readonly GuardianPredicate[], reads: Reads): Promise<GuardianObserved> {
   const named = scope.assets.length > 0, compared = leaves.some(leaf => leaf.metric === 'EXPOSURE_USD'), read = !named || compared ? await reads.sources.snapshot(owner, now, compared ? 'ALL' : 'UNPRICED') : null;
   if (!named && !read!.ok) return nothing(read!.code);
-  const held = !named && read?.ok ? heldPegs(read.snapshot, scope.networks, now) : { scan: 'COMPLETE' as const, code: null, coins: scope.assets.flatMap(key => PEGGED_ASSETS.get(key) ?? []) };
+  const held = !named && read?.ok ? heldPegs(read.snapshot, scope.networks, now) : { scan: 'COMPLETE' as const, code: null, coins: scope.assets.flatMap(key => PEGS.get(key) ?? []) };
   const distances = await pegs(held.coins, leaves.filter(leaf => leaf.metric === 'PEG_DEVIATION'), reads);
   // A coin its owner named and FloFi registers no peg for stays a target that says so: dropping it would look like it is being watched.
-  const strangers = named ? scope.assets.filter(key => !PEGGED_ASSETS.has(key)) : [];
+  const strangers = named ? scope.assets.filter(key => !PEGS.has(key)) : [];
   return answered(held, [...held.coins.map(coin => target(assetSubject(coin.key, coin.symbol), readingsOf(leaves, leaf => leaf.metric === 'PEG_DEVIATION' ? distances.get(coin.key)?.get(leaf.id) ?? failed('READING_MISSING')
     : leaf.metric === 'EXPOSURE_USD' ? !read ? failed('READING_MISSING') : read.ok ? exposure(read.snapshot, coin, now) : read : failed('CONDITION_METRIC_UNAVAILABLE')),
     read?.ok ? read.snapshot.rows.filter(row => row.asset.key === coin.key && HELD.has(row.kind)) : [])),
@@ -278,7 +282,7 @@ async function deposits({ owner, guardian: { scope }, now }: Input, leaves: read
 export type IdleParts = { readonly ok: true; readonly balance: string; /** Held, and frozen by the token's issuer. */ readonly frozen: string; readonly reserve: string; readonly committed: string; readonly workflows: number;
   readonly available: string; /** The value of `available`; null when the asset has no price now (`unpriced` says why). */ readonly availableUsd: string | null; readonly unpriced: string | null; readonly observedAt: string };
 const registeredAsset = ({ network, address }: AssetRef): { readonly symbol: string; readonly decimals: number } | null => address === null ? nativeAsset(network)
-  : PEGGED_ASSETS.get(`${network}:${address}`) ?? (network === 'solana' ? SOLANA_LENDING_PROFILES.flatMap(profile => profile.markets.flatMap(item => solanaLendingAssetOf(item, 'supply') ?? [])).find(item => item.mint === address) ?? null : aaveYieldProfile(network, address));
+  : PEGS.get(`${network}:${address}`) ?? (network === 'solana' ? SOLANA_LENDING_PROFILES.flatMap(profile => profile.markets.flatMap(item => solanaLendingAssetOf(item, 'supply') ?? [])).find(item => item.mint === address) ?? null : aaveYieldProfile(network, address));
 /**
  * Balance − native fee reserve − what open work needs, floored at zero, for the owner's own screen. Unknown (a closed code) when the network was not read whole, when the balance
  * is not one that moves as it is shown (a Stock Token's shares, an accruing Token-2022), or when what is needed elsewhere could not be read.

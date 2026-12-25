@@ -76,7 +76,7 @@ export function CopilotAutomationCalls({ call, principals, said = [], memory = N
     });
     if (call.op === 'REPLACE') { const before = inputOfRule(rule.rule); const next = before ? replaceRule(before, call.input, language, { timezone: browserZone() }) : null; setChange(next?.kind === 'CHANGED' ? { ...next, notes: call.notes ?? [] } : next ?? { kind: 'REFUSED', text: changeText('PAGE', language) }); }
     if (call.op !== 'CHANGE') return end;
-    if (replacesRule(rule, call.changes)) { const schedule = scheduleAfter(rule.rule.schedule!, call.changes); setChange(schedule && !same(schedule, rule.rule.schedule) ? null : { kind: 'REFUSED', text: changeText(schedule ? 'SAME' : 'PAGE', language) }); return end; }
+    if (replacesRule(rule, call.changes)) { const schedule = scheduleAfter(rule.rule.schedule!, call.changes, rule.rule.timezone); setChange(schedule && !same(schedule, rule.rule.schedule) ? null : { kind: 'REFUSED', text: changeText(schedule ? 'SAME' : 'PAGE', language) }); return end; }
     void changeSaved(rule, call.changes, picks, { language, timezone: browserZone(), said, portfolio }).then(outcome => { if (mine()) setChange(outcome ?? { kind: 'REFUSED', text: changeText('PAGE', language) }); });
     return end;
   }, [ruleId, rule?.rule.version, picks, language]);
@@ -114,7 +114,8 @@ export function CopilotAutomationCalls({ call, principals, said = [], memory = N
     return { report: { text, recall: AUTOMATION_RECALL[op], memory: { places: memory.places, last: saved.length === 1 ? ruleRef(saved[0]!.item) : null } } };
   });
   const save = (item: OwnedRule) => press('CHANGE', async () => {
-    const schedule = call.op === 'CHANGE' && replacesRule(item, call.changes) ? scheduleAfter(item.rule.schedule!, call.changes) : null, result = schedule ? await replaceSchedule(item, schedule, page) : change?.kind === 'CHANGED' ? await saveRule(item, change.input, page) : null;
+    // Exactly what the card shows: a first date is never worked out again at the press.
+    const schedule = replaced, result = schedule ? await replaceSchedule(item, schedule, page) : change?.kind === 'CHANGED' ? await saveRule(item, change.input, page) : null;
     if (!result) return { report: null };
     const now = result.ok ? null : await again(), sent = !schedule && change?.kind === 'CHANGED' ? change.input : null;
     // Exactly what was sent is there now: it was saved, and only its answer was lost.
@@ -134,7 +135,7 @@ export function CopilotAutomationCalls({ call, principals, said = [], memory = N
 
   const locked = busy !== null || disabled, unread = data?.unread ?? [], waiting = (data?.pending ?? []).filter(({ occurrence }) => !gone.includes(occurrence.occurrenceId)), wallet = (owner: WorkflowOwner) => `${owner.address.slice(0, 6)}…${owner.address.slice(-4)}`, wallets = new Set(principals.map(({ owner }) => ownerKey(owner))).size > 1;
   const button = (label: string, act: () => void, { what = label, main = true, off = false, danger = false } = {}) => <button key={what} type="button" className="chat-action" data-variant={danger ? 'destructive' : main ? 'primary' : 'secondary'} aria-busy={busy === what || undefined} disabled={locked || off} onClick={act}>{label}</button>;
-  const replaced = rule && call.op === 'CHANGE' && change?.kind !== 'REFUSED' && replacesRule(rule, call.changes) ? scheduleAfter(rule.rule.schedule!, call.changes) : null, before = rule && inputOfRule(rule.rule);
+  const replaced = rule && call.op === 'CHANGE' && change?.kind !== 'REFUSED' && replacesRule(rule, call.changes) ? scheduleAfter(rule.rule.schedule!, call.changes, rule.rule.timezone) : null, before = rule && inputOfRule(rule.rule);
   const differences: readonly RuleDifference[] = replaced && rule ? [{ label: t('Schedule'), from: scheduleText(rule.rule, language), to: scheduleText({ schedule: replaced, timezone: rule.rule.timezone }, language) }] : change?.kind === 'CHANGED' && before ? ruleDifferences(before, change.input, language) : [];
   const line = (item: OwnedRule): ReactNode => <span>{ruleSummary(item.rule, language)}{wallets && <> <small>{wallet(item.owner)}</small></>}</span>;
   const listed = call.op === 'LIST' ? found?.kind === 'ONE' ? [found.rule] : found?.kind === 'MANY' ? found.rules : [] : [], listing = call.op === 'LIST' || call.op === 'PENDING', open = !done && !listing;

@@ -19,7 +19,10 @@ describe('beginning an Aave deposit', () => {
     f.proven = [OWNER]; await supplyBegin(RUN, OWNER, workflow(), 'apr_1'); expect(f.calls).toEqual([['bind', 'apr_1', RUN], ['proveOwner', RUN, OWNER], ['begin', RUN, OWNER]]);
     f.calls = []; f.bound = { ok: false, code: 'AUTOMATION_DEPOSIT_ALREADY_MADE' }; expect(await supplyBegin(RUN, OWNER, workflow(), 'apr_1')).toEqual(f.bound); expect(f.calls).toEqual([['bind', 'apr_1', RUN]]);
   });
-  it('asks nothing new of a borrow, a repayment or a withdrawal', async () => {
-    f.proven = [OWNER]; for (const action of ['borrow', 'repay', 'withdraw']) { f.calls = []; await supplyBegin(RUN, OWNER, workflow(action)); expect(f.calls).toEqual([['begin', RUN, OWNER]]); }
+  it('says the same of a borrow, a repayment or a withdrawal, and never on the word of an approval that bound nothing', async () => {
+    for (const action of ['borrow', 'repay', 'withdraw']) {
+      f.proven = [OWNER]; f.calls = []; await supplyBegin(RUN, OWNER, workflow(action)); expect(f.calls).toEqual([['proveOwner', RUN, OWNER], ['begin', RUN, OWNER]]);
+      f.proven = []; f.calls = []; await supplyBegin(RUN, OWNER, workflow(action), 'x'); expect(f.calls).toEqual([['begin', RUN, OWNER]]);
+    }
   });
 });

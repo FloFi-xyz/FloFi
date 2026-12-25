@@ -138,7 +138,7 @@ export function guardianAutomation(settings: Omit<GuardianSettings, 'telegram'>,
 type PositionKind = 'LENDING' | 'LIQUIDITY';
 /** The protocols whose positions FloFi reads, by the kind of wallet they live in and what they hold. */
 const PROTOCOLS: Readonly<Record<GuardianWallet['namespace'], Readonly<Record<PositionKind, readonly PositionProtocol[]>>>> = {
-  eip155: { LENDING: ['Aave V3'], LIQUIDITY: ['Uniswap V3'] }, solana: { LENDING: ['Kamino Lend', 'Jupiter Lend'], LIQUIDITY: ['Orca Whirlpools'] } };
+  eip155: { LENDING: ['Aave V3'], LIQUIDITY: ['Uniswap V3'] }, solana: { LENDING: ['Kamino Lend', 'Jupiter Lend'], LIQUIDITY: ['Orca Whirlpools', 'Raydium CLMM'] } };
 const KIND: Readonly<Record<GuardianType, PositionKind | null>> = { LENDING: 'LENDING', YIELD: 'LENDING', LIQUIDITY: 'LIQUIDITY', REWARDS: 'LIQUIDITY', STABLECOIN: null, IDLE: null };
 const LISTS = ['networks', 'protocols', 'assets'] as const;
 const protocolsIn = (namespace: GuardianWallet['namespace']): readonly string[] => Object.values(PROTOCOLS[namespace]).flat();
@@ -331,9 +331,12 @@ const UNREAD_TEXT: Readonly<Record<string, string>> = {
   PORTFOLIO_BUSY: 'FloFi is reading many wallets now and will try again soon', POSITION_SCAN_BUSY: 'FloFi is reading many wallets now and will try again soon',
   POSITIONS_UNAVAILABLE: 'Your positions could not be read', PORTFOLIO_STALE: 'The last reading is too old', POSITION_LIQUIDATED: 'The position was liquidated', POSITION_EMPTY: 'The position is empty',
   POSITION_FULL_RANGE: 'The position covers the full range', POSITION_COLLATERAL_NOT_READ: 'FloFi could not read which deposits back the loan', POSITION_RANGE_NOT_READ: 'The price range could not be read',
+  REWARDS_NOT_READ: 'FloFi does not read the rewards of this protocol', AAVE_REWARDS_UNAVAILABLE: 'The rewards of this account could not be read', AAVE_REWARDS_NOT_ENABLED: 'FloFi does not read this network here', AAVE_REWARDS_UNSUPPORTED: 'This market states no rewards',
+  POOL_FEE_NOT_FIXED: 'The fee of this pool is not fixed, or could not be read', POOL_VOLUME_UNAVAILABLE: 'What was traded in this pool could not be read', POOL_VOLUME_NOT_STATED: 'The source does not state what was traded in this pool', POOL_VOLUME_STALE: 'The last reading is too old',
+  OPENING_NOT_RECORDED: 'FloFi has no record of what opened this position', OPENING_CHANGED: 'The liquidity of this position changed since it was opened', OPENINGS_UNAVAILABLE: 'The record of this position could not be read',
   POOL_TVL_NOT_READ: 'The pool TVL could not be read', POSITION_FEES_RECORDED_ONLY: 'Only the fees recorded so far are known', KAMINO_PRICES_STALE: 'The prices of the loan are too old', LIQUIDITY_NOT_STATED: 'The source does not state the available liquidity',
   YIELD_TVL_NOT_STATED: 'The source does not state the TVL of this market', NO_OTHER_MARKET: 'There is no other market to compare with', NO_QUALIFYING_MARKET: 'No other market qualifies now', NO_LENDING_MARKET: 'FloFi has no lending market for this asset',
-  PEG_SOURCES_DISAGREE: 'Two price sources disagree', PEG_MARKET_TOO_THIN: 'The market is too small for a reliable price', PEG_RESERVES_NOT_STATED: 'The source does not state the size of this market',
+  PEG_REFERENCE_UNAVAILABLE: 'The exchange rate of this currency could not be read', PEG_SOURCES_DISAGREE: 'Two price sources disagree', PEG_MARKET_TOO_THIN: 'The market is too small for a reliable price', PEG_RESERVES_NOT_STATED: 'The source does not state the size of this market',
   PEG_NOT_SUPPORTED: 'FloFi does not follow the peg of this coin', BALANCE_NOT_SPENDABLE: 'This balance cannot be spent', NATIVE_RESERVE_UNKNOWN: 'The gas reserve of this network is not known',
   COMMITMENTS_NOT_READ: WORK_NOT_READ, COMMITMENTS_TOO_MANY: WORK_NOT_READ, COMMITMENTS_UNAVAILABLE: WORK_NOT_READ, COMMITMENTS_UNREADABLE: WORK_NOT_READ, ASSET_CATALOG_UNAVAILABLE: WORK_NOT_READ,
   GUARDIAN_POSITION_CLOSED: 'The position is no longer in the wallet', GUARDIAN_WALLET_REVOKED: 'This wallet left your account',

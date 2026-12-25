@@ -81,7 +81,8 @@ describe('nobody takes a message from anybody', () => {
       if (other?.kind !== 'PROPOSAL' || !intent) continue;
       // What a Guardian asks about it does not say yet, and FloFi's starting point is nobody's number.
       const all = guardianDrafts(text, intent, language), drafts = all.filter(draft => !draft.assumed.includes('CONDITION')); if (all.some(draft => draft.missing.length)) continue;
-      const said = (leaves: readonly { readonly metric: string; readonly comparison: string; readonly value: string }[]) => leaves.map(leaf => [leaf.metric.replace('POSITION_APY', 'MARKET_APY'), leaf.comparison, leaf.value].join(' ')).sort();
+      // The rate of a position has one name in a condition, and one of its own for a market and for a pool in a Guardian.
+      const said = (leaves: readonly { readonly metric: string; readonly comparison: string; readonly value: string }[]) => leaves.map(leaf => [leaf.metric.replace(/^(?:POSITION|POOL)_APY$/, 'MARKET_APY'), leaf.comparison, leaf.value].join(' ')).sort();
       expect(said(drafts.flatMap(draft => draft.expression ? leavesOf(draft.expression.root) : [])), text).toEqual(said(leavesOf(expressionOfInput(other.input as never).root))); agreed++;
     }
     expect(agreed).toBeGreaterThanOrEqual(20);
@@ -135,7 +136,7 @@ describe('what it returns is closed', () => {
       expect(JSON.stringify(rest).replace(/"(?:ordinals|days)":\[?[\d,]+\]?|USD[A-Z]*|V3/g, ''), text).not.toMatch(/\d/); }
   });
   it('a protocol or a network FloFi does not read is named, never taken for another', () => {
-    expect(guardianIntent('Create a Guardian for my Raydium pool')).toMatchObject({ op: 'CREATE', types: ['LIQUIDITY'], unread: { kind: 'PROTOCOL', name: 'Raydium' } }); expect(guardianIntent('Mostra meus guardians na Polygon')).toMatchObject({ op: 'LIST', unread: { kind: 'NETWORK', name: 'Polygon' } });
+    expect(guardianIntent('Create a Guardian for my Meteora pool')).toMatchObject({ op: 'CREATE', types: ['LIQUIDITY'], unread: { kind: 'PROTOCOL', name: 'Meteora' } }); expect(guardianIntent('Create a Guardian for my Raydium pool')).toMatchObject({ op: 'CREATE', types: ['LIQUIDITY'], protocols: ['Raydium CLMM'] }); expect(guardianIntent('Mostra meus guardians na Polygon')).toMatchObject({ op: 'LIST', unread: { kind: 'NETWORK', name: 'Polygon' } });
     expect(guardianIntent('Monitor my Uniswap v4 position')).toMatchObject({ unread: { kind: 'PROTOCOL', name: 'Uniswap V4' } });
   });
 });

@@ -23,7 +23,7 @@ import type { UniversalRecord } from '../src/server/universal-router/service.ts'
 import { testNetworkFlowRefusal, testNetworkPreviewRefusal } from '../src/server/test-network-flows.ts';
 import { BETA_ACCOUNT_HEADER, BETA_SESSION_HEADER, betaIdentityFrom, type BetaRequestIdentity } from '../src/flight/beta-context.ts';
 import { executionRefusal, isNewExecutionMethod } from '../src/server/execution-guard.ts';
-import { DEVELOPER_LIVE_HEADER, externalWalletRequestRefusal, isExternalStepWorkflow, issuesWalletRequest, loadedOwnerStepDeliveryRefusal } from '../src/workflow-runs/external-step.ts';
+import { DEVELOPER_LIVE_HEADER, externalWalletRequestRefusal, isAutomationStep, isExternalStepWorkflow, issuesWalletRequest, loadedOwnerStepDeliveryRefusal, refusedByWallet, sendsWalletRequest } from '../src/workflow-runs/external-step.ts';
 import { installSourceResolution } from './source-resolution.ts';
 import { orcaLiquidityResponse } from '../src/server/orca-liquidity-response.ts';
 
@@ -187,20 +187,28 @@ export function createBackend(options: BackendOptions) {
   async function walletRequestRefusal(flow: FlowName, method: string, args: readonly unknown[], tenantId: string, principal: string | null, live: boolean,
     snapshot?: UniversalRecord) {
     const id = args[0];
-    const issues = issuesWalletRequest(method);
-    if ((!issues && method !== 'submitGasless') || typeof id !== 'string' || !FLOWS[flow].runId.test(id)) return null;
+    const issues = issuesWalletRequest(method), sends = sendsWalletRequest(method);
+    if ((!issues && !sends) || typeof id !== 'string' || !FLOWS[flow].runId.test(id)) return null;
     const { rows: [run] } = await db.query<{ workflow_id: string; owner_account: string | null; created_at: Date }>(
       'SELECT workflow_id, owner_account, created_at FROM execution_runs WHERE tenant_id = $1 AND run_id = $2 AND flow = $3', [tenantId, id, flow]);
     if (!run) return null;
     const load = () => snapshot ? Promise.resolve(snapshot) : service(flow, tenantId).load(id);
+    const refusedRun = async (other: string) => FLOWS[flow].runId.test(other) && refusedByWallet(await service(flow, tenantId).load(other));
+    // The wallet a request names, for a review that is bound to one only at its first request.
+    const claimed = issues && method !== 'handoff' && typeof args[1] === 'string' ? normalizePrincipal(args[1].toLowerCase()) : null;
+    if (sends && !issues && isExternalStepWorkflow(run.workflow_id) && await isAutomationStep(db, tenantId, run.workflow_id)) {
+      // What the wallet signed is sent by FloFi: for an automation, only while the request is still this run's to make.
+      const refusal = await externalWalletRequestRefusal(db, { tenantId, flow, executionId: id, workflowId: run.workflow_id, principal, live, record: await load(), sends, refused: refusedRun });
+      if (refusal) return refusal;
+    }
+    if (method === 'submit') return null;
     if (issues && isExternalStepWorkflow(run.workflow_id)) {
       if (principal && ((run.owner_account && run.owner_account !== principal) || (method !== 'handoff' && normalizePrincipal(args[1]) !== principal)))
         return 'RUN_OWNER_MISMATCH';
-      const refusal = await externalWalletRequestRefusal(db, { tenantId, flow, executionId: id, workflowId: run.workflow_id, principal, live, record: await load() });
+      const refusal = await externalWalletRequestRefusal(db, { tenantId, flow, executionId: id, workflowId: run.workflow_id, principal, claimant: method === 'handoff' ? null : claimed ?? normalizePrincipal(args[1]), live, record: await load(), sends, refused: refusedRun });
       if (refusal) return refusal;
     }
     // Some catalog reviews bind their wallet on the first begin. Apply the guard before that begin can return a request.
-    const claimed = issues && method !== 'handoff' && typeof args[1] === 'string' ? normalizePrincipal(args[1].toLowerCase()) : null;
     const owner = run.owner_account ?? claimed;
     if (!owner || !owner.startsWith('0x') && flow !== 'crosschain-universal') return null;
     installSourceResolution();

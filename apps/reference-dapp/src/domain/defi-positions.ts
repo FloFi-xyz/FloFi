@@ -19,7 +19,7 @@ export type PortfolioReadPort = {
 
 export type PositionWallet = { readonly namespace: 'eip155' | 'solana'; readonly address: string };
 /** BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: 'Kamino Lend' and 'Jupiter Lend' are Solana lending scans (one per protocol, each position's own view). */
-export type PositionProtocol = 'Aave V3' | 'Uniswap V3' | 'Orca Whirlpools' | 'Kamino Lend' | 'Jupiter Lend';
+export type PositionProtocol = 'Aave V3' | 'Uniswap V3' | 'Orca Whirlpools' | 'Raydium CLMM' | 'Kamino Lend' | 'Jupiter Lend';
 export type PositionValuation = { readonly usd: string; readonly observedAt: string; readonly expiresAt: string };
 export type PositionAsset = {
   readonly address: string;
@@ -52,7 +52,8 @@ export type DefiPosition = {
    * BUILD-FLOFI-POSITION-GUARDIAN-001: the pool of a LIQUIDITY row, read with the position: its price range as a person reads it, and what the pool holds of its two tokens
    * (base units, uncollected fees included; null when it was not read).
    */
-  readonly pool?: { readonly range: PositionRange; readonly reserves: readonly [string, string] | null };
+  readonly pool?: { readonly range: PositionRange; readonly reserves: readonly [string, string] | null;
+    /** BUILD-FLOFI-AUTOMATION-COMPLETE-001 (P05): the part of a swap's fee that goes to the pool's liquidity, in basis points of it, read with the pool. Absent: not read, or the pool changes its fee by itself. */ readonly lpFeeBps?: number };
   /**
    * BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001: a Kamino Lend obligation, Jupiter Lend Borrow vault position or Jupiter Lend Earn deposit this row belongs
    * to (its SUPPLIED and VARIABLE_DEBT rows carry the same view): protocol-native risk, rates, freshness and identifiers. Never an Aave health factor.

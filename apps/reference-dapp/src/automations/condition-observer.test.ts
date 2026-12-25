@@ -5,7 +5,7 @@ import type { PortfolioSnapshot, PortfolioSnapshotResult, SnapshotNetworkCoverag
 import { selectYieldMarkets, type YieldHistoryResult, type YieldMarket, type YieldMarketsResult, type YieldQuery, type YieldReadPort, type YieldSourceStatus } from '../domain/yield-market.ts';
 import { OWNER_A, OWNER_B, scriptedTokens } from './automation.test-harness.ts';
 import { createConditionObserver, MAX_AGE_MS, MEMO_MS, type ConditionObserverDeps } from './condition-observer.ts';
-import { METRICS, type Predicate, type Reading } from './expression.ts';
+import { METRICS, readExpression, type Predicate, type Reading } from './expression.ts';
 import { AAVE_USDC, apy, balance, BASE_USDC, price, WIF } from './expression.test-harness.ts';
 import type { PriceFeedAsset, PriceResult, PriceSource } from './price-source.ts';
 
@@ -39,6 +39,24 @@ const one = async (deps: Partial<ConditionObserverDeps>, predicate: Predicate, n
 const valueOf = (reading: Reading | undefined) => !reading ? 'MISSING' : reading.ok ? reading.value : reading.code;
 afterEach(() => { vi.useRealTimers(); });
 
+describe('how an asset moved over a number of days', () => {
+  const today = Math.floor(NOW.getTime() / 86_400_000), swing = (size: number, days = 40) => Array.from({ length: days }, (_, i) => ({ day: today - i, price: i % 2 ? 100 * Math.exp(size) : 100 }));
+  const history = { daily: async (subject: { readonly asset: string }) => subject.asset === 'SOL' ? { ok: false as const, code: 'HISTORY_UNAVAILABLE' } : { ok: true as const, closes: swing(subject.asset === 'ETH' ? 0.04 : 0.02), source: 'COINGECKO' as const, mocked: false } };
+  const quant = (patch: object) => one({ history }, { op: 'IS', id: 'a', comparison: 'GT', value: '1', subject: { asset: 'ETH' }, days: 30, ...patch } as Predicate);
+  it('states the window it was asked for, the day of its newest close and its source; two assets are compared on the same days', async () => {
+    expect(await quant({ metric: 'BETA', right: { asset: 'BTC' } })).toEqual({ ok: true, value: '2', observedAt: new Date(today * 86_400_000).toISOString(), source: 'COINGECKO', evidence: 'PUBLIC_READ_ONLY' });
+    expect(Number(valueOf(await quant({ metric: 'EWMA_VOLATILITY' })))).toBeCloseTo(0.04 * Math.sqrt(365) * 100, 3);
+    expect(valueOf(await quant({ metric: 'VOLATILITY', days: 60 }))).toBe('HISTORY_GAP'); expect(valueOf(await quant({ metric: 'BETA', right: { asset: 'SOL' } }))).toBe('HISTORY_UNAVAILABLE');
+    expect(valueOf(await one({}, { op: 'IS', id: 'a', comparison: 'GT', value: '1', metric: 'VOLATILITY', subject: { asset: 'ETH' }, days: 30 }))).toBe('CONDITION_METRIC_UNAVAILABLE');
+  });
+  it('is no condition without its days, with too few or too many of them, or of an asset against itself', () => {
+    const read = (patch: object) => readExpression({ version: 1, checkEveryMinutes: 60, root: { op: 'IS', id: 'a', comparison: 'GT', value: '1', subject: { asset: 'ETH' }, metric: 'VOLATILITY', days: 30, ...patch } });
+    expect(read({}).ok).toBe(true); expect(read({ days: 6 })).toEqual({ ok: false, code: 'CONDITION_DAYS_INVALID' }); expect(read({ days: 91 })).toEqual({ ok: false, code: 'CONDITION_DAYS_INVALID' });
+    expect(read({ days: undefined }).ok).toBe(false); expect(read({ metric: 'BETA', right: { asset: 'ETH' } })).toEqual({ ok: false, code: 'CONDITION_SUBJECT_INVALID' });
+    expect(read({ metric: 'BETA', right: { asset: 'BTC' }, days: 13 })).toEqual({ ok: false, code: 'CONDITION_DAYS_INVALID' }); expect(read({ metric: 'VOLATILITY', value: '-1' }).ok).toBe(false);
+  });
+});
+
 describe('what a deployment can offer', () => {
   it('lists only metrics it has a source for: never history without a provider', () => {
     const { source } = prices({ ETH: '3000' }), { port } = yields([]), portfolio = async (): Promise<PortfolioSnapshotResult> => ({ ok: false, code: 'X' });
@@ -47,7 +65,7 @@ describe('what a deployment can offer', () => {
     expect([...observer({ price: prices({ USDC: '1' }).source }).metrics()]).toContain('PEG_DEVIATION');
     expect([...observer({ yields: port }).metrics()]).toEqual(['APY', 'APY_BASE', 'APY_REWARD', 'APY_DIFFERENCE', 'TVL']);
     expect([...observer({ yields: port, yieldHistory: true }).metrics()]).toContain('TVL_CHANGE');
-    const full = createConditionObserver({ price: prices({ ETH: '1', USDC: '1' }).source, tokens: null, yields: port, yieldHistory: true, portfolio }).metrics();
+    const full = createConditionObserver({ price: prices({ ETH: '1', USDC: '1' }).source, tokens: null, yields: port, yieldHistory: true, portfolio, history: { daily: async () => ({ ok: false, code: 'X' }) } }).metrics();
     expect(METRICS.filter(metric => !full.has(metric))).toEqual([]);
     // Whether a pool position is in its range is a figure of the wallet, like its value.
     expect([...observer({ portfolio }).metrics()]).toContain('IN_RANGE');
@@ -205,6 +223,18 @@ describe('the owner\'s own wallet', () => {
     expect(await ask({ metric: 'ASSET_ALLOCATION', subject: usdc })).toBe('75');
     expect(await ask({ metric: 'NETWORK_ALLOCATION', subject: { network: 'base' } })).toBe('100');
     expect(await Promise.all(['IDLE_USD', 'DEFI_USD', 'DEBT_USD', 'NET_USD'].map(metric => ask({ metric, subject: wallet })))).toEqual(['900.00', '300.00', '100.00', '1100.00']);
+  });
+  it('adds the same issuer\'s asset over the wallet\'s networks, each balance once, and only when every network was read', async () => {
+    const at = (network: string, address: string | null, units: string, patch: object = {}) => row({ network, units, valueUsd: '10.00', ...patch, asset: { key: `${network}:${address ?? 'native'}`, address, decimals: address ? 6 : 18 } });
+    const MAINNET_USDC = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', rows = [at('base', BASE_USDC, '1500000'), at('ethereum', MAINNET_USDC, '2500000'), at('base', '0x' + '7'.repeat(40), '9000000'), at('ethereum', null, '1000000000000000000'),
+      at('base', BASE_USDC, '4000000', { kind: 'SUPPLIED', protocol: 'Aave V3', positionId: 'p' })], total = { metric: 'TOTAL_BALANCE', subject: usdc };
+    expect(await ask(total, having({ rows, ...covered([net('base'), net('ethereum'), net('arbitrum-one', 'NOT_ENABLED')]) }))).toBe('4');
+    expect(await ask({ ...total, metric: 'TOTAL_BALANCE_USD' }, having({ rows, ...covered([net('base'), net('ethereum')]) }))).toBe('20');
+    // Whichever network the asset was named on, the total is the same; ether is its own asset, and a token of the same letters elsewhere is none of them.
+    expect(await ask({ ...total, subject: { ...usdc, network: 'ethereum', address: MAINNET_USDC } }, having({ rows, ...covered([net('base'), net('ethereum')]) }))).toBe('4');
+    expect(await ask({ ...total, subject: { network: 'base', address: null, symbol: 'ETH', decimals: 18 } }, having({ rows, ...covered([net('base'), net('ethereum')]) }))).toBe('1');
+    expect(await ask(total, having({ rows, ...covered([net('base'), net('ethereum', 'PARTIAL')]) }))).toBe('PORTFOLIO_PARTIAL');
+    expect(readExpression({ version: 1, checkEveryMinutes: 15, root: { op: 'IS', id: 'a', comparison: 'GT', value: '1', metric: 'TOTAL_BALANCE', subject: { ...usdc, address: '0x' + '7'.repeat(40) } } })).toEqual({ ok: false, code: 'CONDITION_ASSET_ONE_NETWORK' });
   });
   it('reads one position\'s own figures', async () => {
     expect(await Promise.all(['HEALTH_FACTOR', 'LTV', 'LIQUIDATION_DISTANCE', 'POSITION_APY', 'POSITION_USD'].map(metric => ask({ metric, subject: aave })))).toEqual(['1.8042', '33.33', '57.269230761', '4.1', '300']);

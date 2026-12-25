@@ -7,6 +7,9 @@
 import { randomBytes } from 'node:crypto';
 import type { Database } from '@defi-workflow-engine/cloud-runtime';
 import { assembleApprovalSurface, createPgHandoffStore, fixedWindow, type EngineRuntime } from '../platform/index.ts';
+import { typedId } from '../platform/ids.ts';
+import type { WorkflowRunSurface } from '../platform/workflow-run-approvals.ts';
+import { createPgWorkflowRunStore, singleStepRunsSupported } from '../workflow-runs/pg-store.ts';
 import { automationApprovalScheme, automationClaimPolicy } from './approval.ts';
 import { automationKeys, type AutomationConfig } from './config.ts';
 import { automationLogger } from './log.ts';
@@ -70,7 +73,8 @@ export type Harness = ReturnType<typeof automationHarness>;
  */
 export function automationHarness(db: Database, options: { readonly tenantId?: string; readonly start?: Date; readonly logLines?: string[];
   readonly bitcoin?: boolean; readonly tokens?: TokenPriceSource | null; readonly mainnetNetworks?: readonly string[]; readonly conditions?: ConditionObserver;
-  readonly guardians?: GuardianObserver; readonly prepareGuardian?: PrepareGuardian; readonly reserves?: ReserveReader } = {}) {
+  readonly guardians?: GuardianObserver; readonly prepareGuardian?: PrepareGuardian; readonly reserves?: ReserveReader;
+  /** BUILD-FLOFI-AUTOMATION-COMPLETE-001: the deployment's flows as a test drives them, with workflow runs on this database (default: the stub, and none). */ readonly runtime?: EngineRuntime } = {}) {
   const tenantId = options.tenantId ?? 'default';
   let clock = options.start ?? new Date('2026-10-08T10:00:00Z');
   const now = () => new Date(clock.getTime());
@@ -81,17 +85,18 @@ export function automationHarness(db: Database, options: { readonly tenantId?: s
   const lines = options.logLines ?? [];
   const sink = { info: (event: string, fields?: object) => lines.push(JSON.stringify({ event, ...fields })), warn: (event: string, fields?: object) => lines.push(JSON.stringify({ event, ...fields })) };
   const log = automationLogger(sink);
-  const engine = options.bitcoin ? { ...enabledRuntime, info: async () => ({ executionEnabled: true, bitcoinOriginBridge: true }) } : enabledRuntime;
+  const engine = options.runtime ?? (options.bitcoin ? { ...enabledRuntime, info: async () => ({ executionEnabled: true, bitcoinOriginBridge: true }) } : enabledRuntime);
   const rt = (database: Database = db): AutomationRuntime => automationRuntime({}, config, { db: database, tenantId }, log, now, { runtime: engine, price: prices.source, tokens: options.tokens ?? null,
     ...options.conditions ? { conditions: options.conditions } : {}, ...options.guardians ? { guardians: options.guardians } : {}, ...options.reserves ? { reserves: options.reserves } : {} });
   const conditions = options.conditions ?? createConditionObserver({ price: prices.source, tokens: options.tokens ?? null });
   const store = createPgAutomationStore(db, tenantId), handoffs = createPgHandoffStore(db, tenantId);
   const service = (database: Database = db) => createAutomationService({ config, db: database, store: createPgAutomationStore(database, tenantId),
     handoffs: createPgHandoffStore(database, tenantId), allow: fixedWindow(database, tenantId).allow, runtime: engine, price: prices.source, tokens: options.tokens ?? null, conditions, log, now,
-    guardians: options.guardians ?? null, reserves: options.reserves ?? null, ...options.prepareGuardian ? { prepareGuardian: options.prepareGuardian } : {}, newId: newAutomationId, telegramAvailable: false });
+    guardians: options.guardians ?? null, reserves: options.reserves ?? null, ...options.prepareGuardian ? { prepareGuardian: options.prepareGuardian } : {}, newId: newAutomationId, telegramAvailable: false, singleStepRuns: () => singleStepRunsSupported(database) });
+  const runs: WorkflowRunSurface | null = options.runtime ? { store: createPgWorkflowRunStore(db, tenantId), runtime: engine, delegation: null, delegationFacts: null, now, log: () => undefined, newId: typedId, policyFor: () => config.policy } : null;
   const surface = () => assembleApprovalSurface([{ scheme: automationApprovalScheme(config.keys), profiles: { AUTOMATION_RULE: { policy: config.policy,
-    claimPolicy: automationClaimPolicy(store, now) } } }], handoffs, engine);
-  return { tenantId, config, prices, log, lines, rt, store, handoffs, service, surface, now,
+    claimPolicy: automationClaimPolicy(store, now) } } }], handoffs, engine, runs);
+  return { tenantId, config, prices, log, lines, rt, store, handoffs, service, surface, now, runs,
     set(at: Date | string) { clock = new Date(at); }, advance(ms: number) { clock = new Date(clock.getTime() + ms); } };
 }
 

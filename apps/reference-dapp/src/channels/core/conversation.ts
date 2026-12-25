@@ -44,8 +44,8 @@ import { inOwnWords, OWN_CLOCK_ZONE } from '../../domain/automation-zone';
 import { automationText, conditionPendingOf } from '../../domain/condition-chat';
 import { GUARDIAN_RECALL, guardianAnswers, guardianCallsHere, guardianThreadOf, readsGuardians, type GuardianThread } from '../../domain/guardian-channel';
 import { guardianIntent, type GuardianIntent } from '../../domain/guardian-intent';
-import { automationMessages, dismissedAutomations, SAVED_AUTOMATIONS_RECALL, savedAutomationsMessage, storedAutomations, type AutomationMessage } from '../../domain/automation-channel';
-import { callNetworks } from '../../domain/automation-rules';
+import { automationMessages, dismissedAutomations, planRefusalText, SAVED_AUTOMATIONS_RECALL, savedAutomationsMessage, storedAutomations, type AutomationMessage } from '../../domain/automation-channel';
+import { callNetworks, repeatsPlan } from '../../domain/automation-rules';
 import { validateAutomationInput } from '../../domain/copilot-automation';
 import { bareAddress } from '../../domain/batch-payment-chat';
 import { afterCorrection, stepKey, type TurnPart } from '../../domain/agent-turn-order';
@@ -75,7 +75,8 @@ import type { ChannelLanguage } from './config.ts';
 import { channelCopy } from './copy.ts';
 import { guidedChannelTurn } from './guided-flows.ts';
 import { channelLearningCopy } from './learning-copy.ts';
-import { oneProposal, stepCommands, strategyOfCommand } from './strategy.ts';
+import { canonicalWorkflow, oneProposal, stepCommands, strategyOfCommand } from './strategy.ts';
+import type { RulePlan } from '../../domain/automation-rules.ts';
 import type { ChannelReply, InboundContent, ReplyChoice } from './types.ts';
 
 /**
@@ -355,6 +356,12 @@ function decodeCopilot(raw: unknown, env: CopilotEnvironment, now = Date.now()):
     snapshot.pending = snapshot.pending === null ? null : snapshot.pending === PENDING_MARK && env.pending ? env.pending : { stale: true };
   }
   return conversation;
+}
+/** The proposal of this chat as an automation would repeat it, or why it cannot be one. */
+function planHere(commands: readonly Command[], language: ChannelLanguage): RulePlan {
+  if (!commands.length) return { ok: false, text: null };
+  const composed = canonicalWorkflow(commands);
+  return composed.ok ? { ok: true, strategy: composed.spec } : { ok: false, text: planRefusalText(composed.code, language === 'PT' ? 'PT' : 'EN') };
 }
 function environment(pending: Command | null, learning: CopilotLearning | null = null, surface: 'TELEGRAM' | 'WHATSAPP' = 'TELEGRAM', lending: TurnLending | null = null,
   agent = false): CopilotEnvironment {
@@ -985,6 +992,8 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
       }
     };
     /** One thing the model asked for. A list: the model corrected the call, and these are done in its place. */
+    /** What became of the plan this same message wrote. */
+    let wrote: 'DONE' | 'NOT_DONE' | null = null;
     const askStep = async (asked: SurfaceAsk, result: Answered): Promise<Step | { readonly again: readonly TurnPart[] }> => {
       switch (asked.kind) {
         // A chat without the person's portfolio, Guardians or Bitcoin flows says where they are, in the engine's words.
@@ -1000,7 +1009,10 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
         case 'AUTOMATIONS': {
           if (asked.asked.op !== 'PROPOSE' && asked.asked.op !== 'DISMISS') return linked(onPage(savedAutomationsMessage(asked.asked, language)), 'AUTOMATIONS_LINK', SAVED_AUTOMATIONS_RECALL);
           await input.catalogs?.(callNetworks(asked.asked));
-          const checked = await corrected(await settled(() => engine(asked, result), RULE_READS_PER_ASK));
+          // The plan of this chat is its open proposal, with the steps kept before it: what a RECURRING_PLAN repeats, composed as its approval would be.
+          // What this message asked for and FloFi did not prepare is not on it: the proposal from before is never repeated in its place.
+          const plan = repeatsPlan(asked.asked) ? { plan: wrote === 'NOT_DONE' ? { ok: false as const, text: null, open: true as const } : { ...planHere([...at.base.steps ?? [], ...at.base.pending ? [at.base.pending] : []], language), ...wrote === 'DONE' ? { written: true as const } : {} } } : {};
+          const checked = await corrected(await settled(() => engine(asked, result, plan), RULE_READS_PER_ASK));
           if ('again' in checked) return checked;
           const { reply, next } = checked.out;
           if (!reply.automationsDismissed) return conclude(reply, next, asked.kind, at);
@@ -1048,6 +1060,7 @@ export async function decideTurn(input: TurnInput): Promise<TurnDecision> {
         else if (acted && ACTS.has(took.decision.action)) { at = from; rest(); }
         else {
           if (key) did.add(key);
+          if (step.kind === 'PLAN' && result.intent !== null) wrote = took.decision.action === 'PROPOSE' ? 'DONE' : 'NOT_DONE';
           // What the message asked for and is not done has its own message after a proposal, whose picture shows none of its notes.
           const { notes } = took.decision, left = took.decision.action === 'PROPOSE' && notes.find(saysNotDone);
           done(step.kind === 'ASK' ? counted(took, step.ask.kind) : left ? { ...took, decision: { ...took.decision, notes: notes.filter(note => note !== left) } } : took);

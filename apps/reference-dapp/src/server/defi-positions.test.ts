@@ -330,7 +330,9 @@ describe('Orca direct standalone position discovery', () => {
   });
   it('BUILD-FLOFI-POSITION-GUARDIAN-001: carries its range in USDC per SOL and what the pool\'s vaults hold, which it can do without', async () => {
     const position = (await scan(orcaFixture())).positions[0]!, { liquidity, pool } = position;
-    expect(pool).toEqual({ range: { lower: liquidity!.lowerPrice, upper: liquidity!.upperPrice, current: liquidity!.currentPrice, base: 'SOL', quote: 'USDC', full: false }, reserves: ['1500000000000', '200000000000'] });
+    expect(pool).toEqual({ range: { lower: liquidity!.lowerPrice, upper: liquidity!.upperPrice, current: liquidity!.currentPrice, base: 'SOL', quote: 'USDC', full: false }, reserves: ['1500000000000', '200000000000'],
+      // Of each fee the protocol keeps 3%, and the rest goes to the liquidity.
+      lpFeeBps: 9_700 });
     for (const vaults of ['missing', 'of another token'] as const) expect(await scan(orcaFixture({ vaults })), vaults).toMatchObject({ status: 'COMPLETE', positions: [{ id: MINT, pool: { reserves: null } }] });
   });
   it('BUILD-FLOFI-DEFI-INTELLIGENCE-001: a position in a Whirlpool this scan does not value makes it PARTIAL, never complete without it', async () => {
@@ -402,7 +404,8 @@ describe('Orca positions on the MOCKED mainnet loopback harness', () => {
     const scans = await readWalletPositions({ namespace: 'solana', address: owner });
     // BUILD-SOLANA-MULTI-PROTOCOL-LENDING-001 (intentional change of this pin): the Kamino Lend and Jupiter Lend scans follow Orca; their flows are
     // off here, so they read nothing (the loopback Orca harness stays the only address contacted).
-    expect(scans).toMatchObject([{ protocol: 'Orca Whirlpools', network: 'Solana', provenance: 'MOCKED', status: 'COMPLETE' },
+    // BUILD-FLOFI-AUTOMATION-COMPLETE-001: Raydium is read after Orca, from the same endpoint and the same list of NFTs.
+    expect(scans).toMatchObject([{ protocol: 'Orca Whirlpools', network: 'Solana', provenance: 'MOCKED', status: 'COMPLETE' }, { protocol: 'Raydium CLMM', provenance: 'MOCKED', status: 'COMPLETE', positions: [] },
       { protocol: 'Kamino Lend', status: 'NETWORK_UNAVAILABLE', positions: [] }, { protocol: 'Jupiter Lend', status: 'NETWORK_UNAVAILABLE', positions: [] }]);
     expect(scans[0]!.positions.map(position => position.id).sort()).toEqual([managed, delegated].sort());
     // Test data is never valued with a price feed.

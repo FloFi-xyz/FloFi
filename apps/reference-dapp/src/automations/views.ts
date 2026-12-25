@@ -10,7 +10,9 @@ export type ActionView = { readonly destinationNetwork?: string; readonly recipi
   readonly slippageBps: number | null; readonly side: 'BUY' | 'SELL' | null; readonly fundsClass: 'TEST_FUNDS' | 'REAL_FUNDS';
   /** The exact token the swap trades, when the owner chose one by network and address (its symbol is display only). */
   readonly token?: MarketTokenView;
-  /** KAN-114: a deposit in this protocol and no trade. `inputAsset` is what it deposits, and there is no side and no price difference. */ readonly protocol?: 'AAVE_V3' } | null;
+  /** KAN-114: a deposit in this protocol and no trade. `inputAsset` is what it deposits, and there is no side and no price difference. */ readonly protocol?: 'AAVE_V3';
+  /** An operation or workflow repeated whole (`plan.ts`), which every surface says through `planText`. `inputAsset` and `amount` are what one occurrence moves, empty where no single amount says it. */
+  readonly plan?: import('../engine/strategy-spec').StrategyInput } | null;
 /** CG-008: a token by exact network and address (display symbol only). */
 export type MarketTokenView = import('./trigger').MarketToken;
 export type ObservationView = { readonly asset: string; readonly priceUsd: string; readonly observedAt: string; readonly source: string; readonly evidence: string;
@@ -39,11 +41,12 @@ export type RuleView = {
   /** Absent until the versioned edit migration has been applied. */
   readonly telegramEnabled?: boolean;
   readonly editRoute?: Extract<import('./definition').ActionRequest, { kind: 'ROUTE' }>;
+  /** The operation or workflow an edit starts from. */ readonly editPlan?: Extract<import('./definition').ActionRequest, { kind: 'PLAN' }>;
   /** The deposit an edit starts from, in the place of `editRoute`. */ readonly editSupply?: Extract<import('./definition').ActionRequest, { kind: 'SUPPLY' }>;
   readonly proposalId?: string;
   readonly ruleId: string; readonly name: string; readonly kind: 'SCHEDULED_DCA' | 'PRICE_TRIGGER' | 'DAILY_WATCH'; readonly state: 'ACTIVE' | 'PAUSED' | 'EXPIRED' | 'ARCHIVED';
   readonly executionMode: 'CONFIRM_EACH_TIME' | 'DELEGATED_WITH_LIMITS'; readonly authorizationId: string | null; readonly version: number; readonly timezone: string;
-  readonly schedule: { readonly frequency: 'DAILY' | 'WEEKLY'; readonly weekday: number | null; readonly time: string } | null;
+  readonly schedule: import('./schedule').ScheduleShape | null;
   readonly condition: { readonly type: string; readonly asset: string; readonly threshold: string | null; readonly reference: string | null; readonly percent: string | null;
     readonly effectiveThreshold: string; readonly checkEveryMinutes: number; readonly token?: MarketTokenView } | null;
   /** A condition expression (then `condition` is null). Null: the stored one belongs to a newer FloFi and is not evaluated here. Absent for every other rule. */
@@ -77,7 +80,9 @@ export type OccurrenceView = {
   /** `runsComplete` false: a run read failed, so the listed runs may not be all of them (never "no runs"). */
   readonly approval: { readonly status: string; readonly runs: readonly RunView[]; readonly runsComplete: boolean;
     /** Older runs of the wallet were not examined: with no run listed, never "no run of this proposal". */
-    readonly runsTruncated?: boolean } | null;
+    readonly runsTruncated?: boolean;
+    /** The one workflow run of a repeated operation (`plan.ts`), step by step, once its owner claimed the approval. `runs` is then empty: each step's own run is the workflow run's. */
+    readonly workflow?: { readonly state: string; readonly current: number; readonly code: string | null; readonly steps: readonly { readonly state: string; readonly transactionHash: string | null }[] } } | null;
   readonly notifications: readonly { readonly channel: string; readonly status: string; readonly code: string | null }[];
   /** A Guardian's alert: the targets it was about, as they were then, and what can be prepared for them. */
   readonly guardian?: { readonly targets: readonly import('./guardian').GuardianTargetView[]; readonly prepare: import('./guardian').GuardianRecipe['kind'] | null };
@@ -93,6 +98,7 @@ export type CapabilityView = {
   readonly accountHeld?: boolean;
   readonly priceSource: 'off' | 'chainlink' | 'fixture'; readonly priceEvidence: 'PUBLIC_READ_ONLY' | 'MOCKED' | null; readonly observable: readonly ObservedAssetView[];
   readonly routes: readonly RouteCapability[]; readonly unavailable: readonly { readonly asset: TradedAssetView; readonly code: string }[];
+  /** Whether this deployment repeats an operation or a workflow whole (`plan.ts`), and why not. Absent: one that does not know them. */ readonly plans?: { readonly executable: boolean; readonly reason: string | null };
   /** Absent: this deployment does not repeat deposits. */ readonly supplies?: readonly SupplyCapability[];
   /** The metrics a condition expression can use on this deployment; every other one is refused at creation (CONDITION_METRIC_UNAVAILABLE). */
   readonly conditionMetrics?: readonly import('./expression').Metric[];
@@ -123,7 +129,7 @@ export type OpenedView = { readonly approvalUrl: string; readonly expiresAt: str
 /** A schedule change by replacement: the new rule (same action, limits, expiry and mode) and the archived one it replaced. */
 export type ReplacedView = { readonly created: RuleView; readonly archived: RuleView };
 /** The schedule part an owner may change by replacement; the time zone stays the rule's. */
-export type SchedulePatchView = { readonly frequency: 'DAILY' | 'WEEKLY'; readonly weekday: number | null; readonly time: string };
+export type SchedulePatchView = import('./schedule').ScheduleShape;
 /** P01 (BUILD-FLOFI-PRODUCT-FIX-004): `scope` says what the code links — every wallet of the signed-in account, or this wallet only. */
 export type LinkCodeView = { readonly code: string; readonly expiresAt: string; readonly command: string; readonly scope?: 'ACCOUNT' | 'WALLET' };
 
@@ -149,7 +155,7 @@ export type GuardianPrepareRequest = ({ readonly from: 'OCCURRENCE'; readonly oc
  * Why nothing was prepared, beside the code, on the owner's own screen only: what is missing, and the ways there are when the owner has to pick one (the same request is then sent again with
  * `choice`). `detail`: what that way takes. A refusal without it only has its code.
  */
-export type GuardianPrepareDetail = { readonly figures?: PreparedWorkflowView['figures']; readonly choices?: readonly { readonly asset: string | null; readonly market: string | null;
+export type GuardianPrepareDetail = { /** Of a refused plan (`plan.ts`): which of its steps, from 0. */ readonly step?: number; readonly figures?: PreparedWorkflowView['figures']; readonly choices?: readonly { readonly asset: string | null; readonly market: string | null;
   readonly label: { readonly EN: string; readonly PT: string }; readonly detail: { readonly EN: string; readonly PT: string } | null }[] };
 /** A workflow built now, from figures read now. It is a draft: the owner simulates, reviews and signs it in the ordinary flow, and nothing was created, approved or sent. */
 export type PreparedWorkflowView = { readonly recipe: import('./guardian').GuardianRecipe['kind']; readonly owner: { readonly namespace: 'eip155' | 'solana'; readonly address: string }; readonly network: string;

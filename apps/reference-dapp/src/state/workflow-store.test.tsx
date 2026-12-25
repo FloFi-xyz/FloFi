@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /** P0 hotfix (execution continuity): the Editor's sequence keeps its identity, its Canvas and its final result across reloads and completion. */
+import { automationCardScope, closeSavedAutomation, EMPTY_CANVAS_SCOPE, readAutomationCard, resetAutomationCards, settleAutomationCard, writeAutomationCard } from './automation-card-store';
+import { newAutomationCard } from '../domain/canvas-automation';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { baseAssetRegistry, referenceRegistry } from '@defi-workflow-engine/action-registry';
@@ -41,7 +43,7 @@ let host: HookHarness, store: ReturnType<typeof useWorkflow>, storage: Map<strin
 function Probe() { store = useWorkflow(); return <span>{store.state.workflow.nodes.length}</span>; }
 const render = (persistCanvas = true) => host.render(() => renderToStaticMarkup(<WorkflowProvider initialContext={initialContext} initialWorkflowId="workflow-server-random-1" persistCanvas={persistCanvas}><Probe/></WorkflowProvider>));
 beforeEach(() => {
-  host = new HookHarness(); storage = new Map();
+  host = new HookHarness(); storage = new Map(); resetAutomationCards();
   const localStorage = { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => { storage.set(key, value); }, removeItem: (key: string) => { storage.delete(key); } };
   vi.stubGlobal('localStorage', localStorage);
   vi.stubGlobal('document', Object.assign(new EventTarget(), { documentElement: { lang: '' } }));
@@ -89,6 +91,26 @@ describe('P0 hotfix (execution continuity): WorkflowProvider', () => {
     vi.stubGlobal('crypto', { randomUUID: () => '00000000-0000-4000-8000-000000000001' });
     store.createNewWorkflow(); render(true);
     expect(JSON.parse(storage.get(EDITOR_WORKFLOW_STORAGE_KEY)!)).toMatchObject({ workflowId: 'workflow-00000000-0000-4000-8000-000000000001', workflow: null });
+  });
+  it('KAN-110: a workflow from scratch starts with an empty Canvas, without the automation card left on the one before it', () => {
+    const card = { ...newAutomationCard('a1b2c3d4e5f6a7b8', 'America/Sao_Paulo'), name: 'Weekly ETH', ruleId: 'aut_saved', owner: `eip155:0x${'a'.repeat(40)}` };
+    render(true);
+    writeAutomationCard(EMPTY_CANVAS_SCOPE, card);
+    vi.stubGlobal('crypto', { randomUUID: () => '00000000-0000-4000-8000-000000000002' });
+    store.createNewWorkflow(); render(true);
+    expect(store.state.workflow).toMatchObject({ workflowId: 'workflow-00000000-0000-4000-8000-000000000002', nodes: [] });
+    expect(readAutomationCard(automationCardScope(store.state.workflow))).toBeNull();
+    // It stays with the workflow it was left on: the conversation of that one has it again when it is reopened.
+    store.adoptDraftIdentity('workflow-server-random-1'); render(true);
+    expect(readAutomationCard(automationCardScope(store.state.workflow))).toMatchObject({ ruleId: 'aut_saved' });
+    // An answer that arrives after the conversation changed goes to the card where it is now, never onto the new Canvas; a card that was removed is not put back.
+    writeAutomationCard(EMPTY_CANVAS_SCOPE, { ...card, ruleId: null, owner: null }); store.createNewWorkflow(); render(true); settleAutomationCard(EMPTY_CANVAS_SCOPE, card);
+    expect(readAutomationCard(EMPTY_CANVAS_SCOPE)).toBeNull(); expect(readAutomationCard('workflow-server-random-1')).toMatchObject({ ruleId: 'aut_saved' });
+    writeAutomationCard('workflow-server-random-1', null); settleAutomationCard(EMPTY_CANVAS_SCOPE, card); expect(readAutomationCard(EMPTY_CANVAS_SCOPE)).toBeNull(); writeAutomationCard(EMPTY_CANVAS_SCOPE, card);
+    // And a new visit does not open on an automation of an earlier one; what was only being written is kept.
+    closeSavedAutomation(); expect(readAutomationCard(EMPTY_CANVAS_SCOPE)).toBeNull();
+    writeAutomationCard(EMPTY_CANVAS_SCOPE, { ...card, ruleId: null, owner: null });
+    closeSavedAutomation(); expect(readAutomationCard(EMPTY_CANVAS_SCOPE)).toMatchObject({ name: 'Weekly ETH' });
   });
   it('production 2026-11-12: after the last step completes, the runtime workflow is still exactly the step that executed (no "Review required again")', () => {
     const workflow = author('workflow-stable-3', 'swap 0.001 ETH to USDC on Base slippage 100 bps', 'bridge 2 USDC from Base to Arbitrum');

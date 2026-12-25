@@ -12,11 +12,13 @@
  */
 import { LIQUIDITY_MANAGEMENT_INPUT, readConcentratedLiquidityManagement, type ConcentratedLiquidityManagement } from '@defi-workflow-engine/workflow-contracts';
 export type LiquidityPositionProtocol = 'UNISWAP_V3' | 'ORCA';
+/** BUILD-FLOFI-AUTOMATION-COMPLETE-001 (P05): what FloFi reads positions of. Raydium is read only: no operation is prepared for it, so it is never a protocol of a workflow. */
+export type ReadPositionProtocol = LiquidityPositionProtocol | 'RAYDIUM';
 /** COLLECT: owed tokens and fees only (liquidity unchanged). DECREASE: a share of the position's liquidity. EXIT: all of it (Orca also closes the position). */
 export type LiquidityPositionOperation = 'COLLECT' | 'DECREASE' | 'EXIT';
 export const LIQUIDITY_POSITION_OPERATIONS: readonly LiquidityPositionOperation[] = Object.freeze(['COLLECT', 'DECREASE', 'EXIT']);
 export type LiquidityPositionRef = {
-  readonly protocol: LiquidityPositionProtocol;
+  readonly protocol: ReadPositionProtocol;
   /** CAIP-2 chain id (eip155:8453, solana:5eykt4…). */ readonly chain: string;
   /** Display name of the network (Base, Arbitrum One, Ethereum, Robinhood Chain, Solana). */ readonly network: string;
   /** Uniswap NonfungiblePositionManager address, or the Whirlpools program id. */ readonly manager: string;
@@ -29,8 +31,9 @@ export type LiquidityPositionManageability =
   | { readonly ok: true }
   /** POOL_NOT_VERIFIED: a Uniswap v3 pair or pool FloFi cannot verify (non-catalog token or pool). Orca discovery reads only the verified SOL/USDC
    * Whirlpool; positions on other Whirlpools are not listed (a documented follow-up). LEGACY_POSITION_TOKEN / DELEGATED_POSITION_TOKEN: an Orca
-   * position token the verified engine does not manage. REWARDS_UNSUPPORTED: emitting reward state the engine refuses. */
-  | { readonly ok: false; readonly reason: 'POOL_NOT_VERIFIED' | 'LEGACY_POSITION_TOKEN' | 'DELEGATED_POSITION_TOKEN' | 'REWARDS_UNSUPPORTED' };
+   * position token the verified engine does not manage. REWARDS_UNSUPPORTED: emitting reward state the engine refuses. READ_ONLY_PROTOCOL: FloFi reads
+   * the protocol and prepares nothing for it. */
+  | { readonly ok: false; readonly reason: 'POOL_NOT_VERIFIED' | 'LEGACY_POSITION_TOKEN' | 'DELEGATED_POSITION_TOKEN' | 'REWARDS_UNSUPPORTED' | 'READ_ONLY_PROTOCOL' };
 export type LiquidityPositionView = {
   readonly ref: LiquidityPositionRef;
   readonly token0: LiquidityPositionToken; readonly token1: LiquidityPositionToken;
@@ -71,7 +74,7 @@ export function liquidityPositionRefValid(value: unknown): value is LiquidityPos
   if (typeof v.network !== 'string' || !/^[A-Za-z][A-Za-z ]{1,40}$/.test(v.network) || typeof v.chain !== 'string') return false;
   if (v.protocol === 'UNISWAP_V3') return /^eip155:[1-9][0-9]{0,9}$/.test(v.chain) && [v.manager, v.pool, v.owner].every(x => typeof x === 'string' && EVM.test(x)) &&
     typeof v.positionId === 'string' && TOKEN_ID.test(v.positionId);
-  if (v.protocol === 'ORCA') return /^solana:[1-9A-HJ-NP-Za-km-z]{32}$/.test(v.chain) && [v.manager, v.pool, v.owner, v.positionId].every(x => typeof x === 'string' && BASE58.test(x));
+  if (v.protocol === 'ORCA' || v.protocol === 'RAYDIUM') return /^solana:[1-9A-HJ-NP-Za-km-z]{32}$/.test(v.chain) && [v.manager, v.pool, v.owner, v.positionId].every(x => typeof x === 'string' && BASE58.test(x));
   return false;
 }
 /** The operations a verified position supports, from its state alone (the runtime verifies again at Review and before each wallet request). */
@@ -95,6 +98,7 @@ export function liquidityPositionChoiceValid(choice: unknown): choice is Liquidi
   if (Object.keys(c).sort().join() !== 'close,operation,partBps,position' || !liquidityPositionRefValid(c.position) ||
       !LIQUIDITY_POSITION_OPERATIONS.includes(c.operation as LiquidityPositionOperation) || typeof c.close !== 'boolean') return false;
   if (c.operation === 'DECREASE' ? !Number.isSafeInteger(c.partBps) || (c.partBps as number) < 1 || (c.partBps as number) > 9_999 : c.partBps !== null) return false;
+  if ((c.position as LiquidityPositionRef).protocol === 'RAYDIUM') return false;
   const orca = (c.position as LiquidityPositionRef).protocol === 'ORCA';
   // Orca: EXIT is the verified remove-all + collect + close; there is no separate close. Uniswap: closing (burn) only with a full exit, never implied.
   return orca ? c.close === (c.operation === 'EXIT') : !c.close || c.operation === 'EXIT';

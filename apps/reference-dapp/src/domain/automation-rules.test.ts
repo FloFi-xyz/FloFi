@@ -38,6 +38,39 @@ const WEEKEND = [price('c1', 'SOL', 'LT', '150'), { id: 't1', type: 'TIME', week
 const NIGHT = [price('c1', 'ETH', 'LT', '3000'), price('c2', 'BTC', 'LT', '90000'), { id: 'o', type: 'ANY', of: ['c1', 'c2'] }, { id: 't', type: 'TIME', from: '00:00', to: '06:00' }, { id: 'n', type: 'NOT', of: ['t'] }, { id: 'r', type: 'ALL', of: ['o', 'n'] }];
 const KAMINO = [{ id: 'c1', type: 'COMPARE', metric: 'APY', side: 'GT', value: '6', about: { type: 'MARKET', protocol: 'Kamino', asset: 'USDC' } }, { id: 'h', type: 'HOLDS', of: ['c1'], minutes: '120' }];
 
+// BUILD-FLOFI-AUTOMATION-COMPLETE-001 (P03): what is repeated is the plan on screen, by value. The call names only when.
+describe('repeating the plan on screen', () => {
+  const PAY = { version: 1, action: 'transfer', network: 'base', asset: 'USDC', amount: '25', recipient: '0x' + 'b2'.repeat(20) } as never, SWAP = { action: 'swap', network: 'base', inputAsset: 'USDC', outputAsset: 'ETH', amount: '10', slippageBps: 50 };
+  const monthly = (more: Raw = {}) => ({ kind: 'RECURRING_PLAN', schedule: { frequency: 'MONTHLY', monthDays: ['5'], time: '09:00' }, ...more }), with_ = (strategy: unknown) => context('repeat it every 5th at 9', { plan: { ok: true, strategy: strategy as never } });
+  it('holds the whole plan, unchanged, with the schedule that was said', () => {
+    const [input] = propose([monthly()], with_(PAY)); expect(input).toMatchObject({ kind: 'SCHEDULED_DCA', action: { kind: 'PLAN', strategy: PAY }, schedule: { frequency: 'MONTHLY', monthDays: [5], time: '09:00' } }); expect(validateAutomationInput(input, NOW).ok).toBe(true);
+    const plan = { version: 2, steps: [{ ...PAY as object, version: undefined }, SWAP].map(step => JSON.parse(JSON.stringify(step))) }; expect(propose([monthly()], with_(plan))[0]).toMatchObject({ action: { kind: 'PLAN', strategy: plan } });
+  });
+  it('on a condition instead of a date, the same plan', () => {
+    const [input] = propose([{ kind: 'RECURRING_PLAN', condition: { root: 'c1', nodes: [price('c1', 'ETH', 'LT', '3000')] } }], with_(PAY)); expect(input).toMatchObject({ kind: 'PRICE_TRIGGER', action: { kind: 'PLAN', strategy: PAY } }); expect(sentence(input!)).toContain('the ETH price is below $3,000');
+  });
+  it('with no plan the model is told to write it, and a plan still open or one that cannot repeat is said to the person: never a single operation instead', () => {
+    expect(refused([monthly()])).toMatchObject({ code: 'PLAN_MISSING' }); expect(refused([monthly()], context('x', { plan: { ok: false, text: null } }))).toMatchObject({ code: 'PLAN_MISSING' });
+    expect(proposeRules(call([monthly()]), context('x', { plan: { ok: false, text: 'Step 2: no.' } }))).toMatchObject({ text: 'Step 2: no.' }); expect(proposeRules(call([monthly()]), context('x', { plan: { ok: false, text: null, open: true } })).kind).not.toBe('PROPOSALS');
+  });
+  it('a proposal that is changed keeps what it repeats, and says so, unless this message changed the plan too', () => {
+    const shown = propose([monthly()], with_(PAY)), other = { ...PAY as object, amount: '20' }, again = (plan: RuleContext['plan'], rules = [monthly({ schedule: { frequency: 'MONTHLY', monthDays: ['10'], time: '09:00' } })]) => proposeRules(call(rules, { replaces: true }), context('make it the 10th at 9', { shown, plan }));
+    const kept = again({ ok: true, strategy: other as never }); expect(proposals(kept)[0]).toMatchObject({ action: { strategy: PAY }, schedule: { monthDays: [10] } }); expect(kept.kind === 'PROPOSALS' && kept.items[0]!.notes).toContain('It repeats what this proposal already had, not the plan as it is now.');
+    expect(proposals(again({ ok: true, strategy: other as never, written: true }))[0]).toMatchObject({ action: { strategy: other } });
+    // The plan it just wrote cannot repeat: that is said, and the older one is never shown as "updated".
+    expect(again({ ok: false, text: 'Step 1: no.', written: true })).toMatchObject({ kind: 'ASK', text: 'Step 1: no.' }); expect(proposals(again({ ok: false, text: null }))[0]).toMatchObject({ action: { strategy: PAY } });
+  });
+  it('is one a call: two of them would each make every payment', () => { expect(refused([monthly(), monthly({ schedule: { frequency: 'WEEKLY', weekday: 'FRI', time: '10:00' } })], with_(PAY))).toMatchObject({ code: 'PLAN_TWICE' }); });
+  it('with a condition on a wallet this chat cannot read, it says where to set it up: never an alert in its place', () => {
+    const outcome = proposeRules(call([{ kind: 'RECURRING_PLAN', condition: { root: 'c1', nodes: [{ id: 'c1', type: 'COMPARE', metric: 'TOTAL_BALANCE', side: 'LT', value: '1', about: { type: 'MY_ASSET', asset: 'ETH' } }] } }]), { ...with_(PAY), owners: [], reads: { markets: false, portfolio: false, tokens: false } });
+    expect(outcome).toMatchObject({ kind: 'FORM', path: '/app/automations', text: expect.stringContaining('Nothing was created') });
+  });
+  it('gives a model no amount of it: one may be a balance', () => { expect(proposalRecall(propose([monthly()], with_(PAY))[0]!)).toBe('Flofi showed this proposal, which waits for the user\'s button: every month on day 5 at 09:00. Repeat a plan: Send USDC on Base.'); });
+  it('takes no trade, deposit or amount beside the plan: the plan says them', () => {
+    for (const more of [{ trade: buy() }, { deposit: { protocol: 'Aave', network: 'base', asset: 'USDC', amount: '10' } }]) expect(refused([monthly(more)], with_(PAY))).toHaveProperty('code');
+  });
+});
+
 describe('a call becomes exactly what it says', () => {
   it('keeps an exception the readers dropped: not on weekends, not at night', () => {
     expect(sentence(propose([rule(WEEKEND, 'all')])[0]!)).toBe('If the SOL price is below $150 and not (the day is Sat, Sun (America/Sao_Paulo)).');
@@ -298,7 +331,7 @@ describe('what a wrong call never does', () => {
     expect(readAutomationCall({ op: 'CHANGE', changes: [{ type: 'TIME', weekdays: ['SAT'], outside: 'true' }] })).toMatchObject({ ok: true, call: { changes: [{ outside: true }] } }); expect(readAutomationCall({ op: 'CHANGE', changes: [{ type: 'TIME', weekdays: ['SAT', null], outside: 1 }] })).toMatchObject({ ok: false, field: 'changes[0].outside' });
   });
   it('an end is a real day, whole on the clock of the automation', () => {
-    const until = (day: string, timezone?: string) => propose([weekly({ limits: { until: day }, ...timezone ? { timezone } : {} })])[0]!.expiresAt; expect(until('2027-03-31', 'Asia/Tokyo')).toBe('2027-03-31T14:59:59Z'); expect(until('2027-03-31', 'UTC')).toBe('2027-03-31T23:59:59Z'); expect(until('2026-12-23', 'Pacific/Honolulu')).toBe('2026-12-24T09:59:59Z');
+    const until = (day: string, timezone?: string) => propose([weekly({ schedule: { frequency: 'DAILY', time: '23:00' }, limits: { until: day }, ...timezone ? { timezone } : {} })])[0]!.expiresAt; expect(until('2027-03-31', 'Asia/Tokyo')).toBe('2027-03-31T14:59:59Z'); expect(until('2027-03-31', 'UTC')).toBe('2027-03-31T23:59:59Z'); expect(until('2026-12-23', 'Pacific/Honolulu')).toBe('2026-12-24T09:59:59Z');
     for (const day of ['2027-02-31', '2027-13-01', '2026-12-22']) expect(refused([weekly({ limits: { until: day } })])).toMatchObject({ code: 'VALUE_INVALID', field: 'rules[0].limits.until' });
   });
   it('a cap one trade passes, and an address as what they hold, are said to the model', () => {

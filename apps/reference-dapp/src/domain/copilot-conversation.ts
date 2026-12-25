@@ -334,6 +334,8 @@ export type CopilotEnvironment = {
    * contact's, so the send does not ask what it is. An answer of the model that corrects one call names only that one, so a surface keeps this from the first.
    */
   readonly beside?: string;
+  /** BUILD-FLOFI-AUTOMATION-COMPLETE-001: the plan on screen as an automation repeats it, read by the surface right before a RECURRING_PLAN is answered. Absent: this surface repeats none. */
+  readonly plan?: import('./automation-rules').RulePlan;
   /** Enables grounding of relative amounts only, never a signer or recipient. */
   readonly telegramPortfolio?: boolean;
   readonly timezone?: string; readonly workflow: Workflow; readonly context: ReviewContext; readonly wallet: string | null; readonly walletChainId: string | null;
@@ -3719,7 +3721,7 @@ function rulesContext(state: CopilotConversation, env: CopilotEnvironment, langu
   const all = ownRules(state, env), open = all.filter(item => !item.created), legacy = shownProposal(state);
   // One that was created is still what "make it 25" is of: its clock and the position it names were chosen once.
   const shown = open.length ? open.map(item => item.input) : legacy ? [legacy] : all.slice(-call.rules.length).map(item => item.input);
-  return { ...conditionContext(state, env, language), said, marketFacts: env.marketFacts, shown };
+  return { ...conditionContext(state, env, language), said, marketFacts: env.marketFacts, shown, ...env.plan ? { plan: state.draft ? { ok: false, text: null, open: true } : env.plan } : {} };
 }
 type RulesSaid = { readonly read: CopilotReply } | { readonly reply: CopilotReply; readonly line: string; readonly extra: Partial<CopilotConversation>; readonly market?: MarketContext; /** For the model, never shown. */ readonly invalid?: string };
 /** Its line in the history. A proposal is kept whole, at the length of a model's own reply: to change one number the model says all of it again. */

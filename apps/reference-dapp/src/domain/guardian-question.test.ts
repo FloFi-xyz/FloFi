@@ -29,7 +29,7 @@ describe('one question, short, with what the words can mean', () => {
     ['Notify me if my borrow rate is 5%', 'DIRECTION', 'Above or below 5%?', ['Above', 'Below'], { above: 'CREATE LENDING · borrow rate is above 5%', Below: 'CREATE LENDING · borrow rate is below 5%', 'above 6%': 'CREATE LENDING · borrow rate is above 6%' }],
     ['Notify me if my pool TVL 20%', 'DIRECTION', 'Up or down by 20%?', ['Up', 'Down'], { down: 'CREATE LIQUIDITY · pool TVL fell by at least 20%', Up: 'CREATE LIQUIDITY · pool TVL rose by at least 20%' }],
     ['Notify me if the rate on my Aave position goes above 5%', 'RATE', 'The loan rate or the deposit rate?', ['Loan rate', 'Deposit rate'], { loan: 'CREATE LENDING · Aave V3 · borrow rate is above 5%', deposit: 'CREATE YIELD · Aave V3 · APY is above 5%' }],
-    ['Notify me if my stablecoins fall below $0.99', 'PEG', 'FloFi watches the distance from $1, up or down. More than 1%?', ['More than 1%'], { yes: 'CREATE STABLECOIN all · distance from its peg is above 1%', '2%': 'CREATE STABLECOIN all · distance from its peg is above 2%' }],
+    ['Notify me if my stablecoins fall below $0.99', 'PEG', 'FloFi watches the distance from the peg, up or down. More than 1%?', ['More than 1%'], { yes: 'CREATE STABLECOIN all · distance from its peg is above 1%', '2%': 'CREATE STABLECOIN all · distance from its peg is above 2%' }],
     ['Notify me if my health factor is below 1.5 or my LTV is above 70% for 2 hours', 'HOLD', 'Is “for 2 hours” about all of it, or only the last part?', ['All of it', 'Only the last part'],
       { both: 'CREATE LENDING · (health factor is below 1.5 or loan-to-value is above 70%) at every check for 2 hours', 'only the last one': 'CREATE LENDING · health factor is below 1.5 or (loan-to-value is above 70% at every check for 2 hours)' }],
     ['Notify me if my pool is out of range for 2 minutes', 'TIME', 'For how long, from 5 minutes to 7 days?', [], { '30 minutes': 'CREATE LIQUIDITY · price is out of range at every check for 30 minutes', 'two hours': 'CREATE LIQUIDITY · price is out of range at every check for 2 hours' }],
@@ -49,7 +49,6 @@ describe('one question, short, with what the words can mean', () => {
     ['Prepare a rebalance with a 10% range when my pool leaves its range', 'WIDTH', 'Is 10% on each side of the price, or in total?', ['10% on each side', '10% in total'], { 'each side': 'CREATE LIQUIDITY PREPARE · price is out of range → REBALANCE 10% each side', 'in total': 'CREATE LIQUIDITY PREPARE · price is out of range → REBALANCE 5% each side', '7% on each side': 'CREATE LIQUIDITY PREPARE · price is out of range → REBALANCE 7% each side' }],
     ['Prepare a rebalance with 5% slippage when my pool goes out of range', 'SLIPPAGE', 'Which max price difference, from 0.01% to 3%?', [], { '0.5%': 'CREATE LIQUIDITY PREPARE · price is out of range → REBALANCE same width, 50 bps' }],
     ['Raise my liquidation alert by 0.2', 'LEVEL', 'Which number?', [], { '1.8': 'EDIT LENDING · to 1.8' }],
-    ['Notify me if the APY of my pool falls below 10%', 'NOT_OFFERED', 'FloFi does not measure the yield of a pool.', [], {}], ['Notify me if my EURC loses its peg', 'NOT_OFFERED', 'FloFi only watches coins pegged to the US dollar.', [], {}],
   ];
   it.each(rows)('%s: %s', (message, code, text, options, answers) => {
     const language = languageOf(message), { missing } = read(message, language), ask = guardianQuestion(message, missing, language)!;
@@ -90,7 +89,7 @@ describe('an edit that asks for another kind', () => {
 });
 describe('the words FloFi writes', () => {
   it('each figure is named so that it is found again, and no other of its kind is', () => {
-    const missing = GUARDIAN_METRICS.filter(metric => !METRIC_PHRASES[metric]); expect(missing).toEqual<GuardianMetric[]>(['IN_RANGE', 'MARKET_APY', 'BETTER_APY']);
+    const missing = GUARDIAN_METRICS.filter(metric => !METRIC_PHRASES[metric]); expect(missing).toEqual<GuardianMetric[]>(['CLAIMABLE_USD', 'IN_RANGE', 'POOL_APY', 'MARKET_APY', 'BETTER_APY']);
     for (const type of GUARDIAN_TYPES) for (const metric of guardianMetrics(type)) for (const [i, language] of (['EN', 'PT'] as const).entries()) { const phrase = METRIC_PHRASES[metric]?.[i]; if (!phrase) continue;
       const text = language === 'EN' ? `change it to 5 ${phrase}` : `muda para 5 ${phrase}`, said = guardianDraft(text, { op: 'EDIT', types: [type] }, language), named = said?.change?.metrics.filter(item => guardianMetrics(type).includes(item)) ?? [];
       expect(named, `${type} ${text}`).toContain(metric); expect(named.filter(item => item !== metric && !(item.startsWith('AVAILABLE') && metric.startsWith('AVAILABLE')) && !(item === 'BETTER_APY' || item === 'MARKET_APY')), `${type} ${text}`).toEqual([]); }

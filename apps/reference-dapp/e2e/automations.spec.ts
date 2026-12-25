@@ -621,7 +621,7 @@ test.describe('BUILD-AUTOMATION-001 Automations (fixture prices, test clock, loo
       await page.mouse.move(to.x + 10, to.y + 10, { steps: 14 }); await page.mouse.up();
     };
     await connect();
-    await expect(page.locator('.canvas-feedback')).toHaveText('This operation cannot run as an automation.');
+    await expect(page.locator('.canvas-feedback')).toHaveText('Step 1 (Send 0.000001 ETH on Robinhood Chain Testnet to ): Say where it goes: a repeated transfer needs a written recipient.');
     await expect(page.locator('.react-flow__edge.automation-link')).toHaveCount(0);
     await expect(card).toContainText('Not connected');
     await expect(page.getByRole('button', { name: 'Create automation', exact: true })).toBeDisabled();

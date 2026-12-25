@@ -12,20 +12,22 @@
  * KAN-114: a RECURRING_DEPOSIT is a deposit in Aave V3 on a schedule. It shares the fields of a trade in the tool's schema, and is a part of its own (`deposit`) from here on: it has no side, price
  * difference or recipient, and it is never called a purchase. Another protocol is refused by its name.
  */
-import { movedBy, validateAutomationInput, type ActionRequest, type AutomationInput } from '../automations/definition.ts';
+import { endsBeforeFirstRun, movedBy, planBy, validateAutomationInput, type ActionRequest, type AutomationInput } from '../automations/definition.ts';
 import { depositText, ERROR_TEXT } from '../automations/explain.ts';
-import { COMPARISONS, durationText, inUnit, METRICS, metricUnit, predicatesOf, expressionText, privateMetric, type Comparison, type Expression, type Metric } from '../automations/expression.ts';
+import { COMPARISONS, comparesTwo, daysOf, durationText, inUnit, METRICS, metricUnit, predicatesOf, expressionText, privateMetric, type Comparison, type Expression, type Metric } from '../automations/expression.ts';
 import { canonicalDecimal, compareDecimals } from '../automations/decimal.ts';
-import { addDays, localToInstant, validTime } from '../automations/schedule.ts';
+import { canonicalSchedule, endOfDay, firstDateOn, FREQUENCIES, isoWeekday, dateOf, MAX_MONTH_DAYS, MAX_TIMES, validTime, type Frequency, type ScheduleShape } from '../automations/schedule.ts';
 import { MARKET_NETWORKS, type MarketToken } from '../automations/trigger.ts';
-import { TRADED_ASSETS, type TradedAsset } from '../automations/assets.ts';
+import { recordableSpend, TRADED_ASSETS, type TradedAsset } from '../automations/assets.ts';
+import { movedOf, planName, planNamespacesOf, planRefusalText, planText, readPlan, type PlanAction } from '../automations/plan.ts';
+import type { StrategyInput } from '../engine/strategy-spec';
 import { isSupplyNetwork, SUPPLY_NETWORKS, SUPPLY_PROTOCOL, supplyReserves, type SupplyNetwork } from '../automations/supply.ts';
 import type { Language } from '../i18n/language.ts';
 import { translate } from '../i18n/translate.ts';
 import { officialCatalogLoaded } from './asset-catalogs.ts';
 import { addressKind, automationToken, CATALOG_UNREAD, TOKEN_NETWORKS, tokenNetwork, tokenSaleIssue, tokenSwapAsset, type TokenNetwork } from './automation-token.ts';
 import { hoursRead } from './automation-zone.ts';
-import { holdingFor, intervalOf, listedMarket, marketFor, marketIs, marketOfId, networkOfProtocol, numbered, positionFor, protocolWords, tokenAtAddress, tokenBySymbol, type ConditionContext, type ConditionLookup, type NeedCode, type Resolved } from './condition-authoring.ts';
+import { holdingFor, totalFor, intervalOf, listedMarket, marketFor, marketIs, marketOfId, networkOfProtocol, numbered, positionFor, protocolWords, tokenAtAddress, tokenBySymbol, type ConditionContext, type ConditionLookup, type NeedCode, type Resolved } from './condition-authoring.ts';
 import { checkDraft, searchableAsset, subjectKind, type DraftNode, type DraftPredicate, type DraftSubject, type SubjectKind } from './condition-draft.ts';
 import { flat } from './condition-edit.ts';
 import { automationHandoffPath } from './automation-link.ts';
@@ -47,7 +49,7 @@ export type RuleNetwork = MarketToken['network'];
 export const RULE_NETWORKS: readonly RuleNetwork[] = MARKET_NETWORKS;
 export const RULE_WEEKDAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'] as const;
 export type RuleWeekday = (typeof RULE_WEEKDAYS)[number];
-export const RULE_KINDS = ['CONDITION', 'RECURRING_TRADE', 'RECURRING_DEPOSIT', 'PRICE_REPORT'] as const;
+export const RULE_KINDS = ['CONDITION', 'RECURRING_TRADE', 'RECURRING_DEPOSIT', 'RECURRING_PLAN', 'PRICE_REPORT'] as const;
 export type RuleKind = (typeof RULE_KINDS)[number];
 export const RULE_PERIODS = ['DAY', 'WEEK', 'MONTH'] as const;
 export const RULE_SUBJECTS = ['ASSET', 'MARKET', 'BEST_MARKET', 'MY_ASSET', 'MY_POSITION', 'MY_NETWORK', 'MY_WALLET'] as const;
@@ -70,7 +72,9 @@ export type RuleCondition = { readonly root: string; readonly nodes: readonly Ru
 export type RuleTrade = { readonly side: 'BUY' | 'SELL'; readonly asset: string; readonly network: RuleNetwork; readonly amount: string; readonly spend: string | null; readonly quote: string | null; readonly recipient: string | null; readonly slippageBps: string | null };
 /** What a RECURRING_DEPOSIT puts in Aave V3 each time. `spend`: what the amount is in, which has to be the asset itself. */
 export type RuleDeposit = { readonly protocol: typeof SUPPLY_PROTOCOL; readonly network: SupplyNetwork; readonly asset: string; readonly amount: string; readonly spend: string };
-export type RuleSchedule = { readonly frequency: 'DAILY' | 'WEEKLY'; readonly weekday: RuleWeekday | null; readonly time: string };
+/** The days and times that are more than one weekday at one time. Absent: not said. */
+export type RuleCalendar = { readonly weekdays?: readonly RuleWeekday[]; readonly monthDays?: readonly number[]; readonly times?: readonly string[]; /** YYYY-MM-DD, of a BIWEEKLY schedule. */ readonly from?: string };
+export type RuleSchedule = { readonly frequency: Frequency; readonly weekday: RuleWeekday | null; readonly time: string } & RuleCalendar;
 export type RuleAsset = { readonly asset: string; readonly network: RuleNetwork | null };
 export type RuleLimits = { readonly amount: string | null; readonly amountPer: (typeof RULE_PERIODS)[number] | null; readonly times: string | null; readonly timesPer: (typeof RULE_PERIODS)[number] | null; readonly cooldownMinutes: string | null; /** YYYY-MM-DD, that day included. */ readonly until: string | null };
 export type RuleProposal = { readonly kind: RuleKind; readonly name: string | null; readonly timezone: string | null; readonly condition: RuleCondition | null; readonly checkEveryMinutes: string | null; readonly schedule: RuleSchedule | null;
@@ -93,7 +97,7 @@ export type RuleChange =
   /** A null keeps what is saved. `outside`: not at these times. */ | { readonly type: 'TIME'; readonly weekdays: readonly RuleWeekday[]; readonly from: string | null; readonly to: string | null; readonly outside: boolean }
   | { readonly type: 'ADD'; readonly join: 'ALL' | 'ANY' | null; readonly condition: RuleCondition } | { readonly type: 'REMOVE'; readonly about: RuleAbout } | { readonly type: 'JOIN'; readonly join: 'ALL' | 'ANY' }
   | { readonly type: 'AMOUNT'; readonly op: RuleStep; readonly value: string; readonly unit: RuleUnit | null; readonly spend: string | null } | { readonly type: 'SLIPPAGE'; readonly value: string } | { readonly type: 'NETWORK'; readonly network: RuleNetwork }
-  | { readonly type: 'SCHEDULE'; readonly frequency: 'DAILY' | 'WEEKLY' | null; readonly weekday: RuleWeekday | null; readonly time: string | null }
+  | ({ readonly type: 'SCHEDULE'; readonly frequency: Frequency | null; readonly weekday: RuleWeekday | null; readonly time: string | null } & RuleCalendar)
   | { readonly type: 'INTERVAL'; readonly minutes: string } | { readonly type: 'TIMEZONE'; readonly timezone: string } | { readonly type: 'RENAME'; readonly name: string };
 export type ProposeCall = { readonly op: 'PROPOSE'; readonly rules: readonly RuleProposal[]; /** These take the place of the proposals on screen that nobody created yet. */ readonly replaces: boolean };
 export type ChangeCall = { readonly op: 'CHANGE'; readonly target: RuleTarget; readonly changes: readonly RuleChange[] };
@@ -198,7 +202,7 @@ function subjectOf(value: unknown, field: string, metric: Metric): RuleSubject {
 const NODE_KEYS = ['id', 'type', 'metric', 'side', 'value', 'about', 'against', 'reference', 'days', 'weekdays', 'from', 'to', 'of', 'minutes'];
 const NODE_FIELDS: Readonly<Record<RuleNode['type'], readonly string[]>> = { COMPARE: ['metric', 'side', 'value', 'about', 'against', 'reference', 'days'], TIME: ['weekdays', 'from', 'to'], ALL: ['of'], ANY: ['of'], NOT: ['of'], HOLDS: ['of', 'minutes'] };
 /** Signed from where they start: a fall is a negative number. A side that points the other way is a comparison that is true almost always. */
-const SIGNED: ReadonlySet<Metric> = new Set(['PRICE_CHANGE', 'TVL_CHANGE']);
+const SIGNED: ReadonlySet<Metric> = new Set(['PRICE_CHANGE', 'TVL_CHANGE', 'PRICE_RETURN']);
 function nodeOf(value: unknown, field: string): RuleNode {
   const raw = record(value, field, NODE_KEYS), id = text(raw, 'id', field, 16) ?? refuse('ARGUMENTS_INVALID', `${field}.id`, 'every node needs an id'), type = one(raw, 'type', field, RULE_NODES) ?? refuse('ARGUMENTS_INVALID', `${field}.type`, `one of ${RULE_NODES.join(', ')}`);
   if (!/^[A-Za-z][A-Za-z0-9_-]{0,15}$/.test(id)) return refuse('ARGUMENTS_INVALID', `${field}.id`, 'a letter and then letters or digits, for example c1');
@@ -206,14 +210,14 @@ function nodeOf(value: unknown, field: string): RuleNode {
   if (type === 'COMPARE') {
     const metric = one(raw, 'metric', field, METRICS) ?? refuse('ARGUMENTS_INVALID', `${field}.metric`, 'the figure that is compared'), state = metric === 'IN_RANGE', side = one(raw, 'side', field, COMPARISONS) ?? absent(`${field}.side`, 'whether it is above or below the number');
     // A state has one number, fixed by what it is: nobody has to say it.
-    const said = decimal(raw, 'value', field), number = said ?? (state ? '1' : absent(`${field}.value`, 'the number to compare with')), about = subjectOf(raw.about, `${field}.about`, metric), two = metric === 'PRICE_DIFFERENCE' || metric === 'APY_DIFFERENCE';
+    const said = decimal(raw, 'value', field), number = said ?? (state ? '1' : absent(`${field}.value`, 'the number to compare with')), about = subjectOf(raw.about, `${field}.about`, metric), two = comparesTwo(metric), over = daysOf(metric);
     if (SIGNED.has(metric) && compareDecimals(number, '0') === (side.startsWith('LT') ? 1 : -1)) return refuse('VALUE_INVALID', `${field}.value`, 'a fall is negative with side LTE ("falls 5%" is LTE "-5"); a rise is positive with side GTE');
     if (!two && !blank(raw.against)) return refuse('ARGUMENTS_INVALID', `${field}.against`, `not used for ${metric}`);
-    const reference = positive(raw, 'reference', field), days = whole(raw, 'days', field, 1, 365);
+    const reference = positive(raw, 'reference', field), days = whole(raw, 'days', field, over?.min ?? 1, over?.max ?? 365);
     if (metric !== 'PRICE_CHANGE' && reference) return refuse('ARGUMENTS_INVALID', `${field}.reference`, `not used for ${metric}`);
-    if (metric !== 'TVL_CHANGE' && days) return refuse('ARGUMENTS_INVALID', `${field}.days`, `not used for ${metric}`);
+    if (!over && days) return refuse('ARGUMENTS_INVALID', `${field}.days`, `not used for ${metric}`);
     if (metric === 'PRICE_CHANGE' && !reference) return refuse('VALUE_MISSING', `${field}.reference`, 'The US dollar price the percentage is measured from is missing. Ask the user; when they mean from now, read the current price with a tool and send that number');
-    if (metric === 'TVL_CHANGE' && !days) return absent(`${field}.days`, 'over how many days the change is measured');
+    if (over && !days) return absent(`${field}.days`, 'over how many days it is measured');
     return { id, type, metric, side, value: number, about, against: two ? subjectOf(raw.against, `${field}.against`, metric) : null, reference, days };
   }
   if (type === 'TIME') {
@@ -297,14 +301,61 @@ function depositOf(value: unknown, field: string): RuleDeposit {
   // "100" of a deposit of WETH can be a hundred dollars or a hundred ether.
   return { protocol: SUPPLY_PROTOCOL, network: on, asset, amount, spend: text(raw, 'spend', field, 80) ?? refuse('VALUE_MISSING', `${field}.spend`, `say what the amount to deposit is in, as the user said it: ${asset.slice(0, 20)}, or USD for dollars`) };
 }
+/** A day of the calendar: "2027-02-31" is none, and is never read as the 3rd of March. */
+const isDay = (day: string): boolean => dateOf(day) !== null;
+const CALENDAR_KEYS = ['frequency', 'weekday', 'time', 'weekdays', 'monthDays', 'times', 'from'];
+/** What was said of when it repeats, each part once and in order. What contradicts itself is refused here; what is missing is the reader's to ask (`scheduleShapeOf`). */
+function calendarOf(raw: Raw, field: string): { readonly frequency: Frequency | null; readonly weekday: RuleWeekday | null; readonly time: string | null } & RuleCalendar {
+  const said = one(raw, 'frequency', field, FREQUENCIES), day = one(raw, 'weekday', field, RULE_WEEKDAYS), days = some(raw, 'weekdays', field, RULE_WEEKDAYS), hour = clock(raw, 'time', field), from = text(raw, 'from', field, 10);
+  const weekdays = RULE_WEEKDAYS.filter(item => item === day || days.includes(item));
+  const times = [...new Set([...hour ? [hour] : [], ...list(raw, 'times', field, MAX_TIMES).flatMap((item, i) => clock({ [String(i)]: item }, String(i), `${field}.times`) ?? [])])].sort();
+  const monthDays = [...new Set(list(raw, 'monthDays', field, MAX_MONTH_DAYS).flatMap((item, i) => whole({ [String(i)]: item }, String(i), `${field}.monthDays`, 1, 31) ?? []).map(Number))].sort((a, b) => a - b);
+  if (weekdays.length && monthDays.length) return refuse('ARGUMENTS_INVALID', field, 'weekdays or days of the month, not both: FloFi repeats no "first Monday of the month". Tell the user, and offer one of the two');
+  if (from && !isDay(from)) return refuse('VALUE_INVALID', `${field}.from`, 'the first date, written YYYY-MM-DD');
+  // What the days alone make of it is decided beside the schedule they change (`scheduleShapeOf`): another weekday of every two weeks is still every two weeks.
+  const frequency = said ?? (from ? 'BIWEEKLY' : monthDays.length ? 'MONTHLY' : weekdays.length > 1 ? 'CUSTOM' : weekdays.length ? 'WEEKLY' : null);
+  if (frequency === 'DAILY' && (weekdays.length && weekdays.length < 7 || monthDays.length)) return refuse('ARGUMENTS_INVALID', `${field}.${monthDays.length ? 'monthDays' : 'weekday'}`, 'not used for DAILY');
+  if (monthDays.length && frequency !== 'MONTHLY' && frequency !== 'CUSTOM') return refuse('ARGUMENTS_INVALID', `${field}.monthDays`, `not used for ${frequency}`);
+  if (weekdays.length && frequency === 'MONTHLY') return refuse('ARGUMENTS_INVALID', `${field}.weekday`, 'MONTHLY is on days of the month (monthDays). FloFi repeats no "first Monday of the month": tell the user');
+  if (from && frequency !== 'BIWEEKLY') return refuse('ARGUMENTS_INVALID', `${field}.from`, 'only of BIWEEKLY');
+  if (frequency === 'BIWEEKLY' && (weekdays.length > 1 || times.length > 1)) return refuse('ARGUMENTS_INVALID', `${field}.${weekdays.length > 1 ? 'weekdays' : 'times'}`, 'BIWEEKLY is on one weekday at one time: propose one automation for each');
+  if (from && weekdays.length && RULE_WEEKDAYS[isoWeekday(dateOf(from)!) - 1] !== weekdays[0]) return refuse('VALUE_INVALID', `${field}.from`, 'that date is not on that weekday. Ask the user which of the two they mean');
+  return { frequency: said ?? (from ? 'BIWEEKLY' : null), weekday: weekdays.length === 1 ? weekdays[0]! : null, time: times[0] ?? null, ...weekdays.length > 1 ? { weekdays } : {}, ...monthDays.length ? { monthDays } : {}, ...times.length > 1 ? { times } : {}, ...from ? { from } : {} };
+}
+/**
+ * The schedule these parts are, with everything they do not say kept from `current`; or the one thing nobody said. Nothing is filled in but the first date of a fortnight, which is the next
+ * one on its weekday and is shown before anything is saved. `zone`, `now`: the clock that says which date that is.
+ */
+export function scheduleShapeOf(said: Omit<Extract<RuleChange, { type: 'SCHEDULE' }>, 'type'>, current: ScheduleShape | null, zone: string, now: number): ScheduleShape | 'FREQUENCY' | 'WEEKDAY' | 'MONTH_DAY' | 'TIME' {
+  const days = (said.weekdays ?? (said.weekday ? [said.weekday] : [])).map(day => RULE_WEEKDAYS.indexOf(day) + 1), times = said.times ?? (said.time ? [said.time] : current ? current.times ?? [current.time] : []), time = times[0];
+  const frequency = said.frequency ?? (said.monthDays ? 'MONTHLY' : days.length ? current?.frequency === 'BIWEEKLY' && days.length === 1 ? 'BIWEEKLY' : 'WEEKLY' : current?.frequency ?? null);
+  // Every two weeks is on one day: two of them are another frequency, which nobody said.
+  if (!frequency || !said.frequency && current?.frequency === 'BIWEEKLY' && days.length > 1) return 'FREQUENCY';
+  const weekdays = days.length ? days : current?.weekdays ?? (current?.weekday ? [current.weekday] : []), monthDays = said.monthDays ?? (days.length ? undefined : current?.monthDays);
+  if (!time) return 'TIME';
+  const custom = (parts: Pick<ScheduleShape, 'weekdays' | 'monthDays'>): ScheduleShape => canonicalSchedule({ frequency: 'CUSTOM', weekday: null, time, times, ...parts });
+  switch (frequency) {
+    case 'DAILY': return custom({ weekdays: [1, 2, 3, 4, 5, 6, 7] });
+    case 'WEEKLY': return weekdays.length ? custom({ weekdays }) : 'WEEKDAY';
+    case 'MONTHLY': return monthDays?.length ? custom({ monthDays }) : 'MONTH_DAY';
+    case 'CUSTOM': return said.monthDays?.length ? custom({ monthDays: said.monthDays }) : days.length ? custom({ weekdays: days }) : monthDays?.length ? custom({ monthDays }) : weekdays.length ? custom({ weekdays }) : 'WEEKDAY';
+    case 'BIWEEKLY': {
+      // One day at one time: which of the several it had is the person's to say, never the first of them.
+      if (weekdays.length > 1 && !said.from) return 'WEEKDAY';
+      if (times.length > 1) return 'TIME';
+      const from = said.from ?? (days.length || !current?.from ? weekdays.length ? firstDateOn(weekdays[0]!, time, zone, now) : null : current.from);
+      return from ? { frequency, weekday: isoWeekday(dateOf(from)!), time, from } : 'WEEKDAY';
+    }
+  }
+}
 function scheduleOf(value: unknown, field: string): RuleSchedule {
   if (blank(value)) return absent(field, 'on which days and at what time');
-  const raw = record(value, field, ['frequency', 'weekday', 'time']), weekday = one(raw, 'weekday', field, RULE_WEEKDAYS), frequency = one(raw, 'frequency', field, ['DAILY', 'WEEKLY'] as const) ?? (weekday ? 'WEEKLY' : absent(`${field}.frequency`, 'whether it repeats every day or on which weekday'));
-  if (frequency === 'DAILY' && weekday) return refuse('ARGUMENTS_INVALID', `${field}.weekday`, 'not used for DAILY');
-  return { frequency, weekday: frequency === 'WEEKLY' ? weekday ?? absent(`${field}.weekday`, 'on which weekday') : null, time: clock(raw, 'time', field) ?? absent(`${field}.time`, 'at what time') };
+  const read = calendarOf(record(value, field, CALENDAR_KEYS), field), shape = scheduleShapeOf(read, null, 'UTC', 0), { time } = read, frequency = read.frequency ?? (read.monthDays ? 'MONTHLY' : read.weekdays ? 'CUSTOM' : read.weekday ? 'WEEKLY' : null);
+  if (shape === 'FREQUENCY' || !frequency) return absent(`${field}.frequency`, 'whether it repeats every day, on which weekdays, every two weeks or on which days of the month');
+  if (shape === 'WEEKDAY') return absent(`${field}.weekday`, 'on which weekday');
+  if (shape === 'MONTH_DAY') return absent(`${field}.monthDays`, 'on which day of the month');
+  return { ...read, frequency, time: time ?? absent(`${field}.time`, 'at what time') };
 }
-/** A day of the calendar: "2027-02-31" is none, and is never read as the 3rd of March. */
-const isDay = (day: string): boolean => { const at = Date.parse(`${day}T00:00:00Z`); return Number.isFinite(at) && new Date(at).toISOString().startsWith(day); };
 function limitsOf(value: unknown, field: string, now: number): RuleLimits | null {
   if (blank(value)) return null;
   const raw = record(value, field, ['amount', 'amountPer', 'times', 'timesPer', 'cooldownMinutes', 'until']), amount = positive(raw, 'amount', field), times = whole(raw, 'times', field, 1, 1_000), until = text(raw, 'until', field, 10);
@@ -319,10 +370,13 @@ const RULE_KEYS = ['kind', 'name', 'timezone', 'condition', 'checkEveryMinutes',
 function ruleOf(value: unknown, field: string, now: number): RuleProposal {
   const raw = record(value, field, RULE_KEYS), kind = one(raw, 'kind', field, RULE_KINDS) ?? refuse('ARGUMENTS_INVALID', `${field}.kind`, `one of ${RULE_KINDS.join(', ')}`), checkEveryMinutes = whole(raw, 'checkEveryMinutes', field, 5, 1_440);
   const unused = (keys: readonly string[], why: string) => { const extra = keys.find(key => !blank(raw[key])); if (extra) refuse('ARGUMENTS_INVALID', `${field}.${extra}`, why); };
-  if (kind === 'CONDITION') unused(['schedule', 'report'], 'a CONDITION has no schedule: its days and hours are a TIME node inside the condition');
+  // The plan on screen, repeated on a schedule or when a condition is true. What it does is never written here again.
+  if (kind === 'RECURRING_PLAN') unused(['trade', 'deposit', 'report', ...blank(raw.condition) ? ['checkEveryMinutes'] : ['schedule']], 'a RECURRING_PLAN repeats the operation already in the plan, by a schedule or by a condition: change the plan itself with its own tool');
+  else if (kind === 'CONDITION') unused(['schedule', 'report'], 'a CONDITION has no schedule: its days and hours are a TIME node inside the condition');
   else unused(['condition', 'checkEveryMinutes', ...kind === 'PRICE_REPORT' ? ['trade'] : ['report']], `not used for ${kind}`);
-  if (kind !== 'RECURRING_DEPOSIT' || !blank(raw.trade)) unused(['deposit'], `not used for ${kind}`);
+  if (kind !== 'RECURRING_PLAN' && (kind !== 'RECURRING_DEPOSIT' || !blank(raw.trade))) unused(['deposit'], `not used for ${kind}`);
   const base = { kind, name: text(raw, 'name', field, 80), timezone: zoneOf(raw, field), checkEveryMinutes, report: [], condition: null, schedule: null, trade: null, limits: limitsOf(raw.limits, `${field}.limits`, now) };
+  if (kind === 'RECURRING_PLAN' && !blank(raw.condition)) return { ...base, condition: conditionOf(raw.condition, `${field}.condition`, now, checkEveryMinutes) };
   if (kind === 'CONDITION') {
     if (blank(raw.condition)) return absent(`${field}.condition`, 'what has to be true');
     if (base.limits && blank(raw.trade) && base.limits.amount) return refuse('ARGUMENTS_INVALID', `${field}.limits.amount`, 'an alert spends nothing');
@@ -330,6 +384,7 @@ function ruleOf(value: unknown, field: string, now: number): RuleProposal {
   }
   const schedule = scheduleOf(raw.schedule, `${field}.schedule`), { limits } = base;
   if (kind === 'PRICE_REPORT' && limits && (limits.amount || limits.times || limits.cooldownMinutes)) return refuse('ARGUMENTS_INVALID', `${field}.limits`, 'a report only has an end: `until`');
+  if (kind === 'RECURRING_PLAN') return { ...base, schedule };
   if (kind === 'RECURRING_DEPOSIT') { const part = blank(raw.deposit) ? 'trade' : 'deposit'; return blank(raw[part]) ? absent(`${field}.trade`, 'what to deposit and where') : { ...base, schedule, deposit: depositOf(raw[part], `${field}.${part}`) }; }
   if (kind === 'RECURRING_TRADE') return blank(raw.trade) ? absent(`${field}.trade`, 'what to buy or sell') : { ...base, schedule, trade: tradeOf(raw.trade, `${field}.trade`, true) };
   const report = list(raw, 'report', field, RULE_LIMITS.reports).map((item, i): RuleAsset => { const at = `${field}.report[${i}]`, own = record(item, at, ['asset', 'network']); return { asset: text(own, 'asset', at, 80) ?? absent(`${at}.asset`, 'which asset'), network: network(own, at) }; });
@@ -356,7 +411,7 @@ function aboutOf(value: unknown, field: string): RuleAbout | null {
   return raw.part === undefined && !about.metric && !about.asset && !about.protocol && !about.network ? null : about;
 }
 const CHANGE_FIELDS: Readonly<Record<RuleChange['type'], readonly string[]>> = { VALUE: ['about', 'op', 'value', 'unit', 'spend', 'side'], REFERENCE: ['about', 'op', 'value', 'unit'], HOLD: ['about', 'minutes'], TIME: ['weekdays', 'from', 'to', 'outside'], ADD: ['join', 'condition'], REMOVE: ['about'], JOIN: ['join'],
-  AMOUNT: ['op', 'value', 'unit', 'spend'], SLIPPAGE: ['value'], NETWORK: ['network'], SCHEDULE: ['frequency', 'weekday', 'time'], INTERVAL: ['minutes'], TIMEZONE: ['timezone'], RENAME: ['name'] };
+  AMOUNT: ['op', 'value', 'unit', 'spend'], SLIPPAGE: ['value'], NETWORK: ['network'], SCHEDULE: [...CALENDAR_KEYS, 'schedule'], INTERVAL: ['minutes'], TIMEZONE: ['timezone'], RENAME: ['name'] };
 const CHANGE_KEYS = ['type', ...new Set(Object.values(CHANGE_FIELDS).flat())];
 function changeOf(value: unknown, field: string, now: number): RuleChange {
   const raw = record(value, field, CHANGE_KEYS), type = one(raw, 'type', field, RULE_CHANGES) ?? refuse('ARGUMENTS_INVALID', `${field}.type`, `one of ${RULE_CHANGES.join(', ')}`);
@@ -377,9 +432,7 @@ function changeOf(value: unknown, field: string, now: number): RuleChange {
     case 'AMOUNT': return { type, op, value: positive(raw, 'value', field) ?? absent(`${field}.value`, op === 'SET' ? 'the new amount' : 'by how much'), unit, spend: which() };
     case 'SLIPPAGE': return { type, value: whole(raw, 'value', field, 1, 5_000) ?? absent(`${field}.value`, 'the new limit, in basis points') };
     case 'NETWORK': return { type, network: network(raw, field) ?? absent(`${field}.network`, 'which network') };
-    case 'SCHEDULE': { const weekday = one(raw, 'weekday', field, RULE_WEEKDAYS), frequency = one(raw, 'frequency', field, ['DAILY', 'WEEKLY'] as const) ?? (weekday ? 'WEEKLY' : null), time = clock(raw, 'time', field);
-      if (frequency === 'DAILY' && weekday) return refuse('ARGUMENTS_INVALID', `${field}.weekday`, 'not used for DAILY');
-      return frequency || time ? { type, frequency, weekday, time } : absent(field, 'the new day or time'); }
+    case 'SCHEDULE': { const said = calendarOf(blank(raw.schedule) ? raw : record(raw.schedule, `${field}.schedule`, CALENDAR_KEYS), field); return said.frequency || said.time || said.weekday || said.weekdays || said.monthDays ? { type, ...said } : absent(field, 'the new day or time'); }
     case 'INTERVAL': return { type, minutes: whole(raw, 'minutes', field, 5, 1_440) ?? absent(`${field}.minutes`, 'how often to check') };
     case 'TIMEZONE': return { type, timezone: zoneOf(raw, field) ?? absent(`${field}.timezone`, 'which time zone') };
     case 'RENAME': return { type, name: text(raw, 'name', field, 80) ?? absent(`${field}.name`, 'the new name') };
@@ -427,8 +480,11 @@ export const RULE_TEXT = {
   PROTOCOL: { EN: 'FloFi repeats deposits in {1} only, not in {0}.', PT: 'O FloFi só repete depósitos na {1}, não na {0}.' }, PROTOCOL_CHECK: { EN: 'Check the protocol: {0}.', PT: 'Confira o protocolo: {0}.' },
   PRICES: { EN: 'The number for each token is not the one in your message. What is the one for each?', PT: 'O número de cada token não é o da sua mensagem. Qual é o de cada um?' },
   PAYS: { EN: 'An automatic purchase on {0} pays with {1}, not {2}. Use {1}?', PT: 'Uma compra automática na {0} usa {1}, não {2}. Posso usar {1}?' }, RECEIVES: { EN: 'An automatic sale on {0} receives {1}, not {2}. Is that right?', PT: 'Uma venda automática na {0} recebe {1}, não {2}. Pode ser?' },
-  BUY_AMOUNT: { EN: 'How much {0} should each purchase use?', PT: 'Quanto {0} usar em cada compra?' }, SELL_AMOUNT: { EN: 'How much {0} should each sale use?', PT: 'Quanto {0} vender em cada venda?' }, DEPOSIT_AMOUNT: { EN: 'How much {0} should each deposit use?', PT: 'Quanto {0} depositar a cada vez?' },
+  BUY_AMOUNT: { EN: 'How much {0} should each purchase use?', PT: 'Quanto {0} usar em cada compra?' }, SELL_AMOUNT: { EN: 'How much {0} should each sale use?', PT: 'Quanto {0} vender em cada venda?' }, OPERATION_AMOUNT: { EN: 'How much {0} should each run use?', PT: 'Quanto {0} usar em cada vez?' }, DEPOSIT_AMOUNT: { EN: 'How much {0} should each deposit use?', PT: 'Quanto {0} depositar a cada vez?' },
   DEPOSIT_NETWORK: { EN: 'Deposit {0} on which network: {1}?', PT: 'Depositar {0} em qual rede: {1}?' }, DEPOSIT_CAP: { EN: 'The limit of a deposit is in {0}, what it deposits. How much {0} per {1}, at most? Write the number and {0}.', PT: 'O limite de um depósito é em {0}, o que ele deposita. Quanto {0} por {1}, no máximo? Escreva o número e {0}.' },
+  PLAN_KEPT: { EN: 'It repeats what this proposal already had, not the plan as it is now.', PT: 'Ela repete o que esta proposta já tinha, não o plano como está agora.' },
+  PLAN_OWN: { EN: 'Repeating this operation on a condition about your own wallet is set up in FloFi, on the Automations page. Nothing was created.', PT: 'Repetir esta operação com uma condição sobre a sua carteira é configurado no FloFi, na página Automações. Nada foi criado.' },
+  PLAN_OPEN: { EN: 'Finish this operation first. Then FloFi can repeat it.', PT: 'Termine primeiro esta operação. Depois o FloFi pode repeti-la.' },
   CAP: { EN: 'The limit of a sale is in {0}, what it sells. How much {0} per {1}, at most? Write the number and {0}.', PT: 'O limite de uma venda é em {0}, o que ela vende. Quanto {0} por {1}, no máximo? Escreva o número e {0}.' },
 } as const;
 export type RuleTextKey = keyof typeof RULE_TEXT;
@@ -438,12 +494,17 @@ export const ruleText = (key: RuleTextKey, language: Language, ...params: string
 export const RULE_RECALL = Object.freeze({
   ASKED: 'Flofi asked the user to choose which of their own positions or assets the automation is about.', CHOICE: 'Flofi listed the markets or tokens of that name and asked the user to choose one.',
   TOLD: 'Flofi told the user why it cannot prepare that automation with their own wallet yet.', FORM: 'Flofi pointed to the Automations form to finish the automation.',
-  TOKEN: 'Flofi asked the user which token the automation is about.', PROTOCOL: 'Flofi told the user that it repeats deposits in Aave only, not in the protocol they named.', NETWORK: 'Flofi asked the user which network the automation trades on.', PRICES: 'Flofi asked the user which number is for each token of the automations.', AMOUNT: 'Flofi asked the user how much each trade or deposit of the automation should use.',
+  PLAN: 'Flofi told the user why the plan on screen cannot be repeated by an automation yet.', TOKEN: 'Flofi asked the user which token the automation is about.', PROTOCOL: 'Flofi told the user that it repeats deposits in Aave only, not in the protocol they named.', NETWORK: 'Flofi asked the user which network the automation trades on.', PRICES: 'Flofi asked the user which number is for each token of the automations.', AMOUNT: 'Flofi asked the user how much each trade or deposit of the automation should use.',
   CAP: 'Flofi asked the user for the most the automation may sell in a period, in the asset it sells.', DEPOSIT_CAP: 'Flofi asked the user for the most the automation may deposit in a period, in the asset it deposits.' });
 
 // ── Typed rules as proposals ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/**
+ * BUILD-FLOFI-AUTOMATION-COMPLETE-001: the plan of this conversation as an automation would repeat it, read by the surface where the plan is (`RulePlan`). `code` null: there is none, or it is waiting for
+ * an answer (`open`). A plan is never read out of a sentence here.
+ */
+export type RulePlan = ({ readonly ok: true; readonly strategy: StrategyInput } | { readonly ok: false; readonly text: string | null; readonly open?: true }) & { /** This same message wrote the plan: a proposal it changes takes it. Otherwise that proposal keeps its own. */ readonly written?: true };
 /** `said`: the person's own messages of this conversation. `marketFacts`: what a token search or research of this message found. `shown`: the proposals on screen nobody created yet. */
-export type RuleContext = ConditionContext & { readonly said: readonly string[]; readonly marketFacts?: CopilotMarketFacts | undefined; readonly shown?: readonly AutomationInput[] | undefined; /** What else the message asked for, as its typed calls hold it: a token named for that one was not left out of a rule. */ readonly beside?: string };
+export type RuleContext = ConditionContext & { readonly said: readonly string[]; /** What a RECURRING_PLAN repeats. */ readonly plan?: RulePlan | undefined; readonly marketFacts?: CopilotMarketFacts | undefined; readonly shown?: readonly AutomationInput[] | undefined; /** What else the message asked for, as its typed calls hold it: a token named for that one was not left out of a rule. */ readonly beside?: string };
 /** One answer of the person to a choice FloFi listed: what one place of the call names. `at`: `<rule>.<node>.<about|against>`, `<rule>.trade` (and its `.spend` or `.quote`) or `<rule>.report.<i>`. */
 export type RulePick = { readonly at: string } & ({ readonly subject: DraftSubject; readonly asset?: undefined } | { readonly asset: RuleAsset; readonly subject?: undefined });
 export type RuleOption = { readonly label: string; readonly pick: RulePick };
@@ -582,7 +643,10 @@ export class RuleResolver {
       case 'MARKET': if (subject.id) return this.marketById(subject, at, field, what);
         return this.settled(marketFor({ asset: assetSymbol(subject.asset!), protocol: protocolWords(subject.protocol!), network: subject.network!, said: subject.protocol }, ctx), at, field, what);
       case 'BEST_MARKET': return searchableAsset(assetSymbol(subject.asset)) ? { kind: 'BEST_EXECUTABLE', asset: assetSymbol(subject.asset), networks: [...subject.networks].sort(), except: null } : refuse('VALUE_INVALID', `${field}.asset`, 'an asset symbol');
-      case 'MY_ASSET': return this.settled(holdingFor({ asset: assetSymbol(subject.asset), network: subject.network }, ctx), at, field, what);
+      case 'MY_ASSET': if (metric === 'TOTAL_BALANCE' || metric === 'TOTAL_BALANCE_USD') { const total = totalFor(assetSymbol(subject.asset), ctx); // Where no wallet is known (a chat channel), the figure stays the one they asked for and the form reads the wallet.
+        if (!total && !ctx.owners.length) return this.settled(holdingFor({ asset: assetSymbol(subject.asset), network: null }, ctx), at, field, what);
+        return total ?? refuse('VALUE_INVALID', `${field}.metric`, 'a total across networks is of ETH, WETH or USDC in an EVM wallet. For anything else use BALANCE'); }
+        return this.settled(holdingFor({ asset: assetSymbol(subject.asset), network: subject.network }, ctx), at, field, what);
       case 'MY_POSITION': return this.settled(positionFor(metric, { protocol: subject.protocol && protocolWords(subject.protocol), network: subject.network, assets: subject.assets.map(assetSymbol) }, ctx), at, field, what);
       case 'MY_NETWORK': return { network: subject.network };
       case 'MY_WALLET': return { wallet: 'OWNER' };
@@ -640,25 +704,32 @@ export const tradedName = (action: { readonly asset: string; readonly token?: Ma
 /** The name FloFi gives an automation, from what it does. */
 export function ruleName(input: AutomationInput, language: Language): string {
   const moved = movedBy(input);
+  const plan = planBy(input);
   if (moved?.kind === 'SUPPLY') return translate(language, '{0} recurring deposit', moved.asset);
+  if (plan && input.kind === 'SCHEDULED_DCA') return planName(plan.strategy, language);
   const action = 'action' in input && input.action?.kind === 'ROUTE' ? input.action : null, traded = tradedName(action);
   const named = input.kind === 'DAILY_WATCH' ? 'tokens' in input.watch ? translate(language, '{0} price report', [...input.watch.assets, ...input.watch.tokens.map(token => tradedName({ asset: 'TOKEN', token })!)].join(', ')) : automationName(input.kind, input.watch.assets.join(', '), null, language)
     : input.kind === 'SCHEDULED_DCA' ? action?.asset === 'TOKEN' ? translate(language, '{0} recurring purchase', traded!) : automationName(input.kind, traded ?? '', action?.side ?? 'BUY', language)
       : input.expression ? conditionRuleName(input.expression, traded, language) : input.condition.asset === 'TOKEN' ? translate(language, '{0} price alert', tradedName(input.condition)!) : automationName(input.kind, traded ?? input.condition.asset, null, language);
   return named.trim().slice(0, 80).trim();
 }
+/** When a schedule runs, in English for a transcript, without its zone. */
+export function scheduleWhen(s: ScheduleShape): string {
+  const names = (days: readonly number[]) => days.map(day => RULE_WEEKDAYS[day - 1]).join(', '), at = `at ${(s.times ?? [s.time]).join(' and ')}`;
+  return s.frequency === 'DAILY' ? `every day ${at}` : s.frequency === 'BIWEEKLY' ? `every two weeks on ${names([s.weekday ?? 1])} ${at}, from ${s.from}` : s.monthDays ? `every month on day ${s.monthDays.join(', ')} ${at}`
+    : `every ${names(s.weekdays ?? [s.weekday ?? 1])} ${at}`;
+}
 /** What a proposal says in a transcript a model may read: public figures, or only that it is about the person's own wallet. Never an address, a time zone or an amount FloFi read. */
 export function proposalRecall(proposed: AutomationInput): string {
   // A symbol only in the shape of one, and no name a provider gave a market: either could read as a sentence.
   const input = JSON.parse(JSON.stringify(proposed, (key, value: unknown) => key === 'label' ? undefined : key === 'symbol' && typeof value === 'string' && !/^\$?[A-Za-z0-9₮.+]{1,12}$/.test(value) ? null : value)) as AutomationInput;
-  const lead = 'Flofi showed this proposal, which waits for the user\'s button:', action = 'action' in input && input.action?.kind === 'ROUTE' ? input.action : null, moved = movedBy(input), trade = moved?.kind === 'SUPPLY' ? ` ${depositText(moved.amount, moved.asset, networkIdentity(moved.network)?.name ?? moved.network, 'EN')}.` : action ? ` ${action.side === 'BUY' ? 'Buy' : 'Sell'} ${tradedName(action)} with ${action.amount} ${action.side === 'BUY' ? action.asset !== 'TOKEN' && action.quote || purchaseQuote(action.network) : tradedName(action)} on ${networkIdentity(action.network)?.name ?? action.network}.` : ' Alert only.';
+  const lead = 'Flofi showed this proposal, which waits for the user\'s button:', action = 'action' in input && input.action?.kind === 'ROUTE' ? input.action : null, moved = movedBy(input), plan = planBy(proposed), trade = plan ? ` Repeat a plan: ${planText(plan.strategy, 'EN', true)}.` : moved?.kind === 'SUPPLY' ? ` ${depositText(moved.amount, moved.asset, networkIdentity(moved.network)?.name ?? moved.network, 'EN')}.` : action ? ` ${action.side === 'BUY' ? 'Buy' : 'Sell'} ${tradedName(action)} with ${action.amount} ${action.side === 'BUY' ? action.asset !== 'TOKEN' && action.quote || purchaseQuote(action.network) : tradedName(action)} on ${networkIdentity(action.network)?.name ?? action.network}.` : ' Alert only.';
   if (input.kind === 'PRICE_TRIGGER') {
     if (input.expression && predicatesOf(input.expression.root).some(p => privateMetric(p.metric))) return `${lead} an automation about the user's own wallet.${trade}`;
     const c = input.condition, when = input.expression ? expressionText(input.expression, 'EN', 'the user\'s time zone') : c ? `the ${tradedName(c)} price ${'percent' in c ? `${c.type === 'PERCENT_DROP' ? 'falls' : 'rises'} ${c.percent}% from $${c.reference}` : `is ${c.type === 'PRICE_BELOW' ? 'below' : 'above'} $${c.threshold}`}` : '';
     return `${lead} if ${when}.${trade}`;
   }
-  const { schedule } = input, when = schedule.frequency === 'DAILY' ? 'every day' : `every ${RULE_WEEKDAYS[(schedule.weekday ?? 1) - 1]}`;
-  return `${lead} ${when} at ${schedule.time}.${input.kind === 'DAILY_WATCH' ? ` Report the price of ${[...input.watch.assets, ...'tokens' in input.watch ? input.watch.tokens.map(token => tradedName({ asset: 'TOKEN', token })) : []].join(', ')}.` : trade}`;
+  return `${lead} ${scheduleWhen(input.schedule)}.${input.kind === 'DAILY_WATCH' ? ` Report the price of ${[...input.watch.assets, ...'tokens' in input.watch ? input.watch.tokens.map(token => tradedName({ asset: 'TOKEN', token })) : []].join(', ')}.` : trade}`;
 }
 /** Whether an hour is one the person wrote, on either clock. */
 const hourSaid = (time: string, said: readonly string[]): boolean => { const hour = Number(time.slice(0, 2)) % 24, own = `${String(hour).padStart(2, '0')}:${time.slice(3)}`; return said.some(message => hoursRead(message)?.has(own)) || [hour, hour % 12 || 12].some(value => groundedAmount(said.join('\n'), String(value))); };
@@ -697,13 +768,19 @@ export class Unwritten {
   /** What a card says of them, or nothing. */
   notes(): readonly string[] { return this.found.size ? [ruleText('NUMBERS', this.language, [...this.found].join(', '))] : []; }
 }
+/** Said of a proposal that keeps what it repeats while the plan on screen is another one. */
+function keptPlan(rule: RuleProposal, index: number, { plan, shown = [], language }: RuleContext): readonly string[] {
+  const before = rule.kind === 'RECURRING_PLAN' && shown[index] ? planBy(shown[index]) : null;
+  return before && plan?.ok && !plan.written && JSON.stringify(plan.strategy) !== JSON.stringify(before.strategy) ? [ruleText('PLAN_KEPT', language)] : [];
+}
 function unwritten(rule: RuleProposal, input: AutomationInput, ctx: RuleContext): readonly string[] {
   const numbers = new Unwritten(ctx), action = 'action' in input && input.action?.kind === 'ROUTE' ? input.action : null;
   numbers.nodes(rule.condition?.nodes ?? []);
   if (rule.trade && action) numbers.number(rule.trade.amount, inUnit('ASSET', rule.trade.amount, action.side === 'BUY' ? action.asset !== 'TOKEN' && action.quote || purchaseQuote(action.network) : tradedName(action)!, ctx.language));
   if (rule.deposit) numbers.number(rule.deposit.amount, inUnit('ASSET', rule.deposit.amount, assetSymbol(rule.deposit.asset), ctx.language));
   if (rule.trade?.slippageBps) numbers.bps(rule.trade.slippageBps);
-  numbers.time(rule.schedule?.time); numbers.minutes(rule.checkEveryMinutes);
+  for (const time of rule.schedule?.times ?? [rule.schedule?.time]) numbers.time(time); numbers.minutes(rule.checkEveryMinutes);
+  for (const day of rule.schedule?.monthDays ?? []) numbers.number(String(day), String(day));
   numbers.number(rule.limits?.amount, rule.limits?.amount ?? ''); numbers.number(rule.limits?.times, `${rule.limits?.times}×`); numbers.minutes(rule.limits?.cooldownMinutes);
   return numbers.notes();
 }
@@ -807,7 +884,7 @@ function pricesCrossed(rules: Parameters<typeof tokenAsked>[0], ctx: RuleContext
 /** The numbers of a text, in digits and in words, one for each time it has one. */
 const figuresOf = (text: string): readonly number[] => { const clean = withoutIdentifiers(text); return [...[...clean.matchAll(/(?<![\p{L}\d.,])\d(?:[\d.,]*\d)?/gu)].flatMap(match => amountReadings(match[0])), ...spokenNumbers(clean).map(({ value }) => value)].map(Number); };
 /** FloFi's question for an amount nobody said, in the coin a purchase pays with, the asset a sale sells or the one a deposit puts in. */
-export const amountQuestion = (side: 'BUY' | 'SELL' | 'DEPOSIT', unit: string, language: Language): string => ruleText(`${side}_AMOUNT`, language, unit);
+export const amountQuestion = (side: 'BUY' | 'SELL' | 'DEPOSIT' | 'OPERATION', unit: string, language: Language): string => ruleText(`${side}_AMOUNT`, language, unit);
 /**
  * Whether what a trade spends is the person's: said by them, of the proposal that is being changed, or one sum of two such numbers ("100 USDC in four purchases", "10 more"). A sum is shown with the others
  * to check. An amount nobody said is asked for: FloFi never proposes to spend one.
@@ -855,23 +932,22 @@ function besideTrade(condition: RuleCondition, trade: RuleTrade | null): RuleCon
   return { ...condition, nodes: condition.nodes.map(node => node.type === 'COMPARE' ? { ...node, about: same(node.about)!, against: same(node.against) } : node) };
 }
 /** Whether one trade alone is more than the most an automation may spend in a period. */
-export const capped = ({ action, limits }: Pick<Extract<AutomationInput, { limits: unknown }>, 'action' | 'limits'>): boolean => (action?.kind === 'ROUTE' || action?.kind === 'SUPPLY') && limits.maxAmountPerPeriod !== null && compareDecimals(action.amount, limits.maxAmountPerPeriod.amount) === 1;
-/** The last moment of a day, on the clock of the automation: "until the 31st" has the evening of the 31st in it. */
-function endOf(day: string, zone: string): string {
-  const [year, month, date] = day.split('-').map(Number) as [number, number, number];
-  return `${new Date(localToInstant(addDays({ year, month, day: date }, 1), 0, 0, zone) - 1_000).toISOString().slice(0, 19)}Z`;
-}
-type Compiled = { readonly input: AutomationInput } | { readonly told: string } | { readonly form: { readonly path: string; readonly text: string } } | null;
+export const capped = ({ action, limits }: Pick<Extract<AutomationInput, { limits: unknown }>, 'action' | 'limits'>): boolean => { const once = action?.kind === 'PLAN' ? movedOf(action.strategy)?.amount : action?.kind === 'ROUTE' || action?.kind === 'SUPPLY' ? action.amount : undefined;
+  return once !== undefined && limits.maxAmountPerPeriod !== null && compareDecimals(once, limits.maxAmountPerPeriod.amount) === 1; };
+type Compiled = { readonly input: AutomationInput } | { readonly told: string; readonly plan?: true } | { readonly form: { readonly path: string; readonly text: string } } | null;
 function compiled(rule: RuleProposal, index: number, resolver: RuleResolver, zone: string): Compiled {
   const { ctx } = resolver, field = `rules[${index}]`, at = String(index), { language } = ctx, chosen = resolver.choose.length;
   const action = rule.trade && actionOf(rule.trade, resolver, `${at}.trade`, `${field}.trade`, rule.kind === 'RECURRING_TRADE'), deposit = rule.deposit ? supplied(rule.deposit, `${field}.trade`) : null, timezone = rule.timezone ?? zone;
-  const limits = { ...NO_LIMIT, maxAmountPerExecution: (deposit ?? action)?.amount ?? null, maxAmountPerPeriod: rule.limits?.amount ? { amount: rule.limits.amount, period: rule.limits.amountPer! } : null, maxOccurrencesPerPeriod: rule.limits?.times ? { count: Number(rule.limits.times), period: rule.limits.timesPer! } : null,
-    cooldownMinutes: Number(rule.limits?.cooldownMinutes ?? 0) }, expiresAt = rule.limits?.until ? endOf(rule.limits.until, timezone) : null, condition = rule.condition && besideTrade(rule.condition, rule.trade);
+  const plan = rule.kind === 'RECURRING_PLAN' ? planned(rule, index, ctx, field) : null;
+  if (plan && 'told' in plan) return plan;
+  const limits = { ...NO_LIMIT, maxAmountPerExecution: plan ? recorded(plan.strategy)?.amount ?? null : (deposit ?? action)?.amount ?? null, maxAmountPerPeriod: rule.limits?.amount ? { amount: rule.limits.amount, period: rule.limits.amountPer! } : null, maxOccurrencesPerPeriod: rule.limits?.times ? { count: Number(rule.limits.times), period: rule.limits.timesPer! } : null,
+    cooldownMinutes: Number(rule.limits?.cooldownMinutes ?? 0) }, expiresAt = rule.limits?.until ? endOfDay(rule.limits.until, timezone) : null, condition = rule.condition && besideTrade(rule.condition, rule.trade);
   const finished = (input: AutomationInput): Compiled => {
     // A cap one trade alone passes would save an automation that never proposes anything.
-    if ('limits' in input && capped(input)) return refuse('LIMIT_PERIOD_AMOUNT', `${field}.limits.amount`, `one ${deposit ? 'deposit' : 'trade'} alone is above the most it may spend in that period. Ask the user which of the two numbers is right`);
+    if ('limits' in input && capped(input)) return refuse('LIMIT_PERIOD_AMOUNT', `${field}.limits.amount`, `one ${deposit ? 'deposit' : plan ? 'operation' : 'trade'} alone is above the most it may spend in that period. Ask the user which of the two numbers is right`);
     const named = { ...input, name: rule.name ?? ruleName(input, language) } as AutomationInput, valid = validateAutomationInput(named, ctx.now);
     if (!valid.ok) return refuse(valid.code, field, ERROR_TEXT[valid.code] ?? ERROR_TEXT.AUTOMATION_INPUT_INVALID!);
+    if (endsBeforeFirstRun(valid.value.definition.schedule, valid.value.expiresAt, ctx.now)) return refuse('AUTOMATION_EXPIRES_BEFORE_FIRST_RUN', `${field}.limits.until`, 'it would end before its first run. Ask the user for a later last day, or another day to run');
     // One price that a trade of the same asset follows is the single condition every surface knows, as when a person writes it in the form.
     const single = named.kind === 'PRICE_TRIGGER' && named.expression && named.action ? valid.value.definition.condition : null;
     if (!single || named.kind !== 'PRICE_TRIGGER') return { input: named };
@@ -880,8 +956,10 @@ function compiled(rule: RuleProposal, index: number, resolver: RuleResolver, zon
     return { input: rule.name ? one : { ...one, name: ruleName(one, language) } as AutomationInput };
   };
   if (rule.schedule) {
-    const schedule = { frequency: rule.schedule.frequency, weekday: rule.schedule.weekday ? RULE_WEEKDAYS.indexOf(rule.schedule.weekday) + 1 : null, time: rule.schedule.time, timezone };
-    if (deposit) return finished({ version: 1, kind: 'SCHEDULED_DCA', name: 'x', schedule, action: deposit, limits, expiresAt });
+    const shape = scheduleShapeOf(rule.schedule, null, timezone, ctx.now);
+    if (typeof shape === 'string') return absent(`${field}.schedule`, 'on which days and at what time');
+    const schedule = { ...shape, timezone } as Extract<AutomationInput, { schedule: unknown }>['schedule'];
+    if (deposit ?? plan) return finished({ version: 1, kind: 'SCHEDULED_DCA', name: 'x', schedule, action: (deposit ?? plan)!, limits, expiresAt });
     if (rule.kind === 'RECURRING_TRADE') return action && finished({ version: 1, kind: 'SCHEDULED_DCA', name: 'x', schedule, action, limits, expiresAt });
     const priced = (asset: string) => (['ETH', 'BTC', 'SOL'] as const).find(name => name === assetSymbol(asset).toUpperCase()), assets = [...new Set(rule.report.flatMap(({ asset }) => priced(asset) ?? []))], others = rule.report.map((item, i) => ({ item, i })).filter(({ item }) => !priced(item.asset));
     const tokens = others.map(({ item, i }) => resolver.token(item, `${at}.report.${i}`, `${field}.report[${i}]`));
@@ -890,12 +968,14 @@ function compiled(rule: RuleProposal, index: number, resolver: RuleResolver, zon
   const draft = conditionDraft(condition!, resolver, at, `${field}.condition`, rule.trade !== null && assetSymbol(rule.trade.asset).toUpperCase() === 'WETH');
   const checkEveryMinutes = Number(rule.checkEveryMinutes ?? 0) || intervalOf({ every: null, root: draftOf(condition!, standIn) });
   if (resolver.choose.length > chosen && !(rule.trade && !action)) {
+    // No link carries a plan: one that only opened the condition would be an alert in the place of what was asked.
+    if (plan) return { form: { path: '/app/automations', text: ruleText('PLAN_OWN', language) } };
     const unfinished = draftOf(condition!, (node, side) => privateMetric(node.metric) && node[side]!.type !== 'MY_NETWORK' && node[side]!.type !== 'MY_WALLET' ? null : resolver.subject(node[side]!, node.metric, `${at}.${node.id}.${side}`, field));
     const name = rule.name ?? (action ? `${tradedName(action)} ${translate(language, 'Condition trigger')}` : translate(language, 'Alert with a condition'));
     return { form: { path: automationHandoffPath({ name, timezone, checkEveryMinutes, root: numbered(flat(unfinished)), action }) ?? '/app/automations', text: [ruleText('FORM', language, [...new Set(resolver.choose.slice(chosen))].join(', ')), ...rule.limits ? [ruleText('FORM_LIMITS', language)] : []].join(' ') } };
   }
   if (!draft || rule.trade && !action) return null;
-  const namespace = action ? action.network.startsWith('solana') ? 'solana' : 'eip155' : undefined, check = checkDraft(draft, checkEveryMinutes, timezone, ctx.now, namespace);
+  const namespace = plan ? planNamespacesOf(plan.strategy)[0]! : action ? action.network.startsWith('solana') ? 'solana' : 'eip155' : undefined, check = checkDraft(draft, checkEveryMinutes, timezone, ctx.now, namespace);
   if (!check.ok) {
     const [id, issue] = [...check.issues][0] ?? [], own = condition!.nodes.find(node => node.id === id), message = issue?.text ?? check.message;
     // What is compared with the person's own wallet was chosen there, so it is said to them and to nobody else.
@@ -903,7 +983,20 @@ function compiled(rule: RuleProposal, index: number, resolver: RuleResolver, zon
   }
   const whole = checkDraft(numbered(draft), checkEveryMinutes, timezone, ctx.now, namespace), expression: Expression = whole.ok ? whole.expression : check.expression;
   if (walletOf(expression) === 'BOTH') return { told: translate(language, 'One automation reads one wallet. Write one alert for Solana and one for the other network.') };
-  return finished({ ...conditionInput({ expression, action, timezone, name: 'x' }), limits, expiresAt } as AutomationInput);
+  return finished({ ...conditionInput({ expression, action, timezone, name: 'x' }), ...plan ? { action: plan } : {}, limits, expiresAt } as AutomationInput);
+}
+/** What one occurrence of a plan moves, where a limit can count it: one amount of an asset with a plain symbol. */
+const recorded = (strategy: StrategyInput) => { const moved = movedOf(strategy); return moved && recordableSpend(moved.asset) ? moved : null; };
+/** The plan a RECURRING_PLAN repeats: the one on screen now, or the one of the proposal it takes the place of. Without one the model is told to write it first; one that cannot be repeated is said to the person, by its step. */
+function planned(rule: RuleProposal, index: number, ctx: RuleContext, field: string): PlanAction | { readonly told: string; readonly plan: true } {
+  // A proposal that is changed keeps what it repeats, whatever the plan on screen became since, unless this message changed that plan too. Then it is the plan or its refusal, never the older one.
+  const { plan, shown = [] } = ctx, before = shown[index] ? planBy(shown[index]) : null, action: PlanAction | null = before && !plan?.written ? before : plan?.ok ? { kind: 'PLAN', strategy: plan.strategy } : null;
+  if (!action) return plan && !plan.ok && (plan.text || plan.open) ? { told: plan.text ?? ruleText('PLAN_OPEN', ctx.language), plan: true }
+    : refuse('PLAN_MISSING', field, 'there is no operation in the plan to repeat. Write it first with its own tool, whole and as the user said it, and call this again in the same answer');
+  const read = readPlan(action.strategy);
+  if (!read.ok) return { told: planRefusalText(read, action.strategy, ctx.language), plan: true };
+  if (rule.limits?.amount && !recorded(action.strategy)) return refuse('AUTOMATION_PLAN_AMOUNT_LIMIT', `${field}.limits.amount`, 'this plan moves more than one asset, so no amount limit can count it. Offer the user a limit of times instead');
+  return action;
 }
 /**
  * The proposals of a call. All of them or none: while one needs an answer nothing is shown, so the person never creates half of what they asked. A mistake of the call is said first, then what has to be
@@ -911,6 +1004,8 @@ function compiled(rule: RuleProposal, index: number, resolver: RuleResolver, zon
  */
 export function proposeRules(call: ProposeCall, ctx: RuleContext, picks: readonly RulePick[] = []): RulesOutcome {
   const context = call.replaces ? ctx : { ...ctx, shown: [] }, resolver = new RuleResolver(context, picks), pending = { call, picks }, rules = withPicked(call.rules, picks);
+  // The plan is repeated whole, so two of these would each make every payment of it.
+  if (rules.filter(rule => rule.kind === 'RECURRING_PLAN').length > 1) return { kind: 'INVALID', code: 'PLAN_TWICE', field: 'rules', detail: 'one RECURRING_PLAN per call: each repeats the whole plan, so two would make every payment twice. Tell the user that FloFi sets up one at a time, and prepare the first with only its own operation in the plan' };
   const token = tokenAsked(rules, context, picks);
   if (token) return { ...token, pending };
   const network = networkAsked(rules, context);
@@ -940,10 +1035,10 @@ export function proposeRules(call: ProposeCall, ctx: RuleContext, picks: readonl
     if (resolver.asked) return { kind: 'ASK', text: resolver.asked.text, options: resolver.asked.options, pending: resolver.asked.options.length ? pending : null, recall: resolver.asked.recall, ...resolver.asked.tokens ? { tokens: resolver.asked.tokens } : {} };
     const items: RuleItem[] = [];
     for (const [i, result] of results.entries()) {
-      if (result && 'told' in result) return { kind: 'ASK', text: result.told, options: [], pending: null, recall: RULE_RECALL.TOLD };
+      if (result && 'told' in result) return { kind: 'ASK', text: result.told, options: [], pending: null, recall: result.plan ? RULE_RECALL.PLAN : RULE_RECALL.TOLD };
       if (result && 'form' in result) return { kind: 'FORM', ...result.form, recall: RULE_RECALL.FORM };
       if (!result) return { kind: 'INVALID', code: 'CONDITION_INVALID', field: `rules[${i}]`, detail: 'FloFi could not read every part of it' };
-      items.push({ input: result.input, notes: [...unwritten(rules[i]!, result.input, ctx), ...tokensUnsaid(rules[i]!, context, picks), ...protocolUnsaid(rules[i]!, context)], recall: proposalRecall(result.input) });
+      items.push({ input: result.input, notes: [...keptPlan(rules[i]!, i, context), ...unwritten(rules[i]!, result.input, ctx), ...tokensUnsaid(rules[i]!, context, picks), ...protocolUnsaid(rules[i]!, context)], recall: proposalRecall(result.input) });
     }
     return { kind: 'PROPOSALS', items, replaces: call.replaces };
   } catch (cause) {
@@ -962,6 +1057,8 @@ export function rulesPendingOf(value: unknown, now = Date.now()): RulesPending |
   if (!read?.ok || read.call.op !== 'PROPOSE' || !Array.isArray(kept!.picks) || kept!.picks.length > RULE_LIMITS.nodes) return null;
   return kept!.picks.every(pick => pick && typeof pick === 'object' && typeof pick.at === 'string' && Boolean(pick.subject) !== Boolean(pick.asset)) ? { call: read.call, picks: kept!.picks } : null;
 }
+/** Whether a call repeats the plan on screen, which its surface then reads first. */
+export const repeatsPlan = (call: AutomationCall | DismissCall): boolean => call.op === 'PROPOSE' && call.rules.some(rule => rule.kind === 'RECURRING_PLAN');
 /** The networks a call names, as the text a surface loads their official swap catalogs from (`ensureCopilotCatalogs`): without a catalog FloFi cannot tell one exact token from another. */
 export function callNetworks(call: AutomationCall | DismissCall): string {
   const networks = new Set<string>(), add = (name: RuleNetwork | null | undefined) => { if (name) networks.add(networkIdentity(name)!.name); }, nodes = (condition: RuleCondition | null) => { for (const node of condition?.nodes ?? []) if (node.type === 'COMPARE') for (const side of [node.about, node.against]) if (side && 'network' in side) add(side.network); };

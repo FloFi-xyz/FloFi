@@ -60,7 +60,7 @@ describe('the worker\'s automation sweep', () => {
     h.set('2026-10-19T08:00:30Z');
     await dispatchAutomations(h.rt(), createPostgresWorkQueue({ db: t.db, ownerId: 'w', tenantId: 'default' }), createLogger({ service: 'test', sink: () => undefined }), 'w');
     for (const { occurrenceId } of (await h.service().overview(OWNER_A)).pending) await h.service().open(OWNER_A, occurrenceId);
-    const awaiting = (await h.store.awaitingApproval(50)).length;
+    const awaiting = (await h.store.awaitingApproval(50, 0)).length;
     const { statements, depth } = await far.measure(() => sweepAutomations(h.rt(far.db)));
     // Before: 30 (a locked transaction for each approval, every minute). Now two statements, however many wait.
     expect(awaiting).toBe(7); expect(depth).toBeGreaterThan(0); expect(statements).toBeLessThanOrEqual(11);

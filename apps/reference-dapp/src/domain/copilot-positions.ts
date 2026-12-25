@@ -14,7 +14,7 @@ import { ARBITRUM_ONE_TRANSFER, BASE_MAINNET_TRANSFER, ETHEREUM_MAINNET_TRANSFER
   UNISWAP_CATALOG_DEPLOYMENTS, uniswapCatalogDeployment } from '@defi-workflow-engine/action-registry';
 import type { ConcentratedLiquidityManagement } from '@defi-workflow-engine/workflow-contracts';
 import { LIQUIDITY_POSITION_OPERATIONS, liquidityPositionKey, liquidityPositionRefValid, type LiquidityPositionManageability, type LiquidityPositionOperation,
-  type LiquidityPositionRef, type LiquidityPositionView } from './liquidity-positions';
+  type LiquidityPositionProtocol, type LiquidityPositionRef, type LiquidityPositionView } from './liquidity-positions';
 import { formatTokenAmount } from './jupiter-authoring';
 import { copilotNetworksMentioned, networkIdentity, type CopilotNetworkId } from './network-registry';
 import { SOLANA_LIQUIDITY_DEFAULT_SLIPPAGE } from './solana-liquidity-authoring';
@@ -37,7 +37,7 @@ const token = (value: unknown) => !!value && typeof value === 'object' && typeof
   && /^[\x20-\x7e]{1,24}$/.test((value as { symbol: string }).symbol) && typeof (value as { address?: unknown }).address === 'string'
   && Number.isSafeInteger((value as { decimals?: unknown }).decimals) && (value as { decimals: number }).decimals >= 0 && (value as { decimals: number }).decimals <= 36;
 const pair = (value: unknown, ok: (item: unknown) => boolean) => Array.isArray(value) && value.length === 2 && value.every(ok);
-const MANAGEABILITY_REASONS = ['POOL_NOT_VERIFIED', 'LEGACY_POSITION_TOKEN', 'DELEGATED_POSITION_TOKEN', 'REWARDS_UNSUPPORTED'];
+const MANAGEABILITY_REASONS = ['POOL_NOT_VERIFIED', 'LEGACY_POSITION_TOKEN', 'DELEGATED_POSITION_TOKEN', 'REWARDS_UNSUPPORTED', 'READ_ONLY_PROTOCOL'];
 /** A strict shape check of one discovery view (a surface hands the engine only views that pass it). */
 export function liquidityViewValid(value: unknown): value is LiquidityPositionView {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -54,7 +54,7 @@ export function liquidityViewValid(value: unknown): value is LiquidityPositionVi
     && Array.isArray(v.operations) && (v.operations as unknown[]).every(op => (LIQUIDITY_POSITION_OPERATIONS as readonly unknown[]).includes(op))
     && typeof v.observedAt === 'string' && (v.observedAtHeight === null || Number.isSafeInteger(v.observedAtHeight));
 }
-const LIQUIDITY_PROTOCOLS = new Set(['Uniswap V3', 'Orca Whirlpools']);
+const LIQUIDITY_PROTOCOLS = new Set(['Uniswap V3', 'Orca Whirlpools', 'Raydium CLMM']);
 const ownerKey = (namespace: 'eip155' | 'solana', address: string) => namespace === 'eip155' ? address.toLowerCase() : address;
 /**
  * One wallet's discovery answer (`PositionScan[]`) as conversation facts: only the verified liquidity views that wallet owns. A network the scan
@@ -94,7 +94,7 @@ export const positionOwnersKey = (owners: { readonly evm: string | null; readonl
 
 // ── Display (EN/PT): verified values only; an amount FloFi could not verify is "unavailable", never 0 ───────────────────────────────────────
 export const positionKey = (view: Pick<LiquidityPositionView, 'ref'>) => liquidityPositionKey(view.ref);
-export const protocolName = (protocol: LiquidityPositionRef['protocol']) => protocol === 'ORCA' ? 'Orca' : 'Uniswap v3';
+export const protocolName = (protocol: LiquidityPositionRef['protocol']) => protocol === 'ORCA' ? 'Orca' : protocol === 'RAYDIUM' ? 'Raydium' : 'Uniswap v3';
 /** Pool fee in hundredths of a basis point as a percentage ("500" → "0.05"). */
 export const feePercent = (feeTier: number) => String(feeTier / 10_000);
 export const pairName = (view: Pick<LiquidityPositionView, 'token0' | 'token1'>) => `${view.token0.symbol}/${view.token1.symbol}`;
@@ -209,7 +209,7 @@ export function ordinalNamed(text: string, ordinal: CopilotOrdinal): boolean {
 }
 /** A short answer to FloFi's own question about a position. Anything longer or different goes to the interpreter. */
 export type PositionAnswer = { readonly kind: 'ORDINAL'; readonly ordinal: CopilotOrdinal } | { readonly kind: 'NETWORK'; readonly network: CopilotNetworkId }
-  | { readonly kind: 'PROTOCOL'; readonly protocol: LiquidityPositionRef['protocol'] } | { readonly kind: 'PAIR'; readonly assets: readonly [string, string] }
+  | { readonly kind: 'PROTOCOL'; readonly protocol: LiquidityPositionProtocol } | { readonly kind: 'PAIR'; readonly assets: readonly [string, string] }
   | { readonly kind: 'PERCENT'; readonly percent: string } | { readonly kind: 'ALL' } | { readonly kind: 'FEES' } | { readonly kind: 'CLOSE' };
 const HALF = /^(?:(?:the\s+|a\s+)?half(?:\s+of\s+it)?|(?:a\s+)?metade(?:\s+dela|\s+disso)?)$/;
 const ALL = /^(?:all(?:\s+of\s+it)?|everything|the\s+whole\s+thing|all\s+\(exit\)|exit|tudo(?:\s+mesmo)?|toda(?:\s+ela)?|tudo\s+\(sair\)|sair|sai)$/;
@@ -291,6 +291,7 @@ export function positionNetworksText(language: CopilotLanguage): string {
 }
 /** The default slippage bound of a position's network profile (Uniswap catalog profiles; the Orca mainnet pool's policy). */
 export function positionSlippageBps(ref: Pick<LiquidityPositionRef, 'protocol' | 'chain'>): number | null {
+  if (ref.protocol === 'RAYDIUM') return null;
   if (ref.protocol === 'ORCA') return Number(SOLANA_LIQUIDITY_DEFAULT_SLIPPAGE);
   return uniswapCatalogDeployment(ref.chain)?.defaultSlippageBps ?? null;
 }

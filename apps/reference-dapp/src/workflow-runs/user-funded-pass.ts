@@ -187,12 +187,14 @@ export async function userFundedPass(deps: UserFundedPassDeps, run: RunRecord): 
     deps.log('workflow_run.group_blocked', { run: run.runId, group: g.groupIndex, code, partial, unanswered });
     return moved ? settled(moved) : { ...settled(run), progressed: true };
   };
+  // BUILD-FLOFI-AUTOMATION-COMPLETE-001: the first request of an automation is over with its occurrence: no wallet can be asked for it any more, so it ends like one whose run expired, with the same proofs.
+  const lapsed = run.requester?.kind === 'AUTOMATION_RULE' && run.expiresAt > now && g.groupIndex === 0 && (g.state === 'PLANNED' || g.state === 'PREPARED') && await deps.store.automationFirstStepClosed(run, now), over = lapsed || run.expiresAt <= now;
   // KAN-20 (C.4, H1 + H3): an unsigned Solana Batch Payment preparation past its validity (or at the run's expiry) may still land: its owner's wallet
   // may have signed it and broadcast it outside FloFi. Until the chain decides, it stays PREPARED (never offered again: its answer is refused after
   // `validUntil`) and the run is never failed or planned again; once its blockhash provably expired, the owner's history decides. A copy that landed,
   // or a window no scan can cover, stops the group and HALTS the run (the owner checks the wallet's activity and ends it): never prepared twice.
   // MASTER-002 (P04): the same for a step FloFi Wallet signs as its own group. MASTER-003 (P03): and for every other Solana group.
-  if (g.state === 'PREPARED' && settlesEarlierSolanaRequest(g.prepared) && (g.validUntil !== null && g.validUntil <= now || run.expiresAt <= now)) {
+  if (g.state === 'PREPARED' && settlesEarlierSolanaRequest(g.prepared) && (g.validUntil !== null && g.validUntil <= now || over)) {
     const settlement: SolanaBatchSettlement = deps.userFunded ? await settleExpiredSolanaBatch(deps.userFunded, g.prepared!) : { outcome: 'UNKNOWN' };
     const outcome = settlement.outcome;
     deps.log('workflow_run.solana_batch_earlier_request', { run: run.runId, group: g.groupIndex, outcome });
@@ -210,17 +212,19 @@ export async function userFundedPass(deps: UserFundedPassDeps, run: RunRecord): 
   // BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P04): a batch the wallet was given and never answered for is looked for on the chain as soon as it can no longer
   // execute, not called unknown days later: the answer may only have been lost on the way.
   if (batchAnswerLost(g, now)) {
-    const answer = await lostBatchAnswer(deps, run, g, run.expiresAt <= now);
+    const answer = await lostBatchAnswer(deps, run, g, over);
     if (answer === 'RECOVERED') return { ...settled(run), progressed: true };
     // Expired before the chain could say (a deadline not final yet, a provider that did not answer): asked again for an hour, never closed as unknown for that.
-    const since = Math.max(run.expiresAt.getTime(), g.validUntil?.getTime() ?? 0);
-    if (run.expiresAt <= now && (answer === 'OPEN' || answer === 'UNREAD') && now.getTime() < since + LOST_ANSWER_PATIENCE_MS) return settled(run, ADVANCE_TRANSIENT_RETRY_MS);
-    if (run.expiresAt <= now) return block('WORKFLOW_RUN_EXPIRED', { neverRan: answer === 'NOT_EXECUTED' });
+    // One that ends with its occurrence is waited for as long from that moment.
+    const patient = lapsed ? !await deps.store.automationFirstStepClosed(run, new Date(now.getTime() - LOST_ANSWER_PATIENCE_MS))
+      : now.getTime() < Math.max(run.expiresAt.getTime(), g.validUntil?.getTime() ?? 0) + LOST_ANSWER_PATIENCE_MS;
+    if (over && (answer === 'OPEN' || answer === 'UNREAD') && patient) return settled(run, ADVANCE_TRANSIENT_RETRY_MS);
+    if (over) return block('WORKFLOW_RUN_EXPIRED', { neverRan: answer === 'NOT_EXECUTED' });
   }
   // At the run's expiry a group nobody signed yet is blocked — never one the owner's wallet may still be confirming: a wallet batch inside its
   // validity (`groupInFlight`) executes if the owner confirms before its on-chain deadline, and that answer must still be taken. It is blocked
   // only once its validity passed (the deadline then reverts any late confirmation). Nothing AUTHORIZED is blocked for expiry (already signed).
-  if ((g.state === 'PLANNED' || g.state === 'PREPARED') && run.expiresAt <= now && !groupInFlight(g, now)) return block('WORKFLOW_RUN_EXPIRED');
+  if ((g.state === 'PLANNED' || g.state === 'PREPARED') && over && !groupInFlight(g, now)) return block('WORKFLOW_RUN_EXPIRED');
   switch (g.state) {
     case 'PLANNED': return settled(run, OWNER_WAIT_MS, false, 'OWNER_SIGNS_GROUP');
     case 'PREPARED':

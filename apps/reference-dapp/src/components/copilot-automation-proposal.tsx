@@ -3,13 +3,15 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { automationOverview, createAutomation } from '../app/automation-action';
 import { useSlow, WaitingLine } from '../appv2/waiting';
-import { movedBy, type AutomationInput } from '../automations/definition';
+import { movedBy, planBy, type AutomationInput } from '../automations/definition';
 import { networkIdentity } from '../domain/network-registry';
 import { EXECUTION_ROUTES, quoteOfNetwork } from '../automations/assets';
 import { SUPPLY_PROTOCOL } from '../automations/supply';
 import type { CapabilityView } from '../automations/views';
 import { inTimeZone, saysHours, timeZoneOf } from '../domain/automation-zone';
 import { accountProblem } from '../domain/account-action-text';
+import { movedOf } from '../automations/plan';
+import { PlanSummary } from './automation-plan';
 import { amountAsset, AUTOMATION_RECALL, changeText, type AutomationReport } from '../domain/automation-changes';
 import { alertOf } from '../domain/automation-rules';
 import { automationCapabilityIssue, automationWalletKind } from '../domain/copilot-automation';
@@ -17,7 +19,9 @@ import type { WorkflowOwner } from '../domain/saved-workflow';
 import { useLocale } from '../i18n/locale';
 import { priceDifferenceLabel } from '../domain/slippage-policy';
 import { alertRequest } from '../domain/market-monitoring-chat';
-import { ERROR_TEXT, expressionLine, RECURRING_DEPOSIT } from '../automations/explain';
+import { ERROR_TEXT, expressionLine, RECURRING_DEPOSIT, RECURRING_PLAN, scheduleText } from '../automations/explain';
+import { fieldsOfSchedule } from '../domain/schedule-fields';
+import { ScheduleOutlook } from './schedule-fields';
 import { predicatesOf } from '../automations/expression';
 import { NO_LIMITS } from '../automations/limits';
 import { sameToken } from '../domain/automation-token';
@@ -151,8 +155,8 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
   /** The trade cannot be prepared and the condition alone could still be watched here, which the chat has no message for. */
   const watchable = Boolean(!toAlert && expression && tokenAction && known && (issue || live.status === 'unavailable')) && automationCapabilityIssue({ ...input, action: null } as AutomationInput, known!) === null;
   const route = action?.kind === 'ROUTE' ? known?.routes.find(r => r.network === action.network && r.asset === action.asset && (action.asset !== 'BTC' || r.quote === action.quote && r.side === action.side)) : null;
-  const deposit = action?.kind === 'SUPPLY' ? action : null, moved = movedBy(input);
-  const kind = deposit ? RECURRING_DEPOSIT : input.kind === 'SCHEDULED_DCA' ? action?.kind === 'ROUTE' && action.side === 'SELL' ? 'Recurring sale' : 'Recurring buy' : input.kind === 'PRICE_TRIGGER' ? expression ? 'Condition trigger' : 'Price trigger' : 'Daily watch';
+  const deposit = action?.kind === 'SUPPLY' ? action : null, moved = movedBy(input), plan = planBy(input), spent = plan ? movedOf(plan.strategy)?.asset : moved && amountAsset(moved);
+  const kind = deposit ? RECURRING_DEPOSIT : plan && input.kind === 'SCHEDULED_DCA' ? RECURRING_PLAN : input.kind === 'SCHEDULED_DCA' ? action?.kind === 'ROUTE' && action.side === 'SELL' ? 'Recurring sale' : 'Recurring buy' : input.kind === 'PRICE_TRIGGER' ? expression ? 'Condition trigger' : 'Price trigger' : 'Daily watch';
   // Only a draft that executes a route can run automatically; a watch or a notify-only trigger has nothing to delegate.
   const canDelegate = delegationReady && !expression && action?.kind === 'ROUTE' && action.asset !== 'TOKEN' && action.asset !== 'BTC';
   const condition = input.kind === 'PRICE_TRIGGER' ? input.condition ?? null : null, every = condition?.checkEveryMinutes ?? expression?.checkEveryMinutes ?? null;
@@ -167,9 +171,7 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
     <h3>{t(kind)}</h3>
     <dl className="simulation-summary-values">
       {asset && <div><dt>{t('Asset')}</dt><dd>{asset}</dd></div>}
-      {'schedule' in input && <div><dt>{t('Schedule')}</dt><dd>{input.schedule.frequency === 'WEEKLY'
-        ? t('Every {0} at {1} ({2})', t(['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'][(input.schedule.weekday ?? 1) - 1]!), input.schedule.time, zone)
-        : t('Every day at {0} ({1})', input.schedule.time, zone)}</dd></div>}
+      {'schedule' in input && <div><dt>{t('Schedule')}</dt><dd>{scheduleText({ schedule: input.schedule, timezone: zone }, language === 'PT' ? 'PT' : 'EN')}</dd></div>}
       {input.kind === 'PRICE_TRIGGER' && <><div><dt>{t('Condition')}</dt><dd>{expression ? expressionLine({ expression, timezone: zone }, language === 'PT' ? 'PT' : 'EN') : condition && 'percent' in condition
         ? t(condition.type === 'PERCENT_DROP' ? 'Price falls {0}% from ${1}' : 'Price rises {0}% from ${1}', condition.percent, condition.reference)
         : condition && <>{t(condition.type === 'PRICE_BELOW' ? 'Price falls below' : 'Price rises above')} ${condition.threshold}</>}</dd></div>
@@ -184,9 +186,10 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
       {deposit && <><div><dt>{t('Action')}</dt><dd>{t('Deposit {0}', `${deposit.amount} ${deposit.asset}`)}</dd></div>
         <div><dt>{t('Protocol')}</dt><dd>{SUPPLY_PROTOCOL}</dd></div>
         <div><dt>{t('Network')}</dt><dd>{t(networkIdentity(deposit.network)?.name ?? deposit.network)}</dd></div></>}
+      {plan && <div><dt>{t('Action')}</dt><dd><PlanSummary plan={plan.strategy}/></dd></div>}
       {notifyOnly && <div><dt>{t('Action')}</dt><dd>{t('Notify me only')}</dd></div>}
       {input.kind !== 'DAILY_WATCH' && <>
-        {input.limits.maxAmountPerPeriod && <div><dt>{t('Max amount per period')}</dt><dd>{input.limits.maxAmountPerPeriod.amount}{moved && ` ${amountAsset(moved)}`} / {t(input.limits.maxAmountPerPeriod.period.toLowerCase())}</dd></div>}
+        {input.limits.maxAmountPerPeriod && <div><dt>{t('Max amount per period')}</dt><dd>{input.limits.maxAmountPerPeriod.amount}{spent && ` ${spent}`} / {t(input.limits.maxAmountPerPeriod.period.toLowerCase())}</dd></div>}
         {input.limits.maxOccurrencesPerPeriod && <div><dt>{t('Max proposals per period')}</dt><dd>{input.limits.maxOccurrencesPerPeriod.count} / {t(input.limits.maxOccurrencesPerPeriod.period.toLowerCase())}</dd></div>}
         {input.limits.cooldownMinutes > 0 && <div><dt>{t('Cooldown (minutes)')}</dt><dd>{input.limits.cooldownMinutes}</dd></div>}
         {!notifyOnly && input.limits.maxSlippageBps !== null && <div><dt>{t('Max price difference limit')}</dt><dd>{priceDifferenceLabel(input.limits.maxSlippageBps)}</dd></div>}
@@ -195,6 +198,7 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
       {/* BUILD-FLOFI-UX-AUTOMATION-001: the wallet that will own the rule (and approve its proposals) is named before Create. */}
       {!created && owner && <div><dt>{t(owner.namespace === 'solana' ? 'Solana wallet' : 'EVM wallet')}</dt><dd>{`${owner.address.slice(0, owner.namespace === 'solana' ? 4 : 6)}…${owner.address.slice(-4)}`}</dd></div>}
     </dl>
+    {!created && 'schedule' in input && <ScheduleOutlook fields={fieldsOfSchedule(input.schedule)} timezone={zone}/>}
     {!created && onZone && saysHours(input) && <ZoneChoice value={zone} disabled={busy || sent} onChange={onZone}/>}
     {/* The sentence shortens an address, and anyone can make a token with that symbol and those ends: each one is named whole before Create, as on the Automations page. */}
     {expression && expressionTokens(expression).filter(token => !sameToken(token, tokenAction?.token)).map(token => <TokenIdentity key={`${token.network}:${token.mint}`} token={token}/>)}
@@ -234,7 +238,7 @@ export function CopilotAutomationProposal({ input, owner, proof, walletKind = nu
     </div>}
   </section>;
 }
-/** The end as it was said: a day of the form is a day in UTC, and one from the chat is the last minute of a day on the clock of the automation. */
+/** The end as it was said: the last minute of a day on the clock of the automation. One saved by an earlier form is midnight in UTC, and is shown as that. */
 const endText = (iso: string, zone: string, language: string): string => iso.endsWith('T00:00:00Z') ? iso : `${new Intl.DateTimeFormat(language === 'PT' ? 'pt-BR' : 'en-GB', { timeZone: zone, dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso))} (${zone})`;
 /** One proposal on screen. `proposalId`: its own, so creating one never answers for another (`createAutomation` is idempotent on it). */
 export type AutomationProposalCard = { readonly proposalId: string; readonly input: AutomationInput; readonly ruleId?: string | undefined; readonly notes?: readonly string[] | undefined };

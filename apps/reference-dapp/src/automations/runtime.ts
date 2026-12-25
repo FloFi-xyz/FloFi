@@ -56,10 +56,11 @@ export type AutomationSeams = { readonly runtime?: EngineRuntime; readonly price
   /** CG-008: the tests' token source (default: CoinGecko where its server-side key is configured on this process, else none). */
   readonly tokens?: TokenPriceSource | null;
   /** BUILD-FLOFI-DEFI-INTELLIGENCE-001: the tests' yield port and wallet snapshot reader (default: this deployment's own, loaded on first use), or null for none. */
-  readonly yields?: YieldReadPort | null; readonly portfolio?: PortfolioReader | null; /** All readings at once, instead of the sources above. */ readonly conditions?: ConditionObserver;
+  readonly yields?: YieldReadPort | null; readonly portfolio?: PortfolioReader | null; /** The daily closes of an asset (default: CoinGecko, where its key is configured). */ readonly history?: PriceHistoryPort | null; /** All readings at once, instead of the sources above. */ readonly conditions?: ConditionObserver;
   /** KAN-114: whether an Aave reserve takes a deposit now, instead of the yield port above. */ readonly reserves?: ReserveReader | null;
   /** BUILD-FLOFI-POSITION-GUARDIAN-001: the tests' own readings of Guardians, what a wallet's open work needs, and what builds a workflow (default: this deployment's own). */
-  readonly guardians?: GuardianObserver; readonly commitments?: CommitmentReader | null; readonly prepareGuardian?: PrepareGuardian };
+  readonly guardians?: GuardianObserver; readonly commitments?: CommitmentReader | null; /** What was traded in a pool (default: CoinGecko, where its key is configured). */ readonly volumes?: PoolVolumeReader | null;
+  /** What a wallet can claim on Aave (default: this deployment's own networks). */ readonly rewards?: AaveRewardReader | null; readonly prepareGuardian?: PrepareGuardian };
 /**
  * BUILD-FLOFI-RELIABILITY-FIX-001 (P04-B): why this process has no Telegram notifier (the channel configuration's own refusal code), or null when it
  * has one. In the standard topology the Railway worker is the only automation processor (no cron calls the web dispatch), so a worker without the
@@ -108,6 +109,12 @@ export function channelNotifier(env: Env, host: AutomationHost, now: () => Date,
  */
 import { cloakHandoffOrigin } from '../server/deployment.ts';
 import { yieldProviderMode } from '../server/yield-provider-config.ts';
+import { createPriceHistory, type PriceHistoryPort } from '../server/price-history.ts';
+import { coinGeckoOnchain } from '../server/coingecko-onchain.ts';
+import { coinGeckoConfig } from '../server/market-overview.ts';
+import type { AaveRewardReader } from '../server/aave-rewards.ts';
+import { poolVolumeReader, type PoolVolumeReader } from '../server/pool-volume.ts';
+import { openingsOf } from '../server/position-openings.ts';
 export type AutomationWorkRuntime = { readonly privateSchedules?: boolean; readonly origin: string; readonly host: AutomationHost; readonly store: AutomationStore; readonly handoffs: HandoffStore;
   readonly price: PriceSource; readonly notifier: ChannelNotifier | null; readonly log: AutomationLogger; readonly now: () => Date;
   /** CG-008: CoinGecko observations of Solana tokens by exact mint, or null where this process has no CoinGecko configuration. */
@@ -151,13 +158,20 @@ const observers = new WeakMap<object, SharedReads>();
  * seams get their own.
  */
 function readsOf(env: Env, price: PriceSource, tokens: TokenPriceSource | null, seams: AutomationSeams, slotWaitMs: number | null): SharedReads {
-  const own = Object.keys(seams).some(key => key === 'price' || key === 'tokens' || key === 'yields' || key === 'portfolio' || key === 'fetch'), held = own ? undefined : observers.get(env);
+  const own = Object.keys(seams).some(key => key === 'price' || key === 'tokens' || key === 'history' || key === 'yields' || key === 'portfolio' || key === 'fetch'), held = own ? undefined : observers.get(env);
   if (held) return held;
   const deps: ConditionObserverDeps = { price, tokens, yields: seams.yields !== undefined ? seams.yields : own ? null : deploymentYields(env), yieldHistory: seams.yields ? true : yieldHistory(env),
+    history: seams.history !== undefined ? seams.history : own ? null : createPriceHistory({ env }),
     portfolio: seams.portfolio !== undefined ? seams.portfolio : own ? null : deploymentPortfolio(env), ...slotWaitMs === null ? {} : { slotWaitMs } };
   const sources = createReadSources(deps), shared: SharedReads = { deps, sources, conditions: createConditionObserver(deps, sources) };
   if (!own) observers.set(env, shared);
   return shared;
+}
+/** What a wallet can claim on Aave, loaded on first use as the portfolio is. */
+function deploymentRewards(env: Env): AaveRewardReader {
+  let loaded: Promise<AaveRewardReader> | null = null;
+  const load = () => loaded ??= import('../server/aave-rewards.ts').then(({ deploymentAaveRewards }) => deploymentAaveRewards(env)).catch((error: unknown) => { loaded = null; throw error; });
+  return async (...asked) => (await load())(...asked);
 }
 /** What the wallet's own open work still needs of its balances, from this deployment's records. Read only. */
 const deploymentCommitments = (env: Env, host: AutomationHost): CommitmentReader => ({ namespace, address }, now) => namespace === 'eip155' || namespace === 'solana'
@@ -171,7 +185,8 @@ export function automationWorkRuntime(env: Env, settings: Pick<AutomationConfig,
   const direct = price.id === 'chainlink' && !seams.price ? sharedPriceSource(price) : price;
   return { privateSchedules: cloakHandoffOrigin(env) === settings.origin, origin: settings.origin, host, store: createPgAutomationStore(host.db, host.tenantId), handoffs: createPgHandoffStore(host.db, host.tenantId),
     price: direct, notifier: channelNotifier(env, host, now, seams), log, now, tokens, conditions: seams.conditions ?? conditions,
-    guardians: seams.guardians ?? createGuardianObserver({ ...deps, sources, commitments }), commitments, reserves: seams.reserves !== undefined ? seams.reserves : deps.yields ? reserveReader(deps.yields) : null,
+    guardians: seams.guardians ?? createGuardianObserver({ ...deps, sources, commitments, volumes: seams.volumes !== undefined ? seams.volumes : seams.fetch || !coinGeckoConfig(env) ? null : poolVolumeReader(coinGeckoOnchain),
+      openings: owner => openingsOf(host.db, host.tenantId, owner), rewards: seams.rewards !== undefined ? seams.rewards : Object.keys(seams).length ? null : deploymentRewards(env) }), commitments, reserves: seams.reserves !== undefined ? seams.reserves : deps.yields ? reserveReader(deps.yields) : null,
     authorized: async (owner, account) => await accountOfWallet(host.db, host.tenantId, owner) === account,
     tokenCheck: seams.tokens !== undefined ? seams.tokens : seams.fetch ? market.tokens : creationPriceCheck(env) };
 }

@@ -27,6 +27,7 @@ import { portugueseAuthoring } from './pt-authoring';
 import { productPortuguese } from './pt-product';
 import { domainPortuguese } from './pt-domain';
 import { portugueseWallets } from './pt-wallets';
+import { portugueseAutomationComplete } from './pt-automation-complete';
 import { portugueseAutomations } from './pt-automations';
 import { portugueseAutomationConditions } from './pt-automation-conditions';
 import { portugueseConditionEditor } from './pt-condition-editor';
@@ -459,6 +460,8 @@ export const portuguese: Readonly<Record<string, string>> = {
   ...portugueseBitcoinOriginRuns,
   // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin conversion from MCP, a channel or the Developer API on /approve (new keys).
   ...portugueseBitcoinOriginAgents,
+  // BUILD-FLOFI-AUTOMATION-COMPLETE-001: calendars, reused rules, more actions and conditions of automations (new keys).
+  ...portugueseAutomationComplete,
   // BUILD-FLOFI-LIQUIDITY-LIFECYCLE-001: position Review row values; last, so their templates never shadow another message.
   ...portugueseLiquidityPositionValues,
 };

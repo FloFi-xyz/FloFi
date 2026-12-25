@@ -210,7 +210,7 @@ describe('a saved rule’s condition', () => {
   it('is read whole, or said to be from a newer FloFi, never cut to what this page knows', () => {
     expect(ruleCondition(rule(undefined))).toEqual({ kind: 'NONE' }); expect(ruleCondition(rule(WHOLE))).toEqual({ kind: 'READABLE', expression: WHOLE }); expect(ruleCondition(rule(null))).toEqual({ kind: 'NEWER' });
     // The API can already read a metric this page does not know: its own words are shown.
-    const newer = { version: 1, checkEveryMinutes: 15, root: { op: 'IS', id: 'c1', metric: 'VOLATILITY', comparison: 'GT', value: '1', subject: {} } }, words = { EN: 'the volatility is above 1%', PT: 'a volatilidade está acima de 1%' };
+    const newer = { version: 1, checkEveryMinutes: 15, root: { op: 'IS', id: 'c1', metric: 'SHARPE', comparison: 'GT', value: '1', subject: {} } }, words = { EN: 'the volatility is above 1%', PT: 'a volatilidade está acima de 1%' };
     expect(ruleCondition(rule(newer))).toEqual({ kind: 'NEWER' }); expect(ruleConditionText(rule(newer, words), 'PT')).toBe('Se a volatilidade está acima de 1%');
     expect(ruleConditionText(rule(null), 'EN')).toBe('This condition needs a newer version of FloFi. It is not checked'); expect(ruleConditionText(rule(WHOLE), 'EN')).toBe(`If ${expressionText(WHOLE, 'EN', TZ)}`); expect(ruleConditionText(rule(undefined), 'EN')).toBe('');
     // Text written by the shared wording gets the same answer: a rule this page cannot read whole is a newer one, not half a sentence.

@@ -12,9 +12,12 @@ import type { eip5792 } from '@defi-workflow-engine/reference-compiler';
 import { OWN_BATCH_SEND_MARGIN_MS, ownBatchOf } from '../user-funded/own-batch.ts';
 import type { WorkflowRunStore } from './pg-store.ts';
 
-export async function recordOwnBatch(store: Pick<WorkflowRunStore, 'atomically' | 'advanceLater'>, runId: string, input: { readonly groupIndex: number; readonly preparationId: string;
+export async function recordOwnBatch(store: Pick<WorkflowRunStore, 'atomically' | 'advanceLater' | 'byId' | 'automationRequestRefusal'>, runId: string, input: { readonly groupIndex: number; readonly preparationId: string;
   readonly hash: string }, now: Date): Promise<boolean> {
   if (!/^0x[0-9a-f]{64}$/.test(input.hash)) return false;
+  // BUILD-FLOFI-AUTOMATION-COMPLETE-001: nothing is sent for an automation that was paused, ended or withdrawn since it was prepared.
+  const run = await store.byId(runId);
+  if (!run || await store.automationRequestRefusal(run, now)) return false;
   const recorded = await store.atomically(runId, async scope => {
     if (scope.run.mode !== 'USER_FUNDED' || !['RUNNING', 'ATTENTION'].includes(scope.run.state)) return null;
     const g = (await scope.groups(runId)).find(x => x.groupIndex === input.groupIndex), request = g?.prepared?.request as eip5792.SendCallsRequest | undefined;

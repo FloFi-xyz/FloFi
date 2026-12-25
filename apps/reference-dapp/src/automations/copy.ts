@@ -16,6 +16,7 @@ import { guardianMetricText, guardianPredicateText, guardianText, guardianTypeTe
   type GuardianTargetView } from './guardian.ts';
 import { guardianReport } from './guardian-evaluator.ts';
 import { translate } from '../i18n/translate.ts';
+import { planText, runsAsWorkflow } from './plan.ts';
 import { supplyOf } from './supply.ts';
 
 export type Language = 'EN' | 'PT';
@@ -89,7 +90,7 @@ function conditionLines(language: Language, rule: RuleRecord, occurrence: Occurr
 export function notificationReply(language: Language, rule: RuleRecord, occurrence: OccurrenceRecord): { readonly text: string;
   readonly format: { readonly title: string; readonly mono?: readonly string[] } } {
   if (isGuardian(rule)) { const { text, format } = guardianNotice(language, rule, occurrence); return { text, format }; }
-  const pt = language === 'PT', name = shorten(rule.name), strategy = singleStrategy(occurrence.strategy), supplied = deposit(strategy, pt), act = supplied ?? action(strategy, pt, rule.definition.condition?.asset === 'TOKEN' ? rule.definition.condition.token : rule.definition.token ?? null);
+  const pt = language === 'PT', name = shorten(rule.name), strategy = singleStrategy(occurrence.strategy), supplied = deposit(strategy, pt), planned = runsAsWorkflow(occurrence.strategy) ? `${planText(occurrence.strategy, language, 'PAYEE')} ${pt ? '(FUNDOS REAIS)' : '(REAL FUNDS)'}` : null, act = planned ?? supplied ?? action(strategy, pt, rule.definition.condition?.asset === 'TOKEN' ? rule.definition.condition.token : rule.definition.token ?? null);
   const footer = pt ? 'Nada está autorizado: abra o FloFi, rode uma nova simulação, revise o Strategy Manifest e assine com a sua própria carteira.'
     : 'Nothing is authorized: open FloFi, run a fresh simulation, review the Strategy Manifest and sign with your own wallet.';
   if (occurrence.kind === 'WATCH') {
@@ -100,7 +101,7 @@ export function notificationReply(language: Language, rule: RuleRecord, occurren
   }
   const title = pt ? `Automação do FloFi “${name}”` : `FloFi automation “${name}”`, lines = [title];
   // What the message ends with: the wallet, what is asked of its owner, and that nothing is authorized. It always fits.
-  const ending = [walletLine(rule, strategy, pt), supplied ? `${supplied}?` : act ? (pt ? `Preparar ${act}?` : `Prepare ${act}?`) : (pt ? 'Esta automação só avisa você.' : 'This automation only notifies you.'), ...act ? [footer] : []];
+  const ending = [walletLine(rule, planned ? null : strategy, pt), planned ? (pt ? `Para você revisar e assinar: ${planned}` : `For you to review and sign: ${planned}`) : supplied ? `${supplied}?` : act ? (pt ? `Preparar ${act}?` : `Prepare ${act}?`) : (pt ? 'Esta automação só avisa você.' : 'This automation only notifies you.'), ...act ? [footer] : []];
   if (occurrence.kind === 'PRICE' && rule.definition.expression !== undefined) {
     lines[0] += pt ? ': a sua condição foi atingida.' : ': your condition is met.';
     lines.push(...conditionLines(language, rule, occurrence, NOTIFICATION_MAX - [lines[0]!, ...ending].join('\n').length - 1));

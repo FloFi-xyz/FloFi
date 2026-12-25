@@ -25,7 +25,13 @@ import { OBSERVED_ASSETS } from './trigger.ts';
  * used to value the Dashboard portfolio (BUILD-FLOFI-CHAT-E2E-DASHBOARD-UX-001). A stablecoin is valued only from its own verified feed,
  * never assumed to be $1; a deployment without that feed values it at nothing.
  */
-export const PRICE_FEED_ASSETS = Object.freeze([...OBSERVED_ASSETS, 'USDC', 'USDT'] as const);
+export const PRICE_FEED_ASSETS = Object.freeze([...OBSERVED_ASSETS, 'USDC', 'USDT', 'EUR', 'BRL'] as const);
+/**
+ * BUILD-FLOFI-AUTOMATION-COMPLETE-001 (P05): the dollar rate of the euro and of the real, for how far a coin of theirs is from its peg. They are currencies, never an asset a rule observes or a wallet holds.
+ * Both are Chainlink's own feeds on Base mainnet (its reference data directory; "EUR / USD" and "BRL / USD", 8 decimals, read on the chain 2026-12-25). A deployment that configures another address uses
+ * that one. As with every feed, the chain, the description and the decimals are asked before an answer is used, so a wrong address answers nothing.
+ */
+export const CURRENCY_FEEDS: Readonly<Record<'EUR' | 'BRL', string>> = Object.freeze({ EUR: '0xc91d87e81fab8f93699ecf7ee9b44d11e1d53f0f', BRL: '0x0b0e64c05083fdf9ed7c5d3d8262c4216efc9394' });
 export type PriceFeedAsset = (typeof PRICE_FEED_ASSETS)[number];
 
 export type PriceEvidence = 'PUBLIC_READ_ONLY' | 'MOCKED';
@@ -52,8 +58,16 @@ export interface PriceSource {
  * heartbeat plus an hour of margin. It is still only its own verified feed (never assumed to be $1); ETH, BTC and SOL keep the configured age.
  */
 export const FEED_HEARTBEAT_MAX_AGE_MS: Readonly<Partial<Record<PriceFeedAsset, number>>> = Object.freeze({ USDC: 25 * 3_600_000, USDT: 25 * 3_600_000 });
+const HOUR_MS = 3_600_000, WEEK_MS = 168 * HOUR_MS, CLOSED_MS = 48 * HOUR_MS;
+/** A Friday 22:00 UTC, when the currency markets close; they open again 48 hours later. */
+const CLOSING_MS = Date.UTC(2026, 0, 2, 22);
+/** How old the last rate of a currency may be: six hours of an open market (its feed moves on 0.1%, or every hour or few), and the whole weekend while it is closed. A holiday is not known here: the rate is then old. */
+function currencyMaxAgeMs(now: Date): number {
+  const since = ((now.getTime() - CLOSING_MS) % WEEK_MS + WEEK_MS) % WEEK_MS;
+  return 6 * HOUR_MS + (since < CLOSED_MS ? since : since < CLOSED_MS + 6 * HOUR_MS ? CLOSED_MS : 0);
+}
 /** The maximum age an observation of `asset` may have: the configured one, or the feed's heartbeat bound when that is longer. */
-export const feedMaxAgeMs = (asset: PriceFeedAsset, configuredMs: number) => Math.max(configuredMs, FEED_HEARTBEAT_MAX_AGE_MS[asset] ?? 0);
+export const feedMaxAgeMs = (asset: PriceFeedAsset, configuredMs: number, now = new Date()) => asset === 'EUR' || asset === 'BRL' ? currencyMaxAgeMs(now) : Math.max(configuredMs, FEED_HEARTBEAT_MAX_AGE_MS[asset] ?? 0);
 /** Fresh: not older than `maxAgeMs` and not more than a minute in the future. */
 export const observationFresh = (o: PriceObservation, now: Date, maxAgeMs: number) => {
   const at = Date.parse(o.observedAt);
@@ -118,7 +132,8 @@ export function scaledPrice(answer: bigint, decimals: number): string {
 export type ChainlinkConfig = { readonly rpc: RpcTransport; readonly feeds: Readonly<Partial<Record<PriceFeedAsset, string>>>; readonly maxAgeMs: number };
 const BASE_CHAIN_ID = 8453;
 /** The Chainlink source: every feed is verified on-chain (chain, description, decimals) once per process before its answers are used. */
-export function chainlinkSource(config: ChainlinkConfig): PriceSource {
+export function chainlinkSource(input: ChainlinkConfig): PriceSource {
+  const config = { ...input, feeds: { ...CURRENCY_FEEDS, ...input.feeds } };
   const verified = new Map<PriceFeedAsset, Promise<{ decimals: number; description: string }>>();
   let chain: Promise<void> | null = null;
   const call = (to: string, data: string) => config.rpc('eth_call', [{ to, data }, 'latest']);
@@ -142,7 +157,7 @@ export function chainlinkSource(config: ChainlinkConfig): PriceSource {
     }
     return v;
   };
-  const assets = PRICE_FEED_ASSETS.filter(a => Boolean(config.feeds[a]));
+  const assets = PRICE_FEED_ASSETS.filter(a => Boolean(input.feeds[a]));
   return Object.freeze({ id: 'chainlink' as const, maxAgeMs: config.maxAgeMs, assets, async observe(asset: PriceFeedAsset, now: Date): Promise<PriceResult> {
     const feed = config.feeds[asset];
     if (!feed) return { ok: false, code: 'PRICE_ASSET_UNSUPPORTED' } as const;
@@ -153,7 +168,7 @@ export function chainlinkSource(config: ChainlinkConfig): PriceSource {
       const observation: PriceObservation = { asset, priceUsd: scaledPrice(round.answer, decimals), observedAt: new Date(Number(round.updatedAt) * 1000).toISOString(),
         receivedAt: now.toISOString(), source: 'CHAINLINK', evidence: 'PUBLIC_READ_ONLY',
         provenance: { network: 'base', chainId: BASE_CHAIN_ID, feed: feed.toLowerCase(), roundId: round.roundId.toString(), description } };
-      return observationFresh(observation, now, feedMaxAgeMs(asset, config.maxAgeMs)) ? { ok: true, observation } as const : { ok: false, code: 'PRICE_STALE' } as const;
+      return observationFresh(observation, now, feedMaxAgeMs(asset, config.maxAgeMs, now)) ? { ok: true, observation } as const : { ok: false, code: 'PRICE_STALE' } as const;
     } catch (error) {
       return { ok: false, code: error instanceof Error && /^[A-Z][A-Z0-9_]{2,80}$/.test(error.message) ? error.message : 'PRICE_SOURCE_ERROR' } as const;
     }
@@ -199,6 +214,6 @@ export function fixtureSource(path: string, maxAgeMs: number, read: (path: strin
     if (units === null || units <= 0n || typeof observedAt !== 'string' || Number.isNaN(Date.parse(observedAt))) return { ok: false, code: 'PRICE_SOURCE_RESPONSE_INVALID' } as const;
     const observation: PriceObservation = { asset, priceUsd: formatScaled(units, PRICE_SCALE), observedAt: new Date(observedAt).toISOString(), receivedAt: now.toISOString(),
       source: 'FIXTURE', evidence: 'MOCKED', provenance: {} };
-    return observationFresh(observation, now, feedMaxAgeMs(asset, maxAgeMs)) ? { ok: true, observation } as const : { ok: false, code: 'PRICE_STALE' } as const;
+    return observationFresh(observation, now, feedMaxAgeMs(asset, maxAgeMs, now)) ? { ok: true, observation } as const : { ok: false, code: 'PRICE_STALE' } as const;
   } });
 }

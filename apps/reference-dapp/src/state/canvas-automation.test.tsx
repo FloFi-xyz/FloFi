@@ -5,13 +5,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AssetRouteAction } from '../automations/assets';
 import type { CapabilityView, OccurrenceView, OverviewView, RuleView } from '../automations/views';
-import { CARD_ISSUE } from '../domain/canvas-automation';
+import { CARD_ISSUE, cardCondition } from '../domain/canvas-automation';
 import type { Workflow } from '../domain/initial-workflow';
 import { HookHarness, deferred } from '../test-utils/hook-harness';
 import { keepPage, recallPage } from './page-memory';
 import { EMPTY_CANVAS_SCOPE, automationCardKey, cardProposalId, openRuleInCanvas, readAutomationCard, resetAutomationCards, useCanvasAutomationController, writeAutomationCard } from './canvas-automation';
 
-const f = vi.hoisted(() => ({ overview: vi.fn(), steps: vi.fn(), create: vi.fn(), state: vi.fn(), replace: vi.fn(), open: vi.fn(), history: vi.fn(),
+const f = vi.hoisted(() => ({ overview: vi.fn(), steps: vi.fn(), create: vi.fn(), state: vi.fn(), replace: vi.fn(), open: vi.fn(), history: vi.fn(), editRule: vi.fn(),
   asked: [] as unknown[], live: { status: 'checking' } as { status: string; text?: string; temporary?: boolean } }));
 // The live quote of a token's swap (`state/automation-tokens.ts`, tested there): here only its answer matters.
 vi.mock('./automation-tokens', () => ({ useTokenRoute: (action: unknown) => { if (action) f.asked.push(action); return action ? { ...f.live, retry() {} } : { status: 'idle', retry() {} }; } }));
@@ -19,7 +19,8 @@ vi.mock('react', async original => ({ ...await original<typeof import('react')>(
   useSyncExternalStore: (_subscribe: unknown, read: () => unknown) => read() }));
 vi.mock('../app/automation-reads', () => ({ automationSnapshot: async (owner: unknown) => ({ availability: null, overview: await f.overview(owner) }) }));
 vi.mock('../app/automation-action', () => ({ canvasAutomationSteps: f.steps, createAutomation: f.create, changeAutomationState: f.state, replaceAutomationSchedule: f.replace,
-  openAutomationOccurrence: f.open, automationHistory: f.history }));
+  openAutomationOccurrence: f.open, automationHistory: f.history, editAutomation: f.editRule }));
+vi.mock('../i18n/locale', () => ({ useLocale: () => ({ language: 'EN' }) }));
 
 const owner = { namespace: 'eip155' as const, address: '0x' + 'a'.repeat(40) }, ownerKey = `eip155:${owner.address}`, stranger = { namespace: 'eip155' as const, address: '0x' + 'b'.repeat(40) };
 const route = { kind: 'ROUTE', asset: 'ETH', side: 'BUY', network: 'base', amount: '10', slippageBps: 100 } as AssetRouteAction;
@@ -322,6 +323,29 @@ describe('Canvas Automation card: the same automation in every interface', () =>
     expect(f.replace).toHaveBeenCalledExactlyOnceWith(owner, 'rule-1', 3, { frequency: 'WEEKLY', weekday: 1, time: '10:15' });
     expect(f.create).not.toHaveBeenCalled();
     expect(readAutomationCard('w1')?.ruleId).toBe('rule-2');
+  });
+  // BUILD-FLOFI-AUTOMATION-COMPLETE-001 (P06): the condition of a saved trigger is changed here too, whole, at the version that was read.
+  it('changes a condition with several parts as the rule\'s own edit, and keeps everything else of the rule', async () => {
+    const leaf = (id: string, asset: 'ETH' | 'BTC', value: string) => ({ op: 'IS' as const, id, metric: 'PRICE' as const, comparison: 'LT' as const, value, subject: { asset } });
+    const expression = { version: 1 as const, checkEveryMinutes: 15, root: { op: 'AND' as const, id: 'g', nodes: [leaf('a', 'ETH', '3000'), leaf('b', 'BTC', '90000')] } };
+    const saved = rule({ kind: 'PRICE_TRIGGER', name: 'Both', schedule: null, condition: null, action: null, telegramEnabled: true, expression });
+    f.overview.mockResolvedValue({ ok: true, value: overview([saved]) }); f.editRule.mockResolvedValue({ ok: true, value: { ...saved, version: 4 } });
+    openRuleInCanvas(workflow, saved, owner);
+    // Nothing is being changed: the card only shows the rule.
+    expect((await settled()).change).toBeNull();
+    (await settled()).edit(cardCondition(saved)!); expect((await settled()).change).toBeNull();
+    const draft = (await settled()).card!.expression! as unknown as { nodes: object[] };
+    (await settled()).edit({ expression: { ...draft, nodes: [{ ...draft.nodes[0], value: '2800' }, draft.nodes[1]] } as never });
+    let c = await settled(); expect(c.action).toMatchObject({ kind: 'save', disabled: false });
+    c.act(); await flush();
+    expect(f.editRule).toHaveBeenCalledExactlyOnceWith(owner, 'rule-1', 3, expect.objectContaining({ kind: 'PRICE_TRIGGER', name: 'Both', action: null, expression: { ...expression, root: { ...expression.root, nodes: [leaf('a', 'ETH', '2800'), leaf('b', 'BTC', '90000')] } } }), true);
+    expect(f.create).not.toHaveBeenCalled(); expect(f.replace).not.toHaveBeenCalled(); c = await settled(); expect(c.card?.expression).toBeUndefined();
+  });
+  it('sends no condition that does not read: the part is named and the rule stays as it is', async () => {
+    const saved = rule({ kind: 'PRICE_TRIGGER', schedule: null, condition: null, action: null, telegramEnabled: true, expression: { version: 1, checkEveryMinutes: 15, root: { op: 'IS', id: 'a', metric: 'PRICE', comparison: 'LT', value: '3000', subject: { asset: 'ETH' } } } });
+    f.overview.mockResolvedValue({ ok: true, value: overview([saved]) }); openRuleInCanvas(workflow, saved, owner);
+    const held = cardCondition(saved)!; (await settled()).edit({ ...held, expression: { ...held.expression, value: '' } as never });
+    const c = await settled(); expect(c.change).toMatchObject({ ok: false }); expect(c.action.disabled).toBe(true); c.act(); await flush(); expect(f.editRule).not.toHaveBeenCalled();
   });
   it('opens a pending proposal on the existing review page; it signs and sends nothing itself', async () => {
     f.overview.mockResolvedValue({ ok: true, value: overview([rule({ pending: 1 })], [proposal]) });

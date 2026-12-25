@@ -84,6 +84,8 @@ export const WORKFLOW_RUN_ADVANCE_KIND = 'workflow-run.advance';
  * item plus this pause, instead of a fresh 500-delivery budget on the next one-minute sweep.
  */
 export const ADVANCE_REARM_COOLDOWN_MS = 6 * 3_600_000;
+/** Part of a batch ran and the rest did not: what happened is known, and its owner settles it. */
+export const WALLET_BATCH_PARTIALLY_EXECUTED = 'WALLET_BATCH_PARTIALLY_EXECUTED';
 /**
  * BUILD-FLOFI-EXECUTION-RECONCILIATION-002: an AWAITING_OWNER step of a confirm-each-step run past its expiry whose own flow never recorded a run
  * for it (nothing was prepared, so no wallet request exists) is blocked after this margin past the expiry. A step with any flow run stays observed.
@@ -129,6 +131,9 @@ export function refusedPaymentEndsAt(g: { readonly state: string; readonly code:
 }
 /** The code an ended run's wallet batch group and its steps carry when the batch's outcome cannot be known (`walletBatchUnanswered`). */
 export const WALLET_BATCH_OUTCOME_UNKNOWN = 'WALLET_BATCH_OUTCOME_UNKNOWN';
+/** The codes of a Solana group stopped because an earlier request of it landed, or can never be proven not to have (`service.ts`). */
+export const EARLIER_REQUEST_STOPS: readonly string[] = Object.freeze(['BATCH_PAYMENT_EARLIER_REQUEST_LANDED', 'BATCH_PAYMENT_EARLIER_REQUEST_UNPROVABLE',
+  'SOLANA_STEP_EARLIER_REQUEST_LANDED', 'SOLANA_STEP_EARLIER_REQUEST_UNPROVABLE', 'SOLANA_GROUP_EARLIER_REQUEST_LANDED', 'SOLANA_GROUP_EARLIER_REQUEST_UNPROVABLE']);
 /**
  * BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P04): what the chain showed of an unanswered batch once its window closed (append-only events, never a group's or a
  * step's code: a batch that never ran reads as any request that expired or was ended unsent).

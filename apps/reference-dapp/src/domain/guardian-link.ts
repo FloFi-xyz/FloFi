@@ -25,7 +25,7 @@ import { HANDOFF_MAX } from './automation-link.ts';
 import type { GuardianWhere } from './guardian-authoring.ts';
 import { UNSAVED_GUARDIAN, type GuardianSettings } from './guardian-view.ts';
 import { networkIdentity } from './network-registry.ts';
-import { PEGGED_ASSETS } from './pegged-assets.ts';
+import { PEGS } from './pegged-assets.ts';
 import { PORTFOLIO_PROTOCOLS } from './portfolio-intent.ts';
 import { CANONICAL_STABLECOINS } from './price-assets.ts';
 import { DEFAULT_SLIPPAGE_BPS } from './slippage-policy.ts';
@@ -141,7 +141,7 @@ export function guardianMarkets(expression: GuardianExpression, language: Langua
 /** What a step prepares and its values, in words. */
 export function recipeWords(recipe: GuardianRecipe | null, language: Language): string {
   if (!recipe) return NONE;
-  const t = (key: string) => translate(language, key), percent = (value: string) => inUnit('PERCENT', value, '', language), coin = (key: string) => PEGGED_ASSETS.get(key)?.symbol ?? NONE;
+  const t = (key: string) => translate(language, key), percent = (value: string) => inUnit('PERCENT', value, '', language), coin = (key: string) => PEGS.get(key)?.symbol ?? NONE;
   const more: readonly (readonly [string, string])[] = recipe.kind === 'REPAY' || recipe.kind === 'ADD_COLLATERAL' ? [['Until', `${guardianMetricText(recipe.target.metric, language)} ${inUnit(recipe.target.metric === 'LTV' ? 'PERCENT' : 'RATIO', recipe.target.value, '', language)}`]]
     : recipe.kind === 'REBALANCE' ? [['New range', recipe.range.kind === 'KEEP_WIDTH' ? t('Same width as now') : `±${percent(recipe.range.percent)}`]]
       : recipe.kind === 'CONVERT' ? [['Into', `${[...new Set(Object.values(recipe.to).map(coin))].join(', ')} (${Object.keys(recipe.to).map(networkName).join(', ')})`]] : recipe.kind === 'SUPPLY' ? [['Keep in the wallet', inUnit('RATIO', recipe.keep, '', language)]] : [];
@@ -181,7 +181,7 @@ function keysOf(symbol: string, networks: readonly string[], positions: boolean)
 }
 /** The dollar coins of this symbol, from the one list FloFi calls a peg by. */
 function peggedKeys(symbol: string, networks: readonly string[]): readonly string[] | null {
-  const found = [...PEGGED_ASSETS.values()].filter(coin => coin.symbol.toUpperCase() === symbol && networks.includes(coin.network)).map(coin => coin.key);
+  const found = [...PEGS.values()].filter(coin => coin.symbol.toUpperCase() === symbol && networks.includes(coin.network)).map(coin => coin.key);
   return found.length ? found : null;
 }
 /**

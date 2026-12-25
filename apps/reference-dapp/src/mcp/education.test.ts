@@ -203,9 +203,9 @@ describe('list_automation_types: what automations are, never a way to create one
       link: { path: '/app/automations' }, authority: expect.stringMatching(/^NONE/) });
     expect((en.output.kinds as { kind: string }[]).map(k => k.kind)).toEqual([...AUTOMATION_KINDS]);
     expect((en.output.kinds as { label: string; description: string }[])[0]).toEqual({ kind: 'SCHEDULED_DCA', label: 'Recurring buy or deposit',
-      description: 'Prepares a buy, or a deposit in Aave V3, of a fixed amount every week or every day.' });
+      description: 'Prepares a buy, a deposit in Aave V3, or an operation or workflow you already make in FloFi, on the days you choose.' });
     expect((pt.output.kinds as { label: string; description: string }[])[0]).toEqual({ kind: 'SCHEDULED_DCA', label: 'Compra ou depósito recorrente',
-      description: 'Prepara uma compra, ou um depósito na Aave V3, de valor fixo toda semana ou todo dia.' });
+      description: 'Prepara uma compra, um depósito na Aave V3, ou uma operação ou um fluxo que você já faz no FloFi, nos dias que você escolher.' });
     // A condition is of one price or several parts, and may only notify.
     expect((en.output.kinds as { kind: string; description: string }[])[1]).toMatchObject({ kind: 'PRICE_TRIGGER', description: 'Prepares a buy or a sell, or only tells you, when a price or several conditions you choose are met.' });
     expect((pt.output.kinds as { kind: string; description: string }[])[1]!.description).toBe('Prepara uma compra ou uma venda, ou só avisa você, quando um preço ou várias condições que você escolher forem atingidos.');

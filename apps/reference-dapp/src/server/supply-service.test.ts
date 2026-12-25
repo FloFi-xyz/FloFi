@@ -251,6 +251,12 @@ describe('Supply service lifecycle',()=>{
        model.state.allowance=10000000n;const first=await reviewed(service),begin=await service.begin(first,SUPPLY_OWNER,workflow);await service.handoff(first,'SUPPLY');await declined(service,first,begin.transaction);
        model.state.nonce=1;expect((await sent(model,service,await reviewed(service),'SUPPLY')).verdict).toBe('RECONCILED');expect(model.transactions).toHaveLength(1);
      });
+     // The wallet sent nothing since, so the declined one's number is still the next: it is taken over, and two of one number never both land.
+     await fixture(async({model,service})=>{
+       model.state.allowance=10000000n;const first=await reviewed(service),begin=await service.begin(first,SUPPLY_OWNER,workflow);await service.handoff(first,'SUPPLY');await declined(service,first,begin.transaction);
+       const second=await reviewed(service);expect((await sent(model,service,second,'SUPPLY')).verdict).toBe('RECONCILED');
+       expect((await service.load(second)).attempts[0]?.nonce).toBe((await service.load(first)).attempts[0]?.nonce);expect(model.transactions).toHaveLength(1);
+     });
      // The page that held the request says that it never asked the wallet: its session changed first.
      await fixture(async({model,service})=>{
        model.state.allowance=10000000n;const first=await reviewed(service),begin=await service.begin(first,SUPPLY_OWNER,workflow);await service.handoff(first,'SUPPLY');

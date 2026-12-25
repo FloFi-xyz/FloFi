@@ -8,7 +8,9 @@
  * Pure: a lookup is returned for the surface to make (public markets, a token, the owner's snapshot in their browser), and the same message is read again with it.
  */
 import { quoteOfNetwork } from '../automations/assets.ts';
-import type { AutomationInput } from '../automations/definition.ts';
+import { movedBy, planBy, type AutomationInput } from '../automations/definition.ts';
+import { scheduleText } from '../automations/explain.ts';
+import { planText } from '../automations/plan.ts';
 import type { Language } from '../i18n/language.ts';
 import { translate } from '../i18n/translate.ts';
 import { authorCondition, parseAutomationDraft, renamed, type AutomationDraft, type AutomationGrounding } from './copilot-automation.ts';
@@ -126,13 +128,22 @@ export function automationText(input: AutomationInput, language: Language): stri
   const t = (key: string, ...params: string[]) => translate(language, key, ...params), lines: string[] = [], action = 'action' in input && input.action?.kind === 'ROUTE' ? input.action : null;
   const asset = action ? action.asset === 'TOKEN' ? action.token.symbol ?? `${action.token.mint.slice(0, 6)}…${action.token.mint.slice(-4)}` : action.asset : '', spend = action ? action.side === 'BUY' ? action.asset !== 'TOKEN' && action.quote || (quoteOfNetwork(action.network) ?? 'USDC') : asset : '';
   const where = action ? networkIdentity(action.network)?.name ?? action.network : '', own = (text: string) => inOwnWords(text, language);
+  const plan = planBy(input), pt = language === 'PT';
+  // A plan is said by its own steps, and a calendar that is neither every day nor one weekday by the one sentence every surface has for it.
+  if (input.kind !== 'PRICE_TRIGGER' && (plan || !['DAILY', 'WEEKLY'].includes(input.schedule.frequency))) {
+    const moved = movedBy(input), place = moved ? networkIdentity(moved.network)?.name ?? moved.network : '';
+    const what = plan ? planText(plan.strategy, language) : input.kind === 'DAILY_WATCH' ? `${pt ? 'um relatório do preço de' : 'a report of the price of'} ${[...input.watch.assets, ...'tokens' in input.watch ? input.watch.tokens.map(token => token.symbol ?? `${token.mint.slice(0, 6)}…${token.mint.slice(-4)}`) : []].join(', ')}`
+      : moved?.kind === 'SUPPLY' ? pt ? `um depósito de ${moved.amount} ${moved.asset} na Aave V3 na ${place}` : `a deposit of ${moved.amount} ${moved.asset} in Aave V3 on ${place}`
+        : action?.side === 'SELL' ? pt ? `uma venda de ${action.amount} ${asset} na ${where}` : `a sale of ${action.amount} ${asset} on ${where}` : pt ? `uma compra de ${asset} com ${action?.amount} ${spend} na ${where}` : `a purchase of ${asset} with ${action?.amount} ${spend} on ${where}`;
+    return own(`${pt ? 'O FloFi entendeu' : 'FloFi understood'}: ${what}. ${scheduleText({ schedule: input.schedule, timezone: input.schedule.timezone }, language)}.`);
+  }
   if (input.kind === 'SCHEDULED_DCA' && input.action.kind === 'SUPPLY') {
     const { schedule, action: { amount, asset: deposited, network } } = input, daily = schedule.frequency === 'DAILY', when = [...daily ? [] : [t(WEEKDAY[(schedule.weekday ?? 1) - 1]!)], schedule.time, schedule.timezone];
     return own(t(daily ? 'FloFi understood: a deposit of {0} {1} in Aave V3 on {2}, every day at {3} ({4}).' : 'FloFi understood: a deposit of {0} {1} in Aave V3 on {2}, every week on {3} at {4} ({5}).', amount, deposited, networkIdentity(network)?.name ?? network, ...when));
   }
   if (input.kind === 'PRICE_TRIGGER') {
     const expression = expressionOfInput(input);
-    lines.push(own(conditionSentence(expression, language, input.timezone)), t('Checked every {0} minutes.', String(expression.checkEveryMinutes)), !action ? t('When it becomes true, FloFi notifies you.')
+    lines.push(own(conditionSentence(expression, language, input.timezone)), t('Checked every {0} minutes.', String(expression.checkEveryMinutes)), plan ? pt ? `Quando for verdade, o FloFi prepara para você revisar e assinar: ${planText(plan.strategy, language)}.` : `When it becomes true, FloFi prepares, for you to review and sign: ${planText(plan.strategy, language)}.` : !action ? t('When it becomes true, FloFi notifies you.')
       : action.side === 'BUY' ? t('When it becomes true, FloFi prepares a purchase of {0} with {1} {2} on {3}, for you to review and sign.', asset, action.amount, spend, where) : t('When it becomes true, FloFi prepares a sale of {0} {1} on {2}, for you to review and sign.', action.amount, asset, where));
     const limit = (bps: number) => { const percent = bpsToPercent(String(bps)); return `${language === 'PT' ? percent.replace('.', ',') : percent}%`; };
     if (action && action.slippageBps !== DEFAULT_SLIPPAGE_BPS) lines.push(action.slippageBps < DEFAULT_SLIPPAGE_BPS ? t('The max price difference is {0}.', limit(action.slippageBps)) : t('The form opens with a max price difference of {1}, not {0}. You can raise it there.', limit(action.slippageBps), limit(DEFAULT_SLIPPAGE_BPS)));

@@ -38,7 +38,7 @@ export type GuardianWhere = { readonly all: boolean; readonly wallets: 'ALL' | n
 export type GuardianQuestionCode = 'TYPE' | 'VALUE' | 'POINTS' | 'PERCENT' | 'USD' | 'READING' | 'DIRECTION' | 'LEVEL' | 'RATE' | 'PEG' | 'HOLD' | 'TIME' | 'WINDOW' | 'TIMES'
   | 'GROUPING' | 'TOO_MANY' | 'ONE_KIND' | 'RECIPE' | 'AMOUNT' | 'TARGET' | 'CONVERT_TO' | 'WIDTH' | 'SLIPPAGE' | 'WHICH' | 'NOT_STATED' | 'NOT_OFFERED';
 export type GuardianQuestion = { readonly code: GuardianQuestionCode; readonly metric?: GuardianMetric; readonly amount?: GuardianAmount; readonly metrics?: readonly GuardianMetric[]; readonly recipes?: readonly GuardianRecipe['kind'][];
-  readonly thing?: 'IMPERMANENT_LOSS' | 'POOL_YIELD' | 'OTHER_CURRENCY'; /** The place in the message of the words it is about, never the words. */ readonly at: number; readonly end: number };
+  /** The place in the message of the words it is about, never the words. */ readonly at: number; readonly end: number };
 /** A part FloFi filled in and shows for review. CONDITION all of it · DIRECTION which side · HOLD what the time applies to · MARKETS only the asset's own network · MODE to notify · RANGE its width now. */
 export type GuardianAssumed = 'CONDITION' | 'DIRECTION' | 'HOLD' | 'MARKETS' | 'MODE' | 'RECIPE' | 'RANGE' | 'SLIPPAGE' | 'KEEP';
 /** What an edit sets without repeating the condition ("to 1.8", "for 3 hours", "check every 5 minutes"). `metrics`: the figures its words may mean; empty when they name none. */
@@ -140,11 +140,10 @@ function marketAtom(part: Words, metrics: Metrics, denied: boolean): Atom | null
 }
 /** "A liquidation alert", "um alerta de depeg": an alert called by what it watches, and not one with an "if" of its own. */
 const titled = (part: Words, before: Words): boolean => has(before, 'ALERTS') && part.some(w => before.includes(w));
-/** How far a dollar coin is from its peg. A coin named without a word that it is the person's is a market's, and stays with the alert on its price, which knows no deviation and does not tell when it is over. */
+/** How far a coin is from its peg: one dollar, one euro or one real, as its address decides. A coin named without a word that it is the person's is a market's, and stays with the alert on its price, which knows no deviation and does not tell when it is over. */
 function pegAtom(part: Words, before: Words, denied: boolean): Atom | null {
   const all = [...before, ...part], coins = of(all, 'ASSET'), metrics: Metrics = [['STABLECOIN', 'PEG_DEVIATION']], numbers = of(part, 'NUM');
   if (!kinds(all, 'STABLECOIN') && !saysOwn(all) && !titled(part, before) && !has(all, 'ALL', 'WATCH', 'GUARD', 'DEVIATES', 'RECOVER') || coins.some(w => !w.dollar && !w.foreign)) return null;
-  if (coins.some(w => w.foreign)) return { metrics, denied, tests: [], questions: [question('NOT_OFFERED', part, { thing: 'OTHER_CURRENCY' })], assumed: [] };
   if (!numbers.length) return { metrics, denied, tests: [], questions: [], assumed: ['CONDITION'], start: true };
   // "Falls more than 1% from its peg" names a side, and what is compared is the distance.
   if (has(part, 'MOVE')) return { metrics, denied, tests: [], questions: [question('PEG', part.filter(w => ['MOVE', 'CMP', 'BY', 'NUM'].includes(w.k)), { amount: numbers[0]!.n })], assumed: [] };
@@ -160,7 +159,6 @@ function atomOf(given: Words, before: Words, idle: boolean): Atom | null {
   const start = (metrics: Metrics): Atom => ({ metrics, denied, tests: [], questions: [], assumed: ['CONDITION'], start: true });
   /** The words name a side that FloFi's starting point does not have ("when my health factor rises"), or one without its number ("goes above"): the number is asked. */
   const sided = (usual: 'UP' | 'DOWN') => has(part, 'CMP') || of(part, 'MOVE').some(w => w.way !== usual);
-  const refuse = (thing: GuardianQuestion['thing']): Atom => ({ metrics: [['LIQUIDITY', 'POSITION_USD']], denied, tests: [], questions: [question('NOT_OFFERED', part, { thing: thing! })], assumed: [] });
   /** `sure`: a bare number is at least that much ("when I have 500 USDC available"), so no side is filled in. */
   const compare = (metrics: Metrics, natural: Comparison | null = null, sure = false): Atom | null => {
     if (!numbers.length) return { metrics, denied, tests: [], questions: [question('VALUE', part, { metric: metrics[0]![1] })], assumed: [] };
@@ -173,7 +171,7 @@ function atomOf(given: Words, before: Words, idle: boolean): Atom | null {
   if (other && (has(part, 'MARKET', 'PAYS', 'MORE', 'BETTER') || figures(part, 'APY', 'RATE', 'SUPPLY_RATE'))) return marketAtom(part, [['YIELD', 'BETTER_APY']], denied);
   // "My other pool", "500 USDC more": outside of a comparison of markets these words set something apart that nobody named.
   if (has(part, 'OTHER', 'BETTER', 'EVERYWHERE') || has(part, 'MORE') && counted !== 'POINTS' && counted !== 'PERCENT') return null;
-  if (figures(part, 'LOSS')) return refuse('IMPERMANENT_LOSS');
+  if (figures(part, 'LOSS')) return compare([['LIQUIDITY', 'IMPERMANENT_LOSS']], 'GT');
   // "Close to leaving its range", "within 5% of leaving it": how near the edge is, which is another figure than being out.
   const near = has(part, 'NEAR', 'AWAY'), edge = figures(part, 'EDGE') || has(part, 'OUT') && (near || counted === 'PERCENT' && of(part, 'CMP').some(w => isBelow(w.comparison)));
   if (edge) return pool || own ? compare([['LIQUIDITY', 'RANGE_DISTANCE']], near ? 'LTE' : 'LT', near) : null;
@@ -210,7 +208,7 @@ function atomOf(given: Words, before: Words, idle: boolean): Atom | null {
   if (figures(part, 'BORROW_RATE')) return own || loan ? compare([['LENDING', 'BORROW_APY']]) : null;
   if (figures(part, 'SUPPLY_RATE')) return own || deposit ? compare([['YIELD', 'MARKET_APY'], ['LENDING', 'SUPPLY_APY']]) : null;
   if (figures(part, 'APY', 'RATE')) {
-    if (pool && !deposit && !loan) return own ? refuse('POOL_YIELD') : null;
+    if (pool && !deposit && !loan) return own ? compare([['LIQUIDITY', 'POOL_APY']]) : null;
     if (loan) return compare([['LENDING', 'BORROW_APY']]);
     // "The rate on my Aave position": it has two, and they are not the same thing to watch.
     if (figures(part, 'RATE') && !deposit && own) return { ...start([['LENDING', 'BORROW_APY'], ['YIELD', 'MARKET_APY']]), questions: [question('RATE', part.filter(w => w.k === 'FIGURE'))], assumed: [] };
@@ -231,7 +229,7 @@ function atomOf(given: Words, before: Words, idle: boolean): Atom | null {
   // "If SOL falls below $100": a token beside a number is its price, whatever position the sentence is about.
   if (!numbers.length || !(own || pool) || of(part, 'ASSET').some(w => w.symbols.length === 1) && !has(part, 'KIND', 'POSITION', 'PROTOCOL', 'OWN')) return null;
   // "Tell me if my stablecoins fall below $0.99": the distance that is, for the person to confirm.
-  const coin = kinds(about, 'STABLECOIN'), price = coin && counted === 'USD' ? numbers[0]!.n.value : null;
+  const coin = kinds(about, 'STABLECOIN') && !of(about, 'ASSET').some(w => w.foreign), price = coin && counted === 'USD' ? numbers[0]!.n.value : null;
   if (price) return { metrics: [['STABLECOIN', 'PEG_DEVIATION']], denied, tests: [], questions: [question('PEG', part.filter(w => ['MOVE', 'CMP', 'NUM'].includes(w.k)), { amount: distanceFromPeg(price) })], assumed: [] };
   // "A stablecoin Guardian at 1%", "a Yield Guardian at 3 points": the one figure of the kind in that unit.
   if (coin && counted === 'PERCENT') return compare([['STABLECOIN', 'PEG_DEVIATION']], 'GT');
@@ -568,7 +566,7 @@ const CHOICES: ReadonlySet<GuardianQuestionCode> = new Set(['RECIPE', 'AMOUNT', 
 const METRICS_OF: Readonly<Partial<Record<Figure, readonly GuardianMetric[]>>> = { HEALTH: ['HEALTH_FACTOR'], LTV: ['LTV'], LIQUIDATION: ['HEALTH_FACTOR', 'LIQUIDATION_DISTANCE', 'LTV'], COLLATERAL: ['COLLATERAL_USD'], DEBT: ['DEBT_USD'], BORROW_RATE: ['BORROW_APY'],
   SUPPLY_RATE: ['MARKET_APY', 'SUPPLY_APY'], RATE: ['BORROW_APY', 'MARKET_APY', 'SUPPLY_APY', 'BETTER_APY', 'BEST_APY'], APY: ['MARKET_APY', 'SUPPLY_APY', 'BETTER_APY', 'BEST_APY'],
   APY_BASE: ['MARKET_APY_BASE'], APY_REWARD: ['MARKET_APY_REWARD'], MARKET_LIQUIDITY: ['MARKET_LIQUIDITY_USD'], VALUE: ['POSITION_USD'],
-  TVL: ['POOL_TVL_USD', 'MARKET_TVL_USD'], FEES: ['FEES_USD'], PEG: ['PEG_DEVIATION'], EXPOSURE: ['EXPOSURE_USD'], EDGE: ['RANGE_DISTANCE'] };
+  TVL: ['POOL_TVL_USD', 'MARKET_TVL_USD'], FEES: ['FEES_USD'], LOSS: ['IMPERMANENT_LOSS'], PEG: ['PEG_DEVIATION'], EXPOSURE: ['EXPOSURE_USD'], EDGE: ['RANGE_DISTANCE'] };
 /** The figures the words of an edit may mean. A figure by its name says more than "liquidation", and "distance to liquidation" is one of its own. */
 function metricsNamed(words: Words, textOf: (w: GuardianWord) => string): readonly GuardianMetric[] {
   const plain = figures(words, 'HEALTH', 'LTV'), named = words.flatMap((w): readonly GuardianMetric[] => w.k !== 'FIGURE' || w.figure === 'LIQUIDATION' && plain ? [] : w.figure === 'LIQUIDATION' && /dist[aâ]n/i.test(textOf(w)) ? ['LIQUIDATION_DISTANCE'] : METRICS_OF[w.figure] ?? []);
