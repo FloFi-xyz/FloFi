@@ -165,7 +165,7 @@ export const MCP_INSTRUCTIONS = `FloFi's official production website is ${FLOFI_
   // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 (WS02)
   'Several payments of one asset on one mainnet (base, arbitrum-one, ethereum, robinhood; solana for SOL, USDC or USDT; or bitcoin for BTC) are ONE batch_payment step: 2 to 8 recipients, each ' +
   'with the exact amount the person stated, in their order (the same amount for each only when they asked for equal amounts). Never split it into ' +
-  'transfers, never invent, drop, merge, reorder or shorten a recipient, and ask when a recipient or an amount is missing. On Bitcoin a payment of BTC, to one recipient or a batch of 2 to 8 (one transaction, signed in the owner\'s own Bitcoin wallet in FloFi), is the whole strategy and names explicit Mainnet addresses. Converting BTC to an asset of another network is ONE bridge step with sourceNetwork bitcoin (Relay only, signed only in the owner\'s own Bitcoin wallet in FloFi; a percentage or MAX is chosen there, never in a strategy). Never request signing material. On Solana a recipient is a ' +
+  'transfers, never invent, drop, merge, reorder or shorten a recipient, and ask when a recipient or an amount is missing. On Bitcoin a payment of BTC, to one recipient or a batch of 2 to 8 (one transaction, signed in the owner\'s own Bitcoin wallet in FloFi), is the whole strategy and names explicit Mainnet addresses. A Bitcoin batch has no legs: its stepCount is 1 and `batchPayments` gives its recipients and total. A strategy never sets a Bitcoin fee: the owner chooses the fee rate (Economy, Standard, Priority or their own sat/vB) in FloFi. Converting BTC to an asset of another network is ONE bridge step with sourceNetwork bitcoin (Relay only, signed only in the owner\'s own Bitcoin wallet in FloFi; a percentage or MAX is chosen there, never in a strategy). Never request signing material. On Solana a recipient is a ' +
   'base58 wallet address kept exactly as written (letter case matters: never change or lower-case it), never the paying wallet, a program or a token mint. More than ' +
   `${BATCH_PAYMENT_MAX_RECIPIENTS} recipients is refused (BATCH_PAYMENT_TOO_MANY_RECIPIENTS): tell the person and ask which to remove, never send fewer. ` +
   'Each recipient counts as one step of the 8-step budget: a result\'s stepCount counts these payments (its legs), and `batchPayments` names each ' +
@@ -843,8 +843,8 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
     'is one Universal Bridge step, never a swap plus a bridge.', Schemas.compose, pure, args => {
     const w = composeWorkflowOrRefuse(args.strategy, undefined, scope), visual = workflowVisualModel(w);
     if (w.steps.length === 1) {
-      const c = w.steps[0]!, plan = workflowPlan(w);
-      return { ok: true, strategy: c.strategy, workflowHash: c.workflowHash, revision: c.workflow.revision, fundsClass: c.fundsClass, workflow: c.workflow,
+      const c = w.steps[0]!, plan = workflowPlan(w), batches = batchPaymentViews(w);
+      return { ok: true, ...batches.length ? { batchPayments: batches } : {}, strategy: c.strategy, workflowHash: c.workflowHash, revision: c.workflow.revision, fundsClass: c.fundsClass, workflow: c.workflow,
         steps: stepViews(c), explanation: c.explanation, summary: c.summary, notes: c.notes, authority: AUTHORITY, stepCount: 1,
         executionPlan: { kind: plan.kind, reason: plan.reason }, visual, conversationState: conversationState('DRAFT_CREATED'), readiness: readiness({}),
         nextSteps: canRequestApproval(ctx) ? ['request_user_approval with this strategy and workflowHash to hand it to its owner in FloFi (it re-checks the review; nothing executes from MCP)',
@@ -932,7 +932,8 @@ export function createFlofiMcpServer(ctx: ToolContext): McpServer {
     }
     const c = w.steps[0]!, review = reviewed.steps[0]!, flow = strategyFlow(c.strategy);
     const mode = flow ? await ctx.runtime.mode(flow) : null;
-    return { ok: true, workflowHash: c.workflowHash, reviewKind: 'DETERMINISTIC_STRATEGY_REVIEW', authority: AUTHORITY, environment: review.environment,
+    const single = batchPaymentViews(w);
+    return { ok: true, workflowHash: c.workflowHash, ...single.length ? { batchPayments: single } : {}, reviewKind: 'DETERMINISTIC_STRATEGY_REVIEW', authority: AUTHORITY, environment: review.environment,
       summary: review.summary,
       findings: review.findings, capability: review.capability,
       deployment: { flow, mode: mode ?? 'UNKNOWN_IN_LOCAL_RUNTIME' }, conversationState: authoringState('REVIEWED', review.summary.block),

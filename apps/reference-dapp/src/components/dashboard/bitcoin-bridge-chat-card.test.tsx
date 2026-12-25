@@ -134,6 +134,18 @@ describe('Bitcoin-origin chat and Canvas card', () => {
     expect(await approve()).toContain('New transactions are paused on FloFi right now. Nothing was sent.');
   });
 
+  it('BUILD-BITCOIN-WALLET-005: after an answer that was lost, the card follows the deposit the server has and never offers a second one', async () => {
+    const panel = () => BitcoinBridge({ owner: OWNER, currentPrivyToken: async () => 'token', request });
+    actions.bitcoinBridgeSimulate.mockResolvedValue({ ok: true, value: record() }); actions.bitcoinBridgeReview.mockResolvedValue({ ok: true, value: record('AUTHORIZED') });
+    actions.bitcoinBridgeBegin.mockResolvedValue({ ok: true, value: { record: record('AWAITING_SIGNATURE'), psbtHex: '70736274ff', toSignInputs: [{ index: 0, address: OWNER }] } });
+    wallets.signWith.mockResolvedValue('70736274ff00'); actions.bitcoinBridgeSubmit.mockRejectedValue(new Error('network'));
+    for (const seen of [record('AWAITING_SIGNATURE'), record('SUBMITTED', { submittedAt: '2026-12-25T12:00:00Z' } as Partial<BitcoinBridgeRecord>)]) {
+      actions.bitcoinBridgeStatus.mockResolvedValue({ ok: true, value: seen }); host.unmount(); host = new HookHarness(); host.render(panel); await settle();
+      (button(host.render(panel), 'Get quote')!.props.onClick as () => void)(); await settle();
+      (button(host.render(panel), 'Approve and sign in UniSat')!.props.onClick as () => void)(); await settle();
+      expect(actions.bitcoinBridgeStatus).toHaveBeenCalled(); expect(button(host.render(panel), 'Get quote')!.props.disabled).toBe(true); expect(button(host.render(panel), 'Approve and sign in UniSat')).toBeUndefined();
+    }
+  });
   it('on the Canvas Simulate stage the Review continues to authorization instead of signing', async () => {
     const onContinue = vi.fn(), token = async () => null;
     actions.bitcoinBridgeSimulate.mockResolvedValue({ ok: true, value: record() });

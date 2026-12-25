@@ -223,7 +223,8 @@ export function BitcoinSend({ locked = false, onContinue, handoffId, owner, wall
       if (released.ok) setRecord(released.value);
       return fail(code);
     }
-    const submitted = await bitcoinTransferSubmit(reviewed.id, signed);
+    // A lost answer is not a refusal: the transaction may be out, and only the server's record says so.
+    const submitted = await bitcoinTransferSubmit(reviewed.id, signed).catch(() => ({ ok: false as const, code: 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE' }));
     if (!submitted.ok) {
       // The signed bytes may already be durable and broadcast (a lost response): show the server's record, which keeps being observed.
       const current = await bitcoinTransferStatus(reviewed.id).catch(() => null);

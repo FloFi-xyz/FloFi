@@ -54,7 +54,7 @@ function setup(values = ['100000'], kind: BitcoinOwnerKind = 'P2WPKH') {
     mempool(run);
     return run;
   };
-  return { signer, chain, service, make, base, send, mempool, forget, mine, pending, advance: (ms: number) => { clock += ms; } };
+  return { dir, signer, chain, service, make, base, send, mempool, forget, mine, pending, advance: (ms: number) => { clock += ms; } };
 }
 
 describe('sources, fees and batches', () => {
@@ -241,6 +241,12 @@ describe('one approval, one payment', () => {
     await expect(asked(s)).rejects.toThrow('BITCOIN_TRANSFER_APPROVAL_ALREADY_USED');
     // Another approval, and a transfer with none, are other payments.
     expect((await asked(s, { handoffId: 'apr_' + 'b'.repeat(26) })).review.handoffId).toBe('apr_' + 'b'.repeat(26)); expect((await s.service.simulate(ACCOUNT, { ...s.base, recipient: TO, amount: { kind: 'SATS', sats: '1000' } })).review.handoffId).toBeUndefined();
+  });
+  it('knows an approval that was paid before approvals had a place', async () => {
+    const s = setup(['100000', '90000']), first = await s.send(await asked(s)); s.mempool(first);
+    // As an earlier release left it: the run and the account's list of runs, with no record of the approval's place.
+    rmSync(join(s.dir, `${HANDOFF}.btc-approval`)); await expect(asked(s)).rejects.toThrow('BITCOIN_TRANSFER_APPROVAL_ALREADY_USED');
+    expect((await asked(s, { handoffId: 'apr_' + 'b'.repeat(26) })).review.handoffId).toBe('apr_' + 'b'.repeat(26));
   });
   it('gives the place back when nothing was signed, and when the first provably paid nobody', async () => {
     const s = setup(['100000', '90000']), declined = await asked(s);

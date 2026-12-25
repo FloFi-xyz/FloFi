@@ -122,6 +122,7 @@ export const portugueseBitcoinSend: Readonly<Record<string, string>> = {
   'FloFi could not check whether this approval already has a transaction.': 'A FloFi não conseguiu conferir se esta aprovação já tem uma transação.',
   'This Review expired. Go back and raise the fee again.': 'Esta revisão expirou. Volte e aumente a taxa de novo.',
   'Cancel this request': 'Cancelar este pedido',
+  'The network fee of this deposit cannot be raised later: a low one may keep it waiting.': 'A taxa de rede deste depósito não pode ser aumentada depois: uma taxa baixa pode deixá-lo esperando.',
   'This Review was replaced by a newer estimate. Estimate again.': 'Esta revisão foi substituída por uma estimativa mais nova. Estime de novo.',
   'Paid once, by another version of this transfer with a different fee. Do not send it again.': 'Pago uma única vez, por outra versão desta transferência com outra taxa. Não envie de novo.',
   'Raise the fee': 'Aumentar a taxa',

@@ -104,10 +104,11 @@ export function BitcoinBridge({ owner, wallet = 'UNISAT', currentPrivyToken, def
     if (record && record.verdict !== 'PENDING' && settled.current !== record.id) { settled.current = record.id; revalidatePortfolio(); onDone?.(record); }
   }, [record, onDone]);
   useEffect(() => {
-    if (!record || !bitcoinBridgeObserving(record)) return;
+    // Also a request the wallet has: one left open, or whose answer was lost on the way back, is settled by the server's own record.
+    if (!record || !(bitcoinBridgeObserving(record) || record.status === 'AWAITING_SIGNATURE' && !busy)) return;
     const id = record.id, timer = setInterval(() => { void bitcoinBridgeObserve(id).then(result => { if (result.ok) setRecord(result.value); }); }, POLL_MS);
     return () => clearInterval(timer);
-  }, [record]);
+  }, [record, busy]);
   async function act(work: () => Promise<void>) {
     if (pending.current) return;
     pending.current = true; setBusy(true); setNotice(null);
@@ -122,7 +123,8 @@ export function BitcoinBridge({ owner, wallet = 'UNISAT', currentPrivyToken, def
   }
   /** P05: what changes the deposit ends its Review, here and on the server: the deposit is an ordinary transfer run, so an older quote can no longer be signed. */
   const drop = () => {
-    if (record?.status === 'REVIEW_READY') void bitcoinTransferInvalidate(record.review.deposit.transferId).catch(() => undefined);
+    const { id, status, review } = record ?? {};
+    if (id && (status === 'REVIEW_READY' || status === 'AUTHORIZED')) void bitcoinTransferInvalidate(review!.deposit.transferId).then(() => bitcoinBridgeObserve(id)).catch(() => undefined);
     setRecord(null);
   };
   const quote = () => act(async () => {
@@ -149,7 +151,8 @@ export function BitcoinBridge({ owner, wallet = 'UNISAT', currentPrivyToken, def
       if (released.ok) setRecord(released.value);
       return fail(code);
     }
-    const submitted = await bitcoinBridgeSubmit(reviewed.id, signed);
+    // A lost answer is not a refusal: the deposit may be out, and only the server's record says so.
+    const submitted = await bitcoinBridgeSubmit(reviewed.id, signed).catch(() => ({ ok: false as const, code: 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE' }));
     if (!submitted.ok) { const current = await bitcoinBridgeStatus(reviewed.id).catch(() => null); if (current?.ok) setRecord(current.value); void loadHistory(); return fail(submitted.code); }
     setRecord(submitted.value);
     void loadHistory();
@@ -165,7 +168,7 @@ export function BitcoinBridge({ owner, wallet = 'UNISAT', currentPrivyToken, def
   // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a status question shows the latest run alone (no new quote form); a locked request shows its own run only.
   const statusOnly = trackLatest && !locked;
   // A locked card is one order: once its deposit is out, nothing here may take its status away or quote it again.
-  const placed = Boolean(locked && record && (record.submittedAt || bitcoinBridgeObserving(record)));
+  const placed = Boolean(locked && record && (record.submittedAt || record.status === 'AWAITING_SIGNATURE' || bitcoinBridgeObserving(record)));
   return <section aria-busy={busy} aria-labelledby={`${form}-title`}>
     <h3 id={`${form}-title`}>{t('Bridge from Bitcoin')}</h3>
     <p className={styles.note}>{t('Native BTC only, through Relay. You sign one Bitcoin transaction in {0}; delivery is verified on the destination network.', walletName)}</p>
@@ -206,6 +209,7 @@ export function BitcoinBridge({ owner, wallet = 'UNISAT', currentPrivyToken, def
       {review.estimatedDurationSeconds > 0 && <div><dt>{t('Relay’s settlement estimate')}</dt><dd>{t('{0} s after the deposit is seen', review.estimatedDurationSeconds)}</dd></div>}
       <div><dt>{t('Status')}</dt><dd>{t(BITCOIN_BRIDGE_STATUS_LABELS[record!.status])}</dd></div>
     </dl>}
+    {record?.status === 'REVIEW_READY' && <p className={styles.note}>{t('The network fee of this deposit cannot be raised later: a low one may keep it waiting.')}</p>}
     {record?.status === 'REVIEW_READY' && <div className={styles.controls}>
       {onContinue ? <button type="button" className="ux-button ux-button-small" disabled={busy || expired} onClick={onContinue}>{t('Continue to authorization')}</button>
         : <button type="button" className="ux-button ux-button-small" disabled={busy || expired} onClick={() => void sign(record)}>{t('Approve and sign in {0}', walletName)}</button>}

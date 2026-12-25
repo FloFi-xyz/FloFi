@@ -118,7 +118,7 @@ export function canonicalRunLifecycle(run: RunSummaryFacts): CanonicalLifecycle 
   if (settledWithEvidence(run) && !observing)
     return of(run.attentionRequired === true || settledIssueCode(run.errorCode) ? 'RECONCILED_WITH_ATTENTION' : 'RECONCILED');
   // BUILD-BITCOIN-WALLET-005: this transaction was not executed because another one already paid its recipients. Never a decline a new request can follow.
-  if (DECLINED.has(status) && mayHavePaid(typeof run.errorCode === 'string' ? run.errorCode : null)) return of('INTERVENTION_REQUIRED');
+  if (DECLINED.has(status) && mayHavePaid(typeof run.errorCode === 'string' ? run.errorCode : null)) return { ...of('INTERVENTION_REQUIRED'), final: !observing };
   // The latest request was declined, cancelled, expired or never submitted. With an earlier step confirmed, the run is partially completed.
   if (DECLINED.has(status) && !observing) return of(confirmed ? 'PARTIALLY_COMPLETED' : 'REJECTED');
   // A transaction landed but did not reconcile as reviewed (e.g. a lending borrow over its fee budget): never a final failure or partial result.

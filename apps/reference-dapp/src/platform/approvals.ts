@@ -381,8 +381,8 @@ function bitcoinRunsLeftOut(ids: readonly string[], rows: readonly (Awaited<Retu
   const of = new Map(rows.flatMap((row, index) => row?.recoveryOf ? [[ids[index]!, row.recoveryOf] as const] : []));
   const first = (id: string): string => { let at = id; for (let i = 0; i < ids.length && of.has(at); i++) at = of.get(at)!; return at; };
   const confirmed = new Set(rows.flatMap((row, index) => row && !row.bridge && row.evidence && row.run.status === 'RECONCILED' ? [first(ids[index]!)] : []));
-  const estimate = (status: string) => status === 'SIMULATED' || status === 'AUTHORIZED';
-  const sent = rows.some(row => row && !estimate(row.run.status) && (!['PREPARED', 'CANCELLED', 'NOT_EXECUTED'].includes(row.run.status) || mayHavePaid(row.run.errorCode)));
+  const estimate = (status: string) => ['SIMULATED', 'AUTHORIZED', 'REVIEW_READY'].includes(status);
+  const sent = rows.some(row => row && !estimate(row.run.status) && (!['PREPARED', 'AWAITING_SIGNATURE', 'CANCELLED', 'NOT_EXECUTED'].includes(row.run.status) || mayHavePaid(row.run.errorCode)));
   return new Set(rows.flatMap((row, index) => row && (sent && estimate(row.run.status) && !row.evidence
     || !row.bridge && confirmed.has(first(ids[index]!)) && !(row.evidence && row.run.status === 'RECONCILED')) ? [ids[index]!] : []));
 }

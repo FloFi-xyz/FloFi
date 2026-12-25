@@ -316,7 +316,7 @@ export function normalizeStrategy(spec: StrategySpec): { readonly strategy: Stra
         if (spec.recipient === undefined) throw new Error('BITCOIN_TRANSFER_RECIPIENT_REQUIRED');
         const recipient = parseBitcoinAddress(spec.recipient);
         if (!recipient) throw new Error('BITCOIN_ADDRESS_INVALID');
-        notes.push('Native BTC on Bitcoin Mainnet: the owner signs in their own Bitcoin wallet; the network fee is estimated live at Simulate.');
+        notes.push('Native BTC on Bitcoin Mainnet: the owner signs in their own Bitcoin wallet; the network fee is estimated live at Simulate, and the owner chooses the fee rate (Economy, Standard, Priority or their own sat/vB) in FloFi, never in a strategy.');
         return { notes, strategy: { version: 1, action: 'transfer', network: 'bitcoin', asset: 'BTC', amount: spec.amount, recipient: recipient.address } };
       }
       if (spec.decimals !== undefined || spec.tokenProgram !== undefined) throw new Error('TRANSFER_PROFILE_UNSUPPORTED');
@@ -351,7 +351,7 @@ export function normalizeStrategy(spec: StrategySpec): { readonly strategy: Stra
         });
         if (new Set(recipients.map(line => line.recipient)).size !== recipients.length) throw new Error('BATCH_PAYMENT_DUPLICATE_RECIPIENT');
         notes.push(`Batch Payment of ${recipients.length} recipients in native BTC: ONE Bitcoin transaction with one output per recipient, signed by the owner in their own ` +
-          'Bitcoin wallet (every payment is sent, or none is).', 'The network fee is estimated live at Simulate and paid in BTC on top of the total.');
+          'Bitcoin wallet (every payment is sent, or none is).', 'The network fee is estimated live at Simulate and paid in BTC on top of the total: the owner chooses the fee rate (Economy, Standard, Priority or their own sat/vB) in FloFi, never in a strategy.');
         return { notes, strategy: { version: 1, action: 'batch_payment', network: 'bitcoin', asset: 'BTC', recipients } };
       }
       // BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001: recipients lower-cased, in the person's order; a recipient named twice is refused (never merged).

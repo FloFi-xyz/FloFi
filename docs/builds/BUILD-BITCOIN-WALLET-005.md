@@ -71,7 +71,8 @@ Gap: it does not edit a Bitcoin step already on the Canvas; the person edits the
 2,000 generated keys through. Now:
 
 - Every unbroken run that long is withheld, on the agent and non-agent paths, in both provider adapters, in history and in Telegram's store.
-- A key written in pieces is recognised by its own proof: its second half is the public key of its first. This covers halves, small groups and invisible separators.
+- A key written in pieces is recognised by its own proof: its second half is the public key of its first. This covers halves, small groups and invisible separators. A text
+  made to need hundreds of such proofs is withheld from there on.
 - Addresses, lists of them and hashes stay as they are. FloFi names a transaction to a model by its structured context, never by a raw signature.
 - Evidence (`domain/exported-keys.test.ts`): 2,000 generated keys recognised, including the class that failed; for that class, no 12-character piece of a key is in the request
   either provider receives. Fixtures are generated in the test and hold nothing.
@@ -82,6 +83,8 @@ Railway worker does not sweep the channels, and a test keeps it so. Evidence:
 
 - `channels/core/dispatch.pg.test.ts` (PostgreSQL): a turn whose processing was lost runs on the next sweep, once, in order, with no other message; the sweep after it finds
   nothing; concurrent sweeps send each message once; a wrong bearer gets `401`, and without the digest there is no endpoint.
+- A sweep takes only a message that has waited ten seconds, so a new one stays with its webhook, which has five minutes for it where a sweep has one. An approval link still
+  being written is left to its own turn.
 - `channels/dispatch-schedule.test.ts`: the declared schedule, method and time limit.
 - Vercel accepted the per-minute schedule when it built this branch. The hosted run itself is only visible in Production.
 
@@ -94,7 +97,7 @@ Railway worker does not sweep the channels, and a test keeps it so. Evidence:
 - **A bridge approval can still be quoted and signed again after it was paid**, as before this build. Native transfers no longer can. Closing it needs a rule for refunded
   orders, which is the bridge's own scope.
 - **Raising a fee needs change.** A transfer of the whole balance has none, so FloFi refuses; if the owner's wallet raises it instead, FloFi follows what was really paid.
-- An approval holds at most 16 runs. Estimates no longer count, only what is signed.
+- An approval holds at most 16 runs. Estimates of a transfer no longer count, and quotes of a bridge leave room for the one that is signed.
 
 ## 6. Evidence, and what it does not show
 
@@ -115,14 +118,22 @@ Not shown by any of it: a real extension or a Ledger behind Xverse; relay of a r
 
 ## 7. Reviews
 
-One round, eight specialists plus the owner boundaries named by the impact report; section 9 lists who and what. The most serious findings, all fixed with a regression:
+One round, while the code was being written, three reviewers at a time: flofi-security, flofi-wallet-execution, flofi-workflow, flofi-transfer-payments, flofi-data-privacy,
+flofi-channels, flofi-chat, flofi-frontend-ux, flofi-bridge, flofi-mcp (with the Developer API) and flofi-infrastructure-ci. Every finding was checked in the code before it was
+fixed, and each fix has a regression unless section 5 says it is left as it was. The ones that mattered most:
 
 - An approval for one payment could be signed for a list with the same first recipient and total.
-- An approval already paid could be paid again from other coins or another tab.
+- An approval already paid could be paid again, from other coins or another tab. Now it has one place, taken before any wallet is asked.
 - "Unconfirmed" from an indexer was read as "in the mempool" for a transaction nobody had.
 - A payment that another transaction had made was reported as cancelled, with a new request as the next step.
 - A changed Review could still be authorized on the server for ten minutes.
-- A key broken into halves, or by invisible characters, still reached the provider.
+- After a declined fee raise, a card for one payment could open its form again while that payment was on its way.
+- A key broken into halves, or by characters nobody sees, still reached the provider; and two Bitcoin addresses on two lines were taken for a key.
+- With a sweep every minute, one could take a message its webhook had just recorded and give it a fifth of the time.
+
+Not asked, with the reason: flofi-swap, flofi-lending and flofi-liquidity (nothing of theirs changed), flofi-payments-billing (no fee, price or provider payment changed),
+flofi-admin-analytics (one operator command, reviewed with the migration), flofi-automations (wording and one read, reviewed with privacy and channels),
+flofi-protocol-integrations (the snapshot's new facts, reviewed with privacy).
 
 ## 8. For ReleaseOps, after the merge
 
@@ -130,9 +141,11 @@ Nothing here was changed by the build. Secrets are the owner's alone.
 
 1. **Order.** Merging publishes the web, the API and the worker. While they differ, the older API refuses a batch, a chosen fee and a raise; it never pays them differently.
 2. **P10, required for it to work.** On Vercel Production: `CRON_SECRET` (a random value, at least 16 characters) and `FLOFI_CHANNEL_DISPATCH_TOKEN_SHA256` (its SHA-256).
-   `channels-admin.ts dispatch-token` makes both. If the digest is already set for another token, set `CRON_SECRET` to that same token. Then redeploy and look at Cron Jobs:
+   `channels-admin.ts dispatch-token` makes both. The digest is exactly 64 hex characters: a malformed one (quotes included) switches the whole channel off, webhook included. After the redeploy, `/api/channels/health` with the bearer must
+   answer `200`. If the digest is already set for another token, set `CRON_SECRET` to that same token. Then redeploy and look at Cron Jobs:
    the answer must be `200`. Steps: [CHANNELS-OWNER-E2E.md](../deploy/CHANNELS-OWNER-E2E.md) section 8.
 3. **Migration 0049, optional.** It keeps `3` and `bc1p` wallets with the account, which Telegram's balance and BTC sale automations need. Only after web, API and worker run this
-   build, on schema 48, with a backup: `bitcoin-wallet-link-types-migrate`. No new grant. Rollback only to builds that accept 49.
+   build, on schema 48, with a backup: `bitcoin-wallet-link-types-migrate`. Until then, connecting a `3` or `bc1p` wallet removes the account's earlier `bc1q` link, so its BTC sale
+   automations and Telegram's bitcoin balance stop until a `bc1q` wallet is connected again: apply it soon after the release if either is in use. No new grant. Rollback only to builds that accept 49.
    [SCHEMA-COMPATIBILITY.md](../deploy/SCHEMA-COMPATIBILITY.md), last section.
 4. **Unchanged.** `GRYLOO_BITCOIN_TRANSFER`, `GRYLOO_BITCOIN_TRANSFER_OWNER_EXECUTION`, `GRYLOO_BITCOIN_ORIGIN_BRIDGE` and the classifier key keep their meaning. No new variable.

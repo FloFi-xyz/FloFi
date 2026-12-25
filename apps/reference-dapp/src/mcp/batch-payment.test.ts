@@ -75,6 +75,15 @@ describe('BUILD-FLOFI-BATCH-PAYMENT-AND-MCP-HARDENING-001 Batch Payment over MCP
     expect(MCP_INSTRUCTIONS).not.toMatch(/Solana batch payments are not available/);
   });
 
+  it('BUILD-BITCOIN-WALLET-005: composes ONE Bitcoin batch, names its recipients and total although it has no legs, and says whose the fee is', async () => {
+    const client = session({ env, token: alice.token }), recipients = [{ recipient: 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu', amount: '0.001' }, { recipient: '1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2', amount: '0.002' }];
+    const composed = (await client.callTool('compose_strategy', { strategy: { action: 'batch_payment', network: 'bitcoin', asset: 'BTC', recipients }, expectedStepCount: 1 })).output;
+    expect(composed).toMatchObject({ ok: true, stepCount: 1, strategy: { action: 'batch_payment', network: 'bitcoin', recipients }, batchPayments: [{ network: 'bitcoin', asset: 'BTC', recipients: 2, total: '0.003' }], executionPlan: { kind: 'SINGLE_FLOW' } });
+    const given = { strategy: composed.strategy, workflowHash: composed.workflowHash };
+    expect((await client.callTool('review_strategy', given)).output).toMatchObject({ ok: true, batchPayments: [{ recipients: 2, total: '0.003' }] });
+    expect((composed.notes as string[]).join(' ')).toMatch(/sat\/vB/); expect(MCP_INSTRUCTIONS).toMatch(/A strategy never sets a Bitcoin fee/);
+    expect((await client.callTool('compose_strategy', { strategy: { version: 2, steps: [{ action: 'batch_payment', network: 'bitcoin', asset: 'BTC', recipients }, { action: 'transfer', network: 'base', asset: 'USDC', amount: '1' }] }, expectedStepCount: 2 })).output).toMatchObject({ ok: false });
+  });
   it('discovery: batch_payment on Base, Arbitrum One, Ethereum, Robinhood Chain and (KAN-20) Solana; the strategy cannot be previewed without the owner wallet', async () => {
     const client = session({ env, token: alice.token });
     const networks = (await client.callTool('get_supported_networks', {})).output.networks as { id: string; actions: string[] }[];

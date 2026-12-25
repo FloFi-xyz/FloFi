@@ -242,6 +242,8 @@ export async function bitcoinBridgeInfo(): Promise<Result<BitcoinBridgeInfo>> {
  * one Bitcoin-origin bridge node. The run must match it exactly (destination, asset, amount, slippage; an explicit recipient, or the connected
  * destination wallet the owner chose), and is then bound to the handoff (shared status and receipts).
  */
+/** Of the 16 runs an approval holds, what quotes may fill: each takes two places, and the signed one needs two. */
+const MAX_BOUND_QUOTES = 10;
 async function handoffBridge(handoffId: string, bitcoinSource: string, bitcoinAccount: string) {
   const jar = await cookies(), surface = await approvalSurface(process.env, name => jar.get(name)?.value);
   const wallets = await currentWalletPrincipals();
@@ -266,7 +268,7 @@ async function handoffBridge(handoffId: string, bitcoinSource: string, bitcoinAc
     connected = run.wallets[namespace] ?? null;
     if (!connected) throw new Error(namespace === 'solana' ? 'SOLANA_WALLET_PROOF_REQUIRED' : 'EVM_WALLET_PROOF_REQUIRED');
   }
-  return { surface, wallets, exact, connected, automation: claim.requesterKind === 'AUTOMATION_RULE' };
+  return { surface, wallets, exact, connected, automation: claim.requesterKind === 'AUTOMATION_RULE', held: claim.runIds?.length ?? 0 };
 }
 function matchesHandoff(exact: BitcoinOriginBridgeFields, body: { destinationChain: string; outputAsset: BitcoinBridgeRequest['outputAsset']; amount: unknown;
   recipient: string; slippageBps?: number | undefined }, connected: string | null = null): boolean {
@@ -292,7 +294,8 @@ export async function bitcoinBridgeSimulate(accessToken: string | null, request:
       ...handoffId !== undefined ? { handoffId } : {} };
     if (bound && !matchesHandoff(bound.exact, body, bound.connected)) throw new Error('HANDOFF_WORKFLOW_MISMATCH');
     const result = await runBridge('bridgeSimulate', [proven.accountId, body], service => service.simulate(proven.accountId, body));
-    if (result.ok && bound && !bound.automation && handoffId) await bound.surface.handoffs.bindRuns(handoffId, [result.value.id, result.value.review.deposit.transferId]);
+    // Whoever asked sees that a quote is ready. An approval holds a limited number of runs, and quotes never take the place of the one its owner signs.
+    if (result.ok && bound && !bound.automation && handoffId && bound.held <= MAX_BOUND_QUOTES) await bound.surface.handoffs.bindRuns(handoffId, [result.value.id, result.value.review.deposit.transferId]);
     return result;
   }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
 }
@@ -310,16 +313,14 @@ export async function bitcoinBridgeBegin(accessToken: string | null, id: string,
     if (review.handoffId) {
       // The handoff must still be this owner's and still name exactly this run (as a native BTC transfer's Authorize re-checks it).
       const { surface, wallets, exact, connected, automation } = await handoffBridge(review.handoffId, proven.address, proven.accountId);
-      // Reserve exactly one reviewed run before UniSat can receive a PSBT. Expired simulations
+      // Reserve exactly one reviewed run before the wallet can receive a PSBT. Expired simulations
       // without a wallet request do not consume the occurrence.
-      if (automation) {
-        if (current.value.authorization !== review.commitment || Date.now() >= Date.parse(review.expiresAt)) throw new Error('BITCOIN_BRIDGE_REVIEW_REQUIRED');
-        await surface.handoffs.bindRuns(review.handoffId, [id, review.deposit.transferId]);
-      }
-      const bound = (await Promise.all(wallets.map(w => surface.handoffs.forClaimant(review.handoffId!, w)))).some(h => h?.runIds.includes(id));
-      if (!bound || !matchesHandoff(exact, { destinationChain: review.destination.chainId, outputAsset: review.output.kind === 'NATIVE' ? { kind: 'NATIVE' }
+      if (automation && (current.value.authorization !== review.commitment || Date.now() >= Date.parse(review.expiresAt))) throw new Error('BITCOIN_BRIDGE_REVIEW_REQUIRED');
+      if (!matchesHandoff(exact, { destinationChain: review.destination.chainId, outputAsset: review.output.kind === 'NATIVE' ? { kind: 'NATIVE' }
         : { kind: 'TOKEN', address: review.output.address! }, amount: { kind: 'SATS', sats: review.amountSats }, recipient: review.recipient, slippageBps: review.slippageBps }, connected))
         throw new Error('HANDOFF_WORKFLOW_MISMATCH');
+      await surface.handoffs.bindRuns(review.handoffId, [id, review.deposit.transferId]);
+      if (!(await Promise.all(wallets.map(w => surface.handoffs.forClaimant(review.handoffId!, w)))).some(h => h?.runIds.includes(id))) throw new Error('HANDOFF_WORKFLOW_MISMATCH');
     }
     return runBridge('bridgeBegin', [id, proven.accountId, proven.address], service => service.begin(id, proven.accountId, proven.address));
   }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');

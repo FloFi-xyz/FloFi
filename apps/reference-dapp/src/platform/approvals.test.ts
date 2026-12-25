@@ -8,6 +8,7 @@ import type { HandoffRecord, HandoffStore } from './handoff-store';
 import { canonicalRunLifecycle } from '../domain/canonical-execution-status';
 import { approvalProgress, approvalRunIds, sharedRuns, sharedRunsRead } from './approvals';
 import { approvalState } from './conversation-state';
+import { deriveEvents } from '../developer/events';
 
 const composition = composeWorkflow(STRATEGY_EXAMPLES.find(e => e.id === 'transfer-ethereum-sepolia')!.strategy);
 if (!composition.ok) throw new Error(composition.code);
@@ -177,7 +178,13 @@ describe('BUILD-BITCOIN-WALLET-005 (P06): a Bitcoin payment whose network fee wa
     for (const code of ['VERSION', 'TRANSACTION']) for (const other of ['CANCELLED', 'SIMULATED'])
       expect(await state({ [first]: row(first, { status: 'NOT_EXECUTED', errorCode: `BITCOIN_TRANSFER_PAID_BY_OTHER_${code}` }), [raised]: row(raised, { status: other }, false, first) }), `${code} ${other}`)
         .toMatchObject({ state: 'NEEDS_ATTENTION', reason: 'PAID_BY_OTHER_TRANSACTION', final: true, nextStep: 'NONE' });
-    expect(canonicalRunLifecycle({ status: 'NOT_EXECUTED', errorCode: 'BITCOIN_TRANSFER_PAID_BY_OTHER_TRANSACTION' }).status).toBe('INTERVENTION_REQUIRED');
+    // While the version that takes its place is still confirming, nothing is final.
+    expect(await state({ [first]: row(first, { status: 'NOT_EXECUTED', errorCode: 'BITCOIN_TRANSFER_PAID_BY_OTHER_VERSION' }), [raised]: row(raised, { status: 'PENDING', needsObservation: true }, false, first) })).toMatchObject({ state: 'SUBMITTED', final: false });
+    expect(canonicalRunLifecycle({ status: 'NOT_EXECUTED', errorCode: 'BITCOIN_TRANSFER_PAID_BY_OTHER_TRANSACTION' })).toMatchObject({ status: 'INTERVENTION_REQUIRED', final: true, completed: false });
+    // A partner is never told that such a payment failed; one that nobody made still is.
+    const eventsOf = async (errorCode: string) => deriveEvents({ strategyId: 'str_1' } as never, handoff, (await read({ [first]: row(first, { status: 'NOT_EXECUTED', errorCode }), [raised]: row(raised, { status: 'PENDING', needsObservation: true }, false, first) }))!.runs).map(event => event.type);
+    for (const code of ['PAID_BY_OTHER_VERSION', 'PAID_BY_OTHER_TRANSACTION', 'RECIPIENT_PAID_DIFFERENTLY']) expect(await eventsOf(`BITCOIN_TRANSFER_${code}`), code).not.toContain('execution.failed');
+    expect(await eventsOf('BITCOIN_TRANSFER_CONFLICTED_NOT_EXECUTED')).toContain('execution.failed');
     expect(canonicalRunLifecycle({ status: 'NOT_EXECUTED', errorCode: 'BITCOIN_TRANSFER_CONFLICTED_NOT_EXECUTED' }).status).toBe('REJECTED');
   });
 });

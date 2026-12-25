@@ -287,7 +287,8 @@ export function createBitcoinBridgeService(input: BitcoinBridgeServiceInput) {
     if (!record.submittedAt && attempt?.rawHex) record = { ...record, submittedAt: iso(now()) };
     // Nothing reached the network: the order was never funded.
     if (!record.submittedAt) {
-      const ended = attempt?.state === 'CANCELLED' || (!attempt && now() >= Date.parse(record.review.expiresAt));
+      // Cancelled in the wallet, expired, or withdrawn because the owner changed something: this quote can never be signed.
+      const ended = attempt?.state === 'CANCELLED' || (!attempt && (deposit.error === 'BITCOIN_TRANSFER_REVIEW_WITHDRAWN' || now() >= Date.parse(record.review.expiresAt)));
       return save(withStatus(ended ? { ...record, verdict: 'NOT_EXECUTED', authorization: null, error: deposit.error ?? 'BITCOIN_BRIDGE_QUOTE_EXPIRED',
         feeObligation: feeObligationFor(record.review.route, 'FAILED') } : record, deposit));
     }

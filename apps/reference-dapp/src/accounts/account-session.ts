@@ -15,7 +15,7 @@ import { createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } from '
 import { walletSessionKey } from '../server/wallet-session.ts';
 import { ACCOUNT_ID, canonicalAddress, type SessionMethod } from './account-model.ts';
 import { parseBitcoinAddress } from '@defi-workflow-engine/workflow-contracts';
-import { bitcoinOwnerScript, isBitcoinOwnerAddress } from '../server/bitcoin-wallet/owner-script';
+import { bitcoinOwnerScript, isBitcoinOwnerAddress } from '../server/bitcoin-wallet/owner-script.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 export const ACCOUNT_SESSION_COOKIE = 'flofi_account_session';

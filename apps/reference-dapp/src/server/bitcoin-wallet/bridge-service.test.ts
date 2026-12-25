@@ -182,6 +182,15 @@ describe('BUILD-BITCOIN-CROSSCHAIN-004 Bitcoin-origin coordinator', () => {
       evidence: { bundle: { outcome: 'REFUNDED', refund: { txid: marked, amount: '99000', final: true } } } });
   });
 
+  it('BUILD-BITCOIN-WALLET-005: a quote the owner changed is over for good, its deposit and its run alike, and a deposit is never offered a higher fee', async () => {
+    const s = setup(), run = await s.service.simulate(ACCOUNT, s.request()), deposit = run.review.deposit.transferId;
+    await s.transfers.invalidate(deposit, ACCOUNT); await expect(s.service.review(run.id, ACCOUNT, run.review.commitment)).rejects.toThrow('BITCOIN_TRANSFER_AUTHORIZATION_REPLACED');
+    expect(await s.service.observe(run.id)).toMatchObject({ status: 'NOT_EXECUTED', verdict: 'NOT_EXECUTED', submittedAt: null });
+    const other = setup(), sent = await submitted(other), id = sent.run.review.deposit.transferId;
+    // One already signed is not undone by a late change, and its order stays bound to that one transaction.
+    expect((await other.transfers.invalidate(id, ACCOUNT)).attempt).toMatchObject({ rawHex: sent.raw }); expect((await other.transfers.load(id)).review.plan.replaceable).toBeUndefined();
+    expect(await other.transfers.feeOptions(id, ACCOUNT)).toMatchObject({ rbf: { eligible: false }, cpfp: { eligible: false } });
+  });
   it('ends a run whose wallet refused or whose quote expired before signing as not executed, without any broadcast', async () => {
     const s = setup();
     const run = await s.service.simulate(ACCOUNT, s.request());

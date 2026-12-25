@@ -203,7 +203,9 @@ export function approvalState(approval: ApprovalFacts): ConversationState {
   // Every run bound to the approval counts (an earlier reconciled run is never hidden by a later declined one). Anything not settled decides
   // first, then any confirmed run, then any partial one; "cancelled" only when every run was declined.
   const states = [...runs].sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')).map(runState);
-  return states.find(s => s.state === 'NEEDS_ATTENTION' || s.state === 'STATUS_UNKNOWN') ?? states.find(s => !s.final)
+  // BUILD-BITCOIN-WALLET-005 (P06): the version that lost says nothing final while the one that takes its place is still confirming.
+  const versions = runs.some(run => run.errorCode === 'BITCOIN_TRANSFER_PAID_BY_OTHER_VERSION'), confirming = versions ? states.find(s => s.state === 'PENDING_CONFIRMATION' || s.state === 'SUBMITTED') : undefined;
+  return confirming ?? states.find(s => s.state === 'NEEDS_ATTENTION' || s.state === 'STATUS_UNKNOWN') ?? states.find(s => !s.final)
     ?? states.find(s => s.state === 'CONFIRMED') ?? states.find(s => s.state === 'PARTIALLY_EXECUTED') ?? states[0]!;
 }
 /**

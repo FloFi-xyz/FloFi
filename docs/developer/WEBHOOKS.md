@@ -19,6 +19,11 @@ them. Include an `Idempotency-Key` header when registering a production endpoint
 | `execution.failed` | that run ended with an error, unreconciled | `executionId`, `status`, `errorCode` |
 | `execution.reconciled` | that run reconciled | `executionId`, `status`, `evidence {environment, outcome, bundleHash}` |
 
+No event is sent for a Bitcoin run that was not executed because its recipients were already paid by another transaction. `GET /executions/{id}` says it
+in `errorCode`: `BITCOIN_TRANSFER_PAID_BY_OTHER_VERSION` (the owner raised the fee; the version that paid is its own run and sends its own events),
+`BITCOIN_TRANSFER_PAID_BY_OTHER_TRANSACTION` (the owner's wallet sent it with another fee) or `BITCOIN_TRANSFER_RECIPIENT_PAID_DIFFERENTLY` (another amount:
+check the transaction). Never create another approval because of one of these.
+
 `execution.*` events are generated while the end user shares this execution's status with your project. Sharing is off by default.
 For production deliveries, FloFi checks consent again before dispatching queued execution events. A delivery already in flight
 can complete. Sandbox deliveries queued before withdrawal may still arrive. Fetch the resource for its current share state and

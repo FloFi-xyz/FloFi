@@ -43,7 +43,7 @@ CLI='node apps/reference-dapp/backend/channels-admin.ts'
 openssl rand -hex 32     # → FLOFI_CHANNEL_SECRET (Vercel, Sensitive)
 openssl rand -hex 32     # → TELEGRAM_WEBHOOK_SECRET (Vercel, Sensitive; keep it for step 5)
 $CLI dispatch-token --token-file ~/.flofi-cron-secret
-#   → prints FLOFI_CHANNEL_DISPATCH_TOKEN_SHA256=<64 hex> (Vercel); the token itself stays in the mode-0600 file
+#   → prints JSON with FLOFI_CHANNEL_DISPATCH_TOKEN_SHA256: copy only its 64 hex characters, no quotes (Vercel); the token itself stays in the mode-0600 file
 ```
 
 Find your Telegram user id (needed for the allowlist; default is deny-all):
@@ -205,6 +205,7 @@ journey, performed by you, is a real E2E: the build's own evidence is MOCKED/loo
   without per-minute crons refuses the deployment. It works once the owner has set, on Vercel Production, `CRON_SECRET` (the token in
   `~/.flofi-cron-secret`: Vercel sends it as `Authorization: Bearer`) and `FLOFI_CHANNEL_DISPATCH_TOKEN_SHA256` (its SHA-256, from step 2),
   then redeployed. Until then the call is refused (`404` without the digest, `401` with another token) and changes nothing.
+  A digest that is not exactly 64 hex characters switches the whole channel off, webhook included: after the redeploy, `/api/channels/health` with the same bearer must answer `200`.
 - To check it: Vercel, the project, Cron Jobs, shows the last run and its status (`200`). The answer holds counts only: `stranded` turns resumed,
   `turns` run, `sent` messages. Do not add a second scheduler: sweeps that overlap send nothing twice, but they cost twice.
 

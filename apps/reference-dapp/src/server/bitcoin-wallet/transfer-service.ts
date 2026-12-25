@@ -459,6 +459,15 @@ export function createBitcoinTransferService(input: BitcoinTransferServiceInput)
     const run = await load(holder);
     return holderReleased(run, now()) || await yields(run) ? null : holder;
   }
+  /** The run that already pays an approval. One signed before approvals had a place (an earlier release) is found among the account's own runs. */
+  async function approvalHolder(handoffId: string, account: string, self: string | null): Promise<string | null> {
+    if (await log.read(approvalName(handoffId))) { const holder = await holderOf(approvalName(handoffId), paidNobody); return holder === self ? null : holder; }
+    for (const id of (await indexRuns(account)).slice(-100).reverse()) {
+      const run = id === self ? null : await load(id).catch(() => null);
+      if (run?.review.handoffId === handoffId && !run.review.recovery && !holderReleased(run, now()) && !await paidNobody(run)) return id;
+    }
+    return null;
+  }
   /** An approval's first transaction gives its place to another only when it provably paid nobody: its inputs went to a transaction that pays none of its recipients. */
   const paidNobody = async (holder: BitcoinTransferRecord) => holder.verdict === 'NOT_EXECUTED' && !mayHavePaid(holder.error);
   /**
@@ -562,7 +571,7 @@ export function createBitcoinTransferService(input: BitcoinTransferServiceInput)
       readonly bridge?: BitcoinBridgeBinding }): Promise<BitcoinTransferRecord> {
       accountCheck(account);
       if (request.handoffId !== undefined && !/^apr_[a-z2-7]{26}$/.test(request.handoffId)) fail('HANDOFF_NOT_FOUND');
-      if (request.handoffId !== undefined && await holderOf(approvalName(request.handoffId), paidNobody)) fail(`${X}_APPROVAL_ALREADY_USED`);
+      if (request.handoffId !== undefined && await approvalHolder(request.handoffId, account, null)) fail(`${X}_APPROVAL_ALREADY_USED`);
       // For the FloFi (Privy) embedded Bitcoin wallet the provider signs only an opaque 32-byte hash: it neither decodes the transaction nor shows its
       // recipient, amount and fee, and its PSBT method refuses TEE wallets, which these are (checked with @privy-io/react-auth 3.54.0 and js-sdk-core
       // 0.83.0 on 2026-12-22). Spending from it would be blind signing, so it stays unavailable rather than being simulated as if it could execute.
@@ -681,6 +690,7 @@ export function createBitcoinTransferService(input: BitcoinTransferServiceInput)
       try {
         if (recovery) await claim(successorName(recovery.of), id, 'BITCOIN_FEE_BUMP_IN_PROGRESS', recovery.kind === 'RBF' ? refusedChild : undefined);
         // An approval is one payment. A second transaction for it, from other coins or another tab, is refused here, before any wallet is asked.
+        else if (record.review.handoffId && await approvalHolder(record.review.handoffId, account, id)) fail(`${X}_APPROVAL_ALREADY_USED`);
         else if (record.review.handoffId) await claim(approvalName(record.review.handoffId), id, `${X}_APPROVAL_ALREADY_USED`, paidNobody);
         if (recovery?.kind !== 'RBF') for (const utxo of inputs) await claimOutpoint(utxo, id);
       }
