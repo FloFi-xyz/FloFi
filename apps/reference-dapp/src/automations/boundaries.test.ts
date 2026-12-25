@@ -117,7 +117,7 @@ describe('BUILD-AUTOMATION-001 authority boundary', () => {
     // a condition once and stores nothing. CRUD only). BUILD-FLOFI-POSITION-GUARDIAN-001: `guardianPrepare` reads the owner's position and answers with a draft for the owner's own editor; it
     // approves, runs and stores nothing of it.
     expect(code('src/automations/api.ts').match(/pattern: \/\^.*?\$\//g)).toEqual(['pattern: /^\\/v1\\/automations\\/([A-Za-z]{1,40})$/', 'pattern: /^\\/v1\\/approvals\\/(view|claim|apply|share|resume)$/']);
-    expect(code('src/automations/operations.ts')).toMatch(/AUTOMATION_OPERATIONS = Object\.freeze\(\['overview', 'create', 'setState', 'rebind', 'history', 'open', 'dismiss', 'prepareWatch', 'telegramLinkCode',\s+'telegramUnlink', 'telegramPortfolio', 'replace', 'edit', 'editSchedule', 'preview', 'guardianPrepare'\]/);
+    expect(code('src/automations/operations.ts')).toMatch(/AUTOMATION_OPERATIONS = Object\.freeze\(\['overview', 'create', 'setState', 'rebind', 'history', 'open', 'dismiss', 'prepareWatch', 'telegramLinkCode',\s+'telegramUnlink', 'telegramPortfolio', 'replace', 'edit', 'editSchedule', 'preview', 'guardianPrepare', 'reuse'\]/);
     // What writes that draft is the only server module the operations load, and only when an owner asks for one. No check of a rule can reach it: neither the scheduler nor the worker.
     expect(importsOf(join(app, 'src/automations/operations.ts')).filter(specifier => specifier.startsWith('../server/'))).toEqual(['../server/guardian-prepare.ts']);
     expect(code('src/automations/operations.ts')).toMatch(/await import\('\.\.\/server\/guardian-prepare\.ts'\)/);

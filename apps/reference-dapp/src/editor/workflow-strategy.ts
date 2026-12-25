@@ -66,6 +66,16 @@ export function authoringCommandOf(detail: StepDetail): Command | null {
   }
 }
 
+/**
+ * BUILD-FLOFI-AUTOMATION-COMPLETE-001: the same for a Kamino Lend or Jupiter Lend card, for a plan an automation repeats. The Editor's own execution keeps running that card through its flow, so it is
+ * asked for (`everyStep`) and never assumed.
+ */
+function lendingCommandOf(detail: StepDetail): Command | null {
+  if (detail.type !== 'SOLANA_LENDING') return null;
+  const { input, details } = detail, full = input.action === 'repay' || input.action === 'withdraw';
+  return { ...base, type: 'ADD_CRYPTO_ACTION', input: { selection: { action: input.action, network: 'Solana', from: details.asset.symbol, protocol: input.protocol, market: input.marketId }, amount: input.amount, slippage: '0',
+    ...full ? { amountMode: input.mode ?? 'EXACT' } : {}, position: input.position ?? 'DEFAULT' } } as Command;
+}
 /** The Canvas workflow, validated against the canonical Semantic Workflow schema (size-bounded), or null. */
 function canonicalWorkflow(input: unknown): Workflow | null {
   try {
@@ -84,7 +94,7 @@ const financialNodes = (workflow: Pick<Workflow, 'nodes'>) => workflow.nodes.fil
  * reproduce the node exactly). A one-step strategy composes to the step's own strategy and hash (the identity MCP and the Developer API use).
  * Only the Editor's single-card run asks for it, on a deployment whose database accepts one-step runs; the default refuses one step as before.
  */
-export function editorWorkflowStrategy(input: unknown, options: { readonly singleStep?: boolean } = {}): EditorWorkflowStrategy | EditorWorkflowRefusal {
+export function editorWorkflowStrategy(input: unknown, options: { readonly singleStep?: boolean; readonly everyStep?: boolean } = {}): EditorWorkflowStrategy | EditorWorkflowRefusal {
   const workflow = canonicalWorkflow(input);
   if (!workflow) return { ok: false, code: 'EDITOR_WORKFLOW_INVALID' };
   const ordered = sequenceOrder(workflow);
@@ -113,7 +123,7 @@ export function editorWorkflowStrategy(input: unknown, options: { readonly singl
   const context = reviewContextOf(workflow), described = new Map(workflowSteps(workflow, context).map(step => [step.nodeId, step.detail]));
   const specs: StrategySpec[] = [];
   for (const [index, step] of steps.entries()) {
-    const detail = described.get(step.nodeId), command = detail ? authoringCommandOf(detail) : null;
+    const detail = described.get(step.nodeId), command = detail ? authoringCommandOf(detail) ?? (options.everyStep ? lendingCommandOf(detail) : null) : null;
     const spec = command ? strategyOfCommand(command) : null;
     if (!spec) return { ok: false, code: 'EDITOR_WORKFLOW_STEP_NOT_REPRESENTABLE', step: index };
     specs.push(spec);

@@ -16,7 +16,7 @@ describe('automation operations: replace', () => {
     expect(AUTOMATION_OPERATIONS).toContain('replace');
     expect(isAutomationOperation('replace')).toBe(true);
     expect(isAutomationOperation('update')).toBe(false);
-    expect([...IDEMPOTENT_OPERATIONS].sort()).toEqual(['create', 'replace']);
+    expect([...IDEMPOTENT_OPERATIONS].sort()).toEqual(['create', 'replace', 'reuse']);
   });
 
   it('passes exactly the verified owner, the id, the version and the schedule patch', async () => {

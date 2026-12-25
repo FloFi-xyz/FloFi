@@ -54,6 +54,7 @@ export type OccurrenceRecord = {
   readonly state: OccurrenceState; readonly strategy: StrategyInput | null; readonly workflowHash: string | null; readonly spend: Spend | null;
   readonly observation: Readonly<Record<string, unknown>> | null; readonly dueAt: Date; readonly expiresAt: Date; readonly handoffId: string | null;
   readonly outcome: string | null; readonly decidedAt: Date | null; readonly createdAt: Date; readonly updatedAt: Date;
+  /** The workflow run of its approval has begun and not ended: it does not lapse by the hour. */ readonly running?: true;
 };
 export type NewOccurrence = Pick<OccurrenceRecord, 'occurrenceId' | 'triggerKey' | 'kind' | 'strategy' | 'workflowHash' | 'spend' | 'observation' | 'dueAt' | 'expiresAt'>;
 export type EvaluationRecord = { readonly evaluationId: string; readonly ruleId: string; readonly at: Date; readonly outcome: string; readonly triggerKey: string | null;
@@ -116,6 +117,13 @@ export interface AutomationStore {
   readonly rebind: (owner: Owner, ruleId: string, expectedVersion: number, binding: Binding, now: Date) => Promise<RuleRecord>;
   readonly listOccurrences: (owner: Owner, filter: { readonly ruleId?: string; readonly open?: boolean; readonly applied?: boolean; readonly limit: number }, now: Date) => Promise<readonly OccurrenceRecord[]>;
   readonly getOccurrence: (owner: Owner, occurrenceId: string, now: Date) => Promise<OccurrenceRecord | null>;
+  /**
+   * When the latest occurrence its owner took up was due, over the rule's lineage: completed, or with an approval that was used. Null when there is none. One that was only proposed,
+   * dismissed, or opened and never used was not taken up.
+   */
+  readonly lastTaken: (owner: Owner, ruleId: string) => Promise<Date | null>;
+  /** Inside `createRule`'s transaction (`within`): records in both histories that `created` started from the owner's ended rule `ruleId`, which stays ended. The lineage `usage` follows it. */
+  readonly linkReused: (tx: Queryable, owner: Owner, ruleId: string, created: RuleRecord, now: Date) => Promise<void>;
   /** `outcomes`: only the records of these, counted by themselves. */
   readonly history: (owner: Owner, ruleId: string, limit: number, outcomes?: readonly string[]) => Promise<readonly EvaluationRecord[]>;
   /** When each of the owner's rules (or `ruleId` alone) last had more than its name or its notifications changed: evidence from before that is about another rule. */
@@ -145,8 +153,11 @@ export interface AutomationStore {
   readonly expireLapsed: (now: Date, limit: number) => Promise<{ readonly occurrences: number; readonly rules: number }>;
   /** APPROVAL_CREATED occurrences (oldest update first) whose handoff state the scheduler should look at. */
   readonly awaitingApproval: (limit: number) => Promise<readonly OccurrenceRecord[]>;
-  /** APPROVAL_CREATED → COMPLETED once its handoff was applied in the owner's workflow. */
-  readonly completeApproval: (occurrenceId: string, handoffId: string, now: Date, outcome?: 'EXECUTION_RECONCILED') => Promise<boolean>;
+  /**
+   * APPROVAL_CREATED → COMPLETED once its handoff was applied in the owner's workflow, or once its execution ended. `state`: DISMISSED for one that ended with nothing done, which then counts
+   * against no limit. One that did a part of it (EXECUTION_PARTIAL) is completed: what it moved stays counted.
+   */
+  readonly completeApproval: (occurrenceId: string, handoffId: string, now: Date, outcome?: 'EXECUTION_RECONCILED' | 'EXECUTION_PARTIAL' | 'EXECUTION_FAILED' | 'EXECUTION_CANCELLED' | 'EXECUTION_EXPIRED', state?: 'COMPLETED' | 'DISMISSED') => Promise<boolean>;
   readonly recordNotification: (occurrenceId: string, channel: string, status: NotificationRecord['status'], code: string | null, now: Date) => Promise<void>;
   /** Retention: history older than 90 days, ended occurrences older than 400 days, used or expired link codes. */
   readonly purge: (now: Date) => Promise<void>;

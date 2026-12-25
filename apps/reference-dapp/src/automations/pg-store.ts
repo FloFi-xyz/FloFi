@@ -49,17 +49,23 @@ function occurrenceOf(row: Row): OccurrenceRecord {
     spend: row.spend_asset === null ? null : { asset: String(row.spend_asset), amount: decimalOf(row.spend_amount)! },
     observation: (row.observation ?? null) as OccurrenceRecord['observation'], dueAt: date(row.due_at), expiresAt: date(row.expires_at),
     handoffId: row.handoff_id === null ? null : String(row.handoff_id), outcome: row.outcome === null ? null : String(row.outcome), decidedAt: maybeDate(row.decided_at),
-    createdAt: date(row.created_at), updatedAt: date(row.updated_at) };
+    createdAt: date(row.created_at), updatedAt: date(row.updated_at), ...row.running === true ? { running: true as const } : {} };
 }
 const evaluationOf = (row: Row): EvaluationRecord => ({ evaluationId: String(row.evaluation_id), ruleId: String(row.rule_id), at: date(row.at), outcome: String(row.outcome),
   triggerKey: row.trigger_key === null ? null : String(row.trigger_key), occurrenceId: row.occurrence_id === null ? null : String(row.occurrence_id),
   observation: (row.observation ?? null) as EvaluationRecord['observation'], detail: (row.detail ?? null) as EvaluationRecord['detail'] });
 /** An open occurrence past its expiry reads as EXPIRED (the scheduler writes it; reads never wait for it). */
-const lapsed = (o: OccurrenceRecord, now: Date): OccurrenceRecord => OPEN_OCCURRENCE.includes(o.state) && o.expiresAt <= now
+const lapsed = (o: OccurrenceRecord, now: Date): OccurrenceRecord => OPEN_OCCURRENCE.includes(o.state) && !o.running && o.expiresAt <= now
   ? { ...o, state: 'EXPIRED', outcome: 'OCCURRENCE_EXPIRED', decidedAt: o.expiresAt } : o;
 /** How long a Guardian that could not be read waits before a process tries again, at most: the shortest time a Guardian can have between two checks. */
 const UNSUPPORTED_RETRY_MINUTES = 5;
 const OPEN = `state IN ('PENDING_OWNER', 'APPROVAL_CREATED')`;
+/**
+ * BUILD-FLOFI-AUTOMATION-COMPLETE-001: whether the workflow run of an occurrence's applied approval has begun. Such an occurrence ends as its run did (`dispatch.ts`), never by the hour its proposal would
+ * have lapsed: a transaction of it may already be onchain. (Its first wallet request still needs the proposal to be open: `workflow-runs/external-step.ts`.)
+ */
+const RUNNING = `EXISTS (SELECT 1 FROM workflow_runs w JOIN mcp_handoffs a ON a.tenant_id = w.tenant_id AND a.handoff_id = w.handoff_id WHERE w.tenant_id = automation_occurrences.tenant_id
+  AND w.handoff_id = automation_occurrences.handoff_id AND w.requester_kind = 'AUTOMATION_RULE' AND w.mode IS NOT NULL AND a.status = 'APPLIED')`;
 /** Occurrences a limit counts: open, taken up, or opened by the owner before they expired (their approval may still have been used). */
 /** What an occurrence spends. KAN-114: a worker of the release before recurring deposits writes one without its amount, and the row keeps it that way, so a limit reads it from the deposit itself. */
 const SPENT = (column: 'spend_amount' | 'spend_asset', field: string) => `coalesce(${column}, CASE WHEN strategy->>'action' = 'supply' THEN (strategy->>'${field}')${column === 'spend_amount' ? '::numeric' : ''} END)`;
@@ -77,18 +83,20 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
   /**
    * The rule and every rule it replaced, transitively (`replace` = a schedule change): the replacement link recorded by `archiveReplaced` in
    * the new rule's history (`AUTOMATION_REPLACEMENT`, detail `{ replaces }`). Followed only to the same owner's rules in this tenant.
+   * BUILD-FLOFI-AUTOMATION-COMPLETE-001: a rule its owner started again from an ended one is linked the same way (`AUTOMATION_REUSE`, detail `{ reuses }`,
+   * `linkReused`), so ending a rule and starting it again never resets what it already did in a period.
    * The recursion is a UNION over `rule_id` alone, so a rule already reached is never expanded again: duplicated or cyclic link rows (which
    * `replace` never writes) cannot multiply rows or loop, and each rule appears once. The rows are read lazily and at most MAX_LINEAGE_RULES
    * of them (the rule itself first, then the nearest replaced rules), a hard cap on the work. History retention (90 days, `purge`) cannot
    * cut a link that matters: a link is purged only when the rule it names was archived more than 90 days ago, so all its occurrences are
    * older than any period (≤ a month) or cooldown (≤ 31 days).
    */
-  const lineage = async (tx: Queryable, rule: RuleRecord): Promise<string[]> => (await tx.query<{ ids: string[] }>(`WITH RECURSIVE lineage (rule_id) AS (
+  const lineage = async (tx: Queryable, rule: Pick<RuleRecord, 'ruleId' | 'owner'>): Promise<string[]> => (await tx.query<{ ids: string[] }>(`WITH RECURSIVE lineage (rule_id) AS (
         SELECT $2::text
         UNION
         SELECT replaced.rule_id FROM lineage
-          JOIN automation_evaluations e ON e.tenant_id = $1 AND e.rule_id = lineage.rule_id AND e.outcome = 'AUTOMATION_REPLACEMENT'
-          JOIN automation_rules replaced ON replaced.tenant_id = $1 AND replaced.rule_id = e.detail->>'replaces'
+          JOIN automation_evaluations e ON e.tenant_id = $1 AND e.rule_id = lineage.rule_id AND e.outcome IN ('AUTOMATION_REPLACEMENT', 'AUTOMATION_REUSE')
+          JOIN automation_rules replaced ON replaced.tenant_id = $1 AND replaced.rule_id = coalesce(e.detail->>'replaces', e.detail->>'reuses')
             AND replaced.owner_namespace = $3 AND replaced.owner_account = $4)
       SELECT array_agg(rule_id) AS ids FROM (SELECT rule_id FROM lineage LIMIT $5) capped`,
   [tenantId, rule.ruleId, rule.owner.namespace, rule.owner.address, MAX_LINEAGE_RULES])).rows[0]!.ids;
@@ -120,7 +128,7 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
     return row ? ruleOf(row) : null;
   };
   const ownerOccurrence = async (tx: Queryable, owner: Owner, occurrenceId: string, lock: boolean) => {
-    const row = (await tx.query(`SELECT * FROM automation_occurrences WHERE tenant_id = $1 AND owner_namespace = $2 AND owner_account = $3 AND occurrence_id = $4${lock ? ' FOR UPDATE' : ''}`,
+    const row = (await tx.query(`SELECT *, ${RUNNING} AS running FROM automation_occurrences WHERE tenant_id = $1 AND owner_namespace = $2 AND owner_account = $3 AND occurrence_id = $4${lock ? ' FOR UPDATE' : ''}`,
       [tenantId, owner.namespace, owner.address, occurrenceId])).rows[0];
     return row ? occurrenceOf(row) : null;
   };
@@ -284,8 +292,8 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
       return ruleOf(row);
     }),
     async listOccurrences(owner, filter, now) {
-      const rows = (await db.query(`SELECT * FROM automation_occurrences WHERE tenant_id = $1 AND owner_namespace = $2 AND owner_account = $3
-          AND ($4::text IS NULL OR rule_id = $4) AND (NOT $5 OR (${OPEN} AND expires_at > $6))
+      const rows = (await db.query(`SELECT *, ${RUNNING} AS running FROM automation_occurrences WHERE tenant_id = $1 AND owner_namespace = $2 AND owner_account = $3
+          AND ($4::text IS NULL OR rule_id = $4) AND (NOT $5 OR (${OPEN} AND (expires_at > $6 OR ${RUNNING})))
           AND (NOT $8 OR (state = 'COMPLETED' AND handoff_id IS NOT NULL AND expires_at > $6))
           ORDER BY created_at DESC, occurrence_id LIMIT $7`,
       [tenantId, owner.namespace, owner.address, filter.ruleId ?? null, filter.open === true, now, Math.min(Math.max(1, filter.limit), 200), filter.applied === true])).rows;
@@ -294,6 +302,18 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
     async getOccurrence(owner, occurrenceId, now) {
       const o = await ownerOccurrence(db, owner, occurrenceId, false);
       return o ? lapsed(o, now) : null;
+    },
+    async lastTaken(owner, ruleId) {
+      const at = (await db.query<{ at: Date | string | null }>(`SELECT max(o.due_at) AS at FROM automation_occurrences o LEFT JOIN mcp_handoffs h ON h.tenant_id = o.tenant_id AND h.handoff_id = o.handoff_id
+          WHERE o.tenant_id = $1 AND o.owner_namespace = $2 AND o.owner_account = $3 AND o.rule_id = ANY($4::text[]) AND o.kind <> 'WATCH'
+          AND (o.state IN ('COMPLETED', 'DELEGATED') OR h.status = 'APPLIED')`, [tenantId, owner.namespace, owner.address, await lineage(db, { ruleId, owner })])).rows[0]?.at;
+      return at ? date(at) : null;
+    },
+    async linkReused(tx, owner, ruleId, created, now) {
+      const rule = await ownerRule(tx, owner, ruleId, true) ?? refuse('AUTOMATION_NOT_FOUND');
+      if (rule.state !== 'ARCHIVED' && rule.state !== 'EXPIRED' || rule.kind !== created.kind) refuse('AUTOMATION_REUSE_UNSUPPORTED');
+      await tx.query(`INSERT INTO automation_evaluations (tenant_id, rule_id, at, outcome, detail) VALUES ($1, $2, $3, 'AUTOMATION_REUSED', $4::jsonb), ($1, $5, $3, 'AUTOMATION_REUSE', $6::jsonb)`,
+        [tenantId, ruleId, now, JSON.stringify({ reusedBy: created.ruleId }), created.ruleId, JSON.stringify({ reuses: ruleId })]);
     },
     async history(owner, ruleId, limit, outcomes) {
       return (await db.query(`SELECT e.* FROM automation_evaluations e JOIN automation_rules r ON r.tenant_id = e.tenant_id AND r.rule_id = e.rule_id
@@ -319,7 +339,7 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
       const o = await ownerOccurrence(tx, owner, occurrenceId, true) ?? refuse('AUTOMATION_OCCURRENCE_NOT_FOUND');
       if (!OPEN_OCCURRENCE.includes(o.state)) refuse(`AUTOMATION_OCCURRENCE_${o.state}`);
       if (expectedHandoffId !== undefined && o.handoffId !== expectedHandoffId) refuse('AUTOMATION_OCCURRENCE_CHANGED');
-      if (o.expiresAt <= now) {
+      if (o.expiresAt <= now && !o.running) {
         await tx.query(`UPDATE automation_occurrences SET state = 'EXPIRED', decided_at = $3, outcome = 'OCCURRENCE_EXPIRED' WHERE tenant_id = $1 AND occurrence_id = $2`,
           [tenantId, occurrenceId, now]);
         refuse('AUTOMATION_OCCURRENCE_EXPIRED');
@@ -389,7 +409,7 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
       if (!rule.nextEvaluationAt || rule.nextEvaluationAt > now) return { kind: 'SKIPPED', reason: 'NOT_DUE' } as const;
       // The rule's lapsed proposals end first (a DCA proposal lapses at the next slot, so a new slot never stacks on an old one).
       await tx.query(`UPDATE automation_occurrences SET state = 'EXPIRED', decided_at = $3, outcome = 'OCCURRENCE_EXPIRED'
-        WHERE tenant_id = $1 AND rule_id = $2 AND ${OPEN} AND expires_at <= $3`, [tenantId, ruleId, now]);
+        WHERE tenant_id = $1 AND rule_id = $2 AND ${OPEN} AND expires_at <= $3 AND NOT ${RUNNING}`, [tenantId, ruleId, now]);
       const commit = await decide(rule, reads(tx, rule));
       let occurrence: OccurrenceRecord | null = null, duplicate = false;
       if (commit.occurrence) {
@@ -432,7 +452,7 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
     }),
     async expireLapsed(now, limit) {
       const occurrences = (await db.query(`UPDATE automation_occurrences SET state = 'EXPIRED', decided_at = $2, outcome = 'OCCURRENCE_EXPIRED'
-        WHERE (tenant_id, occurrence_id) IN (SELECT tenant_id, occurrence_id FROM automation_occurrences WHERE tenant_id = $1 AND ${OPEN} AND expires_at <= $2
+        WHERE (tenant_id, occurrence_id) IN (SELECT tenant_id, occurrence_id FROM automation_occurrences WHERE tenant_id = $1 AND ${OPEN} AND expires_at <= $2 AND NOT ${RUNNING}
           ORDER BY expires_at LIMIT $3 FOR UPDATE SKIP LOCKED)`, [tenantId, now, limit])).rowCount;
       const rules = (await db.query(`WITH ended AS (UPDATE automation_rules SET state = 'EXPIRED', last_outcome = 'AUTOMATION_EXPIRED'
           WHERE (tenant_id, rule_id) IN (SELECT tenant_id, rule_id FROM automation_rules WHERE tenant_id = $1 AND state IN ('ACTIVE', 'PAUSED') AND expires_at <= $2
@@ -444,9 +464,9 @@ export function createPgAutomationStore(db: Database, tenantId: string): Automat
       return (await db.query(`SELECT * FROM automation_occurrences WHERE tenant_id = $1 AND state = 'APPROVAL_CREATED' ORDER BY updated_at, occurrence_id LIMIT $2`,
         [tenantId, limit])).rows.map(occurrenceOf);
     },
-    completeApproval: (occurrenceId, handoffId, now, outcome) => db.transaction(async tx => {
-      const row = (await tx.query(`UPDATE automation_occurrences SET state = 'COMPLETED', decided_at = $4, outcome = $5
-        WHERE tenant_id = $1 AND occurrence_id = $2 AND handoff_id = $3 AND state = 'APPROVAL_CREATED' RETURNING rule_id, trigger_key`, [tenantId, occurrenceId, handoffId, now, outcome ?? 'APPROVAL_APPLIED'])).rows[0];
+    completeApproval: (occurrenceId, handoffId, now, outcome, state) => db.transaction(async tx => {
+      const row = (await tx.query(`UPDATE automation_occurrences SET state = $6, decided_at = $4, outcome = $5
+        WHERE tenant_id = $1 AND occurrence_id = $2 AND handoff_id = $3 AND state = 'APPROVAL_CREATED' RETURNING rule_id, trigger_key`, [tenantId, occurrenceId, handoffId, now, outcome ?? 'APPROVAL_APPLIED', state ?? 'COMPLETED'])).rows[0];
       if (!row) return false;
       await tx.query(`INSERT INTO automation_evaluations (tenant_id, rule_id, at, outcome, trigger_key, occurrence_id) VALUES ($1, $2, $3, $6, $4, $5)`,
         [tenantId, row.rule_id, now, row.trigger_key, occurrenceId, outcome ?? 'APPROVAL_APPLIED']);

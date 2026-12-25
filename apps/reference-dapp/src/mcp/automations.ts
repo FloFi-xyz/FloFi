@@ -142,7 +142,7 @@ function ruleStatus(owner: McpWalletOwner, read: RuleView, history: RuleHistoryV
   return { ruleId: rule.ruleId, name: rule.guardian === undefined ? rule.name : typeLabel({ guardian: rule.guardian }, language), kind: rule.kind, kindLabel: translate(language, ruleKindLabel(rule)), state: rule.state,
     stateLabel: label(language, STATE_LABEL, rule.state), executionMode: rule.executionMode, owner: { namespace: owner.namespace, address: owner.address },
     ...rule.guardian ? { guardianId: rule.guardian.id } : {},
-    summary: ruleSummary(rule, language), nextEvaluationAt: rule.nextEvaluationAt, lastEvaluationAt: rule.lastEvaluationAt,
+    summary: ruleSummary(rule, language, { masked: true }), nextEvaluationAt: rule.nextEvaluationAt, lastEvaluationAt: rule.lastEvaluationAt,
     lastOutcome: withheld ? null : rule.lastOutcome, lastOutcomeLabel: withheld ? translate(language, 'Shown only in the FloFi app') : label(language, OUTCOME_LABEL, rule.lastOutcome),
     attention: rule.attention, pendingProposals: withheld ? null : rule.pending, expiresAt: rule.expiresAt,
     ...marketOf(rule), ...conditionOf(rule, language),

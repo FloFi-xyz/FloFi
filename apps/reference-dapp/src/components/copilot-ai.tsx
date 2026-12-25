@@ -35,7 +35,8 @@ import { askedBeside, answerAgentAsk, automationReplaced, DRAFT_DISMISSED, asked
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult, type NotRunKind, type SurfaceAsk } from '../domain/copilot-agent';
 import type { AccountAskContext } from '../state/copilot-account';
 import { afterCorrection, needsDone, opensPlan, places, redirects, STARTS_ONE, stepKey, turnParts, type TurnPart } from '../domain/agent-turn-order';
-import { callNetworks, same as sameRule } from '../domain/automation-rules';
+import { callNetworks, repeatsPlan, same as sameRule } from '../domain/automation-rules';
+import { planNow } from '../state/copilot-plan';
 import type { AutomationInput } from '../automations/definition';
 import { copilotCopy } from '../domain/copilot-messages';
 import { amongAmounts, derivedAmountsOf, planChanged, privateAmountsOf } from '../state/derived-amounts';
@@ -931,8 +932,10 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
           const { ask: wanted } = step;
           // Without its network's official catalog FloFi cannot tell one exact token from another.
           if (wanted.kind === 'AUTOMATIONS') await ensureCopilotCatalogs(callNetworks(wanted.asked));
+          // What a repeated plan does is read from the plan itself, as it is now: nothing of it is taken from the model's call.
+          const plan = wanted.kind === 'AUTOMATIONS' && repeatsPlan(wanted.asked) ? await planNow(environmentNow().workflow, spoken()) : null, withPlan = (env: CopilotEnvironment): CopilotEnvironment => plan ? { ...env, plan } : env;
           if (ended()) return dropped;
-          const tried = answerAgentAsk(pending, state, wanted, withFacts(environmentNow()), { first, result: said });
+          const tried = answerAgentAsk(pending, state, wanted, withPlan(withFacts(environmentNow())), { first, result: said });
           if (tried.kind === 'SURFACE') {
             if (!surface) continue;
             conversation.current = tried.next;
@@ -957,7 +960,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
           }
           // One thing that cannot be read never hides the others.
           const missed = (): AgentTurnResult => ({ reply: unread(spoken()), next: noteSurfaceReply(state, first ? text : '', UNREAD_RECALL) });
-          out = await answered(env => { const got = answerAgentAsk(pending, state, wanted, env, { first, result: said }); return got.kind === 'REPLY' ? { reply: got.reply, next: got.next, ...got.feedback ? { feedback: got.feedback } : {} } : missed(); }).catch(() => ended() ? null : missed());
+          out = await answered(env => { const got = answerAgentAsk(pending, state, wanted, withPlan(env), { first, result: said }); return got.kind === 'REPLY' ? { reply: got.reply, next: got.next, ...got.feedback ? { feedback: got.feedback } : {} } : missed(); }).catch(() => ended() ? null : missed());
           if (out && asksRead(out.reply)) out = missed();
         } else {
           const { intent } = said, plans = step.kind === 'PLAN' && intent !== null;

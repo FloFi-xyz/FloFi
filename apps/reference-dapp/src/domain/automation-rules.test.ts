@@ -298,7 +298,7 @@ describe('what a wrong call never does', () => {
     expect(readAutomationCall({ op: 'CHANGE', changes: [{ type: 'TIME', weekdays: ['SAT'], outside: 'true' }] })).toMatchObject({ ok: true, call: { changes: [{ outside: true }] } }); expect(readAutomationCall({ op: 'CHANGE', changes: [{ type: 'TIME', weekdays: ['SAT', null], outside: 1 }] })).toMatchObject({ ok: false, field: 'changes[0].outside' });
   });
   it('an end is a real day, whole on the clock of the automation', () => {
-    const until = (day: string, timezone?: string) => propose([weekly({ limits: { until: day }, ...timezone ? { timezone } : {} })])[0]!.expiresAt; expect(until('2027-03-31', 'Asia/Tokyo')).toBe('2027-03-31T14:59:59Z'); expect(until('2027-03-31', 'UTC')).toBe('2027-03-31T23:59:59Z'); expect(until('2026-12-23', 'Pacific/Honolulu')).toBe('2026-12-24T09:59:59Z');
+    const until = (day: string, timezone?: string) => propose([weekly({ schedule: { frequency: 'DAILY', time: '23:00' }, limits: { until: day }, ...timezone ? { timezone } : {} })])[0]!.expiresAt; expect(until('2027-03-31', 'Asia/Tokyo')).toBe('2027-03-31T14:59:59Z'); expect(until('2027-03-31', 'UTC')).toBe('2027-03-31T23:59:59Z'); expect(until('2026-12-23', 'Pacific/Honolulu')).toBe('2026-12-24T09:59:59Z');
     for (const day of ['2027-02-31', '2027-13-01', '2026-12-22']) expect(refused([weekly({ limits: { until: day } })])).toMatchObject({ code: 'VALUE_INVALID', field: 'rules[0].limits.until' });
   });
   it('a cap one trade passes, and an address as what they hold, are said to the model', () => {

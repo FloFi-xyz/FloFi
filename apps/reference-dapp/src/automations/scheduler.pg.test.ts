@@ -259,7 +259,7 @@ describe('BUILD-AUTOMATION-001 scheduler: at most one occurrence per trigger eve
   });
 
   it('an expired automation stops evaluating and its rule becomes EXPIRED', async () => {
-    const h = automationHarness(t.db), rule = await h.service().create(OWNER_A, weeklyDca({ expiresAt: '2026-10-11T00:00:00Z' }));
+    const h = automationHarness(t.db), rule = await h.service().create(OWNER_A, weeklyDca({ expiresAt: '2026-10-12T08:00:01Z' }));
     h.set('2026-10-12T08:00:05Z');
     await dispatch(h);
     expect(await occurrences(rule.ruleId)).toEqual([]);

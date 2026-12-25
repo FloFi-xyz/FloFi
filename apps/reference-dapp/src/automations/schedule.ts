@@ -3,27 +3,51 @@
  * BUILD-AUTOMATION-001: schedules in IANA time zones — pure, deterministic, no clock of its own.
  *
  * A schedule is a local wall-clock time (`HH:MM`) every day, or on one ISO weekday (1 = Monday … 7 = Sunday), in a named IANA zone.
+ *
+ * BUILD-FLOFI-AUTOMATION-COMPLETE-001 (additive; a DAILY or WEEKLY schedule keeps exactly its former shape and slots):
+ *
+ *   BIWEEKLY   every 14 days, on the weekday of its first date (`from`, a local calendar date), never before it
+ *   MONTHLY    one day of every month (`monthDays: [n]`)
+ *   CUSTOM     several weekdays or several days of the month, at one or more times of day (`times`; `time` is the first of them)
+ *
+ * A day a month does not have is that month's last day (31 → 30 April, 28 or 29 February), once, also when two of its days become the same date.
  * Every slot is computed from the zone's own rules for that local date, never stored as a fixed UTC hour, so daylight-saving changes
  * move the UTC instant and keep the local time. Ambiguous and missing local times follow the `compatible` rule (as in Temporal):
  *
  *   overlap (clocks go back, the local time happens twice)   the EARLIER instant
  *   gap (clocks go forward, the local time does not exist)    shifted forward by the gap (02:30 → 03:30 in a one-hour gap)
  *
- * A slot's identity is its LOGICAL local date and configured time (`2026-10-12T09:00`), not its instant: one slot per local date,
- * stable across retries, replicas and DST, which is what makes "at most one occurrence per slot" enforceable by a unique key.
+ * A slot's identity is its LOGICAL local date and configured time (`2026-10-12T09:00`), not its instant: one slot per local date and time,
+ * stable across retries, replicas and DST, which is what makes "at most one occurrence per slot" enforceable by a unique key. Two times of
+ * one day that a gap turns into the same instant are one slot (the later configured time).
  *
  * Missed runs (`LATEST_WITHIN_GRACE`): after downtime only the most recent due slot may still produce a proposal, and only within
  * `MISSED_RUN_GRACE_MS` of its time; every earlier slot is reported as missed and is never proposed.
  */
 
-export type Frequency = 'DAILY' | 'WEEKLY';
-export type Schedule = { readonly frequency: Frequency; readonly weekday: number | null; readonly time: string; readonly timezone: string };
+export const FREQUENCIES = ['DAILY', 'WEEKLY', 'BIWEEKLY', 'MONTHLY', 'CUSTOM'] as const;
+export type Frequency = (typeof FREQUENCIES)[number];
+/** When a rule repeats, without its zone. The optional parts belong to one frequency each (`assertSchedule`) and are absent everywhere else. */
+export type ScheduleShape = {
+  readonly frequency: Frequency; readonly weekday: number | null; readonly time: string;
+  /** BIWEEKLY: the local date of the first run, `YYYY-MM-DD`. */ readonly from?: string;
+  /** MONTHLY: one day. CUSTOM: the days of the month, instead of `weekdays`. */ readonly monthDays?: readonly number[];
+  /** CUSTOM: ISO weekdays, instead of `monthDays`. */ readonly weekdays?: readonly number[];
+  /** CUSTOM: every time of day it runs, in order. */ readonly times?: readonly string[];
+};
+export type Schedule = ScheduleShape & { readonly timezone: string };
+/** At most how many times a day, and days of the month, a CUSTOM schedule names. */
+export const MAX_TIMES = 6, MAX_MONTH_DAYS = 12;
 export type Slot = { readonly at: number; readonly key: string };
 export type LocalDate = { readonly year: number; readonly month: number; readonly day: number };
 
 export const MISSED_RUN_GRACE_MS = 6 * 3_600_000;
 const DAY_MS = 86_400_000;
 const TIME = /^([01][0-9]|2[0-3]):([0-5][0-9])$/;
+/** More days than two runs of any schedule can be apart (a month), on either side of a day that a zone moves. */
+const SEARCH_DAYS = 33;
+/** How far ahead the first run of a BIWEEKLY schedule may be. */
+const MAX_FROM_DAYS = 366;
 
 let zones: ReadonlySet<string> | null = null;
 /** The IANA zone identifiers this runtime knows (plus `UTC`): anything else, an abbreviation or an offset string, is refused. */
@@ -79,37 +103,125 @@ export const isoWeekday = (date: LocalDate) => ((new Date(Date.UTC(date.year, da
 const pad = (n: number, width = 2) => String(n).padStart(width, '0');
 export const dateKey = (date: LocalDate) => `${pad(date.year, 4)}-${pad(date.month)}-${pad(date.day)}`;
 
-function slotOn(schedule: Schedule, date: LocalDate): Slot | null {
-  if (schedule.frequency === 'WEEKLY' && isoWeekday(date) !== schedule.weekday) return null;
-  const [, h, m] = TIME.exec(schedule.time)!;
-  return { at: localToInstant(date, Number(h), Number(m), schedule.timezone), key: `${dateKey(date)}T${schedule.time}` };
+const DATE = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/;
+/** A real calendar date from `YYYY-MM-DD`, or null. */
+export function dateOf(value: unknown): LocalDate | null {
+  const m = typeof value === 'string' ? DATE.exec(value) : null;
+  if (!m) return null;
+  const date = { year: Number(m[1]), month: Number(m[2]), day: Number(m[3]) };
+  return dateKey(addDays(date, 0)) === value ? date : null;
 }
+const dayNumber = (date: LocalDate) => Math.round(Date.UTC(date.year, date.month - 1, date.day) / DAY_MS);
+const lastDay = (date: LocalDate) => new Date(Date.UTC(date.year, date.month, 0)).getUTCDate();
+
+/** Whether the schedule runs on this local date. */
+function runsOn(schedule: Schedule, date: LocalDate): boolean {
+  switch (schedule.frequency) {
+    case 'DAILY': return true;
+    case 'WEEKLY': return isoWeekday(date) === schedule.weekday;
+    case 'BIWEEKLY': { const days = dayNumber(date) - dayNumber(dateOf(schedule.from)!); return days >= 0 && days % 14 === 0; }
+    case 'MONTHLY': case 'CUSTOM': return schedule.weekdays ? schedule.weekdays.includes(isoWeekday(date))
+      : schedule.monthDays!.some(day => day === date.day || day > date.day && date.day === lastDay(date));
+  }
+}
+/** The slots of one local date, in the order they happen. */
+function slotsOn(schedule: Schedule, date: LocalDate): readonly Slot[] {
+  if (!runsOn(schedule, date)) return [];
+  const slots = (schedule.times ?? [schedule.time]).map(time => {
+    const [, h, m] = TIME.exec(time)!;
+    return { at: localToInstant(date, Number(h), Number(m), schedule.timezone), key: `${dateKey(date)}T${time}` };
+  });
+  if (slots.length === 1) return slots;
+  slots.sort((a, b) => a.at - b.at || (a.key < b.key ? -1 : 1));
+  return slots.filter((slot, i) => slots[i + 1]?.at !== slot.at);
+}
+const ascending = (values: readonly unknown[], valid: (value: unknown) => boolean, max: number) => values.length >= 1 && values.length <= max
+  && values.every((value, i) => valid(value) && (i === 0 || (values[i - 1] as number | string) < (value as number | string)));
+const whole = (from: number, to: number) => (value: unknown): boolean => Number.isInteger(value) && (value as number) >= from && (value as number) <= to;
 /** Throws `AUTOMATION_SCHEDULE_INVALID` for anything that is not a well-formed schedule. */
 export function assertSchedule(schedule: Schedule): void {
-  const weekly = schedule.frequency === 'WEEKLY';
-  if ((schedule.frequency !== 'DAILY' && !weekly) || !validTime(schedule.time) || !validTimeZone(schedule.timezone)
-    || (weekly ? !(Number.isInteger(schedule.weekday) && schedule.weekday! >= 1 && schedule.weekday! <= 7) : schedule.weekday !== null)) throw new Error('AUTOMATION_SCHEDULE_INVALID');
+  const { frequency, weekday, time, timezone, from, monthDays, weekdays, times } = schedule, weekdayOf = whole(1, 7);
+  const only = (...parts: readonly unknown[]) => [from, monthDays, weekdays, times].every(part => part === undefined || parts.includes(part));
+  const valid = validTime(time) && validTimeZone(timezone) && (frequency === 'DAILY' ? weekday === null && only()
+    : frequency === 'WEEKLY' ? weekdayOf(weekday) && only()
+    : frequency === 'BIWEEKLY' ? weekdayOf(weekday) && only(from) && dateOf(from) !== null && isoWeekday(dateOf(from)!) === weekday
+    : frequency === 'MONTHLY' ? weekday === null && Array.isArray(monthDays) && only(monthDays) && ascending(monthDays, whole(1, 31), 1)
+    : frequency === 'CUSTOM' && weekday === null && from === undefined && Array.isArray(times) && ascending(times, validTime, MAX_TIMES) && times[0] === time
+      && (weekdays === undefined) !== (monthDays === undefined)
+      && (Array.isArray(weekdays) ? ascending(weekdays, weekdayOf, 7) : Array.isArray(monthDays) && ascending(monthDays, whole(1, 31), MAX_MONTH_DAYS)));
+  if (!valid) throw new Error('AUTOMATION_SCHEDULE_INVALID');
 }
+/**
+ * One meaning has one stored form: lists are ordered and each value is kept once, and a CUSTOM schedule that is only every day, one weekday or one day of the
+ * month at one time is that schedule. A schedule that needs none of this is returned as it was, with no part it did not have.
+ */
+export function canonicalSchedule<T extends ScheduleShape>(schedule: T): T {
+  if (schedule.frequency !== 'CUSTOM' || !Array.isArray(schedule.times)) return schedule;
+  const order = <V extends number | string>(values: readonly V[]): V[] => [...new Set(values)].sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
+  const { from: _from, monthDays, weekdays, times: said, ...rest } = schedule, times = order(said as readonly string[]), time = times[0] ?? schedule.time;
+  const days = Array.isArray(weekdays) ? order(weekdays as readonly number[]) : null, dates = Array.isArray(monthDays) ? order(monthDays as readonly number[]) : null;
+  if (times.length === 1 && !dates && days?.length === 7) return { ...rest, frequency: 'DAILY', weekday: null, time } as unknown as T;
+  if (times.length === 1 && !dates && days?.length === 1) return { ...rest, frequency: 'WEEKLY', weekday: days[0]!, time } as unknown as T;
+  if (times.length === 1 && !days && dates?.length === 1) return { ...rest, frequency: 'MONTHLY', weekday: null, time, monthDays: dates } as unknown as T;
+  return { ...rest, time, times, ...days ? { weekdays: days } : {}, ...dates ? { monthDays: dates } : {} } as unknown as T;
+}
+/** The parts of a schedule an owner chooses, without its zone and with nothing else a stored or sent object may carry. */
+export const scheduleShape = ({ frequency, weekday, time, from, monthDays, weekdays, times }: ScheduleShape): ScheduleShape => ({ frequency, weekday, time,
+  ...from !== undefined ? { from } : {}, ...monthDays ? { monthDays: [...monthDays] } : {}, ...weekdays ? { weekdays: [...weekdays] } : {}, ...times ? { times: [...times] } : {} });
+export const sameSchedule = (a: ScheduleShape, b: ScheduleShape): boolean => JSON.stringify(scheduleShape(a)) === JSON.stringify(scheduleShape(b));
 
 /** The first slot strictly after `after`. */
 export function nextSlotAfter(schedule: Schedule, after: number): Slot {
   assertSchedule(schedule);
-  const today = zonedParts(after, schedule.timezone);
-  for (let d = -1; d <= 15; d++) {
-    const slot = slotOn(schedule, addDays(today, d));
-    if (slot && slot.at > after) return slot;
+  const now = zonedParts(after, schedule.timezone), first = dateOf(schedule.from), start = first && dayNumber(first) > dayNumber(now) ? first : now;
+  for (let d = -1; d <= SEARCH_DAYS; d++) {
+    const slot = slotsOn(schedule, addDays(start, d)).find(({ at }) => at > after);
+    if (slot) return slot;
   }
   throw new Error('AUTOMATION_SCHEDULE_INVALID');
 }
-/** The latest slot at or before `at`, or null when none exists within two weeks (never for a valid schedule). */
+/** The latest slot at or before `at`, or null when none exists: only a BIWEEKLY schedule that has not started has none. */
 export function latestSlotAtOrBefore(schedule: Schedule, at: number): Slot | null {
   assertSchedule(schedule);
   const today = zonedParts(at, schedule.timezone);
-  for (let d = 1; d >= -15; d--) {
-    const slot = slotOn(schedule, addDays(today, d));
-    if (slot && slot.at <= at) return slot;
+  for (let d = 1; d >= -SEARCH_DAYS; d--) {
+    const slot = slotsOn(schedule, addDays(today, d)).findLast(slot => slot.at <= at);
+    if (slot) return slot;
   }
   return null;
+}
+/** The last moment of a local date: "until the 31st" has the evening of the 31st in it. */
+export function endOfDay(day: string, timezone: string): string {
+  const date = dateOf(day);
+  if (!date) throw new Error('AUTOMATION_EXPIRY_INVALID');
+  return `${new Date(localToInstant(addDays(date, 1), 0, 0, timezone) - 1_000).toISOString().slice(0, 19)}Z`;
+}
+/** The local date an instant falls on. */
+export const localDay = (at: number, timezone: string): string => dateKey(zonedParts(at, timezone));
+/** Whether a new schedule starts within a year: a first date further away is a mistake, and one in the past only says which weeks count. */
+export const startsSoon = (schedule: Schedule, now: number): boolean => { const first = dateOf(schedule.from); return !first || dayNumber(first) - dayNumber(zonedParts(now, schedule.timezone)) <= MAX_FROM_DAYS; };
+/** The first date, today or later, a BIWEEKLY schedule on this weekday can start: the one FloFi proposes and shows when nobody named a date. */
+export function firstDateOn(weekday: number, time: string, timezone: string, now: number): string {
+  const slot = nextSlotAfter({ frequency: 'WEEKLY', weekday, time, timezone }, now);
+  return slot.key.slice(0, 10);
+}
+/**
+ * What an owner has to know of a schedule whose dates do not all exist. MONTH_END: a day that some months do not have, and runs on their last one. CLOCK_GAP: within a year a clock change
+ * skips this local time, and that day it runs right after the change.
+ */
+export type ScheduleNote = { readonly kind: 'MONTH_END'; readonly day: number } | { readonly kind: 'CLOCK_GAP'; readonly date: string; readonly runs: string };
+export function scheduleNotes(schedule: Schedule, now: number): readonly ScheduleNote[] {
+  assertSchedule(schedule);
+  const day = schedule.monthDays?.find(value => value > 28), notes: ScheduleNote[] = day ? [{ kind: 'MONTH_END', day }] : [];
+  const today = zonedParts(now, schedule.timezone), offsetOn = (date: LocalDate) => zoneOffsetMs(Date.UTC(date.year, date.month - 1, date.day, 12), schedule.timezone);
+  for (let d = 0, before = offsetOn(addDays(today, -1)); d <= 366; d++) {
+    const date = addDays(today, d), after = offsetOn(date);
+    // Only a day whose offset moved forward can skip a time.
+    const skipped = after > before ? slotsOn(schedule, date).find(slot => { const at = zonedParts(slot.at, schedule.timezone); return `${pad(at.hour)}:${pad(at.minute)}` !== slot.key.slice(11); }) : undefined;
+    if (skipped) { const at = zonedParts(skipped.at, schedule.timezone); notes.push({ kind: 'CLOCK_GAP', date: skipped.key.slice(0, 10), runs: `${pad(at.hour)}:${pad(at.minute)}` }); break; }
+    before = after;
+  }
+  return notes;
 }
 
 export type DueDecision =
@@ -123,7 +235,8 @@ export type DueDecision =
  * `LATEST_WITHIN_GRACE` missed-run policy. `next` is the first slot after `now` (the rule's next evaluation).
  */
 export function dueAt(schedule: Schedule, since: number, now: number, grace = MISSED_RUN_GRACE_MS): DueDecision {
-  const next = nextSlotAfter(schedule, now), latest = latestSlotAtOrBefore(schedule, now);
+  // A cursor ahead of now (`continueAfter`) has already handled the slots up to it: none of them is next.
+  const next = nextSlotAfter(schedule, Math.max(now, since)), latest = latestSlotAtOrBefore(schedule, now);
   if (!latest || latest.at <= since) return { kind: 'NOT_DUE', next };
   let count = 0;
   for (let cursor = nextSlotAfter(schedule, since); cursor.at <= now && count < 10_000; cursor = nextSlotAfter(schedule, cursor.at)) count++;
@@ -136,6 +249,22 @@ export function periodStart(period: Period, at: number, timezone: string): numbe
   const today = zonedParts(at, timezone);
   const date = period === 'DAY' ? today : period === 'WEEK' ? addDays(today, 1 - isoWeekday(today)) : { year: today.year, month: today.month, day: 1 };
   return localToInstant(date, 0, 0, timezone);
+}
+
+/** How long one run of a schedule stands for: the period in which a second one would repeat it. Several runs a day stand for no period at all. */
+const COVERS: Readonly<Record<Period, number>> = { DAY: 1, WEEK: 7, MONTH: 31 };
+const periodOf = ({ frequency, times }: ScheduleShape): Period | null => frequency === 'WEEKLY' || frequency === 'BIWEEKLY' ? 'WEEK' : frequency === 'MONTHLY' ? 'MONTH'
+  : frequency === 'DAILY' || times?.length === 1 ? 'DAY' : null;
+/**
+ * Where a changed, replaced or reused schedule continues when its owner already took up a run of it at `taken`: the period that run stood for is over for the new schedule too, so moving
+ * a monthly payment from the 5th to the 10th on the 6th pays next in the following month. The shorter period of the two decides. Returns the cursor (every slot up to it is handled).
+ */
+export function continueAfter(previous: ScheduleShape | null, schedule: Schedule, taken: number | null, now: number): number {
+  const periods = [previous ?? schedule, schedule].map(periodOf);
+  if (taken === null || taken > now || periods.includes(null)) return now;
+  const period = (periods as Period[]).sort((a, b) => COVERS[a] - COVERS[b])[0]!, start = zonedParts(periodStart(period, taken, schedule.timezone), schedule.timezone);
+  const end = period === 'MONTH' ? { year: start.year + Math.floor(start.month / 12), month: start.month % 12 + 1, day: 1 } : addDays(start, COVERS[period]);
+  return Math.max(now, localToInstant(end, 0, 0, schedule.timezone) - 1);
 }
 
 /** The next check of a price rule: the next multiple of `minutes` on the epoch minute grid after `after`; `offsetMinutes` moves that grid (`walletOffset`). */

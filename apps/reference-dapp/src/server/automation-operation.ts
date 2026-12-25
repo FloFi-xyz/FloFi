@@ -24,7 +24,11 @@ import { EMBEDDED_APPROVAL_PATH } from './embedded-approval.ts';
 import { NOTIFICATION_ACCOUNT_HEADER } from '../automations/api-headers.ts';
 import { ACCOUNT_ID } from '../automations/subscriptions.ts';
 import { workflowOwner, WORKFLOW_OWNER_HEADER, type WorkflowOwner } from '../domain/saved-workflow.ts';
-import { APPROVAL_PRINCIPALS_HEADER } from '../automations/api-headers.ts';
+import { APPROVAL_PRINCIPALS_HEADER, SEQUENCES_HEADER } from '../automations/api-headers.ts';
+import { NETWORKS } from '../engine/strategy-engine';
+import type { NetworkId } from '../engine/strategy-spec';
+import type { HandoffPolicy } from '../platform/index.ts';
+import { sequencesHeader } from '../workflow-runs/remote-facts.ts';
 import { readAutomationConfig } from '../automations/config.ts';
 import { AUTOMATION_LINK_PREFIX } from '../automations/link-format.ts';
 import { automationLogger, automationRouteLogger } from '../automations/log.ts';
@@ -38,7 +42,7 @@ type Env = Readonly<Record<string, string | undefined>>;
 type Seams = { readonly principals?: () => Promise<readonly WalletPrincipal[]>; readonly transport?: typeof fetch; readonly env?: Env;
   /** P06: the verified FloFi account session's id (tests inject it). */ readonly account?: () => Promise<string | null> };
 /** BUILD-FLOFI-TOKEN-SELECTOR-WORKSPACE-001 (P06): the operations that read or change the account-level Telegram link. */
-const ACCOUNT_OPERATIONS: ReadonlySet<string> = new Set(['overview', 'create', 'edit', 'editSchedule', 'preview', 'open', 'prepareWatch', 'telegramLinkCode', 'telegramUnlink', 'telegramPortfolio']);
+const ACCOUNT_OPERATIONS: ReadonlySet<string> = new Set(['overview', 'create', 'reuse', 'edit', 'editSchedule', 'preview', 'open', 'prepareWatch', 'telegramLinkCode', 'telegramUnlink', 'telegramPortfolio']);
 /**
  * The FloFi account of this request's verified session (sealed HttpOnly cookie + unrevoked server record), or null: never an argument, never a
  * wallet, and never inside the embedded approval route, whose wallet authority stays isolated from the account.
@@ -55,7 +59,8 @@ const failure = (cause: unknown, fallback = 'AUTOMATION_UNAVAILABLE') => ({ ok: 
   ...cause instanceof PreparationRefused && Object.keys(cause.detail).length ? { detail: cause.detail } : {} });
 /** What the API says a refused preparation lacks or offers, and nothing else of its answer. */
 const detailOf = (value: unknown): { detail?: GuardianPrepareDetail } => {
-  const { figures, choices } = (value ?? {}) as { figures?: unknown; choices?: unknown };
+  const { figures, choices, step } = (value ?? {}) as { figures?: unknown; choices?: unknown; step?: unknown };
+  if (Number.isInteger(step) && Number(step) >= 0 && Number(step) < 8) return { detail: { step: Number(step) } };
   return Array.isArray(figures) || Array.isArray(choices) ? { detail: { ...Array.isArray(figures) ? { figures } : {}, ...Array.isArray(choices) ? { choices } : {} } as GuardianPrepareDetail } : {};
 };
 
@@ -63,7 +68,9 @@ const detailOf = (value: unknown): { detail?: GuardianPrepareDetail } => {
 async function forward<T>(env: Env, transport: typeof fetch, path: string, headers: Record<string, string>, args: readonly unknown[], unavailable: string): Promise<FlowResult<T>> {
   const base = cloudApiBaseUrl(env)!;
   const response = await transport(new URL(path, base.href.endsWith('/') ? base : new URL(base.href + '/')), { method: 'POST', cache: 'no-store', redirect: 'error',
-    signal: AbortSignal.timeout(30_000), headers: { 'content-type': 'application/json', ...betaIdentityHeaders(currentBetaIdentity()), ...env.API_AUTH_TOKEN ? { authorization: `Bearer ${env.API_AUTH_TOKEN}` } : {}, ...headers },
+    signal: AbortSignal.timeout(30_000), headers: { 'content-type': 'application/json', ...betaIdentityHeaders(currentBetaIdentity()), ...env.API_AUTH_TOKEN ? { authorization: `Bearer ${env.API_AUTH_TOKEN}` } : {},
+      // What this server can run for the owner's wallets: the API plans a recurring operation with it.
+      ...path.endsWith('/availability') ? {} : { [SEQUENCES_HEADER]: sequencesHeader((await import('../workflow-runs/facts.ts')).sequenceFacts(env)) }, ...headers },
     body: JSON.stringify({ args }) });
   if (response.status === 404) return { ok: false, code: 'AUTOMATIONS_NOT_ENABLED' };
   const body = await response.json().catch(() => null) as { ok?: unknown; value?: unknown; code?: unknown; detail?: unknown } | null;
@@ -106,6 +113,21 @@ export async function automationAvailability(seams: Pick<Seams, 'transport' | 'e
     const config = readAutomationConfig(env);
     return config.enabled ? { enabled: true, code: null } : { enabled: false, code: config.code };
   } catch (cause) { return { enabled: false, code: failure(cause).code }; }
+}
+
+/**
+ * BUILD-FLOFI-AUTOMATION-COMPLETE-001: the handoff policy of the API's automations, which gates every step of a run this server operates for one of their occurrences. Anything missing or
+ * malformed is no policy at all (null): the run then goes no further here.
+ */
+export async function remoteAutomationPolicy(seams: Pick<Seams, 'transport' | 'env'> = {}): Promise<Extract<HandoffPolicy, { ok: true }> | null> {
+  const env = seams.env ?? process.env;
+  try {
+    const result = await forward<{ enabled?: unknown; policy?: { testFunds?: unknown; mainnetNetworks?: unknown; destinationOnly?: unknown } }>(env, seams.transport ?? fetch, 'v1/automations/availability', {}, [], 'AUTOMATION_UNAVAILABLE');
+    const policy = result.ok && result.value?.enabled === true ? result.value.policy : null;
+    if (!policy || typeof policy.testFunds !== 'boolean' || !Array.isArray(policy.mainnetNetworks) || !policy.mainnetNetworks.every((n): n is NetworkId => typeof n === 'string' && Object.hasOwn(NETWORKS, n) && NETWORKS[n as NetworkId].class === 'MAINNET')) return null;
+    if (policy.destinationOnly !== undefined && !(Array.isArray(policy.destinationOnly) && policy.destinationOnly.every(n => n === 'bitcoin'))) return null;
+    return { ok: true, testFunds: policy.testFunds, mainnetNetworks: policy.mainnetNetworks, ...policy.destinationOnly ? { destinationOnly: policy.destinationOnly as readonly 'bitcoin'[] } : {} };
+  } catch { return null; }
 }
 
 /**

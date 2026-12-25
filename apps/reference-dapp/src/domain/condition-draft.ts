@@ -10,7 +10,7 @@
  */
 import { canonicalDecimal, compareDecimals, formatScaled, truncateDecimal } from '../automations/decimal.ts';
 import { ERROR_TEXT, expressionLine } from '../automations/explain.ts';
-import { EXPRESSION_LIMITS, EXPRESSION_VERSION, expressionText, metricUnit, nativeAsset, nodesOf, parseExpression, predicatesOf, predicateText, readExpression, windowsReachable, type Comparison, type ConditionNode, type Expression,
+import { EXPRESSION_LIMITS, EXPRESSION_VERSION, expressionText, METRICS, metricUnit, nativeAsset, nodesOf, parseExpression, predicatesOf, predicateText, readExpression, windowsReachable, type Comparison, type ConditionNode, type Expression,
   type HoldingSubject, type Metric, type PositionSubject, type Predicate, type PriceSubject, type TimeWindow, type YieldSubject } from '../automations/expression.ts';
 import { MARKET_NETWORKS, OBSERVED_ASSETS, type MarketToken } from '../automations/trigger.ts';
 import type { CapabilityView, RuleView } from '../automations/views.ts';
@@ -27,6 +27,21 @@ export type DraftPredicate = { readonly op: 'IS'; readonly id: string; readonly 
 export type DraftGroup = { readonly op: 'AND' | 'OR'; readonly id: string; readonly nodes: readonly DraftNode[] };
 export type DraftNode = DraftPredicate | TimeWindow | DraftGroup | { readonly op: 'NOT'; readonly id: string; readonly node: DraftNode }
   | { readonly op: 'SUSTAINED'; readonly id: string; readonly minutes: string; readonly node: DraftNode };
+/** More than any condition the editor can write, so a stored draft is never read without an end. */
+const STORED_NODES = 40;
+const short = (value: unknown): value is string => typeof value === 'string' && value.length <= 40;
+/** A draft this browser kept, read part by part: only the shape of one, and whether it can be saved is still `checkDraft`'s to say. Null for anything else. */
+export function storedDraft(value: unknown, budget = { left: STORED_NODES }): DraftNode | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || --budget.left < 0) return null;
+  const node = value as Record<string, unknown>, { id } = node;
+  if (typeof id !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(id)) return null;
+  if (node.op === 'AND' || node.op === 'OR') { const nodes = Array.isArray(node.nodes) ? node.nodes.map(child => storedDraft(child, budget)) : [null]; return nodes.length && nodes.every(child => child !== null) ? { op: node.op, id, nodes: nodes as DraftNode[] } : null; }
+  if (node.op === 'NOT' || node.op === 'SUSTAINED') { const inner = storedDraft(node.node, budget); return !inner ? null : node.op === 'NOT' ? { op: 'NOT', id, node: inner } : short(node.minutes) ? { op: 'SUSTAINED', id, minutes: node.minutes, node: inner } : null; }
+  if (node.op === 'DURING') return Array.isArray(node.weekdays) && node.weekdays.length <= 7 && node.weekdays.every(day => Number.isInteger(day) && Number(day) >= 1 && Number(day) <= 7) && short(node.from) && short(node.to) ? { op: 'DURING', id, weekdays: node.weekdays, from: node.from, to: node.to } as DraftNode : null;
+  const side = (part: unknown) => part === null || typeof part === 'object' && !Array.isArray(part) && JSON.stringify(part).length <= 1_000;
+  if (node.op !== 'IS' || !METRICS.includes(node.metric as Metric) || !['LT', 'LTE', 'GT', 'GTE'].includes(node.comparison as string) || ![node.value, node.reference, node.days].every(short) || !side(node.subject) || !side(node.right)) return null;
+  return { op: 'IS', id, metric: node.metric, comparison: node.comparison, value: node.value, subject: node.subject, right: node.right, reference: node.reference, days: node.days } as DraftPredicate;
+}
 /** What one card of the editor shows: a comparison, a time window or a group. */
 export type DraftCore = DraftPredicate | TimeWindow | DraftGroup;
 export type DraftModifier = { readonly op: 'NOT'; readonly id: string } | { readonly op: 'SUSTAINED'; readonly id: string; readonly minutes: string };

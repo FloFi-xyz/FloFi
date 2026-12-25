@@ -12,6 +12,7 @@
  * before the service sees them. Nothing here signs, submits or runs a flow: the strongest operation, `open`, mints a no-authority
  * approval link on the shared approval model. `guardianPrepare` returns a draft for the owner's own editor: it mints nothing.
  */
+import { singleStepRunsSupported } from '../workflow-runs/pg-store.ts';
 import { readChannelDeployment } from '../channels/registry.ts';
 import { parseYieldMarketId } from '../domain/yield-market.ts';
 import type { Side, TradedAsset } from './assets.ts';
@@ -22,18 +23,19 @@ import { createAutomationService } from './service.ts';
 import { createPgDelegationStore } from '../delegation/pg-store.ts';
 import { isAssetKey, readGuardianRecipe, readPositionScope } from './guardian.ts';
 import type { Owner } from './store.ts';
+import { assertSchedule, canonicalSchedule, scheduleShape } from './schedule.ts';
 import type { GuardianPrepareRequest, SchedulePatchView } from './views.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 export const AUTOMATION_OPERATIONS = Object.freeze(['overview', 'create', 'setState', 'rebind', 'history', 'open', 'dismiss', 'prepareWatch', 'telegramLinkCode',
-  'telegramUnlink', 'telegramPortfolio', 'replace', 'edit', 'editSchedule', 'preview', 'guardianPrepare'] as const);
+  'telegramUnlink', 'telegramPortfolio', 'replace', 'edit', 'editSchedule', 'preview', 'guardianPrepare', 'reuse'] as const);
 export type AutomationOperation = (typeof AUTOMATION_OPERATIONS)[number];
 export const isAutomationOperation = (value: unknown): value is AutomationOperation => typeof value === 'string' && (AUTOMATION_OPERATIONS as readonly string[]).includes(value);
 /**
- * The operations that create a rule, deduplicated by an idempotency key remotely: `create`, and `replace` (a schedule change creates the
+ * The operations that create a rule, deduplicated by an idempotency key remotely: `create`, `reuse` (a new rule from an ended one), and `replace` (a schedule change creates the
  * replacing rule; its compare-and-set on the old rule's version already refuses a second application, and the key replays the first answer).
  */
-export const IDEMPOTENT_OPERATIONS: ReadonlySet<AutomationOperation> = new Set(['create', 'replace']);
+export const IDEMPOTENT_OPERATIONS: ReadonlySet<AutomationOperation> = new Set(['create', 'reuse', 'replace']);
 export type AutomationService = ReturnType<typeof createAutomationService>;
 
 /** The owner-facing service of this process: its store, the shared handoff store and limiter, the engine gates and the price source. */
@@ -41,7 +43,7 @@ export function ownerAutomationService(env: Env, config: AutomationConfig, host:
   seams: AutomationSeams = {}): AutomationService {
   const rt = automationRuntime(env, config, host, log, now, seams), channels = readChannelDeployment(env);
   return createAutomationService({ config, db: host.db, store: rt.store, handoffs: rt.handoffs, allow: rt.allow, runtime: rt.engine,
-    price: rt.price, tokens: rt.tokens, conditions: rt.conditions ?? null, guardians: rt.guardians ?? null, reserves: rt.reserves ?? null, log, now, newId: newAutomationId,
+    price: rt.price, tokens: rt.tokens, conditions: rt.conditions ?? null, guardians: rt.guardians ?? null, reserves: rt.reserves ?? null, log, now, newId: newAutomationId, singleStepRuns: () => singleStepRunsSupported(host.db),
     // BUILD-FLOFI-POSITION-GUARDIAN-001: what reads a position and writes a workflow for it is loaded only when an owner asks for one, and never where rules are evaluated. It asks this
     // process's own engine for what is enabled, and this database for what the owner already sent and what their open work still needs.
     prepareGuardian: seams.prepareGuardian ?? (async input => { const { prepareGuardianWorkflow, runHistory } = await import('../server/guardian-prepare.ts');
@@ -62,12 +64,15 @@ const AMOUNT = /^(0|[1-9][0-9]{0,29})(\.[0-9]{1,18})?$/;
 const closedObject = (value: unknown, keys: readonly string[]): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).every(k => keys.includes(k)) && keys.every(k => Object.hasOwn(value, k))
     ? value as Record<string, unknown> : invalid();
-/** `replace`'s patch: exactly `{ schedule: { frequency, weekday, time } }` (the time zone stays the rule's); the service checks the semantics. */
+/** The parts only some schedules have (`schedule.ts`): each may be absent, and nothing else is admitted. */
+const CALENDAR_PARTS = ['from', 'monthDays', 'weekdays', 'times'];
+/** `replace`'s patch: exactly `{ schedule }`, the parts of a schedule without its time zone (it stays the rule's), in its one stored form. */
 function schedulePatch(value: unknown): { readonly schedule: SchedulePatchView } {
-  const s = closedObject(closedObject(value, ['schedule']).schedule, ['frequency', 'weekday', 'time']);
-  if ((s.frequency !== 'DAILY' && s.frequency !== 'WEEKLY') || !(s.weekday === null || (Number.isInteger(s.weekday) && (s.weekday as number) >= 1 && (s.weekday as number) <= 7))
-    || typeof s.time !== 'string' || !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(s.time)) invalid();
-  return { schedule: { frequency: s.frequency as SchedulePatchView['frequency'], weekday: s.weekday as number | null, time: s.time as string } };
+  const sent = closedObject(value, ['schedule']).schedule, present = CALENDAR_PARTS.filter(part => sent !== null && typeof sent === 'object' && Object.hasOwn(sent, part));
+  const schedule = canonicalSchedule(closedObject(sent, ['frequency', 'weekday', 'time', ...present]) as unknown as SchedulePatchView);
+  // The zone is not the patch's to change: any valid one checks everything else.
+  try { assertSchedule({ ...schedule, timezone: 'UTC' }); } catch { invalid(); }
+  return { schedule: scheduleShape(schedule) };
 }
 
 /** What to prepare, closed on every key: an alert or a Guardian of the owner's by its id and one of its targets by its mark, or one position by the names a scan gives it. */
@@ -103,6 +108,9 @@ export async function runAutomationOperation(service: AutomationService, owner: 
     case 'create':
       if (args.length === 2 && typeof args[1] === 'string') return service.create(owner, args[0], args[1], account);
       arity(1); return service.create(owner, args[0], undefined, account);
+    case 'reuse':
+      if (args.length === 3 && typeof args[2] === 'string') return service.reuse(owner, id(args[0]), args[1], args[2], account);
+      arity(2); return service.reuse(owner, id(args[0]), args[1], undefined, account);
     case 'setState': {
       arity(3);
       const action = args[2] === 'PAUSE' || args[2] === 'RESUME' || args[2] === 'ARCHIVE' ? args[2] : invalid();

@@ -87,9 +87,11 @@ describe('BUILD-AUTOMATION-001 on the remote runtime (Vercel BFF → Railway API
     // The same views the in-process (embedded) runtime builds from the same database.
     const local = automationHarness(t.db).service();
     expect(JSON.parse(JSON.stringify((await local.overview(OWNER_A)).rules))).toEqual(overview.rules);
-    // Only the bearer, the verified owner and (for create) an idempotency key crossed the boundary — nothing the browser supplied.
-    for (const s of sent) expect([s.url, Object.keys(s.headers).filter(k => !['content-type', 'authorization', 'x-flofi-workflow-owner', 'idempotency-key'].includes(k))])
+    // Only the bearer, the verified owner, what this server can run for its wallets and (for create) an idempotency key crossed the boundary — nothing the browser supplied.
+    for (const s of sent) expect([s.url, Object.keys(s.headers).filter(k => !['content-type', 'authorization', 'x-flofi-workflow-owner', 'idempotency-key', 'x-flofi-sequences'].includes(k))])
       .toEqual([s.url, []]);
+    // Facts of this deployment, and nobody's: absent where nothing is planned with them.
+    for (const s of sent) expect(s.headers['x-flofi-sequences'] ?? null).toEqual(s.url.endsWith('/availability') ? null : JSON.stringify({ enabled: false, userFunded: null }));
     expect(sent.filter(s => s.headers['idempotency-key']).map(s => s.url.split('/').pop())).toEqual(['create']);
   });
 

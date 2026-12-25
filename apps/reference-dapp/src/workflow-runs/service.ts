@@ -59,7 +59,7 @@ import { assertReviewedMechanism, GAS_ABSTRACTION_CODES, selectGasMechanism } fr
 import type { GroupRecord, GroupState } from './pg-store.ts';
 import type { ReviewedGas } from './execution-groups.ts';
 import { bridgeProgressOf, type BridgeDeliveryState } from '../user-funded/bridge-delivery.ts';
-import { executionStep, isLiveDeveloperRun } from './external-step.ts';
+import { executionStep, hasOwnStepIdentity, isLiveDeveloperRun } from './external-step.ts';
 import { presentedDeliveryState } from './run-step-phase.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -105,7 +105,8 @@ export async function ensureForClaim(deps: WorkflowRunDeps, h: HandoffRecord, wo
   const currentPlan = workflowPlan(workflow, { run: true });
   const externalOneStep = externalOneStepPlan(h.requesterKind, h.plan, best) && externalOneStepPlan(h.requesterKind, currentPlan, best) &&
     h.plan.steps[0]?.flow === currentPlan.steps[0]?.flow;
-  const minimumSteps = h.requesterKind === 'EDITOR_SESSION' || externalLive || externalOneStep ? 1 : 2;
+  // BUILD-FLOFI-AUTOMATION-COMPLETE-001: an automation's occurrence is a run whatever its length (`automationRun`): its own server wrote the plan.
+  const minimumSteps = h.requesterKind === 'EDITOR_SESSION' || h.requesterKind === 'AUTOMATION_RULE' || externalLive || externalOneStep ? 1 : 2;
   if (h.plan.kind !== 'SEQUENTIAL' || workflow.steps.length < minimumSteps || h.plan.steps.length !== workflow.steps.length
     || workflow.workflowHash !== h.workflowHash) refuse('WORKFLOW_RUN_NOT_SEQUENTIAL');
   // A database without migration 0032 refuses the row by its CHECK: refused here with a closed code first (e.g. a one-step handoff issued before an
@@ -140,7 +141,8 @@ export async function ownerAuthorizationPlan(deps: WorkflowRunDeps, run: RunReco
   const gates = await evaluateWorkflowGates(workflow, deps.runtime, deps.policyFor(run.requester.kind), { run: true });
   const liveDeveloper = isLiveDeveloperRun(run);
   if (liveDeveloper && gates.enabledByDeployment.mockedHarness) return refuse('MAINNET_RUNTIME_REQUIRED');
-  const delegation = liveDeveloper ? null : deps.delegationFacts;
+  // BUILD-FLOFI-AUTOMATION-COMPLETE-001: every occurrence of an automation is confirmed by its owner in their own wallet: its run never offers the delegated authorization.
+  const delegation = liveDeveloper || run.requester.kind === 'AUTOMATION_RULE' ? null : deps.delegationFacts;
   const userFunded = liveDeveloper ? undefined : deps.userFundedFacts;
   const grants = delegation && deps.grantsOf ? await deps.grantsOf(run.owner) : null;
   return authorizationPlan(workflow, gates, delegation, grants ? { grants, now: deps.now().getTime() } : undefined,
@@ -169,7 +171,7 @@ export async function currentStep(deps: WorkflowRunDeps, run: RunRecord, wallets
   if (run.mode !== 'CONFIRM_EACH_STEP' && run.mode !== 'USER_FUNDED') return null;
   await advanceRun(runnerDeps(deps), run.runId);
   const fresh = (await deps.store.byId(run.runId))!;
-  if (isLiveDeveloperRun(fresh) && fresh.expiresAt <= deps.now()) return null;
+  if (hasOwnStepIdentity(fresh) && fresh.expiresAt <= deps.now()) return null;
   if (fresh.state !== 'RUNNING' && fresh.state !== 'ATTENTION') return null;
   const steps = await deps.store.steps(run.runId);
   let step = steps[fresh.currentStep];

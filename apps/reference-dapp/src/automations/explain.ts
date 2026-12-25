@@ -21,6 +21,9 @@ import { translate } from '../i18n/translate.ts';
 import type { Language } from '../i18n/language.ts';
 import { comparesWallet, expressionText, nodesOf, publicReport, readingText, subjectText, WALLET_NOT_READ, type Expression, type Predicate } from './expression.ts';
 import { GUARDIAN_TYPE_WORDS, type GuardianMode } from './guardian.ts';
+import { PLAN_REFUSALS, planRefusalText, planText, stepsOf, stepText } from './plan.ts';
+import type { StrategyInput } from '../engine/strategy-spec';
+import { scheduleNotes, type Schedule, type ScheduleNote } from './schedule.ts';
 import { tokenLabel } from './trigger.ts';
 import type { ConditionReportView, HistoryEntryView, ObservationView, OccurrenceView, RuleView, SchedulePatchView } from './views.ts';
 
@@ -36,7 +39,9 @@ export const KIND_LABEL: Readonly<Record<Kind, string>> = { SCHEDULED_DCA: 'Recu
 /** KAN-114: a schedule that deposits in Aave V3 buys nothing. */
 export const RECURRING_DEPOSIT = 'Recurring deposit';
 /** The name of a rule's kind: a price trigger that carries a condition expression is not only about a price, and one that carries a Guardian is that Guardian. */
-export const ruleKindLabel = (rule: Pick<RuleView, 'kind' | 'expression' | 'guardian'> & Partial<Pick<RuleView, 'action'>>): string => rule.action?.protocol ? RECURRING_DEPOSIT : rule.guardian !== undefined ? rule.guardian ? GUARDIAN_TYPE_WORDS[rule.guardian.type][0] : 'Guardian'
+/** A schedule that repeats an operation or a workflow whole. */
+export const RECURRING_PLAN = 'Recurring operation';
+export const ruleKindLabel = (rule: Pick<RuleView, 'kind' | 'expression' | 'guardian'> & Partial<Pick<RuleView, 'action'>>): string => rule.action?.protocol ? RECURRING_DEPOSIT : rule.action?.plan && rule.kind === 'SCHEDULED_DCA' ? RECURRING_PLAN : rule.guardian !== undefined ? rule.guardian ? GUARDIAN_TYPE_WORDS[rule.guardian.type][0] : 'Guardian'
   : rule.expression !== undefined ? 'Condition trigger' : KIND_LABEL[rule.kind];
 /** What a Guardian does when its condition holds. It never executes anything: a workflow it prepares is a draft its owner reviews and signs. */
 const GUARDIAN_MODE_LABEL: Readonly<Record<GuardianMode, string>> = { MONITOR: 'Record only', NOTIFY: 'Notify me', PREPARE: 'Notify me and prepare a workflow' };
@@ -66,8 +71,17 @@ export const OUTCOME_LABEL: Readonly<Record<string, string>> = {
   // BUILD-FLOFI-POSITION-GUARDIAN-001: Guardians. CONDITION_CLEARED ends an alert whose targets are all back to normal.
   CONDITION_MET: 'Condition met', CONDITION_CLEARED: 'Back to normal', GUARDIAN_POSITION_CLOSED: 'Position closed', POSITION_LIQUIDATED: 'The position was liquidated', GUARDIAN_WALLET_REVOKED: 'Stopped: the wallet left your account', GUARDIAN_PREPARED: 'Workflow prepared',
   // Schedule change by replacement (the old rule's history and withdrawn proposals; the new rule's history).
-  AUTOMATION_REPLACED: 'Replaced by a new automation with a changed schedule', AUTOMATION_REPLACEMENT: 'Created to replace an earlier automation (schedule changed)' };
+  AUTOMATION_REPLACED: 'Replaced by a new automation with a changed schedule', AUTOMATION_REPLACEMENT: 'Created to replace an earlier automation (schedule changed)',
+  EXECUTION_RECONCILED: 'Executed and verified', EXECUTION_PARTIAL: 'Ended before its last step', EXECUTION_FAILED: 'Execution failed', EXECUTION_REFUNDED: 'Refunded', EXECUTION_CANCELLED: 'Ended by you before anything was sent', EXECUTION_EXPIRED: 'Not started in time',
+  AUTOMATION_REUSED: 'Used again as a new automation', AUTOMATION_REUSE: 'Created from an ended automation' };
 export const ERROR_TEXT: Readonly<Record<string, string>> = {
+  // A repeated operation or workflow (`plan.ts`). `planErrorText` names the step.
+  ...Object.fromEntries(PLAN_REFUSALS.map(code => [code, planRefusalText({ code, step: null }, null, 'EN')])),
+  AUTOMATION_PLAN_AMOUNT_LIMIT: 'This plan moves more than one asset, so an amount limit cannot count it. Limit how many times it runs instead.',
+  AUTOMATION_PLAN_BENEFICIARY: 'This deposit or loan is for another wallet. An automation can only use the wallet that creates it.',
+  WORKFLOW_RUNS_NOT_ENABLED: 'FloFi cannot repeat this operation on this deployment.', WORKFLOW_RUN_SINGLE_STEP_NOT_ENABLED: 'FloFi cannot repeat this operation on this deployment.',
+  EDITOR_WORKFLOW_TOO_LONG: 'An automation repeats at most 8 operations. Split this workflow into two.', EDITOR_WORKFLOW_NOT_SEQUENCE: 'Connect the operations in one sequence first.', EDITOR_WORKFLOW_EMPTY: 'There is no operation here to repeat yet.',
+  BATCH_PAYMENT_ATOMIC_EXECUTION_UNAVAILABLE: 'This batch payment cannot be sent as one transaction on this network, so FloFi cannot repeat it.', REVIEW_BLOCKED: 'FloFi cannot review this operation. Check its values.',
   WALLET_SESSION_REQUIRED: 'Verify wallet ownership to use automations.', AUTOMATIONS_NOT_ENABLED: 'Automations are not enabled on this deployment.',
   AUTOMATION_STORE_UNAVAILABLE: 'Automations are unavailable on this deployment right now.', AUTOMATION_SCHEMA_NOT_INSTALLED: 'Automations are unavailable on this deployment right now.',
   AUTOMATION_VERSION_CONFLICT: 'This automation changed in another session. Refresh and try again.', AUTOMATION_RULE_LIMIT: 'You have reached the maximum number of automations.',
@@ -126,9 +140,14 @@ export const ERROR_TEXT: Readonly<Record<string, string>> = {
   POSITIONS_UNAVAILABLE: 'Your positions could not be read now. Try again in a moment.', NO_OTHER_MARKET: 'FloFi can use no other market for this asset, so there is nothing to compare.',
   NO_LENDING_MARKET: 'FloFi has no lending market for this asset, so there is nothing to compare.',
   // Schedule change by replacement (`service.ts` replace).
-  AUTOMATION_SCHEDULE_UNCHANGED: 'This automation already runs on that schedule.',
+  AUTOMATION_SCHEDULE_UNCHANGED: 'This automation already runs on that schedule.', AUTOMATION_REUSE_UNSUPPORTED: 'Only an automation that ended can be used again as a new one.', AUTOMATION_EXPIRES_BEFORE_FIRST_RUN: 'It would end before its first run. Choose a later end date.',
   AUTOMATION_REPLACE_UNSUPPORTED: 'FloFi cannot change the schedule of this automation. Create a new one instead.' };
 
+/** Why a plan cannot be repeated, with the very step it is about when one is. */
+export function planErrorText(code: string, step: number | undefined, strategy: StrategyInput | null, language: Language): string {
+  const text = translate(language, ERROR_TEXT[code] ?? ERROR_TEXT.AUTOMATION_PLAN_STEP_UNSUPPORTED!), at = step === undefined || !strategy ? undefined : stepsOf(strategy)[step];
+  return step === undefined ? text : `${language === 'PT' ? 'Etapa' : 'Step'} ${step + 1}${at ? ` (${stepText(at, language)})` : ''}: ${text}`;
+}
 /** Why one comparison of a condition has no value now (`condition-observer.ts`), for the rule's own page. */
 const READING_TEXT: Readonly<Record<string, string>> = { PRICE_STALE: 'The price is too old', PRICE_NOT_STATED: 'There is no market price', YIELD_STALE: 'The market figures are too old', YIELD_NOT_STATED: 'The source does not state this value',
   YIELD_MARKET_NOT_FOUND: 'The market was not found', YIELD_HISTORY_GAP: 'The market history has a gap', YIELD_HISTORY_UNAVAILABLE: 'There is no market history', PORTFOLIO_PARTIAL: 'Part of your wallet could not be read, so the total is not known',
@@ -176,9 +195,38 @@ export function formatWhen(iso: string, timezone: string, language: Language): s
       .format(new Date(iso))} (${timezone})`;
   } catch { return iso; }
 }
-export const scheduleText = (rule: Pick<RuleView, 'schedule' | 'timezone'>, language: Language): string => !rule.schedule ? ''
-  : rule.schedule.frequency === 'DAILY' ? translate(language, 'Every day at {0} ({1})', rule.schedule.time, rule.timezone)
-    : translate(language, 'Every {0} at {1} ({2})', translate(language, WEEKDAYS[(rule.schedule.weekday ?? 1) - 1]!), rule.schedule.time, rule.timezone);
+const listed = (values: readonly string[], language: Language): string => new Intl.ListFormat(language === 'PT' ? 'pt-BR' : 'en-GB', { type: 'conjunction' }).format(values);
+/** A calendar date of a schedule ("8 Jan 2027"): it is a date of its own zone already, so nothing moves it. */
+export const calendarDate = (date: string, language: Language): string => {
+  const at = Date.parse(`${date}T00:00:00Z`);
+  return Number.isNaN(at) ? date : new Intl.DateTimeFormat(language === 'PT' ? 'pt-BR' : 'en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' }).format(at);
+};
+/** When a rule repeats, whole, with its zone: the one sentence of a schedule for every surface. */
+export function scheduleText(rule: Pick<RuleView, 'schedule' | 'timezone'>, language: Language): string {
+  const s = rule.schedule, zone = rule.timezone;
+  if (!s) return '';
+  const day = (weekday: number | null) => translate(language, WEEKDAYS[(weekday ?? 1) - 1]!), times = listed(s.times ?? [s.time], language), dates = listed((s.monthDays ?? []).map(String), language);
+  switch (s.frequency) {
+    case 'DAILY': return translate(language, 'Every day at {0} ({1})', s.time, zone);
+    case 'WEEKLY': return translate(language, 'Every {0} at {1} ({2})', day(s.weekday), s.time, zone);
+    case 'BIWEEKLY': { const from = calendarDate(s.from ?? '', language); return say(language, `Every two weeks, ${day(s.weekday)} at ${s.time}, from ${from} (${zone})`, `A cada duas semanas, ${day(s.weekday)} às ${s.time}, desde ${from} (${zone})`); }
+    case 'MONTHLY': return say(language, `Every month on day ${dates} at ${s.time} (${zone})`, `Todo mês, dia ${dates}, às ${s.time} (${zone})`);
+    case 'CUSTOM': return s.weekdays ? s.weekdays.length === 7 ? say(language, `Every day at ${times} (${zone})`, `Todos os dias às ${times} (${zone})`)
+      : say(language, `Every ${listed(s.weekdays.map(day), language)} at ${times} (${zone})`, `Todas as semanas, ${listed(s.weekdays.map(day), language)}, às ${times} (${zone})`)
+      : say(language, `Every month on days ${dates} at ${times} (${zone})`, `Todo mês, dias ${dates}, às ${times} (${zone})`);
+  }
+}
+/** The next check of a rule on its own clock, or in a word why there is none: it is never only a dash. */
+export const nextCheckText = (rule: Pick<RuleView, 'state' | 'nextEvaluationAt' | 'timezone'>, language: Language): string => rule.nextEvaluationAt ? formatWhen(rule.nextEvaluationAt, rule.timezone, language)
+  : rule.state === 'PAUSED' ? say(language, 'none while paused', 'nenhuma enquanto estiver em pausa') : rule.state === 'ACTIVE' ? say(language, 'none before it ends', 'nenhuma antes do fim') : say(language, 'none, it ended', 'nenhuma, ela terminou');
+/** What FloFi does with a date or a time a schedule names and the calendar does not have, for its owner to know before it happens. */
+export const scheduleNoteText = (note: ScheduleNote, language: Language): string => note.kind === 'MONTH_END'
+  ? say(language, `In a month without a day ${note.day}, it runs on the last day.`, `Em um mês sem dia ${note.day}, roda no último dia.`)
+  : say(language, `On ${calendarDate(note.date, language)} the clocks skip this time: it runs at ${note.runs}.`, `Em ${calendarDate(note.date, language)} o relógio pula esse horário: roda às ${note.runs}.`);
+/** Both, for a schedule that may still be half written: what cannot be read says nothing. */
+export function scheduleNotesOf(schedule: Schedule, now: number, language: Language): readonly string[] {
+  try { return scheduleNotes(schedule, now).map(note => scheduleNoteText(note, language)); } catch { return []; }
+}
 export const conditionText = (c: NonNullable<RuleView['condition']>, language: Language): string => c.type === 'PRICE_BELOW' ? translate(language, 'If {0} falls below {1}', subjectOf(c), usd(c.threshold!))
   : c.type === 'PRICE_ABOVE' ? translate(language, 'If {0} rises above {1}', subjectOf(c), usd(c.threshold!))
     : c.type === 'PERCENT_DROP' ? translate(language, 'If {0} falls {1}% from {2} (at or below {3})', subjectOf(c), c.percent!, usd(c.reference!), usd(c.effectiveThreshold))
@@ -206,14 +254,14 @@ export function observedLines(expression: Expression, report: ConditionReportVie
 }
 /** "Deposit 100 USDC in Aave V3 on Base": the one sentence of a recurring deposit, for every surface. */
 export const depositText = (amount: string, asset: string, network: string, language: Language): string => translate(language, 'Deposit {0} {1} in Aave V3 on {2}', amount, asset, network);
-export const actionText = (a: RuleView['action'], language: Language): string => a?.protocol ? depositText(a.amount, a.inputAsset, a.networkLabel, language) : a
+export const actionText = (a: RuleView['action'], language: Language, masked = false): string => a?.plan ? planText(a.plan, language, masked) : a?.protocol ? depositText(a.amount, a.inputAsset, a.networkLabel, language) : a
   ? translate(language, 'Prepare {0} {1} → {2} on {3}', a.amount, actionAssets(a).input, actionAssets(a).output, translate(language, a.networkLabel)) : translate(language, 'Notify me only');
 
 /** One FloFi-authored line: kind and name, then what it prepares, when, its state and its execution mode. */
-export function ruleSummary(rule: RuleView, language: Language): string {
+export function ruleSummary(rule: RuleView, language: Language, { masked = false }: { /** For a text a model may read: no address of a payment. */ readonly masked?: boolean } = {}): string {
   const what = rule.guardian !== undefined ? rule.guardian ? translate(language, GUARDIAN_MODE_LABEL[rule.guardian.mode]) : ''
     : rule.kind === 'DAILY_WATCH' ? `${[...rule.watch?.assets ?? [], ...(rule.watch?.tokens ?? []).map(tokenLabel)].join(' / ')} · ${translate(language, 'Notify me')}`
-    : rule.executionMode === 'DELEGATED_WITH_LIMITS' && !rule.action ? translate(language, 'Multi-step workflow (see Automatic within limits)') : actionText(rule.action, language);
+    : rule.executionMode === 'DELEGATED_WITH_LIMITS' && !rule.action ? translate(language, 'Multi-step workflow (see Automatic within limits)') : actionText(rule.action, language, masked);
   const when = rule.schedule ? scheduleText(rule, language)
     : rule.condition ? `${conditionText(rule.condition, language)} · ${translate(language, 'checked every {0} min', String(rule.condition.checkEveryMinutes))}`
       : [expressionLine(rule, language), ...rule.expression ?? rule.guardian?.expression ? [translate(language, 'checked every {0} min', String((rule.expression ?? rule.guardian!.expression).checkEveryMinutes))] : []].join(' · ');
@@ -231,7 +279,7 @@ export type AutomationExplanation = { readonly lines: readonly string[]; readonl
 const PRICE_FAILURE = /^PRICE_(?:STALE|SOURCE_[A-Z_]+|FEED_MISMATCH|ASSET_UNSUPPORTED|NOT_STATED|BELOW_PRECISION|OBSERVATION_TIME_UNAVAILABLE)$/;
 /** Owner and lifecycle events in a rule's history: not evaluations. */
 const MANAGEMENT = new Set(['AUTOMATION_CREATED', 'AUTOMATION_PAUSED', 'AUTOMATION_RESUMED', 'AUTOMATION_ARCHIVED', 'AUTOMATION_EXPIRED', 'AUTOMATION_REBOUND',
-  'AUTOMATION_REPLACED', 'AUTOMATION_REPLACEMENT', 'AUTOMATION_EDITED', 'APPROVAL_REQUESTED', 'APPROVAL_APPLIED', 'OWNER_DISMISSED', 'OWNER_PREPARED_BUY', 'OWNER_PREPARED_SELL', 'GUARDIAN_PREPARED']);
+  'AUTOMATION_REPLACED', 'AUTOMATION_REPLACEMENT', 'AUTOMATION_REUSED', 'AUTOMATION_REUSE', 'AUTOMATION_EDITED', 'APPROVAL_REQUESTED', 'APPROVAL_APPLIED', 'OWNER_DISMISSED', 'OWNER_PREPARED_BUY', 'OWNER_PREPARED_SELL', 'GUARDIAN_PREPARED']);
 /** Evaluations that produced something for the owner. */
 const PRODUCED = new Set(['TRIGGERED', 'WATCH_REPORTED', 'CONDITION_MET']);
 /** KAN-114: why a due deposit proposed nothing, as the end of a sentence. */
@@ -322,6 +370,8 @@ function outcomeSentence(language: Language, outcome: string, detail: Readonly<R
     case 'AUTOMATION_EXPIRED': return say(language, 'it reached its expiry.', 'ela chegou ao vencimento.');
     case 'AUTOMATION_REBOUND': return say(language, 'you rebound it to the current workflow.', 'você a associou de novo ao fluxo atual.');
     case 'AUTOMATION_REPLACED': return say(language, 'it was replaced by a new automation with a changed schedule.', 'ela foi substituída por uma nova automação com o agendamento alterado.');
+    case 'AUTOMATION_REUSED': return say(language, 'it was used again as a new automation.', 'ela foi usada de novo como uma nova automação.');
+    case 'AUTOMATION_REUSE': return say(language, 'it was created from an ended automation.', 'ela foi criada a partir de uma automação encerrada.');
     case 'AUTOMATION_REPLACEMENT': return say(language, 'it was created to replace an earlier automation (schedule changed).', 'ela foi criada para substituir uma automação anterior (agendamento alterado).');
     case 'APPROVAL_REQUESTED': return say(language, 'you opened a proposal for review.', 'você abriu uma proposta para revisão.');
     case 'APPROVAL_APPLIED': return say(language, 'a proposal was loaded into your workflow.', 'uma proposta foi carregada no seu fluxo.');
@@ -938,6 +988,8 @@ export function parseScheduleChange(text: string, current: RuleView['schedule'])
   if (daily) return { frequency: 'DAILY', weekday: null, time: chosen };
   if (day !== undefined) return { frequency: 'WEEKLY', weekday: day, time: chosen };
   if (weekly) return current?.frequency === 'WEEKLY' && current.weekday ? { frequency: 'WEEKLY', weekday: current.weekday, time: chosen } : null;
-  // A time-only change keeps the current frequency and weekday.
-  return current ? { frequency: current.frequency, weekday: current.weekday, time: chosen } : null;
+  // A time-only change keeps everything else; which of several times it is about was not said.
+  if (!current) return null;
+  if (!current.times) return { ...current, time: chosen };
+  return current.times.length === 1 ? { ...current, time: chosen, times: [chosen] } : null;
 }

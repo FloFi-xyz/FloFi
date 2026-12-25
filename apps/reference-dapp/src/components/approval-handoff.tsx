@@ -202,7 +202,9 @@ export function ApprovalHandoff({ onAutomationId, onAutomationChange, slot = nul
   // A Bitcoin deposit uses the locked UniSat approval card with its handoff id. The
   // generic automation Chat shell has no PSBT signing surface.
   const bitcoinSale = view?.steps.length === 1 && view.steps[0]?.network === 'bitcoin' && view.steps[0]?.action === 'bridge';
-  const internal = view?.requesterKind === 'AUTOMATION_RULE' && !bitcoinSale;
+  // BUILD-FLOFI-AUTOMATION-COMPLETE-001: a repeated operation or workflow is a workflow run, step by step, as any other approval of several steps.
+  const automationRun = view?.requesterKind === 'AUTOMATION_RULE' && view.executionPlan === 'SEQUENTIAL';
+  const internal = view?.requesterKind === 'AUTOMATION_RULE' && !bitcoinSale && !automationRun;
   const automationChat = internal && Boolean(onAutomationChange);
   const exact = useMemo(() => {
     if (!automationChat || !claimed) return false;
@@ -333,7 +335,7 @@ export function ApprovalHandoff({ onAutomationId, onAutomationChange, slot = nul
     if (current !== generation.current) return;
     if (automationChat && !result.view.automationOwner) throw new Error('APPROVAL_UNAVAILABLE');
     // BUILD-CHAT-E2E-001: a multi-step workflow's step is signed by the run's wallet of that step's own namespace.
-    setView(result.view); setClaimed(true); setClaimedBy(result.view.requesterKind === 'AUTOMATION_RULE' ? result.view.automationOwner ?? null : result.view.workflowRun?.stepWallet ?? claimant);
+    setView(result.view); setClaimed(true); setClaimedBy(result.view.requesterKind === 'AUTOMATION_RULE' && result.view.executionPlan !== 'SEQUENTIAL' ? result.view.automationOwner ?? null : result.view.workflowRun?.stepWallet ?? claimant);
     const address = result.view.workflowRun?.stepDestinationWallet;
     setClaimedDestination(address && result.workflow ? { workflowId: result.workflow.workflowId, address } : null);
     // Reuse the existing validated workflow restoration path, which invalidates prior Review authority even if the hash is unchanged.
@@ -409,7 +411,7 @@ export function ApprovalHandoff({ onAutomationId, onAutomationChange, slot = nul
   // P09: one plain link beside whichever action asks for a wallet, until the proposal is loaded. It carries no part of this page's own link: the tab keeps that.
   const signIn = signInOffered && !loaded && <a className="secondary" href="/login?returnTo=%2Fapprove">{tr('Sign in to use your FloFi wallet')}</a>;
   const loadedFor = loaded ? claimedBy : null;
-  const automationId = loaded && view.requesterKind === 'AUTOMATION_RULE' ? view.approvalId : null;
+  const automationId = loaded && view.requesterKind === 'AUTOMATION_RULE' && !automationRun ? view.approvalId : null;
   useEffect(() => { onAutomationId?.(automationId); return () => onAutomationId?.(null); }, [automationId, onAutomationId]);
   const blocked = available && !loaded;
   useEffect(() => {
@@ -636,6 +638,7 @@ export function ApprovalHandoff({ onAutomationId, onAutomationChange, slot = nul
       {view.developerProjectId && <p className="muted">{tr('Developer project ID')} <code>{view.developerProjectId}</code></p>}
       <p className="muted approval-ai">{view.requesterKind === 'DEVELOPER_PROJECT'
         ? tr("Created by {0}, a third-party app registered with FloFi, not by FloFi. It is not financial advice; you decide, and only your wallet can sign.", view.clientName)
+        : automationRun ? tr('Prepared by your FloFi automation. Simulate and review before executing.')
         : fromEditor ? tr('Started by you from the FloFi Editor. It is not financial advice; you decide, and only your wallet can sign.')
         : tr("Proposed with an AI assistant from your conversation. It is not financial advice; you decide, and only your wallet can sign.")}</p>
       {(view.summary || view.explanation.length > 0) && <details><summary>{tr('Technical explanation')}</summary>

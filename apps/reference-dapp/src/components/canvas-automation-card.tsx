@@ -10,12 +10,13 @@
  * /approve exactly as before.
  */
 import { Handle, Position, type NodeProps } from '@xyflow/react';
-import { useId, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useId, useRef, useState, type ReactNode } from 'react';
 import { EXECUTION_ROUTES, type RouteAction } from '../automations/assets';
 import type { AutomationKind } from '../automations/definition';
-import { actionText, conditionText, formatWhen, KIND_LABEL, ruleKindLabel, scheduleText, STATE_LABEL, tokenLabel, WEEKDAYS } from '../automations/explain';
-import { ruleCondition, ruleConditionText } from '../domain/condition-draft';
-import { CARD_CONDITION_LABEL, canvasUnsupported, cardSchedulePatch, AUTOMATION_CARD_KINDS, type AutomationCard, type CardAsset, type CardCondition } from '../domain/canvas-automation';
+import { actionText, conditionText, KIND_LABEL, nextCheckText, RECURRING_PLAN, ruleKindLabel, scheduleText, STATE_LABEL, tokenLabel, WEEKDAYS } from '../automations/explain';
+import { planText } from '../automations/plan';
+import { newPredicate, ruleCondition, ruleConditionText, type DraftIssue, type DraftNode, type DraftPrice } from '../domain/condition-draft';
+import { CARD_CONDITION_LABEL, canvasUnsupported, cardCondition, cardSchedulePatch, AUTOMATION_CARD_KINDS, type AutomationCard, type CardAsset, type CardCondition } from '../domain/canvas-automation';
 import { observedOf, tokenStrategyAsset, quoteOfNetwork } from '../automations/assets';
 import { NETWORKS } from '../engine/strategy-engine';
 import { useLocale } from '../i18n/locale';
@@ -33,15 +34,21 @@ import { Icon, paths } from '../appv2/icons';
 import { Dropdown } from '../appv2/settings-select';
 import { TokenChip, useClosingPanel } from './composer-card';
 import { Choice, ZoneChoice } from './zone-choice';
+import { ChosenDays, FirstDateInput, ScheduleOutlook } from './schedule-fields';
+import { EMPTY_CALENDAR, fieldsOfSchedule, FREQUENCY_LABEL, withFrequency } from '../domain/schedule-fields';
+import { FREQUENCIES, type Frequency } from '../automations/schedule';
 import { unsupportedSwapMint } from '../state/automation-tokens';
 import { WATCH_MAX, TOKEN_NETWORKS, automationToken, sameToken, tokenNetwork, tokenSwapAsset, routeOfToken, type AutomationToken } from '../domain/automation-token';
 
+/** The editor of a condition with several parts is loaded when one is written. */
+const ConditionEditor = lazy(() => import('./condition-editor').then(module => ({ default: module.ConditionEditor })));
 const CONDITIONS = Object.keys(CARD_CONDITION_LABEL) as CardCondition[];
 /** BUILD-FLOFI-PRODUCT-FIX-008 (P03): a condition as its direction and its unit; the words are the option's name and tooltip. */
 const ConditionMark = ({ condition }: { condition: CardCondition }) => <span className="automation-condition-mark" data-direction={condition === 'PRICE_ABOVE' || condition === 'PERCENT_RISE' ? 'up' : 'down'}>
   <Icon size={14} stroke={2.2}>{paths.send}</Icon><b>{condition.startsWith('PERCENT') ? '%' : '$'}</b></span>;
 const HOURS = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, '0')), MINUTES = Array.from({ length: 60 }, (_, minute) => String(minute).padStart(2, '0'));
 const plainOptions = (values: readonly string[]) => values.map(value => ({ value, label: value }));
+const MONTH_DAYS = Array.from({ length: 31 }, (_, day) => String(day + 1));
 /** What a route step trades, as the Automations page words an action: amount, pair and network. */
 function routeLabel(route: RouteAction, tr: (value: string) => string): string {
   if (route.asset === 'TOKEN') {
@@ -67,16 +74,21 @@ function Choices({ label, value, options, disabled, onChange }: { label: string;
 function ScheduleInputs({ card, edit, disabled, zoneLocked }: { card: AutomationCard; edit: CanvasAutomationController['edit']; disabled: boolean; zoneLocked: boolean }) {
   const { t: tr } = useLocale();
   const [hour = '09', minute = '00'] = card.time.split(':');
+  const calendar = card.calendar ?? EMPTY_CALENDAR;
   return <><div className="batch-payment-selects automation-card-grid">
-    <Choices label={tr('Frequency')} value={card.frequency} disabled={disabled} onChange={value => edit({ frequency: value as 'DAILY' | 'WEEKLY' })}
-      options={[{ value: 'WEEKLY', label: tr('Weekly') }, { value: 'DAILY', label: tr('Daily') }]}/>
+    <Choices label={tr('Frequency')} value={card.frequency} disabled={disabled} onChange={value => edit(withFrequency(card, value as Frequency, card.timezone, Date.now()))}
+      options={FREQUENCIES.map(value => ({ value, label: tr(FREQUENCY_LABEL[value]) }))}/>
+    {card.frequency === 'BIWEEKLY' && <div className="composer-recipient"><span className="automation-card-label" aria-hidden="true">{tr('First date')}</span><span className="automation-card-date"><FirstDateInput value={calendar.from} timezone={card.timezone} disabled={disabled} onChange={from => edit({ calendar: { ...calendar, from } })}/></span></div>}
+    {card.frequency === 'MONTHLY' && <Choices label={tr('Day of the month')} value={calendar.monthDay} disabled={disabled} onChange={monthDay => edit({ calendar: { ...calendar, monthDay } })} options={plainOptions(MONTH_DAYS)}/>}
     {card.frequency === 'WEEKLY' && <Choices label={tr('Day')} value={card.weekday} disabled={disabled} onChange={weekday => edit({ weekday })}
       options={WEEKDAYS.map((day, index) => ({ value: String(index + 1), label: tr(day).replace(/-feira$/, '') }))}/>}
     <div className="composer-recipient" role="group" aria-label={tr('Time')}><span className="automation-card-label" aria-hidden="true">{tr('Time')}</span>
       <span className="automation-card-time"><Dropdown fill name={tr('Hour')} value={hour} disabled={disabled} options={plainOptions(HOURS)} onChange={next => edit({ time: `${next}:${minute}` })}/>
         <span aria-hidden="true">:</span><Dropdown fill name={tr('Minute')} value={minute} disabled={disabled} options={plainOptions(MINUTES)} onChange={next => edit({ time: `${hour}:${next}` })}/></span></div>
   </div>
-  <ZoneChoice value={card.timezone} disabled={disabled || zoneLocked} onChange={timezone => edit({ timezone })}/></>;
+  {card.frequency === 'CUSTOM' && <ChosenDays key={card.key} calendar={calendar} time={card.time} disabled={disabled} onChange={next => edit({ calendar: next })}/>}
+  <ZoneChoice value={card.timezone} disabled={disabled || zoneLocked} onChange={timezone => edit({ timezone })}/>
+  <ScheduleOutlook fields={card} timezone={card.timezone}/></>;
 }
 
 type PanelRules = { readonly id: string; readonly networkKey: string; readonly networks: readonly string[]; readonly symbol: string; readonly selected: string;
@@ -120,7 +132,7 @@ function priceAssets(automation: CanvasAutomationController) {
 function useAutomationPicker(automation: CanvasAutomationController, card: AutomationCard) {
   const { t } = useLocale(), id = useId(), trigger = useRef<HTMLButtonElement>(null);
   const [browse, setBrowse] = useState<string | null>(null);
-  const price = card.kind === 'PRICE_TRIGGER', route = card.target ? automation.routes?.get(card.target) : null;
+  const price = card.kind === 'PRICE_TRIGGER', route = card.target && !automation.plan ? automation.routes?.get(card.target) : null;
   const purchase = !price && !route ? card.purchase : undefined;
   const token = price ? card.token : route?.asset === 'TOKEN' ? route.token : purchase && 'mint' in purchase ? purchase : undefined;
   const listed = price ? card.token === undefined ? card.asset : undefined : route?.asset ?? (purchase && 'native' in purchase ? purchase.native : undefined);
@@ -128,7 +140,7 @@ function useAutomationPicker(automation: CanvasAutomationController, card: Autom
   const current = token?.network ?? (listed === 'BTC' ? 'bitcoin' : route?.network ?? purchase?.network ?? (listed === 'SOL' ? 'solana' : 'base'));
   // The operation may have changed network while the saved observation still refers to its old token.
   const destination = route ? route.asset === 'BTC' ? 'bitcoin' : route.network : current;
-  const disabled = automation.paused || automation.busy || Boolean(card.target && (!route || !price && (route.side !== 'BUY' || route.asset === 'BTC')));
+  const disabled = automation.paused || automation.busy || Boolean(card.target && !automation.plan && (!route || !price && (route.side !== 'BUY' || route.asset === 'BTC')));
   const field = <Field label={t(price ? 'Asset' : 'Token')}>{fieldId => <button ref={trigger} id={fieldId} type="button" disabled={disabled}
     className={PILL} aria-expanded={Boolean(browse)} aria-controls={id} onClick={() => setBrowse(browse ? null : destination)}>
     {symbol ? <TokenChip symbol={symbol} network={networkIdentity(current)?.name ?? current} address={token?.mint}/>
@@ -210,24 +222,43 @@ function useWatchPicker(automation: CanvasAutomationController, card: Automation
   return { node, panel: useClosingPanel(panel, PICKER_EXIT_MS) };
 }
 
+/** The price condition already on the card, as the first part of a longer one. */
+function severalOf(card: AutomationCard): DraftNode {
+  const percent = card.condition === 'PERCENT_DROP' || card.condition === 'PERCENT_RISE', fall = card.condition === 'PERCENT_DROP', subject = card.token !== undefined ? { asset: 'TOKEN' as const, token: card.token } : { asset: card.asset };
+  return { ...newPredicate('c1', percent ? 'PRICE_CHANGE' : 'PRICE', subject as DraftPrice), comparison: percent ? fall ? 'LTE' : 'GTE' : card.condition === 'PRICE_BELOW' ? 'LT' : 'GT', reference: percent ? card.reference : '', value: percent ? card.percent && `${fall ? '-' : ''}${card.percent}` : card.threshold };
+}
+/** A condition with several parts, on the card: the Automations page's own editor, over the same draft and the same check. */
+function ConditionFields({ automation, card, disabled, issues }: { automation: CanvasAutomationController; card: AutomationCard; disabled: boolean; issues: ReadonlyMap<string, DraftIssue> | null }) {
+  const { t: tr } = useLocale(), capabilities = automation.overview?.capabilities;
+  if (!card.expression || !automation.owner || !capabilities) return <p className="composer-quote-note" role="status">{tr('Loading…')}</p>;
+  return <div className="automation-card-condition nowheel">
+    <Suspense fallback={<p className="composer-quote-note" role="status">{tr('Loading…')}</p>}><ConditionEditor draft={card.expression} onChange={expression => automation.edit({ expression })} checkEveryMinutes={Number(card.every)} timezone={card.timezone}
+      capabilities={capabilities} owner={automation.owner} account={currentFloFiPrivy()?.userId ?? ''} issues={issues} disabled={disabled}/></Suspense>
+    <Field label={tr('Check every (minutes)')}>{id => <input id={id} className="composer-recipient-input numeric" inputMode="numeric" autoComplete="off" maxLength={4} value={card.every} disabled={disabled}
+      onChange={event => automation.edit({ every: event.target.value.replace(/\D/g, '') })}/>}</Field>
+  </div>;
+}
 function DraftFields({ automation, card, picker, watch }: { picker: ReturnType<typeof useAutomationPicker>; watch: ReactNode; automation: CanvasAutomationController; card: AutomationCard }) {
-  const { t: tr } = useLocale();
+  const { t: tr, language } = useLocale();
   const { edit, paused } = automation;
   const percent = card.condition === 'PERCENT_DROP' || card.condition === 'PERCENT_RISE';
-  const route = card.target ? automation.routes?.get(card.target) ?? null : null;
+  const { plan } = automation, route = card.target && !plan ? automation.routes?.get(card.target) ?? null : null;
   // A token by address is observed only where this deployment reads CoinGecko.
   const watchesTokens = Boolean(automation.overview?.capabilities.tokenPrices);
   return <>
-    <Choice legend={tr('Type')} value={card.kind} disabled={paused} options={AUTOMATION_CARD_KINDS.map(kind => ({ value: kind, label: tr(KIND_LABEL[kind]) }))}
+    <Choice legend={tr('Type')} value={card.kind} disabled={paused} options={AUTOMATION_CARD_KINDS.map(kind => ({ value: kind, label: tr(plan && kind === 'SCHEDULED_DCA' ? RECURRING_PLAN : KIND_LABEL[kind]) }))}
       onChange={(kind: AutomationKind) => edit({ kind, ...kind === 'DAILY_WATCH' ? { target: null }
         : kind === 'PRICE_TRIGGER' && route && !(card.token && routeOfToken(route, card.token))
           ? route.asset === 'TOKEN' ? { token: route.token } : { token: undefined, asset: observedOf(route.asset) } : {} })}/>
     <div className="batch-payment-selects automation-card-grid">
       <Field label={tr('Name')}>{id => <input id={id} className="composer-recipient-input" value={card.name} maxLength={80} autoComplete="off" disabled={paused} onChange={event => edit({ name: event.target.value })}/>}</Field>
     </div>
-    {card.kind === 'DAILY_WATCH' ? watch : picker.field}
-    {card.kind !== 'DAILY_WATCH' && picker.token && <TokenIdentity token={picker.token}/>}
-    {card.kind === 'PRICE_TRIGGER' ? <><div className="batch-payment-selects automation-card-grid">
+    {/* A repeated operation names its assets itself, and so does a condition with several parts. */}
+    {card.kind === 'DAILY_WATCH' ? watch : plan && card.kind === 'SCHEDULED_DCA' || card.expression ? null : picker.field}
+    {card.kind !== 'DAILY_WATCH' && !(plan && card.kind === 'SCHEDULED_DCA' || card.expression) && picker.token && <TokenIdentity token={picker.token}/>}
+    {card.kind === 'PRICE_TRIGGER' && card.expression ? <><ConditionFields automation={automation} card={card} disabled={paused} issues={null}/>
+      <button type="button" className="composer-amount-cancel" disabled={paused} onClick={() => edit({ expression: undefined })}>{tr('One price condition')}</button>
+    <ZoneChoice value={card.timezone} disabled={paused} onChange={timezone => edit({ timezone })}/></> : card.kind === 'PRICE_TRIGGER' ? <><div className="batch-payment-selects automation-card-grid">
       <Choices label={tr('Condition')} value={card.condition} disabled={paused} onChange={condition => edit({ condition: condition as CardCondition })}
         options={CONDITIONS.map(condition => ({ value: condition, label: tr(CARD_CONDITION_LABEL[condition]), mark: <ConditionMark condition={condition}/> }))}/>
       {percent ? <>
@@ -240,10 +271,11 @@ function DraftFields({ automation, card, picker, watch }: { picker: ReturnType<t
       <Field label={tr('Check every (minutes)')}>{id => <input id={id} className="composer-recipient-input numeric" inputMode="numeric" autoComplete="off" maxLength={4} value={card.every} disabled={paused}
         onChange={event => edit({ every: event.target.value.replace(/\D/g, '') })}/>}</Field>
     </div>
+    {Boolean(automation.overview?.capabilities.conditionMetrics?.length) && <button type="button" className="composer-amount-cancel" disabled={paused} onClick={() => edit({ expression: severalOf(card) })}>{tr('Several conditions')}</button>}
     <ZoneChoice value={card.timezone} disabled={paused} onChange={timezone => edit({ timezone })}/></> : <ScheduleInputs card={card} edit={edit} disabled={paused} zoneLocked={false}/>}
-    {card.kind !== 'DAILY_WATCH' && <><p className="composer-quote-note automation-card-operation" data-linked={route ? 'true' : 'false'}>
+    {card.kind !== 'DAILY_WATCH' && <><p className="composer-quote-note automation-card-operation" data-linked={route || plan ? 'true' : 'false'}>
       <span>{tr('Operation')}</span>{' '}
-      {route ? <>{routeLabel(route, tr)} <button type="button" className="composer-amount-cancel" disabled={paused} onClick={() => automation.link(null)}>{tr('Disconnect')}</button></>
+      {route || plan ? <>{plan ? planText(plan, language) : routeLabel(route!, tr)} <button type="button" className="composer-amount-cancel" disabled={paused} onClick={() => automation.link(null)}>{tr('Disconnect')}</button></>
         : tr(card.kind === 'PRICE_TRIGGER' ? 'Notify me only' : 'Not connected')}
     </p>
     {route?.asset === 'TOKEN' && <TokenRouteNote route={automation.tokenRoute} onAlert={watchesTokens && !paused ? () => edit({ kind: 'PRICE_TRIGGER', target: null, token: route.token }) : undefined}/>}</>}
@@ -255,7 +287,7 @@ function RuleFields({ automation, card }: { automation: CanvasAutomationControll
   const { rule, pending, busy, paused } = automation;
   if (!rule) return null;
   const unsupported = canvasUnsupported(rule), editable = !unsupported && Boolean(rule.schedule) && (rule.state === 'ACTIVE' || rule.state === 'PAUSED') && !rule.attention;
-  const dirty = cardSchedulePatch(card, rule) !== null;
+  const dirty = cardSchedulePatch(card, rule) !== null, held = !unsupported && !rule.attention && (rule.state === 'ACTIVE' || rule.state === 'PAUSED') ? cardCondition(rule) : null;
   const condition = ruleCondition(rule), every = condition.kind === 'READABLE' ? condition.expression.checkEveryMinutes : null;
   const watched = rule.watch ? [...rule.watch.assets, ...(rule.watch.tokens ?? []).map(tokenLabel)].join(' / ') : null;
   const locked = busy || paused;
@@ -269,15 +301,18 @@ function RuleFields({ automation, card }: { automation: CanvasAutomationControll
       {condition.kind !== 'NONE' && <div><dt>{tr('Condition')}</dt><dd>{ruleConditionText(rule, language)}{every !== null && <> · {tr('checked every {0} min', String(every))}</>}</dd></div>}
       {watched && <div><dt>{tr('Assets')}</dt><dd>{watched}</dd></div>}
       {rule.kind !== 'DAILY_WATCH' && <div><dt>{tr('Operation')}</dt><dd>{rule.executionMode === 'DELEGATED_WITH_LIMITS' && !rule.action ? tr('Multi-step workflow (see Automatic within limits)') : actionText(rule.action, language)}</dd></div>}
-      <div><dt>{tr('Next evaluation')}</dt><dd>{rule.nextEvaluationAt ? formatWhen(rule.nextEvaluationAt, rule.timezone, language) : '—'}</dd></div>
+      <div><dt>{tr('Next evaluation')}</dt><dd>{nextCheckText(rule, language)}</dd></div>
       {pending.length > 0 && <div><dt>{tr('Waiting for you')}</dt><dd>{tr('{0} pending proposal(s)', String(pending.length))}</dd></div>}
     </dl>
     {editable && <ScheduleInputs card={card} edit={automation.edit} disabled={locked} zoneLocked/>}
+    {held && card.expression && <ConditionFields automation={automation} card={card} disabled={locked} issues={automation.change && !automation.change.ok ? automation.change.issues : null}/>}
     {unsupported && <p className="composer-quote-note" role="note">{tr(unsupported)}{condition.kind !== 'NONE' && <> <a href="/app/automations">{tr('Open Automations')}</a></>}</p>}
     {rule.attention && <p className="composer-amount-error" role="status">{tr('This automation needs your attention in Automations.')}</p>}
     <div className="composer-amount-actions">
+      {held && !card.expression && <button type="button" className="composer-amount-review" disabled={locked} onClick={() => automation.edit(held)}>{tr('Edit the condition')}</button>}
+      {card.expression && <button type="button" className="composer-amount-cancel" disabled={locked} onClick={() => automation.edit({ expression: undefined, ...held ? { every: held.every } : {} })}>{tr(automation.change ? 'Discard changes' : 'Close')}</button>}
       {dirty && <button type="button" className="composer-amount-cancel" disabled={locked}
-        onClick={() => automation.edit({ frequency: rule.schedule!.frequency, weekday: String(rule.schedule!.weekday ?? card.weekday), time: rule.schedule!.time })}>{tr('Discard changes')}</button>}
+        onClick={() => automation.edit(fieldsOfSchedule(rule.schedule!))}>{tr('Discard changes')}</button>}
       {rule.state === 'ACTIVE' && <button type="button" className="composer-amount-review" disabled={locked} onClick={() => automation.setState('PAUSE')}>{tr('Pause')}</button>}
       {rule.state === 'PAUSED' && rule.executionMode !== 'DELEGATED_WITH_LIMITS' && <button type="button" className="composer-amount-review" disabled={locked} onClick={() => automation.setState('RESUME')}>{tr('Resume')}</button>}
       {rule.state !== 'ARCHIVED' && <button type="button" className="composer-amount-cancel" disabled={locked} onClick={() => automation.setState('ARCHIVE')}>{tr('Cancel automation')}</button>}
@@ -294,11 +329,11 @@ export function AutomationCardNode({ data }: NodeProps) {
 function Card({ automation, card, connecting }: { automation: CanvasAutomationController; card: AutomationCard; connecting: boolean }) {
   const { t: tr } = useLocale(), picker = useAutomationPicker(automation, card), watch = useWatchPicker(automation, card);
   const { rule, action, message } = automation;
-  const bound = Boolean(card.ruleId), kind = rule?.kind ?? card.kind, kindLabel = rule ? ruleKindLabel(rule) : KIND_LABEL[kind];
+  const bound = Boolean(card.ruleId), kind = rule?.kind ?? card.kind, kindLabel = rule ? ruleKindLabel(rule) : automation.plan && kind === 'SCHEDULED_DCA' ? RECURRING_PLAN : KIND_LABEL[kind];
   const telegram = automation.overview?.telegram;
   const status = bound ? rule ? { kind: rule.state === 'ACTIVE' ? 'configured' : rule.state === 'PAUSED' ? 'attention' : 'draft', label: STATE_LABEL[rule.state] ?? rule.state } : null
     : { kind: 'draft', label: 'Draft' };
-  return <div className="composer-token-node"><div className={`flow-card composer-card automation-canvas-card${connecting ? ' active' : ''}`} data-automation-kind={kind} data-automation-state={rule?.state ?? 'DRAFT'} role="group" aria-label={tr('Automation')}>
+  return <div className="composer-token-node"><div className={`flow-card composer-card automation-canvas-card${connecting ? ' active' : ''}`} data-automation-kind={kind} data-condition={card.expression ? '' : undefined} data-automation-state={rule?.state ?? 'DRAFT'} role="group" aria-label={tr('Automation')}>
     <div className="composer-card-head">
       <strong className="composer-action-title"><span className="composer-action-name">{tr('Automation')}</span><ActionIcon action="automation"/></strong>
       <span className="composer-metadata">{tr(kindLabel)}</span>

@@ -138,17 +138,22 @@ export function createSupplyService(input:{rpc:SupplyRpc;rpcs?:Readonly<Partial<
    * KAN-114: a deposit made again later is byte for byte the one before it (its transaction has no nonce here), so it finds that one's reservation. A new run follows it only when the transaction
    * that holds it is proven complete or over (`supplyAttemptStanding`), and one the wallet refused is not in the owner's position either; one that may still land keeps it. A refused token approval
    * needs no such look: made twice, it sets the same allowance. It may cancel an abandoned run under that run's lease, so it is asked before any other is taken, and answers only for the run it names.
+   *
+   * BUILD-FLOFI-AUTOMATION-COMPLETE-001: a loan, a withdrawal and a repayment made again later are held the same way, by their own name too (`intent`: the `borrow-`, `withdraw-` or `repay-` record). They follow
+   * the same proof and nothing less; one the wallet refused is followed only once a day of Reviews has shown that it never landed, because no position says it. `last`: the run a record names.
    */
-  async function followedHolder(review:SupplyReview,transaction:SupplyAttempt['transaction'],id:string,recoveryOf?:string):Promise<{readonly id:string;readonly over:boolean}|null>{
-    const last=await economicEntry(transaction);if(last===null||last===id||last===recoveryOf)return null;
+  async function followedHolder(review:SupplyReview,transaction:SupplyAttempt['transaction'],id:string,recoveryOf?:string,intent?:string):Promise<{readonly id:string;readonly over:boolean}|null>{
+    const held=intent===undefined?null:await text(intent),last=intent===undefined?await economicEntry(transaction):held===null?null:(JSON.parse(held.trimEnd().split('\n').at(-1)!) as {id:string}).id;if(last===null||last===id||last===recoveryOf)return null;
     const hash=supplyHash(transaction),find=(run:SupplyRecord)=>run.attempts.find(a=>supplyHash(a.transaction)===hash);
     let run=last.startsWith(idPrefix+'-')?await load(last):null,attempt=run?find(run):undefined;
     if(run&&attempt?.state==='PREPARED'&&Date.now()>=Date.parse(run.review.expiresAt)){
       run=await locked(last,async()=>{const now=await load(last),open=find(now);return open?.state==='PREPARED'?neverHandedOff(now,open):now;});attempt=find(run);
     }
+    // The run of a named record that never prepared this request holds it only while its Review could still begin it.
+    if(run&&!attempt&&intent!==undefined)return{id:last,over:Date.now()>=Date.parse(run.review.expiresAt)&&!run.attempts.some(a=>a.transactionHash===null&&!['CANCELLED','NOT_FOUND'].includes(a.state)&&a.step!=='APPROVAL')};
     if(!run||!attempt)return{id:last,over:false};
     const standing=supplyAttemptStanding(run,attempt,Date.now());
-    return{id:last,over:standing==='COMPLETE'||standing==='OVER'||standing==='REFUSED'&&(attempt.step==='APPROVAL'||Date.now()>Date.parse(run.review.expiresAt)+REFUSED_LOOKED_FOR_MS||positionWithout(run.review,review))};
+    return{id:last,over:standing==='COMPLETE'||standing==='OVER'||standing==='REFUSED'&&(attempt.step==='APPROVAL'||Date.now()>Date.parse(run.review.expiresAt)+REFUSED_LOOKED_FOR_MS||!review.borrow&&!review.repay&&!review.withdraw&&positionWithout(run.review,review))};
   }
   async function verifyPriorApproval(record:SupplyRecord):Promise<SupplyObservation>{
     const link=record.priorApproval;if(!link)throw new Error('SUPPLY_APPROVAL_PROOF_MISSING');
@@ -269,7 +274,11 @@ export function createSupplyService(input:{rpc:SupplyRpc;rpcs?:Readonly<Partial<
       const index=approvalConfirmed?review.transactions.length-1:0;
       const gas=review.gasLimits[index]!;
       await feePreflight(review,index,state);
-      const supplies=!review.borrow&&!review.repay&&!review.withdraw,followed=supplies?await followedHolder(review,review.transactions[index]!,id,record.recoveryOf):null;
+      const supplies=!review.borrow&&!review.repay&&!review.withdraw,followed=await followedHolder(review,review.transactions[index]!,id,record.recoveryOf);
+      const intentName=review.borrow||review.withdraw?(review.withdraw?'withdraw-':'borrow-')+supplyHash({transactions:review.transactions}).slice(2)+'.intent':review.repay?'repay-'+supplyHash(review.transactions.at(-1)).slice(2)+'.intent':null;
+      const followedIntent=intentName===null?null:await followedHolder(review,review.transactions.at(-1)!,id,record.recoveryOf,intentName),observeOnly=supplies?'ECONOMIC_EXISTING_INTENT_OBSERVE_ONLY':review.repay?'REPAY_EXISTING_INTENT_OBSERVE_ONLY':'BORROW_EXISTING_INTENT_OBSERVE_ONLY';
+      /** Whether the run a named record holds may be followed: proven over, and asked by the wallet's own owner. */
+      const mayFollow=(holder:string)=>{if(followedIntent?.id!==holder||!followedIntent.over)throw new Error(observeOnly);if(!record.ownerProven)throw new Error('SUPPLY_REPEAT_NEEDS_WALLET_PROOF');};
       // BUILD-FLOFI-LIQUIDITY-EXECUTION-UX-FIX-001 (EXEC-01 audit): the reads above take seconds on a public network. The Review must still cover
       // this request's hand-off (SUPPLY_REVIEW_HANDOFF_MARGIN_MS) before its nonce is durably reserved: a request prepared under a Review that then
       // expired was refused at the hand-off and left that nonce leased, so a new simulation could not continue (SUPPLY_NONCE_ALREADY_RESERVED).
@@ -284,8 +293,8 @@ export function createSupplyService(input:{rpc:SupplyRpc;rpcs?:Readonly<Partial<
         const entry={id,step:attempt.step,transaction:attempt.transaction};
         // Asked before a nonce is written: a refusal that came after it left the wallet unable to begin anything else on this network.
         async function checkSupplyIntent(){
-          const last=supplies?await economicEntry(attempt.transaction):null;if(last===null||last===id||last===record.recoveryOf)return;
-          if(followed?.id!==last||!followed.over)throw new Error('ECONOMIC_EXISTING_INTENT_OBSERVE_ONLY');
+          const last=await economicEntry(attempt.transaction);if(last===null||last===id||last===record.recoveryOf)return;
+          if(followed?.id!==last||!followed.over)throw new Error(followedIntent&&!followedIntent.over?observeOnly:'ECONOMIC_EXISTING_INTENT_OBSERVE_ONLY');
           // Anyone can name an owner's address here, and a run that takes the place and is never signed would hold it for good: only the wallet's proven owner takes it.
           if(!record.ownerProven)throw new Error('SUPPLY_REPEAT_NEEDS_WALLET_PROOF');
           source=last;
@@ -293,23 +302,24 @@ export function createSupplyService(input:{rpc:SupplyRpc;rpcs?:Readonly<Partial<
         async function reserveBorrowIntent(){if(review.borrow||review.withdraw){
           // Workflow IDs/revisions and the provider nonce cannot create a new economic
           // identity for the same owner, chain, Pool and exact Borrow calldata.
-          const economicLease=(review.withdraw?'withdraw-':'borrow-')+supplyHash({transactions:review.transactions}).slice(2)+'.intent';
+          const economicLease=intentName!;
           const previous=await text(economicLease);
           if(previous!==null){
-            if(!record.recoveryOf||JSON.parse(previous.trimEnd().split('\n').at(-1)!).id!==record.recoveryOf||!(await load(record.recoveryOf)).notSubmitted)throw new Error('BORROW_EXISTING_INTENT_OBSERVE_ONLY');
+            const holder=JSON.parse(previous.trimEnd().split('\n').at(-1)!).id as string;
+            if(!record.recoveryOf||holder!==record.recoveryOf||!(await load(record.recoveryOf)).notSubmitted)mayFollow(holder);
             await log.extend(economicLease,new TextEncoder().encode(previous+JSON.stringify(entry)+'\n'),bytes=>{const history=new TextDecoder().decode(bytes).trimEnd().split('\n').map(line=>JSON.parse(line));if(history.some(item=>JSON.stringify(item.transaction)!==JSON.stringify(entry.transaction)))throw new Error('SUPPLY_STORE_CORRUPT');});
           }else if(!await log.create(economicLease,new TextEncoder().encode(JSON.stringify(entry)+'\n')))throw new Error('BORROW_EXISTING_INTENT_OBSERVE_ONLY');
         }}
         async function reserveRepayIntent(){if(!review.repay)return;
-          const economicLease='repay-'+supplyHash(review.transactions.at(-1)).slice(2)+'.intent';
+          const economicLease=intentName!;
           await locked('repay-'+supplyHash(review.transactions.at(-1)).slice(2),async()=>{
             const prior=await text(economicLease);
             if(prior!==null){
               const previous=JSON.parse(prior.trimEnd().split('\n').at(-1)!);
               if(previous.id===id)return;
-              if(!record.recoveryOf||previous.id!==record.recoveryOf)throw new Error('REPAY_EXISTING_INTENT_OBSERVE_ONLY');
-              const source=await load(record.recoveryOf);
-              if(!source.notSubmitted&&!(record.priorApproval?.runId===source.id&&source.attempts.length===1&&source.attempts[0]?.step==='APPROVAL'&&(source.attempts[0].reconciled||recoveredRepayApproval(source))))throw new Error('REPAY_EXISTING_INTENT_OBSERVE_ONLY');
+              if(!record.recoveryOf||previous.id!==record.recoveryOf)mayFollow(previous.id);
+              else{const source=await load(record.recoveryOf);
+              if(!source.notSubmitted&&!(record.priorApproval?.runId===source.id&&source.attempts.length===1&&source.attempts[0]?.step==='APPROVAL'&&(source.attempts[0].reconciled||recoveredRepayApproval(source))))throw new Error('REPAY_EXISTING_INTENT_OBSERVE_ONLY');}
               await log.extend(economicLease,new TextEncoder().encode(prior+JSON.stringify(entry)+'\n'),bytes=>{const history=new TextDecoder().decode(bytes).trimEnd().split('\n').map(line=>JSON.parse(line));if(history.some(item=>!SUPPLY_RUN_ID.test(item.id)))throw new Error('SUPPLY_STORE_CORRUPT');});
             }else if(!await log.create(economicLease,new TextEncoder().encode(JSON.stringify(entry)+'\n')))throw new Error('REPAY_EXISTING_INTENT_OBSERVE_ONLY');
           });

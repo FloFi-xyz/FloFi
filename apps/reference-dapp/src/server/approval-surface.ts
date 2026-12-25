@@ -18,6 +18,8 @@ import { assembleApprovalSurface, createPgHandoffStore, deploymentEngineRuntime,
 import { strategyCatalogPreparer } from './authoring-catalogs.ts';
 import { platformStateHost } from './platform-state-host.ts';
 import { workflowRunSurface } from './workflow-run-surface.ts';
+import { remoteAutomationPolicy } from './automation-operation.ts';
+import { flowRuntimeKind } from './flow-runtime.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 /** The enabled contributors, in registration order. */
@@ -39,5 +41,8 @@ export async function approvalSurface(env: Env, cookie: CookieReader, options: {
     runtime = options.runtime ?? { ...deploymentEngineRuntime(env), prepareCatalogs: strategyCatalogPreparer(env) };
   // BUILD-CHAT-E2E-001: multi-step workflows' runs, where this deployment enables them (each step re-gated with its requester kind's policy).
   const profiles = Object.assign({}, ...contributions.map(c => c.profiles)) as Parameters<typeof workflowRunSurface>[3];
-  return assembleApprovalSurface(contributions, createPgHandoffStore(host.db, host.tenantId), runtime, await workflowRunSurface(env, host, runtime, profiles));
+  const surface = assembleApprovalSurface(contributions, createPgHandoffStore(host.db, host.tenantId), runtime, await workflowRunSurface(env, host, runtime, profiles));
+  // BUILD-FLOFI-AUTOMATION-COMPLETE-001: on the remote runtime an automation's link is the API's, and its workflow run is operated here with the policy the API answers.
+  if (flowRuntimeKind(env) !== 'remote' || surface.profiles.AUTOMATION_RULE) return surface;
+  return { ...surface, runProfile: async kind => { const policy = kind === 'AUTOMATION_RULE' ? await remoteAutomationPolicy({ env }) : null; return policy && { policy }; } };
 }

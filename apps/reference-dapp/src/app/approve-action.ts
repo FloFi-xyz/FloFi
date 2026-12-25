@@ -17,7 +17,7 @@
 import { cookies } from 'next/headers';
 import { after } from 'next/server';
 import { developerApprovalChanged } from '../developer/dispatch';
-import { applyApproval, claimApproval, openBrowserApproval, previewApproval, resumeApproval, shareAppliedDeveloperApproval, shareApproval, viewApproval, workflowRunAuthorize, workflowRunCancel,
+import { applyApproval, claimApproval, openBrowserApproval, previewApproval, resumeApproval, shareAppliedDeveloperApproval, shareApproval, viewApproval, workflowRunAuthorize, workflowRunCancel, workflowRunClaimed,
   workflowRunContinue, workflowRunResume, workflowRunReview, workflowRunStart, workflowRunStatus, type ApprovalPreview, type ApprovalView,
   type ApprovalSurface, type ClaimedProposal } from '../platform/index';
 import { shareAppliedMcpApproval, viewAppliedMcpApproval, workflowRunUserFundedAuthorize, workflowRunUserFundedConsent, workflowRunUserFundedDecline, workflowRunUserFundedPermit, workflowRunUserFundedUpgrade, workflowRunUserFundedPrepare,
@@ -56,10 +56,16 @@ export async function resumeApprovalHandoff(approvalId: string): Promise<Result<
   }
 }
 
+/** A recurring operation's view with its workflow run, which this server operates, once its owner claimed it. The API's own answer stands for everything else. */
+async function withRun(view: ApprovalView): Promise<ClaimedProposal['view']> {
+  if (view.executionPlan !== 'SEQUENTIAL' || !['CLAIMED', 'APPLIED'].includes(view.status) || !view.claimedByYou) return view;
+  const { view: { workflowRun } } = await workflowRunStatus(await surface(), view.approvalId, await currentWalletPrincipals());
+  return workflowRun ? { ...view, workflowRun } : view;
+}
 /** The proposal behind a secret, re-verified now. Seeing it grants nothing. */
 export async function approvalHandoffView(secret: string): Promise<Result<ClaimedProposal['view']>> {
   try {
-    if (remoteAutomationApproval(secret)) return { ok: true, value: await remoteApproval<ApprovalView>('view', [secret]) };
+    if (remoteAutomationApproval(secret)) return { ok: true, value: await withRun(await remoteApproval<ApprovalView>('view', [secret])) };
     return { ok: true, value: await viewApproval(await surface(), secret, await currentWalletPrincipals()) };
   } catch (cause) { return failure(cause); }
 }
@@ -86,7 +92,11 @@ export async function approvalHandoffPreview(secret: string): Promise<Result<App
  */
 export async function claimApprovalHandoff(secret: string, share: boolean | null): Promise<Result<ClaimedProposal>> {
   try {
-    if (remoteAutomationApproval(secret)) return { ok: true, value: await remoteApproval<ClaimedProposal>('claim', [secret, share === true]) };
+    if (remoteAutomationApproval(secret)) {
+      const claimed = await remoteApproval<ClaimedProposal>('claim', [secret, share === true]);
+      // The API recorded the run of a recurring operation; this server starts it and loads its first step.
+      return { ok: true, value: claimed.view.executionPlan === 'SEQUENTIAL' ? await workflowRunClaimed(await surface(), claimed.view.approvalId, await currentWalletPrincipals()) : claimed };
+    }
     const value = await claimApproval(await surface(), secret, await currentWalletPrincipals(), share === null ? null : share === true);
     notify(secret); return { ok: true, value };
   } catch (cause) { return failure(cause); }
@@ -98,7 +108,7 @@ export async function claimApprovalHandoff(secret: string, share: boolean | null
  */
 export async function markApprovalApplied(secret: string, workflow: unknown): Promise<Result<ApprovalView>> {
   try {
-    if (remoteAutomationApproval(secret)) return { ok: true, value: await remoteApproval<ApprovalView>('apply', [secret, workflow]) };
+    if (remoteAutomationApproval(secret)) return { ok: true, value: await withRun(await remoteApproval<ApprovalView>('apply', [secret, workflow])) };
     const value = await applyApproval(await surface(), secret, await currentWalletPrincipals(), workflow);
     notify(secret); return { ok: true, value };
   } catch (cause) { return failure(cause); }

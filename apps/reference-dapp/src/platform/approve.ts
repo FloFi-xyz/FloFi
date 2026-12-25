@@ -21,7 +21,7 @@ import type { HandoffPolicy } from '../mcp/execution.ts';
 import type { McpRuntime as EngineRuntime } from '../mcp/runtime.ts';
 import { resolveApprovalSecret, type ApprovalLinkScheme } from './approval-links.ts';
 import { approvalView, CLAIM_SECONDS, openApprovalSession, approvalNamespace, planNamespaces, verifyHandoff, type ApprovalView, type ClaimedProposal } from './approvals.ts';
-import { authorizationReviewSequential, authorizeSequential, cancelSequential, claimSequential, continueSequential, ownedRun, resumeSequential, startSequential,
+import { authorizationReviewSequential, authorizeSequential, cancelSequential, claimedSequential, claimSequential, continueSequential, ownedRun, resumeSequential, startSequential,
   statusSequential, type WorkflowRunClaim, type WorkflowRunSurface, userFundedAuthorizeSequential, userFundedConsentSequential, userFundedDeclineSequential,
   userFundedPermitSequential, userFundedPrepareSequential, userFundedUpgradeSequential,
   userFundedReportSequential, userFundedStartSequential } from './workflow-run-approvals.ts';
@@ -57,7 +57,19 @@ export type ApprovalContributor = (host: ApprovalHost, cookie: CookieReader) => 
 export type ApprovalSurface = { readonly schemes: readonly ApprovalLinkScheme[]; readonly profiles: Partial<Readonly<Record<ApprovalRequesterKind, ApprovalKindProfile>>>;
   readonly handoffs: HandoffStore; readonly runtime: EngineRuntime;
   /** BUILD-CHAT-E2E-001: workflow runs (multi-step workflows), where this deployment enables them; absent: a sequence is refused. */
-  readonly workflowRuns?: WorkflowRunSurface | null };
+  readonly workflowRuns?: WorkflowRunSurface | null;
+  /**
+   * BUILD-FLOFI-AUTOMATION-COMPLETE-001: the kinds whose runs this process operates without serving their links: an automation's link is the API's (it holds the keys and the rules), and its run
+   * is stepped here like every other. Read only for a run that exists, by its approval id and its owner's proven wallets.
+   */
+  readonly runProfile?: (kind: ApprovalRequesterKind) => Promise<ApprovalKindProfile | null> };
+/** The profile a run is operated with here, and the run operations gated by its policy. A kind this surface serves is unchanged; the run of a kind it only operates (`runProfile`) needs that kind's own policy. */
+async function operatedAs(surface: ApprovalSurface, kind: ApprovalRequesterKind, missing: string): Promise<{ readonly profile: ApprovalKindProfile; readonly runs: WorkflowRunSurface }> {
+  const runs = surface.workflowRuns ?? refuse('WORKFLOW_RUNS_NOT_ENABLED'), served = surface.profiles[kind];
+  if (served) return { profile: served, runs };
+  const profile = await surface.runProfile?.(kind) ?? refuse(missing);
+  return { profile, runs: { ...runs, policyFor: of => of === kind ? profile.policy : runs.policyFor(of) } };
+}
 
 /**
  * One surface from the deployment's contributions. Every scheme prefix and every requester kind is owned by exactly one contribution,
@@ -131,14 +143,15 @@ export async function resumeApproval(surface: ApprovalSurface, approvalId: unkno
   let h: HandoffRecord | null = null;
   for (const wallet of wallets) { h = await surface.handoffs.forClaimant(approvalId, wallet); if (h) break; }
   if (!h) return refuse('HANDOFF_NOT_FOUND');
-  const profile = surface.profiles[h.requesterKind] ?? refuse('HANDOFF_NOT_FOUND');
   // BUILD-CHAT-E2E-001: a sequence resumes at its run's current step (each step was re-verified when it became ready).
   if (h.plan.kind === 'SEQUENTIAL') {
-    const runs = surface.workflowRuns ?? refuse('WORKFLOW_RUNS_NOT_ENABLED');
+    if (!surface.profiles[h.requesterKind] && !surface.runProfile) return refuse('HANDOFF_NOT_FOUND');
+    const { profile, runs } = await operatedAs(surface, h.requesterKind, 'HANDOFF_NOT_FOUND');
     const run = await ownedRun(runs, h.handoffId, wallets);
     await assertLiveRunAuthority(h, profile, wallets, run.expiresAt, runs.now());
     return continueSequential(runs, run, wallets, approvalView(h, null, await viewerOf(profile, wallets)));
   }
+  const profile = surface.profiles[h.requesterKind] ?? refuse('HANDOFF_NOT_FOUND');
   if (h.plan.flow === 'bitcoin-transfer' && profile.claimPolicy) {
     const rule = await profile.claimPolicy(h, claimantOf(h, wallets));
     if (!rule.ok) return refuse(rule.code);
@@ -157,7 +170,7 @@ export async function viewApproval(surface: ApprovalSurface, secret: unknown, wa
   const verified = !sequenceStarted && (h.status === 'PENDING' || h.status === 'CLAIMED' || h.status === 'APPLIED') ? await verifyHandoff(h, surface.runtime, profile.policy) : null;
   const view = approvalView(h, verified, await viewerOf(profile, await mcpConsentWallets(profile, wallets)));
   // BUILD-CHAT-E2E-001: once a sequence's run exists, its owner (and only its owner) sees the run here.
-  const run = sequenceStarted && surface.workflowRuns ? await surface.workflowRuns.store.byHandoff(h.handoffId) : null;
+  const run = sequenceStarted && surface.workflowRuns && !surface.workflowRuns.recordOnly ? await surface.workflowRuns.store.byHandoff(h.handoffId) : null;
   if (!run || !surface.workflowRuns) return view;
   try { return (await statusSequential(surface.workflowRuns, await ownedRun(surface.workflowRuns, h.handoffId, wallets), wallets, view)).view; }
   catch { return view; }
@@ -232,6 +245,7 @@ export async function applyApproval(surface: ApprovalSurface, secret: unknown, w
     if (!step || step.state !== 'AWAITING_OWNER' || step.workflowHash !== appliedHash) refuse('HANDOFF_WORKFLOW_MISMATCH');
     const applied = await surface.handoffs.apply(digest, claimantOf(current, wallets), now, kinds);
     if (!applied.ok) return refuse(applied.code);
+    if (runs.recordOnly) return approvalView(applied.handoff, null, await viewerOf(profile, wallets));
     return (await continueSequential(runs, run, wallets, approvalView(applied.handoff, null, await viewerOf(profile, wallets)))).view;
   }
   if (appliedHash !== current.workflowHash) refuse('HANDOFF_WORKFLOW_MISMATCH');
@@ -245,15 +259,20 @@ export async function applyApproval(surface: ApprovalSurface, secret: unknown, w
 // ── BUILD-CHAT-E2E-001: a multi-step approval's workflow run, for its proven owner wallets ─────────────────────────────────────────
 /** The run's handoff and the base view, for the run's own proven wallets (another wallet sees nothing). */
 async function runContext(surface: ApprovalSurface, approvalId: unknown, wallets: readonly WalletRef[], requireLiveAuthority = false) {
-  const runs = surface.workflowRuns ?? refuse('WORKFLOW_RUNS_NOT_ENABLED');
+  if (!surface.workflowRuns) return refuse('WORKFLOW_RUNS_NOT_ENABLED');
   if (typeof approvalId !== 'string' || !/^apr_[a-z2-7]{26}$/.test(approvalId)) return refuse('WORKFLOW_RUN_NOT_FOUND');
   let h: HandoffRecord | null = null;
   for (const wallet of wallets) { h = await surface.handoffs.forRunOwner(approvalId, wallet); if (h) break; }
   if (!h) return refuse('WORKFLOW_RUN_NOT_FOUND');
-  const profile = surface.profiles[h.requesterKind] ?? refuse('WORKFLOW_RUN_NOT_FOUND');
+  const { profile, runs } = await operatedAs(surface, h.requesterKind, 'WORKFLOW_RUN_NOT_FOUND');
   const run = await ownedRun(runs, approvalId, wallets);
   if (requireLiveAuthority) await assertLiveRunAuthority(h, profile, wallets, run.expiresAt, runs.now());
   return { runs, run, base: approvalView(h, null, await viewerOf(profile, wallets)) };
+}
+/** The run a claim recorded elsewhere (`recordOnly`), as its own claim would have answered: started when confirming each step is the owner's only choice, with the step to sign now. */
+export async function workflowRunClaimed(surface: ApprovalSurface, approvalId: unknown, wallets: readonly WalletRef[]): Promise<ClaimedProposal> {
+  const c = await runContext(surface, approvalId, wallets, true);
+  return claimedSequential(c.runs, c.run, wallets, c.base);
 }
 /** The run's status for its owner, read-only (polled by the signing surface; it never loads or resolves a step). */
 export async function workflowRunStatus(surface: ApprovalSurface, approvalId: unknown, wallets: readonly WalletRef[]): Promise<ClaimedProposal> {

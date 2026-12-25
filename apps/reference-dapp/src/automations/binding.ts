@@ -18,6 +18,9 @@
  *
  * KAN-114: beside a swap and a native Bitcoin route, exactly one more action binds: a deposit in an Aave V3 mainnet market (`supply.ts`). Borrow, repay, withdraw, Solana lending and a saved
  * workflow with a deposit stay refused.
+ *
+ * BUILD-FLOFI-AUTOMATION-COMPLETE-001: any other operation or workflow FloFi prepares by hand binds whole, as the engine composes it (`plan.ts`), with every step's own network, asset, amount and
+ * recipient. A saved workflow binds the same way when the engine reproduces every step of it (`editor/workflow-strategy.ts`).
  */
 import { catalogAsset, ROBINHOOD_BASE_ASSETS, tokenListNetwork, type AssetCatalog } from '@defi-workflow-engine/action-registry';
 import type { SemanticWorkflow } from '@defi-workflow-engine/workflow-contracts';
@@ -39,6 +42,7 @@ import { CATALOG_NETWORKS } from '../server/catalog-networks.ts';
 import type { MarketToken } from './trigger.ts';
 import { EXECUTION_ROUTES } from './assets.ts';
 import { supplyOf } from './supply.ts';
+import { readPlan } from './plan.ts';
 
 /** An API instance or worker can start with only the pinned catalog. Prepare the same verified official
  * catalog used at authoring before binding or reproducing an exact token swap. Never load for an alert or watch. */
@@ -68,6 +72,8 @@ const CATALOG_SWAPS: readonly string[] = ['robinhood', 'base', 'arbitrum-one', '
  */
 export async function prepareBoundCatalog(strategy: StrategyInput | null): Promise<boolean> {
   const single = singleStrategy(strategy);
+  // A plan names its assets anywhere in its steps: the official catalogs it needs are the ones an approval of it would load.
+  if (strategy && single?.action !== 'swap') return composeWorkflowBound(strategy, undefined).ok ? true : prepareHandoffCatalogs(strategy);
   if (single?.action !== 'swap' || !CATALOG_SWAPS.includes(single.network)) return true;
   const network = single.network as CatalogNetworkId, pinned = pinnedCatalog(network);
   return pinned && [single.inputAsset, single.outputAsset].every(symbol => catalogAsset(pinned, { symbol })) ? true : registerOfficialCatalog(network);
@@ -89,6 +95,13 @@ export async function prepareWorkflowCatalogs(workflow: unknown): Promise<boolea
   }
   return (await Promise.all([...networks].map(registerOfficialCatalog))).every(Boolean);
 }
+/** The official catalog of every network a workflow's cards are on, for a card that names an asset outside the pinned ones. False: one of them could not be read. */
+export async function prepareEveryCatalog(workflow: unknown): Promise<boolean> {
+  const nodes = (workflow as { nodes?: unknown } | null)?.nodes;
+  if (!Array.isArray(nodes) || nodes.length > 64) return true;
+  const networks = new Set((nodes as readonly { chainId?: unknown }[]).flatMap(node => { const key = typeof node?.chainId === 'string' ? networkIdentity(node.chainId)?.key : undefined; return key && CATALOG_SWAPS.includes(key) ? [key as CatalogNetworkId] : []; }));
+  return (await Promise.all([...networks].map(registerOfficialCatalog))).every(Boolean);
+}
 /** A catalog network's verified official catalog, through its gated read-only loader only (never the network's RPC or swap runtime). */
 function officialCatalog(network: CatalogNetworkId): Promise<AssetCatalog> {
   const { chain, mode, catalogFor } = CATALOG_NETWORKS[network];
@@ -103,27 +116,29 @@ export const prepareHandoffCatalogs = (strategy: unknown): Promise<boolean> => p
   Object.fromEntries((['robinhood', 'base', 'arbitrum-one', 'ethereum'] as const).map(network => [network, () => officialCatalog(network)])));
 
 export type WorkflowSource = { readonly workflowId: string; readonly workflowHash: string; readonly version: number };
-/** `strategy` is a v1 single action, or (delegated rules only, BUILD-AUTOMATION-002) a v2 step list. */
+/** `strategy` is a v1 single action, or a v2 step list (a plan, or a delegated rule of BUILD-AUTOMATION-002). */
 export type Binding = { readonly strategy: StrategyInput; readonly workflowHash: string; readonly engineVersion: string; readonly source: WorkflowSource | null };
 /** The single-action strategy of a binding, or null for a step list. */
 export const singleStrategy = (strategy: StrategyInput | null): StrategySpec | null => strategy && !isStrategyWorkflow(strategy) ? strategy : null;
 type Refused = { readonly ok: false; readonly code: string };
 
-/** The canonical form and hash of an automatable action (one swap, Bitcoin bridge or Aave deposit), or a closed refusal. */
+/** The canonical form and hash of an automatable action (one swap, Bitcoin bridge or Aave deposit, or a plan), or a closed refusal. */
 export function bindStrategy(input: unknown, source: WorkflowSource | null = null): { readonly ok: true; readonly binding: Binding } | Refused {
   const composed = composeWorkflowBound(input, undefined);
   if (!composed.ok) return { ok: false, code: composed.code };
   // BUILD-FLOFI-MAINNET-PRODUCT-001: the public product automates mainnet actions only.
   if (networkScope() !== 'ENGINEERING' && strategyTestNetworks(composed).length) return { ok: false, code: TEST_NETWORK_NOT_AVAILABLE };
-  if (composed.steps.length !== 1) return { ok: false, code: 'AUTOMATION_ACTION_UNSUPPORTED' };
   const step = composed.steps[0]!;
-  if (step.strategy.action !== 'swap' && !bitcoinRoute(step.strategy) && !supplyOf(step.strategy)) return { ok: false, code: 'AUTOMATION_ACTION_UNSUPPORTED' };
+  if (composed.steps.length !== 1 || step.strategy.action !== 'swap' && !bitcoinRoute(step.strategy) && !supplyOf(step.strategy)) {
+    const plan = readPlan(composed.strategy);
+    return plan.ok ? { ok: true, binding: { strategy: composed.strategy, workflowHash: composed.workflowHash, engineVersion: ENGINE_VERSION, source } } : { ok: false, code: plan.code };
+  }
   return { ok: true, binding: { strategy: step.strategy, workflowHash: step.workflowHash, engineVersion: ENGINE_VERSION, source } };
 }
-/** The binding still reproduces with the current engine (same hash), or STRATEGY_STALE. Only a delegated rule may bind several steps. */
-export function verifyBinding(binding: Pick<Binding, 'strategy' | 'workflowHash'>, options: { readonly multiStep?: boolean } = {}): { readonly ok: true } | Refused {
+/** The binding still reproduces with the current engine (same hash), or STRATEGY_STALE. */
+export function verifyBinding(binding: Pick<Binding, 'strategy' | 'workflowHash'>): { readonly ok: true } | Refused {
   const composed = composeWorkflowBound(binding.strategy, binding.workflowHash);
-  if (!composed.ok || !(composed.steps.length === 1 || options.multiStep === true)) return { ok: false, code: 'STRATEGY_STALE' };
+  if (!composed.ok) return { ok: false, code: 'STRATEGY_STALE' };
   // An automation bound to a test network before FloFi became Mainnet-only proposes nothing more; it is never re-networked.
   return networkScope() !== 'ENGINEERING' && strategyTestNetworks(composed).length ? { ok: false, code: TEST_NETWORK_NOT_AVAILABLE } : { ok: true };
 }

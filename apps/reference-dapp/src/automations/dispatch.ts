@@ -20,6 +20,7 @@ import { chatKey, occurrenceLink } from './notify.ts';
 import { targetsOf } from './subscriptions.ts';
 import type { OccurrenceRecord } from './store.ts';
 import { handoffTracksSettlement, ruleScope } from './approval.ts';
+import { runsAsWorkflow } from './plan.ts';
 import { AUTOMATION_WORK_KINDS, automationHandlers, type AutomationRuntime, type AutomationWorkRuntime } from './runtime.ts';
 
 export type DispatchLimits = { readonly enqueue: number; readonly expire: number; readonly approvals: number; readonly budgetMs: number; readonly batch: number };
@@ -36,11 +37,68 @@ const eventCopy = {
   REFUNDED: ['The refund was verified.', 'O reembolso foi verificado.'],
   FAILED: ['Execution failed. Review the receipt in FloFi.', 'A execução falhou. Consulte o recibo na FloFi.'],
   RECONCILED: ['Execution reconciled.', 'Execução conciliada.'],
+  // Of a workflow run (BUILD-FLOFI-AUTOMATION-COMPLETE-001).
+  NEXT_STEP: ['The next step is ready. Open FloFi to review and sign it.', 'A próxima etapa está pronta. Abra a FloFi para revisar e assinar.'],
+  HALTED: ['A step stopped. Open FloFi to continue or end it.', 'Uma etapa parou. Abra a FloFi para continuar ou encerrar.'],
+  PARTIAL: ['Execution ended before its last step. What was done is in FloFi.', 'A execução terminou antes da última etapa. O que foi feito está na FloFi.'],
 } as const;
+
+type Event = keyof typeof eventCopy;
+/** Tells the linked chats, once for each `key`. False while a chat that cannot be reached now is still to be told. */
+async function told(rt: AutomationWorkRuntime, o: OccurrenceRecord, event: Event, suffix = event.toLowerCase()): Promise<boolean> {
+  let waiting = false;
+  if (rt.notifier) for (const target of await targetsOf(rt.host.db, rt.host.tenantId, o.owner, rt.now())) {
+    if (target.channel !== 'TELEGRAM') continue;
+    // The outbox takes lowercase keys only (migration 0009): an event named as it is written here was refused, and with it every message and every completion.
+    const key = await chatKey(rt.host.db, rt.host.tenantId, `automation:${o.occurrenceId}:${suffix}`, target.conversationId);
+    const sent = await rt.notifier.send(target.conversationId, key, language => ({
+      text: eventCopy[event][language === 'PT' ? 1 : 0], choices: [],
+      link: { label: notificationLinkLabel(language), url: occurrenceLink(rt.origin, o.occurrenceId) } }));
+    // One chat that cannot be reached now holds the completion back, never another chat's message.
+    if (sent.report?.retrying || sent.code === 'SUBSCRIBER_ADDRESS_UNREADABLE') waiting = true;
+  }
+  return !waiting;
+}
+/**
+ * BUILD-FLOFI-AUTOMATION-COMPLETE-001: the occurrence of a repeated operation or workflow follows the one workflow run of its approval. Each step's own flow reconciled it before the run counts it,
+ * so a run that COMPLETED is the execution, reconciled. An outcome nobody knows yet stays open, and with it everything it counts against. A run that ended with nothing sent lets the
+ * occurrence go; one that ended after a step was done is complete in part, and is never offered again.
+ */
+async function syncRun(rt: AutomationWorkRuntime, o: OccurrenceRecord) {
+  const { db, tenantId } = rt.host;
+  const run = (await db.query<{ state: string; current: number; step: string | null; done: number; sent: boolean; over: boolean }>(`SELECT r.state, r.current_step AS current, r.expires_at <= $8 AS over,
+      (SELECT s.state FROM workflow_run_steps s WHERE s.tenant_id = r.tenant_id AND s.run_id = r.run_id AND s.step_index = r.current_step) AS step,
+      (SELECT count(*)::int FROM workflow_run_steps s WHERE s.tenant_id = r.tenant_id AND s.run_id = r.run_id AND s.state = 'RECONCILED') AS done,
+      EXISTS (SELECT 1 FROM workflow_run_steps s WHERE s.tenant_id = r.tenant_id AND s.run_id = r.run_id AND s.state = 'UNCERTAIN') AS sent
+    FROM mcp_handoffs h JOIN workflow_runs r ON r.tenant_id = h.tenant_id AND r.handoff_id = h.handoff_id
+    WHERE h.tenant_id = $1 AND h.handoff_id = $2 AND h.requester_kind = 'AUTOMATION_RULE' AND h.requester_id = $3 AND h.status = 'APPLIED' AND h.requester_context->>'occurrenceId' = $4
+      AND h.workflow_hash = $5 AND r.workflow_hash = $5 AND r.requester_kind = 'AUTOMATION_RULE' AND r.owner_namespace = $6 AND r.owner_account = $7`,
+  [tenantId, o.handoffId, o.ruleId, o.occurrenceId, o.workflowHash, o.owner.namespace, o.owner.address, rt.now()])).rows[0];
+  if (!run) return false;
+  const ended = (outcome: 'EXECUTION_PARTIAL' | 'EXECUTION_FAILED' | 'EXECUTION_CANCELLED' | 'EXECUTION_EXPIRED') =>
+    rt.store.completeApproval(o.occurrenceId, o.handoffId!, rt.now(), run.done || run.sent ? 'EXECUTION_PARTIAL' : outcome, run.done || run.sent ? 'COMPLETED' : 'DISMISSED');
+  switch (run.state) {
+    case 'COMPLETED': return await told(rt, o, 'RECONCILED') && rt.store.completeApproval(o.occurrenceId, o.handoffId!, rt.now(), 'EXECUTION_RECONCILED');
+    case 'FAILED': return await told(rt, o, run.done ? 'PARTIAL' : 'FAILED') && ended('EXECUTION_FAILED');
+    // Its owner ended it, or never began: they know.
+    case 'CANCELLED': return (!run.done || await told(rt, o, 'PARTIAL')) && ended('EXECUTION_CANCELLED');
+    case 'EXPIRED': return ended('EXECUTION_EXPIRED');
+    case 'ATTENTION': await told(rt, o, 'OBSERVING', `observing-${run.current}`); return false;
+    // Past its time a stopped run cannot be resumed: what it did is what there is.
+    case 'HALTED': if (run.over) return ended('EXECUTION_EXPIRED');
+      await told(rt, o, 'HALTED', `halted-${run.current}`); return false;
+    case 'RUNNING':
+      if (run.step === 'UNCERTAIN') await told(rt, o, 'OBSERVING', `observing-${run.current}`);
+      else if (run.current > 0 ? ['PENDING', 'READY', 'AWAITING_OWNER'].includes(run.step ?? '') : run.step === 'AWAITING_OWNER') await told(rt, o, run.current > 0 ? 'NEXT_STEP' : 'SIGNATURE', `${run.current > 0 ? 'next' : 'signature'}-${run.current}`);
+      return false;
+    default: return false;
+  }
+}
 
 /** The worker reads only a server-bound run. The BTC deposit alone is never settlement.
  * Keep using the channel outbox so racing workers and retries share the same event key. */
 async function syncExecution(rt: AutomationWorkRuntime, o: OccurrenceRecord) {
+  if (runsAsWorkflow(o.strategy)) return syncRun(rt, o);
   const { db, tenantId } = rt.host;
   const row = (await db.query<{ status: string; observing: boolean; reconciled: boolean; refunded: boolean }>(`
     SELECT r.status, r.needs_observation AS observing,
@@ -66,18 +124,7 @@ async function syncExecution(rt: AutomationWorkRuntime, o: OccurrenceRecord) {
     : row.observing || ['DIVERGENT', 'UNKNOWN', 'SUBMISSION_RESULT_UNKNOWN'].includes(row.status) ? 'OBSERVING'
     : ['FAILED', 'NOT_EXECUTED', 'REJECTED', 'CANCELLED'].includes(row.status) ? 'FAILED' : null;
   if (!event) return false;
-  let waiting = false;
-  if (rt.notifier) for (const target of await targetsOf(db, tenantId, o.owner, rt.now())) {
-    if (target.channel !== 'TELEGRAM') continue;
-    // The outbox takes lowercase keys only (migration 0009): an event named as it is written here was refused, and with it every message and every completion.
-    const key = await chatKey(db, tenantId, `automation:${o.occurrenceId}:${event.toLowerCase()}`, target.conversationId);
-    const sent = await rt.notifier.send(target.conversationId, key, language => ({
-      text: eventCopy[event][language === 'PT' ? 1 : 0], choices: [],
-      link: { label: notificationLinkLabel(language), url: occurrenceLink(rt.origin, o.occurrenceId) } }));
-    // One chat that cannot be reached now holds the completion back, never another chat's message.
-    if (sent.report?.retrying || sent.code === 'SUBSCRIBER_ADDRESS_UNREADABLE') waiting = true;
-  }
-  if (waiting) return false;
+  if (!await told(rt, o, event)) return false;
   if (event === 'RECONCILED') return rt.store.completeApproval(o.occurrenceId, o.handoffId!, rt.now(), 'EXECUTION_RECONCILED');
   if (event === 'FAILED' || event === 'REFUNDED') {
     await rt.store.decide(o.owner, o.occurrenceId, 'DISMISSED', `EXECUTION_${event}`, rt.now(), o.handoffId);

@@ -18,15 +18,20 @@ import { approvalLinkScheme, HANDOFF_SECONDS, type ApprovalContributor, type App
   type RequesterScope, type WalletRef } from '../platform/index.ts';
 import type { AutomationConfig, AutomationKeys } from './config.ts';
 import { readAutomationConfig } from './config.ts';
+import { singleStrategy } from './binding.ts';
 import { AUTOMATION_LINK_PREFIX } from './link-format.ts';
 import { createPgAutomationStore } from './pg-store.ts';
+import { runsAsWorkflow } from './plan.ts';
 import type { AutomationStore, OccurrenceRecord, Owner, RuleRecord } from './store.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 // Existing swap approvals retain their legacy proposal-only status. Mainnet SOL and native Bitcoin
 // have an explicit run binding, so applying the proposal cannot itself settle an occurrence.
-export function tracksSettlement(strategy: OccurrenceRecord['strategy']) {
-  return !!strategy && 'action' in strategy && (strategy.action === 'bridge' && (strategy.sourceNetwork === 'bitcoin' || strategy.destinationNetwork === 'bitcoin')
+export function tracksSettlement(bound: OccurrenceRecord['strategy']) {
+  // BUILD-FLOFI-AUTOMATION-COMPLETE-001: a repeated operation or workflow is settled by its own workflow run (`dispatch.ts`), never by its approval being opened.
+  if (runsAsWorkflow(bound)) return true;
+  const strategy = singleStrategy(bound);
+  return !!strategy && (strategy.action === 'bridge' && (strategy.sourceNetwork === 'bitcoin' || strategy.destinationNetwork === 'bitcoin')
     || strategy.action === 'swap' && strategy.network === 'solana' && (strategy.inputAsset === 'SOL' || strategy.outputAsset === 'SOL'));
 }
 /** Whether this handoff was created with settlement tracking. Handoffs created before the flag existed keep the legacy semantics. */

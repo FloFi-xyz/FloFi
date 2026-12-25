@@ -178,29 +178,37 @@ const versionOf = async (h: Harness, ruleId: string) => (await h.store.getRule(O
 describe('replace keeps the same limits: period counts and the cooldown carry over the rules it replaced', () => {
   it('counts the replaced rules’ occurrences in the period, transitively, until the period ends', async () => {
     const h = automationHarness(t.db);
-    const a = await h.service().create(OWNER_A, weeklyDca({ limits: { maxAmountPerExecution: '50', maxAmountPerPeriod: null, maxOccurrencesPerPeriod: { count: 1, period: 'WEEK' },
+    const a = await h.service().create(OWNER_A, weeklyDca({ limits: { maxAmountPerExecution: '50', maxAmountPerPeriod: null, maxOccurrencesPerPeriod: { count: 1, period: 'MONTH' },
       cooldownMinutes: 0, maxSlippageBps: 100 } }));
-    // Monday 2026-10-12 09:00 Lisbon: the week's one proposal, which the owner loads into their workflow (COMPLETED: counted).
+    // Monday 2026-10-12 09:00 Lisbon: the month's one proposal, which the owner loads into their workflow (COMPLETED: counted).
     h.set('2026-10-12T08:00:30Z');
     await dispatch(h);
     const [pending] = (await h.service().overview(OWNER_A)).pending;
     await h.service().open(OWNER_A, pending!.occurrenceId);
     const handoff = (await t.db.query<{ handoff_id: string }>(`SELECT handoff_id FROM automation_occurrences WHERE occurrence_id = $1`, [pending!.occurrenceId])).rows[0]!.handoff_id;
     expect(await h.store.completeApproval(pending!.occurrenceId, handoff, h.now())).toBe(true);
-    // Moved to Thursday of the same week: the new rule's slot is still in that week, so the limit of one per week blocks it.
+    // Moved to Thursday. This week's proposal was taken up, so Thursday of this week is not another one: the new rule starts on Thursday of the next.
     const { created: b } = await h.service().replace(OWNER_A, a.ruleId, await versionOf(h, a.ruleId), { schedule: { frequency: 'WEEKLY', weekday: 4, time: '09:30' } });
+    expect(b.nextEvaluationAt).toBe('2026-10-22T08:30:00.000Z');
     h.set('2026-10-15T08:30:30Z');
+    await dispatch(h);
+    expect(await evaluated(b.ruleId)).toEqual([]);
+    // That one is still in the month, so the limit of one per month blocks it.
+    h.set('2026-10-22T08:30:30Z');
     await dispatch(h);
     expect(await evaluated(b.ruleId)).toEqual(['LIMIT_BLOCKED:LIMIT_PERIOD_COUNT']);
     // Moved again, to Saturday: the lineage is transitive (Saturday's rule replaced Thursday's, which replaced Monday's).
     const { created: c } = await h.service().replace(OWNER_A, b.ruleId, await versionOf(h, b.ruleId), { schedule: { frequency: 'WEEKLY', weekday: 6, time: '10:00' } });
-    h.set('2026-10-17T09:00:30Z');
-    await dispatch(h);
-    expect(await evaluated(c.ruleId)).toEqual(['LIMIT_BLOCKED:LIMIT_PERIOD_COUNT']);
-    // The next week is a new period: the rule proposes again.
     h.set('2026-10-24T09:00:30Z');
     await dispatch(h);
-    expect(await evaluated(c.ruleId)).toEqual(['LIMIT_BLOCKED:LIMIT_PERIOD_COUNT', 'TRIGGERED']);
+    expect(await evaluated(c.ruleId)).toEqual(['LIMIT_BLOCKED:LIMIT_PERIOD_COUNT']);
+    h.set('2026-10-31T10:00:30Z');
+    await dispatch(h);
+    expect(await evaluated(c.ruleId)).toEqual(['LIMIT_BLOCKED:LIMIT_PERIOD_COUNT', 'LIMIT_BLOCKED:LIMIT_PERIOD_COUNT']);
+    // The next month is a new period: the rule proposes again.
+    h.set('2026-11-07T10:00:30Z');
+    await dispatch(h);
+    expect(await evaluated(c.ruleId)).toEqual(['LIMIT_BLOCKED:LIMIT_PERIOD_COUNT', 'LIMIT_BLOCKED:LIMIT_PERIOD_COUNT', 'TRIGGERED']);
   });
 
   it('keeps the cooldown running from the replaced rule’s last occurrence', async () => {

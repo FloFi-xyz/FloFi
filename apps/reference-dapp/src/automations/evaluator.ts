@@ -35,8 +35,9 @@
  * reader's own code. Not read (RESERVE_NOT_READ), or on a network this deployment does not read Aave on (RESERVE_NETWORK_OFF), the slot stays due and is tried again like a catalog that could not be
  * read, until it leaves the grace window. It is then missed for that reason (MISSED_RESERVE_…), not because FloFi was unavailable (MISSED). The wallet's balance is not read here: Simulate refuses an amount it does not have.
  */
-import { routeStrategyLabel } from './labels.ts';
-import { spendOf } from './assets.ts';
+import { actionLabel } from './labels.ts';
+import { recordableSpend } from './assets.ts';
+import { bindingSpend, planSlippage } from './plan.ts';
 import { prepareBoundCatalog, prepareTokenCatalog, singleStrategy, sourceDrift, verifyBinding } from './binding.ts';
 import { limitPeriods, occurrenceViolation } from './limits.ts';
 import type { AutomationLogger } from './log.ts';
@@ -78,7 +79,7 @@ export const observationView = (o: PriceObservation | TokenObservation) => o.ass
 /** Binding and source checks; null when the rule may propose. */
 async function attentionOf(rule: RuleRecord, reads: EvaluationReads): Promise<Attention | null> {
   if (!rule.binding) return null;
-  if (!verifyBinding(rule.binding, { multiStep: rule.executionMode === 'DELEGATED_WITH_LIMITS' }).ok) return 'STRATEGY_STALE';
+  if (!verifyBinding(rule.binding).ok) return 'STRATEGY_STALE';
   if (rule.binding.source && sourceDrift(rule.binding.source, await reads.source(rule.owner, rule.binding.source))) return 'WORKFLOW_CHANGED';
   return null;
 }
@@ -87,16 +88,18 @@ export async function limitViolation(rule: RuleRecord, reads: EvaluationReads, n
   const limits = rule.definition.limits, periods = limitPeriods(limits), tz = rule.timezone;
   const usage = await reads.usage({ amount: periods.amount ? new Date(periodStart(periods.amount, now.getTime(), tz)) : null,
     count: periods.count ? new Date(periodStart(periods.count, now.getTime(), tz)) : null }, except);
-  const strategy = singleStrategy(rule.binding?.strategy ?? null);
-  return occurrenceViolation(limits, strategy ? spendOf(strategy) : null, strategy && (strategy.action === 'swap' || strategy.action === 'bridge') ? strategy.slippageBps ?? null : null, usage, now.getTime());
+  // A delegated rule's several steps have limits of their own (`delegation/policy.ts`), counted there.
+  const bound = rule.binding?.strategy ?? null, strategy = rule.executionMode === 'DELEGATED_WITH_LIMITS' ? singleStrategy(bound) : bound;
+  return occurrenceViolation(limits, bindingSpend(strategy), strategy ? planSlippage(strategy) : null, usage, now.getTime());
 }
 
 function occurrenceOf(deps: EvaluatorDeps, rule: RuleRecord, kind: NewOccurrence['kind'], triggerKey: string, dueAtMs: number, expiresAtMs: number,
   observation: Readonly<Record<string, unknown>> | null): NewOccurrence {
   const strategy = kind === 'WATCH' ? null : rule.binding?.strategy ?? null;
-  const single = singleStrategy(strategy);
+  // What it takes is recorded where one plain amount says it: the rows a period's limit adds up.
+  const single = singleStrategy(strategy), spend = single || rule.executionMode !== 'DELEGATED_WITH_LIMITS' ? bindingSpend(strategy) : null;
   return { occurrenceId: deps.newId('occ'), triggerKey, kind, strategy, workflowHash: strategy ? rule.binding!.workflowHash : null,
-    spend: single ? spendOf(single) : null, observation, dueAt: new Date(dueAtMs), expiresAt: new Date(expiresAtMs) };
+    spend: spend && (recordableSpend(spend.asset) || single?.action === 'swap') ? spend : null, observation, dueAt: new Date(dueAtMs), expiresAt: new Date(expiresAtMs) };
 }
 
 /** Scheduled DCA and daily watch: the missed-run policy, then (when due) one proposal or report for the latest slot. */
@@ -157,7 +160,7 @@ async function scheduled(deps: EvaluatorDeps, rule: RuleRecord, reads: Evaluatio
     return { nextEvaluationAt: next, scheduleCursor: cursor, lastOutcome: reserve.code, evaluations };
   }
   const occurrence = occurrenceOf(deps, rule, 'SCHEDULE', triggerKey, slot.at, expires, null);
-  evaluations.push({ at: now, outcome: 'TRIGGERED', triggerKey, occurrenceId: occurrence.occurrenceId, observation: null, detail: { action: routeStrategyLabel(singleStrategy(occurrence.strategy)) } });
+  evaluations.push({ at: now, outcome: 'TRIGGERED', triggerKey, occurrenceId: occurrence.occurrenceId, observation: null, detail: { action: actionLabel(occurrence.strategy) } });
   return { nextEvaluationAt: next, scheduleCursor: cursor, lastOutcome: 'TRIGGERED', occurrence, evaluations };
 }
 
@@ -191,7 +194,7 @@ async function crossed(deps: EvaluatorDeps, rule: RuleRecord, reads: EvaluationR
   const violation = await limitViolation(rule, reads, now);
   if (violation) return { ...base, lastOutcome: 'LIMIT_BLOCKED', evaluations: evaluated('LIMIT_BLOCKED', null, { code: violation }) };
   const occurrence = occurrenceOf(deps, rule, 'PRICE', triggerKey, now.getTime(), now.getTime() + OCCURRENCE_TTL.priceMs, view);
-  return { ...base, lastOutcome: 'TRIGGERED', occurrence, evaluations: evaluated('TRIGGERED', occurrence.occurrenceId, { action: routeStrategyLabel(singleStrategy(occurrence.strategy)) }) };
+  return { ...base, lastOutcome: 'TRIGGERED', occurrence, evaluations: evaluated('TRIGGERED', occurrence.occurrenceId, { action: actionLabel(occurrence.strategy) }) };
 }
 /** Every comparison read once for `now`. Without an observer, or if one breaks its promise not to throw, each is a coded failure: unknown, never false. */
 export async function readConditions(observer: ConditionObserver | null | undefined, owner: Owner, predicates: readonly Predicate[], now: Date): Promise<ReadonlyMap<string, Reading>> {

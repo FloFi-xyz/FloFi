@@ -17,16 +17,22 @@ export const issuesWalletRequest = (method: string) => ISSUES_WALLET_REQUEST.has
 const stepHash = (workflow: Workflow) => hashArtifactBytes('semantic-workflow', new TextEncoder().encode(JSON.stringify(workflow)));
 /** Every code `externalWalletRequestRefusal` returns. Each precedes any wallet request, so signing classifies it as a refusal. */
 export const EXTERNAL_STEP_REFUSALS = ['LIVE_MODE_DISABLED', 'WALLET_SESSION_REQUIRED', 'HANDOFF_WORKFLOW_MISMATCH',
-  'DEVELOPER_PROJECT_DISABLED', 'WORKFLOW_RUN_EXPIRED', 'WORKFLOW_RUN_NO_STEP'] as const;
+  'DEVELOPER_PROJECT_DISABLED', 'WORKFLOW_RUN_EXPIRED', 'WORKFLOW_RUN_NO_STEP', 'AUTOMATION_OCCURRENCE_NOT_OPEN', 'AUTOMATION_PAUSED', 'AUTOMATION_NOT_ACTIVE'] as const;
 
 export function isLiveDeveloperRun(run: Pick<RunRecord, 'requester'>): boolean {
   return run.requester.kind === 'DEVELOPER_PROJECT' && run.requester.ref.endsWith('.production');
 }
 
+/**
+ * BUILD-FLOFI-AUTOMATION-COMPLETE-001: a run whose steps carry an identity of their own (`executionStep`): a live partner's, and an automation's, because a rule asks its owner for the same
+ * operation again and again. Two occurrences of one payment have one strategy hash; the run a wallet made for one of them is then never read as the other's.
+ */
+export const hasOwnStepIdentity = (run: Pick<RunRecord, 'requester'>): boolean => isLiveDeveloperRun(run) || run.requester.kind === 'AUTOMATION_RULE';
+
 /** The approved strategy retains its canonical hash. The hosted step has an additional server-assigned identity so
  * the same owner executing identical strategies for two projects cannot settle the other project's workflow. */
 export function executionStep(run: Pick<RunRecord, 'runId' | 'requester'>, stepIndex: number, composition: Composition): Composition {
-  if (!isLiveDeveloperRun(run)) return composition;
+  if (!hasOwnStepIdentity(run)) return composition;
   const workflow = { ...composition.workflow, workflowId: `${run.runId}-step-${stepIndex}` };
   return { ...composition, workflow, workflowHash: stepHash(workflow) };
 }
@@ -83,6 +89,8 @@ export async function externalWalletRequestRefusal(db: Database, input: {
 }): Promise<string | null> {
   const match = EXTERNAL_WORKFLOW.exec(input.workflowId);
   if (!match) return null;
+  const kind = (await db.query<{ requester_kind: string }>('SELECT requester_kind FROM workflow_runs WHERE tenant_id = $1 AND run_id = $2', [input.tenantId, match[1]])).rows[0]?.requester_kind;
+  if (kind === 'AUTOMATION_RULE') return automationStepRefusal(db, input, match[1]!, Number(match[2]));
   if (!input.live) return 'LIVE_MODE_DISABLED';
   const principal = normalizePrincipal(input.principal);
   if (!principal) return 'WALLET_SESSION_REQUIRED';
@@ -109,5 +117,42 @@ export async function externalWalletRequestRefusal(db: Database, input: {
   if (!step.active) return 'DEVELOPER_PROJECT_DISABLED';
   if (step.expired) return 'WORKFLOW_RUN_EXPIRED';
   if (!step.signable) return 'WORKFLOW_RUN_NO_STEP';
+  return destinationRefusal(input.flow, input.record, step.wallets);
+}
+
+/**
+ * The same for a step of an automation's occurrence: its approval was applied by the rule's owner, this is the step their run waits for, and the wallet is the run's own. Its first request is
+ * issued only while the occurrence is open and its rule is active; an occurrence whose first step may already be onchain goes on to its end, whatever happens to the rule. No partner
+ * switch is involved, and a flow that proves no session (`principal` null) is held to the wallet its own run belongs to, exactly as an ordinary step is.
+ */
+async function automationStepRefusal(db: Database, input: Parameters<typeof externalWalletRequestRefusal>[1], runId: string, stepIndex: number): Promise<string | null> {
+  const principal = normalizePrincipal(input.principal), workflow = externalStepWorkflow(input.record, input.workflowId);
+  if (!workflow) return 'HANDOFF_WORKFLOW_MISMATCH';
+  const { rows: [step] } = await db.query<{ state: string; started: boolean; expired: boolean; signable: boolean; open: boolean; rule: string | null; owned: boolean; wallets: RunRecord['wallets'] }>(`
+    SELECT s.state, r.expires_at <= clock_timestamp() AS expired, r.wallets,
+      ($6::text IS NULL OR r.wallets->>(CASE WHEN left($6::text, 2) = '0x' THEN 'eip155' ELSE 'solana' END) = $6)
+        AND EXISTS (SELECT 1 FROM execution_runs e WHERE e.tenant_id = r.tenant_id AND e.run_id = $7 AND e.flow = s.flow
+          AND (e.owner_account IS NULL OR e.owner_account IN (r.wallets->>'eip155', r.wallets->>'solana'))) AS owned,
+      (r.mode IN ('CONFIRM_EACH_STEP', 'USER_FUNDED') AND r.state IN ('RUNNING', 'ATTENTION') AND r.current_step = s.step_index
+        AND (s.state = 'AWAITING_OWNER' OR (s.state = 'UNCERTAIN' AND s.outcome->>'kind' = 'OWNER_RUN' AND s.outcome->>'executionId' = $7))) AS signable,
+      EXISTS (SELECT 1 FROM workflow_run_steps p WHERE p.tenant_id = r.tenant_id AND p.run_id = r.run_id AND p.state IN ('RECONCILED', 'UNCERTAIN')) AS started,
+      (o.state = 'APPROVAL_CREATED' AND o.expires_at > clock_timestamp()) AS open, a.state AS rule
+    FROM workflow_runs r
+    JOIN workflow_run_steps s USING (tenant_id, run_id)
+    JOIN mcp_handoffs h USING (tenant_id, handoff_id)
+    JOIN automation_occurrences o ON o.tenant_id = r.tenant_id AND o.handoff_id = h.handoff_id AND o.occurrence_id = h.requester_context->>'occurrenceId'
+    LEFT JOIN automation_rules a ON a.tenant_id = o.tenant_id AND a.rule_id = o.rule_id
+    WHERE r.tenant_id = $1 AND r.run_id = $2 AND s.step_index = $3 AND s.flow = $4 AND s.workflow_hash = $5
+      AND r.requester_kind = 'AUTOMATION_RULE' AND r.requester_ref = o.rule_id AND o.workflow_hash = r.workflow_hash AND h.workflow_hash = r.workflow_hash
+      AND h.requester_kind = r.requester_kind AND h.requester_ref = r.requester_ref
+      AND h.claimed_namespace = r.owner_namespace AND h.claimed_address = r.owner_account AND h.status = 'APPLIED'`,
+  [input.tenantId, runId, stepIndex, input.flow, stepHash(workflow), principal, input.executionId]);
+  if (!step || !step.owned) return 'HANDOFF_WORKFLOW_MISMATCH';
+  if (step.expired && step.state === 'AWAITING_OWNER') return 'WORKFLOW_RUN_EXPIRED';
+  if (!step.signable) return 'WORKFLOW_RUN_NO_STEP';
+  if (!step.started) {
+    if (!step.open) return 'AUTOMATION_OCCURRENCE_NOT_OPEN';
+    if (step.rule !== 'ACTIVE') return step.rule === 'PAUSED' ? 'AUTOMATION_PAUSED' : 'AUTOMATION_NOT_ACTIVE';
+  }
   return destinationRefusal(input.flow, input.record, step.wallets);
 }

@@ -40,7 +40,12 @@ export type RunDelegationOps = {
   readonly sign: (owner: WalletRef, runId: string, revision: number, signatures: unknown, retryOnly?: boolean) => Promise<{ readonly authorizationId: string }>;
   readonly revoke: (owner: WalletRef, runId: string) => Promise<void>;
 };
-export type WorkflowRunSurface = WorkflowRunDeps & { readonly delegationOps?: RunDelegationOps | null };
+export type WorkflowRunSurface = WorkflowRunDeps & { readonly delegationOps?: RunDelegationOps | null;
+  /**
+   * BUILD-FLOFI-AUTOMATION-COMPLETE-001: this process records the claim and the application of a run that another one operates (the API holds the automations and their links; the web
+   * server plans the owner's wallet groups). It creates the run and never starts, observes or advances one.
+   */
+  readonly recordOnly?: true };
 /**
  * The owner's view of their run on `/approve`: the run, the authorization plan for their own grants, the step loaded now (if any) and the wallet
  * that must sign it (a sequence may span EVM and Solana: each step is signed by the run's wallet of its own namespace).
@@ -67,7 +72,13 @@ async function proposalOf(deps: WorkflowRunSurface, run: RunRecord, step: StepPr
 
 /** After the handoff claim of a SEQUENTIAL proposal: its run, started at once when confirm-each-step is the owner's only mode. */
 export async function claimSequential(deps: WorkflowRunSurface, h: HandoffRecord, workflow: WorkflowComposition, wallets: readonly WalletRef[], base: ApprovalView) {
-  let run = await ensureForClaim(deps, h, workflow, wallets);
+  const run = await ensureForClaim(deps, h, workflow, wallets);
+  if (deps.recordOnly) return { view: base, command: null, workflow: null, workflowHash: run.workflowHash, workflowId: null };
+  return claimedSequential(deps, run, wallets, base);
+}
+/** What a claimed run does at once, and the step its owner signs now. */
+export async function claimedSequential(deps: WorkflowRunSurface, claimed: RunRecord, wallets: readonly WalletRef[], base: ApprovalView) {
+  let run = claimed;
   if (run.state === 'PENDING' && run.mode === null) {
     const plan = await ownerAuthorizationPlan(deps, run);
     // BUILD-FLOFI-UNIVERSAL-WORKFLOW-002: the run starts at once only when confirming each step is the owner's only real choice (user-funded

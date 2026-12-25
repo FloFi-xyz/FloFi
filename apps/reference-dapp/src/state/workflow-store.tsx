@@ -50,6 +50,7 @@ import { universalStatus } from '../app/universal-router-action';
 import { ROUTER_NETWORK_OPTIONS, type RouterNetwork } from '../domain/router-authoring';
 import { batchDraftWithSavedAsset, checkBatchPaymentDraft, defaultBatchPaymentDraft, normalizeBatchPaymentDraft, savedBatchPayment, type BatchPaymentInput } from '../domain/batch-payment-authoring';
 import type { WalletEnvironment } from '../wallet/environment';
+import { closeSavedAutomation, leaveEmptyCanvas, returnToEmptyCanvas } from './automation-card-store';
 
 type Pending = { valid: boolean; command: Command; diff: readonly string[]; review: ReviewResult | null; authoringId?: string; authoringAmount?: string };
 type Store = { restorationEpoch: number;
@@ -423,6 +424,7 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     else if (stored?.fresh) dispatchHistory({ type: 'ADOPT_DRAFT_IDENTITY', workflowId: stored.workflowId });
     // BUILD-FLOFI-PRODUCT-FIX-004 (P04): the draft cards the chat left on this Canvas come back with it (authoring only, as typed; never a step).
     if (stored?.drafts?.length) dispatchHistory({ type: 'CHAT_DRAFT', setups: stored.drafts, context, restored: true });
+    if (thread && !stored) closeSavedAutomation();
     if (stored?.fresh || binding && !stored) setNewWorkflow(true);
     setPersistenceReady(true);
   }, [persistCanvas, thread]);
@@ -1058,9 +1060,9 @@ export function WorkflowProvider({ children, initialContext, initialWorkflowId =
     holdField(readyDraft.id, null); // applied: the next render already has nothing drafted
     return true;
   };
-  return <Context.Provider value={{ restorationEpoch, browserCanvasId, state, dispatch, context, restoreLendingCanvas, restoreSolanaCompositionCanvas, restoreLiquidityCanvas, adoptDraftIdentity: workflowId => dispatchHistory({ type: 'ADOPT_DRAFT_IDENTITY', workflowId }), restoreWorkflow: (workflow, again = false) => { if (again) offerAgain(workflow.workflowId); setRestorationEpoch(n => n + 1); setPending(null); setStagedPosition(null); clearBatchDrafts(); dispatchHistory({ type: 'RESTORE_WORKFLOW', workflow }); },
+  return <Context.Provider value={{ restorationEpoch, browserCanvasId, state, dispatch, context, restoreLendingCanvas, restoreSolanaCompositionCanvas, restoreLiquidityCanvas, adoptDraftIdentity: workflowId => { returnToEmptyCanvas(workflowId); dispatchHistory({ type: 'ADOPT_DRAFT_IDENTITY', workflowId }); }, restoreWorkflow: (workflow, again = false) => { if (again) offerAgain(workflow.workflowId); setRestorationEpoch(n => n + 1); setPending(null); setStagedPosition(null); clearBatchDrafts(); dispatchHistory({ type: 'RESTORE_WORKFLOW', workflow }); },
     canvasRestoring: pendingRestorations > 0, trackCanvasRestoration,
-    createNewWorkflow: () => { setRestorationEpoch(n => n + 1); setNewWorkflow(true); setPending(null); setStagedPosition(null); clearBatchDrafts(); dispatchHistory({ type: 'NEW_WORKFLOW', workflowId: `workflow-${crypto.randomUUID()}` }); }, newWorkflow, canvasLayout: history.layout, canUndo: history.past.length > 0,
+    createNewWorkflow: () => { leaveEmptyCanvas(state.workflow); setRestorationEpoch(n => n + 1); setNewWorkflow(true); setPending(null); setStagedPosition(null); clearBatchDrafts(); dispatchHistory({ type: 'NEW_WORKFLOW', workflowId: `workflow-${crypto.randomUUID()}` }); }, newWorkflow, canvasLayout: history.layout, canUndo: history.past.length > 0,
     actionSetup: history.actionSetup, amountInputs: history.amountInputs, authoringIncomplete,
     draftReady: readyDraft !== null, draftIssue, applyReadyDraft,
     bridgeNetworkInputs: history.bridgeNetworkInputs, editBridgeNetworks, cryptoSelections: history.cryptoSelections, editCryptoSelection, reviewCryptoPool,

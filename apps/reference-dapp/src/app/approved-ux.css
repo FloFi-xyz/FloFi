@@ -225,6 +225,8 @@
 /* BUILD-FLOFI-AUTOMATION-CANVAS-001: the Automation card. It is a Canvas card like the others (same shell, fields, notes and buttons); only its
    own facts list, asset choices and link are new. Every colour is a theme token, so light and dark follow the card's. */
 .automation-canvas-card{position:relative;width:340px;max-width:calc(100vw - 32px)}
+.automation-canvas-card[data-condition]{width:440px}
+.automation-card-condition{display:flex;flex-direction:column;gap:8px;margin:4px 0;cursor:auto}
 .automation-canvas-card>.composer-card-head>.composer-head-tools{position:absolute;top:8px;right:8px;display:flex}
 .automation-card-watch legend,.automation-card-operation>span:first-child{color:var(--muted);font-size:11px;font-weight:600}
 .automation-card-fields{display:flex;flex-direction:column;gap:4px}
