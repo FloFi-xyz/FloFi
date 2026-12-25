@@ -8,6 +8,7 @@
  * step's record has them (else what the prepared request signed for that step), received amounts only as reconciled.
  */
 import type { RunView } from '../workflow-runs/service';
+import { WALLET_BATCH_OUTCOME_UNKNOWN } from '../workflow-runs/state-machine';
 import { networkLabel } from '../workflow-runs/run-step-phase';
 import { translate } from '../i18n/translate';
 import type { ConversationLanguage } from './conversation-lifecycle';
@@ -16,11 +17,12 @@ import type { ConversationLanguage } from './conversation-lifecycle';
  * What the record proves now. OPEN: nothing to say yet (being prepared, signed or confirmed). PENDING: submitted with no final outcome yet, or
  * confirmed at the source while a bridge delivery is awaited. REJECTED: the owner declined the first request in the wallet (nothing of the run
  * was sent). NOT_SENT: the record proves nothing reached a network. PARTIAL: some steps reconciled, the run stopped. FAILED: it ended or
- * stopped with no step reconciled. COMPLETED: every step reconciled. ENDED: the owner ended it (said by the owner's own action, not here).
+ * stopped with no step reconciled. UNKNOWN: it stopped with a request the wallet was given and FloFi never learned the outcome of (it may have
+ * executed): not knowing is never a failure. COMPLETED: every step reconciled. ENDED: the owner ended it (said by the owner's own action, not here).
  */
-export type RunOutcome = 'OPEN' | 'PENDING' | 'REJECTED' | 'NOT_SENT' | 'PARTIAL' | 'FAILED' | 'COMPLETED' | 'ENDED';
+export type RunOutcome = 'OPEN' | 'PENDING' | 'REJECTED' | 'NOT_SENT' | 'PARTIAL' | 'FAILED' | 'UNKNOWN' | 'COMPLETED' | 'ENDED';
 /** The outcomes the chat says once each, unasked. */
-export const REPORTED_RUN_OUTCOMES: readonly RunOutcome[] = ['PENDING', 'REJECTED', 'NOT_SENT', 'PARTIAL', 'FAILED', 'COMPLETED'];
+export const REPORTED_RUN_OUTCOMES: readonly RunOutcome[] = ['PENDING', 'REJECTED', 'NOT_SENT', 'PARTIAL', 'FAILED', 'UNKNOWN', 'COMPLETED'];
 /** The run hook's phases that only an owner action in this tab starts (authorize, resume, a due group, a wallet check). */
 export const OWNER_ACTIVE_RUN_PHASES: readonly string[] = ['authorizing', 'proving', 'wallet', 'confirming'];
 
@@ -28,12 +30,21 @@ type Run = Pick<RunView, 'state' | 'steps' | 'groups' | 'halted' | 'code'>;
 const reconciled = (run: Run) => run.steps.filter(step => step.state === 'RECONCILED').length;
 const sentAny = (run: Run) => run.groups.some(g => g.signed || ['SUBMITTED', 'UNCERTAIN', 'RECONCILED', 'FAILED'].includes(g.state))
   || run.steps.some(step => ['RECONCILED', 'UNCERTAIN', 'FAILED'].includes(step.state));
+/**
+ * BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P06): a step whose wallet request may have executed without FloFi learning it, by its own code or its group's: the rule
+ * of the run's own note (`workflow-runs/service.ts`), the panels, the channels and MCP.
+ */
+const mayHaveExecuted = (run: Run, step: Run['steps'][number]) => {
+  const group = run.groups.find(g => g.steps[0] <= step.index && step.index <= g.steps[1]);
+  return ['BLOCKED', 'SKIPPED'].includes(step.state) && (step.code === WALLET_BATCH_OUTCOME_UNKNOWN || group?.code === WALLET_BATCH_OUTCOME_UNKNOWN || group?.mayHaveExecuted === true);
+};
 
 /** The run's outcome from its record; `error` is the run panel's last action error (a wallet refusal is never recorded on the run). */
 export function runOutcome(run: Run, error: string | null = null): RunOutcome {
   const done = reconciled(run), total = run.steps.length;
   if (run.state === 'COMPLETED') return total > 0 && done === total ? 'COMPLETED' : done > 0 ? 'PARTIAL' : 'OPEN';
   if (run.state === 'CANCELLED') return done > 0 ? 'PARTIAL' : 'ENDED';
+  if (done === 0 && ['HALTED', 'FAILED', 'EXPIRED'].includes(run.state) && run.steps.some(step => mayHaveExecuted(run, step))) return 'UNKNOWN';
   if (run.state === 'HALTED') return run.halted === 'PARTIAL' || done > 0 ? 'PARTIAL' : run.halted === 'NOTHING_SENT' ? 'NOT_SENT' : 'FAILED';
   if (run.state === 'FAILED' || run.state === 'EXPIRED') return done > 0 ? 'PARTIAL' : run.code === 'EIP5792_BATCH_NOT_SENT' && !sentAny(run) ? 'NOT_SENT' : 'FAILED';
   if (run.state === 'ATTENTION') return 'PENDING';
@@ -60,7 +71,7 @@ export type ConfirmationRecipient = { readonly label: string; readonly address: 
 export type RunConfirmation = { readonly text: string; readonly notes: readonly string[]; readonly explorer: readonly { readonly url: string; readonly label: string }[] };
 
 type StepFacts = { readonly number: number; readonly action: string; readonly state: string; readonly network: string; readonly destination: string | null;
-  readonly spent: string | null; readonly received: string | null; readonly recipient: string | null; readonly explorer: string | null };
+  readonly spent: string | null; readonly received: string | null; readonly recipient: string | null; readonly explorer: string | null; readonly unknown: boolean };
 function stepFacts(run: Run, step: RunView['steps'][number], language: ConversationLanguage, names: readonly ConfirmationRecipient[], owner: string | null): StepFacts {
   const group = run.groups.find(g => g.steps[0] <= step.index && step.index <= g.steps[1]) ?? null;
   const planned = (group?.planned?.steps.find(s => s.index === step.index) ?? null) as Planned | null;
@@ -75,7 +86,7 @@ function stepFacts(run: Run, step: RunView['steps'][number], language: Conversat
   const explorer = step.outcome?.submissions.map(tx => https(tx.explorerUrl)).find(Boolean) ?? group?.submissions.map(tx => https(tx.explorerUrl)).find(Boolean) ?? null;
   const delivery = group?.delivery && group.delivery.step === step.index ? group.delivery.chain : null;
   return { number: step.index + 1, action: step.action, state: step.state, network: group ? networkLabel(group.chain) : '', destination: delivery ? networkLabel(delivery) : null,
-    spent: spent && shown(spent, language), received: received && shown(received, language), recipient, explorer };
+    spent: spent && shown(spent, language), received: received && shown(received, language), recipient, explorer, unknown: mayHaveExecuted(run, step) };
 }
 
 /** One completed step in plain words: what it did, with the amounts its record proves, and where. */
@@ -95,7 +106,8 @@ const ACTION: Readonly<Record<string, string>> = { swap: 'Swap', bridge: 'Bridge
   add_liquidity: 'Add liquidity', transfer: 'Transfer' };
 const STEP_WORDS: Readonly<Record<string, string>> = { FAILED: 'Failed', SKIPPED: 'Not run', BLOCKED: 'Stopped before submission', UNCERTAIN: 'Outcome pending' };
 const otherSentence = (f: StepFacts, language: ConversationLanguage) =>
-  translate(language, '{0} on {1}: {2}', translate(language, ACTION[f.action] ?? f.action), translate(language, f.network), translate(language, STEP_WORDS[f.state] ?? 'Not completed'));
+  translate(language, '{0} on {1}: {2}', translate(language, ACTION[f.action] ?? f.action), translate(language, f.network), translate(language, f.unknown ? 'Outcome unknown' : STEP_WORDS[f.state] ?? 'Not completed'));
+const MAY_HAVE_EXECUTED = 'A batch was handed to your wallet and FloFi never recorded an answer for it: it may have executed before it expired. Check your wallet\'s activity.';
 
 /**
  * The chat's confirmation of `outcome` for this run, in `language`; null for an outcome the chat does not say (OPEN, ENDED). `names`: the
@@ -119,7 +131,9 @@ export function runConfirmation(run: Run, outcome: RunOutcome, language: Convers
         : { text: t('Workflow completed. All {0} steps completed.', String(steps.length)), notes: steps.map(perStep), explorer: links(steps) };
     case 'PARTIAL':
       return { text: t('Workflow partially completed: {0} of {1} steps completed. Workflow progress shows the step that stopped and what you can do next.', String(done.length), String(steps.length)),
-        notes: steps.map(perStep), explorer: links(steps) };
+        notes: [...steps.map(perStep), ...steps.some(f => f.unknown) ? [t(MAY_HAVE_EXECUTED)] : []], explorer: links(steps) };
+    case 'UNKNOWN':
+      return { text: t(MAY_HAVE_EXECUTED), notes: single ? [] : steps.map(perStep), explorer: links(steps) };
     case 'FAILED':
       return { text: t('Execution did not complete on {0}. Workflow progress shows what happened and what you can do next.', where), notes: single ? [] : steps.map(perStep), explorer: links(steps) };
     case 'NOT_SENT':

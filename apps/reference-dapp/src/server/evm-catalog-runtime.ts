@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { AssetCatalog } from '@defi-workflow-engine/action-registry';
 import { chainBoundRpc, createBaseSepoliaReadRpc, createCatalogQuoteReadRpc, createCatalogReviewReadRpc, pacedReadRpc, readPacingFor } from './public-testnet-rpc.ts';
+import { logScanRpc } from './log-scan-rpc.ts';
 import { createOfficialCatalogLoader, type RegistryFetch } from './network-catalog.ts';
 import type { CatalogSwapRuntime, Rpc } from './public-testnet-service.ts';
 
@@ -33,9 +34,10 @@ export function createEvmCatalogRuntime(profile: { chain: string; chainId: numbe
     const override = env[`${envPrefix}_RPC_URL`], url = m === 'harness' ? profile.harness!.rpc : rpcUrl(override);
     const pacing = readPacingFor(env, Boolean(override));
     if (m === 'live' && purpose === 'QUOTE') return createCatalogQuoteReadRpc(url, profile.chainId, pacing);
-    if (m === 'live' && purpose === 'REVIEW') return createCatalogReviewReadRpc(url, profile.chainId, pacing, methods);
-    const read = createBaseSepoliaReadRpc(url, methods);
-    return chainBoundRpc(m === 'harness' ? read : pacedReadRpc(read, pacing), profile.chainId);
+    const read = m === 'live' && purpose === 'REVIEW' ? createCatalogReviewReadRpc(url, profile.chainId, pacing, methods)
+      : chainBoundRpc(m === 'harness' ? createBaseSepoliaReadRpc(url, methods) : pacedReadRpc(createBaseSepoliaReadRpc(url, methods), pacing), profile.chainId);
+    // BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P03): log reads (duplicate and refusal checks) also ask the chain's other configured endpoints.
+    return m === 'live' && methods.includes('eth_getLogs') ? logScanRpc(read, profile.chainId, url, env) : read;
   };
   function createCatalogLoader(options: { mode: 'live' | 'harness'; fetcher?: RegistryFetch; now?: () => Date; ttlMs?: number }) {
     if (options.mode === 'harness' && !profile.harness) throw new Error(`${profile.prefix}_MAINNET_NOT_ENABLED`);

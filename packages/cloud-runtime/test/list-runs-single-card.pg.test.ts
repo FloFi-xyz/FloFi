@@ -118,6 +118,24 @@ describe('BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001: single-card attempts in 
     expect(page[unproven]).toMatchObject({ status: 'FAILED', needsObservation: false, attentionRequired: true, errorCode: 'WORKFLOW_RUN_EXPIRED' });
     // The History detail read answers the same summary.
     for (const runId of [running, attention, unanswered, expired, unproven]) expect(await queries.getOwnerWorkflowAttempt(runId, owner)).toEqual(page[runId]);
+    // BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P04, P06): once the chain has proven that the unanswered batch never ran (an append-only event beside the closed records), it reads as the
+    // request that expired; a transaction found for it later settles nothing here, and another run's fact never counts.
+    const found = await workflowRun(t.db);
+    await move(t.db, found, `state = 'RUNNING', mode = 'USER_FUNDED'`);
+    await step(found, `state = 'BLOCKED', code = 'WALLET_BATCH_OUTCOME_UNKNOWN'`);
+    await move(t.db, found, `state = 'HALTED', code = 'WORKFLOW_RUN_EXPIRED'`);
+    const fact = (runId: string, code: string) => t.db.query(`INSERT INTO workflow_run_events (tenant_id, run_id, kind, code, detail) VALUES ('default', $1, 'GROUP_AFTER_CLOSE', $2, '{"group": 0}')`, [runId, code]);
+    await fact(found, 'WALLET_BATCH_ANSWER_RECOVERED');
+    expect(await queries.getOwnerWorkflowAttempt(unanswered, owner)).toMatchObject({ errorCode: 'WALLET_BATCH_OUTCOME_UNKNOWN', attentionRequired: true });
+    await fact(unanswered, 'WALLET_BATCH_NOT_EXECUTED');
+    expect(await queries.getOwnerWorkflowAttempt(unanswered, owner)).toMatchObject({ status: 'HALTED', errorCode: 'WORKFLOW_RUN_EXPIRED', attentionRequired: false });
+    expect(await queries.getOwnerWorkflowAttempt(found, owner)).toMatchObject({ status: 'HALTED', errorCode: 'WALLET_BATCH_OUTCOME_UNKNOWN', attentionRequired: true });
+    // A wallet answer that contradicts the proof, however late, makes it unknown again; one that says nothing was sent does not.
+    const answered = (detail: string) => t.db.query(`INSERT INTO workflow_run_events (tenant_id, run_id, kind, code, detail) VALUES ('default', $1, 'GROUP_ANSWER_AFTER_STOP', 'WALLET_BATCH_ANSWERED_AFTER_STOP', $2::jsonb)`, [unanswered, detail]);
+    await answered('{"group": 0, "batchIdReported": false, "hashes": 0, "notSent": true}');
+    expect(await queries.getOwnerWorkflowAttempt(unanswered, owner)).toMatchObject({ errorCode: 'WORKFLOW_RUN_EXPIRED', attentionRequired: false });
+    await answered('{"group": 0, "batchIdReported": true, "hashes": null, "notSent": null}');
+    expect(await queries.getOwnerWorkflowAttempt(unanswered, owner)).toMatchObject({ errorCode: 'WALLET_BATCH_OUTCOME_UNKNOWN', attentionRequired: true });
   });
 
   it('MASTER-003 P08: an operation the network left out reads with the upgrade that travels with it and what was learned after its group closed, only for its own run', async () => {

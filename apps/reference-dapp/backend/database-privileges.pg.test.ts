@@ -16,6 +16,7 @@ import { configureFinancialSync, queueFinancialSync, claimFinancialSync, finishF
 import { createAdminStore, recordAudit } from '../src/admin/store.ts';
 import { writeSupportText } from '../src/admin/support/privacy.ts';
 import { lateAnswersReadable } from '../src/admin/support/wallet-batch-investigation.ts';
+import { unknownWalletBatchRun } from '../src/admin/support/incidents.ts';
 import { createEmailOutbox } from '../src/flight/email/outbox.ts';
 
 const tenantId = 'default';
@@ -294,6 +295,22 @@ it('uses dedicated administrative logins for support, privacy, operator audit an
   await cli('retention-apply', { policy: 'SUPPORT_TEXT' });
   expect(await web.query('SELECT 1 FROM admin_support_texts WHERE text_id=$1', [note.textRef])).toMatchObject({ rowCount: 0 });
   await cli('privacy-request', { kind: 'ACCESS', 'subject-kind': 'WALLET', 'wallet-stdin': true });
+  // BUILD-FLOFI-EXECUTION-RECONCILIATION-003: the operator login lists runs closed with an unknown wallet batch and queues the approved one; it reads no run event and changes no run.
+  const stopped = 'wfr_' + 'c'.repeat(26), closedHandoff = 'apr_' + 'c'.repeat(26), digest = '0x' + '3'.repeat(64);
+  await owner().query(`INSERT INTO mcp_handoffs (tenant_id, handoff_id, requester_kind, requester_id, client_id, client_name, secret_digest, strategy, workflow_hash, engine_version,
+      network_environment, funds_class, plan, status, claimed_namespace, claimed_address, claimed_at, claim_expires_at, expires_at)
+    VALUES ($1, $2, 'EDITOR_SESSION', $3, 'flofi-editor', 'Editor', $4, '{}', $5, 'flofi-engine-2', 'MAINNET', 'REAL_FUNDS', '{"kind":"SEQUENTIAL"}', 'CLAIMED', 'eip155', $6, now(),
+      now() + interval '1 hour', now() + interval '1 hour')`, [tenantId, closedHandoff, 'acct_' + 'c'.repeat(32), randomBytes(32), digest, wallet]);
+  await owner().query(`INSERT INTO workflow_runs (tenant_id, run_id, handoff_id, requester_kind, requester_ref, owner_namespace, owner_account, wallets, strategy, workflow_hash, engine_version,
+      step_count, mode, state, code, expires_at)
+    VALUES ($1, $2, $3, 'EDITOR_SESSION', $4, 'eip155', $5, $6::jsonb, '{}', $7, 'flofi-engine-2', 1, 'USER_FUNDED', 'HALTED', 'WORKFLOW_RUN_EXPIRED', now() + interval '1 second')`,
+  [tenantId, stopped, closedHandoff, 'acct_' + 'c'.repeat(32), wallet, JSON.stringify({ eip155: wallet }), digest]);
+  await owner().query(`INSERT INTO workflow_run_steps (tenant_id, run_id, step_index, state, code) VALUES ($1, $2, 0, 'BLOCKED', 'WALLET_BATCH_OUTCOME_UNKNOWN')`, [tenantId, stopped]);
+  await recordAudit(web, tenantId, { actor: principal.principalId, kind: 'SUPPORT_WALLET_BATCH_CHECK', outcome: 'OK', code: 'WALLET_BATCH_WINDOW_PROVEN', target: `wfr:${stopped}`,
+    detail: { groupIndex: 0, finding: 'PROVEN_NON_EXECUTION', block: '1' } });
+  expect(await cli('settle-wallet-batches', {})).toMatchObject({ settlement: { mode: 'DRY_RUN', queued: [], candidates: [{ runId: stopped, eligible: true }] } });
+  expect(await cli('settle-wallet-batches', { run: stopped, apply: true, 'approval-ref': 'ACL-APPROVAL' })).toMatchObject({ settlement: { mode: 'APPLY', queued: [stopped] } });
+  expect(await unknownWalletBatchRun(web, tenantId, stopped)).toBe(true);
   await expect(recordAudit(runtime(), tenantId, { actor: 'cli', kind: 'PRIVACY_LEGAL_HOLD_RELEASED', outcome: 'OK' })).rejects.toMatchObject(restricted);
   await expect(recordAudit(runtime(), tenantId, { actor: 'anonymous', kind: 'ACCOUNT_DUPLICATE_RETIRED', outcome: 'OK' })).resolves.toBeUndefined();
   const outbox = createEmailOutbox({ db: runtime(), tenantId });

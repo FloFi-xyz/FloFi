@@ -2,6 +2,7 @@
 import { eip5792, erc4337 } from '@defi-workflow-engine/reference-compiler';
 import type { ChainTransport } from '../delegation/chains.ts';
 import { evmCallsOf, type EvmGroupCalls } from './evm-calls.ts';
+import { observeBatchWindow } from './batch-window.ts';
 import { proveDeclinedBatchUnsent } from './decline-proof.ts';
 
 const HASH = /^0x[0-9a-f]{64}$/;
@@ -16,6 +17,7 @@ export type WalletBatchFinding = {
   readonly block?: string;
   readonly blockHash?: string;
   readonly candidate?: 'CONFIRMED_EXECUTION' | 'CONFIRMED_FAILURE';
+  /** The candidate FloFi found by itself, for the operator who asked. The audit keeps a fingerprint, never the hash. */ readonly transactionHash?: string;
 };
 export type ReportedWalletStatus = { readonly batchId: string; readonly requestId?: string; readonly hash: string };
 export function validReportedBatchId(id: string): boolean {
@@ -96,6 +98,14 @@ export async function inspectWalletBatch(t: ChainTransport | null, input: {
     if (!input.walletStatus && input.declined) {
       const proof = await proveDeclinedBatchUnsent({ ...t, rpc: bounded(t.rpc) }, p, input.settledAt, input.now, true, { signal });
       return proof.proven ? { outcome: 'PROVEN_NON_EXECUTION', code: 'WALLET_BATCH_DECLINE_PROVEN', block: proof.toBlock } : unresolved(proof.reason);
+    }
+    // BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P04): without the original wallet's answer, the account's own history in the batch's closed window is read
+    // (`batch-window.ts`). It proves that the batch never ran, or names the transaction that carries it; whatever it cannot settle is asked as before.
+    if (!input.walletStatus) {
+      const seen = await observeBatchWindow({ ...t, rpc: bounded(t.rpc) }, p, { signal });
+      if (seen.state === 'EXECUTED') return { ...receiptFinding(!seen.reverted, BigInt(seen.block), seen.blockHash), transactionHash: seen.transactionHash };
+      if (seen.state === 'NOT_EXECUTED') return seen.elsewhere === null ? { outcome: 'PROVEN_NON_EXECUTION', code: 'WALLET_BATCH_WINDOW_PROVEN', block: seen.provenAtBlock, blockHash: seen.blockHash }
+        : { ...unresolved('WALLET_BATCH_EFFECT_OUTSIDE_REQUEST'), block: seen.provenAtBlock };
     }
     const observe = async (rpc: ChainTransport['rpc']): Promise<WalletBatchFinding> => {
       readingTrace = false;

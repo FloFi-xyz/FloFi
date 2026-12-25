@@ -110,7 +110,7 @@ export function runAttention(run: ExecutionSnapshot, facts: RunRecoveryFacts | u
       : open(reconcile) ? externalNonceEvidencePending(run.nonceCheck?.code) ? 'WAITING_EXTERNAL' : 'RETRYING' : null;
   const quiet = now.getTime() - run.updatedAt.getTime() > NOT_SCHEDULED_AFTER_MS;
   if (run.needsObservation && reconcile?.state === 'DEAD') add('OBSERVATION_EXHAUSTED');
-  // The sweeper never re-arms a flagged run, so for one no open check means not scheduled at once.
+  // The sweeper re-arms a flagged run only from its last finished or exhausted check (`sweep`), so for one no open check means not scheduled at once.
   else if (run.needsObservation && !open(reconcile) && (quiet || run.attentionRequired)) add('OBSERVATION_NOT_SCHEDULED');
   if (observation === 'WAITING_EXTERNAL') add('OBSERVATION_WAITING_EXTERNAL');
   if (!facts && run.attentionRequired) add('FACTS_UNAVAILABLE');

@@ -33,9 +33,11 @@ import type { RunRecord, RunStepRecord, VerifiedDecline, WorkflowRunStore } from
 import { declineProofFacts, proveDeclinedBatchUnsent, sendsNativeValue } from '../user-funded/decline-proof.ts';
 import { advanceRun, type RunnerDeps } from './runner.ts';
 import { amountsAvailable, boundDeliveryRefusal } from './received-amounts.ts';
-import { preparedGroupDeliveryRefusal, recordLandedSolanaSteps, stopRunFromCurrent } from './user-funded-pass.ts';
+import { preparedGroupDeliveryRefusal, preparedSpendOf, recordLandedSolanaSteps, stopRunFromCurrent } from './user-funded-pass.ts';
+import { freezeStepIdentities } from './step-identity.ts';
+import { batchAnswerLost, LOST_ANSWER_PATIENCE_MS, lostBatchAnswer } from './lost-batch-answer.ts';
 import { CIRCLE_OPERATION_CANCELLED, CIRCLE_OPERATION_INCLUDED_LATE, CIRCLE_OPERATION_NOT_INCLUDED, CIRCLE_OPERATION_NUMBER_USED, CONFIRM_RUN_SECONDS, isWalletBatchFallbackCode, MAYBE_SUBMITTED, WALLET_BATCH_FALLBACK_VERIFIED, WALLET_BATCH_OUTCOME_UNKNOWN, WALLET_BATCH_REFUSAL_RECORDED,
-  WALLET_BATCH_SETTLE_MS, WALLET_REQUEST_REJECTED, floFiSends, walletBatchUnanswered } from './state-machine.ts';
+  WALLET_BATCH_SETTLE_MS, floFiSends, walletBatchUnanswered } from './state-machine.ts';
 import { isSingleEvmTransfer, planExecutionGroups, type UserFundedFacts, type WalletProfile } from './execution-groups.ts';
 import { singleTransferBatch } from '../user-funded/single-transfer.ts';
 import { requirementOf, assetKey } from '../delegation/steps.ts';
@@ -222,7 +224,20 @@ export async function cancelRun(deps: WorkflowRunDeps, run: RunRecord, wallets: 
   // rejection fact), which its database purge (0033) also checks.
   const { verified, unanswered } = await verifiedDeclinesOf(deps, run, { refusals: !options.onlyIfDeclineVerified });
   if (options.onlyIfDeclineVerified && (unanswered === 0 || verified.size !== unanswered)) refuse('WORKFLOW_RUN_DECLINE_NOT_PROVEN');
-  return deps.store.cancel(run.runId, run.version, code, deps.now(), { verifiedDeclines: verified, onlyIfDeclineVerified: options.onlyIfDeclineVerified === true });
+  // BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P04): any other unanswered batch past its deadline is looked for on the chain first. One that ran is reconciled
+  // instead of ended; one that never did ends as unsent; anything else keeps its unknown outcome.
+  const notExecuted = new Map<number, string>();
+  if (!options.onlyIfDeclineVerified && run.mode === 'USER_FUNDED' && ['RUNNING', 'HALTED'].includes(run.state)) {
+    for (const g of await deps.store.groups(run.runId)) {
+      if (verified.has(g.groupIndex) || !batchAnswerLost(g, deps.now())) continue;
+      const answer = await lostBatchAnswer({ ...deps, userFunded: deps.userFunded ?? null }, run, g, true);
+      if (answer === 'RECOVERED') { await advanceRun(runnerDeps(deps), run.runId); return refuse('WORKFLOW_RUN_GROUP_IN_FLIGHT'); }
+      // Its deadline has passed but is not final on chain yet: for these minutes it is still in flight, as it was until the deadline.
+      if (answer === 'OPEN' && deps.now().getTime() < g.validUntil!.getTime() + WALLET_BATCH_SETTLE_MS + LOST_ANSWER_PATIENCE_MS) return refuse('WORKFLOW_RUN_GROUP_IN_FLIGHT');
+      if (answer === 'NOT_EXECUTED') notExecuted.set(g.groupIndex, String(g.prepared!.preparedAt));
+    }
+  }
+  return deps.store.cancel(run.runId, run.version, code, deps.now(), { verifiedDeclines: verified, notExecuted, onlyIfDeclineVerified: options.onlyIfDeclineVerified === true });
 }
 /**
  * BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001 (History deletion): the owner's browser reports that the wallet rejected group `groupIndex`'s batch
@@ -726,7 +741,7 @@ async function prepareUserFundedGroupOnce(deps: WorkflowRunDeps, run: RunRecord,
   if (ownNumber === 'WAITING') refuse('WALLET_BATCH_NONCE_PENDING');
   const ownAgain = ownEarlier !== null && (wallet === 'INJECTED' || ownNumber !== null);
   if (g.state === 'PREPARED' && !ownAgain && g.validUntil && g.validUntil > now) {
-    const deliveryRefusal = preparedGroupDeliveryRefusal(run, g, steps);
+    const deliveryRefusal = await preparedGroupDeliveryRefusal(run, g, steps, deps.runtime.prepareCatalogs);
     if (deliveryRefusal) return refuse(deliveryRefusal);
     // P0 universal execution: a cached wallet batch is handed out only with enough validity left to review and confirm it before its on-chain
     // deadline. With less, it is NOT prepared again while it is still valid: two devices or wallet instances share no EIP-5792 id dedupe, so a
@@ -786,7 +801,8 @@ async function prepareUserFundedGroupOnce(deps: WorkflowRunDeps, run: RunRecord,
     deps.log('workflow_run.solana_batch_earlier_request', { run: run.runId, group: groupIndex, outcome: settled.outcome });
     if (settled.outcome === 'LIVE' || settled.outcome === 'UNKNOWN') refuse(earlierSolanaRequestCode(g.prepared, settled.outcome));
     if (settled.outcome === 'LANDED' && settled.landed) {
-      const recorded = await recordLandedSolanaSteps({ store: deps.store, userFunded, now: deps.now, log: deps.log }, run, g, settled.landed);
+      const recorded = await recordLandedSolanaSteps({ store: deps.store, userFunded, now: deps.now, log: deps.log,
+        ...deps.runtime.prepareCatalogs ? { prepareCatalogs: deps.runtime.prepareCatalogs } : {} }, run, g, settled.landed);
       if (recorded === 'PENDING') refuse(earlierSolanaRequestCode(g.prepared, 'UNKNOWN'));
       if (recorded === 'CHANGED') refuse('WORKFLOW_RUN_CHANGED');
       if (recorded === 'RECORDED') { await advanceRun(runnerDeps(deps), run.runId); refuse('SOLANA_GROUP_STEPS_COMPLETED'); }
@@ -815,7 +831,10 @@ async function prepareUserFundedGroupOnce(deps: WorkflowRunDeps, run: RunRecord,
   // Only a user operation can be signed before it is due: FloFi relays it itself, when due. A wallet batch is SENT by the wallet the moment the
   // owner confirms (it would run out of order), and a Solana transaction's blockhash would expire long before its turn.
   if (!due && g.strategy !== 'EVM_USER_OPERATION') refuse('WORKFLOW_RUN_GROUP_NOT_DUE');
-  const fresh = composeWorkflowBound(run.strategy, run.workflowHash);
+  // A process that did not start this run (another instance, or this one after a deploy) holds no official catalog yet: the run's next group is composed to
+  // the same hash with the catalogs it names, and one that cannot be read now is a wait, never a stale workflow.
+  const { composed: fresh, catalogUnavailable } = await recomposeWithCatalogs(run.strategy, run.workflowHash, deps.runtime.prepareCatalogs);
+  if (catalogUnavailable) return refuse('ASSET_CATALOG_UNAVAILABLE');
   if (!fresh.ok) return refuse('WORKFLOW_RUN_STALE');
   const composed: WorkflowComposition = fresh;
   // A permanent refusal of a due group halts the run (resume or end), never leaves it waiting on a group that cannot be prepared — but only a
@@ -906,7 +925,10 @@ async function prepareUserFundedGroupOnce(deps: WorkflowRunDeps, run: RunRecord,
   // The browser that holds the batch keeps its token across preparations; a first preparation (or one stored before the rule) gets a new one.
   const preparedBatch = r.value.prepared.kind === 'EVM_WALLET_BATCH';
   const token = preparedBatch ? rewrite && handout !== undefined && HANDOUT.test(handout) ? handout : randomBytes(32).toString('base64url') : null;
-  const prepared: Prepared = { ...r.value.prepared, ...superseded.length ? { superseded } : {}, ...token ? { handoutHash: handoutHashOf(token) } : {} };
+  // BUILD-FLOFI-EXECUTION-RECONCILIATION-003: what each step will be recorded as once this artifact ran, while the workflow it was reviewed as still composes.
+  const stepIdentities = freezeStepIdentities(composed, g.stepFrom, g.stepTo, index => preparedSpendOf(r.value.prepared, index));
+  const prepared: Prepared = { ...r.value.prepared, ...superseded.length ? { superseded } : {}, ...token ? { handoutHash: handoutHashOf(token) } : {},
+    ...stepIdentities.length ? { stepIdentities } : {} };
   const patch = { prepared, validUntil: r.value.validUntil, code: null, ...r.value.prepared.kind !== g.strategy ? { strategy: r.value.prepared.kind } : {} };
   // Owner requirement: the owner steps become the group's — final review (P3): in the SAME transaction as the group's switch, so a group is never
   // a Circle operation while its steps are still owner steps. When one of them was loaded into its own flow meanwhile nothing is switched and
@@ -972,7 +994,7 @@ export async function consentUserFundedGroupUpgrade(deps: WorkflowRunDeps, run: 
   const g = (await deps.store.groups(run.runId))[groupIndex] ?? refuse('WORKFLOW_RUN_GROUP_NOT_FOUND');
   if (g.state !== 'PREPARED') refuse(`WORKFLOW_RUN_GROUP_${g.state}`);
   if (!g.validUntil || g.validUntil <= deps.now()) refuse('USER_FUNDED_PREPARED_EXPIRED');
-  const deliveryRefusal = preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId));
+  const deliveryRefusal = await preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId), deps.runtime.prepareCatalogs);
   if (deliveryRefusal) return refuse(deliveryRefusal);
   assertAnsweredPreparation(g, preparationId);
   const own = g.strategy === 'EVM_WALLET_BATCH' ? consentOwnBatchUpgrade(g.prepared as Prepared, deps.now()) : null;
@@ -1046,7 +1068,7 @@ export async function authorizeUserFundedGroupUpgrade(deps: WorkflowRunDeps, run
   if (g.state !== 'PREPARED' || !c?.upgrade) refuse(g.state !== 'PREPARED' ? `WORKFLOW_RUN_GROUP_${g.state}` : 'CIRCLE_UPGRADE_NOT_PREPARED');
   assertAnsweredPreparation(g, preparationId);
   if (!g.validUntil || g.validUntil <= deps.now()) refuse('USER_FUNDED_PREPARED_EXPIRED');
-  const deliveryRefusal = preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId));
+  const deliveryRefusal = await preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId), deps.runtime.prepareCatalogs);
   if (deliveryRefusal) return refuse(deliveryRefusal);
   const view = (prepared: Prepared, validUntil: Date): PreparedGroupView => ({ groupIndex, strategy: g.strategy, chain: g.chain, feePayer: g.feePayer,
     validUntil: validUntil.toISOString(), prepared: publicPrepared(prepared), handout: null });
@@ -1083,7 +1105,7 @@ export async function permitUserFundedGroup(deps: WorkflowRunDeps, run: RunRecor
   // The same permit can fit a later preparation byte for byte (same cap, same permit nonce): it is taken only for the one on the owner's screen.
   assertAnsweredPreparation(g, preparationId);
   if (!g.validUntil || g.validUntil <= deps.now()) refuse('USER_FUNDED_PREPARED_EXPIRED');
-  const deliveryRefusal = preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId));
+  const deliveryRefusal = await preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId), deps.runtime.prepareCatalogs);
   if (deliveryRefusal) return refuse(deliveryRefusal);
   const view = (prepared: Prepared, validUntil: Date): PreparedGroupView => ({ groupIndex, strategy: g.strategy, chain: g.chain, feePayer: g.feePayer,
     validUntil: validUntil.toISOString(), prepared: publicPrepared(prepared), handout: null });
@@ -1122,7 +1144,7 @@ export async function authorizeUserFundedGroup(deps: WorkflowRunDeps, run: RunRe
   // decides at reconciliation). Every other artifact is still unsigned or unsent here, so its validity window applies.
   if (g.strategy !== 'EVM_WALLET_BATCH' && (!g.validUntil || g.validUntil <= deps.now())) refuse('USER_FUNDED_PREPARED_EXPIRED');
   if (g.strategy === 'EVM_USER_OPERATION') {
-    const deliveryRefusal = preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId));
+    const deliveryRefusal = await preparedGroupDeliveryRefusal(run, g, await deps.store.steps(run.runId), deps.runtime.prepareCatalogs);
     if (deliveryRefusal) return refuse(deliveryRefusal);
   }
   // BUILD-FLOFI-INTEGRATED-FEE-UX-POLISH-001: a signature for a frozen platform fee leg is accepted only while FloFi would still collect exactly it
@@ -1204,7 +1226,9 @@ async function answeredAgain(deps: WorkflowRunDeps, run: RunRecord, g: GroupReco
   if (g.strategy === 'EVM_WALLET_BATCH') {
     const again = authorizeGroup(g.prepared as Prepared, answer, g.feePayer, deps.now());
     if (!again.ok) return refuse(again.code);
-    if (again.value.batchId !== g.authorization?.batchId) return batchAnswerMismatch(deps, run, g, 'BATCH_ID');
+    // BUILD-FLOFI-EXECUTION-RECONCILIATION-003: an answer FloFi found on chain is recorded under FloFi's own id, and a wallet may name its batch otherwise: its transactions are compared
+    // instead, when they are reported (`reportUserFundedBatch`).
+    if (again.value.batchId !== g.authorization?.batchId && g.authorization?.source !== 'CHAIN') return batchAnswerMismatch(deps, run, g, 'BATCH_ID');
   }
   // KAN-20 (core 4.4): a second answer for a Solana Batch Payment group that signs another message than the recorded one (Phantom's Lighthouse
   // assertions differ per prompt) is never recorded or sent, and never acknowledged as the recorded one: only the first answer counts.
@@ -1230,8 +1254,8 @@ function batchAnswerMismatch(deps: WorkflowRunDeps, run: RunRecord, g: GroupReco
  */
 // BUILD-FLOFI-SINGLE-CARD-ONE-CONFIRMATION-001 (security review): a group ended as a verified rejection (WALLET_REQUEST_REJECTED) is stopped
 // unanswered too: an answer for it is the strongest sign the proof was wrong, so it is refused, logged and kept as a fact (never dropped).
-const stoppedUnanswered = (g: GroupRecord) => (g.state === 'BLOCKED' || g.state === 'SKIPPED')
-  && (g.code === WALLET_BATCH_OUTCOME_UNKNOWN || g.code === WALLET_REQUEST_REJECTED) && walletBatchUnanswered(g);
+// BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P04): so is one the chain proved never ran, which ends with the code its run stopped with.
+const stoppedUnanswered = (g: GroupRecord) => (g.state === 'BLOCKED' || g.state === 'SKIPPED') && walletBatchUnanswered(g);
 /**
  * The owner's browser answered (a batch id, its transactions, or the wallet's "not sent") for a group stopped while its batch was unanswered:
  * never dropped silently behind the group's state. Nothing is recorded; the answer is logged (whether its batch id is the one FloFi handed out,
@@ -1248,8 +1272,9 @@ async function batchAnsweredAfterStop(deps: WorkflowRunDeps, run: RunRecord, g: 
     notSent: answer.notSent ?? null });
   // An answer that contradicts a verified rejection is kept as an append-only fact: History can then never delete the attempt (0033's closed
   // allowlist refuses any event it does not name). Recording it never changes the refusal.
-  if (g.code === WALLET_REQUEST_REJECTED || g.prepared?.kind === WALLET_BATCH_FALLBACK_VERIFIED)
-    await deps.store.recordAnswerAfterStop(run.runId, g.groupIndex, { batchIdReported: answer.batchId !== undefined, hashes: answer.hashes ?? null,
+  // BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P04): every one is kept, also for an outcome still unknown: it was only logged, and it is the evidence that
+  // Support's check and the operator procedure look for before they accept that a batch never ran.
+  await deps.store.recordAnswerAfterStop(run.runId, g.groupIndex, { batchIdReported: answer.batchId !== undefined, hashes: answer.hashes ?? null,
       notSent: answer.notSent ?? null }).catch(() => deps.log('workflow_run.answer_after_stop_unrecorded', { run: run.runId, group: g.groupIndex }));
   return refuse('WALLET_BATCH_ANSWERED_AFTER_STOP');
 }
@@ -1431,13 +1456,13 @@ const CIRCLE_LEFT_OUT: ReadonlySet<string> = new Set([CIRCLE_OPERATION_NOT_INCLU
 /**
  * Whether the run's own records PROVE nothing of it was ever sent: no step that may have reached a chain (`MAYBE_SUBMITTED`; in a user-funded run
  * a DELEGATED step only waits for its group), no group submitted, reconciled or failed, and no wallet batch ever handed to the owner's wallet (its
- * prepared artifact or batch id stays on the group: the wallet may have sent it; FloFi Wallet's own batch only FloFi sends, and records first). A user operation or Solana transactions signed but never
+ * prepared artifact or batch id stays on the group: the wallet may have sent it, unless the chain has since proven otherwise, `neverRan`; FloFi Wallet's own batch only FloFi sends, and records first). A user operation or Solana transactions signed but never
  * relayed by FloFi were not sent.
  */
 function provenNothingSent(run: RunRecord, steps: readonly RunStepRecord[], groups: readonly GroupRecord[]): boolean {
   return !steps.some(s => MAYBE_SUBMITTED.includes(s.state) && !(run.mode === 'USER_FUNDED' && s.state === 'DELEGATED'))
     && !groups.some(g => ['SUBMITTED', 'UNCERTAIN', 'RECONCILED', 'FAILED'].includes(g.state)
-      || (g.strategy === 'EVM_WALLET_BATCH' && (walletBatchUnanswered(g) || g.authorization !== null))
+      || (g.strategy === 'EVM_WALLET_BATCH' && (walletBatchUnanswered(g) && g.neverRan !== true || g.authorization !== null))
       // KAN-20 (C.4): an earlier Batch Payment request landed outside FloFi, or can never be proven not to have.
       || (g.code !== null && SOLANA_BATCH_EARLIER_REQUEST_STOPS.has(g.code)));
 }

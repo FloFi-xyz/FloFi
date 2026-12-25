@@ -17,6 +17,7 @@ import { createOfficialCatalogLoader, type RegistryFetch } from './network-catal
 import { readZeroExGaslessConfig } from '../gas-abstraction/config.ts';
 import { createZeroExHttp } from './zeroex-gasless/transport.ts';
 import { createZeroExGaslessClient } from './zeroex-gasless/client.ts';
+import { logScanRpc } from './log-scan-rpc.ts';
 import type { GaslessRuntime } from './zeroex-gasless/swap.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -48,8 +49,9 @@ export function robinhoodMainnetRpc(mode: 'live' | 'harness', env: Env, methods:
   if (mode === 'harness') return chainBoundRpc(createBaseSepoliaReadRpc(ROBINHOOD_MAINNET_HARNESS.rpc, methods), ROBINHOOD_CHAIN_MAINNET.chainId);
   const url = robinhoodRpcUrl(env.GRYLOO_ROBINHOOD_RPC_URL), pacing = readPacingFor(env, Boolean(env.GRYLOO_ROBINHOOD_RPC_URL));
   if (purpose === 'QUOTE') return createCatalogQuoteReadRpc(url, ROBINHOOD_CHAIN_MAINNET.chainId, pacing);
-  if (purpose === 'REVIEW') return createCatalogReviewReadRpc(url, ROBINHOOD_CHAIN_MAINNET.chainId, pacing, methods);
-  return chainBoundRpc(pacedReadRpc(createBaseSepoliaReadRpc(url, methods), pacing), ROBINHOOD_CHAIN_MAINNET.chainId);
+  const read = purpose === 'REVIEW' ? createCatalogReviewReadRpc(url, ROBINHOOD_CHAIN_MAINNET.chainId, pacing, methods)
+    : chainBoundRpc(pacedReadRpc(createBaseSepoliaReadRpc(url, methods), pacing), ROBINHOOD_CHAIN_MAINNET.chainId);
+  return methods.includes('eth_getLogs') ? logScanRpc(read, ROBINHOOD_CHAIN_MAINNET.chainId, url, env) : read;
 }
 
 export type { RegistryFetch } from './network-catalog.ts';

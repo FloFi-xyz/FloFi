@@ -25,6 +25,33 @@ const run = (patch: Partial<RunView>): RunView => ({ workflowRunId: 'wfr_' + 'c'
   updatedAt: '2026-12-08T00:00:00.000Z', stepsVisible: true, steps: [step(0)], nextAction: 'NONE', groups: [group([0, 0], { state: 'PREPARED', signed: false })], halted: null,
   resumable: false, authority: 'NONE', note: null, ...patch });
 
+describe('BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P06): an outcome FloFi never learned is not a failure', () => {
+  const unknown = { state: 'BLOCKED', code: 'WALLET_BATCH_OUTCOME_UNKNOWN' } as const;
+  const stopped = run({ state: 'HALTED', halted: 'STOPPED', code: 'WORKFLOW_RUN_EXPIRED', steps: [step(0, unknown)], groups: [group([0, 0], { ...unknown, signed: false })] });
+  it('a stopped batch nobody answered for may have executed: the chat says so, as every other surface does, never that it did not complete', () => {
+    expect(runOutcome(stopped)).toBe('UNKNOWN');
+    const en = runConfirmation(stopped, 'UNKNOWN', 'EN')!, pt = runConfirmation(stopped, 'UNKNOWN', 'PT')!;
+    expect(en.text).toContain('it may have executed'); expect(en.text).toContain('Check your wallet\'s activity.');
+    expect(pt.text).not.toBe(en.text);
+    // A Solana request that may have run outside FloFi is known by the group's own mark.
+    expect(runOutcome(run({ state: 'FAILED', steps: [step(0, { state: 'BLOCKED' })], groups: [group([0, 0], { state: 'BLOCKED', signed: false, mayHaveExecuted: true })] }))).toBe('UNKNOWN');
+  });
+  it('after a completed step it is a partial result whose other step is unknown, never "stopped before submission" or "not run"', () => {
+    for (const state of ['BLOCKED', 'SKIPPED'] as const) {
+      const partial = run({ state: state === 'BLOCKED' ? 'HALTED' : 'CANCELLED', halted: state === 'BLOCKED' ? 'PARTIAL' : null, stepCount: 2, steps: [reconciledTransfer(0), step(1, { ...unknown, state })],
+        groups: [group([0, 0]), { ...group([1, 1], { ...unknown, state, signed: false }), index: 1 }] });
+      expect(runOutcome(partial)).toBe('PARTIAL');
+      const said = runConfirmation(partial, 'PARTIAL', 'EN')!;
+      expect(said.notes[1]).toContain('Outcome unknown');
+      expect(said.notes.join(' ')).toContain('it may have executed');
+      expect(said.notes.join(' ')).not.toMatch(/Stopped before submission|Not run/);
+    }
+  });
+  it('a run stopped with nothing in doubt keeps its words', () => {
+    expect(runOutcome(run({ state: 'HALTED', halted: 'STOPPED', steps: [step(0, { state: 'BLOCKED', code: 'WORKFLOW_RUN_EXPIRED' })], groups: [group([0, 0], { state: 'BLOCKED', signed: false })] }))).toBe('FAILED');
+  });
+});
+
 describe('run outcome (the run record decides; a submission or signature never completes it)', () => {
   it('is open while prepared, signed or submitted, and completed only once COMPLETED with every step reconciled', () => {
     expect(runOutcome(run({}))).toBe('OPEN');

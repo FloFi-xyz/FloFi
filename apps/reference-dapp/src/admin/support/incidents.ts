@@ -24,6 +24,7 @@ import { LIFECYCLE_LABELS, loadExecutionAttention, runAttention, type ConditionC
   type StoppedTaskView } from './lifecycle.ts';
 import { loadRunsFacts } from './recovery.ts';
 import type { ResolutionEvent } from './resolution.ts';
+import { lateAnswersReadable } from './late-answers.ts';
 import { WALLET_BATCH_OUTCOME_UNKNOWN, WORKFLOW_RUN_ADVANCE_KIND as WORKFLOW_ADVANCE_KIND } from '../../workflow-runs/state-machine.ts';
 export { EXECUTION_SELECT, loadExecutions, snapshotOf, type ExecutionSnapshot } from './executions.ts';
 import { GUIDED_RECOVERY, RECOVERY_ACTIONS, type EligibilityState, type GuidedRecovery, type RecoveryActionId, type RunRecoveryFacts } from './registry.ts';
@@ -164,7 +165,7 @@ export function executionIncident(run: ExecutionSnapshot, facts: RunRecoveryFact
       title = kind === 'OBSERVATION_STOPPED' ? 'Transaction check stopped' : 'Transaction check not scheduled';
       summary = kind === 'OBSERVATION_STOPPED'
         ? 'FloFi stopped checking this execution’s transaction before reaching a final answer. Until it is checked again, its result stays unknown.'
-        : run.attentionRequired ? 'This execution still needs its transaction checked, but no check is queued, and the background sweeper never re-queues a flagged execution.'
+        : run.attentionRequired ? 'This execution still needs its transaction checked, but no check is queued. The background sweeper queues a flagged execution again only after its last check finished, or some hours after it ran out of attempts.'
         : 'This execution still needs its transaction checked, but no check is queued. The background sweeper normally re-queues it within a minute — the worker may not be running.';
       const action = actions[0]!;
       if (attention.observation === 'OPERATOR_REVIEW') {
@@ -288,11 +289,19 @@ export function taskIncident(task: StoppedTask): Incident {
  * group code): nothing observes it any more and its outcome is open, so it stays an incident until a proof settles it. Over `workflow_runs r`,
  * with the code as $2. Shared by discovery and the incident page so the two never disagree.
  */
-export const UNKNOWN_WALLET_BATCH_RUN = `(r.state IN ('HALTED', 'CANCELLED')
+const UNKNOWN_BATCH = `(r.state IN ('HALTED', 'CANCELLED')
   AND (EXISTS (SELECT 1 FROM workflow_run_steps s WHERE s.tenant_id = r.tenant_id AND s.run_id = r.run_id AND s.code = $2)
     OR EXISTS (SELECT 1 FROM workflow_run_groups g WHERE g.tenant_id = r.tenant_id AND g.run_id = r.run_id AND g.code = $2)))`;
+/** BUILD-FLOFI-EXECUTION-RECONCILIATION-003 (P04): the run has such groups, and every one has since been proven never to have run (`settleClosedBatch`), with no wallet answer against it. */
+const BATCHES_SETTLED = `COALESCE((SELECT bool_and(EXISTS (SELECT 1 FROM workflow_run_events e WHERE e.tenant_id = g.tenant_id AND e.run_id = g.run_id AND e.kind = 'GROUP_AFTER_CLOSE'
+    AND e.detail->>'group' = g.group_index::text AND e.detail->>'finding' = 'WALLET_BATCH_NOT_EXECUTED')
+    AND NOT EXISTS (SELECT 1 FROM workflow_run_events a WHERE a.tenant_id = g.tenant_id AND a.run_id = g.run_id AND a.kind = 'GROUP_ANSWER_AFTER_STOP'
+      AND a.detail->>'group' = g.group_index::text AND (a.detail->>'batchIdReported' = 'true' OR a.detail->>'hashes' ~ '^[1-9][0-9]*$')))
+  FROM workflow_run_groups g WHERE g.tenant_id = r.tenant_id AND g.run_id = r.run_id AND g.code = $2), false)`;
+/** The rule for this deployment's database access: where the Admin cannot read those facts yet, a settled run simply stays listed. */
+export const unknownWalletBatchRule = async (db: Database): Promise<string> => await lateAnswersReadable(db).catch(() => false) ? `(${UNKNOWN_BATCH} AND NOT ${BATCHES_SETTLED})` : UNKNOWN_BATCH;
 export async function unknownWalletBatchRun(db: Database, tenantId: string, runId: string): Promise<boolean> {
-  return (await db.query(`SELECT 1 FROM workflow_runs r WHERE r.tenant_id = $1 AND r.run_id = $3 AND ${UNKNOWN_WALLET_BATCH_RUN}`,
+  return (await db.query(`SELECT 1 FROM workflow_runs r WHERE r.tenant_id = $1 AND r.run_id = $3 AND ${await unknownWalletBatchRule(db)}`,
     [tenantId, WALLET_BATCH_OUTCOME_UNKNOWN, runId])).rows.length > 0;
 }
 
@@ -420,7 +429,7 @@ export async function discoverIncidents(db: Database, tenantId: string, now: Dat
       const { rows } = await db.query<{ run_id: string; state: string; code: string | null; mode: string | null; requester_kind: string; current_step: number; step_count: number;
         updated_at: Date }>(`SELECT r.run_id, r.state, CASE WHEN r.state = 'ATTENTION' THEN r.code ELSE $2 END AS code, r.mode, r.requester_kind, r.current_step,
             r.step_count, r.updated_at FROM workflow_runs r
-          WHERE r.tenant_id = $1 AND (r.state = 'ATTENTION' OR ${UNKNOWN_WALLET_BATCH_RUN})
+          WHERE r.tenant_id = $1 AND (r.state = 'ATTENTION' OR ${await unknownWalletBatchRule(db)})
           ORDER BY r.updated_at DESC LIMIT ${LIMITS.workflowRuns + 1}`, [tenantId, WALLET_BATCH_OUTCOME_UNKNOWN]);
       for (const row of rows.slice(0, LIMITS.workflowRuns)) incidents.push(workflowRunIncident({ runId: row.run_id, state: row.state, code: row.code, mode: row.mode,
         requesterKind: row.requester_kind, currentStep: row.current_step, stepCount: row.step_count, updatedAt: row.updated_at }));
