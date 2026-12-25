@@ -30,7 +30,7 @@ import { recalledText } from '../domain/portfolio-chat';
 import { mentionsOwnFunds, portfolioSubjectOf } from '../domain/portfolio-intent';
 import { applyMarketPatch, marketPatchOf } from '../domain/market-agent-context';
 import { openAutomationCard, openAutomationCards, type ChatMessage } from '../domain/chat-message';
-import { askedBeside, answerAgentAsk, automationReplaced, DRAFT_DISMISSED, askedLine, bounded, contactsNamed, failureText, keptFromModels, keptInstead, localReadFallback, noteSurfaceReply, optionChosen, requestsPrivacy, resolveWalletShare, restNotDone, proposeHoldingSequence, automationCreated, automationDismissed, automationZoned, awaitingAmount as engineAwaitingAmount, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn, asksPortfolio, asksYields, asksGuardians, guardianCardsShown, guardianChosenTurn, guardiansSaved, needsWallets, portfolioKeyOf, portfolioOnlyTurn, withBalanceAmount, withContactsNamed, withRecall,
+import { askedBeside, answerAgentAsk, automationReplaced, DRAFT_DISMISSED, askedLine, bounded, contactsNamed, failureText, keptFromModels, keptInstead, localReadFallback, noteSurfaceReply, optionChosen, requestsPrivacy, resolveWalletShare, restNotDone, proposeHoldingSequence, automationCreated, automationDismissed, automationZoned, awaitingAmount as engineAwaitingAmount, awaitingNetwork as engineAwaitingNetwork, closeSegment, contextChange, emptyConversation, finishAgentTurn, finishTurn, observeWorkflow, phraseAgentOutcome, proposalApplied, recordProposal, startTurn, asksPortfolio, asksYields, asksGuardians, guardianCardsShown, guardianChosenTurn, guardiansSaved, needsWallets, portfolioKeyOf, portfolioOnlyTurn, withBalanceAmount, withContactsNamed, withRecall,
   type NamedContact, type PendingTurn, type PortfolioReadResult, type TurnStart, type AgentTurnResult, type CopilotConversation, type CopilotEnvironment, type CopilotReply, type CopilotResultV2, type CopilotVerified, type ReplyLearning } from '../domain/copilot-conversation';
 import { COPILOT_AGENT_LIMITS, type CopilotAgentRequest, type CopilotAgentResult, type NotRunKind, type SurfaceAsk } from '../domain/copilot-agent';
 import type { AccountAskContext } from '../state/copilot-account';
@@ -537,6 +537,8 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
     if (!request || !state.draft) return null;
     return contextChange(state.draft.snapshot, snapshot) ? null : { request, evm: now.wallet.account, solana: snapshot.solanaOwner, workflow };
   }, []);
+  /** P11 (BUILD-FLOFI-PRODUCT-FIX-010): the token the open question is about to spend, while FloFi only asks on which network. */
+  const awaitingNetworkNow = useCallback(() => engineAwaitingNetwork(conversation.current), []);
   /** BUILD-FLOFI-UNIFIED-COPILOT-001: FloFi just explained a DeFi concept, so "não entendi" refers to it (not to an execution blocker). */
   const explaining = useCallback(() => Boolean(conversation.current.concept), []);
   /** The owner created the automation FloFi proposed: a later schedule change is a confirmed replacement of the saved rule. */
@@ -1087,7 +1089,7 @@ export function useCopilotInterpreter({ direct = false, interfaceLanguage, lifec
       const current = conversation.current;
       return Boolean(current.draft?.question && current.transcript.at(-1)?.text !== askedLine(current.draft));
     },
-    awaitingAmount: awaitingAmountNow, restorable, restore, holdsRequest,
+    awaitingAmount: awaitingAmountNow, awaitingNetwork: awaitingNetworkNow, restorable, restore, holdsRequest,
     routeExact: async (command: Command, language: 'EN' | 'PT') => {
       const result = await route({ reply: { kind: 'PROPOSAL', command, text: '', notes: [], options: [] },
         next: { ...emptyConversation(), language } });

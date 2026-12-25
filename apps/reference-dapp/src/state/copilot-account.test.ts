@@ -9,13 +9,14 @@ import type { SavedRecipientsState } from './saved-recipients-store';
 
 const at = '2026-12-01T12:00:00.000Z', OWN = '0x' + 'a1'.repeat(20), SOL = 'GsWtMd3S5133XPhnfeR1CvPLcLxBSknhVhmaW7fHevBq', NEW = '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed';
 const ana: SavedRecipientView = { id: `rcp_${'b'.repeat(26)}`, label: 'Ana', address: '0x52908400098527886e0f7030069857d2e4169ee7', ecosystem: 'EVM', createdAt: at, updatedAt: at, status: 'EXTERNAL' };
-const f = vi.hoisted(() => ({ bitcoin: vi.fn(), contacts: {} as SavedRecipientsState, evm: {} as Record<string, unknown>, solana: {} as Record<string, unknown>, account: vi.fn(), rename: vi.fn(), remove: vi.fn(), overview: vi.fn(), load: vi.fn(), save: vi.fn(), held: vi.fn(), dropped: vi.fn(), select: vi.fn(), theme: vi.fn(), language: vi.fn() }));
+const f = vi.hoisted(() => ({ activity: vi.fn(), detail: vi.fn(), bitcoin: vi.fn(), contacts: {} as SavedRecipientsState, evm: {} as Record<string, unknown>, solana: {} as Record<string, unknown>, account: vi.fn(), rename: vi.fn(), remove: vi.fn(), overview: vi.fn(), load: vi.fn(), save: vi.fn(), held: vi.fn(), dropped: vi.fn(), select: vi.fn(), theme: vi.fn(), language: vi.fn() }));
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('../test-utils/hook-harness')).hookMocks, useSyncExternalStore: (_: unknown, read: () => unknown) => read() }));
 vi.mock('../accounts/privy-context', () => ({ useFloFiPrivy: () => ({ ready: true, authenticated: true, getAccessToken: async () => 'token' }) }));
 vi.mock('./build009-wallet-store', () => ({ useBuild009Wallet: () => f.evm })); vi.mock('./jupiter-store', () => ({ useJupiter: () => f.solana, useOptionalJupiter: () => f.solana })); vi.mock('./workflow-store', () => ({ useWorkflow: () => ({ state: { workflow: { nodes: [] } } }) }));
 vi.mock('../app/account-action', () => ({ accountState: f.account, bitcoinWalletList: f.bitcoin, renameAccountWallet: f.rename, removeAccountWallet: f.remove })); vi.mock('../app/automation-reads', () => ({ AUTOMATIONS_OFF: new Set(['AUTOMATIONS_NOT_ENABLED']), automationSnapshot: f.overview }));
 vi.mock('./saved-recipients-store', () => ({ useSavedRecipients: () => f.contacts, savedRecipientsSnapshot: () => f.contacts, loadSavedRecipients: f.load, saveRecipientReference: f.save, renameRecipientReference: vi.fn(), removeRecipientReference: vi.fn(),
   changeRecipientAddress: vi.fn(), invalidateSavedRecipients: f.dropped }));
+vi.mock('../app/dashboard-reads', () => ({ dashboardSnapshot: f.activity, dashboardRunDetail: f.detail }));
 vi.mock('../app/workflow-action', () => ({ openWorkflow: f.held })); vi.mock('../wallet/wallet-hint', () => ({ beginWalletSelection: (ecosystem: string) => () => f.select(ecosystem) })); vi.mock('../accounts/account-theme', () => ({ readTheme: () => 'light', selectTheme: f.theme }));
 vi.mock('../i18n/locale', () => ({ useLocale: () => ({ language: 'EN', setLanguage: f.language, t: (value: string) => value }), translate: (_: string, value: string) => value }));
 const { boundPlans, useCopilotAccount } = await import('./copilot-account'), { forgetAccountWrites } = await import('./copilot-account-actions');
@@ -142,4 +143,21 @@ describe('one ask, answered', () => {
 it('an automation that could not be read is never said not to exist', async () => {
   expect(await boundPlans(owner, async () => { throw Error('AUTOMATIONS_NOT_ENABLED'); })).toEqual({}); expect(await boundPlans(owner, async () => { throw Error('AUTOMATION_UNAVAILABLE'); })).toBeNull();
   expect(await boundPlans(owner, async () => ({ availability: null, overview: { ok: false, code: 'WALLET_SESSION_REQUIRED' } }))).toBeNull(); expect(await boundPlans(owner, async () => ({ availability: null, overview: { ok: false, code: 'AUTOMATIONS_NOT_ENABLED' } }))).toEqual({});
+});
+
+describe('BUILD-FLOFI-PRODUCT-FIX-010 (P10): "repeat my last swap"', () => {
+  const run = (patch: Record<string, unknown> = {}) => ({ runId: 'wfr_' + 'a'.repeat(20), workflowId: 'workflow-1', flow: 'base-swap', status: 'COMPLETED', provenance: 'PUBLIC_MAINNET', ownerAccount: OWN, errorCode: null, needsObservation: false, attentionRequired: false, hasEvidence: true, createdAt: at, updatedAt: at, ...patch });
+  const activity = (runs: unknown[]) => f.activity.mockResolvedValue({ connection: 'CONNECTED', account: OWN, runs, hasMore: false, next: null }), repeat = () => say({ area: 'ACTIVITY', op: 'REPEAT' }, ['repete o último swap']);
+  it('a wallet with no swap is told so, by name when two are connected, and asked for a new one: never that FloFi cannot read it', async () => {
+    activity([]); expect(await repeat()).toEqual({ text: expect.stringMatching(/^Wallet 0xa1a1…a1a1 has no completed swap in FloFi yet\./), recall: 'Flofi said there is nothing like that in the user\'s account.', card: null });
+    expect(f.activity).toHaveBeenCalledExactlyOnceWith(OWN, null, expect.any(AbortSignal));
+  });
+  it('one that is a saved plan is opened and simulated through the plans, and one whose amounts are not kept is said as it is', async () => {
+    activity([run()]); await repeat(); expect(plans.prepare).toHaveBeenCalled();
+    activity([run({ workflowId: 'elsewhere' })]); expect(await repeat()).toMatchObject({ text: expect.stringContaining('cannot be read here'), card: { kind: 'PAGE', page: 'ACTIVITY' } });
+  });
+  it('an activity that could not be read is not one without swaps; the list alone is still shown for any other question', async () => {
+    f.activity.mockRejectedValue(new Error('DASHBOARD_READ_UNAVAILABLE')); expect((await repeat()).text).toMatch(/could not be read now/);
+    f.activity.mockClear(); expect(await say({ area: 'ACTIVITY', op: 'LIST' })).toMatchObject({ card: { kind: 'LIST', area: 'ACTIVITY' } }); expect(f.activity).not.toHaveBeenCalled();
+  });
 });

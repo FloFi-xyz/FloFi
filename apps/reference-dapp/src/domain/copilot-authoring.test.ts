@@ -115,7 +115,8 @@ describe('swaps', () => {
   });
   it('never infers the network, and never real funds from test-network wording', () => {
     expect(convert(action(swap({ network: null })), 'Swap 100 USDC to ETH')).toMatchObject({ kind: 'CLARIFICATION', missing: ['network'],
-      options: ['Base', 'Base Sepolia', 'Ethereum Sepolia', 'Solana', 'Solana Devnet'] });
+      // BUILD-FLOFI-PRODUCT-FIX-010 (P11): Solana has no ETH, so it is not a button of this question any more.
+      options: ['Base', 'Base Sepolia', 'Ethereum Sepolia', 'Solana Devnet'] });
     expect(convert(action(swap()), 'Swap 100 USDC to ETH').kind).toBe('CLARIFICATION');
     expect(convert(action(swap()), 'Swap 100 USDC to ETH on Base testnet').kind).toBe('CLARIFICATION');
     expect(convert(action(swap({ network: 'BASE_SEPOLIA' })), 'Swap 100 USDC to ETH').kind).toBe('CLARIFICATION');

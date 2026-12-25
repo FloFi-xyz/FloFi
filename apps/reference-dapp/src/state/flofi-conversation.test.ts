@@ -2368,3 +2368,11 @@ describe('BUILD-FLOFI-POSITION-GUARDIAN-001 (P09): the person\'s Guardians in th
   });
   it('is answered with no assistant at all', async () => { f.portfolio = async () => reply({ text: '1. **My loan**', markdown: true }); expect(last(await say('Show my Guardians')).text).toBe('1. **My loan**'); });
 });
+
+describe('BUILD-FLOFI-PRODUCT-FIX-010 (P10): the button that repeats the last swap', () => {
+  it('is the exact same request in either language, committed as any swap: nothing is simulated or signed by it', async () => {
+    render().send('Trocar 10,5 USDC por WETH na Base de novo', { pressed: true }); await flush(); store(); lifecycle(reviewedPatch); const chat = render();
+    expect(last(chat).text).toMatch(/10[.,]5 USDC/); expect(editor.workflow.nodes.filter(node => node.actionType === 'asset.swap.exact-input')).toHaveLength(1);
+    expect(simulate).not.toHaveBeenCalled(); expect(controls.authorize).not.toHaveBeenCalled();
+  });
+});

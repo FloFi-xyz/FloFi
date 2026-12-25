@@ -10,7 +10,7 @@ import { AGENT_COPY } from './agent-typed';
 import type { CopilotAgentResult, SurfaceAsk } from './copilot-agent';
 import { readAutomationCall } from './automation-rules';
 import { readGuidedCall } from './guided-flows';
-import { askedLine, awaitingAmount, BALANCE_ANSWER, DRAFT_DISMISSED, emptyConversation, finishAgentTurn, localReadFallback, looksSecret, noteSurfaceReply, phraseAgentOutcome, rebindCopilot, resolveWalletShare, restorableCopilot, restoredCopilot, saysRequestDropped, snapshotOf, startTurn, withRecall,
+import { askedLine, awaitingAmount, awaitingNetwork, BALANCE_ANSWER, DRAFT_DISMISSED, emptyConversation, finishAgentTurn, localReadFallback, looksSecret, noteSurfaceReply, phraseAgentOutcome, rebindCopilot, resolveWalletShare, restorableCopilot, restoredCopilot, saysRequestDropped, snapshotOf, startTurn, withRecall,
   type CopilotEnvironment } from './copilot-conversation';
 import { CopilotSession, act, intent } from './copilot-session.test-harness';
 import { OTHER_ADDRESS, TEST_WALLET } from './copilot-test-fixtures';
@@ -198,6 +198,12 @@ describe('a null is not settled: FloFi asks, and an older request fills nothing'
     step(s, 'swap 100 USDC to ETH', swap({ network: null, amount: '100' }));
     expect(change(s, 'on Base, 50 instead', { network: 'BASE', amount: '50' }).reply.command).toMatchObject({ input: { amount: '50', selection: { network: 'Base', from: 'USDC', to: 'ETH' } } });
     expect(step(session(), 'swap 10 USDC to ETH, not on Base', swap({ network: null, amount: '10' })).reply).toMatchObject({ kind: 'CLARIFICATION', options: expect.arrayContaining(['Arbitrum One']) });
+  });
+  it('BUILD-FLOFI-PRODUCT-FIX-010 (P11): asks the network only among those where both tokens exist, and knows which token the answer will spend', () => {
+    const s = session(), { reply } = step(s, 'troca 1.000 USDC por ETH', swap({ network: null, amount: '1000' }));
+    expect(reply.kind).toBe('CLARIFICATION'); expect(reply.options).toContain('Base'); expect(reply.options).not.toContain('Solana'); expect(awaitingNetwork(s.state)).toEqual({ asset: 'USDC' });
+    expect(step(session(), 'swap 10 USDC to USDT', swap({ network: null, amount: '10', outputAsset: 'USDT' })).reply.options).toContain('Solana');
+    step(s, 'na Base', swap({ network: 'BASE', amount: '1000' })); expect(awaitingNetwork(s.state)).toBeNull();
   });
   it('dropping the open request keeps the conversation, and touches no step of the plan', () => {
     const s = session(['swap 2 USDC to WETH on Base slippage 50 bps']);

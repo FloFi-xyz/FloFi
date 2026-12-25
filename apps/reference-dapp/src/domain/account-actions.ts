@@ -23,6 +23,7 @@ import { ACCOUNT_RECALL, accountText as text } from './account-action-text';
 import type { WalletInventoryEntry } from './wallet-inventory';
 import { figureOfAnother, type WrittenPart } from './written-number';
 import { workflowOwner } from './saved-workflow';
+import { swapButton, type LastSwap } from './last-swap';
 
 // ── What can be asked ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 export const RECIPIENT_OPS = ['LIST', 'SAVE', 'RENAME', 'CHANGE_ADDRESS', 'REMOVE'] as const;
@@ -53,7 +54,8 @@ export type AccountAsk =
   | { readonly area: 'PLANS'; readonly op: (typeof PLAN_OPS)[number] } & Labelled
   | { readonly area: 'NOTIFICATIONS'; readonly op: (typeof NOTIFICATION_OPS)[number] }
   | { readonly area: 'PREFERENCES'; readonly op: 'LANGUAGE'; readonly value: 'EN' | 'PT' } | { readonly area: 'PREFERENCES'; readonly op: 'THEME'; readonly value: 'light' | 'dark' }
-  | { readonly area: 'ACTIVITY'; readonly op: 'LIST' }
+  /** REPEAT: their last swap, to be prepared again (`last-swap.ts`). */
+  | { readonly area: 'ACTIVITY'; readonly op: 'LIST' | 'REPEAT' }
   | { readonly area: 'PAGE'; readonly page: AccountPage };
 
 /** The tools of a model (`server/copilot-account-tools.ts`), by the names it calls them. */
@@ -107,7 +109,7 @@ export function readAccountCall(tool: AccountToolName, value: unknown): AccountC
       }
       case 'manage_wallets': return { ok: true, call: { area: 'WALLETS', op: op(WALLET_OPS), ...named(), ...ecosystem() } };
       case 'manage_plans': return { ok: true, call: { area: 'PLANS', op: op(PLAN_OPS), ...named() } };
-      case 'show_activity': return { ok: true, call: { area: 'ACTIVITY', op: 'LIST' } };
+      case 'show_activity': return { ok: true, call: { area: 'ACTIVITY', op: among(raw, 'repeat', ['SWAP'] as const) ? 'REPEAT' : 'LIST' } };
       case 'open_page': return { ok: true, call: { area: 'PAGE', page: required(among(raw, 'page', ACCOUNT_PAGES), 'page', ACCOUNT_PAGES) } };
       case 'manage_settings': {
         const chosen = op(SETTING_OPS);
@@ -123,7 +125,7 @@ export function accountAskOf(value: unknown): AccountAsk | null {
   if (!record(value)) return null;
   const { ref, area, op } = value, name = record(ref) && typeof ref.name === 'string' ? ref.name : undefined, marker = record(ref) && typeof ref.marker === 'number' ? ref.marker : undefined;
   const flat = { ...value, ref: marker === undefined ? name : marker ? `[#${marker}]` : SAVED_RECIPIENT_MARKER, place: record(ref) ? ref.place : undefined, which: record(ref) ? ref.which : undefined };
-  const read = area === 'RECIPIENTS' ? readAccountCall('manage_recipients', flat) : area === 'WALLETS' ? readAccountCall('manage_wallets', flat) : area === 'PLANS' ? readAccountCall('manage_plans', flat) : area === 'ACTIVITY' ? readAccountCall('show_activity', {})
+  const read = area === 'RECIPIENTS' ? readAccountCall('manage_recipients', flat) : area === 'WALLETS' ? readAccountCall('manage_wallets', flat) : area === 'PLANS' ? readAccountCall('manage_plans', flat) : area === 'ACTIVITY' ? readAccountCall('show_activity', op === 'REPEAT' ? { repeat: 'SWAP' } : {})
     : area === 'PAGE' ? readAccountCall('open_page', flat) : area === 'NOTIFICATIONS' ? readAccountCall('manage_settings', { op: op === 'STATUS' ? 'TELEGRAM_STATUS' : op }) : area === 'PREFERENCES' && typeof value.value === 'string' ? readAccountCall('manage_settings', { op, value: value.value.toUpperCase() }) : null;
   return read?.ok && read.call.area === area && (!('op' in read.call) || read.call.op === op) ? read.call : null;
 }
@@ -152,6 +154,7 @@ export type AccountFacts = {
     /** The automations that run each plan, by the plan's id. Null: not read, so none is claimed. */ readonly bound: Readonly<Record<string, readonly string[]>> | null;
     readonly canvas: { readonly id: string; /** Null: nobody named it. */ readonly name: string | null; readonly steps: number; readonly settingUp: boolean; readonly incomplete: boolean; /** Null: the saved plans of its wallet were not read, so nobody may say either. */ readonly saved: boolean | null; readonly owner: PlanOwner | null };
     /** Why another plan cannot take the place of the one on the Canvas now (`openingRefusal`), or null. */ readonly opening: 'POSITION_WORKFLOW_EXECUTING' | 'GUARDIAN_PREPARE_WORKFLOW_UNFINISHED' | null };
+  /** Only when the last swap was asked for. */ readonly lastSwap?: LastSwap;
   /** Tokens this conversation listed or studied, beside the ones in FloFi's own catalogs. */ readonly tokens?: readonly { readonly address: string; readonly symbol: string }[];
 };
 const UPPER = { evm: 'EVM', solana: 'SOLANA' } as const;
@@ -206,7 +209,8 @@ export type AccountCard =
 /** A card in the conversation. `proposalId` names the act its button does, so a second press never does it twice. `key`: whose it is (`portfolioKeyOf`), so another account or wallet never sees it. */
 export type AccountCardRecord = { readonly proposalId: string; readonly key: string; readonly card: AccountCard };
 type Said = { readonly text: string; readonly recall: string };
-export type AccountResolution = { readonly kind: 'DO'; readonly write: AccountWrite } | { readonly kind: 'CARD' | 'SHOW'; readonly card: AccountCard } & Said | { readonly kind: 'ASK' | 'REFUSED'; readonly card: AccountCard | null; /** The one it is about, when that was found: the answer to the question is of it, whatever the card shows. */ readonly about?: string } & Said;
+export type AccountResolution = { readonly kind: 'DO'; readonly write: AccountWrite } | { readonly kind: 'CARD' | 'SHOW'; readonly card: AccountCard } & Said | { readonly kind: 'ASK' | 'REFUSED'; readonly card: AccountCard | null; /** The one it is about, when that was found: the answer to the question is of it, whatever the card shows. */ readonly about?: string;
+  /** Buttons of FloFi's own: each is an ordinary request, read again when it is pressed. */ readonly options?: readonly string[] } & Said;
 
 // ── Finding what it is about ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const PICK_MAX = 8;
@@ -526,6 +530,18 @@ function plans(asked: Extract<AccountAsk, { readonly area: 'PLANS' }>, facts: Ac
   }
 }
 
+/** Their last swap, to be prepared again: shown with one button that asks for the same swap (its own quote, Review and signature), or the plain reason there is none. */
+function lastSwap(facts: AccountFacts, language: Language): AccountResolution {
+  const last = facts.lastSwap ?? { kind: 'UNREAD' }, { owner, several } = facts.plans, wallet = several && owner ? short(owner.address) : null, activity: AccountCard = { kind: 'PAGE', page: 'ACTIVITY' };
+  switch (last.kind) {
+    case 'MADE': return { kind: 'ASK', text: text.lastSwap(last.swap, last.at, wallet, language), card: null, recall: ACCOUNT_RECALL.REPEAT, options: [swapButton(last.swap, language)] };
+    case 'PLAN': return plans({ area: 'PLANS', op: 'PREPARE' }, facts, language, last.planId);
+    case 'NONE': return { kind: 'REFUSED', text: text.noSwap(wallet, language), card: null, recall: ACCOUNT_RECALL.NOTHING };
+    case 'UNREADABLE': return refuse(text.swapUnreadable(last.at, language), activity);
+    case 'UNREAD': return refuse(text.swapUnread(language), activity);
+  }
+}
+
 /**
  * What FloFi does with one ask, from what is known now. `picked`: the one the person pressed on the card that asked which. DO runs at once because the person's own words said all of it and it can be
  * taken back; a CARD waits for its one button; everything else only tells them something.
@@ -538,7 +554,8 @@ export function resolveAccountAsk(asked: AccountAsk, facts: AccountFacts, langua
     case 'NOTIFICATIONS': return { kind: asked.op === 'STATUS' ? 'SHOW' : 'CARD', text: text.telegram(asked.op, language), card: { kind: 'TELEGRAM', op: asked.op }, recall: asked.op === 'STATUS' ? ACCOUNT_RECALL.SHOWN : ACCOUNT_RECALL.CARD };
     case 'PREFERENCES': return asked.op === 'LANGUAGE' ? asked.value === facts.language ? { kind: 'REFUSED', text: text.languageIs(asked.value), card: null, recall: ACCOUNT_RECALL.ALREADY } : { kind: 'DO', write: { op: 'LANGUAGE', value: asked.value } }
       : asked.value === facts.theme ? { kind: 'REFUSED', text: text.themeIs(asked.value, language), card: null, recall: ACCOUNT_RECALL.ALREADY } : { kind: 'DO', write: { op: 'THEME', value: asked.value } };
-    case 'ACTIVITY': return !facts.plans.owner ? confirm({ op: 'WALLET_CONNECT', key: null, label: null, address: null, ecosystem: null }, language) : show(text.activity(facts.plans.several ? short(facts.plans.owner.address) : null, language), { kind: 'LIST', area: 'ACTIVITY' });
+    case 'ACTIVITY': if (asked.op === 'REPEAT' && facts.plans.owner) return lastSwap(facts, language);
+      return !facts.plans.owner ? confirm({ op: 'WALLET_CONNECT', key: null, label: null, address: null, ecosystem: null }, language) : show(text.activity(facts.plans.several ? short(facts.plans.owner.address) : null, language), { kind: 'LIST', area: 'ACTIVITY' });
     case 'PAGE': return show(text.page(asked.page, language), { kind: 'PAGE', page: asked.page }, ACCOUNT_RECALL.PAGE);
   }
 }

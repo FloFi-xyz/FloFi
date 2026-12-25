@@ -1829,6 +1829,13 @@ export function awaitingAmount(state: CopilotConversation): AwaitingAmount | nul
     ...action.type === 'SWAP' && action.outputAsset && action.outputAsset !== 'OTHER' && settled('outputAsset', action.outputAsset) ? { canBridge: true as const } : {},
     ...draft.relative ? { relative: draft.relative } : {} };
 }
+/** BUILD-FLOFI-PRODUCT-FIX-010 (P11): the token FloFi's open question is about to spend, while that question is only on which network. Null for any other question, and for one of several steps. */
+export function awaitingNetwork(state: CopilotConversation): { readonly asset: string } | null {
+  const draft = state.draft, expected = draft?.expected ?? [];
+  if (!draft?.question || draft.intent.kind !== 'ACTION' || expected.length !== 1 || expected[0] !== 'network' && expected[0] !== 'sourceNetwork' || draft.extras?.planned || draft.extras?.target) return null;
+  const { action } = draft.intent, asset = action.type === 'SWAP' ? action.inputAsset : action.type === 'BRIDGE' || action.type === 'TRANSFER' || action.type === 'SUPPLY' ? action.asset : null;
+  return asset && asset !== 'OTHER' ? { asset } : null;
+}
 /** Complete only the engine's grounded wallet amount slot. Never add a fictitious user turn, or give balance data
  * to the model for clarification. The resulting exact-input proposal takes the normal simulation and review path. */
 export function resolveWalletShare(state: CopilotConversation, env: CopilotEnvironment, portfolio: import('./wallet-portfolio').WalletPortfolio,

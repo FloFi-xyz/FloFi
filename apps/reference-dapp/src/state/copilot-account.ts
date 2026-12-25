@@ -11,9 +11,11 @@ import { readTheme, selectTheme } from '../accounts/account-theme';
 import { useFloFiPrivy } from '../accounts/privy-context';
 import { accountState, bitcoinWalletList, removeAccountWallet, renameAccountWallet, type AccountState } from '../app/account-action';
 import { AUTOMATIONS_OFF, automationSnapshot } from '../app/automation-reads';
+import { dashboardRunDetail, dashboardSnapshot } from '../app/dashboard-reads';
 import { openWorkflow } from '../app/workflow-action';
 import { accountAbout, ownWallets, planOwnerKey, resolveAccountAsk, type AccountAsk, type AccountCard, type AccountCardRecord, type AccountFacts, type AccountResolution, type AccountWrite, type OwnWallet, type PlanOwner } from '../domain/account-actions';
 import { ACCOUNT_RECALL, accountProblem } from '../domain/account-action-text';
+import { readLastSwap, type LastSwap } from '../domain/last-swap';
 import { bitcoinToRead } from '../domain/portfolio-request';
 import { ecosystemOfAddress } from '../domain/saved-recipients';
 import { canonicalWalletAddress, walletInventory, type ActiveWallet, type WalletInventoryEntry } from '../domain/wallet-inventory';
@@ -34,7 +36,7 @@ import { useWorkflow } from './workflow-store';
 /** One message's own part of an ask. `id`: what its change is asked under, and what its card's record must carry as `proposalId` (`randomBase32()`), so a second try never does it twice. */
 export type AccountAskContext = Pick<AccountFacts, 'words' | 'masks' | 'tokens'> & { readonly id: string; readonly language: Language };
 /** What to say. `left`: the conversation is not the one on screen any more (a new plan starts its own), so nothing is said. */
-export type AccountAnswer = { readonly text: string; readonly recall: string; readonly card: AccountCard | null; readonly left?: true };
+export type AccountAnswer = { readonly text: string; readonly recall: string; readonly card: AccountCard | null; /** Buttons of FloFi's own under the answer: each is an ordinary request. */ readonly options?: readonly string[]; readonly left?: true };
 /** What the cards draw, as the page holds it now. */
 export type AccountView = { readonly recipients: SavedRecipientsState; readonly wallets: readonly OwnWallet[]; readonly plans: PlanShell; /** Two wallets are connected, so a list of one wallet's says which. */ readonly several: boolean;
   readonly notifications: AccountShell['notifications'] };
@@ -47,6 +49,7 @@ export type CopilotAccount = {
 
 /** What each kind of ask reads, and nothing it does not need. */
 export type AccountReaders = { recipients(): Promise<SavedRecipientsState>; wallets(bitcoin: boolean): Promise<AccountFacts['wallets']>; plans(): Promise<PlanShell>; bound(owner: PlanOwner): Promise<AccountFacts['plans']['bound']>; several(): boolean;
+  /** The last swap of a wallet, read from its activity. */ lastSwap(owner: PlanOwner, plans: ReadonlySet<string>): Promise<LastSwap>;
   readonly language: Language; theme(): 'light' | 'dark' };
 const NO_CONTACTS: SavedRecipientsState = { status: 'IDLE', recipients: [], code: null };
 const NO_CANVAS: AccountFacts['plans']['canvas'] = { id: '', name: null, steps: 0, settingUp: false, incomplete: false, saved: false, owner: null };
@@ -62,8 +65,9 @@ export async function accountFacts(ask: AccountAsk, { words, masks, tokens }: Pi
     const owners = [...new Map([owner, canvas.owner].flatMap(item => item ? [[planOwnerKey(item), item] as const] : [])).values()], read = await Promise.all(owners.map(item => readers.bound(item)));
     bound = read.some(item => item === null) ? null : Object.assign({}, ...read) as AccountFacts['plans']['bound'];
   }
+  const swapped = area === 'ACTIVITY' && ask.op === 'REPEAT' && owner ? await readers.lastSwap(owner, new Set((shell?.items ?? []).filter(item => item.saved).map(item => item.workflowId))) : null;
   const { status, recipients = [] } = contacts ?? {};
-  return { words, masks, ...tokens ? { tokens } : {}, ...last ? { last } : {}, language: readers.language, theme: readers.theme(),
+  return { words, masks, ...swapped ? { lastSwap: swapped } : {}, ...tokens ? { tokens } : {}, ...last ? { last } : {}, language: readers.language, theme: readers.theme(),
     recipients: { state: status === 'READY' || status === 'SIGNED_OUT' || status === 'UNAVAILABLE' ? status : 'UNREAD', list: status === 'READY' ? recipients : [] },
     wallets: wallets ?? { list: [], managed: false, unread: false },
     plans: { state: !owner ? 'NO_WALLET' : shell?.error === 'WALLET_SESSION_REQUIRED' ? 'VERIFY' : shell?.items ? 'READY' : 'UNREAD', owner, several: readers.several(), bound, canvas, opening: shell?.opening ?? null,
@@ -80,7 +84,7 @@ export async function boundPlans(owner: PlanOwner, read = (signal: AbortSignal) 
     return by;
   } catch (cause) { return none(cause instanceof Error ? cause.message : ''); }
 }
-const BOUND_WAIT_MS = 5_000, SETTLE_MS = 3_000, STEP_MS = 100, BITCOIN_WAIT_MS = 2_500;
+const ACTIVITY_WAIT_MS = 10_000, BOUND_WAIT_MS = 5_000, SETTLE_MS = 3_000, STEP_MS = 100, BITCOIN_WAIT_MS = 2_500;
 /** Waits, a moment at most, while the page is still restoring the wallets or reading the plans, so an ask made as it opens is not told that there are none. */
 async function until(ready: () => boolean): Promise<void> { for (let waited = 0; waited < SETTLE_MS && !ready(); waited += STEP_MS) await new Promise(resolve => setTimeout(resolve, STEP_MS)); }
 
@@ -166,6 +170,7 @@ export function useCopilotAccount({ scope: verified, conversation = '', shell }:
     /** `over`: told when an answer says that the browser is signed in to another account. */
     const readersFor = (mine: string | null, over: () => void): AccountReaders => ({ recipients: async () => { const read = await loadSavedRecipients({ ifStale: true, scope: mine }); if (read.code === 'ACCOUNT_SESSION_CHANGED') over(); return read; }, bound: owner => boundPlans(owner), language: latest.current.language, theme: readTheme,
       several: () => Boolean(latest.current.evm.account && latest.current.solana.session),
+      lastSwap: (owner, plans) => readLastSwap(owner.address, plans, { snapshot: (address, cursor) => dashboardSnapshot(address, cursor, AbortSignal.timeout(ACTIVITY_WAIT_MS)), detail: (address, runId) => dashboardRunDetail(address, runId, AbortSignal.timeout(ACTIVITY_WAIT_MS)) }),
       wallets: async withBitcoin => {
         await until(() => !latest.current.evm.restoring && !latest.current.solana.restoring);
         const read = mine ? await readAccount(withBitcoin, mine) : null, account = typeof read === 'string' ? null : read, known = account ?? accountHeld();
@@ -194,7 +199,7 @@ export function useCopilotAccount({ scope: verified, conversation = '', shell }:
           // A button that saves the plan on the Canvas first would never work while its wallet is not verified here: that is said, and the button says what is lost.
           const { card } = decided, { id, owner } = facts.plans.canvas, write = card?.kind === 'CONFIRM' && 'leaves' in card.write && card.write.leaves.as === 'KEPT' ? card.write : null;
           return write && owner && await portsFor(mine).verified(owner, id).catch(() => null) === false
-            ? { text: canvasUnverified(owner.address, context.language), recall: decided.recall, card: { kind: 'CONFIRM', write: { ...write, leaves: { as: 'LOST' } } } } : { text: decided.text, recall: decided.recall, card };
+            ? { text: canvasUnverified(owner.address, context.language), recall: decided.recall, card: { kind: 'CONFIRM', write: { ...write, leaves: { as: 'LOST' } } } } : { text: decided.text, recall: decided.recall, card, ...'options' in decided && decided.options ? { options: decided.options } : {} };
         }
         const outcome = await act(context.id, decided.write, context.language, mine, of);
         // Nobody knows whether it was done: the same change waits on a card, under the same id, and pressing it reads what is there before it writes.

@@ -16,6 +16,7 @@ import { aboutLiquidity, askedAloud } from '../domain/portfolio-intent';
 import { bitcoinToRead } from '../domain/portfolio-request';
 import { bareReply, contactsNamed, failureText, holdsLinkCode, purchaseIssue, looksSecret, mentionsPrivacyKey, privacyUnavailable, requestsPrivacy, restNotDone, batchPaymentConfirmation, planBinding, type CopilotReply, type PlanBinding } from '../domain/copilot-conversation';
 import { ACCOUNT_RECALL } from '../domain/account-action-text';
+import { swapButtonRequest } from '../domain/last-swap';
 import { ACCOUNT_CARDS_MAX, keptAccountCards, type AccountAsk, type AccountCard, type AccountCardRecord } from '../domain/account-actions';
 import { proposalRecall, same as sameRule, type AutomationCall } from '../domain/automation-rules';
 import { conditionText, expressionLine, scheduleText } from '../automations/explain';
@@ -250,7 +251,7 @@ const NO_CARDS: AgentCards = Object.freeze({ proposals: [], calls: [], account: 
 /** What a report of a saved automation says that ends its card: what the button did is done, and drawing the call again would do it once more on the new value. */
 const SETTLED: ReadonlySet<string> = new Set([AUTOMATION_RECALL.CHANGE, AUTOMATION_RECALL.PAUSE, AUTOMATION_RECALL.RESUME, AUTOMATION_RECALL.ARCHIVE, AUTOMATION_RECALL.CREATED]);
 /** The answers about the account after which nothing was done yet, or nothing will be: what follows in the same message may have needed it. */
-const ACCOUNT_OPEN: ReadonlySet<string> = new Set([ACCOUNT_RECALL.EXISTS, ACCOUNT_RECALL.NOTHING, ACCOUNT_RECALL.CARD, ACCOUNT_RECALL.CHOICE, ACCOUNT_RECALL.ASKED, ACCOUNT_RECALL.REFUSED, ACCOUNT_RECALL.FAILED, ACCOUNT_RECALL.UNKNOWN]);
+const ACCOUNT_OPEN: ReadonlySet<string> = new Set([ACCOUNT_RECALL.EXISTS, ACCOUNT_RECALL.REPEAT, ACCOUNT_RECALL.NOTHING, ACCOUNT_RECALL.CARD, ACCOUNT_RECALL.CHOICE, ACCOUNT_RECALL.ASKED, ACCOUNT_RECALL.REFUSED, ACCOUNT_RECALL.FAILED, ACCOUNT_RECALL.UNKNOWN]);
 /** FloFi's words over the card of a saved automation. The card has read nothing yet when they are said, so they claim nothing: it may find no change to make, or nothing that waits. */
 const CALL_TEXT: Readonly<Record<'CHANGE' | 'REPLACE' | 'PENDING', Readonly<Record<ConversationLanguage, string>>>> = { CHANGE: { EN: 'The change you asked for:', PT: 'A mudança que você pediu:' },
   REPLACE: { EN: 'You already created it. The change you asked for:', PT: 'Você já criou essa automação. A mudança que você pediu:' }, PENDING: { EN: 'What is waiting for you:', PT: 'O que está esperando por você:' } };
@@ -1213,7 +1214,7 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
     if (asked.area === 'PREFERENCES' && asked.op === 'LANGUAGE' && answer?.recall && !ACCOUNT_OPEN.has(answer.recall)) spoken.current = { language: asked.value, chosen: true };
     const text = answer ? answer.text : language === 'PT' ? 'O FloFi não conseguiu ler sua conta agora. Nada mudou.' : 'FloFi could not read your account now. Nothing changed.', recall = answer ? answer.recall : ACCOUNT_RECALL.REFUSED;
     // A dialog the person closed says nothing.
-    if (text) append(turn.scope, { role: 'ai', text, ...recall ? { recall } : {}, ...accountRecord(id, answer?.card ?? null) });
+    if (text) append(turn.scope, { role: 'ai', text, ...recall ? { recall } : {}, ...answer?.options?.length ? { options: answer.options } : {}, ...accountRecord(id, answer?.card ?? null) });
     return { done: Boolean(recall) && !ACCOUNT_OPEN.has(recall), recall: recall || null, ...moved ? { moved: true } : {} };
   }
   /** Waits until what was just asked of the plan is on it and confirmed (`pendingCommit`), a moment at most, so the next thing of the same message is about the plan as it is then. `once`: at least one render. */
@@ -2289,6 +2290,8 @@ export function useFlofiConversation({ owner, epoch, bridge, direct, interfaceLa
   async function handle(turn: Turn, text: string, sent: Sent = TYPED) {
     const { scope } = turn, agent = copilot.agentReady ? await copilot.agentReady() : false;
     if (scope !== session.current) return;
+    // P10 (BUILD-FLOFI-PRODUCT-FIX-010): the button that repeats the last swap stands for that exact request, in either language.
+    if (sent.pressed || sent.offered) text = swapButtonRequest(text) ?? text;
     // P06: the choice offered beside an unfinished workflow answers for the request that was held with it.
     const waiting = held.current?.workflowId === latest.current.state.workflow.workflowId ? held.current : null, offered = (key: 'startSeparate' | 'addToThis') => text === conversationCopy('EN')[key] || text === conversationCopy('PT')[key];
     const separate = Boolean(waiting && offered('startSeparate'));

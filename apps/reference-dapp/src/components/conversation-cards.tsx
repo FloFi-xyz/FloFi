@@ -8,6 +8,8 @@ import { sumByAsset, type ConversationLanguage, type ConversationReview } from '
 import { shortDecimal } from '../domain/review-block';
 import { isIncludedNetworkFee, paidToPimlicoNote } from '../domain/gas-payment';
 import { networkChoiceOptions, networkOfOption } from '../domain/approved-ux';
+import { networkFunds } from '../domain/network-funds';
+import { useKeptPortfolio } from '../appv2/portfolio-store';
 import { useOptionalBuild009Wallet } from '../state/build009-wallet-store';
 import { walletChainRef } from '../wallet/evm-networks';
 import { integrationOf, NetworkBrandIcon, ProviderMark } from './brand-icon';
@@ -28,19 +30,23 @@ export function orderNetworkChoices(options: readonly string[], walletChain: str
  * the answer text FloFi offered, as a chip did before; the wallet's network is tagged "Your wallet" but never selected for the person. The
  * wallet's network is read (read-only) from the shell's EVM wallet where one is provided; `walletChain` (a CAIP-2 chain) overrides it.
  */
-export function NetworkChoices({ options, walletChain, disabled, onPick }: { options: readonly string[]; walletChain?: string | null | undefined; disabled?: boolean | undefined;
+export function NetworkChoices({ options, walletChain, disabled, spends = null, onPick }: { options: readonly string[]; walletChain?: string | null | undefined; disabled?: boolean | undefined;
+  /** P11 (BUILD-FLOFI-PRODUCT-FIX-010): the token the request spends, so each network says what the wallet holds of it, and that it holds none when so. */ spends?: string | null | undefined;
   onPick(option: string): void }) {
-  const { t: tr } = useLocale();
-  const tag = useId();
-  const wallet = useOptionalBuild009Wallet();
+  const { t: tr, language } = useLocale();
+  const tag = useId(), funded = useId();
+  const wallet = useOptionalBuild009Wallet(), { portfolio, failed } = useKeptPortfolio();
+  const funds = spends ? networkFunds(options, spends, failed ? null : portfolio, language === 'PT' ? 'PT' : 'EN') : null;
   const ordered = orderNetworkChoices(options, walletChain === undefined ? walletChainRef(wallet?.chainId) : walletChain);
   return <div className="conversation-network-choices" role="group" aria-label={tr('Choose a network')}>
-    {ordered.options.map(option => {
-      const walletNetwork = option === ordered.wallet;
+    {funds?.none && <p className="conversation-network-funds" role="note">{tr('Your wallet holds no {0} on these networks. Buy or bring {0} first, or swap another token.', spends!)}</p>}
+    {ordered.options.map((option, index) => {
+      const walletNetwork = option === ordered.wallet, balance = funds?.held.get(option) ?? null;
       return <button key={option} type="button" className="conversation-network-choice" data-wallet={walletNetwork || undefined} disabled={disabled}
-        aria-label={option} aria-describedby={walletNetwork ? tag : undefined} onClick={() => onPick(option)}>
+        aria-label={option} aria-describedby={[...walletNetwork ? [tag] : [], ...balance ? [`${funded}-${index}`] : []].join(' ') || undefined} onClick={() => onPick(option)}>
         <span className="conversation-network-icon" aria-hidden="true"><NetworkBrandIcon network={networkOfOption(option)?.name ?? option}/></span>
         <span className="conversation-network-name">{option}</span>
+        {balance && <span id={`${funded}-${index}`} className="conversation-network-balance">{balance}</span>}
         {walletNetwork && <span id={tag} className="conversation-network-wallet">{tr('Your wallet')}</span>}
       </button>;
     })}

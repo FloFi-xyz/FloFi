@@ -192,7 +192,7 @@ export function CopilotPanel({ conversation, interactive = true, owner = null, p
           {message.review && message.notes && message.notes.length > 0 && <ul className="copilot-notes">{message.notes.map((note, at) => <li key={at}>{tl(note)}</li>)}</ul>}
           {message.question && <p className="conversation-question"><strong>{tl(message.question)}</strong></p>}
           {(message.review || message.question) && options && options.length > 0 && <ChatActions options={options} verbatim={message.verbatim} busy={busy} onPick={pick}/>}
-          {networks && <NetworkChoices options={networks} disabled={busy} onPick={pick}/>}
+          {networks && <NetworkChoices options={networks} disabled={busy} spends={written === last ? copilot.awaitingNetwork?.()?.asset ?? null : null} onPick={pick}/>}
           {written === asker && shortcuts && <AmountShortcuts key={JSON.stringify([shortcuts.evm, shortcuts.solana, shortcuts.request])} request={shortcuts.request} evm={shortcuts.evm} solana={shortcuts.solana} workflow={shortcuts.workflow}
             disabled={busy || !interactive} stillOpen={stillOpen(shortcuts.request)} onPick={amount => send(amount, { pressed: true, balance: true, from: written.id })}/>}
         </SpokenLanguage> : <p>{message.role === 'you' ? message.text : tl((index === 0 && copilot.enabled && copilotIntro(copilot.mode, conversation.direct)) || message.text, ...message.params ?? [])}</p>}

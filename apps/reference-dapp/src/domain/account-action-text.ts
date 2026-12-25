@@ -7,12 +7,14 @@ import { say } from '../automations/expression';
 import type { Language } from '../i18n/language';
 import type { AccountPage, AccountWrite, AccountAsk, PlanLeft } from './account-actions';
 import type { SavedRecipientEcosystem } from './saved-recipients';
+import type { SwapMade } from './last-swap';
 
 type Area = 'RECIPIENTS' | 'WALLETS' | 'PLANS';
 type Words = readonly [en: string, pt: string];
 /** What a model may read of these messages when the conversation goes back to it: what kind of thing happened, never what was in it. */
 export const ACCOUNT_RECALL = Object.freeze({
   SHOWN: 'Flofi showed the user what they asked for of their own account. It is private and is not repeated here.', NOTHING: 'Flofi said there is nothing like that in the user\'s account.',
+  REPEAT: 'Flofi showed the user their last swap, which is private, and a button that prepares the same one again. Nothing was prepared yet.',
   EXISTS: 'Flofi said that address is already saved, under a name of the user\'s own.', ALREADY: 'Flofi said it is already that way.', PAGE: 'Flofi showed the user a button that opens the page they asked for.',
   CARD: 'Flofi showed the user a card with the change they asked for. Only the button on it does it, and its contents are private.', CHOICE: 'Flofi asked the user to choose on the screen which one they mean.',
   ASKED: 'Flofi asked the user for what is missing or not valid in a request about their account.', REFUSED: 'Flofi said why it could not do that in the user\'s account. Nothing was changed.',
@@ -109,6 +111,16 @@ export const accountText = {
   languageIs: (value: Language) => say(value, 'FloFi is already in English.', 'O FloFi já está em português.'),
   themeIs: (value: 'light' | 'dark', language: Language) => value === 'dark' ? say(language, 'FloFi is already dark.', 'O FloFi já está escuro.') : say(language, 'FloFi is already light.', 'O FloFi já está claro.'),
   activity: (wallet: string | null, language: Language) => say(language, `Your latest activity${wallet ? ` in wallet ${wallet}` : ''}.`, `Sua atividade mais recente${wallet ? ` na carteira ${wallet}` : ''}.`),
+  lastSwap: ({ amount, from, to, network }: SwapMade, at: string | null, wallet: string | null, language: Language) => { const when = at ? accountText.when(at, language) : '';
+    return say(language, `Your last swap${wallet ? ` in wallet ${wallet}` : ''}: ${amount} ${from} to ${to} on ${network}${when ? `, ${when}` : ''}. Prepare the same one again? It gets a new quote, and you review and sign it.`,
+      `Seu último swap${wallet ? ` na carteira ${wallet}` : ''}: ${amount.replace('.', ',')} ${from} por ${to} na ${network}${when ? `, ${when}` : ''}. Quer montar o mesmo de novo? Ele recebe uma cotação nova, e você revisa e assina.`); },
+  noSwap: (wallet: string | null, language: Language) => say(language, `${wallet ? `Wallet ${wallet}` : 'This wallet'} has no completed swap in FloFi yet. To prepare one, tell me the network, the two tokens and the amount.`,
+    `${wallet ? `A carteira ${wallet}` : 'Essa carteira'} ainda não fez nenhum swap pela FloFi. Para montar um, me diga a rede, os dois tokens e o valor.`),
+  swapUnreadable: (at: string | null, language: Language) => { const when = at ? accountText.when(at, language) : '';
+    return say(language, `Your last swap${when ? `, ${when},` : ''} is in your activity, but its tokens and amount cannot be read here. Tell me them and the network, and I prepare it again.`,
+      `Seu último swap${when ? `, de ${when},` : ''} está na sua atividade, mas os tokens e o valor dele não podem ser lidos aqui. Me diga quais foram e a rede, e eu monto de novo.`); },
+  swapUnread: (language: Language) => say(language, 'Your activity could not be read now, so I do not know which swap was the last one. Nothing changed. Try again, or tell me the network, the two tokens and the amount.',
+    'Não consegui ler a sua atividade agora, então não sei qual foi o último swap. Nada mudou. Tente de novo ou me diga a rede, os dois tokens e o valor.'),
   page: (page: AccountPage, language: Language) => PAGE_NOTE[page] ? say(language, ...PAGE_NOTE[page]!) : say(language, `Open ${PAGES[page][0]} here.`, `Abra ${PAGES[page][1]} aqui.`),
   confirm: (write: AccountWrite, language: Language): string => {
     switch (write.op) {
