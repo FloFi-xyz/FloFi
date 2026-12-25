@@ -4528,6 +4528,10 @@
     "cloud-runtime.certificate-0049.pg": {
       "path": "packages/cloud-runtime/test/certificate-0049.pg.test.ts",
       "stage": "postgres"
+    },
+    "app.domain.bitcoin-fee": {
+      "path": "apps/reference-dapp/src/domain/bitcoin-fee.test.ts",
+      "stage": "unit"
     }
   },
   "requiredUnitSuites": [
@@ -4986,7 +4990,8 @@
     "app.domain.bitcoin-batch-payment",
     "app.domain.exported-keys",
     "app.server.bitcoin-wallet.transfer-recovery",
-    "workflow-contracts.bitcoin-batch-payment"
+    "workflow-contracts.bitcoin-batch-payment",
+    "app.domain.bitcoin-fee"
   ],
   "modules": [
     {
@@ -5346,7 +5351,8 @@
         "app.components.dashboard.bitcoin-connect",
         "app.components.dashboard.bitcoin-send",
         "app.domain.bitcoin-batch-payment",
-        "app.server.bitcoin-wallet.transfer-recovery"
+        "app.server.bitcoin-wallet.transfer-recovery",
+        "app.domain.bitcoin-fee"
       ],
       "gaps": [
         "Live Privy is unverified: the suites verify real ES256 access tokens with the official @privy-io/node SDK against a local key, and the browser suite uses the MOCKED loopback Privy stand-in (e2e/privy-emulator.ts). They certify FloFi's verification, linking, isolation and signing-gate rules, not Privy itself; docs/deploy/LIVE-VERIFICATION-PRIVY.md is the owner's live check.",

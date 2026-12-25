@@ -3,7 +3,7 @@
  * BUILD-BITCOIN-WALLET-005 (P01/P02): UniSat, Xverse and Leather through their documented providers, each a double here: which address each gives, what each
  * is asked to sign, and that another account, another network, a Taproot address kept for Ordinals or a shared vault never signs for the reviewed address.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { bitcoinConnector, BITCOIN_CONNECTOR_LIST, holdsAddress, signWith, walletCode, type BitcoinConnectorId } from './bitcoin-connectors';
 
 const server = vi.hoisted(() => ({ begin: vi.fn(), finish: vi.fn() }));

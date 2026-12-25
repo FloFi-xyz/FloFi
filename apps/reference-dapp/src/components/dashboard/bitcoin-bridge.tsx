@@ -12,7 +12,7 @@ import { revalidatePortfolio } from '../../appv2/portfolio-store';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { BITCOIN_ORIGIN_RELAY_OUTPUTS, UNIVERSAL_NETWORKS, UNIVERSAL_SOURCE_NETWORK_KEYS, type UniversalSourceNetworkKey } from '@defi-workflow-engine/workflow-contracts';
 import { bitcoinBridgeBegin, bitcoinBridgeInfo, bitcoinBridgeList, bitcoinBridgeObserve, bitcoinBridgeReview, bitcoinBridgeSimulate, bitcoinBridgeStatus,
-  bitcoinBridgeSubmit, bitcoinBridgeWalletFailure, bitcoinTransferSpendable } from '../../app/bitcoin-transfer-action';
+  bitcoinBridgeSubmit, bitcoinBridgeWalletFailure, bitcoinTransferInvalidate, bitcoinTransferSpendable } from '../../app/bitcoin-transfer-action';
 import { formatBtc, parseBitcoinAmount, type BitcoinTransferAmount } from '../../domain/bitcoin-amount';
 import { BITCOIN_BRIDGE_STATUS_LABELS, bitcoinBridgeLinks, bitcoinBridgeObserving } from '../../domain/bitcoin-bridge-status';
 import type { BitcoinOriginLockedRequest } from '../../domain/bitcoin-bridge-authoring';
@@ -120,8 +120,13 @@ export function BitcoinBridge({ owner, wallet = 'UNISAT', currentPrivyToken, def
     const sats = parseBitcoinAmount(typed, unit);
     return sats ? { kind: 'SATS', sats } : fail('BITCOIN_TRANSFER_AMOUNT_INVALID');
   }
-  const quote = () => act(async () => {
+  /** P05: what changes the deposit ends its Review, here and on the server: the deposit is an ordinary transfer run, so an older quote can no longer be signed. */
+  const drop = () => {
+    if (record?.status === 'REVIEW_READY') void bitcoinTransferInvalidate(record.review.deposit.transferId).catch(() => undefined);
     setRecord(null);
+  };
+  const quote = () => act(async () => {
+    drop();
     if (!fee) return fail('BITCOIN_TRANSFER_FEE_RATE_INVALID');
     const output = outputs[asset] ?? outputs[0]!;
     const outputAsset: BitcoinBridgeLockedRequest['outputAsset'] = locked ? locked.outputAsset
@@ -166,24 +171,24 @@ export function BitcoinBridge({ owner, wallet = 'UNISAT', currentPrivyToken, def
     <div className={styles.controls}>
       <label>{t('Destination network')}<select value={destination} disabled={busy || Boolean(locked)} onChange={event => {
         const key = event.target.value as UniversalSourceNetworkKey;
-        setDestination(key); setAsset(0); setRecord(null);
+        setDestination(key); setAsset(0); drop();
         setRecipient((UNIVERSAL_NETWORKS[key].ecosystem === 'SOLANA' ? defaultRecipients.SOLANA : defaultRecipients.EVM) ?? '');
       }}>{UNIVERSAL_SOURCE_NETWORK_KEYS.map(key => <option key={key} value={key}>{UNIVERSAL_NETWORKS[key].name}</option>)}</select></label>
-      <label>{t('Receive')}<select value={locked ? lockedAssetIndex : asset} disabled={busy || Boolean(locked)} onChange={event => { setAsset(Number(event.target.value)); setRecord(null); }}>
+      <label>{t('Receive')}<select value={locked ? lockedAssetIndex : asset} disabled={busy || Boolean(locked)} onChange={event => { setAsset(Number(event.target.value)); drop(); }}>
         {outputs.map((o, index) => <option key={o.symbol} value={index}>{o.symbol}</option>)}</select></label>
     </div>
     {locked ? <p className={styles.note}>{t('Amount')}: {locked.amount.kind === 'SATS' ? btc(locked.amount.sats) : t('{0}% of spendable', locked.amount.percent)}
       · {t('Recipient on {0}', network.name)}: {locked.recipient}</p> : <>
     <div className={styles.controls}>
       <label>{t('Amount')}<input inputMode="decimal" value={share !== null ? '' : typed} disabled={busy} placeholder={share !== null ? t('{0}% of spendable', share) : ''}
-        onChange={event => { setShare(null); setTyped(event.target.value); setRecord(null); }}/></label>
+        onChange={event => { setShare(null); setTyped(event.target.value); drop(); }}/></label>
       <select aria-label={t('Amount unit')} value={unit} disabled={busy} onChange={event => setUnit(event.target.value as 'BTC' | 'SATS')}>
         <option value="BTC">BTC</option><option value="SATS">sats</option></select>
-      <button type="button" className="ux-button ux-button-small" disabled={busy} aria-pressed={share === 50} onClick={() => { setShare(50); setRecord(null); }}>{t('Half')}</button>
-      <button type="button" className="ux-button ux-button-small" disabled={busy} aria-pressed={share === 100} onClick={() => { setShare(100); setRecord(null); }}>{t('Max')}</button>
+      <button type="button" className="ux-button ux-button-small" disabled={busy} aria-pressed={share === 50} onClick={() => { setShare(50); drop(); }}>{t('Half')}</button>
+      <button type="button" className="ux-button ux-button-small" disabled={busy} aria-pressed={share === 100} onClick={() => { setShare(100); drop(); }}>{t('Max')}</button>
     </div>
-    <label>{t('Recipient on {0}', network.name)}<input value={recipient} disabled={busy} spellCheck={false} onChange={event => { setRecipient(event.target.value); setRecord(null); }}/></label></>}
-    <div className={styles.bitcoinSend}><BitcoinFeePicker rates={rates} choice={fee} disabled={busy} onChoice={choice => { setFee(choice); setRecord(null); }}/></div>
+    <label>{t('Recipient on {0}', network.name)}<input value={recipient} disabled={busy} spellCheck={false} onChange={event => { setRecipient(event.target.value); drop(); }}/></label></>}
+    <div className={styles.bitcoinSend}><BitcoinFeePicker rates={rates} choice={fee} disabled={busy} onChoice={choice => { setFee(choice); drop(); }}/></div>
     <div className={styles.controls}><button type="button" className="ux-button ux-button-small" disabled={busy || !fee || (!locked && (!recipient.trim() || (share === null && !typed.trim())))}
       onClick={() => void quote()}>{t('Get quote')}</button></div></>}
     {review && output && <dl className={styles.identity} aria-label={t('Bridge review')}>

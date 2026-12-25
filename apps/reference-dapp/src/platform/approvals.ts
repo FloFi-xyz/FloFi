@@ -39,7 +39,7 @@ export { walletDeepLinks } from './wallet-links.ts';
 import { walletDeepLinks } from './wallet-links.ts';
 import { APPROVAL_SECRET_FORMAT } from './approval-link-format.ts';
 import { trustedFlofiUrl } from './navigation.ts';
-import { isPaidByAnotherTransaction } from '../domain/bitcoin-transfer-status.ts';
+import { mayHavePaid } from '../domain/bitcoin-transfer-status.ts';
 import { landedAttempts, type AttemptFacts } from '../domain/landed-attempts.ts';
 import { reviewedWorkflows } from '../workflow-runs/approval-page-origin.ts';
 import { belongsToApproval, sharedWorkflowReceiptFees } from './approval-workflow-results.ts';
@@ -371,6 +371,21 @@ export type SharedRunsRead = {
    * examined window, or a full listing page): a run of this approval may exist among them, so an empty list is never "no run".
    */
   readonly truncated: boolean };
+/**
+ * BUILD-BITCOIN-WALLET-005: the bound Bitcoin runs that say nothing of the approval's payment beside the one that does.
+ * - The other versions of a transfer whose fee was raised (P06), once one version is confirmed with its evidence: they spend the same inputs, so none of them was or
+ *   can be executed. Only versions of that same transfer: a run that ended because a transaction FloFi does not know paid is listed, whatever else is confirmed.
+ * - An estimate nobody signed (each fee the owner looks at is one, P05), once another run of the approval was sent.
+ */
+function bitcoinRunsLeftOut(ids: readonly string[], rows: readonly (Awaited<ReturnType<NonNullable<HandoffStore['sharedBitcoinRun']>>> | undefined)[]): ReadonlySet<string> {
+  const of = new Map(rows.flatMap((row, index) => row?.recoveryOf ? [[ids[index]!, row.recoveryOf] as const] : []));
+  const first = (id: string): string => { let at = id; for (let i = 0; i < ids.length && of.has(at); i++) at = of.get(at)!; return at; };
+  const confirmed = new Set(rows.flatMap((row, index) => row && !row.bridge && row.evidence && row.run.status === 'RECONCILED' ? [first(ids[index]!)] : []));
+  const estimate = (status: string) => status === 'SIMULATED' || status === 'AUTHORIZED';
+  const sent = rows.some(row => row && !estimate(row.run.status) && (!['PREPARED', 'CANCELLED', 'NOT_EXECUTED'].includes(row.run.status) || mayHavePaid(row.run.errorCode)));
+  return new Set(rows.flatMap((row, index) => row && (sent && estimate(row.run.status) && !row.evidence
+    || !row.bridge && confirmed.has(first(ids[index]!)) && !(row.evidence && row.run.status === 'RECONCILED')) ? [ids[index]!] : []));
+}
 /** Unbound candidates examined per read: the oldest after the claim (an approval's own run usually starts right after it is applied) and the newest. */
 const CANDIDATES_OLDEST = 4, CANDIDATES_NEWEST = 4, BOUND_READS = 16, LISTING_PAGE = 25;
 export async function sharedRunsRead(h: HandoffRecord, runtime: EngineRuntime, handoffs: HandoffStore): Promise<SharedRunsRead | null> {
@@ -380,13 +395,9 @@ export async function sharedRunsRead(h: HandoffRecord, runtime: EngineRuntime, h
     // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a bound Bitcoin-origin conversion's own deposit run is part of it (its receipt says the deposit), never a
     // run that is missing from this list.
     const deposits = new Set(rows.flatMap(row => row?.bridge ? [bitcoinBridgeDepositRun(row.bridge)].filter((id): id is string => id !== null) : []));
-    // BUILD-BITCOIN-WALLET-005 (P06): a transfer whose fee was raised is one payment with two versions, both bound here. Once one of them is confirmed, the
-    // version it replaced is that same payment, never a failed one beside it. Until then every version is listed as it is.
-    const paid = rows.some(row => row && !row.bridge && row.evidence && row.run.status === 'RECONCILED');
-    const replaced = new Set(rows.flatMap((row, index) => paid && row && !row.bridge && isPaidByAnotherTransaction(row.run.errorCode) ? [h.runIds[index]!] : []));
-    const expected = h.runIds.filter(id => !deposits.has(id) && !replaced.has(id)).length;
+    const left = bitcoinRunsLeftOut(h.runIds, rows), expected = h.runIds.filter(id => !deposits.has(id) && !left.has(id)).length;
     const runs = rows.flatMap((row, index): RunProgress[] => {
-      if (!row || deposits.has(h.runIds[index]!) || replaced.has(h.runIds[index]!)) return [];
+      if (!row || deposits.has(h.runIds[index]!) || left.has(h.runIds[index]!)) return [];
       const { run, evidence } = row, bridge = row.bridge ? bitcoinBridgeReceipt(row.bridge) : null;
       // BUILD-BITCOIN-CROSSCHAIN-004-COMPLETION: a Bitcoin-origin conversion ends refunded only with its verified refund (evidence REFUNDED, the refund recorded).
       const refundVerified = bridge !== null && !run.needsObservation && run.status === 'REFUNDED' && evidence?.bundle.outcome === 'REFUNDED' && bridge.refund !== null;

@@ -12,6 +12,7 @@ import { createFileExecutionStorage } from '@defi-workflow-engine/reference-exec
 import { fixtureBitcoinSigner, fixtureBlock, fixtureConflict, fixtureEsplora, fixtureFunding, FIXTURE_TIP_HEIGHT } from '../../test-utils/bitcoin-chain-fixture';
 import type { BitcoinOwnerKind } from './owner-script';
 import type { BitcoinFeeChoice } from '../../domain/bitcoin-fee';
+import { bitcoinTransferView } from '../../domain/bitcoin-transfer-status';
 import { createEsploraBroadcaster } from './network';
 import type { ClassifyBitcoinUtxos } from './spendable';
 import { bitcoinTransferNeedsObservation, BITCOIN_REVIEW_TTL_MS, createBitcoinTransferService, type BitcoinTransferRecord } from './transfer-service';
@@ -130,6 +131,9 @@ describe('a higher fee for a pending transfer (RBF)', () => {
     expect(await s.send(bump)).toMatchObject({ attempt: { state: 'SUBMISSION_RESULT_UNKNOWN' } });
     // The network still holds the first version: the replacement may be sent again, byte for byte, and nothing else is signed.
     expect(await s.service.observe(bump.id)).toMatchObject({ verdict: 'PENDING', error: 'BITCOIN_TRANSFER_OTHER_VERSION_PENDING', progress: { conflictingRunId: first.id } });
+    // Its owner is offered both ways out, and the version it replaces neither.
+    expect(bitcoinTransferView(await s.service.load(bump.id), 6)).toMatchObject({ phase: 'OTHER_VERSION_PENDING', canRebroadcast: true, mayRaiseFee: true });
+    expect(bitcoinTransferView({ ...await s.service.load(first.id), error: 'BITCOIN_TRANSFER_OTHER_VERSION_PENDING' }, 6)).toMatchObject({ canRebroadcast: false, mayRaiseFee: false });
     const before = s.chain.posted.length; await s.service.rebroadcast(bump.id, ACCOUNT); expect(new Set(s.chain.posted.slice(before)).size).toBe(1); expect(s.chain.posted.at(-1)).toBe(s.chain.posted[before - 1]);
     s.mine(first, FIXTURE_TIP_HEIGHT - 5);
     expect(await s.service.observe(first.id)).toMatchObject({ verdict: 'RECONCILED' });
@@ -180,12 +184,13 @@ describe('a higher fee for a pending transfer (RBF)', () => {
     s.chain.set({ '/blocks/tip/height': tip }); s.mine(first);
     expect(await s.service.submit(bump.id, ACCOUNT, signed)).toMatchObject({ attempt: { state: 'CANCELLED', rawHex: null }, error: 'BITCOIN_FEE_BUMP_CONFIRMED' }); expect(s.chain.posted).toHaveLength(posted);
   });
-  it('recognises the payment when the owner’s wallet raised the fee by itself, and only when every recipient got their amount', async () => {
-    for (const [paid, error] of [['30000', 'BITCOIN_TRANSFER_PAID_BY_OTHER_TRANSACTION'], ['29999', 'BITCOIN_TRANSFER_CONFLICTED_NOT_EXECUTED']] as const) {
+  it('recognises the payment when the owner’s wallet raised the fee by itself, says when it paid another amount, and calls it unpaid only when no recipient got any', async () => {
+    for (const [paid, error] of [['30000', 'BITCOIN_TRANSFER_PAID_BY_OTHER_TRANSACTION'], ['29999', 'BITCOIN_TRANSFER_RECIPIENT_PAID_DIFFERENTLY'], [null, 'BITCOIN_TRANSFER_CONFLICTED_NOT_EXECUTED']] as const) {
       const s = setup(), first = await s.pending(), [payment, change] = first.review.plan.outputs, height = FIXTURE_TIP_HEIGHT - 6;
-      const { raw } = s.signer.signPlan({ ...first.review.plan, outputs: [{ ...payment!, valueSats: paid }, { ...change!, valueSats: String(BigInt(change!.valueSats) - 900n) }] }), block = fixtureBlock(raw, height);
+      const { raw } = s.signer.signPlan({ ...first.review.plan, outputs: [...paid ? [{ ...payment!, valueSats: paid }] : [], { ...change!, valueSats: String(BigInt(change!.valueSats) - 900n) }] }), block = fixtureBlock(raw, height);
       s.forget(first); s.chain.set({ ...block.routes, ...Object.fromEntries(first.review.plan.inputs.map(input => [`/tx/${input.txid}/outspend/${input.vout}`, { spent: true, txid: block.txid, status: { confirmed: true, block_height: height, block_hash: block.blockHash } }])) });
-      expect(await s.service.observe(first.id)).toMatchObject({ verdict: 'NOT_EXECUTED', error });
+      const ended = await s.service.observe(first.id); expect(ended).toMatchObject({ verdict: 'NOT_EXECUTED', error });
+      expect(bitcoinTransferView(ended, 6).phase).toBe(paid === '30000' ? 'PAID_BY_OTHER_VERSION' : paid ? 'PAID_DIFFERENTLY' : 'NOT_EXECUTED');
     }
   });
   it('knows the reviewed replacement when a wallet published it by itself, with and without its signature reaching FloFi', async () => {
@@ -201,6 +206,18 @@ describe('a higher fee for a pending transfer (RBF)', () => {
     untold.s.mine(untold.out, FIXTURE_TIP_HEIGHT - 5);
     expect(await untold.s.service.observe(untold.first.id)).toMatchObject({ verdict: 'NOT_EXECUTED', error: 'BITCOIN_TRANSFER_PAID_BY_OTHER_VERSION', progress: { conflictingRunId: untold.bump.id } });
   });
+  it('compares a new fee with the version the network holds, and offers a raise only when the change can pay the lowest one', async () => {
+    const s = setup(), first = await s.pending(), bump = await s.service.bump(ACCOUNT, { id: first.id, kind: 'RBF', fee: rate(20), wallet: 'UNISAT' }), signed = s.signer.signPlan(bump.review.plan);
+    // The wallet published it and answered with an error: its place is free, and its fee is still the one to beat.
+    await s.service.review(bump.id, ACCOUNT, bump.review.commitment); await s.service.begin(bump.id, ACCOUNT, s.signer.owner); await s.service.walletFailure(bump.id, ACCOUNT, 'BITCOIN_WALLET_SIGNING_FAILED');
+    s.forget(first); s.mempool({ ...bump, attempt: { rawHex: signed.raw } } as BitcoinTransferRecord);
+    expect(await s.service.feeOptions(first.id, ACCOUNT)).toMatchObject({ rbf: { eligible: true, minimumFeeRate: 21 } });
+    await expect(s.service.bump(ACCOUNT, { id: first.id, kind: 'RBF', fee: rate(13), wallet: 'UNISAT' })).rejects.toThrow('BITCOIN_FEE_BUMP_RATE_TOO_LOW');
+    expect((await s.service.bump(ACCOUNT, { id: first.id, kind: 'RBF', fee: rate(30), wallet: 'UNISAT' })).review.recovery).toMatchObject({ originalFeeSats: bump.review.feeSats });
+    // Ten coins: raising them by one sat/vB costs more than the change they left.
+    const small = setup(Array.from({ length: 10 }, () => '4000')), poor = await small.pending('38190'); expect(poor.review.changeSats).not.toBe('0');
+    expect(await small.service.feeOptions(poor.id, ACCOUNT)).toMatchObject({ rbf: { eligible: false, code: 'BITCOIN_FEE_BUMP_CHANGE_INSUFFICIENT' } });
+  });
   it('never touches a Relay deposit', async () => {
     const s = setup(), orderId = '0x' + 'ab'.repeat(32);
     const deposit = await s.send(await s.service.simulate(ACCOUNT, { ...s.base, recipient: RELAY_BITCOIN_DEPOSITORY, amount: { kind: 'SATS', sats: '30000' },
@@ -208,6 +225,38 @@ describe('a higher fee for a pending transfer (RBF)', () => {
     s.mempool(deposit); expect(deposit.review.plan.replaceable).toBeUndefined();
     expect(await s.service.feeOptions(deposit.id, ACCOUNT)).toMatchObject({ rbf: { eligible: false, code: 'BITCOIN_FEE_BUMP_NOT_REPLACEABLE' }, cpfp: { eligible: false, code: 'BITCOIN_FEE_BUMP_BRIDGE_UNSUPPORTED' } });
     await expect(s.service.bump(ACCOUNT, { id: deposit.id, kind: 'CPFP', fee: rate(20), wallet: 'UNISAT' })).rejects.toThrow('BITCOIN_FEE_BUMP_BRIDGE_UNSUPPORTED');
+  });
+});
+
+describe('one approval, one payment', () => {
+  const asked = (s: ReturnType<typeof setup>, extra: Record<string, unknown> = {}) => s.service.simulate(ACCOUNT, { ...s.base, recipient: TO, amount: { kind: 'SATS', sats: '30000' }, fee: rate(2), handoffId: HANDOFF, ...extra });
+  it('refuses a second transaction for it, from other coins or another tab, while the first may pay and after it did', async () => {
+    const s = setup(['100000', '90000']), other = await asked(s), first = await s.send(await asked(s)); s.mempool(first);
+    await expect(asked(s, { fee: rate(9) })).rejects.toThrow('BITCOIN_TRANSFER_APPROVAL_ALREADY_USED');
+    // The one another tab had ready before: it is refused before any wallet is asked, and its coins are free again.
+    await s.service.review(other.id, ACCOUNT, other.review.commitment); await expect(s.service.begin(other.id, ACCOUNT, s.signer.owner)).rejects.toThrow(/^BITCOIN_TRANSFER_(?:APPROVAL_ALREADY_USED|INPUTS_CHANGED_SIMULATE_AGAIN)$/);
+    // Raising its fee is the same payment.
+    const raised = await s.send(await s.service.bump(ACCOUNT, { id: first.id, kind: 'RBF', fee: rate(20), wallet: 'UNISAT' })); s.forget(first); s.mempool(raised); s.mine(raised, FIXTURE_TIP_HEIGHT - 5);
+    expect(await s.service.observe(raised.id)).toMatchObject({ verdict: 'RECONCILED' }); expect(await s.service.observe(first.id)).toMatchObject({ verdict: 'NOT_EXECUTED' });
+    await expect(asked(s)).rejects.toThrow('BITCOIN_TRANSFER_APPROVAL_ALREADY_USED');
+    // Another approval, and a transfer with none, are other payments.
+    expect((await asked(s, { handoffId: 'apr_' + 'b'.repeat(26) })).review.handoffId).toBe('apr_' + 'b'.repeat(26)); expect((await s.service.simulate(ACCOUNT, { ...s.base, recipient: TO, amount: { kind: 'SATS', sats: '1000' } })).review.handoffId).toBeUndefined();
+  });
+  it('gives the place back when nothing was signed, and when the first provably paid nobody', async () => {
+    const s = setup(['100000', '90000']), declined = await asked(s);
+    await s.service.review(declined.id, ACCOUNT, declined.review.commitment); await s.service.begin(declined.id, ACCOUNT, s.signer.owner);
+    await expect(asked(s)).rejects.toThrow('BITCOIN_TRANSFER_APPROVAL_ALREADY_USED'); await s.service.walletFailure(declined.id, ACCOUNT, 'BITCOIN_WALLET_REJECTED');
+    const lost = await s.send(await asked(s)); s.mempool(lost); s.forget(lost); s.chain.set(fixtureConflict(lost.review.plan.inputs[0]!, FIXTURE_TIP_HEIGHT - 6).routes);
+    expect(await s.service.observe(lost.id)).toMatchObject({ verdict: 'NOT_EXECUTED', error: 'BITCOIN_TRANSFER_CONFLICTED_NOT_EXECUTED' });
+    expect((await s.send(await asked(s))).attempt).toMatchObject({ state: 'PENDING' });
+  });
+  it('ends a Review for good when something changed, authorized or not, and leaves one the wallet already has', async () => {
+    const s = setup(['100000', '90000']), old = await asked(s), accepted = await asked(s);
+    expect(await s.service.invalidate(old.id, ACCOUNT)).toMatchObject({ authorization: null, error: 'BITCOIN_TRANSFER_REVIEW_WITHDRAWN' });
+    await s.service.review(accepted.id, ACCOUNT, accepted.review.commitment); await s.service.invalidate(accepted.id, ACCOUNT);
+    for (const run of [old, accepted]) { await expect(s.service.review(run.id, ACCOUNT, run.review.commitment)).rejects.toThrow('BITCOIN_TRANSFER_AUTHORIZATION_REPLACED'); await expect(s.service.begin(run.id, ACCOUNT, s.signer.owner)).rejects.toThrow('BITCOIN_TRANSFER_REVIEW_REQUIRED'); }
+    const handed = await asked(s); await s.service.review(handed.id, ACCOUNT, handed.review.commitment); await s.service.begin(handed.id, ACCOUNT, s.signer.owner);
+    expect(await s.service.invalidate(handed.id, ACCOUNT)).toMatchObject({ attempt: { state: 'PREPARED' }, error: null });
   });
 });
 

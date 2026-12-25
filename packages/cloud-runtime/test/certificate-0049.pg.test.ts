@@ -61,9 +61,9 @@ describe('BUILD-BITCOIN-WALLET-005: certificate for 0049 bitcoin_wallet_link_typ
     expect((await t.db.query('SELECT account_id, address FROM flofi_bitcoin_wallet_links')).rows).toEqual([{ account_id: ACCOUNT, address: P2WPKH }]);
     for (const address of REFUSED) expect(await link(t.db, OTHER, address), JSON.stringify(address)).toBe('23514');
     for (const address of [P2TR, P2SH]) { expect(await link(t.db, OTHER, address)).toBe('ok'); await t.db.query('DELETE FROM flofi_bitcoin_wallet_links WHERE account_id = $1', [OTHER]); }
-    // Served by this certificate alone: one that ends at 0048 refuses the schema.
+    // Served by this certificate alone: one that ends at 0048 refuses the schema (the other history is not a certificate of its own, so only this one is asked).
     expect(await assertSchemaCompatible(t.db)).toMatchObject({ version: 49 });
-    await expect(assertSchemaCompatible(t.db, undefined, [{ ...CERTIFICATE, migrations: CERTIFICATE.migrations.slice(0, 20) }])).rejects.toThrow();
+    if (!flightFirst) await expect(assertSchemaCompatible(t.db, undefined, [{ ...CERTIFICATE, migrations: CERTIFICATE.migrations.slice(0, 20) }])).rejects.toThrow();
   });
 
   it('a failing 0049 leaves schema 48 exactly as it was', async () => {

@@ -21,9 +21,9 @@ export function isBitcoinFeeChoice(value: unknown): value is BitcoinFeeChoice {
   const choice = value as Record<string, unknown>;
   return choice.kind === 'LEVEL' ? (BITCOIN_FEE_LEVELS as readonly unknown[]).includes(choice.level) : choice.kind === 'CUSTOM' && isRate(choice.satPerVbyte);
 }
-/** A rate as a person types it ("4", "4.5", "4,5"), or null: under 1 sat/vB, over the guard, or with more than three decimals. */
+/** A rate as a person types it ("4", "4.5", "4,5"), or null: under 1 sat/vB, over the guard, or with three decimals ("1,500" may be a thousand and a half). */
 export function parseBitcoinFeeRate(text: string): number | null {
-  const match = /^([0-9]{1,5})(?:[.,]([0-9]{1,3}))?$/.exec(text.trim()), rate = match ? Number(`${match[1]}.${match[2] ?? '0'}`) : null;
+  const match = /^([0-9]{1,5})(?:[.,]([0-9]{1,2}))?$/.exec(text.trim()), rate = match ? Number(`${match[1]}.${match[2] ?? '0'}`) : null;
   return isRate(rate) ? rate : null;
 }
 export const bitcoinRateOf = (choice: BitcoinFeeChoice, rates: BitcoinFeeRates): number => choice.kind === 'CUSTOM' ? choice.satPerVbyte : rates[choice.level];

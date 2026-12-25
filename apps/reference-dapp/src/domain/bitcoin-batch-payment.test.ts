@@ -90,6 +90,11 @@ describe('the agent', () => {
     const said = `0.0004 BTC to ${A} and 0.0006 BTC to ${B}`;
     for (const payments of [[line('0.0006', 'BTC', { recipient: A }), line('0.0004', 'BTC', { recipient: B })], [line('0.0004', 'BTC', { recipient: A }), line('0.0007', 'BTC', { recipient: B })], [line('0.0004', 'BTC', { recipient: A }), line('0.0006', 'BTC', { recipient: C })]])
       expect(turn(said, { payments })).toMatchObject({ kind: 'REFUSED', code: 'BITCOIN_BATCH_UNCLEAR' });
+    // A repeated amount never hides a wrong one, and one amount for some of them does not say who gets the other.
+    const three = (a: string, b: string, c: string) => [line(a, 'BTC', { recipient: A }), line(b, 'BTC', { recipient: B }), line(c, 'BTC', { recipient: C })], repeated = `0.001 BTC to ${A}, 0.001 BTC to ${B} and 0.002 BTC to ${C}`;
+    expect(turn(repeated, { payments: three('0.001', '0.001', '0.002') }).card).toMatchObject({ amount: { kind: 'SATS', sats: '400000' } });
+    expect(turn(repeated, { payments: three('0.001', '0.002', '0.002') })).toMatchObject({ kind: 'REFUSED', code: 'BITCOIN_BATCH_UNCLEAR' });
+    expect(turn(`0.001 BTC each to ${A} and ${B}, 0.002 BTC to ${C}`, { payments: three('0.001', '0.002', '0.002') })).toMatchObject({ kind: 'REFUSED', code: 'BITCOIN_BATCH_UNCLEAR' });
     expect(turn(`0.0004 BTC each to ${A} and ${A}`, { payments: [line('0.0004', 'BTC', { recipient: A }), line('0.0004', 'BTC', { recipient: A })] })).toMatchObject({ kind: 'REFUSED', code: 'BATCH_PAYMENT_DUPLICATE_RECIPIENT' });
   });
   it('a list is closed fields, and never beside a single amount or recipient', () => {

@@ -32,10 +32,19 @@ describe('a key a wallet exported', () => {
       for (let at = 0; at + 16 <= secret.length; at += 16) expect(kept.includes(secret.slice(at, at + 16)), 'nothing of it is left').toBe(false);
     }
   });
+  it('is recognised in pieces of any size, whatever short thing stands between them, and never left behind', () => {
+    const cut = (text: string, size: number) => text.match(new RegExp(`.{1,${size}}`, 'g'))!;
+    for (const { secret } of [...MISTAKEN.slice(0, 20), ...KEYS.slice(0, 40)]) for (const [size, between] of [[44, '\n'], [44, ' '], [44, '\u200b'], [44, '\u2060'], [44, '\u00ad'], [44, '-'], [44, '" + "'], [44, '\n> '], [8, ' '], [11, '\n'], [1, ' ']] as const) {
+      const text = `my key: ${cut(secret, size).join(between)} thanks`, kept = withoutExportedKeys(text);
+      expect(holdsExportedKey(text), `${size} ${JSON.stringify(between)}`).toBe(true); expect(kept).toBe(`my key: ${WITHHELD_KEY} thanks`);
+    }
+  });
   it('a signature is withheld too: nothing in the text tells it from a key', () => { for (const { signature } of KEYS.slice(0, 200)) expect(holdsExportedKey(signature)).toBe(true); });
   it('addresses, lists of them, amounts and transaction ids stay as they are', () => {
     for (const text of [KEYS[0]!.address, `${KEYS[1]!.address}\n${KEYS[2]!.address}`, `pay 1 SOL to ${KEYS[3]!.address} and 2 to ${KEYS[4]!.address}`, '0x5555555555555555555555555555555555555555',
-      'bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr', 'bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3', 'swap 10 USDC to ETH on Base', '[1, 2, 3]']) {
+      'bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr', 'bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3', 'swap 10 USDC to ETH on Base', '[1, 2, 3]',
+      // Two Bitcoin addresses in base58, one under another or beside a Solana one, are who a batch pays; a hash with no zero in it is still a hash.
+      '1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa\n37TWZfPEzpM3eUNqHHL2YKhiQxEpPLiat6', `37TWZfPEzpM3eUNqHHL2YKhiQxEpPLiat6\n${KEYS[5]!.address}`, `0x${'1a2b3c4d'.repeat(8)}`, '9f8e7d6c'.repeat(8)]) {
       expect(holdsExportedKey(text), text).toBe(false); expect(withoutExportedKeys(text)).toBe(text);
     }
   });

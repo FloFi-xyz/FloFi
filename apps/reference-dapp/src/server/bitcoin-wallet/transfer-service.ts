@@ -37,6 +37,7 @@ import { bitcoinOwnerScript, type BitcoinOwnerScript } from './owner-script.ts';
 import { verifySignedBitcoinTransfer } from './signed-transfer.ts';
 import { bitcoinFeeRates, bitcoinMempoolBytes, bitcoinOutputsSpent, observeBitcoinTransfer, type BitcoinBroadcaster, type BitcoinTransferObservation } from './network.ts';
 import { bitcoinFeeTarget, bitcoinRateOf, isBitcoinFeeChoice, MAX_BITCOIN_FEE_RATE, STANDARD_FEE, type BitcoinFeeChoice, type BitcoinFeeRates } from '../../domain/bitcoin-fee.ts';
+import { mayHavePaid } from '../../domain/bitcoin-transfer-status.ts';
 import { assertExecutionEnabled } from '../execution-guard.ts';
 
 const X = 'BITCOIN_TRANSFER';
@@ -172,8 +173,13 @@ function paysAll(review: BitcoinTransferReview, outputs: readonly { readonly scr
     return at >= 0 && left.splice(at, 1).length === 1;
   });
 }
+/** Whether it pays anyone this Review pays, any amount: a payment was made, only not the reviewed one, so nothing may say that no bitcoin left. Not asked of a child (it pays the owner) or of a Relay deposit. */
+const paysAny = (review: BitcoinTransferReview, outputs: readonly { readonly scriptPubKey: string }[]): boolean => review.recovery?.kind !== 'CPFP' && !review.bridge &&
+  (review.payments ?? [{ recipient: review.recipient }]).some(({ recipient }) => { const script = parseBitcoinAddress(recipient)?.scriptPubKey; return outputs.some(output => output.scriptPubKey === script); });
 /** The one run that may help this one (`claim`): a second replacement or child is refused while it may still land. */
 const successorName = (id: string) => `${id}.btc-successor`;
+/** The one run that pays an approval: the same approval is never paid by two transactions (`claim`). */
+const approvalName = (handoffId: string) => `${handoffId}.btc-approval`;
 /** Bitcoin Core's incremental relay fee: a replacement pays for its own size on top of everything it replaces. */
 const INCREMENTAL_RELAY_RATE = 1;
 const indexName = (account: string) => `${account}.btc-transfers`;
@@ -446,32 +452,34 @@ export function createBitcoinTransferService(input: BitcoinTransferServiceInput)
     }
     return { observation, live: observation.status === 'MEMPOOL' ? record : null };
   }
-  /** One run at a time may help a payment; its first unreleased holder keeps the place. */
-  async function successorOf(id: string, yields: (holder: BitcoinTransferRecord) => Promise<boolean> = async () => false): Promise<string | null> {
-    const bytes = await log.read(successorName(id)), holder = bytes ? utf8(bytes).trimEnd().split('\n').at(-1) ?? null : null;
+  /** The run that holds a place only one run may take (`claim`), or null when none does or its holder let go. */
+  async function holderOf(name: string, yields: (holder: BitcoinTransferRecord) => Promise<boolean> = async () => false): Promise<string | null> {
+    const bytes = await log.read(name), holder = bytes ? utf8(bytes).trimEnd().split('\n').at(-1) ?? null : null;
     if (!holder) return null;
     const run = await load(holder);
     return holderReleased(run, now()) || await yields(run) ? null : holder;
   }
+  /** An approval's first transaction gives its place to another only when it provably paid nobody: its inputs went to a transaction that pays none of its recipients. */
+  const paidNobody = async (holder: BitcoinTransferRecord) => holder.verdict === 'NOT_EXECUTED' && !mayHavePaid(holder.error);
   /**
    * A child no indexer took gives its place to a replacement of its parent: the child cannot exist without the parent, and the replacement spends the
    * parent's own inputs, so of the three only one payment can ever land.
    */
   const refusedChild = async (holder: BitcoinTransferRecord) => holder.review.recovery?.kind === 'CPFP' && Boolean(holder.attempt?.txid) && await bitcoinMempoolBytes(reader, holder.attempt!.txid!) === null;
-  async function rbfEvidence(record: BitcoinTransferRecord, self: string | null): Promise<{ readonly minimumFeeRate: number }> {
+  async function rbfEvidence(record: BitcoinTransferRecord, self: string | null): Promise<{ readonly minimumFeeRate: number; /** The most any version of it pays: what a node compares a new one with. */ readonly paidFeeSats: string }> {
     if (record.review.plan.replaceable !== true) fail('BITCOIN_FEE_BUMP_NOT_REPLACEABLE');
-    const { live } = await pendingEvidence(record), holder = await successorOf(record.id, refusedChild);
+    const { live } = await pendingEvidence(record), holder = await holderOf(successorName(record.id), refusedChild);
     if (holder && holder !== self) fail('BITCOIN_FEE_BUMP_IN_PROGRESS');
     if (record.review.changeSats === '0') fail('BITCOIN_FEE_BUMP_NO_CHANGE');
     // Someone already built on an output of the version the network holds: replacing it would evict their transaction too.
     if (live && (await bitcoinOutputsSpent(reader, live.review.plan.txid, live.review.plan.outputs.length)).some(Boolean)) fail('BITCOIN_FEE_BUMP_HAS_DESCENDANTS');
-    const size = record.review.plan.virtualSizeUpperBound;
-    return { minimumFeeRate: Math.ceil((Number(record.review.feeSats) + size * INCREMENTAL_RELAY_RATE) / size) };
+    const size = record.review.plan.virtualSizeUpperBound, paidFeeSats = live && BigInt(live.review.feeSats) > BigInt(record.review.feeSats) ? live.review.feeSats : record.review.feeSats;
+    return { minimumFeeRate: Math.ceil((Number(paidFeeSats) + size * INCREMENTAL_RELAY_RATE) / size), paidFeeSats };
   }
   /** The transfer's own change, still unspent and unconfirmed: plain BTC, because every input it comes from was verified as such and nothing in it carries data. */
   async function cpfpEvidence(record: BitcoinTransferRecord, self: string | null): Promise<{ readonly change: BitcoinTransferUtxo; readonly minimumFeeRate: number }> {
     const { plan: sent, recovery } = record.review;
-    const { observation, live } = await pendingEvidence(record), holder = await successorOf(record.id);
+    const { observation, live } = await pendingEvidence(record), holder = await holderOf(successorName(record.id));
     if (holder && holder !== self) fail('BITCOIN_FEE_BUMP_IN_PROGRESS');
     if (recovery?.kind === 'CPFP' || sent.memo !== undefined) fail('BITCOIN_FEE_BUMP_NOT_PENDING');
     if (observation.status !== 'MEMPOOL' || live !== record) fail('BITCOIN_FEE_BUMP_NOT_IN_MEMPOOL');
@@ -484,6 +492,23 @@ export function createBitcoinTransferService(input: BitcoinTransferServiceInput)
     return { change: { txid: record.attempt!.txid!, vout, valueSats: sent.changeSats, scriptPubKey: owner.scriptPubKey, confirmations: 0, coinbase: false },
       minimumFeeRate: Math.floor(Number(record.review.feeSats) / sent.virtualSizeUpperBound) + 1 };
   }
+  const unaffordable = <T,>(work: () => T): T => { try { return work(); } catch (cause) {
+    return fail([`${X}_INSUFFICIENT_SPENDABLE`, `${X}_OUTPUT_DUST`].includes(errorCode(cause, '')) ? 'BITCOIN_FEE_BUMP_CHANGE_INSUFFICIENT' : errorCode(cause, `${X}_PLAN_FAILED`)); } };
+  const sourceOf = (sent: BitcoinTransferPlan) => ({ owner: sent.owner, ...sent.publicKey ? { publicKey: sent.publicKey } : {} });
+  /** The same payment from the same inputs at another rate: only the change is less. */
+  const replacementOf = ({ review: { plan: sent } }: BitcoinTransferRecord, feeRateSatPerVbyte: number) => unaffordable(() => plan({ ...sourceOf(sent), recipient: sent.recipient, amountSats: sent.amountSats,
+    ...sent.payments ? { payments: sent.payments } : {}, feeRateSatPerVbyte, utxos: sent.inputs, everyInput: true, replaceable: true }, sent.inputs.reduce((sum, utxo) => sum + BigInt(utxo.valueSats), 0n)));
+  /** The child that lifts a transfer and itself to `rate` together, and the child's own rate. */
+  function childOf({ review: { plan: sent, feeSats } }: BitcoinTransferRecord, change: BitcoinTransferUtxo, rate: number): BitcoinTransferPlan {
+    const child = (feeRateSatPerVbyte: number) => unaffordable(() => plan({ ...sourceOf(sent), recipient: sent.owner, amountSats: 'MAX', feeRateSatPerVbyte, utxos: [change], childOfPending: true }, BigInt(change.valueSats)));
+    const size = child(1).virtualSizeUpperBound, missing = bitcoinFeeAt(sent.virtualSizeUpperBound + size, rate) - BigInt(feeSats), childRate = Math.max(1, Math.ceil(Number(missing) / size));
+    // A node's own guard against a mistyped fee looks at the child alone.
+    if (childRate > MAX_BITCOIN_FEE_RATE) fail('BITCOIN_FEE_BUMP_RATE_TOO_HIGH');
+    return child(childRate);
+  }
+  /** The lowest rate each kind accepts, only when the transfer's own money can pay it. */
+  const rbfOption = async (record: BitcoinTransferRecord) => { const evidence = await rbfEvidence(record, null); replacementOf(record, evidence.minimumFeeRate); return evidence; };
+  const cpfpOption = async (record: BitcoinTransferRecord) => { const evidence = await cpfpEvidence(record, null); childOf(record, evidence.change, evidence.minimumFeeRate); return evidence; };
   const option = (work: Promise<{ readonly minimumFeeRate: number }>): Promise<BitcoinFeeBump> => work.then(({ minimumFeeRate }) => ({ eligible: true as const, minimumFeeRate }), (cause: unknown) => {
     const code = errorCode(cause, 'UNIVERSAL_RPC_BITCOIN_UNAVAILABLE');
     return { eligible: false as const, code };
@@ -537,6 +562,7 @@ export function createBitcoinTransferService(input: BitcoinTransferServiceInput)
       readonly bridge?: BitcoinBridgeBinding }): Promise<BitcoinTransferRecord> {
       accountCheck(account);
       if (request.handoffId !== undefined && !/^apr_[a-z2-7]{26}$/.test(request.handoffId)) fail('HANDOFF_NOT_FOUND');
+      if (request.handoffId !== undefined && await holderOf(approvalName(request.handoffId), paidNobody)) fail(`${X}_APPROVAL_ALREADY_USED`);
       // For the FloFi (Privy) embedded Bitcoin wallet the provider signs only an opaque 32-byte hash: it neither decodes the transaction nor shows its
       // recipient, amount and fee, and its PSBT method refuses TEE wallets, which these are (checked with @privy-io/react-auth 3.54.0 and js-sdk-core
       // 0.83.0 on 2026-12-22). Spending from it would be blind signing, so it stays unavailable rather than being simulated as if it could execute.
@@ -580,7 +606,7 @@ export function createBitcoinTransferService(input: BitcoinTransferServiceInput)
     /** P06, read-only: whether a pending transfer can be replaced or paid for by a child now, and the lowest rate each accepts. */
     async feeOptions(id: string, account: string): Promise<BitcoinFeeOptions> {
       const record = await owned(idCheck(id), account);
-      const [rates, rbf, cpfp] = await Promise.all([bitcoinFeeRates(reader), option(rbfEvidence(record, null)), option(cpfpEvidence(record, null))]);
+      const [rates, rbf, cpfp] = await Promise.all([bitcoinFeeRates(reader), option(rbfOption(record)), option(cpfpOption(record))]);
       return { id: record.id, currentFeeRate: record.review.feeRateSatPerVbyte, rates, rbf, cpfp };
     },
     /**
@@ -590,30 +616,21 @@ export function createBitcoinTransferService(input: BitcoinTransferServiceInput)
     async bump(account: string, request: { readonly id: string; readonly kind: 'RBF' | 'CPFP'; readonly fee: BitcoinFeeChoice; readonly wallet: unknown }): Promise<BitcoinTransferRecord> {
       const helped = await owned(idCheck(request.id), account), choice = feeChoice(request.fee), { review } = helped, sent = review.plan;
       const wallet = BITCOIN_SIGNING_WALLETS.find(name => name === request.wallet) ?? fail(`${X}_WALLET_UNSUPPORTED`);
-      const rates = await bitcoinFeeRates(reader), rate = bitcoinRateOf(choice, rates), source = { owner: sent.owner, ...sent.publicKey ? { publicKey: sent.publicKey } : {} };
-      let transfer: BitcoinTransferPlan, additional: bigint, effective = rate;
-      const unaffordable = <T,>(work: () => T): T => { try { return work(); } catch (cause) {
-        return fail([`${X}_INSUFFICIENT_SPENDABLE`, `${X}_OUTPUT_DUST`].includes(errorCode(cause, '')) ? 'BITCOIN_FEE_BUMP_CHANGE_INSUFFICIENT' : errorCode(cause, `${X}_PLAN_FAILED`)); } };
+      const rates = await bitcoinFeeRates(reader), rate = bitcoinRateOf(choice, rates);
+      let transfer: BitcoinTransferPlan, additional: bigint, effective = rate, original = review.feeSats;
       if (request.kind === 'RBF') {
-        const { minimumFeeRate } = await rbfEvidence(helped, null);
+        const { minimumFeeRate, paidFeeSats } = await rbfEvidence(helped, null);
         if (rate < minimumFeeRate) fail('BITCOIN_FEE_BUMP_RATE_TOO_LOW');
-        const total = sent.inputs.reduce((sum, utxo) => sum + BigInt(utxo.valueSats), 0n);
-        transfer = unaffordable(() => plan({ ...source, recipient: sent.recipient, amountSats: sent.amountSats, ...sent.payments ? { payments: sent.payments } : {}, feeRateSatPerVbyte: rate,
-          utxos: sent.inputs, everyInput: true, replaceable: true }, total));
-        additional = BigInt(transfer.feeSats) - BigInt(review.feeSats);
+        original = paidFeeSats; transfer = replacementOf(helped, rate);
+        additional = BigInt(transfer.feeSats) - BigInt(original);
         // Relay policy: more than everything it replaces, by at least its own size.
         if (additional < BigInt(transfer.virtualSizeUpperBound * INCREMENTAL_RELAY_RATE)) fail('BITCOIN_FEE_BUMP_RATE_TOO_LOW');
       } else if (request.kind === 'CPFP') {
         const { change, minimumFeeRate } = await cpfpEvidence(helped, null);
         if (rate < minimumFeeRate) fail('BITCOIN_FEE_BUMP_RATE_TOO_LOW');
-        const child = (feeRateSatPerVbyte: number) => unaffordable(() => plan({ ...source, recipient: sent.owner, amountSats: 'MAX', feeRateSatPerVbyte, utxos: [change], childOfPending: true }, BigInt(change.valueSats)));
-        const size = child(1).virtualSizeUpperBound, missing = bitcoinFeeAt(sent.virtualSizeUpperBound + size, rate) - BigInt(review.feeSats);
-        const childRate = Math.max(1, Math.ceil(Number(missing) / size));
-        // A node's own guard against a mistyped fee looks at the child alone.
-        if (childRate > MAX_BITCOIN_FEE_RATE) fail('BITCOIN_FEE_BUMP_RATE_TOO_HIGH');
-        transfer = child(childRate);
+        transfer = childOf(helped, change, rate);
         additional = BigInt(transfer.feeSats);
-        effective = Number(BigInt(review.feeSats) + additional) / (sent.virtualSizeUpperBound + size);
+        effective = Number(BigInt(review.feeSats) + additional) / (sent.virtualSizeUpperBound + transfer.virtualSizeUpperBound);
         effective = Math.floor(effective * 1_000) / 1_000;
       } else return fail('BITCOIN_FEE_BUMP_KIND_INVALID');
       const at = now(), tip = await currentTip();
@@ -626,18 +643,19 @@ export function createBitcoinTransferService(input: BitcoinTransferServiceInput)
         debitSats: (request.kind === 'RBF' ? BigInt(transfer.amountSats) + BigInt(transfer.feeSats) : additional).toString(),
         platformFee: { status: 'NOT_COLLECTED', code: 'PLATFORM_FEE_NETWORK_NOT_COLLECTABLE' }, plan: transfer, expiresAt: iso(at + BITCOIN_REVIEW_TTL_MS),
         ...transfer.payments ? { payments: transfer.payments } : {}, fee: { choice, rates, targetBlocks: bitcoinFeeTarget(effective, rates) },
-        recovery: { kind: request.kind, of: helped.id, txid: helped.attempt!.txid!, originalFeeSats: review.feeSats, additionalFeeSats: additional.toString(), effectiveFeeRate: effective } });
+        recovery: { kind: request.kind, of: helped.id, txid: helped.attempt!.txid!, originalFeeSats: original, additionalFeeSats: additional.toString(), effectiveFeeRate: effective } });
     },
     /** Review: the owner accepts exactly this commitment (recipient, amount, fee, inputs, outputs) before its expiry. */
     async review(id: string, account: string, commitment: string): Promise<BitcoinTransferRecord> { return locked(idCheck(id), async () => {
       const record = await owned(id, account);
-      if (record.attempt || record.review.commitment !== commitment) fail(`${X}_AUTHORIZATION_REPLACED`);
+      if (record.attempt || record.review.commitment !== commitment || record.error === `${X}_REVIEW_WITHDRAWN`) fail(`${X}_AUTHORIZATION_REPLACED`);
       if (now() >= Date.parse(record.review.expiresAt)) fail(`${X}_REVIEW_EXPIRED`);
       return save({ ...record, authorization: commitment, error: null });
     }); },
+    /** The owner changed something: this Review is over for good, authorized or not, in this tab or another. One already handed to the wallet is not undone here. */
     async invalidate(id: string, account: string): Promise<BitcoinTransferRecord> { return locked(idCheck(id), async () => {
       const record = await owned(id, account);
-      return record.authorization && !record.attempt ? save({ ...record, authorization: null }) : record;
+      return record.attempt || record.error === `${X}_REVIEW_WITHDRAWN` ? record : save({ ...record, authorization: null, error: `${X}_REVIEW_WITHDRAWN` });
     }); },
     /**
      * Authorize: fresh verification of every reviewed input (still unspent, still classified plain BTC at a new corroborated tip), the exclusive
@@ -662,6 +680,8 @@ export function createBitcoinTransferService(input: BitcoinTransferServiceInput)
       // P06: a run that helps another first takes the one place there is for it. A replacement's inputs stay reserved by the transfer it replaces.
       try {
         if (recovery) await claim(successorName(recovery.of), id, 'BITCOIN_FEE_BUMP_IN_PROGRESS', recovery.kind === 'RBF' ? refusedChild : undefined);
+        // An approval is one payment. A second transaction for it, from other coins or another tab, is refused here, before any wallet is asked.
+        else if (record.review.handoffId) await claim(approvalName(record.review.handoffId), id, `${X}_APPROVAL_ALREADY_USED`, paidNobody);
         if (recovery?.kind !== 'RBF') for (const utxo of inputs) await claimOutpoint(utxo, id);
       }
       catch (cause) {
@@ -805,7 +825,8 @@ export function createBitcoinTransferService(input: BitcoinTransferServiceInput)
         // The journal's attempt lifecycle: a transfer seen pending ends EXPIRED; one never seen ends NOT_FOUND (via an unknown submission).
         const unknown = attempt.state === 'SUBMITTING' ? transition(next, 'SUBMISSION_RESULT_UNKNOWN', {}, at) : next;
         next = { ...transition(unknown, unknown.attempt!.state === 'PENDING' ? 'EXPIRED' : 'NOT_FOUND', {}, at), verdict: 'NOT_EXECUTED',
-          error: version ? `${X}_PAID_BY_OTHER_VERSION` : paysAll(record.review, observation.outputs ?? []) ? `${X}_PAID_BY_OTHER_TRANSACTION` : `${X}_CONFLICTED_NOT_EXECUTED` };
+          error: version ? `${X}_PAID_BY_OTHER_VERSION` : paysAll(record.review, observation.outputs ?? []) ? `${X}_PAID_BY_OTHER_TRANSACTION`
+            : paysAny(record.review, observation.outputs ?? []) ? `${X}_RECIPIENT_PAID_DIFFERENTLY` : `${X}_CONFLICTED_NOT_EXECUTED` };
       } else next = { ...next, error: version ? `${X}_OTHER_VERSION_PENDING` : `${X}_CONFLICT_PENDING` };
     } else {
       next = { ...next, error: attempt.state === 'SUBMISSION_RESULT_UNKNOWN' ? record.error ?? `${X}_NOT_OBSERVED` : `${X}_NOT_OBSERVED` };

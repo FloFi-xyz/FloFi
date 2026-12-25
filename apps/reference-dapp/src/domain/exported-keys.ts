@@ -7,15 +7,18 @@
  * The earlier rule read the last byte (a signature's is at most 0x10) and took about one key in fifteen for a signature. There is no safe reading of
  * free text, so every run that long is a key here. FloFi names a transaction to a model by its own structured context, never by its raw signature.
  */
+import { isSolanaSecretKey } from '@defi-workflow-engine/reference-compiler';
+import { parseBitcoinAddress } from '@defi-workflow-engine/workflow-contracts';
+
 const DIGIT = '[1-9A-HJ-NP-Za-km-z]', alone = (shape: string): string => `(?<!${DIGIT})(?:${shape})(?!${DIGIT})`;
-/** Longer than any address (44) and any Bech32 address (62): the shortest that 64 bytes can be written in. */
-const LONG_RUN = `${DIGIT}{64,}`;
+/** Longer than any address (44) and any Bech32 address (62): the shortest that 64 bytes can be written in. A hash in hex that happens to hold no zero is not base58. */
+const LONG_RUN = `(?!x?[0-9a-fA-F]{64}(?!${DIGIT}))${DIGIT}{64,}`;
 const EXPORTED = `${alone(`[59]${DIGIT}{50}|[KLc]${DIGIT}{51}|${LONG_RUN}`)}|\\[\\s*(?:\\d{1,3}\\s*,\\s*){31,}\\d{1,3}\\s*\\]`;
 /** Pieces of one run a terminal or a phone broke over lines: base58 with nothing but spaces between them. */
 const BROKEN_RUN = new RegExp(`(?<![A-Za-z0-9])${DIGIT}{16,}(?:\\s+${DIGIT}{16,})+(?![A-Za-z0-9])`, 'g');
 const ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 
-/** Whether a run is a 32-byte address: addresses listed one under another are not the pieces of a key. (A key broken into two halves that both read as addresses is not told from such a list.) */
+/** Whether a run is a 32-byte address. A key may break into two halves that both read as one: `provenKeys` tells it from a list of addresses. */
 function isAddress(run: string): boolean {
   if (run.length < 32 || run.length > 44) return false;
   let value = 0n;
@@ -25,16 +28,36 @@ function isAddress(run: string): boolean {
 }
 const brokenKey = (run: string): boolean => {
   const pieces = run.split(/\s+/);
-  return pieces.join('').length >= 64 && !pieces.every(isAddress);
+  return pieces.join('').length >= 64 && !pieces.every(piece => isAddress(piece) || parseBitcoinAddress(piece) !== null);
 };
+/**
+ * Every key written in pieces, however short and whatever short thing stands between them (spaces, line breaks, quotes, "+", characters nobody sees). A Solana key proves
+ * itself: its last 32 bytes are the public key of its first 32. So nothing else is ever taken for one, and lists of addresses stay. Only a run a random key could be is computed.
+ */
+const PIECE = /[A-Za-z0-9]+/g, MAX_GAP = 8, KEY_LENGTH = { min: 84, max: 88 }, ALL_BASE58 = new RegExp(`^${DIGIT}+$`);
+function provenKeys(text: string): readonly { readonly start: number; readonly end: number }[] {
+  if (text.length < KEY_LENGTH.min) return [];
+  const pieces = [...text.matchAll(PIECE)].map(match => ({ run: match[0], start: match.index, end: match.index + match[0].length, base58: match[0].length <= KEY_LENGTH.max && ALL_BASE58.test(match[0]) }));
+  const found: { start: number; end: number }[] = [];
+  for (let i = 0; i < pieces.length; i++) {
+    for (let joined = '', j = i; j < pieces.length; j++) {
+      const piece = pieces[j]!;
+      if (!piece.base58 || j > i && piece.start - pieces[j - 1]!.end > MAX_GAP) break;
+      joined += piece.run;
+      if (joined.length > KEY_LENGTH.max) break;
+      if (joined.length >= KEY_LENGTH.min && /[1-9]/.test(joined) && (joined.match(/[A-Z]/g)?.length ?? 0) >= 8 && isSolanaSecretKey(joined)) { found.push({ start: pieces[i]!.start, end: piece.end }); i = j; break; }
+    }
+  }
+  return found;
+}
 
 /** Whether a text holds a private key in one of these shapes, or something that cannot be told from one. */
-export const holdsExportedKey = (text: string): boolean => new RegExp(EXPORTED).test(text) || [...text.matchAll(BROKEN_RUN)].some(([run]) => brokenKey(run));
+export const holdsExportedKey = (text: string): boolean => new RegExp(EXPORTED).test(text) || [...text.matchAll(BROKEN_RUN)].some(([run]) => brokenKey(run)) || provenKeys(text).length > 0;
 
 export const WITHHELD_KEY = '[withheld]';
 /** The same text without any of them. */
-export const withoutExportedKeys = (text: string): string => text.replace(new RegExp(EXPORTED, 'g'), WITHHELD_KEY)
-  .replace(BROKEN_RUN, run => brokenKey(run) ? WITHHELD_KEY : run);
+export const withoutExportedKeys = (text: string): string => provenKeys(text).reduceRight((kept, { start, end }) => kept.slice(0, start) + WITHHELD_KEY + kept.slice(end), text)
+  .replace(new RegExp(EXPORTED, 'g'), WITHHELD_KEY).replace(BROKEN_RUN, run => brokenKey(run) ? WITHHELD_KEY : run);
 
 /**
  * The last check before a model provider, shared by both adapters: a request whose conversation or tool answers still hold such a key leaves without

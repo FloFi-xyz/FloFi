@@ -114,6 +114,11 @@ export const portugueseBitcoinSend: Readonly<Record<string, string>> = {
   // P06: raising the fee of a pending transfer (bitcoin-fee-help.tsx).
   'Another version of this payment, with a different fee, is waiting in the mempool. Only one of the two can be paid.':
     'Outra versão deste pagamento, com outra taxa, está aguardando na mempool. Só uma das duas pode ser paga.',
+  'Another transaction spent the same bitcoin and paid a recipient a different amount. Check it before paying again.':
+    'Outra transação gastou os mesmos bitcoins e pagou a um destinatário um valor diferente. Confira antes de pagar de novo.',
+  'This approval already has a transaction, sent or waiting for a signature. Check it before paying again.':
+    'Esta aprovação já tem uma transação, enviada ou aguardando assinatura. Confira antes de pagar de novo.',
+  'This Review was replaced by a newer estimate. Estimate again.': 'Esta revisão foi substituída por uma estimativa mais nova. Estime de novo.',
   'Paid once, by another version of this transfer with a different fee. Do not send it again.': 'Pago uma única vez, por outra versão desta transferência com outra taxa. Não envie de novo.',
   'Raise the fee': 'Aumentar a taxa',
   'Higher fee': 'Taxa maior',

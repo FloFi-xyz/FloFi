@@ -74,6 +74,12 @@ describe('the network fee', () => {
     await mount({ prefill }); await submit(); expect(button('Sign in Leather and send')).toBeDefined();
     await choose('Economy'); expect(button('Sign in Leather and send')).toBeUndefined(); expect(f.bitcoinTransferInvalidate).toHaveBeenCalledWith('btctx-new');
   });
+  it('an edit cannot slip in while the estimate is on its way', async () => {
+    let answer!: (value: unknown) => void; f.bitcoinTransferSimulate!.mockImplementation(() => new Promise(resolve => { answer = resolve; }));
+    await mount({ prefill }); await submit();
+    const inputs = elements(draw()).filter(el => el.type === 'input' && el.props.type !== 'radio') as ReactElement<{ readOnly?: boolean }>[]; expect(inputs.length).toBeGreaterThan(1); expect(inputs.slice(0, 2).map(el => el.props.readOnly)).toEqual([true, true]);
+    answer({ ok: true, value: run('btctx-new') }); await settle(); expect(button('Sign in Leather and send')).toBeDefined();
+  });
   it('takes a custom rate only when it is one, and says why it is not', async () => {
     await mount({ prefill }); await choose('Custom');
     for (const wrong of ['', '0.5', '10001', '1.2345', 'fast']) { await type(wrong); expect(button('Estimate transfer')!.props.disabled, wrong).toBe(true); }
@@ -82,6 +88,20 @@ describe('the network fee', () => {
   });
 });
 
+describe('an approval is one payment', () => {
+  const HANDOFF = 'apr_' + 'a'.repeat(26), locked = { locked: true, handoffId: HANDOFF, prefill: { recipient: R, amount: { kind: 'SATS', sats: '100000' } } };
+  beforeEach(() => { vi.stubGlobal('window', { setTimeout: () => 0, clearTimeout: () => undefined }); });
+  it('opened again, it shows the transaction it already has, with the ways to help it and no form to pay again', async () => {
+    const own = run('btctx-own', { handoffId: HANDOFF }, { attempt: { state: 'PENDING', txid: 'b'.repeat(64) }, progress: { status: 'MEMPOOL', confirmations: 0 } }), declined = run('btctx-no', { handoffId: HANDOFF }, { attempt: { state: 'CANCELLED', txid: null } });
+    f.bitcoinTransferList!.mockResolvedValue({ ok: true, value: [declined, PENDING, own] });
+    await mount(locked);
+    expect(shown()).toContain('bbbbbbbbbb'); expect(button('Raise the fee')).toBeDefined(); for (const label of ['Estimate transfer', 'New transfer', 'Hide']) expect(button(label), label).toBeUndefined();
+  });
+  it('one nobody signed, or that provably paid nobody, opens on the form', async () => {
+    f.bitcoinTransferList!.mockResolvedValue({ ok: true, value: [run('btctx-no', { handoffId: HANDOFF }, { attempt: { state: 'CANCELLED', txid: null } }), run('btctx-lost', { handoffId: HANDOFF }, { verdict: 'NOT_EXECUTED', error: 'BITCOIN_TRANSFER_CONFLICTED_NOT_EXECUTED', attempt: { state: 'EXPIRED', txid: 'c'.repeat(64) } }), PENDING] });
+    await mount(locked); expect(button('Estimate transfer')).toBeDefined();
+  });
+});
 it('a batch shows each payment before and in its Review, and asks the server for exactly those', async () => {
   const request = { recipient: R, amount: { kind: 'SATS', sats: '100000' }, payments: PAYMENTS };
   await mount({ locked: true, handoffId: 'apr_1', prefill: request }); expect(elements(draw()).some(el => el.type === 'input' && el.props.type !== 'radio')).toBe(false); await submit();

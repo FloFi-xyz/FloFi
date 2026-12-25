@@ -29,6 +29,8 @@ export type BitcoinTransferPhase =
   | 'OTHER_VERSION_PENDING'
   /** P06: the other version of this same payment is final. The recipients were paid once, by that transaction. */
   | 'PAID_BY_OTHER_VERSION'
+  /** P06: a transaction FloFi did not prepare spent the same bitcoin and paid a recipient another amount: the owner checks it before paying again. */
+  | 'PAID_DIFFERENTLY'
   /** Ended without FloFi sending anything (declined in the wallet, Review expired, inputs changed, a signature that did not match the Review). */
   | 'CANCELLED';
 
@@ -52,6 +54,8 @@ export type BitcoinTransferView = {
 
 /** P06: this run did not land, and its recipients were paid all the same: by the version FloFi prepared with another fee, or by the owner's wallet itself. */
 export const isPaidByAnotherTransaction = (code: string | null | undefined): boolean => code === 'BITCOIN_TRANSFER_PAID_BY_OTHER_VERSION' || code === 'BITCOIN_TRANSFER_PAID_BY_OTHER_TRANSACTION';
+/** The run did not land and its recipients got bitcoin all the same, the reviewed amount or another: never words, nor a state, that ask for a new payment. */
+export const mayHavePaid = (code: string | null | undefined): boolean => isPaidByAnotherTransaction(code) || code === 'BITCOIN_TRANSFER_RECIPIENT_PAID_DIFFERENTLY';
 export const BITCOIN_EXPLORER_TX = 'https://mempool.space/tx/';
 
 export function bitcoinTransferView(record: BitcoinTransferRecord, finalConfirmations: number, now = Date.now()): BitcoinTransferView {
@@ -63,9 +67,11 @@ export function bitcoinTransferView(record: BitcoinTransferRecord, finalConfirma
   const view = (phase: BitcoinTransferPhase, observing: boolean, canRebroadcast = false): BitcoinTransferView =>
     ({ ...base, phase, observing, canRebroadcast });
   if (record.verdict === 'RECONCILED') return view('COMPLETE', false);
-  if (record.verdict === 'NOT_EXECUTED') return view(isPaidByAnotherTransaction(record.error) ? 'PAID_BY_OTHER_VERSION' : 'NOT_EXECUTED', false);
+  if (record.verdict === 'NOT_EXECUTED') return view(isPaidByAnotherTransaction(record.error) ? 'PAID_BY_OTHER_VERSION' : mayHavePaid(record.error) ? 'PAID_DIFFERENTLY' : 'NOT_EXECUTED', false);
   if (!attempt) return view('REVIEW', false);
-  if (record.error === 'BITCOIN_TRANSFER_OTHER_VERSION_PENDING' && ['SUBMITTING', 'SUBMISSION_RESULT_UNKNOWN', 'PENDING'].includes(attempt.state)) return view('OTHER_VERSION_PENDING', true);
+  if (record.error === 'BITCOIN_TRANSFER_OTHER_VERSION_PENDING' && ['SUBMITTING', 'SUBMISSION_RESULT_UNKNOWN', 'PENDING'].includes(attempt.state))
+    // A replacement the network has not taken yet: while the version it replaces only waits, the same bytes may be sent again, or the fee raised once more.
+    return { ...view('OTHER_VERSION_PENDING', true, record.review.recovery?.kind === 'RBF' && confirmations === 0), mayRaiseFee: record.review.recovery?.kind === 'RBF' && confirmations === 0 };
   switch (attempt.state) {
     // A handoff whose Review expired can no longer be submitted (the server refuses it): it is over, even before the server records the cancellation.
     case 'PREPARED': return now >= Date.parse(record.review.expiresAt) ? { ...view('CANCELLED', false), error: record.error ?? 'BITCOIN_TRANSFER_REVIEW_EXPIRED' }
@@ -95,6 +101,7 @@ export function bitcoinTransferPhaseLabel(view: BitcoinTransferView): { readonly
     case 'NOT_EXECUTED': return { text: 'Not sent: another transaction spent the same bitcoin. No BTC left your wallet in this transfer.', values: [] };
     case 'OTHER_VERSION_PENDING': return { text: 'Another version of this payment, with a different fee, is waiting in the mempool. Only one of the two can be paid.', values: [] };
     case 'PAID_BY_OTHER_VERSION': return { text: 'Paid once, by another version of this transfer with a different fee. Do not send it again.', values: [] };
+    case 'PAID_DIFFERENTLY': return { text: 'Another transaction spent the same bitcoin and paid a recipient a different amount. Check it before paying again.', values: [] };
     case 'CANCELLED': return { text: 'Cancelled: FloFi did not send this transaction.', values: [] };
   }
 }

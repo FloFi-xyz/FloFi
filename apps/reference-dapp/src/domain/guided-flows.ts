@@ -148,7 +148,7 @@ function paymentsOf(value: unknown): readonly Payment[] | null {
     if (!isRecord(line) || Object.keys(line).some(key => !['amount', 'amountUnit', 'amountSaid', ...RECIPIENT].includes(key))) return null;
     const read = readGuidedCall({ ...line, action: 'BITCOIN_SEND' }, ['BITCOIN_SEND']);
     if (!read.ok || read.call.action !== 'BITCOIN_SEND' || !read.call.amount || !(read.call.recipient || read.call.recipientRef)) return null;
-    const { action: _action, ...payment } = read.call;
+    const { action: _action, ...payment } = read.call; void _action;
     return payment;
   });
   return payments.every(payment => payment !== null) ? payments : null;
@@ -434,8 +434,9 @@ function guidedPayments(payments: readonly Payment[], env: GuidedEnvironment): {
   }
   const written = figuresOf(words, env.language).flatMap(figure => { const unit = UNIT.sats(figure) && figure.unit !== null ? 'SATS' as const : UNIT.btc(figure) ? 'BTC' as const : null, sats = unit && figure.value ? parseBitcoinAmount(figure.value, unit) : null; return sats ? [sats] : []; });
   if (places.every(place => place >= 0) && lines.every(line => written.includes(line.amountSats))) {
-    const once = (list: readonly string[]) => list.filter((item, index) => item !== list[index - 1]).join(), inOrder = lines.map((line, index) => ({ line, place: places[index]! })).sort((a, b) => a.place - b.place).map(({ line }) => line.amountSats);
-    if (once(inOrder) !== once(written)) return null;
+    const inOrder = lines.map((line, index) => ({ line, place: places[index]! })).sort((a, b) => a.place - b.place).map(({ line }) => line.amountSats);
+    // Written once for each payment, or one amount for all of them. Anything between ("0.001 each to A and B, 0.002 to C") does not say which goes with whom.
+    if (written.length === lines.length ? inOrder.join() !== written.join() : new Set([...written, ...inOrder]).size !== 1) return null;
   }
   return { payments: lines, readings };
 }

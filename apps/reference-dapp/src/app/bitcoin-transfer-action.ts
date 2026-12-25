@@ -125,9 +125,7 @@ export async function bitcoinTransferSimulate(accessToken: string | null, reques
     // The service refuses a list whose first recipient or total is not `recipient` and `amount`, so comparing the payments compares everything sent.
     if (body.amount.kind !== 'SATS' || !paysExactly(handoffPayments(proposal.workflow as SemanticWorkflow), body.payments ?? [{ recipient: body.recipient, amountSats: body.amount.sats }]))
       throw new Error('HANDOFF_WORKFLOW_MISMATCH');
-    const result = await simulate();
-    if (result.ok) await surface.handoffs.bindRuns(handoffId, [result.value.id]);
-    return result;
+    return simulate();
   }, 'BITCOIN_TRANSFER_SERVICE_UNAVAILABLE');
 }
 export async function bitcoinTransferReview(id: string, commitment: string): Promise<Result<BitcoinTransferRecord>> {
@@ -146,16 +144,23 @@ export async function bitcoinTransferBegin(accessToken: string | null, id: strin
     if (!current.ok) return current;
     const review = current.value.review;
     if (review.handoffId && review.recovery) {
-      // P06: it pays exactly what the run it helps pays, which was compared with the approval when that run was signed. Its status is shared from here on;
-      // an approval that can hold no more runs never stops the owner from helping their own payment.
-      const jar = await cookies(), surface = await approvalSurface(process.env, name => jar.get(name)?.value);
-      await surface.handoffs.bindRuns(review.handoffId, [id]).catch(() => undefined);
+      // P06: it pays exactly what the run it helps pays, which was compared with the approval when that run was signed. Its status is shared once it is handed to the
+      // wallet, never when that is refused; an approval that can hold no more runs never stops the owner from helping their own payment.
+      const begun = await run<BitcoinTransferBegin>('begin', [id, proven.accountId, proven.address], service => service.begin(id, proven.accountId, proven.address));
+      if (begun.ok) await (async () => {
+        const jar = await cookies(), surface = await approvalSurface(process.env, name => jar.get(name)?.value);
+        await surface.handoffs.bindRuns(review.handoffId!, [id]);
+      })().catch(() => undefined);
+      return begun;
     } else if (review.handoffId) {
       const jar = await cookies(), surface = await approvalSurface(process.env, name => jar.get(name)?.value);
       const wallets = await currentWalletPrincipals();
       const proposal = await resumeApproval(surface, review.handoffId, wallets);
-      if (!proposal.workflow || !paysExactly(handoffPayments(proposal.workflow as SemanticWorkflow), review.payments ?? [{ recipient: review.recipient, amountSats: review.amountSats }]) ||
-          !(await Promise.all(wallets.map(w => surface.handoffs.forClaimant(review.handoffId!, w)))).some(h => h?.runIds.includes(id)))
+      if (!proposal.workflow || !paysExactly(handoffPayments(proposal.workflow as SemanticWorkflow), review.payments ?? [{ recipient: review.recipient, amountSats: review.amountSats }]))
+        throw new Error('HANDOFF_WORKFLOW_MISMATCH');
+      // BUILD-BITCOIN-WALLET-005: the approval's run is the one its owner signs, not every estimate they looked at (each fee is one).
+      await surface.handoffs.bindRuns(review.handoffId, [id]);
+      if (!(await Promise.all(wallets.map(w => surface.handoffs.forClaimant(review.handoffId!, w)))).some(h => h?.runIds.includes(id)))
         throw new Error('HANDOFF_WORKFLOW_MISMATCH');
     }
     return run('begin', [id, proven.accountId, proven.address], service => service.begin(id, proven.accountId, proven.address));

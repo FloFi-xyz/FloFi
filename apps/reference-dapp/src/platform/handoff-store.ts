@@ -104,7 +104,7 @@ export interface HandoffStore {
    * for a Bitcoin-origin conversion (`btcx-`), also `bridge`: the allowlisted receipt facts of its record (`bitcoin-bridge-receipt.ts`).
    */
   readonly sharedBitcoinRun?: (handoffId: string, runId: string) => Promise<{ run: CloudRun; owner: string; evidence: SharedBitcoinEvidence | null;
-    bridge?: SharedBitcoinBridgeFacts | null } | null>;
+    bridge?: SharedBitcoinBridgeFacts | null; /** The run whose fee this one raises (BUILD-BITCOIN-WALLET-005): another version of the same payment. */ recoveryOf?: string | null } | null>;
   /** Records runs started from this handoff by its claimant (bounded list). */
   readonly bindRuns: (handoffId: string, runIds: readonly string[]) => Promise<void>;
   /** The claimant's choice to share run status with the requester. */
@@ -260,9 +260,10 @@ export function createPgHandoffStore(db: Database, tenantId: string): HandoffSto
     async sharedBitcoinRun(handoffId, runId) {
       const row = (await db.query<{ status: string; provenance: string; error_code: string | null; needs_observation: boolean;
         attention_required: boolean; has_evidence: boolean; created_at: Date; updated_at: Date; owner: string;
-        evidence: SharedBitcoinEvidence | null; bridge: SharedBitcoinBridgeFacts | null }>(`
+        evidence: SharedBitcoinEvidence | null; bridge: SharedBitcoinBridgeFacts | null; recovery_of: string | null }>(`
         SELECT r.status, r.provenance, r.error_code, r.needs_observation, r.attention_required, r.has_evidence, r.created_at, r.updated_at,
           data.record #>> '{review,owner}' AS owner, data.record->'evidence' AS evidence,
+          CASE WHEN data.record #>> '{review,recovery,kind}' = 'RBF' THEN data.record #>> '{review,recovery,of}' END AS recovery_of,
           CASE WHEN data.record->>'format' = 'flofi.bitcoin-bridge-run.v1' THEN jsonb_build_object('status', data.record->'status',
             'verdict', data.record->'verdict', 'submittedAt', data.record->'submittedAt', 'destination', data.record #> '{review,destination}',
             'recipient', data.record #> '{review,recipient}', 'amountSats', data.record #> '{review,amountSats}', 'output', data.record #> '{review,output}',
@@ -282,7 +283,7 @@ export function createPgHandoffStore(db: Database, tenantId: string): HandoffSto
           AND r.flow='bitcoin-transfer' AND r.run_id=$3 AND data.record #>> '{review,handoffId}'=h.handoff_id
           AND data.record->>'id'=r.run_id`, [tenantId, handoffId, runId])).rows[0];
       if (!row) return null;
-      return { owner: row.owner, evidence: row.evidence, ...row.bridge ? { bridge: row.bridge } : {}, run: { runId, workflowId: runId, flow: 'bitcoin-transfer', status: row.status,
+      return { owner: row.owner, evidence: row.evidence, ...row.bridge ? { bridge: row.bridge } : {}, ...row.recovery_of ? { recoveryOf: row.recovery_of } : {}, run: { runId, workflowId: runId, flow: 'bitcoin-transfer', status: row.status,
         provenance: row.provenance, ownerAccount: null, errorCode: row.error_code, needsObservation: row.needs_observation,
         attentionRequired: row.attention_required, hasEvidence: row.has_evidence, createdAt: row.created_at.toISOString(),
         updatedAt: row.updated_at.toISOString(), attempts: [] } };

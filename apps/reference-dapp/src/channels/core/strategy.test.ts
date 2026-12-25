@@ -25,6 +25,8 @@ const SENTENCES: Readonly<Record<string, string>> = {
   'batch-payment-ethereum': 'batch pay 5 USDC to 0x1234567890abcdef1234567890abcdef12345678 and 10 USDC to 0xabcdef0123456789abcdef0123456789abcdef01 on Ethereum',
   // KAN-20: the Solana Batch Payment example (`strategy-examples.ts` EXAMPLE_SOLANA_PAYEES), recipients exactly as written (base58 is case-sensitive).
   'batch-payment-solana': 'pay 1 USDC to CtV2foUoy5uJaK5Wybz8Nf1xmC6TgDv93itdja7n9yvH and 2 USDC to 92yJ8DJi8fbWhAjeK39QZWR1skhE39MzE4etRiWMzntw on Solana',
+  // BUILD-BITCOIN-WALLET-005 (P04): native BTC, one transaction to every recipient. It has no legs: the batch is the composition itself.
+  'batch-payment-bitcoin': 'pay 0.001 BTC to bc1qucqp46m2nsqusskmyg8n82a5hcxqcvqjlaljfq and 0.002 BTC to bc1qcg3j7eq9qdj7ymd8wcw35jeasdjk63sud6lyk8 on Bitcoin',
   'bridge-base-sepolia-arbitrum-sepolia': 'bridge 5 USDC from Base Sepolia to Arbitrum Sepolia via auto slippage 100 bps',
   'bridge-base-arbitrum-one': 'bridge 5 USDC from Base to Arbitrum via auto slippage 100 bps',
   'swap-base': 'swap 2 USDC to WETH on Base slippage 50 bps',
@@ -143,7 +145,7 @@ describe('BUILD-CHANNELS-001 canonical strategy parity', () => {
       expect(result.workflowHash).toBe(mcp.workflowHash);
       // A Batch Payment is one operation executed as its legs: the DApp's card is its semantic composition (the batch node and its own hash).
       const operation = operationSteps(platform)[0]!;
-      if (example.strategy.action === 'batch_payment') expect(platform.batches![0]!.composition.workflowHash).toBe(semanticWorkflowHash(dappWorkflow(command)));
+      if (example.strategy.action === 'batch_payment' && example.strategy.network !== 'bitcoin') expect(platform.batches![0]!.composition.workflowHash).toBe(semanticWorkflowHash(dappWorkflow(command)));
       else expect(result.workflowHash).toBe(semanticWorkflowHash(dappWorkflow(command)));
       expect(JSON.stringify(operation.workflow)).toBe(JSON.stringify(dappWorkflow(command)));
       expect(result.spec).toEqual(platform.strategy);

@@ -108,6 +108,9 @@ it('BUILD-BITCOIN-WALLET-005: links a Taproot or Nested SegWit address with the 
     expect([await store.bitcoinWalletLinkable(address), await store.bitcoinWalletLinkable(taproot), await store.bitcoinWalletLinkable(nested)]).toEqual([true, false, false]);
     await store.linkBitcoinWallet(account, proof(1, taproot), now);
     expect(await store.bitcoinWalletLink(account.accountId)).toEqual({ address: null });
+    // Nor is the wallet it replaces left linked: Telegram and automations would go on reading the old one.
+    await store.linkBitcoinWallet(account, proof(5, address), now); expect(await store.bitcoinWalletLink(account.accountId)).toEqual({ address });
+    await store.linkBitcoinWallet(account, proof(6, nested), now); expect(await store.bitcoinWalletLink(account.accountId)).toEqual({ address: null });
     await migrate(t.db, chain.slice(0, 49));
     for (const [n, wallet] of [[2, taproot], [3, nested], [4, address]] as const) {
       expect(await store.bitcoinWalletLinkable(wallet)).toBe(true);

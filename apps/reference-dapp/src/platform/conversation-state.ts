@@ -26,6 +26,7 @@
  * `final` means nothing changes without a new action by the person. Only CONFIRMED is ever reported as completion.
  */
 import { canonicalRunLifecycle, WORKFLOW_REVIEW_CODE, type CanonicalExecutionStatus, type CanonicalLifecycle } from '../domain/canonical-execution-status.ts';
+import { isPaidByAnotherTransaction, mayHavePaid } from '../domain/bitcoin-transfer-status.ts';
 import { bridgeObservationPhase } from '../domain/execution-phase.ts';
 import { BATCH_PAYMENT_MAX_RECIPIENTS, BATCH_PAYMENT_MIN_RECIPIENTS } from '@defi-workflow-engine/workflow-contracts';
 import { MAX_WORKFLOW_STEPS } from '../engine/strategy-spec';
@@ -211,6 +212,8 @@ export function approvalState(approval: ApprovalFacts): ConversationState {
  * final outcome that FloFi still observes (`terminal` false) is not final yet.
  */
 function runState(run: ApprovalRunFacts): ConversationState {
+  // BUILD-BITCOIN-WALLET-005 (P06): not executed because another transaction already paid its recipients (all of them, or another amount). Never "cancelled, ask again".
+  if (mayHavePaid(run.errorCode)) return conversationState('NEEDS_ATTENTION', isPaidByAnotherTransaction(run.errorCode) ? 'PAID_BY_OTHER_TRANSACTION' : 'RECIPIENT_PAID_DIFFERENTLY', { final: true, nextStep: 'NONE' });
   if (run.status === 'REFUNDED' && !run.refundVerified && run.lifecycle?.status !== 'REFUNDED') return run.observing
     ? conversationState('PENDING_CONFIRMATION', 'UNIVERSAL_REFUND_NOT_OBSERVED')
     : conversationState('NEEDS_ATTENTION', 'REFUND_VERIFICATION_PENDING', { nextStep: 'WAIT_AND_CHECK_STATUS' });
@@ -430,6 +433,10 @@ const FAMILIES: readonly (readonly [RegExp, Plain])[] = [
   // P06: this transaction did not land, and its recipients were paid by another version of it: never words that ask for another payment.
   [/^BITCOIN_TRANSFER_PAID_BY_OTHER_(?:VERSION|TRANSACTION)$/, { EN: 'The recipients were already paid by another version of this Bitcoin transfer, with a different network fee. Do not pay again.',
     PT: 'Os destinatários já foram pagos por outra versão desta transferência de Bitcoin, com outra taxa de rede. Não pague de novo.' }],
+  [/^BITCOIN_TRANSFER_RECIPIENT_PAID_DIFFERENTLY$/, { EN: 'Another transaction spent the same bitcoin and paid a recipient of this transfer a different amount. Check that transaction before paying again.',
+    PT: 'Outra transação gastou os mesmos bitcoins e pagou a um destinatário desta transferência um valor diferente. Confira essa transação antes de pagar de novo.' }],
+  [/^BITCOIN_TRANSFER_APPROVAL_ALREADY_USED$/, { EN: 'This approval already has a transaction, sent or waiting for a signature. Check it before paying again; a new payment needs a new request.',
+    PT: 'Esta aprovação já tem uma transação, enviada ou aguardando assinatura. Confira antes de pagar de novo; um novo pagamento precisa de um novo pedido.' }],
   [/^SOLANA_BATCH_PAYMENT_(?:TRANSACTION_TOO_LARGE|TOO_MANY_ACCOUNTS|INSTRUCTION_TRACE_TOO_LONG|COMPUTE_LIMIT_EXCEEDED)$/, { EN: 'This Batch Payment does not fit in one ' +
       'Solana transaction, so FloFi does not split it. Nothing was signed or sent. Pay fewer recipients.',
     PT: 'Este Pagamento em lote não cabe em uma única transação Solana, então o FloFi não o divide. Nada foi assinado nem enviado. Pague menos destinatários.' }],

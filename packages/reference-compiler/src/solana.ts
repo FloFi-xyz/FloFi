@@ -12,6 +12,10 @@ export function base58Encode(bytes: Uint8Array): string {
   for (const byte of bytes) { if (byte !== 0) break; out = '1' + out; }
   return out;
 }
+/** Whether base58 text is a Solana secret key as wallets export it: a 32-byte seed, then the very public key that seed gives. A signature or other 64 bytes never are. */
+export function isSolanaSecretKey(text: string): boolean {
+  try { const bytes = base58Decode(text); return bytes.length === 64 && ed25519.getPublicKey(bytes.subarray(0, 32)).every((byte, index) => byte === bytes[32 + index]); } catch { return false; }
+}
 export function base58Decode(text: string): Uint8Array {
   if (typeof text !== 'string' || text.length === 0 || text.length > 128) throw new Error('SOLANA_BASE58_INVALID');
   let n = 0n;

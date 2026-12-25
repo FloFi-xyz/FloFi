@@ -51,6 +51,8 @@ const MESSAGES: Readonly<Record<string, string>> = {
   BITCOIN_WALLET_ACCOUNT_CHANGED: '{0} has a different account selected. Select the reviewed address and estimate again.',
   BITCOIN_WALLET_REJECTED: 'You declined the signature in {0}. Nothing was sent.',
   BITCOIN_WALLET_SIGNING_FAILED: '{0} did not return a signed transaction. Nothing was sent.',
+  BITCOIN_TRANSFER_AUTHORIZATION_REPLACED: 'This Review was replaced by a newer estimate. Estimate again.',
+  BITCOIN_TRANSFER_APPROVAL_ALREADY_USED: 'This approval already has a transaction, sent or waiting for a signature. Check it before paying again.',
   BITCOIN_WALLET_SIGNING_UNAVAILABLE: 'Sending from the FloFi embedded Bitcoin wallet is not available yet. Export it, or connect UniSat, Xverse or Leather to send.',
   BITCOIN_WALLET_ADDRESS_UNSUPPORTED: 'Sending is available from a Native SegWit (bc1q), Nested SegWit (3…) or Taproot (bc1p) address.',
   BITCOIN_WALLET_PROOF_REQUIRED: 'Reconnect your Bitcoin wallet to use this address.',
@@ -137,15 +139,21 @@ export function BitcoinSend({ locked = false, onContinue, handoffId, owner, wall
     setRecord(current => current?.id === observed.value.id ? observed.value : current);
   }, []);
   const loadHistory = useCallback(async () => {
-    if (locked) return;
+    if (locked && !handoffId) return;
     const result = await bitcoinTransferList().catch(() => null);
     if (!result?.ok) return;
+    if (locked) {
+      // An approval is one payment: opened again, it shows the transaction it already has instead of a form that could make another.
+      const paid = approvalTransfer(result.value.filter(item => item.review.handoffId === handoffId));
+      if (paid) { setRecord(current => current ?? paid); void refreshOne(paid.id); }
+      return;
+    }
     const mine = result.value.filter(item => item.review.owner === owner);
     setHistory(mine);
     // Unresolved transfers are observed again whenever the owner opens their wallet, however old (the worker also keeps observing them).
     for (const item of mine.filter(entry => bitcoinTransferView(entry, 6).observing).slice(0, 3)) void refreshOne(item.id);
     if (trackLatest) setRecord(current => current ?? mine.find(item => bitcoinTransferView(item, 6).observing) ?? null);
-  }, [owner, trackLatest, refreshOne, locked]);
+  }, [owner, trackLatest, refreshOne, locked, handoffId]);
   useEffect(() => {
     void loadSpendable();
     void loadHistory();
@@ -244,19 +252,19 @@ export function BitcoinSend({ locked = false, onContinue, handoffId, owner, wall
     : editing ? <form className={styles.bitcoinSend} onSubmit={event => { event.preventDefault(); void estimate(); }}>
       {payments ? <Payments payments={payments} price={price}/> : <>
       <label htmlFor={`${form}-recipient`}>{t('Recipient Bitcoin address')}</label>
-      <input id={`${form}-recipient`} readOnly={locked} value={recipient} spellCheck={false} autoComplete="off" placeholder={t('Bitcoin address (bc1…, 1… or 3…)')}
+      <input id={`${form}-recipient`} readOnly={locked || busy} value={recipient} spellCheck={false} autoComplete="off" placeholder={t('Bitcoin address (bc1…, 1… or 3…)')}
         onChange={event => { setRecipient(event.currentTarget.value); drop(); }}/>
-      {!locked && saved.length > 0 && <label>{t('Saved Bitcoin recipients')} <select value="" onChange={event => {
+      {!locked && saved.length > 0 && <label>{t('Saved Bitcoin recipients')} <select value="" disabled={busy} onChange={event => {
         const chosen = saved.find(item => item.id === event.currentTarget.value);
         if (chosen) { setRecipient(chosen.address); drop(); }
       }}><option value="">{t('Choose a saved recipient')}</option>
         {saved.map(item => <option key={item.id} value={item.id}>{item.label} · {short(item.address)}</option>)}</select></label>}
       <label htmlFor={`${form}-amount`}>{t('Amount')}</label>
       <div className={styles.controls}>
-        <input id={`${form}-amount`} inputMode="decimal" readOnly={locked} value={share !== null ? '' : typed} autoComplete="off"
+        <input id={`${form}-amount`} inputMode="decimal" readOnly={locked || busy} value={share !== null ? '' : typed} autoComplete="off"
           placeholder={share !== null ? t('{0}% of your spendable balance', share) : unit === 'BTC' ? '0.001' : '10,000'}
           onChange={event => { setTyped(event.currentTarget.value); setShare(null); drop(); }}/>
-        <select disabled={locked} aria-label={t('Amount unit')} value={unit} onChange={event => { setUnit(event.currentTarget.value as 'BTC' | 'SATS'); drop(); }}>
+        <select disabled={locked || busy} aria-label={t('Amount unit')} value={unit} onChange={event => { setUnit(event.currentTarget.value as 'BTC' | 'SATS'); drop(); }}>
           <option value="BTC">BTC</option><option value="SATS">{t('satoshis')}</option></select>
       </div>
       {!locked && <div className={styles.controls} role="group" aria-label={t('Amount shortcuts')}>
@@ -306,7 +314,7 @@ export function BitcoinSend({ locked = false, onContinue, handoffId, owner, wall
     : record && view && view.phase !== 'REVIEW' && <BitcoinTransferProgressView record={record} finalDepth={finalDepth} busy={busy}
       onRaiseFee={() => { setNotice(null); setRaising(record); }}
       onRebroadcast={() => void act(async () => setRecord(valueOf(await bitcoinTransferRebroadcast(record.id))))}
-      onDone={() => { setRecord(null); if (!locked) { setTyped(''); setShare(null); } void loadSpendable(); }}/>}
+      onDone={locked && !['CANCELLED', 'NOT_EXECUTED'].includes(view.phase) ? undefined : () => { setRecord(null); if (!locked) { setTyped(''); setShare(null); } void loadSpendable(); }}/>}
     {notice && <p className={styles.note} role="alert">{t(notice, walletName)}</p>}
     {busy && <p className={styles.note} role="status">{t('Waiting for your Bitcoin wallet…')}</p>}
     {!locked && history.length > 0 && <section>
@@ -330,6 +338,12 @@ export function BitcoinSend({ locked = false, onContinue, handoffId, owner, wall
   </section>;
 }
 
+/** The transaction an approval already has, the one that says most first; null when none was signed or the ones that were provably paid nobody. */
+const SAYS_MOST = ['COMPLETE', 'CONFIRMING', 'MEMPOOL', 'BROADCASTING', 'SUBMISSION_UNKNOWN', 'OTHER_VERSION_PENDING', 'AWAITING_SIGNATURE', 'PAID_BY_OTHER_VERSION', 'PAID_DIFFERENTLY'];
+function approvalTransfer(records: readonly BitcoinTransferRecord[]): BitcoinTransferRecord | null {
+  const placed = records.map(record => ({ record, place: SAYS_MOST.indexOf(bitcoinTransferView(record, 6).phase) })).filter(({ place }) => place >= 0);
+  return placed.sort((a, b) => a.place - b.place)[0]?.record ?? null;
+}
 /** P04: each payment of a batch: who is paid and exactly how much. */
 function Payments({ payments, price }: { payments: readonly BitcoinPaymentLine[]; price: number | null }) {
   const { t } = useLocale();
@@ -339,10 +353,10 @@ function Payments({ payments, price }: { payments: readonly BitcoinPaymentLine[]
 }
 
 export function BitcoinTransferProgressView({ record, finalDepth, busy, onRebroadcast, onRaiseFee, onDone }: { record: BitcoinTransferRecord; finalDepth: number; busy: boolean;
-  onRebroadcast(): void; /** P06: opens the ways to raise the fee of a transfer that waits in the mempool. */ onRaiseFee?: (() => void) | undefined; onDone(): void }) {
+  onRebroadcast(): void; /** P06: opens the ways to raise the fee of a transfer that waits in the mempool. */ onRaiseFee?: (() => void) | undefined; /** Absent: this card is one payment, already made or on its way. */ onDone?: (() => void) | undefined }) {
   const { t } = useLocale();
   const view = bitcoinTransferView(record, finalDepth), label = bitcoinTransferPhaseLabel(view), review = record.review;
-  const terminal = ['COMPLETE', 'NOT_EXECUTED', 'PAID_BY_OTHER_VERSION', 'CANCELLED'].includes(view.phase);
+  const terminal = ['COMPLETE', 'NOT_EXECUTED', 'PAID_BY_OTHER_VERSION', 'PAID_DIFFERENTLY', 'CANCELLED'].includes(view.phase);
   return <div className={styles.bitcoinReview} aria-live="polite">
     <h3>{t(view.phase === 'COMPLETE' ? 'Bitcoin transfer complete' : 'Bitcoin transfer')}</h3>
     <p className={styles.note} role="status">{t(label.text, ...label.values)}</p>
@@ -362,7 +376,7 @@ export function BitcoinTransferProgressView({ record, finalDepth, busy, onRebroa
       {onRaiseFee && view.mayRaiseFee && <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={onRaiseFee}>{t('Raise the fee')}</button>}
       {view.canRebroadcast && <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={onRebroadcast}>
         {t('Send the same signed transaction again')}</button>}
-      {(terminal || view.observing) && <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={onDone}>
+      {onDone && (terminal || view.observing) && <button type="button" className="ux-button ux-button-small" disabled={busy} onClick={onDone}>
         {t(terminal ? 'New transfer' : 'Hide')}</button>}
     </div>
   </div>;

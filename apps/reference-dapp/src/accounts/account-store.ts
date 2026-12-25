@@ -308,7 +308,10 @@ export function createAccountStore(db: Database, tenantId: string) {
           const used = await tx.query('INSERT INTO flofi_account_used_proofs (tenant_id, digest, expires_at) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING',
             [tenantId, proof.proof, proof.expiresAt]);
           if (used.rowCount !== 1) fail('BITCOIN_WALLET_PROOF_USED');
-          if (await bitcoinWalletLinksActive(tx) && await bitcoinAddressLinkable(tx, proof.address)) await tx.query(`INSERT INTO flofi_bitcoin_wallet_links (tenant_id, account_id, address, linked_at)
+          if (!await bitcoinWalletLinksActive(tx)) return;
+          // An address this schema cannot keep still replaces the account's wallet: the earlier one is never left linked behind it.
+          if (!await bitcoinAddressLinkable(tx, proof.address)) await tx.query('DELETE FROM flofi_bitcoin_wallet_links WHERE tenant_id=$1 AND account_id=$2', args);
+          else await tx.query(`INSERT INTO flofi_bitcoin_wallet_links (tenant_id, account_id, address, linked_at)
             VALUES ($1,$2,$3,$4) ON CONFLICT (tenant_id, account_id) DO UPDATE SET address=EXCLUDED.address, linked_at=EXCLUDED.linked_at
             WHERE flofi_bitcoin_wallet_links.address <> EXCLUDED.address`, [...args, proof.address, now]);
         });

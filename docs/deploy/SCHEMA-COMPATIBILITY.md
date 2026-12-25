@@ -1737,5 +1737,7 @@ schema 48. It replaces one CHECK of `flofi_bitcoin_wallet_links`: the
 address may also be Nested SegWit (`3...`) or Taproot (`bc1p...`). Every
 stored address stays valid, no row changes and no grant is required.
 Without it those two types are proven for the browser session and not
-kept with the account. Keep the ledger intact and roll back only to
+kept with the account, and connecting one removes the account's earlier
+link. A wallet of those types proven before 0049 is applied is asked
+for its signed message once more afterwards. Keep the ledger intact and roll back only to
 builds accepting 49.
