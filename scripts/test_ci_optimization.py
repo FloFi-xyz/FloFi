@@ -631,6 +631,19 @@ class BrowserPlan(unittest.TestCase):
                                           'production regression: same MetaMask|lost second wallet response|new visit'])
         self.assertNotIn('ROLLBACK_SHELL', (ROOT / 'apps/reference-dapp/e2e/execution-continuity.spec.ts').read_text())
 
+    def test_public_access_runs_once_with_the_wallet_harness(self):
+        profiles = self.plan['profiles']
+        spec = 'public-access.spec.ts'
+        self.assertNotIn('flight', profiles)
+        self.assertEqual([name for name, profile in profiles.items() if spec in spec_files(profile)], ['auth-wallets'])
+        profile = profiles['auth-wallets']
+        self.assertEqual(spec_files(profile), ['auth-wallets.spec.ts', spec])
+        self.assertEqual(profile['specs'][-2:], V2_ONLY)
+        self.assertNotIn('FLOFI_E2E_NETWORK_SCOPE', profile['settings'])
+        self.assertEqual(profile['settings']['FLOFI_E2E_PUBLIC_ACCESS'], 'MOCKED_LOOPBACK_ONLY')
+        for name in ('auth-wallets-public', 'rollback-auth-wallets'):
+            self.assertEqual(spec_files(profiles[name]), ['auth-wallets.spec.ts'])
+
     def test_the_agent_chat_runs_once_on_loopback_without_a_copilot_of_its_own(self):
         # BUILD-FLOFI-AI-ORCHESTRATION-001: every other chat profile answers from committed replay recordings, so without this one nothing drives the chat with a model reading it.
         profiles = self.plan['profiles']
