@@ -33,7 +33,7 @@ logins do not establish row isolation between unrelated tenants by themselves.
 ## Privilege matrix and audit
 
 [The policy matrix](database-privileges/policy.sql) enumerates all 135 public
-tables on version 50 and the necessary privileges for each login. Blank cells
+tables on version 51 and the necessary privileges for each login. Blank cells
 mean no table-level access. The column rows specify narrower INSERT and UPDATE
 permissions, including columns needed for authorized row locks and upserts.
 Table INSERT into a generated identity column's table uses the identity without
@@ -164,6 +164,6 @@ psql -X -v ON_ERROR_STOP=1 --single-transaction \
 - A future migration remains an operator one-shot using the direct owner
   connection. Review its ACL changes with the migration and add explicit
   grants for any new object before the feature needs it. The stage/enforce
-  application is pinned to the version 50 ledger and rejects inventory drift.
+  application is pinned to the version 51 ledger and rejects inventory drift.
   Compatibility of app rollout and migration ordering remains governed by
   [Schema compatibility](SCHEMA-COMPATIBILITY.md).

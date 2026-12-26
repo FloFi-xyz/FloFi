@@ -25,11 +25,21 @@
  *                                    run (`eip155:1`, `eip155:8453`, `eip155:42161`: Ethereum, Base, Arbitrum One). Unset (default): every mainnet step stays
  *                                    MAINNET_DELEGATION_DISABLED. It is the only way delegation is enabled in the public Mainnet-only product,
  *                                    where it never enables a harness, and signing there still needs a production signer provider.
+ *
+ * BUILD-FLOFI-AUTOMATION-DELEGATED-EXECUTION-001 (ADR-0012): automation wallets, the one mechanism that can execute. Off unless all of it is there.
+ *
+ *   FLOFI_AUTOMATION_WALLETS           enabled | disabled (default)
+ *   FLOFI_AUTOMATION_WALLET_CHAINS     comma-separated mainnets (`eip155:1`, `eip155:8453`, `eip155:42161`), each with its FLOFI_DELEGATION_RPC_<chainId>
+ *   FLOFI_AUTOMATION_WALLET_SIGNER_ID  the id Privy gives FloFi's authorization key (public)
+ *   FLOFI_AUTOMATION_WALLET_KEY        that key itself: only in the process with FLOFI_DELEGATED_EXECUTION=enabled. Its presence is checked here, its value never kept
+ *   NEXT_PUBLIC_PRIVY_APP_ID, PRIVY_APP_SECRET   the app the accounts already use, now also in the API and the worker
  */
 import { isHostedDeployment, publicOrigin, deploymentTenant } from '../server/deployment.ts';
 import { networkScope } from '../server/network-scope.ts';
 import type { CapabilityMode } from './capabilities.ts';
 import { MAINNET_DELEGATION_CHAINS } from './profiles.ts';
+import { privyConfig } from '../accounts/privy-server.ts';
+import { AUTOMATION_WALLET_CHAINS } from './automation-wallet.ts';
 
 type Env = Readonly<Record<string, string | undefined>>;
 export type SignerChoice = { readonly kind: 'none' } | { readonly kind: 'memory' } | { readonly kind: 'local-disposable'; readonly directory: string }
@@ -42,9 +52,23 @@ export type DelegationConfig = {
   readonly rpc: Readonly<Record<string, string>>; readonly passkeyOrigin: string; readonly signer: SignerChoice; readonly executor: boolean; readonly hosted: boolean;
   /** Public mainnets opted into delegated execution (FLOFI_DELEGATION_MAINNET_CHAINS); empty: none. */
   readonly mainnetChains: readonly string[];
+  /** Automation wallets, or null while they are off. The Privy secret and the key are read where they are used, never kept here. */
+  readonly wallets: AutomationWalletsConfig | null;
 };
+export type AutomationWalletsConfig = { readonly chains: readonly string[]; readonly signerId: string };
 export type DelegationConfigResult = DelegationConfig | { readonly enabled: false; readonly code: 'DELEGATION_NOT_ENABLED' | 'DELEGATION_CONFIGURATION_INVALID'; readonly reason?: string };
 const invalid = (reason: string) => ({ enabled: false, code: 'DELEGATION_CONFIGURATION_INVALID', reason } as const);
+/** Automation wallets, null while off, or the variable that is wrong. */
+function walletsOf(env: Env): AutomationWalletsConfig | null | { readonly wrong: string } {
+  const flag = env.FLOFI_AUTOMATION_WALLETS ?? 'disabled';
+  if (flag === 'disabled' || flag === '') return null;
+  if (flag !== 'enabled') return { wrong: 'FLOFI_AUTOMATION_WALLETS' };
+  const chains = (env.FLOFI_AUTOMATION_WALLET_CHAINS ?? '').split(',').map(chain => chain.trim()).filter(Boolean);
+  if (!chains.length || new Set(chains).size !== chains.length || chains.some(chain => !AUTOMATION_WALLET_CHAINS.includes(chain))) return { wrong: 'FLOFI_AUTOMATION_WALLET_CHAINS' };
+  const signerId = env.FLOFI_AUTOMATION_WALLET_SIGNER_ID ?? '';
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(signerId)) return { wrong: 'FLOFI_AUTOMATION_WALLET_SIGNER_ID' };
+  return privyConfig(env) ? { chains, signerId } : { wrong: 'PRIVY_APP_SECRET' };
+}
 const LOOPBACK_URL = /^http:\/\/(?:127\.0\.0\.1|localhost):[1-9][0-9]{3,4}$/;
 
 export function readDelegationConfig(env: Env): DelegationConfigResult {
@@ -57,7 +81,9 @@ export function readDelegationConfig(env: Env): DelegationConfigResult {
   // BUILD-FLOFI-MAINNET-PRODUCT-001: delegated execution exists only on test networks (mainnet delegation is disabled and production custody
   // does not exist), so the Mainnet-only public product has none; engineering certification keeps it. A deployment that explicitly opts a
   // mainnet into delegated templates (above) gets delegation in the public product too, never with a harness.
-  if (networkScope(env) !== 'ENGINEERING' && !mainnetChains.length) return { enabled: false, code: 'DELEGATION_NOT_ENABLED', reason: 'MAINNET_ONLY_PRODUCT' };
+  const wallets = walletsOf(env);
+  if (wallets && 'wrong' in wallets) return invalid(wallets.wrong);
+  if (networkScope(env) !== 'ENGINEERING' && !mainnetChains.length && !wallets) return { enabled: false, code: 'DELEGATION_NOT_ENABLED', reason: 'MAINNET_ONLY_PRODUCT' };
   const hosted = isHostedDeployment(env);
   const harness = env.FLOFI_DELEGATION_HARNESS;
   if (networkScope(env) !== 'ENGINEERING' && harness) return invalid('FLOFI_DELEGATION_HARNESS_PUBLIC_PRODUCT');
@@ -106,10 +132,14 @@ export function readDelegationConfig(env: Env): DelegationConfigResult {
   } else return invalid('FLOFI_DELEGATED_SIGNER');
   const executor = env.FLOFI_DELEGATED_EXECUTION === 'enabled';
   if (env.FLOFI_DELEGATED_EXECUTION && !['enabled', 'disabled'].includes(env.FLOFI_DELEGATED_EXECUTION)) return invalid('FLOFI_DELEGATED_EXECUTION');
-  if (executor && signer.kind === 'none') return invalid('FLOFI_DELEGATED_EXECUTION_WITHOUT_SIGNER');
+  // Automation wallets sign at Privy, so the process that executes them needs that key and no other signer.
+  if (executor && signer.kind === 'none' && !wallets) return invalid('FLOFI_DELEGATED_EXECUTION_WITHOUT_SIGNER');
+  if (executor && wallets && !env.FLOFI_AUTOMATION_WALLET_KEY) return invalid('FLOFI_AUTOMATION_WALLET_KEY');
+  const unread = wallets?.chains.find(chain => !mocked && !rpc[chain]);
+  if (unread) return invalid(`FLOFI_DELEGATION_RPC_${unread.slice('eip155:'.length)}`);
   let tenantId: string;
   try { tenantId = deploymentTenant(env); } catch { return invalid('TENANT_ID'); }
-  return { enabled: true, tenantId, mode: mocked ? 'MOCKED_HARNESS' : 'PRODUCTION', harnessUrl, rpc, passkeyOrigin, signer, executor, hosted, mainnetChains };
+  return { enabled: true, tenantId, mode: mocked ? 'MOCKED_HARNESS' : 'PRODUCTION', harnessUrl, rpc, passkeyOrigin, signer, executor, hosted, mainnetChains, wallets };
 }
 /**
  * Why delegated execution cannot run on this deployment (null: it can). A hosted deployment signs only with the AWS KMS provider; a local

@@ -8,10 +8,13 @@
  *   executor  read only. BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 (invariant S1, user-funded gas): a transaction a SESSION SIGNER signs is paid by
  *             that FloFi-controlled address, so the executor can no longer broadcast anything (no `eth_sendRawTransaction`, no Solana
  *             `sendTransaction`). User-funded execution relays only what the owner signed, through `src/user-funded` (fee payer = owner).
+ *   automation-wallet         read + broadcasting a transaction an automation wallet signed under its policy (ADR-0012: that wallet, the owner's, pays the fee).
+ *                             The executor asks for it by the grant's mechanism, never by the chain
+ *   automation-wallet-return  read + broadcasting what the OWNER signed with that wallet to take their funds back
  */
 import { assertExecutionEnabled } from '../server/execution-guard.ts';
 import type { Rpc, RpcContext } from '../server/public-testnet-service.ts';
-export type TransportPurpose = 'read' | 'owner' | 'executor' | 'user-funded-read';
+export type TransportPurpose = 'read' | 'owner' | 'executor' | 'user-funded-read' | 'automation-wallet' | 'automation-wallet-return';
 export type ChainTransport = {
   readonly chain: string; readonly provenance: 'MOCKED' | 'PUBLIC'; readonly rpc: Rpc;
   readonly withReadProvider?: <T>(key: string, observe: (rpc: Rpc) => Promise<T>, context?: RpcContext) => Promise<T>;
@@ -29,6 +32,7 @@ export function allowedMethods(chain: string, purpose: TransportPurpose): Readon
   const read = evm ? EVM_READ : SOL_READ;
   if (purpose === 'user-funded-read') return evm ? USER_FUNDED_EVM_READ : read;
   if (purpose === 'read') return read;
+  if (purpose === 'automation-wallet' || purpose === 'automation-wallet-return') return evm ? new Set([...read, 'eth_sendRawTransaction']) : read;
   if (purpose === 'owner') return evm ? read : new Set([...read, 'sendTransaction']);
   // `executor`: S1 — no send method at all (a session-signed transaction would be FloFi-funded).
   return read;
@@ -38,7 +42,8 @@ export function guarded(chain: string, purpose: TransportPurpose, provenance: Ch
   const allowed = allowedMethods(chain, purpose);
   return { chain, provenance, rpc: async (method, params, context) => {
     if (!allowed.has(method)) throw new Error('DELEGATION_RPC_METHOD_FORBIDDEN');
-    if (method === 'sendTransaction') assertExecutionEnabled();
+    // Taking one's own funds back is not a new execution: the pause that stops automations must not hold them.
+    if (method === 'sendTransaction' || method === 'eth_sendRawTransaction' && purpose !== 'automation-wallet-return') assertExecutionEnabled();
     return context ? inner(method, params, context) : inner(method, params);
   } };
 }

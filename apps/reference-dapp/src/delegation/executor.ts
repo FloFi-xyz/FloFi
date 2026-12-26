@@ -26,8 +26,12 @@
 import { erc7710, fromBase64, parseTransaction, verifyEd25519 } from '@defi-workflow-engine/reference-compiler';
 import type { AutomationStore } from '../automations/store.ts';
 import { verifyAssertion } from '../passkeys/webauthn.ts';
-import { ADAPTERS, delegationOf, passkeyAnchor } from './adapters.ts';
-import { resolveAuthorityGraph, type StepBinding } from './authority.ts';
+import { ADAPTERS, adapterOf, delegationOf, passkeyAnchor, type AuthorityAdapter } from './adapters.ts';
+import { automationWalletGraph, resolveAuthorityGraph, type StepBinding } from './authority.ts';
+import { AUTOMATION_WALLET } from './automation-wallet.ts';
+import { walletGrantAnchored } from './automation-wallet-adapter.ts';
+import type { AutomationWalletSigner } from './privy-wallet-signer.ts';
+import type { Mechanism } from './capabilities.ts';
 import { compileScope, isWorkflowScope, workflowGrantBindings } from './workflow-grants.ts';
 import { digestBytes } from './canonical.ts';
 import type { ChainTransport } from './chains.ts';
@@ -49,8 +53,10 @@ export type DelegatedRunSource = { readonly runId: string; readonly owner: Owner
 
 export type ExecutorDeps = {
   readonly store: DelegationStore; readonly automations: Pick<AutomationStore, 'occurrenceById' | 'ruleById'>; readonly config: DelegationConfig;
-  /** Executor transport (read + session-signed submission) of a chain, or null when the chain is not enabled here. */
-  readonly transport: (chain: string) => ChainTransport | null;
+  /** Executor transport of a chain, or null when the chain is not enabled here. Read only, except for what an automation wallet signed. */
+  readonly transport: (chain: string, mechanism?: Mechanism) => ChainTransport | null;
+  /** ADR-0012: automation wallets, where this deployment has them. */
+  readonly walletAdapter?: AuthorityAdapter | null; readonly walletSigner?: AutomationWalletSigner | null;
   readonly signer: SignerUser; readonly now: () => Date; readonly newId: (prefix: 'dex') => string;
   readonly log: (event: string, fields: Readonly<Record<string, string | number | boolean | null>>) => void;
   /** Product access is checked only before new signing/submission; submitted attempts remain observable. */
@@ -61,7 +67,8 @@ export type ExecutorDeps = {
 /** The source's own facts every pass re-checks against the signed revision (the workflow it binds, its strategy and owner). */
 type SourceFacts = { readonly owner: Owner; readonly strategy: unknown; readonly workflowHash: string | null;
   /** BUILD-FLOFI-UNIVERSAL-SINGLE-AUTH-MAINNET-001: a run source's id (workflow grants must pin exactly this run). */
-  readonly workflowRunId?: string };
+  readonly workflowRunId?: string;
+  /** Why nothing new of this occurrence may start (its rule is paused, its time is over), or null. What was already sent is still settled. */ readonly closed?: string | null };
 export type ExecutionOutcome = { readonly executionId: string | null; readonly state: ExecutionState | 'SKIPPED'; readonly code: string | null; readonly retryMs: number | null };
 type Chain = { readonly requirement: WorkflowRequirement; readonly manifest: DelegatedAuthorizationManifest; readonly bindings: readonly StepBinding[];
   readonly grants: ReadonlyMap<string, GrantRecord> };
@@ -87,7 +94,7 @@ export function ownCallsByGrant(steps: readonly Pick<StepRecord, 'grantId' | 'su
   return used;
 }
 /** Simulation failures that say nothing about the step (transport, reorg, rate limit): the pass retries instead of stopping the run. */
-export const transientSimulation = (code: string): boolean => code === 'DELEGATION_RPC_UNAVAILABLE' || code === 'SIGNER_KMS_UNAVAILABLE' || /_REORG$/.test(code)
+export const transientSimulation = (code: string): boolean => code === 'DELEGATION_RPC_UNAVAILABLE' || code === 'SIGNER_KMS_UNAVAILABLE' || code === 'AUTOMATION_WALLET_PROVIDER_UNAVAILABLE' || code === 'AUTOMATION_WALLET_NONCE_PENDING' || /_REORG$/.test(code)
   || /RATE_LIMITED$/.test(code);
 /** BUILD-FLOFI-UNIVERSAL-SINGLE-AUTH-MAINNET-001: refuse to sign a step this close to its grant's expiry (a two-call step could straddle it). */
 export const GRANT_EXPIRY_MARGIN_MS = 5 * 60_000;
@@ -96,8 +103,10 @@ export const GRANT_EXPIRY_MARGIN_MS = 5 * 60_000;
  * Its drivers sign from the grant's session address (`signEvmCalls`, the Solana fixture driver), the account that pays the fees — a
  * FloFi-controlled key, never the owner. Null would mean the owner pays, which no executor driver does.
  */
-export function executorGasRefusal(grant: Pick<GrantRecord, 'chain' | 'sessionAddress' | 'walletAddress'>): string | null {
+export function executorGasRefusal(grant: Pick<GrantRecord, 'chain' | 'sessionAddress' | 'walletAddress'> & { readonly mechanism?: Mechanism }): string | null {
   try {
+    // ADR-0012: an automation wallet is the owner's own. It sends, and pays, for itself; any other sender on such a grant is refused like the rest.
+    if (grant.mechanism === AUTOMATION_WALLET) { assertUserFundedSubmission({ kind: 'EVM_TRANSACTION', feePayer: grant.sessionAddress, ownerWallet: grant.walletAddress, sponsorship: null }); return null; }
     assertUserFundedSubmission({ kind: grant.chain.startsWith('solana:') ? 'SOLANA_TRANSACTION' : 'EVM_TRANSACTION', feePayer: grant.sessionAddress,
       ownerWallet: grant.walletAddress, flofiControlled: [grant.sessionAddress] });
     return null;
@@ -140,15 +149,17 @@ async function verifyAuthorityChain(deps: ExecutorDeps, source: SourceFacts, rev
   }
   // BUILD-FLOFI-SINGLE-AUTH-WORKFLOW-UX-001: re-verification after a step was submitted must not count this execution's own calls twice
   // (they are already in `callsUsed`), or a grant sized exactly for the workflow would stop it after its first step.
+  const wallet = [...grants.values()].find(g => g.mechanism === AUTOMATION_WALLET) ?? null;
   const own = executionId ? ownCallsByGrant(await deps.store.steps(executionId)) : new Map<string, number>();
-  const graph = resolveAuthorityGraph(req.value, [...grants.values()].map(g => ({ ...g, callsUsed: Math.max(0, g.callsUsed - (own.get(g.grantId) ?? 0)) })),
+  const graph = wallet ? automationWalletGraph(req.value, grants.size === 1 ? wallet : null, source.owner.address, deps.config.wallets?.chains ?? [], now.getTime()) : resolveAuthorityGraph(req.value, [...grants.values()].map(g => ({ ...g, callsUsed: Math.max(0, g.callsUsed - (own.get(g.grantId) ?? 0)) })),
     deps.config.mode, now.getTime(), m.credentials, deps.config.mainnetChains);
   if (!graph.ok) return { ok: false, code: graph.failures[0]!.code };
   // Read-only on-chain re-verification of every grant before anything is reserved (external revocation, expiry, account change).
   for (const g of grants.values()) {
     const transport = deps.transport(g.chain);
     if (!transport) return { ok: false, code: 'DELEGATION_CHAIN_UNAVAILABLE' };
-    const state = await ADAPTERS[g.mechanism].reconcileAuthorityState(g, transport, now);
+    if (g.mechanism === AUTOMATION_WALLET && !deps.walletAdapter) return { ok: false, code: 'AUTOMATION_WALLETS_OFF' };
+    const state = await adapterOf(g.mechanism, deps.walletAdapter).reconcileAuthorityState(g, transport, now);
     // A failed chain read says nothing about the grant: retry, never demote it.
     if (state.state === 'UNCERTAIN' && state.verification.reason === 'CHAIN_READ_FAILED') return { ok: false, code: 'DELEGATION_RPC_UNAVAILABLE' };
     if (state.state !== 'ACTIVE') { await deps.store.reverify(g.grantId, state, now).catch(() => false); return { ok: false, code: `CREDENTIAL_${state.state}` }; }
@@ -195,7 +206,7 @@ async function verifyWalletWorkflowChain(deps: ExecutorDeps, source: SourceFacts
   for (const g of grants.values()) {
     const transport = deps.transport(g.chain);
     if (!transport) return { ok: false, code: 'DELEGATION_CHAIN_UNAVAILABLE' };
-    const state = await ADAPTERS[g.mechanism].reconcileAuthorityState(g, transport, now);
+    const state = await ADAPTERS.EVM_ERC7710_METAMASK_V1_3.reconcileAuthorityState(g, transport, now);
     // A failed chain read says nothing about the grant: retry, never demote it.
     if (state.state === 'UNCERTAIN' && state.verification.reason === 'CHAIN_READ_FAILED') return { ok: false, code: 'DELEGATION_RPC_UNAVAILABLE' };
     if (state.state !== 'ACTIVE') { await deps.store.reverify(g.grantId, state, now).catch(() => false); return { ok: false, code: `CREDENTIAL_${state.state}` }; }
@@ -205,6 +216,7 @@ async function verifyWalletWorkflowChain(deps: ExecutorDeps, source: SourceFacts
 /** Whether the owner-signed enrollment of `g` commits to `anchor` (EVM: the signed delegation's salt; Solana: the signed memo). */
 function anchoredBy(g: GrantRecord, anchor: string): boolean {
   try {
+    if (g.mechanism === AUTOMATION_WALLET) return walletGrantAnchored(g, anchor);
     if (g.mechanism === 'EVM_ERC7710_METAMASK_V1_3') {
       const d = delegationOf(g.grantPayload?.delegation);
       const chainId = Number(g.chain.slice('eip155:'.length));
@@ -217,6 +229,8 @@ function anchoredBy(g: GrantRecord, anchor: string): boolean {
   } catch { return false; }
 }
 
+/** How long after its condition was met an occurrence may still start by itself. */
+export const PRICE_OCCURRENCE_MS = 30 * 60_000;
 /** Drives one DELEGATED occurrence as far as it can go now. Throws only for infrastructure failures (the work item retries). */
 export async function executeOccurrence(deps: ExecutorDeps, occurrenceId: string, authorizationId: string): Promise<ExecutionOutcome> {
   const occurrence = await deps.automations.occurrenceById(occurrenceId);
@@ -231,7 +245,10 @@ export async function executeOccurrence(deps: ExecutorDeps, occurrenceId: string
   const e = await deps.store.ensureExecution({ executionId: deps.newId('dex'), authorizationId, revision: revisionNumber, owner: rule.owner, ruleId: rule.ruleId, occurrenceId,
     workflowHash: revision.workflowHash, manifestHash: revision.manifestHash, stepCount: revision.manifest.workflow.stepCount }, deps.now());
   // An occurrence binds its rule's workflow only while the rule still binds the occurrence's own workflow hash.
-  return drive(deps, e, revision, { owner: rule.owner, strategy: occurrence.strategy,
+  // What the owner stopped, and what is past its time, starts nothing. A price is acted on while it is news, a schedule until its occurrence ends.
+  const until = Math.min(occurrence.expiresAt.getTime(), rule.kind === 'PRICE_TRIGGER' ? occurrence.dueAt.getTime() + PRICE_OCCURRENCE_MS : Infinity);
+  const closed = rule.state !== 'ACTIVE' ? `AUTOMATION_${rule.state}` : deps.now().getTime() >= until ? 'OCCURRENCE_EXPIRED' : null;
+  return drive(deps, e, revision, { owner: rule.owner, strategy: occurrence.strategy, closed,
     workflowHash: rule.binding && rule.binding.workflowHash === occurrence.workflowHash ? occurrence.workflowHash : null });
 }
 
@@ -267,12 +284,18 @@ async function drive(deps: ExecutorDeps, start: ExecutionRecord, revision: Revis
   if (['SETTLED', 'BLOCKED', 'FAILED', 'HALTED'].includes(e.state)) return outcome();
 
   // Every pass re-establishes the authority chain (nothing is cached across passes or processes).
-  const verified = await verifyAuthorityChain(deps, source, revision, e.executionId);
+  // Once an automation wallet's bytes are stored, nothing new can be signed: what is left is to watch them, which needs no permission and asks Privy nothing.
+  const sent = e.state === 'RUNNING' || e.state === 'UNCERTAIN' ? (await deps.store.steps(e.executionId)).some(s => s.mechanism === AUTOMATION_WALLET && s.submission) : false;
+  const chain = sent ? { ok: false as const, code: 'SUBMISSION_PREPARED' } : await verifyAuthorityChain(deps, source, revision, e.executionId);
+  // A revocation also pauses the rule: what ended the permission is said before what stopped the rule.
+  const verified = chain.ok && source.closed ? { ok: false as const, code: source.closed } : chain;
   if (e.state === 'QUEUED') {
+    if (!verified.ok && transientSimulation(verified.code)) return outcome(PENDING_RETRY_MS);
     if (!verified.ok || revision.revision !== e.revision) { await move('BLOCKED', { code: verified.ok ? 'AUTHORIZATION_REVISION_CHANGED' : verified.code }); return outcome(); }
     if (!await move('AUTHORITY_VERIFIED')) return outcome(PENDING_RETRY_MS);
   }
   if (e.state === 'AUTHORITY_VERIFIED') {
+    if (!verified.ok && transientSimulation(verified.code)) return outcome(PENDING_RETRY_MS);
     if (!verified.ok) { await move('BLOCKED', { code: verified.code }); return outcome(); }
     const chain = verified.chain, now = deps.now(), spend = executionSpend(chain.requirement);
     const starts = periodStarts(chain.manifest, now.getTime());
@@ -281,7 +304,7 @@ async function drive(deps: ExecutorDeps, start: ExecutionRecord, revision: Revis
       entries: chain.requirement.steps.flatMap(s => s.inputs.map(i => ({ stepIndex: s.index, asset: assetKey(i), amount: i.amount }))),
       steps: chain.bindings.map(b => ({ stepIndex: b.stepIndex, credentialId: b.credentialId, grantId: b.grantId, mechanism: b.mechanism, chain: b.chain,
         grantCommitment: b.grantCommitment })),
-      check: usage => reservationViolation(chain.manifest, spend, usage, now.getTime()) });
+      check: usage => reservationViolation(chain.manifest, spend, usage, now.getTime()), exclusive: chain.bindings.some(b => b.mechanism === AUTOMATION_WALLET) });
     if (!reserved.ok) {
       e = (await deps.store.executionById(e.executionId))!;
       if (e.state === 'AUTHORITY_VERIFIED') await move('BLOCKED', { code: reserved.code });
@@ -290,6 +313,7 @@ async function drive(deps: ExecutorDeps, start: ExecutionRecord, revision: Revis
     e = reserved.execution; log('delegation.reserved');
   }
   if (e.state === 'RESERVED') {
+    if (!verified.ok && transientSimulation(verified.code)) return outcome(PENDING_RETRY_MS);
     if (!verified.ok) { await deps.store.settleBudget(e.executionId, [], Array.from({ length: e.stepCount }, (_, i) => i)); await move('BLOCKED', { code: verified.code }); return outcome(); }
     if (!await move('RUNNING', { currentStep: 0 })) return outcome(PENDING_RETRY_MS);
   }
@@ -319,7 +343,8 @@ async function run(deps: ExecutorDeps, start: ExecutionRecord, verified: Awaited
     let step = steps.get(k);
     if (!step) return outcome(PENDING_RETRY_MS);
     const grant = await deps.store.grantById(step.grantId);
-    const transport = grant ? deps.transport(grant.chain) : null;
+    const transport = grant ? deps.transport(grant.chain, grant.mechanism) : null;
+    const wallets = grant?.mechanism === AUTOMATION_WALLET ? { ...deps.walletSigner ? { walletSigner: deps.walletSigner } : {}, mayBroadcast: () => stillAllowed(deps, e, grant.grantId) } : {};
     if (!grant || !transport) {
       if (['PENDING', 'SIMULATED', 'POLICY_VERIFIED'].includes(step.state)) return stopBefore(k, 'DELEGATION_CHAIN_UNAVAILABLE');
       return outcome(PENDING_RETRY_MS);
@@ -333,7 +358,7 @@ async function run(deps: ExecutorDeps, start: ExecutionRecord, verified: Awaited
       if (!verified.ok && transientSimulation(verified.code)) { log('delegation.verification_retry', { step: k, code: verified.code }); return outcome(PENDING_RETRY_MS); }
       if (!verified.ok || !pinned) return stopBefore(k, verified.ok ? 'STEP_BINDING_MISSING' : verified.code);
       if (!bound?.ok || !binding) return stopBefore(k, bound && !bound.ok ? bound.code : 'STEP_BINDING_MISSING');
-      const ctx: StepContext = { step: bound.step, binding, grant, transport, now: deps.now, mainnet: deps.config.mainnetChains };
+      const ctx: StepContext = { step: bound.step, binding, grant, transport, now: deps.now, mainnet: deps.config.mainnetChains, ...wallets };
       const driver = driverFor(ctx, deps.config.mode);
       if (!driver || (deps.drivers && !deps.drivers.includes(driver))) return stopBefore(k, 'DELEGATED_STEP_DRIVER_UNAVAILABLE');
       // BUILD-FLOFI-UNIVERSAL-WORKFLOW-002, invariant S1: every executor submission is sent from the grant's session signer (the shared AWS KMS
@@ -372,9 +397,9 @@ async function run(deps: ExecutorDeps, start: ExecutionRecord, verified: Awaited
       step = prepared.step;
       log('delegation.submission_prepared', { step: k });
     }
-    const ctx: StepContext | null = bound?.ok && binding ? { step: bound.step, binding, grant, transport, now: deps.now, mainnet: deps.config.mainnetChains } : null;
+    const ctx: StepContext | null = bound?.ok && binding ? { step: bound.step, binding, grant, transport, now: deps.now, mainnet: deps.config.mainnetChains, ...wallets } : null;
     // After a submission is prepared, recovery needs only the persisted plan and submission (authority changes can no longer undo it).
-    const recoveryCtx = ctx ?? recoveryContext(step, grant, transport, deps);
+    const recovered = ctx ?? recoveryContext(step, grant, transport, deps), recoveryCtx = recovered && { ...recovered, ...wallets };
     const driver = recoveryCtx ? driverFor(recoveryCtx, deps.config.mode) : null;
     if (!recoveryCtx || !driver) { await deps.store.stepTransition(e.executionId, k, ['SUBMISSION_PREPARED', 'SUBMITTED'], 'UNCERTAIN', { code: 'RECOVERY_CONTEXT_UNAVAILABLE' }); await enterUncertain(); return outcome(PENDING_RETRY_MS); }
     if (step.state === 'SUBMISSION_PREPARED') {
@@ -386,7 +411,7 @@ async function run(deps: ExecutorDeps, start: ExecutionRecord, verified: Awaited
         // BUILD-FLOFI-SINGLE-AUTH-WORKFLOW-UX-001: signed bytes past their send window are never sent; the owner's attention is required.
         // BUILD-FLOFI-UNIVERSAL-WORKFLOW-002 (S1): the executor-paid nonce fillers of PR #166 are retired — the executor sends nothing, so a
         // persisted legacy submission stays UNCERTAIN and is only observed (the `executor` transport has no send method).
-        await enterUncertain(code === 'SUBMISSION_STALE' || code === 'DELEGATION_RPC_METHOD_FORBIDDEN'); return outcome(PENDING_RETRY_MS);
+        await enterUncertain(code === 'SUBMISSION_STALE' || code === 'SUBMISSION_WITHHELD' || code === 'DELEGATION_RPC_METHOD_FORBIDDEN'); return outcome(PENDING_RETRY_MS);
       }
       const submitted = await deps.store.stepTransition(e.executionId, k, ['SUBMISSION_PREPARED'], 'SUBMITTED', {});
       if (!submitted) return outcome(PENDING_RETRY_MS);
@@ -405,6 +430,8 @@ async function run(deps: ExecutorDeps, start: ExecutionRecord, verified: Awaited
         // the reservation until reconciliation decides.
         const resent = await driver.broadcast(recoveryCtx, step.submission!).then(() => null, (cause: unknown) => codeOf(cause, 'SUBMISSION_BROADCAST_FAILED'));
         if (resent) log('delegation.rebroadcast_refused', { step: k, code: resent });
+        // The network lost it and FloFi may not send it again: its owner has to know, because nothing else will move it.
+        if (resent === 'SUBMISSION_STALE' || resent === 'SUBMISSION_WITHHELD') { await deps.store.stepTransition(e.executionId, k, ['SUBMITTED'], 'UNCERTAIN', { code: resent }); await enterUncertain(true); }
         return outcome(PENDING_RETRY_MS);
       }
       const reconciliation = bigintJson({ status: r.status, spent: r.spent, received: r.received, evidence: r.evidence });
@@ -504,7 +531,11 @@ function recoveryContext(step: StepRecord, grant: GrantRecord, transport: ChainT
   const prepared = stored.prepared as Record<string, unknown> | undefined;
   const scope = grant.scope;
   let need: StepBinding['need'];
-  if (scope.mechanism === 'EVM_ERC7710_METAMASK_V1_3') {
+  if (scope.mechanism === AUTOMATION_WALLET) {
+    const spend = plan.spend[0], last = scope.calls.at(-1);
+    if (!spend || !last) return null;
+    need = { kind: 'AUTOMATION_WALLET_CALLS', asset: spend.asset.split('/erc20:')[1] ?? '', amount: spend.amount, recipient: plan.recipient.split(':').at(-1)!, calls: scope.calls };
+  } else if (scope.mechanism === 'EVM_ERC7710_METAMASK_V1_3') {
     const calls = (prepared?.calls ?? []) as { target: string; data: string }[];
     const swap = calls.find(c => c.data.startsWith(erc7710.EXACT_INPUT_SINGLE_METHOD));
     // BUILD-FLOFI-SINGLE-AUTH-WORKFLOW-UX-001: an Aave step is recovered from its own persisted Pool call (asset @4, amount @36).
@@ -531,4 +562,13 @@ function recoveryContext(step: StepRecord, grant: GrantRecord, transport: ChainT
       walletAddress: grant.walletAddress, grantCommitment: step.grantCommitment, need },
     step: { index: step.stepIndex, chain: step.chain, outputs: [{ chain: step.chain, address: output, decimals: 0, symbol: '' }], slippageBps: plan.slippageBps,
       adapterId: plan.adapterId } as unknown as StepContext['step'] };
+}
+
+/**
+ * ADR-0012: whether an automation wallet's signed bytes may still leave, asked at the moment they would. Pausing the rule, revoking the authorization or the wallet, or
+ * reaching the last day answers no, whatever was signed before.
+ */
+async function stillAllowed(deps: ExecutorDeps, e: ExecutionRecord, grantId: string): Promise<boolean> {
+  const [authorization, grant, rule] = await Promise.all([deps.store.authorizationById(e.authorizationId), deps.store.grantById(grantId), e.ruleId ? deps.automations.ruleById(e.ruleId) : null]);
+  return authorization?.state === 'ACTIVE' && authorization.activeRevision === e.revision && grant?.state === 'ACTIVE' && grant.expiresAt > deps.now() && rule?.state === 'ACTIVE';
 }

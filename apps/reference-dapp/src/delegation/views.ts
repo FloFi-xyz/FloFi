@@ -11,7 +11,9 @@ export type GrantScopeView = { readonly kind: 'EVM'; readonly router: string; re
   readonly aave?: { readonly pool: string; readonly supply: readonly { readonly asset: string; readonly perCallCap: string }[]; readonly borrow: readonly { readonly asset: string; readonly perCallCap: string; readonly onChainCeiling: string }[] };
   readonly maxCalls: number } | { readonly kind: 'SOLANA'; readonly tokens: readonly { readonly symbol: string; readonly amount: string; readonly tokenAccount: string }[] }
   /** BUILD-FLOFI-UNIVERSAL-SINGLE-AUTH-MAINNET-001: a workflow grant — the exact calls of one run on one chain. */
-  | { readonly kind: 'EVM_WORKFLOW'; readonly workflowRunId: string; readonly calls: number; readonly steps: readonly number[] };
+  | { readonly kind: 'EVM_WORKFLOW'; readonly workflowRunId: string; readonly calls: number; readonly steps: readonly number[] }
+  /** ADR-0012: an automation wallet, for one automation. `recipient`: the payee, or the wallet Aave credits. */
+  | { readonly kind: 'AUTOMATION_WALLET'; readonly action: 'SEND' | 'DEPOSIT'; readonly symbol: string; readonly amount: string; readonly recipient: string; readonly maxNetworkFee: string };
 export type GrantView = { readonly grantId: string; readonly credentialId: string; readonly walletNamespace: 'eip155' | 'solana'; readonly walletAddress: string;
   readonly chain: string; readonly network: string; readonly mechanism: string; readonly state: string; readonly scope: GrantScopeView; readonly sessionAddress: string;
   readonly commitment: string | null; readonly passkeyId: string | null; readonly verifiedAt: string | null; readonly validFrom: string; readonly expiresAt: string; readonly callsUsed: number;
@@ -35,7 +37,8 @@ export type ManifestView = { readonly authorizationId: string; readonly revision
   readonly maxSlippageBps: number; readonly validFrom: string; readonly expiresAt: string; readonly enforcement: Readonly<Record<string, readonly string[]>>;
   readonly setupSignatures: number;
   /** BUILD-FLOFI-SINGLE-AUTH-WORKFLOW-UX-001: the account health factor every Borrow/Withdraw step must keep (null: no such step). */
-  readonly minHealthFactor?: string | null };
+  readonly minHealthFactor?: string | null;
+  /** ADR-0012: the most one execution may cost in network fees, in ETH. */ readonly maxNetworkFee?: string };
 export type ExecutionStepView = { readonly step: number; readonly state: string; readonly chain: string; readonly network: string; readonly credentialId: string; readonly grantId: string;
   readonly mechanism: string; readonly grantCommitment: string; readonly submissions: readonly string[]; readonly spent: readonly AmountView[]; readonly received: readonly AmountView[];
   readonly code: string | null; readonly provenance: string | null };
@@ -46,13 +49,17 @@ export type ExecutionView = { readonly executionId: string; readonly authorizati
   readonly updatedAt: string; readonly settledAt: string | null; readonly evidenceLevel: string | null; readonly steps: readonly ExecutionStepView[] };
 export type AuthorizationView = { readonly authorizationId: string; readonly ruleId: string; readonly ruleName: string; readonly state: string; readonly latestRevision: number;
   readonly activeRevision: number | null; readonly manifest: ManifestView; readonly widening: readonly string[]; readonly signedAt: string | null; readonly revokedAt: string | null;
-  readonly budget: readonly BudgetView[]; readonly executions: number; readonly lastExecution: ExecutionView | null };
+  readonly budget: readonly BudgetView[]; readonly executions: number; readonly lastExecution: ExecutionView | null;
+  /** ADR-0012: its automation wallet, and the rule as it is now. Absent for what was authorized before. */
+  readonly wallet?: { readonly grantId: string; readonly address: string; readonly state: string; readonly chain: string; readonly network: string };
+  readonly rule?: { readonly state: string; readonly version: number; readonly nextEvaluationAt: string | null; readonly timezone: string } };
 export type CapabilityRowView = { readonly action: string; readonly network: string; readonly protocol: string; readonly delegated: boolean; readonly mechanism: string | null;
   readonly reason: string | null };
 export type DelegationOverviewView = {
   readonly availability: { readonly enabled: boolean; readonly mode: 'PRODUCTION' | 'MOCKED_HARNESS' | null; readonly executor: string | null; readonly enrollment: string | null;
     /** BUILD-FLOFI-SINGLE-AUTH-WORKFLOW-UX-001: public mainnets this deployment opted into delegated execution (CAIP-2). */
-    readonly mainnetChains?: readonly string[] };
+    readonly mainnetChains?: readonly string[];
+    /** ADR-0012: null where automatic mode can be chosen, else why not; and the networks it covers. */ readonly automationWallet?: { readonly unavailable: string | null; readonly chains: readonly string[] } };
   readonly passkeys: readonly PasskeyView[]; readonly credentials: readonly CredentialView[]; readonly authorizations: readonly AuthorizationView[];
   readonly executions: readonly ExecutionView[]; readonly capabilities: readonly CapabilityRowView[];
 };
@@ -65,6 +72,14 @@ export type PreviewView = { readonly ok: boolean; readonly workflowHash: string 
   readonly requiredEnrollments: readonly RequiredEnrollmentView[]; readonly manifest: ManifestView | null; readonly problem: string | null };
 export type ReviewView = { readonly authorizationId: string; readonly revision: number; readonly challenge: string; readonly passkey: { readonly passkeyId: string;
   readonly credentialId: string; readonly rpId: string }; readonly manifest: ManifestView; readonly widening: readonly string[]; readonly envelopeDigest: string };
+/** ADR-0012: whether an automation can run by itself, and what it would be allowed to do. */
+export type AutomationWalletPreviewView = { readonly ok: boolean; readonly problem: string | null; readonly automation: { readonly workflowHash: string; readonly chain: string; readonly network: string; readonly symbol: string; readonly amount: string;
+  readonly recipient: string; /** Aave credits the owner's own wallet; false: a payment to someone. */ readonly credited: boolean; readonly manifest: ManifestView } | null };
+export type AutomationWalletFundsView = { readonly grantId: string; readonly wallet: string; readonly chain: string; readonly network: string; readonly symbol: string; readonly token: string; readonly native: string; readonly perExecution: string;
+  readonly maxNetworkFee: string; readonly executionsFunded: number; readonly feeFunded: boolean };
+/** A transaction the owner signs with the automation wallet to take one asset back. Amounts are native units; `amount` is what they read. */
+export type UnsignedReturnView = { readonly grantId: string; readonly wallet: string; readonly to: string; readonly data: string; readonly value: string; readonly chainId: number; readonly nonce: string; readonly gas: string; readonly maxFeePerGas: string;
+  readonly maxPriorityFeePerGas: string; readonly symbol: string; readonly amount: string; readonly recipient: string };
 export type CreatedView = { readonly ruleId: string; readonly authorizationId: string; readonly manifest: ManifestView };
 export type PasskeyOptionsView = { readonly challenge: string; readonly rpId: string; readonly rpName: string; readonly userId: string; readonly userName: string;
   readonly excludeCredentials: readonly string[]; readonly timeoutMs: number };

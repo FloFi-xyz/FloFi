@@ -11,7 +11,8 @@
  */
 import { periodStart } from '../automations/schedule.ts';
 import type { StepBinding } from './authority.ts';
-import type { DelegatedAuthorizationManifest, Period } from './manifest.ts';
+import { recipientOf, type DelegatedAuthorizationManifest, type Period } from './manifest.ts';
+import { encodeCall } from './automation-wallet.ts';
 import { assetKey, type StepRequirement } from './steps.ts';
 
 export type Usage = { readonly amounts: ReadonlyMap<string, ReadonlyMap<Period, bigint>>; readonly executions: ReadonlyMap<Period, number>;
@@ -46,6 +47,7 @@ export type StepPlan = {
   /** Where the outputs go (`<chain>:<address>`). */
   readonly recipient: string;
   readonly slippageBps: number; readonly quotedAt: number; readonly destinationChain: string | null;
+  /** The most this step's transactions can cost in network fees, in wei, where the owner's limits have a ceiling for it. */ readonly networkFee?: string;
   readonly healthFactorAfter: string | null; readonly provenance: 'MOCKED' | 'PUBLIC_READ_ONLY'; readonly simulationHash: string;
 };
 
@@ -59,7 +61,8 @@ export function stepPolicyViolation(m: DelegatedAuthorizationManifest, step: Ste
   if (!plan.targets.length || plan.targets.some(t => !protocol.targets.includes(t))) return 'TARGET_NOT_AUTHORIZED';
   if (now - plan.quotedAt > m.limits.quoteMaxAgeSeconds * 1000 || plan.quotedAt > now + 5_000) return 'QUOTE_EXPIRED';
   if (plan.slippageBps > m.limits.maxSlippageBps || (step.slippageBps !== null && plan.slippageBps > step.slippageBps)) return 'SLIPPAGE_ABOVE_CAP';
-  if (`${plan.chain}:${binding.walletAddress}` !== plan.recipient || !m.recipients.includes(plan.recipient)) return 'RECIPIENT_NOT_AUTHORIZED';
+  if (recipientOf(binding) !== plan.recipient || !m.recipients.includes(plan.recipient)) return 'RECIPIENT_NOT_AUTHORIZED';
+  if (m.limits.maxNetworkFee !== undefined && (plan.networkFee === undefined || BigInt(plan.networkFee) > BigInt(m.limits.maxNetworkFee))) return 'NETWORK_FEE_ABOVE_CAP';
   if ((plan.destinationChain ?? null) !== step.destinationChain) return 'BRIDGE_DESTINATION_CHANGED';
   // The spend is exactly the workflow's step inputs: no other asset, no other amount.
   const expected = new Map(step.inputs.map(i => [assetKey(i), i.amount]));
@@ -85,7 +88,10 @@ export function stepPolicyViolation(m: DelegatedAuthorizationManifest, step: Ste
     return 'HEALTH_FACTOR_BELOW_FLOOR';
   // The grant itself must cover what this plan asks of it (the on-chain ceiling, re-checked off-chain before signing).
   const need = binding.need;
-  if (need.kind === 'EVM_AAVE_V3_SUPPLY' || need.kind === 'EVM_AAVE_V3_BORROW') {
+  if (need.kind === 'AUTOMATION_WALLET_CALLS') {
+    const s = plan.spend[0], to = need.calls.map(call => encodeCall(call).to);
+    if (plan.spend.length !== 1 || !s || s.asset !== `${plan.chain}/erc20:${need.asset}` || s.amount !== need.amount || plan.targets.length !== new Set(to).size || plan.targets.some(t => !to.includes(t))) return 'GRANT_SCOPE_EXCEEDED';
+  } else if (need.kind === 'EVM_AAVE_V3_SUPPLY' || need.kind === 'EVM_AAVE_V3_BORROW') {
     const s = plan.spend[0];
     const beneficiary = 'beneficiary' in step.strategy && typeof step.strategy.beneficiary === 'string' ? step.strategy.beneficiary.toLowerCase() : null;
     if (beneficiary !== binding.walletAddress.toLowerCase()) return 'RECIPIENT_NOT_AUTHORIZED';

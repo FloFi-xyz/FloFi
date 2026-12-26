@@ -17,6 +17,7 @@ import { isEvmClassScope, type EvmClassScope, type GrantScope } from './authorit
 import { compileScope, isWorkflowScope } from './workflow-grants.ts';
 import type { Mechanism } from './capabilities.ts';
 import { domainDigest } from './canonical.ts';
+import { AUTOMATION_WALLET } from './automation-wallet.ts';
 import type { ChainTransport } from './chains.ts';
 import type { GrantRecord } from './pg-store.ts';
 
@@ -27,7 +28,7 @@ type Verified = { readonly ok: true; readonly payload: Readonly<Record<string, u
   | { readonly ok: false; readonly code: string; readonly retryable?: boolean };
 export type AuthorityState = { readonly state: 'ACTIVE' | 'EXPIRED' | 'REVOKED' | 'UNCERTAIN'; readonly verification: Readonly<Record<string, unknown>> };
 export type EnrollmentInput = { readonly grantId: string; readonly walletAddress: string; readonly chain: string; readonly scope: GrantScope; readonly sessionAddress: string;
-  readonly anchor: string };
+  readonly anchor: string; /** ADR-0012: the wallet that owns the automation, which the statement names. */ readonly owner?: string };
 export interface AuthorityAdapter {
   readonly mechanism: Mechanism;
   readonly prepareEnrollment: (input: EnrollmentInput, transport: ChainTransport) => Promise<Readonly<Record<string, unknown>>>;
@@ -236,4 +237,7 @@ export const solanaAdapter: AuthorityAdapter = {
     return { state: 'REVOKED', verification: { reason: 'DELEGATE_CLEARED', provenance: t.provenance } };
   },
 };
-export const ADAPTERS: Readonly<Record<Mechanism, AuthorityAdapter>> = Object.freeze({ EVM_ERC7710_METAMASK_V1_3: evmAdapter, SOLANA_SPL_DELEGATE_V1: solanaAdapter });
+/** The adapters that need nothing but a chain. An automation wallet's is built with its provider (`automation-wallet-adapter.ts`), where a deployment has one. */
+export const ADAPTERS: Readonly<Record<Exclude<Mechanism, typeof AUTOMATION_WALLET>, AuthorityAdapter>> = Object.freeze({ EVM_ERC7710_METAMASK_V1_3: evmAdapter, SOLANA_SPL_DELEGATE_V1: solanaAdapter });
+/** The adapter of a mechanism, or a closed refusal where this deployment has no automation wallets. */
+export const adapterOf = (mechanism: Mechanism, wallets: AuthorityAdapter | null | undefined): AuthorityAdapter => mechanism === AUTOMATION_WALLET ? wallets ?? fail('AUTOMATION_WALLETS_OFF') : ADAPTERS[mechanism];

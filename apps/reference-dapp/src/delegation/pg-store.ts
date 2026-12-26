@@ -17,6 +17,7 @@ import type { Database, Queryable, Row } from '@defi-workflow-engine/cloud-runti
 import type { StrategyInput } from '../engine/strategy-spec';
 import type { GrantScope, GrantState, GrantView } from './authority.ts';
 import type { Mechanism } from './capabilities.ts';
+import { AUTOMATION_WALLET } from './automation-wallet.ts';
 import type { DelegatedAuthorizationManifest, Period, UniversalWorkflowAuthorization } from './manifest.ts';
 import type { Usage } from './policy.ts';
 import type { ExecutionState, StepState } from './state-machine.ts';
@@ -101,7 +102,8 @@ export type ReservationInput = { readonly executionId: string; readonly expected
   readonly steps: readonly { readonly stepIndex: number; readonly credentialId: string; readonly grantId: string; readonly mechanism: Mechanism; readonly chain: string;
     readonly grantCommitment: string }[];
   /** Decides with the ledger's usage, inside the authorization lock. */
-  readonly check: (usage: Usage) => string | null };
+  readonly check: (usage: Usage) => string | null;
+  /** One execution of the authorization at a time: none starts while another holds money or an outcome nobody knows yet. */ readonly exclusive?: boolean };
 
 export function createPgDelegationStore(db: Database, tenantId: string) {
   const event = (tx: Queryable, e: EventInput) => tx.query(`INSERT INTO delegated_events (tenant_id, owner_namespace, owner_account, kind, authorization_id, execution_id,
@@ -134,6 +136,18 @@ export function createPgDelegationStore(db: Database, tenantId: string) {
   return {
     async schemaInstalled(): Promise<boolean> {
       return (await db.query<{ ok: boolean }>(`SELECT to_regclass('delegated_executions') IS NOT NULL AND to_regclass('passkey_credentials') IS NOT NULL AS ok`)).rows[0]?.ok === true;
+    },
+    /** Whether migration 0051 is applied: without it no automation wallet can be stored, so none is offered. */
+    async walletSchemaReady(): Promise<boolean> {
+      return (await db.query<{ ok: boolean }>(`SELECT to_regclass('credential_grants_automation_wallet') IS NOT NULL AS ok`)).rows[0]?.ok === true;
+    },
+    /** Inside the rule's own creation: the grant is locked, ACTIVE, and no other automation of any state still to be signed or running has it. */
+    async claimWalletGrant(tx: Queryable, owner: Owner, grantId: string): Promise<boolean> {
+      const g = (await tx.query('SELECT state, mechanism FROM credential_grants WHERE tenant_id = $1 AND owner_namespace = $2 AND owner_account = $3 AND grant_id = $4 FOR UPDATE',
+        [tenantId, owner.namespace, owner.address, grantId])).rows[0];
+      if (g?.state !== 'ACTIVE' || g.mechanism !== AUTOMATION_WALLET) return false;
+      return (await tx.query(`SELECT 1 FROM delegated_authorization_revisions WHERE tenant_id = $1 AND owner_namespace = $2 AND owner_account = $3 AND manifest->'credentials'->0->>'grantId' = $4 LIMIT 1`,
+        [tenantId, owner.namespace, owner.address, grantId])).rowCount === 0;
     },
     recordEvent: (e: EventInput) => event(db, e).then(() => undefined),
     async events(owner: Owner, filter: { readonly authorizationId?: string; readonly executionId?: string; readonly limit: number }) {
@@ -204,10 +218,11 @@ export function createPgDelegationStore(db: Database, tenantId: string) {
       readonly enrollment: Readonly<Record<string, unknown>>; readonly expiresAt: Date }, now: Date) => db.transaction(async tx => {
       // Reusable Credentials: at most 20 live per owner. BUILD-FLOFI-UNIVERSAL-SINGLE-AUTH-MAINNET-001: workflow grants (one run each, at most
       // one hour) count only until they expire, in their own bound, so an abandoned review can never lock an owner out.
-      const workflow = (g.scope as { kind?: unknown }).kind === 'WORKFLOW';
+      // ADR-0012: an automation wallet's grants are counted by themselves too, and only until they expire.
+      const kind = (g.scope as { kind?: string }).kind ?? null;
       const live = (await tx.query<{ n: number }>(`SELECT count(*)::int AS n FROM credential_grants WHERE tenant_id = $1 AND owner_namespace = $2 AND owner_account = $3
         AND state IN ('PENDING_SIGNATURE', 'ACTIVE', 'UNCERTAIN') AND ((scope->>'kind') IS NOT DISTINCT FROM $4) AND ($4::text IS NULL OR expires_at > $5)`,
-      [tenantId, owner.namespace, owner.address, workflow ? 'WORKFLOW' : null, now])).rows[0]!.n;
+      [tenantId, owner.namespace, owner.address, kind, now])).rows[0]!.n;
       if (live >= 20) refuse('CREDENTIAL_GRANT_LIMIT');
       await tx.query(`INSERT INTO credential_grants (tenant_id, grant_id, credential_id, owner_namespace, owner_account, chain, mechanism, state, scope, scope_hash, passkey_id,
           session_key_ref, session_address, enrollment, expires_at, created_at, updated_at)
@@ -508,6 +523,8 @@ export function createPgDelegationStore(db: Database, tenantId: string) {
       if (e.state !== 'AUTHORITY_VERIFIED' || e.version !== input.expectedVersion) return { ok: false as const, code: 'EXECUTION_CHANGED' };
       if (a.state !== 'ACTIVE') return { ok: false as const, code: a.state === 'REVOKED' ? 'AUTHORIZATION_REVOKED' : a.state === 'EXPIRED' ? 'AUTHORIZATION_EXPIRED' : 'AUTHORIZATION_NOT_ACTIVE' };
       if (a.activeRevision !== e.revision || input.revision !== e.revision) return { ok: false as const, code: 'AUTHORIZATION_REVISION_CHANGED' };
+      if (input.exclusive && (await tx.query(`SELECT 1 FROM delegated_executions WHERE tenant_id = $1 AND authorization_id = $2 AND execution_id <> $3
+          AND state IN ('RESERVED', 'RUNNING', 'UNCERTAIN', 'HALTED') LIMIT 1`, [tenantId, a.authorizationId, e.executionId])).rowCount) return { ok: false as const, code: 'PREVIOUS_EXECUTION_UNSETTLED' };
       const refused = input.check(await usage(tx, a.authorizationId, input.periods));
       if (refused) return { ok: false as const, code: refused };
       for (const entry of input.entries) await tx.query(`INSERT INTO delegated_budget_entries (tenant_id, authorization_id, execution_id, step_index, asset, reserved_amount, state,
@@ -548,14 +565,23 @@ export function createPgDelegationStore(db: Database, tenantId: string) {
       const step = (await tx.query('SELECT * FROM delegated_execution_steps WHERE tenant_id = $1 AND execution_id = $2 AND step_index = $3 FOR UPDATE',
         [tenantId, executionId, stepIndex])).rows[0];
       if (!step || step.state !== 'POLICY_VERIFIED') return { ok: false as const, code: 'STEP_CHANGED' };
-      const g = (await tx.query('SELECT state, calls_used, evm_next_nonce, expires_at, chain, session_address FROM credential_grants WHERE tenant_id = $1 AND grant_id = $2 FOR UPDATE',
+      const g = (await tx.query(`SELECT g.state, g.calls_used, g.evm_next_nonce, g.expires_at, g.chain, g.session_address, g.mechanism, c.wallet_address FROM credential_grants g
+        JOIN execution_credentials c ON c.tenant_id = g.tenant_id AND c.credential_id = g.credential_id WHERE g.tenant_id = $1 AND g.grant_id = $2 FOR UPDATE OF g`,
         [tenantId, step.grant_id])).rows[0];
       if (!g || g.state !== 'ACTIVE') return { ok: false as const, code: g ? `CREDENTIAL_${String(g.state)}` : 'CREDENTIAL_NOT_FOUND' };
       if (date(g.expires_at) <= now) return { ok: false as const, code: 'CREDENTIAL_EXPIRED' };
       // BUILD-FLOFI-UNIVERSAL-WORKFLOW-002, invariant S1 (defense in depth below every driver): bytes signed by the grant's session signer are
       // paid by that FloFi-controlled address. They are never persisted, so they can never be broadcast or re-broadcast.
+      const wallet = g.mechanism === AUTOMATION_WALLET, sender = String((submission as { from?: unknown }).from ?? '').toLowerCase();
+      // ADR-0012: an automation wallet pays for itself. Its bytes name that wallet and nothing else, and its rule is running in this same transaction.
+      if (wallet && ((submission as { kind?: unknown }).kind !== 'AUTOMATION_WALLET_TRANSACTIONS' || sender !== String(g.wallet_address).toLowerCase() || sender !== String(g.session_address).toLowerCase()))
+        return { ok: false as const, code: 'EXECUTOR_GAS_PAYER_REFUSED' };
+      if (wallet) {
+        const rule = e.ruleId ? (await tx.query('SELECT state FROM automation_rules WHERE tenant_id = $1 AND rule_id = $2 FOR SHARE', [tenantId, e.ruleId])).rows[0] : null;
+        if (rule?.state !== 'ACTIVE') return { ok: false as const, code: rule ? `AUTOMATION_${String(rule.state)}` : 'RULE_NOT_DELEGATED' };
+      }
       const payer = String((submission as { from?: unknown; feePayer?: unknown }).from ?? (submission as { feePayer?: unknown }).feePayer ?? g.session_address);
-      if (payer.toLowerCase() === String(g.session_address).toLowerCase() || ['EVM_REDEMPTIONS', 'SOLANA_TRANSACTION'].includes(String((submission as { kind?: unknown }).kind)))
+      if (!wallet && (payer.toLowerCase() === String(g.session_address).toLowerCase() || ['EVM_REDEMPTIONS', 'SOLANA_TRANSACTION'].includes(String((submission as { kind?: unknown }).kind))))
         return { ok: false as const, code: 'EXECUTOR_GAS_PAYER_REFUSED' };
       // BUILD-FLOFI-SINGLE-AUTH-WORKFLOW-UX-001: the session signer's nonces are allocated under this grant lock. Bytes signed at nonces another
       // execution already prepared are refused (never persisted, never sent); the caller signs again at fresh nonces.

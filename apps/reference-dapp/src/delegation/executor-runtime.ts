@@ -10,16 +10,29 @@ import { typedId } from '../platform/ids.ts';
 import { createPgWorkflowRunStore } from '../workflow-runs/pg-store.ts';
 import { executeOccurrence, executeWorkflowRun, type ExecutorDeps } from './executor.ts';
 import { DELEGATION_EXECUTE_RUN_KIND, WORKFLOW_RUN_ID } from './run-source.ts';
-import { DELEGATION_WORK_KINDS, signerProvider, signerUser, transportFor, type DelegationRuntime } from './runtime.ts';
+import { DELEGATION_WORK_KINDS, signerProvider, signerUser, transportFor, walletAdapterOf, type DelegationRuntime } from './runtime.ts';
+import { privyConfig } from '../accounts/privy-server.ts';
+import { AUTOMATION_WALLET } from './automation-wallet.ts';
+import { privyWalletSigner, type AutomationWalletSigner } from './privy-wallet-signer.ts';
+
+/** FloFi's authorization key at Privy, behind the wallets' policies. Read here alone, from this process's environment, at each signature. */
+function walletSignerOf(rt: DelegationRuntime): AutomationWalletSigner | null {
+  if (!rt.config.wallets) return null;
+  if (rt.seams.walletSigner) return rt.seams.walletSigner;
+  const privy = privyConfig(process.env);
+  return privy ? privyWalletSigner(privy, () => process.env.FLOFI_AUTOMATION_WALLET_KEY ?? '') : null;
+}
+const noSessionSigner = async (): Promise<never> => { throw new Error('DELEGATED_SIGNER_UNAVAILABLE'); };
 
 /** The executor's dependencies (signing capability included): built only where delegated execution is enabled. */
 export function executorDeps(rt: DelegationRuntime, log: ExecutorDeps['log']): ExecutorDeps | { readonly code: string } {
   if (!rt.config.executor) return { code: 'DELEGATED_EXECUTION_NOT_ENABLED_HERE' };
   const provider = signerProvider(rt.config, rt.seams);
-  if (!provider) return { code: 'DELEGATED_SIGNER_UNAVAILABLE' };
+  const walletSigner = walletSignerOf(rt), walletAdapter = walletAdapterOf(rt.config, rt.seams);
+  if (!provider && !(walletSigner && walletAdapter)) return { code: 'DELEGATED_SIGNER_UNAVAILABLE' };
   const runs = createPgWorkflowRunStore(rt.host.db, rt.host.tenantId);
-  return { store: rt.store, automations: createPgAutomationStore(rt.host.db, rt.host.tenantId), config: rt.config, signer: signerUser(provider), now: rt.now,
-    transport: chain => transportFor(rt.config, chain, 'executor', rt.seams), newId: prefix => typedId(prefix), log, workflowRuns: { byId: runs.byId } };
+  return { store: rt.store, automations: createPgAutomationStore(rt.host.db, rt.host.tenantId), config: rt.config, signer: provider ? signerUser(provider) : { signEvmDigest: noSessionSigner, signSolanaMessage: noSessionSigner }, now: rt.now, walletSigner, walletAdapter,
+    transport: (chain, mechanism) => transportFor(rt.config, chain, mechanism === AUTOMATION_WALLET && walletSigner ? 'automation-wallet' : 'executor', rt.seams), newId: prefix => typedId(prefix), log, workflowRuns: { byId: runs.byId } };
 }
 
 const ID = /^occ_[a-z2-7]{26}$/, AUTH = /^dau_[a-z2-7]{26}$/;

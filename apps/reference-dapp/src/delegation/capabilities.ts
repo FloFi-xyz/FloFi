@@ -11,12 +11,15 @@ import { splDelegation } from '@defi-workflow-engine/reference-compiler';
 import { MOCKED_SWAP_PROGRAM } from './harness/constants.ts';
 import { delegationAavePool, delegationAaveReserve, delegationSwapProfile } from './profiles.ts';
 import type { StepRequirement } from './steps.ts';
+import { AUTOMATION_WALLET, type AutomationWalletNeed } from './automation-wallet.ts';
 
-export const MECHANISMS = ['EVM_ERC7710_METAMASK_V1_3', 'SOLANA_SPL_DELEGATE_V1'] as const;
+/** ADR-0012: the automation wallet is the only one that executes. The two before it are kept to read and revoke what they granted. */
+export const MECHANISMS = ['EVM_ERC7710_METAMASK_V1_3', 'SOLANA_SPL_DELEGATE_V1', AUTOMATION_WALLET] as const;
 export type Mechanism = (typeof MECHANISMS)[number];
 export type CapabilityMode = 'PRODUCTION' | 'MOCKED_HARNESS';
 /** The on-chain call class a step needs from its grant (what the grant's caveats/approvals must cover). */
 export type TemplateNeed =
+  | AutomationWalletNeed
   | { readonly kind: 'EVM_UNISWAP_V3_EXACT_INPUT_SINGLE'; readonly router: string; readonly tokenIn: string; readonly tokenOut: string; readonly amountIn: bigint }
   /** BUILD-FLOFI-SINGLE-AUTH-WORKFLOW-UX-001: Aave V3 Supply of `amount` of `asset` into the owner's own position (approval + supply). */
   | { readonly kind: 'EVM_AAVE_V3_SUPPLY'; readonly pool: string; readonly asset: string; readonly amount: bigint }
@@ -82,7 +85,8 @@ export function stepCapability(step: StepRequirement, mode: CapabilityMode, main
 /** The capability matrix shown to owners and in docs: one row per supported action × network × protocol, as `stepCapability` decides. */
 export type MatrixRow = { readonly action: string; readonly network: string; readonly protocol: string; readonly delegated: boolean;
   readonly mechanism: Mechanism | null; readonly reason: string | null; readonly onChain: readonly string[]; readonly application: readonly string[] };
-export const ENFORCEMENT: Readonly<Record<Mechanism, { readonly onChain: readonly string[]; readonly application: readonly string[] }>> = Object.freeze({
+/** `provider`: checked by the wallet provider's enclave before it signs. `balance`: nothing checks it, the wallet simply holds no more. */
+export const ENFORCEMENT: Readonly<Record<Mechanism, { readonly onChain: readonly string[]; readonly provider?: readonly string[]; readonly balance?: readonly string[]; readonly application: readonly string[] }>> = Object.freeze({
   EVM_ERC7710_METAMASK_V1_3: {
     onChain: ['redeemer = this credential\'s session signer', 'validity window', 'total number of calls', 'no native value', 'target contracts',
       'function selectors', 'swap recipient = your wallet', 'input and output tokens', 'approval spender', 'maximum input per call',
@@ -93,5 +97,11 @@ export const ENFORCEMENT: Readonly<Record<Mechanism, { readonly onChain: readonl
   SOLANA_SPL_DELEGATE_V1: {
     onChain: ['delegate = this credential\'s session key', 'total delegated amount per token account'],
     application: ['recipient', 'program', 'period budgets', 'executions per period', 'cooldown', 'slippage', 'exact workflow hash', 'expiry'],
+  },
+  [AUTOMATION_WALLET]: {
+    onChain: [],
+    provider: ['network', 'token contract', 'exact action', 'recipient', 'maximum amount per transaction', 'last day it can sign'],
+    balance: ['total this automation can ever spend, network fees included'],
+    application: ['schedule or condition', 'period budgets', 'executions per period', 'network fee per execution', 'one execution at a time', 'exact workflow hash'],
   },
 });
