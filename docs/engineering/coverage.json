@@ -609,8 +609,8 @@
       "path": "apps/reference-dapp/e2e/editor-workflow-run.spec.ts",
       "stage": "browser"
     },
-    "app.e2e.flight": {
-      "path": "apps/reference-dapp/e2e/board.spec.ts",
+    "app.e2e.public-access": {
+      "path": "apps/reference-dapp/e2e/public-access.spec.ts",
       "stage": "browser"
     },
     "app.e2e.product-v2": {
@@ -5446,6 +5446,7 @@
         "app.components.flofi-wallet-continue",
         "app.domain.saved-recipients",
         "app.e2e.auth-wallets",
+        "app.e2e.public-access",
         "app.server.managed-signing",
         "app.server.managed-signing-universal",
         "app.server.managed-wallet-evm",
@@ -6301,7 +6302,7 @@
         "app.e2e.site",
         "app.e2e.editor-redesign",
         "app.e2e.ux-polish-004",
-        "app.e2e.flight",
+        "app.e2e.public-access",
         "app.legal.privacy",
         "app.e2e.chat-review-overflow",
         "app.e2e.chat-message-wrapping",
@@ -9142,7 +9143,7 @@
         "app.flight.launch.pg",
         "app.flight.launch-1311.pg",
         "cloud-runtime.flight-launch-migration.pg",
-        "app.e2e.flight",
+        "app.e2e.public-access",
         "app.flight.identity-http",
         "app.flight.email.templates",
         "app.backend.flight-admin.pg",
@@ -9163,7 +9164,6 @@
       ],
       "sharedFinancialCore": false,
       "sources": [
-        "apps/reference-dapp/playwright.flight.config.ts",
         "apps/reference-dapp/public/brand/flight/email/flofi-logo-on-blue.png",
         "apps/reference-dapp/public/brand/flight/email/gota-captain.png",
         "apps/reference-dapp/public/brand/flight/email/gota-safety.png",
@@ -9207,7 +9207,7 @@
       "suites": [
         "app.flight.campaign",
         "app.flight.launch",
-        "app.e2e.flight",
+        "app.e2e.public-access",
         "app.flight.account-continue"
       ],
       "gaps": [
@@ -13397,7 +13397,7 @@
         "app.backend.execution-pause.pg"
       ],
       "gaps": [
-        "BUILD-POST-LAUNCH-CLEANUP-001 retired the closed-beta access gate, its team early-access policy and their suites/browser profiles; this module keeps the execution guard, the BFF-to-API account identity contract and the wallet principal parser. Public account identity (no silent duplicate, explicit move, linked Google) is certified by the flight browser profile.",
+        "BUILD-POST-LAUNCH-CLEANUP-001 retired the closed-beta access gate, its team early-access policy and their suites/browser profiles; this module keeps the execution guard, the BFF-to-API account identity contract and the wallet principal parser. Public account identity (no silent duplicate, explicit move, linked Google) is certified by the auth-wallets browser profile.",
         "Local PostgreSQL and provider stand-ins prove request/session/tenant/wallet isolation and emergency pause behavior; live Privy devices, coordinated hosted rollout and external-wallet prompts already released require owner acceptance. No public financial execution is certified."
       ]
     },

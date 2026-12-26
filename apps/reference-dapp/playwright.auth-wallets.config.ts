@@ -34,6 +34,10 @@ process.env.FLOFI_PRIVY_EMULATOR_ORIGIN = PRIVY_EMULATOR_ORIGIN;
 // Workers inherit the runner environment: the spec reads the harness origin and the database from here.
 process.env.FLOFI_ACCOUNT_HARNESS_ORIGIN = ACCOUNT_HARNESS_ORIGIN;
 process.env.FLOFI_AUTH_WALLETS_E2E = 'MOCKED_LOOPBACK_ONLY';
+// The public access tests and the app server must share the same disposable proof key.
+const publicAccess = process.env.FLOFI_E2E_PUBLIC_ACCESS === 'MOCKED_LOOPBACK_ONLY';
+if (publicAccess && process.env.TEST_WORKER_INDEX === undefined)
+  process.env.FLOFI_E2E_ACCESS_SECRET = randomBytes(32).toString('base64url');
 const parent = createECDH('prime256v1'); parent.generateKeys();
 // The MOCKED provider's OTP signing key (encryption targets and verification tokens): private half to the harness, public half to the app.
 const otpSigner = createECDH('prime256v1'); otpSigner.generateKeys();
@@ -58,7 +62,7 @@ if (!jupiterJournal.startsWith(join(tmpdir(), 'gryloo-build014-')) || !baseJourn
   throw Error('MAINNET_E2E_JOURNALS_MUST_BE_TEMPORARY_DIRECTORIES');
 
 export default defineConfig({
-  testDir: './e2e', testMatch: 'auth-wallets.spec.ts', workers: 1, fullyParallel: false, retries: 0,
+  testDir: './e2e', testMatch: ['auth-wallets.spec.ts', 'public-access.spec.ts'], workers: 1, fullyParallel: false, retries: 0,
   timeout: 90_000, expect: { timeout: 15_000 }, reporter: 'list', globalSetup: './e2e/cloud-runtime-setup.ts',
   use: { baseURL: E2E_APP_ORIGIN, storageState: returningVisitor(E2E_APP_ORIGIN), browserName: 'chromium', headless: true, launchOptions: { executablePath },
     serviceWorkers: 'block', trace: 'off', screenshot: 'only-on-failure', video: 'off' },
@@ -76,6 +80,7 @@ export default defineConfig({
     { command: 'node e2e/base-mainnet-serve.ts', url: 'http://127.0.0.1:8562', reuseExistingServer: false, timeout: 30_000 },
     { command: 'pnpm --filter @defi-workflow-engine/reference-dapp start', url: E2E_APP_ORIGIN, reuseExistingServer: false, timeout: 90_000,
       env: { PORT: String(E2E_APP_PORT), ...e2eNetworkScopeEnv(), FLOFI_COPILOT: 'replay', NEXT_TELEMETRY_DISABLED: '1', PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1',
+        ...(publicAccess ? { FLOFI_FLIGHT_ACCESS_SECRET: process.env.FLOFI_E2E_ACCESS_SECRET! } : {}),
         // The Jupiter swap is authored through the loopback-only engineering form (/__engineering); both signing flows run only on the MOCKED
         // loopback mainnet harnesses above (each `*_HARNESS` mode always wins over a live configuration and never reads a public network).
         FLOFI_ENGINEERING_UI: 'LOOPBACK_ONLY', GRYLOO_JUPITER_HARNESS: 'MOCKED_LOOPBACK_ONLY', GRYLOO_JUPITER_JOURNAL: jupiterJournal,

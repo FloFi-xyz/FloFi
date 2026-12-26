@@ -57,6 +57,6 @@ describe('the shell a browser suite serves', () => {
       served.push(name);
       expect(/e2eNetworkScopeEnv\(|E2E_APP_SURFACE_ENV|FLOFI_APP_SURFACE: ''/.test(config), name).toBe(true);
     }
-    expect(served).toEqual(expect.arrayContaining(['playwright.config.ts', 'playwright.owner-history.config.ts', 'playwright.flight.config.ts']));
+    expect(served).toEqual(expect.arrayContaining(['playwright.config.ts', 'playwright.owner-history.config.ts', 'playwright.auth-wallets.config.ts']));
   });
 });
